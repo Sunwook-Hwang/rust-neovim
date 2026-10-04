@@ -3,7 +3,10 @@
 pub mod grapheme;
 pub mod grid;
 pub mod hashtab;
+pub mod highlight;
+pub mod render;
 pub mod search;
+pub mod utf8;
 
 /// Hash a NUL-terminated Neovim dictionary key with the upstream algorithm.
 ///

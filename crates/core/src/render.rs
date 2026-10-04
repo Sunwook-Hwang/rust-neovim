@@ -1,0 +1,492 @@
+//! Screen characters and fast line widths; window ownership and Unicode rules stay in C.
+use crate::utf8::{lead_length, reovim_utf_ptr2char, reovim_utf_ptr2char_info};
+type ComposeCodes = unsafe extern "C" fn(i32, i32, *mut i32) -> bool;
+type FirstCompose = unsafe extern "C" fn(i32) -> bool;
+type Store = unsafe extern "C" fn(*const u8, usize) -> u32;
+
+// Decode and validate together: each continuation byte is visited once.
+// None means a truncated character; an invalid continuation returns the lead.
+#[inline]
+unsafe fn decode_bounded(p: *const u8, remaining: usize) -> Option<(usize, i32)> {
+    // SAFETY: caller supplies remaining readable bytes or an earlier NUL.
+    unsafe {
+        let first = *p;
+        let len = lead_length(first);
+        if len == 1 {
+            return Some((1, first.into()));
+        }
+        let mut code = i32::from(first & (0x7f >> len));
+        macro_rules! next {
+            ($i:expr) => {
+                if $i >= remaining {
+                    return None;
+                }
+                let byte = *p.add($i);
+                if byte & 0xc0 != 0x80 {
+                    return Some((1, first.into()));
+                }
+                code = (code << 6) | i32::from(byte & 0x3f);
+            };
+        }
+        next!(1);
+        if len >= 3 {
+            next!(2);
+            if len >= 4 {
+                next!(3);
+                if len >= 5 {
+                    next!(4);
+                    if len == 6 {
+                        next!(5);
+                    }
+                }
+            }
+        }
+        Some((len, code))
+    }
+}
+
+#[inline]
+unsafe fn screen_cluster(
+    p: *const u8,
+    max: usize,
+    decoded: (usize, i32),
+    compose: ComposeCodes,
+) -> usize {
+    // SAFETY: max is at least 30; the first character fits, and later reads are bounded.
+    unsafe {
+        if *p == 0 {
+            return 0;
+        }
+        let (mut len, mut previous) = decoded;
+        if len == 1 && *p >= 0x80 {
+            return 1;
+        }
+        let mut state = 0;
+        while len < max && *p.add(len) >= 0x80 {
+            let Some((next_len, next)) = decode_bounded(p.add(len), max - len) else {
+                break;
+            };
+            if !compose(previous, next, &mut state) {
+                break;
+            }
+            previous = next;
+            len += next_len;
+        }
+        len
+    }
+}
+
+unsafe fn store_first(p: *const u8, len: usize, first: bool, store: Store) -> u32 {
+    // SAFETY: caller supplies len readable bytes, len + first < 32, and valid store.
+    unsafe {
+        let offset = usize::from(first);
+        if len + offset <= 4 {
+            let mut bytes = [0u8; 4];
+            if first {
+                bytes[0] = b' ';
+            }
+            std::ptr::copy_nonoverlapping(p, bytes.as_mut_ptr().add(offset), len);
+            u32::from_ne_bytes(bytes)
+        } else if !first {
+            store(p, len)
+        } else {
+            let mut bytes = [0u8; 32];
+            bytes[0] = b' ';
+            std::ptr::copy_nonoverlapping(p, bytes.as_mut_ptr().add(1), len);
+            store(bytes.as_ptr(), len + offset)
+        }
+    }
+}
+
+/// # Safety
+/// `p` is NUL-terminated, firstc is writable; callbacks obey Neovim composing
+/// and glyph-store contracts and never retain temporary pointers or unwind.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_utfc_ptr2schar(
+    p: *const u8,
+    firstc: *mut i32,
+    first_compose: FirstCompose,
+    compose: ComposeCodes,
+    store: Store,
+) -> u32 {
+    // SAFETY: caller provides terminated input and valid callbacks/output.
+    unsafe {
+        let decoded = decode_bounded(p, usize::MAX).unwrap();
+        let code = decoded.1;
+        *firstc = code;
+        let first = code >= 0x80 && first_compose(code);
+        let len = screen_cluster(p, 31 - usize::from(first), decoded, compose);
+        if len == 1 && *p >= 0x80 {
+            return 0;
+        }
+        store_first(p, len, first, store)
+    }
+}
+
+/// # Safety
+/// `p` must be terminated or readable through the specified cluster's len bytes
+/// and any decoding boundary. len is nonnegative. Callbacks obey the above contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_utfc_ptrlen2schar(
+    p: *const u8,
+    len: i32,
+    firstc: *mut i32,
+    first_compose: FirstCompose,
+    compose: ComposeCodes,
+    store: Store,
+) -> u32 {
+    // SAFETY: caller provides readable input, valid length and callbacks/output.
+    unsafe {
+        if len == 0 || (len == 1 && *p >= 0x80) {
+            *firstc = i32::from(*p);
+            return 0;
+        }
+        let decoded = decode_bounded(p, usize::MAX).unwrap();
+        let code = decoded.1;
+        *firstc = code;
+        let first = code >= 0x80 && first_compose(code);
+        let max = 31 - i32::from(first);
+        let len = if len > max {
+            screen_cluster(p, max as usize, decoded, compose) as i32
+        } else {
+            len
+        };
+        store_first(p, len as usize, first, store)
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CharInfo {
+    pub value: i32,
+    pub len: i32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct StrCharInfo {
+    pub ptr: *mut u8,
+    pub chr: CharInfo,
+}
+
+unsafe fn char_info(p: *mut u8) -> StrCharInfo {
+    // SAFETY: caller supplies terminated input through the decoding boundary.
+    unsafe {
+        let first = *p;
+        let len = lead_length(first);
+        let value = if first < 0x80 {
+            first.into()
+        } else {
+            reovim_utf_ptr2char_info(p, len)
+        };
+        StrCharInfo {
+            ptr: p,
+            chr: CharInfo {
+                value,
+                len: if value < 0 { 1 } else { len as i32 },
+            },
+        }
+    }
+}
+
+/// # Safety
+/// cur.chr is its decoded first character and the next byte is non-ASCII.
+/// Every position selected by the host traversal must be readable. With malformed
+/// input, C's raw lead-length advance can skip a NUL and needs readable padding.
+/// compose implements utf_iscomposing without retaining state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_utfc_next_impl(
+    cur: StrCharInfo,
+    compose: ComposeCodes,
+) -> StrCharInfo {
+    // SAFETY: input and callback satisfy Neovim's next-character contract.
+    unsafe {
+        let mut previous = cur.chr.value;
+        let mut p = cur.ptr.add(cur.chr.len as usize);
+        let mut state = 0;
+        loop {
+            let len = lead_length(*p);
+            let value = reovim_utf_ptr2char_info(p, len);
+            if !compose(previous, value, &mut state) {
+                return StrCharInfo {
+                    ptr: p,
+                    chr: CharInfo {
+                        value,
+                        len: if value < 0 { 1 } else { len as i32 },
+                    },
+                };
+            }
+            previous = value;
+            p = p.add(len);
+            if *p < 0x80 {
+                return char_info(p);
+            }
+        }
+    }
+}
+
+/// # Safety
+/// vts is NULL or a count followed by that many positive tab widths. ts is
+/// nonnegative, and cumulative widths must fit i32, matching the C contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_tabstop_padding(col: i32, ts: i64, vts: *const i32) -> i32 {
+    // SAFETY: caller supplies valid tabstop settings and array.
+    unsafe {
+        let ts = if ts == 0 { 8 } else { ts };
+        if vts.is_null() || *vts == 0 {
+            return (ts - i64::from(col) % ts) as i32;
+        }
+        let count = *vts as usize;
+        let mut tabcol = 0;
+        for i in 1..=count {
+            tabcol += *vts.add(i);
+            if tabcol > col {
+                return tabcol - col;
+            }
+        }
+        let last = *vts.add(count);
+        last - (col - tabcol) % last
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn reovim_in_win_border(vcol: i32, width1: i32, width2: i32) -> bool {
+    if vcol < width1 - 1 {
+        false
+    } else if vcol == width1 - 1 {
+        true
+    } else {
+        width2 > 0 && (vcol - width1) % width2 == width2 - 1
+    }
+}
+
+#[repr(C)]
+pub struct LineOptions {
+    pub use_tabstop: bool,
+    pub wrap: bool,
+    pub emoji: bool,
+    pub width1: i32,
+    pub width2: i32,
+    pub tabstop: i64,
+    pub vartabs: *const i32,
+    pub chartab: *const u8,
+}
+
+/// # Safety
+/// line is terminated and all positions selected by the host's next-cluster
+/// traversal are readable (see reovim_utfc_next_impl for malformed input).
+/// options and its chartab (256 bytes)/vartabs are readable.
+/// width and compose obey the C width/composing rules, do not mutate these inputs,
+/// retain pointers or unwind. start/limit are C column values.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_linesize_fast(
+    line: *mut u8,
+    start: i32,
+    limit: i32,
+    options: *const LineOptions,
+    width: unsafe extern "C" fn(i32) -> i32,
+    compose: ComposeCodes,
+    emoji_like: FirstCompose,
+) -> i32 {
+    // SAFETY: caller supplies valid line, options, and callbacks.
+    unsafe {
+        let o = &*options;
+        let mut cur = char_info(line);
+        let mut col = start;
+        while cur.ptr.offset_from(line) < limit as isize && *cur.ptr != 0 {
+            while *cur.ptr > 0
+                && *cur.ptr < 0x80
+                && *cur.ptr.add(1) < 0x80
+                && cur.ptr.offset_from(line) < limit as isize
+            {
+                let byte = *cur.ptr;
+                let cells = if byte == b'\t' && o.use_tabstop {
+                    reovim_tabstop_padding(col, o.tabstop, o.vartabs)
+                } else {
+                    i32::from(*o.chartab.add(byte as usize) & 7)
+                };
+                let total = i64::from(col) + i64::from(cells);
+                if total > i64::from(i32::MAX) {
+                    return i32::MAX;
+                }
+                col = total as i32;
+                cur.ptr = cur.ptr.add(1);
+            }
+            if cur.ptr.offset_from(line) >= limit as isize || *cur.ptr == 0 {
+                break;
+            }
+            if *cur.ptr < 0x80 {
+                cur.chr = CharInfo {
+                    value: i32::from(*cur.ptr),
+                    len: 1,
+                };
+            }
+            let c = cur.chr.value;
+            let cells = if c == 9 && o.use_tabstop {
+                reovim_tabstop_padding(col, o.tabstop, o.vartabs)
+            } else {
+                let w = if c < 0 {
+                    4
+                } else if *cur.ptr < 0x80 {
+                    i32::from(*o.chartab.add(*cur.ptr as usize) & 7)
+                } else {
+                    if c <= 0 {
+                        4
+                    } else if c < 0x80 {
+                        i32::from(*o.chartab.add(c as usize) & 7)
+                    } else {
+                        emoji_cells(cur.ptr, c, cur.chr.len, o.emoji, width(c), emoji_like)
+                    }
+                };
+                if w == 2 && c >= 0x80 && o.wrap && reovim_in_win_border(col, o.width1, o.width2) {
+                    3
+                } else {
+                    w
+                }
+            };
+            let next = cur.ptr.add(cur.chr.len as usize);
+            cur = if *next < 0x80 {
+                char_info(next)
+            } else {
+                reovim_utfc_next_impl(cur, compose)
+            };
+            let total = i64::from(col) + i64::from(cells);
+            if total > i64::from(i32::MAX) {
+                return i32::MAX;
+            }
+            col = total as i32;
+        }
+        col
+    }
+}
+
+#[inline]
+unsafe fn emoji_cells(
+    p: *const u8,
+    code: i32,
+    len: i32,
+    emoji: bool,
+    cells: i32,
+    emoji_like: FirstCompose,
+) -> i32 {
+    // SAFETY: the sequence and optional selector are readable; callback obeys host rules.
+    unsafe {
+        if cells == 1
+            && emoji
+            && emoji_like(code)
+            && reovim_utf_ptr2char(p.add(len as usize)) == 0xfe0f
+        {
+            2
+        } else {
+            cells
+        }
+    }
+}
+
+/// Width of an already decoded non-ASCII sequence, including emoji presentation.
+///
+/// # Safety
+/// p and len identify the decoded character; code follows utf_ptr2CharInfo_impl.
+/// The string is terminated through a possible following variation selector.
+/// Callbacks implement Neovim's current option-dependent width/property rules.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_utf_cells(
+    p: *const u8,
+    code: i32,
+    len: i32,
+    emoji: bool,
+    ascii_width: unsafe extern "C" fn(i32) -> i32,
+    char_width: unsafe extern "C" fn(i32) -> i32,
+    emoji_like: unsafe extern "C" fn(i32) -> bool,
+) -> i32 {
+    // SAFETY: caller supplies a decoded sequence and valid width callbacks.
+    unsafe {
+        if code <= 0 {
+            return 4;
+        }
+        if code < 0x80 {
+            return ascii_width(code);
+        }
+        let cells = char_width(code);
+        emoji_cells(p, code, len, emoji, cells, emoji_like)
+    }
+}
+
+/// # Safety
+/// p is terminated through its first character and any emoji variation selector.
+/// Callbacks obey reovim_utf_cells' contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_utf_ptr2cells(
+    p: *const u8,
+    emoji: bool,
+    ascii_width: unsafe extern "C" fn(i32) -> i32,
+    char_width: unsafe extern "C" fn(i32) -> i32,
+    emoji_like: unsafe extern "C" fn(i32) -> bool,
+) -> i32 {
+    // SAFETY: caller provides terminated bytes and valid callbacks.
+    unsafe {
+        if *p < 0x80 {
+            return 1;
+        }
+        let len = lead_length(*p);
+        let code = reovim_utf_ptr2char_info(p, len);
+        reovim_utf_cells(
+            p,
+            code,
+            len as i32,
+            emoji,
+            ascii_width,
+            char_width,
+            emoji_like,
+        )
+    }
+}
+
+/// Display width with C's bounded length check and decoding semantics.
+///
+/// # Safety
+/// For positive size p is terminated through the first character and a possible
+/// variation selector: C can decode beyond size after its bounded length check.
+/// Callbacks obey reovim_utf_cells' contract. Nonpositive size reads no memory.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_utf_ptr2cells_len(
+    p: *const u8,
+    size: i32,
+    emoji: bool,
+    ascii_width: unsafe extern "C" fn(i32) -> i32,
+    char_width: unsafe extern "C" fn(i32) -> i32,
+    emoji_like: unsafe extern "C" fn(i32) -> bool,
+) -> i32 {
+    // SAFETY: caller supplies terminated input through the C decoding boundary.
+    unsafe {
+        if size <= 0 || *p < 0x80 {
+            return 1;
+        }
+        let lead = lead_length(*p);
+        let (len, code) = match decode_bounded(p, size as usize) {
+            Some((len, _)) if len < lead => return 1,
+            Some(decoded) => decoded,
+            None => decode_bounded(p, usize::MAX).unwrap(),
+        };
+        if len == 1 || code == 0 {
+            return 4;
+        }
+        if code < 0x80 {
+            return ascii_width(code);
+        }
+        let cells = char_width(code);
+        if cells == 1 && emoji && size as usize > len && emoji_like(code) {
+            let next = p.add(len);
+            let remaining = size as usize - len;
+            let lead = lead_length(*next);
+            let decoded = match decode_bounded(next, remaining) {
+                Some((len, _)) if len < lead => None,
+                Some(decoded) => Some(decoded),
+                None => decode_bounded(next, usize::MAX),
+            };
+            if let Some((_, 0xfe0f)) = decoded {
+                return 2;
+            }
+        }
+        cells
+    }
+}

@@ -1,33 +1,7 @@
 //! Preserve Neovim's byte traversal; Unicode/Arabic cluster rules stay in C.
+use crate::utf8::byte_length;
 use std::ffi::c_int;
 type Compose = unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool;
-
-#[inline]
-fn lead_length(byte: u8) -> usize {
-    match byte {
-        0xc0..=0xdf => 2,
-        0xe0..=0xef => 3,
-        0xf0..=0xf7 => 4,
-        0xf8..=0xfb => 5,
-        0xfc..=0xfd => 6,
-        _ => 1,
-    }
-}
-
-#[inline]
-unsafe fn byte_length(p: *const u8, remaining: usize) -> usize {
-    // SAFETY: caller supplies at least one byte; continuation reads are bounded
-    // by remaining and stop immediately on a NUL or invalid continuation.
-    unsafe {
-        let len = lead_length(*p);
-        for i in 1..len.min(remaining) {
-            if *p.add(i) & 0xc0 != 0x80 {
-                return 1;
-            }
-        }
-        len
-    }
-}
 
 #[inline]
 unsafe fn cluster_length<const BOUNDED: bool>(
