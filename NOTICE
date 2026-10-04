@@ -1,0 +1,605 @@
+rust-neovim
+Copyright rust-neovim contributors.
+
+rust-neovim is a Rust port of Neovim. It is licensed under the Apache License,
+Version 2.0 (see LICENSE), the same license as Neovim, except for the parts
+below that have a license of their own.
+
+Code written new for this project, which is not a translation of Neovim, Vim
+or a third-party library, may also be used under the MIT license (see
+LICENSE-MIT), at your option. Code translated from Neovim stays under
+Apache-2.0. Code translated from parts of Neovim that Neovim received under
+the Vim license stays under the Vim license, reproduced below.
+
+This product includes software developed by the Neovim contributors
+(https://neovim.io), Copyright Neovim contributors, licensed under the
+Apache License, Version 2.0. Neovim's license is in
+`third_party/neovim/LICENSE.txt` (`Neovim-LICENSE.txt` in the packages).
+
+
+FILES OF NEOVIM
+
+These files come from Neovim v0.12.6 (revision 779c3696):
+
+  - `runtime/`: `third_party/neovim/UPSTREAM.toml` lists each file with its
+    sha256, and the files that were changed here. Each changed file has a
+    notice of the change. The others are unchanged copies. They keep their own
+    `License:` headers and license files (for example `runtime/doc/uganda.txt`
+    and `runtime/pack/dist/opt/netrw/LICENSE.txt`).
+    Not from Neovim are `runtime/doc/rvim*.txt` and `runtime/lua/vim/rvim/`.
+    `scripts/gen_vim_syntax.lua` makes `runtime/syntax/vim/generated.vim` from
+    the lists in `spec/`.
+  - `spec/`: unchanged copies of files in `src/nvim/`. `spec/eval.lua` is that
+    of v0.12.5. `spec/version.txt` is a part of `CMakeLists.txt`, and
+    `spec/api/signatures.json` has the declarations of the functions in
+    `src/nvim/api/*.c`.
+  - `deps/`: from `cmake.deps/` and `cmake/Deps.cmake`. Each changed file has a
+    notice of the change. `deps/cmake/PatchLibuv.cmake` is not from Neovim.
+  - `scripts/gate/gate-cost-step/lsp.lua`: an unchanged copy of
+    `runtime/lua/vim/lsp.lua`.
+  - Some files in `tests/` and `docs/benchmarks/` have parts of Neovim's C
+    code, to compare the port with it.
+
+
+PORTED LIBRARIES
+
+These parts are translated from a library and keep its license. The
+notices are at the end of this file, or in the file named here.
+
+  - libmpack (`crates/base/src/mpack.rs`, `crates/lua/src/mpack/lua.rs`): MIT.
+  - libtermkey (`crates/edit/src/input/tui/termkey/`): MIT.
+  - libvterm (`crates/base/src/vterm/`): MIT.
+  - lua-cjson (`crates/lua/src/lua/json.rs`): MIT.
+  - LPeg (`crates/lpeg/`): MIT, see `crates/lpeg/LICENSE`. The crate began as
+    an adaptation of retex-lpeg 2.2.0, distributed under CC0-1.0
+    (https://gitlab.com/severin-lemaignan/retex).
+  - Luv (`crates/lua/src/lua/luv/`): Apache License, Version 2.0.
+  - libuv (`crates/base/src/uv_native/`): MIT.
+  - fzy (`crates/display/src/fuzzy.rs`): MIT.
+  - khash of klib (`crates/core/src/foundations/map_tables.rs` and
+    `map_retired.rs`, translated from Neovim's map.c): MIT.
+  - kbtree of klib (`crates/base/src/marktree.rs`): BSD-2-Clause.
+  - NetBSD libterminfo (`crates/ui/src/terminfo.rs`): BSD-2-Clause.
+  - Henry Spencer's regular expressions, changed for Vim
+    (`crates/text/src/regex_engine/bt.rs` and `bt/execution.rs`): the license
+    in the notice.
+  - ncurses: Neovim made the terminal descriptions in
+    `crates/ui/src/terminfo/retired.rs` from its terminfo database. The
+    compiled entries in `tests/fixtures/terminfo/` come from it too. See
+    `third_party/ncurses/COPYING`.
+  - `qsort` and `heapsort` of Apple's Libc, from BSD
+    (`crates/base/src/c_sort.rs`): BSD-3-Clause, the notices are in the file.
+  - utf8proc (`crates/base/src/utf8proc.rs`, `crates/base/src/utf8proc/`,
+    `crates/base/data/utf8proc_2_11_3.bin`): MIT, see
+    `third_party/utf8proc/LICENSE.md`. The tables come from the Unicode data
+    files, which are under the Unicode license: see
+    `third_party/unicode/license.txt`.
+  - unibilium (`crates/ui/src/terminfo/reader.rs`): LGPL-3.0-or-later, see
+    `third_party/unibilium/`: LICENSE, LGPLv3 and GPLv3.
+  - xdiff (`crates/xdiff/`): LGPL-2.1-or-later, see `crates/xdiff/COPYING`.
+    `crates/xdiff/src/histogram.rs` is under the Eclipse Distribution License
+    v1.0 (BSD-3-Clause).
+
+
+LINKED AND BUNDLED LIBRARIES
+
+LuaJIT, Tree-sitter and the Tree-sitter parsers are linked or bundled
+unchanged. libuv is linked with one change, `deps/cmake/PatchLibuv.cmake`.
+Their license files are in `licenses/` of each package. The memory allocator
+mimalloc is under the MIT license, see `third_party/mimalloc/LICENSE`. The
+other Rust crates of the packages are listed in `Cargo.lock`. They are under
+permissive licenses: MIT, Apache-2.0, Zlib and Unicode-3.0.
+
+rust-neovim is an independent project. It is not affiliated with or endorsed by
+the Neovim or Vim projects.
+
+
+NOTICES OF THE PORTED LIBRARIES
+
+Copied unchanged from the files named, without the comment marks.
+
+---- libmpack, from its LICENSE-MIT ----
+
+Copyright (c) 2016 Thiago de Arruda
+
+Permission is hereby granted, free of charge, to any person
+obtaining a copy of this software and associated documentation
+files (the "Software"), to deal in the Software without
+restriction, including without limitation the rights to use,
+copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+---- libtermkey, from its LICENSE ----
+
+The MIT License
+
+Copyright (c) 2007-2011 Paul Evans <leonerd@leonerd.org.uk>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+---- libvterm, from its LICENSE ----
+
+Copyright (c) 2008 Paul Evans <leonerd@leonerd.org.uk>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+---- lua-cjson, from lua_cjson.c ----
+
+Copyright (c) 2010-2012  Mark Pulford <mark@kyne.com.au>
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+---- fzy, from Neovim's fuzzy.c ----
+
+Portions of this file are adapted from fzy (https://github.com/jhawthorn/fzy)
+Original code:
+  Copyright (c) 2014 John Hawthorn
+  Licensed under the MIT License.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+---- khash, from khash.h of klib ----
+
+Copyright (c) 2008, 2009, 2011 by Attractive Chaos <attractor@live.co.uk>
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---- kbtree, from Neovim's marktree.c ----
+
+Copyright notice for kbtree (included in heavily modified form):
+
+Copyright 1997-1999, 2001, John-Mark Gurney.
+          2008-2009, Attractive Chaos <attractor@live.co.uk>
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGE.
+
+Changes done by by the neovim project follow the Apache v2 license available
+at the repo root.
+
+---- NetBSD libterminfo, from Neovim's terminfo.c ----
+
+Copyright (c) 2009, 2011, 2013 The NetBSD Foundation, Inc.
+
+This code is derived from software contributed to The NetBSD Foundation
+by Roy Marples.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+---- The backtracking regular expressions, from Neovim's regexp.c ----
+
+Backtracking regular expression implementation.
+
+NOTICE:
+
+This is NOT the original regular expression code as written by Henry
+Spencer.  This code has been modified specifically for use with the VIM
+editor, and should not be used separately from Vim.  If you want a good
+regular expression library, get the original code.  The copyright notice
+that follows is from the original.
+
+END NOTICE
+
+     Copyright (c) 1986 by University of Toronto.
+     Written by Henry Spencer.  Not derived from licensed software.
+
+     Permission is granted to anyone to use this software for any
+     purpose on any computer system, and to redistribute it freely,
+     subject to the following restrictions:
+
+     1. The author is not responsible for the consequences of use of
+             this software, no matter how awful, even if they arise
+             from defects in it.
+
+     2. The origin of this software must not be misrepresented, either
+             by explicit claim or by omission.
+
+     3. Altered versions must be plainly marked as such, and must not
+             be misrepresented as being the original software.
+
+Beware that some of this code is subtly aware of the way operator
+precedence is structured in regular expressions.  Serious changes in
+regular-expression syntax might require a total rethink.
+
+Changes have been made by Tony Andrews, Olaf 'Rhialto' Seibert, Robert
+Webb, Ciaran McCreesh and Bram Moolenaar.
+Named character class support added by Walter Briscoe (1998 Jul 01)
+
+---- xdiff, from xdiff.h ----
+
+LibXDiff by Davide Libenzi ( File Differential Library )
+Copyright (C) 2003  Davide Libenzi
+
+This library is free software; you can redistribute it and/or
+modify it under the terms of the GNU Lesser General Public
+License as published by the Free Software Foundation; either
+version 2.1 of the License, or (at your option) any later version.
+
+This library is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+Lesser General Public License for more details.
+
+You should have received a copy of the GNU Lesser General Public
+License along with this library; if not, see
+<http://www.gnu.org/licenses/>.
+
+Davide Libenzi <davidel@xmailserver.org>
+
+---- The histogram of xdiff, from xhistogram.c ----
+
+Copyright (C) 2010, Google Inc.
+and other copyright owners as documented in JGit's IP log.
+
+This program and the accompanying materials are made available
+under the terms of the Eclipse Distribution License v1.0 which
+accompanies this distribution, is reproduced below, and is
+available at http://www.eclipse.org/org/documents/edl-v10.php
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or
+without modification, are permitted provided that the following
+conditions are met:
+
+- Redistributions of source code must retain the above copyright
+  notice, this list of conditions and the following disclaimer.
+
+- Redistributions in binary form must reproduce the above
+  copyright notice, this list of conditions and the following
+  disclaimer in the documentation and/or other materials provided
+  with the distribution.
+
+- Neither the name of the Eclipse Foundation, Inc. nor the
+  names of its contributors may be used to endorse or promote
+  products derived from this software without specific prior
+  written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND
+CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
+ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+---- unibilium, from unibilium.c ----
+
+Copyright 2008, 2010, 2012, 2013, 2015 Lukas Mai.
+
+This file is part of unibilium.
+
+Unibilium is free software: you can redistribute it and/or modify
+it under the terms of the GNU Lesser General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+Unibilium is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Lesser General Public License for more details.
+
+You should have received a copy of the GNU Lesser General Public License
+along with unibilium.  If not, see <http://www.gnu.org/licenses/>.
+
+---- libuv, from its LICENSE ----
+
+Copyright (c) 2015-present libuv project contributors.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to
+deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
+
+---- libuv, from uv.h ----
+
+Copyright Joyent, Inc. and other Node contributors. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to
+deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
+
+---- luv, from luv.c ----
+
+Copyright 2014 The Luvit Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+
+The following is Neovim's own notice for Vim-licensed parts and externally
+maintained libraries, reproduced unchanged:
+
+
+The above license applies to all parts of Neovim except (1) parts that were
+contributed under the Vim license and (2) externally maintained libraries.
+
+The externally maintained libraries used by Neovim are:
+
+  - Klib: a Generic Library in C. MIT/X11 license.
+  - Lua: MIT license
+  - LuaJIT: a Just-In-Time Compiler for Lua. Copyright Mike Pall. MIT license.
+  - Luv: Apache 2.0 license
+  - gettext
+  - libiconv
+  - libmpack: MIT license
+  - libtermkey: MIT license
+  - libuv. Copyright Joyent, Inc. and other Node contributors. Node.js license.
+  - libvterm: MIT license
+  - lua-bitop: MIT license
+  - lua-cjson: MIT license
+  - lua-compat: MIT license
+  - lua-inspect: MIT license
+  - lua-lpeg: MIT license
+  - tree-sitter: MIT license
+  - xdiff: LGPL v2
+  - (Deprecated) unibilium: LGPL v3
+
+====
+
+Any parts of Neovim that were contributed under the Vim license are licensed
+under the Vim license unless the copyright holder gave permission to license
+those contributions under the Apache 2.0 license.
+
+The Vim license follows:
+
+VIM LICENSE
+
+I)  There are no restrictions on distributing unmodified copies of Vim except
+    that they must include this license text.  You can also distribute
+    unmodified parts of Vim, likewise unrestricted except that they must
+    include this license text.  You are also allowed to include executables
+    that you made from the unmodified Vim sources, plus your own usage
+    examples and Vim scripts.
+
+II) It is allowed to distribute a modified (or extended) version of Vim,
+    including executables and/or source code, when the following four
+    conditions are met:
+    1) This license text must be included unmodified.
+    2) The modified Vim must be distributed in one of the following five ways:
+       a) If you make changes to Vim yourself, you must clearly describe in
+	  the distribution how to contact you.  When the maintainer asks you
+	  (in any way) for a copy of the modified Vim you distributed, you
+	  must make your changes, including source code, available to the
+	  maintainer without fee.  The maintainer reserves the right to
+	  include your changes in the official version of Vim.  What the
+	  maintainer will do with your changes and under what license they
+	  will be distributed is negotiable.  If there has been no negotiation
+	  then this license, or a later version, also applies to your changes.
+	  The current maintainers are listed here: https://github.com/orgs/vim/people.
+	  If this changes it will be announced in appropriate places (most likely
+	  vim.sf.net, www.vim.org and/or comp.editors).  When it is completely
+	  impossible to contact the maintainer, the obligation to send him
+	  your changes ceases.  Once the maintainer has confirmed that he has
+	  received your changes they will not have to be sent again.
+       b) If you have received a modified Vim that was distributed as
+	  mentioned under a) you are allowed to further distribute it
+	  unmodified, as mentioned at I).  If you make additional changes the
+	  text under a) applies to those changes.
+       c) Provide all the changes, including source code, with every copy of
+	  the modified Vim you distribute.  This may be done in the form of a
+	  context diff.  You can choose what license to use for new code you
+	  add.  The changes and their license must not restrict others from
+	  making their own changes to the official version of Vim.
+       d) When you have a modified Vim which includes changes as mentioned
+	  under c), you can distribute it without the source code for the
+	  changes if the following three conditions are met:
+	  - The license that applies to the changes permits you to distribute
+	    the changes to the Vim maintainer without fee or restriction, and
+	    permits the Vim maintainer to include the changes in the official
+	    version of Vim without fee or restriction.
+	  - You keep the changes for at least three years after last
+	    distributing the corresponding modified Vim.  When the maintainer
+	    or someone who you distributed the modified Vim to asks you (in
+	    any way) for the changes within this period, you must make them
+	    available to him.
+	  - You clearly describe in the distribution how to contact you.  This
+	    contact information must remain valid for at least three years
+	    after last distributing the corresponding modified Vim, or as long
+	    as possible.
+       e) When the GNU General Public License (GPL) applies to the changes,
+	  you can distribute the modified Vim under the GNU GPL version 2 or
+	  any later version.
+    3) A message must be added, at least in the output of the ":version"
+       command and in the intro screen, such that the user of the modified Vim
+       is able to see that it was modified.  When distributing as mentioned
+       under 2)e) adding the message is only required for as far as this does
+       not conflict with the license used for the changes.
+    4) The contact information as required under 2)a) and 2)d) must not be
+       removed or changed, except that the person himself can make
+       corrections.
+
+III) If you distribute a modified version of Vim, you are encouraged to use
+     the Vim license for your changes and make them available to the
+     maintainer, including the source code.  The preferred way to do this is
+     by e-mail or by uploading the files to a server and e-mailing the URL.
+     If the number of changes is small (e.g., a modified Makefile) e-mailing a
+     context diff will do.  The e-mail address to be used is
+     <maintainer@vim.org>
+
+IV)  It is not allowed to remove this license from the distribution of the Vim
+     sources, parts of it or from a modified version.  You may use this
+     license for previous Vim releases instead of the license that they came
+     with, at your option.
+
+====
+
+In addition, different license conditions may apply to some runtime files
+included with Vim; these will be specified in the header of each respective
+file.
