@@ -151,7 +151,7 @@ pub unsafe extern "C" fn reovim_composinglike(
 }
 
 // The first decode is reused by both width calculation and cluster traversal.
-#[inline]
+#[inline(always)]
 pub(crate) unsafe fn decoded_cluster<const BOUNDED: bool>(
     p: *const u8,
     size: usize,

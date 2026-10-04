@@ -1,11 +1,16 @@
 //! Incremental replacements for Neovim's C core. The C ABI stays unchanged.
 
+pub mod command;
+pub mod format;
 pub mod grapheme;
 pub mod grid;
 pub mod hashtab;
 pub mod highlight;
+pub mod paths;
 pub mod render;
 pub mod search;
+pub mod text;
+pub mod text_unicode;
 pub mod unicode;
 pub mod utf8;
 
