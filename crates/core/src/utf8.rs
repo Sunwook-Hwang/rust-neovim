@@ -42,7 +42,7 @@ pub unsafe extern "C" fn reovim_utf_ptr2char(p: *const u8) -> c_int {
         if len == 1 {
             return first.into();
         }
-        let code = reovim_utf_ptr2char_info(p, len);
+        let code = decode(p, len);
         if code < 0 { first.into() } else { code }
     }
 }
@@ -55,6 +55,12 @@ pub unsafe extern "C" fn reovim_utf_ptr2char(p: *const u8) -> c_int {
 /// invalid lead with len 0 or 1 requires a readable second byte.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utf_ptr2char_info(p: *const u8, len: usize) -> i32 {
+    // SAFETY: caller provides a valid length and the readable decoding boundary.
+    unsafe { decode(p, len) }
+}
+
+#[inline(always)]
+pub(crate) unsafe fn decode(p: *const u8, len: usize) -> i32 {
     const CORRECTIONS: [u32; 7] = [
         1 << 31,
         1 << 31,

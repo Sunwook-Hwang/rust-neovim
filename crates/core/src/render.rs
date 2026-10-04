@@ -1,5 +1,5 @@
 //! Screen characters and fast line widths; window ownership and Unicode rules stay in C.
-use crate::utf8::{lead_length, reovim_utf_ptr2char, reovim_utf_ptr2char_info};
+use crate::utf8::{byte_length, decode, lead_length, reovim_utf_ptr2char};
 type ComposeCodes = unsafe extern "C" fn(i32, i32, *mut i32) -> bool;
 type FirstCompose = unsafe extern "C" fn(i32) -> bool;
 type Store = unsafe extern "C" fn(*const u8, usize) -> u32;
@@ -7,7 +7,7 @@ type Store = unsafe extern "C" fn(*const u8, usize) -> u32;
 // Decode and validate together: each continuation byte is visited once.
 // None means a truncated character; an invalid continuation returns the lead.
 #[inline]
-unsafe fn decode_bounded(p: *const u8, remaining: usize) -> Option<(usize, i32)> {
+pub(crate) unsafe fn decode_bounded(p: *const u8, remaining: usize) -> Option<(usize, i32)> {
     // SAFETY: caller supplies remaining readable bytes or an earlier NUL.
     unsafe {
         let first = *p;
@@ -123,6 +123,62 @@ pub unsafe extern "C" fn reovim_utfc_ptr2schar(
     }
 }
 
+/// Decode a draw-line cluster once, returning its full byte length and glyph.
+/// The glyph keeps the bounded prefix while traversal continues past that prefix.
+///
+/// # Safety
+/// p is NUL-terminated through the complete cluster; its byte length fits i32.
+/// length/firstc are distinct writable outputs. Callbacks obey screen-character contracts.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_utfc_decode(
+    p: *const u8,
+    length: *mut i32,
+    firstc: *mut i32,
+    first_compose: FirstCompose,
+    compose: ComposeCodes,
+    store: Store,
+) -> u32 {
+    // SAFETY: caller supplies terminated bytes, writable outputs and valid callbacks.
+    unsafe {
+        let (mut len, mut previous) = decode_bounded(p, usize::MAX).unwrap();
+        *firstc = previous;
+        if *p == 0 {
+            *length = 0;
+            return 0;
+        }
+        if len == 1 && *p >= 0x80 {
+            *length = 1;
+            return 0;
+        }
+        let first = previous >= 0x80 && first_compose(previous);
+        let max = 31 - usize::from(first);
+        let mut prefix = len;
+        let mut prefix_open = true;
+        let mut state = 0;
+        while *p.add(len) >= 0x80 {
+            let next_ptr = p.add(len);
+            let remaining = max.saturating_sub(len);
+            // Only the rare prefix boundary needs a bounded recheck. An invalid
+            // continuation beyond the prefix must not admit its lead byte.
+            prefix_open = prefix_open
+                && remaining > 0
+                && (lead_length(*next_ptr) <= remaining
+                    || byte_length(next_ptr, remaining) <= remaining);
+            let (next_len, next) = decode_bounded(next_ptr, usize::MAX).unwrap();
+            if !compose(previous, next, &mut state) {
+                break;
+            }
+            previous = next;
+            len += next_len;
+            if prefix_open {
+                prefix = len;
+            }
+        }
+        *length = len as i32;
+        store_first(p, prefix, first, store)
+    }
+}
+
 /// # Safety
 /// `p` must be terminated or readable through the specified cluster's len bytes
 /// and any decoding boundary. len is nonnegative. Callbacks obey the above contract.
@@ -176,7 +232,7 @@ unsafe fn char_info(p: *mut u8) -> StrCharInfo {
         let value = if first < 0x80 {
             first.into()
         } else {
-            reovim_utf_ptr2char_info(p, len)
+            decode(p, len)
         };
         StrCharInfo {
             ptr: p,
@@ -205,7 +261,7 @@ pub unsafe extern "C" fn reovim_utfc_next_impl(
         let mut state = 0;
         loop {
             let len = lead_length(*p);
-            let value = reovim_utf_ptr2char_info(p, len);
+            let value = decode(p, len);
             if !compose(previous, value, &mut state) {
                 return StrCharInfo {
                     ptr: p,
@@ -287,6 +343,43 @@ pub unsafe extern "C" fn reovim_linesize_fast(
     compose: ComposeCodes,
     emoji_like: FirstCompose,
 ) -> i32 {
+    // SAFETY: all inputs and callbacks obey the exported contract.
+    unsafe {
+        linesize_loop(line, start, limit, options, compose, |p, c, len| {
+            emoji_cells(p, c, len, (*options).emoji, width(c), emoji_like)
+        })
+    }
+}
+
+/// # Safety
+/// The line/options obey reovim_linesize_fast's traversal contract; width_options
+/// has readable tables and property/compose implement the host Unicode rules.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_linesize_unicode(
+    line: *mut u8,
+    start: i32,
+    limit: i32,
+    options: *const LineOptions,
+    width_options: *const crate::unicode::WidthOptions,
+    property: crate::unicode::Property,
+    compose: ComposeCodes,
+) -> i32 {
+    // SAFETY: caller supplies valid line, option snapshots and callbacks.
+    unsafe {
+        linesize_loop(line, start, limit, options, compose, |p, c, len| {
+            crate::unicode::decoded_cells(p, c, len, &*width_options, property)
+        })
+    }
+}
+
+unsafe fn linesize_loop<F: FnMut(*const u8, i32, i32) -> i32>(
+    line: *mut u8,
+    start: i32,
+    limit: i32,
+    options: *const LineOptions,
+    compose: ComposeCodes,
+    mut width: F,
+) -> i32 {
     // SAFETY: caller supplies valid line, options, and callbacks.
     unsafe {
         let o = &*options;
@@ -334,7 +427,7 @@ pub unsafe extern "C" fn reovim_linesize_fast(
                     } else if c < 0x80 {
                         i32::from(*o.chartab.add(c as usize) & 7)
                     } else {
-                        emoji_cells(cur.ptr, c, cur.chr.len, o.emoji, width(c), emoji_like)
+                        width(cur.ptr, c, cur.chr.len)
                     }
                 };
                 if w == 2 && c >= 0x80 && o.wrap && reovim_in_win_border(col, o.width1, o.width2) {
@@ -428,7 +521,7 @@ pub unsafe extern "C" fn reovim_utf_ptr2cells(
             return 1;
         }
         let len = lead_length(*p);
-        let code = reovim_utf_ptr2char_info(p, len);
+        let code = decode(p, len);
         reovim_utf_cells(
             p,
             code,
