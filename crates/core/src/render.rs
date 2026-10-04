@@ -46,11 +46,11 @@ pub(crate) unsafe fn decode_bounded(p: *const u8, remaining: usize) -> Option<(u
 }
 
 #[inline]
-unsafe fn screen_cluster(
+unsafe fn screen_cluster<C: FnMut(i32, i32, *mut i32) -> bool>(
     p: *const u8,
     max: usize,
     decoded: (usize, i32),
-    compose: ComposeCodes,
+    mut compose: C,
 ) -> usize {
     // SAFETY: max is at least 30; the first character fits, and later reads are bounded.
     unsafe {
@@ -109,6 +109,40 @@ pub unsafe extern "C" fn reovim_utfc_ptr2schar(
     compose: ComposeCodes,
     store: Store,
 ) -> u32 {
+    // SAFETY: caller supplies the host input, outputs and callbacks.
+    unsafe { ptr2schar(p, firstc, first_compose, |a, b, s| compose(a, b, s), store) }
+}
+
+/// # Safety
+/// Same host input/output contract as reovim_utfc_ptr2schar; breaks implements utf8proc.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_utfc_ptr2schar_direct(
+    p: *const u8,
+    firstc: *mut i32,
+    first_compose: FirstCompose,
+    breaks: crate::grapheme::Break,
+    arabic: bool,
+    store: Store,
+) -> u32 {
+    // SAFETY: caller supplies the host input, outputs and Unicode predicate.
+    unsafe {
+        ptr2schar(
+            p,
+            firstc,
+            first_compose,
+            |a, b, s| crate::grapheme::composes(a, b, s, breaks, arabic),
+            store,
+        )
+    }
+}
+
+unsafe fn ptr2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
+    p: *const u8,
+    firstc: *mut i32,
+    first_compose: FirstCompose,
+    compose: C,
+    store: Store,
+) -> u32 {
     // SAFETY: caller provides terminated input and valid callbacks/output.
     unsafe {
         let decoded = decode_bounded(p, usize::MAX).unwrap();
@@ -136,6 +170,52 @@ pub unsafe extern "C" fn reovim_utfc_decode(
     firstc: *mut i32,
     first_compose: FirstCompose,
     compose: ComposeCodes,
+    store: Store,
+) -> u32 {
+    // SAFETY: caller supplies terminated bytes, outputs and callbacks.
+    unsafe {
+        decode_cluster(
+            p,
+            length,
+            firstc,
+            first_compose,
+            |a, b, s| compose(a, b, s),
+            store,
+        )
+    }
+}
+
+/// # Safety
+/// Same readable inputs and outputs as reovim_utfc_decode; breaks is utf8proc's predicate.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_utfc_decode_direct(
+    p: *const u8,
+    length: *mut i32,
+    firstc: *mut i32,
+    first_compose: FirstCompose,
+    breaks: crate::grapheme::Break,
+    arabic: bool,
+    store: Store,
+) -> u32 {
+    // SAFETY: caller supplies the host rules and valid terminated input/outputs.
+    unsafe {
+        decode_cluster(
+            p,
+            length,
+            firstc,
+            first_compose,
+            |a, b, s| crate::grapheme::composes(a, b, s, breaks, arabic),
+            store,
+        )
+    }
+}
+
+unsafe fn decode_cluster<C: FnMut(i32, i32, *mut i32) -> bool>(
+    p: *const u8,
+    length: *mut i32,
+    firstc: *mut i32,
+    first_compose: FirstCompose,
+    mut compose: C,
     store: Store,
 ) -> u32 {
     // SAFETY: caller supplies terminated bytes, writable outputs and valid callbacks.
@@ -189,6 +269,52 @@ pub unsafe extern "C" fn reovim_utfc_ptrlen2schar(
     firstc: *mut i32,
     first_compose: FirstCompose,
     compose: ComposeCodes,
+    store: Store,
+) -> u32 {
+    // SAFETY: caller supplies the host input, outputs and callbacks.
+    unsafe {
+        ptrlen2schar(
+            p,
+            len,
+            firstc,
+            first_compose,
+            |a, b, s| compose(a, b, s),
+            store,
+        )
+    }
+}
+
+/// # Safety
+/// Same host input/output contract as reovim_utfc_ptrlen2schar; breaks implements utf8proc.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_utfc_ptrlen2schar_direct(
+    p: *const u8,
+    len: i32,
+    firstc: *mut i32,
+    first_compose: FirstCompose,
+    breaks: crate::grapheme::Break,
+    arabic: bool,
+    store: Store,
+) -> u32 {
+    // SAFETY: caller supplies the host input, outputs and Unicode predicate.
+    unsafe {
+        ptrlen2schar(
+            p,
+            len,
+            firstc,
+            first_compose,
+            |a, b, s| crate::grapheme::composes(a, b, s, breaks, arabic),
+            store,
+        )
+    }
+}
+
+unsafe fn ptrlen2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
+    p: *const u8,
+    len: i32,
+    firstc: *mut i32,
+    first_compose: FirstCompose,
+    compose: C,
     store: Store,
 ) -> u32 {
     // SAFETY: caller provides readable input, valid length and callbacks/output.
@@ -253,6 +379,30 @@ unsafe fn char_info(p: *mut u8) -> StrCharInfo {
 pub unsafe extern "C" fn reovim_utfc_next_impl(
     cur: StrCharInfo,
     compose: ComposeCodes,
+) -> StrCharInfo {
+    // SAFETY: caller supplies the host traversal contract.
+    unsafe { next_impl(cur, &mut |a, b, s| compose(a, b, s)) }
+}
+
+/// # Safety
+/// Same malformed-input traversal contract as reovim_utfc_next_impl; breaks is utf8proc.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_utfc_next_direct(
+    cur: StrCharInfo,
+    breaks: crate::grapheme::Break,
+    arabic: bool,
+) -> StrCharInfo {
+    // SAFETY: caller supplies readable traversal positions and host predicate.
+    unsafe {
+        next_impl(cur, &mut |a, b, s| {
+            crate::grapheme::composes(a, b, s, breaks, arabic)
+        })
+    }
+}
+
+unsafe fn next_impl<C: FnMut(i32, i32, *mut i32) -> bool>(
+    cur: StrCharInfo,
+    compose: &mut C,
 ) -> StrCharInfo {
     // SAFETY: input and callback satisfy Neovim's next-character contract.
     unsafe {
@@ -345,15 +495,20 @@ pub unsafe extern "C" fn reovim_linesize_fast(
 ) -> i32 {
     // SAFETY: all inputs and callbacks obey the exported contract.
     unsafe {
-        linesize_loop(line, start, limit, options, compose, |p, c, len| {
-            emoji_cells(p, c, len, (*options).emoji, width(c), emoji_like)
-        })
+        linesize_loop(
+            line,
+            start,
+            limit,
+            options,
+            |a, b, s| compose(a, b, s),
+            |p, c, len| emoji_cells(p, c, len, (*options).emoji, width(c), emoji_like),
+        )
     }
 }
 
 /// # Safety
 /// The line/options obey reovim_linesize_fast's traversal contract; width_options
-/// has readable tables and property/compose implement the host Unicode rules.
+/// has readable tables; property/breaks implement the host Unicode rules.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_linesize_unicode(
     line: *mut u8,
@@ -362,22 +517,31 @@ pub unsafe extern "C" fn reovim_linesize_unicode(
     options: *const LineOptions,
     width_options: *const crate::unicode::WidthOptions,
     property: crate::unicode::Property,
-    compose: ComposeCodes,
+    breaks: crate::grapheme::Break,
+    arabic: bool,
 ) -> i32 {
     // SAFETY: caller supplies valid line, option snapshots and callbacks.
     unsafe {
-        linesize_loop(line, start, limit, options, compose, |p, c, len| {
-            crate::unicode::decoded_cells(p, c, len, &*width_options, property)
-        })
+        linesize_loop(
+            line,
+            start,
+            limit,
+            options,
+            |a, b, s| crate::grapheme::composes(a, b, s, breaks, arabic),
+            |p, c, len| crate::unicode::decoded_cells(p, c, len, &*width_options, property),
+        )
     }
 }
 
-unsafe fn linesize_loop<F: FnMut(*const u8, i32, i32) -> i32>(
+unsafe fn linesize_loop<
+    F: FnMut(*const u8, i32, i32) -> i32,
+    C: FnMut(i32, i32, *mut i32) -> bool,
+>(
     line: *mut u8,
     start: i32,
     limit: i32,
     options: *const LineOptions,
-    compose: ComposeCodes,
+    mut compose: C,
     mut width: F,
 ) -> i32 {
     // SAFETY: caller supplies valid line, options, and callbacks.
@@ -440,7 +604,7 @@ unsafe fn linesize_loop<F: FnMut(*const u8, i32, i32) -> i32>(
             cur = if *next < 0x80 {
                 char_info(next)
             } else {
-                reovim_utfc_next_impl(cur, compose)
+                next_impl(cur, &mut compose)
             };
             let total = i64::from(col) + i64::from(cells);
             if total > i64::from(i32::MAX) {

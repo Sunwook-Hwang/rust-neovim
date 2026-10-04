@@ -348,13 +348,36 @@ pub unsafe extern "C" fn reovim_unicode_ptr2cells_len(
     o: *const WidthOptions,
     property: Property,
 ) -> i32 {
+    // SAFETY: caller supplies the terminated decoding boundary and option tables.
+    unsafe {
+        if size <= 0 || *p < 128 {
+            return 1;
+        }
+        bounded_cells(
+            p,
+            size,
+            &*o,
+            property,
+            crate::render::decode_bounded(p, size as usize),
+        )
+    }
+}
+
+#[inline]
+unsafe fn bounded_cells(
+    p: *const u8,
+    size: i32,
+    o: &WidthOptions,
+    property: Property,
+    first: Option<(usize, i32)>,
+) -> i32 {
     // SAFETY: caller supplies C's terminated decoding boundary and valid options.
     unsafe {
         if size <= 0 || *p < 128 {
             return 1;
         }
         let lead = lead_length(*p);
-        let (len, c) = match crate::render::decode_bounded(p, size as usize) {
+        let (len, c) = match first {
             Some((len, _)) if len < lead => return 1,
             Some(value) => value,
             None => crate::render::decode_bounded(p, usize::MAX).unwrap(),
@@ -362,7 +385,6 @@ pub unsafe extern "C" fn reovim_unicode_ptr2cells_len(
         if len == 1 || c == 0 {
             return 4;
         }
-        let o = &*o;
         if c < 128 {
             return i32::from(*o.chartab.add(c as usize) & 7);
         }
@@ -420,5 +442,73 @@ pub unsafe extern "C" fn reovim_mb_class(
             };
         }
         reovim_utf_class(crate::utf8::reovim_utf_ptr2char(p), chartab, property)
+    }
+}
+
+/// # Safety
+/// p is NUL-terminated and readable through C's optional selector probes. When
+/// bounded, size <= i32::MAX. Options/property/breaks obey the host contracts.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_string_cells(
+    p: *const u8,
+    size: usize,
+    bounded: bool,
+    o: *const WidthOptions,
+    property: Property,
+    breaks: crate::grapheme::Break,
+    arabic: bool,
+) -> usize {
+    // SAFETY: caller supplies terminated input, bounds, option tables and callbacks.
+    unsafe {
+        if bounded {
+            string_cells::<true>(p, size, &*o, property, breaks, arabic)
+        } else {
+            string_cells::<false>(p, usize::MAX, &*o, property, breaks, arabic)
+        }
+    }
+}
+
+unsafe fn string_cells<const BOUNDED: bool>(
+    mut p: *const u8,
+    mut remaining: usize,
+    o: &WidthOptions,
+    property: Property,
+    breaks: crate::grapheme::Break,
+    arabic: bool,
+) -> usize {
+    // SAFETY: input stays terminated; bounded cluster reads respect remaining.
+    unsafe {
+        let mut total = 0usize;
+        while remaining > 0 && *p != 0 {
+            // ASCII still starts a cluster with following non-ASCII combining marks.
+            while *p > 0 && *p < 128 && remaining > 0 && *p.add(1) < 128 {
+                total = total.wrapping_add(1);
+                p = p.add(1);
+                remaining -= 1;
+            }
+            if remaining == 0 || *p == 0 {
+                break;
+            }
+            let first = crate::render::decode_bounded(p, remaining);
+            let cells = if BOUNDED {
+                bounded_cells(p, remaining as i32, o, property, first)
+            } else if *p < 128 {
+                1
+            } else {
+                let (len, c) = first.unwrap();
+                if len == 1 {
+                    4
+                } else {
+                    decoded_cells(p, c, len as i32, o, property)
+                }
+            };
+            total = total.wrapping_add(cells as usize);
+            let len = first.map_or(1, |first| {
+                crate::grapheme::decoded_cluster::<BOUNDED>(p, remaining, first, breaks, arabic)
+            });
+            p = p.add(len);
+            remaining -= len;
+        }
+        total
     }
 }

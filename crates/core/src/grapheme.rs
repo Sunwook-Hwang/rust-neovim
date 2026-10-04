@@ -1,4 +1,4 @@
-//! Preserve Neovim's byte traversal; Unicode/Arabic cluster rules stay in C.
+//! Neovim byte clusters with borrowed utf8proc rules and option snapshots.
 use crate::utf8::byte_length;
 use std::ffi::c_int;
 type Compose = unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool;
@@ -80,6 +80,138 @@ pub unsafe extern "C" fn reovim_utfc_ptr2len_len(
     }
     // SAFETY: the caller supplies a bounded/terminated string and callback.
     unsafe { cluster_length::<true>(p, size as usize, compose) }
+}
+
+/// utf8proc's stateful break predicate. The state pointer may be null.
+pub type Break = unsafe extern "C" fn(i32, i32, *mut i32) -> bool;
+
+#[inline(always)]
+fn maycombine(two: i32, arabic: bool) -> bool {
+    arabic && matches!(two, 0x0622 | 0x0623 | 0x0625 | 0x0627)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn reovim_arabic_maycombine(two: i32, arabic: bool) -> bool {
+    maycombine(two, arabic)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn reovim_arabic_combine(one: i32, two: i32, arabic: bool) -> bool {
+    one == 0x0644 && maycombine(two, arabic)
+}
+
+#[inline(always)]
+pub(crate) unsafe fn composes(
+    first: i32,
+    second: i32,
+    state: *mut i32,
+    breaks: Break,
+    arabic: bool,
+) -> bool {
+    // SAFETY: the host predicate accepts these codes and the caller's state.
+    unsafe { !breaks(first, second, state) || (first == 0x0644 && maycombine(second, arabic)) }
+}
+
+/// # Safety
+/// breaks implements utf8proc with a nullable state pointer and does not retain it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_iscomposing(
+    first: i32,
+    second: i32,
+    state: *mut i32,
+    breaks: Break,
+    arabic: bool,
+) -> bool {
+    // SAFETY: caller supplies the host predicate and valid optional state.
+    unsafe { composes(first, second, state, breaks, arabic) }
+}
+
+/// # Safety
+/// first/second are terminated through their first decoding boundary; breaks and
+/// state obey reovim_iscomposing's contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_composinglike(
+    first: *const u8,
+    second: *const u8,
+    state: *mut i32,
+    breaks: Break,
+    arabic: bool,
+) -> bool {
+    // SAFETY: caller supplies readable character boundaries and valid callback.
+    unsafe {
+        *second >= 128
+            && composes(
+                crate::utf8::reovim_utf_ptr2char(first),
+                crate::utf8::reovim_utf_ptr2char(second),
+                state,
+                breaks,
+                arabic,
+            )
+    }
+}
+
+// The first decode is reused by both width calculation and cluster traversal.
+#[inline]
+pub(crate) unsafe fn decoded_cluster<const BOUNDED: bool>(
+    p: *const u8,
+    size: usize,
+    first: (usize, i32),
+    breaks: Break,
+    arabic: bool,
+) -> usize {
+    // SAFETY: caller supplies the first decode and bounded/terminated bytes.
+    unsafe {
+        let (mut len, mut previous) = first;
+        if len == 1 && *p >= 128 {
+            return 1;
+        }
+        let mut state = 0;
+        while len < size && *p.add(len) >= 128 {
+            let Some((next_len, next)) = crate::render::decode_bounded(
+                p.add(len),
+                if BOUNDED { size - len } else { usize::MAX },
+            ) else {
+                break;
+            };
+            if !composes(previous, next, &mut state, breaks, arabic) {
+                break;
+            }
+            previous = next;
+            len += next_len;
+        }
+        len
+    }
+}
+
+/// # Safety
+/// For bounded traversal, p has size readable bytes or an earlier NUL; unbounded
+/// traversal requires a NUL-terminated cluster. breaks obeys the host rules.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_cluster_len(
+    p: *const u8,
+    size: i32,
+    bounded: bool,
+    breaks: Break,
+    arabic: bool,
+) -> i32 {
+    // SAFETY: reads stay within the bound or first terminated cluster.
+    unsafe {
+        if bounded && size <= 0 {
+            return 0;
+        }
+        if *p == 0 {
+            return 0;
+        }
+        let max = if bounded { size as usize } else { usize::MAX };
+        let Some(first) = crate::render::decode_bounded(p, max) else {
+            return 1;
+        };
+        if bounded {
+            decoded_cluster::<true>(p, max, first, breaks, arabic) as i32
+        } else {
+            decoded_cluster::<false>(p, max, first, breaks, arabic) as i32
+        }
+    }
 }
 
 #[cfg(test)]
