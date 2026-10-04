@@ -1,6 +1,7 @@
 //! Connected value builtins and expression traversal using borrowed C storage.
 use super::*;
 pub mod evaluator;
+pub mod text;
 use crate::grapheme::{Break, reovim_cluster_len};
 #[repr(C)]
 pub struct ExpressionHost {

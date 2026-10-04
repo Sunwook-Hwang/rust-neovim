@@ -1,6 +1,7 @@
 //! Expression evaluation keeps C storage and services but owns parsing/control in Rust.
 //! Calls and C-owned mutable state remain on Neovim's main thread.
 use super::*;
+pub mod parser;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct EvalArg {
@@ -21,6 +22,7 @@ impl EvalArg {
 }
 #[repr(C)]
 pub struct EvaluatorHost {
+    continuation: *const parser::ContinuationHost,
     expression: *const ExpressionHost,
     compat_table: *mut HashTable,
     global_dict: *mut Dict,
@@ -353,7 +355,7 @@ evaluation!(may_call_simple_func, reovim_may_call_simple_func, (e: *const Evalua
         }
         if bytes.starts_with(b"v:lua.") {
             let p = arg.add(6);
-            if p != parens && (e.skip_lua_name)(p) == parens {
+            if p != parens && parser::skip_luafunc_name(e, p) == parens {
                 return (e.simple_lua)(p, parens.offset_from(p) as usize, ret);
             }
         } else {
@@ -667,9 +669,9 @@ evaluation!(eval5, reovim_eval5, (e: *const EvaluatorHost, arg: *mut *mut u8, re
     }
 });
 evaluation!(eval6, reovim_eval6, (e: *const EvaluatorHost, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, want_string: bool) -> i32, {
-    // SAFETY: leaf syntax stays in the C parser; repeated arithmetic runs directly in Rust.
+    // SAFETY: recursive syntax and arithmetic share the same borrowed Rust frame.
     unsafe {
-        if (e.eval7)(arg, ret, context, want_string) == 0 {
+        if parser::eval7(e, arg, ret, context, want_string) == 0 {
             return 0;
         }
         while matches!(**arg, b'*' | b'/' | b'%') {
@@ -677,7 +679,7 @@ evaluation!(eval6, reovim_eval6, (e: *const EvaluatorHost, arg: *mut *mut u8, re
             let evaluate = evaluating(context);
             *arg = whitespace((*arg).add(1));
             let mut second = core::mem::MaybeUninit::<Value>::uninit();
-            if (e.eval7)(arg, second.as_mut_ptr(), context, false) == 0 {
+            if parser::eval7(e, arg, second.as_mut_ptr(), context, false) == 0 {
                 return 0;
             }
             if evaluate && eval_multdiv_number(e, ret, second.as_mut_ptr(), i32::from(op)) == 0 {
@@ -1386,7 +1388,7 @@ evaluation!(eval_interp_string, reovim_eval_interp_string, (e: *const EvaluatorH
         loop {
             let mut tv = core::mem::MaybeUninit::<Value>::uninit();
             result = if quote == b'"' {
-                (e.eval_string)(arg, tv.as_mut_ptr(), evaluate, true)
+                parser::eval_string(e, arg, tv.as_mut_ptr(), evaluate, true)
             } else {
                 eval_lit_string(e, arg, tv.as_mut_ptr(), evaluate, true)
             };
@@ -2370,6 +2372,28 @@ evaluation!(find_name_end, reovim_find_name_end, (e: *const EvaluatorHost, arg: 
         p
     }
 });
+#[inline]
+unsafe fn plain_name_length(start: *const u8) -> Option<usize> {
+    // SAFETY: scan only ASCII names; Unicode and curly expansion keep the full parser.
+    unsafe {
+        if !(*start).is_ascii_alphabetic() && *start != b'_' {
+            return None;
+        }
+        let mut p = start;
+        while (*p).is_ascii_alphanumeric() || matches!(*p, b'_' | b':' | b'#') {
+            let len = p.offset_from(start) as usize;
+            if *p == b':' && (len > 1 || (len == 1 && !b"abglstvw".contains(&*start))) {
+                break;
+            }
+            p = p.add(1);
+        }
+        if *p >= 128 || *p == b'{' {
+            None
+        } else {
+            Some(p.offset_from(start) as usize)
+        }
+    }
+}
 evaluation!(get_name_len, reovim_get_name_len, (e: *const EvaluatorHost, arg: *mut *const u8, alias: *mut *mut u8, evaluate: bool, verbose: bool) -> i32, {
     // SAFETY: script prefixes and temporary curly expansion preserve original pointer advancement.
     unsafe {
@@ -2378,9 +2402,14 @@ evaluation!(get_name_len, reovim_get_name_len, (e: *const EvaluatorHost, arg: *m
             *arg = (*arg).add(3);
             return get_id_len(&e.expression, arg) + 3;
         }
-        let mut len = (e.script_name_prefix)(*arg);
+        let mut len = parser::eval_fname_script(e, *arg);
         if len > 0 {
             *arg = (*arg).add(len as usize);
+        }
+        if let Some(plain_len) = plain_name_length(*arg) {
+            len = len.wrapping_add(plain_len as i32);
+            *arg = whitespace((*arg).add(plain_len).cast_mut());
+            return len;
         }
         let mut start = ptr::null();
         let mut end = ptr::null();
@@ -2642,7 +2671,7 @@ evaluation!(callback_call, reovim_callback_call, (e: *const EvaluatorHost, callb
                 let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
                 if bytes.starts_with(b"v:lua.") {
                     name = name.add(6);
-                    if (e.lua_name_check)(name, false) == 0 {
+                    if parser::check_luafunc_name(e, name, false) == 0 {
                         return false;
                     }
                     partial = (e.lua_partial)();
@@ -2680,7 +2709,7 @@ evaluation!(call_vim_function, reovim_call_vim_function, (e: *const EvaluatorHos
         let mut partial = ptr::null_mut();
         if bytes.starts_with(b"v:lua.") {
             name = name.add(6);
-            len = (e.lua_name_check)(name, false);
+            len = parser::check_luafunc_name(e, name, false);
             if len == 0 {
                 clear_value(e.values(), ret);
                 return 0;
@@ -2741,7 +2770,7 @@ evaluation!(call_func_rettv, reovim_call_func_rettv, (e: *const EvaluatorHost, a
             basetv: base,
             ..FuncExec::evaluated()
         };
-        let result = (e.func_tv)(
+        let result = parser::get_func_tv(e,
             name,
             if lua {
                 (*arg).offset_from(name) as i32
@@ -3026,7 +3055,7 @@ evaluation!(f_substitute, reovim_f_substitute, (e: *const EvaluatorHost, args: *
         {
             ptr::null_mut()
         } else {
-            (e.substitute)(
+            parser::do_string_sub(e,
                 text.cast_mut(),
                 garray::string_len(text),
                 pat.cast_mut(),
@@ -3055,7 +3084,7 @@ evaluation!(f_exists, reovim_f_exists, (e: *const EvaluatorHost, args: *mut Valu
                 }
             }
             b'&' | b'+' => {
-                let result = (e.eval_option)(&mut p, ptr::null_mut(), true);
+                let result = parser::eval_option(e, &mut p, ptr::null_mut(), true);
                 i32::from(result != 0 && *whitespace(p.cast_mut()) == 0)
             }
             b'*' => {
@@ -3072,7 +3101,7 @@ evaluation!(f_exists, reovim_f_exists, (e: *const EvaluatorHost, args: *mut Valu
             } else {
                 (e.autocmd_exists)(p.add(1))
             }),
-            _ => (e.var_exists)(p),
+            _ => i32::from(parser::var_exists(e, p)),
         };
         (*ret).data.number = i64::from(n);
     }
@@ -3207,7 +3236,7 @@ evaluation!(f_call, reovim_f_call, (e: *const EvaluatorHost, args: *mut Value, r
             true
         };
         if valid {
-            (e.func_call)(name, args.add(1), partial, dict, ret);
+            parser::func_call(e, name, args.add(1), partial, dict, ret);
         }
         if owned {
             (e.values().func_unref)(name);
@@ -3278,7 +3307,7 @@ evaluation!(list2fpos, reovim_list2fpos, (e: *const EvaluatorHost, arg: *mut Val
             if buffer.is_null() || !(e.buffer_loaded)(buffer) {
                 return 0;
             }
-            column = (e.byte_index)(
+            column = parser::buf_charidx_to_byteidx(e,
                 buffer,
                 if line == 0 { (e.cursor_line)() } else { line },
                 column,
@@ -3761,7 +3790,7 @@ evaluation!(get_var_from, reovim_get_var_from, (e: *const EvaluatorHost, name: *
                         }
                     } else {
                         let mut n = name;
-                        if (e.eval_option)(&mut n, ret, true) != 0 {
+                        if parser::eval_option(e, &mut n, ret, true) != 0 {
                             done = true;
                         }
                     }
@@ -4189,7 +4218,7 @@ evaluation!(f_get, reovim_f_get, (e: *const EvaluatorHost, args: *mut Value, ret
                             let mut required = 0i32;
                             let mut optional = 0i32;
                             let mut varargs = false;
-                            (e.function_arity)(
+                            parser::get_func_arity(e,
                                 partial_name(e, partial),
                                 &mut required,
                                 &mut optional,
@@ -4793,7 +4822,7 @@ evaluation!(find_some_match, reovim_find_some_match, (e: *const EvaluatorHost, a
                         break;
                     }
                     (e.values().free)(free.cast());
-                    free = (e.expression.encode_echo)(
+                    free = parser::encode_tv2echo(e,
                         ptr::addr_of_mut!((*item).value),
                         ptr::null_mut(),
                     );
@@ -4911,6 +4940,7 @@ pub unsafe extern "C" fn reovim_evaluator_layout(out: *mut usize, capacity: usiz
         offset_of!(EvalArg, cookie),
         offset_of!(EvalArg, tofree),
         size_of::<EvaluatorHost>(),
+        offset_of!(EvaluatorHost, continuation),
         core::mem::align_of::<EvaluatorHost>(),
         offset_of!(EvaluatorHost, expression),
         offset_of!(EvaluatorHost, compat_table),
