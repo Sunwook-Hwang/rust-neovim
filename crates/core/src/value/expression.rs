@@ -1,5 +1,6 @@
 //! Connected value builtins and expression traversal using borrowed C storage.
 use super::*;
+pub mod evaluator;
 use crate::grapheme::{Break, reovim_cluster_len};
 #[repr(C)]
 pub struct ExpressionHost {
@@ -274,6 +275,10 @@ expression!(num_modulus, reovim_num_modulus, (_e: *const ExpressionHost, a: i64,
 unsafe fn cluster(e: &ExpressionHost, p: *const u8) -> usize {
     // SAFETY: terminated cluster with the original borrowed break rules and current option values.
     unsafe {
+        // ASCII pairs are one cluster except CRLF. A NUL needs no next-byte read.
+        if *p < 0x80 && (*p == 0 || (*p.add(1) < 0x80 && !(*p == b'\r' && *p.add(1) == b'\n'))) {
+            return 1;
+        }
         reovim_cluster_len(p, 0, false, e.breaks, *e.arabic != 0 && *e.termbidi == 0) as usize
     }
 }
@@ -872,7 +877,7 @@ expression!(f_reverse, reovim_f_reverse, (e: *const ExpressionHost, args: *mut V
     }
 });
 #[repr(C)]
-struct Partial {
+pub struct Partial {
     refs: i32,
     copy_id: i32,
     name: *mut u8,
