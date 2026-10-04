@@ -7,6 +7,7 @@ pub mod grid;
 pub mod hashtab;
 pub mod highlight;
 pub mod paths;
+pub mod regex;
 pub mod render;
 pub mod search;
 pub mod text;
