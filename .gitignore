@@ -1,0 +1,6 @@
+/build/
+/target/
+/results/
+/upstream/
+/nvim.log
+__pycache__/
