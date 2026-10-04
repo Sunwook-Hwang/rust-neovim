@@ -1317,8 +1317,15 @@ kernel!(list_to_blob, reovim_f_list2blob, (host: *const ValueHost, args: *mut Va
 });
 
 #[repr(C)]
+#[derive(Clone, Copy)]
+pub union CallbackPayload {
+    pub pointer: *mut c_void,
+    pub lua_ref: i32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Callback {
-    pub data: *mut c_void,
+    pub data: CallbackPayload,
     pub kind: i32,
 }
 kernel!(dict_get_callback, reovim_tv_dict_get_callback, (host: *const ValueHost, d: *mut Dict, key: *const u8, len: isize, result: *mut Callback) -> bool, {
@@ -1704,3 +1711,5 @@ pub unsafe extern "C" fn reovim_value_layout(out: *mut usize, capacity: usize) -
     }
     LAYOUT.len()
 }
+
+pub mod expression;
