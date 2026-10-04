@@ -1,5 +1,10 @@
 //! Incremental replacements for Neovim's C core. The C ABI stays unchanged.
 
+pub mod grapheme;
+pub mod grid;
+pub mod hashtab;
+pub mod search;
+
 /// Hash a NUL-terminated Neovim dictionary key with the upstream algorithm.
 ///
 /// # Safety
