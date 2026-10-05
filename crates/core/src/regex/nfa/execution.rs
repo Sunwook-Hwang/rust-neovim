@@ -162,8 +162,13 @@ pub(super) unsafe fn nfa_regmatch(
                 break 'execute;
             }
             loop {
-                let current = utf8::reovim_utf_ptr2char((*h.rex).input);
-                let mut clen = cluster(h, (*h.rex).input) as i32;
+                let (char_len, current) = utf8::decode_with_length((*h.rex).input);
+                let mut clen = crate::grapheme::cluster_from_length::<false>(
+                    (*h.rex).input,
+                    usize::MAX,
+                    char_len,
+                    h.compose,
+                );
                 if current == 0 {
                     clen = 0;
                     next_line = false;
@@ -684,7 +689,11 @@ pub(super) unsafe fn nfa_regmatch(
                                 || ((*h.rex).ic && literal_fold(h, c) == literal_fold(h, current));
                             if found {
                                 if !(*h.rex).icombine {
-                                    clen = utf8::reovim_utf_ptr2len((*h.rex).input);
+                                    clen = if *(*h.rex).input == 0 {
+                                        0
+                                    } else {
+                                        char_len as i32
+                                    };
                                 }
                                 add = (*state).out;
                                 off = clen;

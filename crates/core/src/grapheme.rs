@@ -18,7 +18,24 @@ unsafe fn cluster_length<const BOUNDED: bool>(
         if first < 0x80 && (size == 1 || *p.add(1) < 0x80) {
             return 1;
         }
-        let mut len = byte_length(p, size);
+        cluster_from_length::<BOUNDED>(p, size, byte_length(p, size), compose)
+    }
+}
+
+// Reuse the first decoding pass when the caller also needs the character.
+#[inline]
+pub(crate) unsafe fn cluster_from_length<const BOUNDED: bool>(
+    p: *const u8,
+    size: usize,
+    mut len: usize,
+    compose: Compose,
+) -> c_int {
+    // SAFETY: caller supplies the same byte length and bounds as cluster_length.
+    unsafe {
+        let first = *p;
+        if first == 0 {
+            return 0;
+        }
         if (len == 1 && first >= 0x80) || len > size {
             return 1;
         }
