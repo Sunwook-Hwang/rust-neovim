@@ -26,7 +26,7 @@ unsafe fn room(h: &RegexHost, copy: bool, offset: usize, needed: usize, capacity
         }
     }
 }
-unsafe fn vim_regsub_both(
+unsafe fn vim_regsub_both_inner<const BULK: bool>(
     h: &RegexHost,
     source: *mut u8,
     expr: *mut Value,
@@ -152,6 +152,38 @@ unsafe fn vim_regsub_both(
             let mut all = 0;
             let mut no = -1;
             loop {
+                if BULK
+                    && once == 0
+                    && all == 0
+                    && *src != 0
+                    && *src < 128
+                    && *src != b'\\'
+                    && (*src != b'&' || flags & 2 == 0)
+                {
+                    let start = src;
+                    while *src != 0
+                        && *src < 128
+                        && *src != b'\\'
+                        && (*src != b'&' || flags & 2 == 0)
+                    {
+                        src = src.add(1);
+                    }
+                    // The final ASCII base may belong to the next Unicode cluster.
+                    if *src >= 128 {
+                        src = src.sub(1);
+                    }
+                    let len = src.offset_from(start) as usize;
+                    if len != 0 {
+                        if !room(h, copy, out, len, capacity) {
+                            return 0;
+                        }
+                        if copy {
+                            ptr::copy(start, dest.add(out), len);
+                        }
+                        out += len;
+                        continue;
+                    }
+                }
                 let mut c = i32::from(*src);
                 src = src.add(1);
                 if c == 0 {
@@ -310,6 +342,29 @@ unsafe fn vim_regsub_both(
                                 }
                                 return out as i32 + 1;
                             } else {
+                                if BULK && once == 0 && all == 0 && *s < 128 {
+                                    let bytes = core::slice::from_raw_parts(s, remaining as usize);
+                                    let len = bytes
+                                        .iter()
+                                        .position(|&c| {
+                                            c == 0
+                                                || c >= 128
+                                                || (flags & 4 != 0 && matches!(c, b'\r' | b'\\'))
+                                        })
+                                        .unwrap_or(bytes.len());
+                                    if len != 0 {
+                                        if !room(h, copy, out, len, capacity) {
+                                            return 0;
+                                        }
+                                        if copy {
+                                            ptr::copy(s, dest.add(out), len);
+                                        }
+                                        out += len;
+                                        s = s.add(len);
+                                        remaining -= len as i32;
+                                        continue;
+                                    }
+                                }
                                 if flags & 4 != 0 && matches!(*s, b'\r' | b'\\') {
                                     if !room(h, copy, out, 2, capacity) {
                                         return 0;
@@ -353,6 +408,32 @@ unsafe fn vim_regsub_both(
         out as i32 + 1
     }
 }
+unsafe fn vim_regsub_both(
+    h: &RegexHost,
+    source: *mut u8,
+    expr: *mut Value,
+    dest: *mut u8,
+    capacity: i32,
+    flags: i32,
+) -> i32 {
+    unsafe {
+        // Compile out bulk checks for Unicode-leading or case-transforming
+        // replacements; these retain the compact original loops.
+        let bulk = !source.is_null()
+            && *source != 0
+            && *source < 128
+            && *source.add(1) < 128
+            && !core::slice::from_raw_parts(source, garray::string_len(source))
+                .windows(2)
+                .any(|pair| pair[0] == b'\\' && b"uUlLeE".contains(&pair[1]));
+        if bulk {
+            vim_regsub_both_inner::<true>(h, source, expr, dest, capacity, flags)
+        } else {
+            vim_regsub_both_inner::<false>(h, source, expr, dest, capacity, flags)
+        }
+    }
+}
+
 unsafe fn vim_regsub(
     h: &RegexHost,
     m: *mut Match,

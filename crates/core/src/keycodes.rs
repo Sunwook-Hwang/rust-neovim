@@ -456,7 +456,7 @@ unsafe fn decimal(mut n: i32, dst: *mut u8) -> usize {
     }
 }
 #[allow(clippy::too_many_arguments)]
-unsafe fn replace_termcodes(
+unsafe fn replace_termcodes_inner<const BULK: bool>(
     h: &KeyHost,
     from: *const u8,
     len: usize,
@@ -485,6 +485,29 @@ unsafe fn replace_termcodes(
             }
             let mut src = from.add(i);
             let left = len - i;
+            if BULK && left > 1 && *src < 128 && *src.add(1) < 128 {
+                let bytes = core::slice::from_raw_parts(src, left);
+                let mut plain = bytes
+                    .iter()
+                    .position(|&c| {
+                        c == 0
+                            || c >= 128
+                            || c == 22
+                            || (backslash && c == b'\\')
+                            || (special && c == b'<')
+                    })
+                    .unwrap_or(left);
+                // Retain the final ASCII base when a Unicode cluster follows.
+                if plain < left && bytes[plain] >= 128 && plain != 0 {
+                    plain -= 1;
+                }
+                if plain != 0 {
+                    ptr::copy_nonoverlapping(src, out.add(n), plain);
+                    n += plain;
+                    i += plain;
+                    continue;
+                }
+            }
             if special
                 && (flags & 2 != 0 || (left >= 4 && core::slice::from_raw_parts(src, 4) != b"<lt>"))
             {
@@ -575,6 +598,27 @@ unsafe fn replace_termcodes(
         *bufp
     }
 }
+#[allow(clippy::too_many_arguments)]
+unsafe fn replace_termcodes(
+    h: &KeyHost,
+    from: *const u8,
+    len: usize,
+    bufp: *mut *mut u8,
+    sid: i32,
+    flags: i32,
+    did: *mut bool,
+    cpo: *const u8,
+) -> *mut u8 {
+    unsafe {
+        // Select once; the Unicode/fixed-buffer loop has no bulk-path checks.
+        if (*bufp).is_null() && len > 1 && *from < 128 && *from.add(1) < 128 {
+            replace_termcodes_inner::<true>(h, from, len, bufp, sid, flags, did, cpo)
+        } else {
+            replace_termcodes_inner::<false>(h, from, len, bufp, sid, flags, did, cpo)
+        }
+    }
+}
+
 macro_rules! export {
     ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety

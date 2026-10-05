@@ -667,6 +667,121 @@ pub(super) unsafe fn bt_regexec_both(
 }
 export!(reovim_bt_regexec_both,bt_regexec_both,(text:*mut u8,col:i32,tm:*mut u64,timed_out:*mut i32)->i32);
 
+unsafe fn repeat_any<const BULK: bool>(h: &RegexHost, maxcount: i64, with_newline: bool) -> i32 {
+    unsafe {
+        let r = h.rex;
+        let mut scan = (*r).input;
+        let mut end: *mut u8 = ptr::null_mut();
+        let mut count = 0i64;
+        while count < maxcount {
+            while *scan != 0 && count < maxcount {
+                if BULK && *scan < 128 && *scan.add(1) < 128 {
+                    if end.is_null() {
+                        end = scan.add(garray::string_len(scan));
+                    }
+                    let available = end.offset_from(scan) as usize;
+                    let cap = available.min((maxcount - count) as usize);
+                    let mut n = crate::text_unicode::ascii_run(scan, cap);
+                    if n < available && *scan.add(n) >= 128 && n != 0 {
+                        n -= 1;
+                    }
+                    if n != 0 {
+                        scan = scan.add(n);
+                        count += n as i64;
+                        continue;
+                    }
+                }
+                count += 1;
+                scan = scan.add(cluster(h, scan));
+            }
+            if !(*r).single.is_null()
+                || !with_newline
+                || (*r).line_number > (*r).maxline
+                || (*r).linebreak
+                || count == maxcount
+            {
+                break;
+            }
+            count += 1;
+            reg_nextline(h);
+            scan = (*r).input;
+            end = ptr::null_mut();
+            if *h.got_int {
+                break;
+            }
+        }
+        (*r).input = scan;
+        count as i32
+    }
+}
+
+unsafe fn repeat_set<const BITSET: bool>(
+    h: &RegexHost,
+    operand: *mut u8,
+    maxcount: i64,
+    with_newline: bool,
+    positive: bool,
+) -> i32 {
+    unsafe {
+        let r = h.rex;
+        let mut scan = (*r).input;
+        let mut count = 0i64;
+        let mut ascii_set: Option<[u64; 2]> = None;
+        while count < maxcount {
+            if BITSET && count == 8 {
+                let mut bits = [0u64; 2];
+                let mut p = operand;
+                while *p != 0 && *p < 128 {
+                    bits[(*p / 64) as usize] |= 1u64 << (*p % 64);
+                    p = p.add(1);
+                }
+                if *p == 0 {
+                    ascii_set = Some(bits);
+                }
+            }
+            if *scan == 0 {
+                if !(*r).single.is_null()
+                    || !with_newline
+                    || (*r).line_number > (*r).maxline
+                    || (*r).linebreak
+                {
+                    break;
+                }
+                reg_nextline(h);
+                scan = (*r).input;
+                if *h.got_int {
+                    break;
+                }
+            } else if (*r).linebreak && *scan == 10 && with_newline {
+                scan = scan.add(1);
+            } else {
+                let len = cluster(h, scan);
+                let c = if len > 1 {
+                    utf8::reovim_utf_ptr2char(scan)
+                } else {
+                    i32::from(*scan)
+                };
+                let included = if BITSET {
+                    if let Some(bits) = ascii_set {
+                        (0..128).contains(&c) && bits[(c / 64) as usize] & (1u64 << (c % 64)) != 0
+                    } else {
+                        !cstrchr(h, operand, c).is_null()
+                    }
+                } else {
+                    !cstrchr(h, operand, c).is_null()
+                };
+                if included != positive {
+                    break;
+                }
+                scan = scan.add(len);
+            }
+            count += 1;
+        }
+        (*r).input = scan;
+        count as i32
+    }
+}
+
 unsafe fn regrepeat(h: &RegexHost, program: *mut u8, maxcount: i64) -> i32 {
     unsafe {
         let r = h.rex;
@@ -678,26 +793,11 @@ unsafe fn regrepeat(h: &RegexHost, program: *mut u8, maxcount: i64) -> i32 {
         let mut count = 0i64;
         match op {
             20 => {
-                while count < maxcount {
-                    while *scan != 0 && count < maxcount {
-                        count += 1;
-                        scan = scan.add(cluster(h, scan));
-                    }
-                    if !(*r).single.is_null()
-                        || !with_newline
-                        || (*r).line_number > (*r).maxline
-                        || (*r).linebreak
-                        || count == maxcount
-                    {
-                        break;
-                    }
-                    count += 1;
-                    reg_nextline(h);
-                    scan = (*r).input;
-                    if *h.got_int {
-                        break;
-                    }
-                }
+                return if *scan != 0 && *scan < 128 && *scan.add(1) < 128 {
+                    repeat_any::<true>(h, maxcount, with_newline)
+                } else {
+                    repeat_any::<false>(h, maxcount, with_newline)
+                };
             }
             23..=30 => {
                 let include_digit = op % 2 == 1;
@@ -802,37 +902,11 @@ unsafe fn regrepeat(h: &RegexHost, program: *mut u8, maxcount: i64) -> i32 {
                 }
             }
             21 | 22 => {
-                let positive = op == 21;
-                while count < maxcount {
-                    if *scan == 0 {
-                        if !(*r).single.is_null()
-                            || !with_newline
-                            || (*r).line_number > (*r).maxline
-                            || (*r).linebreak
-                        {
-                            break;
-                        }
-                        reg_nextline(h);
-                        scan = (*r).input;
-                        if *h.got_int {
-                            break;
-                        }
-                    } else if (*r).linebreak && *scan == 10 && with_newline {
-                        scan = scan.add(1);
-                    } else {
-                        let len = cluster(h, scan);
-                        let c = if len > 1 {
-                            utf8::reovim_utf_ptr2char(scan)
-                        } else {
-                            i32::from(*scan)
-                        };
-                        if cstrchr(h, operand, c).is_null() == positive {
-                            break;
-                        }
-                        scan = scan.add(len);
-                    }
-                    count += 1;
-                }
+                return if !(*r).ic && maxcount > 8 {
+                    repeat_set::<true>(h, operand, maxcount, with_newline, op == 21)
+                } else {
+                    repeat_set::<false>(h, operand, maxcount, with_newline, op == 21)
+                };
             }
             18 => {
                 while count < maxcount
