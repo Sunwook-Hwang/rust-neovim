@@ -1,0 +1,4388 @@
+//! Regex compiler/executor kernels borrow C state; allocation and host services stay C-owned.
+use crate::{
+    garray::{self, GArray},
+    unicode, utf8,
+    value::{StaticList10, Value},
+};
+mod bt;
+mod equivalence;
+mod nfa;
+mod substitute;
+use core::{
+    ffi::c_void,
+    mem::{offset_of, size_of},
+    ptr,
+};
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Pos {
+    pub line: i32,
+    pub col: i32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union Location {
+    pub ptr: *mut u8,
+    pub pos: Pos,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Saved {
+    pub location: Location,
+    pub len: i32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SaveExpr {
+    pub location: Location,
+}
+#[repr(C)]
+pub struct RegItem {
+    pub state: i32,
+    pub no: i16,
+    pub scan: *mut u8,
+    pub saved: Saved,
+}
+#[repr(C)]
+pub struct Behind {
+    pub after: Saved,
+    pub behind: Saved,
+    pub need_clear: i32,
+    pub start: [SaveExpr; 10],
+    pub end: [SaveExpr; 10],
+}
+#[repr(C)]
+pub struct ParseState {
+    pub parse: *mut u8,
+    pub prev_len: i32,
+    pub current: i32,
+    pub prev: i32,
+    pub prevprev: i32,
+    pub next: i32,
+    pub start: i32,
+    pub prev_start: i32,
+    pub groups: i32,
+}
+#[repr(C)]
+pub struct Prog {
+    pub engine: *mut c_void,
+    pub flags: u32,
+    pub engine_number: u32,
+    pub re_flags: u32,
+    pub in_use: bool,
+}
+#[repr(C)]
+pub struct Match {
+    pub prog: *mut Prog,
+    pub start: [*mut u8; 10],
+    pub end: [*mut u8; 10],
+    pub col: i32,
+    pub ic: bool,
+}
+#[repr(C)]
+pub struct MultiMatch {
+    pub prog: *mut Prog,
+    pub start: [Pos; 10],
+    pub end: [Pos; 10],
+    pub col: i32,
+    pub ic: i32,
+    pub maxcol: i32,
+}
+#[repr(C)]
+pub struct ExtMatch {
+    pub refs: i16,
+    pub matches: [*mut u8; 10],
+}
+#[repr(C)]
+pub struct Rex {
+    pub single: *mut Match,
+    pub multi: *mut MultiMatch,
+    pub startp: *mut *mut u8,
+    pub endp: *mut *mut u8,
+    pub startpos: *mut Pos,
+    pub endpos: *mut Pos,
+    pub win: *mut c_void,
+    pub buf: *mut c_void,
+    pub first: i32,
+    pub maxline: i32,
+    pub linebreak: bool,
+    pub line_number: i32,
+    pub line: *mut u8,
+    pub input: *mut u8,
+    pub clear: i32,
+    pub clear_z: i32,
+    pub ic: bool,
+    pub icombine: bool,
+    pub nobreak: bool,
+    pub maxcol: i32,
+    pub zend: i32,
+    pub backref: i32,
+    pub groups: i32,
+    pub listid: i32,
+    pub alt_listid: i32,
+    pub zgroups: i32,
+}
+#[repr(C)]
+pub struct SubMatch {
+    pub single: *mut Match,
+    pub multi: *mut MultiMatch,
+    pub first: i32,
+    pub maxline: i32,
+    pub linebreak: i32,
+}
+#[repr(C)]
+pub struct State {
+    pub c: i32,
+    pub out: *mut State,
+    pub out1: *mut State,
+    pub id: i32,
+    pub last: [i32; 2],
+    pub val: i32,
+}
+#[repr(C)]
+pub union PtrList {
+    pub next: *mut PtrList,
+    pub state: *mut State,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Frag {
+    pub start: *mut State,
+    pub out: *mut PtrList,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MultiPos {
+    pub start_line: i32,
+    pub end_line: i32,
+    pub start_col: i32,
+    pub end_col: i32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LinePos {
+    pub start: *mut u8,
+    pub end: *mut u8,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union Positions {
+    pub multi: [MultiPos; 10],
+    pub single: [LinePos; 10],
+}
+#[repr(C)]
+pub struct Sub {
+    pub used: i32,
+    pub positions: Positions,
+    pub original_col: i32,
+}
+#[repr(C)]
+pub struct Subs {
+    pub normal: Sub,
+    pub syntax: Sub,
+}
+#[repr(C)]
+pub struct Pim {
+    pub result: i32,
+    pub state: *mut State,
+    pub subs: Subs,
+    pub end: Location,
+}
+#[repr(C)]
+pub struct Thread {
+    pub state: *mut State,
+    pub count: i32,
+    pub pim: Pim,
+    pub subs: Subs,
+}
+#[repr(C)]
+pub struct StateList {
+    pub threads: *mut Thread,
+    pub n: i32,
+    pub len: i32,
+    pub id: i32,
+    pub has_pim: i32,
+}
+#[repr(C)]
+pub struct NfaProg {
+    pub engine: *mut c_void,
+    pub flags: u32,
+    pub engine_number: u32,
+    pub re_flags: u32,
+    pub in_use: bool,
+    pub start: *mut State,
+    pub anchored: i32,
+    pub first: i32,
+    pub text: *mut u8,
+    pub zend: i32,
+    pub backref: i32,
+    pub zgroups: i32,
+    pub pattern: *mut u8,
+    pub groups: i32,
+    pub states: i32,
+    pub state: [State; 0],
+}
+#[repr(C)]
+pub struct AChar {
+    pub c: u32,
+    pub isolated: u32,
+    pub initial: u32,
+    pub medial: u32,
+    pub final_form: u32,
+}
+
+#[repr(C)]
+pub struct RegexHost {
+    pub prevchr_len: *mut i32,
+    pub curchr: *mut i32,
+    pub prevchr: *mut i32,
+    pub prevprevchr: *mut i32,
+    pub nextchr: *mut i32,
+    pub at_start: *mut i32,
+    pub prev_at_start: *mut i32,
+    pub regnpar: *mut i32,
+    pub regnzpar: *mut i32,
+    pub re_has_z: *mut i32,
+    pub had_eol: *mut i32,
+    pub reg_magic: *mut i32,
+    pub reg_string: *mut i32,
+    pub reg_strict: *mut i32,
+    pub num_complex_braces: *mut i32,
+    pub reg_toolong: *mut i32,
+    pub nstate: *mut i32,
+    pub istate: *mut i32,
+    pub nfa_ll_index: *mut i32,
+    pub wants_nfa: *mut bool,
+    pub reg_cpo_lit: *mut i32,
+    pub rc_did_emsg: *mut bool,
+    pub regparse: *mut *mut u8,
+    pub regflags: *mut u32,
+    pub regsize: *mut i64,
+    pub regcode: *mut *mut u8,
+    pub post_start: *mut *mut i32,
+    pub post_end: *mut *mut i32,
+    pub post_ptr: *mut *mut i32,
+    pub state_ptr: *mut *mut State,
+    pub rex: *mut Rex,
+    pub rsm: *mut SubMatch,
+    pub regstack: *mut GArray,
+    pub had_endbrace: *mut u8,
+    pub class_tab: *mut i16,
+    pub class_done: *mut bool,
+    pub reg_startzp: *mut *mut u8,
+    pub reg_endzp: *mut *mut u8,
+    pub reg_startzpos: *mut Pos,
+    pub reg_endzpos: *mut Pos,
+    pub reg_tofree: *mut *mut u8,
+    pub reg_tofreelen: *mut u32,
+    pub eval_result: *mut *mut u8,
+    pub decomp: *const [i32; 3],
+    pub nfa_engine: *const c_void,
+    pub bt_program_offset: usize,
+    pub maxmem: *const i64,
+    pub got_int: *const bool,
+    pub time_limit: *mut *mut u64,
+    pub timed_out: *mut *mut i32,
+    pub alloc: unsafe extern "C" fn(usize) -> *mut c_void,
+    pub calloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
+    pub realloc: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void,
+    pub free: unsafe extern "C" fn(*mut c_void),
+    pub message: unsafe extern "C" fn(*const u8),
+    pub message_arg: unsafe extern "C" fn(*const u8, *const u8),
+    pub grapheme_break: crate::grapheme::Break,
+    pub arabic_shape: *const i32,
+    pub terminal_bidi: *const i32,
+    pub fold: unsafe extern "C" fn(i32) -> i32,
+    pub head_off: unsafe extern "C" fn(*const u8, *const u8) -> i32,
+    pub class: unsafe extern "C" fn(*const u8, *const c_void) -> i32,
+    pub compare: unsafe extern "C" fn(*const u8, *const u8, usize, usize) -> i32,
+    pub strnicmp: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
+    pub get_line: unsafe extern "C" fn(*mut c_void, i32) -> *mut u8,
+    pub line_len: unsafe extern "C" fn(*mut c_void, i32) -> i32,
+    pub buffer_line_count: usize,
+    pub meta_flags: *const u8,
+    pub cpo: unsafe extern "C" fn(),
+    pub breakcheck_count: *mut i32,
+    pub poll_breakcheck: unsafe extern "C" fn(),
+    pub getdigits: unsafe extern "C" fn(*mut *mut u8, bool, i32) -> i32,
+    pub iscomposing: unsafe extern "C" fn(i32) -> bool,
+    pub grow: unsafe extern "C" fn(*mut GArray, i32),
+    pub function_arity: unsafe extern "C" fn(*const c_void, *mut i32, *mut bool),
+    pub static_list: unsafe extern "C" fn(*mut StaticList10),
+    pub passed_limit: unsafe extern "C" fn(u64) -> bool,
+    pub current_buf: *mut *mut c_void,
+    pub internal_message: unsafe extern "C" fn(*const u8),
+    pub tokens: *const i32,
+    pub end_position: *mut *mut SaveExpr,
+    pub add_temp: *mut Subs,
+    pub add_depth: *mut i32,
+    pub ext_in: *mut *mut ExtMatch,
+    pub ext_out: *mut *mut ExtMatch,
+    pub time_count: *mut i32,
+    pub matched: *mut i32,
+    pub is_ident: unsafe extern "C" fn(i32) -> bool,
+    pub is_word: unsafe extern "C" fn(i32) -> bool,
+    pub is_file: unsafe extern "C" fn(i32) -> bool,
+    pub is_print: unsafe extern "C" fn(i32) -> bool,
+    pub is_lower: unsafe extern "C" fn(i32) -> bool,
+    pub is_upper: unsafe extern "C" fn(i32) -> bool,
+    pub word_text: unsafe extern "C" fn(*const u8, *const c_void) -> bool,
+    pub class_error: unsafe extern "C" fn(i64),
+    pub current_win: *mut *mut c_void,
+    pub window_cursor: usize,
+    pub window_buffer: usize,
+    pub buffer_tabstop: usize,
+    pub virtual_width: unsafe extern "C" fn(*mut c_void, i32, *const u8, i32) -> i32,
+    pub mark_position: unsafe extern "C" fn(*mut c_void, i32, *mut Pos) -> bool,
+    pub cursor_host: *const crate::cursor::CursorHost,
+    pub visual_pos: *const crate::value::mbyte::Position,
+    pub visual_active: *const bool,
+    pub visual_mode: *const i32,
+    pub selection: *const *mut u8,
+    pub window_curswant: usize,
+    pub buffer_visual_start: usize,
+    pub buffer_visual_end: usize,
+    pub buffer_visual_mode: usize,
+    pub buffer_visual_want: usize,
+    pub option_engine: *mut i64,
+    pub compiler_engine: *mut i32,
+    pub called_emsg: *const i32,
+    pub verbose: *const i64,
+    pub rex_in_use: *mut bool,
+    pub extmatch_flags: *mut i32,
+    pub exec_string: unsafe extern "C" fn(*mut Match, *const u8, i32, bool) -> i32,
+    pub exec_multi: unsafe extern "C" fn(
+        *mut MultiMatch,
+        *mut c_void,
+        *mut c_void,
+        i32,
+        i32,
+        *mut u64,
+        *mut i32,
+    ) -> i32,
+    pub recursive_error: unsafe extern "C" fn(),
+    pub switch_message: unsafe extern "C" fn(*const u8),
+    pub free_program: unsafe extern "C" fn(*mut Prog),
+    pub values: *const crate::value::ValueHost,
+    pub can_submatch: *mut bool,
+    pub previous_sub: *mut *mut u8,
+    pub previous_sub_len: *mut usize,
+    pub sub_too_long: unsafe extern "C" fn(),
+    pub bt_engine: *mut c_void,
+    pub bt_error: unsafe extern "C" fn(i32, bool, i32),
+    pub nfa_flags: *const i32,
+    pub sub_nesting: *mut i32,
+    pub case_upper: unsafe extern "C" fn(i32) -> i32,
+    pub case_lower: unsafe extern "C" fn(i32) -> i32,
+    pub sub_error: unsafe extern "C" fn(i32),
+    pub sub_evaluate: unsafe extern "C" fn(*mut u8) -> *mut u8,
+    pub sub_call: unsafe extern "C" fn(*mut Value, *mut Value, *mut Value),
+    pub escape_backslash: unsafe extern "C" fn(*mut u8) -> *mut u8,
+    pub backpos: *mut GArray,
+    pub backpos_size: i32,
+    pub one_exactly: *mut i32,
+    pub brace_min: *mut i64,
+    pub brace_max: *mut i64,
+    pub brace_count: *mut i32,
+    pub brace_simple_min: *mut i64,
+    pub brace_simple_max: *mut i64,
+    pub behind_position: *mut Saved,
+}
+macro_rules! kernel { ($name:ident, ($h:ident $(,$a:ident:$t:ty)*) -> $ret:ty, $body:block) => {
+ #[allow(non_snake_case,unused_variables,unused_unsafe)]
+ unsafe fn $name($h:&RegexHost,$($a:$t),*) -> $ret { unsafe {$body} }
+}; }
+#[inline]
+fn advance_breakcheck(count: &mut i32) -> bool {
+    *count += 1;
+    if *count >= 10_000 {
+        *count = 0;
+        true
+    } else {
+        false
+    }
+}
+
+#[inline]
+unsafe fn reg_breakcheck(h: &RegexHost) {
+    unsafe {
+        if !(*h.rex).nobreak && advance_breakcheck(&mut *h.breakcheck_count) {
+            (h.poll_breakcheck)();
+        }
+    }
+}
+#[inline]
+unsafe fn legacy_composing(h: &RegexHost, c: i32) -> bool {
+    // The pinned utf8proc Mn/Me categories begin at U+0300.
+    unsafe { c >= 0x300 && (h.iscomposing)(c) }
+}
+#[inline]
+pub(crate) unsafe fn cluster(h: &RegexHost, p: *const u8) -> usize {
+    unsafe {
+        crate::grapheme::reovim_cluster_len(p, 0, false, h.grapheme_break, arabic_enabled(h))
+            as usize
+    }
+}
+#[inline]
+unsafe fn arabic_enabled(h: &RegexHost) -> bool {
+    unsafe { *h.arabic_shape != 0 && *h.terminal_bidi == 0 }
+}
+#[inline]
+unsafe fn compose(h: &RegexHost, first: *const u8, second: *const u8, state: *mut i32) -> bool {
+    unsafe {
+        crate::grapheme::reovim_composinglike(
+            first,
+            second,
+            state,
+            h.grapheme_break,
+            arabic_enabled(h),
+        )
+    }
+}
+#[inline]
+fn char_bytes(c: i32) -> usize {
+    if c < 0x80 {
+        1
+    } else if c < 0x800 {
+        2
+    } else if c < 0x10000 {
+        3
+    } else if c < 0x200000 {
+        4
+    } else if c < 0x4000000 {
+        5
+    } else {
+        6
+    }
+}
+#[inline]
+unsafe fn duplicate(h: &RegexHost, s: *const u8, n: usize) -> *mut u8 {
+    unsafe {
+        let p = (h.alloc)(n + 1).cast::<u8>();
+        ptr::copy_nonoverlapping(s, p, n);
+        *p.add(n) = 0;
+        p
+    }
+}
+#[inline]
+unsafe fn compare_bytes(a: *const u8, b: *const u8, n: usize) -> i32 {
+    unsafe { strncmp(a.cast(), b.cast(), n) }
+}
+
+unsafe extern "C" {
+    fn strchr(s: *const u8, c: i32) -> *mut u8;
+    fn strstr(s: *const u8, needle: *const u8) -> *mut u8;
+    fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
+}
+#[inline]
+unsafe fn find_char(_h: &RegexHost, p: *const u8, c: i32) -> *mut u8 {
+    unsafe {
+        if c <= 0 {
+            return ptr::null_mut();
+        }
+        if c < 128 {
+            return strchr(p, c);
+        }
+        let mut encoded = [0u8; 7];
+        unicode::reovim_utf_char2bytes(c, encoded.as_mut_ptr());
+        strstr(p, encoded.as_ptr())
+    }
+}
+
+kernel!(no_Magic,(h,x:i32)->i32, {
+    if x < 0 { x + 256 } else { x }
+});
+kernel!(toggle_Magic,(h,x:i32)->i32, {
+    if x < 0 { x + 256 } else { x - 256 }
+});
+kernel!(re_multi_type,(h,c:i32)->i32, {
+    match c + 256 {
+        64 | 61 | 63 => 1,
+        42 | 43 | 123 => 2,
+        _ => 0,
+    }
+});
+kernel!(backslash_trans,(h,c:i32)->i32, {
+    match c {
+        114 => 13,
+        116 => 9,
+        101 => 27,
+        98 => 8,
+        _ => c,
+    }
+});
+kernel!(get_char_class,(h,pp:*mut *mut u8)->i32, {
+    let p = *pp;
+    if *p.add(1) != b':' {
+        return 99;
+    }
+    const CLASSES: [(&[u8], i32); 19] = [
+        (b"alnum:]", 0),
+        (b"alpha:]", 1),
+        (b"backspace:]", 14),
+        (b"blank:]", 2),
+        (b"cntrl:]", 3),
+        (b"digit:]", 4),
+        (b"escape:]", 15),
+        (b"fname:]", 18),
+        (b"graph:]", 5),
+        (b"ident:]", 16),
+        (b"keyword:]", 17),
+        (b"lower:]", 6),
+        (b"print:]", 7),
+        (b"punct:]", 8),
+        (b"return:]", 13),
+        (b"space:]", 9),
+        (b"tab:]", 12),
+        (b"upper:]", 10),
+        (b"xdigit:]", 11),
+    ];
+    for (name, id) in CLASSES {
+        if compare_bytes(p.add(2), name.as_ptr(), name.len()) == 0 {
+            *pp = p.add(name.len() + 2);
+            return id;
+        }
+    }
+    99
+});
+kernel!(init_class_tab,(h)->(), {
+    if *h.class_done {
+        return;
+    }
+    for i in 0..256 {
+        *h.class_tab.add(i) = match i {
+            48..=55 => 15,
+            56..=57 => 11,
+            97..=102 => 122,
+            103..=122 => 120,
+            65..=70 => 186,
+            71..=90 => 184,
+            95 => 24,
+            _ => 0,
+        };
+    }
+    *h.class_tab.add(32) |= 256;
+    *h.class_tab.add(9) |= 256;
+    *h.class_done = true;
+});
+kernel!(get_equi_class,(h,pp:*mut *mut u8)->i32, {
+    let p = *pp;
+    if *p.add(1) == b'=' && *p.add(2) != 0 {
+        let n = cluster(h, p.add(2));
+        if *p.add(n + 2) == b'=' && *p.add(n + 3) == b']' {
+            *pp = p.add(n + 4);
+            return utf8::reovim_utf_ptr2char(p.add(2));
+        }
+    }
+    0
+});
+kernel!(get_coll_element,(h,pp:*mut *mut u8)->i32, {
+    let p = *pp;
+    if *p != 0 && *p.add(1) == b'.' && *p.add(2) != 0 {
+        let n = cluster(h, p.add(2));
+        if *p.add(n + 2) == b'.' && *p.add(n + 3) == b']' {
+            *pp = p.add(n + 4);
+            return utf8::reovim_utf_ptr2char(p.add(2));
+        }
+    }
+    0
+});
+kernel!(skip_anyof,(h,p:*mut u8)->*mut u8, {
+    let mut p = p;
+    if *p == b'^' {
+        p = p.add(1)
+    }
+    if *p == b']' || *p == b'-' {
+        p = p.add(1)
+    }
+    while *p != 0 && *p != b']' {
+        let n = cluster(h, p);
+        if n > 1 {
+            p = p.add(n)
+        } else if *p == b'-' {
+            p = p.add(1);
+            if *p != 0 && *p != b']' {
+                p = p.add(cluster(h, p));
+            }
+        } else if *p == b'\\'
+            && (b"]^-n\\".contains(&*p.add(1))
+                || (*h.reg_cpo_lit == 0 && b"nrtebdoxuU".contains(&*p.add(1))))
+        {
+            p = p.add(2)
+        } else if *p == b'[' {
+            if get_char_class(h, &mut p) == 99
+                && get_equi_class(h, &mut p) == 0
+                && get_coll_element(h, &mut p) == 0
+                && *p != 0
+            {
+                p = p.add(1)
+            }
+        } else {
+            p = p.add(1)
+        }
+    }
+    p
+});
+kernel!(skip_regexp_err,(h,start:*mut u8,delimiter:i32,magic:i32)->*mut u8, {
+    let p = skip_regexp_ex(
+        h,
+        start,
+        delimiter,
+        magic,
+        ptr::null_mut(),
+        ptr::null_mut(),
+        ptr::null_mut(),
+    );
+    if i32::from(*p) != delimiter {
+        (h.message_arg)(
+            c"E654: Missing delimiter after search pattern: %s"
+                .as_ptr()
+                .cast(),
+            start,
+        );
+        ptr::null_mut()
+    } else {
+        p
+    }
+});
+kernel!(skip_regexp_ex,(h,start:*mut u8,delimiter:i32,magic:i32,newp:*mut *mut u8,dropped:*mut i32,magic_value:*mut i32)->*mut u8, {
+    let mut start = start;
+    let mut p = start;
+    let mut mode = if magic != 0 { 3 } else { 2 };
+    let mut n = 0;
+    (h.cpo)();
+    while *p != 0 {
+        if i32::from(*p) == delimiter {
+            break;
+        }
+        if (*p == b'[' && mode >= 3) || (*p == b'\\' && *p.add(1) == b'[' && mode <= 2) {
+            p = skip_anyof(h, p.add(1));
+            if *p == 0 {
+                break;
+            }
+        } else if *p == b'\\' && *p.add(1) != 0 {
+            if delimiter == 63 && !newp.is_null() && *p.add(1) == b'?' {
+                if n == 0 {
+                    n = garray::string_len(start)
+                }
+                if (*newp).is_null() {
+                    let offset = p.offset_from(start);
+                    *newp = duplicate(h, start, n);
+                    start = *newp;
+                    p = start.offset(offset)
+                }
+                if !dropped.is_null() {
+                    *dropped += 1
+                }
+                ptr::copy(p.add(1), p, n - (p.add(1).offset_from(start) as usize) + 1);
+            } else {
+                p = p.add(1)
+            }
+            if *p == b'v' {
+                mode = 4
+            } else if *p == b'V' {
+                mode = 1
+            }
+        }
+        p = p.add(cluster(h, p));
+    }
+    if !magic_value.is_null() {
+        *magic_value = mode
+    }
+    p
+});
+kernel!(initchr,(h,s:*mut u8)->(), {
+    *h.regparse = s;
+    *h.prevchr_len = 0;
+    *h.curchr = -1;
+    *h.prevprevchr = -1;
+    *h.prevchr = -1;
+    *h.nextchr = -1;
+    *h.at_start = 1;
+    *h.prev_at_start = 0;
+});
+kernel!(save_parse_state,(h,p:*mut ParseState)->(), {
+    *p = ParseState {
+        parse: *h.regparse,
+        prev_len: *h.prevchr_len,
+        current: *h.curchr,
+        prev: *h.prevchr,
+        prevprev: *h.prevprevchr,
+        next: *h.nextchr,
+        start: *h.at_start,
+        prev_start: *h.prev_at_start,
+        groups: *h.regnpar,
+    };
+});
+kernel!(restore_parse_state,(h,p:*mut ParseState)->(), {
+    *h.regparse = (*p).parse;
+    *h.prevchr_len = (*p).prev_len;
+    *h.curchr = (*p).current;
+    *h.prevchr = (*p).prev;
+    *h.prevprevchr = (*p).prevprev;
+    *h.nextchr = (*p).next;
+    *h.at_start = (*p).start;
+    *h.prev_at_start = (*p).prev_start;
+    *h.regnpar = (*p).groups;
+});
+kernel!(skipchr,(h)->(), {
+    let p = *h.regparse;
+    let mut n = usize::from(*p == b'\\');
+    if *p.add(n) != 0 {
+        n += utf8::byte_length(p.add(n), usize::MAX)
+    }
+    *h.prevchr_len = n as i32;
+    *h.regparse = p.add(n);
+    *h.prev_at_start = *h.at_start;
+    *h.at_start = 0;
+    *h.prevprevchr = *h.prevchr;
+    *h.prevchr = *h.curchr;
+    *h.curchr = *h.nextchr;
+    *h.nextchr = -1;
+});
+kernel!(skipchr_keepstart,(h)->(), {
+    let (a, b, c) = (*h.prev_at_start, *h.prevchr, *h.prevprevchr);
+    skipchr(h);
+    *h.at_start = a;
+    *h.prevchr = b;
+    *h.prevprevchr = c;
+});
+kernel!(getchr,(h)->i32, {
+    let c = peekchr(h);
+    skipchr(h);
+    c
+});
+kernel!(ungetchr,(h)->(), {
+    *h.nextchr = *h.curchr;
+    *h.curchr = *h.prevchr;
+    *h.prevchr = *h.prevprevchr;
+    *h.at_start = *h.prev_at_start;
+    *h.prev_at_start = 0;
+    *h.regparse = (*h.regparse).sub(*h.prevchr_len as usize);
+});
+#[inline]
+fn hex(c: u8) -> i64 {
+    match c {
+        b'0'..=b'9' => i64::from(c - b'0'),
+        b'a'..=b'f' => i64::from(c - b'a' + 10),
+        b'A'..=b'F' => i64::from(c - b'A' + 10),
+        _ => -1,
+    }
+}
+kernel!(gethexchrs,(h,max:i32)->i64, {
+    let mut n = 0i64;
+    let mut used = 0;
+    for _ in 0..max {
+        let c = hex(**h.regparse);
+        if c < 0 {
+            break;
+        }
+        n = n.wrapping_shl(4) | c;
+        *h.regparse = (*h.regparse).add(1);
+        used += 1;
+    }
+    if used == 0 { -1 } else { n }
+});
+kernel!(getdecchrs,(h)->i64, {
+    let mut n = 0i64;
+    let mut used = false;
+    while (**h.regparse).is_ascii_digit() {
+        n = n
+            .wrapping_mul(10)
+            .wrapping_add(i64::from(**h.regparse - b'0'));
+        *h.regparse = (*h.regparse).add(1);
+        *h.curchr = -1;
+        used = true;
+    }
+    if used { n } else { -1 }
+});
+kernel!(getoctchrs,(h)->i64, {
+    let mut n = 0i64;
+    let mut used = false;
+    for _ in 0..3 {
+        let c = **h.regparse;
+        if n >= 32 || !(b'0'..=b'7').contains(&c) {
+            break;
+        }
+        n = n.wrapping_shl(3) | i64::from(c - b'0');
+        *h.regparse = (*h.regparse).add(1);
+        used = true;
+    }
+    if used { n } else { -1 }
+});
+kernel!(read_limits,(h,min:*mut i32,max:*mut i32)->i32, {
+    let reverse = **h.regparse == b'-';
+    if reverse {
+        *h.regparse = (*h.regparse).add(1)
+    }
+    let first = *h.regparse;
+    *min = (h.getdigits)(h.regparse, false, 0);
+    if **h.regparse == b',' {
+        *h.regparse = (*h.regparse).add(1);
+        *max = if (**h.regparse).is_ascii_digit() {
+            (h.getdigits)(h.regparse, false, 32767 << 16)
+        } else {
+            32767 << 16
+        }
+    } else {
+        *max = if (*first).is_ascii_digit() {
+            *min
+        } else {
+            32767 << 16
+        }
+    }
+    if **h.regparse == b'\\' {
+        *h.regparse = (*h.regparse).add(1)
+    }
+    if **h.regparse != b'}' {
+        (h.message_arg)(
+            c"E554: Syntax error in %s{...}".as_ptr().cast(),
+            if *h.reg_magic == 4 {
+                c"".as_ptr().cast()
+            } else {
+                c"\\".as_ptr().cast()
+            },
+        );
+        *h.rc_did_emsg = true;
+        return 0;
+    }
+    if (!reverse && *min > *max) || (reverse && *min < *max) {
+        ptr::swap(min, max)
+    }
+    skipchr(h);
+    1
+});
+kernel!(reg_getline_common,(h,n:i32,flags:i32,line:*mut *mut u8,length:*mut i32)->(), {
+    let r = &*h.rex;
+    let (first, max) = if flags & 4 != 0 {
+        ((*h.rsm).first + n, (*h.rsm).maxline)
+    } else {
+        (r.first + n, r.maxline)
+    };
+    if first < 1 || n > max {
+        if flags & 1 != 0 {
+            *line = if first < 1 {
+                ptr::null_mut()
+            } else {
+                c"".as_ptr().cast_mut().cast()
+            }
+        }
+        if flags & 2 != 0 {
+            *length = 0
+        }
+        return;
+    }
+    if flags & 1 != 0 {
+        *line = (h.get_line)(r.buf, first)
+    }
+    if flags & 2 != 0 {
+        *length = (h.line_len)(r.buf, first)
+    }
+});
+#[inline]
+unsafe fn line(h: &RegexHost, n: i32) -> *mut u8 {
+    unsafe {
+        let mut p = ptr::null_mut();
+        reg_getline_common(h, n, 1, &mut p, ptr::null_mut());
+        p
+    }
+}
+#[inline]
+unsafe fn line_len(h: &RegexHost, n: i32) -> i32 {
+    unsafe {
+        let mut len = 0;
+        reg_getline_common(h, n, 2, ptr::null_mut(), &mut len);
+        len
+    }
+}
+kernel!(make_extmatch,(h)->*mut ExtMatch, {
+    let p = (h.calloc)(1, size_of::<ExtMatch>()).cast::<ExtMatch>();
+    (*p).refs = 1;
+    p
+});
+kernel!(ref_extmatch,(h,p:*mut ExtMatch)->*mut ExtMatch, {
+    if !p.is_null() {
+        (*p).refs = (*p).refs.wrapping_add(1)
+    }
+    p
+});
+kernel!(unref_extmatch,(h,p:*mut ExtMatch)->(), {
+    if !p.is_null() {
+        (*p).refs = (*p).refs.wrapping_sub(1);
+        if (*p).refs <= 0 {
+            for s in (*p).matches {
+                (h.free)(s.cast())
+            }
+            (h.free)(p.cast());
+        }
+    }
+});
+kernel!(reg_prev_class,(h)->i32, {
+    let r = &*h.rex;
+    if r.input > r.line {
+        let p = r.input.sub(1);
+        (h.class)(p.sub((h.head_off)(r.line, p) as usize), r.buf)
+    } else {
+        -1
+    }
+});
+kernel!(prog_magic_wrong,(h)->i32, {
+    let r = &*h.rex;
+    let p = if r.single.is_null() {
+        (*r.multi).prog
+    } else {
+        (*r.single).prog
+    };
+    if (*p).engine.cast_const() == h.nfa_engine {
+        return 0;
+    }
+    if *p.cast::<u8>().add(h.bt_program_offset) != 0o234 {
+        (h.message)(c"E44: Corrupted regexp program".as_ptr().cast());
+        return 1;
+    }
+    0
+});
+kernel!(cleanup_subexpr,(h)->(), {
+    let r = h.rex;
+    if (*r).clear == 0 {
+        return;
+    }
+    if (*r).single.is_null() {
+        ptr::write_bytes((*r).startpos, 255, 10);
+        ptr::write_bytes((*r).endpos, 255, 10)
+    } else {
+        ptr::write_bytes((*r).startp, 0, 10);
+        ptr::write_bytes((*r).endp, 0, 10)
+    }
+    (*r).clear = 0;
+});
+kernel!(cleanup_zsubexpr,(h)->(), {
+    let r = h.rex;
+    if (*r).clear_z == 0 {
+        return;
+    }
+    if (*r).single.is_null() {
+        ptr::write_bytes(h.reg_startzpos, 255, 10);
+        ptr::write_bytes(h.reg_endzpos, 255, 10)
+    } else {
+        ptr::write_bytes(h.reg_startzp, 0, 10);
+        ptr::write_bytes(h.reg_endzp, 0, 10)
+    }
+    (*r).clear_z = 0;
+});
+kernel!(reg_nextline,(h)->(), {
+    (*h.rex).line_number += 1;
+    (*h.rex).line = line(h, (*h.rex).line_number);
+    (*h.rex).input = (*h.rex).line;
+    reg_breakcheck(h);
+});
+kernel!(match_with_backref,(h,start_line:i32,start_col:i32,end_line:i32,end_col:i32,bytes:*mut i32)->i32, {
+    let mut n = start_line;
+    let mut col = start_col;
+    if !bytes.is_null() {
+        *bytes = 0
+    }
+    loop {
+        let r = h.rex;
+        if (*r).line != *h.reg_tofree {
+            let len = garray::string_len((*r).line);
+            if (*h.reg_tofree).is_null() || len >= *h.reg_tofreelen as usize {
+                (h.free)((*h.reg_tofree).cast());
+                *h.reg_tofree = (h.alloc)(len + 50).cast();
+                *h.reg_tofreelen = (len + 50) as u32;
+            }
+            let offset = (*r).input.offset_from((*r).line);
+            ptr::copy_nonoverlapping((*r).line, *h.reg_tofree, len + 1);
+            (*r).line = *h.reg_tofree;
+            (*r).input = (*h.reg_tofree).offset(offset);
+        }
+        let p = line(h, n);
+        debug_assert!(!p.is_null());
+        let mut len = if n == end_line {
+            end_col - col
+        } else {
+            line_len(h, n) - col
+        };
+        if ((!(*r).ic) && cstrncmp(h, p.offset(col as isize), (*r).input, &mut len) != 0)
+            || ((*r).ic && (h.strnicmp)(p.offset(col as isize), (*r).input, len as usize) != 0)
+        {
+            return 5;
+        }
+        if !bytes.is_null() {
+            *bytes += len
+        }
+        if n == end_line {
+            break;
+        }
+        if (*r).line_number >= (*r).maxline {
+            return 5;
+        }
+        reg_nextline(h);
+        if !bytes.is_null() {
+            *bytes = 0
+        }
+        n += 1;
+        col = 0;
+        if *h.got_int {
+            return 1;
+        }
+    }
+    4
+});
+kernel!(re_mult_next,(h,what:*mut u8)->bool, {
+    if re_multi_type(h, peekchr(h)) == 2 {
+        (h.message_arg)(c"E888: (NFA regexp) cannot repeat %s".as_ptr().cast(), what);
+        *h.rc_did_emsg = true;
+        false
+    } else {
+        true
+    }
+});
+kernel!(mb_decompose,(h,c:i32,a:*mut i32,b:*mut i32,d:*mut i32)->(), {
+    if (0xfb20..=0xfb4f).contains(&c) {
+        let v = *h.decomp.add((c - 0xfb20) as usize);
+        *a = v[0];
+        *b = v[1];
+        *d = v[2]
+    } else {
+        *a = c;
+        *b = 0;
+        *d = 0;
+    }
+});
+kernel!(cstrncmp,(h,a:*mut u8,b:*mut u8,n:*mut i32)->i32, {
+    let r = h.rex;
+    let mut result;
+    if !(*r).ic {
+        result = compare_bytes(a, b, *n as usize)
+    } else {
+        let mut p = a;
+        let mut left = *n;
+        let mut count = 0;
+        while left > 0 && *p != 0 {
+            left -= cluster(h, a) as i32;
+            p = p.add(cluster(h, p));
+            count += 1;
+        }
+        p = b;
+        while count > 0 && *p != 0 {
+            p = p.add(cluster(h, p));
+            count -= 1;
+        }
+        let bytes = p.offset_from(b) as i32;
+        result = (h.compare)(a, b, *n as usize, bytes as usize);
+        if result == 0 && bytes < *n {
+            *n = bytes
+        }
+    }
+    if result != 0 && (*r).icombine {
+        let mut p = a;
+        let mut q = b;
+        let (mut c1, mut c2) = (0, 0);
+        while p.offset_from(a) < *n as isize {
+            c1 = utf8::reovim_utf_ptr2char(p);
+            p = p.add(cluster(h, p));
+            c2 = utf8::reovim_utf_ptr2char(q);
+            q = q.add(cluster(h, q));
+            if c1 != c2 && (!(*r).ic || (h.fold)(c1) != (h.fold)(c2)) {
+                let (mut base1, mut base2, mut unused) = (0, 0, 0);
+                mb_decompose(h, c1, &mut base1, &mut unused, &mut unused);
+                mb_decompose(h, c2, &mut base2, &mut unused, &mut unused);
+                c1 = base1;
+                c2 = base2;
+                if c1 != c2 && (!(*r).ic || (h.fold)(c1) != (h.fold)(c2)) {
+                    break;
+                }
+            }
+        }
+        result = c2 - c1;
+        if result == 0 {
+            *n = q.offset_from(b) as i32
+        }
+    }
+    result
+});
+kernel!(cstrchr,(h,s:*const u8,c:i32)->*mut u8, {
+    if !(*h.rex).ic {
+        return find_char(h, s, c);
+    }
+    let (other, lower) = if c > 128 {
+        let folded = (h.fold)(c);
+        (folded, folded)
+    } else if (65..=90).contains(&c) {
+        (c + 32, c + 32)
+    } else if (97..=122).contains(&c) {
+        (c - 32, c)
+    } else {
+        return find_char(h, s, c);
+    };
+    let mut p = s;
+    while *p != 0 {
+        // Scan ASCII without decoding or crossing the ABI for each byte.
+        // A following non-ASCII byte may compose with this base character.
+        while *p != 0 && *p < 128 {
+            let byte = i32::from(*p);
+            if (c > 128 && literal_fold(h, byte) == lower)
+                || (c <= 128 && (byte == c || byte == other)) {
+                return p.cast_mut();
+            }
+            p = p.add(if *p.add(1) < 128 { 1 } else { cluster(h, p) });
+        }
+        if *p == 0 { break; }
+        let decoded = utf8::reovim_utf_ptr2char(p);
+        if c > 128 || decoded > 128 {
+            if (decoded < 128 || decoded != i32::from(*p)) && (h.fold)(decoded) == lower {
+                return p.cast_mut();
+            }
+        } else if i32::from(*p) == c || i32::from(*p) == other {
+            return p.cast_mut();
+        }
+        p = p.add(cluster(h, p))
+    }
+    ptr::null_mut()
+});
+kernel!(fill_submatch_list,(h,argc:i32,argv:*mut Value,skip:i32,function:*mut c_void)->i32, {
+    let (mut count, mut varargs) = (0, false);
+    (h.function_arity)(function, &mut count, &mut varargs);
+    if !varargs && count <= skip {
+        return skip;
+    }
+    let list = (*argv.offset(skip as isize)).data.list;
+    (h.static_list)(list.cast::<StaticList10>());
+    let mut item = (*list).first;
+    for i in 0..10 {
+        let m = (*h.rsm).single;
+        let start = (*m).start[i];
+        let end = (*m).end[i];
+        let s = if start.is_null() || end.is_null() {
+            ptr::null_mut()
+        } else {
+            duplicate(h, start, end.offset_from(start) as usize)
+        };
+        (*item).value.kind = 2;
+        (*item).value.data.string = s;
+        item = (*item).next;
+    }
+    skip + 1
+});
+kernel!(clear_submatch_list,(h,s:*mut StaticList10)->(), {
+    let mut item = (*s).list.first;
+    while !item.is_null() {
+        (h.free)((*item).value.data.string.cast());
+        item = (*item).next;
+    }
+});
+kernel!(free_resub_eval_result,(h)->(), {
+    for i in 0..4 {
+        let p = h.eval_result.add(i);
+        (h.free)((*p).cast());
+        *p = ptr::null_mut();
+    }
+});
+kernel!(init_regexec_multi,(h,m:*mut MultiMatch,win:*mut c_void,buf:*mut c_void,n:i32)->(), {
+    let r = h.rex;
+    (*r).single = ptr::null_mut();
+    (*r).multi = m;
+    (*r).buf = buf;
+    (*r).win = win;
+    (*r).first = n;
+    (*r).maxline = *buf.cast::<u8>().add(h.buffer_line_count).cast::<i32>() - n;
+    (*r).linebreak = false;
+    (*r).ic = (*m).ic != 0;
+    (*r).icombine = false;
+    (*r).nobreak = (*(*m).prog).re_flags & 16 != 0;
+    (*r).maxcol = (*m).maxcol;
+});
+kernel!(regcomp_start,(h,s:*mut u8,flags:i32)->(), {
+    initchr(h, s);
+    *h.reg_magic = if flags & 1 != 0 { 3 } else { 2 };
+    *h.reg_string = flags & 2;
+    *h.reg_strict = flags & 4;
+    (h.cpo)();
+    *h.num_complex_braces = 0;
+    *h.regnpar = 1;
+    ptr::write_bytes(h.had_endbrace, 0, 10);
+    *h.regnzpar = 1;
+    *h.re_has_z = 0;
+    *h.regsize = 0;
+    *h.reg_toolong = 0;
+    *h.regflags = 0;
+    *h.had_eol = 0;
+});
+kernel!(use_multibytecode,(h,c:i32)->bool, {
+    char_bytes(c) > 1 && (re_multi_type(h, peekchr(h)) != 0 || (h.iscomposing)(c))
+});
+kernel!(regc,(h,b:i32)->(), {
+    if *h.regcode as usize == usize::MAX {
+        *h.regsize += 1
+    } else {
+        **h.regcode = b as u8;
+        *h.regcode = (*h.regcode).add(1);
+    }
+});
+kernel!(regmbc,(h,c:i32)->(), {
+    if *h.regcode as usize == usize::MAX {
+        *h.regsize += char_bytes(c) as i64
+    } else {
+        let n = unicode::reovim_utf_char2bytes(c, *h.regcode);
+        *h.regcode = (*h.regcode).add(n as usize);
+    }
+});
+kernel!(regnode,(h,op:i32)->*mut u8, {
+    let p = *h.regcode;
+    if p as usize == usize::MAX {
+        *h.regsize += 3
+    } else {
+        *p = op as u8;
+        *p.add(1) = 0;
+        *p.add(2) = 0;
+        *h.regcode = p.add(3);
+    }
+    p
+});
+kernel!(re_put_uint32,(h,p:*mut u8,value:u32)->*mut u8, {
+    ptr::copy_nonoverlapping(value.to_be_bytes().as_ptr(), p, 4);
+    p.add(4)
+});
+kernel!(regnext,(h,p:*mut u8)->*mut u8, {
+    if p as usize == usize::MAX || *h.reg_toolong != 0 {
+        return ptr::null_mut();
+    }
+    let n = (usize::from(*p.add(1)) << 8) | usize::from(*p.add(2));
+    if n == 0 {
+        ptr::null_mut()
+    } else if *p == 4 {
+        p.sub(n)
+    } else {
+        p.add(n)
+    }
+});
+kernel!(regtail,(h,p:*mut u8,value:*const u8)->(), {
+    if p as usize == usize::MAX {
+        return;
+    }
+    let mut scan = p;
+    loop {
+        let next = regnext(h, scan);
+        if next.is_null() {
+            break;
+        }
+        scan = next;
+    }
+    let n = if *scan == 4 {
+        scan.cast_const().offset_from(value)
+    } else {
+        value.offset_from(scan)
+    } as i32;
+    if n > 65535 {
+        *h.reg_toolong = 1
+    } else {
+        *scan.add(1) = (n as u32 >> 8) as u8;
+        *scan.add(2) = n as u8;
+    }
+});
+kernel!(regoptail,(h,p:*mut u8,value:*mut u8)->(), {
+    if !p.is_null() && p as usize != usize::MAX && (*p == 3 || (140..=149).contains(&*p)) {
+        regtail(h, p.add(3), value)
+    }
+});
+#[inline]
+unsafe fn insert(h: &RegexHost, op: i32, p: *mut u8, n: usize) -> bool {
+    unsafe {
+        if *h.regcode as usize == usize::MAX {
+            *h.regsize += n as i64;
+            return false;
+        }
+        let count = (*h.regcode).offset_from(p) as usize;
+        ptr::copy(p, p.add(n), count);
+        *h.regcode = (*h.regcode).add(n);
+        *p = op as u8;
+        *p.add(1) = 0;
+        *p.add(2) = 0;
+        true
+    }
+}
+kernel!(reginsert,(h,op:i32,p:*mut u8)->(), {
+    insert(h, op, p, 3);
+});
+kernel!(reginsert_nr,(h,op:i32,n:i64,p:*mut u8)->(), {
+    if insert(h, op, p, 7) {
+        debug_assert!(n >= 0 && n as u64 <= u64::from(u32::MAX));
+        re_put_uint32(h, p.add(3), n as u32);
+    }
+});
+kernel!(reginsert_limits,(h,op:i32,min:i64,max:i64,p:*mut u8)->(), {
+    if insert(h, op, p, 11) {
+        debug_assert!(min >= 0 && min as u64 <= u64::from(u32::MAX));
+        debug_assert!(max >= 0 && max as u64 <= u64::from(u32::MAX));
+        let next = re_put_uint32(h, p.add(3), min as u32);
+        let end = re_put_uint32(h, next, max as u32);
+        regtail(h, p, end);
+    }
+});
+kernel!(seen_endbrace,(h,n:i32)->i32, {
+    if *h.had_endbrace.offset(n as isize) == 0 {
+        let mut p = *h.regparse;
+        while *p != 0 {
+            if *p == b'@' && *p.add(1) == b'<' && (*p.add(2) == b'!' || *p.add(2) == b'=') {
+                break;
+            }
+            p = p.add(1)
+        }
+        if *p == 0 {
+            (h.message)(c"E65: Illegal back reference".as_ptr().cast());
+            *h.rc_did_emsg = true;
+            return 0;
+        }
+    }
+    1
+});
+kernel!(coll_get_char,(h)->i32, {
+    let c = **h.regparse;
+    *h.regparse = (*h.regparse).add(1);
+    let mut n = match c {
+        b'd' => getdecchrs(h),
+        b'o' => getoctchrs(h),
+        b'x' => gethexchrs(h, 2),
+        b'u' => gethexchrs(h, 4),
+        b'U' => gethexchrs(h, 8),
+        _ => -1,
+    };
+    if n < 0 {
+        *h.regparse = (*h.regparse).sub(1);
+        n = 92;
+    }
+    n.min(i64::from(i32::MAX)) as i32
+});
+kernel!(reg_save,(h,s:*mut Saved,array:*mut GArray)->(), {
+    (*s).location = if (*h.rex).single.is_null() {
+        Location {
+            pos: Pos {
+                line: (*h.rex).line_number,
+                col: (*h.rex).input.offset_from((*h.rex).line) as i32,
+            },
+        }
+    } else {
+        Location {
+            ptr: (*h.rex).input,
+        }
+    };
+    (*s).len = (*array).len;
+});
+kernel!(reg_restore,(h,s:*mut Saved,array:*mut GArray)->(), {
+    let r = h.rex;
+    if (*r).single.is_null() {
+        if (*r).line_number != (*s).location.pos.line {
+            (*r).line_number = (*s).location.pos.line;
+            (*r).line = line(h, (*r).line_number)
+        }
+        (*r).input = (*r).line.offset((*s).location.pos.col as isize)
+    } else {
+        (*r).input = (*s).location.ptr
+    }
+    (*array).len = (*s).len;
+});
+kernel!(reg_save_equal,(h,s:*const Saved)->bool, {
+    let r = &*h.rex;
+    if r.single.is_null() {
+        r.line_number == (*s).location.pos.line
+            && r.input == r.line.offset((*s).location.pos.col as isize)
+    } else {
+        r.input == (*s).location.ptr
+    }
+});
+kernel!(save_se_multi,(h,s:*mut SaveExpr,p:*mut Pos)->(), {
+    (*s).location.pos = *p;
+    *p = Pos {
+        line: (*h.rex).line_number,
+        col: (*h.rex).input.offset_from((*h.rex).line) as i32,
+    };
+});
+kernel!(save_se_one,(h,s:*mut SaveExpr,p:*mut *mut u8)->(), {
+    (*s).location.ptr = *p;
+    *p = (*h.rex).input;
+});
+kernel!(regstack_push,(h,state:i32,scan:*mut u8)->*mut RegItem, {
+    let a = h.regstack;
+    if i64::from((*a).len as u32 >> 10) >= *h.maxmem {
+        (h.message)(
+            c"E363: Pattern uses more memory than 'maxmempattern'"
+                .as_ptr()
+                .cast(),
+        );
+        return ptr::null_mut();
+    }
+    (h.grow)(a, size_of::<RegItem>() as i32);
+    let p = (*a).data.add((*a).len as usize).cast::<RegItem>();
+    (*p).state = state;
+    (*p).scan = scan;
+    (*a).len += size_of::<RegItem>() as i32;
+    p
+});
+kernel!(regstack_pop,(h,scan:*mut *mut u8)->(), {
+    let a = h.regstack;
+    let p = (*a).data.add((*a).len as usize).cast::<RegItem>().sub(1);
+    *scan = (*p).scan;
+    (*a).len -= size_of::<RegItem>() as i32;
+});
+kernel!(save_subexpr,(h,s:*mut Behind)->(), {
+    let r = h.rex;
+    (*s).need_clear = (*r).clear;
+    if (*r).clear != 0 {
+        return;
+    }
+    for i in 0..10 {
+        if (*r).single.is_null() {
+            (*s).start[i].location.pos = *(*r).startpos.add(i);
+            (*s).end[i].location.pos = *(*r).endpos.add(i)
+        } else {
+            (*s).start[i].location.ptr = *(*r).startp.add(i);
+            (*s).end[i].location.ptr = *(*r).endp.add(i);
+        }
+    }
+});
+kernel!(restore_subexpr,(h,s:*mut Behind)->(), {
+    let r = h.rex;
+    (*r).clear = (*s).need_clear;
+    if (*r).clear != 0 {
+        return;
+    }
+    for i in 0..10 {
+        if (*r).single.is_null() {
+            *(*r).startpos.add(i) = (*s).start[i].location.pos;
+            *(*r).endpos.add(i) = (*s).end[i].location.pos
+        } else {
+            *(*r).startp.add(i) = (*s).start[i].location.ptr;
+            *(*r).endp.add(i) = (*s).end[i].location.ptr;
+        }
+    }
+});
+kernel!(re_num_cmp,(h,value:u32,p:*const u8)->i32, {
+    let n = u32::from_be_bytes([*p.add(3), *p.add(4), *p.add(5), *p.add(6)]);
+    i32::from(match *p.add(7) {
+        b'>' => value > n,
+        b'<' => value < n,
+        _ => value == n,
+    })
+});
+kernel!(nfa_regcomp_start,(h,s:*mut u8,flags:i32)->(), {
+    *h.nstate = 0;
+    *h.istate = 0;
+    let n = (garray::string_len(s) + 1) * 25 + 1000;
+    *h.post_start = (h.alloc)(n * size_of::<i32>()).cast();
+    *h.post_ptr = *h.post_start;
+    *h.post_end = (*h.post_start).add(n);
+    *h.wants_nfa = false;
+    (*h.rex).zend = 0;
+    (*h.rex).backref = 0;
+    regcomp_start(h, s, flags);
+});
+#[inline]
+unsafe fn token(h: &RegexHost, n: usize) -> i32 {
+    unsafe { *h.tokens.add(n) }
+}
+#[inline]
+unsafe fn zero_width(h: &RegexHost, c: i32, anchor: bool) -> bool {
+    unsafe {
+        (8..=12).any(|i| c == token(h, i))
+            || (c >= token(h, 8) && c <= token(h, 9))
+            || (c >= token(h, 11) && c <= token(h, 12))
+            || [4, 5, 6, 7].into_iter().any(|i| c == token(h, i))
+            || (!anchor
+                && [0, 1, 2, 3, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+                    .into_iter()
+                    .any(|i| c == token(h, i)))
+    }
+}
+kernel!(nfa_get_reganch,(h,start:*mut State,depth:i32)->i32, {
+    if depth > 4 {
+        return 0;
+    }
+    let mut p = start;
+    while !p.is_null() {
+        let c = (*p).c;
+        if c == token(h, 0) || c == token(h, 1) {
+            return 1;
+        }
+        if zero_width(h, c, true) {
+            p = (*p).out
+        } else if c == token(h, 13) {
+            return i32::from(
+                nfa_get_reganch(h, (*p).out, depth + 1) != 0
+                    && nfa_get_reganch(h, (*p).out1, depth + 1) != 0,
+            );
+        } else {
+            return 0;
+        }
+    }
+    0
+});
+kernel!(nfa_get_regstart,(h,start:*mut State,depth:i32)->i32, {
+    if depth > 4 {
+        return 0;
+    }
+    let mut p = start;
+    while !p.is_null() {
+        let c = (*p).c;
+        if zero_width(h, c, false) {
+            p = (*p).out
+        } else if c == token(h, 13) {
+            let a = nfa_get_regstart(h, (*p).out, depth + 1);
+            let b = nfa_get_regstart(h, (*p).out1, depth + 1);
+            return if a == b { a } else { 0 };
+        } else {
+            return c.max(0);
+        }
+    }
+    0
+});
+kernel!(nfa_get_match_text,(h,start:*mut State)->*mut u8, {
+    let mut p = start;
+    if (*p).c != token(h, 8) {
+        return ptr::null_mut();
+    }
+    p = (*p).out;
+    let mut len = 0;
+    while (*p).c > 0 {
+        len += char_bytes((*p).c);
+        p = (*p).out;
+    }
+    if (*p).c != token(h, 26) || (*(*p).out).c != token(h, 27) {
+        return ptr::null_mut();
+    }
+    let ret = (h.alloc)(len).cast::<u8>();
+    p = (*(*start).out).out;
+    let mut out = ret;
+    while (*p).c > 0 {
+        out = out.add(unicode::reovim_utf_char2bytes((*p).c, out) as usize);
+        p = (*p).out;
+    }
+    *out = 0;
+    ret
+});
+kernel!(realloc_post_list,(h)->(), {
+    let start = *h.post_start;
+    let n = (*h.post_end).offset_from(start) as usize * 3 / 2;
+    let offset = (*h.post_ptr).offset_from(start);
+    let p = (h.realloc)(start.cast(), n * size_of::<i32>()).cast::<i32>();
+    *h.post_ptr = p.offset(offset);
+    *h.post_end = p.add(n);
+    *h.post_start = p;
+});
+kernel!(alloc_state,(h,c:i32,out:*mut State,out1:*mut State)->*mut State, {
+    if *h.istate >= *h.nstate {
+        return ptr::null_mut();
+    }
+    let p = (*h.state_ptr).offset(*h.istate as isize);
+    *h.istate += 1;
+    (*p).c = c;
+    (*p).out = out;
+    (*p).out1 = out1;
+    (*p).val = 0;
+    (*p).id = *h.istate;
+    (*p).last = [0, 0];
+    p
+});
+kernel!(frag,(h,start:*mut State,out:*mut PtrList)->Frag, {
+    Frag { start, out }
+});
+kernel!(list1,(h,out:*mut *mut State)->*mut PtrList, {
+    let p = out.cast::<PtrList>();
+    (*p).next = ptr::null_mut();
+    p
+});
+kernel!(patch,(h,list:*mut PtrList,state:*mut State)->(), {
+    let mut p = list;
+    while !p.is_null() {
+        let next = (*p).next;
+        (*p).state = state;
+        p = next;
+    }
+});
+kernel!(append,(h,first:*mut PtrList,last:*mut PtrList)->*mut PtrList, {
+    let mut p = first;
+    while !(*p).next.is_null() {
+        p = (*p).next;
+    }
+    (*p).next = last;
+    first
+});
+kernel!(st_push,(h,s:Frag,p:*mut *mut Frag,end:*mut Frag)->(), {
+    if *p < end {
+        **p = s;
+        *p = (*p).add(1);
+    }
+});
+kernel!(st_pop,(h,p:*mut *mut Frag,start:*mut Frag)->Frag, {
+    *p = (*p).wrapping_offset(-1);
+    if *p < start {
+        Frag {
+            start: ptr::null_mut(),
+            out: ptr::null_mut(),
+        }
+    } else {
+        **p
+    }
+});
+kernel!(copy_pim,(h,to:*mut Pim,from:*mut Pim)->(), {
+    (*to).result = (*from).result;
+    (*to).state = (*from).state;
+    copy_sub(h, &raw mut (*to).subs.normal, &raw mut (*from).subs.normal);
+    if (*h.rex).zgroups != 0 {
+        copy_sub(h, &raw mut (*to).subs.syntax, &raw mut (*from).subs.syntax)
+    }
+    (*to).end = (*from).end;
+});
+kernel!(clear_sub,(h,s:*mut Sub)->(), {
+    if (*h.rex).single.is_null() {
+        ptr::write_bytes(
+            (&raw mut (*s).positions.multi).cast::<MultiPos>(),
+            255,
+            (*h.rex).groups as usize,
+        )
+    } else {
+        ptr::write_bytes(
+            (&raw mut (*s).positions.single).cast::<LinePos>(),
+            0,
+            (*h.rex).groups as usize,
+        )
+    }
+    (*s).used = 0;
+});
+kernel!(copy_sub,(h,to:*mut Sub,from:*mut Sub)->(), {
+    (*to).used = (*from).used;
+    if (*from).used <= 0 {
+        return;
+    }
+    if (*h.rex).single.is_null() {
+        ptr::copy(
+            (&raw const (*from).positions.multi).cast::<MultiPos>(),
+            (&raw mut (*to).positions.multi).cast::<MultiPos>(),
+            (*from).used as usize,
+        );
+        (*to).original_col = (*from).original_col;
+    } else {
+        ptr::copy(
+            (&raw const (*from).positions.single).cast::<LinePos>(),
+            (&raw mut (*to).positions.single).cast::<LinePos>(),
+            (*from).used as usize,
+        )
+    }
+});
+kernel!(copy_sub_off,(h,to:*mut Sub,from:*mut Sub)->(), {
+    (*to).used = (*to).used.max((*from).used);
+    if (*from).used <= 1 {
+        return;
+    }
+    let n = ((*from).used - 1) as usize;
+    if (*h.rex).single.is_null() {
+        ptr::copy(
+            (&raw const (*from).positions.multi)
+                .cast::<MultiPos>()
+                .add(1),
+            (&raw mut (*to).positions.multi).cast::<MultiPos>().add(1),
+            n,
+        )
+    } else {
+        ptr::copy(
+            (&raw const (*from).positions.single)
+                .cast::<LinePos>()
+                .add(1),
+            (&raw mut (*to).positions.single).cast::<LinePos>().add(1),
+            n,
+        )
+    }
+});
+kernel!(copy_ze_off,(h,to:*mut Sub,from:*mut Sub)->(), {
+    if (*h.rex).zend == 0 {
+        return;
+    }
+    if (*h.rex).single.is_null() {
+        if (*from).positions.multi[0].end_line >= 0 {
+            (*to).positions.multi[0].end_line = (*from).positions.multi[0].end_line;
+            (*to).positions.multi[0].end_col = (*from).positions.multi[0].end_col;
+        }
+    } else if !(*from).positions.single[0].end.is_null() {
+        (*to).positions.single[0].end = (*from).positions.single[0].end;
+    }
+});
+kernel!(pim_equal,(h,a:*const Pim,b:*const Pim)->bool, {
+    let au = a.is_null() || (*a).result == 0;
+    let bu = b.is_null() || (*b).result == 0;
+    if au {
+        return bu;
+    }
+    if bu || (*(*a).state).id != (*(*b).state).id {
+        return false;
+    }
+    if (*h.rex).single.is_null() {
+        (*a).end.pos.line == (*b).end.pos.line && (*a).end.pos.col == (*b).end.pos.col
+    } else {
+        (*a).end.ptr == (*b).end.ptr
+    }
+});
+kernel!(has_state_with_pos,(h,l:*mut StateList,state:*mut State,subs:*mut Subs,pim:*mut Pim)->bool, {
+    for i in 0..(*l).n {
+        let t = (*l).threads.offset(i as isize);
+        if (*(*t).state).id == (*state).id
+            && nfa::sub_equal(h, &raw mut (*t).subs.normal, &raw mut (*subs).normal)
+            && ((*h.rex).zgroups == 0
+                || nfa::sub_equal(h, &raw mut (*t).subs.syntax, &raw mut (*subs).syntax))
+            && pim_equal(h, &raw const (*t).pim, pim)
+        {
+            return true;
+        }
+    }
+    false
+});
+kernel!(state_in_list,(h,l:*mut StateList,state:*mut State,subs:*mut Subs)->bool, {
+    (*state).last[*h.nfa_ll_index as usize] == (*l).id
+        && ((*h.rex).backref == 0 || has_state_with_pos(h, l, state, subs, ptr::null_mut()))
+});
+kernel!(nfa_save_listids,(h,p:*mut NfaProg,list:*mut i32)->(), {
+    let states = (&raw mut (*p).state).cast::<State>();
+    for offset in 0..(*p).states {
+        let state = states.offset(offset as isize);
+        *list.offset(((*p).states - 1 - offset) as isize) = (*state).last[1];
+        (*state).last[1] = 0;
+    }
+});
+kernel!(nfa_restore_listids,(h,p:*mut NfaProg,list:*const i32)->(), {
+    let states = (&raw mut (*p).state).cast::<State>();
+    for offset in 0..(*p).states {
+        (*states.offset(offset as isize)).last[1] =
+            *list.offset(((*p).states - 1 - offset) as isize);
+    }
+});
+kernel!(nfa_re_num_cmp,(h,value:u64,op:i32,pos:u64)->bool, {
+    match op {
+        1 => pos > value,
+        2 => pos < value,
+        _ => value == pos,
+    }
+});
+kernel!(nfa_did_time_out,(h)->i32, {
+    let limit = *h.time_limit;
+    if !limit.is_null() && (h.passed_limit)(*limit) {
+        if !(*h.timed_out).is_null() {
+            **h.timed_out = 1
+        }
+        1
+    } else {
+        0
+    }
+});
+kernel!(nfa_regfree,(h,p:*mut Prog)->(), {
+    if !p.is_null() {
+        let n = p.cast::<NfaProg>();
+        (h.free)((*n).text.cast());
+        (h.free)((*n).pattern.cast());
+        (h.free)(p.cast());
+    }
+});
+#[repr(C)]
+pub struct ArabicHost {
+    pub table: *mut AChar,
+    pub len: usize,
+    pub enabled: unsafe extern "C" fn() -> bool,
+}
+#[inline]
+unsafe fn achar(h: &ArabicHost, c: i32) -> *mut AChar {
+    unsafe {
+        let mut low = 0;
+        let mut high = h.len;
+        while low < high {
+            let mid = (low + high) / 2;
+            let p = h.table.add(mid);
+            if (*p).c == c as u32 {
+                return p;
+            }
+            if (c as u32) < (*p).c {
+                high = mid
+            } else {
+                low = mid + 1
+            }
+        }
+        ptr::null_mut()
+    }
+}
+#[inline]
+unsafe fn join(h: &ArabicHost, a: i32, b: i32) -> bool {
+    unsafe {
+        let p = achar(h, a);
+        let q = achar(h, b);
+        !p.is_null()
+            && !q.is_null()
+            && ((*p).initial != 0 || (*p).medial != 0)
+            && ((*q).final_form != 0 || (*q).medial != 0)
+    }
+}
+#[inline]
+fn lam_isolated(c: i32) -> i32 {
+    match c {
+        0x622 => 0xfef5,
+        0x623 => 0xfef7,
+        0x625 => 0xfef9,
+        0x627 => 0xfefb,
+        _ => 0,
+    }
+}
+#[inline]
+fn lam_final(c: i32) -> i32 {
+    match c {
+        0x622 => 0xfef6,
+        0x623 => 0xfef8,
+        0x625 => 0xfefa,
+        0x627 => 0xfefc,
+        _ => 0,
+    }
+}
+#[inline]
+unsafe fn arabic_ok(h: &ArabicHost, c: i32) -> bool {
+    unsafe { c == 0xfeff || !achar(h, c).is_null() }
+}
+#[inline]
+unsafe fn arabic_valid(h: &ArabicHost, c: i32) -> bool {
+    unsafe { arabic_ok(h, c) && c != 0x621 }
+}
+unsafe fn shape(
+    h: &ArabicHost,
+    c: i32,
+    compose: *mut i32,
+    prev: i32,
+    prev_compose: i32,
+    next: i32,
+) -> i32 {
+    unsafe {
+        if !arabic_ok(h, c) {
+            return c;
+        }
+        let enabled = (h.enabled)();
+        let current_lam = enabled && c == 0x644 && lam_isolated(*compose) != 0;
+        let prev_lam = enabled && prev == 0x644 && lam_isolated(prev_compose) != 0;
+        let shaped = if current_lam {
+            let result = if arabic_valid(h, prev) && join(h, prev, 0x644) && !prev_lam {
+                lam_final(*compose)
+            } else {
+                lam_isolated(*compose)
+            };
+            *compose = 0;
+            result
+        } else {
+            let p = achar(h, c);
+            let backward = !prev_lam && join(h, prev, c);
+            let forward = join(h, c, next);
+            if backward {
+                if forward {
+                    (*p).medial as i32
+                } else {
+                    (*p).final_form as i32
+                }
+            } else if forward {
+                (*p).initial as i32
+            } else {
+                (*p).isolated as i32
+            }
+        };
+        if shaped == 0 { c } else { shaped }
+    }
+}
+#[repr(C)]
+pub struct IndentHost {
+    pub alloc: unsafe extern "C" fn(usize) -> *mut c_void,
+    pub free: unsafe extern "C" fn(*mut c_void),
+    pub message: unsafe extern "C" fn(*const u8),
+    pub message_arg: unsafe extern "C" fn(*const u8, *const u8),
+    pub strtol: unsafe extern "C" fn(*const u8, *mut *mut u8, i32) -> i64,
+    pub atoi: unsafe extern "C" fn(*const u8) -> i32,
+    pub tabstop: unsafe extern "C" fn() -> i32,
+}
+unsafe fn tabstop_set(h: &IndentHost, var: *mut u8, array: *mut *mut i32) -> bool {
+    unsafe {
+        if *var == 0 || (*var == b'0' && *var.add(1) == 0) {
+            *array = ptr::null_mut();
+            return true;
+        }
+        let mut count = 1usize;
+        let mut p = var;
+        while *p != 0 {
+            if p == var || *p.sub(1) == b',' {
+                let mut end = ptr::null_mut();
+                if (h.strtol)(p, &mut end, 10) <= 0 {
+                    if end != p {
+                        (h.message)(c"E487: Argument must be positive".as_ptr().cast())
+                    } else {
+                        (h.message_arg)(c"E475: Invalid argument: %s".as_ptr().cast(), p)
+                    }
+                    return false;
+                }
+            }
+            if !(*p).is_ascii_digit() {
+                if *p == b',' && p > var && *p.sub(1) != b',' && *p.add(1) != 0 {
+                    count += 1
+                } else {
+                    (h.message_arg)(c"E475: Invalid argument: %s".as_ptr().cast(), var);
+                    return false;
+                }
+            }
+            p = p.add(1);
+        }
+        *array = (h.alloc)((count + 1) * size_of::<i32>()).cast();
+        **array = count as i32;
+        p = var;
+        let mut i = 1;
+        while *p != 0 {
+            let n = (h.atoi)(p);
+            if n <= 0 || n > 9999 {
+                (h.message_arg)(c"E475: Invalid argument: %s".as_ptr().cast(), p);
+                (h.free)((*array).cast());
+                *array = ptr::null_mut();
+                return false;
+            }
+            *(*array).add(i) = n;
+            i += 1;
+            while *p != 0 && *p != b',' {
+                p = p.add(1)
+            }
+            if *p != 0 {
+                p = p.add(1)
+            }
+        }
+        true
+    }
+}
+unsafe fn tabstop_at(_h: &IndentHost, col: i32, ts: i64, vts: *const i32, left: bool) -> i32 {
+    unsafe {
+        if vts.is_null() || *vts == 0 {
+            return ts as i32;
+        }
+        let count = *vts;
+        let mut total = 0;
+        for i in 1..=count {
+            total += *vts.offset(i as isize);
+            if total > col {
+                return if left && i == 1 {
+                    col
+                } else {
+                    *vts.offset((i - i32::from(left)) as isize)
+                };
+            }
+        }
+        *vts.offset(count as isize)
+    }
+}
+unsafe fn tabstop_start(_h: &IndentHost, col: i32, ts: i32, vts: *mut i32) -> i32 {
+    unsafe {
+        if vts.is_null() || *vts == 0 {
+            return col - col % ts;
+        }
+        let mut total = 0;
+        for i in 1..=*vts {
+            let width = *vts.offset(i as isize);
+            total += width;
+            if total > col {
+                return total - width;
+            }
+        }
+        let width = *vts.offset(*vts as isize);
+        let excess = total % width;
+        col - (col - excess) % width
+    }
+}
+unsafe fn tabstop_fromto(
+    h: &IndentHost,
+    start: i32,
+    end: i32,
+    ts: i32,
+    vts: *const i32,
+    tabs: *mut i32,
+    spaces: *mut i32,
+) {
+    unsafe {
+        let mut left = end - start;
+        let ts = if ts == 0 { (h.tabstop)() } else { ts };
+        debug_assert!(ts != 0);
+        if vts.is_null() || *vts == 0 {
+            let first = ts - start % ts;
+            let mut count = 0;
+            if left >= first {
+                left -= first;
+                count += 1
+            }
+            count += left / ts;
+            left -= left / ts * ts;
+            *tabs = count;
+            *spaces = left;
+            return;
+        }
+        let count = *vts;
+        let mut total = 0;
+        let mut index = 1;
+        let mut padding = 0;
+        while index <= count {
+            total += *vts.offset(index as isize);
+            if total > start {
+                padding = total - start;
+                break;
+            }
+            index += 1;
+        }
+        if index > count {
+            let width = *vts.offset(count as isize);
+            padding = width - (start - total) % width
+        }
+        if left < padding {
+            *tabs = 0;
+            *spaces = left;
+            return;
+        }
+        *tabs = 1;
+        left -= padding;
+        while left != 0 {
+            index += 1;
+            if index > count {
+                break;
+            }
+            padding = *vts.offset(index as isize);
+            if left < padding {
+                *spaces = left;
+                return;
+            }
+            *tabs += 1;
+            left -= padding;
+        }
+        let width = *vts.offset(count as isize);
+        *tabs += left / width;
+        *spaces = left % width;
+    }
+}
+unsafe fn tabstop_eq(_h: &IndentHost, a: *const i32, b: *const i32) -> bool {
+    unsafe {
+        if a.is_null() != b.is_null() {
+            return false;
+        }
+        if a == b {
+            return true;
+        }
+        if *a != *b {
+            return false;
+        }
+        for i in 1..=*a {
+            if *a.offset(i as isize) != *b.offset(i as isize) {
+                return false;
+            }
+        }
+        true
+    }
+}
+unsafe fn tabstop_copy(h: &IndentHost, a: *const i32) -> *mut i32 {
+    unsafe {
+        if a.is_null() {
+            return ptr::null_mut();
+        }
+        let count = (*a + 1) as usize;
+        let p = (h.alloc)(count * size_of::<i32>()).cast::<i32>();
+        ptr::copy_nonoverlapping(a, p, count);
+        p
+    }
+}
+unsafe fn tabstop_count(_h: &IndentHost, a: *mut i32) -> i32 {
+    unsafe { if a.is_null() { 0 } else { *a } }
+}
+unsafe fn tabstop_first(_h: &IndentHost, a: *mut i32) -> i32 {
+    unsafe { if a.is_null() { 8 } else { *a.add(1) } }
+}
+
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_no_Magic(x: i32, host: *const RegexHost) -> i32 {
+    unsafe { no_Magic(&*host, x) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_toggle_Magic(x: i32, host: *const RegexHost) -> i32 {
+    unsafe { toggle_Magic(&*host, x) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_re_multi_type(c: i32, host: *const RegexHost) -> i32 {
+    unsafe { re_multi_type(&*host, c) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_backslash_trans(c: i32, host: *const RegexHost) -> i32 {
+    unsafe { backslash_trans(&*host, c) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_get_char_class(pp: *mut *mut u8, host: *const RegexHost) -> i32 {
+    unsafe { get_char_class(&*host, pp) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_init_class_tab(host: *const RegexHost) {
+    unsafe { init_class_tab(&*host) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_get_equi_class(pp: *mut *mut u8, host: *const RegexHost) -> i32 {
+    unsafe { get_equi_class(&*host, pp) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_get_coll_element(pp: *mut *mut u8, host: *const RegexHost) -> i32 {
+    unsafe { get_coll_element(&*host, pp) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_skip_anyof(p: *mut u8, host: *const RegexHost) -> *mut u8 {
+    unsafe { skip_anyof(&*host, p) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_skip_regexp_err(
+    startp: *mut u8,
+    delim: i32,
+    magic: i32,
+    host: *const RegexHost,
+) -> *mut u8 {
+    unsafe { skip_regexp_err(&*host, startp, delim, magic) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_skip_regexp_ex(
+    startp: *mut u8,
+    dirc: i32,
+    magic: i32,
+    newp: *mut *mut u8,
+    dropped: *mut i32,
+    magic_val: *mut i32,
+    host: *const RegexHost,
+) -> *mut u8 {
+    unsafe { skip_regexp_ex(&*host, startp, dirc, magic, newp, dropped, magic_val) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_initchr(str: *mut u8, host: *const RegexHost) {
+    unsafe { initchr(&*host, str) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_save_parse_state(ps: *mut ParseState, host: *const RegexHost) {
+    unsafe { save_parse_state(&*host, ps) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_restore_parse_state(ps: *mut ParseState, host: *const RegexHost) {
+    unsafe { restore_parse_state(&*host, ps) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_skipchr(host: *const RegexHost) {
+    unsafe { skipchr(&*host) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_skipchr_keepstart(host: *const RegexHost) {
+    unsafe { skipchr_keepstart(&*host) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_getchr(host: *const RegexHost) -> i32 {
+    unsafe { getchr(&*host) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_ungetchr(host: *const RegexHost) {
+    unsafe { ungetchr(&*host) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_gethexchrs(maxinputlen: i32, host: *const RegexHost) -> i64 {
+    unsafe { gethexchrs(&*host, maxinputlen) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_getdecchrs(host: *const RegexHost) -> i64 {
+    unsafe { getdecchrs(&*host) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_getoctchrs(host: *const RegexHost) -> i64 {
+    unsafe { getoctchrs(&*host) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_read_limits(
+    minval: *mut i32,
+    maxval: *mut i32,
+    host: *const RegexHost,
+) -> i32 {
+    unsafe { read_limits(&*host, minval, maxval) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_reg_getline_common(
+    lnum: i32,
+    flags: i32,
+    line: *mut *mut u8,
+    length: *mut i32,
+    host: *const RegexHost,
+) {
+    unsafe { reg_getline_common(&*host, lnum, flags, line, length) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_make_extmatch(host: *const RegexHost) -> *mut ExtMatch {
+    unsafe { make_extmatch(&*host) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_ref_extmatch(
+    em: *mut ExtMatch,
+    host: *const RegexHost,
+) -> *mut ExtMatch {
+    unsafe { ref_extmatch(&*host, em) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_unref_extmatch(em: *mut ExtMatch, host: *const RegexHost) {
+    unsafe { unref_extmatch(&*host, em) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_reg_prev_class(host: *const RegexHost) -> i32 {
+    unsafe { reg_prev_class(&*host) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_prog_magic_wrong(host: *const RegexHost) -> i32 {
+    unsafe { prog_magic_wrong(&*host) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_cleanup_subexpr(host: *const RegexHost) {
+    unsafe { cleanup_subexpr(&*host) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_cleanup_zsubexpr(host: *const RegexHost) {
+    unsafe { cleanup_zsubexpr(&*host) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_reg_nextline(host: *const RegexHost) {
+    unsafe { reg_nextline(&*host) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_match_with_backref(
+    start_lnum: i32,
+    start_col: i32,
+    end_lnum: i32,
+    end_col: i32,
+    bytelen: *mut i32,
+    host: *const RegexHost,
+) -> i32 {
+    unsafe { match_with_backref(&*host, start_lnum, start_col, end_lnum, end_col, bytelen) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_re_mult_next(what: *mut u8, host: *const RegexHost) -> bool {
+    unsafe { re_mult_next(&*host, what) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_mb_decompose(
+    c: i32,
+    c1: *mut i32,
+    c2: *mut i32,
+    c3: *mut i32,
+    host: *const RegexHost,
+) {
+    unsafe { mb_decompose(&*host, c, c1, c2, c3) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_cstrncmp(
+    s1: *mut u8,
+    s2: *mut u8,
+    n: *mut i32,
+    host: *const RegexHost,
+) -> i32 {
+    unsafe { cstrncmp(&*host, s1, s2, n) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_cstrchr(s: *const u8, c: i32, host: *const RegexHost) -> *mut u8 {
+    unsafe { cstrchr(&*host, s, c) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_fill_submatch_list(
+    argc: i32,
+    argv: *mut Value,
+    argskip: i32,
+    fp: *mut c_void,
+    host: *const RegexHost,
+) -> i32 {
+    unsafe { fill_submatch_list(&*host, argc, argv, argskip, fp) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_clear_submatch_list(sl: *mut StaticList10, host: *const RegexHost) {
+    unsafe { clear_submatch_list(&*host, sl) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_free_resub_eval_result(host: *const RegexHost) {
+    unsafe { free_resub_eval_result(&*host) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_init_regexec_multi(
+    rmp: *mut MultiMatch,
+    win: *mut c_void,
+    buf: *mut c_void,
+    lnum: i32,
+    host: *const RegexHost,
+) {
+    unsafe { init_regexec_multi(&*host, rmp, win, buf, lnum) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_regcomp_start(
+    expr: *mut u8,
+    re_flags: i32,
+    host: *const RegexHost,
+) {
+    unsafe { regcomp_start(&*host, expr, re_flags) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_use_multibytecode(c: i32, host: *const RegexHost) -> bool {
+    unsafe { use_multibytecode(&*host, c) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_regc(b: i32, host: *const RegexHost) {
+    unsafe { regc(&*host, b) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_regmbc(c: i32, host: *const RegexHost) {
+    unsafe { regmbc(&*host, c) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_regnode(op: i32, host: *const RegexHost) -> *mut u8 {
+    unsafe { regnode(&*host, op) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_re_put_uint32(
+    p: *mut u8,
+    val: u32,
+    host: *const RegexHost,
+) -> *mut u8 {
+    unsafe { re_put_uint32(&*host, p, val) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_regnext(p: *mut u8, host: *const RegexHost) -> *mut u8 {
+    unsafe { regnext(&*host, p) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_regtail(p: *mut u8, val: *const u8, host: *const RegexHost) {
+    unsafe { regtail(&*host, p, val) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_regoptail(p: *mut u8, val: *mut u8, host: *const RegexHost) {
+    unsafe { regoptail(&*host, p, val) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_reginsert(op: i32, opnd: *mut u8, host: *const RegexHost) {
+    unsafe { reginsert(&*host, op, opnd) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_reginsert_nr(
+    op: i32,
+    val: i64,
+    opnd: *mut u8,
+    host: *const RegexHost,
+) {
+    unsafe { reginsert_nr(&*host, op, val, opnd) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_reginsert_limits(
+    op: i32,
+    minval: i64,
+    maxval: i64,
+    opnd: *mut u8,
+    host: *const RegexHost,
+) {
+    unsafe { reginsert_limits(&*host, op, minval, maxval, opnd) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_seen_endbrace(refnum: i32, host: *const RegexHost) -> i32 {
+    unsafe { seen_endbrace(&*host, refnum) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_coll_get_char(host: *const RegexHost) -> i32 {
+    unsafe { coll_get_char(&*host) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_reg_save(
+    save: *mut Saved,
+    gap: *mut GArray,
+    host: *const RegexHost,
+) {
+    unsafe { reg_save(&*host, save, gap) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_reg_restore(
+    save: *mut Saved,
+    gap: *mut GArray,
+    host: *const RegexHost,
+) {
+    unsafe { reg_restore(&*host, save, gap) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_reg_save_equal(save: *const Saved, host: *const RegexHost) -> bool {
+    unsafe { reg_save_equal(&*host, save) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_save_se_multi(
+    savep: *mut SaveExpr,
+    posp: *mut Pos,
+    host: *const RegexHost,
+) {
+    unsafe { save_se_multi(&*host, savep, posp) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_save_se_one(
+    savep: *mut SaveExpr,
+    pp: *mut *mut u8,
+    host: *const RegexHost,
+) {
+    unsafe { save_se_one(&*host, savep, pp) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_regstack_push(
+    state: i32,
+    scan: *mut u8,
+    host: *const RegexHost,
+) -> *mut RegItem {
+    unsafe { regstack_push(&*host, state, scan) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_regstack_pop(scan: *mut *mut u8, host: *const RegexHost) {
+    unsafe { regstack_pop(&*host, scan) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_save_subexpr(bp: *mut Behind, host: *const RegexHost) {
+    unsafe { save_subexpr(&*host, bp) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_restore_subexpr(bp: *mut Behind, host: *const RegexHost) {
+    unsafe { restore_subexpr(&*host, bp) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_re_num_cmp(
+    val: u32,
+    scan: *const u8,
+    host: *const RegexHost,
+) -> i32 {
+    unsafe { re_num_cmp(&*host, val, scan) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_nfa_regcomp_start(
+    expr: *mut u8,
+    re_flags: i32,
+    host: *const RegexHost,
+) {
+    unsafe { nfa_regcomp_start(&*host, expr, re_flags) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_nfa_get_reganch(
+    start: *mut State,
+    depth: i32,
+    host: *const RegexHost,
+) -> i32 {
+    unsafe { nfa_get_reganch(&*host, start, depth) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_nfa_get_regstart(
+    start: *mut State,
+    depth: i32,
+    host: *const RegexHost,
+) -> i32 {
+    unsafe { nfa_get_regstart(&*host, start, depth) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_nfa_get_match_text(
+    start: *mut State,
+    host: *const RegexHost,
+) -> *mut u8 {
+    unsafe { nfa_get_match_text(&*host, start) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_realloc_post_list(host: *const RegexHost) {
+    unsafe { realloc_post_list(&*host) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_alloc_state(
+    c: i32,
+    out: *mut State,
+    out1: *mut State,
+    host: *const RegexHost,
+) -> *mut State {
+    unsafe { alloc_state(&*host, c, out, out1) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_frag(
+    start: *mut State,
+    out: *mut PtrList,
+    host: *const RegexHost,
+) -> Frag {
+    unsafe { frag(&*host, start, out) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_list1(
+    outp: *mut *mut State,
+    host: *const RegexHost,
+) -> *mut PtrList {
+    unsafe { list1(&*host, outp) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_patch(l: *mut PtrList, s: *mut State, host: *const RegexHost) {
+    unsafe { patch(&*host, l, s) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_append(
+    l1: *mut PtrList,
+    l2: *mut PtrList,
+    host: *const RegexHost,
+) -> *mut PtrList {
+    unsafe { append(&*host, l1, l2) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_st_push(
+    s: Frag,
+    p: *mut *mut Frag,
+    stack_end: *mut Frag,
+    host: *const RegexHost,
+) {
+    unsafe { st_push(&*host, s, p, stack_end) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_st_pop(
+    p: *mut *mut Frag,
+    stack: *mut Frag,
+    host: *const RegexHost,
+) -> Frag {
+    unsafe { st_pop(&*host, p, stack) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_copy_pim(to: *mut Pim, from: *mut Pim, host: *const RegexHost) {
+    unsafe { copy_pim(&*host, to, from) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_clear_sub(sub: *mut Sub, host: *const RegexHost) {
+    unsafe { clear_sub(&*host, sub) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_copy_sub(to: *mut Sub, from: *mut Sub, host: *const RegexHost) {
+    unsafe { copy_sub(&*host, to, from) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_copy_sub_off(to: *mut Sub, from: *mut Sub, host: *const RegexHost) {
+    unsafe { copy_sub_off(&*host, to, from) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_copy_ze_off(to: *mut Sub, from: *mut Sub, host: *const RegexHost) {
+    unsafe { copy_ze_off(&*host, to, from) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_pim_equal(
+    one: *const Pim,
+    two: *const Pim,
+    host: *const RegexHost,
+) -> bool {
+    unsafe { pim_equal(&*host, one, two) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_has_state_with_pos(
+    l: *mut StateList,
+    state: *mut State,
+    subs: *mut Subs,
+    pim: *mut Pim,
+    host: *const RegexHost,
+) -> bool {
+    unsafe { has_state_with_pos(&*host, l, state, subs, pim) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_state_in_list(
+    l: *mut StateList,
+    state: *mut State,
+    subs: *mut Subs,
+    host: *const RegexHost,
+) -> bool {
+    unsafe { state_in_list(&*host, l, state, subs) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_nfa_save_listids(
+    prog: *mut NfaProg,
+    list: *mut i32,
+    host: *const RegexHost,
+) {
+    unsafe { nfa_save_listids(&*host, prog, list) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_nfa_restore_listids(
+    prog: *mut NfaProg,
+    list: *const i32,
+    host: *const RegexHost,
+) {
+    unsafe { nfa_restore_listids(&*host, prog, list) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_nfa_re_num_cmp(
+    val: u64,
+    op: i32,
+    pos: u64,
+    host: *const RegexHost,
+) -> bool {
+    unsafe { nfa_re_num_cmp(&*host, val, op, pos) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_nfa_did_time_out(host: *const RegexHost) -> i32 {
+    unsafe { nfa_did_time_out(&*host) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_nfa_regfree(prog: *mut Prog, host: *const RegexHost) {
+    unsafe { nfa_regfree(&*host, prog) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_find_achar(c: i32, host: *const ArabicHost) -> *mut AChar {
+    unsafe { achar(&*host, c) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_chg_c_laa2i(hid_c: i32, _host: *const ArabicHost) -> i32 {
+    lam_isolated(hid_c)
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_chg_c_laa2f(hid_c: i32, _host: *const ArabicHost) -> i32 {
+    lam_final(hid_c)
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_can_join(c1: i32, c2: i32, host: *const ArabicHost) -> i32 {
+    unsafe { i32::from(join(&*host, c1, c2)) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_A_is_iso(c: i32, host: *const ArabicHost) -> bool {
+    unsafe { !achar(&*host, c).is_null() }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_A_is_ok(c: i32, host: *const ArabicHost) -> bool {
+    unsafe { arabic_ok(&*host, c) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_A_is_valid(c: i32, host: *const ArabicHost) -> bool {
+    unsafe { arabic_valid(&*host, c) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_arabic_shape(
+    c: i32,
+    c1p: *mut i32,
+    prev_c: i32,
+    prev_c1: i32,
+    next_c: i32,
+    host: *const ArabicHost,
+) -> i32 {
+    unsafe { shape(&*host, c, c1p, prev_c, prev_c1, next_c) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_tabstop_set(
+    var: *mut u8,
+    array: *mut *mut i32,
+    host: *const IndentHost,
+) -> bool {
+    unsafe { tabstop_set(&*host, var, array) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_tabstop_at(
+    col: i32,
+    ts: i64,
+    vts: *const i32,
+    left: bool,
+    host: *const IndentHost,
+) -> i32 {
+    unsafe { tabstop_at(&*host, col, ts, vts, left) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_tabstop_start(
+    col: i32,
+    ts: i32,
+    vts: *mut i32,
+    host: *const IndentHost,
+) -> i32 {
+    unsafe { tabstop_start(&*host, col, ts, vts) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_tabstop_fromto(
+    start_col: i32,
+    end_col: i32,
+    ts_arg: i32,
+    vts: *const i32,
+    ntabs: *mut i32,
+    nspcs: *mut i32,
+    host: *const IndentHost,
+) {
+    unsafe { tabstop_fromto(&*host, start_col, end_col, ts_arg, vts, ntabs, nspcs) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_tabstop_eq(
+    ts1: *const i32,
+    ts2: *const i32,
+    host: *const IndentHost,
+) -> bool {
+    unsafe { tabstop_eq(&*host, ts1, ts2) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_tabstop_copy(
+    oldts: *const i32,
+    host: *const IndentHost,
+) -> *mut i32 {
+    unsafe { tabstop_copy(&*host, oldts) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_tabstop_count(ts: *mut i32, host: *const IndentHost) -> i32 {
+    unsafe { tabstop_count(&*host, ts) }
+}
+/// # Safety
+/// Pointers and host state follow the original C function contract.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_tabstop_first(ts: *mut i32, host: *const IndentHost) -> i32 {
+    unsafe { tabstop_first(&*host, ts) }
+}
+
+/// # Safety
+/// out has capacity writable size_t entries.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_regex_layout(out: *mut usize, capacity: usize) -> usize {
+    const DATA: &[usize] = &[
+        size_of::<Pos>(),
+        core::mem::align_of::<Pos>(),
+        offset_of!(Pos, line),
+        offset_of!(Pos, col),
+        size_of::<Saved>(),
+        core::mem::align_of::<Saved>(),
+        offset_of!(Saved, location),
+        offset_of!(Saved, len),
+        size_of::<SaveExpr>(),
+        core::mem::align_of::<SaveExpr>(),
+        offset_of!(SaveExpr, location),
+        size_of::<RegItem>(),
+        core::mem::align_of::<RegItem>(),
+        offset_of!(RegItem, state),
+        offset_of!(RegItem, no),
+        offset_of!(RegItem, scan),
+        offset_of!(RegItem, saved),
+        size_of::<Behind>(),
+        core::mem::align_of::<Behind>(),
+        offset_of!(Behind, after),
+        offset_of!(Behind, behind),
+        offset_of!(Behind, need_clear),
+        offset_of!(Behind, start),
+        offset_of!(Behind, end),
+        size_of::<ParseState>(),
+        core::mem::align_of::<ParseState>(),
+        offset_of!(ParseState, parse),
+        offset_of!(ParseState, prev_len),
+        offset_of!(ParseState, current),
+        offset_of!(ParseState, prev),
+        offset_of!(ParseState, prevprev),
+        offset_of!(ParseState, next),
+        offset_of!(ParseState, start),
+        offset_of!(ParseState, prev_start),
+        offset_of!(ParseState, groups),
+        size_of::<Prog>(),
+        core::mem::align_of::<Prog>(),
+        offset_of!(Prog, engine),
+        offset_of!(Prog, flags),
+        offset_of!(Prog, engine_number),
+        offset_of!(Prog, re_flags),
+        offset_of!(Prog, in_use),
+        size_of::<Match>(),
+        core::mem::align_of::<Match>(),
+        offset_of!(Match, prog),
+        offset_of!(Match, start),
+        offset_of!(Match, end),
+        offset_of!(Match, col),
+        offset_of!(Match, ic),
+        size_of::<MultiMatch>(),
+        core::mem::align_of::<MultiMatch>(),
+        offset_of!(MultiMatch, prog),
+        offset_of!(MultiMatch, start),
+        offset_of!(MultiMatch, end),
+        offset_of!(MultiMatch, col),
+        offset_of!(MultiMatch, ic),
+        offset_of!(MultiMatch, maxcol),
+        size_of::<ExtMatch>(),
+        core::mem::align_of::<ExtMatch>(),
+        offset_of!(ExtMatch, refs),
+        offset_of!(ExtMatch, matches),
+        size_of::<Rex>(),
+        core::mem::align_of::<Rex>(),
+        offset_of!(Rex, single),
+        offset_of!(Rex, multi),
+        offset_of!(Rex, startp),
+        offset_of!(Rex, endp),
+        offset_of!(Rex, startpos),
+        offset_of!(Rex, endpos),
+        offset_of!(Rex, win),
+        offset_of!(Rex, buf),
+        offset_of!(Rex, first),
+        offset_of!(Rex, maxline),
+        offset_of!(Rex, linebreak),
+        offset_of!(Rex, line_number),
+        offset_of!(Rex, line),
+        offset_of!(Rex, input),
+        offset_of!(Rex, clear),
+        offset_of!(Rex, clear_z),
+        offset_of!(Rex, ic),
+        offset_of!(Rex, icombine),
+        offset_of!(Rex, nobreak),
+        offset_of!(Rex, maxcol),
+        offset_of!(Rex, zend),
+        offset_of!(Rex, backref),
+        offset_of!(Rex, groups),
+        offset_of!(Rex, listid),
+        offset_of!(Rex, alt_listid),
+        offset_of!(Rex, zgroups),
+        size_of::<SubMatch>(),
+        core::mem::align_of::<SubMatch>(),
+        offset_of!(SubMatch, single),
+        offset_of!(SubMatch, multi),
+        offset_of!(SubMatch, first),
+        offset_of!(SubMatch, maxline),
+        offset_of!(SubMatch, linebreak),
+        size_of::<State>(),
+        core::mem::align_of::<State>(),
+        offset_of!(State, c),
+        offset_of!(State, out),
+        offset_of!(State, out1),
+        offset_of!(State, id),
+        offset_of!(State, last),
+        offset_of!(State, val),
+        size_of::<PtrList>(),
+        core::mem::align_of::<PtrList>(),
+        offset_of!(PtrList, next),
+        offset_of!(PtrList, state),
+        size_of::<Frag>(),
+        core::mem::align_of::<Frag>(),
+        offset_of!(Frag, start),
+        offset_of!(Frag, out),
+        size_of::<MultiPos>(),
+        core::mem::align_of::<MultiPos>(),
+        offset_of!(MultiPos, start_line),
+        offset_of!(MultiPos, end_line),
+        offset_of!(MultiPos, start_col),
+        offset_of!(MultiPos, end_col),
+        size_of::<LinePos>(),
+        core::mem::align_of::<LinePos>(),
+        offset_of!(LinePos, start),
+        offset_of!(LinePos, end),
+        size_of::<Sub>(),
+        core::mem::align_of::<Sub>(),
+        offset_of!(Sub, used),
+        offset_of!(Sub, positions),
+        offset_of!(Sub, original_col),
+        size_of::<Subs>(),
+        core::mem::align_of::<Subs>(),
+        offset_of!(Subs, normal),
+        offset_of!(Subs, syntax),
+        size_of::<Pim>(),
+        core::mem::align_of::<Pim>(),
+        offset_of!(Pim, result),
+        offset_of!(Pim, state),
+        offset_of!(Pim, subs),
+        offset_of!(Pim, end),
+        size_of::<Thread>(),
+        core::mem::align_of::<Thread>(),
+        offset_of!(Thread, state),
+        offset_of!(Thread, count),
+        offset_of!(Thread, pim),
+        offset_of!(Thread, subs),
+        size_of::<StateList>(),
+        core::mem::align_of::<StateList>(),
+        offset_of!(StateList, threads),
+        offset_of!(StateList, n),
+        offset_of!(StateList, len),
+        offset_of!(StateList, id),
+        offset_of!(StateList, has_pim),
+        size_of::<NfaProg>(),
+        core::mem::align_of::<NfaProg>(),
+        offset_of!(NfaProg, engine),
+        offset_of!(NfaProg, flags),
+        offset_of!(NfaProg, engine_number),
+        offset_of!(NfaProg, re_flags),
+        offset_of!(NfaProg, in_use),
+        offset_of!(NfaProg, start),
+        offset_of!(NfaProg, anchored),
+        offset_of!(NfaProg, first),
+        offset_of!(NfaProg, text),
+        offset_of!(NfaProg, zend),
+        offset_of!(NfaProg, backref),
+        offset_of!(NfaProg, zgroups),
+        offset_of!(NfaProg, pattern),
+        offset_of!(NfaProg, groups),
+        offset_of!(NfaProg, states),
+        offset_of!(NfaProg, state),
+        size_of::<AChar>(),
+        core::mem::align_of::<AChar>(),
+        offset_of!(AChar, c),
+        offset_of!(AChar, isolated),
+        offset_of!(AChar, initial),
+        offset_of!(AChar, medial),
+        offset_of!(AChar, final_form),
+        size_of::<RegexHost>(),
+        core::mem::align_of::<RegexHost>(),
+        offset_of!(RegexHost, prevchr_len),
+        offset_of!(RegexHost, curchr),
+        offset_of!(RegexHost, prevchr),
+        offset_of!(RegexHost, prevprevchr),
+        offset_of!(RegexHost, nextchr),
+        offset_of!(RegexHost, at_start),
+        offset_of!(RegexHost, prev_at_start),
+        offset_of!(RegexHost, regnpar),
+        offset_of!(RegexHost, regnzpar),
+        offset_of!(RegexHost, re_has_z),
+        offset_of!(RegexHost, had_eol),
+        offset_of!(RegexHost, reg_magic),
+        offset_of!(RegexHost, reg_string),
+        offset_of!(RegexHost, reg_strict),
+        offset_of!(RegexHost, num_complex_braces),
+        offset_of!(RegexHost, reg_toolong),
+        offset_of!(RegexHost, nstate),
+        offset_of!(RegexHost, istate),
+        offset_of!(RegexHost, nfa_ll_index),
+        offset_of!(RegexHost, wants_nfa),
+        offset_of!(RegexHost, reg_cpo_lit),
+        offset_of!(RegexHost, rc_did_emsg),
+        offset_of!(RegexHost, regparse),
+        offset_of!(RegexHost, regflags),
+        offset_of!(RegexHost, regsize),
+        offset_of!(RegexHost, regcode),
+        offset_of!(RegexHost, post_start),
+        offset_of!(RegexHost, post_end),
+        offset_of!(RegexHost, post_ptr),
+        offset_of!(RegexHost, state_ptr),
+        offset_of!(RegexHost, rex),
+        offset_of!(RegexHost, rsm),
+        offset_of!(RegexHost, regstack),
+        offset_of!(RegexHost, had_endbrace),
+        offset_of!(RegexHost, class_tab),
+        offset_of!(RegexHost, class_done),
+        offset_of!(RegexHost, reg_startzp),
+        offset_of!(RegexHost, reg_endzp),
+        offset_of!(RegexHost, reg_startzpos),
+        offset_of!(RegexHost, reg_endzpos),
+        offset_of!(RegexHost, reg_tofree),
+        offset_of!(RegexHost, reg_tofreelen),
+        offset_of!(RegexHost, eval_result),
+        offset_of!(RegexHost, decomp),
+        offset_of!(RegexHost, nfa_engine),
+        offset_of!(RegexHost, bt_program_offset),
+        offset_of!(RegexHost, maxmem),
+        offset_of!(RegexHost, got_int),
+        offset_of!(RegexHost, time_limit),
+        offset_of!(RegexHost, timed_out),
+        offset_of!(RegexHost, alloc),
+        offset_of!(RegexHost, calloc),
+        offset_of!(RegexHost, realloc),
+        offset_of!(RegexHost, free),
+        offset_of!(RegexHost, message),
+        offset_of!(RegexHost, message_arg),
+        offset_of!(RegexHost, grapheme_break),
+        offset_of!(RegexHost, arabic_shape),
+        offset_of!(RegexHost, terminal_bidi),
+        offset_of!(RegexHost, fold),
+        offset_of!(RegexHost, head_off),
+        offset_of!(RegexHost, class),
+        offset_of!(RegexHost, compare),
+        offset_of!(RegexHost, strnicmp),
+        offset_of!(RegexHost, get_line),
+        offset_of!(RegexHost, line_len),
+        offset_of!(RegexHost, buffer_line_count),
+        offset_of!(RegexHost, meta_flags),
+        offset_of!(RegexHost, cpo),
+        offset_of!(RegexHost, breakcheck_count),
+        offset_of!(RegexHost, poll_breakcheck),
+        offset_of!(RegexHost, getdigits),
+        offset_of!(RegexHost, iscomposing),
+        offset_of!(RegexHost, grow),
+        offset_of!(RegexHost, function_arity),
+        offset_of!(RegexHost, static_list),
+        offset_of!(RegexHost, passed_limit),
+        offset_of!(RegexHost, tokens),
+        offset_of!(RegexHost, current_buf),
+        offset_of!(RegexHost, internal_message),
+        offset_of!(RegexHost, end_position),
+        offset_of!(RegexHost, add_temp),
+        offset_of!(RegexHost, add_depth),
+        offset_of!(RegexHost, ext_in),
+        offset_of!(RegexHost, ext_out),
+        offset_of!(RegexHost, time_count),
+        offset_of!(RegexHost, matched),
+        offset_of!(RegexHost, is_ident),
+        offset_of!(RegexHost, is_word),
+        offset_of!(RegexHost, is_file),
+        offset_of!(RegexHost, is_print),
+        offset_of!(RegexHost, is_lower),
+        offset_of!(RegexHost, is_upper),
+        offset_of!(RegexHost, word_text),
+        offset_of!(RegexHost, class_error),
+        offset_of!(RegexHost, current_win),
+        offset_of!(RegexHost, window_cursor),
+        offset_of!(RegexHost, window_buffer),
+        offset_of!(RegexHost, buffer_tabstop),
+        offset_of!(RegexHost, virtual_width),
+        offset_of!(RegexHost, mark_position),
+        offset_of!(RegexHost, cursor_host),
+        offset_of!(RegexHost, visual_pos),
+        offset_of!(RegexHost, visual_active),
+        offset_of!(RegexHost, visual_mode),
+        offset_of!(RegexHost, selection),
+        offset_of!(RegexHost, window_curswant),
+        offset_of!(RegexHost, buffer_visual_start),
+        offset_of!(RegexHost, buffer_visual_end),
+        offset_of!(RegexHost, buffer_visual_mode),
+        offset_of!(RegexHost, buffer_visual_want),
+        offset_of!(RegexHost, option_engine),
+        offset_of!(RegexHost, compiler_engine),
+        offset_of!(RegexHost, called_emsg),
+        offset_of!(RegexHost, verbose),
+        offset_of!(RegexHost, rex_in_use),
+        offset_of!(RegexHost, extmatch_flags),
+        offset_of!(RegexHost, exec_string),
+        offset_of!(RegexHost, exec_multi),
+        offset_of!(RegexHost, recursive_error),
+        offset_of!(RegexHost, switch_message),
+        offset_of!(RegexHost, free_program),
+        offset_of!(RegexHost, values),
+        offset_of!(RegexHost, can_submatch),
+        offset_of!(RegexHost, previous_sub),
+        offset_of!(RegexHost, previous_sub_len),
+        offset_of!(RegexHost, sub_too_long),
+        offset_of!(RegexHost, bt_engine),
+        offset_of!(RegexHost, bt_error),
+        offset_of!(RegexHost, nfa_flags),
+        offset_of!(RegexHost, sub_nesting),
+        offset_of!(RegexHost, case_upper),
+        offset_of!(RegexHost, case_lower),
+        offset_of!(RegexHost, sub_error),
+        offset_of!(RegexHost, sub_evaluate),
+        offset_of!(RegexHost, sub_call),
+        offset_of!(RegexHost, escape_backslash),
+        offset_of!(RegexHost, backpos),
+        offset_of!(RegexHost, backpos_size),
+        offset_of!(RegexHost, one_exactly),
+        offset_of!(RegexHost, brace_min),
+        offset_of!(RegexHost, brace_max),
+        offset_of!(RegexHost, brace_count),
+        offset_of!(RegexHost, brace_simple_min),
+        offset_of!(RegexHost, brace_simple_max),
+        offset_of!(RegexHost, behind_position),
+        size_of::<ArabicHost>(),
+        core::mem::align_of::<ArabicHost>(),
+        offset_of!(ArabicHost, table),
+        offset_of!(ArabicHost, len),
+        offset_of!(ArabicHost, enabled),
+        size_of::<IndentHost>(),
+        core::mem::align_of::<IndentHost>(),
+        offset_of!(IndentHost, alloc),
+        offset_of!(IndentHost, free),
+        offset_of!(IndentHost, message),
+        offset_of!(IndentHost, message_arg),
+        offset_of!(IndentHost, strtol),
+        offset_of!(IndentHost, atoi),
+        offset_of!(IndentHost, tabstop),
+        bt::LAYOUT[0],
+        bt::LAYOUT[1],
+        bt::LAYOUT[2],
+        bt::LAYOUT[3],
+        bt::LAYOUT[4],
+        bt::LAYOUT[5],
+        bt::LAYOUT[6],
+        bt::LAYOUT[7],
+        bt::LAYOUT[8],
+        bt::LAYOUT[9],
+        bt::LAYOUT[10],
+        bt::LAYOUT[11],
+        bt::LAYOUT[12],
+    ];
+    if capacity >= DATA.len() {
+        unsafe {
+            ptr::copy_nonoverlapping(DATA.as_ptr(), out, DATA.len());
+        }
+    }
+    DATA.len()
+}
+kernel!(skip_to_start,(h,c:i32,col:*mut i32)->i32, {
+    let p = cstrchr(h, (*h.rex).line.offset(*col as isize), c);
+    if p.is_null() {
+        0
+    } else {
+        *col = p.offset_from((*h.rex).line) as i32;
+        1
+    }
+});
+#[inline(always)]
+unsafe fn literal_fold(h: &RegexHost, c: i32) -> i32 {
+    // ASCII folding is invariant in the pinned utf_fold implementation.
+    if (0..128).contains(&c) {
+        if (65..=90).contains(&c) { c + 32 } else { c }
+    } else {
+        unsafe { (h.fold)(c) }
+    }
+}
+#[inline]
+unsafe fn complete_literal_tail(text: *const u8, len: usize) -> bool {
+    // Equal bytes imply equal decoded characters unless the pattern ends
+    // inside a sequence which continues in the input. Inspect at most six
+    // bytes, including Neovim's legacy 5/6-byte encodings.
+    unsafe {
+        if len == 0 {
+            return true;
+        }
+        let mut tail = 1;
+        while tail < len && tail < 6 && *text.add(len - tail) & 0xc0 == 0x80 {
+            tail += 1;
+        }
+        utf8::lead_length(*text.add(len - tail)) <= tail
+    }
+}
+kernel!(find_match_text,(h,start:*mut i32,first:i32,text:*mut u8)->i32, {
+    let r = h.rex;
+    let mut col = *start;
+    let first_len = char_bytes(first);
+    let len = garray::string_len(text);
+    let ascii = !(*r).ic && core::slice::from_raw_parts(text, len).is_ascii();
+    let exact = !(*r).ic && (ascii || complete_literal_tail(text, len));
+    loop {
+        let mut first_bytes = first_len;
+        if first_bytes > 1
+            && utf8::byte_length((*r).line.offset(col as isize), usize::MAX) != first_bytes
+        {
+            first_bytes = char_bytes((h.fold)(first))
+        }
+        let mut b = (*r).line.offset(col as isize + first_bytes as isize);
+        let matched;
+        if ascii {
+            matched = compare_bytes(text, b, len) == 0;
+            if matched {
+                b = b.add(len)
+            }
+        } else if exact && compare_bytes(text, b, len) == 0 {
+            // Byte-identical complete sequences need no Unicode decoding.
+            matched = true;
+            b = b.add(len);
+        } else {
+            let mut a = text;
+            let mut same = true;
+            while *a != 0 {
+                let (n, c) = utf8::decode_with_length(a);
+                let (m, d) = utf8::decode_with_length(b);
+                if c != d && (!(*r).ic || literal_fold(h, c) != literal_fold(h, d)) {
+                    same = false;
+                    break;
+                }
+                a = a.add(n);
+                b = b.add(m);
+            }
+            matched = same;
+        }
+        if matched && (*b < 128 || !(h.iscomposing)(utf8::reovim_utf_ptr2char(b))) {
+            cleanup_subexpr(h);
+            if (*r).single.is_null() {
+                *(*r).startpos = Pos {
+                    line: (*r).line_number,
+                    col,
+                };
+                *(*r).endpos = Pos {
+                    line: (*r).line_number,
+                    col: b.offset_from((*r).line) as i32,
+                };
+            } else {
+                *(*r).startp = (*r).line.offset(col as isize);
+                *(*r).endp = b;
+            }
+            *start = col;
+            return 1;
+        }
+        col += first_len as i32;
+        if skip_to_start(h, first, &mut col) == 0 {
+            break;
+        }
+    }
+    *start = col;
+    0
+});
+kernel!(nfa_regexec_both,(h,input:*mut u8,start:i32,time:*mut u64,timed_out:*mut i32)->i32, {
+    let r = h.rex;
+    let mut col = start;
+    let (p, input) = if (*r).single.is_null() {
+        let m = (*r).multi;
+        (*r).startpos = (&raw mut (*m).start).cast::<Pos>();
+        (*r).endpos = (&raw mut (*m).end).cast::<Pos>();
+        ((*m).prog.cast::<NfaProg>(), line(h, 0))
+    } else {
+        let m = (*r).single;
+        (*r).startp = (&raw mut (*m).start).cast::<*mut u8>();
+        (*r).endp = (&raw mut (*m).end).cast::<*mut u8>();
+        ((*m).prog.cast::<NfaProg>(), input)
+    };
+    if p.is_null() || input.is_null() {
+        (h.internal_message)(c"E38: Null argument".as_ptr().cast());
+        return 0;
+    }
+    if (*p).flags & 1 != 0 {
+        (*r).ic = true
+    } else if (*p).flags & 2 != 0 {
+        (*r).ic = false
+    }
+    if (*p).flags & 8 != 0 {
+        (*r).icombine = true
+    }
+    (*r).line = input;
+    (*r).line_number = 0;
+    (*r).zend = (*p).zend;
+    (*r).backref = (*p).backref;
+    (*r).groups = (*p).groups;
+    (*r).listid = 1;
+    (*r).alt_listid = 2;
+    if (*p).anchored != 0 && col > 0 {
+        return 0;
+    }
+    (*r).clear = 1;
+    (*r).zgroups = i32::from((*p).zgroups == 1);
+    (*r).clear_z = (*r).zgroups;
+    if (*p).first != 0 {
+        if skip_to_start(h, (*p).first, &mut col) == 0 {
+            return 0;
+        }
+        if !(*p).text.is_null() && *(*p).text != 0 && !(*r).icombine {
+            let result = find_match_text(h, &mut col, (*p).first, (*p).text);
+            if (*r).single.is_null() {
+                (*(*r).multi).col = col
+            } else {
+                (*(*r).single).col = col
+            }
+            return result;
+        }
+    }
+    if (*r).maxcol > 0 && col >= (*r).maxcol {
+        return 0;
+    }
+    *h.nstate = 0;
+    let states = (&raw mut (*p).state).cast::<State>();
+    for i in 0..(*p).states {
+        let s = states.offset(i as isize);
+        (*s).id = i;
+        (*s).last = [0, 0];
+    }
+    let result = nfa::nfa_regtry(h, p, col, time, timed_out);
+    if result > 0 {
+        if (*r).single.is_null() {
+            let m = (*r).multi;
+            let a = (*m).start[0];
+            let b = (*m).end[0];
+            if b.line < a.line || (b.line == a.line && b.col < a.col) {
+                (*m).end[0] = a
+            }
+        } else {
+            let m = (*r).single;
+            if (*m).end[0] < (*m).start[0] {
+                (*m).end[0] = (*m).start[0]
+            }
+            (*m).col = col
+        }
+    }
+    result
+});
+kernel!(nfa_regexec_nl,(h,m:*mut Match,input:*mut u8,col:i32,linebreak:bool)->i32, {
+    let r = h.rex;
+    (*r).single = m;
+    (*r).multi = ptr::null_mut();
+    (*r).maxline = 0;
+    (*r).linebreak = linebreak;
+    (*r).buf = *h.current_buf;
+    (*r).win = ptr::null_mut();
+    (*r).ic = (*m).ic;
+    (*r).icombine = false;
+    (*r).nobreak = (*(*m).prog).re_flags & 16 != 0;
+    (*r).maxcol = 0;
+    nfa_regexec_both(h, input, col, ptr::null_mut(), ptr::null_mut())
+});
+/// # Safety
+/// The C bridge preserves the original multi-line execution contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_nfa_multi_bridge(
+    m: *mut MultiMatch,
+    win: *mut c_void,
+    buf: *mut c_void,
+    n: i32,
+    col: i32,
+    time: *mut u64,
+    timed: *mut i32,
+    host: *const RegexHost,
+) -> i32 {
+    unsafe {
+        init_regexec_multi(&*host, m, win, buf, n);
+        nfa_regexec_both(&*host, ptr::null_mut(), col, time, timed)
+    }
+}
+
+/// # Safety
+/// Follows the original C regex controller contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_skip_to_start(
+    c: i32,
+    colp: *mut i32,
+    host: *const RegexHost,
+) -> i32 {
+    unsafe { skip_to_start(&*host, c, colp) }
+}
+/// # Safety
+/// Follows the original C regex controller contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_find_match_text(
+    startcol: *mut i32,
+    regstart: i32,
+    match_text: *mut u8,
+    host: *const RegexHost,
+) -> i32 {
+    unsafe { find_match_text(&*host, startcol, regstart, match_text) }
+}
+/// # Safety
+/// Follows the original C regex controller contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_nfa_regexec_both(
+    line: *mut u8,
+    startcol: i32,
+    tm: *mut u64,
+    timed_out: *mut i32,
+    host: *const RegexHost,
+) -> i32 {
+    unsafe { nfa_regexec_both(&*host, line, startcol, tm, timed_out) }
+}
+/// # Safety
+/// Follows the original C regex controller contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_nfa_regexec_nl(
+    rmp: *mut Match,
+    line: *mut u8,
+    col: i32,
+    line_lbr: bool,
+    host: *const RegexHost,
+) -> i32 {
+    unsafe { nfa_regexec_nl(&*host, rmp, line, col, line_lbr) }
+}
+#[inline]
+unsafe fn peekchr(h: &RegexHost) -> i32 {
+    unsafe { peekchr_inner(h, false) }
+}
+unsafe fn peekchr_inner(h: &RegexHost, after_slash: bool) -> i32 {
+    unsafe {
+        if *h.curchr != -1 {
+            return *h.curchr;
+        }
+        let p = *h.regparse;
+        let mut c = i32::from(*p);
+        *h.curchr = c;
+        let magic = *h.reg_magic;
+        match *p {
+            b'.' | b'[' | b'~' => {
+                if magic >= 3 {
+                    c -= 256;
+                }
+            }
+            b'(' | b')' | b'{' | b'%' | b'+' | b'=' | b'?' | b'@' | b'!' | b'&' | b'|' | b'<'
+            | b'>' | b'#' | b'"' | b'\'' | b',' | b'-' | b':' | b';' | b'`' | b'/' => {
+                if magic == 4 {
+                    c -= 256;
+                }
+            }
+            b'*' => {
+                if magic >= 3
+                    && *h.at_start == 0
+                    && !(*h.prev_at_start != 0 && *h.prevchr == i32::from(b'^') - 256)
+                    && (after_slash || !matches!(*h.prevchr, -216 | -218 | -132))
+                {
+                    c -= 256;
+                }
+            }
+            b'^' => {
+                if magic >= 2
+                    && (*h.at_start != 0
+                        || magic == 4
+                        || matches!(*h.prevchr, -216 | -132 | -218 | -146)
+                        || no_Magic(h, *h.prevchr) == 40 && *h.prevprevchr == 37 - 256)
+                {
+                    c -= 256;
+                    *h.at_start = 1;
+                    *h.prev_at_start = 0;
+                }
+            }
+            b'$' => {
+                if magic >= 2 {
+                    let mut next = p.add(1);
+                    let mut all = magic == 4;
+                    while *next == b'\\'
+                        && matches!(*next.add(1), b'c' | b'C' | b'm' | b'M' | b'v' | b'V' | b'Z')
+                    {
+                        match *next.add(1) {
+                            b'v' => all = true,
+                            b'm' | b'M' | b'V' => all = false,
+                            _ => {}
+                        }
+                        next = next.add(2);
+                    }
+                    if *next == 0
+                        || *next == b'\\' && matches!(*next.add(1), b'|' | b'&' | b')' | b'n')
+                        || all && matches!(*next, b'|' | b'&' | b')')
+                        || magic == 4
+                    {
+                        c -= 256;
+                    }
+                }
+            }
+            b'\\' => {
+                let following = *p.add(1);
+                if following == 0 {
+                    c = 92;
+                } else if following <= b'~' && *h.meta_flags.add(following as usize) != 0 {
+                    *h.curchr = -1;
+                    *h.prev_at_start = *h.at_start;
+                    *h.at_start = 0;
+                    *h.regparse = p.add(1);
+                    c = toggle_Magic(h, peekchr_inner(h, true));
+                    *h.regparse = p;
+                } else if b"nrtebdoxuU".contains(&following) {
+                    c = backslash_trans(h, i32::from(following));
+                } else if magic == 1 && matches!(following, b'$' | b'^') {
+                    c = toggle_Magic(h, i32::from(following));
+                } else {
+                    c = utf8::reovim_utf_ptr2char(p.add(1));
+                }
+            }
+            _ => c = utf8::reovim_utf_ptr2char(p),
+        }
+        *h.curchr = c;
+        c
+    }
+}
+/// # Safety
+/// Host parser fields and the terminated expression satisfy the pinned editor contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_peekchr(host: *const RegexHost) -> i32 {
+    unsafe { peekchr(&*host) }
+}
+unsafe fn reg_match_visual(h: &RegexHost) -> bool {
+    unsafe {
+        type Position = crate::value::mbyte::Position;
+        let rex = h.rex;
+        if (*rex).buf != *h.current_buf || (*h.visual_pos).line == 0 || !(*rex).single.is_null() {
+            return false;
+        }
+        let win = if (*rex).win.is_null() {
+            *h.current_win
+        } else {
+            (*rex).win
+        };
+        let mut top: Position;
+        let mut bottom: Position;
+        let mode;
+        let want;
+        if *h.visual_active {
+            top = *h.visual_pos;
+            bottom = ptr::read(win.cast::<u8>().add(h.window_cursor).cast::<Position>());
+            mode = *h.visual_mode;
+            want = ptr::read(win.cast::<u8>().add(h.window_curswant).cast::<i32>());
+        } else {
+            let b = (*h.current_buf).cast::<u8>();
+            top = ptr::read(b.add(h.buffer_visual_start).cast::<Position>());
+            bottom = ptr::read(b.add(h.buffer_visual_end).cast::<Position>());
+            mode = ptr::read(b.add(h.buffer_visual_mode).cast::<i32>());
+            want = ptr::read(b.add(h.buffer_visual_want).cast::<i32>());
+        }
+        if (top.line, top.col) >= (bottom.line, bottom.col) {
+            core::mem::swap(&mut top, &mut bottom);
+        }
+        if !*h.visual_active {
+            let lines = ptr::read(
+                (*h.current_buf)
+                    .cast::<u8>()
+                    .add(h.buffer_line_count)
+                    .cast::<i32>(),
+            );
+            bottom.line = bottom.line.min(lines);
+        }
+        let line = (*rex).line_number + (*rex).first;
+        if line < top.line || line > bottom.line {
+            return false;
+        }
+        let col = (*rex).input.offset_from((*rex).line) as i32;
+        if mode == 118 {
+            if line == top.line && col < top.col
+                || line == bottom.line && col >= bottom.col + i32::from(**h.selection != b'e')
+            {
+                return false;
+            }
+        } else if mode == 22 {
+            let mut start = 0;
+            let mut end = 0;
+            let mut start2 = 0;
+            let mut end2 = 0;
+            let cursor = &*h.cursor_host;
+            (cursor.vvcol)(win, &mut top, &mut start, &mut end);
+            (cursor.vvcol)(win, &mut bottom, &mut start2, &mut end2);
+            start = start.min(start2);
+            end = end.max(end2);
+            if top.col == i32::MAX || bottom.col == i32::MAX || want == i32::MAX {
+                end = i32::MAX;
+            }
+            (*rex).line = (h.get_line)((*rex).buf, (*rex).line_number + (*rex).first);
+            (*rex).input = (*rex).line.add(col as usize);
+            let width = (h.virtual_width)(win, (*rex).first + (*rex).line_number, (*rex).line, col);
+            if width < start || width > end - i32::from(**h.selection == b'e') {
+                return false;
+            }
+        }
+        true
+    }
+}
+/// # Safety
+/// Regex state, window offsets and visual positions satisfy the pinned editor contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_reg_match_visual(host: *const RegexHost) -> bool {
+    unsafe { reg_match_visual(&*host) }
+}
+unsafe fn report_re_switch(h: &RegexHost, pattern: *const u8) {
+    unsafe {
+        if *h.verbose > 0 {
+            (h.switch_message)(pattern);
+        }
+    }
+}
+unsafe fn vim_regcomp(h: &RegexHost, expr_arg: *const u8, flags: i32) -> *mut Prog {
+    unsafe {
+        let mut expr = expr_arg;
+        *h.compiler_engine = *h.option_engine as i32;
+        if compare_bytes(expr, c"\\%#=".as_ptr().cast(), 4) == 0 {
+            let engine = i32::from(*expr.add(4)) - 48;
+            if (0..=2).contains(&engine) {
+                *h.compiler_engine = engine;
+                expr = expr.add(5);
+            } else {
+                (h.message)(c"E864: \\%#= can only be followed by 0, 1, or 2. The automatic engine will be used ".as_ptr().cast());
+                *h.compiler_engine = 0;
+            }
+        }
+        (*h.rex).buf = *h.current_buf;
+        let errors = *h.called_emsg;
+        let mut prog = if *h.compiler_engine != 1 {
+            nfa::nfa_regcomp(
+                h,
+                expr.cast_mut(),
+                flags + if *h.compiler_engine == 0 { 8 } else { 0 },
+            )
+        } else {
+            bt::bt_regcomp(h, expr.cast_mut(), flags)
+        };
+        if prog.is_null() && *h.compiler_engine == 0 && *h.called_emsg == errors {
+            *h.compiler_engine = 1;
+            report_re_switch(h, expr);
+            prog = bt::bt_regcomp(h, expr.cast_mut(), flags);
+        }
+        if !prog.is_null() {
+            (*prog).engine_number = *h.compiler_engine as u32;
+            (*prog).re_flags = flags as u32;
+        }
+        prog
+    }
+}
+unsafe fn vim_regexec_string(
+    h: &RegexHost,
+    m: *mut Match,
+    line: *const u8,
+    col: i32,
+    nl: bool,
+) -> bool {
+    unsafe {
+        if (*(*m).prog).in_use {
+            (h.recursive_error)();
+            return false;
+        }
+        (*(*m).prog).in_use = true;
+        let busy = *h.rex_in_use;
+        let mut saved = core::mem::MaybeUninit::<Rex>::uninit();
+        if busy {
+            ptr::copy_nonoverlapping(h.rex, saved.as_mut_ptr(), 1);
+        }
+        *h.rex_in_use = true;
+        (*h.rex).startp = ptr::null_mut();
+        (*h.rex).endp = ptr::null_mut();
+        (*h.rex).startpos = ptr::null_mut();
+        (*h.rex).endpos = ptr::null_mut();
+        let mut result = (h.exec_string)(m, line, col, nl);
+        (*(*m).prog).in_use = false;
+        if (*(*m).prog).engine_number == 0 && result == -1 {
+            let option = *h.option_engine as i32;
+            let flags = (*(*m).prog).re_flags as i32;
+            let pattern = (*(*m).prog.cast::<NfaProg>()).pattern;
+            let pattern = duplicate(h, pattern, garray::string_len(pattern));
+            *h.option_engine = 1;
+            (h.free_program)((*m).prog);
+            report_re_switch(h, pattern);
+            (*m).prog = vim_regcomp(h, pattern, flags);
+            if !(*m).prog.is_null() {
+                (*(*m).prog).in_use = true;
+                result = (h.exec_string)(m, line, col, nl);
+                (*(*m).prog).in_use = false;
+            }
+            (h.free)(pattern.cast());
+            *h.option_engine = i64::from(option);
+        }
+        *h.rex_in_use = busy;
+        if busy {
+            ptr::copy_nonoverlapping(saved.as_ptr(), h.rex, 1);
+        }
+        result > 0
+    }
+}
+#[inline]
+#[allow(clippy::too_many_arguments)]
+unsafe fn execute_multi(
+    h: &RegexHost,
+    m: *mut MultiMatch,
+    win: *mut c_void,
+    buf: *mut c_void,
+    line_number: i32,
+    col: i32,
+    time: *mut u64,
+    timeout: *mut i32,
+) -> i32 {
+    unsafe {
+        let engine = (*(*m).prog).engine;
+        if engine.cast_const() == h.nfa_engine {
+            init_regexec_multi(h, m, win, buf, line_number);
+            nfa_regexec_both(h, ptr::null_mut(), col, time, timeout)
+        } else if engine == h.bt_engine {
+            init_regexec_multi(h, m, win, buf, line_number);
+            bt::bt_regexec_both(h, ptr::null_mut(), col, time, timeout)
+        } else {
+            (h.exec_multi)(m, win, buf, line_number, col, time, timeout)
+        }
+    }
+}
+#[allow(clippy::too_many_arguments)]
+unsafe fn vim_regexec_multi(
+    h: &RegexHost,
+    m: *mut MultiMatch,
+    win: *mut c_void,
+    buf: *mut c_void,
+    line: i32,
+    col: i32,
+    time: *mut u64,
+    timeout: *mut i32,
+) -> i32 {
+    unsafe {
+        if (*(*m).prog).in_use {
+            (h.recursive_error)();
+            return 0;
+        }
+        (*(*m).prog).in_use = true;
+        let busy = *h.rex_in_use;
+        let mut saved = core::mem::MaybeUninit::<Rex>::uninit();
+        if busy {
+            ptr::copy_nonoverlapping(h.rex, saved.as_mut_ptr(), 1);
+        }
+        *h.rex_in_use = true;
+        let mut result = execute_multi(h, m, win, buf, line, col, time, timeout);
+        (*(*m).prog).in_use = false;
+        if (*(*m).prog).engine_number == 0 && result == -1 {
+            let option = *h.option_engine as i32;
+            let flags = (*(*m).prog).re_flags as i32;
+            let previous = (*m).prog;
+            let pattern = (*previous.cast::<NfaProg>()).pattern;
+            let pattern = duplicate(h, pattern, garray::string_len(pattern));
+            *h.option_engine = 1;
+            report_re_switch(h, pattern);
+            *h.extmatch_flags = 3;
+            (*m).prog = vim_regcomp(h, pattern, flags);
+            *h.extmatch_flags = 0;
+            if (*m).prog.is_null() {
+                (*m).prog = previous;
+            } else {
+                (h.free_program)(previous);
+                (*(*m).prog).in_use = true;
+                result = execute_multi(h, m, win, buf, line, col, time, timeout);
+                (*(*m).prog).in_use = false;
+            }
+            (h.free)(pattern.cast());
+            *h.option_engine = i64::from(option);
+        }
+        *h.rex_in_use = busy;
+        if busy {
+            ptr::copy_nonoverlapping(saved.as_ptr(), h.rex, 1);
+        }
+        result.max(0)
+    }
+}
+/// # Safety
+/// Compiler expression and shared host state follow the pinned editor contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_vim_regcomp(
+    expr: *const u8,
+    flags: i32,
+    host: *const RegexHost,
+) -> *mut Prog {
+    unsafe { vim_regcomp(&*host, expr, flags) }
+}
+/// # Safety
+/// Pattern and verbosity services are valid borrowed editor state.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_report_re_switch(pattern: *const u8, host: *const RegexHost) {
+    unsafe {
+        report_re_switch(&*host, pattern);
+    }
+}
+/// # Safety
+/// Match, terminated input and host state follow the pinned editor contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_vim_regexec_string(
+    m: *mut Match,
+    line: *const u8,
+    col: i32,
+    nl: bool,
+    host: *const RegexHost,
+) -> bool {
+    unsafe { vim_regexec_string(&*host, m, line, col, nl) }
+}
+/// # Safety
+/// Match, buffer, window and optional timeout state follow the pinned editor contract.
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_vim_regexec_multi(
+    m: *mut MultiMatch,
+    win: *mut c_void,
+    buf: *mut c_void,
+    line: i32,
+    col: i32,
+    time: *mut u64,
+    timeout: *mut i32,
+    host: *const RegexHost,
+) -> i32 {
+    unsafe { vim_regexec_multi(&*host, m, win, buf, line, col, time, timeout) }
+}
+unsafe fn submatch_line(h: &RegexHost, n: i32) -> *mut u8 {
+    unsafe {
+        let mut p = ptr::null_mut();
+        reg_getline_common(h, n, 5, &mut p, ptr::null_mut());
+        p
+    }
+}
+unsafe fn submatch_length(h: &RegexHost, n: i32) -> i32 {
+    unsafe {
+        let mut len = 0;
+        reg_getline_common(h, n, 6, ptr::null_mut(), &mut len);
+        len
+    }
+}
+unsafe fn reg_submatch(h: &RegexHost, no: i32) -> *mut u8 {
+    unsafe {
+        if !*h.can_submatch || no < 0 {
+            return ptr::null_mut();
+        }
+        let n = no as usize;
+        let rsm = h.rsm;
+        if !(*rsm).single.is_null() {
+            let m = (*rsm).single;
+            let start = (*m).start[n];
+            let end = (*m).end[n];
+            return if start.is_null() || end.is_null() {
+                ptr::null_mut()
+            } else {
+                duplicate(h, start, end.offset_from(start) as usize)
+            };
+        }
+        let mut output: *mut u8 = ptr::null_mut();
+        for round in 0..2 {
+            let m = (*rsm).multi;
+            let start = (*m).start[n];
+            let end = (*m).end[n];
+            if start.line < 0 || end.line < 0 {
+                return ptr::null_mut();
+            }
+            let s = submatch_line(h, start.line);
+            if s.is_null() {
+                break;
+            }
+            let s = s.add(start.col as usize);
+            let mut len;
+            if start.line == end.line {
+                len = (end.col - start.col) as usize;
+                if round == 1 {
+                    ptr::copy_nonoverlapping(s, output, len);
+                    *output.add(len) = 0;
+                }
+                len += 1;
+            } else {
+                len = (submatch_length(h, start.line) - start.col) as usize;
+                if round == 1 {
+                    ptr::copy_nonoverlapping(s, output, garray::string_len(s) + 1);
+                    *output.add(len) = b'\n';
+                }
+                len += 1;
+                let mut line = start.line + 1;
+                while line < end.line {
+                    let s = submatch_line(h, line);
+                    if round == 1 {
+                        ptr::copy_nonoverlapping(s, output.add(len), garray::string_len(s) + 1);
+                    }
+                    len += submatch_length(h, line) as usize;
+                    if round == 1 {
+                        *output.add(len) = b'\n';
+                    }
+                    len += 1;
+                    line += 1;
+                }
+                if round == 1 {
+                    // strncpy pads the last capture slice after an embedded NUL.
+                    let s = submatch_line(h, line);
+                    let width = end.col as usize;
+                    let mut count = 0;
+                    while count < width && *s.add(count) != 0 {
+                        *output.add(len + count) = *s.add(count);
+                        count += 1;
+                    }
+                    ptr::write_bytes(output.add(len + count), 0, width - count);
+                }
+                len += end.col as usize;
+                if round == 1 {
+                    *output.add(len) = 0;
+                }
+                len += 1;
+            }
+            if output.is_null() {
+                output = (h.alloc)(len).cast();
+            }
+        }
+        output
+    }
+}
+unsafe fn reg_submatch_list(h: &RegexHost, no: i32) -> *mut crate::value::List {
+    unsafe {
+        if !*h.can_submatch || no < 0 {
+            return ptr::null_mut();
+        }
+        let n = no as usize;
+        let rsm = h.rsm;
+        let list;
+        if (*rsm).single.is_null() {
+            let m = (*rsm).multi;
+            let start = (*m).start[n];
+            let end = (*m).end[n];
+            if start.line < 0 || end.line < 0 {
+                return ptr::null_mut();
+            }
+            list =
+                crate::value::reovim_tv_list_alloc(h.values, (end.line - start.line + 1) as isize);
+            let s = submatch_line(h, start.line).add(start.col as usize);
+            if start.line == end.line {
+                crate::value::reovim_tv_list_append_string(
+                    h.values,
+                    list,
+                    s,
+                    (end.col - start.col) as isize,
+                );
+            } else {
+                crate::value::reovim_tv_list_append_string(h.values, list, s, -1);
+                for line in start.line + 1..end.line {
+                    crate::value::reovim_tv_list_append_string(
+                        h.values,
+                        list,
+                        submatch_line(h, line),
+                        -1,
+                    );
+                }
+                crate::value::reovim_tv_list_append_string(
+                    h.values,
+                    list,
+                    submatch_line(h, end.line),
+                    end.col as isize,
+                );
+            }
+        } else {
+            let m = (*rsm).single;
+            let start = (*m).start[n];
+            let end = (*m).end[n];
+            if start.is_null() || end.is_null() {
+                return ptr::null_mut();
+            }
+            list = crate::value::reovim_tv_list_alloc(h.values, 1);
+            crate::value::reovim_tv_list_append_string(
+                h.values,
+                list,
+                start,
+                end.offset_from(start),
+            );
+        }
+        if !list.is_null() {
+            (*list).refs += 1;
+        }
+        list
+    }
+}
+/// # Safety
+/// Submatch index and active replacement state satisfy the pinned editor contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_reg_submatch(no: i32, host: *const RegexHost) -> *mut u8 {
+    unsafe { reg_submatch(&*host, no) }
+}
+/// # Safety
+/// Submatch index and list allocation state satisfy the pinned editor contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_reg_submatch_list(
+    no: i32,
+    host: *const RegexHost,
+) -> *mut crate::value::List {
+    unsafe { reg_submatch_list(&*host, no) }
+}
+unsafe fn regtilde(h: &RegexHost, source: *mut u8, magic: i32, preview: bool) -> *mut u8 {
+    unsafe {
+        let tilde: &[u8] = if magic != 0 { b"~" } else { b"\\~" };
+        let mut newsub = source;
+        let mut length = 0usize;
+        let mut p = newsub;
+        while *p != 0 {
+            if compare_bytes(p, tilde.as_ptr(), tilde.len()) == 0 {
+                let prefix = p.offset_from(newsub) as usize;
+                let postfix = p.add(tilde.len());
+                if length == 0 {
+                    length = garray::string_len(newsub);
+                }
+                length -= tilde.len();
+                let postfix_len = length - prefix;
+                let new_len = prefix + *h.previous_sub_len + postfix_len;
+                if new_len > 0 && !(*h.previous_sub).is_null() {
+                    if new_len > i32::MAX as usize {
+                        (h.sub_too_long)();
+                        if newsub != source {
+                            (h.free)(newsub.cast());
+                        }
+                        return source;
+                    }
+                    let replacement = (h.alloc)(new_len + 1).cast::<u8>();
+                    ptr::copy_nonoverlapping(newsub, replacement, prefix);
+                    ptr::copy_nonoverlapping(
+                        *h.previous_sub,
+                        replacement.add(prefix),
+                        *h.previous_sub_len,
+                    );
+                    ptr::copy_nonoverlapping(
+                        postfix,
+                        replacement.add(prefix + *h.previous_sub_len),
+                        garray::string_len(postfix) + 1,
+                    );
+                    if newsub != source {
+                        (h.free)(newsub.cast());
+                    }
+                    newsub = replacement;
+                    length = new_len;
+                    p = newsub.add(prefix + *h.previous_sub_len);
+                } else {
+                    ptr::copy(postfix, p, postfix_len + 1);
+                }
+            } else {
+                if *p == b'\\' && *p.add(1) != 0 {
+                    p = p.add(1);
+                }
+                p = p.add(cluster(h, p));
+            }
+        }
+        if !preview {
+            length = p.offset_from(newsub) as usize;
+            (h.free)((*h.previous_sub).cast());
+            *h.previous_sub = if length == 0 {
+                ptr::null_mut()
+            } else {
+                duplicate(h, newsub, length)
+            };
+            *h.previous_sub_len = length;
+        }
+        newsub
+    }
+}
+/// # Safety
+/// Writable source and previous replacement ownership follow the pinned editor contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_regtilde(
+    source: *mut u8,
+    magic: i32,
+    preview: bool,
+    host: *const RegexHost,
+) -> *mut u8 {
+    unsafe { regtilde(&*host, source, magic, preview) }
+}
+
+unsafe fn reg_equi_class(h: &RegexHost, c: i32) {
+    unsafe {
+        if let Some(chars) = equivalence::members(c, false) {
+            for &code in chars {
+                regmbc(h, code);
+            }
+        } else {
+            regmbc(h, c);
+        }
+    }
+}
+/// # Safety
+/// Bytecode emission state satisfies the pinned compiler contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_reg_equi_class(c: i32, host: *const RegexHost) {
+    unsafe {
+        reg_equi_class(&*host, c);
+    }
+}
+
+#[cfg(test)]
+mod literal_boundary_tests {
+    use super::*;
+
+    #[test]
+    fn byte_fast_path_never_accepts_a_truncated_character() {
+        let mut seed = 0x6e656f76696du64;
+        for _ in 0..100_000 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let len = (seed as usize % 6) + 1;
+            let mut pattern = [0u8; 7];
+            let mut input = [0u8; 14];
+            for i in 0..len {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                pattern[i] = ((seed >> 32) as u8).max(1);
+                input[i] = pattern[i];
+            }
+            for byte in &mut input[len..len + 6] {
+                *byte = 0x80;
+            }
+            // SAFETY: both arrays end in NUL and remain readable through each sequence.
+            unsafe {
+                if complete_literal_tail(pattern.as_ptr(), len) {
+                    let (mut a, mut b) = (pattern.as_ptr(), input.as_ptr());
+                    while *a != 0 {
+                        let (n, c) = utf8::decode_with_length(a);
+                        let (m, d) = utf8::decode_with_length(b);
+                        assert_eq!(c, d, "pattern={pattern:x?}");
+                        a = a.add(n);
+                        b = b.add(m);
+                    }
+                }
+            }
+        }
+        for prefix in [
+            b"\xe2".as_slice(),
+            b"\xe2\x82",
+            b"\xf0\x90\x80",
+            b"\xfc\x80\x80\x80\x80",
+        ] {
+            // SAFETY: the helper reads only the supplied prefix, bounded by its length.
+            assert!(!unsafe { complete_literal_tail(prefix.as_ptr(), prefix.len()) });
+        }
+    }
+}
+
+#[cfg(test)]
+mod breakcheck_tests {
+    #[test]
+    fn shared_poll_counter_retains_fast_threshold_and_reset() {
+        for initial in [0, 999, 9_998, 9_999, 10_000, 99_999] {
+            let mut count = initial;
+            let mut polls = 0;
+            for _ in 0..20_000 {
+                polls += usize::from(super::advance_breakcheck(&mut count));
+            }
+            assert_eq!(polls, 2);
+            assert_eq!(count, if initial < 10_000 { initial } else { 9_999 });
+        }
+    }
+}

@@ -1,5 +1,21 @@
 //! Incremental replacements for Neovim's C core. The C ABI stays unchanged.
 
+pub mod command;
+pub mod format;
+pub mod grapheme;
+pub mod grid;
+pub mod hashtab;
+pub mod highlight;
+pub mod keycodes;
+pub mod paths;
+pub mod regex;
+pub mod render;
+pub mod search;
+pub mod text;
+pub mod text_unicode;
+pub mod unicode;
+pub mod utf8;
+
 /// Hash a NUL-terminated Neovim dictionary key with the upstream algorithm.
 ///
 /// # Safety
@@ -69,3 +85,24 @@ mod tests {
         }
     }
 }
+
+pub mod garray;
+pub mod value;
+
+pub mod cursor;
+
+pub mod syntax;
+
+pub mod decoration;
+
+pub mod highlight_group;
+
+pub mod screen;
+
+pub mod ui;
+
+pub mod compositor;
+
+pub mod drawline;
+
+pub mod statusline;
