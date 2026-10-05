@@ -1167,6 +1167,15 @@ kernel!(blob_equal, reovim_tv_blob_equal, (host: *const ValueHost, b1: *const Bl
         let len1 = blob_len(b1); let len2 = blob_len(b2);
         if (len1 == 0 && len2 == 0) || b1 == b2 { return true; }
         if len1 != len2 { return false; }
+        if len1 >= 32 {
+            let a = (*b1).array.data;
+            let b = (*b2).array.data;
+            // Preserve the cheap first-byte mismatch; immutable slices expose
+            // bulk comparison without allocating or retaining host pointers.
+            if *a != *b { return false; }
+            return core::slice::from_raw_parts(a, len1 as usize)
+                == core::slice::from_raw_parts(b, len1 as usize);
+        }
         for i in 0..len1 as usize { if *(*b1).array.data.add(i) != *(*b2).array.data.add(i) { return false; } }
         true
     }
