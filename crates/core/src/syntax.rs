@@ -2278,7 +2278,13 @@ unsafe fn check_keyword_id(
         let text = line.add(start as usize);
         let mut len = 0;
         loop {
-            len += (h.advance)(text.add(len as usize));
+            let at = text.add(len as usize);
+            // An ASCII base can still own following combining characters.
+            len += if *at != 0 && (*at).is_ascii() && (*at.add(1)).is_ascii() {
+                1
+            } else {
+                (h.advance)(at)
+            };
             if !(h.word)(text.add(len as usize), (*h.runtime_state).syn_buf) {
                 break;
             }
