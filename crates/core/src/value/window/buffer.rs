@@ -776,37 +776,22 @@ unsafe fn buf_open_scratch(h: &WindowHost, number: i32, name: *mut u8) -> i32 {
     }
 }
 export!(reovim_buf_open_scratch,buf_open_scratch,(number:i32,name:*mut u8)->i32);
-#[cold]
-#[inline(never)]
-unsafe fn notify_changedtick(
-    h: &WindowHost,
-    buffer: *mut c_void,
-    dictionary: *mut Dict,
-    value: *mut Value,
-    tick: i64,
-) {
-    unsafe {
-        let mut old = *value;
-        (*value).data.number = tick;
-        *field::<i32>(buffer, h.buffer_locked) += 1;
-        ((*h.values).notify)(
-            dictionary,
-            field::<u8>(buffer, h.buffer_tick_key),
-            value,
-            &mut old,
-        );
-        *field::<i32>(buffer, h.buffer_locked) -= 1;
-    }
-}
 unsafe fn buf_set_changedtick(h: &WindowHost, buffer: *mut c_void, tick: i64) {
     unsafe {
         let value = field::<Value>(buffer, h.buffer_tick_value);
+        let mut old = *value;
+        (*value).data.number = tick;
         let dictionary = load::<*mut Dict>(buffer, h.buffer_vars);
         let queue = ptr::addr_of_mut!((*dictionary).watchers);
-        if (*queue).next == queue {
-            (*value).data.number = tick;
-        } else {
-            notify_changedtick(h, buffer, dictionary, value, tick);
+        if (*queue).next != queue {
+            *field::<i32>(buffer, h.buffer_locked) += 1;
+            ((*h.values).notify)(
+                dictionary,
+                field::<u8>(buffer, h.buffer_tick_key),
+                value,
+                &mut old,
+            );
+            *field::<i32>(buffer, h.buffer_locked) -= 1;
         }
     }
 }
