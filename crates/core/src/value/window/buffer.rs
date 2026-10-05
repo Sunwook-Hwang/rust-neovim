@@ -1,8 +1,4 @@
 // Buffer identities and window history use borrowed native storage.
-#[inline]
-pub(super) unsafe fn buffer_kind(h: &WindowHost, buffer: *mut c_void, kind: u8) -> bool {
-    unsafe { !buffer.is_null() && *load::<*const u8>(buffer, h.buffer_buftype) == kind }
-}
 unsafe fn buf_valid(h: &WindowHost, buffer: *mut c_void) -> bool {
     unsafe {
         if buffer.is_null() {
@@ -35,7 +31,7 @@ unsafe fn curbuf_reusable(h: &WindowHost) -> bool {
             && load::<i32>(buffer, h.buf_windows) <= 1
             && load::<*mut c_void>(buffer, h.buf_terminal).is_null()
             && (load::<*mut c_void>(buffer, h.buffer_memfile).is_null() || (h.buffer_empty)(buffer))
-            && !buffer_kind(h, buffer, b'q')
+            && !(h.buffer_type)(buffer, false)
             && !(h.buffer_changed)(buffer)
     }
 }
@@ -3629,7 +3625,7 @@ unsafe fn do_buffer_ext(
                         if !buffer.is_null() {
                             if buffer == *h.current_buf
                                 || load::<i32>(buffer, h.buf_listed) == 0
-                                || buffer_kind(h, buffer, b'q')
+                                || (h.buffer_type)(buffer, false)
                                 || load::<i32>(buffer, h.buffer_split_lock) != 0
                             {
                                 buffer = ptr::null_mut();
@@ -3678,7 +3674,7 @@ unsafe fn do_buffer_ext(
                     if load::<bool>(buffer, h.buffer_help)
                         == load::<bool>(*h.current_buf, h.buffer_help)
                         && load::<i32>(buffer, h.buf_listed) != 0
-                        && !buffer_kind(h, buffer, b'q')
+                        && !(h.buffer_type)(buffer, false)
                         && load::<i32>(buffer, h.buffer_split_lock) == 0
                     {
                         if !load::<*mut c_void>(buffer, h.buffer_memfile).is_null() {
@@ -3706,7 +3702,7 @@ unsafe fn do_buffer_ext(
                 while !candidate.is_null() {
                     if load::<i32>(candidate, h.buf_listed) != 0
                         && candidate != *h.current_buf
-                        && !buffer_kind(h, candidate, b'q')
+                        && !(h.buffer_type)(candidate, false)
                         && load::<i32>(candidate, h.buffer_split_lock) == 0
                     {
                         buffer = candidate;
@@ -3720,7 +3716,7 @@ unsafe fn do_buffer_ext(
                 if buffer.is_null() {
                     buffer = load(*h.current_buf, h.buffer_prev);
                 }
-                if buffer_kind(h, buffer, b'q')
+                if (h.buffer_type)(buffer, false)
                     || (!buffer.is_null()
                         && buffer != *h.current_buf
                         && load::<i32>(buffer, h.buffer_split_lock) != 0)

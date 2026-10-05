@@ -3209,7 +3209,7 @@ unsafe fn win_close_buffer(
         }
         let buffer = load::<*mut c_void>(window, h.win_buffer);
         if !buffer.is_null()
-            && buffer_kind(h, buffer, b'q')
+            && (h.buffer_type)(buffer, false)
             && load::<i32>(buffer, h.buf_windows) == 1
         {
             *field::<i32>(buffer, h.buf_listed) = 0;
@@ -4595,7 +4595,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
         if !help {
             clear_snapshot(h, *h.current_tab, h.snapshot_help);
         }
-        let quickfix = buffer_kind(h, load(window, h.win_buffer), b'q');
+        let quickfix = (h.buffer_type)(load(window, h.win_buffer), false);
         if !quickfix {
             clear_snapshot(h, *h.current_tab, h.snapshot_quickfix);
         }
@@ -4719,7 +4719,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
         if window == *h.current_win {
             *h.current_win = alternate;
             if load::<i32>(alternate, h.win_preview) != 0
-                || buffer_kind(h, load(alternate, h.win_buffer), b'q')
+                || (h.buffer_type)(load(alternate, h.win_buffer), false)
             {
                 loop {
                     let next = load::<*mut c_void>(alternate, h.win_next);
@@ -4728,7 +4728,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
                         break;
                     }
                     if load::<i32>(alternate, h.win_preview) == 0
-                        && !buffer_kind(h, load(alternate, h.win_buffer), b'q')
+                        && !(h.buffer_type)(load(alternate, h.win_buffer), false)
                         && !(load::<bool>(alternate, h.win_floating)
                             && (load::<bool>(alternate, h.win_hide)
                                 || !load::<bool>(alternate, h.win_focusable)))
@@ -5620,7 +5620,7 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
         match command {
             115 | 118 | 110 => {
                 (h.reset_visual)();
-                if command == 110 || buffer_kind(h, *h.current_buf, b'q') {
+                if command == 110 || (h.buffer_type)(*h.current_buf, false) {
                     let decimal = WindowDecimal::new(i64::from(count));
                     let prefix = if count != 0 { decimal.digits() } else { &[] };
                     buffer[..prefix.len()].copy_from_slice(prefix);
@@ -5862,7 +5862,7 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
                 *field::<i32>(*h.current_win, h.win_set_curswant) = 1;
             }
             13 => {
-                if buffer_kind(h, *h.current_buf, b'q') {
+                if (h.buffer_type)(*h.current_buf, false) {
                     (h.view_quickfix)();
                 }
             }

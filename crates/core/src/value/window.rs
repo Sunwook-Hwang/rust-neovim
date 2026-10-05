@@ -58,6 +58,7 @@ pub struct WindowHost {
     pub error: unsafe extern "C" fn(i32, *const u8),
     pub validate_bot: unsafe extern "C" fn(*mut c_void),
     pub col_off: unsafe extern "C" fn(*mut c_void) -> i32,
+    pub buffer_type: unsafe extern "C" fn(*mut c_void, bool) -> bool,
     pub aucmd: unsafe extern "C" fn(*mut c_void) -> bool,
     pub locked: unsafe extern "C" fn() -> bool,
     pub end_visual: unsafe extern "C" fn(),
@@ -1546,15 +1547,10 @@ unsafe fn get_win_info(h: &WindowHost, wp: *mut c_void, tab: i16, win: i16) -> *
             dict_nr(h, d, key, i64::from(load::<i32>(wp, off) + add));
         }
         let buf = load(wp, h.win_buffer);
-        let quick = frame::buffer_kind(h, buf, b'q');
+        let quick = (h.buffer_type)(buf, false);
         dict_nr(h, d, c"bufnr", i64::from(load::<i32>(buf, h.buf_number)));
         dict_nr(h, d, c"textoff", i64::from((h.col_off)(wp)));
-        dict_nr(
-            h,
-            d,
-            c"terminal",
-            i64::from(frame::buffer_kind(h, buf, b't')),
-        );
+        dict_nr(h, d, c"terminal", i64::from((h.buffer_type)(buf, true)));
         dict_nr(h, d, c"quickfix", i64::from(quick));
         dict_nr(
             h,
@@ -1805,7 +1801,7 @@ unsafe fn f_win_gettype(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c
             Some(c"popup")
         } else if wp == *h.command_win {
             Some(c"command")
-        } else if frame::buffer_kind(h, load(wp, h.win_buffer), b'q') {
+        } else if (h.buffer_type)(load(wp, h.win_buffer), false) {
             Some(if load::<*mut c_void>(wp, h.win_llist).is_null() {
                 c"quickfix"
             } else {
@@ -3299,6 +3295,7 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(WindowHost, error),
         core::mem::offset_of!(WindowHost, validate_bot),
         core::mem::offset_of!(WindowHost, col_off),
+        core::mem::offset_of!(WindowHost, buffer_type),
         core::mem::offset_of!(WindowHost, aucmd),
         core::mem::offset_of!(WindowHost, locked),
         core::mem::offset_of!(WindowHost, end_visual),
