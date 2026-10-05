@@ -298,12 +298,12 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                     return NO;
                 }
                 let ch = utf8::reovim_utf_ptr2char(operand);
-                if (h.iscomposing)(ch) {
+                if legacy_composing(h, ch) {
                     status = NO;
                     let mut i = 0usize;
                     while *(*r).input.add(i) != 0 {
                         let input = utf8::reovim_utf_ptr2char((*r).input.add(i));
-                        if !(h.iscomposing)(input) {
+                        if !legacy_composing(h, input) {
                             if i > 0 {
                                 break;
                             }
@@ -320,7 +320,7 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                 (*r).input = (*r).input.offset(n as isize);
             }
             209 => {
-                while (h.iscomposing)(utf8::reovim_utf_ptr2char((*r).input)) {
+                while legacy_composing(h, utf8::reovim_utf_ptr2char((*r).input)) {
                     (*r).input = (*r)
                         .input
                         .add(utf8::reovim_utf_ptr2len((*r).input) as usize);
@@ -653,7 +653,7 @@ pub(super) unsafe fn regmatch(
         (*backs).len = 0;
         let mut time_count = 0;
         loop {
-            (h.breakcheck)();
+            reg_breakcheck(h);
             let mut status;
             loop {
                 if *h.got_int || scan.is_null() {
@@ -876,7 +876,7 @@ pub(super) unsafe fn regmatch(
                                             (*r).input = (*r)
                                                 .line
                                                 .add(line_len(h, (*r).line_number) as usize);
-                                            (h.breakcheck)();
+                                            reg_breakcheck(h);
                                         } else {
                                             (*r).input = back_char(h, (*r).input);
                                         }

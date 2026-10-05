@@ -23,7 +23,7 @@ unsafe fn copy_offsets(h: &RegexHost, to: *mut Subs, from: *mut Subs) {
 }
 unsafe fn composing(h: &RegexHost, mut state: *mut State, current: i32, cluster_len: i32) -> bool {
     unsafe {
-        let mut len = if (h.iscomposing)((*state).c) {
+        let mut len = if legacy_composing(h, (*state).c) {
             char_bytes(current) as i32
         } else {
             0
@@ -101,7 +101,7 @@ unsafe fn character_class(h: &RegexHost, state: i32, c: i32) -> bool {
 }
 unsafe fn interrupted(h: &RegexHost) -> bool {
     unsafe {
-        (h.breakcheck)();
+        reg_breakcheck(h);
         if *h.got_int {
             return true;
         }
@@ -124,7 +124,7 @@ pub(super) unsafe fn nfa_regmatch(
     m: *mut Subs,
 ) -> i32 {
     unsafe {
-        (h.breakcheck)();
+        reg_breakcheck(h);
         if *h.got_int || nfa_did_time_out(h) != 0 {
             return 0;
         }
@@ -200,7 +200,7 @@ pub(super) unsafe fn nfa_regmatch(
                         NFA_MATCH => {
                             if !(*h.rex).icombine
                                 && (*h.rex).input != (*h.rex).line
-                                && (h.iscomposing)(current)
+                                && legacy_composing(h, current)
                             {
                                 idx += 1;
                                 continue;
@@ -461,10 +461,10 @@ pub(super) unsafe fn nfa_regmatch(
                                     if (low..=high).contains(&current) {
                                         true
                                     } else if (*h.rex).ic {
-                                        let fold = (h.fold)(current);
+                                        let fold = literal_fold(h, current);
                                         let mut found = false;
                                         while low <= high {
-                                            if (h.fold)(low) == fold {
+                                            if literal_fold(h, low) == fold {
                                                 found = true;
                                                 break;
                                             }
@@ -478,7 +478,9 @@ pub(super) unsafe fn nfa_regmatch(
                                     check_char_class(h, (*item).c, current) != 0
                                 } else {
                                     current == (*item).c
-                                        || ((*h.rex).ic && (h.fold)(current) == (h.fold)((*item).c))
+                                        || ((*h.rex).ic
+                                            && literal_fold(h, current)
+                                                == literal_fold(h, (*item).c))
                                 };
                                 if found {
                                     matched = positive;
@@ -498,7 +500,7 @@ pub(super) unsafe fn nfa_regmatch(
                             }
                         }
                         NFA_ANY_COMPOSING => {
-                            if (h.iscomposing)(current) {
+                            if legacy_composing(h, current) {
                                 off = clen;
                             } else {
                                 here = true;
@@ -678,8 +680,8 @@ pub(super) unsafe fn nfa_regmatch(
                         | NFA_NOPEN
                         | NFA_ZSTART => {}
                         _ => {
-                            let found =
-                                c == current || ((*h.rex).ic && (h.fold)(c) == (h.fold)(current));
+                            let found = c == current
+                                || ((*h.rex).ic && literal_fold(h, c) == literal_fold(h, current));
                             if found {
                                 if !(*h.rex).icombine {
                                     clen = utf8::reovim_utf_ptr2len((*h.rex).input);
@@ -776,7 +778,8 @@ pub(super) unsafe fn nfa_regmatch(
                                         (*h.rex).input.offset(clen as isize),
                                     );
                                     if c != (*prog).first
-                                        && (!(*h.rex).ic || (h.fold)(c) != (h.fold)((*prog).first))
+                                        && (!(*h.rex).ic
+                                            || literal_fold(h, c) != literal_fold(h, (*prog).first))
                                     {
                                         add = false;
                                     }

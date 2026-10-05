@@ -300,7 +300,8 @@ pub struct RegexHost {
     pub buffer_line_count: usize,
     pub meta_flags: *const u8,
     pub cpo: unsafe extern "C" fn(),
-    pub breakcheck: unsafe extern "C" fn(),
+    pub breakcheck_count: *mut i32,
+    pub poll_breakcheck: unsafe extern "C" fn(),
     pub getdigits: unsafe extern "C" fn(*mut *mut u8, bool, i32) -> i32,
     pub iscomposing: unsafe extern "C" fn(i32) -> bool,
     pub grow: unsafe extern "C" fn(*mut GArray, i32),
@@ -389,6 +390,30 @@ macro_rules! kernel { ($name:ident, ($h:ident $(,$a:ident:$t:ty)*) -> $ret:ty, $
  #[allow(non_snake_case,unused_variables,unused_unsafe)]
  unsafe fn $name($h:&RegexHost,$($a:$t),*) -> $ret { unsafe {$body} }
 }; }
+#[inline]
+fn advance_breakcheck(count: &mut i32) -> bool {
+    *count += 1;
+    if *count >= 10_000 {
+        *count = 0;
+        true
+    } else {
+        false
+    }
+}
+
+#[inline]
+unsafe fn reg_breakcheck(h: &RegexHost) {
+    unsafe {
+        if !(*h.rex).nobreak && advance_breakcheck(&mut *h.breakcheck_count) {
+            (h.poll_breakcheck)();
+        }
+    }
+}
+#[inline]
+unsafe fn legacy_composing(h: &RegexHost, c: i32) -> bool {
+    // The pinned utf8proc Mn/Me categories begin at U+0300.
+    unsafe { c >= 0x300 && (h.iscomposing)(c) }
+}
 #[inline]
 unsafe fn cluster(h: &RegexHost, p: *const u8) -> usize {
     unsafe { crate::grapheme::reovim_utfc_ptr2len(p, h.compose) as usize }
@@ -928,7 +953,7 @@ kernel!(reg_nextline,(h)->(), {
     (*h.rex).line_number += 1;
     (*h.rex).line = line(h, (*h.rex).line_number);
     (*h.rex).input = (*h.rex).line;
-    (h.breakcheck)();
+    reg_breakcheck(h);
 });
 kernel!(match_with_backref,(h,start_line:i32,start_col:i32,end_line:i32,end_col:i32,bytes:*mut i32)->i32, {
     let mut n = start_line;
@@ -3236,7 +3261,8 @@ pub unsafe extern "C" fn reovim_regex_layout(out: *mut usize, capacity: usize) -
         offset_of!(RegexHost, buffer_line_count),
         offset_of!(RegexHost, meta_flags),
         offset_of!(RegexHost, cpo),
-        offset_of!(RegexHost, breakcheck),
+        offset_of!(RegexHost, breakcheck_count),
+        offset_of!(RegexHost, poll_breakcheck),
         offset_of!(RegexHost, getdigits),
         offset_of!(RegexHost, iscomposing),
         offset_of!(RegexHost, grow),
@@ -4318,6 +4344,22 @@ mod literal_boundary_tests {
         ] {
             // SAFETY: the helper reads only the supplied prefix, bounded by its length.
             assert!(!unsafe { complete_literal_tail(prefix.as_ptr(), prefix.len()) });
+        }
+    }
+}
+
+#[cfg(test)]
+mod breakcheck_tests {
+    #[test]
+    fn shared_poll_counter_retains_fast_threshold_and_reset() {
+        for initial in [0, 999, 9_998, 9_999, 10_000, 99_999] {
+            let mut count = initial;
+            let mut polls = 0;
+            for _ in 0..20_000 {
+                polls += usize::from(super::advance_breakcheck(&mut count));
+            }
+            assert_eq!(polls, 2);
+            assert_eq!(count, if initial < 10_000 { initial } else { 9_999 });
         }
     }
 }
