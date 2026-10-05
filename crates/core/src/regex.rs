@@ -3880,6 +3880,31 @@ unsafe fn vim_regexec_string(
         result > 0
     }
 }
+#[inline]
+#[allow(clippy::too_many_arguments)]
+unsafe fn execute_multi(
+    h: &RegexHost,
+    m: *mut MultiMatch,
+    win: *mut c_void,
+    buf: *mut c_void,
+    line_number: i32,
+    col: i32,
+    time: *mut u64,
+    timeout: *mut i32,
+) -> i32 {
+    unsafe {
+        let engine = (*(*m).prog).engine;
+        if engine.cast_const() == h.nfa_engine {
+            init_regexec_multi(h, m, win, buf, line_number);
+            nfa_regexec_both(h, ptr::null_mut(), col, time, timeout)
+        } else if engine == h.bt_engine {
+            init_regexec_multi(h, m, win, buf, line_number);
+            bt::bt_regexec_both(h, ptr::null_mut(), col, time, timeout)
+        } else {
+            (h.exec_multi)(m, win, buf, line_number, col, time, timeout)
+        }
+    }
+}
 #[allow(clippy::too_many_arguments)]
 unsafe fn vim_regexec_multi(
     h: &RegexHost,
@@ -3903,7 +3928,7 @@ unsafe fn vim_regexec_multi(
             ptr::copy_nonoverlapping(h.rex, saved.as_mut_ptr(), 1);
         }
         *h.rex_in_use = true;
-        let mut result = (h.exec_multi)(m, win, buf, line, col, time, timeout);
+        let mut result = execute_multi(h, m, win, buf, line, col, time, timeout);
         (*(*m).prog).in_use = false;
         if (*(*m).prog).engine_number == 0 && result == -1 {
             let option = *h.option_engine as i32;
@@ -3921,7 +3946,7 @@ unsafe fn vim_regexec_multi(
             } else {
                 (h.free_program)(previous);
                 (*(*m).prog).in_use = true;
-                result = (h.exec_multi)(m, win, buf, line, col, time, timeout);
+                result = execute_multi(h, m, win, buf, line, col, time, timeout);
                 (*(*m).prog).in_use = false;
             }
             (h.free)(pattern.cast());

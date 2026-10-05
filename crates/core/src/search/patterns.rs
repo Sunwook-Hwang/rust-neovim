@@ -1630,7 +1630,7 @@ unsafe fn update_search_stat(
             };
             let mut reusable = core::mem::zeroed::<crate::regex::MultiMatch>();
             while !*(*h.regex).got_int
-                && searchit_impl(
+                && searchit_impl::<true>(
                     h,
                     *h.current_win,
                     *h.current_buf,
@@ -1759,7 +1759,7 @@ unsafe fn searchit(
     extra: *mut SearchArgs,
 ) -> i32 {
     unsafe {
-        searchit_impl(
+        searchit_impl::<false>(
             h,
             win,
             buf,
@@ -1777,7 +1777,7 @@ unsafe fn searchit(
     }
 }
 #[allow(clippy::too_many_arguments)]
-unsafe fn searchit_impl(
+unsafe fn searchit_impl<const COUNT_ONLY: bool>(
     h: &SearchHost,
     win: *mut c_void,
     buf: *mut c_void,
@@ -1786,13 +1786,19 @@ unsafe fn searchit_impl(
     dir: i32,
     pat: *mut u8,
     patlen: usize,
-    mut count: i32,
+    count: i32,
     options: i32,
     pat_use: i32,
     extra: *mut SearchArgs,
     reusable: *mut crate::regex::MultiMatch,
 ) -> i32 {
     use crate::regex::{MultiMatch, reovim_vim_regexec_multi};
+    // Counting always walks forward once without wrapping, messages or offsets.
+    // Specialize the same search logic so these branches disappear at compile time.
+    let dir = if COUNT_ONLY { 1 } else { dir };
+    let mut count = if COUNT_ONLY { 1 } else { count };
+    let options = if COUNT_ONLY { 0x400 } else { options };
+    let extra = if COUNT_ONLY { ptr::null_mut() } else { extra };
     unsafe {
         let lines = || ptr::read(buf.cast::<u8>().add(h.buf_lines).cast::<i32>());
         let regex = &*h.regex;
@@ -1900,28 +1906,11 @@ unsafe fn searchit_impl(
                     if !tm.is_null() && (regex.passed_limit)(*tm) {
                         break;
                     }
-                    let mut col = if first_line && options & 0x1000 != 0 {
+                    let col = if first_line && options & 0x1000 != 0 {
                         (*pos).col
                     } else {
                         0
                     };
-                    // Plain NFA literals cannot consume context before their reported start.
-                    // Begin at the accepted position instead of finding and rejecting the
-                    // same match again on every search-count iteration.
-                    if first_line
-                        && dir == 1
-                        && options & 0x40 == 0
-                        && (*matched.prog).engine.cast_const() == regex.nfa_engine
-                        && !(*matched.prog.cast::<crate::regex::NfaProg>())
-                            .text
-                            .is_null()
-                    {
-                        let lower = start.col.saturating_add(extra_col).max(0);
-                        if lower > (regex.line_len)(buf, line_number) {
-                            next_line!();
-                        }
-                        col = col.max(lower);
-                    }
                     let mut nmatched = reovim_vim_regexec_multi(
                         matched,
                         win,
@@ -3030,3 +3019,47 @@ unsafe fn findmatchlimit(
     }
 }
 export!(reovim_findmatchlimit,findmatchlimit,(oap:*mut c_void,init:i32,flags:i32,maxtravel:i64)->*mut crate::value::mbyte::Position);
+unsafe fn f_setcharsearch(h: &SearchHost, args: *mut crate::value::Value) {
+    unsafe {
+        let v = &*h.values;
+        if (v.check_arg)(args, 0, 5) == 0 {
+            return;
+        }
+        let dict = (*args).data.dict;
+        if dict.is_null() {
+            return;
+        }
+        let mut number_buffer = [0u8; 65];
+        let text = crate::value::reovim_tv_dict_get_string(
+            h.values,
+            dict,
+            c"char".as_ptr().cast(),
+            false,
+            number_buffer.as_mut_ptr(),
+        );
+        if !text.is_null() {
+            let code = crate::utf8::reovim_utf_ptr2char(text);
+            set_last_csearch(
+                h,
+                code,
+                text,
+                crate::grapheme::reovim_utfc_ptr2len(text, h.compose),
+            );
+        }
+        for (key, until) in [(c"forward", false), (c"until", true)] {
+            let item = crate::value::reovim_tv_dict_find(h.values, dict, key.as_ptr().cast(), -1);
+            if !item.is_null() {
+                let mut error = false;
+                let enabled =
+                    crate::value::reovim_tv_get_number_chk(h.values, &(*item).value, &mut error)
+                        != 0;
+                if until {
+                    *h.last_until = enabled;
+                } else {
+                    *h.last_direction = if enabled { 1 } else { -1 };
+                }
+            }
+        }
+    }
+}
+export!(reovim_f_setcharsearch,f_setcharsearch,(args:*mut crate::value::Value)->());

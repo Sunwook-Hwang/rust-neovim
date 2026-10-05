@@ -516,7 +516,7 @@ export!(reovim_regtry,regtry,(prog:*mut BtProg,col:i32,tm:*mut u64,timed_out:*mu
 
 // C breakcheck services may update the interrupt flag through the host pointer.
 #[allow(clippy::while_immutable_condition)]
-unsafe fn bt_regexec_both(
+pub(super) unsafe fn bt_regexec_both(
     h: &RegexHost,
     mut text: *mut u8,
     mut col: i32,
