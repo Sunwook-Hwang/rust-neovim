@@ -182,7 +182,7 @@ unsafe fn win_setheight_win(h: &WindowHost, mut height: i32, win: *mut c_void) {
         height = height.max(minimum as i32 + load::<i32>(win, h.win_bar_height));
         if load::<bool>(win, h.win_floating) {
             *field::<i32>(win, h.win_config_height) = height.max(1);
-            (h.configure_float)(win);
+            configure_float_copy(h, win, field(win, h.win_config));
             (h.redraw_level)(win, h.update_valid)
         } else {
             frame_setheight(
@@ -207,7 +207,7 @@ unsafe fn win_setwidth_win(h: &WindowHost, mut width: i32, win: *mut c_void) {
         };
         if load::<bool>(win, h.win_floating) {
             *field::<i32>(win, h.win_config_width) = width;
-            (h.configure_float)(win);
+            configure_float_copy(h, win, field(win, h.win_config));
             (h.redraw_level)(win, h.update_invalid)
         } else {
             frame_setwidth(
@@ -533,7 +533,7 @@ unsafe fn last_status(h: &WindowHost, more: bool) {
             last_stl_height(h, more) > 0,
             global_stl_height(h) > 0,
         );
-        (h.anchor_status)();
+        win_float_anchor_laststatus(h);
     }
 }
 export!(reovim_last_status,last_status,(more:bool)->());
@@ -1186,7 +1186,7 @@ unsafe fn win_new_screen_rows(h: &WindowHost) {
             frame_new_height(h, *h.topframe, height, false, false, false);
         }
         win_comp_pos(h);
-        (h.reconfig_floats)();
+        win_reconfig_floats(h);
         (h.compute_cmdrow)();
         *field::<i64>(*h.current_tab, h.tab_ch_used) = *h.command_height;
         if !*h.skip_scroll_fix {
@@ -1205,7 +1205,7 @@ unsafe fn win_new_screen_cols(h: &WindowHost) {
             frame_new_width(h, *h.topframe, *h.columns, false, false);
         }
         win_comp_pos(h);
-        (h.reconfig_floats)();
+        win_reconfig_floats(h);
     }
 }
 export!(reovim_win_new_screen_cols,win_new_screen_cols,()->());
@@ -2005,7 +2005,7 @@ unsafe fn tabpage_check_windows(h: &WindowHost, old: *mut c_void) {
         window = *h.first_win;
         while !window.is_null() {
             if load::<bool>(window, h.win_floating) && !load::<bool>(window, h.win_external) {
-                (h.configure_float)(window);
+                configure_float_copy(h, window, field(window, h.win_config));
             }
             *field::<bool>(window, h.win_pos_changed) = true;
             window = load(window, h.win_next);
@@ -3220,11 +3220,11 @@ unsafe fn win_close_buffer(
             let mut reference = core::mem::MaybeUninit::<BufferRef>::uninit();
             (h.set_buffer_ref)(reference.as_mut_ptr().cast(), *h.current_buf);
             *field::<bool>(window, h.win_locked) = true;
-            result = (h.close_buffer)(window, buffer, action, abort_if_last);
+            result = close_buffer(h, window, buffer, action, abort_if_last, true);
             if win_valid_any_tab(h, window) {
                 *field::<bool>(window, h.win_locked) = false;
             }
-            if !(h.valid_buffer_ref)(reference.as_mut_ptr().cast()) {
+            if !bufref_valid(h, reference.as_mut_ptr().cast::<BufferRef>()) {
                 *h.current_buf = *h.first_buffer;
             }
         }
@@ -3249,7 +3249,7 @@ unsafe fn win_unclose_buffer(
             win_init_empty(h, window);
         } else if decremented
             && buffer == (*reference).buffer
-            && (h.valid_buffer_ref)(reference.cast())
+            && bufref_valid(h, reference.cast::<BufferRef>())
         {
             *field::<i32>(buffer, h.buf_windows) += 1;
         }
@@ -3865,7 +3865,7 @@ unsafe fn win_enter_ext(h: &WindowHost, wp: *mut c_void, flags: i32) {
                 (h.autocmd)(h.event_bufenter);
             }
         }
-        (h.make_title)();
+        maketitle(h);
         *field::<bool>(*h.current_win, h.win_redr_status) = true;
         *h.redraw_tabline = true;
         if *h.restart_edit != 0 {
@@ -4024,7 +4024,7 @@ unsafe fn close_others(h: &WindowHost, message: i32, force: i32) {
                 window = next;
                 continue;
             }
-            if !(h.valid_buffer)(load(window, h.win_buffer))
+            if !buf_valid(h, load(window, h.win_buffer))
                 && tabpage_win_valid(h, *h.current_tab, window)
             {
                 *field::<*mut c_void>(window, h.win_buffer) = ptr::null_mut();
@@ -4290,7 +4290,7 @@ unsafe fn may_trigger_win_scrolled_resized(h: &WindowHost) {
             if reovim_tv_dict_add_list(h.values, event, c"windows".as_ptr().cast(), 7, windows) != 0
             {
                 reovim_tv_dict_set_keys_readonly(h.values, event);
-                let buffer = if (h.valid_buffer_ref)(resize_ref.as_mut_ptr().cast()) {
+                let buffer = if bufref_valid(h, resize_ref.as_mut_ptr().cast::<BufferRef>()) {
                     (*resize_ref.as_ptr()).buffer
                 } else {
                     *h.current_buf
@@ -4305,7 +4305,7 @@ unsafe fn may_trigger_win_scrolled_resized(h: &WindowHost) {
             reovim_tv_dict_extend(h.values, event, scroll_dict, c"move".as_ptr().cast());
             reovim_tv_dict_set_keys_readonly(h.values, event);
             reovim_tv_dict_unref(h.values, scroll_dict);
-            let buffer = if (h.valid_buffer_ref)(scroll_ref.as_mut_ptr().cast()) {
+            let buffer = if bufref_valid(h, scroll_ref.as_mut_ptr().cast::<BufferRef>()) {
                 (*scroll_ref.as_ptr()).buffer
             } else {
                 *h.current_buf
@@ -4449,11 +4449,13 @@ unsafe fn win_close_othertab(
             let buffer = load::<*mut c_void>(window, h.win_buffer);
             (h.set_buffer_ref)((&mut reference as *mut BufferRef).cast(), buffer);
             if !buffer.is_null() {
-                decremented = (h.close_buffer)(
+                decremented = close_buffer(
+                    h,
                     window,
                     buffer,
                     if free_buffer != 0 { h.unload_buffer } else { 0 },
                     false,
+                    true,
                 );
             }
             if !valid_tabpage(h, tab) || tab == *h.current_tab || !tabpage_win_valid(h, tab, window)
@@ -4500,7 +4502,7 @@ unsafe fn win_close_othertab(
             let mut direction = 0;
             win_free_mem(h, window, &mut direction, tab);
             if !reference.buffer.is_null()
-                && (h.valid_buffer_ref)((&mut reference as *mut BufferRef).cast())
+                && bufref_valid(h, (&mut reference as *mut BufferRef).cast::<BufferRef>())
             {
                 let terminal = load::<*mut c_void>(reference.buffer, h.buf_terminal);
                 if !terminal.is_null() {
@@ -4512,7 +4514,7 @@ unsafe fn win_close_othertab(
                 if (h.has_event)(h.event_tabclosed) {
                     let name = WindowDecimal::new(i64::from(freed_index));
                     let buffer = if !reference.buffer.is_null()
-                        && (h.valid_buffer_ref)((&mut reference as *mut BufferRef).cast())
+                        && bufref_valid(h, (&mut reference as *mut BufferRef).cast::<BufferRef>())
                     {
                         reference.buffer
                     } else {
@@ -4756,7 +4758,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
             *h.redraw_cmdline = true;
         }
         if !(*reference.as_ptr()).buffer.is_null()
-            && (h.valid_buffer_ref)(reference.as_mut_ptr().cast())
+            && bufref_valid(h, reference.as_mut_ptr().cast::<BufferRef>())
         {
             let terminal = load::<*mut c_void>((*reference.as_ptr()).buffer, h.buf_terminal);
             if !terminal.is_null() {
@@ -5042,7 +5044,7 @@ unsafe fn win_new_float(
         for offset in [h.win_bar_height, h.win_hsep, h.win_vsep] {
             *field::<i32>(window, offset) = 0;
         }
-        (h.configure_float_from)(window, config);
+        configure_float_copy(h, window, config);
         (h.redraw_level)(window, h.update_valid);
         window
     }
@@ -5084,7 +5086,7 @@ unsafe fn win_split_ins(
                 return ptr::null_mut();
             }
             need_status = 1;
-            (h.anchor_status)();
+            win_float_anchor_laststatus(h);
         }
         let mut new_size = size;
         let mut equal = false;
@@ -5980,3 +5982,8 @@ impl WindowDecimal {
         &self.bytes[self.start..20]
     }
 }
+
+include!("float.rs");
+include!("buffer.rs");
+
+include!("write.rs");
