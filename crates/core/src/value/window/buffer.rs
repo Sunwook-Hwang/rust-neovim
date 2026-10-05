@@ -1,4 +1,8 @@
 // Buffer identities and window history use borrowed native storage.
+#[inline]
+pub(super) unsafe fn buffer_kind(h: &WindowHost, buffer: *mut c_void, kind: u8) -> bool {
+    unsafe { !buffer.is_null() && *load::<*const u8>(buffer, h.buffer_buftype) == kind }
+}
 unsafe fn buf_valid(h: &WindowHost, buffer: *mut c_void) -> bool {
     unsafe {
         if buffer.is_null() {
@@ -31,7 +35,7 @@ unsafe fn curbuf_reusable(h: &WindowHost) -> bool {
             && load::<i32>(buffer, h.buf_windows) <= 1
             && load::<*mut c_void>(buffer, h.buf_terminal).is_null()
             && (load::<*mut c_void>(buffer, h.buffer_memfile).is_null() || (h.buffer_empty)(buffer))
-            && !(h.buffer_type)(buffer, false)
+            && !buffer_kind(h, buffer, b'q')
             && !(h.buffer_changed)(buffer)
     }
 }
@@ -772,22 +776,37 @@ unsafe fn buf_open_scratch(h: &WindowHost, number: i32, name: *mut u8) -> i32 {
     }
 }
 export!(reovim_buf_open_scratch,buf_open_scratch,(number:i32,name:*mut u8)->i32);
+#[cold]
+#[inline(never)]
+unsafe fn notify_changedtick(
+    h: &WindowHost,
+    buffer: *mut c_void,
+    dictionary: *mut Dict,
+    value: *mut Value,
+    tick: i64,
+) {
+    unsafe {
+        let mut old = *value;
+        (*value).data.number = tick;
+        *field::<i32>(buffer, h.buffer_locked) += 1;
+        ((*h.values).notify)(
+            dictionary,
+            field::<u8>(buffer, h.buffer_tick_key),
+            value,
+            &mut old,
+        );
+        *field::<i32>(buffer, h.buffer_locked) -= 1;
+    }
+}
 unsafe fn buf_set_changedtick(h: &WindowHost, buffer: *mut c_void, tick: i64) {
     unsafe {
         let value = field::<Value>(buffer, h.buffer_tick_value);
-        let mut old = *value;
-        (*value).data.number = tick;
         let dictionary = load::<*mut Dict>(buffer, h.buffer_vars);
         let queue = ptr::addr_of_mut!((*dictionary).watchers);
-        if (*queue).next != queue {
-            *field::<i32>(buffer, h.buffer_locked) += 1;
-            ((*h.values).notify)(
-                dictionary,
-                field::<u8>(buffer, h.buffer_tick_key),
-                value,
-                &mut old,
-            );
-            *field::<i32>(buffer, h.buffer_locked) -= 1;
+        if (*queue).next == queue {
+            (*value).data.number = tick;
+        } else {
+            notify_changedtick(h, buffer, dictionary, value, tick);
         }
     }
 }
@@ -3625,7 +3644,7 @@ unsafe fn do_buffer_ext(
                         if !buffer.is_null() {
                             if buffer == *h.current_buf
                                 || load::<i32>(buffer, h.buf_listed) == 0
-                                || (h.buffer_type)(buffer, false)
+                                || buffer_kind(h, buffer, b'q')
                                 || load::<i32>(buffer, h.buffer_split_lock) != 0
                             {
                                 buffer = ptr::null_mut();
@@ -3674,7 +3693,7 @@ unsafe fn do_buffer_ext(
                     if load::<bool>(buffer, h.buffer_help)
                         == load::<bool>(*h.current_buf, h.buffer_help)
                         && load::<i32>(buffer, h.buf_listed) != 0
-                        && !(h.buffer_type)(buffer, false)
+                        && !buffer_kind(h, buffer, b'q')
                         && load::<i32>(buffer, h.buffer_split_lock) == 0
                     {
                         if !load::<*mut c_void>(buffer, h.buffer_memfile).is_null() {
@@ -3702,7 +3721,7 @@ unsafe fn do_buffer_ext(
                 while !candidate.is_null() {
                     if load::<i32>(candidate, h.buf_listed) != 0
                         && candidate != *h.current_buf
-                        && !(h.buffer_type)(candidate, false)
+                        && !buffer_kind(h, candidate, b'q')
                         && load::<i32>(candidate, h.buffer_split_lock) == 0
                     {
                         buffer = candidate;
@@ -3716,7 +3735,7 @@ unsafe fn do_buffer_ext(
                 if buffer.is_null() {
                     buffer = load(*h.current_buf, h.buffer_prev);
                 }
-                if (h.buffer_type)(buffer, false)
+                if buffer_kind(h, buffer, b'q')
                     || (!buffer.is_null()
                         && buffer != *h.current_buf
                         && load::<i32>(buffer, h.buffer_split_lock) != 0)
