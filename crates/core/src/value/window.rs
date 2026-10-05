@@ -54,11 +54,8 @@ pub struct WindowHost {
     pub frame_win: usize,
     pub frame_child: usize,
     pub frame_next: usize,
-    pub find_tab: unsafe extern "C" fn(i32) -> *mut c_void,
-    pub tab_index: unsafe extern "C" fn(*mut c_void) -> i32,
     pub valid_tab: unsafe extern "C" fn(*mut c_void) -> bool,
     pub valid_win: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub tabwin: unsafe extern "C" fn(i32, *mut i32, *mut i32),
     pub neighbor: unsafe extern "C" fn(*mut c_void, *mut c_void, bool, bool, i32) -> *mut c_void,
     pub error: unsafe extern "C" fn(i32, *const u8),
     pub validate_bot: unsafe extern "C" fn(*mut c_void),
@@ -68,17 +65,14 @@ pub struct WindowHost {
     pub locked: unsafe extern "C" fn() -> bool,
     pub end_visual: unsafe extern "C" fn(),
     pub goto_win: unsafe extern "C" fn(*mut c_void, *mut c_void),
-    pub drag: unsafe extern "C" fn(*mut c_void, i32, bool),
     pub validate_cursor: unsafe extern "C" fn(*mut c_void),
     pub check_cursor: unsafe extern "C" fn(*mut c_void),
     pub update_curswant: unsafe extern "C" fn(),
     pub set_topline: unsafe extern "C" fn(*mut c_void, i32),
-    pub resize: unsafe extern "C" fn(*mut c_void, i32, bool),
     pub changed: unsafe extern "C" fn(*mut c_void),
     pub check_topfill: unsafe extern "C" fn(*mut c_void, bool),
     pub check_dict: unsafe extern "C" fn(*const Value, i32) -> i32,
     pub block: unsafe extern "C" fn(bool),
-    pub use_tab: unsafe extern "C" fn(*mut c_void, bool),
     pub goto_tab: unsafe extern "C" fn(*mut c_void),
     pub frame_row: i32,
     pub acd: *const i32,
@@ -956,6 +950,17 @@ unsafe fn f_winrestview(h: &WindowHost, a: *mut Value, _r: *mut Value, _d: *mut 
     }
 }
 export!(reovim_f_winrestview,f_winrestview,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
+// DEFAULT_MAXPATHL in the pinned editor; unusual larger host paths use heap storage.
+#[repr(C)]
+struct ExecuteContext {
+    window: *mut c_void,
+    position: crate::value::mbyte::Position,
+    cwd: [u8; 4096],
+    status: i32,
+    acd: bool,
+    short_name: *mut u8,
+    switch: SwitchWin,
+}
 #[repr(C)]
 pub struct SwitchWin {
     window: *mut c_void,
@@ -1129,8 +1134,14 @@ unsafe fn f_win_execute(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c
         if wp.is_null() || tp.is_null() {
             return;
         }
-        let mut storage = vec![0usize; h.exec_size.div_ceil(core::mem::size_of::<usize>())];
-        let args = storage.as_mut_ptr().cast();
+        let mut local = core::mem::MaybeUninit::<ExecuteContext>::uninit();
+        let mut storage = Vec::new();
+        let args = if h.path_size == 4096 && h.exec_size == core::mem::size_of::<ExecuteContext>() {
+            local.as_mut_ptr().cast()
+        } else {
+            storage.resize(h.exec_size.div_ceil(core::mem::size_of::<usize>()), 0usize);
+            storage.as_mut_ptr().cast()
+        };
         if win_execute_before(h, args, wp, tp) {
             (h.execute)(a, r, 1)
         }
@@ -1316,7 +1327,8 @@ unsafe fn is_bottom_win(h: &WindowHost, wp: *mut c_void) -> bool {
     }
 }
 export!(reovim_is_bottom_win,is_bottom_win,(wp:*mut c_void)->bool);
-unsafe fn fixed_frame(h: &WindowHost, fr: *mut c_void, height: bool) -> bool {
+unsafe fn fixed_frame<const HEIGHT: bool>(h: &WindowHost, fr: *mut c_void) -> bool {
+    let height = HEIGHT;
     unsafe {
         let wp = load::<*mut c_void>(fr, h.frame_win);
         if !wp.is_null() {
@@ -1332,7 +1344,7 @@ unsafe fn fixed_frame(h: &WindowHost, fr: *mut c_void, height: bool) -> bool {
         let any = load::<u8>(fr, h.frame_layout) == if height { 1 } else { 2 };
         let mut child = load::<*mut c_void>(fr, h.frame_child);
         while !child.is_null() {
-            let fixed = fixed_frame(h, child, height);
+            let fixed = fixed_frame::<HEIGHT>(h, child);
             if fixed == any {
                 return any;
             }
@@ -1342,11 +1354,11 @@ unsafe fn fixed_frame(h: &WindowHost, fr: *mut c_void, height: bool) -> bool {
     }
 }
 unsafe fn frame_fixed_height(h: &WindowHost, fr: *mut c_void) -> bool {
-    unsafe { fixed_frame(h, fr, true) }
+    unsafe { fixed_frame::<true>(h, fr) }
 }
 export!(reovim_frame_fixed_height,frame_fixed_height,(fr:*mut c_void)->bool);
 unsafe fn frame_fixed_width(h: &WindowHost, fr: *mut c_void) -> bool {
-    unsafe { fixed_frame(h, fr, false) }
+    unsafe { fixed_frame::<false>(h, fr) }
 }
 export!(reovim_frame_fixed_width,frame_fixed_width,(fr:*mut c_void)->bool);
 unsafe fn frame_fix_width(h: &WindowHost, wp: *mut c_void) {
@@ -1644,7 +1656,12 @@ unsafe fn frame_check_width(h: &WindowHost, fr: *mut c_void, value: i32) -> bool
     unsafe { frame_check_dimension(h, fr, value, false) }
 }
 export!(reovim_frame_check_width,frame_check_width,(fr:*mut c_void,value:i32)->bool);
-unsafe fn frame_minimum(h: &WindowHost, fr: *mut c_void, next: *mut c_void, height: bool) -> i32 {
+unsafe fn frame_minimum<const HEIGHT: bool>(
+    h: &WindowHost,
+    fr: *mut c_void,
+    next: *mut c_void,
+) -> i32 {
+    let height = HEIGHT;
     unsafe {
         let wp = load::<*mut c_void>(fr, h.frame_win);
         if !wp.is_null() {
@@ -1671,7 +1688,7 @@ unsafe fn frame_minimum(h: &WindowHost, fr: *mut c_void, next: *mut c_void, heig
         let mut value = 0;
         let mut child = load::<*mut c_void>(fr, h.frame_child);
         while !child.is_null() {
-            let n = frame_minimum(h, child, next, height);
+            let n = frame_minimum::<HEIGHT>(h, child, next);
             value = if maximum { value.max(n) } else { value + n };
             child = load(child, h.frame_next)
         }
@@ -1679,11 +1696,11 @@ unsafe fn frame_minimum(h: &WindowHost, fr: *mut c_void, next: *mut c_void, heig
     }
 }
 unsafe fn frame_minheight(h: &WindowHost, fr: *mut c_void, next: *mut c_void) -> i32 {
-    unsafe { frame_minimum(h, fr, next, true) }
+    unsafe { frame_minimum::<true>(h, fr, next) }
 }
 export!(reovim_frame_minheight,frame_minheight,(fr:*mut c_void,next:*mut c_void)->i32);
 unsafe fn frame_minwidth(h: &WindowHost, fr: *mut c_void, next: *mut c_void) -> i32 {
-    unsafe { frame_minimum(h, fr, next, false) }
+    unsafe { frame_minimum::<false>(h, fr, next) }
 }
 export!(reovim_frame_minwidth,frame_minwidth,(fr:*mut c_void,next:*mut c_void)->i32);
 unsafe fn win_new_height(h: &WindowHost, wp: *mut c_void, height: i32) {
@@ -2178,6 +2195,15 @@ export!(reovim_restore_snapshot,restore_snapshot,(index:i32,close:i32)->());
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) -> usize {
     let values = [
+        core::mem::size_of::<ExecuteContext>(),
+        core::mem::align_of::<ExecuteContext>(),
+        core::mem::offset_of!(ExecuteContext, window),
+        core::mem::offset_of!(ExecuteContext, position),
+        core::mem::offset_of!(ExecuteContext, cwd),
+        core::mem::offset_of!(ExecuteContext, status),
+        core::mem::offset_of!(ExecuteContext, acd),
+        core::mem::offset_of!(ExecuteContext, short_name),
+        core::mem::offset_of!(ExecuteContext, switch),
         core::mem::size_of::<WindowHost>(),
         core::mem::align_of::<WindowHost>(),
         core::mem::offset_of!(WindowHost, values),
@@ -2231,11 +2257,8 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(WindowHost, frame_win),
         core::mem::offset_of!(WindowHost, frame_child),
         core::mem::offset_of!(WindowHost, frame_next),
-        core::mem::offset_of!(WindowHost, find_tab),
-        core::mem::offset_of!(WindowHost, tab_index),
         core::mem::offset_of!(WindowHost, valid_tab),
         core::mem::offset_of!(WindowHost, valid_win),
-        core::mem::offset_of!(WindowHost, tabwin),
         core::mem::offset_of!(WindowHost, neighbor),
         core::mem::offset_of!(WindowHost, error),
         core::mem::offset_of!(WindowHost, validate_bot),
@@ -2245,17 +2268,14 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(WindowHost, locked),
         core::mem::offset_of!(WindowHost, end_visual),
         core::mem::offset_of!(WindowHost, goto_win),
-        core::mem::offset_of!(WindowHost, drag),
         core::mem::offset_of!(WindowHost, validate_cursor),
         core::mem::offset_of!(WindowHost, check_cursor),
         core::mem::offset_of!(WindowHost, update_curswant),
         core::mem::offset_of!(WindowHost, set_topline),
-        core::mem::offset_of!(WindowHost, resize),
         core::mem::offset_of!(WindowHost, changed),
         core::mem::offset_of!(WindowHost, check_topfill),
         core::mem::offset_of!(WindowHost, check_dict),
         core::mem::offset_of!(WindowHost, block),
-        core::mem::offset_of!(WindowHost, use_tab),
         core::mem::offset_of!(WindowHost, goto_tab),
         core::mem::offset_of!(WindowHost, frame_row),
         core::mem::offset_of!(WindowHost, acd),
@@ -2317,6 +2337,34 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(WindowHost, win_relative),
         core::mem::offset_of!(WindowHost, tab_ch_used),
         core::mem::offset_of!(WindowHost, relative_window),
+        core::mem::offset_of!(WindowHost, columns),
+        core::mem::offset_of!(WindowHost, cmdline_row),
+        core::mem::offset_of!(WindowHost, redraw_cmdline),
+        core::mem::offset_of!(WindowHost, win_config_height),
+        core::mem::offset_of!(WindowHost, win_config_width),
+        core::mem::offset_of!(WindowHost, win_prev_height),
+        core::mem::offset_of!(WindowHost, win_localbar),
+        core::mem::offset_of!(WindowHost, win_status_click),
+        core::mem::offset_of!(WindowHost, win_status_click_size),
+        core::mem::offset_of!(WindowHost, win_bar_click),
+        core::mem::offset_of!(WindowHost, win_bar_click_size),
+        core::mem::offset_of!(WindowHost, configure_float),
+        core::mem::offset_of!(WindowHost, fix_scroll),
+        core::mem::offset_of!(WindowHost, redraw_level),
+        core::mem::offset_of!(WindowHost, clear_click),
+        core::mem::offset_of!(WindowHost, comp_col),
+        core::mem::offset_of!(WindowHost, showmode),
+        core::mem::offset_of!(WindowHost, anchor_status),
+        core::mem::offset_of!(WindowHost, update_valid),
+        core::mem::offset_of!(WindowHost, update_some),
+        core::mem::offset_of!(WindowHost, update_invalid),
+        core::mem::offset_of!(WindowHost, notdone),
+        core::mem::offset_of!(WindowHost, win_saved_cursor),
+        core::mem::offset_of!(WindowHost, win_corrected_cursor),
+        core::mem::offset_of!(WindowHost, win_saved_topline),
+        core::mem::offset_of!(WindowHost, win_corrected_topline),
+        core::mem::offset_of!(WindowHost, win_valid),
+        core::mem::offset_of!(WindowHost, valid_any_win),
         core::mem::size_of::<SwitchWin>(),
         core::mem::align_of::<SwitchWin>(),
         core::mem::offset_of!(SwitchWin, window),

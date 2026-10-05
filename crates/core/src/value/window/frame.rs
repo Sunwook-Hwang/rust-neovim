@@ -5,7 +5,8 @@ unsafe fn rows_available(h: &WindowHost) -> i64 {
         i64::from(*h.rows) - *h.command_height - i64::from(tabline_height(h) + global_stl_height(h))
     }
 }
-unsafe fn frame_set_size(h: &WindowHost, fr: *mut c_void, mut size: i32, height: bool) {
+unsafe fn frame_set_size<const HEIGHT: bool>(h: &WindowHost, fr: *mut c_void, mut size: i32) {
+    let height = HEIGHT;
     unsafe {
         let off = if height {
             h.frame_height
@@ -23,8 +24,8 @@ unsafe fn frame_set_size(h: &WindowHost, fr: *mut c_void, mut size: i32, height:
             return;
         }
         if load::<u8>(parent, h.frame_layout) == if height { 1 } else { 2 } {
-            size = size.max(frame_minimum(h, parent, ptr::null_mut(), height));
-            frame_set_size(h, parent, size, height);
+            size = size.max(frame_minimum::<HEIGHT>(h, parent, ptr::null_mut()));
+            frame_set_size::<HEIGHT>(h, parent, size);
             return;
         }
         let (mut room, mut reserved, mut command_room) = (0, 0, 0);
@@ -50,7 +51,7 @@ unsafe fn frame_set_size(h: &WindowHost, fr: *mut c_void, mut size: i32, height:
                 }
                 room += actual;
                 if child != fr {
-                    room -= frame_minimum(h, child, ptr::null_mut(), height)
+                    room -= frame_minimum::<HEIGHT>(h, child, ptr::null_mut())
                 }
                 child = load(child, h.frame_next);
             }
@@ -82,13 +83,12 @@ unsafe fn frame_set_size(h: &WindowHost, fr: *mut c_void, mut size: i32, height:
                 break;
             }
             let minimum = if height { *h.min_height } else { *h.min_width };
-            frame_set_size(
+            frame_set_size::<HEIGHT>(
                 h,
                 parent,
-                size + frame_minimum(h, parent, usize::MAX as *mut c_void, height)
+                size + frame_minimum::<HEIGHT>(h, parent, usize::MAX as *mut c_void)
                     - minimum as i32
                     - 1,
-                height,
             );
         }
         let mut take = size - load::<i32>(fr, off);
@@ -118,7 +118,7 @@ unsafe fn frame_set_size(h: &WindowHost, fr: *mut c_void, mut size: i32, height:
             let link = if run == 0 { h.frame_next } else { h.frame_prev };
             let mut child = load::<*mut c_void>(fr, link);
             while !child.is_null() && take != 0 {
-                let minimum = frame_minimum(h, child, ptr::null_mut(), height);
+                let minimum = frame_minimum::<HEIGHT>(h, child, ptr::null_mut());
                 let actual = load::<i32>(child, off);
                 let wp = load::<*mut c_void>(child, h.frame_win);
                 let resized = if reserved > 0
@@ -165,11 +165,11 @@ unsafe fn frame_set_size(h: &WindowHost, fr: *mut c_void, mut size: i32, height:
     }
 }
 pub(super) unsafe fn frame_setheight(h: &WindowHost, fr: *mut c_void, height: i32) {
-    unsafe { frame_set_size(h, fr, height, true) }
+    unsafe { frame_set_size::<true>(h, fr, height) }
 }
 export!(reovim_frame_setheight,frame_setheight,(fr:*mut c_void,height:i32)->());
 pub(super) unsafe fn frame_setwidth(h: &WindowHost, fr: *mut c_void, width: i32) {
-    unsafe { frame_set_size(h, fr, width, false) }
+    unsafe { frame_set_size::<false>(h, fr, width) }
 }
 export!(reovim_frame_setwidth,frame_setwidth,(fr:*mut c_void,width:i32)->());
 unsafe fn win_setheight_win(h: &WindowHost, mut height: i32, win: *mut c_void) {
