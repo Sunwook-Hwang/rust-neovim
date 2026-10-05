@@ -3439,6 +3439,10 @@ unsafe fn win_fix_current_dir(h: &WindowHost) {
         } else {
             local
         };
+        // Without a local target or saved global directory, cwd is never consumed.
+        if new_dir.is_null() && (*h.global_dir).is_null() {
+            return;
+        }
         let mut stack = core::mem::MaybeUninit::<[u8; 4096]>::uninit();
         let mut dynamic = Vec::<u8>::new();
         let cwd = if h.path_size <= 4096 {
