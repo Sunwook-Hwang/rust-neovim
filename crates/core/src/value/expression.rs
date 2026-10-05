@@ -84,6 +84,7 @@ macro_rules! expression {
         }
     };
 }
+mod executor;
 #[inline]
 unsafe fn values(e: &ExpressionHost) -> &ValueHost {
     // SAFETY: static C table is initialized and immutable throughout each call.

@@ -179,3 +179,5 @@ mod tests {
         assert!(!state.done);
     }
 }
+
+pub mod patterns;

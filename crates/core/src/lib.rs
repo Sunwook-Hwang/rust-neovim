@@ -6,6 +6,7 @@ pub mod grapheme;
 pub mod grid;
 pub mod hashtab;
 pub mod highlight;
+pub mod keycodes;
 pub mod paths;
 pub mod regex;
 pub mod render;
@@ -87,3 +88,5 @@ mod tests {
 
 pub mod garray;
 pub mod value;
+
+pub mod cursor;

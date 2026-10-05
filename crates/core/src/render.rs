@@ -350,7 +350,7 @@ pub struct StrCharInfo {
     pub chr: CharInfo,
 }
 
-unsafe fn char_info(p: *mut u8) -> StrCharInfo {
+pub(crate) unsafe fn char_info(p: *mut u8) -> StrCharInfo {
     // SAFETY: caller supplies terminated input through the decoding boundary.
     unsafe {
         let first = *p;
