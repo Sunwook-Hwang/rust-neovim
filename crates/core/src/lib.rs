@@ -90,3 +90,5 @@ pub mod garray;
 pub mod value;
 
 pub mod cursor;
+
+pub mod syntax;
