@@ -160,6 +160,25 @@ unsafe fn unit_info(p: *const u8, remaining: usize) -> (usize, usize) {
     }
 }
 
+#[inline]
+pub(crate) unsafe fn ascii_run(p: *const u8, len: usize) -> usize {
+    // SAFETY: the caller supplies len readable bytes without embedded NUL.
+    // Unaligned word reads stay inside that region, including page boundaries.
+    unsafe {
+        let mut n = 0;
+        while len - n >= 8 {
+            if ptr::read_unaligned(p.add(n).cast::<u64>()) & 0x8080_8080_8080_8080 != 0 {
+                break;
+            }
+            n += 8;
+        }
+        while n < len && *p.add(n) < 128 {
+            n += 1;
+        }
+        n
+    }
+}
+
 /// # Safety
 /// p is readable through C's decoding boundaries; len excludes NUL (C's loop
 /// does not make progress on an embedded NUL). Outputs are writable/disjoint.
@@ -173,11 +192,31 @@ pub unsafe extern "C" fn reovim_text_utflen(
     // SAFETY: host supplies a region without embedded NUL and writable counters.
     unsafe {
         let (mut i, mut count, mut extra) = (0, 0usize, 0usize);
-        while i < len {
-            let (n, e) = unit_info(p.add(i), len - i);
-            i += n;
-            count += 1;
-            extra += e;
+        if len >= 8 && ptr::read_unaligned(p.cast::<u64>()) & 0x8080_8080_8080_8080 == 0 {
+            while i < len {
+                if *p.add(i) < 128 {
+                    let n = if len - i > 1 && *p.add(i + 1) < 128 {
+                        ascii_run(p.add(i), len - i)
+                    } else {
+                        1
+                    };
+                    i += n;
+                    count += n;
+                } else {
+                    let (n, e) = unit_info(p.add(i), len - i);
+                    i += n;
+                    count += 1;
+                    extra += e;
+                }
+            }
+        } else {
+            // Preserve the compact scalar loop for Unicode-heavy and short inputs.
+            while i < len {
+                let (n, e) = unit_info(p.add(i), len - i);
+                i += n;
+                count += 1;
+                extra += e;
+            }
         }
         *codepoints = (*codepoints).wrapping_add(count);
         *codeunits = (*codeunits).wrapping_add(count + extra);
@@ -199,12 +238,40 @@ pub unsafe extern "C" fn reovim_text_utf_index(
             return 0;
         }
         let (mut i, mut count) = (0usize, 0usize);
-        while i < len {
-            let (n, e) = unit_info(p.add(i), len - i);
-            i += n;
-            count += 1 + if utf16 { e } else { 0 };
-            if count >= index {
-                return i as isize;
+        if len >= 8 && ptr::read_unaligned(p.cast::<u64>()) & 0x8080_8080_8080_8080 == 0 {
+            while i < len {
+                if *p.add(i) < 128 {
+                    let wanted = index - count;
+                    if wanted == 1 {
+                        return (i + 1) as isize;
+                    }
+                    let n = if len - i > 1 && *p.add(i + 1) < 128 {
+                        ascii_run(p.add(i), (len - i).min(wanted))
+                    } else {
+                        1
+                    };
+                    if wanted <= n {
+                        return (i + wanted) as isize;
+                    }
+                    i += n;
+                    count += n;
+                    continue;
+                }
+                let (n, e) = unit_info(p.add(i), len - i);
+                i += n;
+                count += 1 + if utf16 { e } else { 0 };
+                if count >= index {
+                    return i as isize;
+                }
+            }
+        } else {
+            while i < len {
+                let (n, e) = unit_info(p.add(i), len - i);
+                i += n;
+                count += 1 + if utf16 { e } else { 0 };
+                if count >= index {
+                    return i as isize;
+                }
             }
         }
         -1

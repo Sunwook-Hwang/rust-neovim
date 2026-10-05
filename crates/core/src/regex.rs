@@ -1072,6 +1072,17 @@ kernel!(cstrchr,(h,s:*const u8,c:i32)->*mut u8, {
     };
     let mut p = s;
     while *p != 0 {
+        // Scan ASCII without decoding or crossing the ABI for each byte.
+        // A following non-ASCII byte may compose with this base character.
+        while *p != 0 && *p < 128 {
+            let byte = i32::from(*p);
+            if (c > 128 && literal_fold(h, byte) == lower)
+                || (c <= 128 && (byte == c || byte == other)) {
+                return p.cast_mut();
+            }
+            p = p.add(if *p.add(1) < 128 { 1 } else { cluster(h, p) });
+        }
+        if *p == 0 { break; }
         let decoded = utf8::reovim_utf_ptr2char(p);
         if c > 128 || decoded > 128 {
             if (decoded < 128 || decoded != i32::from(*p)) && (h.fold)(decoded) == lower {
@@ -3345,12 +3356,38 @@ kernel!(skip_to_start,(h,c:i32,col:*mut i32)->i32, {
         1
     }
 });
+#[inline(always)]
+unsafe fn literal_fold(h: &RegexHost, c: i32) -> i32 {
+    // ASCII folding is invariant in the pinned utf_fold implementation.
+    if (0..128).contains(&c) {
+        if (65..=90).contains(&c) { c + 32 } else { c }
+    } else {
+        unsafe { (h.fold)(c) }
+    }
+}
+#[inline]
+unsafe fn complete_literal_tail(text: *const u8, len: usize) -> bool {
+    // Equal bytes imply equal decoded characters unless the pattern ends
+    // inside a sequence which continues in the input. Inspect at most six
+    // bytes, including Neovim's legacy 5/6-byte encodings.
+    unsafe {
+        if len == 0 {
+            return true;
+        }
+        let mut tail = 1;
+        while tail < len && tail < 6 && *text.add(len - tail) & 0xc0 == 0x80 {
+            tail += 1;
+        }
+        utf8::lead_length(*text.add(len - tail)) <= tail
+    }
+}
 kernel!(find_match_text,(h,start:*mut i32,first:i32,text:*mut u8)->i32, {
     let r = h.rex;
     let mut col = *start;
     let first_len = char_bytes(first);
     let len = garray::string_len(text);
     let ascii = !(*r).ic && core::slice::from_raw_parts(text, len).is_ascii();
+    let exact = !(*r).ic && (ascii || complete_literal_tail(text, len));
     loop {
         let mut first_bytes = first_len;
         if first_bytes > 1
@@ -3365,15 +3402,17 @@ kernel!(find_match_text,(h,start:*mut i32,first:i32,text:*mut u8)->i32, {
             if matched {
                 b = b.add(len)
             }
+        } else if exact && compare_bytes(text, b, len) == 0 {
+            // Byte-identical complete sequences need no Unicode decoding.
+            matched = true;
+            b = b.add(len);
         } else {
             let mut a = text;
             let mut same = true;
             while *a != 0 {
-                let n = utf8::byte_length(a, usize::MAX);
-                let c = utf8::reovim_utf_ptr2char(a);
-                let m = utf8::byte_length(b, usize::MAX);
-                let d = utf8::reovim_utf_ptr2char(b);
-                if c != d && (!(*r).ic || (h.fold)(c) != (h.fold)(d)) {
+                let (n, c) = utf8::decode_with_length(a);
+                let (m, d) = utf8::decode_with_length(b);
+                if c != d && (!(*r).ic || literal_fold(h, c) != literal_fold(h, d)) {
                     same = false;
                     break;
                 }
@@ -4209,5 +4248,51 @@ unsafe fn reg_equi_class(h: &RegexHost, c: i32) {
 pub unsafe extern "C" fn reovim_reg_equi_class(c: i32, host: *const RegexHost) {
     unsafe {
         reg_equi_class(&*host, c);
+    }
+}
+
+#[cfg(test)]
+mod literal_boundary_tests {
+    use super::*;
+
+    #[test]
+    fn byte_fast_path_never_accepts_a_truncated_character() {
+        let mut seed = 0x6e656f76696du64;
+        for _ in 0..100_000 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let len = (seed as usize % 6) + 1;
+            let mut pattern = [0u8; 7];
+            let mut input = [0u8; 14];
+            for i in 0..len {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                pattern[i] = ((seed >> 32) as u8).max(1);
+                input[i] = pattern[i];
+            }
+            for byte in &mut input[len..len + 6] {
+                *byte = 0x80;
+            }
+            // SAFETY: both arrays end in NUL and remain readable through each sequence.
+            unsafe {
+                if complete_literal_tail(pattern.as_ptr(), len) {
+                    let (mut a, mut b) = (pattern.as_ptr(), input.as_ptr());
+                    while *a != 0 {
+                        let (n, c) = utf8::decode_with_length(a);
+                        let (m, d) = utf8::decode_with_length(b);
+                        assert_eq!(c, d, "pattern={pattern:x?}");
+                        a = a.add(n);
+                        b = b.add(m);
+                    }
+                }
+            }
+        }
+        for prefix in [
+            b"\xe2".as_slice(),
+            b"\xe2\x82",
+            b"\xf0\x90\x80",
+            b"\xfc\x80\x80\x80\x80",
+        ] {
+            // SAFETY: the helper reads only the supplied prefix, bounded by its length.
+            assert!(!unsafe { complete_literal_tail(prefix.as_ptr(), prefix.len()) });
+        }
     }
 }

@@ -27,6 +27,26 @@ pub(crate) unsafe fn byte_length(p: *const u8, remaining: usize) -> usize {
     }
 }
 
+/// Decode and determine the consumed length in one continuation-byte pass.
+/// Invalid sequences consume just their lead byte, including legacy encodings.
+#[inline(always)]
+pub(crate) unsafe fn decode_with_length(p: *const u8) -> (usize, i32) {
+    // SAFETY: the same terminated-input contract as byte_length and ptr2char.
+    unsafe {
+        let first = *p;
+        let len = lead_length(first);
+        if len == 1 {
+            return (1, i32::from(first));
+        }
+        let code = decode(p, len);
+        if code < 0 {
+            (1, i32::from(first))
+        } else {
+            (len, code)
+        }
+    }
+}
+
 /// Decode the first character, returning its lead byte for an invalid sequence.
 /// This preserves Neovim's byte semantics rather than validating Unicode scalars.
 ///
@@ -134,6 +154,28 @@ pub unsafe extern "C" fn reovim_utf_ptr2len_len(p: *const u8, size: c_int) -> c_
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fused_decode_matches_separate_operations_for_byte_sequences() {
+        let mut bytes = [0u8; 7];
+        for prefix in 0..=65535u32 {
+            bytes[0] = (prefix >> 8) as u8;
+            bytes[1] = prefix as u8;
+            // Includes invalid continuation and NUL boundaries at every byte.
+            for tail in [0u8, 0x7f, 0x80, 0xbf, 0xc0, 0xff] {
+                bytes[2..6].fill(tail);
+                unsafe {
+                    assert_eq!(
+                        decode_with_length(bytes.as_ptr()),
+                        (
+                            byte_length(bytes.as_ptr(), usize::MAX),
+                            reovim_utf_ptr2char(bytes.as_ptr())
+                        )
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn bounded_lengths_keep_empty_and_incomplete_input_semantics() {

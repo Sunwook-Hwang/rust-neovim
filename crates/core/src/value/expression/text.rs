@@ -451,9 +451,53 @@ text!(f_stridx, (e, args: *mut Value, ret: *mut Value) -> (), {
         }
     }
 });
+#[inline]
+unsafe fn ascii_leading_count(
+    e: &TextFrame<'_>,
+    p: *const u8,
+    utf16: bool,
+    combining: bool,
+) -> Option<i64> {
+    unsafe {
+        if *p == 0 {
+            return Some(0);
+        }
+        if *p >= 128 || *p.add(1) >= 128 {
+            return None;
+        }
+        let len = garray::string_len(p);
+        let (mut offset, mut count) = (0usize, 0i64);
+        while offset < len {
+            let q = p.add(offset);
+            if *q < 128 {
+                let n = crate::text_unicode::ascii_run(q, len - offset);
+                // Leave the last ASCII base for grapheme processing when a
+                // non-ASCII character follows; it might be a combining mark.
+                let take = if combining && offset + n < len {
+                    n - 1
+                } else {
+                    n
+                };
+                if take != 0 {
+                    offset += take;
+                    count += take as i64;
+                    continue;
+                }
+            }
+            let (n, c) = crate::utf8::decode_with_length(q);
+            count += if utf16 && c > 0xffff { 2 } else { 1 };
+            offset += if combining { e.step(q, true) } else { n };
+        }
+        Some(count)
+    }
+}
 text!(strchar_common, (e, args: *mut Value, ret: *mut Value, skipcc: bool) -> (), {
     unsafe {
         let mut p = (e.string)(args);
+        if let Some(count) = ascii_leading_count(e, p, false, skipcc) {
+            (*ret).data.number = count;
+            return;
+        }
         let mut count = 0i64;
         while *p != 0 {
             p = p.add(e.step(p, skipcc));
@@ -493,6 +537,10 @@ text!(f_strutf16len, (e, args: *mut Value, ret: *mut Value) -> (), {
         let countcc =
             (*args.add(1)).kind != UNKNOWN && (e.boolean)(args.add(1), ptr::null_mut()) != 0;
         let mut p = (e.string)(args);
+        if let Some(count) = ascii_leading_count(e, p, true, !countcc) {
+            (*ret).data.number = count;
+            return;
+        }
         let mut count = 0i64;
         while *p != 0 {
             count += if code(p) > 0xffff { 2 } else { 1 };
