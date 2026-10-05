@@ -2,6 +2,10 @@
 //! Inputs retain the pinned C contracts; no UTF-8 scalar validation is imposed.
 use std::ptr;
 
+unsafe extern "C" {
+    fn memchr(data: *const std::ffi::c_void, byte: i32, length: usize) -> *mut std::ffi::c_void;
+}
+
 pub type Alloc = unsafe extern "C" fn(usize) -> *mut u8;
 type RemoveSlash = unsafe extern "C" fn(*const u8) -> bool;
 
@@ -545,11 +549,24 @@ pub unsafe fn reovim_text_memsub(p: *mut u8, c: std::ffi::c_char, x: std::ffi::c
     let x = x as u8;
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
-        if n > 0 {
-            for b in std::slice::from_raw_parts_mut(p, n) {
-                if *b == c {
-                    *b = x;
-                }
+        if n == 0 {
+            return;
+        }
+        // Most API lines contain no byte to replace. Search once to skip them;
+        // retain the vectorizable Rust loop for dense matches and short inputs.
+        let start = if n < 16 {
+            p
+        } else {
+            let found = memchr(p.cast(), i32::from(c), n).cast::<u8>();
+            if found.is_null() {
+                return;
+            }
+            found
+        };
+        let length = n - start.offset_from(p) as usize;
+        for byte in std::slice::from_raw_parts_mut(start, length) {
+            if *byte == c {
+                *byte = x;
             }
         }
     }

@@ -2992,10 +2992,10 @@ unsafe fn option_single_scope(h: &OptionHost, index: i32, scope: u8) -> bool {
     unsafe { index != -1 && load::<u8>((h.option)(index), h.option_scopes) == 1 << scope }
 }
 export!(reovim_get_varp_from, (option:*mut c_void, buffer:*mut c_void, window:*mut c_void) -> *mut c_void, h, {
-    let index = option_index(h,option);
     let global: *mut c_void = load(option,h.option_var);
     let default = field::<OptionValue>(option,h.option_default);
-    if (load::<bool>(option,h.option_immutable) && global == ptr::addr_of_mut!((*default).data).cast()) || option_single_scope(h,index,0) { return global; }
+    if (load::<bool>(option,h.option_immutable) && global == ptr::addr_of_mut!((*default).data).cast()) || load::<u8>(option,h.option_scopes) == 1 { return global; }
+    let index = option_index(h,option);
     let entry = &*h.local_option_fields.add(index as usize);
     let local = local_option_pointer(h,entry,buffer,window);
     if local.is_null() {
@@ -3013,14 +3013,15 @@ export!(reovim_get_varp_from, (option:*mut c_void, buffer:*mut c_void, window:*m
     if set { local } else { global }
 });
 export!(reovim_get_varp_scope_from, (option:*mut c_void, flags:i32, buffer:*mut c_void, window:*mut c_void) -> *mut c_void, h, {
-    let index = option_index(h,option);
-    if flags & 1 != 0 && !option_single_scope(h,index,0) {
-        if option_single_scope(h,index,1) {
+    let scopes = load::<u8>(option,h.option_scopes);
+    if flags & 1 != 0 && scopes != 1 {
+        if scopes == 2 {
             return reovim_get_varp_from(option,buffer,window,h).cast::<u8>().add(h.window_options_size).cast();
         }
         return load(option,h.option_var);
     }
-    if flags & 2 != 0 && global_local_option(h,index) {
+    if flags & 2 != 0 && !scopes.is_power_of_two() {
+        let index = option_index(h,option);
         let entry = &*h.forced_local_option_fields.add(index as usize);
         let local = local_option_pointer(h,entry,buffer,window);
         if local.is_null() { std::process::abort(); }
