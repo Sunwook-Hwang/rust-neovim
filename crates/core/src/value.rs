@@ -1721,3 +1721,5 @@ pub mod buffer;
 pub mod marks;
 
 pub mod indent;
+
+pub mod window;
