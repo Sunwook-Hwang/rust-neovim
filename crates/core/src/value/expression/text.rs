@@ -1149,7 +1149,8 @@ text!(transstr_len, (e, source: *const u8, untab: bool) -> usize, {
                 len += 1;
                 p = p.add(1);
             } else {
-                let cells = *e.chartab.add(*p as usize) & 7;
+                // byte2cells returns zero for a standalone non-ASCII byte.
+                let cells = if *p >= 128 { 0 } else { *e.chartab.add(*p as usize) & 7 };
                 len += if cells > 0 { usize::from(cells) } else { 4 };
                 p = p.add(1);
             }

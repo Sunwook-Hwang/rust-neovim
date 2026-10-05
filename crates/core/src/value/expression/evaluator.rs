@@ -915,7 +915,8 @@ evaluation!(eval_env_var, reovim_eval_env_var, (e: *const EvaluatorHost, arg: *m
 evaluation!(eval_number, reovim_eval_number, (e: *const EvaluatorHost, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, want_string: bool) -> i32, {
     // SAFETY: strict float grammar and blob hex pairs preserve failure/advance semantics.
     unsafe {
-        let mut p = digits((*arg).add(1));
+        // Float lookahead is unused when concatenation requires an integer.
+        let mut p = if want_string { *arg } else { digits((*arg).add(1)) };
         let mut floating = false;
         if !want_string && *p == b'.' && (*p.add(1)).is_ascii_digit() {
             floating = true;
@@ -985,7 +986,7 @@ evaluation!(eval_number, reovim_eval_number, (e: *const EvaluatorHost, arg: *mut
                 blob_set_ret(ret, blob);
             }
             *arg = p;
-        } else if matches!(**arg, b'1'..=b'9')
+        } else if (**arg).is_ascii_digit()
             && !(*(*arg).add(1)).is_ascii_alphanumeric()
             && *(*arg).add(1) != b'\''
         {
@@ -2376,6 +2377,24 @@ evaluation!(find_name_end, reovim_find_name_end, (e: *const EvaluatorHost, arg: 
 unsafe fn plain_name_length(start: *const u8) -> Option<usize> {
     // SAFETY: scan only ASCII names; Unicode and curly expansion keep the full parser.
     unsafe {
+        // The fixed v:val/v:key names dominate map/filter expression parsing.
+        // Short-circuit byte checks stay inside the terminated input; suffixes
+        // needing a longer name or Unicode/curly parsing keep the general path.
+        if *start == b'v' && *start.add(1) == b':' {
+            let fixed = (*start.add(2) == b'v' && *start.add(3) == b'a' && *start.add(4) == b'l')
+                || (*start.add(2) == b'k' && *start.add(3) == b'e' && *start.add(4) == b'y');
+            if fixed {
+                let next = *start.add(5);
+                if next < 128
+                    && next != b'{'
+                    && !next.is_ascii_alphanumeric()
+                    && !matches!(next, b'_' | b'#')
+                {
+                    return Some(5);
+                }
+            }
+        }
+
         if !(*start).is_ascii_alphabetic() && *start != b'_' {
             return None;
         }

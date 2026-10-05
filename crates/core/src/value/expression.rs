@@ -768,7 +768,20 @@ expression!(f_repeat, reovim_f_repeat, (e: *const ExpressionHost, args: *mut Val
                 let slen=garray::string_len(s); if slen==0 { return; }
                 let len=slen.wrapping_mul(n as usize); if len/(n as usize)!=slen { return; }
                 let dest=(values(e).malloc)(len.wrapping_add(1)).cast::<u8>(); *dest.add(len)=0;
-                for i in 0..n as usize { ptr::copy(s,dest.add(i*slen),slen); } (*ret).data.string=dest;
+                if slen < 128 && n > 3 {
+                    // Seed once, then copy the already initialized prefix into disjoint
+                    // output regions. No callbacks occur while the allocation is filled.
+                    ptr::copy(s, dest, slen);
+                    let mut filled = slen;
+                    while filled < len {
+                        let count = filled.min(len - filled);
+                        ptr::copy_nonoverlapping(dest, dest.add(filled), count);
+                        filled += count;
+                    }
+                } else {
+                    for i in 0..n as usize { ptr::copy(s,dest.add(i*slen),slen); }
+                }
+                (*ret).data.string=dest;
             }
         }
     }

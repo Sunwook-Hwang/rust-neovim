@@ -1178,10 +1178,10 @@ pub struct WindowHost {
     pub write_should_abort: unsafe extern "C" fn(i32) -> bool,
 }
 #[repr(C)]
-struct BufferRef {
-    buffer: *mut c_void,
-    number: i32,
-    free_count: i32,
+pub(crate) struct BufferRef {
+    pub(crate) buffer: *mut c_void,
+    pub(crate) number: i32,
+    pub(crate) free_count: i32,
 }
 #[repr(C)]
 struct ApiError {
@@ -4425,3 +4425,20 @@ pub use frame::reovim_win_fdccol_count;
 pub(crate) use frame::{configure_float_copy, reovim_win_set_inner_size};
 
 pub(crate) use frame::{reovim_append_arg_number, reovim_calc_percentage};
+
+pub(crate) use frame::{reovim_last_status, reovim_set_winbar_win};
+
+pub(crate) use frame::reovim_ExpandBufnames;
+
+pub(crate) use frame::reovim_free_buf_options;
+
+pub(crate) use frame::reovim_buf_valid;
+
+pub(crate) use frame::{reovim_buf_clear, reovim_buflist_findnr, reovim_do_buffer_ext};
+pub(crate) use frame::{reovim_close_windows, reovim_win_enter_ext, reovim_win_split};
+
+pub(crate) use frame::reovim_buf_set_changedtick;
+pub(crate) use frame::{reovim_win_size_restore, reovim_win_size_save};
+
+pub(crate) use frame::{reovim_buf_open_scratch, reovim_bufref_valid, reovim_close_buffer};
+pub(crate) use frame::{reovim_win_close, reovim_win_goto};
