@@ -99,6 +99,7 @@ pub struct MarkHost {
     pub buf_changes: usize,
     pub buf_changes_len: usize,
     pub tab_firstwin: usize,
+    pub first_win: *mut *mut c_void,
     pub tag_fnum: usize,
     pub tag_size: usize,
     pub find_nr: unsafe extern "C" fn(i32) -> *mut c_void,
@@ -881,7 +882,7 @@ unsafe fn fmarks_check_names(h: &MarkHost, b: *mut c_void) {
         for i in 0..36 {
             fmarks_check_one(h, h.global_marks.add(i), name, b);
         }
-        let mut w = load::<*mut c_void>(*h.current_tab, h.tab_firstwin);
+        let mut w = *h.first_win;
         while !w.is_null() {
             let items = field::<ExtendedMark>(w, h.win_jump);
             for i in 0..load::<i32>(w, h.win_jump_len) {
@@ -1689,7 +1690,11 @@ unsafe fn all_windows(h: &MarkHost, mut visit: impl FnMut(*mut c_void)) {
     unsafe {
         let mut tab = *h.first_tab;
         while !tab.is_null() {
-            let mut win = load::<*mut c_void>(tab, h.tab_firstwin);
+            let mut win = if tab == *h.current_tab {
+                *h.first_win
+            } else {
+                load::<*mut c_void>(tab, h.tab_firstwin)
+            };
             while !win.is_null() {
                 visit(win);
                 win = load(win, h.win_next);
@@ -1931,7 +1936,7 @@ unsafe fn mark_col_adjust(
             shift.adjust(field(*h.current_win, off));
         }
         shift.adjust(h.saved_cursor);
-        let mut w = load::<*mut c_void>(*h.current_tab, h.tab_firstwin);
+        let mut w = *h.first_win;
         while !w.is_null() {
             for i in 0..load::<i32>(w, h.win_jump_len) {
                 let m = field::<ExtendedMark>(w, h.win_jump).add(i as usize);
@@ -2044,6 +2049,7 @@ pub unsafe extern "C" fn reovim_mark_layout(out: *mut usize, capacity: usize) ->
         core::mem::offset_of!(MarkHost, buf_changes),
         core::mem::offset_of!(MarkHost, buf_changes_len),
         core::mem::offset_of!(MarkHost, tab_firstwin),
+        core::mem::offset_of!(MarkHost, first_win),
         core::mem::offset_of!(MarkHost, tag_fnum),
         core::mem::offset_of!(MarkHost, tag_size),
         core::mem::offset_of!(MarkHost, find_nr),

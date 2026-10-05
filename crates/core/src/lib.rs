@@ -92,3 +92,17 @@ pub mod value;
 pub mod cursor;
 
 pub mod syntax;
+
+pub mod decoration;
+
+pub mod highlight_group;
+
+pub mod screen;
+
+pub mod ui;
+
+pub mod compositor;
+
+pub mod drawline;
+
+pub mod statusline;

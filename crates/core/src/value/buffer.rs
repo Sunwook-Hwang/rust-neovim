@@ -33,6 +33,7 @@ pub struct BufferHost {
     pub win_cursor_line: usize,
     pub tab_next: usize,
     pub tab_firstwin: usize,
+    pub first_win: *mut *mut c_void,
     pub cob_window: usize,
     pub cob_aco: usize,
     pub cob_using: usize,
@@ -238,7 +239,7 @@ unsafe fn buf_win_common(h: &BufferHost, a: *mut Value, ret: *mut Value, get_nr:
             return;
         }
         let tab = *h.current_tab;
-        let mut w: *mut c_void = load(tab, h.tab_firstwin);
+        let mut w = *h.first_win;
         let mut nr = 0;
         while !w.is_null() {
             nr += i32::from((h.has_winnr)(w, tab));
@@ -259,7 +260,11 @@ unsafe fn all_windows(h: &BufferHost, mut visit: impl FnMut(*mut c_void)) {
     unsafe {
         let mut t = *h.first_tab;
         while !t.is_null() {
-            let mut w: *mut c_void = load(t, h.tab_firstwin);
+            let mut w = if t == *h.current_tab {
+                *h.first_win
+            } else {
+                load::<*mut c_void>(t, h.tab_firstwin)
+            };
             while !w.is_null() {
                 visit(w);
                 w = load(w, h.win_next);
@@ -475,6 +480,7 @@ pub unsafe extern "C" fn reovim_buffer_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(BufferHost, win_cursor_line),
         core::mem::offset_of!(BufferHost, tab_next),
         core::mem::offset_of!(BufferHost, tab_firstwin),
+        core::mem::offset_of!(BufferHost, first_win),
         core::mem::offset_of!(BufferHost, cob_window),
         core::mem::offset_of!(BufferHost, cob_aco),
         core::mem::offset_of!(BufferHost, cob_using),

@@ -70,7 +70,7 @@ unsafe fn win_set_minimal_style(h: &WindowHost, window: *mut c_void) {
 }
 export!(reovim_win_set_minimal_style,win_set_minimal_style,(window:*mut c_void)->());
 
-unsafe fn configure_float_copy(h: &WindowHost, window: *mut c_void, source: *mut c_void) {
+pub(crate) unsafe fn configure_float_copy(h: &WindowHost, window: *mut c_void, source: *mut c_void) {
     unsafe {
         let mut storage = core::mem::MaybeUninit::<[usize; 128]>::uninit();
         let config = storage.as_mut_ptr().cast::<c_void>();

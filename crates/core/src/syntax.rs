@@ -37,6 +37,7 @@ pub struct SyntaxHost {
     pub curbuf: *mut *mut c_void,
     pub curtab: *mut *mut c_void,
     pub tab_firstwin: usize,
+    pub first_win: *mut *mut c_void,
     pub line: unsafe extern "C" fn(*mut c_void, i32) -> *mut u8,
     pub line_len: unsafe extern "C" fn(*mut c_void, i32) -> i32,
     pub id_attr: unsafe extern "C" fn(i32) -> i32,
@@ -418,7 +419,7 @@ export!(reovim_syn_stack_free_block,syn_stack_free_block,(block:*mut SynBlock)->
 unsafe fn syn_stack_free_all(h: &SyntaxHost, block: *mut SynBlock) {
     unsafe {
         syn_stack_free_block(h, block);
-        let mut window = load::<*mut c_void>(*h.curtab, h.tab_firstwin);
+        let mut window = *h.first_win;
         while !window.is_null() {
             if load::<*mut SynBlock>(window, h.win_s) == block && (h.fold_syntax)(window) {
                 (h.fold_update)(window);
@@ -497,7 +498,7 @@ unsafe fn syn_stack_apply_changes(h: &SyntaxHost, buffer: *mut c_void) {
     unsafe {
         let block = field::<SynBlock>(buffer, h.buf_s);
         syn_stack_apply_changes_block(h, block, buffer);
-        let mut window = load::<*mut c_void>(*h.curtab, h.tab_firstwin);
+        let mut window = *h.first_win;
         while !window.is_null() {
             if load::<*mut c_void>(window, h.win_buffer) == buffer
                 && load::<*mut SynBlock>(window, h.win_s) != block
@@ -5595,6 +5596,7 @@ pub unsafe extern "C" fn reovim_syntax_layout(out: *mut usize, capacity: usize) 
         mem::offset_of!(SyntaxHost, curbuf),
         mem::offset_of!(SyntaxHost, curtab),
         mem::offset_of!(SyntaxHost, tab_firstwin),
+        mem::offset_of!(SyntaxHost, first_win),
         mem::offset_of!(SyntaxHost, line),
         mem::offset_of!(SyntaxHost, line_len),
         mem::offset_of!(SyntaxHost, id_attr),
