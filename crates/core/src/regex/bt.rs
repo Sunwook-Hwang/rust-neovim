@@ -985,7 +985,7 @@ unsafe fn literal_atom(
             loop {
                 let p = *h.regparse;
                 let bytes = utf8::reovim_utf_ptr2len(p) as usize;
-                if !(h.compose)(p, p.add(bytes), &mut state) {
+                if !compose(h, p, p.add(bytes), &mut state) {
                     break;
                 }
                 regmbc(h, utf8::reovim_utf_ptr2char(p));

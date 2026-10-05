@@ -289,7 +289,9 @@ pub struct RegexHost {
     pub free: unsafe extern "C" fn(*mut c_void),
     pub message: unsafe extern "C" fn(*const u8),
     pub message_arg: unsafe extern "C" fn(*const u8, *const u8),
-    pub compose: unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool,
+    pub grapheme_break: crate::grapheme::Break,
+    pub arabic_shape: *const i32,
+    pub terminal_bidi: *const i32,
     pub fold: unsafe extern "C" fn(i32) -> i32,
     pub head_off: unsafe extern "C" fn(*const u8, *const u8) -> i32,
     pub class: unsafe extern "C" fn(*const u8, *const c_void) -> i32,
@@ -415,8 +417,27 @@ unsafe fn legacy_composing(h: &RegexHost, c: i32) -> bool {
     unsafe { c >= 0x300 && (h.iscomposing)(c) }
 }
 #[inline]
-unsafe fn cluster(h: &RegexHost, p: *const u8) -> usize {
-    unsafe { crate::grapheme::reovim_utfc_ptr2len(p, h.compose) as usize }
+pub(crate) unsafe fn cluster(h: &RegexHost, p: *const u8) -> usize {
+    unsafe {
+        crate::grapheme::reovim_cluster_len(p, 0, false, h.grapheme_break, arabic_enabled(h))
+            as usize
+    }
+}
+#[inline]
+unsafe fn arabic_enabled(h: &RegexHost) -> bool {
+    unsafe { *h.arabic_shape != 0 && *h.terminal_bidi == 0 }
+}
+#[inline]
+unsafe fn compose(h: &RegexHost, first: *const u8, second: *const u8, state: *mut i32) -> bool {
+    unsafe {
+        crate::grapheme::reovim_composinglike(
+            first,
+            second,
+            state,
+            h.grapheme_break,
+            arabic_enabled(h),
+        )
+    }
 }
 #[inline]
 fn char_bytes(c: i32) -> usize {
@@ -3250,7 +3271,9 @@ pub unsafe extern "C" fn reovim_regex_layout(out: *mut usize, capacity: usize) -
         offset_of!(RegexHost, free),
         offset_of!(RegexHost, message),
         offset_of!(RegexHost, message_arg),
-        offset_of!(RegexHost, compose),
+        offset_of!(RegexHost, grapheme_break),
+        offset_of!(RegexHost, arabic_shape),
+        offset_of!(RegexHost, terminal_bidi),
         offset_of!(RegexHost, fold),
         offset_of!(RegexHost, head_off),
         offset_of!(RegexHost, class),

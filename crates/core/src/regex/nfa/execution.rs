@@ -163,12 +163,13 @@ pub(super) unsafe fn nfa_regmatch(
             }
             loop {
                 let (char_len, current) = utf8::decode_with_length((*h.rex).input);
-                let mut clen = crate::grapheme::cluster_from_length::<false>(
+                let mut clen = crate::grapheme::decoded_cluster::<false>(
                     (*h.rex).input,
                     usize::MAX,
-                    char_len,
-                    h.compose,
-                );
+                    (char_len, current),
+                    h.grapheme_break,
+                    arabic_enabled(h),
+                ) as i32;
                 if current == 0 {
                     clen = 0;
                     next_line = false;

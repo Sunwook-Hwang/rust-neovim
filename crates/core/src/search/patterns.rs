@@ -1856,10 +1856,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                 if (regex.line_len)(buf, (*pos).line) <= (*pos).col {
                     1
                 } else {
-                    crate::grapheme::reovim_utfc_ptr2len(
-                        text.offset((*pos).col as isize),
-                        regex.compose,
-                    )
+                    crate::regex::cluster(regex, text.offset((*pos).col as isize)) as i32
                 }
             } else {
                 1
@@ -1954,19 +1951,17 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                                     }
                                     let mut col = end.col;
                                     if col == matchpos.col && *text.offset(col as isize) != 0 {
-                                        col += crate::grapheme::reovim_utfc_ptr2len(
-                                            text.offset(col as isize),
-                                            regex.compose,
-                                        );
+                                        col +=
+                                            crate::regex::cluster(regex, text.offset(col as isize))
+                                                as i32;
                                     }
                                     col
                                 } else {
                                     let mut col = matched.col;
                                     if *text.offset(col as isize) != 0 {
-                                        col += crate::grapheme::reovim_utfc_ptr2len(
-                                            text.offset(col as isize),
-                                            regex.compose,
-                                        );
+                                        col +=
+                                            crate::regex::cluster(regex, text.offset(col as isize))
+                                                as i32;
                                     }
                                     col
                                 };
@@ -2033,10 +2028,9 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                                     }
                                     let mut col = end.col;
                                     if col == matchpos.col && *text.offset(col as isize) != 0 {
-                                        col += crate::grapheme::reovim_utfc_ptr2len(
-                                            text.offset(col as isize),
-                                            regex.compose,
-                                        );
+                                        col +=
+                                            crate::regex::cluster(regex, text.offset(col as isize))
+                                                as i32;
                                     }
                                     col
                                 } else {
@@ -2045,10 +2039,9 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                                     }
                                     let mut col = matchpos.col;
                                     if *text.offset(col as isize) != 0 {
-                                        col += crate::grapheme::reovim_utfc_ptr2len(
-                                            text.offset(col as isize),
-                                            regex.compose,
-                                        );
+                                        col +=
+                                            crate::regex::cluster(regex, text.offset(col as isize))
+                                                as i32;
                                     }
                                     col
                                 };

@@ -263,7 +263,12 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                         status = NO;
                     }
                     if status != NO
-                        && (h.compose)((*r).input, (*r).input.offset(n as isize), ptr::null_mut())
+                        && compose(
+                            h,
+                            (*r).input,
+                            (*r).input.offset(n as isize),
+                            ptr::null_mut(),
+                        )
                         && !(*r).icombine
                         && **next != 209
                     {
