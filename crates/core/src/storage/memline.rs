@@ -220,9 +220,18 @@ pub unsafe extern "C" fn reovim_ml_deleted_len(
         if *h.inhibit != 0 {
             return;
         }
-        let maximum = string_len(text) as isize;
-        if len == -1 || len > maximum {
-            len = maximum;
+        if (0..=16).contains(&len) {
+            // A short deleted prefix does not require scanning the remaining line.
+            let mut prefix = 0;
+            while prefix < len && *text.add(prefix as usize) != 0 {
+                prefix += 1;
+            }
+            len = prefix;
+        } else {
+            let maximum = string_len(text) as isize;
+            if len == -1 || len > maximum {
+                len = maximum;
+            }
         }
         let bytes = (len as usize).wrapping_add(1);
         *field::<usize>(b, h.deleted_bytes) =
@@ -1936,3 +1945,13 @@ pub unsafe extern "C-unwind" fn reovim_ml_decrement_skip(
         }
     }
 }
+
+pub mod lifecycle;
+
+pub mod discovery;
+
+pub mod report;
+
+pub mod selection;
+
+pub mod recovery;

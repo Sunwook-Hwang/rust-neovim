@@ -4,17 +4,17 @@ use crate::value::mbyte::Position;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct View {
-    top_offset: i32,
-    skipcol: i32,
+    pub(crate) top_offset: i32,
+    pub(crate) skipcol: i32,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Mark {
-    position: Position,
-    number: i32,
-    timestamp: u64,
-    view: View,
-    additional: *mut c_void,
+    pub(crate) position: Position,
+    pub(crate) number: i32,
+    pub(crate) timestamp: u64,
+    pub(crate) view: View,
+    pub(crate) additional: *mut c_void,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]

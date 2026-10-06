@@ -1,0 +1,730 @@
+//! Undo entries and alternate branches retain Native buffer ownership.
+use super::{
+    buffer::{self, Host as BufferHost},
+    change::{self, ChangeHost},
+    memline::{self, Host as MemlineHost, Lines},
+    updates::Vector,
+};
+use crate::{
+    allocation::{self, AllocationHost},
+    garray::string_len,
+    value::{
+        marks::Mark,
+        mbyte::Position,
+        window::{self, WindowHost},
+    },
+};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Visual {
+    pub start: Position,
+    pub end: Position,
+    pub mode: i32,
+    pub column: i32,
+}
+#[repr(C)]
+pub struct Entry {
+    pub next: *mut Entry,
+    pub top: i32,
+    pub bottom: i32,
+    pub line_count: i32,
+    pub lines: *mut *mut u8,
+    pub size: i32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union Link {
+    pub pointer: *mut Header,
+    pub sequence: i32,
+}
+#[repr(C)]
+pub struct Header {
+    pub next: Link,
+    pub previous: Link,
+    pub alternate: Link,
+    pub alternate_previous: Link,
+    pub sequence: i32,
+    pub walk: i32,
+    pub entry: *mut Entry,
+    pub bottom_entry: *mut Entry,
+    pub cursor: Position,
+    pub cursor_column: i32,
+    pub flags: i32,
+    pub marks: [Mark; 26],
+    pub extmarks: Vector<c_void>,
+    pub visual: Visual,
+    pub time: i64,
+    pub save_number: i32,
+}
+#[repr(C)]
+pub struct UndoHost {
+    pub memline: *const MemlineHost,
+    pub buffer: *const BufferHost,
+    pub change: *const ChangeHost,
+    pub window: *const WindowHost,
+    pub allocation: *const AllocationHost,
+    pub oldest: usize,
+    pub newest: usize,
+    pub current: usize,
+    pub count: usize,
+    pub synced: usize,
+    pub saved_line: usize,
+    pub saved_number: usize,
+    pub saved_column: usize,
+    pub save_last: usize,
+    pub save_current: usize,
+    pub undolevel: usize,
+    pub modifiable: usize,
+    pub modified_set: usize,
+    pub warned: usize,
+    pub entry_magic: usize,
+    pub header_magic: usize,
+    pub global_level: *const i64,
+    pub no_local: i64,
+    pub no_sync: *const i32,
+    pub sandbox: *const i32,
+    pub textlock: *const i32,
+    pub locked: unsafe extern "C" fn() -> bool,
+    pub error: unsafe extern "C-unwind" fn(i32),
+    pub save: *const save::SaveHost,
+    pub beep: unsafe extern "C" fn(),
+}
+unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
+    unsafe { b.cast::<u8>().add(o).cast() }
+}
+unsafe fn current(h: &UndoHost) -> *mut c_void {
+    unsafe { *(*h.memline).current }
+}
+unsafe fn state(b: *mut c_void, h: &UndoHost) -> *mut Lines {
+    unsafe { field(b, (*h.memline).lines_offset) }
+}
+unsafe fn cursor(h: &UndoHost) -> *mut Position {
+    unsafe { field(*(*h.window).current_win, (*h.window).win_cursor) }
+}
+unsafe fn clear_magic(p: *mut c_void, offset: usize) {
+    unsafe {
+        if offset != usize::MAX {
+            *field::<i32>(p, offset) = 0;
+        }
+    }
+}
+/// # Safety
+/// Buffer option fields and the Native global undolevel are initialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_undo_level(b: *mut c_void, host: *const UndoHost) -> i64 {
+    unsafe {
+        let h = &*host;
+        let level = *field::<i64>(b, h.undolevel);
+        if level == h.no_local {
+            *h.global_level
+        } else {
+            level
+        }
+    }
+}
+/// # Safety
+/// Native permission globals and buffer options are live; errors retain original precedence.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_undo_allowed(b: *mut c_void, host: *const UndoHost) -> bool {
+    unsafe {
+        let h = &*host;
+        let failure = if *field::<i32>(b, h.modifiable) == 0 {
+            Some(0)
+        } else if *h.sandbox != 0 {
+            Some(1)
+        } else if *h.textlock != 0 || (h.locked)() {
+            Some(2)
+        } else {
+            None
+        };
+        if let Some(id) = failure {
+            (h.error)(id);
+            false
+        } else {
+            true
+        }
+    }
+}
+/// # Safety
+/// Entry owns n initialized line pointers and the array; freeing follows Native reverse order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_undo_free_entry(
+    entry: *mut Entry,
+    mut n: i32,
+    host: *const UndoHost,
+) {
+    unsafe {
+        let h = &*host;
+        while n > 0 {
+            n -= 1;
+            allocation::reovim_xfree((*(*entry).lines.add(n as usize)).cast(), h.allocation);
+        }
+        allocation::reovim_xfree((*entry).lines.cast(), h.allocation);
+        clear_magic(entry.cast(), h.entry_magic);
+        allocation::reovim_xfree(entry.cast(), h.allocation);
+    }
+}
+/// # Safety
+/// Header owns its serialized entry chain; this deserialization cleanup deliberately does not free its extmark vector.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_undo_free_header_data(header: *mut Header, host: *const UndoHost) {
+    unsafe {
+        let h = &*host;
+        let mut entry = (*header).entry;
+        while !entry.is_null() {
+            let next = (*entry).next;
+            reovim_undo_free_entry(entry, (*entry).size, h);
+            entry = next;
+        }
+        allocation::reovim_xfree(header.cast(), h.allocation);
+    }
+}
+/// # Safety
+/// Header and optional reference belong to buffer's undo tree; entries/extmarks are exclusively owned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_undo_free_entries(
+    b: *mut c_void,
+    header: *mut Header,
+    reference: *mut *mut Header,
+    host: *const UndoHost,
+) {
+    unsafe {
+        let h = &*host;
+        if *field::<*mut Header>(b, h.current) == header {
+            *field::<*mut Header>(b, h.current) = ptr::null_mut();
+        }
+        if *field::<*mut Header>(b, h.newest) == header {
+            *field::<*mut Header>(b, h.newest) = ptr::null_mut();
+        }
+        if !reference.is_null() && *reference == header {
+            *reference = ptr::null_mut();
+        }
+        let mut entry = (*header).entry;
+        while !entry.is_null() {
+            let next = (*entry).next;
+            reovim_undo_free_entry(entry, (*entry).size, h);
+            entry = next;
+        }
+        allocation::reovim_xfree((*header).extmarks.items.cast(), h.allocation);
+        (*header).extmarks = Vector {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        };
+        clear_magic(header.cast(), h.header_magic);
+        allocation::reovim_xfree(header.cast(), h.allocation);
+        *field::<i32>(b, h.count) -= 1;
+    }
+}
+/// # Safety
+/// Header links form a valid Native undo branch; recursive alternate branches are disjoint owned chains.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_undo_free_header(
+    b: *mut c_void,
+    header: *mut Header,
+    reference: *mut *mut Header,
+    host: *const UndoHost,
+) {
+    unsafe {
+        let h = &*host;
+        if !(*header).alternate.pointer.is_null() {
+            reovim_undo_free_branch(b, (*header).alternate.pointer, reference, h);
+        }
+        if !(*header).alternate_previous.pointer.is_null() {
+            (*(*header).alternate_previous.pointer).alternate.pointer = ptr::null_mut();
+        }
+        if (*header).next.pointer.is_null() {
+            *field::<*mut Header>(b, h.oldest) = (*header).previous.pointer;
+        } else {
+            (*(*header).next.pointer).previous.pointer = (*header).previous.pointer;
+        }
+        if (*header).previous.pointer.is_null() {
+            *field::<*mut Header>(b, h.newest) = (*header).next.pointer;
+        } else {
+            let mut alternate = (*header).previous.pointer;
+            while !alternate.is_null() {
+                (*alternate).next.pointer = (*header).next.pointer;
+                alternate = (*alternate).alternate.pointer;
+            }
+        }
+        reovim_undo_free_entries(b, header, reference, h);
+    }
+}
+/// # Safety
+/// Alternate branch and buffer's main branch satisfy Native link/ownership invariants.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_undo_free_branch(
+    b: *mut c_void,
+    header: *mut Header,
+    reference: *mut *mut Header,
+    host: *const UndoHost,
+) {
+    unsafe {
+        let h = &*host;
+        if header == *field::<*mut Header>(b, h.oldest) {
+            while !(*field::<*mut Header>(b, h.oldest)).is_null() {
+                reovim_undo_free_header(b, *field(b, h.oldest), reference, h);
+            }
+            return;
+        }
+        if !(*header).alternate_previous.pointer.is_null() {
+            (*(*header).alternate_previous.pointer).alternate.pointer = ptr::null_mut();
+        }
+        let mut next = header;
+        while !next.is_null() {
+            let old = next;
+            if !(*old).alternate.pointer.is_null() {
+                reovim_undo_free_branch(b, (*old).alternate.pointer, reference, h);
+            }
+            next = (*old).previous.pointer;
+            reovim_undo_free_entries(b, old, reference, h);
+        }
+    }
+}
+/// # Safety
+/// Buffer fields are writable; owned blocks have already been freed if the tree was populated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_undo_clear(b: *mut c_void, host: *const UndoHost) {
+    unsafe {
+        let h = &*host;
+        *field::<*mut Header>(b, h.newest) = ptr::null_mut();
+        *field::<*mut Header>(b, h.oldest) = ptr::null_mut();
+        *field::<*mut Header>(b, h.current) = ptr::null_mut();
+        *field::<bool>(b, h.synced) = true;
+        *field::<i32>(b, h.count) = 0;
+        *field::<*mut u8>(b, h.saved_line) = ptr::null_mut();
+        *field::<i32>(b, h.saved_number) = 0;
+    }
+}
+/// # Safety
+/// Buffer exclusively owns its tree and saved U-command line; main oldest link advances after each free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_undo_block_free(b: *mut c_void, host: *const UndoHost) {
+    unsafe {
+        let h = &*host;
+        while !(*field::<*mut Header>(b, h.oldest)).is_null() {
+            let previous = *field::<*mut Header>(b, h.oldest);
+            reovim_undo_free_header(b, previous, ptr::null_mut(), h);
+            debug_assert!(*field::<*mut Header>(b, h.oldest) != previous);
+        }
+        allocation::reovim_xfree((*field::<*mut u8>(b, h.saved_line)).cast(), h.allocation);
+    }
+}
+/// # Safety
+/// Buffer exclusively owns all undo allocations; block freeing precedes field reset.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_undo_clear_and_free(b: *mut c_void, host: *const UndoHost) {
+    unsafe {
+        reovim_undo_block_free(b, host);
+        reovim_undo_clear(b, host);
+    }
+}
+/// # Safety
+/// Saved line pointer is NULL or an owned allocation; no live borrow survives freeing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_undo_clear_line(b: *mut c_void, host: *const UndoHost) {
+    unsafe {
+        let h = &*host;
+        let p = field::<*mut u8>(b, h.saved_line);
+        if (*p).is_null() {
+            return;
+        }
+        allocation::reovim_xfree((*p).cast(), h.allocation);
+        *p = ptr::null_mut();
+        *field::<i32>(b, h.saved_number) = 0;
+    }
+}
+/// # Safety
+/// Buffer has a live cached line controller; returned text is newly allocated Native-owned storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_undo_copy_line(
+    b: *mut c_void,
+    line: i32,
+    host: *const UndoHost,
+) -> *mut u8 {
+    unsafe {
+        let h = &*host;
+        allocation::reovim_xstrdup(
+            memline::reovim_ml_get_impl(b, line, false, h.memline),
+            h.allocation,
+        )
+    }
+}
+/// # Safety
+/// Buffer owns its saved U line and current window's cursor is readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_undo_save_line(
+    b: *mut c_void,
+    line: i32,
+    host: *const UndoHost,
+) {
+    unsafe {
+        let h = &*host;
+        if line == *field::<i32>(b, h.saved_number) || line < 1 || line > (*state(b, h)).count {
+            return;
+        }
+        reovim_undo_clear_line(b, h);
+        *field::<i32>(b, h.saved_number) = line;
+        *field::<i32>(b, h.saved_column) =
+            if *field::<*mut c_void>(*(*h.window).current_win, (*h.window).win_buffer) == b
+                && (*cursor(h)).line == line
+            {
+                (*cursor(h)).col
+            } else {
+                0
+            };
+        *field::<*mut u8>(b, h.saved_line) = reovim_undo_copy_line(b, line, h);
+    }
+}
+/// # Safety
+/// Buffer ranges obey Native save bounds; common save may trigger autocommands.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_undo_save(
+    b: *mut c_void,
+    top: i32,
+    bottom: i32,
+    host: *const UndoHost,
+) -> i32 {
+    unsafe {
+        let h = &*host;
+        if top >= bottom || bottom > (*state(b, h)).count + 1 {
+            return 0;
+        }
+        if top + 2 == bottom {
+            reovim_undo_save_line(b, top + 1, h);
+        }
+        save::reovim_undo_save_common(b, top, bottom, 0, false, h.save)
+    }
+}
+/// # Safety
+/// Current buffer is live for the requested line range and save callbacks.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_undo_save_current(
+    top: i32,
+    bottom: i32,
+    host: *const UndoHost,
+) -> i32 {
+    unsafe { reovim_undo_save(current(&*host), top, bottom, host) }
+}
+/// # Safety
+/// Current cursor is readable and ranges obey the current buffer's save contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_undo_save_cursor(host: *const UndoHost) -> i32 {
+    unsafe {
+        let h = &*host;
+        let line = (*cursor(h)).line;
+        reovim_undo_save_current(if line > 0 { line - 1 } else { 0 }, line + 1, h)
+    }
+}
+/// # Safety
+/// Current buffer and kind-specific insertion/deletion save ranges follow Native semantics.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_undo_save_range(
+    line: i32,
+    count: i32,
+    kind: i32,
+    host: *const UndoHost,
+) -> i32 {
+    unsafe {
+        let h = &*host;
+        let b = current(h);
+        match kind {
+            0 => save::reovim_undo_save_common(b, line - 1, line + 1, line + 1, false, h.save),
+            1 => save::reovim_undo_save_common(b, line - 1, line, line + 1, false, h.save),
+            _ => save::reovim_undo_save_common(
+                b,
+                line - 1,
+                line + count,
+                if count == (*state(b, h)).count {
+                    2
+                } else {
+                    line
+                },
+                false,
+                h.save,
+            ),
+        }
+    }
+}
+/// # Safety
+/// Buffer tree points to a live newest header, or Native corruption reporting is allowed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_undo_head_entry(
+    b: *mut c_void,
+    host: *const UndoHost,
+) -> *mut Entry {
+    unsafe {
+        let h = &*host;
+        let newest = *field::<*mut Header>(b, h.newest);
+        if newest.is_null() || (*newest).entry.is_null() {
+            (h.error)(3);
+            ptr::null_mut()
+        } else {
+            (*newest).entry
+        }
+    }
+}
+/// # Safety
+/// Newest header's pending bottom entry and buffer line count obey save/sync ownership.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_undo_bottom(b: *mut c_void, host: *const UndoHost) {
+    unsafe {
+        let h = &*host;
+        if reovim_undo_head_entry(b, h).is_null() {
+            return;
+        }
+        let newest = *field::<*mut Header>(b, h.newest);
+        let e = (*newest).bottom_entry;
+        if !e.is_null() {
+            let extra = (*state(b, h)).count - (*e).line_count;
+            (*e).bottom = (*e).top + (*e).size + 1 + extra;
+            if (*e).bottom < 1 || (*e).bottom > (*state(b, h)).count {
+                (h.error)(4);
+                (*e).bottom = (*e).top + 1;
+            }
+            (*(*field::<*mut Header>(b, h.newest))).bottom_entry = ptr::null_mut();
+        }
+        *field::<bool>(b, h.synced) = true;
+    }
+}
+/// # Safety
+/// Current buffer and undo sync globals are live; pending entry is finalized before curhead reset.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_undo_sync(force: bool, host: *const UndoHost) {
+    unsafe {
+        let h = &*host;
+        if *field::<bool>(current(h), h.synced) || (!force && *h.no_sync > 0) {
+            return;
+        }
+        if reovim_undo_level(current(h), h) < 0 {
+            *field::<bool>(current(h), h.synced) = true;
+        } else {
+            reovim_undo_bottom(current(h), h);
+            *field::<*mut Header>(current(h), h.current) = ptr::null_mut();
+        }
+    }
+}
+/// # Safety
+/// Buffer/header save-number counters are initialized Native ints.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_undo_save_number(b: *mut c_void, host: *const UndoHost) {
+    unsafe {
+        let h = &*host;
+        *field::<i32>(b, h.save_last) += 1;
+        *field::<i32>(b, h.save_current) = *field::<i32>(b, h.save_last);
+        let mut header = *field::<*mut Header>(b, h.current);
+        header = if !header.is_null() {
+            (*header).next.pointer
+        } else {
+            *field(b, h.newest)
+        };
+        if !header.is_null() {
+            (*header).save_number = *field::<i32>(b, h.save_last);
+        }
+    }
+}
+/// # Safety
+/// Alternate links form a valid acyclic Native undo tree.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_undo_unchanged_branch(mut header: *mut Header) {
+    unsafe {
+        while !header.is_null() {
+            (*header).flags |= 1;
+            if !(*header).alternate.pointer.is_null() {
+                reovim_undo_unchanged_branch((*header).alternate.pointer);
+            }
+            header = (*header).previous.pointer;
+        }
+    }
+}
+/// # Safety
+/// Buffer undo tree and warning flag are initialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_undo_unchanged(b: *mut c_void, host: *const UndoHost) {
+    unsafe {
+        let h = &*host;
+        reovim_undo_unchanged_branch(*field(b, h.oldest));
+        *field::<bool>(b, h.warned) = false;
+    }
+}
+/// # Safety
+/// Fmarks own their optional additional-data allocations and remain writable through clearing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_undo_clear_mark_data(marks: *mut Mark, host: *const UndoHost) {
+    unsafe {
+        let h = &*host;
+        for i in 0..26 {
+            let p = &raw mut (*marks.add(i)).additional;
+            allocation::reovim_xfree((*p).cast(), h.allocation);
+            *p = ptr::null_mut();
+        }
+    }
+}
+/// # Safety
+/// Buffer is loaded and its options/explicit prompt modification state are valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_undo_buffer_changed(
+    b: *mut c_void,
+    host: *const UndoHost,
+) -> bool {
+    unsafe {
+        let h = &*host;
+        if buffer::reovim_buffer_type(b, 4, h.buffer) {
+            *field::<bool>(b, h.modified_set)
+        } else {
+            !window::reovim_bt_dontwrite(b, h.window)
+                && (*field::<i32>(b, (*(*h.change).lifecycle).changed) != 0
+                    || change::reovim_change_format_differs(b, true, h.change))
+        }
+    }
+}
+/// # Safety
+/// Buffer chain is live through option/line-state checks; links are reread after callbacks.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_undo_any_changed(host: *const UndoHost) -> bool {
+    unsafe {
+        let h = &*host;
+        let mut b = *(*h.window).first_buffer;
+        while !b.is_null() {
+            if reovim_undo_buffer_changed(b, h) {
+                return true;
+            }
+            b = *field(b, (*h.window).buffer_next);
+        }
+        false
+    }
+}
+/// # Safety
+/// Current buffer obeys the buffer-changed contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_undo_current_changed(host: *const UndoHost) -> bool {
+    unsafe { reovim_undo_buffer_changed(current(&*host), host) }
+}
+/// # Safety
+/// Newest whole-buffer undo entry owns initialized line strings; cursor reset preserves first-difference semantics.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_undo_first_changed(host: *const UndoHost) {
+    unsafe {
+        let h = &*host;
+        let header = *field::<*mut Header>(current(h), h.newest);
+        if !(*field::<*mut Header>(current(h), h.current)).is_null() || header.is_null() {
+            return;
+        }
+        let e = (*header).entry;
+        if (*e).top != 0 || (*e).bottom != 0 {
+            return;
+        }
+        let mut line = 1;
+        while line < (*state(current(h), h)).count && line <= (*e).size {
+            let text = memline::reovim_ml_get_impl(current(h), line, false, h.memline);
+            if CStr::from_ptr(text.cast())
+                != CStr::from_ptr((*(*e).lines.add((line - 1) as usize)).cast())
+            {
+                (*header).cursor = Position {
+                    line,
+                    col: 0,
+                    extra: 0,
+                };
+                return;
+            }
+            line += 1;
+        }
+        if (*state(current(h), h)).count != (*e).size {
+            (*header).cursor = Position {
+                line,
+                col: 0,
+                extra: 0,
+            };
+        }
+    }
+}
+/// # Safety
+/// Current saved U line is owned; Native callbacks retain the current-buffer reentry contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_undo_line(host: *const UndoHost) {
+    unsafe {
+        let h = &*host;
+        if (*field::<*mut u8>(current(h), h.saved_line)).is_null()
+            || *field::<i32>(current(h), h.saved_number) > (*state(current(h), h)).count
+        {
+            (h.beep)();
+            return;
+        }
+        let line = *field::<i32>(current(h), h.saved_number);
+        if save::reovim_undo_save_common(current(h), line - 1, line + 1, 0, false, h.save) == 0 {
+            return;
+        }
+        let old = reovim_undo_copy_line(current(h), *field(current(h), h.saved_number), h);
+        memline::reovim_ml_replace_current(
+            *field(current(h), h.saved_number),
+            *field(current(h), h.saved_line),
+            true,
+            h.memline,
+        );
+        let c = &*h.change;
+        (c.splice_cols)(
+            current(h),
+            *field::<i32>(current(h), h.saved_number) - 1,
+            0,
+            string_len(old) as i32,
+            string_len(*field::<*mut u8>(current(h), h.saved_line)) as i32,
+            1,
+        );
+        change::views::reovim_change_bytes(*field(current(h), h.saved_number), 0, c.views);
+        allocation::reovim_xfree(
+            (*field::<*mut u8>(current(h), h.saved_line)).cast(),
+            h.allocation,
+        );
+        *field::<*mut u8>(current(h), h.saved_line) = old;
+        let col = *field::<i32>(current(h), h.saved_column);
+        if (*cursor(h)).line == *field::<i32>(current(h), h.saved_number) {
+            *field::<i32>(current(h), h.saved_column) = (*cursor(h)).col;
+        }
+        (*cursor(h)).col = col;
+        (*cursor(h)).line = *field(current(h), h.saved_number);
+        ((*h.window).check_cursor_col)(*(*h.window).current_win);
+    }
+}
+/// # Safety
+/// Buffer save controller may create its first header; failure with positive levels retains Native abort behavior.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_undo_force_header(
+    b: *mut c_void,
+    host: *const UndoHost,
+) -> *mut Header {
+    unsafe {
+        let h = &*host;
+        let mut header = *field::<*mut Header>(b, h.current);
+        if header.is_null() {
+            header = *field(b, h.newest);
+        }
+        if header.is_null() {
+            save::reovim_undo_save_common(b, 0, 1, 1, true, h.save);
+            header = *field(b, h.current);
+            if header.is_null() {
+                header = *field(b, h.newest);
+                if reovim_undo_level(b, h) > 0 && header.is_null() {
+                    std::process::abort();
+                }
+            }
+        }
+        header
+    }
+}
+pub mod apply;
+pub mod codec;
+pub mod io;
+pub mod replay;
+pub mod report;
+pub mod save;
+pub mod time;
+
+pub mod metadata;
+
+pub mod debug;
+
+pub mod file;

@@ -1,4 +1,7 @@
 //! Buffer text storage and mutation controllers on Native-owned memory.
 pub mod buffer;
+pub mod change;
 pub mod memfile;
 pub mod memline;
+pub mod undo;
+pub mod updates;

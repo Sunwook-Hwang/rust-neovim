@@ -66,7 +66,7 @@ pub struct Host {
 unsafe fn field<T>(base: *mut c_void, offset: usize) -> *mut T {
     unsafe { base.cast::<u8>().add(offset).cast() }
 }
-unsafe fn lookup(m: *mut Map, key: i64, h: &Host) -> *mut Block {
+pub(super) unsafe fn lookup(m: *mut Map, key: i64, h: &Host) -> *mut Block {
     unsafe {
         let empty: *mut Block = ptr::null_mut();
         *reovim_map_get(

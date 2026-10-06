@@ -3,6 +3,12 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+// C string primitives preserve terminated/bounded reads, including page boundaries.
+unsafe extern "C" {
+    fn strcmp(a: *const u8, b: *const u8) -> i32;
+    fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
+    fn strncpy(destination: *mut u8, source: *const u8, n: usize) -> *mut u8;
+}
 #[repr(C)]
 pub struct Block {
     pub previous: *mut Block,
@@ -359,6 +365,9 @@ pub unsafe extern "C" fn reovim_strequal(
                 return true;
             }
             index += 1;
+            if index == 8 {
+                return strcmp(a.add(index), b.add(index)) == 0;
+            }
         }
     }
 }
@@ -376,6 +385,9 @@ pub unsafe extern "C" fn reovim_strnequal(
         let _ = h;
         if a.is_null() || b.is_null() {
             return a == b;
+        }
+        if maximum > 16 {
+            return strncmp(a.cast(), b.cast(), maximum) == 0;
         }
         for index in 0..maximum {
             let left = *a.add(index);
@@ -723,9 +735,14 @@ pub unsafe extern "C" fn reovim_xstrnsave(
     unsafe {
         let h = &*host;
         let result = reovim_xmallocz(length, h).cast::<u8>();
-        let copied = reovim_xstrnlen(text, length, h);
-        ptr::copy_nonoverlapping(text, result, copied);
-        result.add(copied).write_bytes(0, length - copied);
+        if length > 16 {
+            // Copy and pad together instead of scanning the whole prefix before copying it.
+            strncpy(result, text, length);
+        } else {
+            let copied = reovim_xstrnlen(text, length, h);
+            ptr::copy_nonoverlapping(text, result, copied);
+            result.add(copied).write_bytes(0, length - copied);
+        }
         result
     }
 }
