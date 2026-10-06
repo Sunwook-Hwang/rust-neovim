@@ -84,3 +84,25 @@ pub unsafe extern "C" fn reovim_ex_range(mut p: *const u8, ctx: *mut i32, nothin
         p.cast_mut()
     }
 }
+
+pub mod arguments;
+
+pub mod lookup;
+
+pub mod ranges;
+
+pub mod lines;
+
+pub mod operations;
+
+pub mod navigation;
+
+pub mod settings;
+
+pub mod display;
+
+pub mod features;
+
+pub mod files;
+
+pub mod services;

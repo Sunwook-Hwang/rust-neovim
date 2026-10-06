@@ -469,15 +469,18 @@ text!(f_strgetchar, (e, args: *mut Value, ret: *mut Value) -> (), {
         if error {
             return;
         }
-        let len = garray::string_len(s);
         let mut byte = 0;
-        while idx >= 0 && byte < len {
+        while idx >= 0 && *s.add(byte) != 0 {
             if idx == 0 {
                 (*ret).data.number = i64::from(code(s.add(byte)));
                 break;
             }
             idx -= 1;
-            byte += char_len(s.add(byte)) as usize;
+            byte += if *s.add(byte) < 0x80 {
+                1
+            } else {
+                char_len(s.add(byte)) as usize
+            };
         }
     }
 });
@@ -494,10 +497,13 @@ text!(f_stridx, (e, args: *mut Value, ret: *mut Value) -> (), {
         if (*args.add(2)).kind != UNKNOWN {
             let mut error = false;
             let start = value_number(e.values(), args.add(2), &mut error);
-            if error || start >= garray::string_len(s) as i64 {
+            if error {
                 return;
             }
             if start >= 0 {
+                if start >= garray::string_len(s) as i64 {
+                    return;
+                }
                 p = p.add(start as usize);
             }
         }
@@ -768,6 +774,51 @@ text!(f_strridx, (e, args: *mut Value, ret: *mut Value) -> (), {
         }
     }
 });
+#[inline(never)]
+unsafe fn utf16_index_ascii(
+    e: &TextFrame<'_>,
+    mut p: *const u8,
+    s: *const u8,
+    mut idx: i64,
+    charidx: bool,
+) -> i64 {
+    unsafe {
+        let mut len = 0i32;
+        let mut previous = 0;
+        while if charidx {
+            idx >= 0
+        } else {
+            p.offset_from(s) as i64 <= idx
+        } {
+            if *p == 0 {
+                return if if charidx {
+                    idx == 0
+                } else {
+                    p.offset_from(s) as i64 == idx
+                } {
+                    i64::from(len)
+                } else {
+                    -1
+                };
+            }
+            previous = len;
+            let (n, c) = if *p < 128 {
+                (1, i32::from(*p))
+            } else {
+                (e.step(p, false), code(p))
+            };
+            if c > 0xffff {
+                len += 1;
+            }
+            p = p.add(n);
+            if charidx {
+                idx -= 1;
+            }
+            len += 1;
+        }
+        i64::from(previous)
+    }
+}
 text!(f_utf16idx, (e, args: *mut Value, ret: *mut Value) -> (), {
     unsafe {
         (*ret).data.number = -1;
@@ -789,6 +840,10 @@ text!(f_utf16idx, (e, args: *mut Value, ret: *mut Value) -> (), {
         let charidx = (*args.add(2)).kind != UNKNOWN
             && (*args.add(3)).kind != UNKNOWN
             && (e.boolean)(args.add(3), ptr::null_mut()) != 0;
+        if countcc && *s < 128 {
+            (*ret).data.number = utf16_index_ascii(e, s, s, idx, charidx);
+            return;
+        }
         let mut p = s;
         let mut len = 0i32;
         let mut previous = 0;
@@ -1428,7 +1483,7 @@ text!(vim_iswordp_buf, (e, p: *const u8, buffer: *mut c_void) -> bool, {
 text!(vim_isfilec_or_wc, (e, c: i32) -> bool, {
     unsafe {
         let b = [c as u8, 0];
-        crate::text::reovim_text_fname(c, e.chartab) || c == 93 || (e.wildcard)(b.as_ptr())
+        crate::text::reovim_text_chartab(c, e.chartab, 64, true) || c == 93 || (e.wildcard)(b.as_ptr())
     }
 });
 text!(try_getdigits, (e, cursor: *mut *mut u8, number: *mut i64) -> bool, {
@@ -1524,7 +1579,7 @@ text!(rem_backslash, (e, p: *const u8) -> bool, {
                 || (*p.add(1) < 128
                     && (*p.add(1) == b' '
                         || (!matches!(*p.add(1), b'*' | b'?')
-                            && !crate::text::reovim_text_fname(i32::from(*p.add(1)), e.chartab)))))
+                            && !crate::text::reovim_text_chartab(i32::from(*p.add(1)), e.chartab, 64, true)))))
     }
 });
 

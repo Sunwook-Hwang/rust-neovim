@@ -230,3 +230,7 @@ pub mod metadata;
 pub mod completion;
 
 pub mod display;
+
+pub mod execution;
+
+pub mod registry;

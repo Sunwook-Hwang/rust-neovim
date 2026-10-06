@@ -894,9 +894,8 @@ parser!(check_luafunc_name, (e, source: *const u8, paren: bool) -> i32, {
         }
     }
 });
-parser!(var_flavour, (e, source: *const u8) -> i32, {
+pub(crate) unsafe fn classify_variable(source: *const u8) -> i32 {
     unsafe {
-        let _ = e;
         if !(*source).is_ascii_uppercase() {
             return 1;
         }
@@ -909,6 +908,10 @@ parser!(var_flavour, (e, source: *const u8) -> i32, {
         }
         4
     }
+}
+parser!(var_flavour, (e, source: *const u8) -> i32, {
+    let _ = e;
+    unsafe { classify_variable(source) }
 });
 parser!(get_v_event, (e, saved: *mut SavedEvent) -> *mut Dict, {
     unsafe {
@@ -1653,13 +1656,16 @@ parser!(builtin_function, (e, name: *const u8, length: i32) -> bool, {
         }
         if length == -1 {
             let mut p = name;
-            while *p != 0 {
+            for _ in 0..8 {
+                if *p == 0 {
+                    return true;
+                }
                 if *p == b'#' {
                     return false;
                 }
                 p = p.add(1);
             }
-            true
+            strchr(p, i32::from(b'#')).is_null()
         } else {
             !core::slice::from_raw_parts(name, length as usize).contains(&b'#')
         }
@@ -2075,9 +2081,15 @@ parser!(encode_init_lrstate, (e, list:*const List)->ListReader, {
         }
     }
 });
-parser!(encode_read_from_list, (e, state:*mut ListReader, output:*mut u8, capacity:usize, read:*mut usize)->i32, {
+// Keep one-byte reads on their original scalar path; no callbacks occur here.
+#[inline(never)]
+unsafe fn encode_read_single(
+    state: *mut ListReader,
+    output: *mut u8,
+    capacity: usize,
+    read: *mut usize,
+) -> i32 {
     unsafe {
-        let _ = e;
         let mut used = 0usize;
         while used < capacity {
             debug_assert!((*state).len == 0 || !(*(*state).item).value.data.string.is_null());
@@ -2087,6 +2099,52 @@ parser!(encode_read_from_list, (e, state:*mut ListReader, output:*mut u8, capaci
                 *output.add(used) = if b == 10 { 0 } else { b };
                 used += 1;
             }
+            if used < capacity {
+                (*state).item = (*(*state).item).next;
+                if (*state).item.is_null() {
+                    *read = used;
+                    return 1;
+                }
+                *output.add(used) = 10;
+                used += 1;
+                if (*(*state).item).value.kind != STRING {
+                    *read = used;
+                    return 0;
+                }
+                (*state).offset = 0;
+                let s = (*(*state).item).value.data.string;
+                (*state).len = if s.is_null() {
+                    0
+                } else {
+                    garray::string_len(s)
+                };
+            }
+        }
+        *read = capacity;
+        if (*state).offset < (*state).len || !(*(*state).item).next.is_null() {
+            2
+        } else {
+            1
+        }
+    }
+}
+parser!(encode_read_from_list, (e, state:*mut ListReader, output:*mut u8, capacity:usize, read:*mut usize)->i32, {
+    unsafe {
+        let _ = e;
+        if capacity <= 1 {
+            return encode_read_single(state, output, capacity, read);
+        }
+        let mut used = 0usize;
+        while used < capacity {
+            debug_assert!((*state).len == 0 || !(*(*state).item).value.data.string.is_null());
+            let n = (*state).len.saturating_sub((*state).offset).min(capacity - used);
+            let source = (*(*state).item).value.data.string;
+            for i in 0..n {
+                let b = *source.add((*state).offset + i);
+                *output.add(used + i) = if b == 10 { 0 } else { b };
+            }
+            (*state).offset += n;
+            used += n;
             if used < capacity {
                 (*state).item = (*(*state).item).next;
                 if (*state).item.is_null() {
@@ -2553,6 +2611,7 @@ parser!(eval_foldtext, (e, window:*const c_void, output:*mut c_void)->(), {
 });
 unsafe extern "C" {
     fn atol(source: *const u8) -> std::ffi::c_long;
+    fn strchr(source: *const u8, c: i32) -> *mut u8;
 }
 parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replacement:*mut u8, expression:*mut Value, flags:*const u8, result_len:*mut usize)->*mut u8, {
     unsafe {
