@@ -651,9 +651,17 @@ text!(f_strutf16len, (e, args: *mut Value, ret: *mut Value) -> (), {
             return;
         }
         let mut count = 0i64;
-        while *p != 0 {
-            count += if code(p) > 0xffff { 2 } else { 1 };
-            p = p.add(e.step(p, !countcc));
+        if countcc && *p >= 128 && crate::utf8::lead_length(*p) == 1 {
+            while *p != 0 {
+                let (n, c) = crate::utf8::decode_with_length(p);
+                count += if c > 0xffff { 2 } else { 1 };
+                p = p.add(n);
+            }
+        } else {
+            while *p != 0 {
+                count += if code(p) > 0xffff { 2 } else { 1 };
+                p = p.add(e.step(p, !countcc));
+            }
         }
         (*ret).data.number = count;
     }

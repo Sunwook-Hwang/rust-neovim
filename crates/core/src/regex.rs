@@ -538,7 +538,26 @@ kernel!(get_char_class,(h,pp:*mut *mut u8)->i32, {
         (b"upper:]", 10),
         (b"xdigit:]", 11),
     ];
-    for (name, id) in CLASSES {
+    let (start, end) = match *p.add(2) {
+        b'a' => (0, 2),
+        b'b' => (2, 4),
+        b'c' => (4, 5),
+        b'd' => (5, 6),
+        b'e' => (6, 7),
+        b'f' => (7, 8),
+        b'g' => (8, 9),
+        b'i' => (9, 10),
+        b'k' => (10, 11),
+        b'l' => (11, 12),
+        b'p' => (12, 14),
+        b'r' => (14, 15),
+        b's' => (15, 16),
+        b't' => (16, 17),
+        b'u' => (17, 18),
+        b'x' => (18, 19),
+        _ => return 99,
+    };
+    for &(name, id) in &CLASSES[start..end] {
         if compare_bytes(p.add(2), name.as_ptr(), name.len()) == 0 {
             *pp = p.add(name.len() + 2);
             return id;
