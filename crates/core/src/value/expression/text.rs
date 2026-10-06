@@ -1,5 +1,12 @@
 //! String and character-table controllers borrow Neovim's buffers and options.
 use super::*;
+unsafe extern "C" {
+    fn strtoimax(
+        source: *const core::ffi::c_char,
+        end: *mut *mut core::ffi::c_char,
+        base: core::ffi::c_int,
+    ) -> i64;
+}
 use crate::unicode::reovim_utf_char2bytes as char_bytes;
 use crate::utf8::{reovim_utf_ptr2char as code, reovim_utf_ptr2len as char_len};
 #[repr(C)]
@@ -179,7 +186,7 @@ text!(tv_float, (e, args: *const Value, index: *mut i32) -> f64, {
 });
 text!(format_typename, (e, spec: *const u8) -> *mut u8, {
     unsafe {
-        let kind = (e.format_type)(spec);
+        let kind = crate::format::reovim_text_format_type(spec);
         (e.translate_message)(*e.type_names.offset((kind + 1) as isize))
     }
 });
@@ -211,7 +218,7 @@ text!(adjust_types, (e, types: *mut *mut *const u8, arg: i32, count: *mut i32, s
                     (e.format_error)(1, arg, format_typename(e, old), format_typename(e, spec));
                     return 0;
                 }
-            } else if (e.format_type)(old) != (e.format_type)(spec) {
+            } else if crate::format::reovim_text_format_type(old) != crate::format::reovim_text_format_type(spec) {
                 (e.format_error)(2, arg, format_typename(e, spec), format_typename(e, old));
                 return 0;
             }
@@ -1362,25 +1369,29 @@ text!(try_getdigits, (e, cursor: *mut *mut u8, number: *mut i64) -> bool, {
             p = p.add(1);
         }
         let start = p;
-        let bound = if negative {
-            1u64 << 63
-        } else {
-            i64::MAX as u64
-        };
+        // Both signed limits share a decimal quotient; only the last digit
+        // differs. Check against it without division at every input byte.
+        let cutoff = i64::MAX as u64 / 10;
+        let last = 7 + u64::from(negative);
         let mut n = 0u64;
         let mut overflow = false;
         while (*p).is_ascii_digit() {
             let digit = u64::from(*p - b'0');
-            if n > (bound - digit) / 10 {
+            if n > cutoff || (n == cutoff && digit > last) {
                 overflow = true;
-            } else if !overflow {
-                n = n * 10 + digit;
+                // strtoimax consumes the full digit run even on overflow.
+                while (*p).is_ascii_digit() {
+                    p = p.add(1);
+                }
+                break;
             }
+            n = n * 10 + digit;
             p = p.add(1);
         }
         if p == start {
-            *cursor = original;
-            *number = 0;
+            // Native libc differs across platforms on no-conversion errno
+            // (Darwin sets EINVAL). Preserve that original C side effect.
+            *number = strtoimax(original.cast(), cursor.cast(), 10);
             return true;
         }
         *cursor = p;
@@ -1558,3 +1569,105 @@ pub unsafe extern "C" fn reovim_text_layout(out: *mut usize, capacity: usize) ->
     }
     LAYOUT.len()
 }
+
+unsafe fn format_unsigned(
+    e: &TextFrame<'_>,
+    start: *const u8,
+    cursor: *mut *const u8,
+    value: *mut u32,
+    errors: bool,
+) -> bool {
+    unsafe {
+        if crate::format::reovim_text_format_uint(cursor, value, 1048576, errors) == 0 {
+            format_overflow_error(e, start);
+            return false;
+        }
+        true
+    }
+}
+text!(parse_fmt_types,(e,types:*mut *mut *const u8,count:*mut i32,format:*const u8,values:*mut Value)->i32,{
+    unsafe {
+        let parse=||->bool {
+            if format.is_null() {return true;}let mut p=format;let mut positional=false;let mut ordinary=false;
+            let mixed=|positional:bool,ordinary:bool| {if positional && ordinary {(e.format_error)(4,0,format,ptr::null());true} else {false}};
+            while *p!=0 {
+                if *p!=b'%' {p=p.add(1);while !matches!(*p,0|b'%') {p=p.add(1);}continue;}
+                p=p.add(1);let start=p;let mut position=-1;let mut spec=p;while (*spec).is_ascii_digit() {spec=spec.add(1);}
+                if *spec==b'$' {
+                    if *p==b'0' {(e.format_error)(0,0,format,ptr::null());return false;}
+                    let mut number=0;if !format_unsigned(e,start,&mut p,&mut number,!values.is_null()) {return false;}position=number as i32;positional=true;if mixed(positional,ordinary) {return false;}p=p.add(1);
+                }
+                while matches!(*p,b'0'|b'-'|b'+'|b' '|b'#'|b'\'') {p=p.add(1);}
+                let mut argument=p;
+                if *argument==b'*' {
+                    p=p.add(1);
+                    if (*p).is_ascii_digit() {let mut number=0;if !format_unsigned(e,argument.add(1),&mut p,&mut number,!values.is_null()) {return false;}
+                        if *p!=b'$' {(e.format_error)(0,0,format,ptr::null());return false;}p=p.add(1);positional=true;if mixed(positional,ordinary) {return false;}
+if adjust_types(e,types,number as i32,count,argument)==0 {return false;}
+                    }else {ordinary=true;if mixed(positional,ordinary) {return false;}}
+                }else if (*p).is_ascii_digit() {let mut number=0;let start=p;if !format_unsigned(e,start,&mut p,&mut number,!values.is_null()) {return false;}
+if *p==b'$' {(e.format_error)(0,0,format,ptr::null());return false;}}
+                if *p==b'.' {
+                    p=p.add(1);argument=p;
+                    if *argument==b'*' {
+                        p=p.add(1);
+                        if (*p).is_ascii_digit() {let mut number=0;if !format_unsigned(e,argument.add(1),&mut p,&mut number,!values.is_null()) {return false;}
+                            if *p!=b'$' {(e.format_error)(0,0,format,ptr::null());return false;}positional=true;if mixed(positional,ordinary) {return false;}p=p.add(1);if adjust_types(e,types,number as i32,count,argument)==0 {return false;}
+                        }else {ordinary=true;if mixed(positional,ordinary) {return false;}}
+                    }else if (*p).is_ascii_digit() {let start=p;let mut number=0;if !format_unsigned(e,start,&mut p,&mut number,!values.is_null()) {return false;}
+if *p==b'$' {(e.format_error)(0,0,format,ptr::null());return false;}}
+                }
+                if position!=-1 {positional=true;if mixed(positional,ordinary) {return false;}spec=p;}
+                if matches!(*p,b'h'|b'l'|b'z') {let modifier=*p;p=p.add(1);if modifier==b'l' && *p==b'l' {p=p.add(1);}}
+                if matches!(*p,b'i'|b'*'|b'd'|b'u'|b'o'|b'D'|b'U'|b'O'|b'x'|b'X'|b'b'|b'B'|b'c'|b's'|b'S'|b'p'|b'f'|b'F'|b'e'|b'E'|b'g'|b'G') {
+                    if position!=-1 {if adjust_types(e,types,position,count,spec)==0 {return false;}}
+                    else {ordinary=true;if mixed(positional,ordinary) {return false;}}
+                }else if position!=-1 {(e.format_error)(4,0,format,ptr::null());return false;}
+                if *p!=0 {p=p.add(1);}
+            }
+            for index in 0..*count {
+                if (*(*types).add(index as usize)).is_null() {(e.format_error)(5,index+1,format,ptr::null());return false;}
+                if !values.is_null() && (*values.add(index as usize)).kind==UNKNOWN {(e.format_error)(6,index+1,format,ptr::null());return false;}
+            }true
+        };
+        if parse() {1} else {(e.values().free)((*types).cast());*types=ptr::null_mut();*count=0;0}
+    }
+});
+text_export!(parse_fmt_types,reovim_parse_fmt_types,(types:*mut *mut *const u8,count:*mut i32,format:*const u8,values:*mut Value)->i32);
+text!(getdigits_long,(e,cursor:*mut *mut u8,strict:bool,default:core::ffi::c_long)->core::ffi::c_long,{
+    unsafe {let number=getdigits(e,cursor,strict,default as i64);if core::mem::size_of::<core::ffi::c_long>()<core::mem::size_of::<i64>() {
+        let valid=core::ffi::c_long::try_from(number).is_ok();
+if strict {debug_assert!(valid);}else if !valid {return default;}
+    }number as core::ffi::c_long}
+});
+text_export!(getdigits_long,reovim_getdigits_long,(cursor:*mut *mut u8,strict:bool,default:core::ffi::c_long)->core::ffi::c_long);
+text!(f_str2list,(e,args:*mut Value,ret:*mut Value)->(),{
+    unsafe {let values=e.values();let list=super::super::reovim_tv_list_alloc_ret(values,ret,-1);let mut p=(e.string)(args);
+        while *p!=0 {super::super::reovim_tv_list_append_number(values,list,code(p) as i64);p=p.add(char_len(p) as usize);}
+    }
+});
+text!(f_strlen,(e,args:*mut Value,ret:*mut Value)->(),{
+    unsafe {(*ret).data.number=garray::string_len((e.string)(args)) as i64;}
+});
+text!(f_strtrans,(e,args:*mut Value,ret:*mut Value)->(),{
+    unsafe {(*ret).kind=STRING;(*ret).data.string=transstr(e,(e.string)(args),true);}
+});
+text!(f_tolower,(e,args:*mut Value,ret:*mut Value)->(),{
+    unsafe {(*ret).kind=STRING;(*ret).data.string=strcase_save(e,(e.string)(args),false);}
+});
+text!(f_toupper,(e,args:*mut Value,ret:*mut Value)->(),{
+    unsafe {(*ret).kind=STRING;(*ret).data.string=strcase_save(e,(e.string)(args),true);}
+});
+text!(f_charclass,(e,args:*mut Value,ret:*mut Value,table:*const u64,property:crate::unicode::Property)->(),{
+    unsafe {if super::tv_check_for_string_arg(&e.expression,args,0)==0 || (*args).data.string.is_null() {return;}(*ret).data.number=crate::unicode::reovim_mb_class((*args).data.string,table,property) as i64;}
+});
+text!(f_strwidth,(e,args:*mut Value,ret:*mut Value,options:*const crate::unicode::WidthOptions,property:crate::unicode::Property,breaks:crate::grapheme::Break,arabic:bool)->(),{
+    unsafe {(*ret).data.number=crate::unicode::reovim_string_cells((e.string)(args),0,false,options,property,breaks,arabic) as i64;}
+});
+text_export!(f_str2list,reovim_f_str2list,(args:*mut Value,ret:*mut Value)->());
+text_export!(f_strlen,reovim_f_strlen,(args:*mut Value,ret:*mut Value)->());
+text_export!(f_strtrans,reovim_f_strtrans,(args:*mut Value,ret:*mut Value)->());
+text_export!(f_tolower,reovim_f_tolower,(args:*mut Value,ret:*mut Value)->());
+text_export!(f_toupper,reovim_f_toupper,(args:*mut Value,ret:*mut Value)->());
+text_export!(f_charclass,reovim_f_charclass,(args:*mut Value,ret:*mut Value,table:*const u64,property:crate::unicode::Property)->());
+text_export!(f_strwidth,reovim_f_strwidth,(args:*mut Value,ret:*mut Value,options:*const crate::unicode::WidthOptions,property:crate::unicode::Property,breaks:crate::grapheme::Break,arabic:bool)->());

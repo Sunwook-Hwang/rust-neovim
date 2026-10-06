@@ -447,7 +447,8 @@ pub unsafe extern "C" fn reovim_mb_class(
 
 /// # Safety
 /// p is NUL-terminated and readable through C's optional selector probes. When
-/// bounded, size <= i32::MAX. Options/property/breaks obey the host contracts.
+/// bounded, size limits traversal even when larger than i32::MAX.
+/// Options/property/breaks obey the host contracts.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_string_cells(
     p: *const u8,
@@ -491,7 +492,13 @@ unsafe fn string_cells<const BOUNDED: bool>(
             }
             let first = crate::render::decode_bounded(p, remaining);
             let cells = if BOUNDED {
-                bounded_cells(p, remaining as i32, o, property, first)
+                bounded_cells(
+                    p,
+                    remaining.min(i32::MAX as usize) as i32,
+                    o,
+                    property,
+                    first,
+                )
             } else if *p < 128 {
                 1
             } else {

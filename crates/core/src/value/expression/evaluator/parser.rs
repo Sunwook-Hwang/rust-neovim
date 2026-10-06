@@ -34,7 +34,6 @@ pub struct ParserHost {
     tty_value: unsafe extern "C" fn(*const u8) -> OptionValue,
     option_value: unsafe extern "C" fn(i32, i32) -> OptionValue,
     option_hidden: unsafe extern "C" fn(i32) -> bool,
-    method: unsafe extern "C" fn(*mut *mut u8, *mut Value, *mut EvalArg, bool) -> i32,
     make_partial: unsafe extern "C" fn(*mut Dict, *mut Value),
     key_error: unsafe extern "C" fn(isize, *const u8),
     conversion_type: unsafe extern "C" fn(*const c_void) -> i32,
@@ -701,7 +700,6 @@ parser!(eval_index_inner, (e, ret: *mut Value, range: bool, first: *mut Value, s
 });
 parser!(handle_subscript, (e, arg: *mut *const u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32, {
     unsafe {
-        let host = services(e);
         let evaluate = evaluating(context);
         let mut result = 1;
         let mut dict = ptr::null_mut();
@@ -754,7 +752,7 @@ parser!(handle_subscript, (e, arg: *mut *const u8, ret: *mut Value, context: *mu
                 result = if *(*arg).add(2) == b'{' {
                     eval_lambda(e, arg.cast(), ret, context, verbose)
                 } else {
-                    (host.method)(arg.cast(), ret, context, verbose)
+                    eval_method(e, arg.cast(), ret, context, verbose)
                 };
             } else {
                 dict_unref(e.values(), dict);
@@ -1945,45 +1943,45 @@ parser!(get_func_tv, (e, name: *const u8, length: i32, ret: *mut Value, arg: *mu
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ConversionDict {
-    dict: *mut Dict,
-    location: *mut *mut Dict,
-    slot: *mut HashItem,
-    todo: usize,
+    pub(crate) dict: *mut Dict,
+    pub(crate) location: *mut *mut Dict,
+    pub(crate) slot: *mut HashItem,
+    pub(crate) todo: usize,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ConversionList {
-    list: *mut List,
-    item: *mut ListItem,
+    pub(crate) list: *mut List,
+    pub(crate) item: *mut ListItem,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ConversionPartial {
-    stage: i32,
-    partial: *mut Partial,
+    pub(crate) stage: i32,
+    pub(crate) partial: *mut Partial,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ConversionArguments {
-    argument: *mut Value,
-    argv: *mut Value,
-    todo: usize,
+    pub(crate) argument: *mut Value,
+    pub(crate) argv: *mut Value,
+    pub(crate) todo: usize,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub union ConversionPayload {
-    dict: ConversionDict,
-    list: ConversionList,
-    partial: ConversionPartial,
-    arguments: ConversionArguments,
+    pub(crate) dict: ConversionDict,
+    pub(crate) list: ConversionList,
+    pub(crate) partial: ConversionPartial,
+    pub(crate) arguments: ConversionArguments,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ConversionValue {
-    kind: i32,
-    value: *mut Value,
-    copy_id: i32,
-    data: ConversionPayload,
+    pub(crate) kind: i32,
+    pub(crate) value: *mut Value,
+    pub(crate) copy_id: i32,
+    pub(crate) data: ConversionPayload,
 }
 #[repr(C)]
 pub struct CodecHost {
@@ -1995,6 +1993,7 @@ pub struct CodecHost {
     stack: unsafe extern "C" fn(*const c_void, *mut usize) -> *const ConversionValue,
     path: unsafe extern "C" fn(i32, i32, *const u8) -> *const u8,
     translate: unsafe extern "C" fn(*const u8) -> *const u8,
+    types: *const *const List,
 }
 #[inline]
 fn codecs<'a>(e: &'a EvaluatorFrame<'_>) -> &'a CodecHost {
@@ -2175,7 +2174,13 @@ unsafe fn encode_result<const KIND: i32>(
                 1 => c":echo argument",
                 _ => c"encode_tv2json() argument",
             };
-            let result = (host.encode)(KIND, &mut array, tv, label.as_ptr().cast());
+            let result = encoding::encode(
+                e,
+                ptr::addr_of_mut!(array).cast(),
+                tv,
+                label.as_ptr().cast(),
+                KIND,
+            );
             if KIND == 2 {
                 if result == 0 {
                     garray::clear(e.values().array, &mut array);
@@ -2435,9 +2440,9 @@ parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ScriptContext {
-    id: i32,
-    sequence: i32,
-    line: i32,
+    pub(crate) id: i32,
+    pub(crate) sequence: i32,
+    pub(crate) line: i32,
     channel: u64,
 }
 parser!(eval_to_string_safe, (e, source:*mut u8, sandbox:bool, simple:bool)->*mut u8, {
@@ -2737,7 +2742,6 @@ pub unsafe extern "C" fn reovim_parser_layout(out: *mut usize, capacity: usize) 
         offset_of!(ParserHost, tty_value),
         offset_of!(ParserHost, option_value),
         offset_of!(ParserHost, option_hidden),
-        offset_of!(ParserHost, method),
         offset_of!(ParserHost, make_partial),
         offset_of!(ParserHost, key_error),
         offset_of!(ParserHost, conversion_type),
@@ -2791,6 +2795,7 @@ pub unsafe extern "C" fn reovim_parser_layout(out: *mut usize, capacity: usize) 
         offset_of!(CodecHost, stack),
         offset_of!(CodecHost, path),
         offset_of!(CodecHost, translate),
+        offset_of!(CodecHost, types),
         size_of::<ContinuationHost>(),
         core::mem::align_of::<ContinuationHost>(),
         offset_of!(ContinuationHost, parser),
@@ -2850,4 +2855,80 @@ pub unsafe extern "C" fn reovim_parser_layout(out: *mut usize, capacity: usize) 
         }
     }
     LAYOUT.len()
+}
+parser!(f_string,(e,args:*mut Value,ret:*mut Value)->(),{
+    unsafe {(*ret).kind=STRING;(*ret).data.string=encode_tv2string(e,args,ptr::null_mut());}
+});
+parser_export!(f_string,reovim_f_string,(args:*mut Value,ret:*mut Value)->());
+
+parser!(eval_method,(e,arg:*mut *mut u8,ret:*mut Value,context:*mut EvalArg,verbose:bool)->i32,{
+ unsafe{
+  let evaluate=evaluating(context);*arg=(*arg).add(2);let mut base=*ret;(*ret).kind=UNKNOWN;
+  let mut name=*arg;let mut lua=ptr::null_mut();let mut alias=ptr::null_mut();
+  let len=if std::ffi::CStr::from_ptr(name.cast()).to_bytes().starts_with(b"v:lua."){
+   lua=name.add(6);*arg=crate::text::reovim_text_skipwhite(skip_luafunc_name(e,lua).cast_mut());(*arg).offset_from(lua) as i32
+  }else{let n=get_name_len(e,arg.cast(),&mut alias,evaluate,true);if !alias.is_null(){name=alias;}n};
+  let mut len=len;let mut owned=ptr::null_mut();let mut result=1;
+  if len<=0{if verbose{if lua.is_null(){(e.values().message)(c"E260: Missing name after ->".as_ptr().cast());}else{(e.values().string_error)(e.invexpr,name);}}result=0;}
+  else{
+   *arg=crate::text::reovim_text_skipwhite(*arg);let mut paren=*arg;while *paren!=0 && *paren!=b'('{paren=paren.add(1);}
+   if **arg!=b'(' && lua.is_null() && alias.is_null() && *paren==b'('{
+    *arg=name;*paren=0;let mut reference=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}};
+    if eval7(e,arg,&mut reference,context,false)==0{*arg=name.add(len as usize);result=0;}
+    else if *crate::text::reovim_text_skipwhite(*arg)!=0{if verbose{(e.values().string_error)(e.trailing_arg,*arg);}result=0;}
+    else if reference.kind==FUNC && !reference.data.string.is_null(){name=reference.data.string;reference.data.string=ptr::null_mut();owned=name;len=garray::string_len(name) as i32;}
+    else if reference.kind==PARTIAL && !reference.data.pointer.is_null(){
+     let partial=reference.data.pointer.cast::<Partial>();
+     if (*partial).argc>0 || !(*partial).dict.is_null(){if verbose{(e.values().message)(c"E1265: Cannot use a partial here".as_ptr().cast());}result=0;}
+     else{let source=(e.expression.partial_name)(partial.cast());name=duplicate(e.values(),source,garray::string_len(source));owned=name;if name.is_null(){result=0;name= *arg;}else{len=garray::string_len(name) as i32;}}
+    }else{if verbose{(e.values().string_error)(c"E1085: Not a callable type: %s".as_ptr().cast(),name);}result=0;}
+    clear_value(e.values(),&mut reference);*paren=b'(';
+   }
+   if result==1{
+    if **arg!=b'('{if verbose{(e.values().string_error)(c"E107: Missing parentheses: %s".as_ptr().cast(),name);}result=0;}
+    else if matches!(*(*arg).sub(1),b' '|b'\t'){if verbose{(e.values().message)(c"E274: No white space allowed before parenthesis".as_ptr().cast());}result=0;}
+    else if !lua.is_null(){if evaluate{let partial=(e.lua_partial)();(*ret).kind=PARTIAL;(*ret).data.pointer=partial.cast();(*partial).refs+=1;}result=call_func_rettv(e,arg,context,ret,evaluate,ptr::null_mut(),&mut base,lua);}
+    else{result=eval_func(e,arg,context,name,len,ret,i32::from(evaluate),&mut base);}
+   }
+  }
+  if evaluate{clear_value(e.values(),&mut base);}(e.values().free)(owned.cast());if !alias.is_null(){(e.values().free)(alias.cast());}result
+ }
+});
+parser_export!(eval_method,reovim_eval_method,(arg:*mut *mut u8,ret:*mut Value,context:*mut EvalArg,verbose:bool)->i32);
+
+parser!(f_slice,(e,args:*mut Value,ret:*mut Value)->(),{
+ unsafe{if check_can_index(e,args,true,false)!=1{return;}value_copy(e.values(),args,ret);let second=if (*args.add(2)).kind==UNKNOWN{ptr::null_mut()}else{args.add(2)};eval_index_inner(e,ret,true,args.add(1),second,true,ptr::null(),0,false);}
+});
+parser_export!(f_slice,reovim_f_slice,(args:*mut Value,ret:*mut Value)->());
+
+/// # Safety
+/// Native blob and input slice remain live for this append operation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_encode_blob_write(
+    host: *const EvaluatorHost,
+    data: *mut c_void,
+    buffer: *const u8,
+    length: usize,
+) -> i32 {
+    unsafe {
+        let value = &*(*(*host).expression).value;
+        crate::garray::reovim_ga_concat_len(
+            value.array,
+            ptr::addr_of_mut!((*data.cast::<Blob>()).array),
+            buffer,
+            length,
+        );
+        length as i32
+    }
+}
+
+pub mod encoding;
+
+pub(super) unsafe fn encode_messagepack(
+    e: &EvaluatorFrame<'_>,
+    packer: *mut PackerBuffer,
+    value: *mut Value,
+    label: *const u8,
+) -> i32 {
+    unsafe { encoding::encode(e, packer.cast(), value, label, 3) }
 }

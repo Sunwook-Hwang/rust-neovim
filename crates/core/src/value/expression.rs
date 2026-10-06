@@ -893,21 +893,21 @@ expression!(f_reverse, reovim_f_reverse, (e: *const ExpressionHost, args: *mut V
 });
 #[repr(C)]
 pub struct Partial {
-    refs: i32,
+    pub(crate) refs: i32,
     copy_id: i32,
-    name: *mut u8,
+    pub(crate) name: *mut u8,
     func: *mut c_void,
     auto: bool,
-    argc: i32,
-    argv: *mut Value,
-    dict: *mut Dict,
+    pub(crate) argc: i32,
+    pub(crate) argv: *mut Value,
+    pub(crate) dict: *mut Dict,
 }
 #[repr(C)]
 pub struct DictWatcher {
     callback: Callback,
     pattern: *mut u8,
     len: usize,
-    node: Queue,
+    pub(super) node: Queue,
     busy: bool,
     needs_free: bool,
 }
@@ -1543,3 +1543,15 @@ pub unsafe extern "C" fn reovim_expression_layout(out: *mut usize, capacity: usi
     }
     LAYOUT.len()
 }
+
+expression!(f_extend, reovim_f_extend, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {unsafe {extend(e,args,ret,c"extend() argument".as_ptr().cast_mut().cast(),false);}});
+
+expression!(f_extendnew, reovim_f_extendnew, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {unsafe {extend(e,args,ret,c"extendnew() argument".as_ptr().cast_mut().cast(),true);}});
+
+expression!(f_filter, reovim_f_filter, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {unsafe {filter_map(e,args,ret,0);}});
+
+expression!(f_map, reovim_f_map, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {unsafe {filter_map(e,args,ret,1);}});
+
+expression!(f_mapnew, reovim_f_mapnew, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {unsafe {filter_map(e,args,ret,2);}});
+
+expression!(f_foreach, reovim_f_foreach, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {unsafe {filter_map(e,args,ret,3);}});

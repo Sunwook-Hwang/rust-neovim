@@ -12,6 +12,8 @@ pub struct ApiArray {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub union ApiData {
+    pub floating: f64,
+    pub lua_ref: i32,
     pub boolean: bool,
     pub integer: i64,
     pub array: ApiArray,

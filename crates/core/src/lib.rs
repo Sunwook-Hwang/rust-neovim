@@ -1,13 +1,20 @@
 //! Incremental replacements for Neovim's C core. The C ABI stays unchanged.
 
+pub mod allocation;
+pub mod codec;
 pub mod command;
 pub mod completion;
 pub mod format;
+mod foundations;
+pub mod fuzzy;
 pub mod grapheme;
 pub mod grid;
 pub mod hashtab;
 pub mod highlight;
+pub mod input;
 pub mod keycodes;
+pub mod lua;
+pub mod maps;
 pub mod options;
 pub mod paths;
 pub mod regex;
@@ -90,6 +97,7 @@ mod tests {
 
 pub mod garray;
 pub mod value;
+pub mod viml;
 
 pub mod cursor;
 
@@ -108,3 +116,5 @@ pub mod compositor;
 pub mod drawline;
 
 pub mod statusline;
+
+pub mod profile;

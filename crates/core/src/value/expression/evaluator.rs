@@ -1,7 +1,44 @@
 //! Expression evaluation keeps C storage and services but owns parsing/control in Rust.
 //! Calls and C-owned mutable state remain on Neovim's main thread.
 use super::*;
+pub mod buffer_builtins;
+pub mod capture;
+pub mod channel_builtins;
+pub mod completion;
+pub mod context_builtins;
+pub mod cursor;
+pub mod datetime;
+pub mod debugger;
+pub mod environment;
+pub mod features;
+pub mod gc;
+pub mod input_builtins;
+pub mod iteration;
+pub mod job_environment;
+pub mod job_start;
+pub mod lifecycle;
+pub mod lvalue;
+pub mod message;
 pub mod parser;
+pub mod position;
+pub mod prompt;
+pub mod provider;
+pub mod region_builtins;
+pub mod registers;
+pub mod remaining_builtins;
+pub mod rpc_builtins;
+pub mod screen_builtins;
+pub mod search_builtins;
+pub mod services;
+pub mod spell_builtins;
+pub mod syntax_builtins;
+pub mod system;
+pub mod text_builtins;
+pub mod timer;
+pub mod userfunc;
+pub mod vars;
+pub mod viewport_builtins;
+pub mod wait_builtin;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct EvalArg {
@@ -23,9 +60,9 @@ impl EvalArg {
 #[repr(C)]
 pub struct EvaluatorHost {
     continuation: *const parser::ContinuationHost,
-    expression: *const ExpressionHost,
+    pub(crate) expression: *const ExpressionHost,
     compat_table: *mut HashTable,
-    global_dict: *mut Dict,
+    pub(crate) global_dict: *mut Dict,
     vim_dict: *mut Dict,
     scope_dict: unsafe extern "C" fn(i32) -> *mut Dict,
     scope_item: unsafe extern "C" fn(i32) -> *mut DictItem,
@@ -88,7 +125,7 @@ pub struct EvaluatorHost {
     eval_string: unsafe extern "C" fn(*mut *mut u8, *mut Value, bool, bool) -> i32,
     interp_expr: unsafe extern "C" fn(*mut u8, *mut GArray, bool) -> *mut u8,
     script_name_prefix: unsafe extern "C" fn(*const u8) -> i32,
-    set_ref_item: unsafe extern "C" fn(*mut Value, i32, *mut *mut c_void, *mut *mut c_void) -> bool,
+    gc: *const gc::GcHost,
     double_semicolon: *const u8,
     invarg: *const u8,
     callback_depth: *mut i32,
@@ -1077,17 +1114,17 @@ evaluation!(typval2string, reovim_typval2string, (e: *const EvaluatorHost, tv: *
 #[repr(C)]
 pub struct FuncExec {
     argv_func: Option<unsafe extern "C" fn(i32, *mut Value, i32, *mut c_void) -> i32>,
-    firstline: i32,
-    lastline: i32,
+    pub(crate) firstline: i32,
+    pub(crate) lastline: i32,
     doesrange: *mut bool,
     evaluate: bool,
-    partial: *mut Partial,
-    selfdict: *mut Dict,
+    pub(crate) partial: *mut Partial,
+    pub(crate) selfdict: *mut Dict,
     basetv: *mut Value,
     found_var: bool,
 }
 impl FuncExec {
-    const fn evaluated() -> Self {
+    pub(crate) const fn evaluated() -> Self {
         Self {
             argv_func: None,
             firstline: 0,
@@ -2594,7 +2631,7 @@ evaluation!(set_ref_in_callback, reovim_set_ref_in_callback, (e: *const Evaluato
                 let mut tv = core::mem::MaybeUninit::<Value>::uninit();
                 (*tv.as_mut_ptr()).kind = PARTIAL;
                 (*tv.as_mut_ptr()).data.pointer = (*callback).data.pointer;
-                (e.set_ref_item)(tv.as_mut_ptr(), copy_id, hash_stack, list_stack)
+                gc::reovim_gc_item(e.gc, tv.as_mut_ptr(), copy_id, hash_stack.cast(), list_stack.cast())
             }
             _ => std::process::abort(),
         }
@@ -2618,7 +2655,7 @@ evaluation!(set_ref_in_callback_reader, reovim_set_ref_in_callback_reader, (e: *
             let mut tv = core::mem::MaybeUninit::<Value>::uninit();
             (*tv.as_mut_ptr()).kind = DICT;
             (*tv.as_mut_ptr()).data.dict = (*reader).dict;
-            (e.set_ref_item)(tv.as_mut_ptr(), copy_id, hash_stack, list_stack)
+            gc::reovim_gc_item(e.gc, tv.as_mut_ptr(), copy_id, hash_stack.cast(), list_stack.cast())
         }
     }
 });
@@ -3274,6 +3311,7 @@ evaluation!(f_luaeval, reovim_f_luaeval, (e: *const EvaluatorHost, args: *mut Va
     }
 });
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Position {
     line: i32,
     column: i32,
@@ -3936,12 +3974,12 @@ evaluation!(f_json_decode, reovim_f_json_decode, (e: *const EvaluatorHost, args:
 });
 #[repr(C)]
 pub struct PackerBuffer {
-    start: *mut u8,
-    position: *mut u8,
-    end: *mut u8,
-    data: *mut c_void,
-    number: i64,
-    flush: unsafe extern "C" fn(*mut PackerBuffer),
+    pub(crate) start: *mut u8,
+    pub(crate) position: *mut u8,
+    pub(crate) end: *mut u8,
+    pub(crate) data: *mut c_void,
+    pub(crate) number: i64,
+    pub(crate) flush: unsafe extern "C" fn(*mut PackerBuffer),
 }
 evaluation!(f_msgpackdump, reovim_f_msgpackdump, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: packer buffer ownership transfers to blob or is released after list encoding.
@@ -3958,7 +3996,7 @@ evaluation!(f_msgpackdump, reovim_f_msgpackdump, (e: *const EvaluatorHost, args:
         while !item.is_null() {
             (e.format_index)(buf.as_mut_ptr(), buf.len(), msg, index);
             index = index.wrapping_add(1);
-            if (e.encode_mpack)(&mut packer, ptr::addr_of_mut!((*item).value), buf.as_ptr()) == 0 {
+            if parser::encode_messagepack(e, &mut packer, ptr::addr_of_mut!((*item).value), buf.as_ptr()) == 0 {
                 break;
             }
             item = (*item).next;
@@ -5025,7 +5063,7 @@ pub unsafe extern "C" fn reovim_evaluator_layout(out: *mut usize, capacity: usiz
         offset_of!(EvaluatorHost, eval_string),
         offset_of!(EvaluatorHost, interp_expr),
         offset_of!(EvaluatorHost, script_name_prefix),
-        offset_of!(EvaluatorHost, set_ref_item),
+        offset_of!(EvaluatorHost, gc),
         offset_of!(EvaluatorHost, double_semicolon),
         offset_of!(EvaluatorHost, invarg),
         offset_of!(EvaluatorHost, callback_depth),
@@ -5297,3 +5335,5 @@ pub unsafe extern "C" fn reovim_evaluator_layout(out: *mut usize, capacity: usiz
     }
     LAYOUT.len()
 }
+
+pub mod builtins;

@@ -1732,3 +1732,19 @@ pub mod marks;
 pub mod indent;
 
 pub mod window;
+
+pub mod decode;
+
+pub mod context;
+
+pub mod control;
+
+pub mod fs;
+
+pub mod deprecated;
+
+pub mod builtin;
+
+pub mod testing;
+
+pub mod headers;

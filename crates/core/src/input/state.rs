@@ -1,0 +1,252 @@
+//! Mode, event-loop and safe-state control preserve native callback order.
+use crate::value::expression::evaluator::{
+    EvaluatorHost,
+    parser::{SavedEvent, reovim_get_v_event, reovim_restore_v_event},
+};
+use crate::value::{ValueHost, reovim_tv_dict_add_str_len, reovim_tv_dict_set_keys_readonly};
+use core::ffi::{CStr, c_void};
+use core::ptr;
+#[repr(C)]
+pub struct VimState {
+    pub check: Option<unsafe extern "C" fn(*mut VimState) -> i32>,
+    pub execute: unsafe extern "C" fn(*mut VimState, i32) -> i32,
+}
+#[repr(C)]
+pub struct Event {
+    pub handler: Option<unsafe extern "C" fn(*mut *mut c_void)>,
+    pub arguments: [*mut c_void; 10],
+}
+#[repr(C)]
+pub struct StateHost {
+    pub values: *const ValueHost,
+    pub evaluator: *const EvaluatorHost,
+    pub events: *const *mut c_void,
+    pub typeahead_length: *const i32,
+    pub typeahead_change: *const i32,
+    pub redraw: *const i32,
+    pub wait_return: *const bool,
+    pub mode: *const i32,
+    pub interrupted: *const bool,
+    pub virtual_operation: *const i32,
+    pub visual_active: *const bool,
+    pub visual_select: *const bool,
+    pub visual_mode: *const i32,
+    pub finish_operation: *const bool,
+    pub restart_visual_select: *const i32,
+    pub ex_mode: *const bool,
+    pub motion_force: *const i32,
+    pub restart_edit: *const i32,
+    pub buffer: *const *mut c_void,
+    pub terminal_offset: usize,
+    pub previous_mode: *mut u8,
+    pub global_busy: *const i32,
+    pub debug_mode: *const bool,
+    pub was_safe: *mut bool,
+    pub event_key: i32,
+    pub mode_changed_event: i32,
+    pub safe_state_event: i32,
+    pub virtual_all: u32,
+    pub virtual_block: u32,
+    pub virtual_insert: u32,
+    pub peek: unsafe extern "C" fn() -> i32,
+    pub get_key: unsafe extern "C" fn() -> i32,
+    pub queue_empty: unsafe extern "C" fn(*mut c_void) -> bool,
+    pub flush: unsafe extern "C" fn(),
+    pub update_screen: unsafe extern "C" fn() -> i32,
+    pub set_cursor: unsafe extern "C" fn(),
+    pub input_get: unsafe extern "C" fn(*mut u8, i32, i32, i32, *mut c_void) -> i32,
+    pub input_available: unsafe extern "C" fn() -> usize,
+    pub end_register: unsafe extern "C" fn(bool),
+    pub sync_undo: unsafe extern "C" fn(),
+    pub log_key: unsafe extern "C" fn(i32),
+    pub queue_get: unsafe extern "C" fn(*mut c_void) -> Event,
+    pub breakcheck: unsafe extern "C" fn(),
+    pub virtual_flags: unsafe extern "C" fn(*mut c_void) -> u32,
+    pub command_one_key: unsafe extern "C" fn() -> bool,
+    pub completion_active: unsafe extern "C" fn() -> bool,
+    pub control_x_pending: unsafe extern "C" fn() -> bool,
+    pub command_overstrike: unsafe extern "C" fn() -> bool,
+    pub has_event: unsafe extern "C" fn(i32) -> bool,
+    pub apply_event: unsafe extern "C" fn(i32, *mut u8, *mut u8, bool, *mut c_void) -> bool,
+    pub stuff_empty: unsafe extern "C" fn() -> bool,
+    pub using_script: unsafe extern "C" fn() -> i32,
+    pub log_safe_transition: unsafe extern "C" fn(bool),
+    pub log_safe_reset: unsafe extern "C" fn(*const u8),
+}
+macro_rules! export {
+    ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $h:ident, $body:block) => {
+        /// # Safety
+        /// Native state, buffers and callbacks must satisfy the original state contract.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name($($arg:$typ,)* host:*const StateHost) -> $ret {
+            unsafe { let $h = &*host; $body }
+        }
+    };
+}
+export!(reovim_state_enter,(state:*mut VimState)->(),h,{
+    'check: loop {
+        let check = if let Some(callback)=(*state).check { callback(state) } else { 1 };
+        if check == 0 { break; }
+        if check == -1 { continue; }
+        loop {
+            let key = loop {
+                if (h.peek)()!=0 || *h.typeahead_length > 0 { break (h.get_key)(); }
+                if !(h.queue_empty)(*h.events) {
+                    (h.flush)();
+                    break h.event_key;
+                }
+                if *h.redraw != 0 && !*h.wait_return && *h.mode & 0x08 == 0 {
+                    (h.update_screen)();
+                    (h.set_cursor)();
+                }
+                (h.flush)();
+                (h.input_get)(ptr::null_mut(),0,-1,*h.typeahead_change,*h.events);
+                if (h.input_available)()==0 && !(h.queue_empty)(*h.events) { break h.event_key; }
+            };
+            if key == h.event_key { (h.end_register)(true);(h.sync_undo)(); }
+            (h.log_key)(key);
+            let result = ((*state).execute)(state,key);
+            if result == 0 { break 'check; }
+            if result != -1 { continue 'check; }
+        }
+    }
+});
+export!(reovim_state_handle_k_event,()->(),h,{
+    loop {
+        let mut event = (h.queue_get)(*h.events);
+        if let Some(handler)=event.handler { handler(event.arguments.as_mut_ptr()); }
+        if (h.queue_empty)(*h.events) { return; }
+        (h.breakcheck)();
+        if (h.input_available)()!=0 || *h.interrupted { return; }
+    }
+});
+export!(reovim_virtual_active,(window:*mut c_void)->bool,h,{
+    if *h.virtual_operation != -1 { return *h.virtual_operation != 0; }
+    if *h.mode & 0x80 != 0 { return true; }
+    let flags = (h.virtual_flags)(window);
+    flags == h.virtual_all || (flags & h.virtual_block != 0 && *h.visual_active && *h.visual_mode==22)
+        || (flags & h.virtual_insert != 0 && *h.mode & 0x10 != 0)
+});
+export!(reovim_get_real_state,()->i32,h,{
+    if *h.mode & 1 != 0 {
+        if *h.visual_active { return if *h.visual_select { 0x40 } else { 0x02 }; }
+        if *h.finish_operation { return 0x04; }
+    }
+    *h.mode
+});
+unsafe fn mode_string(buffer: *mut u8, h: &StateHost) {
+    unsafe {
+        let mut index = 0;
+        let mut push = |byte: u8| {
+            *buffer.add(index) = byte;
+            index += 1;
+        };
+        if *h.mode == 0x2001
+            || *h.mode == 0x3000
+            || *h.mode == 0x4000
+            || (*h.mode & 0x08 != 0 && (h.command_one_key)())
+        {
+            push(b'r');
+            if *h.mode == 0x3000 {
+                push(b'm');
+            } else if *h.mode & 0x08 != 0 {
+                push(b'?');
+            }
+        } else if *h.mode == 0x5000 {
+            push(b'!');
+        } else if *h.mode & 0x10 != 0 {
+            if *h.mode & 0x200 != 0 {
+                push(b'R');
+                push(b'v');
+            } else {
+                push(if *h.mode & 0x100 != 0 { b'R' } else { b'i' });
+            }
+            if (h.completion_active)() {
+                push(b'c');
+            } else if (h.control_x_pending)() {
+                push(b'x');
+            }
+        } else if *h.mode & 0x08 != 0 || *h.ex_mode {
+            push(b'c');
+            if *h.ex_mode {
+                push(b'v');
+            }
+            if *h.mode & 0x08 != 0 && (h.command_overstrike)() {
+                push(b'r');
+            }
+        } else if *h.mode & 0x80 != 0 {
+            push(b't');
+        } else if *h.visual_active {
+            if *h.visual_select {
+                push((*h.visual_mode + 115 - 118) as u8);
+            } else {
+                push(*h.visual_mode as u8);
+                if *h.restart_visual_select != 0 {
+                    push(b's');
+                }
+            }
+        } else {
+            push(b'n');
+            if *h.finish_operation {
+                push(b'o');
+                push(*h.motion_force as u8);
+            } else if !(*(*h.buffer)
+                .cast::<u8>()
+                .add(h.terminal_offset)
+                .cast::<*mut c_void>())
+            .is_null()
+            {
+                push(b't');
+                if *h.restart_edit == 73 {
+                    push(b'T');
+                }
+            } else if [73, 82, 86].contains(&*h.restart_edit) {
+                push(b'i');
+                push(*h.restart_edit as u8);
+            }
+        }
+        *buffer.add(index) = 0;
+    }
+}
+export!(reovim_get_mode,(buffer:*mut u8)->(),h,{mode_string(buffer,h);});
+export!(reovim_may_trigger_modechanged,()->(),h,{
+    if !(h.has_event)(h.mode_changed_event) || *h.interrupted { return; }
+    let mut mode = [0u8;4];
+    mode_string(mode.as_mut_ptr(),h);
+    let current = CStr::from_ptr(mode.as_ptr().cast()).to_bytes();
+    let previous = CStr::from_ptr(h.previous_mode.cast()).to_bytes();
+    if current == previous { return; }
+    let mut saved:SavedEvent = core::mem::zeroed();
+    let event = reovim_get_v_event(h.evaluator,&mut saved);
+    reovim_tv_dict_add_str_len(h.values,event,c"new_mode".as_ptr().cast(),8,mode.as_ptr(),-1);
+    reovim_tv_dict_add_str_len(h.values,event,c"old_mode".as_ptr().cast(),8,h.previous_mode,-1);
+    reovim_tv_dict_set_keys_readonly(h.values,event);
+    let mut pattern = [0u8;8];
+    ptr::copy_nonoverlapping(h.previous_mode,pattern.as_mut_ptr(),previous.len());
+    pattern[previous.len()]=b':';
+    ptr::copy_nonoverlapping(mode.as_ptr(),pattern.as_mut_ptr().add(previous.len()+1),current.len());
+    (h.apply_event)(h.mode_changed_event,pattern.as_mut_ptr(),ptr::null_mut(),false,*h.buffer);
+    ptr::copy_nonoverlapping(mode.as_ptr(),h.previous_mode,current.len()+1);
+    reovim_restore_v_event(h.evaluator,event,&mut saved);
+});
+unsafe fn safe_now(h: &StateHost) -> bool {
+    unsafe {
+        (h.stuff_empty)()
+            && *h.typeahead_length == 0
+            && (h.using_script)() == 0
+            && *h.global_busy == 0
+            && !*h.debug_mode
+    }
+}
+export!(reovim_is_safe_now,()->bool,h,{safe_now(h)});
+export!(reovim_may_trigger_safestate,(safe:bool)->(),h,{
+    let is_safe = safe && safe_now(h);
+    if *h.was_safe != is_safe { (h.log_safe_transition)(is_safe); }
+    if is_safe { (h.apply_event)(h.safe_state_event,ptr::null_mut(),ptr::null_mut(),false,*h.buffer); }
+    *h.was_safe = is_safe;
+});
+export!(reovim_state_no_longer_safe,(reason:*const u8)->(),h,{
+    if *h.was_safe && !reason.is_null() { (h.log_safe_reset)(reason); }
+    *h.was_safe = false;
+});
+export!(reovim_get_was_safe_state,()->bool,h,{*h.was_safe});

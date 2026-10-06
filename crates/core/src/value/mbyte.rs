@@ -26,8 +26,8 @@ pub struct Position {
 }
 #[repr(C)]
 pub struct Conversion {
-    kind: i32,
-    factor: i32,
+    pub(crate) kind: i32,
+    pub(crate) factor: i32,
     fd: *mut c_void,
     fail: bool,
 }
@@ -1080,4 +1080,143 @@ pub unsafe extern "C" fn reovim_mbyte_layout(out: *mut usize, capacity: usize) -
         }
     }
     DATA.len()
+}
+
+unsafe fn encoding_name(h: &MbyteHost, index: i32) -> *mut u8 {
+    unsafe {
+        if index >= h.encodings_len as i32 {
+            ptr::null_mut()
+        } else {
+            (*h.encodings.add(index as usize)).name.cast_mut()
+        }
+    }
+}
+export!(reovim_get_encoding_name,encoding_name,(index:i32)->*mut u8);
+unsafe fn previous_pointer(h: &MbyteHost, base: *mut u8, text: *mut u8) -> *mut u8 {
+    unsafe {
+        if text > base {
+            text.sub(utf_head_off(h, base, text.sub(1)) as usize + 1)
+        } else {
+            text
+        }
+    }
+}
+export!(reovim_mb_prevptr,previous_pointer,(base:*mut u8,text:*mut u8)->*mut u8);
+unsafe fn lowercase(h: &MbyteHost, character: i32) -> bool {
+    unsafe { mb_toupper(h, character) != character }
+}
+unsafe fn uppercase(h: &MbyteHost, character: i32) -> bool {
+    unsafe { mb_tolower(h, character) != character }
+}
+unsafe fn alphabetic(h: &MbyteHost, character: i32) -> bool {
+    unsafe { lowercase(h, character) || uppercase(h, character) }
+}
+export!(reovim_mb_islower,lowercase,(character:i32)->bool);
+export!(reovim_mb_isupper,uppercase,(character:i32)->bool);
+export!(reovim_mb_isalpha,alphabetic,(character:i32)->bool);
+/// # Safety
+/// The comparator's two slots address nonempty lists with numeric first items.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_tv_nr_compare(left: *const c_void, right: *const c_void) -> i32 {
+    unsafe {
+        let a = (*(**left.cast::<*const List>()).first).value.data.number;
+        let b = (*(**right.cast::<*const List>()).first).value.data.number;
+        if a == b {
+            0
+        } else if a > b {
+            1
+        } else {
+            -1
+        }
+    }
+}
+
+pub type WideToBytes = unsafe extern "C" fn(*const u16, i32, *mut u8, i32) -> i32;
+pub type BytesToWide = unsafe extern "C" fn(*const u8, i32, *mut u16, i32) -> i32;
+pub type ConversionError = unsafe extern "C" fn() -> i32;
+/// # Safety
+/// Native UTF-16 input, OS conversion service and allocation ownership are valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_utf16_to_utf8(
+    input: *const u16,
+    length: i32,
+    output: *mut *mut u8,
+    convert: WideToBytes,
+    error: ConversionError,
+    host: *const crate::allocation::AllocationHost,
+) -> i32 {
+    unsafe {
+        let count = convert(input, length, ptr::null_mut(), 0);
+        if count == 0 {
+            *output = ptr::null_mut();
+            return error();
+        }
+        *output = crate::allocation::reovim_xmalloc(count as usize + 1, host).cast();
+        let actual = convert(input, length, *output, count);
+        if actual == 0 {
+            crate::allocation::reovim_xfree((*output).cast(), host);
+            *output = ptr::null_mut();
+            return error();
+        }
+        *(*output).add(actual as usize) = 0;
+        0
+    }
+}
+/// # Safety
+/// Native byte input, Windows conversion service and allocation ownership are valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_utf8_to_utf16(
+    input: *const u8,
+    length: i32,
+    output: *mut *mut u16,
+    convert: BytesToWide,
+    error: ConversionError,
+    host: *const crate::allocation::AllocationHost,
+) -> i32 {
+    unsafe {
+        let count = convert(input, length, ptr::null_mut(), 0);
+        if count == 0 {
+            *output = ptr::null_mut();
+            return error();
+        }
+        *output = crate::allocation::reovim_xmalloc(
+            core::mem::size_of::<u16>() * (count as usize + 1),
+            host,
+        )
+        .cast();
+        let actual = convert(input, length, *output, count);
+        if actual == 0 {
+            crate::allocation::reovim_xfree((*output).cast(), host);
+            *output = ptr::null_mut();
+            return error();
+        }
+        *(*output).add(actual as usize) = 0;
+        0
+    }
+}
+/// # Safety
+/// Both strings and native comparison/decomposition callbacks are valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_mb_strcmp_ic(
+    ignore_case: bool,
+    left: *const u8,
+    right: *const u8,
+    flags: i32,
+    decompose: crate::text_unicode::Decompose,
+    compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
+) -> i32 {
+    unsafe {
+        if ignore_case {
+            crate::text_unicode::reovim_text_utf_compare(
+                left,
+                right,
+                i32::MAX as usize,
+                i32::MAX as usize,
+                flags,
+                decompose,
+            )
+        } else {
+            compare(left, right)
+        }
+    }
 }

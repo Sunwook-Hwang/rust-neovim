@@ -123,9 +123,24 @@ pub unsafe extern "C" fn reovim_hash_lookup(
     hash: usize,
     removed: *const u8,
 ) -> *mut HashItem {
+    unsafe { lookup::<false>(array, mask, key, len, hash, removed, core::ptr::null()) }
+}
+
+unsafe fn lookup<const DEBUG: bool>(
+    array: *mut HashItem,
+    mask: usize,
+    key: *const u8,
+    len: usize,
+    hash: usize,
+    removed: *const u8,
+    debug: *const HashDebug,
+) -> *mut HashItem {
     // SAFETY: the caller supplies the array, live strings and tombstone.
     // Use raw pointers throughout; the table's ownership remains in C.
     unsafe {
+        if DEBUG {
+            *(*debug).lookups = (*(*debug).lookups).wrapping_add(1);
+        }
         let mut index = hash & mask;
         let mut item = array.add(index);
         if (*item).key.is_null() {
@@ -144,6 +159,9 @@ pub unsafe extern "C" fn reovim_hash_lookup(
 
         let mut perturb = hash;
         loop {
+            if DEBUG {
+                *(*debug).perturbs = (*(*debug).perturbs).wrapping_add(1);
+            }
             index = index.wrapping_mul(5).wrapping_add(perturb).wrapping_add(1);
             item = array.add(index & mask);
             if (*item).key.is_null() {
@@ -209,3 +227,285 @@ pub unsafe extern "C" fn reovim_hash_find_len(
         reovim_hash_lookup(array, mask, key, len, hash, removed)
     }
 }
+
+/// Allocation and diagnostics for the native dictionary table.
+#[repr(C)]
+pub struct HashDebug {
+    pub lookups: *mut u64,
+    pub perturbs: *mut u64,
+    pub diagnose: unsafe extern "C" fn(i32),
+    pub print: unsafe extern "C" fn(i64, i64, i64),
+}
+#[repr(C)]
+pub struct HashHost {
+    pub calloc: unsafe extern "C" fn(usize, usize) -> *mut core::ffi::c_void,
+    pub free: unsafe extern "C" fn(*mut core::ffi::c_void),
+    pub duplicate: unsafe extern "C" fn(*const u8),
+    pub removed: *const u8,
+    pub debug: *const HashDebug,
+}
+
+/// # Safety
+/// Native storage, exclusive state and host services obey this function's ownership contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_hash_clear(table: *mut HashTable, host: *const HashHost) {
+    unsafe {
+        let h = &*host;
+        if (*table).array != core::ptr::addr_of_mut!((*table).smallarray).cast() {
+            (h.free)((*table).array.cast());
+        }
+    }
+}
+/// # Safety
+/// Native storage, exclusive state and host services obey this function's ownership contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_hash_clear_all(
+    table: *mut HashTable,
+    offset: u32,
+    host: *const HashHost,
+) {
+    unsafe {
+        let h = &*host;
+        let mut remaining = (*table).used;
+        let mut item = (*table).array;
+        while remaining != 0 {
+            let key = (*item).key;
+            if !key.is_null() && key != h.removed {
+                (h.free)(key.sub(offset as usize).cast_mut().cast());
+                remaining -= 1;
+            }
+            item = item.add(1);
+        }
+        reovim_hash_clear(table, h);
+    }
+}
+/// # Safety
+/// Native storage, exclusive state and host services obey this function's ownership contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_hash_may_resize(
+    table: *mut HashTable,
+    minimum: usize,
+    host: *const HashHost,
+) {
+    unsafe {
+        let h = &*host;
+        if (*table).locked > 0 {
+            return;
+        }
+        if !h.debug.is_null() {
+            let d = &*h.debug;
+            if (*table).used > (*table).filled {
+                (d.diagnose)(0);
+            }
+            if (*table).filled > (*table).mask {
+                (d.diagnose)(1);
+            }
+        }
+        let small = core::ptr::addr_of_mut!((*table).smallarray).cast::<HashItem>();
+        let old_size = (*table).mask + 1;
+        let needed = if minimum == 0 {
+            if (*table).filled < 15 && (*table).array == small {
+                return;
+            }
+            if (*table).filled.wrapping_mul(3) < old_size.wrapping_mul(2)
+                && (*table).used > old_size / 5
+            {
+                return;
+            }
+            (*table)
+                .used
+                .wrapping_mul(if (*table).used > 1000 { 2 } else { 4 })
+        } else {
+            minimum.max((*table).used).wrapping_mul(3).wrapping_add(1) / 2
+        };
+        let mut new_size = 16usize;
+        while new_size < needed {
+            new_size = new_size.wrapping_shl(1);
+            assert_ne!(new_size, 0);
+        }
+        if new_size != 16
+            && new_size == old_size
+            && (*table).filled.wrapping_mul(3) < old_size.wrapping_mul(2)
+        {
+            return;
+        }
+        let mut saved = core::mem::MaybeUninit::<[HashItem; 16]>::uninit();
+        let old = if new_size == 16 && (*table).array == small {
+            let temporary = saved.as_mut_ptr().cast::<HashItem>();
+            core::ptr::copy_nonoverlapping(small, temporary, 16);
+            temporary
+        } else {
+            (*table).array
+        };
+        let new = if new_size == 16 {
+            small.write_bytes(0, 16);
+            small
+        } else {
+            (h.calloc)(new_size, core::mem::size_of::<HashItem>()).cast::<HashItem>()
+        };
+        let mask = new_size - 1;
+        let mut remaining = (*table).used;
+        let mut item = old;
+        while remaining != 0 {
+            if !(*item).key.is_null() && (*item).key != h.removed {
+                let mut index = (*item).hash & mask;
+                let mut destination = new.add(index);
+                if !(*destination).key.is_null() {
+                    let mut perturb = (*item).hash;
+                    loop {
+                        index = index.wrapping_mul(5).wrapping_add(perturb).wrapping_add(1);
+                        destination = new.add(index & mask);
+                        if (*destination).key.is_null() {
+                            break;
+                        }
+                        perturb >>= 5;
+                    }
+                }
+                core::ptr::copy_nonoverlapping(item, destination, 1);
+                remaining -= 1;
+            }
+            item = item.add(1);
+        }
+        if (*table).array != small {
+            (h.free)((*table).array.cast());
+        }
+        (*table).array = new;
+        (*table).mask = mask;
+        (*table).filled = (*table).used;
+        (*table).changed = (*table).changed.wrapping_add(1);
+    }
+}
+/// # Safety
+/// Native storage, exclusive state and host services obey this function's ownership contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_hash_add_item_full(
+    table: *mut HashTable,
+    item: *mut HashItem,
+    key: *const u8,
+    hash: usize,
+    host: *const HashHost,
+) {
+    unsafe {
+        let h = &*host;
+        reovim_hash_add_item(table, item, key, hash);
+        reovim_hash_may_resize(table, 0, h);
+    }
+}
+/// # Safety
+/// Native storage, exclusive state and host services obey this function's ownership contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_hash_remove_full(
+    table: *mut HashTable,
+    item: *mut HashItem,
+    host: *const HashHost,
+) {
+    unsafe {
+        let h = &*host;
+        reovim_hash_remove(table, item, h.removed);
+        reovim_hash_may_resize(table, 0, h);
+    }
+}
+/// # Safety
+/// Native storage, exclusive state and host services obey this function's ownership contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_hash_unlock_full(table: *mut HashTable, host: *const HashHost) {
+    unsafe {
+        let h = &*host;
+        reovim_hash_unlock(table);
+        reovim_hash_may_resize(table, 0, h);
+    }
+}
+/// # Safety
+/// Native storage, exclusive state and host services obey this function's ownership contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_hash_add(
+    table: *mut HashTable,
+    key: *mut u8,
+    host: *const HashHost,
+) -> i32 {
+    unsafe {
+        let h = &*host;
+        let hash = crate::reovim_hash_hash(key);
+        let length = core::ffi::CStr::from_ptr(key.cast()).count_bytes();
+        let item = reovim_hash_lookup_host((*table).array, (*table).mask, key, length, hash, h);
+        if !(*item).key.is_null() && (*item).key != h.removed {
+            (h.duplicate)(key);
+            return 0;
+        }
+        reovim_hash_add_item_full(table, item, key, hash, h);
+        1
+    }
+}
+
+/// # Safety
+/// Native table storage, key bytes and optional exclusive debug counters are valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_hash_lookup_host(
+    array: *mut HashItem,
+    mask: usize,
+    key: *const u8,
+    len: usize,
+    hash: usize,
+    host: *const HashHost,
+) -> *mut HashItem {
+    unsafe {
+        let h = &*host;
+        if h.debug.is_null() {
+            lookup::<false>(array, mask, key, len, hash, h.removed, h.debug)
+        } else {
+            lookup::<true>(array, mask, key, len, hash, h.removed, h.debug)
+        }
+    }
+}
+/// # Safety
+/// The optional debug state contains exclusive initialized counters and output service.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_hash_debug_results(host: *const HashHost) {
+    unsafe {
+        let d = (*host).debug;
+        if d.is_null() {
+            return;
+        }
+        let d = &*d;
+        let lookups = *d.lookups;
+        let perturbs = *d.perturbs;
+        (d.print)(
+            lookups as i64,
+            perturbs as i64,
+            perturbs.wrapping_mul(100).checked_div(lookups).unwrap_or(0) as i64,
+        );
+    }
+}
+/// # Safety
+/// Host is the native hash host with its stable tombstone address.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_hash_key_removed(host: *const HashHost) -> *const u8 {
+    unsafe { (*host).removed }
+}
+
+crate::foundations::layout!(
+    reovim_foundations_hashtab_layout,
+    HashHost {
+        calloc,
+        free,
+        duplicate,
+        removed,
+        debug
+    },
+    HashDebug {
+        lookups,
+        perturbs,
+        diagnose,
+        print
+    },
+    HashTable {
+        mask,
+        used,
+        filled,
+        changed,
+        locked,
+        array,
+        smallarray
+    },
+    HashItem { hash, key }
+);

@@ -1,0 +1,661 @@
+//! Register storage remains native-owned; selection, copying and metadata run in Rust.
+use super::InputHost;
+use crate::decoration::ApiString;
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct YankRegister {
+    pub lines: *mut ApiString,
+    pub count: usize,
+    pub motion: i32,
+    pub width: i32,
+    pub timestamp: u64,
+    pub additional: *mut c_void,
+}
+#[repr(C)]
+pub struct BlockDefinition {
+    pub start_spaces: i32,
+    pub end_spaces: i32,
+    pub text_length: i32,
+    pub text: *mut u8,
+    pub remaining_fields: [i32; 10],
+}
+#[repr(C)]
+pub struct RegisterHost {
+    pub input: *const InputHost,
+    pub registers: *mut YankRegister,
+    pub previous: *mut *mut YankRegister,
+    pub empty: *mut YankRegister,
+    pub expression: *mut *mut u8,
+    pub expression_depth: *mut i32,
+    pub command_line: unsafe extern "C" fn(i32, i32, i32, bool) -> *mut u8,
+    pub evaluate: unsafe extern "C" fn(*mut u8, bool, bool) -> *mut u8,
+    pub clipboard: unsafe extern "C" fn(i32, *mut *mut YankRegister, bool) -> bool,
+    pub adjust_clipboard: unsafe extern "C" fn(*mut i32, bool, bool) -> *mut YankRegister,
+    pub cells: unsafe extern "C" fn(*const u8, usize) -> usize,
+    pub digits: unsafe extern "C" fn(*mut *mut u8, bool, i32) -> i32,
+    pub reallocate: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void,
+    pub character_cells: unsafe extern "C" fn(*const u8, i32) -> i32,
+    pub invalid_register: unsafe extern "C" fn(i32),
+    pub set_clipboard: unsafe extern "C" fn(i32, *mut YankRegister),
+    pub set_search: unsafe extern "C" fn(*const u8),
+    pub buffer_number: unsafe extern "C" fn(i32) -> *mut c_void,
+    pub buffer_pattern: unsafe extern "C" fn(*const u8, *const u8, bool, bool, bool) -> i32,
+    pub missing_buffer: unsafe extern "C" fn(i32),
+    pub multiline_error: unsafe extern "C" fn(),
+    pub current_window: *const *mut c_void,
+    pub alternate_number_offset: usize,
+    pub buffer_number_offset: usize,
+    pub values: *const crate::value::ValueHost,
+    pub arrays: *const crate::garray::ArrayHost,
+    pub buffers: *const super::buffer::BufferHost,
+    pub restart_edit: *mut i32,
+    pub options: *const crate::options::OptionHost,
+    pub last_executed: *mut i32,
+    pub last_command: *const *mut u8,
+    pub new_command: *mut *mut u8,
+    pub visual_active: *const bool,
+    pub executing: *mut i32,
+    pub pending_execution_end: *mut bool,
+    pub last_inserted: unsafe extern "C" fn() -> *mut u8,
+    pub execution_error: unsafe extern "C" fn(i32),
+    pub recording: *mut i32,
+    pub recorded: *mut i32,
+    pub recording_name: *mut i32,
+    pub command_height: *const i64,
+    pub ui_messages: unsafe extern "C" fn() -> bool,
+    pub show_mode: unsafe extern "C" fn() -> i32,
+    pub clear_recording_message: unsafe extern "C" fn(),
+    pub recording_event: unsafe extern "C" fn(bool),
+    pub current_buffer: *const *mut c_void,
+    pub filename_offset: usize,
+    pub check_filename: unsafe extern "C" fn() -> i32,
+    pub alternate_filename: unsafe extern "C" fn(bool) -> *mut u8,
+    pub search_pattern: unsafe extern "C" fn() -> *mut u8,
+    pub cursor_filename: unsafe extern "C" fn(i32, i32, *mut i32) -> *mut u8,
+    pub cursor_identifier: unsafe extern "C" fn(*mut *mut u8, i32, *mut i32) -> usize,
+    pub cursor_line: unsafe extern "C" fn() -> *mut u8,
+    pub breakcheck: unsafe extern "C" fn(),
+    pub stuff_inserted: unsafe extern "C" fn(i32, i32, i32) -> i32,
+    pub save_cursor: unsafe extern "C" fn() -> i32,
+    pub delete_characters: unsafe extern "C" fn(i32, i32) -> i32,
+    pub character_count: unsafe extern "C" fn(*const u8) -> i32,
+    pub move_right: unsafe extern "C" fn() -> i32,
+    pub put: unsafe extern "C" fn(i32, *mut YankRegister, i32, i32, i32),
+    pub pointer_cells: unsafe extern "C" fn(*const u8) -> i32,
+    pub outtrans: unsafe extern "C" fn(*const u8, i32, i32, bool) -> i32,
+    pub operator_register_offset: usize,
+    pub beep: unsafe extern "C" fn(),
+    pub yank: unsafe extern "C" fn(*mut c_void, bool, *mut YankRegister, bool),
+    pub yank_event: unsafe extern "C" fn(*mut c_void, *mut YankRegister),
+}
+unsafe extern "C" {
+    fn atoi(text: *const u8) -> i32;
+}
+macro_rules! export {
+    ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $h:ident, $body:block) => {
+        /// # Safety
+        /// Storage and arguments satisfy the corresponding native register contract.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name($($arg:$typ,)*host:*const RegisterHost)->$ret {
+            unsafe {let $h=&*host;$body}
+        }
+    };
+}
+fn index(name: i32) -> i32 {
+    match name {
+        48..=57 => name - 48,
+        97..=122 => name - 97 + 10,
+        65..=90 => name - 65 + 10,
+        45 => 36,
+        42 => 37,
+        43 => 38,
+        _ => -1,
+    }
+}
+pub(super) fn name(index: i32) -> u8 {
+    match index {
+        -1 => 34,
+        0..=9 => (index + 48) as u8,
+        36 => 45,
+        37 => 42,
+        38 => 43,
+        _ => (index + 97 - 10) as u8,
+    }
+}
+unsafe fn empty(register: *const YankRegister) -> bool {
+    unsafe {
+        (*register).lines.is_null()
+            || (*register).count == 0
+            || ((*register).count == 1 && (*register).motion == 0 && (*(*register).lines).size == 0)
+    }
+}
+unsafe fn duplicate(h: &RegisterHost, text: *const u8, length: usize) -> *mut u8 {
+    unsafe {
+        let result = ((*h.input).allocate)(length + 1).cast::<u8>();
+        ptr::copy_nonoverlapping(text, result, length);
+        *result.add(length) = 0;
+        result
+    }
+}
+export!(reovim_get_unname_register,()->i32,h,{if (*h.previous).is_null() {-1} else {(*h.previous).offset_from(h.registers) as i32}});
+export!(reovim_get_y_register,(index:i32)->*mut YankRegister,h,{h.registers.add(index as usize)});
+export!(reovim_get_y_previous,()->*mut YankRegister,h,{*h.previous});
+export!(reovim_set_expr_line,(line:*mut u8)->(),h,{((*h.input).free)((*h.expression).cast());*h.expression=line;});
+export!(reovim_get_expr_register,()->i32,h,{
+    let line=(h.command_line)(61,0,0,true);
+    if line.is_null() {return 0;}
+    if *line==0 {((*h.input).free)(line.cast());} else {reovim_set_expr_line(line,h);}
+    61
+});
+export!(reovim_get_expr_line,()->*mut u8,h,{
+    let expression= *h.expression;if expression.is_null() {return ptr::null_mut();}
+    let copy=duplicate(h,expression,CStr::from_ptr(expression.cast()).count_bytes());
+    if *h.expression_depth>=10 {return copy;}
+    *h.expression_depth+=1;let result=(h.evaluate)(copy,true,false);*h.expression_depth-=1;
+    ((*h.input).free)(copy.cast());result
+});
+export!(reovim_get_expr_line_src,()->*mut u8,h,{
+    if (*h.expression).is_null() {ptr::null_mut()} else {duplicate(h,*h.expression,CStr::from_ptr((*h.expression).cast()).count_bytes())}
+});
+export!(reovim_valid_yank_reg,(register:i32,writing:bool)->bool,_h,{
+    matches!(register,48..=57|65..=90|97..=122|35|34|45|95|42|43)
+        || (!writing && matches!(register,47|46|37|58|61))
+});
+export!(reovim_get_default_register_name,()->i32,h,{let mut name=0;(h.adjust_clipboard)(&mut name,true,false);name});
+export!(reovim_op_reg_iter,(iterator:*const c_void,registers:*const YankRegister,output_name:*mut u8,output:*mut YankRegister,unnamed:*mut bool)->*const c_void,h,{
+    *output_name=0;
+    let mut current=if iterator.is_null() {registers} else {iterator.cast::<YankRegister>()};
+    while current.offset_from(registers)<37 && empty(current) {current=current.add(1);}
+    if current.offset_from(registers)==37 || empty(current) {return ptr::null();}
+    *output_name=name(current.offset_from(registers) as i32);*output= *current;*unnamed=current== *h.previous;
+    current=current.add(1);
+    while current.offset_from(registers)<37 {if !empty(current) {return current.cast();}current=current.add(1);}
+    ptr::null()
+});
+export!(reovim_op_global_reg_iter,(iterator:*const c_void,name:*mut u8,output:*mut YankRegister,unnamed:*mut bool)->*const c_void,h,{
+    reovim_op_reg_iter(iterator,h.registers,name,output,unnamed,h)
+});
+export!(reovim_op_reg_amount,()->usize,h,{(0..37).filter(|&index|!empty(h.registers.add(index))).count()});
+export!(reovim_op_reg_set,(name:i8,value:YankRegister,unnamed:bool)->bool,h,{
+    let index=index(name as i32);if index== -1 {return false;}
+    let target=h.registers.add(index as usize);reovim_free_register(target,h);*target=value;
+    if unnamed {*h.previous=target;}true
+});
+export!(reovim_op_reg_get,(name:i8)->*const YankRegister,h,{
+    let index=index(name as i32);if index== -1 {ptr::null()} else {h.registers.add(index as usize)}
+});
+export!(reovim_op_reg_set_previous,(name:i8)->bool,h,{
+    let index=index(name as i32);if index== -1 {return false;}*h.previous=h.registers.add(index as usize);true
+});
+export!(reovim_update_yankreg_width,(register:*mut YankRegister)->(),h,{
+    if (*register).motion==2 {
+        let mut width=0usize;
+        for index in 0..(*register).count {let line= *(*register).lines.add(index);width=width.max((h.cells)(line.data,line.size));}
+        debug_assert!(width<=i32::MAX as usize);(*register).width=(*register).width.max(width as i32-1);
+    }
+});
+export!(reovim_get_yank_register,(name:i32,mode:i32)->*mut YankRegister,h,{
+    let mut result=ptr::null_mut();
+    if (mode==0 || mode==2) && (h.clipboard)(name,&mut result,false) {return result;}
+    if mode==2 && matches!(name,42|43) {return h.empty;}
+    if mode!=1 && matches!(name,0|34|42|43) && !(*h.previous).is_null() {return *h.previous;}
+    let index=index(name).max(0);result=h.registers.add(index as usize);
+    if mode==1 {*h.previous=result;}result
+});
+export!(reovim_yank_register_mline,(name:i32,register:*mut *mut YankRegister)->bool,h,{
+    *register=ptr::null_mut();if (name!=0 && !reovim_valid_yank_reg(name,false,h)) || name==95 {return false;}
+    *register=reovim_get_yank_register(name,0,h);(**register).motion==1
+});
+export!(reovim_copy_register,(name:i32)->*mut YankRegister,h,{
+    let source=reovim_get_yank_register(name,0,h);
+    let result=((*h.input).allocate)(core::mem::size_of::<YankRegister>()).cast::<YankRegister>();*result= *source;
+    if (*result).count==0 {(*result).lines=ptr::null_mut();}
+    else {
+        (*result).lines=((*h.input).allocate)((*result).count*core::mem::size_of::<ApiString>()).cast();
+        for index in 0..(*result).count {
+            let line= *(*source).lines.add(index);
+            *(*result).lines.add(index)=if line.data.is_null() {ApiString {data:ptr::null_mut(),size:0}} else {ApiString {data:duplicate(h,line.data,line.size),size:line.size}};
+        }
+    }
+    result
+});
+export!(reovim_shift_delete_registers,(append:bool)->(),h,{
+    reovim_free_register(h.registers.add(9),h);
+    ptr::copy(h.registers.add(1),h.registers.add(2),8);
+    if !append {*h.previous=h.registers.add(1);}(*h.registers.add(1)).lines=ptr::null_mut();
+});
+export!(reovim_clear_registers,()->(),h,{for index in 0..39 {reovim_free_register(h.registers.add(index),h);}});
+export!(reovim_free_register,(register:*mut YankRegister)->(),h,{
+    ((*h.input).free)((*register).additional);(*register).additional=ptr::null_mut();
+    if (*register).lines.is_null() {return;}
+    for index in (0..(*register).count).rev() {
+        let line=(*register).lines.add(index);((*h.input).free)((*line).data.cast());
+        (*line).data=ptr::null_mut();(*line).size=0;
+    }
+    ((*h.input).free)((*register).lines.cast());(*register).lines=ptr::null_mut();
+});
+export!(reovim_prepare_yankreg_from_object,(register:*mut YankRegister,regtype:ApiString,_lines:usize)->bool,h,{
+    (*register).motion=match if regtype.data.is_null() {0} else {*regtype.data} {
+        0=>-1,b'v'|b'c'=>0,b'V'|b'l'=>1,b'b'|22=>2,_=>return false,
+    };
+    (*register).width=0;
+    if regtype.size>1 {
+        if (*register).motion!=2 || !(*regtype.data.add(1)).is_ascii_digit() {return false;}
+        let mut cursor=regtype.data.add(1);(*register).width=(h.digits)(&mut cursor,false,1)-1;
+        if regtype.size>cursor.offset_from(regtype.data) as usize {return false;}
+    }
+    (*register).additional=ptr::null_mut();(*register).timestamp=0;true
+});
+export!(reovim_finish_yankreg_from_object,(register:*mut YankRegister,clipboard_adjust:bool)->(),h,{
+    if (*register).count>0 && (*(*register).lines.add((*register).count-1)).size==0 {
+        if (*register).motion!=0 {
+            if (*register).motion== -1 || clipboard_adjust {(*register).count-=1;}
+            if (*register).motion== -1 {(*register).motion=1;}
+        }
+    } else if (*register).motion== -1 {(*register).motion=0;}
+    reovim_update_yankreg_width(register,h);
+});
+
+export!(reovim_stuff_yank,(name:i32,text:*mut u8)->i32,h,{
+    if name!=0 && !reovim_valid_yank_reg(name,true,h) {((*h.input).free)(text.cast());return 0;}
+    if name==95 {((*h.input).free)(text.cast());return 1;}
+    let length=CStr::from_ptr(text.cast()).count_bytes();
+    let register=reovim_get_yank_register(name,1,h);
+    if matches!(name,65..=90) && !(*register).lines.is_null() {
+        let line=(*register).lines.add((*register).count-1);let total=(*line).size+length;
+        let copy=((*h.input).allocate)(total+1).cast::<u8>();
+        ptr::copy_nonoverlapping((*line).data,copy,(*line).size);
+        ptr::copy_nonoverlapping(text,copy.add((*line).size),length);*copy.add(total)=0;
+        ((*h.input).free)(text.cast());((*h.input).free)((*line).data.cast());
+        *line=ApiString {data:copy,size:total};
+    } else {
+        reovim_free_register(register,h);(*register).additional=ptr::null_mut();
+        (*register).lines=((*h.input).allocate)(core::mem::size_of::<ApiString>()).cast();
+        *(*register).lines=ApiString {data:text,size:length};(*register).count=1;(*register).motion=0;
+    }
+    (*register).timestamp=((*h.input).time)();1
+});
+export!(reovim_init_write_reg,(name:i32,previous:*mut *mut YankRegister,append:bool)->*mut YankRegister,h,{
+    if !reovim_valid_yank_reg(name,true,h) {(h.invalid_register)(name);return ptr::null_mut();}
+    *previous= *h.previous;
+    let register=reovim_get_yank_register(name,1,h);
+    if !matches!(name,65..=90) && !append {reovim_free_register(register,h);}
+    register
+});
+export!(reovim_finish_write_reg,(name:i32,register:*mut YankRegister,previous:*mut YankRegister)->(),h,{
+    (h.set_clipboard)(name,register);if name!=34 {*h.previous=previous;}
+});
+export!(reovim_str_to_reg,(register:*mut YankRegister,motion:i32,text:*const u8,length:usize,block_width:i32,list:bool)->(),h,{
+    if (*register).lines.is_null() {(*register).count=0;}
+    let motion=if motion== -1 {if list || (length>0 && matches!(*text.add(length-1),10|13)) {1} else {0}} else {motion};
+    let mut added=0usize;let mut extra_line=false;let mut append=false;
+    if list {
+        let mut lines=text.cast::<*mut u8>();while !(*lines).is_null() {added+=1;lines=lines.add(1);}
+    } else {
+        added=core::slice::from_raw_parts(text,length).iter().filter(|&&byte|byte==10).count();
+        if motion==0 || length==0 || *text.add(length-1)!=10 {extra_line=true;added+=1;}
+        if (*register).count>0 && (*register).motion==0 {append=true;added-=1;}
+    }
+    if (*register).count+added==0 {
+        ((*h.input).free)((*register).lines.cast());(*register).lines=ptr::null_mut();return;
+    }
+    (*register).lines=(h.reallocate)((*register).lines.cast(),((*register).count+added)*core::mem::size_of::<ApiString>()).cast();
+    let lines=(*register).lines;let mut line_number=(*register).count;let mut max_width=0usize;
+    if list {
+        let mut source=text.cast::<*mut u8>();
+        while !(*source).is_null() {
+            let length=CStr::from_ptr((*source).cast()).count_bytes();
+            *lines.add(line_number)=ApiString {data:duplicate(h,*source,length),size:length};
+            if motion==2 {max_width=max_width.max((h.cells)(*source,length));}
+            line_number+=1;source=source.add(1);
+        }
+    } else {
+        let mut start=0usize;
+        while start<length+usize::from(extra_line) {
+            let mut end=start;let mut width=0i32;
+            while end<length {
+                if *text.add(end)==10 {break;}
+                if motion==2 {width=width.wrapping_add((h.character_cells)(text.add(end),(length-end) as i32));}
+                end+=if *text.add(end)==0 {1} else {crate::utf8::reovim_utf_ptr2len_len(text.add(end),(length-end) as i32) as usize};
+            }
+            let line_length=end-start;max_width=max_width.max(width as usize);
+            let extra=if append {line_number-=1;(*lines.add(line_number)).size} else {0};
+            let copy=((*h.input).allocate)(line_length+extra+1).cast::<u8>();
+            if extra>0 {ptr::copy_nonoverlapping((*lines.add(line_number)).data,copy,extra);}
+            if line_length>0 {ptr::copy_nonoverlapping(text.add(start),copy.add(extra),line_length);}
+            let size=extra+line_length;*copy.add(size)=0;
+            if append {((*h.input).free)((*lines.add(line_number)).data.cast());append=false;}
+            *lines.add(line_number)=ApiString {data:copy,size};
+            for byte in core::slice::from_raw_parts_mut(copy,size) {if *byte==0 {*byte=10;}}
+            start+=line_length+1;line_number+=1;
+        }
+    }
+    (*register).motion=motion;(*register).count=line_number;
+    ((*h.input).free)((*register).additional);(*register).additional=ptr::null_mut();
+    (*register).timestamp=((*h.input).time)();
+    (*register).width=if motion==2 {if block_width== -1 {max_width as i32-1} else {block_width}} else {0};
+});
+
+export!(reovim_write_reg_contents_ex,(name:i32,text:*const u8,length:isize,append:bool,motion:i32,width:i32)->(),h,{
+    let length=if length<0 {CStr::from_ptr(text.cast()).count_bytes()} else {length as usize};
+    if name==47 {(h.set_search)(text);return;}
+    if name==35 {
+        let buffer=if (*text).is_ascii_digit() {
+            let number=atoi(text);let buffer=(h.buffer_number)(number);
+            if buffer.is_null() {(h.missing_buffer)(number);}buffer
+        } else {(h.buffer_number)((h.buffer_pattern)(text,text.add(length),true,false,false))};
+        if !buffer.is_null() {
+            *(*h.current_window).cast::<u8>().add(h.alternate_number_offset).cast::<i32>()=
+                *buffer.cast::<u8>().add(h.buffer_number_offset).cast::<i32>();
+        }
+        return;
+    }
+    if name==61 {
+        let offset=if append && !(*h.expression).is_null() {CStr::from_ptr((*h.expression).cast()).count_bytes()} else {0};
+        let total=length+offset;
+        *h.expression=(h.reallocate)((*h.expression).cast(),total+1).cast();
+        ptr::copy_nonoverlapping(text,(*h.expression).add(offset),length);*(*h.expression).add(total)=0;
+        return;
+    }
+    if name==95 {return;}
+    let mut previous=ptr::null_mut();let register=reovim_init_write_reg(name,&mut previous,append,h);
+    if register.is_null() {return;}
+    reovim_str_to_reg(register,motion,text,length,width,false,h);
+    reovim_finish_write_reg(name,register,previous,h);
+});
+export!(reovim_write_reg_contents,(name:i32,text:*const u8,length:isize,append:i32)->(),h,{
+    reovim_write_reg_contents_ex(name,text,length,append!=0,-1,-1,h);
+});
+export!(reovim_write_reg_contents_lst,(name:i32,strings:*mut *mut u8,append:bool,motion:i32,width:i32)->(),h,{
+    if matches!(name,47|61) {
+        let text=if (*strings).is_null() {c"".as_ptr().cast::<u8>()}
+            else {if !(*strings.add(1)).is_null() {(h.multiline_error)();return;}*strings};
+        reovim_write_reg_contents_ex(name,text,-1,append,motion,width,h);return;
+    }
+    if name==95 {return;}
+    let mut previous=ptr::null_mut();let register=reovim_init_write_reg(name,&mut previous,append,h);
+    if register.is_null() {return;}
+    // The list branch does not inspect length. Preserve the native call argument.
+    let length=CStr::from_ptr(strings.cast()).count_bytes();
+    reovim_str_to_reg(register,motion,strings.cast(),length,width,true,h);
+    reovim_finish_write_reg(name,register,previous,h);
+});
+export!(reovim_get_reg_type,(name:i32,width:*mut i32)->i32,h,{
+    if matches!(name,37|35|61|58|47|46|6|16|23|1|95) {return 0;}
+    if name!=0 && !reovim_valid_yank_reg(name,false,h) {return -1;}
+    let register=reovim_get_yank_register(name,0,h);
+    if (*register).lines.is_null() {return -1;}
+    if !width.is_null() && (*register).motion==2 {*width=(*register).width;}
+    (*register).motion
+});
+
+export!(reovim_get_reg_wrap_one_line,(text:*mut u8,flags:i32)->*mut c_void,h,{
+    if flags & 4==0 {return text.cast();}
+    let list=crate::value::reovim_tv_list_alloc(h.values,1);
+    crate::value::reovim_tv_list_append_allocated_string(h.values,list,text);list.cast()
+});
+export!(reovim_get_reg_contents,(name:i32,flags:i32)->*mut c_void,h,{
+    if name==61 {
+        if flags & 1!=0 {return ptr::null_mut();}
+        let expression=if flags & 2!=0 {reovim_get_expr_line_src(h)} else {reovim_get_expr_line(h)};
+        return reovim_get_reg_wrap_one_line(expression,flags,h);
+    }
+    let name=if name==64 {34} else {name};
+    if name!=0 && !reovim_valid_yank_reg(name,false,h) {return ptr::null_mut();}
+    let mut text=ptr::null_mut();let mut allocated=false;
+    if reovim_get_spec_reg(name,&mut text,&mut allocated,false,h) {
+        if text.is_null() {return ptr::null_mut();}
+        if !allocated {text=duplicate(h,text,CStr::from_ptr(text.cast()).count_bytes());}
+        return reovim_get_reg_wrap_one_line(text,flags,h);
+    }
+    let register=reovim_get_yank_register(name,2,h);
+    if (*register).lines.is_null() {return ptr::null_mut();}
+    if flags & 4!=0 {
+        let list=crate::value::reovim_tv_list_alloc(h.values,(*register).count as isize);
+        for index in 0..(*register).count {
+            let line= *(*register).lines.add(index);
+            crate::value::reovim_tv_list_append_string(h.values,list,line.data,line.size as i32 as isize);
+        }
+        return list.cast();
+    }
+    let mut length=0usize;
+    for index in 0..(*register).count {
+        length+=(*(*register).lines.add(index)).size;
+        if (*register).motion==1 || index<(*register).count-1 {length+=1;}
+    }
+    let output=((*h.input).allocate)(length+1).cast::<u8>();length=0;
+    for index in 0..(*register).count {
+        let line= *(*register).lines.add(index);
+        let copied=CStr::from_ptr(line.data.cast()).count_bytes()+1;
+        ptr::copy_nonoverlapping(line.data,output.add(length),copied);length+=line.size;
+        if (*register).motion==1 || index<(*register).count-1 {*output.add(length)=10;length+=1;}
+    }
+    *output.add(length)=0;output.cast()
+});
+export!(reovim_put_reedit_in_typebuf,(silent:i32)->(),h,{
+    let restart= *h.restart_edit;if restart==0 {return;}
+    let mut bytes=[0u8;3];
+    if restart==86 {bytes[0]=b'g';bytes[1]=b'R';}
+    else {bytes[0]=if restart==73 {b'i'} else {restart as u8};}
+    if super::buffer::reovim_ins_typebuf(bytes.as_mut_ptr(),-1,0,true,silent!=0,h.buffers)==1 {*h.restart_edit=0;}
+});
+export!(reovim_put_in_typebuf,(text:*mut u8,escape:bool,colon:bool,silent:i32)->i32,h,{
+    let mut result=1;
+    reovim_put_reedit_in_typebuf(silent,h);
+    if colon {result=super::buffer::reovim_ins_typebuf(c"\n".as_ptr().cast_mut().cast(),-1,0,true,silent!=0,h.buffers);}
+    if result==1 {
+        let value=if escape {crate::text_unicode::reovim_text_escape_keys(text,128,254,88,(*h.options).string_allocate)} else {text};
+        result=if value.is_null() {0}
+            else {super::buffer::reovim_ins_typebuf(value,if escape {-1} else {0},0,true,silent!=0,h.buffers)};
+        if escape {((*h.input).free)(value.cast());}
+    }
+    if colon && result==1 {result=super::buffer::reovim_ins_typebuf(c":".as_ptr().cast_mut().cast(),-1,0,true,silent!=0,h.buffers);}
+    result
+});
+export!(reovim_execreg_line_continuation,(lines:*mut ApiString,index:*mut usize)->*mut u8,h,{
+    let end= *index;debug_assert!(end>0);let mut start=end;
+    let mut array=crate::garray::GArray {len:0,maxlen:0,itemsize:1,growsize:400,data:ptr::null_mut()};
+    loop {
+        start-=1;if start==0 {break;}
+        let mut text=(*lines.add(start)).data;while matches!(*text,b' '|b'\t') {text=text.add(1);}
+        if *text!=92 && (*text!=34 || *text.add(1)!=92 || *text.add(2)!=32) {break;}
+    }
+    let first= *lines.add(start);crate::garray::reovim_ga_concat_len(h.arrays,&mut array,first.data,first.size);
+    for position in start+1..=end {
+        let line= *lines.add(position);let mut text=line.data;while matches!(*text,b' '|b'\t') {text=text.add(1);}
+        if *text==92 {
+            if array.len>400 {array.growsize=array.len.min(8000);}
+            text=text.add(1);
+            crate::garray::reovim_ga_concat_len(h.arrays,&mut array,text,line.size-text.offset_from(line.data) as usize);
+        }
+    }
+    crate::garray::reovim_ga_append(h.arrays,&mut array,0);
+    let result=duplicate(h,array.data,array.len as usize);crate::garray::clear(h.arrays,&mut array);
+    *index=start;result
+});
+
+export!(reovim_do_execreg,(name:i32,colon:i32,add_newline:i32,silent:i32)->i32,h,{
+    let name=if name==64 {
+        if *h.last_executed==0 {(h.execution_error)(0);return 0;}*h.last_executed
+    } else {name};
+    if matches!(name,37|35) || !reovim_valid_yank_reg(name,false,h) {(h.invalid_register)(name);return 0;}
+    *h.last_executed=name;
+    if name==95 {return 1;}
+    if name==58 {
+        if (*h.last_command).is_null() {(h.execution_error)(1);return 0;}
+        ((*h.input).free)((*h.new_command).cast());*h.new_command=ptr::null_mut();
+        let options=&*h.options;
+        let escaped=crate::text_unicode::reovim_text_escape(*h.last_command,
+            c"\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f".as_ptr().cast(),
+            22,false,options.escape_remove,options.grapheme_break,*options.arabic_shape!=0 && *options.terminal_bidi==0,options.string_allocate);
+        let text=if *h.visual_active && CStr::from_ptr(escaped.cast()).to_bytes().starts_with(b"'<,'>") {escaped.add(5)} else {escaped};
+        let result=reovim_put_in_typebuf(text,true,true,silent,h);((*h.input).free)(escaped.cast());return result;
+    }
+    if name==61 || name==46 {
+        let text=if name==61 {reovim_get_expr_line(h)} else {(h.last_inserted)()};
+        if text.is_null() {if name==46 {(h.execution_error)(2);}return 0;}
+        let result=reovim_put_in_typebuf(text,name==61,colon!=0,silent,h);((*h.input).free)(text.cast());return result;
+    }
+    let register=reovim_get_yank_register(name,0,h);if (*register).lines.is_null() {return 0;}
+    let remap=if colon!=0 {-1} else {0};reovim_put_reedit_in_typebuf(silent,h);
+    let mut index=(*register).count;
+    while index!=0 {
+        index-=1;
+        if ((*register).motion==1 || index<(*register).count-1 || add_newline!=0)
+            && super::buffer::reovim_ins_typebuf(c"\n".as_ptr().cast_mut().cast(),remap,0,true,silent!=0,h.buffers)==0 {return 0;}
+        let mut text=(*(*register).lines.add(index)).data;let mut allocated=false;
+        if colon!=0 && index>0 {
+            let mut content=text;while matches!(*content,b' '|b'\t') {content=content.add(1);}
+            if *content==92 || (*content==34 && *content.add(1)==92 && *content.add(2)==32) {
+                text=reovim_execreg_line_continuation((*register).lines,&mut index,h);allocated=true;
+            }
+        }
+        let escaped=crate::text_unicode::reovim_text_escape_keys(text,128,254,88,(*h.options).string_allocate);
+        if allocated {((*h.input).free)(text.cast());}
+        let result=super::buffer::reovim_ins_typebuf(escaped,remap,0,true,silent!=0,h.buffers);
+        ((*h.input).free)(escaped.cast());if result==0 {return 0;}
+        if colon!=0 && super::buffer::reovim_ins_typebuf(c":".as_ptr().cast_mut().cast(),remap,0,true,silent!=0,h.buffers)==0 {return 0;}
+    }
+    *h.executing=if name==0 {34} else {name};*h.pending_execution_end=false;1
+});
+
+export!(reovim_do_record,(character:i32)->i32,h,{
+    if *h.recording==0 {
+        if !matches!(character,48..=57|65..=90|97..=122|34) {return 0;}
+        *h.recording=character;(h.show_mode)();*h.recording_name=character;
+        (h.recording_event)(true);return 1;
+    }
+    use crate::value::expression::evaluator::parser::{SavedEvent,reovim_get_v_event,reovim_restore_v_event};
+    let evaluator=(*(*h.buffers).state).evaluator;
+    let mut saved:SavedEvent=core::mem::zeroed();let event=reovim_get_v_event(evaluator,&mut saved);
+    let text=super::buffer::reovim_get_recorded(h.buffers);
+    if !text.is_null() {
+        crate::text_unicode::reovim_text_unescape_keys(text,128,254,88);
+        crate::value::reovim_tv_dict_add_str_len(h.values,event,c"regcontents".as_ptr().cast(),11,text,-1);
+    }
+    let register_name=[*h.recording_name as u8,0];
+    crate::value::reovim_tv_dict_add_str_len(h.values,event,c"regname".as_ptr().cast(),7,register_name.as_ptr(),-1);
+    crate::value::reovim_tv_dict_set_keys_readonly(h.values,event);
+    (h.recording_event)(false);reovim_restore_v_event(evaluator,event,&mut saved);
+    *h.recorded= *h.recording;*h.recording=0;
+    if *h.command_height==0 || (h.ui_messages)() {(h.show_mode)();} else {(h.clear_recording_message)();}
+    if text.is_null() {return 0;}
+    let previous= *h.previous;let result=reovim_stuff_yank(*h.recording_name,text,h);
+    *h.previous=previous;result
+});
+
+export!(reovim_get_spec_reg,(name:i32,output:*mut *mut u8,allocated:*mut bool,error:bool)->bool,h,{
+    *output=ptr::null_mut();*allocated=false;
+    match name {
+        37=>{if error {(h.check_filename)();}*output= *(*h.current_buffer).cast::<u8>().add(h.filename_offset).cast::<*mut u8>();}
+        35=>*output=(h.alternate_filename)(error),
+        61=>{*output=reovim_get_expr_line(h);*allocated=true;}
+        58=>{if (*h.last_command).is_null() && error {(h.execution_error)(1);}*output= *h.last_command;}
+        47=>{if (h.search_pattern)().is_null() && error {(h.execution_error)(3);}*output=(h.search_pattern)();}
+        46=>{*output=(h.last_inserted)();*allocated=true;if (*output).is_null() && error {(h.execution_error)(2);}}
+        6|16=>{
+            if !error {return false;}
+            *output=(h.cursor_filename)(1|4|if name==16 {2} else {0},1,ptr::null_mut());*allocated=true;
+        }
+        23|1=>{
+            if !error {return false;}
+            let length=(h.cursor_identifier)(output,if name==23 {1|2} else {2},ptr::null_mut());
+            *output=if length!=0 {duplicate(h,*output,length)} else {ptr::null_mut()};*allocated=true;
+        }
+        12=>{if !error {return false;}*output=(h.cursor_line)();}
+        95=>*output=c"".as_ptr().cast_mut().cast(),
+        _=>return false,
+    }
+    true
+});
+
+export!(reovim_cmdline_paste_reg,(name:i32,literal:bool,remove_newline:bool)->bool,h,{
+    let literal=literal || matches!(name,42|43|48..=57|65..=90|97..=122);
+    let register=reovim_get_yank_register(name,0,h);if (*register).lines.is_null() {return false;}
+    let mut index=0;
+    while index<(*register).count {
+        crate::completion::reovim_cmdline_paste_str((*(*register).lines.add(index)).data,literal,h.options);
+        if index<(*register).count-1 && !remove_newline {
+            crate::completion::reovim_cmdline_paste_str(c"\r".as_ptr().cast(),literal,h.options);
+        }
+        (h.breakcheck)();if *(*h.input).interrupted {return false;}index+=1;
+    }
+    true
+});
+export!(reovim_insert_reg,(name:i32,register:*mut YankRegister,literal:bool)->i32,h,{
+    let literal=literal || matches!(name,42|43|48..=57|65..=90|97..=122);
+    (h.breakcheck)();if *(*h.input).interrupted {return 0;}
+    if name!=0 && !reovim_valid_yank_reg(name,false,h) {return 0;}
+    if name==46 {return (h.stuff_inserted)(0,1,1);}
+    let mut text=ptr::null_mut();let mut allocated=false;
+    if reovim_get_spec_reg(name,&mut text,&mut allocated,true,h) {
+        if text.is_null() {return 0;}
+        super::buffer::reovim_stuffescaped(text,literal,h.buffers);
+        if allocated {((*h.input).free)(text.cast());}return 1;
+    }
+    let register=if register.is_null() {reovim_get_yank_register(name,0,h)} else {register};
+    if (*register).lines.is_null() {return 0;}
+    let mut index=0;
+    while index<(*register).count {
+        if name==45 && (*register).motion==0 {
+            let mut direction= -1;
+            if *(*h.options).state & 0x100!=0 {
+                if (h.save_cursor)()==0 {return 0;}
+                (h.delete_characters)((h.character_count)((*(*register).lines).data),1);
+                let position= *(*h.current_window).cast::<u8>().add((*h.buffers).window_cursor).cast::<crate::value::mbyte::Position>();
+                if (h.move_right)()==0 {direction=1;}
+                *(*h.current_window).cast::<u8>().add((*h.buffers).window_cursor).cast::<crate::value::mbyte::Position>()=position;
+            }
+            super::buffer::reovim_AppendCharToRedobuff(18,h.buffers);
+            super::buffer::reovim_AppendCharToRedobuff(name,h.buffers);
+            (h.put)(name,ptr::null_mut(),direction,1,2);
+        } else {
+            super::buffer::reovim_stuffescaped((*(*register).lines.add(index)).data,literal,h.buffers);
+            if (*register).motion==1 || index<(*register).count-1 {super::buffer::reovim_stuffcharReadbuff(10,h.buffers);}
+        }
+        index+=1;
+    }
+    1
+});
+export!(reovim_yank_copy_line,(register:*mut YankRegister,block:*mut BlockDefinition,index:usize,exclude_spaces:bool)->(),h,{
+    if exclude_spaces {(*block).end_spaces=0;}
+    let length=(*block).start_spaces+(*block).end_spaces+(*block).text_length;debug_assert!(length>=0);
+    let output=((*h.input).allocate)(length as usize+1).cast::<u8>();
+    (*(*register).lines.add(index)).data=output;
+    ptr::write_bytes(output,32,(*block).start_spaces as usize);
+    let content=output.add((*block).start_spaces as usize);
+    ptr::copy((*block).text,content,(*block).text_length as usize);
+    let mut end=content.add((*block).text_length as usize);
+    ptr::write_bytes(end,32,(*block).end_spaces as usize);end=end.add((*block).end_spaces as usize);
+    if exclude_spaces {
+        let mut remaining=(*block).text_length+(*block).end_spaces;
+        while remaining>0 && matches!(*(*block).text.add(remaining as usize-1),b' '|b'\t') {
+            remaining-=crate::value::mbyte::reovim_utf_head_off((*block).text,(*block).text.add(remaining as usize-1),(*h.options).mbyte)+1;
+            end=end.sub(1);
+        }
+    }
+    *end=0;(*(*register).lines.add(index)).size=end.offset_from(output) as usize;
+});
+export!(reovim_dis_msg,(text:*const u8,skip_escape:bool)->(),h,{
+    let mut remaining= *(*h.input).columns-6;let mut text=text;
+    let options=&*h.options;
+    while *text!=0 && !(*text==27 && skip_escape && *text.add(1)==0) {
+        remaining-=(h.pointer_cells)(text);if remaining<0 {break;}
+        let length=crate::grapheme::reovim_cluster_len(text,0,false,options.grapheme_break,*options.arabic_shape!=0 && *options.terminal_bidi==0);
+        let length=length.max(1);(h.outtrans)(text,length,0,false);text=text.add(length as usize);
+    }
+    (h.breakcheck)();
+});
+export!(reovim_op_yank,(operator:*mut c_void,message:bool)->bool,h,{
+    let name= *operator.cast::<u8>().add(h.operator_register_offset).cast::<i32>();
+    if name!=0 && !reovim_valid_yank_reg(name,true,h) {(h.beep)();return false;}
+    if name==95 {return true;}
+    let register=reovim_get_yank_register(name,1,h);
+    (h.yank)(operator,message,register,matches!(name,65..=90));
+    let name= *operator.cast::<u8>().add(h.operator_register_offset).cast::<i32>();
+    (h.set_clipboard)(name,register);(h.yank_event)(operator,register);true
+});

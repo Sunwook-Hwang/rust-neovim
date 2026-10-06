@@ -1,5 +1,7 @@
 //! Format specifier and field-width parsing, with host diagnostics kept in C.
 // C can borrow the single-byte classification table without an ABI call per specifier.
+pub mod output;
+
 const fn format_types() -> [i8; 256] {
     let mut table = [-1; 256];
     let mut i = 0;
