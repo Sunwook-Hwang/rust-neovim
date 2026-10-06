@@ -1,6 +1,7 @@
 //! String and character-table controllers borrow Neovim's buffers and options.
 use super::*;
 unsafe extern "C" {
+    fn strnlen(source: *const core::ffi::c_char, bound: usize) -> usize;
     fn strtoimax(
         source: *const core::ffi::c_char,
         end: *mut *mut core::ffi::c_char,
@@ -677,9 +678,61 @@ text!(f_strdisplaywidth, (e, args: *mut Value, ret: *mut Value) -> (), {
         (*ret).data.number = i64::from((e.display_width)(col, s).wrapping_sub(col));
     }
 });
+// Typed, bounded slices need only their prefix. Coercion/negative/omitted
+// and combining-option paths keep the original controller below.
+#[inline]
+unsafe fn small_explicit_slice(
+    e: &TextFrame<'_>,
+    args: *mut Value,
+    ret: *mut Value,
+    s: *const u8,
+    characters: bool,
+) -> bool {
+    unsafe {
+        if (*args.add(2)).kind != NUMBER
+            || (*args.add(3)).kind != UNKNOWN
+            || (*args.add(1)).kind != NUMBER
+            || (*args).kind != STRING
+        {
+            return false;
+        }
+        let start = (*args.add(1)).data.number;
+        let length = (*args.add(2)).data.number;
+        if !(0..=64).contains(&start) || !(0..=64).contains(&length) {
+            return false;
+        }
+        let (begin, bytes) = if characters {
+            let mut begin = s;
+            for _ in 0..start {
+                if *begin == 0 {
+                    break;
+                }
+                begin = begin.add(char_len(begin) as usize);
+            }
+            let mut end = begin;
+            for _ in 0..length {
+                if *end == 0 {
+                    break;
+                }
+                end = end.add(char_len(end) as usize);
+            }
+            (begin, end.offset_from(begin) as usize)
+        } else {
+            let available = strnlen(s.cast(), (start + length) as usize);
+            let begin = (start as usize).min(available);
+            (s.add(begin), available - begin)
+        };
+        (*ret).kind = STRING;
+        (*ret).data.string = duplicate(e.values(), begin, bytes);
+        true
+    }
+}
 text!(f_strcharpart, (e, args: *mut Value, ret: *mut Value) -> (), {
     unsafe {
         let s = (e.string)(args);
+        if small_explicit_slice(e, args, ret, s, true) {
+            return;
+        }
         let slen = garray::string_len(s);
         let mut byte = 0i32;
         let mut skip = 0;
@@ -737,6 +790,9 @@ text!(f_strcharpart, (e, args: *mut Value, ret: *mut Value) -> (), {
 text!(f_strpart, (e, args: *mut Value, ret: *mut Value) -> (), {
     unsafe {
         let s = (e.string)(args);
+        if small_explicit_slice(e, args, ret, s, false) {
+            return;
+        }
         let slen = garray::string_len(s) as i64;
         let mut error = false;
         let mut n = value_number(e.values(), args.add(1), &mut error);

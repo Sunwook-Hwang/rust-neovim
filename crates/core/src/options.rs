@@ -2982,12 +2982,13 @@ unsafe fn option_index(h: &OptionHost, option: *mut c_void) -> i32 {
 }
 unsafe fn option_variable(h: &OptionHost, index: i32, flags: i32) -> *mut c_void {
     unsafe {
-        reovim_get_varp_scope_from(
+        option_scope_variable(
+            h,
             option_ptr(h, index),
             flags,
             *(*h.windows).current_buf,
             *(*h.windows).current_win,
-            h,
+            Some(index),
         )
     }
 }
@@ -3010,43 +3011,79 @@ unsafe fn local_option_pointer(
 unsafe fn option_single_scope(h: &OptionHost, index: i32, scope: u8) -> bool {
     unsafe { index != -1 && load::<u8>(option_ptr(h, index), h.option_scopes) == 1 << scope }
 }
-export!(reovim_get_varp_from, (option:*mut c_void, buffer:*mut c_void, window:*mut c_void) -> *mut c_void, h, {
-    let global: *mut c_void = load(option,h.option_var);
-    let default = field::<OptionValue>(option,h.option_default);
-    if (load::<bool>(option,h.option_immutable) && global == ptr::addr_of_mut!((*default).data).cast()) || load::<u8>(option,h.option_scopes) == 1 { return global; }
-    let index = option_index(h,option);
-    let entry = &*h.local_option_fields.add(index as usize);
-    let local = local_option_pointer(h,entry,buffer,window);
-    if local.is_null() {
-        (h.variable_error)();
-        return field::<c_void>(buffer,h.buffer_wrapmargin);
+// Indexed internal consumers retain their index; pointer ABI callers recover it lazily.
+#[inline(always)]
+unsafe fn option_effective_variable(
+    h: &OptionHost,
+    option: *mut c_void,
+    buffer: *mut c_void,
+    window: *mut c_void,
+    known_index: Option<i32>,
+) -> *mut c_void {
+    unsafe {
+        let global: *mut c_void = load(option, h.option_var);
+        let default = field::<OptionValue>(option, h.option_default);
+        if (load::<bool>(option, h.option_immutable)
+            && global == ptr::addr_of_mut!((*default).data).cast())
+            || load::<u8>(option, h.option_scopes) == 1
+        {
+            return global;
+        }
+        let index = known_index.unwrap_or_else(|| option_index(h, option));
+        let entry = &*h.local_option_fields.add(index as usize);
+        let local = local_option_pointer(h, entry, buffer, window);
+        if local.is_null() {
+            (h.variable_error)();
+            return field::<c_void>(buffer, h.buffer_wrapmargin);
+        }
+        let set = match entry.condition {
+            0 => true,
+            1 => *local.cast::<*const u8>().read() != 0,
+            2 => local.cast::<i32>().read() >= 0,
+            3 => local.cast::<i64>().read() >= 0,
+            4 => local.cast::<i64>().read() != -123456,
+            _ => unreachable!(),
+        };
+        if set { local } else { global }
     }
-    let set = match entry.condition {
-        0=>true,
-        1=>*local.cast::<*const u8>().read()!=0,
-        2=>local.cast::<i32>().read()>=0,
-        3=>local.cast::<i64>().read()>=0,
-        4=>local.cast::<i64>().read()!= -123456,
-        _=>unreachable!(),
-    };
-    if set { local } else { global }
+}
+#[inline(always)]
+unsafe fn option_scope_variable(
+    h: &OptionHost,
+    option: *mut c_void,
+    flags: i32,
+    buffer: *mut c_void,
+    window: *mut c_void,
+    known_index: Option<i32>,
+) -> *mut c_void {
+    unsafe {
+        let scopes = load::<u8>(option, h.option_scopes);
+        if flags & 1 != 0 && scopes != 1 {
+            if scopes == 2 {
+                return option_effective_variable(h, option, buffer, window, known_index)
+                    .cast::<u8>()
+                    .add(h.window_options_size)
+                    .cast();
+            }
+            return load(option, h.option_var);
+        }
+        if flags & 2 != 0 && !scopes.is_power_of_two() {
+            let index = known_index.unwrap_or_else(|| option_index(h, option));
+            let entry = &*h.forced_local_option_fields.add(index as usize);
+            let local = local_option_pointer(h, entry, buffer, window);
+            if local.is_null() {
+                std::process::abort();
+            }
+            return local;
+        }
+        option_effective_variable(h, option, buffer, window, known_index)
+    }
+}
+export!(reovim_get_varp_from, (option:*mut c_void, buffer:*mut c_void, window:*mut c_void) -> *mut c_void, h, {
+    option_effective_variable(h,option,buffer,window,None)
 });
 export!(reovim_get_varp_scope_from, (option:*mut c_void, flags:i32, buffer:*mut c_void, window:*mut c_void) -> *mut c_void, h, {
-    let scopes = load::<u8>(option,h.option_scopes);
-    if flags & 1 != 0 && scopes != 1 {
-        if scopes == 2 {
-            return reovim_get_varp_from(option,buffer,window,h).cast::<u8>().add(h.window_options_size).cast();
-        }
-        return load(option,h.option_var);
-    }
-    if flags & 2 != 0 && !scopes.is_power_of_two() {
-        let index = option_index(h,option);
-        let entry = &*h.forced_local_option_fields.add(index as usize);
-        let local = local_option_pointer(h,entry,buffer,window);
-        if local.is_null() { std::process::abort(); }
-        return local;
-    }
-    reovim_get_varp_from(option,buffer,window,h)
+    option_scope_variable(h,option,flags,buffer,window,None)
 });
 export!(reovim_get_option_value, (index:i32, flags:i32) -> OptionValue, h, {
     if index == -1 { return OptionValue{kind:-1,data:OptionData{number:0}}; }
