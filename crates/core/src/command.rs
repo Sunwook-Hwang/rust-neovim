@@ -106,3 +106,19 @@ pub mod features;
 pub mod files;
 
 pub mod services;
+
+pub mod buffer_commands;
+
+pub mod directories;
+
+pub mod redirection;
+
+pub mod lifecycle;
+
+pub mod help;
+
+pub mod substitution;
+
+pub mod printing;
+
+pub mod write_commands;
