@@ -457,6 +457,53 @@ text!(f_str2nr, (e, args: *mut Value, ret: *mut Value) -> (), {
         (*ret).data.number = if negative { n.wrapping_neg() } else { n };
     }
 });
+// The caller has already checked NUL; only codepoint bytes, never composing marks.
+#[inline(never)]
+unsafe fn scanned_codepoint_length(p: *const u8) -> usize {
+    const LENGTH: [u8; 256] = {
+        let mut table = [1; 256];
+        let mut byte = 0xc0usize;
+        while byte <= 0xfd {
+            table[byte] = match byte {
+                0xc0..=0xdf => 2,
+                0xe0..=0xef => 3,
+                0xf0..=0xf7 => 4,
+                0xf8..=0xfb => 5,
+                _ => 6,
+            };
+            byte += 1;
+        }
+        table
+    };
+    unsafe {
+        let len = LENGTH[*p as usize] as usize;
+        if len == 1 {
+            return 1;
+        }
+        if *p.add(1) & 0xc0 != 0x80 {
+            return 1;
+        }
+        if len >= 3 {
+            if *p.add(2) & 0xc0 != 0x80 {
+                return 1;
+            }
+            if len >= 4 {
+                if *p.add(3) & 0xc0 != 0x80 {
+                    return 1;
+                }
+                if len >= 5 {
+                    if *p.add(4) & 0xc0 != 0x80 {
+                        return 1;
+                    }
+                    if len == 6 && *p.add(5) & 0xc0 != 0x80 {
+                        return 1;
+                    }
+                }
+            }
+        }
+        len
+    }
+}
 text!(f_strgetchar, (e, args: *mut Value, ret: *mut Value) -> (), {
     unsafe {
         (*ret).data.number = -1;
@@ -470,17 +517,17 @@ text!(f_strgetchar, (e, args: *mut Value, ret: *mut Value) -> (), {
             return;
         }
         let mut byte = 0;
-        while idx >= 0 && *s.add(byte) != 0 {
-            if idx == 0 {
-                (*ret).data.number = i64::from(code(s.add(byte)));
-                break;
-            }
-            idx -= 1;
-            byte += if *s.add(byte) < 0x80 {
+        while idx > 0 && *s.add(byte) != 0 {
+            let first = *s.add(byte);
+            byte += if !(0xc0..=0xfd).contains(&first) {
                 1
             } else {
-                char_len(s.add(byte)) as usize
+                scanned_codepoint_length(s.add(byte))
             };
+            idx -= 1;
+        }
+        if idx == 0 && *s.add(byte) != 0 {
+            (*ret).data.number = i64::from(code(s.add(byte)));
         }
     }
 });
@@ -775,7 +822,7 @@ text!(f_strridx, (e, args: *mut Value, ret: *mut Value) -> (), {
     }
 });
 #[inline(never)]
-unsafe fn utf16_index_ascii(
+unsafe fn utf16_index_ascii<const INVALID_BYTES: bool>(
     e: &TextFrame<'_>,
     mut p: *const u8,
     s: *const u8,
@@ -802,7 +849,7 @@ unsafe fn utf16_index_ascii(
                 };
             }
             previous = len;
-            let (n, c) = if *p < 128 {
+            let (n, c) = if *p < 128 || (INVALID_BYTES && !(0xc0..=0xfd).contains(&*p)) {
                 (1, i32::from(*p))
             } else {
                 (e.step(p, false), code(p))
@@ -841,7 +888,11 @@ text!(f_utf16idx, (e, args: *mut Value, ret: *mut Value) -> (), {
             && (*args.add(3)).kind != UNKNOWN
             && (e.boolean)(args.add(3), ptr::null_mut()) != 0;
         if countcc && *s < 128 {
-            (*ret).data.number = utf16_index_ascii(e, s, s, idx, charidx);
+            (*ret).data.number = utf16_index_ascii::<false>(e, s, s, idx, charidx);
+            return;
+        }
+        if countcc && !(0xc0..=0xfd).contains(&*s) {
+            (*ret).data.number = utf16_index_ascii::<true>(e, s, s, idx, charidx);
             return;
         }
         let mut p = s;

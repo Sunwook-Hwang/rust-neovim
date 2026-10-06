@@ -877,8 +877,18 @@ parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, targ
 parser!(skip_luafunc_name, (e, source: *const u8) -> *const u8, {
     unsafe {
         let _ = e;
+        const NAME_BYTE: [bool; 256] = {
+            let mut table = [false; 256];
+            let mut byte = 0usize;
+            while byte < table.len() {
+                table[byte] = (byte as u8).is_ascii_alphanumeric()
+                    || matches!(byte as u8, b'_' | b'-' | b'.' | b'\'');
+                byte += 1;
+            }
+            table
+        };
         let mut p = source;
-        while (*p).is_ascii_alphanumeric() || matches!(*p, b'_' | b'-' | b'.' | b'\'') {
+        while NAME_BYTE[*p as usize] {
             p = p.add(1);
         }
         p
@@ -2139,8 +2149,9 @@ parser!(encode_read_from_list, (e, state:*mut ListReader, output:*mut u8, capaci
             debug_assert!((*state).len == 0 || !(*(*state).item).value.data.string.is_null());
             let n = (*state).len.saturating_sub((*state).offset).min(capacity - used);
             let source = (*(*state).item).value.data.string;
+            let offset = (*state).offset;
             for i in 0..n {
-                let b = *source.add((*state).offset + i);
+                let b = *source.add(offset + i);
                 *output.add(used + i) = if b == 10 { 0 } else { b };
             }
             (*state).offset += n;

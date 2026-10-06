@@ -1958,7 +1958,8 @@ unsafe fn tabstop_at(_h: &IndentHost, col: i32, ts: i64, vts: *const i32, left: 
         }
         let count = *vts;
         let mut total = 0;
-        for i in 1..=count {
+        let mut i = 1;
+        while i <= count {
             total += *vts.offset(i as isize);
             if total > col {
                 return if left && i == 1 {
@@ -1967,6 +1968,7 @@ unsafe fn tabstop_at(_h: &IndentHost, col: i32, ts: i64, vts: *const i32, left: 
                     *vts.offset((i - i32::from(left)) as isize)
                 };
             }
+            i += 1;
         }
         *vts.offset(count as isize)
     }
@@ -1977,12 +1979,15 @@ unsafe fn tabstop_start(_h: &IndentHost, col: i32, ts: i32, vts: *mut i32) -> i3
             return col - col % ts;
         }
         let mut total = 0;
-        for i in 1..=*vts {
+        let count = *vts;
+        let mut i = 1;
+        while i <= count {
             let width = *vts.offset(i as isize);
             total += width;
             if total > col {
                 return total - width;
             }
+            i += 1;
         }
         let width = *vts.offset(*vts as isize);
         let excess = total % width;
@@ -2067,7 +2072,15 @@ unsafe fn tabstop_eq(_h: &IndentHost, a: *const i32, b: *const i32) -> bool {
         if *a != *b {
             return false;
         }
-        for i in 1..=*a {
+        let count = *a;
+        if count > 16 {
+            if *a.add(1) != *b.add(1) {
+                return false;
+            }
+            return core::slice::from_raw_parts(a.add(2), count as usize - 1)
+                == core::slice::from_raw_parts(b.add(2), count as usize - 1);
+        }
+        for i in 1..=count {
             if *a.offset(i as isize) != *b.offset(i as isize) {
                 return false;
             }
