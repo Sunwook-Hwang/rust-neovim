@@ -4689,16 +4689,7 @@ export!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_line:bo
         ptr::write_bytes(line.cast::<u8>(),0,h.cmdline_structure_size);*command_field::<*mut c_void>(h,line,19)=saved;
     } else if clear_line { ptr::write_bytes(line.cast::<u8>(),0,h.cmdline_structure_size); }
     if first== -1 { *state_field::<i32>(h,state,2)=0;*state_field::<bool>(h,state,23)=true; }
-    let first=state_load::<i32>(h,state,2);assert!(indent>=0);
-    *command_field::<bool>(h,line,9)=false;*command_field::<i32>(h,line,5)=if first==b'@' as i32 { 0 } else { first };
-    *command_field::<i32>(h,line,6)=if first>0 { indent } else { 0 };
-    reovim_alloc_cmdbuff(indent.wrapping_add(50),h);
-    let line=(h.cmdline)();*command_field::<i32>(h,line,2)=0;*command_field::<i32>(h,line,3)=0;*command_load::<*mut u8>(h,line,0)=0;
-    ptr::write_bytes(command_field::<u8>(h,line,17),0,*layout.add(2));(h.cmdline_text_start)();
-    if first<=0 {
-        let buffer=command_load::<*mut u8>(h,(h.cmdline)(),0);ptr::write_bytes(buffer,b' ',indent as usize);*buffer.add(indent as usize)=0;
-        let line=(h.cmdline)();*command_field::<i32>(h,line,3)=indent;*command_field::<i32>(h,line,4)=indent;*command_field::<i32>(h,line,2)=indent;
-    }
+    let first=state_load::<i32>(h,state,2);boundary::init_line(first,indent,h,line);
     assert!(!command_load::<*mut u8>(h,(h.cmdline)(),0).is_null());
     let sequence=(h.cmdline_prompt_sequence)();*command_field::<u32>(h,(h.cmdline)(),15) = *sequence;*sequence=(*sequence).wrapping_add(1);
     *command_field::<i32>(h,(h.cmdline)(),18) = *level;
@@ -4915,3 +4906,25 @@ export!(reovim_open_cmdwin, () -> i32, h, {
     *h.state.cast_mut()=previous_state;(h.cmdline_mode_changed)();(h.set_mouse)();((*h.completion_search).setcursor)();
     *w.cmdwin_result
 });
+
+pub mod boundary;
+
+pub mod user;
+
+pub mod modifiers;
+
+pub mod attributes;
+
+pub mod expansion;
+
+pub mod registry;
+
+pub mod user_context;
+
+pub mod definition;
+
+pub mod execution;
+
+pub mod metadata;
+
+pub mod listing;

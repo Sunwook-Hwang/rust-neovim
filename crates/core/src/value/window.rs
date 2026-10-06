@@ -4419,6 +4419,7 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
 }
 
 mod frame;
+pub(crate) use frame::reovim_win_comp_scroll;
 
 pub use frame::reovim_win_fdccol_count;
 

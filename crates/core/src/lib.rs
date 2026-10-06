@@ -15,6 +15,7 @@ pub mod input;
 pub mod keycodes;
 pub mod lua;
 pub mod maps;
+pub mod menu;
 pub mod options;
 pub mod paths;
 pub mod regex;

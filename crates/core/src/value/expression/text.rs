@@ -105,17 +105,23 @@ text!(strcase_save, (e, source: *const u8, upper: bool) -> *mut u8, {
         let mut p = source;
         let mut used = 0;
         while *p != 0 {
-            let c = code(p);
+            let (step, c) = crate::utf8::decode_with_length(p);
             let c = if upper { (e.upper)(c) } else { (e.lower)(c) };
-            let mut bytes = [0u8; 6];
-            let n = char_bytes(c, bytes.as_mut_ptr()) as usize;
+            let n = match c {
+                ..=0x7f => 1,
+                0x80..=0x7ff => 2,
+                0x800..=0xffff => 3,
+                0x1_0000..=0x1f_ffff => 4,
+                0x20_0000..=0x3ff_ffff => 5,
+                _ => 6,
+            };
             if used + n > capacity {
                 capacity = used + n;
                 out = (e.expression.realloc)(out.cast(), capacity + 1).cast();
             }
-            ptr::copy_nonoverlapping(bytes.as_ptr(), out.add(used), n);
+            char_bytes(c, out.add(used));
             used += n;
-            p = p.add(char_len(p) as usize);
+            p = p.add(step);
         }
         *out.add(used) = 0;
         out
@@ -204,8 +210,10 @@ text!(adjust_types, (e, types: *mut *mut *const u8, arg: i32, count: *mut i32, s
                 (e.expression.realloc)((*types).cast(), n)
             }
             .cast::<*const u8>();
-            for i in *count..arg {
-                *new.add(i as usize) = ptr::null();
+            if !(*types).is_null() {
+                for i in *count..arg {
+                    *new.add(i as usize) = ptr::null();
+                }
             }
             *types = new;
             *count = arg;
@@ -253,7 +261,8 @@ text!(strrep, (e, source: *const u8, needle: *const u8, replacement: *const u8) 
             return ptr::null_mut();
         }
         let m = garray::string_len(replacement);
-        let len = garray::string_len(source).wrapping_add(count.wrapping_mul(m.wrapping_sub(n)));
+        let source_len = garray::string_len(source);
+        let len = source_len.wrapping_add(count.wrapping_mul(m.wrapping_sub(n)));
         let out = (e.values().malloc)(len + 1).cast::<u8>();
         let mut d = out;
         p = source;
@@ -269,7 +278,7 @@ text!(strrep, (e, source: *const u8, needle: *const u8, replacement: *const u8) 
             d = d.add(m);
             p = found.add(n);
         }
-        ptr::copy_nonoverlapping(p, d, garray::string_len(p) + 1);
+        ptr::copy_nonoverlapping(p, d, source_len - p.offset_from(source) as usize + 1);
         out
     }
 });
@@ -295,6 +304,24 @@ text!(byteidx_common, (e, args: *mut Value, ret: *mut Value, count_combining: bo
                 );
                 return;
             }
+        }
+        if idx > 8 && utf16 != 0 && count_combining && *s < 0xf0 {
+            let mut p = s;
+            while idx > 0 {
+                if *p == 0 {
+                    return;
+                }
+                let len = char_len(p) as usize;
+                if *p >= 0xf0 && code(p) > 0xffff {
+                    idx -= 1;
+                }
+                if idx > 0 {
+                    p = p.add(len);
+                }
+                idx -= 1;
+            }
+            (*ret).data.number = p.offset_from(s) as i64;
+            return;
         }
         let mut p = s;
         while idx > 0 {
@@ -338,6 +365,28 @@ text!(f_charidx, (e, args: *mut Value, ret: *mut Value) -> (), {
         let utf16 = (*args.add(2)).kind != UNKNOWN
             && (*args.add(3)).kind != UNKNOWN
             && (e.boolean)(args.add(3), ptr::null_mut()) != 0;
+        if utf16 && countcc {
+            let mut p = s;
+            let mut count = 0i32;
+            while idx >= 0 {
+                if *p == 0 {
+                    if idx == 0 {
+                        (*ret).data.number = i64::from(count);
+                    }
+                    return;
+                }
+                let (len, character) = if *p < 0xe0 {
+                    crate::utf8::decode_with_length(p)
+                } else {
+                    (char_len(p) as usize, code(p))
+                };
+                idx -= 1 + i64::from(character > 0xffff);
+                p = p.add(len);
+                count = count.wrapping_add(1);
+            }
+            (*ret).data.number = i64::from(if count > 0 { count - 1 } else { 0 });
+            return;
+        }
         let mut p = s;
         let mut count = 0i32;
         while if utf16 {
@@ -665,7 +714,8 @@ text!(f_strridx, (e, args: *mut Value, ret: *mut Value) -> (), {
         if needle.is_null() || s.is_null() {
             return;
         }
-        let end = if (*args.add(2)).kind != UNKNOWN {
+        let explicit_end = (*args.add(2)).kind != UNKNOWN;
+        let end = if explicit_end {
             value_number(e.values(), args.add(2), ptr::null_mut())
         } else {
             garray::string_len(s) as i64
@@ -678,6 +728,7 @@ text!(f_strridx, (e, args: *mut Value, ret: *mut Value) -> (), {
             return;
         }
         let mut p = s;
+        let mut matches = 0;
         while *p != 0 {
             p = strstr(p, needle);
             if p.is_null() {
@@ -688,6 +739,31 @@ text!(f_strridx, (e, args: *mut Value, ret: *mut Value) -> (), {
                 break;
             }
             (*ret).data.number = idx;
+            matches += 1;
+            if matches == 8 {
+                let n = garray::string_len(needle);
+                if n <= 32 {
+                    let length = if explicit_end {
+                        garray::string_len(s)
+                    } else {
+                        end as usize
+                    };
+                    // Eight matches prove n <= length. Try a small suffix
+                    // window once; absent/long-tail matches retain strstr.
+                    let last = (end as usize).min(length - n);
+                    let first = (idx as usize + 1).max(last.saturating_sub(31));
+                    let pattern = core::slice::from_raw_parts(needle, n);
+                    for offset in (first..=last).rev() {
+                        let candidate = s.add(offset);
+                        if *candidate == *needle
+                            && core::slice::from_raw_parts(candidate, n) == pattern
+                        {
+                            (*ret).data.number = offset as i64;
+                            return;
+                        }
+                    }
+                }
+            }
             p = p.add(1);
         }
     }
@@ -913,7 +989,7 @@ text!(vim_strsave_shellescape, (e, source: *const u8, special: bool, newline: bo
                 len += 1 + usize::from(csh && special);
             }
             let mut n = 0;
-            if special && (e.cmdline_var)(p, &mut n) >= 0 {
+            if special && matches!(*p, b'%' | b'#' | b'<') && (e.cmdline_var)(p, &mut n) >= 0 {
                 len += 1;
                 p = p.add(n - 1);
             }
@@ -954,7 +1030,7 @@ text!(vim_strsave_shellescape, (e, source: *const u8, special: bool, newline: bo
                 continue;
             }
             let mut n = 0;
-            if special && (e.cmdline_var)(p, &mut n) >= 0 {
+            if special && matches!(*p, b'%' | b'#' | b'<') && (e.cmdline_var)(p, &mut n) >= 0 {
                 *d = b'\\';
                 d = d.add(1);
                 ptr::copy_nonoverlapping(p, d, n);
