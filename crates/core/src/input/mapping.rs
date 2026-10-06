@@ -1367,3 +1367,5 @@ export!(reovim_modify_keymap,(channel:u64,buffer:i32,unmap:bool,mode:ApiString,l
     *h.current_script.cast_mut()=saved;
     (h.clear_lua)(&mut args.lua_reference);((*h.input).free)(args.rhs.cast());((*h.input).free)(args.original_rhs.cast());((*h.input).free)(args.description.cast());
 });
+
+pub mod entry;

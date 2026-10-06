@@ -19,7 +19,7 @@ pub struct StringBuilder {
 #[repr(C)]
 pub struct TextHost {
     expression: *const ExpressionHost,
-    chartab: *mut u8,
+    pub(crate) chartab: *mut u8,
     initialized: *mut bool,
     options: unsafe extern "C" fn(i32) -> *const u8,
     uhex: unsafe extern "C" fn() -> bool,

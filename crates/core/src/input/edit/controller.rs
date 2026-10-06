@@ -1,0 +1,313 @@
+//! Insert controller state dispatches completion and indent decisions directly in Rust.
+use super::lifecycle::LifecycleHost;
+use crate::input::{complete, state::VimState};
+use core::ffi::c_void;
+#[repr(C)]
+pub struct InsertState {
+    pub state: VimState,
+    pub command: *mut c_void,
+    pub minimum_column: i32,
+    pub command_character: i32,
+    pub pending_command: i32,
+    pub just_started: bool,
+    pub start_line: i32,
+    pub count: i32,
+    pub character: i32,
+    pub last_character: i32,
+    pub index: i32,
+    pub did_backspace: bool,
+    pub line_white: bool,
+    pub old_top_line: i32,
+    pub old_top_fill: i32,
+    pub inserted_space: i32,
+    pub replace_state: i32,
+    pub restarted_edit: i32,
+    pub no_move: bool,
+}
+#[repr(C)]
+pub struct ControllerHost {
+    pub lifecycle: *const LifecycleHost,
+    pub completion: *const complete::CompleteHost,
+    pub busy: *mut bool,
+    pub disable_fold: *mut i32,
+    pub held: *mut bool,
+    pub event_key: i32,
+    pub may_smart_indent: unsafe extern "C" fn() -> bool,
+    pub indent_key: unsafe extern "C" fn(i32, i32, bool) -> bool,
+    pub expression_indent: unsafe extern "C" fn(),
+    pub movement: *const super::movement::MovementHost,
+    pub options: *const crate::options::lifecycle::LifecycleHost,
+    pub reverse_option: *mut i32,
+    pub input_mode_offset: usize,
+    pub changed_tick_offset: usize,
+    pub leave_event: i32,
+    pub change_event: i32,
+    pub insert_mode_index: i32,
+    pub insert_key: i32,
+    pub delete_key: i32,
+    pub backspace_beep: u32,
+    pub show_mode: unsafe extern "C" fn() -> i32,
+    pub status_buffer: unsafe extern "C" fn(),
+    pub backspace_allowed: unsafe extern "C" fn(i32) -> bool,
+    pub join: unsafe extern "C" fn(usize, bool, bool, bool, bool) -> i32,
+    pub autocommands: unsafe extern "C" fn(i32, *mut u8, *mut u8, bool, *mut c_void) -> bool,
+    pub set_variable: unsafe extern "C" fn(i32, *const u8, isize),
+    pub mode_changed: unsafe extern "C" fn(),
+    pub cursor_shape: unsafe extern "C" fn(),
+    pub up_key: i32,
+    pub down_key: i32,
+    pub control_g_beep: u32,
+    pub set_cursor: unsafe extern "C" fn(),
+    pub indent_on: unsafe extern "C" fn() -> bool,
+}
+/// # Safety
+/// InsertState and completion globals must follow the Native nested-completion contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_insert_do_complete(
+    state: *mut InsertState,
+    host: *const ControllerHost,
+) {
+    unsafe {
+        let h = &*host;
+        *h.busy = true;
+        *h.disable_fold += 1;
+        if complete::reovim_ins_complete((*state).character, true, h.completion) == 0 {
+            complete::tail::reovim_compl_status_clear(h.completion);
+        }
+        *h.disable_fold -= 1;
+        *h.busy = false;
+        *(*h.lifecycle).can_smart = (h.may_smart_indent)();
+    }
+}
+/// # Safety
+/// InsertState and Native indent services must remain valid across the undo boundary.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_insert_do_cindent(
+    state: *mut InsertState,
+    host: *const ControllerHost,
+) {
+    unsafe {
+        let h = &*host;
+        if (h.indent_key)((*state).character, 32, (*state).line_white)
+            && super::arrow::reovim_stop_arrow((*h.lifecycle).arrow) == 1
+        {
+            (h.expression_indent)();
+        }
+    }
+}
+/// # Safety
+/// Current window and completion state obey the Native post-key reentry contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_insert_handle_key_post(
+    state: *mut InsertState,
+    host: *const ControllerHost,
+) {
+    unsafe {
+        let h = &*host;
+        let a = &*(*h.lifecycle).arrow;
+        let e = &*a.edit;
+        if (*state).character != h.event_key
+            && complete::tail::reovim_ctrl_x_mode_normal(h.completion)
+        {
+            *h.held = false;
+        }
+        if complete::tail::reovim_ins_compl_active(h.completion)
+            && !complete::tail::reovim_ins_compl_win_active(
+                *(*e.buffers).current_window,
+                h.completion,
+            )
+        {
+            complete::tail::reovim_ins_compl_cancel(h.completion);
+        }
+        if *a.arrow {
+            (*state).inserted_space = 0;
+        }
+        if *e.cindent && (h.indent_on)() && complete::tail::reovim_ctrl_x_mode_normal(h.completion)
+        {
+            reovim_insert_do_cindent(state, h);
+        }
+    }
+}
+
+/// # Safety
+/// Native current buffer and callback ordering obey insert-mode autocommand contracts.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_ins_apply_autocmds(event: i32, host: *const ControllerHost) -> i32 {
+    unsafe {
+        let h = &*host;
+        let a = &*(*h.lifecycle).arrow;
+        let e = &*a.edit;
+        let tick = *super::buffer(e).add(h.changed_tick_offset).cast::<i64>();
+        let result = (h.autocommands)(
+            event,
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+            false,
+            super::buffer(e).cast(),
+        );
+        if event != h.leave_event
+            && tick != *super::buffer(e).add(h.changed_tick_offset).cast::<i64>()
+        {
+            let line = (*super::cursor(e)).line;
+            crate::storage::undo::reovim_undo_save_current(line, line + 1, a.undo);
+        }
+        i32::from(result)
+    }
+}
+/// # Safety
+/// Language mapping state and local/global option storage follow the Native mode contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_ins_ctrl_hat(host: *const ControllerHost) {
+    unsafe {
+        let h = &*host;
+        let a = &*(*h.lifecycle).arrow;
+        let e = &*a.edit;
+        if crate::input::mapping::reovim_map_to_exists_mode(
+            c"".as_ptr().cast(),
+            32,
+            false,
+            a.mappings,
+        ) {
+            let mode = (*(*e.buffers).state).mode.cast_mut();
+            if *mode & 32 != 0 {
+                *super::buffer(e).add(h.input_mode_offset).cast::<i64>() = 0;
+                *mode &= !32;
+            } else {
+                *super::buffer(e).add(h.input_mode_offset).cast::<i64>() = 1;
+                *mode |= 32;
+            }
+        }
+        crate::options::lifecycle::reovim_set_iminsert_global(super::buffer(e).cast(), h.options);
+        (h.show_mode)();
+        (h.status_buffer)();
+    }
+}
+/// # Safety
+/// Reverse insertion globals and cursor storage must remain valid for insert mode.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_ins_ctrl_(host: *const ControllerHost) {
+    unsafe {
+        let h = &*host;
+        let l = &*h.lifecycle;
+        let e = &*(*l.arrow).edit;
+        let m = &*h.movement;
+        if *l.reverse && *m.reverse_characters != 0 && *m.reverse_column >= 0 {
+            while (l.character)() != 0 {
+                let old = *m.reverse_characters;
+                *m.reverse_characters -= 1;
+                if old == 0 {
+                    break;
+                }
+                (*super::cursor(e)).col += 1;
+            }
+        }
+        *h.reverse_option = i32::from(*h.reverse_option == 0);
+        *l.reverse.cast_mut() = *(*(*e.buffers).state).mode == 16 && *h.reverse_option != 0;
+        if *l.reverse {
+            *m.reverse_column.cast_mut() = (*super::cursor(e)).col;
+            *m.reverse_legal += 1;
+            *m.reverse_characters = 0;
+            super::ui::reovim_undisplay_dollar(l.ui);
+        } else {
+            *m.reverse_column.cast_mut() = -1;
+        }
+        (h.show_mode)();
+    }
+}
+/// # Safety
+/// Current insert/replace mode may change during InsertChange callbacks.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_ins_insert(replace_state: i32, host: *const ControllerHost) {
+    unsafe {
+        let h = &*host;
+        let e = &*(*(*h.lifecycle).arrow).edit;
+        let mode = (*(*e.buffers).state).mode.cast_mut();
+        let name = if *mode & 0x100 != 0 {
+            c"i"
+        } else if replace_state == 0x310 {
+            c"v"
+        } else {
+            c"r"
+        };
+        (h.set_variable)(h.insert_mode_index, name.as_ptr().cast(), 1);
+        reovim_ins_apply_autocmds(h.change_event, h);
+        *mode = (if *mode & 0x100 != 0 {
+            16
+        } else {
+            replace_state
+        }) | (*mode & 32);
+        (h.mode_changed)();
+        super::super::buffer::reovim_AppendCharToRedobuff(h.insert_key, e.buffers);
+        (h.show_mode)();
+        (h.cursor_shape)();
+    }
+}
+/// # Safety
+/// Native deletion/join services and insert state follow the original deletion ordering.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_ins_del(host: *const ControllerHost) {
+    unsafe {
+        let h = &*host;
+        let l = &*h.lifecycle;
+        let a = &*l.arrow;
+        let e = &*a.edit;
+        if super::arrow::reovim_stop_arrow(a) == 0 {
+            return;
+        }
+        if (l.character)() == 0 {
+            let column = (*super::cursor(e)).col;
+            if !(h.backspace_allowed)(108) || (h.join)(2, false, true, false, false) == 0 {
+                ((*h.movement).beep)(h.backspace_beep);
+            } else {
+                (*super::cursor(e)).col = column;
+                if *(*(*e.buffers).state).mode & 0x200 != 0
+                    && *a.original_lines > *super::buffer(e).add(a.line_count_offset).cast::<i32>()
+                {
+                    *a.original_lines = *super::buffer(e).add(a.line_count_offset).cast::<i32>();
+                }
+            }
+        } else if (l.delete_character)(false) == 0 {
+            ((*h.movement).beep)(h.backspace_beep);
+        }
+        *l.auto_indent = false;
+        *l.smart_indent = false;
+        *l.can_smart = false;
+        *l.can_smart_back = false;
+        super::super::buffer::reovim_AppendCharToRedobuff(h.delete_key, e.buffers);
+    }
+}
+
+/// # Safety
+/// Native key buffers and undo state obey CTRL-G insert-mode dispatch ordering.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_ins_ctrl_g(host: *const ControllerHost) {
+    unsafe {
+        let h = &*host;
+        let a = &*(*h.lifecycle).arrow;
+        let e = &*a.edit;
+        let b = &*e.buffers;
+        (h.set_cursor)();
+        *b.no_mapping += 1;
+        *b.allow_keys += 1;
+        let character = super::super::buffer::reovim_plain_vgetc(b);
+        *b.no_mapping -= 1;
+        *b.allow_keys -= 1;
+        if character == h.up_key || matches!(character, 11 | 107) {
+            super::movement::reovim_ins_up(true, h.movement);
+        } else if character == h.down_key || matches!(character, 10 | 106) {
+            super::movement::reovim_ins_down(true, h.movement);
+        } else {
+            match character {
+                117 => {
+                    crate::storage::undo::reovim_undo_sync(true, a.undo);
+                    *e.need_undo.cast_mut() = true;
+                    *a.update_original = false;
+                    *a.start = *super::cursor(e);
+                }
+                85 => *(*h.movement).sync_undo = -1,
+                27 => {}
+                _ => ((*h.movement).beep)(h.control_g_beep),
+            }
+        }
+    }
+}

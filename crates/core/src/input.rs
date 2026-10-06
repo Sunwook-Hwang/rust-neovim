@@ -599,3 +599,15 @@ export!(reovim_ex_history, (argument:*mut c_void) -> (), h, {
 pub mod register;
 
 pub mod complete;
+
+pub mod clipboard;
+
+export!(reovim_history_length, () -> i32, h, { *h.length });
+export!(reovim_history_table, (kind:i32) -> *mut HistoryEntry, h, { *h.history.offset(kind as isize) });
+export!(reovim_history_set_table, (kind:i32,entry:*mut HistoryEntry) -> (), h, { *h.history.offset(kind as isize)=entry; });
+export!(reovim_history_index_pointer, (kind:i32) -> *mut i32, h, { h.indices.offset(kind as isize) });
+export!(reovim_history_number_pointer, (kind:i32) -> *mut i32, h, { h.numbers.offset(kind as isize) });
+
+pub mod edit;
+
+pub mod prompt;
