@@ -1,0 +1,435 @@
+//! One-command execution composes Rust parsing, range, argument and dispatch controllers.
+use super::{
+    arguments::*,
+    dispatch::*,
+    filename::*,
+    lines::{Getter, reovim_cmd_getline_equal},
+    lookup::*,
+    normal::reovim_ex_profile_command,
+    operations::cursor,
+    parser::*,
+    ranges::*,
+};
+use crate::{
+    allocation::{reovim_xfree, reovim_xmemdupz},
+    ex_eval::{
+        cleanup::ConditionalStack,
+        lifecycle::{reovim_do_errthrow, reovim_do_intthrow},
+        reovim_aborting,
+    },
+    garray::string_len,
+    text::reovim_text_skipwhite,
+};
+use core::{ffi::c_void, mem::MaybeUninit, ptr};
+#[repr(C)]
+pub struct ExecutionHost {
+    pub parser: *const ParserHost,
+    pub ids: *const i32,
+    pub nesting: *mut i32,
+    pub syntax_error: *mut bool,
+    pub exiting: *const bool,
+    pub terminal_offset: usize,
+    pub autocmd_getter: *const c_void,
+    pub command_undefined: unsafe extern "C" fn() -> bool,
+    pub undefined: unsafe extern "C-unwind" fn(*const u8) -> i32,
+    pub breakpoint: unsafe extern "C-unwind" fn(*mut Exarg),
+    pub error_text: unsafe extern "C" fn(i32) -> *const u8,
+    pub ask: unsafe extern "C-unwind" fn() -> i32,
+    pub trailing_error: unsafe extern "C" fn(*const u8) -> *const u8,
+    pub source_finished: unsafe extern "C" fn(Option<Getter>, *mut c_void) -> bool,
+    pub function_returned: unsafe extern "C" fn() -> i32,
+    pub finish: unsafe extern "C-unwind" fn(*mut Exarg, bool),
+    pub return_value: unsafe extern "C-unwind" fn(*mut Exarg, bool, bool, *mut c_void) -> bool,
+}
+unsafe fn id(h: &ExecutionHost, i: usize) -> i32 {
+    unsafe { *h.ids.add(i) }
+}
+unsafe fn copy_error(source: *const u8, io: *mut u8, size: usize) {
+    unsafe {
+        let count = string_len(source).min(size - 1);
+        ptr::copy_nonoverlapping(source, io, count);
+        *io.add(count) = 0;
+    }
+}
+/// # Safety
+/// Command bytes and Native globals remain live throughout synchronous callbacks; modifiers are copied as raw bytes to preserve inactive capture storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
+    cmdline: *mut *mut u8,
+    flags: i32,
+    stack: *mut ConditionalStack,
+    getter: Option<Getter>,
+    cookie: *mut c_void,
+    host: *const ExecutionHost,
+) -> *mut u8 {
+    unsafe {
+        let h = &*host;
+        let p = &*h.parser;
+        let d = &*p.dispatch;
+        let n = &*p.normal;
+        let r = &*d.range;
+        let l = &*r.lookup;
+        let a = &*l.arguments;
+        let f = &*d.filename;
+        let life = &*n.exceptions;
+        let ex = &*life.primitive;
+        let saved_register = *n.register;
+        let saved_pending = *n.pending_register;
+        let mut e: Exarg = core::mem::zeroed();
+        e.line1 = 1;
+        e.line2 = 1;
+        *h.nesting += 1;
+        let raw_getter = getter.map_or(ptr::null(), |g| g as *const c_void);
+        if *(*n.lifecycle).quit_more != 0
+            && !reovim_cmd_getline_equal(raw_getter, cookie, n.function_getter, n.lines)
+            && !reovim_cmd_getline_equal(raw_getter, cookie, h.autocmd_getter, n.lines)
+        {
+            *(*n.lifecycle).quit_more -= 1;
+        }
+        let mut saved_mods = MaybeUninit::<NativeModifiers>::uninit();
+        ptr::copy_nonoverlapping(d.modifiers, saved_mods.as_mut_ptr(), 1);
+        let mut error: *const u8 = ptr::null();
+        'command: {
+            if **cmdline == b'#' && *(*cmdline).add(1) == b'!' {
+                break 'command;
+            }
+            e.cmd = *cmdline;
+            e.cmdlinep = cmdline;
+            e.ea_getline = raw_getter;
+            e.cookie = cookie;
+            e.cstack = stack.cast();
+            if reovim_parse_modifiers(&mut e, &mut error, d.modifiers, false, h.parser) == 0 {
+                break 'command;
+            }
+            reovim_apply_cmdmod(d.modifiers, p.dispatch);
+            let after_modifier = e.cmd;
+            e.skip = (*ex.errors != 0
+                || *ex.interrupted
+                || *ex.thrown
+                || ((*stack).index >= 0 && (*stack).flags[(*stack).index as usize] & 2 == 0))
+                as i32;
+            let mut tail = reovim_cmd_after_range((&mut e as *mut Exarg).cast(), r.lookup);
+            reovim_ex_profile_command(&e, stack.cast(), getter, cookie, p.normal);
+            if !*h.exiting {
+                (h.breakpoint)(&mut e);
+            }
+            if e.skip == 0 && *ex.interrupted {
+                e.skip = 1;
+                reovim_do_intthrow(stack.cast(), n.exceptions);
+            }
+            reovim_cmd_set_address(&mut e, tail, d.range);
+            if reovim_parse_address(&mut e, &mut error, false, h.parser) == 0 {
+                break 'command;
+            }
+            e.cmd = super::colon_white(e.cmd, true);
+            if *e.cmd == 0 || *e.cmd == b'"' {
+                if e.skip == 0 {
+                    error = reovim_range_without_command(&mut e, p.dispatch);
+                }
+                break 'command;
+            }
+            e.nextcmd = reovim_cmd_check_nextcmd(e.cmd);
+            if !e.nextcmd.is_null() {
+                if e.skip == 0 {
+                    error = reovim_range_without_command(&mut e, p.dispatch);
+                }
+                break 'command;
+            }
+            if !tail.is_null()
+                && e.cmdidx == l.count
+                && e.skip == 0
+                && (*e.cmd).is_ascii_uppercase()
+                && (h.command_undefined)()
+            {
+                let mut end = e.cmd;
+                while (*end).is_ascii_alphanumeric() {
+                    end = end.add(1);
+                }
+                let name =
+                    reovim_xmemdupz(e.cmd.cast(), end.offset_from(e.cmd) as usize, a.allocation)
+                        .cast::<u8>();
+                let result = (h.undefined)(name);
+                reovim_xfree(name.cast(), a.allocation);
+                tail = if result != 0 && !reovim_aborting(life.primitive) {
+                    reovim_cmd_find_ex_command(
+                        (&mut e as *mut Exarg).cast(),
+                        ptr::null_mut(),
+                        r.lookup,
+                    )
+                } else {
+                    e.cmd
+                };
+            }
+            if tail.is_null() {
+                if e.skip == 0 {
+                    error = (h.error_text)(0);
+                }
+                break 'command;
+            }
+            if e.cmdidx == l.count {
+                if e.skip == 0 {
+                    copy_error((h.error_text)(1), f.io, f.io_size);
+                    let name = if after_modifier.is_null() {
+                        *cmdline
+                    } else {
+                        after_modifier
+                    };
+                    if flags & id(h, 0) == 0 {
+                        reovim_append_command(name, d.filename);
+                    }
+                    error = f.io;
+                    *h.syntax_error = true;
+                    reovim_verify_command(name, h.parser);
+                }
+                break 'command;
+            }
+            let ni = reovim_cmd_is_ni(e.cmdidx, r.lookup);
+            e.forceit =
+                reovim_cmd_parse_bang((&e as *const Exarg).cast(), &mut tail, l.arguments) as i32;
+            if e.cmdidx >= 0 {
+                e.argt = (*l.commands.add(e.cmdidx as usize)).flags;
+            }
+            if e.skip == 0 {
+                if *d.sandbox != 0 && e.argt & 0x40000 == 0 {
+                    error = (h.error_text)(2);
+                    break 'command;
+                }
+                let terminal = *(*r.buffer)
+                    .cast::<u8>()
+                    .add(h.terminal_offset)
+                    .cast::<*mut c_void>();
+                if !(d.modifiable)(*r.buffer)
+                    && e.argt & 0x100000 != 0
+                    && !(!terminal.is_null() && (e.cmdidx == id(h, 1) || e.cmdidx == id(h, 2)))
+                {
+                    error = (h.error_text)(3);
+                    break 'command;
+                }
+                if e.cmdidx >= 0 {
+                    if *d.command_window != 0 && e.argt & 0x80000 == 0 {
+                        error = (h.error_text)(4);
+                        break 'command;
+                    }
+                    if (d.text_locked)() && e.argt & 0x1000000 == 0 {
+                        error = (d.locked_message)();
+                        break 'command;
+                    }
+                }
+                if e.argt & 0x80000 == 0
+                    && e.cmdidx != id(h, 3)
+                    && e.cmdidx != id(h, 4)
+                    && e.cmdidx != id(h, 5)
+                    && e.cmdidx >= 0
+                    && (d.buffer_locked)()
+                {
+                    break 'command;
+                }
+                if !ni && e.argt & 1 == 0 && e.addr_count > 0 {
+                    error = (h.error_text)(5);
+                    break 'command;
+                }
+            }
+            if !ni && e.argt & 2 == 0 && e.forceit != 0 {
+                error = (h.error_text)(6);
+                break 'command;
+            }
+            if e.skip == 0 && !ni && e.argt & 1 != 0 {
+                if *d.global_busy == 0 && e.line1 > e.line2 {
+                    if *d.silent == 0 {
+                        if flags & id(h, 0) != 0 || *d.exmode {
+                            error = (h.error_text)(7);
+                            break 'command;
+                        }
+                        if (h.ask)() != b'y' as i32 {
+                            break 'command;
+                        }
+                    }
+                    core::mem::swap(&mut e.line1, &mut e.line2);
+                }
+                error = reovim_cmd_invalid_range(&mut e, d.range);
+                if !error.is_null() {
+                    break 'command;
+                }
+            }
+            if e.addr_type == 10 && e.addr_count == 0 {
+                e.line2 = 1;
+            }
+            reovim_cmd_correct_range(&mut e);
+            if (e.argt & 0x40 != 0 || e.addr_count >= 2) && *d.global_busy == 0 && e.addr_type == 0
+            {
+                (d.folding)(*r.window, e.line1, &mut e.line1, ptr::null_mut());
+                (d.folding)(*r.window, e.line2, ptr::null_mut(), &mut e.line2);
+            }
+            tail = reovim_replace_makeprg(&mut e, tail, cmdline, d.filename);
+            if tail.is_null() {
+                break 'command;
+            }
+            e.arg = if e.cmdidx == id(h, 6) {
+                tail
+            } else {
+                reovim_text_skipwhite(tail)
+            };
+            if e.cmdidx == id(h, 5) && *e.arg != 0 && (d.buffer_locked)() {
+                break 'command;
+            }
+            if e.argt & 0x20000 != 0 {
+                while *e.arg == b'+' && *e.arg.add(1) == b'+' {
+                    if reovim_cmd_getargopt((&mut e as *mut Exarg).cast(), l.arguments) == 0 && !ni
+                    {
+                        error = (h.error_text)(8);
+                        break 'command;
+                    }
+                }
+            }
+            if e.cmdidx == id(h, 7) || e.cmdidx == id(h, 8) {
+                if *e.arg == b'>' {
+                    e.arg = e.arg.add(1);
+                    if *e.arg != b'>' {
+                        error = (h.error_text)(9);
+                        break 'command;
+                    }
+                    e.arg = reovim_text_skipwhite(e.arg.add(1));
+                    e.append = 1;
+                } else if *e.arg == b'!' && e.cmdidx == id(h, 7) {
+                    e.arg = e.arg.add(1);
+                    e.usefilter = 1;
+                }
+            } else if e.cmdidx == id(h, 9) {
+                if e.forceit != 0 {
+                    e.usefilter = 1;
+                    e.forceit = 0;
+                } else if *e.arg == b'!' {
+                    e.arg = e.arg.add(1);
+                    e.usefilter = 1;
+                }
+            } else if e.cmdidx == id(h, 10) || e.cmdidx == id(h, 11) {
+                e.amount = 1;
+                while *e.arg == *e.cmd {
+                    e.arg = e.arg.add(1);
+                    e.amount += 1;
+                }
+                e.arg = reovim_text_skipwhite(e.arg);
+            }
+            if e.argt & 0x4000 != 0 && e.usefilter == 0 {
+                e.do_ecmd_cmd = reovim_cmd_getargcmd(&mut e.arg, l.arguments);
+            }
+            if e.argt & 0x100 != 0 && e.usefilter == 0 {
+                reovim_separate_nextcmd(&mut e, d.filename);
+            } else if e.cmdidx == id(h, 6)
+                || (12..15).any(|i| e.cmdidx == id(h, i))
+                || e.usefilter != 0
+            {
+                let mut s = e.arg;
+                while *s != 0 {
+                    if *s == b'\\' && *s.add(1) == b'\n' {
+                        ptr::copy(s.add(1), s, string_len(s.add(1)) + 1);
+                    } else if *s == b'\n' {
+                        e.nextcmd = s.add(1);
+                        *s = 0;
+                        break;
+                    }
+                    s = s.add(1);
+                }
+            }
+            if e.argt & 0x20 != 0 && e.addr_count == 0 {
+                reovim_cmd_all_range(&mut e, d.range);
+            }
+            reovim_cmd_parse_register((&mut e as *mut Exarg).cast(), l.arguments);
+            if reovim_cmd_parse_count(&mut e, &mut error, true, d.range) == 0 {
+                break 'command;
+            }
+            if e.argt & 0x200000 != 0 {
+                reovim_cmd_get_flags((&mut e as *mut Exarg).cast(), l.arguments);
+            }
+            if !ni
+                && e.argt & 4 == 0
+                && *e.arg != 0
+                && *e.arg != b'"'
+                && (*e.arg != b'|' || e.argt & 0x100 == 0)
+            {
+                error = (h.trailing_error)(e.arg);
+                break 'command;
+            }
+            if !ni && e.argt & 0x80 != 0 && *e.arg == 0 {
+                error = (h.error_text)(10);
+                break 'command;
+            }
+            if reovim_skip_command(&e, h.parser) {
+                break 'command;
+            }
+            let mut result = 0;
+            if reovim_execute_cmd_body(&mut result, &mut e, &mut error, false, p.dispatch) == 0 {
+                break 'command;
+            }
+            if *ex.rethrow {
+                (life.do_throw)(stack.cast());
+            } else if *n.check_stack {
+                if (h.source_finished)(getter, cookie) {
+                    (h.finish)(&mut e, true);
+                } else if reovim_cmd_getline_equal(raw_getter, cookie, n.function_getter, n.lines)
+                    && (h.function_returned)() != 0
+                {
+                    (h.return_value)(&mut e, true, false, ptr::null_mut());
+                }
+            }
+            *ex.rethrow = false;
+            *n.check_stack = false;
+        }
+        let position = cursor(&*d.operations);
+        if (*position).line == 0 {
+            (*position).line = 1;
+            (*position).col = 0;
+        }
+        if !error.is_null() && *error != 0 && *ex.errors == 0 {
+            if flags & id(h, 0) != 0 {
+                if error != f.io {
+                    copy_error(error, f.io, f.io_size);
+                    error = f.io;
+                }
+                reovim_append_command(*e.cmdlinep, d.filename);
+            }
+            (d.error)(error);
+        }
+        reovim_do_errthrow(
+            stack.cast(),
+            if e.cmdidx != l.count && e.cmdidx >= 0 {
+                (*l.commands.add(e.cmdidx as usize)).name
+            } else {
+                ptr::null()
+            },
+            n.exceptions,
+        );
+        reovim_undo_cmdmod(d.modifiers, p.dispatch);
+        ptr::copy_nonoverlapping(saved_mods.as_ptr(), d.modifiers, 1);
+        *n.register = saved_register;
+        *n.pending_register = saved_pending;
+        if !e.nextcmd.is_null() && *e.nextcmd == 0 {
+            e.nextcmd = ptr::null_mut();
+        }
+        *h.nesting -= 1;
+        reovim_xfree(e.cmdline_tofree.cast(), a.allocation);
+        e.nextcmd
+    }
+}
+crate::foundations::layout!(
+    reovim_command_execution_host_layout,
+    ExecutionHost {
+        parser,
+        ids,
+        nesting,
+        syntax_error,
+        exiting,
+        terminal_offset,
+        autocmd_getter,
+        command_undefined,
+        undefined,
+        breakpoint,
+        error_text,
+        ask,
+        trailing_error,
+        source_finished,
+        function_returned,
+        finish,
+        return_value
+    }
+);

@@ -13,6 +13,7 @@ use core::{
     mem::{offset_of, size_of},
     ptr,
 };
+pub(crate) use substitute::reovim_vim_regsub_multi;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Pos {
@@ -1956,21 +1957,21 @@ unsafe fn tabstop_at(_h: &IndentHost, col: i32, ts: i64, vts: *const i32, left: 
         if vts.is_null() || *vts == 0 {
             return ts as i32;
         }
-        let count = *vts;
+        let end = vts.offset(*vts as isize);
+        let mut current = vts.add(1);
         let mut total = 0;
-        let mut i = 1;
-        while i <= count {
-            total += *vts.offset(i as isize);
+        while current <= end {
+            total += *current;
             if total > col {
-                return if left && i == 1 {
+                return if left && current == vts.add(1) {
                     col
                 } else {
-                    *vts.offset((i - i32::from(left)) as isize)
+                    *current.sub(usize::from(left))
                 };
             }
-            i += 1;
+            current = current.add(1);
         }
-        *vts.offset(count as isize)
+        *end
     }
 }
 unsafe fn tabstop_start(_h: &IndentHost, col: i32, ts: i32, vts: *mut i32) -> i32 {
@@ -1978,18 +1979,18 @@ unsafe fn tabstop_start(_h: &IndentHost, col: i32, ts: i32, vts: *mut i32) -> i3
         if vts.is_null() || *vts == 0 {
             return col - col % ts;
         }
+        let end = vts.offset(*vts as isize);
+        let mut current = vts.add(1);
         let mut total = 0;
-        let count = *vts;
-        let mut i = 1;
-        while i <= count {
-            let width = *vts.offset(i as isize);
+        while current <= end {
+            let width = *current;
             total += width;
             if total > col {
                 return total - width;
             }
-            i += 1;
+            current = current.add(1);
         }
-        let width = *vts.offset(*vts as isize);
+        let width = *end;
         let excess = total % width;
         col - (col - excess) % width
     }
@@ -2058,7 +2059,7 @@ unsafe fn tabstop_fromto(
         }
         let width = *vts.offset(count as isize);
         *tabs += left / width;
-        *spaces = left % width;
+        *spaces = left % *vts.offset(count as isize);
     }
 }
 unsafe fn tabstop_eq(_h: &IndentHost, a: *const i32, b: *const i32) -> bool {
