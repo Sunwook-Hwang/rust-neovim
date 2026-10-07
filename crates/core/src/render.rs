@@ -422,6 +422,9 @@ unsafe fn next_impl<C: FnMut(i32, i32, *mut i32) -> bool>(
         let mut p = cur.ptr.add(cur.chr.len as usize);
         let mut state = 0;
         loop {
+            if *p < 0x80 {
+                return char_info(p);
+            }
             let len = lead_length(*p);
             let value = decode(p, len);
             if !compose(previous, value, &mut state) {

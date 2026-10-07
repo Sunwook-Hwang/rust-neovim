@@ -408,7 +408,8 @@ export!(reovim_putdigraph,(string:*mut u8)->(),h,{
         if !valid(first as i32,second as i32,h) { return; }
         while *string == b' ' || *string == b'\t' { string = string.add(1); }
         if !(*string).is_ascii_digit() { h.error(h.number_error);return; }
-        let result = h.digits(&mut string,true,0);
+        let result = h.digits(&mut string,false,-1);
+        if result < 0 { h.error(h.number_error);return; }
         register(first as i32,second as i32,result,h);
     }
 });

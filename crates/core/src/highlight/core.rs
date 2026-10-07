@@ -135,6 +135,38 @@ unsafe fn map_get<T: Copy>(
         .cast::<T>()
     }
 }
+// These three caches have Native uint64_t keys and int values. Keep insertion,
+// ownership and invalidation in the shared map implementation.
+unsafe fn cached_attribute(map: *mut Map, tag: u64) -> i32 {
+    unsafe {
+        let set = &(*map).set;
+        if set.hash.buckets == 0 {
+            return 0;
+        }
+        let mask = set.hash.buckets - 1;
+        let mut index = ((tag >> 33) ^ tag ^ (tag << 11)) as u32 & mask;
+        let start = index;
+        let mut step = 0u32;
+        loop {
+            let entry = *set.hash.hash.add(index as usize);
+            if entry == 0 {
+                return 0;
+            }
+            if entry != u32::MAX {
+                let position = (entry - 1) as usize;
+                if ptr::read_unaligned(set.keys.cast::<u64>().add(position)) == tag {
+                    return ptr::read_unaligned((*map).values.cast::<i32>().add(position));
+                }
+            }
+            step = step.wrapping_add(1);
+            index = index.wrapping_add(step) & mask;
+            // Native probing aborts on a corrupt/full table as well.
+            if index == start {
+                std::process::abort();
+            }
+        }
+    }
+}
 unsafe fn map_put<T: Copy>(
     map: *mut Map,
     key: *const u8,
@@ -492,7 +524,7 @@ pub unsafe fn hl_combine_attr(low: i32, high: i32, h: &Host) -> i32 {
             return low;
         }
         let tag = ((low as u32 as u64) << 32) | (high as u32 as u64);
-        let cached = map_get(h.combine, ptr::addr_of!(tag).cast(), 8, 1, 0i32, h);
+        let cached = cached_attribute(h.combine, tag);
         if cached > 0 {
             return cached;
         }
@@ -535,7 +567,7 @@ pub unsafe fn hl_blend_attrs(back: i32, front: i32, through: *mut bool, h: &Host
         }
         let tag = ((back as u32 as u64) << 32) | (front as u32 as u64);
         let map = if *through { h.through } else { h.blend };
-        let cached = map_get(map, ptr::addr_of!(tag).cast(), 8, 1, 0i32, h);
+        let cached = cached_attribute(map, tag);
         if cached > 0 {
             return cached;
         }
@@ -706,4 +738,48 @@ unsafe fn call_definition(reference: i32, args: ApiArray, error: *mut ApiError, 
     unsafe { crate::lua::converter::executor::reovim_lua_call_ref(reference, c"hl_def".as_ptr().cast(),
         args, 0, core::ptr::null_mut(), error,
         (*(*(*(*h.groups).groups).messages).ui).lua_runtime) }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+    use crate::maps::{MapHash, Set};
+
+    #[test]
+    fn fixed_cache_preserves_collisions_tombstones_and_misses() {
+        // Keys 1 and 17 collide in a 16-bucket table. The second lives at
+        // the next quadratic-probe slot, behind a tombstone.
+        let mut keys = [1u64, 17];
+        let mut values = [23i32, 47];
+        let mut buckets = [0u32; 16];
+        buckets[1] = 1;
+        buckets[2] = 2;
+        let mut map = Map {
+            set: Set {
+                hash: MapHash {
+                    buckets: 16,
+                    size: 2,
+                    occupied: 2,
+                    upper: 12,
+                    keys: 2,
+                    capacity: 2,
+                    hash: buckets.as_mut_ptr(),
+                },
+                keys: keys.as_mut_ptr().cast(),
+            },
+            values: values.as_mut_ptr().cast(),
+        };
+        unsafe {
+            assert_eq!(cached_attribute(&mut map, 1), 23);
+            assert_eq!(cached_attribute(&mut map, 17), 47);
+            assert_eq!(cached_attribute(&mut map, 33), 0);
+            buckets[1] = u32::MAX;
+            assert_eq!(cached_attribute(&mut map, 1), 0);
+            assert_eq!(cached_attribute(&mut map, 17), 47);
+            buckets.fill(0);
+            assert_eq!(cached_attribute(&mut map, 17), 0);
+            map.set.hash.buckets = 0;
+            assert_eq!(cached_attribute(&mut map, 17), 0);
+        }
+    }
 }

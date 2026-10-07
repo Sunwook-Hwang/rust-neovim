@@ -1670,23 +1670,43 @@ kernel!(clear_sub,(h,s:*mut Sub)->(), {
     (*s).used = 0;
 });
 kernel!(copy_sub,(h,to:*mut Sub,from:*mut Sub)->(), {
-    (*to).used = (*from).used;
-    if (*from).used <= 0 {
+    let used = (*from).used;
+    (*to).used = used;
+    if used <= 0 {
         return;
     }
-    if (*h.rex).single.is_null() {
+    if to == from {
+        return;
+    }
+    let multi = (*h.rex).single.is_null();
+    if used == 1 {
+        // Both position representations occupy one 16-byte capture slot.
+        ptr::copy(
+            (&raw const (*from).positions).cast::<u8>(),
+            (&raw mut (*to).positions).cast::<u8>(),
+            size_of::<MultiPos>(),
+        );
+    } else if used == 2 {
+        ptr::copy(
+            (&raw const (*from).positions).cast::<u8>(),
+            (&raw mut (*to).positions).cast::<u8>(),
+            2 * size_of::<MultiPos>(),
+        );
+    } else if multi {
         ptr::copy(
             (&raw const (*from).positions.multi).cast::<MultiPos>(),
             (&raw mut (*to).positions.multi).cast::<MultiPos>(),
-            (*from).used as usize,
+            used as usize,
         );
-        (*to).original_col = (*from).original_col;
     } else {
         ptr::copy(
             (&raw const (*from).positions.single).cast::<LinePos>(),
             (&raw mut (*to).positions.single).cast::<LinePos>(),
-            (*from).used as usize,
-        )
+            used as usize,
+        );
+    }
+    if multi {
+        (*to).original_col = (*from).original_col;
     }
 });
 kernel!(copy_sub_off,(h,to:*mut Sub,from:*mut Sub)->(), {

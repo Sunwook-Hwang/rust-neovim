@@ -1047,6 +1047,11 @@ pub unsafe extern "C" fn reovim_ui_grid_resize(
 pub unsafe extern "C" fn reovim_ui_log(name: *const u8, host: *const UiHost) {
     unsafe {
         let h = &*host;
+        // Native release builds omit ui_log and leave both debug state fields
+        // null. Direct Rust event dispatch must preserve that disabled state.
+        if h.log_seen.is_null() || h.last_log_event.is_null() {
+            return;
+        }
         if !h.entered_cleanup.is_null() && *h.entered_cleanup {
             return;
         }
