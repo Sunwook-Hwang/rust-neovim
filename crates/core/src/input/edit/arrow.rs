@@ -24,7 +24,7 @@ pub struct ArrowHost {
     pub redraw_line: unsafe extern "C" fn(*mut c_void, i32),
     pub open_fold: unsafe extern "C" fn(),
 }
-pub(super) unsafe fn current_line(h: &ArrowHost) -> *mut u8 {
+pub(crate) unsafe fn current_line(h: &ArrowHost) -> *mut u8 {
     unsafe {
         let change = &*(*(*h.lifecycle).open).change;
         crate::storage::memline::reovim_ml_get((*cursor(&*h.edit)).line, change.memline)

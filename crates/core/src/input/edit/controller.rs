@@ -52,7 +52,6 @@ pub struct ControllerHost {
     pub join: unsafe extern "C" fn(usize, bool, bool, bool, bool) -> i32,
     pub autocommands: unsafe extern "C" fn(i32, *mut u8, *mut u8, bool, *mut c_void) -> bool,
     pub set_variable: unsafe extern "C" fn(i32, *const u8, isize),
-    pub mode_changed: unsafe extern "C" fn(),
     pub cursor_shape: unsafe extern "C" fn(),
     pub up_key: i32,
     pub down_key: i32,
@@ -236,7 +235,9 @@ pub unsafe extern "C" fn reovim_ins_insert(replace_state: i32, host: *const Cont
         } else {
             replace_state
         }) | (*mode & 32);
-        (h.mode_changed)();
+        super::super::state::reovim_may_trigger_modechanged(
+            (*(*(*(*h.lifecycle).arrow).edit).buffers).state,
+        );
         super::super::buffer::reovim_AppendCharToRedobuff(h.insert_key, e.buffers);
         (h.show_mode)();
         (h.cursor_shape)();

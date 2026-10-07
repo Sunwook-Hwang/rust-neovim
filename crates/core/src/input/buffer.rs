@@ -77,6 +77,7 @@ pub struct OperatorArguments {
 }
 #[repr(C)]
 pub struct BufferHost {
+    pub prompt: *const super::prompt::PromptHost,
     pub input: *const InputHost,
     pub state: *const StateHost,
     pub keys: *const KeyHost,
@@ -119,7 +120,6 @@ pub struct BufferHost {
     pub error: unsafe extern "C" fn(*const u8) -> bool,
     pub complex_error: *const u8,
     pub set_cursor: unsafe extern "C" fn(),
-    pub inchar: unsafe extern "C" fn(*mut u8, i32, isize) -> i32,
     pub recording_state: *mut RecordingState,
     pub recording_register: *const i32,
     pub debug_message: *mut bool,
@@ -148,9 +148,7 @@ pub struct BufferHost {
     pub script_put: unsafe extern "C" fn(i32, *mut c_void),
     pub file_sync: unsafe extern "C" fn(i32, i32, bool),
     pub collect: unsafe extern "C" fn(bool) -> bool,
-    pub get_character: unsafe extern "C" fn() -> i32,
-    pub get_keystroke: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub get_or_peek: unsafe extern "C" fn(bool) -> i32,
+    pub reader: *const super::reader::ReaderHost,
     pub completion: *const super::complete::CompleteHost,
     pub maximum_scripts: i32,
     pub ignore_script: *const bool,
@@ -856,7 +854,7 @@ export!(reovim_flush_buffers,(flush:i32)->(),h,{
         if (*buffer).length==0 { *h.filled=false; }
     } else {
         if flush==2 {
-            while (h.inchar)((*buffer).bytes,(*buffer).capacity-1,10)!=0 {}
+            while reovim_inchar((*buffer).bytes,(*buffer).capacity-1,10,h)!=0 {}
         }
         (*buffer).offset=h.max_mapping;(*buffer).length=0;*h.filled=false;
     }
@@ -1001,9 +999,9 @@ export!(reovim_merge_modifiers,(character:i32,modifiers:*mut i32)->i32,_h,{
 });
 unsafe fn safe_get(h: &BufferHost) -> i32 {
     unsafe {
-        let character = (h.get_character)();
+        let character = reovim_vgetc(h);
         if character == 0 {
-            (h.get_keystroke)(ptr::null_mut())
+            super::prompt::reovim_get_keystroke(ptr::null_mut(), h.prompt)
         } else {
             character
         }
@@ -1021,7 +1019,7 @@ unsafe fn peek(h: &BufferHost) -> i32 {
         {
             *h.old_character
         } else {
-            (h.get_or_peek)(false)
+            super::reader::reovim_vgetorpeek(false, h.reader)
         }
     }
 }
@@ -1123,10 +1121,10 @@ export!(reovim_getcmdkeycmd,(_prompt:i32,_cookie:*mut c_void,_indent:i32,_concat
     let mut character= -1;let mut modifiers=0;let mut aborted=false;*h.no_mapping+=1;*(*h.state).interrupted.cast_mut()=false;
     while character!=0 && !aborted {
         crate::garray::reovim_ga_grow(arrays,&mut line,32);
-        if (h.get_or_peek)(false)==0 {(h.error)(h.command_errors[0]);aborted=true;break;}
-        character=(h.get_or_peek)(true);
+        if super::reader::reovim_vgetorpeek(false,h.reader)==0 {(h.error)(h.command_errors[0]);aborted=true;break;}
+        character=super::reader::reovim_vgetorpeek(true,h.reader);
         if character==128 {
-            character=(h.get_or_peek)(true);let third=(h.get_or_peek)(true);
+            character=super::reader::reovim_vgetorpeek(true,h.reader);let third=super::reader::reovim_vgetorpeek(true,h.reader);
             if character==252 {modifiers=third;continue;}
             character=match character {254=>128,255=>h.paste_keys[2],_=>-(character | (third<<8))};
         }
@@ -1185,7 +1183,7 @@ export!(reovim_map_execute_lua,(may_repeat:bool,discard:bool)->bool,h,{
     let arrays=(*(*h.state).values).array;let mut line=crate::garray::GArray{len:0,maxlen:0,itemsize:1,growsize:32,data:ptr::null_mut()};
     let mut character= -1;let mut aborted=false;*h.no_mapping+=1;*(*h.state).interrupted.cast_mut()=false;
     while character!=0 && !aborted {
-        crate::garray::reovim_ga_grow(arrays,&mut line,32);character=(h.get_or_peek)(true);
+        crate::garray::reovim_ga_grow(arrays,&mut line,32);character=super::reader::reovim_vgetorpeek(true,h.reader);
         if *(*h.state).interrupted {aborted=true;} else if matches!(character,10|13) {character=0;} else {crate::garray::reovim_ga_append(arrays,&mut line,character as u8);}
     }
     *h.no_mapping-=1;
@@ -1222,9 +1220,9 @@ export!(reovim_paste_repeat,(count:i32)->(),h,{
     let arrays=(*(*h.state).values).array;let mut line=crate::garray::GArray{len:0,maxlen:0,itemsize:1,growsize:32,data:ptr::null_mut()};
     let mut aborted=false;*h.no_mapping+=1;*(*h.state).interrupted.cast_mut()=false;
     while !aborted {
-        crate::garray::reovim_ga_grow(arrays,&mut line,32);let mut byte=(h.get_or_peek)(true) as u8;
+        crate::garray::reovim_ga_grow(arrays,&mut line,32);let mut byte=super::reader::reovim_vgetorpeek(true,h.reader) as u8;
         if byte==128 {
-            byte=(h.get_or_peek)(true) as u8;let third=(h.get_or_peek)(true) as u8;
+            byte=super::reader::reovim_vgetorpeek(true,h.reader) as u8;let third=super::reader::reovim_vgetorpeek(true,h.reader) as u8;
             let character=match byte {254=>128,255=>h.paste_keys[2],_=>-(byte as i32 | ((third as i32)<<8))};
             if character==h.paste_keys[1] {break;}
             else if character==h.paste_keys[2] {crate::garray::reovim_ga_append(arrays,&mut line,0);}
@@ -1276,11 +1274,11 @@ export!(reovim_vgetc,()->i32,h,{
         *h.last_recorded-= *h.last_get_recorded;
         loop {
             let modified= *h.modifiers!=0;if modified {*h.no_mapping+=1;*h.allow_keys+=1;}
-            character=(h.get_or_peek)(true);
+            character=super::reader::reovim_vgetorpeek(true,h.reader);
             if modified {*h.no_mapping-=1;*h.allow_keys-=1;}
             if character==128 {
                 let allow= *h.allow_keys;*h.no_mapping+=1;*h.allow_keys=0;
-                let second=(h.get_or_peek)(true);character=(h.get_or_peek)(true);*h.no_mapping-=1;*h.allow_keys=allow;
+                let second=super::reader::reovim_vgetorpeek(true,h.reader);character=super::reader::reovim_vgetorpeek(true,h.reader);*h.no_mapping-=1;*h.allow_keys=allow;
                 if second==252 {*h.modifiers.cast_mut()=character;continue;}
                 character=match second {254=>128,255=>h.paste_keys[2],_=>-(second | (character<<8))};
             }
@@ -1288,8 +1286,8 @@ export!(reovim_vgetc,()->i32,h,{
             if length>1 {
                 let mut encoded=[0u8;7];*h.no_mapping+=1;encoded[0]=character as u8;
                 for byte in encoded.iter_mut().take(length).skip(1) {
-                    *byte=(h.get_or_peek)(true) as u8;
-                    if *byte==128 {(h.get_or_peek)(true);(h.get_or_peek)(true);}
+                    *byte=super::reader::reovim_vgetorpeek(true,h.reader) as u8;
+                    if *byte==128 {super::reader::reovim_vgetorpeek(true,h.reader);super::reader::reovim_vgetorpeek(true,h.reader);}
                 }
                 *h.no_mapping-=1;character=crate::utf8::reovim_utf_ptr2char(encoded.as_ptr());
             }
@@ -1345,8 +1343,8 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
         if cursor==b'm' || (cursor==0 && *h.message_position[1]>0) {(h.cursor)(*h.message_position[0],*h.message_position[1]);}
         let number=if (*arguments).kind==0 || ((*arguments).kind==1 && (*arguments).data.number== -1) {
             if !reovim_char_avail(h) {
-                let state=&*h.state;(h.flush_ui)();(state.input_get)(ptr::null_mut(),0,-1,(*h.type_buffer).changed,*state.events);
-                if (state.input_available)()==0 && !(state.queue_empty)(*state.events) {super::state::reovim_state_handle_k_event(h.state);continue;}
+                let state=&*h.state;(h.flush_ui)();super::os::reovim_input_get(ptr::null_mut(),0,-1,(*h.type_buffer).changed,*state.events,(*h.reader).os);
+                if super::os::reovim_input_available((*h.reader).os)==0 && !(state.queue_empty)(*state.events) {super::state::reovim_state_handle_k_event(h.state);continue;}
             }
             reovim_safe_vgetc(h)
         } else if ((*h.input).value_number_checked)(arguments,&mut error)==1 {reovim_vpeekc_any(h)}

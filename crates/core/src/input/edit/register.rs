@@ -10,8 +10,7 @@ pub struct RegisterInsertHost {
     pub sync_once: *mut i32,
     pub stop: *const bool,
     pub beep_flags: u32,
-    pub language: unsafe extern "C" fn(i32) -> i32,
-    pub put: unsafe extern "C" fn(i32, *mut register::YankRegister, i32, i32, i32),
+    pub mapping_reader: *const crate::input::reader::MappingReaderHost,
     pub end_visual: unsafe extern "C" fn(),
 }
 /// # Safety
@@ -38,11 +37,16 @@ pub unsafe extern "C" fn reovim_ins_reg(host: *const RegisterInsertHost) {
         }
         *b.no_mapping += 1;
         *b.allow_keys += 1;
-        let mut name = (h.language)(buffer::reovim_plain_vgetc(b));
+        let mut name =
+            crate::input::reader::language(buffer::reovim_plain_vgetc(b), true, &*h.mapping_reader);
         if matches!(name, 18 | 15 | 16) {
             literal = name;
             (t.show_character)(literal);
-            name = (h.language)(buffer::reovim_plain_vgetc(b));
+            name = crate::input::reader::language(
+                buffer::reovim_plain_vgetc(b),
+                true,
+                &*h.mapping_reader,
+            );
         }
         *b.no_mapping -= 1;
         *b.allow_keys -= 1;
@@ -63,17 +67,25 @@ pub unsafe extern "C" fn reovim_ins_reg(host: *const RegisterInsertHost) {
                 buffer::reovim_AppendCharToRedobuff(18, b);
                 buffer::reovim_AppendCharToRedobuff(literal, b);
                 buffer::reovim_AppendCharToRedobuff(name, b);
-                (h.put)(
+                register::put::reovim_do_put(
                     name,
                     ptr::null_mut(),
                     -1,
                     1,
                     if literal == 16 { 3 } else { 2 },
+                    (*h.registers).put_host,
                 );
             } else if (*source).count > 1 && matches!(name,42|43|48..=57|65..=90|97..=122) {
                 buffer::reovim_AppendCharToRedobuff(18, b);
                 buffer::reovim_AppendCharToRedobuff(name, b);
-                (h.put)(name, ptr::null_mut(), -1, 1, 2);
+                register::put::reovim_do_put(
+                    name,
+                    ptr::null_mut(),
+                    -1,
+                    1,
+                    2,
+                    (*h.registers).put_host,
+                );
             } else if register::reovim_insert_reg(name, ptr::null_mut(), literal != 0, h.registers)
                 == 0
             {

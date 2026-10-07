@@ -1,0 +1,812 @@
+//! Mapping selection borrows typeahead storage; expression callbacks may replace mappings.
+use super::{buffer, mapping, state};
+use core::{ffi::CStr, ptr};
+
+#[repr(C)]
+pub struct MappingReaderHost {
+    pub buffers: *const buffer::BufferHost,
+    pub mappings: *const mapping::MappingHost,
+    pub no_zero_mapping: *const i32,
+    pub paste: *const i32,
+    pub language_remap: *const i32,
+    pub busy: *mut i32,
+    pub maximum_depth: *const i64,
+    pub collect: *mut bool,
+    pub did_error: *const i32,
+    pub message_didout: *mut bool,
+    pub message_row: *mut i32,
+    pub command_row: *const i32,
+    pub compose: unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool,
+    pub recursive_error: unsafe extern "C" fn(),
+    pub redraw_command_line: unsafe extern "C" fn(),
+    pub redraw_command: unsafe extern "C" fn(),
+    pub error_silent: *const i32,
+    pub beep: unsafe extern "C" fn(),
+}
+
+unsafe extern "C" {
+    fn strncmp(
+        left: *const core::ffi::c_char,
+        right: *const core::ffi::c_char,
+        length: usize,
+    ) -> i32;
+}
+
+/// Apply the language map under the same typing/mapping conditions as LANGMAP_ADJUST.
+/// # Safety
+/// Hosts borrow live native input state and language tables.
+pub unsafe fn language(character: i32, condition: bool, h: &MappingReaderHost) -> i32 {
+    unsafe {
+        let b = &*h.buffers;
+        let m = &*h.mappings;
+        if **m.language_option == 0
+            || !condition
+            || (*h.language_remap == 0
+                && if *h.busy != 0 {
+                    (*b.type_buffer).mapped != 0
+                } else {
+                    !*b.key_typed
+                })
+            || *b.key_stuffed != 0
+            || character < 0
+        {
+            return character;
+        }
+        if character < 256 {
+            *m.language_characters.add(character as usize) as i32
+        } else {
+            mapping::reovim_langmap_adjust_mb(character, h.mappings)
+        }
+    }
+}
+
+/// # Safety
+/// Native callers provide live typeahead, key/depth pointers and mapping storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_handle_mapping(
+    key_length: *mut i32,
+    timed_out: *const bool,
+    depth: *mut i32,
+    host: *const MappingReaderHost,
+) -> i32 {
+    unsafe {
+        let h = &*host;
+        let b = &*h.buffers;
+        let t = b.type_buffer;
+        let mode = *(*b.state).mode;
+        let real_mode = state::reovim_get_real_state(b.state);
+        let bytes = (*t).bytes.add((*t).offset as usize);
+        let plug = (*t).length >= 3 && *bytes == 128 && *bytes.add(1) == 253 && *bytes.add(2) == 83;
+        let mut first = *bytes as i32;
+        let mut keylen = *key_length;
+        let mut selected: *mut mapping::MapBlock = ptr::null_mut();
+        let mut best_length = 0;
+        let mut maximum_match = 0;
+        if *b.no_mapping == 0
+            && (*h.no_zero_mapping == 0 || first != b'0' as i32)
+            && ((*t).mapped == 0 || plug || *(*t).noremap.add((*t).offset as usize) & 5 == 0)
+            && !(*h.paste != 0 && mode & 24 != 0)
+            && !(mode == 0x2001 && (first == 13 || first == 32))
+            && mode != 0x3000
+            && !buffer::reovim_at_ins_compl_key(h.buffers)
+        {
+            let initial_special = if first == 128 { 2 } else { 0 };
+            if initial_special == 0 {
+                first = language(first, mode & 24 == 0 && real_mode != 64, h);
+            }
+            let mut entry = mapping::reovim_get_buf_maphash_list(real_mode, first, h.mappings);
+            let mut global = mapping::reovim_get_maphash_list(real_mode, first, h.mappings);
+            if entry.is_null() {
+                entry = global;
+                global = ptr::null_mut();
+            }
+            let mut best: *mut mapping::MapBlock = ptr::null_mut();
+            while !entry.is_null() {
+                if *(*entry).keys as i32 == first
+                    && (*entry).mode & real_mode != 0
+                    && ((*entry).mode & 32 == 0 || (*t).mapped == 0)
+                {
+                    let mut special = initial_special;
+                    let mut modifiers = 0;
+                    let mut matched = 1;
+                    while matched < (*t).length {
+                        let mut character = *bytes.add(matched as usize) as i32;
+                        if special > 0 {
+                            if special == 2 && character == 252 {
+                                modifiers = 1;
+                            } else if special == 1 && modifiers == 1 {
+                                modifiers = character;
+                            }
+                            special -= 1;
+                        } else {
+                            if character == 128 {
+                                special = 2;
+                            } else if buffer::reovim_merge_modifiers(
+                                character,
+                                &mut modifiers,
+                                h.buffers,
+                            ) == character
+                            {
+                                character = language(character, true, h);
+                            }
+                            modifiers = 0;
+                        }
+                        if *(*entry).keys.add(matched as usize) as i32 != character {
+                            break;
+                        }
+                        matched += 1;
+                    }
+                    let mut mapping_keys = (*entry).keys.cast_const();
+                    let mut decoded = [0u8; 6];
+                    let unescaped = crate::text_unicode::reovim_text_mb_unescape(
+                        &mut mapping_keys,
+                        decoded.as_mut_ptr(),
+                        128,
+                        254,
+                        88,
+                    );
+                    if !unescaped.is_null()
+                        && crate::grapheme::reovim_utf_byte2len(first)
+                            > crate::grapheme::reovim_utfc_ptr2len(unescaped, h.compose)
+                    {
+                        matched = 0;
+                    }
+                    keylen = (*entry).key_length;
+                    if matched == keylen || (matched == (*t).length && (*t).length < keylen) {
+                        let noremap = (*t).noremap.add((*t).offset as usize);
+                        let script_allowed = *noremap != 2
+                            || (*(*entry).keys == 128
+                                && *(*entry).keys.add(1) == 253
+                                && *(*entry).keys.add(2) == 82);
+                        let mut remappable = true;
+                        if script_allowed {
+                            for index in 0..matched {
+                                if *noremap.add(index as usize) & 5 != 0 {
+                                    remappable = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if script_allowed && (plug || remappable) {
+                            if keylen > (*t).length {
+                                if !*timed_out && (best.is_null() || (*best).nowait == 0) {
+                                    keylen = -2;
+                                    selected = entry;
+                                    break;
+                                }
+                            } else if keylen > best_length
+                                || (keylen == best_length
+                                    && !best.is_null()
+                                    && (*best).mode & 32 == 0
+                                    && (*entry).mode & 32 != 0)
+                            {
+                                best = entry;
+                                best_length = keylen;
+                            }
+                        }
+                    } else {
+                        maximum_match = maximum_match.max(matched);
+                    }
+                }
+                if (*entry).next.is_null() {
+                    entry = global;
+                    global = ptr::null_mut();
+                } else {
+                    entry = (*entry).next;
+                }
+            }
+            if keylen != -2 && !best.is_null() {
+                selected = best;
+                keylen = best_length;
+            }
+        }
+        if (selected.is_null() || maximum_match > best_length) && keylen != -2 {
+            if *b.no_mapping == 0 || *b.allow_keys != 0 {
+                if first == 128 && ((*t).length < 2 || (*bytes.add(1) == 252 && (*t).length < 4)) {
+                    keylen = -1;
+                } else {
+                    keylen = buffer::reovim_check_simplify_modifier(maximum_match + 1, h.buffers);
+                    if keylen < 0 {
+                        return 0;
+                    }
+                }
+            } else {
+                keylen = 0;
+            }
+            if keylen == 0 && selected.is_null() {
+                *key_length = keylen;
+                return 1;
+            }
+            if keylen > 0 {
+                *key_length = keylen;
+                return 2;
+            }
+            if keylen >= 0 {
+                keylen = best_length;
+            }
+        }
+        if keylen < 0 || keylen > (*t).length {
+            *key_length = keylen;
+            return 3;
+        }
+        let mapping_mode = (*selected).mode;
+        if keylen > (*t).mapped && mapping_mode & 32 == 0 {
+            buffer::reovim_gotchars(
+                (*t).bytes.add(((*t).offset + (*t).mapped) as usize),
+                (keylen - (*t).mapped) as usize,
+                h.buffers,
+            );
+        }
+        *b.command_silent = (*t).silent > 0;
+        buffer::reovim_del_typebuf(keylen, 0, h.buffers);
+        *depth += 1;
+        if *depth as i64 >= *h.maximum_depth {
+            (h.recursive_error)();
+            if *(*b.state).mode & 8 != 0 {
+                (h.redraw_command_line)();
+            } else {
+                (b.set_cursor)();
+            }
+            buffer::reovim_flush_buffers(0, h.buffers);
+            *depth = 0;
+            *key_length = keylen;
+            return 0;
+        }
+        if *b.visual_active && *b.visual_select && mapping_mode & 2 != 0 {
+            *b.visual_select = false;
+            buffer::reovim_ins_typebuf(
+                [128u8, 245, 88, 0].as_ptr().cast_mut(),
+                -1,
+                0,
+                true,
+                false,
+                h.buffers,
+            );
+        }
+        // An expression can delete/redefine the selected entry. Snapshot before it runs.
+        let expression = (*selected).expression != 0;
+        let remap = (*selected).noremap;
+        let silent = (*selected).silent != 0;
+        let alternate = (*selected).alternate;
+        let alternate_length = if alternate.is_null() {
+            0
+        } else {
+            (*alternate).key_length
+        };
+        let mut saved_keys = ptr::null_mut();
+        let mut saved_alternate = ptr::null_mut();
+        let alloc = &*b.input;
+        let mut replacement;
+        if expression {
+            let busy = *h.busy;
+            let collect = *h.collect;
+            let previous_error = *h.did_error;
+            *h.busy = 0;
+            *h.collect = false;
+            saved_keys = (alloc.save_string)((*selected).keys, (*selected).key_length as usize);
+            if !alternate.is_null() {
+                saved_alternate = (alloc.save_string)((*alternate).keys, alternate_length as usize);
+            }
+            replacement = mapping::reovim_eval_map_expr(selected, 0, h.mappings);
+            if replacement.is_null() || *replacement == 0 {
+                if previous_error != *h.did_error {
+                    (alloc.free)(replacement.cast());
+                    replacement = (alloc.save_string)([128u8, 253, 53, 0].as_ptr(), 3);
+                    if *(*b.state).mode & 8 != 0 {
+                        *h.message_didout = true;
+                        *h.message_row = (*h.message_row).max(*h.command_row);
+                        (h.redraw_command)();
+                    }
+                } else if *(*b.state).mode & 17 != 0 {
+                    (b.set_cursor)();
+                }
+            }
+            *h.busy = busy;
+            *h.collect = collect;
+        } else {
+            replacement = (*selected).text;
+        }
+        let result = if replacement.is_null() {
+            0
+        } else {
+            if keylen > (*t).mapped && mapping_mode & 32 != 0 {
+                buffer::reovim_gotchars(
+                    replacement,
+                    CStr::from_ptr(replacement.cast()).to_bytes().len(),
+                    h.buffers,
+                );
+            }
+            let (keys, other) = if expression {
+                (saved_keys, saved_alternate)
+            } else {
+                (
+                    (*selected).keys,
+                    if alternate.is_null() {
+                        ptr::null_mut()
+                    } else {
+                        (*alternate).keys
+                    },
+                )
+            };
+            let noremap = if remap != 0 {
+                remap
+            } else if strncmp(replacement.cast(), keys.cast(), keylen as usize) == 0
+                || (!other.is_null()
+                    && strncmp(replacement.cast(), other.cast(), alternate_length as usize) == 0)
+            {
+                -3
+            } else {
+                0
+            };
+            let result = buffer::reovim_ins_typebuf(
+                replacement,
+                noremap,
+                0,
+                true,
+                *b.command_silent || silent,
+                h.buffers,
+            );
+            if expression {
+                (alloc.free)(replacement.cast());
+            }
+            result
+        };
+        (alloc.free)(saved_keys.cast());
+        (alloc.free)(saved_alternate.cast());
+        *key_length = keylen;
+        if result == 0 { 0 } else { 2 }
+    }
+}
+
+/// # Safety
+/// Host script index remains live during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_using_script(host: *const MappingReaderHost) -> i32 {
+    unsafe { i32::from(*(*(*host).buffers).current_script >= 0) }
+}
+
+/// # Safety
+/// Host input state and beep service satisfy the original getchar contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_beep_flush(host: *const MappingReaderHost) {
+    unsafe {
+        let h = &*host;
+        if *h.error_silent == 0 {
+            buffer::reovim_flush_buffers(0, h.buffers);
+            (h.beep)();
+        }
+    }
+}
+
+#[repr(C)]
+pub struct ReaderHost {
+    pub mapping: *const MappingReaderHost,
+    pub os: *const super::os::OsHost,
+    pub insert_ui: *const super::edit::ui::InsertUiHost,
+    pub normal_busy: *const i32,
+    pub was_empty: *mut bool,
+    pub autoindent: *const bool,
+    pub mode_displayed: *const bool,
+    pub timeout: *const i32,
+    pub terminal_timeout: *const i32,
+    pub timeout_length: *const i64,
+    pub terminal_timeout_length: *const i64,
+    pub command_window: *const i32,
+    pub previous_normal_key: *mut i32,
+    pub pending_exmode: *const bool,
+    pub exmode: *mut bool,
+    pub lazy_redraw: *const i32,
+    pub command_star: *const i32,
+    pub show_mode: *const i32,
+    pub redraw_command: *mut bool,
+    pub view_width: usize,
+    pub cursor_line_row: usize,
+    pub wrap: usize,
+    pub show_columns: i32,
+    pub hide_mode: unsafe extern "C" fn(bool),
+    pub display_mode: unsafe extern "C" fn() -> i32,
+    pub column_offset: unsafe extern "C" fn(*mut core::ffi::c_void) -> i32,
+    pub push_show: unsafe extern "C" fn(),
+    pub pop_show: unsafe extern "C" fn(),
+    pub command_active: unsafe extern "C" fn() -> bool,
+    pub put_command: unsafe extern "C" fn(i8, bool),
+    pub unput_command: unsafe extern "C" fn(),
+}
+
+unsafe fn window(h: &ReaderHost) -> *mut u8 {
+    unsafe { *(*(*h.mapping).buffers).current_window as *mut u8 }
+}
+unsafe fn column(h: &ReaderHost) -> *mut i32 {
+    unsafe { window(h).add((*h.insert_ui).column).cast() }
+}
+unsafe fn row(h: &ReaderHost) -> *mut i32 {
+    unsafe { window(h).add((*h.insert_ui).row).cast() }
+}
+
+// Keep viewport/CharsizeArg primitives with their window owner, but own the
+// temporary escape-position traversal and cursor restoration in Rust.
+unsafe fn escape_position(h: &ReaderHost) -> (i32, i32) {
+    unsafe {
+        let ui = &*h.insert_ui;
+        let text = &*ui.text;
+        let lifecycle = &*(*text.controller).lifecycle;
+        let arrow = &*lifecycle.arrow;
+        let edit = &*arrow.edit;
+        let b = &*edit.buffers;
+        (ui.validate_cursor)(*b.current_window);
+        let old_column = *column(h);
+        let old_row = *row(h);
+        let cursor = (*b.current_window as *mut u8)
+            .add(b.window_cursor)
+            .cast::<crate::value::mbyte::Position>();
+        if (*cursor).col != 0 {
+            let mut correction = 0;
+            if *column(h) > 0 {
+                let line = super::edit::arrow::current_line(arrow);
+                let mut tail = line.add((*cursor).col as usize);
+                while matches!(*tail, b' ' | b'\t') {
+                    tail = tail.add(1);
+                }
+                if *h.autoindent && *tail == 0 {
+                    *column(h) = 0;
+                    let end = line.add((*cursor).col as usize);
+                    let mut context: super::edit::text::CharacterSizeContext = core::mem::zeroed();
+                    let raw = ptr::addr_of_mut!(context).cast();
+                    let sizes = &*(*text.indent).cursor;
+                    let typ = (sizes.init_size)(raw, *b.current_window, (*cursor).line, line);
+                    let mut info = crate::render::char_info(line);
+                    let mut virtual_column = 0;
+                    while info.ptr < end {
+                        if !matches!(info.chr.value, 32 | 9) {
+                            *column(h) = virtual_column;
+                        }
+                        virtual_column +=
+                            (sizes.char_size)(typ, virtual_column, info.ptr, info.chr.value, raw)
+                                .width;
+                        let next = info.ptr.add(info.chr.len as usize);
+                        info = if *next < 128 {
+                            crate::render::char_info(next)
+                        } else {
+                            crate::render::reovim_utfc_next_direct(
+                                info,
+                                sizes.breaks,
+                                *(*edit.mbyte).arabic != 0 && *(*edit.mbyte).bidi == 0,
+                            )
+                        };
+                    }
+                    let width = *window(h).add(h.view_width).cast::<i32>();
+                    *row(h) = *window(h).add(h.cursor_line_row).cast::<i32>() + *column(h) / width;
+                    *column(h) %= width;
+                    *column(h) += (h.column_offset)(*b.current_window);
+                } else {
+                    *column(h) -= 1;
+                    correction = (*cursor).col - 1;
+                }
+            } else if *window(h).add(h.wrap).cast::<i32>() != 0 && *row(h) != 0 {
+                *row(h) -= 1;
+                *column(h) = *window(h).add(h.view_width).cast::<i32>() - 1;
+                correction = (*cursor).col - 1;
+            }
+            if correction > 0 && *column(h) > 0 {
+                let line = super::edit::arrow::current_line(arrow);
+                correction -= crate::value::mbyte::reovim_utf_head_off(
+                    line,
+                    line.add(correction as usize),
+                    edit.mbyte,
+                );
+                if ((*edit.mbyte).cells)(line.add(correction as usize)) > 1 {
+                    *column(h) -= 1;
+                }
+            }
+        }
+        (b.set_cursor)();
+        (b.flush_ui)();
+        let result = (*column(h), *row(h));
+        *column(h) = old_column;
+        *row(h) = old_row;
+        result
+    }
+}
+
+/// # Safety
+/// Native input state is borrowed for the call; services may reenter and replace
+/// typeahead or the current buffer/window. Storage is re-read after those calls.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHost) -> i32 {
+    unsafe {
+        let h = &*host;
+        let mapping = &*h.mapping;
+        let b = &*mapping.buffers;
+        let t = b.type_buffer;
+        let state = &*b.state;
+        let os = &*h.os;
+        let ui = &*h.insert_ui;
+        let text = &*ui.text;
+        let screen = &*text.redraw;
+        if *mapping.busy > 0 && *h.normal_busy == 0 {
+            return 0;
+        }
+        *mapping.busy += 1;
+        if advance {
+            *b.key_stuffed.cast_mut() = 0;
+            *h.was_empty = false;
+        }
+        buffer::reovim_init_typebuf(b);
+        buffer::reovim_start_stuff(b);
+        buffer::reovim_check_end_reg_executing(advance, b);
+        let mut timed_out = false;
+        let mut depth = 0;
+        let mut mode_deleted = false;
+        let mut character;
+        loop {
+            character = if *b.noflush_character != 0 {
+                let result = *b.noflush_character;
+                if advance {
+                    *b.noflush_character = 0;
+                }
+                result
+            } else {
+                buffer::reovim_read_readbuffers(advance, b)
+            };
+            if character != 0 && !*state.interrupted {
+                if advance {
+                    *b.key_stuffed.cast_mut() = 1;
+                }
+                if (*t).no_abbreviation == 0 {
+                    (*t).no_abbreviation = 1;
+                }
+            } else {
+                loop {
+                    buffer::reovim_check_end_reg_executing(advance, b);
+                    if (*t).mapped != 0 {
+                        super::os::reovim_line_breakcheck(os);
+                    } else {
+                        let local_control = *(*(*mapping.mappings).current_buffer as *mut u8)
+                            .add(os.buffer_mapped_offset)
+                            .cast::<i32>();
+                        if (*os.mapped_control_c | local_control)
+                            & state::reovim_get_real_state(b.state)
+                            != 0
+                        {
+                            *os.interrupt_control_c = false;
+                        }
+                        super::os::reovim_os_breakcheck(os);
+                        *os.interrupt_control_c = true;
+                    }
+                    let mut key_length = 0;
+                    if *state.interrupted {
+                        character = buffer::reovim_inchar((*t).bytes, (*t).capacity - 1, 0, b);
+                        character = if (character != 0 || (*t).mapped != 0) && *state.mode & 24 != 0
+                        {
+                            27
+                        } else {
+                            3
+                        };
+                        buffer::reovim_flush_buffers(2, b);
+                        if advance {
+                            *(*t).bytes = character as u8;
+                            buffer::reovim_gotchars((*t).bytes, 1, b);
+                        }
+                        *b.command_silent = false;
+                        break;
+                    }
+                    if (*t).length > 0 {
+                        match reovim_handle_mapping(
+                            &mut key_length,
+                            &timed_out,
+                            &mut depth,
+                            mapping,
+                        ) {
+                            2 => continue,
+                            0 => {
+                                character = -1;
+                                break;
+                            }
+                            1 => {
+                                character = *(*t).bytes.add((*t).offset as usize) as i32;
+                                if advance {
+                                    *b.command_silent = (*t).silent > 0;
+                                    *b.key_typed.cast_mut() = (*t).mapped == 0;
+                                    if (*t).mapped == 0 {
+                                        buffer::reovim_gotchars(
+                                            (*t).bytes.add((*t).offset as usize),
+                                            1,
+                                            b,
+                                        );
+                                    }
+                                    *b.key_noremap.cast_mut() =
+                                        *(*t).noremap.add((*t).offset as usize) as i32;
+                                    buffer::reovim_del_typebuf(1, 0, b);
+                                }
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                    character = 0;
+                    let mut new_column = *column(h);
+                    let mut new_row = *row(h);
+                    if advance
+                        && (*t).length == 1
+                        && *(*t).bytes.add((*t).offset as usize) == 27
+                        && *b.no_mapping == 0
+                        && *h.normal_busy == 0
+                        && (*t).mapped == 0
+                        && *state.mode & 16 != 0
+                        && (*h.timeout != 0 || (key_length == -1 && *h.terminal_timeout != 0))
+                    {
+                        character = buffer::reovim_inchar(
+                            (*t).bytes.add(((*t).offset + (*t).length) as usize),
+                            3,
+                            25,
+                            b,
+                        );
+                        if character == 0 {
+                            if *h.mode_displayed {
+                                (h.hide_mode)(true);
+                                mode_deleted = true;
+                            }
+                            (new_column, new_row) = escape_position(h);
+                        }
+                    }
+                    if character < 0 {
+                        continue;
+                    }
+                    for index in 1..=character {
+                        *(*t).noremap.add(((*t).offset + index) as usize) = 0;
+                    }
+                    (*t).length += character;
+                    if (*t).length >= (*t).mapped + b.max_mapping {
+                        timed_out = true;
+                        continue;
+                    }
+                    if *h.normal_busy > 0 {
+                        if (*t).length > 0 {
+                            timed_out = true;
+                            continue;
+                        }
+                        character = if *state.mode & 8 != 0
+                            || (*h.command_window > 0 && *h.previous_normal_key == 27)
+                        {
+                            3
+                        } else {
+                            27
+                        };
+                        *h.previous_normal_key = character;
+                        if advance {
+                            *h.was_empty = true;
+                        }
+                        if *h.pending_exmode {
+                            *h.exmode = true;
+                        }
+                        (*t).no_abbreviation = 0;
+                        break;
+                    }
+                    if (*state.mode & 16 != 0 || *h.lazy_redraw != 0)
+                        && *state.mode & 8 == 0
+                        && advance
+                        && *screen.needed != 0
+                        && !*state.wait_return
+                    {
+                        (screen.screen)();
+                        (b.set_cursor)();
+                    }
+                    let mut show_index = 0;
+                    let mut partial = false;
+                    if (*t).length > 0 && advance && !*h.exmode {
+                        if (*state.mode & 17 != 0 || *state.mode == 32) && *state.mode != 0x2001 {
+                            let tail = (*t).bytes.add(((*t).offset + (*t).length - 1) as usize);
+                            if *state.mode & 16 != 0
+                                && crate::value::expression::text::reovim_ptr2cells(text.text, tail)
+                                    == 1
+                            {
+                                super::edit::ui::reovim_edit_putchar(*tail as i32, false, ui);
+                                (b.set_cursor)();
+                                partial = true;
+                            }
+                            let old_column = *column(h);
+                            let old_row = *row(h);
+                            *column(h) = new_column;
+                            *row(h) = new_row;
+                            (h.push_show)();
+                            if (*t).length > h.show_columns {
+                                show_index = (*t).length - h.show_columns;
+                            }
+                            while show_index < (*t).length {
+                                let byte = *(*t).bytes.add(((*t).offset + show_index) as usize);
+                                show_index += 1;
+                                buffer::reovim_add_byte_to_showcmd(byte, b);
+                            }
+                            *column(h) = old_column;
+                            *row(h) = old_row;
+                        }
+                        if *state.mode & 8 != 0 && (h.command_active)() && *h.command_star == 0 {
+                            let tail = (*t).bytes.add(((*t).offset + (*t).length - 1) as usize);
+                            if crate::value::expression::text::reovim_ptr2cells(text.text, tail)
+                                == 1
+                                && *tail < 128
+                            {
+                                (h.put_command)(*tail as i8, false);
+                                partial = true;
+                            }
+                        }
+                    }
+                    if (*t).length == 0 {
+                        timed_out = false;
+                    }
+                    let wait = if !advance {
+                        0
+                    } else if (*t).length == 0
+                        || !(*h.timeout != 0 || (*h.terminal_timeout != 0 && key_length == -1))
+                    {
+                        -1
+                    } else if key_length == -1 && *h.terminal_timeout_length >= 0 {
+                        *h.terminal_timeout_length as i32
+                    } else {
+                        *h.timeout_length as i32
+                    };
+                    let waiting_length = (*t).length;
+                    character = buffer::reovim_inchar(
+                        (*t).bytes.add(((*t).offset + (*t).length) as usize),
+                        (*t).capacity - (*t).offset - (*t).length - 1,
+                        wait as isize,
+                        b,
+                    );
+                    if show_index != 0 {
+                        (h.pop_show)();
+                    }
+                    if partial {
+                        if *state.mode & 16 != 0 {
+                            super::edit::ui::reovim_edit_unputchar(ui);
+                        }
+                        if *state.mode & 8 != 0 && (h.command_active)() {
+                            (h.unput_command)();
+                        } else {
+                            (b.set_cursor)();
+                        }
+                    }
+                    if character < 0 {
+                        continue;
+                    }
+                    if character == 0 {
+                        if !advance {
+                            break;
+                        }
+                        if waiting_length > 0 {
+                            timed_out = true;
+                            continue;
+                        }
+                    } else {
+                        while *(*t).bytes.add(((*t).offset + (*t).length) as usize) != 0 {
+                            *(*t).noremap.add(((*t).offset + (*t).length) as usize) = 0;
+                            (*t).length += 1;
+                        }
+                    }
+                }
+            }
+            if character >= 0 && (!advance || character != 0) {
+                break;
+            }
+        }
+        if advance && *h.show_mode != 0 && *b.message_silent == 0 && *state.mode & 16 != 0 {
+            if character == 27 && !mode_deleted && *b.no_mapping == 0 && *h.mode_displayed {
+                if (*t).length != 0 && !*b.key_typed {
+                    *h.redraw_command = true;
+                } else {
+                    (h.hide_mode)(false);
+                }
+            } else if character != 27 && mode_deleted {
+                if (*t).length != 0 && !*b.key_typed {
+                    *h.redraw_command = true;
+                } else {
+                    (h.display_mode)();
+                }
+            }
+        }
+        if timed_out && character == 27 {
+            buffer::reovim_gotchars_ignore(b);
+        }
+        *mapping.busy -= 1;
+        character
+    }
+}

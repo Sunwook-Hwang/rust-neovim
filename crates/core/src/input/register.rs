@@ -1,4 +1,6 @@
 //! Register storage remains native-owned; selection, copying and metadata run in Rust.
+pub mod controller;
+pub mod put;
 use super::InputHost;
 use crate::decoration::ApiString;
 use core::{
@@ -33,14 +35,12 @@ pub struct RegisterHost {
     pub expression_depth: *mut i32,
     pub command_line: unsafe extern "C" fn(i32, i32, i32, bool) -> *mut u8,
     pub evaluate: unsafe extern "C" fn(*mut u8, bool, bool) -> *mut u8,
-    pub clipboard: unsafe extern "C" fn(i32, *mut *mut YankRegister, bool) -> bool,
-    pub adjust_clipboard: unsafe extern "C" fn(*mut i32, bool, bool) -> *mut YankRegister,
+    pub clipboard: *const super::clipboard::ClipboardHost,
     pub cells: unsafe extern "C" fn(*const u8, usize) -> usize,
     pub digits: unsafe extern "C" fn(*mut *mut u8, bool, i32) -> i32,
     pub reallocate: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void,
     pub character_cells: unsafe extern "C" fn(*const u8, i32) -> i32,
     pub invalid_register: unsafe extern "C" fn(i32),
-    pub set_clipboard: unsafe extern "C" fn(i32, *mut YankRegister),
     pub set_search: unsafe extern "C" fn(*const u8),
     pub buffer_number: unsafe extern "C" fn(i32) -> *mut c_void,
     pub buffer_pattern: unsafe extern "C" fn(*const u8, *const u8, bool, bool, bool) -> i32,
@@ -60,7 +60,6 @@ pub struct RegisterHost {
     pub visual_active: *const bool,
     pub executing: *mut i32,
     pub pending_execution_end: *mut bool,
-    pub last_inserted: unsafe extern "C" fn() -> *mut u8,
     pub execution_error: unsafe extern "C" fn(i32),
     pub recording: *mut i32,
     pub recorded: *mut i32,
@@ -78,19 +77,14 @@ pub struct RegisterHost {
     pub cursor_filename: unsafe extern "C" fn(i32, i32, *mut i32) -> *mut u8,
     pub cursor_identifier: unsafe extern "C" fn(*mut *mut u8, i32, *mut i32) -> usize,
     pub cursor_line: unsafe extern "C" fn() -> *mut u8,
-    pub breakcheck: unsafe extern "C" fn(),
-    pub stuff_inserted: unsafe extern "C" fn(i32, i32, i32) -> i32,
     pub save_cursor: unsafe extern "C" fn() -> i32,
     pub delete_characters: unsafe extern "C" fn(i32, i32) -> i32,
     pub character_count: unsafe extern "C" fn(*const u8) -> i32,
-    pub move_right: unsafe extern "C" fn() -> i32,
-    pub put: unsafe extern "C" fn(i32, *mut YankRegister, i32, i32, i32),
+    pub put_host: *const put::PutHost,
     pub pointer_cells: unsafe extern "C" fn(*const u8) -> i32,
     pub outtrans: unsafe extern "C" fn(*const u8, i32, i32, bool) -> i32,
     pub operator_register_offset: usize,
-    pub beep: unsafe extern "C" fn(),
-    pub yank: unsafe extern "C" fn(*mut c_void, bool, *mut YankRegister, bool),
-    pub yank_event: unsafe extern "C" fn(*mut c_void, *mut YankRegister),
+    pub controller: *const controller::ControllerHost,
 }
 unsafe extern "C" {
     fn atoi(text: *const u8) -> i32;
@@ -165,7 +159,7 @@ export!(reovim_valid_yank_reg,(register:i32,writing:bool)->bool,_h,{
     matches!(register,48..=57|65..=90|97..=122|35|34|45|95|42|43)
         || (!writing && matches!(register,47|46|37|58|61))
 });
-export!(reovim_get_default_register_name,()->i32,h,{let mut name=0;(h.adjust_clipboard)(&mut name,true,false);name});
+export!(reovim_get_default_register_name,()->i32,h,{let mut name=0;super::clipboard::reovim_clipboard_adjust(&mut name,true,false,h.clipboard);name});
 export!(reovim_op_reg_iter,(iterator:*const c_void,registers:*const YankRegister,output_name:*mut u8,output:*mut YankRegister,unnamed:*mut bool)->*const c_void,h,{
     *output_name=0;
     let mut current=if iterator.is_null() {registers} else {iterator.cast::<YankRegister>()};
@@ -200,7 +194,7 @@ export!(reovim_update_yankreg_width,(register:*mut YankRegister)->(),h,{
 });
 export!(reovim_get_yank_register,(name:i32,mode:i32)->*mut YankRegister,h,{
     let mut result=ptr::null_mut();
-    if (mode==0 || mode==2) && (h.clipboard)(name,&mut result,false) {return result;}
+    if (mode==0 || mode==2) && super::clipboard::reovim_clipboard_get(name,&mut result,false,h.clipboard) {return result;}
     if mode==2 && matches!(name,42|43) {return h.empty;}
     if mode!=1 && matches!(name,0|34|42|43) && !(*h.previous).is_null() {return *h.previous;}
     let index=index(name).max(0);result=h.registers.add(index as usize);
@@ -287,7 +281,7 @@ export!(reovim_init_write_reg,(name:i32,previous:*mut *mut YankRegister,append:b
     register
 });
 export!(reovim_finish_write_reg,(name:i32,register:*mut YankRegister,previous:*mut YankRegister)->(),h,{
-    (h.set_clipboard)(name,register);if name!=34 {*h.previous=previous;}
+    super::clipboard::reovim_clipboard_set(name,register,h.clipboard);if name!=34 {*h.previous=previous;}
 });
 export!(reovim_str_to_reg,(register:*mut YankRegister,motion:i32,text:*const u8,length:usize,block_width:i32,list:bool)->(),h,{
     if (*register).lines.is_null() {(*register).count=0;}
@@ -496,7 +490,7 @@ export!(reovim_do_execreg,(name:i32,colon:i32,add_newline:i32,silent:i32)->i32,h
         let result=reovim_put_in_typebuf(text,true,true,silent,h);((*h.input).free)(escaped.cast());return result;
     }
     if name==61 || name==46 {
-        let text=if name==61 {reovim_get_expr_line(h)} else {(h.last_inserted)()};
+        let text=if name==61 {reovim_get_expr_line(h)} else {super::edit::reovim_get_last_insert_save((*(*(*(*(*(*(*h.buffers).reader).insert_ui).text).controller).lifecycle).arrow).edit)};
         if text.is_null() {if name==46 {(h.execution_error)(2);}return 0;}
         let result=reovim_put_in_typebuf(text,name==61,colon!=0,silent,h);((*h.input).free)(text.cast());return result;
     }
@@ -556,7 +550,7 @@ export!(reovim_get_spec_reg,(name:i32,output:*mut *mut u8,allocated:*mut bool,er
         61=>{*output=reovim_get_expr_line(h);*allocated=true;}
         58=>{if (*h.last_command).is_null() && error {(h.execution_error)(1);}*output= *h.last_command;}
         47=>{if (h.search_pattern)().is_null() && error {(h.execution_error)(3);}*output=(h.search_pattern)();}
-        46=>{*output=(h.last_inserted)();*allocated=true;if (*output).is_null() && error {(h.execution_error)(2);}}
+        46=>{*output=super::edit::reovim_get_last_insert_save((*(*(*(*(*(*(*h.buffers).reader).insert_ui).text).controller).lifecycle).arrow).edit);*allocated=true;if (*output).is_null() && error {(h.execution_error)(2);}}
         6|16=>{
             if !error {return false;}
             *output=(h.cursor_filename)(1|4|if name==16 {2} else {0},1,ptr::null_mut());*allocated=true;
@@ -582,15 +576,15 @@ export!(reovim_cmdline_paste_reg,(name:i32,literal:bool,remove_newline:bool)->bo
         if index<(*register).count-1 && !remove_newline {
             crate::completion::reovim_cmdline_paste_str(c"\r".as_ptr().cast(),literal,h.options);
         }
-        (h.breakcheck)();if *(*h.input).interrupted {return false;}index+=1;
+        super::os::reovim_os_breakcheck((*(*h.buffers).reader).os);if *(*h.input).interrupted {return false;}index+=1;
     }
     true
 });
 export!(reovim_insert_reg,(name:i32,register:*mut YankRegister,literal:bool)->i32,h,{
     let literal=literal || matches!(name,42|43|48..=57|65..=90|97..=122);
-    (h.breakcheck)();if *(*h.input).interrupted {return 0;}
+    super::os::reovim_os_breakcheck((*(*h.buffers).reader).os);if *(*h.input).interrupted {return 0;}
     if name!=0 && !reovim_valid_yank_reg(name,false,h) {return 0;}
-    if name==46 {return (h.stuff_inserted)(0,1,1);}
+    if name==46 {return super::edit::text::reovim_stuff_inserted(0,1,1,(*(*(*h.buffers).reader).insert_ui).text);}
     let mut text=ptr::null_mut();let mut allocated=false;
     if reovim_get_spec_reg(name,&mut text,&mut allocated,true,h) {
         if text.is_null() {return 0;}
@@ -607,12 +601,12 @@ export!(reovim_insert_reg,(name:i32,register:*mut YankRegister,literal:bool)->i3
                 if (h.save_cursor)()==0 {return 0;}
                 (h.delete_characters)((h.character_count)((*(*register).lines).data),1);
                 let position= *(*h.current_window).cast::<u8>().add((*h.buffers).window_cursor).cast::<crate::value::mbyte::Position>();
-                if (h.move_right)()==0 {direction=1;}
+                if super::edit::motion::reovim_oneright((*(*(*(*(*(*h.buffers).reader).insert_ui).text).controller).movement).motion)==0 {direction=1;}
                 *(*h.current_window).cast::<u8>().add((*h.buffers).window_cursor).cast::<crate::value::mbyte::Position>()=position;
             }
             super::buffer::reovim_AppendCharToRedobuff(18,h.buffers);
             super::buffer::reovim_AppendCharToRedobuff(name,h.buffers);
-            (h.put)(name,ptr::null_mut(),direction,1,2);
+            put::reovim_do_put(name,ptr::null_mut(),direction,1,2,h.put_host);
         } else {
             super::buffer::reovim_stuffescaped((*(*register).lines.add(index)).data,literal,h.buffers);
             if (*register).motion==1 || index<(*register).count-1 {super::buffer::reovim_stuffcharReadbuff(10,h.buffers);}
@@ -648,14 +642,14 @@ export!(reovim_dis_msg,(text:*const u8,skip_escape:bool)->(),h,{
         let length=crate::grapheme::reovim_cluster_len(text,0,false,options.grapheme_break,*options.arabic_shape!=0 && *options.terminal_bidi==0);
         let length=length.max(1);(h.outtrans)(text,length,0,false);text=text.add(length as usize);
     }
-    (h.breakcheck)();
+    super::os::reovim_os_breakcheck((*(*h.buffers).reader).os);
 });
 export!(reovim_op_yank,(operator:*mut c_void,message:bool)->bool,h,{
     let name= *operator.cast::<u8>().add(h.operator_register_offset).cast::<i32>();
-    if name!=0 && !reovim_valid_yank_reg(name,true,h) {(h.beep)();return false;}
+    if name!=0 && !reovim_valid_yank_reg(name,true,h) {super::reader::reovim_beep_flush((*(*h.buffers).reader).mapping);return false;}
     if name==95 {return true;}
     let register=reovim_get_yank_register(name,1,h);
-    (h.yank)(operator,message,register,matches!(name,65..=90));
+    controller::reovim_op_yank_reg(operator.cast(),message,register,matches!(name,65..=90),h.controller);
     let name= *operator.cast::<u8>().add(h.operator_register_offset).cast::<i32>();
-    (h.set_clipboard)(name,register);(h.yank_event)(operator,register);true
+    super::clipboard::reovim_clipboard_set(name,register,h.clipboard);controller::reovim_do_autocmd_textyankpost(operator.cast(),register,h.controller);true
 });

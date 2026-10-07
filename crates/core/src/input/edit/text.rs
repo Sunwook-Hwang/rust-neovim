@@ -238,10 +238,13 @@ text!(reovim_ins_copychar,(line_number:i32)->i32,h,{
  let mut ci=crate::render::char_info(line);
  // Character-size state is local and is unused when no column traversal occurs.
  if target>0&&*ci.ptr!=0{
- let mut context:CharacterSizeContext=core::mem::zeroed();let raw=core::ptr::addr_of_mut!(context).cast();let cursor=&*(*h.indent).cursor;
+ // Native init_size owns field initialization; the raw storage is never a Rust value.
+ let mut context=core::mem::MaybeUninit::<CharacterSizeContext>::uninit();let raw=context.as_mut_ptr().cast();let cursor=&*(*h.indent).cursor;
  let typ=(cursor.init_size)(raw,*b.current_window,line_number,line);let mut column=0;
  while column<target&&*ci.ptr!=0{
-  column+=(cursor.char_size)(typ,column,ci.ptr,ci.chr.value,raw).width;if column>target{break;}
+  // The fast Native path has no decoration/wrapping head for non-tab ASCII.
+  // Read its live character table directly instead of a Rust -> C -> Rust round trip.
+  column+=if typ&&*ci.ptr<128&&*ci.ptr!=9{i32::from(*(*h.text).chartab.add(*ci.ptr as usize)&7)}else{(cursor.char_size)(typ,column,ci.ptr,ci.chr.value,raw).width};if column>target{break;}
   let next=ci.ptr.add(ci.chr.len as usize);ci=if *next<0x80{crate::render::char_info(next)}else{crate::render::reovim_utfc_next_direct(ci,cursor.breaks,*(*cursor.mbyte).arabic!=0&&*(*cursor.mbyte).bidi==0)};
  }
  }

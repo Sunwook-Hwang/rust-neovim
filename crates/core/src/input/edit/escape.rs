@@ -13,7 +13,6 @@ pub struct EscapeHost {
     pub recording: *const i32,
     pub show_mode: *const i32,
     pub command_height: *const i64,
-    pub breakcheck: unsafe extern "C" fn(),
     pub mark_insert: unsafe extern "C" fn(),
     pub inline_text: unsafe extern "C" fn() -> bool,
     pub mouse: unsafe extern "C" fn(),
@@ -50,7 +49,7 @@ pub unsafe extern "C" fn reovim_ins_esc(
                 super::super::buffer::reovim_AppendToRedobuff(c"\x1b".as_ptr().cast(), b);
             }
             if *count > 0 {
-                (h.breakcheck)();
+                super::super::os::reovim_line_breakcheck((*b.reader).os);
                 if *(*b.state).interrupted {
                     *count = 0;
                 }
@@ -109,7 +108,7 @@ pub unsafe extern "C" fn reovim_ins_esc(
             }
         }
         *(*b.state).mode.cast_mut() = 1;
-        (c.mode_changed)();
+        super::super::state::reovim_may_trigger_modechanged(b.state);
         if (l.character)() == 9 || (h.inline_text)() {
             *(*b.current_window)
                 .cast::<u8>()

@@ -11,7 +11,6 @@ pub struct MachineHost {
     pub keypad_enter: i32,
     pub control_left: i32,
     pub control_right: i32,
-    pub popup_wanted: unsafe extern "C" fn() -> bool,
     pub terminal_offset: usize,
     pub modified_offset: usize,
     pub wrap_offset: usize,
@@ -68,7 +67,7 @@ pub unsafe extern "C" fn reovim_insert_execute(
         if complete::tail::reovim_ins_compl_active(completion)
             && (*cursor(e)).col >= complete::tail::reovim_ins_compl_col(completion)
             && complete::tail::reovim_ins_compl_has_shown_match(completion)
-            && (h.popup_wanted)()
+            && super::super::complete::reovim_pum_wanted(c.completion)
         {
             if ((*s).character == h.backspace || (*s).character == 8)
                 && (*cursor(e)).col > complete::tail::reovim_ins_compl_col(completion)

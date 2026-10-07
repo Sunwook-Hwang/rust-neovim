@@ -19,6 +19,7 @@ pub struct Header {
 }
 #[repr(C)]
 pub struct DigraphHost {
+    pub buffers: *const super::buffer::BufferHost,
     pub input: *const InputHost,
     pub arrays: *const ArrayHost,
     pub values: *const ValueHost,
@@ -42,13 +43,11 @@ pub struct DigraphHost {
     pub list_error: *const u8,
     pub number_error: *const u8,
     pub custom_title: *const u8,
-    pub plain_get: unsafe extern "C" fn() -> i32,
     pub cells: unsafe extern "C" fn(i32) -> i32,
     pub put_command: unsafe extern "C" fn(i8, bool),
     pub show_command: unsafe extern "C" fn(i32) -> bool,
     pub error: unsafe extern "C" fn(*const u8) -> bool,
     pub digits: unsafe extern "C" fn(*mut *mut u8, bool, i32) -> i32,
-    pub breakcheck: unsafe extern "C" fn(),
     pub translate: unsafe extern "C" fn(*const u8) -> *const u8,
     pub advance_message: unsafe extern "C" fn(i32),
     pub composing: unsafe extern "C" fn(i32) -> bool,
@@ -180,7 +179,7 @@ unsafe fn read_key(h: &DigraphHost) -> i32 {
     unsafe {
         *h.no_mapping += 1;
         *h.allow_keys += 1;
-        let key = (h.plain_get)();
+        let key = super::buffer::reovim_plain_vgetc(h.buffers);
         *h.no_mapping -= 1;
         *h.allow_keys -= 1;
         key
@@ -328,7 +327,7 @@ export!(reovim_listdigraphs,(use_headers:bool)->(),h,{
             print(&temporary,if use_headers { &mut previous } else { ptr::null_mut() },h);
         }
         entry = entry.add(1);
-        (h.breakcheck)();
+        super::os::reovim_fast_breakcheck((*(*h.buffers).reader).os);
     }
     let mut entry = (*h.users).data.cast::<Digraph>();
     let mut index = 0;
@@ -336,7 +335,7 @@ export!(reovim_listdigraphs,(use_headers:bool)->(),h,{
         if previous >= 0 && use_headers { header((h.translate)(h.custom_title),h); }
         previous = -1;
         print(entry,ptr::null_mut(),h);
-        (h.breakcheck)();
+        super::os::reovim_fast_breakcheck((*(*h.buffers).reader).os);
         entry = entry.add(1);
         index += 1;
     }

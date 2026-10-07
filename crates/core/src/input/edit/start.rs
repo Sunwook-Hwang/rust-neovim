@@ -119,7 +119,7 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
         } else {
             *mode = 16;
         }
-        (c.mode_changed)();
+        super::super::state::reovim_may_trigger_modechanged(b.state);
         *mhost.stop.cast_mut() = false;
         if (l.character)() == 9 || (esc.inline_text)() {
             *(*b.current_window)
