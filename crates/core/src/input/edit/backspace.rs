@@ -9,7 +9,7 @@ pub struct BackspaceHost {
     pub spacing: *const SpacingHost,
     pub autoindent: usize,
     pub tab_character: usize,
-    pub nowrap: unsafe extern "C" fn(*mut core::ffi::c_void, *const u8, bool, i32, i32) -> i32,
+
 }
 fn white(c: i32) -> bool {
     matches!(c, 9 | 32)
@@ -235,7 +235,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                         blank = ci;
                         space_column = column;
                     }
-                    column += (h.nowrap)(buffer(e).cast(), ci.ptr, tabs, column, ci.chr.value);
+                    column += h.nowrap(buffer(e).cast(), ci.ptr, tabs, column, ci.chr.value);
                     ci = next(ci, h);
                     previous = current;
                 }
@@ -251,7 +251,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                     );
                 }
                 loop {
-                    let size = (h.nowrap)(
+                    let size = h.nowrap(
                         buffer(e).cast(),
                         blank.ptr,
                         tabs,
@@ -391,4 +391,9 @@ pub unsafe extern "C" fn reovim_ins_bs(
         }
         did
     }
+}
+
+impl BackspaceHost {
+    #[inline]
+    pub(crate) unsafe fn nowrap(&self, a0: *mut core::ffi::c_void, a1: *const u8, a2: bool, a3: i32, a4: i32) -> i32 { unsafe { let e=&*(*(*(*(*(*self.spacing).text).controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::plines::reovim_charsize_nowrap(a0, a1, a2, a3, a4, (*v).text) } }
 }

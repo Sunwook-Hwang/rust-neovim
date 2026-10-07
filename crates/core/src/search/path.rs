@@ -32,10 +32,9 @@ pub struct PathHost {
     pub check_keys: unsafe extern "C" fn(),
     pub interrupted: unsafe extern "C" fn() -> bool,
     pub prepare_window: unsafe extern "C" fn(i32),
-    pub split_window: unsafe extern "C" fn() -> bool,
-    pub valid_window: unsafe extern "C" fn(*mut c_void) -> bool,
+
     pub get_file: unsafe extern "C" fn(i32, *mut u8, i32, bool) -> bool,
-    pub enter_window: unsafe extern "C" fn(*mut c_void),
+
 }
 macro_rules! layout {
     ($($field:ident),*) => { &[core::mem::size_of::<PathHost>(), core::mem::align_of::<PathHost>(), $(core::mem::offset_of!(PathHost,$field)),*] };
@@ -69,10 +68,7 @@ pub(super) const LAYOUT: &[usize] = layout!(
     check_keys,
     interrupted,
     prepare_window,
-    split_window,
-    valid_window,
-    get_file,
-    enter_window
+    get_file
 );
 struct PathFile {
     file: *mut c_void,
@@ -532,14 +528,14 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                         (h.prepare_window)(0);
                                     }
                                     if action == 3 {
-                                        if !(h.split_window)() {
+                                        if !h.split_window() {
                                             break 'lines;
                                         }
                                         (h.prepare_window)(1);
                                     }
                                     if active.is_empty() {
                                         if preview != 0 {
-                                            if !(h.valid_window)(saved_window) {
+                                            if !h.valid_window(saved_window) {
                                                 break 'lines;
                                             }
                                             let buf = ptr::read(
@@ -581,10 +577,10 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 }
                                 if preview != 0
                                     && *s.current_win != saved_window
-                                    && (h.valid_window)(saved_window)
+                                    && h.valid_window(saved_window)
                                 {
                                     (h.prepare_window)(3);
-                                    (h.enter_window)(saved_window);
+                                    h.enter_window(saved_window);
                                 }
                                 break 'lines;
                             }
@@ -659,4 +655,13 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
         (r.free_program)(include.prog);
         (r.free_program)(define.prog);
     }
+}
+
+impl PathHost {
+    #[inline]
+    pub(crate) unsafe fn split_window(&self) -> bool { unsafe { let v=&*(*(*self.search).mbyte).viewport;crate::value::window::reovim_win_split(0,0,v.windows)!=0 } }
+    #[inline]
+    pub(crate) unsafe fn valid_window(&self, a0: *mut c_void) -> bool { unsafe { crate::value::window::control::valid_window(&*(*(*(*self.search).mbyte).viewport).windows,a0) } }
+    #[inline]
+    pub(crate) unsafe fn enter_window(&self, a0: *mut c_void) { unsafe { let v=&*(*(*self.search).mbyte).viewport;crate::value::window::reovim_win_enter_ext(a0,1|8|16,v.windows) } }
 }

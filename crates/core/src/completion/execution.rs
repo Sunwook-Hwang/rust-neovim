@@ -72,7 +72,7 @@ pub unsafe extern "C-unwind" fn reovim_do_ucmd(
         let array = if load::<i32>(eap, h.offsets[0]) == registry.user {
             registry.global
         } else {
-            (registry.local)()
+            registry.local()
         };
         let cmd = (*array)
             .data

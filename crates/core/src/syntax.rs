@@ -2264,6 +2264,21 @@ unsafe fn match_keyword(
     }
 }
 export!(reovim_match_keyword,match_keyword,(name:*mut u8,table:*mut HashTable,si:*mut StateItem)->*mut Keyword);
+// ASCII keyword classification reads the live buffer table installed by save_chartab.
+// Unicode and invalid multibyte input retain the existing host owner.
+#[inline]
+unsafe fn syntax_word(h: &SyntaxHost, text: *const u8, buffer: *mut c_void) -> bool {
+    unsafe {
+        let byte = *text;
+        if byte < 128 {
+            byte != 0
+                && *field::<u64>(buffer, h.buf_chartab).add(usize::from(byte) >> 6)
+                    & (1u64 << (byte & 63)) != 0
+        } else {
+            (h.word)(text.cast_mut(), buffer)
+        }
+    }
+}
 #[allow(clippy::too_many_arguments)]
 unsafe fn check_keyword_id(
     h: &SyntaxHost,
@@ -2286,12 +2301,13 @@ unsafe fn check_keyword_id(
             } else {
                 (h.advance)(at)
             };
-            if !(h.word)(text.add(len as usize), (*h.runtime_state).syn_buf) {
+            // No syntax keyword can exceed the existing 80-byte key limit.
+            if len > 80 {
+                return 0;
+            }
+            if !syntax_word(h, text.add(len as usize), (*h.runtime_state).syn_buf) {
                 break;
             }
-        }
-        if len > 80 {
-            return 0;
         }
         let mut storage = mem::MaybeUninit::<[u8; 81]>::uninit();
         let key = storage.as_mut_ptr().cast::<u8>();
@@ -4991,10 +5007,20 @@ unsafe fn syn_current_attr(
                             (h.line)((*h.runtime_state).syn_buf, (*h.runtime_state).current_lnum);
                     }
                     let at = line.add((*h.runtime_state).current_col as usize);
-                    if (h.word)(at, (*h.runtime_state).syn_buf)
+                    if syntax_word(h, at, (*h.runtime_state).syn_buf)
                         && ((*h.runtime_state).current_col == 0
-                            || !(h.word)(
-                                at.sub(1 + (h.head_off)(line, at.sub(1)) as usize),
+                            || !syntax_word(
+                                h,
+                                {
+                                    let previous = at.sub(1);
+                                    // The original utf_head_off returns zero for ASCII.
+                                    let offset = if (*previous).is_ascii() {
+                                        0
+                                    } else {
+                                        (h.head_off)(line, previous) as usize
+                                    };
+                                    previous.sub(offset)
+                                },
                                 (*h.runtime_state).syn_buf,
                             ))
                     {

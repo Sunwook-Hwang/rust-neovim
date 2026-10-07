@@ -229,8 +229,8 @@ pub(super) unsafe fn kernel_check(
                 cursor.mbyte,
             );
             let character = state.position.sub(offset as usize + 1);
-            let kind = (cursor.init_size)(size_context, w, 0, state.text);
-            line.extra_count = (cursor.char_size)(
+            let kind = cursor.init_size(size_context, w, 0, state.text);
+            line.extra_count = cursor.char_size(
                 kind,
                 line.virtual_column,
                 character,

@@ -686,7 +686,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_line(host: *const UndoHost) {
         }
         (*cursor(h)).col = col;
         (*cursor(h)).line = *field(current(h), h.saved_number);
-        ((*h.window).check_cursor_col)(*(*h.window).current_win);
+        (*h.window).check_cursor_col(*(*h.window).current_win);
     }
 }
 /// # Safety

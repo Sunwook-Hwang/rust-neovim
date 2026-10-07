@@ -29,8 +29,8 @@ pub struct MovementHost {
     pub back_word: unsafe extern "C" fn(i32, bool, bool) -> i32,
     pub forward_word: unsafe extern "C" fn(i32, bool, bool) -> i32,
 
-    pub start_column: unsafe extern "C" fn(*mut Position) -> i32,
-    pub page: unsafe extern "C" fn(i32, i32, bool) -> i32,
+
+
 }
 impl MovementHost {
     #[inline]
@@ -215,7 +215,7 @@ unsafe fn vertical(h: &MovementHost, start_column: bool, up: bool) {
             == 1
         {
             if start_column {
-                l.advance(window(h).cast(), (h.start_column)(a.start));
+                l.advance(window(h).cast(), h.start_column(a.start));
             }
             if top != *window(h).add(h.top_line_offset).cast::<i32>()
                 || fill != *window(h).add(h.top_fill_offset).cast::<i32>()
@@ -250,7 +250,7 @@ unsafe fn page(h: &MovementHost, up: bool) {
             return;
         }
         let mut saved = *cursor(e);
-        if (h.page)(if up { -1 } else { 1 }, 1, false) == 1 {
+        if h.page(if up { -1 } else { 1 }, 1, false) == 1 {
             arrow::reovim_start_arrow(&mut saved, a);
             *e.cindent = true;
         } else {
@@ -264,3 +264,10 @@ movement!(reovim_ins_pageup, (), h, {
 movement!(reovim_ins_pagedown, (), h, {
     page(h, false);
 });
+
+impl MovementHost {
+    #[inline]
+    pub(crate) unsafe fn start_column(&self, a0: *mut Position) -> i32 { unsafe { let e=&*(*(*self.lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::plines::reovim_getvcol_nolist(a0, (*v).text) } }
+    #[inline]
+    pub(crate) unsafe fn page(&self, a0: i32, a1: i32, a2: bool) -> i32 { unsafe { let e=&*(*(*self.lifecycle).arrow).edit; let v=super::viewport(e); let mut op=core::mem::MaybeUninit::<crate::input::buffer::OperatorArguments>::zeroed(); let mut cmd=core::mem::MaybeUninit::<crate::cursor::mouse::control::Command>::zeroed(); (*cmd.as_mut_ptr()).operator=op.as_mut_ptr(); crate::cursor::viewport::scroll::reovim_pagescroll(a0, a1, a2, op.as_mut_ptr().cast(), cmd.as_mut_ptr().cast(), (*v).scroll) } }
+}

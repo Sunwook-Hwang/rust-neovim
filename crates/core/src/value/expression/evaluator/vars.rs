@@ -38,6 +38,7 @@ pub struct VarCompletion {
 }
 #[repr(C)]
 pub struct VarRuntimeHost {
+    pub window_control: *const crate::value::window::control::ControlHost,
     pub(crate) evaluator: *const EvaluatorHost,
     pub(crate) user: *const userfunc::UserFunctionHost,
     hash: *const HashHost,
@@ -72,7 +73,7 @@ pub struct VarRuntimeHost {
     store_script: unsafe extern "C" fn(i32, *mut ScriptVars),
     completion: *mut VarCompletion,
     completion_pattern: unsafe extern "C" fn(*const c_void) -> *const u8,
-    completion_table: unsafe extern "C" fn(i32) -> *mut HashTable,
+
     prefix_buffer: *mut *mut u8,
     prefix_capacity: *mut usize,
     script_context: *mut parser::ScriptContext,
@@ -312,6 +313,7 @@ variable!(reovim_vars_reset_options,(h)->(),{
 crate::foundations::layout!(
     reovim_vars_runtime_layout,
     VarRuntimeHost {
+        window_control,
         evaluator,
         user,
         hash,
@@ -345,7 +347,6 @@ crate::foundations::layout!(
         store_script,
         completion,
         completion_pattern,
-        completion_table,
         prefix_buffer,
         prefix_capacity,
         script_context,
@@ -1708,7 +1709,7 @@ variable!(reovim_vars_complete,(h,expand:*const c_void,index:i32)->*mut u8,{
         let table = if scope == 0 {
             global
         } else {
-            (h.completion_table)(scope as i32)
+            h.completion_table(scope as i32)
         };
         if (*state).done[scope] < (*table).used {
             let done = (*state).done[scope];
@@ -1907,3 +1908,8 @@ variable!(reovim_vars_getbufvar,(h,args:*mut Value,result:*mut Value)->(),{
         buffer,
     )
 });
+
+impl VarRuntimeHost {
+    #[inline]
+    pub(crate) unsafe fn completion_table(&self, a0: i32) -> *mut HashTable { unsafe { let w=&*(*self.window_control).windows;let dict=if a0==1 || a0==2 {let window=crate::value::window::control::reovim_prevwin_curwin(self.window_control);if a0==1 {let buffer=*window.cast::<u8>().add(w.win_buffer).cast::<*mut u8>();*buffer.add((*self.buffer).buf_vars).cast::<*mut Dict>()}else{*window.cast::<u8>().add(w.win_vars).cast::<*mut Dict>()}}else{*(*w.current_tab).cast::<u8>().add(w.tab_vars).cast::<*mut Dict>()};core::ptr::addr_of_mut!((*dict).table) } }
+}

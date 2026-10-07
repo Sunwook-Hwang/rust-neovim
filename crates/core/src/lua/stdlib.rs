@@ -12,6 +12,7 @@ pub struct Match {
 }
 #[repr(C)]
 pub struct StdlibHost {
+    pub window_owner: *const crate::value::window::WindowHost,
     converter: *const ConverterHost,
     expression: *const crate::value::expression::ExpressionHost,
     global_dict: unsafe extern "C-unwind" fn() -> *mut Dict,
@@ -56,7 +57,7 @@ pub struct StdlibHost {
     undo_modifiers: unsafe extern "C-unwind" fn(*mut c_void),
     try_enter: unsafe extern "C-unwind" fn(*mut c_void),
     try_leave: unsafe extern "C-unwind" fn(*mut c_void, *mut ApiError),
-    window_tab: unsafe extern "C-unwind" fn(*mut c_void) -> *mut c_void,
+
     window_before: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void, *mut c_void) -> bool,
     window_after: unsafe extern "C-unwind" fn(*mut c_void),
     buffer_before: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void),
@@ -617,7 +618,7 @@ stdlib!(reovim_lua_std_with,(h,state:*mut State)->i32,{
     let mut status = 0;
     let mut results = 0;
     let ready = if !window.is_null() {
-        let tab = (h.window_tab)(window);
+        let tab = h.window_tab(window);
         (h.window_before)(context.0.as_mut_ptr().cast(), window, tab)
     } else {
         if !buffer.is_null() {
@@ -726,6 +727,7 @@ stdlib!(reovim_lua_std_add_stdlib,(h,state:*mut State,is_thread:bool)->(),{
 crate::foundations::layout!(
     reovim_lua_stdlib_layout,
     StdlibHost {
+        window_owner,
         converter,
         expression,
         global_dict,
@@ -762,7 +764,6 @@ crate::foundations::layout!(
         undo_modifiers,
         try_enter,
         try_leave,
-        window_tab,
         window_before,
         window_after,
         buffer_before,
@@ -853,3 +854,8 @@ stdlib!(reovim_lua_std_push_error_va,(h,state:*mut State,format:*const u8,args:*
     (h.push_vformat)(state, format, args);
     lua_concat(state, 2);
 });
+
+impl StdlibHost {
+    #[inline]
+    pub(crate) unsafe fn window_tab(&self, a0: *mut c_void) -> *mut c_void { unsafe { crate::value::window::reovim_win_find_tabpage(a0,self.window_owner) } }
+}

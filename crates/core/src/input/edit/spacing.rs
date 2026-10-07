@@ -202,14 +202,14 @@ pub unsafe extern "C" fn reovim_ins_tab(host: *const SpacingHost) -> bool {
             }
             let mut vcol = 0;
             let mut wanted = 0;
-            (l.virtual_column)(
+            l.virtual_column(
                 *b.current_window,
                 &mut first,
                 &mut vcol,
                 ptr::null_mut(),
                 ptr::null_mut(),
             );
-            (l.virtual_column)(
+            l.virtual_column(
                 *b.current_window,
                 target_cursor,
                 &mut wanted,
@@ -220,9 +220,9 @@ pub unsafe extern "C" fn reovim_ins_tab(host: *const SpacingHost) -> bool {
             let mut context: CharacterSizeContext = core::mem::zeroed();
             let raw = ptr::addr_of_mut!(context).cast();
             let ch = &*indent.cursor;
-            let mut typ = (ch.init_size)(raw, *b.current_window, 0, tab);
+            let mut typ = ch.init_size(raw, *b.current_window, 0, tab);
             while matches!(*p, b' ' | b'\t') {
-                let width = (ch.char_size)(typ, vcol, tab, 9, raw).width;
+                let width = ch.char_size(typ, vcol, tab, 9, raw).width;
                 if vcol + width > wanted {
                     break;
                 }
@@ -241,9 +241,9 @@ pub unsafe extern "C" fn reovim_ins_tab(host: *const SpacingHost) -> bool {
             }
             if change_column >= 0 {
                 let mut replace_offset = 0;
-                typ = (ch.init_size)(raw, *b.current_window, 0, p);
+                typ = ch.init_size(raw, *b.current_window, 0, p);
                 while vcol < wanted && *p == 32 {
-                    vcol += (ch.char_size)(typ, vcol, p, 32, raw).width;
+                    vcol += ch.char_size(typ, vcol, p, 32, raw).width;
                     p = p.add(1);
                     replace_offset += 1;
                 }

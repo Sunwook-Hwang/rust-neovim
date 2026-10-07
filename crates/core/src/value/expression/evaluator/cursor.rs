@@ -2,20 +2,20 @@
 use super::*;
 #[repr(C)]
 pub struct CursorHost {
+    pub viewport: *const crate::cursor::viewport::Host,
     evaluator: *const EvaluatorHost,
     position: *const position::PositionHost,
     current: *const *mut u8,
     offsets: [usize; 5],
     virtual_valid: i32,
     find_window: unsafe extern "C" fn(*mut Value) -> *mut u8,
-    update_wanted: unsafe extern "C" fn(),
-    check_cursor: unsafe extern "C" fn(*mut c_void),
+
     set_mark: unsafe extern "C" fn(i32, *mut Position, i32) -> i32,
     current_buffer: *const *mut c_void,
     adjust_cursor: unsafe extern "C" fn(),
     id_window: unsafe extern "C" fn(i32, *mut *mut c_void) -> *mut u8,
     virtual_active: unsafe extern "C" fn(*mut u8) -> bool,
-    chartab_size: unsafe extern "C" fn(*mut u8, *mut u8, i32) -> i32,
+
     character_len: unsafe extern "C" fn(*const u8) -> i32,
     buffer_number: usize,
     window_diff: usize,
@@ -27,7 +27,7 @@ pub struct CursorHost {
     current_tab: *const *mut c_void,
     first_window: *const *mut u8,
     list_offsets: [usize; 2],
-    find_tab: unsafe extern "C" fn(i32) -> *mut u8,
+
     visual_mode: usize,
     shiftwidth: unsafe extern "C" fn(*mut c_void) -> i32,
     shiftwidth_col: unsafe extern "C" fn(*mut c_void, i32, bool) -> i32,
@@ -55,7 +55,7 @@ cursor!(getpos_both,reovim_getpos_both,(h,args:*mut Value,ret:*mut Value,current
   else{fp=position::reovim_var2fpos(h.position,args,true,&mut number,charcol,*h.current);}
   let list=crate::value::reovim_tv_list_alloc_ret(v,ret,4+isize::from(current));crate::value::reovim_tv_list_append_number(v,list,if number!=-1{i64::from(number)}else{0});
   crate::value::reovim_tv_list_append_number(v,list,if fp.is_null(){0}else{i64::from((*fp).line)});crate::value::reovim_tv_list_append_number(v,list,if fp.is_null(){0}else{i64::from(if (*fp).column==i32::MAX{i32::MAX}else{(*fp).column+1})});crate::value::reovim_tv_list_append_number(v,list,if fp.is_null(){0}else{i64::from((*fp).added)});
-  if current{let cw=*h.current;let saved_set=*field::<bool>(h,cw,2);let saved_wanted=*field::<i32>(h,cw,1);let saved_virtual=*field::<i32>(h,cw,3);if window==*h.current{(h.update_wanted)();}
+  if current{let cw=*h.current;let saved_set=*field::<bool>(h,cw,2);let saved_wanted=*field::<i32>(h,cw,1);let saved_virtual=*field::<i32>(h,cw,3);if window==*h.current{h.update_wanted();}
    crate::value::reovim_tv_list_append_number(v,list,if window.is_null(){0}else{let wanted=*field::<i32>(h,window,1);i64::from(if wanted==i32::MAX{wanted}else{wanted+1})});
    if window==*h.current && saved_set{let cw=*h.current;*field::<bool>(h,cw,2)=saved_set;*field::<i32>(h,cw,1)=saved_wanted;*field::<i32>(h,cw,3)=saved_virtual;*field::<i32>(h,cw,4)&=!h.virtual_valid;}
   }
@@ -65,7 +65,7 @@ cursor!(set_position,reovim_set_position,(h,args:*mut Value,ret:*mut Value,charp
  unsafe{
   let v=values(h);let mut wanted=-1;(*ret).data.number= -1;let mut buf=[0u8;65];let name=crate::value::reovim_tv_get_string_buf_chk(v,args,buf.as_mut_ptr());if name.is_null(){return;}
   let mut pos=core::mem::MaybeUninit::<Position>::uninit();let mut number=0;if reovim_list2fpos(h.evaluator,args.add(1),pos.as_mut_ptr(),&mut number,&mut wanted,charpos)!=1{return;}let mut pos=pos.assume_init();if pos.column!=i32::MAX{pos.column-=1;if pos.column<0{pos.column=0;}}
-  if *name==b'.' && *name.add(1)==0{let cw=*h.current;field::<Position>(h,cw,0).write(pos);if wanted>=0{*field::<i32>(h,*h.current,1)=wanted-1;*field::<bool>(h,*h.current,2)=false;}(h.check_cursor)((*h.current).cast());(*ret).data.number=0;}
+  if *name==b'.' && *name.add(1)==0{let cw=*h.current;field::<Position>(h,cw,0).write(pos);if wanted>=0{*field::<i32>(h,*h.current,1)=wanted-1;*field::<bool>(h,*h.current,2)=false;}h.check_cursor((*h.current).cast());(*ret).data.number=0;}
   else if *name==b'\'' && *name.add(1)!=0 && *name.add(2)==0{if (h.set_mark)(i32::from(*name.add(1)),&mut pos,number)==1{(*ret).data.number=0;}}
   else{(v.message)(c"E474: Invalid argument".as_ptr().cast());}
  }
@@ -79,20 +79,18 @@ cursor!(f_setpos,reovim_f_setpos,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{
 crate::foundations::layout!(
     reovim_cursor_builtin_layout,
     CursorHost {
+        viewport,
         evaluator,
         position,
         current,
         offsets,
         virtual_valid,
         find_window,
-        update_wanted,
-        check_cursor,
         set_mark,
         current_buffer,
         adjust_cursor,
         id_window,
         virtual_active,
-        chartab_size,
         character_len,
         buffer_number,
         window_diff,
@@ -104,7 +102,6 @@ crate::foundations::layout!(
         current_tab,
         first_window,
         list_offsets,
-        find_tab,
         visual_mode,
         shiftwidth,
         shiftwidth_col
@@ -122,7 +119,7 @@ if (*args.add(2)).kind!=UNKNOWN{added=crate::value::reovim_tv_get_number_chk(v,a
   if line<0 || column<0 || added<0{return;}
 if line>0{(*field::<Position>(h,*h.current,0)).line=line;}
 if column!=i32::MAX{column-=1;if column<0{column=0;}}
-  (*field::<Position>(h,*h.current,0)).column=column;(*field::<Position>(h,*h.current,0)).added=added;(h.check_cursor)((*h.current).cast());(h.adjust_cursor)();*field::<bool>(h,*h.current,2)=set_wanted;(*ret).data.number=0;
+  (*field::<Position>(h,*h.current,0)).column=column;(*field::<Position>(h,*h.current,0)).added=added;h.check_cursor((*h.current).cast());(h.adjust_cursor)();*field::<bool>(h,*h.current,2)=set_wanted;(*ret).data.number=0;
  }
 });
 cursor!(f_cursor,reovim_f_cursor,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{set_cursorpos(h,args,ret,false)}});
@@ -131,10 +128,10 @@ cursor!(f_setcursorcharpos,reovim_f_setcursorcharpos,(h,args:*mut Value,ret:*mut
 cursor!(get_col,reovim_get_col,(h,args:*mut Value,ret:*mut Value,charcol:bool)->(),{
  unsafe{
   let e=(*h.evaluator).expression;let v=values(h);if crate::value::expression::reovim_tv_check_for_string_or_list_arg(e,args,0)==0 || ((*args.add(1)).kind!=UNKNOWN && crate::value::expression::reovim_tv_check_for_number_arg(e,args,1)==0){return;}
-  let mut window=*h.current;if (*args.add(1)).kind!=UNKNOWN{let mut tab=ptr::null_mut();window=(h.id_window)(crate::value::reovim_tv_get_number_chk(v,args.add(1),ptr::null_mut()) as i32,&mut tab);if window.is_null() || tab.is_null(){return;}(h.check_cursor)(window.cast());}
+  let mut window=*h.current;if (*args.add(1)).kind!=UNKNOWN{let mut tab=ptr::null_mut();window=(h.id_window)(crate::value::reovim_tv_get_number_chk(v,args.add(1),ptr::null_mut()) as i32,&mut tab);if window.is_null() || tab.is_null(){return;}h.check_cursor(window.cast());}
   let buffer=*window.add((*h.position).offsets[0]).cast::<*mut u8>();let mut col=0;let mut number=*buffer.add(h.buffer_number).cast::<i32>();let fp=position::reovim_var2fpos(h.position,args,false,&mut number,charcol,window);
   if !fp.is_null() && number==*buffer.add(h.buffer_number).cast::<i32>(){if (*fp).column==i32::MAX{if (*fp).line<=*buffer.add((*h.position).offsets[4]).cast::<i32>(){col=((*h.position).line_length)(buffer.cast(),(*fp).line)+1;}else{col=i32::MAX;}}
-   else{col=(*fp).column+1;if (h.virtual_active)(window) && fp==field::<Position>(h,window,0){let cursor=field::<Position>(h,window,0);let text=((*h.position).line)(buffer.cast(),(*cursor).line).offset((*cursor).column as isize);if (*cursor).added >= (h.chartab_size)(window,text,*field::<i32>(h,window,3)-(*cursor).added)&& *text!=0{let length=(h.character_len)(text);if *text.offset(length as isize)==0{col+=length;}}}}
+   else{col=(*fp).column+1;if (h.virtual_active)(window) && fp==field::<Position>(h,window,0){let cursor=field::<Position>(h,window,0);let text=((*h.position).line)(buffer.cast(),(*cursor).line).offset((*cursor).column as isize);if (*cursor).added >= h.chartab_size(window,text,*field::<i32>(h,window,3)-(*cursor).added)&& *text!=0{let length=(h.character_len)(text);if *text.offset(length as isize)==0{col+=length;}}}}
   }(*ret).data.number=i64::from(col);
  }
 });
@@ -144,7 +141,7 @@ cursor!(get_optional_window,reovim_get_optional_window,(h,args:*mut Value,index:
 
 cursor!(f_line,reovim_f_line,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{
-  let v=values(h);let mut number=0;let mut fp=ptr::null_mut();if (*args.add(1)).kind!=UNKNOWN{let id=crate::value::reovim_tv_get_number_chk(v,args.add(1),ptr::null_mut()) as i32;let mut tab=ptr::null_mut();let window=(h.id_window)(id,&mut tab);if !window.is_null() && !tab.is_null(){if **h.split_keep!=b'c' || (*window.add(h.window_diff).cast::<i32>()!=0 && *(*h.current).add(h.window_diff).cast::<i32>()!=0){*h.skip_top=true;}(h.check_cursor)(window.cast());fp=position::reovim_var2fpos(h.position,args,true,&mut number,false,window);*h.skip_top=false;}}
+  let v=values(h);let mut number=0;let mut fp=ptr::null_mut();if (*args.add(1)).kind!=UNKNOWN{let id=crate::value::reovim_tv_get_number_chk(v,args.add(1),ptr::null_mut()) as i32;let mut tab=ptr::null_mut();let window=(h.id_window)(id,&mut tab);if !window.is_null() && !tab.is_null(){if **h.split_keep!=b'c' || (*window.add(h.window_diff).cast::<i32>()!=0 && *(*h.current).add(h.window_diff).cast::<i32>()!=0){*h.skip_top=true;}h.check_cursor(window.cast());fp=position::reovim_var2fpos(h.position,args,true,&mut number,false,window);*h.skip_top=false;}}
   else{fp=position::reovim_var2fpos(h.position,args,true,&mut number,false,*h.current);}(*ret).data.number=if fp.is_null(){0}else{i64::from((*fp).line)};
  }
 });
@@ -185,7 +182,7 @@ if matches!(*text,b'r'|b'a'|b't') && *text.add(1)==0{action= *text;}else{(v.stri
  }
 });
 cursor!(f_tabpagebuflist,reovim_f_tabpagebuflist,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let v=values(h);let mut window=ptr::null_mut();if (*args).kind==UNKNOWN{window= *h.first_window;}else{let tab=(h.find_tab)(crate::value::reovim_tv_get_number_chk(v,args,ptr::null_mut()) as i32);if !tab.is_null(){window=if tab.cast::<c_void>()==*h.current_tab{*h.first_window}else{*tab.add(h.list_offsets[0]).cast::<*mut u8>()};}}
+ unsafe{let v=values(h);let mut window=ptr::null_mut();if (*args).kind==UNKNOWN{window= *h.first_window;}else{let tab=h.find_tab(crate::value::reovim_tv_get_number_chk(v,args,ptr::null_mut()) as i32);if !tab.is_null(){window=if tab.cast::<c_void>()==*h.current_tab{*h.first_window}else{*tab.add(h.list_offsets[0]).cast::<*mut u8>()};}}
   if !window.is_null(){crate::value::reovim_tv_list_alloc_ret(v,ret,-3);while !window.is_null(){let buffer=*window.add((*h.position).offsets[0]).cast::<*mut u8>();crate::value::reovim_tv_list_append_number(v,(*ret).data.list,i64::from(*buffer.add(h.buffer_number).cast::<i32>()));window= *window.add(h.list_offsets[1]).cast::<*mut u8>();}}
  }
 });
@@ -195,3 +192,14 @@ cursor!(f_visualmode,reovim_f_visualmode,(h,args:*mut Value,ret:*mut Value)->(),
 cursor!(f_shiftwidth,reovim_f_shiftwidth,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{(*ret).data.number=0;if (*args).kind!=UNKNOWN{let col=crate::value::reovim_tv_get_number_chk(values(h),args,ptr::null_mut()) as i32;if col<0{return;}(*ret).data.number=i64::from((h.shiftwidth_col)(*h.current_buffer,col,false));return;}(*ret).data.number=i64::from((h.shiftwidth)(*h.current_buffer));}
 });
+
+impl CursorHost {
+    #[inline]
+    pub(crate) unsafe fn update_wanted(&self) { unsafe { crate::cursor::viewport::reovim_update_curswant(self.viewport) } }
+    #[inline]
+    pub(crate) unsafe fn check_cursor(&self, a0: *mut c_void) { unsafe { crate::cursor::reovim_check_cursor(a0,(*self.viewport).cursor) } }
+    #[inline]
+    pub(crate) unsafe fn chartab_size(&self, a0: *mut u8, a1: *mut u8, a2: i32) -> i32 { unsafe { crate::cursor::plines::reovim_win_chartabsize(a0.cast(),a1,a2,(*self.viewport).text) } }
+    #[inline]
+    pub(crate) unsafe fn find_tab(&self, a0: i32) -> *mut u8 { unsafe { crate::value::window::reovim_find_tabpage(a0,(*self.viewport).windows).cast() } }
+}

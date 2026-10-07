@@ -59,6 +59,7 @@ impl EvalArg {
 }
 #[repr(C)]
 pub struct EvaluatorHost {
+    pub(crate) window_owner: *const crate::value::window::WindowHost,
     continuation: *const parser::ContinuationHost,
     pub(crate) expression: *const ExpressionHost,
     compat_table: *mut HashTable,
@@ -204,11 +205,10 @@ pub struct EvaluatorHost {
     last_tab: *mut *mut c_void,
     first_window: *mut *mut c_void,
     value_buffer: unsafe extern "C" fn(*const Value, bool) -> *mut c_void,
-    find_tab: unsafe extern "C" fn(i32) -> *mut c_void,
+
     find_window: unsafe extern "C" fn(*const Value, *mut c_void) -> *mut c_void,
     first_tab_window: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-    valid_tab: unsafe extern "C" fn(*mut c_void) -> bool,
-    goto_tab: unsafe extern "C" fn(*mut c_void, bool, bool),
+
     prepare_buffer: unsafe extern "C" fn(*mut AutoCommandSave, *mut c_void),
     restore_buffer: unsafe extern "C" fn(*mut AutoCommandSave),
     switch_window: unsafe extern "C" fn(*mut WindowSwitch, *mut c_void, *mut c_void, bool) -> i32,
@@ -2614,13 +2614,13 @@ evaluation!(get_copyID, reovim_get_copyID, (_e: *const EvaluatorHost) -> i32, {
 });
 #[repr(C)]
 pub struct CallbackReader {
-    callback: Callback,
-    dict: *mut Dict,
-    buffer: GArray,
-    eof: bool,
-    buffered: bool,
-    forward_error: bool,
-    kind: *const u8,
+    pub(crate) callback: Callback,
+    pub(crate) dict: *mut Dict,
+    pub(crate) buffer: GArray,
+    pub(crate) eof: bool,
+    pub(crate) buffered: bool,
+    pub(crate) forward_error: bool,
+    pub(crate) kind: *const u8,
 }
 evaluation!(set_ref_in_callback, reovim_set_ref_in_callback, (e: *const EvaluatorHost, callback: *mut Callback, copy_id: i32, hash_stack: *mut *mut c_void, list_stack: *mut *mut c_void) -> bool, {
     // SAFETY: only partial callbacks carry a GC value; Lua remains the original impossible branch.
@@ -3769,7 +3769,7 @@ evaluation!(f_settabvar, reovim_f_settabvar, (e: *const EvaluatorHost, args: *mu
         if (e.secure)() {
             return;
         }
-        let tab = (e.find_tab)(value_number(e.values(), args, ptr::null_mut()) as i32);
+        let tab = e.find_tab(value_number(e.values(), args, ptr::null_mut()) as i32);
         let mut buf = [0u8; 65];
         let name = value_string(e.values(), args.add(1), buf.as_mut_ptr());
         if name.is_null() || tab.is_null() {
@@ -3777,11 +3777,11 @@ evaluation!(f_settabvar, reovim_f_settabvar, (e: *const EvaluatorHost, args: *mu
         }
         let original = *e.current_tab;
         let last = *e.last_tab;
-        (e.goto_tab)(tab, false, false);
+        e.goto_tab(tab, false, false);
         set_scoped_variable(e, b't', name, args.add(2));
-        if (e.valid_tab)(original) {
-            (e.goto_tab)(original, false, false);
-            if (e.valid_tab)(last) {
+        if e.valid_tab(original) {
+            e.goto_tab(original, false, false);
+            if e.valid_tab(last) {
                 *e.last_tab = last;
             }
         }
@@ -3794,7 +3794,7 @@ evaluation!(setwinvar, reovim_setwinvar, (e: *const EvaluatorHost, args: *mut Va
             return;
         }
         let tab = if offset == 1 {
-            (e.find_tab)(value_number(e.values(), args, ptr::null_mut()) as i32)
+            e.find_tab(value_number(e.values(), args, ptr::null_mut()) as i32)
         } else {
             *e.current_tab
         };
@@ -3895,7 +3895,7 @@ evaluation!(getwinvar, reovim_getwinvar, (e: *const EvaluatorHost, args: *mut Va
     // SAFETY: target resolution retains C's tab-number narrowing and checked name conversion.
     unsafe {
         let tab = if offset == 1 {
-            (e.find_tab)(value_number(e.values(), args, ptr::null_mut()) as i32)
+            e.find_tab(value_number(e.values(), args, ptr::null_mut()) as i32)
         } else {
             *e.current_tab
         };
@@ -3919,7 +3919,7 @@ evaluation!(f_gettabvar, reovim_f_gettabvar, (e: *const EvaluatorHost, args: *mu
     unsafe {
         let mut buf = [0u8; 65];
         let name = value_string(e.values(), args.add(1), buf.as_mut_ptr());
-        let tab = (e.find_tab)(value_number(e.values(), args, ptr::null_mut()) as i32);
+        let tab = e.find_tab(value_number(e.values(), args, ptr::null_mut()) as i32);
         let win = if tab.is_null() {
             ptr::null_mut()
         } else {
@@ -4999,6 +4999,7 @@ pub unsafe extern "C" fn reovim_evaluator_layout(out: *mut usize, capacity: usiz
         size_of::<EvaluatorHost>(),
         offset_of!(EvaluatorHost, continuation),
         core::mem::align_of::<EvaluatorHost>(),
+        offset_of!(EvaluatorHost, window_owner),
         offset_of!(EvaluatorHost, expression),
         offset_of!(EvaluatorHost, compat_table),
         offset_of!(EvaluatorHost, global_dict),
@@ -5127,11 +5128,8 @@ pub unsafe extern "C" fn reovim_evaluator_layout(out: *mut usize, capacity: usiz
         offset_of!(EvaluatorHost, last_tab),
         offset_of!(EvaluatorHost, first_window),
         offset_of!(EvaluatorHost, value_buffer),
-        offset_of!(EvaluatorHost, find_tab),
         offset_of!(EvaluatorHost, find_window),
         offset_of!(EvaluatorHost, first_tab_window),
-        offset_of!(EvaluatorHost, valid_tab),
-        offset_of!(EvaluatorHost, goto_tab),
         offset_of!(EvaluatorHost, prepare_buffer),
         offset_of!(EvaluatorHost, restore_buffer),
         offset_of!(EvaluatorHost, switch_window),
@@ -5337,3 +5335,12 @@ pub unsafe extern "C" fn reovim_evaluator_layout(out: *mut usize, capacity: usiz
 }
 
 pub mod builtins;
+
+impl EvaluatorHost {
+    #[inline]
+    pub(crate) unsafe fn find_tab(&self, a0: i32) -> *mut c_void { unsafe { crate::value::window::reovim_find_tabpage(a0,self.window_owner) } }
+    #[inline]
+    pub(crate) unsafe fn valid_tab(&self, a0: *mut c_void) -> bool { unsafe { crate::value::window::reovim_valid_tabpage(a0,self.window_owner) } }
+    #[inline]
+    pub(crate) unsafe fn goto_tab(&self, a0: *mut c_void, a1: bool, a2: bool) { unsafe { crate::value::window::reovim_goto_tabpage_tp(a0,a1,a2,self.window_owner) } }
+}

@@ -52,17 +52,16 @@ pub struct IndentEditHost {
     pub line_len: unsafe extern "C" fn(*mut c_void, i32) -> i32,
     pub flp: unsafe extern "C" fn(*mut c_void) -> *mut u8,
     pub changedtick: unsafe extern "C" fn(*mut c_void) -> i64,
-    pub col_off: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub col_off2: unsafe extern "C" fn(*mut c_void) -> i32,
+
     pub showbreak: unsafe extern "C" fn(*mut c_void) -> *mut u8,
     pub strsize: unsafe extern "C" fn(*const u8) -> i32,
-    pub chartabsize: unsafe extern "C" fn(*mut c_void, *mut u8, i32) -> i32,
+
     pub compile: unsafe extern "C" fn(*const u8, i32) -> *mut crate::regex::Prog,
     pub execute: unsafe extern "C" fn(*mut crate::regex::Match, *const u8, i32) -> bool,
     pub free_regex: unsafe extern "C" fn(*mut crate::regex::Prog),
     pub format_coms: unsafe extern "C" fn() -> bool,
     pub leader: unsafe extern "C" fn(*mut u8) -> i32,
-    pub vcol: unsafe extern "C" fn(*mut Position) -> i32,
+
     pub lnum: unsafe extern "C" fn(*mut Value) -> i32,
     pub indent_line: unsafe extern "C" fn(i32) -> i32,
     pub lisp_indent: unsafe extern "C" fn() -> i32,
@@ -117,9 +116,9 @@ pub struct IndentEditHost {
     pub insstart: *mut Position,
     pub splice_pending: *mut i32,
     pub win_virtcol: usize,
-    pub vcol_nolist: unsafe extern "C" fn(*mut Position) -> i32,
+
     pub insert_string: unsafe extern "C" fn(*mut u8, usize),
-    pub changed_cline: unsafe extern "C" fn(*mut c_void),
+
     pub replace_join: unsafe extern "C" fn(i32),
     pub replace_push_nul: unsafe extern "C" fn(),
     pub backspace_col: unsafe extern "C" fn(i32),
@@ -274,7 +273,7 @@ unsafe fn get_number_indent(h: &IndentEditHost, line: i32) -> i32 {
         if pos.line == 0 || *(h.line)(*h.current_buf, pos.line).add(pos.col as usize) == 0 {
             -1
         } else {
-            (h.vcol)(&mut pos)
+            h.vcol(&mut pos)
         }
     }
 }
@@ -332,7 +331,7 @@ unsafe fn get_breakindent_win(h: &IndentEditHost, w: *mut c_void, line: *mut u8)
     unsafe {
         let cache = h.cache;
         let b = load::<*mut c_void>(w, h.win_buffer);
-        let effective = load::<i32>(w, h.win_view_width) - (h.col_off)(w) + (h.col_off2)(w);
+        let effective = load::<i32>(w, h.win_view_width) - h.col_off(w) + h.col_off2(w);
         let no_ts = load::<i32>(w, h.win_list) != 0 && load::<u32>(w, h.win_lcs_tab) == 0;
         if (*cache).number != load::<i32>(b, h.buf_number)
             || (*cache).ts != load::<i64>(b, h.buf_ts)
@@ -379,7 +378,7 @@ unsafe fn get_breakindent_win(h: &IndentEditHost, w: *mut c_void, line: *mut u8)
                             let mut p = reg.start[0];
                             let mut width = 0;
                             while p < reg.end[0] {
-                                width += (h.chartabsize)(w, p, width);
+                                width += h.chartabsize(w, p, width);
                                 p = p.add(crate::grapheme::reovim_utfc_ptr2len(
                                     p,
                                     (*(*h.cursor).mbyte).compose,
@@ -398,7 +397,7 @@ unsafe fn get_breakindent_win(h: &IndentEditHost, w: *mut c_void, line: *mut u8)
         } else {
             (*cache).indent + load::<i32>(w, h.win_bri_shift)
         };
-        bri += (h.col_off2)(w);
+        bri += h.col_off2(w);
         if load::<i32>(w, h.win_bri_list) > 0 {
             bri += (*cache).list;
         }
@@ -566,17 +565,13 @@ pub unsafe extern "C" fn reovim_indent_edit_layout(out: *mut usize, capacity: us
         core::mem::offset_of!(IndentEditHost, line_len),
         core::mem::offset_of!(IndentEditHost, flp),
         core::mem::offset_of!(IndentEditHost, changedtick),
-        core::mem::offset_of!(IndentEditHost, col_off),
-        core::mem::offset_of!(IndentEditHost, col_off2),
         core::mem::offset_of!(IndentEditHost, showbreak),
         core::mem::offset_of!(IndentEditHost, strsize),
-        core::mem::offset_of!(IndentEditHost, chartabsize),
         core::mem::offset_of!(IndentEditHost, compile),
         core::mem::offset_of!(IndentEditHost, execute),
         core::mem::offset_of!(IndentEditHost, free_regex),
         core::mem::offset_of!(IndentEditHost, format_coms),
         core::mem::offset_of!(IndentEditHost, leader),
-        core::mem::offset_of!(IndentEditHost, vcol),
         core::mem::offset_of!(IndentEditHost, lnum),
         core::mem::offset_of!(IndentEditHost, indent_line),
         core::mem::offset_of!(IndentEditHost, lisp_indent),
@@ -631,9 +626,7 @@ pub unsafe extern "C" fn reovim_indent_edit_layout(out: *mut usize, capacity: us
         core::mem::offset_of!(IndentEditHost, insstart),
         core::mem::offset_of!(IndentEditHost, splice_pending),
         core::mem::offset_of!(IndentEditHost, win_virtcol),
-        core::mem::offset_of!(IndentEditHost, vcol_nolist),
         core::mem::offset_of!(IndentEditHost, insert_string),
-        core::mem::offset_of!(IndentEditHost, changed_cline),
         core::mem::offset_of!(IndentEditHost, replace_join),
         core::mem::offset_of!(IndentEditHost, replace_push_nul),
         core::mem::offset_of!(IndentEditHost, backspace_col),
@@ -1155,12 +1148,12 @@ unsafe fn get_lisp_indent(h: &IndentEditHost, context: *mut c_void) -> i32 {
             (*cursor(h)).col = pos.col;
             let line = (h.line)(*h.current_buf, pos.line);
             let ch = &*h.cursor;
-            let typ = (ch.init_size)(context, *h.current_win, pos.line, line);
+            let typ = ch.init_size(context, *h.current_win, pos.line, line);
             let mut sci = crate::render::char_info(line);
             let mut col = pos.col;
             amount = 0;
             while *sci.ptr != 0 && col > 0 {
-                amount += (ch.char_size)(typ, amount, sci.ptr, sci.chr.value, context).width;
+                amount += ch.char_size(typ, amount, sci.ptr, sci.chr.value, context).width;
                 sci = next_lisp_char(h, sci);
                 col -= 1;
             }
@@ -1174,7 +1167,7 @@ unsafe fn get_lisp_indent(h: &IndentEditHost, context: *mut c_void) -> i32 {
                 }
                 let mut firsttry = amount;
                 while matches!(*that, b' ' | b'\t') {
-                    amount += (ch.char_size)(typ, amount, that, i32::from(*that), context).width;
+                    amount += ch.char_size(typ, amount, that, i32::from(*that), context).width;
                     that = that.add(1);
                 }
                 if *that != 0 && *that != b';' {
@@ -1199,19 +1192,19 @@ unsafe fn get_lisp_indent(h: &IndentEditHost, context: *mut c_void) -> i32 {
                             }
                             if ci.chr.value == 92 && *ci.ptr.add(1) != 0 {
                                 amount +=
-                                    (ch.char_size)(typ, amount, ci.ptr, ci.chr.value, context)
+                                    ch.char_size(typ, amount, ci.ptr, ci.chr.value, context)
                                         .width;
                                 ci = next_lisp_char(h, ci);
                             }
                             amount +=
-                                (ch.char_size)(typ, amount, ci.ptr, ci.chr.value, context).width;
+                                ch.char_size(typ, amount, ci.ptr, ci.chr.value, context).width;
                             ci = next_lisp_char(h, ci);
                         }
                     }
                     that = ci.ptr;
                     while matches!(*that, b' ' | b'\t') {
                         amount +=
-                            (ch.char_size)(typ, amount, that, i32::from(*that), context).width;
+                            ch.char_size(typ, amount, that, i32::from(*that), context).width;
                         that = that.add(1);
                     }
                     if *that == 0 || *that == b';' {
@@ -1320,7 +1313,7 @@ unsafe fn change_indent(
         }
         let list = load::<i32>(*h.current_win, h.win_list);
         *field::<i32>(*h.current_win, h.win_list) = 0;
-        let mut vcol = (h.vcol_nolist)(cursor(h));
+        let mut vcol = h.vcol_nolist(cursor(h));
         let mut start_col = (*cursor(h)).col;
         let mut new_col = start_col;
         (h.beginline)(1);
@@ -1359,11 +1352,11 @@ unsafe fn change_indent(
             vcol = 0;
             if *line != 0 {
                 let ch = &*h.cursor;
-                let kind = (ch.init_size)(context, *h.current_win, 0, line);
+                let kind = ch.init_size(context, *h.current_win, 0, line);
                 let mut ci = crate::render::char_info(line);
                 loop {
                     let next =
-                        vcol + (ch.char_size)(kind, vcol, ci.ptr, ci.chr.value, context).width;
+                        vcol + ch.char_size(kind, vcol, ci.ptr, ci.chr.value, context).width;
                     if next > end {
                         break;
                     }
@@ -1391,7 +1384,7 @@ unsafe fn change_indent(
         *field::<i32>(*h.current_win, h.win_list) = list;
         (*cursor(h)).col = new_col.max(0);
         *field::<i32>(*h.current_win, h.win_set_curswant) = 1;
-        (h.changed_cline)(*h.current_win);
+        h.changed_cline(*h.current_win);
         if *h.state & 0x10 != 0 {
             if (*cursor(h)).line == (*h.insstart).line && (*h.insstart).col != 0 {
                 (*h.insstart).col = if (*h.insstart).col <= less {
@@ -1564,7 +1557,7 @@ unsafe fn ex_retab(h: &IndentEditHost, ex: *mut c_void, context: *mut c_void) {
                 if *at == 0 {
                     break;
                 }
-                vcol += i64::from((h.chartabsize)(*h.current_win, at, vcol as i32));
+                vcol += i64::from(h.chartabsize(*h.current_win, at, vcol as i32));
                 if vcol >= i64::from(i32::MAX) {
                     (h.too_long)();
                     break;
@@ -1619,3 +1612,21 @@ unsafe fn ex_retab(h: &IndentEditHost, ex: *mut c_void, context: *mut c_void) {
     }
 }
 export!(reovim_ex_retab,ex_retab,(ex:*mut c_void,context:*mut c_void) -> ());
+
+impl IndentEditHost {
+    #[inline]
+    pub(crate) unsafe fn vcol_nolist(&self, a0: *mut Position) -> i32 { unsafe { let v=(*self.cursor).plines; crate::cursor::plines::reovim_getvcol_nolist(a0, v) } }
+}
+
+impl IndentEditHost {
+    #[inline]
+    pub(crate) unsafe fn col_off(&self, a0: *mut c_void) -> i32 { unsafe { let v=(*(*(*(*self.cursor).plines).windows).mouse).viewport; crate::cursor::viewport::reovim_win_col_off(a0, v) } }
+    #[inline]
+    pub(crate) unsafe fn col_off2(&self, a0: *mut c_void) -> i32 { unsafe { let v=(*(*(*(*self.cursor).plines).windows).mouse).viewport; crate::cursor::viewport::reovim_win_col_off2(a0, v) } }
+    #[inline]
+    pub(crate) unsafe fn chartabsize(&self, a0: *mut c_void, a1: *mut u8, a2: i32) -> i32 { unsafe { let v=(*(*(*(*self.cursor).plines).windows).mouse).viewport; crate::cursor::plines::reovim_win_chartabsize(a0, a1, a2, (*v).text) } }
+    #[inline]
+    pub(crate) unsafe fn vcol(&self, a0: *mut Position) -> i32 { unsafe { let mut col=0; crate::cursor::plines::reovim_getvcol(*self.current_win,a0,&mut col,core::ptr::null_mut(),core::ptr::null_mut(),(*self.cursor).plines); col } }
+    #[inline]
+    pub(crate) unsafe fn changed_cline(&self, a0: *mut c_void) { unsafe { let v=(*(*(*(*self.cursor).plines).windows).mouse).viewport; crate::cursor::viewport::reovim_changed_cline_bef_curs(a0, v) } }
+}

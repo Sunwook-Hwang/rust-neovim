@@ -33,7 +33,7 @@ pub struct ControllerHost {
         unsafe extern "C" fn(*mut OperatorArguments, *mut BlockDefinition, i32, bool),
     pub character_prepare:
         unsafe extern "C" fn(Position, Position, *mut BlockDefinition, i32, bool),
-    pub update_top: unsafe extern "C" fn(*mut c_void),
+
     pub has_event: unsafe extern "C" fn() -> bool,
     pub operation_character: unsafe extern "C" fn(i32) -> i32,
     pub autocommands: unsafe extern "C" fn(),
@@ -341,7 +341,7 @@ pub unsafe extern "C" fn reovim_op_yank_reg(
                 line_count
             };
             if reported > *h.report as usize {
-                (h.update_top)(*r.current_window);
+                h.update_top(*r.current_window);
                 if *h.redraw != 0 {
                     h.update_screen();
                 }
@@ -575,4 +575,9 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, host: *const Control
         }
         *h.skip_flush = false;
     }
+}
+
+impl ControllerHost {
+    #[inline]
+    pub(crate) unsafe fn update_top(&self, a0: *mut c_void) { unsafe { let v=(*(*(*self.registers).buffers).mouse).viewport; crate::cursor::viewport::scroll::reovim_update_topline(a0, (*v).scroll) } }
 }

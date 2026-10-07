@@ -78,7 +78,7 @@ pub struct BufferHost {
     pub append: unsafe extern "C" fn(i32, *const u8, i32, bool) -> i32,
     pub inserted: unsafe extern "C" fn(i32, i32, i32, i32),
     pub appended: unsafe extern "C" fn(i32, i32),
-    pub topline: unsafe extern "C" fn(*mut c_void),
+
     pub add_buffer: unsafe extern "C" fn(*const u8, i32) -> i32,
     pub prompt: unsafe extern "C" fn(*mut c_void) -> bool,
     pub block: unsafe extern "C" fn(),
@@ -550,7 +550,6 @@ pub unsafe extern "C" fn reovim_buffer_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(BufferHost, append),
         core::mem::offset_of!(BufferHost, inserted),
         core::mem::offset_of!(BufferHost, appended),
-        core::mem::offset_of!(BufferHost, topline),
         core::mem::offset_of!(BufferHost, add_buffer),
         core::mem::offset_of!(BufferHost, prompt),
         core::mem::offset_of!(BufferHost, block),
@@ -749,7 +748,7 @@ unsafe fn set_buffer_lines(
                     }
                 });
                 crate::cursor::reovim_check_cursor_col(*h.current_win, h.cursor);
-                (h.topline)(*h.current_win);
+                h.topline(*h.current_win);
             }
         }
         if !current {
@@ -1100,3 +1099,8 @@ unsafe fn f_prompt_setprompt(
     }
 }
 export!(reovim_f_prompt_setprompt,f_prompt_setprompt,(args:*mut Value,result:*mut Value,data:*mut c_void)->());
+
+impl BufferHost {
+    #[inline]
+    pub(crate) unsafe fn topline(&self, a0: *mut c_void) { unsafe { crate::cursor::viewport::scroll::reovim_update_topline(a0,(*(*(*self.cursor).mbyte).viewport).scroll) } }
+}

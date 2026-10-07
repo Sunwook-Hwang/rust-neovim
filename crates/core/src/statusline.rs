@@ -48,8 +48,6 @@ pub struct StatusHost {
     pub separator_highlight: i32,
     pub home_replace: unsafe extern "C" fn(*mut c_void, *const u8, *mut u8, usize, bool),
 
-
-
     pub virtual_line_variable: i32,
     pub line_variable: i32,
     pub relative_line_variable: i32,
@@ -84,7 +82,7 @@ pub struct StatusHost {
     pub list_tab_character: usize,
     pub buffer_memline_flags: usize,
     pub autocmd_window: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub virtual_column: unsafe extern "C" fn(*mut c_void, *mut i32),
+
     pub redraw_tabline: *mut bool,
     pub terminal_colors: *const i32,
     pub tab_groups: [i32; 3],
@@ -777,7 +775,7 @@ export!(reovim_redraw_ruler, () -> (), h, {
     let mut virtual_column = load::<i32>(win, w.window_virtual_column);
     if load::<i32>(win, w.win_list) != 0 && load::<u32>(win, h.list_tab_character) == 0 {
         *field::<i32>(win, w.win_list) = 0;
-        (h.virtual_column)(win, &mut virtual_column);
+        h.virtual_column(win, &mut virtual_column);
         *field::<i32>(win, w.win_list) = 1;
     }
     let empty_line = *s.state & 16 == 0 && *(w.get_buffer_line)(load(win, w.win_buffer), *cursor) == 0;
@@ -2212,7 +2210,6 @@ pub unsafe extern "C" fn reovim_render_layout_statushost(
         core::mem::offset_of!(StatusHost, list_tab_character),
         core::mem::offset_of!(StatusHost, buffer_memline_flags),
         core::mem::offset_of!(StatusHost, autocmd_window),
-        core::mem::offset_of!(StatusHost, virtual_column),
         core::mem::offset_of!(StatusHost, redraw_tabline),
         core::mem::offset_of!(StatusHost, terminal_colors),
         core::mem::offset_of!(StatusHost, tab_groups),
@@ -2441,4 +2438,9 @@ pub unsafe extern "C" fn reovim_render_layout_statuscolumn(
         }
     }
     values.len()
+}
+
+impl StatusHost {
+    #[inline]
+    pub(crate) unsafe fn virtual_column(&self, a0: *mut c_void, a1: *mut i32) { unsafe { let w=&*self.windows;let pos=a0.cast::<u8>().add(w.win_cursor).cast();crate::cursor::plines::reovim_getvvcol(a0,pos,core::ptr::null_mut(),a1,core::ptr::null_mut(),(*(*(*self.windows).mouse).viewport).text) } }
 }

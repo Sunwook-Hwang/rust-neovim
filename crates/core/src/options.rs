@@ -188,9 +188,7 @@ pub struct OptionHost {
     pub buflisted_event: unsafe extern "C" fn(*mut c_void, bool),
     pub diff_adjust: unsafe extern "C" fn(*mut c_void),
     pub fold_syntax: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub equalize_window: unsafe extern "C" fn(*mut c_void),
-    pub height: unsafe extern "C" fn(i32),
-    pub width: unsafe extern "C" fn(i32),
+
     pub show_mode: unsafe extern "C" fn() -> i32,
     pub status_redraw: unsafe extern "C" fn(),
     pub save_file_format: unsafe extern "C" fn(*mut c_void),
@@ -205,7 +203,7 @@ pub struct OptionHost {
     pub open_swap: unsafe extern "C" fn(*mut c_void),
     pub close_swap: unsafe extern "C" fn(*mut c_void, bool),
     pub open_swapfiles: unsafe extern "C" fn(),
-    pub check_colorcolumn: unsafe extern "C" fn(*mut c_void),
+
     pub undo_sync: unsafe extern "C" fn(bool),
     pub check_blending: unsafe extern "C" fn(*mut c_void),
     pub mouse_scroll: *mut *mut u8,
@@ -234,9 +232,9 @@ pub struct OptionHost {
     pub redraw_titles: unsafe extern "C" fn(),
     pub memline_flags: unsafe extern "C" fn(*mut c_void),
     pub redraw_buffer: unsafe extern "C" fn(*mut c_void, i32),
-    pub parse_cursor_shape: unsafe extern "C" fn(i32) -> *const u8,
+
     pub redraw_window_line: unsafe extern "C" fn(*mut c_void, i32),
-    pub advance_column: unsafe extern "C" fn(*mut c_void, i32) -> bool,
+
     pub list_char_table: *const CharEntry,
     pub list_char_table_count: usize,
     pub fill_char_table: *const CharEntry,
@@ -364,7 +362,7 @@ pub struct OptionHost {
     pub window_diff: usize,
     pub window_grid_blending: usize,
     pub highlight_changed: unsafe extern "C" fn(),
-    pub changed_window_settings: unsafe extern "C" fn(*mut c_void),
+
     pub insecure_local_fields: *const LocalOptionField,
     pub insecure_global_fields: *const LocalOptionField,
     pub buffer_soft_tabstop_text: usize,
@@ -392,7 +390,7 @@ pub struct OptionHost {
     pub scroll_index: i32,
     pub min_columns: i32,
     pub format_minimum: unsafe extern "C" fn(*mut u8, usize, bool, i32),
-    pub default_scroll: unsafe extern "C" fn(*mut c_void) -> i64,
+
     pub keys: *const crate::keycodes::KeyHost,
     pub zero_key: i32,
     pub wild_character: *mut i64,
@@ -444,8 +442,7 @@ pub struct OptionHost {
     pub set_vim_string: unsafe extern "C" fn(i32, *const u8, isize),
     pub reset_option_vars: unsafe extern "C" fn(),
     pub ui_option_set: unsafe extern "C" fn(OptionString, crate::decoration::ApiObject),
-    pub set_mouse: unsafe extern "C" fn(),
-    pub set_winbar: unsafe extern "C" fn(bool),
+
     pub is_tty: unsafe extern "C" fn(*const u8) -> bool,
     pub format_unknown_option: unsafe extern "C" fn(*mut u8, usize, *const u8),
     pub error_message: unsafe extern "C" fn(*const u8),
@@ -472,8 +469,7 @@ pub struct OptionHost {
     pub window_index: i32,
     pub status_height: i32,
     pub updating_screen: *const bool,
-    pub minimum_rows: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub command_height: unsafe extern "C" fn(),
+
     pub screen_resize: unsafe extern "C" fn(i32, i32),
     pub check_screen_size: unsafe extern "C" fn(),
     pub undo_hash: unsafe extern "C" fn(*mut c_void, *mut u8),
@@ -729,7 +725,7 @@ pub struct OptionHost {
     pub search_incremental: *const i32,
     pub search_match_lines: *const i32,
     pub search_match_end: *const i32,
-    pub search_column_advance: unsafe extern "C" fn(*mut c_void, i32) -> i32,
+
     pub search_view_offsets: unsafe extern "C" fn() -> *const usize,
     pub search_highlight_match: *mut bool,
     pub search_highlight_option: *const i32,
@@ -737,11 +733,10 @@ pub struct OptionHost {
     pub search_time_limit: unsafe extern "C" fn(i64) -> u64,
     pub search_busy_start: unsafe extern "C" fn(),
     pub search_busy_stop: unsafe extern "C" fn(),
-    pub search_changed_line: unsafe extern "C" fn(*mut c_void),
+
     pub search_valid_cursor: usize,
     pub search_message_start: unsafe extern "C" fn(),
-    pub search_cursor_character: unsafe extern "C" fn() -> i32,
-    pub search_cursor_text: unsafe extern "C" fn() -> *mut u8,
+
     pub completion_expression: *const crate::value::expression::ExpressionHost,
     pub completion_type_context: unsafe extern "C" fn(*const u8) -> i32,
     pub completion_type_error: unsafe extern "C" fn(*const u8),
@@ -991,8 +986,7 @@ pub struct OptionHost {
     pub cmdline_ui_hide: unsafe extern "C" fn(bool),
     pub cmdline_shell_backslashes: bool,
     pub cmdwin_height: *const i64,
-    pub cmdwin_valid_window: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub cmdwin_last_window: unsafe extern "C" fn(*mut c_void) -> bool,
+
     pub cmdwin_hide_popup: unsafe extern "C" fn(bool),
     pub cmdwin_constants: *const i32,
     pub cmdwin_add_mapping: unsafe extern "C" fn(*const u8, *const u8, i32, bool),
@@ -1882,7 +1876,7 @@ export!(reovim_did_set_diff, (args:*mut OptionSet) -> *const u8, h, {
     ptr::null()
 });
 export!(reovim_did_set_equalalways, (args:*mut OptionSet) -> *const u8, h, {
-    if *h.equalalways!=0 && (*args).old.boolean==0 { (h.equalize_window)((*args).window); }
+    if *h.equalalways!=0 && (*args).old.boolean==0 { h.equalize_window((*args).window); }
     ptr::null()
 });
 export!(reovim_did_set_foldnestmax, (args:*mut OptionSet) -> *const u8, h, {
@@ -1893,7 +1887,7 @@ export!(reovim_did_set_foldnestmax, (args:*mut OptionSet) -> *const u8, h, {
 export!(reovim_did_set_helpheight, (_args:*mut OptionSet) -> *const u8, h, {
     let w=&*h.windows;
     if *w.first_win!= *w.last_win && load::<bool>(*w.current_buf,h.buffer_help)
-        && (load::<i32>(*w.current_win,w.win_height) as i64)<*h.help_height { (h.height)(*h.help_height as i32); }
+        && (load::<i32>(*w.current_win,w.win_height) as i64)<*h.help_height { h.height(*h.help_height as i32); }
     ptr::null()
 });
 export!(reovim_did_set_ignorecase, (_args:*mut OptionSet) -> *const u8, h, {
@@ -1986,7 +1980,7 @@ export!(reovim_did_set_textwidth, (_args:*mut OptionSet) -> *const u8, h, {
     while !tab.is_null() {
         let mut window=if tab== *w.current_tab { *w.first_win } else { load(tab,w.tab_first) };
         while !window.is_null() {
-            (h.check_colorcolumn)(window);
+            h.check_colorcolumn(window);
             window=load(window,w.win_next);
         }
         tab=load(tab,w.tab_next);
@@ -2038,12 +2032,12 @@ export!(reovim_did_set_window, (_args:*mut OptionSet) -> *const u8, h, {
 });
 export!(reovim_did_set_winheight, (_args:*mut OptionSet) -> *const u8, h, {
     let w=&*h.windows;
-    if *w.first_win!= *w.last_win && (load::<i32>(*w.current_win,w.win_height) as i64)<*h.desired_height { (h.height)(*h.desired_height as i32); }
+    if *w.first_win!= *w.last_win && (load::<i32>(*w.current_win,w.win_height) as i64)<*h.desired_height { h.height(*h.desired_height as i32); }
     ptr::null()
 });
 export!(reovim_did_set_winwidth, (_args:*mut OptionSet) -> *const u8, h, {
     let w=&*h.windows;
-    if *w.first_win!= *w.last_win && (load::<i32>(*w.current_win,w.win_width) as i64)<*h.desired_width { (h.width)(*h.desired_width as i32); }
+    if *w.first_win!= *w.last_win && (load::<i32>(*w.current_win,w.win_width) as i64)<*h.desired_width { h.width(*h.desired_width as i32); }
     ptr::null()
 });
 export!(reovim_did_set_wrap, (args:*mut OptionSet) -> *const u8, h, {
@@ -2174,7 +2168,7 @@ export!(reovim_did_set_fileformat, (args:*mut OptionSet) -> *const u8, h, {
     ptr::null()
 });
 export!(reovim_did_set_guicursor, (_args:*mut OptionSet) -> *const u8, h, {
-    let error=(h.parse_cursor_shape)(2);
+    let error=h.parse_cursor_shape(2);
     if !error.is_null(){return error;}
     if *h.visual_active {
         let window = *(*h.windows).current_win;
@@ -2197,8 +2191,8 @@ export!(reovim_did_set_virtualedit, (args:*mut OptionSet) -> *const u8, h, {
     else {
         if string_flags(value,h.virtual_values,flags,true)==0{return h.invalid_argument;}
         if bytes(value)!=bytes((*args).old.string.data){
-            ((*h.windows).validate_virtual_column)(window);
-            (h.advance_column)(window,load(window,h.window_virtual_column));
+            (*h.windows).validate_virtual_column(window);
+            h.advance_column(window,load(window,h.window_virtual_column));
         }
     }
     ptr::null()
@@ -3120,7 +3114,7 @@ export!(reovim_check_redraw_for, (buffer:*mut c_void, window:*mut c_void, flags:
     if flags & (1<<6) != 0 || all { *w.redraw_tabline = true; }
     if flags & ((1<<8)|(1<<9)) != 0 || all {
         if flags & (1<<22) != 0 { (w.redraw_level)(window,40); }
-        else { (h.changed_window_settings)(window); }
+        else { h.changed_window_settings(window); }
     }
     if flags & (1<<9) != 0 { (h.redraw_buffer)(buffer,40); }
     if all { (h.all_redraw)(40); }
@@ -3136,7 +3130,7 @@ export!(reovim_didset_window_options, (window:*mut c_void, valid_cursor:bool) ->
     let w = &*h.windows;
     if load::<i32>(window,w.win_wrap) != 0 { *field::<i32>(window,w.win_leftcol) = 0; }
     else { *field::<i32>(window,w.win_skipcol) = 0; }
-    (h.check_colorcolumn)(window);
+    h.check_colorcolumn(window);
     (h.briopt)(ptr::null_mut(),window);
     reovim_fill_culopt_flags(ptr::null_mut(),window,h);
     reovim_set_chars_option(window,load(window,h.window_fillchars),0,true,ptr::null_mut(),0,h);
@@ -3236,7 +3230,7 @@ export!(reovim_check_num_option_bounds, (index:i32, value:*mut i64, error:*mut u
         let height = load::<i32>(*w.current_win,w.win_view_height) as i64;
         if (*value <= 0 || (*value > height && height > 0)) && *w.full_screen {
             if *value != 0 { result = h.scroll_error; }
-            *value = (h.default_scroll)(*w.current_win);
+            *value = h.default_scroll(*w.current_win);
         }
     }
     result
@@ -3484,9 +3478,9 @@ export!(reovim_did_set_option, (index:i32, variable:*mut c_void, old:OptionValue
         reovim_do_spelllang_source(*w.current_win,h);
     }
     (h.compute_columns)();
-    if variable == h.mouse_option.cast() { (h.set_mouse)(); }
+    if variable == h.mouse_option.cast() { h.set_mouse(); }
     else if (variable == h.formatlist_global.cast() || variable == field::<*mut u8>(*w.current_buf,h.buffer_formatlist).cast()) && load::<i32>(*w.current_win,h.window_briopt_list) != 0 { (h.all_redraw)(40); }
-    else if variable == h.winbar_global.cast() || variable == field::<*mut u8>(*w.current_win,h.window_winbar).cast() { (h.set_winbar)(true); }
+    else if variable == h.winbar_global.cast() || variable == field::<*mut u8>(*w.current_win,h.window_winbar).cast() { h.set_winbar(true); }
     let option_flags = load::<u32>(option,h.option_flags);
     if load::<i32>(*w.current_win,w.win_curswant) != h.max_column && option_flags & ((1<<20)|(1<<8)|(1<<9)) != 0 && option_flags & (1<<22) == 0 {
         *field::<bool>(*w.current_win,w.win_set_curswant) = true;
@@ -3708,16 +3702,16 @@ export!(reovim_did_set_laststatus, (args:*mut OptionSet) -> *const u8, h, {
     }
     (h.status_redraw)();
     crate::value::window::reovim_last_status(false,h.windows);
-    (w.float_status)();
+    crate::value::window::reovim_win_float_update_statusline(w);
     ptr::null()
 });
 export!(reovim_did_set_cmdheight, (args:*mut OptionSet) -> *const u8, h, {
     let w = &*h.windows;
-    let maximum = *w.rows as i64 - (h.minimum_rows)(*w.current_tab) as i64 + 1;
-    if *w.command_height > maximum { *w.command_height.cast_mut() = *w.rows as i64 - (h.minimum_rows)(*w.current_tab) as i64 + 1; }
+    let maximum = *w.rows as i64 - h.minimum_rows(*w.current_tab) as i64 + 1;
+    if *w.command_height > maximum { *w.command_height.cast_mut() = *w.rows as i64 - h.minimum_rows(*w.current_tab) as i64 + 1; }
     if (*w.command_height != (*args).old.number
         || (crate::value::window::reovim_tabline_height(h.windows)+crate::value::window::reovim_global_stl_height(h.windows)+load::<i32>(*w.topframe,w.frame_height)) as i64 != *w.rows as i64 - *w.command_height)
-        && *w.full_screen { (h.command_height)(); }
+        && *w.full_screen { h.command_height(); }
     ptr::null()
 });
 export!(reovim_did_set_lines_or_columns, (args:*mut OptionSet) -> *const u8, h, {
@@ -3866,7 +3860,7 @@ export!(reovim_ui_refresh_options, () -> (), h, {
         let value = reovim_optval_as_object(reovim_optval_from_varp(index as i32,load(option,h.option_var),h),h);
         (h.ui_option_set)(OptionString{data:name,size:bytes(name).len()},value);
     }
-    if !(*h.mouse_option).is_null() { (h.set_mouse)(); }
+    if !(*h.mouse_option).is_null() { h.set_mouse(); }
 });
 export!(reovim_wc_use_keyname, (variable:*const c_void, character:*mut i64) -> i32, h, {
     if variable == h.wild_character.cast() || variable == h.wild_character_mapping.cast() {
@@ -4111,7 +4105,7 @@ export!(reovim_did_set_arabic, (args:*mut OptionSet) -> *const u8, h, {
     let rightleft = field::<i32>(window,h.rightleft_window);
     if load::<i32>(window,h.arabic_window) != 0 {
         if *h.terminal_bidi == 0 {
-            if *rightleft == 0 { *rightleft = 1; (h.changed_window_settings)(window); }
+            if *rightleft == 0 { *rightleft = 1; h.changed_window_settings(window); }
             if *h.arabic_shape == 0 { *h.arabic_shape.cast_mut() = 1; (h.all_redraw)(40); }
         }
         if bytes(*h.encoding) != b"utf-8" { (h.arabic_warning)(); }
@@ -4121,7 +4115,7 @@ export!(reovim_did_set_arabic, (args:*mut OptionSet) -> *const u8, h, {
     } else {
         if *h.terminal_bidi == 0 && *rightleft != 0 {
             *rightleft = 0;
-            (h.changed_window_settings)(window);
+            h.changed_window_settings(window);
         }
         let buffer = load(window,(*h.windows).win_buffer);
         *field::<i64>(buffer,h.buffer_insert_mode) = 0;
@@ -5067,12 +5061,6 @@ pub unsafe extern "C" fn reovim_options_layout(out: *mut usize, capacity: usize)
         core::mem::size_of::<unsafe extern "C" fn(*mut c_void)>(),
         core::mem::offset_of!(OptionHost, fold_syntax),
         core::mem::size_of::<unsafe extern "C" fn(*mut c_void) -> bool>(),
-        core::mem::offset_of!(OptionHost, equalize_window),
-        core::mem::size_of::<unsafe extern "C" fn(*mut c_void)>(),
-        core::mem::offset_of!(OptionHost, height),
-        core::mem::size_of::<unsafe extern "C" fn(i32)>(),
-        core::mem::offset_of!(OptionHost, width),
-        core::mem::size_of::<unsafe extern "C" fn(i32)>(),
         core::mem::offset_of!(OptionHost, show_mode),
         core::mem::size_of::<unsafe extern "C" fn() -> i32>(),
         core::mem::offset_of!(OptionHost, status_redraw),
@@ -5101,8 +5089,6 @@ pub unsafe extern "C" fn reovim_options_layout(out: *mut usize, capacity: usize)
         core::mem::size_of::<unsafe extern "C" fn(*mut c_void, bool)>(),
         core::mem::offset_of!(OptionHost, open_swapfiles),
         core::mem::size_of::<unsafe extern "C" fn()>(),
-        core::mem::offset_of!(OptionHost, check_colorcolumn),
-        core::mem::size_of::<unsafe extern "C" fn(*mut c_void)>(),
         core::mem::offset_of!(OptionHost, undo_sync),
         core::mem::size_of::<unsafe extern "C" fn(bool)>(),
         core::mem::offset_of!(OptionHost, check_blending),
@@ -5159,12 +5145,8 @@ pub unsafe extern "C" fn reovim_options_layout(out: *mut usize, capacity: usize)
         core::mem::size_of::<unsafe extern "C" fn(*mut c_void)>(),
         core::mem::offset_of!(OptionHost, redraw_buffer),
         core::mem::size_of::<unsafe extern "C" fn(*mut c_void, i32)>(),
-        core::mem::offset_of!(OptionHost, parse_cursor_shape),
-        core::mem::size_of::<unsafe extern "C" fn(i32) -> *const u8>(),
         core::mem::offset_of!(OptionHost, redraw_window_line),
         core::mem::size_of::<unsafe extern "C" fn(*mut c_void, i32)>(),
-        core::mem::offset_of!(OptionHost, advance_column),
-        core::mem::size_of::<unsafe extern "C" fn(*mut c_void, i32) -> bool>(),
         core::mem::offset_of!(OptionHost, list_char_table),
         core::mem::size_of::<*const CharEntry>(),
         core::mem::offset_of!(OptionHost, list_char_table_count),
@@ -5413,8 +5395,6 @@ pub unsafe extern "C" fn reovim_options_layout(out: *mut usize, capacity: usize)
         core::mem::size_of::<usize>(),
         core::mem::offset_of!(OptionHost, highlight_changed),
         core::mem::size_of::<unsafe extern "C" fn()>(),
-        core::mem::offset_of!(OptionHost, changed_window_settings),
-        core::mem::size_of::<unsafe extern "C" fn(*mut c_void)>(),
         core::mem::offset_of!(OptionHost, insecure_local_fields),
         core::mem::size_of::<*const LocalOptionField>(),
         core::mem::offset_of!(OptionHost, insecure_global_fields),
@@ -5469,8 +5449,6 @@ pub unsafe extern "C" fn reovim_options_layout(out: *mut usize, capacity: usize)
         core::mem::size_of::<i32>(),
         core::mem::offset_of!(OptionHost, format_minimum),
         core::mem::size_of::<unsafe extern "C" fn(*mut u8, usize, bool, i32)>(),
-        core::mem::offset_of!(OptionHost, default_scroll),
-        core::mem::size_of::<unsafe extern "C" fn(*mut c_void) -> i64>(),
         core::mem::offset_of!(OptionHost, keys),
         core::mem::size_of::<*const crate::keycodes::KeyHost>(),
         core::mem::offset_of!(OptionHost, zero_key),
@@ -5575,10 +5553,6 @@ pub unsafe extern "C" fn reovim_options_layout(out: *mut usize, capacity: usize)
         core::mem::size_of::<unsafe extern "C" fn()>(),
         core::mem::offset_of!(OptionHost, ui_option_set),
         core::mem::size_of::<unsafe extern "C" fn(OptionString, crate::decoration::ApiObject)>(),
-        core::mem::offset_of!(OptionHost, set_mouse),
-        core::mem::size_of::<unsafe extern "C" fn()>(),
-        core::mem::offset_of!(OptionHost, set_winbar),
-        core::mem::size_of::<unsafe extern "C" fn(bool)>(),
         core::mem::offset_of!(OptionHost, is_tty),
         core::mem::size_of::<unsafe extern "C" fn(*const u8) -> bool>(),
         core::mem::offset_of!(OptionHost, format_unknown_option),
@@ -5631,10 +5605,6 @@ pub unsafe extern "C" fn reovim_options_layout(out: *mut usize, capacity: usize)
         core::mem::size_of::<i32>(),
         core::mem::offset_of!(OptionHost, updating_screen),
         core::mem::size_of::<*const bool>(),
-        core::mem::offset_of!(OptionHost, minimum_rows),
-        core::mem::size_of::<unsafe extern "C" fn(*mut c_void) -> i32>(),
-        core::mem::offset_of!(OptionHost, command_height),
-        core::mem::size_of::<unsafe extern "C" fn()>(),
         core::mem::offset_of!(OptionHost, screen_resize),
         core::mem::size_of::<unsafe extern "C" fn(i32, i32)>(),
         core::mem::offset_of!(OptionHost, check_screen_size),
@@ -6141,8 +6111,6 @@ pub unsafe extern "C" fn reovim_options_layout(out: *mut usize, capacity: usize)
         core::mem::size_of::<*const i32>(),
         core::mem::offset_of!(OptionHost, search_match_end),
         core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, search_column_advance),
-        core::mem::size_of::<unsafe extern "C" fn(*mut c_void, i32) -> i32>(),
         core::mem::offset_of!(OptionHost, search_view_offsets),
         core::mem::size_of::<unsafe extern "C" fn() -> *const usize>(),
         core::mem::offset_of!(OptionHost, search_highlight_match),
@@ -6157,16 +6125,10 @@ pub unsafe extern "C" fn reovim_options_layout(out: *mut usize, capacity: usize)
         core::mem::size_of::<unsafe extern "C" fn()>(),
         core::mem::offset_of!(OptionHost, search_busy_stop),
         core::mem::size_of::<unsafe extern "C" fn()>(),
-        core::mem::offset_of!(OptionHost, search_changed_line),
-        core::mem::size_of::<unsafe extern "C" fn(*mut c_void)>(),
         core::mem::offset_of!(OptionHost, search_valid_cursor),
         core::mem::size_of::<usize>(),
         core::mem::offset_of!(OptionHost, search_message_start),
         core::mem::size_of::<unsafe extern "C" fn()>(),
-        core::mem::offset_of!(OptionHost, search_cursor_character),
-        core::mem::size_of::<unsafe extern "C" fn() -> i32>(),
-        core::mem::offset_of!(OptionHost, search_cursor_text),
-        core::mem::size_of::<unsafe extern "C" fn() -> *mut u8>(),
         core::mem::offset_of!(OptionHost, completion_expression),
         core::mem::size_of::<*const crate::value::expression::ExpressionHost>(),
         core::mem::offset_of!(OptionHost, completion_type_context),
@@ -6660,10 +6622,6 @@ pub unsafe extern "C" fn reovim_options_layout(out: *mut usize, capacity: usize)
         core::mem::size_of::<bool>(),
         core::mem::offset_of!(OptionHost, cmdwin_height),
         core::mem::size_of::<*const i64>(),
-        core::mem::offset_of!(OptionHost, cmdwin_valid_window),
-        core::mem::size_of::<unsafe extern "C" fn(*mut c_void) -> bool>(),
-        core::mem::offset_of!(OptionHost, cmdwin_last_window),
-        core::mem::size_of::<unsafe extern "C" fn(*mut c_void) -> bool>(),
         core::mem::offset_of!(OptionHost, cmdwin_hide_popup),
         core::mem::size_of::<unsafe extern "C" fn(bool)>(),
         core::mem::offset_of!(OptionHost, cmdwin_constants),
@@ -6720,3 +6678,43 @@ pub mod initial;
 pub mod lookup;
 
 pub mod startup;
+
+impl OptionHost {
+    #[inline]
+    pub(crate) unsafe fn height(&self, a0: i32) { unsafe { crate::value::window::reovim_win_setheight_win(a0,*(*self.windows).current_win,self.windows) } }
+    #[inline]
+    pub(crate) unsafe fn width(&self, a0: i32) { unsafe { crate::value::window::reovim_win_setwidth_win(a0,*(*self.windows).current_win,self.windows) } }
+    #[inline]
+    pub(crate) unsafe fn parse_cursor_shape(&self, a0: i32) -> *const u8 { unsafe { crate::cursor::shape::reovim_parse_shape_opt(a0,(*(*(*(*(*(*self.windows).mouse).viewport).screen).messages).ui).shape) } }
+    #[inline]
+    pub(crate) unsafe fn set_mouse(&self) { unsafe { crate::cursor::mouse::reovim_setmouse((*self.windows).mouse) } }
+    #[inline]
+    pub(crate) unsafe fn set_winbar(&self, a0: bool) { unsafe { crate::value::window::reovim_set_winbar(a0,self.windows) } }
+    #[inline]
+    pub(crate) unsafe fn command_height(&self) { unsafe { crate::value::window::reovim_command_height(self.windows) } }
+    #[inline]
+    pub(crate) unsafe fn search_cursor_character(&self) -> i32 { unsafe { crate::cursor::reovim_gchar_cursor((*(*(*self.windows).mouse).viewport).cursor) } }
+    #[inline]
+    pub(crate) unsafe fn search_cursor_text(&self) -> *mut u8 { unsafe { crate::cursor::reovim_get_cursor_pos_ptr((*(*(*self.windows).mouse).viewport).cursor) } }
+    #[inline]
+    pub(crate) unsafe fn equalize_window(&self, a0: *mut c_void) { unsafe { crate::value::window::reovim_win_equal(a0,false,0,self.windows) } }
+    pub(crate) unsafe fn advance_column(&self, a0: *mut c_void, a1: i32) -> bool { unsafe { let mut scratch=core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit(); crate::cursor::reovim_coladvance(a0,a1,scratch.as_mut_ptr().cast(),(*(*(*self.windows).mouse).viewport).cursor)!=0 } }
+    #[inline]
+    pub(crate) unsafe fn minimum_rows(&self, a0: *mut c_void) -> i32 { unsafe { crate::value::window::control::min_rows(&*self.windows,a0) } }
+    #[inline]
+    pub(crate) unsafe fn search_changed_line(&self, a0: *mut c_void) { unsafe { crate::cursor::viewport::reovim_changed_cline_bef_curs(a0,(*(*self.windows).mouse).viewport) } }
+}
+
+impl OptionHost {
+    #[inline]
+    pub(crate) unsafe fn check_colorcolumn(&self, a0: *mut c_void) { unsafe { let _=crate::value::window::reovim_check_colorcolumn(core::ptr::null(),a0,self.windows); } }
+    #[inline]
+    pub(crate) unsafe fn changed_window_settings(&self, a0: *mut c_void) { unsafe { crate::cursor::viewport::reovim_changed_window_setting(a0,(*(*self.windows).mouse).viewport) } }
+    #[inline]
+    pub(crate) unsafe fn default_scroll(&self, a0: *mut c_void) -> i64 { unsafe { crate::value::window::control::default_scroll(&*self.windows,a0) } }
+    pub(crate) unsafe fn search_column_advance(&self, a0: *mut c_void, a1: i32) -> i32 { unsafe { let mut scratch=core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit();crate::cursor::reovim_coladvance(a0,a1,scratch.as_mut_ptr().cast(),(*(*(*self.windows).mouse).viewport).cursor) } }
+    #[inline]
+    pub(crate) unsafe fn cmdwin_valid_window(&self, a0: *mut c_void) -> bool { unsafe { crate::value::window::control::valid_window(&*self.windows,a0) } }
+    #[inline]
+    pub(crate) unsafe fn cmdwin_last_window(&self, a0: *mut c_void) -> bool { unsafe { crate::value::window::control::last_window(&*self.windows,a0) } }
+}

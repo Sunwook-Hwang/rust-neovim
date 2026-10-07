@@ -126,3 +126,5 @@ pub mod dispatch;
 pub mod spacing;
 
 pub mod backspace;
+
+pub(crate) unsafe fn viewport(e: &EditHost) -> *const crate::cursor::viewport::Host { unsafe { (*(*e.buffers).mouse).viewport } }

@@ -22,10 +22,11 @@ pub struct Command {
 }
 #[repr(C)]
 pub struct RegistryHost {
+    pub window_control: *const crate::value::window::control::ControlHost,
     pub global: *mut GArray,
     pub current_buffer: *mut *mut c_void,
     pub buffer_commands: usize,
-    pub local: unsafe extern "C" fn() -> *mut GArray,
+
     pub array: *const ArrayHost,
     pub allocation: *const AllocationHost,
     pub attributes: *const AttributeHost,
@@ -148,7 +149,7 @@ pub unsafe extern "C" fn reovim_get_user_commands(
 ) -> *mut u8 {
     unsafe {
         let h = &*host;
-        let local = (h.local)();
+        let local = h.local();
         if index < (*local).len {
             return (*entry(local, index)).name;
         }
@@ -188,7 +189,7 @@ pub unsafe extern "C" fn reovim_get_user_command_name(
             return (*entry(h.global, index)).name;
         }
         if kind == h.user_buffer {
-            let local = (h.local)();
+            let local = h.local();
             if index < (*local).len {
                 return (*entry(local, index)).name;
             }
@@ -389,10 +390,10 @@ crate::foundations::layout!(
 crate::foundations::layout!(
     reovim_registry_host_layout,
     RegistryHost {
+        window_control,
         global,
         current_buffer,
         buffer_commands,
-        local,
         array,
         allocation,
         attributes,
@@ -410,3 +411,8 @@ crate::foundations::layout!(
         error
     }
 );
+
+impl RegistryHost {
+    #[inline]
+    pub(crate) unsafe fn local(&self) -> *mut GArray { unsafe { let w=&*(*self.window_control).windows;let window=crate::value::window::control::reovim_prevwin_curwin(self.window_control);let buffer=*window.cast::<u8>().add(w.win_buffer).cast::<*mut u8>();buffer.add(self.buffer_commands).cast() } }
+}

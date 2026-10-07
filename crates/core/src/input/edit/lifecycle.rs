@@ -26,12 +26,11 @@ pub struct LifecycleHost {
     pub old_indent: *mut i32,
     pub open: *const crate::storage::change::open::OpenHost,
     pub selection: unsafe extern "C" fn(),
-    pub visual_column: unsafe extern "C" fn() -> i32,
+
     pub ui: *const super::ui::InsertUiHost,
     pub views: *const crate::storage::change::views::ViewHost,
-    pub virtual_column:
-        unsafe extern "C" fn(*mut core::ffi::c_void, *mut Position, *mut i32, *mut i32, *mut i32),
-    pub cell_width: unsafe extern "C" fn(*mut core::ffi::c_void, *mut u8, i32) -> i32,
+
+
 }
 impl LifecycleHost {
     // Keep the large character-size scratch out of callers on nonvirtual cursor paths.
@@ -351,7 +350,7 @@ pub unsafe extern "C" fn reovim_ins_eol(character: i32, host: *const LifecycleHo
             super::reovim_replace_push_nul(e);
         }
         if virtual_active(h, *b.current_window) && (*cursor(e)).extra > 0 {
-            h.advance(*b.current_window, (h.visual_column)());
+            h.advance(*b.current_window, h.visual_column());
         }
         if *h.reverse {
             (*cursor(e)).col += text_length(h);
@@ -386,14 +385,14 @@ pub unsafe extern "C" fn reovim_replace_do_bs(limit: i32, host: *const Lifecycle
             let mut original_cells = 0;
             let mut start_column = 0;
             if mode & 0x200 != 0 {
-                (h.virtual_column)(
+                h.virtual_column(
                     *b.current_window,
                     cursor(e),
                     ptr::null_mut(),
                     &mut start_column,
                     ptr::null_mut(),
                 );
-                original_cells = (h.cell_width)(*b.current_window, cursor_text(h), start_column);
+                original_cells = h.cell_width(*b.current_window, cursor_text(h), start_column);
             }
             reovim_del_char_after_col(limit, h);
             if mode & 0x200 != 0 {
@@ -406,7 +405,7 @@ pub unsafe extern "C" fn reovim_replace_do_bs(limit: i32, host: *const Lifecycle
                 let mut column = start_column;
                 let mut index = 0;
                 while index < inserted_length {
-                    column += (h.cell_width)(*b.current_window, p.add(index as usize), column);
+                    column += h.cell_width(*b.current_window, p.add(index as usize), column);
                     // Native counts cluster bytes from the original p on each iteration.
                     index += crate::grapheme::reovim_utfc_ptr2len(p, (*e.mbyte).compose);
                 }
@@ -444,4 +443,13 @@ pub unsafe extern "C" fn reovim_backspace_until_column(column: i32, host: *const
             }
         }
     }
+}
+
+impl LifecycleHost {
+    #[inline]
+    pub(crate) unsafe fn visual_column(&self) -> i32 { unsafe { let e=&*(*self.arrow).edit; let v=super::viewport(e); crate::cursor::reovim_getviscol((*v).cursor) } }
+    #[inline]
+    pub(crate) unsafe fn virtual_column(&self, a0: *mut core::ffi::c_void, a1: *mut Position, a2: *mut i32, a3: *mut i32, a4: *mut i32) { unsafe { let e=&*(*self.arrow).edit; let v=super::viewport(e); crate::cursor::plines::reovim_getvcol(a0, a1, a2, a3, a4, (*v).text) } }
+    #[inline]
+    pub(crate) unsafe fn cell_width(&self, a0: *mut core::ffi::c_void, a1: *mut u8, a2: i32) -> i32 { unsafe { let e=&*(*self.arrow).edit; let v=super::viewport(e); crate::cursor::plines::reovim_win_chartabsize(a0, a1, a2, (*v).text) } }
 }

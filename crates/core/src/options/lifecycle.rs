@@ -20,7 +20,7 @@ pub struct LifecycleHost {
     pub language_no_remap: *mut i32,
     pub autochdir: unsafe extern "C" fn(),
     pub clear_search: unsafe extern "C" fn(bool),
-    pub screen_rows: unsafe extern "C" fn(),
+
     pub make_title: unsafe extern "C" fn(),
     pub no_screen: i32,
     pub title_index: i32,
@@ -84,7 +84,7 @@ lifecycle!(reovim_did_set_langnoremap,(args:*mut OptionSet)->*const u8,s,h,{let 
 lifecycle!(reovim_did_set_foldlevel,(args:*mut OptionSet)->*const u8,s,h,{let _=(args,s);(h.new_fold_level)();ptr::null()});
 lifecycle!(reovim_did_set_foldminlines,(args:*mut OptionSet)->*const u8,s,h,{let _=s;(h.fold_update)((*args).window);ptr::null()});
 lifecycle!(reovim_did_set_lisp,(args:*mut OptionSet)->*const u8,s,h,{let _=s;(h.buffer_chartab)((*args).buffer,false);ptr::null()});
-lifecycle!(reovim_did_set_showtabline,(args:*mut OptionSet)->*const u8,s,h,{let _=(args,h);(s.screen_rows)();ptr::null()});
+lifecycle!(reovim_did_set_showtabline,(args:*mut OptionSet)->*const u8,s,h,{let _=(args,h);s.screen_rows();ptr::null()});
 lifecycle!(reovim_unset_option_local_value,(index:i32)->*const u8,s,h,{let _=s;debug_assert!(global_local_option(h,index));reovim_set_option_value(index,reovim_get_option_unset_value(index,h),2,h)});
 lifecycle!(reovim_alloc_options_default,()->(),s,h,{for index in 0..h.option_count {let value=field::<OptionValue>(reovim_get_option(index as i32,s),h.option_default);value.write(reovim_optval_copy(value.read(),h));}});
 lifecycle!(reovim_change_option_default,(index:i32,value:OptionValue)->(),s,h,{let slot=field::<OptionValue>(reovim_get_option(index,s),h.option_default);reovim_optval_free(slot.read(),h);slot.write(value)});
@@ -115,7 +115,6 @@ crate::foundations::layout!(
         language_no_remap,
         autochdir,
         clear_search,
-        screen_rows,
         make_title,
         no_screen,
         title_index,
@@ -126,3 +125,8 @@ crate::foundations::layout!(
         command_height
     }
 );
+
+impl LifecycleHost {
+    #[inline]
+    pub(crate) unsafe fn screen_rows(&self) { unsafe { crate::value::window::reovim_win_new_screen_rows((*self.base).windows) } }
+}

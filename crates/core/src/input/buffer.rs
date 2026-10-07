@@ -77,6 +77,7 @@ pub struct OperatorArguments {
 }
 #[repr(C)]
 pub struct BufferHost {
+    pub mouse: *const crate::cursor::mouse::Host,
     pub prompt: *const super::prompt::PromptHost,
     pub input: *const InputHost,
     pub state: *const StateHost,
@@ -182,7 +183,6 @@ pub struct BufferHost {
     pub want_collect: *const bool,
     pub last_get_recorded: *mut usize,
     pub allow_keys: *mut i32,
-    pub mouse_key: unsafe extern "C" fn(i32) -> bool,
     pub modifier_flags: [i32; 3],
     pub key_aliases: [[i32; 2]; 26],
     pub home_keys: [i32; 5],
@@ -193,8 +193,6 @@ pub struct BufferHost {
     pub called_error: *const i32,
     pub message_position: [*const i32; 2],
     pub mouse_variables: [i32; 4],
-    pub mouse_window: unsafe extern "C" fn(*mut i32, *mut i32, *mut i32) -> *mut c_void,
-    pub mouse_position: unsafe extern "C" fn(*mut c_void, *mut i32, *mut i32, *mut i32) -> bool,
     pub window_mouse_offsets: [usize; 2],
     pub storage_lifecycle: *const crate::storage::memline::lifecycle::LifecycleHost,
     pub display_owner: *const crate::command::display::DisplayHost,
@@ -1523,7 +1521,7 @@ export!(reovim_vgetc,()->i32,h,{
                 }
                 *h.no_mapping-=1;character=crate::utf8::reovim_utf_ptr2char(encoded.as_ptr());
             }
-            if *h.no_mapping==0 && *h.key_typed && *h.modifiers==h.modifier_flags[0] && *(*h.state).mode & 128==0 && !(h.mouse_key)(character) {
+            if *h.no_mapping==0 && *h.key_typed && *h.modifiers==h.modifier_flags[0] && *(*h.state).mode & 128==0 && !crate::cursor::mouse::reovim_is_mouse_key(character, h.mouse) {
                 *h.modifiers.cast_mut()=0;let length=reovim_ins_char_typebuf(character,0,false,h);reovim_ins_char_typebuf(27,0,false,h);
                 let old_length=length+3;reovim_ungetchars(old_length,h);
                 if *h.on_key_size>=old_length as usize {*h.on_key_size-=old_length as usize;}
@@ -1593,11 +1591,11 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
         else {length+=crate::unicode::reovim_utf_char2bytes(number,bytes.as_mut_ptr().add(length)) as usize;}
         let text=(*h.input).allocate(length+1).cast::<u8>();ptr::copy_nonoverlapping(bytes.as_ptr(),text,length+1);
         (*result).kind=2;(*result).data.string=text;
-        if (h.mouse_key)(number) {
+        if crate::cursor::mouse::reovim_is_mouse_key(number, h.mouse) {
             let mut row= *h.mouse_row;let mut column= *h.mouse_column;let mut grid= *h.mouse_grid;
             if row>=0 && column>=0 {
-                let window=(h.mouse_window)(&mut grid,&mut row,&mut column);if window.is_null() {return;}
-                let mut line=0;(h.mouse_position)(window,&mut row,&mut column,&mut line);
+                let window=crate::cursor::mouse::reovim_mouse_find_win_inner(&mut grid,&mut row,&mut column, h.mouse);if window.is_null() {return;}
+                let mut line=0;crate::cursor::mouse::reovim_mouse_comp_pos(window,&mut row,&mut column,&mut line, h.mouse);
                 let mut index=1i64;let mut current= *(*h.completion).first_window;
                 while current!=window {index+=1;current= *current.cast::<u8>().add(h.window_mouse_offsets[0]).cast::<*mut c_void>();}
                 let handle= *current.cast::<u8>().add(h.window_mouse_offsets[1]).cast::<i32>();

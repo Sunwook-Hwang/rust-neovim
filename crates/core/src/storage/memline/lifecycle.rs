@@ -645,7 +645,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_goto_byte(count: i32, host: *cons
             });
             *field::<i32>(win, w.win_set_curswant) = 1;
         }
-        (w.check_cursor)(*w.current_win);
+        crate::cursor::reovim_check_cursor(*w.current_win, (*(*w.mouse).viewport).cursor);
         (h.adjust_cursor)();
     }
 }

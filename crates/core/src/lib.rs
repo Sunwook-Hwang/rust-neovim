@@ -7,6 +7,7 @@ pub mod completion;
 pub mod decoration_diagnostic;
 pub mod decoration_lifecycle;
 pub mod extmark;
+pub mod event;
 pub mod format;
 mod foundations;
 pub mod fuzzy;

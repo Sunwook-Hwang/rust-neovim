@@ -8,7 +8,7 @@ pub struct StringHost {
     pub hidden_values: *const *const u8,
     pub hidden_offset: usize,
     pub colorcolumn_offset: usize,
-    pub colorcolumn: unsafe extern "C" fn(*mut u8, *mut c_void) -> *const u8,
+
     pub slash_values: *const *const u8,
     pub slash_global: *mut *mut u8,
     pub slash_offset: usize,
@@ -38,7 +38,7 @@ string_callback!(reovim_free_string_option,(value:*mut u8)->(),s,h,{let _=s;free
 string_callback!(reovim_valid_filetype,(value:*const u8)->bool,s,h,{let _=(s,h);valid_option_name(value,c".-_".as_ptr().cast())});
 string_callback!(reovim_did_set_bufhidden,(args:*mut OptionSet)->*const u8,s,h,{reovim_did_set_opt_flags(load((*args).buffer,s.hidden_offset),s.hidden_values,ptr::null_mut(),false,h)});
 string_callback!(reovim_did_set_cinoptions,(args:*mut OptionSet)->*const u8,s,h,{let _=s;(h.parse_cino)((*args).buffer);ptr::null()});
-string_callback!(reovim_did_set_colorcolumn,(args:*mut OptionSet)->*const u8,s,h,{let _=h;let window=(*args).window;let slot=(*args).variable.cast::<*mut u8>();(s.colorcolumn)(*slot,if slot==field(window,s.colorcolumn_offset) {window} else {ptr::null_mut()})});
+string_callback!(reovim_did_set_colorcolumn,(args:*mut OptionSet)->*const u8,s,h,{let _=h;let window=(*args).window;let slot=(*args).variable.cast::<*mut u8>();s.colorcolumn(*slot,if slot==field(window,s.colorcolumn_offset) {window} else {ptr::null_mut()})});
 string_callback!(reovim_did_set_completeslash,(args:*mut OptionSet)->*const u8,s,h,{if reovim_opt_strings_flags(*s.slash_global,s.slash_values,ptr::null_mut(),false,h)!=1 || reovim_opt_strings_flags(load((*args).buffer,s.slash_offset),s.slash_values,ptr::null_mut(),false,h)!=1 {h.invalid_argument} else {ptr::null()}});
 string_callback!(reovim_did_set_diffopt,(args:*mut OptionSet)->*const u8,s,h,{let _=args;if (s.diff_changed)()==0 {h.invalid_argument} else {ptr::null()}});
 string_callback!(reovim_did_set_spellcapcheck,(args:*mut OptionSet)->*const u8,s,h,{(s.compile_cap)(load((*args).window,(*h.windows).win_syntax))});
@@ -84,7 +84,6 @@ crate::foundations::layout!(
         hidden_values,
         hidden_offset,
         colorcolumn_offset,
-        colorcolumn,
         slash_values,
         slash_global,
         slash_offset,
@@ -99,3 +98,8 @@ crate::foundations::layout!(
         event_global
     }
 );
+
+impl StringHost {
+    #[inline]
+    pub(crate) unsafe fn colorcolumn(&self, a0: *mut u8, a1: *mut c_void) -> *const u8 { unsafe { crate::value::window::reovim_check_colorcolumn(a0,a1,(*self.base).windows) } }
+}

@@ -9,9 +9,10 @@ pub struct CommandModifiers {
 }
 #[repr(C)]
 pub struct ModifierHost {
+    pub window_owner: *const crate::value::window::WindowHost,
     pub flags: [i32; 14],
     pub splits: [i32; 6],
-    pub current_tab_index: unsafe extern "C" fn() -> i32,
+
 }
 struct Cursor {
     output: *mut u8,
@@ -80,7 +81,7 @@ impl Cursor {
         if state.tab > 0 {
             let number = state.tab - 1;
             length += unsafe {
-                if number == (host.current_tab_index)() {
+                if number == host.current_tab_index() {
                     self.append(b"tab", multiple)
                 } else {
                     self.numbered(number, b"tab", multiple)
@@ -207,8 +208,13 @@ crate::foundations::layout!(
 crate::foundations::layout!(
     reovim_modifier_host_layout,
     ModifierHost {
+        window_owner,
         flags,
-        splits,
-        current_tab_index
+        splits
     }
 );
+
+impl ModifierHost {
+    #[inline]
+    pub(crate) unsafe fn current_tab_index(&self) -> i32 { unsafe { crate::value::window::reovim_tabpage_index(*(*self.window_owner).current_tab,self.window_owner) } }
+}

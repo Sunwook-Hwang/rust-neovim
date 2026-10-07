@@ -166,8 +166,8 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
         if *l.restart_edit != 0 && buffer::reovim_stuff_empty(b) {
             *a.arrow = (*h.paste).line == 0;
             *l.restart_edit = 0;
-            ((*t.ui).validate_virtual)(*b.current_window);
-            ((*t.redraw).cursor_want)();
+            (*t.ui).validate_virtual(*b.current_window);
+            (*t.redraw).cursor_want();
             if (*l.at_eol && (*cursor(e)).line == *h.old_line)
                 || *(*b.current_window)
                     .cast::<u8>()

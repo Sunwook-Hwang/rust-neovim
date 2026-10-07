@@ -141,14 +141,14 @@ pub struct SearchHost {
     pub flush: unsafe extern "C" fn(),
     pub char_available: unsafe extern "C" fn() -> bool,
     pub delay: unsafe extern "C" fn(u64, bool),
-    pub match_col: unsafe extern "C" fn(*mut crate::value::mbyte::Position) -> i32,
+
     pub move_position: unsafe extern "C" fn(*mut crate::value::mbyte::Position, bool, bool),
     pub fold_flags: *const u32,
     pub fold_search: u32,
     pub key_typed: *const bool,
     pub fold_open: unsafe extern "C" fn(),
     pub start_select: unsafe extern "C" fn(),
-    pub setmouse: unsafe extern "C" fn(),
+
     pub redraw_inverted: unsafe extern "C" fn(),
     pub showmode: unsafe extern "C" fn(),
     pub format_stat: unsafe extern "C" fn(*mut u8, usize, *const u8, i32, i32) -> i32,
@@ -682,14 +682,12 @@ pub unsafe extern "C" fn reovim_search_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(SearchHost, flush),
         core::mem::offset_of!(SearchHost, char_available),
         core::mem::offset_of!(SearchHost, delay),
-        core::mem::offset_of!(SearchHost, match_col),
         core::mem::offset_of!(SearchHost, move_position),
         core::mem::offset_of!(SearchHost, fold_flags),
         core::mem::offset_of!(SearchHost, fold_search),
         core::mem::offset_of!(SearchHost, key_typed),
         core::mem::offset_of!(SearchHost, fold_open),
         core::mem::offset_of!(SearchHost, start_select),
-        core::mem::offset_of!(SearchHost, setmouse),
         core::mem::offset_of!(SearchHost, redraw_inverted),
         core::mem::offset_of!(SearchHost, showmode),
         core::mem::offset_of!(SearchHost, format_stat),
@@ -1145,7 +1143,7 @@ unsafe fn showmatch(h: &SearchHost, c: i32) {
             return;
         }
         if ptr::read(w.add(h.win_wrap).cast::<i32>()) == 0 {
-            let col = (h.match_col)(matched);
+            let col = h.match_col(matched);
             let w = (*h.current_win).cast::<u8>();
             let left = ptr::read(w.add(h.win_leftcol).cast::<i32>());
             let width = ptr::read(w.add(h.win_width).cast::<i32>());
@@ -1327,7 +1325,7 @@ unsafe fn current_search(h: &SearchHost, count: i32, forward: bool) -> i32 {
             (h.fold_open)();
         }
         (h.start_select)();
-        (h.setmouse)();
+        h.setmouse();
         (h.redraw_inverted)();
         (h.showmode)();
         1
@@ -3057,3 +3055,13 @@ unsafe fn f_setcharsearch(h: &SearchHost, args: *mut crate::value::Value) {
     }
 }
 export!(reovim_f_setcharsearch,f_setcharsearch,(args:*mut crate::value::Value)->());
+
+impl SearchHost {
+    #[inline]
+    pub(crate) unsafe fn setmouse(&self) { unsafe { crate::cursor::mouse::reovim_setmouse((*(*(*self.mbyte).viewport).windows).mouse) } }
+}
+
+impl SearchHost {
+    #[inline]
+    pub(crate) unsafe fn match_col(&self, a0: *mut crate::value::mbyte::Position) -> i32 { unsafe { let v=&*(*self.mbyte).viewport;let mut column=0;crate::cursor::plines::reovim_getvcol(*(*v.windows).current_win,a0,core::ptr::null_mut(),&mut column,core::ptr::null_mut(),v.text);column } }
+}

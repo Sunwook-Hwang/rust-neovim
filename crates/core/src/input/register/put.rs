@@ -18,12 +18,11 @@ pub struct PutHost {
     pub terminal: usize,
     pub visual_start: usize,
     pub visual_end: usize,
-    pub virtual_position: unsafe extern "C" fn(*mut c_void, *mut Position, i32) -> i32,
+
     pub fold: unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32) -> bool,
     pub terminal_paste: unsafe extern "C" fn(i32, *mut ApiString, usize),
     pub marks: *const crate::value::marks::MarkHost,
-    pub before_cursor: unsafe extern "C" fn(*mut c_void),
-    pub invalidate_bottom: unsafe extern "C" fn(*mut c_void),
+
     pub preprocessor_left: unsafe extern "C" fn() -> bool,
     pub adjust_eol: unsafe extern "C" fn(),
     pub extmark_owner: *const crate::extmark::Host,
@@ -545,14 +544,14 @@ pub unsafe extern "C" fn reovim_do_put(
                     let mut info = crate::render::char_info(old);
                     let mut virtual_col = 0;
                     if col > 0 && *info.ptr != 0 {
-                        let typ = (sizes.init_size)(raw, window(h), (*cursor(h)).line, old);
+                        let typ = sizes.init_size(raw, window(h), (*cursor(h)).line, old);
                         while virtual_col < col && *info.ptr != 0 {
                             // Fast non-tab ASCII width is the live chartab value; regular
                             // decoration/wrap, tabs and Unicode stay with the Native service.
                             increment = if typ && *info.ptr < 128 && *info.ptr != 9 {
                                 i32::from(*(*insert.text).chartab.add(*info.ptr as usize) & 7)
                             } else {
-                                (sizes.char_size)(typ, virtual_col, info.ptr, info.chr.value, raw)
+                                sizes.char_size(typ, virtual_col, info.ptr, info.chr.value, raw)
                                     .width
                             };
                             virtual_col += increment;
@@ -585,12 +584,12 @@ pub unsafe extern "C" fn reovim_do_put(
                         padding = width + 1;
                         let mut info = crate::render::char_info(bytes.data);
                         if *info.ptr != 0 {
-                            let typ = (sizes.init_size)(raw, window(h), 0, bytes.data);
+                            let typ = sizes.init_size(raw, window(h), 0, bytes.data);
                             while *info.ptr != 0 {
                                 padding -= if typ && *info.ptr < 128 && *info.ptr != 9 {
                                     i32::from(*(*insert.text).chartab.add(*info.ptr as usize) & 7)
                                 } else {
-                                    (sizes.char_size)(typ, 0, info.ptr, info.chr.value, raw).width
+                                    sizes.char_size(typ, 0, info.ptr, info.chr.value, raw).width
                                 };
                                 info = next(info, h);
                             }
@@ -711,7 +710,7 @@ pub unsafe extern "C" fn reovim_do_put(
                                     col: 0,
                                     extra: 0,
                                 };
-                                col = if (h.virtual_position)(window(h), &mut pos, vcol) != 0 {
+                                col = if h.virtual_position(window(h), &mut pos, vcol) != 0 {
                                     pos.col
                                 } else {
                                     i32::MAX
@@ -735,8 +734,8 @@ pub unsafe extern "C" fn reovim_do_put(
                             replace(h, number, new);
                             head_offset = head(h, new, out.sub(1));
                             if number == (*cursor(h)).line {
-                                (h.before_cursor)(window(h));
-                                (h.invalidate_bottom)(window(h));
+                                h.before_cursor(window(h));
+                                h.invalidate_bottom(window(h));
                                 (*cursor(h)).col += total as i32 - 1;
                             }
                             change::views::reovim_change_bytes(number, col, changes.views);
@@ -966,4 +965,12 @@ pub unsafe extern "C" fn reovim_do_put(
         }
         (h.adjust_eol)();
     }
+}
+
+impl PutHost {
+    pub(crate) unsafe fn virtual_position(&self, a0: *mut c_void, a1: *mut Position, a2: i32) -> i32 { unsafe { let mut scratch=core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit(); let v=(*(*(*(*self.controller).registers).buffers).mouse).viewport; crate::cursor::reovim_getvpos(a0, a1, a2, scratch.as_mut_ptr().cast(), (*v).cursor) } }
+    #[inline]
+    pub(crate) unsafe fn before_cursor(&self, a0: *mut c_void) { unsafe { let v=(*(*(*(*self.controller).registers).buffers).mouse).viewport; crate::cursor::viewport::reovim_changed_cline_bef_curs(a0, v) } }
+    #[inline]
+    pub(crate) unsafe fn invalidate_bottom(&self, a0: *mut c_void) { unsafe { let v=(*(*(*(*self.controller).registers).buffers).mouse).viewport; crate::cursor::viewport::reovim_invalidate_botline_win(a0, v) } }
 }

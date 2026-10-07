@@ -123,6 +123,30 @@ unsafe fn error_line(b: *mut c_void, n: i32, h: &Host) -> *mut u8 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ml_get_impl(
     b: *mut c_void,
+    n: i32,
+    change: bool,
+    host: *const Host,
+) -> *mut u8 {
+    unsafe {
+        let h = &*host;
+        let l = lines(b, h);
+        // The existing cache is valid only after the original range/file checks.
+        // Read hits perform no callback, flush, ownership change or retained lookup.
+        if !change
+            && !(*l).file.is_null()
+            && n <= (*l).count
+            && (*l).number == n.max(1)
+            && (!h.allocate_lines || (*l).flags & (2 | 16) != 0)
+        {
+            return (*l).text;
+        }
+        ml_get_impl_slow(b, n, change, h)
+    }
+}
+
+#[inline(never)]
+unsafe fn ml_get_impl_slow(
+    b: *mut c_void,
     mut n: i32,
     change: bool,
     host: *const Host,

@@ -95,7 +95,7 @@ pub unsafe extern "C" fn reovim_winline_eol_finish(
         let windows = &*l.windows;
         (*line).virtual_column = (*line)
             .virtual_column
-            .max(start_column + (*line).column - (l.column_offset)(w));
+            .max(start_column + (*line).column - l.column_offset(w));
         (*line).column -= (*line).bogus_columns;
         (*line).bogus_columns = 0;
         crate::drawline::reovim_advance_color_col(

@@ -1,0 +1,501 @@
+//! Process lifetime, wait/kill policy and exit event sequencing.
+use super::{
+    loop_state::{self, read, write},
+    multiqueue as q,
+    proc_host::{Host, native_host},
+    stream,
+};
+use crate::allocation::reovim_xrealloc;
+use core::{ffi::c_void, mem, ptr};
+type Internal = unsafe extern "C" fn(*mut c_void);
+type Exit = unsafe extern "C" fn(*mut c_void, i32, *mut c_void);
+unsafe fn runtime(h: &Host) -> &super::runtime::Host {
+    unsafe { &*(*(*h.read).stream).runtime }
+}
+unsafe fn process(loop_: *mut c_void, queue: *mut q::Queue, ms: i64, h: &Host) {
+    unsafe {
+        let r = runtime(h);
+        if !queue.is_null() && !q::reovim_multiqueue_empty(queue, r.allocation) {
+            q::reovim_multiqueue_process_events(queue, r.allocation);
+        } else {
+            loop_state::reovim_event_loop_loop_poll_events(loop_, ms, r);
+        }
+    }
+}
+unsafe fn until(
+    loop_: *mut c_void,
+    queue: *mut q::Queue,
+    ms: i64,
+    h: &Host,
+    mut done: impl FnMut() -> bool,
+) {
+    unsafe {
+        let r = runtime(h);
+        let mut remaining = ms;
+        let mut before = if remaining > 0 { (r.hrtime)() } else { 0 };
+        while !done() {
+            process(loop_, queue, remaining, h);
+            if remaining == 0 {
+                break;
+            }
+            if remaining > 0 {
+                let now = (r.hrtime)();
+                remaining = remaining.wrapping_sub((now.wrapping_sub(before) / 1_000_000) as i64);
+                before = now;
+                if remaining <= 0 {
+                    break;
+                }
+            }
+        }
+    }
+}
+unsafe fn dispatch(
+    queue: *mut q::Queue,
+    handler: unsafe extern "C" fn(*mut *mut c_void),
+    value: *mut c_void,
+    h: &Host,
+) {
+    unsafe {
+        let mut argv = [ptr::null_mut(); 10];
+        argv[0] = value;
+        if queue.is_null() {
+            handler(argv.as_mut_ptr());
+        } else {
+            q::reovim_multiqueue_put_event(
+                queue,
+                q::Event {
+                    handler: Some(handler),
+                    argv,
+                },
+                runtime(h).allocation,
+            );
+        }
+    }
+}
+unsafe fn close_streams(p: *mut c_void, h: &Host) {
+    unsafe {
+        let sh = &*(*h.read).stream;
+        for offset in [h.input, h.out, h.err] {
+            stream::may_close(p.byte_add(offset), sh);
+        }
+    }
+}
+unsafe fn free(p: *mut c_void, h: &Host) {
+    unsafe {
+        let argv = read::<*mut c_void>(p, h.argv);
+        if !argv.is_null() {
+            (h.free_argv)(argv);
+            write(p, h.argv, ptr::null_mut::<c_void>());
+        }
+    }
+}
+unsafe fn close_event(argv: *mut *mut c_void, h: &Host) {
+    unsafe {
+        let p = *argv;
+        if let Some(cb) = read::<Option<Exit>>(p, h.cb) {
+            cb(p, read(p, h.status), read(p, h.data));
+        } else {
+            free(p, h);
+        }
+    }
+}
+unsafe fn decref(p: *mut c_void, h: &Host) {
+    unsafe {
+        let count = read::<i32>(p, h.refcount).wrapping_sub(1);
+        write(p, h.refcount, count);
+        if count != 0 {
+            return;
+        }
+        let r = runtime(h);
+        let loop_ = read::<*mut c_void>(p, h.loop_);
+        let size = read::<usize>(loop_, r.children_size);
+        let items = read::<*mut *mut c_void>(loop_, r.children_items);
+        let mut i = 0;
+        while i < size && *items.add(i) != p {
+            i += 1;
+        }
+        assert!(i < size);
+        if i < size - 1 {
+            ptr::copy(items.add(i + 1), items.add(i), size - (i + 1));
+        }
+        write(loop_, r.children_size, size - 1);
+        dispatch(read(p, h.events), close_event_native, p, h);
+    }
+}
+unsafe fn close(p: *mut c_void, h: &Host) {
+    unsafe {
+        let kind = read::<i32>(p, h.kind);
+        if *h.tearing_down
+            && read::<bool>(p, h.closed)
+            && (read::<bool>(p, h.detach) || kind == h.pty_kind)
+        {
+            return;
+        }
+        assert!(!read::<bool>(p, h.closed));
+        write(p, h.closed, true);
+        if read::<bool>(p, h.detach) && kind == h.uv_kind {
+            (h.unref)(p.byte_add(h.uv_process));
+        }
+        if kind == h.uv_kind {
+            super::libuv_proc::close(p, super::libuv_proc::native_host());
+        } else if kind == h.pty_kind {
+            (h.pty_close)(p);
+        }
+    }
+}
+unsafe fn stop(p: *mut c_void, h: &Host) {
+    unsafe {
+        if read::<i32>(p, h.status) >= 0 || read::<u64>(p, h.stopped_time) != 0 {
+            return;
+        }
+        let r = runtime(h);
+        write(p, h.stopped_time, (r.hrtime)());
+        let kind = read::<i32>(p, h.kind);
+        if kind == h.uv_kind {
+            write(p, h.exit_signal, h.term_signal as u8);
+            (h.tree_kill)(read(p, h.pid), h.term_signal);
+        } else if kind == h.pty_kind {
+            write(p, h.exit_signal, h.hup_signal as u8);
+            close_streams(p, h);
+            (h.pty_close_master)(p);
+        }
+        let loop_ = read::<*mut c_void>(p, h.loop_);
+        (r.timer_start)(loop_.byte_add(r.children_kill_timer), kill_native, 2000, 0);
+    }
+}
+unsafe fn kill(handle: *mut c_void, h: &Host) {
+    unsafe {
+        let r = runtime(h);
+        let loop_ = read::<*mut c_void>(read(handle, r.handle_loop), r.uv_data);
+        let mut i = 0;
+        while i < read::<usize>(loop_, r.children_size) {
+            let p = *read::<*mut *mut c_void>(loop_, r.children_items).add(i);
+            i += 1;
+            let time = read::<u64>(p, h.stopped_time);
+            if read::<i32>(p, h.status) >= 0 || time == 0 {
+                continue;
+            }
+            if read::<i32>(p, h.kind) != h.pty_kind || time == u64::MAX {
+                write(p, h.exit_signal, h.kill_signal as u8);
+                (h.tree_kill)(read(p, h.pid), h.kill_signal);
+            } else {
+                write(p, h.exit_signal, h.term_signal as u8);
+                (h.tree_kill)(read(p, h.pid), h.term_signal);
+                write(p, h.stopped_time, u64::MAX);
+                (r.timer_start)(loop_.byte_add(r.children_kill_timer), kill_native, 2000, 0);
+            }
+        }
+    }
+}
+unsafe fn spawn(p: *mut c_void, input: bool, out: bool, err: bool, h: &Host) -> i32 {
+    unsafe {
+        assert!(!(err && read::<bool>(p, h.fwd_err)));
+        let sh = &*(*h.read).stream;
+        let r = runtime(h);
+        let loop_ = read::<*mut c_void>(p, h.loop_);
+        for (offset, enabled) in [(h.input, input), (h.out, out), (h.err, err)] {
+            let s = p.byte_add(offset);
+            if enabled {
+                (sh.pipe_init)(loop_.byte_add(r.loop_uv), s.byte_add(sh.uv), 0);
+            } else {
+                write(s, sh.closed, true);
+            }
+        }
+        (h.coverage)();
+        let kind = read::<i32>(p, h.kind);
+        let status = if kind == h.uv_kind {
+            super::libuv_proc::spawn(p, super::libuv_proc::native_host())
+        } else {
+            assert!(kind == h.pty_kind);
+            (h.pty_spawn)(p)
+        };
+        if status != 0 {
+            for (offset, enabled) in [(h.input, input), (h.out, out), (h.err, err)] {
+                if enabled {
+                    (r.close)(p.byte_add(offset).byte_add(sh.uv), None);
+                }
+            }
+            if kind == h.uv_kind {
+                (r.close)(p.byte_add(h.uv_process), None);
+            } else {
+                close(p, h);
+            }
+            free(p, h);
+            write(p, h.status, -1i32);
+            return status;
+        }
+        for (offset, enabled) in [(h.input, input), (h.out, out), (h.err, err)] {
+            if enabled {
+                let s = p.byte_add(offset);
+                stream::init(ptr::null_mut(), s, -1, s.byte_add(sh.uv), sh);
+                write(s, sh.internal_data, p);
+                write(
+                    s,
+                    sh.internal_close_cb,
+                    Some(stream_close_native as unsafe extern "C" fn(*mut c_void, *mut c_void)),
+                );
+                write(p, h.refcount, read::<i32>(p, h.refcount).wrapping_add(1));
+            }
+        }
+        write(p, h.internal_exit_cb, Some(on_exit_native as Internal));
+        write(p, h.internal_close_cb, Some(decref_native as Internal));
+        write(p, h.refcount, read::<i32>(p, h.refcount).wrapping_add(1));
+        let size = read::<usize>(loop_, r.children_size);
+        let capacity = read::<usize>(loop_, r.children_capacity);
+        if size == capacity {
+            let next = if capacity == 0 {
+                2
+            } else {
+                capacity.wrapping_mul(2)
+            };
+            let items = reovim_xrealloc(
+                read(loop_, r.children_items),
+                next.wrapping_mul(mem::size_of::<*mut c_void>()),
+                r.allocation,
+            );
+            write(loop_, r.children_items, items);
+            write(loop_, r.children_capacity, next);
+        }
+        *read::<*mut *mut c_void>(loop_, r.children_items).add(size) = p;
+        write(loop_, r.children_size, size + 1);
+        (h.log)(p, 0);
+        0
+    }
+}
+unsafe fn teardown(loop_: *mut c_void, h: &Host) {
+    unsafe {
+        let r = runtime(h);
+        *h.tearing_down = true;
+        let mut i = 0;
+        while i < read::<usize>(loop_, r.children_size) {
+            let p = *read::<*mut *mut c_void>(loop_, r.children_items).add(i);
+            i += 1;
+            if read::<bool>(p, h.detach) || read::<i32>(p, h.kind) == h.pty_kind {
+                dispatch(read(loop_, r.loop_events), close_handles_native, p, h);
+            } else {
+                stop(p, h);
+            }
+        }
+        let events = read::<*mut q::Queue>(loop_, r.loop_events);
+        until(loop_, events, -1, h, || {
+            read::<usize>(loop_, r.children_size) == 0
+                && q::reovim_multiqueue_empty(events, r.allocation)
+        });
+        (h.pty_teardown)(loop_);
+    }
+}
+unsafe fn wait(p: *mut c_void, ms: i32, mut events: *mut q::Queue, h: &Host) -> i32 {
+    unsafe {
+        let loop_ = read::<*mut c_void>(p, h.loop_);
+        if read::<i32>(p, h.refcount) == 0 {
+            let status = read(p, h.status);
+            process(loop_, read(p, h.events), 0, h);
+            return status;
+        }
+        if events.is_null() {
+            events = read(p, h.events);
+        }
+        write(p, h.refcount, read::<i32>(p, h.refcount).wrapping_add(1));
+        until(loop_, events, ms as i64, h, || {
+            *h.got_int || read::<i32>(p, h.refcount) == 1
+        });
+        if *h.got_int {
+            *h.got_int = false;
+            stop(p, h);
+            if ms == -1 {
+                until(loop_, events, -1, h, || read::<i32>(p, h.refcount) == 1);
+            } else {
+                process(loop_, events, 0, h);
+            }
+            write(p, h.status, -2i32);
+        }
+        if read::<i32>(p, h.refcount) == 1 {
+            decref(p, h);
+            let events = read::<*mut q::Queue>(p, h.events);
+            if !events.is_null() {
+                q::reovim_multiqueue_process_events(events, runtime(h).allocation);
+            }
+        } else {
+            write(p, h.refcount, read::<i32>(p, h.refcount).wrapping_sub(1));
+        }
+        read(p, h.status)
+    }
+}
+unsafe fn flush(p: *mut c_void, s: *mut c_void, h: &Host) {
+    unsafe {
+        let rh = &*h.read;
+        let sh = &*rh.stream;
+        if s.is_null() || read::<bool>(s, sh.closed) {
+            return;
+        }
+        let kind = read::<i32>(p, h.kind);
+        let mut maximum = usize::MAX;
+        if h.windows || kind != h.pty_kind || *h.tearing_down {
+            let mut size = 0i32;
+            if (h.recv_size)(s.byte_add(sh.uv), &mut size) != 0 {
+                size = rh.block_size as i32;
+            }
+            maximum = read::<usize>(s, rh.num_bytes).wrapping_add(size as usize);
+        }
+        while !read::<bool>(s, sh.closed) && read::<usize>(s, rh.num_bytes) < maximum {
+            let before = read::<usize>(s, rh.num_bytes);
+            if kind == h.pty_kind && !read::<bool>(s, rh.did_eof) {
+                (h.pty_flush)(p);
+            }
+            loop_state::reovim_event_loop_loop_poll_events(read(p, h.loop_), 0, runtime(h));
+            let events = read::<*mut q::Queue>(s, sh.events);
+            if !events.is_null() {
+                q::reovim_multiqueue_process_events(events, runtime(h).allocation);
+            }
+            if before == read::<usize>(s, rh.num_bytes) {
+                type Read =
+                    unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut c_void, bool) -> usize;
+                if let Some(cb) = read::<Option<Read>>(s, rh.read_cb)
+                    && !read::<bool>(s, rh.did_eof)
+                {
+                    cb(s, read(s, rh.buffer), 0, read(s, sh.cb_data), true);
+                }
+                break;
+            }
+        }
+    }
+}
+unsafe fn close_handles(argv: *mut *mut c_void, h: &Host) {
+    unsafe {
+        let p = *argv;
+        *h.exit_delay = (*h.exit_delay).wrapping_add(1);
+        flush(p, p.byte_add(h.out), h);
+        flush(p, p.byte_add(h.err), h);
+        close_streams(p, h);
+        close(p, h);
+        *h.exit_delay = (*h.exit_delay).wrapping_sub(1);
+    }
+}
+unsafe fn exit_event(argv: *mut *mut c_void, h: &Host) {
+    unsafe {
+        let status = *argv as isize as i32;
+        let r = runtime(h);
+        let timer = h.main_loop.byte_add(r.exit_delay_timer);
+        if *h.exit_delay != 0 {
+            write(timer, r.handle_data, *argv);
+            (r.timer_start)(timer, exit_delay_native, 0, 0);
+            return;
+        }
+        if !*h.exiting {
+            if *h.ui_channel != 0 {
+                *h.ui_status = status;
+                (h.os_exit)(status);
+            } else {
+                assert!(status == 0);
+                (h.preserve_exit)();
+            }
+        }
+    }
+}
+unsafe fn exit_delay(_handle: *mut c_void, h: &Host) {
+    unsafe {
+        let r = runtime(h);
+        let timer = h.main_loop.byte_add(r.exit_delay_timer);
+        (r.timer_stop)(timer);
+        dispatch(
+            read(h.main_loop, r.loop_fast_events),
+            exit_native,
+            read(timer, r.handle_data),
+            h,
+        );
+    }
+}
+unsafe fn exit_on_closed(status: i32, h: &Host) {
+    unsafe {
+        (h.log)(ptr::null_mut(), 2);
+        dispatch(
+            read(h.main_loop, runtime(h).loop_fast_events),
+            exit_native,
+            status as isize as *mut c_void,
+            h,
+        );
+    }
+}
+unsafe fn on_exit(p: *mut c_void, h: &Host) {
+    unsafe {
+        (h.log)(p, 1);
+        let queue = read::<*mut q::Queue>(p, h.events);
+        dispatch(
+            if queue.is_null() {
+                read(read(p, h.loop_), runtime(h).loop_events)
+            } else {
+                queue
+            },
+            close_handles_native,
+            p,
+            h,
+        );
+    }
+}
+unsafe fn on_stream_close(_s: *mut c_void, data: *mut c_void, h: &Host) {
+    unsafe {
+        decref(data, h);
+    }
+}
+unsafe extern "C" fn close_event_native(argv: *mut *mut c_void) {
+    unsafe {
+        close_event(argv, native_host());
+    }
+}
+unsafe extern "C" fn close_handles_native(argv: *mut *mut c_void) {
+    unsafe {
+        close_handles(argv, native_host());
+    }
+}
+unsafe extern "C" fn exit_native(argv: *mut *mut c_void) {
+    unsafe {
+        exit_event(argv, native_host());
+    }
+}
+unsafe extern "C" fn exit_delay_native(handle: *mut c_void) {
+    unsafe {
+        exit_delay(handle, native_host());
+    }
+}
+unsafe extern "C" fn kill_native(handle: *mut c_void) {
+    unsafe {
+        kill(handle, native_host());
+    }
+}
+unsafe extern "C" fn on_exit_native(p: *mut c_void) {
+    unsafe {
+        on_exit(p, native_host());
+    }
+}
+unsafe extern "C" fn decref_native(p: *mut c_void) {
+    unsafe {
+        decref(p, native_host());
+    }
+}
+unsafe extern "C" fn stream_close_native(s: *mut c_void, data: *mut c_void) {
+    unsafe {
+        on_stream_close(s, data, native_host());
+    }
+}
+macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+ /// # Safety
+ /// Native process/loop layout and callback lifetimes obey the static host contract.
+ #[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
+}}
+export!(reovim_event_proc_proc_spawn,spawn,(p:*mut c_void,input:bool,out:bool,err:bool)->i32);
+export!(reovim_event_proc_proc_teardown,teardown,(loop_:*mut c_void)->());
+export!(reovim_event_proc_proc_close_streams,close_streams,(p:*mut c_void)->());
+export!(reovim_event_proc_proc_wait,wait,(p:*mut c_void,ms:i32,events:*mut q::Queue)->i32);
+export!(reovim_event_proc_proc_stop,stop,(p:*mut c_void)->());
+export!(reovim_event_proc_proc_free,free,(p:*mut c_void)->());
+export!(reovim_event_proc_children_kill_cb,kill,(handle:*mut c_void)->());
+export!(reovim_event_proc_proc_close_event,close_event,(argv:*mut *mut c_void)->());
+export!(reovim_event_proc_decref,decref,(p:*mut c_void)->());
+export!(reovim_event_proc_proc_close,close,(p:*mut c_void)->());
+export!(reovim_event_proc_flush_stream,flush,(p:*mut c_void,s:*mut c_void)->());
+export!(reovim_event_proc_proc_close_handles,close_handles,(argv:*mut *mut c_void)->());
+export!(reovim_event_proc_exit_delay_cb,exit_delay,(handle:*mut c_void)->());
+export!(reovim_event_proc_exit_event,exit_event,(argv:*mut *mut c_void)->());
+export!(reovim_event_proc_exit_on_closed_chan,exit_on_closed,(status:i32)->());
+export!(reovim_event_proc_on_proc_exit,on_exit,(p:*mut c_void)->());
+export!(reovim_event_proc_on_proc_stream_close,on_stream_close,(s:*mut c_void,data:*mut c_void)->());

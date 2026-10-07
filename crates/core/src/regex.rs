@@ -389,7 +389,8 @@ pub struct RegexHost {
     pub brace_simple_max: *mut i64,
     pub behind_position: *mut Saved,
 }
-macro_rules! kernel { ($name:ident, ($h:ident $(,$a:ident:$t:ty)*) -> $ret:ty, $body:block) => {
+macro_rules! kernel { ($(#[$attr:meta])* $name:ident, ($h:ident $(,$a:ident:$t:ty)*) -> $ret:ty, $body:block) => {
+ $(#[$attr])*
  #[allow(non_snake_case,unused_variables,unused_unsafe)]
  unsafe fn $name($h:&RegexHost,$($a:$t),*) -> $ret { unsafe {$body} }
 }; }
@@ -420,6 +421,10 @@ unsafe fn legacy_composing(h: &RegexHost, c: i32) -> bool {
 #[inline]
 pub(crate) unsafe fn cluster(h: &RegexHost, p: *const u8) -> usize {
     unsafe {
+        // A non-NUL ASCII byte followed by ASCII/NUL has no combining suffix.
+        if (1..128).contains(&*p) && *p.add(1) < 128 {
+            return 1;
+        }
         crate::grapheme::reovim_cluster_len(p, 0, false, h.grapheme_break, arabic_enabled(h))
             as usize
     }
@@ -512,56 +517,82 @@ kernel!(backslash_trans,(h,c:i32)->i32, {
         _ => c,
     }
 });
+// Class names contain no NUL: stop on the first differing byte before reading further.
+#[inline(always)]
+unsafe fn class_name_matches<const N: usize>(p: *const u8, name: &[u8; N]) -> bool {
+    for (i, &byte) in name.iter().enumerate().skip(1) {
+        if unsafe { *p.add(i) } != byte {
+            return false;
+        }
+    }
+    true
+}
 kernel!(get_char_class,(h,pp:*mut *mut u8)->i32, {
     let p = *pp;
     if *p.add(1) != b':' {
         return 99;
     }
-    const CLASSES: [(&[u8], i32); 19] = [
-        (b"alnum:]", 0),
-        (b"alpha:]", 1),
-        (b"backspace:]", 14),
-        (b"blank:]", 2),
-        (b"cntrl:]", 3),
-        (b"digit:]", 4),
-        (b"escape:]", 15),
-        (b"fname:]", 18),
-        (b"graph:]", 5),
-        (b"ident:]", 16),
-        (b"keyword:]", 17),
-        (b"lower:]", 6),
-        (b"print:]", 7),
-        (b"punct:]", 8),
-        (b"return:]", 13),
-        (b"space:]", 9),
-        (b"tab:]", 12),
-        (b"upper:]", 10),
-        (b"xdigit:]", 11),
-    ];
-    let (start, end) = match *p.add(2) {
-        b'a' => (0, 2),
-        b'b' => (2, 4),
-        b'c' => (4, 5),
-        b'd' => (5, 6),
-        b'e' => (6, 7),
-        b'f' => (7, 8),
-        b'g' => (8, 9),
-        b'i' => (9, 10),
-        b'k' => (10, 11),
-        b'l' => (11, 12),
-        b'p' => (12, 14),
-        b'r' => (14, 15),
-        b's' => (15, 16),
-        b't' => (16, 17),
-        b'u' => (17, 18),
-        b'x' => (18, 19),
-        _ => return 99,
-    };
-    for &(name, id) in &CLASSES[start..end] {
-        if compare_bytes(p.add(2), name.as_ptr(), name.len()) == 0 {
-            *pp = p.add(name.len() + 2);
-            return id;
+    macro_rules! class {
+        ($name:literal, $id:literal) => {
+            if class_name_matches(p.add(2), $name) {
+                *pp = p.add($name.len() + 2);
+                return $id;
+            }
+        };
+    }
+    match *p.add(2) {
+        b'a' => {
+            class!(b"alnum:]", 0);
+            class!(b"alpha:]", 1);
         }
+        b'b' => {
+            class!(b"backspace:]", 14);
+            class!(b"blank:]", 2);
+        }
+        b'c' => {
+            class!(b"cntrl:]", 3);
+        }
+        b'd' => {
+            class!(b"digit:]", 4);
+        }
+        b'e' => {
+            class!(b"escape:]", 15);
+        }
+        b'f' => {
+            class!(b"fname:]", 18);
+        }
+        b'g' => {
+            class!(b"graph:]", 5);
+        }
+        b'i' => {
+            class!(b"ident:]", 16);
+        }
+        b'k' => {
+            class!(b"keyword:]", 17);
+        }
+        b'l' => {
+            class!(b"lower:]", 6);
+        }
+        b'p' => {
+            class!(b"print:]", 7);
+            class!(b"punct:]", 8);
+        }
+        b'r' => {
+            class!(b"return:]", 13);
+        }
+        b's' => {
+            class!(b"space:]", 9);
+        }
+        b't' => {
+            class!(b"tab:]", 12);
+        }
+        b'u' => {
+            class!(b"upper:]", 10);
+        }
+        b'x' => {
+            class!(b"xdigit:]", 11);
+        }
+        _ => {}
     }
     99
 });
@@ -1669,7 +1700,7 @@ kernel!(clear_sub,(h,s:*mut Sub)->(), {
     }
     (*s).used = 0;
 });
-kernel!(copy_sub,(h,to:*mut Sub,from:*mut Sub)->(), {
+kernel!(#[inline(always)] copy_sub,(h,to:*mut Sub,from:*mut Sub)->(), {
     let used = (*from).used;
     (*to).used = used;
     if used <= 0 {
@@ -1691,6 +1722,12 @@ kernel!(copy_sub,(h,to:*mut Sub,from:*mut Sub)->(), {
             (&raw const (*from).positions).cast::<u8>(),
             (&raw mut (*to).positions).cast::<u8>(),
             2 * size_of::<MultiPos>(),
+        );
+    } else if used == 3 {
+        ptr::copy(
+            (&raw const (*from).positions).cast::<u8>(),
+            (&raw mut (*to).positions).cast::<u8>(),
+            3 * size_of::<MultiPos>(),
         );
     } else if multi {
         ptr::copy(
@@ -1715,7 +1752,7 @@ kernel!(copy_sub_off,(h,to:*mut Sub,from:*mut Sub)->(), {
         return;
     }
     let n = ((*from).used - 1) as usize;
-    if (*h.rex).single.is_null() {
+    if size_of::<LinePos>() == size_of::<MultiPos>() || (*h.rex).single.is_null() {
         ptr::copy(
             (&raw const (*from).positions.multi)
                 .cast::<MultiPos>()
@@ -2835,8 +2872,67 @@ pub unsafe extern "C" fn reovim_clear_sub(sub: *mut Sub, host: *const RegexHost)
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
 #[unsafe(no_mangle)]
+// Keep ABI fixed-span specialization outside the inlined Rust NFA kernel.
 pub unsafe extern "C" fn reovim_copy_sub(to: *mut Sub, from: *mut Sub, host: *const RegexHost) {
-    unsafe { copy_sub(&*host, to, from) }
+    unsafe {
+        let h = &*host;
+        let used = (*from).used;
+        (*to).used = used;
+        if used <= 0 {
+            return;
+        }
+        if to == from {
+            return;
+        }
+        let multi = (*h.rex).single.is_null();
+        if used == 1 {
+            // Both position representations occupy one 16-byte capture slot.
+            ptr::copy(
+                (&raw const (*from).positions).cast::<u8>(),
+                (&raw mut (*to).positions).cast::<u8>(),
+                size_of::<MultiPos>(),
+            );
+        } else if used == 2 {
+            ptr::copy(
+                (&raw const (*from).positions).cast::<u8>(),
+                (&raw mut (*to).positions).cast::<u8>(),
+                2 * size_of::<MultiPos>(),
+            );
+        } else if used == 3 {
+            ptr::copy(
+                (&raw const (*from).positions).cast::<u8>(),
+                (&raw mut (*to).positions).cast::<u8>(),
+                3 * size_of::<MultiPos>(),
+            );
+        } else if multi {
+            ptr::copy(
+                (&raw const (*from).positions.multi).cast::<MultiPos>(),
+                (&raw mut (*to).positions.multi).cast::<MultiPos>(),
+                used as usize,
+            );
+        } else if used == 4 {
+            ptr::copy(
+                (&raw const (*from).positions.single).cast::<LinePos>(),
+                (&raw mut (*to).positions.single).cast::<LinePos>(),
+                4,
+            );
+        } else if used == 10 {
+            ptr::copy(
+                (&raw const (*from).positions.single).cast::<LinePos>(),
+                (&raw mut (*to).positions.single).cast::<LinePos>(),
+                10,
+            );
+        } else {
+            ptr::copy(
+                (&raw const (*from).positions.single).cast::<LinePos>(),
+                (&raw mut (*to).positions.single).cast::<LinePos>(),
+                used as usize,
+            );
+        }
+        if multi {
+            (*to).original_col = (*from).original_col;
+        }
+    }
 }
 /// # Safety
 /// Pointers and host state follow the original C function contract.
@@ -3866,8 +3962,8 @@ unsafe fn reg_match_visual(h: &RegexHost) -> bool {
             let mut start2 = 0;
             let mut end2 = 0;
             let cursor = &*h.cursor_host;
-            (cursor.vvcol)(win, &mut top, &mut start, &mut end);
-            (cursor.vvcol)(win, &mut bottom, &mut start2, &mut end2);
+            cursor.vvcol(win, &mut top, &mut start, &mut end);
+            cursor.vvcol(win, &mut bottom, &mut start2, &mut end2);
             start = start.min(start2);
             end = end.max(end2);
             if top.col == i32::MAX || bottom.col == i32::MAX || want == i32::MAX {

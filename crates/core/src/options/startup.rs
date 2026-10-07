@@ -18,7 +18,7 @@ pub struct StartupHost {
     pub message_language: unsafe extern "C" fn() -> *mut u8,
     pub gettext_codeset: Option<unsafe extern "C" fn()>,
     pub runtime_log: unsafe extern "C" fn(),
-    pub parse_shape: unsafe extern "C" fn(i32) -> *const u8,
+
     pub invocation_tail: unsafe extern "C" fn(*const u8, *mut usize) -> *const u8,
     pub filename_compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
     pub free_operator: Option<unsafe extern "C" fn()>,
@@ -91,7 +91,7 @@ startup!(reovim_set_init_2,(headless:bool),s,a,h,{
     lifecycle::reovim_change_option_default(index,OptionValue{kind:1,data:OptionData{number: *(*h.windows).rows as i64-1}},h.table);
 });
 startup!(reovim_set_init_3, (), s, a, h, {
-    (s.parse_shape)(2);
+    s.parse_shape(2);
     let redir = *s.indices.add(10);
     let pipe = *s.indices.add(9);
     let do_redir = !lifecycle::reovim_option_was_set(redir, h.table);
@@ -190,7 +190,6 @@ crate::foundations::layout!(
         message_language,
         gettext_codeset,
         runtime_log,
-        parse_shape,
         invocation_tail,
         filename_compare,
         free_operator,
@@ -199,3 +198,8 @@ crate::foundations::layout!(
         clear_strings
     }
 );
+
+impl StartupHost {
+    #[inline]
+    pub(crate) unsafe fn parse_shape(&self, a0: i32) -> *const u8 { unsafe { (*(*self.initial).base).parse_cursor_shape(a0) } }
+}

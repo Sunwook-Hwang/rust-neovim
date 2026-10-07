@@ -16,6 +16,7 @@ pub struct Module {
 }
 #[repr(C)]
 pub struct RuntimeHost {
+    pub cursor_owner: *const crate::cursor::CursorHost,
     converter: *const ConverterHost,
     global: *mut *mut State,
     refs: *mut *mut RefState,
@@ -168,7 +169,7 @@ pub struct RuntimeHost {
     buffer_line_length: unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32,
     replace_line: unsafe extern "C-unwind" fn(i32, *mut u8, bool) -> i32,
     inserted_bytes: unsafe extern "C-unwind" fn(i32, i32, i32, i32),
-    check_cursor: unsafe extern "C-unwind" fn(),
+
     redraw_buffer: unsafe extern "C-unwind" fn(i32),
     redraw_code: i32,
     user_input: unsafe extern "C-unwind" fn(*const Value, *mut Value),
@@ -865,6 +866,7 @@ runtime!(reovim_lua_schedule_event,(h,args:*mut *mut c_void)->(),{
 crate::foundations::layout!(
     reovim_lua_runtime_layout,
     RuntimeHost {
+        cursor_owner,
         converter,
         global,
         refs,
@@ -1010,7 +1012,6 @@ crate::foundations::layout!(
         buffer_line_length,
         replace_line,
         inserted_bytes,
-        check_cursor,
         redraw_buffer,
         redraw_code,
         user_input,
@@ -2301,7 +2302,7 @@ runtime!(reovim_lua_ex_luado,(h,command:*mut crate::value::expression::evaluator
         line = line.wrapping_add(1);
     }
     pop(state, 1);
-    (h.check_cursor)();
+    h.check_cursor();
     (h.redraw_buffer)(h.redraw_code);
 });
 runtime!(reovim_lua_debug,(h,state:*mut State)->i32,{
@@ -2540,3 +2541,8 @@ runtime!(reovim_lua_do_ucmd,(h,user:*mut c_void,command:*mut crate::value::expre
         }
     result
 });
+
+impl RuntimeHost {
+    #[inline]
+    pub(crate) unsafe fn check_cursor(&self) { unsafe { crate::cursor::reovim_check_cursor(*(*self.cursor_owner).current_win,self.cursor_owner) } }
+}

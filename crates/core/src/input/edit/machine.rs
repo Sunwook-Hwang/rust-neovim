@@ -24,10 +24,10 @@ pub struct MachineHost {
     pub fold_insert: u32,
     pub timestamps: unsafe extern "C" fn(i32) -> i32,
     pub close_folds: unsafe extern "C" fn(),
-    pub validate_column: unsafe extern "C" fn(*mut core::ffi::c_void),
-    pub set_top: unsafe extern "C" fn(*mut core::ffi::c_void, i32),
+
+
     pub scrollbind: unsafe extern "C" fn(bool),
-    pub cursorbind: unsafe extern "C" fn(),
+
     pub dispatch: *const super::dispatch::DispatchHost,
 }
 /// # Safety
@@ -307,7 +307,7 @@ pub unsafe extern "C" fn reovim_insert_check(
                 .cast::<u8>()
                 .add((*t.ui).column)
                 .cast::<i32>();
-            (h.validate_column)(*b.current_window);
+            h.validate_column(*b.current_window);
             let indent = &*t.indent;
             let column = super::ui::reovim_get_nolist_virtcol(t.ui);
             let tab = crate::regex::reovim_tabstop_at(
@@ -367,9 +367,9 @@ pub unsafe extern "C" fn reovim_insert_check(
                     core::ptr::null_mut(),
                     core::ptr::addr_of_mut!((*s).old_top_line),
                 ) {
-                    (h.set_top)(*b.current_window, (*s).old_top_line + 1);
+                    h.set_top(*b.current_window, (*s).old_top_line + 1);
                 } else {
-                    (h.set_top)(
+                    h.set_top(
                         *b.current_window,
                         *(*b.current_window)
                             .cast::<u8>()
@@ -381,11 +381,11 @@ pub unsafe extern "C" fn reovim_insert_check(
             }
         }
         if (*s).count <= 1 {
-            ((*t.ui).update_top)(*b.current_window);
+            (*t.ui).update_top(*b.current_window);
         }
         (*s).did_backspace = false;
         if (*s).count <= 1 {
-            ((*t.ui).validate_cursor)(*b.current_window);
+            (*t.ui).validate_cursor(*b.current_window);
         }
         super::redraw::reovim_ins_redraw(true, t.redraw);
         if *(*b.current_window)
@@ -402,10 +402,10 @@ pub unsafe extern "C" fn reovim_insert_check(
             .cast::<i32>()
             != 0
         {
-            (h.cursorbind)();
+            h.cursorbind();
         }
         if (*s).count <= 1 {
-            ((*t.redraw).cursor_want)();
+            (*t.redraw).cursor_want();
         }
         (*s).old_top_line = *(*b.current_window)
             .cast::<u8>()
@@ -546,4 +546,13 @@ pub unsafe extern "C" fn reovim_edit(
         super::start::reovim_insert_enter(core::ptr::addr_of_mut!(session.state), h.start);
         session.state.character == 15
     }
+}
+
+impl MachineHost {
+    #[inline]
+    pub(crate) unsafe fn validate_column(&self, a0: *mut core::ffi::c_void) { unsafe { let e=&*(*(*(*(*self.text).controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::reovim_validate_cursor_col(a0, v) } }
+    #[inline]
+    pub(crate) unsafe fn set_top(&self, a0: *mut core::ffi::c_void, a1: i32) { unsafe { let e=&*(*(*(*(*self.text).controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::reovim_set_topline(a0, a1, v) } }
+    #[inline]
+    pub(crate) unsafe fn cursorbind(&self) { unsafe { let e=&*(*(*(*(*self.text).controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::scroll::reovim_do_check_cursorbind((*v).scroll) } }
 }

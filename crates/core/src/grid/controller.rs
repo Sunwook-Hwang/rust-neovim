@@ -547,7 +547,13 @@ unsafe fn grid_del_lines(
     }
 }
 unsafe fn combine(a: i32, b: i32, h: &Host) -> i32 {
-    unsafe { crate::highlight::core::abi::reovim_hlcore_hl_combine_attr(a, b, h.highlight) }
+    if a == 0 {
+        b
+    } else if b == 0 {
+        a
+    } else {
+        unsafe { crate::highlight::core::abi::reovim_hlcore_hl_combine_attr(a, b, h.highlight) }
+    }
 }
 #[allow(clippy::too_many_arguments)]
 unsafe fn grid_put_linebuf(

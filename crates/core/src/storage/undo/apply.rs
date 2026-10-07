@@ -243,7 +243,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_apply(undo: bool, event: bool, host:
             (*cursor(u)).col = 0;
             (*cursor(u)).extra = 0;
         }
-        ((*u.window).check_cursor)(*(*u.window).current_win);
+        crate::cursor::reovim_check_cursor(*(*u.window).current_win, (*(*(*u.window).mouse).viewport).cursor);
         *field::<i32>(current(u), s.sequence_current) = (*header).sequence;
         if undo {
             *field::<i32>(current(u), s.sequence_current) = if (*header).next.pointer.is_null() {

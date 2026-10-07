@@ -27,6 +27,7 @@ pub struct RemoteUi {
 }
 #[repr(C)]
 pub struct UiHost {
+    pub shape: *const crate::cursor::shape::Host,
     pub log_seen: *mut usize,
     pub last_log_event: *mut *const u8,
     pub entered_cleanup: *const bool,
@@ -65,7 +66,7 @@ pub struct UiHost {
     pub win_allocated_grid: usize,
     pub options: unsafe extern "C" fn(ApiString, ApiObject),
     pub remote_option: unsafe extern "C" fn(*mut RemoteUi, ApiString, ApiObject),
-    pub mode_idx: unsafe extern "C" fn() -> i32,
+
     pub cwd: unsafe extern "C" fn(*mut u8, *mut usize) -> i32,
     pub path_size: usize,
     pub chdir_event: unsafe extern "C" fn(ApiString),
@@ -92,7 +93,7 @@ pub struct UiHost {
     pub busy_start: unsafe extern "C" fn(),
     pub busy_stop: unsafe extern "C" fn(),
     pub cursor_event: unsafe extern "C" fn(i32, i32, i32),
-    pub mode_styles: unsafe extern "C" fn(*mut Arena) -> ApiArray,
+
     pub mode_info_event: unsafe extern "C" fn(bool, ApiArray),
     pub mode_name: unsafe extern "C" fn(i32) -> *const u8,
     pub mode_event: unsafe extern "C" fn(ApiString, i32),
@@ -442,7 +443,7 @@ pub unsafe extern "C" fn reovim_ui_cursor_shape_no_check_conceal(host: *const Ui
         if !*h.full_screen {
             return;
         }
-        let mode = (h.mode_idx)();
+        let mode = h.mode_idx();
         if mode != *h.mode_index {
             *h.mode_index = mode;
             *h.pending_mode = true;
@@ -833,7 +834,7 @@ pub unsafe extern "C" fn reovim_ui_flush(host: *const UiHost) {
                 position: 0,
                 size: 0,
             };
-            let style = (h.mode_styles)(&mut arena);
+            let style = h.mode_styles(&mut arena);
             (h.mode_info_event)(**h.guicursor != 0, style);
             let memory = crate::allocation::reovim_arena_finish((&mut arena as *mut Arena).cast(), (*h.messages).allocation);
             crate::allocation::reovim_arena_mem_free(memory, (*h.messages).allocation);
@@ -1094,6 +1095,7 @@ pub unsafe extern "C" fn reovim_render_layout_uihost(out: *mut usize, capacity: 
     let values = [
         core::mem::size_of::<UiHost>(),
         core::mem::align_of::<UiHost>(),
+        core::mem::offset_of!(UiHost, shape),
         core::mem::offset_of!(UiHost, log_seen),
         core::mem::offset_of!(UiHost, last_log_event),
         core::mem::offset_of!(UiHost, entered_cleanup),
@@ -1131,7 +1133,6 @@ pub unsafe extern "C" fn reovim_render_layout_uihost(out: *mut usize, capacity: 
         core::mem::offset_of!(UiHost, win_allocated_grid),
         core::mem::offset_of!(UiHost, options),
         core::mem::offset_of!(UiHost, remote_option),
-        core::mem::offset_of!(UiHost, mode_idx),
         core::mem::offset_of!(UiHost, cwd),
         core::mem::offset_of!(UiHost, path_size),
         core::mem::offset_of!(UiHost, chdir_event),
@@ -1158,7 +1159,6 @@ pub unsafe extern "C" fn reovim_render_layout_uihost(out: *mut usize, capacity: 
         core::mem::offset_of!(UiHost, busy_start),
         core::mem::offset_of!(UiHost, busy_stop),
         core::mem::offset_of!(UiHost, cursor_event),
-        core::mem::offset_of!(UiHost, mode_styles),
         core::mem::offset_of!(UiHost, mode_info_event),
         core::mem::offset_of!(UiHost, mode_name),
         core::mem::offset_of!(UiHost, mode_event),
@@ -1298,4 +1298,11 @@ pub unsafe extern "C" fn reovim_ui_event_callback_layout(out: *mut usize, capaci
         unsafe { core::ptr::copy_nonoverlapping(fields.as_ptr(), out, fields.len()) };
     }
     fields.len()
+}
+
+impl UiHost {
+    #[inline]
+    pub(crate) unsafe fn mode_idx(&self) -> i32 { unsafe { crate::cursor::shape::reovim_cursor_get_mode_idx(self.shape) } }
+    #[inline]
+    pub(crate) unsafe fn mode_styles(&self, a0: *mut Arena) -> ApiArray { unsafe { crate::cursor::shape::reovim_mode_style_array(a0.cast(),self.shape) } }
 }

@@ -59,7 +59,7 @@ pub struct GroupHost {
     pub numbers_256: *const i32,
     pub color_scratch: *mut u8,
     pub format_number: unsafe extern "C" fn(*mut u8, i32),
-    pub cursor_uses_group: unsafe extern "C" fn(i32) -> bool,
+
     pub highlight_attrs: *const i32,
     pub dict_fields: [usize; 8],
     pub dict_masks: [u64; 4],
@@ -638,7 +638,7 @@ unsafe fn set_attr(h: &GroupHost, index: i32) {
             url: -1,
         };
         (*g).attr = crate::highlight::core::hl_get_syn_attr(0, index + 1, attrs, &*h.core);
-        if (h.cursor_uses_group)(index + 1) {
+        if h.cursor_uses_group(index + 1) {
             crate::ui::reovim_ui_mode_info_set((*h.messages).ui);
         }
     }
@@ -928,7 +928,7 @@ pub unsafe extern "C" fn reovim_set_hl_group(
                 reovim_highlight_attr_set_all(h);
             }
             crate::ui::reovim_ui_default_colors_set((*h.messages).ui);
-        } else if (h.cursor_uses_group)(id) {
+        } else if h.cursor_uses_group(id) {
             crate::ui::reovim_ui_mode_info_set((*h.messages).ui);
         }
         if !*h.updating_screen {
@@ -2118,7 +2118,6 @@ pub unsafe extern "C" fn reovim_render_layout_grouphost(out: *mut usize, capacit
         core::mem::offset_of!(GroupHost, numbers_256),
         core::mem::offset_of!(GroupHost, color_scratch),
         core::mem::offset_of!(GroupHost, format_number),
-        core::mem::offset_of!(GroupHost, cursor_uses_group),
         core::mem::offset_of!(GroupHost, highlight_attrs),
         core::mem::offset_of!(GroupHost, dict_fields),
         core::mem::offset_of!(GroupHost, dict_masks),
@@ -2236,4 +2235,9 @@ pub unsafe extern "C" fn reovim_render_layout_group(out: *mut usize, capacity: u
         }
     }
     values.len()
+}
+
+impl GroupHost {
+    #[inline]
+    pub(crate) unsafe fn cursor_uses_group(&self, a0: i32) -> bool { unsafe { crate::cursor::shape::reovim_cursor_mode_uses_syn_id(a0,(*(*self.messages).ui).shape) } }
 }

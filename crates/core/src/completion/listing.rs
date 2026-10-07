@@ -90,7 +90,7 @@ pub unsafe extern "C-unwind" fn reovim_uc_list(
         let attributes = &*registry.attributes;
         let mut found = false;
         (h.kind)(c"list_cmd".as_ptr().cast());
-        let mut array = (registry.local)();
+        let mut array = registry.local();
         loop {
             let mut i = 0;
             while i < (*array).len {

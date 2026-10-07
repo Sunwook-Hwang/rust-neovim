@@ -458,7 +458,7 @@ pub struct ReaderHost {
     pub cursor_line_row: usize,
     pub wrap: usize,
     pub show_columns: i32,
-    pub column_offset: unsafe extern "C" fn(*mut core::ffi::c_void) -> i32,
+
     pub push_show: unsafe extern "C" fn(),
     pub pop_show: unsafe extern "C" fn(),
 }
@@ -529,7 +529,7 @@ unsafe fn escape_position(h: &ReaderHost) -> (i32, i32) {
         let arrow = &*lifecycle.arrow;
         let edit = &*arrow.edit;
         let b = &*edit.buffers;
-        (ui.validate_cursor)(*b.current_window);
+        ui.validate_cursor(*b.current_window);
         let old_column = *column(h);
         let old_row = *row(h);
         let cursor = (*b.current_window as *mut u8)
@@ -549,7 +549,7 @@ unsafe fn escape_position(h: &ReaderHost) -> (i32, i32) {
                     let mut context: super::edit::text::CharacterSizeContext = core::mem::zeroed();
                     let raw = ptr::addr_of_mut!(context).cast();
                     let sizes = &*(*text.indent).cursor;
-                    let typ = (sizes.init_size)(raw, *b.current_window, (*cursor).line, line);
+                    let typ = sizes.init_size(raw, *b.current_window, (*cursor).line, line);
                     let mut info = crate::render::char_info(line);
                     let mut virtual_column = 0;
                     while info.ptr < end {
@@ -557,7 +557,7 @@ unsafe fn escape_position(h: &ReaderHost) -> (i32, i32) {
                             *column(h) = virtual_column;
                         }
                         virtual_column +=
-                            (sizes.char_size)(typ, virtual_column, info.ptr, info.chr.value, raw)
+                            sizes.char_size(typ, virtual_column, info.ptr, info.chr.value, raw)
                                 .width;
                         let next = info.ptr.add(info.chr.len as usize);
                         info = if *next < 128 {
@@ -573,7 +573,7 @@ unsafe fn escape_position(h: &ReaderHost) -> (i32, i32) {
                     let width = *window(h).add(h.view_width).cast::<i32>();
                     *row(h) = *window(h).add(h.cursor_line_row).cast::<i32>() + *column(h) / width;
                     *column(h) %= width;
-                    *column(h) += (h.column_offset)(*b.current_window);
+                    *column(h) += h.column_offset(*b.current_window);
                 } else {
                     *column(h) -= 1;
                     correction = (*cursor).col - 1;
@@ -905,4 +905,9 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
         *mapping.busy -= 1;
         character
     }
+}
+
+impl ReaderHost {
+    #[inline]
+    pub(crate) unsafe fn column_offset(&self, a0: *mut core::ffi::c_void) -> i32 { unsafe { let v=(*(*(*self.mapping).buffers).mouse).viewport; crate::cursor::viewport::reovim_win_col_off(a0, v) } }
 }

@@ -11,6 +11,7 @@ pub struct Position {
 }
 #[repr(C)]
 pub struct ExecutionHost {
+    pub cursor_owner: *const crate::cursor::CursorHost,
     pub tree: *const TreeHost,
     pub state: *const i32,
     pub restart: *const i32,
@@ -25,8 +26,7 @@ pub struct ExecutionHost {
     pub window: *const *mut c_void,
     pub offsets: [usize; 7],
     pub real_state: unsafe extern "C-unwind" fn() -> i32,
-    pub check_cursor: unsafe extern "C-unwind" fn(*mut c_void),
-    pub cursor_character: unsafe extern "C-unwind" fn() -> i32,
+
     pub save: unsafe extern "C-unwind" fn(*mut c_void) -> bool,
     pub restore: unsafe extern "C-unwind" fn(*mut c_void),
     pub normal: unsafe extern "C-unwind" fn(*mut u8, i32, bool),
@@ -164,11 +164,11 @@ pub unsafe extern "C-unwind" fn reovim_execute_menu(
                 }
                 *h.visual_active = true;
                 *h.visual_reselect = 1;
-                (h.check_cursor)(*h.window);
+                h.check_cursor(*h.window);
                 *h.visual = load(*h.window, h.offsets[4]);
                 store(*h.window, h.offsets[4], end);
-                (h.check_cursor)(*h.window);
-                if **h.selection == b'e' && (h.cursor_character)() != 0 {
+                h.check_cursor(*h.window);
+                if **h.selection == b'e' && h.cursor_character() != 0 {
                     let column = load::<i32>(*h.window, h.offsets[4] + 4);
                     store(*h.window, h.offsets[4] + 4, column + 1);
                 }
@@ -253,6 +253,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_emenu(
 crate::foundations::layout!(
     reovim_menu_execution_host_layout,
     ExecutionHost {
+        cursor_owner,
         tree,
         state,
         restart,
@@ -267,8 +268,6 @@ crate::foundations::layout!(
         window,
         offsets,
         real_state,
-        check_cursor,
-        cursor_character,
         save,
         restore,
         normal,
@@ -293,3 +292,10 @@ crate::foundations::layout!(
         added
     }
 );
+
+impl ExecutionHost {
+    #[inline]
+    pub(crate) unsafe fn cursor_character(&self) -> i32 { unsafe { crate::cursor::reovim_gchar_cursor(self.cursor_owner) } }
+    #[inline]
+    pub(crate) unsafe fn check_cursor(&self, a0: *mut c_void) { unsafe { crate::cursor::reovim_check_cursor(a0,self.cursor_owner) } }
+}

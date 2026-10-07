@@ -52,6 +52,7 @@ pub struct MessageData {
 }
 #[repr(C)]
 pub struct Host {
+    pub jump_owner: *const crate::cursor::mouse::jump::Host,
     pub allocation: *const AllocationHost,
     pub first: *mut *mut History,
     pub last: *mut *mut History,
@@ -215,7 +216,7 @@ pub struct Host {
     pub check_timestamps: unsafe extern "C-unwind" fn(i32) -> i32,
     pub ignored_keys: [i32; 12],
     pub click_keys: [i32; 5],
-    pub mouse_position: unsafe extern "C-unwind" fn(),
+
     pub sleep_host: *const crate::command::lifecycle::LifecycleHost,
     pub do_redraw: *mut bool,
     pub last_source: *mut *mut u8,
@@ -2709,7 +2710,7 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
                 }
                 crate::input::os::reovim_os_breakcheck((*h.prompt_input).os);
                 if h.click_keys.contains(&code) {
-                    (h.mouse_position)();
+                    h.mouse_position();
                 } else if !matches!(code, 13 | 10 | 32 | 3 | 113) {
                     crate::input::buffer::reovim_ins_char_typebuf(
                         *(*b).original_character,
@@ -4320,4 +4321,9 @@ pub(crate) unsafe fn schedule_text(text: *const u8, multiple: bool, h: &Host) {
         *h.io_buffer.add(length) = 0;
         schedule_error(multiple, h);
     }
+}
+
+impl Host {
+    #[inline]
+    pub(crate) unsafe fn mouse_position(&self) { unsafe { let _=crate::cursor::mouse::jump::reovim_jump_to_mouse(8,core::ptr::null_mut(),0,self.jump_owner); } }
 }

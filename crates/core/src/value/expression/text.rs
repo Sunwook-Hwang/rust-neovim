@@ -18,6 +18,7 @@ pub struct StringBuilder {
 }
 #[repr(C)]
 pub struct TextHost {
+    pub plines_owner: *const crate::cursor::plines::Host,
     expression: *const ExpressionHost,
     pub(crate) chartab: *mut u8,
     pub(crate) initialized: *mut bool,
@@ -52,7 +53,7 @@ pub struct TextHost {
     type_names: *const *const u8,
     translate_message: unsafe extern "C" fn(*const u8) -> *mut u8,
     format_error: unsafe extern "C" fn(i32, i32, *const u8, *const u8),
-    display_width: unsafe extern "C" fn(i32, *const u8) -> i32,
+
     windows_shell_quote: unsafe extern "C" fn() -> bool,
     filename_backslash: bool,
 }
@@ -675,7 +676,7 @@ text!(f_strdisplaywidth, (e, args: *mut Value, ret: *mut Value) -> (), {
         } else {
             0
         };
-        (*ret).data.number = i64::from((e.display_width)(col, s).wrapping_sub(col));
+        (*ret).data.number = i64::from(e.display_width(col, s).wrapping_sub(col));
     }
 });
 // Typed, bounded slices need only their prefix. Coercion/negative/omitted
@@ -1764,6 +1765,7 @@ pub unsafe extern "C" fn reovim_text_layout(out: *mut usize, capacity: usize) ->
     const LAYOUT: &[usize] = &[
         size_of::<TextHost>(),
         core::mem::align_of::<TextHost>(),
+        core::mem::offset_of!(TextHost, plines_owner),
         offset_of!(TextHost, expression),
         offset_of!(TextHost, chartab),
         offset_of!(TextHost, initialized),
@@ -1798,7 +1800,6 @@ pub unsafe extern "C" fn reovim_text_layout(out: *mut usize, capacity: usize) ->
         offset_of!(TextHost, type_names),
         offset_of!(TextHost, translate_message),
         offset_of!(TextHost, format_error),
-        offset_of!(TextHost, display_width),
         offset_of!(TextHost, windows_shell_quote),
         offset_of!(TextHost, filename_backslash),
         size_of::<StringBuilder>(),
@@ -1917,3 +1918,8 @@ text_export!(f_tolower,reovim_f_tolower,(args:*mut Value,ret:*mut Value)->());
 text_export!(f_toupper,reovim_f_toupper,(args:*mut Value,ret:*mut Value)->());
 text_export!(f_charclass,reovim_f_charclass,(args:*mut Value,ret:*mut Value,table:*const u64,property:crate::unicode::Property)->());
 text_export!(f_strwidth,reovim_f_strwidth,(args:*mut Value,ret:*mut Value,options:*const crate::unicode::WidthOptions,property:crate::unicode::Property,breaks:crate::grapheme::Break,arabic:bool)->());
+
+impl TextHost {
+    #[inline]
+    pub(crate) unsafe fn display_width(&self, a0: i32, a1: *const u8) -> i32 { unsafe { crate::cursor::plines::reovim_linetabsize_col(a0,a1.cast_mut(),self.plines_owner) } }
+}

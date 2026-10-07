@@ -1,0 +1,1140 @@
+//! MessagePack streaming, RPC/redraw state and borrowed keydict decoding.
+use crate::{
+    allocation::{
+        AllocationHost, Arena, reovim_arena_alloc, reovim_arena_finish, reovim_arena_mem_free,
+        reovim_xrealloc, reovim_xstrdup,
+    },
+    decoration::{
+        ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
+        ApiPair, ApiString as String,
+    },
+    grid::controller::{Host as GridHost, schar_from_buf},
+};
+use core::{
+    ffi::c_void,
+    mem::{self, MaybeUninit},
+    ptr,
+};
+const NIL: i32 = 1;
+const BOOL: i32 = 2;
+const UINT: i32 = 3;
+const SINT: i32 = 4;
+const FLOAT: i32 = 5;
+const CHUNK: i32 = 6;
+const ARRAY: i32 = 7;
+const MAP: i32 = 8;
+const BIN: i32 = 9;
+const STR: i32 = 10;
+const EXT: i32 = 11;
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Value {
+    pub low: u32,
+    pub high: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union TokenData {
+    pub value: Value,
+    pub chunk: *const u8,
+    pub extension: i32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Token {
+    pub kind: i32,
+    pub len: u32,
+    pub data: TokenData,
+}
+#[repr(C)]
+pub struct Reader {
+    pub pending: [u8; 9],
+    pub token: Token,
+    pub position: usize,
+    pub length: usize,
+    pub passthrough: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union Data {
+    pub pointer: *mut c_void,
+    pub unsigned: u64,
+    pub signed: i64,
+    pub floating: f64,
+}
+#[repr(C)]
+pub struct Node {
+    pub token: Token,
+    pub position: usize,
+    pub key_visited: i32,
+    pub data: [Data; 2],
+}
+#[repr(C)]
+pub struct Parser {
+    pub data: Data,
+    pub size: u32,
+    pub capacity: u32,
+    pub status: i32,
+    pub exiting: i32,
+    pub reader: Reader,
+    pub nodes: [Node; 33],
+}
+pub type Walk = unsafe extern "C" fn(*mut Parser, *mut Node);
+pub type Dispatch = unsafe extern "C" fn(u64, Array, *mut Arena, *mut Error) -> Object;
+pub type UiDispatch = unsafe extern "C" fn(Array);
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Handler {
+    pub name: *const u8,
+    pub function: Option<Dispatch>,
+    pub fast: bool,
+    pub allocated: bool,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct UiHandler {
+    pub name: *const u8,
+    pub function: Option<UiDispatch>,
+}
+#[repr(C)]
+pub struct GridEvent {
+    pub args: [i32; 3],
+    pub cell: i32,
+    pub count: i32,
+    pub column: i32,
+    pub attr: i32,
+    pub clear: i32,
+    pub wrap: bool,
+}
+#[repr(C)]
+pub struct Unpacker {
+    pub parser: Parser,
+    pub reader: Reader,
+    pub data: *const u8,
+    pub size: usize,
+    pub extension: [u8; 9],
+    pub state: i32,
+    pub kind: i32,
+    pub request: u32,
+    pub method_len: usize,
+    pub handler: Handler,
+    pub error: Object,
+    pub result: Object,
+    pub unpack_error: Error,
+    pub arena: Arena,
+    pub events: i32,
+    pub calls: i32,
+    pub ui: UiHandler,
+    pub line: GridEvent,
+    pub has_line: bool,
+}
+#[repr(C)]
+pub struct Bytes {
+    pub size: usize,
+    pub capacity: usize,
+    pub items: *mut u8,
+}
+#[repr(C)]
+pub struct Strings {
+    pub size: usize,
+    pub capacity: usize,
+    pub items: *mut String,
+}
+#[repr(C)]
+pub struct Field {
+    pub name: *mut u8,
+    pub offset: usize,
+    pub kind: i32,
+    pub index: i32,
+    pub highlight: bool,
+}
+pub type Hash = unsafe extern "C" fn(*const u8, usize) -> *mut Field;
+#[repr(C)]
+pub struct Host {
+    pub allocation: *const AllocationHost,
+    pub grid: *const GridHost,
+    pub parser_init: unsafe extern "C" fn(*mut Parser, u32),
+    pub reader_init: unsafe extern "C" fn(*mut Reader),
+    pub read: unsafe extern "C" fn(*mut Reader, *mut *const u8, *mut usize, *mut Token) -> i32,
+    pub token: unsafe extern "C" fn(*mut *const u8, *mut usize, *mut Token) -> i32,
+    pub parse: unsafe extern "C" fn(*mut Parser, *mut *const u8, *mut usize, Walk, Walk) -> i32,
+    pub handler: unsafe extern "C" fn(*const u8, usize, *mut Error) -> Handler,
+    pub ui_handler: unsafe extern "C" fn(*const u8, usize, *mut Error) -> UiHandler,
+    pub error: unsafe extern "C" fn(*mut Error, i32, *const u8),
+    pub key_error: unsafe extern "C" fn(i32, *const u8, usize) -> *mut u8,
+    pub redraw: Dispatch,
+    pub grid_line: UiDispatch,
+    pub line_size: *const usize,
+    pub line_chars: *mut *mut u32,
+    pub line_attrs: *mut *mut i32,
+    pub exception: i32,
+    pub validation: i32,
+    pub error_none: i32,
+    pub ext_shift: i32,
+    pub ext_max: i32,
+}
+unsafe extern "C" {
+    static reovim_unpacker_host: Host;
+}
+unsafe fn native_host() -> &'static Host {
+    unsafe { &reovim_unpacker_host }
+}
+fn nil() -> Object {
+    Object {
+        kind: 0,
+        data: ApiData { integer: 0 },
+    }
+}
+unsafe fn unsigned(t: Token) -> u64 {
+    unsafe { ((t.data.value.high as u64) << 32) | t.data.value.low as u64 }
+}
+unsafe fn signed(t: Token) -> i64 {
+    unsafe {
+        let bits = if t.len == 8 {
+            unsigned(t)
+        } else {
+            t.data.value.low as u64
+        };
+        let shift = 64 - t.len * 8;
+        ((bits << shift) as i64) >> shift
+    }
+}
+unsafe fn boolean(t: Token) -> bool {
+    unsafe { t.data.value.low != 0 || t.data.value.high != 0 }
+}
+unsafe fn floating(t: Token) -> f64 {
+    unsafe {
+        if t.len == 4 {
+            f32::from_bits(t.data.value.low) as f64
+        } else {
+            f64::from_bits(unsigned(t))
+        }
+    }
+}
+unsafe fn read(data: *mut *const u8, size: *mut usize, h: &Host) -> Result<Token, i32> {
+    unsafe {
+        let mut t = mem::zeroed();
+        let status = (h.token)(data, size, &mut t);
+        if status == 0 { Ok(t) } else { Err(status) }
+    }
+}
+unsafe fn next(
+    reader: *mut Reader,
+    data: *mut *const u8,
+    size: *mut usize,
+    h: &Host,
+) -> Result<Token, i32> {
+    unsafe {
+        let mut t = mem::zeroed();
+        let status = (h.read)(reader, data, size, &mut t);
+        if status == 0 { Ok(t) } else { Err(status) }
+    }
+}
+unsafe fn enter(parser: *mut Parser, node: *mut Node, h: &Host) {
+    unsafe {
+        let p = (*parser).data.pointer.cast::<Unpacker>();
+        let previous = node.sub(1);
+        let parent = if (*previous).position == usize::MAX {
+            ptr::null_mut()
+        } else {
+            previous
+        };
+        let mut result = ptr::null_mut::<Object>();
+        let mut key = ptr::null_mut::<String>();
+        if parent.is_null() {
+            result = ptr::addr_of_mut!((*p).result);
+        } else {
+            match (*parent).token.kind {
+                ARRAY => {
+                    let object = (*parent).data[0].pointer.cast::<Object>();
+                    result = (*object).data.array.items.add((*parent).position);
+                }
+                MAP => {
+                    let object = (*parent).data[0].pointer.cast::<Object>();
+                    let pair = (*object).data.dict.items.add((*parent).position);
+                    if (*parent).key_visited == 0 {
+                        (*pair).key = String {
+                            data: ptr::null_mut(),
+                            size: 0,
+                        };
+                        key = ptr::addr_of_mut!((*pair).key);
+                    }
+                    result = ptr::addr_of_mut!((*pair).value);
+                }
+                STR | BIN | EXT => assert_eq!((*node).token.kind, CHUNK),
+                _ => std::process::abort(),
+            }
+        }
+        let t = (*node).token;
+        match t.kind {
+            NIL => result.write(nil()),
+            BOOL => result.write(Object {
+                kind: 1,
+                data: ApiData {
+                    boolean: boolean(t),
+                },
+            }),
+            SINT => result.write(Object {
+                kind: 2,
+                data: ApiData { integer: signed(t) },
+            }),
+            UINT => result.write(Object {
+                kind: 2,
+                data: ApiData {
+                    integer: unsigned(t) as i64,
+                },
+            }),
+            FLOAT => result.write(Object {
+                kind: 3,
+                data: ApiData {
+                    floating: floating(t),
+                },
+            }),
+            STR | BIN => {
+                let data = reovim_arena_alloc(
+                    ptr::addr_of_mut!((*p).arena),
+                    t.len as usize + 1,
+                    false,
+                    h.allocation,
+                )
+                .cast::<u8>();
+                *data.add(t.len as usize) = 0;
+                let s = String {
+                    data,
+                    size: t.len as usize,
+                };
+                if !key.is_null() {
+                    key.write(s);
+                } else {
+                    result.write(Object {
+                        kind: 4,
+                        data: ApiData { string: s },
+                    });
+                }
+                (*node).data[0].pointer = data.cast();
+            }
+            EXT => {
+                result.write(nil());
+                (*node).data[0].pointer = result.cast();
+            }
+            CHUNK => {
+                assert!(!parent.is_null());
+                let pt = (*parent).token;
+                if matches!(pt.kind, STR | BIN) {
+                    ptr::copy_nonoverlapping(
+                        t.data.chunk,
+                        (*parent).data[0]
+                            .pointer
+                            .cast::<u8>()
+                            .add((*parent).position),
+                        t.len as usize,
+                    );
+                } else {
+                    let res = (*parent).data[0].pointer.cast::<Object>();
+                    let end = (*parent).position + t.len as usize;
+                    if end > 9 {
+                        res.write(nil());
+                        return;
+                    }
+                    ptr::copy_nonoverlapping(
+                        t.data.chunk,
+                        (*p).extension.as_mut_ptr().add((*parent).position),
+                        t.len as usize,
+                    );
+                    if end < pt.len as usize {
+                        return;
+                    }
+                    let mut buf = (*p).extension.as_ptr();
+                    let mut size = pt.len as usize;
+                    if let Ok(ext) = read(&mut buf, &mut size, h) {
+                        let kind = pt.data.extension;
+                        if ext.kind == UINT && (0..=h.ext_max).contains(&kind) {
+                            res.write(Object {
+                                kind: kind + h.ext_shift,
+                                data: ApiData {
+                                    integer: unsigned(ext) as i64,
+                                },
+                            });
+                            return;
+                        }
+                    }
+                    res.write(nil());
+                }
+            }
+            ARRAY => {
+                let count = t.len as usize;
+                let data = reovim_arena_alloc(
+                    ptr::addr_of_mut!((*p).arena),
+                    count * mem::size_of::<Object>(),
+                    true,
+                    h.allocation,
+                )
+                .cast();
+                result.write(Object {
+                    kind: 5,
+                    data: ApiData {
+                        array: Array {
+                            size: count,
+                            capacity: count,
+                            items: data,
+                        },
+                    },
+                });
+                (*node).data[0].pointer = result.cast();
+            }
+            MAP => {
+                let count = t.len as usize;
+                let data = reovim_arena_alloc(
+                    ptr::addr_of_mut!((*p).arena),
+                    count * mem::size_of::<ApiPair>(),
+                    true,
+                    h.allocation,
+                )
+                .cast();
+                result.write(Object {
+                    kind: 6,
+                    data: ApiData {
+                        dict: Dict {
+                            size: count,
+                            capacity: count,
+                            items: data,
+                        },
+                    },
+                });
+                (*node).data[0].pointer = result.cast();
+            }
+            _ => {}
+        }
+    }
+}
+unsafe extern "C" fn enter_native(parser: *mut Parser, node: *mut Node) {
+    unsafe {
+        enter(parser, node, native_host());
+    }
+}
+unsafe extern "C" fn nop(_parser: *mut Parser, _node: *mut Node) {}
+unsafe fn init(p: *mut Unpacker, h: &Host) {
+    unsafe {
+        (h.parser_init)(ptr::addr_of_mut!((*p).parser), 0);
+        (*p).parser.data.pointer = p.cast();
+        (h.reader_init)(ptr::addr_of_mut!((*p).reader));
+        (*p).unpack_error = Error {
+            kind: h.error_none,
+            message: ptr::null_mut(),
+        };
+        (*p).arena = Arena {
+            block: ptr::null_mut(),
+            position: 0,
+            size: 0,
+        };
+        (*p).has_line = false;
+    }
+}
+unsafe fn teardown(p: *mut Unpacker, h: &Host) {
+    unsafe {
+        let memory = reovim_arena_finish(ptr::addr_of_mut!((*p).arena), h.allocation);
+        reovim_arena_mem_free(memory, h.allocation);
+    }
+}
+unsafe fn unpack(
+    mut data: *const u8,
+    mut size: usize,
+    arena: *mut Arena,
+    error: *mut Error,
+    h: &Host,
+) -> Object {
+    unsafe {
+        // The mpack initializer clears its own nodes; only fields read by Object callbacks need initialization.
+        let mut storage = MaybeUninit::<Unpacker>::uninit();
+        let p = storage.as_mut_ptr();
+        (h.parser_init)(ptr::addr_of_mut!((*p).parser), 0);
+        (*p).parser.data.pointer = p.cast();
+        ptr::copy_nonoverlapping(arena, ptr::addr_of_mut!((*p).arena), 1);
+        (*p).result = nil();
+        let status = (h.parse)(
+            ptr::addr_of_mut!((*p).parser),
+            &mut data,
+            &mut size,
+            enter_native,
+            nop,
+        );
+        ptr::copy_nonoverlapping(ptr::addr_of!((*p).arena), arena, 1);
+        let message = match status {
+            3 => Some(c"object was too deep to unpack"),
+            1 => Some(c"incomplete msgpack string"),
+            2 => Some(c"invalid msgpack string"),
+            0 if size != 0 => Some(c"trailing data in msgpack string"),
+            _ => None,
+        };
+        if let Some(m) = message {
+            (h.error)(error, h.exception, m.as_ptr().cast());
+        }
+        (*p).result
+    }
+}
+unsafe fn header(p: *mut Unpacker, h: &Host) -> bool {
+    unsafe {
+        assert_eq!((*p).unpack_error.kind, h.error_none);
+        let mut data = (*p).data;
+        let mut size = (*p).size;
+        let reader = ptr::addr_of_mut!((*p).reader);
+        let parsed = (|| -> Result<(), i32> {
+            let t = next(reader, &mut data, &mut size, h)?;
+            if t.kind != ARRAY || !(3..=4).contains(&t.len) {
+                return Err(0);
+            }
+            let count = t.len;
+            let t = next(reader, &mut data, &mut size, h)?;
+            if t.kind != UINT {
+                return Err(0);
+            }
+            let kind = unsigned(t) as u32;
+            if if count == 3 { kind != 2 } else { kind >= 2 } {
+                return Err(0);
+            }
+            (*p).kind = kind as i32;
+            (*p).request = 0;
+            if kind != 2 {
+                let t = next(reader, &mut data, &mut size, h)?;
+                if t.kind != UINT {
+                    return Err(0);
+                }
+                (*p).request = unsigned(t) as u32;
+            }
+            if kind != 1 {
+                let mut t = next(reader, &mut data, &mut size, h)?;
+                if !matches!(t.kind, STR | BIN) || t.len > 100 {
+                    return Err(0);
+                }
+                (*p).method_len = t.len as usize;
+                if (*p).method_len > 0 {
+                    t = next(reader, &mut data, &mut size, h)?;
+                    assert_eq!(t.kind, CHUNK);
+                }
+                if (t.len as usize) < (*p).method_len {
+                    return Err(1);
+                }
+                (*p).handler = (h.handler)(
+                    if t.len == 0 {
+                        c"".as_ptr().cast()
+                    } else {
+                        t.data.chunk
+                    },
+                    t.len as usize,
+                    ptr::addr_of_mut!((*p).unpack_error),
+                );
+            }
+            Ok(())
+        })();
+        match parsed {
+            Ok(()) => {
+                (*p).data = data;
+                (*p).size = size;
+                true
+            }
+            Err(1) => {
+                (h.reader_init)(reader);
+                false
+            }
+            Err(_) => {
+                (h.error)(
+                    ptr::addr_of_mut!((*p).unpack_error),
+                    h.validation,
+                    c"failed to decode msgpack".as_ptr().cast(),
+                );
+                (*p).state = -1;
+                false
+            }
+        }
+    }
+}
+// Token reads advance only the local cursor; each state commits the original checkpoints.
+unsafe fn typed(data: *mut *const u8, size: *mut usize, kind: i32, h: &Host) -> Result<Token, i32> {
+    unsafe {
+        let t = read(data, size, h)?;
+        if t.kind == kind || (kind == STR && t.kind == BIN) || (kind == SINT && t.kind == UINT) {
+            Ok(t)
+        } else {
+            Err(2)
+        }
+    }
+}
+unsafe fn redraw(p: *mut Unpacker, h: &Host) -> bool {
+    unsafe {
+        let mut data = (*p).data;
+        let mut size = (*p).size;
+        let g = ptr::addr_of_mut!((*p).line);
+        let parsed = (|| -> Result<(), i32> {
+            if (*p).state == 10 {
+                (*p).events = typed(&mut data, &mut size, ARRAY, h)?.len as i32;
+            }
+            if matches!((*p).state, 10 | 11) {
+                (*p).calls = typed(&mut data, &mut size, ARRAY, h)?.len as i32;
+                let old = (*p).calls;
+                (*p).calls = old.wrapping_sub(1);
+                if old == 0 {
+                    return Err(2);
+                }
+                let t = typed(&mut data, &mut size, STR, h)?;
+                if t.len as usize > size {
+                    return Err(1);
+                }
+                (*p).ui = (h.ui_handler)(data, t.len as usize, ptr::null_mut());
+                data = data.add(t.len as usize);
+                size -= t.len as usize;
+                (*p).events = (*p).events.wrapping_sub(1);
+                (*p).data = data;
+                (*p).size = size;
+                if !(*p)
+                    .ui
+                    .function
+                    .is_some_and(|f| ptr::fn_addr_eq(f, h.grid_line))
+                {
+                    (*p).state = 12;
+                    return Ok(());
+                }
+                (*p).state = 14;
+                (*p).arena = Arena {
+                    block: ptr::null_mut(),
+                    position: 0,
+                    size: 0,
+                };
+            }
+            if (*p).state == 14 {
+                if typed(&mut data, &mut size, ARRAY, h)?.len as i32 != 5 {
+                    return Err(2);
+                }
+                for i in 0..3 {
+                    (*g).args[i] = typed(&mut data, &mut size, UINT, h)?.data.value.low as i32;
+                }
+                (*g).count = typed(&mut data, &mut size, ARRAY, h)?.len as i32;
+                (*g).cell = 0;
+                (*g).column = 0;
+                (*g).attr = -1;
+                (*p).data = data;
+                (*p).size = size;
+                (*p).state = 15;
+            }
+            if (*p).state == 15 {
+                while (*g).cell != (*g).count {
+                    assert!((*g).cell < (*g).count);
+                    let count = typed(&mut data, &mut size, ARRAY, h)?.len as i32;
+                    if !(1..=3).contains(&count) {
+                        return Err(2);
+                    }
+                    let t = typed(&mut data, &mut size, STR, h)?;
+                    if t.len as usize > size {
+                        return Err(1);
+                    }
+                    let cell = data;
+                    let len = t.len as usize;
+                    data = data.add(len);
+                    size -= len;
+                    if count >= 2 {
+                        (*g).attr = typed(&mut data, &mut size, SINT, h)?.data.value.low as i32;
+                    }
+                    let repeat = if count >= 3 {
+                        typed(&mut data, &mut size, UINT, h)?.data.value.low as i32
+                    } else {
+                        1
+                    };
+                    (*g).clear = 0;
+                    if (*g).cell == (*g).count - 1 && len == 1 && *cell == b' ' && repeat > 1 {
+                        (*g).clear = repeat;
+                    } else {
+                        let sc = schar_from_buf(cell, len, &*h.grid);
+                        for _ in 0..repeat {
+                            if (*g).column >= *h.line_size as i32 {
+                                return Err(2);
+                            }
+                            (*h.line_chars).add((*g).column as usize).write(sc);
+                            (*h.line_attrs).add((*g).column as usize).write((*g).attr);
+                            (*g).column += 1;
+                        }
+                    }
+                    (*p).data = data;
+                    (*p).size = size;
+                    (*g).cell += 1;
+                }
+                (*p).state = 16;
+            }
+            if (*p).state == 16 {
+                (*g).wrap = boolean(typed(&mut data, &mut size, BOOL, h)?);
+                (*p).data = data;
+                (*p).size = size;
+                return Ok(());
+            }
+            if (*p).state == 12 {
+                return Ok(());
+            }
+            std::process::abort();
+        })();
+        match parsed {
+            Ok(()) => true,
+            Err(1) => false,
+            Err(_) => {
+                (*p).state = -1;
+                false
+            }
+        }
+    }
+}
+unsafe fn advance(p: *mut Unpacker, h: &Host) -> bool {
+    unsafe {
+        assert!((*p).state >= 0);
+        (*p).has_line = false;
+        if (*p).state == 0 {
+            if !header(p, h) {
+                return false;
+            }
+            if (*p).kind == 2
+                && (*p)
+                    .handler
+                    .function
+                    .is_some_and(|f| ptr::fn_addr_eq(f, h.redraw))
+            {
+                (*p).kind = 3;
+                (*p).state = 10;
+            } else {
+                (*p).state = if (*p).kind == 1 { 1 } else { 2 };
+                (*p).arena = Arena {
+                    block: ptr::null_mut(),
+                    position: 0,
+                    size: 0,
+                };
+            }
+        }
+        let mut ready = false;
+        if (*p).state >= 10 && (*p).state != 13 {
+            if !redraw(p, h) {
+                return false;
+            }
+            if (*p).state == 16 {
+                (*p).has_line = true;
+                ready = true;
+            } else {
+                assert_eq!((*p).state, 12);
+                (*p).arena = Arena {
+                    block: ptr::null_mut(),
+                    position: 0,
+                    size: 0,
+                };
+                (*p).state = 13;
+            }
+        }
+        loop {
+            if !ready {
+                let status = (h.parse)(
+                    ptr::addr_of_mut!((*p).parser),
+                    ptr::addr_of_mut!((*p).data),
+                    ptr::addr_of_mut!((*p).size),
+                    enter_native,
+                    nop,
+                );
+                if status == 1 {
+                    return false;
+                }
+                if status != 0 {
+                    (h.error)(
+                        ptr::addr_of_mut!((*p).unpack_error),
+                        h.validation,
+                        c"failed to parse msgpack".as_ptr().cast(),
+                    );
+                    (*p).state = -1;
+                    return false;
+                }
+            }
+            match (*p).state {
+                1 => {
+                    (*p).error = (*p).result;
+                    (*p).state = 2;
+                    ready = false;
+                    continue;
+                }
+                2 => (*p).state = 0,
+                13 | 16 => {
+                    (*p).calls = (*p).calls.wrapping_sub(1);
+                    (*p).state = if (*p).calls > 0 {
+                        if (*p).state == 16 { 14 } else { 12 }
+                    } else if (*p).events > 0 {
+                        11
+                    } else {
+                        0
+                    };
+                }
+                _ => std::process::abort(),
+            }
+            return true;
+        }
+    }
+}
+unsafe fn string(data: *mut *const u8, size: *mut usize, h: &Host) -> String {
+    unsafe {
+        let mut cursor = *data;
+        let mut remaining = *size;
+        if let Ok(t) = read(&mut cursor, &mut remaining, h)
+            && matches!(t.kind, STR | BIN)
+            && remaining >= t.len as usize
+        {
+            *data = cursor.add(t.len as usize);
+            *size = remaining - t.len as usize;
+            return String {
+                data: cursor.cast_mut(),
+                size: t.len as usize,
+            };
+        }
+        String {
+            data: ptr::null_mut(),
+            size: 0,
+        }
+    }
+}
+unsafe fn array(data: *mut *const u8, size: *mut usize, h: &Host) -> isize {
+    unsafe {
+        match read(data, size, h) {
+            Ok(t) if t.kind == ARRAY => t.len as isize,
+            _ => -1,
+        }
+    }
+}
+unsafe fn integer_token(t: Token, result: *mut i64, _h: &Host) -> bool {
+    unsafe {
+        match t.kind {
+            UINT => {
+                *result = unsigned(t) as i64;
+                true
+            }
+            SINT => {
+                *result = signed(t);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+unsafe fn integer(data: *mut *const u8, size: *mut usize, result: *mut i64, h: &Host) -> bool {
+    unsafe {
+        match read(data, size, h) {
+            Ok(t) => integer_token(t, result, h),
+            Err(_) => false,
+        }
+    }
+}
+unsafe fn skip(data: *mut *const u8, size: *mut usize, h: &Host) -> i32 {
+    unsafe {
+        // mpack_parser_init initializes the parser and its complete node storage.
+        let mut storage = MaybeUninit::<Parser>::uninit();
+        let parser = storage.as_mut_ptr();
+        (h.parser_init)(parser, 0);
+        (h.parse)(parser, data, size, nop, nop)
+    }
+}
+fn capacity(mut n: usize) -> usize {
+    n = n.wrapping_sub(1);
+    for shift in [1, 2, 4, 8, 16] {
+        n |= n >> shift;
+    }
+    n.wrapping_add(1)
+}
+unsafe fn append(ad: *mut Bytes, data: *const u8, len: usize, h: &Host) {
+    unsafe {
+        if len == 0 {
+            return;
+        }
+        let needed = (*ad).size + len;
+        if (*ad).capacity < needed {
+            (*ad).capacity = capacity(needed);
+            (*ad).items = reovim_xrealloc((*ad).items.cast(), (*ad).capacity, h.allocation).cast();
+        }
+        ptr::copy_nonoverlapping(data, (*ad).items.add((*ad).size), len);
+        (*ad).size += len;
+    }
+}
+unsafe fn additional(ad: *mut Bytes, data: *const u8, size: usize, h: &Host) {
+    unsafe {
+        if (*ad).size == 0 {
+            append(ad, [0u8; 8].as_ptr(), 8, h);
+        }
+        let header = (*ad).items.cast::<u32>();
+        header.write(header.read().wrapping_add(1));
+        header
+            .add(1)
+            .write(header.add(1).read().wrapping_add(size as u32));
+        append(ad, data, size, h);
+    }
+}
+unsafe fn keydict(
+    value: *mut c_void,
+    hash: Hash,
+    ad: *mut Bytes,
+    data: *mut *const u8,
+    size: *mut usize,
+    error: *mut *mut u8,
+    h: &Host,
+) -> bool {
+    unsafe {
+        let count = match read(data, size, h) {
+            Ok(t) if t.kind == MAP => t.len as usize,
+            _ => {
+                *error = reovim_xstrdup(c"is not a dict".as_ptr().cast(), h.allocation);
+                return false;
+            }
+        };
+        for _ in 0..count {
+            let begin = *data;
+            let key = string(data, size, h);
+            if key.data.is_null() {
+                *error = reovim_xstrdup(
+                    c"has key value which is not a string".as_ptr().cast(),
+                    h.allocation,
+                );
+                return false;
+            }
+            if key.size == 0 {
+                *error = reovim_xstrdup(c"has empty key".as_ptr().cast(), h.allocation);
+                return false;
+            }
+            let field = hash(key.data, key.size);
+            if field.is_null() {
+                if skip(data, size, h) != 0 {
+                    return false;
+                }
+                if !ad.is_null() {
+                    additional(ad, begin, (*data).offset_from(begin) as usize, h);
+                }
+                continue;
+            }
+            assert!((0..64).contains(&(*field).index));
+            let flag = 1u64 << (*field).index;
+            let mask = value.cast::<u64>();
+            if mask.read() & flag != 0 {
+                *error = reovim_xstrdup(c"duplicate key".as_ptr().cast(), h.allocation);
+                return false;
+            }
+            mask.write(mask.read() | flag);
+            let mem = value.cast::<u8>().add((*field).offset);
+            let invalid = match (*field).kind {
+                1 => {
+                    if *size == 0 || **data & 0xfe != 0xc2 {
+                        Some(0)
+                    } else {
+                        mem.cast::<bool>().write(**data & 1 != 0);
+                        *data = (*data).add(1);
+                        *size -= 1;
+                        None
+                    }
+                }
+                2 => {
+                    if integer(data, size, mem.cast(), h) {
+                        None
+                    } else {
+                        Some(1)
+                    }
+                }
+                4 => {
+                    let val = string(data, size, h);
+                    if val.data.is_null() {
+                        Some(2)
+                    } else {
+                        mem.cast::<String>().write(val);
+                        None
+                    }
+                }
+                -1 => {
+                    let count = array(data, size, h);
+                    if count < 0 {
+                        Some(3)
+                    } else {
+                        let a = mem.cast::<Strings>();
+                        let needed = (*a).size + count as usize;
+                        if (*a).capacity < needed {
+                            (*a).capacity = capacity(needed);
+                            (*a).items = reovim_xrealloc(
+                                (*a).items.cast(),
+                                (*a).capacity * mem::size_of::<String>(),
+                                h.allocation,
+                            )
+                            .cast();
+                        }
+                        let mut bad = false;
+                        for _ in 0..count {
+                            let item = string(data, size, h);
+                            if item.data.is_null() {
+                                bad = true;
+                                break;
+                            }
+                            if (*a).size == (*a).capacity {
+                                (*a).capacity = if (*a).capacity == 0 {
+                                    8
+                                } else {
+                                    (*a).capacity * 2
+                                };
+                                (*a).items = reovim_xrealloc(
+                                    (*a).items.cast(),
+                                    (*a).capacity * mem::size_of::<String>(),
+                                    h.allocation,
+                                )
+                                .cast();
+                            }
+                            (*a).items.add((*a).size).write(item);
+                            (*a).size += 1;
+                        }
+                        if bad { Some(4) } else { None }
+                    }
+                }
+                _ => std::process::abort(),
+            };
+            if let Some(kind) = invalid {
+                *error = (h.key_error)(kind, key.data, key.size);
+                return false;
+            }
+        }
+        true
+    }
+}
+macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+ /// # Safety
+ /// Native layouts, parser callbacks, arena/borrowed input and field ownership obey the original contract.
+ #[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
+}}
+export!(reovim_unpack,unpack,(data:*const u8,size:usize,arena:*mut Arena,error:*mut Error)->Object);
+export!(reovim_unpacker_api_parse_enter,enter,(parser:*mut Parser,node:*mut Node)->());
+export!(reovim_unpacker_init,init,(p:*mut Unpacker)->());
+export!(reovim_unpacker_teardown,teardown,(p:*mut Unpacker)->());
+export!(reovim_unpacker_parse_header,header,(p:*mut Unpacker)->bool);
+export!(reovim_unpacker_advance,advance,(p:*mut Unpacker)->bool);
+export!(reovim_unpacker_parse_redraw,redraw,(p:*mut Unpacker)->bool);
+export!(reovim_unpack_string,string,(data:*mut *const u8,size:*mut usize)->String);
+export!(reovim_unpack_array,array,(data:*mut *const u8,size:*mut usize)->isize);
+export!(reovim_unpack_integer,integer,(data:*mut *const u8,size:*mut usize,result:*mut i64)->bool);
+export!(reovim_unpack_uint_or_sint,integer_token,(token:Token,result:*mut i64)->bool);
+export!(reovim_unpack_skip,skip,(data:*mut *const u8,size:*mut usize)->i32);
+export!(reovim_unpacker_push_additional_data,additional,(ad:*mut Bytes,data:*const u8,size:usize)->());
+export!(reovim_unpack_keydict,keydict,(value:*mut c_void,hash:Hash,ad:*mut Bytes,data:*mut *const u8,size:*mut usize,error:*mut *mut u8)->bool);
+/// # Safety
+/// Callback ABI matches Native mpack nodes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_unpacker_api_parse_exit(
+    parser: *mut Parser,
+    node: *mut Node,
+    _h: *const Host,
+) {
+    unsafe {
+        nop(parser, node);
+    }
+}
+/// # Safety
+/// Callback ABI matches Native mpack nodes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_unpacker_parse_nop(
+    parser: *mut Parser,
+    node: *mut Node,
+    _h: *const Host,
+) {
+    unsafe {
+        nop(parser, node);
+    }
+}
+crate::foundations::layout!(
+    reovim_unpacker_layout,
+    Token { kind, len, data },
+    Reader {
+        pending,
+        token,
+        position,
+        length,
+        passthrough
+    },
+    Node {
+        token,
+        position,
+        key_visited,
+        data
+    },
+    Parser {
+        data,
+        size,
+        capacity,
+        status,
+        exiting,
+        reader,
+        nodes
+    },
+    Handler {
+        name,
+        function,
+        fast,
+        allocated
+    },
+    UiHandler { name, function },
+    GridEvent {
+        args,
+        cell,
+        count,
+        column,
+        attr,
+        clear,
+        wrap
+    },
+    Unpacker {
+        parser,
+        reader,
+        data,
+        size,
+        extension,
+        state,
+        kind,
+        request,
+        method_len,
+        handler,
+        error,
+        result,
+        unpack_error,
+        arena,
+        events,
+        calls,
+        ui,
+        line,
+        has_line
+    },
+    Bytes {
+        size,
+        capacity,
+        items
+    },
+    Strings {
+        size,
+        capacity,
+        items
+    },
+    Field {
+        name,
+        offset,
+        kind,
+        index,
+        highlight
+    },
+    Host {
+        allocation,
+        grid,
+        parser_init,
+        reader_init,
+        read,
+        token,
+        parse,
+        handler,
+        ui_handler,
+        error,
+        key_error,
+        redraw,
+        grid_line,
+        line_size,
+        line_chars,
+        line_attrs,
+        exception,
+        validation,
+        error_none,
+        ext_shift,
+        ext_max
+    }
+);

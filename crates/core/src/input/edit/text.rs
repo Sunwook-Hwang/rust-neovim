@@ -32,8 +32,8 @@ pub struct InsertTextHost {
     pub indent: *const crate::value::indent::IndentEditHost,
     pub copy_beep: u32,
     pub text_width_offset: usize,
-    pub scroll_down: unsafe extern "C" fn(),
-    pub scroll_up: unsafe extern "C" fn(),
+
+
     pub alphanumeric: unsafe extern "C" fn(i32) -> bool,
     pub clear_show: unsafe extern "C" fn(),
 }
@@ -275,18 +275,18 @@ pub struct CharacterSizeContext {
 text!(reovim_ins_copychar,(line_number:i32)->i32,h,{
  let c=&*h.controller;let l=&*c.lifecycle;let a=&*l.arrow;let e=&*a.edit;let ui=&*h.ui;let b=&*e.buffers;
  if line_number<1||line_number>*super::buffer(e).add(a.line_count_offset).cast::<i32>(){(*c.movement).beep(h.copy_beep);return 0;}
- (ui.validate_virtual)(*b.current_window);let target= *(*b.current_window).cast::<u8>().add(ui.virtual_column).cast::<i32>();
+ ui.validate_virtual(*b.current_window);let target= *(*b.current_window).cast::<u8>().add(ui.virtual_column).cast::<i32>();
  let line=crate::storage::memline::reovim_ml_get(line_number,(*h.changes).memline);
  let mut ci=crate::render::char_info(line);
  // Character-size state is local and is unused when no column traversal occurs.
  if target>0&&*ci.ptr!=0{
  // Native init_size owns field initialization; the raw storage is never a Rust value.
  let mut context=core::mem::MaybeUninit::<CharacterSizeContext>::uninit();let raw=context.as_mut_ptr().cast();let cursor=&*(*h.indent).cursor;
- let typ=(cursor.init_size)(raw,*b.current_window,line_number,line);let mut column=0;
+ let typ=cursor.init_size(raw,*b.current_window,line_number,line);let mut column=0;
  while column<target&&*ci.ptr!=0{
   // The fast Native path has no decoration/wrapping head for non-tab ASCII.
   // Read its live character table directly instead of a Rust -> C -> Rust round trip.
-  column+=if typ&&*ci.ptr<128&&*ci.ptr!=9{i32::from(*(*h.text).chartab.add(*ci.ptr as usize)&7)}else{(cursor.char_size)(typ,column,ci.ptr,ci.chr.value,raw).width};if column>target{break;}
+  column+=if typ&&*ci.ptr<128&&*ci.ptr!=9{i32::from(*(*h.text).chartab.add(*ci.ptr as usize)&7)}else{cursor.char_size(typ,column,ci.ptr,ci.chr.value,raw).width};if column>target{break;}
   let next=ci.ptr.add(ci.chr.len as usize);ci=if *next<0x80{crate::render::char_info(next)}else{crate::render::reovim_utfc_next_direct(ci,cursor.breaks,*(*cursor.mbyte).arabic!=0&&*(*cursor.mbyte).bidi==0)};
  }
  }
@@ -295,7 +295,7 @@ text!(reovim_ins_copychar,(line_number:i32)->i32,h,{
 text!(reovim_ins_ctrl_ey,(typed:i32)->i32,h,{
  let c=&*h.controller;let l=&*c.lifecycle;let a=&*l.arrow;let e=&*a.edit;let b=&*e.buffers;let m=&*c.movement;let mut character=typed;
  if crate::input::complete::tail::reovim_ctrl_x_mode_scroll(c.completion){
-  if character==25{(h.scroll_down)();}else{(h.scroll_up)();}m.redraw(*b.current_window,m.redraw_valid);
+  if character==25{h.scroll_down();}else{h.scroll_up();}m.redraw(*b.current_window,m.redraw_valid);
  }else{
   character=reovim_ins_copychar((*super::cursor(e)).line+if character==25{-1}else{1},h);
   if character!=0{
@@ -318,3 +318,10 @@ text!(reovim_ins_shift,(character:i32,last:i32)->(),h,{
  if *p!=0{*l.auto_indent=false;}}
  *l.smart_indent=false;*l.can_smart=false;*l.can_smart_back=false;*e.cindent=false;
 });
+
+impl InsertTextHost {
+    #[inline]
+    pub(crate) unsafe fn scroll_down(&self) { unsafe { let e=&*(*(*(*self.controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::scroll::reovim_scrolldown_clamp((*v).scroll) } }
+    #[inline]
+    pub(crate) unsafe fn scroll_up(&self) { unsafe { let e=&*(*(*(*self.controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::scroll::reovim_scrollup_clamp((*v).scroll) } }
+}

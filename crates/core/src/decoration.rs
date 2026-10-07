@@ -80,7 +80,7 @@ pub struct ProviderHost {
     pub free_object: unsafe extern "C" fn(ApiObject),
     pub free_array: unsafe extern "C" fn(ApiArray),
     pub reserve: unsafe extern "C" fn(usize) -> *mut Provider,
-    pub validate_botline: unsafe extern "C" fn(*mut c_void),
+
     pub decorations: *const DecorationHost,
     pub highlight: *const crate::highlight::core::Host,
 }
@@ -316,7 +316,7 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(
         let h = &*host;
         debug_assert!(*h.current_end == 0 && *h.future_begin == *h.ranges_size as i32);
         if (*h.providers).size > 0 {
-            (h.validate_botline)(window);
+            h.validate_botline(window);
         }
         let buffer = load::<*mut c_void>(window, h.win_buffer);
         let bottom = load::<i32>(window, h.win_botline).min(load::<i32>(buffer, h.buf_lines));
@@ -706,7 +706,7 @@ pub struct DecorationHost {
     pub buf_sign_count: usize,
     pub buf_sign_max: usize,
     pub views: *const crate::storage::change::views::ViewHost,
-    pub changed_window: unsafe extern "C" fn(*mut c_void),
+
     pub sign_meta: unsafe extern "C" fn(*mut c_void) -> u32,
     pub buf_marktree: usize,
     pub win_conceallevel: usize,
@@ -1036,7 +1036,7 @@ unsafe fn redraw_sign(
             let mut window = *w.first_win;
             while !window.is_null() {
                 if load::<*mut c_void>(window, w.win_buffer) == buffer {
-                    (h.changed_window)(window);
+                    h.changed_window(window);
                 }
                 window = load(window, w.win_next);
             }
@@ -2932,7 +2932,6 @@ pub unsafe extern "C" fn reovim_render_layout_providerhost(
         core::mem::offset_of!(ProviderHost, free_object),
         core::mem::offset_of!(ProviderHost, free_array),
         core::mem::offset_of!(ProviderHost, reserve),
-        core::mem::offset_of!(ProviderHost, validate_botline),
         core::mem::offset_of!(ProviderHost, decorations),
         core::mem::offset_of!(ProviderHost, highlight),
     ];
@@ -2971,7 +2970,6 @@ pub unsafe extern "C" fn reovim_render_layout_decorationhost(
         core::mem::offset_of!(DecorationHost, buf_sign_count),
         core::mem::offset_of!(DecorationHost, buf_sign_max),
         core::mem::offset_of!(DecorationHost, views),
-        core::mem::offset_of!(DecorationHost, changed_window),
         core::mem::offset_of!(DecorationHost, sign_meta),
         core::mem::offset_of!(DecorationHost, buf_marktree),
         core::mem::offset_of!(DecorationHost, win_conceallevel),
@@ -3297,4 +3295,14 @@ unsafe fn provider_call(reference: i32, name: *const u8, args: ApiArray, multi: 
     unsafe { crate::lua::converter::executor::reovim_lua_call_ref(reference, name, args,
         if multi { 3 } else { 1 }, core::ptr::null_mut(), error,
         (*(*(*(*h.decorations).screen).messages).ui).lua_runtime) }
+}
+
+impl DecorationHost {
+    #[inline]
+    pub(crate) unsafe fn changed_window(&self, a0: *mut c_void) { unsafe { let v=(*(*self.windows).mouse).viewport; crate::cursor::viewport::reovim_changed_window_setting(a0, v) } }
+}
+
+impl ProviderHost {
+    #[inline]
+    pub(crate) unsafe fn validate_botline(&self, a0: *mut c_void) { unsafe { let v=(*(*(*self.decorations).windows).mouse).viewport; crate::cursor::viewport::reovim_validate_botline_win(a0, v) } }
 }

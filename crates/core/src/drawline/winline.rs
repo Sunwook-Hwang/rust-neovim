@@ -17,10 +17,7 @@ pub struct Host {
     pub namespace_fast: *const i32,
     pub visual_attr: i32,
     pub search_attr: i32,
-    pub columns: unsafe extern "C" fn(*mut c_void, *mut Position, *mut i32, *mut i32, *mut i32),
-    pub virtual_columns:
-        unsafe extern "C" fn(*mut c_void, *mut Position, *mut i32, *mut i32, *mut i32),
-    pub cursor_block: unsafe extern "C" fn(bool) -> bool,
+
     pub list_offsets: [usize; 9],
     pub need_cap: unsafe extern "C" fn(*mut c_void, i32, i32) -> bool,
     pub spell_cat: unsafe extern "C" fn(*mut u8, *mut u8, i32),
@@ -167,7 +164,7 @@ pub unsafe extern "C-unwind" fn reovim_winline_visual(
                     if mode == b'V' as i32 {
                         (*line).from_column = 0;
                     } else {
-                        (h.virtual_columns)(
+                        h.virtual_columns(
                             w,
                             top,
                             &mut (*line).from_column,
@@ -188,7 +185,7 @@ pub unsafe extern "C-unwind" fn reovim_winline_visual(
                     } else {
                         let mut p = *bottom;
                         if **cursor.selection == b'e' {
-                            (h.virtual_columns)(
+                            h.virtual_columns(
                                 w,
                                 &mut p,
                                 &mut (*line).to_column,
@@ -196,7 +193,7 @@ pub unsafe extern "C-unwind" fn reovim_winline_visual(
                                 ptr::null_mut(),
                             );
                         } else {
-                            (h.virtual_columns)(
+                            h.virtual_columns(
                                 w,
                                 &mut p,
                                 ptr::null_mut(),
@@ -208,7 +205,7 @@ pub unsafe extern "C-unwind" fn reovim_winline_visual(
                     }
                 }
             }
-            if !*h.highlight_match && in_current && (h.cursor_block)(**cursor.selection == b'e') {
+            if !*h.highlight_match && in_current && h.cursor_block(**cursor.selection == b'e') {
                 (*out).no_invert = true;
             }
             if (*line).from_column >= 0 {
@@ -225,7 +222,7 @@ pub unsafe extern "C-unwind" fn reovim_winline_visual(
             let current = *windows.current_win;
             let p = field::<Position>(current, windows.win_cursor);
             if n == (*p).line {
-                (h.columns)(
+                h.columns(
                     current,
                     p,
                     &mut (*line).from_column,
@@ -244,7 +241,7 @@ pub unsafe extern "C-unwind" fn reovim_winline_visual(
                     col: *h.search_end,
                     extra: 0,
                 };
-                (h.columns)(
+                h.columns(
                     *windows.current_win,
                     &mut p,
                     &mut (*line).to_column,
@@ -514,7 +511,7 @@ pub unsafe extern "C" fn reovim_winline_finish_row(
                 l.attention_highlight,
                 screen,
             );
-            (screen.set_empty_rows)(w, (*line).row);
+            screen.set_empty_rows(w, (*line).row);
             (*line).row = end_row;
         }
         if (*line).row == end_row {
@@ -592,12 +589,12 @@ pub unsafe extern "C-unwind" fn reovim_winline_viewport(
             let text = (*out).text;
             let mut previous = (*out).position;
             let mut size = crate::cursor::CharSize { width: 0, head: 0 };
-            let kind = (cursor.init_size)(context, w, (*line).line, text);
+            let kind = cursor.init_size(context, w, (*line).line, text);
             *field::<i32>(context, h.size_max_head) = start;
             let mut column = (*line).virtual_column;
             let mut ci = crate::render::char_info((*out).position);
             while column < start {
-                size = (cursor.char_size)(kind, column, ci.ptr, ci.chr.value, context);
+                size = cursor.char_size(kind, column, ci.ptr, ci.chr.value, context);
                 column += size.width;
                 previous = ci.ptr;
                 if *previous == 0 {
@@ -768,7 +765,7 @@ pub unsafe extern "C" fn reovim_winline_highlights(
             (*status).signs = (*line).sign_attributes.as_mut_ptr();
             (*status).line = n;
             (*status).fold = (*line).fold;
-            (*status).width = (l.column_offset)(w) - i32::from(w == *h.command_window);
+            (*status).width = l.column_offset(w) - i32::from(w == *h.command_window);
             (*status).sign_cursorline = if cursorline() {
                 (*line).sign_cursorline_attribute
             } else {
@@ -1806,4 +1803,16 @@ pub unsafe extern "C" fn reovim_winline_conceal(
             host,
         );
     }
+}
+
+impl Host {
+    #[inline]
+    pub(crate) unsafe fn columns(&self, a0: *mut c_void, a1: *mut Position, a2: *mut i32, a3: *mut i32, a4: *mut i32) { unsafe { let v=(*(*(*self.lines).windows).mouse).viewport; crate::cursor::plines::reovim_getvcol(a0, a1, a2, a3, a4, (*v).text) } }
+    #[inline]
+    pub(crate) unsafe fn virtual_columns(&self, a0: *mut c_void, a1: *mut Position, a2: *mut i32, a3: *mut i32, a4: *mut i32) { unsafe { let v=(*(*(*self.lines).windows).mouse).viewport; crate::cursor::plines::reovim_getvvcol(a0, a1, a2, a3, a4, (*v).text) } }
+}
+
+impl Host {
+    #[inline]
+    pub(crate) unsafe fn cursor_block(&self, a0: bool) -> bool { unsafe { crate::cursor::shape::reovim_cursor_is_block_during_visual(a0,(*(*(*(*self.lines).screen).messages).ui).shape) } }
 }

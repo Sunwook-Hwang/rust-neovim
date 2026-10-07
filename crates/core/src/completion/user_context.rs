@@ -40,7 +40,7 @@ pub unsafe extern "C" fn reovim_find_ucmd(
         let mut found = false;
         let mut possible = false;
         let mut ambiguous_local = false;
-        let mut array = (registry.local)();
+        let mut array = registry.local();
         loop {
             let global = array == registry.global;
             let mut j = 0;

@@ -33,6 +33,7 @@ fn update_cells(
         vcols[start..end].copy_from_slice(&next_vcols[start..end]);
         return delta;
     }
+    vcols[start..end].copy_from_slice(&next_vcols[start..end]);
     let mut col = start;
     while col < end {
         let wide = col + 1 < end && next_chars[col + 1] == 0;
@@ -55,10 +56,6 @@ fn update_cells(
                 chars[col + 1] = 0;
                 attrs[col + 1] = next_attrs[col];
             }
-        }
-        vcols[col] = next_vcols[col];
-        if wide {
-            vcols[col + 1] = next_vcols[col + 1];
         }
         col += cells;
     }

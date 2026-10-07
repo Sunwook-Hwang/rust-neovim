@@ -13,7 +13,7 @@ pub struct RedrawHost {
     pub needed: *const i32,
     pub command_flags: [*const bool; 3],
     pub error_display: *mut bool,
-    pub cursor_want: unsafe extern "C" fn(),
+
     pub prepare: unsafe extern "C" fn(*mut AutoCommandSave, *mut c_void),
     pub restore: unsafe extern "C" fn(*mut AutoCommandSave),
 }
@@ -93,7 +93,7 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, host: *const RedrawHost)
             if h.syntax(*b.current_window) && *h.needed != 0 {
                 h.screen();
             }
-            (h.cursor_want)();
+            h.cursor_want();
             super::controller::reovim_ins_apply_autocmds(h.events[0], c);
             *h.last_window = *b.current_window;
             *h.last_position = *cursor(e);
@@ -160,4 +160,9 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, host: *const RedrawHost)
         c.set_cursor();
         *h.error_display = false;
     }
+}
+
+impl RedrawHost {
+    #[inline]
+    pub(crate) unsafe fn cursor_want(&self) { unsafe { let e=&*(*(*(*(*self.text).controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::reovim_update_curswant(v) } }
 }

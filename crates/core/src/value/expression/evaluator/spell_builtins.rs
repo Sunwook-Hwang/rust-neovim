@@ -2,6 +2,7 @@
 use super::*;
 #[repr(C)]
 pub struct SpellBuiltinHost {
+    pub cursor_owner: *const crate::cursor::CursorHost,
     evaluator: *const EvaluatorHost,
     window: *const *mut u8,
     buffer: *const *mut u8,
@@ -11,7 +12,7 @@ pub struct SpellBuiltinHost {
     all_words: i32,
     parse_language: unsafe extern "C" fn(*mut u8) -> *mut u8,
     move_to: unsafe extern "C" fn(*mut u8, i32, i32, bool, *mut i32) -> usize,
-    cursor_text: unsafe extern "C" fn() -> *mut u8,
+
     check: unsafe extern "C" fn(*mut u8, *mut u8, *mut i32, *mut i32, bool) -> usize,
     suggest: unsafe extern "C" fn(*mut GArray, *mut u8, i32, bool, bool),
     soundfold: unsafe extern "C" fn(*const u8) -> *mut u8,
@@ -43,7 +44,7 @@ spell_builtin!(f_soundfold,reovim_f_soundfold,(h,args:*mut Value,ret:*mut Value)
 spell_builtin!(f_spellbadword,reovim_f_spellbadword,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{let v=values(h);let saved=*spell_option(h);if *spell_option(h)==0{(h.parse_language)(*h.window);*spell_option(h)=1;}
 if *language(h)==0{(v.message)(c"E756: Spell checking is not possible".as_ptr().cast());*spell_option(h)=saved;return;}
-  let mut word=c"".as_ptr().cast::<u8>();let mut attr=h.attributes[0];let mut len=0;let mut argbuf=[0u8;65];if (*args).kind==UNKNOWN{len=(h.move_to)(*h.window,h.forward,h.all_words,true,&mut attr);if len!=0{word=(h.cursor_text)();*(*h.window).add(h.offsets[1]).cast::<bool>()=true;}}
+  let mut word=c"".as_ptr().cast::<u8>();let mut attr=h.attributes[0];let mut len=0;let mut argbuf=[0u8;65];if (*args).kind==UNKNOWN{len=(h.move_to)(*h.window,h.forward,h.all_words,true,&mut attr);if len!=0{word=h.cursor_text();*(*h.window).add(h.offsets[1]).cast::<bool>()=true;}}
   else if **(*h.buffer).add(h.offsets[4]).cast::<*const u8>()!=0{let mut text=crate::value::reovim_tv_get_string_buf_chk(v,args,argbuf.as_mut_ptr()).cast_mut();let mut capital=-1;if !text.is_null(){while *text!=0{len=(h.check)(*h.window,text,&mut attr,&mut capital,false);if attr!=h.attributes[0]{word=text;break;}text=text.add(len);capital-=len as i32;len=0;}}}
   *spell_option(h)=saved;assert!(len<=i32::MAX as usize);crate::value::reovim_tv_list_alloc_ret(v,ret,2);let list=(*ret).data.list;crate::value::reovim_tv_list_append_string(v,list,word,len as isize);let description=if attr==h.attributes[1]{c"bad".as_ptr().cast()}else if attr==h.attributes[2]{c"rare".as_ptr().cast()}else if attr==h.attributes[3]{c"local".as_ptr().cast()}else if attr==h.attributes[4]{c"caps".as_ptr().cast()}else{ptr::null()};crate::value::reovim_tv_list_append_string(v,list,description,-1);
  }
@@ -58,6 +59,7 @@ if *language(h)==0{(v.message)(c"E756: Spell checking is not possible".as_ptr().
 crate::foundations::layout!(
     reovim_spell_builtin_layout,
     SpellBuiltinHost {
+        cursor_owner,
         evaluator,
         window,
         buffer,
@@ -67,9 +69,13 @@ crate::foundations::layout!(
         all_words,
         parse_language,
         move_to,
-        cursor_text,
         check,
         suggest,
         soundfold
     }
 );
+
+impl SpellBuiltinHost {
+    #[inline]
+    pub(crate) unsafe fn cursor_text(&self) -> *mut u8 { unsafe { crate::cursor::reovim_get_cursor_pos_ptr(self.cursor_owner) } }
+}

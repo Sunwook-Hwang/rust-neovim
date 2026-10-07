@@ -10,7 +10,8 @@ pub struct BufferReference {
 }
 #[repr(C)]
 pub struct ShutdownHost {
-    pub operations: [unsafe extern "C" fn(); 49],
+    pub window_owner: *const crate::value::window::WindowHost,
+    pub operations: [unsafe extern "C" fn(); 48],
     pub command: unsafe extern "C" fn(*const u8),
     pub mappings: unsafe extern "C" fn(*mut c_void, bool),
     pub diff: unsafe extern "C" fn(*mut c_void),
@@ -18,7 +19,7 @@ pub struct ShutdownHost {
     pub valid_reference: unsafe extern "C" fn(*mut BufferReference) -> bool,
     pub callbacks: unsafe extern "C" fn(*mut c_void),
     pub close_buffer: unsafe extern "C" fn(*mut c_void),
-    pub free_tab: unsafe extern "C" fn(*mut c_void),
+
     pub entered: *mut bool,
     pub equal_always: *mut i32,
     pub auto_directory: *mut i32,
@@ -47,21 +48,20 @@ const CLEAR_SB_TEXT: usize = 20;
 const SET_KEEP_MSG: usize = 21;
 const INIT_HISTORY: usize = 22;
 const CLOSE_ALL_SCRIPTS: usize = 24;
-const WIN_FREE_ALL: usize = 25;
-const FREE_ALL_OPTIONS: usize = 26;
-const CLEAR_REGISTERS: usize = 27;
-const RESETREDOBUFF: usize = 28;
-const FREE_HIGHLIGHT: usize = 29;
-const RESET_LAST_SOURCING: usize = 30;
-const MSG_HIST_CLEAR: usize = 31;
-const CTX_FREE_ALL: usize = 35;
-const GRID_FREE_ALL_MEM: usize = 36;
-const STL_CLEAR_CLICK_DEFS: usize = 37;
-const CLEAR_HL_TABLES: usize = 38;
-const DRAWLINE_FREE_ALL_MEM: usize = 41;
-const UI_CLIENT_FREE_ALL_MEM: usize = 42;
-const REMOTE_UI_FREE_ALL_MEM: usize = 43;
-const AUTOCMD_FREE_ALL_MEM: usize = 48;
+const FREE_ALL_OPTIONS: usize = 25;
+const CLEAR_REGISTERS: usize = 26;
+const RESETREDOBUFF: usize = 27;
+const FREE_HIGHLIGHT: usize = 28;
+const RESET_LAST_SOURCING: usize = 29;
+const MSG_HIST_CLEAR: usize = 30;
+const CTX_FREE_ALL: usize = 34;
+const GRID_FREE_ALL_MEM: usize = 35;
+const STL_CLEAR_CLICK_DEFS: usize = 36;
+const CLEAR_HL_TABLES: usize = 37;
+const DRAWLINE_FREE_ALL_MEM: usize = 40;
+const UI_CLIENT_FREE_ALL_MEM: usize = 41;
+const REMOTE_UI_FREE_ALL_MEM: usize = 42;
+const AUTOCMD_FREE_ALL_MEM: usize = 47;
 /// # Safety
 /// The native exit state, layout offsets and cleanup services are valid and exclusive.
 #[unsafe(no_mangle)]
@@ -106,7 +106,7 @@ pub unsafe extern "C" fn reovim_free_all_mem(host: *const ShutdownHost) {
             (h.operations[operation])();
         }
         if !(*h.current_window).is_null() {
-            (h.operations[WIN_FREE_ALL])();
+            crate::value::window::reovim_win_free_all(h.window_owner);
         }
         (h.operations[FREE_ALL_OPTIONS])();
         *h.auto_directory = 0;
@@ -130,7 +130,7 @@ pub unsafe extern "C" fn reovim_free_all_mem(host: *const ShutdownHost) {
         (h.operations[FREE_HIGHLIGHT])();
         (h.operations[RESET_LAST_SOURCING])();
         if !(*h.first_tab).is_null() {
-            (h.free_tab)(*h.first_tab);
+            h.free_tab(*h.first_tab);
             *h.first_tab = ptr::null_mut();
         }
         for operation in MSG_HIST_CLEAR..=CTX_FREE_ALL {
@@ -161,6 +161,7 @@ pub unsafe extern "C" fn reovim_free_all_mem(host: *const ShutdownHost) {
 crate::foundations::layout!(
     reovim_foundations_allocation_shutdown_layout,
     ShutdownHost {
+        window_owner,
         operations,
         command,
         mappings,
@@ -169,7 +170,6 @@ crate::foundations::layout!(
         valid_reference,
         callbacks,
         close_buffer,
-        free_tab,
         entered,
         equal_always,
         auto_directory,
@@ -195,3 +195,8 @@ crate::foundations::layout!(
         free_count
     }
 );
+
+impl ShutdownHost {
+    #[inline]
+    pub(crate) unsafe fn free_tab(&self, a0: *mut c_void) { unsafe { crate::value::window::reovim_free_tabpage(a0,self.window_owner) } }
+}

@@ -8,6 +8,7 @@ pub struct FileData {
 }
 #[repr(C)]
 pub struct FsHost {
+    pub(crate) window_owner: *const crate::value::window::WindowHost,
     values: *const ValueHost,
     control: *const control::ControlHost,
     expression: *const expression::ExpressionHost,
@@ -38,7 +39,7 @@ pub struct FsHost {
     slash_adjust: unsafe extern "C" fn(*mut u8),
     current_tab: unsafe extern "C" fn() -> *mut c_void,
     current_window: unsafe extern "C" fn() -> *mut c_void,
-    find_tab: unsafe extern "C" fn(i32) -> *mut c_void,
+
     find_window: unsafe extern "C" fn(*mut Value, *mut c_void) -> *mut c_void,
     window_local: unsafe extern "C" fn(*mut c_void) -> *const u8,
     tab_local: unsafe extern "C" fn(*mut c_void) -> *const u8,
@@ -338,6 +339,7 @@ filesystem!(reovim_fs_isdirectory,(h,args:*mut Value,result:*mut Value)->(),{
 crate::foundations::layout!(
     reovim_fs_layout,
     FsHost {
+        window_owner,
         values,
         control,
         expression,
@@ -368,7 +370,6 @@ crate::foundations::layout!(
         slash_adjust,
         current_tab,
         current_window,
-        find_tab,
         find_window,
         window_local,
         tab_local,
@@ -469,7 +470,7 @@ unsafe fn directory_scope(h: &FsHost, args: *mut Value) -> Option<(i32, *mut c_v
         let mut tab = (h.current_tab)();
         let mut window = (h.current_window)();
         if numbers[1] > 0 {
-            tab = (h.find_tab)(numbers[1]);
+            tab = h.find_tab(numbers[1]);
             if tab.is_null() {
                 (v.message)(c"E5000: Cannot find tab number.".as_ptr().cast());
                 return None;
@@ -1816,3 +1817,8 @@ filesystem!(reovim_fs_browse,(_h,_args:*mut Value,result:*mut Value)->(),{
 filesystem!(reovim_fs_browsedir,(h,args:*mut Value,result:*mut Value)->(),{
     reovim_fs_browse(args, result, h);
 });
+
+impl FsHost {
+    #[inline]
+    pub(crate) unsafe fn find_tab(&self, a0: i32) -> *mut c_void { unsafe { crate::value::window::reovim_find_tabpage(a0,self.window_owner) } }
+}

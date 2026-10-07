@@ -37,6 +37,7 @@ pub struct Want {
 }
 #[repr(C)]
 pub struct Host {
+    pub mouse: *const crate::cursor::mouse::Host,
     pub state: *mut State,
     pub menu_execution: *const crate::menu::execution::ExecutionHost,
     pub exarg_size: usize,
@@ -56,7 +57,6 @@ pub struct Host {
     pub mouse_grid: *const i32,
     pub mouse_row: *const i32,
     pub mouse_col: *const i32,
-    pub find_mouse_window: unsafe extern "C" fn(*mut i32, *mut i32, *mut i32) -> *mut c_void,
     pub float_position: unsafe extern "C" fn(
         i64,
         i64,
@@ -78,17 +78,17 @@ pub struct Host {
     pub command_row: *const i32,
     pub columns: *const i32,
     pub window_cline: [usize; 2],
-    pub validate_height: unsafe extern "C" fn(*mut c_void),
+
     pub border_names: *const *const u8,
     pub alignment: *const u32,
     pub redraw: *mut bool,
     pub popup_hide: unsafe extern "C" fn(),
     pub close_grid: unsafe extern "C" fn(i64),
     pub destroy_grid: unsafe extern "C" fn(i64),
-    pub line_height: unsafe extern "C" fn(*mut c_void, i32, i32, i32) -> i32,
+
     pub screen: *const crate::screen::ScreenHost,
     pub command_window: *const *mut c_void,
-    pub validate_column: unsafe extern "C" fn(*mut c_void),
+
     pub popup_show: unsafe extern "C" fn(crate::decoration::ApiArray, i64, i64, i64, i64),
     pub popup_select: unsafe extern "C" fn(i64),
     pub popup_zindex: [i32; 2],
@@ -238,7 +238,7 @@ unsafe fn vertical(
                 0
             } else {
                 // The callback may change editor state; borrow only after it returns.
-                (h.validate_height)(target);
+                h.validate_height(target);
                 3.min(
                     load::<i32>(target, h.window_cline[0]) + load::<i32>(target, h.window_cline[1])
                         - load::<i32>(target, w.win_wrow),
@@ -624,7 +624,7 @@ unsafe fn position_at_mouse(h: &Host, minimum_width: i32) {
         (*s).window_row_offset = 0;
         (*s).window_col_offset = 0;
         if *(*h.ui).extensions.add(6) && grid == 0 {
-            (h.find_mouse_window)(&mut grid, &mut row, &mut col);
+            crate::cursor::mouse::reovim_mouse_find_win_outer(&mut grid, &mut row, &mut col, h.mouse);
         }
         if grid > 1 {
             let window = crate::grid::controller::get_win_by_grid_handle(grid, &*h.grids);
@@ -690,7 +690,7 @@ unsafe fn select_mouse(h: &Host) {
         let s = h.state;
         let (mut grid, mut row, mut col) = (*h.mouse_grid, *h.mouse_row, *h.mouse_col);
         if grid == 0 {
-            (h.find_mouse_window)(&mut grid, &mut row, &mut col);
+            crate::cursor::mouse::reovim_mouse_find_win_outer(&mut grid, &mut row, &mut col, h.mouse);
         }
         if grid == (*h.grid).handle {
             let item = row - i32::from(border_width(h) == 2);
@@ -905,7 +905,7 @@ unsafe fn display(
         loop {
             (*state).visible = true;
             (*state).drawn = true;
-            (h.validate_column)(*w.current_win);
+            h.validate_column(*w.current_win);
             let current = *w.current_win;
             let command = *h.mode & h.command_mode != 0;
             let mut above = 0;
@@ -1595,7 +1595,7 @@ unsafe fn set_selected(h: &Host, selected: i32, repeat: i32, scratch: *mut c_voi
                                     .cast::<bool>()
                                     .write(false);
                             }
-                            (w.validate_cursor)(*w.current_win);
+                            crate::cursor::viewport::reovim_validate_cursor(*w.current_win, (*w.mouse).viewport);
                             crate::screen::reovim_redraw_later(
                                 *w.current_win,
                                 h.redraw_some_valid,
@@ -1605,7 +1605,7 @@ unsafe fn set_selected(h: &Host, selected: i32, repeat: i32, scratch: *mut c_voi
                                 *h.no_undo_sync += 1;
                                 enter_window(h, saved_window, true);
                                 *h.no_undo_sync -= 1;
-                                ((*h.screen).update_topline)(*w.current_win);
+                                (*h.screen).update_topline(*w.current_win);
                             }
                             (*s).visible = false;
                             crate::screen::reovim_update_screen(h.screen);
@@ -2197,7 +2197,7 @@ unsafe fn adjust_info(h: &Host, window: *mut c_void, width: i32, scratch: *mut c
             .add(w.win_view_width)
             .cast::<i32>()
             .write(new_width);
-        let height = (h.line_height)(window, load(window, w.win_topline), count, *h.rows);
+        let height = h.line_height(window, load(window, w.win_topline), count, *h.rows);
         config.add(w.config_height).cast::<i32>().write(height);
         config
             .add(w.config_row)
@@ -2263,3 +2263,12 @@ export!(reovim_pum_make_popup, (path:*const u8,mouse:i32,eap:*mut c_void,saved:*
 export!(reovim_pum_set_selected, (selected:i32,repeat:i32,scratch:*mut c_void) -> bool, h, {set_selected(h,selected,repeat,scratch)});
 
 export!(reovim_pum_redraw, (config:*mut c_void) -> (), h, {redraw(h,config)});
+
+impl Host {
+    #[inline]
+    pub(crate) unsafe fn validate_height(&self, a0: *mut c_void) { unsafe { let v=(*self.mouse).viewport; crate::cursor::viewport::reovim_validate_cheight(a0, v) } }
+    #[inline]
+    pub(crate) unsafe fn validate_column(&self, a0: *mut c_void) { unsafe { let v=(*self.mouse).viewport; crate::cursor::viewport::reovim_validate_cursor_col(a0, v) } }
+    #[inline]
+    pub(crate) unsafe fn line_height(&self, a0: *mut c_void, a1: i32, a2: i32, a3: i32) -> i32 { unsafe { let v=(*self.mouse).viewport; crate::cursor::plines::reovim_plines_m_win(a0, a1, a2, a3, (*v).text) } }
+}

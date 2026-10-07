@@ -78,8 +78,7 @@ pub struct LineHost {
     pub sign_highlight: i32,
     pub cursor_sign_highlight: i32,
     pub margin_highlight: i32,
-    pub column_offset: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub column_offset2: unsafe extern "C" fn(*mut c_void) -> i32,
+
     pub cursorline_line_flag: u32,
     pub number_highlight: i32,
     pub cursor_number_highlight: i32,
@@ -346,9 +345,9 @@ export!(reovim_get_extra_buf, (size: usize) -> *mut u8, h, {
 export!(reovim_advance_color_col, (line: *mut LineVars, column: i32) -> (), _h, { advance_color(line, column); });
 export!(reovim_margin_columns_win, (win: *mut c_void, left: *mut i32, right: *mut i32) -> (), h, {
     let w = &*h.windows;
-    let offset = (h.column_offset)(win);
+    let offset = h.column_offset(win);
     let width1 = load::<i32>(win, w.win_view_width) - offset;
-    let width2 = width1 + (h.column_offset2)(win);
+    let width2 = width1 + h.column_offset2(win);
     let cache = h.margin_cache;
     let column = load::<i32>(win, w.window_virtual_column);
     if (*cache).virtual_column == column && (*cache).window == win && (*cache).width1 == width1 && (*cache).width2 == width2 {
@@ -557,18 +556,18 @@ export!(reovim_invoke_range_next, (win: *mut c_void, line: i32, begin: i32, offs
     } else {
         crate::decoration::reovim_decor_providers_invoke_range(win, line - 1, begin, line - 1, end, h.providers);
     }
-    (w.validate_virtual_column)(win);
+    w.validate_virtual_column(win);
     end
 });
 export!(reovim_decor_providers_setup, (rows: i32, from_start: bool, line: i32, column: i32, win: *mut c_void) -> i32, h, {
     let w = &*h.windows;
-    let width = load::<i32>(win, w.win_view_width) - (h.column_offset)(win);
+    let width = load::<i32>(win, w.win_view_width) - h.column_offset(win);
     let remaining = if load::<i32>(win, w.win_wrap) != 0 {
-        let continuation = width + (h.column_offset2)(win);
+        let continuation = width + h.column_offset2(win);
         (if from_start { width } else { continuation }) + (rows - 1) * continuation
     } else { width };
     crate::decoration::reovim_decor_providers_invoke_line(win, line - 1, h.providers);
-    (w.validate_virtual_column)(win);
+    w.validate_virtual_column(win);
     reovim_invoke_range_next(win, line, column, remaining + 1, h)
 });
 export!(reovim_handle_breakindent, (win: *mut c_void, line: *mut LineVars, gap_attribute: i32) -> (), h, {
@@ -582,7 +581,7 @@ export!(reovim_handle_breakindent, (win: *mut c_void, line: *mut LineVars, gap_a
         let text = (w.get_buffer_line)(load(win, w.win_buffer), (*line).line);
         let mut count = crate::value::indent::reovim_get_breakindent_win(win, text, h.indent);
         if (*line).row == (*line).start_row {
-            count -= (h.column_offset2)(win);
+            count -= h.column_offset2(win);
             if (*line).extra_count < 0 { count = 0; }
         }
         let before = (*line).virtual_column;
@@ -955,8 +954,6 @@ pub unsafe extern "C" fn reovim_render_layout_linehost(out: *mut usize, capacity
         core::mem::offset_of!(LineHost, sign_highlight),
         core::mem::offset_of!(LineHost, cursor_sign_highlight),
         core::mem::offset_of!(LineHost, margin_highlight),
-        core::mem::offset_of!(LineHost, column_offset),
-        core::mem::offset_of!(LineHost, column_offset2),
         core::mem::offset_of!(LineHost, cursorline_line_flag),
         core::mem::offset_of!(LineHost, number_highlight),
         core::mem::offset_of!(LineHost, cursor_number_highlight),
@@ -1125,3 +1122,10 @@ pub unsafe extern "C" fn reovim_attr_has_line_deco(
 }
 
 pub mod winline;
+
+impl LineHost {
+    #[inline]
+    pub(crate) unsafe fn column_offset(&self, a0: *mut c_void) -> i32 { unsafe { let v=(*(*self.windows).mouse).viewport; crate::cursor::viewport::reovim_win_col_off(a0, v) } }
+    #[inline]
+    pub(crate) unsafe fn column_offset2(&self, a0: *mut c_void) -> i32 { unsafe { let v=(*(*self.windows).mouse).viewport; crate::cursor::viewport::reovim_win_col_off2(a0, v) } }
+}

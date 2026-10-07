@@ -472,7 +472,9 @@ unsafe fn notify<const MODE: u8>(b: *mut c_void, values: &[i64], send_tick: bool
                 }
             }
             if keep {
-                *(*v).items.add(j) = *(*v).items.add(i);
+                if i != j {
+                    *(*v).items.add(j) = *(*v).items.add(i);
+                }
                 j += 1;
             }
             i += 1;
