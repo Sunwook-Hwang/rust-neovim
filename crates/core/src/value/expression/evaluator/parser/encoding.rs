@@ -53,7 +53,17 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
         unsafe { self.output_event(&event) }
     }
     unsafe fn simple(&self, kind: i32, value: *mut Value) -> bool {
-        unsafe { self.event(Event::new(kind, value)) }
+        unsafe {
+            if FORMAT == 4 {
+                if kind == 0 {
+                    return true;
+                }
+                if matches!(kind, 16 | 17 | 20..=22) {
+                    return crate::api::converter::output_control(self.output, kind);
+                }
+            }
+            self.event(Event::new(kind, value))
+        }
     }
     unsafe fn sized(&self, kind: i32, value: *mut Value, length: usize) -> bool {
         unsafe {
@@ -70,6 +80,9 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                 self.pack_integer(number);
                 return true;
             }
+            if FORMAT == 4 && matches!(kind, 2..=4) {
+                return crate::api::converter::output_numeric(self.output, kind, number);
+            }
             let mut event = Event::new(kind, value);
             event.number = number;
             self.event(event)
@@ -77,6 +90,9 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
     }
     unsafe fn text(&self, kind: i32, value: *mut Value, bytes: *const u8, length: usize) -> bool {
         unsafe {
+            if FORMAT == 4 && matches!(kind, 6 | 7) {
+                return crate::api::converter::output_text(self.output, bytes, length);
+            }
             let mut event = Event::new(kind, value);
             event.bytes = bytes;
             event.length = length;

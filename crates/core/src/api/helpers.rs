@@ -173,18 +173,17 @@ pub(crate) unsafe fn set_error(h: &Host, err: *mut Error, kind: i32, message: &[
         (*err).kind = kind;
     }
 }
-unsafe fn quoted(name: *const u8) -> Vec<u8> {
-    unsafe {
-        let b = bytes(name);
-        if b.contains(&b' ') {
-            b.to_vec()
-        } else {
-            let mut out = Vec::with_capacity(b.len() + 2);
-            out.push(b'\'');
-            out.extend_from_slice(b);
-            out.push(b'\'');
-            out
-        }
+fn quoted_len(name: &[u8]) -> usize {
+    name.len() + if name.contains(&b' ') { 0 } else { 2 }
+}
+fn append_quoted(out: &mut Vec<u8>, name: &[u8]) {
+    let quote = !name.contains(&b' ');
+    if quote {
+        out.push(b'\'');
+    }
+    out.extend_from_slice(name);
+    if quote {
+        out.push(b'\'');
     }
 }
 pub(crate) unsafe fn invalid(
@@ -196,18 +195,32 @@ pub(crate) unsafe fn invalid(
     quote: bool,
 ) {
     unsafe {
-        let mut out = b"Invalid ".to_vec();
-        out.extend_from_slice(&quoted(name));
-        if text.is_null() {
+        let name = bytes(name);
+        let number = if text.is_null() {
+            Some(n.to_string())
+        } else {
+            None
+        };
+        let value = if let Some(ref number) = number {
+            number.as_bytes()
+        } else {
+            bytes(text)
+        };
+        let suffix = if text.is_null() || !value.is_empty() {
+            2 + value.len() + if quote && !text.is_null() { 2 } else { 0 }
+        } else {
+            0
+        };
+        let mut out = Vec::with_capacity(8 + quoted_len(name) + suffix);
+        out.extend_from_slice(b"Invalid ");
+        append_quoted(&mut out, name);
+        if suffix != 0 {
             out.extend_from_slice(b": ");
-            out.extend_from_slice(n.to_string().as_bytes());
-        } else if *text != 0 {
-            out.extend_from_slice(b": ");
-            if quote {
+            if quote && !text.is_null() {
                 out.push(b'\'');
             }
-            out.extend_from_slice(bytes(text));
-            if quote {
+            out.extend_from_slice(value);
+            if quote && !text.is_null() {
                 out.push(b'\'');
             }
         }
@@ -222,30 +235,48 @@ pub(crate) unsafe fn expected(
     actual: *const u8,
 ) {
     unsafe {
-        let mut out = b"Invalid ".to_vec();
-        out.extend_from_slice(&quoted(name));
+        let name = bytes(name);
+        let want = bytes(want);
+        let got = if actual.is_null() {
+            &[][..]
+        } else {
+            bytes(actual)
+        };
+        let mut out = Vec::with_capacity(
+            8 + quoted_len(name)
+                + 11
+                + want.len()
+                + if actual.is_null() { 0 } else { 6 + got.len() },
+        );
+        out.extend_from_slice(b"Invalid ");
+        append_quoted(&mut out, name);
         out.extend_from_slice(b": expected ");
-        out.extend_from_slice(bytes(want));
+        out.extend_from_slice(want);
         if !actual.is_null() {
             out.extend_from_slice(b", got ");
-            out.extend_from_slice(bytes(actual));
+            out.extend_from_slice(got);
         }
         set_error(h, err, 1, &out);
     }
 }
 unsafe fn required(h: &Host, err: *mut Error, name: *const u8) {
     unsafe {
-        let mut out = b"Required: ".to_vec();
-        out.extend_from_slice(&quoted(name));
+        let name = bytes(name);
+        let mut out = Vec::with_capacity(10 + quoted_len(name));
+        out.extend_from_slice(b"Required: ");
+        append_quoted(&mut out, name);
         set_error(h, err, 1, &out);
     }
 }
 unsafe fn conflict(h: &Host, err: *mut Error, name: *const u8, other: *const u8) {
     unsafe {
-        let mut out = b"Conflict: '".to_vec();
-        out.extend_from_slice(bytes(name));
+        let name = bytes(name);
+        let other = bytes(other);
+        let mut out = Vec::with_capacity(11 + name.len() + 19 + quoted_len(other));
+        out.extend_from_slice(b"Conflict: '");
+        out.extend_from_slice(name);
         out.extend_from_slice(b"' not allowed with ");
-        out.extend_from_slice(&quoted(other));
+        append_quoted(&mut out, other);
         set_error(h, err, 1, &out);
     }
 }
@@ -293,7 +324,11 @@ unsafe fn check_strings(
             let s = item.data.string;
             if no_newline
                 && s.size > 0
-                && core::slice::from_raw_parts(s.data, s.size).contains(&b'\n')
+                && if s.size < 16 {
+                    core::slice::from_raw_parts(s.data, s.size).contains(&b'\n')
+                } else {
+                    !memchr(s.data.cast(), i32::from(b'\n'), s.size).is_null()
+                }
             {
                 let name_bytes = bytes(name);
                 let mut out =

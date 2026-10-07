@@ -1,6 +1,7 @@
 //! Incremental replacements for Neovim's C core. The C ABI stays unchanged.
 
 pub mod allocation;
+pub mod autocmd;
 pub mod api;
 pub mod codec;
 pub mod command;
@@ -9,6 +10,7 @@ pub mod decoration_diagnostic;
 pub mod decoration_lifecycle;
 pub mod extmark;
 pub mod event;
+pub mod fold;
 pub mod format;
 mod foundations;
 pub mod fuzzy;
@@ -139,3 +141,5 @@ pub mod popupmenu;
 pub mod message;
 
 pub mod ui_client;
+
+pub mod tag;

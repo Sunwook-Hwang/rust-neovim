@@ -3709,21 +3709,21 @@ evaluation!(set_option_from_tv, reovim_set_option_from_tv, (e: *const EvaluatorH
 });
 #[repr(C)]
 pub struct BufferReference {
-    buffer: *mut c_void,
-    number: i32,
-    free_count: i32,
+    pub(crate) buffer: *mut c_void,
+    pub(crate) number: i32,
+    pub(crate) free_count: i32,
 }
 #[repr(C)]
 pub struct AutoCommandSave {
-    window_index: i32,
-    window_handle: i32,
-    new_window: i32,
-    previous_window: i32,
-    buffer: BufferReference,
-    tab_dir: *mut u8,
-    global_dir: *mut u8,
-    visual: bool,
-    prompt: i32,
+    pub(crate) window_index: i32,
+    pub(crate) window_handle: i32,
+    pub(crate) new_window: i32,
+    pub(crate) previous_window: i32,
+    pub(crate) buffer: BufferReference,
+    pub(crate) tab_dir: *mut u8,
+    pub(crate) global_dir: *mut u8,
+    pub(crate) visual: bool,
+    pub(crate) prompt: i32,
 }
 #[repr(C)]
 pub struct WindowSwitch {

@@ -31,9 +31,29 @@ unsafe extern "C" {
 }
 unsafe fn hash_bytes(bytes: *const u8, size: usize) -> u32 {
     unsafe {
+        if size < 4 {
+            return match size {
+                0 => 0,
+                1 => *bytes as u32,
+                2 => (*bytes as u32).wrapping_mul(31).wrapping_add(*bytes.add(1) as u32),
+                _ => (*bytes as u32).wrapping_mul(961)
+                    .wrapping_add((*bytes.add(1) as u32).wrapping_mul(31))
+                    .wrapping_add(*bytes.add(2) as u32),
+            };
+        }
         let mut hash = 0u32;
-        for i in 0..size {
+        let mut i = 0;
+        while size - i >= 4 {
+            hash = hash.wrapping_mul(923521)
+                .wrapping_add((*bytes.add(i) as u32).wrapping_mul(29791))
+                .wrapping_add((*bytes.add(i + 1) as u32).wrapping_mul(961))
+                .wrapping_add((*bytes.add(i + 2) as u32).wrapping_mul(31))
+                .wrapping_add(*bytes.add(i + 3) as u32);
+            i += 4;
+        }
+        while i < size {
             hash = hash.wrapping_mul(31).wrapping_add(*bytes.add(i) as u32);
+            i += 1;
         }
         hash
     }
@@ -60,6 +80,12 @@ unsafe fn key_hash(key: *const u8, size: usize, kind: u32) -> u32 {
 }
 unsafe fn key_equal(a: *const u8, b: *const u8, size: usize, kind: u32) -> bool {
     unsafe {
+        if kind == 0 && size == 4 {
+            return ptr::read_unaligned(a.cast::<u32>()) == ptr::read_unaligned(b.cast::<u32>());
+        }
+        if kind == 1 && size == 8 {
+            return ptr::read_unaligned(a.cast::<u64>()) == ptr::read_unaligned(b.cast::<u64>());
+        }
         let (left, right, length) = match kind {
             2 => {
                 let left = ptr::read_unaligned(a.cast::<*const u8>());
@@ -140,6 +166,17 @@ pub unsafe extern "C" fn reovim_mh_find_bucket(
     put: bool,
     host: *const ArrayHost,
 ) -> u32 {
+    unsafe { find_bucket(set, key, size, kind, put, host) }
+}
+#[inline]
+unsafe fn find_bucket(
+    set: *mut Set,
+    key: *const u8,
+    size: usize,
+    kind: u32,
+    put: bool,
+    host: *const ArrayHost,
+) -> u32 {
     unsafe {
         let h = &*host;
         let _ = h;
@@ -174,6 +211,54 @@ pub unsafe extern "C" fn reovim_mh_find_bucket(
         site
     }
 }
+unsafe fn get_u64(set: *const Set, key: u64) -> u32 {
+    unsafe {
+        let mask = (*set).hash.buckets.wrapping_sub(1);
+        let mut step = 0u32;
+        let mut index = ((key >> 33) ^ key ^ (key << 11)) as u32 & mask;
+        let first = index;
+        loop {
+            let entry = *(*set).hash.hash.add(index as usize);
+            if entry == 0 {
+                return TOMBSTONE;
+            }
+            if entry != TOMBSTONE
+                && ptr::read_unaligned((*set).keys.add((entry - 1) as usize * 8).cast::<u64>()) == key
+            {
+                return entry - 1;
+            }
+            step = step.wrapping_add(1);
+            index = index.wrapping_add(step) & mask;
+            if index == first {
+                abort();
+            }
+        }
+    }
+}
+unsafe fn get_u32(set: *const Set, key: u32) -> u32 {
+    unsafe {
+        let mask = (*set).hash.buckets.wrapping_sub(1);
+        let mut step = 0u32;
+        let mut index = key & mask;
+        let first = index;
+        loop {
+            let entry = *(*set).hash.hash.add(index as usize);
+            if entry == 0 {
+                return TOMBSTONE;
+            }
+            if entry != TOMBSTONE
+                && ptr::read_unaligned((*set).keys.add((entry - 1) as usize * 4).cast::<u32>()) == key
+            {
+                return entry - 1;
+            }
+            step = step.wrapping_add(1);
+            index = index.wrapping_add(step) & mask;
+            if index == first {
+                abort();
+            }
+        }
+    }
+}
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 #[unsafe(no_mangle)]
@@ -189,7 +274,10 @@ pub unsafe extern "C" fn reovim_mh_get(
         if (*set).hash.buckets == 0 {
             return TOMBSTONE;
         }
-        let index = reovim_mh_find_bucket(set, key, size, kind, false, h);
+        if kind == 1 && size == 8 {
+            return get_u64(set, ptr::read_unaligned(key.cast::<u64>()));
+        }
+        let index = find_bucket(set, key, size, kind, false, h);
         if index == TOMBSTONE {
             TOMBSTONE
         } else {
@@ -209,7 +297,7 @@ pub unsafe extern "C" fn reovim_mh_rehash(
     unsafe {
         let h = &*host;
         for key in 0..(*set).hash.keys {
-            let index = reovim_mh_find_bucket(
+            let index = find_bucket(
                 set,
                 (*set).keys.add(key as usize * size),
                 size,
@@ -251,7 +339,7 @@ pub unsafe extern "C" fn reovim_mh_put(
             }
             reovim_mh_rehash(set, size, kind, h);
         }
-        let index = reovim_mh_find_bucket(set, key, size, kind, true, h);
+        let index = find_bucket(set, key, size, kind, true, h);
         let slot = (*hash).hash.add(index as usize);
         if (*slot).wrapping_add(1) <= 1 {
             (*hash).size += 1;
@@ -296,7 +384,7 @@ pub unsafe extern "C" fn reovim_mh_delete(
         if (*set).hash.size == 0 {
             return TOMBSTONE;
         }
-        let index = reovim_mh_find_bucket(set, key, size, kind, false, h);
+        let index = find_bucket(set, key, size, kind, false, h);
         if index == TOMBSTONE {
             return TOMBSTONE;
         }
@@ -722,3 +810,12 @@ crate::foundations::layout!(
     Set { hash, keys },
     Map { set, values }
 );
+
+/// # Safety
+/// `set` has the Native uint32/int key layout and remains live for this lookup.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_mh_get_u32(set: *const Set, key: u32) -> u32 {
+    unsafe {
+        if (*set).hash.buckets == 0 { TOMBSTONE } else { get_u32(set, key) }
+    }
+}

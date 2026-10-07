@@ -186,25 +186,29 @@ pub unsafe extern "C" fn reovim_handle_mapping(
                         }
                         matched += 1;
                     }
-                    let mut mapping_keys = (*entry).keys.cast_const();
-                    let mut decoded = [0u8; 6];
-                    let unescaped = crate::text_unicode::reovim_text_mb_unescape(
-                        &mut mapping_keys,
-                        decoded.as_mut_ptr(),
-                        128,
-                        254,
-                        88,
-                    );
-                    if !unescaped.is_null()
-                        && crate::grapheme::reovim_utf_byte2len(first)
-                            > crate::grapheme::cluster_from_length_with::<false>(
-                                unescaped,
-                                usize::MAX,
-                                crate::utf8::byte_length(unescaped, usize::MAX),
-                                |first, second, state| h.compose(first, second, state),
-                            )
-                    {
-                        matched = 0;
+                    // ASCII lead bytes cannot exceed a nonempty decoded cluster.
+                    // Keep escaped/non-ASCII mapping and composing checks intact.
+                    if !(0..128).contains(&first) {
+                        let mut mapping_keys = (*entry).keys.cast_const();
+                        let mut decoded = [0u8; 6];
+                        let unescaped = crate::text_unicode::reovim_text_mb_unescape(
+                            &mut mapping_keys,
+                            decoded.as_mut_ptr(),
+                            128,
+                            254,
+                            88,
+                        );
+                        if !unescaped.is_null()
+                            && crate::grapheme::reovim_utf_byte2len(first)
+                                > crate::grapheme::cluster_from_length_with::<false>(
+                                    unescaped,
+                                    usize::MAX,
+                                    crate::utf8::byte_length(unescaped, usize::MAX),
+                                    |first, second, state| h.compose(first, second, state),
+                                )
+                        {
+                            matched = 0;
+                        }
                     }
                     keylen = (*entry).key_length;
                     if matched == keylen || (matched == (*t).length && (*t).length < keylen) {

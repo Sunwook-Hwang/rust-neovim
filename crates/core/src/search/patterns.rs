@@ -2,6 +2,8 @@
 use core::{ffi::c_void, ptr};
 #[path = "path.rs"]
 mod path;
+#[path = "state.rs"]
+pub mod state;
 pub(crate) use path::{PathHost, reovim_find_pattern_in_path};
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -384,7 +386,11 @@ unsafe fn pat_has_uppercase(h: &SearchHost, pat: *mut u8) -> bool {
         let magic = (h.magic)(pat);
         let mut p = pat;
         while *p != 0 {
-            let len = crate::grapheme::reovim_utfc_ptr2len(p, h.compose);
+            let len = if *p < 0x80 && *p.add(1) < 0x80 {
+                1
+            } else {
+                crate::grapheme::reovim_utfc_ptr2len(p, h.compose)
+            };
             if len > 1 {
                 if (h.upper)(crate::utf8::reovim_utf_ptr2char(p)) {
                     return true;
@@ -1803,10 +1809,17 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
         let regex = &*h.regex;
         let errors = *regex.called_emsg;
         let mut local = core::mem::MaybeUninit::<MultiMatch>::uninit();
-        let matched = if reusable.is_null() {
-            local.write(core::mem::zeroed())
-        } else {
+        let matched = if COUNT_ONLY && !reusable.is_null() {
+            // The internal count loop owns this private stack slot;no caller snapshot is needed.
             &mut *reusable
+        } else {
+            if reusable.is_null() {
+                local.write(core::mem::zeroed());
+            } else {
+                // Native compiled callers publish their match state only at transaction return.
+                ptr::copy_nonoverlapping(reusable, local.as_mut_ptr(), 1);
+            }
+            &mut *local.as_mut_ptr()
         };
         let (stop, tm, timed_out) = if extra.is_null() {
             (0, ptr::null_mut(), ptr::null_mut())
@@ -1832,11 +1845,16 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
             if options & 0x0c != 0 && !*regex.rc_did_emsg {
                 (h.search_error)(0, *h.pattern);
             }
+            if !COUNT_ONLY && !reusable.is_null() {
+                ptr::copy_nonoverlapping(local.as_ptr(), reusable, 1);
+            }
             return 0;
         }
-        let from_end = core::ffi::CStr::from_ptr((*h.cpo).cast())
-            .to_bytes()
-            .contains(&b'c');
+        let mut cpo = *h.cpo;
+        while *cpo != 0 && *cpo != b'c' {
+            cpo = cpo.add(1);
+        }
+        let from_end = *cpo == b'c';
         let aborted = || {
             *regex.got_int
                 || *regex.called_emsg > errors
@@ -1926,7 +1944,6 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                     if nmatched > 0 {
                         let mut matchpos = matched.start[0];
                         let mut end = matched.end[0];
-                        submatch = first_submatch(h, matched);
                         let mut text = if line_number + matchpos.line > lines() {
                             c"".as_ptr().cast_mut().cast::<u8>()
                         } else {
@@ -1990,7 +2007,6 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                                 }
                                 matchpos = matched.start[0];
                                 end = matched.end[0];
-                                submatch = first_submatch(h, matched);
                                 if matchpos.line != 0 {
                                     break;
                                 }
@@ -1999,6 +2015,11 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                             if !ok {
                                 next_line!();
                             }
+                        }
+                        // Forward retries discard intermediate matches;backward search
+                        // records the submatch only when its candidate passes the edge test.
+                        if dir == 1 {
+                            submatch = first_submatch(h, matched);
                         }
                         if dir == -1 {
                             let mut ok = false;
@@ -2159,6 +2180,8 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
         }
         if reusable.is_null() {
             (regex.free_program)(matched.prog);
+        } else if !COUNT_ONLY {
+            ptr::copy_nonoverlapping(local.as_ptr(), reusable, 1);
         }
         if !found {
             if *regex.got_int {
@@ -2187,6 +2210,33 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
         submatch + 1
     }
 }
+// Existing compiled callers require a non-NULL program;counting owns its separate lazy compile path.
+#[allow(clippy::too_many_arguments)]
+unsafe fn searchit_compiled(
+    h: &SearchHost,
+    win: *mut c_void,
+    buf: *mut c_void,
+    pos: *mut crate::value::mbyte::Position,
+    end_pos: *mut crate::value::mbyte::Position,
+    dir: i32,
+    pat: *mut u8,
+    patlen: usize,
+    count: i32,
+    options: i32,
+    pat_use: i32,
+    extra: *mut SearchArgs,
+    compiled: *mut crate::regex::MultiMatch,
+) -> i32 {
+    unsafe {
+        if !compiled.is_null() && (*compiled).prog.is_null() {
+            return 0;
+        }
+        searchit_impl::<false>(
+            h, win, buf, pos, end_pos, dir, pat, patlen, count, options, pat_use, extra, compiled,
+        )
+    }
+}
+export!(reovim_searchit_compiled,searchit_compiled,(win:*mut c_void,buf:*mut c_void,pos:*mut crate::value::mbyte::Position,end_pos:*mut crate::value::mbyte::Position,dir:i32,pat:*mut u8,patlen:usize,count:i32,options:i32,pat_use:i32,extra:*mut SearchArgs,compiled:*mut crate::regex::MultiMatch)->i32);
 export!(reovim_searchit,searchit,(win:*mut c_void,buf:*mut c_void,pos:*mut crate::value::mbyte::Position,end_pos:*mut crate::value::mbyte::Position,dir:i32,pat:*mut u8,patlen:usize,count:i32,options:i32,pat_use:i32,extra:*mut SearchArgs)->i32);
 
 unsafe extern "C" {

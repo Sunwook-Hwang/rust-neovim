@@ -209,6 +209,44 @@ unsafe fn init_lines(h: &Host, state: *mut c_void, a: *mut Array, size: usize, a
         }
     }
 }
+// Keep the replacement-only stack frame out of ordinary line reads.
+#[inline(never)]
+unsafe fn push_replaced_line(h: &Host, state: *mut c_void, s: *const u8, len: usize, first: usize) {
+    unsafe {
+        let mut inline = mem::MaybeUninit::<[u8; 4097]>::uninit();
+        let tmp = if len <= 4096 {
+            let p = inline.as_mut_ptr().cast::<u8>();
+            if first == len - 1 {
+                // strchr already proves every preceding byte is non-NUL.
+                ptr::copy_nonoverlapping(s, p, len);
+                *p.add(first) = 0;
+            } else {
+                let prefix = helpers::bytes(s).len().min(len);
+                ptr::copy_nonoverlapping(s, p, first);
+                // Copy and translate together; preserve bytes after the original first NUL.
+                let input = core::slice::from_raw_parts(s.add(first), prefix - first);
+                let output = core::slice::from_raw_parts_mut(p.add(first), prefix - first);
+                for (dst, &src) in output.iter_mut().zip(input) {
+                    *dst = if src == b'\n' { 0 } else { src };
+                }
+                ptr::copy_nonoverlapping(s.add(prefix), p.add(prefix), len - prefix);
+            }
+            *p.add(len) = 0;
+            p
+        } else {
+            let p =
+                allocation::reovim_xmemdupz(s.cast(), len, (*h.helpers).allocation).cast::<u8>();
+            let prefix = helpers::bytes(p).len();
+            *p.add(first) = 0;
+            crate::text::reovim_text_memsub(p.add(first + 1), b'\n' as _, 0, prefix - first - 1);
+            p
+        };
+        lua_pushlstring(state, tmp, len);
+        if len > 4096 {
+            allocation::reovim_xfree(tmp.cast(), (*h.helpers).allocation);
+        }
+    }
+}
 unsafe fn push_line(
     h: &Host,
     state: *mut c_void,
@@ -221,13 +259,14 @@ unsafe fn push_line(
 ) {
     unsafe {
         if !state.is_null() {
-            let has_nl = !s.is_null() && replace && !strchr(s, i32::from(b'\n')).is_null();
-            if has_nl {
-                let tmp = allocation::reovim_xmemdupz(s.cast(), len, (*h.helpers).allocation)
-                    .cast::<u8>();
-                crate::text::reovim_text_memsub(tmp, b'\n' as _, 0, helpers::bytes(tmp).len());
-                lua_pushlstring(state, tmp, len);
-                allocation::reovim_xfree(tmp.cast(), (*h.helpers).allocation);
+            let newline = if !s.is_null() && replace {
+                strchr(s, i32::from(b'\n'))
+            } else {
+                ptr::null_mut()
+            };
+            let first = if newline.is_null() { len } else { newline.offset_from(s) as usize };
+            if first < len {
+                push_replaced_line(h, state, s, len, first);
             } else {
                 lua_pushlstring(state, s, len);
             }
@@ -516,11 +555,7 @@ unsafe fn copy_line(h: &Host, arena: *mut Arena, text: String) -> *mut u8 {
             (*h.helpers).allocation,
         )
         .cast::<u8>();
-        for i in 0..text.size {
-            if *p.add(i) == 0 {
-                *p.add(i) = b'\n';
-            }
-        }
+        crate::text::reovim_text_memsub(p, 0, b'\n' as _, text.size);
         p
     }
 }

@@ -1,4 +1,5 @@
 //! Regex compiler/executor kernels borrow C state; allocation and host services stay C-owned.
+pub mod boundaries;
 use crate::{
     garray::{self, GArray},
     unicode, utf8,
@@ -1174,7 +1175,7 @@ kernel!(cstrchr,(h,s:*const u8,c:i32)->*mut u8, {
         while *p != 0 && *p < 128 {
             let byte = i32::from(*p);
             if (c > 128 && literal_fold(h, byte) == lower)
-                || (c <= 128 && (byte == c || byte == other)) {
+                || (c <= 128 && (byte | 32) == lower) {
                 return p.cast_mut();
             }
             p = p.add(if *p.add(1) < 128 { 1 } else { cluster(h, p) });
@@ -1620,7 +1621,7 @@ kernel!(realloc_post_list,(h)->(), {
     *h.post_end = p.add(n);
     *h.post_start = p;
 });
-kernel!(alloc_state,(h,c:i32,out:*mut State,out1:*mut State)->*mut State, {
+kernel!(#[inline] alloc_state,(h,c:i32,out:*mut State,out1:*mut State)->*mut State, {
     if *h.istate >= *h.nstate {
         return ptr::null_mut();
     }
@@ -1658,13 +1659,13 @@ kernel!(append,(h,first:*mut PtrList,last:*mut PtrList)->*mut PtrList, {
     (*p).next = last;
     first
 });
-kernel!(st_push,(h,s:Frag,p:*mut *mut Frag,end:*mut Frag)->(), {
+kernel!(#[inline] st_push,(h,s:Frag,p:*mut *mut Frag,end:*mut Frag)->(), {
     if *p < end {
         **p = s;
         *p = (*p).add(1);
     }
 });
-kernel!(st_pop,(h,p:*mut *mut Frag,start:*mut Frag)->Frag, {
+kernel!(#[inline] st_pop,(h,p:*mut *mut Frag,start:*mut Frag)->Frag, {
     *p = (*p).wrapping_offset(-1);
     if *p < start {
         Frag {
@@ -1734,6 +1735,13 @@ kernel!(#[inline(always)] copy_sub,(h,to:*mut Sub,from:*mut Sub)->(), {
             (&raw const (*from).positions).cast::<u8>(),
             (&raw mut (*to).positions).cast::<u8>(),
             4 * size_of::<MultiPos>(),
+        );
+    } else if used == 10 {
+        // The full initialized capture set has a fixed ABI size.
+        ptr::copy(
+            (&raw const (*from).positions).cast::<u8>(),
+            (&raw mut (*to).positions).cast::<u8>(),
+            10 * size_of::<MultiPos>(),
         );
     } else if multi {
         ptr::copy(
@@ -3896,10 +3904,18 @@ unsafe fn peekchr_inner(h: &RegexHost, after_slash: bool) -> i32 {
                 } else if magic == 1 && matches!(following, b'$' | b'^') {
                     c = toggle_Magic(h, i32::from(following));
                 } else {
-                    c = utf8::reovim_utf_ptr2char(p.add(1));
+                    c = if following < 128 {
+                        i32::from(following)
+                    } else {
+                        utf8::reovim_utf_ptr2char(p.add(1))
+                    };
                 }
             }
-            _ => c = utf8::reovim_utf_ptr2char(p),
+            _ => {
+                if c >= 128 {
+                    c = utf8::reovim_utf_ptr2char(p);
+                }
+            },
         }
         *h.curchr = c;
         c
@@ -4541,3 +4557,5 @@ mod breakcheck_tests {
         }
     }
 }
+
+pub mod debug;

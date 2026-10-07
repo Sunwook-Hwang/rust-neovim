@@ -1414,6 +1414,22 @@ unsafe fn nfa_emit_equi_class(h: &RegexHost, c: i32) {
 }
 export!(reovim_nfa_emit_equi_class,nfa_emit_equi_class,(c:i32) -> ());
 
+#[inline]
+pub(super) unsafe fn re2post(h: &RegexHost) -> *mut i32 {
+    unsafe {
+        if nfa_reg(h, 0) == 0 {
+            return ptr::null_mut();
+        }
+        emit(h, NFA_MOPEN);
+        *h.post_start
+    }
+}
+/// # Safety
+/// Host contains live canonical parser/postfix slots with original allocation ownership.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_regex_re2post(host: *const RegexHost) -> *mut i32 {
+    unsafe { re2post(&*host) }
+}
 pub(super) unsafe fn nfa_regcomp(h: &RegexHost, expr: *mut u8, flags: i32) -> *mut Prog {
     unsafe {
         if expr.is_null() {
@@ -1424,11 +1440,7 @@ pub(super) unsafe fn nfa_regcomp(h: &RegexHost, expr: *mut u8, flags: i32) -> *m
         nfa_regcomp_start(h, expr, flags);
         let mut prog = ptr::null_mut::<NfaProg>();
         'compile: {
-            if nfa_reg(h, 0) == 0 {
-                break 'compile;
-            }
-            emit(h, NFA_MOPEN);
-            let postfix = *h.post_start;
+            let postfix = re2post(h);
             if postfix.is_null() {
                 break 'compile;
             }
@@ -1750,7 +1762,7 @@ unsafe fn atom_diagnostic(h: &RegexHost, kind: i32, c: i32, set_error: bool) -> 
 unsafe fn literal_atom(h: &RegexHost, mut c: i32, start: *mut u8) -> i32 {
     unsafe {
         let len = cluster(h, start);
-        if char_bytes(c) != len || (h.iscomposing)(c) {
+        if char_bytes(c) != len || legacy_composing(h, c) {
             let mut offset = 0;
             loop {
                 emit(h, c);

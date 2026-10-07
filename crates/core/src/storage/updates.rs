@@ -581,7 +581,8 @@ pub unsafe extern "C-unwind" fn reovim_update_splice(
 ) {
     unsafe {
         let h = &*host;
-        if !reovim_updates_active(b, h) || (old_byte == 0 && new_byte == 0) {
+        // Empty splices do not inspect callbacks or channel state.
+        if (old_byte == 0 && new_byte == 0) || !reovim_updates_active(b, h) {
             return;
         }
         notify::<1>(

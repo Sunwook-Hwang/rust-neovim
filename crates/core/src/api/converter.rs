@@ -21,34 +21,43 @@ pub struct Encoded {
 struct Context {
     encoded: *mut Encoded,
     host: *const Host,
+    inline: *mut Object,
 }
-unsafe fn push(h: &Host, e: *mut Encoded, o: Object) {
+unsafe fn push(h: &Host, e: *mut Encoded, inline: *mut Object, o: Object) {
     unsafe {
         let a = ptr::addr_of_mut!((*e).stack);
         if (*a).size == (*a).capacity {
-            let capacity = if (*a).capacity == 0 {
-                2
-            } else {
-                (*a).capacity * 2
-            };
-            if (*a).items == ptr::addr_of_mut!((*e).initial).cast() {
-                let p =
-                    allocation::reovim_xmalloc(capacity * mem::size_of::<Object>(), h.allocation)
-                        .cast::<Object>();
-                ptr::copy_nonoverlapping((*a).items, p, (*a).size);
-                (*a).items = p;
-            } else {
-                (*a).items = allocation::reovim_xrealloc(
-                    (*a).items.cast(),
-                    capacity * mem::size_of::<Object>(),
-                    h.allocation,
-                )
-                .cast();
-            }
-            (*a).capacity = capacity;
+            grow(h, a, inline);
         }
         (*a).items.add((*a).size).write(o);
         (*a).size += 1;
+    }
+}
+// Object-stack growth is rare with the private inline storage.
+#[cold]
+#[inline(never)]
+unsafe fn grow(h: &Host, a: *mut Array, inline: *mut Object) {
+    unsafe {
+        let capacity = if (*a).capacity == 0 {
+            2
+        } else {
+            (*a).capacity * 2
+        };
+        if (*a).items == inline {
+            let p =
+                allocation::reovim_xmalloc(capacity * mem::size_of::<Object>(), h.allocation)
+                    .cast::<Object>();
+            ptr::copy_nonoverlapping((*a).items, p, (*a).size);
+            (*a).items = p;
+        } else {
+            (*a).items = allocation::reovim_xrealloc(
+                (*a).items.cast(),
+                capacity * mem::size_of::<Object>(),
+                h.allocation,
+            )
+            .cast();
+        }
+        (*a).capacity = capacity;
     }
 }
 unsafe fn pop(e: *mut Encoded) -> Object {
@@ -92,11 +101,12 @@ unsafe fn cbuf(h: &Host, e: *mut Encoded, p: *const u8, n: usize) -> Object {
         }
     }
 }
-unsafe fn list_start(h: &Host, e: *mut Encoded, n: usize) {
+unsafe fn list_start_inline(h: &Host, e: *mut Encoded, n: usize, inline: *mut Object) {
     unsafe {
         push(
             h,
             e,
+            inline,
             Object {
                 kind: 5,
                 data: ApiData {
@@ -106,11 +116,17 @@ unsafe fn list_start(h: &Host, e: *mut Encoded, n: usize) {
         );
     }
 }
+unsafe fn list_start(h: &Host, e: *mut Encoded, n: usize) {
+    unsafe { list_start_inline(h, e, n, ptr::addr_of_mut!((*e).initial).cast()) }
+}
+unsafe fn dict_start(h: &Host, e: *mut Encoded, n: usize) {
+    unsafe { dict_start_inline(h, e, n, ptr::addr_of_mut!((*e).initial).cast()) }
+}
 unsafe fn list_between(e: *mut Encoded) {
     unsafe {
         let child = pop(e);
         let parent = last(e);
-        assert_eq!((*parent).kind, 5);
+        debug_assert_eq!((*parent).kind, 5);
         let a = ptr::addr_of_mut!((*parent).data.array);
         assert!((*a).size < (*a).capacity);
         (*a).items.add((*a).size).write(child);
@@ -124,11 +140,12 @@ unsafe fn list_end(e: *mut Encoded) {
         debug_assert_eq!((*parent).data.array.size, (*parent).data.array.capacity);
     }
 }
-unsafe fn dict_start(h: &Host, e: *mut Encoded, n: usize) {
+unsafe fn dict_start_inline(h: &Host, e: *mut Encoded, n: usize, inline: *mut Object) {
     unsafe {
         push(
             h,
             e,
+            inline,
             Object {
                 kind: 6,
                 data: ApiData {
@@ -142,7 +159,7 @@ unsafe fn after_key(e: *mut Encoded) {
     unsafe {
         let key = pop(e);
         let parent = last(e);
-        assert_eq!((*parent).kind, 6);
+        debug_assert_eq!((*parent).kind, 6);
         let d = ptr::addr_of_mut!((*parent).data.dict);
         assert!((*d).size < (*d).capacity);
         (*(*d).items.add((*d).size)).key = if key.kind == 4 {
@@ -156,7 +173,7 @@ unsafe fn dict_between(e: *mut Encoded) {
     unsafe {
         let child = pop(e);
         let parent = last(e);
-        assert_eq!((*parent).kind, 6);
+        debug_assert_eq!((*parent).kind, 6);
         let d = ptr::addr_of_mut!((*parent).data.dict);
         assert!((*d).size < (*d).capacity);
         (*(*d).items.add((*d).size)).value = child;
@@ -170,17 +187,59 @@ unsafe fn dict_end(e: *mut Encoded) {
         debug_assert_eq!((*parent).data.dict.size, (*parent).data.dict.capacity);
     }
 }
+// Container control events carry no value payload or ownership callback.
+#[inline]
+pub(crate) unsafe fn output_control(context: *mut c_void, kind: i32) -> bool {
+    unsafe {
+        let ctx = context.cast::<Context>();
+        let e = (*ctx).encoded;
+        match kind {
+            16 => list_between(e),
+            17 => list_end(e),
+            20 => dict_between(e),
+            21 => after_key(e),
+            22 => dict_end(e),
+            _ => std::process::abort(),
+        }
+        true
+    }
+}
+#[inline]
+pub(crate) unsafe fn output_numeric(context: *mut c_void, kind: i32, number: i64) -> bool {
+    unsafe {
+        let ctx = context.cast::<Context>();
+        let object = if kind == 2 {
+            Object { kind: 1, data: ApiData { boolean: number != 0 } }
+        } else {
+            Object { kind: 2, data: ApiData { integer: number } }
+        };
+        push(&*(*ctx).host, (*ctx).encoded, (*ctx).inline, object);
+        true
+    }
+}
+#[inline]
+pub(crate) unsafe fn output_text(context: *mut c_void, bytes: *const u8, length: usize) -> bool {
+    unsafe {
+        let ctx = context.cast::<Context>();
+        let h = &*(*ctx).host;
+        let object = cbuf(h, (*ctx).encoded, bytes, length);
+        push(h, (*ctx).encoded, (*ctx).inline, object);
+        true
+    }
+}
 pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bool {
     unsafe {
         let ctx = context.cast::<Context>();
         let h = &*(*ctx).host;
         let e = (*ctx).encoded;
+        let inline = (*ctx).inline;
         match event.kind {
             0 => {}
-            1 | 8 | 23 => push(h, e, helpers::nil()),
+            1 | 8 | 23 => push(h, e, inline, helpers::nil()),
             2 => push(
                 h,
                 e,
+                inline,
                 Object {
                     kind: 1,
                     data: ApiData {
@@ -191,6 +250,7 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
             3 | 4 => push(
                 h,
                 e,
+                inline,
                 Object {
                     kind: 2,
                     data: ApiData {
@@ -201,6 +261,7 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
             5 => push(
                 h,
                 e,
+                inline,
                 Object {
                     kind: 3,
                     data: ApiData {
@@ -210,7 +271,7 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
             ),
             6 | 7 => {
                 let o = cbuf(h, e, event.bytes, event.length);
-                push(h, e, o);
+                push(h, e, inline, o);
             }
             9 => {
                 let blob = event.container.cast::<value::Blob>();
@@ -220,7 +281,7 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
                     (*blob).array.data
                 };
                 let o = cbuf(h, e, p, event.length);
-                push(h, e, o);
+                push(h, e, inline, o);
             }
             10 => {
                 let function = if event.bytes.is_null() {
@@ -232,6 +293,7 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
                     push(
                         h,
                         e,
+                        inline,
                         Object {
                             kind: 7,
                             data: ApiData {
@@ -243,12 +305,13 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
                         },
                     );
                 } else {
-                    push(h, e, helpers::nil());
+                    push(h, e, inline, helpers::nil());
                 }
             }
             14 => push(
                 h,
                 e,
+                inline,
                 Object {
                     kind: 5,
                     data: ApiData {
@@ -256,12 +319,13 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
                     },
                 },
             ),
-            15 => list_start(h, e, event.length),
+            15 => list_start_inline(h, e, event.length, inline),
             16 => list_between(e),
             17 => list_end(e),
             18 => push(
                 h,
                 e,
+                inline,
                 Object {
                     kind: 6,
                     data: ApiData {
@@ -269,7 +333,7 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
                     },
                 },
             ),
-            19 => dict_start(h, e, event.length),
+            19 => dict_start_inline(h, e, event.length, inline),
             20 => dict_between(e),
             21 => after_key(e),
             22 => dict_end(e),
@@ -312,25 +376,36 @@ pub(crate) unsafe fn vim_to_object(
             crate::value::expression::evaluator::reovim_get_copyID(h.evaluator);
             return value;
         }
+        container_to_object(h, tv, arena, reuse)
+    }
+}
+// Do not charge the private container stack frame to primitive return values.
+#[inline(never)]
+unsafe fn container_to_object(h: &Host, tv: *mut Value, arena: *mut Arena, reuse: bool) -> Object {
+    unsafe {
         let mut edata = mem::MaybeUninit::<Encoded>::uninit();
         let e = edata.as_mut_ptr();
+        // Private storage avoids changing the public Encoded layout used by C helpers.
+        let mut storage = mem::MaybeUninit::<[Object; 16]>::uninit();
+        let inline = storage.as_mut_ptr().cast::<Object>();
         ptr::addr_of_mut!((*e).stack).write(Array {
             size: 0,
-            capacity: 2,
-            items: ptr::addr_of_mut!((*e).initial).cast(),
+            capacity: 16,
+            items: inline,
         });
         ptr::addr_of_mut!((*e).arena).write(arena);
         ptr::addr_of_mut!((*e).reuse).write(reuse);
         let mut context = Context {
             encoded: e,
             host: h,
+            inline,
         };
         let result =
             encoding::encode_api_objects(h.evaluator, ptr::addr_of_mut!(context).cast(), tv);
         assert_eq!(result, 1);
         assert_eq!((*e).stack.size, 1);
         let o = *(*e).stack.items;
-        if (*e).stack.items != ptr::addr_of_mut!((*e).initial).cast() {
+        if (*e).stack.items != inline {
             allocation::reovim_xfree((*e).stack.items.cast(), h.allocation);
         }
         o

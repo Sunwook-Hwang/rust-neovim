@@ -91,21 +91,24 @@ pub unsafe fn split_node(
             let position = pseudo_index(y, 0);
             for j in 0..BRANCH {
                 let key = (*y).keys[j];
-                let end =
-                    pseudo_index_for_id(tree, lookup_id(key.namespace, key.id, true), true, host);
-                if key.flags & (PAIRED | END) == PAIRED
-                    && end > position
-                    && lookup_key(key) != last_start
-                {
-                    intersect_node(tree, z, lookup_id(key.namespace, key.id, false), host);
+                if key.flags & (PAIRED | END) == PAIRED && lookup_key(key) != last_start {
+                    let end = pseudo_index_for_id(
+                        tree, lookup_id(key.namespace, key.id, true), true, host,
+                    );
+                    if end > position {
+                        intersect_node(tree, z, lookup_id(key.namespace, key.id, false), host);
+                    }
                 }
             }
             for j in BRANCH - 1..2 * BRANCH - 1 {
                 let key = (*y).keys[j];
-                let start =
-                    pseudo_index_for_id(tree, lookup_id(key.namespace, key.id, false), true, host);
-                if key.flags & END != 0 && start > 0 && start < position {
-                    intersect_node(tree, y, lookup_id(key.namespace, key.id, false), host);
+                if key.flags & END != 0 {
+                    let start = pseudo_index_for_id(
+                        tree, lookup_id(key.namespace, key.id, false), true, host,
+                    );
+                    if start > 0 && start < position {
+                        intersect_node(tree, y, lookup_id(key.namespace, key.id, false), host);
+                    }
                 }
             }
         }

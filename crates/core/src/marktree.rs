@@ -621,10 +621,13 @@ pub unsafe fn meta_has(meta: *const u32, filter: *const u32) -> bool {
 /// Internal node owns its child intersections exclusively.
 pub unsafe fn bubble_up(node: *mut Node, host: &TreeHost) {
     unsafe {
-        let mut common: Intersection = mem::zeroed();
-        init_intersection(&mut common);
         let first = (*inner(node)).children[0];
         let last = (*inner(node)).children[(*node).count as usize];
+        if (*first).intersect.size == 0 || (*last).intersect.size == 0 {
+            return;
+        }
+        let mut common: Intersection = mem::zeroed();
+        init_intersection(&mut common);
         intersect_common(
             &mut common,
             ptr::addr_of!((*first).intersect),
