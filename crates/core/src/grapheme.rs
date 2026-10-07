@@ -27,8 +27,23 @@ unsafe fn cluster_length<const BOUNDED: bool>(
 pub(crate) unsafe fn cluster_from_length<const BOUNDED: bool>(
     p: *const u8,
     size: usize,
-    mut len: usize,
+    len: usize,
     compose: Compose,
+) -> c_int {
+    unsafe {
+        cluster_from_length_with::<BOUNDED>(p, size, len, |first, second, state| {
+            compose(first, second, state)
+        })
+    }
+}
+
+// Rust owners can borrow their composing state without a C callback adapter.
+#[inline]
+pub(crate) unsafe fn cluster_from_length_with<const BOUNDED: bool>(
+    p: *const u8,
+    size: usize,
+    mut len: usize,
+    mut compose: impl FnMut(*const u8, *const u8, *mut i32) -> bool,
 ) -> c_int {
     // SAFETY: caller supplies the same byte length and bounds as cluster_length.
     unsafe {

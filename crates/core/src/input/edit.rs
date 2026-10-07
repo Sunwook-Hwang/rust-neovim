@@ -17,11 +17,23 @@ pub struct EditHost {
     pub prompt_start_offset: usize,
     pub byte_limit: usize,
     pub zero_key: i32,
-    pub insert_bytes: unsafe extern "C" fn(*mut u8, usize),
-    pub decrement: unsafe extern "C" fn() -> i32,
+    pub changes: *const crate::storage::change::ChangeHost,
     pub keycodes: [i32; 3],
     pub show_command: unsafe extern "C" fn(i32) -> bool,
 }
+impl EditHost {
+    #[inline]
+    pub(crate) unsafe fn insert_bytes(&self, text: *mut u8, length: usize) {
+        unsafe { crate::storage::change::reovim_change_insert_bytes(text, length, self.changes) }
+    }
+    #[inline]
+    pub(crate) unsafe fn decrement(&self) -> i32 {
+        unsafe {
+            crate::storage::memline::reovim_ml_decrement(cursor(self), (*self.changes).memline)
+        }
+    }
+}
+
 macro_rules! export {
  ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
  /// # Safety
@@ -36,6 +48,23 @@ unsafe fn cursor(h: &EditHost) -> *mut Position {
         (*b.current_window).cast::<u8>().add(b.window_cursor).cast()
     }
 }
+unsafe extern "C" {
+    fn reovim_input_unicode_raw_property(character: i32) -> u32;
+}
+/// # Safety
+/// Native utf8proc supplies the pinned width/ambiguous/boundclass bitfield encoding.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_input_unicode_property(character: i32) -> u32 {
+    unsafe {
+        let raw = reovim_input_unicode_raw_property(character);
+        (raw & 7) | (u32::from(crate::grapheme::reovim_prop_is_emojilike((raw >> 8) as i32)) << 3)
+    }
+}
+
+pub(crate) unsafe fn messages(h: &EditHost) -> *const crate::message::Host {
+    unsafe { (*(*h.buffers).input).messages }
+}
+
 unsafe fn buffer(h: &EditHost) -> *mut u8 {
     unsafe { *(*(*h.buffers).state).buffer as *mut u8 }
 }
@@ -44,9 +73,9 @@ export!(reovim_replace_push,(text:*const u8,length:usize)->(),h,{let v=&mut *h.s
 export!(reovim_replace_push_nul,()->(),h,{reovim_replace_push(c"".as_ptr().cast(),1,h);});
 export!(reovim_replace_pop_if_nul,()->i32,h,{let v=&mut *h.stack;let ch=if v.size==0{-1}else{*v.items.add(v.size-1) as i32};if ch==0{v.size-=1;}ch});
 export!(reovim_replace_join,(offset:i32)->(),h,{let mut offset=offset;let v=&mut *h.stack;let mut i=v.size;while i>0{i-=1;if *v.items.add(i)==0{let old=offset;offset=offset.wrapping_sub(1);if old<=0{v.size-=1;if i<v.size{ptr::copy(v.items.add(i+1),v.items.add(i),v.size-i);}return;}}}});
-export!(reovim_mb_replace_pop_ins,()->(),h,{let v=&mut *h.stack;let length=crate::value::mbyte::reovim_utf_head_off(v.items,v.items.add(v.size-1),h.mbyte) as usize+1;v.size-=length;(h.insert_bytes)(v.items.add(v.size),length);});
-export!(reovim_replace_pop_ins,()->(),h,{let mode=(*(*h.buffers).state).mode.cast_mut();let old=*mode;*mode=1;while reovim_replace_pop_if_nul(h)>0{reovim_mb_replace_pop_ins(h);(h.decrement)();}*mode=old;});
-export!(reovim_free_last_insert,()->(),h,{((*(*h.buffers).input).free)((*h.last).data.cast());*h.last=ApiString{data:ptr::null_mut(),size:0};});
+export!(reovim_mb_replace_pop_ins,()->(),h,{let v=&mut *h.stack;let length=crate::value::mbyte::reovim_utf_head_off(v.items,v.items.add(v.size-1),h.mbyte) as usize+1;v.size-=length;h.insert_bytes(v.items.add(v.size),length);});
+export!(reovim_replace_pop_ins,()->(),h,{let mode=(*(*h.buffers).state).mode.cast_mut();let old=*mode;*mode=1;while reovim_replace_pop_if_nul(h)>0{reovim_mb_replace_pop_ins(h);h.decrement();}*mode=old;});
+export!(reovim_free_last_insert,()->(),h,{(*(*h.buffers).input).free((*h.last).data.cast());*h.last=ApiString{data:ptr::null_mut(),size:0};});
 export!(reovim_get_last_insert,()->ApiString,h,{let last=*h.last;if last.data.is_null(){ApiString{data:ptr::null_mut(),size:0}}else{ApiString{data:last.data.add(*h.skip as usize),size:last.size-*h.skip as usize}}});
 export!(reovim_get_last_insert_save,()->*mut u8,h,{let insert=reovim_get_last_insert(h);if insert.data.is_null(){return ptr::null_mut();}let copy=crate::allocation::reovim_xmemdupz(insert.data.cast(),insert.size,h.allocation).cast::<u8>();if insert.size>0&&*copy.add(insert.size-1)==27{*copy.add(insert.size-1)=0;}copy});
 export!(reovim_set_last_insert,(character:i32)->(),h,{crate::allocation::reovim_xfree((*h.last).data.cast(),h.allocation);(*h.last).data=crate::allocation::reovim_xmalloc(h.byte_limit*3+5,h.allocation).cast();let mut p=(*h.last).data;if character<32||character==127{*p=22;p=p.add(1);}

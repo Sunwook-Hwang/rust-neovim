@@ -16,13 +16,63 @@ pub struct MappingReaderHost {
     pub message_didout: *mut bool,
     pub message_row: *mut i32,
     pub command_row: *const i32,
-    pub compose: unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool,
-    pub recursive_error: unsafe extern "C" fn(),
-    pub redraw_command_line: unsafe extern "C" fn(),
-    pub redraw_command: unsafe extern "C" fn(),
     pub error_silent: *const i32,
-    pub beep: unsafe extern "C" fn(),
+    pub recursive_error_text: *const u8,
+    pub beep_flags: u32,
 }
+impl MappingReaderHost {
+    #[inline]
+    pub(crate) unsafe fn compose(
+        &self,
+        first: *const u8,
+        second: *const u8,
+        state: *mut i32,
+    ) -> bool {
+        unsafe {
+            crate::grapheme::reovim_composinglike(
+                first,
+                second,
+                state,
+                (*self.mappings).grapheme_break,
+                *(*self.mappings).arabic_shape != 0 && *(*self.mappings).terminal_bidi == 0,
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn recursive_error(&self) {
+        unsafe {
+            let m = (*(*self.buffers).input).messages;
+            {
+                crate::message::reovim_emsg(
+                    ((*(*m).prompt_input).translate)(self.recursive_error_text),
+                    m,
+                );
+            }
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn redraw_command_line(&self) {
+        unsafe {
+            let m = (*(*self.buffers).input).messages;
+            crate::completion::reovim_redrawcmdline((*m).options)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn redraw_command(&self) {
+        unsafe {
+            let m = (*(*self.buffers).input).messages;
+            crate::completion::reovim_redrawcmd((*m).options)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn beep(&self) {
+        unsafe {
+            let m = (*(*self.buffers).input).messages;
+            crate::ui::reovim_vim_beep(self.beep_flags, (*m).ui)
+        }
+    }
+}
+
 
 unsafe extern "C" {
     fn strncmp(
@@ -147,7 +197,12 @@ pub unsafe extern "C" fn reovim_handle_mapping(
                     );
                     if !unescaped.is_null()
                         && crate::grapheme::reovim_utf_byte2len(first)
-                            > crate::grapheme::reovim_utfc_ptr2len(unescaped, h.compose)
+                            > crate::grapheme::cluster_from_length_with::<false>(
+                                unescaped,
+                                usize::MAX,
+                                crate::utf8::byte_length(unescaped, usize::MAX),
+                                |first, second, state| h.compose(first, second, state),
+                            )
                     {
                         matched = 0;
                     }
@@ -241,11 +296,11 @@ pub unsafe extern "C" fn reovim_handle_mapping(
         buffer::reovim_del_typebuf(keylen, 0, h.buffers);
         *depth += 1;
         if *depth as i64 >= *h.maximum_depth {
-            (h.recursive_error)();
+            h.recursive_error();
             if *(*b.state).mode & 8 != 0 {
-                (h.redraw_command_line)();
+                h.redraw_command_line();
             } else {
-                (b.set_cursor)();
+                b.set_cursor();
             }
             buffer::reovim_flush_buffers(0, h.buffers);
             *depth = 0;
@@ -283,22 +338,22 @@ pub unsafe extern "C" fn reovim_handle_mapping(
             let previous_error = *h.did_error;
             *h.busy = 0;
             *h.collect = false;
-            saved_keys = (alloc.save_string)((*selected).keys, (*selected).key_length as usize);
+            saved_keys = alloc.save_string((*selected).keys, (*selected).key_length as usize);
             if !alternate.is_null() {
-                saved_alternate = (alloc.save_string)((*alternate).keys, alternate_length as usize);
+                saved_alternate = alloc.save_string((*alternate).keys, alternate_length as usize);
             }
             replacement = mapping::reovim_eval_map_expr(selected, 0, h.mappings);
             if replacement.is_null() || *replacement == 0 {
                 if previous_error != *h.did_error {
-                    (alloc.free)(replacement.cast());
-                    replacement = (alloc.save_string)([128u8, 253, 53, 0].as_ptr(), 3);
+                    alloc.free(replacement.cast());
+                    replacement = alloc.save_string([128u8, 253, 53, 0].as_ptr(), 3);
                     if *(*b.state).mode & 8 != 0 {
                         *h.message_didout = true;
                         *h.message_row = (*h.message_row).max(*h.command_row);
-                        (h.redraw_command)();
+                        h.redraw_command();
                     }
                 } else if *(*b.state).mode & 17 != 0 {
-                    (b.set_cursor)();
+                    b.set_cursor();
                 }
             }
             *h.busy = busy;
@@ -347,12 +402,12 @@ pub unsafe extern "C" fn reovim_handle_mapping(
                 h.buffers,
             );
             if expression {
-                (alloc.free)(replacement.cast());
+                alloc.free(replacement.cast());
             }
             result
         };
-        (alloc.free)(saved_keys.cast());
-        (alloc.free)(saved_alternate.cast());
+        alloc.free(saved_keys.cast());
+        alloc.free(saved_alternate.cast());
         *key_length = keylen;
         if result == 0 { 0 } else { 2 }
     }
@@ -373,7 +428,7 @@ pub unsafe extern "C" fn reovim_beep_flush(host: *const MappingReaderHost) {
         let h = &*host;
         if *h.error_silent == 0 {
             buffer::reovim_flush_buffers(0, h.buffers);
-            (h.beep)();
+            h.beep();
         }
     }
 }
@@ -403,15 +458,56 @@ pub struct ReaderHost {
     pub cursor_line_row: usize,
     pub wrap: usize,
     pub show_columns: i32,
-    pub hide_mode: unsafe extern "C" fn(bool),
-    pub display_mode: unsafe extern "C" fn() -> i32,
     pub column_offset: unsafe extern "C" fn(*mut core::ffi::c_void) -> i32,
     pub push_show: unsafe extern "C" fn(),
     pub pop_show: unsafe extern "C" fn(),
-    pub command_active: unsafe extern "C" fn() -> bool,
-    pub put_command: unsafe extern "C" fn(i8, bool),
-    pub unput_command: unsafe extern "C" fn(),
 }
+impl ReaderHost {
+    #[inline]
+    pub(crate) unsafe fn hide_mode(&self, force: bool) {
+        unsafe {
+            let m = (*(*(*self.mapping).buffers).input).messages;
+            crate::screen::reovim_unshowmode(force, (*m).screen)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn display_mode(&self) -> i32 {
+        unsafe {
+            let m = (*(*(*self.mapping).buffers).input).messages;
+            crate::screen::reovim_showmode((*m).screen)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn command_active(&self) -> bool {
+        unsafe {
+            let m = (*(*(*self.mapping).buffers).input).messages;
+            {
+                let b = &*(*(*(*m).screen).popup).command;
+                !(*(b
+                    .line
+                    .cast::<u8>()
+                    .add(*(*b.base).cmdline_offsets)
+                    .cast::<*mut u8>()))
+                .is_null()
+            }
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn put_command(&self, character: i8, shift: bool) {
+        unsafe {
+            let m = (*(*(*self.mapping).buffers).input).messages;
+            crate::completion::reovim_putcmdline(character, shift, (*m).options)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn unput_command(&self) {
+        unsafe {
+            let m = (*(*(*self.mapping).buffers).input).messages;
+            crate::completion::reovim_unputcmdline((*m).options)
+        }
+    }
+}
+
 
 unsafe fn window(h: &ReaderHost) -> *mut u8 {
     unsafe { *(*(*h.mapping).buffers).current_window as *mut u8 }
@@ -499,8 +595,8 @@ unsafe fn escape_position(h: &ReaderHost) -> (i32, i32) {
                 }
             }
         }
-        (b.set_cursor)();
-        (b.flush_ui)();
+        b.set_cursor();
+        b.flush_ui();
         let result = (*column(h), *row(h));
         *column(h) = old_column;
         *row(h) = old_row;
@@ -643,7 +739,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                         );
                         if character == 0 {
                             if *h.mode_displayed {
-                                (h.hide_mode)(true);
+                                h.hide_mode(true);
                                 mode_deleted = true;
                             }
                             (new_column, new_row) = escape_position(h);
@@ -688,8 +784,8 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                         && *screen.needed != 0
                         && !*state.wait_return
                     {
-                        (screen.screen)();
-                        (b.set_cursor)();
+                        screen.screen();
+                        b.set_cursor();
                     }
                     let mut show_index = 0;
                     let mut partial = false;
@@ -701,7 +797,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                                     == 1
                             {
                                 super::edit::ui::reovim_edit_putchar(*tail as i32, false, ui);
-                                (b.set_cursor)();
+                                b.set_cursor();
                                 partial = true;
                             }
                             let old_column = *column(h);
@@ -720,13 +816,13 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                             *column(h) = old_column;
                             *row(h) = old_row;
                         }
-                        if *state.mode & 8 != 0 && (h.command_active)() && *h.command_star == 0 {
+                        if *state.mode & 8 != 0 && h.command_active() && *h.command_star == 0 {
                             let tail = (*t).bytes.add(((*t).offset + (*t).length - 1) as usize);
                             if crate::value::expression::text::reovim_ptr2cells(text.text, tail)
                                 == 1
                                 && *tail < 128
                             {
-                                (h.put_command)(*tail as i8, false);
+                                h.put_command(*tail as i8, false);
                                 partial = true;
                             }
                         }
@@ -759,10 +855,10 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                         if *state.mode & 16 != 0 {
                             super::edit::ui::reovim_edit_unputchar(ui);
                         }
-                        if *state.mode & 8 != 0 && (h.command_active)() {
-                            (h.unput_command)();
+                        if *state.mode & 8 != 0 && h.command_active() {
+                            h.unput_command();
                         } else {
-                            (b.set_cursor)();
+                            b.set_cursor();
                         }
                     }
                     if character < 0 {
@@ -793,13 +889,13 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                 if (*t).length != 0 && !*b.key_typed {
                     *h.redraw_command = true;
                 } else {
-                    (h.hide_mode)(false);
+                    h.hide_mode(false);
                 }
             } else if character != 27 && mode_deleted {
                 if (*t).length != 0 && !*b.key_typed {
                     *h.redraw_command = true;
                 } else {
-                    (h.display_mode)();
+                    h.display_mode();
                 }
             }
         }

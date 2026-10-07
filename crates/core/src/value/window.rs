@@ -4435,7 +4435,7 @@ pub(crate) use frame::reovim_free_buf_options;
 
 pub(crate) use frame::reovim_buf_valid;
 
-pub(crate) use frame::{reovim_buf_clear, reovim_buflist_findnr, reovim_do_buffer_ext};
+pub(crate) use frame::{reovim_buf_clear, reovim_buflist_findnr, reovim_do_buffer_ext, reovim_buflist_findpat, reovim_buflist_name_nr, reovim_getaltfname};
 pub(crate) use frame::{reovim_close_windows, reovim_win_enter_ext, reovim_win_split};
 
 pub(crate) use frame::reovim_buf_set_changedtick;
@@ -4447,3 +4447,25 @@ pub(crate) use frame::{reovim_win_close, reovim_win_goto};
 pub(crate) use frame::{reovim_buflist_findfmark, reovim_buflist_setfpos, reovim_otherfile_buf};
 
 pub(crate) use frame::reovim_bt_dontwrite;
+
+pub(crate) use frame::reovim_buf_jump_open_win;
+
+pub(crate) use frame::reovim_buflist_findname_exp;
+
+pub(crate) use frame::reovim_win_config_float;
+
+pub(crate) use frame::{reovim_win_float_find_preview, reovim_win_float_create_preview};
+
+pub(crate) use frame::{reovim_win_setheight_win, reovim_valid_tabpage, reovim_goto_tabpage_tp};
+
+pub(crate) use frame::reovim_win_ui_flush;
+
+pub(crate) use frame::reovim_buf_spname;
+
+pub(crate) use frame::{reovim_col_print, reovim_get_rel_pos};
+
+pub(crate) use frame::reovim_win_new_screensize;
+
+pub(crate) use frame::reovim_maketitle;
+
+pub(crate) use frame::{reovim_goto_tabpage, reovim_may_trigger_win_scrolled_resized};

@@ -46,19 +46,58 @@ pub struct ControllerHost {
     pub insert_key: i32,
     pub delete_key: i32,
     pub backspace_beep: u32,
-    pub show_mode: unsafe extern "C" fn() -> i32,
-    pub status_buffer: unsafe extern "C" fn(),
-    pub backspace_allowed: unsafe extern "C" fn(i32) -> bool,
     pub join: unsafe extern "C" fn(usize, bool, bool, bool, bool) -> i32,
     pub autocommands: unsafe extern "C" fn(i32, *mut u8, *mut u8, bool, *mut c_void) -> bool,
-    pub set_variable: unsafe extern "C" fn(i32, *const u8, isize),
-    pub cursor_shape: unsafe extern "C" fn(),
     pub up_key: i32,
     pub down_key: i32,
     pub control_g_beep: u32,
-    pub set_cursor: unsafe extern "C" fn(),
     pub indent_on: unsafe extern "C" fn() -> bool,
 }
+impl ControllerHost {
+    #[inline]
+    pub(crate) unsafe fn show_mode(&self) -> i32 {
+        unsafe {
+            let m = super::messages(&*(*(*self.lifecycle).arrow).edit);
+            crate::screen::reovim_showmode((*m).screen)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn status_buffer(&self) {
+        unsafe {
+            let m = super::messages(&*(*(*self.lifecycle).arrow).edit);
+            crate::screen::reovim_status_redraw_curbuf((*m).screen)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn backspace_allowed(&self, kind: i32) -> bool {
+        unsafe {
+            let m = super::messages(&*(*(*self.lifecycle).arrow).edit);
+            crate::options::reovim_can_bs(kind, (*m).options)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn set_variable(&self, index: i32, value: *const u8, length: isize) {
+        unsafe {
+            let m = super::messages(&*(*(*self.lifecycle).arrow).edit);
+            crate::value::expression::evaluator::reovim_set_vim_var_string((*m).evaluator, index, value, length)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn cursor_shape(&self) {
+        unsafe {
+            let m = super::messages(&*(*(*self.lifecycle).arrow).edit);
+            crate::ui::reovim_ui_cursor_shape((*m).ui)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn set_cursor(&self) {
+        unsafe {
+            let m = super::messages(&*(*(*self.lifecycle).arrow).edit);
+            crate::screen::reovim_setcursor((*m).screen)
+        }
+    }
+}
+
 /// # Safety
 /// InsertState and completion globals must follow the Native nested-completion contract.
 #[unsafe(no_mangle)]
@@ -177,8 +216,8 @@ pub unsafe extern "C" fn reovim_ins_ctrl_hat(host: *const ControllerHost) {
             }
         }
         crate::options::lifecycle::reovim_set_iminsert_global(super::buffer(e).cast(), h.options);
-        (h.show_mode)();
-        (h.status_buffer)();
+        h.show_mode();
+        h.status_buffer();
     }
 }
 /// # Safety
@@ -191,7 +230,7 @@ pub unsafe extern "C" fn reovim_ins_ctrl_(host: *const ControllerHost) {
         let e = &*(*l.arrow).edit;
         let m = &*h.movement;
         if *l.reverse && *m.reverse_characters != 0 && *m.reverse_column >= 0 {
-            while (l.character)() != 0 {
+            while l.character() != 0 {
                 let old = *m.reverse_characters;
                 *m.reverse_characters -= 1;
                 if old == 0 {
@@ -210,7 +249,7 @@ pub unsafe extern "C" fn reovim_ins_ctrl_(host: *const ControllerHost) {
         } else {
             *m.reverse_column.cast_mut() = -1;
         }
-        (h.show_mode)();
+        h.show_mode();
     }
 }
 /// # Safety
@@ -228,7 +267,7 @@ pub unsafe extern "C" fn reovim_ins_insert(replace_state: i32, host: *const Cont
         } else {
             c"r"
         };
-        (h.set_variable)(h.insert_mode_index, name.as_ptr().cast(), 1);
+        h.set_variable(h.insert_mode_index, name.as_ptr().cast(), 1);
         reovim_ins_apply_autocmds(h.change_event, h);
         *mode = (if *mode & 0x100 != 0 {
             16
@@ -239,8 +278,8 @@ pub unsafe extern "C" fn reovim_ins_insert(replace_state: i32, host: *const Cont
             (*(*(*(*h.lifecycle).arrow).edit).buffers).state,
         );
         super::super::buffer::reovim_AppendCharToRedobuff(h.insert_key, e.buffers);
-        (h.show_mode)();
-        (h.cursor_shape)();
+        h.show_mode();
+        h.cursor_shape();
     }
 }
 /// # Safety
@@ -255,10 +294,10 @@ pub unsafe extern "C" fn reovim_ins_del(host: *const ControllerHost) {
         if super::arrow::reovim_stop_arrow(a) == 0 {
             return;
         }
-        if (l.character)() == 0 {
+        if l.character() == 0 {
             let column = (*super::cursor(e)).col;
-            if !(h.backspace_allowed)(108) || (h.join)(2, false, true, false, false) == 0 {
-                ((*h.movement).beep)(h.backspace_beep);
+            if !h.backspace_allowed(108) || (h.join)(2, false, true, false, false) == 0 {
+                (*h.movement).beep(h.backspace_beep);
             } else {
                 (*super::cursor(e)).col = column;
                 if *(*(*e.buffers).state).mode & 0x200 != 0
@@ -267,8 +306,8 @@ pub unsafe extern "C" fn reovim_ins_del(host: *const ControllerHost) {
                     *a.original_lines = *super::buffer(e).add(a.line_count_offset).cast::<i32>();
                 }
             }
-        } else if (l.delete_character)(false) == 0 {
-            ((*h.movement).beep)(h.backspace_beep);
+        } else if l.delete_character(false) == 0 {
+            (*h.movement).beep(h.backspace_beep);
         }
         *l.auto_indent = false;
         *l.smart_indent = false;
@@ -287,7 +326,7 @@ pub unsafe extern "C" fn reovim_ins_ctrl_g(host: *const ControllerHost) {
         let a = &*(*h.lifecycle).arrow;
         let e = &*a.edit;
         let b = &*e.buffers;
-        (h.set_cursor)();
+        h.set_cursor();
         *b.no_mapping += 1;
         *b.allow_keys += 1;
         let character = super::super::buffer::reovim_plain_vgetc(b);
@@ -307,7 +346,7 @@ pub unsafe extern "C" fn reovim_ins_ctrl_g(host: *const ControllerHost) {
                 }
                 85 => *(*h.movement).sync_undo = -1,
                 27 => {}
-                _ => ((*h.movement).beep)(h.control_g_beep),
+                _ => (*h.movement).beep(h.control_g_beep),
             }
         }
     }

@@ -38,8 +38,8 @@ pub struct VarCompletion {
 }
 #[repr(C)]
 pub struct VarRuntimeHost {
-    evaluator: *const EvaluatorHost,
-    user: *const userfunc::UserFunctionHost,
+    pub(crate) evaluator: *const EvaluatorHost,
+    pub(crate) user: *const userfunc::UserFunctionHost,
     hash: *const HashHost,
     vimvars: *mut VimVar,
     count: usize,

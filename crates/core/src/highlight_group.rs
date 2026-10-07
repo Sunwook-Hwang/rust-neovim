@@ -1,4 +1,5 @@
 //! Highlight groups borrow native arrays, maps and namespace callbacks.
+pub mod boundary;
 use crate::garray::{self, ArrayHost, GArray};
 use crate::value::expression::evaluator::parser::ScriptContext;
 use core::ffi::c_void;
@@ -49,13 +50,7 @@ pub struct GroupHost {
     pub include_link: *const i32,
     pub lookup_name: unsafe extern "C" fn(*const u8) -> i32,
     pub put_name: unsafe extern "C" fn(*const u8, i32),
-    pub duplicate: unsafe extern "C" fn(*const u8, usize) -> *mut u8,
-    pub printable: unsafe extern "C" fn(i32) -> bool,
-    pub error: unsafe extern "C" fn(i32),
-    pub namespace: unsafe extern "C" fn(*mut i32, i32, bool, i32) -> i32,
-    pub set_attr: unsafe extern "C" fn(i32),
     pub compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    pub lookup_color: unsafe extern "C" fn(i32, bool, *mut i32) -> i32,
     pub format_hex: unsafe extern "C" fn(*mut u8, i32),
     pub terminal_colors: *const i32,
     pub numbers_8: *const i32,
@@ -63,20 +58,15 @@ pub struct GroupHost {
     pub numbers_88: *const i32,
     pub numbers_256: *const i32,
     pub color_scratch: *mut u8,
-    pub rgb_attached: unsafe extern "C" fn() -> bool,
     pub format_number: unsafe extern "C" fn(*mut u8, i32),
-    pub syntax_attr: unsafe extern "C" fn(i32, i32, crate::highlight::HlAttrs) -> i32,
     pub cursor_uses_group: unsafe extern "C" fn(i32) -> bool,
-    pub mode_info: unsafe extern "C" fn(),
     pub highlight_attrs: *const i32,
-    pub id_attr: unsafe extern "C" fn(i32) -> i32,
     pub dict_fields: [usize; 8],
     pub dict_masks: [u64; 4],
     pub dict_keys: usize,
     pub script_context: *const ScriptContext,
     pub script_line: usize,
     pub source_line: unsafe extern "C" fn() -> i32,
-    pub lua_context: unsafe extern "C" fn(*mut ScriptContext),
     pub normal_fg_mut: *mut i32,
     pub normal_bg_mut: *mut i32,
     pub normal_sp: *mut i32,
@@ -84,8 +74,6 @@ pub struct GroupHost {
     pub normal_cterm_bg: *mut i32,
     pub updating_screen: *const bool,
     pub need_changed: *mut bool,
-    pub default_colors: unsafe extern "C" fn(),
-    pub redraw_all: unsafe extern "C" fn(i32),
     pub windows: *const crate::value::window::WindowHost,
     pub buffer_name: usize,
     pub had_both: *mut bool,
@@ -94,11 +82,6 @@ pub struct GroupHost {
     pub initial_both: *const *const u8,
     pub initial_light: *const *const u8,
     pub initial_dark: *const *const u8,
-    pub variable_value: unsafe extern "C" fn(*const u8) -> *mut u8,
-    pub malloc: unsafe extern "C" fn(usize) -> *mut c_void,
-    pub free: unsafe extern "C" fn(*mut c_void),
-    pub highlight_command: unsafe extern "C" fn(*const u8, bool, bool),
-    pub commandline_highlight: unsafe extern "C" fn(bool, bool),
     pub colors_autocmd: unsafe extern "C" fn(bool, *mut u8, *mut u8, *mut c_void) -> bool,
     pub source_colors: unsafe extern "C" fn(*mut u8) -> i32,
     pub builtin_names: *const *const u8,
@@ -112,15 +95,12 @@ pub struct GroupHost {
     pub message_group: i32,
     pub clear_commandline: *mut bool,
     pub message_blending: *mut bool,
-    pub ui_attribute: unsafe extern "C" fn(i32, i32, i32, bool) -> i32,
-    pub attribute_entry: unsafe extern "C" fn(i32) -> crate::highlight::HlAttrs,
     pub group_event: unsafe extern "C" fn(crate::decoration::ApiString, i32),
     pub providers: *const crate::decoration::ProviderHost,
     pub completion_context: usize,
     pub completion_pattern: usize,
     pub expand_highlight: i32,
     pub expand_nothing: i32,
-    pub list_two: unsafe extern "C" fn(i32, i32),
     pub display_highlight: i32,
     pub interrupted: *const bool,
     pub verbose: *const i64,
@@ -129,43 +109,63 @@ pub struct GroupHost {
     pub columns: *const i32,
     pub attribute_flags: *const i32,
     pub attribute_names: *const *const u8,
-    pub message_filtered: unsafe extern "C" fn(*const u8) -> bool,
-    pub messages_attached: unsafe extern "C" fn() -> bool,
-    pub message_character: unsafe extern "C" fn(i32),
-    pub message_advance: unsafe extern "C" fn(i32),
-    pub message_put: unsafe extern "C" fn(*const u8, i32, bool),
-    pub message_translate: unsafe extern "C" fn(*const u8, i32, bool) -> i32,
-    pub string_width: unsafe extern "C" fn(*const u8) -> i32,
-    pub last_set_message: unsafe extern "C" fn(ScriptContext),
     pub get_fields: [usize; 4],
     pub get_keys: usize,
     pub get_masks: [u64; 4],
     pub active_namespace: usize,
     pub attribute_dict_size: usize,
     pub make_dict: unsafe extern "C" fn(*mut crate::ui::Arena, usize) -> crate::decoration::ApiDict,
-    pub attributes_to_dict: unsafe extern "C" fn(
-        *mut crate::decoration::ApiDict,
-        *mut crate::decoration::ApiDict,
-        crate::highlight::HlAttrs,
-        bool,
-        bool,
-    ),
     pub id_error: unsafe extern "C" fn(*mut crate::decoration::ApiError),
-    pub message_kind: unsafe extern "C" fn(*const u8),
-    pub command_error: unsafe extern "C" fn(i32, *const u8),
     pub sourcing_named: unsafe extern "C" fn() -> bool,
     pub script_id: usize,
     pub attribute_count: usize,
-    pub unset_colors_name: unsafe extern "C" fn(),
     pub compare_n: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
     pub parse_integer: unsafe extern "C" fn(*const u8) -> i32,
     pub parse_long: unsafe extern "C" fn(*const u8) -> core::ffi::c_long,
-    pub background_was_set: unsafe extern "C" fn() -> bool,
-    pub set_background: unsafe extern "C" fn(bool),
-    pub reset_background: unsafe extern "C" fn(),
-    pub linegrid_attached: unsafe extern "C" fn() -> bool,
+    pub background_index: i32,
     pub starting: *const i32,
-    pub refresh_ui: unsafe extern "C" fn(),
+    pub core: *const crate::highlight::core::Host,
+    pub name_arena: *mut crate::allocation::Arena,
+    pub source_messages: *const crate::value::expression::evaluator::message::MessageHost,
+    pub messages: *const crate::message::Host,
+    pub error_texts: *const *const u8,
+    pub command_error_texts: *const *const u8,
+}
+unsafe fn set_background(dark: bool, h: &GroupHost) {
+    unsafe {
+        let name = if dark { c"dark" } else { c"light" };
+        let value = crate::options::OptionValue { kind: 2,
+            data: crate::options::OptionData { string: crate::options::OptionString {
+                data: name.as_ptr().cast_mut().cast(), size: name.to_bytes().len() } } };
+        crate::options::reovim_set_option_value_give_err(h.background_index, value, 0, (*h.messages).options);
+    }
+}
+unsafe fn group_error(kind: i32, h: &GroupHost) {
+    unsafe {
+        if !(0..4).contains(&kind) {
+            std::process::abort();
+        }
+        let messages = &*h.messages;
+        if kind == 1 {
+            crate::message::reovim_msg_source(messages.warning_highlight, messages);
+        }
+        let text = ((*messages.prompt_input).translate)(*h.error_texts.add(kind as usize));
+        crate::message::reovim_emsg(text, messages);
+    }
+}
+unsafe fn command_error(kind: i32, text: *const u8, h: &GroupHost) {
+    unsafe {
+        if !(0..14).contains(&kind) {
+            std::process::abort();
+        }
+        let messages = &*h.messages;
+        let format = *h.command_error_texts.add(kind as usize);
+        if matches!(kind, 3 | 5 | 10 | 11) {
+            crate::message::reovim_emsg(((*messages.prompt_input).translate)(format), messages);
+        } else {
+            crate::message::typed_error(format, text, false, messages);
+        }
+    }
 }
 unsafe fn group(h: &GroupHost, index: i32) -> *mut Group {
     unsafe { (*h.groups).data.cast::<Group>().add(index as usize) }
@@ -220,11 +220,11 @@ unsafe fn add_group(h: &GroupHost, name: *const u8, len: usize) -> i32 {
     unsafe {
         for i in 0..len {
             let c = *name.add(i);
-            if !(h.printable)(c as i32) {
-                (h.error)(0);
+            if !crate::unicode::reovim_isprint(c as i32, (*(*h.messages).text).chartab) {
+                group_error(0, h);
                 return 0;
             } else if !c.is_ascii_alphanumeric() && !matches!(c, b'_' | b'.' | b'@' | b'-') {
-                (h.error)(1);
+                group_error(1, h);
                 return 0;
             }
         }
@@ -241,14 +241,14 @@ unsafe fn add_group(h: &GroupHost, name: *const u8, len: usize) -> i32 {
             garray::grow(h.array, h.groups, 300);
         }
         if (*h.groups).len >= 20000 {
-            (h.error)(2);
+            group_error(2, h);
             return 0;
         }
         garray::grow(h.array, h.groups, 1);
         let g = group(h, (*h.groups).len);
         (*h.groups).len += 1;
         ptr::write_bytes(g, 0, 1);
-        (*g).name = (h.duplicate)(name, len);
+        (*g).name = crate::allocation::reovim_arena_memdupz(h.name_arena, name, len, (*h.messages).allocation);
         (*g).rgb_fg = -1;
         (*g).rgb_bg = -1;
         (*g).rgb_sp = -1;
@@ -256,7 +256,7 @@ unsafe fn add_group(h: &GroupHost, name: *const u8, len: usize) -> i32 {
         (*g).rgb_bg_index = -1;
         (*g).rgb_sp_index = -1;
         (*g).blend = -1;
-        (*g).uppercase_name = (h.duplicate)(name, len);
+        (*g).uppercase_name = crate::allocation::reovim_arena_memdupz(h.name_arena, name, len, (*h.messages).allocation);
         (*g).parent = parent;
         (*g).cleared = true;
         let mut cursor = (*g).uppercase_name;
@@ -282,7 +282,7 @@ pub unsafe extern "C" fn reovim_syn_add_group(
 unsafe fn check_group(h: &GroupHost, name: *const u8, len: usize) -> i32 {
     unsafe {
         if len > 200 {
-            (h.error)(3);
+            group_error(3, h);
             return 0;
         }
         let id = lookup(h, name, len);
@@ -309,7 +309,13 @@ unsafe fn final_id(h: &GroupHost, namespace: *mut i32, id: *mut i32) -> bool {
         }
         for _ in 0..100 {
             let g = group(h, current - 1);
-            let check = (h.namespace)(namespace, current, true, (*g).set);
+            let check = crate::highlight::core::namespace::ns_get_hl(
+                namespace,
+                current,
+                true,
+                (*g).set != 0,
+                &*h.core,
+            );
             if check == 0 {
                 *id = current;
                 return true;
@@ -355,7 +361,13 @@ pub unsafe extern "C" fn reovim_syn_ns_id2attr(
             *optional = false;
         }
         let g = group(h, id - 1);
-        let attr = (h.namespace)(&mut namespace, id, false, (*g).set);
+        let attr = crate::highlight::core::namespace::ns_get_hl(
+            &mut namespace,
+            id,
+            false,
+            (*g).set != 0,
+            &*h.core,
+        );
         if attr >= 0 || (*optional && namespace > 0) {
             attr
         } else {
@@ -392,7 +404,7 @@ pub unsafe extern "C" fn reovim_highlight_attr_set_all(host: *const GroupHost) {
                     *target = *h.normal_bg;
                 }
             }
-            (h.set_attr)(index);
+            set_attr(h, index);
             index += 1;
         }
     }
@@ -408,7 +420,7 @@ pub unsafe extern "C" fn reovim_name_to_ctermcolor(name: *const u8, host: *const
             let color = *h.color_names.add(i);
             if first == *color && (h.compare)(name.add(1), color.add(1)) == 0 {
                 let mut bold = -1;
-                return (h.lookup_color)(i as i32, false, &mut bold);
+                return reovim_lookup_color(i as i32, false, &mut bold, h);
             }
         }
         -1
@@ -625,9 +637,9 @@ unsafe fn set_attr(h: &GroupHost, index: i32) {
             hl_blend: (*g).blend,
             url: -1,
         };
-        (*g).attr = (h.syntax_attr)(0, index + 1, attrs);
+        (*g).attr = crate::highlight::core::hl_get_syn_attr(0, index + 1, attrs, &*h.core);
         if (h.cursor_uses_group)(index + 1) {
-            (h.mode_info)();
+            crate::ui::reovim_ui_mode_info_set((*h.messages).ui);
         }
     }
 }
@@ -706,7 +718,7 @@ pub unsafe extern "C" fn reovim_highlight_color(
         }
         let g = group(h, id - 1);
         if mode == b'g' as i32 {
-            if *what.add(2) == b'#' && (h.rgb_attached)() {
+            if *what.add(2) == b'#' && crate::ui::reovim_ui_rgb_attached((*h.messages).ui) {
                 let color = if fg {
                     (*g).rgb_fg
                 } else if special {
@@ -788,7 +800,8 @@ pub unsafe extern "C" fn reovim_combine_stl_hlt(
         }
         (*h.groups).len = count + index + 1;
         set_attr(h, count + index);
-        *table.add(index as usize) = (h.id_attr)(count + index + 1);
+        *table.add(index as usize) =
+            boundary::reovim_group_syn_id2attr(count + index + 1, (*h.core).groups);
     }
 }
 
@@ -810,7 +823,7 @@ unsafe fn update_script(h: &GroupHost, context: *mut ScriptContext) {
         *context = *h.script_context;
         let line = context.cast::<u8>().add(h.script_line).cast::<i32>();
         *line = (*line).wrapping_add((h.source_line)());
-        (h.lua_context)(context);
+        crate::lua::converter::executor::reovim_lua_set_sctx(context, (*(*h.messages).ui).lua_runtime);
     }
 }
 /// # Safety
@@ -901,7 +914,7 @@ pub unsafe extern "C" fn reovim_set_hl_group(
             (*g).blend = -1;
         }
         update_script(h, ptr::addr_of_mut!((*g).script_context));
-        (*g).attr = (h.syntax_attr)(0, id, attrs);
+        (*g).attr = crate::highlight::core::hl_get_syn_attr(0, id, attrs, &*h.core);
         if core::ffi::CStr::from_ptr((*g).uppercase_name.cast()).to_bytes() == b"NORMAL" {
             *h.normal_cterm_fg = (*g).cterm_fg;
             *h.normal_cterm_bg = (*g).cterm_bg;
@@ -914,12 +927,12 @@ pub unsafe extern "C" fn reovim_set_hl_group(
             if changed {
                 reovim_highlight_attr_set_all(h);
             }
-            (h.default_colors)();
+            crate::ui::reovim_ui_default_colors_set((*h.messages).ui);
         } else if (h.cursor_uses_group)(id) {
-            (h.mode_info)();
+            crate::ui::reovim_ui_mode_info_set((*h.messages).ui);
         }
         if !*h.updating_screen {
-            (h.redraw_all)(40);
+            crate::screen::reovim_redraw_all_later(40, (*h.messages).screen);
         }
         *h.need_changed = true;
     }
@@ -932,7 +945,7 @@ unsafe fn load_colors(h: &GroupHost, name: *mut u8) -> i32 {
         }
         *h.loading_colors = true;
         let length = core::ffi::CStr::from_ptr(name.cast()).count_bytes();
-        let pattern = (h.malloc)(length + 12).cast::<u8>();
+        let pattern = crate::allocation::reovim_xmalloc(length + 12, (*h.messages).allocation).cast::<u8>();
         let w = &*h.windows;
         let buffer = *w.current_buf;
         let file = *buffer.cast::<u8>().add(h.buffer_name).cast::<*mut u8>();
@@ -949,7 +962,7 @@ unsafe fn load_colors(h: &GroupHost, name: *mut u8) -> i32 {
         }
         *pattern.add(written) = 0;
         let result = (h.source_colors)(pattern);
-        (h.free)(pattern.cast());
+        crate::allocation::reovim_xfree(pattern.cast(), (*h.messages).allocation);
         if result == 1 {
             let buffer = *w.current_buf;
             let file = *buffer.cast::<u8>().add(h.buffer_name).cast::<*mut u8>();
@@ -971,13 +984,13 @@ pub unsafe extern "C" fn reovim_load_colors(name: *mut u8, host: *const GroupHos
 pub unsafe extern "C" fn reovim_init_highlight(both: bool, reset: bool, host: *const GroupHost) {
     unsafe {
         let h = &*host;
-        let name = (h.variable_value)(c"g:colors_name".as_ptr().cast());
+        let name = crate::value::expression::evaluator::vars::reovim_vars_get_var_value(c"g:colors_name".as_ptr().cast(), (*h.messages).vars);
         if !name.is_null() {
             let length = core::ffi::CStr::from_ptr(name.cast()).count_bytes();
-            let copy = (h.malloc)(length + 1).cast::<u8>();
+            let copy = crate::allocation::reovim_xmalloc(length + 1, (*h.messages).allocation).cast::<u8>();
             ptr::copy_nonoverlapping(name, copy, length + 1);
             let result = load_colors(h, copy);
-            (h.free)(copy.cast());
+            crate::allocation::reovim_xfree(copy.cast(), (*h.messages).allocation);
             if result != 0 {
                 return;
             }
@@ -986,7 +999,7 @@ pub unsafe extern "C" fn reovim_init_highlight(both: bool, reset: bool, host: *c
             *h.had_both = true;
             let mut i = 0;
             while !(*h.initial_both.add(i)).is_null() {
-                (h.highlight_command)(*h.initial_both.add(i), reset, true);
+                highlight_command(h, *h.initial_both.add(i), reset, true);
                 i += 1;
             }
         } else if !*h.had_both {
@@ -999,10 +1012,10 @@ pub unsafe extern "C" fn reovim_init_highlight(both: bool, reset: bool, host: *c
         };
         let mut i = 0;
         while !(*initial.add(i)).is_null() {
-            (h.highlight_command)(*initial.add(i), reset, true);
+            highlight_command(h, *initial.add(i), reset, true);
             i += 1;
         }
-        (h.commandline_highlight)(false, false);
+        boundary::reovim_group_syn_init_cmdline_highlight(false, false, (*h.core).groups);
     }
 }
 
@@ -1032,13 +1045,22 @@ pub unsafe extern "C" fn reovim_highlight_changed(host: *const GroupHost) {
             } else if builtin == h.status_group {
                 status = final_id;
             }
-            *attributes.add(builtin as usize) =
-                (h.ui_attribute)(namespace, builtin, final_id, builtin == h.inactive_group);
+            *attributes.add(builtin as usize) = crate::highlight::core::hl_get_ui_attr(
+                namespace,
+                builtin,
+                final_id,
+                builtin == h.inactive_group,
+                &*h.core,
+            );
             if *attributes.add(builtin as usize) != *h.previous_attributes.add(builtin as usize) {
                 if builtin == h.message_group {
                     *h.clear_commandline = true;
-                    *h.message_blending =
-                        (h.attribute_entry)(*attributes.add(builtin as usize)).hl_blend > -1;
+                    *h.message_blending = crate::highlight::core::syn_attr2entry(
+                        *attributes.add(builtin as usize),
+                        &*h.core,
+                    )
+                    .hl_blend
+                        > -1;
                 }
                 (h.group_event)(
                     crate::decoration::ApiString {
@@ -1084,10 +1106,10 @@ pub unsafe extern "C" fn reovim_highlight_changed(host: *const GroupHost) {
 unsafe fn list_highlight(h: &GroupHost) {
     unsafe {
         for i in (0..10).rev() {
-            (h.list_two)(i, h.display_highlight);
+            boundary::reovim_group_highlight_list_two(i, h.display_highlight, (*h.core).groups);
         }
         for _ in 0..40 {
-            (h.list_two)(99, 0);
+            boundary::reovim_group_highlight_list_two(99, 0, (*h.core).groups);
         }
     }
 }
@@ -1185,20 +1207,23 @@ unsafe fn list_header(
         let mut name_col = 0;
         let mut adjust = true;
         if !did_header {
-            if !(h.messages_attached)() || *h.message_column > 0 {
-                (h.message_character)(10);
+            if !crate::ui::reovim_ui_has(4, (*h.messages).ui) || *h.message_column > 0 {
+                crate::message::reovim_msg_putchar(10, h.messages);
             }
             if *h.interrupted {
                 return true;
             }
-            name_col = (h.message_translate)((*group(h, id - 1)).name, 0, false);
+            name_col =
+                crate::message::reovim_msg_outtrans((*group(h, id - 1)).name, 0, false, h.messages);
             *h.message_column = name_col;
             endcol = 15;
-        } else if ((h.messages_attached)() || *h.message_silent != 0) && !force_newline {
-            (h.message_character)(32);
+        } else if (crate::ui::reovim_ui_has(4, (*h.messages).ui) || *h.message_silent != 0)
+            && !force_newline
+        {
+            crate::message::reovim_msg_putchar(32, h.messages);
             adjust = false;
         } else if *h.message_column + output_length + 1 >= *h.columns || force_newline {
-            (h.message_character)(10);
+            crate::message::reovim_msg_putchar(10, h.messages);
             if *h.interrupted {
                 return true;
             }
@@ -1209,14 +1234,14 @@ unsafe fn list_header(
             if *h.message_column >= endcol {
                 endcol = *h.message_column + 1;
             }
-            (h.message_advance)(endcol);
+            crate::message::reovim_msg_advance(endcol, h.messages);
         }
         if !did_header {
             if endcol == *h.columns - 1 && endcol <= name_col {
-                (h.message_character)(32);
+                crate::message::reovim_msg_putchar(32, h.messages);
             }
-            (h.message_put)(c"xxx".as_ptr().cast(), id, false);
-            (h.message_character)(32);
+            crate::message::reovim_msg_puts_hl(c"xxx".as_ptr().cast(), id, false, h.messages);
+            crate::message::reovim_msg_putchar(32, h.messages);
         }
         newline
     }
@@ -1274,16 +1299,21 @@ unsafe fn list_argument(
         list_header(
             h,
             did_header,
-            (h.string_width)(value) + name_length + 1,
+            crate::statusline::string_width(value, &*(*(*h.messages).screen).status) + name_length + 1,
             id,
             false,
         );
         if !*h.interrupted {
             if *name != 0 {
-                (h.message_put)(name, h.display_highlight, false);
-                (h.message_put)(c"=".as_ptr().cast(), h.display_highlight, false);
+                crate::message::reovim_msg_puts_hl(name, h.display_highlight, false, h.messages);
+                crate::message::reovim_msg_puts_hl(
+                    c"=".as_ptr().cast(),
+                    h.display_highlight,
+                    false,
+                    h.messages,
+                );
             }
-            (h.message_translate)(value, 0, false);
+            crate::message::reovim_msg_outtrans(value, 0, false, h.messages);
         }
         true
     }
@@ -1321,7 +1351,7 @@ pub unsafe extern "C" fn reovim_highlight_list_one(id: i32, host: *const GroupHo
     unsafe {
         let h = &*host;
         let g = group(h, id - 1);
-        if (h.message_filtered)((*g).name) {
+        if crate::message::reovim_message_filtered((*g).name, h.messages) {
             return;
         }
         if (*g).parent != 0 && (*g).cleared {
@@ -1383,10 +1413,15 @@ pub unsafe extern "C" fn reovim_highlight_list_one(id: i32, host: *const GroupHo
         if (*g).link != 0 && !*h.interrupted {
             list_header(h, did_header, 0, id, true);
             did_header = true;
-            (h.message_put)(c"links to".as_ptr().cast(), h.display_highlight, false);
-            (h.message_character)(32);
+            crate::message::reovim_msg_puts_hl(
+                c"links to".as_ptr().cast(),
+                h.display_highlight,
+                false,
+                h.messages,
+            );
+            crate::message::reovim_msg_putchar(32, h.messages);
             let link = (*group(h, id - 1)).link;
-            (h.message_translate)((*group(h, link - 1)).name, 0, false);
+            crate::message::reovim_msg_outtrans((*group(h, link - 1)).name, 0, false, h.messages);
         }
         if !did_header {
             list_argument(
@@ -1400,7 +1435,7 @@ pub unsafe extern "C" fn reovim_highlight_list_one(id: i32, host: *const GroupHo
             );
         }
         if *h.verbose > 0 {
-            (h.last_set_message)((*g).script_context);
+            crate::value::expression::evaluator::message::reovim_message_last_set(h.source_messages, (*g).script_context);
         }
     }
 }
@@ -1442,7 +1477,7 @@ unsafe fn group_dict(
         let link = if namespace == 0 {
             (*g).link
         } else {
-            (h.namespace)(&mut ns, id, true, (*g).set)
+            crate::highlight::core::namespace::ns_get_hl(&mut ns, id, true, (*g).set != 0, &*h.core)
         };
         if link == -1 {
             return false;
@@ -1451,11 +1486,20 @@ unsafe fn group_dict(
             return false;
         }
         ns = namespace;
-        let attr = (h.attribute_entry)(if namespace == 0 {
-            (*g).attr
-        } else {
-            (h.namespace)(&mut ns, id, false, (*g).set)
-        });
+        let attr = crate::highlight::core::syn_attr2entry(
+            if namespace == 0 {
+                (*g).attr
+            } else {
+                crate::highlight::core::namespace::ns_get_hl(
+                    &mut ns,
+                    id,
+                    false,
+                    (*g).set != 0,
+                    &*h.core,
+                )
+            },
+            &*h.core,
+        );
         *dict = (h.make_dict)(arena, h.attribute_dict_size + 1);
         if attr.rgb_ae_attr & 0x2000 != 0 {
             put_dict(
@@ -1483,8 +1527,17 @@ unsafe fn group_dict(
             );
         }
         let mut cterm = (h.make_dict)(arena, h.attribute_dict_size);
-        (h.attributes_to_dict)(dict, ptr::null_mut(), attr, true, true);
-        (h.attributes_to_dict)(dict, &mut cterm, attr, false, true);
+        crate::highlight::core::dictionary::hlattrs2dict(
+            dict,
+            ptr::null_mut(),
+            attr,
+            true,
+            true,
+            &*h.core,
+        );
+        crate::highlight::core::dictionary::hlattrs2dict(
+            dict, &mut cterm, attr, false, true, &*h.core,
+        );
         if cterm.size != 0 {
             put_dict(
                 &mut *dict,
@@ -1605,7 +1658,7 @@ unsafe fn restore_terminal_colors(h: &GroupHost) {
 unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, init: bool) {
     unsafe {
         if !init && ends_command(*line) {
-            (h.message_kind)(c"list_cmd".as_ptr().cast());
+            crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast(), h.messages);
             let mut id = 1;
             while id <= (*h.groups).len && !*h.interrupted {
                 reovim_highlight_list_one(id, h);
@@ -1627,9 +1680,9 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
         if !clear && !link && ends_command(*rest) {
             let id = lookup(h, line, name_end.offset_from(line) as usize);
             if id == 0 {
-                (h.command_error)(0, line);
+                command_error(0, line, h);
             } else {
-                (h.message_kind)(c"list_cmd".as_ptr().cast());
+                crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast(), h.messages);
                 reovim_highlight_list_one(id, h);
             }
             return;
@@ -1640,11 +1693,11 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
             let to = skip_white(from_end);
             let to_end = skip_to_white(to);
             if ends_command(*from) || ends_command(*to) {
-                (h.command_error)(1, from);
+                command_error(1, from, h);
                 return;
             }
             if !ends_command(*skip_white(to_end)) {
-                (h.command_error)(2, from);
+                command_error(2, from, h);
                 return;
             }
             let from_id = check_group(h, from, from_end.offset_from(from) as usize);
@@ -1667,7 +1720,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
             if from_id > 0 && (!init || (*g).set == 0) {
                 if to_id > 0 && !force && !init && has_settings(h, from_id - 1, default) {
                     if !(h.sourcing_named)() && !default {
-                        (h.command_error)(3, ptr::null());
+                        command_error(3, ptr::null(), h);
                     }
                 } else {
                     let old_sid = *ptr::addr_of!((*g).script_context)
@@ -1682,7 +1735,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                         (*g).link = to_id;
                         update_script(h, ptr::addr_of_mut!((*g).script_context));
                         (*g).cleared = false;
-                        (h.redraw_all)(35);
+                        crate::screen::reovim_redraw_all_later(35, (*h.messages).screen);
                         *h.need_changed = true;
                     }
                 }
@@ -1692,7 +1745,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
         if clear {
             line = rest;
             if ends_command(*line) {
-                (h.unset_colors_name)();
+                crate::value::expression::evaluator::parser::reovim_do_unlet((*(*h.messages).vars).evaluator, c"g:colors_name".as_ptr().cast(), c"g:colors_name".to_bytes().len(), true);
                 restore_terminal_colors(h);
                 let mut i = 0;
                 while i < (*h.groups).len {
@@ -1701,7 +1754,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                 }
                 reovim_init_highlight(true, true, h);
                 reovim_highlight_changed(h);
-                (h.redraw_all)(40);
+                crate::screen::reovim_redraw_all_later(40, (*h.messages).screen);
                 return;
             }
             name_end = skip_to_white(line);
@@ -1738,7 +1791,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
             while !ends_command(*rest) {
                 let key_start = rest;
                 if *rest == b'=' {
-                    (h.command_error)(4, key_start);
+                    command_error(4, key_start, h);
                     error = true;
                     break;
                 }
@@ -1747,7 +1800,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                 }
                 let key_length = rest.offset_from(key_start) as usize;
                 if key_length > 63 {
-                    (h.command_error)(5, ptr::null());
+                    command_error(5, ptr::null(), h);
                     error = true;
                     break;
                 }
@@ -1768,7 +1821,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                     continue;
                 }
                 if *rest != b'=' {
-                    (h.command_error)(6, key_start);
+                    command_error(6, key_start, h);
                     error = true;
                     break;
                 }
@@ -1781,7 +1834,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                         rest = rest.add(1);
                     }
                     if *rest == 0 {
-                        (h.command_error)(7, key_start);
+                        command_error(7, key_start, h);
                         error = true;
                         break;
                     }
@@ -1790,13 +1843,13 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                     rest = skip_to_white(rest);
                 }
                 if rest == argument_start {
-                    (h.command_error)(8, key_start);
+                    command_error(8, key_start, h);
                     error = true;
                     break;
                 }
                 let argument_length = rest.offset_from(argument_start) as usize;
                 if argument_length > 511 {
-                    (h.command_error)(5, ptr::null());
+                    command_error(5, ptr::null(), h);
                     error = true;
                     break;
                 }
@@ -1827,7 +1880,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                                 }
                             }
                             if !matched {
-                                (h.command_error)(9, arg);
+                                command_error(9, arg, h);
                                 error = true;
                                 break;
                             }
@@ -1873,7 +1926,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                                 if *h.normal_cterm_fg != 0 {
                                     color = *h.normal_cterm_fg - 1;
                                 } else {
-                                    (h.command_error)(10, ptr::null());
+                                    command_error(10, ptr::null(), h);
                                     error = true;
                                     break;
                                 }
@@ -1881,7 +1934,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                                 if *h.normal_cterm_bg > 0 {
                                     color = *h.normal_cterm_bg - 1;
                                 } else {
-                                    (h.command_error)(11, ptr::null());
+                                    command_error(11, ptr::null(), h);
                                     error = true;
                                     break;
                                 }
@@ -1896,7 +1949,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                                     }
                                 }
                                 let Some(i) = found else {
-                                    (h.command_error)(12, key_start);
+                                    command_error(12, key_start, h);
                                     error = true;
                                     break;
                                 };
@@ -1919,7 +1972,9 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                                 (*group(h, index)).cterm_bg = color.wrapping_add(1);
                                 if normal {
                                     *h.normal_cterm_bg = color.wrapping_add(1);
-                                    if !(h.rgb_attached)() && color >= 0 {
+                                    if !crate::ui::reovim_ui_rgb_attached((*h.messages).ui)
+                                        && color >= 0
+                                    {
                                         let dark = if *h.terminal_colors < 16 {
                                             Some(color == 0 || color == 4)
                                         } else if color < 16 {
@@ -1929,10 +1984,10 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                                         };
                                         if let Some(dark) = dark
                                             && dark != (**h.background == b'd')
-                                            && !(h.background_was_set)()
+                                            && !crate::options::lifecycle::reovim_option_was_set(h.background_index, (*(*h.messages).options).table)
                                         {
-                                            (h.set_background)(dark);
-                                            (h.reset_background)();
+                                            set_background(dark, h);
+                                            crate::options::lifecycle::reovim_reset_option_was_set(h.background_index, (*(*h.messages).options).table);
                                         }
                                     }
                                 }
@@ -1973,7 +2028,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                         };
                     }
                     _ => {
-                        (h.command_error)(13, key_start);
+                        command_error(13, key_start, h);
                         error = true;
                         break;
                     }
@@ -1989,13 +2044,13 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
         let mut changed_highlight = false;
         if !error && normal {
             reovim_highlight_attr_set_all(h);
-            if !(h.linegrid_attached)() && *h.starting == 0 {
-                (h.refresh_ui)();
+            if !crate::ui::reovim_ui_has(5, (*h.messages).ui) && *h.starting == 0 {
+                crate::ui::reovim_ui_refresh((*h.messages).ui);
             } else {
-                (h.default_colors)();
+                crate::ui::reovim_ui_default_colors_set((*h.messages).ui);
             }
             changed_highlight = true;
-            (h.redraw_all)(40);
+            crate::screen::reovim_redraw_all_later(40, (*h.messages).screen);
         } else {
             set_attr(h, index);
         }
@@ -2003,7 +2058,7 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
         let after = core::slice::from_raw_parts(group(h, index).cast::<u8>(), before.len());
         if (did_change || after != before) && !changed_highlight {
             if !*h.updating_screen {
-                (h.redraw_all)(40);
+                crate::screen::reovim_redraw_all_later(40, (*h.messages).screen);
             }
             *h.need_changed = true;
         }
@@ -2054,13 +2109,7 @@ pub unsafe extern "C" fn reovim_render_layout_grouphost(out: *mut usize, capacit
         core::mem::offset_of!(GroupHost, include_link),
         core::mem::offset_of!(GroupHost, lookup_name),
         core::mem::offset_of!(GroupHost, put_name),
-        core::mem::offset_of!(GroupHost, duplicate),
-        core::mem::offset_of!(GroupHost, printable),
-        core::mem::offset_of!(GroupHost, error),
-        core::mem::offset_of!(GroupHost, namespace),
-        core::mem::offset_of!(GroupHost, set_attr),
         core::mem::offset_of!(GroupHost, compare),
-        core::mem::offset_of!(GroupHost, lookup_color),
         core::mem::offset_of!(GroupHost, format_hex),
         core::mem::offset_of!(GroupHost, terminal_colors),
         core::mem::offset_of!(GroupHost, numbers_8),
@@ -2068,20 +2117,15 @@ pub unsafe extern "C" fn reovim_render_layout_grouphost(out: *mut usize, capacit
         core::mem::offset_of!(GroupHost, numbers_88),
         core::mem::offset_of!(GroupHost, numbers_256),
         core::mem::offset_of!(GroupHost, color_scratch),
-        core::mem::offset_of!(GroupHost, rgb_attached),
         core::mem::offset_of!(GroupHost, format_number),
-        core::mem::offset_of!(GroupHost, syntax_attr),
         core::mem::offset_of!(GroupHost, cursor_uses_group),
-        core::mem::offset_of!(GroupHost, mode_info),
         core::mem::offset_of!(GroupHost, highlight_attrs),
-        core::mem::offset_of!(GroupHost, id_attr),
         core::mem::offset_of!(GroupHost, dict_fields),
         core::mem::offset_of!(GroupHost, dict_masks),
         core::mem::offset_of!(GroupHost, dict_keys),
         core::mem::offset_of!(GroupHost, script_context),
         core::mem::offset_of!(GroupHost, script_line),
         core::mem::offset_of!(GroupHost, source_line),
-        core::mem::offset_of!(GroupHost, lua_context),
         core::mem::offset_of!(GroupHost, normal_fg_mut),
         core::mem::offset_of!(GroupHost, normal_bg_mut),
         core::mem::offset_of!(GroupHost, normal_sp),
@@ -2089,8 +2133,6 @@ pub unsafe extern "C" fn reovim_render_layout_grouphost(out: *mut usize, capacit
         core::mem::offset_of!(GroupHost, normal_cterm_bg),
         core::mem::offset_of!(GroupHost, updating_screen),
         core::mem::offset_of!(GroupHost, need_changed),
-        core::mem::offset_of!(GroupHost, default_colors),
-        core::mem::offset_of!(GroupHost, redraw_all),
         core::mem::offset_of!(GroupHost, windows),
         core::mem::offset_of!(GroupHost, buffer_name),
         core::mem::offset_of!(GroupHost, had_both),
@@ -2099,11 +2141,6 @@ pub unsafe extern "C" fn reovim_render_layout_grouphost(out: *mut usize, capacit
         core::mem::offset_of!(GroupHost, initial_both),
         core::mem::offset_of!(GroupHost, initial_light),
         core::mem::offset_of!(GroupHost, initial_dark),
-        core::mem::offset_of!(GroupHost, variable_value),
-        core::mem::offset_of!(GroupHost, malloc),
-        core::mem::offset_of!(GroupHost, free),
-        core::mem::offset_of!(GroupHost, highlight_command),
-        core::mem::offset_of!(GroupHost, commandline_highlight),
         core::mem::offset_of!(GroupHost, colors_autocmd),
         core::mem::offset_of!(GroupHost, source_colors),
         core::mem::offset_of!(GroupHost, builtin_names),
@@ -2117,15 +2154,12 @@ pub unsafe extern "C" fn reovim_render_layout_grouphost(out: *mut usize, capacit
         core::mem::offset_of!(GroupHost, message_group),
         core::mem::offset_of!(GroupHost, clear_commandline),
         core::mem::offset_of!(GroupHost, message_blending),
-        core::mem::offset_of!(GroupHost, ui_attribute),
-        core::mem::offset_of!(GroupHost, attribute_entry),
         core::mem::offset_of!(GroupHost, group_event),
         core::mem::offset_of!(GroupHost, providers),
         core::mem::offset_of!(GroupHost, completion_context),
         core::mem::offset_of!(GroupHost, completion_pattern),
         core::mem::offset_of!(GroupHost, expand_highlight),
         core::mem::offset_of!(GroupHost, expand_nothing),
-        core::mem::offset_of!(GroupHost, list_two),
         core::mem::offset_of!(GroupHost, display_highlight),
         core::mem::offset_of!(GroupHost, interrupted),
         core::mem::offset_of!(GroupHost, verbose),
@@ -2134,37 +2168,27 @@ pub unsafe extern "C" fn reovim_render_layout_grouphost(out: *mut usize, capacit
         core::mem::offset_of!(GroupHost, columns),
         core::mem::offset_of!(GroupHost, attribute_flags),
         core::mem::offset_of!(GroupHost, attribute_names),
-        core::mem::offset_of!(GroupHost, message_filtered),
-        core::mem::offset_of!(GroupHost, messages_attached),
-        core::mem::offset_of!(GroupHost, message_character),
-        core::mem::offset_of!(GroupHost, message_advance),
-        core::mem::offset_of!(GroupHost, message_put),
-        core::mem::offset_of!(GroupHost, message_translate),
-        core::mem::offset_of!(GroupHost, string_width),
-        core::mem::offset_of!(GroupHost, last_set_message),
         core::mem::offset_of!(GroupHost, get_fields),
         core::mem::offset_of!(GroupHost, get_keys),
         core::mem::offset_of!(GroupHost, get_masks),
         core::mem::offset_of!(GroupHost, active_namespace),
         core::mem::offset_of!(GroupHost, attribute_dict_size),
         core::mem::offset_of!(GroupHost, make_dict),
-        core::mem::offset_of!(GroupHost, attributes_to_dict),
         core::mem::offset_of!(GroupHost, id_error),
-        core::mem::offset_of!(GroupHost, message_kind),
-        core::mem::offset_of!(GroupHost, command_error),
         core::mem::offset_of!(GroupHost, sourcing_named),
         core::mem::offset_of!(GroupHost, script_id),
         core::mem::offset_of!(GroupHost, attribute_count),
-        core::mem::offset_of!(GroupHost, unset_colors_name),
         core::mem::offset_of!(GroupHost, compare_n),
         core::mem::offset_of!(GroupHost, parse_integer),
         core::mem::offset_of!(GroupHost, parse_long),
-        core::mem::offset_of!(GroupHost, background_was_set),
-        core::mem::offset_of!(GroupHost, set_background),
-        core::mem::offset_of!(GroupHost, reset_background),
-        core::mem::offset_of!(GroupHost, linegrid_attached),
+        core::mem::offset_of!(GroupHost, background_index),
         core::mem::offset_of!(GroupHost, starting),
-        core::mem::offset_of!(GroupHost, refresh_ui),
+        core::mem::offset_of!(GroupHost, core),
+        core::mem::offset_of!(GroupHost, name_arena),
+        core::mem::offset_of!(GroupHost, source_messages),
+        core::mem::offset_of!(GroupHost, messages),
+        core::mem::offset_of!(GroupHost, error_texts),
+        core::mem::offset_of!(GroupHost, command_error_texts),
     ];
     if capacity >= values.len() {
         unsafe {

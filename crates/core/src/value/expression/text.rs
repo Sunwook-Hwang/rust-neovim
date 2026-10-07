@@ -20,7 +20,7 @@ pub struct StringBuilder {
 pub struct TextHost {
     expression: *const ExpressionHost,
     pub(crate) chartab: *mut u8,
-    initialized: *mut bool,
+    pub(crate) initialized: *mut bool,
     options: unsafe extern "C" fn(i32) -> *const u8,
     uhex: unsafe extern "C" fn() -> bool,
     buffer_table: unsafe extern "C" fn(*mut c_void) -> *mut u64,
@@ -38,7 +38,7 @@ pub struct TextHost {
     wildcard: unsafe extern "C" fn(*const u8) -> bool,
     translate: unsafe extern "C" fn(*const c_void, i32) -> *mut u8,
     nonprint: unsafe extern "C" fn(*const c_void, *mut u8, i32),
-    translate_buf: *mut u8,
+    pub(crate) translate_buf: *mut u8,
     error_number: unsafe extern "C" fn() -> *mut i32,
     range_error: i32,
     isspace: unsafe extern "C" fn(i32) -> i32,

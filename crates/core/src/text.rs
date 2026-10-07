@@ -252,6 +252,9 @@ pub unsafe extern "C" fn reovim_text_reverse(p: *mut u8, end: *mut u8) {
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_halve(p: *mut u8, remove: RemoveSlash) {
+    unsafe { halve_with(p, |text| remove(text)) }
+}
+pub(crate) unsafe fn halve_with(p: *mut u8, mut remove: impl FnMut(*const u8) -> bool) {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
         let (mut src, mut dst) = (p, p);

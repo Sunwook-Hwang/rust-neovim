@@ -18,13 +18,72 @@ pub struct DispatchHost {
     pub completion_option: usize,
     pub backspace: *const super::backspace::BackspaceHost,
     pub spacing: *const super::spacing::SpacingHost,
-    pub smart_indent: unsafe extern "C" fn(i32),
     pub mouse: unsafe extern "C" fn(i32),
     pub scroll: unsafe extern "C" fn(i32),
-    pub command: unsafe extern "C" fn(),
-    pub quickfix: unsafe extern "C" fn(*const u8) -> i32,
-    pub flush: unsafe extern "C" fn(),
+    pub commandline: *const crate::command::commandline::CommandlineHost,
+    pub quickfix_flags: i32,
 }
+impl DispatchHost {
+    #[inline]
+    unsafe fn command(&self) {
+        unsafe {
+            let e = &*(*(*(*(*self.text).controller).lifecycle).arrow).edit;
+            crate::command::commandline::reovim_do_cmdline(
+                core::ptr::null_mut(),
+                Some(command_key_line),
+                e.buffers.cast_mut().cast(),
+                0,
+                self.commandline,
+            );
+        }
+    }
+    #[inline]
+    unsafe fn quickfix(&self, text: *const u8) -> i32 {
+        unsafe {
+            crate::command::commandline::reovim_do_cmdline(
+                text.cast_mut(),
+                None,
+                core::ptr::null_mut(),
+                self.quickfix_flags,
+                self.commandline,
+            )
+        }
+    }
+}
+// Like Native getcmdkeycmd, this getter is neither source/function/autocmd/loop input.
+// Its cookie borrows the process-lifetime input Host and is not retained after do_cmdline.
+unsafe extern "C-unwind" fn command_key_line(
+    prompt: i32,
+    cookie: *mut core::ffi::c_void,
+    indent: i32,
+    concatenate: bool,
+) -> *mut u8 {
+    unsafe {
+        crate::input::buffer::reovim_getcmdkeycmd(
+            prompt,
+            core::ptr::null_mut(),
+            indent,
+            concatenate,
+            cookie.cast(),
+        )
+    }
+}
+
+impl DispatchHost {
+    #[inline]
+    pub(crate) unsafe fn smart_indent(&self, character: i32) {
+        unsafe { crate::value::indent::reovim_ins_try_si(character, (*self.text).indent) }
+    }
+    #[inline]
+    pub(crate) unsafe fn flush(&self) {
+        unsafe {
+            let e = &*(*(*(*(*self.text).controller).lifecycle).arrow).edit;
+            let m = super::messages(e);
+            crate::ui::reovim_ui_flush((*m).ui)
+        }
+    }
+}
+
 const K_INS: i64 = -100000;
 const K_KINS: i64 = -100001;
 const K_SELECT: i64 = -100002;
@@ -102,9 +161,9 @@ unsafe fn autocomplete(s: *mut InsertState, h: &DispatchHost, after_delete: bool
                 (*s).character = crate::cursor::reovim_char_before_cursor((*t.indent).cursor);
             }
             if crate::unicode::reovim_isprint((*s).character, (*t.text).chartab) {
-                ((*c.movement).redraw)(*b.current_window, (*c.movement).redraw_valid);
-                ((*t.redraw).screen)();
-                (h.flush)();
+                (*c.movement).redraw(*b.current_window, (*c.movement).redraw_valid);
+                (*t.redraw).screen();
+                h.flush();
                 complete::tail::reovim_ins_compl_enable_autocomplete(c.completion);
                 super::controller::reovim_insert_do_complete(s, c);
             }
@@ -151,7 +210,7 @@ unsafe fn normal(s: *mut InsertState, h: &DispatchHost) {
                 return;
             }
         }
-        (h.smart_indent)((*s).character);
+        h.smart_indent((*s).character);
         if (*s).character == 32 {
             (*s).inserted_space = 1;
             if crate::value::indent::reovim_inindent(0, t.indent) {
@@ -164,7 +223,7 @@ unsafe fn normal(s: *mut InsertState, h: &DispatchHost) {
         if crate::unicode::reovim_isword(
             (*s).character,
             super::buffer(e).add(t.keyword_offset).cast(),
-            t.property,
+            super::reovim_input_unicode_property,
         ) || (!super::arrow::reovim_echeck_abbr(
             if (*s).character >= 256 {
                 (*s).character + 256
@@ -189,7 +248,7 @@ unsafe fn popup(s: *mut InsertState, h: &DispatchHost) {
         let c = &*t.controller;
         let e = &*(*(*c.lifecycle).arrow).edit;
         if *h.popup_active {
-            if ((*c.completion).popup_visible)() {
+            if (*c.completion).popup_visible() {
                 *h.submode = core::ptr::null_mut();
                 super::controller::reovim_insert_do_complete(s, c);
                 if *h.popup_finish {
@@ -268,7 +327,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                     super::controller::reovim_insert_do_complete(s, c);
                 } else if !super::arrow::reovim_echeck_abbr(271, a) {
                     super::lifecycle::reovim_ins_ctrl_o(l);
-                    if ((*m.motion).virtual_flags)(*b.current_window) & (*m.motion).onemore != 0 {
+                    if (*m.motion).virtual_flags(*b.current_window) & (*m.motion).onemore != 0 {
                         *l.at_eol = false;
                         (*s).no_move = true;
                     }
@@ -405,7 +464,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                 popup(s, h);
             }
             K_COMMAND => {
-                (h.command)();
+                h.command();
                 popup(s, h);
             }
             K_LUA => {
@@ -431,7 +490,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
             }
             K_S_RIGHT | K_C_RIGHT => super::movement::reovim_ins_s_right(m),
             K_UP => {
-                if ((*cp).popup_visible)() {
+                if (*cp).popup_visible() {
                     super::controller::reovim_insert_do_complete(s, c);
                 } else if *b.modifiers & 2 != 0 {
                     super::movement::reovim_ins_pageup(m);
@@ -440,14 +499,14 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                 }
             }
             K_S_UP | K_PAGEUP | K_KPAGEUP => {
-                if ((*cp).popup_visible)() {
+                if (*cp).popup_visible() {
                     super::controller::reovim_insert_do_complete(s, c);
                 } else {
                     super::movement::reovim_ins_pageup(m);
                 }
             }
             K_DOWN => {
-                if ((*cp).popup_visible)() {
+                if (*cp).popup_visible() {
                     super::controller::reovim_insert_do_complete(s, c);
                 } else if *b.modifiers & 2 != 0 {
                     super::movement::reovim_ins_pagedown(m);
@@ -456,7 +515,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                 }
             }
             K_S_DOWN | K_PAGEDOWN | K_KPAGEDOWN => {
-                if ((*cp).popup_visible)() {
+                if (*cp).popup_visible() {
                     super::controller::reovim_insert_do_complete(s, c);
                 } else {
                     super::movement::reovim_ins_pagedown(m);
@@ -497,7 +556,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                     } else {
                         c".ll"
                     };
-                    (h.quickfix)(command.as_ptr().cast_mut().cast());
+                    h.quickfix(command.as_ptr().cast_mut().cast());
                 } else if *h.command_window != 0 {
                     *h.command_result = 13;
                     return 0;

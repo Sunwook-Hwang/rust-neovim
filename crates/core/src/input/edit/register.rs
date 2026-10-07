@@ -30,10 +30,10 @@ pub unsafe extern "C" fn reovim_ins_reg(host: *const RegisterInsertHost) {
         let mut literal = 0;
         let visual = *l.visual;
         *t.put_status = 0;
-        if (t.redrawing)() && !buffer::reovim_char_avail(b) {
+        if t.redrawing() && !buffer::reovim_char_avail(b) {
             super::redraw::reovim_ins_redraw(false, t.redraw);
             super::ui::reovim_edit_putchar(34, true, t.ui);
-            (t.show_character)(18);
+            t.show_character(18);
         }
         *b.no_mapping += 1;
         *b.allow_keys += 1;
@@ -41,7 +41,7 @@ pub unsafe extern "C" fn reovim_ins_reg(host: *const RegisterInsertHost) {
             crate::input::reader::language(buffer::reovim_plain_vgetc(b), true, &*h.mapping_reader);
         if matches!(name, 18 | 15 | 16) {
             literal = name;
-            (t.show_character)(literal);
+            t.show_character(literal);
             name = crate::input::reader::language(
                 buffer::reovim_plain_vgetc(b),
                 true,
@@ -56,10 +56,10 @@ pub unsafe extern "C" fn reovim_ins_reg(host: *const RegisterInsertHost) {
             *h.sync_once = 2;
             name = register::reovim_get_expr_register(h.registers);
             *cursor(e) = saved;
-            (t.check_cursor)(*b.current_window);
+            t.check_cursor(*b.current_window);
         }
         if name == 0 || !register::reovim_valid_yank_reg(name, false, h.registers) {
-            (m.beep)(h.beep_flags);
+            m.beep(h.beep_flags);
             redraw = true;
         } else {
             let source = register::reovim_get_yank_register(name, 0, h.registers);
@@ -89,7 +89,7 @@ pub unsafe extern "C" fn reovim_ins_reg(host: *const RegisterInsertHost) {
             } else if register::reovim_insert_reg(name, ptr::null_mut(), literal != 0, h.registers)
                 == 0
             {
-                (m.beep)(h.beep_flags);
+                m.beep(h.beep_flags);
                 redraw = true;
             } else if *h.stop {
                 redraw = true;

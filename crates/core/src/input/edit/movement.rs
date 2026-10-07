@@ -30,11 +30,35 @@ pub struct MovementHost {
     pub forward_word: unsafe extern "C" fn(i32, bool, bool) -> i32,
 
     pub start_column: unsafe extern "C" fn(*mut Position) -> i32,
-    pub redraw: unsafe extern "C" fn(*mut c_void, i32),
     pub page: unsafe extern "C" fn(i32, i32, bool) -> i32,
-    pub tab: unsafe extern "C" fn(i32),
-    pub beep: unsafe extern "C" fn(u32),
 }
+impl MovementHost {
+    #[inline]
+    pub(crate) unsafe fn tab(&self, count: i32) {
+        unsafe {
+            let m = super::messages(&*(*(*self.lifecycle).arrow).edit);
+            crate::value::window::reovim_goto_tabpage(count, (*(*m).screen).windows)
+        }
+    }
+}
+
+impl MovementHost {
+    #[inline]
+    pub(crate) unsafe fn redraw(&self, window: *mut c_void, kind: i32) {
+        unsafe {
+            let m = super::messages(&*(*(*self.lifecycle).arrow).edit);
+            crate::screen::reovim_redraw_later(window, kind, (*m).screen)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn beep(&self, flags: u32) {
+        unsafe {
+            let m = super::messages(&*(*(*self.lifecycle).arrow).edit);
+            crate::ui::reovim_vim_beep(flags, (*m).ui)
+        }
+    }
+}
+
 unsafe fn window(h: &MovementHost) -> *mut u8 {
     unsafe { *(*(*(*(*h.lifecycle).arrow).edit).buffers).current_window as *mut u8 }
 }
@@ -86,10 +110,10 @@ movement!(reovim_ins_left, (), h, {
     } else if wraps(h, b'[') && (*cursor(e)).line > 1 {
         arrow::reovim_start_arrow(&mut saved, a);
         (*cursor(e)).line -= 1;
-        (l.advance)(window(h).cast(), h.max_column);
+        l.advance(window(h).cast(), h.max_column);
         *window(h).add(h.set_want_offset).cast::<bool>() = true;
     } else {
-        (h.beep)(h.beep_flags);
+        h.beep(h.beep_flags);
     }
     *h.sync_undo = 0;
 });
@@ -99,7 +123,7 @@ movement!(reovim_ins_home,(character:i32),h,{
 });
 movement!(reovim_ins_end,(character:i32),h,{
  let l=&*h.lifecycle;let a=&*l.arrow;let e=&*a.edit;prepare(h);let mut saved= *cursor(e);
- if character==h.control_end{(*cursor(e)).line= *buffer(e).add(a.line_count_offset).cast::<i32>();}(l.advance)(window(h).cast(),h.max_column);*window(h).add(h.want_offset).cast::<i32>()=h.max_column;arrow::reovim_start_arrow(&mut saved,a);
+ if character==h.control_end{(*cursor(e)).line= *buffer(e).add(a.line_count_offset).cast::<i32>();}l.advance(window(h).cast(),h.max_column);*window(h).add(h.want_offset).cast::<i32>()=h.max_column;arrow::reovim_start_arrow(&mut saved,a);
 });
 movement!(reovim_ins_s_left, (), h, {
     let l = &*h.lifecycle;
@@ -115,7 +139,7 @@ movement!(reovim_ins_s_left, (), h, {
         (h.back_word)(1, false, false);
         *window(h).add(h.set_want_offset).cast::<bool>() = true;
     } else {
-        (h.beep)(h.beep_flags);
+        h.beep(h.beep_flags);
     }
     *h.sync_undo = 0;
 });
@@ -125,7 +149,7 @@ movement!(reovim_ins_right, (), h, {
     let e = &*a.edit;
     let end_change = *h.sync_undo == 0;
     prepare(h);
-    if (l.character)() != 0 || super::lifecycle::virtual_active(l, window(h).cast()) {
+    if l.character() != 0 || super::lifecycle::virtual_active(l, window(h).cast()) {
         arrow::reovim_start_arrow_with_change(cursor(e), end_change, a);
         if !end_change {
             super::super::buffer::reovim_AppendCharToRedobuff(h.right_key, e.buffers);
@@ -151,7 +175,7 @@ movement!(reovim_ins_right, (), h, {
         (*cursor(e)).line += 1;
         (*cursor(e)).col = 0;
     } else {
-        (h.beep)(h.beep_flags);
+        h.beep(h.beep_flags);
     }
     *h.sync_undo = 0;
 });
@@ -161,7 +185,7 @@ movement!(reovim_ins_s_right, (), h, {
     let e = &*a.edit;
     let end_change = *h.sync_undo == 0;
     prepare(h);
-    if (*cursor(e)).line < *buffer(e).add(a.line_count_offset).cast::<i32>() || (l.character)() != 0
+    if (*cursor(e)).line < *buffer(e).add(a.line_count_offset).cast::<i32>() || l.character() != 0
     {
         arrow::reovim_start_arrow_with_change(cursor(e), end_change, a);
         if !end_change {
@@ -170,7 +194,7 @@ movement!(reovim_ins_s_right, (), h, {
         (h.forward_word)(1, false, false);
         *window(h).add(h.set_want_offset).cast::<bool>() = true;
     } else {
-        (h.beep)(h.beep_flags);
+        h.beep(h.beep_flags);
     }
     *h.sync_undo = 0;
 });
@@ -191,17 +215,17 @@ unsafe fn vertical(h: &MovementHost, start_column: bool, up: bool) {
             == 1
         {
             if start_column {
-                (l.advance)(window(h).cast(), (h.start_column)(a.start));
+                l.advance(window(h).cast(), (h.start_column)(a.start));
             }
             if top != *window(h).add(h.top_line_offset).cast::<i32>()
                 || fill != *window(h).add(h.top_fill_offset).cast::<i32>()
             {
-                (h.redraw)(window(h).cast(), h.redraw_valid);
+                h.redraw(window(h).cast(), h.redraw_valid);
             }
             arrow::reovim_start_arrow(&mut saved, a);
             *e.cindent = true;
         } else {
-            (h.beep)(h.beep_flags);
+            h.beep(h.beep_flags);
         }
     }
 }
@@ -221,7 +245,7 @@ unsafe fn page(h: &MovementHost, up: bool) {
             .is_null()
             {
                 arrow::reovim_start_arrow(cursor(e), a);
-                (h.tab)(if up { -1 } else { 0 });
+                h.tab(if up { -1 } else { 0 });
             }
             return;
         }
@@ -230,7 +254,7 @@ unsafe fn page(h: &MovementHost, up: bool) {
             arrow::reovim_start_arrow(&mut saved, a);
             *e.cindent = true;
         } else {
-            (h.beep)(h.beep_flags);
+            h.beep(h.beep_flags);
         }
     }
 }

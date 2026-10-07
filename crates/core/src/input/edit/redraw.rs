@@ -13,16 +13,58 @@ pub struct RedrawHost {
     pub needed: *const i32,
     pub command_flags: [*const bool; 3],
     pub error_display: *mut bool,
-    pub syntax: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub screen: unsafe extern "C" fn() -> i32,
     pub cursor_want: unsafe extern "C" fn(),
     pub prepare: unsafe extern "C" fn(*mut AutoCommandSave, *mut c_void),
     pub restore: unsafe extern "C" fn(*mut AutoCommandSave),
-    pub scrolled_resized: unsafe extern "C" fn(),
-    pub clear_popup: unsafe extern "C" fn(),
-    pub cursor_info: unsafe extern "C" fn(bool),
-    pub status: unsafe extern "C" fn(),
 }
+impl RedrawHost {
+    #[inline]
+    pub(crate) unsafe fn scrolled_resized(&self) {
+        unsafe {
+            let m = super::messages(&*(*(*(*(*self.text).controller).lifecycle).arrow).edit);
+            crate::value::window::reovim_may_trigger_win_scrolled_resized((*(*m).screen).windows)
+        }
+    }
+}
+
+impl RedrawHost {
+    #[inline]
+    pub(crate) unsafe fn syntax(&self, window: *mut c_void) -> bool {
+        unsafe {
+            let m = super::messages(&*(*(*(*(*self.text).controller).lifecycle).arrow).edit);
+            crate::syntax::reovim_syntax_present(window, (*(*m).screen).syntax)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn screen(&self) -> i32 {
+        unsafe {
+            let m = super::messages(&*(*(*(*(*self.text).controller).lifecycle).arrow).edit);
+            crate::screen::reovim_update_screen((*m).screen)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn clear_popup(&self) {
+        unsafe {
+            let m = super::messages(&*(*(*(*(*self.text).controller).lifecycle).arrow).edit);
+            crate::popupmenu::reovim_pum_check_clear((*(*m).screen).popup)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn cursor_info(&self, force: bool) {
+        unsafe {
+            let m = super::messages(&*(*(*(*(*self.text).controller).lifecycle).arrow).edit);
+            crate::screen::reovim_show_cursor_info_later(force, (*m).screen)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn status(&self) {
+        unsafe {
+            let m = super::messages(&*(*(*(*(*self.text).controller).lifecycle).arrow).edit);
+            crate::screen::reovim_redraw_statuslines((*m).screen)
+        }
+    }
+}
+
 /// # Safety
 /// Native insert buffers, event state and current-window services obey redraw reentry contracts.
 #[unsafe(no_mangle)]
@@ -46,10 +88,10 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, host: *const RedrawHost)
                 || last.line != position.line
                 || last.col != position.col
                 || last.extra != position.extra)
-            && !(complete.popup_visible)()
+            && !complete.popup_visible()
         {
-            if (h.syntax)(*b.current_window) && *h.needed != 0 {
-                (h.screen)();
+            if h.syntax(*b.current_window) && *h.needed != 0 {
+                h.screen();
             }
             (h.cursor_want)();
             super::controller::reovim_ins_apply_autocmds(h.events[0], c);
@@ -61,7 +103,7 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, host: *const RedrawHost)
                 && (t.has_event)(h.events[index + 1])
                 && *buffer(e).add(h.ticks[index]).cast::<i64>()
                     != *buffer(e).add(c.changed_tick_offset).cast::<i64>()
-                && (complete.popup_visible)() == (index == 1)
+                && complete.popup_visible() == (index == 1)
             {
                 let tick = *buffer(e).add(c.changed_tick_offset).cast::<i64>();
                 let mut saved = MaybeUninit::<AutoCommandSave>::uninit();
@@ -83,12 +125,12 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, host: *const RedrawHost)
             }
         }
         if ready {
-            (h.scrolled_resized)();
+            h.scrolled_resized();
         }
         if ready
             && (t.has_event)(h.events[3])
             && *buffer(e).add(h.invalid).cast::<bool>()
-            && !(complete.popup_visible)()
+            && !complete.popup_visible()
         {
             (c.autocommands)(
                 h.events[3],
@@ -102,20 +144,20 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, host: *const RedrawHost)
         crate::input::state::reovim_may_trigger_safestate(
             ready
                 && !crate::input::complete::tail::reovim_ins_compl_active(c.completion)
-                && !(complete.popup_visible)(),
+                && !complete.popup_visible(),
             b.state,
         );
-        (h.clear_popup)();
-        (h.cursor_info)(false);
+        h.clear_popup();
+        h.cursor_info(false);
         if *h.needed != 0 {
-            (h.screen)();
+            h.screen();
         } else {
-            (h.status)();
+            h.status();
             if *h.command_flags[0] || *h.command_flags[1] || *h.command_flags[2] {
-                (c.show_mode)();
+                c.show_mode();
             }
         }
-        (c.set_cursor)();
+        c.set_cursor();
         *h.error_display = false;
     }
 }

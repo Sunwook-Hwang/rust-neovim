@@ -21,9 +21,18 @@ pub struct ArrowHost {
     pub line_count_offset: usize,
     pub line_width: unsafe extern "C" fn(*mut u8) -> i32,
     pub lifecycle: *const super::lifecycle::LifecycleHost,
-    pub redraw_line: unsafe extern "C" fn(*mut c_void, i32),
     pub open_fold: unsafe extern "C" fn(),
 }
+impl ArrowHost {
+    #[inline]
+    pub(crate) unsafe fn redraw_line(&self, window: *mut c_void, line: i32) {
+        unsafe {
+            let m = super::messages(&*self.edit);
+            crate::screen::reovim_redraw_winline(window, line, (*m).screen)
+        }
+    }
+}
+
 pub(crate) unsafe fn current_line(h: &ArrowHost) -> *mut u8 {
     unsafe {
         let change = &*(*(*h.lifecycle).open).change;
@@ -39,7 +48,7 @@ macro_rules! controller {
  };
 }
 controller!(reovim_check_spell_redraw,()->(),h,{
- if *h.spell_line!=0{let line= *h.spell_line;*h.spell_line=0;(h.redraw_line)(*(*(*h.edit).buffers).current_window,line);}
+ if *h.spell_line!=0{let line= *h.spell_line;*h.spell_line=0;h.redraw_line(*(*(*h.edit).buffers).current_window,line);}
 });
 controller!(reovim_start_arrow_common,(end:*mut Position,end_change:bool)->(),h,{
  if !*h.arrow&&end_change{input_buffer::reovim_AppendToRedobuff(c"\x1b".as_ptr().cast(),(*h.edit).buffers);super::lifecycle::reovim_stop_insert(end,0,0,h.lifecycle);*h.arrow=true;}

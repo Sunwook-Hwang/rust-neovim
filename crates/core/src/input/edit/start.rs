@@ -14,11 +14,35 @@ pub struct StartHost {
     pub last_tick: usize,
     pub enter_event: i32,
     pub leave_event: i32,
-    pub delay: unsafe extern "C" fn(bool),
-    pub highlight: unsafe extern "C" fn(),
-    pub warning: unsafe extern "C" fn(*mut c_void, i32),
+    pub notify: *const crate::storage::change::notify::NotifyHost,
     pub update_folds: unsafe extern "C" fn(),
 }
+impl StartHost {
+    #[inline]
+    unsafe fn warning(&self, buffer: *mut c_void, column: i32) {
+        unsafe { crate::storage::change::notify::reovim_change_warning(buffer, column, self.notify) }
+    }
+}
+
+impl StartHost {
+    #[inline]
+    pub(crate) unsafe fn delay(&self, scroll: bool) {
+        unsafe {
+            let e = &*(*(*(*(*(*self.machine).text).controller).lifecycle).arrow).edit;
+            let m = super::messages(e);
+            crate::message::reovim_msg_check_for_delay(scroll, m)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn highlight(&self) {
+        unsafe {
+            let e = &*(*(*(*(*(*self.machine).text).controller).lifecycle).arrow).edit;
+            let m = super::messages(e);
+            crate::highlight_group::reovim_highlight_changed((*(*m).screen).highlights)
+        }
+    }
+}
+
 /// # Safety
 /// InsertState and current buffer/window remain valid through the ordered Native callbacks.
 #[unsafe(no_mangle)]
@@ -42,7 +66,7 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
         (*s).pending_command = (*s).command_character;
         (*s).just_started = true;
         *l.restarted.cast_mut() = *l.restart_edit;
-        (h.delay)(true);
+        h.delay(true);
         *a.update_original = true;
         complete::reovim_ins_compl_clear(c.completion);
         if !matches!((*s).command_character, 114 | 118) {
@@ -54,23 +78,23 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
             } else {
                 c"i"
             };
-            (c.set_variable)(c.insert_mode_index, name.as_ptr().cast(), 1);
-            (c.set_variable)(t.character_variable, core::ptr::null(), -1);
+            c.set_variable(c.insert_mode_index, name.as_ptr().cast(), 1);
+            c.set_variable(t.character_variable, core::ptr::null(), -1);
             super::controller::reovim_ins_apply_autocmds(h.enter_event, c);
             if *h.highlight_needed {
-                (h.highlight)();
+                h.highlight();
             }
             let current = *cursor(e);
             if (current.line != saved.line
                 || current.col != saved.col
                 || current.extra != saved.extra)
-                && *(t.variable_string)(t.character_variable) == 0
+                && *t.variable_string(t.character_variable) == 0
                 && saved.line <= *super::buffer(e).add(a.line_count_offset).cast::<i32>()
             {
                 let saved_mode = *mode;
                 *cursor(e) = saved;
                 *mode = 16;
-                (l.check_column)(*b.current_window);
+                l.check_column(*b.current_window);
                 *mode = saved_mode;
             }
         }
@@ -121,7 +145,7 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
         }
         super::super::state::reovim_may_trigger_modechanged(b.state);
         *mhost.stop.cast_mut() = false;
-        if (l.character)() == 9 || (esc.inline_text)() {
+        if l.character() == 9 || (esc.inline_text)() {
             *(*b.current_window)
                 .cast::<u8>()
                 .add(esc.window_valid)
@@ -130,7 +154,7 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
         if *super::buffer(e).add(c.input_mode_offset).cast::<i64>() == 1 {
             *mode |= 32;
         }
-        (esc.mouse)();
+        esc.mouse();
         (t.clear_show)();
         *l.reverse.cast_mut() = *mode == 16 && *c.reverse_option != 0;
         if *l.reverse {
@@ -179,15 +203,15 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
         }
         (*s).index = 0;
         if *esc.show_mode != 0 && *h.silent == 0 {
-            (*s).index = (c.show_mode)();
+            (*s).index = c.show_mode();
         }
         if *l.restarted == 0 {
-            (h.warning)(
+            h.warning(
                 super::buffer(e).cast(),
                 if (*s).index == 0 { 0 } else { (*s).index + 1 },
             );
         }
-        (c.cursor_shape)();
+        c.cursor_shape();
         crate::input::digraph::reovim_do_digraph(-1, t.digraphs);
         let inserted = buffer::reovim_get_inserted(b);
         *a.skip = inserted.size as i32;
@@ -209,7 +233,7 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
         if *l.at_eol {
             *h.old_line = (*cursor(e)).line;
         }
-        ((*t.redraw).clear_popup)();
+        (*t.redraw).clear_popup();
         (h.update_folds)();
         if !matches!((*s).command_character, 114 | 118) && (*s).character != 3 {
             super::controller::reovim_ins_apply_autocmds(h.leave_event, c);

@@ -903,3 +903,5 @@ support!(reovim_value_list_item_alloc,(h)->*mut ListItem,{
 });
 
 mod clear;
+
+pub(crate) use clear::reovim_value_clear_full;

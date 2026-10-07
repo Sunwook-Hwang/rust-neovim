@@ -32,8 +32,8 @@ pub unsafe extern "C" fn reovim_mapping_add(
         );
         args.buffer = buffer;
         reovim_buf_do_map(2, &mut args, mode, false, *h.current_buffer, h);
-        ((*h.input).free)(args.rhs.cast());
-        ((*h.input).free)(args.original_rhs.cast());
+        (*h.input).free(args.rhs.cast());
+        (*h.input).free(args.original_rhs.cast());
     }
 }
 /// # Safety

@@ -445,10 +445,24 @@ pub struct EntryHost {
     pub force_restart: *mut bool,
     pub sandbox: *const i32,
     pub terminal_enter: unsafe extern "C" fn() -> bool,
-    pub expression_locked: unsafe extern "C" fn() -> bool,
-    pub error: unsafe extern "C" fn(i32),
+    pub quit: *const crate::command::lifecycle::LifecycleHost,
+    pub errors: [*const u8; 2],
     pub start: *const super::start::StartHost,
 }
+impl EntryHost {
+    #[inline]
+    unsafe fn expression_locked(&self) -> bool {
+        unsafe { crate::command::lifecycle::reovim_cmd_expression_locked(self.quit) }
+    }
+    #[inline]
+    unsafe fn error(&self, which: i32) {
+        unsafe {
+            let e = &*(*(*(*(*(*self.machine).text).controller).lifecycle).arrow).edit;
+            (*e.buffers).error(self.errors[usize::from(which != 0)]);
+        }
+    }
+}
+
 #[repr(C)]
 struct Session {
     state: InsertState,
@@ -490,16 +504,16 @@ pub unsafe extern "C" fn reovim_edit(
             return (h.terminal_enter)();
         }
         if *h.sandbox != 0 {
-            (h.error)(0);
+            h.error(0);
             return false;
         }
         if *t.text_lock != 0
             || complete::tail::reovim_ins_compl_active(c.completion)
             || *c.busy
-            || ((*c.completion).popup_visible)()
-            || (h.expression_locked)()
+            || (*c.completion).popup_visible()
+            || h.expression_locked()
         {
-            (h.error)(1);
+            h.error(1);
             return false;
         }
         let mut session = Session {

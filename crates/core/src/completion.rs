@@ -4168,14 +4168,14 @@ export!(reovim_redraw_wildmenu, (xp:*mut c_void,count:i32,matches:*mut *mut u8,s
                 *h.wildmenu_showing=1;
             }
         }
-        (screen.line_start)(if *h.wildmenu_showing==2 { h.completion_message_grid_view } else { h.completion_default_grid_view },row);
+        crate::grid::controller::abi::reovim_grid_grid_line_start((if *h.wildmenu_showing==2 { h.completion_message_grid_view } else { h.completion_default_grid_view }).cast(),row, (*screen.messages).grids);
         (h.completion_grid_puts)(0,buffer,-1,attribute);
         if !selected_start.is_null() && highlight {
             *selected_end=0;
             let selected_attribute=((*h.completion_status).global_attribute)(h.completion_selected_highlight);
             (h.completion_grid_puts)(selected_column,selected_start,-1,selected_attribute);
         }
-        (screen.line_fill)(cells,*w.columns,fill,attribute);(screen.line_flush)();
+        crate::grid::controller::abi::reovim_grid_grid_line_fill(cells,*w.columns,fill,attribute, (*screen.messages).grids);crate::grid::controller::abi::reovim_grid_grid_line_flush((*screen.messages).grids);
     }
     crate::screen::reovim_win_redraw_last_status(*w.topframe,h.screen);
     ((*w.values).free)(buffer.cast());

@@ -57,8 +57,6 @@ pub struct OsHost {
     pub rows: *const i32,
     pub coordinates: unsafe extern "C" fn(*const u8, *mut i32, *mut i32, *mut i32) -> i32,
     pub profiling: *const i32,
-    pub profile_start: unsafe extern "C" fn(),
-    pub profile_end: unsafe extern "C" fn(),
     pub blocking_events: *const *mut c_void,
     pub process_events: unsafe extern "C" fn(*mut c_void),
     pub log_wait: unsafe extern "C" fn(bool),
@@ -67,7 +65,26 @@ pub struct OsHost {
     pub quit: unsafe extern "C" fn(i32) -> !,
     pub preserve_exit: unsafe extern "C" fn(*const u8) -> !,
     pub translate: unsafe extern "C" fn(*const u8) -> *const u8,
+    pub profile_input_wait: *mut u64,
+    pub profile_total_wait: *mut u64,
 }
+impl OsHost {
+    #[inline]
+    pub(crate) unsafe fn profile_start(&self) {
+        unsafe { crate::profile::reovim_profile_input_start(self.profile_input_wait, self.clock) }
+    }
+    #[inline]
+    pub(crate) unsafe fn profile_end(&self) {
+        unsafe {
+            crate::profile::reovim_profile_input_end(
+                self.profile_input_wait,
+                self.profile_total_wait,
+                self.clock,
+            )
+        }
+    }
+}
+
 macro_rules! export {
     ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
         /// # Safety
@@ -150,13 +167,13 @@ export!(reovim_input_enqueue_mouse,(code:i32,modifier:u8,grid:i32,row:i32,column
 });
 export!(reovim_inbuf_poll,(milliseconds:i32,events:*mut c_void)->i32,h,{
     if reovim_os_input_ready(events,h) {return 1;}
-    if *h.profiling==1 && milliseconds!=0 {(h.profile_start)();}
+    if *h.profiling==1 && milliseconds!=0 {h.profile_start();}
     if (milliseconds== -1 || milliseconds>0) && events!= *(*h.state).events && !*h.eof {*h.blocking=true;(h.process_events)(*h.blocking_events);}
     (h.log_wait)(!events.is_null());let mut remaining=milliseconds as i64;let mut before=if remaining>0 {(h.clock)()} else {0};
     while !reovim_os_input_ready(events,h) && !*h.eof {
         (h.poll)(h.loop_state,remaining);if remaining==0 {break;}else if remaining>0 {let now=(h.clock)();remaining-=now.wrapping_sub(before).wrapping_div(1_000_000) as i64;before=now;if remaining<=0 {break;}}
     }
-    *h.blocking=false;if *h.profiling==1 && milliseconds!=0 {(h.profile_end)();}
+    *h.blocking=false;if *h.profiling==1 && milliseconds!=0 {h.profile_end();}
     if reovim_os_input_ready(events,h) {1} else if *h.eof {-1} else {0}
 });
 export!(reovim_input_read_cb,(_stream:*mut c_void,bytes:*const u8,count:usize,_data:*mut c_void,eof:bool)->usize,h,{

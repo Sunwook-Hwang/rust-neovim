@@ -13,15 +13,9 @@ pub struct LifecycleHost {
     pub visual: *const bool,
     pub compatibility: *const *const u8,
     pub marks: [usize; 3],
-    pub format_option: unsafe extern "C" fn(i32) -> bool,
+    pub format_option_offset: usize,
     pub auto_format: unsafe extern "C" fn(bool, bool),
     pub check_auto_format: unsafe extern "C" fn(bool),
-    pub character: unsafe extern "C" fn() -> i32,
-    pub character_at: unsafe extern "C" fn(*mut Position) -> i32,
-    pub increment: unsafe extern "C" fn() -> i32,
-    pub check_column: unsafe extern "C" fn(*mut core::ffi::c_void),
-    pub delete_character: unsafe extern "C" fn(bool) -> i32,
-    pub check_visual: unsafe extern "C" fn(),
     pub mark_host: *const crate::value::marks::MarkHost,
     pub start_select: *const bool,
     pub selection_keys: [i32; 12],
@@ -32,15 +26,87 @@ pub struct LifecycleHost {
     pub old_indent: *mut i32,
     pub open: *const crate::storage::change::open::OpenHost,
     pub selection: unsafe extern "C" fn(),
-    pub advance: unsafe extern "C" fn(*mut core::ffi::c_void, i32) -> i32,
     pub visual_column: unsafe extern "C" fn() -> i32,
     pub ui: *const super::ui::InsertUiHost,
     pub views: *const crate::storage::change::views::ViewHost,
     pub virtual_column:
         unsafe extern "C" fn(*mut core::ffi::c_void, *mut Position, *mut i32, *mut i32, *mut i32),
     pub cell_width: unsafe extern "C" fn(*mut core::ffi::c_void, *mut u8, i32) -> i32,
-    pub delete_bytes: unsafe extern "C" fn(i32, bool, bool) -> i32,
 }
+impl LifecycleHost {
+    // Keep the large character-size scratch out of callers on nonvirtual cursor paths.
+    #[inline(never)]
+    pub(crate) unsafe fn advance(&self, window: *mut core::ffi::c_void, column: i32) -> i32 {
+        unsafe {
+            let mut context = core::mem::MaybeUninit::<super::text::CharacterSizeContext>::uninit();
+            crate::cursor::reovim_coladvance(
+                window,
+                column,
+                context.as_mut_ptr().cast(),
+                (*self.mark_host).cursor,
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn character(&self) -> i32 {
+        unsafe { crate::utf8::reovim_utf_ptr2char(cursor_text(self)) }
+    }
+    #[inline]
+    pub(crate) unsafe fn character_at(&self, position: *mut Position) -> i32 {
+        unsafe {
+            crate::storage::memline::reovim_ml_position_char(
+                position,
+                (*(*self.open).change).memline,
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn increment(&self) -> i32 {
+        unsafe {
+            crate::storage::memline::reovim_ml_increment(
+                cursor(&*(*self.arrow).edit),
+                (*(*self.open).change).memline,
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn check_column(&self, window: *mut core::ffi::c_void) {
+        unsafe { crate::cursor::reovim_check_cursor_col(window, (*self.mark_host).cursor) }
+    }
+    #[inline]
+    pub(crate) unsafe fn delete_character(&self, fix: bool) -> i32 {
+        unsafe { crate::storage::change::reovim_change_delete_character(fix, (*self.open).change) }
+    }
+    #[inline]
+    pub(crate) unsafe fn check_visual(&self) {
+        unsafe { crate::cursor::reovim_check_visual_pos((*self.mark_host).cursor) }
+    }
+    #[inline]
+    pub(crate) unsafe fn delete_bytes(&self, count: i32, fix: bool, combine: bool) -> i32 {
+        unsafe {
+            crate::storage::change::reovim_change_delete_bytes(
+                count,
+                fix,
+                combine,
+                (*self.open).change,
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn format_option(&self, character: i32) -> bool {
+        unsafe {
+            *(*self.arrow).paste == 0
+                && !crate::text_unicode::reovim_text_strchr(
+                    *buffer(&*(*self.arrow).edit)
+                        .add(self.format_option_offset)
+                        .cast::<*const u8>(),
+                    character,
+                )
+                .is_null()
+        }
+    }
+}
+
 pub(super) unsafe fn virtual_active(h: &LifecycleHost, win: *mut core::ffi::c_void) -> bool {
     unsafe { crate::input::state::reovim_virtual_active(win, (*(*(*h.arrow).edit).buffers).state) }
 }
@@ -112,22 +178,22 @@ pub unsafe extern "C" fn reovim_stop_insert(
             crate::allocation::reovim_xfree(inserted.data.cast(), e.allocation);
         }
         if !*a.arrow && !end.is_null() {
-            if !*e.need_undo && (h.format_option)(97) {
+            if !*e.need_undo && h.format_option(97) {
                 let saved = *cursor(e);
                 let mut character = 120;
-                if (*cursor(e)).col > 0 && (h.character)() == 0 {
-                    (e.decrement)();
-                    character = (h.character)();
+                if (*cursor(e)).col > 0 && h.character() == 0 {
+                    e.decrement();
+                    character = h.character();
                     if !white(character) {
                         *cursor(e) = saved;
                     }
                 }
                 (h.auto_format)(true, false);
                 if white(character) {
-                    if (h.character)() != 0 {
-                        (h.increment)();
+                    if h.character() != 0 {
+                        h.increment();
                     }
-                    if (h.character)() == 0
+                    if h.character() == 0
                         && (*cursor(e)).line == saved.line
                         && (*cursor(e)).col == saved.col
                     {
@@ -147,13 +213,13 @@ pub unsafe extern "C" fn reovim_stop_insert(
                 let mut saved = *cursor(e);
                 let previous_column = (*end).col;
                 *cursor(e) = *end;
-                (h.check_column)(*(*e.buffers).current_window);
+                h.check_column(*(*e.buffers).current_window);
                 let character = loop {
-                    if (h.character)() == 0 && (*cursor(e)).col > 0 {
+                    if h.character() == 0 && (*cursor(e)).col > 0 {
                         (*cursor(e)).col -= 1;
                     }
-                    let character = (h.character)();
-                    if !white(character) || (h.delete_character)(true) == 0 {
+                    let character = h.character();
+                    if !white(character) || h.delete_character(true) == 0 {
                         break character;
                     }
                 };
@@ -162,12 +228,12 @@ pub unsafe extern "C" fn reovim_stop_insert(
                 } else if (*cursor(e)).col < previous_column {
                     saved = *cursor(e);
                     saved.col += 1;
-                    if character != 0 && (h.character_at)(&mut saved) == 0 {
+                    if character != 0 && h.character_at(&mut saved) == 0 {
                         (*cursor(e)).col += 1;
                     }
                 }
                 if *h.visual {
-                    (h.check_visual)();
+                    h.check_visual();
                 }
             }
         }
@@ -203,9 +269,9 @@ pub unsafe extern "C" fn reovim_del_char_after_col(limit: i32, host: *const Life
             if *cursor_text(h) == 0 || (*cursor(e)).col == end_column {
                 return false;
             }
-            (h.delete_bytes)(end_column - (*cursor(e)).col, false, true);
+            h.delete_bytes(end_column - (*cursor(e)).col, false, true);
         } else {
-            (h.delete_character)(false);
+            h.delete_character(false);
         }
         true
     }
@@ -259,7 +325,7 @@ pub unsafe extern "C" fn reovim_ins_ctrl_o(host: *const LifecycleHost) {
         *h.at_eol = if virtual_active(h, *b.current_window) {
             false
         } else {
-            (h.character)() == 0
+            h.character() == 0
         };
     }
 }
@@ -285,7 +351,7 @@ pub unsafe extern "C" fn reovim_ins_eol(character: i32, host: *const LifecycleHo
             super::reovim_replace_push_nul(e);
         }
         if virtual_active(h, *b.current_window) && (*cursor(e)).extra > 0 {
-            (h.advance)(*b.current_window, (h.visual_column)());
+            h.advance(*b.current_window, (h.visual_column)());
         }
         if *h.reverse {
             (*cursor(e)).col += text_length(h);
@@ -293,7 +359,7 @@ pub unsafe extern "C" fn reovim_ins_eol(character: i32, host: *const LifecycleHo
         super::super::buffer::reovim_AppendToRedobuff(c"\n".as_ptr().cast(), b);
         let result = crate::storage::change::open::reovim_change_open_line(
             1,
-            if (h.format_option)(114) { 2 } else { 0 },
+            if h.format_option(114) { 2 } else { 0 },
             *h.old_indent,
             ptr::null_mut(),
             h.open,
@@ -346,8 +412,8 @@ pub unsafe extern "C" fn reovim_replace_do_bs(limit: i32, host: *const Lifecycle
                 }
                 column -= start_column;
                 (*cursor(e)).col += inserted_length;
-                while column > original_cells && (h.character)() == 32 {
-                    (h.delete_character)(false);
+                while column > original_cells && h.character() == 32 {
+                    h.delete_character(false);
                     original_cells += 1;
                 }
                 (*cursor(e)).col -= inserted_length;

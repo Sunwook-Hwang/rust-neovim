@@ -855,7 +855,7 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
                 break;
             }
             if current.line >= 1 && current.line <= line_count() {
-                *text = (c.buffer_line)(buffer, current.line);
+                *text = c.buffer_line(buffer, current.line);
                 if !whole {
                     *text = (*text).add(current.col as usize);
                 }
@@ -877,7 +877,7 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
                         }
                     } else if reovim_fuzzy_match_str(*text, pattern, h) != i32::MIN {
                         *position = current;
-                        *length = (c.buffer_line_length)(buffer, current.line);
+                        *length = c.buffer_line_length(buffer, current.line);
                         return true;
                     }
                 }

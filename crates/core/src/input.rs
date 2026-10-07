@@ -33,14 +33,8 @@ pub struct InputHost {
     pub command_flags: *const i32,
     pub history_names: *const *mut u8,
     pub expansion_buffer: usize,
-    pub allocate: unsafe extern "C" fn(usize) -> *mut c_void,
-    pub free: unsafe extern "C" fn(*mut c_void),
-    pub save_string: unsafe extern "C" fn(*const u8, usize) -> *mut u8,
     pub time: unsafe extern "C" fn() -> u64,
-    pub first_character: unsafe extern "C" fn() -> i32,
     pub compare_folded: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
-    pub compile: unsafe extern "C" fn(*const u8, i32) -> *mut Prog,
-    pub execute: unsafe extern "C" fn(*mut Match, *const u8, i32) -> bool,
     pub free_regex: unsafe extern "C" fn(*mut Prog),
     pub ex_argument: usize,
     pub interrupted: *const bool,
@@ -50,23 +44,103 @@ pub struct InputHost {
     pub zero_history_message: *const u8,
     pub trailing_error: *const u8,
     pub large_value_error: *const u8,
-    pub set_message_kind: unsafe extern "C" fn(*const u8),
-    pub message: unsafe extern "C" fn(*const u8, i32) -> bool,
-    pub argument_error: unsafe extern "C" fn(*const u8, *const u8),
-    pub list_range: unsafe extern "C" fn(*mut *mut u8, *mut i32, *mut i32) -> i32,
-    pub history_title: unsafe extern "C" fn(*const u8),
     pub history_row: unsafe extern "C" fn(i32, i32) -> i32,
-    pub filtered: unsafe extern "C" fn(*const u8) -> bool,
-    pub put_character: unsafe extern "C" fn(i32),
-    pub string_width: unsafe extern "C" fn(*const u8) -> i32,
-    pub truncate: unsafe extern "C" fn(*const u8, *mut u8, i32, i32),
-    pub string_copy: unsafe extern "C" fn(*mut u8, *const u8, usize) -> usize,
-    pub output_translated: unsafe extern "C" fn(*const u8, i32, bool) -> i32,
-    pub check_secure: unsafe extern "C" fn() -> bool,
-    pub value_string_checked: unsafe extern "C" fn(*const crate::value::Value) -> *const u8,
-    pub value_string_buffer: unsafe extern "C" fn(*const crate::value::Value, *mut u8) -> *const u8,
-    pub value_number: unsafe extern "C" fn(*const crate::value::Value) -> i64,
-    pub value_number_checked: unsafe extern "C" fn(*const crate::value::Value, *mut bool) -> i64,
+    pub messages: *const crate::message::Host,
+    pub security: *const crate::command::write_commands::WriteHost,
+}
+
+impl InputHost {
+    #[inline]
+    pub(crate) unsafe fn first_character(&self) -> i32 {
+        unsafe { crate::completion::boundary::reovim_get_cmdline_firstc((*(*(*self.messages).screen).popup).command) }
+    }
+    #[inline]
+    pub(crate) unsafe fn list_range(&self, text: *mut *mut u8, first: *mut i32, last: *mut i32) -> i32 {
+        unsafe { crate::completion::reovim_get_list_range(text, first, last, (*self.messages).options) }
+    }
+    #[inline]
+    pub(crate) unsafe fn check_secure(&self) -> bool {
+        unsafe { crate::command::write_commands::reovim_write_secure(self.security) }
+    }
+    #[inline]
+    pub(crate) unsafe fn value_string_checked(&self, value: *const crate::value::Value) -> *const u8 {
+        unsafe { crate::value::control::reovim_value_string_checked((*self.messages).value_control, value) }
+    }
+    #[inline]
+    pub(crate) unsafe fn value_string_buffer(&self, value: *const crate::value::Value, buffer: *mut u8) -> *const u8 {
+        unsafe { crate::value::control::reovim_value_string_buffer((*self.messages).value_control, value, buffer) }
+    }
+    #[inline]
+    pub(crate) unsafe fn value_number(&self, value: *const crate::value::Value) -> i64 {
+        unsafe { crate::value::control::reovim_value_number((*self.messages).value_control, value) }
+    }
+    #[inline]
+    pub(crate) unsafe fn value_number_checked(&self, value: *const crate::value::Value, error: *mut bool) -> i64 {
+        unsafe { crate::value::control::reovim_value_bool_checked((*self.messages).value_control, value, error) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn set_message_kind(&self, text: *const u8) {
+        unsafe { crate::message::reovim_msg_ext_set_kind(text, self.messages) }
+    }
+    #[inline]
+    pub(crate) unsafe fn message(&self, text: *const u8, highlight: i32) -> bool {
+        unsafe { crate::message::reovim_msg(((*(*self.messages).prompt_input).translate)(text), highlight, self.messages) }
+    }
+    #[inline]
+    pub(crate) unsafe fn argument_error(&self, format: *const u8, text: *const u8) {
+        unsafe { crate::message::typed_error(format, text, false, &*self.messages) }
+    }
+    #[inline]
+    pub(crate) unsafe fn filtered(&self, text: *const u8) -> bool {
+        unsafe { crate::message::reovim_message_filtered(text, self.messages) }
+    }
+    #[inline]
+    pub(crate) unsafe fn put_character(&self, code: i32) {
+        unsafe { crate::message::reovim_msg_putchar(code, self.messages) }
+    }
+    #[inline]
+    pub(crate) unsafe fn output_translated(&self, text: *const u8, highlight: i32, history: bool) -> i32 {
+        unsafe { crate::message::reovim_msg_outtrans(text, highlight, history, self.messages) }
+    }
+    pub(crate) unsafe fn history_title(&self, name: *const u8) {
+        unsafe {
+            let mut args = [crate::value::Value { kind: 2, lock: 0, data: crate::value::Payload { string: name.cast_mut() } }, crate::value::Value { kind: 0, lock: 0, data: crate::value::Payload { number: 0 } }];
+            crate::format::output::reovim_vsnprintf_typval(self.io_buffer, self.io_capacity, c"\n      #  %s history".as_ptr().cast(), core::ptr::null_mut(), args.as_mut_ptr(), (*self.messages).formatter);
+            crate::message::reovim_msg_puts_title(self.io_buffer, self.messages);
+        }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn compile(&self, text: *const u8, flags: i32) -> *mut Prog {
+        unsafe { crate::regex::reovim_vim_regcomp(text, flags, (*(*self.messages).options).regex) }
+    }
+    #[inline]
+    pub(crate) unsafe fn execute(&self, matched: *mut Match, text: *const u8, column: i32) -> bool {
+        unsafe { crate::regex::reovim_vim_regexec_string(matched, text, column, false, (*(*self.messages).options).regex) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn string_width(&self, text: *const u8) -> i32 {
+        unsafe { crate::statusline::string_width(text, &*(*(*self.messages).options).completion_status) }
+    }
+    #[inline]
+    pub(crate) unsafe fn string_copy(&self, output: *mut u8, text: *const u8, size: usize) -> usize {
+        unsafe { crate::text::entry_xstrlcpy(output, text, size) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn allocate(&self, size: usize) -> *mut c_void {
+        unsafe { crate::allocation::reovim_xmalloc(size, (*self.messages).allocation) }
+    }
+    #[inline]
+    pub(crate) unsafe fn free(&self, allocation: *mut c_void) {
+        unsafe { crate::allocation::reovim_xfree(allocation, (*self.messages).allocation) }
+    }
+    #[inline]
+    pub(crate) unsafe fn save_string(&self, text: *const u8, length: usize) -> *mut u8 {
+        unsafe { crate::allocation::reovim_xstrnsave(text, length, (*self.messages).allocation) }
+    }
 }
 
 macro_rules! export {
@@ -118,8 +192,8 @@ unsafe fn clear_entry(entry: *mut HistoryEntry) {
 }
 unsafe fn free_entry(entry: *mut HistoryEntry, h: &InputHost) {
     unsafe {
-        (h.free)((*entry).string.cast());
-        (h.free)((*entry).additional);
+        crate::allocation::reovim_xfree((*entry).string.cast(), (*h.messages).allocation);
+        crate::allocation::reovim_xfree((*entry).additional, (*h.messages).allocation);
         clear_entry(entry);
     }
 }
@@ -141,7 +215,7 @@ unsafe fn initialize(h: &InputHost) {
         for kind in 0..5 {
             let table = *h.history.add(kind);
             let output = if new_length > 0 {
-                (h.allocate)(new_length as usize * size_of::<HistoryEntry>()).cast::<HistoryEntry>()
+                crate::allocation::reovim_xmalloc(new_length as usize * size_of::<HistoryEntry>(), (*h.messages).allocation).cast::<HistoryEntry>()
             } else {
                 ptr::null_mut()
             };
@@ -183,7 +257,7 @@ unsafe fn initialize(h: &InputHost) {
                 );
             }
             *h.indices.add(kind) = copied - 1;
-            (h.free)(table.cast());
+            crate::allocation::reovim_xfree(table.cast(), (*h.messages).allocation);
             *h.history.add(kind) = output;
         }
         *h.length = new_length;
@@ -228,7 +302,7 @@ unsafe fn contains(
                     *table.add(previous as usize) = *table.add(index as usize);
                     previous = index;
                 }
-                (h.free)(saved.additional);
+                crate::allocation::reovim_xfree(saved.additional, (*h.messages).allocation);
                 let number = h.numbers.add(kind as usize);
                 *number += 1;
                 *table.add(index as usize) = HistoryEntry {
@@ -260,7 +334,7 @@ unsafe fn history_kind(name: *const u8, length: usize, return_default: bool, h: 
             return if return_default {
                 -2
             } else {
-                history_type((h.first_character)())
+                history_type(h.first_character())
             };
         }
         for kind in 0..5 {
@@ -300,7 +374,7 @@ export!(reovim_add_to_history, (kind:i32,string:*const u8,length:usize,in_mappin
     if *index == *h.length { *index = 0; }
     let entry = table.add(*index as usize);
     free_entry(entry,h);
-    (*entry).string = (h.save_string)(string,length+2);
+    (*entry).string = crate::allocation::reovim_xstrnsave(string,length+2, (*h.messages).allocation);
     (*entry).timestamp = (h.time)();
     *(*entry).string.add(length+1) = separator as u8;
     (*entry).length = length;
@@ -378,7 +452,7 @@ export!(reovim_del_history_entry, (kind:i32,pattern:*mut u8) -> i32, h, {
     if *h.length == 0 || !(0..5).contains(&kind) || *pattern == 0 || *h.indices.add(kind as usize) < 0 { return 0; }
     let original = *h.indices.add(kind as usize);
     let mut matched:Match = core::mem::zeroed();
-    matched.prog = (h.compile)(pattern,3);
+    matched.prog = crate::regex::reovim_vim_regcomp(pattern,3, (*(*h.messages).options).regex);
     if matched.prog.is_null() { return 0; }
     let table = *h.history.add(kind as usize);
     let mut found = false;
@@ -387,7 +461,7 @@ export!(reovim_del_history_entry, (kind:i32,pattern:*mut u8) -> i32, h, {
     loop {
         let entry = table.add(index as usize);
         if (*entry).string.is_null() { break; }
-        if (h.execute)(&mut matched,(*entry).string,0) {
+        if crate::regex::reovim_vim_regexec_string(&mut matched,(*entry).string,0, false, (*(*h.messages).options).regex) {
             found = true;
             free_entry(entry,h);
         } else {
@@ -468,14 +542,14 @@ pub union HistoryFunctionData {
 
 export!(reovim_f_histadd, (arguments:*mut crate::value::Value,result:*mut crate::value::Value,_data:HistoryFunctionData) -> (), h, {
     (*result).data.number = 0;
-    if (h.check_secure)() { return; }
-    let name = (h.value_string_checked)(arguments);
+    if h.check_secure() { return; }
+    let name = h.value_string_checked(arguments);
     let kind = if name.is_null() { -1 } else {
         history_kind(name,CStr::from_ptr(name.cast()).to_bytes().len(),false,h)
     };
     if kind == -1 { return; }
     let mut buffer = [0u8;65];
-    let string = (h.value_string_buffer)(arguments.add(1),buffer.as_mut_ptr());
+    let string = h.value_string_buffer(arguments.add(1),buffer.as_mut_ptr());
     if *string == 0 { return; }
     initialize(h);
     reovim_add_to_history(kind,string,CStr::from_ptr(string.cast()).to_bytes().len(),false,0,h);
@@ -483,15 +557,15 @@ export!(reovim_f_histadd, (arguments:*mut crate::value::Value,result:*mut crate:
 });
 
 export!(reovim_f_histdel, (arguments:*mut crate::value::Value,result:*mut crate::value::Value,_data:HistoryFunctionData) -> (), h, {
-    let name = (h.value_string_checked)(arguments);
+    let name = h.value_string_checked(arguments);
     let number = if name.is_null() { 0 } else {
         let kind = history_kind(name,CStr::from_ptr(name.cast()).to_bytes().len(),false,h);
         match (*arguments.add(1)).kind {
             0 => reovim_clr_history(kind,h),
-            1 => reovim_del_history_idx(kind,(h.value_number)(arguments.add(1)) as i32,h),
+            1 => reovim_del_history_idx(kind,h.value_number(arguments.add(1)) as i32,h),
             _ => {
                 let mut buffer = [0u8;65];
-                let string = (h.value_string_buffer)(arguments.add(1),buffer.as_mut_ptr());
+                let string = h.value_string_buffer(arguments.add(1),buffer.as_mut_ptr());
                 reovim_del_history_entry(kind,string.cast_mut(),h)
             }
         }
@@ -500,23 +574,23 @@ export!(reovim_f_histdel, (arguments:*mut crate::value::Value,result:*mut crate:
 });
 
 export!(reovim_f_histget, (arguments:*mut crate::value::Value,result:*mut crate::value::Value,_data:HistoryFunctionData) -> (), h, {
-    let name = (h.value_string_checked)(arguments);
+    let name = h.value_string_checked(arguments);
     (*result).data.string = if name.is_null() { ptr::null_mut() } else {
         let kind = history_kind(name,CStr::from_ptr(name.cast()).to_bytes().len(),false,h);
         let number = if (*arguments.add(1)).kind == 0 { newest_number(kind,h) } else {
-            (h.value_number_checked)(arguments.add(1),ptr::null_mut()) as i32
+            h.value_number_checked(arguments.add(1),ptr::null_mut()) as i32
         };
         let index = calculate_index(kind,number,h);
-        if index < 0 { (h.save_string)(c"".as_ptr().cast(),0) } else {
+        if index < 0 { crate::allocation::reovim_xstrnsave(c"".as_ptr().cast(),0, (*h.messages).allocation) } else {
             let entry = (*h.history.add(kind as usize)).add(index as usize);
-            (h.save_string)((*entry).string,(*entry).length)
+            crate::allocation::reovim_xstrnsave((*entry).string,(*entry).length, (*h.messages).allocation)
         }
     };
     (*result).kind = 2;
 });
 
 export!(reovim_f_histnr, (arguments:*mut crate::value::Value,result:*mut crate::value::Value,_data:HistoryFunctionData) -> (), h, {
-    let name = (h.value_string_checked)(arguments);
+    let name = h.value_string_checked(arguments);
     let kind = if name.is_null() { -1 } else {
         history_kind(name,CStr::from_ptr(name.cast()).to_bytes().len(),false,h)
     };
@@ -530,9 +604,9 @@ export!(reovim_ex_history, (argument:*mut c_void) -> (), h, {
     let mut number_last = -1;
     let text = *argument.cast::<u8>().add(h.ex_argument).cast::<*mut u8>();
     let mut end = text;
-    (h.set_message_kind)(c"list_cmd".as_ptr().cast());
+    h.set_message_kind(c"list_cmd".as_ptr().cast());
     if *h.length == 0 {
-        (h.message)(h.zero_history_message,0);
+        h.message(h.zero_history_message,0);
         return;
     }
     if !(*text).is_ascii_digit() && *text != b'-' && *text != b',' {
@@ -546,18 +620,18 @@ export!(reovim_ex_history, (argument:*mut c_void) -> (), h, {
                 kind_first = 0;
                 kind_last = 4;
             } else {
-                (h.argument_error)(h.trailing_error,text);
+                h.argument_error(h.trailing_error,text);
                 return;
             }
         } else { kind_last = kind_first; }
     }
-    if (h.list_range)(&mut end,&mut number_first,&mut number_last) == 0 || *end != 0 {
-        if *end != 0 { (h.argument_error)(h.trailing_error,end); }
-        else { (h.argument_error)(h.large_value_error,text); }
+    if h.list_range(&mut end,&mut number_first,&mut number_last) == 0 || *end != 0 {
+        if *end != 0 { h.argument_error(h.trailing_error,end); }
+        else { h.argument_error(h.large_value_error,text); }
         return;
     }
     while !*h.interrupted && kind_first <= kind_last {
-        (h.history_title)(*h.history_names.add(kind_first as usize));
+        h.history_title(*h.history_names.add(kind_first as usize));
         let newest = *h.indices.add(kind_first as usize);
         let table = *h.history.add(kind_first as usize);
         let mut first = number_first;
@@ -578,16 +652,16 @@ export!(reovim_ex_history, (argument:*mut c_void) -> (), h, {
                 if index == *h.length { index = 0; }
                 let entry = table.add(index as usize);
                 if !(*entry).string.is_null() && (*entry).number >= first && (*entry).number <= last
-                    && !(h.filtered)((*entry).string) {
-                    (h.put_character)(10);
+                    && !h.filtered((*entry).string) {
+                    h.put_character(10);
                     let prefix = (h.history_row)(if index == newest { 62 } else { 32 },(*entry).number);
                     let output = h.io_buffer.add(prefix as usize);
-                    if (h.string_width)((*entry).string) > *h.columns - 10 {
-                        (h.truncate)((*entry).string,output,*h.columns-10,h.io_capacity as i32-prefix);
+                    if crate::statusline::string_width((*entry).string, &*(*(*h.messages).options).completion_status) > *h.columns - 10 {
+                        crate::message::reovim_trunc_string((*entry).string,output,*h.columns-10,h.io_capacity as i32-prefix, h.messages);
                     } else {
-                        (h.string_copy)(output,(*entry).string,h.io_capacity-prefix as usize);
+                        crate::text::entry_xstrlcpy(output,(*entry).string,h.io_capacity-prefix as usize);
                     }
-                    (h.output_translated)(h.io_buffer,0,false);
+                    h.output_translated(h.io_buffer,0,false);
                 }
                 if index == newest { break; }
                 index += 1;

@@ -82,7 +82,6 @@ pub struct MappingHost {
     pub compatibility: *const *mut u8,
     pub current_script: *const MappingScriptContext,
     pub source_line: unsafe extern "C" fn() -> i32,
-    pub lua_script: unsafe extern "C" fn(*mut MappingScriptContext),
     pub mapped_control_c: *mut i32,
     pub buffer_control_c: usize,
     pub expansion_modes: *mut i32,
@@ -95,67 +94,33 @@ pub struct MappingHost {
     pub expansion_nothing: i32,
     pub expansion_mappings: i32,
     pub no_abbreviation: *mut bool,
-    pub word_character: unsafe extern "C" fn(*const u8) -> bool,
-    pub message_kind: unsafe extern "C" fn(*const u8),
-    pub message_start: unsafe extern "C" fn(),
     pub message_column: *const i32,
     pub message_silent: *const i32,
     pub verbose: *const i64,
-    pub filter_message: unsafe extern "C" fn(*const u8) -> bool,
-    pub put_character: unsafe extern "C" fn(i32),
-    pub put_string: unsafe extern "C" fn(*const u8),
-    pub put_highlight: unsafe extern "C" fn(*const u8, i32, bool),
-    pub put_special: unsafe extern "C" fn(*const u8, bool, i32) -> i32,
     pub special_highlight: i32,
-    pub lua_description: unsafe extern "C" fn(i32, *mut c_void) -> *mut u8,
-    pub last_set: unsafe extern "C" fn(MappingScriptContext),
-    pub clear_message: unsafe extern "C" fn(),
-    pub put_end_of_line: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub illegal_mode: unsafe extern "C" fn(),
-    pub missing_mapping: unsafe extern "C" fn(bool),
     pub global_maps: *mut *mut MapBlock,
     pub global_abbreviation: *mut *mut MapBlock,
     pub current_buffer: *const *mut c_void,
     pub buffer_maps: usize,
     pub buffer_abbreviation: usize,
-    pub clear_lua: unsafe extern "C" fn(*mut i32),
     pub language_array: *mut GArray,
     pub language_characters: *mut u8,
     pub language_option: *const *mut u8,
     pub arabic_shape: *const i32,
     pub terminal_bidi: *const i32,
     pub grapheme_break: crate::grapheme::Break,
-    pub missing_character: unsafe extern "C" fn(*mut u8, usize, i32),
-    pub extra_characters: unsafe extern "C" fn(*mut u8, usize, *const u8),
-    pub warn_mapping: unsafe extern "C" fn(*const u8, i32, *const u8, i32),
-    pub special_arena:
-        unsafe extern "C" fn(*const u8, bool, bool, *mut crate::ui::Arena) -> *mut u8,
-    pub special_save: unsafe extern "C" fn(*const u8, bool, bool) -> *mut u8,
-    pub retain_lua: unsafe extern "C" fn(i32) -> i32,
     pub dict_to_value: unsafe extern "C" fn(ApiDict, *mut Value),
-    pub boolean: unsafe extern "C" fn(*const Value) -> i64,
     pub buffer_handle: usize,
     pub invalid_argument: *const u8,
     pub no_mapping: [*const u8; 2],
-    pub exists_error: unsafe extern "C" fn(i32, bool, *const u8),
     pub expression_host: *const crate::value::expression::ExpressionHost,
-    pub dictionary_string:
-        unsafe extern "C" fn(*const crate::value::Dict, *const u8, bool) -> *mut u8,
-    pub find_function: unsafe extern "C" fn(*const u8) -> *mut c_void,
     pub function_flags: usize,
     pub function_lua: usize,
-    pub free_lua: unsafe extern "C" fn(i32),
     pub missing_entries: *const u8,
-    pub illegal_map_mode: unsafe extern "C" fn(*const u8),
     pub buffers: *const super::buffer::BufferHost,
     pub expression_lock: *mut i32,
-    pub set_character: unsafe extern "C" fn(i32),
     pub message_row: *mut i32,
-    pub call_lua: unsafe extern "C" fn(i32, *mut crate::decoration::ApiError) -> ApiObject,
     pub free_object: unsafe extern "C" fn(ApiObject),
-    pub report_lua_error: unsafe extern "C" fn(*const u8),
-    pub clear_error: unsafe extern "C" fn(*mut crate::decoration::ApiError),
-    pub eval_string: unsafe extern "C" fn(*mut u8, bool, bool) -> *mut u8,
     pub find_buffer: unsafe extern "C" fn(i32, *mut crate::decoration::ApiError) -> *mut c_void,
     pub set_script: unsafe extern "C" fn(u64) -> MappingScriptContext,
     pub api_error:
@@ -163,6 +128,9 @@ pub struct MappingHost {
     pub api_exists_errors: [*const u8; 4],
     pub callback_present: u64,
     pub description_present: u64,
+    pub evaluation_messages: *const crate::value::expression::evaluator::message::MessageHost,
+    pub dictionary_number_buffer: *mut u8,
+    pub illegal_mode_format: *const u8,
 }
 unsafe extern "C" {
     fn strncmp(
@@ -174,6 +142,171 @@ unsafe extern "C" {
     fn fputs(text: *const u8, file: *mut c_void) -> i32;
     fn fputc(character: i32, file: *mut c_void) -> i32;
 }
+fn string_value(text: *const u8) -> Value { Value { kind: 2, lock: 0, data: Payload { string: text.cast_mut() } } }
+fn number_value(number: i64) -> Value { Value { kind: 1, lock: 0, data: Payload { number } } }
+fn end_value() -> Value { Value { kind: 0, lock: 0, data: Payload { number: 0 } } }
+impl MappingHost {
+    #[inline]
+    unsafe fn clear_lua(&self, reference: *mut i32) {
+        unsafe { if *reference != -2 { self.free_lua(*reference); *reference = -2; } }
+    }
+
+    #[inline]
+    unsafe fn word_character(&self, text: *const u8) -> bool {
+        unsafe { crate::value::expression::text::reovim_vim_iswordp_buf((*(*self.input).messages).text, text, *self.current_buffer) }
+    }
+    #[inline]
+    unsafe fn last_set(&self, context: MappingScriptContext) {
+        unsafe { crate::value::expression::evaluator::message::reovim_message_last_set(self.evaluation_messages, ptr::read((&context as *const MappingScriptContext).cast::<crate::value::expression::evaluator::parser::ScriptContext>())) }
+    }
+    #[inline]
+    unsafe fn put_end_of_line(&self, file: *mut c_void) -> i32 {
+        unsafe { crate::ex_session::reovim_put_eol(file) }
+    }
+    #[inline]
+    unsafe fn illegal_mode(&self) {
+        unsafe { crate::message::reovim_iemsg(self.translate(c"E228: makemap: Illegal mode".as_ptr().cast()), (*self.input).messages) }
+    }
+    #[inline]
+    unsafe fn missing_mapping(&self, abbreviation: bool) {
+        unsafe { crate::message::reovim_msg(self.translate(if abbreviation { c"No abbreviation found" } else { c"No mapping found" }.as_ptr().cast()), 0, (*self.input).messages); }
+    }
+    #[inline]
+    unsafe fn exists_error(&self, code: i32, abbreviation: bool, text: *const u8) {
+        unsafe { crate::message::typed_error(self.api_exists_errors[(code - 5) as usize * 2 + usize::from(abbreviation)], text, false, &*(*self.input).messages) }
+    }
+    #[inline]
+    unsafe fn dictionary_string(&self, dictionary: *const crate::value::Dict, key: *const u8, save: bool) -> *mut u8 {
+        unsafe { crate::value::reovim_tv_dict_get_string((*self.expression_host).value, dictionary, key, save, self.dictionary_number_buffer) }
+    }
+    #[inline]
+    unsafe fn find_function(&self, name: *const u8) -> *mut c_void {
+        unsafe { crate::value::expression::evaluator::userfunc::reovim_user_find_func((*(*(*self.input).messages).vars).user, name).cast() }
+    }
+    #[inline]
+    unsafe fn illegal_map_mode(&self, mode: *const u8) {
+        unsafe { crate::message::typed_error(self.illegal_mode_format, mode, false, &*(*self.input).messages) }
+    }
+    #[inline]
+    unsafe fn set_character(&self, character: i32) {
+        unsafe { crate::value::expression::evaluator::vars::reovim_vars_set_char(character, (*(*self.input).messages).vars) }
+    }
+    unsafe fn translate(&self, text: *const u8) -> *const u8 {
+        unsafe { ((*(*(*self.input).messages).prompt_input).translate)(text) }
+    }
+    unsafe fn format(&self, output: *mut u8, capacity: usize, format: *const u8, args: &mut [Value]) {
+        unsafe { crate::format::output::reovim_vsnprintf_typval(output, capacity, format, ptr::null_mut(), args.as_mut_ptr(), (*(*self.input).messages).formatter); }
+    }
+    unsafe fn missing_character(&self, output: *mut u8, capacity: usize, character: i32) {
+        unsafe {
+            let m = &*(*self.input).messages;
+            let t = &*m.text;
+            let decoded = if character < 0 { (-character) & 255 } else { character };
+            let buffer = *self.current_buffer;
+            let translated = crate::text::reovim_text_translate(character, t.translate_buf, t.chartab, *t.initialized, !buffer.is_null() && decoded == 13 && crate::options::reovim_get_fileformat(buffer, self.options) == 2, *m.display_flags & m.uhex_mask != 0);
+            let mut args = [string_value(translated), end_value()];
+            self.format(output, capacity, self.translate(c"E357: 'langmap': Matching character missing for %s".as_ptr().cast()), &mut args);
+        }
+    }
+    unsafe fn extra_characters(&self, output: *mut u8, capacity: usize, text: *const u8) {
+        unsafe {
+            let mut args = [string_value(text), end_value()];
+            self.format(output, capacity, self.translate(c"E358: 'langmap': Extra characters after semicolon: %s".as_ptr().cast()), &mut args);
+        }
+    }
+    unsafe fn warn_mapping(&self, from: *const u8, from_length: i32, to: *const u8, to_length: i32) {
+        unsafe {
+            let m = &*(*self.input).messages;
+            let mut args = [number_value(i64::from(from_length)), string_value(from), number_value(i64::from(to_length)), string_value(to), end_value()];
+            self.format(m.io_buffer, m.io_capacity, c"'langmap': Mapping from %.*s to %.*s will not work properly".as_ptr().cast(), &mut args);
+            crate::message::reovim_swmsg(true, m);
+        }
+    }
+    pub(crate) unsafe fn report_lua_error(&self, text: *const u8) {
+        unsafe {
+            let m = &*(*self.input).messages;
+            if crate::message::reovim_emsg_not_now(m) != 0 { return; }
+            let mut args = [string_value(text), end_value()];
+            self.format(m.multiline_buffer, m.multiline_capacity, c"E5108: %s".as_ptr().cast(), &mut args);
+            crate::message::reovim_semsg_multiline(c"emsg".as_ptr().cast(), m);
+        }
+    }
+
+    #[inline]
+    unsafe fn lua_script(&self, context: *mut MappingScriptContext) {
+        unsafe { crate::lua::converter::executor::reovim_lua_set_sctx(context.cast(), (*(*(*self.input).messages).ui).lua_runtime) }
+    }
+    #[inline]
+    unsafe fn lua_description(&self, reference: i32, arena: *mut c_void) -> *mut u8 {
+        unsafe { crate::lua::converter::executor::reovim_lua_funcref_str(reference, arena.cast(), (*(*(*self.input).messages).ui).lua_runtime) }
+    }
+    #[inline]
+    unsafe fn retain_lua(&self, reference: i32) -> i32 {
+        unsafe { crate::lua::converter::executor::reovim_lua_copy_ref(reference, (*(*(*self.input).messages).ui).lua_runtime) }
+    }
+    #[inline]
+    unsafe fn free_lua(&self, reference: i32) {
+        unsafe { crate::lua::converter::executor::reovim_lua_free_ref(reference, (*(*(*self.input).messages).ui).lua_runtime) }
+    }
+    #[inline]
+    unsafe fn call_lua(&self, reference: i32, error: *mut crate::decoration::ApiError) -> ApiObject {
+        unsafe { crate::lua::converter::executor::reovim_lua_call_ref(reference, ptr::null(), ApiArray { size: 0, capacity: 0, items: ptr::null_mut() }, 0, ptr::null_mut(), error, (*(*(*self.input).messages).ui).lua_runtime) }
+    }
+    #[inline]
+    unsafe fn boolean(&self, value: *const Value) -> i64 {
+        unsafe { crate::value::control::reovim_value_bool((*(*self.input).messages).value_control, value) }
+    }
+    #[inline]
+    unsafe fn clear_error(&self, error: *mut crate::decoration::ApiError) {
+        unsafe { crate::decoration::clear_api_error(error, (*(*self.input).messages).allocation) }
+    }
+    #[inline]
+    unsafe fn eval_string(&self, source: *mut u8, join: bool, simple: bool) -> *mut u8 {
+        unsafe { crate::value::expression::evaluator::reovim_eval_to_string_eap((*(*self.input).messages).evaluator, source, join, ptr::null_mut(), simple) }
+    }
+
+    #[inline]
+    unsafe fn message_kind(&self, text: *const u8) {
+        unsafe { crate::message::reovim_msg_ext_set_kind(text, (*self.input).messages) }
+    }
+    #[inline]
+    unsafe fn message_start(&self) {
+        unsafe { crate::message::reovim_msg_start((*self.input).messages) }
+    }
+    #[inline]
+    unsafe fn filter_message(&self, text: *const u8) -> bool {
+        unsafe { crate::message::reovim_message_filtered(text, (*self.input).messages) }
+    }
+    #[inline]
+    unsafe fn put_character(&self, code: i32) {
+        unsafe { crate::message::reovim_msg_putchar(code, (*self.input).messages) }
+    }
+    #[inline]
+    unsafe fn put_string(&self, text: *const u8) {
+        unsafe { crate::message::reovim_msg_puts(text, (*self.input).messages) }
+    }
+    #[inline]
+    unsafe fn put_highlight(&self, text: *const u8, highlight: i32, history: bool) {
+        unsafe { crate::message::reovim_msg_puts_hl(text, highlight, history, (*self.input).messages) }
+    }
+    #[inline]
+    unsafe fn put_special(&self, text: *const u8, spaces: bool, maximum: i32) -> i32 {
+        unsafe { crate::message::reovim_msg_outtrans_special(text, spaces, maximum, (*self.input).messages) }
+    }
+    #[inline]
+    unsafe fn clear_message(&self) {
+        unsafe { crate::message::reovim_msg_clr_eos((*self.input).messages) }
+    }
+    #[inline]
+    unsafe fn special_save(&self, text: *const u8, spaces: bool, less: bool) -> *mut u8 {
+        unsafe { crate::message::reovim_str2special_save(text, spaces, less, (*self.input).messages) }
+    }
+    #[inline]
+    unsafe fn special_arena(&self, text: *const u8, spaces: bool, less: bool, arena: *mut crate::ui::Arena) -> *mut u8 {
+        unsafe { crate::message::reovim_str2special_arena(text, spaces, less, arena.cast(), (*self.input).messages) }
+    }
+}
+
 macro_rules! export {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $h:ident, $body:block) => {
         /// # Safety
@@ -192,7 +325,7 @@ export!(reovim_map_to_exists,(text:*const u8,modes:*const u8,abbreviation:bool)-
         mode|=match byte { b'n'=>1,b'v'=>66,b'x'=>2,b's'=>64,b'o'=>4,b'i'=>16,b'l'=>32,b'c'=>8,_=>0 };
     }
     let result=reovim_map_to_exists_mode(right,mode,abbreviation,h);
-    ((*h.input).free)(allocation.cast());
+    (*h.input).free(allocation.cast());
     result
 });
 export!(reovim_translate_mapping,(text:*const u8,compatibility:*const u8)->*mut u8,h,{
@@ -238,34 +371,34 @@ fn hash(mode: i32, first: i32) -> usize {
     }
 }
 export!(reovim_showmap,(entry:*mut MapBlock,local:bool)->(),h,{
-    if (h.filter_message)((*entry).keys) && (h.filter_message)((*entry).text)
-        && ((*entry).description.is_null() || (h.filter_message)((*entry).description)) {return;}
+    if h.filter_message((*entry).keys) && h.filter_message((*entry).text)
+        && ((*entry).description.is_null() || h.filter_message((*entry).description)) {return;}
     if *h.message_column>0 || *h.message_silent!=0 {
-        (h.put_character)(10);if *(*h.input).interrupted {return;}
+        h.put_character(10);if *(*h.input).interrupted {return;}
     }
     let mut modes=[0u8;7];reovim_map_mode_to_chars((*entry).mode,modes.as_mut_ptr(),h);
-    (h.put_string)(modes.as_ptr());
+    h.put_string(modes.as_ptr());
     let mut length=CStr::from_ptr(modes.as_ptr().cast()).count_bytes();
-    loop {length+=1;if length>3 {break;}(h.put_character)(32);}
-    length=(h.put_special)((*entry).keys,true,0) as usize;
-    loop {(h.put_character)(32);length+=1;if length>=12 {break;}}
+    loop {length+=1;if length>3 {break;}h.put_character(32);}
+    length=h.put_special((*entry).keys,true,0) as usize;
+    loop {h.put_character(32);length+=1;if length>=12 {break;}}
     match (*entry).noremap {
-        -1=>(h.put_highlight)(c"*".as_ptr().cast(),h.special_highlight,false),
-        -2=>(h.put_highlight)(c"&".as_ptr().cast(),h.special_highlight,false),
-        _=>(h.put_character)(32),
+        -1=>h.put_highlight(c"*".as_ptr().cast(),h.special_highlight,false),
+        -2=>h.put_highlight(c"&".as_ptr().cast(),h.special_highlight,false),
+        _=>h.put_character(32),
     }
-    (h.put_character)(if local {64} else {32});
+    h.put_character(if local {64} else {32});
     if (*entry).lua_reference != -2 {
-        let description=(h.lua_description)((*entry).lua_reference,ptr::null_mut());
-        (h.put_highlight)(description,h.special_highlight,false);
-        ((*h.input).free)(description.cast());
-    } else if *(*entry).text==0 {(h.put_highlight)(c"<Nop>".as_ptr().cast(),h.special_highlight,false);}
-    else {(h.put_special)((*entry).text,false,0);}
+        let description=h.lua_description((*entry).lua_reference,ptr::null_mut());
+        h.put_highlight(description,h.special_highlight,false);
+        (*h.input).free(description.cast());
+    } else if *(*entry).text==0 {h.put_highlight(c"<Nop>".as_ptr().cast(),h.special_highlight,false);}
+    else {h.put_special((*entry).text,false,0);}
     if !(*entry).description.is_null() {
-        (h.put_string)(c"\n                 ".as_ptr().cast());(h.put_string)((*entry).description);
+        h.put_string(c"\n                 ".as_ptr().cast());h.put_string((*entry).description);
     }
-    if *h.verbose>0 {(h.last_set)((*entry).script);}
-    (h.clear_message)();
+    if *h.verbose>0 {h.last_set((*entry).script);}
+    h.clear_message();
 });
 export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviation:bool,buffer:*mut c_void)->i32,h,{
     let mut maptype=maptype;
@@ -279,7 +412,7 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
     let has_lhs=(*args).lhs[0]!=0;
     let has_rhs=(*args).lua_reference != -2 || *(*args).rhs!=0 || (*args).noop;
     let print= !has_lhs || (maptype!=1 && !has_rhs);
-    if print {(h.message_kind)(c"list_cmd".as_ptr().cast());}
+    if print {h.message_kind(c"list_cmd".as_ptr().cast());}
     let simplified=(*args).alternate_length!=0;
     'finish: {
         if maptype==1 && !has_lhs {result=1;break 'finish;}
@@ -293,10 +426,10 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
             if has_lhs {
                 if length>50 {result=1;break 'finish;}
                 if abbreviation && maptype!=1 {
-                    let first=(h.word_character)(lhs);let mut last=first;let mut same= -1;let mut count=1;
+                    let first=h.word_character(lhs);let mut last=first;let mut same= -1;let mut count=1;
                     let mut cursor=advance_cluster(lhs.cast_mut(),h).cast_const();
                     while cursor<lhs.add(length as usize) {
-                        count+=1;last=(h.word_character)(cursor);
+                        count+=1;last=h.word_character(cursor);
                         if same== -1 && last!=first {same=count-1;}
                         cursor=advance_cluster(cursor.cast_mut(),h).cast_const();
                     }
@@ -307,7 +440,7 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
                 }
             }
             if has_lhs && has_rhs && abbreviation {*h.no_abbreviation=false;}
-            if print {(h.message_start)();}
+            if print {h.message_start();}
             if (*args).unique && maps==buffer_maps && has_lhs && has_rhs && maptype!=1 {
                 for index in 0..if abbreviation {1} else {256} {
                     if *(*h.input).interrupted {break;}
@@ -367,10 +500,10 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
                                         if !(*entry).alternate.is_null() {
                                             (*(*entry).alternate).alternate=ptr::null_mut();(*entry).alternate=ptr::null_mut();
                                         } else {
-                                            (h.clear_lua)(ptr::addr_of_mut!((*entry).lua_reference));
-                                            ((*h.input).free)((*entry).text.cast());
-                                            ((*h.input).free)((*entry).original.cast());
-                                            ((*h.input).free)((*entry).description.cast());
+                                            h.clear_lua(ptr::addr_of_mut!((*entry).lua_reference));
+                                            (*h.input).free((*entry).text.cast());
+                                            (*h.input).free((*entry).original.cast());
+                                            (*h.input).free((*entry).description.cast());
                                         }
                                         (*entry).text=(*args).rhs;(*entry).original=(*args).original_rhs;
                                         (*entry).lua_reference=(*args).lua_reference;(*entry).noremap=noremap;
@@ -380,7 +513,7 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
                                         (*entry).replace_keycodes=(*args).replace_keycodes;
                                         (*entry).script= *h.current_script;
                                         (*entry).script.line=(*entry).script.line.wrapping_add((h.source_line)());
-                                        (h.lua_script)(ptr::addr_of_mut!((*entry).script));
+                                        h.lua_script(ptr::addr_of_mut!((*entry).script));
                                         (*entry).description=(*args).description;
                                         *result_slot=entry;did_it=true;
                                     }
@@ -405,7 +538,7 @@ export!(reovim_buf_do_map,(maptype:i32,args:*mut MapArguments,mode:i32,abbreviat
                 continue;
             }
             if !has_lhs || !has_rhs {
-                if !did_it && !did_local {(h.missing_mapping)(abbreviation);}
+                if !did_it && !did_local {h.missing_mapping(abbreviation);}
                 break 'finish;
             }
             if !did_it {
@@ -445,7 +578,7 @@ export!(reovim_do_map,(maptype:i32,argument:*mut u8,mode:i32,abbreviation:bool)-
         1=>1,
         _=>{debug_assert!(false,"Unknown return code from str_to_mapargs");-1}
     };
-    ((*h.input).free)((*args).rhs.cast());((*h.input).free)((*args).original_rhs.cast());
+    (*h.input).free((*args).rhs.cast());(*h.input).free((*args).original_rhs.cast());
     result
 });
 export!(reovim_set_context_in_map_cmd,(expansion:*mut c_void,command:*mut u8,argument:*mut u8,force:bool,abbreviation:bool,unmap:bool,command_index:i32)->*mut u8,h,{
@@ -475,7 +608,7 @@ export!(reovim_set_context_in_map_cmd,(expansion:*mut c_void,command:*mut u8,arg
     ptr::null_mut()
 });
 export!(reovim_map_add,(buffer:*mut c_void,maps:*mut *mut MapBlock,abbreviations:*mut *mut MapBlock,keys:*const u8,args:*mut MapArguments,noremap:i32,mode:i32,abbreviation:bool,script_id:i32,line:i32,simplified:bool)->*mut MapBlock,h,{
-    let entry=((*h.input).allocate)(core::mem::size_of::<MapBlock>()).cast::<MapBlock>();
+    let entry=(*h.input).allocate(core::mem::size_of::<MapBlock>()).cast::<MapBlock>();
     ptr::write_bytes(entry,0,1);
     if *keys==3 {
         let target=if maps==buffer.cast::<u8>().add(h.buffer_maps).cast() {
@@ -484,7 +617,7 @@ export!(reovim_map_add,(buffer:*mut c_void,maps:*mut *mut MapBlock,abbreviations
         *target|=mode;
     }
     let length=CStr::from_ptr(keys.cast()).count_bytes();
-    (*entry).keys=((*h.input).save_string)(keys,length);
+    (*entry).keys=(*h.input).save_string(keys,length);
     (*entry).text=(*args).rhs;(*entry).original=(*args).original_rhs;
     (*entry).lua_reference=(*args).lua_reference;
     (*entry).key_length=length as i32;(*entry).noremap=noremap;
@@ -497,7 +630,7 @@ export!(reovim_map_add,(buffer:*mut c_void,maps:*mut *mut MapBlock,abbreviations
     } else {
         (*entry).script= *h.current_script;
         (*entry).script.line=(*entry).script.line.wrapping_add((h.source_line)());
-        (h.lua_script)(ptr::addr_of_mut!((*entry).script));
+        h.lua_script(ptr::addr_of_mut!((*entry).script));
     }
     (*entry).description=(*args).description;
     let link=if abbreviation {abbreviations} else {maps.add(hash(mode,*(*entry).keys as i32))};
@@ -508,11 +641,11 @@ export!(reovim_set_maparg_rhs,(original:*const u8,length:usize,lua_reference:i32
     (*args).lua_reference=lua_reference;
     if lua_reference == -2 {
         (*args).original_length=length;
-        let copy=((*h.input).allocate)(length+1).cast::<u8>();
+        let copy=(*h.input).allocate(length+1).cast::<u8>();
         ptr::copy_nonoverlapping(original,copy,length);*copy.add(length)=0;
         (*args).original_rhs=copy;
         if CStr::from_ptr(original.cast()).to_bytes().eq_ignore_ascii_case(b"<nop>") {
-            (*args).rhs=((*h.input).save_string)(c"".as_ptr().cast(),0);
+            (*args).rhs=(*h.input).save_string(c"".as_ptr().cast(),0);
             (*args).rhs_length=0;(*args).noop=true;
         } else {
             let mut allocation=ptr::null_mut();
@@ -522,7 +655,7 @@ export!(reovim_set_maparg_rhs,(original:*const u8,length:usize,lua_reference:i32
             (*args).rhs=replaced;
         }
     } else {
-        (*args).original_rhs=((*h.input).save_string)(c"".as_ptr().cast(),0);
+        (*args).original_rhs=(*h.input).save_string(c"".as_ptr().cast(),0);
         (*args).original_length=0;
         // Lua references are decimal signed integers in the native key protocol.
         let mut bytes=[0u8;64];bytes[..3].copy_from_slice(&[128,253,103]);
@@ -533,7 +666,7 @@ export!(reovim_set_maparg_rhs,(original:*const u8,length:usize,lua_reference:i32
         for digit in digits[..count].iter().rev() {bytes[end]= *digit;end+=1;}
         bytes[end]=13;end+=1;
         (*args).rhs_length=end;
-        (*args).rhs=((*h.input).save_string)(bytes.as_ptr(),end);
+        (*args).rhs=(*h.input).save_string(bytes.as_ptr(),end);
     }
 });
 export!(reovim_set_maparg_lhs_rhs,(lhs:*const u8,lhs_length:usize,rhs:*const u8,rhs_length:usize,lua_reference:i32,compatibility:*const u8,args:*mut MapArguments)->bool,h,{
@@ -618,17 +751,17 @@ unsafe fn head(
 unsafe fn free(link: *mut *mut MapBlock, h: &MappingHost) {
     unsafe {
         let entry = *link;
-        ((*h.input).free)((*entry).keys.cast());
+        (*h.input).free((*entry).keys.cast());
         if !(*entry).alternate.is_null() {
             (*(*entry).alternate).alternate = ptr::null_mut();
         } else {
-            (h.clear_lua)(ptr::addr_of_mut!((*entry).lua_reference));
-            ((*h.input).free)((*entry).text.cast());
-            ((*h.input).free)((*entry).original.cast());
-            ((*h.input).free)((*entry).description.cast());
+            h.clear_lua(ptr::addr_of_mut!((*entry).lua_reference));
+            (*h.input).free((*entry).text.cast());
+            (*h.input).free((*entry).original.cast());
+            (*h.input).free((*entry).description.cast());
         }
         *link = (*entry).next;
-        ((*h.input).free)(entry.cast());
+        (*h.input).free(entry.cast());
     }
 }
 export!(reovim_mapblock_free,(link:*mut *mut MapBlock)->(),h,{free(link,h);});
@@ -822,13 +955,13 @@ export!(reovim_did_set_langmap,(arguments:*mut crate::options::OptionSet)->*cons
                 to=crate::utf8::reovim_utf_ptr2char(paired);
             }
             if to==0 {
-                (h.missing_character)((*arguments).error,(*arguments).error_capacity,from);
+                h.missing_character((*arguments).error,(*arguments).error_capacity,from);
                 return (*arguments).error;
             }
             if from>=256 { reovim_langmap_set_entry(from,to,h); }
             else {
                 if to>255 {
-                    (h.warn_mapping)(from_pointer,crate::utf8::reovim_utf_ptr2len(from_pointer),to_pointer,crate::utf8::reovim_utf_ptr2len(to_pointer));
+                    h.warn_mapping(from_pointer,crate::utf8::reovim_utf_ptr2len(from_pointer),to_pointer,crate::utf8::reovim_utf_ptr2len(to_pointer));
                 }
                 *h.language_characters.add((from & 255) as usize)=to as u8;
             }
@@ -839,7 +972,7 @@ export!(reovim_did_set_langmap,(arguments:*mut crate::options::OptionSet)->*cons
                     source=paired;
                     if *source!=0 {
                         if *source!=b',' {
-                            (h.extra_characters)((*arguments).error,(*arguments).error_capacity,source);
+                            h.extra_characters((*arguments).error,(*arguments).error_capacity,source);
                             return (*arguments).error;
                         }
                         source=source.add(1);
@@ -922,7 +1055,7 @@ export!(reovim_makemap,(file:*mut c_void,buffer:*mut c_void)->i32,h,{
                     69=>prefixes.copy_from_slice(b"nso"),70=>prefixes[..2].copy_from_slice(b"vo"),
                     24=>{if !abbreviation {command=c"map!";}},8=>prefixes[0]=b'c',16=>prefixes[0]=b'i',
                     32=>prefixes[0]=b'l',128=>prefixes[0]=b't',
-                    _=>{(h.illegal_mode)();return 0;}
+                    _=>{h.illegal_mode();return 0;}
                 }
                 for (round,prefix) in prefixes.iter().enumerate() {
                     if round!=0 && *prefix==0 {break;}
@@ -931,8 +1064,8 @@ export!(reovim_makemap,(file:*mut c_void,buffer:*mut c_void)->i32,h,{
                             || CStr::from_ptr((*current).text.cast()).to_bytes().iter().any(|byte|matches!(byte,128|10))
                             || CStr::from_ptr((*current).keys.cast()).to_bytes().iter().any(|byte|matches!(byte,128|10));
                         if saved_compatibility && (fputs(c"let s:cpo_save=&cpo".as_ptr().cast(),file)<0
-                            || (h.put_end_of_line)(file)<0 || fputs(c"set cpo&vim".as_ptr().cast(),file)<0
-                            || (h.put_end_of_line)(file)<0) {return 0;}
+                            || h.put_end_of_line(file)<0 || fputs(c"set cpo&vim".as_ptr().cast(),file)<0
+                            || h.put_end_of_line(file)<0) {return 0;}
                     }
                     if *prefix!=0 && fputc(*prefix as i32,file)<0 {return 0;}
                     if (*current).noremap!=0 && fputs(c"nore".as_ptr().cast(),file)<0 {return 0;}
@@ -943,14 +1076,14 @@ export!(reovim_makemap,(file:*mut c_void,buffer:*mut c_void)->i32,h,{
                     }
                     if fputc(32,file)<0 || reovim_put_escstr(file,(*current).keys,0,h)==0
                         || fputc(32,file)<0 || reovim_put_escstr(file,(*current).text,1,h)==0
-                        || (h.put_end_of_line)(file)<0 {return 0;}
+                        || h.put_end_of_line(file)<0 {return 0;}
                 }
             }
         }
     }
     if saved_compatibility && (fputs(c"let &cpo=s:cpo_save".as_ptr().cast(),file)<0
-        || (h.put_end_of_line)(file)<0 || fputs(c"unlet s:cpo_save".as_ptr().cast(),file)<0
-        || (h.put_end_of_line)(file)<0) {return 0;}
+        || h.put_end_of_line(file)<0 || fputs(c"unlet s:cpo_save".as_ptr().cast(),file)<0
+        || h.put_end_of_line(file)<0) {return 0;}
     1
 });
 
@@ -977,7 +1110,7 @@ export!(reovim_ExpandMappings,(pattern:*mut u8,expression:*mut crate::regex::Mat
         let value=text.as_ptr().cast::<u8>().cast_mut();
         let value_score=score(value);
         if value_score!=i32::MIN {
-            append(((*h.input).save_string)(value,text.count_bytes()),value_score);
+            append((*h.input).save_string(value,text.count_bytes()),value_score);
         }
     }
     for index in 0..if *h.expansion_abbreviation {1} else {256} {
@@ -990,7 +1123,7 @@ export!(reovim_ExpandMappings,(pattern:*mut u8,expression:*mut crate::regex::Mat
                 if !text.is_null() {
                     let value_score=score(text);
                     if value_score!=i32::MIN {append(text,value_score);}
-                    else {((*h.input).free)(text.cast());}
+                    else {(*h.input).free(text.cast());}
                 }
             }
             entry=(*entry).next;
@@ -1007,7 +1140,7 @@ export!(reovim_ExpandMappings,(pattern:*mut u8,expression:*mut crate::regex::Mat
             let text= *(*matches).add(index);
             if CStr::from_ptr((*(*matches).add(kept)).cast()) != CStr::from_ptr(text.cast()) {
                 kept+=1;*(*matches).add(kept)=text;
-            } else {((*h.input).free)(text.cast());result-=1;}
+            } else {(*h.input).free(text.cast());result-=1;}
         }
     }
     *count=result;
@@ -1051,11 +1184,11 @@ unsafe fn put_pair(dict: &mut ApiDict, key: &CStr, value: ApiObject) {
 }
 export!(reovim_mapblock_fill_dict,(entry:*const MapBlock,alternate:*const u8,buffer:i32,abbreviation:bool,compatible:bool,arena:*mut crate::ui::Arena)->ApiDict,h,{
     let mut dict=((*h.options).arena_dict)(arena.cast(),20);
-    let lhs=(h.special_arena)((*entry).keys,compatible,!compatible,arena);
+    let lhs=h.special_arena((*entry).keys,compatible,!compatible,arena);
     let mode=((*h.options).cmdline_arena_alloc)(arena,7,false);reovim_map_mode_to_chars((*entry).mode,mode,h);
     let noremap=if !compatible && (*entry).noremap== -2 {2} else {i64::from((*entry).noremap!=0)};
-    if (*entry).lua_reference!= -2 {put_pair(&mut dict,c"callback",ApiObject{kind:7,data:ApiData{integer:(h.retain_lua)((*entry).lua_reference) as i64}});}
-    else {put_pair(&mut dict,c"rhs",api_text(if compatible {(*entry).original} else {(h.special_arena)((*entry).text,false,true,arena)}));}
+    if (*entry).lua_reference!= -2 {put_pair(&mut dict,c"callback",ApiObject{kind:7,data:ApiData{integer:h.retain_lua((*entry).lua_reference) as i64}});}
+    else {put_pair(&mut dict,c"rhs",api_text(if compatible {(*entry).original} else {h.special_arena((*entry).text,false,true,arena)}));}
     if !(*entry).description.is_null() {put_pair(&mut dict,c"desc",api_text((*entry).description));}
     put_pair(&mut dict,c"lhs",api_text(lhs));put_pair(&mut dict,c"lhsraw",api_text((*entry).keys));
     if !alternate.is_null() {put_pair(&mut dict,c"lhsrawalt",api_text(alternate.cast_mut()));}
@@ -1073,7 +1206,7 @@ export!(reovim_f_hasmapto,(arguments:*mut Value,result:*mut Value,_data:super::H
     let name=((*values).string)(arguments,ptr::null_mut(),false);let mut buffer=[0u8;65];let mut abbreviation=false;
     let mode=if (*arguments.add(1)).kind==0 {c"nvo".as_ptr().cast()} else {
         let mode=((*values).string)(arguments.add(1),buffer.as_mut_ptr(),false);
-        if (*arguments.add(2)).kind!=0 {abbreviation=((*h.input).value_number)(arguments.add(2))!=0;}
+        if (*arguments.add(2)).kind!=0 {abbreviation=(*h.input).value_number(arguments.add(2))!=0;}
         mode
     };
     (*result).data.number=i64::from(reovim_map_to_exists(name,mode,abbreviation,h));
@@ -1084,8 +1217,8 @@ export!(reovim_get_maparg,(arguments:*mut Value,result:*mut Value,exact:i32)->()
     let mut buffer=[0u8;65];let mut abbreviation=false;let mut dictionary=false;
     let mode=if (*arguments.add(1)).kind!=0 {
         let mode=((*values).string)(arguments.add(1),buffer.as_mut_ptr(),true);
-        if (*arguments.add(2)).kind!=0 {abbreviation=((*h.input).value_number)(arguments.add(2))!=0;
-            if (*arguments.add(3)).kind!=0 {dictionary=((*h.input).value_number)(arguments.add(3))!=0;}
+        if (*arguments.add(2)).kind!=0 {abbreviation=(*h.input).value_number(arguments.add(2))!=0;
+            if (*arguments.add(3)).kind!=0 {dictionary=(*h.input).value_number(arguments.add(3))!=0;}
         }
         mode
     } else {c"".as_ptr().cast()};
@@ -1100,19 +1233,19 @@ export!(reovim_get_maparg,(arguments:*mut Value,result:*mut Value,exact:i32)->()
         right=reovim_check_map(alternate,mode,exact!=0,false,abbreviation,&mut entry,&mut local,&mut lua,h);
     }
     if !dictionary {
-        if !right.is_null() {(*result).data.string=if *right==0 {((*h.input).save_string)(c"<Nop>".as_ptr().cast(),5)} else {(h.special_save)(right,false,false)};}
-        else if lua!= -2 {(*result).data.string=(h.lua_description)((*entry).lua_reference,ptr::null_mut());}
+        if !right.is_null() {(*result).data.string=if *right==0 {(*h.input).save_string(c"<Nop>".as_ptr().cast(),5)} else {h.special_save(right,false,false)};}
+        else if lua!= -2 {(*result).data.string=h.lua_description((*entry).lua_reference,ptr::null_mut());}
     } else if !entry.is_null() && (!right.is_null() || lua!= -2) {
         let mut arena=crate::ui::Arena{current_block:ptr::null_mut(),position:0,size:0};
         let dict=reovim_mapblock_fill_dict(entry,if simplified {left} else {ptr::null_mut()},local,abbreviation,true,&mut arena,h);
         (h.dict_to_value)(dict,result);let memory=((*h.options).cmdline_arena_finish)(&mut arena);((*h.options).cmdline_arena_free)(memory);
     } else {crate::value::reovim_tv_dict_alloc_ret(values,result);}
-    ((*h.input).free)(allocation.cast());((*h.input).free)(alternate.cast());
+    (*h.input).free(allocation.cast());(*h.input).free(alternate.cast());
 });
 export!(reovim_f_maparg,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{reovim_get_maparg(arguments,result,1,h)});
 export!(reovim_f_mapcheck,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{reovim_get_maparg(arguments,result,0,h)});
 export!(reovim_f_maplist,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{
-    let values=(*(*h.options).windows).values;let abbreviation=(*arguments).kind!=0 && (h.boolean)(arguments)!=0;
+    let values=(*(*h.options).windows).values;let abbreviation=(*arguments).kind!=0 && h.boolean(arguments)!=0;
     crate::value::reovim_tv_list_alloc_ret(values,result,-1);
     for local in 0..=1 {
         for hash in 0..if abbreviation {1} else {256} {
@@ -1122,12 +1255,12 @@ export!(reovim_f_maplist,(arguments:*mut Value,result:*mut Value,_data:super::Hi
                 if (*entry).simplified==0 {
                     let mut allocation=ptr::null_mut();let mut simplified=false;
                     let mut arena=crate::ui::Arena{current_block:ptr::null_mut(),position:0,size:0};
-                    let left=(h.special_arena)((*entry).keys,true,false,&mut arena);
+                    let left=h.special_arena((*entry).keys,true,false,&mut arena);
                     crate::keycodes::reovim_replace_termcodes(left,CStr::from_ptr(left.cast()).count_bytes(),&mut allocation,0,3,&mut simplified,*h.compatibility,h.keys);
                     let dict=reovim_mapblock_fill_dict(entry,if simplified {allocation} else {ptr::null_mut()},local,abbreviation,true,&mut arena,h);
                     let mut value=Value{kind:0,lock:0,data:Payload{pointer:ptr::null_mut()}};(h.dict_to_value)(dict,&mut value);assert_eq!(value.kind,5);
                     crate::value::reovim_tv_list_append_dict(values,(*result).data.list,value.data.dict);
-                    let memory=((*h.options).cmdline_arena_finish)(&mut arena);((*h.options).cmdline_arena_free)(memory);((*h.input).free)(allocation.cast());
+                    let memory=((*h.options).cmdline_arena_finish)(&mut arena);((*h.options).cmdline_arena_free)(memory);(*h.input).free(allocation.cast());
                 }
                 entry=(*entry).next;
             }
@@ -1167,43 +1300,43 @@ export!(reovim_do_exmap,(command:*mut c_void,abbreviation:i32)->(),h,{
         match reovim_buf_do_map(map_type,&mut args,mode,abbreviation!=0,*h.current_buffer,h) {
             1=>{((*(*options.windows).values).message)(h.invalid_argument);},
             2=>{((*(*options.windows).values).message)(h.no_mapping[usize::from(abbreviation!=0)]);},
-            code @ (5|6)=>(h.exists_error)(code,abbreviation!=0,args.lhs.as_ptr()),_=>{},
+            code @ (5|6)=>h.exists_error(code,abbreviation!=0,args.lhs.as_ptr()),_=>{},
         }
     } else if parsed==1 {((*(*options.windows).values).message)(h.invalid_argument);}
     else {debug_assert!(false,"Unknown str_to_mapargs return code");}
-    ((*h.input).free)(args.rhs.cast());((*h.input).free)(args.original_rhs.cast());
+    (*h.input).free(args.rhs.cast());(*h.input).free(args.original_rhs.cast());
 });
 
 export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::HistoryFunctionData)->(),h,{
-    if ((*h.input).check_secure)() {return;}
+    if (*h.input).check_secure() {return;}
     let values=(*(*h.options).windows).values;let mut number_buffer=[0u8;65];
     let dictionary;let abbreviation;
     let mode_text=if (*arguments).kind==5 {
         dictionary=(*arguments).data.dict;
-        let mode=(h.dictionary_string)(dictionary,c"mode".as_ptr().cast(),false);
+        let mode=h.dictionary_string(dictionary,c"mode".as_ptr().cast(),false);
         abbreviation=crate::value::reovim_tv_dict_get_bool(values,dictionary,c"abbr".as_ptr().cast(),-1) as i32;
         if mode.is_null() || abbreviation<0 {((*values).message)(h.missing_entries);return;}
         mode.cast_const()
     } else {
         let mode=((*values).string)(arguments,number_buffer.as_mut_ptr(),true);if mode.is_null() {return;}
-        abbreviation=(h.boolean)(arguments.add(1)) as i32;
+        abbreviation=h.boolean(arguments.add(1)) as i32;
         if crate::value::expression::reovim_tv_check_for_dict_arg(h.expression_host,arguments,2)==0 {return;}
         dictionary=(*arguments.add(2)).data.dict;mode
     };
     let mode=reovim_get_map_mode_string(mode_text,abbreviation!=0,h);
-    if mode==0 {(h.illegal_map_mode)(mode_text);return;}
-    let lhs=(h.dictionary_string)(dictionary,c"lhs".as_ptr().cast(),false);
-    let raw=(h.dictionary_string)(dictionary,c"lhsraw".as_ptr().cast(),false);
-    let alternate=(h.dictionary_string)(dictionary,c"lhsrawalt".as_ptr().cast(),false);
-    let mut right=(h.dictionary_string)(dictionary,c"rhs".as_ptr().cast(),false);let mut lua= -2;
+    if mode==0 {h.illegal_map_mode(mode_text);return;}
+    let lhs=h.dictionary_string(dictionary,c"lhs".as_ptr().cast(),false);
+    let raw=h.dictionary_string(dictionary,c"lhsraw".as_ptr().cast(),false);
+    let alternate=h.dictionary_string(dictionary,c"lhsrawalt".as_ptr().cast(),false);
+    let mut right=h.dictionary_string(dictionary,c"rhs".as_ptr().cast(),false);let mut lua= -2;
     let callback=crate::value::reovim_tv_dict_find(values,dictionary,c"callback".as_ptr().cast(),8);
     if !callback.is_null() && (*callback).value.kind==3 {
-        let function=(h.find_function)((*callback).value.data.string);
+        let function=h.find_function((*callback).value.data.string);
         if !function.is_null() && *function.cast::<u8>().add(h.function_flags).cast::<i32>() & 0x800!=0 {
-            lua=(h.retain_lua)(*function.cast::<u8>().add(h.function_lua).cast::<i32>());right=c"".as_ptr().cast_mut().cast();
+            lua=h.retain_lua(*function.cast::<u8>().add(h.function_lua).cast::<i32>());right=c"".as_ptr().cast_mut().cast();
         }
     }
-    if lhs.is_null() || raw.is_null() || right.is_null() {((*values).message)(h.missing_entries);(h.free_lua)(lua);return;}
+    if lhs.is_null() || raw.is_null() || right.is_null() {((*values).message)(h.missing_entries);h.free_lua(lua);return;}
     let mut noremap=if crate::value::reovim_tv_dict_get_number_def(values,dictionary,c"noremap".as_ptr().cast(),0)!=0 {-1} else {0};
     if crate::value::reovim_tv_dict_get_number_def(values,dictionary,c"script".as_ptr().cast(),0)!=0 {noremap= -2;}
     let mut args:MapArguments=core::mem::zeroed();
@@ -1211,7 +1344,7 @@ export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::Hi
     args.silent=crate::value::reovim_tv_dict_get_number_def(values,dictionary,c"silent".as_ptr().cast(),0)!=0;
     args.nowait=crate::value::reovim_tv_dict_get_number_def(values,dictionary,c"nowait".as_ptr().cast(),0)!=0;
     args.replace_keycodes=crate::value::reovim_tv_dict_get_number_def(values,dictionary,c"replace_keycodes".as_ptr().cast(),0)!=0;
-    args.description=(h.dictionary_string)(dictionary,c"desc".as_ptr().cast(),true);
+    args.description=h.dictionary_string(dictionary,c"desc".as_ptr().cast(),true);
     let script=crate::value::reovim_tv_dict_get_number_def(values,dictionary,c"sid".as_ptr().cast(),0) as i32;
     let line=crate::value::reovim_tv_dict_get_number_def(values,dictionary,c"lnum".as_ptr().cast(),0) as i32;
     let local=crate::value::reovim_tv_dict_get_number_def(values,dictionary,c"buffer".as_ptr().cast(),0)!=0;
@@ -1220,7 +1353,7 @@ export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::Hi
     let abbreviations=if local {(*h.current_buffer).cast::<u8>().add(h.buffer_abbreviation).cast::<*mut MapBlock>()} else {h.global_abbreviation};
     let mut unmap:MapArguments=core::mem::zeroed();unmap.lua_reference= -2;
     reovim_set_maparg_lhs_rhs(lhs,CStr::from_ptr(lhs.cast()).count_bytes(),c"".as_ptr().cast(),0,-2,*h.compatibility,&mut unmap,h);unmap.buffer=local;
-    reovim_buf_do_map(3,&mut unmap,mode,abbreviation!=0,*h.current_buffer,h);((*h.input).free)(unmap.rhs.cast());((*h.input).free)(unmap.original_rhs.cast());
+    reovim_buf_do_map(3,&mut unmap,mode,abbreviation!=0,*h.current_buffer,h);(*h.input).free(unmap.rhs.cast());(*h.input).free(unmap.original_rhs.cast());
     let first=reovim_map_add(*h.current_buffer,maps,abbreviations,raw,&mut args,noremap,mode,abbreviation!=0,script,line,false,h);
     let second=if !alternate.is_null() {reovim_map_add(*h.current_buffer,maps,abbreviations,alternate,&mut args,noremap,mode,abbreviation!=0,script,line,true,h)} else {ptr::null_mut()};
     if !first.is_null() && !second.is_null() {(*first).alternate=second;(*second).alternate=first;}
@@ -1241,13 +1374,13 @@ export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->b
     let buffers=&*h.buffers;
     if (*buffers.type_buffer).no_abbreviation!=0 || (super::buffer::reovim_noremap_keys(h.buffers) && character!=29) || column==0 {return false;}
     let mut previous=previous_character(h,line,line.add(column as usize));let mut identifier=true;
-    let vim_abbreviation=if !(h.word_character)(previous) {true} else {
-        if previous>line {identifier=(h.word_character)(previous_character(h,line,previous));}false
+    let vim_abbreviation=if !h.word_character(previous) {true} else {
+        if previous>line {identifier=h.word_character(previous_character(h,line,previous));}false
     };
     let mut characters=1;
     while previous>line.add(minimum as usize) {
         previous=previous_character(h,line,previous);
-        if matches!(*previous,9..=13|32) || (!vim_abbreviation && identifier!=(h.word_character)(previous)) {
+        if matches!(*previous,9..=13|32) || (!vim_abbreviation && identifier!=h.word_character(previous)) {
             previous=previous.add(crate::grapheme::reovim_cluster_len(previous,0,false,h.grapheme_break,*h.arabic_shape!=0 && *h.terminal_bidi==0) as usize);break;
         }
         characters+=1;
@@ -1259,11 +1392,11 @@ export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->b
     while !entry.is_null() {
         let mut key=(*entry).keys;let mut key_length=(*entry).key_length;
         if CStr::from_ptr(key.cast()).to_bytes().contains(&128) {
-            key=((*h.input).save_string)(key,CStr::from_ptr(key.cast()).count_bytes());
+            key=(*h.input).save_string(key,CStr::from_ptr(key.cast()).count_bytes());
             crate::text_unicode::reovim_text_unescape_keys(key,128,254,88);key_length=CStr::from_ptr(key.cast()).count_bytes() as i32;
         }
         let matched=(*entry).mode & *(*h.options).state!=0 && key_length==length && strncmp(key.cast(),word.cast(),length as usize)==0;
-        if key!=(*entry).keys {((*h.input).free)(key.cast());}
+        if key!=(*entry).keys {(*h.input).free(key.cast());}
         if matched {break;}
         if (*entry).next.is_null() {entry=global;global=ptr::null_mut();} else {entry=(*entry).next;}
     }
@@ -1277,7 +1410,7 @@ export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->b
             if character>=256 {character-=256;}
             let encoded=crate::unicode::reovim_utf_char2bytes(character,typed.as_mut_ptr().add(size));typed[size+encoded as usize]=0;
             let escaped=crate::text_unicode::reovim_text_escape_keys(typed.as_ptr().add(size),128,254,88,(*h.options).string_allocate);
-            if !escaped.is_null() {let length=CStr::from_ptr(escaped.cast()).count_bytes();ptr::copy(escaped,typed.as_mut_ptr().add(size),length);size+=length;((*h.input).free)(escaped.cast());}
+            if !escaped.is_null() {let length=CStr::from_ptr(escaped.cast()).count_bytes();ptr::copy(escaped,typed.as_mut_ptr().add(size),length);size+=length;(*h.input).free(escaped.cast());}
         }
         typed[size]=0;super::buffer::reovim_ins_typebuf(typed.as_mut_ptr(),1,0,true,(*entry).silent!=0,h.buffers);
     }
@@ -1287,7 +1420,7 @@ export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->b
     if !right.is_null() {
         super::buffer::reovim_ins_typebuf(right,noremap,0,true,silent,h.buffers);
         (*buffers.type_buffer).no_abbreviation+=CStr::from_ptr(right.cast()).count_bytes() as i32+size as i32+1;
-        if expression {((*h.input).free)(right.cast());}
+        if expression {(*h.input).free(right.cast());}
     }
     typed[0]=8;typed[1]=0;
     for _ in 0..characters {super::buffer::reovim_ins_typebuf(typed.as_mut_ptr(),1,0,true,silent,h.buffers);}
@@ -1297,24 +1430,24 @@ export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->b
 export!(reovim_eval_map_expr,(entry:*mut MapBlock,character:i32)->*mut u8,h,{
     let mut expression=ptr::null_mut();
     if (*entry).lua_reference== -2 {
-        expression=((*h.input).save_string)((*entry).text,CStr::from_ptr((*entry).text.cast()).count_bytes());
+        expression=(*h.input).save_string((*entry).text,CStr::from_ptr((*entry).text.cast()).count_bytes());
         crate::text_unicode::reovim_text_unescape_keys(expression,128,254,88);
     }
     let replace=(*entry).replace_keycodes;
-    *h.expression_lock+=1;(h.set_character)(character);
+    *h.expression_lock+=1;h.set_character(character);
     let cursor=(*(*h.buffers).current_window).cast::<u8>().add((*h.buffers).window_cursor).cast::<crate::value::mbyte::Position>();
     let saved_cursor=cursor.read();let saved_column= *h.message_column;let saved_row= *h.message_row;
     let mut text=ptr::null_mut();
     if (*entry).lua_reference!= -2 {
-        let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};let result=(h.call_lua)((*entry).lua_reference,&mut error);
+        let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};let result=h.call_lua((*entry).lua_reference,&mut error);
         if result.kind==4 {
             let string=result.data.string;let mut length=0;
             while length<string.size && *string.data.add(length)!=0 {length+=1;}
-            text=((*h.input).allocate)(length+1).cast();if length>0 {ptr::copy_nonoverlapping(string.data,text,length);}*text.add(length)=0;
+            text=(*h.input).allocate(length+1).cast();if length>0 {ptr::copy_nonoverlapping(string.data,text,length);}*text.add(length)=0;
         }
         (h.free_object)(result);
-        if error.kind!= -1 {(h.report_lua_error)(error.message);(h.clear_error)(&mut error);}
-    } else {text=(h.eval_string)(expression,false,false);((*h.input).free)(expression.cast());}
+        if error.kind!= -1 {h.report_lua_error(error.message);h.clear_error(&mut error);}
+    } else {text=h.eval_string(expression,false,false);(*h.input).free(expression.cast());}
     *h.expression_lock-=1;
     let cursor=(*(*h.buffers).current_window).cast::<u8>().add((*h.buffers).window_cursor).cast::<crate::value::mbyte::Position>();cursor.write(saved_cursor);
     *h.message_column.cast_mut()=saved_column;*h.message_row=saved_row;
@@ -1322,7 +1455,7 @@ export!(reovim_eval_map_expr,(entry:*mut MapBlock,character:i32)->*mut u8,h,{
     let mut result=ptr::null_mut();
     if replace {crate::keycodes::reovim_replace_termcodes(text,CStr::from_ptr(text.cast()).count_bytes(),&mut result,0,2,ptr::null_mut(),*h.compatibility,h.keys);}
     else {result=crate::text_unicode::reovim_text_escape_keys(text,128,254,88,(*h.options).string_allocate);}
-    ((*h.input).free)(text.cast());result
+    (*h.input).free(text.cast());result
 });
 
 export!(reovim_modify_keymap,(channel:u64,buffer:i32,unmap:bool,mode:ApiString,lhs:ApiString,rhs:ApiString,options:*mut KeymapOptions,error:*mut crate::decoration::ApiError)->(),h,{
@@ -1335,7 +1468,7 @@ export!(reovim_modify_keymap,(channel:u64,buffer:i32,unmap:bool,mode:ApiString,l
         if (*options).present & h.callback_present!=0 {lua=(*options).callback;(*options).callback= -2;}
         if (*options).present & h.description_present!=0 {
             let text=(*options).description;let mut length=0;while length<text.size && *text.data.add(length)!=0 {length+=1;}
-            args.description=((*h.input).allocate)(length+1).cast();if length>0 {ptr::copy_nonoverlapping(text.data,args.description,length);}*args.description.add(length)=0;
+            args.description=(*h.input).allocate(length+1).cast();if length>0 {ptr::copy_nonoverlapping(text.data,args.description,length);}*args.description.add(length)=0;
         }
     }
     args.buffer= !global;
@@ -1365,7 +1498,7 @@ export!(reovim_modify_keymap,(channel:u64,buffer:i32,unmap:bool,mode:ApiString,l
         }
     }
     *h.current_script.cast_mut()=saved;
-    (h.clear_lua)(&mut args.lua_reference);((*h.input).free)(args.rhs.cast());((*h.input).free)(args.original_rhs.cast());((*h.input).free)(args.description.cast());
+    h.clear_lua(&mut args.lua_reference);(*h.input).free(args.rhs.cast());(*h.input).free(args.original_rhs.cast());(*h.input).free(args.description.cast());
 });
 
 pub mod entry;

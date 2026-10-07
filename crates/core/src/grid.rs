@@ -207,3 +207,5 @@ mod tests {
         assert_eq!(attrs, [3, 3]);
     }
 }
+
+pub mod controller;

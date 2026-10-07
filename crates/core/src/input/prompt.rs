@@ -29,12 +29,47 @@ pub struct PromptHost {
     pub left_mouse: i32,
     pub zero_key: i32,
     pub translate: unsafe extern "C" fn(*const u8) -> *const u8,
-    pub flush: unsafe extern "C" fn(),
-    pub external_messages: unsafe extern "C" fn() -> bool,
-    pub put_character: unsafe extern "C" fn(i32),
-    pub set_mouse: unsafe extern "C" fn(),
-    pub keep: unsafe extern "C" fn(*const u8, i32),
 }
+impl PromptHost {
+    #[inline]
+    pub(crate) unsafe fn set_mouse(&self) {
+        unsafe {
+            let m = (*(*self.buffers).input).messages;
+            crate::ui::reovim_ui_cursor_shape((*m).ui);
+            crate::ui::reovim_ui_check_mouse((*m).ui)
+        }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn flush(&self) {
+        unsafe {
+            let m = (*(*self.buffers).input).messages;
+            crate::ui::reovim_ui_flush((*m).ui)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn external_messages(&self) -> bool {
+        unsafe {
+            let m = (*(*self.buffers).input).messages;
+            crate::ui::reovim_ui_has(4, (*m).ui)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn put_character(&self, character: i32) {
+        unsafe {
+            let m = (*(*self.buffers).input).messages;
+            crate::message::reovim_msg_putchar(character, m)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn keep(&self, text: *const u8, highlight: i32) {
+        unsafe {
+            let m = (*(*self.buffers).input).messages;
+            crate::message::reovim_set_keep_msg(text, highlight, m)
+        }
+    }
+}
+
 unsafe extern "C" {
     fn snprintf(out: *mut u8, size: usize, format: *const u8, ...) -> i32;
     fn atoi(text: *const u8) -> i32;
@@ -58,15 +93,15 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8, host: *const Prom
             answer = reovim_prompt_for_input(prompt, h.return_highlight, true, ptr::null_mut(), h);
             if matches!(answer, 3 | 27) {
                 answer = 110;
-                if !(h.external_messages)() {
-                    (h.put_character)(answer);
+                if !h.external_messages() {
+                    h.put_character(answer);
                 }
             }
         }
         *h.wait_return = *h.scrolled != 0;
         *h.no_wait -= 1;
         *mode = saved;
-        (h.set_mouse)();
+        h.set_mouse();
         allocation::reovim_xfree(prompt.cast(), h.allocation);
         answer
     }
@@ -86,7 +121,7 @@ pub unsafe extern "C" fn reovim_get_keystroke(events: *mut c_void, host: *const 
         let mut capacity = 150;
         let mut length = 0;
         let character = loop {
-            (h.flush)();
+            h.flush();
             let mut maximum = (capacity - 6 - length) / 3;
             if bytes.is_null() {
                 bytes = allocation::reovim_xmalloc(capacity as usize, h.allocation).cast();
@@ -186,7 +221,7 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             .cast_mut();
         }
         *h.command_row = *h.message_row;
-        (h.flush)();
+        h.flush();
         *b.no_mapping += 1;
         *b.allow_keys += 1;
         let response = crate::completion::reovim_getcmdline_prompt(
@@ -211,7 +246,7 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             allocation::reovim_xfree(response.cast(), h.allocation);
         }
         if !saved.is_null() {
-            (h.keep)(saved, *h.keep_highlight);
+            h.keep(saved, *h.keep_highlight);
             allocation::reovim_xfree(saved.cast(), h.allocation);
         }
         result

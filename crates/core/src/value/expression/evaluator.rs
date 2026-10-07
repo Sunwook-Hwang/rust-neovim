@@ -125,7 +125,7 @@ pub struct EvaluatorHost {
     eval_string: unsafe extern "C" fn(*mut *mut u8, *mut Value, bool, bool) -> i32,
     interp_expr: unsafe extern "C" fn(*mut u8, *mut GArray, bool) -> *mut u8,
     script_name_prefix: unsafe extern "C" fn(*const u8) -> i32,
-    gc: *const gc::GcHost,
+    pub(crate) gc: *const gc::GcHost,
     double_semicolon: *const u8,
     invarg: *const u8,
     callback_depth: *mut i32,

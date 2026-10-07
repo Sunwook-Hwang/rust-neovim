@@ -159,7 +159,7 @@ pub unsafe extern "C-unwind" fn reovim_clipboard_get(
                 };
                 let len = CStr::from_ptr(text.cast()).to_bytes().len();
                 *(*reg).lines.add(index) = ApiString {
-                    data: ((*r.input).save_string)(text, len),
+                    data: (*r.input).save_string(text, len),
                     size: len,
                 };
                 index += 1;
@@ -167,7 +167,7 @@ pub unsafe extern "C-unwind" fn reovim_clipboard_get(
             }
             if (*reg).count > 0 && (*(*reg).lines.add((*reg).count - 1)).size == 0 {
                 if (*reg).motion != h.motion_char {
-                    ((*r.input).free)((*(*reg).lines.add((*reg).count - 1)).data.cast());
+                    (*r.input).free((*(*reg).lines.add((*reg).count - 1)).data.cast());
                     (*reg).count -= 1;
                     if (*reg).motion == h.motion_unknown {
                         (*reg).motion = h.motion_line;
@@ -182,9 +182,9 @@ pub unsafe extern "C-unwind" fn reovim_clipboard_get(
         if !success {
             if !(*reg).lines.is_null() {
                 for index in 0..(*reg).count {
-                    ((*r.input).free)((*(*reg).lines.add(index)).data.cast());
+                    (*r.input).free((*(*reg).lines.add(index)).data.cast());
                 }
-                ((*r.input).free)((*reg).lines.cast());
+                (*r.input).free((*reg).lines.cast());
             }
             (*reg).lines = ptr::null_mut();
             (*reg).count = 0;

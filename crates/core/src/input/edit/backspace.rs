@@ -21,14 +21,14 @@ unsafe fn class(p: *const u8, h: &BackspaceHost) -> i32 {
     unsafe {
         let t = &*(*h.spacing).text;
         let e = &*(*(*(*t.controller).lifecycle).arrow).edit;
-        crate::unicode::reovim_mb_class(p, buffer(e).add(t.keyword_offset).cast(), t.property)
+        crate::unicode::reovim_mb_class(p, buffer(e).add(t.keyword_offset).cast(), super::reovim_input_unicode_property)
     }
 }
 unsafe fn word(c: i32, h: &BackspaceHost) -> bool {
     unsafe {
         let t = &*(*h.spacing).text;
         let e = &*(*(*(*t.controller).lifecycle).arrow).edit;
-        crate::unicode::reovim_isword(c, buffer(e).add(t.keyword_offset).cast(), t.property)
+        crate::unicode::reovim_isword(c, buffer(e).add(t.keyword_offset).cast(), super::reovim_input_unicode_property)
     }
 }
 unsafe fn next(ci: crate::render::StrCharInfo, h: &BackspaceHost) -> crate::render::StrCharInfo {
@@ -69,7 +69,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
         if crate::storage::buffer::reovim_buffer_empty(buffer(e).cast(), (*t.changes).buffer)
             || (!*l.reverse
                 && (((*cursor(e)).line == 1 && (*cursor(e)).col == 0)
-                    || (!(c.backspace_allowed)(115)
+                    || (!c.backspace_allowed(115)
                         && ((*a.arrow
                             && !crate::storage::buffer::reovim_buffer_type(
                                 buffer(e).cast(),
@@ -78,13 +78,13 @@ pub unsafe extern "C" fn reovim_ins_bs(
                             ))
                             || ((*cursor(e)).line == (*a.original_start).line
                                 && (*cursor(e)).col <= (*a.original_start).col)))
-                    || (!(c.backspace_allowed)(105)
+                    || (!c.backspace_allowed(105)
                         && !*a.arrow
                         && *a.indent_column > 0
                         && (*cursor(e)).col <= *a.indent_column)
-                    || (!(c.backspace_allowed)(108) && (*cursor(e)).col == 0)))
+                    || (!c.backspace_allowed(108) && (*cursor(e)).col == 0)))
         {
-            (m.beep)(c.backspace_beep);
+            m.beep(c.backspace_beep);
             return false;
         }
         if super::arrow::reovim_stop_arrow(a) == 0 {
@@ -96,7 +96,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
         }
         *t.end_comment = 0;
         if *l.reverse {
-            (l.increment)();
+            l.increment();
         }
         if (*cursor(e)).extra > 0 {
             if mode == 1 {
@@ -131,12 +131,12 @@ pub unsafe extern "C" fn reovim_ins_bs(
                 saved = super::reovim_replace_pop_if_nul(e);
             }
             if *(*b.state).mode & 0x100 != 0 && (*cursor(e)).line <= start_line {
-                (e.decrement)();
+                e.decrement();
             } else {
                 if *(*b.state).mode & 0x200 == 0 || (*cursor(e)).line > *a.original_lines {
-                    temp = (l.character)();
+                    temp = l.character();
                     (*cursor(e)).line -= 1;
-                    if (l.format_option)(97) && (l.format_option)(119) {
+                    if l.format_option(97) && l.format_option(119) {
                         let line = crate::storage::memline::reovim_ml_get_buf(
                             buffer(e).cast(),
                             (*cursor(e)).line,
@@ -166,11 +166,11 @@ pub unsafe extern "C" fn reovim_ins_bs(
                         }
                     }
                     (c.join)(2, false, false, false, false);
-                    if temp == 0 && (l.character)() != 0 {
-                        (l.increment)();
+                    if temp == 0 && l.character() != 0 {
+                        l.increment();
                     }
                 } else {
-                    (e.decrement)();
+                    e.decrement();
                 }
                 if *(*b.state).mode & 0x100 != 0 {
                     let old = *(*b.state).mode;
@@ -188,7 +188,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
             *l.auto_indent = false;
         } else {
             if *l.reverse {
-                (e.decrement)();
+                e.decrement();
             }
             let mut minimum = 0;
             if mode == 4
@@ -266,7 +266,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                 }
                 let stop = blank.ptr.offset_from(line) as i32;
                 while (*cursor(e)).col > stop {
-                    (e.decrement)();
+                    e.decrement();
                     if *(*b.state).mode & 0x100 != 0 {
                         if (*cursor(e)).line != (*a.start).line
                             || (*cursor(e)).col >= (*a.start).col
@@ -274,7 +274,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                             super::lifecycle::reovim_replace_do_bs(-1, l);
                         }
                     } else {
-                        (l.delete_character)(false);
+                        l.delete_character(false);
                     }
                 }
                 while space_column < wanted {
@@ -301,9 +301,9 @@ pub unsafe extern "C" fn reovim_ins_bs(
                 let mut category = class(super::lifecycle::cursor_text(l), h);
                 loop {
                     if !*l.reverse {
-                        (e.decrement)();
+                        e.decrement();
                     }
-                    let ch = (l.character)();
+                    let ch = l.character();
                     let previous = category;
                     category = class(super::lifecycle::cursor_text(l), h);
                     if mode == 2 && !space(ch) {
@@ -313,9 +313,9 @@ pub unsafe extern "C" fn reovim_ins_bs(
                         && (space(ch) || i32::from(word(ch, h)) != temp || previous != category)
                     {
                         if !*l.reverse {
-                            (l.increment)();
+                            l.increment();
                         } else if *(*b.state).mode & 0x100 != 0 {
-                            (e.decrement)();
+                            e.decrement();
                         }
                         break;
                     }
@@ -331,15 +331,15 @@ pub unsafe extern "C" fn reovim_ins_bs(
                                 ptr::null_mut(),
                             );
                         }
-                        (l.delete_character)(false);
+                        l.delete_character(false);
                         if composing {
-                            (l.increment)();
+                            l.increment();
                         }
                         if *m.reverse_characters != 0 {
                             *m.reverse_characters -= 1;
                             *m.reverse_legal += 1;
                         }
-                        if *l.reverse && (l.character)() == 0 {
+                        if *l.reverse && l.character() == 0 {
                             break;
                         }
                     }
@@ -348,7 +348,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                     }
                     if !(*l.reverse
                         || ((*cursor(e)).col > minimum
-                            && ((c.backspace_allowed)(112)
+                            && (c.backspace_allowed(112)
                                 || (*cursor(e)).line != (*a.original_start).line
                                 || (*cursor(e)).col != (*a.original_start).col)))
                     {

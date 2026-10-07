@@ -76,7 +76,12 @@ unsafe fn screen_cluster<C: FnMut(i32, i32, *mut i32) -> bool>(
     }
 }
 
-unsafe fn store_first(p: *const u8, len: usize, first: bool, store: Store) -> u32 {
+unsafe fn store_first(
+    p: *const u8,
+    len: usize,
+    first: bool,
+    store: impl Fn(*const u8, usize) -> u32,
+) -> u32 {
     // SAFETY: caller supplies len readable bytes, len + first < 32, and valid store.
     unsafe {
         let offset = usize::from(first);
@@ -153,7 +158,7 @@ unsafe fn ptr2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
         if len == 1 && *p >= 0x80 {
             return 0;
         }
-        store_first(p, len, first, store)
+        store_first(p, len, first, |p, len| store(p, len))
     }
 }
 
@@ -178,9 +183,9 @@ pub unsafe extern "C" fn reovim_utfc_decode(
             p,
             length,
             firstc,
-            first_compose,
+            |c| first_compose(c),
             |a, b, s| compose(a, b, s),
-            store,
+            |p, len| store(p, len),
         )
     }
 }
@@ -203,20 +208,21 @@ pub unsafe extern "C" fn reovim_utfc_decode_direct(
             p,
             length,
             firstc,
-            first_compose,
+            |c| first_compose(c),
             |a, b, s| crate::grapheme::composes(a, b, s, breaks, arabic),
-            store,
+            |p, len| store(p, len),
         )
     }
 }
 
-unsafe fn decode_cluster<C: FnMut(i32, i32, *mut i32) -> bool>(
+#[inline]
+pub(crate) unsafe fn decode_cluster<C: FnMut(i32, i32, *mut i32) -> bool>(
     p: *const u8,
     length: *mut i32,
     firstc: *mut i32,
-    first_compose: FirstCompose,
+    first_compose: impl Fn(i32) -> bool,
     mut compose: C,
-    store: Store,
+    store: impl Fn(*const u8, usize) -> u32,
 ) -> u32 {
     // SAFETY: caller supplies terminated bytes, writable outputs and valid callbacks.
     unsafe {
@@ -231,6 +237,12 @@ unsafe fn decode_cluster<C: FnMut(i32, i32, *mut i32) -> bool>(
             return 0;
         }
         let first = previous >= 0x80 && first_compose(previous);
+        // A following ASCII byte or NUL cannot extend this cluster. Its glyph
+        // needs no bounded-prefix bookkeeping, and its full length is known.
+        if *p.add(len) < 0x80 {
+            *length = len as i32;
+            return store_first(p, len, first, store);
+        }
         let max = 31 - usize::from(first);
         let mut prefix = len;
         let mut prefix_open = true;
@@ -277,9 +289,9 @@ pub unsafe extern "C" fn reovim_utfc_ptrlen2schar(
             p,
             len,
             firstc,
-            first_compose,
+            |c| first_compose(c),
             |a, b, s| compose(a, b, s),
-            store,
+            |p, len| store(p, len),
         )
     }
 }
@@ -302,20 +314,20 @@ pub unsafe extern "C" fn reovim_utfc_ptrlen2schar_direct(
             p,
             len,
             firstc,
-            first_compose,
+            |c| first_compose(c),
             |a, b, s| crate::grapheme::composes(a, b, s, breaks, arabic),
-            store,
+            |p, len| store(p, len),
         )
     }
 }
 
-unsafe fn ptrlen2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
+pub(crate) unsafe fn ptrlen2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
     p: *const u8,
     len: i32,
     firstc: *mut i32,
-    first_compose: FirstCompose,
+    first_compose: impl Fn(i32) -> bool,
     compose: C,
-    store: Store,
+    store: impl Fn(*const u8, usize) -> u32,
 ) -> u32 {
     // SAFETY: caller provides readable input, valid length and callbacks/output.
     unsafe {
