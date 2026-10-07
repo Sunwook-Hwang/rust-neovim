@@ -211,6 +211,36 @@ unsafe fn floating(t: Token) -> f64 {
         }
     }
 }
+// Complete one-byte tokens have no pending payload. Keep multibyte and
+// fragmented tokens in the canonical reader; no borrowed state crosses callbacks.
+#[inline]
+unsafe fn short_token(data: *mut *const u8, size: *mut usize) -> Option<Token> {
+    unsafe {
+        if *size == 0 {
+            return None;
+        }
+        let byte = **data;
+        let (kind, len, low) = match byte {
+            0x00..=0x7f => (UINT, 1, byte as u32),
+            0x80..=0x8f => (MAP, (byte & 15) as u32, 0),
+            0x90..=0x9f => (ARRAY, (byte & 15) as u32, 0),
+            0xa0..=0xbf => (STR, (byte & 31) as u32, 0),
+            0xc0 => (NIL, 0, 0),
+            0xc2..=0xc3 => (BOOL, 1, (byte & 1) as u32),
+            0xe0..=0xff => (SINT, 1, byte as u32),
+            _ => return None,
+        };
+        *data = (*data).add(1);
+        *size -= 1;
+        Some(Token {
+            kind,
+            len,
+            data: TokenData {
+                value: Value { low, high: 0 },
+            },
+        })
+    }
+}
 unsafe fn read(data: *mut *const u8, size: *mut usize, h: &Host) -> Result<Token, i32> {
     unsafe {
         let mut t = mem::zeroed();
@@ -225,6 +255,16 @@ unsafe fn next(
     h: &Host,
 ) -> Result<Token, i32> {
     unsafe {
+        if (*reader).length == 0
+            && (*reader).position == 0
+            && (*reader).passthrough == 0
+            && let Some(t) = short_token(data, size)
+        {
+            if t.kind > MAP {
+                (*reader).passthrough = t.len;
+            }
+            return Ok(t);
+        }
         let mut t = mem::zeroed();
         let status = (h.read)(reader, data, size, &mut t);
         if status == 0 { Ok(t) } else { Err(status) }
@@ -436,6 +476,92 @@ unsafe fn teardown(p: *mut Unpacker, h: &Host) {
         reovim_arena_mem_free(memory, h.allocation);
     }
 }
+// Complete compact objects avoid parser stack initialization and walk callbacks.
+// Preflight finishes before arena allocation; fragmented/non-flat objects use mpack.
+#[inline]
+fn compact_scalar(tag: u8) -> Option<Object> {
+    match tag {
+        0x00..=0x7f => Some(Object {
+            kind: 2,
+            data: ApiData {
+                integer: tag as i64,
+            },
+        }),
+        0xe0..=0xff => Some(Object {
+            kind: 2,
+            data: ApiData {
+                integer: (tag as i8) as i64,
+            },
+        }),
+        0xc0 => Some(nil()),
+        0xc2..=0xc3 => Some(Object {
+            kind: 1,
+            data: ApiData {
+                boolean: tag == 0xc3,
+            },
+        }),
+        _ => None,
+    }
+}
+#[inline(never)]
+unsafe fn compact_object(
+    data: *const u8,
+    size: usize,
+    arena: *mut Arena,
+    h: &Host,
+) -> Option<Object> {
+    unsafe {
+        if size == 0 {
+            return None;
+        }
+        let tag = *data;
+        if size == 1
+            && let Some(value) = compact_scalar(tag)
+        {
+            return Some(value);
+        }
+        if (0xa0..=0xbf).contains(&tag) && size == (tag & 31) as usize + 1 {
+            let len = size - 1;
+            let text = reovim_arena_alloc(arena, len + 1, false, h.allocation).cast::<u8>();
+            ptr::copy_nonoverlapping(data.add(1), text, len);
+            *text.add(len) = 0;
+            return Some(Object {
+                kind: 4,
+                data: ApiData {
+                    string: String {
+                        data: text,
+                        size: len,
+                    },
+                },
+            });
+        }
+        if (0x90..=0x9f).contains(&tag) && size == (tag & 15) as usize + 1 {
+            let count = size - 1;
+            for i in 0..count {
+                compact_scalar(*data.add(i + 1))?;
+            }
+            let items =
+                reovim_arena_alloc(arena, count * mem::size_of::<Object>(), true, h.allocation)
+                    .cast::<Object>();
+            for i in 0..count {
+                items
+                    .add(i)
+                    .write(compact_scalar(*data.add(i + 1)).unwrap());
+            }
+            return Some(Object {
+                kind: 5,
+                data: ApiData {
+                    array: Array {
+                        items,
+                        size: count,
+                        capacity: count,
+                    },
+                },
+            });
+        }
+        None
+    }
+}
 unsafe fn unpack(
     mut data: *const u8,
     mut size: usize,
@@ -444,6 +570,9 @@ unsafe fn unpack(
     h: &Host,
 ) -> Object {
     unsafe {
+        if let Some(value) = compact_object(data, size, arena, h) {
+            return value;
+        }
         // The mpack initializer clears its own nodes; only fields read by Object callbacks need initialization.
         let mut storage = MaybeUninit::<Unpacker>::uninit();
         let p = storage.as_mut_ptr();

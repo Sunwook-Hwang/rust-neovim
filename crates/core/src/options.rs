@@ -342,8 +342,7 @@ pub struct OptionHost {
     pub configure_float: unsafe extern "C" fn(*mut c_void),
     pub digits_int: unsafe extern "C" fn(*mut *mut u8, bool, i32) -> i32,
     pub init_window_config: unsafe extern "C" fn(*mut c_void),
-    pub parse_border:
-        unsafe extern "C" fn(*mut c_void, *mut u8, *mut crate::decoration::ApiError) -> bool,
+    pub border_parser: *const crate::api::win_config::Host,
     pub clear_error: unsafe extern "C" fn(*mut crate::decoration::ApiError),
     pub option_size: usize,
     pub option_count: usize,
@@ -1581,7 +1580,9 @@ export!(reovim_get_scrolloff_value, (window:*mut c_void) -> i64, h, {
 export!(reovim_get_showbreak_value, (window:*mut c_void) -> *mut u8, h, {
     let value = load::<*mut u8>(window, h.window_showbreak);
     if value.is_null() || *value == 0 { return *h.showbreak; }
-    if bytes(value) == b"NONE" { h.empty } else { value }
+    // Short-circuit at the first mismatch or NUL; never scan a long prefix.
+    if *value == b'N' && *value.add(1) == b'O' && *value.add(2) == b'N'
+        && *value.add(3) == b'E' && *value.add(4) == 0 { h.empty } else { value }
 });
 export!(reovim_did_set_completeitemalign, (_args:*mut OptionSet) -> *const u8, h, {
     let mut value = *h.itemalign;
@@ -2946,10 +2947,10 @@ export!(reovim_did_set_statustabline_rulerformat, (args:*mut OptionSet, ruler:bo
     result
 });
 export!(reovim_parse_border_opt, (value:*mut u8) -> bool, h, {
-    let mut config = vec![0usize;h.window_config_size.div_ceil(size_of::<usize>())];
+    let mut config = core::mem::MaybeUninit::<crate::api::win_config::Config>::uninit();
     (h.init_window_config)(config.as_mut_ptr().cast());
     let mut error = crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
-    let result = (h.parse_border)(config.as_mut_ptr().cast(),value,&mut error);
+    let result = crate::api::win_config::reovim_api_win_config_winborder(h.border_parser,config.as_mut_ptr(),value,&mut error);
     (h.clear_error)(&mut error);
     result
 });
@@ -5355,10 +5356,8 @@ pub unsafe extern "C" fn reovim_options_layout(out: *mut usize, capacity: usize)
         core::mem::size_of::<unsafe extern "C" fn(*mut *mut u8, bool, i32) -> i32>(),
         core::mem::offset_of!(OptionHost, init_window_config),
         core::mem::size_of::<unsafe extern "C" fn(*mut c_void)>(),
-        core::mem::offset_of!(OptionHost, parse_border),
-        core::mem::size_of::<
-            unsafe extern "C" fn(*mut c_void, *mut u8, *mut crate::decoration::ApiError) -> bool,
-        >(),
+        core::mem::offset_of!(OptionHost, border_parser),
+        core::mem::size_of::<*const crate::api::win_config::Host>(),
         core::mem::offset_of!(OptionHost, clear_error),
         core::mem::size_of::<unsafe extern "C" fn(*mut crate::decoration::ApiError)>(),
         core::mem::offset_of!(OptionHost, option_size),

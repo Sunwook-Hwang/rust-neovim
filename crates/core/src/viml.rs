@@ -9,15 +9,15 @@ use core::{
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Line {
-    data: *const u8,
-    size: usize,
-    allocated: bool,
+    pub(crate) data: *const u8,
+    pub(crate) size: usize,
+    pub(crate) allocated: bool,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Position {
-    line: usize,
-    column: usize,
+    pub(crate) line: usize,
+    pub(crate) column: usize,
 }
 #[repr(C)]
 pub struct Vector<T, const N: usize> {
@@ -41,17 +41,17 @@ pub struct Reader {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Highlight {
-    start: Position,
-    end: usize,
-    group: *const u8,
+    pub(crate) start: Position,
+    pub(crate) end: usize,
+    pub(crate) group: *const u8,
 }
 #[repr(C)]
 pub struct State {
-    reader: Reader,
-    position: Position,
-    stack: Vector<StateItem, 16>,
-    colors: *mut Vector<Highlight, 16>,
-    can_continue: bool,
+    pub(crate) reader: Reader,
+    pub(crate) position: Position,
+    pub(crate) stack: Vector<StateItem, 16>,
+    pub(crate) colors: *mut Vector<Highlight, 16>,
+    pub(crate) can_continue: bool,
 }
 #[repr(C)]
 pub struct Host {

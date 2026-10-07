@@ -576,7 +576,8 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
                 }
             }
             src = from.add(i);
-            let count = grapheme::reovim_utfc_ptr2len_len(src, (len - i) as i32, h.compose);
+            // A bounded API string may contain NUL: consume it instead of stalling.
+            let count = grapheme::reovim_utfc_ptr2len_len(src, (len - i) as i32, h.compose).max(1);
             for _ in 0..count {
                 let c = *from.add(i);
                 if c == 128 {

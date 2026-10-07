@@ -3,8 +3,8 @@ use super::*;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct StringValue {
-    value: *mut u8,
-    size: usize,
+    pub(crate) value: *mut u8,
+    pub(crate) size: usize,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -17,48 +17,48 @@ pub struct Figure {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Variable {
-    scope: i32,
-    identifier: *const u8,
-    length: usize,
+    pub(crate) scope: i32,
+    pub(crate) identifier: *const u8,
+    pub(crate) length: usize,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Environment {
-    identifier: *const u8,
-    length: usize,
+    pub(crate) identifier: *const u8,
+    pub(crate) length: usize,
 }
 #[repr(C)]
 pub union Data {
-    figure: Figure,
-    variable: Variable,
-    environment: Environment,
-    option: quoted::OptionToken,
-    comparison: quoted::Comparison,
-    scalar: i32,
-    colon: bool,
-    number: u64,
-    string: StringValue,
-    raw: [MaybeUninit<u64>; 3],
+    pub(crate) figure: Figure,
+    pub(crate) variable: Variable,
+    pub(crate) environment: Environment,
+    pub(crate) option: quoted::OptionToken,
+    pub(crate) comparison: quoted::Comparison,
+    pub(crate) scalar: i32,
+    pub(crate) colon: bool,
+    pub(crate) number: u64,
+    pub(crate) string: StringValue,
+    pub(crate) raw: [MaybeUninit<u64>; 3],
 }
 #[repr(C)]
 pub struct Node {
-    kind: i32,
-    children: *mut Node,
-    next: *mut Node,
-    start: Position,
-    length: usize,
-    data: Data,
+    pub(crate) kind: i32,
+    pub(crate) children: *mut Node,
+    pub(crate) next: *mut Node,
+    pub(crate) start: Position,
+    pub(crate) length: usize,
+    pub(crate) data: Data,
 }
 #[repr(C)]
 pub struct Error {
-    message: *const u8,
-    argument: *const u8,
-    length: i32,
+    pub(crate) message: *const u8,
+    pub(crate) argument: *const u8,
+    pub(crate) length: i32,
 }
 #[repr(C)]
 pub struct Ast {
-    error: Error,
-    root: *mut Node,
+    pub(crate) error: Error,
+    pub(crate) root: *mut Node,
 }
 #[repr(C)]
 pub struct Host {

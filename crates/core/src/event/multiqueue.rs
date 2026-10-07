@@ -239,9 +239,66 @@ unsafe fn move_events(destination: *mut Queue, source: *mut Queue, h: *const All
                 return;
             }
         }
+        move_linked_events(destination, source, h);
+    }
+}
+// Keep the established root splice path separate from callback-capable moves.
+#[inline(never)]
+unsafe fn move_linked_events(
+    destination: *mut Queue,
+    source: *mut Queue,
+    h: *const AllocationHost,
+) {
+    unsafe {
         while !empty(source, h) {
-            let event = get(source, h);
-            put(destination, event, h);
+            let source_node = (*source).headtail.next;
+            let source_item = node_data(source_node, h);
+            let (item, node, mut link) = if (*source_item).link {
+                // Root extraction consumes the child's head without changing its
+                // registered size, exactly as item_event/remove. Reuse both nodes.
+                let child = (*source_item).data.queue;
+                assert!(!empty(child, h));
+                let node = (*child).headtail.next;
+                let item = node_data(node, h);
+                unlink(source_node);
+                unlink(node);
+                (item, node, source_item)
+            } else {
+                let link = (*source_item).data.item.parent_item;
+                unlink(source_node);
+                if !link.is_null() {
+                    unlink(ptr::addr_of_mut!((*link).node));
+                }
+                (source_item, source_node, link)
+            };
+            (*source).size = (*source).size.wrapping_sub(1);
+            let parent = (*destination).parent;
+            if parent.is_null() {
+                if !link.is_null() {
+                    reovim_xfree(link.cast(), h);
+                    link = ptr::null_mut();
+                }
+            } else {
+                if link.is_null() {
+                    link = reovim_xmalloc(mem::size_of::<Item>(), h).cast();
+                    ptr::addr_of_mut!((*link).link).write(true);
+                }
+                ptr::addr_of_mut!((*link).data).write(Data { queue: destination });
+                append(
+                    ptr::addr_of_mut!((*parent).headtail),
+                    ptr::addr_of_mut!((*link).node),
+                );
+            }
+            ptr::addr_of_mut!((*item).data.item.parent_item).write(link);
+            append(ptr::addr_of_mut!((*destination).headtail), node);
+            (*destination).size = (*destination).size.wrapping_add(1);
+            if !parent.is_null()
+                && let Some(callback) = (*parent).on_put
+            {
+                callback(parent, (*parent).data);
+            }
+            // The callback may consume these nodes or change queue parents.
+            // No node/link or mutable queue-state snapshot is used afterwards.
         }
     }
 }

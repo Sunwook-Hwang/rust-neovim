@@ -1148,7 +1148,7 @@ pub(crate) struct BufferRef {
     pub(crate) free_count: i32,
 }
 #[repr(C)]
-struct ApiError {
+pub(crate) struct ApiError {
     kind: i32,
     message: *mut u8,
 }
@@ -4343,6 +4343,7 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
 }
 
 mod frame;
+pub(crate) use frame::reovim_do_modelines;
 pub mod control;
 pub(crate) use frame::reovim_win_comp_scroll;
 
@@ -4382,6 +4383,9 @@ pub(crate) use frame::reovim_win_config_float;
 pub(crate) use frame::{reovim_win_float_find_preview, reovim_win_float_create_preview};
 
 pub(crate) use frame::{reovim_win_setheight_win, reovim_valid_tabpage, reovim_goto_tabpage_tp};
+pub(crate) use frame::reovim_goto_tabpage_win;
+pub(crate) use frame::reovim_buflist_nr2name;
+pub(crate) use frame::{reovim_buflist_new, reovim_buf_close_terminal, reovim_read_buffer_into};
 
 pub(crate) use frame::reovim_win_ui_flush;
 
@@ -4417,3 +4421,11 @@ impl WindowHost {
 pub(crate) use frame::{reovim_check_colorcolumn, reovim_free_tabpage};
 
 pub(crate) use frame::reovim_win_free_all;
+
+pub(crate) use frame::reovim_buf_ensure_loaded;
+
+pub(crate) use frame::{reovim_win_set_buf,reovim_can_close_in_cmdwin,reovim_win_close_othertab,reovim_win_new_tabpage};
+
+pub(crate) use frame::{reovim_merge_win_config,reovim_clear_float_config,reovim_win_new_float,reovim_win_set_minimal_style,reovim_winframe_find_altwin,reovim_win_float_find_altwin,reovim_window_layout_locked_err,reovim_check_split_disallowed_err,reovim_win_split_ins,reovim_winframe_remove,reovim_winframe_restore,reovim_win_remove,reovim_win_append,reovim_win_valid_any_tab};
+
+pub(crate) use frame::reovim_wipe_buffer;

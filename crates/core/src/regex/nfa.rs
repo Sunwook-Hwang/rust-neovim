@@ -593,10 +593,14 @@ pub(super) unsafe fn nfa_regtry(
         *h.time_count = 0;
         let mut subs: Subs = core::mem::zeroed();
         let mut m: Subs = core::mem::zeroed();
-        clear_sub(h, &raw mut subs.normal);
-        clear_sub(h, &raw mut subs.syntax);
-        clear_sub(h, &raw mut m.normal);
-        clear_sub(h, &raw mut m.syntax);
+        // Single-line positions and used counts are already zeroed above.
+        // Multi-line positions require the distinct -1 sentinel.
+        if (*h.rex).single.is_null() {
+            clear_sub(h, &raw mut subs.normal);
+            clear_sub(h, &raw mut subs.syntax);
+            clear_sub(h, &raw mut m.normal);
+            clear_sub(h, &raw mut m.syntax);
+        }
         let result = execution::nfa_regmatch(h, prog, (*prog).start, &mut subs, &mut m);
         if result == 0 || result == -1 {
             return result;

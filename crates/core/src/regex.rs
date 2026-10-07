@@ -1729,6 +1729,12 @@ kernel!(#[inline(always)] copy_sub,(h,to:*mut Sub,from:*mut Sub)->(), {
             (&raw mut (*to).positions).cast::<u8>(),
             3 * size_of::<MultiPos>(),
         );
+    } else if used == 4 {
+        ptr::copy(
+            (&raw const (*from).positions).cast::<u8>(),
+            (&raw mut (*to).positions).cast::<u8>(),
+            4 * size_of::<MultiPos>(),
+        );
     } else if multi {
         ptr::copy(
             (&raw const (*from).positions.multi).cast::<MultiPos>(),

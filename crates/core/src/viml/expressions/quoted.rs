@@ -5,17 +5,17 @@ unsafe extern "C" {
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub(super) struct Comparison {
-    pub(super) kind: i32,
-    pub(super) case: i32,
-    pub(super) inverted: bool,
+pub(crate) struct Comparison {
+    pub(crate) kind: i32,
+    pub(crate) case: i32,
+    pub(crate) inverted: bool,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub(super) struct OptionToken {
-    pub(super) name: *const u8,
-    pub(super) length: usize,
-    pub(super) scope: i32,
+pub(crate) struct OptionToken {
+    pub(crate) name: *const u8,
+    pub(crate) length: usize,
+    pub(crate) scope: i32,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]

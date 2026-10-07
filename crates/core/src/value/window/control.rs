@@ -64,7 +64,7 @@ pub(crate) unsafe fn default_scroll(h: &WindowHost, window: *mut c_void) -> i64 
  i64::from((load::<i32>(window,h.win_view_height)/2).max(1))
 } }
 control!(reovim_win_enter,(window:*mut c_void,sync:bool)->(),h,{super::frame::reovim_win_enter_ext(window,i32::from(sync)|8|16,h)});
-control!(reovim_win_locked,(window:*mut c_void)->i32,h,{load(window,h.win_locked)});
+control!(reovim_win_locked,(window:*mut c_void)->i32,h,{i32::from(load::<bool>(window,h.win_locked))});
 control!(reovim_win_setheight,(height:i32)->(),h,{super::frame::reovim_win_setheight_win(height,*h.current_win,h)});
 control!(reovim_win_setwidth,(width:i32)->(),h,{super::frame::reovim_win_setwidth_win(width,*h.current_win,h)});
 control!(reovim_win_valid,(window:*mut c_void)->bool,h,{valid_window(h,window)});

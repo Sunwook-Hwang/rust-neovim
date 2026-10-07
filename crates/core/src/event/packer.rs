@@ -122,10 +122,9 @@ unsafe fn raw(data: *const u8, len: usize, buffer: *mut Buffer, h: &Host) {
         check(buffer, h);
     }
 }
-unsafe fn string(value: String, buffer: *mut Buffer, h: &Host) {
+#[inline]
+unsafe fn string_header(out: *mut *mut u8, len: usize) {
     unsafe {
-        let out = ptr::addr_of_mut!((*buffer).cursor);
-        let len = value.size;
         if len < 32 {
             byte(out, 0xa0 | len as u8);
         } else if len < 255 {
@@ -140,7 +139,23 @@ unsafe fn string(value: String, buffer: *mut Buffer, h: &Host) {
         } else {
             std::process::abort();
         }
-        raw(value.data, len, buffer, h);
+    }
+}
+unsafe fn string(value: String, buffer: *mut Buffer, h: &Host) {
+    unsafe {
+        string_header(ptr::addr_of_mut!((*buffer).cursor), value.size);
+        raw(value.data, value.size, buffer, h);
+    }
+}
+// Caller proves header + payload + trailing18 room, so raw/check cannot flush.
+#[inline]
+unsafe fn string_ready(value: String, buffer: *mut Buffer) {
+    unsafe {
+        string_header(ptr::addr_of_mut!((*buffer).cursor), value.size);
+        if value.size != 0 {
+            ptr::copy_nonoverlapping(value.data, (*buffer).cursor, value.size);
+        }
+        (*buffer).cursor = (*buffer).cursor.add(value.size);
     }
 }
 unsafe fn binary(value: String, buffer: *mut Buffer, h: &Host) {
@@ -226,7 +241,7 @@ struct Frame {
     index: usize,
 }
 struct Stack {
-    inline: [mem::MaybeUninit<Frame>; 2],
+    inline: [mem::MaybeUninit<Frame>; 16],
     heap: *mut Frame,
     len: usize,
     capacity: usize,
@@ -239,7 +254,11 @@ impl Stack {
                 if self.heap.is_null() {
                     self.heap =
                         reovim_xmalloc(capacity * mem::size_of::<Frame>(), h.allocation).cast();
-                    ptr::copy_nonoverlapping(self.inline.as_ptr().cast::<Frame>(), self.heap, self.len);
+                    ptr::copy_nonoverlapping(
+                        self.inline.as_ptr().cast::<Frame>(),
+                        self.heap,
+                        self.len,
+                    );
                 } else {
                     self.heap = reovim_xrealloc(
                         self.heap.cast(),
@@ -271,6 +290,7 @@ impl Stack {
         }
     }
 }
+#[inline(never)]
 unsafe fn inner(
     mut current: *mut Object,
     mut container: *mut Object,
@@ -281,10 +301,10 @@ unsafe fn inner(
     unsafe {
         let mut stack = Stack {
             // Only pushed entries are copied or popped; scalar messages need none.
-            inline: [mem::MaybeUninit::uninit(); 2],
+            inline: [mem::MaybeUninit::uninit(); 16],
             heap: ptr::null_mut(),
             len: 0,
-            capacity: 2,
+            capacity: 16,
         };
         loop {
             check(buffer, h);
@@ -355,17 +375,296 @@ unsafe fn inner(
         }
     }
 }
-unsafe fn object(value: *mut Object, buffer: *mut Buffer, h: &Host) {
+#[inline]
+unsafe fn primitive(value: *mut Object, out: *mut *mut u8, h: &Host) -> bool {
     unsafe {
-        // Nil needs no traversal. A flush-capable buffer retains the general path,
-        // since its callback can change both the buffer and the input object.
-        if (*value).kind == 0 && (*buffer).end.offset_from((*buffer).cursor) >= 18 {
-            byte(ptr::addr_of_mut!((*buffer).cursor), 0xc0);
-            return;
+        match (*value).kind {
+            0 => byte(out, 0xc0),
+            1 => byte(out, 0xc2 | u8::from((*value).data.boolean)),
+            2 => integer(out, (*value).data.integer, h),
+            3 => floating(out, (*value).data.floating, h),
+            _ => return false,
         }
-        inner(value, ptr::null_mut(), 0, buffer, h);
+        true
     }
 }
+#[inline]
+unsafe fn array_prefix(value: Array, buffer: *mut Buffer, h: &Host) -> usize {
+    unsafe {
+        let mut index = 0;
+        while index < value.size && (*buffer).end.offset_from((*buffer).cursor) >= 18 {
+            if !primitive(
+                value.items.add(index),
+                ptr::addr_of_mut!((*buffer).cursor),
+                h,
+            ) {
+                break;
+            }
+            index += 1;
+        }
+        index
+    }
+}
+// These leaves never call flush at the stated capacity. LuaRef and nonprimitive
+// child containers remain in the reentrant general traversal.
+#[inline]
+unsafe fn leaf_fits(value: *mut Object, room: usize) -> bool {
+    unsafe {
+        if room < 18 {
+            return false;
+        }
+        match (*value).kind {
+            0..=3 => true,
+            4 => room >= 23 && (*value).data.string.size <= room - 23,
+            5 => {
+                let array = (*value).data.array;
+                if array.size == 0 {
+                    return true;
+                }
+                if room < 23 || array.size > (room - 23) / 9 {
+                    return false;
+                }
+                for i in 0..array.size {
+                    if !matches!((*array.items.add(i)).kind, 0..=3) {
+                        return false;
+                    }
+                }
+                true
+            }
+            6 => (*value).data.dict.size == 0,
+            8..=10 => room >= 36,
+            _ => false,
+        }
+    }
+}
+#[inline]
+unsafe fn leaf_emit(value: *mut Object, buffer: *mut Buffer, h: &Host) {
+    unsafe {
+        let out = ptr::addr_of_mut!((*buffer).cursor);
+        match (*value).kind {
+            4 => string_ready((*value).data.string, buffer),
+            5 => {
+                let array = (*value).data.array;
+                if array.size == 0 {
+                    byte(out, 0x90);
+                } else {
+                    container_header(out, array.size as u32, false);
+                    // leaf_fits has already proved every type and total room.
+                    for i in 0..array.size {
+                        primitive(array.items.add(i), out, h);
+                    }
+                }
+            }
+            6 => byte(out, 0x80),
+            8..=10 => handle((*value).kind, (*value).data.integer as i32, buffer, h),
+            _ => {
+                primitive(value, out, h);
+            }
+        }
+    }
+}
+// A string run uses one type/capacity classification per element. Keep this
+// dispatcher out of the existing empty/handle/general leaf loop.
+#[inline(never)]
+unsafe fn array_strings(
+    owner: *mut Object,
+    array: Array,
+    mut index: usize,
+    buffer: *mut Buffer,
+    h: &Host,
+) {
+    unsafe {
+        while index < array.size {
+            let room = (*buffer).end.offset_from((*buffer).cursor) as usize;
+            let value = array.items.add(index);
+            if room >= 23 && (*value).kind == 4 && (*value).data.string.size <= room - 23 {
+                string_ready((*value).data.string, buffer);
+                index += 1;
+            } else if room >= 18 && matches!((*value).kind, 0..=3) {
+                let tail = Array {
+                    items: value,
+                    size: array.size - index,
+                    capacity: array.size - index,
+                };
+                index += array_prefix(tail, buffer, h);
+            } else {
+                array_remainder(owner, array, index, buffer, h);
+                return;
+            }
+        }
+    }
+}
+#[inline(never)]
+unsafe fn array_remainder(
+    owner: *mut Object,
+    array: Array,
+    mut index: usize,
+    buffer: *mut Buffer,
+    h: &Host,
+) {
+    unsafe {
+        let room = (*buffer).end.offset_from((*buffer).cursor) as usize;
+        if index < array.size && room >= 23 {
+            let current = array.items.add(index);
+            if (*current).kind == 4 && (*current).data.string.size <= room - 23 {
+                array_strings(owner, array, index, buffer, h);
+                return;
+            }
+        }
+        while index < array.size {
+            let current = array.items.add(index);
+            let room = (*buffer).end.offset_from((*buffer).cursor) as usize;
+            if room >= 18 {
+                let empty = match (*current).kind {
+                    5 if (*current).data.array.size == 0 => Some(0x90),
+                    6 if (*current).data.dict.size == 0 => Some(0x80),
+                    _ => None,
+                };
+                if let Some(tag) = empty {
+                    byte(ptr::addr_of_mut!((*buffer).cursor), tag);
+                    index += 1;
+                    continue;
+                }
+            }
+            if !leaf_fits(current, room) {
+                inner(
+                    current,
+                    if index + 1 < array.size {
+                        owner
+                    } else {
+                        ptr::null_mut()
+                    },
+                    index + 1,
+                    buffer,
+                    h,
+                );
+                return;
+            }
+            leaf_emit(current, buffer, h);
+            index += 1;
+            if index < array.size
+                && (*buffer).end.offset_from((*buffer).cursor) >= 18
+                && matches!((*array.items.add(index)).kind, 0..=3)
+            {
+                let remaining = Array {
+                    items: array.items.add(index),
+                    size: array.size - index,
+                    capacity: array.size - index,
+                };
+                index += array_prefix(remaining, buffer, h);
+            }
+        }
+    }
+}
+#[inline]
+unsafe fn dict_prefix(value: crate::decoration::ApiDict, buffer: *mut Buffer, h: &Host) -> usize {
+    unsafe {
+        let mut index = 0;
+        while index < value.size {
+            let pair = value.items.add(index);
+            let room = (*buffer).end.offset_from((*buffer).cursor) as usize;
+            // Header <= 5 bytes, primitive <= 9; both key/value checks stay ready.
+            if room < 23 || (*pair).key.size > room - 23 || !matches!((*pair).value.kind, 0..=3) {
+                break;
+            }
+            string_ready((*pair).key, buffer);
+            primitive(
+                ptr::addr_of_mut!((*pair).value),
+                ptr::addr_of_mut!((*buffer).cursor),
+                h,
+            );
+            index += 1;
+        }
+        index
+    }
+}
+#[inline(never)]
+unsafe fn dictionary_remainder(
+    owner: *mut Object,
+    dict: crate::decoration::ApiDict,
+    mut index: usize,
+    buffer: *mut Buffer,
+    h: &Host,
+) {
+    unsafe {
+        while index < dict.size {
+            let pair = dict.items.add(index);
+            let room = (*buffer).end.offset_from((*buffer).cursor) as usize;
+            if room < 23
+                || (*pair).key.size > room - 23
+                || !leaf_fits(
+                    ptr::addr_of_mut!((*pair).value),
+                    room - 5 - (*pair).key.size,
+                )
+            {
+                check(buffer, h);
+                string((*pair).key, buffer, h);
+                inner(
+                    ptr::addr_of_mut!((*pair).value),
+                    if index + 1 < dict.size {
+                        owner
+                    } else {
+                        ptr::null_mut()
+                    },
+                    index + 1,
+                    buffer,
+                    h,
+                );
+                return;
+            }
+            string_ready((*pair).key, buffer);
+            leaf_emit(ptr::addr_of_mut!((*pair).value), buffer, h);
+            index += 1;
+            let remaining = crate::decoration::ApiDict {
+                items: dict.items.add(index),
+                size: dict.size - index,
+                capacity: dict.size - index,
+            };
+            index += dict_prefix(remaining, buffer, h);
+        }
+    }
+}
+#[inline(never)]
+unsafe fn dictionary_ready(value: *mut Object, buffer: *mut Buffer, h: &Host) {
+    unsafe {
+        let out = ptr::addr_of_mut!((*buffer).cursor);
+        let dict = (*value).data.dict;
+        container_header(out, dict.size as u32, true);
+        let index = dict_prefix(dict, buffer, h);
+        if index < dict.size {
+            dictionary_remainder(value, dict, index, buffer, h);
+        }
+    }
+}
+// Keep nil's established entry free of the traversal/scalar dispatch frame.
+#[inline(never)]
+unsafe fn object_ready(value: *mut Object, buffer: *mut Buffer, h: &Host) {
+    unsafe {
+        // No callback runs while this bounded prefix is emitted. Reload state in
+        // the general traversal whenever buffer room or a non-leaf requires it.
+        let out = ptr::addr_of_mut!((*buffer).cursor);
+        match (*value).kind {
+            1 => byte(out, 0xc2 | u8::from((*value).data.boolean)),
+            2 => integer(out, (*value).data.integer, h),
+            3 => floating(out, (*value).data.floating, h),
+            4 => string((*value).data.string, buffer, h),
+            8..=10 => handle((*value).kind, (*value).data.integer as i32, buffer, h),
+            5 => {
+                let array = (*value).data.array;
+                container_header(out, array.size as u32, false);
+                let index = array_prefix(array, buffer, h);
+                if index < array.size {
+                    array_remainder(value, array, index, buffer, h);
+                }
+            }
+            6 if (*value).data.dict.size == 0 => byte(out, 0x80),
+            _ => {
+                inner(value, ptr::null_mut(), 0, buffer, h);
+            }
+        }
+    }
+}
+
 unsafe fn array(value: Array, buffer: *mut Buffer, h: &Host) {
     unsafe {
         container_header(
@@ -373,22 +672,13 @@ unsafe fn array(value: Array, buffer: *mut Buffer, h: &Host) {
             value.size as u32,
             false,
         );
-        if value.size > 0 {
+        let index = array_prefix(value, buffer, h);
+        if index < value.size {
             let mut object = Object {
                 kind: 5,
                 data: ApiData { array: value },
             };
-            inner(
-                value.items,
-                if value.size > 1 {
-                    ptr::addr_of_mut!(object)
-                } else {
-                    ptr::null_mut()
-                },
-                1,
-                buffer,
-                h,
-            );
+            array_remainder(ptr::addr_of_mut!(object), value, index, buffer, h);
         }
     }
 }
@@ -444,7 +734,78 @@ export!(reovim_rpc_mpack_bin,binary,(value:String,buffer:*mut Buffer)->());
 export!(reovim_rpc_mpack_raw,raw,(data:*const u8,len:usize,buffer:*mut Buffer)->());
 export!(reovim_rpc_mpack_ext,extension,(data:*mut u8,len:usize,kind:i8,buffer:*mut Buffer)->());
 export!(reovim_rpc_mpack_handle,handle,(kind:i32,value:i32,buffer:*mut Buffer)->());
-export!(reovim_rpc_mpack_object,object,(value:*mut Object,buffer:*mut Buffer)->());
+/// # Safety
+/// Native object/buffer/host layouts and flush callback lifetime remain valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_rpc_mpack_object(
+    value: *mut Object,
+    buffer: *mut Buffer,
+    h: *const Host,
+) {
+    unsafe {
+        // Nil bypasses even the call frame and host-dependent scalar dispatch.
+        if (*value).kind == 0 && (*buffer).end.offset_from((*buffer).cursor) >= 18 {
+            byte(ptr::addr_of_mut!((*buffer).cursor), 0xc0);
+            return;
+        }
+        if (*buffer).end.offset_from((*buffer).cursor) < 18 {
+            inner(value, ptr::null_mut(), 0, buffer, &*h);
+            return;
+        }
+        // Nested arrays keep the direct general entry. Dictionaries use a separate
+        // frame so their batching does not enlarge the scalar-array dispatcher.
+        if (*value).kind == 6 {
+            if (*value).data.dict.size == 0 {
+                byte(ptr::addr_of_mut!((*buffer).cursor), 0x80);
+            } else {
+                dictionary_ready(value, buffer, &*h);
+            }
+            return;
+        }
+        if (*value).kind == 5 {
+            let array = (*value).data.array;
+            if array.size == 0 {
+                byte(ptr::addr_of_mut!((*buffer).cursor), 0x90);
+                return;
+            }
+            if array.size == 1 && (*buffer).end.offset_from((*buffer).cursor) >= 19 {
+                match (*array.items).kind {
+                    0..=3 => {
+                        byte(ptr::addr_of_mut!((*buffer).cursor), 0x91);
+                        primitive(array.items, ptr::addr_of_mut!((*buffer).cursor), &*h);
+                        return;
+                    }
+                    4 if leaf_fits(
+                        array.items,
+                        (*buffer).end.offset_from((*buffer).cursor) as usize - 1,
+                    ) =>
+                    {
+                        byte(ptr::addr_of_mut!((*buffer).cursor), 0x91);
+                        string_ready((*array.items).data.string, buffer);
+                        return;
+                    }
+                    5 if (*array.items).data.array.size == 0 => {
+                        bytes(ptr::addr_of_mut!((*buffer).cursor), &[0x91, 0x90]);
+                        return;
+                    }
+                    6 if (*array.items).data.dict.size == 0 => {
+                        bytes(ptr::addr_of_mut!((*buffer).cursor), &[0x91, 0x80]);
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            if array.size > 0
+                && (*buffer).end.offset_from((*buffer).cursor) >= 23
+                && matches!((*array.items).kind, 8..=10)
+            {
+                inner(value, ptr::null_mut(), 0, buffer, &*h);
+                return;
+            }
+        }
+        object_ready(value, buffer, &*h);
+    }
+}
 export!(reovim_rpc_mpack_object_array,array,(value:Array,buffer:*mut Buffer)->());
 export!(reovim_rpc_mpack_object_inner,inner,(value:*mut Object,container:*mut Object,index:usize,buffer:*mut Buffer)->());
 export!(reovim_rpc_packer_string_buffer,string_buffer,()->Buffer);

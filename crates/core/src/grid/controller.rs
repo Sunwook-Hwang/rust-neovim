@@ -595,9 +595,27 @@ unsafe fn grid_put_linebuf(
             line_do_arabic_shape((*h.chars).offset(col as isize), end - col, h);
         }
         if bg != 0 {
-            for c in col..end {
-                let p = (*h.attrs).offset(c as isize);
-                *p = combine(bg, *p, h);
+            let mut c = col;
+            while c < end {
+                let attrs = *h.attrs;
+                let attr = *attrs.offset(c as isize);
+                let cached = if attr == 0 { bg } else {
+                    crate::highlight::core::cached_combination(bg, attr, &*h.highlight)
+                };
+                if cached > 0 {
+                    let mut next = c + 1;
+                    while next < end && *attrs.offset(next as isize) == attr {
+                        next += 1;
+                    }
+                    // Cache lookup, scan and fill cannot call back into Native.
+                    core::slice::from_raw_parts_mut(attrs.offset(c as isize), (next - c) as usize)
+                        .fill(cached);
+                    c = next;
+                } else {
+                    *attrs.offset(c as isize) = combine(bg, attr, h);
+                    // A miss can allocate or reenter; reload pointers/cache next time.
+                    c += 1;
+                }
             }
         }
         let delta = super::reovim_grid_update(

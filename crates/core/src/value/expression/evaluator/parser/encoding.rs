@@ -3,17 +3,17 @@ use super::*;
 use crate::viml::{self, Host, Vector};
 use core::mem::MaybeUninit;
 type Stack = Vector<ConversionValue, 8>;
-struct Event {
-    kind: i32,
-    value: *mut Value,
-    bytes: *const u8,
-    length: usize,
-    number: i64,
-    unsigned_number: u64,
-    floating: f64,
-    container: *const c_void,
-    container_kind: i32,
-    prefix: *const u8,
+pub(crate) struct Event {
+    pub(crate) kind: i32,
+    pub(crate) value: *mut Value,
+    pub(crate) bytes: *const u8,
+    pub(crate) length: usize,
+    pub(crate) number: i64,
+    pub(crate) unsigned_number: u64,
+    pub(crate) floating: f64,
+    pub(crate) container: *const c_void,
+    pub(crate) container_kind: i32,
+    pub(crate) prefix: *const u8,
 }
 #[repr(C)]
 pub struct WalkHost {
@@ -357,6 +357,9 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                     }
                     if !self.event(event) {
                         return false;
+                    }
+                    if FORMAT == 4 {
+                        return true;
                     }
                     if (*value).kind == FUNC {
                         self.numeric(11, value, 0)
@@ -801,6 +804,9 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
     }
     unsafe fn output_event(&self, event: &Event) -> bool {
         unsafe {
+            if FORMAT == 4 {
+                return crate::api::converter::output(self.output, event);
+            }
             let format = FORMAT;
             let frame = self.frame();
             let failed_function = if format == 3 {
@@ -1084,4 +1090,26 @@ pub(super) unsafe fn encode(
         format,
     };
     unsafe { reovim_encode_walk(&host, output, root, label) }
+}
+
+/// API Object output uses ordinary dictionaries and consumes funcrefs atomically.
+pub(crate) unsafe fn encode_api_objects(
+    evaluator: *const EvaluatorHost,
+    output: *mut c_void,
+    root: *mut Value,
+) -> i32 {
+    let host = WalkHost {
+        evaluator,
+        specials: false,
+        types: ptr::null(),
+        format: 4,
+    };
+    unsafe {
+        walk::<4>(
+            &host,
+            output,
+            root,
+            c"vim_to_object argument".as_ptr().cast(),
+        )
+    }
 }

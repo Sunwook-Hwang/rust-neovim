@@ -115,7 +115,15 @@ pub unsafe extern "C" fn reovim_utfc_ptr2schar(
     store: Store,
 ) -> u32 {
     // SAFETY: caller supplies the host input, outputs and callbacks.
-    unsafe { ptr2schar(p, firstc, first_compose, |a, b, s| compose(a, b, s), store) }
+    unsafe {
+        ptr2schar(
+            p,
+            firstc,
+            |c| first_compose(c),
+            |a, b, s| compose(a, b, s),
+            |p, n| store(p, n),
+        )
+    }
 }
 
 /// # Safety
@@ -134,9 +142,9 @@ pub unsafe extern "C" fn reovim_utfc_ptr2schar_direct(
         ptr2schar(
             p,
             firstc,
-            first_compose,
+            |c| first_compose(c),
             |a, b, s| crate::grapheme::composes(a, b, s, breaks, arabic),
-            store,
+            |p, n| store(p, n),
         )
     }
 }
@@ -144,9 +152,9 @@ pub unsafe extern "C" fn reovim_utfc_ptr2schar_direct(
 unsafe fn ptr2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
     p: *const u8,
     firstc: *mut i32,
-    first_compose: FirstCompose,
+    first_compose: impl Fn(i32) -> bool,
     compose: C,
-    store: Store,
+    store: impl Fn(*const u8, usize) -> u32,
 ) -> u32 {
     // SAFETY: caller provides terminated input and valid callbacks/output.
     unsafe {
@@ -158,7 +166,33 @@ unsafe fn ptr2schar<C: FnMut(i32, i32, *mut i32) -> bool>(
         if len == 1 && *p >= 0x80 {
             return 0;
         }
-        store_first(p, len, first, |p, len| store(p, len))
+        store_first(p, len, first, store)
+    }
+}
+
+/// Borrowed API text uses the same glyph owner and composing policy as Native screen characters.
+/// # Safety
+/// Text is NUL terminated, firstc is writable and the Native glyph/Unicode owners remain live.
+pub(crate) unsafe fn api_schar(
+    p: *const u8,
+    firstc: *mut i32,
+    host: *const crate::grid::controller::Host,
+) -> u32 {
+    unsafe {
+        if *p < 0x80 && (*p == 0 || *p.add(1) < 0x80) {
+            *firstc = i32::from(*p);
+            return u32::from(*p);
+        }
+        let h = &*host;
+        let breaks = (*h.regex).grapheme_break;
+        let arabic = *h.arabic != 0 && *h.bidi == 0;
+        ptr2schar(
+            p,
+            firstc,
+            |c| c >= 128 && !breaks(32, c, core::ptr::null_mut()),
+            |a, b, state| crate::grapheme::composes(a, b, state, breaks, arabic),
+            |p, n| crate::grid::controller::schar_from_buf(p, n, h),
+        )
     }
 }
 

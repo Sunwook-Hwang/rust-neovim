@@ -1720,7 +1720,7 @@ unsafe fn redraw(h: &Host, config: *mut c_void) {
                 kind: -1,
                 message: ptr::null_mut(),
             };
-            if !(options.parse_border)(config, *options.popup_border, &mut error) {
+            if !crate::api::win_config::reovim_api_win_config_winborder(options.border_parser, config.cast(), *options.popup_border, &mut error) {
                 if error.kind != -1 {
                     crate::message::reovim_emsg(error.message, (*h.screen).messages);
                 }

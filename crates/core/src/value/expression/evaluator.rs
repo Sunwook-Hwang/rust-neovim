@@ -64,7 +64,7 @@ pub struct EvaluatorHost {
     pub(crate) expression: *const ExpressionHost,
     compat_table: *mut HashTable,
     pub(crate) global_dict: *mut Dict,
-    vim_dict: *mut Dict,
+    pub(crate) vim_dict: *mut Dict,
     scope_dict: unsafe extern "C" fn(i32) -> *mut Dict,
     scope_item: unsafe extern "C" fn(i32) -> *mut DictItem,
     script_id: *mut i32,
@@ -2721,13 +2721,19 @@ evaluation!(callback_call, reovim_callback_call, (e: *const EvaluatorHost, callb
         }
         let partial;
         let mut name;
+        let mut name_len = -1;
         match (*callback).kind {
             1 => {
                 name = (*callback).data.pointer.cast::<u8>();
-                let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
-                if bytes.starts_with(b"v:lua.") {
+                // Stop on the first mismatch, including NUL; no full-name scan.
+                if b"v:lua."
+                    .iter()
+                    .enumerate()
+                    .all(|(i, &byte)| *name.add(i) == byte)
+                {
                     name = name.add(6);
-                    if parser::check_luafunc_name(e, name, false) == 0 {
+                    name_len = parser::check_luafunc_name(e, name, false);
+                    if name_len == 0 {
                         return false;
                     }
                     partial = (e.lua_partial)();
@@ -2751,7 +2757,7 @@ evaluation!(callback_call, reovim_callback_call, (e: *const EvaluatorHost, callb
             ..FuncExec::evaluated()
         };
         *e.callback_depth += 1;
-        let result = (e.call_func)(name, -1, ret, argc, argv, &mut call);
+        let result = (e.call_func)(name, name_len, ret, argc, argv, &mut call);
         *e.callback_depth -= 1;
         result != 0
     }
@@ -2760,10 +2766,9 @@ evaluation!(call_vim_function, reovim_call_vim_function, (e: *const EvaluatorHos
     // SAFETY: invalid Lua names follow C's cleanup path; dispatch initializes result before any evaluation.
     unsafe {
         let mut name = name;
-        let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        let mut len = bytes.len() as i32;
+        let len;
         let mut partial = ptr::null_mut();
-        if bytes.starts_with(b"v:lua.") {
+        if b"v:lua.".iter().enumerate().all(|(i, &byte)| *name.add(i) == byte) {
             name = name.add(6);
             len = parser::check_luafunc_name(e, name, false);
             if len == 0 {
@@ -2771,6 +2776,8 @@ evaluation!(call_vim_function, reovim_call_vim_function, (e: *const EvaluatorHos
                 return 0;
             }
             partial = (e.lua_partial)();
+        } else {
+            len = garray::string_len(name) as i32;
         }
         (*ret).kind = UNKNOWN;
         let line = (e.cursor_line)();

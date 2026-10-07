@@ -19,8 +19,8 @@ pub struct Mark {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ExtendedMark {
-    mark: Mark,
-    name: *mut u8,
+    pub(crate) mark: Mark,
+    pub(crate) name: *mut u8,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]

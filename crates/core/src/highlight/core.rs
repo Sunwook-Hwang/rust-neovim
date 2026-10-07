@@ -513,6 +513,20 @@ pub unsafe fn hl_apply_winblend(blend: i32, id: i32, h: &Host) -> i32 {
         }
     }
 }
+// Only a read-only cache hit can be reused without invoking Native callbacks.
+#[inline]
+pub(crate) unsafe fn cached_combination(low: i32, high: i32, h: &Host) -> i32 {
+    unsafe {
+        if low == 0 {
+            return high;
+        }
+        if high == 0 {
+            return low;
+        }
+        let tag = ((low as u32 as u64) << 32) | (high as u32 as u64);
+        cached_attribute(h.combine, tag)
+    }
+}
 /// # Safety
 /// Host owns attribute IDs and their composition cache.
 pub unsafe fn hl_combine_attr(low: i32, high: i32, h: &Host) -> i32 {

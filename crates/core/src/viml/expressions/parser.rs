@@ -814,7 +814,14 @@ pub unsafe extern "C" fn reovim_viml_parse(
                         }
                     }
                     25 => {
-                        if parse_type == 1 {
+                        // Assignment braces represent a curly identifier, not a lambda.
+                        // Leave argument mode before arrow recovery: searching for a
+                        // Lambda/UnknownFigure ancestor would exhaust this stack.
+                        if parse_type == 1 && !lambda.is_null() && (*lambda).kind == 17 {
+                            (*types).size -= 1;
+                            lambda = ptr::null_mut();
+                        }
+                        if parse_type == 1 && !lambda.is_null() {
                             (*types).size -= 1;
                             (reader.check)((*types).size != 0);
                             if wanted == 1 {

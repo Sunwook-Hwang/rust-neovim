@@ -115,17 +115,24 @@ pub(crate) unsafe fn border(h: &Host, w: *mut c_void, col: i32) -> bool {
         if load::<i32>(w, wh.win_view_width) == 0 {
             return false;
         }
-        let first = load::<i32>(w, wh.win_view_width) - crate::cursor::viewport::reovim_win_col_off(w, (*wh.mouse).viewport);
-        crate::render::reovim_in_win_border(col, first, first + crate::cursor::viewport::reovim_win_col_off2(w, (*wh.mouse).viewport))
+        let (off, off2) = crate::cursor::viewport::col_offsets(&*(*wh.mouse).viewport, w);
+        let first = load::<i32>(w, wh.win_view_width) - off;
+        crate::render::reovim_in_win_border(col, first, first + off2)
     }
 }
 pub(crate) unsafe fn fast(
+    h: &Host, w: *mut c_void, p: *const u8, use_tab: bool, col: i32, ch: i32,
+) -> CharSize {
+    unsafe { fast_impl::<false>(h, w, p, use_tab, col, ch, 0) }
+}
+unsafe fn fast_impl<const DECODED: bool>(
     h: &Host,
     w: *mut c_void,
     p: *const u8,
     use_tab: bool,
     col: i32,
     ch: i32,
+    len: i32,
 ) -> CharSize {
     unsafe {
         if ch == 9 && use_tab {
@@ -134,7 +141,9 @@ pub(crate) unsafe fn fast(
                 head: 0,
             };
         }
-        let width = if ch < 0 { 4 } else { cells(h, p) };
+        let width = if ch < 0 { 4 } else if DECODED && *p >= 128 {
+            crate::unicode::decoded_cells(p, ch, len, &(h.width_options)(), h.property)
+        } else { cells(h, p) };
         if width == 2
             && ch >= 128
             && load::<i32>(w, (*h.windows).win_wrap) != 0
@@ -186,11 +195,17 @@ unsafe fn indent(h: &Host, ctx: *mut Context, sbr: *mut u8) -> i32 {
     }
 }
 pub(crate) unsafe fn regular(
+    h: &Host, ctx: *mut Context, cur: *const u8, vcol: i32, ch: i32,
+) -> CharSize {
+    unsafe { regular_impl::<false>(h, ctx, cur, vcol, ch, 0) }
+}
+unsafe fn regular_impl<const DECODED: bool>(
     h: &Host,
     ctx: *mut Context,
     cur: *const u8,
     vcol: i32,
     ch: i32,
+    len: i32,
 ) -> CharSize {
     unsafe {
         (*ctx).left_width = 0;
@@ -205,19 +220,29 @@ pub(crate) unsafe fn regular(
             i32::from(load::<i32>(w, h.win_list) != 0 && load::<i32>(w, h.win_eol) != 0)
         } else if ch < 0 {
             4
+        } else if DECODED && *cur >= 128 {
+            crate::unicode::decoded_cells(cur, ch, len, &(h.width_options)(), h.property)
         } else {
             cells(h, cur)
         };
         let double = !use_tab && *cur != 0 && ch >= 128 && size == 2;
-        if (*ctx).virtual_row >= 0 {
+        // Exhausted iterators have no remaining inline marks. Avoid returning a full
+        // invalid MarkKey for every subsequent character; the context is unchanged.
+        if (*ctx).virtual_row >= 0 && !(*ctx).iterator[0].node.is_null() {
             let mut tab_size = size;
             let col = cur.offset_from((*ctx).line) as i32;
             let it = ptr::addr_of_mut!((*ctx).iterator).cast::<crate::marktree::Iter>();
             loop {
-                let mark = crate::marktree::abi::reovim_mt_marktree_itr_current(it);
-                if mark.pos.row != (*ctx).virtual_row || mark.pos.col > col {
+                if (*it).node.is_null() {
                     break;
                 }
+                // Most characters precede the next inline mark. Read its position
+                // before copying the decoration-bearing key.
+                let pos = crate::marktree::iterator::marktree_itr_pos(it);
+                if pos.row != (*ctx).virtual_row || pos.col > col {
+                    break;
+                }
+                let mark = crate::marktree::abi::reovim_mt_marktree_itr_current(it);
                 if mark.pos.col == col
                     && mark.flags & crate::marktree::INVALID == 0
                     && ((*h.decorations).visible_namespace)(mark.namespace, w)
@@ -262,63 +287,62 @@ pub(crate) unsafe fn regular(
             size += 1;
             mb_added = 1;
         }
-        let sbr = (h.showbreak)(w);
         let mut head = mb_added;
-        if size > 0
-            && load::<i32>(w, wh.win_wrap) != 0
-            && (*sbr != 0 || load::<i32>(w, h.win_breakindent) != 0)
-        {
-            let view = load::<i32>(w, wh.win_view_width);
-            let mut prev_off = crate::cursor::viewport::reovim_win_col_off(w, (*wh.mouse).viewport);
-            let width2 = view - prev_off + crate::cursor::viewport::reovim_win_col_off2(w, (*wh.mouse).viewport);
-            let mut wcol = vcol + prev_off;
-            let max_head = (*ctx).maximum_head;
-            let mut added = 0;
-            let mut prev_head = 0;
-            if wcol >= view {
-                wcol -= view;
-                prev_off = view - width2;
-                if wcol >= width2 && width2 > 0 {
-                    wcol %= width2;
-                }
-                prev_head = indent(h, ctx, sbr);
-                if wcol < prev_head {
-                    prev_head -= wcol;
-                    wcol += prev_head;
-                    added += prev_head;
-                    if max_head <= 0 || vcol < max_head {
-                        head += prev_head;
+        if size > 0 && load::<i32>(w, wh.win_wrap) != 0 {
+            let sbr = (h.showbreak)(w);
+            if *sbr != 0 || load::<i32>(w, h.win_breakindent) != 0 {
+                let view = load::<i32>(w, wh.win_view_width);
+                let (mut prev_off, off2) = crate::cursor::viewport::col_offsets(&*(*wh.mouse).viewport, w);
+                let width2 = view - prev_off + off2;
+                let mut wcol = vcol + prev_off;
+                let max_head = (*ctx).maximum_head;
+                let mut added = 0;
+                let mut prev_head = 0;
+                if wcol >= view {
+                    wcol -= view;
+                    prev_off = view - width2;
+                    if wcol >= width2 && width2 > 0 {
+                        wcol %= width2;
                     }
-                } else {
-                    prev_head = 0;
+                    prev_head = indent(h, ctx, sbr);
+                    if wcol < prev_head {
+                        prev_head -= wcol;
+                        wcol += prev_head;
+                        added += prev_head;
+                        if max_head <= 0 || vcol < max_head {
+                            head += prev_head;
+                        }
+                    } else {
+                        prev_head = 0;
+                    }
+                    wcol += prev_off;
                 }
-                wcol += prev_off;
-            }
-            if wcol + size > view {
-                let mid = indent(h, ctx, sbr);
-                if mid > 0 {
-                    let remain = view - wcol;
-                    let width = (width2 - mid).max(1);
-                    let count = (size - remain + width - 1) / width;
-                    added += count * mid;
-                    if max_head == 0 || vcol + size + added < max_head {
-                        head += count * mid;
-                    } else if width2 > 0 && max_head > vcol + prev_head + remain {
-                        head +=
-                            (max_head - (vcol + prev_head + remain) + width2 - 1) / width2 * mid;
-                    } else if max_head < 0 {
-                        let off = mb_added + cursor_off(h, ctx, *cur == 0);
-                        if off >= remain {
-                            head += if size > off {
-                                (1 + (off - remain) / width) * mid
-                            } else {
-                                (off - remain + width - 1) / width * mid
-                            };
+                if wcol + size > view {
+                    let mid = indent(h, ctx, sbr);
+                    if mid > 0 {
+                        let remain = view - wcol;
+                        let width = (width2 - mid).max(1);
+                        let count = (size - remain + width - 1) / width;
+                        added += count * mid;
+                        if max_head == 0 || vcol + size + added < max_head {
+                            head += count * mid;
+                        } else if width2 > 0 && max_head > vcol + prev_head + remain {
+                            head +=
+                                (max_head - (vcol + prev_head + remain) + width2 - 1) / width2 * mid;
+                        } else if max_head < 0 {
+                            let off = mb_added + cursor_off(h, ctx, *cur == 0);
+                            if off >= remain {
+                                head += if size > off {
+                                    (1 + (off - remain) / width) * mid
+                                } else {
+                                    (off - remain + width - 1) / width * mid
+                                };
+                            }
                         }
                     }
                 }
+                size += added;
             }
-            size += added;
         }
         let isbreak = |ch: u8| *h.breakat.add(ch as usize);
         let mut need = false;
@@ -335,7 +359,7 @@ pub(crate) unsafe fn regular(
             need = cur >= t;
         }
         if need {
-            let mut s = cur;
+            let mut ci = crate::render::char_info(cur.cast_mut());
             let extra = crate::cursor::viewport::reovim_win_col_off(w, (*wh.mouse).viewport);
             let adj = size - 1;
             let mut max = load::<i32>(w, wh.win_view_width) - extra - adj;
@@ -348,13 +372,23 @@ pub(crate) unsafe fn regular(
             }
             let mut col = vcol;
             loop {
-                let prev = s;
-                s = next(h, crate::render::char_info(s.cast_mut())).ptr;
-                let c = *s;
+                let prev = ci.ptr;
+                ci = next(h, ci);
+                let c = *ci.ptr;
                 if !(c != 0 && (isbreak(c) || col == vcol || !isbreak(*prev))) {
                     break;
                 }
-                col += chartabsize(h, w, s, col);
+                col += if c == 9
+                    && (load::<i32>(w, h.win_list) == 0 || load::<i32>(w, h.win_tab1) != 0)
+                {
+                    tab(h, b, col)
+                } else if c < 128 {
+                    cells(h, ci.ptr)
+                } else {
+                    crate::unicode::decoded_cells(
+                        ci.ptr, ci.chr.value, ci.chr.len, &(h.width_options)(), h.property,
+                    )
+                };
                 if col >= max {
                     size = max - vcol + adj;
                     break;
@@ -401,11 +435,11 @@ unsafe fn linesize(
             let w = (*ctx).window;
             let wh = &*h.windows;
             let wrap = load::<i32>(w, wh.win_wrap) != 0 && load::<i32>(w, wh.win_view_width) != 0;
-            let width1 = if wrap {
-                load::<i32>(w, wh.win_view_width) - crate::cursor::viewport::reovim_win_col_off(w, (*wh.mouse).viewport)
-            } else {
-                0
-            };
+            let (width1, width2) = if wrap {
+                let (off, off2) = crate::cursor::viewport::col_offsets(&*(*wh.mouse).viewport, w);
+                let first = load::<i32>(w, wh.win_view_width) - off;
+                (first, first + off2)
+            } else { (0, 0) };
             // No callback occurs here: keep one invocation-local Native option snapshot.
             let width_options = (h.width_options)();
             let b = buffer(h, w);
@@ -414,7 +448,7 @@ unsafe fn linesize(
                 wrap,
                 emoji: width_options.emoji,
                 width1,
-                width2: if wrap { width1 + crate::cursor::viewport::reovim_win_col_off2(w, (*wh.mouse).viewport) } else { 0 },
+                width2,
                 tabstop: load(b, h.buf_tabstop),
                 vartabs: load(b, h.buf_vartabs),
                 chartab: (*h.text).chartab,
@@ -435,7 +469,7 @@ unsafe fn linesize(
         let mut ci = crate::render::char_info(text);
         let mut total = i64::from(column);
         while ci.ptr.offset_from(text) < limit as isize && *ci.ptr != 0 {
-            total += i64::from(size(h, ctx, fast_type, ci.ptr, column, ci.chr.value).width);
+            total += i64::from(regular_impl::<true>(h, ctx, ci.ptr, column, ci.chr.value, ci.chr.len).width);
             ci = next(h, ci);
             if total > i64::from(i32::MAX) {
                 column = i32::MAX;
@@ -492,7 +526,11 @@ pub(crate) unsafe fn vcol(
                 char_size = CharSize { width: 1, head: 0 };
                 break;
             }
-            char_size = size(h, ctx, fast_type, ci.ptr, col, ci.chr.value);
+            char_size = if fast_type {
+                fast_impl::<true>(h, w, ci.ptr, (*ctx).tabstop, col, ci.chr.value, ci.chr.len)
+            } else {
+                regular_impl::<true>(h, ctx, ci.ptr, col, ci.chr.value, ci.chr.len)
+            };
             if !fast_type && *ci.ptr == 0 {
                 char_size.width = 1 + (*ctx).left_width + (*ctx).right_width;
                 on_nul = true;

@@ -2512,7 +2512,7 @@ pub struct ScriptContext {
     pub(crate) id: i32,
     pub(crate) sequence: i32,
     pub(crate) line: i32,
-    channel: u64,
+    pub(crate) channel: u64,
 }
 parser!(eval_to_string_safe, (e, source:*mut u8, sandbox:bool, simple:bool)->*mut u8, {
     unsafe {
