@@ -1532,7 +1532,7 @@ unsafe fn percent_atom(h: &RegexHost, flagp: *mut i32, saved_start: i32) -> *mut
                             _ => {
                                 if current {
                                     let mut end = 0;
-                                    ((*h.cursor_host).vvcol)(w, cursor, ptr::null_mut(), &mut end);
+                                    (*h.cursor_host).vvcol(w, cursor, ptr::null_mut(), &mut end);
                                     number = (end as u32).wrapping_add(1);
                                 }
                                 206

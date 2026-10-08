@@ -1,7 +1,7 @@
 //! Unicode traversal for byte strings, preserving Neovim's legacy and invalid inputs.
 use crate::grapheme::{Break, decoded_cluster};
 use crate::render::decode_bounded;
-use crate::utf8::{byte_length, lead_length, reovim_utf_ptr2char};
+use crate::utf8::{byte_length, decode_with_length, lead_length, reovim_utf_ptr2char};
 use std::ptr;
 
 unsafe extern "C" {
@@ -407,13 +407,10 @@ pub(crate) unsafe fn equals(p: *const u8, text: &[u8]) -> bool {
 pub unsafe extern "C" fn reovim_text_char_adv(pp: *mut *const u8) -> i32 {
     // SAFETY: the original decoding boundary is readable.
     unsafe {
-        let c = reovim_utf_ptr2char(*pp);
-        let n = if **pp == 0 {
-            0
-        } else {
-            byte_length(*pp, usize::MAX)
-        };
-        *pp = pp.read().add(n);
+        let p = *pp;
+        let (n, c) = decode_with_length(p);
+        // A literal NUL does not advance; an overlong encoding of zero does.
+        *pp = p.add(if *p == 0 { 0 } else { n });
         c
     }
 }

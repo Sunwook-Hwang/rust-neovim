@@ -91,7 +91,7 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
         *field::<i32>(window, h.win_height) = load::<i32>(config, h.config_height).max(1);
         let relative = load::<i32>(config, h.config_relative);
         if relative == h.relative_cursor {
-            (h.validate_cursor)(*h.current_win);
+            crate::cursor::viewport::reovim_validate_cursor(*h.current_win, (*h.mouse).viewport);
             *field::<i32>(config, h.config_relative) = h.relative_window;
             *field::<f64>(config, h.config_row) +=
                 f64::from(load::<i32>(*h.current_win, h.win_wrow));
@@ -100,7 +100,7 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
             *field::<i32>(config, h.config_window) = load(*h.current_win, h.win_handle);
         } else if relative == h.relative_mouse {
             let (mut grid, mut row, mut col) = (*h.mouse_grid, *h.mouse_row, *h.mouse_col);
-            let mouse = (h.find_mouse_window)(&mut grid, &mut row, &mut col);
+            let mouse = crate::cursor::mouse::reovim_mouse_find_win_inner(&mut grid, &mut row, &mut col, h.mouse);
             if !mouse.is_null() {
                 *field::<i32>(config, h.config_relative) = h.relative_window;
                 *field::<f64>(config, h.config_row) += f64::from(row);
@@ -149,7 +149,7 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
             *field::<i32>(window, h.win_width) =
                 load::<i32>(window, h.win_width).min(*h.columns - *adjust.add(1) - *adjust.add(3));
         }
-        (h.inner_size)(window, true);
+        crate::value::window::frame::reovim_win_set_inner_size(window, true, h);
         (h.must_redraw)(h.update_valid);
         *field::<bool>(window, h.win_redr_status) = load::<i32>(window, h.win_status_height) != 0;
         *field::<bool>(window, h.win_pos_changed) = true;
@@ -174,7 +174,7 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
                         extra: 0,
                     };
                     let (mut text_row, mut text_col) = (0, 0);
-                    (h.text_screenpos)(parent, &mut position, &mut text_row, &mut text_col);
+                    text_screenpos(h, parent, &mut position, &mut text_row, &mut text_col);
                     row += text_row - 1;
                     col += text_col - 1;
                 }
@@ -413,3 +413,12 @@ unsafe fn win_float_create_preview(h: &WindowHost, enter: bool, new_buffer: bool
     }
 }
 export!(reovim_win_float_create_preview,win_float_create_preview,(enter:bool,new_buffer:bool)->*mut c_void);
+
+unsafe fn win_border_height(h: &WindowHost, window: *mut c_void) -> i32 {
+    unsafe { let border = field::<i32>(window, h.win_border_adj); *border + *border.add(2) }
+}
+unsafe fn win_border_width(h: &WindowHost, window: *mut c_void) -> i32 {
+    unsafe { let border = field::<i32>(window, h.win_border_adj); *border.add(1) + *border.add(3) }
+}
+export!(reovim_win_border_height,win_border_height,(window:*mut c_void)->i32);
+export!(reovim_win_border_width,win_border_width,(window:*mut c_void)->i32);

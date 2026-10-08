@@ -1,4 +1,5 @@
 //! Highlight composition and blending; C owns IDs, caches and UI events.
+pub mod core;
 const UNDERLINE: i32 = 0x38;
 const NOCOMBINE: i32 = 0x400;
 const BG_INDEXED: i32 = 0x800;

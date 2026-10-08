@@ -46,17 +46,8 @@ pub struct StatusHost {
     pub active_highlight: i32,
     pub inactive_highlight: i32,
     pub separator_highlight: i32,
-    pub wildmenu_external: unsafe extern "C" fn() -> bool,
-    pub special_name: unsafe extern "C" fn(*mut c_void) -> *const u8,
     pub home_replace: unsafe extern "C" fn(*mut c_void, *const u8, *mut u8, usize, bool),
-    pub translate_characters: unsafe extern "C" fn(*mut u8, i32),
-    pub bounded_copy: unsafe extern "C" fn(*mut u8, *const u8, usize) -> usize,
-    pub free: unsafe extern "C" fn(*mut c_void),
-    pub calloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
-    pub text_width: unsafe extern "C" fn(*const u8, i32) -> i32,
-    pub redraw_custom: unsafe extern "C" fn(*mut c_void, bool, bool, bool),
-    pub duplicate: unsafe extern "C" fn(*const u8) -> *mut u8,
-    pub set_variable: unsafe extern "C" fn(i32, i64),
+
     pub virtual_line_variable: i32,
     pub line_variable: i32,
     pub relative_line_variable: i32,
@@ -71,90 +62,218 @@ pub struct StatusHost {
     pub option_indices: [i32; 4],
     pub groups: [i32; 4],
     pub message_view: *mut c_void,
-    pub adjust_grid: unsafe extern "C" fn(*mut c_void, *mut i32, *mut i32) -> *mut c_void,
-    pub start_grid: unsafe extern "C" fn(*mut c_void, i32, i32),
-    pub put_text: unsafe extern "C" fn(i32, *const u8, i32, i32) -> i32,
-    pub translate: unsafe extern "C" fn(*const u8, isize, *mut u8, usize, bool) -> usize,
     pub global_attribute: unsafe extern "C" fn(i32) -> i32,
-    pub group_attribute: unsafe extern "C" fn(i32) -> i32,
-    pub combine: unsafe extern "C" fn(i32, i32) -> i32,
     pub atoi: unsafe extern "C" fn(*const u8) -> i32,
     pub ruler_event: unsafe extern "C" fn(crate::decoration::ApiArray),
     pub builder: *mut BuilderState,
     pub redraw_forbidden: *mut bool,
     pub typed_key: *mut bool,
     pub message_error_count: *const i32,
-    pub realloc: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void,
-    pub insecure_option: unsafe extern "C" fn(*mut c_void, i32, i32) -> bool,
-    pub set_window_id: unsafe extern "C" fn(i64),
-    pub reset_option: unsafe extern "C" fn(i32, i32),
     pub lines: *const crate::drawline::LineHost,
-    pub get_variable: unsafe extern "C" fn(i32) -> i64,
-    pub sign_text: unsafe extern "C" fn(*mut u8, *mut u32) -> usize,
     pub buffer_fullname: usize,
     pub invalid_option: i32,
-    pub find_option: unsafe extern "C" fn(*const u8) -> i32,
-    pub path_tail: unsafe extern "C" fn(*const u8) -> *mut u8,
-    pub keymap: unsafe extern "C" fn(*mut c_void, *mut u8, i32) -> i32,
-    pub line_offset: unsafe extern "C" fn(*mut c_void, i32) -> i32,
-    pub file_format: unsafe extern "C" fn(*const c_void) -> i32,
-    pub quickfix: unsafe extern "C" fn(*const c_void) -> bool,
     pub quickfix_name: unsafe extern "C" fn(bool) -> *mut u8,
     pub translate_message: unsafe extern "C" fn(*const u8) -> *mut u8,
     pub uppercase: unsafe extern "C" fn(i32) -> i32,
-    pub malloc: unsafe extern "C" fn(usize) -> *mut c_void,
-    pub set_string_variable: unsafe extern "C" fn(*const u8, *mut u8),
-    pub unlet_variable: unsafe extern "C" fn(*const u8, usize, bool) -> i32,
-    pub evaluate_string: unsafe extern "C" fn(*mut u8, bool, bool) -> *mut u8,
-    pub format_number:
-        unsafe extern "C" fn(*mut u8, usize, *const u8, i32, i32, i32, bool) -> usize,
     pub allowed_items: *const u8,
-    pub parse_digits: unsafe extern "C" fn(*mut *mut u8, bool, i32) -> i32,
-    pub duplicate_bytes: unsafe extern "C" fn(*const u8, usize) -> *mut u8,
+
     pub maximum_status_width: i32,
-    pub cell_length: unsafe extern "C" fn(u32) -> usize,
     pub ruler_column_drawn: *mut i32,
     pub list_tab_character: usize,
     pub buffer_memline_flags: usize,
-    pub message_external: unsafe extern "C" fn() -> bool,
     pub autocmd_window: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub clear_message_end: unsafe extern "C" fn(),
-    pub virtual_column: unsafe extern "C" fn(*mut c_void, *mut i32),
-    pub format_line: unsafe extern "C" fn(*mut u8, usize, i64) -> i32,
-    pub print_column: unsafe extern "C" fn(*mut u8, usize, i32, i32) -> i32,
-    pub relative_position: unsafe extern "C" fn(*mut c_void, *mut u8, i32) -> i32,
-    pub write_cell: unsafe extern "C" fn(*mut u8, u32) -> usize,
-    pub cluster_cells: unsafe extern "C" fn(*const u8) -> i32,
+
     pub redraw_tabline: *mut bool,
     pub terminal_colors: *const i32,
     pub tab_groups: [i32; 3],
     pub showcmd_buffer: *const u8,
-    pub tabline_external: unsafe extern "C" fn() -> bool,
-    pub tabline_height: unsafe extern "C" fn() -> i32,
-    pub format_count: unsafe extern "C" fn(*mut u8, usize, i32) -> i32,
-    pub shorten_directory: unsafe extern "C" fn(*mut u8),
-    pub string_width: unsafe extern "C" fn(*const u8) -> i32,
-    pub character_cells: unsafe extern "C" fn(*const u8) -> i32,
-    pub character_length: unsafe extern "C" fn(*const u8) -> i32,
+
     pub make_dict: unsafe extern "C" fn(*mut crate::ui::Arena, usize) -> crate::decoration::ApiDict,
-    pub finish_arena: unsafe extern "C" fn(*mut crate::ui::Arena),
+    pub storage_buffer: *const crate::storage::buffer::Host,
+    pub digraph: *const crate::input::digraph::DigraphHost,
+    pub path_flags: u32,
+    pub path_alpha: crate::paths::Alpha,
+    pub error_script_id: i32,
+    pub line_number_format: *const u8,
+    pub messages: *const crate::message::Host,
+    pub signs: *const crate::signs::Host,
     pub tabline_event:
         unsafe extern "C" fn(i64, crate::decoration::ApiArray, i64, crate::decoration::ApiArray),
-    pub build: unsafe extern "C" fn(
-        *mut c_void,
-        *mut u8,
-        usize,
-        *mut u8,
-        i32,
-        i32,
-        u32,
-        i32,
-        *mut *mut HighlightRecord,
-        *mut usize,
-        *mut *mut ClickRecord,
-        *mut StatusColumn,
-    ) -> i32,
+
 }
+// Native status buffers advance by the returned byte count; this operation
+// deliberately writes no trailing NUL, unlike schar_get.
+unsafe fn write_cell(mut output: *mut u8, cell: u32, h: &StatusHost) -> usize {
+    unsafe { crate::grid::controller::schar_get_adv(&mut output, cell, &*(*h.messages).grids) }
+}
+unsafe fn adjust_grid(view: *mut c_void, row: *mut i32, column: *mut i32) -> *mut c_void {
+    unsafe { crate::grid::controller::grid_adjust(view.cast(), row, column).cast() }
+}
+unsafe fn start_grid(grid: *mut c_void, row: i32, column: i32, h: &StatusHost) {
+    unsafe { crate::grid::controller::abi::reovim_grid_screengrid_line_start(grid.cast(), row, column, (*h.messages).grids) }
+}
+unsafe fn shorten_directory(text: *mut u8, h: &StatusHost) {
+    unsafe {
+        let o = &*(*h.messages).options;
+        crate::paths::reovim_path_shorten_dir(text, 1, h.path_flags, h.path_alpha,
+            o.grapheme_break, *o.arabic_shape != 0 && *o.terminal_bidi == 0);
+    }
+}
+unsafe fn set_window_id(id: i64, h: &StatusHost) {
+    unsafe {
+        let name = c"g:statusline_winid";
+        crate::value::expression::evaluator::vars::reovim_vars_set(
+            name.as_ptr().cast(), name.to_bytes().len(), &mut number_value(id), false,
+            (*h.messages).vars);
+    }
+}
+unsafe fn reset_option(index: i32, scope: i32, h: &StatusHost) {
+    unsafe {
+        let o = (*h.messages).options;
+        let default = crate::options::reovim_get_option_default(index, scope, o);
+        crate::options::reovim_set_option_direct(index, default, scope, h.error_script_id, o);
+    }
+}
+unsafe fn duplicate_bytes(text: *const u8, length: usize, h: &StatusHost) -> *mut u8 {
+    unsafe {
+        crate::allocation::reovim_xmemdupz(text.cast(), length, (*h.messages).allocation).cast()
+    }
+}
+unsafe fn text_width(text: *const u8, limit: i32, h: &StatusHost) -> i32 {
+    unsafe {
+        let o = &*(*h.messages).options;
+        let widths = (o.unicode_width_options)();
+        crate::text::reovim_text_screen_size(
+            text,
+            limit,
+            &widths,
+            o.unicode_property,
+            o.grapheme_break,
+            *o.arabic_shape != 0 && *o.terminal_bidi == 0,
+        )
+    }
+}
+pub(crate) unsafe fn string_width(text: *const u8, h: &StatusHost) -> i32 {
+    unsafe { text_width(text, i32::MAX, h) }
+}
+pub(crate) unsafe fn cluster_cells(text: *const u8, h: &StatusHost) -> i32 {
+    unsafe {
+        let o = &*(*h.messages).options;
+        let widths = (o.unicode_width_options)();
+        crate::unicode::reovim_unicode_ptr2cells(text, &widths, o.unicode_property)
+    }
+}
+unsafe fn character_cells(text: *const u8, h: &StatusHost) -> i32 {
+    unsafe {
+        if *text < 128 {
+            i32::from(*(*(*h.messages).text).chartab.add(*text as usize) & 7)
+        } else {
+            cluster_cells(text, h)
+        }
+    }
+}
+const _: () = {
+    use core::mem::{align_of, offset_of, size_of};
+    use crate::{allocation::Arena as AllocationArena, ui::Arena as UiArena};
+    assert!(size_of::<AllocationArena>() == size_of::<UiArena>());
+    assert!(align_of::<AllocationArena>() == align_of::<UiArena>());
+    assert!(offset_of!(AllocationArena, block) == offset_of!(UiArena, current_block));
+    assert!(offset_of!(AllocationArena, position) == offset_of!(UiArena, position));
+    assert!(offset_of!(AllocationArena, size) == offset_of!(UiArena, size));
+};
+unsafe fn finish_arena(arena: *mut crate::ui::Arena, h: &StatusHost) {
+    unsafe {
+        let a = (*h.messages).allocation;
+        // Both borrowed repr(C) views describe the Native Arena storage.
+        let memory = crate::allocation::reovim_arena_finish(arena.cast(), a);
+        crate::allocation::reovim_arena_mem_free(memory, a);
+    }
+}
+fn number_value(number: i64) -> crate::value::Value {
+    crate::value::Value {
+        kind: 1,
+        lock: 0,
+        data: crate::value::Payload { number },
+    }
+}
+const FORMAT_END: crate::value::Value = crate::value::Value {
+    kind: 0,
+    lock: 0,
+    data: crate::value::Payload { number: 0 },
+};
+unsafe fn format_values(
+    output: *mut u8,
+    capacity: usize,
+    format: *const u8,
+    args: &mut [crate::value::Value],
+    h: &StatusHost,
+) -> i32 {
+    unsafe {
+        crate::format::output::reovim_vsnprintf_typval(
+            output,
+            capacity,
+            format,
+            ptr::null_mut(),
+            args.as_mut_ptr(),
+            (*h.messages).formatter,
+        )
+    }
+}
+unsafe fn format_count(output: *mut u8, capacity: usize, number: i32, h: &StatusHost) -> i32 {
+    unsafe {
+        format_values(
+            output,
+            capacity,
+            c"%d".as_ptr().cast(),
+            &mut [number_value(number as i64), FORMAT_END],
+            h,
+        )
+    }
+}
+unsafe fn format_line(output: *mut u8, capacity: usize, line: i64, h: &StatusHost) -> i32 {
+    unsafe {
+        format_values(
+            output,
+            capacity,
+            (h.translate_message)(h.line_number_format),
+            &mut [number_value(line), FORMAT_END],
+            h,
+        )
+    }
+}
+#[allow(clippy::too_many_arguments)]
+unsafe fn format_number(
+    output: *mut u8,
+    capacity: usize,
+    format: *const u8,
+    width: i32,
+    number: i32,
+    exponent: i32,
+    abbreviated: bool,
+    h: &StatusHost,
+) -> usize {
+    unsafe {
+        // Only the nonnegative numeric status item branch reaches this helper;
+        // its %X argument is within uint32 and does not sign-extend a negative int.
+        let mut args = [
+            number_value(width as i64),
+            number_value(number as i64),
+            if abbreviated {
+                number_value(exponent as i64)
+            } else {
+                FORMAT_END
+            },
+            FORMAT_END,
+        ];
+        let printed = format_values(output, capacity, format, &mut args, h);
+        if printed < 0 {
+            0
+        } else {
+            (printed as usize).min(capacity.saturating_sub(1))
+        }
+    }
+}
+
 unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
     unsafe { p.cast::<u8>().add(offset).cast::<T>().read() }
 }
@@ -175,7 +294,7 @@ export!(reovim_stl_clear_click_defs, (definitions: *mut ClickDefinition, size: u
     if !definitions.is_null() {
         for i in 0..size {
             if i == 0 || (*definitions.add(i)).function != (*definitions.add(i - 1)).function {
-                (h.free)((*definitions.add(i)).function.cast());
+                crate::allocation::reovim_xfree((*definitions.add(i)).function.cast(), (*h.messages).allocation);
             }
         }
         ptr::write_bytes(definitions, 0, size);
@@ -183,9 +302,9 @@ export!(reovim_stl_clear_click_defs, (definitions: *mut ClickDefinition, size: u
 });
 export!(reovim_stl_alloc_click_defs, (definitions: *mut ClickDefinition, width: i32, size: *mut usize) -> *mut ClickDefinition, h, {
     if *size < width as usize {
-        (h.free)(definitions.cast());
+        crate::allocation::reovim_xfree(definitions.cast(), (*h.messages).allocation);
         *size = width as usize;
-        (h.calloc)(*size, core::mem::size_of::<ClickDefinition>()).cast()
+        crate::allocation::reovim_xcalloc(*size, core::mem::size_of::<ClickDefinition>(), (*h.messages).allocation).cast()
     } else { definitions }
 });
 export!(reovim_stl_fill_click_defs, (definitions: *mut ClickDefinition, records: *mut ClickRecord, buffer: *const u8, width: i32, tabline: bool) -> (), h, {
@@ -196,11 +315,11 @@ export!(reovim_stl_fill_click_defs, (definitions: *mut ClickDefinition, records:
     let mut current = ClickDefinition { kind: 0, tab: 0, function: ptr::null_mut() };
     let mut record = records;
     while !(*record).start.is_null() {
-        length += (h.text_width)(buffer, (*record).start.offset_from(buffer) as i32);
+        length += text_width(buffer, (*record).start.offset_from(buffer) as i32, h);
         debug_assert!(length <= width);
         if column < length {
             while column < length { *definitions.add(column as usize) = current; column += 1; }
-        } else { (h.free)(current.function.cast()); }
+        } else { crate::allocation::reovim_xfree(current.function.cast(), (*h.messages).allocation); }
         buffer = (*record).start;
         current = (*record).definition;
         if !tabline && !matches!(current.kind, 0 | 3) { current.kind = 0; }
@@ -208,7 +327,7 @@ export!(reovim_stl_fill_click_defs, (definitions: *mut ClickDefinition, records:
     }
     if column < width {
         while column < width { *definitions.add(column as usize) = current; column += 1; }
-    } else { (h.free)(current.function.cast()); }
+    } else { crate::allocation::reovim_xfree(current.function.cast(), (*h.messages).allocation); }
 });
 export!(reovim_stl_connected, (win: *mut c_void) -> bool, h, {
     let w = &*h.windows;
@@ -224,12 +343,12 @@ export!(reovim_stl_connected, (win: *mut c_void) -> bool, h, {
     false
 });
 export!(reovim_get_trans_bufname, (buffer: *mut c_void) -> (), h, {
-    if !(h.special_name)(buffer).is_null() {
-        (h.bounded_copy)(h.name_buffer, (h.special_name)(buffer), h.name_capacity);
+    if !crate::value::window::reovim_buf_spname(buffer, h.windows).is_null() {
+        crate::text::reovim_text_strlcpy(h.name_buffer, crate::value::window::reovim_buf_spname(buffer, h.windows), h.name_capacity);
     } else {
         (h.home_replace)(buffer, load(buffer, (*h.windows).buf_fname), h.name_buffer, h.name_capacity, true);
     }
-    (h.translate_characters)(h.name_buffer, h.name_capacity as i32);
+    crate::value::expression::text::reovim_trans_characters((*h.messages).text, h.name_buffer, h.name_capacity as i32);
 });
 export!(reovim_fillchar_status, (group: *mut i32, win: *mut c_void) -> u32, h, {
     if win == *(*h.windows).current_win {
@@ -246,7 +365,7 @@ export!(reovim_win_redr_winbar, (win: *mut c_void) -> (), h, {
     if *h.winbar_busy { return; }
     *h.winbar_busy = true;
     let w = &*h.windows;
-    if load::<i32>(win, w.win_bar_height) != 0 && ((*h.screen).redrawing)()
+    if load::<i32>(win, w.win_bar_height) != 0 && crate::screen::reovim_redrawing((*h.screen).lazyredraw,(*h.screen).do_redraw,h.screen)
         && (**w.winbar != 0 || *load::<*const u8>(win, w.win_localbar) != 0) {
         reovim_win_redr_custom(win, true, false, false, h);
     }
@@ -255,26 +374,26 @@ export!(reovim_win_redr_winbar, (win: *mut c_void) -> (), h, {
 export!(reovim_win_redr_status, (win: *mut c_void) -> (), h, {
     let s = &*h.screen;
     let w = &*h.windows;
-    let global = (s.global_status_height)() > 0;
-    if *h.status_busy || (*h.wildmenu_showing != 0 && !(h.wildmenu_external)()) { return; }
+    let global = crate::value::window::reovim_global_stl_height(s.windows) > 0;
+    if *h.status_busy || (*h.wildmenu_showing != 0 && !crate::ui::reovim_ui_has(3, (*h.messages).ui)) { return; }
     *h.status_busy = true;
     *field::<bool>(win, w.win_redr_status) = false;
     if load::<i32>(win, w.win_status_height) == 0 && !(global && win == *w.current_win) {
         *s.redraw_cmdline = true;
-    } else if !(s.redrawing)() {
+    } else if !crate::screen::reovim_redrawing(s.lazyredraw,s.do_redraw,s) {
         *field::<bool>(win, w.win_redr_status) = true;
     } else if *load::<*const u8>(win, w.win_statusline) != 0 || !load::<bool>(win, w.win_floating)
         || (global && win == *w.current_win) {
         reovim_redraw_custom_statusline(win, h);
     }
     let mut group = h.separator_highlight;
-    if load::<i32>(win, w.win_vsep) != 0 && load::<i32>(win, w.win_status_height) != 0 && (s.redrawing)() {
+    if load::<i32>(win, w.win_vsep) != 0 && load::<i32>(win, w.win_status_height) != 0 && crate::screen::reovim_redrawing(s.lazyredraw,s.do_redraw,s) {
         let character = if reovim_stl_connected(win, h) { reovim_fillchar_status(&mut group, win, h) }
             else { load(win, h.fill_vertical) };
         let attr = (s.window_highlight)(win, group);
-        (s.line_start)(s.default_view.cast_mut(), load::<i32>(win, w.win_row) + load::<i32>(win, w.win_height));
-        (s.line_put)(load::<i32>(win, w.win_col) + load::<i32>(win, w.win_width), character, attr);
-        (s.line_flush)();
+        crate::grid::controller::abi::reovim_grid_grid_line_start((s.default_view.cast_mut()).cast(), load::<i32>(win, w.win_row) + load::<i32>(win, w.win_height), (*s.messages).grids);
+        crate::grid::controller::abi::reovim_grid_grid_line_put_schar(load::<i32>(win, w.win_col) + load::<i32>(win, w.win_width), character, attr, (*s.messages).grids);
+        crate::grid::controller::abi::reovim_grid_grid_line_flush((*s.messages).grids);
     }
     *h.status_busy = false;
 });
@@ -283,15 +402,15 @@ export!(reovim_build_statuscol_str, (win: *mut c_void, line: i32, relative: i32,
     let w = &*h.windows;
     let fill_click = relative >= 0 && (*column).width > 0 && line == load::<i32>(win, w.win_topline);
     if relative >= 0 {
-        (h.set_variable)(h.line_variable, line as i64);
-        (h.set_variable)(h.relative_line_variable, relative as i64);
+        crate::value::expression::evaluator::vars::reovim_vars_set_number(h.line_variable, line as i64, (*h.messages).vars);
+        crate::value::expression::evaluator::vars::reovim_vars_set_number(h.relative_line_variable, relative as i64, (*h.messages).vars);
     }
     let mut records = ptr::null_mut();
-    let format = (h.duplicate)(load(win, w.win_statuscolumn));
+    let format = crate::allocation::reovim_xstrdup(load(win, w.win_statuscolumn), (*h.messages).allocation);
     let width = reovim_build_stl_str_hl(win, buffer, h.name_capacity, format, h.statuscolumn_option, h.local_option,
         0, (*column).width, ptr::addr_of_mut!((*column).highlights), ptr::null_mut(),
         if fill_click { &mut records } else { ptr::null_mut() }, column, h);
-    (h.free)(format.cast());
+    crate::allocation::reovim_xfree(format.cast(), (*h.messages).allocation);
     if fill_click {
         let definitions = load::<*mut ClickDefinition>(win, w.win_statuscol_click);
         reovim_stl_clear_click_defs(definitions, load(win, w.win_statuscol_click_size), h);
@@ -306,7 +425,7 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
     use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
     let w = &*h.windows;
     let screen = &*h.screen;
-    let global = (screen.global_status_height)() > 0;
+    let global = crate::value::window::reovim_global_stl_height(screen.windows) > 0;
     let mut grid = if !win.is_null() && load::<bool>(win, w.win_floating) && !global {
         field::<c_void>(win, w.win_grid)
     } else { screen.default_grid.cast() };
@@ -335,7 +454,7 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
         format = if *local != 0 { local } else { *w.winbar };
         scope = if *local != 0 { h.local_option } else { 0 };
         row = -1;
-        grid = (h.adjust_grid)(field(win, w.win_gridview), &mut row, &mut column);
+        grid = adjust_grid(field(win, w.win_gridview), &mut row, &mut column);
         if row < 0 { *h.render_busy = false; return; }
         fill = load(win, h.winbar_character);
         group = if win == *w.current_win { h.groups[1] } else { h.groups[2] };
@@ -375,7 +494,7 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
             width -= column;
             if !in_status {
                 row = *screen.rows - 1;
-                grid = (h.adjust_grid)(h.message_view, &mut row, &mut column);
+                grid = adjust_grid(h.message_view, &mut row, &mut column);
                 width -= 1;
                 fill = u32::from_ne_bytes([b' ', 0, 0, 0]);
                 group = h.groups[3];
@@ -393,18 +512,18 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
     let evaluation_window = if win.is_null() { *w.current_win } else { win };
     let saved_cursorbind = load::<i32>(evaluation_window, w.win_cursorbind);
     *field::<i32>(evaluation_window, w.win_cursorbind) = 0;
-    let owned_format = (h.duplicate)(format);
+    let owned_format = crate::allocation::reovim_xstrdup(format, (*h.messages).allocation);
     let mut buffer = vec![0u8; h.name_capacity];
     let mut translated = vec![0u8; h.name_capacity];
     let mut highlights = ptr::null_mut();
     let mut clicks = ptr::null_mut();
     reovim_build_stl_str_hl(evaluation_window, buffer.as_mut_ptr(), buffer.len(), owned_format, option, scope,
         fill, width, &mut highlights, ptr::null_mut(), &mut clicks, ptr::null_mut(), h);
-    (h.free)(owned_format.cast());
+    crate::allocation::reovim_xfree(owned_format.cast(), (*h.messages).allocation);
     *field::<i32>(evaluation_window, w.win_cursorbind) = saved_cursorbind;
     let length = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
     let start_column = column;
-    if !ui_event { (h.start_grid)(grid, row, 0); }
+    if !ui_event { start_grid(grid, row, 0, h); }
     let mut text = buffer.as_ptr();
     let mut current_attribute = attribute;
     let mut current_group = group;
@@ -417,8 +536,8 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
         let end = if (*records).start.is_null() { buffer.as_ptr().add(length) } else { (*records).start.cast_const() };
         let text_length = end.offset_from(text) as i32;
         let source = if text >= buffer.as_ptr().add(length) { c"".as_ptr().cast() } else { text };
-        let size = (h.translate)(source, text_length as isize, translated.as_mut_ptr(), translated.len(), true);
-        if !ui_event { column += (h.put_text)(column, translated.as_ptr(), size as i32, current_attribute); }
+        let size = crate::value::expression::text::reovim_transstr_buf((*h.messages).text, source, text_length as isize, translated.as_mut_ptr(), translated.len(), true);
+        if !ui_event { column += crate::grid::controller::abi::reovim_grid_grid_line_puts(column, translated.as_ptr(), size as i32, current_attribute, (*h.messages).grids); }
         else {
             let mut owned = translated[..size].to_vec();
             owned.push(0);
@@ -434,8 +553,8 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
         if (*records).user_highlight == 0 {
             current_attribute = attribute; current_group = group;
         } else if (*records).user_highlight < 0 {
-            let new = (h.group_attribute)(-(*records).user_highlight);
-            current_attribute = if (*records).item == b'$' as i32 { (h.combine)(current_attribute, new) } else { new };
+            let new = crate::highlight_group::boundary::reovim_group_syn_id2attr(-(*records).user_highlight, (*h.messages).groups);
+            current_attribute = if (*records).item == b'$' as i32 { crate::highlight::core::hl_combine_attr(current_attribute, new, &*(*(*h.screen).highlights).core) } else { new };
             current_group = -(*records).user_highlight;
         } else {
             let groups = &*screen.highlights;
@@ -447,7 +566,7 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
             current_attribute = *attributes.add(((*records).user_highlight - 1) as usize);
             current_group = crate::highlight_group::reovim_syn_name2id_len(name.as_ptr(), name.len(), screen.highlights);
         }
-        if current_attribute != attribute { current_attribute = (h.combine)(attribute, current_attribute); }
+        if current_attribute != attribute { current_attribute = crate::highlight::core::hl_combine_attr(attribute, current_attribute, &*(*(*h.screen).highlights).core); }
         records = records.add(1);
     }
     if ui_event {
@@ -457,8 +576,8 @@ export!(reovim_win_redr_custom, (win: *mut c_void, draw_winbar: bool, draw_ruler
         (h.ruler_event)(ApiArray { size: content.len(), capacity: content.capacity(), items: content.as_mut_ptr() });
         *h.external_ruler = true;
     } else {
-        (screen.line_fill)(column, start_column + width, fill, current_attribute);
-        (screen.line_flush)();
+        crate::grid::controller::abi::reovim_grid_grid_line_fill(column, start_column + width, fill, current_attribute, (*screen.messages).grids);
+        crate::grid::controller::abi::reovim_grid_grid_line_flush((*screen.messages).grids);
         let definitions = if win.is_null() { (*screen.tab_click_definitions).cast() }
             else if draw_winbar { load(win, w.win_bar_click) } else { load(win, w.win_status_click) };
         reovim_stl_fill_click_defs(definitions, clicks, buffer.as_ptr(), width, win.is_null(), h);
@@ -522,7 +641,7 @@ export!(reovim_ui_ext_tabline_update, () -> (), h, {
     }
     (h.tabline_event)(load::<i32>(*w.current_tab, w.tab_handle) as i64, tabs,
         load::<i32>(*w.current_buf, (*(*h.screen).providers).buf_handle) as i64, buffers);
-    (h.finish_arena)(arena_pointer);
+    finish_arena(arena_pointer, h);
 });
 
 export!(reovim_draw_tabline, () -> (), h, {
@@ -533,8 +652,8 @@ export!(reovim_draw_tabline, () -> (), h, {
     let separators = *h.terminal_colors < 8;
     if (*s.default_grid).chars.is_null() { return; }
     *h.redraw_tabline = false;
-    if (h.tabline_external)() { reovim_ui_ext_tabline_update(h); return; }
-    if (h.tabline_height)() < 1 { return; }
+    if crate::ui::reovim_ui_has(2, (*h.messages).ui) { reovim_ui_ext_tabline_update(h); return; }
+    if crate::value::window::reovim_tabline_height(h.windows) < 1 { return; }
     debug_assert!(*s.tab_click_count >= *s.columns as usize);
     reovim_stl_clear_click_defs((*s.tab_click_definitions).cast(), *s.tab_click_count, h);
     if **h.tabline != 0 {
@@ -542,7 +661,7 @@ export!(reovim_draw_tabline, () -> (), h, {
     } else {
         let mut count = 0;
         let mut column = 0;
-        (s.line_start)(s.default_view.cast_mut(), 0);
+        crate::grid::controller::abi::reovim_grid_grid_line_start((s.default_view.cast_mut()).cast(), 0, (*s.messages).grids);
         let mut tab = *w.first_tab;
         while !tab.is_null() { count += 1; tab = load(tab, w.tab_next); }
         let tab_width = (if count > 0 { (*s.columns - 1 + count / 2) / count } else { 0 }).max(6);
@@ -557,9 +676,9 @@ export!(reovim_draw_tabline, () -> (), h, {
             if tab == *w.current_tab { current_window = *w.current_win; win = *w.first_win; }
             else { current_window = load::<*mut c_void>(tab, w.tab_current); win = load(tab, w.tab_first); }
             if load::<*mut c_void>(tab, w.tab_frame) == *w.topframe { attr = (s.window_highlight)(current_window, h.tab_groups[1]); }
-            if separators && column > 0 { (s.line_put)(column, u32::from_ne_bytes([b'|', 0, 0, 0]), attr); column += 1; }
+            if separators && column > 0 { crate::grid::controller::abi::reovim_grid_grid_line_put_schar(column, u32::from_ne_bytes([b'|', 0, 0, 0]), attr, (*s.messages).grids); column += 1; }
             if load::<*mut c_void>(tab, w.tab_frame) != *w.topframe { attr = (s.window_highlight)(current_window, h.tab_groups[0]); }
-            (s.line_put)(column, u32::from_ne_bytes([b' ', 0, 0, 0]), attr); column += 1;
+            crate::grid::controller::abi::reovim_grid_grid_line_put_schar(column, u32::from_ne_bytes([b' ', 0, 0, 0]), attr, (*s.messages).grids); column += 1;
             let mut modified = false;
             let mut windows = 0;
             while !win.is_null() {
@@ -571,30 +690,30 @@ export!(reovim_draw_tabline, () -> (), h, {
             }
             if modified || windows > 1 {
                 if windows > 1 {
-                    let length = (h.format_count)(h.name_buffer, h.name_capacity, windows);
+                    let length = format_count(h.name_buffer, h.name_capacity, windows, h);
                     if column + length >= *s.columns - 3 { break; }
-                    (h.put_text)(column, h.name_buffer, length,
-                        (h.combine)(attr, (s.window_highlight)(current_window, h.tab_groups[2])));
+                    crate::grid::controller::abi::reovim_grid_grid_line_puts(column, h.name_buffer, length,
+                        crate::highlight::core::hl_combine_attr(attr, (s.window_highlight)(current_window, h.tab_groups[2]), &*(*(*h.screen).highlights).core), (*h.messages).grids);
                     column += length;
                 }
-                if modified { (s.line_put)(column, u32::from_ne_bytes([b'+', 0, 0, 0]), attr); column += 1; }
-                (s.line_put)(column, u32::from_ne_bytes([b' ', 0, 0, 0]), attr); column += 1;
+                if modified { crate::grid::controller::abi::reovim_grid_grid_line_put_schar(column, u32::from_ne_bytes([b'+', 0, 0, 0]), attr, (*s.messages).grids); column += 1; }
+                crate::grid::controller::abi::reovim_grid_grid_line_put_schar(column, u32::from_ne_bytes([b' ', 0, 0, 0]), attr, (*s.messages).grids); column += 1;
             }
             let room = start - column + tab_width - 1;
             if room > 0 {
                 reovim_get_trans_bufname(load(current_window, w.win_buffer), h);
-                (h.shorten_directory)(h.name_buffer);
-                let mut length = (h.string_width)(h.name_buffer);
+                shorten_directory(h.name_buffer, h);
+                let mut length = string_width(h.name_buffer, h);
                 let mut name = h.name_buffer.cast_const();
                 while length > room {
-                    length -= (h.character_cells)(name);
-                    name = name.add((h.character_length)(name) as usize);
+                    length -= character_cells(name, h);
+                    name = name.add(crate::grapheme::reovim_utfc_ptr2len(name, (*(*h.messages).mbyte).compose) as usize);
                 }
                 length = length.min(*s.columns - column - 1);
-                (h.put_text)(column, name, -1, attr);
+                crate::grid::controller::abi::reovim_grid_grid_line_puts(column, name, -1, attr, (*h.messages).grids);
                 column += length;
             }
-            (s.line_put)(column, u32::from_ne_bytes([b' ', 0, 0, 0]), attr); column += 1;
+            crate::grid::controller::abi::reovim_grid_grid_line_put_schar(column, u32::from_ne_bytes([b' ', 0, 0, 0]), attr, (*s.messages).grids); column += 1;
             count += 1;
             while start < column {
                 *(*s.tab_click_definitions).cast::<ClickDefinition>().add(start as usize) = ClickDefinition { kind: 1, tab: count, function: ptr::null_mut() };
@@ -605,16 +724,16 @@ export!(reovim_draw_tabline, () -> (), h, {
         for column in column..*s.columns {
             *(*s.tab_click_definitions).cast::<ClickDefinition>().add(column as usize) = ClickDefinition { kind: 1, tab: 0, function: ptr::null_mut() };
         }
-        (s.line_fill)(column, *s.columns, u32::from_ne_bytes([if separators { b'_' } else { b' ' }, 0, 0, 0]), fill_attr);
+        crate::grid::controller::abi::reovim_grid_grid_line_fill(column, *s.columns, u32::from_ne_bytes([if separators { b'_' } else { b' ' }, 0, 0, 0]), fill_attr, (*s.messages).grids);
         if *s.showcmd != 0 && **s.showcmd_location == b't' {
             let size = 10.min(*s.columns - column - i32::from(count > 1) * 3);
-            if size > 0 { (h.put_text)(*s.columns - size - i32::from(count > 1) * 2, h.showcmd_buffer, size, inactive); }
+            if size > 0 { crate::grid::controller::abi::reovim_grid_grid_line_puts(*s.columns - size - i32::from(count > 1) * 2, h.showcmd_buffer, size, inactive, (*h.messages).grids); }
         }
         if count > 1 {
-            (s.line_put)(*s.columns - 1, u32::from_ne_bytes([b'X', 0, 0, 0]), inactive);
+            crate::grid::controller::abi::reovim_grid_grid_line_put_schar(*s.columns - 1, u32::from_ne_bytes([b'X', 0, 0, 0]), inactive, (*s.messages).grids);
             *(*s.tab_click_definitions).cast::<ClickDefinition>().add((*s.columns - 1) as usize) = ClickDefinition { kind: 2, tab: 999, function: ptr::null_mut() };
         }
-        (s.line_flush)();
+        crate::grid::controller::abi::reovim_grid_grid_line_flush((*s.messages).grids);
     }
     *h.redraw_tabline = false;
 });
@@ -626,16 +745,16 @@ export!(reovim_redraw_ruler, () -> (), h, {
     let win = if !(h.autocmd_window)(*w.current_win) && load::<i32>(*w.current_win, w.win_status_height) == 0 {
         *w.current_win
     } else { crate::value::window::reovim_lastwin_nofloating(ptr::null_mut(), h.windows) };
-    let global = (s.global_status_height)() > 0;
+    let global = crate::value::window::reovim_global_stl_height(s.windows) > 0;
     if *s.ruler == 0 || load::<i32>(win, w.win_status_height) > 0 || global
-        || (*w.command_height == 0 && !(h.message_external)()) {
-        if *h.external_ruler && (h.message_external)() {
+        || (*w.command_height == 0 && !crate::ui::reovim_ui_has(4, (*h.messages).ui)) {
+        if *h.external_ruler && crate::ui::reovim_ui_has(4, (*h.messages).ui) {
             (h.ruler_event)(ApiArray { size: 0, capacity: 0, items: ptr::null_mut() });
             *h.external_ruler = false;
         } else if *h.ruler_column_drawn > 0 {
             *s.message_col = *h.ruler_column_drawn;
             *s.message_row = *s.rows - 1;
-            (h.clear_message_end)();
+            crate::message::reovim_msg_clr_eos(h.messages);
         }
         *h.ruler_column_drawn = -1;
         return;
@@ -644,8 +763,8 @@ export!(reovim_redraw_ruler, () -> (), h, {
     if *cursor > load::<i32>(load(win, w.win_buffer), w.buf_lines) { return; }
     if load::<i32>(win, w.win_status_height) == 0 && !global && !(*s.edit_submode).is_null() { return; }
     let part_of_status = load::<i32>(win, w.win_status_height) != 0 || global;
-    if **h.ruler_format != 0 && (*w.command_height > 0 || ((h.message_external)() && !part_of_status)) {
-        reovim_win_redr_custom(win, false, true, (h.message_external)(), h);
+    if **h.ruler_format != 0 && (*w.command_height > 0 || (crate::ui::reovim_ui_has(4, (*h.messages).ui) && !part_of_status)) {
+        reovim_win_redr_custom(win, false, true, crate::ui::reovim_ui_has(4, (*h.messages).ui), h);
         return;
     }
     let mut group = h.groups[3];
@@ -656,28 +775,28 @@ export!(reovim_redraw_ruler, () -> (), h, {
     let mut virtual_column = load::<i32>(win, w.window_virtual_column);
     if load::<i32>(win, w.win_list) != 0 && load::<u32>(win, h.list_tab_character) == 0 {
         *field::<i32>(win, w.win_list) = 0;
-        (h.virtual_column)(win, &mut virtual_column);
+        h.virtual_column(win, &mut virtual_column);
         *field::<i32>(win, w.win_list) = 1;
     }
     let empty_line = *s.state & 16 == 0 && *(w.get_buffer_line)(load(win, w.win_buffer), *cursor) == 0;
     let mut buffer = [0u8; 70];
     let line = if load::<i32>(load(win, w.win_buffer), h.buffer_memline_flags) & 1 != 0 { 0 } else { *cursor as i64 };
-    let mut length = (h.format_line)(buffer.as_mut_ptr(), buffer.len(), line);
-    length += (h.print_column)(buffer.as_mut_ptr().add(length as usize), buffer.len() - length as usize,
-        if empty_line { 0 } else { *cursor.add(1) + 1 }, virtual_column + 1);
+    let mut length = format_line(buffer.as_mut_ptr(), buffer.len(), line, h);
+    length += crate::value::window::reovim_col_print(buffer.as_mut_ptr().add(length as usize), buffer.len() - length as usize,
+        if empty_line { 0 } else { *cursor.add(1) + 1 }, virtual_column + 1, h.windows);
     let mut relative = [0u8; 70];
-    let relative_length = (h.relative_position)(win, relative.as_mut_ptr(), relative.len() as i32);
-    let mut occupied = length + (h.string_width)(relative.as_ptr());
+    let relative_length = crate::value::window::reovim_get_rel_pos(win, relative.as_mut_ptr(), relative.len() as i32, h.windows);
+    let mut occupied = length + string_width(relative.as_ptr(), h);
     if load::<i32>(win, w.win_status_height) == 0 && !global { occupied += 1; }
     let column = (*s.ruler_column - (*s.columns - width)).max((width + 1) / 2);
     if column + occupied < width {
         while column + occupied < width && 70 > length + relative_length + 1 {
-            length += (h.write_cell)(buffer.as_mut_ptr().add(length as usize), fill) as i32;
+            length += write_cell(buffer.as_mut_ptr().add(length as usize), fill, h) as i32;
             occupied += 1;
         }
-        (h.bounded_copy)(buffer.as_mut_ptr().add(length as usize), relative.as_ptr(), buffer.len() - length as usize);
+        crate::text::reovim_text_strlcpy(buffer.as_mut_ptr().add(length as usize), relative.as_ptr(), buffer.len() - length as usize);
     }
-    if (h.message_external)() && !part_of_status {
+    if crate::ui::reovim_ui_has(4, (*h.messages).ui) && !part_of_status {
         let length = buffer.iter().position(|&byte| byte == 0).unwrap_or(buffer.len());
         let mut chunk = [
             ApiObject { kind: 2, data: ApiData { integer: attribute as i64 } },
@@ -697,15 +816,15 @@ export!(reovim_redraw_ruler, () -> (), h, {
         let mut byte = 0;
         let mut cells = 0;
         while buffer[byte] != 0 {
-            cells += (h.cluster_cells)(buffer.as_ptr().add(byte));
+            cells += cluster_cells(buffer.as_ptr().add(byte), h);
             if column + cells > width { buffer[byte] = 0; break; }
-            byte += (h.character_length)(buffer.as_ptr().add(byte)) as usize;
+            byte += crate::grapheme::reovim_utfc_ptr2len(buffer.as_ptr().add(byte), (*(*h.messages).mbyte).compose) as usize;
         }
-        (s.line_start)(h.message_view, *s.rows - 1);
+        crate::grid::controller::abi::reovim_grid_grid_line_start((h.message_view).cast(), *s.rows - 1, (*s.messages).grids);
         *h.ruler_column_drawn = offset + column;
-        let printed = (h.put_text)(*h.ruler_column_drawn, buffer.as_ptr(), -1, attribute);
-        (s.line_fill)(*h.ruler_column_drawn + printed, offset + width, fill, attribute);
-        (s.line_flush)();
+        let printed = crate::grid::controller::abi::reovim_grid_grid_line_puts(*h.ruler_column_drawn, buffer.as_ptr(), -1, attribute, (*h.messages).grids);
+        crate::grid::controller::abi::reovim_grid_grid_line_fill(*h.ruler_column_drawn + printed, offset + width, fill, attribute, (*s.messages).grids);
+        crate::grid::controller::abi::reovim_grid_grid_line_flush((*s.messages).grids);
     }
 });
 
@@ -750,7 +869,7 @@ pub unsafe extern "C" fn reovim_stl_postprocess(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        let mut width = (h.string_width)(out);
+        let mut width = string_width(out, h);
         if maximum > 0
             && width > maximum
             && (statuscolumn.is_null() || width > h.maximum_status_width)
@@ -769,22 +888,22 @@ pub unsafe extern "C" fn reovim_stl_postprocess(
                     }
                 }
             }
-            if width - (h.string_width)(truncation) >= maximum {
+            if width - string_width(truncation, h) >= maximum {
                 truncation = out;
                 width = 0;
                 loop {
-                    width += (h.character_cells)(truncation);
+                    width += character_cells(truncation, h);
                     if width >= maximum {
                         break;
                     }
-                    truncation = truncation.add((h.character_length)(truncation) as usize);
+                    truncation = truncation.add(crate::grapheme::reovim_utfc_ptr2len(truncation, (*(*h.messages).mbyte).compose) as usize);
                 }
                 for index in start..*count + start {
                     if (*items.add(index as usize)).start > truncation {
                         for later in index..*count + start {
                             let item = items.add(later as usize);
                             if (*item).kind == 9 {
-                                (h.free)((*item).command.cast());
+                                crate::allocation::reovim_xfree((*item).command.cast(), (*h.messages).allocation);
                                 (*item).command = ptr::null_mut();
                             }
                         }
@@ -799,8 +918,8 @@ pub unsafe extern "C" fn reovim_stl_postprocess(
                 let mut end = out.add(output_length);
                 let mut removed = 0;
                 while width >= maximum {
-                    width -= (h.character_cells)(truncation.add(removed));
-                    removed += (h.character_length)(truncation.add(removed)) as usize;
+                    width -= character_cells(truncation.add(removed), h);
+                    removed += crate::grapheme::reovim_utfc_ptr2len(truncation.add(removed), (*(*h.messages).mbyte).compose) as usize;
                 }
                 let truncation_end = truncation.add(removed);
                 ptr::copy(
@@ -826,12 +945,12 @@ pub unsafe extern "C" fn reovim_stl_postprocess(
                     if width >= maximum {
                         break;
                     }
-                    truncation = truncation.add((h.write_cell)(truncation, fill));
+                    truncation = truncation.add(write_cell(truncation, fill, h));
                 }
             }
             width = maximum;
         } else if width < maximum
-            && output_length + (maximum - width) as usize * (h.cell_length)(fill) + 1 < capacity
+            && output_length + (maximum - width) as usize * crate::grid::controller::abi::reovim_grid_schar_len(fill, (*h.messages).grids) + 1 < capacity
         {
             let mut separator_count = 0;
             for index in start..*count + start {
@@ -849,14 +968,14 @@ pub unsafe extern "C" fn reovim_stl_postprocess(
                     } else {
                         spaces
                     };
-                    let displacement = cells as usize * (h.cell_length)(fill);
+                    let displacement = cells as usize * crate::grid::controller::abi::reovim_grid_schar_len(fill, (*h.messages).grids);
                     let item_index = *separators.add(index);
                     let begin = (*items.add(item_index as usize)).start;
                     let end = begin.add(displacement);
                     ptr::copy(begin, end, byte_length(begin) + 1);
                     let mut pointer = begin;
                     while pointer < end {
-                        pointer = pointer.add((h.write_cell)(pointer, fill));
+                        pointer = pointer.add(write_cell(pointer, fill, h));
                     }
                     for item in item_index + 1..*count + start {
                         let item = items.add(item as usize);
@@ -946,7 +1065,7 @@ pub unsafe extern "C" fn reovim_stl_close_group(
         let h = &*host;
         let mut begin = (*items.add(group as usize)).start;
         **output = 0;
-        let mut length = (h.string_width)(begin) as isize;
+        let mut length = string_width(begin, h) as isize;
         if current > group + 1 && (*items.add(group as usize)).minimum == 0 {
             let mut initial_highlight = 0;
             let mut final_highlight = 0;
@@ -990,8 +1109,8 @@ pub unsafe extern "C" fn reovim_stl_close_group(
         if length > maximum as isize && (*items.add(group as usize)).kind != 7 {
             let mut removed = 0;
             while length >= maximum as isize {
-                length -= (h.character_cells)(begin.add(removed)) as isize;
-                removed += (h.character_length)(begin.add(removed)) as usize;
+                length -= character_cells(begin.add(removed), h) as isize;
+                removed += crate::grapheme::reovim_utfc_ptr2len(begin.add(removed), (*(*h.messages).mbyte).compose) as usize;
             }
             *begin = b'<';
             ptr::copy(
@@ -1006,7 +1125,7 @@ pub unsafe extern "C" fn reovim_stl_close_group(
                 if length >= minimum as isize {
                     break;
                 }
-                *output = (*output).add((h.write_cell)(*output, fill));
+                *output = (*output).add(write_cell(*output, fill, h));
             }
             for index in group + 1..current {
                 let item = items.add(index as usize);
@@ -1018,13 +1137,13 @@ pub unsafe extern "C" fn reovim_stl_close_group(
                     .max(begin);
             }
         } else if minimum.abs() as isize > length {
-            let cell_bytes = (h.cell_length)(fill);
+            let cell_bytes = crate::grid::controller::abi::reovim_grid_schar_len(fill, (*h.messages).grids);
             if minimum < 0 {
                 minimum = -minimum;
                 while length < minimum as isize && (*output).wrapping_add(cell_bytes) <= output_end
                 {
                     length += 1;
-                    *output = (*output).add((h.write_cell)(*output, fill));
+                    *output = (*output).add(write_cell(*output, fill, h));
                 }
             } else {
                 let mut cells = minimum as isize - length;
@@ -1044,7 +1163,7 @@ pub unsafe extern "C" fn reovim_stl_close_group(
                     (*item).start = (*item).start.add(bytes);
                 }
                 while cells > 0 {
-                    begin = begin.add((h.write_cell)(begin, fill));
+                    begin = begin.add(write_cell(begin, fill, h));
                     cells -= 1;
                 }
             }
@@ -1087,7 +1206,7 @@ pub unsafe extern "C" fn reovim_stl_item_prefix(
             *format = (*format).add(1);
         }
         if (**format).is_ascii_digit() {
-            (*prefix).minimum = (h.parse_digits)(format, false, 0);
+            (*prefix).minimum = crate::value::expression::text::reovim_getdigits_int((*h.messages).text, format, false, 0);
         }
         if **format == b'*' {
             let item = items.add(*current as usize);
@@ -1139,7 +1258,7 @@ pub unsafe extern "C" fn reovim_stl_item_prefix(
             (*item).kind = 9;
             (*item).start = output;
             (*item).command = if capture_clicks {
-                (h.duplicate_bytes)(begin, (*format).offset_from(begin) as usize)
+                duplicate_bytes(begin, (*format).offset_from(begin) as usize, h)
             } else {
                 ptr::null_mut()
             };
@@ -1151,7 +1270,7 @@ pub unsafe extern "C" fn reovim_stl_item_prefix(
         if **format == b'.' {
             *format = (*format).add(1);
             if (**format).is_ascii_digit() {
-                (*prefix).maximum = (h.parse_digits)(format, false, 50);
+                (*prefix).maximum = crate::value::expression::text::reovim_getdigits_int((*h.messages).text, format, false, 50);
             }
         }
         (*prefix).minimum = (*prefix).minimum.min(50) * if left { -1 } else { 1 };
@@ -1234,14 +1353,14 @@ pub unsafe extern "C" fn reovim_stl_output_item(
                 }
                 *previous_flag = true;
             }
-            let mut width = (h.string_width)(text);
+            let mut width = string_width(text, h);
             if width > 0 {
                 *previous_item = true;
             }
             if width > v.maximum {
                 while width >= v.maximum {
-                    width -= (h.character_cells)(text);
-                    text = text.add((h.character_length)(text) as usize);
+                    width -= character_cells(text, h);
+                    text = text.add(crate::grapheme::reovim_utfc_ptr2len(text, (*(*h.messages).mbyte).compose) as usize);
                 }
                 if *output >= output_end {
                     return false;
@@ -1255,7 +1374,7 @@ pub unsafe extern "C" fn reovim_stl_output_item(
                         **output = b' ';
                         *output = (*output).add(1);
                     } else {
-                        *output = (*output).add((h.write_cell)(*output, fill));
+                        *output = (*output).add(write_cell(*output, fill, h));
                     }
                     width += 1;
                 }
@@ -1276,7 +1395,7 @@ pub unsafe extern "C" fn reovim_stl_output_item(
                     && *text == b' '
                     && (!(*text.add(1)).is_ascii_digit() || fill != b'-' as u32)
                 {
-                    *output = (*output).add((h.write_cell)(*output, fill));
+                    *output = (*output).add(write_cell(*output, fill, h));
                 } else {
                     **output = *text;
                     *output = (*output).add(1);
@@ -1290,7 +1409,7 @@ pub unsafe extern "C" fn reovim_stl_output_item(
                 (*item).minimum = 0;
             }
             while width < minimum && *output < output_end {
-                *output = (*output).add((h.write_cell)(*output, fill));
+                *output = (*output).add(write_cell(*output, fill, h));
                 width += 1;
             }
         } else if v.number >= 0 {
@@ -1338,7 +1457,7 @@ pub unsafe extern "C" fn reovim_stl_output_item(
                 format[length] = b'>';
                 format[length + 1] = b'%';
                 format[length + 2] = base_character;
-                (h.format_number)(
+                format_number(
                     *output,
                     capacity,
                     format.as_ptr(),
@@ -1346,9 +1465,10 @@ pub unsafe extern "C" fn reovim_stl_output_item(
                     number,
                     exponent,
                     true,
+                    h,
                 )
             } else {
-                (h.format_number)(
+                format_number(
                     *output,
                     capacity,
                     format.as_ptr(),
@@ -1356,6 +1476,7 @@ pub unsafe extern "C" fn reovim_stl_output_item(
                     number,
                     0,
                     false,
+                    h,
                 )
             };
             *output = (*output).add(written);
@@ -1366,7 +1487,7 @@ pub unsafe extern "C" fn reovim_stl_output_item(
             *previous_flag = false;
         }
         if v.option == b'{' {
-            (h.free)(v.text.cast());
+            crate::allocation::reovim_xfree(v.text.cast(), (*h.messages).allocation);
         }
         *current += 1;
         if v.left_number {
@@ -1427,10 +1548,10 @@ pub unsafe extern "C" fn reovim_stl_expression(
             **output = 0;
         }
         *output = begin;
-        (h.format_count)(temporary, 70, load::<i32>(*w.current_buf, w.buf_number));
-        (h.set_string_variable)(c"g:actual_curbuf".as_ptr().cast(), temporary);
-        (h.format_count)(temporary, 70, load::<i32>(*w.current_win, w.win_handle));
-        (h.set_string_variable)(c"g:actual_curwin".as_ptr().cast(), temporary);
+        format_count(temporary, 70, load::<i32>(*w.current_buf, w.buf_number), h);
+        crate::value::expression::evaluator::vars::reovim_vars_internal_string(c"g:actual_curbuf".as_ptr().cast(), temporary, (*h.messages).vars);
+        format_count(temporary, 70, load::<i32>(*w.current_win, w.win_handle), h);
+        crate::value::expression::evaluator::vars::reovim_vars_internal_string(c"g:actual_curwin".as_ptr().cast(), temporary, (*h.messages).vars);
         let saved_buffer = *w.current_buf;
         let saved_window = *w.current_win;
         let saved_visual = *w.visual_active;
@@ -1439,12 +1560,12 @@ pub unsafe extern "C" fn reovim_stl_expression(
         if *w.current_win != saved_window {
             *w.visual_active = false;
         }
-        *text = (h.evaluate_string)(*output, sandbox, false);
+        *text = crate::value::expression::evaluator::parser::reovim_eval_to_string_safe((*(*h.messages).vars).evaluator, *output, sandbox, false);
         *w.current_win = saved_window;
         *w.current_buf = saved_buffer;
         *w.visual_active = saved_visual;
-        (h.unlet_variable)(c"g:actual_curbuf".as_ptr().cast(), 15, true);
-        (h.unlet_variable)(c"g:actual_curwin".as_ptr().cast(), 15, true);
+        crate::value::expression::evaluator::parser::reovim_do_unlet((*(*h.messages).vars).evaluator, c"g:actual_curbuf".as_ptr().cast(), 15, true);
+        crate::value::expression::evaluator::parser::reovim_do_unlet((*(*h.messages).vars).evaluator, c"g:actual_curwin".as_ptr().cast(), 15, true);
         if !(*text).is_null() && **text != 0 {
             let mut digits = *text;
             while (*digits).is_ascii_digit() {
@@ -1452,7 +1573,7 @@ pub unsafe extern "C" fn reovim_stl_expression(
             }
             if *digits == 0 {
                 *number = (h.atoi)(*text);
-                (h.free)((*text).cast());
+                crate::allocation::reovim_xfree((*text).cast(), (*h.messages).allocation);
                 *text = ptr::null_mut();
                 *flag = false;
             }
@@ -1472,7 +1593,7 @@ pub unsafe extern "C" fn reovim_stl_expression(
             let parsed = block_start.offset_from(*used_format) as usize;
             let text_length = byte_length(*text);
             let format_length = byte_length(*format);
-            let new_format = (h.malloc)(parsed + text_length + format_length + 3).cast::<u8>();
+            let new_format = crate::allocation::reovim_xmalloc(parsed + text_length + format_length + 3, (*h.messages).allocation).cast::<u8>();
             ptr::copy_nonoverlapping(*used_format, new_format, parsed);
             ptr::copy_nonoverlapping(*text, new_format.add(parsed), text_length);
             let end = new_format.add(parsed + text_length);
@@ -1481,9 +1602,9 @@ pub unsafe extern "C" fn reovim_stl_expression(
             ptr::copy_nonoverlapping(*format, end.add(2), format_length);
             *end.add(2 + format_length) = 0;
             if *used_format != original_format {
-                (h.free)((*used_format).cast());
+                crate::allocation::reovim_xfree((*used_format).cast(), (*h.messages).allocation);
             }
-            (h.free)((*text).cast());
+            crate::allocation::reovim_xfree((*text).cast(), (*h.messages).allocation);
             *text = ptr::null_mut();
             *used_format = new_format;
             *format = new_format.add(parsed);
@@ -1521,9 +1642,9 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
         match v.option {
             b'f' | b'F' | b't' => {
                 v.fillable = false;
-                let special = (h.special_name)(buffer);
+                let special = crate::value::window::reovim_buf_spname(buffer, h.windows);
                 if !special.is_null() {
-                    (h.bounded_copy)(h.name_buffer, special, h.name_capacity);
+                    crate::text::reovim_text_strlcpy(h.name_buffer, special, h.name_capacity);
                 } else {
                     let name = load::<*const u8>(
                         buffer,
@@ -1535,9 +1656,9 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
                     );
                     (h.home_replace)(buffer, name, h.name_buffer, h.name_capacity, true);
                 }
-                (h.translate_characters)(h.name_buffer, h.name_capacity as i32);
+                crate::value::expression::text::reovim_trans_characters((*h.messages).text, h.name_buffer, h.name_capacity as i32);
                 v.text = if v.option == b't' {
-                    (h.path_tail)(h.name_buffer)
+                    crate::paths::reovim_path_tail(h.name_buffer, h.path_flags, h.path_alpha)
                 } else {
                     h.name_buffer
                 };
@@ -1571,13 +1692,13 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
                 )
             }
             b'P' => {
-                (h.relative_position)(win, temporary, 70);
+                crate::value::window::reovim_get_rel_pos(win, temporary, 70, h.windows);
                 v.text = temporary;
             }
             b'S' => {
                 if *screen.showcmd != 0
                     && (option_index == h.invalid_option
-                        || (h.find_option)(*screen.showcmd_location) == option_index)
+                        || crate::options::lookup::reovim_find_option(*screen.showcmd_location) == option_index)
                 {
                     v.text = h.showcmd_buffer.cast_mut();
                 }
@@ -1592,7 +1713,7 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
             }
             b'k' => {
                 v.fillable = false;
-                if (h.keymap)(win, temporary, 70) > 0 {
+                if crate::input::digraph::reovim_get_keymap_str(win, c"<%s>".as_ptr().cast_mut().cast(), temporary, 70, h.digraph) > 0 {
                     v.text = temporary;
                 }
             }
@@ -1602,7 +1723,7 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
                 if v.option == b'O' {
                     v.base = 16;
                 }
-                let offset = (h.line_offset)(buffer, *cursor);
+                let offset = crate::storage::memline::reovim_ml_find_offset(buffer, *cursor, ptr::null_mut(), false, (*h.storage_buffer).memline);
                 v.number = if load::<i32>(buffer, h.buffer_memline_flags) & 1 != 0 || offset < 0 {
                     0
                 } else {
@@ -1622,7 +1743,7 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
                 v.number = byte_value;
                 if v.number == 10 {
                     v.number = 0;
-                } else if v.number == 13 && (h.file_format)(buffer) == 2 {
+                } else if v.number == 13 && crate::options::reovim_get_fileformat(buffer, (*h.messages).options) == 2 {
                     v.number = 10;
                 }
             }
@@ -1683,7 +1804,7 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
                 }
             }
             b'q' => {
-                if (h.quickfix)(buffer) {
+                if crate::storage::buffer::reovim_buffer_type(buffer, 2, h.storage_buffer) {
                     v.text =
                         (h.quickfix_name)(!load::<*mut c_void>(win, w.win_llist_ref).is_null());
                 }
@@ -1752,18 +1873,18 @@ pub unsafe extern "C" fn reovim_stl_special_value(
             if !column.is_null()
                 && (load::<i32>(win, w.win_number) != 0
                     || load::<i32>(win, w.win_relativenumber) != 0)
-                && (h.get_variable)(h.virtual_line_variable) == 0
+                && crate::value::expression::evaluator::vars::reovim_vars_get_number(h.virtual_line_variable, (*h.messages).vars) == 0
             {
                 if load::<i32>(win, screen.win_max_sign_width) == -2
                     && (*(*column).signs).text[0] != 0
                 {
                     draw_sign = true;
                 } else {
-                    let relative = (h.get_variable)(h.relative_line_variable) as i32;
+                    let relative = crate::value::expression::evaluator::vars::reovim_vars_get_number(h.relative_line_variable, (*h.messages).vars) as i32;
                     let number = load::<i32>(win, w.win_number) != 0;
                     let relative_number = load::<i32>(win, w.win_relativenumber) != 0;
                     v.number = if !relative_number || (number && relative == 0) {
-                        (h.get_variable)(h.line_variable) as i32
+                        crate::value::expression::evaluator::vars::reovim_vars_get_number(h.line_variable, (*h.messages).vars) as i32
                     } else {
                         relative
                     };
@@ -1806,7 +1927,7 @@ pub unsafe extern "C" fn reovim_stl_special_value(
             return;
         }
         v.fold_sign = *current;
-        *line_number = (h.get_variable)(h.line_variable) as i32;
+        *line_number = crate::value::expression::evaluator::vars::reovim_vars_get_number(h.line_variable, (*h.messages).vars) as i32;
         if fold_width > 0 {
             let mut folds = [0u32; 9];
             crate::drawline::reovim_fill_foldcolumn(
@@ -1815,7 +1936,7 @@ pub unsafe extern "C" fn reovim_stl_special_value(
                 (*column).line,
                 0,
                 fold_width,
-                (h.get_variable)(h.virtual_line_variable) < 0,
+                crate::value::expression::evaluator::vars::reovim_vars_get_number(h.virtual_line_variable, (*h.messages).vars) < 0,
                 ptr::null_mut(),
                 (*column).fold_columns.as_mut_ptr(),
                 folds.as_mut_ptr(),
@@ -1829,7 +1950,7 @@ pub unsafe extern "C" fn reovim_stl_special_value(
                 };
             let mut length = 0;
             for index in 0..fold_width {
-                length += (h.write_cell)(temporary.add(length), folds[index as usize]);
+                length += write_cell(temporary.add(length), folds[index as usize], h);
             }
         }
         let mut length = 0;
@@ -1840,8 +1961,8 @@ pub unsafe extern "C" fn reovim_stl_special_value(
                 let sign = (*column).signs.add(index as usize);
                 let mut text = (*sign).text;
                 let highlight = (*sign).highlight;
-                if text[0] != 0 && (h.get_variable)(h.virtual_line_variable) == 0 {
-                    length += (h.sign_text)(temporary.add(length), text.as_mut_ptr());
+                if text[0] != 0 && crate::value::expression::evaluator::vars::reovim_vars_get_number(h.virtual_line_variable, (*h.messages).vars) == 0 {
+                    length += crate::signs::abi::reovim_sign_describe_sign_text(temporary.add(length), text.as_mut_ptr(), h.signs);
                     (*item).minimum = -if (*column).sign_cursorline != 0 {
                         (*column).sign_cursorline
                     } else {
@@ -1882,9 +2003,9 @@ unsafe fn allocate_builder(h: &StatusHost, grow: bool) {
         };
         let allocate = |pointer: *mut c_void, size: usize| {
             if grow {
-                (h.realloc)(pointer, size)
+                crate::allocation::reovim_xrealloc(pointer, size, (*h.messages).allocation)
             } else {
-                (h.malloc)(size)
+                crate::allocation::reovim_xmalloc(size, (*h.messages).allocation)
             }
         };
         (*state).items = allocate(
@@ -1930,12 +2051,12 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
     let saved_errors = *h.message_error_count;
     if *screen.updating_screen { *h.redraw_forbidden = true; }
     if (*state).items.is_null() { allocate_builder(h, false); }
-    let sandbox = option != h.invalid_option && (h.insecure_option)(win, option, scope);
+    let sandbox = option != h.invalid_option && (crate::options::reovim_was_set_insecurely(win, option, scope, (*h.messages).options) != 0);
     if *format == b'%' && *format.add(1) == b'!' {
-        (h.set_window_id)(load::<i32>(win, w.win_handle) as i64);
-        used_format = (h.evaluate_string)(format.add(2), sandbox, false);
+        set_window_id(load::<i32>(win, w.win_handle) as i64, h);
+        used_format = crate::value::expression::evaluator::parser::reovim_eval_to_string_safe((*(*h.messages).vars).evaluator, format.add(2), sandbox, false);
         if used_format.is_null() { used_format = format; }
-        (h.unlet_variable)(c"g:statusline_winid".as_ptr().cast(), c"g:statusline_winid".to_bytes().len(), true);
+        crate::value::expression::evaluator::parser::reovim_do_unlet((*(*h.messages).vars).evaluator, c"g:statusline_winid".as_ptr().cast(), c"g:statusline_winid".to_bytes().len(), true);
     }
     let fill = if fill == 0 { u32::from_ne_bytes([b' ', 0, 0, 0]) } else { fill };
     let mut line_number = *field::<i32>(win, w.win_cursor);
@@ -1949,7 +2070,7 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
     let cursor = field::<i32>(win, w.win_cursor);
     let byte_value = if *cursor.add(1) > length {
         *cursor.add(1) = length; *cursor.add(2) = 0; 0
-    } else { (screen.text_char)(line.add(*cursor.add(1) as usize)) };
+    } else { crate::utf8::reovim_utf_ptr2char(line.add(*cursor.add(1) as usize)) };
     let mut group_depth = 0;
     let mut evaluation_depth = 0;
     let evaluation_start = (*state).current;
@@ -2019,12 +2140,12 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
     let output_length = output.offset_from(out) as usize;
     let mut count = (*state).current - evaluation_start;
     (*state).current = evaluation_start;
-    if used_format != format { (h.free)(used_format.cast()); }
+    if used_format != format { crate::allocation::reovim_xfree(used_format.cast(), (*h.messages).allocation); }
     let width = reovim_stl_postprocess(out, capacity, output_length, maximum, fill,
         statuscolumn, (*state).items, evaluation_start, &mut count, (*state).highlights,
         highlights, highlight_length, (*state).clicks, clicks, (*state).separators, h);
     *h.redraw_forbidden = saved_forbidden;
-    if option != h.invalid_option && *h.message_error_count > saved_errors { (h.reset_option)(option, scope); }
+    if option != h.invalid_option && *h.message_error_count > saved_errors { reset_option(option, scope, h); }
     *h.typed_key = saved_typed_key;
     width
 });
@@ -2055,17 +2176,7 @@ pub unsafe extern "C" fn reovim_render_layout_statushost(
         core::mem::offset_of!(StatusHost, active_highlight),
         core::mem::offset_of!(StatusHost, inactive_highlight),
         core::mem::offset_of!(StatusHost, separator_highlight),
-        core::mem::offset_of!(StatusHost, wildmenu_external),
-        core::mem::offset_of!(StatusHost, special_name),
         core::mem::offset_of!(StatusHost, home_replace),
-        core::mem::offset_of!(StatusHost, translate_characters),
-        core::mem::offset_of!(StatusHost, bounded_copy),
-        core::mem::offset_of!(StatusHost, free),
-        core::mem::offset_of!(StatusHost, calloc),
-        core::mem::offset_of!(StatusHost, text_width),
-        core::mem::offset_of!(StatusHost, redraw_custom),
-        core::mem::offset_of!(StatusHost, duplicate),
-        core::mem::offset_of!(StatusHost, set_variable),
         core::mem::offset_of!(StatusHost, virtual_line_variable),
         core::mem::offset_of!(StatusHost, line_variable),
         core::mem::offset_of!(StatusHost, relative_line_variable),
@@ -2080,74 +2191,39 @@ pub unsafe extern "C" fn reovim_render_layout_statushost(
         core::mem::offset_of!(StatusHost, option_indices),
         core::mem::offset_of!(StatusHost, groups),
         core::mem::offset_of!(StatusHost, message_view),
-        core::mem::offset_of!(StatusHost, adjust_grid),
-        core::mem::offset_of!(StatusHost, start_grid),
-        core::mem::offset_of!(StatusHost, put_text),
-        core::mem::offset_of!(StatusHost, translate),
         core::mem::offset_of!(StatusHost, global_attribute),
-        core::mem::offset_of!(StatusHost, group_attribute),
-        core::mem::offset_of!(StatusHost, combine),
         core::mem::offset_of!(StatusHost, atoi),
         core::mem::offset_of!(StatusHost, ruler_event),
         core::mem::offset_of!(StatusHost, builder),
         core::mem::offset_of!(StatusHost, redraw_forbidden),
         core::mem::offset_of!(StatusHost, typed_key),
         core::mem::offset_of!(StatusHost, message_error_count),
-        core::mem::offset_of!(StatusHost, realloc),
-        core::mem::offset_of!(StatusHost, insecure_option),
-        core::mem::offset_of!(StatusHost, set_window_id),
-        core::mem::offset_of!(StatusHost, reset_option),
         core::mem::offset_of!(StatusHost, lines),
-        core::mem::offset_of!(StatusHost, get_variable),
-        core::mem::offset_of!(StatusHost, sign_text),
         core::mem::offset_of!(StatusHost, buffer_fullname),
         core::mem::offset_of!(StatusHost, invalid_option),
-        core::mem::offset_of!(StatusHost, find_option),
-        core::mem::offset_of!(StatusHost, path_tail),
-        core::mem::offset_of!(StatusHost, keymap),
-        core::mem::offset_of!(StatusHost, line_offset),
-        core::mem::offset_of!(StatusHost, file_format),
-        core::mem::offset_of!(StatusHost, quickfix),
         core::mem::offset_of!(StatusHost, quickfix_name),
         core::mem::offset_of!(StatusHost, translate_message),
         core::mem::offset_of!(StatusHost, uppercase),
-        core::mem::offset_of!(StatusHost, malloc),
-        core::mem::offset_of!(StatusHost, set_string_variable),
-        core::mem::offset_of!(StatusHost, unlet_variable),
-        core::mem::offset_of!(StatusHost, evaluate_string),
-        core::mem::offset_of!(StatusHost, format_number),
         core::mem::offset_of!(StatusHost, allowed_items),
-        core::mem::offset_of!(StatusHost, parse_digits),
-        core::mem::offset_of!(StatusHost, duplicate_bytes),
         core::mem::offset_of!(StatusHost, maximum_status_width),
-        core::mem::offset_of!(StatusHost, cell_length),
         core::mem::offset_of!(StatusHost, ruler_column_drawn),
         core::mem::offset_of!(StatusHost, list_tab_character),
         core::mem::offset_of!(StatusHost, buffer_memline_flags),
-        core::mem::offset_of!(StatusHost, message_external),
         core::mem::offset_of!(StatusHost, autocmd_window),
-        core::mem::offset_of!(StatusHost, clear_message_end),
-        core::mem::offset_of!(StatusHost, virtual_column),
-        core::mem::offset_of!(StatusHost, format_line),
-        core::mem::offset_of!(StatusHost, print_column),
-        core::mem::offset_of!(StatusHost, relative_position),
-        core::mem::offset_of!(StatusHost, write_cell),
-        core::mem::offset_of!(StatusHost, cluster_cells),
         core::mem::offset_of!(StatusHost, redraw_tabline),
         core::mem::offset_of!(StatusHost, terminal_colors),
         core::mem::offset_of!(StatusHost, tab_groups),
         core::mem::offset_of!(StatusHost, showcmd_buffer),
-        core::mem::offset_of!(StatusHost, tabline_external),
-        core::mem::offset_of!(StatusHost, tabline_height),
-        core::mem::offset_of!(StatusHost, format_count),
-        core::mem::offset_of!(StatusHost, shorten_directory),
-        core::mem::offset_of!(StatusHost, string_width),
-        core::mem::offset_of!(StatusHost, character_cells),
-        core::mem::offset_of!(StatusHost, character_length),
         core::mem::offset_of!(StatusHost, make_dict),
-        core::mem::offset_of!(StatusHost, finish_arena),
+        core::mem::offset_of!(StatusHost, storage_buffer),
+        core::mem::offset_of!(StatusHost, digraph),
+        core::mem::offset_of!(StatusHost, path_flags),
+        core::mem::offset_of!(StatusHost, path_alpha),
+        core::mem::offset_of!(StatusHost, error_script_id),
+        core::mem::offset_of!(StatusHost, line_number_format),
+        core::mem::offset_of!(StatusHost, messages),
+        core::mem::offset_of!(StatusHost, signs),
         core::mem::offset_of!(StatusHost, tabline_event),
-        core::mem::offset_of!(StatusHost, build),
     ];
     if capacity >= values.len() {
         unsafe {
@@ -2362,4 +2438,9 @@ pub unsafe extern "C" fn reovim_render_layout_statuscolumn(
         }
     }
     values.len()
+}
+
+impl StatusHost {
+    #[inline]
+    pub(crate) unsafe fn virtual_column(&self, a0: *mut c_void, a1: *mut i32) { unsafe { let w=&*self.windows;let pos=a0.cast::<u8>().add(w.win_cursor).cast();crate::cursor::plines::reovim_getvvcol(a0,pos,core::ptr::null_mut(),a1,core::ptr::null_mut(),(*(*(*self.windows).mouse).viewport).text) } }
 }

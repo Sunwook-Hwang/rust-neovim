@@ -1,7 +1,44 @@
 //! Expression evaluation keeps C storage and services but owns parsing/control in Rust.
 //! Calls and C-owned mutable state remain on Neovim's main thread.
 use super::*;
+pub mod buffer_builtins;
+pub mod capture;
+pub mod channel_builtins;
+pub mod completion;
+pub mod context_builtins;
+pub mod cursor;
+pub mod datetime;
+pub mod debugger;
+pub mod environment;
+pub mod features;
+pub mod gc;
+pub mod input_builtins;
+pub mod iteration;
+pub mod job_environment;
+pub mod job_start;
+pub mod lifecycle;
+pub mod lvalue;
+pub mod message;
 pub mod parser;
+pub mod position;
+pub mod prompt;
+pub mod provider;
+pub mod region_builtins;
+pub mod registers;
+pub mod remaining_builtins;
+pub mod rpc_builtins;
+pub mod screen_builtins;
+pub mod search_builtins;
+pub mod services;
+pub mod spell_builtins;
+pub mod syntax_builtins;
+pub mod system;
+pub mod text_builtins;
+pub mod timer;
+pub mod userfunc;
+pub mod vars;
+pub mod viewport_builtins;
+pub mod wait_builtin;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct EvalArg {
@@ -22,11 +59,12 @@ impl EvalArg {
 }
 #[repr(C)]
 pub struct EvaluatorHost {
+    pub(crate) window_owner: *const crate::value::window::WindowHost,
     continuation: *const parser::ContinuationHost,
-    expression: *const ExpressionHost,
+    pub(crate) expression: *const ExpressionHost,
     compat_table: *mut HashTable,
-    global_dict: *mut Dict,
-    vim_dict: *mut Dict,
+    pub(crate) global_dict: *mut Dict,
+    pub(crate) vim_dict: *mut Dict,
     scope_dict: unsafe extern "C" fn(i32) -> *mut Dict,
     scope_item: unsafe extern "C" fn(i32) -> *mut DictItem,
     script_id: *mut i32,
@@ -88,7 +126,7 @@ pub struct EvaluatorHost {
     eval_string: unsafe extern "C" fn(*mut *mut u8, *mut Value, bool, bool) -> i32,
     interp_expr: unsafe extern "C" fn(*mut u8, *mut GArray, bool) -> *mut u8,
     script_name_prefix: unsafe extern "C" fn(*const u8) -> i32,
-    set_ref_item: unsafe extern "C" fn(*mut Value, i32, *mut *mut c_void, *mut *mut c_void) -> bool,
+    pub(crate) gc: *const gc::GcHost,
     double_semicolon: *const u8,
     invarg: *const u8,
     callback_depth: *mut i32,
@@ -167,11 +205,10 @@ pub struct EvaluatorHost {
     last_tab: *mut *mut c_void,
     first_window: *mut *mut c_void,
     value_buffer: unsafe extern "C" fn(*const Value, bool) -> *mut c_void,
-    find_tab: unsafe extern "C" fn(i32) -> *mut c_void,
+
     find_window: unsafe extern "C" fn(*const Value, *mut c_void) -> *mut c_void,
     first_tab_window: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-    valid_tab: unsafe extern "C" fn(*mut c_void) -> bool,
-    goto_tab: unsafe extern "C" fn(*mut c_void, bool, bool),
+
     prepare_buffer: unsafe extern "C" fn(*mut AutoCommandSave, *mut c_void),
     restore_buffer: unsafe extern "C" fn(*mut AutoCommandSave),
     switch_window: unsafe extern "C" fn(*mut WindowSwitch, *mut c_void, *mut c_void, bool) -> i32,
@@ -915,7 +952,8 @@ evaluation!(eval_env_var, reovim_eval_env_var, (e: *const EvaluatorHost, arg: *m
 evaluation!(eval_number, reovim_eval_number, (e: *const EvaluatorHost, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, want_string: bool) -> i32, {
     // SAFETY: strict float grammar and blob hex pairs preserve failure/advance semantics.
     unsafe {
-        let mut p = digits((*arg).add(1));
+        // Float lookahead is unused when concatenation requires an integer.
+        let mut p = if want_string { *arg } else { digits((*arg).add(1)) };
         let mut floating = false;
         if !want_string && *p == b'.' && (*p.add(1)).is_ascii_digit() {
             floating = true;
@@ -985,7 +1023,7 @@ evaluation!(eval_number, reovim_eval_number, (e: *const EvaluatorHost, arg: *mut
                 blob_set_ret(ret, blob);
             }
             *arg = p;
-        } else if matches!(**arg, b'1'..=b'9')
+        } else if (**arg).is_ascii_digit()
             && !(*(*arg).add(1)).is_ascii_alphanumeric()
             && *(*arg).add(1) != b'\''
         {
@@ -1076,17 +1114,17 @@ evaluation!(typval2string, reovim_typval2string, (e: *const EvaluatorHost, tv: *
 #[repr(C)]
 pub struct FuncExec {
     argv_func: Option<unsafe extern "C" fn(i32, *mut Value, i32, *mut c_void) -> i32>,
-    firstline: i32,
-    lastline: i32,
+    pub(crate) firstline: i32,
+    pub(crate) lastline: i32,
     doesrange: *mut bool,
     evaluate: bool,
-    partial: *mut Partial,
-    selfdict: *mut Dict,
+    pub(crate) partial: *mut Partial,
+    pub(crate) selfdict: *mut Dict,
     basetv: *mut Value,
     found_var: bool,
 }
 impl FuncExec {
-    const fn evaluated() -> Self {
+    pub(crate) const fn evaluated() -> Self {
         Self {
             argv_func: None,
             firstline: 0,
@@ -2376,6 +2414,24 @@ evaluation!(find_name_end, reovim_find_name_end, (e: *const EvaluatorHost, arg: 
 unsafe fn plain_name_length(start: *const u8) -> Option<usize> {
     // SAFETY: scan only ASCII names; Unicode and curly expansion keep the full parser.
     unsafe {
+        // The fixed v:val/v:key names dominate map/filter expression parsing.
+        // Short-circuit byte checks stay inside the terminated input; suffixes
+        // needing a longer name or Unicode/curly parsing keep the general path.
+        if *start == b'v' && *start.add(1) == b':' {
+            let fixed = (*start.add(2) == b'v' && *start.add(3) == b'a' && *start.add(4) == b'l')
+                || (*start.add(2) == b'k' && *start.add(3) == b'e' && *start.add(4) == b'y');
+            if fixed {
+                let next = *start.add(5);
+                if next < 128
+                    && next != b'{'
+                    && !next.is_ascii_alphanumeric()
+                    && !matches!(next, b'_' | b'#')
+                {
+                    return Some(5);
+                }
+            }
+        }
+
         if !(*start).is_ascii_alphabetic() && *start != b'_' {
             return None;
         }
@@ -2558,13 +2614,13 @@ evaluation!(get_copyID, reovim_get_copyID, (_e: *const EvaluatorHost) -> i32, {
 });
 #[repr(C)]
 pub struct CallbackReader {
-    callback: Callback,
-    dict: *mut Dict,
-    buffer: GArray,
-    eof: bool,
-    buffered: bool,
-    forward_error: bool,
-    kind: *const u8,
+    pub(crate) callback: Callback,
+    pub(crate) dict: *mut Dict,
+    pub(crate) buffer: GArray,
+    pub(crate) eof: bool,
+    pub(crate) buffered: bool,
+    pub(crate) forward_error: bool,
+    pub(crate) kind: *const u8,
 }
 evaluation!(set_ref_in_callback, reovim_set_ref_in_callback, (e: *const EvaluatorHost, callback: *mut Callback, copy_id: i32, hash_stack: *mut *mut c_void, list_stack: *mut *mut c_void) -> bool, {
     // SAFETY: only partial callbacks carry a GC value; Lua remains the original impossible branch.
@@ -2575,7 +2631,7 @@ evaluation!(set_ref_in_callback, reovim_set_ref_in_callback, (e: *const Evaluato
                 let mut tv = core::mem::MaybeUninit::<Value>::uninit();
                 (*tv.as_mut_ptr()).kind = PARTIAL;
                 (*tv.as_mut_ptr()).data.pointer = (*callback).data.pointer;
-                (e.set_ref_item)(tv.as_mut_ptr(), copy_id, hash_stack, list_stack)
+                gc::reovim_gc_item(e.gc, tv.as_mut_ptr(), copy_id, hash_stack.cast(), list_stack.cast())
             }
             _ => std::process::abort(),
         }
@@ -2599,7 +2655,7 @@ evaluation!(set_ref_in_callback_reader, reovim_set_ref_in_callback_reader, (e: *
             let mut tv = core::mem::MaybeUninit::<Value>::uninit();
             (*tv.as_mut_ptr()).kind = DICT;
             (*tv.as_mut_ptr()).data.dict = (*reader).dict;
-            (e.set_ref_item)(tv.as_mut_ptr(), copy_id, hash_stack, list_stack)
+            gc::reovim_gc_item(e.gc, tv.as_mut_ptr(), copy_id, hash_stack.cast(), list_stack.cast())
         }
     }
 });
@@ -2665,13 +2721,19 @@ evaluation!(callback_call, reovim_callback_call, (e: *const EvaluatorHost, callb
         }
         let partial;
         let mut name;
+        let mut name_len = -1;
         match (*callback).kind {
             1 => {
                 name = (*callback).data.pointer.cast::<u8>();
-                let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
-                if bytes.starts_with(b"v:lua.") {
+                // Stop on the first mismatch, including NUL; no full-name scan.
+                if b"v:lua."
+                    .iter()
+                    .enumerate()
+                    .all(|(i, &byte)| *name.add(i) == byte)
+                {
                     name = name.add(6);
-                    if parser::check_luafunc_name(e, name, false) == 0 {
+                    name_len = parser::check_luafunc_name(e, name, false);
+                    if name_len == 0 {
                         return false;
                     }
                     partial = (e.lua_partial)();
@@ -2695,7 +2757,7 @@ evaluation!(callback_call, reovim_callback_call, (e: *const EvaluatorHost, callb
             ..FuncExec::evaluated()
         };
         *e.callback_depth += 1;
-        let result = (e.call_func)(name, -1, ret, argc, argv, &mut call);
+        let result = (e.call_func)(name, name_len, ret, argc, argv, &mut call);
         *e.callback_depth -= 1;
         result != 0
     }
@@ -2704,10 +2766,9 @@ evaluation!(call_vim_function, reovim_call_vim_function, (e: *const EvaluatorHos
     // SAFETY: invalid Lua names follow C's cleanup path; dispatch initializes result before any evaluation.
     unsafe {
         let mut name = name;
-        let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
-        let mut len = bytes.len() as i32;
+        let len;
         let mut partial = ptr::null_mut();
-        if bytes.starts_with(b"v:lua.") {
+        if b"v:lua.".iter().enumerate().all(|(i, &byte)| *name.add(i) == byte) {
             name = name.add(6);
             len = parser::check_luafunc_name(e, name, false);
             if len == 0 {
@@ -2715,6 +2776,8 @@ evaluation!(call_vim_function, reovim_call_vim_function, (e: *const EvaluatorHos
                 return 0;
             }
             partial = (e.lua_partial)();
+        } else {
+            len = garray::string_len(name) as i32;
         }
         (*ret).kind = UNKNOWN;
         let line = (e.cursor_line)();
@@ -3255,6 +3318,7 @@ evaluation!(f_luaeval, reovim_f_luaeval, (e: *const EvaluatorHost, args: *mut Va
     }
 });
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Position {
     line: i32,
     column: i32,
@@ -3645,21 +3709,21 @@ evaluation!(set_option_from_tv, reovim_set_option_from_tv, (e: *const EvaluatorH
 });
 #[repr(C)]
 pub struct BufferReference {
-    buffer: *mut c_void,
-    number: i32,
-    free_count: i32,
+    pub(crate) buffer: *mut c_void,
+    pub(crate) number: i32,
+    pub(crate) free_count: i32,
 }
 #[repr(C)]
 pub struct AutoCommandSave {
-    window_index: i32,
-    window_handle: i32,
-    new_window: i32,
-    previous_window: i32,
-    buffer: BufferReference,
-    tab_dir: *mut u8,
-    global_dir: *mut u8,
-    visual: bool,
-    prompt: i32,
+    pub(crate) window_index: i32,
+    pub(crate) window_handle: i32,
+    pub(crate) new_window: i32,
+    pub(crate) previous_window: i32,
+    pub(crate) buffer: BufferReference,
+    pub(crate) tab_dir: *mut u8,
+    pub(crate) global_dir: *mut u8,
+    pub(crate) visual: bool,
+    pub(crate) prompt: i32,
 }
 #[repr(C)]
 pub struct WindowSwitch {
@@ -3712,7 +3776,7 @@ evaluation!(f_settabvar, reovim_f_settabvar, (e: *const EvaluatorHost, args: *mu
         if (e.secure)() {
             return;
         }
-        let tab = (e.find_tab)(value_number(e.values(), args, ptr::null_mut()) as i32);
+        let tab = e.find_tab(value_number(e.values(), args, ptr::null_mut()) as i32);
         let mut buf = [0u8; 65];
         let name = value_string(e.values(), args.add(1), buf.as_mut_ptr());
         if name.is_null() || tab.is_null() {
@@ -3720,11 +3784,11 @@ evaluation!(f_settabvar, reovim_f_settabvar, (e: *const EvaluatorHost, args: *mu
         }
         let original = *e.current_tab;
         let last = *e.last_tab;
-        (e.goto_tab)(tab, false, false);
+        e.goto_tab(tab, false, false);
         set_scoped_variable(e, b't', name, args.add(2));
-        if (e.valid_tab)(original) {
-            (e.goto_tab)(original, false, false);
-            if (e.valid_tab)(last) {
+        if e.valid_tab(original) {
+            e.goto_tab(original, false, false);
+            if e.valid_tab(last) {
                 *e.last_tab = last;
             }
         }
@@ -3737,7 +3801,7 @@ evaluation!(setwinvar, reovim_setwinvar, (e: *const EvaluatorHost, args: *mut Va
             return;
         }
         let tab = if offset == 1 {
-            (e.find_tab)(value_number(e.values(), args, ptr::null_mut()) as i32)
+            e.find_tab(value_number(e.values(), args, ptr::null_mut()) as i32)
         } else {
             *e.current_tab
         };
@@ -3838,7 +3902,7 @@ evaluation!(getwinvar, reovim_getwinvar, (e: *const EvaluatorHost, args: *mut Va
     // SAFETY: target resolution retains C's tab-number narrowing and checked name conversion.
     unsafe {
         let tab = if offset == 1 {
-            (e.find_tab)(value_number(e.values(), args, ptr::null_mut()) as i32)
+            e.find_tab(value_number(e.values(), args, ptr::null_mut()) as i32)
         } else {
             *e.current_tab
         };
@@ -3862,7 +3926,7 @@ evaluation!(f_gettabvar, reovim_f_gettabvar, (e: *const EvaluatorHost, args: *mu
     unsafe {
         let mut buf = [0u8; 65];
         let name = value_string(e.values(), args.add(1), buf.as_mut_ptr());
-        let tab = (e.find_tab)(value_number(e.values(), args, ptr::null_mut()) as i32);
+        let tab = e.find_tab(value_number(e.values(), args, ptr::null_mut()) as i32);
         let win = if tab.is_null() {
             ptr::null_mut()
         } else {
@@ -3917,12 +3981,12 @@ evaluation!(f_json_decode, reovim_f_json_decode, (e: *const EvaluatorHost, args:
 });
 #[repr(C)]
 pub struct PackerBuffer {
-    start: *mut u8,
-    position: *mut u8,
-    end: *mut u8,
-    data: *mut c_void,
-    number: i64,
-    flush: unsafe extern "C" fn(*mut PackerBuffer),
+    pub(crate) start: *mut u8,
+    pub(crate) position: *mut u8,
+    pub(crate) end: *mut u8,
+    pub(crate) data: *mut c_void,
+    pub(crate) number: i64,
+    pub(crate) flush: unsafe extern "C" fn(*mut PackerBuffer),
 }
 evaluation!(f_msgpackdump, reovim_f_msgpackdump, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: packer buffer ownership transfers to blob or is released after list encoding.
@@ -3939,7 +4003,7 @@ evaluation!(f_msgpackdump, reovim_f_msgpackdump, (e: *const EvaluatorHost, args:
         while !item.is_null() {
             (e.format_index)(buf.as_mut_ptr(), buf.len(), msg, index);
             index = index.wrapping_add(1);
-            if (e.encode_mpack)(&mut packer, ptr::addr_of_mut!((*item).value), buf.as_ptr()) == 0 {
+            if parser::encode_messagepack(e, &mut packer, ptr::addr_of_mut!((*item).value), buf.as_ptr()) == 0 {
                 break;
             }
             item = (*item).next;
@@ -4942,6 +5006,7 @@ pub unsafe extern "C" fn reovim_evaluator_layout(out: *mut usize, capacity: usiz
         size_of::<EvaluatorHost>(),
         offset_of!(EvaluatorHost, continuation),
         core::mem::align_of::<EvaluatorHost>(),
+        offset_of!(EvaluatorHost, window_owner),
         offset_of!(EvaluatorHost, expression),
         offset_of!(EvaluatorHost, compat_table),
         offset_of!(EvaluatorHost, global_dict),
@@ -5006,7 +5071,7 @@ pub unsafe extern "C" fn reovim_evaluator_layout(out: *mut usize, capacity: usiz
         offset_of!(EvaluatorHost, eval_string),
         offset_of!(EvaluatorHost, interp_expr),
         offset_of!(EvaluatorHost, script_name_prefix),
-        offset_of!(EvaluatorHost, set_ref_item),
+        offset_of!(EvaluatorHost, gc),
         offset_of!(EvaluatorHost, double_semicolon),
         offset_of!(EvaluatorHost, invarg),
         offset_of!(EvaluatorHost, callback_depth),
@@ -5070,11 +5135,8 @@ pub unsafe extern "C" fn reovim_evaluator_layout(out: *mut usize, capacity: usiz
         offset_of!(EvaluatorHost, last_tab),
         offset_of!(EvaluatorHost, first_window),
         offset_of!(EvaluatorHost, value_buffer),
-        offset_of!(EvaluatorHost, find_tab),
         offset_of!(EvaluatorHost, find_window),
         offset_of!(EvaluatorHost, first_tab_window),
-        offset_of!(EvaluatorHost, valid_tab),
-        offset_of!(EvaluatorHost, goto_tab),
         offset_of!(EvaluatorHost, prepare_buffer),
         offset_of!(EvaluatorHost, restore_buffer),
         offset_of!(EvaluatorHost, switch_window),
@@ -5277,4 +5339,15 @@ pub unsafe extern "C" fn reovim_evaluator_layout(out: *mut usize, capacity: usiz
         }
     }
     LAYOUT.len()
+}
+
+pub mod builtins;
+
+impl EvaluatorHost {
+    #[inline]
+    pub(crate) unsafe fn find_tab(&self, a0: i32) -> *mut c_void { unsafe { crate::value::window::reovim_find_tabpage(a0,self.window_owner) } }
+    #[inline]
+    pub(crate) unsafe fn valid_tab(&self, a0: *mut c_void) -> bool { unsafe { crate::value::window::reovim_valid_tabpage(a0,self.window_owner) } }
+    #[inline]
+    pub(crate) unsafe fn goto_tab(&self, a0: *mut c_void, a1: bool, a2: bool) { unsafe { crate::value::window::reovim_goto_tabpage_tp(a0,a1,a2,self.window_owner) } }
 }

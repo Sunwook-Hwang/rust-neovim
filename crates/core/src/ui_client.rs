@@ -1,0 +1,416 @@
+//! UI-client controllers own sequencing and borrow RPC/TUI/OS services.
+use crate::{
+    allocation::AllocationHost,
+    decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString},
+    highlight::{
+        HlAttrs,
+        core::{Host as HighlightHost, dictionary::KeyHighlight},
+    },
+};
+use core::{ffi::c_void, ptr};
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Handler {
+    pub name: *const u8,
+    pub function: Option<unsafe extern "C" fn(ApiArray)>,
+}
+#[repr(C)]
+pub struct GridLine {
+    pub args: [i32; 3],
+    pub cell: i32,
+    pub cells: i32,
+    pub column: i32,
+    pub attribute: i32,
+    pub clear: i32,
+    pub wrap: bool,
+}
+#[repr(C)]
+pub struct Host {
+    pub allocation: *const AllocationHost,
+    pub tui: *mut *mut c_void,
+    pub width: *mut i32,
+    pub height: *mut i32,
+    pub term: *mut *mut u8,
+    pub rgb: *mut bool,
+    pub channel: *mut u64,
+    pub attached: *mut bool,
+    pub forward_stdin: *mut bool,
+    pub colors: *const i32,
+    pub stdin_tty: *const bool,
+    pub stdout_tty: *const bool,
+    pub stderr_tty: *const bool,
+    pub line_size: *mut usize,
+    pub line_chars: *mut *mut u32,
+    pub line_attrs: *mut *mut i32,
+    pub exit_status: *mut i32,
+    pub error_exit: *mut i32,
+    pub restart_args: *mut ApiArray,
+    pub restart_pending: *mut bool,
+    pub highlight: *const HighlightHost,
+    pub handlers: *const Handler,
+    pub handler_hash: unsafe extern "C" fn(*const u8, usize) -> i32,
+    pub metadata: unsafe extern "C" fn() -> ApiObject,
+    pub send: unsafe extern "C" fn(u64, *const u8, ApiArray) -> bool,
+    pub pid: unsafe extern "C" fn() -> i64,
+    pub time_message: unsafe extern "C" fn(*const u8),
+    pub start_job: unsafe extern "C" fn(*mut *mut u8, *const u8) -> u64,
+    pub replace_stdin: unsafe extern "C" fn(i32),
+    pub connect: unsafe extern "C" fn(bool, *const u8, *mut *const u8) -> u64,
+    pub is_tcp: unsafe extern "C" fn(*const u8) -> bool,
+    pub enqueue_connect:
+        unsafe extern "C" fn(unsafe extern "C" fn(*mut *mut c_void), *mut u8, *const Host),
+    pub log: unsafe extern "C" fn(i32, *const u8, *const u8, u64),
+    pub exit: unsafe extern "C" fn(i32) -> !,
+    pub free_array: unsafe extern "C" fn(ApiArray),
+    pub copy_array: unsafe extern "C" fn(ApiArray, *mut crate::allocation::Arena) -> ApiArray,
+    pub parse_highlight:
+        unsafe extern "C" fn(ApiDict, *mut KeyHighlight, *mut ApiError, *mut bool) -> bool,
+    pub add_url: unsafe extern "C" fn(*mut c_void, *const u8) -> i32,
+    pub grid_resize: unsafe extern "C" fn(*mut c_void, i64, i64, i64),
+    pub raw_line: unsafe extern "C" fn(
+        *mut c_void,
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+        i32,
+        *const u32,
+        *const i32,
+    ),
+    pub stopped: unsafe extern "C" fn(*mut c_void) -> bool,
+    pub stop: unsafe extern "C" fn(*mut c_void),
+    pub free_tui: unsafe extern "C" fn(*mut c_void),
+    pub start: unsafe extern "C" fn(*mut *mut c_void, *mut i32, *mut i32, *mut *mut u8, *mut bool),
+    pub test_log: unsafe extern "C" fn() -> bool,
+    pub startup: *const crate::profile::StartupHost,
+    pub process_events: unsafe extern "C" fn(),
+    pub request_error: unsafe extern "C" fn(*mut ApiError),
+}
+unsafe fn string(text: *const u8) -> ApiString {
+    unsafe {
+        ApiString {
+            data: text.cast_mut(),
+            size: if text.is_null() {
+                0
+            } else {
+                crate::garray::string_len(text)
+            },
+        }
+    }
+}
+fn integer(n: i64) -> ApiObject {
+    ApiObject {
+        kind: 2,
+        data: ApiData { integer: n },
+    }
+}
+fn boolean(n: bool) -> ApiObject {
+    ApiObject {
+        kind: 1,
+        data: ApiData { boolean: n },
+    }
+}
+fn array(n: ApiArray) -> ApiObject {
+    ApiObject {
+        kind: 5,
+        data: ApiData { array: n },
+    }
+}
+fn dict(n: ApiDict) -> ApiObject {
+    ApiObject {
+        kind: 6,
+        data: ApiData { dict: n },
+    }
+}
+unsafe fn text(n: *const u8) -> ApiObject {
+    unsafe {
+        ApiObject {
+            kind: 4,
+            data: ApiData { string: string(n) },
+        }
+    }
+}
+unsafe fn put(pairs: &mut [ApiPair], size: &mut usize, key: &core::ffi::CStr, value: ApiObject) {
+    unsafe {
+        pairs[*size] = ApiPair {
+            key: string(key.as_ptr().cast()),
+            value,
+        };
+        *size += 1;
+    }
+}
+unsafe fn attach(width: i32, height: i32, term: *const u8, rgb: bool, h: &Host) {
+    unsafe {
+        let mut opts: [ApiPair; 9] = core::mem::zeroed();
+        let mut size = 0;
+        put(&mut opts, &mut size, c"rgb", boolean(rgb));
+        put(&mut opts, &mut size, c"ext_linegrid", boolean(true));
+        put(&mut opts, &mut size, c"ext_termcolors", boolean(true));
+        if !term.is_null() {
+            put(&mut opts, &mut size, c"term_name", text(term));
+        }
+        put(
+            &mut opts,
+            &mut size,
+            c"term_colors",
+            integer(i64::from(*h.colors)),
+        );
+        put(&mut opts, &mut size, c"stdin_tty", boolean(*h.stdin_tty));
+        put(&mut opts, &mut size, c"stdout_tty", boolean(*h.stdout_tty));
+        if *h.forward_stdin {
+            put(&mut opts, &mut size, c"stdin_fd", integer(3));
+            *h.forward_stdin = false;
+        }
+        let mut args = [
+            integer(i64::from(width)),
+            integer(i64::from(height)),
+            dict(ApiDict {
+                size,
+                capacity: 9,
+                items: opts.as_mut_ptr(),
+            }),
+        ];
+        (h.send)(
+            *h.channel,
+            c"nvim_ui_attach".as_ptr().cast(),
+            ApiArray {
+                size: 3,
+                capacity: 3,
+                items: args.as_mut_ptr(),
+            },
+        );
+        *h.attached = true;
+        (h.time_message)(c"nvim_ui_attach".as_ptr().cast());
+        let m = (h.metadata)();
+        let metadata = m.data.dict;
+        assert!(metadata.size > 0);
+        let mut version = ApiDict {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        };
+        for i in 0..metadata.size {
+            let item = *metadata.items.add(i);
+            if core::ffi::CStr::from_ptr(item.key.data.cast()) == c"version" {
+                version = item.value.data.dict;
+                break;
+            } else if i + 1 == metadata.size {
+                std::process::abort();
+            }
+        }
+        let mut info: [ApiPair; 9] = core::mem::zeroed();
+        let mut size = 0;
+        put(
+            &mut info,
+            &mut size,
+            c"website",
+            text(c"https://neovim.io".as_ptr().cast()),
+        );
+        put(
+            &mut info,
+            &mut size,
+            c"license",
+            text(c"Apache 2".as_ptr().cast()),
+        );
+        put(&mut info, &mut size, c"pid", integer((h.pid)()));
+        let empty = ApiArray {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        };
+        let mut args = [
+            text(c"nvim-tui".as_ptr().cast()),
+            dict(version),
+            text(c"ui".as_ptr().cast()),
+            array(empty),
+            dict(ApiDict {
+                size,
+                capacity: 9,
+                items: info.as_mut_ptr(),
+            }),
+        ];
+        (h.send)(
+            *h.channel,
+            c"nvim_set_client_info".as_ptr().cast(),
+            ApiArray {
+                size: 5,
+                capacity: 5,
+                items: args.as_mut_ptr(),
+            },
+        );
+        (h.time_message)(c"nvim_set_client_info".as_ptr().cast());
+    }
+}
+unsafe fn start_server(exepath: *const u8, argc: usize, argv: *const *const u8, h: &Host) -> u64 {
+    unsafe {
+        let args = ((*h.allocation).malloc)((2 + argc) * core::mem::size_of::<*mut u8>())
+            .cast::<*mut u8>();
+        *args = crate::allocation::reovim_xstrdup(*argv, h.allocation);
+        *args.add(1) = crate::allocation::reovim_xstrdup(c"--embed".as_ptr().cast(), h.allocation);
+        for i in 1..argc {
+            *args.add(i + 1) = crate::allocation::reovim_xstrdup(*argv.add(i), h.allocation);
+        }
+        *args.add(argc + 1) = ptr::null_mut();
+        let channel = (h.start_job)(args, exepath);
+        if channel == 0 {
+            return 0;
+        }
+        if *h.forward_stdin {
+            (h.replace_stdin)(if *h.stderr_tty { 2 } else { 1 });
+        }
+        channel
+    }
+}
+unsafe fn resize(args: ApiArray, h: &Host) {
+    unsafe {
+        if args.size < 3 || (0..3).any(|i| (*args.items.add(i)).kind != 2) {
+            (h.log)(0, c"grid_resize".as_ptr().cast(), ptr::null(), 0);
+            return;
+        }
+        let grid = (*args.items).data.integer;
+        let width = (*args.items.add(1)).data.integer;
+        let height = (*args.items.add(2)).data.integer;
+        (h.grid_resize)(*h.tui, grid, width, height);
+        if *h.line_size < width as usize {
+            ((*h.allocation).free)((*h.line_chars).cast());
+            ((*h.allocation).free)((*h.line_attrs).cast());
+            *h.line_size = width as usize;
+            *h.line_chars =
+                ((*h.allocation).malloc)(*h.line_size * core::mem::size_of::<u32>()).cast();
+            *h.line_attrs =
+                ((*h.allocation).malloc)(*h.line_size * core::mem::size_of::<i32>()).cast();
+        }
+    }
+}
+unsafe fn attributes(d: ApiDict, rgb: bool, h: &Host) -> HlAttrs {
+    unsafe {
+        let mut err = ApiError {
+            kind: -1,
+            message: ptr::null_mut(),
+        };
+        let mut key: KeyHighlight = core::mem::zeroed();
+        let mut url = false;
+        if !(h.parse_highlight)(d, &mut key, &mut err, &mut url) {
+            return HlAttrs {
+                rgb_ae_attr: 0,
+                cterm_ae_attr: 0,
+                rgb_fg_color: -1,
+                rgb_bg_color: -1,
+                rgb_sp_color: -1,
+                cterm_fg_color: 0,
+                cterm_bg_color: 0,
+                hl_blend: -1,
+                url: -1,
+            };
+        }
+        let mut attrs = crate::highlight::core::abi::reovim_hlcore_dict2hlattrs(
+            &mut key,
+            rgb,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut err,
+            h.highlight,
+        );
+        if url {
+            attrs.url = (h.add_url)(*h.tui, key.url.data);
+        }
+        attrs
+    }
+}
+unsafe fn connect_event(args: *mut *mut c_void, h: &Host) {
+    unsafe {
+        let address = (*args).cast::<u8>();
+        let mut err = c"".as_ptr().cast();
+        let tcp = (h.is_tcp)(address);
+        let channel = (h.connect)(tcp, address, &mut err);
+        if *err != 0 {
+            (h.log)(1, address, err, 0);
+            ((*h.allocation).free)(address.cast());
+            *h.exit_status = 1;
+            (h.exit)(1);
+        }
+        *h.channel = channel;
+        attach(*h.width, *h.height, *h.term, *h.rgb, h);
+        (h.log)(3, address, ptr::null(), channel);
+        ((*h.allocation).free)(address.cast());
+    }
+}
+unsafe fn restart(h: &Host) {
+    unsafe {
+        if !*h.restart_pending {
+            return;
+        }
+        *h.restart_pending = false;
+        let args = *h.restart_args;
+        if args.size < 1 || (*args.items).kind != 4 {
+            (h.log)(0, c"restart".as_ptr().cast(), ptr::null(), 0);
+        } else {
+            let address = (*args.items).data.string.data;
+            let tcp = (h.is_tcp)(address);
+            let mut err = c"".as_ptr().cast();
+            let channel = (h.connect)(tcp, address, &mut err);
+            if *err != 0 {
+                (h.log)(2, address, err, 0);
+            } else {
+                *h.channel = channel;
+                attach(*h.width, *h.height, *h.term, *h.rgb, h);
+                (h.log)(4, address, ptr::null(), channel);
+            }
+        }
+        // Reload after callbacks, matching Native cleanup of its current restart array.
+        (h.free_array)(*h.restart_args);
+        *h.restart_args = ApiArray {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        };
+    }
+}
+unsafe fn run(h: &Host) -> ! {
+    unsafe {
+        (h.start)(h.tui, h.width, h.height, h.term, h.rgb);
+        attach(*h.width, *h.height, *h.term, *h.rgb, h);
+        if (h.test_log)() {
+            (h.log)(5, ptr::null(), ptr::null(), 0);
+        }
+        crate::profile::reovim_startup_finish(h.startup);
+        loop {
+            (h.process_events)();
+        }
+    }
+}
+macro_rules! export {
+ ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
+ /// # Safety
+ /// Native-owned UI-client storage and existing RPC/TUI/OS contracts remain valid.
+ #[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const Host)->$ret {unsafe {let $h=&*host;$body}}
+ };
+}
+export!(reovim_ui_client_start_server,(exepath:*const u8,argc:usize,argv:*const *const u8)->u64,h,{start_server(exepath,argc,argv,h)});
+export!(reovim_ui_client_attach,(width:i32,height:i32,term:*const u8,rgb:bool)->(),h,{attach(width,height,term,rgb,h)});
+export!(reovim_ui_client_detach,()->(),h,{(h.send)(*h.channel,c"nvim_ui_detach".as_ptr().cast(),ApiArray{size:0,capacity:0,items:ptr::null_mut()});*h.attached=false;});
+export!(reovim_ui_client_run,()->!,h,{run(h)});
+export!(reovim_ui_client_stop,()->(),h,{*h.attached=false;if !(h.stopped)(*h.tui){(h.stop)(*h.tui);}});
+export!(reovim_ui_client_set_size,(width:i32,height:i32)->(),h,{if *h.attached {let mut args=[integer(i64::from(width)),integer(i64::from(height))];(h.send)(*h.channel,c"nvim_ui_try_resize".as_ptr().cast(),ApiArray{size:2,capacity:2,items:args.as_mut_ptr()});}*h.width=width;*h.height=height;});
+export!(reovim_ui_client_get_redraw_handler,(name:*const u8,length:usize,error:*mut ApiError)->Handler,h,{let _=error;let hash=(h.handler_hash)(name,length);if hash<0{Handler{name:ptr::null(),function:None}}else{*h.handlers.add(hash as usize)}});
+export!(reovim_handle_ui_client_redraw,(channel:u64,args:ApiArray,arena:*mut crate::allocation::Arena,error:*mut ApiError)->ApiObject,h,{let _=(channel,args,arena);(h.request_error)(error);ApiObject{kind:0,data:ApiData{integer:0}}});
+export!(reovim_ui_client_dict2hlattrs,(d:ApiDict,rgb:bool)->HlAttrs,h,{attributes(d,rgb,h)});
+export!(reovim_ui_client_event_grid_resize,(args:ApiArray)->(),h,{resize(args,h)});
+export!(reovim_ui_client_event_grid_line,(args:ApiArray)->!,h,{let _=(args,h);std::process::abort();});
+export!(reovim_ui_client_event_raw_line,(line:*mut GridLine)->(),h,{let g=&*line;let end=i64::from(g.args[2].wrapping_add(g.column));let clear=end+i64::from(g.clear);(h.raw_line)(*h.tui,i64::from(g.args[0]),i64::from(g.args[1]),i64::from(g.args[2]),end,clear,i64::from(g.attribute),i32::from(g.wrap),*h.line_chars,*h.line_attrs);});
+export!(reovim_ui_client_event_connect,(args:ApiArray)->(),h,{if args.size<1 || (*args.items).kind!=4 {(h.log)(6,c"connect".as_ptr().cast(),ptr::null(),0);return;}let text=(*args.items).data.string;let address=crate::allocation::reovim_xmemdupz(text.data.cast(),text.size,h.allocation).cast();(h.enqueue_connect)(reovim_channel_connect_callback,address,h);*h.channel=u64::MAX;});
+export!(reovim_channel_connect_event,(args:*mut *mut c_void)->(),h,{connect_event(args,h)});
+export!(reovim_ui_client_event_restart,(args:ApiArray)->(),h,{(h.free_array)(*h.restart_args);*h.restart_args=(h.copy_array)(args,ptr::null_mut());*h.restart_pending=true;});
+export!(reovim_ui_client_attach_to_restarted_server,()->(),h,{restart(h)});
+export!(reovim_ui_client_event_error_exit,(args:ApiArray)->(),h,{if args.size<1 || (*args.items).kind!=2 {(h.log)(0,c"error_exit".as_ptr().cast(),ptr::null(),0);return;}*h.error_exit=(*args.items).data.integer as i32;});
+export!(reovim_ui_client_free_all_mem,()->(),h,{(h.free_tui)(*h.tui);((*h.allocation).free)((*h.line_chars).cast());((*h.allocation).free)((*h.line_attrs).cast());});
+/// # Safety
+/// Enqueued arguments own the address and borrow the process-lifetime Host.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_channel_connect_callback(args: *mut *mut c_void) {
+    unsafe {
+        connect_event(args, &*(*args.add(1)).cast::<Host>());
+    }
+}

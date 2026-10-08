@@ -3,73 +3,49 @@ use super::*;
 mod op;
 use op::*;
 
+#[inline]
 pub(super) unsafe fn sub_equal(h: &RegexHost, a: *mut Sub, b: *mut Sub) -> bool {
     unsafe {
-        let count = (*a).used.max((*b).used) as usize;
+        let a_used = (*a).used as usize;
+        let b_used = (*b).used as usize;
+        let common = a_used.min(b_used);
+        let count = a_used.max(b_used);
+        let tail = if a_used > b_used { a } else { b };
+        let backref = (*h.rex).backref != 0;
         if (*h.rex).single.is_null() {
-            for i in 0..count {
-                let x = &raw const (*a).positions.multi[i];
-                let y = &raw const (*b).positions.multi[i];
-                let sx = if i < (*a).used as usize {
-                    (*x).start_line
-                } else {
-                    -1
-                };
-                let sy = if i < (*b).used as usize {
-                    (*y).start_line
-                } else {
-                    -1
-                };
-                if sx != sy || (sx != -1 && (*x).start_col != (*y).start_col) {
+            for i in 0..common {
+                let x = (&raw const (*a).positions).cast::<MultiPos>().add(i);
+                let y = (&raw const (*b).positions).cast::<MultiPos>().add(i);
+                if (*x).start_line != (*y).start_line
+                    || ((*x).start_line != -1 && (*x).start_col != (*y).start_col)
+                {
                     return false;
                 }
-                if (*h.rex).backref != 0 {
-                    let ex = if i < (*a).used as usize {
-                        (*x).end_line
-                    } else {
-                        -1
-                    };
-                    let ey = if i < (*b).used as usize {
-                        (*y).end_line
-                    } else {
-                        -1
-                    };
-                    if ex != ey || (ex != -1 && (*x).end_col != (*y).end_col) {
-                        return false;
-                    }
+                if backref
+                    && ((*x).end_line != (*y).end_line
+                        || ((*x).end_line != -1 && (*x).end_col != (*y).end_col))
+                {
+                    return false;
+                }
+            }
+            for i in common..count {
+                let x = (&raw const (*tail).positions).cast::<MultiPos>().add(i);
+                if (*x).start_line != -1 || (backref && (*x).end_line != -1) {
+                    return false;
                 }
             }
         } else {
-            for i in 0..count {
-                let x = &raw const (*a).positions.single[i];
-                let y = &raw const (*b).positions.single[i];
-                let sx = if i < (*a).used as usize {
-                    (*x).start
-                } else {
-                    ptr::null_mut()
-                };
-                let sy = if i < (*b).used as usize {
-                    (*y).start
-                } else {
-                    ptr::null_mut()
-                };
-                if sx != sy {
+            for i in 0..common {
+                let x = (&raw const (*a).positions).cast::<LinePos>().add(i);
+                let y = (&raw const (*b).positions).cast::<LinePos>().add(i);
+                if (*x).start != (*y).start || (backref && (*x).end != (*y).end) {
                     return false;
                 }
-                if (*h.rex).backref != 0 {
-                    let ex = if i < (*a).used as usize {
-                        (*x).end
-                    } else {
-                        ptr::null_mut()
-                    };
-                    let ey = if i < (*b).used as usize {
-                        (*y).end
-                    } else {
-                        ptr::null_mut()
-                    };
-                    if ex != ey {
-                        return false;
-                    }
+            }
+            for i in common..count {
+                let x = (&raw const (*tail).positions).cast::<LinePos>().add(i);
+                if !(*x).start.is_null() || (backref && !(*x).end.is_null()) {
+                    return false;
                 }
             }
         }
@@ -123,6 +99,136 @@ impl Drop for Depth {
     }
 }
 
+#[cold]
+#[inline(never)]
+unsafe fn grow_state_threads(h: &RegexHost, l: *mut StateList, mut subs: *mut Subs) -> *mut Subs {
+    unsafe {
+        let len = (*l).len * 3 / 2 + 50;
+        let bytes = len as usize * size_of::<Thread>();
+        if (bytes >> 10) as i64 >= *h.maxmem {
+            (h.message)(
+                c"E363: Pattern uses more memory than 'maxmempattern'"
+                    .as_ptr()
+                    .cast(),
+            );
+            return ptr::null_mut();
+        }
+        if subs != h.add_temp {
+            copy_sub(h, &raw mut (*h.add_temp).normal, &raw mut (*subs).normal);
+            if (*h.rex).zgroups != 0 {
+                copy_sub(h, &raw mut (*h.add_temp).syntax, &raw mut (*subs).syntax);
+            }
+            subs = h.add_temp;
+        }
+        (*l).threads = (h.realloc)((*l).threads.cast(), bytes).cast();
+        (*l).len = len;
+        subs
+    }
+}
+
+#[inline(always)]
+unsafe fn register_state_thread(
+    h: &RegexHost,
+    l: *mut StateList,
+    state: *mut State,
+    mut subs: *mut Subs,
+    pim: *mut Pim,
+    off_arg: i32,
+    c: i32,
+) -> (*mut Subs, bool) {
+    unsafe {
+        let here = off_arg <= -10;
+        let index = -(off_arg + 10);
+        if matches!(c, NFA_BOL | NFA_BOF)
+            && (*h.rex).input > (*h.rex).line
+            && *(*h.rex).input != 0
+            && ((*h.end_position).is_null()
+                || !(*h.rex).single.is_null()
+                || (*h.rex).line_number == (**h.end_position).location.pos.line)
+        {
+            return (subs, false);
+        }
+        if (*state).last[*h.nfa_ll_index as usize] == (*l).id && c != NFA_SKIP {
+            if (*h.rex).backref == 0 && pim.is_null() && (*l).has_pim == 0 && c != NFA_MATCH {
+                let found = here
+                    && (0..(*l).n.min(index))
+                        .any(|i| (*(*(*l).threads.add(i as usize)).state).id == (*state).id);
+                if !here || found {
+                    return (subs, false);
+                }
+            }
+            if has_state_with_pos(h, l, state, subs, pim) {
+                return (subs, false);
+            }
+        }
+        if (*l).n == (*l).len {
+            subs = grow_state_threads(h, l, subs);
+            if subs.is_null() {
+                return (ptr::null_mut(), false);
+            }
+        }
+        (*state).last[*h.nfa_ll_index as usize] = (*l).id;
+        let thread = (*l).threads.add((*l).n as usize);
+        (*l).n += 1;
+        (*thread).state = state;
+        if pim.is_null() {
+            (*thread).pim.result = 0;
+        } else {
+            copy_pim(h, &raw mut (*thread).pim, pim);
+            (*l).has_pim = 1;
+        }
+        copy_sub(h, &raw mut (*thread).subs.normal, &raw mut (*subs).normal);
+        if (*h.rex).zgroups != 0 {
+            copy_sub(h, &raw mut (*thread).subs.syntax, &raw mut (*subs).syntax);
+        }
+        (subs, true)
+    }
+}
+
+// Sequential epsilon states share this loop; NOPEN still registers its thread.
+// Keep logical depth occupied until the following recursive expansion returns.
+struct EpsilonDepth(*mut i32, i32);
+impl Drop for EpsilonDepth {
+    fn drop(&mut self) {
+        unsafe {
+            *self.0 -= self.1;
+        }
+    }
+}
+#[cold]
+#[inline(never)]
+unsafe fn addstate_epsilon(
+    h: &RegexHost,
+    l: *mut StateList,
+    mut state: *mut State,
+    mut subs: *mut Subs,
+    pim: *mut Pim,
+    off_arg: i32,
+) -> *mut Subs {
+    unsafe {
+        let mut depth = EpsilonDepth(h.add_depth, 0);
+        loop {
+            if *h.add_depth >= 4999 || subs.is_null() {
+                return ptr::null_mut();
+            }
+            let c = (*state).c;
+            if !matches!(c, NFA_EMPTY | NFA_NCLOSE | NFA_NOPEN) {
+                return addstate(h, l, state, subs, pim, off_arg);
+            }
+            *h.add_depth += 1;
+            depth.1 += 1;
+            if c == NFA_NOPEN {
+                let (next_subs, expand) = register_state_thread(h, l, state, subs, pim, off_arg, c);
+                subs = next_subs;
+                if !expand {
+                    return subs;
+                }
+            }
+            state = (*state).out;
+        }
+    }
+}
+
 unsafe fn addstate(
     h: &RegexHost,
     l: *mut StateList,
@@ -168,25 +274,10 @@ unsafe fn addstate(
                 }
             }
             if (*l).n == (*l).len {
-                let len = (*l).len * 3 / 2 + 50;
-                let bytes = len as usize * size_of::<Thread>();
-                if (bytes >> 10) as i64 >= *h.maxmem {
-                    (h.message)(
-                        c"E363: Pattern uses more memory than 'maxmempattern'"
-                            .as_ptr()
-                            .cast(),
-                    );
+                subs = grow_state_threads(h, l, subs);
+                if subs.is_null() {
                     return ptr::null_mut();
                 }
-                if subs != h.add_temp {
-                    copy_sub(h, &raw mut (*h.add_temp).normal, &raw mut (*subs).normal);
-                    if (*h.rex).zgroups != 0 {
-                        copy_sub(h, &raw mut (*h.add_temp).syntax, &raw mut (*subs).syntax);
-                    }
-                    subs = h.add_temp;
-                }
-                (*l).threads = (h.realloc)((*l).threads.cast(), bytes).cast();
-                (*l).len = len;
             }
             (*state).last[*h.nfa_ll_index as usize] = (*l).id;
             let thread = (*l).threads.add((*l).n as usize);
@@ -209,7 +300,13 @@ unsafe fn addstate(
                 subs = addstate(h, l, (*state).out1, subs, pim, off_arg);
             }
             NFA_EMPTY | NFA_NOPEN | NFA_NCLOSE => {
-                subs = addstate(h, l, (*state).out, subs, pim, off_arg)
+                let next = (*state).out;
+                // Classify by state semantics, never by input or chain length.
+                if *h.add_depth < 4999 && matches!((*next).c, NFA_EMPTY | NFA_NCLOSE) {
+                    subs = addstate_epsilon(h, l, next, subs, pim, off_arg);
+                } else {
+                    subs = addstate(h, l, next, subs, pim, off_arg);
+                }
             }
             c if c == NFA_ZSTART
                 || (NFA_MOPEN..=NFA_MOPEN9).contains(&c)
@@ -496,10 +593,14 @@ pub(super) unsafe fn nfa_regtry(
         *h.time_count = 0;
         let mut subs: Subs = core::mem::zeroed();
         let mut m: Subs = core::mem::zeroed();
-        clear_sub(h, &raw mut subs.normal);
-        clear_sub(h, &raw mut subs.syntax);
-        clear_sub(h, &raw mut m.normal);
-        clear_sub(h, &raw mut m.syntax);
+        // Single-line positions and used counts are already zeroed above.
+        // Multi-line positions require the distinct -1 sentinel.
+        if (*h.rex).single.is_null() {
+            clear_sub(h, &raw mut subs.normal);
+            clear_sub(h, &raw mut subs.syntax);
+            clear_sub(h, &raw mut m.normal);
+            clear_sub(h, &raw mut m.syntax);
+        }
         let result = execution::nfa_regmatch(h, prog, (*prog).start, &mut subs, &mut m);
         if result == 0 || result == -1 {
             return result;
@@ -1313,6 +1414,22 @@ unsafe fn nfa_emit_equi_class(h: &RegexHost, c: i32) {
 }
 export!(reovim_nfa_emit_equi_class,nfa_emit_equi_class,(c:i32) -> ());
 
+#[inline]
+pub(super) unsafe fn re2post(h: &RegexHost) -> *mut i32 {
+    unsafe {
+        if nfa_reg(h, 0) == 0 {
+            return ptr::null_mut();
+        }
+        emit(h, NFA_MOPEN);
+        *h.post_start
+    }
+}
+/// # Safety
+/// Host contains live canonical parser/postfix slots with original allocation ownership.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_regex_re2post(host: *const RegexHost) -> *mut i32 {
+    unsafe { re2post(&*host) }
+}
 pub(super) unsafe fn nfa_regcomp(h: &RegexHost, expr: *mut u8, flags: i32) -> *mut Prog {
     unsafe {
         if expr.is_null() {
@@ -1323,11 +1440,7 @@ pub(super) unsafe fn nfa_regcomp(h: &RegexHost, expr: *mut u8, flags: i32) -> *m
         nfa_regcomp_start(h, expr, flags);
         let mut prog = ptr::null_mut::<NfaProg>();
         'compile: {
-            if nfa_reg(h, 0) == 0 {
-                break 'compile;
-            }
-            emit(h, NFA_MOPEN);
-            let postfix = *h.post_start;
+            let postfix = re2post(h);
             if postfix.is_null() {
                 break 'compile;
             }
@@ -1649,7 +1762,7 @@ unsafe fn atom_diagnostic(h: &RegexHost, kind: i32, c: i32, set_error: bool) -> 
 unsafe fn literal_atom(h: &RegexHost, mut c: i32, start: *mut u8) -> i32 {
     unsafe {
         let len = cluster(h, start);
-        if char_bytes(c) != len || (h.iscomposing)(c) {
+        if char_bytes(c) != len || legacy_composing(h, c) {
             let mut offset = 0;
             loop {
                 emit(h, c);
@@ -1934,7 +2047,7 @@ unsafe fn percent_atom(h: &RegexHost, saved_start: i32) -> i32 {
                         _ => {
                             if current {
                                 let mut col = 0;
-                                ((*h.cursor_host).vvcol)(w, cursor, ptr::null_mut(), &mut col);
+                                (*h.cursor_host).vvcol(w, cursor, ptr::null_mut(), &mut col);
                                 number = i64::from(col) + 1;
                             }
                             limit = i32::MAX / 21;

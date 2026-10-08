@@ -2,6 +2,10 @@
 //! Inputs retain the pinned C contracts; no UTF-8 scalar validation is imposed.
 use std::ptr;
 
+unsafe extern "C" {
+    fn memchr(data: *const std::ffi::c_void, byte: i32, length: usize) -> *mut std::ffi::c_void;
+}
+
 pub type Alloc = unsafe extern "C" fn(usize) -> *mut u8;
 type RemoveSlash = unsafe extern "C" fn(*const u8) -> bool;
 
@@ -248,6 +252,9 @@ pub unsafe extern "C" fn reovim_text_reverse(p: *mut u8, end: *mut u8) {
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_halve(p: *mut u8, remove: RemoveSlash) {
+    unsafe { halve_with(p, |text| remove(text)) }
+}
+pub(crate) unsafe fn halve_with(p: *mut u8, mut remove: impl FnMut(*const u8) -> bool) {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
         let (mut src, mut dst) = (p, p);
@@ -545,11 +552,24 @@ pub unsafe fn reovim_text_memsub(p: *mut u8, c: std::ffi::c_char, x: std::ffi::c
     let x = x as u8;
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
-        if n > 0 {
-            for b in std::slice::from_raw_parts_mut(p, n) {
-                if *b == c {
-                    *b = x;
-                }
+        if n == 0 {
+            return;
+        }
+        // Most API lines contain no byte to replace. Search once to skip them;
+        // retain the vectorizable Rust loop for dense matches and short inputs.
+        let start = if n < 16 {
+            p
+        } else {
+            let found = memchr(p.cast(), i32::from(c), n).cast::<u8>();
+            if found.is_null() {
+                return;
+            }
+            found
+        };
+        let length = n - start.offset_from(p) as usize;
+        for byte in std::slice::from_raw_parts_mut(start, length) {
+            if *byte == c {
+                *byte = x;
             }
         }
     }
@@ -1055,4 +1075,146 @@ pub unsafe extern "C" fn entry_xstrlcpy(dst: *mut u8, src: *const u8, n: usize) 
 pub unsafe extern "C" fn entry_xstrlcat(dst: *mut u8, src: *const u8, n: usize) -> usize {
     // SAFETY: the host supplies the original C inputs.
     unsafe { reovim_text_strlcat(dst, src, n) }
+}
+
+/// # Safety
+/// A nonnegative byte below 128 addresses the native character table.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_text_byte_cells(byte: i32, table: *const u8) -> i32 {
+    unsafe {
+        if byte >= 128 {
+            0
+        } else {
+            i32::from(*table.add(byte as usize) & 7)
+        }
+    }
+}
+/// # Safety
+/// Text is readable through its first nonblank byte or NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_text_white_columns(text: *const u8) -> isize {
+    unsafe { reovim_text_skipwhite(text).offset_from(text) }
+}
+/// # Safety
+/// Text is NUL terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_text_to_newline(text: *const u8) -> *mut u8 {
+    unsafe {
+        let mut cursor = text;
+        while !matches!(*cursor, 0 | 10) {
+            cursor = cursor.add(1);
+        }
+        cursor.cast_mut()
+    }
+}
+
+unsafe extern "C" {
+    fn tolower(character: i32) -> i32;
+    fn strcmp(left: *const u8, right: *const u8) -> i32;
+    fn qsort(
+        array: *mut core::ffi::c_void,
+        count: usize,
+        size: usize,
+        compare: unsafe extern "C" fn(*const core::ffi::c_void, *const core::ffi::c_void) -> i32,
+    );
+}
+/// # Safety
+/// Strings are terminated or readable through maximum bytes, whichever comes first.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_vim_strnicmp(
+    left: *const u8,
+    right: *const u8,
+    maximum: usize,
+) -> i32 {
+    unsafe {
+        for i in 0..maximum {
+            let difference = tolower(*left.add(i) as i32) - tolower(*right.add(i) as i32);
+            if difference != 0 {
+                return difference;
+            }
+            if *left.add(i) == 0 {
+                break;
+            }
+        }
+        0
+    }
+}
+/// # Safety
+/// The source is terminated and the native allocator satisfies ownership.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_save_upper(
+    text: *const u8,
+    length: usize,
+    bounded: bool,
+    host: *const crate::allocation::AllocationHost,
+) -> *mut u8 {
+    unsafe {
+        let size = if bounded {
+            length
+        } else {
+            std::ffi::CStr::from_ptr(text.cast()).count_bytes()
+        };
+        let result = crate::allocation::reovim_xmalloc(size.wrapping_add(1), host).cast();
+        reovim_text_upper(result, text, size, true);
+        result
+    }
+}
+/// # Safety
+/// Both sort slots contain live string pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_sort_compare(
+    left: *const core::ffi::c_void,
+    right: *const core::ffi::c_void,
+) -> i32 {
+    unsafe { strcmp(*left.cast::<*const u8>(), *right.cast::<*const u8>()) }
+}
+/// # Safety
+/// Array has count initialized, writable string slots and owns their allocation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_sort_strings(strings: *mut *mut u8, count: i32) {
+    unsafe {
+        qsort(
+            strings.cast(),
+            count as usize,
+            core::mem::size_of::<*mut u8>(),
+            reovim_sort_compare,
+        );
+    }
+}
+
+#[repr(C)]
+pub struct KeyValue {
+    pub key: i32,
+    pub value: *mut u8,
+    pub length: usize,
+}
+/// # Safety
+/// Comparator records and their nullable strings satisfy native lifetime rules.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_cmp_keyvalue(
+    left: *const core::ffi::c_void,
+    right: *const core::ffi::c_void,
+    compare: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
+) -> i32 {
+    unsafe {
+        let left = &*left.cast::<KeyValue>();
+        let right = &*right.cast::<KeyValue>();
+        compare(left.value, right.value, left.length.max(right.length))
+    }
+}
+/// # Safety
+/// Non-NULL inputs are terminated, and the callback retains native locale semantics.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_striequal(
+    left: *const u8,
+    right: *const u8,
+    compare: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
+) -> bool {
+    unsafe {
+        if left.is_null() || right.is_null() {
+            left == right
+        } else {
+            compare(left, right, usize::MAX) == 0
+        }
+    }
 }

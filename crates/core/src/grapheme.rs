@@ -27,8 +27,23 @@ unsafe fn cluster_length<const BOUNDED: bool>(
 pub(crate) unsafe fn cluster_from_length<const BOUNDED: bool>(
     p: *const u8,
     size: usize,
-    mut len: usize,
+    len: usize,
     compose: Compose,
+) -> c_int {
+    unsafe {
+        cluster_from_length_with::<BOUNDED>(p, size, len, |first, second, state| {
+            compose(first, second, state)
+        })
+    }
+}
+
+// Rust owners can borrow their composing state without a C callback adapter.
+#[inline]
+pub(crate) unsafe fn cluster_from_length_with<const BOUNDED: bool>(
+    p: *const u8,
+    size: usize,
+    mut len: usize,
+    mut compose: impl FnMut(*const u8, *const u8, *mut i32) -> bool,
 ) -> c_int {
     // SAFETY: caller supplies the same byte length and bounds as cluster_length.
     unsafe {
@@ -229,6 +244,42 @@ pub unsafe extern "C" fn reovim_cluster_len(
             decoded_cluster::<false>(p, max, first, breaks, arabic) as i32
         }
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn reovim_always_break(class: i32) -> bool {
+    class == 4
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn reovim_always_break_two(previous: i32, current: i32) -> bool {
+    (previous != 13 && current == 1)
+        || (2..=4).contains(&previous)
+        || (current == 19 && matches!(previous, 1 | 19))
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn reovim_prop_is_emojilike(class: i32) -> bool {
+    matches!(class, 11 | 19)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn reovim_utf_eat_space(character: i32) -> bool {
+    matches!(character,0x2000..=0x206f|0x2e00..=0x2e7f|0x3000..=0x303f|0xff01..=0xff0f|0xff1a..=0xff20|0xff3b..=0xff40|0xff5b..=0xff65)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn reovim_utf_byte2len(byte: i32) -> i32 {
+    crate::utf8::lead_length(byte as u8) as i32
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn reovim_utf_iscomposing_legacy(category: i32) -> bool {
+    matches!(category, 6 | 8)
+}
+/// # Safety
+/// The callback implements the native utf8proc Unicode pair predicate.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_utf_iscomposing_first(
+    character: i32,
+    breaks: unsafe extern "C" fn(i32, i32) -> bool,
+) -> bool {
+    unsafe { character >= 128 && !breaks(32, character) }
 }
 
 #[cfg(test)]

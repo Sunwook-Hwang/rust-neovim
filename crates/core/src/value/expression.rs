@@ -662,20 +662,32 @@ expression!(max_min, reovim_max_min, (e: *const ExpressionHost, tv: *const Value
         (*ret).data.number=n;
     }
 });
-expression!(tv_dict2list, reovim_tv_dict2list, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value, what: i32) -> (), {
-    // SAFETY: key strings and copied values transfer ownership to new unlinked nodes before insertion.
+#[inline]
+unsafe fn dict2list_entries<const WHAT: i32>(e: &ExpressionFrame<'_>, d: *mut Dict, l: *mut List) {
+    // SAFETY: preserve dictionary slot traversal and each mode's Native allocation/refcount order.
     unsafe {
-        if tv_check_for_dict_arg(e,args,0)==0 { list_alloc_ret(values(e),ret,0); return; }
-        let d=(*args).data.dict; let l=list_alloc_ret(values(e),ret,if d.is_null() { 0 } else { (*d).table.used as isize }); if d.is_null() { return; }
         each_dict(values(e),d,|_,di| {
             let key=ptr::addr_of!((*di).key).cast::<u8>();
-            match what {
+            match WHAT {
                 0 => list_append_string(values(e),l,key,-1),
                 1 => list_append_tv(values(e),l,ptr::addr_of!((*di).value)),
                 2 => { let inner=list_alloc(values(e),2); list_append_list(values(e),l,inner); list_append_string(values(e),inner,key,-1); list_append_tv(values(e),inner,ptr::addr_of!((*di).value)); },
                 _ => unreachable!(),
             } true
         });
+    }
+}
+expression!(tv_dict2list, reovim_tv_dict2list, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value, what: i32) -> (), {
+    // SAFETY: key strings and copied values transfer ownership to new unlinked nodes before insertion.
+    unsafe {
+        if tv_check_for_dict_arg(e,args,0)==0 { list_alloc_ret(values(e),ret,0); return; }
+        let d=(*args).data.dict; let l=list_alloc_ret(values(e),ret,if d.is_null() { 0 } else { (*d).table.used as isize }); if d.is_null() { return; }
+        match what {
+            0 => dict2list_entries::<0>(e, d, l),
+            1 => dict2list_entries::<1>(e, d, l),
+            2 => dict2list_entries::<2>(e, d, l),
+            _ => dict2list_entries::<-1>(e, d, l),
+        }
     }
 });
 expression!(tv_list2items, reovim_tv_list2items, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {
@@ -768,7 +780,20 @@ expression!(f_repeat, reovim_f_repeat, (e: *const ExpressionHost, args: *mut Val
                 let slen=garray::string_len(s); if slen==0 { return; }
                 let len=slen.wrapping_mul(n as usize); if len/(n as usize)!=slen { return; }
                 let dest=(values(e).malloc)(len.wrapping_add(1)).cast::<u8>(); *dest.add(len)=0;
-                for i in 0..n as usize { ptr::copy(s,dest.add(i*slen),slen); } (*ret).data.string=dest;
+                if slen < 128 && n > 3 {
+                    // Seed once, then copy the already initialized prefix into disjoint
+                    // output regions. No callbacks occur while the allocation is filled.
+                    ptr::copy(s, dest, slen);
+                    let mut filled = slen;
+                    while filled < len {
+                        let count = filled.min(len - filled);
+                        ptr::copy_nonoverlapping(dest, dest.add(filled), count);
+                        filled += count;
+                    }
+                } else {
+                    for i in 0..n as usize { ptr::copy(s,dest.add(i*slen),slen); }
+                }
+                (*ret).data.string=dest;
             }
         }
     }
@@ -880,21 +905,21 @@ expression!(f_reverse, reovim_f_reverse, (e: *const ExpressionHost, args: *mut V
 });
 #[repr(C)]
 pub struct Partial {
-    refs: i32,
+    pub(crate) refs: i32,
     copy_id: i32,
-    name: *mut u8,
+    pub(crate) name: *mut u8,
     func: *mut c_void,
     auto: bool,
-    argc: i32,
-    argv: *mut Value,
-    dict: *mut Dict,
+    pub(crate) argc: i32,
+    pub(crate) argv: *mut Value,
+    pub(crate) dict: *mut Dict,
 }
 #[repr(C)]
 pub struct DictWatcher {
     callback: Callback,
     pattern: *mut u8,
     len: usize,
-    node: Queue,
+    pub(super) node: Queue,
     busy: bool,
     needs_free: bool,
 }
@@ -1120,16 +1145,33 @@ unsafe fn copy_temporary(host: &ValueHost, from: *const Value, to: *mut Value) {
 }
 #[inline(always)]
 unsafe fn filter_map_one_mode<const MODE: i32>(
+    e: &ExpressionFrame<'_>, tv: *mut Value, expr: *mut Value, newtv: *mut Value, remove: *mut bool,
+) -> i32 {
+    // SAFETY: the general caller retains tv_copy's type, alias and ownership contracts.
+    unsafe { filter_map_one_inner::<MODE, false>(e, tv, expr, newtv, remove, 0) }
+}
+#[inline(always)]
+unsafe fn filter_map_one_inner<const MODE: i32, const KNOWN_STRING: bool>(
     e: &ExpressionFrame<'_>,
     tv: *mut Value,
     expr: *mut Value,
     newtv: *mut Value,
     remove: *mut bool,
+    string_length: usize,
 ) -> i32 {
     // SAFETY: temporary v:val ownership is always released; callback arguments remain borrowed as in C.
     unsafe {
         let val = e.variable(1);
-        copy_temporary(values(e), tv, val);
+        if KNOWN_STRING {
+            // This caller supplies an owned string cluster; v:val still receives an independent allocation.
+            (*val).kind = (*tv).kind;
+            (*val).lock = 0;
+            ptr::copy(ptr::addr_of!((*tv).data), ptr::addr_of_mut!((*val).data), 1);
+            let string = (*tv).data.string;
+            if !string.is_null() { (*val).data.string = duplicate(values(e), string, string_length); }
+        } else {
+            copy_temporary(values(e), tv, val);
+        }
         (*newtv).kind = UNKNOWN;
         let result;
         if MODE == 3 && (*expr).kind == STRING {
@@ -1255,53 +1297,76 @@ expression!(filter_map_list, reovim_filter_map_list, (e: *const ExpressionHost, 
         _ => unreachable!(),
     } }
 });
-expression!(filter_map_dict, reovim_filter_map_dict, (e: *const ExpressionHost, d: *mut Dict, mode: i32, _name: *const u8, message: *const u8, expr: *mut Value, ret: *mut Value) -> (), {
+#[inline]
+unsafe fn filter_map_dict_mode<const MODE: i32>(e: &ExpressionFrame<'_>, d: *mut Dict, _name: *const u8, message: *const u8, expr: *mut Value, ret: *mut Value) {
     // SAFETY: locked hash slots stay stable across callbacks; value/key temporaries follow the original cleanup branches.
     unsafe {
-        if mode==2 { (*ret).kind=DICT; (*ret).data.dict=ptr::null_mut(); }
-        if d.is_null() || (mode==0 && value_check_lock(e,(*d).lock,message,values(e).translate)) { return; }
-        let dest=if mode==2 {dict_alloc_ret(values(e),ret);(*ret).data.dict}else{ptr::null_mut()};
+        if MODE==2 { (*ret).kind=DICT; (*ret).data.dict=ptr::null_mut(); }
+        if d.is_null() || (MODE==0 && value_check_lock(e,(*d).lock,message,values(e).translate)) { return; }
+        let dest=if MODE==2 {dict_alloc_ret(values(e),ret);(*ret).data.dict}else{ptr::null_mut()};
         let prev=(*d).lock; if prev==0 { (*d).lock=1; } crate::hashtab::reovim_hash_lock(ptr::addr_of_mut!((*d).table));
         each_dict(values(e),d,|_,di| {
-            if mode==1 && (value_check_lock(e,(*di).value.lock,message,values(e).translate) || (values(e).readonly)((*di).flags,message,values(e).translate)) { return false; }
+            if MODE==1 && (value_check_lock(e,(*di).value.lock,message,values(e).translate) || (values(e).readonly)((*di).flags,message,values(e).translate)) { return false; }
             let key=e.variable(0); let key_string=ptr::addr_of!((*di).key).cast::<u8>();
             clear_value(values(e),key); (*key).kind=STRING; (*key).data.string=duplicate(values(e),key_string,garray::string_len(key_string));
             let mut newtv=core::mem::MaybeUninit::<Value>::uninit(); let mut remove=false;
-            let result=filter_map_one(e,ptr::addr_of_mut!((*di).value),expr,mode,newtv.as_mut_ptr(),&mut remove); clear_value(values(e),key);
+            let result=filter_map_one_mode::<MODE>(e,ptr::addr_of_mut!((*di).value),expr,newtv.as_mut_ptr(),&mut remove); clear_value(values(e),key);
             if result==0 || *e.did_emsg!=0 { clear_value(values(e),newtv.as_mut_ptr()); return false; }
-            if mode==1 { clear_value(values(e),ptr::addr_of_mut!((*di).value)); (*newtv.as_mut_ptr()).lock=0; ptr::copy_nonoverlapping(newtv.as_ptr(),ptr::addr_of_mut!((*di).value),1); }
-            else if mode==2 { let result=dict_add_tv(values(e),dest,key_string,garray::string_len(key_string),newtv.as_ptr()); clear_value(values(e),newtv.as_mut_ptr()); if result==0 { return false; } }
-            else if mode==0 && remove {
+            if MODE==1 { clear_value(values(e),ptr::addr_of_mut!((*di).value)); (*newtv.as_mut_ptr()).lock=0; ptr::copy_nonoverlapping(newtv.as_ptr(),ptr::addr_of_mut!((*di).value),1); }
+            else if MODE==2 { let result=dict_add_tv(values(e),dest,key_string,garray::string_len(key_string),newtv.as_ptr()); clear_value(values(e),newtv.as_mut_ptr()); if result==0 { return false; } }
+            else if MODE==0 && remove {
                 if (e.fixed_check)((*di).flags,message,values(e).translate) || (values(e).readonly)((*di).flags,message,values(e).translate) { return false; }
                 dict_item_remove(values(e),d,di);
             } true
         });
         (values(e).hash_unlock)(ptr::addr_of_mut!((*d).table)); (*d).lock=prev;
     }
+}
+expression!(filter_map_dict, reovim_filter_map_dict, (e: *const ExpressionHost, d: *mut Dict, mode: i32, _name: *const u8, message: *const u8, expr: *mut Value, ret: *mut Value) -> (), {
+    // SAFETY: select the Native mode once, preserving callback/ownership order.
+    unsafe { match mode {
+        0 => filter_map_dict_mode::<0>(e, d, _name, message, expr, ret),
+        1 => filter_map_dict_mode::<1>(e, d, _name, message, expr, ret),
+        2 => filter_map_dict_mode::<2>(e, d, _name, message, expr, ret),
+        3 => filter_map_dict_mode::<3>(e, d, _name, message, expr, ret),
+        _ => unreachable!(),
+    } }
 });
-expression!(filter_map_blob, reovim_filter_map_blob, (e: *const ExpressionHost, b: *mut Blob, mode: i32, expr: *mut Value, message: *const u8, ret: *mut Value) -> (), {
+#[inline]
+unsafe fn filter_map_blob_mode<const MODE: i32>(e: &ExpressionFrame<'_>, b: *mut Blob, expr: *mut Value, message: *const u8, ret: *mut Value) {
     // SAFETY: reread length/buffer after callbacks; overlapping removals preserve forward compaction and original index values.
     unsafe {
-        if mode==2 { (*ret).kind=BLOB; (*ret).data.blob=ptr::null_mut(); }
-        if b.is_null() || (mode==0 && value_check_lock(e,(*b).lock,message,values(e).translate)) { return; }
-        let dest=if mode==2 {blob_copy(values(e),b,ret);(*ret).data.blob}else{b};
+        if MODE==2 { (*ret).kind=BLOB; (*ret).data.blob=ptr::null_mut(); }
+        if b.is_null() || (MODE==0 && value_check_lock(e,(*b).lock,message,values(e).translate)) { return; }
+        let dest=if MODE==2 {blob_copy(values(e),b,ret);(*ret).data.blob}else{b};
         let key=e.variable(0); (*key).kind=NUMBER; let prev=(*b).lock; if prev==0 { (*b).lock=1; }
         let(mut i,mut index)=(0i32,0i32);
         while i<(*b).array.len {
             let val=i64::from(*(*b).array.data.add(i as usize)); let mut tv=Value{kind:NUMBER,lock:0,data:Payload{number:val}}; (*key).data.number=i64::from(index);
             let mut newtv=core::mem::MaybeUninit::<Value>::uninit(); let mut remove=false;
-            if filter_map_one(e,&mut tv,expr,mode,newtv.as_mut_ptr(),&mut remove)==0 || *e.did_emsg!=0 { break; }
-            if mode!=3 {
+            if filter_map_one_mode::<MODE>(e,&mut tv,expr,newtv.as_mut_ptr(),&mut remove)==0 || *e.did_emsg!=0 { break; }
+            if MODE!=3 {
                 let newp=newtv.as_mut_ptr(); if !matches!((*newp).kind,NUMBER|BOOL) { clear_value(values(e),newp); (values(e).message)(c"E978: Invalid operation for Blob".as_ptr().cast()); break; }
-                if mode!=0 { let n=if (*newp).kind==BOOL {i64::from((*newp).data.small)}else{(*newp).data.number}; if n!=val { *(*dest).array.data.add(i as usize)=n as u8; } }
+                if MODE!=0 { let n=if (*newp).kind==BOOL {i64::from((*newp).data.small)}else{(*newp).data.number}; if n!=val { *(*dest).array.data.add(i as usize)=n as u8; } }
                 else if remove { let p=(*b).array.data; ptr::copy(p.add(i as usize+1),p.add(i as usize),((*b).array.len-i-1) as usize); (*b).array.len-=1; i-=1; }
             }
             index=index.wrapping_add(1); i+=1;
         }
         (*b).lock=prev;
     }
+}
+expression!(filter_map_blob, reovim_filter_map_blob, (e: *const ExpressionHost, b: *mut Blob, mode: i32, expr: *mut Value, message: *const u8, ret: *mut Value) -> (), {
+    // SAFETY: select the Native mode once, preserving callback/ownership order.
+    unsafe { match mode {
+        0 => filter_map_blob_mode::<0>(e, b, expr, message, ret),
+        1 => filter_map_blob_mode::<1>(e, b, expr, message, ret),
+        2 => filter_map_blob_mode::<2>(e, b, expr, message, ret),
+        3 => filter_map_blob_mode::<3>(e, b, expr, message, ret),
+        _ => unreachable!(),
+    } }
 });
-expression!(filter_map_string, reovim_filter_map_string, (e: *const ExpressionHost, string: *const u8, mode: i32, expr: *mut Value, ret: *mut Value) -> (), {
+#[inline]
+unsafe fn filter_map_string_mode<const MODE: i32>(e: &ExpressionFrame<'_>, string: *const u8, expr: *mut Value, ret: *mut Value) {
     // SAFETY: each temporary owns its cluster; callbacks and failure branches release the same values as C.
     unsafe {
         (*ret).kind=STRING; (*ret).data.string=ptr::null_mut(); let key=e.variable(0); (*key).kind=NUMBER;
@@ -1309,16 +1374,30 @@ expression!(filter_map_string, reovim_filter_map_string, (e: *const ExpressionHo
         while *p!=0 {
             let len=cluster(e,p); let mut tv=Value{kind:STRING,lock:0,data:Payload{string:duplicate(values(e),p,len)}}; (*key).data.number=i64::from(index);
             let mut newtv=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}}; let mut remove=false;
-            if filter_map_one(e,&mut tv,expr,mode,&mut newtv,&mut remove)==0 || *e.did_emsg!=0 { clear_value(values(e),&mut newtv); clear_value(values(e),&mut tv); break; }
-            let source=if mode==1 || mode==2 {
+            if filter_map_one_inner::<MODE, true>(e,&mut tv,expr,&mut newtv,&mut remove,len)==0 || *e.did_emsg!=0 { clear_value(values(e),&mut newtv); clear_value(values(e),&mut tv); break; }
+            let source=if MODE==1 || MODE==2 {
                 if newtv.kind!=STRING { clear_value(values(e),&mut newtv); clear_value(values(e),&mut tv); (values(e).message)(c"E928: String required".as_ptr().cast()); break; }
                 newtv.data.string
-            } else if mode==3 || !remove { tv.data.string } else { ptr::null_mut() };
-            if !source.is_null() { garray::concat(values(e).array,&mut ga,source,garray::string_len(source)); }
+            } else if MODE==3 || !remove { tv.data.string } else { ptr::null_mut() };
+            if !source.is_null() {
+                // Filtering/foreach output is this frame's owned cluster, not the callback's v:val copy.
+                let output_len = if MODE == 1 || MODE == 2 { garray::string_len(source) } else { len };
+                garray::concat(values(e).array,&mut ga,source,output_len);
+            }
             clear_value(values(e),&mut newtv); clear_value(values(e),&mut tv); index=index.wrapping_add(1); p=p.add(len);
         }
         garray::reovim_ga_append(values(e).array,&mut ga,0); (*ret).data.string=ga.data;
     }
+}
+expression!(filter_map_string, reovim_filter_map_string, (e: *const ExpressionHost, string: *const u8, mode: i32, expr: *mut Value, ret: *mut Value) -> (), {
+    // SAFETY: select the Native mode once, preserving callback/ownership order.
+    unsafe { match mode {
+        0 => filter_map_string_mode::<0>(e, string, expr, ret),
+        1 => filter_map_string_mode::<1>(e, string, expr, ret),
+        2 => filter_map_string_mode::<2>(e, string, expr, ret),
+        3 => filter_map_string_mode::<3>(e, string, expr, ret),
+        _ => unreachable!(),
+    } }
 });
 expression!(filter_map, reovim_filter_map, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value, mode: i32) -> (), {
     // SAFETY: save/restore v:key and v:val around all callbacks and merge the preexisting error state.
@@ -1530,3 +1609,15 @@ pub unsafe extern "C" fn reovim_expression_layout(out: *mut usize, capacity: usi
     }
     LAYOUT.len()
 }
+
+expression!(f_extend, reovim_f_extend, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {unsafe {extend(e,args,ret,c"extend() argument".as_ptr().cast_mut().cast(),false);}});
+
+expression!(f_extendnew, reovim_f_extendnew, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {unsafe {extend(e,args,ret,c"extendnew() argument".as_ptr().cast_mut().cast(),true);}});
+
+expression!(f_filter, reovim_f_filter, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {unsafe {filter_map(e,args,ret,0);}});
+
+expression!(f_map, reovim_f_map, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {unsafe {filter_map(e,args,ret,1);}});
+
+expression!(f_mapnew, reovim_f_mapnew, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {unsafe {filter_map(e,args,ret,2);}});
+
+expression!(f_foreach, reovim_f_foreach, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {unsafe {filter_map(e,args,ret,3);}});

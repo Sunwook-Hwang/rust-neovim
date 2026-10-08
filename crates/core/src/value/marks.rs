@@ -4,23 +4,23 @@ use crate::value::mbyte::Position;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct View {
-    top_offset: i32,
-    skipcol: i32,
+    pub(crate) top_offset: i32,
+    pub(crate) skipcol: i32,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Mark {
-    position: Position,
-    number: i32,
-    timestamp: u64,
-    view: View,
-    additional: *mut c_void,
+    pub(crate) position: Position,
+    pub(crate) number: i32,
+    pub(crate) timestamp: u64,
+    pub(crate) view: View,
+    pub(crate) additional: *mut c_void,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ExtendedMark {
-    mark: Mark,
-    name: *mut u8,
+    pub(crate) mark: Mark,
+    pub(crate) name: *mut u8,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -110,9 +110,9 @@ pub struct MarkHost {
     pub sentence: unsafe extern "C" fn(i32) -> bool,
     pub get_file: unsafe extern "C" fn(i32, i32, i32) -> i32,
     pub beginline: unsafe extern "C" fn(i32),
-    pub topline: unsafe extern "C" fn(*mut c_void, i32),
+
     pub fold: unsafe extern "C" fn(*mut c_void, i32) -> bool,
-    pub tabsize: unsafe extern "C" fn(*mut c_void, i32) -> i32,
+
     pub name_cmp: unsafe extern "C" fn(*const u8, *const u8) -> i32,
     pub error: unsafe extern "C" fn(i32) -> *const u8,
     pub has_event: unsafe extern "C" fn() -> bool,
@@ -766,10 +766,10 @@ unsafe fn mark_view_restore(h: &MarkHost, m: *mut Mark) {
         if !m.is_null() && (*m).view.top_offset >= 0 {
             let top = (*m).position.line - (*m).view.top_offset;
             if top >= 1 {
-                (h.topline)(*h.current_win, top);
+                h.topline(*h.current_win, top);
                 let skip = if (*m).view.skipcol > 0
                     && !(h.fold)(*h.current_win, top)
-                    && (*m).view.skipcol < (h.tabsize)(*h.current_win, top)
+                    && (*m).view.skipcol < h.tabsize(*h.current_win, top)
                 {
                     (*m).view.skipcol
                 } else {
@@ -2060,9 +2060,7 @@ pub unsafe extern "C" fn reovim_mark_layout(out: *mut usize, capacity: usize) ->
         core::mem::offset_of!(MarkHost, sentence),
         core::mem::offset_of!(MarkHost, get_file),
         core::mem::offset_of!(MarkHost, beginline),
-        core::mem::offset_of!(MarkHost, topline),
         core::mem::offset_of!(MarkHost, fold),
-        core::mem::offset_of!(MarkHost, tabsize),
         core::mem::offset_of!(MarkHost, name_cmp),
         core::mem::offset_of!(MarkHost, error),
         core::mem::offset_of!(MarkHost, has_event),
@@ -2116,4 +2114,11 @@ pub unsafe extern "C" fn reovim_mark_layout(out: *mut usize, capacity: usize) ->
         }
     }
     DATA.len()
+}
+
+impl MarkHost {
+    #[inline]
+    pub(crate) unsafe fn topline(&self, a0: *mut c_void, a1: i32) { unsafe { crate::cursor::viewport::reovim_set_topline(a0,a1,(*self.mbyte).viewport) } }
+    #[inline]
+    pub(crate) unsafe fn tabsize(&self, a0: *mut c_void, a1: i32) -> i32 { unsafe { crate::cursor::plines::reovim_linetabsize_eol(a0,a1,(*(*self.mbyte).viewport).text) } }
 }

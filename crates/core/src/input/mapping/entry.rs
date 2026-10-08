@@ -1,0 +1,103 @@
+//! Mapping entry controllers compose existing Rust map argument and table kernels.
+use super::*;
+#[repr(C)]
+pub struct EntryHost {
+    pub mapping: *const MappingHost,
+    pub secure: *mut i32,
+    pub show_secure_command: unsafe extern "C" fn(*const u8),
+}
+/// # Safety
+/// Strings and mapping state remain live through keycode expansion and table insertion.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_mapping_add(
+    lhs: *mut u8,
+    rhs: *mut u8,
+    mode: i32,
+    buffer: bool,
+    host: *const MappingHost,
+) {
+    unsafe {
+        let h = &*host;
+        let mut args: MapArguments = core::mem::zeroed();
+        args.lua_reference = -2;
+        reovim_set_maparg_lhs_rhs(
+            lhs,
+            CStr::from_ptr(lhs.cast()).to_bytes().len(),
+            rhs,
+            CStr::from_ptr(rhs.cast()).to_bytes().len(),
+            -2,
+            *h.compatibility,
+            &mut args,
+            h,
+        );
+        args.buffer = buffer;
+        reovim_buf_do_map(2, &mut args, mode, false, *h.current_buffer, h);
+        (*h.input).free(args.rhs.cast());
+        (*h.input).free(args.original_rhs.cast());
+    }
+}
+/// # Safety
+/// Command/argument strings obey Native map syntax and the current buffer is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_mapping_clear(
+    mut command: *mut u8,
+    argument: *mut u8,
+    force: i32,
+    abbreviation: i32,
+    host: *const MappingHost,
+) {
+    unsafe {
+        let h = &*host;
+        let local = CStr::from_ptr(argument.cast()).to_bytes() == b"<buffer>";
+        if !local && *argument != 0 {
+            ((*(*(*h.options).windows).values).message)(h.invalid_argument);
+            return;
+        }
+        let mode = reovim_get_map_mode(&mut command, force, h);
+        reovim_map_clear_mode(*h.current_buffer, mode, local, abbreviation != 0, h);
+    }
+}
+/// # Safety
+/// Ex command fields and secure state are initialized and Native UI callbacks remain live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_mapping_ex(
+    command: *mut c_void,
+    kind: i32,
+    host: *const EntryHost,
+) {
+    unsafe {
+        let e = &*host;
+        let h = &*e.mapping;
+        let options = &*h.options;
+        if kind == 0 {
+            reovim_do_exmap(command, 1, h);
+            return;
+        }
+        if kind == 1 || kind == 3 {
+            let text = *command
+                .cast::<u8>()
+                .add(options.completion_ex_command)
+                .cast::<*mut u8>();
+            let argument = *command
+                .cast::<u8>()
+                .add((*h.input).ex_argument)
+                .cast::<*mut u8>();
+            let force = if kind == 1 {
+                1
+            } else {
+                i32::from(*command.cast::<u8>().add(options.ex_force).cast::<bool>())
+            };
+            reovim_mapping_clear(text, argument, force, i32::from(kind == 1), h);
+            return;
+        }
+        if kind == 2 && *e.secure != 0 {
+            *e.secure = 2;
+            let text = *command
+                .cast::<u8>()
+                .add(options.completion_ex_command)
+                .cast::<*const u8>();
+            (e.show_secure_command)(text);
+        }
+        reovim_do_exmap(command, 0, h);
+    }
+}

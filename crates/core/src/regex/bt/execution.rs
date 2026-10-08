@@ -89,7 +89,6 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
         }
         let op = if newline { raw - 30 } else { raw };
         let operand = scan.add(3);
-        let c = utf8::reovim_utf_ptr2char((*r).input);
         let mut status = CONT;
         match op {
             1 => {
@@ -98,7 +97,7 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                 }
             }
             2 => {
-                if c != 0 {
+                if *(*r).input != 0 {
                     status = NO;
                 }
             }
@@ -108,7 +107,7 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                 }
             }
             202 => {
-                if (*r).line_number != (*r).maxline || c != 0 {
+                if (*r).line_number != (*r).maxline || *(*r).input != 0 {
                     status = NO;
                 }
             }
@@ -205,8 +204,9 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                 }
             }
             15 => {
+                let empty = *(*r).input == 0;
                 let class = (h.class)((*r).input, (*r).buf);
-                if c == 0 || class <= 1 || reg_prev_class(h) == class {
+                if empty || class <= 1 || reg_prev_class(h) == class {
                     status = NO;
                 }
             }
@@ -221,6 +221,7 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                 }
             }
             20 | 23..=48 => {
+                let c = utf8::reovim_utf_ptr2char((*r).input);
                 let accepted = match op {
                     20 => c != 0,
                     23 | 24 => (h.is_ident)(c) && (op == 23 || !(*(*r).input).is_ascii_digit()),
@@ -280,6 +281,7 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                 }
             }
             21 | 22 => {
+                let c = utf8::reovim_utf_ptr2char((*r).input);
                 if c == 0 || cstrchr(h, operand, c).is_null() == (op == 21) {
                     status = NO;
                 } else {
@@ -580,6 +582,7 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                 }
             }
             18 => {
+                let c = i32::from(*(*r).input);
                 if (c != 0 || !multi || (*r).line_number > (*r).maxline || (*r).linebreak)
                     && (c != 10 || !(*r).linebreak)
                 {

@@ -1,0 +1,158 @@
+//! Stream initialization and close sequencing share one Rust owner.
+use super::{
+    loop_state::{read, write},
+    stream_host::{Host, native_host},
+};
+use core::{ffi::c_void, ptr};
+type Callback = unsafe extern "C" fn(*mut c_void, *mut c_void);
+pub(crate) unsafe fn init(
+    loop_: *mut c_void,
+    s: *mut c_void,
+    fd: i32,
+    uvstream: *mut c_void,
+    h: &Host,
+) {
+    unsafe {
+        assert!(if uvstream.is_null() {
+            fd >= 0 && !loop_.is_null()
+        } else {
+            fd < 0 && loop_.is_null()
+        });
+        let r = &*h.runtime;
+        write(s, h.uvstream, uvstream);
+        if fd >= 0 {
+            let kind = (h.guess)(fd);
+            write(s, h.fd, fd);
+            let uv = s.byte_add(h.uv);
+            if kind == h.file_type {
+                (h.idle_init)(loop_.byte_add(r.loop_uv), uv);
+                write(uv, r.handle_data, s);
+            } else if h.windows && kind == h.tty_type {
+                (h.tty_init)(loop_.byte_add(r.loop_uv), s, fd);
+                write(s, h.uvstream, uv);
+            } else {
+                assert!(kind == h.pipe_type || kind == h.tty_type);
+                (h.pipe_init)(loop_.byte_add(r.loop_uv), uv, 0);
+                (h.pipe_open)(uv, fd);
+                write(s, h.uvstream, uv);
+            }
+        }
+        let uv = read::<*mut c_void>(s, h.uvstream);
+        if !uv.is_null() {
+            write(uv, r.handle_data, s);
+        }
+        write(s, h.fpos, 0i64);
+        write(s, h.internal_data, ptr::null_mut::<c_void>());
+        for offset in [h.curmem, h.maxmem, h.pending_reqs] {
+            write(s, offset, 0usize);
+        }
+        // cb_data, before_close_cb and close_cb_data intentionally retain Native initialization semantics.
+        write(
+            s,
+            h.write_cb,
+            None::<unsafe extern "C" fn(*mut c_void, *mut c_void, i32)>,
+        );
+        write(s, h.close_cb, None::<Callback>);
+        write(s, h.internal_close_cb, None::<Callback>);
+        write(s, h.closed, false);
+        write(s, h.events, ptr::null_mut::<c_void>());
+    }
+}
+pub(crate) unsafe fn may_close(s: *mut c_void, h: &Host) {
+    unsafe {
+        if read::<bool>(s, h.closed) {
+            return;
+        }
+        (h.log_closing)(s);
+        write(s, h.closed, true);
+        if h.windows && (h.guess)(read(s, h.fd)) == h.tty_type {
+            (h.tty_restore)(s);
+        }
+        if read::<usize>(s, h.pending_reqs) == 0 {
+            close_handle(s, h);
+        }
+    }
+}
+pub(crate) unsafe fn close_handle(s: *mut c_void, h: &Host) {
+    unsafe {
+        let r = &*h.runtime;
+        let uv = read::<*mut c_void>(s, h.uvstream);
+        let handle = if uv.is_null() {
+            s.byte_add(h.uv)
+        } else {
+            let size = (h.queue_size)(uv);
+            if size > 0 {
+                (h.log_unwritten)(s, (h.queue_size)(uv));
+            }
+            uv
+        };
+        if let Some(callback) = read::<Option<Callback>>(s, h.before_close_cb) {
+            write(
+                s,
+                h.pending_reqs,
+                read::<usize>(s, h.pending_reqs).wrapping_add(1),
+            );
+            callback(s, read(s, h.close_cb_data));
+            write(
+                s,
+                h.pending_reqs,
+                read::<usize>(s, h.pending_reqs).wrapping_sub(1),
+            );
+        }
+        if (r.is_closing)(handle) == 0 {
+            (r.close)(handle, Some(close_native));
+        }
+    }
+}
+unsafe fn close_callback(handle: *mut c_void, h: &Host) {
+    unsafe {
+        let s = read::<*mut c_void>(handle, (*h.runtime).handle_data);
+        if !s.is_null() {
+            if let Some(callback) = read::<Option<Callback>>(s, h.close_cb) {
+                callback(s, read(s, h.close_cb_data));
+            }
+            // Re-read after the public callback: it may change the internal callback/data.
+            if let Some(callback) = read::<Option<Callback>>(s, h.internal_close_cb) {
+                callback(s, read(s, h.internal_data));
+            }
+        }
+    }
+}
+unsafe extern "C" fn close_native(handle: *mut c_void) {
+    unsafe {
+        close_callback(handle, native_host());
+    }
+}
+/// # Safety
+/// Native supplies fresh stack-local libuv loop/pipe scratch and the static host.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_event_stream_set_blocking(
+    fd: i32,
+    blocking: bool,
+    loop_: *mut c_void,
+    pipe: *mut c_void,
+    h: *const Host,
+) -> i32 {
+    unsafe {
+        let h = &*h;
+        let r = &*h.runtime;
+        (r.loop_init)(loop_);
+        (h.pipe_init)(loop_, pipe, 0);
+        (h.pipe_open)(pipe, fd);
+        let result = (h.set_blocking)(pipe, i32::from(blocking));
+        (r.close)(pipe, None);
+        (r.run)(loop_, r.run_nowait);
+        (r.loop_close)(loop_);
+        result
+    }
+}
+macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*))=>{
+ /// # Safety
+ /// Native stream/loop layout, callback lifetime and static host match their declarations.
+ #[unsafe(no_mangle)]
+ pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host){unsafe{$kernel($($arg,)*&*h)}}
+}}
+export!(reovim_event_stream_stream_init,init,(loop_:*mut c_void,s:*mut c_void,fd:i32,uvstream:*mut c_void));
+export!(reovim_event_stream_stream_may_close,may_close,(s:*mut c_void));
+export!(reovim_event_stream_stream_close_handle,close_handle,(s:*mut c_void));
+export!(reovim_event_stream_close_cb,close_callback,(handle:*mut c_void));

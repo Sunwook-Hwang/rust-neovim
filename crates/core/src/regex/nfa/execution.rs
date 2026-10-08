@@ -162,18 +162,6 @@ pub(super) unsafe fn nfa_regmatch(
                 break 'execute;
             }
             loop {
-                let (char_len, current) = utf8::decode_with_length((*h.rex).input);
-                let mut clen = crate::grapheme::decoded_cluster::<false>(
-                    (*h.rex).input,
-                    usize::MAX,
-                    (char_len, current),
-                    h.grapheme_break,
-                    arabic_enabled(h),
-                ) as i32;
-                if current == 0 {
-                    clen = 0;
-                    next_line = false;
-                }
                 let this = &raw mut lists[flag];
                 flag ^= 1;
                 let next = &raw mut lists[flag];
@@ -188,6 +176,25 @@ pub(super) unsafe fn nfa_regmatch(
                 (*next).id = (*h.rex).listid + 1;
                 if (*this).n == 0 {
                     break;
+                }
+                let (char_len, current) = utf8::decode_with_length((*h.rex).input);
+                let mut clen = if current == 0 {
+                    0
+                } else if *(*h.rex).input.add(char_len) < 128 {
+                    // No non-ASCII suffix means the decoded character ends this cluster.
+                    char_len as i32
+                } else {
+                    crate::grapheme::decoded_cluster::<false>(
+                        (*h.rex).input,
+                        usize::MAX,
+                        (char_len, current),
+                        h.grapheme_break,
+                        arabic_enabled(h),
+                    ) as i32
+                };
+                if current == 0 {
+                    clen = 0;
+                    next_line = false;
                 }
                 let mut idx = 0;
                 let mut finished = false;
@@ -735,8 +742,9 @@ pub(super) unsafe fn nfa_regmatch(
                             }
                             pim = ptr::null_mut();
                         }
-                        let mut saved_pim: Pim = core::mem::zeroed();
+                        let mut saved_pim: Pim;
                         if pim == &raw mut (*thread).pim {
+                            saved_pim = core::mem::zeroed();
                             copy_pim(h, &mut saved_pim, pim);
                             pim = &mut saved_pim;
                         }

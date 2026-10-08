@@ -162,13 +162,13 @@ unsafe fn buflist_getfpos(h: &WindowHost) {
         let position = load::<crate::value::mbyte::Position>(mark, h.fmark_position);
         (*field::<crate::value::mbyte::Position>(*h.current_win, h.win_cursor)).line =
             position.line;
-        (h.check_cursor_line)(*h.current_win);
+        crate::cursor::reovim_check_cursor_lnum(*h.current_win, (*(*h.mouse).viewport).cursor);
         if *h.start_of_line != 0 {
             (*field::<crate::value::mbyte::Position>(*h.current_win, h.win_cursor)).col = 0;
         } else {
             (*field::<crate::value::mbyte::Position>(*h.current_win, h.win_cursor)).col =
                 position.col;
-            (h.check_cursor_col)(*h.current_win);
+            h.check_cursor_col(*h.current_win);
             (*field::<crate::value::mbyte::Position>(*h.current_win, h.win_cursor)).extra = 0;
             *field::<i32>(*h.current_win, h.win_set_curswant) = 1;
         }
@@ -1252,7 +1252,7 @@ unsafe fn get_rel_pos(h: &WindowHost, window: *mut c_void, buffer: *mut u8, capa
         let fill = load::<i32>(window, h.win_topfill);
         let mut above = top
             .wrapping_sub(1)
-            .wrapping_add((h.get_window_fill)(window, top).wrapping_sub(fill));
+            .wrapping_add(h.get_window_fill(window, top).wrapping_sub(fill));
         if top == 1 && fill >= 1 {
             above = 0;
         }
@@ -1473,7 +1473,7 @@ unsafe fn buflist_getfile(
         }
         if *h.start_of_line == 0 && col != 0 {
             (*field::<crate::value::mbyte::Position>(*h.current_win, h.win_cursor)).col = col;
-            (h.check_cursor_col)(*h.current_win);
+            h.check_cursor_col(*h.current_win);
             (*field::<crate::value::mbyte::Position>(*h.current_win, h.win_cursor)).extra = 0;
             *field::<i32>(*h.current_win, h.win_set_curswant) = 1;
         }
@@ -1841,7 +1841,7 @@ unsafe fn enter_buffer(h: &WindowHost, buffer: *mut c_void) {
         if load::<i32>(*h.current_win, h.win_topline) == 1
             && load::<u8>(*h.current_win, h.window_topline_was_set) == 0
         {
-            (h.scroll_halfway)(*h.current_win);
+            h.scroll_halfway(*h.current_win);
         }
         do_autochdir(h);
         if load::<i16>(*h.current_buf, h.buffer_keymap_state) & h.keymap_init_flag != 0 {
@@ -3198,7 +3198,7 @@ unsafe fn fileinfo(h: &WindowHost, full: i32, short_help: i32, dont_truncate: bo
                 ruler,
             );
             if !ruler {
-                (h.validate_virtual_column)(*h.current_win);
+                h.validate_virtual_column(*h.current_win);
                 let cursor = load::<crate::value::mbyte::Position>(*h.current_win, h.win_cursor);
                 length += col_print(
                     h,
