@@ -4429,3 +4429,7 @@ pub(crate) use frame::{reovim_win_set_buf,reovim_can_close_in_cmdwin,reovim_win_
 pub(crate) use frame::{reovim_merge_win_config,reovim_clear_float_config,reovim_win_new_float,reovim_win_set_minimal_style,reovim_winframe_find_altwin,reovim_win_float_find_altwin,reovim_window_layout_locked_err,reovim_check_split_disallowed_err,reovim_win_split_ins,reovim_winframe_remove,reovim_winframe_restore,reovim_win_remove,reovim_win_append,reovim_win_valid_any_tab};
 
 pub(crate) use frame::reovim_wipe_buffer;
+
+pub(crate) use frame::reovim_swbuf_goto_win_with_buf;
+
+pub(crate) use frame::reovim_buflist_getfile;

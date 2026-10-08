@@ -716,6 +716,25 @@ unsafe fn parse_text(
         let mut out: NativeVec<VirtChunk> = mem::zeroed();
         let mut w = 0i32;
         let result = (|| {
+            // Every valid input chunk emits at least one output chunk. Reserve the
+            // same geometric capacity at the first successful push, not on errors.
+            let mut push_chunk = |item: VirtChunk| {
+                if out.size == out.capacity {
+                    out.capacity = if out.capacity == 0 {
+                        chunks.size.next_power_of_two().max(2)
+                    } else {
+                        out.capacity * 2
+                    };
+                    out.items = allocation::reovim_xrealloc(
+                        out.items.cast(),
+                        out.capacity * mem::size_of::<VirtChunk>(),
+                        (*h.helpers).allocation,
+                    )
+                    .cast();
+                }
+                out.items.add(out.size).write(item);
+                out.size += 1;
+            };
             for i in 0..chunks.size {
                 let obj = *chunks.items.add(i);
                 if obj.kind != 5 {
@@ -755,14 +774,10 @@ unsafe fn parse_text(
                                 return false;
                             }
                             if j < a.size - 1 {
-                                push(
-                                    h,
-                                    &mut out,
-                                    VirtChunk {
-                                        text: ptr::null_mut(),
-                                        highlight: id,
-                                    },
-                                );
+                                push_chunk(VirtChunk {
+                                    text: ptr::null_mut(),
+                                    highlight: id,
+                                });
                             }
                         }
                     } else {
@@ -787,14 +802,10 @@ unsafe fn parse_text(
                     false,
                 );
                 w = w.wrapping_add(text_width(h, text) as i32);
-                push(
-                    h,
-                    &mut out,
-                    VirtChunk {
-                        text,
-                        highlight: id,
-                    },
-                );
+                push_chunk(VirtChunk {
+                    text,
+                    highlight: id,
+                });
             }
             true
         })();
@@ -1581,6 +1592,10 @@ export!(reovim_api_set_extmark,set_mark,(buf:i32,ns:i64,line:i64,col:i64,opts:*m
 
 unsafe fn text_width(h: &Host, p: *const u8) -> usize {
     unsafe {
+        // Empty translated text has no cell or option-dependent width.
+        if *p == 0 {
+            return 0;
+        }
         let g = &*(*h.decorations).grids;
         let o = &*g.options;
         let widths = (o.unicode_width_options)();

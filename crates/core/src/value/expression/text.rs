@@ -72,6 +72,31 @@ impl TextFrame<'_> {
     unsafe fn values(&self) -> &ValueHost {
         unsafe { values(&self.expression) }
     }
+    #[inline(always)]
+    unsafe fn translation_step(&self, p: *const u8) -> (usize, i32) {
+        // The caller supplies a nonempty terminated string. Reuse the first
+        // decode for cluster traversal and the subsequent printability test.
+        unsafe {
+            if *p < 128 && *p.add(1) < 128 && !(*p == b'\r' && *p.add(1) == b'\n') {
+                return (1, i32::from(*p));
+            }
+            self.translation_cluster(p)
+        }
+    }
+    #[inline(never)]
+    unsafe fn translation_cluster(&self, p: *const u8) -> (usize, i32) {
+        unsafe {
+            let first = crate::render::decode_bounded(p, usize::MAX).unwrap();
+            let len = crate::grapheme::decoded_cluster::<false>(
+                p,
+                usize::MAX,
+                first,
+                self.expression.breaks,
+                *self.expression.arabic != 0 && *self.expression.termbidi == 0,
+            );
+            (len, first.1)
+        }
+    }
     #[inline]
     unsafe fn step(&self, p: *const u8, combining: bool) -> usize {
         unsafe {
@@ -1386,9 +1411,9 @@ text!(transstr_len, (e, source: *const u8, untab: bool) -> usize, {
         let mut p = source;
         let mut len = 0;
         while *p != 0 {
-            let n = e.step(p, true);
+            let (n, first) = e.translation_step(p);
             if n > 1 {
-                if (e.printable)(code(p)) {
+                if (e.printable)(first) {
                     len += n;
                 } else {
                     let mut off = 0;
@@ -1418,12 +1443,12 @@ text!(transstr_buf, (e, source: *const u8, limit: isize, buffer: *mut u8, capaci
         let mut used = 0;
         let end = capacity - 1;
         while (limit < 0 || p.offset_from(source) < limit) && *p != 0 && used < end {
-            let n = e.step(p, true);
+            let (n, first) = e.translation_step(p);
             if n > 1 {
                 if used + n > end {
                     break;
                 }
-                if (e.printable)(code(p)) {
+                if (e.printable)(first) {
                     ptr::copy(p, buffer.add(used), n);
                     used += n;
                 } else {
@@ -1446,8 +1471,22 @@ text!(transstr_buf, (e, source: *const u8, limit: isize, buffer: *mut u8, capaci
                 used += 1;
                 p = p.add(1);
             } else {
-                let translated = transchar_byte_buf(e, ptr::null(), i32::from(*p));
+                let byte = *p;
                 p = p.add(1);
+                let translated = if byte >= 128 {
+                    (e.nonprint)(ptr::null(), e.translate_buf, i32::from(byte));
+                    e.translate_buf
+                } else {
+                    if *e.initialized && *e.chartab.add(byte as usize) & 16 != 0 {
+                        // Preserve transchar_buf's shared buffer and printable output.
+                        *e.translate_buf = byte;
+                        *e.translate_buf.add(1) = 0;
+                        *buffer.add(used) = byte;
+                        used += 1;
+                        continue;
+                    }
+                    (e.translate)(ptr::null(), i32::from(byte))
+                };
                 let n = garray::string_len(translated);
                 if used + n > end {
                     break;

@@ -27,6 +27,7 @@ pub mod matches;
 pub mod menu;
 pub mod options;
 pub mod paths;
+pub mod quickfix;
 pub mod regex;
 pub mod render;
 pub mod search;

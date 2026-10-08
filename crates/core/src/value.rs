@@ -233,7 +233,7 @@ pub unsafe extern "C" fn reovim_value_clear_scalar(tv: *mut Value) -> bool {
     unsafe { clear_scalar(tv) }
 }
 #[inline(always)]
-unsafe fn clear_value(host: &ValueHost, tv: *mut Value) {
+pub(crate) unsafe fn clear_value(host: &ValueHost, tv: *mut Value) {
     // SAFETY: primitive values clear without C reentry; all owning values use the original host traversal.
     unsafe {
         if !clear_scalar(tv) {
@@ -838,7 +838,7 @@ kernel!(list_flatten, reovim_tv_list_flatten, (host: *const ValueHost, l: *mut L
 });
 
 #[inline]
-unsafe fn dict_key(di: *const DictItem) -> *const u8 {
+pub(crate) unsafe fn dict_key(di: *const DictItem) -> *const u8 {
     // SAFETY: the variable-sized key lives at the pinned C flexible-array offset.
     unsafe { ptr::addr_of!((*di).key).cast() }
 }
@@ -853,7 +853,7 @@ unsafe fn dict_len(d: *const Dict) -> usize {
     unsafe { if d.is_null() { 0 } else { (*d).table.used } }
 }
 #[inline]
-unsafe fn each_dict(
+pub(crate) unsafe fn each_dict(
     host: &ValueHost,
     d: *const Dict,
     mut f: impl FnMut(*mut HashItem, *mut DictItem) -> bool,
@@ -977,6 +977,43 @@ kernel!(dict_get_tv, reovim_tv_dict_get_tv, (host: *const ValueHost, d: *mut Dic
         value_copy(host, ptr::addr_of!((*di).value), tv); 1
     }
 });
+pub(crate) unsafe fn dict_find_known(
+    host: *const ValueHost, d: *const Dict, key: *const u8, len: usize, hash: usize,
+) -> *mut DictItem {
+    unsafe {
+        if d.is_null() { return ptr::null_mut(); }
+        let host = &*host;
+        let slot = crate::hashtab::reovim_hash_lookup(
+            (*d).table.array, (*d).table.mask, key, len, hash, host.removed,
+        );
+        if (*slot).key.is_null() || (*slot).key == host.removed { ptr::null_mut() }
+        else { dict_slot_item(slot) }
+    }
+}
+// Fixed tag-stack keys reuse canonical conversion and ownership services.
+pub(crate) unsafe fn dict_number_known(
+    host: *const ValueHost, d: *const Dict, key: *const u8, len: usize, hash: usize,
+) -> i64 {
+    unsafe {
+        let host = &*host;
+        let di = dict_find_known(host, d, key, len, hash);
+        if di.is_null() { return 0; }
+        let mut error = false;
+        value_number(host, ptr::addr_of!((*di).value), &mut error)
+    }
+}
+pub(crate) unsafe fn dict_owned_string_known(
+    host: *const ValueHost, d: *const Dict, key: *const u8, len: usize, hash: usize, buf: *mut u8,
+) -> *mut u8 {
+    unsafe {
+        let host = &*host;
+        let di = dict_find_known(host, d, key, len, hash);
+        if di.is_null() { return ptr::null_mut(); }
+        let s = value_string(host, ptr::addr_of!((*di).value), buf);
+        let s = if s.is_null() { host.empty } else { s };
+        duplicate(host, s, garray::string_len(s))
+    }
+}
 kernel!(dict_get_number, reovim_tv_dict_get_number_def, (host: *const ValueHost, d: *const Dict, key: *const u8, default: i32) -> i64, {
     // SAFETY: tv_get_number uses an initialized error output, affecting type-error return value.
     unsafe {

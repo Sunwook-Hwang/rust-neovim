@@ -340,11 +340,14 @@ convert!(reovim_lua_pop_string,(state,arena:*mut Arena,error:*mut ApiError;host)
         ApiString { data, size }
     }
 });
-convert!(reovim_lua_pop_integer,(state,arena:*mut Arena,error:*mut ApiError;host)->i64,{
+unsafe fn integer_with_type(
+    state: *mut State,
+    kind: i32,
+    error: *mut ApiError,
+    h: &ConverterHost,
+) -> i64 {
     unsafe {
-        let _ = arena;
-        let h = &*host;
-        if lua_type(state, -1) != NUMBER {
+        if kind != NUMBER {
             pop(state, 1);
             (h.error)(error, h.validation, c"Expected Lua number".as_ptr().cast());
             return 0;
@@ -364,6 +367,12 @@ convert!(reovim_lua_pop_integer,(state,arena:*mut Arena,error:*mut ApiError;host
         } else {
             number as i64
         }
+    }
+}
+convert!(reovim_lua_pop_integer,(state,arena:*mut Arena,error:*mut ApiError;host)->i64,{
+    unsafe {
+        let _ = arena;
+        integer_with_type(state, lua_type(state, -1), error, &*host)
     }
 });
 convert!(reovim_lua_pop_boolean,(state,arena:*mut Arena,error:*mut ApiError;host)->bool,{
@@ -1240,14 +1249,19 @@ convert!(reovim_lua_pop_keydict,(state,output:*mut c_void,lookup:FieldLookup,err
                     reovim_lua_pop_boolean_strict(state, error, h),
                 ),
                 2 => {
-                    let number = if (*field).highlight && lua_type(state, -1) == STRING {
-                        let mut length = 0;
-                        let name = lua_tolstring(state, -1, &mut length);
-                        pop(state, 1);
-                        if length > 0 {
-                            i64::from((h.highlight)(name, length))
+                    let number = if (*field).highlight {
+                        let kind = lua_type(state, -1);
+                        if kind == STRING {
+                            let mut length = 0;
+                            let name = lua_tolstring(state, -1, &mut length);
+                            pop(state, 1);
+                            if length > 0 {
+                                i64::from((h.highlight)(name, length))
+                            } else {
+                                0
+                            }
                         } else {
-                            0
+                            integer_with_type(state, kind, error, h)
                         }
                     } else {
                         reovim_lua_pop_integer(state, arena, error, h)
