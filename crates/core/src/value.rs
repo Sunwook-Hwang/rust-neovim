@@ -660,7 +660,10 @@ kernel!(list_find_str, reovim_tv_list_find_str, (host: *const ValueHost, l: *mut
     }
 });
 
-kernel!(list_copy, reovim_tv_list_copy, (host: *const ValueHost, conv: *const c_void, orig: *mut List, deep: bool, copy_id: i32) -> *mut List, {
+#[inline]
+unsafe fn list_copy_mode<const DEEP: bool>(
+    host: &ValueHost, conv: *const c_void, orig: *mut List, copy_id: i32,
+) -> *mut List {
     // SAFETY: GC/copy identity is published before recursive callbacks; failed node ownership is cleaned up.
     unsafe {
         if orig.is_null() { return ptr::null_mut(); }
@@ -670,14 +673,21 @@ kernel!(list_copy, reovim_tv_list_copy, (host: *const ValueHost, conv: *const c_
         while !item.is_null() {
             if *host.got_int { break; }
             let ni = item_alloc(host);
-            if deep {
-                if (host.deep_copy)(conv, ptr::addr_of_mut!((*item).value), ptr::addr_of_mut!((*ni).value), deep, copy_id) == 0 {
+            if DEEP {
+                if (host.deep_copy)(conv, ptr::addr_of_mut!((*item).value), ptr::addr_of_mut!((*ni).value), DEEP, copy_id) == 0 {
                     (host.free)(ni.cast()); list_unref(host, copy); return ptr::null_mut();
                 }
             } else { clone_new(host, ptr::addr_of!((*item).value), &mut *ptr::addr_of_mut!((*ni).value).cast::<core::mem::MaybeUninit<Value>>()); }
             list_append(host, copy, ni); item = (*item).next;
         }
         copy
+    }
+}
+kernel!(list_copy, reovim_tv_list_copy, (host: *const ValueHost, conv: *const c_void, orig: *mut List, deep: bool, copy_id: i32) -> *mut List, {
+    // SAFETY: select the copy mode once; allocation, recursion and cleanup retain the Native order.
+    unsafe {
+        if deep { list_copy_mode::<true>(host, conv, orig, copy_id) }
+        else { list_copy_mode::<false>(host, conv, orig, copy_id) }
     }
 });
 kernel!(list_extend, reovim_tv_list_extend, (host: *const ValueHost, dest: *mut List, source: *const List, before: *mut ListItem) -> (), {
@@ -1448,7 +1458,10 @@ kernel!(dict_extend, reovim_tv_dict_extend, (host: *const ValueHost, d1: *mut Di
         if *action == b'm' { (host.hash_unlock)(ptr::addr_of_mut!((*d2).table)); }
     }
 });
-kernel!(dict_copy, reovim_tv_dict_copy, (host: *const ValueHost, conv: *const c_void, orig: *mut Dict, deep: bool, copy_id: i32) -> *mut Dict, {
+#[inline]
+unsafe fn dict_copy_mode<const DEEP: bool>(
+    host: &ValueHost, conv: *const c_void, orig: *mut Dict, copy_id: i32,
+) -> *mut Dict {
     // SAFETY: copy identity is published before deep recursion; partial-copy and interrupt semantics match C.
     unsafe {
         if orig.is_null() { return ptr::null_mut(); }
@@ -1463,8 +1476,8 @@ kernel!(dict_copy, reovim_tv_dict_copy, (host: *const ValueHost, conv: *const c_
                 if converted.is_null() { dict_item_alloc(host, key, len) }
                 else { let item = dict_item_alloc(host, converted, len); (host.free)(converted.cast()); item }
             };
-            if deep {
-                if (host.deep_copy)(conv, ptr::addr_of_mut!((*di).value), ptr::addr_of_mut!((*new_di).value), deep, copy_id) == 0 {
+            if DEEP {
+                if (host.deep_copy)(conv, ptr::addr_of_mut!((*di).value), ptr::addr_of_mut!((*new_di).value), DEEP, copy_id) == 0 {
                     (host.free)(new_di.cast()); return false;
                 }
             } else { clone_new(host, ptr::addr_of!((*di).value), &mut *ptr::addr_of_mut!((*new_di).value).cast::<core::mem::MaybeUninit<Value>>()); }
@@ -1473,6 +1486,13 @@ kernel!(dict_copy, reovim_tv_dict_copy, (host: *const ValueHost, conv: *const c_
         });
         (*copy).refs += 1;
         if *host.got_int { dict_unref(host, copy); ptr::null_mut() } else { copy }
+    }
+}
+kernel!(dict_copy, reovim_tv_dict_copy, (host: *const ValueHost, conv: *const c_void, orig: *mut Dict, deep: bool, copy_id: i32) -> *mut Dict, {
+    // SAFETY: select the copy mode once; allocation, recursion and cleanup retain the Native order.
+    unsafe {
+        if deep { dict_copy_mode::<true>(host, conv, orig, copy_id) }
+        else { dict_copy_mode::<false>(host, conv, orig, copy_id) }
     }
 });
 kernel!(list_equal, reovim_tv_list_equal, (host: *const ValueHost, l1: *mut List, l2: *mut List, ic: bool) -> bool, {

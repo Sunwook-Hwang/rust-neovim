@@ -189,7 +189,8 @@ unsafe fn unsigned_field(
         }
     }
 }
-fn digits(mut number: u64, base: u64, uppercase: bool, buffer: &mut [u8]) -> usize {
+#[inline]
+fn digits<const BASE: u64>(mut number: u64, uppercase: bool, buffer: &mut [u8]) -> usize {
     let alphabet = if uppercase {
         b"0123456789ABCDEF"
     } else {
@@ -198,9 +199,9 @@ fn digits(mut number: u64, base: u64, uppercase: bool, buffer: &mut [u8]) -> usi
     let mut reversed = [0u8; 64];
     let mut length = 0;
     loop {
-        reversed[length] = alphabet[(number % base) as usize];
+        reversed[length] = alphabet[(number % BASE) as usize];
         length += 1;
-        number /= base;
+        number /= BASE;
         if number == 0 {
             break;
         }
@@ -533,29 +534,21 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                                     temporary[length] = b'-';
                                     length += 1;
                                 }
-                                length += digits(
+                                length += digits::<10>(
                                     signed.unsigned_abs(),
-                                    10,
                                     false,
                                     &mut temporary[length..],
                                 );
                             } else if matches!(spec, b'b' | b'B') {
                                 if unsigned != 0 {
-                                    length += digits(unsigned, 2, false, &mut temporary[length..]);
+                                    length += digits::<2>(unsigned, false, &mut temporary[length..]);
                                 }
                             } else {
-                                length += digits(
-                                    unsigned,
-                                    if spec == b'o' {
-                                        8
-                                    } else if matches!(spec, b'x' | b'X') {
-                                        16
-                                    } else {
-                                        10
-                                    },
-                                    spec == b'X',
-                                    &mut temporary[length..],
-                                );
+                                length += match spec {
+                                    b'o' => digits::<8>(unsigned, false, &mut temporary[length..]),
+                                    b'x' | b'X' => digits::<16>(unsigned, spec == b'X', &mut temporary[length..]),
+                                    _ => digits::<10>(unsigned, false, &mut temporary[length..]),
+                                };
                             }
                             if insertion < length && temporary[insertion] == b'-' {
                                 insertion += 1;
@@ -635,7 +628,7 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                                 precision = precision.min(maximum);
                                 fmt[n] = b'.';
                                 n += 1;
-                                n += digits(precision as u64, 10, false, &mut fmt[n..]);
+                                n += digits::<10>(precision as u64, false, &mut fmt[n..]);
                             }
                             fmt[n] = if spec == b'F' { b'f' } else { spec };
                             fmt[n + 1] = 0;

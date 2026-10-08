@@ -946,17 +946,36 @@ binding!(reovim_ts_querymatch_captures, (s), {
         if index < 3 { (index + 1) as i32 } else { 0 }
     };
     lua_createtable(s, array, 0);
-    for i in 0..m.count as usize {
+    let mut lengths = [0i32; 16];
+    let mut i = 0;
+    while i < m.count as usize {
         let capture = *m.captures.add(i);
         let index = (capture.index as i32).wrapping_add(1);
         lua_rawgeti(s, -1, index);
-        if lua_type(s, -1) == NIL {
+        let mut next = if lua_type(s, -1) == NIL {
             lua_settop(s, -2);
-            // Reserve a small group without changing captured-node ownership.
             lua_createtable(s, 3, 0);
+            1
+        } else if (capture.index as usize) < lengths.len() {
+            lengths[capture.index as usize].wrapping_add(1)
+        } else {
+            (lua_objlen(s, -1) as i32).wrapping_add(1)
+        };
+        // Keep only this group's table on the stack while consecutive captures append.
+        // Each node still owns a userdata and the original tree environment.
+        loop {
+            let capture = *m.captures.add(i);
+            reovim_ts_push_node(s, capture.node, 1);
+            lua_rawseti(s, -2, next);
+            next = next.wrapping_add(1);
+            i += 1;
+            if i == m.count as usize || (*m.captures.add(i)).index != capture.index {
+                break;
+            }
         }
-        reovim_ts_push_node(s, capture.node, 1);
-        lua_rawseti(s, -2, (lua_objlen(s, -2) as i32).wrapping_add(1));
+        if (capture.index as usize) < lengths.len() {
+            lengths[capture.index as usize] = next.wrapping_sub(1);
+        }
         lua_rawseti(s, -2, index);
     }
     1

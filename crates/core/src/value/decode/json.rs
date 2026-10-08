@@ -406,6 +406,32 @@ unsafe fn flush_surrogate(pending: &mut i32, out: &mut *mut u8) {
         }
     }
 }
+#[inline]
+fn plain_ascii_span(bytes: &[u8]) -> usize {
+    const HIGH: u64 = 0x8080808080808080;
+    const ONES: u64 = 0x0101010101010101;
+    let mut n = 0;
+    while bytes.len() - n >= 8 {
+        let word = u64::from_ne_bytes(bytes[n..n + 8].try_into().unwrap());
+        let quote = word ^ 0x2222222222222222;
+        let slash = word ^ 0x5c5c5c5c5c5c5c5c;
+        if word & HIGH != 0
+            || word.wrapping_sub(0x2020202020202020) & !word & HIGH != 0
+            || quote.wrapping_sub(ONES) & !quote & HIGH != 0
+            || slash.wrapping_sub(ONES) & !slash & HIGH != 0
+        {
+            break;
+        }
+        n += 8;
+    }
+    while n < bytes.len() && (0x20..0x80).contains(&bytes[n])
+        && bytes[n] != b'"' && bytes[n] != b'\\'
+    {
+        n += 1;
+    }
+    n
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn parse_string(
     h: &DecodeHost,
@@ -423,10 +449,12 @@ unsafe fn parse_string(
         let mut p = (*cursor).add(1);
         let start = p;
         let mut size = 0usize;
+        let mut escaped = false;
         let status;
         'parse: {
             while p < end && *p != b'"' {
                 if *p == b'\\' {
+                    escaped = true;
                     p = p.add(1);
                     if p == end {
                         error_slice(
@@ -496,6 +524,13 @@ unsafe fn parse_string(
                         status = 0;
                         break 'parse;
                     }
+                    if byte < 0x80 {
+                        // The explicit end bounds every word read; stop before escapes, quotes or UTF-8.
+                        let span = if escaped { 1 } else { plain_ascii_span(core::slice::from_raw_parts(p, end.offset_from(p) as usize)) };
+                        size += span;
+                        p = p.add(span);
+                        continue;
+                    }
                     let ch = crate::utf8::reovim_utf_ptr2char(p);
                     if ch >= 0x80
                         && i32::from(byte) == ch
@@ -533,58 +568,66 @@ unsafe fn parse_string(
             let mut output = text;
             let mut pending = 0;
             let mut t = start;
-            while t < p {
-                if *t != b'\\' || *t.add(1) != b'u' {
-                    flush_surrogate(&mut pending, &mut output);
-                }
-                if *t == b'\\' {
-                    t = t.add(1);
-                    if *t == b'u' {
-                        let mut ch = 0i32;
-                        for i in 1..=4 {
-                            let digit = *t.add(i);
-                            ch = (ch << 4)
-                                | i32::from(match digit {
-                                    b'0'..=b'9' => digit - b'0',
-                                    b'a'..=b'f' => digit - b'a' + 10,
-                                    _ => digit - b'A' + 10,
-                                });
-                        }
-                        t = t.add(4);
-                        if (0xd800..=0xdbff).contains(&ch) {
-                            flush_surrogate(&mut pending, &mut output);
-                            pending = ch;
-                        } else if (0xdc00..=0xdfff).contains(&ch) && pending != 0 {
-                            let full = (ch - 0xdc00) + ((pending - 0xd800) << 10) + 0x10000;
-                            output = output
-                                .add(crate::unicode::reovim_utf_char2bytes(full, output) as usize);
-                            pending = 0;
+            if !escaped {
+                // Validation and sizing already completed; plain bytes need no
+                // surrogate/escape dispatch and keep the same owned allocation.
+                let length = p.offset_from(start) as usize;
+                ptr::copy_nonoverlapping(start, output, length);
+                output = output.add(length);
+            } else {
+                while t < p {
+                    if *t != b'\\' || *t.add(1) != b'u' {
+                        flush_surrogate(&mut pending, &mut output);
+                    }
+                    if *t == b'\\' {
+                        t = t.add(1);
+                        if *t == b'u' {
+                            let mut ch = 0i32;
+                            for i in 1..=4 {
+                                let digit = *t.add(i);
+                                ch = (ch << 4)
+                                    | i32::from(match digit {
+                                        b'0'..=b'9' => digit - b'0',
+                                        b'a'..=b'f' => digit - b'a' + 10,
+                                        _ => digit - b'A' + 10,
+                                    });
+                            }
+                            t = t.add(4);
+                            if (0xd800..=0xdbff).contains(&ch) {
+                                flush_surrogate(&mut pending, &mut output);
+                                pending = ch;
+                            } else if (0xdc00..=0xdfff).contains(&ch) && pending != 0 {
+                                let full = (ch - 0xdc00) + ((pending - 0xd800) << 10) + 0x10000;
+                                output = output
+                                    .add(crate::unicode::reovim_utf_char2bytes(full, output) as usize);
+                                pending = 0;
+                            } else {
+                                flush_surrogate(&mut pending, &mut output);
+                                output = output
+                                    .add(crate::unicode::reovim_utf_char2bytes(ch, output) as usize);
+                            }
                         } else {
-                            flush_surrogate(&mut pending, &mut output);
-                            output = output
-                                .add(crate::unicode::reovim_utf_char2bytes(ch, output) as usize);
+                            *output = match *t {
+                                b'\\' => b'\\',
+                                b'/' => b'/',
+                                b'"' => b'"',
+                                b't' => 9,
+                                b'b' => 8,
+                                b'n' => 10,
+                                b'r' => 13,
+                                b'f' => 12,
+                                _ => std::process::abort(),
+                            };
+                            output = output.add(1);
                         }
                     } else {
-                        *output = match *t {
-                            b'\\' => b'\\',
-                            b'/' => b'/',
-                            b'"' => b'"',
-                            b't' => 9,
-                            b'b' => 8,
-                            b'n' => 10,
-                            b'r' => 13,
-                            b'f' => 12,
-                            _ => std::process::abort(),
-                        };
+                        *output = *t;
                         output = output.add(1);
                     }
-                } else {
-                    *output = *t;
-                    output = output.add(1);
+                    t = t.add(1);
                 }
-                t = t.add(1);
+                flush_surrogate(&mut pending, &mut output);
             }
-            flush_surrogate(&mut pending, &mut output);
             *output = 0;
             let value =
                 reovim_decode_string(h, text, output.offset_from(text) as usize, false, true);

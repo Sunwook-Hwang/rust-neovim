@@ -123,10 +123,7 @@ pub unsafe extern "C-unwind" fn reovim_lua_ex_trust(
         let start = (*command).arg;
         let end = crate::text::reovim_text_skiptowhite(start);
         let length = end.offset_from(start) as usize;
-        let first = ((*h.values).malloc)(length + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(start, first, length);
-        *first.add(length) = 0;
-        let action = match CStr::from_ptr(first.cast()).to_bytes() {
+        let action = match core::slice::from_raw_parts(start, length) {
             b"++deny" => Some(c"deny"),
             b"++remove" => Some(c"remove"),
             b"" => Some(c"allow"),
@@ -140,9 +137,14 @@ pub unsafe extern "C-unwind" fn reovim_lua_ex_trust(
                 h,
             );
         } else {
+            // Only the error service requires a terminated token. Valid actions
+            // are selected from the borrowed command span without allocating.
+            let first = ((*h.values).malloc)(length + 1).cast::<u8>();
+            ptr::copy_nonoverlapping(start, first, length);
+            *first.add(length) = 0;
             (h.error)(h.invalid, first);
+            ((*h.values).free)(first.cast());
         }
-        ((*h.values).free)(first.cast());
     }
 }
 
