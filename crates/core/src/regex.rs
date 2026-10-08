@@ -1813,15 +1813,35 @@ kernel!(pim_equal,(h,a:*const Pim,b:*const Pim)->bool, {
     }
 });
 kernel!(has_state_with_pos,(h,l:*mut StateList,state:*mut State,subs:*mut Subs,pim:*mut Pim)->bool, {
-    for i in 0..(*l).n {
-        let t = (*l).threads.offset(i as isize);
-        if (*(*t).state).id == (*state).id
-            && nfa::sub_equal(h, &raw mut (*t).subs.normal, &raw mut (*subs).normal)
-            && ((*h.rex).zgroups == 0
-                || nfa::sub_equal(h, &raw mut (*t).subs.syntax, &raw mut (*subs).syntax))
-            && pim_equal(h, &raw const (*t).pim, pim)
-        {
-            return true;
+    // Empty lists must not dereference the optional query state or captures.
+    if (*l).n <= 0 {
+        return false;
+    }
+    // An active query rejects inactive or different Pim before copying through
+    // capture slots. Keep the original order for the common inactive query.
+    if !pim.is_null() && (*pim).result != 0 {
+        for i in 0..(*l).n {
+            let t = (*l).threads.offset(i as isize);
+            if (*(*t).state).id == (*state).id
+                && pim_equal(h, &raw const (*t).pim, pim)
+                && nfa::sub_equal(h, &raw mut (*t).subs.normal, &raw mut (*subs).normal)
+                && ((*h.rex).zgroups == 0
+                    || nfa::sub_equal(h, &raw mut (*t).subs.syntax, &raw mut (*subs).syntax))
+            {
+                return true;
+            }
+        }
+    } else {
+        for i in 0..(*l).n {
+            let t = (*l).threads.offset(i as isize);
+            if (*(*t).state).id == (*state).id
+                && nfa::sub_equal(h, &raw mut (*t).subs.normal, &raw mut (*subs).normal)
+                && ((*h.rex).zgroups == 0
+                    || nfa::sub_equal(h, &raw mut (*t).subs.syntax, &raw mut (*subs).syntax))
+                && pim_equal(h, &raw const (*t).pim, pim)
+            {
+                return true;
+            }
         }
     }
     false

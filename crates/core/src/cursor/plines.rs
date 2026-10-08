@@ -423,6 +423,25 @@ pub(crate) unsafe fn size(
         }
     }
 }
+// Internal callers already decoded this character while advancing the cluster.
+// Preserve public charsize entry points, whose character argument may differ
+// from the bytes and therefore cannot use this shortcut.
+#[inline]
+pub(crate) unsafe fn size_decoded(
+    h: &Host,
+    ctx: *mut Context,
+    fast_type: bool,
+    ci: crate::render::StrCharInfo,
+    col: i32,
+) -> CharSize {
+    unsafe {
+        if fast_type {
+            fast_impl::<true>(h, (*ctx).window, ci.ptr, (*ctx).tabstop, col, ci.chr.value, ci.chr.len)
+        } else {
+            regular_impl::<true>(h, ctx, ci.ptr, col, ci.chr.value, ci.chr.len)
+        }
+    }
+}
 unsafe fn linesize(
     h: &Host,
     ctx: *mut Context,

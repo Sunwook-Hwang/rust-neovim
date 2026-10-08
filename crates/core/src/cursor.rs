@@ -118,7 +118,7 @@ unsafe fn coladvance2(
             let typ = plines::init(&*h.plines, context.cast(), w, (*pos).line, line);
             let mut ci = crate::render::char_info(line);
             while col <= wcol && *ci.ptr != 0 {
-                let size = plines::size(&*h.plines, context.cast(), typ, ci.ptr, col, ci.chr.value);
+                let size = plines::size_decoded(&*h.plines, context.cast(), typ, ci, col);
                 csize = size.width;
                 head = size.head;
                 col += size.width;

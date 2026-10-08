@@ -10,6 +10,10 @@ pub mod adjacent;
 pub mod window_state;
 pub mod render;
 pub mod buffer;
+pub mod command;
+pub mod open;
+pub mod jump;
+pub mod navigation;
 use crate::value::{self, Callback, Value, ValueHost, expression::ExpressionHost};
 use core::{ffi::c_void, mem::size_of, ptr};
 #[repr(C)]
