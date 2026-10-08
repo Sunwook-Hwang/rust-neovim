@@ -354,7 +354,7 @@ unsafe fn integer_with_type(
         }
         let number = lua_tonumber(state, -1);
         pop(state, 1);
-        if number >= -(i64::MIN as f64)
+        if number > i64::MAX as f64
             || number < (i64::MIN as f64)
             || (number as i64) as f64 != number
         {
@@ -584,9 +584,8 @@ struct ObjectItem {
     object: *mut ApiObject,
     container: bool,
 }
-unsafe fn pop_object(
+unsafe fn pop_object_mode<const REFERENCE: bool>(
     state: *mut State,
-    reference: bool,
     arena: *mut Arena,
     error: *mut ApiError,
     host: &ConverterHost,
@@ -685,7 +684,7 @@ unsafe fn pop_object(
                 }
                 NUMBER => {
                     let number = lua_tonumber(state, -1);
-                    if number >= -(i64::MIN as f64)
+                    if number > i64::MAX as f64
                         || number < (i64::MIN as f64)
                         || (number as i64) as f64 != number
                     {
@@ -739,7 +738,7 @@ unsafe fn pop_object(
                     }
                 }
                 6 => {
-                    if reference {
+                    if REFERENCE {
                         (*current.object).kind = 7;
                         (*current.object).data.lua_ref = (host.global_ref)(state, -1);
                     } else {
@@ -784,6 +783,21 @@ unsafe fn pop_object(
         result
     }
 }
+unsafe fn pop_object(
+    state: *mut State,
+    reference: bool,
+    arena: *mut Arena,
+    error: *mut ApiError,
+    host: &ConverterHost,
+) -> ApiObject {
+    unsafe {
+        if reference {
+            pop_object_mode::<true>(state, arena, error, host)
+        } else {
+            pop_object_mode::<false>(state, arena, error, host)
+        }
+    }
+}
 convert!(reovim_lua_pop_object,(state,reference:bool,arena:*mut Arena,error:*mut ApiError;host)->ApiObject,{
     unsafe { pop_object(state, reference, arena, error, &*host) }
 });
@@ -802,7 +816,7 @@ unsafe fn pop_array_unchecked(
         }
         for index in 1..=props.max_index {
             lua_rawgeti(state, -1, index as i32);
-            let value = pop_object(state, false, arena, error, host);
+            let value = pop_object_mode::<false>(state, arena, error, host);
             if (*error).kind != host.no_error {
                 pop(state, 1);
                 if arena.is_null() {
@@ -838,10 +852,9 @@ convert!(reovim_lua_pop_array,(state,arena:*mut Arena,error:*mut ApiError;host)-
         pop_array_unchecked(state, props, arena, error, h)
     }
 });
-unsafe fn pop_dict_unchecked(
+unsafe fn pop_dict_unchecked_mode<const REFERENCE: bool>(
     state: *mut State,
     props: TableProps,
-    reference: bool,
     arena: *mut Arena,
     error: *mut ApiError,
     host: &ConverterHost,
@@ -859,7 +872,7 @@ unsafe fn pop_dict_unchecked(
                 lua_pushvalue(state, -2);
                 let key = reovim_lua_pop_string(state, arena, error, host);
                 if (*error).kind == host.no_error {
-                    let value = pop_object(state, reference, arena, error, host);
+                    let value = pop_object_mode::<REFERENCE>(state, arena, error, host);
                     ptr::write(result.items.add(result.size), ApiPair { key, value });
                     result.size += 1;
                 } else {
@@ -883,6 +896,22 @@ unsafe fn pop_dict_unchecked(
         }
         pop(state, 1);
         result
+    }
+}
+unsafe fn pop_dict_unchecked(
+    state: *mut State,
+    props: TableProps,
+    reference: bool,
+    arena: *mut Arena,
+    error: *mut ApiError,
+    host: &ConverterHost,
+) -> ApiDict {
+    unsafe {
+        if reference {
+            pop_dict_unchecked_mode::<true>(state, props, arena, error, host)
+        } else {
+            pop_dict_unchecked_mode::<false>(state, props, arena, error, host)
+        }
     }
 }
 convert!(reovim_lua_pop_dict_unchecked,(state,props:TableProps,reference:bool,arena:*mut Arena,error:*mut ApiError;host)->ApiDict,{
@@ -1051,7 +1080,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                 }
                 NUMBER => {
                     let number = lua_tonumber(state, -1);
-                    if number >= -(i64::MIN as f64)
+                    if number > i64::MAX as f64
                         || number < (i64::MIN as f64)
                         || (number as i64) as f64 != number
                     {
@@ -1242,7 +1271,7 @@ convert!(reovim_lua_pop_keydict,(state,output:*mut c_void,lookup:FieldLookup,err
             match (*field).kind {
                 0 => ptr::write(
                     destination.cast::<ApiObject>(),
-                    pop_object(state, true, arena, error, h),
+                    pop_object_mode::<true>(state, arena, error, h),
                 ),
                 1 => ptr::write(
                     destination.cast::<bool>(),

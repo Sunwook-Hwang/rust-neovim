@@ -299,6 +299,13 @@ unsafe fn all_windows(h: &BufferHost, mut visit: impl FnMut(*mut c_void)) {
     }
 }
 unsafe fn get_buffer_info(h: &BufferHost, b: *mut c_void) -> *mut Dict {
+    unsafe { get_buffer_info_windows(h, b, None) }
+}
+unsafe fn get_buffer_info_windows(
+    h: &BufferHost,
+    b: *mut c_void,
+    snapshot: Option<&[(usize, usize, i32)]>,
+) -> *mut Dict {
     unsafe {
         let v = &*h.values;
         let d = dict_alloc(v);
@@ -336,11 +343,22 @@ unsafe fn get_buffer_info(h: &BufferHost, b: *mut c_void) -> *mut Dict {
         nr(b"command", i64::from(b == *h.command_buf));
         dict_add_dict(v, d, b"variables".as_ptr(), 9, load(b, h.buf_vars));
         let windows = list_alloc(v, -3);
-        all_windows(h, |w| {
-            if load::<*mut c_void>(w, h.win_buffer) == b {
-                list_append_number(v, windows, i64::from(load::<i32>(w, h.win_handle)));
+        if let Some(items) = snapshot {
+            let key = b as usize;
+            let first = items.partition_point(|&(buffer, _, _)| buffer < key);
+            for &(buffer, _, handle) in &items[first..] {
+                if buffer != key {
+                    break;
+                }
+                list_append_number(v, windows, i64::from(handle));
             }
-        });
+        } else {
+            all_windows(h, |w| {
+                if load::<*mut c_void>(w, h.win_buffer) == b {
+                    list_append_number(v, windows, i64::from(load::<i32>(w, h.win_handle)));
+                }
+            });
+        }
         dict_add_list(v, d, b"windows".as_ptr(), 7, windows);
         if (h.has_signs)(b) {
             dict_add_list(v, d, b"signs".as_ptr(), 5, (h.signs)(b));
@@ -374,17 +392,36 @@ unsafe fn f_getbufinfo(h: &BufferHost, a: *mut Value, ret: *mut Value, _data: *m
                 return;
             }
         }
+        if !selected.is_null() {
+            list_append_dict(v, l, get_buffer_info(h, selected));
+            return;
+        }
+        // Snapshot only handles and buffer identities within this non-callback query.
+        // The ordinal preserves Native tab/window order after grouping by buffer.
+        let mut snapshot = Vec::new();
+        let first = *h.first_buf;
+        let multiple = !first.is_null() && !load::<*mut c_void>(first, h.buf_next).is_null();
+        if multiple {
+            all_windows(h, |w| {
+                snapshot.push((
+                    load::<*mut c_void>(w, h.win_buffer) as usize,
+                    snapshot.len(),
+                    load::<i32>(w, h.win_handle),
+                ));
+            });
+            snapshot.sort_unstable_by_key(|&(buffer, ordinal, _)| (buffer, ordinal));
+        }
         let mut b = *h.first_buf;
         while !b.is_null() {
-            if (selected.is_null() || selected == b)
-                && !(flags[0] && load::<i32>(b, h.buf_listed) == 0
-                    || flags[1] && load::<*mut c_void>(b, h.buf_loaded).is_null()
-                    || flags[2] && load::<i32>(b, h.buf_changed) == 0)
+            if !(flags[0] && load::<i32>(b, h.buf_listed) == 0
+                || flags[1] && load::<*mut c_void>(b, h.buf_loaded).is_null()
+                || flags[2] && load::<i32>(b, h.buf_changed) == 0)
             {
-                list_append_dict(v, l, get_buffer_info(h, b));
-                if !selected.is_null() {
-                    return;
-                }
+                list_append_dict(
+                    v,
+                    l,
+                    get_buffer_info_windows(h, b, multiple.then_some(snapshot.as_slice())),
+                );
             }
             b = load(b, h.buf_next);
         }

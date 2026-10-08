@@ -1587,13 +1587,9 @@ unsafe fn f_getwininfo(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_
     unsafe {
         let list = reovim_tv_list_alloc_ret(h.values, r, -2);
         let target = if (*a).kind == UNKNOWN {
-            ptr::null_mut()
+            None
         } else {
-            let w = win_id2wp(h, number(h, a) as i32);
-            if w.is_null() {
-                return;
-            }
-            w
+            Some(number(h, a) as i32)
         };
         let mut tp = *h.first_tab;
         let mut tab = 0i16;
@@ -1604,10 +1600,10 @@ unsafe fn f_getwininfo(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_
             while !wp.is_null() {
                 let visible = win_has_winnr(h, wp, tp);
                 win = win.wrapping_add(i16::from(visible));
-                if target.is_null() || target == wp {
+                if target.is_none_or(|id| load::<i32>(wp, h.win_handle) == id) {
                     let d = get_win_info(h, wp, tab, if visible { win } else { 0 });
                     reovim_tv_list_append_dict(h.values, list, d);
-                    if !target.is_null() {
+                    if target.is_some() {
                         return;
                     }
                 }
@@ -1835,27 +1831,45 @@ unsafe fn f_winlayout(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_v
     }
 }
 export!(reovim_f_winlayout,f_winlayout,(a:*mut Value,r:*mut Value,d:*mut c_void)->());
+fn append_window_number(text: &mut String, value: i32) {
+    let mut digits = [0u8; 11];
+    let mut start = digits.len();
+    let mut number = value.unsigned_abs();
+    loop {
+        start -= 1;
+        digits[start] = b'0' + (number % 10) as u8;
+        number /= 10;
+        if number == 0 {
+            break;
+        }
+    }
+    if value < 0 {
+        start -= 1;
+        digits[start] = b'-';
+    }
+    // Only ASCII digits and a possible minus sign were written.
+    text.push_str(unsafe { core::str::from_utf8_unchecked(&digits[start..]) });
+}
 unsafe fn f_winrestcmd(h: &WindowHost, _a: *mut Value, r: *mut Value, _d: *mut c_void) {
-    use core::fmt::Write;
     unsafe {
         let mut text = String::new();
-        for _ in 0..2 {
-            let mut n = 1;
-            let mut wp = *h.first_win;
-            while !wp.is_null() {
-                if win_has_winnr(h, wp, *h.current_tab) {
-                    write!(
-                        &mut text,
-                        "{n}resize {}|vert {n}resize {}|",
-                        load::<i32>(wp, h.win_height),
-                        load::<i32>(wp, h.win_width)
-                    )
-                    .unwrap();
-                    n += 1;
-                }
-                wp = load(wp, h.win_next)
+        let mut n = 1;
+        let mut wp = *h.first_win;
+        while !wp.is_null() {
+            if win_has_winnr(h, wp, *h.current_tab) {
+                append_window_number(&mut text, n);
+                text.push_str("resize ");
+                append_window_number(&mut text, load::<i32>(wp, h.win_height));
+                text.push_str("|vert ");
+                append_window_number(&mut text, n);
+                text.push_str("resize ");
+                append_window_number(&mut text, load::<i32>(wp, h.win_width));
+                text.push('|');
+                n += 1;
             }
+            wp = load(wp, h.win_next)
         }
+        text.extend_from_within(..);
         (*r).kind = STRING;
         (*r).data.string = duplicate(&*h.values, text.as_ptr(), text.len());
     }

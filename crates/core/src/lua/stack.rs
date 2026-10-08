@@ -9,15 +9,15 @@ pub(super) struct Stack<T: Copy> {
     allocation: *mut T,
     len: usize,
     capacity: usize,
-    inline: [MaybeUninit<T>; 2],
+    inline: [MaybeUninit<T>; 8],
 }
 impl<T: Copy> Stack<T> {
     pub(super) fn new() -> Self {
         Self {
             allocation: ptr::null_mut(),
             len: 0,
-            capacity: 2,
-            inline: [MaybeUninit::uninit(); 2],
+            capacity: 8,
+            inline: [MaybeUninit::uninit(); 8],
         }
     }
     fn data(&mut self) -> *mut T {
