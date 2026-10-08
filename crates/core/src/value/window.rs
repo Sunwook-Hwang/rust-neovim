@@ -4433,3 +4433,5 @@ pub(crate) use frame::reovim_wipe_buffer;
 pub(crate) use frame::reovim_swbuf_goto_win_with_buf;
 
 pub(crate) use frame::reovim_buflist_getfile;
+
+pub(crate) use frame::reovim_setfname;

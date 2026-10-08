@@ -829,21 +829,8 @@ unsafe fn utf_find_illegal(h: &MbyteHost) {
                     text = allocated;
                 }
                 while *text != 0 {
-                    let n = utf8::reovim_utf_ptr2len(text);
-                    let c = utf8::reovim_utf_ptr2char(text);
-                    let encoded = if c < 128 {
-                        1
-                    } else if c < 0x800 {
-                        2
-                    } else if c < 0x10000 {
-                        3
-                    } else if c < 0x200000 {
-                        4
-                    } else if c < 0x4000000 {
-                        5
-                    } else {
-                        6
-                    };
+                    let (n, c) = utf8::decode_with_length(text);
+                    let encoded = crate::text_unicode::reovim_text_charlen(c) as usize;
                     if *text >= 128 && (n == 1 || encoded != n) {
                         if conv.kind == 0 {
                             (*cursor(h)).col += text.offset_from(h.cursor_text()) as i32;
@@ -859,7 +846,7 @@ unsafe fn utf_find_illegal(h: &MbyteHost) {
                         }
                         break 'scan;
                     }
-                    text = text.add(n as usize);
+                    text = text.add(n);
                 }
                 if (*cursor(h)).line
                     == *(*h.current_buf)

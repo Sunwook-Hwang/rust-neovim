@@ -35,8 +35,11 @@ unsafe fn hash_bytes(bytes: *const u8, size: usize) -> u32 {
             return match size {
                 0 => 0,
                 1 => *bytes as u32,
-                2 => (*bytes as u32).wrapping_mul(31).wrapping_add(*bytes.add(1) as u32),
-                _ => (*bytes as u32).wrapping_mul(961)
+                2 => (*bytes as u32)
+                    .wrapping_mul(31)
+                    .wrapping_add(*bytes.add(1) as u32),
+                _ => (*bytes as u32)
+                    .wrapping_mul(961)
                     .wrapping_add((*bytes.add(1) as u32).wrapping_mul(31))
                     .wrapping_add(*bytes.add(2) as u32),
             };
@@ -44,7 +47,8 @@ unsafe fn hash_bytes(bytes: *const u8, size: usize) -> u32 {
         let mut hash = 0u32;
         let mut i = 0;
         while size - i >= 4 {
-            hash = hash.wrapping_mul(923521)
+            hash = hash
+                .wrapping_mul(923521)
                 .wrapping_add((*bytes.add(i) as u32).wrapping_mul(29791))
                 .wrapping_add((*bytes.add(i + 1) as u32).wrapping_mul(961))
                 .wrapping_add((*bytes.add(i + 2) as u32).wrapping_mul(31))
@@ -58,6 +62,7 @@ unsafe fn hash_bytes(bytes: *const u8, size: usize) -> u32 {
         hash
     }
 }
+#[inline]
 unsafe fn key_hash(key: *const u8, size: usize, kind: u32) -> u32 {
     unsafe {
         match kind {
@@ -68,7 +73,46 @@ unsafe fn key_hash(key: *const u8, size: usize, kind: u32) -> u32 {
             }
             2 => {
                 let text = ptr::read_unaligned(key.cast::<*const u8>());
-                hash_bytes(text, CStr::from_ptr(text.cast()).count_bytes())
+                // Read each byte only after proving the preceding byte is not NUL.
+                // Four independent terms shorten the rolling-hash dependency chain.
+                let first = *text;
+                if first == 0 { return 0; }
+                if *text.add(1) == 0 { return u32::from(first); }
+                let mut hash = 0u32;
+                let mut cursor = text;
+                loop {
+                    let a = *cursor;
+                    if a == 0 {
+                        break;
+                    }
+                    let b = *cursor.add(1);
+                    if b == 0 {
+                        hash = hash.wrapping_mul(31).wrapping_add(u32::from(a));
+                        break;
+                    }
+                    let c = *cursor.add(2);
+                    if c == 0 {
+                        hash = hash
+                            .wrapping_mul(961)
+                            .wrapping_add(u32::from(a) * 31 + u32::from(b));
+                        break;
+                    }
+                    let d = *cursor.add(3);
+                    if d == 0 {
+                        hash = hash
+                            .wrapping_mul(29791)
+                            .wrapping_add(u32::from(a) * 961 + u32::from(b) * 31 + u32::from(c));
+                        break;
+                    }
+                    hash = hash.wrapping_mul(923521).wrapping_add(
+                        u32::from(a) * 29791
+                            + u32::from(b) * 961
+                            + u32::from(c) * 31
+                            + u32::from(d),
+                    );
+                    cursor = cursor.add(4);
+                }
+                hash
             }
             3 => {
                 let text = ptr::read_unaligned(key.cast::<ApiString>());
@@ -78,6 +122,7 @@ unsafe fn key_hash(key: *const u8, size: usize, kind: u32) -> u32 {
         }
     }
 }
+#[inline]
 unsafe fn key_equal(a: *const u8, b: *const u8, size: usize, kind: u32) -> bool {
     unsafe {
         if kind == 0 && size == 4 {
@@ -90,11 +135,23 @@ unsafe fn key_equal(a: *const u8, b: *const u8, size: usize, kind: u32) -> bool 
             2 => {
                 let left = ptr::read_unaligned(a.cast::<*const u8>());
                 let right = ptr::read_unaligned(b.cast::<*const u8>());
-                let length = CStr::from_ptr(left.cast()).count_bytes();
-                if CStr::from_ptr(right.cast()).count_bytes() != length {
-                    return false;
+                // Borrowed keys may be queried through their exact stored pointer.
+                // This identity is checked only within the current lookup.
+                if left == right { return true; }
+                // Stop at the first difference or shared NUL. Neither side
+                // needs a length scan before comparing a collision candidate.
+                let mut offset = 0;
+                loop {
+                    let a = *left.add(offset);
+                    let b = *right.add(offset);
+                    if a != b {
+                        return false;
+                    }
+                    if a == 0 {
+                        return true;
+                    }
+                    offset += 1;
                 }
-                (left, right, length)
             }
             3 => {
                 let left = ptr::read_unaligned(a.cast::<ApiString>());
@@ -223,7 +280,8 @@ unsafe fn get_u64(set: *const Set, key: u64) -> u32 {
                 return TOMBSTONE;
             }
             if entry != TOMBSTONE
-                && ptr::read_unaligned((*set).keys.add((entry - 1) as usize * 8).cast::<u64>()) == key
+                && ptr::read_unaligned((*set).keys.add((entry - 1) as usize * 8).cast::<u64>())
+                    == key
             {
                 return entry - 1;
             }
@@ -247,7 +305,8 @@ unsafe fn get_u32(set: *const Set, key: u32) -> u32 {
                 return TOMBSTONE;
             }
             if entry != TOMBSTONE
-                && ptr::read_unaligned((*set).keys.add((entry - 1) as usize * 4).cast::<u32>()) == key
+                && ptr::read_unaligned((*set).keys.add((entry - 1) as usize * 4).cast::<u32>())
+                    == key
             {
                 return entry - 1;
             }
@@ -273,6 +332,9 @@ pub unsafe extern "C" fn reovim_mh_get(
         let h = &*host;
         if (*set).hash.buckets == 0 {
             return TOMBSTONE;
+        }
+        if kind == 0 && size == 4 {
+            return get_u32(set, ptr::read_unaligned(key.cast::<u32>()));
         }
         if kind == 1 && size == 8 {
             return get_u64(set, ptr::read_unaligned(key.cast::<u64>()));
@@ -373,6 +435,16 @@ pub unsafe extern "C" fn reovim_mh_put(
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mh_delete(
+    set: *mut Set,
+    key: *mut u8,
+    size: usize,
+    kind: u32,
+    host: *const ArrayHost,
+) -> u32 {
+    unsafe { delete_inner(set, key, size, kind, host) }
+}
+#[inline]
+unsafe fn delete_inner(
     set: *mut Set,
     key: *mut u8,
     size: usize,
@@ -494,8 +566,34 @@ pub unsafe extern "C" fn reovim_map_del(
     host: *const ArrayHost,
 ) {
     unsafe {
+        map_delete(
+            map,
+            key,
+            key_size,
+            kind,
+            value_size,
+            result,
+            key_allocation,
+            host,
+        )
+    }
+}
+// Keep the native deletion parameters together to preserve alias and allocation contracts.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub(crate) unsafe fn map_delete(
+    map: *mut Map,
+    key: *mut u8,
+    key_size: usize,
+    kind: u32,
+    value_size: usize,
+    result: *mut u8,
+    key_allocation: *mut u8,
+    host: *const ArrayHost,
+) {
+    unsafe {
         let h = &*host;
-        let position = reovim_mh_delete(ptr::addr_of_mut!((*map).set), key, key_size, kind, h);
+        let position = delete_inner(ptr::addr_of_mut!((*map).set), key, key_size, kind, h);
         if position == TOMBSTONE {
             return;
         }
@@ -572,16 +670,20 @@ pub unsafe extern "C" fn reovim_mh_find_bucket_glyph(
                 }
             } else {
                 let text = (*set).keys.add((entry - 1) as usize);
-                let candidate = ApiString {
-                    data: text,
-                    size: CStr::from_ptr(text.cast()).count_bytes(),
-                };
-                if key_equal(
-                    ptr::addr_of!(candidate).cast(),
-                    ptr::addr_of!(key).cast(),
-                    core::mem::size_of::<ApiString>(),
-                    3,
-                ) {
+                if key.size <= core::mem::size_of::<usize>() {
+                    // A machine-word-sized query avoids two out-of-line scans.
+                    let mut offset = 0;
+                    while offset < key.size {
+                        let byte = *text.add(offset);
+                        if byte == 0 || byte != *key.data.add(offset) { break; }
+                        offset += 1;
+                    }
+                    if offset == key.size && *text.add(offset) == 0 { return index; }
+                } else if CStr::from_ptr(text.cast()).count_bytes() == key.size
+                    && core::slice::from_raw_parts(text, key.size)
+                        == core::slice::from_raw_parts(key.data, key.size)
+                {
+                    // Bounds are established before the vectorizable comparison.
                     return index;
                 }
             }
@@ -816,6 +918,10 @@ crate::foundations::layout!(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mh_get_u32(set: *const Set, key: u32) -> u32 {
     unsafe {
-        if (*set).hash.buckets == 0 { TOMBSTONE } else { get_u32(set, key) }
+        if (*set).hash.buckets == 0 {
+            TOMBSTONE
+        } else {
+            get_u32(set, key)
+        }
     }
 }

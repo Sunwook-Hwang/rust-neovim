@@ -551,13 +551,18 @@ unsafe fn replace_termcodes_inner<const BULK: bool>(
                     (0, ptr::null_mut())
                 };
                 if size != 0 {
-                    let value = if value.is_null() || *value == 0 || garray::string_len(value) > 48
-                    {
-                        c"\\".as_ptr().cast()
+                    // No callback occurs between this length check and the copy.
+                    // Keep the observed length instead of rescanning valid leaders.
+                    let (value, size_value) = if value.is_null() || *value == 0 {
+                        (c"\\".as_ptr().cast(), 1)
                     } else {
-                        value.cast_const()
+                        let length = garray::string_len(value);
+                        if length > 48 {
+                            (c"\\".as_ptr().cast(), 1)
+                        } else {
+                            (value.cast_const(), length)
+                        }
                     };
-                    let size_value = garray::string_len(value);
                     ptr::copy_nonoverlapping(value, out.add(n), size_value);
                     n += size_value;
                     i += size;

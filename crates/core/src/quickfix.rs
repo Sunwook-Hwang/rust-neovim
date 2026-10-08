@@ -14,6 +14,12 @@ pub mod command;
 pub mod open;
 pub mod jump;
 pub mod navigation;
+pub mod display;
+pub mod intake;
+pub mod make;
+pub mod help;
+pub mod dummy;
+pub mod vimgrep;
 use crate::value::{self, Callback, Value, ValueHost, expression::ExpressionHost};
 use core::{ffi::c_void, mem::size_of, ptr};
 #[repr(C)]

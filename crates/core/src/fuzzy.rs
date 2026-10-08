@@ -388,22 +388,43 @@ pub unsafe extern "C" fn reovim_match_positions(
         if n > (usize::MAX / core::mem::size_of::<f64>()) / m / 2 {
             return f64::NEG_INFINITY;
         }
-        let block = ((*h.codecs).allocate)(core::mem::size_of::<f64>() * m * n * 2).cast::<f64>();
+        if positions.is_null() {
+            match_rows::<false>(state, n, m, positions, h)
+        } else {
+            match_rows::<true>(state, n, m, positions, h)
+        }
+    }
+}
+
+// Only position reconstruction needs prior rows. Specialize both storage and
+// row addressing so score-only consumers retain two rows without backtracking.
+unsafe fn match_rows<const POSITIONS: bool>(
+    state: *const MatchState,
+    n: usize,
+    m: usize,
+    positions: *mut u32,
+    h: &FuzzyHost,
+) -> f64 {
+    unsafe {
+        let rows = if POSITIONS { n } else { n.min(2) };
+        let block = ((*h.codecs).allocate)(core::mem::size_of::<f64>() * m * rows * 2).cast::<f64>();
         let d = block;
-        let scores = block.add(m * n);
+        let scores = block.add(m * rows);
         reovim_match_row(state, 0, d, scores, d, scores, h);
         for i in 1..n {
+            let current = if POSITIONS { i } else { i & 1 };
+            let previous = if POSITIONS { i - 1 } else { (i - 1) & 1 };
             reovim_match_row(
                 state,
                 i as i32,
-                d.add(i * m),
-                scores.add(i * m),
-                d.add((i - 1) * m),
-                scores.add((i - 1) * m),
+                d.add(current * m),
+                scores.add(current * m),
+                d.add(previous * m),
+                scores.add(previous * m),
                 h,
             );
         }
-        if !positions.is_null() {
+        if POSITIONS {
             let mut required = false;
             let mut j = m as isize - 1;
             for i in (0..n).rev() {
@@ -422,7 +443,8 @@ pub unsafe extern "C" fn reovim_match_positions(
                 }
             }
         }
-        let result = *scores.add((n - 1) * m + m - 1);
+        let last = if POSITIONS { n - 1 } else { (n - 1) & 1 };
+        let result = *scores.add(last * m + m - 1);
         ((*h.codecs).free)(block.cast());
         result
     }

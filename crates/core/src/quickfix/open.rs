@@ -394,6 +394,15 @@ export!(reovim_qf_open_file,open_file,(reference:*mut Stack)->i32);
 export!(reovim_qf_open_options,set_options,()->());
 export!(reovim_qf_open_new,open_new,(s:*mut Stack,height:i32)->i32);
 export!(reovim_qf_open,open,(e:*mut Exarg)->());
+unsafe extern "C" {
+    static reovim_quickfix_open_host: OpenHost;
+}
+/// # Safety
+/// Native supplies a live Ex command and the canonical Quickfix owner.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_qf_open_native(e: *mut Exarg) {
+    unsafe { open(&reovim_quickfix_open_host, e) }
+}
 /// # Safety
 /// Output has capacity usize slots.
 #[unsafe(no_mangle)]

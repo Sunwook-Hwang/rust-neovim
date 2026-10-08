@@ -283,12 +283,31 @@ unsafe fn push_line(
                     },
                 );
                 if replace {
-                    crate::text::reovim_text_memsub(
-                        text.data,
-                        b'\n' as _,
-                        0,
-                        helpers::bytes(text.data).len(),
-                    );
+                    if len < 16 {
+                        // Preserve the original first-NUL boundary while translating
+                        // short lines in one pass instead of scanning and calling out.
+                        for byte in core::slice::from_raw_parts_mut(text.data, len) {
+                            if *byte == 0 {
+                                break;
+                            }
+                            if *byte == b'\n' {
+                                *byte = 0;
+                            }
+                        }
+                    } else {
+                        let first = strchr(text.data, i32::from(b'\n'));
+                        if !first.is_null() {
+                            // Both searches stop at the original first NUL.
+                            if strchr(first.add(1), i32::from(b'\n')).is_null() {
+                                *first = 0;
+                            } else {
+                                let prefix = helpers::bytes(text.data).len();
+                                for byte in core::slice::from_raw_parts_mut(text.data, prefix) {
+                                    *byte = if *byte == b'\n' { 0 } else { *byte };
+                                }
+                            }
+                        }
+                    }
                 }
             }
             (*a).items.add((*a).size).write(Object {

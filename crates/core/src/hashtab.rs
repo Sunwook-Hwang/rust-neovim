@@ -182,6 +182,23 @@ unsafe fn lookup<const DEBUG: bool>(
     }
 }
 
+// Hash and length belong to the same observed key. Return them together rather
+// than rescanning the bytes in insertion after computing the hash.
+#[inline]
+unsafe fn key_hash_len(key: *const u8) -> (usize, usize) {
+    unsafe {
+        let mut hash = *key as usize;
+        let mut len = usize::from(hash != 0);
+        if hash != 0 {
+            while *key.add(len) != 0 {
+                hash = hash.wrapping_mul(101).wrapping_add(*key.add(len) as usize);
+                len += 1;
+            }
+        }
+        (hash, len)
+    }
+}
+
 /// Find a NUL-terminated key, computing its length and hash in one scan.
 ///
 /// # Safety
@@ -196,14 +213,7 @@ pub unsafe extern "C" fn reovim_hash_find(
 ) -> *mut HashItem {
     // SAFETY: the caller guarantees a NUL-terminated string and a valid table.
     unsafe {
-        let mut hash = *key as usize;
-        let mut len = usize::from(hash != 0);
-        if hash != 0 {
-            while *key.add(len) != 0 {
-                hash = hash.wrapping_mul(101).wrapping_add(*key.add(len) as usize);
-                len += 1;
-            }
-        }
+        let (hash, len) = key_hash_len(key);
         reovim_hash_lookup(array, mask, key, len, hash, removed)
     }
 }
@@ -425,8 +435,7 @@ pub unsafe extern "C" fn reovim_hash_add(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        let hash = crate::reovim_hash_hash(key);
-        let length = core::ffi::CStr::from_ptr(key.cast()).count_bytes();
+        let (hash, length) = key_hash_len(key);
         let item = reovim_hash_lookup_host((*table).array, (*table).mask, key, length, hash, h);
         if !(*item).key.is_null() && (*item).key != h.removed {
             (h.duplicate)(key);

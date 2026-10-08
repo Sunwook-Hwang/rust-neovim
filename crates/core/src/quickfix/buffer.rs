@@ -314,6 +314,27 @@ export!(reovim_qf_buffer_position,(s:*mut Stack,old:i32)->bool,position);
 export!(reovim_qf_buffer_titles,(s:*mut Stack)->(),titles);
 export!(reovim_qf_buffer_fill,(l:*mut List,b:*mut c_void,old:*mut Entry,win:i32)->(),fill);
 export!(reovim_qf_buffer_update,(s:*mut Stack,old:*mut Entry)->(),update);
+unsafe extern "C" {
+    static reovim_quickfix_buffer_host: BufferHost;
+}
+/// # Safety
+/// Native supplies a live list and entry with the canonical buffer owner.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_qf_buffer_update_native(s: *mut Stack, old: *mut Entry) {
+    unsafe { update(&reovim_quickfix_buffer_host, s, old) }
+}
+/// # Safety
+/// Native supplies a live list with the canonical buffer owner.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_qf_buffer_titles_native(s: *mut Stack) {
+    unsafe { titles(&reovim_quickfix_buffer_host, s) }
+}
+/// # Safety
+/// Native supplies a live list and previous index with the canonical buffer owner.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_qf_buffer_position_native(s: *mut Stack, old: i32) -> bool {
+    unsafe { position(&reovim_quickfix_buffer_host, s, old) }
+}
 /// # Safety
 /// Output contains capacity usize slots.
 #[unsafe(no_mangle)]

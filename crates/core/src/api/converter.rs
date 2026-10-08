@@ -44,9 +44,8 @@ unsafe fn grow(h: &Host, a: *mut Array, inline: *mut Object) {
             (*a).capacity * 2
         };
         if (*a).items == inline {
-            let p =
-                allocation::reovim_xmalloc(capacity * mem::size_of::<Object>(), h.allocation)
-                    .cast::<Object>();
+            let p = allocation::reovim_xmalloc(capacity * mem::size_of::<Object>(), h.allocation)
+                .cast::<Object>();
             ptr::copy_nonoverlapping((*a).items, p, (*a).size);
             (*a).items = p;
         } else {
@@ -209,9 +208,17 @@ pub(crate) unsafe fn output_numeric(context: *mut c_void, kind: i32, number: i64
     unsafe {
         let ctx = context.cast::<Context>();
         let object = if kind == 2 {
-            Object { kind: 1, data: ApiData { boolean: number != 0 } }
+            Object {
+                kind: 1,
+                data: ApiData {
+                    boolean: number != 0,
+                },
+            }
         } else {
-            Object { kind: 2, data: ApiData { integer: number } }
+            Object {
+                kind: 2,
+                data: ApiData { integer: number },
+            }
         };
         push(&*(*ctx).host, (*ctx).encoded, (*ctx).inline, object);
         true
@@ -342,14 +349,10 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
         true
     }
 }
-pub(crate) unsafe fn vim_to_object(
-    h: &Host,
-    tv: *mut Value,
-    arena: *mut Arena,
-    reuse: bool,
-) -> Object {
+#[inline]
+unsafe fn primitive_object(tv: *const Value) -> Option<Object> {
     unsafe {
-        let scalar = match (*tv).kind {
+        match (*tv).kind {
             1 => Some(Object {
                 kind: 2,
                 data: ApiData {
@@ -370,11 +373,94 @@ pub(crate) unsafe fn vim_to_object(
             }),
             8 if (*tv).data.small == 0 => Some(helpers::nil()),
             _ => None,
+        }
+    }
+}
+#[inline]
+pub(crate) unsafe fn direct_leaf(tv: *const Value) -> bool {
+    unsafe { matches!((*tv).kind, 2 | 10) || primitive_object(tv).is_some() }
+}
+unsafe fn leaf_object(h: &Host, tv: *const Value, arena: *mut Arena, reuse: bool) -> Object {
+    unsafe {
+        if let Some(o) = primitive_object(tv) {
+            return o;
+        }
+        let (p, n) = if (*tv).kind == 2 {
+            let p = (*tv).data.string.cast_const();
+            (
+                p,
+                if p.is_null() {
+                    0
+                } else {
+                    crate::garray::string_len(p)
+                },
+            )
+        } else {
+            let blob = (*tv).data.blob;
+            if blob.is_null() || (*blob).array.len == 0 {
+                (ptr::null(), 0)
+            } else {
+                ((*blob).array.data.cast_const(), (*blob).array.len as usize)
+            }
         };
-        if let Some(value) = scalar {
-            // Preserve the shared walker's copy-ID advancement even without containers.
+        Object {
+            kind: 4,
+            data: ApiData {
+                string: if reuse {
+                    String {
+                        data: if n == 0 {
+                            c"".as_ptr().cast_mut().cast()
+                        } else {
+                            p.cast_mut()
+                        },
+                        size: n,
+                    }
+                } else {
+                    helpers::arena_string(
+                        h,
+                        arena,
+                        String {
+                            data: p.cast_mut(),
+                            size: n,
+                        },
+                    )
+                },
+            },
+        }
+    }
+}
+pub(crate) unsafe fn output_leaf(context: *mut c_void, tv: *const Value) {
+    unsafe {
+        let ctx = &*context.cast::<Context>();
+        let h = &*ctx.host;
+        let e = ctx.encoded;
+        let o = leaf_object(h, tv, (*e).arena, (*e).reuse);
+        push(h, e, ctx.inline, o);
+    }
+}
+pub(crate) unsafe fn output_list_leaf(context: *mut c_void, tv: *const Value) {
+    unsafe {
+        let ctx = &*context.cast::<Context>();
+        let e = ctx.encoded;
+        let o = leaf_object(&*ctx.host, tv, (*e).arena, (*e).reuse);
+        let parent = last(e);
+        debug_assert_eq!((*parent).kind, 5);
+        let a = ptr::addr_of_mut!((*parent).data.array);
+        assert!((*a).size < (*a).capacity);
+        (*a).items.add((*a).size).write(o);
+        (*a).size += 1;
+    }
+}
+pub(crate) unsafe fn vim_to_object(
+    h: &Host,
+    tv: *mut Value,
+    arena: *mut Arena,
+    reuse: bool,
+) -> Object {
+    unsafe {
+        if direct_leaf(tv) {
             crate::value::expression::evaluator::reovim_get_copyID(h.evaluator);
-            return value;
+            return leaf_object(h, tv, arena, reuse);
         }
         container_to_object(h, tv, arena, reuse)
     }

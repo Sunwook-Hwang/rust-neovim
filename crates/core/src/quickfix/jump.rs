@@ -26,7 +26,7 @@ pub struct JumpHost {
     pub fold_quickfix: u32,
     pub error: unsafe extern "C" fn(i32),
     pub advance: unsafe extern "C" fn(*mut c_void, i32) -> i32,
-    pub message: unsafe extern "C" fn(*mut Stack, i32, *mut Entry, *mut c_void, i32),
+    pub display: *const super::display::DisplayHost,
 }
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
@@ -283,7 +283,7 @@ unsafe fn to_buffer(
             fold::reovim_fold_open_cursor(h.folds);
         }
         if print {
-            (h.message)(s, index, e, old, line);
+            super::display::reovim_qf_display_jump(s, index, e, old, line, h.display);
         }
         result
     }
@@ -462,7 +462,7 @@ pub unsafe extern "C" fn reovim_qf_jump_layout(out: *mut usize, capacity: usize)
         offset_of!(JumpHost, fold_flags),
         offset_of!(JumpHost, fold_quickfix),
         offset_of!(JumpHost, error),
-        offset_of!(JumpHost, message),
+        offset_of!(JumpHost, display),
         offset_of!(JumpHost, advance),
     ];
     if capacity >= values.len() {

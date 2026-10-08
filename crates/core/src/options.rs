@@ -1211,7 +1211,7 @@ pub struct OptionSet {
 unsafe fn option_text(args: *mut OptionSet) -> *mut u8 {
     unsafe { *(*args).variable.cast::<*mut u8>() }
 }
-unsafe fn free_option(h: &OptionHost, value: *mut u8) {
+pub(crate) unsafe fn free_option(h: &OptionHost, value: *mut u8) {
     unsafe {
         if value != h.empty {
             ((*(*h.windows).values).free)(value.cast());

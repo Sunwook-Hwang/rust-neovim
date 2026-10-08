@@ -363,18 +363,7 @@ pub unsafe fn extmark_clear(
             return false;
         }
         let all = ns == 0;
-        if !all
-            && maps::reovim_map_ref(
-                map,
-                ptr::addr_of!(ns).cast(),
-                4,
-                0,
-                4,
-                ptr::null_mut(),
-                (*h.tree).arrays,
-            )
-            .is_null()
-        {
+        if !all && maps::reovim_mh_get_u32(ptr::addr_of!((*map).set), ns) == u32::MAX {
             return false;
         }
         let mut any = false;
@@ -404,7 +393,7 @@ pub unsafe fn extmark_clear(
             } else {
                 let mut ns = ns;
                 let mut removed = 0u32;
-                maps::reovim_map_del(
+                maps::map_delete(
                     map,
                     ptr::addr_of_mut!(ns).cast(),
                     4,

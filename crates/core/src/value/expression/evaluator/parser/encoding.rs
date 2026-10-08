@@ -54,6 +54,17 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
     }
     unsafe fn simple(&self, kind: i32, value: *mut Value) -> bool {
         unsafe {
+            if FORMAT == 3 {
+                match kind {
+                    0 => self.pack_check(),
+                    1 => self.packed(&[0xc0]),
+                    14 => self.pack_count(0, false),
+                    18 => self.pack_count(0, true),
+                    16 | 17 | 20..=22 => {},
+                    _ => return self.event(Event::new(kind, value)),
+                }
+                return true;
+            }
             if FORMAT == 4 {
                 if kind == 0 {
                     return true;
@@ -67,6 +78,10 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
     }
     unsafe fn sized(&self, kind: i32, value: *mut Value, length: usize) -> bool {
         unsafe {
+            if FORMAT == 3 && matches!(kind, 15 | 19) {
+                self.pack_count(length, kind == 19);
+                return true;
+            }
             let mut event = Event::new(kind, value);
             event.length = length;
             self.event(event)
@@ -76,8 +91,16 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
         unsafe {
             // one() already performs the pack-capacity check. Integer output
             // has no error/frame callback and needs no general Event payload.
-            if FORMAT == 3 && kind == 3 {
-                self.pack_integer(number);
+            if FORMAT == 3 {
+                match kind {
+                    2 => self.packed(&[0xc2 | u8::from(number != 0)]),
+                    3 => self.pack_integer(number),
+                    _ => {
+                        let mut event = Event::new(kind, value);
+                        event.number = number;
+                        return self.event(event);
+                    }
+                }
                 return true;
             }
             if FORMAT == 4 && matches!(kind, 2..=4) {
@@ -90,6 +113,10 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
     }
     unsafe fn text(&self, kind: i32, value: *mut Value, bytes: *const u8, length: usize) -> bool {
         unsafe {
+            if FORMAT == 3 && matches!(kind, 6 | 7) {
+                self.pack_string(bytes, length, kind == 7);
+                return true;
+            }
             if FORMAT == 4 && matches!(kind, 6 | 7) {
                 return crate::api::converter::output_text(self.output, bytes, length);
             }
@@ -134,15 +161,59 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
             ) {
                 return false;
             }
+            let mut item = (*list).first;
+            if FORMAT == 4 && kind == 1 {
+                // Consume leaf prefixes once, without traversal frames or Events.
+                // Keep the last child pending so the ordinary recursive walker
+                // can resume its between/end protocol at the first non-leaf.
+                while !item.is_null()
+                    && crate::api::converter::direct_leaf(ptr::addr_of!((*item).value))
+                {
+                    let next = (*item).next;
+                    if next.is_null()
+                        || !crate::api::converter::direct_leaf(ptr::addr_of!((*next).value))
+                    {
+                        crate::api::converter::output_leaf(
+                            self.output,
+                            ptr::addr_of!((*item).value),
+                        );
+                        item = next;
+                        if item.is_null() {
+                            (*list).copy_id = saved;
+                            return self.simple(17, value);
+                        }
+                        break;
+                    }
+                    crate::api::converter::output_list_leaf(
+                        self.output,
+                        ptr::addr_of!((*item).value),
+                    );
+                    item = next;
+                }
+            }
+            if FORMAT == 3 && kind == 1 {
+                // Leaf prefixes cannot create traversal frames. Keep the same
+                // per-value refill checks and recursion marker lifetime.
+                while !item.is_null()
+                    && matches!((*item).value.kind, NUMBER | FLOAT | BOOL | SPECIAL | STRING | BLOB)
+                {
+                    let next = (*item).next;
+                    if !self.one(ptr::addr_of_mut!((*item).value)) {
+                        return false;
+                    }
+                    item = next;
+                }
+                if item.is_null() {
+                    (*list).copy_id = saved;
+                    return true;
+                }
+            }
             self.push(ConversionValue {
                 kind,
                 value,
                 copy_id: saved,
                 data: ConversionPayload {
-                    list: ConversionList {
-                        list,
-                        item: (*list).first,
-                    },
+                    list: ConversionList { list, item },
                 },
             });
             true
@@ -734,6 +805,9 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
     unsafe fn pack_raw(&self, bytes: *const u8, length: usize) {
         unsafe {
             let p = self.output.cast::<PackerBuffer>();
+            if length > (*p).end.offset_from((*p).position) as usize {
+                crate::event::packer::reserve_owned_raw(p.cast(), length);
+            }
             let mut offset = 0;
             while offset < length {
                 let remaining = (*p).end.offset_from((*p).position) as usize;
@@ -967,25 +1041,45 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                 9 => {
                     let blob = event.container.cast::<Blob>();
                     let len = event.length;
+                    let mut chunk = [0u8; 256];
+                    let mut used = 0;
+                    self.write(if format == 2 { b"[" } else { b"0z" });
+                    for i in 0..len {
+                        // At most comma/space + three decimal digits per byte.
+                        if used > chunk.len() - 5 {
+                            self.write(&chunk[..used]);
+                            used = 0;
+                        }
+                        let byte = *(*blob).array.data.add(i);
+                        if format == 2 {
+                            if i != 0 {
+                                chunk[used..used + 2].copy_from_slice(b", ");
+                                used += 2;
+                            }
+                            if byte >= 100 {
+                                chunk[used] = b'0' + byte / 100;
+                                used += 1;
+                            }
+                            if byte >= 10 {
+                                chunk[used] = b'0' + byte / 10 % 10;
+                                used += 1;
+                            }
+                            chunk[used] = b'0' + byte % 10;
+                            used += 1;
+                        } else {
+                            if i != 0 && i % 4 == 0 {
+                                chunk[used] = b'.';
+                                used += 1;
+                            }
+                            let hex = b"0123456789ABCDEF";
+                            chunk[used] = hex[(byte >> 4) as usize];
+                            chunk[used + 1] = hex[(byte & 15) as usize];
+                            used += 2;
+                        }
+                    }
+                    self.write(&chunk[..used]);
                     if format == 2 {
-                        self.write(b"[");
-                        for i in 0..len {
-                            if i > 0 {
-                                self.write(b", ");
-                            }
-                            self.decimal(*(*blob).array.data.add(i) as u64, false);
-                        }
                         self.write(b"]");
-                    } else {
-                        self.write(b"0z");
-                        let hex = b"0123456789ABCDEF";
-                        for i in 0..len {
-                            if i > 0 && i % 4 == 0 {
-                                self.write(b".");
-                            }
-                            let byte = *(*blob).array.data.add(i);
-                            self.write(&[hex[(byte >> 4) as usize], hex[(byte & 15) as usize]]);
-                        }
                     }
                 }
                 10 => {

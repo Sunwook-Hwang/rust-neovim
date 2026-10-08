@@ -473,11 +473,10 @@ pub unsafe extern "C" fn reovim_arena_alloc_block(arena: *mut Arena, host: *cons
         let h = &*host;
         let previous = (*arena).block.cast::<Block>();
         (*arena).block = reovim_alloc_block(h).cast();
-        (*arena).position = 0;
+        // A fresh block starts aligned at offset zero; reserve its fixed header directly.
+        (*arena).position = core::mem::size_of::<Block>();
         (*arena).size = 4096;
-        let block =
-            reovim_arena_alloc(arena, core::mem::size_of::<Block>(), true, h).cast::<Block>();
-        (*block).previous = previous;
+        (*(*arena).block.cast::<Block>()).previous = previous;
     }
 }
 /// # Safety
@@ -490,10 +489,41 @@ pub unsafe extern "C" fn reovim_arena_alloc(
     host: *const AllocationHost,
 ) -> *mut c_void {
     unsafe {
-        let h = &*host;
         if arena.is_null() {
-            return reovim_xmalloc(size, h);
+            return arena_malloc(size, host);
         }
+        if !(*arena).block.is_null() {
+            let position = if align {
+                reovim_arena_align_offset((*arena).position as u64, host)
+            } else {
+                (*arena).position
+            };
+            if position.wrapping_add(size) <= (*arena).size {
+                let result = (*arena).block.add(position);
+                (*arena).position = position.wrapping_add(size);
+                return result.cast();
+            }
+        }
+        arena_alloc_slow(arena, size, align, host)
+    }
+}
+
+// Keep malloc recovery code out of the small normal arena path.
+#[inline(never)]
+unsafe fn arena_malloc(size: usize, host: *const AllocationHost) -> *mut c_void {
+    unsafe { reovim_xmalloc(size, &*host) }
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn arena_alloc_slow(
+    arena: *mut Arena,
+    size: usize,
+    align: bool,
+    host: *const AllocationHost,
+) -> *mut c_void {
+    unsafe {
+        let h = &*host;
         if (*arena).block.is_null() {
             reovim_arena_alloc_block(arena, h);
         }
@@ -630,19 +660,15 @@ pub unsafe extern "C" fn reovim_mergesort_list(
         if head.is_null() || get_next(head).is_null() {
             return head;
         }
-        let mut count = 0i32;
-        let mut current = head;
-        while !current.is_null() {
-            count += 1;
-            current = get_next(current);
-        }
         let mut head = head;
-        let mut size = 1;
-        while size < count {
+        let mut size = 1usize;
+        loop {
             let mut new_head = ptr::null_mut::<c_void>();
             let mut tail = ptr::null_mut();
-            current = head;
+            let mut current = head;
+            let mut merges = 0usize;
             while !current.is_null() {
+                merges += 1;
                 let mut left = current;
                 let mut right = left;
                 for _ in 0..size {
@@ -712,13 +738,16 @@ pub unsafe extern "C" fn reovim_mergesort_list(
                     set_next(tail, merged);
                     set_previous(merged, tail);
                 }
-                while !get_next(merged_tail).is_null() {
-                    merged_tail = get_next(merged_tail);
-                }
+                // Both input runs were terminated before merging. The last chosen
+                // node is therefore already the tail; no callback traversal is needed.
                 tail = merged_tail;
                 current = next;
             }
             head = new_head;
+            // One merged run covers the entire list, without a preliminary length scan.
+            if merges <= 1 {
+                break;
+            }
             size *= 2;
         }
         head

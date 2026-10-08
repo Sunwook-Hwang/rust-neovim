@@ -80,6 +80,9 @@ impl TextFrame<'_> {
             if *p < 128 && *p.add(1) < 128 && !(*p == b'\r' && *p.add(1) == b'\n') {
                 return (1, i32::from(*p));
             }
+            if *p >= 128 && !(0xc0..=0xfd).contains(&*p) {
+                return (1, i32::from(*p));
+            }
             self.translation_cluster(p)
         }
     }
@@ -485,7 +488,7 @@ text!(f_str2nr, (e, args: *mut Value, ret: *mut Value) -> (), {
     }
 });
 // The caller has already checked NUL; only codepoint bytes, never composing marks.
-#[inline(never)]
+#[inline]
 unsafe fn scanned_codepoint_length(p: *const u8) -> usize {
     const LENGTH: [u8; 256] = {
         let mut table = [1; 256];
@@ -588,11 +591,9 @@ text!(f_stridx, (e, args: *mut Value, ret: *mut Value) -> (), {
     }
 });
 #[inline]
-unsafe fn ascii_leading_count(
+unsafe fn ascii_leading_count<const UTF16: bool, const COMBINING: bool>(
     e: &TextFrame<'_>,
     p: *const u8,
-    utf16: bool,
-    combining: bool,
 ) -> Option<i64> {
     unsafe {
         if *p == 0 {
@@ -609,7 +610,7 @@ unsafe fn ascii_leading_count(
                 let n = crate::text_unicode::ascii_run(q, len - offset);
                 // Leave the last ASCII base for grapheme processing when a
                 // non-ASCII character follows; it might be a combining mark.
-                let take = if combining && offset + n < len {
+                let take = if COMBINING && offset + n < len {
                     n - 1
                 } else {
                     n
@@ -620,9 +621,13 @@ unsafe fn ascii_leading_count(
                     continue;
                 }
             }
-            let (n, c) = crate::utf8::decode_with_length(q);
-            count += if utf16 && c > 0xffff { 2 } else { 1 };
-            offset += if combining { e.step(q, true) } else { n };
+            let (n, c) = if COMBINING {
+                e.translation_step(q)
+            } else {
+                crate::utf8::decode_with_length(q)
+            };
+            count += if UTF16 && c > 0xffff { 2 } else { 1 };
+            offset += n;
         }
         Some(count)
     }
@@ -630,14 +635,21 @@ unsafe fn ascii_leading_count(
 text!(strchar_common, (e, args: *mut Value, ret: *mut Value, skipcc: bool) -> (), {
     unsafe {
         let mut p = (e.string)(args);
-        if let Some(count) = ascii_leading_count(e, p, false, skipcc) {
+        if let Some(count) = if skipcc { ascii_leading_count::<false, true>(e, p) } else { ascii_leading_count::<false, false>(e, p) } {
             (*ret).data.number = count;
             return;
         }
         let mut count = 0i64;
-        while *p != 0 {
-            p = p.add(e.step(p, skipcc));
-            count += 1;
+        if skipcc {
+            while *p != 0 {
+                p = p.add(e.translation_step(p).0);
+                count += 1;
+            }
+        } else {
+            while *p != 0 {
+                p = p.add(scanned_codepoint_length(p));
+                count += 1;
+            }
         }
         (*ret).data.number = count;
     }
@@ -673,7 +685,7 @@ text!(f_strutf16len, (e, args: *mut Value, ret: *mut Value) -> (), {
         let countcc =
             (*args.add(1)).kind != UNKNOWN && (e.boolean)(args.add(1), ptr::null_mut()) != 0;
         let mut p = (e.string)(args);
-        if let Some(count) = ascii_leading_count(e, p, true, !countcc) {
+        if let Some(count) = if countcc { ascii_leading_count::<true, false>(e, p) } else { ascii_leading_count::<true, true>(e, p) } {
             (*ret).data.number = count;
             return;
         }
@@ -684,10 +696,17 @@ text!(f_strutf16len, (e, args: *mut Value, ret: *mut Value) -> (), {
                 count += if c > 0xffff { 2 } else { 1 };
                 p = p.add(n);
             }
+        } else if countcc {
+            while *p != 0 {
+                let (n, c) = crate::render::decode_bounded(p, usize::MAX).unwrap();
+                count += if c > 0xffff { 2 } else { 1 };
+                p = p.add(n);
+            }
         } else {
             while *p != 0 {
-                count += if code(p) > 0xffff { 2 } else { 1 };
-                p = p.add(e.step(p, !countcc));
+                let (n, c) = e.translation_step(p);
+                count += if c > 0xffff { 2 } else { 1 };
+                p = p.add(n);
             }
         }
         (*ret).data.number = count;
@@ -913,7 +932,7 @@ text!(f_strridx, (e, args: *mut Value, ret: *mut Value) -> (), {
 });
 #[inline(never)]
 unsafe fn utf16_index_ascii<const INVALID_BYTES: bool>(
-    e: &TextFrame<'_>,
+    _e: &TextFrame<'_>,
     mut p: *const u8,
     s: *const u8,
     mut idx: i64,
@@ -942,7 +961,7 @@ unsafe fn utf16_index_ascii<const INVALID_BYTES: bool>(
             let (n, c) = if *p < 128 || (INVALID_BYTES && !(0xc0..=0xfd).contains(&*p)) {
                 (1, i32::from(*p))
             } else {
-                (e.step(p, false), code(p))
+                crate::render::decode_bounded(p, usize::MAX).unwrap()
             };
             if c > 0xffff {
                 len += 1;
@@ -1004,8 +1023,12 @@ text!(f_utf16idx, (e, args: *mut Value, ret: *mut Value) -> (), {
                 return;
             }
             previous = len;
-            let n = e.step(p, !countcc);
-            if code(p) > 0xffff {
+            let (n, c) = if countcc {
+                crate::render::decode_bounded(p, usize::MAX).unwrap()
+            } else {
+                e.translation_step(p)
+            };
+            if c > 0xffff {
                 len += 1;
             }
             p = p.add(n);
@@ -1960,5 +1983,9 @@ text_export!(f_strwidth,reovim_f_strwidth,(args:*mut Value,ret:*mut Value,option
 
 impl TextHost {
     #[inline]
-    pub(crate) unsafe fn display_width(&self, a0: i32, a1: *const u8) -> i32 { unsafe { crate::cursor::plines::reovim_linetabsize_col(a0,a1.cast_mut(),self.plines_owner) } }
+    pub(crate) unsafe fn display_width(&self, a0: i32, a1: *const u8) -> i32 {
+        unsafe {
+            crate::cursor::plines::reovim_linetabsize_col(a0, a1.cast_mut(), self.plines_owner)
+        }
+    }
 }

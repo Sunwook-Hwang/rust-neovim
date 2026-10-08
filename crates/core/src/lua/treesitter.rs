@@ -938,14 +938,22 @@ binding!(reovim_ts_querymatch_info, (s), {
 });
 binding!(reovim_ts_querymatch_captures, (s), {
     let m = &*luaL_checkudata(s, 1, c"treesitter_querymatch".as_ptr().cast()).cast::<QueryMatch>();
-    lua_createtable(s, 0, 0);
+    // Use a bounded array hint for the final capture ID, leaving sparse IDs in the hash.
+    let array = if m.count == 0 {
+        0
+    } else {
+        let index = (*m.captures.add(m.count as usize - 1)).index;
+        if index < 3 { (index + 1) as i32 } else { 0 }
+    };
+    lua_createtable(s, array, 0);
     for i in 0..m.count as usize {
         let capture = *m.captures.add(i);
         let index = (capture.index as i32).wrapping_add(1);
         lua_rawgeti(s, -1, index);
         if lua_type(s, -1) == NIL {
             lua_settop(s, -2);
-            lua_createtable(s, 0, 0);
+            // Reserve a small group without changing captured-node ownership.
+            lua_createtable(s, 3, 0);
         }
         reovim_ts_push_node(s, capture.node, 1);
         lua_rawseti(s, -2, (lua_objlen(s, -2) as i32).wrapping_add(1));

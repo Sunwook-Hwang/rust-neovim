@@ -120,6 +120,23 @@ pub unsafe extern "C" fn reovim_base64_decode(
         let mut write = 0;
         let mut read = 0;
         let mut leftover = -1i32;
+        // Complete alphabet-only quartets need no per-byte bit-count state.
+        // Padding/invalid input stays on the scalar path, including the bytes
+        // already written before the native free callback observes a failure.
+        while length - read >= 4 {
+            let quartet = ptr::read_unaligned(source.add(read).cast::<[u8; 4]>());
+            let digits = quartet.map(|byte| DECODE[byte as usize]);
+            if digits.contains(&0) {
+                break;
+            }
+            let [a, b, c, d] = digits.map(|digit| digit - 1);
+            *destination.add(write) = (a << 2) | (b >> 4);
+            *destination.add(write + 1) = (b << 4) | (c >> 2);
+            *destination.add(write + 2) = (c << 6) | d;
+            accumulator = (u32::from(c) << 6) | u32::from(d);
+            read += 4;
+            write += 3;
+        }
         while read < length {
             let byte = *source.add(read);
             let digit = DECODE[byte as usize];

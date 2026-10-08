@@ -2335,8 +2335,9 @@ parser!(convert_to_json_string, (e, array:*mut GArray, source:*const u8, len:usi
         let mut size = 0usize;
         let mut i = 0;
         while i < len {
-            let c = code(source.add(i));
-            let shift = if c == 0 {
+            let byte = *source.add(i);
+            let c = if byte < 0x80 { i32::from(byte) } else { code(source.add(i)) };
+            let shift = if byte < 0x80 {
                 1
             } else {
                 crate::utf8::reovim_utf_ptr2len(source.add(i)) as usize
@@ -2365,19 +2366,21 @@ parser!(convert_to_json_string, (e, array:*mut GArray, source:*const u8, len:usi
         append(e, array, c"\"".as_ptr().cast(), 1);
         garray::grow(e.values().array, array, size as i32);
         i = 0;
+        let mut span_start = 0;
         while i < len {
-            let c = code(source.add(i));
-            let mut bytes = [0u8; 6];
-            let shift = if c == 0 {
+            let byte = *source.add(i);
+            let c = if byte < 0x80 { i32::from(byte) } else { code(source.add(i)) };
+            // The validation pass already rejected invalid sequences. Output now
+            // copies source spans, so it only needs the original byte length.
+            let shift = if byte < 0x80 {
                 1
             } else {
-                crate::unicode::reovim_utf_char2bytes(c, bytes.as_mut_ptr()) as usize
+                crate::utf8::reovim_utf_ptr2len(source.add(i)) as usize
             };
-            debug_assert!(
-                c == 0 || shift == crate::utf8::reovim_utf_ptr2len(source.add(i)) as usize
-            );
             match c {
                 8 | 9 | 10 | 12 | 13 | 34 | 92 => {
+                    append(e, array, source.add(span_start), i - span_start);
+                    span_start = i + shift;
                     let escaped = [
                         b'\\',
                         match c {
@@ -2393,19 +2396,22 @@ parser!(convert_to_json_string, (e, array:*mut GArray, source:*const u8, len:usi
                     append(e, array, escaped.as_ptr(), 2);
                 }
                 _ => {
-                    if c >= 32 && (host.printable)(c) {
-                        append(e, array, source.add(i), shift);
-                    } else if c < 0x10000 {
-                        json_hex(e, array, c);
-                    } else {
-                        let tmp = c - 0x10000;
-                        json_hex(e, array, 0xd800 + ((tmp >> 10) & 1023));
-                        json_hex(e, array, 0xdfff + (tmp & 1023));
+                    if c < 32 || !(host.printable)(c) {
+                        append(e, array, source.add(span_start), i - span_start);
+                        span_start = i + shift;
+                        if c < 0x10000 {
+                            json_hex(e, array, c);
+                        } else {
+                            let tmp = c - 0x10000;
+                            json_hex(e, array, 0xd800 + ((tmp >> 10) & 1023));
+                            json_hex(e, array, 0xdfff + (tmp & 1023));
+                        }
                     }
                 }
             }
             i += shift;
         }
+        append(e, array, source.add(span_start), i - span_start);
         append(e, array, c"\"".as_ptr().cast(), 1);
         1
     }

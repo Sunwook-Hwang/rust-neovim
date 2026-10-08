@@ -729,7 +729,7 @@ pub unsafe fn marktree_del_itr(
         (*node).count -= 1;
         (*tree).key_count -= 1;
         let mut removed_node: *mut Node = ptr::null_mut();
-        maps::reovim_map_del(
+        maps::map_delete(
             ptr::addr_of_mut!((*tree).index),
             ptr::addr_of_mut!(id).cast(),
             8,

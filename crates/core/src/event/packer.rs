@@ -706,6 +706,26 @@ unsafe fn flush(buffer: *mut Buffer, h: &Host) {
         (*buffer).end = start.add(capacity * 2);
     }
 }
+// Only the Rust string-buffer factory installs this flush callback. Streaming
+// buffers keep their refill ordering and are never resized by this helper.
+pub(crate) unsafe fn reserve_owned_raw(buffer: *mut Buffer, length: usize) -> bool {
+    unsafe {
+        if !ptr::fn_addr_eq((*buffer).flush, flush_native as unsafe extern "C" fn(*mut Buffer)) {
+            return false;
+        }
+        let len = (*buffer).cursor.offset_from((*buffer).start) as usize;
+        let mut capacity = (*buffer).end.offset_from((*buffer).start) as usize;
+        let required = len + length + 18;
+        while capacity < required {
+            capacity *= 2;
+        }
+        let start = reovim_xrealloc((*buffer).start.cast(), capacity, native_host().allocation).cast::<u8>();
+        (*buffer).start = start;
+        (*buffer).cursor = start.add(len);
+        (*buffer).end = start.add(capacity);
+        true
+    }
+}
 unsafe fn take(buffer: *mut Buffer, _h: &Host) -> String {
     unsafe {
         String {
