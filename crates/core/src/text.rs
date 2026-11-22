@@ -1124,11 +1124,7 @@ pub unsafe extern "C" fn reovim_text_white_columns(text: *const u8) -> isize {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_to_newline(text: *const u8) -> *mut u8 {
     unsafe {
-        let mut cursor = text;
-        while !matches!(*cursor, 0 | 10) {
-            cursor = cursor.add(1);
-        }
-        cursor.cast_mut()
+        reovim_text_find_nul(text, b'\n' as _)
     }
 }
 
