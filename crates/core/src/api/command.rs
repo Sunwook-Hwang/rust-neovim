@@ -106,10 +106,14 @@ unsafe fn expect(h: &Host, e: *mut Error, key: &CStr, want: &CStr, actual: *cons
 unsafe fn parse_map(h: &Host, arg: *const u8, arena: *mut Arena) -> Array {
     unsafe {
         let all = bytes(arg);
-        let lhs = all
-            .iter()
-            .position(|b| matches!(b, b' ' | b'\t'))
-            .unwrap_or(all.len());
+        let short = all.len().min(8);
+        let mut lhs = all[..short].iter().position(|b| matches!(b, b' ' | b'\t')).unwrap_or(short);
+        if lhs == 8 {
+            let start = arg.add(lhs);
+            let space = crate::text::reovim_text_memscan(start, b' ' as _, all.len() - lhs);
+            let end = crate::text::reovim_text_memscan(start, b'\t' as _, space.offset_from(start) as usize);
+            lhs = end.offset_from(arg) as usize;
+        }
         let mut out = helpers::arena_array(helper(h), arena, 2);
         out.items.write(Object {
             kind: 4,
