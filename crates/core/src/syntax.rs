@@ -2378,19 +2378,6 @@ unsafe extern "C" {
         compare: unsafe extern "C" fn(*const c_void, *const c_void) -> i32,
     );
 }
-unsafe extern "C" fn compare_ids(a: *const c_void, b: *const c_void) -> i32 {
-    unsafe {
-        let left = *a.cast::<i16>();
-        let right = *b.cast::<i16>();
-        if left > right {
-            1
-        } else if left < right {
-            -1
-        } else {
-            0
-        }
-    }
-}
 unsafe fn syn_combine_list(
     h: &SyntaxHost,
     first: *mut *mut i16,
@@ -2420,18 +2407,8 @@ unsafe fn syn_combine_list(
         while *(*second).add(count_second) != 0 {
             count_second += 1;
         }
-        qsort(
-            (*first).cast(),
-            count_first,
-            mem::size_of::<i16>(),
-            compare_ids,
-        );
-        qsort(
-            (*second).cast(),
-            count_second,
-            mem::size_of::<i16>(),
-            compare_ids,
-        );
+        core::slice::from_raw_parts_mut(*first, count_first).sort_unstable();
+        core::slice::from_raw_parts_mut(*second, count_second).sort_unstable();
         let mut output: *mut i16 = ptr::null_mut();
         for round in 1..=2 {
             let mut a = *first;
