@@ -4135,10 +4135,7 @@ unsafe fn get_id_list(
                     end = end.add(1);
                 }
                 let len = end.offset_from(p) as usize;
-                let name = ((*h.values).malloc)(len + 3).cast::<u8>();
-                ptr::copy_nonoverlapping(p, name.add(1), len);
-                *name.add(len + 1) = 0;
-                let bytes = std::ffi::CStr::from_ptr(name.add(1).cast()).to_bytes();
+                let bytes = core::slice::from_raw_parts(p, len);
                 let mut id;
                 if matches!(bytes, b"ALLBUT" | b"ALL" | b"TOP" | b"CONTAINED") {
                     if !(**arg).eq_ignore_ascii_case(&b'C') || count != 0 {
@@ -4148,26 +4145,30 @@ unsafe fn get_id_list(
                             } else {
                                 15
                             },
-                            name.add(1),
+                            match bytes {
+                                b"ALLBUT" => c"ALLBUT", b"ALL" => c"ALL",
+                                b"TOP" => c"TOP", _ => c"CONTAINED",
+                            }.as_ptr().cast(),
                         );
                         failed = true;
-                        ((*h.array).free)(name.cast());
                         break;
                     }
-                    id = match *name.add(1) {
+                    id = match bytes[0] {
                         b'A' => 20000,
                         b'T' => 21000,
                         _ => 22000,
                     } + *h.current_syn_inc_tag;
-                } else if *name.add(1) == b'@' {
+                } else if bytes.first() == Some(&b'@') {
                     id = if skip {
                         -1
                     } else {
-                        syn_check_cluster(h, name.add(2), len as i32 - 1)
+                        syn_check_cluster(h, p.add(1), len as i32 - 1)
                     };
                 } else if !bytes.iter().any(|b| b"\\.*^$~[".contains(b)) {
-                    id = (h.check_group)(name.add(1), len);
+                    id = (h.check_group)(p, len);
                 } else {
+                    let name = ((*h.values).malloc)(len + 3).cast::<u8>();
+                    ptr::copy_nonoverlapping(p, name.add(1), len);
                     *name = b'^';
                     *name.add(len + 1) = b'$';
                     *name.add(len + 2) = 0;
@@ -4202,8 +4203,8 @@ unsafe fn get_id_list(
                         }
                     }
                     (h.regfree)((*mp).prog.cast());
+                    ((*h.array).free)(name.cast());
                 }
-                ((*h.array).free)(name.cast());
                 if id == 0 {
                     (h.error)(16, p);
                     failed = true;
