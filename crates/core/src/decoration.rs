@@ -2018,6 +2018,12 @@ unsafe fn redraw_col(
             let ordering = (*range).ordering;
             let priority = (*range).priority;
             let mut begin = 0;
+            if current > 0 {
+                let last = slot_range(state, *indices.add((current - 1) as usize));
+                if ((*last).priority, (*last).ordering) < (priority, ordering) {
+                    begin = current;
+                }
+            }
             let mut end = current;
             while begin < end {
                 let mid = begin + ((end - begin) >> 1);
