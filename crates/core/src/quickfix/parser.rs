@@ -267,9 +267,25 @@ unsafe fn buffer_size(h: &ParserHost, input: *const u8) -> usize {
 unsafe fn part_length(mut input: *const u8) -> i32 {
     unsafe {
         let base = input;
+        let mut literals = 0;
         while !matches!(*input, 0 | b',') {
-            if *input == b'\\' && *input.add(1) != 0 {
-                input = input.add(1);
+            if *input == b'\\' {
+                if *input.add(1) != 0 { input = input.add(1); }
+                literals = 0;
+            } else if literals == 8 {
+                let comma = crate::text::reovim_text_find_nul(input, b',' as _).cast_const();
+                input = comma;
+                if *comma == 0 { break; }
+                let mut slash = comma;
+                while slash > base && *slash.sub(1) == b'\\' {
+                    slash = slash.sub(1);
+                }
+                if comma.offset_from(slash) % 2 == 0 { break; }
+                input = comma.add(1);
+                literals = 0;
+                continue;
+            } else {
+                literals += 1;
             }
             input = input.add(1);
         }
