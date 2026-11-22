@@ -2687,7 +2687,7 @@ unsafe fn syn_cmd_conceal(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
         }
         let end = skiptowhite(arg);
         if *arg == 0 {
-            (h.puts)(if (*window_block(h)).conceal != 0 {
+            (h.error)(21, if (*window_block(h)).conceal != 0 {
                 c"syntax conceal on".as_ptr().cast()
             } else {
                 c"syntax conceal off".as_ptr().cast()
@@ -2711,7 +2711,7 @@ unsafe fn syn_cmd_case(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
         }
         let end = skiptowhite(arg);
         if *arg == 0 {
-            (h.puts)(if (*window_block(h)).ic != 0 {
+            (h.error)(21, if (*window_block(h)).ic != 0 {
                 c"syntax case ignore".as_ptr().cast()
             } else {
                 c"syntax case match".as_ptr().cast()
@@ -2735,8 +2735,8 @@ unsafe fn syn_cmd_foldlevel(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
         }
         if *arg == 0 {
             match (*window_block(h)).foldlevel {
-                0 => (h.puts)(c"syntax foldlevel start".as_ptr().cast()),
-                1 => (h.puts)(c"syntax foldlevel minimum".as_ptr().cast()),
+                0 => (h.error)(21, c"syntax foldlevel start".as_ptr().cast()),
+                1 => (h.error)(21, c"syntax foldlevel minimum".as_ptr().cast()),
                 _ => {}
             }
             return;
@@ -2766,7 +2766,7 @@ unsafe fn syn_cmd_spell(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
         }
         let end = skiptowhite(arg);
         if *arg == 0 {
-            (h.puts)(match (*window_block(h)).spell {
+            (h.error)(21, match (*window_block(h)).spell {
                 1 => c"syntax spell toplevel".as_ptr().cast(),
                 2 => c"syntax spell notoplevel".as_ptr().cast(),
                 _ => c"syntax spell default".as_ptr().cast(),
