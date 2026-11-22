@@ -1111,10 +1111,16 @@ kernel!(cstrncmp,(h,a:*mut u8,b:*mut u8,n:*mut i32)->i32, {
         let mut p = a;
         let mut left = *n;
         let mut count = 0;
-        while left > 0 && *p != 0 {
-            left -= cluster(h, a) as i32;
-            p = p.add(cluster(h, p));
-            count += 1;
+        if left > 0 && *p != 0 {
+            let first_width = cluster(h, a);
+            left -= first_width as i32;
+            p = p.add(first_width);
+            count = 1;
+            while left > 0 && *p != 0 {
+                left -= first_width as i32;
+                p = p.add(cluster(h, p));
+                count += 1;
+            }
         }
         p = b;
         while count > 0 && *p != 0 {
