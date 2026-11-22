@@ -2573,8 +2573,8 @@ export!(reovim_stropt_handle_keymatch, (original:*const u8, value:*mut u8, opera
     let input = duplicate_option_text(h, bytes(value));
     move_option_string(value, original);
     let mut item = input;
+    let mut remaining = bytes(input);
     loop {
-        let remaining = bytes(item);
         let separator = remaining.iter().position(|&c| c == b',');
         let length = separator.unwrap_or(remaining.len());
         if length != 0 {
@@ -2603,6 +2603,7 @@ export!(reovim_stropt_handle_keymatch, (original:*const u8, value:*mut u8, opera
         }
         let Some(separator) = separator else { break; };
         item = item.add(separator + 1);
+        remaining = &remaining[separator + 1..];
     }
     ((*(*h.windows).values).free)(input.cast());
     true
