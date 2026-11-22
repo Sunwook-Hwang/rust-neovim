@@ -189,7 +189,7 @@ pub unsafe extern "C" fn reovim_path_url(p: *const u8) -> i32 {
 unsafe fn with_url(p: *const u8) -> i32 {
     // SAFETY: every scan/probe stops at the pathname NUL.
     unsafe {
-        if !(*p).is_ascii_alphabetic() || drive(p, length(p)) {
+        if !(*p).is_ascii_alphabetic() || *p.add(1) == b':' {
             return 0;
         }
         let mut q = p.add(1);
