@@ -101,7 +101,7 @@ pub unsafe extern "C" fn reovim_f_has(host: *const FeatureHost, args: *mut Value
             }
         }
         if !known {
-            let shell = (e.get_var)(h.shell_error);
+            let shell = ptr::addr_of_mut!((*((*h.evaluator).variable_slot)(h.shell_error)).value);
             // Native get_vim_var_nr reads the union during Lua bootstrap, before
             // all builtin variable type tags have been initialized.
             let saved = (*shell).data.number as i32;
@@ -115,7 +115,7 @@ pub unsafe extern "C" fn reovim_f_has(host: *const FeatureHost, args: *mut Value
                 name
             };
             found = provider::reovim_provider_has(h.provider, feature, true);
-            (*(e.get_var)(h.shell_error)).data.number = i64::from(saved);
+            (*shell).data.number = i64::from(saved);
         }
         (*ret).data.number = i64::from(found);
     }
