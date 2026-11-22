@@ -36,6 +36,8 @@ pub unsafe extern "C" fn reovim_find_ucmd(
         let registry = &*h.registry;
         let command = load::<*mut u8>(eap, h.command);
         let length = p.offset_from(command) as i32;
+        let plain = length >= 8 && !core::slice::from_raw_parts(command, length as usize)
+            .iter().any(u8::is_ascii_digit);
         let mut match_length = 0;
         let mut found = false;
         let mut possible = false;
@@ -46,17 +48,29 @@ pub unsafe extern "C" fn reovim_find_ucmd(
             let mut j = 0;
             while j < (*array).len {
                 let uc = (*array).data.cast::<Command>().offset(j as isize);
-                let mut cp = command;
                 let mut np = (*uc).name;
                 let mut k = 0;
-                while k < length && *np != 0 {
-                    let equal = *cp == *np;
-                    cp = cp.add(1);
-                    np = np.add(1);
-                    if !equal {
-                        break;
+                if plain {
+                    unsafe extern "C" {
+                        fn strncmp(left: *const core::ffi::c_char, right: *const core::ffi::c_char, length: usize) -> i32;
                     }
-                    k += 1;
+                    if strncmp(np.cast(), command.cast(), length as usize) != 0 {
+                        j += 1;
+                        continue;
+                    }
+                    np = np.add(length as usize);
+                    k = length;
+                } else {
+                    let mut cp = command;
+                    while k < length && *np != 0 {
+                        let equal = *cp == *np;
+                        cp = cp.add(1);
+                        np = np.add(1);
+                        if !equal {
+                            break;
+                        }
+                        k += 1;
+                    }
                 }
                 if k == length || (*np == 0 && (*command.offset(k as isize)).is_ascii_digit()) {
                     if k == length && found && *np != 0 {
