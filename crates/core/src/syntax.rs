@@ -2370,6 +2370,7 @@ unsafe fn syn_compare_stub(_h: &SyntaxHost, a: *const c_void, b: *const c_void) 
 }
 export!(reovim_syn_compare_stub,syn_compare_stub,(a:*const c_void,b:*const c_void)->i32);
 unsafe extern "C" {
+    fn strcmp(left: *const u8, right: *const u8) -> i32;
     fn qsort(
         base: *mut c_void,
         count: usize,
@@ -2519,10 +2520,7 @@ unsafe fn syn_scl_name2id(h: &SyntaxHost, name: *mut u8) -> i32 {
                 break;
             }
             let candidate = (*cluster(window_block(h), index)).upper;
-            if !candidate.is_null()
-                && std::ffi::CStr::from_ptr(upper.cast()).to_bytes()
-                    == std::ffi::CStr::from_ptr(candidate.cast()).to_bytes()
-            {
+            if !candidate.is_null() && strcmp(upper, candidate) == 0 {
                 break;
             }
         }
