@@ -180,7 +180,11 @@ pub unsafe extern "C" fn reovim_get_menu_completion(
             };
             if !names_only && !(*menu).children.is_null() {
                 let buffer = ptr::addr_of_mut!((*cursor).buffer).cast::<u8>();
-                let end = crate::text::reovim_text_strlcpy(buffer, text, 256).min(255);
+                unsafe extern "C" {
+                    fn strnlen(text: *const core::ffi::c_char, max: usize) -> usize;
+                }
+                let end = strnlen(text.cast(), 255);
+                ptr::copy_nonoverlapping(text, buffer, end);
                 *buffer.add(end) = 1;
                 *buffer.add(end + 1) = 0;
                 text = buffer;
