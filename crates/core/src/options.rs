@@ -3213,10 +3213,13 @@ export!(reovim_check_num_option_bounds, (index:i32, value:*mut i64, error:*mut u
     let w = &*h.windows;
     let mut result = ptr::null();
     if index == h.lines_index {
-        if *value < crate::value::window::reovim_min_rows_for_all_tabpages(h.windows) as i64 && *w.full_screen {
-            (h.format_minimum)(error,capacity,true,crate::value::window::reovim_min_rows_for_all_tabpages(h.windows));
-            result = error;
-            *value = crate::value::window::reovim_min_rows_for_all_tabpages(h.windows) as i64;
+        if *w.full_screen {
+            let minimum = crate::value::window::reovim_min_rows_for_all_tabpages(h.windows);
+            if *value < i64::from(minimum) {
+                (h.format_minimum)(error,capacity,true,minimum);
+                result = error;
+                *value = i64::from(minimum);
+            }
         }
         *value = (*value).min(i32::MAX as i64);
     } else if index == h.columns_index {
