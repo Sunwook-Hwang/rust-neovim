@@ -1152,9 +1152,15 @@ export!(reovim_check_signcolumn, (value:*mut u8, window:*mut c_void) -> i32, h, 
 export!(reovim_check_stl_option, (value:*const u8) -> *const u8, h, {
     let mut value = value;
     let mut depth = 0;
+    let keys = bytes(h.status_keys);
     while *value != 0 {
-        while *value != 0 && *value != b'%' { value = value.add(1); }
-        if *value == 0 { break; }
+        if *value != b'%' {
+            value = value.add(1);
+            if *value != b'%' {
+                value = crate::text_unicode::reovim_text_strchr(value, i32::from(b'%'));
+                if value.is_null() { break; }
+            }
+        }
         value = value.add(1);
         if matches!(*value, b'%' | b'<' | b'=') { value = value.add(1); continue; }
         if *value == b')' { value = value.add(1); depth -= 1; if depth < 0 { break; } continue; }
@@ -1163,7 +1169,7 @@ export!(reovim_check_stl_option, (value:*const u8) -> *const u8, h, {
         if *value == b'*' { continue; }
         if *value == b'.' { value = value.add(1); while (*value).is_ascii_digit() { value = value.add(1); } }
         if *value == b'(' { depth += 1; continue; }
-        if *value == 0 || !bytes(h.status_keys).contains(&*value) {
+        if *value == 0 || !keys.contains(&*value) {
             return reovim_illegal_char(h.status_error, h.status_error_capacity, *value as i32, h);
         }
         if *value == b'{' {
