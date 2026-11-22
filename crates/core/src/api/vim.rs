@@ -1810,11 +1810,7 @@ unsafe fn put_text(
                 return;
             }
             let line = helpers::reovim_api_copy_string(h.helpers, o.data.string, arena);
-            for j in 0..o.data.string.size {
-                if *line.data.add(j) == 0 {
-                    *line.data.add(j) = b'\n';
-                }
-            }
+            crate::text::reovim_text_memsub(line.data, 0, b'\n' as _, line.size);
             reg.lines.add(i).write(line);
         }
         register::reovim_finish_yankreg_from_object(&mut reg, false, h.registers);
