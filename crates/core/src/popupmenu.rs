@@ -1205,7 +1205,7 @@ unsafe fn mouse_event_option(h: &Host, enabled: bool) {
         (h.option_event)(
             ApiString {
                 data: c"mousemoveevent".as_ptr().cast_mut().cast(),
-                size: 13,
+                size: 14,
             },
             ApiObject {
                 kind: 1,
