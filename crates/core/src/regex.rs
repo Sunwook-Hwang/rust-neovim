@@ -685,7 +685,7 @@ kernel!(skip_regexp_err,(h,start:*mut u8,delimiter:i32,magic:i32)->*mut u8, {
         ptr::null_mut(),
         ptr::null_mut(),
     );
-    if i32::from(*p) != delimiter {
+    if i32::from(*p as i8) != delimiter {
         (h.message_arg)(
             c"E654: Missing delimiter after search pattern: %s"
                 .as_ptr()
@@ -704,7 +704,7 @@ kernel!(skip_regexp_ex,(h,start:*mut u8,delimiter:i32,magic:i32,newp:*mut *mut u
     let mut n = 0;
     (h.cpo)();
     while *p != 0 {
-        if i32::from(*p) == delimiter {
+        if i32::from(*p as i8) == delimiter {
             break;
         }
         if (*p == b'[' && mode >= 3) || (*p == b'\\' && *p.add(1) == b'[' && mode <= 2) {
