@@ -116,7 +116,8 @@ unsafe fn add(
             }
         } else {
             let prefix = crate::text::length((*s).filename);
-            let len = prefix + crate::text::length((*s).line) + 3;
+            let line_len = crate::text::length((*s).line);
+            let len = prefix + line_len + 3;
             record = (r.alloc)(len + 2).cast::<u8>();
             *record = (bucket + 1) as u8;
             ptr::copy_nonoverlapping((*s).filename, record.add(1), prefix + 1);
@@ -125,20 +126,11 @@ unsafe fn add(
             }
             *record.add(prefix + 1) = 2;
             let line = (*s).line;
-            ptr::copy_nonoverlapping(line, record.add(prefix + 2), crate::text::length(line) + 1);
+            ptr::copy_nonoverlapping(line, record.add(prefix + 2), line_len + 1);
         }
         if !record.is_null() {
-            let mut end = record;
-            let mut value = *end as usize;
-            if value != 0 {
-                end = end.add(1);
-                while *end != 0 {
-                    value = value.wrapping_mul(101).wrapping_add(*end as usize);
-                    end = end.add(1);
-                }
-            }
-            *hash = value;
-            let key_len = end.offset_from(record) as usize;
+            let key_len = crate::text::length(record);
+            *hash = crate::reovim_hash_hash_len(record, key_len);
             let table = ptr::addr_of_mut!((*s).tables[bucket]);
             let item = crate::hashtab::reovim_hash_lookup_host(
                 (*table).array,
