@@ -162,18 +162,25 @@ unsafe fn delete_buffer(h: &Host, id: i32, name: String, e: *mut Error) {
             }
             b.byte_add(r.buffer_commands).cast::<GArray>()
         };
-        let target = bytes(name.data);
-        for i in 0..(*array).len {
-            let cmd = (*array).data.cast::<Command>().add(i as usize);
-            if bytes((*cmd).name) == target {
+        unsafe extern "C" {
+            fn strcmp(left: *const u8, right: *const u8) -> i32;
+        }
+        if (*array).len > 0 {
+            let commands = core::slice::from_raw_parts(
+                (*array).data.cast::<Command>(), (*array).len as usize,
+            );
+            let i = commands.partition_point(|cmd| strcmp(cmd.name, name.data) < 0);
+            if i < commands.len() && strcmp(commands[i].name, name.data) == 0 {
+                let cmd = (*array).data.cast::<Command>().add(i);
                 registry::reovim_free_ucmd(cmd, h.registry);
                 (*array).len -= 1;
-                if i < (*array).len {
-                    ptr::copy(cmd.add(1), cmd, ((*array).len - i) as usize);
+                if i < (*array).len as usize {
+                    ptr::copy(cmd.add(1), cmd, (*array).len as usize - i);
                 }
                 return;
             }
         }
+        let target = bytes(name.data);
         let mut message = Vec::with_capacity(29 + target.len());
         message.extend_from_slice(b"Invalid command (not found): ");
         message.extend_from_slice(target);
