@@ -388,11 +388,11 @@ pub unsafe extern "C" fn reovim_path_append(
 ) -> i32 {
     // SAFETY: capacity is checked before both writes; failure may leave an added separator.
     unsafe {
-        let mut used = length(path);
-        let len = length(extra);
-        if len == 0 || equals(extra, b".") {
+        if *extra == 0 || equals(extra, b".") {
             return 1;
         }
+        let mut used = length(path);
+        let len = length(extra);
         if used > 0
             && !separator(
                 i32::from(*path.add(used - 1) as std::ffi::c_char),
