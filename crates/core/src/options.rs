@@ -2872,16 +2872,18 @@ export!(reovim_expand_set_opt_listflag, (args:*mut OptionExpand, flags:*mut u8, 
     let command = (*args).set_argument;
     let append = (*args).append;
     let include = (*args).include_original && *original != 0;
-    let count = bytes(flags).len();
+    let flags = bytes(flags);
+    let command = bytes(command);
+    let original_flags = if append || include { bytes(original) } else { &[] };
+    let count = flags.len();
     let output = ((*(*h.windows).values).malloc)((count+1)*size_of::<*mut u8>()).cast::<*mut u8>();
     *matches = output;
     let mut length = 0;
-    if include { *output.add(length) = duplicate_option_text(h,bytes(original)); length += 1; }
-    for index in 0..count {
-        let flag = *flags.add(index);
-        if append && bytes(original).contains(&flag) { continue; }
-        if !bytes(command).contains(&flag) {
-            if include && *original.add(1) == 0 && flag == *original { continue; }
+    if include { *output.add(length) = duplicate_option_text(h,original_flags); length += 1; }
+    for &flag in flags {
+        if append && original_flags.contains(&flag) { continue; }
+        if !command.contains(&flag) {
+            if include && original_flags == [flag] { continue; }
             *output.add(length) = duplicate_option_text(h,&[flag]);
             length += 1;
         }
