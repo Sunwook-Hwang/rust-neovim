@@ -285,8 +285,20 @@ pub unsafe extern "C" fn reovim_text_halve_save(
 ) -> *mut u8 {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
-        let out = alloc(length(p) + 1);
+        let len = length(p);
+        let out = alloc(len + 1);
         let (mut src, mut dst) = (p, out);
+        if *p != b'\\' {
+            let first = memchr(p.cast(), i32::from(b'\\'), len).cast::<u8>();
+            if first.is_null() {
+                ptr::copy_nonoverlapping(p, out, len + 1);
+                return out;
+            }
+            let prefix = first.cast_const().offset_from(p) as usize;
+            ptr::copy_nonoverlapping(p, out, prefix);
+            src = first.cast_const();
+            dst = out.add(prefix);
+        }
         while *src != 0 {
             if *src == b'\\' && remove(src) {
                 src = src.add(1);
