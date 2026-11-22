@@ -11,6 +11,10 @@ use crate::regex::{Match, Prog};
 use core::ffi::{CStr, c_void};
 use core::ptr;
 
+unsafe extern "C" {
+    fn strcmp(left: *const u8, right: *const u8) -> i32;
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct HistoryEntry {
@@ -278,14 +282,13 @@ unsafe fn contains(
             return 0;
         }
         let table = *h.history.add(kind as usize);
-        let bytes = CStr::from_ptr(string.cast()).to_bytes();
         let mut index = newest;
         loop {
             let entry = table.add(index as usize);
             if (*entry).string.is_null() {
                 return 0;
             }
-            if CStr::from_ptr((*entry).string.cast()).to_bytes() == bytes
+            if strcmp((*entry).string, string) == 0
                 && (kind != 1
                     || separator == *(*entry).string.add((*entry).length + 1) as i8 as i32)
             {
