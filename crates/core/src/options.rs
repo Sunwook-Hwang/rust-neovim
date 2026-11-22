@@ -2521,12 +2521,13 @@ export!(reovim_stropt_remove_val, (original:*const u8, value:*mut u8, flags:u32,
 export!(reovim_find_key_item, (source:*mut u8, key:*mut u8, key_length:isize, item_length:*mut isize) -> *mut u8, _h, {
     let mut position = source;
     while *position != 0 {
-        if (position == source || *position.sub(1) == b',') && bounded_string_equal(position, key, key_length as usize) {
-            let length = bytes(position).iter().position(|&c| c == b',').unwrap_or_else(|| bytes(position).len());
-            *item_length = length as isize;
+        let end = crate::text::reovim_text_find_nul(position, b',' as _);
+        if bounded_string_equal(position, key, key_length as usize) {
+            *item_length = end.offset_from(position);
             return position;
         }
-        position = position.add(1);
+        if *end == 0 { break; }
+        position = end.add(1);
     }
     ptr::null_mut()
 });
