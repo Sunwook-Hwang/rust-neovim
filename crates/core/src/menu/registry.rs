@@ -266,11 +266,27 @@ pub unsafe extern "C-unwind" fn reovim_ex_menu(
         }
         if super::prefix(arg, b"icon=") {
             arg = arg.add(5);
+            let mut literal = arg;
+            let mut write = arg;
             while *arg != 0 && *arg != b' ' {
                 if *arg == b'\\' {
-                    ptr::copy(arg.add(1), arg, crate::options::bytes(arg.add(1)).len() + 1);
+                    let count = arg.offset_from(literal) as usize;
+                    if write != literal {
+                        ptr::copy(literal, write, count);
+                    }
+                    write = write.add(count);
+                    arg = arg.add(1);
+                    literal = arg;
+                    if *arg == 0 {
+                        break;
+                    }
                 }
                 arg = arg.add(((*strings).cluster)(arg) as usize);
+            }
+            if write != literal {
+                let count = arg.offset_from(literal) as usize;
+                ptr::copy(literal, write, count + crate::options::bytes(arg).len() + 1);
+                arg = write.add(count);
             }
             if *arg != 0 {
                 *arg = 0;
