@@ -813,32 +813,32 @@ unsafe fn set_text(
         // Another line lookup can release its cache: copy before the next lookup.
         let text = memline::reovim_ml_get_buf(b, sr as i32, h.lines);
         let slen = memline::reovim_ml_get_length(b, sr as i32, h.lines);
-        let start = allocation::reovim_arena_memdupz(
-            arena,
-            text.cast(),
-            slen as usize,
-            (*h.helpers).allocation,
-        )
-        .cast::<u8>();
         let sc = if sc < 0 { slen as i64 + sc + 1 } else { sc };
         if sc < 0 || sc > slen as i64 {
             range(h, e, c"start_col");
             return;
         }
-        let text = memline::reovim_ml_get_buf(b, er as i32, h.lines);
-        let elen = memline::reovim_ml_get_length(b, er as i32, h.lines);
-        let end = allocation::reovim_arena_memdupz(
+        let start = allocation::reovim_arena_memdupz(
             arena,
             text.cast(),
-            elen as usize,
+            sc as usize,
             (*h.helpers).allocation,
         )
         .cast::<u8>();
+        let text = memline::reovim_ml_get_buf(b, er as i32, h.lines);
+        let elen = memline::reovim_ml_get_length(b, er as i32, h.lines);
         let ec = if ec < 0 { elen as i64 + ec + 1 } else { ec };
         if ec < 0 || ec > elen as i64 {
             range(h, e, c"end_col");
             return;
         }
+        let end = allocation::reovim_arena_memdupz(
+            arena,
+            text.add(ec as usize).cast(),
+            (elen as i64 - ec) as usize,
+            (*h.helpers).allocation,
+        )
+        .cast::<u8>();
         if sr > er || (sr == er && sc > ec) {
             invalid(h, e, b"'start' is higher than 'end'");
             return;
@@ -883,7 +883,7 @@ unsafe fn set_text(
         if n == 1 {
             if tail > 0 {
                 ptr::copy_nonoverlapping(
-                    end.add(ec as usize),
+                    end,
                     first.add(sc as usize + first_item.size),
                     tail,
                 );
@@ -903,7 +903,7 @@ unsafe fn set_text(
                 }
             }
             if tail > 0 {
-                ptr::copy_nonoverlapping(end.add(ec as usize), last.add(last_item.size), tail);
+                ptr::copy_nonoverlapping(end, last.add(last_item.size), tail);
             }
         }
         let lines = allocation::reovim_arena_alloc(
