@@ -2232,6 +2232,17 @@ unsafe fn match_keyword(
     unsafe {
         let slot =
             crate::hashtab::reovim_hash_find((*table).array, (*table).mask, name, h.hash_removed);
+        keyword_from_slot(h, slot, si)
+    }
+}
+export!(reovim_match_keyword,match_keyword,(name:*mut u8,table:*mut HashTable,si:*mut StateItem)->*mut Keyword);
+
+unsafe fn keyword_from_slot(
+    h: &SyntaxHost,
+    slot: *mut crate::hashtab::HashItem,
+    si: *mut StateItem,
+) -> *mut Keyword {
+    unsafe {
         if !empty_hash(h, slot) {
             let mut entry = keyword((*slot).key);
             while !entry.is_null() {
@@ -2263,7 +2274,6 @@ unsafe fn match_keyword(
         ptr::null_mut()
     }
 }
-export!(reovim_match_keyword,match_keyword,(name:*mut u8,table:*mut HashTable,si:*mut StateItem)->*mut Keyword);
 // ASCII keyword classification reads the live buffer table installed by save_chartab.
 // Unicode and invalid multibyte input retain the existing host owner.
 #[inline]
@@ -2309,20 +2319,22 @@ unsafe fn check_keyword_id(
                 break;
             }
         }
-        let mut storage = mem::MaybeUninit::<[u8; 81]>::uninit();
-        let key = storage.as_mut_ptr().cast::<u8>();
-        ptr::copy_nonoverlapping(text, key, len as usize);
-        *key.add(len as usize) = 0;
+        let block = (*h.runtime_state).syn_block;
         let mut entry = ptr::null_mut();
-        if (*(*h.runtime_state).syn_block).keywords.used != 0 {
-            entry = match_keyword(
-                h,
-                key,
-                ptr::addr_of_mut!((*(*h.runtime_state).syn_block).keywords),
-                si,
+        if (*block).keywords.used != 0 {
+            let table = &(*block).keywords;
+            let slot = crate::hashtab::reovim_hash_find_len(
+                table.array,
+                table.mask,
+                text,
+                len as usize,
+                h.hash_removed,
             );
+            entry = keyword_from_slot(h, slot, si);
         }
         if entry.is_null() && (*(*h.runtime_state).syn_block).keywords_ic.used != 0 {
+            let mut storage = mem::MaybeUninit::<[u8; 81]>::uninit();
+            let key = storage.as_mut_ptr().cast::<u8>();
             (h.foldcase)(text, len, key, 81);
             entry = match_keyword(
                 h,
