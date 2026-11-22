@@ -1206,12 +1206,21 @@ text!(f_trim, (e, args: *mut Value, ret: *mut Value) -> (), {
         };
         if dir == 0 || dir == 1 {
             while *head != 0 && matches(head) {
-                head = head.add(e.step(head, true));
+                if mask.is_null() && *head <= 32 && *head.add(1) < 128 {
+                    head = head.add(1);
+                } else {
+                    head = head.add(e.step(head, true));
+                }
             }
         }
         let mut tail = head.add(garray::string_len(head));
         if dir == 0 || dir == 2 {
             while tail > head {
+                if mask.is_null() && *tail.sub(1) < 128 {
+                    if *tail.sub(1) > 32 { break; }
+                    tail = tail.sub(1);
+                    continue;
+                }
                 let prev = tail
                     .sub(1)
                     .sub((e.expression.head_off)(head, tail.sub(1)) as usize);
