@@ -358,7 +358,11 @@ pub unsafe extern "C" fn reovim_text_copy_char(
 pub unsafe extern "C" fn reovim_text_remove_bom(p: *mut u8) {
     // SAFETY: compacting copies within the input allocation, including its NUL.
     unsafe {
-        let (mut src, mut dst) = (p, p);
+        let first = if *p == 0xef { p } else { strchr(p, 0xef) };
+        if first.is_null() {
+            return;
+        }
+        let (mut src, mut dst) = (first, first);
         while *src != 0 {
             if *src == 0xef && *src.add(1) == 0xbb && *src.add(2) == 0xbf {
                 src = src.add(3);
