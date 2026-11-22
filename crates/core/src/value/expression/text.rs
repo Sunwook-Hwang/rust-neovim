@@ -578,10 +578,11 @@ text!(f_stridx, (e, args: *mut Value, ret: *mut Value) -> (), {
                 return;
             }
             if start >= 0 {
-                if start >= garray::string_len(s) as i64 {
+                let Ok(start) = usize::try_from(start) else { return };
+                if start >= strnlen(s.cast(), start.saturating_add(1)) {
                     return;
                 }
-                p = p.add(start as usize);
+                p = p.add(start);
             }
         }
         let found = strstr(p, needle);
