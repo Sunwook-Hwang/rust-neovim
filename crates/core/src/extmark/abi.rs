@@ -190,6 +190,7 @@ pub unsafe extern "C" fn reovim_em_extmark_get(
             amount,
             type_filter,
             overlap,
+            false,
             &*host,
         )
     }

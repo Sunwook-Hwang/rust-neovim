@@ -582,8 +582,11 @@ unsafe fn get_many(
         }
         let rv_limit = limit as usize;
         let reverse = lr > ur || (lr == ur && lc > uc);
+        let backwards = reverse && !opts.overlap && limit < i64::MAX;
         if reverse {
-            limit = i64::MAX;
+            if !backwards {
+                limit = i64::MAX;
+            }
             mem::swap(&mut lr, &mut ur);
             mem::swap(&mut lc, &mut uc);
         }
@@ -597,10 +600,11 @@ unsafe fn get_many(
             limit,
             filter,
             opts.overlap,
+            backwards,
             &*h.marks,
         );
         let mut out = helpers::arena_array(&*h.helpers, arena, marks.size.min(rv_limit));
-        if reverse {
+        if reverse && !backwards {
             let mut i = (marks.size as i32).wrapping_sub(1);
             while i >= 0 && out.size < rv_limit {
                 add(

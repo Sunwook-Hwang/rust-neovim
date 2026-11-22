@@ -444,6 +444,7 @@ pub unsafe fn extmark_get(
     amount: i64,
     filter: i32,
     overlap: bool,
+    reverse: bool,
     h: &Host,
 ) -> NativeVec<Pair> {
     unsafe {
@@ -453,6 +454,11 @@ pub unsafe fn extmark_get(
             items: ptr::null_mut(),
         };
         let mut itr: Iter = mem::zeroed();
+        let (first, last) = if reverse {
+            ((urow, ucol), (lrow, lcol))
+        } else {
+            ((lrow, lcol), (urow, ucol))
+        };
         if overlap {
             if !marktree_itr_get_overlap(tree(b, h), lrow, lcol, &mut itr) {
                 return array;
@@ -468,11 +474,11 @@ pub unsafe fn extmark_get(
             marktree_itr_get_ext(
                 tree(b, h),
                 Pos {
-                    row: lrow,
-                    col: lcol,
+                    row: first.0,
+                    col: first.1,
                 },
                 &mut itr,
-                false,
+                reverse,
                 false,
                 ptr::null_mut(),
                 ptr::null(),
@@ -480,17 +486,19 @@ pub unsafe fn extmark_get(
         }
         while (array.size as i64) < amount {
             let mark = marktree_itr_current(&itr);
-            if mark.pos.row < 0
-                || mark.pos.row > urow
-                || (mark.pos.row == urow && mark.pos.col > ucol)
-            {
+            let pos = (mark.pos.row, mark.pos.col);
+            if mark.pos.row < 0 || (if reverse { pos < last } else { pos > last }) {
                 break;
             }
             if mark.flags & END == 0 && selected(mark, ns, filter, h) {
                 let end = marktree_get_alt(tree(b, h), mark, ptr::null_mut(), &*h.tree);
                 push(&mut array, pair(mark, end), h);
             }
-            marktree_itr_next(tree(b, h), &mut itr);
+            if reverse {
+                marktree_itr_prev(tree(b, h), &mut itr);
+            } else {
+                marktree_itr_next(tree(b, h), &mut itr);
+            }
         }
         array
     }
