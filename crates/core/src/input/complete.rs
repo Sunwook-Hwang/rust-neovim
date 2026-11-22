@@ -2109,7 +2109,7 @@ export!(reovim_remove_old_matches,()->(),h,{
 export!(reovim_find_common_prefix,(prefix_length:*mut usize,current_buffer_only:bool)->*mut u8,h,{
     let sources= *h.sources as *mut Source;if sources.is_null() {return ptr::null_mut();}
     let counts=(*h.input).allocate(*h.source_count as usize*core::mem::size_of::<i32>()).cast::<i32>();ptr::write_bytes(counts,0,*h.source_count as usize);
-    reovim_get_leader_for_startcol(ptr::null_mut(),true,h);let mut entry= *h.first;let mut first: *mut u8=ptr::null_mut();let mut length= -1i32;
+    reovim_get_leader_for_startcol(ptr::null_mut(),true,h);let mut entry= *h.first;let mut first: *mut u8=ptr::null_mut();let mut first_length=0i32;let mut length= -1i32;
     loop {
         let leader=reovim_get_leader_for_startcol(entry,true,h);
         if *h.mode==0 && *h.infer_case==0 && !(*leader).data.is_null() && h.case_insensitive((*leader).data)==0 {(*entry).flags &= !16;}
@@ -2118,7 +2118,7 @@ export!(reovim_find_common_prefix,(prefix_length:*mut usize,current_buffer_only:
             if source!= -1 {*counts.add(source as usize)+=1;let maximum=(*sources.add(source as usize)).maximum_matches;exceeded=maximum>0 && *counts.add(source as usize)>maximum;}
             if !exceeded && (!current_buffer_only || (source!= -1 && (*sources.add(source as usize)).flag==b'.' as i8)) {
                 let original=leader_text(h);
-                if first.is_null() && strncmp(original.data.cast(),(*entry).text.data.cast(),original.size)==0 {first=(*entry).text.data;length=core::ffi::CStr::from_ptr(first.cast()).to_bytes().len() as i32;}
+                if first.is_null() && strncmp(original.data.cast(),(*entry).text.data.cast(),original.size)==0 {first=(*entry).text.data;first_length=crate::garray::string_len(first) as i32;length=first_length;}
                 else if !first.is_null() {
                     let mut count=0i32;let mut a=first;let mut b=(*entry).text.data;
                     while count<length && *a!=0 && *b!=0 {
@@ -2133,7 +2133,7 @@ export!(reovim_find_common_prefix,(prefix_length:*mut usize,current_buffer_only:
     }
     (*h.input).free(counts.cast());let leader=leader_text(h);
     if length>leader.size as i32 {
-        if length==core::ffi::CStr::from_ptr(first.cast()).to_bytes().len() as i32 {
+        if length==first_length {
             let p=h.current_line().add((*completion_cursor(h)).col as usize);
             if !matches!(*p,0|32|9) {
                 let end=reovim_find_word_end(p,h);let text_length=end.offset_from(p) as i32;
