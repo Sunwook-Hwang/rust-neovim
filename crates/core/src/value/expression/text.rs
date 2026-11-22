@@ -1068,6 +1068,25 @@ text!(f_tr, (e, args: *mut Value, ret: *mut Value) -> (), {
         if from.is_null() || to.is_null() {
             return;
         }
+        let from_len = garray::string_len(from);
+        let source_len = garray::string_len(source);
+        if source_len >= 16 && from_len == garray::string_len(to)
+            && crate::text_unicode::ascii_run(from, from_len) == from_len
+            && crate::text_unicode::ascii_run(to, from_len) == from_len
+            && crate::text_unicode::ascii_run(source, source_len) == source_len
+        {
+            let mut mapping = core::array::from_fn::<_, 128, _>(|i| i as u8);
+            for i in (0..from_len).rev() {
+                mapping[*from.add(i) as usize] = *to.add(i);
+            }
+            let result = (e.values().malloc)(source_len + 1).cast::<u8>();
+            for i in 0..source_len {
+                *result.add(i) = mapping[*source.add(i) as usize];
+            }
+            *result.add(source_len) = 0;
+            (*ret).data.string = result;
+            return;
+        }
         let mut array = GArray {
             len: 0,
             maxlen: 0,
