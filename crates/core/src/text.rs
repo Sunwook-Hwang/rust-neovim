@@ -615,17 +615,11 @@ pub unsafe fn reovim_text_memcount(p: *const u8, c: std::ffi::c_char, n: usize) 
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[inline(always)]
 pub unsafe fn reovim_text_strcount(p: *const u8, c: std::ffi::c_char) -> usize {
-    let c = c as u8;
-    // SAFETY: caller supplies the original C memory and callback contracts.
-    unsafe {
-        let mut p = p;
-        let mut n = 0;
-        while *p != 0 {
-            n += usize::from(*p == c);
-            p = p.add(1);
-        }
-        n
+    if c == 0 {
+        return 0;
     }
+    // SAFETY: the terminated input has exactly length(p) bytes before NUL.
+    unsafe { reovim_text_memcount(p, c, length(p)) }
 }
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
