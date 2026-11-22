@@ -1453,6 +1453,12 @@ unsafe fn insert_range(h: &DecorationHost, state: *mut DecorState, range: *mut D
         let count = (*state).indices.size as i32;
         let indices = (*state).indices.items;
         let mut begin = (*state).future_begin;
+        if begin < count {
+            let last = slot_range(state, *indices.add((count - 1) as usize));
+            if ((*last).start_row, (*last).start_col) < (row, col) {
+                begin = count;
+            }
+        }
         let mut end = count;
         while begin < end {
             let mid = begin + ((end - begin) >> 1);
