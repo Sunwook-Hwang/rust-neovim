@@ -795,10 +795,12 @@ unsafe fn parse(
             c"silent",
             c"emsg_silent",
         ];
-        for (i, name) in names.iter().enumerate() {
+        // Keys are inserted in the order nvim_parse_cmd() uses in C. A Vimscript
+        // caller observes that order through `echo`, `keys()` and `items()`.
+        for i in [12, 13, 9, 11, 10] {
             put(
                 &mut mods,
-                name,
+                names[i],
                 boolean(info.modifiers.flags & m.flags[i] != 0),
             );
         }
@@ -808,6 +810,13 @@ unsafe fn parse(
             c"verbose",
             integer(info.modifiers.verbose as i64 - 1),
         );
+        for (i, name) in names.iter().enumerate().take(9) {
+            put(
+                &mut mods,
+                name,
+                boolean(info.modifiers.flags & m.flags[i] != 0),
+            );
+        }
         put(
             &mut mods,
             c"vertical",
