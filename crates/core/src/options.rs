@@ -2843,7 +2843,10 @@ export!(reovim_expand_set_opt_string, (args:*mut OptionExpand, values:*const *co
     let mut entry = values;
     while !(*entry).is_null() {
         let value = *entry;
-        if *value != 0 && !(include && *original != 0 && bytes(value) == bytes(original))
+        unsafe extern "C" {
+            fn strcmp(left: *const u8, right: *const u8) -> i32;
+        }
+        if *value != 0 && !(include && *original != 0 && strcmp(value, original) == 0)
             && (h.regex_execute)(regex,value,0) != 0 {
             *output.add(length) = duplicate_option_text(h,bytes(value));
             length += 1;
