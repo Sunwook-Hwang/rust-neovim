@@ -149,6 +149,10 @@ pub unsafe extern "C" fn reovim_path_invocation(
 pub unsafe extern "C" fn reovim_path_next(p: *const u8, flags: u32) -> *const u8 {
     // SAFETY: ASCII separators cannot be swallowed by cluster traversal.
     unsafe {
+        if flags & UNIX != 0 {
+            let slash = crate::text_unicode::reovim_text_strchr(p, i32::from(b'/'));
+            return if slash.is_null() { p.add(length(p)) } else { slash.add(1) };
+        }
         let mut p = p;
         while *p != 0 && !separator(i32::from(*p), flags, false) {
             p = p.add(1);
