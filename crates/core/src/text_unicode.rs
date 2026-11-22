@@ -716,7 +716,14 @@ pub unsafe extern "C" fn reovim_text_escape_keys(
 pub unsafe extern "C" fn reovim_text_unescape_keys(p: *mut u8, special: i32, ks: i32, filler: i32) {
     // SAFETY: compaction writes within the input buffer; triple probes stop on mismatch.
     unsafe {
-        let (mut src, mut dst) = (p, p);
+        if !(1..=255).contains(&special) {
+            return;
+        }
+        let first = if i32::from(*p) == special { p } else { strchr(p, special) };
+        if first.is_null() {
+            return;
+        }
+        let (mut src, mut dst) = (first, first);
         while *src != 0 {
             if i32::from(*src) == special
                 && i32::from(*src.add(1)) == ks
