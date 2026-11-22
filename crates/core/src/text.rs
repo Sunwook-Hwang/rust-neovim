@@ -257,7 +257,11 @@ pub unsafe extern "C" fn reovim_text_halve(p: *mut u8, remove: RemoveSlash) {
 pub(crate) unsafe fn halve_with(p: *mut u8, mut remove: impl FnMut(*const u8) -> bool) {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
-        let (mut src, mut dst) = (p, p);
+        let first = crate::text_unicode::reovim_text_strchr(p, i32::from(b'\\'));
+        if first.is_null() {
+            return;
+        }
+        let (mut src, mut dst) = (first, first);
         while *src != 0 {
             // Only backslashes can require the host's filename rule.
             if *src == b'\\' && remove(src) {
