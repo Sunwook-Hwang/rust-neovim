@@ -4321,12 +4321,7 @@ unsafe fn reg_submatch(h: &RegexHost, no: i32) -> *mut u8 {
                     // strncpy pads the last capture slice after an embedded NUL.
                     let s = submatch_line(h, line);
                     let width = end.col as usize;
-                    let mut count = 0;
-                    while count < width && *s.add(count) != 0 {
-                        *output.add(len + count) = *s.add(count);
-                        count += 1;
-                    }
-                    ptr::write_bytes(output.add(len + count), 0, width - count);
+                    crate::text::reovim_text_stpncpy(output.add(len), s, width);
                 }
                 len += end.col as usize;
                 if round == 1 {
