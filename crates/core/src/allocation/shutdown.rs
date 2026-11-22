@@ -90,8 +90,8 @@ pub unsafe extern "C" fn reovim_free_all_mem(host: *const ShutdownHost) {
                 (h.command)(command.as_ptr().cast());
             }
         }
-        for operation in FREE_TITLES..=SET_EXPR_LINE {
-            (h.operations[operation])();
+        for &operation in &h.operations[FREE_TITLES..=SET_EXPR_LINE] {
+            operation();
         }
         if !(*h.current_tab).is_null() {
             (h.diff)(*h.current_tab);
@@ -102,8 +102,8 @@ pub unsafe extern "C" fn reovim_free_all_mem(host: *const ShutdownHost) {
         (allocation.free)((*h.new_last_command).cast());
         (h.operations[SET_KEEP_MSG])();
         *h.history = 0;
-        for operation in INIT_HISTORY..=CLOSE_ALL_SCRIPTS {
-            (h.operations[operation])();
+        for &operation in &h.operations[INIT_HISTORY..=CLOSE_ALL_SCRIPTS] {
+            operation();
         }
         if !(*h.current_window).is_null() {
             crate::value::window::reovim_win_free_all(h.window_owner);
@@ -133,8 +133,8 @@ pub unsafe extern "C" fn reovim_free_all_mem(host: *const ShutdownHost) {
             h.free_tab(*h.first_tab);
             *h.first_tab = ptr::null_mut();
         }
-        for operation in MSG_HIST_CLEAR..=CTX_FREE_ALL {
-            (h.operations[operation])();
+        for &operation in &h.operations[MSG_HIST_CLEAR..=CTX_FREE_ALL] {
+            operation();
         }
         for map in h.handles {
             (allocation.free)((*map).set.keys.cast());
@@ -145,14 +145,14 @@ pub unsafe extern "C" fn reovim_free_all_mem(host: *const ShutdownHost) {
         (h.operations[GRID_FREE_ALL_MEM])();
         (h.operations[STL_CLEAR_CLICK_DEFS])();
         (allocation.free)(*h.click_definitions);
-        for operation in CLEAR_HL_TABLES..=DRAWLINE_FREE_ALL_MEM {
-            (h.operations[operation])();
+        for &operation in &h.operations[CLEAR_HL_TABLES..=DRAWLINE_FREE_ALL_MEM] {
+            operation();
         }
         if *h.ui_channel != 0 {
             (h.operations[UI_CLIENT_FREE_ALL_MEM])();
         }
-        for operation in REMOTE_UI_FREE_ALL_MEM..=AUTOCMD_FREE_ALL_MEM {
-            (h.operations[operation])();
+        for &operation in &h.operations[REMOTE_UI_FREE_ALL_MEM..=AUTOCMD_FREE_ALL_MEM] {
+            operation();
         }
         reovim_arena_free_reuse_blks(allocation);
     }

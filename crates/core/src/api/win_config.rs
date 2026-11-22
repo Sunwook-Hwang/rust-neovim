@@ -1011,12 +1011,12 @@ unsafe fn get_config(h: &Host, id: i32, a: *mut Arena, e: *mut Error) -> Options
             }
             if cfg.border {
                 let mut border = helpers::reovim_api_arena_array((*h.api).helpers, a, 8);
-                for i in 0..8 {
+                for (i, &hl_id) in cfg.border_hl_ids.iter().enumerate() {
                     let s =
                         helpers::reovim_api_cstrn_as_string((*c).border_chars[i].as_mut_ptr(), 32);
                     let groups = (*(*h.extmark).lifecycle).groups;
                     let name = crate::highlight_group::boundary::reovim_group_syn_id2name(
-                        cfg.border_hl_ids[i],
+                        hl_id,
                         groups,
                     );
                     let object = if *name != 0 {

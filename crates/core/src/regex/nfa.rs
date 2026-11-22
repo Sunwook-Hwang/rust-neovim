@@ -607,8 +607,8 @@ pub(super) unsafe fn nfa_regtry(
         }
         cleanup_subexpr(h);
         if (*h.rex).single.is_null() {
-            for i in 0..subs.normal.used as usize {
-                let pos = subs.normal.positions.multi[i];
+            let used = subs.normal.used as usize;
+            for (i, pos) in subs.normal.positions.multi[..used].iter().enumerate() {
                 *(*h.rex).startpos.add(i) = Pos {
                     line: pos.start_line,
                     col: pos.start_col,
@@ -633,9 +633,10 @@ pub(super) unsafe fn nfa_regtry(
                 (*h.rex).line_number = (*(*h.rex).endpos).line;
             }
         } else {
-            for i in 0..subs.normal.used as usize {
-                *(*h.rex).startp.add(i) = subs.normal.positions.single[i].start;
-                *(*h.rex).endp.add(i) = subs.normal.positions.single[i].end;
+            let used = subs.normal.used as usize;
+            for (i, pos) in subs.normal.positions.single[..used].iter().enumerate() {
+                *(*h.rex).startp.add(i) = pos.start;
+                *(*h.rex).endp.add(i) = pos.end;
             }
             if (*(*h.rex).startp).is_null() {
                 *(*h.rex).startp = (*h.rex).line.offset(col as isize);

@@ -738,12 +738,8 @@ unsafe fn mark_check(h: &MarkHost, m: *mut Mark, error: *mut *const u8) -> bool 
             }
             return false;
         }
-        if (*m).number == load::<i32>(*h.current_buf, h.buf_handle)
-            && !check_bounds(h, *h.current_buf, m, error)
-        {
-            return false;
-        }
-        true
+        (*m).number != load::<i32>(*h.current_buf, h.buf_handle)
+            || check_bounds(h, *h.current_buf, m, error)
     }
 }
 export!(reovim_mark_check,mark_check,(m:*mut Mark,error:*mut *const u8) -> bool);
