@@ -685,8 +685,6 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str_with_pos(
         if text.is_null() || pattern.is_null() {
             return ptr::null_mut();
         }
-        let output = ((*h.codecs).allocate)(core::mem::size_of::<GArray>()).cast::<GArray>();
-        crate::garray::reovim_ga_init(h.arrays, output, core::mem::size_of::<u32>() as i32, 10);
         let mut score = i32::MIN;
         let mut matches = [0u32; MAX];
         if !reovim_fuzzy_match(
@@ -699,10 +697,10 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str_with_pos(
             h,
         ) || score == i32::MIN
         {
-            crate::garray::reovim_ga_clear(h.arrays, output);
-            ((*h.codecs).free)(output.cast());
             return ptr::null_mut();
         }
+        let output = ((*h.codecs).allocate)(core::mem::size_of::<GArray>()).cast::<GArray>();
+        crate::garray::reovim_ga_init(h.arrays, output, core::mem::size_of::<u32>() as i32, 10);
         let mut p = pattern;
         let mut j = 0;
         while *p != 0 && j < MAX {
