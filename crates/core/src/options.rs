@@ -2618,7 +2618,7 @@ export!(reovim_stropt_handle_keymatch, (original:*const u8, value:*mut u8, opera
 });
 
 export!(reovim_stropt_remove_dupflags, (value:*mut u8, flags:u32) -> (), _h, {
-    if flags & OPTION_ONE_COMMA == 0 {
+    if flags & OPTION_ONE_COMMA == 0 && bytes(value).is_ascii() {
         let length = bytes(value).len();
         let mut write = length;
         let mut seen = [0u64; 4];
@@ -2637,10 +2637,13 @@ export!(reovim_stropt_remove_dupflags, (value:*mut u8, flags:u32) -> (), _h, {
         }
         return;
     }
+    // vim_strchr() takes a byte above 0x7f as a character, not as a byte.
+    let skip = if flags & OPTION_ONE_COMMA != 0 { 2 } else { 1 };
     let mut position = value;
     while *position != 0 {
-        if *position != b',' && *position.add(1) == b',' && bytes(position.add(2)).contains(&*position) {
-            move_option_string(position, position.add(2));
+        if (skip == 1 || (*position != b',' && *position.add(1) == b','))
+            && !crate::text_unicode::reovim_text_strchr(position.add(skip), i32::from(*position)).is_null() {
+            move_option_string(position, position.add(skip));
         } else {
             position = position.add(1);
         }
