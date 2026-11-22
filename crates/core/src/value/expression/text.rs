@@ -2,6 +2,7 @@
 use super::*;
 unsafe extern "C" {
     fn strnlen(source: *const core::ffi::c_char, bound: usize) -> usize;
+    fn strrchr(source: *const u8, byte: i32) -> *const u8;
     fn strtoimax(
         source: *const core::ffi::c_char,
         end: *mut *mut core::ffi::c_char,
@@ -878,6 +879,18 @@ text!(f_strridx, (e, args: *mut Value, ret: *mut Value) -> (), {
             return;
         }
         let explicit_end = (*args.add(2)).kind != UNKNOWN;
+        if !explicit_end && *needle != 0 && *needle.add(1) == 0 {
+            let len = garray::string_len(s);
+            if len != 0 && *s.add(len - 1) == *needle {
+                (*ret).data.number = (len - 1) as i64;
+                return;
+            }
+            let found = strrchr(s, i32::from(*needle));
+            if !found.is_null() {
+                (*ret).data.number = found.offset_from(s) as i64;
+            }
+            return;
+        }
         let end = if explicit_end {
             value_number(e.values(), args.add(2), ptr::null_mut())
         } else {
