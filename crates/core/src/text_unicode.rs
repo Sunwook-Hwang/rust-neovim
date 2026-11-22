@@ -693,8 +693,11 @@ pub unsafe extern "C" fn reovim_text_escape_keys(
 ) -> *mut u8 {
     // SAFETY: allocation and source traversal retain the original 4x capacity contract.
     unsafe {
-        let out = alloc(crate::text::length(p) * 4 + 1);
-        let (mut p, mut dst) = (p, out);
+        let length = crate::text::length(p);
+        let out = alloc(length * 4 + 1);
+        let prefix = if special as u8 >= 128 { ascii_run(p, length) } else { 0 };
+        ptr::copy_nonoverlapping(p, out, prefix);
+        let (mut p, mut dst) = (p.add(prefix), out.add(prefix));
         while *p != 0 {
             if i32::from(*p) == special && *p.add(1) != 0 && *p.add(2) != 0 {
                 ptr::copy_nonoverlapping(p, dst, 3);
