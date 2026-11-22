@@ -627,6 +627,9 @@ expression!(count_string, reovim_count_string, (e: *const ExpressionHost, haysta
     // SAFETY: matches skip the full needle, while failures advance one UTF character, not one grapheme.
     unsafe {
         if haystack.is_null() || needle.is_null() || *needle==0 { return 0; }
+        if !ic && *needle.add(1) == 0 {
+            return crate::text::reovim_text_memcount(haystack, *needle as _, garray::string_len(haystack)) as i64;
+        }
         let len=garray::string_len(needle); let mut p=haystack; let mut n=0;
         if ic {
             while *p!=0 { if (e.strnicmp)(p,needle,len)==0 { n+=1; p=p.add(len); } else { p=p.add(crate::utf8::byte_length(p,usize::MAX)); } }
