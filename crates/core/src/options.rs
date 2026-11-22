@@ -2604,13 +2604,32 @@ export!(reovim_stropt_handle_keymatch, (original:*const u8, value:*mut u8, opera
 });
 
 export!(reovim_stropt_remove_dupflags, (value:*mut u8, flags:u32) -> (), _h, {
+    if flags & OPTION_ONE_COMMA == 0 {
+        let length = bytes(value).len();
+        let mut write = length;
+        let mut seen = [0u64; 4];
+        for read in (0..length).rev() {
+            let flag = *value.add(read);
+            let word = &mut seen[usize::from(flag / 64)];
+            let mask = 1u64 << (flag % 64);
+            if *word & mask == 0 {
+                *word |= mask;
+                write -= 1;
+                *value.add(write) = flag;
+            }
+        }
+        if write != 0 {
+            ptr::copy(value.add(write), value, length - write + 1);
+        }
+        return;
+    }
     let mut position = value;
     while *position != 0 {
-        let remove = if flags & OPTION_ONE_COMMA != 0 {
-            *position != b',' && *position.add(1) == b',' && bytes(position.add(2)).contains(&*position)
-        } else { (flags & OPTION_COMMA == 0 || *position != b',') && bytes(position.add(1)).contains(&*position) };
-        if remove { move_option_string(position, position.add(if flags & OPTION_ONE_COMMA != 0 { 2 } else { 1 })); }
-        else { position = position.add(1); }
+        if *position != b',' && *position.add(1) == b',' && bytes(position.add(2)).contains(&*position) {
+            move_option_string(position, position.add(2));
+        } else {
+            position = position.add(1);
+        }
     }
 });
 
