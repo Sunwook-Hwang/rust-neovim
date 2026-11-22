@@ -2470,11 +2470,17 @@ export!(reovim_option_expand, (index:i32, value:*const u8) -> *mut u8, h, {
     if load::<u32>(option, h.option_flags) & 1 == 0
         || (load::<bool>(option, h.option_immutable) && variable == ptr::addr_of_mut!((*default).data).cast()) { return ptr::null_mut(); }
     let value = if value.is_null() { *variable.cast::<*const u8>() } else { value };
-    if value.is_null() || bytes(value).len() > h.path_capacity { return ptr::null_mut(); }
+    unsafe extern "C" {
+        fn strnlen(text: *const core::ffi::c_char, maximum: usize) -> usize;
+        fn strcmp(left: *const u8, right: *const u8) -> i32;
+    }
+    if value.is_null() || strnlen(value.cast(), h.path_capacity.saturating_add(1)) > h.path_capacity {
+        return ptr::null_mut();
+    }
     let escape = variable == h.tags_global.cast() || variable == h.path_global.cast();
     let start = if variable == h.spell_suggest_global.cast() { c"file:".as_ptr().cast() } else { ptr::null() };
     (h.expand_environment)(value, h.name_buffer, h.path_capacity, escape, false, start);
-    if bytes(h.name_buffer) == bytes(value) { ptr::null_mut() } else { h.name_buffer }
+    if strcmp(h.name_buffer, value) == 0 { ptr::null_mut() } else { h.name_buffer }
 });
 
 export!(reovim_stropt_expand_envvar, (index:i32, original:*const u8, value:*mut u8, operation:i32) -> *mut u8, h, {
