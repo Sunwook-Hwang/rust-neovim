@@ -248,6 +248,7 @@ pub struct SortItem {
 pub type SortCallback = unsafe extern "C" fn(*const c_void, *const c_void, *const c_void) -> i32;
 unsafe extern "C" {
     fn strcoll(a: *const u8, b: *const u8) -> i32;
+    fn strcasecmp(a: *const u8, b: *const u8) -> i32;
     fn strtod(text: *const u8, end: *mut *mut u8) -> f64;
 }
 unsafe fn stable_result(
@@ -342,8 +343,11 @@ unsafe fn item_compare(
             if !(*info).numeric {
                 result = if (*info).locale {
                     strcoll(first, second)
+                } else if (*info).ignorecase != 0 {
+                    // C uses STRICMP here, not the UTF-8 aware mb_strcmp_ic.
+                    strcasecmp(first, second)
                 } else {
-                    (v.compare_string)((*info).ignorecase != 0, first, second)
+                    (v.compare_string)(false, first, second)
                 };
             } else {
                 let mut end = ptr::null_mut();
