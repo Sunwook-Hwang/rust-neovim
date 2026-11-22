@@ -178,9 +178,20 @@ pub unsafe extern "C" fn reovim_text_skip_escaped(p: *const u8) -> *mut u8 {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
         let mut p = p;
+        unsafe extern "C" {
+            fn strcspn(text: *const u8, reject: *const u8) -> usize;
+        }
+        let mut literal = 0;
         while !matches!(*p, 0 | b' ' | b'\t') {
-            if matches!(*p, b'\\' | 22) && *p.add(1) != 0 {
-                p = p.add(1);
+            if matches!(*p, b'\\' | 22) {
+                if *p.add(1) != 0 { p = p.add(1); }
+                literal = 0;
+            } else if literal == 8 {
+                p = p.add(strcspn(p, c" \t\\\x16".as_ptr().cast()));
+                literal = 0;
+                continue;
+            } else {
+                literal += 1;
             }
             p = p.add(1);
         }
