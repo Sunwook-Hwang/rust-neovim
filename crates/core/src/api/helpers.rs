@@ -502,8 +502,13 @@ unsafe fn lines(h: &Host, s: String, crlf: bool, arena: *mut Arena) -> Array {
         let mut i = 0;
         while i < s.size {
             let start = i;
-            while i < s.size && *s.data.add(i) != b'\n' && !(crlf && *s.data.add(i) == b'\r') {
-                i += 1;
+            if crlf {
+                while i < s.size && !matches!(*s.data.add(i), b'\n' | b'\r') {
+                    i += 1;
+                }
+            } else {
+                let end = crate::text::reovim_text_memscan(s.data.add(i), b'\n' as _, s.size - i);
+                i = end.offset_from(s.data) as usize;
             }
             push_span((start, i - start));
             if i < s.size {
