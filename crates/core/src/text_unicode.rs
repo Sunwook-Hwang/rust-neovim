@@ -800,8 +800,15 @@ pub unsafe extern "C" fn reovim_text_unquote(
 ) -> *mut u8 {
     // SAFETY: both passes use the exact byte bound and count/copy identical quote rules.
     unsafe {
-        let mut needed = 0usize;
-        let (mut i, mut quoted) = (0usize, false);
+        if n == 0 {
+            let out = alloc(1);
+            *out = 0;
+            return out;
+        }
+        let first = crate::text::reovim_text_memscan(p, b'"' as _, n);
+        let prefix = first.cast_const().offset_from(p) as usize;
+        let mut needed = prefix;
+        let (mut i, mut quoted) = (prefix, false);
         while i < n {
             let c = *p.add(i);
             if c == b'"' {
@@ -815,8 +822,9 @@ pub unsafe extern "C" fn reovim_text_unquote(
             i += 1;
         }
         let out = alloc(needed + 1);
-        let mut dst = out;
-        let (mut i, mut quoted) = (0usize, false);
+        ptr::copy_nonoverlapping(p, out, prefix);
+        let mut dst = out.add(prefix);
+        let (mut i, mut quoted) = (prefix, false);
         while i < n {
             let c = *p.add(i);
             if c == b'"' {
