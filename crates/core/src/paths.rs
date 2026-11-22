@@ -306,6 +306,7 @@ pub unsafe extern "C" fn reovim_path_special_wild(
     unsafe {
         let chars = std::slice::from_raw_parts(special, length(special));
         let mut p = p;
+        let mut check_braces = notfound;
         while *p != 0 && !matches!(*p, b'\r' | b'\n') {
             if *p == b'\\' && !matches!(*p.add(1), 0 | b'\r' | b'\n') {
                 p = p.add(2);
@@ -315,14 +316,11 @@ pub unsafe extern "C" fn reovim_path_special_wild(
                 if *p != b'{' {
                     return true;
                 }
-                if notfound {
-                    let mut q = p;
-                    while *q != 0 && *q != b'}' {
-                        q = q.add(1);
-                    }
-                    if *q != 0 {
+                if check_braces {
+                    if !crate::text_unicode::reovim_text_strchr(p, i32::from(b'}')).is_null() {
                         return true;
                     }
+                    check_braces = false;
                 }
             }
             p = p.add(1);
