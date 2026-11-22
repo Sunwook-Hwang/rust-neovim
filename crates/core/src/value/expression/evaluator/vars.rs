@@ -1896,7 +1896,8 @@ variable!(reovim_vars_getbufvar,(h,args:*mut Value,result:*mut Value)->(),{
     let v = &*(*e.expression).value;
     let mut storage = [0u8; 65];
     let name = reovim_tv_get_string_buf_chk(v, args.add(1), storage.as_mut_ptr());
-    let buffer = crate::value::buffer::reovim_find_buffer(args, h.buffer);
+    // tv_get_buf_from_arg(): rejects non-number/string arguments and resolves "%", "#", "$" and patterns.
+    let buffer = ((*h.buffer).buf_arg)(args);
     reovim_get_var_from(
         h.evaluator,
         name,
