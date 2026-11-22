@@ -267,8 +267,11 @@ unsafe fn buf_win_common(h: &BufferHost, a: *mut Value, ret: *mut Value, get_nr:
         let mut w = *h.first_win;
         let mut nr = 0;
         while !w.is_null() {
-            nr += i32::from((h.has_winnr)(w, tab));
-            if load::<*mut c_void>(w, h.win_buffer) == b && (!get_nr || (h.has_winnr)(w, tab)) {
+            let eligible = !get_nr || (h.has_winnr)(w, tab);
+            if get_nr && eligible {
+                nr += 1;
+            }
+            if eligible && load::<*mut c_void>(w, h.win_buffer) == b {
                 (*ret).data.number = i64::from(if get_nr {
                     nr
                 } else {
