@@ -2072,7 +2072,7 @@ export!(reovim_ins_compl_refresh_always,()->bool,h,{matches!(*h.mode,12|13) && *
 export!(reovim_ins_compl_has_autocomplete,()->bool,h,{
     let local=field::<i32>(*h.current_buffer,h.local_autocomplete_offset);if local>=0 {local!=0} else {*h.global_autocomplete!=0}
 });
-export!(reovim_ins_compl_has_multiple,()->bool,h,{core::ffi::CStr::from_ptr((**h.shown).text.data.cast()).to_bytes().contains(&10)});
+export!(reovim_ins_compl_has_multiple,()->bool,h,{!crate::text_unicode::reovim_text_strchr((**h.shown).text.data,i32::from(b'\n')).is_null()});
 export!(reovim_ins_compl_lnum_in_range,(line:i32)->bool,h,{reovim_ins_compl_has_multiple(h) && line>= *h.completion_line && line<=(*completion_cursor(h)).line});
 export!(reovim_is_cpt_func_refresh_always,()->bool,h,{
     let sources= *h.sources as *mut Source;for index in 0..*h.source_count {if (*sources.add(index as usize)).refresh_always {return true;}}false
@@ -2173,7 +2173,7 @@ export!(reovim_ins_compl_delete,(new_leader:bool)->(),h,{
 });
 export!(reovim_ins_compl_insert,(move_cursor:bool,insert_prefix:bool)->(),h,{
     let length=completion_length(h);let preinsert=reovim_ins_compl_has_preinsert(h);let mut text=(**h.shown).text;let leader_length=leader_text(h).size;
-    let multiple=core::ffi::CStr::from_ptr(text.data.cast()).to_bytes().contains(&10);
+    let multiple=reovim_ins_compl_has_multiple(h);
     if insert_prefix {
         let mut size=text.size;let mut prefix=reovim_find_common_prefix(&mut size,false,h);
         if prefix.is_null() {prefix=reovim_find_common_prefix(&mut size,true,h);}
