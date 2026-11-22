@@ -466,8 +466,8 @@ pub unsafe extern "C" fn reovim_fuzzy_match(
         let mut complete = false;
         let mut matched = 0i32;
         *score = 0;
-        let saved = (h.save_string)(pattern);
-        let mut word = saved;
+        let saved = if sequence { ptr::null_mut() } else { (h.save_string)(pattern) };
+        let mut word = pattern;
         let mut p = saved;
         loop {
             if sequence {
@@ -492,7 +492,7 @@ pub unsafe extern "C" fn reovim_fuzzy_match(
             let mut cursor = word;
             while *cursor != 0 {
                 word_length += 1;
-                cursor = advance(h, cursor).cast_mut();
+                cursor = advance(h, cursor);
             }
             // The native loop checks capacity after writing a complete word. Reject
             // a word which would overflow the caller's position buffer first.
@@ -538,7 +538,9 @@ pub unsafe extern "C" fn reovim_fuzzy_match(
             }
             p = p.add(1);
         }
-        ((*h.codecs).free)(saved.cast());
+        if !sequence {
+            ((*h.codecs).free)(saved.cast());
+        }
         matched != 0
     }
 }
