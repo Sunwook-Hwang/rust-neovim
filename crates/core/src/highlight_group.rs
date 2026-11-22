@@ -256,14 +256,10 @@ unsafe fn add_group(h: &GroupHost, name: *const u8, len: usize) -> i32 {
         (*g).rgb_bg_index = -1;
         (*g).rgb_sp_index = -1;
         (*g).blend = -1;
-        (*g).uppercase_name = crate::allocation::reovim_arena_memdupz(h.name_arena, name, len, (*h.messages).allocation);
+        (*g).uppercase_name = crate::allocation::reovim_arena_allocz(h.name_arena, len, (*h.messages).allocation);
         (*g).parent = parent;
         (*g).cleared = true;
-        let mut cursor = (*g).uppercase_name;
-        while *cursor != 0 {
-            *cursor = (*cursor).to_ascii_uppercase();
-            cursor = cursor.add(1);
-        }
+        crate::text::reovim_text_upper((*g).uppercase_name, name, len, false);
         let id = (*h.groups).len;
         (h.put_name)((*g).uppercase_name, id);
         id
