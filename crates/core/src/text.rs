@@ -391,10 +391,8 @@ pub unsafe fn reovim_text_upper(dst: *mut u8, src: *const u8, n: usize, terminat
             }
             *dst.add(i) = 0;
         } else if n > 0 {
-            let input = std::slice::from_raw_parts(src, n);
-            let output = std::slice::from_raw_parts_mut(dst, n);
-            for (out, c) in output.iter_mut().zip(input) {
-                *out = c.to_ascii_uppercase();
+            for i in 0..n {
+                dst.add(i).write((*src.add(i)).to_ascii_uppercase());
             }
         }
     }
@@ -1170,7 +1168,10 @@ pub unsafe extern "C" fn reovim_save_upper(
             std::ffi::CStr::from_ptr(text.cast()).count_bytes()
         };
         let result = crate::allocation::reovim_xmalloc(size.wrapping_add(1), host).cast();
-        reovim_text_upper(result, text, size, true);
+        reovim_text_upper(result, text, size, bounded);
+        if !bounded {
+            *result.add(size) = 0;
+        }
         result
     }
 }
