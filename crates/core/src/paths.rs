@@ -61,7 +61,17 @@ unsafe fn tail(p: *const u8, flags: u32, alpha: Alpha) -> *const u8 {
             if first.is_null() {
                 return p;
             }
-            let mut end = first.add(length(first));
+            let mut remaining = length(first);
+            let mut end = first.add(remaining);
+            while remaining >= 8 {
+                let word = end.sub(8).cast::<u64>().read_unaligned() ^ u64::from_ne_bytes([b'/'; 8]);
+                // Subtracting one from each byte exposes a zero byte in its high bit.
+                if word.wrapping_sub(0x0101_0101_0101_0101) & !word & 0x8080_8080_8080_8080 != 0 {
+                    break;
+                }
+                remaining -= 8;
+                end = end.sub(8);
+            }
             while *end.sub(1) != b'/' {
                 end = end.sub(1);
             }
