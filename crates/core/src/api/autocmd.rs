@@ -892,6 +892,14 @@ unsafe fn get(h: &Host, o: *const GetOptions, a: *mut Arena, e: *mut Error) -> A
                 expect(h, e, c"buffer", c"Integer or Array", buf.kind);
                 break 'query;
             }
+            for filter in &mut filters[..count] {
+                let n = CStr::from_ptr((*filter).cast()).to_bytes().len() as i32;
+                if (h.is_local)(*filter, n) {
+                    let mut local = [0u8; 25];
+                    (h.normalize)(local.as_mut_ptr(), *filter, n, (h.local_number)(*filter, n));
+                    *filter = helpers::arena_string(helper(h), a, borrowed(local.as_ptr())).data;
+                }
+            }
             for ev in 0..h.events {
                 if check_event && !event_set[ev as usize] {
                     continue;
@@ -910,26 +918,10 @@ unsafe fn get(h: &Host, o: *const GetOptions, a: *mut Arena, e: *mut Error) -> A
                         continue;
                     }
                     if count > 0 {
-                        let mut matched = false;
-                        for &filter in &filters[..count] {
-                            let n = CStr::from_ptr(filter.cast()).to_bytes().len() as i32;
-                            let mut local = [0u8; 25];
-                            let pat = if (h.is_local)(filter, n) {
-                                (h.normalize)(
-                                    local.as_mut_ptr(),
-                                    filter,
-                                    n,
-                                    (h.local_number)(filter, n),
-                                );
-                                local.as_ptr()
-                            } else {
-                                filter
-                            };
-                            if CStr::from_ptr(ap.pattern.cast()) == CStr::from_ptr(pat.cast()) {
-                                matched = true;
-                                break;
-                            }
+                        unsafe extern "C" {
+                            fn strcmp(left: *const u8, right: *const u8) -> i32;
                         }
+                        let matched = filters[..count].iter().any(|&pat| strcmp(ap.pattern, pat) == 0);
                         if !matched {
                             continue;
                         }
