@@ -71,12 +71,19 @@ pub unsafe extern "C" fn reovim_hash_hash_len(key: *const u8, len: usize) -> usi
     }
     // SAFETY: the caller guarantees len readable bytes in the same allocation.
     unsafe {
-        let mut hash = *key as usize;
-        let mut cursor = key.add(1);
-        let end = key.add(len);
-        while cursor < end {
-            hash = hash.wrapping_mul(101).wrapping_add(*cursor as usize);
-            cursor = cursor.add(1);
+        let bytes = std::slice::from_raw_parts(key, len);
+        const BASE: usize = 101;
+        let (groups, tail) = bytes.as_chunks::<4>();
+        let mut hash = 0usize;
+        for group in groups {
+            let part = usize::from(group[0]) * BASE.pow(3)
+                + usize::from(group[1]) * BASE.pow(2)
+                + usize::from(group[2]) * BASE
+                + usize::from(group[3]);
+            hash = hash.wrapping_mul(BASE.pow(4)).wrapping_add(part);
+        }
+        for &byte in tail {
+            hash = hash.wrapping_mul(BASE).wrapping_add(usize::from(byte));
         }
         hash
     }
