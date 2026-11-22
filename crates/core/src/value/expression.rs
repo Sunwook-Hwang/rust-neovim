@@ -624,7 +624,7 @@ unsafe extern "C" {
     fn strstr(haystack: *const u8, needle: *const u8) -> *mut u8;
 }
 expression!(count_string, reovim_count_string, (e: *const ExpressionHost, haystack: *const u8, needle: *const u8, ic: bool) -> i64, {
-    // SAFETY: matches skip the full needle, while failures advance one UTF character, not one grapheme.
+    // SAFETY: matches skip the full needle, while failures advance one character with its composing characters, like MB_PTR_ADV.
     unsafe {
         if haystack.is_null() || needle.is_null() || *needle==0 { return 0; }
         if !ic && *needle.add(1) == 0 {
@@ -632,7 +632,7 @@ expression!(count_string, reovim_count_string, (e: *const ExpressionHost, haysta
         }
         let len=garray::string_len(needle); let mut p=haystack; let mut n=0;
         if ic {
-            while *p!=0 { if (e.strnicmp)(p,needle,len)==0 { n+=1; p=p.add(len); } else { p=p.add(crate::utf8::byte_length(p,usize::MAX)); } }
+            while *p!=0 { if (e.strnicmp)(p,needle,len)==0 { n+=1; p=p.add(len); } else { p=p.add(cluster(e,p)); } }
         } else {
             loop { let next=strstr(p,needle); if next.is_null() { break; } n+=1; p=next.add(len); }
         }
