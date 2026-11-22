@@ -56,6 +56,17 @@ unsafe fn tail(p: *const u8, flags: u32, alpha: Alpha) -> *const u8 {
             return c"".as_ptr().cast();
         }
         let mut p = past_head(p, flags, alpha);
+        if flags & UNIX != 0 {
+            let first = crate::text_unicode::reovim_text_strchr(p, i32::from(b'/'));
+            if first.is_null() {
+                return p;
+            }
+            let mut end = first.add(length(first));
+            while *end.sub(1) != b'/' {
+                end = end.sub(1);
+            }
+            return end;
+        }
         let mut last = p;
         while *p != 0 {
             if separator(i32::from(*p), flags, true) {
