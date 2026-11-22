@@ -461,12 +461,23 @@ pub unsafe fn reovim_text_ascii_compare(a: *const u8, b: *const u8, n: usize) ->
 pub unsafe fn reovim_text_trim_end(p: *mut u8) {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
-        let mut n = length(p);
+        let length = length(p);
+        let mut n = length;
         // The original deliberately preserves the first character and escaped blanks.
         while n > 1 && matches!(*p.add(n - 1), b' ' | b'\t') && !matches!(*p.add(n - 2), b'\\' | 22)
         {
+            if n >= 9 {
+                let tail = p.add(n - 8).cast::<u64>().read_unaligned();
+                if tail == u64::from_ne_bytes([b' '; 8]) || tail == u64::from_ne_bytes([b'\t'; 8]) {
+                    // The first blank may be escaped by the byte preceding this word.
+                    n -= 7;
+                    continue;
+                }
+            }
             n -= 1;
-            *p.add(n) = 0;
+        }
+        if n < length {
+            ptr::write_bytes(p.add(n), 0, length - n);
         }
     }
 }
