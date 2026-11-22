@@ -538,9 +538,12 @@ pub unsafe fn reovim_text_memscan(p: *const u8, c: std::ffi::c_char, n: usize) -
         if n == 0 {
             return p.cast_mut();
         }
-        let s = std::slice::from_raw_parts(p, n);
-        p.add(s.iter().position(|b| *b == c).unwrap_or(n))
-            .cast_mut()
+        let found = memchr(p.cast(), i32::from(c), n).cast::<u8>();
+        if found.is_null() {
+            p.add(n).cast_mut()
+        } else {
+            found
+        }
     }
 }
 /// # Safety
