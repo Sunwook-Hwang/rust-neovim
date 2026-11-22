@@ -193,6 +193,8 @@ pub unsafe extern "C" fn reovim_menu_skip_part(mut path: *mut u8) -> *mut u8 {
 pub unsafe extern "C" fn reovim_menu_translate_tab_and_shift(start: *mut u8) -> *mut u8 {
     unsafe {
         let mut arg = start;
+        let mut literal = start;
+        let mut write = start;
         while !matches!(*arg, 0 | b' ' | b'\t') {
             if matches!(*arg, b'\\' | 22) && *arg.add(1) != 0 {
                 arg = arg.add(1);
@@ -202,11 +204,23 @@ pub unsafe extern "C" fn reovim_menu_translate_tab_and_shift(start: *mut u8) -> 
                 && matches!(*arg.add(3), b'b' | b'B')
                 && *arg.add(4) == b'>'
             {
-                *arg = b'\t';
-                let source = arg.add(5);
-                ptr::copy(source, arg.add(1), bytes(source).len() + 1);
+                let count = arg.offset_from(literal) as usize;
+                if literal != write {
+                    ptr::copy(literal, write, count);
+                }
+                write = write.add(count);
+                *write = b'\t';
+                write = write.add(1);
+                arg = arg.add(5);
+                literal = arg;
+                continue;
             }
             arg = arg.add(1);
+        }
+        if literal != write {
+            let count = arg.offset_from(literal) as usize;
+            ptr::copy(literal, write, count + bytes(arg).len() + 1);
+            arg = write.add(count);
         }
         if *arg != 0 {
             *arg = 0;
