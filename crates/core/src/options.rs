@@ -1371,9 +1371,11 @@ export!(reovim_did_set_foldmethod, (args:*mut OptionSet) -> *const u8, h, {
 });
 export!(reovim_did_set_helplang, (_args:*mut OptionSet) -> *const u8, h, {
     let value = bytes(*h.help_language);
-    if !value.is_empty() && value.split(|&character| character == b',').any(|language| language.len() != 2) {
-        h.invalid_argument
-    } else { ptr::null() }
+    for (index, item) in value.chunks(3).enumerate() {
+        let last = index * 3 + 3 >= value.len();
+        if item.len() == 1 || (item.len() == 3 && (item[2] != b',' || last)) { return h.invalid_argument; }
+    }
+    ptr::null()
 });
 export!(reovim_did_set_highlight, (args:*mut OptionSet) -> *const u8, h, {
     if bytes(option_text(args)) != bytes(h.highlight_initial) { h.unsupported_option } else { ptr::null() }
