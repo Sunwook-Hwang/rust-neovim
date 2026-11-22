@@ -786,16 +786,12 @@ pub unsafe fn reovim_text_strchr(p: *const u8, c: i32) -> *mut u8 {
         if c < 128 {
             return strchr(p, c);
         }
-        let mut needle = [0u8; 6];
-        let n = crate::unicode::reovim_utf_char2bytes(c, needle.as_mut_ptr()) as usize;
-        let mut q = p;
-        while *q != 0 {
-            if starts(q, &needle[..n]) {
-                return q.cast_mut();
-            }
-            q = q.add(1);
+        unsafe extern "C" {
+            fn strstr(text: *const u8, needle: *const u8) -> *mut u8;
         }
-        ptr::null_mut()
+        let mut needle = [0u8; 7];
+        crate::unicode::reovim_utf_char2bytes(c, needle.as_mut_ptr());
+        strstr(p, needle.as_ptr())
     }
 }
 /// # Safety
