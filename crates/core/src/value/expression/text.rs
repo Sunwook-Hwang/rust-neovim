@@ -548,6 +548,12 @@ text!(f_strgetchar, (e, args: *mut Value, ret: *mut Value) -> (), {
             return;
         }
         let mut byte = 0;
+        if idx >= 32 {
+            let bound = usize::try_from(idx).unwrap_or(usize::MAX);
+            let available = strnlen(s.cast(), bound);
+            byte = crate::text_unicode::ascii_run(s, available);
+            idx -= byte as i64;
+        }
         while idx > 0 && *s.add(byte) != 0 {
             let first = *s.add(byte);
             byte += if !(0xc0..=0xfd).contains(&first) {
