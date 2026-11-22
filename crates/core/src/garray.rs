@@ -163,6 +163,13 @@ pub unsafe extern "C" fn reovim_ga_concat_strings(
     unsafe {
         let nelem = (*gap).len as usize;
         let strings = (*gap).data.cast::<*const u8>();
+        if nelem == 1 {
+            let text = *strings;
+            let size = string_len(text) + 1;
+            let copy = ((*host).alloc)(size).cast::<u8>();
+            ptr::copy_nonoverlapping(text, copy, size);
+            return copy;
+        }
         let sep_len = if nelem == 0 { 0 } else { string_len(sep) };
         let mut len = nelem.saturating_sub(1) * sep_len;
         for i in 0..nelem {
