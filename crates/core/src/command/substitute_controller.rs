@@ -213,7 +213,7 @@ pub unsafe extern "C-unwind" fn reovim_do_sub(
             && !matches!(*command, b' ' | b'\t')
             && !b"0123456789cegriIp|\"".contains(&*command)
         {
-            if reovim_sub_delimiter(*command as i32, h.substitution) == 0 {
+            if reovim_sub_delimiter(i32::from(*command as i8), h.substitution) == 0 {
                 return 0;
             }
             let delimiter;
