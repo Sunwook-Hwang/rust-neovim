@@ -884,6 +884,12 @@ pub unsafe extern "C" fn reovim_text_escape(
             }
             e = e.add(1);
         }
+        if !bsl && mask == [0; 4] {
+            let size = crate::text::length(p) + 1;
+            let result = alloc(size);
+            ptr::copy_nonoverlapping(p, result, size);
+            return result;
+        }
         let escape = |q: *const u8| {
             mask[usize::from(*q) >> 6] & (1u64 << (*q & 63)) != 0
                 || (bsl && *q == b'\\' && remove(q))
