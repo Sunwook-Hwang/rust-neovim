@@ -1,6 +1,5 @@
 //! Recursive expression dispatch and literal/subscript parsing stay in Rust.
 use super::*;
-use crate::utf8::reovim_utf_ptr2char as code;
 #[repr(C)]
 pub struct ContinuationHost {
     parser: *const ParserHost,
@@ -2332,16 +2331,22 @@ parser!(convert_to_json_string, (e, array:*mut GArray, source:*const u8, len:usi
             return 1;
         }
         let host = codecs(e);
+        // A length-delimited input can end before a complete character or a NUL.
+        let decode_at = |i: usize| {
+            let byte = *source.add(i);
+            if byte < 0x80 {
+                (1, i32::from(byte))
+            } else {
+                crate::render::decode_bounded(source.add(i), len - i)
+                    .unwrap_or((1, i32::from(byte)))
+            }
+        };
         let mut size = 0usize;
         let mut i = 0;
         while i < len {
-            let byte = *source.add(i);
-            let c = if byte < 0x80 { i32::from(byte) } else { code(source.add(i)) };
-            let shift = if byte < 0x80 {
-                1
-            } else {
-                crate::utf8::reovim_utf_ptr2len(source.add(i)) as usize
-            };
+            let (width, c) = decode_at(i);
+            // An overlong NUL advances one byte, as in C.
+            let shift = if c == 0 { 1 } else { width };
             let start = i;
             i += shift;
             match c {
@@ -2368,14 +2373,13 @@ parser!(convert_to_json_string, (e, array:*mut GArray, source:*const u8, len:usi
         i = 0;
         let mut span_start = 0;
         while i < len {
-            let byte = *source.add(i);
-            let c = if byte < 0x80 { i32::from(byte) } else { code(source.add(i)) };
-            // The validation pass already rejected invalid sequences. Output now
-            // copies source spans, so it only needs the original byte length.
-            let shift = if byte < 0x80 {
+            let (_, c) = decode_at(i);
+            // Output copies source spans. As in C, it advances by the length of
+            // the decoded character, which is shorter than an overlong sequence.
+            let shift = if c < 0x80 {
                 1
             } else {
-                crate::utf8::reovim_utf_ptr2len(source.add(i)) as usize
+                crate::text_unicode::reovim_text_charlen(c) as usize
             };
             match c {
                 8 | 9 | 10 | 12 | 13 | 34 | 92 => {
@@ -2411,7 +2415,13 @@ parser!(convert_to_json_string, (e, array:*mut GArray, source:*const u8, len:usi
             }
             i += shift;
         }
-        append(e, array, source.add(span_start), i - span_start);
+        if span_start < len {
+            append(e, array, source.add(span_start), len - span_start);
+        }
+        if i > len && span_start <= len {
+            // C copies the terminating NUL with a trail byte left over at the end.
+            append(e, array, c"".as_ptr().cast(), 1);
+        }
         append(e, array, c"\"".as_ptr().cast(), 1);
         1
     }
