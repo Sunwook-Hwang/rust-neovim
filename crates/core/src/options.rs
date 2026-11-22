@@ -2423,15 +2423,13 @@ export!(reovim_find_dup_item, (original:*const u8, value:*const u8, length:usize
 
 unsafe fn bounded_string_equal(left: *const u8, right: *const u8, length: usize) -> bool {
     unsafe {
+        if length == 0 { return true; }
+        if *left != *right { return false; }
+        if length >= 16 { return strncmp(left.cast(), right.cast(), length) == 0; }
         for index in 0..length {
-            let a = *left.add(index);
-            let b = *right.add(index);
-            if a != b {
-                return false;
-            }
-            if a == 0 {
-                return true;
-            }
+            let byte = *left.add(index);
+            if byte != *right.add(index) { return false; }
+            if byte == 0 { break; }
         }
         true
     }
