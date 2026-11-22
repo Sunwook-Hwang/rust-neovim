@@ -71,13 +71,8 @@ unsafe fn string(s: *mut State, h: &InputHost) -> i32 {
         if *p == 0 {
             return 2;
         }
-        let mut n = 0;
-        while *p.add(n) != 0 && *p.add(n) != b'\n' {
-            n += 1;
-        }
-        if *p.add(n) == b'\n' {
-            n += 1;
-        }
+        let end = crate::text::reovim_text_find_nul(p, b'\n' as _);
+        let n = end.offset_from(p) as usize + usize::from(*end != 0);
         select(s, n, h);
         ptr::copy_nonoverlapping(p, (*s).line, (*s).length);
         *(*s).line.add((*s).length) = 0;
