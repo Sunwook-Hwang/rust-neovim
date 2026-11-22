@@ -3,6 +3,7 @@
 use std::ptr;
 
 unsafe extern "C" {
+    fn strchr(text: *const u8, byte: i32) -> *mut u8;
     fn memchr(data: *const std::ffi::c_void, byte: i32, length: usize) -> *mut std::ffi::c_void;
 }
 
@@ -536,11 +537,8 @@ pub unsafe fn reovim_text_find_nul(p: *const u8, c: std::ffi::c_char) -> *mut u8
     let c = c as u8;
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
-        let mut p = p;
-        while *p != 0 && *p != c {
-            p = p.add(1);
-        }
-        p.cast_mut()
+        let found = strchr(p, i32::from(c));
+        if found.is_null() { p.add(length(p)).cast_mut() } else { found }
     }
 }
 /// # Safety
