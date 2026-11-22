@@ -582,18 +582,11 @@ pub unsafe fn reovim_text_memsub(p: *mut u8, c: std::ffi::c_char, x: std::ffi::c
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[inline(always)]
 pub unsafe fn reovim_text_strsub(p: *mut u8, c: std::ffi::c_char, x: std::ffi::c_char) {
-    let c = c as u8;
-    let x = x as u8;
-    // SAFETY: caller supplies the original C memory and callback contracts.
-    unsafe {
-        let mut p = p;
-        while *p != 0 {
-            if *p == c {
-                *p = x;
-            }
-            p = p.add(1);
-        }
+    if c == 0 || c == x {
+        return;
     }
+    // SAFETY: the string is writable through its original NUL.
+    unsafe { reovim_text_memsub(p, c, x, length(p)) }
 }
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
