@@ -728,7 +728,7 @@ text!(f_strdisplaywidth, (e, args: *mut Value, ret: *mut Value) -> (), {
 // Typed, bounded slices need only their prefix. Coercion/negative/omitted
 // and combining-option paths keep the original controller below.
 #[inline]
-unsafe fn small_explicit_slice(
+unsafe fn bounded_explicit_slice(
     e: &TextFrame<'_>,
     args: *mut Value,
     ret: *mut Value,
@@ -745,7 +745,7 @@ unsafe fn small_explicit_slice(
         }
         let start = (*args.add(1)).data.number;
         let length = (*args.add(2)).data.number;
-        if !(0..=64).contains(&start) || !(0..=64).contains(&length) {
+        if start < 0 || length < 0 || (characters && (start > 64 || length > 64)) {
             return false;
         }
         let (begin, bytes) = if characters {
@@ -765,8 +765,10 @@ unsafe fn small_explicit_slice(
             }
             (begin, end.offset_from(begin) as usize)
         } else {
-            let available = strnlen(s.cast(), (start + length) as usize);
-            let begin = (start as usize).min(available);
+            let start = usize::try_from(start).unwrap_or(usize::MAX);
+            let length = usize::try_from(length).unwrap_or(usize::MAX);
+            let available = strnlen(s.cast(), start.saturating_add(length));
+            let begin = start.min(available);
             (s.add(begin), available - begin)
         };
         (*ret).kind = STRING;
@@ -777,7 +779,7 @@ unsafe fn small_explicit_slice(
 text!(f_strcharpart, (e, args: *mut Value, ret: *mut Value) -> (), {
     unsafe {
         let s = (e.string)(args);
-        if small_explicit_slice(e, args, ret, s, true) {
+        if bounded_explicit_slice(e, args, ret, s, true) {
             return;
         }
         let slen = garray::string_len(s);
@@ -837,7 +839,7 @@ text!(f_strcharpart, (e, args: *mut Value, ret: *mut Value) -> (), {
 text!(f_strpart, (e, args: *mut Value, ret: *mut Value) -> (), {
     unsafe {
         let s = (e.string)(args);
-        if small_explicit_slice(e, args, ret, s, false) {
+        if bounded_explicit_slice(e, args, ret, s, false) {
             return;
         }
         let slen = garray::string_len(s) as i64;
