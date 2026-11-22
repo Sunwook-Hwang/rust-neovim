@@ -632,10 +632,10 @@ pub unsafe fn reovim_text_stpncpy(dst: *mut u8, src: *const u8, n: usize) -> *mu
             return dst;
         }
         // Source may terminate before n: never construct a slice beyond that object.
-        let mut used = 0;
-        while used < n && *src.add(used) != 0 {
-            used += 1;
+        unsafe extern "C" {
+            fn strnlen(source: *const core::ffi::c_char, bound: usize) -> usize;
         }
+        let used = strnlen(src.cast(), n);
         ptr::copy_nonoverlapping(src, dst, used);
         ptr::write_bytes(dst.add(used), 0, n - used);
         dst.add(used)
