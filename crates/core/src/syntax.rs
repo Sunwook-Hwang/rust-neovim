@@ -2551,10 +2551,12 @@ unsafe fn syn_add_cluster(h: &SyntaxHost, name: *mut u8) -> i32 {
         (*entry).name = name;
         (*entry).upper = (h.strdup_up)(name);
         (*entry).list = ptr::null_mut();
-        if (h.strcmp_ic)(true, name, c"Spell".as_ptr().cast()) == 0 {
+        // STRICMP in C: ASCII case only, not the UTF-8 folding of strcmp_ic.
+        let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
+        if bytes.eq_ignore_ascii_case(b"Spell") {
             (*window_block(h)).spell_cluster = length + 23000;
         }
-        if (h.strcmp_ic)(true, name, c"NoSpell".as_ptr().cast()) == 0 {
+        if bytes.eq_ignore_ascii_case(b"NoSpell") {
             (*window_block(h)).nospell_cluster = length + 23000;
         }
         length + 23000
