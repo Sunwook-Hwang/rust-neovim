@@ -753,7 +753,12 @@ pub unsafe extern "C" fn reovim_text_reverse_clusters(
     unsafe {
         let n = crate::text::length(p);
         let out = alloc(n + 1);
-        let (mut offset, mut target) = (0usize, n);
+        let prefix = ascii_run(p, n);
+        let mut offset = if prefix == n { n } else { prefix.saturating_sub(1) };
+        let mut target = n - offset;
+        for i in 0..offset {
+            out.add(n - 1 - i).write(*p.add(i));
+        }
         while offset < n {
             let q = p.add(offset);
             let first = decode_bounded(q, usize::MAX).unwrap();
