@@ -1525,7 +1525,7 @@ parser!(var_exists, (e, source: *const u8) -> bool, {
 parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
     unsafe {
         if !eval_isnamec1(&e.expression, i32::from(*name as i8)) {
-            (e.values().message)(e.invarg);
+            (e.values().message)(c"E474: Invalid argument".as_ptr().cast());
             return 0;
         }
         let h = variables(e);
