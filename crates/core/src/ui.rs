@@ -678,8 +678,13 @@ pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray, hos
         let h = &*host;
         let mut fast = core::ffi::CStr::from_ptr(name.cast()).to_bytes() == b"msg_show";
         if fast {
-            let category =
-                core::ffi::CStr::from_ptr((*args.items).data.string.data.cast()).to_bytes();
+            // A message without a kind has a NULL string; strequal() matches no kind then.
+            let data = (*args.items).data.string.data;
+            let category: &[u8] = if data.is_null() {
+                &[]
+            } else {
+                core::ffi::CStr::from_ptr(data.cast()).to_bytes()
+            };
             fast = ![
                 b"empty".as_slice(),
                 b"echo",
