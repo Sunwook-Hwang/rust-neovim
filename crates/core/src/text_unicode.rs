@@ -162,7 +162,7 @@ unsafe fn unit_info(p: *const u8, remaining: usize) -> (usize, usize) {
 
 #[inline]
 pub(crate) unsafe fn ascii_run(p: *const u8, len: usize) -> usize {
-    // SAFETY: the caller supplies len readable bytes without embedded NUL.
+    // SAFETY: the caller supplies len readable bytes. Zero is an ASCII byte.
     // Unaligned word reads stay inside that region, including page boundaries.
     unsafe {
         let mut n = 0;

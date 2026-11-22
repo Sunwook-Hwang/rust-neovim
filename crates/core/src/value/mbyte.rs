@@ -676,7 +676,10 @@ unsafe fn string_convert_ext(
         let result = (values.malloc)(len * factor + 1).cast::<u8>();
         let mut dst = result;
         if kind <= 2 {
-            for i in 0..len {
+            let prefix = crate::text_unicode::ascii_run(text, len);
+            ptr::copy_nonoverlapping(text, dst, prefix);
+            dst = dst.add(prefix);
+            for i in prefix..len {
                 let c = *text.add(i) as i32;
                 let c = if kind == 2 {
                     match c {
