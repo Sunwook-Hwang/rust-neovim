@@ -265,9 +265,11 @@ unsafe fn prepare(h: &Host, ui: *mut RemoteUi, name: *const u8) {
         if (*ui).packer.start.is_null() {
             alloc(h, ui);
         }
+        unsafe extern "C" {
+            fn strcmp(left: *const u8, right: *const u8) -> i32;
+        }
         if (*ui).current_event.is_null()
-            || ((*ui).current_event != name
-                && CStr::from_ptr((*ui).current_event.cast()) != CStr::from_ptr(name.cast()))
+            || ((*ui).current_event != name && strcmp((*ui).current_event, name) != 0)
         {
             let buf = ptr::addr_of_mut!((*ui).packer.cursor);
             if (*ui).events_pos.is_null() {
