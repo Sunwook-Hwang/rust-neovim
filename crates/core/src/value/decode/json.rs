@@ -682,14 +682,24 @@ pub unsafe extern "C" fn reovim_json_string(
 unsafe fn list_len(list: *const List) -> i32 {
     unsafe { if list.is_null() { 0 } else { (*list).len } }
 }
+#[inline]
+unsafe fn skip_json_whitespace(mut p: *const u8, end: *const u8) -> *const u8 {
+    unsafe {
+        while p < end && matches!(*p, b' ' | 9 | 10 | 13) {
+            if *p == b' ' && end.offset_from(p) >= 8 && p.cast::<[u8; 8]>().read() == [b' '; 8] {
+                p = p.add(8);
+            } else {
+                p = p.add(1);
+            }
+        }
+        p
+    }
+}
 unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: *mut Value) -> i32 {
     unsafe {
         let v = &*h.values;
         let end = buffer.add(length);
-        let mut p = buffer;
-        while p < end && matches!(*p, b' ' | 9 | 10 | 13) {
-            p = p.add(1);
-        }
+        let mut p = skip_json_whitespace(buffer, end);
         if p == end {
             (v.message)(c"E474: Attempt to decode a blank string".as_ptr().cast());
             return 0;
@@ -839,7 +849,7 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
                         continue;
                     }
                     b' ' | 9 | 10 | 13 => {
-                        p = p.add(1);
+                        p = skip_json_whitespace(p, end);
                         continue;
                     }
                     b'n' | b't' | b'f' => {
@@ -1004,18 +1014,16 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
                     break 'cycle;
                 }
             }
-            while p < end {
-                if !matches!(*p, b' ' | 9 | 10 | 13) {
-                    error_slice(
-                        h,
-                        c"E474: Trailing characters: %.*s".as_ptr().cast(),
-                        p,
-                        end,
-                    );
-                    status = 0;
-                    break 'decode;
-                }
-                p = p.add(1);
+            p = skip_json_whitespace(p, end);
+            if p < end {
+                error_slice(
+                    h,
+                    c"E474: Trailing characters: %.*s".as_ptr().cast(),
+                    p,
+                    end,
+                );
+                status = 0;
+                break 'decode;
             }
             if stack.size == 1 && containers.size == 0 {
                 *result = stack.pop().value;
