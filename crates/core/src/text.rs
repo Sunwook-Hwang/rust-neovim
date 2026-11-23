@@ -996,6 +996,29 @@ pub unsafe extern "C" fn reovim_text_str2nr(
     }
 }
 
+// Platform `<math.h>` values for `[FP_NORMAL, FP_SUBNORMAL, FP_ZERO, FP_NAN, FP_INFINITE]`.
+#[cfg(target_vendor = "apple")]
+const FP_KINDS: [i32; 5] = [4, 5, 3, 1, 2];
+#[cfg(target_os = "linux")]
+const FP_KINDS: [i32; 5] = [4, 3, 2, 0, 1];
+#[cfg(any(
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+))]
+const FP_KINDS: [i32; 5] = [4, 8, 16, 2, 1];
+#[cfg(target_os = "windows")]
+const FP_KINDS: [i32; 5] = [-1, -2, 0, 2, 1];
+
+/// # Safety
+/// Retains the corresponding C entry point's pointer, capacity and overlap contract.
+#[unsafe(export_name = "xfpclassify")]
+pub unsafe extern "C" fn entry_xfpclassify(d: f64) -> i32 {
+    // SAFETY: FP_KINDS holds all 5 platform FP_* classification constants.
+    unsafe { reovim_number_class(d, FP_KINDS.as_ptr()) }
+}
+
 /// # Safety
 /// Retains the corresponding C entry point's pointer, capacity and overlap contract.
 #[unsafe(export_name = "xisinf")]

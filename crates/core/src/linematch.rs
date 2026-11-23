@@ -159,7 +159,6 @@ impl File {
 
 /// # Safety
 /// The descriptor's data must be readable for its declared size.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_fastforward_buf_to_lnum(file: File, line: i32) -> File {
     unsafe { file.fastforward_buf_to_lnum(line) }
 }
@@ -365,7 +364,6 @@ pub(crate) unsafe fn linematch_nbuffers(files: &[File], lengths: &[i32], white: 
 /// # Safety
 /// Up to eight descriptors and their nonnegative line counts must be valid.
 /// The returned decisions belong to the caller, which releases them with xfree.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_linematch_nbuffers(
     files: *const *const File,
     lengths: *const i32,
@@ -391,4 +389,24 @@ pub unsafe extern "C" fn reovim_linematch_nbuffers(
         core::ptr::copy_nonoverlapping(decisions.as_ptr(), *out, decisions.len());
     }
     decisions.len()
+}
+
+/// # Safety
+/// Retains Neovim's `fastforward_buf_to_lnum` C entry point contract.
+#[unsafe(export_name = "fastforward_buf_to_lnum")]
+pub unsafe extern "C" fn entry_fastforward_buf_to_lnum(file: File, line: i32) -> File {
+    unsafe { reovim_fastforward_buf_to_lnum(file, line) }
+}
+
+/// # Safety
+/// Retains Neovim's `linematch_nbuffers` C entry point contract.
+#[unsafe(export_name = "linematch_nbuffers")]
+pub unsafe extern "C" fn entry_linematch_nbuffers(
+    files: *const *const File,
+    lengths: *const i32,
+    n: usize,
+    out: *mut *mut i32,
+    white: bool,
+) -> usize {
+    unsafe { reovim_linematch_nbuffers(files, lengths, n, out, white) }
 }

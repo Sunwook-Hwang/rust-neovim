@@ -1,5 +1,5 @@
 //! Pinned SHA-256 state, byte counters and static result lifetime.
-use core::{mem::MaybeUninit, ptr};
+use core::{cell::UnsafeCell, mem::MaybeUninit, ptr};
 #[repr(C)]
 pub struct Context {
     pub total: [u32; 2],
@@ -29,7 +29,6 @@ const HEX: &[u8; 16] = b"0123456789abcdef";
 
 /// # Safety
 /// Context is writable; its buffer need not be initialized until update uses it.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sha256_start(context: *mut Context) {
     unsafe {
         ptr::write(ptr::addr_of_mut!((*context).total), [0; 2]);
@@ -39,7 +38,6 @@ pub unsafe extern "C" fn reovim_sha256_start(context: *mut Context) {
 /// # Safety
 /// State is initialized and data contains a readable 64-byte block. Data may
 /// point into the context buffer; raw pointers preserve that native alias contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sha256_process(context: *mut Context, data: *const u8) {
     unsafe {
         let mut words = [0u32; 64];
@@ -153,7 +151,6 @@ pub unsafe extern "C" fn reovim_sha256_process(context: *mut Context, data: *con
 /// # Safety
 /// Context state and its buffered prefix are initialized; input is readable for
 /// length bytes. Native input/context non-overlap for memcpy is preserved.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sha256_update(
     context: *mut Context,
     mut input: *const u8,
@@ -194,7 +191,6 @@ pub unsafe extern "C" fn reovim_sha256_update(
 }
 /// # Safety
 /// Context is initialized by start/update, and digest is writable for 32 bytes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sha256_finish(context: *mut Context, digest: *mut u8) {
     unsafe {
         let high = ((*context).total[0] >> 29) | ((*context).total[1] << 3);
@@ -230,7 +226,6 @@ unsafe fn write_hex(bytes: *const u8, output: *mut u8) {
 /// # Safety
 /// Buffer and optional salt are readable for their lengths, host state is live
 /// and exclusively accessed on the native main thread. Return uses native static storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sha256_bytes(
     buffer: *const u8,
     length: usize,
@@ -255,7 +250,6 @@ pub unsafe extern "C" fn reovim_sha256_bytes(
 }
 /// # Safety
 /// Host flags/result buffer are writable and match native single-thread ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sha256_self_test(host: *const ShaHost) -> bool {
     unsafe {
         let h = &*host;
@@ -302,6 +296,74 @@ pub unsafe extern "C" fn reovim_sha256_self_test(host: *const ShaHost) -> bool {
         }
         !*h.failures
     }
+}
+
+struct ShaStorage {
+    hex: UnsafeCell<[u8; 65]>,
+    tested: UnsafeCell<bool>,
+    failures: UnsafeCell<bool>,
+}
+unsafe impl Sync for ShaStorage {}
+
+static SHA_STORAGE: ShaStorage = ShaStorage {
+    hex: UnsafeCell::new([0; 65]),
+    tested: UnsafeCell::new(false),
+    failures: UnsafeCell::new(false),
+};
+
+#[repr(transparent)]
+pub struct SyncShaHost(pub ShaHost);
+unsafe impl Sync for SyncShaHost {}
+
+#[unsafe(export_name = "reovim_sha_host")]
+pub static REOVIM_SHA_HOST: SyncShaHost = SyncShaHost(ShaHost {
+    hex: SHA_STORAGE.hex.get().cast(),
+    tested: SHA_STORAGE.tested.get(),
+    failures: SHA_STORAGE.failures.get(),
+});
+
+/// # Safety
+/// Retains Neovim's `sha256_start` C entry point contract.
+#[unsafe(export_name = "sha256_start")]
+pub unsafe extern "C" fn entry_sha256_start(context: *mut Context) {
+    unsafe { reovim_sha256_start(context) }
+}
+
+/// # Safety
+/// Retains Neovim's `sha256_update` C entry point contract.
+#[unsafe(export_name = "sha256_update")]
+pub unsafe extern "C" fn entry_sha256_update(
+    context: *mut Context,
+    input: *const u8,
+    length: usize,
+) {
+    unsafe { reovim_sha256_update(context, input, length) }
+}
+
+/// # Safety
+/// Retains Neovim's `sha256_finish` C entry point contract.
+#[unsafe(export_name = "sha256_finish")]
+pub unsafe extern "C" fn entry_sha256_finish(context: *mut Context, digest: *mut u8) {
+    unsafe { reovim_sha256_finish(context, digest) }
+}
+
+/// # Safety
+/// Retains Neovim's `sha256_bytes` C entry point contract.
+#[unsafe(export_name = "sha256_bytes")]
+pub unsafe extern "C" fn entry_sha256_bytes(
+    buffer: *const u8,
+    length: usize,
+    salt: *const u8,
+    salt_length: usize,
+) -> *const u8 {
+    unsafe { reovim_sha256_bytes(buffer, length, salt, salt_length, &REOVIM_SHA_HOST.0) }
+}
+
+/// # Safety
+/// Retains Neovim's `sha256_self_test` C entry point contract.
+#[unsafe(export_name = "sha256_self_test")]
+pub unsafe extern "C" fn entry_sha256_self_test() -> bool {
+    unsafe { reovim_sha256_self_test(&REOVIM_SHA_HOST.0) }
 }
 
 crate::foundations::layout!(

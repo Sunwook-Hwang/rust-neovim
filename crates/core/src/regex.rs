@@ -481,6 +481,7 @@ unsafe extern "C" {
     fn strstr(s: *const u8, needle: *const u8) -> *mut u8;
     fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
     fn strnlen(s: *const core::ffi::c_char, n: usize) -> usize;
+    static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
 }
 #[inline]
 unsafe fn find_char(_h: &RegexHost, p: *const u8, c: i32) -> *mut u8 {
@@ -3076,49 +3077,42 @@ pub unsafe extern "C" fn reovim_nfa_regfree(prog: *mut Prog, host: *const RegexH
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_find_achar(c: i32, host: *const ArabicHost) -> *mut AChar {
     unsafe { achar(&*host, c) }
 }
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_chg_c_laa2i(hid_c: i32, _host: *const ArabicHost) -> i32 {
     lam_isolated(hid_c)
 }
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_chg_c_laa2f(hid_c: i32, _host: *const ArabicHost) -> i32 {
     lam_final(hid_c)
 }
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_can_join(c1: i32, c2: i32, host: *const ArabicHost) -> i32 {
     unsafe { i32::from(join(&*host, c1, c2)) }
 }
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_A_is_iso(c: i32, host: *const ArabicHost) -> bool {
     unsafe { !achar(&*host, c).is_null() }
 }
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_A_is_ok(c: i32, host: *const ArabicHost) -> bool {
     unsafe { arabic_ok(&*host, c) }
 }
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_A_is_valid(c: i32, host: *const ArabicHost) -> bool {
     unsafe { arabic_valid(&*host, c) }
 }
@@ -3135,6 +3129,429 @@ pub unsafe extern "C" fn reovim_arabic_shape(
     host: *const ArabicHost,
 ) -> i32 {
     unsafe { shape(&*host, c, c1p, prev_c, prev_c1, next_c) }
+}
+
+static ARABIC_TABLE: [AChar; 54] = [
+    AChar {
+        c: 0x0621,
+        isolated: 0xfe80,
+        initial: 0,
+        medial: 0,
+        final_form: 0,
+    },
+    AChar {
+        c: 0x0622,
+        isolated: 0xfe81,
+        initial: 0,
+        medial: 0,
+        final_form: 0xfe82,
+    },
+    AChar {
+        c: 0x0623,
+        isolated: 0xfe83,
+        initial: 0,
+        medial: 0,
+        final_form: 0xfe84,
+    },
+    AChar {
+        c: 0x0624,
+        isolated: 0xfe85,
+        initial: 0,
+        medial: 0,
+        final_form: 0xfe86,
+    },
+    AChar {
+        c: 0x0625,
+        isolated: 0xfe87,
+        initial: 0,
+        medial: 0,
+        final_form: 0xfe88,
+    },
+    AChar {
+        c: 0x0626,
+        isolated: 0xfe89,
+        initial: 0xfe8b,
+        medial: 0xfe8c,
+        final_form: 0xfe8a,
+    },
+    AChar {
+        c: 0x0627,
+        isolated: 0xfe8d,
+        initial: 0,
+        medial: 0,
+        final_form: 0xfe8e,
+    },
+    AChar {
+        c: 0x0628,
+        isolated: 0xfe8f,
+        initial: 0xfe91,
+        medial: 0xfe92,
+        final_form: 0xfe90,
+    },
+    AChar {
+        c: 0x0629,
+        isolated: 0xfe93,
+        initial: 0,
+        medial: 0,
+        final_form: 0xfe94,
+    },
+    AChar {
+        c: 0x062a,
+        isolated: 0xfe95,
+        initial: 0xfe97,
+        medial: 0xfe98,
+        final_form: 0xfe96,
+    },
+    AChar {
+        c: 0x062b,
+        isolated: 0xfe99,
+        initial: 0xfe9b,
+        medial: 0xfe9c,
+        final_form: 0xfe9a,
+    },
+    AChar {
+        c: 0x062c,
+        isolated: 0xfe9d,
+        initial: 0xfe9f,
+        medial: 0xfea0,
+        final_form: 0xfe9e,
+    },
+    AChar {
+        c: 0x062d,
+        isolated: 0xfea1,
+        initial: 0xfea3,
+        medial: 0xfea4,
+        final_form: 0xfea2,
+    },
+    AChar {
+        c: 0x062e,
+        isolated: 0xfea5,
+        initial: 0xfea7,
+        medial: 0xfea8,
+        final_form: 0xfea6,
+    },
+    AChar {
+        c: 0x062f,
+        isolated: 0xfea9,
+        initial: 0,
+        medial: 0,
+        final_form: 0xfeaa,
+    },
+    AChar {
+        c: 0x0630,
+        isolated: 0xfeab,
+        initial: 0,
+        medial: 0,
+        final_form: 0xfeac,
+    },
+    AChar {
+        c: 0x0631,
+        isolated: 0xfead,
+        initial: 0,
+        medial: 0,
+        final_form: 0xfeae,
+    },
+    AChar {
+        c: 0x0632,
+        isolated: 0xfeaf,
+        initial: 0,
+        medial: 0,
+        final_form: 0xfeb0,
+    },
+    AChar {
+        c: 0x0633,
+        isolated: 0xfeb1,
+        initial: 0xfeb3,
+        medial: 0xfeb4,
+        final_form: 0xfeb2,
+    },
+    AChar {
+        c: 0x0634,
+        isolated: 0xfeb5,
+        initial: 0xfeb7,
+        medial: 0xfeb8,
+        final_form: 0xfeb6,
+    },
+    AChar {
+        c: 0x0635,
+        isolated: 0xfeb9,
+        initial: 0xfebb,
+        medial: 0xfebc,
+        final_form: 0xfeba,
+    },
+    AChar {
+        c: 0x0636,
+        isolated: 0xfebd,
+        initial: 0xfebf,
+        medial: 0xfec0,
+        final_form: 0xfebe,
+    },
+    AChar {
+        c: 0x0637,
+        isolated: 0xfec1,
+        initial: 0xfec3,
+        medial: 0xfec4,
+        final_form: 0xfec2,
+    },
+    AChar {
+        c: 0x0638,
+        isolated: 0xfec5,
+        initial: 0xfec7,
+        medial: 0xfec8,
+        final_form: 0xfec6,
+    },
+    AChar {
+        c: 0x0639,
+        isolated: 0xfec9,
+        initial: 0xfecb,
+        medial: 0xfecc,
+        final_form: 0xfeca,
+    },
+    AChar {
+        c: 0x063a,
+        isolated: 0xfecd,
+        initial: 0xfecf,
+        medial: 0xfed0,
+        final_form: 0xfece,
+    },
+    AChar {
+        c: 0x0640,
+        isolated: 0,
+        initial: 0x0640,
+        medial: 0x0640,
+        final_form: 0x0640,
+    },
+    AChar {
+        c: 0x0641,
+        isolated: 0xfed1,
+        initial: 0xfed3,
+        medial: 0xfed4,
+        final_form: 0xfed2,
+    },
+    AChar {
+        c: 0x0642,
+        isolated: 0xfed5,
+        initial: 0xfed7,
+        medial: 0xfed8,
+        final_form: 0xfed6,
+    },
+    AChar {
+        c: 0x0643,
+        isolated: 0xfed9,
+        initial: 0xfedb,
+        medial: 0xfedc,
+        final_form: 0xfeda,
+    },
+    AChar {
+        c: 0x0644,
+        isolated: 0xfedd,
+        initial: 0xfedf,
+        medial: 0xfee0,
+        final_form: 0xfede,
+    },
+    AChar {
+        c: 0x0645,
+        isolated: 0xfee1,
+        initial: 0xfee3,
+        medial: 0xfee4,
+        final_form: 0xfee2,
+    },
+    AChar {
+        c: 0x0646,
+        isolated: 0xfee5,
+        initial: 0xfee7,
+        medial: 0xfee8,
+        final_form: 0xfee6,
+    },
+    AChar {
+        c: 0x0647,
+        isolated: 0xfee9,
+        initial: 0xfeeb,
+        medial: 0xfeec,
+        final_form: 0xfeea,
+    },
+    AChar {
+        c: 0x0648,
+        isolated: 0xfeed,
+        initial: 0,
+        medial: 0,
+        final_form: 0xfeee,
+    },
+    AChar {
+        c: 0x0649,
+        isolated: 0xfeef,
+        initial: 0,
+        medial: 0,
+        final_form: 0xfef0,
+    },
+    AChar {
+        c: 0x064a,
+        isolated: 0xfef1,
+        initial: 0xfef3,
+        medial: 0xfef4,
+        final_form: 0xfef2,
+    },
+    AChar {
+        c: 0x064b,
+        isolated: 0xfe70,
+        initial: 0,
+        medial: 0,
+        final_form: 0,
+    },
+    AChar {
+        c: 0x064c,
+        isolated: 0xfe72,
+        initial: 0,
+        medial: 0,
+        final_form: 0,
+    },
+    AChar {
+        c: 0x064d,
+        isolated: 0xfe74,
+        initial: 0,
+        medial: 0,
+        final_form: 0,
+    },
+    AChar {
+        c: 0x064e,
+        isolated: 0xfe76,
+        initial: 0,
+        medial: 0xfe77,
+        final_form: 0,
+    },
+    AChar {
+        c: 0x064f,
+        isolated: 0xfe78,
+        initial: 0,
+        medial: 0xfe79,
+        final_form: 0,
+    },
+    AChar {
+        c: 0x0650,
+        isolated: 0xfe7a,
+        initial: 0,
+        medial: 0xfe7b,
+        final_form: 0,
+    },
+    AChar {
+        c: 0x0651,
+        isolated: 0xfe7c,
+        initial: 0,
+        medial: 0xfe7c,
+        final_form: 0,
+    },
+    AChar {
+        c: 0x0652,
+        isolated: 0xfe7e,
+        initial: 0,
+        medial: 0xfe7f,
+        final_form: 0,
+    },
+    AChar {
+        c: 0x0653,
+        isolated: 0,
+        initial: 0,
+        medial: 0,
+        final_form: 0,
+    },
+    AChar {
+        c: 0x0654,
+        isolated: 0,
+        initial: 0,
+        medial: 0,
+        final_form: 0,
+    },
+    AChar {
+        c: 0x0655,
+        isolated: 0,
+        initial: 0,
+        medial: 0,
+        final_form: 0,
+    },
+    AChar {
+        c: 0x067e,
+        isolated: 0xfb56,
+        initial: 0xfb58,
+        medial: 0xfb59,
+        final_form: 0xfb57,
+    },
+    AChar {
+        c: 0x0686,
+        isolated: 0xfb7a,
+        initial: 0xfb7c,
+        medial: 0xfb7d,
+        final_form: 0xfb7b,
+    },
+    AChar {
+        c: 0x0698,
+        isolated: 0xfb8a,
+        initial: 0,
+        medial: 0,
+        final_form: 0xfb8b,
+    },
+    AChar {
+        c: 0x06a9,
+        isolated: 0xfb8e,
+        initial: 0xfb90,
+        medial: 0xfb91,
+        final_form: 0xfb8f,
+    },
+    AChar {
+        c: 0x06af,
+        isolated: 0xfb92,
+        initial: 0xfb94,
+        medial: 0xfb95,
+        final_form: 0xfb93,
+    },
+    AChar {
+        c: 0x06cc,
+        isolated: 0xfbfc,
+        initial: 0xfbfe,
+        medial: 0xfbff,
+        final_form: 0xfbfd,
+    },
+];
+
+unsafe extern "C" fn reovim_arabic_enabled() -> bool {
+    unsafe { *reovim_mbyte_host.arabic != 0 && *reovim_mbyte_host.bidi == 0 }
+}
+
+#[repr(transparent)]
+pub struct SyncArabicHost(pub ArabicHost);
+unsafe impl Sync for SyncArabicHost {}
+
+#[unsafe(export_name = "reovim_arabic_host")]
+pub static REOVIM_ARABIC_HOST: SyncArabicHost = SyncArabicHost(ArabicHost {
+    table: ARABIC_TABLE.as_ptr().cast_mut(),
+    len: ARABIC_TABLE.len(),
+    enabled: reovim_arabic_enabled,
+});
+
+/// # Safety
+/// Retains Neovim's `arabic_maycombine` C entry point contract.
+#[unsafe(export_name = "arabic_maycombine")]
+pub unsafe extern "C" fn entry_arabic_maycombine(two: i32) -> bool {
+    crate::grapheme::reovim_arabic_maycombine(two, unsafe { reovim_arabic_enabled() })
+}
+
+/// # Safety
+/// Retains Neovim's `arabic_combine` C entry point contract.
+#[unsafe(export_name = "arabic_combine")]
+pub unsafe extern "C" fn entry_arabic_combine(one: i32, two: i32) -> bool {
+    crate::grapheme::reovim_arabic_combine(one, two, unsafe { reovim_arabic_enabled() })
+}
+
+/// # Safety
+/// Retains Neovim's `arabic_shape` C entry point contract.
+#[unsafe(export_name = "arabic_shape")]
+pub unsafe extern "C" fn entry_arabic_shape(
+    c: i32,
+    c1p: *mut i32,
+    prev_c: i32,
+    prev_c1: i32,
+    next_c: i32,
+) -> i32 {
+    unsafe { shape(&REOVIM_ARABIC_HOST.0, c, c1p, prev_c, prev_c1, next_c) }
 }
 /// # Safety
 /// Pointers and host state follow the original C function contract.

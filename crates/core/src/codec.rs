@@ -19,18 +19,15 @@ const fn decode_table() -> [u8; 256] {
 }
 const DECODE: [u8; 256] = decode_table();
 
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_vim_htobe64(value: u64) -> u64 {
     value.to_be()
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_vim_htobe32(value: u32) -> u32 {
     value.to_be()
 }
 
 /// # Safety
 /// Source is readable for `length` bytes. Host allocation sizes follow native limits.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_base64_encode(
     source: *const u8,
     length: usize,
@@ -181,6 +178,38 @@ pub unsafe extern "C" fn reovim_base64_decode(
         *output_length = size;
         destination
     }
+}
+
+unsafe extern "C" fn codec_xmalloc(size: usize) -> *mut c_void {
+    unsafe { crate::allocation::xmalloc(size) }
+}
+
+unsafe extern "C" fn codec_xfree(ptr: *mut c_void) {
+    unsafe { crate::allocation::xfree(ptr) }
+}
+
+#[unsafe(export_name = "reovim_binary_codec_host")]
+pub static REOVIM_BINARY_CODEC_HOST: CodecHost = CodecHost {
+    allocate: codec_xmalloc,
+    free: codec_xfree,
+};
+
+/// # Safety
+/// Retains Neovim's `base64_encode` C entry point contract.
+#[unsafe(export_name = "base64_encode")]
+pub unsafe extern "C" fn entry_base64_encode(source: *const u8, length: usize) -> *mut u8 {
+    unsafe { reovim_base64_encode(source, length, &REOVIM_BINARY_CODEC_HOST) }
+}
+
+/// # Safety
+/// Retains Neovim's `base64_decode` C entry point contract.
+#[unsafe(export_name = "base64_decode")]
+pub unsafe extern "C" fn entry_base64_decode(
+    source: *const u8,
+    length: usize,
+    output_length: *mut usize,
+) -> *mut u8 {
+    unsafe { reovim_base64_decode(source, length, output_length, &REOVIM_BINARY_CODEC_HOST) }
 }
 
 crate::foundations::layout!(
