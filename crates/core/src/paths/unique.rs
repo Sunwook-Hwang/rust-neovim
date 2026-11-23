@@ -18,7 +18,6 @@ use core::{
     ptr,
 };
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C-unwind" fn reovim_path_uniquefy(
     gap: *mut GArray,
     pattern: *const u8,

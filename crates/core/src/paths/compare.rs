@@ -22,9 +22,27 @@ pub(super) struct CompareHost {
     pub(super) breaks: Break,
     pub(super) alpha: Alpha,
     pub(super) ignore_case: *const i32,
-    fold_option: i32,
-    decompose: Decompose,
-    current_drive: Option<unsafe extern "C" fn() -> i32>,
+    pub(super) fold_option: i32,
+    pub(super) decompose: Decompose,
+    pub(super) current_drive: Option<unsafe extern "C" fn() -> i32>,
+}
+
+const K_OPT_FILEIGNORECASE: i32 = 96;
+
+#[inline]
+pub(super) unsafe fn ignore_case(host: &CompareHost) -> bool {
+    unsafe {
+        if !host.ignore_case.is_null() {
+            *host.ignore_case != 0
+        } else {
+            let opt = ((*host.options).option)(K_OPT_FILEIGNORECASE);
+            let varp = *(opt
+                .cast::<u8>()
+                .add((*host.options).option_var)
+                .cast::<*const i32>());
+            *varp != 0
+        }
+    }
 }
 
 #[cfg(test)]
@@ -54,8 +72,7 @@ impl CompareHost {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_path_compare(
+pub(super) unsafe extern "C" fn reovim_path_compare(
     a: *const u8,
     b: *const u8,
     max: i32,
@@ -68,7 +85,7 @@ unsafe extern "C" fn reovim_path_compare(
         let cluster = |p| reovim_cluster_len(p, 0, false, host.breaks, arabic) as usize;
         let slash = |c| c == 47 || (flags & BACKSLASH != 0 && c == 92);
         let fold = |c| {
-            if *host.ignore_case != 0 {
+            if ignore_case(host) {
                 reovim_mb_toupper(c, mb)
             } else {
                 c
@@ -116,8 +133,7 @@ unsafe extern "C" fn reovim_path_compare(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_path_compare_slots(
+pub(super) unsafe extern "C" fn reovim_path_compare_slots(
     a: *const *const u8,
     b: *const *const u8,
     flags: u32,
@@ -126,8 +142,7 @@ unsafe extern "C" fn reovim_path_compare_slots(
     unsafe { reovim_path_compare(*a, *b, -1, flags, host) }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_path_same_directory(
+pub(super) unsafe extern "C" fn reovim_path_same_directory(
     first: *mut u8,
     second: *mut u8,
     full: *mut u8,
@@ -147,7 +162,6 @@ unsafe extern "C" fn reovim_path_same_directory(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_path_with_extension(
     name: *const u8,
     extension: *const u8,
@@ -157,7 +171,7 @@ pub(super) unsafe extern "C" fn reovim_path_with_extension(
         let bytes = slice::from_raw_parts(name, length(name));
         bytes.iter().rposition(|&c| c == b'.').is_some_and(|dot| {
             reovim_mb_strcmp_ic(
-                *host.ignore_case != 0,
+                ignore_case(host),
                 name.add(dot + 1),
                 extension,
                 host.fold_option,
@@ -168,7 +182,6 @@ pub(super) unsafe extern "C" fn reovim_path_with_extension(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_path_match_suffix(
     name: *const u8,
     mut option: *mut u8,
@@ -200,7 +213,6 @@ pub(super) unsafe extern "C" fn reovim_path_match_suffix(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_path_fnamecmp(
     a: *const u8,
     b: *const u8,
@@ -212,7 +224,7 @@ pub(super) unsafe extern "C" fn reovim_path_fnamecmp(
             reovim_path_fnamencmp(a, b, length(a).max(length(b)), flags, host)
         } else {
             reovim_mb_strcmp_ic(
-                *host.ignore_case != 0,
+                ignore_case(host),
                 a,
                 b,
                 host.fold_option,
@@ -223,7 +235,6 @@ pub(super) unsafe extern "C" fn reovim_path_fnamecmp(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_path_fnamencmp(
     mut a: *const u8,
     mut b: *const u8,
@@ -232,7 +243,7 @@ pub(super) unsafe extern "C" fn reovim_path_fnamencmp(
     host: &CompareHost,
 ) -> i32 {
     unsafe {
-        let ignore = *host.ignore_case != 0;
+        let ignore = ignore_case(host);
         if flags & BACKSLASH == 0 {
             return if ignore {
                 crate::text_unicode::reovim_text_utf_compare(

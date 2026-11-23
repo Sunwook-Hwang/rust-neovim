@@ -24,18 +24,55 @@ pub(super) struct ExpandHost {
     pub(super) wild: *const WildHost,
     pub(super) compare: *const CompareHost,
     pub(super) identity: *const IdentityHost,
-    filename: *const FilenameHost,
+    pub(super) filename: *const FilenameHost,
     pub(super) text: *const TextHost,
-    wildignore: *const *mut u8,
-    suffixes: *const *mut u8,
-    emsg_off: *mut i32,
+    pub(super) wildignore: *const *mut u8,
+    pub(super) suffixes: *const *mut u8,
+    pub(super) emsg_off: *mut i32,
     pub(super) interrupted: *const bool,
-    native: *const super::NativePathHost,
-    patterns: *const crate::fileio::patterns::PatternHost,
-    glob: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut GArray, i32, bool),
+    pub(super) native: *const super::NativePathHost,
+    pub(super) patterns: *const crate::fileio::patterns::PatternHost,
+    pub(super) glob: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut GArray, i32, bool),
 }
 
-#[unsafe(no_mangle)]
+const K_OPT_WILDIGNORE: i32 = 349;
+const K_OPT_SUFFIXES: i32 = 295;
+
+#[inline]
+unsafe fn option_str(host: &ExpandHost, opt_idx: i32) -> *mut u8 {
+    unsafe {
+        let options = &*(*host.compare).options;
+        let opt = (options.option)(opt_idx);
+        let varp = *(opt
+            .cast::<u8>()
+            .add(options.option_var)
+            .cast::<*const *mut u8>());
+        *varp
+    }
+}
+
+#[inline]
+unsafe fn wildignore(host: &ExpandHost) -> *mut u8 {
+    unsafe {
+        if !host.wildignore.is_null() {
+            *host.wildignore
+        } else {
+            option_str(host, K_OPT_WILDIGNORE)
+        }
+    }
+}
+
+#[inline]
+unsafe fn suffixes(host: &ExpandHost) -> *mut u8 {
+    unsafe {
+        if !host.suffixes.is_null() {
+            *host.suffixes
+        } else {
+            option_str(host, K_OPT_SUFFIXES)
+        }
+    }
+}
+
 pub(super) unsafe extern "C-unwind" fn reovim_path_expand_in(
     gap: *mut GArray,
     pattern: *mut u8,
@@ -100,7 +137,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_expand_in(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
     count: i32,
     patterns: *mut *mut u8,
@@ -116,19 +152,14 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
             return ok;
         }
         let resolve = &*(*host.wild).resolve;
-        if **host.wildignore != 0 {
+        let wig = wildignore(host);
+        if *wig != 0 {
             let scratch = reovim_xmalloc(resolve.maxpath, resolve.allocation).cast::<u8>();
             let mut i = 0;
             while i < *num_files {
                 let slot = (*files).add(i as usize);
                 let full = reovim_path_save_full_name(*slot, false, platform, resolve);
-                if (*host.patterns).matches_list(
-                    *host.wildignore,
-                    *slot,
-                    full,
-                    scratch,
-                    resolve.maxpath,
-                ) {
+                if (*host.patterns).matches_list(wig, *slot, full, scratch, resolve.maxpath) {
                     reovim_xfree((*slot).cast(), resolve.allocation);
                     *num_files -= 1;
                     ptr::copy(slot.add(1), slot, (*num_files - i) as usize);
@@ -141,9 +172,10 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
         }
         if *num_files > 1 && !host.interrupted.read_volatile() {
             let mut primary = 0;
+            let su = suffixes(host);
             for i in 0..*num_files as usize {
                 let name = *(*files).add(i);
-                if !reovim_path_match_suffix(name, *host.suffixes, platform, &*host.compare) {
+                if !reovim_path_match_suffix(name, su, platform, &*host.compare) {
                     let dest = (*files).add(primary);
                     ptr::copy(dest, dest.add(1), i - primary);
                     *dest = name;
@@ -160,8 +192,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_path_expand_eval(
+pub(super) unsafe extern "C-unwind" fn reovim_path_expand_eval(
     pattern: *mut *mut u8,
     num_files: *mut i32,
     files: *mut *mut *mut u8,
@@ -215,8 +246,7 @@ unsafe extern "C-unwind" fn reovim_path_expand_eval(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_path_guess_executable(
+pub(super) unsafe extern "C" fn reovim_path_guess_executable(
     name: *const u8,
     buf: *mut u8,
     cap: usize,

@@ -20,15 +20,16 @@ const EW_SHELLCMD: i32 = 0x2000;
 pub(super) struct WildHost {
     pub(super) resolve: *const ResolveHost,
     pub(super) arrays: *const ArrayHost,
-    illegal: *const u8,
-    opposite_separator: *const u8,
+    pub(super) illegal: *const u8,
+    pub(super) opposite_separator: *const u8,
     pub(super) exists: unsafe extern "C" fn(*const u8) -> bool,
     pub(super) link_exists: unsafe extern "C" fn(*const u8) -> bool,
-    is_directory: unsafe extern "C" fn(*const u8) -> bool,
+    pub(super) is_directory: unsafe extern "C" fn(*const u8) -> bool,
     pub(super) executable: unsafe extern "C" fn(*const u8, *mut *mut u8, bool) -> bool,
-    eval: unsafe extern "C-unwind" fn(*mut u8, bool, bool) -> *mut u8,
-    shell_output: unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32, *mut usize) -> *mut u8,
-    shell_silent: i32,
+    pub(super) eval: unsafe extern "C-unwind" fn(*mut u8, bool, bool) -> *mut u8,
+    pub(super) shell_output:
+        unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32, *mut usize) -> *mut u8,
+    pub(super) shell_silent: i32,
 }
 
 #[unsafe(no_mangle)]
@@ -57,7 +58,6 @@ pub(super) unsafe extern "C" fn reovim_path_adjust_slashes(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_path_add_file(
     gap: *mut GArray,
     name: *const u8,
@@ -112,7 +112,6 @@ pub(super) unsafe extern "C" fn reovim_path_add_file(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_path_free_wild(
     count: i32,
     files: *mut *mut u8,
@@ -129,7 +128,6 @@ pub(super) unsafe extern "C" fn reovim_path_free_wild(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C-unwind" fn reovim_path_expand_backtick(
     gap: *mut GArray,
     pattern: *const u8,

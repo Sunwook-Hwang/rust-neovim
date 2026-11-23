@@ -1,5 +1,7 @@
 //! String and character-table controllers borrow Neovim's buffers and options.
 use super::*;
+#[path = "text_retired.rs"]
+pub(crate) mod retired;
 unsafe extern "C" {
     fn strnlen(source: *const core::ffi::c_char, bound: usize) -> usize;
     fn strrchr(source: *const u8, byte: i32) -> *mut u8;
@@ -1875,24 +1877,37 @@ text_export!(f_utf16idx, reovim_f_utf16idx, (args: *mut Value, ret: *mut Value) 
 text_export!(f_tr, reovim_f_tr, (args: *mut Value, ret: *mut Value) -> ());
 text_export!(f_trim, reovim_f_trim, (args: *mut Value, ret: *mut Value) -> ());
 text_export!(vim_strsave_shellescape, reovim_vim_strsave_shellescape, (source: *const u8, special: bool, newline: bool) -> *mut u8);
-text_export!(buf_init_chartab, reovim_buf_init_chartab, (buffer: *mut c_void, global: bool) -> i32);
-text_export!(parse_isopt, reovim_parse_isopt, (option: *const u8, buffer: *mut c_void, check_only: bool) -> i32);
-text_export!(trans_characters, reovim_trans_characters, (buffer: *mut u8, size: i32) -> ());
-text_export!(transstr_len, reovim_transstr_len, (source: *const u8, untab: bool) -> usize);
-text_export!(transstr_buf, reovim_transstr_buf, (source: *const u8, limit: isize, buffer: *mut u8, capacity: usize, untab: bool) -> usize);
-text_export!(transstr, reovim_transstr, (source: *const u8, untab: bool) -> *mut u8);
-text_export!(kv_transstr, reovim_kv_transstr, (builder: *mut StringBuilder, source: *const u8, untab: bool) -> usize);
-text_export!(str_foldcase, reovim_str_foldcase, (source: *const u8, original_len: i32, buffer: *mut u8, capacity: i32) -> *mut u8);
-text_export!(transchar_byte_buf, reovim_transchar_byte_buf, (buffer: *const c_void, c: i32) -> *mut u8);
-text_export!(char2cells, reovim_char2cells, (c: i32) -> i32);
-text_export!(ptr2cells, reovim_ptr2cells, (p: *const u8) -> i32);
-text_export!(vim_iswordp_buf, reovim_vim_iswordp_buf, (p: *const u8, buffer: *mut c_void) -> bool);
-text_export!(vim_isfilec_or_wc, reovim_vim_isfilec_or_wc, (c: i32) -> bool);
-text_export!(try_getdigits, reovim_try_getdigits, (cursor: *mut *mut u8, number: *mut i64) -> bool);
-text_export!(getdigits, reovim_getdigits, (cursor: *mut *mut u8, strict: bool, default: i64) -> i64);
-text_export!(getdigits_int, reovim_getdigits_int, (cursor: *mut *mut u8, strict: bool, default: i32) -> i32);
-text_export!(getdigits_int32, reovim_getdigits_int32, (cursor: *mut *mut u8, strict: bool, default: i32) -> i32);
-text_export!(rem_backslash, reovim_rem_backslash, (p: *const u8) -> bool);
+macro_rules! text_internal {
+    ($name:ident, $export:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Arguments obey the original C buffer, value and allocator contracts.
+        pub unsafe extern "C" fn $export(host: *const TextHost, $($arg: $ty),*) -> $ret {
+            // SAFETY: immutable service tables outlive the call; mutable storage stays raw.
+            unsafe {
+                let frame=TextFrame { host: &*host, expression: ExpressionFrame { host: &*(*host).expression, variables: [std::cell::Cell::new(ptr::null_mut()),std::cell::Cell::new(ptr::null_mut())] } };
+                $name(&frame,$($arg),*)
+            }
+        }
+    };
+}
+text_internal!(buf_init_chartab, reovim_buf_init_chartab, (buffer: *mut c_void, global: bool) -> i32);
+text_internal!(parse_isopt, reovim_parse_isopt, (option: *const u8, buffer: *mut c_void, check_only: bool) -> i32);
+text_internal!(trans_characters, reovim_trans_characters, (buffer: *mut u8, size: i32) -> ());
+text_internal!(transstr_len, reovim_transstr_len, (source: *const u8, untab: bool) -> usize);
+text_internal!(transstr_buf, reovim_transstr_buf, (source: *const u8, limit: isize, buffer: *mut u8, capacity: usize, untab: bool) -> usize);
+text_internal!(transstr, reovim_transstr, (source: *const u8, untab: bool) -> *mut u8);
+text_internal!(kv_transstr, reovim_kv_transstr, (builder: *mut StringBuilder, source: *const u8, untab: bool) -> usize);
+text_internal!(str_foldcase, reovim_str_foldcase, (source: *const u8, original_len: i32, buffer: *mut u8, capacity: i32) -> *mut u8);
+text_internal!(transchar_byte_buf, reovim_transchar_byte_buf, (buffer: *const c_void, c: i32) -> *mut u8);
+text_internal!(char2cells, reovim_char2cells, (c: i32) -> i32);
+text_internal!(ptr2cells, reovim_ptr2cells, (p: *const u8) -> i32);
+text_internal!(vim_iswordp_buf, reovim_vim_iswordp_buf, (p: *const u8, buffer: *mut c_void) -> bool);
+text_internal!(vim_isfilec_or_wc, reovim_vim_isfilec_or_wc, (c: i32) -> bool);
+text_internal!(try_getdigits, reovim_try_getdigits, (cursor: *mut *mut u8, number: *mut i64) -> bool);
+text_internal!(getdigits, reovim_getdigits, (cursor: *mut *mut u8, strict: bool, default: i64) -> i64);
+text_internal!(getdigits_int, reovim_getdigits_int, (cursor: *mut *mut u8, strict: bool, default: i32) -> i32);
+text_internal!(getdigits_int32, reovim_getdigits_int32, (cursor: *mut *mut u8, strict: bool, default: i32) -> i32);
+text_internal!(rem_backslash, reovim_rem_backslash, (p: *const u8) -> bool);
 
 /// # Safety
 /// out has capacity writable size_t slots when capacity is sufficient.
@@ -2023,7 +2038,7 @@ text!(getdigits_long,(e,cursor:*mut *mut u8,strict:bool,default:core::ffi::c_lon
 if strict {debug_assert!(valid);}else if !valid {return default;}
     }number as core::ffi::c_long}
 });
-text_export!(getdigits_long,reovim_getdigits_long,(cursor:*mut *mut u8,strict:bool,default:core::ffi::c_long)->core::ffi::c_long);
+text_internal!(getdigits_long,reovim_getdigits_long,(cursor:*mut *mut u8,strict:bool,default:core::ffi::c_long)->core::ffi::c_long);
 text!(f_str2list,(e,args:*mut Value,ret:*mut Value)->(),{
     unsafe {let values=e.values();let list=super::super::reovim_tv_list_alloc_ret(values,ret,-1);let mut p=(e.string)(args);
         while *p!=0 {super::super::reovim_tv_list_append_number(values,list,code(p) as i64);p=p.add(char_len(p) as usize);}

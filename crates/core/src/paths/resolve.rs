@@ -12,15 +12,14 @@ pub(super) struct ResolveHost {
     pub(super) pathsep: *const u8,
     pub(super) allocation: *const AllocationHost,
     pub(super) cwd: unsafe extern "C" fn(*mut u8, usize) -> i32,
-    realpath: unsafe extern "C" fn(*const u8, *mut u8, usize) -> *mut u8,
+    pub(super) realpath: unsafe extern "C" fn(*const u8, *mut u8, usize) -> *mut u8,
     pub(super) adjust_slashes: Option<unsafe extern "C" fn(*mut u8)>,
-    fix_case: Option<unsafe extern "C" fn(*mut u8)>,
+    pub(super) fix_case: Option<unsafe extern "C" fn(*mut u8)>,
 }
 
 // All buffers have cap writable bytes. OS callbacks and owned return values
 // use the same current directory, platform separator and allocator as the editor.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_path_full_directory(
+pub(super) unsafe extern "C" fn reovim_path_full_directory(
     directory: *const u8,
     buf: *mut u8,
     cap: usize,
@@ -114,7 +113,6 @@ unsafe fn path_to_absolute(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_path_full_name(
     name: *const u8,
     buf: *mut u8,
@@ -150,7 +148,6 @@ pub(super) unsafe extern "C" fn reovim_path_full_name(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_path_save_full_name(
     name: *const u8,
     force: bool,
@@ -170,8 +167,7 @@ pub(super) unsafe extern "C" fn reovim_path_save_full_name(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_path_save_absolute(
+pub(super) unsafe extern "C" fn reovim_path_save_absolute(
     name: *const u8,
     flags: u32,
     host: &ResolveHost,
@@ -185,7 +181,6 @@ unsafe extern "C" fn reovim_path_save_absolute(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_path_fix_name(
     name: *const u8,
     flags: u32,

@@ -7,18 +7,14 @@ use super::wildcard::reovim_path_free_wild;
 
 #[repr(C)]
 pub struct NativePathHost {
-    platform: u32,
-    resolve: *const ResolveHost,
-    compare: *const CompareHost,
-    generate: *const GenerateHost,
-}
-
-unsafe extern "C" {
-    static reovim_native_path_host: NativePathHost;
+    pub(super) platform: u32,
+    pub(super) resolve: *const ResolveHost,
+    pub(super) compare: *const CompareHost,
+    pub(super) generate: *const GenerateHost,
 }
 
 pub(crate) fn native_paths() -> &'static NativePathHost {
-    unsafe { &reovim_native_path_host }
+    &super::retired::reovim_native_path_host
 }
 
 pub(crate) unsafe fn path_tail(path: *const u8) -> *mut u8 {

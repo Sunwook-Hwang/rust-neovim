@@ -28,12 +28,12 @@ const NOBREAK: i32 = 0x40000;
 #[repr(C)]
 pub(super) struct TreeHost {
     pub(super) expand: *const ExpandHost,
-    directory_size: usize,
-    silent: *mut i32,
+    pub(super) directory_size: usize,
+    pub(super) silent: *mut i32,
     pub(super) breakcheck: unsafe extern "C-unwind" fn(),
-    readable: unsafe extern "C" fn(*const u8) -> bool,
+    pub(super) readable: unsafe extern "C" fn(*const u8) -> bool,
     pub(super) pattern: *const crate::fileio::patterns::PatternHost,
-    sort: unsafe extern "C" fn(*mut *mut u8, usize),
+    pub(super) sort: unsafe extern "C" fn(*mut *mut u8, usize),
 }
 
 // Nested scans and editor events share both counters in the original editor.
@@ -98,7 +98,7 @@ impl Expansion<'_> {
                     wild |= b"*?[".contains(&c)
                         || (self.platform & WINDOWS == 0
                             && (b"{~$".contains(&c)
-                                || (*compare.ignore_case == 0
+                                || (!super::compare::ignore_case(compare)
                                     && self.flags & ICASE != 0
                                     && reovim_mb_isalpha(reovim_utf_ptr2char(p), mb))));
                 }
@@ -159,8 +159,9 @@ impl Expansion<'_> {
                 return 0;
             }
             let mut m: Match = core::mem::zeroed();
-            m.ic =
-                self.platform & UNIX == 0 || self.flags & ICASE != 0 || *compare.ignore_case != 0;
+            m.ic = self.platform & UNIX == 0
+                || self.flags & ICASE != 0
+                || super::compare::ignore_case(compare);
             let silent = i32::from(self.flags & (NOERROR | NOTWILD) != 0);
             *self.host.silent += silent;
             m.prog = reovim_vim_regcomp(
@@ -270,7 +271,6 @@ impl Expansion<'_> {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C-unwind" fn reovim_path_expand(
     gap: *mut GArray,
     path: *const u8,

@@ -1,5 +1,7 @@
 //! Filesystem builtin control keeps OS operations as Native atomic services.
 use super::*;
+#[path = "fs_retired.rs"]
+mod retired;
 #[repr(C)]
 pub struct FileData {
     mode: u64,
@@ -83,7 +85,7 @@ pub struct FsHost {
 macro_rules! filesystem{($symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Native argument slots, result storage and filesystem services obey the pinned builtin contract.
- #[unsafe(no_mangle)]pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const FsHost)->$ret{unsafe{let $h=&*host;$body}}
+ pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const FsHost)->$ret{unsafe{let $h=&*host;$body}}
 };}
 unsafe fn string(h: &FsHost, value: *const Value) -> *const u8 {
     unsafe { control::reovim_value_get_string(h.control, value) }

@@ -12,12 +12,10 @@ use crate::text_unicode::reovim_text_strchr;
 use crate::value::mbyte::{MbyteHost, reovim_utf_head_off};
 use core::ptr;
 
-#[unsafe(no_mangle)]
 pub(super) extern "C" fn reovim_path_head_length(flags: u32) -> i32 {
     if flags & WINDOWS != 0 { 3 } else { 1 }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_path_previous_separator(
     base: *mut u8,
     position: *mut *mut u8,
@@ -39,7 +37,6 @@ pub(super) unsafe extern "C" fn reovim_path_previous_separator(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_path_unique(
     candidate: *const u8,
     paths: &GArray,
@@ -68,7 +65,6 @@ pub(super) unsafe extern "C" fn reovim_path_unique(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_path_cutoff(
     name: *mut u8,
     dirs: &GArray,
@@ -102,8 +98,7 @@ pub(super) unsafe extern "C" fn reovim_path_cutoff(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_path_try_shorten(
+pub(super) unsafe extern "C" fn reovim_path_try_shorten(
     path: *mut u8,
     flags: u32,
     alpha: Alpha,
@@ -124,7 +119,6 @@ unsafe extern "C" fn reovim_path_try_shorten(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_path_expand_option(
     cwd: *const u8,
     mut option: *mut u8,

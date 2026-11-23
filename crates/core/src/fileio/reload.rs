@@ -18,10 +18,7 @@ use crate::{
             self,
             lifecycle::{self, LifecycleHost},
         },
-        undo::{
-            self, UndoHost,
-            save::{self, SaveHost},
-        },
+        undo::{self, UndoHost, save},
         updates,
     },
     value::{
@@ -37,7 +34,6 @@ unsafe extern "C" {
     static reovim_storage_buffer_host: buffer::Host;
     static reovim_storage_change_host: ChangeHost;
     static reovim_storage_undo_host: UndoHost;
-    static reovim_storage_undo_save_host: SaveHost;
     static reovim_storage_lifecycle_host: LifecycleHost;
     static reovim_cursor_host: CursorHost;
     static reovim_scroll_host: ScrollHost;
@@ -101,7 +97,7 @@ impl ReloadHost {
                     lines(*current) + 1,
                     0,
                     true,
-                    &raw const reovim_storage_undo_save_host,
+                    &raw const crate::storage::undo::retired::reovim_storage_undo_save_host,
                 );
                 flags |= 0x20; // READ_KEEP_UNDO
             }

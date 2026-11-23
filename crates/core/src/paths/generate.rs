@@ -19,14 +19,52 @@ type Shell =
 #[repr(C)]
 pub(super) struct GenerateHost {
     pub(super) tree: *const TreeHost,
-    local_path: unsafe extern "C" fn() -> *mut u8,
-    buffer_file: unsafe extern "C" fn() -> *const u8,
-    path: *const *mut u8,
-    cdpath: *const *mut u8,
-    cmp: Compare,
-    expand_env: unsafe extern "C-unwind" fn(*mut u8, bool) -> *mut u8,
-    special: *const u8,
-    shell: Option<Shell>,
+    pub(super) local_path: unsafe extern "C" fn() -> *mut u8,
+    pub(super) buffer_file: unsafe extern "C" fn() -> *const u8,
+    pub(super) path: *const *mut u8,
+    pub(super) cdpath: *const *mut u8,
+    pub(super) cmp: Compare,
+    pub(super) expand_env: unsafe extern "C-unwind" fn(*mut u8, bool) -> *mut u8,
+    pub(super) special: *const u8,
+    pub(super) shell: Option<Shell>,
+}
+
+const K_OPT_PATH: i32 = 217;
+const K_OPT_CDPATH: i32 = 33;
+
+#[inline]
+unsafe fn option_str(host: &GenerateHost, opt_idx: i32) -> *mut u8 {
+    unsafe {
+        let options = &*(*(*(*host.tree).expand).compare).options;
+        let opt = (options.option)(opt_idx);
+        let varp = *(opt
+            .cast::<u8>()
+            .add(options.option_var)
+            .cast::<*const *mut u8>());
+        *varp
+    }
+}
+
+#[inline]
+unsafe fn path_opt(host: &GenerateHost) -> *mut u8 {
+    unsafe {
+        if !host.path.is_null() {
+            *host.path
+        } else {
+            option_str(host, K_OPT_PATH)
+        }
+    }
+}
+
+#[inline]
+unsafe fn cdpath_opt(host: &GenerateHost) -> *mut u8 {
+    unsafe {
+        if !host.cdpath.is_null() {
+            *host.cdpath
+        } else {
+            option_str(host, K_OPT_CDPATH)
+        }
+    }
 }
 static RECURSIVE: AtomicBool = AtomicBool::new(false);
 const NOTFOUND: i32 = 0x04;
@@ -37,7 +75,6 @@ const EMPTYOK: i32 = 0x8000;
 const NOTENV: i32 = 0x10000;
 const CDPATH: i32 = 0x20000;
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C-unwind" fn reovim_path_generate(
     count: i32,
     patterns: *mut *mut u8,
@@ -53,7 +90,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_generate(
         let wild = &*expand.wild;
         let alloc = (*wild.resolve).allocation;
         let local = (host.local_path)();
-        let option = if *local == 0 { *host.path } else { local };
+        let option = if *local == 0 { path_opt(host) } else { local };
         let shell = |flags| {
             host.shell
                 .map_or(0, |f| f(count, patterns, num, files, flags))
@@ -139,8 +176,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_generate(
                             flags,
                             platform,
                             (host.local_path)(),
-                            *host.path,
-                            *host.cdpath,
+                            path_opt(host),
+                            cdpath_opt(host),
                             (host.buffer_file)(),
                             expand,
                         );

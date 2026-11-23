@@ -16,13 +16,13 @@ pub(super) struct FileId {
 type Stat = unsafe extern "C" fn(*const u8, *mut FileId) -> bool;
 #[repr(C)]
 pub(super) struct IdentityHost {
-    resolve: *const ResolveHost,
-    mbyte: *const MbyteHost,
-    breaks: Break,
-    stat: Stat,
-    lstat: Stat,
-    expand: unsafe extern "C" fn(*mut u8, *mut u8, i32) -> usize,
-    compare: *const CompareHost,
+    pub(super) resolve: *const ResolveHost,
+    pub(super) mbyte: *const MbyteHost,
+    pub(super) breaks: Break,
+    pub(super) stat: Stat,
+    pub(super) lstat: Stat,
+    pub(super) expand: unsafe extern "C" fn(*mut u8, *mut u8, i32) -> usize,
+    pub(super) compare: *const CompareHost,
     pub(super) scan: unsafe extern "C" fn(*mut c_void, *const u8) -> bool,
     pub(super) next: unsafe extern "C" fn(*mut c_void) -> *const u8,
     pub(super) close: unsafe extern "C" fn(*mut c_void),
@@ -41,8 +41,7 @@ unsafe fn prefix_identity(name: *mut u8, end: usize, stat: Stat) -> Option<FileI
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_path_full_compare(
+pub(super) unsafe extern "C" fn reovim_path_full_compare(
     a: *mut u8,
     b: *const u8,
     check_name: bool,
@@ -83,8 +82,7 @@ unsafe extern "C" fn reovim_path_full_compare(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_path_fix_case(
+pub(super) unsafe extern "C" fn reovim_path_fix_case(
     name: *mut u8,
     candidate: *mut u8,
     directory: *mut c_void,
