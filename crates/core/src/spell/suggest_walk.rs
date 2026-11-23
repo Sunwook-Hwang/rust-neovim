@@ -8,6 +8,7 @@ use super::suggest_score;
 use super::suggest_sound::{self, LangP};
 use crate::garray::GArray;
 use core::{ffi::CStr, mem, ptr};
+use std::time::{Duration, Instant};
 
 const MAXWLEN: usize = 254;
 const WF_REGION: i32 = 0x01;
@@ -246,6 +247,7 @@ unsafe fn trie_walk(
     lp: *mut LangP,
     fword: *mut u8,
     soundfold: bool,
+    mut record_state: impl FnMut(i32),
 ) {
     unsafe {
         let find = &*h.find;
@@ -388,6 +390,7 @@ unsafe fn trie_walk(
 
                             // Always past NUL bytes now.
                             let was = (*sp).state;
+                            record_state((*sp).state);
                             (*sp).state = STATE_ENDNUL;
                             (*sp).save_badflags = (*su).badflags as u8;
 
@@ -432,6 +435,7 @@ unsafe fn trie_walk(
 
                         if i32::from((*sp).curi) > len || at(byts, arridx) != 0 {
                             // Past bytes in node and/or past NUL bytes.
+                            record_state((*sp).state);
                             (*sp).state = STATE_ENDNUL;
                             (*sp).save_badflags = (*su).badflags as u8;
                             break 'again;
@@ -847,6 +851,7 @@ unsafe fn trie_walk(
                                     go_deeper!(newscore);
                                     // Save things to be restored at STATE_SPLITUNDO.
                                     (*sp).save_badflags = (*su).badflags as u8;
+                                    record_state((*sp).state);
                                     (*sp).state = STATE_SPLITUNDO;
 
                                     depth += 1;
@@ -916,6 +921,7 @@ unsafe fn trie_walk(
                                         byts = pbyts;
                                         idxs = pidxs;
                                         (*sp).prefixdepth = PFD_PREFIXTREE;
+                                        record_state((*sp).state);
                                         (*sp).state = STATE_NOPREFIX;
                                     }
                                 }
@@ -928,6 +934,7 @@ unsafe fn trie_walk(
                         (*su).badflags = i32::from((*sp).save_badflags);
 
                         // Continue looking for NUL bytes.
+                        record_state((*sp).state);
                         (*sp).state = STATE_START;
 
                         // In case we went into the prefix tree.
@@ -940,9 +947,11 @@ unsafe fn trie_walk(
                         (*su).badflags = i32::from((*sp).save_badflags);
                         if *fword.add(usize::from((*sp).fidx)) == 0 && (*sp).tcharlen == 0 {
                             // The badword ends, can't use STATE_PLAIN.
+                            record_state((*sp).state);
                             (*sp).state = STATE_DEL;
                             break 'again;
                         }
+                        record_state((*sp).state);
                         (*sp).state = STATE_PLAIN;
                         state = STATE_PLAIN;
                         continue 'again;
@@ -955,6 +964,7 @@ unsafe fn trie_walk(
                         if i32::from((*sp).curi) > at(byts, arridx) {
                             // Done all bytes at this node, do next state. When still at
                             // already changed bytes skip the other tricks.
+                            record_state((*sp).state);
                             (*sp).state = if (*sp).fidx >= (*sp).fidxtry {
                                 STATE_DEL
                             } else {
@@ -1071,10 +1081,12 @@ unsafe fn trie_walk(
                         // When past the first byte of a multi-byte char don't try
                         // delete/insert/swap a character.
                         if (*sp).tcharlen > 0 {
+                            record_state((*sp).state);
                             (*sp).state = STATE_FINAL;
                             break 'again;
                         }
                         // Try skipping one character in the bad word (delete it).
+                        record_state((*sp).state);
                         (*sp).state = STATE_INS_PREP;
                         (*sp).curi = 1;
                         let fcur = fword.add(usize::from((*sp).fidx));
@@ -1117,6 +1129,7 @@ unsafe fn trie_walk(
                         if (*sp).flags & TSF_DIDDEL != 0 {
                             // If we just deleted a byte then inserting won't make sense, a
                             // substitute is always cheaper.
+                            record_state((*sp).state);
                             (*sp).state = STATE_SWAP;
                             break 'again;
                         }
@@ -1126,11 +1139,13 @@ unsafe fn trie_walk(
                         loop {
                             if i32::from((*sp).curi) > at(byts, n) {
                                 // Only NUL bytes at this node, go to next state.
+                                record_state((*sp).state);
                                 (*sp).state = STATE_SWAP;
                                 break;
                             }
                             if at(byts, n + i32::from((*sp).curi)) != 0 {
                                 // Found a byte to insert.
+                                record_state((*sp).state);
                                 (*sp).state = STATE_INS;
                                 break;
                             }
@@ -1143,6 +1158,7 @@ unsafe fn trie_walk(
                         let mut n = (*sp).arridx;
                         if i32::from((*sp).curi) > at(byts, n) {
                             // Done all bytes at this node, go to next state.
+                            record_state((*sp).state);
                             (*sp).state = STATE_SWAP;
                             break 'again;
                         }
@@ -1203,6 +1219,7 @@ unsafe fn trie_walk(
                         let p = fword.add(usize::from((*sp).fidx));
                         if *p == 0 {
                             // End of word, can't swap or replace.
+                            record_state((*sp).state);
                             (*sp).state = STATE_FINAL;
                             break 'again;
                         }
@@ -1210,6 +1227,7 @@ unsafe fn trie_walk(
                         // Don't swap if the first character is not a word character.
                         // SWAP3 etc. also don't make sense then.
                         if !soundfold && !(h.iswordp)(p) {
+                            record_state((*sp).state);
                             (*sp).state = STATE_REP_INI;
                             break 'again;
                         }
@@ -1227,6 +1245,7 @@ unsafe fn trie_walk(
 
                         // When the second character is NUL we can't swap.
                         if c2 == 0 {
+                            record_state((*sp).state);
                             (*sp).state = STATE_REP_INI;
                             break 'again;
                         }
@@ -1234,11 +1253,13 @@ unsafe fn trie_walk(
                         // When characters are identical, swap won't do anything.
                         // Also get here if the second char is not a word character.
                         if c == c2 {
+                            record_state((*sp).state);
                             (*sp).state = STATE_SWAP3;
                             break 'again;
                         }
                         if try_deeper!(SCORE_SWAP) {
                             go_deeper!(SCORE_SWAP);
+                            record_state((*sp).state);
                             (*sp).state = STATE_UNSWAP;
                             depth += 1;
                             let fl = (h.char2len)(c2);
@@ -1248,6 +1269,7 @@ unsafe fn trie_walk(
                                 (i32::from((*sp).fidx) + n + fl) as u8;
                         } else {
                             // If this swap doesn't work then SWAP3 won't either.
+                            record_state((*sp).state);
                             (*sp).state = STATE_REP_INI;
                         }
                     }
@@ -1287,11 +1309,13 @@ unsafe fn trie_walk(
                         // Also get here when the third character is not a word character.
                         // Second character may any char: "a.b" -> "b.a"
                         if c == c3 || c3 == 0 {
+                            record_state((*sp).state);
                             (*sp).state = STATE_REP_INI;
                             break 'again;
                         }
                         if try_deeper!(SCORE_SWAP3) {
                             go_deeper!(SCORE_SWAP3);
+                            record_state((*sp).state);
                             (*sp).state = STATE_UNSWAP3;
                             depth += 1;
                             let tl = (h.char2len)(c3);
@@ -1301,6 +1325,7 @@ unsafe fn trie_walk(
                             (*stack.add(depth as usize)).fidxtry =
                                 (i32::from((*sp).fidx) + n + fl + tl) as u8;
                         } else {
+                            record_state((*sp).state);
                             (*sp).state = STATE_REP_INI;
                         }
                     }
@@ -1321,6 +1346,7 @@ unsafe fn trie_walk(
                         if !soundfold && !(h.iswordp)(p) {
                             // Middle char is not a word char, skip the rotate. First and
                             // third char were already checked at swap and swap3.
+                            record_state((*sp).state);
                             (*sp).state = STATE_REP_INI;
                             break 'again;
                         }
@@ -1329,6 +1355,7 @@ unsafe fn trie_walk(
                         // here, it's changed back afterwards at STATE_UNROT3L.
                         if try_deeper!(SCORE_SWAP3) {
                             go_deeper!(SCORE_SWAP3);
+                            record_state((*sp).state);
                             (*sp).state = STATE_UNROT3L;
                             depth += 1;
                             p = fword.add(usize::from((*sp).fidx));
@@ -1341,6 +1368,7 @@ unsafe fn trie_walk(
                             (*stack.add(depth as usize)).fidxtry =
                                 (i32::from((*sp).fidx) + n + fl) as u8;
                         } else {
+                            record_state((*sp).state);
                             (*sp).state = STATE_REP_INI;
                         }
                     }
@@ -1359,6 +1387,7 @@ unsafe fn trie_walk(
                         // it's changed back afterwards at STATE_UNROT3R.
                         if try_deeper!(SCORE_SWAP3) {
                             go_deeper!(SCORE_SWAP3);
+                            record_state((*sp).state);
                             (*sp).state = STATE_UNROT3R;
                             depth += 1;
                             p = fword.add(usize::from((*sp).fidx));
@@ -1371,6 +1400,7 @@ unsafe fn trie_walk(
                             (*stack.add(depth as usize)).fidxtry =
                                 (i32::from((*sp).fidx) + n + tl) as u8;
                         } else {
+                            record_state((*sp).state);
                             (*sp).state = STATE_REP_INI;
                         }
                     }
@@ -1399,6 +1429,7 @@ unsafe fn trie_walk(
                             || (*sp).score + SCORE_REP >= (*su).maxscore
                             || (*sp).fidx < (*sp).fidxtry
                         {
+                            record_state((*sp).state);
                             (*sp).state = STATE_FINAL;
                             break 'again;
                         }
@@ -1413,10 +1444,12 @@ unsafe fn trie_walk(
                         };
 
                         if (*sp).curi < 0 {
+                            record_state((*sp).state);
                             (*sp).state = STATE_FINAL;
                             break 'again;
                         }
 
+                        record_state((*sp).state);
                         (*sp).state = STATE_REP;
                         state = STATE_REP;
                         continue 'again;
@@ -1445,6 +1478,7 @@ unsafe fn trie_walk(
                             if strn_equal(from, p, strlen(from)) && try_deeper!(SCORE_REP) {
                                 go_deeper!(SCORE_REP);
                                 // Need to undo this afterwards.
+                                record_state((*sp).state);
                                 (*sp).state = STATE_REP_UNDO;
 
                                 // Change the "from" to the "to" string.
@@ -1465,6 +1499,7 @@ unsafe fn trie_walk(
 
                         if i32::from((*sp).curi) >= (*gap).len && (*sp).state == STATE_REP {
                             // No (more) matches.
+                            record_state((*sp).state);
                             (*sp).state = STATE_FINAL;
                         }
                     }
@@ -1486,6 +1521,7 @@ unsafe fn trie_walk(
                             repextra -= tl as i32 - fl as i32;
                         }
                         ptr::copy(from, p, fl);
+                        record_state((*sp).state);
                         (*sp).state = STATE_REP;
                     }
 
@@ -1528,5 +1564,71 @@ pub unsafe extern "C-unwind" fn reovim_spell_sugwalk(
     soundfold: bool,
     host: *const WalkHost,
 ) {
-    unsafe { trie_walk(&*host, su, lp, fword, soundfold) }
+    unsafe { trie_walk(&*host, su, lp, fword, soundfold, |_| {}) }
+}
+
+/// Instrument the same state transitions as SUGGEST_PROFILE in the native walk.
+/// The ordinary walk specializes its callback to a no-op.
+///
+/// # Safety
+/// The pointers must satisfy the same requirements as [`reovim_spell_sugwalk`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_spell_sugwalk_profiled(
+    su: *mut SugInfo,
+    lp: *mut LangP,
+    fword: *mut u8,
+    soundfold: bool,
+    host: *const WalkHost,
+) {
+    let mut profile = SuggestProfile::new();
+    unsafe {
+        trie_walk(&*host, su, lp, fword, soundfold, |state| {
+            profile.store(state)
+        })
+    };
+    // Losing optional diagnostic output must not interrupt spelling suggestions.
+    let _ = profile.report(if soundfold {
+        "soundalike"
+    } else {
+        "try_change"
+    });
+}
+
+struct SuggestProfile {
+    current: Instant,
+    total: Instant,
+    states: [(Duration, u64); STATE_FINAL as usize + 1],
+}
+
+impl SuggestProfile {
+    fn new() -> Self {
+        Self {
+            states: [(Duration::ZERO, 0); STATE_FINAL as usize + 1],
+            current: Instant::now(),
+            total: Instant::now(),
+        }
+    }
+
+    fn store(&mut self, state: i32) {
+        let (time, count) = &mut self.states[state as usize];
+        *time += self.current.elapsed();
+        *count += 1;
+        self.current = Instant::now();
+    }
+
+    fn report(&self, name: &str) -> std::io::Result<()> {
+        use std::io::{BufWriter, Write};
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("suggestprof")?;
+        let elapsed = self.total.elapsed().as_secs_f64();
+        let mut out = BufWriter::new(file);
+        writeln!(out, "-----------------------")?;
+        writeln!(out, "{name}: {elapsed:10.6}")?;
+        for (i, (time, count)) in self.states.iter().enumerate() {
+            writeln!(out, "{i}: {:10.6} ({count})", time.as_secs_f64())?;
+        }
+        out.flush()
+    }
 }

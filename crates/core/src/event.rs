@@ -1,6 +1,7 @@
 //! Event ownership and scheduling kernels. Native callers retain the C ABI.
 pub mod libuv_proc;
 pub mod libuv_proc_host;
+pub mod lifecycle;
 pub mod loop_state;
 pub mod multiqueue;
 pub mod packer;

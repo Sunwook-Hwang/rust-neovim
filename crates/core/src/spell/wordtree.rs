@@ -28,6 +28,8 @@ pub struct Node {
     pub(super) affix: u8,
     pub(super) flags: u16,
     pub(super) region: i16,
+    // In SPELL_PRINTTREE builds C uses this otherwise unused tail padding.
+    pub(super) number: i32,
 }
 #[repr(C)]
 pub struct WordTreeHost {
@@ -59,6 +61,7 @@ pub struct WordTreeHost {
     pub free_count: usize,
     pub msg_count: usize,
     pub verbose_flag: usize,
+    pub(super) debug: *const super::tree_debug::TreeDebug,
 }
 unsafe extern "C" {
     fn strcmp(a: *const u8, b: *const u8) -> i32;
@@ -101,7 +104,7 @@ pub(super) unsafe fn room(h: &WordTreeHost, spin: *mut c_void, len: usize, align
 unsafe fn node_new(h: &WordTreeHost, spin: *mut c_void) -> *mut Node {
     unsafe {
         let first: *mut *mut Node = at(spin, h.first_free);
-        if (*first).is_null() {
+        let node: *mut Node = if (*first).is_null() {
             room(h, spin, mem::size_of::<Node>(), true).cast()
         } else {
             let n = *first;
@@ -109,7 +112,13 @@ unsafe fn node_new(h: &WordTreeHost, spin: *mut c_void) -> *mut Node {
             ptr::write_bytes(n, 0, 1);
             *at::<i32>(spin, h.free_count) -= 1;
             n
+        };
+        if let Some(debug) = h.debug.as_ref() {
+            let sequence = at::<i32>(spin, debug.sequence);
+            *sequence += 1;
+            (*node).number = *sequence;
         }
+        node
     }
 }
 unsafe fn node_free(h: &WordTreeHost, spin: *mut c_void, n: *mut Node) {
@@ -251,7 +260,7 @@ pub(super) unsafe fn compress(
         hashtab::reovim_hash_init(ht.as_mut_ptr());
         let mut tot = 0;
         let n = compress_node(h, spin, (*root).sibling, ht.as_mut_ptr(), &mut tot);
-        if *at::<i32>(spin, h.verbose_flag) != 0 || *h.verbose > 2 {
+        if !h.debug.is_null() || *at::<i32>(spin, h.verbose_flag) != 0 || *h.verbose > 2 {
             let perc = if tot > 1_000_000 {
                 (tot - n) / (tot / 100)
             } else if tot == 0 {
@@ -260,6 +269,9 @@ pub(super) unsafe fn compress(
                 (tot - n) * 100 / tot
             };
             (h.compressed)(spin, name, n, tot, i64::from(perc));
+        }
+        if let Some(debug) = h.debug.as_ref() {
+            debug.print_tree((*root).sibling);
         }
         (h.hash_clear)(ht.as_mut_ptr());
     }
@@ -364,6 +376,10 @@ pub(super) unsafe fn add_word(
             prev = ptr::addr_of_mut!((*node).child);
             node = *prev;
             i += 1;
+        }
+        if let Some(debug) = h.debug.as_ref() {
+            (debug.added)(word);
+            debug.print_tree((*root).sibling);
         }
         *at::<i32>(spin, h.msg_count) += 1;
         let cnt: *mut i32 = at(spin, h.compress_cnt);
