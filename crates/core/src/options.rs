@@ -1117,6 +1117,7 @@ export!(reovim_did_set_option_listflag, (value:*const u8, allowed:*const u8, buf
     ptr::null()
 });
 export!(reovim_check_illegal_path_names, (value:*const u8, flags:u32) -> bool, h, {
+    if flags & ((1 << 17) | (1 << 21)) == 0 { return false; }
     let filename = if *h.secure != 0 { b"/\\*?[|;&<>\r\n".as_slice() } else { b"/\\*?[<>\r\n".as_slice() };
     bytes(value).iter().any(|character|
         (flags & (1 << 17) != 0 && filename.contains(character))
