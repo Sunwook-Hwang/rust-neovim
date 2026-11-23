@@ -1290,9 +1290,24 @@ export!(reovim_did_set_comments, (args:*mut OptionSet) -> *const u8, h, {
         if previous == 0 { error = c"E524: Missing colon".as_ptr().cast(); }
         else if matches!(*text, b',' | 0) { error = c"E525: Zero length string".as_ptr().cast(); }
         if !error.is_null() { return error; }
-        while *text != 0 && *text != b',' {
+        for _ in 0..12 {
+            if matches!(*text, 0 | b',') { break; }
             if *text == b'\\' && *text.add(1) != 0 { text = text.add(1); }
             text = text.add(1);
+        }
+        if !matches!(*text, 0 | b',') {
+            let comma = crate::text_unicode::reovim_text_strchr(text, i32::from(b','));
+            if comma.is_null() { return ptr::null(); }
+            let mut escaped = comma;
+            while escaped > text && *escaped.sub(1) == b'\\' { escaped = escaped.sub(1); }
+            text = comma;
+            if comma.offset_from(escaped) % 2 != 0 {
+                text = comma.add(1);
+                while *text != 0 && *text != b',' {
+                    if *text == b'\\' && *text.add(1) != 0 { text = text.add(1); }
+                    text = text.add(1);
+                }
+            }
         }
         if *text == b',' { text = text.add(1); }
         while *text == b' ' { text = text.add(1); }
