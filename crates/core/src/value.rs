@@ -1813,6 +1813,8 @@ pub mod indent_options;
 
 pub mod textformat;
 
+pub mod normal_mode;
+
 pub mod operators;
 
 pub mod cindent;
