@@ -38,15 +38,15 @@ unsafe fn with_request<T>(f: impl FnOnce(*mut c_void) -> T) -> T {
 
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
-struct Stat {
+pub(crate) struct Stat {
     device: u64,
-    mode: u64,
+    pub(crate) mode: u64,
     links: u64,
     uid: u64,
     gid: u64,
     special_device: u64,
     inode: u64,
-    size: u64,
+    pub(crate) size: u64,
     block_size: u64,
     blocks: u64,
     flags: u64,
@@ -62,6 +62,12 @@ struct FileId {
 }
 
 impl Stat {
+    // libuv's uv_timespec_t uses C long, which is 32 bits on Windows.
+    #[allow(clippy::unnecessary_cast)]
+    pub(crate) fn modified_time(&self) -> (i64, i64) {
+        (self.times[1][0] as i64, self.times[1][1] as i64)
+    }
+
     fn id(&self) -> FileId {
         FileId {
             inode: self.inode,
@@ -152,7 +158,7 @@ unsafe fn fileinfo(query: Query, out: *mut Stat) -> bool {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_fileinfo(path: *const u8, out: *mut Stat) -> bool {
+pub(crate) unsafe extern "C" fn reovim_os_fileinfo(path: *const u8, out: *mut Stat) -> bool {
     unsafe { fileinfo(Query::Path(path), out) }
 }
 #[unsafe(no_mangle)]

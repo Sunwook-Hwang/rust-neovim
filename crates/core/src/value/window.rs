@@ -4417,7 +4417,9 @@ pub(crate) use frame::{
 pub(crate) use frame::reovim_buf_set_changedtick;
 pub(crate) use frame::{reovim_win_size_restore, reovim_win_size_save};
 
-pub(crate) use frame::{reovim_buf_open_scratch, reovim_bufref_valid, reovim_close_buffer};
+pub(crate) use frame::{
+    reovim_buf_contents_changed, reovim_buf_open_scratch, reovim_bufref_valid, reovim_close_buffer,
+};
 pub(crate) use frame::{reovim_win_close, reovim_win_goto, reovim_win_move_after};
 
 pub(crate) use frame::{reovim_buflist_findfmark, reovim_buflist_setfpos, reovim_otherfile_buf};

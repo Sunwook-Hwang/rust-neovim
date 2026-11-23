@@ -6,6 +6,7 @@ pub(crate) mod patterns;
 mod read_support;
 mod reload;
 mod stdio;
+mod timestamps;
 
 #[unsafe(no_mangle)]
 extern "C" fn reovim_fileio_time_differs(
