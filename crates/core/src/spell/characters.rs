@@ -223,9 +223,9 @@ unsafe fn no_spell(h: &CharacterHost, w: *mut c_void) -> bool {
 }
 unsafe fn cat_line(_h: &CharacterHost, buf: *mut u8, line: *mut u8, max: i32) {
     unsafe {
-        let mut p = text::reovim_text_skipwhite(line);
-        while !text_unicode::reovim_text_strchr(c"*#/\"\t".as_ptr().cast(), (*p).into()).is_null() {
-            p = text::reovim_text_skipwhite(p.add(1));
+        let mut p = line;
+        while matches!(*p, b' ' | b'\t' | b'*' | b'#' | b'/' | b'"') {
+            p = p.add(1);
         }
         if *p == 0 {
             return;
