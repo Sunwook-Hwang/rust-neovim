@@ -1792,6 +1792,8 @@ pub mod indent_options;
 
 pub mod textformat;
 
+pub mod operators;
+
 pub mod cindent;
 
 pub mod textobject;
