@@ -1,4 +1,5 @@
 //! Normal mode commands (normal.c).
+mod command_index;
 use crate::value::mbyte::Position;
 use core::ffi::{c_char, c_void};
 use core::ptr;
