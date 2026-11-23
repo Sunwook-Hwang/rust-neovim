@@ -570,9 +570,9 @@ unsafe fn grid_put_linebuf(
     h: &Host,
 ) {
     unsafe {
-        assert!(row >= 0 && row < (*g).rows);
+        debug_assert!(row >= 0 && row < (*g).rows);
         end = end.min((*g).cols);
-        if (*g).chars.is_null() || row >= (*g).rows || coloff >= (*g).cols {
+        if (*g).chars.is_null() || row < 0 || row >= (*g).rows || coloff >= (*g).cols {
             return;
         }
         let invalid = g != h.default && grid_invalid_row(g, row) && col == 0;
