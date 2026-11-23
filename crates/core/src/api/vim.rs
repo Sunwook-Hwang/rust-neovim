@@ -151,14 +151,6 @@ pub struct Host {
     pub buffer_action: i32,
     pub buffer_first: i32,
     pub runtime_flags: [i32; 2],
-    pub runtime_path: unsafe extern "C" fn(
-        *const u8,
-        i32,
-        unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool,
-        *mut c_void,
-    ) -> i32,
-    pub runtime_inspect: unsafe extern "C" fn(*mut Arena) -> Array,
-    pub runtime_named: unsafe extern "C" fn(bool, Array, bool, *mut Arena) -> Array,
     pub source: unsafe extern "C" fn(*const u8, bool, i32, *mut i32) -> i32,
     pub source_none: i32,
     pub lib_dir: unsafe extern "C" fn() -> *mut u8,
@@ -210,25 +202,25 @@ pub struct Host {
 unsafe fn read<T: Copy>(p: *mut c_void, offset: usize) -> T {
     unsafe { p.byte_add(offset).cast::<T>().read() }
 }
-fn integer(n: i64) -> Object {
+pub(crate) fn integer(n: i64) -> Object {
     Object {
         kind: 2,
         data: ApiData { integer: n },
     }
 }
-fn boolean(b: bool) -> Object {
+pub(crate) fn boolean(b: bool) -> Object {
     Object {
         kind: 1,
         data: ApiData { boolean: b },
     }
 }
-fn string(s: String) -> Object {
+pub(crate) fn string(s: String) -> Object {
     Object {
         kind: 4,
         data: ApiData { string: s },
     }
 }
-fn dictionary(d: Dict) -> Object {
+pub(crate) fn dictionary(d: Dict) -> Object {
     Object {
         kind: 6,
         data: ApiData { dict: d },
@@ -246,14 +238,14 @@ unsafe fn cstring(p: *const u8) -> String {
         }
     }
 }
-unsafe fn append(a: &mut Array, o: Object) {
+pub(crate) unsafe fn append(a: &mut Array, o: Object) {
     unsafe {
         assert!(a.size < a.capacity);
         a.items.add(a.size).write(o);
         a.size += 1;
     }
 }
-unsafe fn put(d: &mut Dict, key: &'static CStr, o: Object) {
+pub(crate) unsafe fn put(d: &mut Dict, key: &'static CStr, o: Object) {
     unsafe {
         assert!(d.size < d.capacity);
         d.items.add(d.size).write(Pair {
@@ -1418,9 +1410,9 @@ unsafe fn runtime_file(
         let flags = h.runtime_flags[0] | if all { h.runtime_flags[1] } else { 0 };
         let mut saved = mem::zeroed();
         helpers::reovim_api_try_enter(h.helpers, &mut saved);
-        (h.runtime_path)(
+        crate::runtime::reovim_do_in_runtimepath(
             if name.size == 0 {
-                c"".as_ptr().cast()
+                c"".as_ptr().cast_mut().cast()
             } else {
                 name.data
             },
@@ -1435,8 +1427,8 @@ unsafe fn runtime_file(
 unsafe fn runtime_paths(h: &Host, arena: *mut Arena, err: *mut Error) -> Array {
     unsafe { runtime_file(h, helpers::empty_string(), true, arena, err) }
 }
-unsafe fn runtime_inspect(h: &Host, arena: *mut Arena) -> Array {
-    unsafe { (h.runtime_inspect)(arena) }
+unsafe fn runtime_inspect(_: &Host, arena: *mut Arena) -> Array {
+    unsafe { crate::runtime::named::reovim_runtime_inspect(arena) }
 }
 unsafe fn lib_dir(h: &Host) -> String {
     unsafe { cstring((h.lib_dir)()) }
@@ -1454,7 +1446,8 @@ unsafe fn runtime_named(
             validation(h, err, b"'do_source' used in fast callback");
             return helpers::empty_array();
         }
-        let out = (h.runtime_named)((*opts).is_lua, patterns, all, arena);
+        let out =
+            crate::runtime::named::reovim_runtime_get_named((*opts).is_lua, patterns, all, arena);
         if (*opts).do_source {
             for i in 0..out.size {
                 (h.source)(
@@ -2887,9 +2880,6 @@ pub unsafe extern "C" fn reovim_api_vim_layout(out: *mut usize, capacity: usize)
         mem::offset_of!(Host, buffer_action),
         mem::offset_of!(Host, buffer_first),
         mem::offset_of!(Host, runtime_flags),
-        mem::offset_of!(Host, runtime_path),
-        mem::offset_of!(Host, runtime_inspect),
-        mem::offset_of!(Host, runtime_named),
         mem::offset_of!(Host, source),
         mem::offset_of!(Host, source_none),
         mem::offset_of!(Host, lib_dir),

@@ -682,7 +682,11 @@ pub unsafe extern "C-unwind" fn reovim_handle_did_throw(host: *const NormalComma
             }
             _ => {}
         }
-        (h.estack_push)(id(h, 22), (*exception).throw_name, (*exception).throw_line);
+        crate::runtime::reovim_estack_push(
+            id(h, 22),
+            (*exception).throw_name,
+            (*exception).throw_line,
+        );
         let stack_len = (*(*h.lines).stack).len;
         (*(*primitive.current).cast::<crate::ex_eval::lifecycle::Exception>()).throw_name =
             ptr::null_mut();
@@ -709,6 +713,6 @@ pub unsafe extern "C-unwind" fn reovim_handle_did_throw(host: *const NormalComma
         }
         reovim_xfree((file.sourcing_name)().cast_mut().cast(), allocation);
         (h.estack_check)(stack_len);
-        (h.estack_pop)();
+        crate::runtime::reovim_estack_pop();
     }
 }

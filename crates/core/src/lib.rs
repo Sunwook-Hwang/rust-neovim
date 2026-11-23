@@ -141,6 +141,7 @@ pub mod decoration;
 
 pub mod highlight_group;
 
+mod runtime;
 pub mod screen;
 
 pub mod ui;

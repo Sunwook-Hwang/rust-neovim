@@ -5,6 +5,8 @@ mod expand;
 mod file_search;
 mod generate;
 mod identity;
+mod native;
+pub use native::NativePathHost;
 mod resolve;
 mod search;
 mod tree;

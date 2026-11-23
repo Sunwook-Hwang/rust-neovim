@@ -186,7 +186,7 @@ unsafe extern "C" fn reovim_path_save_absolute(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_path_fix_name(
+pub(super) unsafe extern "C" fn reovim_path_fix_name(
     name: *const u8,
     flags: u32,
     host: &ResolveHost,

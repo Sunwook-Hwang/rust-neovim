@@ -247,7 +247,7 @@ unsafe fn accessible(path: *const u8, mode: i32) -> bool {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_file_is_readable(path: *const u8) -> bool {
+pub(crate) unsafe extern "C" fn reovim_os_file_is_readable(path: *const u8) -> bool {
     unsafe { accessible(path, reovim_fs_modes.read_mode) }
 }
 #[unsafe(no_mangle)]

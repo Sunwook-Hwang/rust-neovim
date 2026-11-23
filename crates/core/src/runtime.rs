@@ -1,0 +1,263 @@
+//! Vimscript sourcing and function frames share the editor execution stack.
+mod build;
+mod cache;
+mod insert;
+pub(crate) mod named;
+mod pack;
+mod search;
+mod source;
+use crate::{
+    allocation::{AllocationHost, reovim_xmemdupz, reovim_xstrdup},
+    garray::{ArrayHost, GArray, reovim_ga_grow},
+    options::{field, load},
+    value::{
+        self, List, Payload, Value, ValueHost,
+        expression::evaluator::{parser::ScriptContext, provider::StackEntry},
+    },
+};
+pub(crate) use cache::reovim_runtime_search_path_validate;
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+pub(crate) use source::reovim_do_in_runtimepath;
+#[repr(C)]
+struct Fields {
+    name: usize,
+    expanded: usize,
+    name_length: usize,
+    function_context: usize,
+    autocmd_context: usize,
+    script_name: usize,
+}
+unsafe extern "C" {
+    static reovim_runtime_stack_fields: Fields;
+    static reovim_array_host: ArrayHost;
+    static reovim_allocation_host: AllocationHost;
+    static reovim_value_host: ValueHost;
+    static mut exestack: GArray;
+    static script_items: GArray;
+    fn get_scriptname(context: ScriptContext, should_free: *mut bool) -> *mut u8;
+}
+
+unsafe fn push(kind: i32, name: *mut u8, line: i32, reserve: i32) -> *mut StackEntry {
+    unsafe {
+        reovim_ga_grow(&raw const reovim_array_host, &raw mut exestack, reserve);
+        let slot = exestack
+            .data
+            .cast::<StackEntry>()
+            .add(exestack.len as usize);
+        slot.write(StackEntry {
+            line,
+            name,
+            kind,
+            info: ptr::null_mut(),
+        });
+        exestack.len += 1;
+        slot
+    }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_estack_init() {
+    unsafe {
+        push(0, ptr::null_mut(), 0, 10);
+    }
+}
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn reovim_estack_push(
+    kind: i32,
+    name: *mut u8,
+    line: i32,
+) -> *mut StackEntry {
+    unsafe { push(kind, name, line, 1) }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_estack_push_ufunc(function: *mut c_void, line: i32) {
+    unsafe {
+        let h = &reovim_runtime_stack_fields;
+        let expanded = load::<*mut u8>(function, h.expanded);
+        let entry = push(
+            2,
+            if expanded.is_null() {
+                field(function, h.name)
+            } else {
+                expanded
+            },
+            line,
+            1,
+        );
+        (*entry).info = function;
+    }
+}
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn reovim_estack_pop() {
+    unsafe {
+        if exestack.len > 1 {
+            exestack.len -= 1;
+        }
+    }
+}
+
+unsafe fn context(entry: StackEntry) -> ScriptContext {
+    let h = unsafe { &reovim_runtime_stack_fields };
+    unsafe {
+        load(
+            entry.info,
+            if entry.kind == 2 {
+                h.function_context
+            } else {
+                h.autocmd_context
+            },
+        )
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_estack_sfile(which: i32) -> *mut u8 {
+    unsafe {
+        let entries =
+            core::slice::from_raw_parts(exestack.data.cast::<StackEntry>(), exestack.len as usize);
+        let last = entries.last().unwrap();
+        if which == 1 && last.kind != 2 {
+            return if last.name.is_null() {
+                ptr::null_mut()
+            } else {
+                reovim_xstrdup(last.name, &raw const reovim_allocation_host)
+            };
+        }
+        if which == 3 {
+            for &entry in entries.iter().rev() {
+                let name = match entry.kind {
+                    2 | 3 => {
+                        let sid = context(entry).id;
+                        if sid <= 0 {
+                            return ptr::null_mut();
+                        }
+                        let script = *script_items
+                            .data
+                            .cast::<*mut c_void>()
+                            .add(sid as usize - 1);
+                        load(script, reovim_runtime_stack_fields.script_name)
+                    }
+                    1 => entry.name,
+                    _ => continue,
+                };
+                return reovim_xstrdup(name, &raw const reovim_allocation_host);
+            }
+            return ptr::null_mut();
+        }
+        let mut text = Vec::new();
+        let mut previous = 1;
+        let mut named = false;
+        for (i, entry) in entries.iter().enumerate() {
+            if entry.name.is_null() {
+                continue;
+            }
+            named = true;
+            if previous != entry.kind {
+                match entry.kind {
+                    1 => text.extend_from_slice(b"script "),
+                    2 => text.extend_from_slice(b"function "),
+                    _ => {}
+                }
+                previous = entry.kind;
+            }
+            text.extend_from_slice(CStr::from_ptr(entry.name.cast()).to_bytes());
+            let bottom = i + 1 == entries.len();
+            if (!bottom || which == 2) && entry.line != 0 {
+                text.extend_from_slice(format!("[{}]", entry.line).as_bytes());
+            }
+            if !bottom {
+                text.extend_from_slice(b"..");
+            }
+        }
+        if !named {
+            return ptr::null_mut();
+        }
+        reovim_xmemdupz(
+            text.as_ptr().cast(),
+            text.len(),
+            &raw const reovim_allocation_host,
+        )
+        .cast()
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_stacktrace_push_item(
+    list: *mut List,
+    function: *mut c_void,
+    event: *const u8,
+    line: i32,
+    file: *const u8,
+) {
+    unsafe {
+        let v = &raw const reovim_value_host;
+        let d = value::reovim_tv_dict_alloc_lock(v, 2);
+        if !function.is_null() {
+            let h = &reovim_runtime_stack_fields;
+            value::reovim_tv_dict_add_func(
+                v,
+                d,
+                c"funcref".as_ptr().cast(),
+                7,
+                field(function, h.name),
+                load(function, h.name_length),
+            );
+        }
+        if !event.is_null() {
+            value::reovim_tv_dict_add_str_len(v, d, c"event".as_ptr().cast(), 5, event, -1);
+        }
+        value::reovim_tv_dict_add_nr(v, d, c"lnum".as_ptr().cast(), 4, i64::from(line));
+        value::reovim_tv_dict_add_str_len(v, d, c"filepath".as_ptr().cast(), 8, file, -1);
+        let tv = Value {
+            kind: 5,
+            lock: 1,
+            data: Payload { dict: d },
+        };
+        value::reovim_tv_list_append_tv(v, list, &tv);
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_stacktrace_create() -> *mut List {
+    unsafe {
+        let list = value::reovim_tv_list_alloc(&raw const reovim_value_host, exestack.len as isize);
+        let mut idx = 0;
+        while idx < exestack.len {
+            let entry = *exestack.data.cast::<StackEntry>().add(idx as usize);
+            match entry.kind {
+                1 => reovim_stacktrace_push_item(
+                    list,
+                    ptr::null_mut(),
+                    ptr::null(),
+                    entry.line,
+                    entry.name,
+                ),
+                2 | 3 => {
+                    let ctx = context(entry);
+                    let path = if ctx.id > 0 {
+                        get_scriptname(ctx, ptr::null_mut())
+                    } else {
+                        c"".as_ptr().cast_mut().cast()
+                    };
+                    let (function, event) = if entry.kind == 2 {
+                        (entry.info, ptr::null_mut())
+                    } else {
+                        (ptr::null_mut(), entry.name)
+                    };
+                    reovim_stacktrace_push_item(list, function, event, entry.line + ctx.line, path);
+                }
+                _ => {}
+            }
+            idx += 1;
+        }
+        list
+    }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_f_getstacktrace(result: *mut Value) {
+    unsafe {
+        value::headers::reovim_header_list_result(result, reovim_stacktrace_create());
+    }
+}

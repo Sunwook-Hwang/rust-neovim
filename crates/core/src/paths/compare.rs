@@ -121,7 +121,7 @@ unsafe extern "C" fn reovim_path_same_directory(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_path_with_extension(
+pub(super) unsafe extern "C" fn reovim_path_with_extension(
     name: *const u8,
     extension: *const u8,
     host: &CompareHost,

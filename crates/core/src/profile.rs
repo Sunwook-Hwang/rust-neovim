@@ -509,7 +509,7 @@ pub unsafe extern "C" fn reovim_profile_child_exit(time: *mut u64, host: *const 
 }
 
 mod startup;
-pub(crate) use startup::{StartupHost, reovim_startup_finish};
+pub(crate) use startup::{StartupHost, reovim_startup_finish, reovim_startup_message};
 
 #[repr(C)]
 pub struct ResetHost {

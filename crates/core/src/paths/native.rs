@@ -1,0 +1,109 @@
+//! Path operations using the running editor's platform, options and allocator.
+use super::compare::{CompareHost, reovim_path_with_extension};
+use super::directory::reovim_path_add_separator;
+use super::generate::{GenerateHost, reovim_path_generate};
+use super::resolve::ResolveHost;
+use super::wildcard::reovim_path_free_wild;
+
+#[repr(C)]
+pub struct NativePathHost {
+    platform: u32,
+    resolve: *const ResolveHost,
+    compare: *const CompareHost,
+    generate: *const GenerateHost,
+}
+
+impl NativePathHost {
+    pub(crate) unsafe fn fix_name(&self, name: *const u8) -> *mut u8 {
+        unsafe { super::resolve::reovim_path_fix_name(name, self.platform, &*self.resolve) }
+    }
+
+    pub(crate) unsafe fn fnamecmp(&self, first: *const u8, second: *const u8) -> i32 {
+        unsafe {
+            super::compare::reovim_path_fnamecmp(first, second, self.platform, &*self.compare)
+        }
+    }
+
+    // Output storage and names follow gen_expand_wildcards/FreeWild ownership.
+    #[unsafe(export_name = "reovim_native_gen_expand_wildcards")]
+    pub(crate) unsafe extern "C-unwind" fn gen_expand_wildcards(
+        &self,
+        count: i32,
+        patterns: *mut *mut u8,
+        num: *mut i32,
+        files: *mut *mut *mut u8,
+        flags: i32,
+    ) -> i32 {
+        unsafe {
+            reovim_path_generate(
+                count,
+                patterns,
+                num,
+                files,
+                flags,
+                self.platform,
+                &*self.generate,
+            )
+        }
+    }
+
+    #[unsafe(export_name = "reovim_native_free_wild")]
+    pub(crate) unsafe extern "C" fn free_wild(&self, count: i32, files: *mut *mut u8) {
+        unsafe { reovim_path_free_wild(count, files, (*self.resolve).allocation) }
+    }
+
+    #[unsafe(export_name = "reovim_native_path_with_extension")]
+    pub(crate) unsafe extern "C" fn path_with_extension(
+        &self,
+        path: *const u8,
+        extension: *const u8,
+    ) -> bool {
+        unsafe { reovim_path_with_extension(path, extension, &*self.compare) }
+    }
+
+    #[unsafe(export_name = "reovim_native_add_pathsep")]
+    pub(crate) unsafe extern "C" fn add_pathsep(&self, path: *mut u8) -> bool {
+        unsafe {
+            let resolve = &*self.resolve;
+            reovim_path_add_separator(path, resolve.maxpath, self.platform, *resolve.pathsep as _)
+        }
+    }
+    pub(crate) fn is_separator(&self, byte: u8) -> bool {
+        super::reovim_path_separator(i32::from(byte), self.platform, false)
+    }
+    pub(crate) unsafe fn past_head(&self, path: *const u8) -> *mut u8 {
+        unsafe { super::reovim_path_past_head(path, self.platform, (*self.compare).alpha) }
+    }
+    pub(crate) fn is_separator_no_colon(&self, byte: u8) -> bool {
+        super::reovim_path_separator(i32::from(byte), self.platform, true)
+    }
+    pub(crate) unsafe fn character_len(&self, path: *const u8) -> usize {
+        unsafe {
+            let compare = &*self.compare;
+            let mb = &*(*compare.options).mbyte;
+            crate::grapheme::reovim_cluster_len(
+                path,
+                0,
+                false,
+                compare.breaks,
+                *mb.arabic != 0 && *mb.bidi == 0,
+            ) as usize
+        }
+    }
+    pub(crate) unsafe fn fnamencmp(&self, a: *const u8, b: *const u8, n: usize) -> i32 {
+        unsafe { super::compare::reovim_path_fnamencmp(a, b, n, self.platform, &*self.compare) }
+    }
+    pub(crate) unsafe fn concat_fnames(&self, a: *const u8, b: *const u8) -> *mut u8 {
+        unsafe {
+            let host = &*self.resolve;
+            super::directory::reovim_path_concat(
+                a,
+                b,
+                true,
+                self.platform,
+                *host.pathsep as _,
+                host.allocation,
+            )
+        }
+    }
+}

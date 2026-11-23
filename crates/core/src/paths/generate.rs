@@ -17,7 +17,7 @@ use core::{
 type Shell =
     unsafe extern "C-unwind" fn(i32, *mut *mut u8, *mut i32, *mut *mut *mut u8, i32) -> i32;
 #[repr(C)]
-struct GenerateHost {
+pub(super) struct GenerateHost {
     tree: *const TreeHost,
     local_path: unsafe extern "C" fn() -> *mut u8,
     buffer_file: unsafe extern "C" fn() -> *const u8,
@@ -38,7 +38,7 @@ const NOTENV: i32 = 0x10000;
 const CDPATH: i32 = 0x20000;
 
 #[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_path_generate(
+pub(super) unsafe extern "C-unwind" fn reovim_path_generate(
     count: i32,
     patterns: *mut *mut u8,
     num: *mut i32,

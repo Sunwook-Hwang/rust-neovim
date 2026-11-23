@@ -129,7 +129,6 @@ pub struct RuntimeHost {
     luv_thread: unsafe extern "C-unwind" fn(*mut State),
     windows: bool,
     main_thread_current: unsafe extern "C-unwind" fn() -> bool,
-    validate_runtime: unsafe extern "C-unwind" fn(),
     active: *mut *mut State,
     set_thread_callbacks: unsafe extern "C-unwind" fn(),
     record_main_thread: unsafe extern "C-unwind" fn(),
@@ -153,7 +152,6 @@ pub struct RuntimeHost {
     widget_names: *const *const u8,
     refresh_cmdheight: *mut bool,
     add_ui: unsafe extern "C-unwind" fn(u32, i32, *mut bool),
-    named_runtime: unsafe extern "C-unwind" fn(bool, ApiArray, bool) -> ApiArray,
     warn_ref_leaks: unsafe extern "C-unwind" fn(i32),
     plain_lua_error: unsafe extern "C-unwind" fn(*const u8, *const u8),
     exit_process: unsafe extern "C-unwind" fn(i32) -> !,
@@ -972,7 +970,6 @@ crate::foundations::layout!(
         luv_thread,
         windows,
         main_thread_current,
-        validate_runtime,
         active,
         set_thread_callbacks,
         record_main_thread,
@@ -996,7 +993,6 @@ crate::foundations::layout!(
         widget_names,
         refresh_cmdheight,
         add_ui,
-        named_runtime,
         warn_ref_leaks,
         plain_lua_error,
         exit_process,
@@ -1895,7 +1891,7 @@ runtime!(reovim_lua_state_init,(h,state:*mut State)->bool,{
 });
 runtime!(reovim_lua_init_state,(h,thread:bool)->*mut State,{
     if !*h.script && (h.main_thread_current)() {
-        (h.validate_runtime)();
+        crate::runtime::reovim_runtime_search_path_validate();
     }
     let state = luaL_newstate();
     luaL_openlibs(state);
@@ -2120,7 +2116,7 @@ runtime!(reovim_lua_thread_runtime,(h,state:*mut State)->i32,{
         lua_concat(state, 2);
         return lua_error(state);
     }
-    let result = (h.named_runtime)(is_lua, pattern, all);
+    let result = crate::runtime::named::reovim_runtime_get_named_thread(is_lua, pattern, all);
     reovim_lua_push_array(state, result, 1, c);
     (c.free_array)(result);
     (c.free_array)(pattern);
