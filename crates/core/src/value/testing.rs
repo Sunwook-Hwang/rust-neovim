@@ -1,5 +1,6 @@
 //! Vimscript assertions retain Native diagnostics and reentrant command state.
 use super::*;
+mod retired;
 #[repr(C)]
 pub struct TestingHost {
     values: *const ValueHost,

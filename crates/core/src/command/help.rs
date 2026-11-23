@@ -1,4 +1,5 @@
 //! Help subjects, windows and translated tag generation.
+mod retired;
 use super::{
     navigation::NavigationHost,
     ranges::{Exarg, RangeHost},

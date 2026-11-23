@@ -1,6 +1,7 @@
 //! User-command lookup and completion context, borrowing Native parser storage.
 use super::registry::{Command, RegistryHost};
 use super::*;
+pub mod usercmd_retired;
 #[repr(C)]
 pub struct ContextHost {
     pub registry: *const RegistryHost,
