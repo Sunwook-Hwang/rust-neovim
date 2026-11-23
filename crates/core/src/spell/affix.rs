@@ -1510,7 +1510,6 @@ pub(super) unsafe fn read(h: &AffixHost, spin: *mut c_void, fname: *const u8) ->
 
 /// # Safety
 /// Arguments and Host satisfy the pinned Native affix reader contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_affix_read(
     spin: *mut c_void,
     fname: *const u8,
@@ -1520,7 +1519,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_affix_read(
 }
 /// # Safety
 /// `items` holds at least `mincount + 1` strings when `itemcnt > mincount`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_affix_is_rule(
     items: *const *mut u8,
     itemcnt: i32,
@@ -1531,7 +1529,6 @@ pub unsafe extern "C" fn reovim_spell_affix_is_rule(
 }
 /// # Safety
 /// The records are live affix records and Host is the Native affix Host.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_affix_process_flags(
     affile: *mut AffFile,
     entry: *mut AffEntry,
@@ -1541,13 +1538,11 @@ pub unsafe extern "C" fn reovim_spell_affix_process_flags(
 }
 /// # Safety
 /// `s` is a NUL-terminated string.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_affix_info_item(s: *const u8) -> bool {
     unsafe { info_item(s) }
 }
 /// # Safety
 /// Strings are NUL-terminated and Host is the Native affix Host.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_affix_item_flag(
     flagtype: i32,
     item: *mut u8,
@@ -1559,7 +1554,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_affix_item_flag(
 }
 /// # Safety
 /// `pp` points to a NUL-terminated string cursor.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_affix_get_item(
     flagtype: i32,
     pp: *mut *mut u8,
@@ -1569,7 +1563,6 @@ pub unsafe extern "C" fn reovim_spell_affix_get_item(
 }
 /// # Safety
 /// Arguments and Host satisfy the pinned Native affix reader contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_affix_compflags(
     spin: *mut c_void,
     aff: *mut AffFile,
@@ -1580,13 +1573,11 @@ pub unsafe extern "C" fn reovim_spell_affix_compflags(
 }
 /// # Safety
 /// `spin` is a live `spellinfo_T`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_affix_renumber(spin: *mut c_void, host: *const AffixHost) {
     unsafe { renumber(&*host, spin) }
 }
 /// # Safety
 /// `afflist` is a NUL-terminated flag list.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_affix_in_list(
     flagtype: i32,
     afflist: *mut u8,
@@ -1597,7 +1588,6 @@ pub unsafe extern "C" fn reovim_spell_affix_in_list(
 }
 /// # Safety
 /// `name` is a NUL-terminated string.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_affix_check_number(
     spinval: i32,
     affval: i32,
@@ -1608,7 +1598,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_affix_check_number(
 }
 /// # Safety
 /// `affval` and `name` are NUL-terminated strings; `spinval` may be NULL.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_affix_check_string(
     spinval: *const u8,
     affval: *const u8,
@@ -1619,13 +1608,11 @@ pub unsafe extern "C-unwind" fn reovim_spell_affix_check_string(
 }
 /// # Safety
 /// Each argument is NULL or a NUL-terminated string.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_affix_str_equal(s1: *const u8, s2: *const u8) -> bool {
     unsafe { str_equal(s1, s2) }
 }
 /// # Safety
 /// Arguments and Host satisfy the pinned Native affix reader contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_affix_add_fromto(
     spin: *mut c_void,
     gap: *mut GArray,
@@ -1637,13 +1624,11 @@ pub unsafe extern "C" fn reovim_spell_affix_add_fromto(
 }
 /// # Safety
 /// `s` is a NUL-terminated string.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_affix_sal_bool(s: *const u8) -> bool {
     unsafe { sal_bool(s) }
 }
 /// # Safety
 /// `aff` is a record returned by the affix reader.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_affix_free(aff: *mut AffFile, host: *const AffixHost) {
     unsafe { free_aff(&*host, aff) }
 }

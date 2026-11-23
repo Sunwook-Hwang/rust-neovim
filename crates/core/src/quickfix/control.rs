@@ -420,7 +420,7 @@ unsafe fn get(h: &ControlHost, list: *mut List, n: i32, dir: i32, index: *mut i3
 macro_rules! export{($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Borrowed Native state and arguments satisfy the original Quickfix controller contract.
- #[unsafe(no_mangle)]#[allow(clippy::too_many_arguments)]
+ #[allow(clippy::too_many_arguments)]
  pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const ControlHost)->$ret{unsafe{$kernel(&*host,$($arg,)*)}}
 };}
 export!(reovim_qf_initialize,initialize,(stack:*mut Stack,index:i32,file:*const u8,buffer:*mut c_void,value:*mut Value,format:*mut u8,new:bool,first:i32,last:i32,title:*const u8,encoding:*mut u8)->i32);

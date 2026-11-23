@@ -295,7 +295,7 @@ unsafe fn view(h: &NavigationHost, split: bool) {
 macro_rules! export {($name:ident,$inner:ident,($($a:ident:$t:ty),*))=>{
 /// # Safety
 /// Native Ex ranges, live lists, windows and message state satisfy their original contracts.
-#[unsafe(no_mangle)] pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const NavigationHost){unsafe {$inner(&*host,$($a),*)}}
+ pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const NavigationHost){unsafe {$inner(&*host,$($a),*)}}
 };}
 export!(reovim_qf_history_message,history_message,(s:*mut Stack,index:i32,lead:*const u8));
 export!(reovim_qf_history,history,(e:*mut Exarg));

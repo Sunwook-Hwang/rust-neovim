@@ -242,7 +242,7 @@ unsafe fn copy(h: &MatchHost, s: *mut State, out: *mut *mut *mut u8) -> i32 {
 macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
 /// # Safety
 /// Native borrowed lines, match state, packed records and caller-owned result obey original lifetimes.
-#[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const MatchHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+#[allow(dead_code)] pub(crate) unsafe extern "C" fn $name($($arg:$ty,)*host:*const MatchHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
 };}
 export!(reovim_tag_parse_candidate,parse,(state:*mut State,tag:*mut Pointers,arguments:*mut MatchArgs,info:*mut SearchInfo)->i32);
 export!(reovim_tag_match_candidate,matches,(state:*mut State,tag:*mut Pointers,arguments:*mut MatchArgs)->bool);

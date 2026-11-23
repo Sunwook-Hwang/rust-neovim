@@ -161,7 +161,7 @@ unsafe fn adjust(
 macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
 /// # Safety
 /// Live Native window/buffer fields and Quickfix chains satisfy the original contracts.
-#[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const ControlHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const ControlHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
 };}
 export!(reovim_qf_sync_parent,sync_parent,(w:*mut c_void)->());
 export!(reovim_qf_sync_reference,sync_reference,(w:*mut c_void)->());
@@ -171,7 +171,6 @@ export!(reovim_qf_valid_id,valid,(w:*mut c_void,id:u32)->bool);
 export!(reovim_qf_adjust,adjust,(b:*mut c_void,w:*mut c_void,first:i32,last:i32,amount:i32,after:i32)->bool);
 /// # Safety
 /// Window and history stack are live and retain the original allocation/update services.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_resize_location(
     w: *mut c_void,
     n: i32,

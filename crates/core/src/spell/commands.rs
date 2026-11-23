@@ -148,13 +148,11 @@ unsafe fn ex_mkspell(h: &CommandHost, eap: *mut c_void) {
 
 /// # Safety
 /// Host is the Native spell command Host.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_command_check_msm(host: *const CommandHost) -> i32 {
     unsafe { check_msm(&*host) }
 }
 /// # Safety
 /// `fname` is a NUL-terminated file name.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_command_reload_one(
     fname: *const u8,
     added_word: bool,
@@ -164,7 +162,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_command_reload_one(
 }
 /// # Safety
 /// `eap` is a live `exarg_T`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_command_ex_spell(
     eap: *mut c_void,
     host: *const CommandHost,
@@ -173,7 +170,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_command_ex_spell(
 }
 /// # Safety
 /// `eap` is a live `exarg_T`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_command_ex_mkspell(
     eap: *mut c_void,
     host: *const CommandHost,

@@ -511,13 +511,12 @@ unsafe fn valid_file(h: &CharacterHost, value: *const u8) -> bool {
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Native supplies audited field offsets, live options and original byte-string bounds.
-#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const CharacterHost)->$r{unsafe{$inner(&*host,$($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const CharacterHost)->$r{unsafe{$inner(&*host,$($a),*)}}
 };}
 export!(reovim_spell_character_type,character_type,(c:i32)->i32);
 export!(reovim_spell_camel,camel,(s:*mut u8,w:*mut c_void,r:*mut bool)->*mut u8);
 /// # Safety
 /// Flags obey the Native spelling bit layout.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_valid_case(word: i32, tree: i32) -> bool {
     valid_case(word, tree)
 }

@@ -199,7 +199,6 @@ pub(super) unsafe fn make_table(h: &SugTableHost, spin: *mut c_void) -> i32 {
 
 /// # Safety
 /// `byts` and `idxs` are the arrays of one compressed word tree of `byts_len` entries.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_sug_count_words(
     byts: *const u8,
     byts_len: i32,
@@ -210,19 +209,16 @@ pub unsafe extern "C" fn reovim_spell_sug_count_words(
 }
 /// # Safety
 /// `node` is NULL or a live word-tree node.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_sug_clear_flags(node: *mut Node) {
     unsafe { clear_flags(node) }
 }
 /// # Safety
 /// `node` is NULL or a live word-tree node.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_sug_clear_node(node: *mut Node) {
     unsafe { clear(node) }
 }
 /// # Safety
 /// `spin` is a live `spellinfo_T` with a case-folded tree.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_sug_make_table(
     spin: *mut c_void,
     host: *const SugTableHost,
@@ -231,7 +227,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_sug_make_table(
 }
 /// # Safety
 /// `gap` is a byte growarray and `node` NULL or a live word-tree node.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_sug_fill_table(
     spin: *mut c_void,
     node: *mut Node,
@@ -243,7 +238,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_sug_fill_table(
 }
 /// # Safety
 /// `buf` has room for four bytes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_sug_offset_bytes(nr: i32, buf: *mut u8) -> i32 {
     unsafe { offset_bytes(nr, buf) }
 }

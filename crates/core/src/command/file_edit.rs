@@ -536,7 +536,7 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
             }
             if got_options
                 && *field::<i32>(*r.window, 16, h) != 0
-                && *(*crate::host_tables::option()).spell_language(*r.window) != 0
+                && *crate::spell::retired::window_spelllang(*r.window) != 0
             {
                 (h.parse_spell)(*r.window);
             }

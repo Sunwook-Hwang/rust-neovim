@@ -358,7 +358,7 @@ unsafe fn file(
 macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
 /// # Safety
 /// Native search state, owned records,FILE and expansion frame retain their original callback lifetimes.
-#[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const CollectHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+#[allow(dead_code)] pub(crate) unsafe extern "C" fn $name($($arg:$ty,)*host:*const CollectHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
 };}
 export!(reovim_tag_add_match,add,(state:*mut State,tag:*mut Pointers,arguments:*mut MatchArgs,buffer_file:*mut u8,hash:*mut usize,frame:*mut c_void)->());
 export!(reovim_tag_collect_file,all,(state:*mut State,arguments:*mut MatchArgs,buffer_file:*mut u8,frame:*mut c_void)->());

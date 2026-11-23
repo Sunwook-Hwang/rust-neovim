@@ -264,7 +264,7 @@ unsafe fn advance(h: &ResultHost, length: i32) {
 macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
 /// # Safety
 /// Packed records, mutable field delimiters, canonical containers and expansion frame retain Native lifetimes.
-#[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const ResultHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+#[allow(dead_code)] pub(crate) unsafe extern "C" fn $name($($arg:$ty,)*host:*const ResultHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
 };}
 export!(reovim_tag_expand,expand,(names:bool,pattern:*mut u8,count:*mut i32,output:*mut *mut *mut u8,frame:*mut c_void)->i32);
 export!(reovim_tag_add_field,field,(dict:*mut Dict,key:*const u8,start:*const u8,end:*const u8)->i32);

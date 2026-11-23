@@ -953,7 +953,6 @@ pub(super) unsafe fn read_words(h: &WordFileHost, spin: *mut c_void, fname: *con
 
 /// # Safety
 /// Arguments and Host satisfy the pinned Native dictionary reader contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_wordfile_read_dic(
     spin: *mut c_void,
     fname: *const u8,
@@ -964,7 +963,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_wordfile_read_dic(
 }
 /// # Safety
 /// `affile` is a live affix record and `afflist` a NUL-terminated flag list.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_wordfile_affix_flags(
     affile: *mut AffFile,
     afflist: *mut u8,
@@ -974,7 +972,6 @@ pub unsafe extern "C" fn reovim_spell_wordfile_affix_flags(
 }
 /// # Safety
 /// `store_afflist` has room for every ID in `afflist` plus a NUL.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_wordfile_pfxlist(
     affile: *mut AffFile,
     afflist: *mut u8,
@@ -985,7 +982,6 @@ pub unsafe extern "C" fn reovim_spell_wordfile_pfxlist(
 }
 /// # Safety
 /// `store_afflist` has room for every ID in `afflist` plus a NUL.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_wordfile_compflags(
     affile: *mut AffFile,
     afflist: *mut u8,
@@ -998,7 +994,6 @@ pub unsafe extern "C" fn reovim_spell_wordfile_compflags(
 }
 /// # Safety
 /// Arguments and Host satisfy the pinned Native dictionary reader contract.
-#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C-unwind" fn reovim_spell_wordfile_aff_word(
     spin: *mut c_void,
@@ -1021,7 +1016,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_wordfile_aff_word(
 }
 /// # Safety
 /// Arguments and Host satisfy the pinned Native word-list reader contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_wordfile_read_words(
     spin: *mut c_void,
     fname: *const u8,

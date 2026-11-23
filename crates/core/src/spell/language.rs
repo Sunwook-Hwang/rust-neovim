@@ -51,11 +51,10 @@ struct Cookie {
 unsafe extern "C" {
     fn strcmp(a: *const u8, b: *const u8) -> i32;
     fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> i32;
-    static reovim_spell_language_host: LanguageHost;
 }
 
 pub(crate) unsafe fn host() -> *const LanguageHost {
-    &raw const reovim_spell_language_host
+    &raw const super::retired::reovim_spell_language_host
 }
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
@@ -633,7 +632,7 @@ unsafe fn compile(h: &LanguageHost, syn: *mut c_void) -> *const u8 {
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Native supplies live language/window records and the original callback ownership contracts.
-#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const LanguageHost)->$r{unsafe{$inner(&*host,$($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const LanguageHost)->$r{unsafe{$inner(&*host,$($a),*)}}
 };}
 export!(reovim_spell_language_load,load,(p:*mut u8)->());
 export!(reovim_spell_language_callback,callback,(n:i32,p:*mut *mut u8,a:bool,s:*mut LoadState)->bool);
@@ -644,7 +643,7 @@ export!(reovim_spell_language_compile,compile,(s:*mut c_void)->*const u8);
 /// Native's immutable production language host and live window follow the parse contract.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_language_parse_direct(w: *mut c_void) -> *mut u8 {
-    unsafe { parse(&reovim_spell_language_host, w) }
+    unsafe { parse(&super::retired::reovim_spell_language_host, w) }
 }
 crate::foundations::layout!(
     reovim_spell_language_layout,

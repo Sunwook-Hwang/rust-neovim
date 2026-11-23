@@ -286,7 +286,6 @@ pub(super) unsafe fn make(h: &SugFileHost, spin: *mut c_void, wfname: *const u8)
 
 /// # Safety
 /// Arguments and Host satisfy the pinned Native suggestion-file builder contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_sugfile_make(
     spin: *mut c_void,
     wfname: *const u8,
@@ -296,7 +295,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_sugfile_make(
 }
 /// # Safety
 /// `slang` is a loaded language and `spin` a live `spellinfo_T`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_sugfile_fill_tree(
     spin: *mut c_void,
     slang: *mut Slang,
@@ -306,7 +304,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_sugfile_fill_tree(
 }
 /// # Safety
 /// `spin` holds the sound-folded tree and the word-number table.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_sugfile_write(
     spin: *mut c_void,
     fname: *const u8,
@@ -316,7 +313,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_sugfile_write(
 }
 /// # Safety
 /// `spin` is a live `spellinfo_T` and `text` a NUL-terminated message.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_sugfile_say(
     spin: *const c_void,
     text: *const u8,

@@ -643,7 +643,6 @@ pub(super) unsafe fn go_deeper(stack: *mut u8, depth: i32, score_add: i32) {
 
 /// # Safety
 /// Arguments and Host satisfy the pinned Native suggestion-list contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_suglist_add(
     su: *mut SugInfo,
     gap: *mut GArray,
@@ -664,7 +663,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_suglist_add(
 }
 /// # Safety
 /// `su` and `gap` are live records of the suggestion search.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_suglist_check(
     su: *mut SugInfo,
     gap: *mut GArray,
@@ -674,7 +672,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_suglist_check(
 }
 /// # Safety
 /// `word` is NUL-terminated.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_suglist_add_banned(
     su: *mut SugInfo,
     word: *const u8,
@@ -684,13 +681,11 @@ pub unsafe extern "C" fn reovim_spell_suglist_add_banned(
 }
 /// # Safety
 /// `su` is the live suggestion search record.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_suglist_rescore(su: *mut SugInfo, host: *const ListHost) {
     unsafe { rescore(&*host, su) }
 }
 /// # Safety
 /// `stp` is a suggestion of `su`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_suglist_rescore_one(
     su: *mut SugInfo,
     stp: *mut Suggest,
@@ -700,7 +695,6 @@ pub unsafe extern "C" fn reovim_spell_suglist_rescore_one(
 }
 /// # Safety
 /// `gap` holds `suggest_T` records.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_suglist_cleanup(
     gap: *mut GArray,
     maxscore: i32,
@@ -711,7 +705,6 @@ pub unsafe extern "C" fn reovim_spell_suglist_cleanup(
 }
 /// # Safety
 /// `su` is the live suggestion search record.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_suglist_find_cleanup(
     su: *mut SugInfo,
     host: *const ListHost,
@@ -720,7 +713,6 @@ pub unsafe extern "C" fn reovim_spell_suglist_find_cleanup(
 }
 /// # Safety
 /// `su` is the live suggestion search record.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_suglist_score_comp_sal(
     su: *mut SugInfo,
     host: *const ListHost,
@@ -729,7 +721,6 @@ pub unsafe extern "C" fn reovim_spell_suglist_score_comp_sal(
 }
 /// # Safety
 /// `su` is the live suggestion search record.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_suglist_score_combine(
     su: *mut SugInfo,
     host: *const ListHost,
@@ -738,7 +729,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_suglist_score_combine(
 }
 /// # Safety
 /// `stp` is a suggestion of `su` and `badsound` a NUL-terminated sound-folded word.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_suglist_sal_score(
     stp: *const Suggest,
     su: *mut SugInfo,
@@ -750,7 +740,6 @@ pub unsafe extern "C" fn reovim_spell_suglist_sal_score(
 }
 /// # Safety
 /// `stack` has room for entry `depth + 1`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_suglist_go_deeper(
     stack: *mut u8,
     depth: i32,

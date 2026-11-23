@@ -384,7 +384,7 @@ unsafe fn expand(h: &NavigationHost, _n: i32, pattern: *mut u8, matches: *mut *m
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Native supplies live editor state and preserves original callback and buffer contracts.
-#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const NavigationHost)->$r{unsafe{$inner(&*host,$($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const NavigationHost)->$r{unsafe{$inner(&*host,$($a),*)}}
 };}
 export!(reovim_spell_navigation_decor,decor_column,(w:*mut c_void,n:i32,d:*mut i32,c:i32)->i32);
 export!(reovim_spell_navigation_syntax,can_syntax,(w:*mut c_void,n:i32,c:i32)->bool);

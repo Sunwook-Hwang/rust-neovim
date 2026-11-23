@@ -1,11 +1,9 @@
 //! Lua spelling result assembly preserves the temporary Native window option.
 use super::*;
+use crate::spell::retired::{reovim_spell_character_host, reovim_spell_lookup_host};
 
 const HLF_COUNT: i32 = 76;
-
 unsafe extern "C-unwind" {
-    static reovim_spell_character_host: crate::spell::characters::CharacterHost;
-    static reovim_spell_lookup_host: crate::spell::lookup::LookupHost;
     fn luaL_error(state: *mut State, message: *const u8, ...) -> i32;
     fn luaL_argerror(state: *mut State, index: i32, message: *const u8) -> i32;
     fn luaL_register(state: *mut State, name: *const u8, functions: *const c_void);

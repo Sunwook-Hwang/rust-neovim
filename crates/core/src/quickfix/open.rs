@@ -382,7 +382,7 @@ unsafe fn open(h: &OpenHost, e: *mut Exarg) {
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Native windows, buffers, options and Quickfix lists obey their live-state contracts.
-#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const OpenHost)->$r{unsafe{$inner(&*host,$($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const OpenHost)->$r{unsafe{$inner(&*host,$($a),*)}}
 };}
 export!(reovim_qf_open_find_help,find_help,()->*mut c_void);
 export!(reovim_qf_open_find_normal,find_normal,()->*mut c_void);
@@ -394,12 +394,9 @@ export!(reovim_qf_open_file,open_file,(reference:*mut Stack)->i32);
 export!(reovim_qf_open_options,set_options,()->());
 export!(reovim_qf_open_new,open_new,(s:*mut Stack,height:i32)->i32);
 export!(reovim_qf_open,open,(e:*mut Exarg)->());
-unsafe extern "C" {
-    static reovim_quickfix_open_host: OpenHost;
-}
+use super::retired::reovim_quickfix_open_host;
 /// # Safety
 /// Native supplies a live Ex command and the canonical Quickfix owner.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_qf_open_native(e: *mut Exarg) {
     unsafe { open(&reovim_quickfix_open_host, e) }
 }

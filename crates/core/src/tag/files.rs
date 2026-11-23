@@ -160,7 +160,7 @@ macro_rules! export{
  ($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Native filename slices,expansion frame and host state obey original allocation/callback lifetimes.
- #[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const FileHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+ #[allow(dead_code)] pub(crate) unsafe extern "C" fn $name($($arg:$ty,)*host:*const FileHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
  };
 }
 export!(reovim_tag_expand_filename,expand,(filename:*mut u8,tag_file:*mut u8,do_expand:bool,frame:*mut c_void)->*mut u8);

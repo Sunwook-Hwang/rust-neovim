@@ -524,7 +524,7 @@ unsafe fn process(
 macro_rules! export{($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Arguments and borrowed host retain the corresponding Native Quickfix contracts.
- #[unsafe(no_mangle)]#[allow(clippy::too_many_arguments)]
+ #[allow(clippy::too_many_arguments)]
  pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const FlowHost)->$ret{unsafe{$kernel(&*host,$($arg,)*)}}
 };}
 export!(reovim_qf_push_directory,push,(name:*mut u8,slot:*mut *mut Directory,file:bool)->*mut u8);

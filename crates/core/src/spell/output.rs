@@ -661,7 +661,7 @@ unsafe fn replace(h: &OutputHost, _e: *mut Exarg) {
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Native records and callbacks follow the original dump,completion and edit ownership contracts.
-#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const OutputHost)->$r{unsafe{$inner(&*host,$($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const OutputHost)->$r{unsafe{$inner(&*host,$($a),*)}}
 };}
 export!(reovim_spell_output_replace,replace,(e:*mut Exarg)->());
 export!(reovim_spell_output_info,info,(e:*mut Exarg)->());

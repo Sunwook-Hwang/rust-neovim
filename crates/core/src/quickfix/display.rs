@@ -291,7 +291,7 @@ unsafe fn jump_message(
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*))=>{
 /// # Safety
 /// Native entries, scratch buffers, message state and live windows obey their original contracts.
-#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const DisplayHost){unsafe{$inner(&*host,$($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const DisplayHost){unsafe{$inner(&*host,$($a),*)}}
 };}
 export!(reovim_qf_display_entry,list_entry,(e:*mut Entry,index:i32,selected:bool));
 export!(reovim_qf_display_list,list,(e:*mut Exarg));

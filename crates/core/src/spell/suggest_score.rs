@@ -656,7 +656,6 @@ pub(super) unsafe fn edit_score_limit(
 
 /// # Safety
 /// `sp` is a live `trystate_T`, `compflags` has room for one more flag and a NUL.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_score_can_be_compound(
     sp: *const c_void,
     slang: *mut Slang,
@@ -668,7 +667,6 @@ pub unsafe extern "C" fn reovim_spell_score_can_be_compound(
 }
 /// # Safety
 /// `word` is NUL-terminated.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_score_wordcount_adj(
     slang: *mut Slang,
     score: i32,
@@ -680,7 +678,6 @@ pub unsafe extern "C" fn reovim_spell_score_wordcount_adj(
 }
 /// # Safety
 /// `word..end` is one readable text range.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_score_badword_captype(
     word: *const u8,
     end: *const u8,
@@ -690,13 +687,11 @@ pub unsafe extern "C" fn reovim_spell_score_badword_captype(
 }
 /// # Safety
 /// `*pp` points at an encoded word number.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_score_bytes2offset(pp: *mut *mut u8) -> i32 {
     unsafe { bytes2offset(pp) }
 }
 /// # Safety
 /// `slang` is a loaded language with MAP items.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_score_similar_chars(
     slang: *mut Slang,
     c1: i32,
@@ -707,7 +702,6 @@ pub unsafe extern "C" fn reovim_spell_score_similar_chars(
 }
 /// # Safety
 /// Both arguments are `suggest_T` records.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_score_compare(
     s1: *const u8,
     s2: *const u8,
@@ -717,7 +711,6 @@ pub unsafe extern "C" fn reovim_spell_score_compare(
 }
 /// # Safety
 /// Both arguments are NUL-terminated sound-folded words with the C slack after the NUL.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_score_soundalike(
     goodstart: *const u8,
     badstart: *const u8,
@@ -726,7 +719,6 @@ pub unsafe extern "C" fn reovim_spell_score_soundalike(
 }
 /// # Safety
 /// Both words are NUL-terminated and shorter than MAXWLEN characters.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_score_edit(
     slang: *mut Slang,
     badword: *const u8,
@@ -737,7 +729,6 @@ pub unsafe extern "C" fn reovim_spell_score_edit(
 }
 /// # Safety
 /// Both words are NUL-terminated and shorter than MAXWLEN characters.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_score_edit_limit(
     slang: *mut Slang,
     badword: *const u8,

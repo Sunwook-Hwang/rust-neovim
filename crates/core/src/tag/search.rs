@@ -206,8 +206,8 @@ unsafe fn find(
 }
 /// # Safety
 /// State and live buffer/tagfunc slots obey Native callback and restoration contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_tag_apply_function(
+#[allow(dead_code)]
+pub(crate) unsafe extern "C" fn reovim_tag_apply_function(
     state: *mut State,
     pattern: *mut u8,
     filename: *mut u8,
@@ -217,8 +217,7 @@ pub unsafe extern "C" fn reovim_tag_apply_function(
 }
 /// # Safety
 /// Pattern/result pointers and Native expansion frame retain caller ownership.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_tag_find(
+pub(crate) unsafe extern "C" fn reovim_tag_find(
     pattern: *mut u8,
     count: *mut i32,
     output: *mut *mut *mut u8,

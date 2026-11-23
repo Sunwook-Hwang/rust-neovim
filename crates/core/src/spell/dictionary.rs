@@ -550,7 +550,7 @@ unsafe fn reload(h: &DictionaryHost) {
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Native supplies live dictionary/window records and original allocation, regex and storage contracts.
-#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const DictionaryHost)->$r{unsafe{$inner(&*host,$($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const DictionaryHost)->$r{unsafe{$inner(&*host,$($a),*)}}
 };}
 export!(reovim_spell_dictionary_alloc,alloc,(p:*mut u8)->*mut Slang);
 export!(reovim_spell_dictionary_free,free,(p:*mut Slang)->());

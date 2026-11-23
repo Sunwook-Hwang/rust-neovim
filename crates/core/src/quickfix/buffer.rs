@@ -310,7 +310,7 @@ unsafe fn update(h: &BufferHost, s: *mut Stack, old: *mut Entry) {
 macro_rules! export{($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$func:ident)=>{
  /// # Safety
  /// Native supplies live metadata and services; mutable editor fields are reloaded after callbacks.
- #[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const BufferHost)->$ret{unsafe{$func(&*host,$($arg),*)}}
+ pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const BufferHost)->$ret{unsafe{$func(&*host,$($arg),*)}}
 };}
 export!(reovim_qf_buffer_title,(l:*const List)->(),set_title);
 export!(reovim_qf_buffer_goto,(w:*mut c_void,n:i32)->(),goto);
@@ -318,24 +318,19 @@ export!(reovim_qf_buffer_position,(s:*mut Stack,old:i32)->bool,position);
 export!(reovim_qf_buffer_titles,(s:*mut Stack)->(),titles);
 export!(reovim_qf_buffer_fill,(l:*mut List,b:*mut c_void,old:*mut Entry,win:i32)->(),fill);
 export!(reovim_qf_buffer_update,(s:*mut Stack,old:*mut Entry)->(),update);
-unsafe extern "C" {
-    static reovim_quickfix_buffer_host: BufferHost;
-}
+use super::retired::reovim_quickfix_buffer_host;
 /// # Safety
 /// Native supplies a live list and entry with the canonical buffer owner.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_buffer_update_native(s: *mut Stack, old: *mut Entry) {
     unsafe { update(&reovim_quickfix_buffer_host, s, old) }
 }
 /// # Safety
 /// Native supplies a live list with the canonical buffer owner.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_buffer_titles_native(s: *mut Stack) {
     unsafe { titles(&reovim_quickfix_buffer_host, s) }
 }
 /// # Safety
 /// Native supplies a live list and previous index with the canonical buffer owner.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_buffer_position_native(s: *mut Stack, old: i32) -> bool {
     unsafe { position(&reovim_quickfix_buffer_host, s, old) }
 }

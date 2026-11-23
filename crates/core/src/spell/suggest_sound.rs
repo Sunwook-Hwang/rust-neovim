@@ -503,13 +503,11 @@ pub(super) unsafe fn add_sound_suggest(
 
 /// # Safety
 /// Host is the Native sound-suggestion Host.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_sugsound_prep(host: *const SoundHost) {
     unsafe { prep(&*host) }
 }
 /// # Safety
 /// `su` is the live suggestion search record.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_sugsound_try(
     su: *mut SugInfo,
     host: *const SoundHost,
@@ -518,13 +516,11 @@ pub unsafe extern "C-unwind" fn reovim_spell_sugsound_try(
 }
 /// # Safety
 /// Host is the Native sound-suggestion Host.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_sugsound_finish(host: *const SoundHost) {
     unsafe { finish(&*host) }
 }
 /// # Safety
 /// `goodword` is a NUL-terminated sound-folded word found in the trie of `lp`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_sugsound_add(
     su: *mut SugInfo,
     goodword: *mut u8,
@@ -536,13 +532,11 @@ pub unsafe extern "C-unwind" fn reovim_spell_sugsound_add(
 }
 /// # Safety
 /// `slang` has a sound-folded trie and `word` is NUL-terminated.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_sugsound_find(slang: *const Slang, word: *const u8) -> i32 {
     unsafe { soundfold_find(slang, word) }
 }
 /// # Safety
 /// `fword` is NUL-terminated and `kword` has room for MAXWLEN bytes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_sugsound_keepcap(
     slang: *const Slang,
     fword: *const u8,

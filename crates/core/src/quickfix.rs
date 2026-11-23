@@ -17,6 +17,7 @@ pub mod open;
 pub mod parser;
 pub mod properties;
 pub mod render;
+pub mod retired;
 pub mod setters;
 pub mod vimgrep;
 pub mod window_state;
@@ -374,7 +375,7 @@ unsafe fn free_all(h: &Host, window: *mut c_void) {
 macro_rules! export {($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
 /// # Safety
 /// Native quickfix structures and their owned fields obey the original lifetime/refcount contract.
-#[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const Host)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const Host)->$ret{unsafe{$inner(&*host,$($arg),*)}}
 };}
 export!(reovim_qf_clear_directory,clear_directory,(slot:*mut *mut Directory)->());
 export!(reovim_qf_free_items,free_items,(list:*mut List)->());
@@ -394,61 +395,51 @@ export!(reovim_qf_free_all,free_all,(window:*mut c_void)->());
 
 /// # Safety
 /// The optional stack is a live Native quickfix stack.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_stack_empty(stack: *const Stack) -> bool {
     unsafe { stack.is_null() || (*stack).count <= 0 }
 }
 /// # Safety
 /// The optional list is a live Native quickfix list.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_list_empty(list: *const List) -> bool {
     unsafe { list.is_null() || (*list).count <= 0 }
 }
 /// # Safety
 /// The optional list is a live Native quickfix list.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_list_valid(list: *const List) -> bool {
     unsafe { !reovim_qf_list_empty(list) && !(*list).none_valid }
 }
 /// # Safety
 /// The index belongs to the stack's allocated history array.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_get_list(stack: *mut Stack, index: i32) -> *mut List {
     unsafe { get_list(stack, index) }
 }
 /// # Safety
 /// The current index belongs to the stack's allocated history array.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_current_list(stack: *mut Stack) -> *mut List {
     unsafe { get_list(stack, (*stack).current) }
 }
 /// # Safety
 /// The list remains live while its tick is updated.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_changed(list: *mut List) {
     unsafe { (*list).changed = (*list).changed.wrapping_add(1) }
 }
 /// # Safety
 /// The initialized history array is live for the duration of the lookup.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_id_index(stack: *const Stack, id: u32) -> i32 {
     unsafe { id_index(stack, id) }
 }
 /// # Safety
 /// The history's current index and initialized lists obey the Native contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_restore(stack: *mut Stack, id: u32) -> i32 {
     unsafe { restore(stack, id) }
 }
 /// # Safety
 /// The editor owns the busy counter on its single thread.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_increment_busy(host: *const Host) {
     unsafe { *(*host).busy += 1 }
 }
 /// # Safety
 /// Initialization is called once using the validated 'chistory' capacity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_init_stack(n: i32, host: *const Host) {
     unsafe {
         let h = &*host;
@@ -457,7 +448,6 @@ pub unsafe extern "C" fn reovim_qf_init_stack(n: i32, host: *const Host) {
 }
 /// # Safety
 /// The global quickfix stack has already been initialized.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_stack_buffer(host: *const Host) -> i32 {
     unsafe {
         let stack = *(*host).global;
@@ -467,7 +457,6 @@ pub unsafe extern "C" fn reovim_qf_stack_buffer(host: *const Host) -> i32 {
 }
 /// # Safety
 /// The initialized stack and validated capacity follow the Native resize contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_resize_global(n: i32, host: *const Host) {
     unsafe {
         let h = &*host;

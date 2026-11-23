@@ -276,8 +276,7 @@ unsafe fn run(
 }
 /// # Safety
 /// Callback arguments/return values obey Native reference counts and owned-record lifetimes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_tag_function(
+pub(crate) unsafe extern "C" fn reovim_tag_function(
     pat: *mut u8,
     ga: *mut GArray,
     count: *mut i32,

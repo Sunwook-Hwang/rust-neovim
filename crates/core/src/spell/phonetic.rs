@@ -364,7 +364,7 @@ unsafe fn eval(h: &DictionaryHost, word: *const u8) -> *mut u8 {
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Input dictionary/rule records and buffers obey the original Native spell contract.
-#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const DictionaryHost)->$r{unsafe{$inner(&*host,$($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const DictionaryHost)->$r{unsafe{$inner(&*host,$($a),*)}}
 };}
 export!(reovim_spell_phonetic_sofo,sofo,(p:*mut Slang,w:*const u8,r:*mut u8)->());
 export!(reovim_spell_phonetic_sal,sal,(p:*mut Slang,w:*const u8,r:*mut u8)->());

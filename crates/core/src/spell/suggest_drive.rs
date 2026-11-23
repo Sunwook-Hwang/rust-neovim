@@ -379,13 +379,11 @@ unsafe fn suggest_intern(h: &DriveHost, su: *mut SugInfo, interactive: bool) {
 
 /// # Safety
 /// Host is the Native suggestion driver Host.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_sugdrive_check_sps(host: *const DriveHost) -> i32 {
     unsafe { check_sps(&*host) }
 }
 /// # Safety
 /// `su` is the live suggestion search record and `expr` a NUL-terminated expression.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_expr(
     su: *mut SugInfo,
     expr: *mut u8,
@@ -395,7 +393,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_expr(
 }
 /// # Safety
 /// `su` is the live suggestion search record and `fname` a NUL-terminated name.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_file(
     su: *mut SugInfo,
     fname: *const u8,
@@ -405,7 +402,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_file(
 }
 /// # Safety
 /// `su` is the live suggestion search record.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_intern(
     su: *mut SugInfo,
     interactive: bool,
@@ -415,7 +411,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_intern(
 }
 /// # Safety
 /// `su` is the live suggestion search record.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_special(
     su: *mut SugInfo,
     host: *const DriveHost,
@@ -424,7 +419,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_special(
 }
 /// # Safety
 /// `su` is the live suggestion search record.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_change(
     su: *mut SugInfo,
     host: *const DriveHost,
@@ -670,7 +664,6 @@ unsafe fn suggest_list_of(
 }
 /// # Safety
 /// `badptr` is NUL-terminated text and `su` points at storage for a `suginfo_T`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_find(
     badptr: *mut u8,
     badlen: i32,
@@ -696,7 +689,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_find(
 }
 /// # Safety
 /// `gap` is an uninitialized `garray_T` and `word` NUL-terminated text.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_sugdrive_list(
     gap: *mut GArray,
     word: *mut u8,

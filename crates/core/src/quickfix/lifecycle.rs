@@ -216,7 +216,7 @@ unsafe fn mark(h: &LifecycleHost, id: i32) -> bool {
 macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
 /// # Safety
 /// Quickfix, window, value and GC state follow the original main-thread ownership contract.
-#[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const LifecycleHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const LifecycleHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
 };}
 export!(reovim_qf_location,location,(w:*mut c_void)->*mut Stack);
 export!(reovim_qf_set_location,set_location,(w:*mut c_void,s:*mut Stack)->());

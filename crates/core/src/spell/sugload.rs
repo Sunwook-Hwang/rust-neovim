@@ -158,7 +158,6 @@ unsafe fn load(h: &SugLoadHost) {
 }
 /// # Safety
 /// Host is the Native suggestion loader Host.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_sugload_files(host: *const SugLoadHost) {
     unsafe { load(&*host) }
 }

@@ -474,7 +474,6 @@ macro_rules! export {
     ($h:ident, $name:ident($($a:ident: $t:ty),*) -> $r:ty $body:block) => {
         /// # Safety
         /// Arguments and Host satisfy the pinned Native spell-file builder contract.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($a: $t,)* host: *const WordTreeHost) -> $r {
             #[allow(unused_variables)]
             let $h = unsafe { &*host };
@@ -538,7 +537,6 @@ export!(h, reovim_spell_tree_node_compress(spin: *mut c_void, node: *mut Node, h
 export!(h, reovim_spell_tree_node_equal(n1: *mut Node, n2: *mut Node) -> bool { equal(n1, n2) });
 /// # Safety
 /// Both arguments point to `fromto_T` records whose first field is a NUL-terminated string.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_tree_rep_compare(a: *const c_void, b: *const c_void) -> i32 {
     unsafe { strcmp(*a.cast::<*const u8>(), *b.cast::<*const u8>()) }
 }

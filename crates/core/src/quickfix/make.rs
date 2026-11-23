@@ -247,7 +247,7 @@ unsafe fn run(h: &MakeHost, e: *mut Exarg) {
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Native options, Ex arguments, buffers and allocator/services follow the original live-state contracts.
-#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const MakeHost)->$r{unsafe{$inner(&*host,$($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const MakeHost)->$r{unsafe{$inner(&*host,$($a),*)}}
 };}
 export!(reovim_qf_make_command,full_command,(command:*const u8,file:*const u8)->*mut u8);
 export!(reovim_qf_make_errorfile,errorfile,()->*mut u8);
@@ -255,7 +255,6 @@ export!(reovim_qf_make_internal,internal,(cmd:i32)->i32);
 export!(reovim_qf_make,run,(e:*mut Exarg)->());
 /// # Safety
 /// Host contains Native command identities.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_make_name(cmd: i32, host: *const MakeHost) -> *mut u8 {
     unsafe { name(&*host, cmd) }
 }

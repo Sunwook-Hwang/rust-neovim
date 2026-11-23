@@ -383,7 +383,7 @@ unsafe fn free_fields(h: &ParserHost, f: *mut Fields) {
 macro_rules! export {($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
 /// # Safety
 /// Format/input/output memory and canonical regex state follow the Native parser contract.
-#[unsafe(no_mangle)]#[allow(clippy::too_many_arguments)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const ParserHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+#[allow(clippy::too_many_arguments)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const ParserHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
 };}
 export!(reovim_qf_efm_specifier,specifier,(input:*const u8,out:*mut u8,info:*mut Format,index:i32,round:i32)->*mut u8);
 export!(reovim_qf_efm_scanf,scanf,(input:*mut *const u8,base:*const u8,len:i32,out:*mut u8)->*mut u8);
@@ -393,7 +393,6 @@ export!(reovim_qf_efm_free,free_formats,(slot:*mut *mut Format)->());
 export!(reovim_qf_efm_buffer_size,buffer_size,(input:*const u8)->usize);
 /// # Safety
 /// Input is terminated;the returned byte length must fit the Native int contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_efm_part_length(input: *const u8) -> i32 {
     unsafe { part_length(input) }
 }
@@ -673,7 +672,6 @@ export!(reovim_qf_nomatch,nomatch,(input:*const u8,len:usize,fields:*mut Fields)
 export!(reovim_qf_parse_fields,get_fields,(input:*mut u8,len:usize,fmt:*mut Format,fields:*mut Fields,multiline:i32,multiscan:i32,tail:*mut *mut u8)->i32);
 /// # Safety
 /// Captures and borrowed fields follow the original regex parser contract.
-#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn reovim_qf_extract(
     input: *const u8,
@@ -696,7 +694,6 @@ macro_rules! field_export {
     ($name:ident,$code:expr) => {
         /// # Safety
         /// The capture index is valid and the output buffers follow the Native field allocation contract.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name(
             m: *mut crate::regex::Match,
             index: i32,
@@ -721,7 +718,6 @@ field_export!(reovim_qf_field_s, 12);
 field_export!(reovim_qf_field_o, 13);
 /// # Safety
 /// The filename capture can be temporarily NUL terminated and restored.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_field_f(
     m: *mut crate::regex::Match,
     index: i32,
@@ -733,7 +729,6 @@ pub unsafe extern "C" fn reovim_qf_field_f(
 }
 /// # Safety
 /// The capture index and tail output slot are valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_field_r(
     m: *mut crate::regex::Match,
     index: i32,

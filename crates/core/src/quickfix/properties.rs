@@ -523,7 +523,7 @@ unsafe fn properties(h: &ControlHost, w: *mut c_void, what: *mut Dict, out: *mut
 macro_rules! export{($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Borrowed Native state and arguments retain the original Quickfix query contract.
- #[unsafe(no_mangle)]pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const ControlHost)->$ret{unsafe{$kernel(&*host,$($arg,)*)}}
+ pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const ControlHost)->$ret{unsafe{$kernel(&*host,$($arg,)*)}}
 };}
 export!(reovim_qf_export_entry,entry,(e:*mut Entry,list:*mut Values)->i32);
 export!(reovim_qf_export_errors,errors,(s:*mut Stack,w:*mut c_void,index:i32,selected:i32,list:*mut Values)->i32);

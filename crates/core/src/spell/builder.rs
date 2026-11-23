@@ -271,7 +271,6 @@ pub(super) unsafe fn build(
 }
 /// # Safety
 /// `fnames` holds `fcount` NUL-terminated names and Host is the Native builder Host.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_build(
     fcount: i32,
     fnames: *mut *mut u8,

@@ -307,7 +307,6 @@ unsafe fn add_word(h: &WordListHost, word: *mut u8, len: i32, what: i32, idx: i3
 }
 /// # Safety
 /// `word` holds at least `len` bytes and is NUL-terminated; Host is the Native word-list Host.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_wordlist_add(
     word: *mut u8,
     len: i32,
@@ -320,7 +319,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_wordlist_add(
 }
 /// # Safety
 /// Host is the Native word-list Host.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_wordlist_init_spellfile(host: *const WordListHost) {
     unsafe { init_spellfile(&*host) }
 }

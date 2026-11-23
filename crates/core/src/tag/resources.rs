@@ -91,7 +91,7 @@ unsafe fn all(h: &ResourceHost) {
 macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
 /// # Safety
 /// Callback ownership, option arguments and shared cleanup slots retain Native lifetimes/order.
-#[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const ResourceHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+#[allow(dead_code)] pub(crate) unsafe extern "C" fn $name($($arg:$ty,)*host:*const ResourceHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
 };}
 export!(reovim_tag_option_set,set,(args:*mut OptionSet)->*const u8);
 export!(reovim_tag_option_local,local,(buffer:*mut core::ffi::c_void)->());

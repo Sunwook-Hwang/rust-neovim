@@ -560,7 +560,7 @@ unsafe fn execute(h: &VimgrepHost, e: *mut Exarg) {
 macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Native arguments, host and borrowed file/list state retain original vimgrep lifetime contracts.
- #[allow(clippy::too_many_arguments)]#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*host:*const VimgrepHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+ #[allow(clippy::too_many_arguments)]pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*host:*const VimgrepHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
 };}
 export!(reovim_qf_vgr_name,name,(id:i32)->*mut u8);
 export!(reovim_qf_vgr_init,initialize,(m:*mut MultiMatch,s:*mut u8)->());
@@ -572,12 +572,9 @@ export!(reovim_qf_vgr_jump,jump_match,(s:*mut Stack,force:i32,redraw:*mut bool,f
 export!(reovim_qf_vgr_arguments,arguments,(e:*mut Exarg,a:*mut Arguments)->i32);
 export!(reovim_qf_vgr_files,files,(win:*mut c_void,s:*mut Stack,a:*mut Arguments,redraw:*mut bool,first:*mut *mut c_void,target:*mut *mut u8)->i32);
 export!(reovim_qf_vimgrep,execute,(e:*mut Exarg)->());
-unsafe extern "C" {
-    static reovim_quickfix_vimgrep_host: VimgrepHost;
-}
+use super::retired::reovim_quickfix_vimgrep_host;
 /// # Safety
 /// Native Ex caller supplies the live command and canonical host.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_qf_vimgrep_native(e: *mut Exarg) {
     unsafe { execute(&reovim_quickfix_vimgrep_host, e) }
 }

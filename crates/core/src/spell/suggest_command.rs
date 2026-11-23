@@ -358,7 +358,6 @@ unsafe fn suggest(h: &CommandHost, count: i32) {
 }
 /// # Safety
 /// Host is the Native `z=` command Host.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_sugcommand(count: i32, host: *const CommandHost) {
     unsafe { suggest(&*host, count) }
 }

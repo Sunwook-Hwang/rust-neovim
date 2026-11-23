@@ -249,7 +249,7 @@ unsafe fn free_all(h: &DummyHost) {
 macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Host fields and borrowed buffers follow Native locking, reference and autocommand contracts.
- #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*host:*const DummyHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+ pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*host:*const DummyHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
 };}
 export!(reovim_qf_dummy_restore,restore,(start:*mut u8)->());
 export!(reovim_qf_dummy_load,load,(name:*mut u8,start:*mut u8,result:*mut u8)->*mut c_void);
@@ -258,9 +258,7 @@ export!(reovim_qf_dummy_unload,unload,(b:*mut c_void,start:*mut u8)->());
 export!(reovim_qf_dummy_swap,swap,(b:*const c_void)->bool);
 export!(reovim_qf_dummy_wipe_stack,wipe_stack,(s:*mut Stack)->());
 export!(reovim_qf_dummy_free_all,free_all,()->());
-unsafe extern "C" {
-    static reovim_quickfix_dummy_host: DummyHost;
-}
+use super::retired::reovim_quickfix_dummy_host;
 pub(crate) unsafe fn substitution_host() -> *const crate::command::substitution::SubstitutionHost {
     unsafe { (*reovim_quickfix_dummy_host.shell).substitution }
 }
@@ -270,7 +268,6 @@ pub(crate) unsafe fn host() -> *const DummyHost {
 }
 /// # Safety
 /// Native Quickfix supplies the live stack and canonical host.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_qf_dummy_wipe_stack_native(s: *mut Stack) {
     unsafe { wipe_stack(&reovim_quickfix_dummy_host, s) }
 }

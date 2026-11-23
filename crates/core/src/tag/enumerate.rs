@@ -232,7 +232,7 @@ unsafe fn next(h: &EnumerateHost, n: *mut NameState, first: i32, buf: *mut u8) -
 macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
 /// # Safety
 /// Native filename buffers,option snapshots,runtime callback and file search context retain their owners.
-#[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const EnumerateHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+#[allow(dead_code)] pub(crate) unsafe extern "C" fn $name($($arg:$ty,)*host:*const EnumerateHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
 };}
 export!(reovim_tag_found_file,found,(count:i32,names:*mut *mut u8,all:bool,cookie:*mut c_void)->bool);
 export!(reovim_tag_next_filename,next,(name:*mut NameState,first:i32,buffer:*mut u8)->i32);

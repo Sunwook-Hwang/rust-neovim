@@ -657,8 +657,7 @@ unsafe fn run(
 }
 /// # Safety
 /// The single editor thread owns cache/stack records;recursive callbacks retain the Native live-state contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_tag_control(
+pub(crate) unsafe extern "C" fn reovim_tag_control(
     tag: *mut u8,
     kind: i32,
     count: i32,

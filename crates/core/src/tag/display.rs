@@ -412,7 +412,7 @@ unsafe fn list(
 macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
 /// # Safety
 /// Native live state, packed tag records, stack ownership and expansion frame must remain valid.
-#[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const DisplayHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+#[allow(dead_code)] pub(crate) unsafe extern "C" fn $name($($arg:$ty,)*host:*const DisplayHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
 };}
 export!(reovim_tag_show_stack,stack,()->());
 export!(reovim_tag_print_matches,print,(new_tag:bool,use_stack:bool,count:i32,matches:*mut *mut u8,frame:*mut c_void)->());

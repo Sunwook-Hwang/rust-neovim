@@ -363,8 +363,7 @@ unsafe fn run(
 }
 /// # Safety
 /// Packed match bytes and canonical live globals obey Native ownership and recursive callback lifetimes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_tag_jump(
+pub(crate) unsafe extern "C" fn reovim_tag_jump(
     source: *const u8,
     force: i32,
     keep_help: bool,

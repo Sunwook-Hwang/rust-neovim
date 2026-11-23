@@ -254,7 +254,7 @@ unsafe fn nth_valid(h: &ControlHost, l: *mut List, n: usize, files: bool) -> usi
 macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
 /// # Safety
 /// Entries, positions, index outputs and interrupt state follow the original chain contract.
-#[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const ControlHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const ControlHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
 };}
 export!(reovim_qf_first_buffer,first_buffer,(l:*mut List,number:i32,index:*mut i32)->*mut Entry);
 export!(reovim_qf_first_line,first_line,(e:*mut Entry,index:*mut i32)->*mut Entry);
@@ -263,7 +263,6 @@ macro_rules! comparison {
     ($name:ident,$inner:ident,$inclusive:expr) => {
         /// # Safety
         /// Entry and position pointers refer to live initialized Native records.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name(
             e: *const Entry,
             p: *const Position,

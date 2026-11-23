@@ -739,7 +739,7 @@ unsafe fn check(
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// The Native caller supplies valid tree records,live windows and original buffer bounds.
-#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const LookupHost)->$r{unsafe{$inner(&*host,$($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const LookupHost)->$r{unsafe{$inner(&*host,$($a),*)}}
 };}
 export!(reovim_spell_lookup_check,check,(w:*mut c_void,p:*mut u8,a:*mut i32,c:*mut i32,n:bool)->usize);
 export!(reovim_spell_lookup_word,find,(m:*mut MatchInfo,n:i32)->());

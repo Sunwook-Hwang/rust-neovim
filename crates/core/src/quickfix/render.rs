@@ -303,7 +303,6 @@ macro_rules! export {
     ($name:ident, ($($arg:ident:$t:ty),*) -> $r:ty, $func:ident) => {
         /// # Safety
         /// Native supplies live metadata, exclusive scratch storage and canonical services.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg:$t,)* host:*const RenderHost) -> $r { unsafe { $func(&*host,$($arg),*) } }
     };
 }
@@ -314,7 +313,6 @@ export!(reovim_qf_render_range, (gap:*mut GArray,e:*const Entry) -> (), range);
 export!(reovim_qf_render_types, (c:i32,n:i32) -> *mut u8, types);
 /// # Safety
 /// The entry strings and buffer are live; append retains Native line ownership.
-#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn reovim_qf_render_line(
     _l: *mut List,

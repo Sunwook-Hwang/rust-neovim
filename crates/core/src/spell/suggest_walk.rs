@@ -1612,7 +1612,6 @@ pub(super) unsafe fn walk(
 /// # Safety
 /// `su` is the live suggestion search record, `lp` a language of the current window and
 /// `fword` a writable NUL-terminated buffer of MAXWLEN bytes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_sugwalk(
     su: *mut SugInfo,
     lp: *mut LangP,
@@ -1628,7 +1627,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_sugwalk(
 ///
 /// # Safety
 /// The pointers must satisfy the same requirements as [`reovim_spell_sugwalk`].
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_sugwalk_profiled(
     su: *mut SugInfo,
     lp: *mut LangP,

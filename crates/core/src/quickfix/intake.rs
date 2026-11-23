@@ -353,11 +353,10 @@ unsafe fn expr(h: &IntakeHost, e: *mut Exarg) {
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Native Ex arguments, buffer/list lifetime and autocommand/evaluator state follow their original contracts.
-#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const IntakeHost)->$r{unsafe{$inner(&*host,$($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const IntakeHost)->$r{unsafe{$inner(&*host,$($a),*)}}
 };}
 /// # Safety
 /// Host contains the actual Native command identities.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_intake_name(
     cmd: i32,
     group: usize,

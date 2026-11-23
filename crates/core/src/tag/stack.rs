@@ -324,7 +324,7 @@ unsafe fn set(h: &StackHost, w: *mut c_void, d: *const Dict, action: i32) -> i32
 macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
 /// # Safety
 /// Native embedded stack, owned entry strings and canonical value/mark lifetimes remain valid.
-#[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const StackHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+#[allow(dead_code)] pub(crate) unsafe extern "C" fn $name($($arg:$ty,)*host:*const StackHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
 };}
 export!(reovim_tag_stack_free,free,(entry:*mut Entry)->());
 export!(reovim_tag_stack_clear,clear,(window:*mut c_void)->());

@@ -298,7 +298,7 @@ macro_rules! export{
  ($symbol:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Native inputs and host obey the packed tag/parser pointer and program ownership contracts.
- #[unsafe(no_mangle)]pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const TagHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+ #[allow(dead_code)] pub(crate) unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const TagHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
  };
 }
 unsafe fn line_entry(_h: &TagHost, line: *mut u8, t: *mut Pointers) -> i32 {
@@ -377,3 +377,4 @@ pub mod display;
 pub mod jump;
 
 pub mod controller;
+pub mod retired;

@@ -12,6 +12,7 @@ pub mod models;
 pub mod navigation;
 pub mod output;
 pub mod phonetic;
+pub mod retired;
 pub mod sugfile;
 pub mod suggest_command;
 pub mod suggest_drive;

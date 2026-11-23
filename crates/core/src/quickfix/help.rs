@@ -262,7 +262,7 @@ unsafe fn execute(h: &HelpSearchHost, e: *mut Exarg) {
 macro_rules! export {($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Native hosts, borrowed inputs and Quickfix lifetimes follow their original contracts.
- #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*host:*const HelpSearchHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+ pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*host:*const HelpSearchHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
 };}
 export!(reovim_qf_help_location,location,(new:*mut bool)->*mut Stack);
 export!(reovim_qf_help_file,file,(list:*mut List,name:*mut u8,matched:*mut Match)->());

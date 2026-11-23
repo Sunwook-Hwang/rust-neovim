@@ -446,7 +446,7 @@ unsafe fn first(h: &JumpHost, s: *mut Stack, id: u32, force: i32) {
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Live Quickfix and editor state satisfy the corresponding Native jump contract.
-#[unsafe(no_mangle)]#[allow(clippy::too_many_arguments)]pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const JumpHost)->$r{unsafe{$inner(&*host,$($a),*)}}
+#[allow(clippy::too_many_arguments)]pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const JumpHost)->$r{unsafe{$inner(&*host,$($a),*)}}
 };}
 export!(reovim_qf_jump_help,help_window,(s:*mut Stack,new:bool,opened:*mut bool)->i32);
 export!(reovim_qf_jump_usable,usable_window,(number:i32,new:bool,opened:*mut bool)->i32);

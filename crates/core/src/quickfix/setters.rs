@@ -484,13 +484,12 @@ unsafe fn properties(
 macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
 /// # Safety
 /// Native Quickfix/value pointers and services obey the original main-thread lifetime contracts.
-#[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const SetHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const SetHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
 };}
 export!(reovim_qf_set_callback,callback,(l:*mut List,di:*mut DictItem)->i32);
 export!(reovim_qf_add_dict,add_dict,(l:*mut List,d:*mut Dict,first:bool,valid:*mut bool)->i32);
 /// # Safety
 /// Entries are live; distances follow Native defined integer inputs.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_closer(
     e: *const Entry,
     other: *const Entry,

@@ -503,7 +503,6 @@ pub(super) unsafe fn write(h: &WriteHost, spin: *mut c_void, fname: *const u8) -
 
 /// # Safety
 /// `gap` is the prefix-condition array; `fd` is NULL or a writable stream.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_spell_write_prefcond(
     fd: *mut c_void,
     gap: *mut GArray,
@@ -513,7 +512,6 @@ pub unsafe extern "C" fn reovim_spell_write_prefcond(
 }
 /// # Safety
 /// `node` is NULL or a live word-tree node; `fd` is NULL or a writable stream.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_write_node(
     fd: *mut c_void,
     node: *mut Node,
@@ -526,7 +524,6 @@ pub unsafe extern "C-unwind" fn reovim_spell_write_node(
 }
 /// # Safety
 /// `spin` is a live `spellinfo_T` with its three trees built.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_write_file(
     spin: *mut c_void,
     fname: *const u8,

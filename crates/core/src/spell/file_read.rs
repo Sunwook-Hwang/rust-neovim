@@ -1107,7 +1107,7 @@ unsafe fn load(
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Native provides valid stream, dictionary, table and allocation ownership contracts.
-#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const ReadHost)->$r{unsafe{$inner(&*host,$($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const ReadHost)->$r{unsafe{$inner(&*host,$($a),*)}}
 };}
 export!(reovim_spell_file_magic,magic,(fd:*mut c_void)->i32);
 export!(reovim_spell_file_counted,cnt_string,(fd:*mut c_void,n:i32,c:*mut i32)->*mut u8);
@@ -1126,7 +1126,6 @@ export!(reovim_spell_file_tree,tree,(fd:*mut c_void,b:*mut *mut u8,n:*mut i32,i:
 #[allow(clippy::too_many_arguments)]
 /// # Safety
 /// Arrays and Native recursion/index arguments obey the existing tree reader bounds.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_file_node(
     fd: *mut c_void,
     b: *mut u8,

@@ -331,7 +331,7 @@ unsafe fn cleanup(s: *mut State, h: &InputHost) {
 macro_rules! export{($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Arguments and borrowed host obey the corresponding Native input-state contract.
- #[unsafe(no_mangle)]#[allow(clippy::too_many_arguments)]
+ #[allow(clippy::too_many_arguments)]
  pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const InputHost)->$ret{unsafe{$kernel($($arg,)*&*host)}}
 };}
 export!(reovim_qf_input_grow,grow,(s:*mut State,n:usize)->*mut u8);

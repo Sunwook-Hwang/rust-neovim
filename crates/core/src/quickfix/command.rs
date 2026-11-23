@@ -422,7 +422,7 @@ unsafe fn cwindow(h: &CommandHost, e: *mut Exarg) {
 macro_rules! export{($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$func:ident)=>{
  /// # Safety
  /// Native arguments and owner state obey the corresponding Quickfix command contract.
- #[unsafe(no_mangle)]#[allow(clippy::too_many_arguments)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const CommandHost)->$ret{unsafe{$func(&*host,$($arg),*)}}
+ #[allow(clippy::too_many_arguments)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const CommandHost)->$ret{unsafe{$func(&*host,$($arg),*)}}
 };}
 export!(reovim_qf_command_stack,(e:*const Exarg,print:bool)->*mut Stack,stack);
 export!(reovim_qf_command_allocate,(e:*const Exarg,w:*mut *mut c_void)->*mut Stack,allocate);

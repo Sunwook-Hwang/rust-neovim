@@ -387,7 +387,7 @@ unsafe fn convert(h: &StreamHost, s: *mut State) {
 macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
 /// # Safety
 /// Native state, borrowed pattern,FILE and conversion services retain original lifetimes.
-#[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const StreamHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+#[allow(dead_code)] pub(crate) unsafe extern "C" fn $name($($arg:$ty,)*host:*const StreamHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
 };}
 export!(reovim_tag_state_init,init,(state:*mut State,pattern:*mut u8,flags:i32,minimum:i32)->());
 export!(reovim_tag_state_free,free,(state:*mut State)->());
