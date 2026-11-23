@@ -1071,7 +1071,7 @@ fn message_string(text: *const u8) -> value::Value {
         kind: 2,
         lock: 0,
         data: value::Payload {
-            string: text.cast_mut(),
+            string: if text.is_null() { c"[NULL]".as_ptr().cast_mut().cast() } else { text.cast_mut() },
         },
     }
 }
