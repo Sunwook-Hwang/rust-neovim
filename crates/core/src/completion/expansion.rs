@@ -282,7 +282,17 @@ pub unsafe extern "C" fn reovim_uc_check_code(
                     1 => {
                         emit(output, &mut position, b"\"");
                         let text = bytes(state.argument);
-                        for &byte in text {
+                        let mut prefix = 0;
+                        if text.len() >= 32 {
+                            let start = text.as_ptr();
+                            let slash = crate::text::reovim_text_memscan(start, b'\\' as _, text.len());
+                            let end = crate::text::reovim_text_memscan(
+                                start, b'"' as _, slash.offset_from(start) as usize,
+                            );
+                            prefix = end.offset_from(start) as usize;
+                            emit(output, &mut position, &text[..prefix]);
+                        }
+                        for &byte in &text[prefix..] {
                             if matches!(byte, b'\\' | b'"') {
                                 emit(output, &mut position, b"\\");
                             }
