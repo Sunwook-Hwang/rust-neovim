@@ -13,7 +13,7 @@ const PUT_LINE_SPLIT: i32 = 16;
 const PUT_LINE_FORWARD: i32 = 32;
 const PUT_BLOCK_INNER: i32 = 64;
 
-unsafe fn nv_visual(h: &NormalHost, cap: *mut Command) {
+pub(super) unsafe fn nv_visual(h: &NormalHost, cap: *mut Command) {
     unsafe {
         if (*cap).character == CTRL_Q {
             (*cap).character = CTRL_V;

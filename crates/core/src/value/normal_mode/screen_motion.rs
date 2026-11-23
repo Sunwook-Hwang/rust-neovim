@@ -3,7 +3,7 @@ use super::*;
 use crate::cursor::{mouse::control::Command, plines, viewport as vp};
 use crate::input::{buffer::OperatorArguments, edit::motion};
 
-unsafe fn viewport(h: &NormalHost) -> &vp::Host {
+pub(super) unsafe fn viewport(h: &NormalHost) -> &vp::Host {
     unsafe { &*(*(*(*(*h.messages).screen).windows).mouse).viewport }
 }
 
@@ -16,7 +16,7 @@ fn row_end(length: i32, first: i32, continuation: i32) -> i32 {
     }
 }
 
-unsafe fn nv_screengo(
+pub(super) unsafe fn nv_screengo(
     h: &NormalHost,
     oa: *mut OperatorArguments,
     dir: i32,
@@ -130,7 +130,7 @@ unsafe fn nv_screengo(
 }
 export!(reovim_nv_screengo,nv_screengo,(oa:*mut OperatorArguments,dir:i32,dist:i32,skip:bool)->bool);
 
-unsafe fn nv_g_home_m_cmd(h: &NormalHost, cap: *mut Command) {
+pub(super) unsafe fn nv_g_home_m_cmd(h: &NormalHost, cap: *mut Command) {
     unsafe {
         let v = viewport(h);
         let windows = &*v.windows;
@@ -187,7 +187,7 @@ unsafe fn nv_g_home_m_cmd(h: &NormalHost, cap: *mut Command) {
 }
 export!(reovim_nv_g_home_m_cmd,nv_g_home_m_cmd,(cap:*mut Command)->());
 
-unsafe fn nv_g_dollar_cmd(h: &NormalHost, cap: *mut Command) {
+pub(super) unsafe fn nv_g_dollar_cmd(h: &NormalHost, cap: *mut Command) {
     unsafe {
         let v = viewport(h);
         let windows = &*v.windows;

@@ -158,7 +158,7 @@ unsafe fn find_ident_at_pos(
 }
 export!(reovim_find_ident_at_pos,find_ident_at_pos,(win:*mut c_void,lnum:i32,start:i32,text:*mut *mut u8,textcol:*mut i32,flags:i32) -> usize);
 
-unsafe fn find_ident_under_cursor(
+pub(super) unsafe fn find_ident_under_cursor(
     h: &NormalHost,
     text: *mut *mut u8,
     flags: i32,
@@ -361,7 +361,7 @@ unsafe fn find_decl(
 }
 export!(reovim_find_decl,find_decl,(word:*mut u8,len:usize,local:bool,this_block:bool,flags:i32)->bool);
 
-unsafe fn nv_gd(h: &NormalHost, oa: *mut OperatorArguments, next: i32, this_block: i32) {
+pub(super) unsafe fn nv_gd(h: &NormalHost, oa: *mut OperatorArguments, next: i32, this_block: i32) {
     unsafe {
         let mut word = ptr::null_mut();
         let len = find_ident_under_cursor(h, &mut word, IDENT, ptr::null_mut());
@@ -472,7 +472,7 @@ unsafe fn nv_k_getcmd(
 }
 export!(reovim_nv_K_getcmd,nv_k_getcmd,(cap:*mut Command,kp:*const u8,help:bool,ex:bool,word:*mut *mut u8,n:usize,buf:*mut u8,size:usize,used:*mut usize)->usize);
 
-unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
+pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
     unsafe {
         use core::ffi::CStr;
         let g = (*cap).character == i32::from(b'g');

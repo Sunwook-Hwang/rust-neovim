@@ -30,7 +30,7 @@ unsafe fn get_vtopline(h: &NormalHost, win: *mut c_void) -> i32 {
 }
 export!(reovim_get_vtopline,get_vtopline,(win:*mut c_void) -> i32);
 
-unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal: i32) {
+pub(super) unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal: i32) {
     unsafe {
         let screen = &*(*h.messages).screen;
         let windows = &*screen.windows;
@@ -99,7 +99,7 @@ unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal: i32) {
 }
 export!(reovim_check_scrollbind,check_scrollbind,(vertical:i32,horizontal:i32) -> ());
 
-unsafe fn do_check_scrollbind(h: &NormalHost, check: bool) {
+pub(super) unsafe fn do_check_scrollbind(h: &NormalHost, check: bool) {
     unsafe {
         let windows = &*(*(*h.messages).screen).windows;
         let bind_pos = (*(*h.messages).options).window_scrollbind_pos;

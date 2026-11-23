@@ -115,7 +115,6 @@ pub struct NormalHost {
     pub coladvance_viscol: unsafe extern "C-unwind" fn(),
     pub invoke_edit: unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32),
     pub n_swapchar: unsafe extern "C-unwind" fn(*mut c_void),
-    pub nv_g_cmd: unsafe extern "C-unwind" fn(*mut c_void),
     pub get_literal: unsafe extern "C-unwind" fn() -> i32,
     pub stuff_char: unsafe extern "C-unwind" fn(i32),
     pub jop_view: unsafe extern "C-unwind" fn() -> bool,
@@ -293,8 +292,36 @@ pub struct NormalHost {
     pub buf_keywordprg: usize,
     pub tag_at_cursor: *mut bool,
     pub keyword_terminal_map: unsafe extern "C-unwind" fn(),
+    pub spell_navigation: *const crate::spell::navigation::NavigationHost,
+    pub word_list: *const crate::spell::wordlist::WordListHost,
+    pub path_search: *const crate::search::patterns::PathHost,
+    pub fold_move: unsafe extern "C-unwind" fn(bool, i32, i32) -> i32,
+    pub mouse_click: *const crate::cursor::mouse::click::Host,
+    pub right_release: usize,
+    pub left_mouse: usize,
+    pub diff_move: unsafe extern "C-unwind" fn(i32, i32) -> i32,
+    pub change_events: *const crate::value::normal_events::NormalEvents,
+    pub tab_diff_update: usize,
+    pub update_diffs: unsafe extern "C-unwind" fn(),
+    pub terminal_refresh: unsafe extern "C-unwind" fn(),
+    pub exmode_enter: unsafe extern "C-unwind" fn(),
+    pub finish_startup_timing: unsafe extern "C-unwind" fn(),
+    pub zero_key: usize,
+    pub keypad_enter: usize,
+    pub buf_iminsert: usize,
+    pub did_cursorhold: *mut bool,
+    pub no_undo_sync: *mut i32,
+    pub keypad_home: usize,
+    pub go_byte: unsafe extern "C-unwind" fn(i32),
+    pub ascii_info: unsafe extern "C-unwind" fn(),
+    pub undo_timeline: unsafe extern "C-unwind" fn(i32),
+    pub set_leftcol: unsafe extern "C-unwind" fn(i32) -> bool,
+    pub fold_allowed: unsafe extern "C-unwind" fn(bool) -> i32,
+    pub fold_delete: unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32, bool),
+    pub fold_erase_error: unsafe extern "C-unwind" fn(),
+    pub spell_suggest: unsafe extern "C-unwind" fn(i32),
 }
-const _: () = assert!(core::mem::size_of::<NormalHost>() == 279 * 8);
+const _: () = assert!(core::mem::size_of::<NormalHost>() == 306 * 8);
 macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
@@ -313,8 +340,10 @@ unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
 unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
     unsafe { ptr::read(field(p, offset)) }
 }
+mod brackets;
 mod ex_commands;
 mod ident;
+mod prefixes;
 mod replace;
 mod screen_motion;
 mod scrollbind;
@@ -1937,7 +1966,7 @@ unsafe fn nv_select(h: &NormalHost, cap: *mut c_void) {
         } else if *h.visual_reselect != 0 {
             *field::<i32>(cap, h.cap_nchar) = i32::from(b'v'); // fake "gv" command
             *arg(h, cap) = 1;
-            (h.nv_g_cmd)(cap);
+            prefixes::nv_g_cmd(h, cap.cast());
         }
     }
 }
@@ -1999,6 +2028,10 @@ const CTRL_H: i32 = 8;
 // More indexes into the host key table.
 const K_RIGHT: usize = 1;
 const K_LEFT: usize = 3;
+const K_UP: usize = 5;
+const K_DOWN: usize = 7;
+const K_HOME: usize = 9;
+const K_END: usize = 11;
 const K_BS: usize = 14;
 const K_CMDWIN: usize = 15;
 

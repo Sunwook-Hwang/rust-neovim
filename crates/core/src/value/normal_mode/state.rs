@@ -1,4 +1,5 @@
 //! Normal-state entry, command preparation and checks before waiting for input.
+mod commands;
 use super::*;
 use crate::cursor::mouse::control::Command;
 use crate::input::{buffer, buffer::OperatorArguments, state::VimState};
@@ -98,13 +99,13 @@ unsafe fn normal_cmd(h: &NormalHost, oap: *mut OperatorArguments, toplevel: bool
         ptr::copy_nonoverlapping(oap, oa, 1);
         normal_prepare(h, s);
         let key = buffer::reovim_safe_vgetc((*h.input_state).buffers);
-        (h.normal_execute)(&raw mut (*s).state, key);
+        commands::normal_execute(h, &raw mut (*s).state, key);
         ptr::copy_nonoverlapping(oa, oap, 1);
     }
 }
 export!(reovim_normal_cmd,normal_cmd,(oap:*mut OperatorArguments,toplevel:bool) -> ());
 
-unsafe fn check_text_locked(h: &NormalHost, oa: *mut c_void) -> bool {
+pub(super) unsafe fn check_text_locked(h: &NormalHost, oa: *mut c_void) -> bool {
     unsafe {
         if !crate::completion::reovim_text_locked((*h.command_line).base) {
             return false;
@@ -348,3 +349,170 @@ unsafe fn normal_get_command_count(h: &NormalHost, s: *mut NormalState) -> bool 
     }
 }
 export!(reovim_normal_get_command_count,normal_get_command_count,(s:*mut NormalState) -> bool);
+
+unsafe fn normal_need_redraw_mode_message(h: &NormalHost, s: *mut NormalState) -> bool {
+    unsafe {
+        let m = &*h.messages;
+        let pos = cursor(h);
+        let restart = *h.restart_edit != 0;
+        let same_visual_pos =
+            *h.visual_active && (*s).old_pos.line == (*pos).line && (*s).old_pos.col == (*pos).col;
+        let mode_overwrites_message = *(*m.screen).show_mode_option != 0
+            && *m.silent == 0
+            && (restart || same_visual_pos)
+            && (*h.clear_cmdline || *m.redraw_command)
+            && (*m.did_out || (*m.did_any && *m.scroll != 0))
+            && !*m.nowait
+            && (h.key_typed)();
+        (mode_overwrites_message
+            || (restart && !*h.visual_active && *m.scroll != 0 && *m.error_displayed))
+            && (*s).oa.register == 0
+            && (*s).ca.result & CA_COMMAND_BUSY == 0
+            && (h.stuff_empty)()
+            && (h.typebuf_typed)()
+            && *m.error_silent == 0
+            && !*m.assert_fails
+            && !*m.did_wait
+            && (*s).oa.operation == OP_NOP
+    }
+}
+export!(reovim_normal_need_redraw_mode_message,normal_need_redraw_mode_message,(s:*mut NormalState)->bool);
+
+unsafe fn display_kept_message(m: &crate::message::Host) {
+    unsafe {
+        // Display can clear keep_msg. Hold an independent NUL-terminated copy through the call.
+        let text = core::ffi::CStr::from_ptr((*m.kept).cast())
+            .to_bytes_with_nul()
+            .to_vec();
+        crate::message::reovim_msg(text.as_ptr(), *m.kept_highlight, m);
+    }
+}
+
+unsafe fn normal_redraw_mode_message(h: &NormalHost, _s: *mut NormalState) {
+    unsafe {
+        let m = &*h.messages;
+        let screen = &*m.screen;
+        let saved = *h.state;
+        if *h.restart_edit != 0 {
+            *h.state = 0x10;
+        }
+        if *screen.must_redraw != 0 && !(*m.kept).is_null() && !*m.error_displayed {
+            let kept = m.kept.replace(ptr::null_mut());
+            crate::screen::reovim_setcursor(screen);
+            crate::screen::reovim_update_screen(screen);
+            *m.kept = kept;
+            display_kept_message(m);
+        }
+        crate::screen::reovim_setcursor(screen);
+        crate::ui::reovim_ui_cursor_shape(m.ui);
+        crate::ui::reovim_ui_flush(m.ui);
+        if *m.scroll != 0 || *m.error_displayed {
+            crate::message::reovim_msg_delay(1003, true, m);
+        }
+        crate::message::reovim_msg_delay(3003, false, m);
+        *h.state = saved;
+        *m.scroll = 0;
+        *m.error_displayed = false;
+    }
+}
+export!(reovim_normal_redraw_mode_message,normal_redraw_mode_message,(s:*mut NormalState)->());
+
+unsafe fn update_normal_cursor(h: &NormalHost) {
+    unsafe {
+        let viewport = (*(*(*(*h.messages).screen).windows).mouse).viewport;
+        crate::cursor::viewport::scroll::reovim_update_topline(*h.current_win, (*viewport).scroll);
+        crate::cursor::viewport::reovim_validate_cursor(*h.current_win, viewport);
+    }
+}
+
+unsafe fn normal_redraw(h: &NormalHost, _s: *mut NormalState) {
+    unsafe {
+        let m = &*h.messages;
+        let screen = &*m.screen;
+        let w = &*screen.windows;
+        update_normal_cursor(h);
+        crate::screen::reovim_show_cursor_info_later(false, screen);
+        if *screen.must_redraw != 0 {
+            crate::screen::reovim_update_screen(screen);
+        } else {
+            crate::screen::reovim_redraw_statuslines(screen);
+            if *m.redraw_command || *h.clear_cmdline || *h.redraw_mode {
+                crate::screen::reovim_showmode(screen);
+            }
+        }
+        *field::<i64>(*h.current_buf, w.buffer_last_used) = (w.current_time)();
+        if !(*m.kept).is_null() {
+            *m.history_off = true;
+            display_kept_message(m);
+            *m.history_off = false;
+        }
+        if *m.file_info && !crate::options::reovim_shortmess(i32::from(b'F'), m.options) {
+            crate::value::window::reovim_fileinfo(0, 1, false, w);
+            *m.file_info = false;
+        }
+        *m.error_displayed = false;
+        *m.did_error = 0;
+        *m.did_any = false;
+        crate::message::reovim_may_clear_sb_text(m);
+        crate::screen::reovim_setcursor(screen);
+    }
+}
+export!(reovim_normal_redraw,normal_redraw,(s:*mut NormalState)->());
+
+unsafe fn normal_check(h: &NormalHost, state: *mut VimState) -> i32 {
+    unsafe {
+        let s = state.cast::<NormalState>();
+        let m = &*h.messages;
+        let w = &*(*m.screen).windows;
+        normal_check_stuff_buffer(h, s);
+        normal_check_interrupt(h, s);
+        let exceptions = &*(*m.pending).lifecycle;
+        if *(*exceptions.primitive).thrown && *h.ex_normal_busy == 0 {
+            crate::ex_eval::lifecycle::reovim_discard_current_exception(exceptions);
+        }
+        if !*h.exmode {
+            *m.scroll = 0;
+        }
+        *m.quit_more = false;
+        crate::input::state::reovim_state_no_longer_safe(ptr::null(), h.input_state);
+        if *m.skip_redraw || *h.exmode {
+            *m.skip_redraw = false;
+            crate::screen::reovim_setcursor(m.screen);
+        } else if *m.do_redraw || (h.stuff_empty)() {
+            (h.terminal_refresh)();
+            update_normal_cursor(h);
+            crate::value::normal_events::reovim_normal_check_change_events(h.change_events);
+            normal_check_safe_state(h, s);
+            if load::<i32>(*w.current_tab, h.tab_diff_update) != 0
+                || load::<i32>(*w.current_tab, w.tab_diff_invalid) != 0
+            {
+                (h.update_diffs)();
+                *field::<i32>(*w.current_tab, h.tab_diff_update) = 0;
+            }
+            if *w.diff_scrollbind {
+                scrollbind::check_scrollbind(h, 0, 0);
+                *w.diff_scrollbind = false;
+            }
+            normal_check_folds(h, s);
+            normal_redraw(h, s);
+            *m.do_redraw = false;
+            (h.finish_startup_timing)();
+            crate::value::window::reovim_may_make_initial_scroll_size_snapshot(w);
+        }
+        *h.may_garbage_collect = !(*s).cmdwin && !(*s).noexmode;
+        crate::cursor::viewport::reovim_update_curswant((*w.mouse).viewport);
+        if *h.exmode {
+            if (*s).noexmode {
+                return 0;
+            }
+            (h.exmode_enter)();
+            return -1;
+        }
+        if (*s).cmdwin && *h.cmdwin_result != 0 {
+            return 0;
+        }
+        normal_prepare(h, s);
+        1
+    }
+}
+export!(reovim_normal_check,normal_check,(state:*mut VimState)->i32);

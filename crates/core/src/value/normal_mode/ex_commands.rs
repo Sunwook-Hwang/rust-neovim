@@ -68,7 +68,7 @@ unsafe fn nv_zet_upper(h: &NormalHost, cap: *mut Command) {
 }
 export!(reovim_nv_Zet,nv_zet_upper,(cap:*mut Command)->());
 
-unsafe fn nv_z_get_count(h: &NormalHost, cap: *mut Command, key: *mut i32) -> bool {
+pub(super) unsafe fn nv_z_get_count(h: &NormalHost, cap: *mut Command, key: *mut i32) -> bool {
     unsafe {
         let oa = (*cap).operator;
         if checkclearop(h, oa.cast()) {
@@ -118,7 +118,7 @@ unsafe fn nv_z_get_count(h: &NormalHost, cap: *mut Command, key: *mut i32) -> bo
 }
 export!(reovim_nv_z_get_count,nv_z_get_count,(cap:*mut Command,key:*mut i32)->bool);
 
-unsafe fn nv_gotofile(h: &NormalHost, cap: *mut Command) {
+pub(super) unsafe fn nv_gotofile(h: &NormalHost, cap: *mut Command) {
     unsafe {
         let oa = (*cap).operator;
         if state::check_text_or_curbuf_locked(h, oa.cast()) {
