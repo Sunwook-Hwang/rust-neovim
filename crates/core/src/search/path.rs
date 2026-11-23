@@ -151,7 +151,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 }
                 *pat.add(n) = 0;
                 matched.ic = ignorecase_opt(s, pat, *s.ignorecase, *s.smartcase) != 0;
-                matched.prog = reovim_vim_regcomp(pat, i32::from((s.magic_set)()), s.regex);
+                matched.prog = reovim_vim_regcomp(pat, i32::from(s.magic_set()), s.regex);
                 (values.free)(pat.cast());
                 if matched.prog.is_null() {
                     break 'compile;
@@ -162,7 +162,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 inc = *h.include_option;
             }
             if *inc != 0 {
-                include.prog = reovim_vim_regcomp(inc, i32::from((s.magic_set)()), s.regex);
+                include.prog = reovim_vim_regcomp(inc, i32::from(s.magic_set()), s.regex);
                 if include.prog.is_null() {
                     break 'compile;
                 }
@@ -172,7 +172,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 def = *h.define_option;
             }
             if kind == 2 && *def != 0 {
-                define.prog = reovim_vim_regcomp(def, i32::from((s.magic_set)()), s.regex);
+                define.prog = reovim_vim_regcomp(def, i32::from(s.magic_set()), s.regex);
                 if define.prog.is_null() {
                     break 'compile;
                 }
@@ -219,7 +219,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                         for file in active.iter().chain(visited.iter()) {
                             if (h.equal_file)(new_name, file.name) {
                                 if kind != 3 && action == 4 && file.matched {
-                                    (s.message_char)(10);
+                                    s.message_char(10);
                                     if !*r.got_int {
                                         (h.ui)(4, new_name);
                                         (h.ui)(5, ptr::null_mut());
@@ -235,9 +235,9 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                     }
                     if kind == 3 && (action == 4 || (new_name.is_null() && !seen)) {
                         if shown {
-                            (s.message_char)(10);
+                            s.message_char(10);
                         } else {
-                            (s.goto_cmdline)(true);
+                            s.goto_cmdline(true);
                             (h.ui)(0, ptr::null_mut());
                             if action != 4 {
                                 (h.ui)(2, ptr::null_mut());
@@ -307,7 +307,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 matched: false,
                             });
                             current_name = new_name;
-                            if action == 5 && !(s.short_message)(b'C') && !silent {
+                            if action == 5 && !s.short_message(b'C') && !silent {
                                 (h.ui)(10, new_name);
                             } else if *r.verbose >= 5 {
                                 (h.ui)(11, new_name);
@@ -330,8 +330,8 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                         if define.prog.is_null() || defined {
                             if defined || (s.completion_sol)() {
                                 start = skip_spaces(p);
-                                hit = (s.compare_prefix)(*s.ignorecase != 0, start, pattern, len)
-                                    == 0;
+                                hit =
+                                    s.compare_prefix(*s.ignorecase != 0, start, pattern, len) == 0;
                                 if hit
                                     && defined
                                     && whole
@@ -345,7 +345,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 start = matched.start[0];
                                 if skip_comments {
                                     if (*line != b'#'
-                                        || (s.compare_prefix)(
+                                        || s.compare_prefix(
                                             false,
                                             skip_spaces(line.add(1)),
                                             c"define".as_ptr().cast(),
@@ -411,7 +411,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                         line = (h.copy_line)(line_number, file_line);
                                     } else {
                                         line = file_line;
-                                        if (s.read_path_line)(line, active.last().unwrap().file) {
+                                        if s.read_path_line(line, active.last().unwrap().file) {
                                             break 'completion;
                                         }
                                     }
@@ -471,11 +471,11 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                         } else if action == 4 {
                             found = true;
                             if !shown {
-                                (s.goto_cmdline)(true);
+                                s.goto_cmdline(true);
                             }
                             if current_name != previous_name {
                                 if shown {
-                                    (s.message_char)(10);
+                                    s.message_char(10);
                                 }
                                 if !*r.got_int {
                                     (h.ui)(4, current_name);
@@ -555,7 +555,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                                 break 'lines;
                                             }
                                         } else {
-                                            (s.previous_mark)();
+                                            s.previous_mark();
                                         }
                                         (*cursor(h)).line = line_number;
                                         (h.prepare_window)(2);
@@ -584,10 +584,21 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 break 'lines;
                             }
                         }
-                        if !define.prog.is_null() || action!=5 || (s.completion_sol)() || *start==0 || *start.add(crate::grapheme::reovim_utfc_ptr2len(start,s.compose) as usize)==0 {break;}
+                        if !define.prog.is_null()
+                            || action != 5
+                            || (s.completion_sol)()
+                            || *start == 0
+                            || *start.add(crate::grapheme::reovim_utfc_ptr2len(
+                                start,
+                                (*s.mbyte).compose,
+                            ) as usize)
+                                == 0
+                        {
+                            break;
+                        }
                     }
                 }
-                (s.line_breakcheck)();
+                s.line_breakcheck();
                 if action == 5 {
                     (h.check_keys)();
                 }
@@ -596,7 +607,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 }
                 while !active.is_empty() && already.is_null() {
                     line = file_line;
-                    if !(s.read_path_line)(line, active.last().unwrap().file) {
+                    if !s.read_path_line(line, active.last().unwrap().file) {
                         break;
                     }
                     let mut file = active.pop().unwrap();
@@ -640,7 +651,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 }
             } else if !found && action != 5 && !silent {
                 if *r.got_int || (h.interrupted)() {
-                    (s.search_error)(1, ptr::null());
+                    s.search_error(1, ptr::null());
                 } else {
                     (h.ui)(if kind == 2 { 15 } else { 16 }, ptr::null_mut());
                 }

@@ -249,6 +249,15 @@ pub type SortCallback = unsafe extern "C" fn(*const c_void, *const c_void, *cons
 unsafe extern "C" {
     fn strcoll(a: *const u8, b: *const u8) -> i32;
     fn strtod(text: *const u8, end: *mut *mut u8) -> f64;
+    pub(super) static reovim_write_host: crate::command::write_commands::WriteHost;
+    pub(super) static reovim_option_host: crate::options::OptionHost;
+    pub(super) static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
+    pub(super) static reovim_text_host: crate::value::expression::text::TextHost;
+    pub(super) static mut p_fs: i32;
+    pub(super) fn fread(ptr: *mut c_void, size: usize, nmemb: usize, stream: *mut c_void) -> usize;
+    pub(super) fn fclose(stream: *mut c_void) -> i32;
+    #[cfg(unix)]
+    pub(super) fn readlink(path: *const u8, buf: *mut u8, bufsiz: usize) -> isize;
 }
 unsafe fn stable_result(
     a: *const SortItem,

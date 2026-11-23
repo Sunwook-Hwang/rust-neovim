@@ -117,7 +117,7 @@ unsafe extern "C" fn reovim_fileio_put_time(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_fileio_fgets(
+pub(crate) unsafe extern "C" fn reovim_fileio_fgets(
     buf: *mut u8,
     size: i32,
     stream: *mut c_void,

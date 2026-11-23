@@ -13,7 +13,7 @@ pub(super) struct ResolveHost {
     pub(super) allocation: *const AllocationHost,
     pub(super) cwd: unsafe extern "C" fn(*mut u8, usize) -> i32,
     realpath: unsafe extern "C" fn(*const u8, *mut u8, usize) -> *mut u8,
-    adjust_slashes: Option<unsafe extern "C" fn(*mut u8)>,
+    pub(super) adjust_slashes: Option<unsafe extern "C" fn(*mut u8)>,
     fix_case: Option<unsafe extern "C" fn(*mut u8)>,
 }
 

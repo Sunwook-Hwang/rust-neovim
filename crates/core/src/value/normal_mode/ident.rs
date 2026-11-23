@@ -574,7 +574,7 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
             crate::allocation::reovim_xfree(escaped.cast(), m.allocation);
         } else {
             let escapes: &[u8] = if searching {
-                match (forward, (search.magic_set)()) {
+                match (forward, search.magic_set()) {
                     (true, true) => br"/.*~[^$\",
                     (true, false) => br"/^$\",
                     (false, true) => br"/?.*~[^$\",
@@ -622,7 +622,7 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
             let n = command.len();
             command.push(0);
             crate::input::reovim_init_history((*(*h.input_state).buffers).input);
-            (search.history)(command.as_mut_ptr(), n);
+            search.history(command.as_mut_ptr(), n);
             normal_search(
                 h,
                 cap.cast(),

@@ -117,6 +117,33 @@ impl NativePathHost {
     pub(crate) unsafe fn is_absolute(&self, name: *const u8) -> bool {
         unsafe { super::absolute(name, self.platform) }
     }
+    pub(crate) unsafe fn is_abs_name(&self, name: *const u8) -> bool {
+        unsafe { super::reovim_path_abs_name(name, self.platform) }
+    }
+    pub(crate) unsafe fn next_component(&self, name: *const u8) -> *const u8 {
+        unsafe { super::reovim_path_next(name, self.platform) }
+    }
+    pub(crate) unsafe fn shorten_dir(&self, path: *mut u8, trim: i32) {
+        unsafe {
+            let compare = &*self.compare;
+            let mb = &*(*compare.options).mbyte;
+            super::reovim_path_shorten_dir(
+                path,
+                trim,
+                self.platform,
+                compare.alpha,
+                compare.breaks,
+                *mb.arabic != 0 && *mb.bidi == 0,
+            );
+        }
+    }
+    pub(crate) unsafe fn adjust_slashes(&self, path: *mut u8) {
+        unsafe {
+            if let Some(adjust) = (*self.resolve).adjust_slashes {
+                adjust(path);
+            }
+        }
+    }
     pub(crate) unsafe fn shorten(&self, full: *mut u8, dir: *mut u8) -> *mut u8 {
         unsafe {
             let compare = &*self.compare;

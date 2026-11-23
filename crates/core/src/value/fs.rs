@@ -12,41 +12,21 @@ pub struct FsHost {
     values: *const ValueHost,
     control: *const control::ControlHost,
     expression: *const expression::ExpressionHost,
-    secure: unsafe extern "C" fn() -> bool,
-    dirname: unsafe extern "C" fn(*mut u8, usize) -> i32,
     max_path: usize,
-    window_directory: unsafe extern "C" fn() -> *const u8,
-    tab_directory: unsafe extern "C" fn() -> *const u8,
     change_directory: unsafe extern "C" fn(*mut u8, i32) -> bool,
     scope_error: unsafe extern "C" fn(*const u8),
-    remove: unsafe extern "C" fn(*const u8) -> i32,
     rmdir: unsafe extern "C" fn(*const u8) -> i32,
     delete_recursive: unsafe extern "C" fn(*const u8) -> i32,
-    can_exe: unsafe extern "C" fn(*const u8, *mut *mut u8, bool) -> bool,
-    stat: unsafe extern "C" fn(*const u8, *mut FileData) -> bool,
     lstat: unsafe extern "C" fn(*const u8, *mut FileData) -> bool,
     file_modes: [u64; 8],
     copy_file: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    get_permission: unsafe extern "C" fn(*const u8) -> i32,
-    isdir: unsafe extern "C" fn(*const u8) -> bool,
-    readable: unsafe extern "C" fn(*const u8) -> bool,
-    writable: unsafe extern "C" fn(*const u8) -> i32,
-    shorten: unsafe extern "C" fn(*mut u8, i32),
     rename: unsafe extern "C" fn(*const u8, *const u8) -> i32,
     invalid_argument: *const u8,
     invalid_expression: *const u8,
     backslash: bool,
-    slash_adjust: unsafe extern "C" fn(*mut u8),
-    current_tab: unsafe extern "C" fn() -> *mut c_void,
-    current_window: unsafe extern "C" fn() -> *mut c_void,
-
-    find_window: unsafe extern "C" fn(*mut Value, *mut c_void) -> *mut c_void,
-    window_local: unsafe extern "C" fn(*mut c_void) -> *const u8,
-    tab_local: unsafe extern "C" fn(*mut c_void) -> *const u8,
     global_directory: unsafe extern "C" fn() -> *const u8,
     search_path: unsafe extern "C" fn() -> *const u8,
     buffer_name: unsafe extern "C" fn() -> *const u8,
-    suffixes: unsafe extern "C" fn() -> *const u8,
     find_path: unsafe extern "C" fn(
         *mut u8,
         usize,
@@ -62,22 +42,15 @@ pub struct FsHost {
     search_cleanup: unsafe extern "C" fn(*mut c_void),
     user: *const expression::evaluator::userfunc::UserFunctionHost,
     lua_script: unsafe extern "C" fn() -> bool,
-    fsync_option: unsafe extern "C" fn() -> bool,
     file_open: unsafe extern "C" fn(*mut c_void, *const u8, i32, i32) -> i32,
     file_write: unsafe extern "C" fn(*mut c_void, *const u8, usize) -> isize,
     file_flush: unsafe extern "C" fn(*mut c_void) -> i32,
     file_close: unsafe extern "C" fn(*mut c_void, bool) -> i32,
     io_error: unsafe extern "C" fn(*const u8, i32, *const u8),
     write_error: *const u8,
-    full_name: unsafe extern "C" fn(*const u8, bool) -> *mut u8,
-    path_tail: unsafe extern "C" fn(*const u8) -> *mut u8,
-    path_tail_separator: unsafe extern "C" fn(*mut u8) -> *mut u8,
     mkdir_recurse: unsafe extern "C" fn(*const u8, i32, *mut *mut u8, *mut *mut u8) -> i32,
     mkdir_error: unsafe extern "C" fn(*const u8, i32) -> i32,
     mkdir_failure: *const u8,
-    fopen: unsafe extern "C" fn(*const u8, *const u8) -> *mut c_void,
-    fread: unsafe extern "C" fn(*mut c_void, usize, usize, *mut c_void) -> usize,
-    fclose: unsafe extern "C" fn(*mut c_void) -> i32,
     stream_info: unsafe extern "C" fn(*mut c_void, *mut FileData) -> bool,
     stream_seek: unsafe extern "C" fn(*mut c_void, i64, i32) -> i32,
     directory_error: *const u8,
@@ -94,31 +67,14 @@ pub struct FsHost {
         unsafe extern "C" fn(*mut c_void, *const u8) -> i64,
     ) -> i32,
     expand_init: unsafe extern "C" fn(*mut c_void),
-    expand_one: unsafe extern "C" fn(*mut c_void, *mut u8, *mut u8, i32, i32) -> *mut u8,
-    expand_cleanup: unsafe extern "C" fn(*mut c_void),
     expand_count: unsafe extern "C" fn(*mut c_void) -> i32,
     expand_files: unsafe extern "C" fn(*mut c_void) -> *mut *mut u8,
     wild_ignorecase: unsafe extern "C" fn() -> bool,
-    globpath: unsafe extern "C" fn(*mut u8, *mut u8, *mut GArray, i32, bool),
     pattern_regex: unsafe extern "C" fn(*const u8, *const u8, *mut u8, i32) -> *mut u8,
     unix_paths: bool,
     windows_paths: bool,
     expand_env: unsafe extern "C" fn(*mut u8) -> *mut u8,
-    absolute_name: unsafe extern "C" fn(*const u8) -> bool,
-    add_separator: unsafe extern "C" fn(*mut u8) -> bool,
-    home_replace: unsafe extern "C" fn(*const c_void, *const u8, *mut u8, usize, bool) -> usize,
-    filename_compare: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
-    past_head: unsafe extern "C" fn(*const u8) -> *mut u8,
-    after_separator: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    separator: unsafe extern "C" fn(i32) -> bool,
-    char_length: unsafe extern "C" fn(*const u8) -> i32,
-    head_offset: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    shell_escape: unsafe extern "C" fn(*const u8, bool, bool) -> *mut u8,
     resolve_mode: i32,
-    read_link: unsafe extern "C" fn(*const u8, *mut u8, usize) -> isize,
-    next_component: unsafe extern "C" fn(*const u8) -> *const u8,
-    absolute_path: unsafe extern "C" fn(*const u8) -> bool,
-    realpath: unsafe extern "C" fn(*const u8, *mut u8, usize) -> *mut u8,
     shortcut: unsafe extern "C" fn(*const u8) -> *mut u8,
     reparse: unsafe extern "C" fn(*const u8) -> bool,
     simplify: unsafe extern "C" fn(*mut u8) -> usize,
@@ -151,9 +107,9 @@ filesystem!(reovim_fs_chdir,(h,args:*mut Value,result:*mut Value)->(),{
     }
     let v = &*h.values;
     let cwd = (v.malloc)(h.max_path).cast();
-    if (h.dirname)(cwd, h.max_path) != 0 {
+    if h.dirname(cwd, h.max_path) != 0 {
         if h.backslash {
-            (h.slash_adjust)(cwd);
+            h.slash_adjust(cwd);
         }
         (*result).data.string = duplicate(h, cwd);
     }
@@ -171,9 +127,9 @@ filesystem!(reovim_fs_chdir,(h,args:*mut Value,result:*mut Value)->(),{
                 return;
             }
         };
-    } else if !(h.window_directory)().is_null() {
+    } else if !h.window_directory().is_null() {
         scope = 0;
-    } else if !(h.tab_directory)().is_null() {
+    } else if !h.tab_directory().is_null() {
         scope = 1;
     }
     if !(h.change_directory)((*args).data.string, scope) {
@@ -183,7 +139,7 @@ filesystem!(reovim_fs_chdir,(h,args:*mut Value,result:*mut Value)->(),{
 });
 filesystem!(reovim_fs_delete,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).data.number = -1;
-    if (h.secure)() {
+    if h.secure() {
         return;
     }
     let v = &*h.values;
@@ -200,7 +156,7 @@ filesystem!(reovim_fs_delete,(h,args:*mut Value,result:*mut Value)->(),{
     };
     let bytes = std::ffi::CStr::from_ptr(flags.cast()).to_bytes();
     match bytes {
-        b"" => (*result).data.number = if (h.remove)(name) == 0 { 0 } else { -1 },
+        b"" => (*result).data.number = if h.remove(name) == 0 { 0 } else { -1 },
         b"d" => (*result).data.number = if (h.rmdir)(name) == 0 { 0 } else { -1 },
         b"rf" => (*result).data.number = i64::from((h.delete_recursive)(name)),
         _ => (v.string_error)(h.invalid_expression, flags),
@@ -210,23 +166,23 @@ filesystem!(reovim_fs_executable,(h,args:*mut Value,result:*mut Value)->(),{
     if expression::reovim_tv_check_for_string_arg(h.expression, args, 0) == 0 {
         return;
     }
-    (*result).data.number = i64::from((h.can_exe)(string(h, args), ptr::null_mut(), true));
+    (*result).data.number = i64::from(h.can_exe(string(h, args), ptr::null_mut(), true));
 });
 filesystem!(reovim_fs_exepath,(h,args:*mut Value,result:*mut Value)->(),{
     if expression::reovim_tv_check_for_nonempty_string_arg(h.expression, args, 0) == 0 {
         return;
     }
     let mut path = ptr::null_mut();
-    (h.can_exe)(string(h, args), &mut path, true);
+    h.can_exe(string(h, args), &mut path, true);
     if h.backslash && !path.is_null() {
-        (h.slash_adjust)(path);
+        h.slash_adjust(path);
     }
     (*result).kind = STRING;
     (*result).data.string = path;
 });
 filesystem!(reovim_fs_filecopy,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).data.number = 0;
-    if (h.secure)()
+    if h.secure()
         || expression::reovim_tv_check_for_string_arg(h.expression, args, 0) == 0
         || expression::reovim_tv_check_for_string_arg(h.expression, args, 1) == 0
     {
@@ -242,7 +198,7 @@ filesystem!(reovim_fs_filecopy,(h,args:*mut Value,result:*mut Value)->(),{
     }
 });
 filesystem!(reovim_fs_getfperm,(h,args:*mut Value,result:*mut Value)->(),{
-    let permission = (h.get_permission)(string(h, args));
+    let permission = h.get_permission(string(h, args));
     let mut text = ptr::null_mut();
     if permission >= 0 {
         text = duplicate(h, c"---------".as_ptr().cast());
@@ -259,9 +215,9 @@ filesystem!(reovim_fs_getfsize,(h,args:*mut Value,result:*mut Value)->(),{
     let name = string(h, args);
     (*result).kind = NUMBER;
     let mut data = core::mem::MaybeUninit::<FileData>::uninit();
-    if (h.stat)(name, data.as_mut_ptr()) {
+    if h.stat(name, data.as_mut_ptr()) {
         let size = (*data.as_ptr()).size;
-        (*result).data.number = if (h.isdir)(name) {
+        (*result).data.number = if h.isdir(name) {
             0
         } else {
             let signed = size as i64;
@@ -273,7 +229,7 @@ filesystem!(reovim_fs_getfsize,(h,args:*mut Value,result:*mut Value)->(),{
 });
 filesystem!(reovim_fs_getftime,(h,args:*mut Value,result:*mut Value)->(),{
     let mut data = core::mem::MaybeUninit::<FileData>::uninit();
-    (*result).data.number = if (h.stat)(string(h, args), data.as_mut_ptr()) {
+    (*result).data.number = if h.stat(string(h, args), data.as_mut_ptr()) {
         (*data.as_ptr()).time
     } else {
         -1
@@ -312,11 +268,11 @@ filesystem!(reovim_fs_pathshorten,(h,args:*mut Value,result:*mut Value)->(),{
     } else {
         let output = duplicate(h, text);
         (*result).data.string = output;
-        (h.shorten)(output, trim);
+        h.shorten(output, trim);
     }
 });
 filesystem!(reovim_fs_rename,(h,args:*mut Value,result:*mut Value)->(),{
-    if (h.secure)() {
+    if h.secure() {
         (*result).data.number = -1;
     } else {
         let mut buffer = [0u8; 65];
@@ -328,13 +284,13 @@ filesystem!(reovim_fs_rename,(h,args:*mut Value,result:*mut Value)->(),{
 });
 filesystem!(reovim_fs_filereadable,(h,args:*mut Value,result:*mut Value)->(),{
     let name = string(h, args);
-    (*result).data.number = i64::from(*name != 0 && !(h.isdir)(name) && (h.readable)(name));
+    (*result).data.number = i64::from(*name != 0 && !h.isdir(name) && h.readable(name));
 });
 filesystem!(reovim_fs_filewritable,(h,args:*mut Value,result:*mut Value)->(),{
-    (*result).data.number = i64::from((h.writable)(string(h, args)));
+    (*result).data.number = i64::from(h.writable(string(h, args)));
 });
 filesystem!(reovim_fs_isdirectory,(h,args:*mut Value,result:*mut Value)->(),{
-    (*result).data.number = i64::from((h.isdir)(string(h, args)));
+    (*result).data.number = i64::from(h.isdir(string(h, args)));
 });
 crate::foundations::layout!(
     reovim_fs_layout,
@@ -343,60 +299,34 @@ crate::foundations::layout!(
         values,
         control,
         expression,
-        secure,
-        dirname,
         max_path,
-        window_directory,
-        tab_directory,
         change_directory,
         scope_error,
-        remove,
         rmdir,
         delete_recursive,
-        can_exe,
-        stat,
         lstat,
         file_modes,
         copy_file,
-        get_permission,
-        isdir,
-        readable,
-        writable,
-        shorten,
         rename,
         invalid_argument,
         invalid_expression,
         backslash,
-        slash_adjust,
-        current_tab,
-        current_window,
-        find_window,
-        window_local,
-        tab_local,
         global_directory,
         search_path,
         buffer_name,
-        suffixes,
         find_path,
         search_cleanup,
         user,
         lua_script,
-        fsync_option,
         file_open,
         file_write,
         file_flush,
         file_close,
         io_error,
         write_error,
-        full_name,
-        path_tail,
-        path_tail_separator,
         mkdir_recurse,
         mkdir_error,
         mkdir_failure,
-        fopen,
-        fread,
-        fclose,
         stream_info,
         stream_seek,
         directory_error,
@@ -408,31 +338,14 @@ crate::foundations::layout!(
         value_index,
         readdir,
         expand_init,
-        expand_one,
-        expand_cleanup,
         expand_count,
         expand_files,
         wild_ignorecase,
-        globpath,
         pattern_regex,
         unix_paths,
         windows_paths,
         expand_env,
-        absolute_name,
-        add_separator,
-        home_replace,
-        filename_compare,
-        past_head,
-        after_separator,
-        separator,
-        char_length,
-        head_offset,
-        shell_escape,
         resolve_mode,
-        read_link,
-        next_component,
-        absolute_path,
-        realpath,
         shortcut,
         reparse,
         simplify,
@@ -467,8 +380,8 @@ unsafe fn directory_scope(h: &FsHost, args: *mut Value) -> Option<(i32, *mut c_v
                 scope = i as i32 + 1;
             }
         }
-        let mut tab = (h.current_tab)();
-        let mut window = (h.current_window)();
+        let mut tab = h.current_tab();
+        let mut window = h.current_window();
         if numbers[1] > 0 {
             tab = h.find_tab(numbers[1]);
             if tab.is_null() {
@@ -486,7 +399,7 @@ unsafe fn directory_scope(h: &FsHost, args: *mut Value) -> Option<(i32, *mut c_v
                 return None;
             }
             if numbers[0] > 0 {
-                window = (h.find_window)(args, tab);
+                window = h.find_window(args, tab);
                 if window.is_null() {
                     (v.message)(c"E5002: Cannot find window number.".as_ptr().cast());
                     return None;
@@ -506,16 +419,16 @@ filesystem!(reovim_fs_getcwd,(h,args:*mut Value,result:*mut Value)->(),{
     let cwd = (v.malloc)(h.max_path).cast::<u8>();
     let mut from = ptr::null();
     if scope == 0 {
-        from = (h.window_local)(window);
+        from = h.window_local(window);
     }
     if from.is_null() && (scope == 0 || scope == 1) {
-        from = (h.tab_local)(tab);
+        from = h.tab_local(tab);
     }
     if from.is_null() && scope >= 0 {
         from = (h.global_directory)();
     }
     if from.is_null()
-        && (h.dirname)(cwd, h.max_path) == 0 {
+        && h.dirname(cwd, h.max_path) == 0 {
             from = c"".as_ptr().cast();
         }
     if !from.is_null() {
@@ -525,7 +438,7 @@ filesystem!(reovim_fs_getcwd,(h,args:*mut Value,result:*mut Value)->(),{
     }
     (*result).data.string = duplicate(h, cwd);
     if h.backslash {
-        (h.slash_adjust)((*result).data.string);
+        h.slash_adjust((*result).data.string);
     }
     (v.free)(cwd.cast());
 });
@@ -536,8 +449,8 @@ filesystem!(reovim_fs_haslocaldir,(h,args:*mut Value,result:*mut Value)->(),{
         return;
     };
     (*result).data.number = match scope {
-        -1 | 0 => i64::from(!(h.window_local)(window).is_null()),
-        1 => i64::from(!(h.tab_local)(tab).is_null()),
+        -1 | 0 => i64::from(!h.window_local(window).is_null()),
+        1 => i64::from(!h.tab_local(tab).is_null()),
         2 => 0,
         _ => std::process::abort(),
     };
@@ -591,7 +504,7 @@ filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_wha
                 if find_what == 1 {
                     c"".as_ptr().cast_mut().cast()
                 } else {
-                    (h.suffixes)().cast_mut()
+                    h.suffixes().cast_mut()
                 },
                 &mut file,
                 &mut context,
@@ -703,7 +616,7 @@ filesystem!(reovim_fs_write_list,(h,file:*mut c_void,list:*const List,binary:boo
 });
 filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).data.number = -1;
-    if (h.secure)() {
+    if h.secure() {
         return;
     }
     let kind = (*args).kind;
@@ -730,7 +643,7 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
         return;
     }
     let (mut binary, mut append, mut defer, mut sync, mut mkdir) =
-        (false, false, false, (h.fsync_option)(), false);
+        (false, false, false, h.fsync_option(), false);
     if (*args.add(2)).kind != UNKNOWN {
         let mut flags = control::reovim_value_string_checked(h.control, args.add(2));
         if flags.is_null() {
@@ -785,7 +698,7 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
             kind: STRING,
             lock: 0,
             data: Payload {
-                string: (h.full_name)(name, false),
+                string: h.full_name(name, false),
             },
         };
         expression::evaluator::userfunc::reovim_user_add_defer(
@@ -818,7 +731,7 @@ filesystem!(reovim_fs_writefile,(h,args:*mut Value,result:*mut Value)->(),{
 filesystem!(reovim_fs_mkdir,(h,args:*mut Value,result:*mut Value)->(),{
     let mut permissions = 0o755;
     (*result).data.number = 0;
-    if (h.secure)() {
+    if h.secure() {
         return;
     }
     let mut buffer = [0u8; 65];
@@ -826,8 +739,8 @@ filesystem!(reovim_fs_mkdir,(h,args:*mut Value,result:*mut Value)->(),{
     if *directory == 0 {
         return;
     }
-    if *(h.path_tail)(directory) == 0 {
-        *(h.path_tail_separator)(directory.cast_mut()) = 0;
+    if *h.path_tail(directory) == 0 {
+        *h.path_tail_separator(directory.cast_mut()) = 0;
     }
     let (mut defer, mut recursive) = (false, false);
     let mut created: *mut u8 = ptr::null_mut();
@@ -871,7 +784,7 @@ filesystem!(reovim_fs_mkdir,(h,args:*mut Value,result:*mut Value)->(),{
         (*result).data.number = i64::from((h.mkdir_error)(directory, permissions));
     }
     if (*result).data.number == 1 && created.is_null() && (defer || recursive) {
-        created = (h.full_name)(directory, false);
+        created = h.full_name(directory, false);
     }
     if !created.is_null() {
         let mut values = [
@@ -942,7 +855,7 @@ filesystem!(reovim_fs_read_blob,(h,file:*mut c_void,result:*mut Value,offset:i64
         size as i32,
     );
     (*blob).array.len = size as i32;
-    if (h.fread)(
+    if h.fread(
         (*blob).array.data.cast(),
         1,
         (*blob).array.len as usize,
@@ -990,14 +903,14 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
         list_alloc_ret(v, result, -1);
     }
     let name = string(h, args);
-    if (h.isdir)(name) {
+    if h.isdir(name) {
         (v.string_error)(h.directory_error, name);
         return;
     }
     let file = if *name == 0 {
         ptr::null_mut()
     } else {
-        (h.fopen)(name, c"rb".as_ptr().cast())
+        h.fopen(name, c"rb".as_ptr().cast())
     };
     if file.is_null() {
         (v.string_error)(
@@ -1014,12 +927,12 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
         if reovim_fs_read_blob(file, result, offset, size, h) == 0 {
             (v.string_error)(h.read_error, name);
         }
-        (h.fclose)(file);
+        h.fclose(file);
         return;
     }
     let list = (*result).data.list;
     while maxline < 0 || i64::from((*list).len) < maxline {
-        let mut readlen = (h.fread)(buffer.as_mut_ptr().cast(), 1, buffer.len(), file) as isize;
+        let mut readlen = h.fread(buffer.as_mut_ptr().cast(), 1, buffer.len(), file) as isize;
         let mut cursor = 0isize;
         let mut start = 0isize;
         while cursor < readlen || (readlen <= 0 && (previous_len > 0 || binary)) {
@@ -1136,7 +1049,7 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
         }
     }
     (v.free)(previous.cast());
-    (h.fclose)(file);
+    h.fclose(file);
 });
 filesystem!(reovim_fs_readblob,(h,args:*mut Value,result:*mut Value)->(),{
     reovim_fs_read_file_or_blob(args, result, true, h);
@@ -1263,9 +1176,9 @@ filesystem!(reovim_fs_glob,(h,args:*mut Value,result:*mut Value)->(),{
     }
     let pattern = string(h, args).cast_mut();
     if (*result).kind == STRING {
-        (*result).data.string = (h.expand_one)(expansion, pattern, ptr::null_mut(), options, 6);
+        (*result).data.string = h.expand_one(expansion, pattern, ptr::null_mut(), options, 6);
     } else {
-        (h.expand_one)(expansion, pattern, ptr::null_mut(), options, 8);
+        h.expand_one(expansion, pattern, ptr::null_mut(), options, 8);
         let count = (h.expand_count)(expansion);
         list_alloc_ret(v, result, count as isize);
         for index in 0..count as usize {
@@ -1276,7 +1189,7 @@ filesystem!(reovim_fs_glob,(h,args:*mut Value,result:*mut Value)->(),{
                 -1,
             );
         }
-        (h.expand_cleanup)(expansion);
+        h.expand_cleanup(expansion);
     }
 });
 filesystem!(reovim_fs_globpath,(h,args:*mut Value,result:*mut Value)->(),{
@@ -1314,7 +1227,7 @@ filesystem!(reovim_fs_globpath,(h,args:*mut Value,result:*mut Value)->(),{
         10,
     );
     let array = array.as_mut_ptr();
-    (h.globpath)(
+    h.globpath(
         string(h, args).cast_mut(),
         file.cast_mut(),
         array,
@@ -1356,7 +1269,7 @@ unsafe fn duplicate_length(h: &FsHost, text: *const u8, length: usize) -> *mut u
     }
 }
 unsafe fn previous_character(h: &FsHost, base: *const u8, text: *mut u8) -> *mut u8 {
-    unsafe { text.sub((h.head_offset)(base, text.sub(1)) as usize + 1) }
+    unsafe { text.sub(h.head_offset(base, text.sub(1)) as usize + 1) }
 }
 filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut usize,filename:*mut *mut u8,buffer:*mut *mut u8,length:*mut usize)->i32,{
     let v = &*h.values;
@@ -1387,22 +1300,22 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
             }
             let mut cursor = *filename;
             while *cursor != 0 {
-                if (h.separator)(i32::from(*cursor))
+                if h.separator(i32::from(*cursor))
                     && *cursor.add(1) == b'.'
                     && (*cursor.add(2) == 0
-                        || (h.separator)(i32::from(*cursor.add(2)))
+                        || h.separator(i32::from(*cursor.add(2)))
                         || (*cursor.add(2) == b'.'
-                            && (*cursor.add(3) == 0 || (h.separator)(i32::from(*cursor.add(3))))))
+                            && (*cursor.add(3) == 0 || h.separator(i32::from(*cursor.add(3))))))
                 {
                     break;
                 }
-                cursor = cursor.add((h.char_length)(cursor) as usize);
+                cursor = cursor.add(h.char_length(cursor) as usize);
             }
             if *cursor != 0
-                || !(h.absolute_name)(*filename)
+                || !h.absolute_name(*filename)
                 || (h.windows_paths && (**filename == b'/' || **filename == b'\\'))
             {
-                *filename = (h.full_name)(*filename, *cursor != 0);
+                *filename = h.full_name(*filename, *cursor != 0);
                 (v.free)((*buffer).cast());
                 *buffer = *filename;
                 if (*filename).is_null() {
@@ -1410,7 +1323,7 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                     return -1;
                 }
             }
-            if (h.isdir)(*filename) {
+            if h.isdir(*filename) {
                 let count = garray::string_len(*filename);
                 let expanded = (v.malloc)(count + 3).cast::<u8>();
                 ptr::copy_nonoverlapping(*filename, expanded, count + 1);
@@ -1418,7 +1331,7 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                 *filename = expanded;
                 (v.free)((*buffer).cast());
                 *buffer = *filename;
-                (h.add_separator)(*filename);
+                h.add_separator(*filename);
             }
         }
         while *source.add(*used) == b':' && matches!(*source.add(*used + 1), b'.' | b'~' | b'8') {
@@ -1432,7 +1345,7 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                 temporary = if **filename == b'~' {
                     (h.expand_env)(*filename)
                 } else {
-                    (h.full_name)(*filename, false)
+                    h.full_name(*filename, false)
                 };
                 temporary
             } else {
@@ -1441,17 +1354,17 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
             full = false;
             if !path.is_null() {
                 if modifier == b'.' {
-                    (h.dirname)(directory, h.max_path);
+                    h.dirname(directory, h.max_path);
                     if home {
                         let saved = duplicate(h, directory);
-                        (h.home_replace)(ptr::null(), saved, directory, h.max_path, true);
+                        h.home_replace(ptr::null(), saved, directory, h.max_path, true);
                         (v.free)(saved.cast());
                     }
                     let count = garray::string_len(directory);
-                    if (h.filename_compare)(path, directory, count) == 0 {
+                    if h.filename_compare(path, directory, count) == 0 {
                         path = path.add(count);
-                        if (h.separator)(i32::from(*path)) {
-                            while *path != 0 && (h.separator)(i32::from(*path)) {
+                        if h.separator(i32::from(*path)) {
+                            while *path != 0 && h.separator(i32::from(*path)) {
                                 path = path.add(1);
                             }
                             *filename = path;
@@ -1463,7 +1376,7 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                         }
                     }
                 } else {
-                    (h.home_replace)(ptr::null(), path, directory, h.max_path, true);
+                    h.home_replace(ptr::null(), path, directory, h.max_path, true);
                     if *directory == b'~' {
                         let saved = duplicate(h, directory);
                         *filename = saved;
@@ -1475,13 +1388,13 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                 (v.free)(temporary.cast());
             }
         }
-        let mut tail = (h.path_tail)(*filename);
+        let mut tail = h.path_tail(*filename);
         *length = garray::string_len(*filename);
         while *source.add(*used) == b':' && *source.add(*used + 1) == b'h' {
             valid |= 2;
             *used += 2;
-            let start = (h.past_head)(*filename);
-            while tail > start && (h.after_separator)(start, tail) != 0 {
+            let start = h.past_head(*filename);
+            while tail > start && h.after_separator(start, tail) != 0 {
                 tail = previous_character(h, *filename, tail);
             }
             *length = tail.offset_from(*filename) as usize;
@@ -1493,7 +1406,7 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                 tail = saved;
                 *length = 1;
             } else {
-                while tail > start && (h.after_separator)(start, tail) == 0 {
+                while tail > start && h.after_separator(start, tail) == 0 {
                     tail = previous_character(h, *filename, tail);
                 }
             }
@@ -1596,7 +1509,7 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
             if byte != 0 {
                 *(*filename).add(*length) = 0;
             }
-            let escaped = (h.shell_escape)(*filename, false, false);
+            let escaped = h.shell_escape(*filename, false, false);
             if byte != 0 {
                 *(*filename).add(*length) = byte;
             }
@@ -1659,7 +1572,7 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
     if h.resolve_mode == 0 {
         let mut resolved = (h.shortcut)(name);
         if resolved.is_null() && (h.reparse)(name) {
-            resolved = (h.realpath)(name, ptr::null_mut(), h.max_path + 1);
+            resolved = h.realpath(name, ptr::null_mut(), h.max_path + 1);
         }
         (*result).data.string = if resolved.is_null() {
             duplicate(h, name)
@@ -1667,7 +1580,7 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
             resolved
         };
     } else if h.resolve_mode == 2 {
-        let resolved = (h.realpath)(name, ptr::null_mut(), h.max_path + 1);
+        let resolved = h.realpath(name, ptr::null_mut(), h.max_path + 1);
         (*result).data.string = if resolved.is_null() {
             duplicate(h, name)
         } else {
@@ -1676,15 +1589,15 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
     } else {
         let mut path = duplicate(h, name);
         let relative = *path == b'.'
-            && ((h.separator)(i32::from(*path.add(1)))
-                || (*path.add(1) == b'.' && (h.separator)(i32::from(*path.add(2)))));
+            && (h.separator(i32::from(*path.add(1)))
+                || (*path.add(1) == b'.' && h.separator(i32::from(*path.add(2)))));
         let length = garray::string_len(path);
-        let trailing = length > 1 && (h.after_separator)(path, path.add(length)) != 0;
+        let trailing = length > 1 && h.after_separator(path, path.add(length)) != 0;
         if trailing {
             *path.add(length - 1) = 0;
         }
         let mut remaining: *mut u8 = ptr::null_mut();
-        let mut component = (h.next_component)(path).cast_mut();
+        let mut component = h.next_component(path).cast_mut();
         if *component != 0 {
             remaining = duplicate(h, component.sub(1));
             *component.sub(1) = 0;
@@ -1694,7 +1607,7 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
         let mut limit = 100;
         loop {
             loop {
-                let length = (h.read_link)(path, buffer, h.max_path);
+                let length = h.read_link(path, buffer, h.max_path);
                 if length <= 0 {
                     break;
                 }
@@ -1709,9 +1622,9 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
                 }
                 limit -= 1;
                 if remaining.is_null() && trailing {
-                    (h.add_separator)(buffer);
+                    h.add_separator(buffer);
                 }
-                component = (h.next_component)(if (h.separator)(i32::from(*buffer)) {
+                component = h.next_component(if h.separator(i32::from(*buffer)) {
                     buffer.add(1)
                 } else {
                     buffer
@@ -1727,16 +1640,16 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
                     (v.free)(saved.cast());
                     *component.sub(1) = 0;
                 }
-                component = (h.path_tail)(path);
+                component = h.path_tail(path);
                 if component > path && *component == 0 {
                     *component.sub(1) = 0;
-                    component = (h.path_tail)(path);
+                    component = h.path_tail(path);
                 }
-                if component > path && !(h.absolute_path)(buffer) {
+                if component > path && !h.absolute_path(buffer) {
                     let old_length = garray::string_len(path);
                     let buffer_length = garray::string_len(buffer);
                     path = ((*v.array).realloc)(path.cast(), old_length + buffer_length + 1).cast();
-                    ptr::copy_nonoverlapping(buffer, (h.path_tail)(path), buffer_length + 1);
+                    ptr::copy_nonoverlapping(buffer, h.path_tail(path), buffer_length + 1);
                 } else {
                     (v.free)(path.cast());
                     path = duplicate(h, buffer);
@@ -1745,7 +1658,7 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
             if remaining.is_null() {
                 break;
             }
-            component = (h.next_component)(remaining.add(1)).cast_mut();
+            component = h.next_component(remaining.add(1)).cast_mut();
             let length = component.offset_from(remaining) - isize::from(*component != 0);
             let path_length = garray::string_len(path);
             let copy = (v.malloc)(path_length + length as usize + 1).cast::<u8>();
@@ -1765,21 +1678,21 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
                 remaining = ptr::null_mut();
             }
         }
-        if !(h.separator)(i32::from(*path)) {
+        if !h.separator(i32::from(*path)) {
             if relative
                 && *path != 0
                 && !(*path == b'.'
                     && (*path.add(1) == 0
-                        || (h.separator)(i32::from(*path.add(1)))
+                        || h.separator(i32::from(*path.add(1)))
                         || (*path.add(1) == b'.'
-                            && (*path.add(2) == 0 || (h.separator)(i32::from(*path.add(2)))))))
+                            && (*path.add(2) == 0 || h.separator(i32::from(*path.add(2)))))))
             {
                 let copy = concatenate(h, c"./".as_ptr().cast(), path);
                 (v.free)(path.cast());
                 path = copy;
             } else if !relative {
                 component = path;
-                while *component == b'.' && (h.separator)(i32::from(*component.add(1))) {
+                while *component == b'.' && h.separator(i32::from(*component.add(1))) {
                     component = component.add(2);
                 }
                 if component > path {
@@ -1789,8 +1702,8 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
         }
         if !trailing {
             component = path.add(garray::string_len(path));
-            if (h.after_separator)(path, component) != 0 {
-                *(h.path_tail_separator)(path) = 0;
+            if h.after_separator(path, component) != 0 {
+                *h.path_tail_separator(path) = 0;
             }
         }
         (*result).data.string = path;
@@ -1808,7 +1721,7 @@ filesystem!(reovim_fs_tempname,(h,_args:*mut Value,result:*mut Value)->(),{
     (*result).data.string = (h.tempname)();
 });
 filesystem!(reovim_fs_isabsolutepath,(h,args:*mut Value,result:*mut Value)->(),{
-    (*result).data.number = i64::from((h.absolute_path)(string(h, args)));
+    (*result).data.number = i64::from(h.absolute_path(string(h, args)));
 });
 filesystem!(reovim_fs_browse,(_h,_args:*mut Value,result:*mut Value)->(),{
     (*result).data.string = ptr::null_mut();
@@ -1822,5 +1735,286 @@ impl FsHost {
     #[inline]
     pub(crate) unsafe fn find_tab(&self, a0: i32) -> *mut c_void {
         unsafe { crate::value::window::reovim_find_tabpage(a0, self.window_owner) }
+    }
+    #[inline]
+    unsafe fn secure(&self) -> bool {
+        unsafe {
+            crate::command::write_commands::reovim_write_secure(
+                &raw const control::reovim_write_host,
+            )
+        }
+    }
+    #[inline]
+    unsafe fn dirname(&self, buf: *mut u8, capacity: usize) -> i32 {
+        unsafe { crate::filesystem::operations::reovim_os_dirname(buf, capacity) }
+    }
+    #[inline]
+    unsafe fn window_directory(&self) -> *const u8 {
+        unsafe {
+            let w = &*self.window_owner;
+            *(*w.current_win)
+                .cast::<u8>()
+                .add(w.win_localdir)
+                .cast::<*const u8>()
+        }
+    }
+    #[inline]
+    unsafe fn tab_directory(&self) -> *const u8 {
+        unsafe {
+            let w = &*self.window_owner;
+            *(*w.current_tab)
+                .cast::<u8>()
+                .add(w.tab_localdir)
+                .cast::<*const u8>()
+        }
+    }
+    #[inline]
+    unsafe fn remove(&self, path: *const u8) -> i32 {
+        unsafe { crate::filesystem::operations::reovim_os_remove(path) }
+    }
+    #[inline]
+    unsafe fn can_exe(&self, name: *const u8, abspath: *mut *mut u8, use_path: bool) -> bool {
+        unsafe { crate::filesystem::reovim_os_can_exe(name, abspath, use_path) }
+    }
+    #[inline]
+    unsafe fn stat(&self, path: *const u8, out: *mut FileData) -> bool {
+        unsafe {
+            let mut st = core::mem::MaybeUninit::<crate::filesystem::Stat>::uninit();
+            if !crate::filesystem::reovim_os_fileinfo(path, st.as_mut_ptr()) {
+                return false;
+            }
+            let st = st.assume_init();
+            out.write(FileData {
+                mode: st.mode,
+                size: st.size,
+                time: st.modified_time().0,
+            });
+            true
+        }
+    }
+    #[inline]
+    unsafe fn get_permission(&self, name: *const u8) -> i32 {
+        unsafe { crate::filesystem::reovim_os_getperm(name) }
+    }
+    #[inline]
+    unsafe fn isdir(&self, name: *const u8) -> bool {
+        unsafe { crate::filesystem::reovim_os_isdir(name) }
+    }
+    #[inline]
+    unsafe fn readable(&self, name: *const u8) -> bool {
+        unsafe { crate::filesystem::reovim_os_file_is_readable(name) }
+    }
+    #[inline]
+    unsafe fn writable(&self, name: *const u8) -> i32 {
+        unsafe { crate::filesystem::reovim_os_file_is_writable(name) }
+    }
+    #[inline]
+    unsafe fn shorten(&self, path: *mut u8, trim: i32) {
+        unsafe { crate::paths::native_paths().shorten_dir(path, trim) }
+    }
+    #[inline]
+    unsafe fn slash_adjust(&self, path: *mut u8) {
+        unsafe { crate::paths::native_paths().adjust_slashes(path) }
+    }
+    #[inline]
+    unsafe fn current_tab(&self) -> *mut c_void {
+        unsafe { *(*self.window_owner).current_tab }
+    }
+    #[inline]
+    unsafe fn current_window(&self) -> *mut c_void {
+        unsafe { *(*self.window_owner).current_win }
+    }
+    #[inline]
+    unsafe fn find_window(&self, arg: *mut Value, tab: *mut c_void) -> *mut c_void {
+        unsafe { crate::value::window::reovim_find_win_by_nr(arg, tab, self.window_owner) }
+    }
+    #[inline]
+    unsafe fn window_local(&self, window: *mut c_void) -> *const u8 {
+        unsafe {
+            *window
+                .cast::<u8>()
+                .add((*self.window_owner).win_localdir)
+                .cast::<*const u8>()
+        }
+    }
+    #[inline]
+    unsafe fn tab_local(&self, tab: *mut c_void) -> *const u8 {
+        unsafe {
+            *tab.cast::<u8>()
+                .add((*self.window_owner).tab_localdir)
+                .cast::<*const u8>()
+        }
+    }
+    #[inline]
+    unsafe fn suffixes(&self) -> *const u8 {
+        unsafe {
+            let w = &*self.window_owner;
+            *(*w.current_buf)
+                .cast::<u8>()
+                .add(w.cleanup_b_p_sua)
+                .cast::<*const u8>()
+        }
+    }
+    #[inline]
+    unsafe fn fsync_option(&self) -> bool {
+        unsafe { control::p_fs != 0 }
+    }
+    #[inline]
+    unsafe fn full_name(&self, name: *const u8, force: bool) -> *mut u8 {
+        unsafe { crate::paths::full_name_save(name, force) }
+    }
+    #[inline]
+    unsafe fn path_tail(&self, path: *const u8) -> *mut u8 {
+        unsafe { crate::paths::path_tail(path) }
+    }
+    #[inline]
+    unsafe fn path_tail_separator(&self, path: *mut u8) -> *mut u8 {
+        unsafe { crate::paths::path_tail_with_sep(path) }
+    }
+    #[inline]
+    unsafe fn fopen(&self, path: *const u8, flags: *const u8) -> *mut c_void {
+        unsafe { crate::filesystem::reovim_os_fopen(path, flags) }
+    }
+    #[inline]
+    unsafe fn fread(
+        &self,
+        buf: *mut c_void,
+        size: usize,
+        nmemb: usize,
+        stream: *mut c_void,
+    ) -> usize {
+        unsafe { control::fread(buf, size, nmemb, stream) }
+    }
+    #[inline]
+    unsafe fn fclose(&self, stream: *mut c_void) -> i32 {
+        unsafe { control::fclose(stream) }
+    }
+    #[inline]
+    unsafe fn expand_one(
+        &self,
+        xp: *mut c_void,
+        pat: *mut u8,
+        orig: *mut u8,
+        options: i32,
+        mode: i32,
+    ) -> *mut u8 {
+        unsafe {
+            crate::completion::reovim_ExpandOne(
+                xp,
+                pat,
+                orig,
+                options,
+                mode,
+                &raw const control::reovim_option_host,
+            )
+        }
+    }
+    #[inline]
+    unsafe fn expand_cleanup(&self, xp: *mut c_void) {
+        unsafe {
+            crate::completion::reovim_ExpandCleanup(xp, &raw const control::reovim_option_host)
+        }
+    }
+    #[inline]
+    unsafe fn globpath(
+        &self,
+        path: *mut u8,
+        file: *mut u8,
+        array: *mut GArray,
+        options: i32,
+        dirs: bool,
+    ) {
+        unsafe {
+            crate::completion::reovim_globpath(
+                path,
+                file,
+                array,
+                options,
+                dirs,
+                &raw const control::reovim_option_host,
+            )
+        }
+    }
+    #[inline]
+    unsafe fn absolute_name(&self, name: *const u8) -> bool {
+        unsafe { crate::paths::native_paths().is_abs_name(name) }
+    }
+    #[inline]
+    unsafe fn add_separator(&self, path: *mut u8) -> bool {
+        unsafe { crate::paths::add_pathsep(path) }
+    }
+    #[inline]
+    unsafe fn home_replace(
+        &self,
+        buf: *const c_void,
+        src: *const u8,
+        dst: *mut u8,
+        dstlen: usize,
+        one_file: bool,
+    ) -> usize {
+        unsafe {
+            crate::environment::reovim_home_replace(!buf.is_null(), src, dst, dstlen, one_file)
+        }
+    }
+    #[inline]
+    unsafe fn filename_compare(&self, a: *const u8, b: *const u8, len: usize) -> i32 {
+        unsafe { crate::paths::native_paths().fnamencmp(a, b, len) }
+    }
+    #[inline]
+    unsafe fn past_head(&self, path: *const u8) -> *mut u8 {
+        unsafe { crate::paths::native_paths().past_head(path) }
+    }
+    #[inline]
+    unsafe fn after_separator(&self, base: *const u8, end: *const u8) -> i32 {
+        unsafe { i32::from(crate::paths::after_pathsep(base, end)) }
+    }
+    #[inline]
+    unsafe fn separator(&self, c: i32) -> bool {
+        crate::paths::is_pathsep(c)
+    }
+    #[inline]
+    unsafe fn char_length(&self, p: *const u8) -> i32 {
+        unsafe { crate::paths::native_paths().character_len(p) as i32 }
+    }
+    #[inline]
+    unsafe fn head_offset(&self, base: *const u8, p: *const u8) -> i32 {
+        unsafe {
+            crate::value::mbyte::reovim_utf_head_off(base, p, &raw const control::reovim_mbyte_host)
+        }
+    }
+    #[inline]
+    unsafe fn shell_escape(&self, s: *const u8, special: bool, newline: bool) -> *mut u8 {
+        unsafe {
+            crate::value::expression::text::reovim_vim_strsave_shellescape(
+                &raw const control::reovim_text_host,
+                s,
+                special,
+                newline,
+            )
+        }
+    }
+    #[inline]
+    unsafe fn read_link(&self, path: *const u8, buf: *mut u8, cap: usize) -> isize {
+        #[cfg(unix)]
+        unsafe {
+            control::readlink(path, buf, cap)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (path, buf, cap);
+            -1
+        }
+    }
+    #[inline]
+    unsafe fn next_component(&self, p: *const u8) -> *const u8 {
+        unsafe { crate::paths::native_paths().next_component(p) }
+    }
+    #[inline]
+    unsafe fn absolute_path(&self, p: *const u8) -> bool {
+        unsafe { crate::paths::native_paths().is_absolute(p) }
+    }
+    #[inline]
+    unsafe fn realpath(&self, name: *const u8, buf: *mut u8, len: usize) -> *mut u8 {
+        unsafe { crate::filesystem::operations::reovim_os_realpath(name, buf, len) }
     }
 }

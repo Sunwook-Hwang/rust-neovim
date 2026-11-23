@@ -12,7 +12,7 @@ mod read_report;
 mod read_stream;
 mod read_support;
 mod reload;
-mod stdio;
+pub(crate) mod stdio;
 mod timestamps;
 
 pub(crate) use read::{lifecycle_host, temp_host};
