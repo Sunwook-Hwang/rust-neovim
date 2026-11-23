@@ -27,6 +27,24 @@ pub struct Host {
     pub buf_vartabs: usize,
 }
 const FILTER: [u32; crate::marktree::META_COUNT] = [u32::MAX, 0, 0, 0, 0];
+unsafe extern "C" {
+    static reovim_fold_query_host: crate::fold::QueryHost;
+}
+// The production `fold` callback is a C relay (`hasFoldingWin`) to this Rust owner.
+// Line heights are computed for every window line, so they call it directly.
+unsafe fn has_fold(w: *mut c_void, n: i32, first: *mut i32, last: *mut i32, cache: bool) -> bool {
+    unsafe {
+        crate::fold::reovim_fold_has_window(
+            w,
+            n,
+            first,
+            last,
+            cache,
+            ptr::null_mut(),
+            &raw const reovim_fold_query_host,
+        )
+    }
+}
 macro_rules! export {
     ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block) => {
         /// # Safety
@@ -697,7 +715,7 @@ unsafe fn nofill(h: &Host, w: *mut c_void, n: i32, limit: bool) -> i32 {
         let wh = &*h.windows;
         if load::<i32>(w, wh.win_wrap) == 0
             || load::<i32>(w, wh.win_view_width) == 0
-            || (h.fold)(w, n, ptr::null_mut(), ptr::null_mut(), false)
+            || has_fold(w, n, ptr::null_mut(), ptr::null_mut(), false)
         {
             return 1;
         }
@@ -752,7 +770,7 @@ unsafe fn full(
     limit: bool,
 ) -> i32 {
     unsafe {
-        let is_folded = (h.fold)(w, n, &mut n, next, cache);
+        let is_folded = has_fold(w, n, &mut n, next, cache);
         if !folded.is_null() {
             *folded = is_folded;
         }
@@ -827,11 +845,11 @@ export!(reovim_win_text_height,(w:*mut c_void,start:i32,start_col:i64,end:*mut i
     let width1=i64::from(raw_width.max(0));let width2=i64::from((raw_width+crate::cursor::viewport::reovim_win_col_off2(w, (*wh.mouse).viewport)).max(0));
     let (mut total_fill,mut current_height,mut total_height)=(0i64,0i64,0i64);let mut n=start;let mut current=n;let mut folded=false;
     if start_col>=0 {
-        let mut next=n;folded=(h.fold)(w,n,&mut n,&mut next,true);current_height=i64::from(nofill(h,w,n,false));total_height+=current_height;
+        let mut next=n;folded=has_fold(w,n,&mut n,&mut next,true);current_height=i64::from(nofill(h,w,n,false));total_height+=current_height;
         let offset=if start_col<width1||width2<=0 {0} else {1+(start_col-width1)/width2};total_height-=offset.min(current_height);n=next+1;
     }
     while n<=*end&&total_height+total_fill<maximum {
-        let mut next=n;folded=(h.fold)(w,n,&mut n,&mut next,true);total_fill+=i64::from(fill(h,w,n));current_height=i64::from(nofill(h,w,n,false));total_height+=current_height;current=n;n=next+1;
+        let mut next=n;folded=has_fold(w,n,&mut n,&mut next,true);total_fill+=i64::from(fill(h,w,n));current_height=i64::from(nofill(h,w,n,false));total_height+=current_height;current=n;n=next+1;
     }
     let mut last_col=*end_col;let use_col=last_col>=0&&n>*end;
     if use_col {total_height-=current_height;let offset=if last_col==0 {0} else if last_col<=width1||width2<=0 {1} else {1+(last_col-width1+width2-1)/width2};total_height+=offset.min(current_height);}

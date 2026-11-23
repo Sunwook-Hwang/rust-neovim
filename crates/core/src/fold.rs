@@ -735,7 +735,33 @@ unsafe fn cached_line(h: &QueryHost, window: *mut c_void, line: i32) -> i32 {
         -1
     }
 }
+/// Most windows have no folds. When the fold tree is up to date and the window has no
+/// folds, answer here without entering the general search below.
+#[inline]
 unsafe fn has_fold(
+    h: &QueryHost,
+    window: *mut c_void,
+    line: i32,
+    first_out: *mut i32,
+    last_out: *mut i32,
+    cache: bool,
+    info: *mut FoldInfo,
+) -> bool {
+    unsafe {
+        let control = &*h.control;
+        if !*field::<bool>(window, (*control.tree).invalid)
+            && reovim_fold_any(window, control.tree) == 0
+        {
+            if !info.is_null() {
+                (*info).level = 0;
+            }
+            return false;
+        }
+        find_fold(h, window, line, first_out, last_out, cache, info)
+    }
+}
+#[inline(never)]
+unsafe fn find_fold(
     h: &QueryHost,
     window: *mut c_void,
     line: i32,
