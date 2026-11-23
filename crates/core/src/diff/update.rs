@@ -1,4 +1,5 @@
 //! Rebuild a tab's diff blocks, combining the sections between ordered anchors.
+pub(super) use super::retired::diff_update_host;
 use super::{
     Block, Buffers, SLOTS,
     anchors::{self, Anchors, MAX_ANCHORS},
@@ -21,7 +22,7 @@ use core::{ffi::c_void, ptr};
 #[repr(C)]
 pub(super) struct Update {
     pub(super) files: *const Files,
-    anchors: *const Anchors,
+    pub(super) anchors: *const Anchors,
     pub(super) busy: *mut bool,
     pub(super) pending: *mut bool,
     pub(super) memfile: usize,
@@ -29,7 +30,6 @@ pub(super) struct Update {
 }
 
 unsafe extern "C" {
-    pub(super) static reovim_diff_update_host: Update;
     pub(super) static reovim_autocmd_dispatch_host: DispatchHost;
     fn buf_check_timestamp(buf: *mut c_void) -> i32;
 }
@@ -182,10 +182,9 @@ unsafe fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_ex_diffupdate(force: bool) {
     unsafe {
-        let h = &reovim_diff_update_host;
+        let h = diff_update_host();
         if *h.busy {
             *h.pending = true;
             return;

@@ -14,17 +14,17 @@ type Expand =
     unsafe extern "C-unwind" fn(i32, *mut *mut u8, *mut i32, *mut *mut *mut u8, i32) -> i32;
 
 #[repr(C)]
-struct WalkHost {
-    init: *const InitHost,
-    options: *const OptionHost,
-    interrupted: *const bool,
-    breakcheck: unsafe extern "C-unwind" fn(),
-    expand: Expand,
-    exists: unsafe extern "C" fn(*const u8) -> bool,
-    suffixes: unsafe extern "C" fn() -> *mut u8,
-    simplify: unsafe extern "C" fn(*mut u8) -> usize,
-    signed_char: bool,
-    trace: Option<unsafe extern "C" fn(i32, *const u8, *const u8)>,
+pub(super) struct WalkCfg {
+    pub(super) init: *const InitHost,
+    pub(super) options: *const OptionHost,
+    pub(super) interrupted: *const bool,
+    pub(super) breakcheck: unsafe extern "C-unwind" fn(),
+    pub(super) expand: Expand,
+    pub(super) exists: unsafe extern "C" fn(*const u8) -> bool,
+    pub(super) suffixes: unsafe extern "C" fn() -> *mut u8,
+    pub(super) simplify: unsafe extern "C" fn(*mut u8) -> usize,
+    pub(super) signed_char: bool,
+    pub(super) trace: Option<unsafe extern "C" fn(i32, *const u8, *const u8)>,
 }
 
 unsafe fn children(
@@ -32,7 +32,7 @@ unsafe fn children(
     ctx: *mut Context,
     file: &mut ApiString,
     flags: u32,
-    h: &WalkHost,
+    h: &WalkCfg,
 ) -> Result<ApiString, ()> {
     unsafe {
         let init = &*h.init;
@@ -128,7 +128,7 @@ unsafe fn check_names(
     ctx: *mut Context,
     file: &mut ApiString,
     flags: u32,
-    h: &WalkHost,
+    h: &WalkCfg,
 ) -> Result<bool, ()> {
     unsafe {
         let init = &*h.init;
@@ -221,7 +221,7 @@ unsafe fn push_dirs(
     ctx: *mut Context,
     wild: ApiString,
     star: bool,
-    h: &WalkHost,
+    h: &WalkCfg,
 ) {
     unsafe {
         let init = &*h.init;
@@ -252,7 +252,7 @@ unsafe fn process(
     ctx: *mut Context,
     file: &mut ApiString,
     flags: u32,
-    h: &WalkHost,
+    h: &WalkCfg,
 ) -> Result<bool, ()> {
     unsafe {
         let state = &*(*h.init).state;
@@ -294,11 +294,10 @@ unsafe fn process(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_file_search_next(
+pub(super) unsafe fn reovim_file_search_next(
     ctx: *mut Context,
     flags: u32,
-    h: &WalkHost,
+    h: &WalkCfg,
 ) -> *mut u8 {
     unsafe {
         if ctx.is_null() {

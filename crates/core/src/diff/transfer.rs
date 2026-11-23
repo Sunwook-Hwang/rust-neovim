@@ -3,7 +3,8 @@ use super::{
     Block, Buffers, DiffTabs,
     compare::reovim_diff_equal_entry,
     reovim_diff_free,
-    status::{reovim_diff_fold_update, reovim_diff_tabs, reovim_valid_diff},
+    retired::diff_tabs,
+    status::{reovim_diff_fold_update, reovim_valid_diff},
 };
 use crate::{
     allocation::{xfree, xstrdup},
@@ -143,7 +144,6 @@ impl Region {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_diffgetput(
     addr_count: i32,
     current: i32,
@@ -154,7 +154,7 @@ pub(super) unsafe extern "C" fn reovim_diffgetput(
 ) {
     let (current, from, to) = (current as usize, from as usize, to as usize);
     unsafe {
-        let tabs = &reovim_diff_tabs;
+        let tabs = diff_tabs();
         let w = tabs.windows();
         let mut offset = 0;
         let mut prev = ptr::null_mut();

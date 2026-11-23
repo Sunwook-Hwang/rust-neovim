@@ -11,7 +11,55 @@ unsafe extern "C" {
 }
 
 #[repr(C)]
-struct Shortcut {
+struct Guid {
+    data1: u32,
+    data2: u16,
+    data3: u16,
+    data4: [u8; 8],
+}
+
+// CLSID_ShellLink = {00021401-0000-0000-C000-000000000046}
+const CLSID_SHELL_LINK: Guid = Guid {
+    data1: 0x0002_1401,
+    data2: 0,
+    data3: 0,
+    data4: [0xC0, 0, 0, 0, 0, 0, 0, 0x46],
+};
+// IID_IShellLinkW = {000214F9-0000-0000-C000-000000000046}
+const IID_ISHELL_LINK_W: Guid = Guid {
+    data1: 0x0002_14F9,
+    data2: 0,
+    data3: 0,
+    data4: [0xC0, 0, 0, 0, 0, 0, 0, 0x46],
+};
+// IID_IPersistFile = {0000010b-0000-0000-C000-000000000046}
+const IID_IPERSIST_FILE: Guid = Guid {
+    data1: 0x0000_010B,
+    data2: 0,
+    data3: 0,
+    data4: [0xC0, 0, 0, 0, 0, 0, 0, 0x46],
+};
+
+#[repr(C)]
+struct IShellLinkWVtbl {
+    query_interface: unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32,
+    add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+    release: unsafe extern "system" fn(*mut c_void) -> u32,
+    get_path: unsafe extern "system" fn(*mut c_void, *mut u16, i32, *mut c_void, u32) -> i32,
+}
+
+#[repr(C)]
+struct IPersistFileVtbl {
+    query_interface: unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32,
+    add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+    release: unsafe extern "system" fn(*mut c_void) -> u32,
+    get_class_id: unsafe extern "system" fn(*mut c_void, *mut Guid) -> i32,
+    is_dirty: unsafe extern "system" fn(*mut c_void) -> i32,
+    load: unsafe extern "system" fn(*mut c_void, *const u16, u32) -> i32,
+}
+
+#[repr(C)]
+pub(crate) struct Shortcut {
     create: unsafe extern "C" fn(*mut *mut c_void) -> i32,
     query_persist: unsafe extern "C" fn(*mut c_void, *mut *mut c_void) -> i32,
     load: unsafe extern "C" fn(*mut c_void, *const u16) -> i32,
@@ -23,11 +71,69 @@ struct Shortcut {
 unsafe extern "system" {
     fn CoInitialize(reserved: *mut c_void) -> i32;
     fn CoUninitialize();
+    fn CoCreateInstance(
+        rclsid: *const Guid,
+        outer: *mut c_void,
+        clsctx: u32,
+        riid: *const Guid,
+        ppv: *mut *mut c_void,
+    ) -> i32;
     fn GetFileAttributesW(name: *const u16) -> u32;
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_resolve_shortcut(
+unsafe extern "C" fn win_create_link(link: *mut *mut c_void) -> i32 {
+    unsafe {
+        CoCreateInstance(
+            &CLSID_SHELL_LINK,
+            ptr::null_mut(),
+            1,
+            &IID_ISHELL_LINK_W,
+            link,
+        )
+    }
+}
+unsafe extern "C" fn win_query_persist(object: *mut c_void, file: *mut *mut c_void) -> i32 {
+    unsafe {
+        let vtbl = *object.cast::<*const IShellLinkWVtbl>();
+        ((*vtbl).query_interface)(object, &IID_IPERSIST_FILE, file)
+    }
+}
+unsafe extern "C" fn win_load_link(object: *mut c_void, name: *const u16) -> i32 {
+    unsafe {
+        let vtbl = *object.cast::<*const IPersistFileVtbl>();
+        ((*vtbl).load)(object, name, 0) // STGM_READ
+    }
+}
+unsafe extern "C" fn win_link_target(object: *mut c_void, name: *mut u16, size: i32) -> i32 {
+    unsafe {
+        let vtbl = *object.cast::<*const IShellLinkWVtbl>();
+        let mut find_data = [0u8; 592]; // sizeof(WIN32_FIND_DATAW) == 592
+        ((*vtbl).get_path)(object, name, size, find_data.as_mut_ptr().cast(), 0)
+    }
+}
+unsafe extern "C" fn win_release_persist(object: *mut c_void) {
+    unsafe {
+        let vtbl = *object.cast::<*const IPersistFileVtbl>();
+        ((*vtbl).release)(object);
+    }
+}
+unsafe extern "C" fn win_release_link(object: *mut c_void) {
+    unsafe {
+        let vtbl = *object.cast::<*const IShellLinkWVtbl>();
+        ((*vtbl).release)(object);
+    }
+}
+
+static WIN_SHORTCUT: Shortcut = Shortcut {
+    create: win_create_link,
+    query_persist: win_query_persist,
+    load: win_load_link,
+    target: win_link_target,
+    release_persist: win_release_persist,
+    release_link: win_release_link,
+};
+
+pub(crate) unsafe fn reovim_os_resolve_shortcut(
     path: *const u8,
     limit: i32,
     api: &Shortcut,
@@ -78,12 +184,16 @@ unsafe extern "C" fn reovim_os_resolve_shortcut(
     }
 }
 
+#[unsafe(export_name = "os_resolve_shortcut")]
+pub unsafe extern "C" fn os_resolve_shortcut(path: *const u8) -> *mut u8 {
+    unsafe { reovim_os_resolve_shortcut(path, 260, &WIN_SHORTCUT) }
+}
+
 fn separator(c: u16) -> bool {
     c == u16::from(b'/') || c == u16::from(b'\\')
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_is_reparse_point_include(
+pub(crate) unsafe fn reovim_os_is_reparse_point_include(
     path: *const u8,
     limit: usize,
     invalid: u32,
@@ -129,4 +239,9 @@ unsafe extern "C" fn reovim_os_is_reparse_point_include(
         xfree(wide.cast());
         found
     }
+}
+
+#[unsafe(export_name = "os_is_reparse_point_include")]
+pub unsafe extern "C" fn os_is_reparse_point_include(path: *const u8) -> bool {
+    unsafe { reovim_os_is_reparse_point_include(path, 260, u32::MAX, 0x0400) }
 }

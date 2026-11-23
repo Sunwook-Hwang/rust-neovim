@@ -20,21 +20,22 @@ const REL: i32 = 16;
 const UNESC: i32 = 32;
 
 #[repr(C)]
-struct CursorHost {
-    state: *const StateHost,
-    text: *const TextHost,
-    script: *mut ScriptContext,
-    visual: *const bool,
-    file: unsafe extern "C" fn() -> *mut u8,
-    line: unsafe extern "C" fn() -> *mut u8,
-    column: unsafe extern "C" fn() -> i32,
-    selection: unsafe extern "C-unwind" fn(*mut c_void, *mut *mut u8, *mut usize) -> bool,
-    expr: unsafe extern "C" fn() -> *mut u8,
-    expr_script: unsafe extern "C" fn() -> ScriptContext,
-    insecure: unsafe extern "C" fn() -> bool,
-    fname: unsafe extern "C-unwind" fn(*const u8, isize),
-    eval: unsafe extern "C-unwind" fn(*mut u8, bool, bool) -> *mut u8,
-    find: unsafe extern "C-unwind" fn(
+pub(super) struct CursorCfg {
+    pub(super) state: *const StateHost,
+    pub(super) text: *const TextHost,
+    pub(super) script: *mut ScriptContext,
+    pub(super) visual: *const bool,
+    pub(super) file: unsafe extern "C" fn() -> *mut u8,
+    pub(super) line: unsafe extern "C" fn() -> *mut u8,
+    pub(super) column: unsafe extern "C" fn() -> i32,
+    pub(super) selection:
+        unsafe extern "C-unwind" fn(*mut c_void, *mut *mut u8, *mut usize) -> bool,
+    pub(super) expr: unsafe extern "C" fn() -> *mut u8,
+    pub(super) expr_script: unsafe extern "C" fn() -> ScriptContext,
+    pub(super) insecure: unsafe extern "C" fn() -> bool,
+    pub(super) fname: unsafe extern "C-unwind" fn(*const u8, isize),
+    pub(super) eval: unsafe extern "C-unwind" fn(*mut u8, bool, bool) -> *mut u8,
+    pub(super) find: unsafe extern "C-unwind" fn(
         *mut u8,
         usize,
         i32,
@@ -43,16 +44,11 @@ struct CursorHost {
         *mut *mut u8,
         *mut *mut Context,
     ) -> *mut u8,
-    error: unsafe extern "C-unwind" fn(*const u8),
-    line_msg: unsafe extern "C" fn() -> *const u8,
+    pub(super) error: unsafe extern "C-unwind" fn(*const u8),
+    pub(super) line_msg: unsafe extern "C" fn() -> *const u8,
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_file_search_include(
-    p: *const u8,
-    size: usize,
-    h: &CursorHost,
-) -> *mut u8 {
+unsafe fn reovim_file_search_include(p: *const u8, size: usize, h: &CursorCfg) -> *mut u8 {
     unsafe {
         let saved = *h.script;
         (h.fname)(p, size as isize);
@@ -65,15 +61,14 @@ unsafe extern "C-unwind" fn reovim_file_search_include(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_file_search_name(
+pub(super) unsafe fn reovim_file_search_name(
     mut p: *mut u8,
     mut size: usize,
     flags: i32,
     mut count: c_long,
     related: *mut u8,
     platform: u32,
-    h: &CursorHost,
+    h: &CursorCfg,
 ) -> *mut u8 {
     unsafe {
         if size == 0 {
@@ -136,8 +131,8 @@ unsafe extern "C-unwind" fn reovim_file_search_name(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_file_search_in_line(
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn reovim_file_search_in_line(
     line: *mut u8,
     col: i32,
     flags: i32,
@@ -145,7 +140,7 @@ unsafe extern "C-unwind" fn reovim_file_search_in_line(
     related: *mut u8,
     lnum: *mut i32,
     platform: u32,
-    h: &CursorHost,
+    h: &CursorCfg,
 ) -> *mut u8 {
     unsafe {
         let state = &*h.state;
@@ -233,13 +228,12 @@ unsafe extern "C-unwind" fn reovim_file_search_in_line(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_file_search_at_cursor(
+pub(super) unsafe fn reovim_file_search_at_cursor(
     flags: i32,
     count: i32,
     lnum: *mut i32,
     platform: u32,
-    h: &CursorHost,
+    h: &CursorCfg,
 ) -> *mut u8 {
     unsafe {
         reovim_file_search_in_line(
@@ -255,12 +249,11 @@ unsafe extern "C-unwind" fn reovim_file_search_at_cursor(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_file_search_grab(
+pub(super) unsafe fn reovim_file_search_grab(
     count: i32,
     lnum: *mut i32,
     platform: u32,
-    h: &CursorHost,
+    h: &CursorCfg,
 ) -> *mut u8 {
     unsafe {
         let flags = MESS | EXP | REL | UNESC;

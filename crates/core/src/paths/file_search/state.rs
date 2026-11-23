@@ -22,7 +22,6 @@ pub(super) unsafe fn copy_string(mut p: *const u8, mut size: usize, h: &StateHos
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_file_search_clear_string(s: *mut ApiString, h: &StateHost) {
     unsafe {
         reovim_xfree((*s).data.cast(), h.alloc);
@@ -33,7 +32,6 @@ unsafe extern "C" fn reovim_file_search_clear_string(s: *mut ApiString, h: &Stat
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_file_search_stack_new(
     fixed: *const u8,
     fixed_len: usize,
@@ -59,7 +57,6 @@ pub(super) unsafe extern "C" fn reovim_file_search_stack_new(
         p
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_file_search_push(ctx: *mut Context, stack: *mut Stack) {
     unsafe {
         if !stack.is_null() {
@@ -68,7 +65,6 @@ pub(super) unsafe extern "C" fn reovim_file_search_push(ctx: *mut Context, stack
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_file_search_pop(ctx: *mut Context) -> *mut Stack {
     unsafe {
         let p = (*ctx).stack;
@@ -78,7 +74,6 @@ pub(super) unsafe extern "C" fn reovim_file_search_pop(ctx: *mut Context) -> *mu
         p
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_file_search_stack_free(stack: *mut Stack, h: &StateHost) {
     unsafe {
         if !stack.is_null() {
@@ -89,7 +84,6 @@ pub(super) unsafe extern "C" fn reovim_file_search_stack_free(stack: *mut Stack,
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_file_search_clear(ctx: *mut Context, h: &StateHost) {
     unsafe {
         loop {
@@ -119,7 +113,6 @@ pub(super) unsafe extern "C" fn reovim_file_search_clear(ctx: *mut Context, h: &
         (*ctx).level = 0;
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_file_search_cleanup(ctx: *mut Context, h: &StateHost) {
     unsafe {
         if !ctx.is_null() {
@@ -129,7 +122,6 @@ pub(super) unsafe extern "C" fn reovim_file_search_cleanup(ctx: *mut Context, h:
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_file_search_free_visited(ctx: *mut Context, h: &StateHost) {
     unsafe {
         if !ctx.is_null() {
@@ -138,7 +130,6 @@ pub(super) unsafe extern "C" fn reovim_file_search_free_visited(ctx: *mut Contex
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_file_search_free_lists(head: *mut *mut List, h: &StateHost) {
     unsafe {
         while !(*head).is_null() {
@@ -151,7 +142,6 @@ unsafe extern "C" fn reovim_file_search_free_lists(head: *mut *mut List, h: &Sta
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_file_search_free_entries(mut entry: *mut Visited, h: &StateHost) {
     unsafe {
         while !entry.is_null() {
@@ -162,7 +152,6 @@ unsafe extern "C" fn reovim_file_search_free_entries(mut entry: *mut Visited, h:
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_file_search_get_list(
     name: *const u8,
     len: usize,
@@ -193,7 +182,6 @@ pub(super) unsafe extern "C" fn reovim_file_search_get_list(
         p
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_file_search_wild_equal(
     mut a: *const u8,
     mut b: *const u8,
@@ -227,7 +215,6 @@ unsafe extern "C" fn reovim_file_search_wild_equal(
         *a == *b
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_file_search_visit(
     head: *mut *mut Visited,
     name: *const u8,
@@ -285,7 +272,6 @@ pub(super) unsafe extern "C" fn reovim_file_search_visit(
         1
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_file_search_in_stoplist(
     path: *const u8,
     mut len: usize,
@@ -313,7 +299,6 @@ pub(super) unsafe extern "C" fn reovim_file_search_in_stoplist(
         false
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_file_search_split_stopdir(mut src: *mut u8) -> *mut u8 {
     unsafe {
         let mut dst = src;

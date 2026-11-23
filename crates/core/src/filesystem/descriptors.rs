@@ -19,8 +19,65 @@ pub(super) struct IoConstants {
     unknown: i32,
     error_level: i32,
 }
+
+#[cfg(any(
+    target_vendor = "apple",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+))]
+#[allow(non_upper_case_globals)]
+pub(super) static reovim_fs_io: IoConstants = IoConstants {
+    read_only: 0,
+    write_only: 1,
+    read_write: 2,
+    create: 0x0200,
+    truncate: 0x0400,
+    append: 0x0008,
+    binary: 0,
+    interrupted: -4,
+    again: -35,
+    unknown: -4094,
+    error_level: 4,
+};
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[allow(non_upper_case_globals)]
+pub(super) static reovim_fs_io: IoConstants = IoConstants {
+    read_only: 0,
+    write_only: 1,
+    read_write: 2,
+    create: 0o100,
+    truncate: 0o1000,
+    append: 0o2000,
+    binary: 0,
+    interrupted: -4,
+    again: -11,
+    unknown: -4094,
+    error_level: 4,
+};
+
+#[cfg(windows)]
+#[allow(non_upper_case_globals)]
+pub(super) static reovim_fs_io: IoConstants = IoConstants {
+    read_only: 0,
+    write_only: 1,
+    read_write: 2,
+    create: 0x0100,
+    truncate: 0x0200,
+    append: 0x0008,
+    binary: 0x8000,
+    interrupted: -4079,
+    again: -4088,
+    unknown: -4094,
+    error_level: 4,
+};
+
+const STDIN_FILENO: i32 = 0;
+
 unsafe extern "C" {
-    pub(super) static reovim_fs_io: IoConstants;
+    static mut stdin_fd: i32;
     fn uv_fs_open(
         l: *mut c_void,
         req: *mut c_void,
@@ -39,10 +96,61 @@ unsafe extern "C" {
     fn read(fd: i32, buf: *mut c_void, len: usize) -> isize;
     #[cfg(unix)]
     fn write(fd: i32, buf: *const c_void, len: usize) -> isize;
+    #[cfg(unix)]
+    fn fcntl(fd: i32, op: i32, ...) -> i32;
+    #[cfg(unix)]
+    fn strerror(code: i32) -> *mut u8;
+    #[cfg(unix)]
+    fn readv(fd: i32, iov: *mut Iovec, n: i32) -> isize;
     #[cfg(windows)]
     fn _read(fd: i32, buf: *mut u8, len: u32) -> i32;
     #[cfg(windows)]
     fn _write(fd: i32, buf: *const u8, len: u32) -> i32;
+    #[cfg(windows)]
+    fn _get_osfhandle(fd: i32) -> isize;
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+    ))]
+    fn __error() -> *mut i32;
+    #[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
+    fn __errno() -> *mut i32;
+    #[cfg(target_os = "linux")]
+    fn __errno_location() -> *mut i32;
+    #[cfg(windows)]
+    fn _errno() -> *mut i32;
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn SetHandleInformation(handle: isize, mask: u32, flags: u32) -> i32;
+}
+
+unsafe fn errno_ptr() -> *mut i32 {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+    ))]
+    unsafe {
+        __error()
+    }
+    #[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
+    unsafe {
+        __errno()
+    }
+    #[cfg(target_os = "linux")]
+    unsafe {
+        __errno_location()
+    }
+    #[cfg(windows)]
+    unsafe {
+        _errno()
+    }
 }
 
 #[cfg(windows)]
@@ -131,7 +239,7 @@ pub(crate) unsafe extern "C" fn reovim_fileio_write_eintr(
     }
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_open")]
 pub(crate) unsafe extern "C" fn reovim_os_open(path: *const u8, flags: i32, mode: i32) -> i32 {
     unsafe {
         if path.is_null() {
@@ -140,11 +248,11 @@ pub(crate) unsafe extern "C" fn reovim_os_open(path: *const u8, flags: i32, mode
         with_request(|req| uv_fs_open(ptr::null_mut(), req, path, flags, mode, None))
     }
 }
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_close")]
 pub(crate) unsafe extern "C" fn reovim_os_close(fd: i32) -> i32 {
     unsafe { with_request(|req| uv_fs_close(ptr::null_mut(), req, fd, None)) }
 }
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_fopen")]
 pub(crate) unsafe extern "C" fn reovim_os_fopen(path: *const u8, flags: *const u8) -> *mut c_void {
     unsafe {
         let f = &reovim_fs_io;
@@ -175,8 +283,7 @@ pub(crate) unsafe extern "C" fn reovim_os_fopen(path: *const u8, flags: *const u
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_dup(fd: i32, errno: *mut i32) -> i32 {
+unsafe fn reovim_os_dup(fd: i32, errno: *mut i32) -> i32 {
     unsafe {
         loop {
             let new = dup(fd);
@@ -192,12 +299,12 @@ unsafe extern "C" fn reovim_os_dup(fd: i32, errno: *mut i32) -> i32 {
     }
 }
 
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn reovim_os_open_stdin_fd(
-    saved: i32,
-    stdin_: i32,
-    errno: *mut i32,
-) -> i32 {
+#[unsafe(export_name = "os_dup")]
+pub unsafe extern "C" fn os_dup(fd: i32) -> i32 {
+    unsafe { reovim_os_dup(fd, errno_ptr()) }
+}
+
+pub(super) unsafe fn reovim_os_open_stdin_fd(saved: i32, stdin_: i32, errno: *mut i32) -> i32 {
     if saved > 0 {
         return saved;
     }
@@ -209,8 +316,12 @@ pub(super) unsafe extern "C" fn reovim_os_open_stdin_fd(
     }
 }
 
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn reovim_os_set_cloexec(
+#[unsafe(export_name = "os_open_stdin_fd")]
+pub unsafe extern "C" fn os_open_stdin_fd() -> i32 {
+    unsafe { reovim_os_open_stdin_fd(stdin_fd, STDIN_FILENO, errno_ptr()) }
+}
+
+pub(crate) unsafe fn reovim_os_set_cloexec(
     fd: i32,
     _get: i32,
     _set: i32,
@@ -219,10 +330,6 @@ pub(crate) unsafe extern "C" fn reovim_os_set_cloexec(
 ) -> i32 {
     #[cfg(unix)]
     unsafe {
-        unsafe extern "C" {
-            fn fcntl(fd: i32, op: i32, ...) -> i32;
-            fn strerror(code: i32) -> *mut u8;
-        }
         if _get < 0 {
             return -1;
         }
@@ -251,13 +358,6 @@ pub(crate) unsafe extern "C" fn reovim_os_set_cloexec(
     }
     #[cfg(windows)]
     unsafe {
-        unsafe extern "C" {
-            fn _get_osfhandle(fd: i32) -> isize;
-        }
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn SetHandleInformation(handle: isize, mask: u32, flags: u32) -> i32;
-        }
         let handle = _get_osfhandle(fd);
         if handle == -1 || SetHandleInformation(handle, 1, 0) == 0 {
             -1
@@ -265,6 +365,11 @@ pub(crate) unsafe extern "C" fn reovim_os_set_cloexec(
             0
         }
     }
+}
+
+#[unsafe(export_name = "os_set_cloexec")]
+pub unsafe extern "C" fn os_set_cloexec(fd: i32) -> i32 {
+    unsafe { reovim_os_set_cloexec(fd, 1, 2, 1, errno_ptr()) }
 }
 
 // Returns whether to retry. A nonblocking EAGAIN ends the operation with its current byte count.
@@ -282,8 +387,7 @@ unsafe fn retry_io(errno: *mut i32, nonblocking: bool) -> Result<bool, i32> {
     }
 }
 
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn reovim_os_read(
+pub(super) unsafe fn reovim_os_read(
     fd: i32,
     eof: *mut bool,
     buf: *mut u8,
@@ -317,8 +421,18 @@ pub(super) unsafe extern "C" fn reovim_os_read(
     }
 }
 
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn reovim_os_write(
+#[unsafe(export_name = "os_read")]
+pub unsafe extern "C" fn os_read(
+    fd: i32,
+    eof: *mut bool,
+    buf: *mut u8,
+    len: usize,
+    nonblocking: bool,
+) -> isize {
+    unsafe { reovim_os_read(fd, eof, buf, len, nonblocking, errno_ptr()) }
+}
+
+pub(super) unsafe fn reovim_os_write(
     fd: i32,
     buf: *const u8,
     len: usize,
@@ -349,16 +463,20 @@ pub(super) unsafe extern "C" fn reovim_os_write(
     }
 }
 
+#[unsafe(export_name = "os_write")]
+pub unsafe extern "C" fn os_write(fd: i32, buf: *const u8, len: usize, nonblocking: bool) -> isize {
+    unsafe { reovim_os_write(fd, buf, len, nonblocking, errno_ptr()) }
+}
+
 #[cfg(unix)]
 #[repr(C)]
-pub(super) struct Iovec {
+pub struct Iovec {
     pub(super) base: *mut u8,
     pub(super) len: usize,
 }
 
 #[cfg(unix)]
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn reovim_os_readv(
+pub(super) unsafe fn reovim_os_readv(
     fd: i32,
     eof: *mut bool,
     mut iov: *mut Iovec,
@@ -366,9 +484,6 @@ pub(super) unsafe extern "C" fn reovim_os_readv(
     nonblocking: bool,
     errno: *mut i32,
 ) -> isize {
-    unsafe extern "C" {
-        fn readv(fd: i32, iov: *mut Iovec, n: i32) -> isize;
-    }
     unsafe {
         *eof = false;
         let size: usize = core::slice::from_raw_parts(iov, count)
@@ -404,4 +519,16 @@ pub(super) unsafe extern "C" fn reovim_os_readv(
         }
         read as isize
     }
+}
+
+#[cfg(unix)]
+#[unsafe(export_name = "os_readv")]
+pub unsafe extern "C" fn os_readv(
+    fd: i32,
+    eof: *mut bool,
+    iov: *mut Iovec,
+    count: usize,
+    nonblocking: bool,
+) -> isize {
+    unsafe { reovim_os_readv(fd, eof, iov, count, nonblocking, errno_ptr()) }
 }

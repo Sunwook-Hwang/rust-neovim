@@ -25,14 +25,14 @@ use crate::{
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 
 #[repr(C)]
-struct AllHost {
-    commands: *const CommandHost,
-    control: *const ControlHost,
-    autocmd: *const ContextHost,
-    normal: *const NormalHost,
-    buffers: *const BufferHost,
-    drop_command: i32,
-    command_error: unsafe extern "C" fn(bool),
+pub(super) struct AllCfg {
+    pub(super) commands: *const CommandHost,
+    pub(super) control: *const ControlHost,
+    pub(super) autocmd: *const ContextHost,
+    pub(super) normal: *const NormalHost,
+    pub(super) buffers: *const BufferHost,
+    pub(super) drop_command: i32,
+    pub(super) command_error: unsafe extern "C" fn(bool),
 }
 
 #[repr(C)]
@@ -84,7 +84,7 @@ unsafe fn mark_window(
     b: *mut c_void,
     weight: u8,
     h: &Host,
-    a: &AllHost,
+    a: &AllCfg,
 ) -> i32 {
     unsafe {
         let w = &*h.windows;
@@ -130,8 +130,7 @@ unsafe fn mark_window(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_arglist_close_unused(s: &mut State, a: &AllHost) {
+unsafe extern "C-unwind" fn reovim_arglist_close_unused(s: &mut State, a: &AllCfg) {
     unsafe {
         let c = &*a.commands;
         let h = &*c.state;
@@ -204,7 +203,7 @@ unsafe extern "C-unwind" fn reovim_arglist_close_unused(s: &mut State, a: &AllHo
     }
 }
 
-unsafe fn move_open(s: &mut State, i: i32, w: &WindowHost, a: &AllHost) -> bool {
+unsafe fn move_open(s: &mut State, i: i32, w: &WindowHost, a: &AllCfg) -> bool {
     unsafe {
         if load::<i32>(*w.current_win, w.win_arg_index) == i {
             return true;
@@ -231,8 +230,7 @@ unsafe fn move_open(s: &mut State, i: i32, w: &WindowHost, a: &AllHost) -> bool 
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i32, a: &AllHost) {
+unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i32, a: &AllCfg) {
     unsafe {
         let c = &*a.commands;
         let h = &*c.state;
@@ -309,13 +307,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i3
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_arglist_open_all(
-    count: i32,
-    force: i32,
-    keep: i32,
-    a: &AllHost,
-) {
+unsafe extern "C-unwind" fn reovim_arglist_open_all(count: i32, force: i32, keep: i32, a: &AllCfg) {
     unsafe {
         let c = &*a.commands;
         let h = &*c.state;
@@ -387,8 +379,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_all(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_arglist_ex_all(e: *mut Exarg, a: &AllHost) {
+pub(super) unsafe fn reovim_arglist_ex_all(e: *mut Exarg, a: &AllCfg) {
     unsafe {
         if (*e).addr_count == 0 {
             (*e).line2 = 9999;

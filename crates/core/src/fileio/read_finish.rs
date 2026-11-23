@@ -9,7 +9,7 @@ use crate::{
     autocmd::dispatch::reovim_autocmd_apply,
     codec::sha256::{reovim_sha256_finish, reovim_sha256_update},
     cursor::{CursorHost, reovim_check_cursor_lnum},
-    diff::{DiffTabs, reovim_diff_invalidate},
+    diff::reovim_diff_invalidate,
     ex_eval::reovim_aborting,
     filesystem::operations::reovim_os_remove,
     fold::{MutationHost, reovim_fold_update_all},
@@ -32,7 +32,6 @@ use core::ptr;
 unsafe extern "C" {
     static reovim_storage_undo_host: UndoHost;
     static reovim_storage_undo_file_host: FileHost;
-    static reovim_diff_tabs: DiffTabs;
     static reovim_cursor_host: CursorHost;
     static reovim_insert_motion_host: MotionHost;
     static reovim_fold_mutation_host: MutationHost;
@@ -141,7 +140,7 @@ impl Reader<'_> {
                 };
                 if i.newfile() || i.buffer() {
                     reovim_redraw_curbuf_later(self.h.redraw, m.screen);
-                    reovim_diff_invalidate(*w.current_buf, &reovim_diff_tabs);
+                    reovim_diff_invalidate(*w.current_buf, crate::diff::diff_tabs());
                     reovim_fold_update_all(*w.current_win, &raw const reovim_fold_mutation_host);
                 } else if lines != 0 {
                     reovim_change_line_marks(

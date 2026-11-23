@@ -116,8 +116,7 @@ unsafe extern "C" {
     static reovim_normal_mode_host: NormalHost;
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_diffopt_changed(
+pub(super) unsafe fn reovim_diffopt_changed(
     option: *const u8,
     tabs: &DiffTabs,
     context: *mut i32,
@@ -148,23 +147,18 @@ unsafe extern "C" fn reovim_diffopt_changed(
     true
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn reovim_diffopt_horizontal(flags: i32) -> bool {
+pub(super) extern "C" fn reovim_diffopt_horizontal(flags: i32) -> bool {
     flags & HORIZONTAL != 0
 }
-#[unsafe(no_mangle)]
-extern "C" fn reovim_diffopt_hiddenoff(flags: i32) -> bool {
+pub(super) extern "C" fn reovim_diffopt_hiddenoff(flags: i32) -> bool {
     flags & HIDDEN_OFF != 0
 }
-#[unsafe(no_mangle)]
-extern "C" fn reovim_diffopt_closeoff(flags: i32) -> bool {
+pub(super) extern "C" fn reovim_diffopt_closeoff(flags: i32) -> bool {
     flags & CLOSE_OFF != 0
 }
-#[unsafe(no_mangle)]
-extern "C" fn reovim_diffopt_filler(flags: i32) -> bool {
+pub(super) extern "C" fn reovim_diffopt_filler(flags: i32) -> bool {
     flags & FILLER != 0
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_diff_internal(flags: i32, diffexpr: *const u8) -> bool {
     flags & INTERNAL != 0 && unsafe { *diffexpr == 0 }
 }

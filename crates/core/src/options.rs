@@ -2806,7 +2806,7 @@ unsafe fn option_index(h: &OptionHost, option: *mut c_void) -> i32 {
             / h.option_size as isize) as i32
     }
 }
-unsafe fn option_variable(h: &OptionHost, index: i32, flags: i32) -> *mut c_void {
+pub(crate) unsafe fn option_variable(h: &OptionHost, index: i32, flags: i32) -> *mut c_void {
     unsafe {
         option_scope_variable(
             h,

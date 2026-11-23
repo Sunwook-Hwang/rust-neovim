@@ -1,21 +1,29 @@
 //! Process identity, hostname, and application scheduling policy.
+#[cfg(windows)]
 use crate::text::reovim_text_strlcpy;
-use core::ffi::c_void;
 
-#[unsafe(no_mangle)]
+#[cfg(unix)]
+unsafe extern "C" {
+    #[cfg(target_vendor = "apple")]
+    static mach_task_self_: u32;
+    #[cfg(target_vendor = "apple")]
+    fn task_policy_set(task: u32, flavor: i32, policy: *const i32, count: u32) -> i32;
+    fn gethostname(name: *mut core::ffi::c_char, len: usize) -> i32;
+}
+
+#[unsafe(export_name = "os_get_pid")]
 pub(crate) extern "C" fn reovim_os_get_pid() -> i64 {
     i64::from(std::process::id())
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn reovim_os_hint_priority(_flavor: i32, _role: i32) {
+#[unsafe(export_name = "os_hint_priority")]
+pub extern "C" fn os_hint_priority() {
     #[cfg(target_vendor = "apple")]
     unsafe {
-        unsafe extern "C" {
-            static mach_task_self_: u32;
-            fn task_policy_set(task: u32, flavor: i32, policy: *const i32, count: u32) -> i32;
-        }
-        task_policy_set(mach_task_self_, _flavor, &_role, 1);
+        const TASK_CATEGORY_POLICY: i32 = 1;
+        const TASK_DEFAULT_APPLICATION: i32 = 7;
+        let policy = TASK_DEFAULT_APPLICATION;
+        task_policy_set(mach_task_self_, TASK_CATEGORY_POLICY, &policy, 1);
     }
 }
 
@@ -48,30 +56,24 @@ unsafe fn windows_hostname(dst: *mut u8, capacity: usize, wide: *mut u16, wide_s
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_get_hostname(
-    dst: *mut u8,
-    capacity: usize,
-    scratch: *mut c_void,
-    nodename: *const u8,
-    uname: Option<unsafe extern "C" fn(*mut c_void) -> i32>,
-    _wide_size: usize,
-) {
+#[unsafe(export_name = "os_get_hostname")]
+pub unsafe extern "C" fn os_get_hostname(dst: *mut u8, capacity: usize) {
     unsafe {
-        if let Some(uname) = uname {
-            if uname(scratch) < 0 {
+        #[cfg(unix)]
+        {
+            if capacity == 0 {
+                return;
+            }
+            if gethostname(dst.cast(), capacity) < 0 {
                 *dst = 0;
             } else {
-                reovim_text_strlcpy(dst, nodename, capacity);
+                *dst.add(capacity - 1) = 0;
             }
-            return;
         }
         #[cfg(windows)]
-        windows_hostname(dst, capacity, scratch.cast(), _wide_size);
-        #[cfg(not(windows))]
         {
-            crate::message::emsg(c"os_get_hostname failed: missing uname()".as_ptr().cast());
-            *dst = 0;
+            let mut wide = [0u16; 16];
+            windows_hostname(dst, capacity, wide.as_mut_ptr(), wide.len());
         }
     }
 }

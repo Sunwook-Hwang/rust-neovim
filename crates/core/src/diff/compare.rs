@@ -55,7 +55,6 @@ pub(super) unsafe fn fold(code: i32) -> i32 {
     unsafe { reovim_text_fold(code, CASEFOLD, utf8proc_decompose_char) }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_diff_equal_char(
     a: *const u8,
     b: *const u8,
@@ -81,7 +80,6 @@ pub(super) unsafe extern "C" fn reovim_diff_equal_char(
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_diff_cmp(mut a: *const u8, mut b: *const u8, flags: i32) -> i32 {
     unsafe {
         if flags & IGNORE_BLANK != 0
@@ -142,7 +140,6 @@ unsafe fn matches_line(text: *const u8, buffer: *mut c_void, line: i32, flags: i
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_diff_equal_entry(
     block: &Block,
     a: usize,
@@ -166,7 +163,6 @@ pub(super) unsafe extern "C" fn reovim_diff_equal_entry(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_diff_check_unchanged(
     tab: *mut c_void,
     block: &mut Block,

@@ -10,6 +10,7 @@ mod hunk;
 mod inline;
 mod options;
 mod patch;
+mod retired;
 mod status;
 mod tokens;
 mod transfer;
@@ -19,6 +20,7 @@ pub(crate) mod windows;
 pub(crate) use commands::autocmd_context_host;
 pub(crate) use edit::reovim_diff_mark_adjust;
 pub(crate) use patch::var_runtime_host;
+pub(crate) use retired::diff_tabs;
 pub(crate) use status::reovim_diff_redraw;
 pub(crate) use transfer::storage_buffer_host;
 
@@ -43,7 +45,6 @@ struct Block {
     changes: GArray,
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_diff_copy_entry(
     prev: *const Block,
     block: *mut Block,
@@ -64,7 +65,6 @@ fn active_slots(buffers: &Buffers) -> impl Iterator<Item = usize> + '_ {
     (0..SLOTS).filter(|&i| !buffers[i].is_null())
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_diff_linematch(
     block: *const Block,
     buffers: &Buffers,
@@ -80,7 +80,6 @@ unsafe extern "C" fn reovim_diff_linematch(
             .is_some_and(|total| total <= i64::from(limit))
 }
 
-#[unsafe(no_mangle)]
 extern "C" fn reovim_get_max_diff_length(block: &Block, buffers: &Buffers) -> i32 {
     active_slots(buffers).fold(0, |max, i| max.max(block.count[i]))
 }
@@ -95,7 +94,6 @@ unsafe fn link(first: *mut *mut Block, prev: *mut Block, next: *mut Block) {
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_diff_alloc_new(
     first: *mut *mut Block,
     prev: *mut Block,
@@ -114,7 +112,6 @@ unsafe extern "C" fn reovim_diff_alloc_new(
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_clear_diffblock(block: *mut Block) {
     unsafe {
         ga_clear(&raw mut (*block).changes);
@@ -122,7 +119,6 @@ unsafe extern "C" fn reovim_clear_diffblock(block: *mut Block) {
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_diff_free(
     first: *mut *mut Block,
     prev: *mut Block,
@@ -136,7 +132,6 @@ unsafe extern "C" fn reovim_diff_free(
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_diff_clear(first: *mut *mut Block) {
     unsafe {
         let mut block = *first;
@@ -185,7 +180,6 @@ unsafe fn apply_linematch_results(
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_run_linematch_algorithm(
     block: *mut Block,
     buffers: &Buffers,
@@ -311,12 +305,10 @@ fn buffer_slot(buffers: &Buffers, buffer: *mut c_void) -> Option<usize> {
     buffers.iter().position(|&b| b == buffer)
 }
 
-#[unsafe(no_mangle)]
 extern "C" fn reovim_diff_buf_idx(buffer: *mut c_void, buffers: &Buffers) -> i32 {
     buffer_slot(buffers, buffer).unwrap_or(SLOTS) as i32
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void, tabs: &DiffTabs) {
     unsafe {
         let view = &*tabs.view;
@@ -383,7 +375,6 @@ unsafe extern "C" fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void,
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_diff_check_sanity(
     block: &Block,
     buffers: &Buffers,
@@ -397,13 +388,13 @@ unsafe extern "C" fn reovim_diff_check_sanity(
 
 #[repr(C)]
 pub(crate) struct DiffTabs {
-    view: *const viewport::Host,
-    buffers: usize,
-    invalid: usize,
-    update: usize,
-    first: usize,
-    flags: *mut i32,
-    match_limit: *const i32,
+    pub(super) view: *const viewport::Host,
+    pub(super) buffers: usize,
+    pub(super) invalid: usize,
+    pub(super) update: usize,
+    pub(super) first: usize,
+    pub(super) flags: *mut i32,
+    pub(super) match_limit: *const i32,
 }
 
 use status::reovim_diff_redraw as diff_redraw;
@@ -426,7 +417,6 @@ impl DiffTabs {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_diff_buf_add(buffer: *mut c_void, tabs: &DiffTabs) -> bool {
     unsafe {
         let tab = *tabs.windows().current_tab;
@@ -442,7 +432,6 @@ pub(crate) unsafe extern "C" fn reovim_diff_buf_add(buffer: *mut c_void, tabs: &
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_diff_buf_adjust(win: *mut c_void, tabs: &DiffTabs) -> bool {
     unsafe {
         let windows = tabs.windows();
@@ -468,7 +457,6 @@ unsafe extern "C" fn reovim_diff_buf_adjust(win: *mut c_void, tabs: &DiffTabs) -
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_diff_buf_clear(tabs: &DiffTabs) {
     unsafe {
         for slot in 0..SLOTS {
@@ -481,7 +469,6 @@ unsafe extern "C" fn reovim_diff_buf_clear(tabs: &DiffTabs) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_diff_buf_delete(
     buf: *mut c_void,
     tabs: &DiffTabs,
@@ -508,7 +495,6 @@ pub(crate) unsafe extern "C" fn reovim_diff_buf_delete(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_diff_invalidate(buf: *mut c_void, tabs: &DiffTabs) {
     unsafe {
         let windows = tabs.windows();
@@ -525,7 +511,6 @@ pub(crate) unsafe extern "C" fn reovim_diff_invalidate(buf: *mut c_void, tabs: &
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_diff_mode_buf(buffer: *mut c_void, tabs: &DiffTabs) -> bool {
     unsafe {
         let windows = tabs.windows();
@@ -560,7 +545,6 @@ unsafe fn blocks(first: Option<&Block>) -> impl Iterator<Item = &Block> {
     core::iter::successors(first, |block| unsafe { block.next.as_ref() })
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_diff_move_to(dir: i32, count: i32, tabs: &DiffTabs) -> bool {
     use crate::value::mbyte::Position;
     unsafe {
@@ -633,7 +617,6 @@ unsafe fn diff_get_corresponding_line_int(source: *mut c_void, line: i32, tabs: 
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_diff_get_corresponding_line(
     source: *mut c_void,
     line: i32,
@@ -646,7 +629,6 @@ unsafe extern "C" fn reovim_diff_get_corresponding_line(
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_diff_lnum_win(line: i32, target: *mut c_void, tabs: &DiffTabs) -> i32 {
     unsafe {
         let w = tabs.windows();
@@ -666,7 +648,6 @@ unsafe extern "C" fn reovim_diff_lnum_win(line: i32, target: *mut c_void, tabs: 
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_diff_infold(
     win: *mut c_void,
     line: i32,

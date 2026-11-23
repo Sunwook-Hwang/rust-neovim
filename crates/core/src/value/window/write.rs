@@ -68,7 +68,6 @@ unsafe fn ucs2bytes(_h: &WindowHost, mut code: u32, destination: *mut *mut u8, f
         error
     }
 }
-export!(reovim_ucs2bytes,ucs2bytes,(code:u32,destination:*mut *mut u8,flags:i32)->bool);
 unsafe fn make_bom(h: &WindowHost, buffer: *mut u8, name: *mut u8) -> i32 {
     unsafe {
         let flags = (h.fio_flags)(name);
@@ -84,7 +83,6 @@ unsafe fn make_bom(h: &WindowHost, buffer: *mut u8, name: *mut u8) -> i32 {
         end.offset_from(buffer) as i32
     }
 }
-export!(reovim_make_bom,make_bom,(buffer:*mut u8,name:*mut u8)->i32);
 unsafe fn buf_write_convert_with_iconv(
     h: &WindowHost,
     state: *mut c_void,
@@ -132,7 +130,6 @@ unsafe fn buf_write_convert_with_iconv(
         original - from_len as i32
     }
 }
-export!(reovim_buf_write_convert_with_iconv,buf_write_convert_with_iconv,(state:*mut c_void,buffer:*mut *mut u8,len:*mut i32)->i32);
 unsafe fn buf_write_convert(
     h: &WindowHost,
     state: *mut c_void,
@@ -200,7 +197,6 @@ unsafe fn buf_write_convert(
         consumed
     }
 }
-export!(reovim_buf_write_convert,buf_write_convert,(state:*mut c_void,buffer:*mut *mut u8,len:*mut i32)->i32);
 unsafe fn buf_write_bytes(h: &WindowHost, state: *mut c_void) -> i32 {
     unsafe {
         let state = &mut *state.cast::<WriteBuffer>();
@@ -229,7 +225,6 @@ unsafe fn buf_write_bytes(h: &WindowHost, state: *mut c_void) -> i32 {
         1
     }
 }
-export!(reovim_buf_write_bytes,buf_write_bytes,(state:*mut c_void)->i32);
 
 /// # Safety
 /// `out` has room for `capacity` usize values, or is null at zero capacity.
@@ -270,7 +265,6 @@ struct WriteError {
     argument: i32,
     allocated: bool,
 }
-#[unsafe(no_mangle)]
 extern "C" fn reovim_bufwrite_set_err_num(number: *const u8, message: *const u8) -> WriteError {
     WriteError {
         number,
@@ -280,12 +274,10 @@ extern "C" fn reovim_bufwrite_set_err_num(number: *const u8, message: *const u8)
     }
 }
 
-#[unsafe(no_mangle)]
 extern "C" fn reovim_bufwrite_set_err(message: *const u8) -> WriteError {
     reovim_bufwrite_set_err_num(ptr::null(), message)
 }
 
-#[unsafe(no_mangle)]
 extern "C" fn reovim_bufwrite_set_err_arg(message: *const u8, argument: i32) -> WriteError {
     WriteError {
         argument,
@@ -311,7 +303,6 @@ unsafe fn emit_err(h: &WindowHost, error: *mut c_void) {
         }
     }
 }
-export!(reovim_emit_err,emit_err,(error:*mut c_void)->());
 #[allow(clippy::too_many_arguments)]
 unsafe fn get_fileinfo_os(
     h: &WindowHost,
@@ -359,7 +350,6 @@ unsafe fn get_fileinfo_os(
         1
     }
 }
-export!(reovim_get_fileinfo_os,get_fileinfo_os,(filename:*mut u8,previous_info:*mut c_void,overwriting:bool,permissions:*mut i32,device:*mut bool,new_file:*mut bool,error:*mut c_void)->i32);
 unsafe fn check_mtime(h: &WindowHost, buffer: *mut c_void, info: *mut c_void) -> i32 {
     unsafe {
         let seconds = load::<i64>(buffer, h.read_mtime);
@@ -375,7 +365,6 @@ unsafe fn check_mtime(h: &WindowHost, buffer: *mut c_void, info: *mut c_void) ->
         1
     }
 }
-export!(reovim_check_mtime,check_mtime,(buffer:*mut c_void,info:*mut c_void)->i32);
 unsafe fn buf_get_backup_name(
     h: &WindowHost,
     filename: *mut u8,
@@ -412,7 +401,7 @@ unsafe fn buf_get_backup_name(
         backup
     }
 }
-export!(reovim_buf_get_backup_name,buf_get_backup_name,(filename:*mut u8,directories:*mut *mut u8,no_dot:bool,extension:*mut u8)->*mut u8);
+export!(entry "buf_get_backup_name", buf_get_backup_name_entry, buf_get_backup_name, (filename:*mut u8,directories:*mut *mut u8,no_dot:bool,extension:*mut u8)->*mut u8);
 
 #[allow(clippy::too_many_arguments)]
 unsafe fn get_fileinfo(
@@ -464,7 +453,6 @@ unsafe fn get_fileinfo(
         1
     }
 }
-export!(reovim_get_fileinfo,get_fileinfo,(buffer:*mut c_void,filename:*mut u8,overwriting:bool,force:bool,previous_info:*mut c_void,permissions:*mut i32,device:*mut bool,new_file:*mut bool,readonly:*mut bool,error:*mut c_void)->i32);
 
 #[allow(clippy::too_many_arguments)]
 unsafe fn buf_write_do_post_autocmds(
@@ -504,7 +492,6 @@ unsafe fn buf_write_do_post_autocmds(
         (h.restore_buffer)(context.as_mut_ptr().cast());
     }
 }
-export!(reovim_buf_write_do_post_autocmds,buf_write_do_post_autocmds,(buffer:*mut c_void,filename:*mut u8,args:*mut c_void,append:bool,filtering:bool,reset_changed:bool,whole:bool)->());
 
 #[allow(clippy::too_many_arguments)]
 unsafe fn buf_write_do_autocmds(
@@ -666,7 +653,6 @@ unsafe fn buf_write_do_autocmds(
         2
     }
 }
-export!(reovim_buf_write_do_autocmds,buf_write_do_autocmds,(buffer:*mut c_void,filename:*mut *mut u8,short_name:*mut *mut u8,full_name:*mut *mut u8,start:i32,end:*mut i32,args:*mut c_void,append:bool,filtering:bool,reset_changed:bool,overwriting:bool,whole:bool,original_start:crate::value::mbyte::Position,original_end:crate::value::mbyte::Position)->i32);
 
 unsafe fn write_error(h: &WindowHost, error: *mut c_void, text: Option<&CStr>) {
     unsafe {
@@ -911,7 +897,6 @@ unsafe fn buf_write_make_backup(
         1
     }
 }
-export!(reovim_buf_write_make_backup,buf_write_make_backup,(filename:*mut u8,append:bool,old_info:*mut c_void,acl:*mut c_void,permissions:i32,backup_options:u32,readonly:bool,force:bool,copy:*mut bool,backup:*mut *mut u8,error:*mut c_void)->i32);
 
 unsafe fn write_error_argument(h: &WindowHost, error: &mut WriteError, text: &CStr, argument: i32) {
     unsafe {
@@ -1849,4 +1834,4 @@ unsafe fn buf_write(
         status
     }
 }
-export!(reovim_buf_write,buf_write,(buffer:*mut c_void,filename:*mut u8,short_name:*mut u8,start:i32,end:i32,args:*mut c_void,append:bool,force:bool,reset_changed:bool,filtering:bool)->i32);
+export!(entry "buf_write", buf_write_entry, reovim_buf_write, buf_write, (buffer:*mut c_void,filename:*mut u8,short_name:*mut u8,start:i32,end:i32,args:*mut c_void,append:bool,force:bool,reset_changed:bool,filtering:bool)->i32);

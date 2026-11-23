@@ -16,7 +16,16 @@ pub(super) struct Dirent {
     kind: i32,
 }
 
+const UV_FS: i32 = 6;
+const UV_EOF: i32 = -4095;
+#[cfg(windows)]
+const PATHSEP: u8 = b'\\';
+#[cfg(not(windows))]
+const PATHSEP: u8 = b'/';
+
 unsafe extern "C" {
+    static mut g_stats: [i64; 2];
+    fn uv_req_size(kind: i32) -> usize;
     fn uv_cwd(buf: *mut u8, size: *mut usize) -> i32;
     fn uv_exepath(buf: *mut u8, size: *mut usize) -> i32;
     fn uv_strerror(status: i32) -> *const u8;
@@ -90,7 +99,7 @@ unsafe extern "C" {
     fn uv_fs_get_path(req: *const c_void) -> *const u8;
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_dirname")]
 pub(crate) unsafe extern "C" fn reovim_os_dirname(buf: *mut u8, capacity: usize) -> i32 {
     unsafe {
         let mut size = capacity;
@@ -102,35 +111,38 @@ pub(crate) unsafe extern "C" fn reovim_os_dirname(buf: *mut u8, capacity: usize)
         0
     }
 }
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_exepath")]
 pub(crate) unsafe extern "C" fn reovim_os_exepath(buf: *mut u8, size: *mut usize) -> i32 {
     unsafe { uv_exepath(buf, size) }
 }
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_copy")]
 pub(crate) unsafe extern "C" fn reovim_os_copy(from: *const u8, to: *const u8, flags: i32) -> i32 {
     unsafe { with_request(|r| uv_fs_copyfile(ptr::null_mut(), r, from, to, flags, None)) }
 }
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn reovim_os_fsync(fd: i32, calls: *mut i64) -> i32 {
+pub(crate) unsafe fn reovim_os_fsync(fd: i32, calls: *mut i64) -> i32 {
     unsafe {
         let status = with_request(|r| uv_fs_fsync(ptr::null_mut(), r, fd, None));
         *calls += 1;
         status
     }
 }
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_fsync")]
+pub unsafe extern "C" fn os_fsync(fd: i32) -> i32 {
+    unsafe { reovim_os_fsync(fd, (&raw mut g_stats).cast()) }
+}
+#[unsafe(export_name = "os_setperm")]
 pub(crate) unsafe extern "C" fn reovim_os_setperm(path: *const u8, mode: i32) -> i32 {
     unsafe { i32::from(with_request(|r| uv_fs_chmod(ptr::null_mut(), r, path, mode, None)) == 0) }
 }
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_chown")]
 pub(crate) unsafe extern "C" fn reovim_os_chown(path: *const u8, uid: Owner, gid: Owner) -> i32 {
     unsafe { with_request(|r| uv_fs_chown(ptr::null_mut(), r, path, uid, gid, None)) }
 }
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_fchown")]
 pub(crate) unsafe extern "C" fn reovim_os_fchown(fd: i32, uid: Owner, gid: Owner) -> i32 {
     unsafe { with_request(|r| uv_fs_fchown(ptr::null_mut(), r, fd, uid, gid, None)) }
 }
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_file_settime")]
 pub(crate) unsafe extern "C" fn reovim_os_file_settime(
     path: *const u8,
     atime: f64,
@@ -138,17 +150,16 @@ pub(crate) unsafe extern "C" fn reovim_os_file_settime(
 ) -> i32 {
     unsafe { with_request(|r| uv_fs_utime(ptr::null_mut(), r, path, atime, mtime, None)) }
 }
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_rename")]
 pub(super) unsafe extern "C" fn reovim_os_rename(from: *const u8, to: *const u8) -> i32 {
     unsafe { i32::from(with_request(|r| uv_fs_rename(ptr::null_mut(), r, from, to, None)) == 0) }
 }
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_mkdir")]
 pub(super) unsafe extern "C" fn reovim_os_mkdir(path: *const u8, mode: i32) -> i32 {
     unsafe { with_request(|r| uv_fs_mkdir(ptr::null_mut(), r, path, mode, None)) }
 }
 
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn reovim_os_mkdir_recurse(
+pub(crate) unsafe fn reovim_os_mkdir_recurse(
     path: *const u8,
     mode: i32,
     failed: *mut *mut u8,
@@ -195,8 +206,17 @@ pub(crate) unsafe extern "C" fn reovim_os_mkdir_recurse(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_file_mkdir(
+#[unsafe(export_name = "os_mkdir_recurse")]
+pub unsafe extern "C" fn os_mkdir_recurse_c(
+    path: *const u8,
+    mode: i32,
+    failed: *mut *mut u8,
+    created: *mut *mut u8,
+) -> i32 {
+    unsafe { reovim_os_mkdir_recurse(path, mode, failed, created, PATHSEP) }
+}
+
+unsafe fn reovim_os_file_mkdir(
     path: *mut u8,
     mode: i32,
     sep: u8,
@@ -232,7 +252,20 @@ unsafe extern "C" fn reovim_os_file_mkdir(
     }
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_file_mkdir")]
+pub unsafe extern "C" fn os_file_mkdir(path: *mut u8, mode: i32) -> i32 {
+    unsafe {
+        reovim_os_file_mkdir(
+            path,
+            mode,
+            PATHSEP,
+            c"E32: No file name".as_ptr().cast(),
+            c"E739: Cannot create directory %s: %s".as_ptr().cast(),
+        )
+    }
+}
+
+#[unsafe(export_name = "os_mkdtemp")]
 pub(super) unsafe extern "C" fn reovim_os_mkdtemp(
     template: *const u8,
     path: *mut u8,
@@ -248,11 +281,11 @@ pub(super) unsafe extern "C" fn reovim_os_mkdtemp(
         })
     }
 }
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_rmdir")]
 pub(super) unsafe extern "C" fn reovim_os_rmdir(path: *const u8) -> i32 {
     unsafe { with_request(|r| uv_fs_rmdir(ptr::null_mut(), r, path, None)) }
 }
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_scandir")]
 pub(super) unsafe extern "C" fn reovim_os_scandir(req: *mut c_void, path: *const u8) -> bool {
     unsafe {
         let status = uv_fs_scandir(ptr::null_mut(), req, path, 0, None);
@@ -262,8 +295,7 @@ pub(super) unsafe extern "C" fn reovim_os_scandir(req: *mut c_void, path: *const
         status >= 0
     }
 }
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn reovim_os_scandir_next(
+pub(super) unsafe fn reovim_os_scandir_next(
     req: *mut c_void,
     ent: *mut Dirent,
     eof: i32,
@@ -276,17 +308,24 @@ pub(super) unsafe extern "C" fn reovim_os_scandir_next(
         }
     }
 }
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_scandir_next")]
+pub unsafe extern "C" fn os_scandir_next(dir: *mut c_void) -> *const u8 {
+    unsafe {
+        let ent = dir.cast::<u8>().add(uv_req_size(UV_FS)).cast::<Dirent>();
+        reovim_os_scandir_next(dir, ent, UV_EOF)
+    }
+}
+#[unsafe(export_name = "os_closedir")]
 pub(super) unsafe extern "C" fn reovim_os_closedir(req: *mut c_void) {
     unsafe {
         uv_fs_req_cleanup(req);
     }
 }
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_remove")]
 pub(crate) unsafe extern "C" fn reovim_os_remove(path: *const u8) -> i32 {
     unsafe { with_request(|r| uv_fs_unlink(ptr::null_mut(), r, path, None)) }
 }
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_realpath")]
 pub(crate) unsafe extern "C" fn reovim_os_realpath(
     name: *const u8,
     buf: *mut u8,

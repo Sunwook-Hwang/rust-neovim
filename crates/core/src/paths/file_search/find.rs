@@ -31,22 +31,23 @@ type Init = unsafe extern "C-unwind" fn(
     *mut u8,
 ) -> *mut Context;
 #[repr(C)]
-struct FindHost {
-    state: *const StateHost,
-    options: *const OptionHost,
-    namebuf: *mut u8,
-    alpha: Alpha,
-    path: *const *mut u8,
-    cdpath: *const *mut u8,
-    local: unsafe extern "C" fn() -> *mut u8,
-    suffixes: unsafe extern "C" fn() -> *mut u8,
-    expand: unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32, bool, bool, *mut u8) -> usize,
-    exists: unsafe extern "C" fn(*const u8) -> bool,
-    isdir: unsafe extern "C" fn(*const u8) -> bool,
-    init: Init,
-    next: unsafe extern "C-unwind" fn(*mut Context) -> *mut u8,
-    errors: [*const u8; 4],
-    error: unsafe extern "C-unwind" fn(*const u8, *const u8),
+pub(super) struct FindCfg {
+    pub(super) state: *const StateHost,
+    pub(super) options: *const OptionHost,
+    pub(super) namebuf: *mut u8,
+    pub(super) alpha: Alpha,
+    pub(super) path: *const *mut u8,
+    pub(super) cdpath: *const *mut u8,
+    pub(super) local: unsafe extern "C" fn() -> *mut u8,
+    pub(super) suffixes: unsafe extern "C" fn() -> *mut u8,
+    pub(super) expand:
+        unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32, bool, bool, *mut u8) -> usize,
+    pub(super) exists: unsafe extern "C" fn(*const u8) -> bool,
+    pub(super) isdir: unsafe extern "C" fn(*const u8) -> bool,
+    pub(super) init: Init,
+    pub(super) next: unsafe extern "C-unwind" fn(*mut Context) -> *mut u8,
+    pub(super) errors: [*const u8; 4],
+    pub(super) error: unsafe extern "C-unwind" fn(*const u8, *const u8),
 }
 
 // The original search is shared across callers. Own the pending option bytes
@@ -73,7 +74,7 @@ impl Pending {
             }
         }
     }
-    unsafe fn take(&mut self, cap: usize, h: &FindHost) -> Option<Vec<u8>> {
+    unsafe fn take(&mut self, cap: usize, h: &FindCfg) -> Option<Vec<u8>> {
         if self.option.get(self.offset).copied().unwrap_or(0) == 0 {
             return None;
         }
@@ -94,8 +95,8 @@ impl Pending {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_file_search_option(
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn reovim_file_search_option(
     input: *mut u8,
     size: usize,
     flags: i32,
@@ -107,7 +108,7 @@ unsafe extern "C-unwind" fn reovim_file_search_option(
     file: *mut *mut u8,
     ctx: *mut *mut Context,
     platform: u32,
-    h: &FindHost,
+    h: &FindCfg,
 ) -> *mut u8 {
     unsafe {
         let state = &*h.state;
@@ -231,8 +232,8 @@ unsafe extern "C-unwind" fn reovim_file_search_option(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_file_search_find_file(
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn reovim_file_search_find_file(
     p: *mut u8,
     size: usize,
     flags: i32,
@@ -241,7 +242,7 @@ unsafe extern "C-unwind" fn reovim_file_search_find_file(
     file: *mut *mut u8,
     ctx: *mut *mut Context,
     platform: u32,
-    h: &FindHost,
+    h: &FindCfg,
 ) -> *mut u8 {
     unsafe {
         let local = (h.local)();
@@ -262,8 +263,8 @@ unsafe extern "C-unwind" fn reovim_file_search_find_file(
         )
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_file_search_find_dir(
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn reovim_file_search_find_dir(
     p: *mut u8,
     size: usize,
     flags: i32,
@@ -271,7 +272,7 @@ unsafe extern "C-unwind" fn reovim_file_search_find_dir(
     file: *mut *mut u8,
     ctx: *mut *mut Context,
     platform: u32,
-    h: &FindHost,
+    h: &FindCfg,
 ) -> *mut u8 {
     unsafe {
         reovim_file_search_option(

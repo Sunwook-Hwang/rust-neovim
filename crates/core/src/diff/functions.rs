@@ -1,9 +1,10 @@
 //! Vimscript access to diff filler counts and highlight IDs.
 use super::{
     inline::reovim_diff_find_change,
+    retired::diff_tabs,
     status::{
         Change, DiffLine, reovim_diff_change_parse, reovim_diff_check_fill,
-        reovim_diff_check_with_linestatus, reovim_diff_tabs,
+        reovim_diff_check_with_linestatus,
     },
 };
 use crate::{
@@ -22,11 +23,11 @@ unsafe extern "C" {
 }
 
 #[repr(C)]
-struct Highlights {
-    added: i32,
-    changed: i32,
-    text: i32,
-    added_text: i32,
+pub(super) struct Highlights {
+    pub(super) added: i32,
+    pub(super) changed: i32,
+    pub(super) text: i32,
+    pub(super) added_text: i32,
 }
 
 struct Cache {
@@ -53,30 +54,28 @@ static mut CACHE: Cache = Cache {
 
 unsafe fn tick(buf: *mut c_void) -> i64 {
     unsafe {
-        (*field::<Value>(buf, reovim_diff_tabs.windows().buffer_tick_value))
+        (*field::<Value>(buf, diff_tabs().windows().buffer_tick_value))
             .data
             .number
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_f_diff_filler(args: *const Value, ret: *mut Value) {
+pub(super) unsafe fn reovim_f_diff_filler(args: *const Value, ret: *mut Value) {
     unsafe {
         let line = reovim_tv_get_lnum(&raw const reovim_expression_host, args);
         (*ret).data.number =
-            i64::from(reovim_diff_check_fill(*reovim_diff_tabs.windows().current_win, line).max(0));
+            i64::from(reovim_diff_check_fill(*diff_tabs().windows().current_win, line).max(0));
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_f_diff_hl_id(
+pub(super) unsafe fn reovim_f_diff_hl_id(
     args: *const Value,
     ret: *mut Value,
     hl: &Highlights,
     simple: *mut Change,
 ) {
     unsafe {
-        let tabs = &reovim_diff_tabs;
+        let tabs = diff_tabs();
         let w = tabs.windows();
         let cached = *tabs.flags & (0x8000 | 0x10000) == 0;
         let line = reovim_tv_get_lnum(&raw const reovim_expression_host, args).max(0);

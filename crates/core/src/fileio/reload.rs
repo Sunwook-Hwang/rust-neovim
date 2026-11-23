@@ -8,7 +8,7 @@ use crate::{
         self, CursorHost,
         viewport::scroll::{self, ScrollHost},
     },
-    diff::{self, DiffTabs},
+    diff,
     fold::{self, MutationHost},
     options::{field, reovim_shortmess},
     storage::{
@@ -39,7 +39,6 @@ unsafe extern "C" {
     static reovim_storage_undo_host: UndoHost;
     static reovim_storage_undo_save_host: SaveHost;
     static reovim_storage_lifecycle_host: LifecycleHost;
-    static reovim_diff_tabs: DiffTabs;
     static reovim_cursor_host: CursorHost;
     static reovim_scroll_host: ScrollHost;
     static reovim_fold_host: fold::Host;
@@ -191,7 +190,7 @@ impl ReloadHost {
             if backup_valid() {
                 window::reovim_wipe_buffer(backup, false, w);
             }
-            diff::reovim_diff_invalidate(*current, &reovim_diff_tabs);
+            diff::reovim_diff_invalidate(*current, diff::diff_tabs());
             *field::<i32>(*win, w.win_topline) = old_top.min(lines(*current));
             *field::<Position>(*win, w.win_cursor) = old_cursor;
             cursor::reovim_check_cursor(*win, &raw const reovim_cursor_host);

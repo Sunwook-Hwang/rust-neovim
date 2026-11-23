@@ -1,9 +1,7 @@
 //! Apply a patch to a temporary copy, then open the result as a diff.
 use super::{
-    hunk::reovim_text_host,
-    status::reovim_diff_tabs,
-    update::{reovim_autocmd_dispatch_host, reovim_diff_update_host},
-    windows,
+    hunk::reovim_text_host, retired::diff_tabs, retired::diff_update_host,
+    update::reovim_autocmd_dispatch_host, windows,
 };
 #[cfg(unix)]
 use crate::filesystem::{
@@ -61,14 +59,14 @@ unsafe fn bytes<'a>(name: *const u8) -> &'a [u8] {
 }
 unsafe fn error(code: i32) {
     unsafe {
-        ((*reovim_diff_update_host.files).error)(code);
+        ((*diff_update_host().files).error)(code);
     }
 }
 
 #[cfg(unix)]
 unsafe fn enter_tempdir() -> Option<Vec<u8>> {
     unsafe {
-        let mut current = vec![0; reovim_diff_tabs.windows().path_size];
+        let mut current = vec![0; diff_tabs().windows().path_size];
         if os_dirname(current.as_mut_ptr(), current.len()) != 1 || os_chdir(current.as_ptr()) != 0 {
             return None;
         }
@@ -132,10 +130,9 @@ unsafe fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_ex_diffpatch(e: *mut Exarg) {
+pub(super) unsafe fn reovim_ex_diffpatch(e: *mut Exarg) {
     unsafe {
-        let w = reovim_diff_tabs.windows();
+        let w = diff_tabs().windows();
         let old = *w.current_win;
         let orig = TempFile(vim_tempname());
         let new = TempFile(vim_tempname());

@@ -80,7 +80,6 @@ unsafe fn folded_line(source: &[u8], destination: &mut [u8]) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_diff_write_buffer(
     buffer: *mut c_void,
     out: *mut File,
@@ -127,7 +126,6 @@ pub(super) unsafe extern "C" fn reovim_diff_write_buffer(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_diff_file_internal(
     a: *mut File,
     b: *mut File,

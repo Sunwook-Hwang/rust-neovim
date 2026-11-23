@@ -12,8 +12,8 @@ pub(super) const ANCHOR: i32 = 0x20000;
 #[repr(C)]
 pub(super) struct Anchors {
     pub tabs: *const DiffTabs,
-    local: usize,
-    global: *const *mut u8,
+    pub(super) local: usize,
+    pub(super) global: *const *mut u8,
     pub(super) error: unsafe extern "C" fn(i32),
 }
 
@@ -21,7 +21,6 @@ unsafe extern "C" {
     static reovim_command_parser_host: ParserHost;
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_parse_diffanchors(
     check_only: bool,
     buf: *mut c_void,
@@ -105,8 +104,7 @@ pub(super) unsafe extern "C" fn reovim_parse_diffanchors(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_diffanchors_changed(local: bool, h: &Anchors) -> i32 {
+pub(super) unsafe fn reovim_diffanchors_changed(local: bool, h: &Anchors) -> i32 {
     unsafe {
         let tabs = &*h.tabs;
         let windows = tabs.windows();

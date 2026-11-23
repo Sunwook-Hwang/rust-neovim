@@ -1,8 +1,8 @@
 //! Adjust the diff block list when an edit inserts or removes buffer lines.
 use super::{
     Block, Buffers, DiffTabs, active_slots, compare::reovim_diff_check_unchanged,
-    options::reovim_diff_internal, reovim_diff_alloc_new, reovim_diff_free,
-    status::reovim_diff_tabs, update::reovim_diff_update_host,
+    options::reovim_diff_internal, reovim_diff_alloc_new, reovim_diff_free, retired::diff_tabs,
+    retired::diff_update_host,
 };
 use crate::options::{field, load};
 use core::{ffi::c_void, ptr};
@@ -102,7 +102,7 @@ impl Edit {
 
 unsafe fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: &DiffTabs) {
     unsafe {
-        let update = &reovim_diff_update_host;
+        let update = diff_update_host();
         if reovim_diff_internal(*h.flags, *(*update.files).expr) {
             *field::<i32>(tab, h.invalid) = 1;
             *field::<i32>(tab, h.update) = 1;
@@ -194,7 +194,6 @@ unsafe fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: 
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_diff_mark_adjust(
     buf: *mut c_void,
     first: i32,
@@ -203,7 +202,7 @@ pub(crate) unsafe extern "C" fn reovim_diff_mark_adjust(
     after: i32,
 ) {
     unsafe {
-        let tabs = &reovim_diff_tabs;
+        let tabs = diff_tabs();
         let windows = tabs.windows();
         let mut tab = *windows.first_tab;
         while !tab.is_null() {

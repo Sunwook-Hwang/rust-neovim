@@ -3,19 +3,36 @@ use crate::allocation::{reovim_xmemcpyz, xfree, xmalloc, xmemdupz};
 pub(super) use crate::text::striequal;
 use core::{ffi::CStr, ptr};
 
-#[repr(C)]
-struct EnvironmentUv {
-    no_buffers: i32,
-    missing: i32,
-    unknown: i32,
-    invalid: i32,
-    error_level: i32,
-    name_buf: *mut u8,
-    name_buf_size: usize,
-}
+#[cfg(any(
+    target_vendor = "apple",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+))]
+const UV_ENOBUFS: i32 = -55;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const UV_ENOBUFS: i32 = -105;
+#[cfg(windows)]
+const UV_ENOBUFS: i32 = -4060;
+
+#[cfg(unix)]
+const UV_ENOENT: i32 = -2;
+#[cfg(windows)]
+const UV_ENOENT: i32 = -4058;
+
+const UV_UNKNOWN: i32 = -4094;
+
+#[cfg(unix)]
+const UV_EINVAL: i32 = -22;
+#[cfg(windows)]
+const UV_EINVAL: i32 = -4071;
+
+const LOGLVL_ERR: i32 = 4;
+const MAXPATHL: usize = 4096;
 
 unsafe extern "C" {
-    static reovim_env_uv: EnvironmentUv;
+    static mut NameBuff: [u8; MAXPATHL];
     pub(super) static mut didset_vim: bool;
     pub(super) static mut didset_vimruntime: bool;
     static mut nvim_testing: bool;
@@ -23,12 +40,14 @@ unsafe extern "C" {
     fn uv_os_setenv(name: *const u8, value: *const u8) -> i32;
     fn uv_os_unsetenv(name: *const u8) -> i32;
     fn uv_err_name(status: i32) -> *const u8;
+    #[cfg(windows)]
+    fn _putenv_s(name: *const u8, value: *const u8) -> i32;
 }
 
 unsafe fn log_failure(caller: &CStr, operation: &CStr, name: *const u8, status: i32, line: u32) {
     unsafe {
         crate::logging::log_fmt(
-            reovim_env_uv.error_level,
+            LOGLVL_ERR,
             ptr::null(),
             caller,
             line,
@@ -46,7 +65,7 @@ unsafe fn log_failure(caller: &CStr, operation: &CStr, name: *const u8, status: 
 
 unsafe fn check_read_status(caller: &CStr, name: *const u8, status: i32, line: u32) {
     unsafe {
-        if status != 0 && status != reovim_env_uv.missing && status != reovim_env_uv.unknown {
+        if status != 0 && status != UV_ENOENT && status != UV_UNKNOWN {
             log_failure(caller, c"uv_os_getenv", name, status, line);
         }
     }
@@ -62,7 +81,7 @@ unsafe fn retry_read(name: *const u8, size: &mut usize) -> (*mut u8, i32) {
     }
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_getenv")]
 pub(crate) unsafe extern "C" fn reovim_os_getenv(name: *const u8) -> *mut u8 {
     unsafe {
         if *name == 0 {
@@ -71,7 +90,7 @@ pub(crate) unsafe extern "C" fn reovim_os_getenv(name: *const u8) -> *mut u8 {
         let mut buf = [0; 64];
         let mut size = buf.len();
         let status = uv_os_getenv(name, buf.as_mut_ptr(), &mut size);
-        if status == reovim_env_uv.no_buffers {
+        if status == UV_ENOBUFS {
             let (value, status) = retry_read(name, &mut size);
             if status == 0 && size > 0 && *value != 0 {
                 return value;
@@ -87,7 +106,7 @@ pub(crate) unsafe extern "C" fn reovim_os_getenv(name: *const u8) -> *mut u8 {
     }
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_getenv_buf")]
 unsafe extern "C" fn reovim_os_getenv_buf(
     name: *const u8,
     buf: *mut u8,
@@ -99,7 +118,7 @@ unsafe extern "C" fn reovim_os_getenv_buf(
         }
         let mut size = bufsize;
         let mut status = uv_os_getenv(name, buf, &mut size);
-        if status == reovim_env_uv.no_buffers {
+        if status == UV_ENOBUFS {
             let (value, retry_status) = retry_read(name, &mut size);
             status = retry_status;
             if status == 0 && size > 0 && *value != 0 && bufsize != 0 {
@@ -120,12 +139,12 @@ unsafe extern "C" fn reovim_os_getenv_buf(
     }
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_getenv_noalloc")]
 pub(crate) unsafe extern "C" fn reovim_os_getenv_noalloc(name: *const u8) -> *mut u8 {
-    unsafe { reovim_os_getenv_buf(name, reovim_env_uv.name_buf, reovim_env_uv.name_buf_size) }
+    unsafe { reovim_os_getenv_buf(name, (&raw mut NameBuff).cast(), MAXPATHL) }
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_env_exists")]
 pub(crate) unsafe extern "C" fn reovim_os_env_exists(name: *const u8, nonempty: bool) -> bool {
     unsafe {
         if *name == 0 {
@@ -134,23 +153,23 @@ pub(crate) unsafe extern "C" fn reovim_os_env_exists(name: *const u8, nonempty: 
         let mut buf = [0; 2];
         let mut size = buf.len();
         let status = uv_os_getenv(name, buf.as_mut_ptr(), &mut size);
-        debug_assert_ne!(status, reovim_env_uv.invalid);
-        if status == reovim_env_uv.no_buffers {
+        debug_assert_ne!(status, UV_EINVAL);
+        if status == UV_ENOBUFS {
             return true;
         }
-        if status != 0 && status != reovim_env_uv.missing {
+        if status != 0 && status != UV_ENOENT {
             log_failure(c"os_env_exists", c"uv_os_getenv", name, status, line!());
         }
         status == 0 && (!nonempty || size > 0)
     }
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "env_init")]
 pub(crate) unsafe extern "C" fn reovim_env_init() {
     unsafe { nvim_testing = reovim_os_env_exists(c"NVIM_TEST".as_ptr().cast(), false) };
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_unsetenv")]
 pub(crate) unsafe extern "C" fn reovim_os_unsetenv(name: *const u8) -> i32 {
     unsafe {
         if *name == 0 {
@@ -165,7 +184,7 @@ pub(crate) unsafe extern "C" fn reovim_os_unsetenv(name: *const u8) -> i32 {
     }
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_setenv")]
 pub(crate) unsafe extern "C" fn reovim_os_setenv(
     name: *const u8,
     value: *const u8,
@@ -187,9 +206,6 @@ pub(crate) unsafe extern "C" fn reovim_os_setenv(
                 .iter()
                 .any(|locale| striequal(name, locale.as_ptr().cast()))
             {
-                unsafe extern "C" {
-                    fn _putenv_s(name: *const u8, value: *const u8) -> i32;
-                }
                 let status = _putenv_s(name, value);
                 debug_assert_eq!(status, 0);
             }
@@ -199,7 +215,7 @@ pub(crate) unsafe extern "C" fn reovim_os_setenv(
             return 0;
         }
         let status = uv_os_setenv(name, value);
-        debug_assert_ne!(status, reovim_env_uv.invalid);
+        debug_assert_ne!(status, UV_EINVAL);
         if status != 0 {
             log_failure(c"os_setenv", c"uv_os_setenv", name, status, line!());
             return -1;
@@ -208,7 +224,7 @@ pub(crate) unsafe extern "C" fn reovim_os_setenv(
     }
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "vim_unsetenv_ext")]
 unsafe extern "C" fn reovim_vim_unsetenv_ext(name: *const u8) {
     unsafe {
         reovim_os_unsetenv(name);
@@ -220,7 +236,7 @@ unsafe extern "C" fn reovim_vim_unsetenv_ext(name: *const u8) {
     }
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "vim_setenv_ext")]
 unsafe extern "C" fn reovim_vim_setenv_ext(name: *const u8, value: *const u8) {
     unsafe {
         reovim_os_setenv(name, value, 1);
@@ -235,7 +251,7 @@ unsafe extern "C" fn reovim_vim_setenv_ext(name: *const u8, value: *const u8) {
 }
 
 #[cfg(windows)]
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "restore_env_var")]
 pub(crate) unsafe extern "C" fn reovim_restore_env_var(
     name: *const u8,
     old_value: *mut u8,

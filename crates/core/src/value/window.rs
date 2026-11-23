@@ -972,11 +972,13 @@ macro_rules! export {
     (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
+        #[allow(clippy::too_many_arguments)]
         pub(crate) unsafe fn $helper($($arg: $ty,)* host: *const WindowHost) -> $ret {
             unsafe { $kernel(&*host, $($arg),*) }
         }
         /// # Safety
         /// Retains Neovim's C window entry point contract.
+        #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c_name)]
         pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
             unsafe { $kernel(&reovim_window_host, $($arg),*) }
@@ -1261,7 +1263,6 @@ unsafe extern "C" {
     pub(super) static reovim_storage_update_host: crate::storage::updates::UpdateHost;
     pub(super) static reovim_memline_host: crate::storage::memline::Host;
     pub(super) static reovim_autocmd_dispatch_host: crate::autocmd::dispatch::DispatchHost;
-    pub(super) static reovim_diff_tabs: crate::diff::DiffTabs;
     pub(super) static mut need_diff_redraw: bool;
     pub(super) static reovim_allocation_host: crate::allocation::AllocationHost;
     pub(super) static reovim_input_buffer_host: crate::input::buffer::BufferHost;

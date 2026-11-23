@@ -22,14 +22,14 @@ pub(super) struct CommandHost {
     pub(super) state: *const Host,
     pub(super) files: *const FileEditHost,
     pub(super) buffers: *const BufferCommandHost,
-    args: i32,
-    local: i32,
-    global: i32,
-    argdo: i32,
-    snext: i32,
-    memline_flags: usize,
-    error: unsafe extern "C" fn(i32),
-    columns: unsafe extern "C" fn(*mut *mut u8, i32, i32),
+    pub(super) args: i32,
+    pub(super) local: i32,
+    pub(super) global: i32,
+    pub(super) argdo: i32,
+    pub(super) snext: i32,
+    pub(super) memline_flags: usize,
+    pub(super) error: unsafe extern "C" fn(i32),
+    pub(super) columns: unsafe extern "C" fn(*mut *mut u8, i32, i32),
 }
 
 unsafe fn index(h: &Host) -> *mut i32 {
@@ -39,8 +39,7 @@ unsafe fn count(h: &Host) -> i32 {
     unsafe { (*current_list(h)).entries.len }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_arglist_argfile(e: *mut Exarg, arg: i32, c: &CommandHost) {
+pub(super) unsafe fn reovim_arglist_argfile(e: *mut Exarg, arg: i32, c: &CommandHost) {
     unsafe {
         let h = &*c.state;
         let w = &*h.windows;
@@ -102,8 +101,7 @@ unsafe extern "C-unwind" fn reovim_arglist_argfile(e: *mut Exarg, arg: i32, c: &
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_arglist_previous(e: *mut Exarg, c: &CommandHost) {
+pub(super) unsafe fn reovim_arglist_previous(e: *mut Exarg, c: &CommandHost) {
     unsafe {
         let h = &*c.state;
         let target = *index(h) - (*e).line2;
@@ -118,20 +116,17 @@ unsafe extern "C-unwind" fn reovim_arglist_previous(e: *mut Exarg, c: &CommandHo
         );
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_arglist_rewind(e: *mut Exarg, c: &CommandHost) {
+pub(super) unsafe fn reovim_arglist_rewind(e: *mut Exarg, c: &CommandHost) {
     unsafe {
         reovim_arglist_argfile(e, 0, c);
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_arglist_last(e: *mut Exarg, c: &CommandHost) {
+pub(super) unsafe fn reovim_arglist_last(e: *mut Exarg, c: &CommandHost) {
     unsafe {
         reovim_arglist_argfile(e, count(&*c.state) - 1, c);
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_arglist_argument(e: *mut Exarg, c: &CommandHost) {
+pub(super) unsafe fn reovim_arglist_argument(e: *mut Exarg, c: &CommandHost) {
     unsafe {
         let target = if (*e).addr_count > 0 {
             (*e).line2 - 1
@@ -141,8 +136,7 @@ unsafe extern "C-unwind" fn reovim_arglist_argument(e: *mut Exarg, c: &CommandHo
         reovim_arglist_argfile(e, target, c);
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_arglist_next(e: *mut Exarg, c: &CommandHost) {
+pub(super) unsafe fn reovim_arglist_next(e: *mut Exarg, c: &CommandHost) {
     unsafe {
         let h = &*c.state;
         let w = &*h.windows;
@@ -165,8 +159,7 @@ unsafe extern "C-unwind" fn reovim_arglist_next(e: *mut Exarg, c: &CommandHost) 
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_arglist_args(e: *mut Exarg, c: &CommandHost) {
+pub(super) unsafe fn reovim_arglist_args(e: *mut Exarg, c: &CommandHost) {
     unsafe {
         let h = &*c.state;
         let w = &*h.windows;
@@ -227,8 +220,7 @@ unsafe fn after(e: *mut Exarg, h: &Host) -> i32 {
         }
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_arglist_argedit(e: *mut Exarg, c: &CommandHost) {
+pub(super) unsafe fn reovim_arglist_argedit(e: *mut Exarg, c: &CommandHost) {
     unsafe {
         let h = &*c.state;
         let w = &*h.windows;
@@ -249,16 +241,14 @@ unsafe extern "C-unwind" fn reovim_arglist_argedit(e: *mut Exarg, c: &CommandHos
         }
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_arglist_argadd(e: *mut Exarg, c: &CommandHost) {
+pub(super) unsafe fn reovim_arglist_argadd(e: *mut Exarg, c: &CommandHost) {
     unsafe {
         let h = &*c.state;
         reovim_arglist_edit((*e).arg, ADD, after(e, h), false, h);
         reovim_maketitle(h.windows);
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_arglist_argdelete(e: *mut Exarg, c: &CommandHost) {
+pub(super) unsafe fn reovim_arglist_argdelete(e: *mut Exarg, c: &CommandHost) {
     unsafe {
         let h = &*c.state;
         if super::reovim_arglist_check_locked(h) == 0 {

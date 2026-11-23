@@ -6,8 +6,7 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_arglist_expand_startup(
+pub(crate) unsafe fn reovim_arglist_expand_startup(
     numbers: *const i32,
     number_count: i32,
     suffixes: *mut *mut u8,
@@ -51,8 +50,7 @@ unsafe fn adjust_list(list: *mut super::ArgList, adjust: unsafe extern "C" fn(*m
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_arglist_adjust_slashes(h: &Host) {
+pub(crate) unsafe fn reovim_arglist_adjust_slashes(h: &Host) {
     unsafe {
         let Some(adjust) = h.adjust_slashes else {
             return;

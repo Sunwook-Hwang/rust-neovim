@@ -178,7 +178,6 @@ use super::{
 use crate::options::field;
 use core::ptr;
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_clear_diffin(filename: *const u8, data: *mut *mut u8) {
     unsafe {
         if filename.is_null() {
@@ -190,7 +189,6 @@ pub(super) unsafe extern "C" fn reovim_clear_diffin(filename: *const u8, data: *
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_clear_diffout(filename: *const u8, array: *mut GArray) {
     unsafe {
         if filename.is_null() {
@@ -334,7 +332,6 @@ pub(super) unsafe fn merge_internal(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_diff_read(
     src: i32,
     dst: i32,

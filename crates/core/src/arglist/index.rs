@@ -21,8 +21,7 @@ pub(super) unsafe fn matches_buffer(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_arglist_editing_index(win: *mut c_void, h: &Host) -> bool {
+pub(super) unsafe fn reovim_arglist_editing_index(win: *mut c_void, h: &Host) -> bool {
     unsafe {
         let w = &*h.windows;
         let list = list_of(win, h);
@@ -32,8 +31,7 @@ unsafe extern "C" fn reovim_arglist_editing_index(win: *mut c_void, h: &Host) ->
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_arglist_check_index(win: *mut c_void, h: &Host) {
+pub(super) unsafe fn reovim_arglist_check_index(win: *mut c_void, h: &Host) {
     unsafe {
         let w = &*h.windows;
         let list = list_of(win, h);
@@ -59,7 +57,6 @@ unsafe extern "C" fn reovim_arglist_check_index(win: *mut c_void, h: &Host) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_arglist_check_indices(h: &Host) {
     unsafe {
         let w = &*h.windows;
@@ -96,8 +93,7 @@ pub(super) unsafe fn delete_range(first: i32, end: i32, h: &Host) {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_arglist_dedupe(h: &Host) {
+pub(super) unsafe fn reovim_arglist_dedupe(h: &Host) {
     unsafe {
         let w = &*h.windows;
         let mut i = 0;

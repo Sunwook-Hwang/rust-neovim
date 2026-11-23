@@ -25,9 +25,13 @@ pub(crate) use users::reovim_os_get_username;
 
 use crate::allocation::{xfree, xmemdupz};
 use crate::text::{length, reovim_text_strlcpy};
-use core::{ffi::c_char, ptr};
+use core::{
+    ffi::{c_char, c_void},
+    ptr,
+};
 
 unsafe extern "C" {
+    static reovim_syntax_host: crate::syntax::SyntaxHost;
     fn strchr(s: *const u8, c: i32) -> *mut u8;
 }
 
@@ -153,12 +157,12 @@ unsafe fn copy_name(entry: *const u8, skip: usize) -> *mut u8 {
     }
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_get_fullenv_size")]
 unsafe extern "C" fn reovim_os_get_fullenv_size() -> usize {
     unsafe { native::entries().count() }
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_copy_fullenv")]
 unsafe extern "C" fn reovim_os_copy_fullenv(env: *mut *mut u8, size: usize) {
     unsafe {
         for (i, entry) in native::entries().take(size).enumerate() {
@@ -171,7 +175,7 @@ unsafe extern "C" fn reovim_os_copy_fullenv(env: *mut *mut u8, size: usize) {
     }
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_free_fullenv")]
 pub(crate) unsafe extern "C" fn reovim_os_free_fullenv(env: *mut *mut u8) {
     if env.is_null() {
         return;
@@ -187,7 +191,7 @@ pub(crate) unsafe extern "C" fn reovim_os_free_fullenv(env: *mut *mut u8) {
     }
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "os_getenvname_at_index")]
 unsafe extern "C" fn reovim_os_getenvname_at_index(index: usize) -> *mut u8 {
     unsafe {
         let mut entries = native::entries();
@@ -197,8 +201,7 @@ unsafe extern "C" fn reovim_os_getenvname_at_index(index: usize) -> *mut u8 {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_get_env_name(buf: *mut u8, size: usize, index: i32) -> *mut u8 {
+unsafe fn reovim_get_env_name(buf: *mut u8, size: usize, index: i32) -> *mut u8 {
     debug_assert!(index >= 0);
     unsafe {
         let name = reovim_os_getenvname_at_index(index as usize);
@@ -211,7 +214,15 @@ unsafe extern "C" fn reovim_get_env_name(buf: *mut u8, size: usize, index: i32) 
     }
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "get_env_name")]
+pub unsafe extern "C" fn get_env_name(xp: *mut c_void, index: i32) -> *mut u8 {
+    unsafe {
+        let buf = xp.cast::<u8>().add(reovim_syntax_host.xp_buf);
+        reovim_get_env_name(buf, reovim_syntax_host.xp_buf_len, index)
+    }
+}
+
+#[unsafe(export_name = "vim_env_iter")]
 unsafe extern "C" fn reovim_vim_env_iter(
     delim: c_char,
     value: *const u8,
@@ -232,7 +243,7 @@ unsafe extern "C" fn reovim_vim_env_iter(
     }
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "vim_env_iter_rev")]
 unsafe extern "C" fn reovim_vim_env_iter_rev(
     delim: c_char,
     value: *const u8,

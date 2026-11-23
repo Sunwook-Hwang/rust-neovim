@@ -4,7 +4,8 @@ use super::{
     compare::{copy_line, reovim_diff_equal_char, reovim_mbyte_host},
     engine::reovim_memline_host,
     reovim_diff_check_sanity,
-    status::{Change, DiffLine, reovim_diff_tabs},
+    retired::diff_tabs,
+    status::{Change, DiffLine},
 };
 use crate::{
     allocation::xfree,
@@ -91,7 +92,7 @@ unsafe fn diff_find_change_simple(
     last: &mut i32,
 ) -> bool {
     unsafe {
-        let tabs = &reovim_diff_tabs;
+        let tabs = diff_tabs();
         let w = tabs.windows();
         let flags = *tabs.flags;
         let text = if flags & 0x2000 == 0 {
@@ -119,7 +120,6 @@ unsafe fn diff_find_change_simple(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_diff_find_change(
     win: *mut c_void,
     line: i32,
@@ -127,7 +127,7 @@ pub(super) unsafe extern "C" fn reovim_diff_find_change(
     simple: *mut Change,
 ) -> bool {
     unsafe {
-        let tabs = &reovim_diff_tabs;
+        let tabs = diff_tabs();
         let w = tabs.windows();
         let buffers = &*field::<Buffers>(*w.current_tab, tabs.buffers);
         let Some(slot) = super::buffer_slot(buffers, load(win, w.win_buffer)) else {

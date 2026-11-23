@@ -41,12 +41,12 @@ pub(super) struct Io {
 #[repr(C)]
 pub(super) struct Files {
     pub tabs: *const DiffTabs,
-    format: usize,
-    mem_flags: usize,
-    modifiers: *mut i32,
+    pub(super) format: usize,
+    pub(super) mem_flags: usize,
+    pub(super) modifiers: *mut i32,
     pub(super) expr: *const *const u8,
-    redirect: *const *const u8,
-    ascii_diff: *mut i32,
+    pub(super) redirect: *const *const u8,
+    pub(super) ascii_diff: *mut i32,
     pub(super) algorithm: *const i32,
     pub error: unsafe extern "C" fn(i32),
 }
@@ -55,7 +55,6 @@ unsafe extern "C" {
     fn fwrite(data: *const c_void, size: usize, n: usize, file: *mut c_void) -> usize;
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_diff_write(
     buf: *mut c_void,
     input: *mut Input,
@@ -114,7 +113,6 @@ pub(super) unsafe extern "C" fn reovim_diff_write(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_diff_file(io: *mut Io, h: &Files) -> i32 {
     unsafe {
         let (a, b, out) = (
@@ -182,7 +180,6 @@ unsafe fn sample(file: *mut c_void, line: &[u8; 6]) -> bool {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_check_external_diff(io: *mut Io, h: &Files) -> i32 {
     unsafe {
         let mut io_error = false;

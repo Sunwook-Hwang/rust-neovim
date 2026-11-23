@@ -25,8 +25,7 @@ unsafe fn selected_list(window: *mut Value, h: &Host) -> *mut ArgList {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_arglist_argc(args: *mut Value, result: *mut Value, h: &Host) {
+pub(super) unsafe fn reovim_arglist_argc(args: *mut Value, result: *mut Value, h: &Host) {
     unsafe {
         let list = selected_list(args, h);
         (*result).data.number = if list.is_null() {
@@ -37,16 +36,14 @@ unsafe extern "C" fn reovim_arglist_argc(args: *mut Value, result: *mut Value, h
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_arglist_argidx(result: *mut Value, h: &Host) {
+pub(super) unsafe fn reovim_arglist_argidx(result: *mut Value, h: &Host) {
     unsafe {
         let w = &*h.windows;
         (*result).data.number = i64::from(load::<i32>(*w.current_win, w.win_arg_index));
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_arglist_id(args: *mut Value, result: *mut Value, h: &Host) {
+pub(super) unsafe fn reovim_arglist_id(args: *mut Value, result: *mut Value, h: &Host) {
     unsafe {
         (*result).data.number = -1;
         let win = reovim_find_tabwin(args, args.add(1), h.windows);
@@ -56,7 +53,6 @@ unsafe extern "C" fn reovim_arglist_id(args: *mut Value, result: *mut Value, h: 
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_arglist_as_list(
     items: *mut Entry,
     count: i32,
@@ -79,8 +75,7 @@ unsafe extern "C" fn reovim_arglist_as_list(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_arglist_argv(args: *mut Value, result: *mut Value, h: &Host) {
+pub(super) unsafe fn reovim_arglist_argv(args: *mut Value, result: *mut Value, h: &Host) {
     unsafe {
         if (*args).kind == 0 {
             let list = current_list(h);
@@ -105,8 +100,7 @@ unsafe extern "C" fn reovim_arglist_argv(args: *mut Value, result: *mut Value, h
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_arglist_all(h: &Host) -> *mut u8 {
+pub(super) unsafe fn reovim_arglist_all(h: &Host) -> *mut u8 {
     unsafe {
         let mut out = ptr::null_mut::<u8>();
         loop {

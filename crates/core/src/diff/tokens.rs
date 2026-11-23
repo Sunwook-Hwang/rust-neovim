@@ -5,8 +5,9 @@ use super::{
     engine::{reovim_diff_file_internal, reovim_memline_host},
     hunk::{self, Hunk},
     reovim_clear_diffblock, reovim_diff_clear,
-    status::{Change, reovim_diff_tabs},
-    update::reovim_diff_update_host,
+    retired::diff_tabs,
+    retired::diff_update_host,
+    status::Change,
 };
 use crate::{
     garray::{GArray, ga_clear, ga_grow, ga_init},
@@ -268,11 +269,11 @@ fn mmfile(bytes: &mut [u8]) -> Option<File> {
 
 pub(super) unsafe fn diff_find_change_inline_diff(block: *mut Block) {
     unsafe {
-        let tabs = &reovim_diff_tabs;
+        let tabs = diff_tabs();
         let w = tabs.windows();
         let flags = *tabs.flags;
         let mut buffers = load::<Buffers>(*w.current_tab, tabs.buffers);
-        let update = &reovim_diff_update_host;
+        let update = diff_update_host();
         let algorithm = *(*update.files).algorithm | 1 << 23;
         let mut maps: Maps = core::array::from_fn(|_| Vec::new());
         let mut original = Vec::new();

@@ -9,7 +9,6 @@ use crate::text::reovim_text_skipwhite;
 use crate::value::expression::text::reovim_rem_backslash;
 use core::{mem::MaybeUninit, ptr};
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_arglist_one(mut source: *mut u8, h: &Host) -> *mut u8 {
     unsafe {
         let mut dest = source;
@@ -37,7 +36,6 @@ unsafe extern "C" fn reovim_arglist_one(mut source: *mut u8, h: &Host) -> *mut u
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_arglist_parse(
     gap: *mut GArray,
     mut text: *mut u8,
@@ -59,8 +57,7 @@ unsafe extern "C" fn reovim_arglist_parse(
 const FILE: i32 = 2;
 const NOTFOUND: i32 = 4;
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_arglist_expand(
+pub(super) unsafe fn reovim_arglist_expand(
     text: *mut u8,
     count: *mut i32,
     files: *mut *mut *mut u8,
@@ -83,7 +80,6 @@ unsafe extern "C-unwind" fn reovim_arglist_expand(
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C-unwind" fn reovim_arglist_delete_patterns(gap: *mut GArray, h: &Host) {
     unsafe {
         let w = &*h.windows;
@@ -132,7 +128,6 @@ pub(super) const SET: i32 = 1;
 pub(super) const ADD: i32 = 2;
 pub(super) const DELETE: i32 = 3;
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C-unwind" fn reovim_arglist_edit(
     mut text: *mut u8,
     action: i32,
@@ -194,8 +189,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_arglist_edit(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_arglist_replace(text: *mut u8, h: &Host) {
+pub(super) unsafe fn reovim_arglist_replace(text: *mut u8, h: &Host) {
     unsafe {
         reovim_arglist_edit(text, SET, 0, true, h);
     }

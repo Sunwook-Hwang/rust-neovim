@@ -1277,12 +1277,12 @@ impl WindowHost {
     // --- Diff ---
     #[inline]
     pub(crate) unsafe fn buffer_diffmode(&self, buffer: *mut c_void) -> bool {
-        unsafe { crate::diff::reovim_diff_mode_buf(buffer, &super::reovim_diff_tabs) }
+        unsafe { crate::diff::reovim_diff_mode_buf(buffer, crate::diff::diff_tabs()) }
     }
     #[inline]
     pub(crate) unsafe fn add_buffer_diff(&self, buffer: *mut c_void) {
         unsafe {
-            crate::diff::reovim_diff_buf_add(buffer, &super::reovim_diff_tabs);
+            crate::diff::reovim_diff_buf_add(buffer, crate::diff::diff_tabs());
         }
     }
 
@@ -1838,7 +1838,7 @@ impl WindowHost {
         unsafe {
             crate::diff::reovim_diff_buf_delete(
                 buffer,
-                &super::reovim_diff_tabs,
+                crate::diff::diff_tabs(),
                 &raw mut super::need_diff_redraw,
                 self.update_valid,
             )

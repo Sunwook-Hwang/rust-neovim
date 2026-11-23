@@ -11,7 +11,7 @@ const CT_ID_CHAR: u32 = 0x20;
 #[cfg(unix)]
 const CT_FNAME_CHAR: u32 = 0x40;
 
-#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
 pub(super) static mut reovim_env_homedir: *mut u8 = ptr::null_mut();
 
 unsafe extern "C" {
@@ -163,8 +163,8 @@ unsafe fn substitute(src: &[u8], dst: *mut u8, room: usize, esc: bool) -> Option
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_expand_env_esc(
+#[unsafe(export_name = "expand_env_esc")]
+pub(crate) unsafe extern "C" fn reovim_expand_env_esc(
     source: *const u8,
     dst: *mut u8,
     capacity: i32,
@@ -224,7 +224,7 @@ unsafe extern "C" fn reovim_expand_env_esc(
     }
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "expand_env")]
 pub(crate) unsafe extern "C" fn reovim_expand_env(
     src: *const u8,
     dst: *mut u8,
@@ -233,12 +233,7 @@ pub(crate) unsafe extern "C" fn reovim_expand_env(
     unsafe { reovim_expand_env_esc(src, dst, capacity, false, false, ptr::null()) }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_expand_env_save_opt(
-    src: *const u8,
-    one: bool,
-    capacity: i32,
-) -> *mut u8 {
+unsafe fn reovim_expand_env_save_opt(src: *const u8, one: bool, capacity: i32) -> *mut u8 {
     unsafe {
         let dst = xmalloc(capacity as usize).cast();
         reovim_expand_env_esc(src, dst, capacity, false, one, ptr::null());
@@ -246,15 +241,21 @@ unsafe extern "C" fn reovim_expand_env_save_opt(
     }
 }
 
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn reovim_expand_env_save(src: *const u8, capacity: i32) -> *mut u8 {
+pub(super) unsafe fn reovim_expand_env_save(src: *const u8, capacity: i32) -> *mut u8 {
     unsafe { reovim_expand_env_save_opt(src, false, capacity) }
 }
 
-#[cfg(target_os = "macos")]
-const MAXPATHL: i32 = 1024;
-#[cfg(not(target_os = "macos"))]
 const MAXPATHL: i32 = 4096;
+
+#[unsafe(export_name = "expand_env_save_opt")]
+pub unsafe extern "C" fn expand_env_save_opt_c(src: *const u8, one: bool) -> *mut u8 {
+    unsafe { reovim_expand_env_save_opt(src, one, MAXPATHL) }
+}
+
+#[unsafe(export_name = "expand_env_save")]
+pub unsafe extern "C" fn expand_env_save_c(src: *const u8) -> *mut u8 {
+    unsafe { reovim_expand_env_save(src, MAXPATHL) }
+}
 
 pub(crate) unsafe fn expand_env(src: *const u8, dst: *mut u8, capacity: i32) -> usize {
     unsafe { reovim_expand_env(src, dst, capacity) }

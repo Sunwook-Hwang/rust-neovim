@@ -1,4 +1,5 @@
 //! Window-visible diff status, filler rows and cached inline ranges.
+pub(super) use super::retired::diff_tabs;
 use super::{
     Block, Buffers, DiffTabs, SLOTS, active_slots, compare::reovim_diff_equal_entry,
     reovim_diff_check_sanity, reovim_diff_linematch, reovim_diff_set_topline,
@@ -15,7 +16,6 @@ use crate::{
 use core::{ffi::c_void, ptr};
 
 unsafe extern "C" {
-    pub(super) static reovim_diff_tabs: DiffTabs;
     pub(super) static reovim_fold_mutation_host: fold::MutationHost;
     pub(super) static reovim_fold_query_host: fold::QueryHost;
     pub(super) static reovim_fold_host: fold::Host;
@@ -31,10 +31,9 @@ unsafe fn find_block(mut block: *mut Block, slot: usize, line: i32) -> *mut Bloc
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_valid_diff(needle: *const Block) -> bool {
     unsafe {
-        let mut current = reovim_diff_tabs.current_head();
+        let mut current = diff_tabs().current_head();
         while !current.is_null() {
             if current == needle {
                 return true;
@@ -45,10 +44,9 @@ pub(super) unsafe extern "C" fn reovim_valid_diff(needle: *const Block) -> bool 
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_diff_update_line(line: i32) {
+pub(super) unsafe fn reovim_diff_update_line(line: i32) {
     unsafe {
-        let tabs = &reovim_diff_tabs;
+        let tabs = diff_tabs();
         if *tabs.flags & (0x8000 | 0x10000) == 0 {
             return;
         }
@@ -79,7 +77,6 @@ pub(super) struct DiffLine {
     pub offset: i32,
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_diff_change_parse(
     line: &DiffLine,
     change: &Change,
@@ -120,14 +117,13 @@ unsafe fn status(block: &Block, slots: &Buffers, index: usize, tabs: &DiffTabs) 
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_diff_check_with_linestatus(
     win: *mut c_void,
     line: i32,
     result: *mut i32,
 ) -> i32 {
     unsafe {
-        let tabs = &reovim_diff_tabs;
+        let tabs = diff_tabs();
         let w = tabs.windows();
         let buf = load::<*mut c_void>(win, w.win_buffer);
         if !result.is_null() {
@@ -196,10 +192,9 @@ pub(super) unsafe extern "C" fn reovim_diff_check_with_linestatus(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_diff_check_fill(win: *mut c_void, line: i32) -> i32 {
     unsafe {
-        if *reovim_diff_tabs.flags & 1 == 0 {
+        if *diff_tabs().flags & 1 == 0 {
             0
         } else {
             reovim_diff_check_with_linestatus(win, line, ptr::null_mut()).max(0)
@@ -207,10 +202,9 @@ pub(super) unsafe extern "C" fn reovim_diff_check_fill(win: *mut c_void, line: i
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_diff_fold_update(block: &Block, skip: i32) {
     unsafe {
-        let tabs = &reovim_diff_tabs;
+        let tabs = diff_tabs();
         let windows = tabs.windows();
         let mut win = *windows.first_win;
         while !win.is_null() {
@@ -232,10 +226,9 @@ pub(super) unsafe extern "C" fn reovim_diff_fold_update(block: &Block, skip: i32
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_diff_redraw(folds: bool) {
     unsafe {
-        let tabs = &reovim_diff_tabs;
+        let tabs = diff_tabs();
         let windows = tabs.windows();
         let mut other = ptr::null_mut();
         let (mut max_current, mut max_other) = (false, false);

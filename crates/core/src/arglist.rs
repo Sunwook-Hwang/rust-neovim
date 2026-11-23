@@ -3,6 +3,7 @@ mod all;
 mod commands;
 mod edit;
 mod index;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod platform;
 mod query;
 
@@ -61,7 +62,6 @@ unsafe fn entry(list: *mut ArgList, index: i32) -> *mut Entry {
     unsafe { (*list).entries.data.cast::<Entry>().add(index as usize) }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_arglist_check_locked(h: &Host) -> i32 {
     unsafe {
         if *h.locked {
@@ -72,7 +72,6 @@ unsafe extern "C" fn reovim_arglist_check_locked(h: &Host) -> i32 {
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_arglist_clear(list: *mut ArgList, h: &Host) {
     unsafe {
         if reovim_arglist_check_locked(h) == 0 {
@@ -87,7 +86,6 @@ unsafe extern "C" fn reovim_arglist_clear(list: *mut ArgList, h: &Host) {
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_arglist_init(list: *mut ArgList, h: &Host) {
     unsafe {
         reovim_ga_init(
@@ -99,7 +97,6 @@ unsafe extern "C" fn reovim_arglist_init(list: *mut ArgList, h: &Host) {
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_arglist_unlink(list: *mut ArgList, h: &Host) {
     unsafe {
         if list != h.global {
@@ -112,7 +109,6 @@ unsafe extern "C" fn reovim_arglist_unlink(list: *mut ArgList, h: &Host) {
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_arglist_new(h: &Host) {
     unsafe {
         let win = *(*h.windows).current_win;
@@ -135,7 +131,6 @@ unsafe fn set_locked(win: *mut c_void, locked: bool, h: &Host) {
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_arglist_add(
     list: *mut ArgList,
     name: *mut u8,
@@ -162,7 +157,6 @@ unsafe extern "C" fn reovim_arglist_add(
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_arglist_set(
     list: *mut ArgList,
     count: i32,
@@ -201,7 +195,6 @@ unsafe extern "C" fn reovim_arglist_set(
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_arglist_add_list(
     count: i32,
     files: *mut *mut u8,
@@ -246,7 +239,6 @@ unsafe extern "C" fn reovim_arglist_add_list(
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_arglist_name(item: *const Entry, h: &Host) -> *mut u8 {
     unsafe {
         let buf = reovim_buflist_findnr((*item).number, h.windows);
@@ -260,7 +252,6 @@ unsafe extern "C" fn reovim_arglist_name(item: *const Entry, h: &Host) -> *mut u
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_arglist_get_name(index: i32, h: &Host) -> *mut u8 {
     unsafe {
         let list = current_list(h);
@@ -268,5 +259,325 @@ unsafe extern "C" fn reovim_arglist_get_name(index: i32, h: &Host) -> *mut u8 {
             return ptr::null_mut();
         }
         reovim_arglist_name(entry(list, index), h)
+    }
+}
+
+mod retired {
+    use super::*;
+    use crate::autocmd::context::ContextHost;
+    use crate::command::{
+        buffer_commands::BufferCommandHost, file_edit::FileEditHost, ranges::Exarg,
+    };
+    use crate::storage::buffer::Host as BufferHost;
+    use crate::value::{Value, normal_mode::NormalHost, window::control::ControlHost};
+    use std::sync::OnceLock;
+
+    const CMD_ARGS: i32 = 7;
+    const CMD_ARGDO: i32 = 10;
+    const CMD_ARGGLOBAL: i32 = 13;
+    const CMD_ARGLOCAL: i32 = 14;
+    const CMD_DROP: i32 = 130;
+    const CMD_SNEXT: i32 = 414;
+
+    unsafe impl Send for Host {}
+    unsafe impl Sync for Host {}
+    unsafe impl Send for commands::CommandHost {}
+    unsafe impl Sync for commands::CommandHost {}
+    unsafe impl Send for all::AllCfg {}
+    unsafe impl Sync for all::AllCfg {}
+
+    unsafe extern "C" {
+        static reovim_allocation_host: AllocationHost;
+        static reovim_array_host: ArrayHost;
+        static reovim_window_host: WindowHost;
+        static reovim_window_control_host: ControlHost;
+        static reovim_os_input_host: OsHost;
+        static reovim_native_path_host: crate::paths::NativePathHost;
+        static reovim_option_host: crate::options::OptionHost;
+        static reovim_file_pattern_host: crate::fileio::patterns::PatternHost;
+        static reovim_file_edit_host: FileEditHost;
+        static reovim_buffer_command_host: BufferCommandHost;
+        static reovim_autocmd_context_host: ContextHost;
+        static reovim_normal_mode_host: NormalHost;
+        static reovim_storage_buffer_host: BufferHost;
+        static mut global_alist: ArgList;
+        static mut max_alist_id: i32;
+        static mut arg_had_last: bool;
+        static got_int: bool;
+        fn path_full_compare(s1: *mut u8, s2: *mut u8, checkname: bool, expandenv: bool) -> i32;
+        #[cfg(windows)]
+        fn slash_adjust(p: *mut u8);
+        fn list_in_columns(items: *mut *mut u8, size: i32, current: i32);
+    }
+
+    unsafe extern "C" fn lock_error() {
+        unsafe {
+            crate::message::emsg(
+                c"E1156: Cannot change the argument list recursively"
+                    .as_ptr()
+                    .cast(),
+            );
+        }
+    }
+
+    unsafe extern "C" fn no_match(pattern: *const u8) {
+        unsafe {
+            if pattern.is_null() {
+                crate::message::emsg(c"E479: No match".as_ptr().cast());
+            } else {
+                crate::message::semsg_fmt(
+                    c"E480: No match: %s".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str(pattern)],
+                );
+            }
+        }
+    }
+
+    unsafe extern "C" fn command_error(which: i32) {
+        const ERRORS: [&core::ffi::CStr; 6] = [
+            c"E163: There is only one file to edit",
+            c"E164: Cannot go before first file",
+            c"E165: Cannot go beyond last file",
+            c"E610: No argument to delete",
+            c"E474: Invalid argument",
+            c"E16: Invalid range",
+        ];
+        let msg = ERRORS.get(which as usize).copied().unwrap_or(ERRORS[4]);
+        unsafe { crate::message::emsg(msg.as_ptr().cast()) };
+    }
+
+    unsafe extern "C" fn all_error(command_window: bool) {
+        let msg = if command_window {
+            c"E11: Invalid in command-line window; <CR> executes, CTRL-C quits"
+        } else {
+            c"E1159: Cannot split a window when closing the buffer"
+        };
+        unsafe { crate::message::emsg(msg.as_ptr().cast()) };
+    }
+
+    static mut ARGLIST_LOCKED: bool = false;
+    static STATE_HOST: OnceLock<Host> = OnceLock::new();
+    static COMMAND_HOST: OnceLock<commands::CommandHost> = OnceLock::new();
+    static ALL_HOST: OnceLock<all::AllCfg> = OnceLock::new();
+
+    unsafe fn state_host() -> &'static Host {
+        STATE_HOST.get_or_init(|| unsafe {
+            Host {
+                allocation: &raw const reovim_allocation_host,
+                arrays: &raw const reovim_array_host,
+                windows: &raw const reovim_window_host,
+                global: &raw mut global_alist,
+                max_id: &raw mut max_alist_id,
+                locked: &raw mut ARGLIST_LOCKED,
+                had_last: &raw mut arg_had_last,
+                interrupted: &raw const got_int,
+                lock_error,
+                input: &raw const reovim_os_input_host,
+                #[cfg(windows)]
+                adjust_slashes: Some(slash_adjust),
+                #[cfg(not(windows))]
+                adjust_slashes: None,
+                paths: &raw const reovim_native_path_host,
+                win_index_invalid: reovim_window_host.win_arg_index + core::mem::size_of::<i32>(),
+                options: &raw const reovim_option_host,
+                pattern: &raw const reovim_file_pattern_host,
+                no_match,
+                full_compare: path_full_compare,
+            }
+        })
+    }
+
+    unsafe fn command_host() -> &'static commands::CommandHost {
+        COMMAND_HOST.get_or_init(|| unsafe {
+            commands::CommandHost {
+                state: state_host(),
+                files: &raw const reovim_file_edit_host,
+                buffers: &raw const reovim_buffer_command_host,
+                args: CMD_ARGS,
+                local: CMD_ARGLOCAL,
+                global: CMD_ARGGLOBAL,
+                argdo: CMD_ARGDO,
+                snext: CMD_SNEXT,
+                memline_flags: reovim_normal_mode_host.buf_ml_flags,
+                error: command_error,
+                columns: list_in_columns,
+            }
+        })
+    }
+
+    unsafe fn all_host() -> &'static all::AllCfg {
+        ALL_HOST.get_or_init(|| unsafe {
+            all::AllCfg {
+                commands: command_host(),
+                control: &raw const reovim_window_control_host,
+                autocmd: &raw const reovim_autocmd_context_host,
+                normal: &raw const reovim_normal_mode_host,
+                buffers: &raw const reovim_storage_buffer_host,
+                drop_command: CMD_DROP,
+                command_error: all_error,
+            }
+        })
+    }
+
+    #[unsafe(export_name = "alist_clear")]
+    pub unsafe extern "C" fn alist_clear(al: *mut ArgList) {
+        unsafe { reovim_arglist_clear(al, state_host()) }
+    }
+    #[unsafe(export_name = "alist_init")]
+    pub unsafe extern "C" fn alist_init(al: *mut ArgList) {
+        unsafe { reovim_arglist_init(al, state_host()) }
+    }
+    #[unsafe(export_name = "alist_unlink")]
+    pub unsafe extern "C" fn alist_unlink(al: *mut ArgList) {
+        unsafe { reovim_arglist_unlink(al, state_host()) }
+    }
+    #[unsafe(export_name = "alist_new")]
+    pub unsafe extern "C" fn alist_new() {
+        unsafe { reovim_arglist_new(state_host()) }
+    }
+    #[unsafe(export_name = "alist_add")]
+    pub unsafe extern "C" fn alist_add(al: *mut ArgList, fname: *mut u8, set_fnum: i32) {
+        unsafe { reovim_arglist_add(al, fname, set_fnum, state_host()) }
+    }
+    #[unsafe(export_name = "alist_set")]
+    pub unsafe extern "C" fn alist_set(
+        al: *mut ArgList,
+        count: i32,
+        files: *mut *mut u8,
+        use_curbuf: i32,
+        fnum_list: *const i32,
+        fnum_len: i32,
+    ) {
+        unsafe {
+            reovim_arglist_set(
+                al,
+                count,
+                files,
+                use_curbuf,
+                fnum_list,
+                fnum_len,
+                state_host(),
+            )
+        }
+    }
+    #[unsafe(export_name = "alist_name")]
+    pub unsafe extern "C" fn alist_name(aep: *const Entry) -> *mut u8 {
+        unsafe { reovim_arglist_name(aep, state_host()) }
+    }
+    #[unsafe(export_name = "get_arglist_name")]
+    pub unsafe extern "C" fn get_arglist_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
+        unsafe { reovim_arglist_get_name(idx, state_host()) }
+    }
+    #[unsafe(export_name = "get_arglist_exp")]
+    pub unsafe extern "C-unwind" fn get_arglist_exp(
+        str_: *mut u8,
+        fcountp: *mut i32,
+        fnamesp: *mut *mut *mut u8,
+        wig: bool,
+    ) -> i32 {
+        unsafe { edit::reovim_arglist_expand(str_, fcountp, fnamesp, wig, state_host()) }
+    }
+    #[unsafe(export_name = "set_arglist")]
+    pub unsafe extern "C-unwind" fn set_arglist(str_: *mut u8) {
+        unsafe { edit::reovim_arglist_replace(str_, state_host()) }
+    }
+    #[unsafe(export_name = "editing_arg_idx")]
+    pub unsafe extern "C" fn editing_arg_idx(win: *mut c_void) -> bool {
+        unsafe { index::reovim_arglist_editing_index(win, state_host()) }
+    }
+    #[unsafe(export_name = "check_arg_idx")]
+    pub unsafe extern "C" fn check_arg_idx(win: *mut c_void) {
+        unsafe { index::reovim_arglist_check_index(win, state_host()) }
+    }
+    #[unsafe(export_name = "ex_argdedupe")]
+    pub unsafe extern "C" fn ex_argdedupe(_eap: *mut Exarg) {
+        unsafe { index::reovim_arglist_dedupe(state_host()) }
+    }
+    #[unsafe(export_name = "do_argfile")]
+    pub unsafe extern "C-unwind" fn do_argfile(eap: *mut Exarg, argn: i32) {
+        unsafe { commands::reovim_arglist_argfile(eap, argn, command_host()) }
+    }
+    #[unsafe(export_name = "ex_previous")]
+    pub unsafe extern "C-unwind" fn ex_previous(eap: *mut Exarg) {
+        unsafe { commands::reovim_arglist_previous(eap, command_host()) }
+    }
+    #[unsafe(export_name = "ex_rewind")]
+    pub unsafe extern "C-unwind" fn ex_rewind(eap: *mut Exarg) {
+        unsafe { commands::reovim_arglist_rewind(eap, command_host()) }
+    }
+    #[unsafe(export_name = "ex_last")]
+    pub unsafe extern "C-unwind" fn ex_last(eap: *mut Exarg) {
+        unsafe { commands::reovim_arglist_last(eap, command_host()) }
+    }
+    #[unsafe(export_name = "ex_argument")]
+    pub unsafe extern "C-unwind" fn ex_argument(eap: *mut Exarg) {
+        unsafe { commands::reovim_arglist_argument(eap, command_host()) }
+    }
+    #[unsafe(export_name = "ex_next")]
+    pub unsafe extern "C-unwind" fn ex_next(eap: *mut Exarg) {
+        unsafe { commands::reovim_arglist_next(eap, command_host()) }
+    }
+    #[unsafe(export_name = "ex_args")]
+    pub unsafe extern "C-unwind" fn ex_args(eap: *mut Exarg) {
+        unsafe { commands::reovim_arglist_args(eap, command_host()) }
+    }
+    #[unsafe(export_name = "ex_argedit")]
+    pub unsafe extern "C-unwind" fn ex_argedit(eap: *mut Exarg) {
+        unsafe { commands::reovim_arglist_argedit(eap, command_host()) }
+    }
+    #[unsafe(export_name = "ex_argadd")]
+    pub unsafe extern "C-unwind" fn ex_argadd(eap: *mut Exarg) {
+        unsafe { commands::reovim_arglist_argadd(eap, command_host()) }
+    }
+    #[unsafe(export_name = "ex_argdelete")]
+    pub unsafe extern "C-unwind" fn ex_argdelete(eap: *mut Exarg) {
+        unsafe { commands::reovim_arglist_argdelete(eap, command_host()) }
+    }
+    #[unsafe(export_name = "ex_all")]
+    pub unsafe extern "C-unwind" fn ex_all(eap: *mut Exarg) {
+        unsafe { all::reovim_arglist_ex_all(eap, all_host()) }
+    }
+    #[unsafe(export_name = "arg_all")]
+    pub unsafe extern "C" fn arg_all() -> *mut u8 {
+        unsafe { query::reovim_arglist_all(state_host()) }
+    }
+    #[unsafe(export_name = "f_argc")]
+    pub unsafe extern "C" fn f_argc(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
+        unsafe { query::reovim_arglist_argc(argvars, rettv, state_host()) }
+    }
+    #[unsafe(export_name = "f_argidx")]
+    pub unsafe extern "C" fn f_argidx(_argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
+        unsafe { query::reovim_arglist_argidx(rettv, state_host()) }
+    }
+    #[unsafe(export_name = "f_arglistid")]
+    pub unsafe extern "C" fn f_arglistid(
+        argvars: *mut Value,
+        rettv: *mut Value,
+        _fptr: *mut c_void,
+    ) {
+        unsafe { query::reovim_arglist_id(argvars, rettv, state_host()) }
+    }
+    #[unsafe(export_name = "f_argv")]
+    pub unsafe extern "C" fn f_argv(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
+        unsafe { query::reovim_arglist_argv(argvars, rettv, state_host()) }
+    }
+    #[cfg(windows)]
+    #[unsafe(export_name = "alist_expand")]
+    pub unsafe extern "C-unwind" fn alist_expand(fnum_list: *const i32, fnum_len: i32) {
+        unsafe {
+            let p_su = crate::options::option_variable(&reovim_option_host, 295, 0x01).cast();
+            platform::reovim_arglist_expand_startup(
+                fnum_list,
+                fnum_len,
+                p_su,
+                reovim_option_host.empty,
+                state_host(),
+            )
+        }
+    }
+    #[cfg(windows)]
+    #[unsafe(export_name = "alist_slash_adjust")]
+    pub unsafe extern "C" fn alist_slash_adjust() {
+        unsafe { platform::reovim_arglist_adjust_slashes(state_host()) }
     }
 }

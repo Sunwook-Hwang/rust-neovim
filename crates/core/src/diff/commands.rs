@@ -1,12 +1,10 @@
 //! Select the source and target buffers and drive :diffget, :diffput, do and dp.
 use super::{
     Buffers, DiffTabs, diff_redraw,
-    status::{
-        reovim_diff_check_with_linestatus, reovim_diff_tabs, reovim_fold_host,
-        reovim_fold_mutation_host,
-    },
+    retired::{diff_command_host, diff_tabs, diff_update_host},
+    status::{reovim_diff_check_with_linestatus, reovim_fold_host, reovim_fold_mutation_host},
     transfer::reovim_diffgetput,
-    update::{reovim_autocmd_dispatch_host, reovim_diff_update_host, reovim_ex_diffupdate},
+    update::{reovim_autocmd_dispatch_host, reovim_ex_diffupdate},
 };
 use crate::{
     autocmd::{context, dispatch},
@@ -25,14 +23,13 @@ use core::{
 };
 
 #[repr(C)]
-struct Commands {
-    get: i32,
-    put: i32,
-    operator_beep: u32,
-    error: unsafe extern "C" fn(i32, *const u8),
+pub(super) struct Commands {
+    pub(super) get: i32,
+    pub(super) put: i32,
+    pub(super) operator_beep: u32,
+    pub(super) error: unsafe extern "C" fn(i32, *const u8),
 }
 unsafe extern "C" {
-    static reovim_diff_command_host: Commands;
     static reovim_ui_host: ui::UiHost;
     static reovim_storage_buffer_host: buffer::Host;
     static reovim_autocmd_context_host: context::ContextHost;
@@ -49,7 +46,7 @@ unsafe fn select_other(e: &Exarg, tabs: &DiffTabs) -> Option<usize> {
     unsafe {
         let w = tabs.windows();
         let buffers = load::<Buffers>(*w.current_tab, tabs.buffers);
-        let commands = &reovim_diff_command_host;
+        let commands = diff_command_host();
         if *e.arg == 0 {
             let mut result = None;
             let mut readonly = false;
@@ -126,7 +123,7 @@ unsafe fn include_neighbor(e: &mut Exarg, tabs: &DiffTabs) {
 
 unsafe fn finish(tabs: &DiffTabs) {
     unsafe {
-        let update = &reovim_diff_update_host;
+        let update = diff_update_host();
         let w = tabs.windows();
         *update.busy = false;
         if *update.pending {
@@ -162,12 +159,11 @@ unsafe fn finish(tabs: &DiffTabs) {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_ex_diffgetput(e: *mut Exarg) {
+pub(super) unsafe fn reovim_ex_diffgetput(e: *mut Exarg) {
     unsafe {
-        let tabs = &reovim_diff_tabs;
+        let tabs = diff_tabs();
         let w = tabs.windows();
-        let commands = &reovim_diff_command_host;
+        let commands = diff_command_host();
         let Some(current) = tabs.slot(*w.current_tab, *w.current_buf) else {
             (commands.error)(99, ptr::null());
             return;
@@ -175,7 +171,7 @@ unsafe extern "C" fn reovim_ex_diffgetput(e: *mut Exarg) {
         let Some(other) = select_other(&*e, tabs) else {
             return;
         };
-        *reovim_diff_update_host.busy = true;
+        *diff_update_host().busy = true;
         if (*e).addr_count == 0 {
             include_neighbor(&mut *e, tabs);
         }
@@ -222,11 +218,10 @@ unsafe extern "C" fn reovim_ex_diffgetput(e: *mut Exarg) {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_nv_diffgetput(put: bool, count: usize) {
+pub(super) unsafe fn reovim_nv_diffgetput(put: bool, count: usize) {
     unsafe {
-        let w = reovim_diff_tabs.windows();
-        let h = &reovim_diff_command_host;
+        let w = diff_tabs().windows();
+        let h = diff_command_host();
         if buffer::reovim_buffer_type(*w.current_buf, 4, &raw const reovim_storage_buffer_host) {
             ui::reovim_vim_beep(h.operator_beep, &raw const reovim_ui_host);
             return;

@@ -19,15 +19,15 @@ use core::{
 };
 
 #[repr(C)]
-struct CdHost {
-    state: *const StateHost,
-    values: *const ValueHost,
-    evaluator: *const EvaluatorHost,
-    namebuf: *mut u8,
-    namecap: usize,
-    alpha: Alpha,
-    current_file: unsafe extern "C" fn() -> *mut u8,
-    find: unsafe extern "C-unwind" fn(
+pub(super) struct CdCfg {
+    pub(super) state: *const StateHost,
+    pub(super) values: *const ValueHost,
+    pub(super) evaluator: *const EvaluatorHost,
+    pub(super) namebuf: *mut u8,
+    pub(super) namecap: usize,
+    pub(super) alpha: Alpha,
+    pub(super) current_file: unsafe extern "C" fn() -> *mut u8,
+    pub(super) find: unsafe extern "C-unwind" fn(
         *mut u8,
         usize,
         i32,
@@ -35,26 +35,25 @@ struct CdHost {
         *mut *mut u8,
         *mut *mut Context,
     ) -> *mut u8,
-    cwd: unsafe extern "C" fn(*mut u8, usize) -> i32,
-    cd: unsafe extern "C" fn(*const u8) -> i32,
-    compare: unsafe extern "C" fn(*const u8, *const u8, i32) -> i32,
-    normal: *const c_char,
-    opposite: *const c_char,
-    pre: i32,
-    post: i32,
-    has: unsafe extern "C" fn(i32) -> bool,
-    apply: unsafe extern "C-unwind" fn(i32, *mut u8, *mut u8),
+    pub(super) cwd: unsafe extern "C" fn(*mut u8, usize) -> i32,
+    pub(super) cd: unsafe extern "C" fn(*const u8) -> i32,
+    pub(super) compare: unsafe extern "C" fn(*const u8, *const u8, i32) -> i32,
+    pub(super) normal: *const c_char,
+    pub(super) opposite: *const c_char,
+    pub(super) pre: i32,
+    pub(super) post: i32,
+    pub(super) has: unsafe extern "C" fn(i32) -> bool,
+    pub(super) apply: unsafe extern "C-unwind" fn(i32, *mut u8, *mut u8),
 }
 
 static CHANGING: AtomicBool = AtomicBool::new(false);
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_file_search_cd_event(
+pub(super) unsafe fn reovim_file_search_cd_event(
     mut dir: *mut u8,
     scope: i32,
     cause: i32,
     pre: bool,
-    h: &CdHost,
+    h: &CdCfg,
 ) {
     unsafe {
         let event = if pre { h.pre } else { h.post };
@@ -114,12 +113,11 @@ unsafe extern "C-unwind" fn reovim_file_search_cd_event(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_file_search_cd_file(
+pub(super) unsafe fn reovim_file_search_cd_file(
     file: *const u8,
     cause: i32,
     platform: u32,
-    h: &CdHost,
+    h: &CdCfg,
 ) -> i32 {
     unsafe {
         let mut buf = vec![0u8; (*h.state).maxpath];
@@ -144,8 +142,7 @@ unsafe extern "C-unwind" fn reovim_file_search_cd_file(
         1
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_file_search_cd(name: *mut u8, h: &CdHost) -> i32 {
+pub(super) unsafe fn reovim_file_search_cd(name: *mut u8, h: &CdCfg) -> i32 {
     unsafe {
         let state = &*h.state;
         let (mut searched, mut ctx) = (ptr::null_mut(), ptr::null_mut());

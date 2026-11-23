@@ -14,14 +14,14 @@ use core::{ffi::c_long, mem::size_of, ptr};
 pub(super) struct InitHost {
     pub(super) state: *const StateHost,
     pub(super) sep: *const u8,
-    cpo: *const *mut u8,
+    pub(super) cpo: *const *mut u8,
     pub(super) alpha: Alpha,
     pub(super) cwd: unsafe extern "C" fn(*mut u8, usize) -> i32,
-    save_name: unsafe extern "C" fn(*const u8, bool) -> *mut u8,
-    full_name: unsafe extern "C" fn(*const u8, *mut u8, usize, bool) -> i32,
+    pub(super) save_name: unsafe extern "C" fn(*const u8, bool) -> *mut u8,
+    pub(super) full_name: unsafe extern "C" fn(*const u8, *mut u8, usize, bool) -> i32,
     pub(super) isdir: unsafe extern "C" fn(*const u8) -> bool,
-    error: unsafe extern "C-unwind" fn(bool),
-    parse: unsafe extern "C" fn(*const u8, *mut *mut u8, i32) -> c_long,
+    pub(super) error: unsafe extern "C-unwind" fn(bool),
+    pub(super) parse: unsafe extern "C" fn(*const u8, *mut *mut u8, i32) -> c_long,
 }
 
 unsafe fn reset_scratch(s: *mut ApiString, p: *const u8, size: usize) {
@@ -260,8 +260,8 @@ unsafe fn prepare(
     }
 }
 
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C-unwind" fn reovim_file_search_init(
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn reovim_file_search_init(
     path: *mut u8,
     name: *mut u8,
     name_len: usize,
