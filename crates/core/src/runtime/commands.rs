@@ -274,3 +274,7 @@ unsafe extern "C-unwind" fn reovim_ex_finish(e: *mut Exarg) {
         }
     }
 }
+
+pub(crate) unsafe fn do_source(name: *mut u8, check_other: bool, vimrc: i32, sid: *mut i32) -> i32 {
+    unsafe { reovim_do_source(name, check_other, vimrc, sid) }
+}

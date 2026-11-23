@@ -233,3 +233,15 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
     if maximum!=0 && reovim_pending_events(events,h) {return reovim_push_event_key(bytes,maximum,h);}
     if result== -1 && milliseconds!=0 {reovim_read_error_exit(h);}0
 });
+
+pub(crate) unsafe fn input_start() {
+    unsafe { reovim_input_start(crate::host_tables::os_input()) }
+}
+
+pub(crate) unsafe fn line_breakcheck() {
+    unsafe { reovim_line_breakcheck(crate::host_tables::os_input()) }
+}
+
+pub(crate) unsafe fn os_breakcheck() {
+    unsafe { reovim_os_breakcheck(crate::host_tables::os_input()) }
+}

@@ -186,3 +186,15 @@ pub unsafe extern "C" fn reovim_autocmd_dispatch_layout(out: *mut usize, capacit
     }
     layout.len()
 }
+
+pub(crate) unsafe fn is_autocmd_blocked() -> bool {
+    unsafe { reovim_autocmd_is_blocked(crate::host_tables::autocmd_dispatch()) }
+}
+
+pub(crate) mod direct {
+    use super::reovim_autocmd_has_event;
+
+    pub(crate) unsafe fn has_event(event: i32) -> bool {
+        unsafe { reovim_autocmd_has_event(event, crate::host_tables::autocmd_dispatch()) }
+    }
+}

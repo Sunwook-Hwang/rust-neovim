@@ -2049,3 +2049,22 @@ function!(list_func_vars,reovim_user_list_func_vars,(h,first:*mut i32)->(),{
 function!(eval_fname_sid,reovim_user_eval_fname_sid,(h,key:*const u8)->bool,{
     unsafe {script_sid(key)}
 });
+
+pub(crate) mod direct {
+    use super::{
+        HashTable, SavedCall, reovim_user_func_tbl_get, reovim_user_restore_funccal,
+        reovim_user_save_funccal,
+    };
+
+    pub(crate) unsafe fn func_tbl_get() -> *mut HashTable {
+        unsafe { reovim_user_func_tbl_get(crate::host_tables::user_function()) }
+    }
+
+    pub(crate) unsafe fn restore_funccal() {
+        unsafe { reovim_user_restore_funccal(crate::host_tables::user_function()) }
+    }
+
+    pub(crate) unsafe fn save_funccal(entry: *mut SavedCall) {
+        unsafe { reovim_user_save_funccal(crate::host_tables::user_function(), entry) }
+    }
+}

@@ -1312,3 +1312,31 @@ impl MbyteHost {
         unsafe { crate::cursor::viewport::reovim_changed_window_setting_all(self.viewport) }
     }
 }
+
+pub(crate) unsafe fn convert_setup(conv: *mut Conversion, from: *mut u8, to: *mut u8) -> i32 {
+    unsafe { reovim_convert_setup_ext(conv, from, true, to, true, crate::host_tables::mbyte()) }
+}
+
+pub(crate) unsafe fn string_convert(
+    conv: *const Conversion,
+    text: *mut u8,
+    len: *mut usize,
+) -> *mut u8 {
+    unsafe {
+        reovim_string_convert_ext(
+            conv,
+            text,
+            len,
+            core::ptr::null_mut(),
+            crate::host_tables::mbyte(),
+        )
+    }
+}
+
+pub(crate) mod direct {
+    use super::{c_void, reovim_mb_check_adjust_col};
+
+    pub(crate) unsafe fn mb_check_adjust_col(window: *mut c_void) {
+        unsafe { reovim_mb_check_adjust_col(window, crate::host_tables::mbyte()) }
+    }
+}

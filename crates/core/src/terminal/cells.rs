@@ -2,7 +2,16 @@
 use super::*;
 use crate::{
     allocation::{xfree, xmalloc},
-    highlight::HlAttrs,
+    grid::controller::abi::direct::schar_get_adv,
+    highlight::{
+        HlAttrs,
+        core::abi::direct::{hl_combine_attr, hl_get_term_attr},
+    },
+    storage::{
+        change::{appended_lines_buf, deleted_lines_buf, views::changed_lines},
+        memline::{ml_append_buf, ml_delete_buf, ml_replace_buf},
+    },
+    value::marks::direct::mark_adjust_buf,
 };
 use core::mem::{self, MaybeUninit};
 #[repr(C)]
@@ -67,25 +76,6 @@ unsafe extern "C" {
     static reovim_terminal_cells: Cells;
     fn vterm_screen_get_cell(screen: Terminal, pos: Pos, out: *mut Cell) -> i32;
     fn vterm_state_convert_color_to_rgb(state: Terminal, col: *mut Color);
-    fn schar_get_adv(p: *mut *mut u8, glyph: u32) -> usize;
-    fn hl_get_term_attr(attrs: *mut HlAttrs) -> i32;
-    fn hl_combine_attr(low: i32, high: i32) -> i32;
-    fn ml_delete_buf(buf: Terminal, line: i32, message: bool) -> i32;
-    fn deleted_lines_buf(buf: Terminal, line: i32, count: i32);
-    fn mark_adjust_buf(
-        buf: Terminal,
-        first: i32,
-        last: i32,
-        amount: i32,
-        after: i32,
-        folds: bool,
-        mode: i32,
-        op: i32,
-    );
-    fn ml_append_buf(buf: Terminal, line: i32, text: *mut u8, len: i32, file: bool) -> i32;
-    fn ml_replace_buf(buf: Terminal, line: i32, text: *mut u8, copy: bool, noalloc: bool) -> i32;
-    fn appended_lines_buf(buf: Terminal, line: i32, count: i32);
-    fn changed_lines(buf: Terminal, line: i32, col: i32, end: i32, added: i32, event: bool);
 }
 unsafe fn rows(term: Terminal) -> *mut *mut Row {
     unsafe { read(term, reovim_terminal_cells.rows) }

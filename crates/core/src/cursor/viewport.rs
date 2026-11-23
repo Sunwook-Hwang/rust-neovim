@@ -636,3 +636,15 @@ pub unsafe extern "C" fn reovim_viewport_layout(out: *mut usize, capacity: usize
     }
     DATA.len()
 }
+
+pub(crate) unsafe fn set_topline(w: *mut c_void, n: i32) {
+    unsafe { reovim_set_topline(w, n, crate::host_tables::viewport()) }
+}
+
+pub(crate) unsafe fn validate_cursor(w: *mut c_void) {
+    unsafe { reovim_validate_cursor(w, crate::host_tables::viewport()) }
+}
+
+pub(crate) unsafe fn win_col_off(w: *mut c_void) -> i32 {
+    unsafe { reovim_win_col_off(w, crate::host_tables::viewport()) }
+}

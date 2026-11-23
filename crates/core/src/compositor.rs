@@ -683,3 +683,12 @@ pub unsafe extern "C" fn reovim_ui_comp_syn_init(
         }
     }
 }
+
+pub(crate) unsafe fn ui_comp_syn_init() {
+    unsafe {
+        reovim_ui_comp_syn_init(
+            crate::host_tables::highlight_group(),
+            crate::host_tables::compositor(),
+        )
+    }
+}

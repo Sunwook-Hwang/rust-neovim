@@ -483,6 +483,23 @@ unsafe extern "C" fn reovim_file_skip(
     }
 }
 
+pub(crate) unsafe fn file_open(
+    file: *mut core::ffi::c_void,
+    path: *const u8,
+    flags: i32,
+    mode: i32,
+) -> i32 {
+    unsafe { reovim_file_open(file.cast(), path, flags, mode) }
+}
+
+pub(crate) unsafe fn file_open_buffer(file: *mut core::ffi::c_void, data: *mut u8, size: usize) {
+    unsafe { reovim_file_open_buffer(file.cast(), data, size) }
+}
+
+pub(crate) unsafe fn file_try_read_buffered(file: *mut core::ffi::c_void, size: usize) -> *mut u8 {
+    unsafe { reovim_file_try_read_buffered(&mut *file.cast::<Descriptor>(), size) }
+}
+
 /// # Safety
 /// Retains Neovim's `file_open` C entry point contract.
 #[unsafe(export_name = "file_open")]

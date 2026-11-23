@@ -661,3 +661,26 @@ crate::foundations::layout!(
         error
     }
 );
+
+pub(crate) unsafe fn do_ecmd(
+    number: i32,
+    full: *mut u8,
+    short: *mut u8,
+    e: *mut Exarg,
+    new_line: i32,
+    flags: i32,
+    old_window: *mut c_void,
+) -> i32 {
+    unsafe {
+        reovim_do_ecmd(
+            number,
+            full,
+            short,
+            e,
+            new_line,
+            flags,
+            old_window,
+            crate::host_tables::file_edit(),
+        )
+    }
+}

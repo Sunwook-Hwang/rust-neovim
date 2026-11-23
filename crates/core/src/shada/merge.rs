@@ -4,9 +4,9 @@ use crate::{
     allocation::{xcalloc, xrealloc},
     event::packer::Buffer as Packer,
     garray::array_host,
-    input::register::YankRegister,
+    input::register::op_reg_get,
     maps::{self, Map, Set},
-    value::marks::{ExtendedMark, Mark as EditorMark},
+    value::marks::{ExtendedMark, direct::mark_get},
 };
 use core::mem;
 
@@ -39,14 +39,6 @@ unsafe extern "C" {
     static mut curwin: Native;
     fn search_pattern_cleared(sub: bool) -> bool;
     fn get_search_pattern_timestamp(sub: bool) -> u64;
-    fn op_reg_get(name: u8) -> *const YankRegister;
-    fn mark_get(
-        buf: Native,
-        win: Native,
-        out: *mut EditorMark,
-        mode: i32,
-        name: i32,
-    ) -> *mut EditorMark;
     fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
 }
 fn same_position(a: Mark, b: Mark) -> bool {
@@ -275,7 +267,7 @@ pub(super) unsafe extern "C" fn reovim_shada_read_when_writing(
                     let idx = (reovim_shada_snapshots.reg_index)(i32::from(name));
                     if let Some(slot) = w.registers.get_mut(idx as usize) {
                         if slot.kind == 0
-                            && let Some(reg) = op_reg_get(name).as_ref()
+                            && let Some(reg) = op_reg_get(name as i8).as_ref()
                             && (reg.lines.is_null()
                                 || reg.count == 0
                                 || reg.count == 1 && reg.motion == 0 && (*reg.lines).size == 0)

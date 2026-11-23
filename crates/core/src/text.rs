@@ -1296,6 +1296,10 @@ pub unsafe extern "C" fn reovim_striequal(
     }
 }
 
+pub(crate) unsafe fn xstrlcpy(dst: *mut u8, src: *const u8, n: usize) -> usize {
+    unsafe { reovim_text_strlcpy(dst, src, n) }
+}
+
 /// # Safety
 /// Non-NULL pointers are NUL-terminated C strings compared case-insensitively on ASCII bytes.
 pub(crate) unsafe fn striequal(left: *const u8, right: *const u8) -> bool {

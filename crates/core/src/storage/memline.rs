@@ -2028,6 +2028,30 @@ pub mod selection;
 
 pub mod recovery;
 
+pub(crate) unsafe fn ml_append_buf(
+    b: *mut c_void,
+    n: i32,
+    text: *mut u8,
+    len: i32,
+    newfile: bool,
+) -> i32 {
+    unsafe { reovim_ml_append_buffer(b, n, text, len, newfile, crate::host_tables::memline()) }
+}
+
+pub(crate) unsafe fn ml_delete_buf(b: *mut c_void, n: i32, message: bool) -> i32 {
+    unsafe { reovim_ml_delete_buffer(b, n, message, crate::host_tables::memline()) }
+}
+
+pub(crate) unsafe fn ml_replace_buf(
+    b: *mut c_void,
+    n: i32,
+    text: *mut u8,
+    copy: bool,
+    noalloc: bool,
+) -> i32 {
+    unsafe { reovim_ml_replace_buf(b, n, text, copy, noalloc, crate::host_tables::memline()) }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{

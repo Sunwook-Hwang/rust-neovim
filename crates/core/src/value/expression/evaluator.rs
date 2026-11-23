@@ -5372,3 +5372,19 @@ impl EvaluatorHost {
         unsafe { crate::value::window::reovim_goto_tabpage_tp(a0, a1, a2, self.window_owner) }
     }
 }
+
+pub(crate) mod direct {
+    use super::{List, reovim_get_copyID, reovim_set_vim_var_list, reovim_set_vim_var_string};
+
+    pub(crate) unsafe fn get_copy_id() -> i32 {
+        unsafe { reovim_get_copyID(crate::host_tables::evaluator()) }
+    }
+
+    pub(crate) unsafe fn set_vim_var_list(index: i32, list: *mut List) {
+        unsafe { reovim_set_vim_var_list(crate::host_tables::evaluator(), index, list) }
+    }
+
+    pub(crate) unsafe fn set_vim_var_string(index: i32, string: *const u8, len: isize) {
+        unsafe { reovim_set_vim_var_string(crate::host_tables::evaluator(), index, string, len) }
+    }
+}

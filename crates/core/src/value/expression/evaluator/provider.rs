@@ -140,3 +140,28 @@ crate::foundations::layout!(
 provider!(f_py3eval,reovim_f_py3eval,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{script_host_eval(h,c"python3".as_ptr().cast_mut().cast(),args,ret)}});
 provider!(f_perleval,reovim_f_perleval,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{script_host_eval(h,c"perl".as_ptr().cast_mut().cast(),args,ret)}});
 provider!(f_rubyeval,reovim_f_rubyeval,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{script_host_eval(h,c"ruby".as_ptr().cast_mut().cast(),args,ret)}});
+
+pub(crate) mod direct {
+    use super::{List, Value, reovim_provider_call, reovim_provider_has};
+
+    pub(crate) unsafe fn eval_call_provider(
+        key: *mut u8,
+        method: *mut u8,
+        arguments: *mut List,
+        discard: bool,
+    ) -> Value {
+        unsafe {
+            reovim_provider_call(
+                crate::host_tables::provider(),
+                key,
+                method,
+                arguments,
+                discard,
+            )
+        }
+    }
+
+    pub(crate) unsafe fn eval_has_provider(feature: *const u8, throw_fast: bool) -> bool {
+        unsafe { reovim_provider_has(crate::host_tables::provider(), feature, throw_fast) }
+    }
+}

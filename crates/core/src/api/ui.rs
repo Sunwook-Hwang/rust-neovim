@@ -1497,3 +1497,7 @@ pub unsafe extern "C" fn reovim_api_ui_layout(out: *mut usize, capacity: usize) 
     }
     values.len()
 }
+
+pub(crate) unsafe fn remote_ui_wait_for_attach() {
+    unsafe { reovim_api_ui_wait(crate::host_tables::api_ui()) }
+}

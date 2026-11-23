@@ -5,7 +5,7 @@ mod names;
 #[cfg(windows)]
 pub(crate) use names::reovim_fileio_forward_slash;
 pub(crate) mod patterns;
-mod read;
+pub(crate) mod read;
 mod read_block;
 mod read_decode;
 mod read_finish;

@@ -369,3 +369,7 @@ crate::foundations::layout!(
         windows
     }
 );
+
+pub(crate) unsafe fn server_init(endpoint: *const u8) -> bool {
+    unsafe { reovim_server_init(endpoint, crate::host_tables::server()) }
+}

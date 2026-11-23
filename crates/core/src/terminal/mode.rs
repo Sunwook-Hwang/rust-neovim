@@ -1,6 +1,22 @@
 //! Terminal-mode state transitions, window options and terminal input dispatch.
 use super::*;
-use crate::{allocation::xstrdup, input::state::VimState};
+use crate::{
+    allocation::xstrdup,
+    autocmd::dispatch::direct::has_event,
+    cursor::{shape::parse_shape_opt, viewport::validate_cursor},
+    input::{
+        buffer::{map_execute_lua, merge_modifiers, paste_repeat},
+        state::{VimState, may_trigger_modechanged, state_enter, state_handle_k_event},
+    },
+    options::strings::free_string_option,
+    screen::{
+        redraw_later, redraw_statuslines, setcursor, show_cursor_info_later, showmode, unshowmode,
+        update_screen,
+    },
+    storage::buffer::do_buffer,
+    ui::{ui_busy_stop, ui_cursor_shape, ui_flush},
+    value::window::{control::win_valid, frame::direct::may_trigger_win_scrolled_resized},
+};
 use core::ffi::CStr;
 
 // The native state loop sees the VimState prefix. Terminal mode owns the enclosing state.
@@ -77,29 +93,6 @@ unsafe extern "C" {
     static mut clear_cmdline: bool;
     static mut redraw_cmdline: bool;
     static mut redraw_mode: bool;
-    fn redraw_later(win: Terminal, kind: i32);
-    fn win_valid(win: Terminal) -> bool;
-    fn free_string_option(s: *mut u8);
-    fn showmode() -> i32;
-    fn unshowmode(force: bool);
-    fn ui_cursor_shape();
-    fn ui_busy_stop();
-    fn ui_flush();
-    fn parse_shape_opt(kind: i32) -> *const u8;
-    fn may_trigger_modechanged();
-    fn may_trigger_win_scrolled_resized();
-    fn has_event(ev: i32) -> bool;
-    fn state_enter(s: *mut VimState);
-    fn state_handle_k_event();
-    fn do_buffer(action: i32, start: i32, dir: i32, count: i32, force: i32) -> i32;
-    fn validate_cursor(win: Terminal);
-    fn show_cursor_info_later(force: bool);
-    fn update_screen() -> i32;
-    fn redraw_statuslines();
-    fn setcursor();
-    fn merge_modifiers(k: i32, m: *mut i32) -> i32;
-    fn paste_repeat(n: i32);
-    fn map_execute_lua(repeat: bool, discard: bool) -> bool;
 }
 
 unsafe fn redraw_options(s: &Mode, win: Terminal) {

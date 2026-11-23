@@ -3018,3 +3018,30 @@ pub(super) unsafe fn encode_messagepack(
 ) -> i32 {
     unsafe { encoding::encode(e, packer.cast(), value, label, 3) }
 }
+
+pub(crate) mod direct {
+    use super::{
+        Dict, SavedEvent, Value, reovim_get_v_event, reovim_restore_v_event, reovim_set_reg_var,
+        reovim_var_flavour, reovim_var_set_global,
+    };
+
+    pub(crate) unsafe fn get_v_event(saved: *mut SavedEvent) -> *mut Dict {
+        unsafe { reovim_get_v_event(crate::host_tables::evaluator(), saved) }
+    }
+
+    pub(crate) unsafe fn restore_v_event(event: *mut Dict, saved: *mut SavedEvent) {
+        unsafe { reovim_restore_v_event(crate::host_tables::evaluator(), event, saved) }
+    }
+
+    pub(crate) unsafe fn set_reg_var(register: i32) {
+        unsafe { reovim_set_reg_var(crate::host_tables::evaluator(), register) }
+    }
+
+    pub(crate) unsafe fn var_flavour(source: *const u8) -> i32 {
+        unsafe { reovim_var_flavour(crate::host_tables::evaluator(), source) }
+    }
+
+    pub(crate) unsafe fn var_set_global(name: *const u8, value: Value) {
+        unsafe { reovim_var_set_global(crate::host_tables::evaluator(), name, value) }
+    }
+}

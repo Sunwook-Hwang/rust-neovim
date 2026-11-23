@@ -1721,3 +1721,51 @@ crate::foundations::layout!(
         scratch_size
     }
 );
+
+pub(crate) unsafe fn api_clear_error(err: *mut Error) {
+    unsafe { reovim_api_api_clear_error(crate::host_tables::api_helpers(), err) }
+}
+
+pub(crate) unsafe fn api_free_dict(d: Dict) {
+    unsafe { reovim_api_api_free_dict(crate::host_tables::api_helpers(), d) }
+}
+
+pub(crate) unsafe fn api_free_object(o: Object) {
+    unsafe { reovim_api_api_free_object(crate::host_tables::api_helpers(), o) }
+}
+
+pub(crate) unsafe fn api_free_string(s: String) {
+    unsafe { reovim_api_api_free_string(crate::host_tables::api_helpers(), s) }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn dict_set_var(
+    d: *mut VimDict,
+    key: String,
+    value: Object,
+    del: bool,
+    retval: bool,
+    arena: *mut Arena,
+    err: *mut Error,
+) -> Object {
+    unsafe {
+        reovim_api_dict_set_var(
+            crate::host_tables::api_helpers(),
+            d,
+            key,
+            value,
+            del,
+            retval,
+            arena,
+            err,
+        )
+    }
+}
+
+pub(crate) mod direct {
+    use super::{Arena, String, reovim_api_copy_string};
+
+    pub(crate) unsafe fn copy_string(s: String, arena: *mut Arena) -> String {
+        unsafe { reovim_api_copy_string(crate::host_tables::api_helpers(), s, arena) }
+    }
+}

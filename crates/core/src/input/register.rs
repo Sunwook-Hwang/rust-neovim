@@ -939,3 +939,32 @@ export!(reovim_op_yank,(operator:*mut c_void,message:bool)->bool,h,{
     let name= *operator.cast::<u8>().add(h.operator_register_offset).cast::<i32>();
     super::clipboard::reovim_clipboard_set(name,register,h.clipboard);controller::reovim_do_autocmd_textyankpost(operator.cast(),register,h.controller);true
 });
+
+pub(crate) unsafe fn get_default_register_name() -> i32 {
+    unsafe { reovim_get_default_register_name(crate::host_tables::register()) }
+}
+
+pub(crate) unsafe fn op_global_reg_iter(
+    iterator: *const c_void,
+    name: *mut u8,
+    output: *mut YankRegister,
+    unnamed: *mut bool,
+) -> *const c_void {
+    unsafe {
+        reovim_op_global_reg_iter(
+            iterator,
+            name,
+            output,
+            unnamed,
+            crate::host_tables::register(),
+        )
+    }
+}
+
+pub(crate) unsafe fn op_reg_get(name: i8) -> *const YankRegister {
+    unsafe { reovim_op_reg_get(name, crate::host_tables::register()) }
+}
+
+pub(crate) unsafe fn op_reg_set(name: i8, value: YankRegister, unnamed: bool) -> bool {
+    unsafe { reovim_op_reg_set(name, value, unnamed, crate::host_tables::register()) }
+}

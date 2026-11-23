@@ -1,25 +1,19 @@
 //! Connect the startup RPC client and interpret vim._cs_remote's response.
 use super::params::StartupParams;
-use crate::allocation::{xfree, xmalloc};
-use crate::api::helpers::borrowed;
-use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
+use crate::{
+    allocation::{xfree, xmalloc},
+    api::helpers::{api_free_object, borrowed},
+    decoration::{ApiArray, ApiData, ApiError, ApiObject},
+    environment::access::os_getenv_noalloc,
+    event::socket::socket_address_tcp_host_end,
+    lua::converter::executor::nlua_exec,
+};
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::{ptr, slice};
 
 unsafe extern "C" {
-    fn socket_address_tcp_host_end(address: *mut c_char) -> *mut c_char;
-    fn os_getenv_noalloc(name: *const u8) -> *const u8;
     fn os_exit(status: i32) -> !;
     fn fprintf(stream: *mut c_void, format: *const u8, ...) -> i32;
-    fn nlua_exec(
-        script: ApiString,
-        name: *const u8,
-        args: ApiArray,
-        mode: c_int,
-        arena: *mut c_void,
-        err: *mut ApiError,
-    ) -> ApiObject;
-    fn api_free_object(object: ApiObject);
     static mut ui_client_channel_id: u64;
 }
 
@@ -36,7 +30,7 @@ unsafe extern "C" fn reovim_server_connect(
             *errmsg = c"no address specified".as_ptr();
             return 0;
         }
-        let tcp = !socket_address_tcp_host_end(address).is_null();
+        let tcp = !socket_address_tcp_host_end(address.cast()).is_null();
         let mut error = ptr::null();
         let id = connect(tcp, address, true, 500, &mut error);
         if error.is_null() {

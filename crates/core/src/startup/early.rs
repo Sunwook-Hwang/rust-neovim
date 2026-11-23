@@ -1,39 +1,42 @@
 //! Process, option and argument-list initialization.
-use crate::allocation::xfree;
-use crate::garray::GArray;
-use crate::paths::path_tail;
+use crate::{
+    allocation::xfree,
+    completion::boundary::cmdline_init,
+    environment::{
+        access::{os_getenv, os_unsetenv},
+        home::init_homedir,
+        locale::{init_locale, set_lang_var},
+    },
+    filesystem::operations::os_exepath,
+    garray::GArray,
+    highlight::core::abi::direct::highlight_init,
+    options::lifecycle::set_init_tablocal,
+    os_time::os_realtime,
+    paths::path_tail,
+    runtime::{cache::runtime_init, estack_init},
+    text::xstrlcpy,
+    value::{
+        expression::evaluator::{
+            direct::{set_vim_var_list, set_vim_var_string},
+            vars::set_vim_var_nr,
+        },
+        tv_list_alloc, tv_list_append_string,
+        window::frame::direct::win_alloc_first,
+    },
+};
 use core::ffi::{c_char, c_int, c_void};
 
 unsafe extern "C" {
     fn os_hint_priority();
-    fn estack_init();
-    fn cmdline_init();
     fn eval_init();
-    fn os_realtime() -> i64;
-    fn set_vim_var_nr(index: c_int, value: i64);
     fn init_normal_cmds();
-    fn runtime_init();
-    fn highlight_init();
-    fn init_locale();
-    fn set_init_tablocal();
-    fn win_alloc_first();
     fn alist_init(list: *mut c_void);
-    fn init_homedir();
     fn set_init_1(clean: bool);
     fn log_init();
-    fn set_lang_var();
     fn qf_init_stack();
-    fn os_getenv(key: *const u8) -> *mut u8;
-    fn xstrlcpy(dest: *mut c_char, src: *const c_char, size: usize) -> usize;
-    fn os_unsetenv(key: *const u8) -> i32;
-    fn os_exepath(dest: *mut c_char, size: *mut usize) -> c_int;
     fn path_guess_exepath(name: *const c_char, dest: *mut c_char, size: usize);
-    fn set_vim_var_string(index: c_int, value: *const u8, len: isize);
     fn alist_name(entry: *mut u8) -> *mut c_char;
-    fn tv_list_alloc(count: isize) -> *mut c_void;
     fn vim_FullName(name: *const c_char, dest: *mut c_char, size: usize, force: bool) -> c_int;
-    fn tv_list_append_string(list: *mut c_void, text: *const u8, length: isize);
-    fn set_vim_var_list(index: c_int, list: *mut c_void);
 }
 
 #[repr(C)]
@@ -96,9 +99,9 @@ unsafe extern "C" fn reovim_init_path(
         let launcher = os_getenv(key.as_ptr().cast());
         let mut len = capacity;
         if !launcher.is_null() && *launcher != 0 {
-            xstrlcpy(path, launcher.cast(), capacity);
+            xstrlcpy(path.cast(), launcher, capacity);
             os_unsetenv(key.as_ptr().cast());
-        } else if os_exepath(path, &mut len) != 0 {
+        } else if os_exepath(path.cast(), &mut len) != 0 {
             path_guess_exepath(exename, path, capacity);
         }
         xfree(launcher.cast());
@@ -135,7 +138,7 @@ unsafe extern "C" fn reovim_set_argf_var(
             }
             i += 1;
         }
-        lock(list, 2);
+        lock(list.cast(), 2);
         set_vim_var_list(index, list);
     }
 }

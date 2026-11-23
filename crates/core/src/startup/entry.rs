@@ -1,5 +1,28 @@
 //! Owns process startup from argument validation through the VimEnter and UIEnter events.
 use super::params::StartupParams as Params;
+use crate::{
+    api::ui::remote_ui_wait_for_attach,
+    command::settings::{filetype_maybe_enable, filetype_plugin_enable},
+    compositor::ui_comp_syn_init,
+    cursor::{mouse::setmouse, viewport::scroll::update_topline},
+    diff::windows::diff_win_options,
+    environment::stdpaths::appname_is_valid,
+    event::server::server_init,
+    highlight_group::init_highlight,
+    input::{buffer::open_scriptin, os::input_start, register::get_default_register_name},
+    lua::converter::executor::{nlua_exec_file, nlua_init, nlua_init_defaults, nlua_run_script},
+    runtime::pack::load_plugins,
+    screen::{default_grid_alloc, screenclear},
+    shada::shada_read_everything,
+    syntax::direct::syn_maybe_enable,
+    ui::do_autocmd_uienter_all,
+    value::{
+        expression::evaluator::{parser::direct::set_reg_var, provider::direct::eval_has_provider},
+        marks::direct::setpcmark,
+        normal_mode::scrollbind::direct::check_scrollbind,
+        window::frame::direct::{do_autochdir, win_init_size, win_new_screensize},
+    },
+};
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr;
 
@@ -33,50 +56,17 @@ unsafe extern "C" {
     static mut restart_edit: i32;
     static mut msg_didout: bool;
 
-    fn appname_is_valid() -> bool;
-    fn nlua_run_script(argv: Argv, argc: i32, lua_arg0: i32) -> !;
     fn event_init();
     fn early_init(params: *mut Params);
     fn set_argv_var(argv: Argv, argc: i32);
-    fn nlua_init(argv: Argv, argc: i32, lua_arg0: i32);
     fn ui_client_start_server(exe: *const c_char, argc: usize, argv: Argv) -> u64;
     fn ui_client_run() -> !;
-    fn server_init(addr: *const c_char) -> bool;
-    fn win_init_size();
-    fn default_grid_alloc() -> bool;
     fn set_init_2(headless: bool);
-    fn init_highlight(both: bool, reset: bool);
-    fn ui_comp_syn_init();
-    fn input_start();
-    fn remote_ui_wait_for_attach();
-    fn win_new_screensize();
-    fn open_scriptin(path: *mut c_char) -> bool;
-    fn nlua_init_defaults();
-    fn filetype_plugin_enable();
-    fn filetype_maybe_enable();
-    fn syn_maybe_enable();
-    fn load_plugins();
     fn set_init_3();
-    fn shada_read_everything(path: *const c_char, force: bool, missing_ok: bool) -> i32;
-    fn setmouse();
-    fn setpcmark();
-    fn diff_win_options(window: Window, add_buf: bool);
     fn shorten_fnames(force: i32);
-    fn do_autochdir();
-    fn do_autocmd_uienter_all();
-    fn get_default_register_name() -> i32;
-    fn set_reg_var(c: i32);
-    fn update_topline(window: Window);
-    fn check_scrollbind(lines: i32, cols: i32);
-    fn eval_has_provider(name: *const c_char, fast: bool) -> bool;
     fn os_exit(code: i32) -> !;
     fn exit(code: i32) -> !;
     fn abort() -> !;
-}
-
-unsafe extern "C-unwind" {
-    fn nlua_exec_file(path: *const c_char) -> bool;
-    fn screenclear();
 }
 
 const EDIT_STDIN: i32 = 2;
@@ -94,7 +84,7 @@ unsafe fn initialize(argc: i32, argv: Argv, params: *mut Params, h: &EntryHost) 
                 (h.missing_lua_arg)(*argv.add(1));
                 exit(1);
             }
-            nlua_run_script(argv, argc, 3);
+            nlua_run_script(argv.cast(), argc, 3);
         }
         (h.init_params)(params, argc, argv);
         (h.init_startuptime)(params);
@@ -110,7 +100,7 @@ unsafe fn initialize(argc: i32, argv: Argv, params: *mut Params, h: &EntryHost) 
         (h.check_and_set_isatty)(params);
         (h.command_line_scan)(params);
         (h.set_argf_var)();
-        nlua_init(argv, argc, (*params).lua_arg0);
+        nlua_init(argv.cast(), argc, (*params).lua_arg0);
         (h.timing)(c"init lua interpreter".as_ptr());
     }
 }
@@ -157,7 +147,7 @@ unsafe fn connect(argc: i32, argv: Argv, params: *mut Params, h: &EntryHost) -> 
             ui_client_run();
         }
         debug_assert!(ui_client_channel_id == 0 && !builtin);
-        if !server_init((*params).listen_addr) {
+        if !server_init((*params).listen_addr.cast()) {
             (h.close_stderr)(saved_stderr, true);
             (h.server_error)();
         }
@@ -212,7 +202,7 @@ unsafe fn configure(params: *mut Params, fname: *mut c_char, h: &EntryHost) {
         if (h.edit_stdin)(params) {
             (*params).edit_type = EDIT_STDIN;
         }
-        if !(*params).scriptin.is_null() && !open_scriptin((*params).scriptin) {
+        if !(*params).scriptin.is_null() && !open_scriptin((*params).scriptin.cast()) {
             os_exit(2);
         }
         if !(*params).scriptout.is_null()
@@ -330,12 +320,12 @@ unsafe fn enter(params: *mut Params, remote: bool, caller: *const c_char, h: &En
             (h.stuff_nop)();
         }
         if (h.unnamed_clipboard)() {
-            eval_has_provider(c"clipboard".as_ptr(), false);
+            eval_has_provider(c"clipboard".as_ptr().cast(), false);
         }
         if !(*params).luaf.is_null() {
             msg_scroll = 1;
             (h.log_lua)(caller);
-            let ok = nlua_exec_file((*params).luaf);
+            let ok = nlua_exec_file((*params).luaf.cast());
             (h.timing)(c"executing Lua -l script".as_ptr());
             if msg_didout {
                 crate::message::msg_putchar(i32::from(b'\n'));

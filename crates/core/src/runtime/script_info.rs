@@ -6,7 +6,7 @@ use crate::{
         editing::{EditingHost, reovim_do_exedit},
         ranges::Exarg,
     },
-    hashtab::HashTable,
+    input::os::line_breakcheck,
     message::{self, Host as MessageHost},
     options::{field, load},
     regex::{
@@ -17,7 +17,9 @@ use crate::{
     value::{
         self, Dict, List, Value,
         control::{ControlHost, reovim_value_check_optional_dict},
-        expression::evaluator::{EvaluatorHost, parser::ScriptContext, reovim_get_copyID},
+        expression::evaluator::{
+            EvaluatorHost, parser::ScriptContext, reovim_get_copyID, userfunc::direct::func_tbl_get,
+        },
     },
 };
 use core::{ffi::c_void, ptr};
@@ -45,8 +47,6 @@ unsafe extern "C" {
     static mut got_int: bool;
     static mut msg_col: i32;
     static hash_removed: u8;
-    fn func_tbl_get() -> *mut HashTable;
-    fn line_breakcheck();
     fn vim_snprintf(out: *mut u8, capacity: usize, format: *const u8, ...) -> i32;
 }
 

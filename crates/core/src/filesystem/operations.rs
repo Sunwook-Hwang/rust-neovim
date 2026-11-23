@@ -6,9 +6,9 @@ use crate::text::{length, reovim_text_strlcpy};
 use core::{ffi::c_void, ptr};
 
 #[cfg(unix)]
-type Owner = u32;
+pub(crate) type Owner = u32;
 #[cfg(windows)]
-type Owner = u8;
+pub(crate) type Owner = u8;
 
 #[repr(C)]
 pub(super) struct Dirent {
@@ -302,4 +302,26 @@ pub(crate) unsafe extern "C" fn reovim_os_realpath(
             out
         })
     }
+}
+
+pub(crate) unsafe fn os_exepath(buf: *mut u8, size: *mut usize) -> i32 {
+    unsafe { reovim_os_exepath(buf, size) }
+}
+
+pub(crate) unsafe fn os_fchown(fd: i32, uid: Owner, gid: Owner) -> i32 {
+    unsafe { reovim_os_fchown(fd, uid, gid) }
+}
+
+pub(crate) unsafe fn os_mkdir_recurse(
+    path: *const u8,
+    mode: i32,
+    failed: *mut *mut u8,
+    created: *mut *mut u8,
+) -> i32 {
+    let sep = if cfg!(windows) { b'\\' } else { b'/' };
+    unsafe { reovim_os_mkdir_recurse(path, mode, failed, created, sep) }
+}
+
+pub(crate) unsafe fn os_remove(path: *const u8) -> i32 {
+    unsafe { reovim_os_remove(path) }
 }

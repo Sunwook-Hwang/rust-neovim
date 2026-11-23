@@ -558,3 +558,15 @@ mouse!(reovim_f_getmousepos,(_args:*mut crate::value::Value,ret:*mut crate::valu
  }
  for(key,value)in[(c"winid",id),(c"winrow",wr),(c"wincol",wc),(c"line",n),(c"column",col),(c"coladd",add)]{crate::value::reovim_tv_dict_add_nr(wh.values,d,key.as_ptr().cast(),key.to_bytes().len(),i64::from(value));}
 });
+
+pub(crate) unsafe fn mouse_find_win_inner(
+    grid: *mut i32,
+    row: *mut i32,
+    col: *mut i32,
+) -> *mut c_void {
+    unsafe { reovim_mouse_find_win_inner(grid, row, col, crate::host_tables::mouse()) }
+}
+
+pub(crate) unsafe fn setmouse() {
+    unsafe { reovim_setmouse(crate::host_tables::mouse()) }
+}

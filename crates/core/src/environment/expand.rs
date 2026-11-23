@@ -250,3 +250,16 @@ unsafe extern "C" fn reovim_expand_env_save_opt(
 pub(super) unsafe extern "C" fn reovim_expand_env_save(src: *const u8, capacity: i32) -> *mut u8 {
     unsafe { reovim_expand_env_save_opt(src, false, capacity) }
 }
+
+#[cfg(target_os = "macos")]
+const MAXPATHL: i32 = 1024;
+#[cfg(not(target_os = "macos"))]
+const MAXPATHL: i32 = 4096;
+
+pub(crate) unsafe fn expand_env(src: *const u8, dst: *mut u8, capacity: i32) -> usize {
+    unsafe { reovim_expand_env(src, dst, capacity) }
+}
+
+pub(crate) unsafe fn expand_env_save(src: *const u8) -> *mut u8 {
+    unsafe { reovim_expand_env_save(src, MAXPATHL) }
+}

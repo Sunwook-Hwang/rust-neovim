@@ -1,8 +1,19 @@
 //! Open startup tabs and windows, and load their arguments around autocommands.
 use super::params::StartupParams;
-use crate::allocation::{xfree, xstrdup};
-use crate::garray::GArray;
-use core::ffi::{c_char, c_int, c_void};
+use crate::{
+    allocation::{xfree, xstrdup},
+    command::file_edit::do_ecmd,
+    garray::GArray,
+    input::{buffer::vgetc, os::os_breakcheck},
+    value::window::{
+        control::{only_one_window, win_enter},
+        frame::direct::{
+            do_modelines, goto_tabpage, handle_swap_exists, make_tabpages, make_windows,
+            open_buffer, set_buflisted, setfname, win_close, win_count, win_equal,
+        },
+    },
+};
+use core::ffi::{c_char, c_int};
 use core::ptr;
 
 unsafe extern "C" {
@@ -21,32 +32,8 @@ unsafe extern "C" {
     static mut p_fdls: i64;
     static mut p_shm: *mut c_char;
     static mut arg_had_last: bool;
-    fn win_count() -> i32;
-    fn make_tabpages(count: i32) -> i32;
-    fn make_windows(count: i32, vertical: bool) -> i32;
-    fn win_equal(win: *mut u8, current: bool, direction: i32);
-    fn win_close(win: *mut u8, free_buf: bool, force: bool) -> i32;
-    fn win_enter(win: *mut u8, undo_sync: bool);
-    fn goto_tabpage(n: i32);
-    fn only_one_window() -> bool;
-    fn os_breakcheck();
-    fn vgetc() -> i32;
     fn ml_recover(check_ext: bool);
-    fn do_modelines(flags: i32);
-    fn set_buflisted(on: c_int);
-    fn open_buffer(stdin: bool, cmd: *mut c_void, flags: c_int) -> c_int;
     fn ui_call_error_exit(status: i64);
-    fn setfname(buf: *mut u8, full: *mut c_char, short: *mut c_char, message: bool) -> i32;
-    fn handle_swap_exists(old: *mut c_void);
-    fn do_ecmd(
-        fnum: i32,
-        full: *mut c_char,
-        short: *mut c_char,
-        cmd: *mut c_void,
-        line: i32,
-        flags: i32,
-        oldwin: *mut u8,
-    ) -> i32;
     fn alist_name(entry: *mut u8) -> *mut c_char;
     fn snprintf(out: *mut u8, len: usize, fmt: *const u8, ...) -> i32;
 }
@@ -171,7 +158,7 @@ unsafe extern "C" fn reovim_create_windows(params: *mut StartupParams, host: *co
                 open_buffer(false, ptr::null_mut(), 0);
                 if swap_exists_action == 2 {
                     quit_if_last();
-                    setfname(curbuf, ptr::null_mut(), ptr::null_mut(), false);
+                    setfname(curbuf.cast(), ptr::null_mut(), ptr::null_mut(), false);
                     *field::<i32>(curwin, h.arg_index) = -1;
                     swap_exists_action = 0;
                 } else {
@@ -200,14 +187,14 @@ unsafe extern "C" fn reovim_edit_buffers(params: *const StartupParams, host: *co
         autocmd_no_enter += 1;
         autocmd_no_leave += 1;
         if *field::<i32>(curwin, h.arg_index) == -1 {
-            win_close(curwin, true, false);
+            win_close(curwin.cast(), true, false);
             advance = false;
         }
         let mut arg = 1;
         for i in 1..p.window_count {
             if *field::<i32>(curwin, h.arg_index) == -1 {
                 arg += 1;
-                win_close(curwin, true, false);
+                win_close(curwin.cast(), true, false);
                 advance = false;
                 continue;
             }
@@ -233,7 +220,7 @@ unsafe extern "C" fn reovim_edit_buffers(params: *const StartupParams, host: *co
                     if next.is_null() {
                         break;
                     }
-                    win_enter(next, false);
+                    win_enter(next.cast(), false);
                 }
             }
             advance = true;
@@ -247,10 +234,18 @@ unsafe extern "C" fn reovim_edit_buffers(params: *const StartupParams, host: *co
                 } else {
                     ptr::null_mut()
                 };
-                do_ecmd(0, name, ptr::null_mut(), ptr::null_mut(), 0, 1, curwin);
+                do_ecmd(
+                    0,
+                    name.cast(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    0,
+                    1,
+                    curwin.cast(),
+                );
                 if swap_exists_did_quit {
                     quit_if_last();
-                    win_close(curwin, true, false);
+                    win_close(curwin.cast(), true, false);
                     advance = false;
                 }
                 if arg == (*h.args).len - 1 {
@@ -278,11 +273,11 @@ unsafe extern "C" fn reovim_edit_buffers(params: *const StartupParams, host: *co
                 break;
             }
         }
-        win_enter(win, false);
+        win_enter(win.cast(), false);
         autocmd_no_leave -= 1;
         (h.timing)(c"editing files in windows".as_ptr());
         if p.window_count > 1 && !tabs {
-            win_equal(curwin, false, i32::from(b'b'));
+            win_equal(curwin.cast(), false, i32::from(b'b'));
         }
     }
 }

@@ -5,13 +5,25 @@ use super::{
 };
 use crate::{
     allocation::{xfree, xstrdup},
-    command::lines::Getter,
+    command::commandline::{do_cmdline, source_getter_fn},
+    environment::expand::expand_env_save,
+    ex_eval::aborting,
     filesystem::reovim_os_isdir,
     garray::{GArray, ga_clear_strings},
-    options::{field, load},
-    profile::{reovim_profile_add, reovim_profile_self},
+    lua::converter::executor::{nlua_exec_file, nlua_exec_ga},
+    options::{field, load, vimrc_found},
+    profile::{
+        prof_child_enter, prof_child_exit, profile_init, reovim_profile_add, reovim_profile_self,
+        startup::time_push,
+    },
     text::case_compare::strcasecmp,
-    value::{expression::evaluator::parser::SavedCall, mbyte::Conversion},
+    value::{
+        expression::evaluator::userfunc::{
+            SavedCall,
+            direct::{restore_funccal, save_funccal},
+        },
+        mbyte::{Conversion, convert_setup, string_convert},
+    },
 };
 use core::{
     ffi::{CStr, c_void},
@@ -78,33 +90,16 @@ unsafe extern "C" {
     #[cfg(windows)]
     static mut p_ffs: *const u8;
 
-    fn expand_env_save(name: *mut u8) -> *mut u8;
     fn has_autocmd(event: i32, name: *mut u8, buffer: *mut c_void) -> bool;
-    fn aborting() -> bool;
-    fn vimrc_found(name: *mut u8, env: *const u8);
     fn verbose_enter();
     fn verbose_leave();
     fn dbg_find_breakpoint(file: bool, name: *mut u8, after: i32) -> i32;
-    fn time_push(relative: *mut u64, start: *mut u64);
     fn time_pop(relative: u64);
-    fn prof_child_enter(start: *mut u64);
-    fn prof_child_exit(start: *mut u64);
-    fn save_funccal(entry: *mut SavedCall);
-    fn restore_funccal();
     fn has_profiling(file: bool, name: *mut u8, force: *mut bool) -> bool;
-    fn profile_init(item: *mut c_void);
     fn profile_start() -> u64;
     fn profile_end(start: u64) -> u64;
     fn profile_sub_wait(wait: u64, total: u64) -> u64;
-    fn convert_setup(conv: *mut Conversion, from: *const u8, to: *const u8) -> i32;
-    fn string_convert(conv: *const Conversion, text: *mut u8, len: *mut usize) -> *mut u8;
     fn fclose(file: *mut c_void) -> i32;
-}
-unsafe extern "C-unwind" {
-    fn nlua_exec_ga(lines: *mut GArray, name: *mut u8);
-    fn nlua_exec_file(name: *const core::ffi::c_char) -> bool;
-    fn do_cmdline(line: *mut u8, get: Getter, cookie: *mut c_void, flags: i32) -> i32;
-    fn getsourceline(c: i32, cookie: *mut c_void, indent: i32, concat: bool) -> *mut u8;
 }
 
 unsafe fn duplicate(name: *const u8) -> *mut u8 {
@@ -188,7 +183,7 @@ unsafe fn source_vim(cookie: *mut Cookie) -> *mut u8 {
                 .starts_with(&[0xef, 0xbb, 0xbf])
         {
             let conversion = &raw mut (*cookie).conversion;
-            convert_setup(conversion, c"utf-8".as_ptr().cast(), p_enc);
+            convert_setup(conversion, c"utf-8".as_ptr().cast_mut().cast(), p_enc);
             let text = line.add(3);
             let converted = string_convert(conversion.cast_const(), text, ptr::null_mut());
             let replacement = if converted.is_null() {
@@ -200,7 +195,7 @@ unsafe fn source_vim(cookie: *mut Cookie) -> *mut u8 {
             line = replacement;
         }
         // Nested Ex getters recognize scripts by the native callback's address.
-        do_cmdline(line, getsourceline, raw, 0x01 | 0x02 | 0x04);
+        do_cmdline(line, Some(source_getter_fn()), raw, 0x01 | 0x02 | 0x04);
         line
     }
 }
@@ -296,7 +291,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
         }
         verbose(2, fname);
         if is_vimrc == 1 {
-            vimrc_found(name, c"MYVIMRC".as_ptr().cast());
+            vimrc_found(name, c"MYVIMRC".as_ptr().cast_mut().cast());
         }
         #[cfg(windows)]
         {
@@ -360,7 +355,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
         if fname.is_null() && (ex_lua || injected || buffer_is_lua()) {
             nlua_exec_ga(&mut cookie.lines, name);
         } else if !item.is_null() && load::<bool>(item, h.lua) {
-            nlua_exec_file(name.cast());
+            nlua_exec_file(name);
         } else {
             firstline = source_vim(&raw mut cookie);
         }
@@ -396,7 +391,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
         }
         free(cookie.next);
         free(firstline);
-        convert_setup(&mut cookie.conversion, ptr::null(), ptr::null());
+        convert_setup(&mut cookie.conversion, ptr::null_mut(), ptr::null_mut());
         if text.is_null() && post {
             autocmd(h.source_post, name);
         }

@@ -1,14 +1,12 @@
 //! Startup config discovery, in the order specified by :help initialization.
-use crate::allocation::{xfree, xmalloc};
+use crate::{
+    allocation::{xfree, xmalloc},
+    environment::stdpaths::{get_appname, stdpaths_user_conf_subpath},
+    filesystem::os_path_exists,
+    runtime::commands::do_source,
+};
 use core::ffi::{CStr, c_char, c_int};
 use core::{ptr, slice};
-
-unsafe extern "C" {
-    fn get_appname(namelike: bool) -> *const c_char;
-    fn stdpaths_user_conf_subpath(name: *const c_char) -> *mut c_char;
-    fn os_path_exists(path: *const c_char) -> bool;
-    fn do_source(path: *mut u8, check_other: bool, is_vimrc: c_int, sid: *mut c_int) -> c_int;
-}
 
 struct OwnedPath(*mut c_char);
 
@@ -66,12 +64,12 @@ unsafe fn visit_config_dirs<T>(
     }
     unsafe {
         let app = get_appname(false);
-        let app_len = CStr::from_ptr(app).to_bytes().len();
+        let app_len = CStr::from_ptr(app.cast()).to_bytes().len();
         CStr::from_ptr(dirs.0)
             .to_bytes()
             .split(|&byte| byte == b':')
             .take_while(|dir| !dir.is_empty())
-            .find_map(|dir| visit(dir, app.cast(), app_len))
+            .find_map(|dir| visit(dir, app, app_len))
     }
 }
 
@@ -112,8 +110,8 @@ impl UserConfig {
     // A successful source may change 'exrc'; sample it only after that call.
     unsafe fn load(&self, lua: OwnedPath, vim: OwnedPath) -> Option<bool> {
         unsafe {
-            if os_path_exists(lua.0) && source(lua.0, true) {
-                if os_path_exists(vim.0) {
+            if os_path_exists(lua.0.cast()) && source(lua.0, true) {
+                if os_path_exists(vim.0.cast()) {
                     (self.conflict)(lua.0, vim.0);
                 }
                 return Some(*self.exrc != 0);
@@ -135,8 +133,8 @@ unsafe extern "C" fn reovim_do_user_initialization(host: *const UserConfig) -> b
         if (host.execute_env)(c"VIMINIT".as_ptr()) == 1 {
             return *host.exrc != 0;
         }
-        let lua = OwnedPath(stdpaths_user_conf_subpath(c"init.lua".as_ptr()));
-        let vim = OwnedPath(stdpaths_user_conf_subpath(c"init.vim".as_ptr()));
+        let lua = OwnedPath(stdpaths_user_conf_subpath(c"init.lua".as_ptr().cast()).cast());
+        let vim = OwnedPath(stdpaths_user_conf_subpath(c"init.vim".as_ptr().cast()).cast());
         if let Some(exrc) = host.load(lua, vim) {
             return exrc;
         }

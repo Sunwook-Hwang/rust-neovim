@@ -271,3 +271,34 @@ crate::foundations::layout!(
     reovim_storage_buffer_changedtick_layout,
     Changedtick { value, flags, key }
 );
+
+pub(crate) unsafe fn bt_quickfix(b: *mut c_void) -> bool {
+    unsafe { reovim_buffer_type(b, 2, crate::host_tables::storage_buffer()) }
+}
+
+pub(crate) unsafe fn bt_terminal(b: *mut c_void) -> bool {
+    unsafe { reovim_buffer_type(b, 3, crate::host_tables::storage_buffer()) }
+}
+
+pub(crate) unsafe fn buf_is_empty(b: *mut c_void) -> bool {
+    unsafe { reovim_buffer_empty(b, crate::host_tables::storage_buffer()) }
+}
+
+pub(crate) unsafe fn do_buffer(
+    action: i32,
+    start: i32,
+    direction: i32,
+    count: i32,
+    force: i32,
+) -> i32 {
+    unsafe {
+        reovim_buffer_dispatch(
+            action,
+            start,
+            direction,
+            count,
+            force,
+            crate::host_tables::storage_buffer(),
+        )
+    }
+}

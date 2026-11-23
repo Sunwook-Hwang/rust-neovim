@@ -75,3 +75,7 @@ unsafe extern "C" fn reovim_os_get_hostname(
         }
     }
 }
+
+pub(crate) fn os_get_pid() -> i64 {
+    reovim_os_get_pid()
+}

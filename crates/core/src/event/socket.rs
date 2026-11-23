@@ -425,3 +425,9 @@ export!(reovim_event_socket_connection_cb,connection,(handle:*mut c_void,status:
 export!(reovim_event_socket_close_cb,close_callback,(handle:*mut c_void)->());
 export!(reovim_event_socket_connect_cb,connect_callback,(req:*mut c_void,status:i32)->());
 export!(reovim_event_socket_connect,connect,(loop_:*mut c_void,s:*mut c_void,tcp:bool,address:*const u8,timeout:i32,error:*mut *const u8,req:*mut c_void)->bool);
+
+pub(crate) unsafe fn socket_address_tcp_host_end(address: *mut u8) -> *mut u8 {
+    unsafe {
+        reovim_event_socket_socket_address_tcp_host_end(address, crate::host_tables::socket())
+    }
+}

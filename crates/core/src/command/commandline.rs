@@ -541,3 +541,28 @@ crate::foundations::layout!(
         wait_return
     }
 );
+
+pub(crate) unsafe fn do_cmdline(
+    cmdline: *mut u8,
+    getter: Option<Getter>,
+    cookie: *mut c_void,
+    flags: i32,
+) -> i32 {
+    unsafe {
+        reovim_do_cmdline(
+            cmdline,
+            getter,
+            cookie,
+            flags,
+            crate::host_tables::commandline(),
+        )
+    }
+}
+
+pub(crate) unsafe fn source_getter() -> *const c_void {
+    unsafe { (*crate::host_tables::commandline()).source_getter }
+}
+
+pub(crate) unsafe fn source_getter_fn() -> Getter {
+    unsafe { mem::transmute::<*const c_void, Getter>(source_getter()) }
+}

@@ -2,11 +2,24 @@
 use super::*;
 use crate::{
     allocation::{xcalloc, xfree},
+    api::{converter::direct::vim_to_object, helpers::api_free_object},
+    autocmd::{
+        context::{aucmd_prepbuf, aucmd_restbuf},
+        dispatch::is_autocmd_blocked,
+    },
     decoration::{ApiData, ApiDict, ApiObject},
     event::multiqueue as q,
+    highlight_group::name_to_color,
     maps,
-    options::{OptionData, OptionString, OptionValue},
-    value::{DictItem, Value},
+    options::{OptionData, OptionString, OptionValue, set_option_value},
+    storage::{change::deleted_lines_buf, memline::ml_delete_buf},
+    value::{
+        expression::evaluator::{
+            parser::direct::{get_v_event, restore_v_event},
+            vars::get_globvar_dict,
+        },
+        tv_dict_add_nr, tv_dict_find, tv_dict_set_keys_readonly,
+    },
 };
 use core::{ffi::CStr, mem};
 
@@ -87,21 +100,6 @@ unsafe extern "C" {
 
     fn vterm_state_set_palette_color(state: Terminal, index: i32, col: *const [u8; 4]);
     fn vterm_free(vt: Terminal);
-    fn set_option_value(idx: i32, v: OptionValue, scope: i32) -> *const u8;
-    fn aucmd_prepbuf(save: Terminal, buf: Terminal);
-    fn aucmd_restbuf(save: Terminal);
-    fn tv_dict_find(dict: Terminal, key: *const u8, len: isize) -> *mut DictItem;
-    fn vim_to_object(value: *mut Value, arena: Terminal, reuse_strings: bool) -> ApiObject;
-    fn get_globvar_dict() -> Terminal;
-    fn api_free_object(value: ApiObject);
-    fn name_to_color(p: *const u8, index: *mut i32) -> i32;
-    fn is_autocmd_blocked() -> bool;
-    fn get_v_event(save: Terminal) -> Terminal;
-    fn restore_v_event(dict: Terminal, save: Terminal);
-    fn tv_dict_add_nr(dict: Terminal, key: *const u8, len: usize, n: i64) -> i32;
-    fn tv_dict_set_keys_readonly(dict: Terminal);
-    fn ml_delete_buf(buf: Terminal, line: i32, message: bool) -> i32;
-    fn deleted_lines_buf(buf: Terminal, line: i32, count: i32);
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_alloc(
@@ -190,7 +188,7 @@ unsafe extern "C" fn reovim_terminal_open(slot: *mut Terminal, buf: Terminal, ac
         let term = *slot;
         let h = &reovim_terminal_owner;
         let t = &reovim_terminal_transport;
-        aucmd_prepbuf(aco, buf);
+        aucmd_prepbuf(aco.cast(), buf);
         if !read::<Terminal>(term, h.sb).is_null() {
             cells::reovim_terminal_refresh_scrollback(term, buf);
         } else {
@@ -224,7 +222,7 @@ unsafe extern "C" fn reovim_terminal_open(slot: *mut Terminal, buf: Terminal, ac
         write(curwin, h.crb, 0i32);
         write(curwin, h.cursor, [1i32, 0, 0]);
         crate::autocmd::apply_autocmds(h.open, ptr::null(), ptr::null(), false, buf);
-        aucmd_restbuf(aco);
+        aucmd_restbuf(aco.cast());
         if (*slot).is_null() || reovim_terminal_buf(term) == 0 {
             return;
         }
@@ -365,7 +363,7 @@ unsafe extern "C" fn reovim_terminal_close(
         if only_destroy || buf.is_null() || is_autocmd_blocked() {
             return;
         }
-        let dict = get_v_event(save);
+        let dict = get_v_event(save.cast());
         tv_dict_add_nr(dict, c"status".as_ptr().cast(), 6, i64::from(status));
         tv_dict_set_keys_readonly(dict);
         let mut pair = requests::pair(c"pos", requests::integer(pos.into()));
@@ -389,6 +387,6 @@ unsafe extern "C" fn reovim_terminal_close(
             ptr::null_mut(),
             &raw mut data,
         );
-        restore_v_event(dict, save);
+        restore_v_event(dict, save.cast());
     }
 }

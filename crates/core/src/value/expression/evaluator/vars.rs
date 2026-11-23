@@ -1934,3 +1934,19 @@ impl VarRuntimeHost {
         }
     }
 }
+
+pub(crate) unsafe fn get_globvar_dict() -> *mut Dict {
+    unsafe { reovim_vars_get_global_dict(crate::host_tables::var_runtime()) }
+}
+
+pub(crate) unsafe fn get_globvar_ht() -> *mut HashTable {
+    unsafe { reovim_vars_get_global_table(crate::host_tables::var_runtime()) }
+}
+
+pub(crate) unsafe fn get_vim_var_list(index: i32) -> *mut List {
+    unsafe { reovim_vars_get_list(index, crate::host_tables::var_runtime()) }
+}
+
+pub(crate) unsafe fn set_vim_var_nr(index: i32, value: i64) {
+    unsafe { reovim_vars_set_number(index, value, crate::host_tables::var_runtime()) }
+}

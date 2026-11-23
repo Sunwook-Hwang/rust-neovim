@@ -364,3 +364,7 @@ pub unsafe extern "C" fn entry_os_strptime(
 pub unsafe extern "C" fn entry_os_time() -> u64 {
     unsafe { reovim_os_time() }
 }
+
+pub(crate) unsafe fn os_realtime() -> i64 {
+    unsafe { reovim_os_realtime() }
+}

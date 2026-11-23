@@ -668,3 +668,17 @@ crate::foundations::layout!(
         reuse
     }
 );
+
+pub(crate) mod direct {
+    use super::{Arena, Object, Value, reovim_api_vim_to_object};
+
+    pub(crate) unsafe fn vim_to_object(
+        tv: *mut Value,
+        arena: *mut Arena,
+        reuse_strdata: bool,
+    ) -> Object {
+        unsafe {
+            reovim_api_vim_to_object(crate::host_tables::api_helpers(), tv, arena, reuse_strdata)
+        }
+    }
+}

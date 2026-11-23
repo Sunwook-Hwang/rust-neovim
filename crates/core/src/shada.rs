@@ -17,7 +17,14 @@ pub(crate) unsafe fn write_file(path: *const c_char, nomerge: bool) -> i32 {
 use crate::{
     allocation::{xfree, xmemdupz, xstrdup},
     decoration::ApiString,
+    environment::{
+        expand::expand_env,
+        home::{home_replace, home_replace_save},
+        stdpaths::stdpaths_user_state_subpath,
+    },
     event::loop_state::{read, write},
+    filesystem::buffered::{file_open, file_open_buffer},
+    options::copy_option_part,
 };
 use core::{
     ffi::{CStr, c_char, c_void},
@@ -83,15 +90,8 @@ unsafe extern "C" {
     static mut curbuf: Native;
     static mut NameBuff: u8;
     fn atoi(p: *const u8) -> i32;
-    fn stdpaths_user_state_subpath(name: *const c_char, seps: usize, escape: bool) -> *mut c_char;
     fn concat_fnames_realloc(left: *mut u8, right: *const u8, sep: bool) -> *mut u8;
-    fn expand_env(src: *const c_char, dst: *mut c_char, size: i32) -> usize;
-    fn copy_option_part(option: *mut *mut u8, buf: *mut u8, size: usize, seps: *const u8) -> usize;
-    fn home_replace_save(buf: Native, name: *const u8) -> *mut u8;
-    fn home_replace(buf: Native, name: *const u8, dst: *mut u8, size: usize, one: bool) -> usize;
     fn mb_strnicmp(s1: *const u8, s2: *const u8, n: usize) -> i32;
-    fn file_open(file: *mut File, path: *const u8, flags: i32, mode: i32) -> i32;
-    fn file_open_buffer(file: *mut File, data: *mut u8, len: usize);
     fn file_close(file: *mut File, fsync: bool) -> i32;
     fn file_read(file: *mut File, buf: *mut u8, n: usize) -> isize;
     fn file_skip(file: *mut File, n: usize) -> isize;
@@ -144,8 +144,8 @@ static mut DEFAULT_FILE: *mut u8 = ptr::null_mut();
 unsafe extern "C" fn reovim_shada_get_default_file() -> *const u8 {
     unsafe {
         if DEFAULT_FILE.is_null() {
-            let dir = stdpaths_user_state_subpath(c"shada".as_ptr(), 0, false);
-            DEFAULT_FILE = concat_fnames_realloc(dir.cast(), c"main.shada".as_ptr().cast(), true);
+            let dir = stdpaths_user_state_subpath(c"shada".as_ptr().cast(), 0, false);
+            DEFAULT_FILE = concat_fnames_realloc(dir, c"main.shada".as_ptr().cast(), true);
         }
         DEFAULT_FILE
     }
@@ -165,7 +165,7 @@ unsafe extern "C" fn reovim_shada_filename(mut name: *const u8) -> *mut u8 {
                     name = reovim_shada_get_default_file();
                 }
                 let tmp = &raw mut NameBuff;
-                let len = expand_env(name.cast(), tmp.cast(), reovim_shada_io.maxpath as i32);
+                let len = expand_env(name, tmp, reovim_shada_io.maxpath as i32);
                 return xmemdupz(tmp.cast(), len).cast();
             }
         }
@@ -176,14 +176,14 @@ unsafe extern "C" fn reovim_shada_filename(mut name: *const u8) -> *mut u8 {
 unsafe extern "C" fn reovim_shada_removable(name: *const u8, part: *mut u8) -> bool {
     unsafe {
         let max = reovim_shada_io.maxpath;
-        let expanded = home_replace_save(ptr::null_mut(), name);
+        let expanded = home_replace_save(false, name);
         let mut p = p_shada;
         let mut found = false;
         while *p != 0 {
-            copy_option_part(&raw mut p, part, max + 1, c", ".as_ptr().cast());
+            copy_option_part(&raw mut p, part, max + 1, c", ".as_ptr().cast_mut().cast());
             if *part == b'r' {
                 let tmp = &raw mut NameBuff;
-                home_replace(ptr::null_mut(), part.add(1), tmp, max, true);
+                home_replace(false, part.add(1), tmp, max, true);
                 if mb_strnicmp(tmp, expanded, CStr::from_ptr(tmp.cast()).count_bytes()) == 0 {
                     found = true;
                     break;
@@ -241,9 +241,9 @@ unsafe extern "C" fn reovim_shada_read_file(name: *const u8, flags: i32) -> i32 
         if path.is_null() {
             return 0;
         }
-        let mut file = MaybeUninit::uninit();
+        let mut file = MaybeUninit::<File>::uninit();
         let fp = file.as_mut_ptr();
-        let err = file_open(fp, path, 1, 0);
+        let err = file_open(fp.cast(), path, 1, 0);
         if p_verbose > 1 {
             let suffix = |show, id| {
                 if show {
@@ -315,9 +315,9 @@ pub(crate) unsafe extern "C" fn reovim_check_marks_read() {
 unsafe extern "C" fn reovim_shada_read_string(data: ApiString, flags: i32) {
     unsafe {
         if data.size != 0 {
-            let mut file = MaybeUninit::uninit();
+            let mut file = MaybeUninit::<File>::uninit();
             let fp = file.as_mut_ptr();
-            file_open_buffer(fp, data.data, data.size);
+            file_open_buffer(fp.cast(), data.data, data.size);
             restore::reovim_shada_read(fp, flags);
             reovim_shada_close_file(fp);
         }
@@ -396,4 +396,8 @@ unsafe extern "C" fn reovim_shada_msgpack_read_uint64(
         }
         Status::Success
     }
+}
+
+pub(crate) unsafe fn shada_read_everything(path: *const u8, force: bool, missing_ok: bool) -> i32 {
+    unsafe { reovim_shada_read_everything(path, force, missing_ok) }
 }

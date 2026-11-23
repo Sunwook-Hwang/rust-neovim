@@ -636,3 +636,11 @@ pub mod notify;
 pub mod common;
 
 pub mod open;
+
+pub(crate) unsafe fn appended_lines_buf(b: *mut c_void, line: i32, count: i32) {
+    unsafe { reovim_change_appended(b, line, count, crate::host_tables::storage_change()) }
+}
+
+pub(crate) unsafe fn deleted_lines_buf(b: *mut c_void, line: i32, count: i32) {
+    unsafe { reovim_change_deleted(b, line, count, crate::host_tables::storage_change()) }
+}

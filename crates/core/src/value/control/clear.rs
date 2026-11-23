@@ -341,3 +341,8 @@ pub unsafe extern "C" fn reovim_value_clear_full(
         i32::from(ok)
     }
 }
+
+pub(crate) unsafe fn tv_clear(value: *mut Value) {
+    let result = unsafe { reovim_value_clear_full(crate::host_tables::value_control(), value) };
+    debug_assert_eq!(result, 1);
+}

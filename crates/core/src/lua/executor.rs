@@ -2546,3 +2546,48 @@ impl RuntimeHost {
         }
     }
 }
+
+pub(crate) unsafe fn nlua_exec(
+    text: ApiString,
+    name: *const u8,
+    args: ApiArray,
+    mode: i32,
+    arena: *mut Arena,
+    error: *mut ApiError,
+) -> ApiObject {
+    unsafe {
+        reovim_lua_exec(
+            text,
+            name,
+            args,
+            mode,
+            arena,
+            error,
+            crate::host_tables::lua_runtime(),
+        )
+    }
+}
+
+pub(crate) unsafe fn nlua_exec_file(path: *const u8) -> bool {
+    unsafe { reovim_lua_exec_file(path, crate::host_tables::lua_runtime()) }
+}
+
+pub(crate) unsafe fn nlua_exec_ga(array: *mut crate::garray::GArray, name: *const u8) {
+    unsafe { reovim_lua_exec_ga(array, name, crate::host_tables::lua_runtime()) }
+}
+
+pub(crate) unsafe fn nlua_init(args: *mut *mut u8, count: i32, arg0: i32) {
+    unsafe { reovim_lua_init(args, count, arg0, crate::host_tables::lua_runtime()) }
+}
+
+pub(crate) unsafe fn nlua_init_defaults() {
+    unsafe { reovim_lua_init_defaults(crate::host_tables::lua_runtime()) }
+}
+
+pub(crate) unsafe fn nlua_pcall(state: *mut State, nargs: i32, nresults: i32) -> i32 {
+    unsafe { reovim_lua_pcall(state, nargs, nresults, crate::host_tables::lua_runtime()) }
+}
+
+pub(crate) unsafe fn nlua_run_script(args: *mut *mut u8, count: i32, arg0: i32) -> ! {
+    unsafe { reovim_lua_run_script(args, count, arg0, crate::host_tables::lua_runtime()) }
+}

@@ -132,3 +132,7 @@ impl LifecycleHost {
         unsafe { crate::value::window::reovim_win_new_screen_rows((*self.base).windows) }
     }
 }
+
+pub(crate) unsafe fn set_init_tablocal() {
+    unsafe { reovim_set_init_tablocal(crate::host_tables::option_lifecycle()) }
+}

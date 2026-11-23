@@ -3552,3 +3552,47 @@ impl ScreenHost {
         }
     }
 }
+
+pub(crate) unsafe fn default_grid_alloc() -> bool {
+    unsafe { reovim_default_grid_alloc(crate::host_tables::screen()) }
+}
+
+pub(crate) unsafe fn redraw_buf_line_later(buffer: *mut c_void, line: i32, force: bool) {
+    unsafe { reovim_redraw_buf_line_later(buffer, line, force, crate::host_tables::screen()) }
+}
+
+pub(crate) unsafe fn redraw_later(window: *mut c_void, kind: i32) {
+    unsafe { reovim_redraw_later(window, kind, crate::host_tables::screen()) }
+}
+
+pub(crate) unsafe fn redraw_statuslines() {
+    unsafe { reovim_redraw_statuslines(crate::host_tables::screen()) }
+}
+
+pub(crate) unsafe fn screenclear() {
+    unsafe { reovim_screenclear(crate::host_tables::screen()) }
+}
+
+pub(crate) unsafe fn setcursor() {
+    unsafe { reovim_setcursor(crate::host_tables::screen()) }
+}
+
+pub(crate) unsafe fn show_cursor_info_later(force: bool) {
+    unsafe { reovim_show_cursor_info_later(force, crate::host_tables::screen()) }
+}
+
+pub(crate) unsafe fn showmode() -> i32 {
+    unsafe { reovim_showmode(crate::host_tables::screen()) }
+}
+
+pub(crate) unsafe fn status_redraw_buf(buffer: *mut c_void) {
+    unsafe { reovim_status_redraw_buf(buffer, crate::host_tables::screen()) }
+}
+
+pub(crate) unsafe fn unshowmode(force: bool) {
+    unsafe { reovim_unshowmode(force, crate::host_tables::screen()) }
+}
+
+pub(crate) unsafe fn update_screen() -> i32 {
+    unsafe { reovim_update_screen(crate::host_tables::screen()) }
+}

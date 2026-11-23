@@ -471,3 +471,11 @@ pub unsafe extern "C" fn reovim_grid_win_grid_alloc(wp: *mut c_void, host: *cons
 pub unsafe extern "C" fn reovim_grid_grid_free_all_mem(host: *const Host) {
     unsafe { grid_free_all_mem(&*host) }
 }
+
+pub(crate) mod direct {
+    use super::reovim_grid_schar_get_adv;
+
+    pub(crate) unsafe fn schar_get_adv(buf_out: *mut *mut u8, sc: u32) -> usize {
+        unsafe { reovim_grid_schar_get_adv(buf_out, sc, crate::host_tables::grid()) }
+    }
+}

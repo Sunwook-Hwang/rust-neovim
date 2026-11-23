@@ -253,3 +253,21 @@ pub(crate) unsafe extern "C" fn reovim_home_replace_save(help: bool, src: *const
         dst
     }
 }
+
+pub(crate) unsafe fn home_replace(
+    help: bool,
+    src: *const u8,
+    dst: *mut u8,
+    capacity: usize,
+    one: bool,
+) -> usize {
+    unsafe { reovim_home_replace(help, src, dst, capacity, one) }
+}
+
+pub(crate) unsafe fn home_replace_save(help: bool, src: *const u8) -> *mut u8 {
+    unsafe { reovim_home_replace_save(help, src) }
+}
+
+pub(crate) unsafe fn init_homedir() {
+    unsafe { reovim_init_homedir() }
+}

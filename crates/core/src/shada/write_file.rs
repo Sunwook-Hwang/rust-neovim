@@ -1,6 +1,14 @@
 //! Publish ShaDa using a protected temporary file when merging into an existing file.
 use super::*;
-use crate::paths::path_tail_with_sep;
+#[cfg(unix)]
+use crate::filesystem::operations::os_fchown;
+use crate::{
+    filesystem::{
+        operations::{os_mkdir_recurse, os_remove},
+        os_getperm, os_isdir,
+    },
+    paths::path_tail_with_sep,
+};
 #[repr(C)]
 struct Info {
     mode: u64,
@@ -33,22 +41,11 @@ enum Error {
 unsafe extern "C" {
     static reovim_shada_writer: WriterHost;
     fn modname(fname: *const u8, suffix: *const u8, dot: bool) -> *mut u8;
-    fn os_getperm(fname: *const u8) -> i32;
-    fn os_isdir(path: *const c_char) -> bool;
-    fn os_mkdir_recurse(
-        path: *const c_char,
-        mode: i32,
-        failed: *mut *mut c_char,
-        created: *mut *mut c_char,
-    ) -> i32;
     fn vim_rename(from: *const u8, to: *const u8) -> i32;
-    fn os_remove(path: *const u8) -> i32;
     #[cfg(unix)]
     fn getuid() -> u32;
     #[cfg(unix)]
     fn getgid() -> u32;
-    #[cfg(unix)]
-    fn os_fchown(fd: i32, uid: u32, gid: u32) -> i32;
 }
 fn message(e: Error) -> *const c_char {
     unsafe { (reovim_shada_writer.diagnostic)(e as i32) }
@@ -123,9 +120,9 @@ unsafe fn create_direct(fp: *mut File, file: *mut u8) -> bool {
         if tail != file {
             let saved = *tail;
             *tail = 0;
-            if !os_isdir(file.cast()) {
+            if !os_isdir(file) {
                 let mut failed = ptr::null_mut();
-                let err = os_mkdir_recurse(file.cast(), 0o700, &raw mut failed, ptr::null_mut());
+                let err = os_mkdir_recurse(file, 0o700, &raw mut failed, ptr::null_mut());
                 if err != 0 {
                     semsg_fmt(
                         message(Error::MakeDir).cast(),
@@ -141,7 +138,7 @@ unsafe fn create_direct(fp: *mut File, file: *mut u8) -> bool {
             }
             *tail = saved;
         }
-        let err = file_open(fp, file, 2 | 32, 0o600);
+        let err = file_open(fp.cast(), file, 2 | 32, 0o600);
         if err != 0 {
             semsg_fmt(
                 message(Error::Open).cast(),
@@ -161,7 +158,7 @@ unsafe fn create_temp(fp: *mut File, temp: *mut u8, file: *const u8) -> bool {
         };
         let suffix = temp.add(CStr::from_ptr(temp.cast()).count_bytes() - 1);
         loop {
-            let err = file_open(fp, temp, 16 | 8, mode);
+            let err = file_open(fp.cast(), temp, 16 | 8, mode);
             if err == 0 {
                 return true;
             }
@@ -191,12 +188,12 @@ pub(super) unsafe extern "C" fn reovim_shada_write_file(
         if file.is_null() {
             return 0;
         }
-        let mut reader = MaybeUninit::uninit();
-        let mut writer = MaybeUninit::uninit();
+        let mut reader = MaybeUninit::<File>::uninit();
+        let mut writer = MaybeUninit::<File>::uninit();
         let mut temp = ptr::null_mut();
         let mut reader_open = false;
         if !force {
-            let err = file_open(reader.as_mut_ptr(), file, 1, 0);
+            let err = file_open(reader.as_mut_ptr().cast(), file, 1, 0);
             if err == 0 {
                 reader_open = true;
                 temp = modname(file, c".tmp.a".as_ptr().cast(), false);

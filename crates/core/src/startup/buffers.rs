@@ -1,4 +1,12 @@
 //! Open command-line buffers, tags, stdin and error lists.
+use crate::{
+    command::services::do_cmdline_cmd,
+    fileio::read::readfile,
+    storage::buffer::buf_is_empty,
+    value::window::frame::direct::{
+        buflist_new, handle_swap_exists, open_buffer, set_buflisted, set_curbuf,
+    },
+};
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr;
 
@@ -14,8 +22,6 @@ unsafe extern "C" {
     fn vim_snprintf(dst: *mut u8, size: usize, fmt: *const u8, ...) -> i32;
     fn os_exit(status: c_int) -> !;
     fn ui_call_error_exit(status: i64);
-    fn handle_swap_exists(old: *mut c_void);
-    fn do_cmdline_cmd(cmd: *const c_char) -> c_int;
     fn qf_init(
         win: *mut c_void,
         file: *const c_char,
@@ -23,21 +29,6 @@ unsafe extern "C" {
         newlist: c_int,
         title: *const c_char,
         encoding: *mut c_char,
-    ) -> c_int;
-    fn set_buflisted(on: c_int);
-    fn open_buffer(stdin: bool, cmd: *mut c_void, flags: c_int) -> c_int;
-    fn buf_is_empty(buf: *mut c_void) -> bool;
-    fn buflist_new(full: *mut c_char, short: *mut c_char, line: i32, flags: i32) -> *mut u8;
-    fn set_curbuf(buf: *mut u8, action: c_int, jumplist: bool);
-    fn readfile(
-        full: *mut c_char,
-        short: *mut c_char,
-        from: i32,
-        skip: i32,
-        lines: i32,
-        cmd: *mut c_void,
-        flags: c_int,
-        silent: bool,
     ) -> c_int;
 }
 
@@ -92,7 +83,7 @@ unsafe extern "C" fn reovim_handle_tag(
     unsafe {
         swap_exists_did_quit = false;
         vim_snprintf(io, size, c"ta %s".as_ptr().cast(), tag);
-        do_cmdline_cmd(io.cast());
+        do_cmdline_cmd(io);
         timing(c"jumping to tag".as_ptr());
         if swap_exists_did_quit {
             ui_call_error_exit(1);
@@ -133,7 +124,7 @@ unsafe extern "C" fn reovim_read_stdin(fields: *const BufferFields, maxline: i32
                 5,
                 true,
             );
-            let stdin_handle = *stdin.add(fields.handle).cast::<c_int>();
+            let stdin_handle = *stdin.cast::<u8>().add(fields.handle).cast::<c_int>();
             let empty = buf_is_empty(curbuf.cast());
             let mut command = [0u8; 100];
             vim_snprintf(
@@ -142,7 +133,7 @@ unsafe extern "C" fn reovim_read_stdin(fields: *const BufferFields, maxline: i32
                 c"silent! buffer %d".as_ptr().cast(),
                 initial_handle,
             );
-            do_cmdline_cmd(command.as_ptr().cast());
+            do_cmdline_cmd(command.as_ptr());
             if empty {
                 vim_snprintf(
                     command.as_mut_ptr(),
@@ -150,7 +141,7 @@ unsafe extern "C" fn reovim_read_stdin(fields: *const BufferFields, maxline: i32
                     c"silent! bwipeout! %d".as_ptr().cast(),
                     stdin_handle,
                 );
-                do_cmdline_cmd(command.as_ptr().cast());
+                do_cmdline_cmd(command.as_ptr());
             }
         } else {
             set_buflisted(1);
@@ -158,8 +149,8 @@ unsafe extern "C" fn reovim_read_stdin(fields: *const BufferFields, maxline: i32
             if buf_is_empty(curbuf.cast())
                 && !(*curbuf.add(fields.next).cast::<*mut u8>()).is_null()
             {
-                do_cmdline_cmd(c"silent! bnext".as_ptr());
-                do_cmdline_cmd(c"silent! bwipeout 1".as_ptr());
+                do_cmdline_cmd(c"silent! bnext".as_ptr().cast());
+                do_cmdline_cmd(c"silent! bwipeout 1".as_ptr().cast());
             }
         }
         no_wait_return = 0;

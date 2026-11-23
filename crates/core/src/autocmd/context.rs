@@ -611,3 +611,15 @@ crate::foundations::layout!(
         free_count
     }
 );
+
+pub(crate) unsafe fn aucmd_prepbuf(save: *mut AutoCommandSave, buf: *mut c_void) {
+    unsafe { reovim_autocmd_prepare(save, buf, crate::host_tables::autocmd_context()) }
+}
+
+pub(crate) unsafe fn aucmd_restbuf(save: *mut AutoCommandSave) {
+    unsafe { reovim_autocmd_restore(save, crate::host_tables::autocmd_context()) }
+}
+
+pub(crate) unsafe fn is_aucmd_win(win: *mut c_void) -> bool {
+    unsafe { reovim_autocmd_is_window(win, crate::host_tables::autocmd_context()) }
+}

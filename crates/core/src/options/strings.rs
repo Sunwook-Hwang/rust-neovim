@@ -105,3 +105,7 @@ impl StringHost {
         unsafe { crate::value::window::reovim_check_colorcolumn(a0, a1, (*self.base).windows) }
     }
 }
+
+pub(crate) unsafe fn free_string_option(value: *mut u8) {
+    unsafe { reovim_free_string_option(value, crate::host_tables::option_string()) }
+}

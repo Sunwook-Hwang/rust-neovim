@@ -204,3 +204,7 @@ unsafe extern "C" fn reovim_on_signal(_watcher: *mut c_void, signum: i32, _data:
         }
     }
 }
+
+pub(crate) unsafe fn signal_stop() {
+    unsafe { reovim_signal_stop() }
+}

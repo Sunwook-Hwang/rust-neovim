@@ -439,3 +439,11 @@ crate::foundations::layout!(
         items
     }
 );
+
+pub(crate) unsafe fn unpack_typval(
+    data: *mut *const u8,
+    size: *mut usize,
+    result: *mut Value,
+) -> i32 {
+    unsafe { reovim_mpack_unpack(crate::host_tables::decode(), data, size, result) }
+}

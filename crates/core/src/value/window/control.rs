@@ -159,3 +159,15 @@ pub unsafe extern "C" fn reovim_window_control_layout(out: *mut usize, capacity:
     }
     DATA.len()
 }
+
+pub(crate) unsafe fn only_one_window() -> bool {
+    unsafe { reovim_only_one_window(crate::host_tables::window_control()) }
+}
+
+pub(crate) unsafe fn win_enter(window: *mut c_void, sync: bool) {
+    unsafe { reovim_win_enter(window, sync, crate::host_tables::window_control()) }
+}
+
+pub(crate) unsafe fn win_valid(window: *mut c_void) -> bool {
+    unsafe { reovim_win_valid(window, crate::host_tables::window_control()) }
+}

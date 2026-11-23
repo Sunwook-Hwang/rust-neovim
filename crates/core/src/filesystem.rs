@@ -1,6 +1,6 @@
 //! Synchronous libuv filesystem requests and the editor's FileInfo/FileID API.
 mod attributes;
-mod buffered;
+pub(crate) mod buffered;
 mod descriptors;
 mod directory;
 #[cfg(unix)]
@@ -282,4 +282,16 @@ pub(crate) unsafe extern "C" fn reovim_os_file_is_writable(path: *const u8) -> i
             1
         }
     }
+}
+
+pub(crate) unsafe fn os_getperm(path: *const u8) -> i32 {
+    unsafe { reovim_os_getperm(path) }
+}
+
+pub(crate) unsafe fn os_isdir(path: *const u8) -> bool {
+    unsafe { reovim_os_isdir(path) }
+}
+
+pub(crate) unsafe fn os_path_exists(path: *const u8) -> bool {
+    unsafe { reovim_os_path_exists(path) }
 }

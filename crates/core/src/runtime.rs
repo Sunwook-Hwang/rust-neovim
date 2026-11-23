@@ -2,8 +2,8 @@
 mod autoload;
 pub(crate) use autoload::{reovim_autoload_name, reovim_free_autoload_scriptnames};
 mod build;
-mod cache;
-mod commands;
+pub(crate) mod cache;
+pub(crate) mod commands;
 mod complete;
 mod defaults;
 pub(crate) mod engine;
@@ -12,7 +12,7 @@ pub(crate) mod reader;
 pub(crate) use defaults::reovim_get_lib_dir;
 mod insert;
 pub(crate) mod named;
-mod pack;
+pub(crate) mod pack;
 mod script_info;
 mod scripts;
 pub(crate) use scripts::reovim_free_scriptnames;
@@ -267,4 +267,16 @@ unsafe extern "C" fn reovim_f_getstacktrace(result: *mut Value) {
     unsafe {
         value::headers::reovim_header_list_result(result, reovim_stacktrace_create());
     }
+}
+
+pub(crate) unsafe fn estack_init() {
+    unsafe { reovim_estack_init() }
+}
+
+pub(crate) unsafe fn estack_pop() {
+    unsafe { reovim_estack_pop() }
+}
+
+pub(crate) unsafe fn estack_push(kind: i32, name: *mut u8, line: i32) -> *mut StackEntry {
+    unsafe { reovim_estack_push(kind, name, line) }
 }

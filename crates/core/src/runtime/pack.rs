@@ -293,3 +293,7 @@ unsafe extern "C" fn reovim_ex_packadd(e: *mut Exarg) {
         reovim_update_runtime_search_path_thread(false);
     }
 }
+
+pub(crate) unsafe fn load_plugins() {
+    unsafe { reovim_load_plugins() }
+}

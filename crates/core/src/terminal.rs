@@ -15,6 +15,7 @@ use crate::{
         multiqueue::{Event, Queue, reovim_multiqueue_put_event},
     },
     format::output::Builder,
+    ui::vim_beep,
     utf8::{reovim_utf_ptr2char, reovim_utf_ptr2len},
 };
 use core::{ffi::c_void, ptr, slice};
@@ -57,7 +58,6 @@ unsafe extern "C" {
     fn vterm_obtain_state(vt: Terminal) -> Terminal;
     fn vterm_state_focus_in(state: Terminal);
     fn vterm_state_focus_out(state: Terminal);
-    fn vim_beep(flags: u32);
 }
 use crate::autocmd::{block_autocmds, unblock_autocmds};
 unsafe fn current() -> Terminal {

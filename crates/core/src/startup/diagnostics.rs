@@ -1,13 +1,15 @@
 //! Startup help, diagnostics, and the Lua local-config entry point.
-use crate::paths::path_tail;
+use crate::{
+    lua::converter::executor::{nlua_init, nlua_pcall},
+    os_signal::signal_stop,
+    paths::path_tail,
+};
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr;
 
 unsafe extern "C" {
-    fn signal_stop();
     fn fprintf(file: *mut c_void, format: *const u8, ...) -> c_int;
     fn os_exit(status: i32) -> !;
-    fn nlua_init(args: *mut *mut c_char, count: c_int, arg0: c_int);
 }
 
 unsafe extern "C-unwind" {
@@ -15,7 +17,6 @@ unsafe extern "C-unwind" {
     fn lua_getfield(state: *mut c_void, index: i32, key: *const u8);
     fn lua_pushstring(state: *mut c_void, value: *const u8);
     fn lua_tolstring(state: *mut c_void, index: i32, length: *mut usize) -> *const u8;
-    fn nlua_pcall(state: *mut c_void, nargs: c_int, nresults: c_int) -> c_int;
 }
 
 type Translate = unsafe extern "C" fn(*const u8) -> *const u8;
@@ -76,7 +77,7 @@ unsafe extern "C" fn reovim_do_exrc_initialization(
     unsafe {
         lua_getfield(state, globals, c"require".as_ptr().cast());
         lua_pushstring(state, c"vim._core.exrc".as_ptr().cast());
-        if nlua_pcall(state, 1, 0) != 0 {
+        if nlua_pcall(state.cast(), 1, 0) != 0 {
             fprintf(
                 stderr,
                 c"%s\n".as_ptr().cast(),

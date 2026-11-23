@@ -14,7 +14,7 @@ mod status;
 mod tokens;
 mod transfer;
 mod update;
-mod windows;
+pub(crate) mod windows;
 
 pub(crate) use commands::autocmd_context_host;
 pub(crate) use patch::var_runtime_host;

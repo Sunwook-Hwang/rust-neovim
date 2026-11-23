@@ -3,11 +3,18 @@ use super::{history::*, *};
 use crate::{
     allocation::xmalloc,
     garray::array_host,
-    hashtab::HashTable,
-    input::register::YankRegister,
+    input::register::op_global_reg_iter,
     maps::{self, Map, Set},
     os_time::reovim_os_time as os_time,
-    value::{DictItem, Value, marks::ExtendedMark, mbyte::Position},
+    storage::buffer::{bt_quickfix, bt_terminal},
+    value::{
+        DictItem, Value,
+        expression::evaluator::{parser::direct::var_flavour, vars::get_globvar_ht},
+        marks::direct::{cleanup_jumplist, mark_jumplist_iter, setpcmark},
+        mbyte::Position,
+        tv_copy,
+        window::frame::direct::buflist_findnr,
+    },
 };
 use core::mem::offset_of;
 
@@ -45,26 +52,7 @@ unsafe extern "C" {
     static mut firstbuf: Native;
     static mut curwin: Native;
     static hash_removed: u8;
-    fn get_globvar_ht() -> *mut HashTable;
-    fn var_flavour(name: *const u8) -> i32;
-    fn tv_copy(from: *const Value, to: *mut Value);
     fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
-    fn bt_quickfix(buffer: Native) -> bool;
-    fn bt_terminal(buffer: Native) -> bool;
-    fn op_global_reg_iter(
-        iter: *const c_void,
-        name: *mut u8,
-        reg: *mut YankRegister,
-        unnamed: *mut bool,
-    ) -> *const c_void;
-    fn setpcmark();
-    fn cleanup_jumplist(win: Native, load: bool);
-    fn mark_jumplist_iter(
-        iter: *const c_void,
-        win: Native,
-        mark: *mut ExtendedMark,
-    ) -> *const c_void;
-    fn buflist_findnr(number: i32) -> Native;
     fn siemsg(fmt: *const c_char, ...);
 }
 const PTR: usize = size_of::<Native>();

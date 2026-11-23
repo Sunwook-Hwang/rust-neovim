@@ -241,3 +241,7 @@ pub mod cleanup;
 pub mod commands;
 
 pub mod try_commands;
+
+pub(crate) unsafe fn aborting() -> bool {
+    unsafe { reovim_aborting(crate::host_tables::ex_exception()) }
+}

@@ -249,3 +249,7 @@ pub unsafe extern "C" fn reovim_mouse_control_layout(out: *mut usize, capacity: 
     }
     values.len()
 }
+
+pub(crate) unsafe fn do_mousescroll(cap: *mut Command) {
+    unsafe { reovim_do_mousescroll(cap, crate::host_tables::mouse_control()) }
+}

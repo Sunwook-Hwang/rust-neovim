@@ -7,6 +7,7 @@ use crate::{
     garray::{GArray, ga_append, ga_concat, ga_free, ga_grow},
     input::os::{OsHost, reovim_line_breakcheck},
     options::{field, load},
+    profile::{script_line_end, script_line_start},
     text::reovim_text_skipwhite_len,
     value::mbyte::{Conversion, MbyteHost, reovim_string_convert_ext},
 };
@@ -35,8 +36,6 @@ unsafe extern "C" {
     static mut do_profiling: i32;
     static mut p_cpo: *mut u8;
     fn dbg_find_breakpoint(file: bool, name: *mut u8, after: i32) -> i32;
-    fn script_line_start();
-    fn script_line_end();
 }
 
 pub(crate) unsafe fn os_input_host() -> *const OsHost {

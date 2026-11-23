@@ -1,6 +1,17 @@
 //! Translate Neovim terminal-mode keys and mouse input into libvterm events.
 use super::*;
-use crate::{cursor::mouse::control::Command, input::buffer::OperatorArguments};
+use crate::{
+    cursor::{
+        mouse::{
+            control::{Command, do_mousescroll},
+            mouse_find_win_inner,
+        },
+        viewport::win_col_off,
+    },
+    input::buffer::{OperatorArguments, ins_char_typebuf, ungetchars},
+    screen::redraw_later,
+    value::operators::direct::clear_oparg,
+};
 
 const fn key(first: u8, second: u8) -> i32 {
     -(first as i32 + ((second as i32) << 8))
@@ -172,13 +183,6 @@ unsafe extern "C" {
     static mut vgetc_char: i32;
     static mut vgetc_mod_mask: i32;
     static mut KeyTyped: bool;
-    fn mouse_find_win_inner(grid: *mut i32, row: *mut i32, col: *mut i32) -> Terminal;
-    fn win_col_off(win: Terminal) -> i32;
-    fn clear_oparg(arg: *mut OperatorArguments);
-    fn do_mousescroll(cmd: *mut Command);
-    fn redraw_later(win: Terminal, kind: i32);
-    fn ins_char_typebuf(c: i32, modifiers: i32, on_key_ignore: bool) -> i32;
-    fn ungetchars(len: i32);
     fn vterm_mouse_move(vt: Terminal, row: i32, col: i32, modifiers: i32);
     fn vterm_mouse_button(vt: Terminal, button: i32, pressed: bool, modifiers: i32);
     fn vterm_keyboard_unichar(vt: Terminal, c: u32, modifiers: i32);
@@ -284,7 +288,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
                 curbuf = win_buf;
                 let mut op: OperatorArguments = core::mem::zeroed();
                 let mut cmd: Command = core::mem::zeroed();
-                clear_oparg(&raw mut op);
+                clear_oparg((&raw mut op).cast());
                 cmd.operator = &raw mut op;
                 cmd.character = c;
                 cmd.argument = dir;

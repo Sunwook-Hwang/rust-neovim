@@ -7,17 +7,29 @@ use super::{
     *,
 };
 use crate::{
+    command::settings::set_no_hlsearch,
     garray::array_host,
-    input::{HistoryEntry, register::YankRegister},
+    input::{
+        clr_history, hist_get_array, init_history,
+        register::{YankRegister, op_reg_get, op_reg_set},
+    },
     maps::{self, Map, Set},
+    options::magic_isset,
     os_time::reovim_os_time as os_time,
+    regex::direct::regtilde,
     value::{
-        List, Value, ValueHost,
-        expression::evaluator::{EvaluatorHost, reovim_set_vim_var_list},
-        marks::{ExtendedMark, Mark as EditorMark, View},
+        List, ValueHost,
+        expression::evaluator::{
+            EvaluatorHost, parser::direct::var_set_global, reovim_set_vim_var_list,
+            vars::get_vim_var_list,
+        },
+        marks::{
+            ExtendedMark, Mark as EditorMark, View,
+            direct::{free_fmark, free_xfmark, mark_set_global, mark_set_local},
+        },
         mbyte::Position,
-        reovim_tv_list_alloc,
-        window::{WindowHost, reovim_buflist_new},
+        reovim_tv_list_alloc, tv_list_append_allocated_string,
+        window::{WindowHost, frame::direct::buflist_setfpos, reovim_buflist_new},
     },
 };
 use core::mem;
@@ -40,33 +52,17 @@ unsafe extern "C" {
     static reovim_shada_restore: Layout;
     static mut p_hi: i64;
     static mut curwin: Native;
-    fn get_vim_var_list(idx: i32) -> *mut List;
     static reovim_evaluator_host: EvaluatorHost;
     static reovim_value_host: ValueHost;
-    fn tv_list_append_allocated_string(list: *mut List, owned: *mut u8);
     fn get_search_pattern(p: *mut Pattern);
     fn get_substitute_pattern(p: *mut Pattern);
     fn set_substitute_pattern(p: Pattern);
     fn set_search_pattern(p: Pattern);
     fn set_last_used_pattern(sub: bool);
-    fn set_no_hlsearch(disabled: bool);
     fn sub_get_replacement(p: *mut Replacement);
     fn sub_set_replacement(p: Replacement);
-    fn regtilde(s: *mut u8, magic: i32, preview: bool) -> *mut u8;
-    fn magic_isset() -> bool;
-    fn op_reg_get(name: u8) -> *const YankRegister;
-    fn op_reg_set(name: u8, r: YankRegister, unnamed: bool) -> bool;
-    fn var_set_global(name: *const u8, value: Value);
-    fn mark_set_global(name: u8, mark: ExtendedMark, update: bool) -> bool;
-    fn mark_set_local(name: u8, buf: Native, mark: EditorMark, update: bool) -> bool;
-    fn free_fmark(m: EditorMark);
-    fn free_xfmark(m: ExtendedMark);
     fn path_try_shorten_fname(path: *mut u8) -> *mut u8;
     static reovim_window_host: WindowHost;
-    fn buflist_setfpos(buf: Native, win: Native, line: i32, col: i32, copy: bool);
-    fn init_history();
-    fn clr_history(kind: i32) -> i32;
-    fn hist_get_array(kind: u8, index: *mut *mut i32, count: *mut *mut i32) -> *mut HistoryEntry;
 }
 fn position([line, col, extra]: [i32; 3]) -> Position {
     Position { line, col, extra }
@@ -146,11 +142,11 @@ unsafe fn register(e: &mut Entry, force: bool) {
         let r = e.data.reg;
         let save = matches!(r.kind, 0..=2)
             && (force
-                || op_reg_get(r.name)
+                || op_reg_get(r.name as i8)
                     .as_ref()
                     .is_some_and(|v| v.timestamp < e.timestamp))
             && op_reg_set(
-                r.name,
+                r.name as i8,
                 YankRegister {
                     lines: r.contents,
                     count: r.count,
@@ -190,7 +186,7 @@ unsafe fn global_mark(cache: *mut Map, e: &mut Entry, force: bool) {
             name: m.filename,
         };
         if e.kind == 7 {
-            if !mark_set_global(m.name, fm, !force) {
+            if !mark_set_global(m.name as i8, fm, !force) {
                 reovim_shada_free_shada_entry(e);
             }
             return;
@@ -319,7 +315,7 @@ impl Restore {
                 additional: e.extra,
             };
             if e.kind == 10 {
-                if !mark_set_local(m.name, b, fm, !self.force) {
+                if !mark_set_local(m.name as i8, b, fm, !self.force) {
                     reovim_shada_free_shada_entry(e);
                     return;
                 }

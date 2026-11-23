@@ -340,3 +340,11 @@ unsafe extern "C" fn reovim_lang_init() {
         }
     }
 }
+
+pub(crate) unsafe fn init_locale() {
+    unsafe { reovim_init_locale() }
+}
+
+pub(crate) unsafe fn set_lang_var() {
+    unsafe { reovim_set_lang_var() }
+}

@@ -315,3 +315,15 @@ crate::foundations::layout!(
         text
     }
 );
+
+pub(crate) unsafe fn filetype_maybe_enable() {
+    unsafe { reovim_filetype_maybe_enable(crate::host_tables::ex_setting()) }
+}
+
+pub(crate) unsafe fn filetype_plugin_enable() {
+    unsafe { reovim_filetype_plugin_enable(crate::host_tables::ex_setting()) }
+}
+
+pub(crate) unsafe fn set_no_hlsearch(flag: bool) {
+    unsafe { reovim_set_no_hlsearch(flag, crate::host_tables::ex_setting()) }
+}

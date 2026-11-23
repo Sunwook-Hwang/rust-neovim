@@ -2,8 +2,15 @@
 use super::*;
 use crate::{
     allocation::{xfree, xmalloc, xmemdup, xmemdupz},
+    api::helpers::{api_clear_error, dict_set_var},
+    autocmd::dispatch::direct::has_event,
     decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair},
-    value::Value,
+    highlight::core::abi::direct::hl_add_url,
+    screen::status_redraw_buf,
+    value::{
+        expression::evaluator::{direct::set_vim_var_string, provider::direct::eval_call_provider},
+        tv_list_alloc, tv_list_append_list, tv_list_append_string,
+    },
 };
 use core::ffi::CStr;
 
@@ -28,18 +35,7 @@ struct Requests {
 }
 unsafe extern "C" {
     static reovim_terminal_requests: Requests;
-    fn has_event(event: i32) -> bool;
-    fn set_vim_var_string(index: i32, value: *const u8, len: isize);
-    fn hl_add_url(id: i32, url: *const u8) -> i32;
-    fn tv_list_alloc(size: isize) -> Terminal;
-    fn tv_list_append_string(list: Terminal, bytes: *const u8, len: isize);
-    fn tv_list_append_list(list: Terminal, item: Terminal);
-    fn eval_call_provider(
-        name: *const u8,
-        method: *const u8,
-        args: Terminal,
-        discard: bool,
-    ) -> Value;
+    static reovim_terminal_properties: Properties;
 }
 unsafe fn queue(q: *mut Queue, handler: unsafe extern "C" fn(*mut Terminal), args: &[Terminal]) {
     let mut argv = [ptr::null_mut(); 10];
@@ -351,8 +347,8 @@ unsafe extern "C" fn reovim_term_clipboard_set(argv: *mut Terminal) {
         tv_list_append_string(args, b"v".as_ptr(), 1);
         tv_list_append_string(args, &raw const reg, 1);
         eval_call_provider(
-            c"clipboard".as_ptr().cast(),
-            c"set".as_ptr().cast(),
+            c"clipboard".as_ptr().cast_mut().cast(),
+            c"set".as_ptr().cast_mut().cast(),
             args,
             true,
         );
@@ -402,20 +398,6 @@ struct Properties {
     locked: usize,
     vars: usize,
     invalidate: unsafe extern "C" fn(Terminal, i32, i32),
-}
-unsafe extern "C" {
-    static reovim_terminal_properties: Properties;
-    fn dict_set_var(
-        dict: Terminal,
-        key: ApiString,
-        value: ApiObject,
-        del: bool,
-        retval: bool,
-        arena: Terminal,
-        error: *mut crate::decoration::ApiError,
-    ) -> ApiObject;
-    fn api_clear_error(error: *mut crate::decoration::ApiError);
-    fn status_redraw_buf(buf: Terminal);
 }
 #[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_terminal_buf_set_term_title(

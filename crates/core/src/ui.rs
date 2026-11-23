@@ -1370,3 +1370,31 @@ impl UiHost {
         unsafe { crate::cursor::shape::reovim_mode_style_array(a0.cast(), self.shape) }
     }
 }
+
+pub(crate) unsafe fn do_autocmd_uienter_all() {
+    unsafe { reovim_do_autocmd_uienter_all(crate::host_tables::ui()) }
+}
+
+pub(crate) unsafe fn ui_busy_start() {
+    unsafe { reovim_ui_busy_start(crate::host_tables::ui()) }
+}
+
+pub(crate) unsafe fn ui_busy_stop() {
+    unsafe { reovim_ui_busy_stop(crate::host_tables::ui()) }
+}
+
+pub(crate) unsafe fn ui_cursor_shape() {
+    unsafe { reovim_ui_cursor_shape(crate::host_tables::ui()) }
+}
+
+pub(crate) unsafe fn ui_flush() {
+    unsafe { reovim_ui_flush(crate::host_tables::ui()) }
+}
+
+pub(crate) unsafe fn ui_mode_info_set() {
+    unsafe { reovim_ui_mode_info_set(crate::host_tables::ui()) }
+}
+
+pub(crate) unsafe fn vim_beep(value: u32) {
+    unsafe { reovim_vim_beep(value, crate::host_tables::ui()) }
+}

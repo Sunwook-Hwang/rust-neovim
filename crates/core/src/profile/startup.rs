@@ -185,3 +185,7 @@ crate::foundations::layout!(
         buffered_mode
     }
 );
+
+pub(crate) unsafe fn time_push(relative: *mut u64, start: *mut u64) {
+    unsafe { reovim_startup_push(relative, start, crate::host_tables::startup_profile()) }
+}

@@ -241,3 +241,24 @@ pub unsafe extern "C-unwind" fn reovim_change_bytes(line: i32, col: i32, host: *
         }
     }
 }
+
+pub(crate) unsafe fn changed_lines(
+    b: *mut c_void,
+    line: i32,
+    col: i32,
+    end: i32,
+    extra: i32,
+    do_buf_event: bool,
+) {
+    unsafe {
+        reovim_change_lines(
+            b,
+            line,
+            col,
+            end,
+            extra,
+            do_buf_event,
+            crate::host_tables::storage_view(),
+        )
+    }
+}

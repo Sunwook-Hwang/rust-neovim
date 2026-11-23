@@ -1,14 +1,14 @@
 //! Environment snapshots, completion names, and delimited path lists.
-mod access;
+pub(crate) mod access;
 pub(crate) use access::reovim_os_setenv;
-mod expand;
-mod home;
+pub(crate) mod expand;
+pub(crate) mod home;
 pub(crate) use home::{reovim_home_replace, reovim_home_replace_save};
-mod identity;
-mod locale;
+pub(crate) mod identity;
+pub(crate) mod locale;
 pub(crate) use locale::reovim_free_locales;
 mod runtime;
-mod stdpaths;
+pub(crate) mod stdpaths;
 mod users;
 #[cfg(windows)]
 pub(crate) use access::reovim_restore_env_var;

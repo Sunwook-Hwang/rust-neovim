@@ -3,14 +3,24 @@ use super::{history::*, merge::*, pack::*, snapshots::*, *};
 use crate::{
     allocation::xcalloc,
     decoration::{ApiData, ApiDict, ApiObject, ApiPair},
+    environment::identity::os_get_pid,
     event::packer::Buffer as Packer,
     garray::array_host,
-    hashtab::HashTable,
     maps::{self, Set},
     os_time::reovim_os_time as os_time,
     value::{
-        List as ValueList, Value,
-        marks::{ExtendedMark, Mark as EditorMark},
+        Value,
+        control::clear::tv_clear,
+        expression::evaluator::{
+            direct::get_copy_id,
+            gc::direct::{set_ref_in_ht, set_ref_in_list_items},
+        },
+        marks::{
+            Mark as EditorMark,
+            direct::{mark_buffer_iter, mark_global_iter, set_last_cursor},
+        },
+        tv_copy,
+        window::frame::direct::buflist_findnr,
     },
 };
 use core::mem;
@@ -40,25 +50,10 @@ unsafe extern "C" {
     static mut p_enc: *mut u8;
     static mut longVersion: *mut u8;
     static mut no_hlsearch: bool;
-    fn set_last_cursor(win: Native);
-    fn os_get_pid() -> i64;
-    fn get_copyID() -> i32;
-    fn set_ref_in_ht(ht: *mut HashTable, id: i32, stack: Native) -> bool;
-    fn set_ref_in_list_items(l: *mut ValueList, id: i32, stack: Native) -> bool;
-    fn tv_clear(v: *mut Value);
-    fn tv_copy(src: *const Value, to: *mut Value);
     fn search_was_last_used() -> bool;
     fn get_search_pattern(p: *mut Pattern);
     fn get_substitute_pattern(p: *mut Pattern);
     fn sub_get_replacement(r: *mut Replacement);
-    fn mark_global_iter(iter: *const c_void, name: *mut u8, m: *mut ExtendedMark) -> *const c_void;
-    fn mark_buffer_iter(
-        iter: *const c_void,
-        buf: Native,
-        name: *mut u8,
-        m: *mut EditorMark,
-    ) -> *const c_void;
-    fn buflist_findnr(num: i32) -> Native;
     fn qsort(
         base: Native,
         length: usize,
@@ -165,12 +160,12 @@ unsafe fn variable_allowed(v: &Value) -> bool {
             3 | 9 => false,
             5 => {
                 let d = v.data.dict;
-                let id = get_copyID();
+                let id = get_copy_id();
                 set_ref_in_ht(&raw mut (*d).table, id, ptr::null_mut()) || (*d).copy_id != id
             }
             4 => {
                 let l = v.data.list;
-                let id = get_copyID();
+                let id = get_copy_id();
                 set_ref_in_list_items(l, id, ptr::null_mut()) || (*l).copy_id != id
             }
             _ => true,
@@ -237,7 +232,7 @@ unsafe fn capture_globals(w: &mut WriterState, removable: *mut Set, part: *mut u
         loop {
             let mut name = 0;
             let mut fm = MaybeUninit::uninit();
-            iter = mark_global_iter(iter, &raw mut name, fm.as_mut_ptr());
+            iter = mark_global_iter(iter, (&raw mut name).cast(), fm.as_mut_ptr());
             if name == 0 {
                 break;
             }
@@ -288,7 +283,7 @@ unsafe fn capture_file(w: &mut WriterState, buf: Native) {
         loop {
             let mut m = MaybeUninit::uninit();
             let mut name = 0;
-            iter = mark_buffer_iter(iter, buf, &raw mut name, m.as_mut_ptr());
+            iter = mark_buffer_iter(iter, buf, (&raw mut name).cast(), m.as_mut_ptr());
             if name == 0 {
                 break;
             }

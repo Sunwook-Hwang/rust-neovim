@@ -5,10 +5,20 @@ use super::cells::{
 };
 use super::*;
 use crate::{
-    cursor::shape::Entry,
-    event::multiqueue as q,
+    autocmd::context::is_aucmd_win,
+    cursor::{
+        shape::Entry,
+        viewport::{scroll::curs_columns, set_topline, win_col_off},
+    },
+    event::{
+        multiqueue as q,
+        watchers::{time_watcher_close, time_watcher_init, time_watcher_start, time_watcher_stop},
+    },
     garray::array_host,
     maps::{Set, reovim_set_destroy},
+    screen::redraw_buf_line_later,
+    ui::{ui_busy_start, ui_busy_stop, ui_mode_info_set},
+    value::mbyte::direct::mb_check_adjust_col,
 };
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -67,26 +77,8 @@ unsafe extern "C" {
     static mut curtab: Terminal;
     static mut firstwin: Terminal;
     static mut curwin: Terminal;
-    fn time_watcher_init(loop_: Terminal, timer: Terminal, data: Terminal);
-    fn time_watcher_start(
-        timer: Terminal,
-        cb: unsafe extern "C" fn(Terminal, Terminal),
-        ms: u64,
-        repeat: u64,
-    );
-    fn time_watcher_stop(timer: Terminal);
-    fn time_watcher_close(timer: Terminal, cb: Option<unsafe extern "C" fn(Terminal, Terminal)>);
-    fn is_aucmd_win(win: Terminal) -> bool;
-    fn win_col_off(win: Terminal) -> i32;
     fn vterm_set_size(vt: Terminal, height: i32, width: i32);
-    fn set_topline(win: Terminal, lnum: i32);
     fn coladvance(win: Terminal, col: i32) -> i32;
-    fn curs_columns(win: Terminal, scroll: i32);
-    fn mb_check_adjust_col(win: Terminal);
-    fn ui_mode_info_set();
-    fn ui_busy_start();
-    fn ui_busy_stop();
-    fn redraw_buf_line_later(buf: Terminal, line: i32, invert: bool);
 }
 unsafe fn windows(mut action: impl FnMut(Terminal)) {
     unsafe {

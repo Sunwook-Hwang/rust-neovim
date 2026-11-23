@@ -152,3 +152,7 @@ unsafe extern "C" fn reovim_did_set_runtimepackpath() -> *const u8 {
     }
     ptr::null()
 }
+
+pub(crate) unsafe fn runtime_init() {
+    unsafe { reovim_runtime_init() }
+}

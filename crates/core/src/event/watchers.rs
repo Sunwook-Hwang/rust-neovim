@@ -5,7 +5,7 @@ use super::{
     runtime::{Host, native_host},
 };
 use core::{ffi::c_void, ptr};
-type TimeCallback = unsafe extern "C" fn(*mut c_void, *mut c_void);
+pub(crate) type TimeCallback = unsafe extern "C" fn(*mut c_void, *mut c_void);
 type SignalCallback = unsafe extern "C" fn(*mut c_void, i32, *mut c_void);
 unsafe fn dispatch(
     queue: *mut q::Queue,
@@ -222,3 +222,28 @@ export!(entry "signal_watcher_close", entry_signal_watcher_close, reovim_event_s
 export!(reovim_event_signal_signal_event, signal_event, (argv: *mut *mut c_void) -> ());
 export!(reovim_event_signal_signal_watcher_cb, signal_watcher, (handle: *mut c_void, number: i32) -> ());
 export!(reovim_event_signal_close_cb, signal_close_callback, (handle: *mut c_void) -> ());
+
+pub(crate) unsafe fn time_watcher_init(
+    loop_: *mut c_void,
+    watcher: *mut c_void,
+    data: *mut c_void,
+) {
+    unsafe { entry_time_watcher_init(loop_, watcher, data) }
+}
+
+pub(crate) unsafe fn time_watcher_start(
+    watcher: *mut c_void,
+    callback: TimeCallback,
+    timeout: u64,
+    repeat: u64,
+) {
+    unsafe { entry_time_watcher_start(watcher, callback, timeout, repeat) }
+}
+
+pub(crate) unsafe fn time_watcher_stop(watcher: *mut c_void) {
+    unsafe { entry_time_watcher_stop(watcher) }
+}
+
+pub(crate) unsafe fn time_watcher_close(watcher: *mut c_void, callback: Option<TimeCallback>) {
+    unsafe { entry_time_watcher_close(watcher, callback) }
+}

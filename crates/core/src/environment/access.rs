@@ -252,3 +252,15 @@ pub(crate) unsafe extern "C" fn reovim_restore_env_var(
         }
     }
 }
+
+pub(crate) unsafe fn os_getenv(name: *const u8) -> *mut u8 {
+    unsafe { reovim_os_getenv(name) }
+}
+
+pub(crate) unsafe fn os_getenv_noalloc(name: *const u8) -> *mut u8 {
+    unsafe { reovim_os_getenv_noalloc(name) }
+}
+
+pub(crate) unsafe fn os_unsetenv(name: *const u8) -> i32 {
+    unsafe { reovim_os_unsetenv(name) }
+}

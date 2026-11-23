@@ -141,3 +141,20 @@ pub mod json;
 
 #[path = "decode/msgpack.rs"]
 pub mod msgpack;
+
+pub(crate) unsafe fn decode_string(
+    text: *const u8,
+    length: usize,
+    force_blob: bool,
+    allocated: bool,
+) -> Value {
+    unsafe {
+        reovim_decode_string(
+            crate::host_tables::decode(),
+            text,
+            length,
+            force_blob,
+            allocated,
+        )
+    }
+}

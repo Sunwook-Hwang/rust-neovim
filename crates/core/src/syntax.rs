@@ -5663,6 +5663,14 @@ pub unsafe extern "C" fn reovim_syntax_layout(out: *mut usize, capacity: usize) 
 }
 // END_SYNTAX_LAYOUT
 
+pub(crate) mod direct {
+    use super::reovim_syn_maybe_enable;
+
+    pub(crate) unsafe fn syn_maybe_enable() {
+        unsafe { reovim_syn_maybe_enable(crate::host_tables::syntax()) }
+    }
+}
+
 unsafe extern "C" fn hash_dup_unused(_: *const u8) {}
 
 impl SyntaxHost {

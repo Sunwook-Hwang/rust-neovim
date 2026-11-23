@@ -2,10 +2,16 @@
 use super::{history::*, *};
 use crate::{
     allocation::{xcalloc, xmalloc, xmemdup},
-    value::Value,
+    api::helpers::direct::copy_string,
+    event::unpacker::{
+        push_additional_data, unpack_array, unpack_integer, unpack_keydict, unpack_skip,
+        unpack_string,
+    },
+    filesystem::buffered::file_try_read_buffered,
+    value::decode::{decode_string, msgpack::unpack_typval},
 };
 use core::mem;
-type HashField = unsafe extern "C" fn(*const u8, usize) -> Native;
+type HashField = crate::event::unpacker::Hash;
 #[repr(C)]
 struct ParserHost {
     defaults: *const Entry,
@@ -80,23 +86,6 @@ enum Error {
 }
 unsafe extern "C" {
     static reovim_shada_parser: ParserHost;
-    fn file_try_read_buffered(file: *mut File, size: usize) -> *mut u8;
-    fn unpack_keydict(
-        out: Native,
-        hash: HashField,
-        additional: *mut Vector<u8>,
-        p: *mut *const u8,
-        n: *mut usize,
-        error: *mut *mut u8,
-    ) -> bool;
-    fn unpack_array(p: *mut *const u8, n: *mut usize) -> isize;
-    fn unpack_integer(p: *mut *const u8, n: *mut usize, v: *mut i64) -> bool;
-    fn unpack_string(p: *mut *const u8, n: *mut usize) -> ApiString;
-    fn unpack_skip(p: *mut *const u8, n: *mut usize) -> i32;
-    fn unpack_typval(p: *mut *const u8, n: *mut usize, v: *mut Value) -> i32;
-    fn push_additional_data(ad: *mut Vector<u8>, data: *const u8, n: usize);
-    fn decode_string(data: *const u8, len: usize, blob: bool, allocated: bool) -> Value;
-    fn copy_string(s: ApiString, arena: Native) -> ApiString;
 }
 unsafe fn deallocate<T>(p: *mut T) {
     unsafe { xfree(p.cast()) }
@@ -145,7 +134,7 @@ impl Reader {
             unpack_keydict(
                 value.cast(),
                 reovim_shada_parser.hashes[kind],
-                extra,
+                extra.cast(),
                 &raw mut self.pos,
                 &raw mut self.len,
                 &raw mut self.detail,
@@ -374,7 +363,7 @@ impl Reader {
                     return false;
                 }
                 push_additional_data(
-                    &raw mut self.extra,
+                    (&raw mut self.extra).cast(),
                     start,
                     self.pos.offset_from(start) as usize,
                 );
@@ -433,7 +422,7 @@ pub(super) unsafe extern "C" fn reovim_shada_read_next_item(
                 continue;
             }
             let parse_pos = (*fp).bytes_read;
-            let mut buf = file_try_read_buffered(fp, len);
+            let mut buf = file_try_read_buffered(fp.cast(), len);
             let allocated = buf.is_null();
             if allocated {
                 buf = xmalloc(len).cast();

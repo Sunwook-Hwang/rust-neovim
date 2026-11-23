@@ -5088,3 +5088,11 @@ mod breakcheck_tests {
 }
 
 pub mod debug;
+
+pub(crate) mod direct {
+    use super::reovim_regtilde;
+
+    pub(crate) unsafe fn regtilde(source: *mut u8, magic: i32, preview: bool) -> *mut u8 {
+        unsafe { reovim_regtilde(source, magic, preview, crate::host_tables::regex()) }
+    }
+}

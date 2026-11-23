@@ -352,3 +352,7 @@ pub(super) unsafe fn open_patch(e: *mut Exarg, old: *mut c_void, path: *mut u8) 
         true
     }
 }
+
+pub(crate) unsafe fn diff_win_options(win: *mut c_void, add_buffer: bool) {
+    unsafe { reovim_diff_win_options(win, add_buffer) }
+}

@@ -278,3 +278,23 @@ crate::foundations::layout!(
 marking!(f_garbagecollect,reovim_f_garbagecollect,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{let _=ret;*(*h.root).want=true;if (*args).kind!=UNKNOWN && crate::value::reovim_tv_get_number_chk(values(h),args,ptr::null_mut())==1{*(*h.root).at_exit=true;}}
 });
+
+pub(crate) mod direct {
+    use super::{HashStack, HashTable, List, ListStack, reovim_gc_hash, reovim_gc_list};
+
+    pub(crate) unsafe fn set_ref_in_ht(
+        table: *mut HashTable,
+        id: i32,
+        list: *mut *mut ListStack,
+    ) -> bool {
+        unsafe { reovim_gc_hash(crate::host_tables::gc(), table, id, list) }
+    }
+
+    pub(crate) unsafe fn set_ref_in_list_items(
+        list: *mut List,
+        id: i32,
+        hash: *mut *mut HashStack,
+    ) -> bool {
+        unsafe { reovim_gc_list(crate::host_tables::gc(), list, id, hash) }
+    }
+}

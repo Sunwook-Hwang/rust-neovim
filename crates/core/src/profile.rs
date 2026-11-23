@@ -508,7 +508,7 @@ pub unsafe extern "C" fn reovim_profile_child_exit(time: *mut u64, host: *const 
     }
 }
 
-mod startup;
+pub(crate) mod startup;
 
 pub(crate) unsafe fn time_finish() {
     unsafe { startup::reovim_startup_finish(crate::runtime::startup_host()) }
@@ -693,3 +693,23 @@ crate::foundations::layout!(
 );
 
 crate::foundations::layout!(reovim_final_layout_58, ScriptLine { count, total, own });
+
+pub(crate) unsafe fn prof_child_enter(time: *mut u64) {
+    unsafe { reovim_profile_child_enter(time, crate::host_tables::profile()) }
+}
+
+pub(crate) unsafe fn prof_child_exit(time: *mut u64) {
+    unsafe { reovim_profile_child_exit(time, crate::host_tables::profile()) }
+}
+
+pub(crate) unsafe fn profile_init(item: *mut c_void) {
+    unsafe { reovim_profile_script_init(item, crate::host_tables::profile()) }
+}
+
+pub(crate) unsafe fn script_line_end() {
+    unsafe { reovim_profile_script_line_end(crate::host_tables::profile()) }
+}
+
+pub(crate) unsafe fn script_line_start() {
+    unsafe { reovim_profile_script_line_start(crate::host_tables::profile()) }
+}

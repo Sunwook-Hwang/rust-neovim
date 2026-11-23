@@ -779,3 +779,19 @@ export!(reovim_history_number_pointer, (kind:i32) -> *mut i32, h, { h.numbers.of
 pub mod edit;
 
 pub mod prompt;
+
+pub(crate) unsafe fn clr_history(kind: i32) -> i32 {
+    unsafe { reovim_clr_history(kind, crate::host_tables::input()) }
+}
+
+pub(crate) unsafe fn hist_get_array(
+    kind: u8,
+    index: *mut *mut i32,
+    number: *mut *mut i32,
+) -> *mut HistoryEntry {
+    unsafe { reovim_hist_get_array(kind, index, number, crate::host_tables::input()) }
+}
+
+pub(crate) unsafe fn init_history() {
+    unsafe { reovim_init_history(crate::host_tables::input()) }
+}

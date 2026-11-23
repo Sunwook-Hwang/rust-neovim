@@ -1612,3 +1612,38 @@ export!(reovim_getchar_common,(arguments:*mut crate::value::Value,result:*mut cr
 export!(reovim_f_getchar,(arguments:*mut crate::value::Value,result:*mut crate::value::Value,_function:super::HistoryFunctionData)->(),h,{reovim_getchar_common(arguments,result,true,h);});
 export!(reovim_f_getcharstr,(arguments:*mut crate::value::Value,result:*mut crate::value::Value,_function:super::HistoryFunctionData)->(),h,{reovim_getchar_common(arguments,result,false,h);});
 export!(reovim_f_getcharmod,(_arguments:*mut crate::value::Value,result:*mut crate::value::Value,_function:super::HistoryFunctionData)->(),h,{(*result).data.number= *h.modifiers as i64;});
+
+pub(crate) unsafe fn ins_char_typebuf(character: i32, modifiers: i32, ignore: bool) -> i32 {
+    unsafe {
+        reovim_ins_char_typebuf(
+            character,
+            modifiers,
+            ignore,
+            crate::host_tables::input_buffer(),
+        )
+    }
+}
+
+pub(crate) unsafe fn map_execute_lua(may_repeat: bool, discard: bool) -> bool {
+    unsafe { reovim_map_execute_lua(may_repeat, discard, crate::host_tables::input_buffer()) }
+}
+
+pub(crate) unsafe fn merge_modifiers(character: i32, modifiers: *mut i32) -> i32 {
+    unsafe { reovim_merge_modifiers(character, modifiers, crate::host_tables::input_buffer()) }
+}
+
+pub(crate) unsafe fn open_scriptin(name: *mut u8) -> bool {
+    unsafe { reovim_open_scriptin(name, crate::host_tables::input_buffer()) }
+}
+
+pub(crate) unsafe fn paste_repeat(count: i32) {
+    unsafe { reovim_paste_repeat(count, crate::host_tables::input_buffer()) }
+}
+
+pub(crate) unsafe fn ungetchars(length: i32) {
+    unsafe { reovim_ungetchars(length, crate::host_tables::input_buffer()) }
+}
+
+pub(crate) unsafe fn vgetc() -> i32 {
+    unsafe { reovim_vgetc(crate::host_tables::input_buffer()) }
+}

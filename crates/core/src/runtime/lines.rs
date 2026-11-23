@@ -3,6 +3,7 @@ use super::{StackEntry, exestack};
 use crate::{
     allocation::xmemdupz,
     command::{
+        commandline::source_getter,
         lines::{Getter, LineHost, reovim_cmd_getline_cookie, reovim_cmd_getline_equal},
         ranges::Exarg,
     },
@@ -29,9 +30,6 @@ unsafe extern "C" {
     pub(super) static reovim_runtime_cookie: Layout;
     static reovim_ex_line_host: LineHost;
 }
-unsafe extern "C-unwind" {
-    fn getsourceline(c: i32, cookie: *mut c_void, indent: i32, concat: bool) -> *mut u8;
-}
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_source_breakpoint(cookie: *mut c_void) -> *mut i32 {
     unsafe { field(cookie, reovim_runtime_cookie.breakpoint) }
@@ -47,7 +45,7 @@ pub(crate) unsafe extern "C" fn reovim_source_level(cookie: *mut c_void) -> i32 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_get_sourced_lnum(getter: Option<Getter>, cookie: *mut c_void) -> i32 {
     unsafe {
-        if getter.is_some_and(|g| core::ptr::fn_addr_eq(g, getsourceline as Getter)) {
+        if getter.is_some_and(|g| core::ptr::eq(g as *const c_void, source_getter())) {
             load(cookie, reovim_runtime_cookie.line)
         } else {
             (*exestack
@@ -63,7 +61,7 @@ unsafe fn is_source(getter: *const c_void, cookie: *mut c_void) -> bool {
         reovim_cmd_getline_equal(
             getter,
             cookie,
-            getsourceline as *const c_void,
+            source_getter(),
             &raw const reovim_ex_line_host,
         )
     }

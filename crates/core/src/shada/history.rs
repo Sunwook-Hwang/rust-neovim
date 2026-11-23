@@ -2,11 +2,12 @@
 use super::*;
 use crate::{
     allocation::xcalloc,
+    api::helpers::{api_free_dict, api_free_string},
     decoration::ApiDict,
     garray::array_host,
     input::{HistoryEntry, InputHost, reovim_hist_iter},
     maps::{self, Map},
-    value::Value,
+    value::{Value, control::clear::tv_clear},
 };
 use core::mem;
 
@@ -125,9 +126,6 @@ pub(super) struct Merger {
 }
 unsafe extern "C" {
     static reovim_input_host: InputHost;
-    fn api_free_dict(d: ApiDict);
-    fn api_free_string(s: ApiString);
-    fn tv_clear(v: *mut Value);
 }
 unsafe fn free<T>(p: *mut T) {
     unsafe {

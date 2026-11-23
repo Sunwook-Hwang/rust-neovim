@@ -141,3 +141,7 @@ crate::foundations::layout!(
         format
     }
 );
+
+pub(crate) unsafe fn do_cmdline_cmd(command: *const u8) -> i32 {
+    unsafe { reovim_do_cmdline_cmd(command, crate::host_tables::ex_service()) }
+}

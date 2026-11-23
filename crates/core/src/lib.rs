@@ -23,6 +23,7 @@ pub mod grapheme;
 pub mod grid;
 pub mod hashtab;
 pub mod highlight;
+pub(crate) mod host_tables;
 pub mod input;
 pub mod keycodes;
 pub mod linematch;

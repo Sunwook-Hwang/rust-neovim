@@ -1,14 +1,15 @@
 //! Run startup Ex commands in their original script contexts.
-use crate::allocation::xfree;
-use crate::value::expression::evaluator::parser::ScriptContext;
+use crate::{
+    allocation::xfree,
+    command::services::do_cmdline_cmd,
+    environment::access::os_getenv,
+    runtime::{estack_pop, estack_push},
+    value::expression::evaluator::parser::ScriptContext,
+};
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr;
 
 unsafe extern "C" {
-    fn estack_push(kind: c_int, name: *const c_char, line: c_int) -> *mut c_void;
-    fn estack_pop();
-    fn os_getenv(key: *const u8) -> *mut u8;
-    fn do_cmdline_cmd(cmd: *const c_char) -> c_int;
     fn qf_jump(info: *mut c_void, direction: c_int, error: c_int, force: c_int);
 }
 
@@ -31,13 +32,13 @@ unsafe extern "C" fn reovim_execute_env(env: *const c_char, host: *const Command
             return 0;
         }
         let h = &*host;
-        estack_push(7, env, 0);
+        estack_push(7, env.cast_mut().cast(), 0);
         let depth = *h.depth;
         let saved = *h.context;
         (*h.context).id = -4;
         (*h.context).sequence = 0;
         (*h.context).line = 0;
-        do_cmdline_cmd(cmd.cast());
+        do_cmdline_cmd(cmd);
         (h.check_depth)(depth);
         estack_pop();
         *h.context = saved;
@@ -59,11 +60,11 @@ unsafe extern "C" fn reovim_exe_pre_commands(
     unsafe {
         let h = &*host;
         *(h.cursor)() = 0;
-        estack_push(6, label, 0);
+        estack_push(6, label.cast_mut().cast(), 0);
         let depth = *h.depth;
         (*h.context).id = -2;
         for i in 0..count as usize {
-            do_cmdline_cmd(*cmds.add(i));
+            do_cmdline_cmd((*cmds.add(i)).cast());
         }
         (h.check_depth)(depth);
         estack_pop();
@@ -88,12 +89,12 @@ unsafe extern "C" fn reovim_exe_commands(
         if tagname.is_null() && *cursor <= 1 {
             *cursor = 0;
         }
-        estack_push(6, c"command line".as_ptr(), 0);
+        estack_push(6, c"command line".as_ptr().cast_mut().cast(), 0);
         let depth = *h.depth;
         (*h.context).id = -3;
         (*h.context).sequence = 0;
         for i in 0..count as usize {
-            do_cmdline_cmd(*cmds.add(i));
+            do_cmdline_cmd((*cmds.add(i)).cast());
             if *to_free.add(i) != 0 {
                 xfree((*cmds.add(i)).cast());
             }

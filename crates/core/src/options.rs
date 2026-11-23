@@ -6072,3 +6072,32 @@ impl OptionHost {
         unsafe { crate::value::window::control::last_window(&*self.windows, a0) }
     }
 }
+
+pub(crate) unsafe fn copy_option_part(
+    option: *mut *mut u8,
+    buffer: *mut u8,
+    capacity: usize,
+    separators: *mut u8,
+) -> usize {
+    unsafe {
+        reovim_copy_option_part(
+            option,
+            buffer,
+            capacity,
+            separators,
+            crate::host_tables::option(),
+        )
+    }
+}
+
+pub(crate) unsafe fn magic_isset() -> bool {
+    unsafe { reovim_magic_isset(crate::host_tables::option()) }
+}
+
+pub(crate) unsafe fn set_option_value(index: i32, value: OptionValue, flags: i32) -> *const u8 {
+    unsafe { reovim_set_option_value(index, value, flags, crate::host_tables::option()) }
+}
+
+pub(crate) unsafe fn vimrc_found(filename: *mut u8, environment: *mut u8) {
+    unsafe { reovim_vimrc_found(filename, environment, crate::host_tables::option()) }
+}

@@ -131,3 +131,7 @@ crate::foundations::layout!(
         expansion_size
     }
 );
+
+pub(crate) unsafe fn cmdline_init() {
+    unsafe { reovim_cmdline_init(crate::host_tables::command_boundary()) }
+}

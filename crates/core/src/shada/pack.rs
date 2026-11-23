@@ -5,7 +5,7 @@ use crate::{
     garray::array_host,
     maps::{self, Set},
     os_time::reovim_os_time as os_time,
-    value::Value,
+    value::{Value, control::clear::tv_clear, tv_copy},
 };
 use core::mem;
 
@@ -20,8 +20,6 @@ unsafe extern "C" {
     fn file_flush(file: *mut File) -> i32;
     fn encode_vim_to_msgpack(packer: *mut Packer, value: *mut Value, description: *const u8)
     -> i32;
-    fn tv_clear(value: *mut Value);
-    fn tv_copy(src: *const Value, dst: *mut Value);
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_check_buffer(b: *mut Packer) {

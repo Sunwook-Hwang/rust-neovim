@@ -306,6 +306,26 @@ pub(crate) unsafe extern "C" fn reovim_stdpaths_user_state_subpath(
     }
 }
 
+pub(crate) unsafe fn appname_is_valid() -> bool {
+    unsafe { reovim_appname_is_valid() }
+}
+
+pub(crate) unsafe fn get_appname(namelike: bool) -> *const u8 {
+    unsafe { reovim_get_appname(namelike) }
+}
+
+pub(crate) unsafe fn stdpaths_user_conf_subpath(name: *const u8) -> *mut u8 {
+    unsafe { reovim_stdpaths_user_conf_subpath(name) }
+}
+
+pub(crate) unsafe fn stdpaths_user_state_subpath(
+    name: *const u8,
+    trailing: usize,
+    escape_commas: bool,
+) -> *mut u8 {
+    unsafe { reovim_stdpaths_user_state_subpath(name, trailing, escape_commas, PATHSEP) }
+}
+
 /// # Safety
 /// Retains Neovim's `get_appname` C entry point contract.
 #[unsafe(export_name = "get_appname")]
