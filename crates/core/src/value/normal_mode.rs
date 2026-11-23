@@ -35,7 +35,7 @@ pub struct NormalHost {
     pub win_set_curswant: usize,
     pub win_curswant: usize,
     pub current_oap: *mut *mut c_void,
-    pub finish_op: *const bool,
+    pub finish_op: *mut bool,
     pub visual_mode_orig: *mut i32,
     pub visual_mode: *mut i32,
     pub current_buf: *mut *mut c_void,
@@ -212,7 +212,6 @@ pub struct NormalHost {
     pub may_trigger_modechanged: unsafe extern "C-unwind" fn(),
     pub mode_displayed: *const bool,
     pub clear_cmdline: *mut bool,
-    pub clear_showcmd: unsafe extern "C-unwind" fn(),
     pub n_start_visual_mode: unsafe extern "C-unwind" fn(i32),
     pub inc_cursor: unsafe extern "C-unwind" fn() -> i32,
     pub stuff_empty: unsafe extern "C-unwind" fn() -> bool,
@@ -232,8 +231,44 @@ pub struct NormalHost {
     pub redo_number: unsafe extern "C-unwind" fn(i32),
     pub end_visual_mode: unsafe extern "C-unwind" fn(),
     pub redraw_inverted: unsafe extern "C-unwind" fn(),
+    pub input_state: *const crate::input::state::StateHost,
+    pub folds: *const crate::fold::finish::FinishHost,
+    pub messages: *const crate::message::Host,
+    pub command_line: *const crate::completion::boundary::BoundaryHost,
+    pub normal_check: unsafe extern "C" fn(*mut crate::input::state::VimState) -> i32,
+    pub normal_execute: unsafe extern "C" fn(*mut crate::input::state::VimState, i32) -> i32,
+    pub opcount: *mut i32,
+    pub commands: *const command_index::NormalCommand,
+    pub command_index: *const i16,
+    pub command_count: usize,
+    pub max_linear: *const i32,
+    pub reg_recording: *const i32,
+    pub start_selection_keys: *const bool,
+    pub stop_selection_keys: *const bool,
+    pub did_timestamps: *mut bool,
+    pub exmode: *mut bool,
+    pub foldopen_flags: *const u32,
+    pub foldopen_all: usize,
+    pub showcmd: *mut u8,
+    pub saved_showcmd: *mut u8,
+    pub showcmd_visual: *mut bool,
+    pub showcmd_clear: *mut bool,
+    pub showbreak: *mut *mut u8,
+    pub empty_option: *mut u8,
+    pub win_showbreak: usize,
+    pub win_redraw_status: usize,
+    pub ui_messages: usize,
+    pub showcmd_ignored: *const i32,
+    pub ex_normal_busy: *const i32,
+    pub transchar: unsafe extern "C-unwind" fn(i32) -> *mut u8,
+    pub pos_ptr: unsafe extern "C-unwind" fn(*const Pos) -> *mut u8,
+    pub showcmd_message: unsafe extern "C-unwind" fn(*const u8),
+    pub no_zero_mapping: *mut i32,
+    pub buf_keyword_table: usize,
+    pub ident_missing: unsafe extern "C-unwind" fn(bool),
+    pub nv_ident: unsafe extern "C-unwind" fn(*mut crate::cursor::mouse::control::Command),
 }
-const _: () = assert!(core::mem::size_of::<NormalHost>() == 218 * 8);
+const _: () = assert!(core::mem::size_of::<NormalHost>() == 253 * 8);
 macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
@@ -252,6 +287,9 @@ unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
 unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
     unsafe { ptr::read(field(p, offset)) }
 }
+mod ident;
+mod showcmd;
+mod state;
 
 /// Position of a mark or the cursor; the next batches use it.
 #[allow(dead_code)]
@@ -497,7 +535,7 @@ unsafe fn may_clear_cmdline(h: &NormalHost) {
             // unshow visual mode later
             *h.clear_cmdline = true;
         } else {
-            (h.clear_showcmd)();
+            showcmd::clear_showcmd(h);
         }
     }
 }

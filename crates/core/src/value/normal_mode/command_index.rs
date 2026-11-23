@@ -5,7 +5,7 @@ use core::{ffi::c_void, slice};
 pub struct NormalCommand {
     key: i32,
     handler: unsafe extern "C-unwind" fn(*mut c_void),
-    flags: u16,
+    pub(super) flags: u16,
     argument: i16,
 }
 
