@@ -55,7 +55,7 @@ pub(super) unsafe extern "C" fn reovim_os_open(path: *const u8, flags: i32, mode
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_close(fd: i32) -> i32 {
+pub(super) unsafe extern "C" fn reovim_os_close(fd: i32) -> i32 {
     unsafe { with_request(|req| uv_fs_close(ptr::null_mut(), req, fd, None)) }
 }
 #[unsafe(no_mangle)]
@@ -107,7 +107,11 @@ unsafe extern "C" fn reovim_os_dup(fd: i32, errno: *mut i32) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_open_stdin_fd(saved: i32, stdin_: i32, errno: *mut i32) -> i32 {
+pub(super) unsafe extern "C" fn reovim_os_open_stdin_fd(
+    saved: i32,
+    stdin_: i32,
+    errno: *mut i32,
+) -> i32 {
     if saved > 0 {
         return saved;
     }
@@ -206,7 +210,7 @@ unsafe fn retry_io(errno: *mut i32, nonblocking: bool) -> Result<bool, i32> {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_read(
+pub(super) unsafe extern "C" fn reovim_os_read(
     fd: i32,
     eof: *mut bool,
     buf: *mut u8,
@@ -244,7 +248,7 @@ unsafe extern "C" fn reovim_os_read(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_write(
+pub(super) unsafe extern "C" fn reovim_os_write(
     fd: i32,
     buf: *const u8,
     len: usize,
@@ -280,14 +284,14 @@ unsafe extern "C" fn reovim_os_write(
 
 #[cfg(unix)]
 #[repr(C)]
-struct Iovec {
-    base: *mut u8,
-    len: usize,
+pub(super) struct Iovec {
+    pub(super) base: *mut u8,
+    pub(super) len: usize,
 }
 
 #[cfg(unix)]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_readv(
+pub(super) unsafe extern "C" fn reovim_os_readv(
     fd: i32,
     eof: *mut bool,
     mut iov: *mut Iovec,

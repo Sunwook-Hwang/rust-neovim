@@ -9,6 +9,15 @@ unsafe extern "C" {
     fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
     fn strncpy(destination: *mut u8, source: *const u8, n: usize) -> *mut u8;
 }
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_get_total_mem_kib() -> u64 {
+    unsafe extern "C" {
+        fn uv_get_total_memory() -> u64;
+    }
+    unsafe { uv_get_total_memory() / 1024 }
+}
+
 #[repr(C)]
 pub struct Block {
     pub previous: *mut Block,

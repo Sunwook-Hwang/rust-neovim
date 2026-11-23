@@ -1,5 +1,6 @@
 //! Synchronous libuv filesystem requests and the editor's FileInfo/FileID API.
 mod attributes;
+mod buffered;
 mod descriptors;
 mod executable;
 pub(crate) mod operations;

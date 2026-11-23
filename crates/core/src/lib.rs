@@ -30,6 +30,7 @@ pub mod marktree;
 pub mod matches;
 pub mod menu;
 pub mod options;
+mod os_time;
 pub mod paths;
 pub mod quickfix;
 pub mod regex;

@@ -121,7 +121,7 @@ unsafe extern "C" fn reovim_os_copy(from: *const u8, to: *const u8, flags: i32) 
     unsafe { with_request(|r| uv_fs_copyfile(ptr::null_mut(), r, from, to, flags, None)) }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_fsync(fd: i32, calls: *mut i64) -> i32 {
+pub(super) unsafe extern "C" fn reovim_os_fsync(fd: i32, calls: *mut i64) -> i32 {
     unsafe {
         let status = with_request(|r| uv_fs_fsync(ptr::null_mut(), r, fd, None));
         *calls += 1;
