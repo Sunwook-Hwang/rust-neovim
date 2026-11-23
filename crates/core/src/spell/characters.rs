@@ -93,6 +93,11 @@ pub(super) unsafe fn class(h: &CharacterHost, c: i32) -> i32 {
 }
 unsafe fn is_word(h: &CharacterHost, p: *const u8, w: *const c_void) -> bool {
     unsafe {
+        let s = syntax(h, w);
+        let mid = field::<bool>(s, h.offsets[4]);
+        if (*p).is_ascii() && !*mid.add(*p as usize) {
+            return (*h.table).word[*p as usize];
+        }
         let decoded = crate::render::decode_bounded(p, usize::MAX).unwrap();
         let l = if *p == 0 {
             0
@@ -105,8 +110,6 @@ unsafe fn is_word(h: &CharacterHost, p: *const u8, w: *const c_void) -> bool {
                 *h.arabic != 0 && *h.bidi == 0,
             )
         };
-        let s = syntax(h, w);
-        let mid = field::<bool>(s, h.offsets[4]);
         let mut next = p;
         if l == 1 {
             if *mid.add(*p as usize) {
