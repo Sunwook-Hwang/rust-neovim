@@ -983,7 +983,7 @@ unsafe fn display(
                 }
             }
             // Read tab/window links after UI callbacks, which may reenter the editor.
-            let mut preview = load::<*mut c_void>(*w.current_tab, w.tab_first);
+            let mut preview = *w.first_win;
             while !preview.is_null() && load::<i32>(preview, w.win_preview) == 0 {
                 preview = load(preview, w.win_next);
             }
