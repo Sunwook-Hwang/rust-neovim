@@ -1,7 +1,10 @@
 //! Buffer file input, filesystem utilities and binary stream formats.
 mod encoding;
+mod messages;
 mod names;
 pub(crate) mod patterns;
+mod read_support;
+mod reload;
 mod stdio;
 
 #[unsafe(no_mangle)]

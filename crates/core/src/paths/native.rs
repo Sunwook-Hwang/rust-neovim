@@ -14,6 +14,26 @@ pub struct NativePathHost {
 }
 
 impl NativePathHost {
+    pub(crate) unsafe fn native_separator(&self) -> u8 {
+        unsafe { *(*self.resolve).pathsep }
+    }
+
+    pub(crate) unsafe fn full_into(&self, name: *const u8, dst: *mut u8, capacity: usize) -> i32 {
+        unsafe {
+            super::resolve::reovim_path_full_name(
+                name,
+                dst,
+                capacity,
+                false,
+                self.platform,
+                &*self.resolve,
+            )
+        }
+    }
+    pub(crate) unsafe fn after_separator(&self, base: *const u8, end: *const u8) -> bool {
+        unsafe { super::reovim_path_after_separator(base, end, self.platform) != 0 }
+    }
+
     pub(crate) unsafe fn cwd(&self, buf: *mut u8, len: usize) -> i32 {
         unsafe { ((*self.resolve).cwd)(buf, len) }
     }
@@ -28,12 +48,15 @@ impl NativePathHost {
             })
         }
     }
+
     pub(crate) fn backslash_filenames(&self) -> bool {
         self.platform & super::BACKSLASH != 0
     }
+
     pub(crate) unsafe fn tail(&self, path: *const u8) -> *mut u8 {
         unsafe { super::reovim_path_tail(path, self.platform, (*self.compare).alpha) }
     }
+
     pub(crate) fn separator_byte(&self) -> u8 {
         unsafe { *(*self.resolve).pathsep }
     }

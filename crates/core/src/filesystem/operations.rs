@@ -149,7 +149,7 @@ pub(super) unsafe extern "C" fn reovim_os_rename(from: *const u8, to: *const u8)
     unsafe { i32::from(with_request(|r| uv_fs_rename(ptr::null_mut(), r, from, to, None)) == 0) }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_mkdir(path: *const u8, mode: i32) -> i32 {
+pub(super) unsafe extern "C" fn reovim_os_mkdir(path: *const u8, mode: i32) -> i32 {
     unsafe { with_request(|r| uv_fs_mkdir(ptr::null_mut(), r, path, mode, None)) }
 }
 
@@ -234,7 +234,11 @@ unsafe extern "C" fn reovim_os_file_mkdir(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_mkdtemp(template: *const u8, path: *mut u8, capacity: usize) -> i32 {
+pub(super) unsafe extern "C" fn reovim_os_mkdtemp(
+    template: *const u8,
+    path: *mut u8,
+    capacity: usize,
+) -> i32 {
     unsafe {
         with_request(|r| {
             let status = uv_fs_mkdtemp(ptr::null_mut(), r, template, None);

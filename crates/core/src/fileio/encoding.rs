@@ -115,7 +115,7 @@ unsafe extern "C" fn reovim_fileio_bom(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_fileio_prep_exarg(
+pub(crate) unsafe extern "C" fn reovim_fileio_prep_exarg(
     e: *mut crate::command::ranges::Exarg,
     enc: *const u8,
     format: u8,

@@ -397,7 +397,7 @@ unsafe extern "C" fn reovim_diff_check_sanity(
 }
 
 #[repr(C)]
-struct DiffTabs {
+pub(crate) struct DiffTabs {
     view: *const viewport::Host,
     buffers: usize,
     invalid: usize,
@@ -510,7 +510,7 @@ unsafe extern "C" fn reovim_diff_buf_delete(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_diff_invalidate(buf: *mut c_void, tabs: &DiffTabs) {
+pub(crate) unsafe extern "C" fn reovim_diff_invalidate(buf: *mut c_void, tabs: &DiffTabs) {
     unsafe {
         let windows = tabs.windows();
         let mut tab = *windows.first_tab;

@@ -1,0 +1,173 @@
+//! Buffer renaming, character conversion fallback and line preservation during reads.
+use crate::storage::memline::reovim_ml_get_length;
+use crate::{
+    allocation::{reovim_xfree, reovim_xmemdupz},
+    autocmd::{
+        dispatch::{DispatchHost, reovim_autocmd_apply, reovim_autocmd_do},
+        groups::reovim_autocmd_group_exists,
+    },
+    ex_eval::{ExceptionHost, reovim_aborting},
+    filesystem::{operations::reovim_os_remove, reovim_os_open, tempdir::TempHost},
+    message::{Host as MessageHost, reovim_msg},
+    options::field,
+    storage::memline::{
+        Host as Lines, reovim_ml_append_current, reovim_ml_delete_current, reovim_ml_get_buf,
+    },
+    value::{
+        expression::evaluator::vars::reovim_vars_charconvert,
+        window::{WindowHost, reovim_do_modelines, reovim_setfname},
+    },
+};
+use core::{ffi::c_void, ptr};
+unsafe extern "C" {
+    #[cfg_attr(windows, link_name = "_close")]
+    fn close(fd: i32) -> i32;
+}
+
+#[repr(C)]
+pub(crate) struct ReadHost {
+    pub(crate) messages: *const MessageHost,
+    pub(crate) dispatch: *const DispatchHost,
+    pub(crate) exceptions: *const ExceptionHost,
+    pub(crate) lines: *const Lines,
+    temp: *const TempHost,
+    read_only: i32,
+    events: [i32; 4],
+    pub(crate) not_edited: i32,
+    changed_error: unsafe extern "C-unwind" fn(),
+    conversion_error: unsafe extern "C" fn(i32) -> *const u8,
+}
+
+impl ReadHost {
+    pub(crate) unsafe fn windows(&self) -> &WindowHost {
+        unsafe { &*(*(*self.messages).options).windows }
+    }
+    #[unsafe(export_name = "reovim_fileio_character_convert")]
+    unsafe extern "C-unwind" fn convert(
+        &self,
+        name: *mut u8,
+        enc: *mut u8,
+        fd: *mut i32,
+    ) -> *mut u8 {
+        unsafe {
+            let m = &*self.messages;
+            let mut temp = (*self.temp).tempname();
+            let error = if temp.is_null() {
+                Some(0)
+            } else {
+                close(*fd);
+                *fd = -1;
+                if reovim_vars_charconvert(enc, c"utf-8".as_ptr().cast(), name, temp, m.vars) == 0 {
+                    Some(1)
+                } else {
+                    *fd = reovim_os_open(temp, self.read_only, 0);
+                    (*fd < 0).then_some(2)
+                }
+            };
+            if let Some(code) = error {
+                reovim_msg((self.conversion_error)(code), 0, m);
+                if !temp.is_null() {
+                    reovim_os_remove(temp);
+                    reovim_xfree(temp.cast(), m.allocation);
+                    temp = ptr::null_mut();
+                }
+            }
+            if *fd < 0 {
+                *fd = reovim_os_open(name, self.read_only, 0);
+            }
+            temp
+        }
+    }
+
+    #[unsafe(export_name = "reovim_fileio_set_rw_name")]
+    unsafe extern "C-unwind" fn set_name(&self, name: *mut u8, short: *mut u8) -> i32 {
+        unsafe {
+            let w = self.windows();
+            let orig = *w.current_buf;
+            let apply = |event| {
+                reovim_autocmd_apply(
+                    event,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    false,
+                    *w.current_buf,
+                    self.dispatch,
+                );
+            };
+            if *field::<i32>(orig, w.buf_listed) != 0 {
+                apply(self.events[0]);
+            }
+            apply(self.events[1]);
+            if reovim_aborting(self.exceptions) {
+                return 0;
+            }
+            if *w.current_buf != orig {
+                (self.changed_error)();
+                return 0;
+            }
+            if reovim_setfname(*w.current_buf, name, short, false, w) != 0 {
+                *field::<i32>(*w.current_buf, w.buffer_flags) |= self.not_edited;
+            }
+            apply(self.events[2]);
+            if *field::<i32>(*w.current_buf, w.buf_listed) != 0 {
+                apply(self.events[3]);
+            }
+            if reovim_aborting(self.exceptions) {
+                return 0;
+            }
+            if **field::<*mut u8>(*w.current_buf, w.buffer_filetype) == 0 {
+                if reovim_autocmd_group_exists(
+                    c"filetypedetect".as_ptr().cast(),
+                    (*self.dispatch).groups,
+                ) {
+                    // Group parsing can temporarily terminate the input.
+                    let mut args = *b"filetypedetect BufRead\0";
+                    reovim_autocmd_do(args.as_mut_ptr(), false, ptr::null_mut(), self.dispatch);
+                }
+                reovim_do_modelines(0, w);
+            }
+            1
+        }
+    }
+
+    #[unsafe(export_name = "reovim_fileio_move_lines")]
+    pub(crate) unsafe extern "C-unwind" fn move_lines(
+        &self,
+        from: *mut c_void,
+        to: *mut c_void,
+    ) -> i32 {
+        unsafe {
+            let w = self.windows();
+            let saved = *w.current_buf;
+            *w.current_buf = to;
+            let mut n = 1;
+            let mut ok = 1;
+            while n <= *field::<i32>(from, w.buf_lines) {
+                let copy = reovim_xmemdupz(
+                    reovim_ml_get_buf(from, n, self.lines).cast(),
+                    reovim_ml_get_length(from, n, self.lines) as usize,
+                    (*self.messages).allocation,
+                );
+                ok = reovim_ml_append_current(n - 1, copy.cast(), 0, 0, self.lines);
+                reovim_xfree(copy.cast(), (*self.messages).allocation);
+                if ok == 0 {
+                    break;
+                }
+                n += 1;
+            }
+            if ok != 0 {
+                *w.current_buf = from;
+                let mut n = *field::<i32>(from, w.buf_lines);
+                while n > 0 {
+                    if reovim_ml_delete_current(n, 0, self.lines) == 0 {
+                        ok = 0;
+                        break;
+                    }
+                    n -= 1;
+                }
+            }
+            *w.current_buf = saved;
+            ok
+        }
+    }
+}

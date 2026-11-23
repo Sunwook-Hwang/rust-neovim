@@ -117,7 +117,7 @@ pub struct Host {
     pub free_array: unsafe extern "C" fn(crate::decoration::ApiArray),
     pub scrolled: *mut i32,
     pub command_height: *const i64,
-    pub scrolled_ignore: *const bool,
+    pub scrolled_ignore: *mut bool,
     pub wait_return: *mut bool,
     pub did_any: *mut bool,
     pub embedded: *const bool,

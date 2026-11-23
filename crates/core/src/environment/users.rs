@@ -173,7 +173,7 @@ unsafe extern "C" fn reovim_os_get_uname(uid: u32, out: *mut u8, size: usize) ->
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_get_username(out: *mut u8, size: usize) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_os_get_username(out: *mut u8, size: usize) -> i32 {
     #[cfg(unix)]
     unsafe extern "C" {
         fn getuid() -> u32;
