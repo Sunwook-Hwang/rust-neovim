@@ -466,7 +466,11 @@ impl CompleteHost {
         unsafe {
             let mut args = [
                 completion_number(number),
-                completion_number(count),
+                if count > 0 {
+                    completion_number(count)
+                } else {
+                    completion_unknown()
+                },
                 completion_unknown(),
             ];
             self.format_into(
