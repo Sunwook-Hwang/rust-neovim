@@ -18,7 +18,7 @@ pub(super) extern "C" fn reovim_path_head_length(flags: u32) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_path_previous_separator(
+pub(super) unsafe extern "C" fn reovim_path_previous_separator(
     base: *mut u8,
     position: *mut *mut u8,
     flags: u32,
@@ -40,7 +40,7 @@ unsafe extern "C" fn reovim_path_previous_separator(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_path_unique(
+pub(super) unsafe extern "C" fn reovim_path_unique(
     candidate: *const u8,
     paths: &GArray,
     index: i32,
@@ -69,7 +69,7 @@ unsafe extern "C" fn reovim_path_unique(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_path_cutoff(
+pub(super) unsafe extern "C" fn reovim_path_cutoff(
     name: *mut u8,
     dirs: &GArray,
     flags: u32,

@@ -20,16 +20,16 @@ use core::{
 const EW_KEEPALL: i32 = 0x10;
 
 #[repr(C)]
-struct ExpandHost {
-    wild: *const WildHost,
-    compare: *const CompareHost,
-    identity: *const IdentityHost,
+pub(super) struct ExpandHost {
+    pub(super) wild: *const WildHost,
+    pub(super) compare: *const CompareHost,
+    pub(super) identity: *const IdentityHost,
     filename: *const FilenameHost,
-    text: *const TextHost,
+    pub(super) text: *const TextHost,
     wildignore: *const *mut u8,
     suffixes: *const *mut u8,
     emsg_off: *mut i32,
-    interrupted: *const bool,
+    pub(super) interrupted: *const bool,
     generate:
         unsafe extern "C-unwind" fn(i32, *mut *mut u8, *mut i32, *mut *mut *mut u8, i32) -> i32,
     matches: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut u8) -> bool,
@@ -37,7 +37,7 @@ struct ExpandHost {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_path_expand_in(
+pub(super) unsafe extern "C-unwind" fn reovim_path_expand_in(
     gap: *mut GArray,
     pattern: *mut u8,
     expand: i32,

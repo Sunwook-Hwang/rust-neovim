@@ -19,9 +19,9 @@ unsafe extern "C" {
 #[repr(C)]
 pub(super) struct CompareHost {
     pub(super) options: *const OptionHost,
-    breaks: Break,
+    pub(super) breaks: Break,
     pub(super) alpha: Alpha,
-    ignore_case: *const i32,
+    pub(super) ignore_case: *const i32,
     fold_option: i32,
     decompose: Decompose,
     current_drive: Option<unsafe extern "C" fn() -> i32>,
@@ -197,7 +197,7 @@ pub(super) unsafe extern "C" fn reovim_path_fnamecmp(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_path_fnamencmp(
+pub(super) unsafe extern "C" fn reovim_path_fnamencmp(
     mut a: *const u8,
     mut b: *const u8,
     mut len: usize,

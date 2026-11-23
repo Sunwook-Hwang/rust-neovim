@@ -23,9 +23,9 @@ pub(super) struct IdentityHost {
     lstat: Stat,
     expand: unsafe extern "C" fn(*mut u8, *mut u8, i32) -> usize,
     compare: *const CompareHost,
-    scan: unsafe extern "C" fn(*mut c_void, *const u8) -> bool,
-    next: unsafe extern "C" fn(*mut c_void) -> *const u8,
-    close: unsafe extern "C" fn(*mut c_void),
+    pub(super) scan: unsafe extern "C" fn(*mut c_void, *const u8) -> bool,
+    pub(super) next: unsafe extern "C" fn(*mut c_void) -> *const u8,
+    pub(super) close: unsafe extern "C" fn(*mut c_void),
 }
 unsafe fn identity(name: *const u8, stat: Stat) -> Option<FileId> {
     let mut id = FileId::default();

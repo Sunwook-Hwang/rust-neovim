@@ -206,4 +206,4 @@ mod tests {
 }
 
 pub mod controller;
-mod tui;
+pub(crate) mod tui;

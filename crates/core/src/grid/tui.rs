@@ -4,18 +4,18 @@ use core::{ptr, slice};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Cell {
-    data: u32,
-    attr: i32,
+pub(crate) struct Cell {
+    pub(crate) data: u32,
+    pub(crate) attr: i32,
 }
 
 #[repr(C)]
-struct Grid {
-    row: i32,
-    col: i32,
-    width: i32,
-    height: i32,
-    cells: *mut *mut Cell,
+pub(crate) struct Grid {
+    pub(crate) row: i32,
+    pub(crate) col: i32,
+    pub(crate) width: i32,
+    pub(crate) height: i32,
+    pub(crate) cells: *mut *mut Cell,
 }
 
 unsafe extern "C" {
@@ -49,7 +49,7 @@ unsafe extern "C" fn ugrid_free(grid: *mut Grid) {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn ugrid_resize(grid: *mut Grid, width: i32, height: i32) {
+pub(crate) unsafe extern "C" fn ugrid_resize(grid: *mut Grid, width: i32, height: i32) {
     unsafe {
         destroy_cells(grid);
         let host = &raw const reovim_allocation_host;
@@ -86,12 +86,12 @@ unsafe fn clear_region(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn ugrid_clear(grid: *mut Grid) {
+pub(crate) unsafe extern "C" fn ugrid_clear(grid: *mut Grid) {
     unsafe { clear_region(grid, 0..(*grid).height, 0, (*grid).width, 0) };
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn ugrid_clear_chunk(
+pub(crate) unsafe extern "C" fn ugrid_clear_chunk(
     grid: *mut Grid,
     row: i32,
     col: i32,
@@ -110,7 +110,7 @@ unsafe extern "C" fn ugrid_goto(grid: *mut Grid, row: i32, col: i32) {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn ugrid_scroll(
+pub(crate) unsafe extern "C" fn ugrid_scroll(
     grid: *mut Grid,
     top: i32,
     bot: i32,

@@ -2,9 +2,12 @@
 mod compare;
 mod directory;
 mod expand;
+mod generate;
 mod identity;
 mod resolve;
 mod search;
+mod tree;
+mod unique;
 mod wildcard;
 
 use crate::grapheme::{Break, decoded_cluster};

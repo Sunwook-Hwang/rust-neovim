@@ -38,13 +38,13 @@ unsafe extern "C" {
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
-struct Param {
+pub(crate) struct Param {
     num: c_long,
     string: *const u8,
 }
 
 impl Param {
-    const fn number(num: c_long) -> Self {
+    pub(crate) const fn number(num: c_long) -> Self {
         Self {
             num,
             string: ptr::null(),
@@ -311,7 +311,7 @@ fn expand(out: &mut Output, text: &[u8], params: &mut [Param; 9]) -> Option<usiz
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn terminfo_fmt(
+pub(crate) unsafe extern "C" fn terminfo_fmt(
     start: *mut u8,
     end: *mut u8,
     text: *const u8,

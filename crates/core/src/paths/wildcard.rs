@@ -22,8 +22,8 @@ pub(super) struct WildHost {
     pub(super) arrays: *const ArrayHost,
     illegal: *const u8,
     opposite_separator: *const u8,
-    exists: unsafe extern "C" fn(*const u8) -> bool,
-    link_exists: unsafe extern "C" fn(*const u8) -> bool,
+    pub(super) exists: unsafe extern "C" fn(*const u8) -> bool,
+    pub(super) link_exists: unsafe extern "C" fn(*const u8) -> bool,
     is_directory: unsafe extern "C" fn(*const u8) -> bool,
     pub(super) executable: unsafe extern "C" fn(*const u8, *mut *mut u8, bool) -> bool,
     eval: unsafe extern "C-unwind" fn(*mut u8, bool, bool) -> *mut u8,
@@ -32,7 +32,7 @@ pub(super) struct WildHost {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_path_backtick(p: *const u8) -> bool {
+pub(super) unsafe extern "C" fn reovim_path_backtick(p: *const u8) -> bool {
     unsafe { *p == b'`' && *p.add(1) != 0 && *p.add(length(p) - 1) == b'`' }
 }
 
@@ -54,7 +54,7 @@ unsafe extern "C" fn reovim_path_adjust_slashes(path: *mut u8, normal: c_char, o
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_path_add_file(
+pub(super) unsafe extern "C" fn reovim_path_add_file(
     gap: *mut GArray,
     name: *const u8,
     expand: i32,
@@ -126,7 +126,7 @@ unsafe extern "C" fn reovim_path_free_wild(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_path_expand_backtick(
+pub(super) unsafe extern "C-unwind" fn reovim_path_expand_backtick(
     gap: *mut GArray,
     pattern: *const u8,
     expand: i32,

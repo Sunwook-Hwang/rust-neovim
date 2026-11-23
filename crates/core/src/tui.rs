@@ -1,4 +1,7 @@
 //! Terminal capability negotiation and DEC private modes.
+mod output;
+mod render;
+
 use crate::event::loop_state::{read, write};
 use core::{ffi::c_void, ptr};
 use std::io::Write;
