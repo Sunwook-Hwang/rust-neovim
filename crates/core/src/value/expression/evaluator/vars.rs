@@ -87,7 +87,15 @@ pub struct VarRuntimeHost {
 unsafe fn slot(h: &VarRuntimeHost, index: i32) -> *mut Value {
     unsafe { ptr::addr_of_mut!((*h.vimvars.add(index as usize)).item.value) }
 }
+#[path = "vars_retired.rs"]
+pub(crate) mod retired;
+
 macro_rules! variable{($name:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
+ /// # Safety
+ /// Native variable indices, pointers and host layouts are valid for the pinned evaluator.
+ pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const VarRuntimeHost)->$ret{unsafe{let $h=&*host;$body}}
+};}
+macro_rules! variable_abi{($name:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Native variable indices, pointers and host layouts are valid for the pinned evaluator.
  #[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const VarRuntimeHost)->$ret{unsafe{let $h=&*host;$body}}
@@ -1761,7 +1769,7 @@ variable!(reovim_vars_delete_menutrans,(h)->(),{
     crate::hashtab::reovim_hash_unlock_full(table, h.hash);
 });
 
-variable!(reovim_vars_new_script,(h,index:i32)->(),{
+variable_abi!(reovim_vars_new_script,(h,index:i32)->(),{
     let v = &*(*(*h.evaluator).expression).value;
     let script = (v.calloc)(1, core::mem::size_of::<ScriptVars>()).cast::<ScriptVars>();
     reovim_init_var_dict(

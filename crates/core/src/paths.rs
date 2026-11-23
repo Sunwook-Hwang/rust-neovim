@@ -2,7 +2,7 @@
 mod compare;
 mod directory;
 mod expand;
-mod file_search;
+pub(crate) mod file_search;
 mod generate;
 mod identity;
 mod native;
@@ -12,7 +12,7 @@ pub(crate) use native::{
     path_tail_with_sep,
 };
 mod resolve;
-mod retired;
+pub(crate) mod retired;
 mod search;
 mod tree;
 mod unique;

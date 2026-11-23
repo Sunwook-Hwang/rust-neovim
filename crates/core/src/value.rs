@@ -254,6 +254,19 @@ macro_rules! kernel {
         unsafe fn $name($host: &ValueHost, $($arg: $ty),*) -> $ret $body
         /// # Safety
         /// host is non-NULL and immutable during the call. Other arguments follow the pinned C contract.
+        pub unsafe extern "C" fn $export($host: *const ValueHost, $($arg: $ty),*) -> $ret {
+            // SAFETY: C's static const service table is separate from all mutable container storage.
+            unsafe { $name(&*$host, $($arg),*) }
+        }
+    };
+}
+macro_rules! kernel_abi {
+    ($name:ident, $export:ident, ($host:ident: *const ValueHost $(, $arg:ident: $ty:ty)*) -> $ret:ty, $body:block) => {
+        // Preserve the existing C operation's argument contract.
+        #[allow(clippy::too_many_arguments)]
+        unsafe fn $name($host: &ValueHost, $($arg: $ty),*) -> $ret $body
+        /// # Safety
+        /// host is non-NULL and immutable during the call. Other arguments follow the pinned C contract.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $export($host: *const ValueHost, $($arg: $ty),*) -> $ret {
             // SAFETY: C's static const service table is separate from all mutable container storage.
@@ -432,7 +445,7 @@ kernel!(list_free, reovim_tv_list_free, (host: *const ValueHost, l: *mut List) -
         list_free_contents(host, l); list_free_list(host, l);
     }
 });
-kernel!(list_unref, reovim_tv_list_unref, (host: *const ValueHost, l: *mut List) -> (), {
+kernel_abi!(list_unref, reovim_tv_list_unref, (host: *const ValueHost, l: *mut List) -> (), {
     // SAFETY: nullable list, C-equivalent refcount transition before freeing.
     unsafe {
         if !l.is_null() {
@@ -531,7 +544,7 @@ kernel!(list_insert, reovim_tv_list_insert, (host: *const ValueHost, l: *mut Lis
         }
     }
 });
-kernel!(list_find, reovim_tv_list_find, (host: *const ValueHost, l: *mut List, n: i32) -> *mut ListItem, {
+kernel_abi!(list_find, reovim_tv_list_find, (host: *const ValueHost, l: *mut List, n: i32) -> *mut ListItem, {
     let _ = host;
     let mut n = n;
     // SAFETY: valid linked-list metadata; no access through NULL or an out-of-range index.
@@ -560,7 +573,7 @@ kernel!(list_find_index, reovim_tv_list_find_index, (host: *const ValueHost, l: 
         item
     }
 });
-kernel!(list_idx, reovim_tv_list_idx_of_item, (host: *const ValueHost, l: *const List, target: *const ListItem) -> i32, {
+kernel_abi!(list_idx, reovim_tv_list_idx_of_item, (host: *const ValueHost, l: *const List, target: *const ListItem) -> i32, {
     let _ = host;
     // SAFETY: identity search visits live nodes without mutating the list cache.
     unsafe {
@@ -572,7 +585,7 @@ kernel!(list_idx, reovim_tv_list_idx_of_item, (host: *const ValueHost, l: *const
         -1
     }
 });
-kernel!(list_reverse, reovim_tv_list_reverse, (host: *const ValueHost, l: *mut List) -> (), {
+kernel_abi!(list_reverse, reovim_tv_list_reverse, (host: *const ValueHost, l: *mut List) -> (), {
     let _ = host;
     // SAFETY: only list links and the cached index change; watcher node identities survive.
     unsafe {
@@ -1087,7 +1100,7 @@ kernel!(dict_free, reovim_tv_dict_free, (host: *const ValueHost, d: *mut Dict) -
     // SAFETY: preserves GC's free-unreferenced-items guard.
     unsafe { if *host.in_free { return; } dict_free_contents(host, d); dict_free_dict(host, d); }
 });
-kernel!(dict_unref, reovim_tv_dict_unref, (host: *const ValueHost, d: *mut Dict) -> (), {
+kernel_abi!(dict_unref, reovim_tv_dict_unref, (host: *const ValueHost, d: *mut Dict) -> (), {
     // SAFETY: nullable dictionary; decrement occurs before the free guard is evaluated.
     unsafe { if !d.is_null() { (*d).refs -= 1; if (*d).refs <= 0 { dict_free(host, d); } } }
 });
@@ -1365,11 +1378,11 @@ kernel!(blob_free, reovim_tv_blob_free, (host: *const ValueHost, b: *mut Blob) -
     // SAFETY: owned byte buffer is released before the blob object.
     unsafe { garray::clear(host.array, ptr::addr_of_mut!((*b).array)); (host.free)(b.cast()); }
 });
-kernel!(blob_unref, reovim_tv_blob_unref, (host: *const ValueHost, b: *mut Blob) -> (), {
+kernel_abi!(blob_unref, reovim_tv_blob_unref, (host: *const ValueHost, b: *mut Blob) -> (), {
     // SAFETY: nullable blob; unlike list/dict this does not use the GC free guard.
     unsafe { if !b.is_null() { (*b).refs -= 1; if (*b).refs <= 0 { blob_free(host, b); } } }
 });
-kernel!(blob_equal, reovim_tv_blob_equal, (host: *const ValueHost, b1: *const Blob, b2: *const Blob) -> bool, {
+kernel_abi!(blob_equal, reovim_tv_blob_equal, (host: *const ValueHost, b1: *const Blob, b2: *const Blob) -> bool, {
     let _ = host;
     // SAFETY: empty/null equality is checked before either data pointer is dereferenced.
     unsafe {
@@ -2015,6 +2028,8 @@ pub mod builtin;
 pub mod testing;
 
 pub mod headers;
+
+pub(crate) mod typval_retired;
 
 pub(crate) unsafe fn tv_copy(from: *const Value, to: *mut Value) {
     unsafe { reovim_tv_copy(crate::host_tables::value(), from, to) }

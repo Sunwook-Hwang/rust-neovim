@@ -3,20 +3,21 @@ use super::expression::Partial;
 use super::*;
 #[repr(C)]
 pub struct ControlHost {
-    values: *const ValueHost,
-    depth: *mut i32,
-    max_depth: i32,
-    nested_error: *const u8,
-    invalid_argument: *const u8,
-    evaluator: *const expression::evaluator::EvaluatorHost,
-    user: *const expression::evaluator::userfunc::UserFunctionHost,
-    sort_info: *mut *mut SortInfo,
-    compare_fail: i32,
-    sort_array: unsafe extern "C" fn(*mut c_void, usize, usize, *const c_void, SortCallback),
-    list_error: *const u8,
-    empty_string: *const u8,
-    unchecked_buffer: *mut u8,
-    checked_buffer: *mut u8,
+    pub(crate) values: *const ValueHost,
+    pub(crate) depth: *mut i32,
+    pub(crate) max_depth: i32,
+    pub(crate) nested_error: *const u8,
+    pub(crate) invalid_argument: *const u8,
+    pub(crate) evaluator: *const expression::evaluator::EvaluatorHost,
+    pub(crate) user: *const expression::evaluator::userfunc::UserFunctionHost,
+    pub(crate) sort_info: *mut *mut SortInfo,
+    pub(crate) compare_fail: i32,
+    pub(crate) sort_array:
+        unsafe extern "C" fn(*mut c_void, usize, usize, *const c_void, SortCallback),
+    pub(crate) list_error: *const u8,
+    pub(crate) empty_string: *const u8,
+    pub(crate) unchecked_buffer: *mut u8,
+    pub(crate) checked_buffer: *mut u8,
 }
 unsafe fn change_lock(value: *mut i32, lock: bool) {
     unsafe {
@@ -100,7 +101,6 @@ unsafe fn item_lock(h: &ControlHost, value: *mut Value, deep: i32, lock: bool, c
 }
 /// # Safety
 /// Tagged value and its reachable containers follow Native lock and reference-count invariants.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_value_item_lock(
     host: *const ControlHost,
     value: *mut Value,
@@ -216,7 +216,6 @@ unsafe fn parse_sort_args(h: &ControlHost, args: *mut Value, info: *mut SortInfo
 }
 /// # Safety
 /// Three Native argument slots and the mutable sort-info record are valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_value_parse_sort(
     host: *const ControlHost,
     args: *mut Value,
@@ -444,7 +443,6 @@ unsafe fn item_compare_function(
 }
 /// # Safety
 /// Sort info is active; uniq passes item pointers and never reads the absent index.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_value_compare(
     host: *const ControlHost,
     a: *const c_void,
@@ -455,7 +453,6 @@ pub unsafe extern "C" fn reovim_value_compare(
 }
 /// # Safety
 /// User comparator state, items and function-call hosts follow Native ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_value_compare_function(
     host: *const ControlHost,
     a: *const c_void,
@@ -613,7 +610,6 @@ unsafe fn sort_uniq(h: &ControlHost, args: *mut Value, result: *mut Value, sort:
 }
 /// # Safety
 /// Active list and comparator info are valid for Native sorting callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_value_do_sort(
     host: *const ControlHost,
     list: *mut List,
@@ -623,7 +619,6 @@ pub unsafe extern "C" fn reovim_value_do_sort(
 }
 /// # Safety
 /// Uniq list has at least two live items and active comparator state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_value_do_uniq(
     host: *const ControlHost,
     list: *mut List,
@@ -633,7 +628,6 @@ pub unsafe extern "C" fn reovim_value_do_uniq(
 }
 /// # Safety
 /// Native argument slots and result follow sort()/uniq() ownership and lock rules.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_value_sort_uniq(
     host: *const ControlHost,
     args: *mut Value,
@@ -646,7 +640,6 @@ crate::foundations::layout!(reovim_sort_item_layout, SortItem { item, index });
 
 /// # Safety
 /// Function/partial owns the references prescribed by the Native clear traversal.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_value_clear_func_start(
     host: *const ControlHost,
     value: *mut Value,
@@ -675,7 +668,6 @@ pub unsafe extern "C" fn reovim_value_clear_func_start(
 }
 /// # Safety
 /// Partial's dictionary and arguments have already been traversed using copy_id.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_value_clear_func_end(
     host: *const ControlHost,
     value: *mut Value,
@@ -699,7 +691,6 @@ pub unsafe extern "C" fn reovim_value_clear_func_end(
 }
 /// # Safety
 /// List and conversion frame are live and own the current clear traversal state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_value_clear_list_start(
     value: *mut Value,
     frame: *mut expression::evaluator::parser::ConversionValue,
@@ -719,7 +710,6 @@ pub unsafe extern "C" fn reovim_value_clear_list_start(
 }
 /// # Safety
 /// Dict location and sentinel correspond to the Native conversion frame.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_value_clear_dict_start(
     value: *mut Value,
     dict: *mut *mut Dict,
@@ -742,7 +732,6 @@ pub unsafe extern "C" fn reovim_value_clear_dict_start(
 }
 /// # Safety
 /// Non-NULL value is a list whose traversal has finished.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_value_clear_list_end(host: *const ControlHost, value: *mut Value) {
     unsafe {
         if !value.is_null() {
@@ -754,7 +743,6 @@ pub unsafe extern "C" fn reovim_value_clear_list_end(host: *const ControlHost, v
 }
 /// # Safety
 /// Dictionary location is either writable or the Native no-location sentinel.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_value_clear_dict_end(
     host: *const ControlHost,
     _value: *mut Value,
@@ -770,7 +758,6 @@ pub unsafe extern "C" fn reovim_value_clear_dict_end(
 }
 /// # Safety
 /// Dictionary location is live and owns the empty container being cleared.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_value_clear_empty_dict(
     host: *const ControlHost,
     value: *mut Value,
@@ -806,7 +793,7 @@ unsafe fn get_string(h: &ControlHost, value: *const Value, checked: bool) -> *co
 macro_rules! support{($symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Original Native support arguments and host-owned buffers remain valid for this call.
- #[unsafe(no_mangle)]pub unsafe extern "C" fn $symbol(host:*const ControlHost,$($arg:$ty),*)->$ret{unsafe{let $h=&*host;$body}}
+ pub unsafe extern "C" fn $symbol(host:*const ControlHost,$($arg:$ty),*)->$ret{unsafe{let $h=&*host;$body}}
 };}
 support!(reovim_value_keys,(h,args:*mut Value,result:*mut Value)->(),{
     expression::reovim_tv_dict2list((*h.evaluator).expression, args, result, 0)

@@ -164,11 +164,13 @@ pub struct MarkHost {
     pub qf_adjust: unsafe extern "C" fn(*mut c_void, *mut c_void, i32, i32, i32, i32) -> bool,
 }
 const MAXCOL: i32 = 0x7fffffff;
+#[path = "marks_retired.rs"]
+pub(crate) mod retired;
+
 macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and arguments satisfy the corresponding pinned C contract.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const MarkHost) -> $ret {
             unsafe { $kernel(&*host,$($arg),*) }
         }
@@ -1170,7 +1172,16 @@ unsafe fn mark_mb_adjustpos(h: &MarkHost, b: *mut c_void, p: *mut Position) {
         }
     }
 }
-export!(reovim_mark_mb_adjustpos,mark_mb_adjustpos,(b:*mut c_void,p:*mut Position) -> ());
+/// # Safety
+/// Borrowed editor objects and arguments satisfy the corresponding pinned C contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_mark_mb_adjustpos(
+    b: *mut c_void,
+    p: *mut Position,
+    host: *const MarkHost,
+) {
+    unsafe { mark_mb_adjustpos(&*host, b, p) }
+}
 unsafe fn add_mark(
     h: &MarkHost,
     l: *mut List,

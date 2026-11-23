@@ -233,6 +233,9 @@ unsafe fn end_warning(h: &UserFunctionHost, arg: *const u8) {
         crate::message::reovim_swmsg(true, mh);
     }
 }
+#[path = "userfunc_retired.rs"]
+pub(crate) mod retired;
+
 macro_rules! function {
     ($name:ident, $symbol:ident, ($host:ident $(,$arg:ident:$ty:ty)*) -> $ret:ty, $body:block) => {
         // Original native signatures are retained at this ABI boundary.
@@ -240,7 +243,6 @@ macro_rules! function {
         unsafe fn $name($host: &UserFunctionHost, $($arg:$ty),*) -> $ret { let _ = $host; $body }
         /// # Safety
         /// Native objects and host services obey the pinned user-function contract.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $symbol(host:*const UserFunctionHost,$($arg:$ty),*) -> $ret {
             unsafe {$name(&*host,$($arg),*)}
         }

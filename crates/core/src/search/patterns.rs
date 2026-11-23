@@ -2,6 +2,8 @@
 use core::{ffi::c_void, ptr};
 #[path = "path.rs"]
 pub(crate) mod path;
+#[path = "retired.rs"]
+pub(crate) mod retired;
 #[path = "state.rs"]
 pub mod state;
 pub(crate) use path::{PathHost, reovim_find_pattern_in_path};
@@ -148,6 +150,16 @@ pub struct SearchHost {
     pub op_motion: usize,
 }
 macro_rules! export {
+    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Arguments and C-owned pattern slots satisfy the pinned operation's contract.
+        #[allow(clippy::too_many_arguments)]
+        pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const SearchHost) -> $ret {
+            unsafe { $kernel(&*host,$($arg),*) }
+        }
+    };
+}
+macro_rules! export_abi {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Arguments and C-owned pattern slots satisfy the pinned operation's contract.
@@ -378,7 +390,7 @@ unsafe fn ignorecase_opt(h: &SearchHost, pat: *mut u8, ic_in: i32, scs: i32) -> 
         ic
     }
 }
-export!(reovim_ignorecase_opt,ignorecase_opt,(pat:*mut u8,ic_in:i32,scs:i32) -> i32);
+export_abi!(reovim_ignorecase_opt,ignorecase_opt,(pat:*mut u8,ic_in:i32,scs:i32) -> i32);
 unsafe fn first_submatch(_h: &SearchHost, rp: *mut crate::regex::MultiMatch) -> i32 {
     unsafe {
         for i in 1..10 {
@@ -1124,7 +1136,7 @@ unsafe fn showmatch(h: &SearchHost, c: i32) {
         h.cursor_shape();
     }
 }
-export!(reovim_showmatch,showmatch,(c:i32) -> ());
+export_abi!(reovim_showmatch,showmatch,(c:i32) -> ());
 unsafe fn current_search(h: &SearchHost, count: i32, forward: bool) -> i32 {
     unsafe {
         use crate::value::mbyte::Position;
@@ -2150,8 +2162,8 @@ unsafe fn searchit_compiled(
         )
     }
 }
-export!(reovim_searchit_compiled,searchit_compiled,(win:*mut c_void,buf:*mut c_void,pos:*mut crate::value::mbyte::Position,end_pos:*mut crate::value::mbyte::Position,dir:i32,pat:*mut u8,patlen:usize,count:i32,options:i32,pat_use:i32,extra:*mut SearchArgs,compiled:*mut crate::regex::MultiMatch)->i32);
-export!(reovim_searchit,searchit,(win:*mut c_void,buf:*mut c_void,pos:*mut crate::value::mbyte::Position,end_pos:*mut crate::value::mbyte::Position,dir:i32,pat:*mut u8,patlen:usize,count:i32,options:i32,pat_use:i32,extra:*mut SearchArgs)->i32);
+export_abi!(reovim_searchit_compiled,searchit_compiled,(win:*mut c_void,buf:*mut c_void,pos:*mut crate::value::mbyte::Position,end_pos:*mut crate::value::mbyte::Position,dir:i32,pat:*mut u8,patlen:usize,count:i32,options:i32,pat_use:i32,extra:*mut SearchArgs,compiled:*mut crate::regex::MultiMatch)->i32);
+export_abi!(reovim_searchit,searchit,(win:*mut c_void,buf:*mut c_void,pos:*mut crate::value::mbyte::Position,end_pos:*mut crate::value::mbyte::Position,dir:i32,pat:*mut u8,patlen:usize,count:i32,options:i32,pat_use:i32,extra:*mut SearchArgs)->i32);
 
 unsafe extern "C" {
     fn atol(source: *const u8) -> i64;
@@ -3048,7 +3060,7 @@ unsafe fn f_setcharsearch(h: &SearchHost, args: *mut crate::value::Value) {
         }
     }
 }
-export!(reovim_f_setcharsearch,f_setcharsearch,(args:*mut crate::value::Value)->());
+export_abi!(reovim_f_setcharsearch,f_setcharsearch,(args:*mut crate::value::Value)->());
 
 impl SearchHost {
     #[inline]

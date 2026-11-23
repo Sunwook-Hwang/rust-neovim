@@ -104,7 +104,6 @@ unsafe fn cursor(h: &PathHost) -> *mut crate::value::mbyte::Position {
 /// # Safety
 /// Host offsets and services refer to the pinned editor, and pattern has len accessible bytes.
 #[allow(clippy::too_many_arguments)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_find_pattern_in_path(
     pattern: *mut u8,
     mut direction: i32,
