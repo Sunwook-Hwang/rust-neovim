@@ -1,0 +1,379 @@
+//! Version messages, column-major argument lists, and the startup introduction.
+use core::ffi::{CStr, c_char, c_void};
+use core::ptr;
+
+unsafe extern "C" {
+    static mut Rows: i32;
+    static mut Columns: i32;
+    static mut got_int: bool;
+    static mut msg_col: i32;
+    static mut p_verbose: i64;
+    static mut starting: i32;
+    fn vim_strsize(s: *const u8) -> i32;
+    fn ui_has(extension: i32) -> bool;
+    fn msg_ext_set_kind(kind: *const u8);
+    fn one_window(win: *mut c_void, tabpage: *mut c_void) -> bool;
+    fn buf_is_empty(buf: *mut c_void) -> bool;
+    fn syn_name2id(name: *const u8) -> i32;
+    fn syn_id2attr(id: i32) -> i32;
+    fn utfc_ptr2len(p: *const u8) -> i32;
+    fn utf_ptr2char(p: *const u8) -> i32;
+    fn grid_line_puts(col: i32, s: *const u8, len: i32, attr: i32) -> i32;
+    fn grid_line_flush();
+    fn snprintf(dst: *mut u8, size: usize, fmt: *const u8, ...) -> i32;
+    fn xmalloc(size: usize) -> *mut c_void;
+    fn xfree(p: *mut c_void);
+}
+
+unsafe extern "C-unwind" {
+    fn msg_putchar(c: i32);
+    fn msg_puts(s: *const u8);
+    fn list_version();
+    fn list_lua_version();
+    fn intro_message(colon: bool);
+    fn screenclear();
+    fn plain_vgetc() -> i32;
+}
+
+fn text(s: &CStr) -> *const u8 {
+    s.as_ptr().cast()
+}
+
+/// # Safety
+/// `s` points to an editor string that lives across message output.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_version_msg_wrap(s: *const u8, wrap: bool) {
+    unsafe {
+        let width = vim_strsize(s) + if wrap { 2 } else { 0 };
+        if !got_int && width < Columns && msg_col + width >= Columns && *s != b'\n' {
+            msg_putchar(10);
+        }
+        if !got_int {
+            if wrap {
+                msg_puts(text(c"["));
+            }
+            msg_puts(s);
+            if wrap {
+                msg_puts(text(c"]"));
+            }
+        }
+    }
+}
+
+unsafe fn version_msg(s: *const u8) {
+    unsafe { reovim_version_msg_wrap(s, false) }
+}
+
+/// # Safety
+/// The array has `size` live strings or a null sentinel for negative sizes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_list_in_columns(
+    items: *const *const u8,
+    size: i32,
+    current: i32,
+) {
+    unsafe {
+        let mut count = 0;
+        let mut width = 0;
+        while if size >= 0 {
+            count < size
+        } else {
+            !(*items.add(count as usize)).is_null()
+        } {
+            let item = *items.add(count as usize);
+            width = width.max(vim_strsize(item) + if count == current { 2 } else { 0 });
+            count += 1;
+        }
+        width += 1;
+        if Columns < width {
+            for i in 0..count {
+                reovim_version_msg_wrap(*items.add(i as usize), i == current);
+                if msg_col > 0 && i + 1 < count {
+                    msg_putchar(10);
+                }
+            }
+            return;
+        }
+        let cols = (Columns + 1) / width;
+        let rows = count / cols + i32::from(count % cols != 0);
+        let mut cur_row = 1;
+        for i in 0..rows * cols {
+            if got_int {
+                break;
+            }
+            let idx = i / cols + i % cols * rows;
+            if idx >= count {
+                if msg_col > 0 {
+                    if cur_row < rows {
+                        msg_putchar(10);
+                    }
+                    cur_row += 1;
+                }
+                continue;
+            }
+            if idx == current {
+                msg_putchar(91);
+            }
+            msg_puts(*items.add(idx as usize));
+            if idx == current {
+                msg_putchar(93);
+            }
+            if (i + 1) % cols == 0 {
+                if msg_col > 0 && cur_row < rows {
+                    msg_putchar(10);
+                }
+                cur_row += 1;
+            } else {
+                while msg_col % width != 0 {
+                    msg_putchar(32);
+                }
+            }
+        }
+    }
+}
+
+/// # Safety
+/// `args` is the NUL-terminated Ex argument and the extension is kUIMessages.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_ex_version(args: *const u8, messages: i32) {
+    unsafe {
+        if *args == 0 {
+            if !ui_has(messages) {
+                msg_putchar(10);
+            }
+            list_version();
+        }
+    }
+}
+
+#[repr(C)]
+pub struct VersionInfo {
+    long: *const u8,
+    build_type: *const u8,
+    versions: *const *const u8,
+    count: usize,
+    cflags: *const u8,
+    sys_vimrc: *const u8,
+    vim_dir: *const u8,
+    runtime_dir: *const u8,
+    translate: unsafe extern "C" fn(*const u8) -> *const u8,
+}
+
+/// # Safety
+/// All version strings have static storage, `versions` holds `count` items.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_list_version(info: &VersionInfo) {
+    unsafe {
+        msg_ext_set_kind(text(c"list_cmd"));
+        msg_puts(info.long);
+        msg_putchar(10);
+        msg_puts(info.build_type);
+        msg_putchar(10);
+        list_lua_version();
+        if p_verbose > 0 {
+            msg_putchar(10);
+            msg_puts(text(c"Vim versions: "));
+            for i in 0..info.count {
+                if i != 0 {
+                    msg_puts(text(c", "));
+                }
+                msg_puts(*info.versions.add(i));
+            }
+            if !info.cflags.is_null() {
+                msg_putchar(10);
+                msg_puts(info.cflags);
+            }
+            version_msg(text(c"\n\n"));
+            for (label, path, unconditional) in [
+                (c"   system vimrc file: \"", info.sys_vimrc, true),
+                (c"  fall-back for $VIM: \"", info.vim_dir, false),
+                (c" f-b for $VIMRUNTIME: \"", info.runtime_dir, false),
+            ] {
+                if !path.is_null() && (unconditional || *path != 0) {
+                    version_msg((info.translate)(text(label)));
+                    version_msg(path);
+                    version_msg(text(c"\"\n"));
+                }
+            }
+        }
+        let hint = if p_verbose > 0 {
+            c"\nRun :checkhealth for more info"
+        } else if starting != 0 {
+            c"\nRun \"nvim -V1 -v\" for more info"
+        } else {
+            c"\nRun \":verbose version\" for more info"
+        };
+        version_msg(text(hint));
+    }
+}
+
+/// # Safety
+/// The Lua service writes its result to the supplied native Object, whose
+/// owned reference is released after the synchronous message output.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_list_lua_version(
+    result: *mut c_void,
+    query: unsafe extern "C-unwind" fn(*const u8, usize, *mut c_void) -> *const u8,
+    release: unsafe extern "C" fn(*mut c_void),
+) {
+    unsafe {
+        let expr = c"return ((jit and jit.version) and jit.version or _VERSION)";
+        msg_puts(query(text(expr), expr.to_bytes().len(), result));
+        release(result);
+    }
+}
+
+/// # Safety
+/// Window and buffer are live editor objects and shortmess is a terminated option.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_may_show_intro(
+    buf: *mut c_void,
+    named: bool,
+    buf_number: i32,
+    first_win_id: bool,
+    win: *mut c_void,
+    shortmess: *const c_char,
+    intro_flag: u8,
+) -> bool {
+    unsafe {
+        buf_is_empty(buf)
+            && !named
+            && buf_number == 1
+            && first_win_id
+            && one_window(win, ptr::null_mut())
+            && !CStr::from_ptr(shortmess).to_bytes().contains(&intro_flag)
+    }
+}
+
+/// # Safety
+/// The screen and editor input subsystem are initialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn reovim_ex_intro() {
+    unsafe {
+        screenclear();
+        intro_message(true);
+        plain_vgetc();
+    }
+}
+
+#[repr(C)]
+pub struct IntroInfo {
+    lines: *const *const u8,
+    count: usize,
+    laststatus: i64,
+    frame_height: i32,
+    major: *const u8,
+    minor: *const u8,
+    translate: unsafe extern "C" fn(*const u8) -> *const u8,
+    line: unsafe extern "C" fn(i32, *const u8, bool, bool),
+}
+
+/// # Safety
+/// The native message array and build strings stay live during grid rendering.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_intro_message(colon: bool, info: &IntroInfo) {
+    unsafe {
+        let available = if info.laststatus > 1 {
+            info.frame_height
+        } else {
+            Rows
+        };
+        let first_row = (available - (info.count as i32 - 1)).max(0) / 2;
+        if !colon && (first_row < 2 || Columns < 50) {
+            return;
+        }
+        for i in 0..info.count {
+            let row = first_row + i as i32;
+            let line = *info.lines.add(i);
+            let mut msg = line;
+            let mut owned = ptr::null_mut();
+            if *line != 0 {
+                msg = (info.translate)(line);
+                if CStr::from_ptr(line.cast())
+                    .to_bytes()
+                    .windows(4)
+                    .any(|w| w == b"news")
+                {
+                    let n = snprintf(ptr::null_mut(), 0, msg, info.major, info.minor);
+                    assert!(n > 0);
+                    let size = n as usize + 1;
+                    owned = xmalloc(size).cast();
+                    snprintf(owned, size, msg, info.major, info.minor);
+                    msg = owned;
+                }
+            }
+            if *msg != 0 && row < Rows - 1 {
+                (info.line)(row, msg, colon, i < 3);
+            }
+            if !owned.is_null() {
+                xfree(owned.cast());
+            }
+        }
+    }
+}
+
+/// # Safety
+/// A live screen grid and NUL-terminated translated message are supplied.
+/// Native UTF routines define character lengths, including combining marks.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_do_intro_line(
+    row: i32,
+    msg: *const u8,
+    colon: bool,
+    logo: bool,
+    multigrid: i32,
+    start: unsafe extern "C" fn(bool, i32),
+    special_key: unsafe extern "C" fn() -> i32,
+) {
+    unsafe {
+        let mut col = ((Columns - vim_strsize(msg)) / 2).max(0);
+        start(!colon && ui_has(multigrid), row);
+        let attr = |s: &CStr| syn_id2attr(syn_name2id(text(s)));
+        let identifier = attr(c"Identifier");
+        let nontext = attr(c"NonText");
+        let special = attr(c"Special");
+        let string = attr(c"String");
+        let mut p = msg;
+        let separated = utfc_ptr2len(p) == 3 && utf_ptr2char(p) == 0x2500;
+        let version = CStr::from_ptr(p.cast()).to_bytes().starts_with(b"NVIM");
+        let mut seen_diagonal = false;
+        while *p != 0 {
+            let len;
+            if logo {
+                len = utfc_ptr2len(p);
+                let mut color = 0;
+                if *p >= 0x80 {
+                    seen_diagonal |= len == 3 && utf_ptr2char(p) == 0x2572;
+                    color = if seen_diagonal { string } else { special };
+                }
+                col += grid_line_puts(col, p, len, color);
+            } else if separated || version {
+                len = if separated { 3 } else { 1 };
+                col += grid_line_puts(col, p, len, if separated { nontext } else { string });
+            } else {
+                let mut end = p;
+                while *end != 0 && (end == p || (*end != b'<' && *end.sub(1) != b'>')) {
+                    end = end.add(utfc_ptr2len(end) as usize);
+                }
+                len = end.offset_from(p) as i32;
+                let span = core::slice::from_raw_parts(p, len as usize);
+                if *p == b'<' {
+                    col += grid_line_puts(col, p, len, special_key());
+                } else if let Some(prefix) = span
+                    .iter()
+                    .position(|&b| b == b':')
+                    .filter(|_| *end == b'<')
+                {
+                    col += grid_line_puts(col, p, prefix as i32, 0);
+                    col += grid_line_puts(col, p.add(prefix), 1, special_key());
+                    col +=
+                        grid_line_puts(col, p.add(prefix + 1), len - prefix as i32 - 1, identifier);
+                } else {
+                    col += grid_line_puts(col, p, len, 0);
+                }
+            }
+            p = p.add(len as usize);
+        }
+        grid_line_flush();
+    }
+}

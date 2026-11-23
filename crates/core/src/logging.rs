@@ -1,6 +1,8 @@
 //! Log path selection and native stream ownership.
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr;
+mod records;
+mod trace;
 
 unsafe extern "C" {
     fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;

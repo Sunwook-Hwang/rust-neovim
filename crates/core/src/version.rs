@@ -1,5 +1,6 @@
 //! Neovim version feature tests and membership in the pinned Vim patch sets.
 use core::ffi::{CStr, c_char, c_int};
+mod display;
 mod patchsets;
 
 unsafe extern "C" {
