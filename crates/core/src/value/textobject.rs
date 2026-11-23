@@ -66,6 +66,20 @@ macro_rules! export {
         }
     };
 }
+unsafe extern "C" {
+    static reovim_cursor_host: crate::cursor::CursorHost;
+}
+// The production `gchar`, `inc_cursor` and `dec_cursor` callbacks are C relays to
+// these Rust owners. Word motions run them per character, so they call them directly.
+unsafe fn gchar_cursor() -> i32 {
+    unsafe { crate::cursor::reovim_gchar_cursor(&raw const reovim_cursor_host) }
+}
+unsafe fn inc_cursor() -> i32 {
+    unsafe { crate::cursor::reovim_inc_cursor(&raw const reovim_cursor_host) }
+}
+unsafe fn dec_cursor() -> i32 {
+    unsafe { crate::cursor::reovim_dec_cursor(&raw const reovim_cursor_host) }
+}
 #[allow(dead_code)]
 unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(offset).cast() }
@@ -392,7 +406,7 @@ export!(reovim_startPS,start_ps,(lnum:i32,para:i32,both:bool) -> bool);
 /// non-blank is class 1.
 unsafe fn cls(h: &TextObjectHost) -> i32 {
     unsafe {
-        let mut c = (h.gchar)();
+        let mut c = gchar_cursor();
         if c == 32 || c == 9 || c == 0 {
             return 0;
         }
@@ -431,7 +445,7 @@ unsafe fn fwd_word(h: &TextObjectHost, mut count: i32, bigword: bool, eol: bool)
             // We always move at least one character, unless on the last
             // char in the buffer.
             let last_line = (*cursor(h)).line == lines(h);
-            let mut i = (h.inc_cursor)();
+            let mut i = inc_cursor();
             if i == -1 || (i >= 1 && last_line) {
                 // started at last char in file
                 return FAIL;
@@ -444,7 +458,7 @@ unsafe fn fwd_word(h: &TextObjectHost, mut count: i32, bigword: bool, eol: bool)
             // Go one char past end of current word (if any)
             if sclass != 0 {
                 while cls(h) == sclass {
-                    i = (h.inc_cursor)();
+                    i = inc_cursor();
                     if i == -1 || (i >= 1 && eol && count == 0) {
                         return OK;
                     }
@@ -458,7 +472,7 @@ unsafe fn fwd_word(h: &TextObjectHost, mut count: i32, bigword: bool, eol: bool)
                     break;
                 }
 
-                i = (h.inc_cursor)();
+                i = inc_cursor();
                 if i == -1 || (i >= 1 && eol && count == 0) {
                     return OK;
                 }
@@ -490,7 +504,7 @@ unsafe fn bck_word(h: &TextObjectHost, mut count: i32, bigword: bool, mut stop: 
                 (*cursor(h)).col = 0;
             }
             let sclass = cls(h); // starting class
-            if (h.dec_cursor)() == -1 {
+            if dec_cursor() == -1 {
                 // started at start of file
                 return FAIL;
             }
@@ -503,7 +517,7 @@ unsafe fn bck_word(h: &TextObjectHost, mut count: i32, bigword: bool, mut stop: 
                         if (*cursor(h)).col == 0 && line_empty(h, (*cursor(h)).line) {
                             break 'finished;
                         }
-                        if (h.dec_cursor)() == -1 {
+                        if dec_cursor() == -1 {
                             // hit start of file, stop here
                             return OK;
                         }
@@ -516,7 +530,7 @@ unsafe fn bck_word(h: &TextObjectHost, mut count: i32, bigword: bool, mut stop: 
                     }
                 }
 
-                (h.inc_cursor)(); // overshot - forward one
+                inc_cursor(); // overshot - forward one
             }
             stop = false;
         }
@@ -563,7 +577,7 @@ unsafe fn end_word(
                 (h.coladvance_max)();
             }
             let sclass = cls(h); // starting class
-            if (h.inc_cursor)() == -1 {
+            if inc_cursor() == -1 {
                 return FAIL;
             }
 
@@ -582,7 +596,7 @@ unsafe fn end_word(
                         if empty && (*cursor(h)).col == 0 && line_empty(h, (*cursor(h)).line) {
                             break 'finished;
                         }
-                        if (h.inc_cursor)() == -1 {
+                        if inc_cursor() == -1 {
                             // hit end of file, stop here
                             return FAIL;
                         }
@@ -594,7 +608,7 @@ unsafe fn end_word(
                         return FAIL;
                     }
                 }
-                (h.dec_cursor)(); // overshot - one char backward
+                dec_cursor(); // overshot - one char backward
             }
             stop = false; // we move only one word less
         }
@@ -616,7 +630,7 @@ unsafe fn bckend_word(h: &TextObjectHost, mut count: i32, bigword: bool, eol: bo
             }
             let mut i: i32;
             let sclass = cls(h); // starting class
-            i = (h.dec_cursor)();
+            i = dec_cursor();
             if i == -1 {
                 return FAIL;
             }
@@ -627,7 +641,7 @@ unsafe fn bckend_word(h: &TextObjectHost, mut count: i32, bigword: bool, eol: bo
             // Move backward to before the start of this word.
             if sclass != 0 {
                 while cls(h) == sclass {
-                    i = (h.dec_cursor)();
+                    i = dec_cursor();
                     if i == -1 || (eol && i == 1) {
                         return OK;
                     }
@@ -639,7 +653,7 @@ unsafe fn bckend_word(h: &TextObjectHost, mut count: i32, bigword: bool, eol: bo
                 if (*cursor(h)).col == 0 && line_empty(h, (*cursor(h)).line) {
                     break;
                 }
-                i = (h.dec_cursor)();
+                i = dec_cursor();
                 if i == -1 || (eol && i == 1) {
                     return OK;
                 }
@@ -657,9 +671,9 @@ unsafe fn skip_chars(h: &TextObjectHost, cclass: i32, dir: i32) -> bool {
     unsafe {
         while cls(h) == cclass {
             let moved = if dir == FORWARD {
-                (h.inc_cursor)()
+                inc_cursor()
             } else {
-                (h.dec_cursor)()
+                dec_cursor()
             };
             if moved == -1 {
                 return true;
