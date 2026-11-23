@@ -166,7 +166,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_uniquefy(
         }
         reovim_xfree(current.cast(), alloc);
         reovim_ga_clear_strings(wild.arrays, &mut dirs);
-        (options.completion_free_regex)(m.prog);
+        options.completion_free_regex(m.prog);
         if sort {
             reovim_ga_remove_duplicate_strings(wild.arrays, gap);
         }

@@ -844,10 +844,10 @@ unsafe fn show_external(
             position: 0,
             size: 0,
         };
-        let mut items = (options.cmdline_arena_array)(&mut arena, size as usize);
+        let mut items = options.cmdline_arena_array(&mut arena, size as usize);
         for i in 0..size {
             let entry = &*array.add(i as usize);
-            let mut fields = (options.cmdline_arena_array)(&mut arena, 4);
+            let mut fields = options.cmdline_arena_array(&mut arena, 4);
             for (j, text) in [entry.text, entry.kind, entry.extra, entry.info]
                 .into_iter()
                 .enumerate()
@@ -881,8 +881,8 @@ unsafe fn show_external(
             col as i64,
             (*h.state).anchor_grid as i64,
         );
-        let memory = (options.cmdline_arena_finish)(&mut arena);
-        (options.cmdline_arena_free)(memory);
+        let memory = options.cmdline_arena_finish(&mut arena);
+        options.cmdline_arena_free(memory);
     }
 }
 unsafe fn display(
@@ -1153,10 +1153,10 @@ unsafe fn preview_text(
         *h.textlock = saved_lock;
         if error.kind != -1 {
             crate::message::reovim_emsg(error.message, (*h.screen).messages);
-            (options.clear_error)(&mut error);
+            options.clear_error(&mut error);
         }
-        let memory = (options.cmdline_arena_finish)(&mut arena);
-        (options.cmdline_arena_free)(memory);
+        let memory = options.cmdline_arena_finish(&mut arena);
+        options.cmdline_arena_free(memory);
         (h.free_array)(replacement);
         modifiable.write(0);
     }
@@ -1737,7 +1737,7 @@ unsafe fn redraw(h: &Host, config: *mut c_void) {
                 if error.kind != -1 {
                     crate::message::reovim_emsg(error.message, (*h.screen).messages);
                 }
-                (options.clear_error)(&mut error);
+                options.clear_error(&mut error);
                 return;
             }
             if equal(*options.popup_border, *h.border_names.add(3)) {
@@ -1784,7 +1784,7 @@ unsafe fn redraw(h: &Host, config: *mut c_void) {
                 }
                 attrs.add(i).write(attr);
             }
-            (options.clear_error)(&mut error);
+            options.clear_error(&mut error);
             if (*s).scrollbar != 0 {
                 border_char = grid::reovim_grid_schar_from_str(
                     config

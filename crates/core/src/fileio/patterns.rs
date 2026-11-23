@@ -190,7 +190,7 @@ impl PatternHost {
                     reovim_vim_regexec_string(&mut m, tail, 0, false, regex)
                 };
             if prog.is_null() {
-                (options.completion_free_regex)(m.prog);
+                options.completion_free_regex(m.prog);
             } else {
                 *prog = m.prog;
             }

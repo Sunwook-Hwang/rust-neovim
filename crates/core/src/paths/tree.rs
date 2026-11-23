@@ -257,7 +257,7 @@ impl Expansion<'_> {
                 reovim_xfree(dir, resolve.allocation);
             }
             reovim_xfree(buf.cast(), resolve.allocation);
-            (options.completion_free_regex)(m.prog);
+            options.completion_free_regex(m.prog);
             let count = ((*self.gap).len - before) as usize;
             if count > 0 && !expand.interrupted.read_volatile() {
                 (self.host.sort)(

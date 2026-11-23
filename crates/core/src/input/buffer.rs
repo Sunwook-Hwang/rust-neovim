@@ -1470,7 +1470,7 @@ export!(reovim_paste_repeat,(count:i32)->(),h,{
     let text=crate::decoration::ApiString{data:line.data,size:line.len as usize};let mut arena=crate::ui::Arena{current_block:ptr::null_mut(),position:0,size:0};
     let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
     for _ in 0..count {if aborted {break;}(h.paste)(text,&mut arena,&mut error);aborted=error.kind!= -1;}
-    h.clear_error(&mut error);let options=&*(*h.completion).options;let memory=(options.cmdline_arena_finish)(&mut arena);(options.cmdline_arena_free)(memory);crate::garray::reovim_ga_clear(arrays,&mut line);
+    h.clear_error(&mut error);let options=&*(*h.completion).options;let memory=options.cmdline_arena_finish(&mut arena);options.cmdline_arena_free(memory);crate::garray::reovim_ga_clear(arrays,&mut line);
 });
 export!(reovim_inchar,(buffer:*mut u8,maximum:i32,wait:isize)->i32,h,{
     let mut length=0;let mut escape=false;let change=(*h.type_buffer).changed;

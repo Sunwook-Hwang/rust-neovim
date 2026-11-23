@@ -1336,7 +1336,7 @@ export!(reovim_ExpandMappings,(pattern:*mut u8,expression:*mut crate::regex::Mat
     *count=0;*matches=ptr::null_mut();
     let mut array=GArray {len:0,maxlen:0,itemsize:if fuzzy {core::mem::size_of::<FuzzyString>()} else {core::mem::size_of::<*mut u8>()} as i32,growsize:3,data:ptr::null_mut()};
     let score=|text:*mut u8| {
-        if fuzzy {(options.fuzzy_string_match)(text,pattern)}
+        if fuzzy {options.fuzzy_string_match(text,pattern)}
         else if crate::regex::reovim_vim_regexec_string(expression,text,0,false,options.regex) {0}
         else {i32::MIN}
     };
@@ -1372,7 +1372,7 @@ export!(reovim_ExpandMappings,(pattern:*mut u8,expression:*mut crate::regex::Mat
         }
     }
     if array.len==0 {return 0;}
-    if fuzzy {(options.fuzzy_string_convert)(array.data.cast(),matches,array.len,false);}
+    if fuzzy {options.fuzzy_string_convert(array.data.cast(),matches,array.len,false);}
     else {*matches=array.data.cast();}
     let mut result=array.len;
     if result>1 {
@@ -1425,9 +1425,9 @@ unsafe fn put_pair(dict: &mut ApiDict, key: &CStr, value: ApiObject) {
     }
 }
 export!(reovim_mapblock_fill_dict,(entry:*const MapBlock,alternate:*const u8,buffer:i32,abbreviation:bool,compatible:bool,arena:*mut crate::ui::Arena)->ApiDict,h,{
-    let mut dict=((*h.options).arena_dict)(arena.cast(),20);
+    let mut dict=(*h.options).arena_dict(arena.cast(),20);
     let lhs=h.special_arena((*entry).keys,compatible,!compatible,arena);
-    let mode=((*h.options).cmdline_arena_alloc)(arena,7,false);reovim_map_mode_to_chars((*entry).mode,mode,h);
+    let mode=(*h.options).cmdline_arena_alloc(arena,7,false);reovim_map_mode_to_chars((*entry).mode,mode,h);
     let noremap=if !compatible && (*entry).noremap== -2 {2} else {i64::from((*entry).noremap!=0)};
     if (*entry).lua_reference!= -2 {put_pair(&mut dict,c"callback",ApiObject{kind:7,data:ApiData{integer:h.retain_lua((*entry).lua_reference) as i64}});}
     else {put_pair(&mut dict,c"rhs",api_text(if compatible {(*entry).original} else {h.special_arena((*entry).text,false,true,arena)}));}
@@ -1480,7 +1480,7 @@ export!(reovim_get_maparg,(arguments:*mut Value,result:*mut Value,exact:i32)->()
     } else if !entry.is_null() && (!right.is_null() || lua!= -2) {
         let mut arena=crate::ui::Arena{current_block:ptr::null_mut(),position:0,size:0};
         let dict=reovim_mapblock_fill_dict(entry,if simplified {left} else {ptr::null_mut()},local,abbreviation,true,&mut arena,h);
-        (h.dict_to_value)(dict,result);let memory=((*h.options).cmdline_arena_finish)(&mut arena);((*h.options).cmdline_arena_free)(memory);
+        (h.dict_to_value)(dict,result);let memory=(*h.options).cmdline_arena_finish(&mut arena);(*h.options).cmdline_arena_free(memory);
     } else {crate::value::reovim_tv_dict_alloc_ret(values,result);}
     (*h.input).free(allocation.cast());(*h.input).free(alternate.cast());
 });
@@ -1502,7 +1502,7 @@ export!(reovim_f_maplist,(arguments:*mut Value,result:*mut Value,_data:super::Hi
                     let dict=reovim_mapblock_fill_dict(entry,if simplified {allocation} else {ptr::null_mut()},local,abbreviation,true,&mut arena,h);
                     let mut value=Value{kind:0,lock:0,data:Payload{pointer:ptr::null_mut()}};(h.dict_to_value)(dict,&mut value);assert_eq!(value.kind,5);
                     crate::value::reovim_tv_list_append_dict(values,(*result).data.list,value.data.dict);
-                    let memory=((*h.options).cmdline_arena_finish)(&mut arena);((*h.options).cmdline_arena_free)(memory);(*h.input).free(allocation.cast());
+                    let memory=(*h.options).cmdline_arena_finish(&mut arena);(*h.options).cmdline_arena_free(memory);(*h.input).free(allocation.cast());
                 }
                 entry=(*entry).next;
             }
@@ -1528,7 +1528,7 @@ export!(reovim_keymap_array,(mode:ApiString,buffer:*mut c_void,arena:*mut crate:
             entry=(*entry).next;
         }
     }
-    let count=entries.len as usize;let items=((*h.options).cmdline_arena_alloc)(arena,count*core::mem::size_of::<ApiObject>(),true).cast::<ApiObject>();
+    let count=entries.len as usize;let items=(*h.options).cmdline_arena_alloc(arena,count*core::mem::size_of::<ApiObject>(),true).cast::<ApiObject>();
     if count>0 {ptr::copy_nonoverlapping(entries.data.cast::<ApiObject>(),items,count);}
     crate::garray::reovim_ga_clear(h.arrays,&mut entries);ApiArray{size:count,capacity:count,items}
 });

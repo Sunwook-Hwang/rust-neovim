@@ -346,10 +346,10 @@ mod ident;
 mod prefixes;
 mod replace;
 mod screen_motion;
-mod scrollbind;
+pub(crate) mod scrollbind;
 pub(crate) use scrollbind::reovim_check_scrollbind;
 mod showcmd;
-mod state;
+pub(crate) mod state;
 mod visual_commands;
 
 /// Position of a mark or the cursor; the next batches use it.

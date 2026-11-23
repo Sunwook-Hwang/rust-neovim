@@ -1439,7 +1439,7 @@ export!(reovim_set_fuzzy_score,()->(),h,{
     let mut entry= *h.first;
     loop {
         if use_leader {pattern=(*reovim_get_leader_for_startcol(entry,true,h)).data;}
-        (*entry).score=((*h.options).fuzzy_string_match)((*entry).text.data,pattern);
+        (*entry).score=(*h.options).fuzzy_string_match((*entry).text.data,pattern);
         entry=(*entry).next;if entry.is_null() || entry== *h.first {break;}
     }
 });

@@ -266,7 +266,7 @@ unsafe fn styles(h: &Host, arena: *mut c_void) -> ApiArray {
         for i in 0..18 {
             let p = h.table.add(i);
             let mut d =
-                ((*h.options).arena_dict)(arena, 3 + if (*p).used_for & 2 != 0 { 9 } else { 0 });
+                (*h.options).arena_dict(arena, 3 + if (*p).used_for & 2 != 0 { 9 } else { 0 });
             put(&mut d, c"name", string((*p).full_name));
             put(&mut d, c"short_name", string((*p).name));
             if (*p).used_for & 1 != 0 {

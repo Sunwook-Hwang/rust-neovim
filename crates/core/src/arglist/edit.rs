@@ -117,7 +117,7 @@ unsafe extern "C-unwind" fn reovim_arglist_delete_patterns(gap: *mut GArray, h: 
                     j += 1;
                 }
             }
-            (options.completion_free_regex)(m.prog);
+            options.completion_free_regex(m.prog);
             reovim_xfree(pat.cast(), h.allocation);
             if !found {
                 (h.no_match)(name);

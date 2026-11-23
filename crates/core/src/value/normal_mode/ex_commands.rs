@@ -136,7 +136,7 @@ pub(super) unsafe fn nv_gotofile(h: &NormalHost, cap: *mut Command) {
             clearop(h, oa.cast());
             return;
         }
-        if ((*m.options).buffer_is_changed)()
+        if (*m.options).buffer_is_changed()
             && load::<i32>(*h.current_buf, h.buf_nwindows) <= 1
             && !(h.hide_buffer)(*h.current_buf)
         {
