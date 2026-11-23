@@ -10,58 +10,53 @@ use core::{
     ptr,
 };
 
-const CAPS: usize = 49;
-const STANDARD: usize = 41;
-const KEYS: usize = 16;
-const FKEYS: usize = 63;
-type Text = *const c_char;
+pub(super) const CAPS: usize = 49;
+pub(super) const STANDARD: usize = 41;
+pub(super) const KEYS: usize = 16;
+pub(super) const FKEYS: usize = 63;
+pub(super) type Text = *const c_char;
 
 #[repr(C)]
 pub(crate) struct Entry {
     pub(crate) bce: bool,
-    rgb: bool,
+    pub(super) rgb: bool,
     pub(crate) underline: bool,
     pub(crate) max_colors: i32,
-    lines: i32,
-    columns: i32,
-    caps: [Text; CAPS],
-    keys: [[Text; 2]; KEYS],
-    fkeys: [Text; FKEYS],
+    pub(super) lines: i32,
+    pub(super) columns: i32,
+    pub(super) caps: [Text; CAPS],
+    pub(super) keys: [[Text; 2]; KEYS],
+    pub(super) fkeys: [Text; FKEYS],
 }
 #[repr(C)]
-struct Builtin {
-    name: Text,
-    entry: *const Entry,
+pub(super) struct Builtin {
+    pub(super) name: Text,
+    pub(super) entry: *const Entry,
 }
 #[repr(C)]
-struct Database {
-    open: unsafe extern "C" fn(Text) -> *mut c_void,
-    destroy: unsafe extern "C" fn(*mut c_void),
-    get_bool: unsafe extern "C" fn(*const c_void, i32) -> i32,
-    get_num: unsafe extern "C" fn(*const c_void, i32) -> i32,
-    get_str: unsafe extern "C" fn(*const c_void, i32) -> Text,
-    ext_bool_count: unsafe extern "C" fn(*const c_void) -> usize,
-    ext_bool_name: unsafe extern "C" fn(*const c_void, usize) -> Text,
-    ext_str_count: unsafe extern "C" fn(*const c_void) -> usize,
-    ext_str_name: unsafe extern "C" fn(*const c_void, usize) -> Text,
-    ext_str: unsafe extern "C" fn(*const c_void, usize) -> Text,
-    bce: i32,
-    max_colors: i32,
-    lines: i32,
-    columns: i32,
-    no_shift: i32,
-    caps: [i32; STANDARD],
-    keys: [[i32; 2]; KEYS],
-    fkeys: [i32; FKEYS],
-    ext_names: [Text; CAPS - STANDARD],
+pub(super) struct Database {
+    pub(super) open: unsafe extern "C" fn(Text) -> *mut c_void,
+    pub(super) destroy: unsafe extern "C" fn(*mut c_void),
+    pub(super) get_bool: unsafe extern "C" fn(*const c_void, i32) -> i32,
+    pub(super) get_num: unsafe extern "C" fn(*const c_void, i32) -> i32,
+    pub(super) get_str: unsafe extern "C" fn(*const c_void, i32) -> Text,
+    pub(super) ext_bool_count: unsafe extern "C" fn(*const c_void) -> usize,
+    pub(super) ext_bool_name: unsafe extern "C" fn(*const c_void, usize) -> Text,
+    pub(super) ext_str_count: unsafe extern "C" fn(*const c_void) -> usize,
+    pub(super) ext_str_name: unsafe extern "C" fn(*const c_void, usize) -> Text,
+    pub(super) ext_str: unsafe extern "C" fn(*const c_void, usize) -> Text,
+    pub(super) bce: i32,
+    pub(super) max_colors: i32,
+    pub(super) lines: i32,
+    pub(super) columns: i32,
+    pub(super) no_shift: i32,
+    pub(super) caps: [i32; STANDARD],
+    pub(super) keys: [[i32; 2]; KEYS],
+    pub(super) fkeys: [i32; FKEYS],
+    pub(super) ext_names: [Text; CAPS - STANDARD],
 }
 
 unsafe extern "C" {
-    static reovim_ti_builtins: [Builtin; 16];
-    static reovim_ti_database: *const Database;
-    static reovim_ti_cap_names: [Text; CAPS];
-    static reovim_ti_key_names: [Text; KEYS];
-    static reovim_ti_fkey_names: [Text; FKEYS];
     static reovim_text_host: TextHost;
     fn kv_do_printf(builder: *mut Builder, format: Text, ...) -> i32;
 }
@@ -126,7 +121,7 @@ pub(crate) unsafe extern "C" fn terminfo_from_builtin(
             _ if family(term, b"gnome") => b"vte",
             _ => term,
         };
-        let selected = reovim_ti_builtins
+        let selected = super::retired::reovim_ti_builtins
             .iter()
             .find(|e| {
                 let name = CStr::from_ptr(e.name).to_bytes();
@@ -136,7 +131,7 @@ pub(crate) unsafe extern "C" fn terminfo_from_builtin(
                     family(term, name)
                 }
             })
-            .unwrap_or(&reovim_ti_builtins[0]);
+            .unwrap_or(&super::retired::reovim_ti_builtins[0]);
         *termname = selected.name;
         selected.entry
     }
@@ -149,7 +144,7 @@ pub(crate) unsafe extern "C" fn terminfo_from_database(
     arena: *mut Arena,
 ) -> bool {
     unsafe {
-        let Some(db) = reovim_ti_database.as_ref() else {
+        let Some(db) = super::retired::reovim_ti_database.0.as_ref() else {
             return false;
         };
         let term = (db.open)(name);
@@ -249,17 +244,29 @@ pub(crate) unsafe extern "C" fn terminfo_info_msg(
         };
         for (i, &cap) in ti.caps.iter().enumerate() {
             if !cap.is_null() {
-                kv_do_printf(out, c"  %-31s = ".as_ptr(), reovim_ti_cap_names[i]);
+                kv_do_printf(
+                    out,
+                    c"  %-31s = ".as_ptr(),
+                    super::retired::reovim_ti_cap_names[i].0,
+                );
                 translate(cap);
                 kv_do_printf(out, c"\n".as_ptr());
             }
         }
         for (i, &[key, shift]) in ti.keys.iter().enumerate().skip(1) {
             if !key.is_null() {
-                kv_do_printf(out, c"  key_%-27s = ".as_ptr(), reovim_ti_key_names[i]);
+                kv_do_printf(
+                    out,
+                    c"  key_%-27s = ".as_ptr(),
+                    super::retired::reovim_ti_key_names[i].0,
+                );
                 translate(key);
                 if !shift.is_null() {
-                    kv_do_printf(out, c", key_s%s = ".as_ptr(), reovim_ti_key_names[i]);
+                    kv_do_printf(
+                        out,
+                        c", key_s%s = ".as_ptr(),
+                        super::retired::reovim_ti_key_names[i].0,
+                    );
                     translate(shift);
                 }
                 kv_do_printf(out, c"\n".as_ptr());
@@ -267,7 +274,11 @@ pub(crate) unsafe extern "C" fn terminfo_info_msg(
         }
         for (i, &key) in ti.fkeys.iter().enumerate().skip(1) {
             if !key.is_null() {
-                kv_do_printf(out, c"  key_%-27s = ".as_ptr(), reovim_ti_fkey_names[i]);
+                kv_do_printf(
+                    out,
+                    c"  key_%-27s = ".as_ptr(),
+                    super::retired::reovim_ti_fkey_names[i].0,
+                );
                 translate(key);
                 kv_do_printf(out, c"\n".as_ptr());
             }

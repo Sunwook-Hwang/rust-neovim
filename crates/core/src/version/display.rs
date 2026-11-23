@@ -27,11 +27,7 @@ unsafe extern "C" {
     fn snprintf(dst: *mut u8, size: usize, fmt: *const u8, ...) -> i32;
 }
 
-unsafe extern "C-unwind" {
-    fn list_version();
-    fn list_lua_version();
-    fn intro_message(colon: bool);
-}
+use super::retired::{intro_message, list_lua_version, list_version};
 
 unsafe fn msg_ext_set_kind(kind: *const u8) {
     unsafe { reovim_msg_ext_set_kind(kind, message_host()) }
@@ -48,7 +44,6 @@ fn text(s: &CStr) -> *const u8 {
 
 /// # Safety
 /// `s` points to an editor string that lives across message output.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_version_msg_wrap(s: *const u8, wrap: bool) {
     unsafe {
         let width = vim_strsize(s) + if wrap { 2 } else { 0 };
@@ -73,7 +68,6 @@ unsafe fn version_msg(s: *const u8) {
 
 /// # Safety
 /// The array has `size` live strings or a null sentinel for negative sizes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_list_in_columns(
     items: *const *const u8,
     size: i32,
@@ -141,7 +135,6 @@ pub unsafe extern "C-unwind" fn reovim_list_in_columns(
 
 /// # Safety
 /// `args` is the NUL-terminated Ex argument and the extension is kUIMessages.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_version(args: *const u8, messages: i32) {
     unsafe {
         if *args == 0 {
@@ -155,20 +148,19 @@ pub unsafe extern "C-unwind" fn reovim_ex_version(args: *const u8, messages: i32
 
 #[repr(C)]
 pub struct VersionInfo {
-    long: *const u8,
-    build_type: *const u8,
-    versions: *const *const u8,
-    count: usize,
-    cflags: *const u8,
-    sys_vimrc: *const u8,
-    vim_dir: *const u8,
-    runtime_dir: *const u8,
-    translate: unsafe extern "C" fn(*const u8) -> *const u8,
+    pub(super) long: *const u8,
+    pub(super) build_type: *const u8,
+    pub(super) versions: *const *const u8,
+    pub(super) count: usize,
+    pub(super) cflags: *const u8,
+    pub(super) sys_vimrc: *const u8,
+    pub(super) vim_dir: *const u8,
+    pub(super) runtime_dir: *const u8,
+    pub(super) translate: unsafe extern "C" fn(*const u8) -> *const u8,
 }
 
 /// # Safety
 /// All version strings have static storage, `versions` holds `count` items.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_list_version(info: &VersionInfo) {
     unsafe {
         msg_ext_set_kind(text(c"list_cmd"));
@@ -217,7 +209,6 @@ pub unsafe extern "C-unwind" fn reovim_list_version(info: &VersionInfo) {
 /// # Safety
 /// The Lua service writes its result to the supplied native Object, whose
 /// owned reference is released after the synchronous message output.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_list_lua_version(
     result: *mut c_void,
     query: unsafe extern "C-unwind" fn(*const u8, usize, *mut c_void) -> *const u8,
@@ -232,7 +223,6 @@ pub unsafe extern "C-unwind" fn reovim_list_lua_version(
 
 /// # Safety
 /// Window and buffer are live editor objects and shortmess is a terminated option.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_may_show_intro(
     buf: *mut c_void,
     named: bool,
@@ -254,7 +244,6 @@ pub unsafe extern "C" fn reovim_may_show_intro(
 
 /// # Safety
 /// The screen and editor input subsystem are initialized.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_intro() {
     unsafe {
         screenclear();
@@ -265,19 +254,18 @@ pub unsafe extern "C-unwind" fn reovim_ex_intro() {
 
 #[repr(C)]
 pub struct IntroInfo {
-    lines: *const *const u8,
-    count: usize,
-    laststatus: i64,
-    frame_height: i32,
-    major: *const u8,
-    minor: *const u8,
-    translate: unsafe extern "C" fn(*const u8) -> *const u8,
-    line: unsafe extern "C" fn(i32, *const u8, bool, bool),
+    pub(super) lines: *const *const u8,
+    pub(super) count: usize,
+    pub(super) laststatus: i64,
+    pub(super) frame_height: i32,
+    pub(super) major: *const u8,
+    pub(super) minor: *const u8,
+    pub(super) translate: unsafe extern "C" fn(*const u8) -> *const u8,
+    pub(super) line: unsafe extern "C" fn(i32, *const u8, bool, bool),
 }
 
 /// # Safety
 /// The native message array and build strings stay live during grid rendering.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_intro_message(colon: bool, info: &IntroInfo) {
     unsafe {
         let available = if info.laststatus > 1 {
@@ -322,7 +310,6 @@ pub unsafe extern "C" fn reovim_intro_message(colon: bool, info: &IntroInfo) {
 /// # Safety
 /// A live screen grid and NUL-terminated translated message are supplied.
 /// Native UTF routines define character lengths, including combining marks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_do_intro_line(
     row: i32,
     msg: *const u8,

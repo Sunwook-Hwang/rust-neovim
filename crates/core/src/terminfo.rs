@@ -25,6 +25,7 @@
 // THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 pub(crate) mod entries;
+mod retired;
 
 use core::{
     ffi::{CStr, c_int, c_long, c_ulong},

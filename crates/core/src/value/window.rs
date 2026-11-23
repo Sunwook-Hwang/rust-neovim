@@ -3941,6 +3941,7 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
 
 mod direct;
 pub(crate) mod frame;
+pub(crate) mod retired;
 pub(crate) use frame::{
     reovim_buf_write, reovim_do_modelines, reovim_fileinfo, reovim_goto_tabpage_lastused,
     reovim_may_make_initial_scroll_size_snapshot, reovim_scroll_to_fraction,

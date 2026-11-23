@@ -1,4 +1,7 @@
 //! OS input buffers and polling keep native stream and event ownership.
+#[path = "os_retired.rs"]
+pub(crate) mod retired;
+
 use super::{buffer::BufferHost, state::StateHost};
 use core::{ffi::c_void, ptr};
 #[repr(C)]
@@ -223,6 +226,13 @@ macro_rules! export {
     ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
         /// # Safety
         /// Storage, streams and arguments obey the pinned native input contract.
+        pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const OsHost)->$ret {unsafe {let $h=&*host;$body}}
+    }
+}
+macro_rules! export_c {
+    ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
+        /// # Safety
+        /// Storage, streams and arguments obey the pinned native input contract.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const OsHost)->$ret {unsafe {let $h=&*host;$body}}
     }
@@ -262,7 +272,7 @@ unsafe fn breakcheck(h: &OsHost, threshold: i32) {
 export!(reovim_line_breakcheck,()->(),h,{breakcheck(h,1000);});
 export!(reovim_fast_breakcheck,()->(),h,{breakcheck(h,10000);});
 export!(reovim_veryfast_breakcheck,()->(),h,{breakcheck(h,100000);});
-export!(reovim_input_enqueue_raw,(data:*const u8,size:usize)->(),h,{
+export_c!(reovim_input_enqueue_raw,(data:*const u8,size:usize)->(),h,{
     if *h.read>h.buffer {let available=reovim_input_available(h);ptr::copy(*h.read,h.buffer,available);*h.read=h.buffer;*h.write=h.buffer.add(available);}
     let size=size.min(reovim_input_space(h));ptr::copy_nonoverlapping(data,*h.write,size);*h.write=(*h.write).add(size);
 });
@@ -277,7 +287,7 @@ export!(reovim_input_enqueue,(channel:u64,keys:crate::decoration::ApiString)->us
     }
     let consumed=text.offset_from(keys.data) as usize;reovim_process_ctrl_c(h);consumed
 });
-export!(reovim_check_multiclick,(code:i32,grid:i32,row:i32,column:i32,skip:*mut bool)->u8,h,{
+export_c!(reovim_check_multiclick,(code:i32,grid:i32,row:i32,column:i32,skip:*mut bool)->u8,h,{
     let range=h.mouse_ranges[2];if code>=range[0] && code<=range[1] {return 0;}
     let clicks=h.mouse_state;let stationary=(*clicks).grid==grid && (*clicks).column==column && (*clicks).row==row;
     if code==h.mouse_move {if stationary {*skip=true;return 0;}}
@@ -317,7 +327,7 @@ export!(reovim_inbuf_poll,(milliseconds:i32,events:*mut c_void)->i32,h,{
 export!(reovim_input_read_cb,(_stream:*mut c_void,bytes:*const u8,count:usize,_data:*mut c_void,eof:bool)->usize,h,{
     if eof {*h.eof=true;}debug_assert!(reovim_input_space(h)>=count);reovim_input_enqueue_raw(bytes,count,h);count
 });
-export!(reovim_process_ctrl_c,()->(),h,{
+export_c!(reovim_process_ctrl_c,()->(),h,{
     if !*h.interrupt_control_c {return;}
     let available=reovim_input_available(h);let mut index=available as isize-1;
     while index>=0 {
@@ -326,7 +336,7 @@ export!(reovim_process_ctrl_c,()->(),h,{
     }
     if *(*h.state).interrupted && index>0 {*h.read=(*h.read).offset(index);}
 });
-export!(reovim_push_event_key,(bytes:*mut u8,maximum:i32)->i32,h,{
+export_c!(reovim_push_event_key,(bytes:*mut u8,maximum:i32)->i32,h,{
     let mut count=0;loop {*bytes.add(count)=h.event_key[*h.event_index as usize];count+=1;*h.event_index=(*h.event_index+1)%3;if *h.event_index==0 || count>=maximum as usize {break;}}count as i32
 });
 export!(reovim_read_error_exit,()->!,h,{

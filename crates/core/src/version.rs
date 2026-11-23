@@ -2,6 +2,7 @@
 use core::ffi::{CStr, c_char, c_int};
 mod display;
 mod patchsets;
+pub(crate) mod retired;
 
 unsafe extern "C" {
     fn atoi(text: *const u8) -> c_int;
@@ -9,7 +10,6 @@ unsafe extern "C" {
 
 /// # Safety
 /// `version` points to a NUL-terminated feature name suffix.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_has_nvim_version(
     version: *const c_char,
     major: c_int,
@@ -29,18 +29,15 @@ pub unsafe extern "C" fn reovim_has_nvim_version(
     requested <= [major, minor, patch]
 }
 
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_min_vim_version() -> c_int {
     801
 }
 
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_highest_patch() -> c_int {
     let words = patchsets::V801;
     (64 * words.len() - 1) as c_int - words[words.len() - 1].leading_zeros() as c_int
 }
 
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_has_vim_patch(patch: c_int, version: c_int) -> bool {
     let words = match version {
         1..801 => return true,
