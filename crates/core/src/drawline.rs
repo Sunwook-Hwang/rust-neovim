@@ -1195,6 +1195,7 @@ pub unsafe extern "C" fn reovim_attr_has_line_deco(
     }
 }
 
+pub mod retired;
 pub mod winline;
 
 impl LineHost {

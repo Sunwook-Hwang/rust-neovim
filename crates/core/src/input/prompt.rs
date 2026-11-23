@@ -8,6 +8,7 @@ use crate::{
     options::OptionHost,
 };
 use core::{ffi::c_void, ptr};
+mod retired;
 #[repr(C)]
 pub struct PromptHost {
     pub buffers: *const BufferHost,
@@ -98,7 +99,7 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8, host: *const Prom
                 }
             }
         }
-        *h.wait_return = *h.scrolled != 0;
+        *h.wait_return = *(*(*(*h.buffers).input).messages).scrolled != 0;
         *h.no_wait -= 1;
         *mode = saved;
         h.set_mouse();
@@ -175,7 +176,7 @@ pub unsafe extern "C" fn reovim_get_keystroke(events: *mut c_void, host: *const 
                 }
                 break key;
             }
-            if *h.byte_lengths.add(first as usize) as i32 > length {
+            if crate::utf8::lead_length(first as u8) as i32 > length {
                 continue;
             }
             *bytes.add(if length >= capacity {
@@ -204,10 +205,11 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
         let h = &*host;
         let b = &*h.buffers;
         let mut result = if one_key { 27 } else { 0 };
-        let saved = if (*h.keep_message).is_null() {
+        let messages = (*b.input).messages;
+        let saved = if (*(*messages).kept).is_null() {
             ptr::null_mut()
         } else {
-            allocation::reovim_xstrdup(*h.keep_message, h.allocation)
+            allocation::reovim_xstrdup(*(*messages).kept, h.allocation)
         };
         if prompt.is_null() {
             prompt = (h.translate)(if mouse_used.is_null() {
@@ -247,7 +249,7 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             allocation::reovim_xfree(response.cast(), h.allocation);
         }
         if !saved.is_null() {
-            h.keep(saved, *h.keep_highlight);
+            h.keep(saved, *(*messages).kept_highlight);
             allocation::reovim_xfree(saved.cast(), h.allocation);
         }
         result

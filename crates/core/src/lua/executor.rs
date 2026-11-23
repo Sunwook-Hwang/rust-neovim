@@ -2591,3 +2591,5 @@ pub(crate) unsafe fn nlua_pcall(state: *mut State, nargs: i32, nresults: i32) ->
 pub(crate) unsafe fn nlua_run_script(args: *mut *mut u8, count: i32, arg0: i32) -> ! {
     unsafe { reovim_lua_run_script(args, count, arg0, crate::host_tables::lua_runtime()) }
 }
+#[path = "executor_retired.rs"]
+mod retired;

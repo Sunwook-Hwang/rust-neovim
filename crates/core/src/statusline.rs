@@ -2572,4 +2572,4 @@ impl StatusHost {
     }
 }
 
-mod retired;
+pub(crate) mod retired;
