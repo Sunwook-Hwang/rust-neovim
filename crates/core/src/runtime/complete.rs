@@ -122,8 +122,7 @@ unsafe fn runtime_matches(
     }
     output
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_expand_rt_dir(
+pub(super) unsafe extern "C" fn reovim_expand_rt_dir(
     pat: *const u8,
     flags: i32,
     count: *mut i32,
@@ -135,8 +134,7 @@ unsafe extern "C" fn reovim_expand_rt_dir(
         finish(output, count, files)
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_expand_runtime_cmd(
+pub(super) unsafe extern "C" fn reovim_expand_runtime_cmd(
     pat: *const u8,
     flags: i32,
     count: *mut i32,
@@ -163,8 +161,7 @@ unsafe extern "C" fn reovim_expand_runtime_cmd(
         finish(output, count, files)
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_expand_packadd_dir(
+pub(super) unsafe extern "C" fn reovim_expand_packadd_dir(
     pat: *const u8,
     count: *mut i32,
     files: *mut *mut *mut u8,

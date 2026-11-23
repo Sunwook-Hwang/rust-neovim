@@ -14,13 +14,14 @@ mod read_report;
 mod read_stream;
 mod read_support;
 mod reload;
+mod retired;
+pub(crate) use retired::{c_modname, c_vim_rename};
 pub(crate) mod stdio;
 mod timestamps;
 
 pub(crate) use read::{lifecycle_host, temp_host};
 pub(crate) use stdio::vim_fgets;
 
-#[unsafe(no_mangle)]
 extern "C" fn reovim_fileio_time_differs(
     sec: i64,
     ns: i64,
@@ -31,7 +32,6 @@ extern "C" fn reovim_fileio_time_differs(
     ns != mtime_ns || sec.abs_diff(mtime) > slop
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_fileio_store_metadata(
     sec: *mut i64,
     ns: *mut i64,
@@ -50,7 +50,6 @@ unsafe extern "C" fn reovim_fileio_store_metadata(
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_fileio_adjust_write_line(line: *mut i32, offset: i32) {
     unsafe {
         if *line != 0 {

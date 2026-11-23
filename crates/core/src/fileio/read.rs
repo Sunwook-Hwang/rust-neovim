@@ -33,7 +33,6 @@ use core::{
     ptr,
 };
 unsafe extern "C" {
-    pub(super) static reovim_file_input_host: Host;
     pub(super) static reovim_storage_change_host: ChangeHost;
     static reovim_storage_lifecycle_host: LifecycleHost;
     #[cfg_attr(windows, link_name = "_close")]
@@ -45,30 +44,30 @@ pub(crate) unsafe fn lifecycle_host() -> *const LifecycleHost {
 }
 
 pub(crate) unsafe fn temp_host() -> *const crate::filesystem::tempdir::TempHost {
-    unsafe { (*(*reovim_file_input_host.stream).read).temp }
+    unsafe { (*(*super::retired::input_host().stream).read).temp }
 }
 pub(super) use crate::shada::reovim_check_marks_read as check_marks_read;
 #[repr(C)]
 pub(super) struct Host {
     pub(super) stream: *const StreamHost,
     pub(super) messages: *const MessageHost,
-    paths: *const NativePathHost,
+    pub(super) paths: *const NativePathHost,
     pub(super) stdin_fd: *const i32,
     pub(super) recovery: *const bool,
     pub(super) cmod: *const i32,
-    maxpath: usize,
-    time: usize,
-    nsec: usize,
-    original_size: usize,
-    mode: usize,
+    pub(super) maxpath: usize,
+    pub(super) time: usize,
+    pub(super) nsec: usize,
+    pub(super) original_size: usize,
+    pub(super) mode: usize,
     pub(super) deleted: [usize; 4],
     pub(super) events: [i32; 11],
     pub(super) encoding_id: i32,
-    not_found: i32,
-    too_big: i32,
-    overflow: i32,
+    pub(super) not_found: i32,
+    pub(super) too_big: i32,
+    pub(super) overflow: i32,
     pub(super) redraw: i32,
-    kind: unsafe extern "C" fn(i32) -> i32,
+    pub(super) kind: unsafe extern "C" fn(i32) -> i32,
     pub(super) translate: unsafe extern "C" fn(i32) -> *const u8,
     pub(super) cloexec: unsafe extern "C" fn(i32) -> i32,
     pub(super) restore_stdin: unsafe extern "C" fn(),
@@ -450,7 +449,6 @@ impl Reader<'_> {
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C-unwind" fn reovim_fileio_read(
     name: *mut u8,
     short: *mut u8,
@@ -462,7 +460,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_fileio_read(
     silent: bool,
 ) -> i32 {
     unsafe {
-        let h = &reovim_file_input_host;
+        let h = super::retired::input_host();
         let stream = &*h.stream;
         let i = Input {
             name,

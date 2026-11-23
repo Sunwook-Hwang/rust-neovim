@@ -13,7 +13,6 @@ static mut LOADED: GArray = GArray {
     growsize: 4,
     data: ptr::null_mut(),
 };
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_autoload_name(name: *const u8, len: usize) -> *mut u8 {
     unsafe {
         let name = slice::from_raw_parts(name, len);
@@ -30,8 +29,11 @@ pub(crate) unsafe extern "C" fn reovim_autoload_name(name: *const u8, len: usize
         xmemdupz(path.as_ptr().cast(), path.len()).cast()
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_script_autoload(name: *const u8, len: usize, reload: bool) -> bool {
+pub(super) unsafe extern "C" fn reovim_script_autoload(
+    name: *const u8,
+    len: usize,
+    reload: bool,
+) -> bool {
     unsafe {
         if !matches!(
             slice::from_raw_parts(name, len)
@@ -61,7 +63,6 @@ unsafe extern "C" fn reovim_script_autoload(name: *const u8, len: usize, reload:
         ok
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_free_autoload_scriptnames() {
     unsafe {
         ga_clear_strings(&raw mut LOADED);

@@ -17,18 +17,17 @@ use core::{
 };
 
 #[repr(C)]
-struct NameHost {
-    paths: *const NativePathHost,
-    windows: *const WindowHost,
-    memory_files: *const MemfileHost,
-    mbyte: *const MbyteHost,
-    screen: *const ScreenHost,
-    allocation: *const AllocationHost,
-    maxpath: usize,
-    basename_len: usize,
+pub(super) struct NameHost {
+    pub(super) paths: *const NativePathHost,
+    pub(super) windows: *const WindowHost,
+    pub(super) memory_files: *const MemfileHost,
+    pub(super) mbyte: *const MbyteHost,
+    pub(super) screen: *const ScreenHost,
+    pub(super) allocation: *const AllocationHost,
+    pub(super) maxpath: usize,
+    pub(super) basename_len: usize,
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_fileio_is_dev_fd(name: *const u8) -> bool {
     unsafe {
         CStr::from_ptr(name.cast())
@@ -57,8 +56,12 @@ pub(crate) unsafe extern "C" fn reovim_fileio_forward_slash(mut name: *mut u8) {
 }
 
 impl NameHost {
-    #[unsafe(export_name = "reovim_fileio_shorten_name")]
-    unsafe extern "C-unwind" fn shorten(&self, buf: *mut c_void, dir: *mut u8, force: i32) {
+    pub(super) unsafe extern "C-unwind" fn shorten(
+        &self,
+        buf: *mut c_void,
+        dir: *mut u8,
+        force: i32,
+    ) {
         unsafe {
             let w = &*self.windows;
             let paths = &*self.paths;
@@ -85,9 +88,7 @@ impl NameHost {
             }
         }
     }
-
-    #[unsafe(export_name = "reovim_fileio_shorten_buffers")]
-    unsafe extern "C-unwind" fn shorten_all(&self, force: i32, dir: *mut u8) {
+    pub(super) unsafe extern "C-unwind" fn shorten_all(&self, force: i32, dir: *mut u8) {
         unsafe {
             let w = &*self.windows;
             (*self.paths).cwd(dir, self.maxpath);
@@ -104,9 +105,7 @@ impl NameHost {
             *w.redraw_tabline = true;
         }
     }
-
-    #[unsafe(export_name = "reovim_fileio_modname")]
-    unsafe extern "C" fn modname(
+    pub(super) unsafe extern "C" fn modname(
         &self,
         name: *const u8,
         extension: *const u8,

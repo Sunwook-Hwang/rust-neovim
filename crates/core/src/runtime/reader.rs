@@ -1,8 +1,5 @@
 //! Physical and continued Vimscript lines from a FILE or a buffer/string source cookie.
-use super::{
-    StackEntry, exestack,
-    lines::{reovim_concat_continued_line, reovim_runtime_cookie},
-};
+use super::{StackEntry, exestack, lines::reovim_concat_continued_line};
 use crate::{
     garray::{GArray, ga_append, ga_concat, ga_free, ga_grow},
     input::os::{OsHost, reovim_line_breakcheck},
@@ -17,19 +14,18 @@ use core::{
 };
 
 #[repr(C)]
-struct Reader {
-    file: usize,
-    next: usize,
-    name: usize,
-    conversion: usize,
-    format: usize,
-    error: usize,
-    read: unsafe extern "C" fn(*mut c_void, *mut u8, i32) -> i32,
-    warn_separator: unsafe extern "C-unwind" fn(),
+pub(super) struct Reader {
+    pub(super) file: usize,
+    pub(super) next: usize,
+    pub(super) name: usize,
+    pub(super) conversion: usize,
+    pub(super) format: usize,
+    pub(super) error: usize,
+    pub(super) read: unsafe extern "C" fn(*mut c_void, *mut u8, i32) -> i32,
+    pub(super) warn_separator: unsafe extern "C-unwind" fn(),
 }
 
 unsafe extern "C" {
-    static reovim_source_reader: Reader;
     static reovim_os_input_host: OsHost;
     static reovim_mbyte_host: MbyteHost;
     static mut debug_tick: i32;
@@ -66,13 +62,12 @@ unsafe fn source_line() -> *mut i32 {
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C-unwind" fn reovim_get_one_sourceline(
     cookie: *mut c_void,
     reader: *const Reader,
 ) -> *mut u8 {
     unsafe {
-        let layout = &reovim_runtime_cookie;
+        let layout = super::retired::cookie();
         let reader = &*reader;
         let mut arr = byte_array(250);
         let mut have_read = false;
@@ -175,7 +170,6 @@ unsafe fn continued(p: *const u8) -> bool {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C-unwind" fn reovim_getsourceline(
     _c: i32,
     cookie: *mut c_void,
@@ -183,8 +177,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_getsourceline(
     concat: bool,
 ) -> *mut u8 {
     unsafe {
-        let reader = &reovim_source_reader;
-        let layout = &reovim_runtime_cookie;
+        let reader = super::retired::reader_host();
+        let layout = super::retired::cookie();
         let from_buffer = load::<bool>(cookie, layout.from_buffer);
         let tick = field::<i32>(cookie, layout.tick);
         let breakpoint = field::<i32>(cookie, layout.breakpoint);

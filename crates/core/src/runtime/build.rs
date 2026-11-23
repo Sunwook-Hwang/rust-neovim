@@ -112,7 +112,6 @@ unsafe fn next_option(cursor: &mut *mut u8, buf: &mut [u8]) -> usize {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_runtime_search_path_build() -> SearchPath {
     unsafe {
         let mut work = Builder {

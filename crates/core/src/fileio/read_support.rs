@@ -32,10 +32,10 @@ pub(crate) struct ReadHost {
     pub(crate) lines: *const Lines,
     pub(super) temp: *const TempHost,
     pub(super) read_only: i32,
-    events: [i32; 4],
+    pub(super) events: [i32; 4],
     pub(crate) not_edited: i32,
     pub(super) changed_error: unsafe extern "C-unwind" fn(),
-    conversion_error: unsafe extern "C" fn(i32) -> *const u8,
+    pub(super) conversion_error: unsafe extern "C" fn(i32) -> *const u8,
 }
 
 impl ReadHost {
@@ -46,7 +46,6 @@ impl ReadHost {
     pub(crate) unsafe fn windows(&self) -> &WindowHost {
         unsafe { &*(*(*self.messages).options).windows }
     }
-    #[unsafe(export_name = "reovim_fileio_character_convert")]
     pub(super) unsafe extern "C-unwind" fn convert(
         &self,
         name: *mut u8,
@@ -82,8 +81,6 @@ impl ReadHost {
             temp
         }
     }
-
-    #[unsafe(export_name = "reovim_fileio_set_rw_name")]
     pub(super) unsafe extern "C-unwind" fn set_name(&self, name: *mut u8, short: *mut u8) -> i32 {
         unsafe {
             let w = self.windows();
@@ -133,8 +130,6 @@ impl ReadHost {
             1
         }
     }
-
-    #[unsafe(export_name = "reovim_fileio_move_lines")]
     pub(crate) unsafe extern "C-unwind" fn move_lines(
         &self,
         from: *mut c_void,

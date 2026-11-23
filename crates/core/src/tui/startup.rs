@@ -17,57 +17,56 @@ use core::{
     ptr,
 };
 #[repr(C)]
-struct Startup {
-    bufpos: usize,
-    default_attr: usize,
-    can_clear_attr: usize,
-    is_invisible: usize,
-    want_invisible: usize,
-    busy: usize,
-    set_cursor_color_as_str: usize,
-    cursor_has_color: usize,
-    resize_events_enabled: usize,
-    grapheme_clusters: usize,
-    resize_events: usize,
-    theme_updates: usize,
-    showing_mode: usize,
-    enable_focus_reporting: usize,
-    disable_focus_reporting: usize,
-    out_fd: usize,
-    out_isatty: usize,
-    tui_data: usize,
-    ti_arena: usize,
-    term: usize,
-    ti: usize,
-    terminfo_found_in_db: usize,
-    screen_or_tmux: usize,
-    rgb: usize,
-    can_change_scroll_region: usize,
-    can_set_lr_margin: usize,
-    can_scroll: usize,
-    can_erase_chars: usize,
-    immediate_wrap_after_last_column: usize,
-    bce: usize,
-    has_left_and_right_margin_mode: usize,
-    has_sync_mode: usize,
-    output_handle: usize,
-    write_loop: usize,
-    change_scroll_region: i32,
-    set_lr_margin: i32,
-    delete_line: i32,
-    parm_delete_line: i32,
-    insert_line: i32,
-    parm_insert_line: i32,
-    erase_chars: i32,
-    enter_ca_mode: i32,
-    keypad_xmit: i32,
-    clear_screen: i32,
-    set_underline_style: i32,
-    stdout_fd: i32,
-    intr: i32,
+pub(super) struct Startup {
+    pub(super) bufpos: usize,
+    pub(super) default_attr: usize,
+    pub(super) can_clear_attr: usize,
+    pub(super) is_invisible: usize,
+    pub(super) want_invisible: usize,
+    pub(super) busy: usize,
+    pub(super) set_cursor_color_as_str: usize,
+    pub(super) cursor_has_color: usize,
+    pub(super) resize_events_enabled: usize,
+    pub(super) grapheme_clusters: usize,
+    pub(super) resize_events: usize,
+    pub(super) theme_updates: usize,
+    pub(super) showing_mode: usize,
+    pub(super) enable_focus_reporting: usize,
+    pub(super) disable_focus_reporting: usize,
+    pub(super) out_fd: usize,
+    pub(super) out_isatty: usize,
+    pub(super) tui_data: usize,
+    pub(super) ti_arena: usize,
+    pub(super) term: usize,
+    pub(super) ti: usize,
+    pub(super) terminfo_found_in_db: usize,
+    pub(super) screen_or_tmux: usize,
+    pub(super) rgb: usize,
+    pub(super) can_change_scroll_region: usize,
+    pub(super) can_set_lr_margin: usize,
+    pub(super) can_scroll: usize,
+    pub(super) can_erase_chars: usize,
+    pub(super) immediate_wrap_after_last_column: usize,
+    pub(super) bce: usize,
+    pub(super) has_left_and_right_margin_mode: usize,
+    pub(super) has_sync_mode: usize,
+    pub(super) output_handle: usize,
+    pub(super) write_loop: usize,
+    pub(super) change_scroll_region: i32,
+    pub(super) set_lr_margin: i32,
+    pub(super) delete_line: i32,
+    pub(super) parm_delete_line: i32,
+    pub(super) insert_line: i32,
+    pub(super) parm_insert_line: i32,
+    pub(super) erase_chars: i32,
+    pub(super) enter_ca_mode: i32,
+    pub(super) keypad_xmit: i32,
+    pub(super) clear_screen: i32,
+    pub(super) set_underline_style: i32,
+    pub(super) stdout_fd: i32,
+    pub(super) intr: i32,
 }
 unsafe extern "C" {
-    static reovim_tui_startup: Startup;
     static reovim_os_input_host: OsHost;
     static mut t_colors: i32;
     fn strtol(text: *const u8, end: *mut *mut u8, base: i32) -> c_long;
@@ -123,10 +122,9 @@ unsafe fn check(operation: &CStr, code: i32) {
         }
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_terminfo_start(tui: Tui) {
+pub(super) unsafe extern "C" fn reovim_tui_terminfo_start(tui: Tui) {
     unsafe {
-        let h = &reovim_tui_startup;
+        let h = super::retired::startup_host();
         write(tui, h.bufpos, 0usize);
         for offset in [
             h.default_attr,

@@ -77,7 +77,6 @@ const KEY_KP_ENTER: i32 = 528;
 unsafe extern "C" {
     static mut mod_mask: i32;
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_convert_modifiers(key: *mut i32, modifiers: *mut i32) {
     unsafe {
         if mod_mask & 2 != 0 {
@@ -108,7 +107,6 @@ unsafe extern "C" fn reovim_terminal_convert_modifiers(key: *mut i32, modifiers:
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_convert_key(key: *mut i32, modifiers: *mut i32) -> i32 {
     unsafe {
         reovim_terminal_convert_modifiers(key, modifiers);
@@ -160,22 +158,21 @@ unsafe extern "C" fn reovim_terminal_convert_key(key: *mut i32, modifiers: *mut 
     }
 }
 #[repr(C)]
-struct Mouse {
-    buffer: usize,
-    height: usize,
-    width: usize,
-    winbar: usize,
-    redraw: usize,
-    forward: usize,
-    invalid: i32,
-    scroll_up: i32,
-    scroll_down: i32,
-    scroll_left: i32,
-    scroll_right: i32,
-    invalidate: unsafe extern "C" fn(Terminal, i32, i32),
+pub(super) struct Mouse {
+    pub(super) buffer: usize,
+    pub(super) height: usize,
+    pub(super) width: usize,
+    pub(super) winbar: usize,
+    pub(super) redraw: usize,
+    pub(super) forward: usize,
+    pub(super) invalid: i32,
+    pub(super) scroll_up: i32,
+    pub(super) scroll_down: i32,
+    pub(super) scroll_left: i32,
+    pub(super) scroll_right: i32,
+    pub(super) invalidate: unsafe extern "C" fn(Terminal, i32, i32),
 }
 unsafe extern "C" {
-    static reovim_terminal_mouse: Mouse;
     static mut curwin: Terminal;
     static mut mouse_grid: i32;
     static mut mouse_row: i32;
@@ -188,7 +185,6 @@ unsafe extern "C" {
     fn vterm_keyboard_unichar(vt: Terminal, c: u32, modifiers: i32);
     fn vterm_keyboard_key(vt: Terminal, key: i32, modifiers: i32);
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_terminal_send_key(term: Terminal, mut c: i32) {
     unsafe {
         if c == K_ZERO {
@@ -203,7 +199,6 @@ pub(super) unsafe extern "C" fn reovim_terminal_send_key(term: Terminal, mut c: 
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_mouse_action(
     term: Terminal,
     button: i32,
@@ -239,18 +234,17 @@ pub(super) fn button(c: i32) -> Option<(i32, bool)> {
         _ => return None,
     })
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_terminal_send_mouse_event(
     term: Terminal,
     mut c: i32,
 ) -> bool {
     unsafe {
-        let h = &reovim_terminal_mouse;
+        let h = retired::mouse();
         let (mut grid, mut row, mut col) = (mouse_grid, mouse_row, mouse_col);
         let win = mouse_find_win_inner(&raw mut grid, &raw mut row, &raw mut col);
         if !win.is_null() {
             let win_buf: Terminal = read(win, h.buffer);
-            let own = read::<Terminal>(win_buf, reovim_terminal_transport.buf_term) == term;
+            let own = read::<Terminal>(win_buf, retired::transport().buf_term) == term;
             if !reovim_terminal_suspended(term)
                 && reovim_terminal_running(term)
                 && read::<bool>(term, h.forward)

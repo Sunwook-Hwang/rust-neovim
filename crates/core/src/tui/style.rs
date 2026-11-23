@@ -1,8 +1,5 @@
 //! Cursor shapes, terminal UI options, and screen capture.
-use super::{
-    Tui, out, output, read, render, reovim_tui_modes, reovim_tui_mouse_off, reovim_tui_mouse_on,
-    write,
-};
+use super::{Tui, out, output, read, render, reovim_tui_mouse_off, reovim_tui_mouse_on, write};
 use crate::{
     allocation::xfree,
     cursor::shape::Entry,
@@ -22,40 +19,39 @@ use core::{
 use std::io::Write;
 
 #[repr(C)]
-struct Style {
-    cursor_shapes: usize,
-    showing_mode: usize,
-    set_cursor_color_as_str: usize,
-    cursor_has_color: usize,
-    want_invisible: usize,
-    out_isatty: usize,
-    output_handle: usize,
-    verbose: usize,
-    title_enabled: usize,
-    can_set_title: usize,
-    ti: usize,
-    term: usize,
-    terminfo_found_in_db: usize,
-    ttimeout: usize,
-    ttimeoutlen: usize,
-    sync_output: usize,
-    attrs: usize,
-    rgb: usize,
-    is_starting: usize,
-    screenshot: usize,
-    bufpos: usize,
-    clear_screen: i32,
-    set_cursor_color: i32,
-    reset_cursor_color: i32,
-    set_cursor_style: i32,
-    reset_cursor_style: i32,
-    to_status_line: i32,
-    from_status_line: i32,
-    unix_platform: bool,
+pub(super) struct Style {
+    pub(super) cursor_shapes: usize,
+    pub(super) showing_mode: usize,
+    pub(super) set_cursor_color_as_str: usize,
+    pub(super) cursor_has_color: usize,
+    pub(super) want_invisible: usize,
+    pub(super) out_isatty: usize,
+    pub(super) output_handle: usize,
+    pub(super) verbose: usize,
+    pub(super) title_enabled: usize,
+    pub(super) can_set_title: usize,
+    pub(super) ti: usize,
+    pub(super) term: usize,
+    pub(super) terminfo_found_in_db: usize,
+    pub(super) ttimeout: usize,
+    pub(super) ttimeoutlen: usize,
+    pub(super) sync_output: usize,
+    pub(super) attrs: usize,
+    pub(super) rgb: usize,
+    pub(super) is_starting: usize,
+    pub(super) screenshot: usize,
+    pub(super) bufpos: usize,
+    pub(super) clear_screen: i32,
+    pub(super) set_cursor_color: i32,
+    pub(super) reset_cursor_color: i32,
+    pub(super) set_cursor_style: i32,
+    pub(super) reset_cursor_style: i32,
+    pub(super) to_status_line: i32,
+    pub(super) from_status_line: i32,
+    pub(super) unix_platform: bool,
 }
 static ENABLED: AtomicBool = AtomicBool::new(false);
 unsafe extern "C" {
-    static reovim_tui_style: Style;
     static reovim_cursor_shape_host: crate::cursor::shape::Host;
     static stdin_isatty: bool;
     static ui_client_channel_id: u64;
@@ -102,21 +98,19 @@ unsafe fn decode_cursor_entry(args: ApiDict) -> Entry {
         r
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_tui_cursor_reset_style(tui: Tui) {
     unsafe {
-        output::reovim_tui_terminfo_out(tui, reovim_tui_style.reset_cursor_style);
+        output::reovim_tui_terminfo_out(tui, super::retired::style_host().reset_cursor_style);
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_mode_info_set(tui: Tui, enabled: bool, args: ApiArray) {
+pub(super) unsafe extern "C" fn reovim_tui_mode_info_set(tui: Tui, enabled: bool, args: ApiArray) {
     unsafe {
         ENABLED.store(enabled, Ordering::Relaxed);
         if !enabled {
             reovim_tui_cursor_reset_style(tui);
             return;
         }
-        let h = &reovim_tui_style;
+        let h = super::retired::style_host();
         let shapes = tui.byte_add(h.cursor_shapes).cast::<Entry>();
         for i in 0..args.size {
             shapes
@@ -126,10 +120,9 @@ unsafe extern "C" fn reovim_tui_mode_info_set(tui: Tui, enabled: bool, args: Api
         reovim_tui_set_mode(tui, read(tui, h.showing_mode));
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_tui_set_mode(tui: Tui, mode: i32) {
     unsafe {
-        let h = &reovim_tui_style;
+        let h = super::retired::style_host();
         if !ENABLED.load(Ordering::Relaxed) {
             reovim_tui_cursor_reset_style(tui);
             return;
@@ -178,10 +171,9 @@ unsafe extern "C" fn reovim_tui_set_mode(tui: Tui, mode: i32) {
         );
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_tui_mode_change(tui: Tui, mode: i64) {
     unsafe {
-        let h = &reovim_tui_style;
+        let h = super::retired::style_host();
         let starting = read::<bool>(tui, h.is_starting);
         if h.unix_platform && starting && read::<bool>(tui, h.out_isatty) && !stdin_isatty {
             for tty_mode in [0, 2] {
@@ -209,10 +201,9 @@ pub(super) unsafe extern "C" fn reovim_tui_mode_change(tui: Tui, mode: i64) {
         write(tui, h.showing_mode, mode as i32);
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_tui_set_title(tui: Tui, title: ApiString) {
     unsafe {
-        let h = &reovim_tui_style;
+        let h = super::retired::style_host();
         if !read::<bool>(tui, h.can_set_title) {
             return;
         }
@@ -243,14 +234,13 @@ pub(super) unsafe extern "C" fn reovim_tui_set_title(tui: Tui, title: ApiString)
         }
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_screenshot(tui: Tui, path: ApiString) {
+pub(super) unsafe extern "C" fn reovim_tui_screenshot(tui: Tui, path: ApiString) {
     unsafe {
         let f = fopen(path.data, c"w".as_ptr().cast());
         if f.is_null() {
             return;
         }
-        let h = &reovim_tui_style;
+        let h = super::retired::style_host();
         let g = render::grid(tui);
         output::reovim_tui_flush_buf(tui);
         (*g).row = 0;
@@ -273,11 +263,10 @@ unsafe extern "C" fn reovim_tui_screenshot(tui: Tui, path: ApiString) {
         fclose(f);
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_option_set(tui: Tui, name: ApiString, value: ApiObject) {
+pub(super) unsafe extern "C" fn reovim_tui_option_set(tui: Tui, name: ApiString, value: ApiObject) {
     unsafe {
-        let h = &reovim_tui_style;
-        let m = &reovim_tui_modes;
+        let h = super::retired::style_host();
+        let m = super::retired::modes();
         match CStr::from_ptr(name.data.cast()).to_bytes() {
             b"mousemoveevent" => {
                 let on = value.data.boolean;
@@ -313,8 +302,7 @@ unsafe extern "C" fn reovim_tui_option_set(tui: Tui, name: ApiString, value: Api
         }
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_chdir(path: ApiString) {
+pub(super) unsafe extern "C" fn reovim_tui_chdir(path: ApiString) {
     unsafe {
         let ret = uv_chdir(path.data);
         if ret != 0 {
@@ -345,10 +333,9 @@ fn array(parts: &mut [ApiObject]) -> ApiObject {
         },
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_tui_show_verbose_terminfo(tui: Tui) {
     unsafe {
-        let h = &reovim_tui_style;
+        let h = super::retired::style_host();
         let text = terminfo_info_msg(
             &*tui.byte_add(h.ti).cast(),
             read(tui, h.term),

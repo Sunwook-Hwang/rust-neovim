@@ -1,6 +1,6 @@
 //! Insert an optional package in runtimepath and splice its entries into a live search cache.
 use super::{
-    cache::{Item, SearchPath, reovim_runtime_cache},
+    cache::{Item, SearchPath},
     pack::reovim_pack_has_entries,
     search::{native_paths, path_limit, runtime_option},
 };
@@ -125,7 +125,7 @@ unsafe fn splice(
     afterlen: usize,
 ) {
     unsafe {
-        let cache = &mut *reovim_runtime_cache.main;
+        let cache = &mut *super::retired::cache_host().main;
         let mut end = cache.size;
         if afterlen > 0 {
             while end > 0 && (*cache.items.add(end - 1)).position >= after_pos {
@@ -141,7 +141,6 @@ unsafe fn splice(
         insert_item(cache, end, file, false, first);
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_add_pack_dir_to_rtp(fname: *mut u8, is_pack: bool) -> i32 {
     unsafe {
         let root = roots(fname);
@@ -200,7 +199,7 @@ pub(super) unsafe extern "C" fn reovim_add_pack_dir_to_rtp(fname: *mut u8, is_pa
             }
         }
         *new.add(new_len) = 0;
-        let state = &reovim_runtime_cache;
+        let state = super::retired::cache_host();
         let valid = *state.valid;
         let value = OptionValue {
             kind: 2,

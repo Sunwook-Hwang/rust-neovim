@@ -14,24 +14,24 @@ use crate::{
 };
 
 #[repr(C)]
-struct Layout {
-    row: usize,
-    col: usize,
-    loop_: usize,
-    invalid_regions: usize,
-    pending_resize_events: usize,
-    is_starting: usize,
-    can_scroll: usize,
-    can_change_scroll_region: usize,
-    can_set_lr_margin: usize,
-    attrs: usize,
-    clear_attrs: usize,
-    set_default_colors: usize,
-    stopped: usize,
-    delete_line: i32,
-    parm_delete_line: i32,
-    insert_line: i32,
-    parm_insert_line: i32,
+pub(in crate::tui) struct Layout {
+    pub(in crate::tui) row: usize,
+    pub(in crate::tui) col: usize,
+    pub(in crate::tui) loop_: usize,
+    pub(in crate::tui) invalid_regions: usize,
+    pub(in crate::tui) pending_resize_events: usize,
+    pub(in crate::tui) is_starting: usize,
+    pub(in crate::tui) can_scroll: usize,
+    pub(in crate::tui) can_change_scroll_region: usize,
+    pub(in crate::tui) can_set_lr_margin: usize,
+    pub(in crate::tui) attrs: usize,
+    pub(in crate::tui) clear_attrs: usize,
+    pub(in crate::tui) set_default_colors: usize,
+    pub(in crate::tui) stopped: usize,
+    pub(in crate::tui) delete_line: i32,
+    pub(in crate::tui) parm_delete_line: i32,
+    pub(in crate::tui) insert_line: i32,
+    pub(in crate::tui) parm_insert_line: i32,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -42,12 +42,13 @@ struct Rect {
     right: i32,
 }
 unsafe extern "C" {
-    static reovim_tui_grid_events: Layout;
     static reovim_ui_client_host: UiClientHost;
-    fn out_printf(tui: Tui, limit: usize, fmt: *const u8, ...);
 }
 unsafe fn regions(tui: Tui) -> *mut Vector<Rect> {
-    unsafe { tui.byte_add(reovim_tui_grid_events.invalid_regions).cast() }
+    unsafe {
+        tui.byte_add(super::super::retired::grid_events_host().invalid_regions)
+            .cast()
+    }
 }
 unsafe fn grow<T>(vec: *mut Vector<T>, capacity: usize) {
     unsafe {
@@ -56,7 +57,6 @@ unsafe fn grow<T>(vec: *mut Vector<T>, capacity: usize) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(in crate::tui) unsafe extern "C" fn reovim_tui_invalidate(
     tui: Tui,
     top: i32,
@@ -95,10 +95,9 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_invalidate(
         (*v).size += 1;
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_tui_grid_resize(tui: Tui, width: i64, height: i64) {
     unsafe {
-        let h = &reovim_tui_grid_events;
+        let h = super::super::retired::grid_events_host();
         let g = grid(tui);
         ugrid_resize(g, width as i32, height as i32);
         let v = regions(tui);
@@ -109,12 +108,9 @@ pub(crate) unsafe extern "C" fn reovim_tui_grid_resize(tui: Tui, width: i64, hei
         }
         let pending = read::<i32>(tui, h.pending_resize_events);
         if pending == 0 && !read::<bool>(tui, h.is_starting) {
-            out_printf(
+            super::super::output::out_fmt(
                 tui,
-                64,
-                c"\x1b[8;%d;%dt".as_ptr().cast(),
-                height as i32,
-                width as i32,
+                format_args!("\x1b[8;{};{}t", height as i32, width as i32),
             );
         } else {
             write(
@@ -126,29 +122,26 @@ pub(crate) unsafe extern "C" fn reovim_tui_grid_resize(tui: Tui, width: i64, hei
         }
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_grid_clear(tui: Tui) {
+pub(in crate::tui) unsafe extern "C" fn reovim_tui_grid_clear(tui: Tui) {
     unsafe {
-        let h = &reovim_tui_render;
+        let h = super::super::retired::render_host();
         ugrid_clear(grid(tui));
         reovim_grid_schar_cache_clear_if_full(unpacker::native_host().grid);
         (*regions(tui)).size = 0;
         reovim_tui_clear_region(tui, 0, read(tui, h.height), 0, read(tui, h.width), 0);
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_grid_cursor_goto(tui: Tui, row: i64, col: i64) {
+pub(in crate::tui) unsafe extern "C" fn reovim_tui_grid_cursor_goto(tui: Tui, row: i64, col: i64) {
     unsafe {
-        let h = &reovim_tui_grid_events;
+        let h = super::super::retired::grid_events_host();
         write(tui, h.row, row as i32);
         write(tui, h.col, col as i32);
     }
 }
-#[unsafe(no_mangle)]
 pub(in crate::tui) unsafe extern "C" fn reovim_tui_set_size(tui: Tui, width: i32, height: i32) {
     unsafe {
-        let h = &reovim_tui_grid_events;
-        let r = &reovim_tui_render;
+        let h = super::super::retired::grid_events_host();
+        let r = super::super::retired::render_host();
         write(
             tui,
             h.pending_resize_events,
@@ -159,8 +152,7 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_set_size(tui: Tui, width: i32
         reovim_ui_client_set_size(width, height, &raw const reovim_ui_client_host);
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_grid_scroll(
+pub(in crate::tui) unsafe extern "C" fn reovim_tui_grid_scroll(
     tui: Tui,
     startrow: i64,
     endrow: i64,
@@ -169,8 +161,8 @@ unsafe extern "C" fn reovim_tui_grid_scroll(
     rows: i64,
 ) {
     unsafe {
-        let h = &reovim_tui_grid_events;
-        let r = &reovim_tui_render;
+        let h = super::super::retired::grid_events_host();
+        let r = super::super::retired::render_host();
         let (top, bot, left, right) = (
             startrow as i32,
             endrow as i32 - 1,
@@ -180,8 +172,8 @@ unsafe extern "C" fn reovim_tui_grid_scroll(
         let fullwidth = left == 0 && right == read::<i32>(tui, r.width) - 1;
         let full = fullwidth && top == 0 && bot == read::<i32>(tui, r.height) - 1;
         ugrid_scroll(grid(tui), top, bot, left, right, rows as i32);
-        let lr =
-            read::<bool>(tui, reovim_tui_modes.margins) && read::<bool>(tui, h.can_set_lr_margin);
+        let lr = read::<bool>(tui, super::super::retired::modes().margins)
+            && read::<bool>(tui, h.can_set_lr_margin);
         if !read::<bool>(tui, h.can_scroll)
             || !(full || read::<bool>(tui, h.can_change_scroll_region) && (fullwidth || lr))
         {
@@ -218,8 +210,7 @@ unsafe extern "C" fn reovim_tui_grid_scroll(
         }
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_hl_attr_define(
+pub(in crate::tui) unsafe extern "C" fn reovim_tui_hl_attr_define(
     tui: Tui,
     id: i64,
     mut attrs: HlAttrs,
@@ -230,7 +221,7 @@ unsafe extern "C" fn reovim_tui_hl_attr_define(
         attrs.cterm_fg_color = cterm.cterm_fg_color;
         attrs.cterm_bg_color = cterm.cterm_bg_color;
         let v = tui
-            .byte_add(reovim_tui_grid_events.attrs)
+            .byte_add(super::super::retired::grid_events_host().attrs)
             .cast::<Vector<HlAttrs>>();
         let index = id as usize;
         if index >= (*v).capacity {
@@ -240,8 +231,7 @@ unsafe extern "C" fn reovim_tui_hl_attr_define(
         (*v).items.add(index).write(attrs);
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_default_colors_set(
+pub(in crate::tui) unsafe extern "C" fn reovim_tui_default_colors_set(
     tui: Tui,
     fg: i64,
     bg: i64,
@@ -250,7 +240,7 @@ unsafe extern "C" fn reovim_tui_default_colors_set(
     cterm_bg: i64,
 ) {
     unsafe {
-        let h = &reovim_tui_grid_events;
+        let h = super::super::retired::grid_events_host();
         let g = grid(tui);
         let clear = &mut *tui.byte_add(h.clear_attrs).cast::<HlAttrs>();
         clear.rgb_fg_color = fg as i32;
@@ -258,7 +248,7 @@ unsafe extern "C" fn reovim_tui_default_colors_set(
         clear.rgb_sp_color = sp as i32;
         clear.cterm_fg_color = cterm_fg as i16;
         clear.cterm_bg_color = cterm_bg as i16;
-        write(tui, reovim_tui_modes.attr, -1i32);
+        write(tui, super::super::retired::modes().attr, -1i32);
         write(tui, h.set_default_colors, true);
         reovim_tui_invalidate(tui, 0, (*g).height, 0, (*g).width);
     }
@@ -278,7 +268,6 @@ unsafe fn print_cells(tui: Tui, row: i32, left: i32, right: i32) {
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_tui_raw_line(
     tui: Tui,
     row: i64,
@@ -307,7 +296,7 @@ pub(crate) unsafe extern "C" fn reovim_tui_raw_line(
             reovim_tui_clear_region(tui, row, row + 1, end as i32, clear as i32, attr as i32);
         }
         if flags & 1 != 0
-            && read::<i32>(tui, reovim_tui_render.width) == (*g).width
+            && read::<i32>(tui, super::super::retired::render_host().width) == (*g).width
             && row + 1 < (*g).height
         {
             if end != i64::from((*g).width) {
@@ -320,10 +309,9 @@ pub(crate) unsafe extern "C" fn reovim_tui_raw_line(
         }
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_flush(tui: Tui) {
+pub(in crate::tui) unsafe extern "C" fn reovim_tui_flush(tui: Tui) {
     unsafe {
-        let h = &reovim_tui_grid_events;
+        let h = super::super::retired::grid_events_host();
         let ev = runtime::native_host();
         let loop_ = read(tui, h.loop_);
         let n = loop_state::reovim_event_loop_loop_size(loop_, ev);
@@ -364,11 +352,8 @@ unsafe extern "C" fn reovim_tui_flush(tui: Tui) {
         output::reovim_tui_flush_buf(tui);
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_tui_is_stopped(tui: Tui) -> bool {
-    unsafe { read(tui, reovim_tui_grid_events.stopped) }
+    unsafe { read(tui, super::super::retired::grid_events_host().stopped) }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_update_menu(_: Tui) {}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_set_icon(_: Tui, _: ApiString) {}
+pub(in crate::tui) unsafe extern "C" fn reovim_tui_update_menu(_: Tui) {}
+pub(in crate::tui) unsafe extern "C" fn reovim_tui_set_icon(_: Tui, _: ApiString) {}

@@ -1,7 +1,7 @@
 //! Inspect the runtimepath cache and resolve named files for the API and Lua workers.
 use super::cache::{
-    SearchPath, reovim_runtime_cache, reovim_runtime_search_path_get_cached,
-    reovim_runtime_search_path_unref, uv_mutex_lock, uv_mutex_unlock,
+    SearchPath, reovim_runtime_search_path_get_cached, reovim_runtime_search_path_unref,
+    uv_mutex_lock, uv_mutex_unlock,
 };
 use super::search::path_limit;
 use crate::{
@@ -19,10 +19,9 @@ unsafe extern "C" {
     fn snprintf(buf: *mut u8, size: usize, fmt: *const u8, ...) -> i32;
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_runtime_inspect(arena: *mut Arena) -> Array {
     unsafe {
-        let path = *reovim_runtime_cache.main;
+        let path = *super::retired::cache_host().main;
         let api = &reovim_api_helpers_host;
         let mut result = arena_array(api, arena, path.size);
         for i in 0..path.size {
@@ -45,7 +44,6 @@ pub(crate) unsafe extern "C" fn reovim_runtime_inspect(arena: *mut Arena) -> Arr
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_runtime_get_named_common(
     lua: bool,
     patterns: Array,
@@ -91,7 +89,6 @@ unsafe extern "C" fn reovim_runtime_get_named_common(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_runtime_get_named(
     lua: bool,
     patterns: Array,
@@ -116,14 +113,13 @@ pub(crate) unsafe extern "C" fn reovim_runtime_get_named(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_runtime_get_named_thread(
     lua: bool,
     patterns: Array,
     all: bool,
 ) -> Array {
     unsafe {
-        let cache = &reovim_runtime_cache;
+        let cache = super::retired::cache_host();
         let mut scratch = vec![0; path_limit()];
         uv_mutex_lock(cache.mutex);
         let result = reovim_runtime_get_named_common(

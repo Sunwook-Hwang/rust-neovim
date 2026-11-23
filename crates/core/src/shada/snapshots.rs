@@ -21,13 +21,13 @@ use core::mem::offset_of;
 #[repr(C)]
 pub(super) struct Layout {
     pub(super) next: usize,
-    listed: usize,
-    initialized: usize,
-    cursor: usize,
+    pub(super) listed: usize,
+    pub(super) initialized: usize,
+    pub(super) cursor: usize,
     pub(super) additional: usize,
-    timestamp: usize,
-    jumplist: usize,
-    jump_count: usize,
+    pub(super) timestamp: usize,
+    pub(super) jumplist: usize,
+    pub(super) jump_count: usize,
     pub(super) reg_index: unsafe extern "C" fn(i32) -> i32,
 }
 #[repr(C)]
@@ -48,7 +48,6 @@ pub(super) struct Pattern {
     pub(super) extra: Native,
 }
 unsafe extern "C" {
-    pub(super) static reovim_shada_snapshots: Layout;
     static mut firstbuf: Native;
     static mut curwin: Native;
     static hash_removed: u8;
@@ -57,7 +56,6 @@ unsafe extern "C" {
 }
 const PTR: usize = size_of::<Native>();
 const POINTER_KEY: u32 = (PTR == 8) as u32;
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_var_shada_iter(
     iter: *const c_void,
     name: *mut *const u8,
@@ -102,7 +100,6 @@ pub(super) unsafe extern "C" fn reovim_shada_var_shada_iter(
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_find_buffer(
     cache: *mut Map,
     filename: *const u8,
@@ -127,22 +124,20 @@ pub(super) unsafe extern "C" fn reovim_shada_find_buffer(
             *allocated.cast::<*mut u8>() = xstrdup(filename);
             let mut buf = firstbuf;
             while !buf.is_null() {
-                let path = read::<*mut u8>(buf, reovim_shada_io.fullname);
+                let path = read::<*mut u8>(buf, retired::io().fullname);
                 if !path.is_null() && path_fnamecmp(filename, path) == 0 {
                     break;
                 }
-                buf = read(buf, reovim_shada_snapshots.next);
+                buf = read(buf, retired::snapshots().next);
             }
             *slot = buf;
         }
         *slot
     }
 }
-#[unsafe(no_mangle)]
 pub(super) extern "C" fn reovim_shada_marks_equal(a: Position, b: Position) -> bool {
     a.line == b.line && a.col == b.col
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_marklist_insert(
     jumps: *mut u8,
     stride: usize,
@@ -165,13 +160,12 @@ pub(super) unsafe extern "C" fn reovim_shada_marklist_insert(
         idx
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_compare_file_marks(
     a: *const Native,
     b: *const Native,
 ) -> i32 {
     unsafe {
-        let offset = reovim_shada_snapshots.timestamp;
+        let offset = retired::snapshots().timestamp;
         match read::<u64>(*b, offset).cmp(&read::<u64>(*a, offset)) {
             core::cmp::Ordering::Less => -1,
             core::cmp::Ordering::Equal => 0,
@@ -179,22 +173,20 @@ pub(super) unsafe extern "C" fn reovim_shada_compare_file_marks(
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_ignore_buf(buf: Native, set: *mut Set) -> bool {
     unsafe {
-        let h = &reovim_shada_snapshots;
+        let h = retired::snapshots();
         buf.is_null()
-            || read::<Native>(buf, reovim_shada_io.fullname).is_null()
+            || read::<Native>(buf, retired::io().fullname).is_null()
             || read::<i32>(buf, h.listed) == 0 && read::<bool>(buf, h.initialized)
             || bt_quickfix(buf)
             || bt_terminal(buf)
             || maps::reovim_set_has(set, (&raw const buf).cast(), PTR, POINTER_KEY, array_host())
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_get_buflist(set: *mut Set) -> Entry {
     unsafe {
-        let h = &reovim_shada_snapshots;
+        let h = retired::snapshots();
         let limit = reovim_get_shada_parameter(b'%' as i32);
         let eligible = |buf| !reovim_shada_ignore_buf(buf, set) && read::<i32>(buf, h.listed) != 0;
         let mut count = 0;
@@ -213,7 +205,7 @@ pub(super) unsafe extern "C" fn reovim_shada_get_buflist(set: *mut Set) -> Entry
             if eligible(buf) {
                 items.add(index).write(Buffer {
                     pos: read(buf, h.cursor),
-                    filename: read(buf, reovim_shada_io.fullname),
+                    filename: read(buf, retired::io().fullname),
                     extra: read(buf, h.additional),
                 });
                 index += 1;
@@ -231,7 +223,6 @@ pub(super) unsafe extern "C" fn reovim_shada_get_buflist(set: *mut Set) -> Entry
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_add_search_pattern(
     out: *mut Entry,
     get: unsafe extern "C" fn(*mut Pattern),
@@ -272,7 +263,6 @@ pub(super) unsafe extern "C" fn reovim_shada_add_search_pattern(
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_initialize_registers(regs: *mut Entry, limit: i32) {
     unsafe {
         let mut iter = ptr::null();
@@ -286,7 +276,7 @@ pub(super) unsafe extern "C" fn reovim_shada_initialize_registers(regs: *mut Ent
             }
             let reg = r.assume_init();
             if limit < 0 || reg.count <= limit as usize {
-                let index = (reovim_shada_snapshots.reg_index)(i32::from(name));
+                let index = (retired::snapshots().reg_index)(i32::from(name));
                 regs.add(index as usize).write(Entry {
                     kind: 5,
                     owned: false,
@@ -314,7 +304,6 @@ pub(super) unsafe extern "C" fn reovim_shada_initialize_registers(regs: *mut Ent
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_replace_numbered_mark(
     marks: *mut Entry,
     idx: usize,
@@ -333,12 +322,11 @@ pub(super) unsafe extern "C" fn reovim_shada_replace_numbered_mark(
         (*marks.add(idx)).data.mark.name = b'0' + idx as u8;
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_find_removable_bufs(set: *mut Set, part: *mut u8) {
     unsafe {
         let mut buf = firstbuf;
         while !buf.is_null() {
-            let name = read::<*mut u8>(buf, reovim_shada_io.fullname);
+            let name = read::<*mut u8>(buf, retired::io().fullname);
             if !name.is_null() && reovim_shada_removable(name, part) {
                 maps::reovim_set_put(
                     set,
@@ -349,11 +337,10 @@ pub(super) unsafe extern "C" fn reovim_shada_find_removable_bufs(set: *mut Set, 
                     array_host(),
                 );
             }
-            buf = read(buf, reovim_shada_snapshots.next);
+            buf = read(buf, retired::snapshots().next);
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_init_jumps(out: *mut Entry, set: *mut Set) -> usize {
     unsafe {
         setpcmark();
@@ -366,7 +353,7 @@ pub(super) unsafe extern "C" fn reovim_shada_init_jumps(out: *mut Entry, set: *m
             let fm = mark.assume_init();
             let pos = fm.mark.position;
             if pos.line == 0 {
-                let h = &reovim_shada_snapshots;
+                let h = retired::snapshots();
                 siemsg(
                     c"ShaDa: mark lnum zero (ji:%p, js:%p, len:%i)".as_ptr(),
                     iter,
@@ -381,7 +368,7 @@ pub(super) unsafe extern "C" fn reovim_shada_init_jumps(out: *mut Entry, set: *m
                     if reovim_shada_ignore_buf(buf, set) {
                         ptr::null_mut()
                     } else {
-                        read(buf, reovim_shada_io.fullname)
+                        read(buf, retired::io().fullname)
                     }
                 };
                 if !name.is_null() {

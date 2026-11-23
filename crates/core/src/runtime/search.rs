@@ -20,13 +20,12 @@ const EW_DIR: i32 = 1;
 const EW_FILE: i32 = 2;
 const EW_NOBREAK: i32 = 0x40000;
 #[repr(C)]
-struct Search {
-    limit: usize,
-    runtime_option: i32,
-    message: unsafe extern "C" fn(i32, *const u8, *const u8, *const u8),
+pub(super) struct Search {
+    pub(super) limit: usize,
+    pub(super) runtime_option: i32,
+    pub(super) message: unsafe extern "C" fn(i32, *const u8, *const u8, *const u8),
 }
 unsafe extern "C" {
-    static reovim_runtime_search: Search;
     static reovim_option_host: OptionHost;
     static p_verbose: i64;
     static p_rtp: *const u8;
@@ -37,11 +36,11 @@ pub(super) fn native_paths() -> &'static crate::paths::NativePathHost {
 }
 
 pub(super) fn runtime_option() -> i32 {
-    unsafe { reovim_runtime_search.runtime_option }
+    super::retired::search_host().runtime_option
 }
 
 pub(super) fn path_limit() -> usize {
-    unsafe { reovim_runtime_search.limit }
+    super::retired::search_host().limit
 }
 
 unsafe fn len(text: *const u8) -> usize {
@@ -49,11 +48,10 @@ unsafe fn len(text: *const u8) -> usize {
 }
 unsafe fn message(kind: i32, a: *const u8, b: *const u8, c: *const u8) {
     unsafe {
-        (reovim_runtime_search.message)(kind, a, b, c);
+        (super::retired::search_host().message)(kind, a, b, c);
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_path_is_after(path: *const u8, length: usize) -> bool {
     unsafe {
         length >= 5
@@ -62,7 +60,6 @@ pub(super) unsafe extern "C" fn reovim_path_is_after(path: *const u8, length: us
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_gen_expand_wildcards_and_cb(
     count: i32,
     patterns: *mut *mut u8,
@@ -108,7 +105,7 @@ impl Match {
         unsafe {
             let base = len(buf);
             let tail = buf.add(base);
-            let limit = reovim_runtime_search.limit - base;
+            let limit = super::retired::search_host().limit - base;
             let mut name = self.name;
             let mut wild = if self.flags & DIRECTORY != 0 {
                 EW_DIR
@@ -163,7 +160,6 @@ impl Match {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_do_in_path(
     path: *const u8,
     prefix: *const u8,
@@ -173,7 +169,7 @@ pub(super) unsafe extern "C" fn reovim_do_in_path(
     cookie: *mut c_void,
 ) -> i32 {
     unsafe {
-        let limit = reovim_runtime_search.limit;
+        let limit = super::retired::search_host().limit;
         let mut query = Match {
             name,
             flags,
@@ -221,7 +217,6 @@ pub(super) unsafe extern "C" fn reovim_do_in_path(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_do_in_cached_path(
     name: *mut u8,
     flags: i32,
@@ -236,7 +231,7 @@ pub(super) unsafe extern "C" fn reovim_do_in_cached_path(
             cookie,
             found: false,
         };
-        let limit = reovim_runtime_search.limit;
+        let limit = super::retired::search_host().limit;
         let mut scratch = vec![0u8; limit];
         if p_verbose > 10 && !name.is_null() {
             message(1, name, ptr::null(), ptr::null());

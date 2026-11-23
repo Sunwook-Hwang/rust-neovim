@@ -11,43 +11,40 @@ use crate::{
 };
 use core::{ffi::CStr, ptr};
 #[repr(C)]
-struct Profile {
-    ti: usize,
-    ti_arena: usize,
-    can_resize_screen: usize,
-    reset_scroll_region: usize,
-    enter_altfont_mode: usize,
-    set_cursor_color_as_str: usize,
-    can_set_title: usize,
-    enable_focus_reporting: usize,
-    disable_focus_reporting: usize,
-    key_encoding: usize,
-    cursor_normal: i32,
-    cursor_invisible: i32,
-    to_status_line: i32,
-    from_status_line: i32,
-    enter_italics_mode: i32,
-    set_lr_margin: i32,
-    cursor_down: i32,
-    enter_ca_mode: i32,
-    exit_ca_mode: i32,
-    reset_cursor_style: i32,
-    set_cursor_style: i32,
-    carriage_return: i32,
-    parm_up_cursor: i32,
-    parm_down_cursor: i32,
-    parm_right_cursor: i32,
-    parm_left_cursor: i32,
-    set_a_foreground: i32,
-    set_a_background: i32,
-    set_rgb_foreground: i32,
-    set_rgb_background: i32,
-    set_cursor_color: i32,
-    reset_cursor_color: i32,
-    set_underline_style: i32,
-}
-unsafe extern "C" {
-    static reovim_tui_profile: Profile;
+pub(super) struct Profile {
+    pub(super) ti: usize,
+    pub(super) ti_arena: usize,
+    pub(super) can_resize_screen: usize,
+    pub(super) reset_scroll_region: usize,
+    pub(super) enter_altfont_mode: usize,
+    pub(super) set_cursor_color_as_str: usize,
+    pub(super) can_set_title: usize,
+    pub(super) enable_focus_reporting: usize,
+    pub(super) disable_focus_reporting: usize,
+    pub(super) key_encoding: usize,
+    pub(super) cursor_normal: i32,
+    pub(super) cursor_invisible: i32,
+    pub(super) to_status_line: i32,
+    pub(super) from_status_line: i32,
+    pub(super) enter_italics_mode: i32,
+    pub(super) set_lr_margin: i32,
+    pub(super) cursor_down: i32,
+    pub(super) enter_ca_mode: i32,
+    pub(super) exit_ca_mode: i32,
+    pub(super) reset_cursor_style: i32,
+    pub(super) set_cursor_style: i32,
+    pub(super) carriage_return: i32,
+    pub(super) parm_up_cursor: i32,
+    pub(super) parm_down_cursor: i32,
+    pub(super) parm_right_cursor: i32,
+    pub(super) parm_left_cursor: i32,
+    pub(super) set_a_foreground: i32,
+    pub(super) set_a_background: i32,
+    pub(super) set_rgb_foreground: i32,
+    pub(super) set_rgb_background: i32,
+    pub(super) set_cursor_color: i32,
+    pub(super) reset_cursor_color: i32,
+    pub(super) set_underline_style: i32,
 }
 unsafe fn bytes<'a>(p: *const u8) -> &'a [u8] {
     if p.is_null() {
@@ -86,7 +83,7 @@ unsafe fn remove_linux_suffix(tui: Tui, id: i32, suffix: &[u8]) {
         let source = *slot;
         if let Some(normal) = bytes(source).strip_suffix(suffix) {
             *slot = reovim_arena_memdupz(
-                tui.byte_add(reovim_tui_profile.ti_arena).cast(),
+                tui.byte_add(super::retired::profile_host().ti_arena).cast(),
                 source,
                 normal.len(),
                 crate::allocation::host(),
@@ -95,7 +92,6 @@ unsafe fn remove_linux_suffix(tui: Tui, id: i32, suffix: &[u8]) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_tui_patch_terminfo_bugs(
     tui: Tui,
     term: *const u8,
@@ -106,7 +102,7 @@ pub(super) unsafe extern "C" fn reovim_tui_patch_terminfo_bugs(
     nsterm: bool,
 ) {
     unsafe {
-        let h = &reovim_tui_profile;
+        let h = super::retired::profile_host();
         let entry = tui.byte_add(h.ti).cast::<Entry>();
         let bsd = entries::terminfo_is_bsd_console(term.cast());
         let term = bytes(term);
@@ -232,7 +228,6 @@ pub(super) unsafe extern "C" fn reovim_tui_patch_terminfo_bugs(
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_tui_augment_terminfo(
     tui: Tui,
     term: *const u8,
@@ -243,7 +238,7 @@ pub(super) unsafe extern "C" fn reovim_tui_augment_terminfo(
     nsterm: bool,
 ) {
     unsafe {
-        let h = &reovim_tui_profile;
+        let h = super::retired::profile_host();
         let entry = tui.byte_add(h.ti).cast::<Entry>();
         let bsd = entries::terminfo_is_bsd_console(term.cast());
         let term = bytes(term);

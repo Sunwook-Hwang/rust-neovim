@@ -9,6 +9,7 @@ pub(crate) use refresh::{
     reovim_terminal_init, reovim_terminal_set_state, reovim_terminal_teardown,
 };
 mod requests;
+mod retired;
 use crate::{
     allocation::xrealloc,
     api::helpers::reovim_api_helpers_host,
@@ -26,28 +27,27 @@ type Terminal = *mut c_void;
 type Writer = unsafe extern "C" fn(*const u8, usize, *mut c_void);
 
 #[repr(C)]
-struct Transport {
-    vt: usize,
-    vts: usize,
-    closed: usize,
-    suspended: usize,
-    buf_handle: usize,
-    pending_send: usize,
-    stream: usize,
-    theme: usize,
-    crlf: usize,
-    sync_pending: usize,
-    start: usize,
-    end: usize,
-    write_cb: usize,
-    data: usize,
-    buf_term: usize,
-    events: *mut *mut Queue,
-    refresh: unsafe extern "C" fn(Terminal),
-    bell: u32,
+pub(super) struct Transport {
+    pub(super) vt: usize,
+    pub(super) vts: usize,
+    pub(super) closed: usize,
+    pub(super) suspended: usize,
+    pub(super) buf_handle: usize,
+    pub(super) pending_send: usize,
+    pub(super) stream: usize,
+    pub(super) theme: usize,
+    pub(super) crlf: usize,
+    pub(super) sync_pending: usize,
+    pub(super) start: usize,
+    pub(super) end: usize,
+    pub(super) write_cb: usize,
+    pub(super) data: usize,
+    pub(super) buf_term: usize,
+    pub(super) events: *mut *mut Queue,
+    pub(super) refresh: unsafe extern "C" fn(Terminal),
+    pub(super) bell: u32,
 }
 unsafe extern "C" {
-    static reovim_terminal_transport: Transport;
     static mut curbuf: *mut c_void;
     static mut tpf_flags: u32;
     static mut State: i32;
@@ -61,13 +61,26 @@ unsafe extern "C" {
     fn vterm_obtain_state(vt: Terminal) -> Terminal;
     fn vterm_state_focus_in(state: Terminal);
     fn vterm_state_focus_out(state: Terminal);
+    static reovim_option_host: crate::options::OptionHost;
+    static mut main_loop: [u64; 1];
+    static mut shape_table: [crate::cursor::shape::Entry; 18];
+    #[cfg(feature = "exitfree")]
+    static entered_free_all_mem: bool;
+    fn vterm_state_set_penattr(
+        state: Terminal,
+        attr: i32,
+        kind: i32,
+        val: *mut retired::VTermValue,
+    );
+    fn vterm_state_set_termprop(state: Terminal, prop: i32, val: *mut retired::VTermValue);
+    fn getcmdkeycmd(c: i32, cookie: *mut c_void, indent: i32, do_concat: bool) -> *mut u8;
 }
 use crate::autocmd::{block_autocmds, unblock_autocmds};
 unsafe fn current() -> Terminal {
-    unsafe { read(curbuf, reovim_terminal_transport.buf_term) }
+    unsafe { read(curbuf, retired::transport().buf_term) }
 }
 unsafe fn vt(term: Terminal) -> Terminal {
-    unsafe { read(term, reovim_terminal_transport.vt) }
+    unsafe { read(term, retired::transport().vt) }
 }
 unsafe fn append(builder: *mut Builder, data: *const u8, len: usize) {
     if len == 0 {
@@ -87,10 +100,9 @@ unsafe fn append(builder: *mut Builder, data: *const u8, len: usize) {
         (*builder).size = end;
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_send(term: Terminal, data: *const u8, len: usize) {
     unsafe {
-        let h = &reovim_terminal_transport;
+        let h = retired::transport();
         if read::<bool>(term, h.closed) {
             return;
         }
@@ -102,13 +114,11 @@ unsafe extern "C" fn reovim_terminal_send(term: Terminal, data: *const u8, len: 
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_term_output_callback(data: *const u8, len: usize, term: Terminal) {
     unsafe {
         reovim_terminal_send(term, data, len);
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_is_filter_char(c: i32) -> bool {
     let flag = match c {
         8 => 1,
@@ -123,10 +133,9 @@ unsafe extern "C" fn reovim_terminal_is_filter_char(c: i32) -> bool {
     };
     unsafe { tpf_flags & flag != 0 }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_set_streamed_paste(term: Terminal, streamed: bool) {
     unsafe {
-        let field = reovim_terminal_transport.stream;
+        let field = retired::transport().stream;
         if read::<bool>(term, field) != streamed {
             if streamed {
                 vterm_keyboard_start_paste(vt(current()))
@@ -137,7 +146,6 @@ unsafe extern "C" fn reovim_terminal_set_streamed_paste(term: Terminal, streamed
         write(term, field, streamed);
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_terminal_paste(
     count: i32,
     lines: *const ApiString,
@@ -147,7 +155,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_paste(
         return;
     }
     unsafe {
-        let stream = reovim_terminal_transport.stream;
+        let stream = retired::transport().stream;
         if !read::<bool>(current(), stream) {
             vterm_keyboard_start_paste(vt(current()));
         }
@@ -175,13 +183,12 @@ pub(crate) unsafe extern "C" fn reovim_terminal_paste(
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_on_sync_flush(argv: *mut *mut c_void) {
     unsafe {
         if exiting {
             return;
         }
-        let h = &reovim_terminal_transport;
+        let h = retired::transport();
         let buf = reovim_api_helpers_host.find_buffer(*argv as isize as i32);
         if !buf.is_null() {
             let term: Terminal = read(buf, h.buf_term);
@@ -193,7 +200,6 @@ unsafe extern "C" fn reovim_terminal_on_sync_flush(argv: *mut *mut c_void) {
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_terminal_receive(
     term: Terminal,
     data: *const u8,
@@ -203,7 +209,7 @@ pub(crate) unsafe extern "C" fn reovim_terminal_receive(
         return;
     }
     unsafe {
-        let h = &reovim_terminal_transport;
+        let h = retired::transport();
         if read::<bool>(term, h.crlf) {
             let bytes = slice::from_raw_parts(data, len);
             let mut buf = Vec::with_capacity(len);
@@ -245,28 +251,23 @@ pub(crate) unsafe extern "C" fn reovim_terminal_receive(
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_buf(term: Terminal) -> i32 {
-    unsafe { read(term, reovim_terminal_transport.buf_handle) }
+    unsafe { read(term, retired::transport().buf_handle) }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_running(term: Terminal) -> bool {
-    unsafe { !read::<bool>(term, reovim_terminal_transport.closed) }
+    unsafe { !read::<bool>(term, retired::transport().closed) }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_suspended(term: Terminal) -> bool {
-    unsafe { read(term, reovim_terminal_transport.suspended) }
+    unsafe { read(term, retired::transport().suspended) }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_notify_theme(term: Terminal, dark: bool) {
     unsafe {
-        if read::<bool>(term, reovim_terminal_transport.theme) {
+        if read::<bool>(term, retired::transport().theme) {
             let response = if dark { b"\x1b[997;1n" } else { b"\x1b[997;2n" };
             reovim_terminal_send(term, response.as_ptr(), response.len());
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_focus(term: Terminal, focus: bool) {
     unsafe {
         let state = vterm_obtain_state(vt(term));
@@ -277,18 +278,15 @@ unsafe extern "C" fn reovim_terminal_focus(term: Terminal, focus: bool) {
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_is_focused(term: Terminal) -> bool {
     unsafe { State & 0x80 != 0 && current() == term }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_term_bell(_: Terminal) -> i32 {
     unsafe {
-        vim_beep(reovim_terminal_transport.bell);
+        vim_beep(retired::transport().bell);
     }
     1
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_term_theme(dark: *mut bool, _: Terminal) -> i32 {
     unsafe {
         *dark = *p_bg == b'd';

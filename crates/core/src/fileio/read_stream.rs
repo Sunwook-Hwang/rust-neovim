@@ -25,12 +25,12 @@ const NO_ICONV: *mut c_void = usize::MAX as *mut c_void;
 pub(super) struct StreamHost {
     pub(super) read: *const ReadHost,
     pub(super) encodings: *const *mut u8,
-    charconvert: *const *mut u8,
-    bad_char: usize,
+    pub(super) charconvert: *const *mut u8,
+    pub(super) bad_char: usize,
     pub(super) rewind: unsafe extern "C" fn(i32) -> bool,
-    errno: unsafe extern "C" fn() -> *const i32,
-    interrupted: i32,
-    failed_convert: unsafe extern "C-unwind" fn(),
+    pub(super) errno: unsafe extern "C" fn() -> *const i32,
+    pub(super) interrupted: i32,
+    pub(super) failed_convert: unsafe extern "C-unwind" fn(),
 }
 #[repr(C)]
 pub(super) struct Input {

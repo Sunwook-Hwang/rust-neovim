@@ -13,10 +13,10 @@ use crate::{
 use core::mem;
 type HashField = crate::event::unpacker::Hash;
 #[repr(C)]
-struct ParserHost {
-    defaults: *const Entry,
-    hashes: [HashField; 4],
-    message: unsafe extern "C" fn(i32) -> *const c_char,
+pub(super) struct ParserHost {
+    pub(super) defaults: *const Entry,
+    pub(super) hashes: [HashField; 4],
+    pub(super) message: unsafe extern "C" fn(i32) -> *const c_char,
 }
 #[repr(C)]
 struct Vector<T> {
@@ -84,9 +84,6 @@ enum Error {
     BufferFile,
     ExtraBytes,
 }
-unsafe extern "C" {
-    static reovim_shada_parser: ParserHost;
-}
 unsafe fn deallocate<T>(p: *mut T) {
     unsafe { xfree(p.cast()) }
 }
@@ -98,7 +95,7 @@ fn has(fields: u64, index: u32) -> bool {
 }
 unsafe fn error(id: Error, pos: u64, detail: *const u8) {
     unsafe {
-        let fmt = (reovim_shada_parser.message)(id as i32).cast();
+        let fmt = (retired::parser().message)(id as i32).cast();
         if matches!(
             id,
             Error::SearchDict | Error::MarkDict | Error::RegDict | Error::BufferDict
@@ -109,7 +106,6 @@ unsafe fn error(id: Error, pos: u64, detail: *const u8) {
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_check_status(pos: u64, status: i32, remaining: usize) -> Status {
     unsafe {
         let id = match (status, remaining) {
@@ -133,7 +129,7 @@ impl Reader {
         unsafe {
             unpack_keydict(
                 value.cast(),
-                reovim_shada_parser.hashes[kind],
+                retired::parser().hashes[kind],
                 extra.cast(),
                 &raw mut self.pos,
                 &raw mut self.len,
@@ -376,7 +372,6 @@ impl Reader {
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_read_next_item(
     fp: *mut File,
     out: *mut Entry,
@@ -464,7 +459,7 @@ pub(super) unsafe extern "C" fn reovim_shada_read_next_item(
                 };
                 return Status::Success;
             }
-            (*out).data = (*reovim_shada_parser.defaults.add(kind as usize)).data;
+            (*out).data = (*retired::parser().defaults.add(kind as usize)).data;
             (*out).kind = kind as i32;
             let success = reader.body(&mut *out, kind as i32, pos);
             if allocated {
@@ -480,75 +475,5 @@ pub(super) unsafe extern "C" fn reovim_shada_read_next_item(
             deallocate(reader.extra.items);
             return Status::Malformed;
         }
-    }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_shada_format_entry(
-    source: *const Entry,
-    out: *mut u8,
-    prefix: *const c_char,
-) -> *mut u8 {
-    unsafe extern "C" {
-        fn vim_snprintf_add(out: *mut u8, limit: usize, fmt: *const u8, ...) -> i32;
-    }
-    unsafe {
-        let e = &*source;
-        let prefix = CStr::from_ptr(prefix).to_bytes_with_nul();
-        ptr::copy_nonoverlapping(prefix.as_ptr(), out, prefix.len());
-        let kind: &CStr = match e.kind {
-            -1 => c"Unknown { TODO }",
-            0 => c"Missing",
-            1 => c"Header { TODO }",
-            2 => c"SearchPattern { TODO }",
-            3 => c"SubString { TODO }",
-            4 => c"HistoryEntry { TODO }",
-            5 => c"Register { TODO }",
-            6 => c"Variable { TODO }",
-            9 => c"BufferList { TODO }",
-            7 => c"GlobalMark",
-            8 => c"Jump",
-            10 => c"LocalMark",
-            11 => c"Change",
-            _ => c"",
-        };
-        if matches!(e.kind, 7 | 8 | 10 | 11) {
-            let m = e.data.mark;
-            let n = CStr::from_ptr(m.filename.cast()).count_bytes();
-            let [line, col, coladd] = m.position;
-            if matches!(e.kind, 7 | 10) {
-                vim_snprintf_add(
-                    out,
-                    1023,
-                    c"%s { name='%c', file=[%zu]\"%.512s\", pos={l=%d,c=%d,a=%d}, }"
-                        .as_ptr()
-                        .cast(),
-                    kind.as_ptr(),
-                    i32::from(m.name),
-                    n,
-                    m.filename,
-                    line,
-                    col,
-                    coladd,
-                );
-            } else {
-                vim_snprintf_add(
-                    out,
-                    1023,
-                    c"%s { file=[%zu]\"%.512s\", pos={l=%d,c=%d,a=%d}, }"
-                        .as_ptr()
-                        .cast(),
-                    kind.as_ptr(),
-                    n,
-                    m.filename,
-                    line,
-                    col,
-                    coladd,
-                );
-            }
-        } else {
-            vim_snprintf_add(out, 1023, c"%s".as_ptr().cast(), kind.as_ptr());
-        }
-        *out.add(1) = if e.owned { b'T' } else { b'F' };
-        out
     }
 }

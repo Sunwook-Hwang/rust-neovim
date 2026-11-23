@@ -27,21 +27,18 @@ pub(super) struct Cache {
     pub(super) mutex: *mut c_void,
 }
 unsafe extern "C" {
-    pub(super) static reovim_runtime_cache: Cache;
     static reovim_lua_runtime_host: executor::RuntimeHost;
     static reovim_message_core_host: message::Host;
     fn uv_mutex_init(mutex: *mut c_void) -> i32;
     pub(super) fn uv_mutex_lock(mutex: *mut c_void);
     pub(super) fn uv_mutex_unlock(mutex: *mut c_void);
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_runtime_init() {
+pub(super) unsafe extern "C" fn reovim_runtime_init() {
     unsafe {
-        uv_mutex_init(reovim_runtime_cache.mutex);
+        uv_mutex_init(super::retired::cache_host().mutex);
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_copy_runtime_search_path(src: SearchPath) -> SearchPath {
     unsafe {
         let capacity = if src.size == 0 {
@@ -69,7 +66,6 @@ unsafe extern "C" fn reovim_copy_runtime_search_path(src: SearchPath) -> SearchP
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_runtime_search_path_free(path: SearchPath) {
     unsafe {
         for i in 0..path.size {
@@ -79,10 +75,9 @@ unsafe extern "C" fn reovim_runtime_search_path_free(path: SearchPath) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_update_runtime_search_path_thread(force: bool) {
     unsafe {
-        let c = &reovim_runtime_cache;
+        let c = super::retired::cache_host();
         if !force && (!*c.valid || *c.thread_valid) {
             return;
         }
@@ -94,10 +89,9 @@ pub(super) unsafe extern "C" fn reovim_update_runtime_search_path_thread(force: 
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_runtime_search_path_validate() {
     unsafe {
-        let c = &reovim_runtime_cache;
+        let c = super::retired::cache_host();
         if !executor::reovim_lua_deferred_safe(&raw const reovim_lua_runtime_host) || *c.valid {
             return;
         }
@@ -112,12 +106,11 @@ pub(crate) unsafe extern "C" fn reovim_runtime_search_path_validate() {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_runtime_search_path_get_cached(
     reference: *mut i32,
 ) -> SearchPath {
     unsafe {
-        let c = &reovim_runtime_cache;
+        let c = super::retired::cache_host();
         reovim_runtime_search_path_validate();
         *reference = 0;
         if (*c.reference).is_null() {
@@ -128,13 +121,12 @@ pub(super) unsafe extern "C" fn reovim_runtime_search_path_get_cached(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_runtime_search_path_unref(
     path: SearchPath,
     reference: *const i32,
 ) {
     unsafe {
-        let c = &reovim_runtime_cache;
+        let c = super::retired::cache_host();
         if *reference != 0 {
             if (*c.reference).cast_const() == reference {
                 *c.reference = ptr::null_mut();
@@ -145,10 +137,9 @@ pub(super) unsafe extern "C" fn reovim_runtime_search_path_unref(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_did_set_runtimepackpath() -> *const u8 {
+pub(super) unsafe extern "C" fn reovim_did_set_runtimepackpath() -> *const u8 {
     unsafe {
-        *reovim_runtime_cache.valid = false;
+        *super::retired::cache_host().valid = false;
     }
     ptr::null()
 }

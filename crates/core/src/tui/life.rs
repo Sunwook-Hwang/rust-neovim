@@ -2,8 +2,8 @@
 use super::{
     Tui, device, out,
     output::{self, reovim_tui_terminfo_out as ti},
-    read, render, reovim_tui_modes, reovim_tui_mouse_off, reovim_tui_mouse_on,
-    reovim_tui_reset_key_encoding, reovim_tui_set_term_mode, style, write,
+    read, render, reovim_tui_mouse_off, reovim_tui_mouse_on, reovim_tui_reset_key_encoding,
+    reovim_tui_set_term_mode, style, write,
 };
 use crate::{
     allocation::{
@@ -15,65 +15,62 @@ use crate::{
     grid::tui::{ugrid_free, ugrid_init},
     highlight::HlAttrs,
     input::tui::stream::{tinput_destroy, tinput_start, tinput_stop},
-    maps::{Set, reovim_set_destroy},
+    maps::reovim_set_destroy,
     storage::updates::Vector,
     ui_client::{Host as UiClientHost, reovim_ui_client_attach, reovim_ui_client_detach},
 };
 use core::{ffi::c_void, ptr};
 
 #[repr(C)]
-struct Life {
-    loop_: usize,
-    winch_handle: usize,
-    startup_delay_timer: usize,
-    attrs: usize,
-    input: usize,
-    tk_ti_hook_fn: usize,
-    input_loop: usize,
-    did_eof: usize,
-    in_fd: usize,
-    grid: usize,
-    term: usize,
-    ti: usize,
-    rgb: usize,
-    width: usize,
-    height: usize,
-    is_starting: usize,
-    stopped: usize,
-    url: usize,
-    invalid_regions: usize,
-    urlbuf: usize,
-    output_handle: usize,
-    write_loop: usize,
-    ti_arena: usize,
-    enable_focus_reporting: usize,
-    disable_focus_reporting: usize,
-    cursor_has_color: usize,
-    mouse_enabled_save: usize,
-    size: usize,
-    ti_size: usize,
-    exit_attribute_mode: i32,
-    cursor_normal: i32,
-    reset_cursor_style: i32,
-    keypad_local: i32,
-    reset_cursor_color: i32,
-    exit_ca_mode: i32,
-    winch: i32,
-    stop: i32,
-    start: unsafe extern "C" fn(Tui),
+pub(super) struct Life {
+    pub(super) loop_: usize,
+    pub(super) winch_handle: usize,
+    pub(super) startup_delay_timer: usize,
+    pub(super) attrs: usize,
+    pub(super) input: usize,
+    pub(super) tk_ti_hook_fn: usize,
+    pub(super) input_loop: usize,
+    pub(super) did_eof: usize,
+    pub(super) in_fd: usize,
+    pub(super) grid: usize,
+    pub(super) term: usize,
+    pub(super) ti: usize,
+    pub(super) rgb: usize,
+    pub(super) width: usize,
+    pub(super) height: usize,
+    pub(super) is_starting: usize,
+    pub(super) stopped: usize,
+    pub(super) url: usize,
+    pub(super) invalid_regions: usize,
+    pub(super) urlbuf: usize,
+    pub(super) output_handle: usize,
+    pub(super) write_loop: usize,
+    pub(super) ti_arena: usize,
+    pub(super) enable_focus_reporting: usize,
+    pub(super) disable_focus_reporting: usize,
+    pub(super) cursor_has_color: usize,
+    pub(super) mouse_enabled_save: usize,
+    pub(super) size: usize,
+    pub(super) ti_size: usize,
+    pub(super) exit_attribute_mode: i32,
+    pub(super) cursor_normal: i32,
+    pub(super) reset_cursor_style: i32,
+    pub(super) keypad_local: i32,
+    pub(super) reset_cursor_color: i32,
+    pub(super) exit_ca_mode: i32,
+    pub(super) winch: i32,
+    pub(super) stop: i32,
+    pub(super) start: unsafe extern "C" fn(Tui),
 }
 unsafe extern "C" {
-    static reovim_tui_life: Life;
     static reovim_rpc_channel_host: rpc_channel::Host;
     static reovim_ui_client_host: UiClientHost;
-    static reovim_tui_urls: *mut Set;
     fn tinput_init(input: Tui, loop_: Tui, ti: Tui);
     fn stream_set_blocking(fd: i32, blocking: bool) -> i32;
     fn uv_tty_reset_mode() -> i32;
     #[cfg(unix)]
     fn kill(pid: i32, signal: i32) -> i32;
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_tui_start(
     tui_p: *mut Tui,
     width: *mut i32,
@@ -82,7 +79,7 @@ pub(crate) unsafe extern "C" fn reovim_tui_start(
     rgb: *mut bool,
 ) {
     unsafe {
-        let h = &reovim_tui_life;
+        let h = super::retired::life_host();
         let uv = runtime::native_host();
         let tui = xcalloc(1, h.size);
         let loop_ = reovim_rpc_channel_host.main_loop;
@@ -132,11 +129,10 @@ unsafe extern "C" fn winch_cb(_: Tui, _: i32, tui: Tui) {
         device::reovim_tui_sigwinch_cb(tui);
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_tui_terminal_start(tui: Tui) {
     unsafe {
-        let h = &reovim_tui_life;
-        write(tui, reovim_tui_modes.attr, -1i32);
+        let h = super::retired::life_host();
+        write(tui, super::retired::modes().attr, -1i32);
         (h.start)(tui);
         let input = tui.byte_add(h.input);
         if read::<Tui>(tui, h.input_loop).is_null() {
@@ -146,24 +142,24 @@ unsafe extern "C" fn reovim_tui_terminal_start(tui: Tui) {
         tinput_start(input);
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_tui_after_startup_cb(timer: Tui) {
     unsafe {
         reovim_tui_terminal_after_startup(read(timer, runtime::native_host().handle_data));
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_tui_terminal_after_startup(tui: Tui) {
     unsafe {
-        output::reovim_tui_out_len(tui, read(tui, reovim_tui_life.enable_focus_reporting));
+        output::reovim_tui_out_len(
+            tui,
+            read(tui, super::retired::life_host().enable_focus_reporting),
+        );
         output::reovim_tui_flush_buf(tui);
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_tui_terminfo_disable(tui: Tui) {
     unsafe {
-        let h = &reovim_tui_life;
-        let m = &reovim_tui_modes;
+        let h = super::retired::life_host();
+        let m = super::retired::modes();
         if read::<bool>(tui, m.theme) {
             reovim_tui_set_term_mode(tui, 2031, false);
         }
@@ -200,10 +196,9 @@ unsafe extern "C" fn reovim_tui_terminfo_disable(tui: Tui) {
         output::reovim_tui_flush_buf(tui);
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_tui_terminfo_stop(tui: Tui) {
     unsafe {
-        let h = &reovim_tui_life;
+        let h = super::retired::life_host();
         let uv = runtime::native_host();
         let a = allocation::host();
         let exit_status = &mut *reovim_ui_client_host.exit_status;
@@ -231,23 +226,20 @@ unsafe extern "C" fn reovim_tui_terminfo_stop(tui: Tui) {
         write(tui, h.term, ptr::null_mut::<u8>());
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_tui_terminal_stop(tui: Tui) {
     unsafe {
-        tinput_stop(tui.byte_add(reovim_tui_life.input));
+        tinput_stop(tui.byte_add(super::retired::life_host().input));
         reovim_tui_terminfo_stop(tui);
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_tui_stop_cb(tui: Tui) {
     unsafe {
-        write(tui, reovim_tui_life.stopped, true);
+        write(tui, super::retired::life_host().stopped, true);
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_tui_stop(tui: Tui) {
     unsafe {
-        let h = &reovim_tui_life;
+        let h = super::retired::life_host();
         let uv = runtime::native_host();
         if runtime::uv_is_closing(tui.byte_add(h.output_handle)) != 0 {
             crate::logging::log_cstr(
@@ -263,7 +255,7 @@ pub(crate) unsafe extern "C" fn reovim_tui_stop(tui: Tui) {
         }
         write(
             tui,
-            reovim_tui_modes.primary_cb,
+            super::retired::modes().primary_cb,
             Some(reovim_tui_stop_cb as unsafe extern "C" fn(Tui)),
         );
         reovim_tui_terminfo_disable(tui);
@@ -304,29 +296,27 @@ pub(crate) unsafe extern "C" fn reovim_tui_stop(tui: Tui) {
         runtime::uv_close(tui.byte_add(h.startup_delay_timer), None);
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_suspend(tui: Tui) {
+pub(super) unsafe extern "C" fn reovim_tui_suspend(tui: Tui) {
     unsafe {
-        if reovim_tui_life.stop != 0 {
+        if super::retired::life_host().stop != 0 {
             reovim_ui_client_detach(&raw const reovim_ui_client_host);
             write(
                 tui,
-                reovim_tui_life.mouse_enabled_save,
-                read::<bool>(tui, reovim_tui_modes.mouse),
+                super::retired::life_host().mouse_enabled_save,
+                read::<bool>(tui, super::retired::modes().mouse),
             );
             write(
                 tui,
-                reovim_tui_modes.primary_cb,
+                super::retired::modes().primary_cb,
                 Some(reovim_tui_suspend_cb as unsafe extern "C" fn(Tui)),
             );
             reovim_tui_terminfo_disable(tui);
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_tui_suspend_cb(tui: Tui) {
     unsafe {
-        let h = &reovim_tui_life;
+        let h = super::retired::life_host();
         reovim_tui_terminal_stop(tui);
         stream_set_blocking(read(tui, h.in_fd), true);
         #[cfg(unix)]
@@ -346,17 +336,16 @@ unsafe extern "C" fn reovim_tui_suspend_cb(tui: Tui) {
         );
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_tui_free_all_mem(tui: Tui) {
     unsafe {
-        let h = &reovim_tui_life;
+        let h = super::retired::life_host();
         ugrid_free(tui.byte_add(h.grid).cast());
         xfree(
             (*tui.byte_add(h.invalid_regions).cast::<Vector<u8>>())
                 .items
                 .cast(),
         );
-        let urls = reovim_tui_urls;
+        let urls = super::retired::urls();
         for i in 0..(*urls).hash.keys as usize {
             xfree(*(*urls).keys.cast::<*mut c_void>().add(i));
         }

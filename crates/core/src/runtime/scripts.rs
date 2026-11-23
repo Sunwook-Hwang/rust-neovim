@@ -1,5 +1,5 @@
 //! The editor owns script IDs for its lifetime. Names belong to their script items.
-use super::{reovim_runtime_stack_fields, script_items};
+use super::script_items;
 use crate::{
     allocation::{xcalloc, xfree},
     garray::{ga_clear, ga_grow},
@@ -9,19 +9,18 @@ use crate::{
 use core::ffi::c_void;
 
 #[repr(C)]
-struct Layout {
-    size: usize,
-    lua: usize,
-    profiling: usize,
-    variables: usize,
-    profile_lines: usize,
-    io: *mut u8,
-    io_size: usize,
-    message: unsafe extern "C" fn(i32) -> *mut u8,
+pub(super) struct Layout {
+    pub(super) size: usize,
+    pub(super) lua: usize,
+    pub(super) profiling: usize,
+    pub(super) variables: usize,
+    pub(super) profile_lines: usize,
+    pub(super) io: *mut u8,
+    pub(super) io_size: usize,
+    pub(super) message: unsafe extern "C" fn(i32) -> *mut u8,
 }
 
 unsafe extern "C" {
-    static reovim_runtime_script_layout: Layout;
     static reovim_var_runtime_host: vars::VarRuntimeHost;
     fn profile_reset();
     fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
@@ -34,10 +33,9 @@ pub(super) unsafe fn script(id: i32) -> *mut c_void {
 }
 
 pub(super) unsafe fn name(id: i32) -> *mut u8 {
-    unsafe { load(script(id), reovim_runtime_stack_fields.script_name) }
+    unsafe { load(script(id), super::retired::stack_fields().script_name) }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_new_script_item(
     filename: *mut u8,
     sid_out: *mut i32,
@@ -50,7 +48,7 @@ pub(super) unsafe extern "C" fn reovim_new_script_item(
             sid_out.write(id);
         }
         ga_grow(&raw mut script_items, id - script_items.len);
-        let layout = &reovim_runtime_script_layout;
+        let layout = super::retired::script_layout();
         while script_items.len < id {
             let item = xcalloc(1, layout.size);
             script_items
@@ -63,21 +61,19 @@ pub(super) unsafe extern "C" fn reovim_new_script_item(
             field::<bool>(item, layout.profiling).write(false);
         }
         let item = script(id);
-        field::<*mut u8>(item, reovim_runtime_stack_fields.script_name).write(filename);
+        field::<*mut u8>(item, super::retired::stack_fields().script_name).write(filename);
         item
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_script_is_lua(id: i32) -> bool {
     unsafe {
         id == -8
             || ((1..=script_items.len).contains(&id)
-                && load(script(id), reovim_runtime_script_layout.lua))
+                && load(script(id), super::retired::script_layout().lua))
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_find_script_by_name(filename: *const u8) -> i32 {
     unsafe {
         (1..=script_items.len)
@@ -104,7 +100,6 @@ unsafe extern "C" fn reovim_scriptnames_slash_adjust() {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_get_scriptname(
     context: ScriptContext,
     should_free: *mut bool,
@@ -113,7 +108,7 @@ pub(super) unsafe extern "C" fn reovim_get_scriptname(
         if !should_free.is_null() {
             should_free.write(false);
         }
-        let layout = &reovim_runtime_script_layout;
+        let layout = super::retired::script_layout();
         match context.id {
             -10 | -8 | -7 | -5..=-1 => (layout.message)(-context.id),
             -9 => {
@@ -141,11 +136,10 @@ pub(super) unsafe extern "C" fn reovim_get_scriptname(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_free_scriptnames() {
     unsafe {
         profile_reset();
-        let layout = &reovim_runtime_script_layout;
+        let layout = super::retired::script_layout();
         for id in 1..=script_items.len {
             let item = script(id);
             xfree(load(item, layout.variables));

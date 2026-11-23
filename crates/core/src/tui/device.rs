@@ -4,20 +4,18 @@ use core::{ffi::CStr, ptr};
 use std::sync::OnceLock;
 
 #[repr(C)]
-struct Device {
-    tty: usize,
-    out_isatty: usize,
-    rows: usize,
-    columns: usize,
-    stopped: usize,
-    resize_enabled: usize,
-    default_rows: i32,
-    default_columns: i32,
-    debug: bool,
+pub(super) struct Device {
+    pub(super) tty: usize,
+    pub(super) out_isatty: usize,
+    pub(super) rows: usize,
+    pub(super) columns: usize,
+    pub(super) stopped: usize,
+    pub(super) resize_enabled: usize,
+    pub(super) default_rows: i32,
+    pub(super) default_columns: i32,
+    pub(super) debug: bool,
 }
 unsafe extern "C" {
-    static reovim_tui_device: Device;
-    fn reovim_tui_read_erase(input: Tui) -> i32;
     fn uv_tty_get_winsize(handle: Tui, width: *mut i32, height: *mut i32) -> i32;
     fn sscanf(input: *const u8, fmt: *const u8, ...) -> i32;
 }
@@ -37,10 +35,9 @@ unsafe fn dimension(name: &CStr) -> Option<i32> {
         (found == 1 && consumed != 0).then_some(value)
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_tui_guess_size(tui: Tui) {
     unsafe {
-        let h = &reovim_tui_device;
+        let h = super::retired::device_host();
         let (mut w, mut r) = (0, 0);
         if !read::<bool>(tui, h.out_isatty)
             || uv_tty_get_winsize(tui.byte_add(h.tty), &mut w, &mut r) != 0
@@ -60,10 +57,9 @@ pub(super) unsafe extern "C" fn reovim_tui_guess_size(tui: Tui) {
         reovim_tui_set_size(tui, w, r);
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_tui_sigwinch_cb(tui: Tui) {
     unsafe {
-        let h = &reovim_tui_device;
+        let h = super::retired::device_host();
         if !read::<bool>(tui, h.stopped) && !read::<bool>(tui, h.resize_enabled) {
             reovim_tui_guess_size(tui);
         }
@@ -71,9 +67,9 @@ pub(super) unsafe extern "C" fn reovim_tui_sigwinch_cb(tui: Tui) {
 }
 unsafe fn tui_get_stty_erase(input: Tui) -> [u8; 2] {
     unsafe {
-        let c = reovim_tui_read_erase(input);
+        let c = super::retired::read_erase(input);
         let bytes = [c.max(0) as u8, 0];
-        if c >= 0 && reovim_tui_device.debug && cfg!(unix) {
+        if c >= 0 && super::retired::device_host().debug && cfg!(unix) {
             crate::logging::log_fmt(
                 1,
                 ptr::null(),
@@ -89,7 +85,6 @@ unsafe fn tui_get_stty_erase(input: Tui) -> [u8; 2] {
         bytes
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_tui_tk_ti_getstr(
     name: *const u8,
     value: *const u8,
@@ -105,7 +100,7 @@ pub(super) unsafe extern "C" fn reovim_tui_tk_ti_getstr(
             b"key_mouse" => "libtermkey:kmous=",
             _ => return value,
         };
-        if reovim_tui_device.debug {
+        if super::retired::device_host().debug {
             crate::logging::log_fmt(
                 1,
                 ptr::null(),

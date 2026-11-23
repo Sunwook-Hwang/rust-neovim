@@ -15,27 +15,23 @@ use crate::{
 use core::ffi::CStr;
 
 #[repr(C)]
-struct Requests {
-    buffer: usize,
-    terminator: usize,
-    pending: usize,
-    events: usize,
-    cursor_row: usize,
-    cursor_col: usize,
-    deleted: usize,
-    refcount: usize,
-    destroy: usize,
-    close: usize,
-    selection: usize,
-    event: i32,
-    vvar: i32,
-    group: i32,
-    primary: i32,
-    set_uri: unsafe extern "C" fn(Terminal, i32),
-}
-unsafe extern "C" {
-    static reovim_terminal_requests: Requests;
-    static reovim_terminal_properties: Properties;
+pub(super) struct Requests {
+    pub(super) buffer: usize,
+    pub(super) terminator: usize,
+    pub(super) pending: usize,
+    pub(super) events: usize,
+    pub(super) cursor_row: usize,
+    pub(super) cursor_col: usize,
+    pub(super) deleted: usize,
+    pub(super) refcount: usize,
+    pub(super) destroy: usize,
+    pub(super) close: usize,
+    pub(super) selection: usize,
+    pub(super) event: i32,
+    pub(super) vvar: i32,
+    pub(super) group: i32,
+    pub(super) primary: i32,
+    pub(super) set_uri: unsafe extern "C" fn(Terminal, i32),
 }
 unsafe fn queue(q: *mut Queue, handler: unsafe extern "C" fn(*mut Terminal), args: &[Terminal]) {
     let mut argv = [ptr::null_mut(); 10];
@@ -87,7 +83,7 @@ unsafe fn fire(
     bel: bool,
 ) {
     unsafe {
-        let h = &reovim_terminal_requests;
+        let h = retired::requests();
         let mut cursor = [integer(row), integer(col)];
         let bytes = if bel { c"\x07" } else { c"\x1b\\" };
         let mut items = [
@@ -134,11 +130,10 @@ unsafe fn fire(
         write(term, h.refcount, read::<usize>(term, h.refcount) - 1);
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_emit_termrequest(argv: *mut Terminal) {
     unsafe {
-        let h = &reovim_terminal_requests;
-        let t = &reovim_terminal_transport;
+        let h = retired::requests();
+        let t = retired::transport();
         let args = slice::from_raw_parts(argv, 8);
         let seq = args[1].cast::<u8>();
         let len = args[2] as usize;
@@ -187,11 +182,10 @@ unsafe extern "C" fn reovim_terminal_emit_termrequest(argv: *mut Terminal) {
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_schedule_termrequest(term: Terminal) {
     unsafe {
-        let h = &reovim_terminal_requests;
-        let t = &reovim_terminal_transport;
+        let h = retired::requests();
+        let t = retired::transport();
         let pending = xmalloc(core::mem::size_of::<Builder>()).cast::<Builder>();
         pending.write(Builder {
             size: 0,
@@ -217,7 +211,6 @@ unsafe extern "C" fn reovim_terminal_schedule_termrequest(term: Terminal) {
         );
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_parse_osc8(data: *const u8, attr: *mut i32) -> i32 {
     unsafe {
         let text = CStr::from_ptr(data.cast()).to_bytes();
@@ -248,7 +241,7 @@ unsafe fn collect(
     end: i32,
 ) -> i32 {
     unsafe {
-        let h = &reovim_terminal_requests;
+        let h = retired::requests();
         if data.is_null() || (len == 0 && !matches!(kind, Request::Dcs(..))) {
             return 0;
         }
@@ -291,8 +284,7 @@ unsafe fn collect(
         1
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_terminal_on_osc(
+pub(super) unsafe extern "C" fn reovim_terminal_on_osc(
     command: i32,
     p: *const u8,
     len: usize,
@@ -303,8 +295,7 @@ unsafe extern "C" fn reovim_terminal_on_osc(
 ) -> i32 {
     unsafe { collect(Request::Osc(command), term, p, len, initial, last, end) }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_terminal_on_dcs(
+pub(super) unsafe extern "C" fn reovim_terminal_on_dcs(
     command: *const u8,
     n: usize,
     p: *const u8,
@@ -316,8 +307,7 @@ unsafe extern "C" fn reovim_terminal_on_dcs(
 ) -> i32 {
     unsafe { collect(Request::Dcs(command, n), term, p, len, initial, last, end) }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_terminal_on_apc(
+pub(super) unsafe extern "C" fn reovim_terminal_on_apc(
     p: *const u8,
     len: usize,
     initial: bool,
@@ -327,10 +317,9 @@ unsafe extern "C" fn reovim_terminal_on_apc(
 ) -> i32 {
     unsafe { collect(Request::Apc, term, p, len, initial, last, end) }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_term_clipboard_set(argv: *mut Terminal) {
     unsafe {
-        let reg = if *argv as isize as i32 == reovim_terminal_requests.primary {
+        let reg = if *argv as isize as i32 == retired::requests().primary {
             b'*'
         } else {
             b'+'
@@ -354,8 +343,7 @@ unsafe extern "C" fn reovim_term_clipboard_set(argv: *mut Terminal) {
         );
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_term_selection_set(
+pub(super) unsafe extern "C" fn reovim_term_selection_set(
     mask: i32,
     p: *const u8,
     len: usize,
@@ -365,7 +353,7 @@ unsafe extern "C" fn reovim_term_selection_set(
 ) -> i32 {
     unsafe {
         let b = term
-            .byte_add(reovim_terminal_requests.selection)
+            .byte_add(retired::requests().selection)
             .cast::<Builder>();
         if initial {
             (*b).size = 0;
@@ -374,7 +362,7 @@ unsafe extern "C" fn reovim_term_selection_set(
         if last {
             let data = xmemdupz((*b).items.cast(), (*b).size);
             queue(
-                *reovim_terminal_transport.events,
+                *retired::transport().events,
                 reovim_term_clipboard_set,
                 &[mask as isize as Terminal, data.cast()],
             );
@@ -383,23 +371,22 @@ unsafe extern "C" fn reovim_term_selection_set(
     }
 }
 #[repr(C)]
-struct Properties {
-    alt: usize,
-    visible: usize,
-    forward: usize,
-    blink: usize,
-    shape: usize,
-    pending: usize,
-    theme: usize,
-    sync: usize,
-    title: usize,
-    len: usize,
-    capacity: usize,
-    locked: usize,
-    vars: usize,
-    invalidate: unsafe extern "C" fn(Terminal, i32, i32),
+pub(super) struct Properties {
+    pub(super) alt: usize,
+    pub(super) visible: usize,
+    pub(super) forward: usize,
+    pub(super) blink: usize,
+    pub(super) shape: usize,
+    pub(super) pending: usize,
+    pub(super) theme: usize,
+    pub(super) sync: usize,
+    pub(super) title: usize,
+    pub(super) len: usize,
+    pub(super) capacity: usize,
+    pub(super) locked: usize,
+    pub(super) vars: usize,
+    pub(super) invalidate: unsafe extern "C" fn(Terminal, i32, i32),
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_terminal_buf_set_term_title(
     buf: Terminal,
     title: *const u8,
@@ -409,7 +396,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_buf_set_term_title(
         return;
     }
     unsafe {
-        let h = &reovim_terminal_properties;
+        let h = retired::properties();
         let key = c"term_title";
         let mut err = crate::decoration::ApiError {
             kind: -1,
@@ -433,8 +420,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_buf_set_term_title(
         status_redraw_buf(buf);
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_term_settermprop(
+pub(super) unsafe extern "C" fn reovim_term_settermprop(
     prop: i32,
     value: i32,
     p: *const u8,
@@ -444,7 +430,7 @@ unsafe extern "C" fn reovim_term_settermprop(
     term: Terminal,
 ) -> i32 {
     unsafe {
-        let h = &reovim_terminal_properties;
+        let h = retired::properties();
         match prop {
             1 => {
                 write(term, h.visible, value != 0);
@@ -497,7 +483,7 @@ unsafe extern "C" fn reovim_term_settermprop(
             11 => {
                 write(term, h.sync, value != 0);
                 if value == 0 {
-                    write(term, reovim_terminal_transport.sync_pending, true);
+                    write(term, retired::transport().sync_pending, true);
                 }
             }
             _ => return 0,

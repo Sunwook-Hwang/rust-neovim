@@ -21,7 +21,6 @@ unsafe extern "C" {
     fn encode_vim_to_msgpack(packer: *mut Packer, value: *mut Value, description: *const u8)
     -> i32;
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_check_buffer(b: *mut Packer) {
     unsafe {
         if (*b).end.offset_from((*b).cursor) < 36 {
@@ -29,11 +28,9 @@ unsafe extern "C" fn reovim_shada_check_buffer(b: *mut Packer) {
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_additional_data_len(p: Native) -> u32 {
     unsafe { p.cast::<Additional>().as_ref().map_or(0, |a| a.count) }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_dump_additional_data(p: Native, b: *mut Packer) {
     unsafe {
         if let Some(a) = p.cast::<Additional>().as_ref() {
@@ -46,7 +43,6 @@ unsafe extern "C" fn reovim_shada_dump_additional_data(p: Native, b: *mut Packer
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_flush_file_buffer(b: *mut Packer) {
     unsafe {
         let fd = (*b).data.cast::<File>();
@@ -55,7 +51,6 @@ unsafe extern "C" fn reovim_shada_flush_file_buffer(b: *mut Packer) {
         (*b).cursor = (*fd).write_pos;
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_packer_buffer_for_file(fd: *mut File) -> Packer {
     unsafe {
         if (*fd).buffer.add(4096).offset_from((*fd).write_pos) < 36 {
@@ -233,7 +228,7 @@ unsafe fn pack_payload(b: &mut Packer, e: &mut Entry) -> bool {
                 description.extend_from_slice(CStr::from_ptr(var.name.cast()).to_bytes_with_nul());
                 if encode_vim_to_msgpack(b, &raw mut var.value, description.as_ptr()) == 0 {
                     semsg_fmt(
-                        (reovim_shada_io.message)(Message::FailedVariable as i32).cast(),
+                        (retired::io().message)(Message::FailedVariable as i32).cast(),
                         &[FormatArg::Str(var.name)],
                     );
                     return false;
@@ -301,7 +296,6 @@ unsafe fn pack_payload(b: &mut Packer, e: &mut Entry) -> bool {
         true
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_pack_entry(
     out: &mut Packer,
     source: *const Entry,
@@ -345,7 +339,6 @@ pub(super) unsafe extern "C" fn reovim_shada_pack_entry(
         status
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_pack_pfreed_entry(
     out: &mut Packer,
     e: *mut Entry,
@@ -357,8 +350,7 @@ pub(super) unsafe extern "C" fn reovim_shada_pack_pfreed_entry(
         status
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_shada_encode_regs() -> ApiString {
+pub(super) unsafe extern "C" fn reovim_shada_encode_regs() -> ApiString {
     unsafe {
         let mut regs: [Entry; 37] = mem::zeroed();
         reovim_shada_initialize_registers(regs.as_mut_ptr(), -1);
@@ -371,8 +363,7 @@ unsafe extern "C" fn reovim_shada_encode_regs() -> ApiString {
         take(&mut out)
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_shada_encode_jumps(part: *mut u8) -> ApiString {
+pub(super) unsafe extern "C" fn reovim_shada_encode_jumps(part: *mut u8) -> ApiString {
     unsafe {
         let mut set: Set = mem::zeroed();
         reovim_shada_find_removable_bufs(&raw mut set, part);
@@ -389,8 +380,7 @@ unsafe extern "C" fn reovim_shada_encode_jumps(part: *mut u8) -> ApiString {
         take(&mut out)
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_shada_encode_buflist(part: *mut u8) -> ApiString {
+pub(super) unsafe extern "C" fn reovim_shada_encode_buflist(part: *mut u8) -> ApiString {
     unsafe {
         let mut set: Set = mem::zeroed();
         reovim_shada_find_removable_bufs(&raw mut set, part);
@@ -404,8 +394,7 @@ unsafe extern "C" fn reovim_shada_encode_buflist(part: *mut u8) -> ApiString {
         take(&mut out)
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_shada_encode_gvars() -> ApiString {
+pub(super) unsafe extern "C" fn reovim_shada_encode_gvars() -> ApiString {
     unsafe {
         let mut out = string_buffer();
         let mut iter = ptr::null();

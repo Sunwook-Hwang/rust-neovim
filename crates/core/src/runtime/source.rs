@@ -21,7 +21,6 @@ unsafe extern "C" {
     static p_pp: *const u8;
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_get_runtime_cmd_flags(arg: *mut *mut u8, len: usize) -> i32 {
     if len == 0 {
         return 0;
@@ -43,8 +42,7 @@ unsafe extern "C" fn reovim_get_runtime_cmd_flags(arg: *mut *mut u8, len: usize)
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_ex_runtime(e: *mut Exarg) {
+pub(super) unsafe extern "C" fn reovim_ex_runtime(e: *mut Exarg) {
     unsafe {
         let mut arg = (*e).arg;
         let len = reovim_text_skiptowhite(arg).offset_from(arg) as usize;
@@ -53,8 +51,7 @@ unsafe extern "C" fn reovim_ex_runtime(e: *mut Exarg) {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_set_context_in_runtime_cmd(
+pub(super) unsafe extern "C" fn reovim_set_context_in_runtime_cmd(
     mut arg: *mut u8,
     flags: *mut i32,
     context: *mut i32,
@@ -114,7 +111,6 @@ unsafe fn source_matching(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_source_callback_vim_lua(
     count: i32,
     files: *mut *mut u8,
@@ -130,7 +126,6 @@ pub(super) unsafe extern "C" fn reovim_source_callback_vim_lua(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_source_callback(
     count: i32,
     files: *mut *mut u8,
@@ -154,8 +149,7 @@ unsafe fn empty_to_null(name: *mut u8) -> *mut u8 {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_do_in_path_and_pp(
+pub(super) unsafe extern "C" fn reovim_do_in_path_and_pp(
     path: *const u8,
     name: *mut u8,
     flags: i32,
@@ -203,7 +197,6 @@ unsafe extern "C" fn reovim_do_in_path_and_pp(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_do_in_runtimepath(
     name: *mut u8,
     mut flags: i32,
@@ -223,17 +216,14 @@ pub(crate) unsafe extern "C" fn reovim_do_in_runtimepath(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_source_runtime(name: *mut u8, flags: i32) -> i32 {
+pub(super) unsafe extern "C" fn reovim_source_runtime(name: *mut u8, flags: i32) -> i32 {
     unsafe { reovim_do_in_runtimepath(name, flags, reovim_source_callback, ptr::null_mut()) }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32 {
     unsafe {
         reovim_do_in_runtimepath(name, flags, reovim_source_callback_vim_lua, ptr::null_mut())
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_source_in_path_vim_lua(
     path: *const u8,
     name: *mut u8,

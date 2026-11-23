@@ -24,56 +24,55 @@ use crate::{
 use core::{ffi::CStr, mem};
 
 #[repr(C)]
-struct Owner {
-    size: usize,
-    opts: usize,
-    opts_size: usize,
-    handle: usize,
-    buf_vars: usize,
-    buf_flags: usize,
-    buf_lines: usize,
-    locked: usize,
-    ffname: usize,
-    old_height: usize,
-    sb: usize,
-    current_rows: usize,
-    title: usize,
-    selection_buf: usize,
-    selection: usize,
-    request: usize,
-    pending: usize,
-    refcount: usize,
-    destroy: usize,
-    close: usize,
-    cursor_row: usize,
-    colors: usize,
-    win_buf: usize,
-    win_next: usize,
-    status: usize,
-    cursor: usize,
-    scb: usize,
-    crb: usize,
-    screen_cbs: Terminal,
-    fallback: Terminal,
-    select_cbs: Terminal,
-    shape: *mut crate::cursor::shape::Entry,
-    dirty: *mut maps::Set,
-    kind: u32,
-    opt_idx: i32,
-    local: i32,
-    string_kind: i32,
-    empty: i32,
-    damage: i32,
-    block: i32,
-    hor: i32,
-    ver: i32,
-    open: i32,
-    close_event: i32,
-    group: i32,
-    set_prop: unsafe extern "C" fn(Terminal, i32, i32),
+pub(super) struct Owner {
+    pub(super) size: usize,
+    pub(super) opts: usize,
+    pub(super) opts_size: usize,
+    pub(super) handle: usize,
+    pub(super) buf_vars: usize,
+    pub(super) buf_flags: usize,
+    pub(super) buf_lines: usize,
+    pub(super) locked: usize,
+    pub(super) ffname: usize,
+    pub(super) old_height: usize,
+    pub(super) sb: usize,
+    pub(super) current_rows: usize,
+    pub(super) title: usize,
+    pub(super) selection_buf: usize,
+    pub(super) selection: usize,
+    pub(super) request: usize,
+    pub(super) pending: usize,
+    pub(super) refcount: usize,
+    pub(super) destroy: usize,
+    pub(super) close: usize,
+    pub(super) cursor_row: usize,
+    pub(super) colors: usize,
+    pub(super) win_buf: usize,
+    pub(super) win_next: usize,
+    pub(super) status: usize,
+    pub(super) cursor: usize,
+    pub(super) scb: usize,
+    pub(super) crb: usize,
+    pub(super) screen_cbs: Terminal,
+    pub(super) fallback: Terminal,
+    pub(super) select_cbs: Terminal,
+    pub(super) shape: *mut crate::cursor::shape::Entry,
+    pub(super) dirty: *mut maps::Set,
+    pub(super) kind: u32,
+    pub(super) opt_idx: i32,
+    pub(super) local: i32,
+    pub(super) string_kind: i32,
+    pub(super) empty: i32,
+    pub(super) damage: i32,
+    pub(super) block: i32,
+    pub(super) hor: i32,
+    pub(super) ver: i32,
+    pub(super) open: i32,
+    pub(super) close_event: i32,
+    pub(super) group: i32,
+    pub(super) set_prop: unsafe extern "C" fn(Terminal, i32, i32),
 }
 unsafe extern "C" {
-    static reovim_terminal_owner: Owner;
     static mut curwin: Terminal;
     static mut firstwin: Terminal;
     fn vterm_new(rows: i32, cols: i32) -> Terminal;
@@ -101,16 +100,15 @@ unsafe extern "C" {
     fn vterm_state_set_palette_color(state: Terminal, index: i32, col: *const [u8; 4]);
     fn vterm_free(vt: Terminal);
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_terminal_alloc(
+pub(super) unsafe extern "C" fn reovim_terminal_alloc(
     buf: Terminal,
     opts: Terminal,
     width: u16,
     height: u16,
 ) -> Terminal {
     unsafe {
-        let h = &reovim_terminal_owner;
-        let t = &reovim_terminal_transport;
+        let h = retired::owner();
+        let t = retired::transport();
         let term = xcalloc(1, h.size);
         ptr::copy_nonoverlapping(opts.cast::<u8>(), term.byte_add(h.opts).cast(), h.opts_size);
         write(term, t.buf_handle, read::<i32>(buf, h.handle));
@@ -159,10 +157,9 @@ unsafe extern "C" fn reovim_terminal_alloc(
         term
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_get_config_string(buf: Terminal, key: *const u8) -> *mut u8 {
     unsafe {
-        let h = &reovim_terminal_owner;
+        let h = retired::owner();
         let len = CStr::from_ptr(key.cast()).to_bytes().len() as isize;
         for dict in [read(buf, h.buf_vars), get_globvar_dict()] {
             let item = tv_dict_find(dict, key, len);
@@ -182,12 +179,15 @@ unsafe extern "C" fn reovim_terminal_get_config_string(buf: Terminal, key: *cons
         ptr::null_mut()
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_terminal_open(slot: *mut Terminal, buf: Terminal, aco: Terminal) {
+pub(super) unsafe extern "C" fn reovim_terminal_open(
+    slot: *mut Terminal,
+    buf: Terminal,
+    aco: Terminal,
+) {
     unsafe {
         let term = *slot;
-        let h = &reovim_terminal_owner;
-        let t = &reovim_terminal_transport;
+        let h = retired::owner();
+        let t = retired::transport();
         aucmd_prepbuf(aco.cast(), buf);
         if !read::<Terminal>(term, h.sb).is_null() {
             cells::reovim_terminal_refresh_scrollback(term, buf);
@@ -255,12 +255,11 @@ unsafe extern "C" fn reovim_terminal_open(slot: *mut Terminal, buf: Terminal, ac
         }
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_terminal_destroy(slot: *mut Terminal) {
+pub(super) unsafe extern "C" fn reovim_terminal_destroy(slot: *mut Terminal) {
     unsafe {
         let term = *slot;
-        let h = &reovim_terminal_owner;
-        let t = &reovim_terminal_transport;
+        let h = retired::owner();
+        let t = retired::transport();
         let buf = reovim_api_helpers_host.find_buffer(reovim_terminal_buf(term));
         if !buf.is_null() {
             write(term, t.buf_handle, 0i32);
@@ -305,8 +304,7 @@ unsafe extern "C" fn reovim_terminal_destroy(slot: *mut Terminal) {
         *slot = ptr::null_mut();
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_terminal_close(
+pub(super) unsafe extern "C" fn reovim_terminal_close(
     slot: *mut Terminal,
     status: i32,
     save: Terminal,
@@ -314,8 +312,8 @@ unsafe extern "C" fn reovim_terminal_close(
 ) {
     unsafe {
         let term = *slot;
-        let h = &reovim_terminal_owner;
-        let t = &reovim_terminal_transport;
+        let h = retired::owner();
+        let t = retired::transport();
         if free_all {
             reovim_terminal_destroy(slot);
             return;

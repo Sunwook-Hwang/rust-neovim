@@ -1,7 +1,7 @@
 //! Source files, buffer ranges and strings under a nestable script context.
 use super::{
-    ScriptContext, exestack, reovim_estack_pop, reovim_estack_push, reovim_runtime_stack_fields,
-    script_items, search::native_paths,
+    ScriptContext, exestack, reovim_estack_pop, reovim_estack_push, script_items,
+    search::native_paths,
 };
 use crate::{
     allocation::{xfree, xstrdup},
@@ -52,31 +52,30 @@ struct Cookie {
 }
 
 #[repr(C)]
-struct Layout {
-    cookie_size: usize,
-    conv_offset: usize,
-    ft: usize,
-    fname: usize,
-    lua: usize,
-    prof: usize,
-    force: usize,
-    count: usize,
-    total: usize,
-    own: usize,
-    start: usize,
-    children: usize,
-    source_cmd: i32,
-    source_pre: i32,
-    source_post: i32,
-    sequence: *mut i32,
-    range_is_lua: unsafe extern "C-unwind" fn(*const c_void) -> bool,
-    message: unsafe extern "C-unwind" fn(i32, *const u8),
-    time_message: unsafe extern "C-unwind" fn(*const u8, *mut u64),
-    check_stack: unsafe extern "C" fn(i32),
+pub(super) struct Layout {
+    pub(super) cookie_size: usize,
+    pub(super) conv_offset: usize,
+    pub(super) ft: usize,
+    pub(super) fname: usize,
+    pub(super) lua: usize,
+    pub(super) prof: usize,
+    pub(super) force: usize,
+    pub(super) count: usize,
+    pub(super) total: usize,
+    pub(super) own: usize,
+    pub(super) start: usize,
+    pub(super) children: usize,
+    pub(super) source_cmd: i32,
+    pub(super) source_pre: i32,
+    pub(super) source_post: i32,
+    pub(super) sequence: *mut i32,
+    pub(super) range_is_lua: unsafe extern "C-unwind" fn(*const c_void) -> bool,
+    pub(super) message: unsafe extern "C-unwind" fn(i32, *const u8),
+    pub(super) time_message: unsafe extern "C-unwind" fn(*const u8, *mut u64),
+    pub(super) check_stack: unsafe extern "C" fn(i32),
 }
 
 unsafe extern "C" {
-    static reovim_source_engine: Layout;
     static mut current_sctx: ScriptContext;
     static mut curbuf: *mut c_void;
     static mut ex_nesting_level: i32;
@@ -115,7 +114,7 @@ unsafe fn verbose(kind: i32, name: *const u8) {
     unsafe {
         if p_verbose > 1 {
             verbose_enter();
-            (reovim_source_engine.message)(kind, name);
+            (super::retired::engine_host().message)(kind, name);
             verbose_leave();
         }
     }
@@ -129,12 +128,12 @@ unsafe fn script(id: i32) -> *mut c_void {
     }
 }
 unsafe fn script_name(item: *mut c_void) -> *mut u8 {
-    unsafe { load(item, reovim_runtime_stack_fields.script_name) }
+    unsafe { load(item, super::retired::stack_fields().script_name) }
 }
 
 unsafe fn start_profile(item: *mut c_void) {
     unsafe {
-        let h = &reovim_source_engine;
+        let h = super::retired::engine_host();
         let mut force = false;
         if !load::<bool>(item, h.prof) && has_profiling(true, script_name(item), &mut force) {
             profile_init(item);
@@ -149,7 +148,7 @@ unsafe fn start_profile(item: *mut c_void) {
 }
 unsafe fn finish_profile(item: *mut c_void, wait: u64) {
     unsafe {
-        let h = &reovim_source_engine;
+        let h = super::retired::engine_host();
         if load::<bool>(item, h.prof) {
             let elapsed = profile_sub_wait(wait, profile_end(load(item, h.start)));
             field::<u64>(item, h.start).write(elapsed);
@@ -165,7 +164,7 @@ unsafe fn finish_profile(item: *mut c_void, wait: u64) {
 
 unsafe fn buffer_is_lua() -> bool {
     unsafe {
-        let h = &reovim_source_engine;
+        let h = super::retired::engine_host();
         let ft = load::<*const u8>(curbuf, h.ft);
         let name = load::<*const u8>(curbuf, h.fname);
         (!ft.is_null() && CStr::from_ptr(ft.cast()) == c"lua")
@@ -214,7 +213,6 @@ unsafe fn alternate_rc(name: *mut u8) -> bool {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
     fname: *mut u8,
     check_other: bool,
@@ -225,7 +223,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
     text: *const u8,
 ) -> i32 {
     unsafe {
-        let h = &reovim_source_engine;
+        let h = super::retired::engine_host();
         assert_eq!(size_of::<Cookie>(), h.cookie_size);
         assert_eq!(offset_of!(Cookie, conversion), h.conv_offset);
         let mut cookie: Cookie = core::mem::zeroed();

@@ -13,7 +13,6 @@ pub(super) const UCS4: i32 = 8;
 pub(super) const UTF16: i32 = 16;
 pub(super) const LITTLE: i32 = 0x80;
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_fileio_encoding_flags(
     mut name: *const u8,
     mb: &MbyteHost,
@@ -39,7 +38,6 @@ pub(super) unsafe extern "C" fn reovim_fileio_encoding_flags(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_fileio_need_conversion(
     name: *const u8,
     mb: &MbyteHost,
@@ -55,7 +53,6 @@ pub(super) unsafe extern "C" fn reovim_fileio_need_conversion(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_fileio_next_encoding(
     cursor: *mut *mut u8,
     owned: *mut bool,
@@ -86,7 +83,6 @@ pub(super) unsafe extern "C" fn reovim_fileio_next_encoding(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_fileio_bom(
     text: *const u8,
     size: i32,
@@ -120,7 +116,6 @@ pub(super) unsafe extern "C" fn reovim_fileio_bom(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_fileio_prep_exarg(
     e: *mut crate::command::ranges::Exarg,
     enc: *const u8,
@@ -144,7 +139,6 @@ pub(crate) unsafe extern "C" fn reovim_fileio_prep_exarg(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C-unwind" fn reovim_fileio_set_options(
     set: bool,
     e: *mut crate::command::ranges::Exarg,
@@ -176,7 +170,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_fileio_set_options(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C-unwind" fn reovim_fileio_set_encoding(
     e: *mut crate::command::ranges::Exarg,
     id: i32,
@@ -203,7 +196,6 @@ pub(super) unsafe extern "C-unwind" fn reovim_fileio_set_encoding(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_fileio_read_linenr(
     before: i32,
     start: *const u8,

@@ -54,8 +54,7 @@ pub(crate) unsafe fn vim_fgets(buf: *mut u8, size: i32, stream: *mut c_void) -> 
     unsafe { reovim_fileio_fgets(buf, size, stream, errno_ptr(), EINTR) }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_fileio_read_number(stream: *mut c_void, width: u32) -> i64 {
+pub(super) unsafe extern "C" fn reovim_fileio_read_number(stream: *mut c_void, width: u32) -> i64 {
     unsafe {
         let mut value = 0u64;
         for _ in 0..width {
@@ -69,8 +68,7 @@ unsafe extern "C" fn reovim_fileio_read_number(stream: *mut c_void, width: u32) 
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_fileio_read_string(
+pub(super) unsafe extern "C" fn reovim_fileio_read_string(
     stream: *mut c_void,
     len: usize,
     allocation: *const AllocationHost,
@@ -89,8 +87,11 @@ unsafe extern "C" fn reovim_fileio_read_string(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_fileio_put_bytes(stream: *mut c_void, number: u64, len: usize) -> bool {
+pub(super) unsafe extern "C" fn reovim_fileio_put_bytes(
+    stream: *mut c_void,
+    number: u64,
+    len: usize,
+) -> bool {
     unsafe {
         for i in (0..len).rev() {
             let byte = number.wrapping_shr((i as u32).wrapping_mul(8)) as u8;
@@ -102,8 +103,7 @@ unsafe extern "C" fn reovim_fileio_put_bytes(stream: *mut c_void, number: u64, l
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_fileio_put_time(
+pub(super) unsafe extern "C" fn reovim_fileio_put_time(
     stream: *mut c_void,
     time: i64,
     allocation: *const AllocationHost,
@@ -116,7 +116,6 @@ unsafe extern "C" fn reovim_fileio_put_time(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_fileio_fgets(
     buf: *mut u8,
     size: i32,

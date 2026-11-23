@@ -10,14 +10,13 @@ use core::{ptr, slice};
 
 #[repr(C)]
 pub(crate) struct PatternHost {
-    paths: *const NativePathHost,
-    options: *const OptionHost,
-    allocation: *const AllocationHost,
-    brace_error: unsafe extern "C" fn(bool),
+    pub(super) paths: *const NativePathHost,
+    pub(super) options: *const OptionHost,
+    pub(super) allocation: *const AllocationHost,
+    pub(super) brace_error: unsafe extern "C" fn(bool),
 }
 
 impl PatternHost {
-    #[unsafe(export_name = "reovim_fileio_file_pattern")]
     pub(crate) unsafe extern "C-unwind" fn translate(
         &self,
         mut p: *const u8,
@@ -160,9 +159,7 @@ impl PatternHost {
             out
         }
     }
-
-    #[unsafe(export_name = "reovim_fileio_match_file")]
-    unsafe extern "C-unwind" fn matches(
+    pub(super) unsafe extern "C-unwind" fn matches(
         &self,
         pat: *mut u8,
         prog: *mut *mut Prog,
@@ -197,8 +194,6 @@ impl PatternHost {
             ok
         }
     }
-
-    #[unsafe(export_name = "reovim_fileio_match_list")]
     pub(crate) unsafe extern "C-unwind" fn matches_list(
         &self,
         mut list: *mut u8,

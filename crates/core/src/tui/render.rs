@@ -3,7 +3,7 @@ pub(super) mod events;
 use super::{
     Tui, out,
     output::{self, reovim_tui_terminfo_out as ti, reovim_tui_terminfo_print_num as num},
-    read, reovim_tui_modes, reovim_tui_set_term_mode, write,
+    read, reovim_tui_set_term_mode, write,
 };
 use crate::{
     event::unpacker,
@@ -18,45 +18,44 @@ use crate::{
 use core::ffi::CStr;
 
 #[repr(C)]
-struct Render {
-    grid: usize,
-    width: usize,
-    height: usize,
-    immediate_wrap_after_last_column: usize,
-    url: usize,
-    default_attr: usize,
-    rgb: usize,
-    set_default_colors: usize,
-    can_clear_attr: usize,
-    can_erase_chars: usize,
-    reset_scroll_region: usize,
-    cursor_home: i32,
-    carriage_return: i32,
-    cursor_left: i32,
-    parm_left_cursor: i32,
-    cursor_right: i32,
-    parm_right_cursor: i32,
-    cursor_down: i32,
-    parm_down_cursor: i32,
-    cursor_up: i32,
-    parm_up_cursor: i32,
-    cursor_address: i32,
-    exit_attribute_mode: i32,
-    clear_screen: i32,
-    clr_eos: i32,
-    clr_eol: i32,
-    erase_chars: i32,
-    change_scroll_region: i32,
-    set_lr_margin: i32,
-    attrs: unsafe extern "C" fn(Tui, i32),
-    differ: unsafe extern "C" fn(Tui, i32, i32, bool) -> bool,
+pub(super) struct Render {
+    pub(super) grid: usize,
+    pub(super) width: usize,
+    pub(super) height: usize,
+    pub(super) immediate_wrap_after_last_column: usize,
+    pub(super) url: usize,
+    pub(super) default_attr: usize,
+    pub(super) rgb: usize,
+    pub(super) set_default_colors: usize,
+    pub(super) can_clear_attr: usize,
+    pub(super) can_erase_chars: usize,
+    pub(super) reset_scroll_region: usize,
+    pub(super) cursor_home: i32,
+    pub(super) carriage_return: i32,
+    pub(super) cursor_left: i32,
+    pub(super) parm_left_cursor: i32,
+    pub(super) cursor_right: i32,
+    pub(super) parm_right_cursor: i32,
+    pub(super) cursor_down: i32,
+    pub(super) parm_down_cursor: i32,
+    pub(super) cursor_up: i32,
+    pub(super) parm_up_cursor: i32,
+    pub(super) cursor_address: i32,
+    pub(super) exit_attribute_mode: i32,
+    pub(super) clear_screen: i32,
+    pub(super) clr_eos: i32,
+    pub(super) clr_eol: i32,
+    pub(super) erase_chars: i32,
+    pub(super) change_scroll_region: i32,
+    pub(super) set_lr_margin: i32,
+    pub(super) attrs: unsafe extern "C" fn(Tui, i32),
+    pub(super) differ: unsafe extern "C" fn(Tui, i32, i32, bool) -> bool,
 }
 unsafe extern "C" {
-    static reovim_tui_render: Render;
     fn utf_char2cells(c: i32) -> i32;
 }
 pub(super) unsafe fn grid(tui: Tui) -> *mut Grid {
-    unsafe { tui.byte_add(reovim_tui_render.grid).cast() }
+    unsafe { tui.byte_add(super::retired::render_host().grid).cast() }
 }
 unsafe fn move_to(g: *mut Grid, row: i32, col: i32) {
     unsafe {
@@ -65,10 +64,9 @@ unsafe fn move_to(g: *mut Grid, row: i32, col: i32) {
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_tui_final_column_wrap(tui: Tui) {
     unsafe {
-        let h = &reovim_tui_render;
+        let h = super::retired::render_host();
         let g = grid(tui);
         if (*g).row != -1 && (*g).col == read::<i32>(tui, h.width) {
             (*g).col = 0;
@@ -78,10 +76,9 @@ unsafe extern "C" fn reovim_tui_final_column_wrap(tui: Tui) {
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_tui_print_cell(tui: Tui, buf: *const u8, attr: i32) {
     unsafe {
-        let h = &reovim_tui_render;
+        let h = super::retired::render_host();
         let immediate = read::<bool>(tui, h.immediate_wrap_after_last_column);
         if !immediate {
             reovim_tui_final_column_wrap(tui);
@@ -94,17 +91,16 @@ pub(super) unsafe extern "C" fn reovim_tui_print_cell(tui: Tui, buf: *const u8, 
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_tui_cheap_to_print(tui: Tui, row: i32, col: i32, next: i32) -> bool {
     unsafe {
-        let h = &reovim_tui_render;
+        let h = super::retired::render_host();
         let line = *(*grid(tui)).cells.add(row as usize);
         for c in col..col + next {
             let cell = *line.add(c as usize);
             if (h.differ)(
                 tui,
                 cell.attr,
-                read(tui, reovim_tui_modes.attr),
+                read(tui, super::retired::modes().attr),
                 read(tui, h.rgb),
             ) && read::<bool>(tui, h.default_attr)
                 || controller::schar_get_ascii(cell.data) == 0
@@ -116,10 +112,9 @@ unsafe extern "C" fn reovim_tui_cheap_to_print(tui: Tui, row: i32, col: i32, nex
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_tui_cursor_goto(tui: Tui, row: i32, col: i32) {
     unsafe {
-        let h = &reovim_tui_render;
+        let h = super::retired::render_host();
         let g = grid(tui);
         if row == (*g).row && col == (*g).col {
             return;
@@ -127,7 +122,7 @@ pub(super) unsafe extern "C" fn reovim_tui_cursor_goto(tui: Tui, row: i32, col: 
         if read::<i32>(tui, h.url) >= 0 {
             out(tui, b"\x1b]8;;\x1b\\");
             write(tui, h.url, -1i32);
-            write(tui, reovim_tui_modes.attr, -1i32);
+            write(tui, super::retired::modes().attr, -1i32);
         }
         if row == 0 && col == 0 {
             ti(tui, h.cursor_home);
@@ -176,17 +171,18 @@ pub(super) unsafe extern "C" fn reovim_tui_cursor_goto(tui: Tui, row: i32, col: 
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_tui_print_spaces(tui: Tui, width: i32) {
     unsafe {
         output::spaces(tui, width as usize);
         (*grid(tui)).col += width;
-        if read::<bool>(tui, reovim_tui_render.immediate_wrap_after_last_column) {
+        if read::<bool>(
+            tui,
+            super::retired::render_host().immediate_wrap_after_last_column,
+        ) {
             reovim_tui_final_column_wrap(tui);
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_tui_print_cell_at_pos(
     tui: Tui,
     row: i32,
@@ -206,7 +202,7 @@ unsafe extern "C" fn reovim_tui_print_cell_at_pos(
         let mut ambiguous = reovim_utf_ambiguous(buf.as_ptr(), reovim_input_unicode_property);
         if double && (ambiguous || utf_char2cells(c) == 1) {
             ambiguous = true;
-            (reovim_tui_render.attrs)(tui, (*cell).attr);
+            (super::retired::render_host().attrs)(tui, (*cell).attr);
             reovim_tui_print_spaces(tui, 2);
             reovim_tui_cursor_goto(tui, row, col);
         }
@@ -216,7 +212,6 @@ unsafe extern "C" fn reovim_tui_print_cell_at_pos(
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_tui_clear_region(
     tui: Tui,
     top: i32,
@@ -226,7 +221,7 @@ unsafe extern "C" fn reovim_tui_clear_region(
     attr: i32,
 ) {
     unsafe {
-        let h = &reovim_tui_render;
+        let h = super::retired::render_host();
         if read::<bool>(tui, h.set_default_colors) {
             (h.attrs)(tui, attr);
         } else {
@@ -257,7 +252,6 @@ unsafe extern "C" fn reovim_tui_clear_region(
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_tui_set_scroll_region(
     tui: Tui,
     top: i32,
@@ -266,7 +260,7 @@ unsafe extern "C" fn reovim_tui_set_scroll_region(
     right: i32,
 ) {
     unsafe {
-        let h = &reovim_tui_render;
+        let h = super::retired::render_host();
         num(tui, h.change_scroll_region, top, bot, 0);
         if left != 0 || right != read::<i32>(tui, h.width) - 1 {
             reovim_tui_set_term_mode(tui, 69, true);
@@ -275,10 +269,9 @@ unsafe extern "C" fn reovim_tui_set_scroll_region(
         (*grid(tui)).row = -1;
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_tui_reset_scroll_region(tui: Tui, fullwidth: bool) {
     unsafe {
-        let h = &reovim_tui_render;
+        let h = super::retired::render_host();
         let reset = read::<*const u8>(tui, h.reset_scroll_region);
         if reset.is_null() {
             num(

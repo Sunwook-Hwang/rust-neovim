@@ -43,16 +43,15 @@ unsafe extern "C" {
 #[repr(C)]
 pub(crate) struct ReloadHost {
     pub(crate) read: *const ReadHost,
-    undo_limit: *const i64,
-    bad_char: usize,
-    keep_filetype: usize,
-    modified_region: usize,
+    pub(super) undo_limit: *const i64,
+    pub(super) bad_char: usize,
+    pub(super) keep_filetype: usize,
+    pub(super) modified_region: usize,
     pub(crate) mode: usize,
-    error: unsafe extern "C-unwind" fn(i32, *const u8),
+    pub(super) error: unsafe extern "C-unwind" fn(i32, *const u8),
 }
 
 impl ReloadHost {
-    #[unsafe(export_name = "reovim_fileio_reload")]
     pub(crate) unsafe extern "C-unwind" fn reload(
         &self,
         buf: *mut c_void,

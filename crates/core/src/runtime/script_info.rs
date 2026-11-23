@@ -1,5 +1,5 @@
 //! Vimscript script listings and script-local variable/function inspection.
-use super::{reovim_runtime_stack_fields, reovim_value_host, script_items, scripts};
+use super::{reovim_value_host, script_items, scripts};
 use crate::{
     allocation::xfree,
     command::{
@@ -25,18 +25,17 @@ use crate::{
 use core::{ffi::c_void, ptr};
 
 #[repr(C)]
-struct Info {
-    variables: usize,
-    dict: usize,
-    file: *mut u8,
-    file_size: usize,
-    io: *mut u8,
-    io_size: usize,
-    expand: unsafe extern "C" fn(*const u8),
-    error: unsafe extern "C-unwind" fn(*const u8),
+pub(super) struct Info {
+    pub(super) variables: usize,
+    pub(super) dict: usize,
+    pub(super) file: *mut u8,
+    pub(super) file_size: usize,
+    pub(super) io: *mut u8,
+    pub(super) io_size: usize,
+    pub(super) expand: unsafe extern "C" fn(*const u8),
+    pub(super) error: unsafe extern "C-unwind" fn(*const u8),
 }
 unsafe extern "C" {
-    static reovim_runtime_script_info: Info;
     static reovim_value_control_host: ControlHost;
     static reovim_evaluator_host: EvaluatorHost;
     static reovim_editing_host: EditingHost;
@@ -50,10 +49,9 @@ unsafe extern "C" {
     fn vim_snprintf(out: *mut u8, capacity: usize, format: *const u8, ...) -> i32;
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_ex_scriptnames(e: *mut Exarg) {
+pub(super) unsafe extern "C-unwind" fn reovim_ex_scriptnames(e: *mut Exarg) {
     unsafe {
-        let h = &reovim_runtime_script_info;
+        let h = super::retired::script_info_host();
         if (*e).addr_count > 0 || *(*e).arg != 0 {
             if (*e).addr_count > 0 {
                 let id = (*e).line2;
@@ -90,7 +88,6 @@ unsafe extern "C-unwind" fn reovim_ex_scriptnames(e: *mut Exarg) {
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_get_script_local_funcs(id: i32) -> *mut List {
     unsafe {
         let table = func_tbl_get();
@@ -102,7 +99,7 @@ unsafe extern "C" fn reovim_get_script_local_funcs(id: i32) -> *mut List {
             let key = (*item).key;
             if !key.is_null() && !ptr::eq(key, &raw const hash_removed) {
                 left -= 1;
-                let layout = &reovim_runtime_stack_fields;
+                let layout = super::retired::stack_fields();
                 let f = key.sub(layout.name).cast_mut().cast::<c_void>();
                 if load::<ScriptContext>(f, layout.function_context).id == id {
                     let expanded = load::<*const u8>(f, layout.expanded);
@@ -120,11 +117,10 @@ unsafe extern "C" fn reovim_get_script_local_funcs(id: i32) -> *mut List {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_f_getscriptinfo(args: *const Value, ret: *mut Value) {
+pub(super) unsafe extern "C-unwind" fn reovim_f_getscriptinfo(args: *const Value, ret: *mut Value) {
     unsafe {
         let v = &raw const reovim_value_host;
-        let h = &reovim_runtime_script_info;
+        let h = super::retired::script_info_host();
         let list = value::reovim_tv_list_alloc_ret(v, ret, script_items.len as isize);
         if reovim_value_check_optional_dict(&raw const reovim_value_control_host, args, 0) == 0 {
             return;

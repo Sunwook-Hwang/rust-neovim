@@ -38,50 +38,49 @@ struct Mode {
     siso: i64,
 }
 #[repr(C)]
-struct Layout {
-    win_handle: usize,
-    win_buf: usize,
-    onebuf: usize,
-    win_flags: usize,
-    cul: usize,
-    culopt: usize,
-    cuc: usize,
-    so: usize,
-    siso: usize,
-    buf_handle: usize,
-    info_count: usize,
-    info_items: usize,
-    info_win: usize,
-    info_valid: usize,
-    info_opt: usize,
-    tick: usize,
-    last_i: usize,
-    last: usize,
-    refcount: usize,
-    destroy: usize,
-    close: usize,
-    resume: usize,
-    want_cursor: usize,
-    number: u8,
-    valid: i32,
-    some_valid: i32,
-    shape: i32,
-    enter: i32,
-    leave: i32,
-    text: i32,
-    wipe: i32,
-    first: i32,
-    forward: i32,
-    paste: i32,
-    event: i32,
-    command: i32,
-    lua: i32,
-    ignore: i32,
-    nop: i32,
-    run_cmd: unsafe extern "C" fn(),
+pub(super) struct Layout {
+    pub(super) win_handle: usize,
+    pub(super) win_buf: usize,
+    pub(super) onebuf: usize,
+    pub(super) win_flags: usize,
+    pub(super) cul: usize,
+    pub(super) culopt: usize,
+    pub(super) cuc: usize,
+    pub(super) so: usize,
+    pub(super) siso: usize,
+    pub(super) buf_handle: usize,
+    pub(super) info_count: usize,
+    pub(super) info_items: usize,
+    pub(super) info_win: usize,
+    pub(super) info_valid: usize,
+    pub(super) info_opt: usize,
+    pub(super) tick: usize,
+    pub(super) last_i: usize,
+    pub(super) last: usize,
+    pub(super) refcount: usize,
+    pub(super) destroy: usize,
+    pub(super) close: usize,
+    pub(super) resume: usize,
+    pub(super) want_cursor: usize,
+    pub(super) number: u8,
+    pub(super) valid: i32,
+    pub(super) some_valid: i32,
+    pub(super) shape: i32,
+    pub(super) enter: i32,
+    pub(super) leave: i32,
+    pub(super) text: i32,
+    pub(super) wipe: i32,
+    pub(super) first: i32,
+    pub(super) forward: i32,
+    pub(super) paste: i32,
+    pub(super) event: i32,
+    pub(super) command: i32,
+    pub(super) lua: i32,
+    pub(super) ignore: i32,
+    pub(super) nop: i32,
+    pub(super) run_cmd: unsafe extern "C" fn(),
 }
 unsafe extern "C" {
-    static reovim_terminal_mode: Layout;
     static mut curwin: Terminal;
     static mut RedrawingDisabled: i32;
     static mut mapped_ctrl_c: i32;
@@ -97,7 +96,7 @@ unsafe extern "C" {
 
 unsafe fn redraw_options(s: &Mode, win: Terminal) {
     unsafe {
-        let h = &reovim_terminal_mode;
+        let h = retired::mode_host();
         let opts = win.byte_add(h.onebuf);
         let cur_cul = read::<i32>(opts, h.cul) != 0;
         if s.cuc != read::<i32>(opts, h.cuc) {
@@ -107,10 +106,9 @@ unsafe fn redraw_options(s: &Mode, win: Terminal) {
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_set_terminal_winopts(s: &mut Mode) {
     unsafe {
-        let h = &reovim_terminal_mode;
+        let h = retired::mode_host();
         let win = curwin;
         let opts = win.byte_add(h.onebuf);
         debug_assert_eq!(s.win_handle, 0);
@@ -137,10 +135,9 @@ unsafe extern "C" fn reovim_terminal_set_terminal_winopts(s: &mut Mode) {
         redraw_options(s, win);
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_unset_terminal_winopts(s: &mut Mode) {
     unsafe {
-        let h = &reovim_terminal_mode;
+        let h = retired::mode_host();
         let win = reovim_api_helpers_host.find_window(s.win_handle);
         let mut opts: Terminal = ptr::null_mut();
         if !win.is_null() {
@@ -185,23 +182,23 @@ unsafe extern "C" fn reovim_terminal_unset_terminal_winopts(s: &mut Mode) {
 }
 unsafe fn retain(term: Terminal) {
     unsafe {
-        let off = reovim_terminal_mode.refcount;
+        let off = retired::mode_host().refcount;
         write(term, off, read::<usize>(term, off) + 1);
     }
 }
 unsafe fn release(term: Terminal) {
     unsafe {
-        let off = reovim_terminal_mode.refcount;
+        let off = retired::mode_host().refcount;
         write(term, off, read::<usize>(term, off) - 1);
     }
 }
 unsafe fn close_terminal(term: Terminal) {
     unsafe {
-        let h = &reovim_terminal_mode;
+        let h = retired::mode_host();
         write(term, h.destroy, true);
         read::<unsafe extern "C" fn(Terminal)>(term, h.close)(read(
             term,
-            reovim_terminal_transport.data,
+            retired::transport().data,
         ));
     }
 }
@@ -212,13 +209,12 @@ unsafe fn autocmd(event: i32) {
 }
 unsafe fn update_tick(off: usize) {
     unsafe {
-        write(curbuf, off, read::<i64>(curbuf, reovim_terminal_mode.tick));
+        write(curbuf, off, read::<i64>(curbuf, retired::mode_host().tick));
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
     unsafe {
-        let h = &reovim_terminal_mode;
+        let h = retired::mode_host();
         let buf = curbuf;
         let term = current();
         let mut s = Mode {
@@ -298,10 +294,9 @@ pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
         s.got_bsl_o
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_check_focus(s: &mut Mode) -> bool {
     unsafe {
-        let h = &reovim_terminal_mode;
+        let h = retired::mode_host();
         if current().is_null() {
             return false;
         }
@@ -323,11 +318,10 @@ unsafe extern "C" fn reovim_terminal_check_focus(s: &mut Mode) -> bool {
         true
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_check(state: *mut VimState) -> i32 {
     unsafe {
         let s = &mut *state.cast::<Mode>();
-        let h = &reovim_terminal_mode;
+        let h = retired::mode_host();
         if stop_insert_mode || !reovim_terminal_check_focus(s) {
             return 0;
         }
@@ -364,11 +358,10 @@ unsafe extern "C" fn reovim_terminal_check(state: *mut VimState) -> i32 {
         1
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_execute(state: *mut VimState, key: i32) -> i32 {
     unsafe {
         let s = &mut *state.cast::<Mode>();
-        let h = &reovim_terminal_mode;
+        let h = retired::mode_host();
         let mut mask = mod_mask;
         let k = merge_modifiers(key, &raw mut mask);
         if keys::button(k).is_some() {
@@ -405,7 +398,7 @@ unsafe extern "C" fn reovim_terminal_execute(state: *mut VimState, key: i32) -> 
             if reovim_terminal_suspended(s.term) {
                 read::<unsafe extern "C" fn(Terminal)>(s.term, h.resume)(read(
                     s.term,
-                    reovim_terminal_transport.data,
+                    retired::transport().data,
                 ));
                 refresh::reovim_terminal_set_state(s.term, false);
             } else if !reovim_terminal_running(s.term) {

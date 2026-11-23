@@ -130,7 +130,7 @@ unsafe fn merge_local(w: &mut WriterState, entry: &mut Entry, part: *mut u8) {
         } else {
             let mut buf = firstbuf;
             while !buf.is_null() {
-                let path = read::<*mut u8>(buf, reovim_shada_io.fullname);
+                let path = read::<*mut u8>(buf, retired::io().fullname);
                 if !path.is_null() && path_fnamecmp(m.filename, path) == 0 {
                     let mut fm = MaybeUninit::uninit();
                     let found = mark_get(buf, curwin, fm.as_mut_ptr(), 0, i32::from(m.name));
@@ -139,7 +139,7 @@ unsafe fn merge_local(w: &mut WriterState, entry: &mut Entry, part: *mut u8) {
                         return;
                     }
                 }
-                buf = read(buf, reovim_shada_snapshots.next);
+                buf = read(buf, retired::snapshots().next);
             }
         }
         *target = *entry
@@ -210,7 +210,6 @@ unsafe fn merge_numbered(list: &mut [Entry; 10], entry: &mut Entry) {
         reovim_shada_replace_numbered_mark(list.as_mut_ptr(), 0, entry);
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_read_when_writing(
     fp: *mut File,
     flags: u32,
@@ -264,7 +263,7 @@ pub(super) unsafe extern "C" fn reovim_shada_read_when_writing(
                 }
                 5 => {
                     let name = e.data.reg.name;
-                    let idx = (reovim_shada_snapshots.reg_index)(i32::from(name));
+                    let idx = (retired::snapshots().reg_index)(i32::from(name));
                     if let Some(slot) = w.registers.get_mut(idx as usize) {
                         if slot.kind == 0
                             && let Some(reg) = op_reg_get(name as i8).as_ref()

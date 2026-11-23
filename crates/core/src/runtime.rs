@@ -17,11 +17,12 @@ pub(crate) mod pack;
 mod script_info;
 mod scripts;
 pub(crate) use scripts::reovim_free_scriptnames;
+mod retired;
 mod search;
 mod source;
 use crate::{
     allocation::{xmemdupz, xstrdup},
-    garray::{GArray, ga_grow},
+    garray::ga_grow,
     options::{field, load},
     value::{
         self, List, Payload, Value, ValueHost,
@@ -36,21 +37,31 @@ use core::{
 };
 pub(crate) use pack::startup_host;
 pub(crate) use reader::os_input_host;
+use retired::{exestack, script_items};
 pub(crate) use source::reovim_do_in_runtimepath;
 #[repr(C)]
-struct Fields {
-    name: usize,
-    expanded: usize,
-    name_length: usize,
-    function_context: usize,
-    autocmd_context: usize,
-    script_name: usize,
+pub(super) struct Fields {
+    pub(super) name: usize,
+    pub(super) expanded: usize,
+    pub(super) name_length: usize,
+    pub(super) function_context: usize,
+    pub(super) autocmd_context: usize,
+    pub(super) script_name: usize,
 }
 unsafe extern "C" {
-    static reovim_runtime_stack_fields: Fields;
     static reovim_value_host: ValueHost;
-    static mut exestack: GArray;
-    static mut script_items: GArray;
+    static mut IObuff: u8;
+    static mut NameBuff: u8;
+    static mut p_enc: *mut u8;
+    static mut cmdmod: [u64; 16];
+    fn fdopen(fd: i32, mode: *const u8) -> *mut c_void;
+    fn add_win_cmd_modifiers(
+        buf: *mut u8,
+        cmod: *const crate::command::dispatch::NativeModifiers,
+        multi_mods: *mut bool,
+    ) -> usize;
+    fn time_msg(mesg: *const u8, start: *const c_void);
+    fn fgets(buf: *mut u8, capacity: i32, fp: *mut c_void) -> *mut u8;
 }
 
 unsafe fn push(kind: i32, name: *mut u8, line: i32, reserve: i32) -> *mut StackEntry {
@@ -70,13 +81,11 @@ unsafe fn push(kind: i32, name: *mut u8, line: i32, reserve: i32) -> *mut StackE
         slot
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_estack_init() {
     unsafe {
         push(0, ptr::null_mut(), 0, 10);
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_estack_push(
     kind: i32,
     name: *mut u8,
@@ -84,10 +93,9 @@ pub(crate) unsafe extern "C" fn reovim_estack_push(
 ) -> *mut StackEntry {
     unsafe { push(kind, name, line, 1) }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_estack_push_ufunc(function: *mut c_void, line: i32) {
     unsafe {
-        let h = &reovim_runtime_stack_fields;
+        let h = retired::stack_fields();
         let expanded = load::<*mut u8>(function, h.expanded);
         let entry = push(
             2,
@@ -102,7 +110,6 @@ unsafe extern "C" fn reovim_estack_push_ufunc(function: *mut c_void, line: i32) 
         (*entry).info = function;
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_estack_pop() {
     unsafe {
         if exestack.len > 1 {
@@ -112,7 +119,7 @@ pub(crate) unsafe extern "C" fn reovim_estack_pop() {
 }
 
 unsafe fn context(entry: StackEntry) -> ScriptContext {
-    let h = unsafe { &reovim_runtime_stack_fields };
+    let h = retired::stack_fields();
     unsafe {
         load(
             entry.info,
@@ -125,7 +132,6 @@ unsafe fn context(entry: StackEntry) -> ScriptContext {
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_estack_sfile(which: i32) -> *mut u8 {
     unsafe {
         let entries =
@@ -150,7 +156,7 @@ unsafe extern "C" fn reovim_estack_sfile(which: i32) -> *mut u8 {
                             .data
                             .cast::<*mut c_void>()
                             .add(sid as usize - 1);
-                        load(script, reovim_runtime_stack_fields.script_name)
+                        load(script, retired::stack_fields().script_name)
                     }
                     1 => entry.name,
                     _ => continue,
@@ -191,7 +197,6 @@ unsafe extern "C" fn reovim_estack_sfile(which: i32) -> *mut u8 {
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_stacktrace_push_item(
     list: *mut List,
     function: *mut c_void,
@@ -203,7 +208,7 @@ unsafe extern "C" fn reovim_stacktrace_push_item(
         let v = &raw const reovim_value_host;
         let d = value::reovim_tv_dict_alloc_lock(v, 2);
         if !function.is_null() {
-            let h = &reovim_runtime_stack_fields;
+            let h = retired::stack_fields();
             value::reovim_tv_dict_add_func(
                 v,
                 d,
@@ -227,7 +232,6 @@ unsafe extern "C" fn reovim_stacktrace_push_item(
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_stacktrace_create() -> *mut List {
     unsafe {
         let list = value::reovim_tv_list_alloc(&raw const reovim_value_host, exestack.len as isize);
@@ -263,7 +267,6 @@ unsafe extern "C" fn reovim_stacktrace_create() -> *mut List {
         list
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_f_getstacktrace(result: *mut Value) {
     unsafe {
         value::headers::reovim_header_list_result(result, reovim_stacktrace_create());

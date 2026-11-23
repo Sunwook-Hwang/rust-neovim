@@ -2,59 +2,50 @@
 use super::{
     Tui, out,
     output::{self, reovim_tui_terminfo_out as ti, reovim_tui_terminfo_print_num as num},
-    read, reovim_tui_modes, write,
+    read, write,
 };
 use crate::{
-    allocation::xstrdup,
-    format::output::Builder,
-    garray::array_host,
-    highlight::HlAttrs,
-    maps::{Set, reovim_mh_put},
-    storage::updates::Vector,
-    terminfo::Param,
+    allocation::xstrdup, format::output::Builder, garray::array_host, highlight::HlAttrs,
+    maps::reovim_mh_put, storage::updates::Vector, terminfo::Param,
 };
 
 #[repr(C)]
-struct Attrs {
-    attrs: usize,
-    rgb: usize,
-    clear_attrs: usize,
-    default_attr: usize,
-    enter_altfont_mode: usize,
-    url: usize,
-    urlbuf: usize,
-    bce: usize,
-    can_clear_attr: usize,
-    set_underline_style: i32,
-    set_attributes: i32,
-    exit_attribute_mode: i32,
-    enter_bold_mode: i32,
-    enter_underline_mode: i32,
-    enter_standout_mode: i32,
-    enter_reverse_mode: i32,
-    enter_dim_mode: i32,
-    enter_blink_mode: i32,
-    enter_italics_mode: i32,
-    enter_strikethrough_mode: i32,
-    enter_secure_mode: i32,
-    set_rgb_foreground: i32,
-    set_rgb_background: i32,
-    set_a_foreground: i32,
-    set_a_background: i32,
+pub(super) struct Attrs {
+    pub(super) attrs: usize,
+    pub(super) rgb: usize,
+    pub(super) clear_attrs: usize,
+    pub(super) default_attr: usize,
+    pub(super) enter_altfont_mode: usize,
+    pub(super) url: usize,
+    pub(super) urlbuf: usize,
+    pub(super) bce: usize,
+    pub(super) can_clear_attr: usize,
+    pub(super) set_underline_style: i32,
+    pub(super) set_attributes: i32,
+    pub(super) exit_attribute_mode: i32,
+    pub(super) enter_bold_mode: i32,
+    pub(super) enter_underline_mode: i32,
+    pub(super) enter_standout_mode: i32,
+    pub(super) enter_reverse_mode: i32,
+    pub(super) enter_dim_mode: i32,
+    pub(super) enter_blink_mode: i32,
+    pub(super) enter_italics_mode: i32,
+    pub(super) enter_strikethrough_mode: i32,
+    pub(super) enter_secure_mode: i32,
+    pub(super) set_rgb_foreground: i32,
+    pub(super) set_rgb_background: i32,
+    pub(super) set_a_foreground: i32,
+    pub(super) set_a_background: i32,
 }
 unsafe extern "C" {
-    static reovim_tui_highlight: Attrs;
-    static reovim_tui_urls: *mut Set;
     fn kv_do_printf(builder: *mut Builder, fmt: *const core::ffi::c_char, ...) -> i32;
-    fn out_printf(tui: Tui, limit: usize, fmt: *const u8, ...);
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_tui_add_url(url: *const u8) -> i32 {
     unsafe {
         if url.is_null() {
             return -1;
         }
-        let set = reovim_tui_urls;
+        let set = super::retired::urls();
         let mut status = 0;
         let idx = reovim_mh_put(
             set,
@@ -77,13 +68,17 @@ pub(crate) unsafe extern "C" fn reovim_tui_add_url(url: *const u8) -> i32 {
 unsafe fn attrs(tui: Tui, id: i32) -> HlAttrs {
     unsafe {
         let v = &*tui
-            .byte_add(reovim_tui_highlight.attrs)
+            .byte_add(super::retired::attrs_host().attrs)
             .cast::<Vector<HlAttrs>>();
         *v.items.add(id as usize)
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_attrs_differ(tui: Tui, id: i32, previous: i32, rgb: bool) -> bool {
+pub(super) unsafe extern "C" fn reovim_tui_attrs_differ(
+    tui: Tui,
+    id: i32,
+    previous: i32,
+    rgb: bool,
+) -> bool {
     if id == previous {
         return false;
     }
@@ -107,11 +102,10 @@ unsafe extern "C" fn reovim_tui_attrs_differ(tui: Tui, id: i32, previous: i32, r
             }
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_update_attrs(tui: Tui, id: i32) {
+pub(super) unsafe extern "C" fn reovim_tui_update_attrs(tui: Tui, id: i32) {
     unsafe {
-        let h = &reovim_tui_highlight;
-        let m = &reovim_tui_modes;
+        let h = super::retired::attrs_host();
+        let m = super::retired::modes();
         let rgb = read::<bool>(tui, h.rgb);
         let prev = read(tui, m.attr);
         write(tui, m.attr, id);
@@ -195,13 +189,14 @@ unsafe extern "C" fn reovim_tui_update_attrs(tui: Tui, id: i32) {
         }
         if any_ul && read::<bool>(tui, m.underline) && a.rgb_sp_color != -1 {
             let c = a.rgb_sp_color;
-            out_printf(
+            super::output::out_fmt(
                 tui,
-                128,
-                c"\x1b[58:2::%d:%d:%dm".as_ptr().cast(),
-                (c >> 16) & 255,
-                (c >> 8) & 255,
-                c & 255,
+                format_args!(
+                    "\x1b[58:2::{}:{}:{}m",
+                    (c >> 16) & 255,
+                    (c >> 8) & 255,
+                    c & 255
+                ),
             );
         }
         let clear = read::<HlAttrs>(tui, h.clear_attrs);
@@ -248,7 +243,7 @@ unsafe extern "C" fn reovim_tui_update_attrs(tui: Tui, id: i32) {
         }
         if read::<i32>(tui, h.url) != a.url {
             if a.url >= 0 {
-                let url = *(*reovim_tui_urls)
+                let url = *(*super::retired::urls())
                     .keys
                     .cast::<*const u8>()
                     .add(a.url as usize);

@@ -1,5 +1,6 @@
 //! Publish ShaDa using a protected temporary file when merging into an existing file.
 use super::*;
+use crate::fileio::{c_modname as modname, c_vim_rename as vim_rename};
 #[cfg(unix)]
 use crate::filesystem::operations::os_fchown;
 use crate::{
@@ -10,18 +11,18 @@ use crate::{
     paths::path_tail_with_sep,
 };
 #[repr(C)]
-struct Info {
-    mode: u64,
-    uid: u64,
-    gid: u64,
-    directory: bool,
+pub(super) struct Info {
+    pub(super) mode: u64,
+    pub(super) uid: u64,
+    pub(super) gid: u64,
+    pub(super) directory: bool,
 }
 #[repr(C)]
-struct WriterHost {
-    exists: i32,
-    loop_error: i32,
-    inspect: unsafe extern "C" fn(*const u8, *mut Info) -> bool,
-    diagnostic: unsafe extern "C" fn(i32) -> *const c_char,
+pub(super) struct WriterHost {
+    pub(super) exists: i32,
+    pub(super) loop_error: i32,
+    pub(super) inspect: unsafe extern "C" fn(*const u8, *mut Info) -> bool,
+    pub(super) diagnostic: unsafe extern "C" fn(i32) -> *const c_char,
 }
 #[repr(i32)]
 enum Error {
@@ -39,16 +40,13 @@ enum Error {
     Retained,
 }
 unsafe extern "C" {
-    static reovim_shada_writer: WriterHost;
-    fn modname(fname: *const u8, suffix: *const u8, dot: bool) -> *mut u8;
-    fn vim_rename(from: *const u8, to: *const u8) -> i32;
     #[cfg(unix)]
     fn getuid() -> u32;
     #[cfg(unix)]
     fn getgid() -> u32;
 }
 fn message(e: Error) -> *const c_char {
-    unsafe { (reovim_shada_writer.diagnostic)(e as i32) }
+    unsafe { (retired::writer().diagnostic)(e as i32) }
 }
 unsafe fn publish(writer: *mut File, temp: *const u8, file: *const u8, status: i32) -> bool {
     unsafe {
@@ -65,7 +63,7 @@ unsafe fn publish(writer: *mut File, temp: *const u8, file: *const u8, status: i
             return false;
         }
         let mut info = MaybeUninit::uninit();
-        if !(reovim_shada_writer.inspect)(file, info.as_mut_ptr()) {
+        if !(retired::writer().inspect)(file, info.as_mut_ptr()) {
             semsg_fmt(message(Error::NotWritable).cast(), &[FormatArg::Str(file)]);
             return false;
         }
@@ -162,7 +160,7 @@ unsafe fn create_temp(fp: *mut File, temp: *mut u8, file: *const u8) -> bool {
             if err == 0 {
                 return true;
             }
-            if err != reovim_shada_writer.exists && err != reovim_shada_writer.loop_error {
+            if err != retired::writer().exists && err != retired::writer().loop_error {
                 semsg_fmt(
                     message(Error::TempOpen).cast(),
                     &[FormatArg::Str(temp), FormatArg::Str(uv_strerror(err))],
@@ -177,7 +175,6 @@ unsafe fn create_temp(fp: *mut File, temp: *mut u8, file: *const u8) -> bool {
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_write_file(
     name: *const u8,
     force: bool,
@@ -197,7 +194,7 @@ pub(super) unsafe extern "C" fn reovim_shada_write_file(
             if err == 0 {
                 reader_open = true;
                 temp = modname(file, c".tmp.a".as_ptr().cast(), false);
-            } else if err != reovim_shada_io.missing {
+            } else if err != retired::io().missing {
                 semsg_fmt(
                     message(Error::Read).cast(),
                     &[FormatArg::Str(file), FormatArg::Str(uv_strerror(err))],

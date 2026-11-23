@@ -1,5 +1,5 @@
 //! Buffer terminal output and flush complete control sequences with cursor visibility updates.
-use super::{Tui, read, reovim_tui_modes, write};
+use super::{Tui, read, write};
 use crate::{
     decoration::ApiString,
     terminfo::{Param, terminfo_fmt},
@@ -7,47 +7,42 @@ use crate::{
 use core::{ffi::CStr, ptr};
 
 #[repr(C)]
-struct Output {
-    buf: usize,
-    capacity: usize,
-    pos: usize,
-    alternate: usize,
-    defs: usize,
-    rgb: usize,
-    sync_output: usize,
-    invisible: usize,
-    busy: usize,
-    want_invisible: usize,
-    screenshot: usize,
-    screen_or_tmux: usize,
-    caps: i32,
-    normal: i32,
-    hide: i32,
-    fg: i32,
-    bg: i32,
+pub(super) struct Output {
+    pub(super) buf: usize,
+    pub(super) capacity: usize,
+    pub(super) pos: usize,
+    pub(super) alternate: usize,
+    pub(super) defs: usize,
+    pub(super) rgb: usize,
+    pub(super) sync_output: usize,
+    pub(super) invisible: usize,
+    pub(super) busy: usize,
+    pub(super) want_invisible: usize,
+    pub(super) screenshot: usize,
+    pub(super) screen_or_tmux: usize,
+    pub(super) caps: i32,
+    pub(super) normal: i32,
+    pub(super) hide: i32,
+    pub(super) fg: i32,
+    pub(super) bg: i32,
 }
 unsafe extern "C" {
-    static reovim_tui_output: Output;
-    fn reovim_tui_write(tui: Tui, parts: *const ApiString, count: u32, caller: *const u8);
-    fn reovim_tui_vprint(buf: *mut u8, size: usize, fmt: *const u8, args: Tui) -> i32;
     fn fwrite(buf: *const core::ffi::c_void, size: usize, count: usize, file: Tui) -> usize;
     fn uv_sleep(ms: u32);
 }
 
 pub(super) unsafe fn cap(tui: Tui, what: i32) -> *mut *const u8 {
     unsafe {
-        tui.byte_add(reovim_tui_output.defs)
+        tui.byte_add(super::retired::output_host().defs)
             .cast::<*const u8>()
             .add(what as usize)
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_tui_terminfo_set_str(tui: Tui, what: i32, val: *const u8) {
     unsafe {
         *cap(tui, what) = val;
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_tui_terminfo_set_if_empty(
     tui: Tui,
     what: i32,
@@ -60,13 +55,12 @@ pub(super) unsafe extern "C" fn reovim_tui_terminfo_set_if_empty(
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_tui_term_has_truecolor(
     tui: Tui,
     colorterm: *const u8,
 ) -> bool {
     unsafe {
-        let h = &reovim_tui_output;
+        let h = super::retired::output_host();
         (!colorterm.is_null()
             && matches!(
                 CStr::from_ptr(colorterm.cast()).to_bytes(),
@@ -77,14 +71,13 @@ pub(super) unsafe extern "C" fn reovim_tui_term_has_truecolor(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_tui_terminfo_print(
     tui: Tui,
     what: i32,
     params: *mut [Param; 9],
 ) {
     unsafe {
-        let h = &reovim_tui_output;
+        let h = super::retired::output_host();
         if what as u32 >= h.caps as u32 {
             std::process::abort();
         }
@@ -110,13 +103,11 @@ pub(super) unsafe extern "C" fn reovim_tui_terminfo_print(
         write(tui, h.pos, pos + n);
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_tui_terminfo_out(tui: Tui, what: i32) {
     unsafe {
         reovim_tui_terminfo_print(tui, what, &mut [Param::default(); 9]);
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_tui_terminfo_print_num(
     tui: Tui,
     what: i32,
@@ -133,10 +124,9 @@ pub(super) unsafe extern "C" fn reovim_tui_terminfo_print_num(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_tui_out(tui: Tui, data: *const u8, len: usize) {
     unsafe {
-        let h = &reovim_tui_output;
+        let h = super::retired::output_host();
         if len > h.capacity - read::<usize>(tui, h.pos) {
             reovim_tui_flush_buf(tui);
             if len > h.capacity {
@@ -153,7 +143,6 @@ pub(super) unsafe extern "C" fn reovim_tui_out(tui: Tui, data: *const u8, len: u
         write(tui, h.pos, pos + len);
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_tui_out_len(tui: Tui, data: *const u8) {
     if !data.is_null() {
         unsafe {
@@ -161,31 +150,24 @@ pub(super) unsafe extern "C" fn reovim_tui_out_len(tui: Tui, data: *const u8) {
         }
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_out_printf(tui: Tui, limit: usize, fmt: *const u8, args: Tui) {
+pub(in crate::tui) unsafe fn out_fmt(tui: Tui, args: core::fmt::Arguments<'_>) {
+    let mut s = String::new();
+    let _ = core::fmt::Write::write_fmt(&mut s, args);
     unsafe {
-        let h = &reovim_tui_output;
-        if h.capacity - read::<usize>(tui, h.pos) < limit {
-            reovim_tui_flush_buf(tui);
-        }
-        let pos = read::<usize>(tui, h.pos);
-        let printed = reovim_tui_vprint(tui.byte_add(h.buf + pos).cast(), limit, fmt, args);
-        if printed > 0 {
-            write(tui, h.pos, pos + printed as usize);
-        }
+        reovim_tui_out(tui, s.as_ptr(), s.len());
     }
 }
 
 unsafe fn should_invisible(tui: Tui) -> bool {
     unsafe {
-        let h = &reovim_tui_output;
+        let h = super::retired::output_host();
         read::<bool>(tui, h.busy) || read::<bool>(tui, h.want_invisible)
     }
 }
 unsafe fn sync(tui: Tui) -> bool {
     unsafe {
-        read::<bool>(tui, reovim_tui_output.sync_output)
-            && read::<bool>(tui, reovim_tui_modes.sync_mode)
+        read::<bool>(tui, super::retired::output_host().sync_output)
+            && read::<bool>(tui, super::retired::modes().sync_mode)
     }
 }
 unsafe fn cursor_cap(tui: Tui, what: i32, buf: &mut [u8]) -> usize {
@@ -204,7 +186,7 @@ unsafe fn cursor_cap(tui: Tui, what: i32, buf: &mut [u8]) -> usize {
 }
 unsafe fn flush_buf_start(tui: Tui, buf: &mut [u8; 32]) -> usize {
     unsafe {
-        let h = &reovim_tui_output;
+        let h = super::retired::output_host();
         if sync(tui) {
             let seq = b"\x1b[?2026h";
             buf[..seq.len()].copy_from_slice(seq);
@@ -219,7 +201,7 @@ unsafe fn flush_buf_start(tui: Tui, buf: &mut [u8; 32]) -> usize {
 }
 unsafe fn flush_buf_end(tui: Tui, buf: &mut [u8; 32]) -> usize {
     unsafe {
-        let h = &reovim_tui_output;
+        let h = super::retired::output_host();
         let mut offset = 0;
         if sync(tui) {
             let seq = b"\x1b[?2026l";
@@ -238,10 +220,9 @@ unsafe fn flush_buf_end(tui: Tui, buf: &mut [u8; 32]) -> usize {
         offset
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_tui_flush_buf(tui: Tui) {
     unsafe {
-        let h = &reovim_tui_output;
+        let h = super::retired::output_host();
         let len = read::<usize>(tui, h.pos);
         if len == 0 && read::<bool>(tui, h.invisible) == should_invisible(tui) {
             return;
@@ -267,7 +248,7 @@ pub(super) unsafe extern "C" fn reovim_tui_flush_buf(tui: Tui) {
         ];
         let file: Tui = read(tui, h.screenshot);
         if file.is_null() {
-            reovim_tui_write(tui, parts.as_ptr(), 3, c"flush_buf".as_ptr().cast());
+            super::retired::tui_write(tui, parts.as_ptr(), 3, c"flush_buf".as_ptr().cast());
         } else {
             for part in parts {
                 #[cfg(windows)]
@@ -281,28 +262,24 @@ pub(super) unsafe extern "C" fn reovim_tui_flush_buf(tui: Tui) {
         write(tui, h.pos, 0usize);
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_busy_start(tui: Tui) {
+pub(super) unsafe extern "C" fn reovim_tui_busy_start(tui: Tui) {
     unsafe {
-        write(tui, reovim_tui_output.busy, true);
+        write(tui, super::retired::output_host().busy, true);
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_tui_busy_stop(tui: Tui) {
     unsafe {
-        write(tui, reovim_tui_output.busy, false);
+        write(tui, super::retired::output_host().busy, false);
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_bell(tui: Tui) {
+pub(super) unsafe extern "C" fn reovim_tui_bell(tui: Tui) {
     unsafe {
         super::out(tui, b"\x07");
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_visual_bell(tui: Tui) {
+pub(super) unsafe extern "C" fn reovim_tui_visual_bell(tui: Tui) {
     unsafe {
-        if read::<bool>(tui, reovim_tui_output.screen_or_tmux) {
+        if read::<bool>(tui, super::retired::output_host().screen_or_tmux) {
             super::out(tui, b"\x1bg");
         } else {
             super::out(tui, b"\x1b[?5h");
@@ -313,16 +290,15 @@ unsafe extern "C" fn reovim_tui_visual_bell(tui: Tui) {
         reovim_tui_flush_buf(tui);
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_ui_send(tui: Tui, content: ApiString) {
+pub(super) unsafe extern "C" fn reovim_tui_ui_send(tui: Tui, content: ApiString) {
     unsafe {
-        reovim_tui_write(tui, &content, 1, c"tui_ui_send".as_ptr().cast());
+        super::retired::tui_write(tui, &content, 1, c"tui_ui_send".as_ptr().cast());
     }
 }
 
 pub(super) unsafe fn spaces(tui: Tui, mut left: usize) {
     unsafe {
-        let h = &reovim_tui_output;
+        let h = super::retired::output_host();
         loop {
             let pos = read::<usize>(tui, h.pos);
             let copied = left.min(h.capacity - pos);

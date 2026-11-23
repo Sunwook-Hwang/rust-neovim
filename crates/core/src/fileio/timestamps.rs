@@ -30,29 +30,29 @@ unsafe extern "C" {
     fn snprintf(dst: *mut u8, n: usize, fmt: *const u8, ...) -> i32;
 }
 #[repr(C)]
-struct TimestampHost {
-    reload: *const ReloadHost,
-    disabled: *const i32,
-    checked: *mut bool,
-    pending: *mut bool,
-    warned: *mut bool,
-    allbuf_lock: *mut i32,
-    autoread: *const i32,
-    ro_locked: usize,
-    saving: usize,
-    time: usize,
-    nsec: usize,
-    read_time: usize,
-    read_nsec: usize,
-    original_size: usize,
-    event: i32,
-    post_event: i32,
-    reason_var: i32,
-    choice_var: i32,
-    normal_busy: i32,
-    ext_messages: i32,
-    warning_dialog: i32,
-    translate: unsafe extern "C" fn(i32) -> *const u8,
+pub(super) struct TimestampHost {
+    pub(super) reload: *const ReloadHost,
+    pub(super) disabled: *const i32,
+    pub(super) checked: *mut bool,
+    pub(super) pending: *mut bool,
+    pub(super) warned: *mut bool,
+    pub(super) allbuf_lock: *mut i32,
+    pub(super) autoread: *const i32,
+    pub(super) ro_locked: usize,
+    pub(super) saving: usize,
+    pub(super) time: usize,
+    pub(super) nsec: usize,
+    pub(super) read_time: usize,
+    pub(super) read_nsec: usize,
+    pub(super) original_size: usize,
+    pub(super) event: i32,
+    pub(super) post_event: i32,
+    pub(super) reason_var: i32,
+    pub(super) choice_var: i32,
+    pub(super) normal_busy: i32,
+    pub(super) ext_messages: i32,
+    pub(super) warning_dialog: i32,
+    pub(super) translate: unsafe extern "C" fn(i32) -> *const u8,
 }
 static mut BUSY: bool = false;
 #[derive(Copy, Clone, PartialEq)]
@@ -81,8 +81,7 @@ impl Reason {
     }
 }
 impl TimestampHost {
-    #[unsafe(export_name = "reovim_fileio_check_timestamps")]
-    unsafe extern "C-unwind" fn check(&self, focus: i32) -> i32 {
+    pub(super) unsafe extern "C-unwind" fn check(&self, focus: i32) -> i32 {
         unsafe {
             if *self.disabled > 0 {
                 return 0;
@@ -216,8 +215,7 @@ impl TimestampHost {
             (reload, error)
         }
     }
-    #[unsafe(export_name = "reovim_fileio_check_buffer_timestamp")]
-    unsafe extern "C-unwind" fn buffer(&self, b: *mut c_void) -> i32 {
+    pub(super) unsafe extern "C-unwind" fn buffer(&self, b: *mut c_void) -> i32 {
         unsafe {
             let reload_host = &*self.reload;
             let read = &*reload_host.read;

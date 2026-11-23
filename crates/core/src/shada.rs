@@ -5,12 +5,13 @@ mod merge;
 mod pack;
 mod parse;
 mod restore;
+mod retired;
 mod snapshots;
 mod write_file;
 
 pub(crate) unsafe fn write_file(path: *const c_char, nomerge: bool) -> i32 {
     unsafe {
-        let mut part = vec![0u8; reovim_shada_io.maxpath + 1];
+        let mut part = vec![0u8; retired::io().maxpath + 1];
         write_file::reovim_shada_write_file(path.cast(), nomerge, part.as_mut_ptr())
     }
 }
@@ -82,7 +83,6 @@ enum Status {
 }
 
 unsafe extern "C" {
-    static reovim_shada_io: Host;
     static mut p_shada: *mut u8;
     static mut p_shadafile: *mut u8;
     static mut p_verbose: i64;
@@ -92,21 +92,34 @@ unsafe extern "C" {
     fn atoi(p: *const u8) -> i32;
     fn concat_fnames_realloc(left: *mut u8, right: *const u8, sep: bool) -> *mut u8;
     fn mb_strnicmp(s1: *const u8, s2: *const u8, n: usize) -> i32;
-    fn file_close(file: *mut File, fsync: bool) -> i32;
-    fn file_read(file: *mut File, buf: *mut u8, n: usize) -> isize;
-    fn file_skip(file: *mut File, n: usize) -> isize;
     fn uv_strerror(err: i32) -> *const u8;
-    fn verbose_enter();
-    fn verbose_leave();
+    pub(crate) fn verbose_enter();
+    pub(crate) fn verbose_leave();
+    static reovim_mark_host: crate::value::marks::MarkHost;
+    fn KeyDict__shada_search_pat_get_field(
+        str_: *const u8,
+        len: usize,
+    ) -> *mut crate::event::unpacker::Field;
+    fn KeyDict__shada_mark_get_field(
+        str_: *const u8,
+        len: usize,
+    ) -> *mut crate::event::unpacker::Field;
+    fn KeyDict__shada_register_get_field(
+        str_: *const u8,
+        len: usize,
+    ) -> *mut crate::event::unpacker::Field;
+    fn KeyDict__shada_buflist_item_get_field(
+        str_: *const u8,
+        len: usize,
+    ) -> *mut crate::event::unpacker::Field;
 }
 use crate::message::{FormatArg, semsg_fmt, smsg_fmt};
 unsafe fn msg(id: Message) -> *const c_char {
-    unsafe { (reovim_shada_io.message)(id as i32) }
+    unsafe { (retired::io().message)(id as i32) }
 }
 unsafe fn eof(fp: *mut File) -> bool {
     unsafe { (*fp).eof && (*fp).read_pos == (*fp).write_pos }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_find_shada_parameter(kind: i32) -> *mut u8 {
     unsafe {
         let mut p = p_shada;
@@ -128,7 +141,6 @@ unsafe extern "C" fn reovim_find_shada_parameter(kind: i32) -> *mut u8 {
         ptr::null_mut()
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_get_shada_parameter(kind: i32) -> i32 {
     unsafe {
         let p = reovim_find_shada_parameter(kind);
@@ -140,7 +152,6 @@ unsafe extern "C" fn reovim_get_shada_parameter(kind: i32) -> i32 {
     }
 }
 static mut DEFAULT_FILE: *mut u8 = ptr::null_mut();
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_get_default_file() -> *const u8 {
     unsafe {
         if DEFAULT_FILE.is_null() {
@@ -150,7 +161,6 @@ unsafe extern "C" fn reovim_shada_get_default_file() -> *const u8 {
         DEFAULT_FILE
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_filename(mut name: *const u8) -> *mut u8 {
     unsafe {
         if name.is_null() || *name == 0 {
@@ -165,17 +175,16 @@ unsafe extern "C" fn reovim_shada_filename(mut name: *const u8) -> *mut u8 {
                     name = reovim_shada_get_default_file();
                 }
                 let tmp = &raw mut NameBuff;
-                let len = expand_env(name, tmp, reovim_shada_io.maxpath as i32);
+                let len = expand_env(name, tmp, retired::io().maxpath as i32);
                 return xmemdupz(tmp.cast(), len).cast();
             }
         }
         xstrdup(name)
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_removable(name: *const u8, part: *mut u8) -> bool {
     unsafe {
-        let max = reovim_shada_io.maxpath;
+        let max = retired::io().maxpath;
         let expanded = home_replace_save(false, name);
         let mut p = p_shada;
         let mut found = false;
@@ -194,10 +203,9 @@ unsafe extern "C" fn reovim_shada_removable(name: *const u8, part: *mut u8) -> b
         found
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_sd_reader_skip(fp: *mut File, n: usize) -> Status {
     unsafe {
-        let count = file_skip(fp, n);
+        let count = crate::filesystem::buffered::entry_file_skip(fp.cast(), n);
         if count < 0 {
             semsg_fmt(
                 msg(Message::SkipError).cast(),
@@ -222,10 +230,9 @@ unsafe extern "C" fn reovim_shada_sd_reader_skip(fp: *mut File, n: usize) -> Sta
         Status::Success
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_close_file(fp: *mut File) {
     unsafe {
-        let error = file_close(fp, p_fs != 0);
+        let error = crate::filesystem::buffered::entry_file_close(fp.cast(), p_fs != 0);
         if error != 0 {
             semsg_fmt(
                 msg(Message::CloseError).cast(),
@@ -234,7 +241,6 @@ unsafe extern "C" fn reovim_shada_close_file(fp: *mut File) {
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_read_file(name: *const u8, flags: i32) -> i32 {
     unsafe {
         let path = reovim_shada_filename(name);
@@ -266,7 +272,7 @@ unsafe extern "C" fn reovim_shada_read_file(name: *const u8, flags: i32) -> i32 
             );
             verbose_leave();
         }
-        if err != 0 && (err != reovim_shada_io.missing || flags & 16 != 0) {
+        if err != 0 && (err != retired::io().missing || flags & 16 != 0) {
             semsg_fmt(
                 msg(Message::OpenError).cast(),
                 &[FormatArg::Str(path), FormatArg::Str(uv_strerror(err))],
@@ -281,11 +287,9 @@ unsafe extern "C" fn reovim_shada_read_file(name: *const u8, flags: i32) -> i32 
         1
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_read_marks() -> i32 {
     unsafe { reovim_shada_read_file(ptr::null(), 2) }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_read_everything(
     path: *const u8,
     force: bool,
@@ -298,10 +302,9 @@ unsafe extern "C" fn reovim_shada_read_everything(
         )
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_check_marks_read() {
     unsafe {
-        let h = &reovim_shada_io;
+        let h = retired::io();
         if !read::<bool>(curbuf, h.marks_read)
             && reovim_get_shada_parameter(i32::from(b'\'')) > 0
             && !read::<Native>(curbuf, h.fullname).is_null()
@@ -311,7 +314,6 @@ pub(crate) unsafe extern "C" fn reovim_check_marks_read() {
         write(curbuf, h.marks_read, true);
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_read_string(data: ApiString, flags: i32) {
     unsafe {
         if data.size != 0 {
@@ -323,14 +325,12 @@ unsafe extern "C" fn reovim_shada_read_string(data: ApiString, flags: i32) {
         }
     }
 }
-#[unsafe(no_mangle)]
 extern "C" fn reovim_shada_vim_be64toh(input: u64) -> u64 {
     u64::from_be(input)
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_fread_len(fp: *mut File, buf: *mut u8, n: usize) -> Status {
     unsafe {
-        let count = file_read(fp, buf, n);
+        let count = crate::filesystem::buffered::entry_file_read(fp.cast(), buf, n);
         if count < 0 {
             semsg_fmt(
                 msg(Message::ReadError).cast(),
@@ -348,7 +348,6 @@ unsafe extern "C" fn reovim_shada_fread_len(fp: *mut File, buf: *mut u8, n: usiz
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_msgpack_read_uint64(
     fp: *mut File,
     allow_eof: bool,
@@ -357,7 +356,7 @@ unsafe extern "C" fn reovim_shada_msgpack_read_uint64(
     unsafe {
         let pos = (*fp).bytes_read;
         let mut lead = 0u8;
-        let count = file_read(fp, &raw mut lead, 1);
+        let count = crate::filesystem::buffered::entry_file_read(fp.cast(), &raw mut lead, 1);
         if count < 0 {
             semsg_fmt(
                 msg(Message::IntegerError).cast(),

@@ -22,7 +22,7 @@ struct Color {
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Cell {
+pub(super) struct Cell {
     glyph: u32,
     width: i8,
     attrs: MaybeUninit<u32>,
@@ -47,42 +47,41 @@ struct Pos {
     col: i32,
 }
 #[repr(C)]
-struct Cells {
-    rows: usize,
-    current: usize,
-    capacity: usize,
-    pending: usize,
-    deleted: usize,
-    old_deleted: usize,
-    old_height: usize,
-    altscreen: usize,
-    sync: usize,
-    text: usize,
-    colors: usize,
-    opt: usize,
-    lines: usize,
-    pause: usize,
-    invalid_set: *mut c_void,
-    insert: unsafe extern "C" fn(*mut c_void, Terminal, *mut *mut Terminal) -> bool,
-    invalidate: unsafe extern "C" fn(Terminal, i32, i32),
-    max_scrollback: i64,
-    max_attrs: i32,
-    mark_term: i32,
-    ext_undo: i32,
-    attrs: unsafe extern "C" fn(*const MaybeUninit<u32>) -> u32,
-    highlight: [i32; 13],
+pub(super) struct Cells {
+    pub(super) rows: usize,
+    pub(super) current: usize,
+    pub(super) capacity: usize,
+    pub(super) pending: usize,
+    pub(super) deleted: usize,
+    pub(super) old_deleted: usize,
+    pub(super) old_height: usize,
+    pub(super) altscreen: usize,
+    pub(super) sync: usize,
+    pub(super) text: usize,
+    pub(super) colors: usize,
+    pub(super) opt: usize,
+    pub(super) lines: usize,
+    pub(super) pause: usize,
+    pub(super) invalid_set: *mut c_void,
+    pub(super) insert: unsafe extern "C" fn(*mut c_void, Terminal, *mut *mut Terminal) -> bool,
+    pub(super) invalidate: unsafe extern "C" fn(Terminal, i32, i32),
+    pub(super) max_scrollback: i64,
+    pub(super) max_attrs: i32,
+    pub(super) mark_term: i32,
+    pub(super) ext_undo: i32,
+    pub(super) attrs: unsafe extern "C" fn(*const MaybeUninit<u32>) -> u32,
+    pub(super) highlight: [i32; 13],
 }
 unsafe extern "C" {
-    static reovim_terminal_cells: Cells;
     fn vterm_screen_get_cell(screen: Terminal, pos: Pos, out: *mut Cell) -> i32;
     fn vterm_state_convert_color_to_rgb(state: Terminal, col: *mut Color);
 }
 unsafe fn rows(term: Terminal) -> *mut *mut Row {
-    unsafe { read(term, reovim_terminal_cells.rows) }
+    unsafe { read(term, retired::cells().rows) }
 }
 unsafe fn option(buf: Terminal) -> usize {
     unsafe {
-        let h = &reovim_terminal_cells;
+        let h = retired::cells();
         let value: i64 = read(buf, h.opt);
         if value < 1 {
             write(buf, h.opt, h.max_scrollback);
@@ -94,19 +93,18 @@ unsafe fn option(buf: Terminal) -> usize {
 }
 pub(super) unsafe fn mark_dirty(term: Terminal) {
     unsafe {
-        let h = &reovim_terminal_cells;
+        let h = retired::cells();
         if !read::<bool>(term, h.sync) {
             (h.insert)(h.invalid_set, term, ptr::null_mut());
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_term_may_alloc_scrollback(
     term: Terminal,
     mut buf: Terminal,
 ) -> bool {
     unsafe {
-        let h = &reovim_terminal_cells;
+        let h = retired::cells();
         if !rows(term).is_null() {
             return true;
         }
@@ -122,13 +120,16 @@ pub(super) unsafe extern "C" fn reovim_term_may_alloc_scrollback(
         true
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_term_sb_push(cols: i32, cells: *const Cell, term: Terminal) -> i32 {
+pub(super) unsafe extern "C" fn reovim_term_sb_push(
+    cols: i32,
+    cells: *const Cell,
+    term: Terminal,
+) -> i32 {
     unsafe {
         if !reovim_term_may_alloc_scrollback(term, ptr::null_mut()) {
             return 0;
         }
-        let h = &reovim_terminal_cells;
+        let h = retired::cells();
         let rows = rows(term);
         let count: usize = read(term, h.current);
         let limit: usize = read(term, h.capacity);
@@ -164,10 +165,13 @@ unsafe extern "C" fn reovim_term_sb_push(cols: i32, cells: *const Cell, term: Te
         1
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_term_sb_pop(cols: i32, cells: *mut Cell, term: Terminal) -> i32 {
+pub(super) unsafe extern "C" fn reovim_term_sb_pop(
+    cols: i32,
+    cells: *mut Cell,
+    term: Terminal,
+) -> i32 {
     unsafe {
-        let h = &reovim_terminal_cells;
+        let h = retired::cells();
         let count: usize = read(term, h.current);
         if count == 0 {
             return 0;
@@ -194,10 +198,9 @@ unsafe extern "C" fn reovim_term_sb_pop(cols: i32, cells: *mut Cell, term: Termi
         1
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_term_sb_clear(term: Terminal) -> i32 {
+pub(super) unsafe extern "C" fn reovim_term_sb_clear(term: Terminal) -> i32 {
     unsafe {
-        let h = &reovim_terminal_cells;
+        let h = retired::cells();
         let count: usize = read(term, h.current);
         if read::<bool>(term, h.altscreen) || read::<usize>(term, h.capacity) == 0 || count == 0 {
             return 1;
@@ -213,24 +216,21 @@ unsafe extern "C" fn reovim_term_sb_clear(term: Terminal) -> i32 {
         1
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_terminal_row_to_linenr(term: Terminal, row: i32) -> i32 {
     if row == i32::MAX {
         return row;
     }
     unsafe {
-        row.wrapping_add(read::<usize>(term, reovim_terminal_cells.current) as i32)
+        row.wrapping_add(read::<usize>(term, retired::cells().current) as i32)
             .wrapping_add(1)
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_linenr_to_row(term: Terminal, line: i32) -> i32 {
     unsafe {
-        line.wrapping_sub(read::<usize>(term, reovim_terminal_cells.current) as i32)
+        line.wrapping_sub(read::<usize>(term, retired::cells().current) as i32)
             .wrapping_sub(1)
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_fetch_cell(
     term: Terminal,
     row: i32,
@@ -249,19 +249,14 @@ unsafe extern "C" fn reovim_terminal_fetch_cell(
             }
             ptr::copy_nonoverlapping((*saved).cells.as_ptr().add(col as usize), cell, 1);
         } else {
-            vterm_screen_get_cell(
-                read(term, reovim_terminal_transport.vts),
-                Pos { row, col },
-                cell,
-            );
+            vterm_screen_get_cell(read(term, retired::transport().vts), Pos { row, col }, cell);
         }
         true
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_fetch_row(term: Terminal, row: i32, end_col: i32) {
     unsafe {
-        let base = term.byte_add(reovim_terminal_cells.text).cast::<u8>();
+        let base = term.byte_add(retired::cells().text).cast::<u8>();
         let mut dest = base;
         let mut end = base;
         let mut col = 0;
@@ -280,7 +275,6 @@ unsafe extern "C" fn reovim_terminal_fetch_row(term: Terminal, row: i32, end_col
         *end = 0;
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_get_rgb(state: Terminal, source: *const Color) -> i32 {
     unsafe {
         let mut col = *source;
@@ -290,27 +284,23 @@ unsafe extern "C" fn reovim_terminal_get_rgb(state: Terminal, source: *const Col
             | i32::from(col.channels[2].assume_init())
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_get_underline_hl_flag(underline: u32) -> i32 {
-    unsafe {
-        let f = &reovim_terminal_cells.highlight;
-        match underline {
-            0 => 0,
-            2 => f[9],
-            3 => f[10],
-            _ => f[8],
-        }
+    let f = retired::cells().highlight;
+    match underline {
+        0 => 0,
+        2 => f[9],
+        3 => f[10],
+        _ => f[8],
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_terminal_get_line_attributes(
+pub(super) unsafe extern "C" fn reovim_terminal_get_line_attributes(
     term: Terminal,
     _win: Terminal,
     line: i32,
     attrs: *mut i32,
 ) {
     unsafe {
-        let h = &reovim_terminal_cells;
+        let h = retired::cells();
         let mut height = 0;
         let mut width = 0;
         vterm_get_size(vt(term), &raw mut height, &raw mut width);
@@ -380,7 +370,7 @@ unsafe extern "C" fn reovim_terminal_get_line_attributes(
 }
 unsafe fn adjust_marks(buf: Terminal, count: i32) {
     unsafe {
-        let h = &reovim_terminal_cells;
+        let h = retired::cells();
         mark_adjust_buf(
             buf,
             1,
@@ -393,18 +383,16 @@ unsafe fn adjust_marks(buf: Terminal, count: i32) {
         );
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_terminal_on_scrollback_option_changed(term: Terminal) {
+pub(super) unsafe extern "C" fn reovim_terminal_on_scrollback_option_changed(term: Terminal) {
     unsafe {
         if !rows(term).is_null() {
-            (reovim_terminal_transport.refresh)(term);
+            (retired::transport().refresh)(term);
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_adjust_scrollback(term: Terminal, buf: Terminal) {
     unsafe {
-        let h = &reovim_terminal_cells;
+        let h = retired::cells();
         let limit = option(buf);
         let count: usize = read(term, h.current);
         if read::<i32>(term, h.pending) > 0 {
@@ -431,14 +419,13 @@ unsafe extern "C" fn reovim_terminal_adjust_scrollback(term: Terminal, buf: Term
         write(term, h.capacity, limit);
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_terminal_refresh_scrollback(term: Terminal, buf: Terminal) {
     unsafe {
-        let h = &reovim_terminal_cells;
+        let h = retired::cells();
         let pause = |on: bool| {
             read::<unsafe extern "C" fn(bool, Terminal)>(term, h.pause)(
                 on,
-                read(term, reovim_terminal_transport.data),
+                read(term, retired::transport().data),
             )
         };
         let lines = || read::<i32>(buf, h.lines);
@@ -474,11 +461,10 @@ pub(super) unsafe extern "C" fn reovim_terminal_refresh_scrollback(term: Termina
         pause(false);
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_terminal_refresh_screen(term: Terminal, buf: Terminal) {
     unsafe {
-        let h = &reovim_terminal_cells;
-        let t = &reovim_terminal_transport;
+        let h = retired::cells();
+        let t = retired::transport();
         let mut height = 0;
         let mut width = 0;
         vterm_get_size(vt(term), &raw mut height, &raw mut width);

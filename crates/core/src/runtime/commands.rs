@@ -16,24 +16,23 @@ use crate::{
 use core::{ffi::c_void, ptr};
 
 #[repr(C)]
-struct Commands {
-    full_name: usize,
-    buffer_id: usize,
-    conversion: usize,
-    io: *mut u8,
-    io_size: usize,
-    encoding: *const *mut u8,
-    modifiers: *const c_void,
-    options_script: *mut u8,
-    open_flags: i32,
-    read_mode: *const u8,
-    open_stream: unsafe extern "C" fn(i32, *const u8) -> *mut c_void,
-    add_modifiers: unsafe extern "C" fn(*mut u8, *const c_void, *mut bool) -> usize,
-    error: unsafe extern "C-unwind" fn(i32, *const u8),
+pub(super) struct Commands {
+    pub(super) full_name: usize,
+    pub(super) buffer_id: usize,
+    pub(super) conversion: usize,
+    pub(super) io: *mut u8,
+    pub(super) io_size: usize,
+    pub(super) encoding: *const *mut u8,
+    pub(super) modifiers: *const c_void,
+    pub(super) options_script: *mut u8,
+    pub(super) open_flags: i32,
+    pub(super) read_mode: *const u8,
+    pub(super) open_stream: unsafe extern "C" fn(i32, *const u8) -> *mut c_void,
+    pub(super) add_modifiers: unsafe extern "C" fn(*mut u8, *const c_void, *mut bool) -> usize,
+    pub(super) error: unsafe extern "C-unwind" fn(i32, *const u8),
 }
 
 unsafe extern "C" {
-    static reovim_runtime_commands: Commands;
     static reovim_input_buffer_host: BufferHost;
     static reovim_memline_host: MemlineHost;
     static reovim_ex_cleanup_host: CleanupHost;
@@ -41,7 +40,6 @@ unsafe extern "C" {
     static global_busy: i32;
     static listcmd_busy: bool;
     static curbuf: *mut c_void;
-    fn os_set_cloexec(fd: i32) -> i32;
     fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
 }
 
@@ -49,7 +47,6 @@ pub(crate) unsafe fn input_buffer_host() -> *const BufferHost {
     &raw const reovim_input_buffer_host
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C-unwind" fn reovim_do_source(
     name: *mut u8,
     check_other: bool,
@@ -69,8 +66,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_do_source(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_cmd_source_buffer(e: *const Exarg, lua: bool) {
+pub(super) unsafe extern "C-unwind" fn reovim_cmd_source_buffer(e: *const Exarg, lua: bool) {
     unsafe {
         super::engine::reovim_do_source_ext(
             ptr::null_mut(),
@@ -84,7 +80,6 @@ unsafe extern "C-unwind" fn reovim_cmd_source_buffer(e: *const Exarg, lua: bool)
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C-unwind" fn reovim_do_source_str(
     text: *const u8,
     mut name: *mut u8,
@@ -118,10 +113,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_str(
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C-unwind" fn reovim_cmd_source(name: *mut u8, e: *mut Exarg) {
     unsafe {
-        let h = &reovim_runtime_commands;
+        let h = super::retired::commands_host();
         if let Some(e) = e.as_ref() {
             if *name != 0 && e.addr_count > 0 {
                 (h.error)(0, ptr::null());
@@ -150,17 +144,15 @@ unsafe extern "C-unwind" fn reovim_cmd_source(name: *mut u8, e: *mut Exarg) {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_ex_source(e: *mut Exarg) {
+pub(super) unsafe extern "C-unwind" fn reovim_ex_source(e: *mut Exarg) {
     unsafe {
         reovim_cmd_source((*e).arg, e);
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_ex_options() {
+pub(super) unsafe extern "C-unwind" fn reovim_ex_options() {
     unsafe {
-        let h = &reovim_runtime_commands;
+        let h = super::retired::commands_host();
         let mut modifiers = [0u8; 500];
         (h.add_modifiers)(modifiers.as_mut_ptr(), h.modifiers, &mut false);
         crate::environment::reovim_os_setenv(c"OPTWIN_CMD".as_ptr().cast(), modifiers.as_ptr(), 1);
@@ -168,20 +160,18 @@ unsafe extern "C-unwind" fn reovim_ex_options() {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_fopen_noinh_readbin(filename: *const u8) -> *mut c_void {
     unsafe {
-        let h = &reovim_runtime_commands;
+        let h = super::retired::commands_host();
         let fd = crate::filesystem::reovim_os_open(filename, h.open_flags, 0);
         if fd < 0 {
             return ptr::null_mut();
         }
-        os_set_cloexec(fd);
+        crate::filesystem::descriptors::os_set_cloexec(fd);
         (h.open_stream)(fd, h.read_mode)
     }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C-unwind" fn reovim_do_source_buffer_init(
     cookie: *mut c_void,
     e: *const Exarg,
@@ -191,7 +181,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_do_source_buffer_init(
         if curbuf.is_null() {
             return ptr::null_mut();
         }
-        let h = &reovim_runtime_commands;
+        let h = super::retired::commands_host();
         let mut name = load::<*mut u8>(curbuf, h.full_name);
         if name.is_null() {
             let pattern = if lua {
@@ -220,10 +210,9 @@ pub(super) unsafe extern "C-unwind" fn reovim_do_source_buffer_init(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_ex_scriptencoding(e: *mut Exarg) {
+pub(super) unsafe extern "C-unwind" fn reovim_ex_scriptencoding(e: *mut Exarg) {
     unsafe {
-        let h = &reovim_runtime_commands;
+        let h = super::retired::commands_host();
         if lines::reovim_sourcing_a_script(e) == 0 {
             (h.error)(3, ptr::null());
             return;
@@ -249,8 +238,7 @@ unsafe extern "C-unwind" fn reovim_ex_scriptencoding(e: *mut Exarg) {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_do_finish(e: *mut Exarg, reanimate: bool) {
+pub(super) unsafe extern "C-unwind" fn reovim_do_finish(e: *mut Exarg, reanimate: bool) {
     unsafe {
         if reanimate {
             lines::set_finished(lines::cookie(e), false);
@@ -267,13 +255,12 @@ unsafe extern "C-unwind" fn reovim_do_finish(e: *mut Exarg, reanimate: bool) {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_ex_finish(e: *mut Exarg) {
+pub(super) unsafe extern "C-unwind" fn reovim_ex_finish(e: *mut Exarg) {
     unsafe {
         if lines::reovim_sourcing_a_script(e) != 0 {
             reovim_do_finish(e, false);
         } else {
-            (reovim_runtime_commands.error)(4, ptr::null());
+            (super::retired::commands_host().error)(4, ptr::null());
         }
     }
 }

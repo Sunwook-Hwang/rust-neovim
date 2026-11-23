@@ -64,7 +64,6 @@ unsafe fn source_files(dir: &CStr, suffix: &[u8]) {
         );
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_load_pack_plugin(opt: bool, fname: *mut u8) -> i32 {
     unsafe {
         let absolute = native_paths().fix_name(fname);
@@ -89,7 +88,6 @@ unsafe extern "C" fn reovim_load_pack_plugin(opt: bool, fname: *mut u8) -> i32 {
         1
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_add_pack_plugins(
     opt: bool,
     count: i32,
@@ -133,7 +131,6 @@ unsafe extern "C" fn reovim_add_pack_plugins(
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_add_start_pack_plugins(
     n: i32,
     files: *mut *mut u8,
@@ -145,7 +142,6 @@ unsafe extern "C" fn reovim_add_start_pack_plugins(
     }
     n > 0
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_add_opt_pack_plugins(
     n: i32,
     files: *mut *mut u8,
@@ -157,7 +153,6 @@ unsafe extern "C" fn reovim_add_opt_pack_plugins(
     }
     n > 0
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_pack_has_entries(mut pattern: *mut u8) -> bool {
     unsafe {
         let mut num = 0;
@@ -169,7 +164,6 @@ pub(super) unsafe extern "C" fn reovim_pack_has_entries(mut pattern: *mut u8) ->
         num > 0
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_add_pack_start_dir(
     n: i32,
     files: *mut *mut u8,
@@ -195,8 +189,7 @@ unsafe extern "C" fn reovim_add_pack_start_dir(
 unsafe fn in_packages(name: *mut u8, flags: i32, callback: Callback, cookie: *mut c_void) -> i32 {
     unsafe { reovim_do_in_path(p_pp, c"".as_ptr().cast(), name, flags, callback, cookie) }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_add_pack_start_dirs() {
+pub(super) unsafe extern "C" fn reovim_add_pack_start_dirs() {
     unsafe {
         in_packages(
             ptr::null_mut(),
@@ -206,8 +199,7 @@ unsafe extern "C" fn reovim_add_pack_start_dirs() {
         );
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_load_start_packages() {
+pub(super) unsafe extern "C" fn reovim_load_start_packages() {
     unsafe {
         did_source_packages = true;
         for pattern in [c"pack/*/start/*", c"start/*"] {
@@ -221,8 +213,7 @@ unsafe extern "C" fn reovim_load_start_packages() {
         reovim_update_runtime_search_path_thread(false);
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_ex_packloadall(e: *mut Exarg) {
+pub(super) unsafe extern "C" fn reovim_ex_packloadall(e: *mut Exarg) {
     unsafe {
         if !did_source_packages || (*e).forceit != 0 {
             reovim_add_pack_start_dirs();
@@ -230,8 +221,7 @@ unsafe extern "C" fn reovim_ex_packloadall(e: *mut Exarg) {
         }
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_load_plugins() {
+pub(super) unsafe extern "C" fn reovim_load_plugins() {
     unsafe {
         if p_lpl == 0 {
             return;
@@ -268,8 +258,7 @@ unsafe extern "C" fn reovim_load_plugins() {
         );
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_ex_packadd(e: *mut Exarg) {
+pub(super) unsafe extern "C" fn reovim_ex_packadd(e: *mut Exarg) {
     unsafe {
         let mode = if (*e).forceit != 0 { &ADD_ONLY } else { &BOTH };
         let cookie = token(mode);

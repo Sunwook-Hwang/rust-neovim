@@ -14,7 +14,6 @@ unsafe extern "C" {
     static default_lib_dir: *const u8;
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_get_lib_dir() -> *mut u8 {
     unsafe {
         if *default_lib_dir != 0 && reovim_os_isdir(default_lib_dir) {
@@ -88,8 +87,7 @@ impl RuntimePath<'_> {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_runtimepath_default(clean: bool) -> *mut u8 {
+pub(super) unsafe extern "C" fn reovim_runtimepath_default(clean: bool) -> *mut u8 {
     unsafe {
         let home = |key| {
             if clean {

@@ -132,7 +132,6 @@ unsafe fn free<T>(p: *mut T) {
         xfree(p.cast());
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_free_shada_entry(p: *mut Entry) {
     unsafe {
         if p.is_null() || !(*p).owned {
@@ -173,7 +172,6 @@ pub(super) unsafe extern "C" fn reovim_shada_free_shada_entry(p: *mut Entry) {
         e.extra = ptr::null_mut();
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_hmll_init(p: *mut List, size: usize) {
     unsafe {
         p.write(mem::zeroed());
@@ -185,7 +183,6 @@ unsafe extern "C" fn reovim_shada_hmll_init(p: *mut List, size: usize) {
 }
 const PTR: usize = size_of::<Native>();
 const CSTR: u32 = 2;
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_hmll_remove(p: *mut List, node: *mut Node) {
     unsafe {
         let l = &mut *p;
@@ -223,7 +220,6 @@ unsafe extern "C" fn reovim_shada_hmll_remove(p: *mut List, node: *mut Node) {
         reovim_shada_free_shada_entry(&raw mut (*node).entry);
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_hmll_insert(
     p: *mut List,
     mut after: *mut Node,
@@ -280,14 +276,12 @@ unsafe extern "C" fn reovim_shada_hmll_insert(
         }
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_hmll_dealloc(p: *mut List) {
     unsafe {
         maps::reovim_map_destroy(&raw mut (*p).by_text, array_host());
         free((*p).entries);
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_hist_iter(
     it: *const c_void,
     kind: u8,
@@ -325,7 +319,6 @@ unsafe extern "C" fn reovim_shada_hist_iter(
         next
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_hms_insert(
     p: *mut Merger,
     source: *const Entry,
@@ -377,7 +370,6 @@ pub(super) unsafe extern "C" fn reovim_shada_hms_insert(
         reovim_shada_hmll_insert(l, after, &raw const e);
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_hms_init(
     p: *mut Merger,
     kind: u8,
@@ -393,7 +385,6 @@ pub(super) unsafe extern "C" fn reovim_shada_hms_init(
         (*p).kind = kind;
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_hms_insert_whole_neovim_history(p: *mut Merger) {
     unsafe {
         while (*p).last.kind != 0 {
@@ -406,7 +397,6 @@ pub(super) unsafe extern "C" fn reovim_shada_hms_insert_whole_neovim_history(p: 
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_hms_to_he_array(
     p: *const Merger,
     out: *mut HistoryEntry,
@@ -433,11 +423,9 @@ pub(super) unsafe extern "C" fn reovim_shada_hms_to_he_array(
         *idx = n as i32 - 1;
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_hms_dealloc(p: *mut Merger) {
     unsafe { reovim_shada_hmll_dealloc(&raw mut (*p).list) }
 }
-#[unsafe(no_mangle)]
 pub(super) extern "C" fn reovim_shada_hist_type2char(kind: i32) -> i32 {
     i32::from(
         *b":/=@>"

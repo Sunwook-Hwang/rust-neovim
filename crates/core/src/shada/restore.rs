@@ -34,22 +34,21 @@ use crate::{
 };
 use core::mem;
 #[repr(C)]
-struct Layout {
-    args: usize,
-    argc: usize,
-    number: usize,
-    last_cursor: usize,
-    changes: usize,
-    change_count: usize,
-    jumps: usize,
-    jump_count: usize,
-    jump_index: usize,
-    win_buf: usize,
-    change_index: usize,
-    oldfiles: i32,
+pub(super) struct Layout {
+    pub(super) args: usize,
+    pub(super) argc: usize,
+    pub(super) number: usize,
+    pub(super) last_cursor: usize,
+    pub(super) changes: usize,
+    pub(super) change_count: usize,
+    pub(super) jumps: usize,
+    pub(super) jump_count: usize,
+    pub(super) jump_index: usize,
+    pub(super) win_buf: usize,
+    pub(super) change_index: usize,
+    pub(super) oldfiles: i32,
 }
 unsafe extern "C" {
-    static reovim_shada_restore: Layout;
     static mut p_hi: i64;
     static mut curwin: Native;
     static reovim_evaluator_host: EvaluatorHost;
@@ -164,7 +163,7 @@ unsafe fn register(e: &mut Entry, force: bool) {
 }
 unsafe fn global_mark(cache: *mut Map, e: &mut Entry, force: bool) {
     unsafe {
-        let layout = &reovim_shada_restore;
+        let layout = retired::restore();
         let buf = reovim_shada_find_buffer(cache, e.data.mark.filename);
         if !buf.is_null() {
             free(e.data.mark.filename);
@@ -230,7 +229,7 @@ unsafe fn global_mark(cache: *mut Map, e: &mut Entry, force: bool) {
 }
 unsafe fn buffers(e: &mut Entry) {
     unsafe {
-        let layout = &reovim_shada_restore;
+        let layout = retired::restore();
         let v = e.data.buffers;
         for i in 0..v.count {
             let b = &mut *v.items.add(i);
@@ -248,7 +247,7 @@ unsafe fn buffers(e: &mut Entry) {
                     additional: ptr::null_mut(),
                 });
                 buflist_setfpos(buf, curwin, pos.line, pos.col, false);
-                let offset = reovim_shada_snapshots.additional;
+                let offset = retired::snapshots().additional;
                 free(read::<Native>(buf, offset));
                 write(buf, offset, b.extra);
                 b.extra = ptr::null_mut();
@@ -270,7 +269,7 @@ struct Restore {
 impl Restore {
     unsafe fn local_mark(&mut self, e: &mut Entry) {
         unsafe {
-            let layout = &reovim_shada_restore;
+            let layout = retired::restore();
             let name = e.data.mark.filename;
             if self.get_old
                 && !maps::reovim_set_has(
@@ -399,7 +398,7 @@ impl Restore {
             }
             if self.changed.hash.occupied != 0 {
                 walk_windows(|w| {
-                    let h = &reovim_shada_restore;
+                    let h = retired::restore();
                     let b = read::<Native>(w, h.win_buf);
                     if maps::reovim_set_has(
                         &raw mut self.changed,
@@ -421,10 +420,9 @@ impl Restore {
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_read(fp: *mut File, flags: i32) {
     unsafe {
-        let h = &reovim_shada_restore;
+        let h = retired::restore();
         let mut state: Restore = mem::zeroed();
         state.oldfiles = get_vim_var_list(h.oldfiles);
         state.force = flags & 4 != 0;

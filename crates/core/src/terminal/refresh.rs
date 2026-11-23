@@ -22,7 +22,7 @@ use crate::{
 };
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Rect {
+pub(super) struct Rect {
     start: i32,
     end: i32,
     left: i32,
@@ -30,49 +30,48 @@ struct Rect {
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Pos {
+pub(super) struct Pos {
     row: i32,
     col: i32,
 }
 #[repr(C)]
-struct Refresh {
-    row: usize,
-    col: usize,
-    visible: usize,
-    blink: usize,
-    shape: usize,
-    want_cursor: usize,
-    resize: usize,
-    resize_cb: usize,
-    sync: usize,
-    events: usize,
-    buf_lines: usize,
-    buf_last: usize,
-    buf_win_count: usize,
-    buf_win_items: usize,
-    info_line: usize,
-    tp_first: usize,
-    tp_next: usize,
-    win_next: usize,
-    win_buf: usize,
-    view_height: usize,
-    view_width: usize,
-    leftcol: usize,
-    topline: usize,
-    cursor: usize,
-    win_rl: usize,
-    timer: Terminal,
-    timer_events: *mut *mut Queue,
-    main_loop: Terminal,
-    waiting: *mut bool,
-    dirty: *mut Set,
-    shape_entry: *mut Entry,
-    block: i32,
-    hor: i32,
-    ver: i32,
+pub(super) struct Refresh {
+    pub(super) row: usize,
+    pub(super) col: usize,
+    pub(super) visible: usize,
+    pub(super) blink: usize,
+    pub(super) shape: usize,
+    pub(super) want_cursor: usize,
+    pub(super) resize: usize,
+    pub(super) resize_cb: usize,
+    pub(super) sync: usize,
+    pub(super) events: usize,
+    pub(super) buf_lines: usize,
+    pub(super) buf_last: usize,
+    pub(super) buf_win_count: usize,
+    pub(super) buf_win_items: usize,
+    pub(super) info_line: usize,
+    pub(super) tp_first: usize,
+    pub(super) tp_next: usize,
+    pub(super) win_next: usize,
+    pub(super) win_buf: usize,
+    pub(super) view_height: usize,
+    pub(super) view_width: usize,
+    pub(super) leftcol: usize,
+    pub(super) topline: usize,
+    pub(super) cursor: usize,
+    pub(super) win_rl: usize,
+    pub(super) timer: Terminal,
+    pub(super) timer_events: *mut *mut Queue,
+    pub(super) main_loop: Terminal,
+    pub(super) waiting: *mut bool,
+    pub(super) dirty: *mut Set,
+    pub(super) shape_entry: *mut Entry,
+    pub(super) block: i32,
+    pub(super) hor: i32,
+    pub(super) ver: i32,
 }
 unsafe extern "C" {
-    static reovim_terminal_refresh: Refresh;
     static mut first_tabpage: Terminal;
     static mut curtab: Terminal;
     static mut firstwin: Terminal;
@@ -82,7 +81,7 @@ unsafe extern "C" {
 }
 unsafe fn windows(mut action: impl FnMut(Terminal)) {
     unsafe {
-        let h = &reovim_terminal_refresh;
+        let h = retired::refresh_host();
         let mut tab = first_tabpage;
         while !tab.is_null() {
             let mut win = if tab == curtab {
@@ -98,21 +97,17 @@ unsafe fn windows(mut action: impl FnMut(Terminal)) {
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_terminal_init() {
     unsafe {
-        let h = &reovim_terminal_refresh;
+        let h = retired::refresh_host();
         time_watcher_init(h.main_loop, h.timer, ptr::null_mut());
-        *h.timer_events = q::reovim_multiqueue_new_child(
-            *reovim_terminal_transport.events,
-            crate::allocation::host(),
-        );
+        *h.timer_events =
+            q::reovim_multiqueue_new_child(*retired::transport().events, crate::allocation::host());
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_terminal_teardown() {
     unsafe {
-        let h = &reovim_terminal_refresh;
+        let h = retired::refresh_host();
         time_watcher_stop(h.timer);
         q::reovim_multiqueue_free(*h.timer_events, crate::allocation::host());
         time_watcher_close(h.timer, None);
@@ -120,15 +115,14 @@ pub(crate) unsafe extern "C" fn reovim_terminal_teardown() {
         h.dirty.write(core::mem::zeroed());
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_terminal_invalidate_terminal(
     term: Terminal,
     start: i32,
     end: i32,
 ) {
     unsafe {
-        let h = &reovim_terminal_refresh;
-        let t = &reovim_terminal_transport;
+        let h = retired::refresh_host();
+        let t = retired::transport();
         if start != -1 && end != -1 {
             write(term, t.start, read::<i32>(term, t.start).min(start));
             write(term, t.end, read::<i32>(term, t.end).max(end));
@@ -143,48 +137,43 @@ pub(super) unsafe extern "C" fn reovim_terminal_invalidate_terminal(
         }
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_term_damage(area: Rect, term: Terminal) -> i32 {
+pub(super) unsafe extern "C" fn reovim_term_damage(area: Rect, term: Terminal) -> i32 {
     unsafe {
         reovim_terminal_invalidate_terminal(term, area.start, area.end);
     }
     1
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_term_moverect(dest: Rect, src: Rect, term: Terminal) -> i32 {
+pub(super) unsafe extern "C" fn reovim_term_moverect(dest: Rect, src: Rect, term: Terminal) -> i32 {
     unsafe {
         reovim_terminal_invalidate_terminal(term, dest.start.min(src.start), dest.end.max(src.end));
     }
     1
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_term_movecursor(
+pub(super) unsafe extern "C" fn reovim_term_movecursor(
     pos: Pos,
     _old: Pos,
     _visible: i32,
     term: Terminal,
 ) -> i32 {
     unsafe {
-        let h = &reovim_terminal_refresh;
+        let h = retired::refresh_host();
         write(term, h.row, pos.row);
         write(term, h.col, pos.col);
         reovim_terminal_invalidate_terminal(term, -1, -1);
     }
     1
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_terminal_check_refresh() {
     unsafe {
         q::reovim_multiqueue_process_events(
-            *reovim_terminal_refresh.timer_events,
+            *retired::refresh_host().timer_events,
             crate::allocation::host(),
         );
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_refresh_timer_cb(_timer: Terminal, _data: Terminal) {
     unsafe {
-        let h = &reovim_terminal_refresh;
+        let h = retired::refresh_host();
         *h.waiting = false;
         if exiting {
             return;
@@ -202,24 +191,22 @@ unsafe extern "C" fn reovim_terminal_refresh_timer_cb(_timer: Terminal, _data: T
         unblock_autocmds();
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_state_change_event(argv: *mut Terminal) {
     unsafe {
-        let h = &reovim_terminal_refresh;
+        let h = retired::refresh_host();
         let buf = reovim_api_helpers_host.find_buffer(*argv as isize as i32);
-        if !buf.is_null() && !read::<Terminal>(buf, reovim_terminal_transport.buf_term).is_null() {
+        if !buf.is_null() && !read::<Terminal>(buf, retired::transport().buf_term).is_null() {
             redraw_buf_line_later(buf, read(buf, h.buf_lines), false);
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_terminal_set_state(term: Terminal, suspended: bool) {
     unsafe {
         if reovim_terminal_suspended(term) != suspended {
             let mut argv = [ptr::null_mut(); 10];
             argv[0] = reovim_terminal_buf(term) as isize as Terminal;
             q::reovim_multiqueue_put_event(
-                *reovim_terminal_refresh.timer_events,
+                *retired::refresh_host().timer_events,
                 Event {
                     handler: Some(reovim_terminal_state_change_event),
                     argv,
@@ -227,17 +214,16 @@ pub(crate) unsafe extern "C" fn reovim_terminal_set_state(term: Terminal, suspen
                 crate::allocation::host(),
             );
         }
-        write(term, reovim_terminal_transport.suspended, suspended);
+        write(term, retired::transport().suspended, suspended);
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_terminal_check_size(term: Terminal) {
     unsafe {
         if !reovim_terminal_running(term) {
             return;
         }
-        let h = &reovim_terminal_refresh;
-        let t = &reovim_terminal_transport;
+        let h = retired::refresh_host();
+        let t = retired::transport();
         let mut curh = 0;
         let mut curw = 0;
         vterm_get_size(vt(term), &raw mut curh, &raw mut curw);
@@ -260,11 +246,10 @@ pub(super) unsafe extern "C" fn reovim_terminal_check_size(term: Terminal) {
         reovim_terminal_invalidate_terminal(term, -1, -1);
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_refresh_size(term: Terminal, _buf: Terminal) -> bool {
     unsafe {
-        let h = &reovim_terminal_refresh;
-        let t = &reovim_terminal_transport;
+        let h = retired::refresh_host();
+        let t = retired::transport();
         if !read::<bool>(term, h.resize) || !reovim_terminal_running(term) {
             return false;
         }
@@ -282,10 +267,9 @@ unsafe extern "C" fn reovim_terminal_refresh_size(term: Terminal, _buf: Terminal
         true
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_terminal_check_cursor() {
     unsafe {
-        let h = &reovim_terminal_refresh;
+        let h = retired::refresh_host();
         let term = current();
         let n: i32 = read(curbuf, h.buf_lines);
         write(
@@ -311,14 +295,13 @@ pub(super) unsafe extern "C" fn reovim_terminal_check_cursor() {
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_terminal_adjust_topline_cursor(
     term: Terminal,
     buf: Terminal,
     added: i32,
 ) {
     unsafe {
-        let h = &reovim_terminal_refresh;
+        let h = retired::refresh_host();
         let n: i32 = read(buf, h.buf_lines);
         windows(|win| {
             if read::<Terminal>(win, h.win_buf) == buf {
@@ -348,11 +331,10 @@ pub(super) unsafe extern "C" fn reovim_terminal_adjust_topline_cursor(
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_terminal_refresh_terminal(term: Terminal) {
     unsafe {
-        let h = &reovim_terminal_refresh;
-        let t = &reovim_terminal_transport;
+        let h = retired::refresh_host();
+        let t = retired::transport();
         let buf = reovim_api_helpers_host.find_buffer(reovim_terminal_buf(term));
         if buf.is_null() {
             return;
@@ -377,13 +359,12 @@ pub(super) unsafe extern "C" fn reovim_terminal_refresh_terminal(term: Terminal)
         );
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_terminal_refresh_cursor(term: Terminal, visible: *mut bool) {
     unsafe {
         if !reovim_terminal_is_focused(term) {
             return;
         }
-        let h = &reovim_terminal_refresh;
+        let h = retired::refresh_host();
         let desired = read::<bool>(term, h.visible);
         if *visible != desired {
             *visible = desired;

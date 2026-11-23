@@ -25,13 +25,13 @@ use crate::{
 };
 use core::mem;
 #[repr(C)]
-struct Layout {
-    tab_next: usize,
-    tab_first: usize,
-    win_next: usize,
-    win_pos: usize,
-    changes: usize,
-    change_count: usize,
+pub(super) struct Layout {
+    pub(super) tab_next: usize,
+    pub(super) tab_first: usize,
+    pub(super) win_next: usize,
+    pub(super) win_pos: usize,
+    pub(super) changes: usize,
+    pub(super) change_count: usize,
 }
 #[repr(C)]
 pub(super) struct Replacement {
@@ -40,7 +40,6 @@ pub(super) struct Replacement {
     pub extra: Native,
 }
 unsafe extern "C" {
-    static reovim_shada_write_layout: Layout;
     static mut first_tabpage: Native;
     static mut curtab: Native;
     static mut firstwin: Native;
@@ -71,7 +70,7 @@ struct Options {
 }
 pub(super) unsafe fn walk_windows(mut f: impl FnMut(Native)) {
     unsafe {
-        let h = &reovim_shada_write_layout;
+        let h = retired::write_layout();
         let mut tab = first_tabpage;
         while !tab.is_null() {
             let mut win = if tab == curtab {
@@ -256,7 +255,7 @@ unsafe fn capture_globals(w: &mut WriterState, removable: *mut Set, part: *mut u
                 {
                     ptr::null_mut()
                 } else {
-                    read(b, reovim_shada_io.fullname)
+                    read(b, retired::io().fullname)
                 }
             };
             if !fname.is_null() {
@@ -276,7 +275,7 @@ unsafe fn capture_globals(w: &mut WriterState, removable: *mut Set, part: *mut u
 }
 unsafe fn capture_file(w: &mut WriterState, buf: Native) {
     unsafe {
-        let fname = read::<*mut u8>(buf, reovim_shada_io.fullname);
+        let fname = read::<*mut u8>(buf, retired::io().fullname);
         let (_, file) = file_marks(&raw mut w.files, fname);
         let f = &mut *file;
         let mut iter = ptr::null();
@@ -294,7 +293,7 @@ unsafe fn capture_file(w: &mut WriterState, buf: Native) {
                 break;
             }
         }
-        let h = &reovim_shada_write_layout;
+        let h = retired::write_layout();
         f.count = read::<i32>(buf, h.change_count) as usize;
         let changes = buf.cast::<u8>().add(h.changes).cast::<EditorMark>();
         for i in 0..f.count {
@@ -389,7 +388,7 @@ unsafe fn write_records(
                 if !reovim_shada_ignore_buf(b, removable) {
                     capture_file(w, b);
                 }
-                b = read(b, reovim_shada_snapshots.next);
+                b = read(b, retired::snapshots().next);
             }
         }
         let mut result = 0;
@@ -409,7 +408,7 @@ unsafe fn write_records(
                 };
             result = reovim_shada_read_when_writing(reader, flags, o.limit, w, out, part);
         }
-        let pos = read::<[i32; 3]>(curwin, reovim_shada_write_layout.win_pos);
+        let pos = read::<[i32; 3]>(curwin, retired::write_layout().win_pos);
         if o.global_marks && !reovim_shada_ignore_buf(curbuf, removable) && pos[0] != 0 {
             let e = Entry {
                 kind: 7,
@@ -420,7 +419,7 @@ unsafe fn write_records(
                     mark: Mark {
                         name: b'0',
                         position: pos,
-                        filename: read(curbuf, reovim_shada_io.fullname),
+                        filename: read(curbuf, retired::io().fullname),
                     },
                 },
             };
@@ -484,7 +483,6 @@ unsafe fn write_records(
         result
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shada_write(
     writer: *mut File,
     reader: *mut File,
