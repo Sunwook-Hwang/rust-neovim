@@ -334,6 +334,8 @@ unsafe fn index(h: &ControlHost, s: *mut Stack, what: *mut Dict) -> i32 {
                     }
                 }
             } else if (*n).value.kind == 2
+                // an empty string is stored as NULL
+                && !(*n).value.data.string.is_null()
                 && *(*n).value.data.string == b'$'
                 && *(*n).value.data.string.add(1) == 0
             {

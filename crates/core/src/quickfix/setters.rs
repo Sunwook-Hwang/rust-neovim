@@ -282,7 +282,12 @@ unsafe fn index(
                 } else if action != 32 {
                     *new = false
                 }
-            } else if v.kind == 2 && *v.data.string == b'$' && *v.data.string.add(1) == 0 {
+            // an empty string is stored as NULL
+            } else if v.kind == 2
+                && !v.data.string.is_null()
+                && *v.data.string == b'$'
+                && *v.data.string.add(1) == 0
+            {
                 if (*s).count > 0 {
                     index = (*s).count - 1
                 } else if *new {

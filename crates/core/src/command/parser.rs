@@ -80,6 +80,7 @@ pub struct ParserHost {
         *mut c_void,
     ) -> i32,
     pub message: unsafe extern "C-unwind" fn(*const u8, i32) -> bool,
+    pub quickfix_size: unsafe extern "C" fn(*mut Exarg) -> usize,
 }
 unsafe fn id(h: &ParserHost, i: usize) -> i32 {
     unsafe { *h.ids.add(i) }
@@ -697,7 +698,8 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                             4 => read(*r.last_buffer, 3, r),
                             5 => reovim_cmd_current_tab(ptr::null(), r),
                             8 => {
-                                let size = (r.quickfix_size)(e) as i32;
+                                // every entry counts here; the range host only has the valid size
+                                let size = (h.quickfix_size)(e) as i32;
                                 if size == 0 { 1 } else { size }
                             }
                             7 => {
@@ -953,7 +955,8 @@ crate::foundations::layout!(
         search_length,
         search,
         search_at,
-        message
+        message,
+        quickfix_size
     }
 );
 
