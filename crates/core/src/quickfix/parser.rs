@@ -414,7 +414,13 @@ unsafe fn copy_message(h: &ParserHost, input: *const u8, len: usize, f: *mut Fie
             (*f).message = ((*h.ownership).reallocate)((*f).message.cast(), len + 1).cast();
             (*f).message_capacity = len + 1;
         }
-        crate::text::reovim_text_strlcpy((*f).message, input, len + 1);
+        unsafe extern "C" {
+            fn strnlen(text: *const core::ffi::c_char, bound: usize) -> usize;
+        }
+        let copied = strnlen(input.cast(), len);
+        let out = (*f).message;
+        ptr::copy_nonoverlapping(input, out, copied);
+        *out.add(copied) = 0;
         1
     }
 }
