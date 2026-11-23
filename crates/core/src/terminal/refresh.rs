@@ -107,7 +107,7 @@ unsafe fn windows(mut action: impl FnMut(Terminal)) {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_terminal_init() {
+pub(crate) unsafe extern "C" fn reovim_terminal_init() {
     unsafe {
         let h = &reovim_terminal_refresh;
         time_watcher_init(h.main_loop, h.timer, ptr::null_mut());
@@ -118,7 +118,7 @@ unsafe extern "C" fn reovim_terminal_init() {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_terminal_teardown() {
+pub(crate) unsafe extern "C" fn reovim_terminal_teardown() {
     unsafe {
         let h = &reovim_terminal_refresh;
         time_watcher_stop(h.timer);

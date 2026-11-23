@@ -37,6 +37,8 @@ pub struct Host {
 }
 unsafe extern "C" {
     static reovim_stream_host: Host;
+    pub(super) fn uv_loop_size() -> usize;
+    pub(super) fn uv_handle_size(kind: i32) -> usize;
 }
 pub(crate) unsafe fn native_host() -> &'static Host {
     unsafe { &reovim_stream_host }

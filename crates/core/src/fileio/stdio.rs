@@ -9,6 +9,49 @@ unsafe extern "C" {
     fn fgets(buf: *mut u8, size: i32, stream: *mut c_void) -> *mut u8;
     fn ferror(stream: *mut c_void) -> i32;
     fn feof(stream: *mut c_void) -> i32;
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "dragonfly"
+    ))]
+    fn __error() -> *mut i32;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn __errno_location() -> *mut i32;
+    #[cfg(windows)]
+    fn _errno() -> *mut i32;
+    #[cfg(test)]
+    fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;
+    #[cfg(test)]
+    fn rewind(stream: *mut c_void);
+    #[cfg(test)]
+    fn fclose(stream: *mut c_void) -> i32;
+}
+
+const EINTR: i32 = 4;
+
+unsafe fn errno_ptr() -> *mut i32 {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "dragonfly"
+    ))]
+    unsafe {
+        __error()
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    unsafe {
+        __errno_location()
+    }
+    #[cfg(windows)]
+    unsafe {
+        _errno()
+    }
+}
+
+pub(crate) unsafe fn vim_fgets(buf: *mut u8, size: i32, stream: *mut c_void) -> bool {
+    unsafe { reovim_fileio_fgets(buf, size, stream, errno_ptr(), EINTR) }
 }
 
 #[unsafe(no_mangle)]
@@ -110,5 +153,55 @@ unsafe extern "C" fn reovim_fileio_fgets(
             }
         }
         result.is_null()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::ffi::CStr;
+    use std::ffi::CString;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn vim_fgets_reads_truncates_and_reaches_eof() {
+        #[cfg(unix)]
+        assert_eq!(
+            std::io::Error::from_raw_os_error(EINTR).kind(),
+            std::io::ErrorKind::Interrupted
+        );
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "reovim-stdio-fgets-{}-{unique}.tmp",
+            std::process::id()
+        ));
+        let c_path = CString::new(path.to_str().unwrap()).unwrap();
+        unsafe {
+            let stream = fopen(c_path.as_ptr().cast(), c"w+b".as_ptr().cast());
+            assert!(!stream.is_null());
+            let payload = b"short\nabcdefghij\ntail";
+            assert_eq!(
+                fwrite(payload.as_ptr().cast(), 1, payload.len(), stream),
+                payload.len()
+            );
+            rewind(stream);
+
+            let mut buf = [0u8; 8];
+            assert!(!vim_fgets(buf.as_mut_ptr(), buf.len() as i32, stream));
+            assert_eq!(CStr::from_ptr(buf.as_ptr().cast()).to_bytes(), b"short\n");
+
+            assert!(!vim_fgets(buf.as_mut_ptr(), buf.len() as i32, stream));
+            assert_eq!(CStr::from_ptr(buf.as_ptr().cast()).to_bytes(), b"abcdefg");
+
+            assert!(!vim_fgets(buf.as_mut_ptr(), buf.len() as i32, stream));
+            assert_eq!(CStr::from_ptr(buf.as_ptr().cast()).to_bytes(), b"tail");
+
+            assert!(vim_fgets(buf.as_mut_ptr(), buf.len() as i32, stream));
+            fclose(stream);
+        }
+        let _ = std::fs::remove_file(&path);
     }
 }

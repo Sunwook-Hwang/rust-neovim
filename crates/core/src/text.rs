@@ -817,6 +817,22 @@ pub unsafe extern "C" fn reovim_text_screen_size(
     }
 }
 
+pub(crate) unsafe fn vim_strsize(s: *const u8) -> i32 {
+    unsafe {
+        let m = &*crate::os_shell::message_host();
+        let o = &*m.options;
+        let width = (o.unicode_width_options)();
+        reovim_text_screen_size(
+            s,
+            i32::MAX,
+            &width,
+            o.unicode_property,
+            m.breaks,
+            *m.arabic != 0 && *m.bidi == 0,
+        )
+    }
+}
+
 #[inline]
 fn number_digit(c: u8, base: u64) -> Option<u64> {
     let digit = c.wrapping_sub(b'0');

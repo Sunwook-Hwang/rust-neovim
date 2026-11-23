@@ -69,7 +69,7 @@ const NAMES: [&CStr; 9] = [
 static REJECT_DEADLY: AtomicBool = AtomicBool::new(false);
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_signal_init() {
+pub(crate) unsafe extern "C" fn reovim_signal_init() {
     unsafe {
         let c = &reovim_os_signal_config;
         if (c.unblock)() != 0 {
@@ -89,7 +89,7 @@ unsafe extern "C" fn reovim_signal_init() {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_signal_teardown() {
+pub(crate) unsafe extern "C" fn reovim_signal_teardown() {
     unsafe {
         reovim_signal_stop();
         for s in &reovim_os_signal_config.signals {

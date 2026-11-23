@@ -4428,6 +4428,35 @@ pub(crate) use frame::{bt_nofilename, reovim_bt_dontwrite};
 
 pub(crate) use frame::reovim_buf_jump_open_win;
 
+pub(crate) unsafe fn one_window_native(win: *mut c_void, tp: *mut c_void) -> bool {
+    unsafe {
+        reovim_one_window(
+            win,
+            tp,
+            (*crate::api::helpers::reovim_api_helpers_host.evaluator).window_owner,
+        )
+    }
+}
+
+pub(crate) unsafe fn buf_valid_native(buf: *mut c_void) -> bool {
+    unsafe {
+        reovim_buf_valid(
+            buf,
+            (*crate::api::helpers::reovim_api_helpers_host.evaluator).window_owner,
+        )
+    }
+}
+
+pub(crate) unsafe fn buf_set_changedtick_native(buf: *mut c_void, tick: i64) {
+    unsafe {
+        reovim_buf_set_changedtick(
+            buf,
+            tick,
+            (*crate::api::helpers::reovim_api_helpers_host.evaluator).window_owner,
+        );
+    }
+}
+
 pub(crate) use frame::reovim_buflist_findname_exp;
 
 pub(crate) use frame::reovim_win_config_float;

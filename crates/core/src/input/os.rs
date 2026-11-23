@@ -97,6 +97,10 @@ export!(reovim_input_start,()->(),h,{
     if !*h.stream_closed {return;}*h.used_stdin=true;(h.stream_initialize)(h.loop_state,h.stream,0);(h.stream_start)(h.stream);
 });
 export!(reovim_input_stop,()->(),h,{if *h.stream_closed {return;}(h.stream_stop)(h.stream);(h.stream_close)(h.stream);});
+
+pub(crate) unsafe fn stop() {
+    unsafe { reovim_input_stop(crate::runtime::os_input_host()) }
+}
 export!(reovim_cursorhold_event,(_arguments:*mut *mut c_void)->(),h,{
     let event=h.hold_events[usize::from(*(*h.state).mode & 16!=0)];(h.apply_event)(event);*h.hold_triggered=true;
 });

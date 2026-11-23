@@ -174,3 +174,11 @@ pub unsafe extern "C" fn reovim_group_syn_name2id(
         }
     }
 }
+
+pub(crate) unsafe fn syn_name2id(name: *const u8) -> i32 {
+    unsafe { reovim_group_syn_name2id(name, crate::api::helpers::reovim_api_helpers_host.groups) }
+}
+
+pub(crate) unsafe fn syn_id2attr(id: i32) -> i32 {
+    unsafe { reovim_group_syn_id2attr(id, crate::api::helpers::reovim_api_helpers_host.groups) }
+}

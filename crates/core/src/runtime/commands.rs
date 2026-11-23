@@ -45,6 +45,10 @@ unsafe extern "C" {
     fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
 }
 
+pub(crate) unsafe fn input_buffer_host() -> *const BufferHost {
+    &raw const reovim_input_buffer_host
+}
+
 #[unsafe(no_mangle)]
 pub(super) unsafe extern "C-unwind" fn reovim_do_source(
     name: *mut u8,

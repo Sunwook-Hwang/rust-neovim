@@ -7,6 +7,13 @@ mod parse;
 mod restore;
 mod snapshots;
 mod write_file;
+
+pub(crate) unsafe fn write_file(path: *const c_char, nomerge: bool) -> i32 {
+    unsafe {
+        let mut part = vec![0u8; reovim_shada_io.maxpath + 1];
+        write_file::reovim_shada_write_file(path.cast(), nomerge, part.as_mut_ptr())
+    }
+}
 use crate::{
     allocation::{xfree, xmemdupz, xstrdup},
     decoration::ApiString,

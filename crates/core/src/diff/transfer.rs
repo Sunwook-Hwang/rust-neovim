@@ -22,6 +22,10 @@ unsafe extern "C" {
     static reovim_mark_host: marks::MarkHost;
 }
 
+pub(crate) unsafe fn storage_buffer_host() -> *const buffer::Host {
+    &raw const reovim_storage_buffer_host
+}
+
 struct Region {
     first: i32,
     delete: i32,

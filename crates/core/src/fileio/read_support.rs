@@ -30,7 +30,7 @@ pub(crate) struct ReadHost {
     pub(crate) dispatch: *const DispatchHost,
     pub(crate) exceptions: *const ExceptionHost,
     pub(crate) lines: *const Lines,
-    temp: *const TempHost,
+    pub(super) temp: *const TempHost,
     pub(super) read_only: i32,
     events: [i32; 4],
     pub(crate) not_edited: i32,

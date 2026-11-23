@@ -39,6 +39,14 @@ unsafe extern "C" {
     #[cfg_attr(windows, link_name = "_close")]
     pub(super) fn close(fd: i32) -> i32;
 }
+
+pub(crate) unsafe fn lifecycle_host() -> *const LifecycleHost {
+    &raw const reovim_storage_lifecycle_host
+}
+
+pub(crate) unsafe fn temp_host() -> *const crate::filesystem::tempdir::TempHost {
+    unsafe { (*(*reovim_file_input_host.stream).read).temp }
+}
 pub(super) use crate::shada::reovim_check_marks_read as check_marks_read;
 #[repr(C)]
 pub(super) struct Host {

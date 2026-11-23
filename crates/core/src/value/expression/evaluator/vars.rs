@@ -41,7 +41,7 @@ pub struct VarRuntimeHost {
     pub window_control: *const crate::value::window::control::ControlHost,
     pub(crate) evaluator: *const EvaluatorHost,
     pub(crate) user: *const userfunc::UserFunctionHost,
-    hash: *const HashHost,
+    pub(crate) hash: *const HashHost,
     vimvars: *mut VimVar,
     count: usize,
     char_index: i32,

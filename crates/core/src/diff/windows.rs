@@ -50,6 +50,10 @@ unsafe extern "C" {
     static p_sbo: *const i8;
 }
 
+pub(super) unsafe fn option_string_host() -> *const strings::StringHost {
+    &raw const reovim_option_string_host
+}
+
 const FOLLOW_WRAP: i32 = 0x800;
 
 unsafe fn copy_text(source: *const u8) -> *mut u8 {

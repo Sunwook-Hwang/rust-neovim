@@ -509,6 +509,10 @@ pub unsafe extern "C" fn reovim_profile_child_exit(time: *mut u64, host: *const 
 }
 
 mod startup;
+
+pub(crate) unsafe fn time_finish() {
+    unsafe { startup::reovim_startup_finish(crate::runtime::startup_host()) }
+}
 pub(crate) use startup::{StartupHost, reovim_startup_finish, reovim_startup_message};
 
 #[repr(C)]

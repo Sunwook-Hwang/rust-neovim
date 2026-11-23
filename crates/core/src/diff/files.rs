@@ -1,11 +1,19 @@
 //! Run editor diffs against in-memory inputs, a diff expression or temporary files.
-use super::{DiffTabs, engine, hunk};
+use super::{DiffTabs, engine, hunk, patch, windows};
 use crate::{
     allocation::xstrdup,
-    environment::reovim_os_env_exists as os_env_exists,
+    command::substitution::append_redir,
+    environment::{reovim_os_env_exists as os_env_exists, reovim_os_unsetenv as os_unsetenv},
+    fileio::vim_fgets,
+    filesystem::{operations::reovim_os_remove as os_remove, reovim_os_fopen as os_fopen},
     garray::GArray,
     linematch::File,
-    options::{field, load},
+    options::{field, load, strings::reovim_free_string_option},
+    os_shell::reovim_call_shell as call_shell,
+    value::{
+        expression::evaluator::vars::reovim_vars_diff,
+        window::{control::frames_locked, reovim_buf_write},
+    },
 };
 use core::{
     ffi::{CStr, c_void},
@@ -44,24 +52,6 @@ pub(super) struct Files {
 }
 
 unsafe extern "C" {
-    fn frames_locked() -> bool;
-    fn buf_write(
-        buf: *mut c_void,
-        name: *mut u8,
-        shortname: *mut u8,
-        start: i32,
-        end: i32,
-        cmd: *mut c_void,
-        append: bool,
-        force: bool,
-        reset: bool,
-        filtering: bool,
-    ) -> i32;
-    fn free_string_option(value: *mut u8);
-    fn eval_diff(a: *const u8, b: *const u8, c: *const u8);
-    fn append_redir(buf: *mut u8, size: usize, option: *const u8, name: *const u8);
-    fn os_unsetenv(name: *const u8) -> i32;
-    fn call_shell(cmd: *mut u8, options: i32, extra: *mut u8) -> i32;
     fn fwrite(data: *const c_void, size: usize, n: usize, file: *mut c_void) -> usize;
 }
 
@@ -84,11 +74,12 @@ pub(super) unsafe extern "C" fn reovim_diff_write(
                 *tabs.flags & 4 != 0,
             ));
         }
-        if frames_locked() {
+        let w = tabs.windows();
+        if frames_locked(w) {
             return 0;
         }
         if end < 0 {
-            end = load(buf, tabs.windows().buf_lines);
+            end = load(buf, w.buf_lines);
         }
         let flags = field::<i32>(buf, h.mem_flags);
         let format = field::<*mut u8>(buf, h.format);
@@ -102,7 +93,7 @@ pub(super) unsafe extern "C" fn reovim_diff_write(
             end = start;
             *flags |= 1;
         }
-        let result = buf_write(
+        let result = reovim_buf_write(
             buf,
             (*input).filename,
             ptr::null_mut(),
@@ -113,9 +104,10 @@ pub(super) unsafe extern "C" fn reovim_diff_write(
             false,
             false,
             true,
+            w,
         );
         *h.modifiers = i32::from(had_modifiers);
-        free_string_option(*format);
+        reovim_free_string_option(*format, windows::option_string_host());
         *format = saved_format;
         *flags = (*flags & !1) | (saved_flags & 1);
         result
@@ -131,7 +123,7 @@ pub(super) unsafe extern "C" fn reovim_diff_file(io: *mut Io, h: &Files) -> i32 
             (*io).output.filename,
         );
         if **h.expr != 0 {
-            eval_diff(a, b, out);
+            reovim_vars_diff(a, b, out, patch::var_runtime_host());
             return 1;
         }
         let flags = *(*h.tabs).flags;
@@ -201,18 +193,18 @@ pub(super) unsafe extern "C" fn reovim_check_external_diff(io: *mut Io, h: &File
                 (*io).output.filename,
             );
             let mut ok = false;
-            let first = hunk::os_fopen(a, c"w".as_ptr().cast());
+            let first = os_fopen(a, c"w".as_ptr().cast());
             if first.is_null() {
                 io_error = true;
             } else {
                 io_error |= !sample(first, b"line1\n");
-                let second = hunk::os_fopen(b, c"w".as_ptr().cast());
+                let second = os_fopen(b, c"w".as_ptr().cast());
                 if second.is_null() {
                     io_error = true;
                 } else {
                     io_error |= !sample(second, b"line2\n");
                     let output = if reovim_diff_file(io, h) != 0 {
-                        hunk::os_fopen(out, c"r".as_ptr().cast())
+                        os_fopen(out, c"r".as_ptr().cast())
                     } else {
                         ptr::null_mut()
                     };
@@ -220,15 +212,15 @@ pub(super) unsafe extern "C" fn reovim_check_external_diff(io: *mut Io, h: &File
                         io_error = true;
                     } else {
                         let mut line = [0u8; 50];
-                        while !hunk::vim_fgets(line.as_mut_ptr(), 50, output) {
+                        while !vim_fgets(line.as_mut_ptr(), 50, output) {
                             ok |= line.starts_with(b"1c1") || line.starts_with(b"@@ -1 +1 @@");
                         }
                         hunk::fclose(output);
                     }
-                    hunk::os_remove(out);
-                    hunk::os_remove(b);
+                    os_remove(out);
+                    os_remove(b);
                 }
-                hunk::os_remove(a);
+                os_remove(a);
             }
             if **h.expr == 0 && *h.ascii_diff == -1 {
                 *h.ascii_diff = i32::from(ok);

@@ -36,6 +36,10 @@ unsafe extern "C" {
     static reovim_ex_service_host: ServiceHost;
     static reovim_startup_host: StartupHost;
 }
+
+pub(crate) unsafe fn startup_host() -> *const StartupHost {
+    &raw const reovim_startup_host
+}
 fn token(item: &'static u8) -> *mut c_void {
     ptr::from_ref(item).cast_mut().cast()
 }

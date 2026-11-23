@@ -130,6 +130,10 @@ pub unsafe extern "C-unwind" fn reovim_buffer_empty(b: *mut c_void, host: *const
         (*lines).count == 1 && *reovim_ml_get_impl(b, 1, false, m) == 0
     }
 }
+
+pub(crate) unsafe fn is_empty(b: *mut c_void) -> bool {
+    unsafe { reovim_buffer_empty(b, crate::diff::storage_buffer_host()) }
+}
 /// # Safety
 /// Window and current buffer are live; their history uses the existing Rust setfpos implementation.
 #[unsafe(no_mangle)]

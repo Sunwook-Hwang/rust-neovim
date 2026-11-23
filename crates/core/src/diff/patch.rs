@@ -1,15 +1,24 @@
 //! Apply a patch to a temporary copy, then open the result as a diff.
 use super::{
-    hunk::{os_remove, reovim_text_host},
+    hunk::reovim_text_host,
     status::reovim_diff_tabs,
-    update::{reovim_autocmd_dispatch_host, reovim_diff_update_host, vim_tempname},
+    update::{reovim_autocmd_dispatch_host, reovim_diff_update_host},
     windows,
+};
+#[cfg(unix)]
+use crate::filesystem::{
+    chdir as os_chdir, operations::reovim_os_dirname as os_dirname, tempdir::get as vim_gettempdir,
 };
 use crate::{
     allocation::xfree,
     autocmd::{dispatch, groups},
     command::{ranges::Exarg, services, write_commands},
+    filesystem::{
+        has_nonempty_file, operations::reovim_os_remove as os_remove,
+        tempdir::tempname as vim_tempname,
+    },
     options::load,
+    os_shell::reovim_call_shell as call_shell,
     value::{
         expression::{evaluator::vars, text::reovim_vim_strsave_shellescape},
         window,
@@ -21,8 +30,6 @@ use core::{
 };
 
 unsafe extern "C" {
-    fn reovim_diff_patch_has_output(path: *const u8) -> bool;
-    fn call_shell(command: *mut u8, options: i32, extra: *mut u8) -> i32;
     static p_pex: *const u8;
     static reovim_var_runtime_host: vars::VarRuntimeHost;
     static reovim_write_host: write_commands::WriteHost;
@@ -30,10 +37,11 @@ unsafe extern "C" {
 }
 #[cfg(unix)]
 unsafe extern "C" {
-    fn os_dirname(path: *mut u8, size: usize) -> i32;
-    fn os_chdir(path: *const u8) -> i32;
-    fn vim_gettempdir() -> *mut u8;
     fn shorten_fnames(force: i32);
+}
+
+pub(crate) unsafe fn var_runtime_host() -> *const vars::VarRuntimeHost {
+    &raw const reovim_var_runtime_host
 }
 
 struct TempFile(*mut u8);
@@ -152,7 +160,7 @@ unsafe extern "C" fn reovim_ex_diffpatch(e: *mut Exarg) {
             return;
         }
         apply(e, orig.0, new.0);
-        if !reovim_diff_patch_has_output(new.0) {
+        if !has_nonempty_file(new.0) {
             error(6);
             return;
         }

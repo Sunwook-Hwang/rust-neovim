@@ -41,6 +41,10 @@ unsafe extern "C" {
     static KeyTyped: bool;
 }
 
+pub(crate) unsafe fn autocmd_context_host() -> *const context::ContextHost {
+    &raw const reovim_autocmd_context_host
+}
+
 unsafe fn select_other(e: &Exarg, tabs: &DiffTabs) -> Option<usize> {
     unsafe {
         let w = tabs.windows();

@@ -14,6 +14,10 @@ unsafe extern "C" {
     static reovim_api_ui_host: ui::Host;
     static reovim_api_vimscript_host: vimscript::Host;
 }
+
+pub(crate) unsafe fn ui_host() -> *const ui::Host {
+    &raw const reovim_api_ui_host
+}
 macro_rules! callback {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Borrowed arguments, Native global owners and returned allocations obey the original API contract.

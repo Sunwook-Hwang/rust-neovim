@@ -34,11 +34,13 @@ unsafe extern "C" {
     fn verbose_enter();
     fn verbose_leave();
     fn ui_call_chdir(path: ApiString);
+    #[cfg(unix)]
+    static mut p_verbose: i64;
     #[cfg(windows)]
     static p_sh: *mut u8;
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_chdir(path: *const u8, verbosity: i64) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_os_chdir(path: *const u8, verbosity: i64) -> i32 {
     unsafe {
         if verbosity >= 5 {
             verbose_enter();
@@ -63,6 +65,11 @@ unsafe extern "C" fn reovim_os_chdir(path: *const u8, verbosity: i64) -> i32 {
         }
         result
     }
+}
+
+#[cfg(unix)]
+pub(crate) unsafe fn chdir(path: *const u8) -> i32 {
+    unsafe { reovim_os_chdir(path, p_verbose) }
 }
 
 #[unsafe(no_mangle)]

@@ -115,8 +115,12 @@ unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *mut 
         code
     }
 }
+pub(crate) unsafe fn message_host() -> *const Host {
+    &raw const reovim_message_core_host
+}
+
 #[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut u8) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut u8) -> i32 {
     unsafe {
         let h = &reovim_shell_command;
         let msg = &reovim_message_core_host;

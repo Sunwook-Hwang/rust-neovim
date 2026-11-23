@@ -1,5 +1,19 @@
 //! Version messages, column-major argument lists, and the startup introduction.
-use crate::allocation::{xfree, xmalloc};
+use crate::{
+    allocation::{xfree, xmalloc},
+    grapheme::utfc_ptr2len,
+    grid::{line_flush as grid_line_flush, line_puts as grid_line_puts},
+    highlight_group::boundary::{syn_id2attr, syn_name2id},
+    input::buffer::plain_vgetc,
+    message::{reovim_msg_ext_set_kind, reovim_msg_puts},
+    os_shell::message_host,
+    screen::clear as screenclear,
+    storage::buffer::is_empty as buf_is_empty,
+    text::vim_strsize,
+    ui::has as ui_has,
+    utf8::reovim_utf_ptr2char as utf_ptr2char,
+    value::window::one_window_native as one_window,
+};
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr;
 
@@ -10,27 +24,21 @@ unsafe extern "C" {
     static mut msg_col: i32;
     static mut p_verbose: i64;
     static mut starting: i32;
-    fn vim_strsize(s: *const u8) -> i32;
-    fn ui_has(extension: i32) -> bool;
-    fn msg_ext_set_kind(kind: *const u8);
-    fn one_window(win: *mut c_void, tabpage: *mut c_void) -> bool;
-    fn buf_is_empty(buf: *mut c_void) -> bool;
-    fn syn_name2id(name: *const u8) -> i32;
-    fn syn_id2attr(id: i32) -> i32;
-    fn utfc_ptr2len(p: *const u8) -> i32;
-    fn utf_ptr2char(p: *const u8) -> i32;
-    fn grid_line_puts(col: i32, s: *const u8, len: i32, attr: i32) -> i32;
-    fn grid_line_flush();
     fn snprintf(dst: *mut u8, size: usize, fmt: *const u8, ...) -> i32;
 }
 
 unsafe extern "C-unwind" {
-    fn msg_puts(s: *const u8);
     fn list_version();
     fn list_lua_version();
     fn intro_message(colon: bool);
-    fn screenclear();
-    fn plain_vgetc() -> i32;
+}
+
+unsafe fn msg_ext_set_kind(kind: *const u8) {
+    unsafe { reovim_msg_ext_set_kind(kind, message_host()) }
+}
+
+unsafe fn msg_puts(s: *const u8) {
+    unsafe { reovim_msg_puts(s, message_host()) }
 }
 use crate::message::msg_putchar;
 

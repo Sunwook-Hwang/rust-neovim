@@ -541,6 +541,25 @@ pub unsafe extern "C-unwind" fn reovim_storage_preserve(
         }
     }
 }
+pub(crate) unsafe fn close_all(delete_files: bool) {
+    unsafe { reovim_storage_all(1, delete_files, crate::fileio::lifecycle_host()) }
+}
+
+pub(crate) unsafe fn close_notmod() {
+    unsafe { reovim_storage_all(2, true, crate::fileio::lifecycle_host()) }
+}
+
+pub(crate) unsafe fn sync_all(check_file: i32, check_char: i32, fsync: bool) {
+    unsafe {
+        reovim_storage_sync_all(
+            check_file,
+            check_char,
+            fsync,
+            crate::fileio::lifecycle_host(),
+        );
+    }
+}
+
 /// # Safety
 /// Native buffers, file metadata and polling callbacks remain live throughout the ordered traversal.
 #[unsafe(no_mangle)]

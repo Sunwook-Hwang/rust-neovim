@@ -39,6 +39,10 @@ unsafe extern "C" {
     fn script_line_end();
 }
 
+pub(crate) unsafe fn os_input_host() -> *const OsHost {
+    &raw const reovim_os_input_host
+}
+
 unsafe extern "C-unwind" {
     fn dbg_breakpoint(name: *mut u8, line: i32);
 }

@@ -1276,6 +1276,18 @@ core_export!(reovim_free_ui_event_callback,(callback:*mut EventCallback)->(),h,{
 core_export!(reovim_ui_active,()->usize,h,{*h.count});
 core_export!(reovim_ui_can_attach_more,()->bool,h,{*h.count<h.max_clients});
 core_export!(reovim_ui_has,(extension:i32)->bool,h,{*h.extensions.add(extension as usize)});
+
+pub(crate) unsafe fn has(extension: i32) -> bool {
+    unsafe { reovim_ui_has(extension, (*crate::api::incoming::ui_host()).ui) }
+}
+
+pub(crate) unsafe fn init() {
+    unsafe { reovim_ui_init((*crate::api::incoming::ui_host()).ui) }
+}
+
+pub(crate) unsafe fn flush() {
+    unsafe { reovim_ui_flush((*crate::api::incoming::ui_host()).ui) }
+}
 core_export!(reovim_ui_check_cursor_grid,(grid:i32)->(),h,{if *h.cursor_grid==grid {*h.pending_cursor=true;}});
 core_export!(reovim_ui_current_col,()->i32,h,{*h.cursor_col});
 core_export!(reovim_ui_current_row,()->i32,h,{*h.cursor_row});

@@ -16,6 +16,10 @@ mod transfer;
 mod update;
 mod windows;
 
+pub(crate) use commands::autocmd_context_host;
+pub(crate) use patch::var_runtime_host;
+pub(crate) use transfer::storage_buffer_host;
+
 use crate::allocation::{xcalloc, xfree};
 use crate::cursor::viewport;
 use crate::garray::{GArray, ga_clear, ga_init};

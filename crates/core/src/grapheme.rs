@@ -246,6 +246,25 @@ pub unsafe extern "C" fn reovim_cluster_len(
     }
 }
 
+pub(crate) unsafe fn cluster_len_with(p: *const u8, breaks: Break, arabic: bool) -> i32 {
+    unsafe {
+        if *p == 0 {
+            return 0;
+        }
+        if *p < 0x80 && *p.add(1) < 0x80 {
+            return 1;
+        }
+        reovim_cluster_len(p, 0, false, breaks, arabic)
+    }
+}
+
+pub(crate) unsafe fn utfc_ptr2len(p: *const u8) -> i32 {
+    unsafe {
+        let m = &*crate::os_shell::message_host();
+        cluster_len_with(p, m.breaks, *m.arabic != 0 && *m.bidi == 0)
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn reovim_always_break(class: i32) -> bool {
     class == 4
@@ -311,6 +330,33 @@ mod tests {
             assert_eq!(
                 reovim_utfc_ptr2len_len(b"a\xe2\x82".as_ptr(), 3, must_not_call),
                 1
+            );
+        }
+    }
+    #[test]
+    fn cluster_len_with_handles_ascii_fast_path_and_clusters() {
+        unsafe extern "C" fn always_break(_: i32, _: i32, _: *mut i32) -> bool {
+            true
+        }
+        unsafe extern "C" fn join_combining(_: i32, next: i32, _: *mut i32) -> bool {
+            next != 0x0301
+        }
+        unsafe {
+            assert_eq!(
+                cluster_len_with(c"".as_ptr().cast(), always_break, false),
+                0
+            );
+            assert_eq!(
+                cluster_len_with(c"ab".as_ptr().cast(), always_break, false),
+                1
+            );
+            assert_eq!(
+                cluster_len_with(c"─x".as_ptr().cast(), always_break, false),
+                3
+            );
+            assert_eq!(
+                cluster_len_with(c"e\u{0301}x".as_ptr().cast(), join_combining, false),
+                3
             );
         }
     }

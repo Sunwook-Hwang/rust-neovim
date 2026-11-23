@@ -1,6 +1,10 @@
 //! Read ed and unified diff headers, or take hunks directly from xdiff output.
-use crate::garray::GArray;
-use crate::value::expression::text::{TextHost, reovim_getdigits_int};
+use crate::{
+    fileio::vim_fgets,
+    filesystem::{operations::reovim_os_remove as os_remove, reovim_os_fopen as os_fopen},
+    garray::GArray,
+    value::expression::text::{TextHost, reovim_getdigits_int},
+};
 use core::ffi::c_void;
 
 #[repr(C)]
@@ -14,7 +18,7 @@ pub(super) struct Hunk {
 
 unsafe extern "C" {
     pub(super) static reovim_text_host: TextHost;
-    pub(super) fn vim_fgets(line: *mut u8, size: i32, file: *mut c_void) -> bool;
+    pub(super) fn fclose(file: *mut c_void) -> i32;
 }
 
 // The cursor points into the NUL-terminated line returned by vim_fgets.
@@ -173,12 +177,6 @@ use super::{
 };
 use crate::options::field;
 use core::ptr;
-
-unsafe extern "C" {
-    pub(super) fn os_fopen(path: *const u8, mode: *const u8) -> *mut c_void;
-    pub(super) fn fclose(file: *mut c_void) -> i32;
-    pub(super) fn os_remove(path: *const u8) -> i32;
-}
 
 #[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_clear_diffin(filename: *const u8, data: *mut *mut u8) {

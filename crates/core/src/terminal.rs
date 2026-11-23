@@ -4,6 +4,7 @@ mod keys;
 mod mode;
 mod owner;
 mod refresh;
+pub(crate) use refresh::{reovim_terminal_init, reovim_terminal_teardown};
 mod requests;
 use crate::{
     allocation::xrealloc,

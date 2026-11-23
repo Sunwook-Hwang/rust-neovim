@@ -331,6 +331,10 @@ export!(reovim_server_init,init,(endpoint:*const u8)->bool);
 export!(reovim_server_close_socket_watcher,close,(w:*mut *mut c_void)->());
 export!(reovim_server_set_vservername,set_primary,(g:*mut GArray)->());
 export!(reovim_server_teardown,teardown,()->());
+
+pub(crate) unsafe fn teardown_native() {
+    unsafe { reovim_server_teardown(native_host()) }
+}
 export!(reovim_server_address_new,new_address,(name:*const u8)->*mut u8);
 export!(reovim_server_owns_pipe_address,owns,(endpoint:*const u8)->bool);
 export!(reovim_server_start,start,(endpoint:*const u8)->i32);

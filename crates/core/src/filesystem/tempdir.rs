@@ -215,3 +215,12 @@ impl TempHost {
         }
     }
 }
+
+#[cfg(unix)]
+pub(crate) unsafe fn get() -> *mut u8 {
+    unsafe { (*crate::fileio::temp_host()).get() }
+}
+
+pub(crate) unsafe fn tempname() -> *mut u8 {
+    unsafe { (*crate::fileio::temp_host()).tempname() }
+}

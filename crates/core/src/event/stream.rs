@@ -146,6 +146,26 @@ pub unsafe extern "C" fn reovim_event_stream_set_blocking(
         result
     }
 }
+
+fn scratch_words(bytes: usize) -> usize {
+    bytes.div_ceil(core::mem::size_of::<u128>()).max(1)
+}
+
+pub(crate) unsafe fn set_blocking(fd: i32, blocking: bool) -> i32 {
+    unsafe {
+        let h = native_host();
+        let mut loop_buf = vec![0u128; scratch_words(super::stream_host::uv_loop_size())];
+        let mut pipe_buf =
+            vec![0u128; scratch_words(super::stream_host::uv_handle_size(h.pipe_type))];
+        reovim_event_stream_set_blocking(
+            fd,
+            blocking,
+            loop_buf.as_mut_ptr().cast(),
+            pipe_buf.as_mut_ptr().cast(),
+            h,
+        )
+    }
+}
 macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*))=>{
  /// # Safety
  /// Native stream/loop layout, callback lifetime and static host match their declarations.
@@ -156,3 +176,17 @@ export!(reovim_event_stream_stream_init,init,(loop_:*mut c_void,s:*mut c_void,fd
 export!(reovim_event_stream_stream_may_close,may_close,(s:*mut c_void));
 export!(reovim_event_stream_stream_close_handle,close_handle,(s:*mut c_void));
 export!(reovim_event_stream_close_cb,close_callback,(handle:*mut c_void));
+
+#[cfg(test)]
+mod tests {
+    use super::scratch_words;
+
+    #[test]
+    fn scratch_words_rounds_up_to_16_byte_alignment() {
+        assert_eq!(scratch_words(0), 1);
+        assert_eq!(scratch_words(1), 1);
+        assert_eq!(scratch_words(16), 1);
+        assert_eq!(scratch_words(17), 2);
+        assert_eq!(scratch_words(1024), 64);
+    }
+}

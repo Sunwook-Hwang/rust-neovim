@@ -320,6 +320,18 @@ pub unsafe extern "C" fn reovim_filter_append_redir(
         }
     }
 }
+
+pub(crate) unsafe fn append_redir(buf: *mut u8, len: usize, opt: *const u8, name: *const u8) {
+    unsafe {
+        reovim_filter_append_redir(
+            buf,
+            len,
+            opt,
+            name,
+            (*(*crate::quickfix::dummy::host()).shell).substitution,
+        );
+    }
+}
 /// # Safety
 /// Previous command allocation is released without changing Native's borrowed global pointer.
 #[unsafe(no_mangle)]

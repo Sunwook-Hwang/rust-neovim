@@ -11,6 +11,7 @@ use super::{
 use crate::{
     allocation::xfree,
     autocmd::dispatch::{DispatchHost, reovim_autocmd_apply},
+    filesystem::tempdir::tempname as vim_tempname,
     garray::ga_init,
     options::{field, load},
     value::{mbyte::Position, window::reovim_buf_valid},
@@ -30,7 +31,6 @@ pub(super) struct Update {
 unsafe extern "C" {
     pub(super) static reovim_diff_update_host: Update;
     pub(super) static reovim_autocmd_dispatch_host: DispatchHost;
-    pub(super) fn vim_tempname() -> *mut u8;
     fn buf_check_timestamp(buf: *mut c_void) -> i32;
 }
 

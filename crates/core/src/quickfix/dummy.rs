@@ -261,6 +261,10 @@ export!(reovim_qf_dummy_free_all,free_all,()->());
 unsafe extern "C" {
     static reovim_quickfix_dummy_host: DummyHost;
 }
+
+pub(crate) unsafe fn host() -> *const DummyHost {
+    &raw const reovim_quickfix_dummy_host
+}
 /// # Safety
 /// Native Quickfix supplies the live stack and canonical host.
 #[unsafe(no_mangle)]

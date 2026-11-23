@@ -20,6 +20,10 @@ control!(reovim_check_lnums,(current:bool)->(),h,{super::frame::reovim_check_lnu
 control!(reovim_check_lnums_nested,(current:bool)->(),h,{super::frame::reovim_check_lnums_both(current,true,h)});
 control!(reovim_curwin_init,()->(),h,{super::frame::reovim_win_init_empty(*h.current_win,h)});
 control!(reovim_frames_locked,()->bool,h,{*(h.frame_lock)()!=0});
+
+pub(crate) unsafe fn frames_locked(h: &WindowHost) -> bool {
+    unsafe { *(h.frame_lock)() != 0 }
+}
 control!(reovim_get_last_winid,()->i32,h,{*(h.last_win_id)()});
 control!(reovim_window_int_cmp,(a:*const i32,b:*const i32)->i32,h,{let _=h;match (*a).cmp(&*b) {core::cmp::Ordering::Less=>-1,core::cmp::Ordering::Equal=>0,core::cmp::Ordering::Greater=>1}});
 control!(reovim_last_window,(window:*mut c_void)->bool,h,{last_window(h,window)});

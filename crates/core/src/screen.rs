@@ -1235,6 +1235,10 @@ unsafe fn clear_screen(h: &ScreenHost) {
 screen_export!(reovim_default_grid_alloc, () -> bool, h, { allocate_default_grid(h) });
 screen_export!(reovim_screenclear, () -> (), h, { clear_screen(h); });
 
+pub(crate) unsafe fn clear() {
+    unsafe { reovim_screenclear((*crate::spell::language::host()).screen) }
+}
+
 screen_export!(reovim_screen_resize, (width: i32, height: i32) -> (), h, {
     if *h.updating_screen || *h.resizing_screen || reovim_cmdline_number_prompt((*h.messages).command_mode,h) { return; }
     if width < 0 || height < 0 { return; }

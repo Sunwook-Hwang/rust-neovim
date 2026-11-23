@@ -181,7 +181,11 @@ unsafe fn create_temp(fp: *mut File, temp: *mut u8, file: *const u8) -> bool {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_shada_write_file(name: *const u8, force: bool, part: *mut u8) -> i32 {
+pub(super) unsafe extern "C" fn reovim_shada_write_file(
+    name: *const u8,
+    force: bool,
+    part: *mut u8,
+) -> i32 {
     unsafe {
         let file = reovim_shada_filename(name);
         if file.is_null() {

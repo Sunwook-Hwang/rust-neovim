@@ -28,10 +28,13 @@ use crate::{
     },
 };
 pub(crate) use cache::reovim_runtime_search_path_validate;
+pub(crate) use commands::input_buffer_host;
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
+pub(crate) use pack::startup_host;
+pub(crate) use reader::os_input_host;
 pub(crate) use source::reovim_do_in_runtimepath;
 #[repr(C)]
 struct Fields {

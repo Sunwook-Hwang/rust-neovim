@@ -60,6 +60,10 @@ unsafe extern "C" {
     fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> i32;
     static reovim_spell_language_host: LanguageHost;
 }
+
+pub(crate) unsafe fn host() -> *const LanguageHost {
+    &raw const reovim_spell_language_host
+}
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
 }

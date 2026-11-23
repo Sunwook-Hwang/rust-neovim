@@ -146,12 +146,12 @@ pub(crate) unsafe extern "C" fn reovim_os_env_exists(name: *const u8, nonempty: 
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_env_init() {
+pub(crate) unsafe extern "C" fn reovim_env_init() {
     unsafe { nvim_testing = reovim_os_env_exists(c"NVIM_TEST".as_ptr().cast(), false) };
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_unsetenv(name: *const u8) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_os_unsetenv(name: *const u8) -> i32 {
     unsafe {
         if *name == 0 {
             return -1;

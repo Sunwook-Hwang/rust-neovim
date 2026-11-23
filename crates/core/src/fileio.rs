@@ -15,6 +15,9 @@ mod reload;
 mod stdio;
 mod timestamps;
 
+pub(crate) use read::{lifecycle_host, temp_host};
+pub(crate) use stdio::vim_fgets;
+
 #[unsafe(no_mangle)]
 extern "C" fn reovim_fileio_time_differs(
     sec: i64,

@@ -1242,6 +1242,10 @@ export!(reovim_safe_vgetc,()->i32,h,{safe_get(h)});
 export!(reovim_plain_vgetc,()->i32,h,{
     loop { let character=safe_get(h);if !h.ignored_keys.contains(&character) { return character; } }
 });
+
+pub(crate) unsafe fn plain_vgetc() -> i32 {
+    unsafe { reovim_plain_vgetc(crate::runtime::input_buffer_host()) }
+}
 unsafe fn peek(h: &BufferHost) -> i32 {
     unsafe {
         if *h.old_character != -1

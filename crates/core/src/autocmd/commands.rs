@@ -376,6 +376,10 @@ export!(reovim_autocmd_group_command,(arg:*mut u8,delete:bool)->(),|h|group(h,ar
 export!(reovim_autocmd_command,(eap:*mut c_void,arg:*mut u8,force:i32)->(),|h|command(h,eap,arg,force));
 export!(reovim_autocmd_context,(xp:*mut c_void,arg:*mut u8,doautocmd:bool)->*mut u8,|h|context(h,xp,arg,doautocmd));
 export!(reovim_autocmd_queue_init,()->(),|h:&CommandHost|{*h.deferred=multiqueue::reovim_multiqueue_new_child(*h.parent,h.allocation);});
+
+pub(crate) unsafe fn init() {
+    unsafe { reovim_autocmd_queue_init((*crate::diff::autocmd_context_host()).command_host) }
+}
 export!(reovim_autocmd_queue_free,()->(),|h:&CommandHost|{multiqueue::reovim_multiqueue_free(*h.deferred,h.allocation);});
 crate::foundations::layout!(
     reovim_autocmd_commands_layout,

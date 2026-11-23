@@ -7,6 +7,8 @@ mod directory;
 pub(crate) use descriptors::reovim_os_set_cloexec;
 pub(crate) use descriptors::{reovim_fileio_read_eintr, reovim_os_fopen, reovim_os_open};
 mod executable;
+#[cfg(unix)]
+pub(crate) use executable::chdir;
 pub(crate) use executable::reovim_os_can_exe;
 pub(crate) mod operations;
 pub(crate) mod tempdir;
@@ -221,6 +223,10 @@ pub(crate) unsafe extern "C" fn reovim_os_getperm(path: *const u8) -> i32 {
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_path_exists(path: *const u8) -> bool {
     unsafe { metadata(Query::Path(path)).is_ok() }
+}
+
+pub(crate) unsafe fn has_nonempty_file(path: *const u8) -> bool {
+    unsafe { metadata(Query::Path(path)).is_ok_and(|stat| stat.size != 0) }
 }
 
 #[unsafe(no_mangle)]
