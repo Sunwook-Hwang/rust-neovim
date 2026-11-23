@@ -347,6 +347,7 @@ mod prefixes;
 mod replace;
 mod screen_motion;
 mod scrollbind;
+pub(crate) use scrollbind::reovim_check_scrollbind;
 mod showcmd;
 mod state;
 mod visual_commands;

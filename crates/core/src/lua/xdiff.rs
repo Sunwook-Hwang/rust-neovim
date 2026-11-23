@@ -1,33 +1,8 @@
 //! Lua diff option selection and hunk emission retain the external diff engine.
 use super::*;
-use core::ffi::{CStr, c_long, c_ulong};
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct File {
-    data: *mut u8,
-    size: i32,
-}
-#[repr(C)]
-pub struct Parameters {
-    flags: c_ulong,
-    anchors: *mut *mut u8,
-    anchor_count: usize,
-}
-#[repr(C)]
-pub struct Configuration {
-    context: c_long,
-    interhunk: c_long,
-    flags: c_ulong,
-    find: *mut c_void,
-    find_private: *mut c_void,
-    hunk: Option<unsafe extern "C-unwind" fn(i32, i32, i32, i32, *mut c_void) -> i32>,
-}
-#[repr(C)]
-struct Emit {
-    private: *mut c_void,
-    out_hunk: *mut c_void,
-    out_line: Option<unsafe extern "C-unwind" fn(*mut c_void, *mut File, i32) -> i32>,
-}
+use crate::diff::engine::{Configuration, Emit, Parameters, xdl_diff};
+use crate::linematch::File;
+use core::ffi::{CStr, c_long};
 #[repr(C)]
 pub struct Hunk {
     state: *mut State,
@@ -87,24 +62,7 @@ unsafe extern "C-unwind" {
     fn luaL_buffinit(state: *mut State, buffer: *mut Buffer);
     fn luaL_prepbuffer(buffer: *mut Buffer) -> *mut u8;
     fn luaL_pushresult(buffer: *mut Buffer);
-    fn xdl_diff(
-        a: *mut File,
-        b: *mut File,
-        parameters: *const Parameters,
-        configuration: *const Configuration,
-        emit: *mut Emit,
-    ) -> i32;
-}
-unsafe extern "C" {
-    fn fastforward_buf_to_lnum(file: File, line: i32) -> File;
-    fn linematch_nbuffers(
-        files: *const *const File,
-        lengths: *const i32,
-        count: usize,
-        decisions: *mut *mut i32,
-        white: bool,
-    ) -> usize;
-    fn xfree(data: *mut c_void);
+
 }
 /// # Safety
 /// Lua stack contains the output array; coordinates follow the Native diff contract.
@@ -146,17 +104,14 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_linematch(
     white: bool,
 ) {
     unsafe {
-        let a0 = fastforward_buf_to_lnum(*a, start_a.wrapping_add(1));
-        let b0 = fastforward_buf_to_lnum(*b, start_b.wrapping_add(1));
-        let files = [ptr::addr_of!(a0), ptr::addr_of!(b0)];
-        let lengths = [count_a, count_b];
-        let mut decisions = ptr::null_mut();
-        let length = linematch_nbuffers(files.as_ptr(), lengths.as_ptr(), 2, &mut decisions, white);
+        let a0 = (*a).fastforward_buf_to_lnum(start_a.wrapping_add(1));
+        let b0 = (*b).fastforward_buf_to_lnum(start_b.wrapping_add(1));
+        let decisions = crate::linematch::linematch_nbuffers(&[a0, b0], &[count_a, count_b], white);
         let (mut line_a, mut line_b) = (start_a, start_b);
         let (mut hunk_a, mut hunk_b) = (line_a, line_b);
         let (mut ca, mut cb) = (0i32, 0i32);
-        for i in 0..length {
-            if i > 0 && *decisions.add(i - 1) != *decisions.add(i) {
+        for (i, &decision) in decisions.iter().enumerate() {
+            if i > 0 && decisions[i - 1] != decision {
                 reovim_xdiff_push_hunk(
                     state,
                     hunk_a as c_long,
@@ -169,11 +124,11 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_linematch(
                 ca = 0;
                 cb = 0;
             }
-            if *decisions.add(i) & 1 != 0 {
+            if decision & 1 != 0 {
                 line_a = line_a.wrapping_add(1);
                 ca = ca.wrapping_add(1);
             }
-            if *decisions.add(i) & 2 != 0 {
+            if decision & 2 != 0 {
                 line_b = line_b.wrapping_add(1);
                 cb = cb.wrapping_add(1);
             }
@@ -185,7 +140,6 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_linematch(
             hunk_b as c_long,
             cb as c_long,
         );
-        xfree(decisions.cast());
     }
 }
 /// # Safety
