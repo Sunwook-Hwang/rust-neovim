@@ -3,12 +3,7 @@
 //! the tables named live here. Every scalar host field is the value of the original C
 //! initializer on the build target (checked by `tests/deco_retired_fold_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
-use super::{
-    engine::EngineHost,
-    finish::FinishHost,
-    text::{FoldTextHost, TextState},
-    *,
-};
+use super::{engine::EngineHost, finish::FinishHost, text::TextState, *};
 use crate::{
     decoration::{NativeVec, VirtChunk},
     value::{Value, expression::evaluator::parser::ScriptContext},
@@ -21,7 +16,7 @@ use core::ffi::c_char;
 unsafe extern "C-unwind" {
     fn get_vim_var_nr(index: i32) -> i64;
     fn get_vim_var_str(index: i32) -> *mut u8;
-    fn vim_isprintc(c: i32) -> bool;
+    pub(super) fn vim_isprintc(c: i32) -> bool;
     fn ml_get_len(line: i32) -> i32;
     fn get_indent_buf(buffer: *mut c_void, line: i32) -> i32;
     fn vim_strchr(string: *const u8, c: i32) -> *mut u8;
@@ -58,13 +53,13 @@ unsafe extern "C-unwind" {
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     static reovim_array_host: u8;
-    static reovim_evaluator_host: u8;
-    static reovim_decoration_host: u8;
-    static reovim_text_host: u8;
+    pub(super) static reovim_evaluator_host: u8;
+    pub(super) static reovim_decoration_host: u8;
+    pub(super) static reovim_text_host: u8;
     static reovim_expression_host: u8;
-    static mut current_sctx: ScriptContext;
-    static mut did_emsg: i32;
-    static mut emsg_off: i32;
+    pub(super) static mut current_sctx: ScriptContext;
+    pub(super) static mut did_emsg: i32;
+    pub(super) static mut emsg_off: i32;
     static VIsual_active: bool;
     static mut VIsual: Position;
     static p_sel: *const u8;
@@ -123,7 +118,7 @@ static mut prev_lnum_lvl: i32 = -1;
 static mut foldstartmarkerlen: usize = 0;
 static mut foldendmarker: *mut u8 = ptr::null_mut();
 static mut foldendmarkerlen: usize = 0;
-static mut reovim_fold_text_state: TextState = TextState {
+pub(super) static mut reovim_fold_text_state: TextState = TextState {
     error: false,
     window: ptr::null_mut(),
     line: 0,
@@ -141,10 +136,10 @@ const UPD_INVERTED: i32 = 20;
 const FORWARD: i32 = 1;
 /// `VV_LNUM`, `VV_FOLDSTART`, `VV_FOLDEND`, `VV_FOLDDASHES` and `VV_FOLDLEVEL` (eval.h).
 const VV_LNUM: i32 = 9;
-const VV_FOLDSTART: i32 = 23;
-const VV_FOLDEND: i32 = 24;
-const VV_FOLDDASHES: i32 = 25;
-const VV_FOLDLEVEL: i32 = 26;
+pub(super) const VV_FOLDSTART: i32 = 23;
+pub(super) const VV_FOLDEND: i32 = 24;
+pub(super) const VV_FOLDDASHES: i32 = 25;
+pub(super) const VV_FOLDLEVEL: i32 = 26;
 
 // `win_T`, `buf_T` and `typval_T` field offsets of the original initializers.
 const W_BUFFER: usize = 8;
@@ -161,11 +156,11 @@ const W_P_FDL: usize = 872;
 const W_P_FDM: usize = 888;
 const W_P_FML: usize = 904;
 const W_P_FDN: usize = 912;
-const W_P_FDT: usize = 928;
+pub(super) const W_P_FDT: usize = 928;
 const W_P_FMR: usize = 936;
 const W_P_SCB: usize = 1096;
 /// `w_p_script_ctx[kWinOptFoldtext]`.
-const W_P_SCRIPT_CTX_FOLDTEXT: usize = 1752;
+pub(super) const W_P_SCRIPT_CTX_FOLDTEXT: usize = 1752;
 const B_ML_LINE_COUNT: usize = 8;
 const B_P_CMS: usize = 10232;
 const B_P_MA: usize = 10584;
@@ -181,13 +176,16 @@ use core::ffi::CStr;
 // them so the retirement test can compare the host fields against them. `_()` and
 // `NGETTEXT()` do not translate in this build (`ENABLE_LIBINTL=OFF`).
 
-unsafe extern "C-unwind" fn reovim_fold_native_text_number(index: i32) -> i64 {
+pub(super) unsafe extern "C-unwind" fn reovim_fold_native_text_number(index: i32) -> i64 {
     unsafe { get_vim_var_nr(index) }
 }
-unsafe extern "C-unwind" fn reovim_fold_native_text_string(index: i32) -> *mut u8 {
+pub(super) unsafe extern "C-unwind" fn reovim_fold_native_text_string(index: i32) -> *mut u8 {
     unsafe { get_vim_var_str(index) }
 }
-unsafe extern "C-unwind" fn reovim_fold_native_text_plural(builtin: bool, count: i32) -> *const u8 {
+pub(super) unsafe extern "C-unwind" fn reovim_fold_native_text_plural(
+    builtin: bool,
+    count: i32,
+) -> *const u8 {
     let text: &CStr = match (builtin, count == 1) {
         (true, true) => c"+-%s%3d line: ",
         (true, false) => c"+-%s%3d lines: ",
@@ -263,7 +261,6 @@ pub static reovim_fold_native_callbacks: [Callback; 12] = [
 
 // Host tables of the retired file.
 // SAFETY: the tables are immutable; their pointers name process-lifetime objects.
-unsafe impl Sync for FoldTextHost {}
 unsafe impl Sync for FinishHost {}
 unsafe impl Sync for EngineHost {}
 unsafe impl Sync for MarkerHost {}
@@ -272,25 +269,6 @@ unsafe impl Sync for QueryHost {}
 unsafe impl Sync for ControlHost {}
 unsafe impl Sync for Host {}
 
-#[unsafe(no_mangle)]
-pub static reovim_fold_text_host: FoldTextHost = FoldTextHost {
-    engine: &raw const reovim_fold_engine_host,
-    evaluator: (&raw const reovim_evaluator_host).cast(),
-    extmarks: &raw const crate::api::extmark::reovim_api_extmark_host,
-    decorations: (&raw const reovim_decoration_host).cast(),
-    text: (&raw const reovim_text_host).cast(),
-    state: &raw mut reovim_fold_text_state,
-    context: &raw mut current_sctx,
-    did_emsg: &raw mut did_emsg,
-    emsg_off: &raw mut emsg_off,
-    expression: W_P_FDT,
-    script_context: W_P_SCRIPT_CTX_FOLDTEXT,
-    variables: [VV_FOLDSTART, VV_FOLDEND, VV_FOLDDASHES, VV_FOLDLEVEL],
-    number: reovim_fold_native_text_number,
-    string: reovim_fold_native_text_string,
-    printable: vim_isprintc,
-    plural: reovim_fold_native_text_plural,
-};
 #[unsafe(no_mangle)]
 pub static reovim_fold_finish_host: FinishHost = FinishHost {
     query: &raw const reovim_fold_query_host,
@@ -424,7 +402,6 @@ const CONTROL: *const ControlHost = &raw const reovim_fold_control_host;
 const QUERY: *const QueryHost = &raw const reovim_fold_query_host;
 const MUTATION: *const MutationHost = &raw const reovim_fold_mutation_host;
 const FINISH: *const FinishHost = &raw const reovim_fold_finish_host;
-const TEXT: *const FoldTextHost = &raw const reovim_fold_text_host;
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  /// # Safety
  /// Retains the C entry point of the retired `fold.c`; same contract as the C function.
@@ -472,7 +449,7 @@ entry!("foldMarkAdjust",entry_foldMarkAdjust,(w:Window,line1:i32,line2:i32,amoun
     reovim_fold_adjust(w,line1,line2,amount,after,TREE));
 entry!("getDeepestNesting",entry_getDeepestNesting,(w:Window)->i32,reovim_fold_deepest_window(w,CONTROL));
 entry!("get_foldtext",entry_get_foldtext,(w:Window,line:i32,last:i32,info:FoldInfo,buf:*mut u8,vt:*mut NativeVec<VirtChunk>)->*mut u8,
-    text::reovim_fold_text(w,line,last,info,buf,vt,TEXT));
+    text::get_text(w,line,last,info,buf,vt));
 entry!("foldMoveRange",entry_foldMoveRange,(w:Window,array:*mut GArray,line1:i32,line2:i32,dest:i32)->(),
     reovim_fold_move_range(w,array,line1,line2,dest,MUTATION));
 entry!("put_folds",entry_put_folds,(file:*mut c_void,w:Window)->i32,finish::reovim_fold_put(file,w,FINISH));
@@ -483,6 +460,6 @@ entry!("f_foldclosedend",entry_f_foldclosedend,(args:*mut c_void,result:*mut c_v
 entry!("f_foldlevel",entry_f_foldlevel,(args:*mut c_void,result:*mut c_void,_data:*mut c_void)->(),
     finish::reovim_fold_script_level(args,result,FINISH));
 entry!("f_foldtext",entry_f_foldtext,(_args:*mut Value,result:*mut Value,_data:*mut c_void)->(),
-    text::reovim_fold_text_builtin(result,TEXT));
+    text::builtin(result));
 entry!("f_foldtextresult",entry_f_foldtextresult,(args:*mut Value,result:*mut Value,_data:*mut c_void)->(),
-    text::reovim_fold_text_result(args,result,TEXT));
+    text::builtin_result(args,result));

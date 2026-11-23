@@ -3,9 +3,7 @@
 //! Every scalar is the value of the original C initializer and every pointer names
 //! the same object or function (checked by `tests/storage_retired_change_verify.py`).
 use super::{
-    ChangeHost,
-    common::{self, CommonHost},
-    leader,
+    ChangeHost, common, leader,
     notify::{self, NotifyHost},
     open::{self, OpenHost},
     views::{self, ViewHost},
@@ -28,7 +26,7 @@ unsafe extern "C" {
     static mut reovim_allocation_host: u8;
     static mut reovim_storage_undo_host: u8;
     static mut reovim_storage_update_host: u8;
-    static mut reovim_mark_host: u8;
+    pub(super) static mut reovim_mark_host: u8;
     static mut reovim_indent_edit_host: u8;
     static mut curbuf: *mut c_void;
     static mut redraw_tabline: u8;
@@ -51,10 +49,10 @@ unsafe extern "C" {
     static mut emsg_silent: u8;
     static mut in_assert_fails: u8;
     static mut highlight_match: u8;
-    static mut redraw_not_allowed: u8;
-    static mut search_hl_has_cursor_lnum: u8;
-    static mut last_cursormoved_win: u8;
-    static mut last_cursormoved: u8;
+    pub(super) static mut redraw_not_allowed: u8;
+    pub(super) static mut search_hl_has_cursor_lnum: u8;
+    pub(super) static mut last_cursormoved_win: u8;
+    pub(super) static mut last_cursormoved: u8;
     static mut orig_line_count: u8;
     static mut vr_lines_changed: u8;
     static mut Insstart: u8;
@@ -102,14 +100,14 @@ unsafe extern "C" {
     fn msg_end() -> bool;
     fn msg_delay(ms: u64, ignore_input: bool);
     fn showmode() -> i32;
-    fn diff_update_line(line: i32);
-    fn comp_textwidth(format: bool) -> i32;
-    fn check_visual_pos();
-    fn linetabsize_eol(window: *mut c_void, line: i32) -> i32;
-    fn sms_marker_overlap(window: *mut c_void, extra: i32) -> i32;
-    fn foldUpdate(window: *mut c_void, top: i32, bottom: i32);
-    fn set_topline(window: *mut c_void, line: i32);
-    fn set_must_redraw(kind: i32);
+    pub(super) fn diff_update_line(line: i32);
+    pub(super) fn comp_textwidth(format: bool) -> i32;
+    pub(super) fn check_visual_pos();
+    pub(super) fn linetabsize_eol(window: *mut c_void, line: i32) -> i32;
+    pub(super) fn sms_marker_overlap(window: *mut c_void, extra: i32) -> i32;
+    pub(super) fn foldUpdate(window: *mut c_void, top: i32, bottom: i32);
+    pub(super) fn set_topline(window: *mut c_void, line: i32);
+    pub(super) fn set_must_redraw(kind: i32);
     fn may_do_si() -> bool;
     fn cin_is_cinword(line: *const u8) -> bool;
     fn linewhite(line: i32) -> bool;
@@ -226,16 +224,7 @@ unsafe extern "C-unwind" fn changed_common(
     end: i32,
     extra: i32,
 ) {
-    unsafe {
-        common::reovim_change_common(
-            buffer,
-            line,
-            column,
-            end,
-            extra,
-            &raw const reovim_storage_common_host,
-        )
-    }
+    unsafe { common::change_common(buffer, line, column, end, extra) }
 }
 unsafe extern "C-unwind" fn readonly_event(buffer: *mut c_void) {
     unsafe {
@@ -266,10 +255,15 @@ unsafe extern "C" fn active() -> bool {
 unsafe extern "C" fn external_messages() -> bool {
     unsafe { ui_has(K_UI_MESSAGES) }
 }
-unsafe extern "C" fn has_folding(window: *mut c_void) -> bool {
+pub(super) unsafe extern "C" fn has_folding(window: *mut c_void) -> bool {
     unsafe { hasAnyFolding(window) != 0 }
 }
-unsafe extern "C" fn fold(window: *mut c_void, line: i32, first: *mut i32, last: *mut i32) -> bool {
+pub(super) unsafe extern "C" fn fold(
+    window: *mut c_void,
+    line: i32,
+    first: *mut i32,
+    last: *mut i32,
+) -> bool {
     unsafe { hasFoldingWin(window, line, first, last, false, ptr::null_mut()) }
 }
 unsafe extern "C" fn open_cinkeys(dir: i32, white: bool) -> bool {
@@ -300,7 +294,6 @@ unsafe extern "C" fn open_white() -> i32 {
 unsafe impl Sync for ChangeHost {}
 unsafe impl Sync for ViewHost {}
 unsafe impl Sync for NotifyHost {}
-unsafe impl Sync for CommonHost {}
 unsafe impl Sync for OpenHost {}
 
 /// `reovim_storage_change_host` of the retired `change.c`.
@@ -412,36 +405,6 @@ pub static reovim_storage_notify_host: NotifyHost = NotifyHost {
     show_mode: showmode,
     external_messages,
     wait_return,
-};
-
-/// `reovim_storage_common_host` of the retired `change.c`.
-#[unsafe(no_mangle)]
-#[allow(non_upper_case_globals)]
-pub static reovim_storage_common_host: CommonHost = CommonHost {
-    notify: &raw const reovim_storage_notify_host,
-    marks: (&raw const reovim_mark_host).cast(),
-    keep_jumps: 1024,
-    jump_capacity: 100,
-    tab_diff_update: 164,
-    redraw_top: 692,
-    cursor_folded: 588,
-    last_relative_line: 192,
-    last_cursorline: 160,
-    redraw_not_allowed: (&raw const redraw_not_allowed).cast(),
-    search_cursor_line: (&raw mut search_hl_has_cursor_lnum).cast(),
-    last_moved_window: (&raw const last_cursormoved_win).cast(),
-    last_moved: (&raw mut last_cursormoved).cast(),
-    not_valid: 40,
-    diff_update: diff_update_line,
-    text_width: comp_textwidth,
-    check_visual: check_visual_pos,
-    line_size: linetabsize_eol,
-    overlap: sms_marker_overlap,
-    update_fold: foldUpdate,
-    fold,
-    has_folding,
-    set_topline,
-    must_redraw: set_must_redraw,
 };
 
 /// `reovim_storage_open_host` of the retired `change.c`.

@@ -16,7 +16,7 @@ use super::execution::{
 use super::metadata::{MetadataHost, reovim_f_menu_info, reovim_menu_get};
 use super::ownership::{Menu, StringHost};
 use super::registry::{RegistryHost, reovim_ex_menu};
-use super::translation::{TranslationHost, reovim_ex_menutranslate};
+use super::translation::ex_menutranslate_impl;
 use super::tree::{TreeHost, reovim_menu_find};
 use crate::allocation::AllocationHost;
 use crate::garray::{ArrayHost, GArray};
@@ -50,7 +50,7 @@ unsafe extern "C-unwind" {
     ) -> bool;
     fn save_current_state(saved: *mut c_void) -> bool;
     fn restore_current_state(saved: *mut c_void);
-    fn del_menutrans_vars();
+    pub(super) fn del_menutrans_vars();
     fn str2special_save(text: *const u8, replace_spaces: bool, replace_lt: bool) -> *mut u8;
     fn tv_get_string_chk(tv: *const Value) -> *const u8;
     fn pum_show_popupmenu(menu: *mut Menu);
@@ -64,7 +64,7 @@ unsafe extern "C" {
     fn utfc_ptr2len(p: *const u8) -> i32;
     fn semsg(format: *const u8, ...) -> bool;
     static reovim_allocation_host: AllocationHost;
-    static reovim_array_host: ArrayHost;
+    pub(super) static reovim_array_host: ArrayHost;
     static reovim_value_host: ValueHost;
     static reovim_text_host: TextHost;
     static reovim_key_host: KeyHost;
@@ -296,7 +296,6 @@ pub static reovim_menu_native_state: [Address; 6] = [
 // SAFETY: the tables are immutable; their pointers name process-lifetime objects.
 unsafe impl Sync for StringHost {}
 unsafe impl Sync for TreeHost {}
-unsafe impl Sync for TranslationHost {}
 unsafe impl Sync for MetadataHost {}
 unsafe impl Sync for CompletionHost {}
 unsafe impl Sync for DisplayHost {}
@@ -318,14 +317,6 @@ pub static reovim_menu_tree_host: TreeHost = TreeHost {
     root: &raw mut root_menu,
     locked: &raw mut menus_locked,
     error: reovim_menu_native_tree_error,
-};
-
-#[unsafe(no_mangle)]
-pub static reovim_menu_translation_host: TranslationHost = TranslationHost {
-    strings: &raw const reovim_menu_string_host,
-    array: &raw const reovim_array_host,
-    delete_variables: del_menutrans_vars,
-    error: reovim_menu_native_translation_error,
 };
 
 #[unsafe(no_mangle)]
@@ -630,10 +621,10 @@ pub unsafe extern "C" fn menu_find(path_name: *const u8) -> *mut Menu {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ex_menutranslate(eap: *const c_void) {
     unsafe {
-        reovim_ex_menutranslate(
+        ex_menutranslate_impl(
             field(eap, EA_ARG),
             &raw mut menutrans_ga,
-            &raw const reovim_menu_translation_host,
+            reovim_menu_native_translation_error,
         )
     }
 }

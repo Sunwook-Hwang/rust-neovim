@@ -1,45 +1,11 @@
 //! Undo summaries and leaf listing share Native localized output services.
-use super::{time::TimeHost, *};
+use super::{retired, *};
 use crate::garray::{self, ArrayHost, GArray};
-#[repr(C)]
-pub struct ReportHost {
-    pub time: *const TimeHost,
-    pub array: *const ArrayHost,
-    pub fold_flags: *const u32,
-    pub undo_fold_flag: u32,
-    pub typed: *const bool,
-    pub busy: *const i32,
-    pub io_buffer: *mut u8,
-    pub io_capacity: usize,
-    pub messaging: unsafe extern "C" fn() -> bool,
-    pub open_fold: unsafe extern "C-unwind" fn(),
-    pub check_position: unsafe extern "C" fn(*mut c_void, *mut Position),
-    pub calendar: unsafe extern "C" fn(*mut u8, usize, i64, *const u8) -> usize,
-    pub seconds: unsafe extern "C" fn(*mut u8, usize, i64),
-    pub summary: unsafe extern "C-unwind" fn(i32, i64, bool, i32, *const u8),
-    pub leaf_prefix: unsafe extern "C" fn(*mut u8, usize, i32, i32),
-    pub leaf_saved: unsafe extern "C" fn(*mut u8, usize, i32),
-    pub start: unsafe extern "C" fn(),
-    pub put: unsafe extern "C-unwind" fn(*const u8),
-    pub character: unsafe extern "C-unwind" fn(i32),
-    pub end: unsafe extern "C" fn() -> bool,
-    pub list_message: unsafe extern "C-unwind" fn(bool),
-}
-unsafe fn undo_host(h: &ReportHost) -> &UndoHost {
-    unsafe { &*(*(*h.time).replay).undo }
-}
 /// # Safety
 /// Output has capacity bytes, capacity is nonzero; Native time/localization providers are live.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_undo_format_time(
-    out: *mut u8,
-    capacity: usize,
-    stamp: i64,
-    host: *const ReportHost,
-) {
+pub unsafe fn format_time(out: *mut u8, capacity: usize, stamp: i64) {
     unsafe {
-        let h = &*host;
-        let u = undo_host(h);
+        let u = &retired::reovim_storage_undo_host;
         let clock = (*u.save).clock;
         if (clock)(ptr::null_mut()) - stamp >= 100 {
             let format = if (clock)(ptr::null_mut()) - stamp < 43200 {
@@ -47,46 +13,40 @@ pub unsafe extern "C" fn reovim_undo_format_time(
             } else {
                 c"%Y/%m/%d %H:%M:%S"
             };
-            if (h.calendar)(out, capacity, stamp, format.as_ptr().cast()) == 0 {
+            if retired::reovim_undo_native_calendar(out, capacity, stamp, format.as_ptr().cast())
+                == 0
+            {
                 *out = 0;
             }
         } else {
-            (h.seconds)(out, capacity, (clock)(ptr::null_mut()) - stamp);
+            retired::reovim_undo_native_seconds(out, capacity, (clock)(ptr::null_mut()) - stamp);
         }
     }
 }
 /// # Safety
 /// Undo counters/current tree and window links satisfy the Native completion contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_undo_end(
-    mut did_undo: bool,
-    absolute: bool,
-    quiet: bool,
-    host: *const ReportHost,
-) {
+pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
     unsafe {
-        let h = &*host;
-        let r = &*(*h.time).replay;
-        let u = &*r.undo;
+        let u = &retired::reovim_storage_undo_host;
         let w = &*u.window;
-        if *h.fold_flags & h.undo_fold_flag != 0 && *h.typed {
-            (h.open_fold)();
+        if retired::fdo_flags & retired::FDO_FLAG_UNDO != 0 && retired::KeyTyped {
+            retired::foldOpenCursor();
         }
-        if quiet || *h.busy != 0 || !(h.messaging)() {
+        if quiet || retired::global_busy != 0 || !retired::messaging() {
             return;
         }
         if (*state(current(u), u)).flags & 1 != 0 {
-            *r.new_count -= 1;
+            retired::u_newcount -= 1;
         }
-        *r.old_count -= *r.new_count;
-        let kind = match *r.old_count {
+        retired::u_oldcount -= retired::u_newcount;
+        let kind = match retired::u_oldcount {
             -1 => 0,
             n if n < 0 => 1,
             1 => 2,
             n if n > 1 => 3,
             _ => {
-                *r.old_count = *r.new_count;
-                if *r.new_count == 1 { 4 } else { 5 }
+                retired::u_oldcount = retired::u_newcount;
+                if retired::u_newcount == 1 { 4 } else { 5 }
             }
         };
         let cur = *field::<*mut Header>(current(u), u.current);
@@ -104,7 +64,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_end(
         };
         let mut text = [0u8; 80];
         if !header.is_null() {
-            reovim_undo_format_time(text.as_mut_ptr(), text.len(), (*header).time, h);
+            format_time(text.as_mut_ptr(), text.len(), (*header).time);
         }
         let mut win = *w.first_win;
         while !win.is_null() {
@@ -116,11 +76,11 @@ pub unsafe extern "C-unwind" fn reovim_undo_end(
             win = *field(win, w.win_next);
         }
         if *w.visual_active {
-            (h.check_position)(current(u), w.visual);
+            retired::check_pos(current(u), w.visual);
         }
-        (h.summary)(
+        retired::reovim_undo_native_summary(
             kind,
-            i64::from(*r.old_count).abs(),
+            i64::from(retired::u_oldcount).abs(),
             did_undo,
             if header.is_null() {
                 0
@@ -133,25 +93,19 @@ pub unsafe extern "C-unwind" fn reovim_undo_end(
 }
 /// # Safety
 /// Undo tree is well formed; IO buffer and array allocator remain live during list rendering.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_undo_list(host: *const ReportHost) {
+pub unsafe fn undo_list() {
     unsafe {
-        let h = &*host;
-        let t = &*h.time;
-        let r = &*t.replay;
-        let u = &*r.undo;
+        let u = &retired::reovim_storage_undo_host;
+        let array: *const ArrayHost = (&raw const retired::reovim_array_host).cast();
+        let io_buffer: *mut u8 = &raw mut retired::IObuff;
+        let io_capacity = retired::IOSIZE;
         let mut changes = 1;
-        *t.last_mark = (*t.last_mark).wrapping_add(1);
-        let mark = *t.last_mark;
-        *t.last_mark = (*t.last_mark).wrapping_add(1);
-        let no_mark = *t.last_mark;
+        retired::lastmark = retired::lastmark.wrapping_add(1);
+        let mark = retired::lastmark;
+        retired::lastmark = retired::lastmark.wrapping_add(1);
+        let no_mark = retired::lastmark;
         let mut storage = core::mem::MaybeUninit::<GArray>::uninit();
-        garray::reovim_ga_init(
-            h.array,
-            storage.as_mut_ptr(),
-            size_of::<*mut u8>() as i32,
-            20,
-        );
+        garray::reovim_ga_init(array, storage.as_mut_ptr(), size_of::<*mut u8>() as i32, 20);
         let mut storage = storage.assume_init();
         let mut header = *field::<*mut Header>(current(u), u.oldest);
         while !header.is_null() {
@@ -159,29 +113,33 @@ pub unsafe extern "C-unwind" fn reovim_undo_list(host: *const ReportHost) {
                 && (*header).walk != mark
                 && (*header).walk != no_mark
             {
-                (h.leaf_prefix)(h.io_buffer, h.io_capacity, (*header).sequence, changes);
-                let len = string_len(h.io_buffer);
-                reovim_undo_format_time(
-                    h.io_buffer.add(len),
-                    h.io_capacity - len,
-                    (*header).time,
-                    h,
+                retired::reovim_undo_native_leaf_prefix(
+                    io_buffer,
+                    io_capacity,
+                    (*header).sequence,
+                    changes,
                 );
+                let len = string_len(io_buffer);
+                format_time(io_buffer.add(len), io_capacity - len, (*header).time);
                 if (*header).save_number > 0 {
-                    while string_len(h.io_buffer) < 33 {
-                        let len = string_len(h.io_buffer);
-                        if len + 1 < h.io_capacity {
-                            *h.io_buffer.add(len) = b' ';
-                            *h.io_buffer.add(len + 1) = 0;
+                    while string_len(io_buffer) < 33 {
+                        let len = string_len(io_buffer);
+                        if len + 1 < io_capacity {
+                            *io_buffer.add(len) = b' ';
+                            *io_buffer.add(len + 1) = 0;
                         } else {
                             break;
                         }
                     }
-                    (h.leaf_saved)(h.io_buffer, h.io_capacity, (*header).save_number);
+                    retired::reovim_undo_native_leaf_saved(
+                        io_buffer,
+                        io_capacity,
+                        (*header).save_number,
+                    );
                 }
-                garray::reovim_ga_grow(h.array, &raw mut storage, 1);
+                garray::reovim_ga_grow(array, &raw mut storage, 1);
                 *storage.data.cast::<*mut u8>().add(storage.len as usize) =
-                    allocation::reovim_xstrdup(h.io_buffer, u.allocation);
+                    allocation::reovim_xstrdup(io_buffer, u.allocation);
                 storage.len += 1;
             }
             (*header).walk = mark;
@@ -206,24 +164,24 @@ pub unsafe extern "C-unwind" fn reovim_undo_list(host: *const ReportHost) {
                 }
             }
         }
-        (r.kind)(c"list_cmd".as_ptr().cast());
+        retired::msg_ext_set_kind(c"list_cmd".as_ptr().cast());
         if storage.len == 0 {
-            (h.list_message)(false);
+            retired::reovim_undo_native_list_message(false);
         } else {
-            ((*h.array).sort)(storage.data.cast(), storage.len);
-            (h.start)();
-            (h.list_message)(true);
+            ((*array).sort)(storage.data.cast(), storage.len);
+            retired::msg_start();
+            retired::reovim_undo_native_list_message(true);
             let mut i = 0;
             while i < storage.len && !*(*(*u.memline).memfile).interrupt {
-                (h.character)(10);
+                retired::msg_putchar(10);
                 if *(*(*u.memline).memfile).interrupt {
                     break;
                 }
-                (h.put)(*storage.data.cast::<*mut u8>().add(i as usize));
+                retired::msg_puts(*storage.data.cast::<*mut u8>().add(i as usize));
                 i += 1;
             }
-            (h.end)();
-            garray::reovim_ga_clear_strings(h.array, &raw mut storage);
+            retired::msg_end();
+            garray::reovim_ga_clear_strings(array, &raw mut storage);
         }
     }
 }

@@ -10,7 +10,7 @@ use crate::{
     value::{
         Value, ValueHost,
         expression::{evaluator::parser::ScriptContext, text::TextHost},
-        indent_options::{self as options, IndentOptionHost},
+        indent_options as options,
         mbyte::Position,
     },
 };
@@ -142,7 +142,7 @@ const FO_Q_COMS: i32 = b'q' as i32;
 
 // `win_T`, `buf_T`, `oparg_T` and `exarg_T` field offsets of the original initializers.
 const W_BUFFER: usize = 8;
-const W_CURSOR: usize = 136;
+pub(crate) const W_CURSOR: usize = 136;
 const W_CURSWANT: usize = 148;
 const W_SET_CURSWANT: usize = 152;
 const W_LCS_TAB: usize = 220;
@@ -165,21 +165,21 @@ const B_OP_END: usize = 7728;
 /// `b_p_script_ctx[kBufOptIndentexpr]`.
 const B_P_SCRIPT_CTX_INDENTEXPR: usize = 9024;
 const B_P_AI: usize = 10108;
-const B_P_CIN: usize = 10184;
+pub(crate) const B_P_CIN: usize = 10184;
 const B_P_ET: usize = 10388;
 const B_P_FLP: usize = 10432;
-const B_P_INDE: usize = 10488;
-const B_P_LISP: usize = 10544;
-const B_P_LOP: usize = 10552;
+pub(crate) const B_P_INDE: usize = 10488;
+pub(crate) const B_P_LISP: usize = 10544;
+pub(crate) const B_P_LOP: usize = 10552;
 const B_P_MA: usize = 10584;
 const B_P_PI: usize = 10600;
-const B_P_SW: usize = 10624;
-const B_P_SI: usize = 10640;
-const B_P_STS: usize = 10648;
-const B_P_TS: usize = 10696;
-const B_P_VTS_ARRAY: usize = 10784;
+pub(crate) const B_P_SW: usize = 10624;
+pub(crate) const B_P_SI: usize = 10640;
+pub(crate) const B_P_STS: usize = 10648;
+pub(crate) const B_P_TS: usize = 10696;
+pub(crate) const B_P_VTS_ARRAY: usize = 10784;
 const B_P_LW: usize = 10944;
-const B_IND_HASH_COMMENT: usize = 11080;
+pub(crate) const B_IND_HASH_COMMENT: usize = 11080;
 const OP_START: usize = 20;
 const OP_END: usize = 32;
 const OP_LINE_COUNT: usize = 56;
@@ -351,10 +351,55 @@ unsafe extern "C" fn native_edit_undo_clear(b: *mut c_void) {
 }
 /// `emsg_text_too_long()`.
 unsafe extern "C" fn native_text_too_long() {
-    unsafe { options::reovim_emsg_text_too_long(OPTIONS) }
+    unsafe { options::emsg_text_too_long() }
 }
 
-// reovim_indent_option_host
+// Direct helpers for indent_options (previously IndentOptionHost).
+pub(crate) unsafe fn current_buf() -> *mut c_void {
+    unsafe { curbuf }
+}
+pub(crate) unsafe fn current_win() -> *mut c_void {
+    unsafe { curwin }
+}
+pub(crate) unsafe fn paste_flag() -> i32 {
+    unsafe { p_paste }
+}
+pub(crate) unsafe fn set_got_int_if_not_try() {
+    unsafe {
+        if trylevel == 0 {
+            got_int = true;
+        }
+    }
+}
+pub(crate) unsafe fn nolist_virtcol() -> i32 {
+    unsafe { get_nolist_virtcol() }
+}
+pub(crate) unsafe fn whitecols_curline() -> isize {
+    unsafe { getwhitecols_curline() }
+}
+pub(crate) unsafe fn cursor_line() -> *mut u8 {
+    unsafe { get_cursor_line_ptr() }
+}
+pub(crate) unsafe fn option_in_cinkeys(key: i32, when: i32, empty: bool) -> bool {
+    unsafe { in_cinkeys(key, when, empty) }
+}
+pub(crate) unsafe fn option_tabstop_at(col: i32, ts: i64, vts: *const i32, left: bool) -> i32 {
+    unsafe { native_option_tabstop_at(col, ts, vts, left) }
+}
+pub(crate) unsafe fn option_size(p: *const u8, ts: i64, vts: *mut i32) -> i32 {
+    unsafe { native_option_size(p, ts, vts) }
+}
+pub(crate) unsafe fn option_line(line: i32) -> *mut u8 {
+    unsafe { native_option_line(line) }
+}
+pub(crate) unsafe fn option_buf_line(buf: *mut c_void, line: i32) -> *mut u8 {
+    unsafe { native_option_buf_line(buf, line) }
+}
+pub(crate) unsafe fn option_too_long() {
+    unsafe { native_option_too_long() }
+}
+
+// reovim_indent_option_host callbacks
 unsafe extern "C" fn native_option_tabstop_at(
     col: i32,
     ts: i64,
@@ -425,7 +470,6 @@ pub static reovim_indent_native_callbacks: [Callback; 33] = [
 // SAFETY: the tables are immutable; their pointers name process-lifetime objects.
 unsafe impl Sync for IndentHost {}
 unsafe impl Sync for IndentEditHost {}
-unsafe impl Sync for IndentOptionHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_indent_host: IndentHost = IndentHost {
@@ -561,39 +605,9 @@ pub static reovim_indent_edit_host: IndentEditHost = IndentEditHost {
     undo_clear: native_edit_undo_clear,
 };
 
-#[unsafe(no_mangle)]
-pub static reovim_indent_option_host: IndentOptionHost = IndentOptionHost {
-    current_buf: &raw mut curbuf,
-    current_win: &raw mut curwin,
-    paste: &raw const p_paste,
-    trylevel: &raw const trylevel,
-    got_int: &raw mut got_int,
-    win_cursor: W_CURSOR,
-    buf_sw: B_P_SW,
-    buf_sts: B_P_STS,
-    buf_ts: B_P_TS,
-    buf_vts: B_P_VTS_ARRAY,
-    buf_si: B_P_SI,
-    buf_cin: B_P_CIN,
-    buf_inde: B_P_INDE,
-    buf_lisp: B_P_LISP,
-    buf_lop: B_P_LOP,
-    buf_hash_comment: B_IND_HASH_COMMENT,
-    tabstop_at: native_option_tabstop_at,
-    indent_size_ts: native_option_size,
-    nolist_virtcol: get_nolist_virtcol,
-    whitecols_curline: getwhitecols_curline,
-    cursor_line: get_cursor_line_ptr,
-    line: native_option_line,
-    buf_line: native_option_buf_line,
-    in_cinkeys,
-    too_long_message: native_option_too_long,
-};
-
 // C entry points of the retired file.
 const TABSTOPS: *const IndentHost = &raw const reovim_indent_host;
 const EDIT: *const IndentEditHost = &raw const reovim_indent_edit_host;
-const OPTIONS: *const IndentOptionHost = &raw const reovim_indent_option_host;
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  /// # Safety
  /// Retains the C entry point of the retired `indent.c`; same contract as the C function.
@@ -622,15 +636,15 @@ entry!("tabstop_fromto",entry_tabstop_fromto,(start:i32,end:i32,ts:i32,vts:*cons
 entry!("tabstop_copy",entry_tabstop_copy,(old:*const i32)->*mut i32,crate::regex::reovim_tabstop_copy(old,TABSTOPS));
 entry!("tabstop_count",entry_tabstop_count,(ts:*mut i32)->i32,crate::regex::reovim_tabstop_count(ts,TABSTOPS));
 entry!("tabstop_first",entry_tabstop_first,(ts:*mut i32)->i32,crate::regex::reovim_tabstop_first(ts,TABSTOPS));
-entry!("get_sw_value",entry_get_sw_value,(b:Buffer)->i32,options::reovim_get_sw_value(b,OPTIONS));
+entry!("get_sw_value",entry_get_sw_value,(b:Buffer)->i32,options::get_sw_value(b));
 entry!("get_sw_value_indent",entry_get_sw_value_indent,(b:Buffer,left:bool)->i32,
-    options::reovim_get_sw_value_indent(b,left,OPTIONS));
+    options::get_sw_value_indent(b,left));
 entry!("get_sw_value_col",entry_get_sw_value_col,(b:Buffer,col:i32,left:bool)->i32,
-    options::reovim_get_sw_value_col(b,col,left,OPTIONS));
-entry!("get_sts_value",entry_get_sts_value,()->i32,options::reovim_get_sts_value(OPTIONS));
-entry!("get_indent",entry_get_indent,()->i32,options::reovim_get_indent(OPTIONS));
-entry!("get_indent_lnum",entry_get_indent_lnum,(line:i32)->i32,options::reovim_get_indent_lnum(line,OPTIONS));
-entry!("get_indent_buf",entry_get_indent_buf,(b:Buffer,line:i32)->i32,options::reovim_get_indent_buf(b,line,OPTIONS));
+    options::get_sw_value_col(b,col,left));
+entry!("get_sts_value",entry_get_sts_value,()->i32,options::get_sts_value());
+entry!("get_indent",entry_get_indent,()->i32,options::get_indent());
+entry!("get_indent_lnum",entry_get_indent_lnum,(line:i32)->i32,options::get_indent_lnum(line));
+entry!("get_indent_buf",entry_get_indent_buf,(b:Buffer,line:i32)->i32,options::get_indent_buf(b,line));
 entry!("indent_size_no_ts",entry_indent_size_no_ts,(p:*const u8)->i32,super::indent_size_no_ts(&*EDIT,p));
 entry!("indent_size_ts",entry_indent_size_ts,(p:*const u8,ts:i64,vts:*mut i32)->i32,super::indent_size_ts(&*EDIT,p,ts,vts));
 entry!("set_indent",entry_set_indent,(size:i32,flags:i32)->bool,super::set_indent(&*EDIT,size,flags));
@@ -640,8 +654,8 @@ entry!("get_breakindent_win",entry_get_breakindent_win,(w:Window,line:*mut u8)->
     super::get_breakindent_win(&*EDIT,w,line));
 entry!("inindent",entry_inindent,(extra:i32)->bool,super::inindent(&*EDIT,extra));
 scratch!("op_reindent",entry_op_reindent,(op:*mut c_void,how:Getter)->(),super::op_reindent,(op,how));
-entry!("preprocs_left",entry_preprocs_left,()->bool,options::reovim_preprocs_left(OPTIONS));
-entry!("may_do_si",entry_may_do_si,()->bool,options::reovim_may_do_si(OPTIONS));
+entry!("preprocs_left",entry_preprocs_left,()->bool,options::preprocs_left());
+entry!("may_do_si",entry_may_do_si,()->bool,options::may_do_si());
 entry!("ins_try_si",entry_ins_try_si,(c:i32)->(),super::ins_try_si(&*EDIT,c));
 scratch!("change_indent",entry_change_indent,(kind:i32,amount:i32,round:i32,changed:bool)->(),
     super::change_indent,(kind,amount,round,changed));
@@ -651,7 +665,7 @@ entry!("get_expr_indent",entry_get_expr_indent,()->i32,super::get_expr_indent(&*
 scratch!("get_lisp_indent",entry_get_lisp_indent,()->i32,super::get_lisp_indent,());
 entry!("fixthisline",entry_fixthisline,(get:Getter)->(),super::fixthisline(&*EDIT,get));
 entry!("use_indentexpr_for_lisp",entry_use_indentexpr_for_lisp,()->bool,
-    options::reovim_use_indentexpr_for_lisp(OPTIONS));
+    options::use_indentexpr_for_lisp());
 entry!("fix_indent",entry_fix_indent,()->(),super::fix_indent(&*EDIT));
 entry!("f_indent",entry_f_indent,(args:*mut Value,ret:*mut Value,data:*mut c_void)->(),
     super::f_indent(&*EDIT,args,ret,data));

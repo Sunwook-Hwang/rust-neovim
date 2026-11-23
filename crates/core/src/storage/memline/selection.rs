@@ -1,51 +1,30 @@
 //! Unique swap selection owns collision checks and SwapExists choice transitions.
-use super::{discovery, lifecycle, report, *};
+use super::{discovery, lifecycle, native, report, *};
 use crate::{allocation, storage::updates::Vector};
 use core::{ffi::CStr, mem::MaybeUninit};
-#[repr(C)]
-pub struct SelectionHost {
-    pub report: *const report::ReportHost,
-    pub recovery: *const bool,
-    pub help: usize,
-    pub dummy_flag: i32,
-    pub recovered_flag: i32,
-    pub same_directory_flag: u8,
-    pub short_messages: *const *mut u8,
-    pub attention_flag: u8,
-    pub action: *mut i32,
-    pub actions: [i32; 4],
-    pub verbose: *const i64,
-    pub interrupt: *mut bool,
-    pub name_buffer: *mut u8,
-    pub message_capacity: usize,
-    pub link_exists: unsafe extern "C" fn(*const u8) -> bool,
-    pub expand: unsafe extern "C" fn(*const u8, *mut u8, usize),
-    pub has_event: unsafe extern "C" fn(*mut u8, *mut c_void) -> bool,
-    pub is_directory: unsafe extern "C" fn(*const u8) -> bool,
-    pub make_directory: unsafe extern "C-unwind" fn(*const u8),
-    pub home_name: unsafe extern "C" fn(*const u8) -> *mut u8,
-    pub flush_input: unsafe extern "C" fn(),
-    pub dialog_tail: unsafe extern "C-unwind" fn(*mut c_void, *const u8),
-    pub dialog: unsafe extern "C-unwind" fn(*const u8, bool) -> i32,
-    pub reset_scroll: unsafe extern "C" fn(),
-    pub multiline: unsafe extern "C-unwind" fn(*mut c_void),
-    pub message: unsafe extern "C-unwind" fn(i32),
-    pub remove: unsafe extern "C" fn(*const u8) -> i32,
-}
+
+/// `offsetof(buf_T, b_help)`
+const BUF_HELP: usize = 11170;
+/// `BF_DUMMY`, `BF_RECOVERED`, `B0_SAME_DIR`
+const DUMMY_FLAG: i32 = 128;
+const RECOVERED_FLAG: i32 = 1;
+const SAME_DIRECTORY_FLAG: u8 = 4;
+/// `SHM_ATTENTION`
+const ATTENTION_FLAG: u8 = b'A';
+/// `{SEA_NONE, SEA_READONLY, SEA_RECOVER, SEA_QUIT}`
+const ACTIONS: [i32; 4] = [0, 4, 3, 2];
+
 /// # Safety
 /// Buffer, option cursor and output flag follow findswapname's Native lifetime contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_storage_select_swap(
+pub unsafe fn select_swap(
     buffer: *mut c_void,
     parts: *mut *mut u8,
     old: *mut u8,
     found_directory: *mut bool,
-    host: *const SelectionHost,
 ) -> *mut u8 {
     unsafe {
-        let h = &*host;
-        let r = &*h.report;
-        let d = &*r.discovery;
+        let discovery_ptr = &raw const native::REOVIM_STORAGE_DISCOVERY_HOST.0;
+        let d = &*discovery_ptr;
         let l = &*d.lifecycle;
         let m = &*l.lines;
         let a = (*m.memfile).allocation;
@@ -53,7 +32,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_select_swap(
         let directory_len = string_len(*parts) + 1;
         let directory = allocation::reovim_xmalloc(directory_len, a).cast::<u8>();
         (d.option_part)(parts, directory, directory_len, c",".as_ptr().cast());
-        let mut name = discovery::reovim_storage_make_swap(buffer_name, directory, r.discovery);
+        let mut name = discovery::reovim_storage_make_swap(buffer_name, directory, discovery_ptr);
         loop {
             if name.is_null() {
                 break;
@@ -64,7 +43,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_select_swap(
                 name = ptr::null_mut();
                 break;
             }
-            if !(h.link_exists)(name) {
+            if !native::link_exists(name) {
                 break;
             }
             if !old.is_null() && (l.name_compare)(name, old) == 0 {
@@ -72,10 +51,10 @@ pub unsafe extern "C-unwind" fn reovim_storage_select_swap(
             }
             if *name.add(length - 2) == b'w'
                 && *name.add(length - 1) == b'p'
-                && !*h.recovery
+                && !native::recoverymode
                 && !buffer_name.is_null()
-                && !*field::<bool>(buffer, h.help)
-                && *field::<i32>(buffer, l.flags) & h.dummy_flag == 0
+                && !*field::<bool>(buffer, BUF_HELP)
+                && *field::<i32>(buffer, l.flags) & DUMMY_FLAG == 0
             {
                 let fd = (d.open)(name, d.read_flags, 0);
                 let mut differ = false;
@@ -85,10 +64,10 @@ pub unsafe extern "C-unwind" fn reovim_storage_select_swap(
                         == mem::size_of::<ZeroBlock>() as isize
                     {
                         let z = block.as_ptr();
-                        *r.process_running =
+                        native::PROC_RUNNING =
                             lifecycle::reovim_storage_process_running(z, name, d.lifecycle);
                         let full = *field::<*mut u8>(buffer, l.full_name);
-                        let compare = if (*z).filename[898] & h.same_directory_flag != 0 {
+                        let compare = if (*z).filename[898] & SAME_DIRECTORY_FLAG != 0 {
                             (l.name_compare)(
                                 (l.path_tail)(full),
                                 (l.path_tail)((*z).filename.as_ptr()),
@@ -98,10 +77,11 @@ pub unsafe extern "C-unwind" fn reovim_storage_select_swap(
                             true
                         };
                         if compare {
-                            (h.expand)((*z).filename.as_ptr(), h.name_buffer, l.path_capacity);
+                            let name_buffer = (&raw mut native::NameBuff).cast::<u8>();
+                            native::expand((*z).filename.as_ptr(), name_buffer, l.path_capacity);
                             differ = lifecycle::reovim_storage_compare_inode(
                                 full,
-                                h.name_buffer,
+                                name_buffer,
                                 reovim_ml_bytes_to_long((*z).inode.as_ptr()),
                                 d.lifecycle,
                             );
@@ -110,56 +90,50 @@ pub unsafe extern "C-unwind" fn reovim_storage_select_swap(
                     (d.close)(fd);
                 }
                 if !differ
-                    && *field::<i32>(*m.current, l.flags) & h.recovered_flag == 0
-                    && !CStr::from_ptr((*h.short_messages).cast())
+                    && *field::<i32>(*m.current, l.flags) & RECOVERED_FLAG == 0
+                    && !CStr::from_ptr(native::p_shm.cast())
                         .to_bytes()
-                        .contains(&h.attention_flag)
+                        .contains(&ATTENTION_FLAG)
                 {
                     let mut choice = 0;
                     if (l.exists)(*field::<*mut u8>(buffer, d.buffer_name))
                         && lifecycle::reovim_storage_swap_unchanged(name, d.lifecycle)
                     {
                         choice = 4;
-                        if *h.verbose > 0 {
-                            (h.message)(0);
+                        if native::p_verbose > 0 {
+                            native::selection_message(0);
                         }
                     }
                     if choice == 0
-                        && *h.action != h.actions[0]
-                        && (h.has_event)(buffer_name, buffer)
+                        && native::swap_exists_action != ACTIONS[0]
+                        && native::has_swap_event(buffer_name, buffer)
                     {
-                        choice = discovery::reovim_storage_swap_exists(buffer, name, r.discovery);
+                        choice = discovery::reovim_storage_swap_exists(buffer, name, discovery_ptr);
                     }
-                    if choice == 0 && *h.action == h.actions[1] {
+                    if choice == 0 && native::swap_exists_action == ACTIONS[1] {
                         choice = 1;
                     }
-                    *r.process_running = 0;
+                    native::PROC_RUNNING = 0;
                     if choice == 0 {
                         *l.no_wait += 1;
                         let mut message = Vector::<u8> {
                             size: 0,
-                            capacity: h.message_capacity,
-                            items: allocation::reovim_xmalloc(h.message_capacity, a).cast(),
+                            capacity: native::IOSIZE,
+                            items: allocation::reovim_xmalloc(native::IOSIZE, a).cast(),
                         };
-                        let display = (h.home_name)(name);
-                        report::reovim_storage_attention(
-                            buffer,
-                            name,
-                            display,
-                            ptr::addr_of_mut!(message).cast(),
-                            h.report,
-                        );
-                        *h.interrupt = false;
-                        (h.flush_input)();
-                        if *h.action != h.actions[0] {
-                            (h.dialog_tail)(ptr::addr_of_mut!(message).cast(), display);
-                            choice = (h.dialog)(message.items, *r.process_running != 0);
-                            if *r.process_running != 0 && choice >= 4 {
+                        let display = native::home_name(name);
+                        report::attention(buffer, name, display, ptr::addr_of_mut!(message).cast());
+                        native::got_int = false;
+                        native::flush_input();
+                        if native::swap_exists_action != ACTIONS[0] {
+                            native::dialog_tail(ptr::addr_of_mut!(message).cast(), display);
+                            choice = native::swap_dialog(message.items, native::PROC_RUNNING != 0);
+                            if native::PROC_RUNNING != 0 && choice >= 4 {
                                 choice += 1;
                             }
-                            (h.reset_scroll)();
+                            native::msg_reset_scroll();
                         } else {
-                            (h.multiline)(ptr::addr_of_mut!(message).cast());
+                            native::swap_multiline(ptr::addr_of_mut!(message).cast());
                         }
                         *l.no_wait -= 1;
                         allocation::reovim_xfree(message.items.cast(), a);
@@ -167,17 +141,17 @@ pub unsafe extern "C-unwind" fn reovim_storage_select_swap(
                     }
                     match choice {
                         1 => *field::<i32>(buffer, l.readonly) = 1,
-                        3 => *h.action = h.actions[2],
+                        3 => native::swap_exists_action = ACTIONS[2],
                         4 => {
-                            (h.remove)(name);
+                            native::os_remove(name);
                         }
-                        5 => *h.action = h.actions[3],
+                        5 => native::swap_exists_action = ACTIONS[3],
                         6 => {
-                            *h.action = h.actions[3];
-                            *h.interrupt = true;
+                            native::swap_exists_action = ACTIONS[3];
+                            native::got_int = true;
                         }
                         0 => {
-                            (h.message)(1);
+                            native::selection_message(1);
                             if *l.silent == 0 {
                                 *l.need_wait = true;
                             }
@@ -191,7 +165,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_select_swap(
             }
             if *name.add(length - 1) == b'a' {
                 if *name.add(length - 2) == b'a' {
-                    (h.message)(2);
+                    native::selection_message(2);
                     allocation::reovim_xfree(name.cast(), a);
                     name = ptr::null_mut();
                     break;
@@ -201,10 +175,10 @@ pub unsafe extern "C-unwind" fn reovim_storage_select_swap(
             }
             *name.add(length - 1) -= 1;
         }
-        if (h.is_directory)(directory) {
+        if native::os_isdir(directory) {
             *found_directory = true;
         } else if !*found_directory && **parts == 0 {
-            (h.make_directory)(directory);
+            native::make_directory(directory);
         }
         allocation::reovim_xfree(directory.cast(), a);
         name

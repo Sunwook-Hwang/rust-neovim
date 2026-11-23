@@ -1,31 +1,14 @@
 //! Undo entry reversal splices saved lines through Rust text storage.
-use super::{codec::Extmark, replay::ReplayHost, *};
+use super::{codec::Extmark, retired, *};
 use crate::storage::updates;
-#[repr(C)]
-pub struct ApplyHost {
-    pub replay: *const ReplayHost,
-    pub op_start: usize,
-    pub op_end: usize,
-    pub block: unsafe extern "C" fn(),
-    pub unblock: unsafe extern "C" fn(),
-    pub check_line: unsafe extern "C" fn(*mut c_void),
-    pub redraw_line: unsafe extern "C" fn(*mut c_void, i32),
-    pub extmark: unsafe extern "C-unwind" fn(*const Extmark, bool),
-    pub changed: unsafe extern "C-unwind" fn(*mut c_void),
-    pub beginline: unsafe extern "C" fn(i32),
-    pub error: unsafe extern "C-unwind" fn(),
-}
 unsafe fn operator(b: *mut c_void, offset: usize) -> *mut Position {
     unsafe { field(b, offset) }
 }
 /// # Safety
 /// Current header/entries own their line arrays; Native autocommands are blocked during reversal.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_undo_apply(undo: bool, event: bool, host: *const ApplyHost) {
+pub unsafe fn undo_apply(undo: bool, event: bool) {
     unsafe {
-        let h = &*host;
-        let r = &*h.replay;
-        let u = &*r.undo;
+        let u = &retired::reovim_storage_undo_host;
         let s = &*u.save;
         let c = &*u.change;
         let v = &*c.views;
@@ -33,7 +16,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_apply(undo: bool, event: bool, host:
         let mut new_cursor = *cursor(u);
         let mut new_list: *mut Entry = ptr::null_mut();
         let header = *field::<*mut Header>(current(u), u.current);
-        (h.block)();
+        retired::block_autocmds();
         (s.check)(false);
         let old_flags = (*header).flags;
         let new_flags = i32::from(*field::<i32>(current(u), (*u.window).buffer_changed_flag) != 0)
@@ -50,10 +33,10 @@ pub unsafe extern "C-unwind" fn reovim_undo_apply(undo: bool, event: bool, host:
         ptr::copy(marks, saved_marks.as_mut_ptr().cast(), 26);
         let saved_marks = saved_marks.assume_init();
         let visual = *field::<Visual>(current(u), s.visual);
-        (*operator(current(u), h.op_start)).line = (*state(current(u), u)).count;
-        (*operator(current(u), h.op_start)).col = 0;
-        (*operator(current(u), h.op_end)).line = 0;
-        (*operator(current(u), h.op_end)).col = 0;
+        (*operator(current(u), retired::B_OP_START)).line = (*state(current(u), u)).count;
+        (*operator(current(u), retired::B_OP_START)).col = 0;
+        (*operator(current(u), retired::B_OP_END)).line = 0;
+        (*operator(current(u), retired::B_OP_END)).col = 0;
         let mut entry = (*header).entry;
         while !entry.is_null() {
             let top = (*entry).top;
@@ -66,9 +49,9 @@ pub unsafe extern "C-unwind" fn reovim_undo_apply(undo: bool, event: bool, host:
                 || top >= bottom
                 || bottom > (*state(current(u), u)).count + 1
             {
-                (h.unblock)();
-                (h.error)();
-                (h.changed)(current(u));
+                retired::unblock_autocmds();
+                retired::reovim_undo_native_apply_error();
+                retired::changed(current(u));
                 return;
             }
             let old_size = bottom - top - 1;
@@ -116,7 +99,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_apply(undo: bool, event: bool, host:
             } else {
                 ptr::null_mut()
             };
-            (h.check_line)(*(*u.window).current_win);
+            retired::check_cursor_lnum(*(*u.window).current_win);
             if new_size != 0 {
                 for i in 0..new_size {
                     let text = *(*entry).lines.add(i as usize);
@@ -132,7 +115,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_apply(undo: bool, event: bool, host:
             }
             if old_size != new_size {
                 (c.mark_adjust)(top + 1, top + old_size, i32::MAX, new_size - old_size, 0);
-                for offset in [h.op_start, h.op_end] {
+                for offset in [retired::B_OP_START, retired::B_OP_END] {
                     let p = operator(current(u), offset);
                     if (*p).line > top + old_size {
                         (*p).line += new_size - old_size;
@@ -150,19 +133,21 @@ pub unsafe extern "C-unwind" fn reovim_undo_apply(undo: bool, event: bool, host:
                     c.views,
                 );
                 if (v.spell)(*(*u.window).current_win) && bottom <= (*state(current(u), u)).count {
-                    (h.redraw_line)(*(*u.window).current_win, bottom);
+                    retired::redrawWinline(*(*u.window).current_win, bottom);
                 }
             }
-            (*operator(current(u), h.op_start)).line =
-                (*operator(current(u), h.op_start)).line.min(top + 1);
-            let end = operator(current(u), h.op_end);
+            (*operator(current(u), retired::B_OP_START)).line =
+                (*operator(current(u), retired::B_OP_START))
+                    .line
+                    .min(top + 1);
+            let end = operator(current(u), retired::B_OP_END);
             if new_size == 0 && top + 1 > (*end).line {
                 (*end).line = top + 1;
             } else if top + new_size > (*end).line {
                 (*end).line = top + new_size;
             }
-            *r.new_count += new_size;
-            *r.old_count += old_size;
+            retired::u_newcount += new_size;
+            retired::u_oldcount += old_size;
             (*entry).size = old_size;
             (*entry).lines = new_array;
             (*entry).bottom = top + new_size + 1;
@@ -171,7 +156,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_apply(undo: bool, event: bool, host:
             new_list = entry;
             entry = next;
         }
-        for offset in [h.op_start, h.op_end] {
+        for offset in [retired::B_OP_START, retired::B_OP_END] {
             let p = operator(current(u), offset);
             (*p).line = (*p).line.min((*state(current(u), u)).count);
         }
@@ -179,13 +164,13 @@ pub unsafe extern "C-unwind" fn reovim_undo_apply(undo: bool, event: bool, host:
         if undo {
             let mut i = ((*extmarks).size as i32).wrapping_sub(1);
             while i >= 0 {
-                (h.extmark)((*extmarks).items.add(i as usize), undo);
+                retired::reovim_undo_native_extmark((*extmarks).items.add(i as usize), undo);
                 i -= 1;
             }
         } else {
             let mut i = 0;
             while i < (*extmarks).size as i32 {
-                (h.extmark)((*extmarks).items.add(i as usize), undo);
+                retired::reovim_undo_native_extmark((*extmarks).items.add(i as usize), undo);
                 i += 1;
             }
         }
@@ -193,14 +178,14 @@ pub unsafe extern "C-unwind" fn reovim_undo_apply(undo: bool, event: bool, host:
             updates::reovim_update_unload(current(u), true, v.updates);
         }
         *cursor(u) = new_cursor;
-        (h.check_line)(*(*u.window).current_win);
+        retired::check_cursor_lnum(*(*u.window).current_win);
         (*header).entry = new_list;
         (*header).flags = new_flags;
         if old_flags & 2 != 0 && buffer::reovim_buffer_empty(current(u), u.buffer) {
             (*state(current(u), u)).flags |= 1;
         }
         if old_flags & 1 != 0 {
-            (h.changed)(current(u));
+            retired::changed(current(u));
         } else {
             change::reovim_change_unchanged(current(u), false, true, u.change);
         }
@@ -237,7 +222,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_apply(undo: bool, event: bool, host:
                     (*cursor(u)).extra = 0;
                 }
             } else {
-                (h.beginline)(6);
+                retired::beginline(6);
             }
         } else {
             (*cursor(u)).col = 0;
@@ -259,7 +244,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_apply(undo: bool, event: bool, host:
             *field::<i32>(current(u), u.save_current) = (*header).save_number - i32::from(undo);
         }
         *field::<i64>(current(u), s.time_current) = (*header).time;
-        (h.unblock)();
+        retired::unblock_autocmds();
         (s.check)(false);
     }
 }

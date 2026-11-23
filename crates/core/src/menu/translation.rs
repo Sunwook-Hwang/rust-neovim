@@ -1,15 +1,12 @@
 //! Translation registration composes existing Rust array and menu string kernels.
-use super::ownership::{StringHost, Translation, reovim_menu_text, reovim_menu_unescape_name};
+use super::{
+    ownership::{Translation, reovim_menu_text, reovim_menu_unescape_name},
+    retired,
+};
 use crate::allocation::reovim_xmemdupz;
-use crate::garray::{ArrayHost, GArray, reovim_ga_append_via_ptr, reovim_ga_clear, reovim_ga_init};
+use crate::garray::{GArray, reovim_ga_append_via_ptr, reovim_ga_clear, reovim_ga_init};
 use core::ptr;
-#[repr(C)]
-pub struct TranslationHost {
-    pub strings: *const StringHost,
-    pub array: *const ArrayHost,
-    pub delete_variables: unsafe extern "C-unwind" fn(),
-    pub error: unsafe extern "C-unwind" fn(),
-}
+
 unsafe fn skipwhite(mut p: *mut u8) -> *mut u8 {
     unsafe {
         while matches!(*p, b' ' | b'\t') {
@@ -20,19 +17,18 @@ unsafe fn skipwhite(mut p: *mut u8) -> *mut u8 {
 }
 /// # Safety
 /// Mutable Ex argument and translation array obey the original Native registration contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_menutranslate(
+pub unsafe fn ex_menutranslate_impl(
     mut arg: *mut u8,
     translations: *mut GArray,
-    host: *const TranslationHost,
+    error: unsafe extern "C-unwind" fn(),
 ) {
     unsafe {
-        let h = &*host;
-        let strings = &*h.strings;
-        let allocation = strings.allocation;
+        let strings_ptr = &raw const retired::reovim_menu_string_host;
+        let array = &raw const retired::reovim_array_host;
+        let allocation = (*strings_ptr).allocation;
         if (*translations).itemsize == 0 {
             reovim_ga_init(
-                h.array,
+                array,
                 translations,
                 core::mem::size_of::<Translation>() as i32,
                 5,
@@ -54,8 +50,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_menutranslate(
                     i += 1;
                 }
             }
-            reovim_ga_clear(h.array, translations);
-            (h.delete_variables)();
+            reovim_ga_clear(array, translations);
+            retired::del_menutrans_vars();
         } else {
             let mut from = arg;
             arg = super::reovim_menu_skip_part(arg);
@@ -64,19 +60,19 @@ pub unsafe extern "C-unwind" fn reovim_ex_menutranslate(
             *arg = 0;
             arg = super::reovim_menu_skip_part(to);
             if arg == to {
-                (h.error)();
+                error();
             } else {
                 from = reovim_xmemdupz(from.cast(), from_length, allocation).cast();
                 let without_ampersand =
-                    reovim_menu_text(from, ptr::null_mut(), ptr::null_mut(), h.strings);
+                    reovim_menu_text(from, ptr::null_mut(), ptr::null_mut(), strings_ptr);
                 let to = reovim_xmemdupz(to.cast(), arg.offset_from(to) as usize, allocation)
                     .cast::<u8>();
                 super::reovim_menu_translate_tab_and_shift(from);
                 super::reovim_menu_translate_tab_and_shift(to);
-                reovim_menu_unescape_name(from, h.strings);
-                reovim_menu_unescape_name(to, h.strings);
+                reovim_menu_unescape_name(from, strings_ptr);
+                reovim_menu_unescape_name(to, strings_ptr);
                 let entry = reovim_ga_append_via_ptr(
-                    h.array,
+                    array,
                     translations,
                     core::mem::size_of::<Translation>(),
                 )
@@ -88,12 +84,3 @@ pub unsafe extern "C-unwind" fn reovim_ex_menutranslate(
         }
     }
 }
-crate::foundations::layout!(
-    reovim_menu_translation_host_layout,
-    TranslationHost {
-        strings,
-        array,
-        delete_variables,
-        error
-    }
-);

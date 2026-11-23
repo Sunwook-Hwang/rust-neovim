@@ -1,10 +1,8 @@
 //! Persistent undo file controllers compose the Rust record and tree kernels.
-use super::{codec, debug, io, metadata, *};
+use super::{codec, io, metadata, retired, *};
+use crate::storage::memline::lifecycle::LifecycleHost;
 #[repr(C)]
 pub struct FileHost {
-    pub metadata: *const metadata::MetadataHost,
-    pub codec: *const codec::CodecHost,
-    pub debug: *const debug::DebugHost,
     pub verbose: *const i64,
     pub last_mark: *mut i32,
     pub full_name: usize,
@@ -65,13 +63,11 @@ pub unsafe extern "C-unwind" fn reovim_undo_write_file(
 ) {
     unsafe {
         let h = &*host;
-        let meta = &*h.metadata;
-        let u = &*meta.undo;
-        let l = &*meta.lifecycle;
-        let c = &*h.codec;
+        let u = &retired::reovim_storage_undo_host;
+        let l: &LifecycleHost = &*(&raw const retired::reovim_storage_lifecycle_host).cast();
         let a = u.allocation;
         let filename = if name.is_null() {
-            metadata::reovim_undo_file_name(*field::<*mut u8>(b, h.full_name), false, h.metadata)
+            metadata::file_name(*field::<*mut u8>(b, h.full_name), false)
         } else {
             name.cast_mut()
         };
@@ -129,9 +125,6 @@ pub unsafe extern "C-unwind" fn reovim_undo_write_file(
             if *h.verbose > 0 {
                 message(h, 5, filename, true);
             }
-            if !h.debug.is_null() {
-                debug::reovim_undo_check(false, h.debug);
-            }
             (h.group)(*field::<*mut u8>(b, h.full_name), filename, fd, perm);
             let fp = (h.fdopen)(fd, c"w".as_ptr().cast());
             if fp.is_null() {
@@ -140,25 +133,23 @@ pub unsafe extern "C-unwind" fn reovim_undo_write_file(
                 (h.remove)(filename);
                 break 'write;
             }
-            reovim_undo_sync(true, meta.undo);
+            reovim_undo_sync(true, u);
             let mut info = io::BufferInfo {
                 buffer: b,
                 stream: fp,
             };
             let mut write_ok = false;
             'encode: {
-                if !codec::reovim_undo_serialize_buffer(&mut info, hash, h.codec) {
+                if !codec::serialize_buffer(&mut info, hash) {
                     break 'encode;
                 }
                 *h.last_mark += 1;
                 let mark = *h.last_mark;
                 let mut header = *field::<*mut Header>(b, u.oldest);
-                let mut written = 0;
                 while !header.is_null() {
                     if (*header).walk != mark {
                         (*header).walk = mark;
-                        written += 1;
-                        if !codec::reovim_undo_serialize_header(&mut info, header, h.codec) {
+                        if !codec::serialize_header(&mut info, header) {
                             break 'encode;
                         }
                     }
@@ -181,16 +172,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_write_file(
                         (*header).next.pointer
                     };
                 }
-                write_ok = io::reovim_undo_write_number(&mut info, 0xe7aa, 2, c.io);
-                if !h.debug.is_null() && written != *field::<i32>(b, u.count) {
-                    (h.message)(
-                        15,
-                        ptr::null(),
-                        ptr::null(),
-                        i64::from(written),
-                        i64::from(*field::<i32>(b, u.count)),
-                    );
-                }
+                write_ok = io::write_number(&mut info, 0xe7aa, 2);
                 let sync = *field::<i32>(b, h.fsync_option);
                 if (if sync >= 0 {
                     sync != 0
@@ -227,17 +209,10 @@ pub unsafe extern "C-unwind" fn reovim_undo_read_file(
 ) {
     unsafe {
         let h = &*host;
-        let meta = &*h.metadata;
-        let u = &*meta.undo;
-        let c = &*h.codec;
-        let io = &*c.io;
+        let u = &retired::reovim_storage_undo_host;
         let a = u.allocation;
         let filename = if name.is_null() {
-            metadata::reovim_undo_file_name(
-                *field::<*mut u8>(current(u), h.full_name),
-                true,
-                h.metadata,
-            )
+            metadata::file_name(*field::<*mut u8>(current(u), h.full_name), true)
         } else {
             name
         };
@@ -258,7 +233,6 @@ pub unsafe extern "C-unwind" fn reovim_undo_read_file(
         let mut table: *mut *mut Header = ptr::null_mut();
         let mut line = ptr::null_mut();
         let mut read_headers = 0i32;
-        let mut used: *mut i32 = ptr::null_mut();
         let mut accepted = false;
         'read: {
             if fp.is_null() {
@@ -272,20 +246,22 @@ pub unsafe extern "C-unwind" fn reovim_undo_read_file(
                 stream: fp,
             };
             let mut magic = [0u8; 9];
-            if (io.read)(magic.as_mut_ptr().cast(), 9, 1, fp) != 1 || magic != *b"Vim\x9fUnDo\xe5" {
+            if retired::fread(magic.as_mut_ptr().cast(), 9, 1, fp) != 1
+                || magic != *b"Vim\x9fUnDo\xe5"
+            {
                 message(h, 10, filename, false);
                 break 'read;
             }
-            if (io.short)(fp) != 3 {
+            if retired::get2c(fp) != 3 {
                 message(h, 11, filename, false);
                 break 'read;
             }
             let mut digest = [0u8; 32];
-            if !io::reovim_undo_read(&mut info, digest.as_mut_ptr(), 32, c.io) {
+            if !io::read(&mut info, digest.as_mut_ptr(), 32) {
                 reovim_undo_corruption(c"hash".as_ptr().cast(), filename, host);
                 break 'read;
             }
-            let count = io::reovim_undo_read_number(&mut info, 0, c.io) as i32;
+            let count = io::read_number(&mut info, 0) as i32;
             if core::slice::from_raw_parts(hash, 32) != digest
                 || count != (*state(current(u), u)).count
             {
@@ -294,37 +270,37 @@ pub unsafe extern "C-unwind" fn reovim_undo_read_file(
                 }
                 break 'read;
             }
-            let len = io::reovim_undo_read_number(&mut info, 0, c.io) as i32;
+            let len = io::read_number(&mut info, 0) as i32;
             if len < 0 {
                 break 'read;
             }
             if len > 0 {
-                line = io::reovim_undo_read_string(&mut info, len as usize, c.io);
+                line = io::read_string(&mut info, len as usize);
             }
-            let line_number = io::reovim_undo_read_number(&mut info, 0, c.io) as i32;
-            let column = io::reovim_undo_read_number(&mut info, 0, c.io) as i32;
+            let line_number = io::read_number(&mut info, 0) as i32;
+            let column = io::read_number(&mut info, 0) as i32;
             if line_number < 0 || column < 0 {
                 reovim_undo_corruption(c"line lnum/col".as_ptr().cast(), filename, host);
                 break 'read;
             }
             let mut sequence = [0i32; 6];
             for n in &mut sequence {
-                *n = io::reovim_undo_read_number(&mut info, 0, c.io) as i32;
+                *n = io::read_number(&mut info, 0) as i32;
             }
             let [old, new, cur, heads, last, current_sequence] = sequence;
-            let time = io::reovim_undo_read_number(&mut info, 3, c.io);
+            let time = io::read_number(&mut info, 3);
             let mut saved = 0;
             loop {
-                let len = io::reovim_undo_read_number(&mut info, 2, c.io) as i32;
+                let len = io::read_number(&mut info, 2) as i32;
                 if len == 0 || len == -1 {
                     break;
                 }
-                let kind = io::reovim_undo_read_number(&mut info, 2, c.io) as i32;
+                let kind = io::read_number(&mut info, 2) as i32;
                 if kind == 1 {
-                    saved = io::reovim_undo_read_number(&mut info, 0, c.io) as i32;
+                    saved = io::read_number(&mut info, 0) as i32;
                 } else {
                     for _ in 0..len {
-                        io::reovim_undo_read_number(&mut info, 2, c.io);
+                        io::read_number(&mut info, 2);
                     }
                 }
             }
@@ -335,19 +311,19 @@ pub unsafe extern "C-unwind" fn reovim_undo_read_file(
                 )
                 .cast();
             }
-            let mut marker = io::reovim_undo_read_number(&mut info, 1, c.io) as i32;
+            let mut marker = io::read_number(&mut info, 1) as i32;
             while marker == 0x5fd0 {
                 if read_headers >= heads {
                     reovim_undo_corruption(c"num_head too small".as_ptr().cast(), filename, host);
                     break 'read;
                 }
-                let header = codec::reovim_undo_unserialize_header(&mut info, filename, h.codec);
+                let header = codec::unserialize_header(&mut info, filename);
                 if header.is_null() {
                     break 'read;
                 }
                 *table.add(read_headers as usize) = header;
                 read_headers += 1;
-                marker = io::reovim_undo_read_number(&mut info, 1, c.io) as i32;
+                marker = io::read_number(&mut info, 1) as i32;
             }
             if read_headers != heads {
                 reovim_undo_corruption(c"num_head".as_ptr().cast(), filename, host);
@@ -356,11 +332,6 @@ pub unsafe extern "C-unwind" fn reovim_undo_read_file(
             if marker != 0xe7aa {
                 reovim_undo_corruption(c"end marker".as_ptr().cast(), filename, host);
                 break 'read;
-            }
-            if !h.debug.is_null() {
-                let amount = heads as usize * core::mem::size_of::<i32>() + 1;
-                used = allocation::reovim_xmalloc(amount, a).cast();
-                ptr::write_bytes(used.cast::<u8>(), 0, amount);
             }
             // Keep the allocation-free small-tree path. Larger histories resolve
             // sequence links in linear expected time, retaining first-match order.
@@ -417,22 +388,16 @@ pub unsafe extern "C-unwind" fn reovim_undo_read_file(
                     };
                     if let Some(j) = index {
                         (*link).pointer = *table.add(j);
-                        if !used.is_null() {
-                            *used.add(j) += 1;
-                        }
                     }
                 }
                 for (slot, sequence) in indices.iter_mut().zip([old, new, cur]) {
                     if sequence > 0 && *slot < 0 && (*header).sequence == sequence {
                         assert!(i <= i16::MAX as usize);
                         *slot = i as i16;
-                        if !used.is_null() {
-                            *used.add(i) += 1;
-                        }
                     }
                 }
             }
-            reovim_undo_block_free(current(u), meta.undo);
+            reovim_undo_block_free(current(u), u);
             let b = current(u);
             for (offset, index) in [u.oldest, u.newest, u.current].into_iter().zip(indices) {
                 *field::<*mut Header>(b, offset) = if index < 0 {
@@ -445,24 +410,14 @@ pub unsafe extern "C-unwind" fn reovim_undo_read_file(
             *field::<i32>(b, u.saved_number) = line_number;
             *field::<i32>(b, u.saved_column) = column;
             *field::<i32>(b, u.count) = heads;
-            *field::<i32>(b, meta.sequence_last) = last;
-            *field::<i32>(b, meta.sequence_current) = current_sequence;
-            *field::<i64>(b, meta.time_current) = time;
+            *field::<i32>(b, retired::B_U_SEQ_LAST) = last;
+            *field::<i32>(b, retired::B_U_SEQ_CUR) = current_sequence;
+            *field::<i64>(b, retired::B_U_TIME_CUR) = time;
             *field::<i32>(b, u.save_last) = saved;
             *field::<i32>(b, u.save_current) = saved;
             *field::<bool>(b, u.synced) = true;
             allocation::reovim_xfree(table.cast(), a);
             table = ptr::null_mut();
-            if !used.is_null() {
-                for i in 0..heads as usize {
-                    if *used.add(i) == 0 {
-                        (h.message)(16, ptr::null(), ptr::null(), i as i64, 0);
-                    }
-                }
-                allocation::reovim_xfree(used.cast(), a);
-                used = ptr::null_mut();
-                debug::reovim_undo_check(true, h.debug);
-            }
             if !name.is_null() {
                 message(h, 13, filename, false);
             }
@@ -474,13 +429,11 @@ pub unsafe extern "C-unwind" fn reovim_undo_read_file(
                 for i in 0..read_headers as usize {
                     let p = *table.add(i);
                     if !p.is_null() {
-                        reovim_undo_free_header_data(p, meta.undo);
+                        reovim_undo_free_header_data(p, u);
                     }
                 }
                 allocation::reovim_xfree(table.cast(), a);
             }
-            // Native leaks its debug-use table on corrupt-file failure; keep this behavior for now.
-            let _ = used;
         }
         if !fp.is_null() {
             (h.fclose)(fp);

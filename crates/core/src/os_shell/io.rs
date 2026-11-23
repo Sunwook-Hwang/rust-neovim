@@ -11,14 +11,7 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 
-#[repr(C)]
-struct UndoApplyOffsets {
-    _replay: *const c_void,
-    op_start: usize,
-    op_end: usize,
-}
 unsafe extern "C" {
-    static reovim_storage_undo_apply_host: UndoApplyOffsets;
     static reovim_window_host: window::WindowHost;
     static reovim_memline_host: memline::Host;
     static reovim_ui_host: UiHost;
@@ -56,11 +49,14 @@ pub(super) unsafe extern "C" fn reovim_read_input(out: *mut NativeVec<u8>) {
     unsafe {
         let win = &reovim_window_host;
         let buf = *win.current_buf;
-        let undo = &reovim_storage_undo_apply_host;
         window::reovim_read_buffer_into(
             buf,
-            buf.byte_add(undo.op_start).cast::<i32>().read(),
-            buf.byte_add(undo.op_end).cast::<i32>().read(),
+            buf.byte_add(crate::storage::undo::retired::B_OP_START)
+                .cast::<i32>()
+                .read(),
+            buf.byte_add(crate::storage::undo::retired::B_OP_END)
+                .cast::<i32>()
+                .read(),
             out.cast(),
             win,
         );

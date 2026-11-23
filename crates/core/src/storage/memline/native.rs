@@ -26,9 +26,7 @@ use super::{
     reovim_ml_get_mut, reovim_ml_increment, reovim_ml_increment_skip, reovim_ml_length,
     reovim_ml_mark, reovim_ml_position, reovim_ml_position_char, reovim_ml_position_length,
     reovim_ml_replace, reovim_ml_replace_buf, reovim_ml_replace_current,
-    reovim_ml_replace_current_len,
-    report::{ReportHost, reovim_storage_swap_info},
-    selection::{SelectionHost, reovim_storage_select_swap},
+    reovim_ml_replace_current_len, report, selection,
 };
 use crate::{
     allocation::{AllocationHost, xfree, xrealloc},
@@ -67,7 +65,7 @@ const OPT_VAL_STRING: i32 = 2;
 /// `HLF_E`
 const HLF_E: i32 = 6;
 /// `IOSIZE`
-const IOSIZE: usize = 1025;
+pub(super) const IOSIZE: usize = 1025;
 /// `offsetof(buf_T, b_fnum)` (`b_fnum` is `handle`)
 const BUF_FNUM: usize = 0;
 /// `offsetof(buf_T, b_fname)`
@@ -114,8 +112,8 @@ unsafe extern "C" {
     static mut cmdmod: i32;
     static p_uc: i64;
     static mut p_dir: *mut u8;
-    static mut p_shm: *mut u8;
-    static p_verbose: i64;
+    pub(super) static mut p_shm: *mut u8;
+    pub(super) static p_verbose: i64;
     static mut msg_silent: i32;
     static mut no_wait_return: i32;
     static mut need_wait_return: bool;
@@ -124,10 +122,10 @@ unsafe extern "C" {
     static Versions: [*mut u8; 0];
     static mut allbuf_lock: i32;
     static mut msg_ext_skip_flush: bool;
-    static mut recoverymode: bool;
-    static mut swap_exists_action: i32;
-    static mut got_int: bool;
-    static mut NameBuff: [u8; 4096];
+    pub(super) static mut recoverymode: bool;
+    pub(super) static mut swap_exists_action: i32;
+    pub(super) static mut got_int: bool;
+    pub(super) static mut NameBuff: [u8; 4096];
     static msg_row: i32;
     static mut cmdline_row: i32;
     static no_lines_msg: [c_char; 0];
@@ -187,10 +185,11 @@ unsafe extern "C" {
     fn FreeWild(count: i32, files: *mut *mut u8);
     fn path_full_compare(a: *mut u8, b: *mut u8, check_name: bool, expand_env: bool) -> i32;
     fn ui_flush();
-    fn os_ctime_r(clock: *const i64, out: *mut u8, len: usize, newline: bool) -> *mut u8;
-    fn os_isdir(path: *const u8) -> bool;
-    fn msg_reset_scroll();
-    fn os_remove(path: *const u8) -> i32;
+    pub(super) fn os_ctime_r(clock: *const i64, out: *mut u8, len: usize, newline: bool)
+    -> *mut u8;
+    pub(super) fn os_isdir(path: *const u8) -> bool;
+    pub(super) fn msg_reset_scroll();
+    pub(super) fn os_remove(path: *const u8) -> i32;
     fn line_breakcheck();
     fn check_cursor(window: *mut c_void);
 
@@ -330,7 +329,7 @@ static mut LAST_LINE: i32 = 0;
 static mut LAST_CHUNK_LINE: i32 = 0;
 static mut LAST_CHUNK: i32 = 0;
 /// PID of swapfile owner, or zero if not running.
-static mut PROC_RUNNING: i32 = 0;
+pub(super) static mut PROC_RUNNING: i32 = 0;
 
 #[repr(transparent)]
 pub struct SyncHost<T>(pub T);
@@ -414,15 +413,7 @@ unsafe extern "C-unwind" fn find_swap_name(
     old_fname: *mut u8,
     found_existing_dir: *mut bool,
 ) -> *mut u8 {
-    unsafe {
-        reovim_storage_select_swap(
-            buf,
-            dirp,
-            old_fname,
-            found_existing_dir,
-            &raw const REOVIM_STORAGE_SELECTION_HOST.0,
-        )
-    }
+    unsafe { selection::select_swap(buf, dirp, old_fname, found_existing_dir) }
 }
 unsafe extern "C" fn storage_stat(name: *const u8, out: *mut FileStat) -> bool {
     unsafe {
@@ -611,11 +602,7 @@ unsafe extern "C-unwind" fn recovery_file(count: i32, name: *mut u8) {
             capacity: IOSIZE,
             items: xrealloc(ptr::null_mut(), IOSIZE).cast(),
         };
-        reovim_storage_swap_info(
-            name,
-            (&raw mut message).cast(),
-            &raw const REOVIM_STORAGE_SWAP_REPORT_HOST.0,
-        );
+        report::swap_info(name, (&raw mut message).cast());
         let mut need_clear = false;
         msg_multiline(
             ApiString {
@@ -633,7 +620,7 @@ unsafe extern "C-unwind" fn recovery_file(count: i32, name: *mut u8) {
 unsafe extern "C-unwind" fn recovery_none() {
     unsafe { msg_puts(c"      -- none --\n".as_ptr()) }
 }
-unsafe extern "C" fn expand(source: *const u8, dest: *mut u8, size: usize) {
+pub(super) unsafe extern "C" fn expand(source: *const u8, dest: *mut u8, size: usize) {
     unsafe {
         expand_env(source.cast(), dest.cast(), size as i32);
     }
@@ -681,7 +668,11 @@ pub static REOVIM_STORAGE_DISCOVERY_HOST: SyncHost<DiscoveryHost> = SyncHost(Dis
     ui_flush,
 });
 
-unsafe extern "C" fn report_stat(name: *const u8, stamp: *mut i64, uid: *mut u64) -> bool {
+pub(super) unsafe extern "C" fn report_stat(
+    name: *const u8,
+    stamp: *mut i64,
+    uid: *mut u64,
+) -> bool {
     unsafe {
         let mut info = MaybeUninit::<FileInfo>::uninit();
         if !os_fileinfo(name, info.as_mut_ptr()) {
@@ -692,10 +683,10 @@ unsafe extern "C" fn report_stat(name: *const u8, stamp: *mut i64, uid: *mut u64
         true
     }
 }
-unsafe extern "C" fn report_username(uid: u64, out: *mut u8, len: usize) -> i32 {
+pub(super) unsafe extern "C" fn report_username(uid: u64, out: *mut u8, len: usize) -> i32 {
     unsafe { os_get_uname(uid as u32, out, len) }
 }
-unsafe extern "C-unwind" fn report_append(
+pub(super) unsafe extern "C-unwind" fn report_append(
     out: *mut c_void,
     kind: i32,
     text: *const u8,
@@ -754,39 +745,26 @@ unsafe extern "C-unwind" fn report_append(
         }
     }
 }
-unsafe extern "C-unwind" fn attention_error() {
+pub(super) unsafe extern "C-unwind" fn attention_error() {
     unsafe {
         emsg(c"E325: ATTENTION".as_ptr());
     }
 }
 
-#[unsafe(export_name = "reovim_storage_swap_report_host")]
-pub static REOVIM_STORAGE_SWAP_REPORT_HOST: SyncHost<ReportHost> = SyncHost(ReportHost {
-    discovery: &raw const REOVIM_STORAGE_DISCOVERY_HOST.0,
-    // UNIX
-    unix: cfg!(unix),
-    process_running: &raw mut PROC_RUNNING,
-    stat: report_stat,
-    username: report_username,
-    date: os_ctime_r,
-    append: report_append,
-    attention: attention_error,
-});
-
-unsafe extern "C" fn link_exists(name: *const u8) -> bool {
+pub(super) unsafe extern "C" fn link_exists(name: *const u8) -> bool {
     let mut info = MaybeUninit::<FileInfo>::uninit();
     unsafe { os_fileinfo_link(name, info.as_mut_ptr()) }
 }
-unsafe extern "C" fn has_swap_event(name: *mut u8, buffer: *mut c_void) -> bool {
+pub(super) unsafe extern "C" fn has_swap_event(name: *mut u8, buffer: *mut c_void) -> bool {
     unsafe { has_autocmd(EVENT_SWAPEXISTS, name, buffer) }
 }
-unsafe extern "C" fn home_name(name: *const u8) -> *mut u8 {
+pub(super) unsafe extern "C" fn home_name(name: *const u8) -> *mut u8 {
     unsafe { home_replace_save(ptr::null_mut(), name) }
 }
-unsafe extern "C" fn flush_input() {
+pub(super) unsafe extern "C" fn flush_input() {
     unsafe { flush_buffers(FLUSH_TYPEAHEAD) }
 }
-unsafe extern "C-unwind" fn make_directory(name: *const u8) {
+pub(super) unsafe extern "C-unwind" fn make_directory(name: *const u8) {
     unsafe {
         let mut failed: *mut u8 = ptr::null_mut();
         let ret = os_mkdir_recurse(name, 0o755, &mut failed, ptr::null_mut());
@@ -801,7 +779,7 @@ unsafe extern "C-unwind" fn make_directory(name: *const u8) {
         }
     }
 }
-unsafe extern "C-unwind" fn selection_message(kind: i32) {
+pub(super) unsafe extern "C-unwind" fn selection_message(kind: i32) {
     unsafe {
         if kind == 0 {
             verb_msg(c"Found a swap file that is not useful, deleting it".as_ptr());
@@ -812,7 +790,7 @@ unsafe extern "C-unwind" fn selection_message(kind: i32) {
         }
     }
 }
-unsafe extern "C-unwind" fn dialog_tail(out: *mut c_void, name: *const u8) {
+pub(super) unsafe extern "C-unwind" fn dialog_tail(out: *mut c_void, name: *const u8) {
     let msg = out.cast::<StringBuilder>();
     unsafe {
         kv_do_printf(msg, c"Swap file \"".as_ptr());
@@ -820,7 +798,7 @@ unsafe extern "C-unwind" fn dialog_tail(out: *mut c_void, name: *const u8) {
         kv_do_printf(msg, c"\" already exists!".as_ptr());
     }
 }
-unsafe extern "C-unwind" fn swap_dialog(message: *const u8, running: bool) -> i32 {
+pub(super) unsafe extern "C-unwind" fn swap_dialog(message: *const u8, running: bool) -> i32 {
     let buttons = if running {
         c"&Open Read-Only\n&Edit anyway\n&Recover\n&Quit\n&Abort"
     } else {
@@ -838,7 +816,7 @@ unsafe extern "C-unwind" fn swap_dialog(message: *const u8, running: bool) -> i3
         )
     }
 }
-unsafe extern "C-unwind" fn swap_multiline(out: *mut c_void) {
+pub(super) unsafe extern "C-unwind" fn swap_multiline(out: *mut c_void) {
     unsafe {
         let msg = out.cast::<StringBuilder>();
         let mut clear = false;
@@ -855,41 +833,6 @@ unsafe extern "C-unwind" fn swap_multiline(out: *mut c_void) {
         );
     }
 }
-
-#[unsafe(export_name = "reovim_storage_selection_host")]
-pub static REOVIM_STORAGE_SELECTION_HOST: SyncHost<SelectionHost> = SyncHost(SelectionHost {
-    report: &raw const REOVIM_STORAGE_SWAP_REPORT_HOST.0,
-    recovery: &raw const recoverymode,
-    // offsetof(buf_T, b_help)
-    help: 11170,
-    // BF_DUMMY, BF_RECOVERED, B0_SAME_DIR
-    dummy_flag: 128,
-    recovered_flag: 1,
-    same_directory_flag: 4,
-    short_messages: &raw const p_shm,
-    // SHM_ATTENTION
-    attention_flag: b'A',
-    action: &raw mut swap_exists_action,
-    // {SEA_NONE, SEA_READONLY, SEA_RECOVER, SEA_QUIT}
-    actions: [0, 4, 3, 2],
-    verbose: &raw const p_verbose,
-    interrupt: &raw mut got_int,
-    name_buffer: (&raw mut NameBuff).cast(),
-    message_capacity: IOSIZE,
-    link_exists,
-    expand,
-    has_event: has_swap_event,
-    is_directory: os_isdir,
-    make_directory,
-    home_name,
-    flush_input,
-    dialog_tail,
-    dialog: swap_dialog,
-    reset_scroll: msg_reset_scroll,
-    multiline: swap_multiline,
-    message: selection_message,
-    remove: os_remove,
-});
 
 unsafe extern "C" fn recovery_external() -> bool {
     unsafe { ui_has(UI_MESSAGES) }

@@ -29,17 +29,6 @@ struct Options {
     indent: bool,
 }
 #[repr(C)]
-pub struct Host {
-    converter: *const ConverterHost,
-    lookup: FieldLookup,
-    free_string: unsafe extern "C-unwind" fn(ApiString),
-    free_ref: unsafe extern "C-unwind" fn(i32),
-    error: unsafe extern "C-unwind" fn(*mut ApiError, i32, *const u8),
-    hunk_error: unsafe extern "C-unwind" fn(*mut ApiError, *const u8),
-    clear_error: unsafe extern "C-unwind" fn(*mut ApiError),
-    buffer_size: usize,
-}
-#[repr(C)]
 struct Buffer {
     position: *mut u8,
     level: i32,
@@ -210,7 +199,6 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_on_hunk(
     mut b: i32,
     cb: i32,
     private: *mut c_void,
-    host: *const Host,
 ) -> i32 {
     unsafe {
         if ca > 0 {
@@ -227,7 +215,10 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_on_hunk(
             lua_pushinteger(state, n as isize);
         }
         if lua_pcall(state, 4, 1, 0) != 0 {
-            ((*host).hunk_error)(p.error, lua_tolstring(state, -1, ptr::null_mut()));
+            crate::api::incoming::reovim_api_indirect_reovim_xdiff_hunk_error(
+                p.error,
+                lua_tolstring(state, -1, ptr::null_mut()),
+            );
             return -1;
         }
         let result = if lua_isnumber(state, -1) != 0 {
@@ -238,23 +229,6 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_on_hunk(
         pop(state, 1);
         lua_settop(state, top);
         result
-    }
-}
-#[repr(C)]
-struct Callback {
-    hunk: Hunk,
-    host: *const Host,
-}
-unsafe extern "C-unwind" fn on_hunk_callback(
-    a: i32,
-    ca: i32,
-    b: i32,
-    cb: i32,
-    private: *mut c_void,
-) -> i32 {
-    unsafe {
-        let p = private.cast::<Callback>();
-        reovim_xdiff_on_hunk(a, ca, b, cb, ptr::addr_of_mut!((*p).hunk).cast(), (*p).host)
     }
 }
 /// # Safety
@@ -283,17 +257,15 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_options(
     parameters: *mut Parameters,
     linematch: *mut i64,
     error: *mut ApiError,
-    host: *const Host,
 ) -> i32 {
     unsafe {
-        let h = &*host;
-        let c = &*h.converter;
+        let c = &reovim_lua_converter_host;
         let mut options: Options = core::mem::zeroed();
         let mut option_error = ptr::null_mut();
         reovim_lua_pop_keydict(
             state,
             ptr::addr_of_mut!(options).cast(),
-            h.lookup,
+            KeyDict_xdl_diff_get_field,
             &mut option_error,
             ptr::null_mut(),
             error,
@@ -308,7 +280,11 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_options(
                     b"unified" => {}
                     b"indices" => indices = true,
                     _ => {
-                        (h.error)(error, 1, c"not a valid result_type".as_ptr().cast());
+                        crate::api::incoming::reovim_api_indirect_reovim_xdiff_error(
+                            error,
+                            1,
+                            c"not a valid result_type".as_ptr().cast(),
+                        );
                         break 'select;
                     }
                 }
@@ -320,7 +296,11 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_options(
                     b"patience" => 1 << 14,
                     b"histogram" => 1 << 15,
                     _ => {
-                        (h.error)(error, 1, c"not a valid algorithm".as_ptr().cast());
+                        crate::api::incoming::reovim_api_indirect_reovim_xdiff_error(
+                            error,
+                            1,
+                            c"not a valid algorithm".as_ptr().cast(),
+                        );
                         break 'select;
                     }
                 };
@@ -343,7 +323,7 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_options(
                     }
                     2 => options.linematch.data.integer,
                     _ => {
-                        (h.error)(
+                        crate::api::incoming::reovim_api_indirect_reovim_xdiff_error(
                             error,
                             1,
                             c"linematch must be a boolean or integer".as_ptr().cast(),
@@ -368,30 +348,29 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_options(
                 mode = 1;
                 (c.push_ref)(state, options.on_hunk);
                 if lua_type(state, -1) != 6 {
-                    (h.error)(error, 1, c"on_hunk is not a function".as_ptr().cast());
+                    crate::api::incoming::reovim_api_indirect_reovim_xdiff_error(
+                        error,
+                        1,
+                        c"on_hunk is not a function".as_ptr().cast(),
+                    );
                 }
             } else if indices {
                 mode = 2;
             }
         }
-        (h.free_string)(options.result);
-        (h.free_string)(options.algorithm);
-        (h.free_ref)(options.on_hunk);
+        crate::api::incoming::reovim_api_direct_api_free_string(options.result);
+        crate::api::incoming::reovim_api_direct_api_free_string(options.algorithm);
+        api_free_luaref(options.on_hunk);
         mode
     }
 }
 /// # Safety
 /// Native allocates buffer storage; all Rust locals are POD across possible Lua errors.
-pub unsafe extern "C-unwind" fn reovim_xdiff_diff(
-    state: *mut State,
-    buffer: *mut c_void,
-    host: *const Host,
-) -> i32 {
+pub unsafe extern "C-unwind" fn reovim_xdiff_diff(state: *mut State, buffer: *mut c_void) -> i32 {
     unsafe {
         if lua_gettop(state) < 2 {
             return luaL_error(state, c"Expected at least 2 arguments".as_ptr().cast());
         }
-        let h = &*host;
         let mut a = reovim_xdiff_string(state, 1);
         let mut b = reovim_xdiff_string(state, 2);
         let mut error = ApiError {
@@ -414,7 +393,6 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_diff(
                     &mut parameters,
                     &mut linematch,
                     &mut error,
-                    h,
                 );
                 if error.kind != -1 {
                     break 'diff;
@@ -422,18 +400,15 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_diff(
             }
             let mut write = Write {
                 buffer: buffer.cast(),
-                chunk: h.buffer_size,
+                chunk: LUAL_BUFFERSIZE,
             };
-            let mut callback = Callback {
-                hunk: Hunk {
-                    state,
-                    error: &mut error,
-                    a: &mut a,
-                    b: &mut b,
-                    linematch,
-                    ignore_white: parameters.flags & 2 != 0,
-                },
-                host: h,
+            let mut hunk = Hunk {
+                state,
+                error: &mut error,
+                a: &mut a,
+                b: &mut b,
+                linematch,
+                ignore_white: parameters.flags & 2 != 0,
             };
             match mode {
                 0 => {
@@ -442,25 +417,29 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_diff(
                     emit.out_line = Some(write_callback);
                 }
                 1 => {
-                    configuration.hunk = Some(on_hunk_callback);
-                    emit.private = ptr::addr_of_mut!(callback).cast();
+                    configuration.hunk = Some(reovim_xdiff_on_hunk);
+                    emit.private = ptr::addr_of_mut!(hunk).cast();
                 }
                 _ => {
                     configuration.hunk = Some(reovim_xdiff_locations);
-                    emit.private = ptr::addr_of_mut!(callback.hunk).cast();
+                    emit.private = ptr::addr_of_mut!(hunk).cast();
                     lua_createtable(state, 0, 0);
                 }
             }
             if xdl_diff(&mut a, &mut b, &parameters, &configuration, &mut emit) == -1
                 && error.kind == -1
             {
-                (h.error)(&mut error, 0, c"diff operation failed".as_ptr().cast());
+                crate::api::incoming::reovim_api_indirect_reovim_xdiff_error(
+                    &mut error,
+                    0,
+                    c"diff operation failed".as_ptr().cast(),
+                );
             }
         }
         if error.kind != -1 {
             luaL_where(state, 1);
             lua_pushstring(state, error.message);
-            (h.clear_error)(&mut error);
+            crate::api::incoming::reovim_api_direct_api_clear_error(&mut error);
             lua_concat(state, 2);
             lua_error(state)
         } else if mode == 0 {
@@ -473,20 +452,6 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_diff(
         }
     }
 }
-
-crate::foundations::layout!(
-    reovim_final_layout_6,
-    Host {
-        converter,
-        lookup,
-        free_string,
-        free_ref,
-        error,
-        hunk_error,
-        clear_error,
-        buffer_size
-    }
-);
 
 crate::foundations::layout!(reovim_final_layout_41, File { data, size });
 
@@ -580,16 +545,6 @@ unsafe extern "C-unwind" {
 /// Retains Neovim's `nlua_xdl_diff` C entry point contract.
 #[unsafe(export_name = "nlua_xdl_diff")]
 pub unsafe extern "C-unwind" fn entry_nlua_xdl_diff(state: *mut State) -> i32 {
-    let host = Host {
-        converter: &raw const reovim_lua_converter_host,
-        lookup: KeyDict_xdl_diff_get_field,
-        free_string: crate::api::incoming::reovim_api_direct_api_free_string,
-        free_ref: api_free_luaref,
-        error: crate::api::incoming::reovim_api_indirect_reovim_xdiff_error,
-        hunk_error: crate::api::incoming::reovim_api_indirect_reovim_xdiff_hunk_error,
-        clear_error: crate::api::incoming::reovim_api_direct_api_clear_error,
-        buffer_size: LUAL_BUFFERSIZE,
-    };
     let mut buffer = core::mem::MaybeUninit::<LuaLBufferStorage>::uninit();
-    unsafe { reovim_xdiff_diff(state, buffer.as_mut_ptr().cast(), &host) }
+    unsafe { reovim_xdiff_diff(state, buffer.as_mut_ptr().cast()) }
 }

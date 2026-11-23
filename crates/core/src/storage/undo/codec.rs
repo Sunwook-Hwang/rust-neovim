@@ -1,86 +1,65 @@
 //! Persistent undo records share scalar encoding and Native allocation ownership.
-use super::{io::*, *};
-#[repr(C)]
-pub struct CodecHost {
-    pub io: *const IoHost,
-    pub sequence_last: usize,
-    pub sequence_current: usize,
-    pub time_current: usize,
-    pub timestamp: unsafe extern "C" fn() -> u64,
-    pub corruption: unsafe extern "C-unwind" fn(*const u8, *const u8),
-}
+use super::{io::*, retired, *};
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Extmark {
     pub kind: i32,
     pub data: [u64; 6],
 }
-unsafe fn number(b: *mut BufferInfo, n: i64, length: usize, h: &CodecHost) -> bool {
-    unsafe { reovim_undo_write_number(b, n as u64, length, h.io) }
+unsafe fn number(b: *mut BufferInfo, n: i64, length: usize) -> bool {
+    unsafe { write_number(b, n as u64, length) }
 }
-unsafe fn read(b: *mut BufferInfo, kind: i32, h: &CodecHost) -> i32 {
-    unsafe { reovim_undo_read_number(b, kind, h.io) as i32 }
+unsafe fn read_i32(b: *mut BufferInfo, kind: i32) -> i32 {
+    unsafe { read_number(b, kind) as i32 }
 }
 /// # Safety
 /// Initialized buffer and writable Native stream; the supplied hash has 32 bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_undo_serialize_buffer(
-    b: *mut BufferInfo,
-    hash: *mut u8,
-    host: *const CodecHost,
-) -> bool {
+pub unsafe fn serialize_buffer(b: *mut BufferInfo, hash: *mut u8) -> bool {
     unsafe {
-        let h = &*host;
-        let u = &*(*h.io).undo;
+        let u = &retired::reovim_storage_undo_host;
         let buffer = (*b).buffer;
         let mut magic = *b"Vim\x9fUnDo\xe5";
-        if !reovim_undo_write(b, magic.as_mut_ptr(), magic.len(), h.io) {
+        if !write(b, magic.as_mut_ptr(), magic.len()) {
             return false;
         }
-        number(b, 3, 2, h);
-        if !reovim_undo_write(b, hash, 32, h.io) {
+        number(b, 3, 2);
+        if !write(b, hash, 32) {
             return false;
         }
-        number(b, i64::from((*state(buffer, u)).count), 4, h);
+        number(b, i64::from((*state(buffer, u)).count), 4);
         let text = *field::<*mut u8>(buffer, u.saved_line);
         let len = if text.is_null() { 0 } else { string_len(text) };
-        number(b, len as i64, 4, h);
-        if len > 0 && !reovim_undo_write(b, text, len, h.io) {
+        number(b, len as i64, 4);
+        if len > 0 && !write(b, text, len) {
             return false;
         }
-        number(b, i64::from(*field::<i32>(buffer, u.saved_number)), 4, h);
-        number(b, i64::from(*field::<i32>(buffer, u.saved_column)), 4, h);
+        number(b, i64::from(*field::<i32>(buffer, u.saved_number)), 4);
+        number(b, i64::from(*field::<i32>(buffer, u.saved_column)), 4);
         for offset in [u.oldest, u.newest, u.current] {
-            reovim_undo_write_header_pointer(b, *field::<*mut Header>(buffer, offset), h.io);
+            write_header_pointer(b, *field::<*mut Header>(buffer, offset));
         }
-        for offset in [u.count, h.sequence_last, h.sequence_current] {
-            number(b, i64::from(*field::<i32>(buffer, offset)), 4, h);
+        for offset in [u.count, retired::B_U_SEQ_LAST, retired::B_U_SEQ_CUR] {
+            number(b, i64::from(*field::<i32>(buffer, offset)), 4);
         }
-        number(b, *field::<i64>(buffer, h.time_current), 8, h);
-        number(b, 4, 1, h);
-        number(b, 1, 1, h);
-        number(b, i64::from(*field::<i32>(buffer, u.save_last)), 4, h);
-        number(b, 0, 1, h);
+        number(b, *field::<i64>(buffer, retired::B_U_TIME_CUR), 8);
+        number(b, 4, 1);
+        number(b, 1, 1);
+        number(b, i64::from(*field::<i32>(buffer, u.save_last)), 4);
+        number(b, 0, 1);
         true
     }
 }
 /// # Safety
 /// Entry owns its initialized line array; stream is writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_undo_serialize_entry(
-    b: *mut BufferInfo,
-    e: *mut Entry,
-    host: *const CodecHost,
-) -> bool {
+unsafe fn serialize_entry(b: *mut BufferInfo, e: *mut Entry) -> bool {
     unsafe {
-        let h = &*host;
         for n in [(*e).top, (*e).bottom, (*e).line_count, (*e).size] {
-            number(b, i64::from(n), 4, h);
+            number(b, i64::from(n), 4);
         }
         for i in 0..(*e).size as usize {
             let line = *(*e).lines.add(i);
             let len = string_len(line);
-            if !number(b, len as i64, 4, h) || (len > 0 && !reovim_undo_write(b, line, len, h.io)) {
+            if !number(b, len as i64, 4) || (len > 0 && !write(b, line, len)) {
                 return false;
             }
         }
@@ -89,35 +68,28 @@ pub unsafe extern "C" fn reovim_undo_serialize_entry(
 }
 /// # Safety
 /// Readable stream; error output is writable and filename is terminated.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_undo_unserialize_entry(
-    b: *mut BufferInfo,
-    error: *mut bool,
-    name: *const u8,
-    host: *const CodecHost,
-) -> *mut Entry {
+unsafe fn unserialize_entry(b: *mut BufferInfo, error: *mut bool, name: *const u8) -> *mut Entry {
     unsafe {
-        let h = &*host;
-        let u = &*(*h.io).undo;
+        let u = &retired::reovim_storage_undo_host;
         let e = allocation::reovim_xcalloc(1, size_of::<Entry>(), u.allocation).cast::<Entry>();
         if u.entry_magic != usize::MAX {
             *field::<i32>(e.cast(), u.entry_magic) = 0xabc123;
         }
-        (*e).top = read(b, 0, h);
-        (*e).bottom = read(b, 0, h);
-        (*e).line_count = read(b, 0, h);
-        (*e).size = read(b, 0, h);
+        (*e).top = read_i32(b, 0);
+        (*e).bottom = read_i32(b, 0);
+        (*e).line_count = read_i32(b, 0);
+        (*e).size = read_i32(b, 0);
         if (*e).size > 0 && ((*e).size as usize) < usize::MAX / size_of::<*mut u8>() {
             (*e).lines =
                 allocation::reovim_xcalloc((*e).size as usize, size_of::<*mut u8>(), u.allocation)
                     .cast();
         }
         for i in 0..(*e).size as usize {
-            let len = read(b, 0, h);
+            let len = read_i32(b, 0);
             let line = if len >= 0 {
-                reovim_undo_read_string(b, len as usize, h.io)
+                read_string(b, len as usize)
             } else {
-                (h.corruption)(c"line length".as_ptr().cast(), name);
+                retired::reovim_undo_native_corruption(c"line length".as_ptr().cast(), name);
                 ptr::null_mut()
             };
             if line.is_null() {
@@ -131,39 +103,28 @@ pub unsafe extern "C-unwind" fn reovim_undo_unserialize_entry(
 }
 /// # Safety
 /// Extmark payload uses the Native 48-byte splice/move record layout.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_undo_serialize_extmark(
-    b: *mut BufferInfo,
-    e: *const Extmark,
-    host: *const CodecHost,
-) -> bool {
+unsafe fn serialize_extmark(b: *mut BufferInfo, e: *const Extmark) -> bool {
     unsafe {
-        let h = &*host;
         if (*e).kind == 0 || (*e).kind == 1 {
-            number(b, 0xf518, 2, h);
-            number(b, i64::from((*e).kind), 4, h);
-            return reovim_undo_write(b, ptr::addr_of!((*e).data).cast_mut().cast(), 48, h.io);
+            number(b, 0xf518, 2);
+            number(b, i64::from((*e).kind), 4);
+            return write(b, ptr::addr_of!((*e).data).cast_mut().cast(), 48);
         }
         true
     }
 }
 /// # Safety
 /// Readable stream and writable error flag; successful record is Native-owned.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_undo_unserialize_extmark(
+unsafe fn unserialize_extmark(
     b: *mut BufferInfo,
     error: *mut bool,
     _name: *const u8,
-    host: *const CodecHost,
 ) -> *mut Extmark {
     unsafe {
-        let h = &*host;
-        let u = &*(*h.io).undo;
+        let u = &retired::reovim_storage_undo_host;
         let e = allocation::reovim_xmalloc(size_of::<Extmark>(), u.allocation).cast::<Extmark>();
-        (*e).kind = read(b, 0, h);
-        if ((*e).kind == 0 || (*e).kind == 1)
-            && reovim_undo_read(b, ptr::addr_of_mut!((*e).data).cast(), 48, h.io)
-        {
+        (*e).kind = read_i32(b, 0);
+        if ((*e).kind == 0 || (*e).kind == 1) && read(b, ptr::addr_of_mut!((*e).data).cast(), 48) {
             return e;
         }
         allocation::reovim_xfree(e.cast(), u.allocation);
@@ -173,15 +134,9 @@ pub unsafe extern "C" fn reovim_undo_unserialize_extmark(
 }
 /// # Safety
 /// Header and linked entry/extmark arrays are initialized; stream is writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_undo_serialize_header(
-    b: *mut BufferInfo,
-    e: *mut Header,
-    host: *const CodecHost,
-) -> bool {
+pub unsafe fn serialize_header(b: *mut BufferInfo, e: *mut Header) -> bool {
     unsafe {
-        let h = &*host;
-        if !number(b, 0x5fd0, 2, h) {
+        if !number(b, 0x5fd0, 2) {
             return false;
         }
         for link in [
@@ -190,102 +145,96 @@ pub unsafe extern "C" fn reovim_undo_serialize_header(
             (*e).alternate,
             (*e).alternate_previous,
         ] {
-            reovim_undo_write_header_pointer(b, link.pointer, h.io);
+            write_header_pointer(b, link.pointer);
         }
-        number(b, i64::from((*e).sequence), 4, h);
-        reovim_undo_serialize_position(b, (*e).cursor, h.io);
-        number(b, i64::from((*e).cursor_column), 4, h);
-        number(b, i64::from((*e).flags), 2, h);
+        number(b, i64::from((*e).sequence), 4);
+        serialize_position(b, (*e).cursor);
+        number(b, i64::from((*e).cursor_column), 4);
+        number(b, i64::from((*e).flags), 2);
         for mark in &(*e).marks {
-            reovim_undo_serialize_position(b, mark.position, h.io);
+            serialize_position(b, mark.position);
         }
-        reovim_undo_serialize_visual(b, &raw mut (*e).visual, h.io);
-        number(b, (*e).time, 8, h);
-        number(b, 4, 1, h);
-        number(b, 1, 1, h);
-        number(b, i64::from((*e).save_number), 4, h);
-        number(b, 0, 1, h);
+        serialize_visual(b, &raw mut (*e).visual);
+        number(b, (*e).time, 8);
+        number(b, 4, 1);
+        number(b, 1, 1);
+        number(b, i64::from((*e).save_number), 4);
+        number(b, 0, 1);
         let mut entry = (*e).entry;
         while !entry.is_null() {
-            number(b, 0xf518, 2, h);
-            if !reovim_undo_serialize_entry(b, entry, h) {
+            number(b, 0xf518, 2);
+            if !serialize_entry(b, entry) {
                 return false;
             }
             entry = (*entry).next;
         }
-        number(b, 0x3581, 2, h);
+        number(b, 0x3581, 2);
         let v = &*ptr::addr_of!((*e).extmarks).cast::<Vector<Extmark>>();
         for i in 0..v.size {
-            if !reovim_undo_serialize_extmark(b, v.items.add(i), h) {
+            if !serialize_extmark(b, v.items.add(i)) {
                 return false;
             }
         }
-        number(b, 0x3581, 2, h);
+        number(b, 0x3581, 2);
         true
     }
 }
 /// # Safety
 /// Native stream contains undo header records; returned tree remains Native-owned.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_undo_unserialize_header(
-    b: *mut BufferInfo,
-    name: *const u8,
-    host: *const CodecHost,
-) -> *mut Header {
+pub unsafe fn unserialize_header(b: *mut BufferInfo, name: *const u8) -> *mut Header {
     unsafe {
-        let h = &*host;
-        let u = &*(*h.io).undo;
+        let u = &retired::reovim_storage_undo_host;
         let e = allocation::reovim_xcalloc(1, size_of::<Header>(), u.allocation).cast::<Header>();
         if u.header_magic != usize::MAX {
             *field::<i32>(e.cast(), u.header_magic) = 0x18dade;
         }
-        (*e).next.sequence = read(b, 0, h);
-        (*e).previous.sequence = read(b, 0, h);
-        (*e).alternate.sequence = read(b, 0, h);
-        (*e).alternate_previous.sequence = read(b, 0, h);
-        (*e).sequence = read(b, 0, h);
+        (*e).next.sequence = read_i32(b, 0);
+        (*e).previous.sequence = read_i32(b, 0);
+        (*e).alternate.sequence = read_i32(b, 0);
+        (*e).alternate_previous.sequence = read_i32(b, 0);
+        (*e).sequence = read_i32(b, 0);
         if (*e).sequence <= 0 {
-            (h.corruption)(c"uh_seq".as_ptr().cast(), name);
+            retired::reovim_undo_native_corruption(c"uh_seq".as_ptr().cast(), name);
             allocation::reovim_xfree(e.cast(), u.allocation);
             return ptr::null_mut();
         }
-        reovim_undo_unserialize_position(b, &raw mut (*e).cursor, h.io);
-        (*e).cursor_column = read(b, 0, h);
-        (*e).flags = read(b, 1, h);
-        let timestamp = (h.timestamp)();
+        unserialize_position(b, &raw mut (*e).cursor);
+        (*e).cursor_column = read_i32(b, 0);
+        (*e).flags = read_i32(b, 1);
+        let timestamp = retired::os_time();
         for mark in &mut (*e).marks {
-            reovim_undo_unserialize_position(b, &raw mut mark.position, h.io);
+            unserialize_position(b, &raw mut mark.position);
             mark.timestamp = timestamp;
             mark.number = 0;
         }
-        reovim_undo_unserialize_visual(b, &raw mut (*e).visual, h.io);
-        (*e).time = reovim_undo_read_number(b, 3, h.io);
+        unserialize_visual(b, &raw mut (*e).visual);
+        (*e).time = read_number(b, 3);
         loop {
-            let mut len = read(b, 2, h);
+            let mut len = read_i32(b, 2);
             if len == -1 {
-                (h.corruption)(c"truncated".as_ptr().cast(), name);
+                retired::reovim_undo_native_corruption(c"truncated".as_ptr().cast(), name);
                 reovim_undo_free_header_data(e, u);
                 return ptr::null_mut();
             }
             if len == 0 {
                 break;
             }
-            if read(b, 2, h) == 1 {
-                (*e).save_number = read(b, 0, h);
+            if read_i32(b, 2) == 1 {
+                (*e).save_number = read_i32(b, 0);
             } else {
                 while {
                     len -= 1;
                     len >= 0
                 } {
-                    read(b, 2, h);
+                    read_i32(b, 2);
                 }
             }
         }
         let mut last: *mut Entry = ptr::null_mut();
-        let mut marker = read(b, 1, h);
+        let mut marker = read_i32(b, 1);
         while marker == 0xf518 {
             let mut error = false;
-            let entry = reovim_undo_unserialize_entry(b, &raw mut error, name, h);
+            let entry = unserialize_entry(b, &raw mut error, name);
             if last.is_null() {
                 (*e).entry = entry;
             } else {
@@ -296,18 +245,18 @@ pub unsafe extern "C-unwind" fn reovim_undo_unserialize_header(
                 reovim_undo_free_header_data(e, u);
                 return ptr::null_mut();
             }
-            marker = read(b, 1, h);
+            marker = read_i32(b, 1);
         }
         if marker != 0x3581 {
-            (h.corruption)(c"entry end".as_ptr().cast(), name);
+            retired::reovim_undo_native_corruption(c"entry end".as_ptr().cast(), name);
             reovim_undo_free_header_data(e, u);
             return ptr::null_mut();
         }
         let v = &mut *ptr::addr_of_mut!((*e).extmarks).cast::<Vector<Extmark>>();
-        marker = read(b, 1, h);
+        marker = read_i32(b, 1);
         while marker == 0xf518 {
             let mut error = false;
-            let extmark = reovim_undo_unserialize_extmark(b, &raw mut error, name, h);
+            let extmark = unserialize_extmark(b, &raw mut error, name);
             if error {
                 // Preserve Native's failure ownership: this path frees the vector and record only.
                 allocation::reovim_xfree(v.items.cast(), u.allocation);
@@ -326,10 +275,10 @@ pub unsafe extern "C-unwind" fn reovim_undo_unserialize_header(
             ptr::copy_nonoverlapping(extmark, v.items.add(v.size), 1);
             v.size += 1;
             allocation::reovim_xfree(extmark.cast(), u.allocation);
-            marker = read(b, 1, h);
+            marker = read_i32(b, 1);
         }
         if marker != 0x3581 {
-            (h.corruption)(c"entry end".as_ptr().cast(), name);
+            retired::reovim_undo_native_corruption(c"entry end".as_ptr().cast(), name);
             reovim_undo_free_header_data(e, u);
             return ptr::null_mut();
         }
