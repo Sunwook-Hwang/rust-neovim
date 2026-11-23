@@ -165,7 +165,7 @@ pub unsafe extern "C" fn reovim_change_invalidate_buffer(
 unsafe fn diff_redraw(line: i32, end: i32, h: &ViewHost) {
     unsafe {
         let w = &*(*h.change).window;
-        let mut win = *field::<*mut c_void>(*w.current_tab, w.tab_first);
+        let mut win = *w.first_win;
         while !win.is_null() {
             if *field::<i32>(win, w.win_diff) != 0 && win != *w.current_win {
                 (h.redraw)(win, h.valid_code);
