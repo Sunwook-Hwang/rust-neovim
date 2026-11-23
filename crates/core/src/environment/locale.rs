@@ -7,6 +7,13 @@ use crate::paths::{path_tail, path_tail_with_sep};
 use crate::text::{
     reovim_text_skiptowhite, reovim_text_skipwhite, reovim_text_strlcat, reovim_text_strlcpy,
 };
+use crate::value::{
+    expression::evaluator::{
+        EvaluatorHost, reovim_set_vim_var_string,
+        vars::{VarRuntimeHost, reovim_vars_get_string},
+    },
+    window::{WindowHost, reovim_maketitle},
+};
 use core::{ffi::CStr, ptr};
 
 #[repr(C)]
@@ -35,10 +42,10 @@ struct Locales {
 
 unsafe extern "C" {
     static reovim_locale_settings: Locales;
-    fn set_vim_var_string(index: i32, value: *const u8, len: isize);
-    fn get_vim_var_str(index: i32) -> *mut u8;
+    static reovim_evaluator_host: EvaluatorHost;
+    static reovim_var_runtime_host: VarRuntimeHost;
+    static reovim_window_host: WindowHost;
     fn set_helplang_default(name: *const u8);
-    fn maketitle();
 }
 
 #[unsafe(no_mangle)]
@@ -96,10 +103,11 @@ unsafe extern "C" fn reovim_get_mess_env() -> *mut u8 {
 unsafe extern "C" fn reovim_set_lang_var() {
     unsafe {
         let h = &reovim_locale_settings;
-        set_vim_var_string(h.v_ctype, reovim_get_locale_val(h.ctype), -1);
-        set_vim_var_string(h.v_lang, reovim_get_mess_env(), -1);
-        set_vim_var_string(h.v_time, reovim_get_locale_val(h.time), -1);
-        set_vim_var_string(h.v_collate, reovim_get_locale_val(h.collate), -1);
+        let eval = &raw const reovim_evaluator_host;
+        reovim_set_vim_var_string(eval, h.v_ctype, reovim_get_locale_val(h.ctype), -1);
+        reovim_set_vim_var_string(eval, h.v_lang, reovim_get_mess_env(), -1);
+        reovim_set_vim_var_string(eval, h.v_time, reovim_get_locale_val(h.time), -1);
+        reovim_set_vim_var_string(eval, h.v_collate, reovim_get_locale_val(h.collate), -1);
     }
 }
 
@@ -120,7 +128,11 @@ unsafe extern "C" fn reovim_init_locale() {
         numeric_c();
         let mut path = vec![0u8; h.maxpath];
         let start = path.as_mut_ptr();
-        reovim_text_strlcpy(start, get_vim_var_str(h.v_progpath), h.maxpath);
+        reovim_text_strlcpy(
+            start,
+            reovim_vars_get_string(h.v_progpath, &raw const reovim_var_runtime_host),
+            h.maxpath,
+        );
         *path_tail_with_sep(start) = 0;
         let tail = path_tail(start);
         reovim_text_strlcpy(
@@ -208,7 +220,7 @@ unsafe extern "C" fn reovim_ex_language(arg: *mut u8) {
             }
         }
         reovim_set_lang_var();
-        maketitle();
+        reovim_maketitle(&raw const reovim_window_host);
     }
 }
 

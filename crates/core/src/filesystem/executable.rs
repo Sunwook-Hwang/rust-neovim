@@ -2,12 +2,18 @@
 #[cfg(unix)]
 use super::{Query, metadata};
 use super::{reovim_fs_modes, reovim_os_getperm};
-use crate::allocation::xfree;
+use crate::allocation::{xfree, xstrdup};
 use crate::decoration::ApiString;
 use crate::environment::reovim_os_getenv;
+use crate::message::{Host as MessageHost, reovim_verbose_enter, reovim_verbose_leave};
+#[cfg(windows)]
+use crate::options::{OptionHost, reovim_copy_option_part};
+use crate::paths::native_paths;
 use crate::text::length;
 #[cfg(windows)]
 use crate::text::reovim_text_strlcpy;
+#[cfg(windows)]
+use crate::text_unicode::mb_strnicmp;
 use core::ffi::CStr;
 #[cfg(windows)]
 use core::ptr;
@@ -27,23 +33,52 @@ struct Executable {
 }
 unsafe extern "C" {
     static reovim_fs_executable_settings: Executable;
-    fn save_abs_path(name: *const u8) -> *mut u8;
-    fn gettail_dir(name: *const u8) -> *const u8;
-    fn append_path(dir: *mut u8, name: *const u8, size: usize) -> i32;
+    static reovim_message_core_host: MessageHost;
+    #[cfg(windows)]
+    static reovim_option_host: OptionHost;
     fn uv_chdir(path: *const u8) -> i32;
-    fn verbose_enter();
-    fn verbose_leave();
     fn ui_call_chdir(path: ApiString);
     #[cfg(unix)]
     static mut p_verbose: i64;
     #[cfg(windows)]
     static p_sh: *mut u8;
 }
+
+unsafe fn save_abs_path(name: *const u8) -> *mut u8 {
+    unsafe {
+        let paths = native_paths();
+        if paths.is_absolute(name) {
+            xstrdup(name)
+        } else {
+            paths.full_name(name, true)
+        }
+    }
+}
+
+unsafe fn gettail_dir(path: *const u8) -> *const u8 {
+    unsafe {
+        let paths = native_paths();
+        let mut end = path;
+        let mut sep_start = None;
+        let mut p = path;
+        while *p != 0 {
+            if paths.is_separator(*p) {
+                sep_start.get_or_insert(p);
+            } else if let Some(start) = sep_start.take() {
+                end = start;
+            }
+            p = p.add(paths.character_len(p));
+        }
+        end
+    }
+}
+
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_chdir(path: *const u8, verbosity: i64) -> i32 {
     unsafe {
         if verbosity >= 5 {
-            verbose_enter();
+            let msg = &raw const reovim_message_core_host;
+            reovim_verbose_enter(msg);
             let path_bytes = if path.is_null() {
                 b"[NULL]".as_slice()
             } else {
@@ -54,7 +89,7 @@ pub(crate) unsafe extern "C" fn reovim_os_chdir(path: *const u8, verbosity: i64)
             text.extend_from_slice(path_bytes);
             text.push(b')');
             crate::message::smsg_bytes(0, &text);
-            verbose_leave();
+            reovim_verbose_leave(msg);
         }
         let result = uv_chdir(path);
         if result == 0 {
@@ -161,15 +196,6 @@ unsafe fn shell_contains(token: &[u8]) -> bool {
 #[cfg(windows)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_is_executable_ext(name: *const u8, absolute: *mut *mut u8) -> bool {
-    unsafe extern "C" {
-        fn copy_option_part(
-            part: *mut *mut u8,
-            out: *mut u8,
-            max: usize,
-            separators: *const u8,
-        ) -> usize;
-        fn mb_strnicmp(left: *const u8, right: *const u8, len: usize) -> i32;
-    }
     unsafe {
         let h = &reovim_fs_executable_settings;
         let unix_shell =
@@ -196,11 +222,12 @@ unsafe extern "C" fn reovim_is_executable_ext(name: *const u8, absolute: *mut *m
                 continue;
             }
             let previous = extension;
-            let n = copy_option_part(
+            let n = reovim_copy_option_part(
                 &mut extension,
                 h.scratch.add(used),
                 h.scratch_size - used,
-                h.separators,
+                h.separators.cast_mut(),
+                &raw const reovim_option_host,
             );
             if n != 0 {
                 let matches = suffix
@@ -243,7 +270,7 @@ unsafe extern "C" fn reovim_is_executable_in_path(name: *const u8, absolute: *mu
             .any(|dir| {
                 buf[..dir.len()].copy_from_slice(dir);
                 buf[dir.len()] = 0;
-                append_path(buf.as_mut_ptr(), name, buf.len());
+                native_paths().append(buf.as_mut_ptr(), name, buf.len());
                 reovim_is_executable_ext(buf.as_ptr(), absolute)
             });
         xfree(env.cast());

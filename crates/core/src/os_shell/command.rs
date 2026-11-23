@@ -6,12 +6,19 @@ use super::{
 };
 use crate::{
     allocation::{xfree, xmalloc},
+    command::{
+        substitution::reovim_filter_command,
+        write_commands::{WriteHost, reovim_write_secure},
+    },
     decoration::NativeVec,
+    fileio::temp_host,
     filesystem::{operations::reovim_os_remove, reovim_os_fopen},
     message::{self, Host},
     os_signal::{reovim_signal_accept_deadly, reovim_signal_reject_deadly},
     profile::{ProfileHost, reovim_profile_child_enter, reovim_profile_child_exit},
+    quickfix::dummy::substitution_host,
     ui,
+    value::expression::evaluator::vars::reovim_vars_set_number,
 };
 use core::{
     ffi::{CStr, c_long, c_void},
@@ -36,6 +43,7 @@ pub(super) const READBIN: &CStr = c"rb";
 unsafe extern "C" {
     pub(super) static reovim_message_core_host: Host;
     static reovim_profile_host: ProfileHost;
+    static reovim_write_host: WriteHost;
     static mut State: i32;
     static mut emsg_silent: i32;
     static mut p_verbose: i64;
@@ -48,14 +56,16 @@ unsafe extern "C" {
     pub(super) static e_cant_read_file_str: u8;
     pub(crate) fn reovim_text_gettext(message: *const u8) -> *const u8;
     fn tag_freematch();
-    fn set_vim_var_nr(idx: i32, val: i64);
-    pub(super) fn check_secure() -> bool;
-    pub(super) fn vim_tempname() -> *mut u8;
-    fn make_filter_cmd(cmd: *mut u8, input: *mut u8, out: *mut u8, do_in: bool) -> *mut u8;
     pub(super) fn fseek(f: *mut c_void, offset: c_long, whence: i32) -> i32;
     pub(super) fn ftell(f: *mut c_void) -> c_long;
     pub(super) fn fread(out: *mut c_void, size: usize, num: usize, f: *mut c_void) -> usize;
     pub(super) fn fclose(f: *mut c_void) -> i32;
+}
+pub(super) unsafe fn check_secure() -> bool {
+    unsafe { reovim_write_secure(&raw const reovim_write_host) }
+}
+pub(super) unsafe fn vim_tempname() -> *mut u8 {
+    unsafe { (*temp_host()).tempname() }
 }
 pub(super) unsafe fn free(p: *mut u8) {
     unsafe {
@@ -143,7 +153,7 @@ pub(crate) unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extr
             tag_freematch();
             reovim_os_call_shell(cmd, flags, extra)
         };
-        set_vim_var_nr(VV_SHELL_ERROR, i64::from(code));
+        reovim_vars_set_number(VV_SHELL_ERROR, i64::from(code), msg.vars);
         if do_profiling == PROF_YES {
             reovim_profile_child_exit(&mut time, &raw const reovim_profile_host);
         }
@@ -209,7 +219,7 @@ pub(crate) unsafe extern "C" fn reovim_get_cmd_output(
             message::emsg(reovim_text_gettext(&raw const e_notmp));
             return ptr::null_mut();
         }
-        let command = make_filter_cmd(cmd, input, temp, false);
+        let command = reovim_filter_command(cmd, input, temp, false, substitution_host());
         no_check_timestamps += 1;
         reovim_call_shell(
             command,

@@ -1,5 +1,7 @@
 //! Editor signal watchers, autocommands and ordered swap preservation.
+use crate::command::{buffer_commands::reovim_cmd_autowrite_all, write_commands::WriteHost};
 use crate::event::{
+    lifecycle::leave::reovim_preserve_exit,
     runtime::native_host,
     watchers::{
         reovim_event_signal_signal_watcher_close as close,
@@ -8,6 +10,7 @@ use crate::event::{
         reovim_event_signal_signal_watcher_stop as stop,
     },
 };
+use crate::value::expression::evaluator::vars::{VarRuntimeHost, reovim_vars_set_number};
 use core::{
     ffi::{CStr, c_char, c_void},
     ptr,
@@ -37,14 +40,13 @@ struct Config {
 }
 unsafe extern "C" {
     static reovim_os_signal_config: Config;
+    static reovim_var_runtime_host: VarRuntimeHost;
+    static reovim_write_host: WriteHost;
     static mut main_loop: c_void;
     static mut curbuf: *mut c_void;
     static mut v_dying: i32;
     static mut p_awa: i32;
     fn snprintf(buf: *mut u8, cap: usize, fmt: *const u8, ...) -> i32;
-    fn set_vim_var_nr(idx: i32, val: i64);
-    fn autowrite_all();
-    fn preserve_exit(msg: *const c_char) -> !;
 }
 const PIPE: usize = 0;
 const HUP: usize = 1;
@@ -145,7 +147,7 @@ extern "C" fn reovim_signal_name(signum: i32) -> *const c_char {
 unsafe extern "C" fn reovim_deadly_signal(signum: i32) -> ! {
     unsafe {
         let c = &reovim_os_signal_config;
-        set_vim_var_nr(c.vv_dying, 1);
+        reovim_vars_set_number(c.vv_dying, 1, &raw const reovim_var_runtime_host);
         v_dying = 1;
         let name = reovim_signal_name(signum);
         (c.log_deadly)(signum, name);
@@ -156,9 +158,9 @@ unsafe extern "C" fn reovim_deadly_signal(signum: i32) -> ! {
             name,
         );
         if p_awa != 0 && signum != c.signals[INT].number && signum != c.signals[TERM].number {
-            autowrite_all();
+            reovim_cmd_autowrite_all(reovim_write_host.buffers);
         }
-        preserve_exit(c.io_buf.cast())
+        reovim_preserve_exit(c.io_buf.cast())
     }
 }
 #[unsafe(no_mangle)]
@@ -175,7 +177,7 @@ unsafe extern "C" fn reovim_on_signal(_watcher: *mut c_void, signum: i32, _data:
             Some(PIPE) => {}
             Some(TSTP) => {
                 if p_awa != 0 {
-                    autowrite_all();
+                    reovim_cmd_autowrite_all(reovim_write_host.buffers);
                 }
             }
             Some(k @ (HUP | INT | TERM | QUIT)) => {

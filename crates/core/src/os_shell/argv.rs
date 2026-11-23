@@ -2,7 +2,7 @@
 use crate::{
     allocation::{xcalloc, xfree, xmalloc, xstrdup},
     text::{length, reovim_text_skipwhite, reovim_text_strlcat},
-    text_unicode::reovim_text_unquote,
+    text_unicode::{escape_text, reovim_text_unquote},
 };
 use core::{
     ffi::{CStr, c_char},
@@ -14,7 +14,6 @@ unsafe extern "C" {
     static mut p_shcf: *mut u8;
     static mut p_sxq: *mut u8;
     static mut p_sxe: *mut u8;
-    fn vim_strsave_escaped_ext(s: *const u8, esc: *const u8, cc: c_char, bsl: bool) -> *mut u8;
 }
 unsafe extern "C" fn alloc(size: usize) -> *mut u8 {
     unsafe { xmalloc(size).cast() }
@@ -55,7 +54,7 @@ unsafe extern "C" fn reovim_shell_xescape_xquote(cmd: *const u8) -> *mut u8 {
             return xstrdup(cmd);
         }
         let text = if quote == b"(" && *p_sxe != 0 {
-            vim_strsave_escaped_ext(cmd, p_sxe, b'^' as c_char, false)
+            escape_text(cmd, p_sxe, b'^' as c_char, false)
         } else {
             cmd.cast_mut()
         };

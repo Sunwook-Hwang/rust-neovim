@@ -1,15 +1,13 @@
 //! Shell-link resolution and reparse-point detection.
 use crate::allocation::xfree;
+use crate::value::mbyte::{utf8_to_utf16, utf16_to_utf8};
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
 
 unsafe extern "C" {
-    fn utf8_to_utf16(path: *const u8, len: i32, wide: *mut *mut u16) -> i32;
-    fn utf16_to_utf8(wide: *const u16, len: i32, path: *mut *mut u8) -> i32;
     fn isalpha(value: i32) -> i32;
-
 }
 
 #[repr(C)]

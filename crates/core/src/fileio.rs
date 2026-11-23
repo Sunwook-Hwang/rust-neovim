@@ -2,6 +2,8 @@
 mod encoding;
 mod messages;
 mod names;
+#[cfg(windows)]
+pub(crate) use names::reovim_fileio_forward_slash;
 pub(crate) mod patterns;
 mod read;
 mod read_block;

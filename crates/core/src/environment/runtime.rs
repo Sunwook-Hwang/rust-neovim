@@ -5,8 +5,10 @@ use super::access::{
 };
 use crate::allocation::{xfree, xmalloc, xmemdupz, xstrdup};
 use crate::filesystem::reovim_os_isdir as os_isdir;
-use crate::paths::{after_pathsep, path_tail, path_tail_with_sep};
+use crate::message::{Host as MessageHost, reovim_internal_error};
+use crate::paths::{after_pathsep, native_paths, path_tail, path_tail_with_sep};
 use crate::text::{length, reovim_text_strlcpy};
+use crate::value::expression::evaluator::vars::reovim_vars_get_string;
 use core::{ffi::CStr, ptr};
 
 #[repr(C)]
@@ -17,15 +19,10 @@ struct RuntimePaths {
 }
 unsafe extern "C" {
     static reovim_env_runtime_paths: RuntimePaths;
+    static reovim_message_core_host: MessageHost;
     static default_vim_dir: *mut u8;
     static default_vimruntime_dir: *mut u8;
     static p_hf: *mut u8;
-    fn get_vim_var_str(index: i32) -> *mut u8;
-    fn concat_fnames(a: *const u8, b: *const u8, sep: bool) -> *mut u8;
-    fn path_is_absolute(path: *const u8) -> bool;
-    fn path_fnamencmp(left: *const u8, right: *const u8, len: usize) -> i32;
-    fn append_path(path: *mut u8, suffix: *const u8, maxlen: usize) -> i32;
-    fn internal_error(where_: *const u8);
 }
 
 #[unsafe(no_mangle)]
@@ -34,7 +31,7 @@ unsafe extern "C" fn reovim_vim_runtime_dir(dir: *const u8) -> *mut u8 {
         if dir.is_null() || *dir == 0 {
             return ptr::null_mut();
         }
-        let path = concat_fnames(dir, reovim_env_runtime_paths.runtime_name, true);
+        let path = native_paths().concat_fnames(dir, reovim_env_runtime_paths.runtime_name);
         if os_isdir(path) {
             return path;
         }
@@ -49,7 +46,8 @@ unsafe extern "C" fn reovim_remove_tail(path: *mut u8, end: *mut u8, dir: *const
         let len = length(dir);
         if end.offset_from_unsigned(path) > len {
             let start = end.sub(len + 1);
-            if path_fnamencmp(start, dir, len) == 0 && (start == path || after_pathsep(path, start))
+            if native_paths().fnamencmp(start, dir, len) == 0
+                && (start == path || after_pathsep(path, start))
             {
                 return start;
             }
@@ -62,7 +60,11 @@ unsafe extern "C" fn reovim_remove_tail(path: *mut u8, end: *mut u8, dir: *const
 pub(crate) unsafe extern "C" fn reovim_vim_get_prefix_from_exepath(out: *mut u8) {
     unsafe {
         let paths = &reovim_env_runtime_paths;
-        reovim_text_strlcpy(out, get_vim_var_str(paths.progpath_index), paths.path_size);
+        reovim_text_strlcpy(
+            out,
+            reovim_vars_get_string(paths.progpath_index, reovim_message_core_host.vars),
+            paths.path_size,
+        );
         *path_tail_with_sep(out) = 0;
         *path_tail(out) = 0;
     }
@@ -78,7 +80,7 @@ unsafe fn installed_path(runtime: bool) -> *mut u8 {
         } else {
             exe = vec![0; paths.path_size];
             reovim_vim_get_prefix_from_exepath(exe.as_mut_ptr());
-            if append_path(
+            if native_paths().append(
                 exe.as_mut_ptr(),
                 c"share/nvim/runtime/".as_ptr().cast(),
                 paths.path_size,
@@ -110,7 +112,13 @@ unsafe fn installed_path(runtime: bool) -> *mut u8 {
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
     unsafe {
-        debug_assert_ne!(*get_vim_var_str(reovim_env_runtime_paths.progpath_index), 0);
+        debug_assert_ne!(
+            *reovim_vars_get_string(
+                reovim_env_runtime_paths.progpath_index,
+                reovim_message_core_host.vars,
+            ),
+            0
+        );
         let key = CStr::from_ptr(name.cast());
         #[cfg(windows)]
         if key == c"HOME" {
@@ -169,8 +177,11 @@ unsafe extern "C" fn reovim_os_setenv_append_path(
     sep: u8,
 ) -> bool {
     unsafe {
-        if !path_is_absolute(name) {
-            internal_error(c"os_setenv_append_path()".as_ptr().cast());
+        if !native_paths().is_absolute(name) {
+            reovim_internal_error(
+                c"os_setenv_append_path()".as_ptr().cast(),
+                &raw const reovim_message_core_host,
+            );
             return false;
         }
         let dirlen = path_tail_with_sep(name.cast_mut()).offset_from_unsigned(name);

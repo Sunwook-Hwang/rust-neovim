@@ -1184,6 +1184,97 @@ pub unsafe extern "C" fn reovim_utf8_to_utf16(
         0
     }
 }
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn MultiByteToWideChar(
+        code_page: u32,
+        flags: u32,
+        multi_byte_str: *const u8,
+        cb_multi_byte: i32,
+        wide_char_str: *mut u16,
+        cch_wide_char: i32,
+    ) -> i32;
+    fn WideCharToMultiByte(
+        code_page: u32,
+        flags: u32,
+        wide_char_str: *const u16,
+        cch_wide_char: i32,
+        multi_byte_str: *mut u8,
+        cb_multi_byte: i32,
+        default_char: *const u8,
+        used_default_char: *mut i32,
+    ) -> i32;
+    fn GetLastError() -> u32;
+}
+
+#[cfg(windows)]
+const CP_UTF8: u32 = 65001;
+
+#[cfg(windows)]
+unsafe extern "C" fn windows_wide_to_bytes(
+    input: *const u16,
+    length: i32,
+    output: *mut u8,
+    capacity: i32,
+) -> i32 {
+    unsafe {
+        WideCharToMultiByte(
+            CP_UTF8,
+            0,
+            input,
+            length,
+            output,
+            capacity,
+            ptr::null(),
+            ptr::null_mut(),
+        )
+    }
+}
+
+#[cfg(windows)]
+unsafe extern "C" fn windows_bytes_to_wide(
+    input: *const u8,
+    length: i32,
+    output: *mut u16,
+    capacity: i32,
+) -> i32 {
+    unsafe { MultiByteToWideChar(CP_UTF8, 0, input, length, output, capacity) }
+}
+
+#[cfg(windows)]
+unsafe extern "C" fn windows_conversion_error() -> i32 {
+    unsafe { crate::filesystem::translate_sys_error(GetLastError() as i32) }
+}
+
+#[cfg(windows)]
+pub(crate) unsafe fn utf16_to_utf8(input: *const u16, length: i32, output: *mut *mut u8) -> i32 {
+    unsafe {
+        reovim_utf16_to_utf8(
+            input,
+            length,
+            output,
+            windows_wide_to_bytes,
+            windows_conversion_error,
+            crate::allocation::host(),
+        )
+    }
+}
+
+#[cfg(windows)]
+pub(crate) unsafe fn utf8_to_utf16(input: *const u8, length: i32, output: *mut *mut u16) -> i32 {
+    unsafe {
+        reovim_utf8_to_utf16(
+            input,
+            length,
+            output,
+            windows_bytes_to_wide,
+            windows_conversion_error,
+            crate::allocation::host(),
+        )
+    }
+}
 /// # Safety
 /// Both strings and native comparison/decomposition callbacks are valid.
 #[unsafe(no_mangle)]

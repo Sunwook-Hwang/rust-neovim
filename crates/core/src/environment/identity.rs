@@ -26,9 +26,6 @@ unsafe fn windows_hostname(dst: *mut u8, capacity: usize, wide: *mut u16, wide_s
         fn GetComputerNameW(buf: *mut u16, size: *mut u32) -> i32;
         fn GetLastError() -> u32;
     }
-    unsafe extern "C" {
-        fn utf16_to_utf8(s: *const u16, len: i32, out: *mut *mut u8) -> i32;
-    }
     unsafe {
         let mut size = wide_size as u32;
         if GetComputerNameW(wide, &mut size) == 0 {
@@ -41,7 +38,7 @@ unsafe fn windows_hostname(dst: *mut u8, capacity: usize, wide: *mut u16, wide_s
         }
         *wide.add(size as usize) = 0;
         let mut utf8 = core::ptr::null_mut();
-        let status = utf16_to_utf8(wide, -1, &mut utf8);
+        let status = crate::value::mbyte::utf16_to_utf8(wide, -1, &mut utf8);
         if status != 0 {
             crate::message::semsg_bytes(format!("utf16_to_utf8 failed: {status}").as_bytes());
             return;

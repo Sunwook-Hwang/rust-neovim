@@ -5,7 +5,9 @@ use crate::allocation::{xfree, xmalloc, xstrdup};
 use crate::filesystem::operations::{
     reovim_os_dirname as os_dirname, reovim_os_realpath as os_realpath,
 };
-use crate::paths::{is_pathsep, path_tail};
+use crate::paths::{is_pathsep, native_paths, path_tail};
+#[cfg(windows)]
+use crate::text::reovim_text_strlcat;
 use crate::text::{length, reovim_text_skipwhite, reovim_text_strlcpy};
 use core::ptr;
 
@@ -31,7 +33,6 @@ unsafe extern "C" {
         buf: *mut *mut u8,
         len: *mut usize,
     ) -> i32;
-    fn path_fnamencmp(left: *const u8, right: *const u8, len: usize) -> i32;
 }
 
 #[unsafe(no_mangle)]
@@ -63,9 +64,6 @@ unsafe extern "C" fn reovim_os_uv_homedir() -> *mut u8 {
 
 #[cfg(windows)]
 unsafe fn windows_home(mut home: *mut u8, b: &Buffers) -> *mut u8 {
-    unsafe extern "C" {
-        fn vim_snprintf(dst: *mut u8, size: usize, fmt: *const u8, ...) -> i32;
-    }
     unsafe {
         if home.is_null() {
             let drive = reovim_os_getenv(c"HOMEDRIVE".as_ptr().cast());
@@ -76,7 +74,8 @@ unsafe fn windows_home(mut home: *mut u8, b: &Buffers) -> *mut u8 {
                 path
             };
             if !drive.is_null() && length(drive) + length(suffix) < b.path_size {
-                vim_snprintf(b.os, b.path_size, c"%s%s".as_ptr().cast(), drive, suffix);
+                reovim_text_strlcpy(b.os, drive, b.path_size);
+                reovim_text_strlcat(b.os, suffix, b.path_size);
                 if *b.os != 0 {
                     home = b.os;
                 }
@@ -90,23 +89,13 @@ unsafe fn windows_home(mut home: *mut u8, b: &Buffers) -> *mut u8 {
         if !home.is_null() && *home == b'%' {
             let end = super::strchr(home.add(1), i32::from(b'%'));
             if !end.is_null() {
-                vim_snprintf(
-                    b.os,
-                    end.offset_from_unsigned(home),
-                    c"%s".as_ptr().cast(),
-                    home.add(1),
-                );
+                reovim_text_strlcpy(b.os, home.add(1), end.offset_from_unsigned(home));
                 home = ptr::null_mut();
                 let expanded = reovim_os_getenv(b.os);
                 if !expanded.is_null() {
                     if *expanded != 0 && length(expanded) + length(end) < b.path_size {
-                        vim_snprintf(
-                            b.os,
-                            b.path_size,
-                            c"%s%s".as_ptr().cast(),
-                            expanded,
-                            end.add(1),
-                        );
+                        reovim_text_strlcpy(b.os, expanded, b.path_size);
+                        reovim_text_strlcat(b.os, end.add(1), b.path_size);
                         home = b.os;
                     }
                     xfree(expanded.cast());
@@ -224,7 +213,7 @@ pub(crate) unsafe extern "C" fn reovim_home_replace(
         let limit = capacity.saturating_sub(1);
         while *src != 0 && written < limit {
             for (home, len) in homes {
-                if len == 0 || path_fnamencmp(src, home, len) != 0 {
+                if len == 0 || native_paths().fnamencmp(src, home, len) != 0 {
                     continue;
                 }
                 let end = *src.add(len);

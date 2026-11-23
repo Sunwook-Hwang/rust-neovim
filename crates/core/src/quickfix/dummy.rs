@@ -261,6 +261,9 @@ export!(reovim_qf_dummy_free_all,free_all,()->());
 unsafe extern "C" {
     static reovim_quickfix_dummy_host: DummyHost;
 }
+pub(crate) unsafe fn substitution_host() -> *const crate::command::substitution::SubstitutionHost {
+    unsafe { (*reovim_quickfix_dummy_host.shell).substitution }
+}
 
 pub(crate) unsafe fn host() -> *const DummyHost {
     &raw const reovim_quickfix_dummy_host

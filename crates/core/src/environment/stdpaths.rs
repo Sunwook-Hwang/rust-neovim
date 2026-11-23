@@ -3,6 +3,8 @@ use super::{access, expand};
 #[cfg(not(windows))]
 use crate::allocation::xstrdup;
 use crate::allocation::{xfree, xmemdupz, xrealloc};
+use crate::fileio::temp_host;
+use crate::paths::native_paths;
 use crate::text::{length, reovim_text_memsub, reovim_text_strlcpy};
 use core::{ffi::CStr, ptr, slice};
 
@@ -73,12 +75,47 @@ const XDG_DEFAULTS: [Option<&CStr>; 7] = [
 unsafe extern "C" {
     static mut NameBuff: [u8; NAME_BUFF_SIZE];
     static mut IObuff: [u8; IO_BUFF_SIZE];
-    fn path_is_absolute(name: *const u8) -> bool;
-    fn path_fnamecmp(left: *const u8, right: *const u8) -> i32;
-    fn vim_gettempdir() -> *mut u8;
-    fn concat_fnames_realloc(base: *mut u8, tail: *const u8, sep: bool) -> *mut u8;
     #[cfg(windows)]
-    fn slash_adjust(name: *mut u8);
+    static mut p_ssl: i32;
+}
+
+unsafe fn concat_fnames_realloc(first: *mut u8, second: *const u8) -> *mut u8 {
+    unsafe {
+        let paths = native_paths();
+        let (len1, len2) = (length(first), length(second));
+        let dest: *mut u8 = xrealloc(first.cast(), len1 + len2 + 3).cast();
+        let mut end = dest.add(len1);
+        if len1 != 0 && !paths.after_separator(dest, end) {
+            *end = paths.separator_byte();
+            end = end.add(1);
+        }
+        ptr::copy(second, end, len2 + 1);
+        dest
+    }
+}
+
+#[cfg(windows)]
+unsafe fn slash_adjust(path: *mut u8) {
+    unsafe {
+        let len = length(path);
+        if crate::paths::reovim_path_with_url(path) != 0
+            || (*path == b'`' && len > 2 && *path.add(len - 1) == b'`')
+        {
+            return;
+        }
+        let (normal, opposite) = if p_ssl != 0 {
+            (b'/', b'\\')
+        } else {
+            (b'\\', b'/')
+        };
+        let mut p = path;
+        while *p != 0 {
+            if *p == opposite {
+                *p = normal;
+            }
+            p = p.add(1);
+        }
+    }
 }
 
 pub(crate) unsafe fn store_display_name(name: &[u8]) {
@@ -110,7 +147,7 @@ unsafe extern "C" fn reovim_appname_is_valid() -> bool {
     unsafe {
         let name = reovim_get_appname(false);
         let bytes = CStr::from_ptr(name.cast()).to_bytes();
-        !path_is_absolute(name)
+        !native_paths().is_absolute(name)
             && !matches!(bytes, b"/" | b"\\" | b"." | b"..")
             && !bytes.windows(3).any(|s| {
                 matches!(s, b"/.." | b"../") || cfg!(windows) && matches!(s, b"\\.." | b"..\\")
@@ -131,7 +168,7 @@ unsafe extern "C" fn reovim_xdg_remove_duplicate(list: *mut u8, sep: *const u8) 
         for path in bytes.split_inclusive(|&b| b == 0).filter(|p| p.len() > 1) {
             if !paths
                 .iter()
-                .any(|p| path_fnamecmp(p.as_ptr(), path.as_ptr()) == 0)
+                .any(|p| native_paths().fnamecmp(p.as_ptr(), path.as_ptr()) == 0)
             {
                 paths.push(path);
             }
@@ -172,7 +209,7 @@ pub(crate) unsafe extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mu
                 value =
                     expand::reovim_expand_env_save(fallback.as_ptr().cast(), NAME_BUFF_SIZE as i32);
             } else if index == RUNTIME {
-                let mut temp = vim_gettempdir();
+                let mut temp = (*temp_host()).get();
                 if temp.is_null() {
                     temp = c"/tmp/".as_ptr().cast_mut().cast();
                 }
@@ -211,7 +248,7 @@ pub(crate) unsafe extern "C" fn reovim_get_xdg_home(index: usize) -> *mut u8 {
         ptr::copy_nonoverlapping(app, buf, app_size);
         ptr::copy_nonoverlapping(suffix.as_ptr(), buf.add(app_size), suffix.len());
         *buf.add(total) = 0;
-        let result = concat_fnames_realloc(dir, buf, true);
+        let result = concat_fnames_realloc(dir, buf);
         #[cfg(windows)]
         slash_adjust(result);
         result
@@ -219,7 +256,7 @@ pub(crate) unsafe extern "C" fn reovim_get_xdg_home(index: usize) -> *mut u8 {
 }
 
 unsafe fn user_subpath(index: usize, name: *const u8) -> *mut u8 {
-    unsafe { concat_fnames_realloc(reovim_get_xdg_home(index), name, true) }
+    unsafe { concat_fnames_realloc(reovim_get_xdg_home(index), name) }
 }
 
 unsafe extern "C" fn reovim_stdpaths_user_cache_subpath(name: *const u8) -> *mut u8 {

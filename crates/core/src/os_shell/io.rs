@@ -3,9 +3,11 @@ use crate::{
     allocation::xrealloc,
     decoration::NativeVec,
     event::{stream, stream_host},
+    format::output::reovim_vsnprintf_typval,
+    message::{Host as MessageHost, reovim_msg_schedule_semsg},
     storage::memline,
     ui::{UiHost, reovim_ui_flush},
-    value::window,
+    value::{Payload, Value, window},
 };
 use core::{ffi::c_void, ptr};
 
@@ -21,8 +23,8 @@ unsafe extern "C" {
     static reovim_memline_host: memline::Host;
     static reovim_ui_host: UiHost;
     static reovim_stream_host: stream_host::Host;
+    static reovim_message_core_host: MessageHost;
     fn uv_err_name(status: i32) -> *const u8;
-    fn msg_schedule_semsg(fmt: *const u8, ...);
 }
 
 pub(super) unsafe extern "C" fn reovim_system_data_cb(
@@ -136,7 +138,30 @@ pub(super) unsafe extern "C" fn reovim_shell_write_cb(
 ) {
     unsafe {
         if status != 0 {
-            msg_schedule_semsg(error, uv_err_name(status));
+            let msg = &reovim_message_core_host;
+            let mut args = [
+                Value {
+                    kind: 2,
+                    lock: 0,
+                    data: Payload {
+                        string: uv_err_name(status).cast_mut(),
+                    },
+                },
+                Value {
+                    kind: 0,
+                    lock: 0,
+                    data: Payload { number: 0 },
+                },
+            ];
+            reovim_vsnprintf_typval(
+                msg.io_buffer,
+                msg.io_capacity,
+                error,
+                ptr::null_mut(),
+                args.as_mut_ptr(),
+                msg.formatter,
+            );
+            reovim_msg_schedule_semsg(msg);
         }
         stream::reovim_event_stream_stream_may_close(stream, &raw const reovim_stream_host);
     }

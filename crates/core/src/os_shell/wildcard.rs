@@ -7,7 +7,8 @@ use crate::{
     message,
     os_time::reovim_os_delay,
     paths::{add_pathsep, path_tail, reovim_path_wild},
-    text::reovim_text_halve,
+    text::halve_with,
+    value::expression::text::reovim_rem_backslash,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -33,10 +34,12 @@ unsafe extern "C" {
     static mut secure: i32;
     static mut cmdline_row: i32;
     static Rows: i32;
-    #[cfg(unix)]
-    fn invocation_path_tail(invocation: *const u8, len: *mut usize) -> *const u8;
-    fn rem_backslash(name: *const u8) -> bool;
     fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;
+}
+
+#[cfg(unix)]
+unsafe extern "C" fn ascii_alpha(c: i32) -> i32 {
+    i32::from((0..=0x7f).contains(&c) && (c as u8).is_ascii_alphabetic())
 }
 
 unsafe fn bytes<'a>(p: *const u8) -> &'a [u8] {
@@ -63,7 +66,9 @@ unsafe extern "C" fn reovim_save_patterns(
         *out = allocate_list(pats.len());
         for (i, &pat) in pats.iter().enumerate() {
             let item = xstrdup(pat);
-            reovim_text_halve(item, rem_backslash);
+            halve_with(item, |p| {
+                reovim_rem_backslash(reovim_message_core_host.text, p)
+            });
             *(*out).add(i) = item;
         }
         *num = count;
@@ -144,7 +149,16 @@ unsafe fn command(pats: &[*mut u8], style: Style, name: &[u8], flags: i32) -> (V
             let fish = {
                 #[cfg(unix)]
                 {
-                    bytes(invocation_path_tail(p_sh, ptr::null_mut())).starts_with(b"fish")
+                    let msg = &reovim_message_core_host;
+                    bytes(crate::paths::reovim_path_invocation(
+                        p_sh,
+                        ptr::null_mut(),
+                        1,
+                        ascii_alpha,
+                        msg.breaks,
+                        *msg.arabic != 0 && *msg.bidi == 0,
+                    ))
+                    .starts_with(b"fish")
                 }
                 #[cfg(not(unix))]
                 {

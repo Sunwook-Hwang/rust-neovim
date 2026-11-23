@@ -1,3 +1,4 @@
+pub(super) use crate::value::mbyte::utf8_to_utf16;
 use crate::{
     allocation::{xfree, xmalloc},
     event::libuv_proc_host,
@@ -5,9 +6,6 @@ use crate::{
 use core::{ffi::c_void, ptr, slice};
 #[path = "quote.rs"]
 mod quote;
-unsafe extern "C" {
-    pub(super) fn utf8_to_utf16(src: *const u8, len: i32, out: *mut *mut u16) -> i32;
-}
 #[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_build_cmd_line(
     argv: *mut *mut u8,

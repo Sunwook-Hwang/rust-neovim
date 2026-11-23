@@ -1,21 +1,44 @@
 //! Expand dollar-prefixed variables and home directories in filenames and option lists.
 use crate::allocation::{xfree, xmalloc};
+use crate::message::Host as MessageHost;
 use crate::paths::{after_pathsep, is_pathsep};
-use crate::text::{length, reovim_text_skipwhite};
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use crate::text::{length, reovim_text_chartab, reovim_text_skipwhite};
+use crate::text_unicode::escape_text;
+use crate::value::expression::evaluator::reovim_skip_expr;
+use core::{ffi::CStr, ptr};
+
+const CT_ID_CHAR: u32 = 0x20;
+#[cfg(unix)]
+const CT_FNAME_CHAR: u32 = 0x40;
 
 #[unsafe(no_mangle)]
 pub(super) static mut reovim_env_homedir: *mut u8 = ptr::null_mut();
 
 unsafe extern "C" {
-    fn skip_expr(src: *mut *mut u8, evalarg: *mut c_void) -> i32;
-    fn vim_isIDc(c: i32) -> bool;
-    fn vim_strsave_escaped(text: *const u8, escape: *const u8) -> *mut u8;
-    #[cfg(unix)]
-    fn vim_isfilec(c: i32) -> bool;
+    static reovim_message_core_host: MessageHost;
+}
+
+unsafe fn vim_is_id_c(c: i32) -> bool {
+    unsafe {
+        reovim_text_chartab(
+            c,
+            (*reovim_message_core_host.text).chartab,
+            CT_ID_CHAR,
+            false,
+        )
+    }
+}
+
+#[cfg(unix)]
+unsafe fn vim_is_file_c(c: i32) -> bool {
+    unsafe {
+        reovim_text_chartab(
+            c,
+            (*reovim_message_core_host.text).chartab,
+            CT_FNAME_CHAR,
+            true,
+        )
+    }
 }
 
 // A lone tilde borrows the cached home. Lookups and adjusted/escaped copies use the editor allocator.
@@ -40,7 +63,7 @@ unsafe fn lookup(src: &[u8], dst: *mut u8, max_name: usize) -> Option<(Value, us
     unsafe {
         if src[0] == b'$' {
             let brace = cfg!(unix) && src[1] == b'{';
-            let enclosed = brace && !vim_isIDc(i32::from(b'{'));
+            let enclosed = brace && !vim_is_id_c(i32::from(b'{'));
             let start = if enclosed { 2 } else { 1 };
             let len = src[start..]
                 .iter()
@@ -50,7 +73,7 @@ unsafe fn lookup(src: &[u8], dst: *mut u8, max_name: usize) -> Option<(Value, us
                         && if enclosed {
                             b != b'}'
                         } else {
-                            vim_isIDc(i32::from(b))
+                            vim_is_id_c(i32::from(b))
                         }
                 })
                 .count();
@@ -78,7 +101,9 @@ unsafe fn lookup(src: &[u8], dst: *mut u8, max_name: usize) -> Option<(Value, us
             let len = src
                 .iter()
                 .take(max_name)
-                .take_while(|&&b| b != 0 && vim_isfilec(i32::from(b)) && !is_pathsep(i32::from(b)))
+                .take_while(|&&b| {
+                    b != 0 && vim_is_file_c(i32::from(b)) && !is_pathsep(i32::from(b))
+                })
                 .count();
             ptr::copy_nonoverlapping(src.as_ptr(), dst, len);
             *dst.add(len) = 0;
@@ -102,12 +127,11 @@ unsafe fn substitute(src: &[u8], dst: *mut u8, room: usize, esc: bool) -> Option
         #[cfg(windows)]
         {
             unsafe extern "C" {
-                static p_ssl: i32;
-                fn forward_slash(path: *mut u8);
+                static mut p_ssl: i32;
             }
             if p_ssl != 0 && !super::strchr(value.text, i32::from(b'\\')).is_null() {
                 value = Value::allocated(crate::allocation::xstrdup(value.text));
-                forward_slash(value.text);
+                crate::fileio::reovim_fileio_forward_slash(value.text);
             }
         }
         if esc
@@ -116,7 +140,12 @@ unsafe fn substitute(src: &[u8], dst: *mut u8, room: usize, esc: bool) -> Option
                 .iter()
                 .any(|&b| b == b' ' || b == b'\t')
         {
-            value = Value::allocated(vim_strsave_escaped(value.text, c" \t".as_ptr().cast()));
+            value = Value::allocated(escape_text(
+                value.text,
+                c" \t".as_ptr().cast(),
+                b'\\' as _,
+                false,
+            ));
         }
         let len = length(value.text);
         // The pinned expansion reserves an extra byte beyond the terminating NUL.
@@ -156,7 +185,11 @@ unsafe extern "C" fn reovim_expand_env_esc(
             let room = limit - written;
             if src.starts_with(b"`=") {
                 let mut end = src.as_ptr().add(2).cast_mut();
-                skip_expr(&mut end, ptr::null_mut());
+                reovim_skip_expr(
+                    reovim_message_core_host.evaluator,
+                    &mut end,
+                    ptr::null_mut(),
+                );
                 let consumed = end.offset_from_unsigned(src.as_ptr()) + usize::from(*end == b'`');
                 let copied = consumed.min(room);
                 ptr::copy_nonoverlapping(src.as_ptr(), out, copied);

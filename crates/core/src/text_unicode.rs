@@ -1054,3 +1054,140 @@ pub unsafe extern "C" fn entry_vim_memcpy_up(dst: *mut u8, src: *const u8, n: us
     // SAFETY: the host supplies the original C inputs.
     unsafe { crate::text::reovim_text_upper(dst, src, n, false) }
 }
+
+unsafe extern "C" {
+    static reovim_message_core_host: crate::message::Host;
+    #[cfg(windows)]
+    fn utf8proc_decompose_char(
+        codepoint: i32,
+        dst: *mut i32,
+        bufsize: isize,
+        options: i32,
+        boundclass: *mut i32,
+    ) -> isize;
+}
+
+unsafe extern "C" fn escape_alloc(size: usize) -> *mut u8 {
+    unsafe { crate::allocation::xmalloc(size).cast() }
+}
+
+unsafe extern "C" fn escape_rem_backslash(p: *const u8) -> bool {
+    unsafe {
+        crate::value::expression::text::reovim_rem_backslash(reovim_message_core_host.text, p)
+    }
+}
+
+/// # Safety
+/// `text` and `esc_chars` are NUL-terminated; the returned allocation uses the editor allocator.
+pub(crate) unsafe fn escape_text(
+    text: *const u8,
+    esc_chars: *const u8,
+    cc: std::ffi::c_char,
+    bsl: bool,
+) -> *mut u8 {
+    unsafe {
+        let msg = &reovim_message_core_host;
+        reovim_text_escape(
+            text,
+            esc_chars,
+            cc,
+            bsl,
+            escape_rem_backslash,
+            msg.breaks,
+            *msg.arabic != 0 && *msg.bidi == 0,
+            escape_alloc,
+        )
+    }
+}
+
+#[cfg(windows)]
+pub(crate) unsafe fn mb_strnicmp(left: *const u8, right: *const u8, len: usize) -> i32 {
+    const UTF8PROC_CASEFOLD: i32 = 1 << 10;
+    unsafe {
+        reovim_text_utf_compare(
+            left,
+            right,
+            len,
+            len,
+            UTF8PROC_CASEFOLD,
+            utf8proc_decompose_char,
+        )
+    }
+}
+
+#[cfg(test)]
+mod wrapper_tests {
+    use super::{reovim_text_escape, reovim_text_utf_compare};
+    use core::ffi::CStr;
+
+    unsafe extern "C" fn no_break(_: i32, _: i32, _: *mut i32) -> bool {
+        false
+    }
+    unsafe extern "C" fn no_rem(_: *const u8) -> bool {
+        false
+    }
+    unsafe extern "C" fn box_alloc(size: usize) -> *mut u8 {
+        let layout = std::alloc::Layout::from_size_align(size.max(1), 1).unwrap();
+        unsafe { std::alloc::alloc(layout) }
+    }
+    unsafe extern "C" fn ascii_fold(
+        codepoint: i32,
+        dst: *mut i32,
+        bufsize: isize,
+        _: i32,
+        _: *mut i32,
+    ) -> isize {
+        if bufsize >= 1 {
+            let folded = if (b'A' as i32..=b'Z' as i32).contains(&codepoint) {
+                codepoint + 32
+            } else {
+                codepoint
+            };
+            unsafe { *dst = folded };
+        }
+        1
+    }
+
+    #[test]
+    fn text_escape_and_utf_compare_direct_paths() {
+        unsafe {
+            let escaped = reovim_text_escape(
+                c"a b\tc".as_ptr().cast(),
+                c" \t".as_ptr().cast(),
+                b'\\' as _,
+                false,
+                no_rem,
+                no_break,
+                false,
+                box_alloc,
+            );
+            let bytes = CStr::from_ptr(escaped.cast()).to_bytes();
+            assert_eq!(bytes, b"a\\ b\\\tc");
+            let layout = std::alloc::Layout::from_size_align(bytes.len() + 1, 1).unwrap();
+            std::alloc::dealloc(escaped, layout);
+
+            assert_eq!(
+                reovim_text_utf_compare(
+                    c".EXE".as_ptr().cast(),
+                    c".exe".as_ptr().cast(),
+                    4,
+                    4,
+                    1 << 10,
+                    ascii_fold,
+                ),
+                0
+            );
+            assert_ne!(
+                reovim_text_utf_compare(
+                    c".CMD".as_ptr().cast(),
+                    c".exe".as_ptr().cast(),
+                    4,
+                    4,
+                    1 << 10,
+                    ascii_fold,
+                ),
+                0
+            );
+        }
+    }
+}

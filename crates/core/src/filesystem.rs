@@ -5,6 +5,8 @@ mod descriptors;
 mod directory;
 #[cfg(unix)]
 pub(crate) use descriptors::reovim_os_set_cloexec;
+#[cfg(windows)]
+pub(crate) use descriptors::translate_sys_error;
 pub(crate) use descriptors::{reovim_fileio_read_eintr, reovim_os_fopen, reovim_os_open};
 mod executable;
 #[cfg(unix)]

@@ -45,6 +45,11 @@ unsafe extern "C" {
     fn _write(fd: i32, buf: *const u8, len: u32) -> i32;
 }
 
+#[cfg(windows)]
+pub(crate) unsafe fn translate_sys_error(error: i32) -> i32 {
+    unsafe { uv_translate_sys_error(error) }
+}
+
 unsafe fn read_once(fd: i32, buf: *mut u8, len: usize) -> isize {
     #[cfg(unix)]
     unsafe {

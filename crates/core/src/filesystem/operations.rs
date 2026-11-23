@@ -1,7 +1,7 @@
 //! Filesystem changes, recursive directory creation, enumeration and canonicalization.
 use super::{Callback, reovim_os_isdir, uv_fs_req_cleanup, with_request};
 use crate::allocation::{xfree, xmalloc, xmemdupz};
-use crate::paths::{full_name_save, is_pathsep, path_tail_with_sep};
+use crate::paths::{full_name_save, is_pathsep, native_paths, path_tail_with_sep};
 use crate::text::{length, reovim_text_strlcpy};
 use core::{ffi::c_void, ptr};
 
@@ -88,8 +88,6 @@ unsafe extern "C" {
     fn uv_fs_realpath(l: *mut c_void, req: *mut c_void, path: *const u8, cb: Callback) -> i32;
     fn uv_fs_get_ptr(req: *const c_void) -> *mut c_void;
     fn uv_fs_get_path(req: *const c_void) -> *const u8;
-    fn get_past_head(path: *const u8) -> *mut u8;
-    fn dir_of_file_exists(path: *mut u8) -> bool;
 }
 
 #[unsafe(no_mangle)]
@@ -156,7 +154,7 @@ pub(crate) unsafe extern "C" fn reovim_os_mkdir_recurse(
     unsafe {
         let len = length(path);
         let dir: *mut u8 = xmemdupz(path.cast(), len).cast();
-        let head = get_past_head(dir);
+        let head = native_paths().past_head(dir);
         let saved = *head;
         let end = dir.add(len);
         let mut cursor = end;
@@ -202,7 +200,7 @@ unsafe extern "C" fn reovim_os_file_mkdir(
     mkdir_error: *const u8,
 ) -> i32 {
     unsafe {
-        if dir_of_file_exists(path) {
+        if native_paths().directory_exists(path) {
             return 0;
         }
         let tail = path_tail_with_sep(path);

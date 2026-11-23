@@ -1,5 +1,6 @@
 //! libuv environment access and Vim's environment-change side effects.
 use crate::allocation::{reovim_xmemcpyz, xfree, xmalloc, xmemdupz};
+pub(super) use crate::text::striequal;
 use core::{ffi::CStr, ptr};
 
 #[repr(C)]
@@ -18,7 +19,6 @@ unsafe extern "C" {
     pub(super) static mut didset_vim: bool;
     pub(super) static mut didset_vimruntime: bool;
     static mut nvim_testing: bool;
-    pub(super) fn striequal(left: *const u8, right: *const u8) -> bool;
     fn uv_os_getenv(name: *const u8, buf: *mut u8, size: *mut usize) -> i32;
     fn uv_os_setenv(name: *const u8, value: *const u8) -> i32;
     fn uv_os_unsetenv(name: *const u8) -> i32;

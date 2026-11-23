@@ -21,7 +21,19 @@ const UI_MESSAGES: i32 = 4;
 unsafe extern "C" {
     static reovim_message_core_host: Host;
     static utf8len_tab_zero: [u8; 256];
-    fn utfc_ptr2len_len(s: *const u8, size: i32) -> i32;
+}
+
+unsafe fn utfc_ptr2len_len(p: *const u8, size: i32) -> i32 {
+    unsafe {
+        if size < 1 || *p == 0 {
+            return 0;
+        }
+        if *p < 0x80 && (size == 1 || *p.add(1) < 0x80) {
+            return 1;
+        }
+        let h = &reovim_message_core_host;
+        crate::grapheme::reovim_cluster_len(p, size, true, h.breaks, *h.arabic != 0 && *h.bidi == 0)
+    }
 }
 const THRESHOLD: usize = 10 * 1024;
 const CHUNK: usize = THRESHOLD / 2;

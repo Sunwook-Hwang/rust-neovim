@@ -1295,3 +1295,45 @@ pub unsafe extern "C" fn reovim_striequal(
             || (!left.is_null() && !right.is_null() && compare(left, right, usize::MAX) == 0)
     }
 }
+
+/// # Safety
+/// Non-NULL pointers are NUL-terminated C strings compared case-insensitively on ASCII bytes.
+pub(crate) unsafe fn striequal(left: *const u8, right: *const u8) -> bool {
+    unsafe {
+        left == right
+            || (!left.is_null()
+                && !right.is_null()
+                && reovim_text_ascii_compare(left, right, usize::MAX) == 0)
+    }
+}
+
+#[cfg(test)]
+mod striequal_tests {
+    use super::striequal;
+    use core::ptr;
+
+    #[test]
+    fn striequal_handles_nulls_case_and_lengths() {
+        unsafe {
+            assert!(striequal(ptr::null(), ptr::null()));
+            assert!(!striequal(ptr::null(), c"HOME".as_ptr().cast()));
+            assert!(!striequal(c"HOME".as_ptr().cast(), ptr::null()));
+            assert!(striequal(
+                c"VimRuntime".as_ptr().cast(),
+                c"VIMRUNTIME".as_ptr().cast()
+            ));
+            assert!(striequal(
+                c"cmd.exe".as_ptr().cast(),
+                c"CMD.EXE".as_ptr().cast()
+            ));
+            assert!(!striequal(
+                c"VIM".as_ptr().cast(),
+                c"VIMRUNTIME".as_ptr().cast()
+            ));
+            assert!(!striequal(
+                c"LANG".as_ptr().cast(),
+                c"LC_ALL".as_ptr().cast()
+            ));
+        }
+    }
+}

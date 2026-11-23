@@ -134,7 +134,7 @@ unsafe fn windows_names(users: *mut GArray) {
         {
             for i in 0..count as usize {
                 let mut name = ptr::null_mut();
-                let status = utf16_to_utf8(*info.add(i), -1, &mut name);
+                let status = crate::value::mbyte::utf16_to_utf8(*info.add(i), -1, &mut name);
                 if status != 0 {
                     crate::message::semsg_bytes(
                         format!("utf16_to_utf8 failed: {status}").as_bytes(),
