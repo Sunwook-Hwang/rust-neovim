@@ -449,7 +449,7 @@ pub unsafe extern "C" fn reovim_ex_syncbind(host: *const NormalCommandHost) {
         let mut top = 1;
         if *slot::<i32>(win(h), 1, h) != 0 {
             top = (h.virtual_topline)(win(h));
-            let mut w = *slot::<*mut c_void>(*(*h.range).tab, 2, h);
+            let mut w = *(*h.range).first_window;
             while !w.is_null() {
                 let b = *slot::<*mut c_void>(w, 3, h);
                 if *slot::<i32>(w, 1, h) != 0 && !b.is_null() {
@@ -461,7 +461,7 @@ pub unsafe extern "C" fn reovim_ex_syncbind(host: *const NormalCommandHost) {
             }
             top = top.max(1);
         }
-        let mut w = *slot::<*mut c_void>(*(*h.range).tab, 2, h);
+        let mut w = *(*h.range).first_window;
         while !w.is_null() {
             if *slot::<i32>(w, 1, h) != 0 {
                 let y = top - (h.virtual_topline)(w);
