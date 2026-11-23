@@ -68,7 +68,17 @@ system!(save_tv_as_string,reovim_system_save_string,(h,tv:*mut Value,length:*mut
    let mut line=1;while line<=(h.lines)(b){*length+=garray::string_len((h.line)(b,line)) as isize+1;line+=1;}
    if *length==0{return ptr::null_mut();}
    let result=(values(h).malloc)(*length as usize+1).cast::<u8>();let mut out=result;let mut line=1;
-   while line<=(h.lines)(b){let mut text=(h.line)(b,line);while *text!=0{*out=if *text==b'\n'{0}else{*text};out=out.add(1);text=text.add(1);}*out=b'\n';out=out.add(1);line+=1;}*out=0;*length=out.offset_from(result);return result;
+   while line <= (h.lines)(b) {
+       let text = (h.line)(b, line);
+       let n = garray::string_len(text);
+       ptr::copy_nonoverlapping(text, out, n);
+       crate::text::reovim_text_memsub(out, b'\n' as _, 0, n);
+       out = out.add(n);
+       *out = b'\n';
+       out = out.add(1);
+       line += 1;
+   }
+   *out=0;*length=out.offset_from(result);return result;
   }
   let list=(*tv).data.list;let mut item=if list.is_null(){ptr::null_mut()}else{(*list).first};
   while !item.is_null(){*length+=garray::string_len(string(h,ptr::addr_of!((*item).value),buf.as_mut_ptr(),false)) as isize+if crlf{2}else{1};item=(*item).next;}
