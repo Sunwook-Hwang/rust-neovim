@@ -1436,7 +1436,7 @@ screen_export!(reovim_update_screen, () -> i32, h, {
         while !win.is_null() { reovim_draw_sep_connectors_win(win, h); win = load(win, w.win_next); }
     }
     end_search(h);
-    if crate::popupmenu::reovim_pum_drawn(h.popup) && *h.must_redraw_popup { crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(*w.current_win, (*h.highlights).core); crate::popupmenu::reovim_pum_redraw(ptr::null_mut(), h.popup); }
+    if crate::popupmenu::reovim_pum_drawn(h.popup) && *h.must_redraw_popup { crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(*w.current_win, (*h.highlights).core); crate::popupmenu::redraw_with_scratch(h.popup); }
     else if (*h.state & 8) != 0 { crate::popupmenu::reovim_pum_check_clear(h.popup); }
     crate::highlight::core::abi::reovim_hlcore_win_check_ns_hl(ptr::null_mut(), (*h.highlights).core);
     win = first(h);

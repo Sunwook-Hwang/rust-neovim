@@ -2277,6 +2277,10 @@ export!(reovim_pum_set_selected, (selected:i32,repeat:i32,scratch:*mut c_void) -
 
 export!(reovim_pum_redraw, (config:*mut c_void) -> (), h, {redraw(h,config)});
 
+pub(crate) unsafe fn redraw_with_scratch(h: *const Host) {
+    unsafe { retired::redraw_with_host(h) }
+}
+
 impl Host {
     #[inline]
     pub(crate) unsafe fn validate_height(&self, a0: *mut c_void) {

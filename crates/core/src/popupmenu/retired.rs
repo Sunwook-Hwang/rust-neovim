@@ -239,6 +239,10 @@ impl<const N: usize> Scratch<N> {
     }
 }
 
+pub(super) unsafe fn redraw_with_host(h: *const Host) {
+    unsafe { super::reovim_pum_redraw(Scratch::<WIN_CONFIG_SIZE>::new().as_ptr(), h) }
+}
+
 // C entry points of the retired `popupmenu.c`, calling the Rust controllers directly.
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
  /// # Safety
