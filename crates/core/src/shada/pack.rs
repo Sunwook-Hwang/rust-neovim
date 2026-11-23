@@ -235,9 +235,9 @@ unsafe fn pack_payload(b: &mut Packer, e: &mut Entry) -> bool {
                 let mut description = b"variable g:".to_vec();
                 description.extend_from_slice(CStr::from_ptr(var.name.cast()).to_bytes_with_nul());
                 if encode_vim_to_msgpack(b, &raw mut var.value, description.as_ptr()) == 0 {
-                    semsg(
-                        (reovim_shada_io.message)(Message::FailedVariable as i32),
-                        var.name,
+                    semsg_fmt(
+                        (reovim_shada_io.message)(Message::FailedVariable as i32).cast(),
+                        &[FormatArg::Str(var.name)],
                     );
                     return false;
                 }

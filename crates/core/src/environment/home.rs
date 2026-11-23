@@ -23,7 +23,6 @@ unsafe extern "C" {
     static reovim_env_home_buffers: Buffers;
     fn uv_os_homedir(buf: *mut u8, size: *mut usize) -> i32;
     fn uv_strerror(status: i32) -> *const u8;
-    fn emsg(msg: *const u8) -> bool;
     fn modify_fname(
         src: *const u8,
         tilde: bool,
@@ -45,15 +44,17 @@ unsafe extern "C" fn reovim_os_uv_homedir() -> *mut u8 {
         if status == 0 && size < b.path_size {
             return b.uv_home;
         }
-        super::access::logmsg(
+        crate::logging::log_fmt(
             b.error_level,
             ptr::null(),
-            c"os_uv_homedir".as_ptr().cast(),
-            line!() as i32,
+            c"os_uv_homedir",
+            line!(),
             true,
-            c"uv_os_homedir() failed %d: %s".as_ptr().cast(),
-            status,
-            uv_strerror(status),
+            format_args!(
+                "uv_os_homedir() failed {}: {}",
+                status,
+                crate::logging::cstr_lossy(uv_strerror(status)),
+            ),
         );
         *b.uv_home = 0;
         ptr::null_mut()
@@ -155,7 +156,7 @@ pub(super) unsafe extern "C" fn reovim_init_homedir() {
 unsafe extern "C" fn reovim_os_homedir() -> *const u8 {
     unsafe {
         if reovim_env_homedir.is_null() {
-            emsg(
+            crate::message::emsg(
                 c"os_homedir failed: homedir not initialized"
                     .as_ptr()
                     .cast(),

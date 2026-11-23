@@ -12,7 +12,6 @@ unsafe extern "C" {
     static mut p_efm: *mut c_char;
     static mut p_menc: *mut c_char;
     fn vim_snprintf(dst: *mut u8, size: usize, fmt: *const u8, ...) -> i32;
-    fn getout(status: c_int) -> !;
     fn os_exit(status: c_int) -> !;
     fn ui_call_error_exit(status: i64);
     fn handle_swap_exists(old: *mut c_void);
@@ -29,7 +28,6 @@ unsafe extern "C" {
     fn open_buffer(stdin: bool, cmd: *mut c_void, flags: c_int) -> c_int;
     fn buf_is_empty(buf: *mut c_void) -> bool;
     fn buflist_new(full: *mut c_char, short: *mut c_char, line: i32, flags: i32) -> *mut u8;
-    fn semsg(fmt: *const c_char, ...) -> bool;
     fn set_curbuf(buf: *mut u8, action: c_int, jumplist: bool);
     fn readfile(
         full: *mut c_char,
@@ -43,16 +41,12 @@ unsafe extern "C" {
     ) -> c_int;
 }
 
-unsafe extern "C-unwind" {
-    fn msg_putchar(c: c_int);
-}
-
 #[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_check_swap_exists_action() {
     unsafe {
         if swap_exists_action == 2 {
             ui_call_error_exit(1);
-            getout(1);
+            super::getout(1);
         }
         handle_swap_exists(ptr::null_mut());
     }
@@ -78,7 +72,7 @@ unsafe extern "C" fn reovim_handle_quickfix(
         }
         vim_snprintf(io, size, c"cfile %s".as_ptr().cast(), p_ef);
         if qf_init(ptr::null_mut(), p_ef, p_efm, 1, io.cast(), p_menc) < 0 {
-            msg_putchar(i32::from(b'\n'));
+            crate::message::msg_putchar(i32::from(b'\n'));
             os_exit(3);
         }
         timing(c"reading errorfile".as_ptr());
@@ -102,7 +96,7 @@ unsafe extern "C" fn reovim_handle_tag(
         timing(c"jumping to tag".as_ptr());
         if swap_exists_did_quit {
             ui_call_error_exit(1);
-            getout(1);
+            super::getout(1);
         }
     }
 }
@@ -124,7 +118,7 @@ unsafe extern "C" fn reovim_read_stdin(fields: *const BufferFields, maxline: i32
         if !(*curbuf.add(fields.full_name).cast::<*mut c_char>()).is_null() {
             let stdin = buflist_new(ptr::null_mut(), ptr::null_mut(), 0, 2);
             if stdin.is_null() {
-                semsg(c"Failed to create buffer for stdin".as_ptr());
+                crate::message::semsg_bytes(b"Failed to create buffer for stdin");
                 return;
             }
             let initial_handle = *curbuf.add(fields.handle).cast::<c_int>();

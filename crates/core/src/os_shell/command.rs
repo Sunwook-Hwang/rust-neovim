@@ -14,7 +14,7 @@ use crate::{
     ui,
 };
 use core::{
-    ffi::{c_char, c_long, c_void},
+    ffi::{c_long, c_void},
     mem, ptr, slice,
 };
 #[repr(C)]
@@ -54,9 +54,6 @@ unsafe extern "C" {
     pub(super) fn check_secure() -> bool;
     pub(super) fn vim_tempname() -> *mut u8;
     fn make_filter_cmd(cmd: *mut u8, input: *mut u8, out: *mut u8, do_in: bool) -> *mut u8;
-    pub(super) fn emsg(msg: *const u8) -> bool;
-    pub(super) fn semsg(fmt: *const c_char, ...) -> bool;
-    fn smsg(hl: i32, fmt: *const u8, ...) -> i32;
     pub(super) fn fseek(f: *mut c_void, offset: c_long, whence: i32) -> i32;
     pub(super) fn ftell(f: *mut c_void) -> c_long;
     pub(super) fn fread(out: *mut c_void, size: usize, num: usize, f: *mut c_void) -> usize;
@@ -125,10 +122,14 @@ pub(super) unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extr
         let msg = &reovim_message_core_host;
         if p_verbose > 3 {
             message::reovim_verbose_enter(msg);
-            smsg(
+            message::smsg_fmt(
                 0,
                 (h.translate)(c"Executing command: \"%s\"".as_ptr().cast()),
-                if cmd.is_null() { p_sh } else { cmd },
+                &[message::FormatArg::Str(if cmd.is_null() {
+                    p_sh
+                } else {
+                    cmd
+                })],
             );
             message::reovim_msg_putchar(10, msg);
             message::reovim_verbose_leave(msg);
@@ -138,7 +139,7 @@ pub(super) unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extr
             reovim_profile_child_enter(&mut time, &raw const reovim_profile_host);
         }
         let code = if *p_sh == 0 {
-            emsg((h.translate)(&raw const e_shellempty));
+            message::emsg((h.translate)(&raw const e_shellempty));
             -1
         } else {
             tag_freematch();
@@ -161,9 +162,9 @@ unsafe fn read_temp(path: *mut u8, ret_len: *mut usize) -> *mut u8 {
             ftell(f)
         };
         if len == -1 || fseek(f, 0, h.seek_start) == -1 {
-            semsg(
-                (h.translate)(&raw const e_cannot_read_from_str_2).cast(),
-                path,
+            message::semsg_fmt(
+                (h.translate)(&raw const e_cannot_read_from_str_2),
+                &[message::FormatArg::Str(path)],
             );
             if !f.is_null() {
                 fclose(f);
@@ -176,7 +177,10 @@ unsafe fn read_temp(path: *mut u8, ret_len: *mut usize) -> *mut u8 {
         fclose(f);
         reovim_os_remove(path);
         if n != len {
-            semsg((h.translate)(&raw const e_cant_read_file_str).cast(), path);
+            message::semsg_fmt(
+                (h.translate)(&raw const e_cant_read_file_str),
+                &[message::FormatArg::Str(path)],
+            );
             free(out);
             return ptr::null_mut();
         }
@@ -207,7 +211,7 @@ pub(crate) unsafe extern "C" fn reovim_get_cmd_output(
         let h = &reovim_shell_command;
         let temp = vim_tempname();
         if temp.is_null() {
-            emsg((h.translate)(&raw const e_notmp));
+            message::emsg((h.translate)(&raw const e_notmp));
             return ptr::null_mut();
         }
         let command = make_filter_cmd(cmd, input, temp, false);

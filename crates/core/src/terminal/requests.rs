@@ -30,16 +30,6 @@ unsafe extern "C" {
     static reovim_terminal_requests: Requests;
     fn has_event(event: i32) -> bool;
     fn set_vim_var_string(index: i32, value: *const u8, len: isize);
-    fn apply_autocmds_group(
-        event: i32,
-        name: *const u8,
-        io: *const u8,
-        force: bool,
-        group: i32,
-        buf: Terminal,
-        eap: Terminal,
-        data: *mut ApiObject,
-    ) -> bool;
     fn hl_add_url(id: i32, url: *const u8) -> i32;
     fn tv_list_alloc(size: isize) -> Terminal;
     fn tv_list_append_string(list: Terminal, bytes: *const u8, len: isize);
@@ -135,7 +125,7 @@ unsafe fn fire(
             },
         };
         write(term, h.refcount, read::<usize>(term, h.refcount) + 1);
-        apply_autocmds_group(
+        crate::autocmd::apply_autocmds_group(
             h.event,
             ptr::null(),
             ptr::null(),

@@ -23,30 +23,23 @@ unsafe extern "C" {
     fn uv_os_setenv(name: *const u8, value: *const u8) -> i32;
     fn uv_os_unsetenv(name: *const u8) -> i32;
     fn uv_err_name(status: i32) -> *const u8;
-    pub(super) fn logmsg(
-        level: i32,
-        context: *const u8,
-        function: *const u8,
-        line: i32,
-        eol: bool,
-        fmt: *const u8,
-        ...
-    ) -> bool;
 }
 
 unsafe fn log_failure(caller: &CStr, operation: &CStr, name: *const u8, status: i32, line: u32) {
     unsafe {
-        logmsg(
+        crate::logging::log_fmt(
             reovim_env_uv.error_level,
             ptr::null(),
-            caller.as_ptr().cast(),
-            line as i32,
+            caller,
+            line,
             true,
-            c"%s(%s) failed: %d %s".as_ptr().cast(),
-            operation.as_ptr(),
-            name,
-            status,
-            uv_err_name(status),
+            format_args!(
+                "{}({}) failed: {} {}",
+                operation.to_string_lossy(),
+                crate::logging::cstr_lossy(name),
+                status,
+                crate::logging::cstr_lossy(uv_err_name(status)),
+            ),
         );
     }
 }

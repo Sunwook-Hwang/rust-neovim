@@ -1,5 +1,5 @@
 //! Query terminal dimensions and adapt the libtermkey driver to the terminal device.
-use super::{Tui, logmsg, read, render::events::reovim_tui_set_size};
+use super::{Tui, read, render::events::reovim_tui_set_size};
 use core::{ffi::CStr, ptr};
 use std::sync::OnceLock;
 
@@ -74,14 +74,16 @@ unsafe fn tui_get_stty_erase(input: Tui) -> [u8; 2] {
         let c = reovim_tui_read_erase(input);
         let bytes = [c.max(0) as u8, 0];
         if c >= 0 && reovim_tui_device.debug && cfg!(unix) {
-            logmsg(
+            crate::logging::log_fmt(
                 1,
                 ptr::null(),
-                c"tui_get_stty_erase".as_ptr().cast(),
-                line!() as i32,
+                c"tui_get_stty_erase",
+                line!(),
                 true,
-                c"stty/termios:erase=%s".as_ptr().cast(),
-                bytes.as_ptr(),
+                format_args!(
+                    "stty/termios:erase={}",
+                    crate::logging::cstr_lossy(bytes.as_ptr()),
+                ),
             );
         }
         bytes
@@ -97,21 +99,20 @@ pub(super) unsafe extern "C" fn reovim_tui_tk_ti_getstr(
     unsafe {
         let erase = ERASE.get_or_init(|| tui_get_stty_erase(input));
         let name = CStr::from_ptr(name.cast()).to_bytes();
-        let fmt = match name {
-            b"key_backspace" => c"libtermkey:kbs=%s",
-            b"key_dc" => c"libtermkey:kdch1=%s",
-            b"key_mouse" => c"libtermkey:kmous=%s",
+        let prefix = match name {
+            b"key_backspace" => "libtermkey:kbs=",
+            b"key_dc" => "libtermkey:kdch1=",
+            b"key_mouse" => "libtermkey:kmous=",
             _ => return value,
         };
         if reovim_tui_device.debug {
-            logmsg(
+            crate::logging::log_fmt(
                 1,
                 ptr::null(),
-                c"tui_tk_ti_getstr".as_ptr().cast(),
-                line!() as i32,
+                c"tui_tk_ti_getstr",
+                line!(),
                 true,
-                fmt.as_ptr().cast(),
-                value,
+                format_args!("{prefix}{}", crate::logging::cstr_lossy(value)),
             );
         }
         match name {

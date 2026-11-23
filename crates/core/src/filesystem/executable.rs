@@ -33,7 +33,6 @@ unsafe extern "C" {
     fn uv_chdir(path: *const u8) -> i32;
     fn verbose_enter();
     fn verbose_leave();
-    fn smsg(hl: i32, fmt: *const u8, ...) -> i32;
     fn ui_call_chdir(path: ApiString);
     #[cfg(windows)]
     static p_sh: *mut u8;
@@ -43,7 +42,16 @@ unsafe extern "C" fn reovim_os_chdir(path: *const u8, verbosity: i64) -> i32 {
     unsafe {
         if verbosity >= 5 {
             verbose_enter();
-            smsg(0, c"chdir(%s)".as_ptr().cast(), path);
+            let path_bytes = if path.is_null() {
+                b"[NULL]".as_slice()
+            } else {
+                core::slice::from_raw_parts(path, length(path))
+            };
+            let mut text = Vec::with_capacity(7 + path_bytes.len());
+            text.extend_from_slice(b"chdir(");
+            text.extend_from_slice(path_bytes);
+            text.push(b')');
+            crate::message::smsg_bytes(0, &text);
             verbose_leave();
         }
         let result = uv_chdir(path);
@@ -80,15 +88,6 @@ unsafe extern "C" fn reovim_os_nodetype(name: *const u8) -> i32 {
             unsafe extern "C" {
                 fn uv_guess_handle(fd: i32) -> i32;
                 fn _close(fd: i32) -> i32;
-                fn logmsg(
-                    level: i32,
-                    context: *const u8,
-                    function: *const u8,
-                    line: i32,
-                    eol: bool,
-                    fmt: *const u8,
-                    ...
-                ) -> bool;
             }
             if CStr::from_ptr(name.cast()).to_bytes().starts_with(br"\\.\") {
                 return 1;
@@ -99,15 +98,16 @@ unsafe extern "C" fn reovim_os_nodetype(name: *const u8) -> i32 {
             }
             let kind = uv_guess_handle(fd);
             if _close(fd) == -1 {
-                logmsg(
+                crate::logging::log_fmt(
                     h.error_level,
                     ptr::null(),
-                    c"os_nodetype".as_ptr().cast(),
-                    line!() as i32,
+                    c"os_nodetype",
+                    line!(),
                     true,
-                    c"close(%d) failed. name='%s'".as_ptr().cast(),
-                    fd,
-                    name,
+                    format_args!(
+                        "close({fd}) failed. name='{}'",
+                        crate::logging::cstr_lossy(name),
+                    ),
                 );
             }
             if kind == h.tty {

@@ -56,25 +56,25 @@ fn message(e: Error) -> *const c_char {
 unsafe fn publish(writer: *mut File, temp: *const u8, file: *const u8, status: i32) -> bool {
     unsafe {
         if status != 0 {
-            semsg(
+            semsg_fmt(
                 message(if status == 1 {
                     Error::NotShada
                 } else {
                     Error::Write
-                }),
-                temp,
-                file,
+                })
+                .cast(),
+                &[FormatArg::Str(temp), FormatArg::Str(file)],
             );
             return false;
         }
         let mut info = MaybeUninit::uninit();
         if !(reovim_shada_writer.inspect)(file, info.as_mut_ptr()) {
-            semsg(message(Error::NotWritable), file);
+            semsg_fmt(message(Error::NotWritable).cast(), &[FormatArg::Str(file)]);
             return false;
         }
         let info = info.assume_init();
         if info.directory {
-            semsg(message(Error::NotWritable), file);
+            semsg_fmt(message(Error::NotWritable).cast(), &[FormatArg::Str(file)]);
             return false;
         }
         #[cfg(unix)]
@@ -90,13 +90,16 @@ unsafe fn publish(writer: *mut File, temp: *const u8, file: *const u8, status: i
                     0o002
                 };
                 if info.mode & perm == 0 {
-                    semsg(message(Error::NotWritable), file);
+                    semsg_fmt(message(Error::NotWritable).cast(), &[FormatArg::Str(file)]);
                     return false;
                 }
             } else if info.uid != 0 || info.gid != gid {
                 let err = os_fchown((*writer).fd, info.uid as u32, info.gid as u32);
                 if err != 0 {
-                    semsg(message(Error::Chown), temp, uv_strerror(err));
+                    semsg_fmt(
+                        message(Error::Chown).cast(),
+                        &[FormatArg::Str(temp), FormatArg::Str(uv_strerror(err))],
+                    );
                     return false;
                 }
             }
@@ -104,7 +107,10 @@ unsafe fn publish(writer: *mut File, temp: *const u8, file: *const u8, status: i
         #[cfg(not(unix))]
         let _ = writer;
         if vim_rename(temp, file) == -1 {
-            semsg(message(Error::Rename), temp, file);
+            semsg_fmt(
+                message(Error::Rename).cast(),
+                &[FormatArg::Str(temp), FormatArg::Str(file)],
+            );
             return false;
         }
         os_remove(temp);
@@ -121,7 +127,13 @@ unsafe fn create_direct(fp: *mut File, file: *mut u8) -> bool {
                 let mut failed = ptr::null_mut();
                 let err = os_mkdir_recurse(file.cast(), 0o700, &raw mut failed, ptr::null_mut());
                 if err != 0 {
-                    semsg(message(Error::MakeDir), failed, uv_strerror(err));
+                    semsg_fmt(
+                        message(Error::MakeDir).cast(),
+                        &[
+                            FormatArg::Str(failed.cast()),
+                            FormatArg::Str(uv_strerror(err)),
+                        ],
+                    );
                     xfree(failed.cast());
                     *tail = saved;
                     return false;
@@ -131,7 +143,10 @@ unsafe fn create_direct(fp: *mut File, file: *mut u8) -> bool {
         }
         let err = file_open(fp, file, 2 | 32, 0o600);
         if err != 0 {
-            semsg(message(Error::Open), file, uv_strerror(err));
+            semsg_fmt(
+                message(Error::Open).cast(),
+                &[FormatArg::Str(file), FormatArg::Str(uv_strerror(err))],
+            );
         }
         err == 0
     }
@@ -151,11 +166,14 @@ unsafe fn create_temp(fp: *mut File, temp: *mut u8, file: *const u8) -> bool {
                 return true;
             }
             if err != reovim_shada_writer.exists && err != reovim_shada_writer.loop_error {
-                semsg(message(Error::TempOpen), temp, uv_strerror(err));
+                semsg_fmt(
+                    message(Error::TempOpen).cast(),
+                    &[FormatArg::Str(temp), FormatArg::Str(uv_strerror(err))],
+                );
                 return false;
             }
             if *suffix == b'z' {
-                semsg(message(Error::Exhausted), file);
+                semsg_fmt(message(Error::Exhausted).cast(), &[FormatArg::Str(file)]);
                 return false;
             }
             *suffix += 1;
@@ -179,7 +197,10 @@ unsafe extern "C" fn reovim_shada_write_file(name: *const u8, force: bool, part:
                 reader_open = true;
                 temp = modname(file, c".tmp.a".as_ptr().cast(), false);
             } else if err != reovim_shada_io.missing {
-                semsg(message(Error::Read), file, uv_strerror(err));
+                semsg_fmt(
+                    message(Error::Read).cast(),
+                    &[FormatArg::Str(file), FormatArg::Str(uv_strerror(err))],
+                );
             }
         }
         let opened = if temp.is_null() {
@@ -190,7 +211,7 @@ unsafe extern "C" fn reovim_shada_write_file(name: *const u8, force: bool, part:
         if opened {
             if p_verbose > 1 {
                 verbose_enter();
-                smsg(0, message(Error::Writing).cast(), file);
+                smsg_fmt(0, message(Error::Writing).cast(), &[FormatArg::Str(file)]);
                 verbose_leave();
             }
             let merging = !temp.is_null();
@@ -207,7 +228,10 @@ unsafe extern "C" fn reovim_shada_write_file(name: *const u8, force: bool, part:
                 reovim_shada_close_file(reader.as_mut_ptr());
             }
             if merging && !publish(writer.as_mut_ptr(), temp, file, status) {
-                semsg(message(Error::Retained), temp, file);
+                semsg_fmt(
+                    message(Error::Retained).cast(),
+                    &[FormatArg::Str(temp), FormatArg::Str(file)],
+                );
             }
             reovim_shada_close_file(writer.as_mut_ptr());
         } else if reader_open {

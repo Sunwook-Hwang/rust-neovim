@@ -28,21 +28,22 @@ unsafe fn windows_hostname(dst: *mut u8, capacity: usize, wide: *mut u16, wide_s
     }
     unsafe extern "C" {
         fn utf16_to_utf8(s: *const u16, len: i32, out: *mut *mut u8) -> i32;
-        fn semsg(fmt: *const core::ffi::c_char, ...) -> bool;
     }
     unsafe {
         let mut size = wide_size as u32;
         if GetComputerNameW(wide, &mut size) == 0 {
             *dst = 0;
             let err = GetLastError();
-            semsg(c"GetComputerNameW failed: %d".as_ptr(), err);
+            crate::message::semsg_bytes(
+                format!("GetComputerNameW failed: {}", err as i32).as_bytes(),
+            );
             return;
         }
         *wide.add(size as usize) = 0;
         let mut utf8 = core::ptr::null_mut();
         let status = utf16_to_utf8(wide, -1, &mut utf8);
         if status != 0 {
-            semsg(c"utf16_to_utf8 failed: %d".as_ptr(), status);
+            crate::message::semsg_bytes(format!("utf16_to_utf8 failed: {status}").as_bytes());
             return;
         }
         reovim_text_strlcpy(dst, utf8, capacity);
@@ -72,10 +73,7 @@ unsafe extern "C" fn reovim_os_get_hostname(
         windows_hostname(dst, capacity, scratch.cast(), _wide_size);
         #[cfg(not(windows))]
         {
-            unsafe extern "C" {
-                fn emsg(msg: *const u8) -> bool;
-            }
-            emsg(c"os_get_hostname failed: missing uname()".as_ptr().cast());
+            crate::message::emsg(c"os_get_hostname failed: missing uname()".as_ptr().cast());
             *dst = 0;
         }
     }

@@ -81,7 +81,6 @@ mod native {
     unsafe extern "C" {
         fn wcslen(s: *const u16) -> usize;
         fn utf16_to_utf8(s: *const u16, len: i32, out: *mut *mut u8) -> i32;
-        fn semsg(fmt: *const c_char, ...) -> bool;
     }
 
     pub(super) struct Entries {
@@ -122,7 +121,7 @@ mod native {
             let mut text = ptr::null_mut();
             let status = utf16_to_utf8(entry, -1, &mut text);
             if status != 0 {
-                semsg(c"utf16_to_utf8 failed: %d".as_ptr(), status);
+                crate::message::semsg_bytes(format!("utf16_to_utf8 failed: {status}").as_bytes());
                 return ptr::null_mut();
             }
             text

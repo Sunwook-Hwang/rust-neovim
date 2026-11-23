@@ -10,7 +10,6 @@ unsafe extern "C" {
     fn uv_dlsym(lib: *mut c_void, name: *const u8, out: *mut *mut c_void) -> i32;
     fn uv_dlerror(lib: *const c_void) -> *const u8;
     fn uv_dlclose(lib: *mut c_void);
-    fn semsg(format: *const c_char, ...) -> bool;
 }
 
 #[unsafe(no_mangle)]
@@ -30,7 +29,10 @@ unsafe extern "C" fn reovim_os_libcall(
         }
         let mut address = ptr::null_mut();
         if uv_dlopen(libname, lib) != 0 || uv_dlsym(lib, funcname, &mut address) != 0 {
-            semsg(error_fmt, uv_dlerror(lib));
+            crate::message::semsg_fmt(
+                error_fmt.cast(),
+                &[crate::message::FormatArg::Str(uv_dlerror(lib))],
+            );
             uv_dlclose(lib);
             return false;
         }

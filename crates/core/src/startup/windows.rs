@@ -35,7 +35,6 @@ unsafe extern "C" {
     fn do_modelines(flags: i32);
     fn set_buflisted(on: c_int);
     fn open_buffer(stdin: bool, cmd: *mut c_void, flags: c_int) -> c_int;
-    fn getout(status: c_int) -> !;
     fn ui_call_error_exit(status: i64);
     fn setfname(buf: *mut u8, full: *mut c_char, short: *mut c_char, message: bool) -> i32;
     fn handle_swap_exists(old: *mut c_void);
@@ -99,7 +98,7 @@ unsafe fn quit_if_last() {
         if got_int || only_one_window() {
             did_emsg = 0;
             ui_call_error_exit(1);
-            getout(1);
+            super::getout(1);
         }
     }
 }
@@ -137,7 +136,7 @@ unsafe extern "C" fn reovim_create_windows(params: *mut StartupParams, host: *co
             msg_scroll = 1;
             ml_recover(true);
             if (*field::<*mut u8>(curbuf, h.memfile)).is_null() {
-                getout(1);
+                super::getout(1);
             }
             do_modelines(0);
             return;

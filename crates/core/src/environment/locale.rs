@@ -39,8 +39,6 @@ unsafe extern "C" {
     fn get_vim_var_str(index: i32) -> *mut u8;
     fn set_helplang_default(name: *const u8);
     fn maketitle();
-    fn smsg(group: i32, format: *const u8, ...) -> i32;
-    fn semsg(format: *const core::ffi::c_char, ...) -> bool;
 }
 
 #[unsafe(no_mangle)]
@@ -172,11 +170,13 @@ unsafe extern "C" fn reovim_ex_language(arg: *mut u8) {
             if current.is_null() || *current == 0 {
                 current = c"Unknown".as_ptr().cast_mut().cast();
             }
-            smsg(
+            crate::message::smsg_fmt(
                 0,
                 (h.translation)(c"Current %slanguage: \"%s\"".as_ptr().cast()),
-                label.as_ptr(),
-                current,
+                &[
+                    crate::message::FormatArg::Str(label.as_ptr().cast()),
+                    crate::message::FormatArg::Str(current),
+                ],
             );
             return;
         }
@@ -184,9 +184,9 @@ unsafe extern "C" fn reovim_ex_language(arg: *mut u8) {
             let locale = (h.set)(what, name);
             numeric_c();
             if locale.is_null() {
-                semsg(
-                    (h.translation)(c"E197: Cannot set language to \"%s\"".as_ptr().cast()).cast(),
-                    name,
+                crate::message::semsg_fmt(
+                    (h.translation)(c"E197: Cannot set language to \"%s\"".as_ptr().cast()),
+                    &[crate::message::FormatArg::Str(name)],
                 );
                 return;
             }
@@ -317,15 +317,13 @@ unsafe extern "C" fn reovim_lang_init() {
             (h.set)(h.all, c"".as_ptr().cast());
             numeric_c();
         } else {
-            access::logmsg(
+            crate::logging::log_cstr(
                 h.error_level,
                 ptr::null(),
-                c"lang_init".as_ptr().cast(),
-                line!() as i32,
+                c"lang_init",
+                line!(),
                 true,
-                c"$LANG is empty and the macOS primary language cannot be inferred."
-                    .as_ptr()
-                    .cast(),
+                c"$LANG is empty and the macOS primary language cannot be inferred.",
             );
         }
     }

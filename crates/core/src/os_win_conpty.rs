@@ -49,15 +49,6 @@ unsafe extern "C" {
     fn uv_dlsym(lib: *mut c_void, name: *const u8, out: *mut *mut c_void) -> i32;
     fn uv_dlclose(lib: *mut c_void);
     fn uv_translate_sys_error(code: i32) -> i32;
-    fn logmsg(
-        level: i32,
-        context: *const u8,
-        function: *const u8,
-        line: i32,
-        eol: bool,
-        format: *const u8,
-        ...
-    ) -> bool;
 }
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -222,15 +213,17 @@ pub(crate) unsafe extern "C" fn reovim_os_conpty_init(
                 p
             }
             Err((msg, err)) => {
-                logmsg(
+                crate::logging::log_fmt(
                     4,
                     ptr::null(),
-                    c"os_conpty_init".as_ptr().cast(),
-                    line!() as i32,
+                    c"os_conpty_init",
+                    line!(),
                     true,
-                    c"os_conpty_init:%s : error code: %d".as_ptr().cast(),
-                    msg.as_ptr(),
-                    uv_translate_sys_error(err as i32),
+                    format_args!(
+                        "os_conpty_init:{} : error code: {}",
+                        msg.to_string_lossy(),
+                        uv_translate_sys_error(err as i32),
+                    ),
                 );
                 reovim_os_conpty_free(p);
                 ptr::null_mut()
@@ -280,16 +273,16 @@ pub(crate) unsafe extern "C" fn reovim_os_conpty_spawn(
 pub(crate) unsafe extern "C" fn reovim_os_conpty_set_size(p: Handle, width: u16, height: u16) {
     unsafe {
         if pResizePseudoConsole.unwrap()(p.cast::<Handle>().read(), coord(width, height)) != 0 {
-            logmsg(
+            crate::logging::log_fmt(
                 4,
                 ptr::null(),
-                c"os_conpty_set_size".as_ptr().cast(),
-                line!() as i32,
+                c"os_conpty_set_size",
+                line!(),
                 true,
-                c"ResizePseudoConsole failed: error code: %d"
-                    .as_ptr()
-                    .cast(),
-                uv_translate_sys_error(GetLastError() as i32),
+                format_args!(
+                    "ResizePseudoConsole failed: error code: {}",
+                    uv_translate_sys_error(GetLastError() as i32),
+                ),
             );
         }
     }

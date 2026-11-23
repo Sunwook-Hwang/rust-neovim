@@ -57,15 +57,6 @@ unsafe extern "C" {
     fn _close(fd: i32) -> i32;
     fn uv_tty_set_vterm_state(state: i32);
     fn snprintf(dst: *mut u8, len: usize, fmt: *const u8, ...) -> i32;
-    fn logmsg(
-        level: i32,
-        context: *const u8,
-        function: *const u8,
-        line: i32,
-        eol: bool,
-        fmt: *const u8,
-        ...
-    ) -> bool;
 }
 unsafe fn device(name: &CStr) -> Handle {
     unsafe {
@@ -134,7 +125,7 @@ unsafe extern "C" fn reovim_os_clear_hwnd() {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_icon_reset() {
+pub(crate) unsafe extern "C" fn reovim_os_icon_reset() {
     unsafe {
         if !WINDOW.is_null() {
             for (kind, icon) in [(0, SMALL_ICON), (1, BIG_ICON)] {
@@ -160,14 +151,16 @@ unsafe extern "C" fn reovim_os_icon_init(buffer: *mut u8, size: usize) {
                 SMALL_ICON = SendMessageA(WINDOW, 0x80, 0, icon as isize) as Handle;
                 BIG_ICON = SendMessageA(WINDOW, 0x80, 1, icon as isize) as Handle;
             } else {
-                logmsg(
+                crate::logging::log_fmt(
                     3,
                     ptr::null(),
-                    c"os_icon_init".as_ptr().cast(),
-                    line!() as i32,
+                    c"os_icon_init",
+                    line!(),
                     true,
-                    c"neovim.ico not found: %s".as_ptr().cast(),
-                    buffer,
+                    format_args!(
+                        "neovim.ico not found: {}",
+                        crate::logging::cstr_lossy(buffer)
+                    ),
                 );
             }
             xfree(runtime.cast());
@@ -181,7 +174,7 @@ unsafe extern "C" fn reovim_os_title_save() {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_title_reset() {
+pub(crate) unsafe extern "C" fn reovim_os_title_reset() {
     unsafe {
         SetConsoleTitleA((&raw const ORIGINAL_TITLE).cast());
     }

@@ -1,6 +1,6 @@
 //! TUI startup, suspension, shutdown and native event-loop integration.
 use super::{
-    Tui, device, logmsg, out,
+    Tui, device, out,
     output::{self, reovim_tui_terminfo_out as ti},
     read, render, reovim_tui_modes, reovim_tui_mouse_off, reovim_tui_mouse_on,
     reovim_tui_reset_key_encoding, reovim_tui_set_term_mode, style, write,
@@ -251,13 +251,13 @@ unsafe extern "C" fn reovim_tui_stop(tui: Tui) {
         let h = &reovim_tui_life;
         let uv = runtime::native_host();
         if (uv.is_closing)(tui.byte_add(h.output_handle)) != 0 {
-            logmsg(
+            crate::logging::log_cstr(
                 4,
                 ptr::null(),
-                c"tui_stop".as_ptr().cast(),
-                line!() as i32,
+                c"tui_stop",
+                line!(),
                 true,
-                c"TUI already stopped (race?)".as_ptr().cast(),
+                c"TUI already stopped (race?)",
             );
             write(tui, h.stopped, true);
             return;
@@ -286,13 +286,13 @@ unsafe extern "C" fn reovim_tui_stop(tui: Tui) {
             }
         }
         if !read::<bool>(tui, h.stopped) && !read::<bool>(tui, h.did_eof) {
-            logmsg(
+            crate::logging::log_cstr(
                 3,
                 ptr::null(),
-                c"tui_stop".as_ptr().cast(),
-                line!() as i32,
+                c"tui_stop",
+                line!(),
                 true,
-                c"TUI: timed out waiting for DA1 response".as_ptr().cast(),
+                c"TUI: timed out waiting for DA1 response",
             );
         }
         write(tui, h.stopped, true);

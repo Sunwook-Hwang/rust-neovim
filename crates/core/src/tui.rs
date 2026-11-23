@@ -35,15 +35,6 @@ struct Modes {
 unsafe extern "C" {
     static reovim_tui_modes: Modes;
     static nvim_testing: bool;
-    fn logmsg(
-        level: i32,
-        context: *const u8,
-        function: *const u8,
-        line: i32,
-        eol: bool,
-        format: *const u8,
-        ...
-    ) -> bool;
 }
 unsafe fn out(tui: Tui, bytes: &[u8]) {
     unsafe {
@@ -82,20 +73,14 @@ unsafe extern "C" fn reovim_tui_handle_term_mode(tui: Tui, mode: i32, state: i32
             return;
         }
         if !nvim_testing {
-            let fmt = if detected {
-                c"TUI: terminal mode %d detected, state %d"
-            } else {
-                c"TUI: terminal mode %d unavailable, state %d"
-            };
-            logmsg(
+            let status = if detected { "detected" } else { "unavailable" };
+            crate::logging::log_fmt(
                 3,
                 ptr::null(),
-                c"tui_handle_term_mode".as_ptr().cast(),
-                line!() as i32,
+                c"tui_handle_term_mode",
+                line!(),
                 true,
-                fmt.as_ptr().cast(),
-                mode,
-                state,
+                format_args!("TUI: terminal mode {mode} {status}, state {state}"),
             );
         }
         if !detected {

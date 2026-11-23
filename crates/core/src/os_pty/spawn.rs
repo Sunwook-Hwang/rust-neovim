@@ -8,10 +8,7 @@ use crate::{
     },
     filesystem::reovim_os_set_cloexec,
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::{ffi::c_void, ptr};
 
 #[repr(C)]
 struct Config {
@@ -57,20 +54,11 @@ unsafe extern "C" {
     fn uv_chdir(path: *const u8) -> i32;
     fn uv_strerror(code: i32) -> *const u8;
     fn strerror(code: i32) -> *mut u8;
-    fn logmsg(
-        level: i32,
-        context: *const u8,
-        function: *const u8,
-        line: i32,
-        eol: bool,
-        fmt: *const u8,
-        ...
-    ) -> bool;
 }
 macro_rules! error {
-    ($func:expr,$fmt:expr $(,$arg:expr)*) => {
-        logmsg(4,ptr::null(),$func.as_ptr().cast(),line!() as i32,true,$fmt.as_ptr().cast() $(,$arg)*)
-    }
+    ($func:expr, $($arg:tt)+) => {
+        crate::logging::log_fmt(4, ptr::null(), $func, line!(), true, format_args!($($arg)+))
+    };
 }
 unsafe fn flags(term: *mut c_void, index: usize) -> u64 {
     unsafe {
@@ -137,9 +125,9 @@ unsafe extern "C" fn reovim_init_child(p: *mut c_void) -> ! {
             if err != 0 {
                 error!(
                     c"init_child",
-                    c"chdir(%s) failed: %s",
-                    cwd,
-                    uv_strerror(err)
+                    "chdir({}) failed: {}",
+                    crate::logging::cstr_lossy(cwd),
+                    crate::logging::cstr_lossy(uv_strerror(err))
                 );
                 _exit(122);
             }
@@ -151,9 +139,9 @@ unsafe extern "C" fn reovim_init_child(p: *mut c_void) -> ! {
         execvp(program, argv);
         error!(
             c"init_child",
-            c"execvp(%s) failed: %s",
-            program,
-            strerror(*(h.error_number)())
+            "execvp({}) failed: {}",
+            crate::logging::cstr_lossy(program),
+            crate::logging::cstr_lossy(strerror(*(h.error_number)()))
         );
         _exit(122)
     }
@@ -173,9 +161,8 @@ unsafe extern "C" fn reovim_set_duplicating_descriptor(fd: i32, pipe: *mut c_voi
             let err = *(h.error_number)();
             error!(
                 c"set_duplicating_descriptor",
-                c"Failed to dup descriptor %d: %s",
-                fd,
-                strerror(err)
+                "Failed to dup descriptor {fd}: {}",
+                crate::logging::cstr_lossy(strerror(err))
             );
             return -err;
         }
@@ -183,7 +170,7 @@ unsafe extern "C" fn reovim_set_duplicating_descriptor(fd: i32, pipe: *mut c_voi
             let err = *(h.error_number)();
             error!(
                 c"set_duplicating_descriptor",
-                c"Failed to set CLOEXEC on duplicate fd"
+                "Failed to set CLOEXEC on duplicate fd"
             );
             -err
         } else {
@@ -194,9 +181,8 @@ unsafe extern "C" fn reovim_set_duplicating_descriptor(fd: i32, pipe: *mut c_voi
             }
             error!(
                 c"set_duplicating_descriptor",
-                c"Failed to set pipe to descriptor %d: %s",
-                copy,
-                uv_strerror(code)
+                "Failed to set pipe to descriptor {copy}: {}",
+                crate::logging::cstr_lossy(uv_strerror(code))
             );
             code
         };
@@ -210,23 +196,27 @@ unsafe fn attach_master(p: *mut c_void, fd: i32) -> Result<(), i32> {
         let ph = proc_host::native_host();
         let stream = &*(*ph.read).stream;
         let flags = fcntl(fd, h.getfl);
-        let operation: Option<&CStr> = if flags < 0 {
-            Some(c"Failed to get master descriptor status flags: %s")
+        let operation = if flags < 0 {
+            Some("Failed to get master descriptor status flags")
         } else if fcntl(fd, h.setfl, flags | h.nonblock) < 0 {
-            Some(c"Failed to make master descriptor non-blocking: %s")
+            Some("Failed to make master descriptor non-blocking")
         } else {
             None
         };
-        if let Some(fmt) = operation {
+        if let Some(prefix) = operation {
             let err = *(h.error_number)();
-            error!(c"pty_proc_spawn", fmt, strerror(err));
+            error!(
+                c"pty_proc_spawn",
+                "{prefix}: {}",
+                crate::logging::cstr_lossy(strerror(err))
+            );
             return Err(-err);
         }
         if cloexec(fd) == -1 {
             let err = *(h.error_number)();
             error!(
                 c"pty_proc_spawn",
-                c"Failed to set CLOEXEC on ptmx file descriptor"
+                "Failed to set CLOEXEC on ptmx file descriptor"
             );
             return Err(-err);
         }
@@ -268,7 +258,11 @@ unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
         let pid = (h.fork_pty)(&mut fd, h.defaults, p.byte_add(c.winsize));
         if pid < 0 {
             let err = *(h.error_number)();
-            error!(c"pty_proc_spawn", c"forkpty failed: %s", strerror(err));
+            error!(
+                c"pty_proc_spawn",
+                "forkpty failed: {}",
+                crate::logging::cstr_lossy(strerror(err))
+            );
             return -err;
         }
         if pid == 0 {

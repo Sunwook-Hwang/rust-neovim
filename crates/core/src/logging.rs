@@ -17,6 +17,128 @@ mod trace;
 unsafe extern "C" {
     fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;
     fn fclose(stream: *mut c_void) -> c_int;
+    // Irreducible C bridge until src/nvim/log.c exports a non-static host struct
+    // (its stream/output callbacks are file-static and entered_free_all_mem is
+    // gated on EXITFREE). Always invoked with the fixed format literal "%s".
+    fn logmsg(
+        level: i32,
+        context: *const u8,
+        function: *const u8,
+        line: i32,
+        eol: bool,
+        fmt: *const u8,
+        ...
+    ) -> bool;
+}
+
+struct StackLogWriter {
+    buf: [u8; 1024],
+    len: usize,
+    overflow: Option<Vec<u8>>,
+}
+
+impl StackLogWriter {
+    fn new() -> Self {
+        Self {
+            buf: [0; 1024],
+            len: 0,
+            overflow: None,
+        }
+    }
+
+    fn push_bytes(&mut self, bytes: &[u8]) {
+        if let Some(vec) = &mut self.overflow {
+            vec.extend_from_slice(bytes);
+            return;
+        }
+        if self.len + bytes.len() < self.buf.len() {
+            self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+            self.len += bytes.len();
+        } else {
+            let mut vec = Vec::with_capacity(self.len + bytes.len() + 1);
+            vec.extend_from_slice(&self.buf[..self.len]);
+            vec.extend_from_slice(bytes);
+            self.overflow = Some(vec);
+        }
+    }
+
+    fn as_nul_terminated(&mut self) -> *const u8 {
+        if let Some(vec) = &mut self.overflow {
+            if let Some(pos) = vec.iter().position(|&b| b == 0) {
+                vec.truncate(pos);
+            }
+            vec.push(0);
+            vec.as_ptr()
+        } else {
+            let end = self.buf[..self.len]
+                .iter()
+                .position(|&b| b == 0)
+                .unwrap_or(self.len);
+            self.buf[end] = 0;
+            self.buf.as_ptr()
+        }
+    }
+}
+
+impl core::fmt::Write for StackLogWriter {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        self.push_bytes(s.as_bytes());
+        Ok(())
+    }
+}
+
+pub(crate) unsafe fn cstr_lossy<'a>(ptr: *const u8) -> std::borrow::Cow<'a, str> {
+    if ptr.is_null() {
+        std::borrow::Cow::Borrowed("(null)")
+    } else {
+        unsafe { CStr::from_ptr(ptr.cast()).to_string_lossy() }
+    }
+}
+
+pub(crate) unsafe fn log_cstr(
+    level: i32,
+    context: *const u8,
+    function: &CStr,
+    line: u32,
+    eol: bool,
+    text: &CStr,
+) -> bool {
+    unsafe {
+        logmsg(
+            level,
+            context,
+            function.as_ptr().cast(),
+            line as i32,
+            eol,
+            c"%s".as_ptr().cast(),
+            text.as_ptr(),
+        )
+    }
+}
+
+pub(crate) unsafe fn log_fmt(
+    level: i32,
+    context: *const u8,
+    function: &CStr,
+    line: u32,
+    eol: bool,
+    args: core::fmt::Arguments<'_>,
+) -> bool {
+    use core::fmt::Write as _;
+    let mut writer = StackLogWriter::new();
+    let _ = writer.write_fmt(args);
+    let ptr = writer.as_nul_terminated();
+    unsafe {
+        logmsg(
+            level,
+            context,
+            function.as_ptr().cast(),
+            line as i32,
+            eol,
+            c"%s".as_ptr().cast(),
+            ptr,
+        )
+    }
 }
 
 #[inline]

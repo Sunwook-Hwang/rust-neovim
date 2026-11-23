@@ -32,15 +32,6 @@ unsafe extern "C" {
     fn uv_sleep(ms: u32);
     fn uv_clock_gettime(id: i32, time: *mut Timespec) -> i32;
     fn uv_err_name(status: i32) -> *const u8;
-    fn logmsg(
-        level: i32,
-        context: *const u8,
-        func: *const u8,
-        line: i32,
-        eol: bool,
-        fmt: *const u8,
-        ...
-    ) -> bool;
     fn loop_poll_events(event_loop: *mut c_void, remaining: i64) -> bool;
     fn strftime(out: *mut u8, capacity: usize, format: *const u8, time: *const c_void) -> usize;
     #[cfg(unix)]
@@ -62,15 +53,16 @@ unsafe extern "C" fn reovim_os_realtime() -> i64 {
         };
         let status = uv_clock_gettime(h.realtime_id, &mut now);
         if status != 0 {
-            logmsg(
+            crate::logging::log_fmt(
                 h.log_level,
                 ptr::null(),
-                c"os_realtime".as_ptr().cast(),
-                line!() as i32,
+                c"os_realtime",
+                line!(),
                 true,
-                c"uv_clock_gettime failed: %d %s".as_ptr().cast(),
-                status,
-                uv_err_name(status),
+                format_args!(
+                    "uv_clock_gettime failed: {status} {}",
+                    crate::logging::cstr_lossy(uv_err_name(status)),
+                ),
             );
             return 0;
         }

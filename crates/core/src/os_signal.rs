@@ -46,15 +46,6 @@ unsafe extern "C" {
     fn autowrite_all();
     fn preserve_exit(msg: *const c_char) -> !;
 }
-unsafe extern "C-unwind" {
-    fn apply_autocmds(
-        event: i32,
-        fname: *const c_char,
-        io: *const c_char,
-        force: bool,
-        buf: *mut c_void,
-    ) -> bool;
-}
 const PIPE: usize = 0;
 const HUP: usize = 1;
 const INT: usize = 2;
@@ -198,8 +189,14 @@ unsafe extern "C" fn reovim_on_signal(_watcher: *mut c_void, signum: i32, _data:
                 }
             }
             Some(k @ (USR1 | WINCH)) => {
-                let fname = curbuf.byte_add(c.buf_fname).cast::<*const c_char>().read();
-                apply_autocmds(c.event, NAMES[k].as_ptr(), fname, true, curbuf);
+                let fname = curbuf.byte_add(c.buf_fname).cast::<*const u8>().read();
+                crate::autocmd::apply_autocmds(
+                    c.event,
+                    NAMES[k].as_ptr().cast(),
+                    fname,
+                    true,
+                    curbuf,
+                );
             }
             _ => (c.log_invalid)(signum),
         }

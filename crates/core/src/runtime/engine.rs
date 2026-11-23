@@ -101,13 +101,6 @@ unsafe extern "C" {
     fn fclose(file: *mut c_void) -> i32;
 }
 unsafe extern "C-unwind" {
-    fn apply_autocmds(
-        event: i32,
-        name: *const core::ffi::c_char,
-        io: *const core::ffi::c_char,
-        force: bool,
-        buf: *mut c_void,
-    ) -> bool;
     fn nlua_exec_ga(lines: *mut GArray, name: *mut u8);
     fn nlua_exec_file(name: *const core::ffi::c_char) -> bool;
     fn do_cmdline(line: *mut u8, get: Getter, cookie: *mut c_void, flags: i32) -> i32;
@@ -121,7 +114,7 @@ unsafe fn free(name: *mut u8) {
     unsafe { xfree(name.cast()) }
 }
 unsafe fn autocmd(event: i32, name: *mut u8) -> bool {
-    unsafe { apply_autocmds(event, name.cast(), name.cast(), false, curbuf) }
+    unsafe { crate::autocmd::apply_autocmds(event, name, name, false, curbuf) }
 }
 unsafe fn verbose(kind: i32, name: *const u8) {
     unsafe {

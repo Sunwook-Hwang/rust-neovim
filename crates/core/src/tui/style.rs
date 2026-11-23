@@ -1,7 +1,7 @@
 //! Cursor shapes, terminal UI options, and screen capture.
 use super::{
-    Tui, logmsg, out, output, read, render, reovim_tui_modes, reovim_tui_mouse_off,
-    reovim_tui_mouse_on, write,
+    Tui, out, output, read, render, reovim_tui_modes, reovim_tui_mouse_off, reovim_tui_mouse_on,
+    write,
 };
 use crate::{
     allocation::xfree,
@@ -73,14 +73,13 @@ unsafe fn tui_cursor_decode_shape(name: *const u8) -> i32 {
             b"horizontal" => 1,
             b"vertical" => 2,
             _ => {
-                logmsg(
+                crate::logging::log_fmt(
                     3,
                     ptr::null(),
-                    c"tui_cursor_decode_shape".as_ptr().cast(),
-                    line!() as i32,
+                    c"tui_cursor_decode_shape",
+                    line!(),
                     true,
-                    c"Unknown shape value '%s'".as_ptr().cast(),
-                    name,
+                    format_args!("Unknown shape value '{}'", crate::logging::cstr_lossy(name)),
                 );
                 0
             }
@@ -188,14 +187,16 @@ pub(super) unsafe extern "C" fn reovim_tui_mode_change(tui: Tui, mode: i64) {
             for tty_mode in [0, 2] {
                 let ret = uv_tty_set_mode(tui.byte_add(h.output_handle), tty_mode);
                 if ret != 0 {
-                    logmsg(
+                    crate::logging::log_fmt(
                         4,
                         ptr::null(),
-                        c"tui_mode_change".as_ptr().cast(),
-                        line!() as i32,
+                        c"tui_mode_change",
+                        line!(),
                         true,
-                        c"uv_tty_set_mode failed: %s".as_ptr().cast(),
-                        uv_strerror(ret),
+                        format_args!(
+                            "uv_tty_set_mode failed: {}",
+                            crate::logging::cstr_lossy(uv_strerror(ret)),
+                        ),
                     );
                 }
             }
@@ -216,13 +217,13 @@ pub(super) unsafe extern "C" fn reovim_tui_set_title(tui: Tui, title: ApiString)
             return;
         }
         if title.size > 4096 {
-            logmsg(
+            crate::logging::log_cstr(
                 4,
                 ptr::null(),
-                c"tui_set_title".as_ptr().cast(),
-                line!() as i32,
+                c"tui_set_title",
+                line!(),
                 true,
-                c"set_title: title string too long!".as_ptr().cast(),
+                c"set_title: title string too long!",
             );
         }
         if (1..=4096).contains(&title.size) {
@@ -317,15 +318,17 @@ unsafe extern "C" fn reovim_tui_chdir(path: ApiString) {
     unsafe {
         let ret = uv_chdir(path.data);
         if ret != 0 {
-            logmsg(
+            crate::logging::log_fmt(
                 4,
                 ptr::null(),
-                c"tui_chdir".as_ptr().cast(),
-                line!() as i32,
+                c"tui_chdir",
+                line!(),
                 true,
-                c"Failed to chdir to %s: %s".as_ptr().cast(),
-                path.data,
-                uv_strerror(ret),
+                format_args!(
+                    "Failed to chdir to {}: {}",
+                    crate::logging::cstr_lossy(path.data),
+                    crate::logging::cstr_lossy(uv_strerror(ret)),
+                ),
             );
         }
     }

@@ -1,6 +1,6 @@
 //! Load, patch and activate the terminal's capabilities before starting input.
 use super::{
-    Tui, logmsg,
+    Tui,
     output::{self, reovim_tui_terminfo_out as ti},
     profile, read, reovim_tui_query_bg_color_noflush, reovim_tui_query_extended_underline,
     reovim_tui_query_kitty_keyboard, reovim_tui_request_term_mode, reovim_tui_set_term_mode, write,
@@ -108,15 +108,17 @@ impl Drop for Env {
 unsafe fn check(operation: &CStr, code: i32) {
     if code != 0 {
         unsafe {
-            logmsg(
+            crate::logging::log_fmt(
                 4,
                 ptr::null(),
-                c"terminfo_start".as_ptr().cast(),
-                line!() as i32,
+                c"terminfo_start",
+                line!(),
                 true,
-                c"%s failed: %s".as_ptr().cast(),
-                operation.as_ptr(),
-                uv_strerror(code),
+                format_args!(
+                    "{} failed: {}",
+                    operation.to_string_lossy(),
+                    crate::logging::cstr_lossy(uv_strerror(code)),
+                ),
             );
         }
     }

@@ -80,7 +80,6 @@ unsafe fn windows_names(users: *mut GArray) {
     }
     unsafe extern "C" {
         fn utf16_to_utf8(name: *const u16, len: i32, result: *mut *mut u8) -> i32;
-        fn semsg(fmt: *const core::ffi::c_char, ...) -> bool;
     }
     unsafe {
         let (mut count, mut total) = (0, 0);
@@ -100,7 +99,9 @@ unsafe fn windows_names(users: *mut GArray) {
                 let mut name = ptr::null_mut();
                 let status = utf16_to_utf8(*info.add(i), -1, &mut name);
                 if status != 0 {
-                    semsg(c"utf16_to_utf8 failed: %d".as_ptr(), status);
+                    crate::message::semsg_bytes(
+                        format!("utf16_to_utf8 failed: {status}").as_bytes(),
+                    );
                     break;
                 }
                 reovim_add_user(users, name, false);

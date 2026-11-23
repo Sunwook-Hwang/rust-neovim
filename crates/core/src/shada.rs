@@ -89,11 +89,10 @@ unsafe extern "C" {
     fn file_read(file: *mut File, buf: *mut u8, n: usize) -> isize;
     fn file_skip(file: *mut File, n: usize) -> isize;
     fn uv_strerror(err: i32) -> *const u8;
-    fn semsg(fmt: *const c_char, ...) -> bool;
-    fn smsg(attr: i32, fmt: *const u8, ...) -> i32;
     fn verbose_enter();
     fn verbose_leave();
 }
+use crate::message::{FormatArg, semsg_fmt, smsg_fmt};
 unsafe fn msg(id: Message) -> *const c_char {
     unsafe { (reovim_shada_io.message)(id as i32) }
 }
@@ -193,14 +192,23 @@ unsafe extern "C" fn reovim_shada_sd_reader_skip(fp: *mut File, n: usize) -> Sta
     unsafe {
         let count = file_skip(fp, n);
         if count < 0 {
-            semsg(msg(Message::SkipError), uv_strerror(count as i32));
+            semsg_fmt(
+                msg(Message::SkipError).cast(),
+                &[FormatArg::Str(uv_strerror(count as i32))],
+            );
             return Status::ReadError;
         }
         if count as usize != n {
             if eof(fp) {
-                semsg(msg(Message::SkipEof), n as u64);
+                semsg_fmt(
+                    msg(Message::SkipEof).cast(),
+                    &[FormatArg::Unsigned(n as u64)],
+                );
             } else {
-                semsg(msg(Message::SkipError), msg(Message::TooFew));
+                semsg_fmt(
+                    msg(Message::SkipError).cast(),
+                    &[FormatArg::Str(msg(Message::TooFew).cast())],
+                );
             }
             return Status::NotShaDa;
         }
@@ -212,7 +220,10 @@ unsafe extern "C" fn reovim_shada_close_file(fp: *mut File) {
     unsafe {
         let error = file_close(fp, p_fs != 0);
         if error != 0 {
-            semsg(msg(Message::CloseError), uv_strerror(error));
+            semsg_fmt(
+                msg(Message::CloseError).cast(),
+                &[FormatArg::Str(uv_strerror(error))],
+            );
         }
     }
 }
@@ -227,21 +238,32 @@ unsafe extern "C" fn reovim_shada_read_file(name: *const u8, flags: i32) -> i32 
         let fp = file.as_mut_ptr();
         let err = file_open(fp, path, 1, 0);
         if p_verbose > 1 {
-            let suffix = |show, id| if show { msg(id) } else { c"".as_ptr().cast() };
+            let suffix = |show, id| {
+                if show {
+                    msg(id).cast()
+                } else {
+                    c"".as_ptr().cast()
+                }
+            };
             verbose_enter();
-            smsg(
+            smsg_fmt(
                 0,
                 msg(Message::ReadFile).cast(),
-                path,
-                suffix(flags & 1 != 0, Message::Info),
-                suffix(flags & 2 != 0, Message::Marks),
-                suffix(flags & 8 != 0, Message::Oldfiles),
-                suffix(err != 0, Message::Failed),
+                &[
+                    FormatArg::Str(path),
+                    FormatArg::Str(suffix(flags & 1 != 0, Message::Info)),
+                    FormatArg::Str(suffix(flags & 2 != 0, Message::Marks)),
+                    FormatArg::Str(suffix(flags & 8 != 0, Message::Oldfiles)),
+                    FormatArg::Str(suffix(err != 0, Message::Failed)),
+                ],
             );
             verbose_leave();
         }
         if err != 0 && (err != reovim_shada_io.missing || flags & 16 != 0) {
-            semsg(msg(Message::OpenError), path, uv_strerror(err));
+            semsg_fmt(
+                msg(Message::OpenError).cast(),
+                &[FormatArg::Str(path), FormatArg::Str(uv_strerror(err))],
+            );
         }
         xfree(path.cast());
         if err != 0 {
@@ -303,10 +325,16 @@ unsafe extern "C" fn reovim_shada_fread_len(fp: *mut File, buf: *mut u8, n: usiz
     unsafe {
         let count = file_read(fp, buf, n);
         if count < 0 {
-            semsg(msg(Message::ReadError), uv_strerror(count as i32));
+            semsg_fmt(
+                msg(Message::ReadError).cast(),
+                &[FormatArg::Str(uv_strerror(count as i32))],
+            );
             Status::ReadError
         } else if count as usize != n {
-            semsg(msg(Message::EarlyEof), n as u64);
+            semsg_fmt(
+                msg(Message::EarlyEof).cast(),
+                &[FormatArg::Unsigned(n as u64)],
+            );
             Status::NotShaDa
         } else {
             Status::Success
@@ -324,14 +352,20 @@ unsafe extern "C" fn reovim_shada_msgpack_read_uint64(
         let mut lead = 0u8;
         let count = file_read(fp, &raw mut lead, 1);
         if count < 0 {
-            semsg(msg(Message::IntegerError), uv_strerror(count as i32));
+            semsg_fmt(
+                msg(Message::IntegerError).cast(),
+                &[FormatArg::Str(uv_strerror(count as i32))],
+            );
             return Status::ReadError;
         }
         if count == 0 {
             if allow_eof && eof(fp) {
                 return Status::Finished;
             }
-            semsg(msg(Message::MissingInteger), pos);
+            semsg_fmt(
+                msg(Message::MissingInteger).cast(),
+                &[FormatArg::Unsigned(pos)],
+            );
             return Status::NotShaDa;
         }
         match lead {
@@ -346,7 +380,10 @@ unsafe extern "C" fn reovim_shada_msgpack_read_uint64(
                 *out = reovim_shada_vim_be64toh(u64::from_ne_bytes(bytes));
             }
             _ => {
-                semsg(msg(Message::InvalidInteger), pos);
+                semsg_fmt(
+                    msg(Message::InvalidInteger).cast(),
+                    &[FormatArg::Unsigned(pos)],
+                );
                 return Status::NotShaDa;
             }
         }

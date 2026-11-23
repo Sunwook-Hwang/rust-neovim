@@ -242,7 +242,10 @@ unsafe fn read_output(name: *mut u8) -> Result<Vec<u8>, ReadError> {
         fclose(f);
         reovim_os_remove(name);
         if read != len {
-            semsg((h.translate)(&raw const e_cant_read_file_str).cast(), name);
+            crate::message::semsg_fmt(
+                (h.translate)(&raw const e_cant_read_file_str),
+                &[crate::message::FormatArg::Str(name)],
+            );
             return Err(ReadError::Read);
         }
         Ok(buffer)
@@ -375,7 +378,7 @@ unsafe extern "C" fn reovim_os_expand_wildcards(
         let name = vim_tempname();
         let h = &reovim_shell_command;
         if name.is_null() {
-            emsg((h.translate)(&raw const e_notmp));
+            crate::message::emsg((h.translate)(&raw const e_notmp));
             return 0;
         }
         let style = style(pats);

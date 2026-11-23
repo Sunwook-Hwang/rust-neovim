@@ -200,37 +200,29 @@ pub(crate) unsafe extern "C" fn reovim_os_set_cloexec(
         unsafe extern "C" {
             fn fcntl(fd: i32, op: i32, ...) -> i32;
             fn strerror(code: i32) -> *mut u8;
-            fn logmsg(
-                level: i32,
-                context: *const u8,
-                function: *const u8,
-                line: i32,
-                eol: bool,
-                fmt: *const u8,
-                ...
-            ) -> bool;
         }
         if _get < 0 {
             return -1;
         }
         let flags = fcntl(fd, _get);
-        let message = if flags < 0 {
-            c"Failed to get flags on descriptor %d: %s"
+        let prefix = if flags < 0 {
+            "Failed to get flags on descriptor"
         } else if flags & _flag == 0 && fcntl(fd, _set, flags | _flag) == -1 {
-            c"Failed to set CLOEXEC on descriptor %d: %s"
+            "Failed to set CLOEXEC on descriptor"
         } else {
             return 0;
         };
         let saved = *_errno;
-        logmsg(
+        crate::logging::log_fmt(
             reovim_fs_io.error_level,
             ptr::null(),
-            c"os_set_cloexec".as_ptr().cast(),
-            line!() as i32,
+            c"os_set_cloexec",
+            line!(),
             true,
-            message.as_ptr().cast(),
-            fd,
-            strerror(saved),
+            format_args!(
+                "{prefix} {fd}: {}",
+                crate::logging::cstr_lossy(strerror(saved)),
+            ),
         );
         *_errno = saved;
         -1

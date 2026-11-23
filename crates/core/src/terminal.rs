@@ -56,10 +56,9 @@ unsafe extern "C" {
     fn vterm_obtain_state(vt: Terminal) -> Terminal;
     fn vterm_state_focus_in(state: Terminal);
     fn vterm_state_focus_out(state: Terminal);
-    fn block_autocmds();
-    fn unblock_autocmds();
     fn vim_beep(flags: u32);
 }
+use crate::autocmd::{block_autocmds, unblock_autocmds};
 unsafe fn current() -> Terminal {
     unsafe { read(curbuf, reovim_terminal_transport.buf_term) }
 }

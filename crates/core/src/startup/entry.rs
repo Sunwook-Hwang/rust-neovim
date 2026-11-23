@@ -69,7 +69,6 @@ unsafe extern "C" {
     fn update_topline(window: Window);
     fn check_scrollbind(lines: i32, cols: i32);
     fn eval_has_provider(name: *const c_char, fast: bool) -> bool;
-    fn getout(code: i32) -> !;
     fn os_exit(code: i32) -> !;
     fn exit(code: i32) -> !;
     fn abort() -> !;
@@ -78,7 +77,6 @@ unsafe extern "C" {
 unsafe extern "C-unwind" {
     fn nlua_exec_file(path: *const c_char) -> bool;
     fn screenclear();
-    fn msg_putchar(c: i32);
 }
 
 const EDIT_STDIN: i32 = 2;
@@ -340,10 +338,10 @@ unsafe fn enter(params: *mut Params, remote: bool, caller: *const c_char, h: &En
             let ok = nlua_exec_file((*params).luaf);
             (h.timing)(c"executing Lua -l script".as_ptr());
             if msg_didout {
-                msg_putchar(i32::from(b'\n'));
+                crate::message::msg_putchar(i32::from(b'\n'));
                 msg_didout = false;
             }
-            getout(i32::from(!ok));
+            super::getout(i32::from(!ok));
         }
     }
 }

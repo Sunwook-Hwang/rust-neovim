@@ -61,8 +61,6 @@ unsafe extern "C" {
     fn eval_diff(a: *const u8, b: *const u8, c: *const u8);
     fn append_redir(buf: *mut u8, size: usize, option: *const u8, name: *const u8);
     fn os_unsetenv(name: *const u8) -> i32;
-    fn block_autocmds();
-    fn unblock_autocmds();
     fn call_shell(cmd: *mut u8, options: i32, extra: *mut u8) -> i32;
     fn fwrite(data: *const c_void, size: usize, n: usize, file: *mut c_void) -> usize;
 }
@@ -177,9 +175,9 @@ pub(super) unsafe extern "C" fn reovim_diff_file(io: *mut Io, h: &Files) -> i32 
         cmd.extend_from_slice(path(b));
         cmd.resize(capacity, 0);
         append_redir(cmd.as_mut_ptr(), capacity, *h.redirect, out);
-        block_autocmds();
+        crate::autocmd::block_autocmds();
         call_shell(cmd.as_mut_ptr(), 13, ptr::null_mut());
-        unblock_autocmds();
+        crate::autocmd::unblock_autocmds();
         1
     }
 }

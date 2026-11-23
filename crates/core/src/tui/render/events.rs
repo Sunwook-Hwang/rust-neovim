@@ -328,16 +328,13 @@ unsafe extern "C" fn reovim_tui_flush(tui: Tui) {
         let loop_ = read(tui, h.loop_);
         let n = loop_state::reovim_event_loop_loop_size(loop_, ev);
         if n > 1_000_000 {
-            super::super::logmsg(
+            crate::logging::log_fmt(
                 3,
                 core::ptr::null(),
-                c"tui_flush".as_ptr().cast(),
-                line!() as i32,
+                c"tui_flush",
+                line!(),
                 true,
-                c"TUI event-queue flooded (thread_events=%zu); purging"
-                    .as_ptr()
-                    .cast(),
-                n,
+                format_args!("TUI event-queue flooded (thread_events={n}); purging"),
             );
             loop_state::reovim_event_loop_loop_purge(loop_, ev);
             output::reovim_tui_busy_stop(tui);

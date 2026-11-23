@@ -109,7 +109,15 @@ fn has(fields: u64, index: u32) -> bool {
 }
 unsafe fn error(id: Error, pos: u64, detail: *const u8) {
     unsafe {
-        semsg((reovim_shada_parser.message)(id as i32), pos, detail);
+        let fmt = (reovim_shada_parser.message)(id as i32).cast();
+        if matches!(
+            id,
+            Error::SearchDict | Error::MarkDict | Error::RegDict | Error::BufferDict
+        ) {
+            semsg_fmt(fmt, &[FormatArg::Unsigned(pos), FormatArg::Str(detail)]);
+        } else {
+            semsg_fmt(fmt, &[FormatArg::Unsigned(pos)]);
+        }
     }
 }
 #[unsafe(no_mangle)]

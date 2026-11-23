@@ -3,10 +3,7 @@ use super::{Callback, reovim_os_isdir, uv_fs_req_cleanup, with_request};
 use crate::allocation::{xfree, xmalloc, xmemdupz};
 use crate::paths::{full_name_save, is_pathsep, path_tail_with_sep};
 use crate::text::{length, reovim_text_strlcpy};
-use core::{
-    ffi::{c_char, c_void},
-    ptr,
-};
+use core::{ffi::c_void, ptr};
 
 #[cfg(unix)]
 type Owner = u32;
@@ -93,8 +90,6 @@ unsafe extern "C" {
     fn uv_fs_get_path(req: *const c_void) -> *const u8;
     fn get_past_head(path: *const u8) -> *mut u8;
     fn dir_of_file_exists(path: *mut u8) -> bool;
-    fn emsg(msg: *const u8) -> bool;
-    fn semsg(fmt: *const c_char, ...) -> bool;
 }
 
 #[unsafe(no_mangle)]
@@ -213,7 +208,7 @@ unsafe extern "C" fn reovim_os_file_mkdir(
         let tail = path_tail_with_sep(path);
         let end = tail.add(length(tail));
         if end > path && is_pathsep(i32::from(*end.sub(1))) {
-            emsg(no_name);
+            crate::message::emsg(no_name);
             return -1;
         }
         let saved = *tail;
@@ -221,7 +216,13 @@ unsafe extern "C" fn reovim_os_file_mkdir(
         let mut failed = ptr::null_mut();
         let status = reovim_os_mkdir_recurse(path, mode, &mut failed, ptr::null_mut(), sep);
         if status < 0 {
-            semsg(mkdir_error.cast(), failed, uv_strerror(status));
+            crate::message::semsg_fmt(
+                mkdir_error,
+                &[
+                    crate::message::FormatArg::Str(failed),
+                    crate::message::FormatArg::Str(uv_strerror(status)),
+                ],
+            );
             xfree(failed.cast());
         }
         *tail = saved;

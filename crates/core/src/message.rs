@@ -40,6 +40,7 @@ pub struct SourceFrame {
     pub info: *mut c_void,
 }
 unsafe extern "C" {
+    static reovim_message_core_host: Host;
     fn snprintf(output: *mut u8, capacity: usize, format: *const u8, ...) -> i32;
 }
 #[repr(C)]
@@ -4338,5 +4339,153 @@ impl Host {
                 self.jump_owner,
             );
         }
+    }
+}
+
+/// Copies literal message bytes into `dst` as a NUL-terminated string,
+/// truncating to `dst.len() - 1` without interpreting any `%` format specifiers.
+pub(crate) fn copy_fixed_message(dst: &mut [u8], text: &[u8]) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let len = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+    let copied = len.min(dst.len() - 1);
+    dst[..copied].copy_from_slice(&text[..copied]);
+    dst[copied] = 0;
+    copied
+}
+
+pub(crate) enum FormatArg {
+    Str(*const u8),
+    Unsigned(u64),
+}
+
+unsafe fn format_values(
+    dst: *mut u8,
+    capacity: usize,
+    format: *const u8,
+    args: &[FormatArg],
+    h: &Host,
+) {
+    debug_assert!(args.len() < 8);
+    let mut values = [crate::value::Value {
+        kind: 0,
+        lock: 0,
+        data: crate::value::Payload { number: 0 },
+    }; 8];
+    for (slot, arg) in values.iter_mut().zip(args) {
+        *slot = match *arg {
+            FormatArg::Str(text) => crate::value::Value {
+                kind: 2,
+                lock: 0,
+                data: crate::value::Payload {
+                    string: if text.is_null() {
+                        c"[NULL]".as_ptr().cast_mut().cast()
+                    } else {
+                        text.cast_mut()
+                    },
+                },
+            },
+            FormatArg::Unsigned(number) => crate::value::Value {
+                kind: 1,
+                lock: 0,
+                data: crate::value::Payload {
+                    number: number as i64,
+                },
+            },
+        };
+    }
+    unsafe {
+        crate::format::output::reovim_vsnprintf_typval(
+            dst,
+            capacity,
+            format,
+            ptr::null_mut(),
+            values.as_mut_ptr(),
+            h.formatter,
+        );
+    }
+}
+
+pub(crate) unsafe fn emsg(text: *const u8) -> bool {
+    unsafe { reovim_emsg(text, &raw const reovim_message_core_host) }
+}
+
+pub(crate) unsafe fn msg_putchar(code: i32) {
+    unsafe { reovim_msg_putchar(code, &raw const reovim_message_core_host) }
+}
+
+pub(crate) unsafe fn semsg_bytes(text: &[u8]) -> bool {
+    unsafe {
+        let h = &reovim_message_core_host;
+        if error_not_now(h) {
+            return true;
+        }
+        let dst = core::slice::from_raw_parts_mut(h.error_buffer, h.io_capacity);
+        copy_fixed_message(dst, text);
+        error(
+            h.error_buffer,
+            c"emsg".as_ptr().cast(),
+            h.error_highlight,
+            false,
+            h,
+        )
+    }
+}
+
+pub(crate) unsafe fn smsg_bytes(highlight: i32, text: &[u8]) -> i32 {
+    unsafe {
+        let h = &reovim_message_core_host;
+        let dst = core::slice::from_raw_parts_mut(h.io_buffer, h.io_capacity);
+        copy_fixed_message(dst, text);
+        i32::from(message(h.io_buffer, highlight, false, false, h))
+    }
+}
+
+pub(crate) unsafe fn semsg_fmt(format: *const u8, args: &[FormatArg]) -> bool {
+    unsafe {
+        let h = &reovim_message_core_host;
+        if error_not_now(h) {
+            return true;
+        }
+        format_values(h.error_buffer, h.io_capacity, format, args, h);
+        error(
+            h.error_buffer,
+            c"emsg".as_ptr().cast(),
+            h.error_highlight,
+            false,
+            h,
+        )
+    }
+}
+
+pub(crate) unsafe fn smsg_fmt(highlight: i32, format: *const u8, args: &[FormatArg]) -> i32 {
+    unsafe {
+        let h = &reovim_message_core_host;
+        format_values(h.io_buffer, h.io_capacity, format, args, h);
+        i32::from(message(h.io_buffer, highlight, false, false, h))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_message_percent_literal_not_interpreted_as_format() {
+        let mut buf = [0xAAu8; 32];
+        let written = copy_fixed_message(&mut buf, b"100% %s %n");
+        assert_eq!(written, 10);
+        assert_eq!(&buf[..=written], b"100% %s %n\0");
+
+        let mut truncated = [0xAAu8; 7];
+        let written = copy_fixed_message(&mut truncated, b"100% %s %n");
+        assert_eq!(written, 6);
+        assert_eq!(&truncated[..=written], b"100% %\0");
+
+        let mut embedded_nul = [0xAAu8; 16];
+        let written = copy_fixed_message(&mut embedded_nul, b"100% %s\0ignored");
+        assert_eq!(written, 7);
+        assert_eq!(&embedded_nul[..=written], b"100% %s\0");
     }
 }

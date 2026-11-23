@@ -91,16 +91,6 @@ unsafe extern "C" {
     fn set_option_value(idx: i32, v: OptionValue, scope: i32) -> *const u8;
     fn aucmd_prepbuf(save: Terminal, buf: Terminal);
     fn aucmd_restbuf(save: Terminal);
-    fn apply_autocmds_group(
-        event: i32,
-        name: *const u8,
-        io: *const u8,
-        force: bool,
-        group: i32,
-        buf: Terminal,
-        eap: Terminal,
-        data: *mut ApiObject,
-    ) -> bool;
     fn tv_dict_find(dict: Terminal, key: *const u8, len: isize) -> *mut DictItem;
     fn vim_to_object(value: *mut Value, arena: Terminal, reuse_strings: bool) -> ApiObject;
     fn get_globvar_dict() -> Terminal;
@@ -113,15 +103,6 @@ unsafe extern "C" {
     fn tv_dict_set_keys_readonly(dict: Terminal);
     fn ml_delete_buf(buf: Terminal, line: i32, message: bool) -> i32;
     fn deleted_lines_buf(buf: Terminal, line: i32, count: i32);
-}
-unsafe extern "C-unwind" {
-    fn apply_autocmds(
-        event: i32,
-        name: *const core::ffi::c_char,
-        io: *const core::ffi::c_char,
-        force: bool,
-        buf: Terminal,
-    ) -> bool;
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_alloc(
@@ -243,7 +224,7 @@ unsafe extern "C" fn reovim_terminal_open(slot: *mut Terminal, buf: Terminal, ac
         write(curwin, h.scb, 0i32);
         write(curwin, h.crb, 0i32);
         write(curwin, h.cursor, [1i32, 0, 0]);
-        apply_autocmds(h.open, ptr::null(), ptr::null(), false, buf);
+        crate::autocmd::apply_autocmds(h.open, ptr::null(), ptr::null(), false, buf);
         aucmd_restbuf(aco);
         if (*slot).is_null() || reovim_terminal_buf(term) == 0 {
             return;
@@ -399,7 +380,7 @@ unsafe extern "C" fn reovim_terminal_close(
                 },
             },
         };
-        apply_autocmds_group(
+        crate::autocmd::apply_autocmds_group(
             h.close_event,
             ptr::null(),
             ptr::null(),

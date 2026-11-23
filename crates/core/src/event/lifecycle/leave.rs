@@ -36,8 +36,6 @@ unsafe extern "C" {
     fn buf_set_changedtick(buffer: Handle, tick: i64);
     fn buf_valid(buffer: Handle) -> bool;
     fn is_autocmd_blocked() -> bool;
-    fn unblock_autocmds();
-    fn block_autocmds();
     fn reovim_exit_vimleave(pre: bool);
     fn reovim_exit_shada_enabled() -> bool;
     fn shada_write_file(path: *const c_char, nomerge: bool) -> i32;
@@ -50,9 +48,21 @@ unsafe extern "C" {
     fn ml_close_notmod();
     fn ml_sync_all(check_file: i32, check_char: i32, do_fsync: bool);
     fn reovim_exit_stderr(message: *const c_char);
-    fn getout(status: i32) -> !;
     fn os_exit(status: i32) -> !;
     fn exit(status: i32) -> !;
+}
+
+pub(crate) unsafe fn getout(exitval: i32) -> ! {
+    unsafe {
+        debug_assert!(super::ui_client_channel_id == 0);
+        let exitval = reovim_getout(exitval);
+        #[cfg(windows)]
+        {
+            crate::os_win_console::reovim_os_icon_reset();
+            crate::os_win_console::reovim_os_title_reset();
+        }
+        os_exit(exitval)
+    }
 }
 
 unsafe fn leave_buffers() {
@@ -89,11 +99,11 @@ unsafe fn vim_leave(pre: bool) {
     unsafe {
         let blocked = is_autocmd_blocked();
         if blocked {
-            unblock_autocmds();
+            crate::autocmd::unblock_autocmds();
         }
         reovim_exit_vimleave(pre);
         if blocked {
-            block_autocmds();
+            crate::autocmd::block_autocmds();
         }
     }
 }

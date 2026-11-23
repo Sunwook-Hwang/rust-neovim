@@ -25,7 +25,6 @@ unsafe extern "C" {
 }
 
 unsafe extern "C-unwind" {
-    fn msg_putchar(c: i32);
     fn msg_puts(s: *const u8);
     fn list_version();
     fn list_lua_version();
@@ -33,6 +32,7 @@ unsafe extern "C-unwind" {
     fn screenclear();
     fn plain_vgetc() -> i32;
 }
+use crate::message::msg_putchar;
 
 fn text(s: &CStr) -> *const u8 {
     s.as_ptr().cast()

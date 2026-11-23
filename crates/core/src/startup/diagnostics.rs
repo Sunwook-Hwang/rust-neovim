@@ -12,7 +12,6 @@ unsafe extern "C" {
 
 unsafe extern "C-unwind" {
     fn list_version();
-    fn msg_putchar(c: c_int);
     fn lua_getfield(state: *mut c_void, index: i32, key: *const u8);
     fn lua_pushstring(state: *mut c_void, value: *const u8);
     fn lua_tolstring(state: *mut c_void, index: i32, length: *mut usize) -> *const u8;
@@ -63,7 +62,7 @@ unsafe extern "C" fn reovim_version(info: *mut bool, didout: *mut bool) {
         nlua_init(ptr::null_mut(), 0, -1);
         *info = true;
         list_version();
-        msg_putchar(i32::from(b'\n'));
+        crate::message::msg_putchar(i32::from(b'\n'));
         *didout = false;
     }
 }

@@ -11,6 +11,8 @@ mod remote;
 mod scan;
 mod windows;
 
+pub(crate) use crate::event::lifecycle::leave::getout;
+
 use core::ffi::{c_char, c_int};
 use core::slice;
 

@@ -31,11 +31,65 @@ pub mod registration;
 pub mod registry;
 pub mod triggers;
 unsafe extern "C" {
+    static reovim_autocmd_dispatch_host: dispatch::DispatchHost;
     fn atoi(p: *const u8) -> i32;
     fn snprintf(p: *mut u8, size: usize, format: *const u8, ...) -> i32;
     #[link_name = "strncmp"]
     fn compare_native(a: *const core::ffi::c_char, b: *const core::ffi::c_char, size: usize)
     -> i32;
+}
+
+pub(crate) unsafe fn apply_autocmds(
+    event: i32,
+    fname: *const u8,
+    fname_io: *const u8,
+    force: bool,
+    buf: *mut c_void,
+) -> bool {
+    unsafe {
+        dispatch::reovim_autocmd_apply(
+            event,
+            fname.cast_mut(),
+            fname_io.cast_mut(),
+            force,
+            buf,
+            &raw const reovim_autocmd_dispatch_host,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn apply_autocmds_group(
+    event: i32,
+    fname: *const u8,
+    fname_io: *const u8,
+    force: bool,
+    group: i32,
+    buf: *mut c_void,
+    eap: *mut c_void,
+    data: *mut crate::decoration::ApiObject,
+) -> bool {
+    unsafe {
+        dispatch::apply_group(
+            &reovim_autocmd_dispatch_host,
+            event,
+            fname.cast_mut(),
+            fname_io.cast_mut(),
+            force,
+            group,
+            buf,
+            eap,
+            data.cast(),
+        )
+    }
+}
+
+pub(crate) unsafe fn block_autocmds() {
+    unsafe { dispatch::reovim_autocmd_block(&raw const reovim_autocmd_dispatch_host) }
+}
+
+pub(crate) unsafe fn unblock_autocmds() {
+    unsafe { dispatch::reovim_autocmd_unblock(&raw const reovim_autocmd_dispatch_host) }
 }
 fn white(c: u8) -> bool {
     c == b' ' || c == b'\t'

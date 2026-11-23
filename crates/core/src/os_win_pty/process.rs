@@ -42,15 +42,6 @@ unsafe extern "C" {
         name: *const u8,
         cb: unsafe extern "C" fn(Handle, i32),
     );
-    fn logmsg(
-        level: i32,
-        context: *const u8,
-        function: *const u8,
-        line: i32,
-        eol: bool,
-        fmt: *const u8,
-        ...
-    ) -> bool;
 }
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -315,16 +306,17 @@ unsafe extern "C" fn reovim_pty_proc_spawn(p: Handle) -> i32 {
             }
             Err((message, code)) => {
                 let argv: *mut *mut u8 = read(p, ph.argv);
-                logmsg(
+                crate::logging::log_fmt(
                     4,
                     ptr::null(),
-                    c"pty_proc_spawn".as_ptr().cast(),
-                    line!() as i32,
+                    c"pty_proc_spawn",
+                    line!(),
                     true,
-                    c"pty_proc_spawn(%s): %s: error code: %d".as_ptr().cast(),
-                    *argv,
-                    message.map_or(ptr::null(), CStr::as_ptr),
-                    code,
+                    format_args!(
+                        "pty_proc_spawn({}): {}: error code: {code}",
+                        crate::logging::cstr_lossy(*argv),
+                        message.map_or("(null)".into(), CStr::to_string_lossy),
+                    ),
                 );
                 let status = uv_translate_sys_error(code);
                 reovim_os_conpty_free(startup.conpty);

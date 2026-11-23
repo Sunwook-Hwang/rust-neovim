@@ -8,7 +8,6 @@ use core::{
 unsafe extern "C" {
     fn utf8_to_utf16(path: *const u8, len: i32, wide: *mut *mut u16) -> i32;
     fn utf16_to_utf8(wide: *const u16, len: i32, path: *mut *mut u8) -> i32;
-    fn semsg(format: *const core::ffi::c_char, ...) -> bool;
     fn isalpha(value: i32) -> i32;
 
 }
@@ -52,7 +51,7 @@ unsafe extern "C" fn reovim_os_resolve_shortcut(
             let mut name = ptr::null_mut();
             let result = utf8_to_utf16(path, -1, &mut name);
             if result != 0 {
-                semsg(c"utf8_to_utf16 failed: %d".as_ptr().cast(), result);
+                crate::message::semsg_bytes(format!("utf8_to_utf16 failed: {result}").as_bytes());
             } else if !name.is_null() {
                 if (api.query_persist)(link, &mut file) == 0 && (api.load)(file, name) == 0 {
                     let mut wide_target = vec![0u16; limit as usize];
@@ -61,7 +60,9 @@ unsafe extern "C" fn reovim_os_resolve_shortcut(
                     {
                         let result = utf16_to_utf8(wide_target.as_ptr(), -1, &mut target);
                         if result != 0 {
-                            semsg(c"utf16_to_utf8 failed: %d".as_ptr().cast(), result);
+                            crate::message::semsg_bytes(
+                                format!("utf16_to_utf8 failed: {result}").as_bytes(),
+                            );
                         }
                     }
                 }
@@ -94,7 +95,7 @@ unsafe extern "C" fn reovim_os_is_reparse_point_include(
         let mut wide = ptr::null_mut();
         let result = utf8_to_utf16(path, -1, &mut wide);
         if result != 0 {
-            semsg(c"utf8_to_utf16 failed: %d".as_ptr().cast(), result);
+            crate::message::semsg_bytes(format!("utf8_to_utf16 failed: {result}").as_bytes());
             return false;
         }
         let mut start = wide;

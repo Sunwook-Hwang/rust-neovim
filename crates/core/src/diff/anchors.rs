@@ -19,7 +19,6 @@ pub(super) struct Anchors {
 
 unsafe extern "C" {
     static reovim_command_parser_host: ParserHost;
-    fn emsg(message: *const u8) -> bool;
 }
 
 #[unsafe(no_mangle)]
@@ -74,7 +73,7 @@ pub(super) unsafe extern "C" fn reovim_parse_diffanchors(
             *windows.current_buf = saved_buf;
             *windows.current_win = saved_win;
             if !error.is_null() {
-                emsg(error);
+                crate::message::emsg(error);
             }
             if text.is_null() || !matches!(*text, 0 | b',') {
                 return 0;

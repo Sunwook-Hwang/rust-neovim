@@ -101,15 +101,6 @@ unsafe extern "C" {
     fn paste_repeat(n: i32);
     fn map_execute_lua(repeat: bool, discard: bool) -> bool;
 }
-unsafe extern "C-unwind" {
-    fn apply_autocmds(
-        event: i32,
-        name: *const core::ffi::c_char,
-        io: *const core::ffi::c_char,
-        force: bool,
-        buf: Terminal,
-    ) -> bool;
-}
 
 unsafe fn redraw_options(s: &Mode, win: Terminal) {
     unsafe {
@@ -223,7 +214,7 @@ unsafe fn close_terminal(term: Terminal) {
 }
 unsafe fn autocmd(event: i32) {
     unsafe {
-        apply_autocmds(event, ptr::null(), ptr::null(), false, curbuf);
+        crate::autocmd::apply_autocmds(event, ptr::null(), ptr::null(), false, curbuf);
     }
 }
 unsafe fn update_tick(off: usize) {
