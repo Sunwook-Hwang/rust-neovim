@@ -113,7 +113,7 @@ macro_rules! motion {
 }
 motion!(reovim_beginline,(flags:i32)->(),h,{
  let m=&*h.movement;let l=&*m.lifecycle;let a=&*l.arrow;let e=&*a.edit;
- if flags&2!=0&&*h.start_of_line==0{l.advance(window(h).cast(),*window(h).add(m.want_offset).cast::<i32>());}else{
+ if flags&2!=0&&*super::retired::p_sol()==0{l.advance(window(h).cast(),*window(h).add(m.want_offset).cast::<i32>());}else{
   (*cursor(e)).col=0;(*cursor(e)).extra=0;
   if flags&3!=0{let mut p=super::arrow::current_line(a);while matches!(*p,b' '|b'\t')&&!(flags&4!=0&&*p.add(1)==0){(*cursor(e)).col+=1;p=p.add(1);}}
   *window(h).add(m.set_want_offset).cast::<bool>()=true;

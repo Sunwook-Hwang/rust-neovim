@@ -249,7 +249,7 @@ unsafe fn popup(s: *mut InsertState, h: &DispatchHost) {
         let e = &*(*(*c.lifecycle).arrow).edit;
         if *h.popup_active {
             if (*c.completion).popup_visible() {
-                *h.submode = core::ptr::null_mut();
+                *super::retired::edit_submode_extra() = core::ptr::null_mut();
                 super::controller::reovim_insert_do_complete(s, c);
                 if *h.popup_finish {
                     complete::reovim_ins_compl_prep(25, c.completion);
@@ -291,8 +291,8 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
         match key {
             27 | 3 => {
                 if raw != 27 || !super::arrow::reovim_echeck_abbr(283, a) {
-                    if raw == 3 && *h.command_window != 0 {
-                        *h.command_result = h.keys[32];
+                    if raw == 3 && *super::retired::cmdwin_type() != 0 {
+                        *super::retired::cmdwin_result() = h.keys[32];
                         *(*b.state).interrupted.cast_mut() = false;
                         (*s).no_move = true;
                         return 0;
@@ -328,7 +328,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                 } else if !super::arrow::reovim_echeck_abbr(271, a) {
                     super::lifecycle::reovim_ins_ctrl_o(l);
                     if (*m.motion).virtual_flags(*b.current_window) & (*m.motion).onemore != 0 {
-                        *l.at_eol = false;
+                        *super::retired::ins_at_eol() = false;
                         (*s).no_move = true;
                     }
                     (*s).count = 0;
@@ -367,7 +367,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
             7 => super::controller::reovim_ins_ctrl_g(c),
             30 => super::controller::reovim_ins_ctrl_hat(c),
             31 => {
-                if *h.reverse_allowed == 0 {
+                if *super::retired::p_ari() == 0 {
                     normal(s, h);
                 } else {
                     super::controller::reovim_ins_ctrl_(c);
@@ -557,8 +557,8 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                         c".ll"
                     };
                     h.quickfix(command.as_ptr().cast_mut().cast());
-                } else if *h.command_window != 0 {
-                    *h.command_result = 13;
+                } else if *super::retired::cmdwin_type() != 0 {
+                    *super::retired::cmdwin_result() = 13;
                     return 0;
                 } else if *b.modifiers & 2 == 0
                     && crate::storage::buffer::reovim_buffer_type(

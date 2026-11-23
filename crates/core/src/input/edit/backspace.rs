@@ -77,7 +77,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
             || (!*l.reverse
                 && (((*cursor(e)).line == 1 && (*cursor(e)).col == 0)
                     || (!c.backspace_allowed(115)
-                        && ((*a.arrow
+                        && ((*super::retired::arrow_used()
                             && !crate::storage::buffer::reovim_buffer_type(
                                 buffer(e).cast(),
                                 4,
@@ -86,7 +86,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                             || ((*cursor(e)).line == (*a.original_start).line
                                 && (*cursor(e)).col <= (*a.original_start).col)))
                     || (!c.backspace_allowed(105)
-                        && !*a.arrow
+                        && !*super::retired::arrow_used()
                         && *a.indent_column > 0
                         && (*cursor(e)).col <= *a.indent_column)
                     || (!c.backspace_allowed(108) && (*cursor(e)).col == 0)))
@@ -211,12 +211,12 @@ pub unsafe extern "C" fn reovim_ins_bs(
                 (*cursor(e)).col = column;
             }
             if mode == 1
-                && ((*sp.smart != 0 && in_indent)
+                && ((*super::retired::p_sta() != 0 && in_indent)
                     || ((spacing::soft(sp) != 0 || spacing::count(sp, sp.variable_soft) != 0)
                         && (*cursor(e)).col > 0
                         && (*super::lifecycle::cursor_text(l).sub(1) == 9
                             || (*super::lifecycle::cursor_text(l).sub(1) == 32
-                                && (*inserted_space == 0 || *a.arrow)))))
+                                && (*inserted_space == 0 || *super::retired::arrow_used())))))
             {
                 *inserted_space = 0;
                 let tabs = *(*b.current_window)
@@ -247,7 +247,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                     previous = current;
                 }
                 let mut wanted = if column > 0 { column - 1 } else { 0 };
-                if *sp.smart != 0 && in_indent {
+                if *super::retired::p_sta() != 0 && in_indent {
                     wanted -= wanted % spacing::shift(sp);
                 } else {
                     wanted = crate::regex::reovim_tabstop_start(

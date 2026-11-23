@@ -173,11 +173,11 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
         *m.reverse_legal = 0;
         *m.reverse_column.cast_mut() = -1;
         if *l.restart_edit != 0 && buffer::reovim_stuff_empty(b) {
-            *a.arrow = (*h.paste).line == 0;
+            *super::retired::arrow_used() = (*h.paste).line == 0;
             *l.restart_edit = 0;
             (*t.ui).validate_virtual(*b.current_window);
             (*t.redraw).cursor_want();
-            if (*l.at_eol && (*cursor(e)).line == *h.old_line)
+            if (*super::retired::ins_at_eol() && (*cursor(e)).line == *h.old_line)
                 || *(*b.current_window)
                     .cast::<u8>()
                     .add(m.want_offset)
@@ -199,9 +199,9 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
                     }
                 }
             }
-            *l.at_eol = false;
+            *super::retired::ins_at_eol() = false;
         } else {
-            *a.arrow = false;
+            *super::retired::arrow_used() = false;
         }
         *h.need_start = false;
         *e.need_undo.cast_mut() = true;
@@ -239,7 +239,7 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
                 break;
             }
         }
-        if *l.at_eol {
+        if *super::retired::ins_at_eol() {
             *h.old_line = (*cursor(e)).line;
         }
         (*t.redraw).clear_popup();
@@ -247,7 +247,7 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
         if !matches!((*s).command_character, 114 | 118) && (*s).character != 3 {
             super::controller::reovim_ins_apply_autocmds(h.leave_event, c);
         }
-        *c.held = false;
+        *super::retired::did_cursorhold() = false;
         if !buffer::reovim_char_avail(b)
             && *super::buffer(e).add((*t.redraw).ticks[0]).cast::<i64>()
                 == *super::buffer(e).add(c.changed_tick_offset).cast::<i64>()

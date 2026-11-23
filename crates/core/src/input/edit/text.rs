@@ -230,13 +230,13 @@ text!(reovim_insertchar,(character:i32,flags:i32,second_indent:i32)->(),h,{
  }
  *h.end_comment=0;*l.auto_indent=false;*l.smart_indent=false;*l.can_smart=false;*l.can_smart_back=false;
  if !special(character)&&crate::text_unicode::reovim_text_charlen(character)==1&&!h.has_event(h.character_pre_event)
-  &&!*h.disable_available&&buffer::reovim_vpeekc(b)!=0&&*(*b.state).mode&0x100==0&&!c.indent_on()&&*c.reverse_option==0{
+  &&!*super::retired::test_disable_char_avail()&&buffer::reovim_vpeekc(b)!=0&&*(*b.state).mode&0x100==0&&!c.indent_on()&&*c.reverse_option==0{
   let mut text=[0u8;101];let mut column=0;text[0]=character as u8;let mut length=1usize;if width>0{column=super::ui::reovim_get_nolist_virtcol(h.ui);}
   loop{
    character=buffer::reovim_vpeekc(b);
-   if character==0||special(character)||*e.byte_lengths.add(character as usize)!=1||length>=100{break;}
+   if character==0||special(character)||crate::utf8::lead_length(character as u8)!=1||length>=100{break;}
    if width!=0{let byte=text[length-1];column+=if byte<128{(*(*h.text).chartab.add(byte as usize)&7)as i32}else{0};if column>=width{break;}}
-   if !*a.no_abbreviation&&!word(character,h)&&word(text[length-1]as i32,h){break;}
+   if !*super::retired::no_abbr()&&!word(character,h)&&word(text[length-1]as i32,h){break;}
    character=buffer::reovim_vgetc(b);text[length]=character as u8;length+=1;
   }
   digraph::reovim_do_digraph(-1);digraph::reovim_do_digraph(text[length-1]as i32);text[length]=0;
@@ -300,7 +300,7 @@ text!(reovim_init_prompt,(pending_command:i32)->(),h,{
  }
  if (*a.original_start).line!=(*prompt_start(h)).line||(*a.original_start).col!=(*prompt_start(h)).col{
   (*a.start).line=(*prompt_start(h)).line;(*a.start).col=(*prompt_start(h)).col;*a.original_start.cast_mut()= *a.start;
-  *a.start_width=(*a.start).col;*h.blank_column.cast_mut()=(*c.movement).max_column;*a.arrow=false;
+  *a.start_width=(*a.start).col;*h.blank_column.cast_mut()=(*c.movement).max_column;*super::retired::arrow_used()=false;
  }
  if pending_command==65{l.advance(*(*e.buffers).current_window,(*c.movement).max_column);}
  if (*prompt_start(h)).line==(*super::cursor(e)).line{(*super::cursor(e)).col=(*super::cursor(e)).col.max((*prompt_start(h)).col);}

@@ -345,6 +345,7 @@ mod ex_commands;
 pub(crate) mod ident;
 mod prefixes;
 mod replace;
+mod retired;
 mod screen_motion;
 pub(crate) mod scrollbind;
 pub(crate) use scrollbind::reovim_check_scrollbind;

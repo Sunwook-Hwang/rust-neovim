@@ -89,7 +89,7 @@ pub unsafe extern "C" fn reovim_ins_tab(host: *const SpacingHost) -> bool {
             *e.cindent = false;
         }
         if *buffer(e).add(h.expand).cast::<i32>() == 0
-            && !(*h.smart != 0
+            && !(*super::retired::p_sta() != 0
                 && in_indent
                 && (count(h, indent.buf_vts) > 1
                     || (count(h, indent.buf_vts) == 1
@@ -112,7 +112,7 @@ pub unsafe extern "C" fn reovim_ins_tab(host: *const SpacingHost) -> bool {
         *l.can_smart = false;
         *l.can_smart_back = false;
         crate::input::buffer::reovim_AppendToRedobuff(c"\t".as_ptr().cast(), b);
-        let mut padding = if *h.smart != 0 && in_indent {
+        let mut padding = if *super::retired::p_sta() != 0 && in_indent {
             let width = shift(h);
             width - super::ui::reovim_get_nolist_virtcol(t.ui) % width
         } else if count(h, h.variable_soft) > 0 || option(h, h.soft) != 0 {
@@ -148,7 +148,9 @@ pub unsafe extern "C" fn reovim_ins_tab(host: *const SpacingHost) -> bool {
             }
         }
         if *buffer(e).add(h.expand).cast::<i32>() == 0
-            && (count(h, h.variable_soft) > 0 || soft(h) > 0 || (*h.smart != 0 && in_indent))
+            && (count(h, h.variable_soft) > 0
+                || soft(h) > 0
+                || (*super::retired::p_sta() != 0 && in_indent))
         {
             let mut saved_line = ptr::null_mut();
             let mut position = *cursor(e);

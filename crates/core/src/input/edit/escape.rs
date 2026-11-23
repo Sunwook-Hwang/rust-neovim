@@ -72,7 +72,7 @@ pub unsafe extern "C" fn reovim_ins_esc(
             *h.redraw_disabled -= 1;
             *h.disabled = false;
         }
-        if !*a.arrow {
+        if !*super::retired::arrow_used() {
             if !matches!(command, 114 | 118) {
                 super::super::buffer::reovim_AppendToRedobuff(c"\x1b".as_ptr().cast(), b);
             }
@@ -144,11 +144,11 @@ pub unsafe extern "C" fn reovim_ins_esc(
         }
         h.mouse();
         c.cursor_shape();
-        if *h.recording != 0 || *b.restart_edit != 0 {
+        if *super::retired::reg_recording() != 0 || *b.restart_edit != 0 {
             c.show_mode();
         } else if *h.show_mode != 0
             && (*(*b.state).interrupted || !h.skip_mode())
-            && !(*h.command_height == 0 && !h.external_messages())
+            && !(*super::retired::p_ch() == 0 && !h.external_messages())
         {
             h.unshow(false);
         }

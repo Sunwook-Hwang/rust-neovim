@@ -1,5 +1,5 @@
 //! Normal-state entry, command preparation and checks before waiting for input.
-mod commands;
+pub(super) mod commands;
 use super::*;
 use crate::cursor::mouse::control::Command;
 use crate::input::{buffer, buffer::OperatorArguments, state::VimState};

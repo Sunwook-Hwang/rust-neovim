@@ -1,6 +1,7 @@
 //! Register storage remains native-owned; selection, copying and metadata run in Rust.
 pub mod controller;
 pub mod put;
+pub mod retired;
 use super::InputHost;
 use crate::decoration::ApiString;
 use core::{

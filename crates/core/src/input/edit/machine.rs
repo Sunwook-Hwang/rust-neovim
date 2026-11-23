@@ -72,7 +72,7 @@ pub unsafe extern "C" fn reovim_insert_execute(
         }
         (*s).character = key;
         if key != c.event_key {
-            *c.held = true;
+            *super::retired::did_cursorhold() = true;
         }
         if complete::tail::reovim_ins_compl_active(completion)
             && (*cursor(e)).col >= complete::tail::reovim_ins_compl_col(completion)
@@ -154,7 +154,7 @@ pub unsafe extern "C" fn reovim_insert_execute(
             } else {
                 if (*s).character == 15 {
                     super::lifecycle::reovim_ins_ctrl_o(l);
-                    *l.at_eol = false;
+                    *super::retired::ins_at_eol() = false;
                     (*s).no_move = true;
                 }
                 (*s).count = 0;
@@ -242,7 +242,7 @@ pub unsafe extern "C" fn reovim_insert_check(
         } else {
             *m.reverse_legal = 0;
         }
-        if *a.arrow {
+        if *super::retired::arrow_used() {
             (*s).count = 0;
         }
         if *a.update_original {
@@ -262,7 +262,7 @@ pub unsafe extern "C" fn reovim_insert_check(
             (*s).count = 0;
             return 0;
         }
-        if !*a.arrow {
+        if !*super::retired::arrow_used() {
             *(*b.current_window)
                 .cast::<u8>()
                 .add(m.set_want_offset)
@@ -465,7 +465,9 @@ impl EntryHost {
     }
     #[inline]
     unsafe fn expression_locked(&self) -> bool {
-        unsafe { crate::command::lifecycle::reovim_cmd_expression_locked(self.quit) }
+        unsafe {
+            crate::command::lifecycle::reovim_cmd_expression_locked(super::retired::quit_host())
+        }
     }
     #[inline]
     unsafe fn error(&self, which: i32) {
@@ -511,7 +513,7 @@ pub unsafe extern "C" fn reovim_edit(
         {
             if *h.normal_busy != 0 {
                 *l.restart_edit = 105;
-                *h.force_restart = true;
+                *super::retired::force_restart_edit() = true;
                 return false;
             }
             return h.terminal_enter();

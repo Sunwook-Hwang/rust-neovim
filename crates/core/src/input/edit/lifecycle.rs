@@ -192,7 +192,7 @@ pub unsafe extern "C" fn reovim_stop_insert(
         } else {
             crate::allocation::reovim_xfree(inserted.data.cast(), e.allocation);
         }
-        if !*a.arrow && !end.is_null() {
+        if !*super::retired::arrow_used() && !end.is_null() {
             if !*e.need_undo && h.format_option(97) {
                 let saved = *cursor(e);
                 let mut character = 120;
@@ -301,7 +301,7 @@ pub unsafe extern "C" fn reovim_ins_start_select(
 ) -> bool {
     unsafe {
         let h = &*host;
-        if !*h.start_select {
+        if !*super::retired::km_startsel() {
             return false;
         }
         let b = &*(*(*h.arrow).edit).buffers;
@@ -337,7 +337,7 @@ pub unsafe extern "C" fn reovim_ins_ctrl_o(host: *const LifecycleHost) {
         } else {
             73
         };
-        *h.at_eol = if virtual_active(h, *b.current_window) {
+        *super::retired::ins_at_eol() = if virtual_active(h, *b.current_window) {
             false
         } else {
             h.character() == 0

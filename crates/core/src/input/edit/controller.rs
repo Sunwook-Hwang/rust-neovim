@@ -202,7 +202,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key_post(
         if (*state).character != h.event_key
             && complete::tail::reovim_ctrl_x_mode_normal(h.completion)
         {
-            *h.held = false;
+            *super::retired::did_cursorhold() = false;
         }
         if complete::tail::reovim_ins_compl_active(h.completion)
             && !complete::tail::reovim_ins_compl_win_active(
@@ -212,7 +212,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key_post(
         {
             complete::tail::reovim_ins_compl_cancel(h.completion);
         }
-        if *a.arrow {
+        if *super::retired::arrow_used() {
             (*state).inserted_space = 0;
         }
         if *e.cindent && h.indent_on() && complete::tail::reovim_ctrl_x_mode_normal(h.completion) {

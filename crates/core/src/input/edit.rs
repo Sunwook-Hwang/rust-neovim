@@ -105,7 +105,7 @@ export!(reovim_redo_literal,(character:i32)->(),h,{if (48..=57).contains(&charac
 export!(reovim_get_literal,(no_simplify:bool)->i32,h,{let b=&*h.buffers;let state=&*b.state;let interrupted=state.interrupted.cast_mut();if *interrupted{return 3;}*b.no_mapping+=1;let mut cc=0i32;let mut count=0;let mut hex=false;let mut octal=false;let mut unicode=0;let mut nc;
 loop{nc=super::buffer::reovim_plain_vgetc(b);if !no_simplify{nc=super::buffer::reovim_merge_modifiers(nc,b.modifiers.cast_mut(),b);}
 if *b.modifiers&!2!=0{break;}
-if *state.mode&8==0&&(!(0..=255).contains(&nc)||*h.byte_lengths.add(nc as usize)==1){h.show_command(nc);}
+if *state.mode&8==0&&(!(0..=255).contains(&nc)||crate::utf8::lead_length(nc as u8)==1){h.show_command(nc);}
 if matches!(nc,120|88){hex=true;}else if matches!(nc,111|79){octal=true;}else if matches!(nc,117|85){unicode=nc;}else{let digit=if hex||unicode!=0{match nc{48..=57=>nc-48,65..=70=>nc-65+10,97..=102=>nc-97+10,_=>break}}else if octal{if !(48..=55).contains(&nc){break;}nc-48}else{if !(48..=57).contains(&nc){break;}nc-48};cc=cc.wrapping_mul(if hex||unicode!=0{16}else if octal{8}else{10}).wrapping_add(digit);count+=1;}
 if cc>255&&unicode==0{cc=255;}nc=0;if (hex&&count>=2)||(!hex&&unicode!=0&&count>=if unicode==117{4}else{8})||(!hex&&unicode==0&&count>=3){break;}}
 if count==0{cc=if nc==h.zero_key{10}else{nc};nc=0;}
@@ -140,6 +140,8 @@ pub mod dispatch;
 pub mod spacing;
 
 pub mod backspace;
+
+pub(crate) mod retired;
 
 pub(crate) unsafe fn viewport(e: &EditHost) -> *const crate::cursor::viewport::Host {
     unsafe { (*(*e.buffers).mouse).viewport }

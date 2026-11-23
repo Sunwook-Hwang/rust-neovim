@@ -18,7 +18,6 @@ use core::ffi::{c_char, c_void};
 unsafe extern "C" {
     static reovim_viewport_host: crate::cursor::viewport::Host;
     static reovim_window_control_host: crate::value::window::control::ControlHost;
-    static reovim_insert_arrow_host: crate::input::edit::arrow::ArrowHost;
     static reovim_ex_navigation_host: crate::command::navigation::NavigationHost;
     static reovim_register_host: crate::input::register::RegisterHost;
     static reovim_evaluator_host: crate::value::expression::evaluator::EvaluatorHost;
@@ -153,7 +152,7 @@ pub static reovim_mouse_control_host: control::Host = control::Host {
     vertical: &raw const p_mousescroll_vert,
     horizontal: &raw const p_mousescroll_hor,
     scroll_line: nv_scroll_line,
-    arrow: &raw const reovim_insert_arrow_host,
+    arrow: &raw const crate::input::edit::retired::reovim_insert_arrow_host,
     invalid_direction: reovim_mouse_invalid_direction,
     navigation: &raw const reovim_ex_navigation_host,
     tab_clicks: &raw const tab_page_click_defs,

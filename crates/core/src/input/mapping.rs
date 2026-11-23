@@ -1780,3 +1780,4 @@ export!(reovim_modify_keymap,(channel:u64,buffer:i32,unmap:bool,mode:ApiString,l
 });
 
 pub mod entry;
+pub mod retired;

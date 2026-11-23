@@ -44,15 +44,18 @@ pub unsafe extern "C" fn reovim_ins_reg(host: *const RegisterInsertHost) {
         }
         *b.no_mapping += 1;
         *b.allow_keys += 1;
-        let mut name =
-            crate::input::reader::language(buffer::reovim_plain_vgetc(b), true, &*h.mapping_reader);
+        let mut name = crate::input::reader::language(
+            buffer::reovim_plain_vgetc(b),
+            true,
+            &*super::retired::mapping_reader(),
+        );
         if matches!(name, 18 | 15 | 16) {
             literal = name;
             t.show_character(literal);
             name = crate::input::reader::language(
                 buffer::reovim_plain_vgetc(b),
                 true,
-                &*h.mapping_reader,
+                &*super::retired::mapping_reader(),
             );
         }
         *b.no_mapping -= 1;
