@@ -2,6 +2,7 @@
 mod cells;
 mod keys;
 mod mode;
+pub(crate) use mode::reovim_terminal_enter;
 mod owner;
 mod refresh;
 pub(crate) use refresh::{
@@ -137,7 +138,11 @@ unsafe extern "C" fn reovim_terminal_set_streamed_paste(term: Terminal, streamed
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_terminal_paste(count: i32, lines: *const ApiString, n: usize) {
+pub(crate) unsafe extern "C" fn reovim_terminal_paste(
+    count: i32,
+    lines: *const ApiString,
+    n: usize,
+) {
     if n == 0 {
         return;
     }

@@ -52,12 +52,11 @@ pub struct RegisterHost {
     pub recorded: *mut i32,
     pub recording_name: *mut i32,
     pub command_height: *const i64,
-    pub recording_event: unsafe extern "C" fn(bool),
+    pub recording_events: [i32; 3],
     pub current_buffer: *const *mut c_void,
     pub filename_offset: usize,
     pub search_pattern: unsafe extern "C" fn() -> *mut u8,
     pub cursor_filename: unsafe extern "C" fn(i32, i32, *mut i32) -> *mut u8,
-    pub cursor_identifier: unsafe extern "C" fn(*mut *mut u8, i32, *mut i32) -> usize,
     pub put_host: *const put::PutHost,
     pub operator_register_offset: usize,
     pub controller: *const controller::ControllerHost,
@@ -67,6 +66,35 @@ pub struct RegisterHost {
     pub execution_error_texts: [*const u8; 4],
 }
 impl RegisterHost {
+    #[inline]
+    pub(crate) unsafe fn recording_event(&self, entering: bool) {
+        unsafe {
+            crate::autocmd::dispatch::reovim_autocmd_apply(
+                self.recording_events[usize::from(!entering)],
+                ptr::null_mut(),
+                ptr::null_mut(),
+                false,
+                *self.current_buffer,
+                crate::host_tables::autocmd_dispatch(),
+            );
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn cursor_identifier(
+        &self,
+        text: *mut *mut u8,
+        flags: i32,
+        offset: *mut i32,
+    ) -> usize {
+        unsafe {
+            crate::value::normal_mode::ident::reovim_find_ident_under_cursor(
+                text,
+                flags,
+                offset,
+                crate::host_tables::normal_mode(),
+            )
+        }
+    }
     #[inline]
     pub(crate) unsafe fn command_line(
         &self,
@@ -807,7 +835,7 @@ export!(reovim_do_record,(character:i32)->i32,h,{
     if *h.recording==0 {
         if !matches!(character,48..=57|65..=90|97..=122|34) {return 0;}
         *h.recording=character;h.show_mode();*h.recording_name=character;
-        (h.recording_event)(true);return 1;
+        h.recording_event(true);return 1;
     }
     use crate::value::expression::evaluator::parser::{SavedEvent,reovim_get_v_event,reovim_restore_v_event};
     let evaluator=(*(*h.buffers).state).evaluator;
@@ -820,7 +848,7 @@ export!(reovim_do_record,(character:i32)->i32,h,{
     let register_name=[*h.recording_name as u8,0];
     crate::value::reovim_tv_dict_add_str_len(h.values,event,c"regname".as_ptr().cast(),7,register_name.as_ptr(),-1);
     crate::value::reovim_tv_dict_set_keys_readonly(h.values,event);
-    (h.recording_event)(false);reovim_restore_v_event(evaluator,event,&mut saved);
+    h.recording_event(false);reovim_restore_v_event(evaluator,event,&mut saved);
     *h.recorded= *h.recording;*h.recording=0;
     if *h.command_height==0 || h.ui_messages() {h.show_mode();} else {h.clear_recording_message();}
     if text.is_null() {return 0;}
@@ -843,7 +871,7 @@ export!(reovim_get_spec_reg,(name:i32,output:*mut *mut u8,allocated:*mut bool,er
         }
         23|1=>{
             if !error {return false;}
-            let length=(h.cursor_identifier)(output,if name==23 {1|2} else {2},ptr::null_mut());
+            let length=h.cursor_identifier(output,if name==23 {1|2} else {2},ptr::null_mut());
             *output=if length!=0 {duplicate(h,*output,length)} else {ptr::null_mut()};*allocated=true;
         }
         12=>{if !error {return false;}*output=h.cursor_line();}

@@ -461,11 +461,22 @@ pub struct ReaderHost {
     pub cursor_line_row: usize,
     pub wrap: usize,
     pub show_columns: i32,
-
-    pub push_show: unsafe extern "C" fn(),
-    pub pop_show: unsafe extern "C" fn(),
 }
 impl ReaderHost {
+    #[inline]
+    pub(crate) unsafe fn push_show(&self) {
+        unsafe {
+            crate::value::normal_mode::showcmd::reovim_push_showcmd(
+                crate::host_tables::normal_mode(),
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn pop_show(&self) {
+        unsafe {
+            crate::value::normal_mode::showcmd::reovim_pop_showcmd(crate::host_tables::normal_mode())
+        }
+    }
     #[inline]
     pub(crate) unsafe fn hide_mode(&self, force: bool) {
         unsafe {
@@ -806,7 +817,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                             let old_row = *row(h);
                             *column(h) = new_column;
                             *row(h) = new_row;
-                            (h.push_show)();
+                            h.push_show();
                             if (*t).length > h.show_columns {
                                 show_index = (*t).length - h.show_columns;
                             }
@@ -851,7 +862,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                         b,
                     );
                     if show_index != 0 {
-                        (h.pop_show)();
+                        h.pop_show();
                     }
                     if partial {
                         if *state.mode & 16 != 0 {

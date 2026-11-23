@@ -237,8 +237,8 @@ unsafe fn normal(s: *mut InsertState, h: &DispatchHost) {
             *m.reverse_legal += 1;
             *m.reverse_characters += 1;
         }
-        (l.auto_format)(false, true);
-        (a.open_fold)();
+        l.auto_format(false, true);
+        a.open_fold();
         autocomplete(s, h, false);
     }
 }
@@ -360,7 +360,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                     super::controller::reovim_insert_do_complete(s, c);
                 } else {
                     super::register::reovim_ins_reg(h.registers);
-                    (l.auto_format)(false, true);
+                    l.auto_format(false, true);
                     (*s).inserted_space = 0;
                 }
             }
@@ -382,13 +382,13 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                     }
                 } else {
                     super::text::reovim_ins_shift(raw, (*s).last_character, t);
-                    (l.auto_format)(false, true);
+                    l.auto_format(false, true);
                     (*s).inserted_space = 0;
                 }
             }
             K_DEL | K_KDEL => {
                 super::controller::reovim_ins_del(c);
-                (l.auto_format)(false, true);
+                l.auto_format(false, true);
             }
             K_BS | 8 => {
                 (*s).did_backspace = super::backspace::reovim_ins_bs(
@@ -397,7 +397,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                     core::ptr::addr_of_mut!((*s).inserted_space),
                     h.backspace,
                 );
-                (l.auto_format)(false, true);
+                l.auto_format(false, true);
                 if (*s).did_backspace {
                     autocomplete(s, h, true);
                 }
@@ -421,7 +421,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                     core::ptr::addr_of_mut!((*s).inserted_space),
                     h.backspace,
                 );
-                (l.auto_format)(false, true);
+                l.auto_format(false, true);
                 if (*s).did_backspace {
                     autocomplete(s, h, true);
                 }
@@ -436,7 +436,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                         core::ptr::addr_of_mut!((*s).inserted_space),
                         h.backspace,
                     );
-                    (l.auto_format)(false, true);
+                    l.auto_format(false, true);
                     (*s).inserted_space = 0;
                     if (*s).did_backspace {
                         autocomplete(s, h, true);
@@ -532,7 +532,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                     if super::spacing::reovim_ins_tab(h.spacing) {
                         normal(s, h);
                     } else {
-                        (l.auto_format)(false, true);
+                        l.auto_format(false, true);
                     }
                 }
             }
@@ -579,7 +579,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
                     if !super::lifecycle::reovim_ins_eol((*s).character, l) {
                         return 0;
                     }
-                    (l.auto_format)(false, false);
+                    l.auto_format(false, false);
                     (*s).inserted_space = 0;
                 }
             }

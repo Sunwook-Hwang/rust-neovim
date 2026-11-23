@@ -216,7 +216,7 @@ unsafe fn update_tick(off: usize) {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_terminal_enter() -> bool {
+pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
     unsafe {
         let h = &reovim_terminal_mode;
         let buf = curbuf;

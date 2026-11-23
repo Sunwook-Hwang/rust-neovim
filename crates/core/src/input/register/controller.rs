@@ -31,19 +31,75 @@ pub struct ControllerHost {
     pub text_lock: *mut i32,
     pub skip_flush: *mut bool,
     pub redirect_register: *const i32,
-    pub block_prepare:
-        unsafe extern "C" fn(*mut OperatorArguments, *mut BlockDefinition, i32, bool),
-    pub character_prepare:
-        unsafe extern "C" fn(Position, Position, *mut BlockDefinition, i32, bool),
-
-    pub has_event: unsafe extern "C" fn() -> bool,
-    pub operation_character: unsafe extern "C" fn(i32) -> i32,
-    pub autocommands: unsafe extern "C" fn(),
     pub highlight: i32,
     pub yank_formats: [*const u8; 4],
     pub plural: unsafe extern "C" fn(*const u8, *const u8, usize) -> *const u8,
 }
 impl ControllerHost {
+    #[inline]
+    pub(crate) unsafe fn block_prepare(
+        &self,
+        oap: *mut OperatorArguments,
+        bdp: *mut BlockDefinition,
+        lnum: i32,
+        is_del: bool,
+    ) {
+        unsafe {
+            crate::value::operators::reovim_block_prep(
+                oap.cast(),
+                bdp.cast(),
+                lnum,
+                is_del,
+                crate::host_tables::ops(),
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn character_prepare(
+        &self,
+        start: Position,
+        end: Position,
+        bdp: *mut BlockDefinition,
+        lnum: i32,
+        inclusive: bool,
+    ) {
+        unsafe {
+            crate::value::operators::reovim_charwise_block_prep(
+                start,
+                end,
+                bdp.cast(),
+                lnum,
+                inclusive,
+                crate::host_tables::ops(),
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn has_event(&self) -> bool {
+        unsafe {
+            crate::autocmd::dispatch::reovim_autocmd_has_event(
+                (*self.registers).recording_events[2],
+                crate::host_tables::autocmd_dispatch(),
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn operation_character(&self, optype: i32) -> i32 {
+        unsafe { crate::value::operators::reovim_get_op_char(optype, crate::host_tables::ops()) }
+    }
+    #[inline]
+    pub(crate) unsafe fn autocommands(&self) {
+        unsafe {
+            crate::autocmd::dispatch::reovim_autocmd_apply(
+                (*self.registers).recording_events[2],
+                ptr::null_mut(),
+                ptr::null_mut(),
+                false,
+                *(*self.registers).current_buffer,
+                crate::host_tables::autocmd_dispatch(),
+            );
+        }
+    }
     #[inline]
     pub(crate) unsafe fn update_screen(&self) -> i32 {
         unsafe {
@@ -270,7 +326,7 @@ pub unsafe extern "C" fn reovim_op_yank_reg(
         for (index, line) in ((*o).start.line..=last).enumerate() {
             match motion {
                 2 => {
-                    (h.block_prepare)(o, &mut block, line, false);
+                    h.block_prepare(o, &mut block, line, false);
                     super::reovim_yank_copy_line(
                         reg,
                         &mut block,
@@ -288,7 +344,7 @@ pub unsafe extern "C" fn reovim_op_yank_reg(
                     };
                 }
                 0 => {
-                    (h.character_prepare)((*o).start, (*o).end, &mut block, line, (*o).inclusive);
+                    h.character_prepare((*o).start, (*o).end, &mut block, line, (*o).inclusive);
                     block.text_length = block
                         .text_length
                         .min(CStr::from_ptr(block.text.cast()).to_bytes().len() as i32);
@@ -376,7 +432,7 @@ pub unsafe extern "C" fn reovim_do_autocmd_textyankpost(
 ) {
     unsafe {
         let h = &*host;
-        if *h.recursive || !(h.has_event)() {
+        if *h.recursive || !h.has_event() {
             return;
         }
         *h.recursive = true;
@@ -420,7 +476,7 @@ pub unsafe extern "C" fn reovim_do_autocmd_textyankpost(
             9,
             i32::from((*o).inclusive),
         );
-        text[0] = (h.operation_character)((*o).operation) as u8;
+        text[0] = h.operation_character((*o).operation) as u8;
         text[1] = 0;
         value::reovim_tv_dict_add_str_len(
             v,
@@ -439,7 +495,7 @@ pub unsafe extern "C" fn reovim_do_autocmd_textyankpost(
         );
         value::reovim_tv_dict_set_keys_readonly(v, dict);
         *h.text_lock += 1;
-        (h.autocommands)();
+        h.autocommands();
         *h.text_lock -= 1;
         value::expression::evaluator::parser::reovim_restore_v_event(
             h.evaluator,

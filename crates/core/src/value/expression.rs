@@ -565,7 +565,7 @@ expression!(f_deepcopy, reovim_f_deepcopy, (e: *const ExpressionHost, args: *mut
         if tv_check_for_opt_bool_arg(e,args,1)==0 { return; }
         let n=if (*args.add(1)).kind==UNKNOWN { 0 } else { value_number(values(e),args.add(1),ptr::null_mut()) };
         let id=if n==0 { (e.copy_id)() } else { 0 };
-        (values(e).deep_copy)(ptr::null(),args,ret,true,id);
+        values(e).deep_copy(ptr::null(),args,ret,true,id);
     }
 });
 expression!(f_range, reovim_f_range, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {

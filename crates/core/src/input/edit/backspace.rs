@@ -172,7 +172,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                             (*cached).flags |= 2;
                         }
                     }
-                    (c.join)(2, false, false, false, false);
+                    c.join(2, false, false, false, false);
                     if temp == 0 && l.character() != 0 {
                         l.increment();
                     }
@@ -199,7 +199,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
             }
             let mut minimum = 0;
             if mode == 4
-                && (*buffer(e).add(h.autoindent).cast::<i32>() != 0 || (c.indent_on)())
+                && (*buffer(e).add(h.autoindent).cast::<i32>() != 0 || c.indent_on())
                 && !*l.reverse
             {
                 let column = (*cursor(e)).col;
@@ -394,7 +394,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
             opt = opt.add(1);
         }
         if did {
-            (a.open_fold)();
+            a.open_fold();
         }
         did
     }

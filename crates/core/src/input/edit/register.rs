@@ -11,7 +11,14 @@ pub struct RegisterInsertHost {
     pub stop: *const bool,
     pub beep_flags: u32,
     pub mapping_reader: *const crate::input::reader::MappingReaderHost,
-    pub end_visual: unsafe extern "C" fn(),
+}
+impl RegisterInsertHost {
+    #[inline]
+    pub(crate) unsafe fn end_visual(&self) {
+        unsafe {
+            crate::value::normal_mode::reovim_end_visual_mode(crate::host_tables::normal_mode())
+        }
+    }
 }
 /// # Safety
 /// Insert/register state and callbacks obey Native ownership, undo and reentry ordering.
@@ -103,9 +110,9 @@ pub unsafe extern "C" fn reovim_ins_reg(host: *const RegisterInsertHost) {
         if redraw || buffer::reovim_stuff_empty(b) {
             super::ui::reovim_edit_unputchar(t.ui);
         }
-        (t.clear_show)();
+        t.clear_show();
         if !visual && *l.visual {
-            (h.end_visual)();
+            h.end_visual();
         }
     }
 }

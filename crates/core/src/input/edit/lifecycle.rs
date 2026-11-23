@@ -14,8 +14,6 @@ pub struct LifecycleHost {
     pub compatibility: *const *const u8,
     pub marks: [usize; 3],
     pub format_option_offset: usize,
-    pub auto_format: unsafe extern "C" fn(bool, bool),
-    pub check_auto_format: unsafe extern "C" fn(bool),
     pub mark_host: *const crate::value::marks::MarkHost,
     pub start_select: *const bool,
     pub selection_keys: [i32; 12],
@@ -25,12 +23,25 @@ pub struct LifecycleHost {
     pub reverse: *const bool,
     pub old_indent: *mut i32,
     pub open: *const crate::storage::change::open::OpenHost,
-    pub selection: unsafe extern "C" fn(),
 
     pub ui: *const super::ui::InsertUiHost,
     pub views: *const crate::storage::change::views::ViewHost,
 }
 impl LifecycleHost {
+    #[inline]
+    pub(crate) unsafe fn auto_format(&self, trailblank: bool, prev_line: bool) {
+        unsafe { crate::value::textformat::retired::entry_auto_format(trailblank, prev_line) }
+    }
+    #[inline]
+    pub(crate) unsafe fn check_auto_format(&self, end_insert: bool) {
+        unsafe { crate::value::textformat::retired::entry_check_auto_format(end_insert) }
+    }
+    #[inline]
+    pub(crate) unsafe fn selection(&self) {
+        unsafe {
+            crate::value::normal_mode::reovim_start_selection(crate::host_tables::normal_mode())
+        }
+    }
     // Keep the large character-size scratch out of callers on nonvirtual cursor paths.
     #[inline(never)]
     pub(crate) unsafe fn advance(&self, window: *mut core::ffi::c_void, column: i32) -> i32 {
@@ -185,7 +196,7 @@ pub unsafe extern "C" fn reovim_stop_insert(
                         *cursor(e) = saved;
                     }
                 }
-                (h.auto_format)(true, false);
+                h.auto_format(true, false);
                 if white(character) {
                     if h.character() != 0 {
                         h.increment();
@@ -198,7 +209,7 @@ pub unsafe extern "C" fn reovim_stop_insert(
                     }
                 }
             }
-            (h.check_auto_format)(true);
+            h.check_auto_format(true);
             // Re-read the current window/buffer after each formatting or deletion service.
             if no_move == 0
                 && *h.auto_indent
@@ -292,7 +303,7 @@ pub unsafe extern "C" fn reovim_ins_start_select(
         if !shifted_navigation && !h.selection_keys[6..].contains(&character) {
             return false;
         }
-        (h.selection)();
+        h.selection();
         super::super::buffer::reovim_stuffcharReadbuff(15, b);
         if *b.modifiers != 0 {
             let bytes = [128, 252, *b.modifiers as u8, 0];
@@ -363,7 +374,7 @@ pub unsafe extern "C" fn reovim_ins_eol(character: i32, host: *const LifecycleHo
         );
         *h.old_indent = 0;
         *e.cindent = true;
-        (a.open_fold)();
+        a.open_fold();
         result
     }
 }

@@ -21,9 +21,12 @@ pub struct ArrowHost {
     pub line_count_offset: usize,
     pub line_width: unsafe extern "C" fn(*mut u8) -> i32,
     pub lifecycle: *const super::lifecycle::LifecycleHost,
-    pub open_fold: unsafe extern "C" fn(),
 }
 impl ArrowHost {
+    #[inline]
+    pub(crate) unsafe fn open_fold(&self) {
+        unsafe { crate::fold::reovim_fold_open_cursor(&raw const super::reovim_fold_query_host) }
+    }
     #[inline]
     pub(crate) unsafe fn redraw_line(&self, window: *mut c_void, line: i32) {
         unsafe {
@@ -68,7 +71,7 @@ controller!(reovim_stop_arrow,()->i32,h,{
   if *(*b.state).mode&0x200!=0{*h.original_lines= *buffer(e).add(h.line_count_offset).cast::<i32>();*h.changed_lines=1;}
   input_buffer::reovim_ResetRedobuff(b);input_buffer::reovim_AppendToRedobuff(c"1i".as_ptr().cast(),b);*h.skip=2;
  }else if *need&&crate::storage::undo::reovim_undo_save_cursor(h.undo)==1{*need=false;}
- (h.open_fold)();i32::from(!(*h.arrow||*need))
+ h.open_fold();i32::from(!(*h.arrow||*need))
 });
 controller!(reovim_echeck_abbr,(character:i32)->bool,h,{
  if *h.paste!=0||*h.no_abbreviation||*h.arrow{return false;}

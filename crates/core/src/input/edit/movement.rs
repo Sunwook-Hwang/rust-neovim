@@ -26,10 +26,16 @@ pub struct MovementHost {
     pub right_key: i32,
     pub redraw_valid: i32,
     pub motion: *const super::motion::MotionHost,
-    pub back_word: unsafe extern "C" fn(i32, bool, bool) -> i32,
-    pub forward_word: unsafe extern "C" fn(i32, bool, bool) -> i32,
 }
 impl MovementHost {
+    #[inline]
+    pub(crate) unsafe fn back_word(&self, count: i32, bigword: bool, stop: bool) -> i32 {
+        unsafe { crate::value::textobject_retired::bck_word(count, bigword, stop) }
+    }
+    #[inline]
+    pub(crate) unsafe fn forward_word(&self, count: i32, bigword: bool, eol: bool) -> i32 {
+        unsafe { crate::value::textobject_retired::fwd_word(count, bigword, eol) }
+    }
     #[inline]
     pub(crate) unsafe fn tab(&self, count: i32) {
         unsafe {
@@ -75,7 +81,7 @@ unsafe fn prepare(h: &MovementHost) {
     unsafe {
         let l = &*h.lifecycle;
         if *h.fold_flags & h.horizontal_fold != 0 && *h.typed {
-            ((*l.arrow).open_fold)();
+            (*l.arrow).open_fold();
         }
         super::ui::reovim_undisplay_dollar(l.ui);
     }
@@ -133,7 +139,7 @@ movement!(reovim_ins_s_left, (), h, {
         if !end_change {
             super::super::buffer::reovim_AppendCharToRedobuff(l.selection_keys[6], e.buffers);
         }
-        (h.back_word)(1, false, false);
+        h.back_word(1, false, false);
         *window(h).add(h.set_want_offset).cast::<bool>() = true;
     } else {
         h.beep(h.beep_flags);
@@ -187,7 +193,7 @@ movement!(reovim_ins_s_right, (), h, {
         if !end_change {
             super::super::buffer::reovim_AppendCharToRedobuff(l.selection_keys[7], e.buffers);
         }
-        (h.forward_word)(1, false, false);
+        h.forward_word(1, false, false);
         *window(h).add(h.set_want_offset).cast::<bool>() = true;
     } else {
         h.beep(h.beep_flags);

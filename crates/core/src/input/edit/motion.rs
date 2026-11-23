@@ -10,12 +10,48 @@ pub struct MotionHost {
     pub all_folds: u32,
     pub onemore: u32,
     pub options: *const crate::options::lifecycle::LifecycleHost,
-
-    pub fold: unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32) -> bool,
-    pub fold_window:
-        unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32, bool, *mut c_void) -> bool,
 }
 impl MotionHost {
+    #[inline]
+    pub(crate) unsafe fn fold(
+        &self,
+        window: *mut c_void,
+        line: i32,
+        first: *mut i32,
+        last: *mut i32,
+    ) -> bool {
+        unsafe {
+            crate::fold::reovim_fold_has(
+                window,
+                line,
+                first,
+                last,
+                &raw const super::reovim_fold_query_host,
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn fold_window(
+        &self,
+        window: *mut c_void,
+        line: i32,
+        first: *mut i32,
+        last: *mut i32,
+        cache: bool,
+        info: *mut c_void,
+    ) -> bool {
+        unsafe {
+            crate::fold::reovim_fold_has_window(
+                window,
+                line,
+                first,
+                last,
+                cache,
+                info.cast(),
+                &raw const super::reovim_fold_query_host,
+            )
+        }
+    }
     #[inline]
     pub(crate) unsafe fn virtual_flags(&self, window: *mut c_void) -> u32 {
         unsafe { crate::options::lifecycle::reovim_get_ve_flags(window, self.options) }
@@ -112,9 +148,9 @@ motion!(reovim_oneleft,()->i32,h,{
 motion!(reovim_cursor_up_inner,(win:*mut c_void,count:i32,skip_conceal:bool)->(),h,{
  let m=&*h.movement;let l=&*m.lifecycle;let e=&*(*l.arrow).edit;let mut n=count;let mut line=(*position(h,win)).line;
  if n>=line{line=1;}else if h.concealed(win){
-  (h.fold)(win,line,&mut line,ptr::null_mut());
+  h.fold(win,line,&mut line,ptr::null_mut());
   loop{let old=n;n-=1;if old==0{break;}line-=1;if line<=1{break;}n+=i32::from(skip_conceal&&h.conceal_line(win,line-1,true));
-   if n>0||!(*(*(*e.buffers).state).mode&16!=0||*m.fold_flags&h.all_folds!=0){(h.fold)(win,line,&mut line,ptr::null_mut());}
+   if n>0||!(*(*(*e.buffers).state).mode&16!=0||*m.fold_flags&h.all_folds!=0){h.fold(win,line,&mut line,ptr::null_mut());}
   }line=line.max(1);
  }else{line-=n;}(*position(h,win)).line=line;
 });
@@ -126,13 +162,13 @@ motion!(reovim_cursor_up,(count:i32,update:bool)->i32,h,{
 motion!(reovim_cursor_down_inner,(win:*mut c_void,count:i32,skip_conceal:bool)->(),h,{
  let mut n=count;let mut line=(*position(h,win)).line;let lines=line_count(h,win);
  if line+n>=lines{line=lines;}else if h.concealed(win){
-  loop{let old=n;n-=1;if old==0{break;}let mut last=0;if (h.fold_window)(win,line,ptr::null_mut(),&mut last,true,ptr::null_mut()){line=last+1;}else{line+=1;}
+  loop{let old=n;n-=1;if old==0{break;}let mut last=0;if h.fold_window(win,line,ptr::null_mut(),&mut last,true,ptr::null_mut()){line=last+1;}else{line+=1;}
  if line>=lines{break;}n+=i32::from(skip_conceal&&h.conceal_line(win,line-1,true));}line=line.min(lines);
  }else{line+=n;}(*position(h,win)).line=line;
 });
 motion!(reovim_cursor_down,(count:i32,update:bool)->i32,h,{
  let m=&*h.movement;let l=&*m.lifecycle;let e=&*(*l.arrow).edit;let mut line=(*cursor(e)).line;
- (h.fold_window)(window(h).cast(),line,ptr::null_mut(),&mut line,true,ptr::null_mut());if count>0&&line>=line_count(h,window(h).cast()){return 0;}
+ h.fold_window(window(h).cast(),line,ptr::null_mut(),&mut line,true,ptr::null_mut());if count>0&&line>=line_count(h,window(h).cast()){return 0;}
  reovim_cursor_down_inner(window(h).cast(),count,false,h);l.advance(window(h).cast(),*window(h).add(m.want_offset).cast::<i32>());if update{h.update_top(window(h).cast());}1
 });
 

@@ -3,7 +3,7 @@ use crate::value::mbyte::Position;
 use core::ffi::c_void;
 use core::ptr;
 
-mod retired;
+pub(crate) mod retired;
 
 #[repr(C)]
 pub struct CIndentHost {

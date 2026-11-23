@@ -19,16 +19,42 @@ pub struct PutHost {
     pub visual_start: usize,
     pub visual_end: usize,
 
-    pub fold: unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32) -> bool,
-    pub terminal_paste: unsafe extern "C" fn(i32, *mut ApiString, usize),
     pub marks: *const crate::value::marks::MarkHost,
 
-    pub preprocessor_left: unsafe extern "C" fn() -> bool,
-    pub adjust_eol: unsafe extern "C" fn(),
     pub extmark_owner: *const crate::extmark::Host,
     pub too_long_text: *const u8,
 }
 impl PutHost {
+    #[inline]
+    pub(crate) unsafe fn fold(
+        &self,
+        window: *mut c_void,
+        line: i32,
+        first: *mut i32,
+        last: *mut i32,
+    ) -> bool {
+        unsafe {
+            crate::fold::reovim_fold_has(
+                window,
+                line,
+                first,
+                last,
+                &raw const crate::input::edit::reovim_fold_query_host,
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn terminal_paste(&self, count: i32, lines: *mut ApiString, size: usize) {
+        unsafe { crate::terminal::reovim_terminal_paste(count, lines.cast_const(), size) }
+    }
+    #[inline]
+    pub(crate) unsafe fn preprocessor_left(&self) -> bool {
+        unsafe { crate::value::indent::retired::entry_preprocs_left() }
+    }
+    #[inline]
+    pub(crate) unsafe fn adjust_eol(&self) {
+        unsafe { crate::value::operators::reovim_adjust_cursor_eol(crate::host_tables::ops()) }
+    }
     #[inline]
     pub(crate) unsafe fn virtual_flags(&self, window: *mut c_void) -> u32 {
         unsafe {
@@ -392,7 +418,7 @@ pub unsafe extern "C" fn reovim_do_put(
         let mut vcol = 0;
         'body: {
             if is_terminal(h) {
-                (h.terminal_paste)(count, array, size);
+                h.terminal_paste(count, array, size);
                 break 'body;
             }
             if motion == 1 {
@@ -449,9 +475,9 @@ pub unsafe extern "C" fn reovim_do_put(
             } else if motion == 1 {
                 let mut number = (*cursor(h)).line;
                 if direction == -1 {
-                    (h.fold)(window(h), number, &mut number, ptr::null_mut());
+                    h.fold(window(h), number, &mut number, ptr::null_mut());
                 } else {
-                    (h.fold)(window(h), number, ptr::null_mut(), &mut number);
+                    h.fold(window(h), number, ptr::null_mut(), &mut number);
                 }
                 if direction == 1 {
                     number += 1;
@@ -810,7 +836,7 @@ pub unsafe extern "C" fn reovim_do_put(
                                     length_diff = length(h, number);
                                 }
                                 let indent =
-                                    if (*text == b'#' && (h.preprocessor_left)()) || *text == 0 {
+                                    if (*text == b'#' && h.preprocessor_left()) || *text == 0 {
                                         0
                                     } else if first_indent {
                                         indent_diff = original_indent - h.get_indent();
@@ -964,7 +990,7 @@ pub unsafe extern "C" fn reovim_do_put(
         if !is_terminal(h) {
             *b.visual_active = false;
         }
-        (h.adjust_eol)();
+        h.adjust_eol();
     }
 }
 

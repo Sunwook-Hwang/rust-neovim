@@ -15,9 +15,16 @@ pub struct StartHost {
     pub enter_event: i32,
     pub leave_event: i32,
     pub notify: *const crate::storage::change::notify::NotifyHost,
-    pub update_folds: unsafe extern "C" fn(),
 }
 impl StartHost {
+    #[inline]
+    pub(crate) unsafe fn update_folds(&self) {
+        unsafe {
+            crate::fold::reovim_fold_update_after_insert(
+                &raw const super::reovim_fold_mutation_host,
+            )
+        }
+    }
     #[inline]
     unsafe fn warning(&self, buffer: *mut c_void, column: i32) {
         unsafe {
@@ -157,7 +164,7 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
             *mode |= 32;
         }
         esc.mouse();
-        (t.clear_show)();
+        t.clear_show();
         *l.reverse.cast_mut() = *mode == 16 && *c.reverse_option != 0;
         if *l.reverse {
             super::ui::reovim_undisplay_dollar(l.ui);
@@ -201,7 +208,7 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
         (*h.paste).line = 0;
         *e.cindent = true;
         if *l.restarted == 0 {
-            (a.open_fold)();
+            a.open_fold();
         }
         (*s).index = 0;
         if *esc.show_mode != 0 && *h.silent == 0 {
@@ -236,7 +243,7 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
             *h.old_line = (*cursor(e)).line;
         }
         (*t.redraw).clear_popup();
-        (h.update_folds)();
+        h.update_folds();
         if !matches!((*s).command_character, 114 | 118) && (*s).character != 3 {
             super::controller::reovim_ins_apply_autocmds(h.leave_event, c);
         }
