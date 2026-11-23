@@ -53,7 +53,7 @@ pub unsafe extern "C" fn reovim_change_redraw_range(
         }
         if *field::<bool>(b, h.modified) {
             *field::<i32>(b, h.top) = (*field::<i32>(b, h.top)).min(line);
-            if end < *field::<i32>(b, h.bottom) {
+            if line < *field::<i32>(b, h.bottom) {
                 *field::<i32>(b, h.bottom) += extra;
                 *field::<i32>(b, h.bottom) = (*field::<i32>(b, h.bottom)).max(line);
             }
