@@ -16,7 +16,6 @@ mod filesystem;
 pub mod fold;
 pub mod format;
 mod foundations;
-mod logging;
 pub mod fuzzy;
 pub mod grapheme;
 pub mod grid;
@@ -25,6 +24,7 @@ pub mod highlight;
 pub mod input;
 pub mod keycodes;
 pub mod linematch;
+mod logging;
 pub mod lua;
 pub mod maps;
 pub mod marktree;
@@ -33,7 +33,11 @@ pub mod menu;
 pub mod options;
 mod os_time;
 #[cfg(windows)]
+mod os_win_conpty;
+#[cfg(windows)]
 mod os_win_console;
+#[cfg(windows)]
+mod os_win_pty;
 pub mod paths;
 pub mod quickfix;
 pub mod regex;

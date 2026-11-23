@@ -203,18 +203,27 @@ unsafe fn exit_callback(handle: *mut c_void, status: i64, mut signal: i32, h: &H
         callback(p);
     }
 }
-unsafe fn init(out: *mut c_void, loop_: *mut c_void, data: *mut c_void, h: &Host) {
+pub(crate) unsafe fn init_proc_object(
+    out: *mut c_void,
+    loop_: *mut c_void,
+    data: *mut c_void,
+    size: usize,
+    kind: i32,
+    ph: &super::proc_host::Host,
+) {
     unsafe {
-        let ph = &*h.proc;
         let sh = &*(*ph.read).stream;
-        ptr::write_bytes(out.cast::<u8>(), 0, h.object_size);
-        write(out, ph.kind, ph.uv_kind);
+        ptr::write_bytes(out.cast::<u8>(), 0, size);
+        write(out, ph.kind, kind);
         write(out, ph.data, data);
         write(out, ph.loop_, loop_);
         write(out, ph.status, -1i32);
         write(out.byte_add(ph.out), sh.fd, 1i32);
         write(out.byte_add(ph.err), sh.fd, 2i32);
     }
+}
+unsafe fn init(out: *mut c_void, loop_: *mut c_void, data: *mut c_void, h: &Host) {
+    unsafe { init_proc_object(out, loop_, data, h.object_size, (*h.proc).uv_kind, &*h.proc) }
 }
 unsafe extern "C" fn close_native(handle: *mut c_void) {
     unsafe {
