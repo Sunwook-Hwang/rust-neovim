@@ -1255,7 +1255,7 @@ export!(reovim_did_set_backupext_or_patchmode, (_args:*mut OptionSet) -> *const 
     let patch = *h.patch_extension;
     let backup = if *backup == b'.' { backup.add(1) } else { backup };
     let patch = if *patch == b'.' { patch.add(1) } else { patch };
-    if bytes(backup) == bytes(patch) { h.backup_equal_error } else { ptr::null() }
+    if *backup == *patch && bytes(backup) == bytes(patch) { h.backup_equal_error } else { ptr::null() }
 });
 export!(reovim_did_set_breakat, (_args:*mut OptionSet) -> *const u8, h, {
     ptr::write_bytes(h.breakat_flags, 0, 256);
