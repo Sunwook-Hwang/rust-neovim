@@ -409,13 +409,26 @@ pub unsafe fn reovim_text_nonascii(p: *const u8, n: usize, terminated: bool) -> 
         }
         if terminated {
             let mut p = p;
-            while *p != 0 {
-                if *p >= 128 {
-                    return true;
+            for _ in 0..16 {
+                if *p == 0 || *p >= 128 {
+                    return *p >= 128;
                 }
                 p = p.add(1);
             }
-            false
+            unsafe extern "C" {
+                fn strnlen(s: *const core::ffi::c_char, limit: usize) -> usize;
+            }
+            const CHUNK: usize = 256;
+            loop {
+                let len = strnlen(p.cast(), CHUNK);
+                if crate::text_unicode::ascii_run(p, len) < len {
+                    return true;
+                }
+                if len < CHUNK {
+                    return false;
+                }
+                p = p.add(len);
+            }
         } else if n == 0 {
             false
         } else {
