@@ -1,14 +1,16 @@
 //! Environment snapshots, completion names, and delimited path lists.
 mod access;
+pub(crate) use access::reovim_os_setenv;
 mod expand;
 mod home;
+pub(crate) use home::reovim_home_replace_save;
 mod identity;
 mod locale;
 mod runtime;
 mod stdpaths;
 mod users;
 #[cfg(windows)]
-pub(crate) use access::{reovim_os_env_exists, reovim_os_setenv, reovim_restore_env_var};
+pub(crate) use access::{reovim_os_env_exists, reovim_restore_env_var};
 pub(crate) use access::{reovim_os_getenv, reovim_os_getenv_noalloc};
 pub(crate) use runtime::{reovim_vim_get_prefix_from_exepath, reovim_vim_getenv};
 pub(crate) use stdpaths::{reovim_get_appname, reovim_stdpaths_get_xdg_var, store_display_name};

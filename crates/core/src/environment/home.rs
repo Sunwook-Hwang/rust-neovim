@@ -257,7 +257,7 @@ unsafe extern "C" fn reovim_home_replace(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_home_replace_save(help: bool, src: *const u8) -> *mut u8 {
+pub(crate) unsafe extern "C" fn reovim_home_replace_save(help: bool, src: *const u8) -> *mut u8 {
     unsafe {
         let size = 3 + if src.is_null() { 0 } else { length(src) };
         let dst = reovim_xmalloc(size, &raw const reovim_allocation_host).cast();

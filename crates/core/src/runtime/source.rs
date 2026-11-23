@@ -19,7 +19,6 @@ pub(super) const AFTER: i32 = 128;
 unsafe extern "C" {
     static p_rtp: *const u8;
     static p_pp: *const u8;
-    fn do_source(name: *mut u8, check_other: bool, is_vimrc: i32, sid: *mut i32) -> i32;
 }
 
 #[unsafe(no_mangle)]
@@ -104,7 +103,7 @@ unsafe fn source_matching(
                         .path_with_extension(name, c"lua".as_ptr().cast())
             };
             if matches {
-                do_source(name, false, 0, cookie.cast());
+                super::commands::reovim_do_source(name, false, 0, cookie.cast());
                 sourced = true;
                 if !all {
                     break;

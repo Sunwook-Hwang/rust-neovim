@@ -3,6 +3,7 @@ mod autoload;
 pub(crate) use autoload::reovim_autoload_name;
 mod build;
 mod cache;
+mod commands;
 mod complete;
 mod defaults;
 pub(crate) mod lines;
@@ -10,6 +11,7 @@ pub(crate) use defaults::reovim_get_lib_dir;
 mod insert;
 pub(crate) mod named;
 mod pack;
+mod scripts;
 mod search;
 mod source;
 use crate::{
@@ -42,8 +44,7 @@ unsafe extern "C" {
     static reovim_allocation_host: AllocationHost;
     static reovim_value_host: ValueHost;
     static mut exestack: GArray;
-    static script_items: GArray;
-    fn get_scriptname(context: ScriptContext, should_free: *mut bool) -> *mut u8;
+    static mut script_items: GArray;
 }
 
 unsafe fn push(kind: i32, name: *mut u8, line: i32, reserve: i32) -> *mut StackEntry {
@@ -243,7 +244,7 @@ unsafe extern "C" fn reovim_stacktrace_create() -> *mut List {
                 2 | 3 => {
                     let ctx = context(entry);
                     let path = if ctx.id > 0 {
-                        get_scriptname(ctx, ptr::null_mut())
+                        scripts::reovim_get_scriptname(ctx, ptr::null_mut())
                     } else {
                         c"".as_ptr().cast_mut().cast()
                     };

@@ -46,7 +46,7 @@ unsafe extern "C" {
 }
 
 #[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn reovim_os_open(path: *const u8, flags: i32, mode: i32) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_os_open(path: *const u8, flags: i32, mode: i32) -> i32 {
     unsafe {
         if path.is_null() {
             return reovim_fs_modes.invalid;

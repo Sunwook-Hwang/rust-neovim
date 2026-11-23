@@ -72,7 +72,7 @@ unsafe fn is_source(getter: *const c_void, cookie: *mut c_void) -> bool {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_sourcing_a_script(e: *mut Exarg) -> i32 {
+pub(super) unsafe extern "C" fn reovim_sourcing_a_script(e: *mut Exarg) -> i32 {
     unsafe { i32::from(is_source((*e).ea_getline, (*e).cookie)) }
 }
 #[unsafe(no_mangle)]
@@ -132,5 +132,30 @@ unsafe extern "C" fn reovim_do_source_str_init(cookie: *mut c_void, text: *const
         }
         field::<i32>(cookie, h.buf_line).write(0);
         field::<bool>(cookie, h.from_buffer).write(true);
+    }
+}
+
+pub(super) unsafe fn cookie(e: *mut Exarg) -> *mut c_void {
+    unsafe {
+        reovim_cmd_getline_cookie((*e).ea_getline, (*e).cookie, &raw const reovim_ex_line_host)
+    }
+}
+
+pub(super) unsafe fn buffer_lines(cookie: *mut c_void) -> *mut GArray {
+    unsafe { field(cookie, reovim_runtime_cookie.lines) }
+}
+
+pub(super) unsafe fn start_buffer(cookie: *mut c_void, first: i32) {
+    unsafe {
+        let h = &reovim_runtime_cookie;
+        field::<i32>(cookie, h.buf_line).write(0);
+        field::<bool>(cookie, h.from_buffer).write(true);
+        field::<i32>(cookie, h.line).write(first);
+    }
+}
+
+pub(super) unsafe fn set_finished(cookie: *mut c_void, value: bool) {
+    unsafe {
+        field::<bool>(cookie, reovim_runtime_cookie.finished).write(value);
     }
 }
