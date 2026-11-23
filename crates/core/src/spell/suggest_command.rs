@@ -155,8 +155,7 @@ unsafe fn suggest(h: &CommandHost, count: i32) {
         let drive = &*find.drive;
         let sound = &*drive.sound;
         let list = &*sound.list;
-        let cursor = (h.cursor)();
-        let prev_cursor = *cursor;
+        let prev_cursor = *(h.cursor)();
         let mut badlen = 0;
         let msg_scroll_save = *h.msg_scroll;
         let wo_spell_save = (h.spell_get)();
@@ -175,26 +174,26 @@ unsafe fn suggest(h: &CommandHost, count: i32) {
                 // Use the Visually selected text as the bad word. But reject a multi-line
                 // selection.
                 let visual = *(h.visual)();
-                if (*cursor).lnum != visual.lnum {
+                if (*(h.cursor)()).lnum != visual.lnum {
                     (h.beep_spell)();
                     break 'skip;
                 }
-                badlen = (*cursor).col - visual.col;
+                badlen = (*(h.cursor)()).col - visual.col;
                 if badlen < 0 {
                     badlen = -badlen;
                 } else {
-                    (*cursor).col = visual.col;
+                    (*(h.cursor)()).col = visual.col;
                 }
                 badlen += 1;
                 (h.end_visual)();
                 // make sure we don't include the NUL at the end of the line
-                badlen = badlen.min((h.line_len)() - (*cursor).col);
-            } else if (h.move_to_bad)() == 0 || (*cursor).col > prev_cursor.col {
+                badlen = badlen.min((h.line_len)() - (*(h.cursor)()).col);
+            } else if (h.move_to_bad)() == 0 || (*(h.cursor)()).col > prev_cursor.col {
                 // Find the start of the badly spelled word. No bad word or it starts after
                 // the cursor: use the word under the cursor.
-                *cursor = prev_cursor;
+                *(h.cursor)() = prev_cursor;
                 let curline = (h.line_ptr)();
-                let mut p = curline.add((*cursor).col as usize);
+                let mut p = curline.add((*(h.cursor)()).col as usize);
                 // Backup to before start of word.
                 while p > curline && (h.is_word)(p) {
                     p = p.sub((list.head_off)(curline, p.sub(1)) as usize + 1);
@@ -208,7 +207,7 @@ unsafe fn suggest(h: &CommandHost, count: i32) {
                     (h.beep_flush)();
                     break 'skip;
                 }
-                (*cursor).col = p.offset_from(curline) as i32;
+                (*(h.cursor)()).col = p.offset_from(curline) as i32;
             }
 
             // Get the word and its length. Figure out if the word should be capitalised.
@@ -227,7 +226,7 @@ unsafe fn suggest(h: &CommandHost, count: i32) {
             let limit = (*drive.sps_limit).min((h.rows)() - 2);
             suggest_drive::find_suggest(
                 find,
-                line.add((*cursor).col as usize),
+                line.add((*(h.cursor)()).col as usize),
                 badlen,
                 &mut sug,
                 limit,
@@ -278,10 +277,9 @@ unsafe fn suggest(h: &CommandHost, count: i32) {
                 // For redo we use a change-word command.
                 (h.redo)(p.add(c), stp.wordlen + sug.badlen - stp.orglen);
 
-                let lnum = (*cursor).lnum;
-                (h.replace_line)(lnum, p);
+                (h.replace_line)((*(h.cursor)()).lnum, p);
                 (*(h.cursor)()).col = c as i32;
-                (h.inserted_bytes)(lnum, c as i32, stp.orglen, stp.wordlen);
+                (h.inserted_bytes)((*(h.cursor)()).lnum, c as i32, stp.orglen, stp.wordlen);
             } else {
                 *(h.cursor)() = prev_cursor;
             }
