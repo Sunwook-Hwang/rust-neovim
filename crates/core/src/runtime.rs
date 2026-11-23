@@ -1,6 +1,12 @@
 //! Vimscript sourcing and function frames share the editor execution stack.
+mod autoload;
+pub(crate) use autoload::reovim_autoload_name;
 mod build;
 mod cache;
+mod complete;
+mod defaults;
+pub(crate) mod lines;
+pub(crate) use defaults::reovim_get_lib_dir;
 mod insert;
 pub(crate) mod named;
 mod pack;

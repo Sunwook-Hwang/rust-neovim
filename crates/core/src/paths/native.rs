@@ -14,6 +14,18 @@ pub struct NativePathHost {
 }
 
 impl NativePathHost {
+    pub(crate) unsafe fn tail(&self, name: *const u8) -> *mut u8 {
+        unsafe { super::reovim_path_tail(name, self.platform, (*self.compare).alpha) }
+    }
+    pub(crate) fn separator_byte(&self) -> u8 {
+        unsafe { *(*self.resolve).pathsep }
+    }
+    pub(crate) unsafe fn append(&self, name: *mut u8, tail: *const u8, max: usize) -> i32 {
+        unsafe {
+            super::reovim_path_append(name, tail, max, self.platform, (*self.resolve).pathsep)
+        }
+    }
+
     pub(crate) unsafe fn fix_name(&self, name: *const u8) -> *mut u8 {
         unsafe { super::resolve::reovim_path_fix_name(name, self.platform, &*self.resolve) }
     }

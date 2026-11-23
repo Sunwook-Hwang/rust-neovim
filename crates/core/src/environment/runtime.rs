@@ -63,7 +63,7 @@ unsafe extern "C" fn reovim_remove_tail(path: *mut u8, end: *mut u8, dir: *const
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_vim_get_prefix_from_exepath(out: *mut u8) {
+pub(crate) unsafe extern "C" fn reovim_vim_get_prefix_from_exepath(out: *mut u8) {
     unsafe {
         let paths = &reovim_env_runtime_paths;
         reovim_text_strlcpy(out, get_vim_var_str(paths.progpath_index), paths.path_size);
@@ -117,7 +117,7 @@ unsafe fn installed_path(runtime: bool) -> *mut u8 {
 }
 
 #[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
+pub(crate) unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
     unsafe {
         debug_assert_ne!(*get_vim_var_str(reovim_env_runtime_paths.progpath_index), 0);
         let key = CStr::from_ptr(name.cast());

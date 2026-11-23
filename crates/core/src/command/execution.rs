@@ -36,7 +36,6 @@ pub struct ExecutionHost {
     pub error_text: unsafe extern "C" fn(i32) -> *const u8,
     pub ask: unsafe extern "C-unwind" fn() -> i32,
     pub trailing_error: unsafe extern "C" fn(*const u8) -> *const u8,
-    pub source_finished: unsafe extern "C" fn(Option<Getter>, *mut c_void) -> bool,
     pub function_returned: unsafe extern "C" fn() -> i32,
     pub finish: unsafe extern "C-unwind" fn(*mut Exarg, bool),
     pub return_value: unsafe extern "C-unwind" fn(*mut Exarg, bool, bool, *mut c_void) -> bool,
@@ -364,7 +363,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             if *ex.rethrow {
                 (life.do_throw)(stack.cast());
             } else if *n.check_stack {
-                if (h.source_finished)(getter, cookie) {
+                if crate::runtime::lines::reovim_source_finished(getter, cookie) {
                     (h.finish)(&mut e, true);
                 } else if reovim_cmd_getline_equal(raw_getter, cookie, n.function_getter, n.lines)
                     && (h.function_returned)() != 0
@@ -427,7 +426,6 @@ crate::foundations::layout!(
         error_text,
         ask,
         trailing_error,
-        source_finished,
         function_returned,
         finish,
         return_value

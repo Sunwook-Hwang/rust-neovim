@@ -11,9 +11,9 @@ use core::{
 
 pub(super) type Callback = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
 pub(super) const ALL: i32 = 1;
-const START: i32 = 8;
-const OPT: i32 = 16;
-const NO_RTP: i32 = 32;
+pub(super) const START: i32 = 8;
+pub(super) const OPT: i32 = 16;
+pub(super) const NO_RTP: i32 = 32;
 pub(super) const AFTER: i32 = 128;
 
 unsafe extern "C" {
@@ -132,7 +132,7 @@ pub(super) unsafe extern "C" fn reovim_source_callback_vim_lua(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_source_callback(
+pub(super) unsafe extern "C" fn reovim_source_callback(
     count: i32,
     files: *mut *mut u8,
     all: bool,

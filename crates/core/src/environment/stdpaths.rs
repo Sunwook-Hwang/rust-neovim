@@ -36,8 +36,18 @@ unsafe extern "C" {
     fn slash_adjust(name: *mut u8);
 }
 
+pub(crate) unsafe fn store_display_name(name: &[u8]) {
+    unsafe {
+        let h = &reovim_stdpath_settings;
+        if name.len() < h.io_size {
+            ptr::copy_nonoverlapping(name.as_ptr(), h.io, name.len());
+            *h.io.add(name.len()) = 0;
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_get_appname(namelike: bool) -> *const u8 {
+pub(crate) unsafe extern "C" fn reovim_get_appname(namelike: bool) -> *const u8 {
     unsafe {
         let h = &reovim_stdpath_settings;
         if access::reovim_os_getenv_noalloc(c"NVIM_APPNAME".as_ptr().cast()).is_null() {
@@ -107,7 +117,7 @@ unsafe extern "C" fn reovim_xdg_remove_duplicate(list: *mut u8, sep: *const u8) 
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mut u8 {
+pub(crate) unsafe extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mut u8 {
     unsafe {
         let h = &reovim_stdpath_settings;
         let env = *h.names.add(index);

@@ -153,7 +153,6 @@ pub struct Host {
     pub runtime_flags: [i32; 2],
     pub source: unsafe extern "C" fn(*const u8, bool, i32, *mut i32) -> i32,
     pub source_none: i32,
-    pub lib_dir: unsafe extern "C" fn() -> *mut u8,
     pub max_path: usize,
     pub cd_global: i32,
     pub directory: *const crate::command::directories::DirectoryHost,
@@ -1430,8 +1429,8 @@ unsafe fn runtime_paths(h: &Host, arena: *mut Arena, err: *mut Error) -> Array {
 unsafe fn runtime_inspect(_: &Host, arena: *mut Arena) -> Array {
     unsafe { crate::runtime::named::reovim_runtime_inspect(arena) }
 }
-unsafe fn lib_dir(h: &Host) -> String {
-    unsafe { cstring((h.lib_dir)()) }
+unsafe fn lib_dir(_: &Host) -> String {
+    unsafe { cstring(crate::runtime::reovim_get_lib_dir()) }
 }
 unsafe fn runtime_named(
     h: &Host,
@@ -2882,7 +2881,6 @@ pub unsafe extern "C" fn reovim_api_vim_layout(out: *mut usize, capacity: usize)
         mem::offset_of!(Host, runtime_flags),
         mem::offset_of!(Host, source),
         mem::offset_of!(Host, source_none),
-        mem::offset_of!(Host, lib_dir),
         mem::offset_of!(Host, max_path),
         mem::offset_of!(Host, cd_global),
         mem::offset_of!(Host, directory),

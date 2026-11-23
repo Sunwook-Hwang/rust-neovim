@@ -609,7 +609,7 @@ crate::foundations::layout!(
     BufferHeader { first, current, index, space, new_block },
     SavedRedo { current, previous },
     CompletionCursor { done, changed, item },
-    DefinitionHost { command_ui, block_leave, command_row, message_row, number, autoload_name, path_compare, lua_context },
+    DefinitionHost { command_ui, block_leave, command_row, message_row, number, path_compare, lua_context },
     UserRuntime { depth, max_depth, nesting, redraw_disabled, try_level, no_wait, save_search, restore_search, completion, save_redo, restore_redo, stack_push, stack_pop, stack_length, stack_check, source_name, verbose_enter, verbose_leave, print_message, string_cells, truncate, profile_match, profile_start, profile_end, profile_sub_wait, script_save, script_restore, run_lines },
     ExceptionState { exception, thrown, rethrow, try_level, did_emsg },
     UserFunctionHost {
@@ -1879,7 +1879,6 @@ pub struct DefinitionHost {
     command_row: *mut i32,
     message_row: *const i32,
     number: *mut i32,
-    autoload_name: unsafe extern "C" fn(*const u8, usize) -> *mut u8,
     path_compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
     lua_context: unsafe extern "C" fn(*mut parser::ScriptContext),
 }
@@ -1983,7 +1982,7 @@ function!(ex_function,reovim_user_ex_function,(h,command:*mut ExCommand)->(),{
                 if (*dp).dict.is_null() && !find_byte(key,b'#').is_null(){
                     let source=((*h.runtime).source_name)();let mut matches=false;
                     if !source.is_null(){
-                        let script=(d.autoload_name)(key,garray::string_len(key));let suffix=find_byte(script,b'/');let suffix_len=garray::string_len(suffix);let source_len=garray::string_len(source);
+                        let script=crate::runtime::reovim_autoload_name(key,garray::string_len(key));let suffix=find_byte(script,b'/');let suffix_len=garray::string_len(suffix);let source_len=garray::string_len(source);
                         if source_len>suffix_len && (d.path_compare)(suffix,source.add(source_len-suffix_len))==0{matches=true;}(v.free)(script.cast());
                     }
                     if !matches{(v.string_error)(c"E746: Function name does not match script file name: %s".as_ptr().cast(),key);cleanup=1;break 'define;}
