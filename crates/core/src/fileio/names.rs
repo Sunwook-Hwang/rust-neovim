@@ -157,6 +157,9 @@ impl NameHost {
                         return buf;
                     }
                 }
+                if *base == 0 {
+                    *base.add(1) = 0;
+                }
                 *base = b'v';
             }
             buf

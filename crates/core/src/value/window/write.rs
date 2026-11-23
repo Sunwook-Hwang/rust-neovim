@@ -270,6 +270,29 @@ struct WriteError {
     argument: i32,
     allocated: bool,
 }
+#[unsafe(no_mangle)]
+extern "C" fn reovim_bufwrite_set_err_num(number: *const u8, message: *const u8) -> WriteError {
+    WriteError {
+        number,
+        message: message.cast_mut(),
+        argument: 0,
+        allocated: false,
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn reovim_bufwrite_set_err(message: *const u8) -> WriteError {
+    reovim_bufwrite_set_err_num(ptr::null(), message)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn reovim_bufwrite_set_err_arg(message: *const u8, argument: i32) -> WriteError {
+    WriteError {
+        argument,
+        ..reovim_bufwrite_set_err(message)
+    }
+}
+
 unsafe fn emit_err(h: &WindowHost, error: *mut c_void) {
     unsafe {
         let number = load::<*const u8>(error, core::mem::offset_of!(WriteError, number));
@@ -325,12 +348,12 @@ unsafe fn get_fileinfo_os(
             }
         }
         if let Some(kind) = error_kind {
-            error.cast::<WriteError>().write(WriteError {
-                number: if kind == 0 { c"E503" } else { c"E502" }.as_ptr().cast(),
-                message: (h.write_error_message)(kind),
-                argument: 0,
-                allocated: false,
-            });
+            error
+                .cast::<WriteError>()
+                .write(reovim_bufwrite_set_err_num(
+                    if kind == 0 { c"E503" } else { c"E502" }.as_ptr().cast(),
+                    (h.write_error_message)(kind),
+                ));
             return 0;
         }
         1
@@ -426,12 +449,12 @@ unsafe fn get_fileinfo(
                 let cpoption = CStr::from_ptr((*h.buffer_cpoptions).cast())
                     .to_bytes()
                     .contains(&b'W');
-                error.cast::<WriteError>().write(WriteError {
-                    number: if cpoption { c"E504" } else { c"E505" }.as_ptr().cast(),
-                    message: (h.write_readonly_message)(cpoption),
-                    argument: 0,
-                    allocated: false,
-                });
+                error
+                    .cast::<WriteError>()
+                    .write(reovim_bufwrite_set_err_num(
+                        if cpoption { c"E504" } else { c"E505" }.as_ptr().cast(),
+                        (h.write_readonly_message)(cpoption),
+                    ));
                 return 0;
             }
             if overwriting && !force && check_mtime(h, buffer, previous_info) == 0 {
@@ -647,14 +670,12 @@ export!(reovim_buf_write_do_autocmds,buf_write_do_autocmds,(buffer:*mut c_void,f
 
 unsafe fn write_error(h: &WindowHost, error: *mut c_void, text: Option<&CStr>) {
     unsafe {
-        error.cast::<WriteError>().write(WriteError {
-            number: ptr::null(),
-            message: text.map_or(ptr::null_mut(), |message| {
-                ((*h.values).translate_text)(message.as_ptr().cast()).cast_mut()
-            }),
-            argument: 0,
-            allocated: false,
+        let message = text.map_or(ptr::null(), |text| {
+            ((*h.values).translate_text)(text.as_ptr().cast())
         });
+        error
+            .cast::<WriteError>()
+            .write(reovim_bufwrite_set_err(message));
     }
 }
 #[allow(clippy::too_many_arguments)]
@@ -847,12 +868,12 @@ unsafe fn buf_write_make_backup(
                     .to_bytes()
                     .contains(&b'W')
             {
-                error.cast::<WriteError>().write(WriteError {
-                    number: c"E504".as_ptr().cast(),
-                    message: (h.write_readonly_message)(true),
-                    argument: 0,
-                    allocated: false,
-                });
+                error
+                    .cast::<WriteError>()
+                    .write(reovim_bufwrite_set_err_num(
+                        c"E504".as_ptr().cast(),
+                        (h.write_readonly_message)(true),
+                    ));
                 return 0;
             }
             while *directories != 0 {
@@ -894,10 +915,8 @@ export!(reovim_buf_write_make_backup,buf_write_make_backup,(filename:*mut u8,app
 
 unsafe fn write_error_argument(h: &WindowHost, error: &mut WriteError, text: &CStr, argument: i32) {
     unsafe {
-        error.number = ptr::null();
-        error.message = ((*h.values).translate_text)(text.as_ptr().cast()).cast_mut();
-        error.argument = argument;
-        error.allocated = false;
+        let message = ((*h.values).translate_text)(text.as_ptr().cast());
+        *error = reovim_bufwrite_set_err_arg(message, argument);
     }
 }
 unsafe fn restore_write_backup(
@@ -1073,12 +1092,7 @@ unsafe fn buf_write(
         } else {
             h.write_buffer_size
         };
-        let mut error = WriteError {
-            number: ptr::null(),
-            message: ptr::null_mut(),
-            argument: 0,
-            allocated: false,
-        };
+        let mut error = reovim_bufwrite_set_err(ptr::null());
         let error_ptr = ptr::addr_of_mut!(error).cast::<c_void>();
         let mut permissions = 0;
         let (mut new_file, mut device, mut readonly) = (false, false, false);
@@ -1554,12 +1568,7 @@ unsafe fn buf_write(
                 {
                     let sync_error = (h.write_fsync)(descriptor);
                     if sync_error != 0 && sync_error != h.write_sync_unsupported && !device {
-                        error = WriteError {
-                            number: ptr::null(),
-                            message: (h.write_error_text)(1).cast_mut(),
-                            argument: sync_error,
-                            allocated: false,
-                        };
+                        error = reovim_bufwrite_set_err_arg((h.write_error_text)(1), sync_error);
                         end = 0;
                     }
                 }
