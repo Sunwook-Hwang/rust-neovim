@@ -2227,11 +2227,10 @@ evaluation!(set_vim_var_string, reovim_set_vim_var_string, (e: *const EvaluatorH
             let n = if len == -1 {
                 garray::string_len(string)
             } else {
-                let mut n = 0;
-                while n < len as usize && *string.add(n) != 0 {
-                    n += 1;
+                unsafe extern "C" {
+                    fn strnlen(text: *const core::ffi::c_char, limit: usize) -> usize;
                 }
-                n
+                strnlen(string.cast(), len as usize)
             };
             duplicate(e.values(), string, n)
         };
