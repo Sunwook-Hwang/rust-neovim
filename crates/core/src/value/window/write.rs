@@ -297,7 +297,7 @@ unsafe fn emit_err(h: &WindowHost, error: *mut c_void) {
         } else {
             3
         };
-        (h.emit_write_error)(kind, number, message, argument);
+        h.emit_write_error(kind, number, message, argument);
         if load::<bool>(error, core::mem::offset_of!(WriteError, allocated)) {
             ((*h.values).free)(message.cast());
         }
@@ -379,7 +379,7 @@ unsafe fn buf_get_backup_name(
             let mut failed = ptr::null_mut();
             let result = h.mkdir_backup(h.io_buffer, &mut failed);
             if result != 0 {
-                (h.mkdir_backup_error)(failed, result);
+                h.mkdir_backup_error(failed, result);
                 ((*h.values).free)(failed.cast());
             }
         }
@@ -577,7 +577,7 @@ unsafe fn buf_write_do_autocmds(
             || (load::<*mut c_void>(buffer, h.buffer_memfile).is_null() && !empty_memline)
             || did_command
             || nofile_error
-            || (h.script_aborting)()
+            || h.script_aborting()
         {
             if !buffer.is_null() && *h.command_flags & h.lock_marks_flag != 0 {
                 *field::<crate::value::mbyte::Position>(buffer, h.buffer_operation_start) =
@@ -590,7 +590,7 @@ unsafe fn buf_write_do_autocmds(
             if nofile_error {
                 h.write_event_error(0);
             }
-            if nofile_error || (h.script_aborting)() {
+            if nofile_error || h.script_aborting() {
                 return 0;
             }
             if did_command {
@@ -617,7 +617,7 @@ unsafe fn buf_write_do_autocmds(
                 }
                 return 1;
             }
-            if !(h.script_aborting)() {
+            if !h.script_aborting() {
                 h.write_event_error(1);
             }
             return 0;
@@ -831,7 +831,7 @@ unsafe fn buf_write_make_backup(
                     }
                     h.set_file_acl(*backup, acl);
                     if h.has_file_xattr {
-                        (h.copy_file_xattr)(filename, *backup);
+                        h.copy_file_xattr(filename, *backup);
                     }
                     write_error(h, error, None);
                     break;
@@ -975,7 +975,7 @@ unsafe fn buf_write(
             h.write_initial_error(false);
             return 0;
         }
-        if (h.write_check_secure)() {
+        if h.write_check_secure() {
             return 0;
         }
         if CStr::from_ptr(filename.cast()).to_bytes().len() >= h.path_size {
@@ -1119,7 +1119,7 @@ unsafe fn buf_write(
                 *h.write_backup_enabled != 0 || *h.keep_backup != 0 || **h.write_patch_mode != 0;
             if do_backup
                 && **h.write_backup_skip != 0
-                && (h.write_skip_file)(*h.write_backup_skip, short_name, full_name)
+                && h.write_skip_file(*h.write_backup_skip, short_name, full_name)
             {
                 do_backup = false;
             }
@@ -1171,7 +1171,7 @@ unsafe fn buf_write(
             {
                 *field::<i32>(buffer, h.buffer_readonly) = 0;
                 *h.need_title = true;
-                (h.status_redraw_all)();
+                h.status_redraw_all();
             }
             end = end.min(load(buffer, h.buf_lines));
             if load::<i32>(buffer, h.buffer_mlflags) & h.empty_ml_flag != 0 {
@@ -1513,7 +1513,7 @@ unsafe fn buf_write(
                         }
                         characters = characters.wrapping_add(size - state.len);
                         output = bytes.add(state.len as usize);
-                        (h.buffer_poll)();
+                        h.buffer_poll();
                         if *h.buffer_interrupt {
                             end = 0;
                             break;
@@ -1551,14 +1551,14 @@ unsafe fn buf_write(
                     *h.write_fsync_enabled
                 }) != 0
                 {
-                    let sync_error = (h.write_fsync)(descriptor);
+                    let sync_error = h.write_fsync(descriptor);
                     if sync_error != 0 && sync_error != h.write_sync_unsupported && !device {
                         error = reovim_bufwrite_set_err_arg(h.write_error_text(1), sync_error);
                         end = 0;
                     }
                 }
                 if !backup_copy && h.has_file_xattr {
-                    (h.copy_file_xattr)(backup, destination);
+                    h.copy_file_xattr(backup, destination);
                 }
                 #[cfg(unix)]
                 if !backup.is_null() && !backup_copy {
@@ -1599,7 +1599,7 @@ unsafe fn buf_write(
                     h.set_file_acl(destination, acl);
                 }
                 if destination != filename {
-                    if end != 0 && (h.write_character_convert)(encoding, destination, filename) == 0
+                    if end != 0 && h.write_character_convert(encoding, destination, filename) == 0
                     {
                         state.conversion_error = 1;
                         end = 0;
@@ -1815,7 +1815,7 @@ unsafe fn buf_write(
             h.write_hash_finish(hash_state, hash.as_mut_ptr().cast());
             h.write_undo(buffer, hash.as_mut_ptr().cast());
         }
-        if !(h.write_should_abort)(status) {
+        if !h.write_should_abort(status) {
             buf_write_do_post_autocmds(
                 h,
                 buffer,
@@ -1826,7 +1826,7 @@ unsafe fn buf_write(
                 reset_changed,
                 whole,
             );
-            if (h.script_aborting)() {
+            if h.script_aborting() {
                 status = 0;
             }
         }

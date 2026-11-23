@@ -1585,7 +1585,7 @@ unsafe fn scroll_to_fraction(h: &WindowHost, window: *mut c_void, previous_heigh
                 while screen_line > 0 && line > 1 {
                     (h.folding)(window, line, &mut line, ptr::null_mut());
                     if line == 1 {
-                        line_size = i32::from(!(h.conceal_line)(window, line - 1));
+                        line_size = i32::from(!h.conceal_line(window, line - 1));
                         screen_line -= 1;
                         break;
                     }
@@ -2247,9 +2247,9 @@ unsafe fn free_tabpage(h: &WindowHost, tab: *mut c_void) {
             clear_snapshot(h, tab, index);
         }
         let variables = load::<*mut Dict>(tab, h.tab_vars);
-        (h.vars_clear)(ptr::addr_of_mut!((*variables).table));
+        h.vars_clear(ptr::addr_of_mut!((*variables).table));
         crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*variables).table));
-        (h.unref_var_dict)(variables);
+        h.unref_var_dict(variables);
         if tab == *h.lastused_tab {
             *h.lastused_tab = ptr::null_mut();
         }
@@ -2320,10 +2320,10 @@ unsafe fn win_free_grid(h: &WindowHost, window: *mut c_void, reinit: bool) {
     unsafe {
         let handle = load::<i32>(window, h.grid_handle);
         if handle != 0 && h.multigrid() {
-            (h.destroy_grid)(handle);
+            h.destroy_grid(handle);
         }
         let grid = field::<u8>(window, h.win_grid);
-        (h.free_grid)(grid.cast());
+        h.free_grid(grid.cast());
         if reinit {
             ptr::write_bytes(grid, 0, h.grid_size);
         }
@@ -2468,7 +2468,7 @@ unsafe fn win_ui_flush(h: &WindowHost, validate: bool) {
             }
             tab = load(tab, h.tab_next);
         }
-        (h.popup_flush)();
+        h.popup_flush();
         h.message_flush();
     }
 }
@@ -2873,7 +2873,7 @@ unsafe fn window_layout_locked_err(h: &WindowHost, command: i32, error: *mut c_v
             } else {
                 1
             };
-            (h.layout_error)(error, kind);
+            h.layout_error(error, kind);
             true
         } else {
             false
@@ -2902,10 +2902,10 @@ unsafe fn check_split_disallowed_err(
 ) -> bool {
     unsafe {
         if *(h.split_lock)() > 0 {
-            (h.layout_error)(error, 2);
+            h.layout_error(error, 2);
             false
         } else if load::<i32>(load(window, h.win_buffer), h.buffer_split_lock) != 0 {
-            (h.layout_error)(error, 0);
+            h.layout_error(error, 0);
             false
         } else {
             true
@@ -3232,7 +3232,7 @@ unsafe fn can_close_in_cmdwin(h: &WindowHost, window: *mut c_void, error: *mut c
                 return false;
             }
             if window == *h.cmdwin_old_win {
-                (h.layout_error)(error, 3);
+                h.layout_error(error, 3);
                 return false;
             }
         }
@@ -3547,7 +3547,7 @@ unsafe fn win_free_all(h: &WindowHost) {
         *h.command_win = ptr::null_mut();
         *h.cmdwin_old_win = ptr::null_mut();
         while !load::<*mut c_void>(*h.first_tab, h.tab_next).is_null() {
-            (h.close_current_tab)();
+            h.close_current_tab();
         }
         while !(*h.last_win).is_null() && load::<bool>(*h.last_win, h.win_floating) {
             let window = *h.last_win;
@@ -3589,7 +3589,7 @@ unsafe fn merge_win_config(h: &WindowHost, destination: *mut c_void, source: *mu
             let old = field::<u8>(destination, offset).cast::<c_void>();
             let new = field::<u8>(source, offset).cast::<c_void>();
             if load::<*mut c_void>(old, h.text_items) != load::<*mut c_void>(new, h.text_items) {
-                (h.clear_virttext)(old);
+                h.clear_virttext(old);
             }
         }
         ptr::copy(source.cast::<u8>(), destination.cast::<u8>(), h.config_size);
@@ -3629,7 +3629,7 @@ unsafe fn alloc_tabpage(h: &WindowHost) -> *mut c_void {
         (h.register_tab)(tab);
         let vars = reovim_tv_dict_alloc(h.values);
         *field::<*mut Dict>(tab, h.tab_vars) = vars;
-        (h.init_vars)(vars, field::<u8>(tab, h.tab_winvar).cast());
+        h.init_vars(vars, field::<u8>(tab, h.tab_winvar).cast());
         *field::<bool>(tab, h.tab_diff_invalid) = true;
         *field::<i64>(tab, h.tab_ch_used) = *h.command_height;
         tab
@@ -3644,10 +3644,10 @@ unsafe fn win_alloc(h: &WindowHost, after: *mut c_void, hidden: bool) -> *mut c_
         *field::<i32>(window, h.win_handle) = *id;
         (h.register_window)(window);
         *field::<bool>(window, h.grid_mouse) = true;
-        (h.assign_grid)(field::<u8>(window, h.win_grid).cast());
+        h.assign_grid(field::<u8>(window, h.win_grid).cast());
         let vars = reovim_tv_dict_alloc(h.values);
         *field::<*mut Dict>(window, h.win_vars) = vars;
-        (h.init_vars)(vars, field::<u8>(window, h.win_winvar).cast());
+        h.init_vars(vars, field::<u8>(window, h.win_winvar).cast());
         (h.block)(true);
         if !hidden {
             let mut tab = ptr::null_mut();
@@ -3752,9 +3752,9 @@ unsafe fn win_free(h: &WindowHost, window: *mut c_void, tab: *mut c_void) {
             ((*h.values).free)(load(window, offset));
         }
         let variables = load::<*mut Dict>(window, h.win_vars);
-        (h.vars_clear)(ptr::addr_of_mut!((*variables).table));
+        h.vars_clear(ptr::addr_of_mut!((*variables).table));
         crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*variables).table));
-        (h.unref_var_dict)(variables);
+        h.unref_var_dict(variables);
         if *h.prev_win == window {
             *h.prev_win = ptr::null_mut();
         }
@@ -3828,9 +3828,9 @@ unsafe fn win_free(h: &WindowHost, window: *mut c_void, tab: *mut c_void) {
         }
         let config = field::<u8>(window, h.win_config);
         for offset in [h.config_title, h.config_footer] {
-            (h.clear_virttext)(config.add(offset).cast());
+            h.clear_virttext(config.add(offset).cast());
         }
-        (h.clear_matches)(window);
+        h.clear_matches(window);
         h.free_jumps(window);
         (h.free_quickfix)(window);
         ((*h.values).free)(load(window, h.win_colorcolumns));
@@ -3868,7 +3868,7 @@ unsafe fn win_enter_ext(h: &WindowHost, wp: *mut c_void, flags: i32) {
                 }
             }
             h.autocmd(h.event_winleave);
-            if !tabpage_win_valid(h, *h.current_tab, wp) || (h.script_aborting)() {
+            if !tabpage_win_valid(h, *h.current_tab, wp) || h.script_aborting() {
                 return;
             }
         }
@@ -4078,7 +4078,7 @@ unsafe fn close_others(h: &WindowHost, message: i32, force: i32) {
                 window = next;
                 continue;
             }
-            let abandon = (h.can_abandon)(load(window, h.win_buffer), force != 0);
+            let abandon = h.can_abandon(load(window, h.win_buffer), force != 0);
             if !tabpage_win_valid(h, *h.current_tab, window) {
                 window = *h.first_win;
                 continue;
@@ -4088,7 +4088,7 @@ unsafe fn close_others(h: &WindowHost, message: i32, force: i32) {
                     && (*h.confirm != 0 || *h.command_flags & h.confirm_flag != 0)
                     && *h.write_enabled != 0
                 {
-                    (h.dialog_changed)(load(window, h.win_buffer));
+                    h.dialog_changed(load(window, h.win_buffer));
                     if !tabpage_win_valid(h, *h.current_tab, window) {
                         next = *h.first_win;
                         window = next;
@@ -4350,7 +4350,7 @@ unsafe fn may_trigger_win_scrolled_resized(h: &WindowHost) {
         };
         if resize {
             let mut save = core::mem::MaybeUninit::<[usize; 128]>::uninit();
-            let event = (h.get_event)(save.as_mut_ptr().cast());
+            let event = h.get_event(save.as_mut_ptr().cast());
             if reovim_tv_dict_add_list(h.values, event, c"windows".as_ptr().cast(), 7, windows) != 0
             {
                 reovim_tv_dict_set_keys_readonly(h.values, event);
@@ -4361,11 +4361,11 @@ unsafe fn may_trigger_win_scrolled_resized(h: &WindowHost) {
                 };
                 h.autocmd_named(h.event_winresized, resize_name.as_ptr(), buffer);
             }
-            (h.restore_event)(event, save.as_mut_ptr().cast());
+            h.restore_event(event, save.as_mut_ptr().cast());
         }
         if scroll {
             let mut save = core::mem::MaybeUninit::<[usize; 128]>::uninit();
-            let event = (h.get_event)(save.as_mut_ptr().cast());
+            let event = h.get_event(save.as_mut_ptr().cast());
             reovim_tv_dict_extend(h.values, event, scroll_dict, c"move".as_ptr().cast());
             reovim_tv_dict_set_keys_readonly(h.values, event);
             reovim_tv_dict_unref(h.values, scroll_dict);
@@ -4375,7 +4375,7 @@ unsafe fn may_trigger_win_scrolled_resized(h: &WindowHost) {
                 *h.current_buf
             };
             h.autocmd_named(h.event_winscrolled, scroll_name.as_ptr(), buffer);
-            (h.restore_event)(event, save.as_mut_ptr().cast());
+            h.restore_event(event, save.as_mut_ptr().cast());
         }
         RECURSIVE = false;
     }
@@ -4554,7 +4554,7 @@ unsafe fn win_close_othertab(
             }
             let grid = field::<c_void>(window, h.win_grid);
             if h.multigrid() {
-                (h.close_grid)(load(grid, h.screen_handle));
+                h.close_grid(load(grid, h.screen_handle));
             }
             if load::<bool>(window, h.win_floating) {
                 h.remove_grid(grid);
@@ -4697,7 +4697,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
                 return 0;
             }
             *field::<bool>(window, h.win_locked) = false;
-            if last_window(window) || (h.script_aborting)() {
+            if last_window(window) || h.script_aborting() {
                 return 0;
             }
         }
@@ -4750,7 +4750,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
         let was_floating = load::<bool>(window, h.win_floating);
         let grid = field::<c_void>(window, h.win_grid);
         if h.multigrid() {
-            (h.close_grid)(load(grid, h.screen_handle));
+            h.close_grid(load(grid, h.screen_handle));
         }
         if was_floating {
             h.remove_grid(grid);
@@ -4924,7 +4924,7 @@ unsafe fn ui_ext_win_position(h: &WindowHost, window: *mut c_void, validate: boo
                     ui_ext_win_position(h, anchor, validate);
                 }
                 let (mut row_off, mut col_off) = (0, 0);
-                (h.alloc_window_grid)(anchor);
+                h.alloc_window_grid(anchor);
                 grid = h.adjust_grid(
                     field::<c_void>(anchor, h.win_gridview),
                     &mut row_off,
@@ -5520,9 +5520,9 @@ unsafe fn win_split_ins(
         }
         (h.redraw_level)(window, h.update_invalid);
         (h.redraw_level)(old, h.update_invalid);
-        (h.status_redraw_all)();
+        h.status_redraw_all();
         if need_status != 0 {
-            (h.split_clear_message)();
+            h.split_clear_message();
         }
         if equal || direction != 0 {
             win_equal(
@@ -5593,7 +5593,7 @@ unsafe fn window_goto_file(h: &WindowHost, command: i32, count: i32) {
         if window.is_null() && win_split(h, 0, 0) != 0 {
             *field::<i32>(*h.current_win, h.win_scrollbind) = 0;
             *field::<i32>(*h.current_win, h.win_cursorbind) = 0;
-            if (h.edit_filename)(filename) == 0 {
+            if h.edit_filename(filename) == 0 {
                 win_close(h, *h.current_win, false, false);
                 goto_tabpage_win(h, old_tab, old_window);
             } else {

@@ -141,7 +141,7 @@ startup!(reovim_set_init_3, (), s, a, h, {
         }
     }
     ((*(*h.windows).values).free)(shell.cast());
-    if ((*h.windows).buffer_empty)(*(*h.windows).current_buf)
+    if (*h.windows).buffer_empty(*(*h.windows).current_buf)
         && lifecycle::reovim_option_was_set(h.fileformats_index, h.table)
     {
         reovim_set_fileformat(reovim_default_fileformat(h), 2, h);

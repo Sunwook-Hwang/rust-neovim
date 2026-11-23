@@ -2048,4 +2048,93 @@ impl OptionHost {
             crate::environment::reovim_home_replace(false, source, destination, length, true);
         }
     }
+
+    // ── Pass-2 collapsed callbacks ──────────────────────────────────────────
+    #[inline]
+    pub(crate) unsafe fn buflisted_event(&self, buffer: *mut c_void, listed: bool) {
+        const EVENT_BUFADD: i32 = 0;
+        const EVENT_BUFDELETE: i32 = 2;
+        unsafe {
+            crate::autocmd::dispatch::reovim_autocmd_apply(
+                if listed {
+                    EVENT_BUFADD
+                } else {
+                    EVENT_BUFDELETE
+                },
+                ptr::null_mut(),
+                ptr::null_mut(),
+                true,
+                buffer,
+                &raw const reovim_autocmd_dispatch_host,
+            );
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn parse_cino(&self, buffer: *mut c_void) {
+        unsafe { crate::value::cindent::retired::native_parse_cino(buffer) }
+    }
+    #[inline]
+    pub(crate) unsafe fn close_swap(&self, buffer: *mut c_void, force: bool) {
+        unsafe {
+            crate::storage::memfile::reovim_mf_close_file(
+                buffer,
+                force,
+                &raw const reovim_memfile_host,
+            );
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn free_filemark(&self, mark: *mut c_void) {
+        unsafe {
+            let value = ptr::read(mark.cast::<crate::value::marks::Mark>());
+            crate::value::marks::reovim_free_fmark(value, crate::host_tables::mark());
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn configure_float(&self, window: *mut c_void) {
+        unsafe {
+            let config = window.byte_add((*self.windows).win_config);
+            crate::value::window::reovim_win_config_float(window, config, self.windows);
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn ui_option_set(&self, name: OptionString, value: ApiObject) {
+        unsafe {
+            ((*crate::host_tables::ui()).options)(
+                ApiString {
+                    data: name.data,
+                    size: name.size,
+                },
+                value,
+            );
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn check_screen_size(&self) {
+        const MIN_COLUMNS: i32 = 12;
+        unsafe extern "C" fn min_rows() -> i32 {
+            unsafe {
+                crate::value::window::min_rows_for_all_tabpages(&*crate::host_tables::window())
+            }
+        }
+        unsafe {
+            crate::screen::reovim_check_screensize(min_rows, MIN_COLUMNS, self.screen);
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn arabic_warning(&self) {
+        const HLF_W: i32 = 26;
+        const VV_WARNINGMSG: i32 = 4;
+        unsafe {
+            let warning = (self.translate)(
+                c"W17: Arabic requires UTF-8, do ':set encoding=utf-8'"
+                    .as_ptr()
+                    .cast(),
+            );
+            let msgs = (*self.screen).messages;
+            crate::message::reovim_msg_source(HLF_W, msgs);
+            crate::message::reovim_msg(warning, HLF_W, msgs);
+            self.set_vim_string(VV_WARNINGMSG, warning, -1);
+        }
+    }
 }
