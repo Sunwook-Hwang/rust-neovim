@@ -1,9 +1,11 @@
 //! Project line alignment onto the editor's linked diff blocks.
 mod anchors;
 mod compare;
+mod edit;
 pub(crate) mod engine;
 mod files;
 mod hunk;
+mod inline;
 mod options;
 mod status;
 mod update;
@@ -393,6 +395,7 @@ struct DiffTabs {
     view: *const viewport::Host,
     buffers: usize,
     invalid: usize,
+    update: usize,
     first: usize,
     flags: *mut i32,
     match_limit: *const i32,

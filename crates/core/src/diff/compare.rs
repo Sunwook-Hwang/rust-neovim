@@ -24,7 +24,7 @@ const END_SPACE: i32 = 32;
 const CASEFOLD: i32 = 1 << 10;
 
 unsafe extern "C" {
-    static reovim_mbyte_host: MbyteHost;
+    pub(super) static reovim_mbyte_host: MbyteHost;
     fn utf8proc_decompose_char(
         code: i32,
         dst: *mut i32,
@@ -57,7 +57,7 @@ pub(super) unsafe fn fold(code: i32) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_diff_equal_char(
+pub(super) unsafe extern "C" fn reovim_diff_equal_char(
     a: *const u8,
     b: *const u8,
     len: *mut i32,
@@ -124,7 +124,7 @@ unsafe extern "C" fn reovim_diff_cmp(mut a: *const u8, mut b: *const u8, flags: 
     }
 }
 
-unsafe fn copy_line(buffer: *mut c_void, line: i32) -> *mut u8 {
+pub(super) unsafe fn copy_line(buffer: *mut c_void, line: i32) -> *mut u8 {
     unsafe {
         reovim_xstrdup(
             reovim_ml_get_buf(buffer, line, &raw const reovim_memline_host),
@@ -167,7 +167,7 @@ pub(super) unsafe extern "C" fn reovim_diff_equal_entry(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_diff_check_unchanged(
+pub(super) unsafe extern "C" fn reovim_diff_check_unchanged(
     tab: *mut c_void,
     block: &mut Block,
     tabs: &DiffTabs,

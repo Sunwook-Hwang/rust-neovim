@@ -18,17 +18,17 @@ use crate::{
 use core::{ffi::c_void, ptr};
 
 #[repr(C)]
-struct Update {
-    files: *const Files,
+pub(super) struct Update {
+    pub(super) files: *const Files,
     anchors: *const Anchors,
-    busy: *const bool,
+    pub(super) busy: *const bool,
     pending: *mut bool,
     memfile: usize,
     updated_event: i32,
 }
 
 unsafe extern "C" {
-    static reovim_diff_update_host: Update;
+    pub(super) static reovim_diff_update_host: Update;
     static reovim_autocmd_dispatch_host: DispatchHost;
     fn vim_tempname() -> *mut u8;
     fn buf_check_timestamp(buf: *mut c_void) -> i32;

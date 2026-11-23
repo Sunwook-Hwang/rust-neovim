@@ -15,7 +15,7 @@ use crate::{
 use core::{ffi::c_void, ptr};
 
 unsafe extern "C" {
-    static reovim_diff_tabs: DiffTabs;
+    pub(super) static reovim_diff_tabs: DiffTabs;
     static reovim_fold_mutation_host: fold::MutationHost;
     static reovim_fold_query_host: fold::QueryHost;
     static reovim_fold_host: fold::Host;
