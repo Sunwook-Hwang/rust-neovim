@@ -206,7 +206,7 @@ unsafe extern "C" fn reovim_os_getperm(path: *const u8) -> i32 {
     unsafe { metadata(Query::Path(path)).map_or_else(|code| code, |s| s.mode as i32) }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_path_exists(path: *const u8) -> bool {
+pub(crate) unsafe extern "C" fn reovim_os_path_exists(path: *const u8) -> bool {
     unsafe { metadata(Query::Path(path)).is_ok() }
 }
 
