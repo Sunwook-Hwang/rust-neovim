@@ -575,6 +575,14 @@ unsafe fn parse_string(
                 ptr::copy_nonoverlapping(start, output, length);
                 output = output.add(length);
             } else {
+                let length = p.offset_from(start) as usize;
+                if length >= 16 && *start != b'\\' {
+                    let first = crate::text::reovim_text_memscan(start, b'\\' as _, length);
+                    let prefix = first.offset_from(start) as usize;
+                    ptr::copy_nonoverlapping(start, output, prefix);
+                    output = output.add(prefix);
+                    t = first;
+                }
                 while t < p {
                     if *t != b'\\' || *t.add(1) != b'u' {
                         flush_surrogate(&mut pending, &mut output);
