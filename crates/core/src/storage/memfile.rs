@@ -457,7 +457,6 @@ pub unsafe extern "C" fn reovim_mf_set_dirty(m: *mut MemFile) {
 }
 /// # Safety
 /// Native buffer traversal and swap opening obey the same OOM/reentry restrictions as mf_release_all.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_mf_release_all(host: *const Host) -> bool {
     unsafe {
         let h = &*host;
@@ -492,7 +491,6 @@ pub unsafe extern "C-unwind" fn reovim_mf_release_all(host: *const Host) -> bool
 }
 /// # Safety
 /// pages and page size satisfy Native allocation bounds; inactive header fields stay uninitialized.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mf_alloc_block(
     m: *const MemFile,
     pages: u32,
@@ -508,7 +506,6 @@ pub unsafe extern "C" fn reovim_mf_alloc_block(
 }
 /// # Safety
 /// b owns its data allocation and both allocations are released exactly once.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mf_free_block(b: *mut Block, host: *const Host) {
     unsafe {
         let h = &*host;
@@ -518,7 +515,6 @@ pub unsafe extern "C" fn reovim_mf_free_block(b: *mut Block, host: *const Host) 
 }
 /// # Safety
 /// b is an unowned free header, and m's free list contains headers without data allocations.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mf_insert_free(m: *mut MemFile, b: *mut Block) {
     unsafe {
         (*b).data = (*m).free.cast();
@@ -527,7 +523,6 @@ pub unsafe extern "C" fn reovim_mf_insert_free(m: *mut MemFile, b: *mut Block) {
 }
 /// # Safety
 /// m's free list is nonempty.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mf_remove_free(m: *mut MemFile) -> *mut Block {
     unsafe {
         let b = (*m).free;
@@ -537,7 +532,6 @@ pub unsafe extern "C" fn reovim_mf_remove_free(m: *mut MemFile) -> *mut Block {
 }
 /// # Safety
 /// b's writable data allocation holds pages times the page size.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_mf_read(
     m: *const MemFile,
     b: *mut Block,
@@ -565,7 +559,6 @@ pub unsafe extern "C-unwind" fn reovim_mf_read(
 }
 /// # Safety
 /// m and b are live; each write retry retains Native error, reopen and padding-block order.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_mf_write(
     m: *mut MemFile,
     b: *mut Block,
@@ -637,7 +630,6 @@ pub unsafe extern "C-unwind" fn reovim_mf_write(
 }
 /// # Safety
 /// b belongs to m's map; free-list allocation and key translation preserve pointer identity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mf_translate_add(
     m: *mut MemFile,
     b: *mut Block,
@@ -758,7 +750,6 @@ pub unsafe extern "C" fn reovim_mf_need_translation(m: *const MemFile) -> bool {
 }
 /// # Safety
 /// name is allocated and consumed even on failure; flags use Native platform values.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_mf_do_open(
     m: *mut MemFile,
     name: *mut u8,
@@ -845,3 +836,172 @@ crate::foundations::layout!(
         open_swap
     }
 );
+
+// The retired memfile.c: its host table and C entry points now live here.
+// `REOVIM_RUST_CORE` has no libintl (`_()` is the identity), so messages are the C literals.
+unsafe extern "C" {
+    static reovim_array_host: ArrayHost;
+    static reovim_allocation_host: AllocationHost;
+    static mut got_int: bool;
+    static mut did_swapwrite_msg: bool;
+    static main_loop: u8;
+    static mut firstbuf: *mut c_void;
+    #[cfg(not(windows))]
+    fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
+    #[cfg(windows)]
+    #[link_name = "_lseeki64"]
+    fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
+    fn read_eintr(fd: i32, buf: *mut c_void, size: usize) -> isize;
+    fn write_eintr(fd: i32, buf: *mut c_void, size: usize) -> isize;
+    fn close(fd: i32) -> i32;
+    fn os_remove(path: *const u8) -> i32;
+    fn os_open(path: *const u8, flags: i32, mode: i32) -> i32;
+    fn os_set_cloexec(fd: i32) -> i32;
+    fn os_fileinfo_fd(fd: i32, info: *mut crate::filesystem::Stat) -> bool;
+    fn os_fileinfo_link(path: *const u8, info: *mut crate::filesystem::Stat) -> bool;
+    fn os_fileinfo_blocksize(info: *const crate::filesystem::Stat) -> u64;
+    fn FullName_save(name: *const u8, force: bool) -> *mut u8;
+    fn os_char_avail() -> bool;
+    fn os_breakcheck();
+    fn os_fsync(fd: i32) -> i32;
+    fn ml_get_buf(buf: *mut c_void, line: i32) -> *mut u8;
+    fn strerror(code: i32) -> *mut u8;
+    fn emsg(text: *const u8) -> bool;
+    fn iemsg(text: *const u8);
+    fn semsg(format: *const u8, ...) -> bool;
+}
+unsafe extern "C-unwind" {
+    fn ml_open_file(buf: *mut c_void);
+}
+/// `{O_TRUNC, O_EXCL, O_RDWR, O_CREAT, O_NOFOLLOW}` of the target C library.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+const OPEN_FLAGS: [i32; 5] = [0x400, 0x800, 2, 0x200, 0x100];
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    any(target_arch = "aarch64", target_arch = "arm")
+))]
+const OPEN_FLAGS: [i32; 5] = [0o1000, 0o200, 2, 0o100, 0o100000];
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    not(any(target_arch = "aarch64", target_arch = "arm"))
+))]
+const OPEN_FLAGS: [i32; 5] = [0o1000, 0o200, 2, 0o100, 0o400000];
+// win_defs.h defines O_NOFOLLOW as 0.
+#[cfg(windows)]
+const OPEN_FLAGS: [i32; 5] = [0x200, 0x400, 2, 0x100, 0];
+unsafe extern "C" fn block_size(fd: i32) -> u64 {
+    unsafe {
+        let mut info = mem::MaybeUninit::<crate::filesystem::Stat>::uninit();
+        if os_fileinfo_fd(fd, info.as_mut_ptr()) {
+            os_fileinfo_blocksize(info.as_ptr())
+        } else {
+            0
+        }
+    }
+}
+unsafe extern "C" fn link_exists(name: *const u8) -> bool {
+    unsafe {
+        let mut info = mem::MaybeUninit::<crate::filesystem::Stat>::uninit();
+        os_fileinfo_link(name, info.as_mut_ptr())
+    }
+}
+unsafe extern "C" fn cloexec(fd: i32) {
+    unsafe {
+        os_set_cloexec(fd);
+    }
+}
+unsafe fn perror(text: &core::ffi::CStr) {
+    unsafe {
+        let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+        semsg(c"%s: %s".as_ptr().cast(), text.as_ptr(), strerror(code));
+    }
+}
+unsafe extern "C-unwind" fn error(kind: i32) {
+    unsafe {
+        match kind {
+            0 => {
+                emsg(c"E72: Close error on swap file".as_ptr().cast());
+            }
+            1 => iemsg(c"E293: Block was not locked".as_ptr().cast()),
+            2 => perror(c"E294: Seek error in swap file read"),
+            3 => perror(c"E295: Read error in swap file"),
+            4 => perror(c"E296: Seek error in swap file write"),
+            5 => {
+                emsg(c"E297: Write error in swap file".as_ptr().cast());
+            }
+            6 => {
+                emsg(
+                    c"E300: Swap file already exists (symlink attack?)"
+                        .as_ptr()
+                        .cast(),
+                );
+            }
+            _ => {}
+        }
+    }
+}
+unsafe impl Sync for Host {}
+/// Every value equals the retired C initializer (checked by `tests/storage_retired_memfile_updates_verify.py`).
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static reovim_memfile_host: Host = Host {
+    arrays: &raw const reovim_array_host,
+    allocation: &raw const reovim_allocation_host,
+    interrupt: &raw mut got_int,
+    write_error: &raw mut did_swapwrite_msg,
+    // &main_loop.recursive: offsetof(Loop, recursive) == 1920.
+    recursive: (&raw const main_loop).wrapping_add(1920).cast(),
+    first_buffer: &raw mut firstbuf,
+    // offsetof(buf_T, b_next / b_ml.ml_mfp / b_ml.ml_line_count / b_may_swap).
+    buffer_next: 120,
+    buffer_memfile: 16,
+    buffer_lines: 8,
+    buffer_may_swap: 11168,
+    flags: OPEN_FLAGS,
+    block_size,
+    seek: lseek,
+    read: read_eintr,
+    write: write_eintr,
+    close,
+    remove: os_remove,
+    open: os_open,
+    cloexec,
+    link_exists,
+    full_name: FullName_save,
+    error,
+    char_available: os_char_avail,
+    breakcheck: os_breakcheck,
+    fsync: os_fsync,
+    get_line: ml_get_buf,
+    open_swap: ml_open_file,
+};
+macro_rules! native {
+    ($(fn $name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)? = $inner:ident($($call:expr),*);)*) => {$(
+        /// # Safety
+        /// Same contract as the retired memfile.c entry point of this name.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
+            unsafe { $inner($($call),*) }
+        }
+    )*};
+}
+const H: *const Host = &raw const reovim_memfile_host;
+native! {
+    fn mf_open(name: *mut u8, flags: i32) -> *mut MemFile = reovim_mf_open(name, flags, H);
+    fn mf_open_file(m: *mut MemFile, name: *mut u8) -> i32 = reovim_mf_open_file(m, name, H);
+    fn mf_close(m: *mut MemFile, delete: bool) = reovim_mf_close(m, delete, H);
+    fn mf_close_file(buf: *mut c_void, getlines: bool) = reovim_mf_close_file(buf, getlines, H);
+    fn mf_new_page_size(m: *mut MemFile, size: u32) = reovim_mf_page_size(m, size);
+    fn mf_new(m: *mut MemFile, negative: bool, pages: u32) -> *mut Block = reovim_mf_new(m, negative, pages, H);
+    fn mf_get(m: *mut MemFile, nr: i64, pages: u32) -> *mut Block = reovim_mf_get(m, nr, pages, H);
+    fn mf_put(m: *mut MemFile, b: *mut Block, dirty: bool, infile: bool) = reovim_mf_put(m, b, dirty, infile, H);
+    fn mf_free(m: *mut MemFile, b: *mut Block) = reovim_mf_free(m, b, H);
+    fn mf_sync(m: *mut MemFile, flags: i32) -> i32 = reovim_mf_sync(m, flags, H);
+    fn mf_set_dirty(m: *mut MemFile) = reovim_mf_set_dirty(m);
+    fn mf_release_all() -> bool = reovim_mf_release_all(H);
+    fn mf_trans_del(m: *mut MemFile, old: i64) -> i64 = reovim_mf_translate_delete(m, old, H);
+    fn mf_free_fnames(m: *mut MemFile) = reovim_mf_free_names(m, H);
+    fn mf_set_fnames(m: *mut MemFile, name: *mut u8) = reovim_mf_set_names(m, name, H);
+    fn mf_fullname(m: *mut MemFile) = reovim_mf_fullname(m, H);
+    fn mf_need_trans(m: *const MemFile) -> bool = reovim_mf_need_translation(m);
+}

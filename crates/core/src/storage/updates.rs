@@ -177,7 +177,6 @@ unsafe fn free_arena(arena: *mut Arena, h: &UpdateHost) {
 }
 /// # Safety
 /// Callback references belong to Native's Lua reference table and are released in original field order.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_update_free_callback(
     cb: Callbacks,
     host: *const UpdateHost,
@@ -191,7 +190,6 @@ pub unsafe extern "C-unwind" fn reovim_update_free_callback(
 }
 /// # Safety
 /// Buffer update vectors are initialized and live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_updates_active(b: *mut c_void, host: *const UpdateHost) -> bool {
     unsafe {
         let h = &*host;
@@ -200,7 +198,6 @@ pub unsafe extern "C" fn reovim_updates_active(b: *mut c_void, host: *const Upda
 }
 /// # Safety
 /// Buffer handle and RPC channel are live for synchronous argument consumption.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_update_end(
     b: *mut c_void,
     channel: u64,
@@ -254,7 +251,6 @@ pub unsafe extern "C-unwind" fn reovim_update_unregister(
 }
 /// # Safety
 /// Native buffer owns its vectors and Lua refs; vector sizes are reacquired after each reference release.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_update_free(b: *mut c_void, host: *const UpdateHost) {
     unsafe {
         let h = &*host;
@@ -270,7 +266,6 @@ pub unsafe extern "C-unwind" fn reovim_update_free(b: *mut c_void, host: *const 
 }
 /// # Safety
 /// RPC event arguments are consumed before returning; no dead-channel compaction occurs in this event.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_update_single_tick(
     b: *mut c_void,
     channel: u64,
@@ -617,4 +612,142 @@ pub unsafe extern "C-unwind" fn reovim_update_tick(b: *mut c_void, host: *const 
         }
         notify::<2>(b, &[], true, h);
     }
+}
+
+// The retired buffer_updates.c: its host table and C entry points now live here.
+unsafe extern "C-unwind" {
+    static reovim_memline_host: MemlineHost;
+    static reovim_window_host: WindowHost;
+    static reovim_allocation_host: AllocationHost;
+    static reovim_lua_runtime_host: RuntimeHost;
+    static cmdpreview: bool;
+    static mut textlock: i32;
+    fn rpc_send_event(channel: u64, name: *const u8, args: ApiArray) -> bool;
+}
+unsafe extern "C" fn dead_channel(channel: u64) {
+    // ELOG(...) of the retired reovim_update_dead_channel (LOGLVL_ERR == 4).
+    unsafe {
+        crate::logging::log_fmt(
+            4,
+            ptr::null(),
+            c"reovim_update_dead_channel",
+            495,
+            true,
+            format_args!("Disabling buffer updates for dead channel {channel}"),
+        );
+    }
+}
+unsafe impl Sync for UpdateHost {}
+/// Every value equals the retired C initializer (checked by
+/// `tests/storage_retired_memfile_updates_verify.py`).
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static reovim_storage_update_host: UpdateHost = UpdateHost {
+    memline: &raw const reovim_memline_host,
+    window: &raw const reovim_window_host,
+    allocation: &raw const reovim_allocation_host,
+    lua: &raw const reovim_lua_runtime_host,
+    // offsetof(buf_T, update_channels / update_callbacks / handle / update_need_codepoints).
+    channels: 12656,
+    callbacks: 12680,
+    handle: 0,
+    need_points: 12704,
+    preview: &raw const cmdpreview,
+    textlock: &raw mut textlock,
+    event: rpc_send_event,
+    collect: crate::api::buffer::reovim_api_buffer_collect_native,
+    dead_channel,
+};
+const H: *const UpdateHost = &raw const reovim_storage_update_host;
+/// # Safety
+/// Same contract as the retired buffer_updates.c entry points below.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn buf_updates_register(
+    b: *mut c_void,
+    channel: u64,
+    cb: Callbacks,
+    send: bool,
+) -> bool {
+    unsafe { reovim_update_register(b, channel, cb, send, H) }
+}
+/// # Safety
+/// b is a live buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn buf_updates_active(b: *mut c_void) -> bool {
+    unsafe { reovim_updates_active(b, H) }
+}
+/// # Safety
+/// b is a live buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn buf_updates_send_end(b: *mut c_void, channel: u64) {
+    unsafe { reovim_update_end(b, channel, H) }
+}
+/// # Safety
+/// b is a live buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn buf_updates_unregister(b: *mut c_void, channel: u64) {
+    unsafe { reovim_update_unregister(b, channel, H) }
+}
+/// # Safety
+/// b is a live buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn buf_free_callbacks(b: *mut c_void) {
+    unsafe { reovim_update_free(b, H) }
+}
+/// # Safety
+/// b is a live buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn buf_updates_unload(b: *mut c_void, reload: bool) {
+    unsafe { reovim_update_unload(b, reload, H) }
+}
+/// # Safety
+/// b is a live buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn buf_updates_send_changes(
+    b: *mut c_void,
+    line: i32,
+    added: i64,
+    removed: i64,
+) {
+    unsafe { reovim_update_changes(b, line, added, removed, H) }
+}
+/// # Safety
+/// b is a live buffer.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C-unwind" fn buf_updates_send_splice(
+    b: *mut c_void,
+    row: i32,
+    col: i32,
+    byte: isize,
+    old_row: i32,
+    old_col: i32,
+    old_byte: isize,
+    new_row: i32,
+    new_col: i32,
+    new_byte: isize,
+) {
+    unsafe {
+        reovim_update_splice(
+            b, row, col, byte, old_row, old_col, old_byte, new_row, new_col, new_byte, H,
+        )
+    }
+}
+/// # Safety
+/// b is a live buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn buf_updates_changedtick(b: *mut c_void) {
+    unsafe { reovim_update_tick(b, H) }
+}
+/// # Safety
+/// b is a live buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn buf_updates_changedtick_single(b: *mut c_void, channel: u64) {
+    unsafe { reovim_update_single_tick(b, channel, H) }
+}
+/// # Safety
+/// cb holds Lua references owned by the caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn buffer_update_callbacks_free(cb: Callbacks) {
+    unsafe { reovim_update_free_callback(cb, H) }
 }

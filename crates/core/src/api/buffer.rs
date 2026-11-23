@@ -27,7 +27,6 @@ unsafe extern "C" {
     fn strchr(text: *const u8, byte: i32) -> *mut u8;
     static reovim_window_host: u8;
     static reovim_memline_host: u8;
-    static reovim_storage_update_host: u8;
     static reovim_storage_undo_host: u8;
     static reovim_storage_view_host: u8;
     static reovim_mark_host: u8;
@@ -1644,7 +1643,7 @@ pub static reovim_api_buffer_host: Host = Host {
     helpers: (&raw const crate::api::helpers::reovim_api_helpers_host).cast(),
     windows: (&raw const reovim_window_host).cast(),
     lines: (&raw const reovim_memline_host).cast(),
-    updates: (&raw const reovim_storage_update_host).cast(),
+    updates: &raw const updates::reovim_storage_update_host,
     undo: (&raw const reovim_storage_undo_host).cast(),
     changes: (&raw const reovim_storage_view_host).cast(),
     marks: (&raw const reovim_mark_host).cast(),

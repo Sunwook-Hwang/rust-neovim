@@ -601,7 +601,6 @@ unsafe fn save_line(line: i32, h: &OpenHost) -> *mut u8 {
 }
 /// # Safety
 /// Native cursor, options, replace stack and buffer hosts remain live across ordered edit callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_open_line(
     dir: i32,
     flags: i32,

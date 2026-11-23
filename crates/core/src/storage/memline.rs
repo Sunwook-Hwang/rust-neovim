@@ -2028,6 +2028,8 @@ pub mod selection;
 
 pub mod recovery;
 
+pub mod native;
+
 pub(crate) unsafe fn ml_append_buf(
     b: *mut c_void,
     n: i32,

@@ -22,7 +22,7 @@ use crate::{
             self, UndoHost,
             save::{self, SaveHost},
         },
-        updates::{self, UpdateHost},
+        updates,
     },
     value::{
         expression::evaluator::AutoCommandSave,
@@ -39,7 +39,6 @@ unsafe extern "C" {
     static reovim_storage_undo_host: UndoHost;
     static reovim_storage_undo_save_host: SaveHost;
     static reovim_storage_lifecycle_host: LifecycleHost;
-    static reovim_storage_update_host: UpdateHost;
     static reovim_diff_tabs: DiffTabs;
     static reovim_cursor_host: CursorHost;
     static reovim_scroll_host: ScrollHost;
@@ -183,7 +182,7 @@ impl ReloadHost {
                     updates::reovim_update_unload(
                         *current,
                         true,
-                        &raw const reovim_storage_update_host,
+                        &raw const updates::reovim_storage_update_host,
                     );
                     *field::<bool>(*current, self.modified_region) = true;
                 }

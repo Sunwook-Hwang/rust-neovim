@@ -30,7 +30,6 @@ pub struct CommonHost {
 }
 /// # Safety
 /// Buffer and all tab windows remain live across Native folding/diff callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_common(
     buffer: *mut c_void,
     mut line: i32,

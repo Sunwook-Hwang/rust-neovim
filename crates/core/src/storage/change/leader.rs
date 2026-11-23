@@ -24,7 +24,6 @@ unsafe fn split(buffer: *mut u8) -> Option<*mut u8> {
 }
 /// # Safety
 /// Line/options are terminated; flags, when non-NULL, receives a borrowed pointer into the live comments option.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_change_leader_length(
     line: *mut u8,
     flags: *mut *mut u8,
@@ -129,7 +128,6 @@ pub unsafe extern "C" fn reovim_change_leader_length(
 }
 /// # Safety
 /// Line/comments option obey Native validation. flags receives only an option-owned pointer, never a local part.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_change_last_leader(
     line: *mut u8,
     flags: *mut *mut u8,

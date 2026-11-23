@@ -38,7 +38,6 @@ unsafe fn cached(w: *mut c_void, index: usize, host: &WindowHost) -> *mut Cached
 }
 /// # Safety
 /// Buffer modification region and marktree counters are initialized; metadata access preserves Native kinds.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_change_redraw_range(
     b: *mut c_void,
     line: i32,
@@ -69,7 +68,6 @@ pub unsafe extern "C" fn reovim_change_redraw_range(
 }
 /// # Safety
 /// Window cache owns valid CachedLine entries; cursor/cache callbacks leave the window live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_change_invalidate_window(
     win: *mut c_void,
     line: i32,
@@ -133,7 +131,6 @@ pub unsafe extern "C" fn reovim_change_invalidate_window(
 }
 /// # Safety
 /// Native tab/window chains remain live and next links are read after each cache invalidation callback.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_change_invalidate_buffer(
     b: *mut c_void,
     line: i32,
@@ -186,7 +183,6 @@ unsafe fn diff_redraw(line: i32, end: i32, h: &ViewHost) {
 }
 /// # Safety
 /// Buffer ranges, current diff windows and callbacks obey Native notification ordering.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_lines(
     b: *mut c_void,
     line: i32,
@@ -221,7 +217,6 @@ pub unsafe extern "C-unwind" fn reovim_change_lines(
 }
 /// # Safety
 /// Current buffer/window globals remain live; each callback reentry is followed by fresh global reads.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_bytes(line: i32, col: i32, host: *const ViewHost) {
     unsafe {
         let h = &*host;
