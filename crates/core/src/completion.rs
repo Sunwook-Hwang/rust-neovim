@@ -336,6 +336,7 @@ export!(reovim_ExpandCleanup, (xp:*mut c_void) -> (), h, {
 export!(reovim_find_longest_match, (xp:*mut c_void,options:i32) -> *mut u8, h, {
     let files = load::<*mut *mut u8>(xp,h.expand_files);
     let count = load::<i32>(xp,h.expand_file_count);
+    if count == 1 { return copy_text(h,*files); }
     let current = load::<i32>(xp,h.expand_context);
     let ignore_case = *h.file_ignore_case != 0 && [6,4,5,18].iter().any(|&index| current == context(h,index));
     let mut length = 0;
