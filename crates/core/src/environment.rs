@@ -4,6 +4,8 @@ mod expand;
 mod home;
 mod identity;
 mod runtime;
+mod stdpaths;
+mod users;
 pub(crate) use access::reovim_os_getenv;
 #[cfg(windows)]
 pub(crate) use access::{reovim_os_env_exists, reovim_os_getenv_noalloc};

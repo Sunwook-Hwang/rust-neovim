@@ -33,7 +33,7 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn os_dirname(path: *mut u8, size: usize) -> i32;
     fn os_chdir(path: *const u8) -> i32;
-    fn vim_gettempdir() -> *const u8;
+    fn vim_gettempdir() -> *mut u8;
     fn shorten_fnames(force: i32);
     fn FullName_save(path: *const u8, force: bool) -> *mut u8;
 }

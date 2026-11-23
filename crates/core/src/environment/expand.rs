@@ -18,8 +18,6 @@ unsafe extern "C" {
     fn vim_strsave_escaped(text: *const u8, escape: *const u8) -> *mut u8;
     #[cfg(unix)]
     fn vim_isfilec(c: i32) -> bool;
-    #[cfg(unix)]
-    fn os_get_userdir(name: *const u8) -> *mut u8;
 }
 
 // A lone tilde borrows the cached home. Lookups and adjusted/escaped copies use the editor allocator.
@@ -89,7 +87,10 @@ unsafe fn lookup(src: &[u8], dst: *mut u8, max_name: usize) -> Option<(Value, us
             ptr::copy_nonoverlapping(src.as_ptr(), dst, len);
             *dst.add(len) = 0;
             if len > 0 {
-                return Some((Value::allocated(os_get_userdir(dst.add(1))), len));
+                return Some((
+                    Value::allocated(super::users::reovim_os_get_userdir(dst.add(1))),
+                    len,
+                ));
             }
         }
         None
@@ -216,6 +217,6 @@ unsafe extern "C" fn reovim_expand_env_save_opt(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_expand_env_save(src: *const u8, capacity: i32) -> *mut u8 {
+pub(super) unsafe extern "C" fn reovim_expand_env_save(src: *const u8, capacity: i32) -> *mut u8 {
     unsafe { reovim_expand_env_save_opt(src, false, capacity) }
 }
