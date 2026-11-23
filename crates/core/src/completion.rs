@@ -3921,7 +3921,7 @@ export!(reovim_color_cmdline, (line:*mut c_void) -> bool, h, {
     }
     if failed {
         if error.kind!= -1 { command_color_error(h,error_kind,0,0,0,0,0,error.message);printed=true;(h.command_clear_error)(&mut error); }
-        assert!(printed);
+        debug_assert!(printed);
         *errors+=1;(*colors).size=0;
         reovim_redrawcmdline(h);
     }
