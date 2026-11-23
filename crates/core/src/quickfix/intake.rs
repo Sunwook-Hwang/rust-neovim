@@ -28,7 +28,18 @@ pub struct IntakeHost {
     pub buffer_encoding: usize,
     pub errorfile_option: i32,
     pub evaluate: unsafe extern "C-unwind" fn(*mut u8, *mut Exarg) -> *mut Value,
-    pub error: unsafe extern "C" fn(i32),
+}
+unsafe fn intake_error(code: i32) {
+    let msg = match code {
+        0 => c"E474: Invalid argument",
+        1 => c"E681: Buffer is not loaded",
+        2 => c"E16: Invalid range",
+        3 => c"E777: String or List expected",
+        _ => return,
+    };
+    unsafe {
+        crate::message::emsg(msg.as_ptr().cast());
+    }
 }
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
@@ -192,12 +203,12 @@ unsafe fn buffer_args(
             b = window::reovim_buflist_findnr(atoi((*e).arg), w);
         }
         if b.is_null() {
-            (h.error)(0);
+            intake_error(0);
             return 0;
         }
         let lines = &*field::<Lines>(b, (*(*(*open::control(o).flow).input).memline).lines_offset);
         if lines.file.is_null() {
-            (h.error)(1);
+            intake_error(1);
             return 0;
         }
         if (*e).addr_count == 0 {
@@ -206,7 +217,7 @@ unsafe fn buffer_args(
         }
         if (*e).line1 < 1 || (*e).line1 > lines.count || (*e).line2 < 1 || (*e).line2 > lines.count
         {
-            (h.error)(2);
+            intake_error(2);
             return 0;
         }
         *first = (*e).line1;
@@ -292,7 +303,7 @@ unsafe fn expr_core(h: &IntakeHost, e: *const Exarg, tv: *mut Value) -> i32 {
         let mut win = ptr::null_mut();
         let s = command::reovim_qf_command_allocate(e, &mut win, o.commands);
         if !(((*tv).kind == 2 && !(*tv).data.string.is_null()) || (*tv).kind == 4) {
-            (h.error)(3);
+            intake_error(3);
             return 0;
         }
         super::reovim_qf_increment_busy(owner);
@@ -377,7 +388,6 @@ pub unsafe extern "C" fn reovim_qf_intake_layout(out: *mut usize, capacity: usiz
         offset_of!(IntakeHost, buffer_encoding),
         offset_of!(IntakeHost, errorfile_option),
         offset_of!(IntakeHost, evaluate),
-        offset_of!(IntakeHost, error),
     ];
     if capacity >= a.len() {
         unsafe {

@@ -15,27 +15,10 @@ const EOF: i32 = -1;
 const VIMSUGMAGIC: &[u8; 6] = b"VIMsug";
 const VIMSUGVERSION: i32 = 1;
 
-const M_READING_BACK: i32 = 1;
-const M_SOUNDFOLDING: i32 = 2;
-const M_WORDS_AFTER: i32 = 3;
-const M_COMPRESSING: i32 = 4;
-const M_NOTOPEN: i32 = 5;
-const M_WRITING: i32 = 6;
-const M_WRITE_ERROR: i32 = 7;
-const M_MEMORY: i32 = 8;
-const M_TOTAL_WORDS: i32 = 9;
-
 #[repr(C)]
 pub struct SugFileHost {
     pub write: *const WriteHost,
     pub table: *const SugTableHost,
-    /// `(kind, spin, fname, number)`
-    pub message: unsafe extern "C-unwind" fn(i32, *mut c_void, *const u8, i64),
-    pub soundfold: unsafe extern "C" fn(*mut Slang, *mut u8, *mut u8),
-    pub find_loaded: unsafe extern "C" fn(*const u8) -> *mut Slang,
-    pub load: unsafe extern "C-unwind" fn(*const u8) -> *mut Slang,
-    pub slang_free: unsafe extern "C" fn(*mut Slang),
-    pub close_spellbuf: unsafe extern "C" fn(*mut c_void),
     pub line_count: unsafe extern "C" fn(*mut c_void) -> i32,
     pub line: unsafe extern "C" fn(*mut c_void, i32, *mut i32) -> *const u8,
     pub verbose_enter: unsafe extern "C" fn(),
@@ -69,7 +52,7 @@ pub(super) unsafe fn say(h: &SugFileHost, spin: *const c_void, text: *const u8) 
 unsafe fn fill_tree(h: &SugFileHost, spin: *mut c_void, slang: *mut Slang) -> i32 {
     unsafe {
         let t = tree(h);
-        let breakcheck = (*(*(*h.write).words).affix).breakcheck;
+        let dict = (*(*t.read).language).dictionary;
         let mut arridx = [0i32; MAXWLEN];
         let mut curi = [0i32; MAXWLEN];
         let mut tword = [0u8; MAXWLEN];
@@ -100,7 +83,7 @@ unsafe fn fill_tree(h: &SugFileHost, spin: *mut c_void, slang: *mut Slang) -> i3
                     wordcount[d - 1] += wordcount[d];
                 }
                 depth -= 1;
-                breakcheck();
+                crate::input::os::reovim_line_breakcheck(crate::runtime::os_input_host());
             } else {
                 // Do one more byte at this node.
                 let mut n = arridx[d] + curi[d];
@@ -109,7 +92,13 @@ unsafe fn fill_tree(h: &SugFileHost, spin: *mut c_void, slang: *mut Slang) -> i3
                 if c == 0 {
                     // Sound-fold the word.
                     tword[d] = 0;
-                    (h.soundfold)(slang, tword.as_mut_ptr(), tsalword.as_mut_ptr());
+                    super::phonetic::reovim_spell_phonetic_fold(
+                        slang,
+                        tword.as_mut_ptr(),
+                        true,
+                        tsalword.as_mut_ptr(),
+                        dict,
+                    );
                     // The word count is stored in the flags and region fields.
                     if wordtree::add_word(
                         t,
@@ -143,7 +132,11 @@ unsafe fn fill_tree(h: &SugFileHost, spin: *mut c_void, slang: *mut Slang) -> i3
                 }
             }
         }
-        (h.message)(M_TOTAL_WORDS, spin, ptr::null(), i64::from(words_done));
+        crate::message::smsg_fmt(
+            0,
+            c"Total number of words: %d".as_ptr().cast(),
+            &[crate::message::FormatArg::Unsigned(u64::from(words_done))],
+        );
         OK
     }
 }
@@ -151,17 +144,23 @@ unsafe fn write_file(h: &SugFileHost, spin: *mut c_void, fname: *const u8) {
     unsafe {
         let w = &*h.write;
         let t = tree(h);
-        let fd = (w.open)(fname);
+        let fd = crate::filesystem::reovim_os_fopen(fname, c"w".as_ptr().cast());
         if fd.is_null() {
-            (h.message)(M_NOTOPEN, spin, fname, 0);
+            crate::message::semsg_fmt(
+                c"E484: Can't open file %s".as_ptr().cast(),
+                &[crate::message::FormatArg::Str(fname)],
+            );
             return;
         }
-        (h.message)(M_WRITING, spin, fname, 0);
+        let mut msg = b"Writing suggestion file ".to_vec();
+        msg.extend_from_slice(core::ffi::CStr::from_ptr(fname.cast()).to_bytes());
+        msg.extend_from_slice(b"...\0");
+        say(h, spin, msg.as_ptr());
 
         'body: {
             // <SUGHEADER>: <fileID> <versionnr> <timestamp>
             if fwrite(VIMSUGMAGIC.as_ptr().cast(), VIMSUGMAGIC.len(), 1, fd) != 1 {
-                (h.message)(M_WRITE_ERROR, spin, ptr::null(), 0);
+                crate::message::emsg(c"E80: Error while writing".as_ptr().cast());
                 break 'body;
             }
             fputc(VIMSUGVERSION, fd);
@@ -189,7 +188,7 @@ unsafe fn write_file(h: &SugFileHost, spin: *mut c_void, fname: *const u8) {
                 let line = (h.line)(buf, lnum, &mut len);
                 len += 1;
                 if fwrite(line.cast(), len as usize, 1, fd) == 0 {
-                    (h.message)(M_WRITE_ERROR, spin, ptr::null(), 0);
+                    crate::message::emsg(c"E80: Error while writing".as_ptr().cast());
                     break 'body;
                 }
                 *memtot += len;
@@ -197,9 +196,10 @@ unsafe fn write_file(h: &SugFileHost, spin: *mut c_void, fname: *const u8) {
 
             // Write another byte to check for errors.
             if fputc(0, fd) == EOF {
-                (h.message)(M_WRITE_ERROR, spin, ptr::null(), 0);
+                crate::message::emsg(c"E80: Error while writing".as_ptr().cast());
             }
-            (h.message)(M_MEMORY, spin, ptr::null(), i64::from(*memtot));
+            let mem_msg = format!("Estimated runtime memory use: {} bytes\0", *memtot);
+            say(h, spin, mem_msg.as_ptr());
         }
         fclose(fd);
     }
@@ -208,13 +208,26 @@ unsafe fn write_file(h: &SugFileHost, spin: *mut c_void, fname: *const u8) {
 pub(super) unsafe fn make(h: &SugFileHost, spin: *mut c_void, wfname: *const u8) {
     unsafe {
         let t = tree(h);
+        let dict = (*(*t.read).language).dictionary;
         // Use the loaded language when there is one, otherwise read the .spl file back to
         // get the compressed tree of case-folded words.
         let mut free_slang = false;
-        let mut slang = (h.find_loaded)(wfname);
+        let mut slang = *(*dict).first_language;
+        while !slang.is_null() {
+            if super::language::same_file(wfname, (*slang).sl_fname) {
+                break;
+            }
+            slang = (*slang).sl_next;
+        }
         if slang.is_null() {
-            (h.message)(M_READING_BACK, spin, ptr::null(), 0);
-            slang = (h.load)(wfname);
+            say(h, spin, c"Reading back spell file...".as_ptr().cast());
+            slang = super::file_read::reovim_spell_file_load(
+                wfname.cast_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                false,
+                t.read,
+            );
             if slang.is_null() {
                 return;
             }
@@ -231,18 +244,19 @@ pub(super) unsafe fn make(h: &SugFileHost, spin: *mut c_void, wfname: *const u8)
 
         // Go through the trie of good words, soundfold each word and add it to the
         // soundfold trie; then make the table that maps a soundfolded word to the words.
-        (h.message)(M_SOUNDFOLDING, spin, ptr::null(), 0);
+        say(h, spin, c"Performing soundfolding...".as_ptr().cast());
         if fill_tree(h, spin, slang) != FAIL && sugtable::make_table(&*h.table, spin) != FAIL {
             let buf = *at::<*mut c_void>(spin, (*h.table).spellbuf);
-            (h.message)(
-                M_WORDS_AFTER,
-                spin,
-                ptr::null(),
-                i64::from((h.line_count)(buf)),
+            crate::message::smsg_fmt(
+                0,
+                c"Number of words after soundfolding: %d".as_ptr().cast(),
+                &[crate::message::FormatArg::Unsigned(
+                    (h.line_count)(buf) as u64
+                )],
             );
 
             // Compress the soundfold trie.
-            (h.message)(M_COMPRESSING, spin, ptr::null(), 0);
+            say(h, spin, c"Compressing word tree...".as_ptr().cast());
             wordtree::compress(
                 t,
                 spin,
@@ -260,10 +274,13 @@ pub(super) unsafe fn make(h: &SugFileHost, spin: *mut c_void, wfname: *const u8)
         }
 
         if free_slang {
-            (h.slang_free)(slang);
+            super::dictionary::reovim_spell_dictionary_free(slang, dict);
         }
         wordtree::reovim_spell_tree_free_blocks(*at::<*mut Block>(spin, t.blocks), t);
-        (h.close_spellbuf)(*at::<*mut c_void>(spin, (*h.table).spellbuf));
+        super::dictionary::reovim_spell_dictionary_close(
+            *at::<*mut c_void>(spin, (*h.table).spellbuf),
+            dict,
+        );
     }
 }
 

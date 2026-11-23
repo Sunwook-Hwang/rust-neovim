@@ -14,14 +14,6 @@ const M_READ_ERROR: i32 = 5;
 #[repr(C)]
 pub struct SugLoadHost {
     pub table: *const SugTableHost,
-    pub lang_count: unsafe extern "C" fn() -> i32,
-    pub lang_at: unsafe extern "C" fn(i32) -> *mut Slang,
-    pub is_spl: unsafe extern "C" fn(*const u8) -> bool,
-    pub message: unsafe extern "C-unwind" fn(i32, *const u8),
-    pub time: unsafe extern "C" fn(*mut c_void) -> i64,
-    pub word: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub read_tree: unsafe extern "C-unwind" fn(*mut c_void, *mut Slang) -> i32,
-    pub clear_sug: unsafe extern "C" fn(*mut Slang),
 }
 unsafe extern "C" {
     fn getc(fd: *mut c_void) -> i32;
@@ -46,17 +38,28 @@ unsafe fn read(h: &SugLoadHost, slang: *mut Slang, fd: *mut c_void) -> Option<i3
             return Some(M_NEWER);
         }
         // The timestamp must match the one in the .spl file.
-        if (h.time)(fd) != (*slang).sl_sugtime {
+        if super::file_read::get8ctime(fd) != (*slang).sl_sugtime {
             return Some(M_MISMATCH);
         }
         // <SUGWORDTREE>: <wordtree>
-        if (h.read_tree)(fd, slang) != 0 {
+        let read_host = (*(*(*h.table).affix).tree).read;
+        let dict = (*(*read_host).language).dictionary;
+        if super::file_read::reovim_spell_file_tree(
+            fd,
+            &mut (*slang).sl_sbyts,
+            &mut (*slang).sl_sbyts_len,
+            &mut (*slang).sl_sidxs,
+            false,
+            0,
+            read_host,
+        ) != 0
+        {
             return Some(M_READ_ERROR);
         }
         // <SUGTABLE>: <sugwcount> <sugline> ...
         // The table is kept in a buffer without a swap file: it is rarely used and large.
-        (*slang).sl_sugbuf = ((*h.table).open_spellbuf)();
-        let wcount = (h.word)(fd);
+        (*slang).sl_sugbuf = super::dictionary::reovim_spell_dictionary_open(dict);
+        let wcount = super::file_read::get4c(fd);
         if wcount < 0 {
             return Some(M_READ_ERROR);
         }
@@ -102,10 +105,20 @@ unsafe fn read(h: &SugLoadHost, slang: *mut Slang, fd: *mut c_void) -> Option<i3
 }
 unsafe fn load(h: &SugLoadHost) {
     unsafe {
-        let open = (*(*h.table).affix).open;
+        let dict = (*(*(*(*(*h.table).affix).tree).read).language).dictionary;
+        let chars = &*(*dict).characters;
+        let syn = super::characters::syntax(chars, *chars.window);
+        let langp = &*syn
+            .cast::<u8>()
+            .add(chars.offsets[3])
+            .cast::<crate::garray::GArray>();
         // Do this for all languages that support sound folding.
-        for lpi in 0..(h.lang_count)() {
-            let slang = (h.lang_at)(lpi);
+        for lpi in 0..langp.len {
+            let slang = (*langp
+                .data
+                .cast::<super::models::Language>()
+                .add(lpi as usize))
+            .lp_slang;
             if (*slang).sl_sugtime == 0 || (*slang).sl_sugloaded {
                 continue;
             }
@@ -113,16 +126,28 @@ unsafe fn load(h: &SugLoadHost) {
             // skip it. Do set "sl_sugloaded" so that we don't try again and again.
             (*slang).sl_sugloaded = true;
             let dotp = strrchr((*slang).sl_fname, i32::from(b'.'));
-            if dotp.is_null() || !(h.is_spl)(dotp) {
+            if dotp.is_null()
+                || crate::paths::native_paths().fnamecmp(dotp, c".spl".as_ptr().cast()) != 0
+            {
                 continue;
             }
             ptr::copy_nonoverlapping(c".sug".as_ptr().cast(), dotp, 5);
-            let fd = open((*slang).sl_fname);
+            let fd = crate::filesystem::reovim_os_fopen((*slang).sl_fname, c"r".as_ptr().cast());
             if !fd.is_null() {
                 if let Some(kind) = read(h, slang, fd) {
-                    (h.message)(kind, (*slang).sl_fname);
+                    let fmt = match kind {
+                        M_NOT_SUG => c"E778: This does not look like a .sug file: %s",
+                        M_OLD => c"E779: Old .sug file, needs to be updated: %s",
+                        M_NEWER => c"E780: .sug file is for newer version of Vim: %s",
+                        M_MISMATCH => c"E781: .sug file doesn't match .spl file: %s",
+                        _ => c"E782: Error while reading .sug file: %s",
+                    };
+                    crate::message::semsg_fmt(
+                        fmt.as_ptr().cast(),
+                        &[crate::message::FormatArg::Str((*slang).sl_fname)],
+                    );
                     if kind == M_READ_ERROR {
-                        (h.clear_sug)(slang);
+                        super::dictionary::reovim_spell_dictionary_suggestion_clear(slang, dict);
                     }
                 }
                 fclose(fd);

@@ -1,12 +1,16 @@
 //! The spelling suggestion trie walk: a state machine that tries adding, removing, swapping
 //! and replacing letters at each node of the word tree (or the sound-folded word tree).
 use super::characters;
-use super::models::{FromTo, Slang};
+use super::dictionary;
+use super::models::FromTo;
 use super::suggest_drive::FindHost;
 use super::suggest_list::{self, SugInfo};
 use super::suggest_score;
 use super::suggest_sound::{self, LangP};
-use crate::garray::GArray;
+use crate::{
+    garray::GArray, grapheme, hashtab, input::os as input_os, os_time, profile, text_unicode,
+    unicode, utf8, value::mbyte,
+};
 use core::{ffi::CStr, mem, ptr};
 use std::time::{Duration, Instant};
 
@@ -149,23 +153,6 @@ const _: () = assert!(
 #[repr(C)]
 pub struct WalkHost {
     pub find: *const FindHost,
-    /// Byte length of a UTF-8 character by its first byte.
-    pub utf8len_tab: *const u8,
-    pub nofold_len: unsafe extern "C" fn(*mut u8, i32, *mut u8) -> i32,
-    /// Flags of the postponed prefix that is valid for the word, or 0.
-    pub valid_word_prefix: unsafe extern "C-unwind" fn(i32, i32, i32, *mut u8, *mut Slang) -> i32,
-    pub match_checkcompoundpattern: unsafe extern "C-unwind" fn(*mut u8, i32, *mut GArray) -> bool,
-    pub can_compound: unsafe extern "C-unwind" fn(*mut Slang, *const u8, *const u8) -> bool,
-    /// Whether the text starts with a word character in the current window.
-    pub iswordp: unsafe extern "C-unwind" fn(*const u8) -> bool,
-    /// Like `iswordp` but without the special handling of MIDWORD characters.
-    pub iswordp_nmw: unsafe extern "C-unwind" fn(*const u8) -> bool,
-    pub mb_charlen: unsafe extern "C" fn(*const u8) -> i32,
-    pub char2len: unsafe extern "C" fn(i32) -> i32,
-    pub char2bytes: unsafe extern "C" fn(i32, *mut u8) -> i32,
-    pub iscomposing: unsafe extern "C" fn(i32) -> bool,
-    pub setlimit: unsafe extern "C" fn(i64) -> u64,
-    pub passed_limit: unsafe extern "C" fn(u64) -> bool,
 }
 
 unsafe fn strlen(s: *const u8) -> usize {
@@ -255,20 +242,44 @@ unsafe fn trie_walk(
         let sound = &*drive.sound;
         let list = &*sound.list;
         let sc = &*list.score;
-        let ptr2char = sc.ptr2char;
-        let utfc_ptr2len = sc.char_len;
-        let utf_ptr2len = sound.ptr2len;
+        let nav = suggest_list::nav(list);
+        let d = suggest_list::dict(list);
+        let ch = suggest_list::chars(list);
+        let ptr2char = utf8::reovim_utf_ptr2char;
+        let utfc_ptr2len = |p: *const u8| suggest_score::char_len(sc, p);
+        let utf_ptr2len = utf8::reovim_utf_ptr2len;
         let got_int = drive.got_int;
-        let byte2len = |c: i32| *h.utf8len_tab.add(c as usize);
+        let byte2len = |c: i32| grapheme::reovim_utf_byte2len(c) as u8;
+        let iswordp = |p: *const u8| characters::reovim_spell_isword(p, *ch.window, d.characters);
+        let iswordp_nmw =
+            |p: *const u8| characters::reovim_spell_isword_nmw(p, *ch.window, d.characters);
+        let mb_charlen = |p: *const u8| {
+            text_unicode::reovim_text_clusters(
+                p,
+                0,
+                false,
+                ch.breaks,
+                *ch.arabic != 0 && *ch.bidi == 0,
+            )
+        };
+        let iscomposing = |c: i32| ((*ch.mbyte).iscomposing)(c);
         // MB_PTR_BACK(): the start of the character before "p".
         let ptr_back = |s: *mut u8, p: *mut u8| -> *mut u8 {
-            p.offset(-(((list.head_off)(s, p.sub(1)) + 1) as isize))
+            p.offset(-((mbyte::reovim_utf_head_off(s, p.sub(1), ch.mbyte) + 1) as isize))
         };
         // True if a word appears in the list of banned words.
         let table = ptr::addr_of_mut!((*su).banned);
+        let hashes = d.hashes;
         let was_banned = |word: *const u8| -> bool {
-            let hi = (list.hash_lookup)(table, word, strlen(word), (list.hash_hash)(word));
-            !(list.hash_empty)(hi)
+            let hi = hashtab::reovim_hash_lookup_host(
+                (*table).array,
+                (*table).mask,
+                word,
+                strlen(word),
+                crate::reovim_hash_hash(word),
+                hashes,
+            );
+            !(*hi).key.is_null() && (*hi).key != (*hashes).removed
         };
 
         let mut tword_buf = [0u8; MAXWLEN]; // good word collected so far
@@ -348,7 +359,10 @@ unsafe fn trie_walk(
         // The loop may take an indefinite amount of time. Break out after some time.
         let mut time_limit = 0u64;
         if *find.timeout > 0 {
-            time_limit = (h.setlimit)(i64::from(*find.timeout));
+            time_limit = profile::reovim_profile_setlimit(
+                i64::from(*find.timeout),
+                os_time::reovim_os_hrtime,
+            );
         }
 
         // TRY_DEEPER(): whether going one level deeper with "add" more score is possible.
@@ -360,7 +374,7 @@ unsafe fn trie_walk(
         }
         macro_rules! go_deeper {
             ($add:expr) => {
-                suggest_list::go_deeper(list, stack.cast(), depth, $add)
+                suggest_list::go_deeper(stack.cast(), depth, $add)
             };
         }
 
@@ -402,8 +416,12 @@ unsafe fn trie_walk(
                                 // Set su->su_badflags to the caps type at this position.
                                 // Use the caps type until here for the prefix itself.
                                 let badptr = (*su).badptr;
-                                let n =
-                                    (h.nofold_len)(fword, i32::from((*sp).fidx), badptr) as isize;
+                                let n = characters::reovim_spell_nofold_length(
+                                    fword,
+                                    i32::from((*sp).fidx),
+                                    badptr,
+                                    d.characters,
+                                ) as isize;
                                 let flags =
                                     suggest_score::badword_captype(sc, badptr, badptr.offset(n));
                                 (*su).badflags = suggest_score::badword_captype(
@@ -422,10 +440,11 @@ unsafe fn trie_walk(
                                 // Move the prefix to preword[] with the right case and make
                                 // find_keepcap_word() works.
                                 *tword.add(usize::from((*sp).twordlen)) = 0;
-                                (sound.make_case_word)(
+                                characters::reovim_spell_make_case(
                                     tword.add(usize::from((*sp).splitoff)),
                                     preword.add(usize::from((*sp).prewordlen)),
                                     flags,
+                                    d.characters,
                                 );
                                 (*sp).prewordlen = strlen(preword) as u8;
                                 (*sp).splitoff = (*sp).twordlen;
@@ -456,7 +475,7 @@ unsafe fn trie_walk(
                             || if soundfold {
                                 iswhite(*fend)
                             } else {
-                                !(h.iswordp)(fend)
+                                !iswordp(fend)
                             };
                         *tword.add(usize::from((*sp).twordlen)) = 0;
 
@@ -476,12 +495,14 @@ unsafe fn trie_walk(
                                 c += 1;
                             }
                             if c > 0 {
-                                c = (h.valid_word_prefix)(
+                                c = dictionary::reovim_spell_dictionary_prefix(
                                     c,
                                     n,
                                     flags,
                                     tword.add(usize::from((*sp).splitoff)),
                                     slang,
+                                    false,
+                                    d,
                                 );
                                 if c == 0 {
                                     break 'again;
@@ -557,7 +578,7 @@ unsafe fn trie_walk(
                                 // For multi-byte chars check character length against
                                 // COMPOUNDMIN.
                                 if (*slang).sl_compminlen > 0
-                                    && (h.mb_charlen)(tword.add(usize::from((*sp).splitoff)))
+                                    && mb_charlen(tword.add(usize::from((*sp).splitoff)))
                                         < (*slang).sl_compminlen
                                 {
                                     break 'again;
@@ -575,10 +596,11 @@ unsafe fn trie_walk(
                                 *dst.add(wlen as usize) = 0;
 
                                 // Verify CHECKCOMPOUNDPATTERN  rules.
-                                if (h.match_checkcompoundpattern)(
+                                if dictionary::reovim_spell_dictionary_compound_pattern(
                                     preword,
                                     i32::from((*sp).prewordlen),
                                     ptr::addr_of_mut!((*slang).sl_comppat),
+                                    d,
                                 ) {
                                     compound_ok = false;
                                 }
@@ -586,10 +608,11 @@ unsafe fn trie_walk(
                                 if compound_ok {
                                     p = last_word(preword);
                                     if fword_ends
-                                        && !(h.can_compound)(
+                                        && !dictionary::reovim_spell_dictionary_compound(
                                             slang,
                                             p,
                                             compflags.add(usize::from((*sp).compsplit)),
+                                            d,
                                         )
                                     {
                                         // Compound is not allowed. But it may still be
@@ -625,10 +648,10 @@ unsafe fn trie_walk(
 
                             // When appending a compound word after a word character don't
                             // use Onecap.
-                            if !p.is_null() && (h.iswordp_nmw)(p) {
+                            if !p.is_null() && iswordp_nmw(p) {
                                 c &= !WF_ONECAP;
                             }
-                            (sound.make_case_word)(tsplit, pword, c);
+                            characters::reovim_spell_make_case(tsplit, pword, c, d.characters);
                         }
 
                         if !soundfold {
@@ -663,7 +686,7 @@ unsafe fn trie_walk(
 
                             if !characters::valid_case(
                                 (*su).badflags,
-                                (sc.captype)(pword, ptr::null()),
+                                characters::reovim_spell_caps(pword, ptr::null(), d.characters),
                             ) {
                                 newscore += SCORE_ICASE;
                             }
@@ -687,9 +710,9 @@ unsafe fn trie_walk(
                                 // Give a penalty when changing non-word char to word char,
                                 // e.g., "thes," -> "these".
                                 p = ptr_back(fword, fword.add(usize::from((*sp).fidx)));
-                                if !(h.iswordp)(p) && *preword != 0 {
+                                if !iswordp(p) && *preword != 0 {
                                     p = ptr_back(preword, preword.add(strlen(preword)));
-                                    if (h.iswordp)(p) {
+                                    if iswordp(p) {
                                         newscore += SCORE_NONWORD;
                                     }
                                 }
@@ -721,12 +744,17 @@ unsafe fn trie_walk(
                                     if (*su).badflags & WF_MIXCAP != 0 {
                                         // We really don't know if the word should be upper
                                         // or lower case, add both.
-                                        let c = (sc.captype)(preword, ptr::null());
+                                        let c = characters::reovim_spell_caps(
+                                            preword,
+                                            ptr::null(),
+                                            d.characters,
+                                        );
                                         if c == 0 || c == WF_ALLCAP {
-                                            (sound.make_case_word)(
+                                            characters::reovim_spell_make_case(
                                                 tsplit,
                                                 pword,
                                                 if c == 0 { WF_ALLCAP } else { 0 },
+                                                d.characters,
                                             );
 
                                             suggest_list::add(
@@ -780,7 +808,7 @@ unsafe fn trie_walk(
                                 && (flags as u32 >> 24) != 0
                                 && wlen >= (*slang).sl_compminlen
                                 && ((*slang).sl_compminlen == 0
-                                    || (h.mb_charlen)(tsplit) >= (*slang).sl_compminlen)
+                                    || mb_charlen(tsplit) >= (*slang).sl_compminlen)
                                 && ((*slang).sl_compsylmax < MAXWLEN as i32
                                     || i32::from((*sp).complen) + 1 - i32::from((*sp).compsplit)
                                         < (*slang).sl_compmax)
@@ -826,10 +854,11 @@ unsafe fn trie_walk(
                                     }
                                     p = last_word(preword);
                                     if (*sp).complen > (*sp).compsplit
-                                        && !(h.can_compound)(
+                                        && !dictionary::reovim_spell_dictionary_compound(
                                             slang,
                                             p,
                                             compflags.add(usize::from((*sp).compsplit)),
+                                            d,
                                         )
                                     {
                                         break 'again;
@@ -872,7 +901,7 @@ unsafe fn trie_walk(
                                     // character with a space. Always skip a character when
                                     // the word ends. But only when the good word can end.
                                     let fcur = fword.add(usize::from((*sp).fidx));
-                                    if ((!try_compound && !(h.iswordp_nmw)(fcur)) || fword_ends)
+                                    if ((!try_compound && !iswordp_nmw(fcur)) || fword_ends)
                                         && *fcur != 0
                                         && goodword_ends
                                     {
@@ -905,8 +934,12 @@ unsafe fn trie_walk(
 
                                     // set su->su_badflags to the caps type at this position
                                     let badptr = (*su).badptr;
-                                    let n = (h.nofold_len)(fword, i32::from((*sp).fidx), badptr)
-                                        as isize;
+                                    let n = characters::reovim_spell_nofold_length(
+                                        fword,
+                                        i32::from((*sp).fidx),
+                                        badptr,
+                                        d.characters,
+                                    ) as isize;
                                     (*su).badflags = suggest_score::badword_captype(
                                         sc,
                                         badptr.offset(n),
@@ -1036,8 +1069,8 @@ unsafe fn trie_walk(
 
                                         // For changing a composing character adjust the
                                         // score from SCORE_SUBST to SCORE_SUBCOMP.
-                                        if (h.iscomposing)(ptr2char(tchar))
-                                            && (h.iscomposing)(ptr2char(fchar))
+                                        if iscomposing(ptr2char(tchar))
+                                            && iscomposing(ptr2char(fchar))
                                         {
                                             (*sp).score -= SCORE_SUBST - SCORE_SUBCOMP;
                                         } else if !soundfold
@@ -1057,7 +1090,7 @@ unsafe fn trie_walk(
                                         && (*sp).twordlen > (*sp).tcharlen
                                     {
                                         let c = ptr2char(tchar);
-                                        if (h.iscomposing)(c) {
+                                        if iscomposing(c) {
                                             // Inserting a composing char doesn't count that
                                             // much.
                                             (*sp).score -= SCORE_INS - SCORE_INSCOMP;
@@ -1113,7 +1146,7 @@ unsafe fn trie_walk(
                             // results.
                             let c = ptr2char(fcur);
                             (*next).fidx = (i32::from((*next).fidx) + utfc_ptr2len(fcur)) as u8;
-                            if (h.iscomposing)(c) {
+                            if iscomposing(c) {
                                 (*next).score -= SCORE_DEL - SCORE_DELCOMP;
                             } else if c == ptr2char(fword.add(usize::from((*next).fidx))) {
                                 (*next).score -= SCORE_DEL - SCORE_DELDUP;
@@ -1226,7 +1259,7 @@ unsafe fn trie_walk(
 
                         // Don't swap if the first character is not a word character.
                         // SWAP3 etc. also don't make sense then.
-                        if !soundfold && !(h.iswordp)(p) {
+                        if !soundfold && !iswordp(p) {
                             record_state((*sp).state);
                             (*sp).state = STATE_REP_INI;
                             break 'again;
@@ -1237,7 +1270,7 @@ unsafe fn trie_walk(
                         let pn = p.offset(n as isize);
                         let c2 = if *pn == 0 {
                             0
-                        } else if !soundfold && !(h.iswordp)(pn) {
+                        } else if !soundfold && !iswordp(pn) {
                             c // don't swap non-word char
                         } else {
                             ptr2char(pn)
@@ -1262,9 +1295,9 @@ unsafe fn trie_walk(
                             record_state((*sp).state);
                             (*sp).state = STATE_UNSWAP;
                             depth += 1;
-                            let fl = (h.char2len)(c2);
+                            let fl = text_unicode::reovim_text_charlen(c2);
                             ptr::copy(pn, p, fl as usize);
-                            (h.char2bytes)(c, p.offset(fl as isize));
+                            unicode::reovim_utf_char2bytes(c, p.offset(fl as isize));
                             (*stack.add(depth as usize)).fidxtry =
                                 (i32::from((*sp).fidx) + n + fl) as u8;
                         } else {
@@ -1281,7 +1314,7 @@ unsafe fn trie_walk(
                         let pn = p.offset(n as isize);
                         let c = ptr2char(pn);
                         ptr::copy(p, p.offset(utfc_ptr2len(pn) as isize), n as usize);
-                        (h.char2bytes)(c, p);
+                        unicode::reovim_utf_char2bytes(c, p);
 
                         state = STATE_SWAP3;
                         continue 'again;
@@ -1296,7 +1329,7 @@ unsafe fn trie_walk(
                         let fl = utf_ptr2len(p.offset(n as isize));
                         let c2 = ptr2char(p.offset(n as isize));
                         let p3 = p.offset((n + fl) as isize);
-                        let c3 = if !soundfold && !(h.iswordp)(p3) {
+                        let c3 = if !soundfold && !iswordp(p3) {
                             c // don't swap non-word char
                         } else {
                             ptr2char(p3)
@@ -1318,10 +1351,10 @@ unsafe fn trie_walk(
                             record_state((*sp).state);
                             (*sp).state = STATE_UNSWAP3;
                             depth += 1;
-                            let tl = (h.char2len)(c3);
+                            let tl = text_unicode::reovim_text_charlen(c3);
                             ptr::copy(p3, p, tl as usize);
-                            (h.char2bytes)(c2, p.offset(tl as isize));
-                            (h.char2bytes)(c, p.offset((fl + tl) as isize));
+                            unicode::reovim_utf_char2bytes(c2, p.offset(tl as isize));
+                            unicode::reovim_utf_char2bytes(c, p.offset((fl + tl) as isize));
                             (*stack.add(depth as usize)).fidxtry =
                                 (i32::from((*sp).fidx) + n + fl + tl) as u8;
                         } else {
@@ -1339,11 +1372,11 @@ unsafe fn trie_walk(
                         let mut c = ptr2char(p.offset((n + fl) as isize));
                         let tl = utfc_ptr2len(p.offset((n + fl) as isize));
                         ptr::copy(p, p.offset((fl + tl) as isize), n as usize);
-                        (h.char2bytes)(c, p);
-                        (h.char2bytes)(c2, p.offset(tl as isize));
+                        unicode::reovim_utf_char2bytes(c, p);
+                        unicode::reovim_utf_char2bytes(c2, p.offset(tl as isize));
                         p = p.offset(tl as isize);
 
-                        if !soundfold && !(h.iswordp)(p) {
+                        if !soundfold && !iswordp(p) {
                             // Middle char is not a word char, skip the rotate. First and
                             // third char were already checked at swap and swap3.
                             record_state((*sp).state);
@@ -1364,7 +1397,7 @@ unsafe fn trie_walk(
                             fl = utf_ptr2len(p.offset(n as isize));
                             fl += utf_ptr2len(p.offset((n + fl) as isize));
                             ptr::copy(p.offset(n as isize), p, fl as usize);
-                            (h.char2bytes)(c, p.offset(fl as isize));
+                            unicode::reovim_utf_char2bytes(c, p.offset(fl as isize));
                             (*stack.add(depth as usize)).fidxtry =
                                 (i32::from((*sp).fidx) + n + fl) as u8;
                         } else {
@@ -1381,7 +1414,7 @@ unsafe fn trie_walk(
                         let mut c = ptr2char(p.offset(n as isize));
                         let mut tl = utfc_ptr2len(p.offset(n as isize));
                         ptr::copy(p, p.offset(tl as isize), n as usize);
-                        (h.char2bytes)(c, p);
+                        unicode::reovim_utf_char2bytes(c, p);
 
                         // Rotate three bytes right: "123" -> "312". We change "fword" here,
                         // it's changed back afterwards at STATE_UNROT3R.
@@ -1396,7 +1429,7 @@ unsafe fn trie_walk(
                             c = ptr2char(p.offset(n as isize));
                             tl = utf_ptr2len(p.offset(n as isize));
                             ptr::copy(p, p.offset(tl as isize), n as usize);
-                            (h.char2bytes)(c, p);
+                            unicode::reovim_utf_char2bytes(c, p);
                             (*stack.add(depth as usize)).fidxtry =
                                 (i32::from((*sp).fidx) + n + tl) as u8;
                         } else {
@@ -1413,7 +1446,7 @@ unsafe fn trie_walk(
                         let mut n = utfc_ptr2len(p.offset(tl as isize));
                         n += utfc_ptr2len(p.offset((tl + n) as isize));
                         ptr::copy(p.offset(tl as isize), p, n as usize);
-                        (h.char2bytes)(c, p.offset(n as isize));
+                        unicode::reovim_utf_char2bytes(c, p.offset(n as isize));
 
                         state = STATE_REP_INI;
                         continue 'again;
@@ -1539,9 +1572,14 @@ unsafe fn trie_walk(
                         // Don't check for CTRL-C too often, it takes time.
                         breakcheckcount -= 1;
                         if breakcheckcount == 0 {
-                            (drive.os_breakcheck)();
+                            input_os::reovim_os_breakcheck(nav.input);
                             breakcheckcount = 1000;
-                            if *find.timeout > 0 && (h.passed_limit)(time_limit) {
+                            if *find.timeout > 0
+                                && profile::reovim_profile_passed_limit(
+                                    time_limit,
+                                    os_time::reovim_os_hrtime,
+                                )
+                            {
                                 *got_int = true;
                             }
                         }
@@ -1549,6 +1587,24 @@ unsafe fn trie_walk(
                 }
                 break;
             }
+        }
+    }
+}
+
+/// Dispatch the trie walk either plain or with `SUGGEST_PROFILE` instrumentation.
+pub(super) unsafe fn walk(
+    host: *const WalkHost,
+    su: *mut SugInfo,
+    lp: *mut LangP,
+    fword: *mut u8,
+    soundfold: bool,
+    profiled: bool,
+) {
+    unsafe {
+        if profiled {
+            reovim_spell_sugwalk_profiled(su, lp, fword, soundfold, host);
+        } else {
+            reovim_spell_sugwalk(su, lp, fword, soundfold, host);
         }
     }
 }

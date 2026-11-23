@@ -32,10 +32,7 @@ pub struct MakeHost {
     pub local_grepformat: usize,
     pub start: *mut i32,
     pub offset: *mut i32,
-    pub pid: unsafe extern "C" fn() -> i32,
     pub exists: unsafe extern "C" fn(*const u8) -> bool,
-    pub error: unsafe extern "C" fn(),
-    pub vimgrep: unsafe extern "C-unwind" fn(*mut Exarg),
 }
 unsafe fn opens(h: &MakeHost) -> &open::OpenHost {
     unsafe { &*(*(*h.intake).jumps).opens }
@@ -98,7 +95,7 @@ unsafe fn errorfile(h: &MakeHost) -> *mut u8 {
         if **h.errorfile == 0 {
             let p = ((*h.shell).tempname)();
             if p.is_null() {
-                (h.error)();
+                crate::message::emsg(c"E483: Can't get temp file name".as_ptr().cast());
             }
             return p;
         }
@@ -117,7 +114,7 @@ unsafe fn errorfile(h: &MakeHost) -> *mut u8 {
         }
         loop {
             if *h.start == -1 {
-                *h.start = (h.pid)();
+                *h.start = crate::environment::identity::reovim_os_get_pid() as i32;
             } else {
                 *h.offset = (*h.offset).wrapping_add(19);
             }
@@ -168,7 +165,7 @@ unsafe fn run(h: &MakeHost, e: *mut Exarg) {
         let local = *field::<*mut u8>(*w.current_buf, intake.buffer_encoding);
         let encoding = if *local != 0 { local } else { *intake.encoding };
         if internal(h, (*e).cmdidx) != 0 {
-            (h.vimgrep)(e);
+            super::vimgrep::reovim_qf_vimgrep_native(e);
             return;
         }
         let au = name(h, (*e).cmdidx);
@@ -284,10 +281,7 @@ pub unsafe extern "C" fn reovim_qf_make_layout(out: *mut usize, capacity: usize)
         offset_of!(MakeHost, local_grepformat),
         offset_of!(MakeHost, start),
         offset_of!(MakeHost, offset),
-        offset_of!(MakeHost, pid),
         offset_of!(MakeHost, exists),
-        offset_of!(MakeHost, error),
-        offset_of!(MakeHost, vimgrep),
     ];
     if capacity >= a.len() {
         unsafe {

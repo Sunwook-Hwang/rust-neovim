@@ -51,7 +51,6 @@ pub struct OutputHost {
     pub invalid_redraw: i32,
     pub io: *mut u8,
     pub io_capacity: usize,
-    pub error: unsafe extern "C-unwind" fn(i32, *const u8),
 }
 unsafe extern "C" {
     fn strcmp(a: *const u8, b: *const u8) -> i32;
@@ -573,7 +572,7 @@ unsafe fn replace(h: &OutputHost, _e: *mut Exarg) {
         let from = *d.replacement[1];
         let to = *d.replacement[0];
         if from.is_null() || to.is_null() {
-            (h.error)(0, ptr::null());
+            crate::message::emsg(c"E752: No previous spell replacement".as_ptr().cast());
             return;
         }
         let fromlen = text::length(from);
@@ -650,7 +649,10 @@ unsafe fn replace(h: &OutputHost, _e: *mut Exarg) {
         *cursor(h) = saved;
         allocation::reovim_xfree(pattern.cast(), d.allocation);
         if *(*h.printing).substitutions == 0 {
-            (h.error)(1, *d.replacement[1]);
+            crate::message::semsg_fmt(
+                c"E753: Not found: %s".as_ptr().cast(),
+                &[crate::message::FormatArg::Str(*d.replacement[1])],
+            );
         } else {
             printing::reovim_sub_message(false, h.printing);
         }
@@ -682,7 +684,6 @@ crate::foundations::layout!(
         option_ids,
         invalid_redraw,
         io,
-        io_capacity,
-        error
+        io_capacity
     }
 );

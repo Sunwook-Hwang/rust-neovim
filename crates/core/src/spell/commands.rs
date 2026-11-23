@@ -16,15 +16,9 @@ pub struct CommandHost {
     pub compress_inc: *mut i32,
     pub compress_added: *mut i32,
     pub first_lang: *const *mut Slang,
-    pub same_file: unsafe extern "C" fn(*const u8, *const u8) -> bool,
-    pub slang_clear: unsafe extern "C" fn(*mut Slang),
-    pub load_into: unsafe extern "C-unwind" fn(*const u8, *mut Slang) -> bool,
-    pub redraw: unsafe extern "C" fn(),
-    pub parse_spelllang: unsafe extern "C-unwind" fn(),
     pub add_word: unsafe extern "C-unwind" fn(*mut u8, i32, i32, i32, bool),
     pub arglist: unsafe extern "C-unwind" fn(*mut u8, *mut i32, *mut *mut *mut u8) -> bool,
     pub mkspell: unsafe extern "C-unwind" fn(i32, *mut *mut u8, bool, bool),
-    pub free_wild: unsafe extern "C" fn(i32, *mut *mut u8),
     pub cmd_wrong: i32,
     pub cmd_rare: i32,
     pub cmd_undo: i32,
@@ -39,13 +33,12 @@ pub struct CommandHost {
 /// Check the 'mkspellmem' value "start,increment,added" and store its three limits.
 unsafe fn check_msm(h: &CommandHost) -> i32 {
     unsafe {
-        let digits = (*h.affix).digits;
         let mut p = *h.msm;
         // start value: number of blocks, given in Kbyte
         if !(*p).is_ascii_digit() {
             return FAIL;
         }
-        let start = digits(&mut p).wrapping_mul(10) / (SBLOCKSIZE / 102);
+        let start = super::affix::getdigits_int(&mut p).wrapping_mul(10) / (SBLOCKSIZE / 102);
         if *p != b',' {
             return FAIL;
         }
@@ -54,7 +47,7 @@ unsafe fn check_msm(h: &CommandHost) -> i32 {
         if !(*p).is_ascii_digit() {
             return FAIL;
         }
-        let incr = digits(&mut p).wrapping_mul(102) / (SBLOCKSIZE / 10);
+        let incr = super::affix::getdigits_int(&mut p).wrapping_mul(102) / (SBLOCKSIZE / 10);
         if *p != b',' {
             return FAIL;
         }
@@ -63,7 +56,7 @@ unsafe fn check_msm(h: &CommandHost) -> i32 {
         if !(*p).is_ascii_digit() {
             return FAIL;
         }
-        let added = digits(&mut p).wrapping_mul(1024);
+        let added = super::affix::getdigits_int(&mut p).wrapping_mul(1024);
         if *p != 0 {
             return FAIL;
         }
@@ -79,23 +72,34 @@ unsafe fn check_msm(h: &CommandHost) -> i32 {
 /// Reload every loaded language that uses the spell file `fname`.
 pub(super) unsafe fn reload_one(h: &CommandHost, fname: *const u8, added_word: bool) {
     unsafe {
+        let read_host = (*(*h.affix).tree).read;
+        let lang_host = (*read_host).language;
+        let dict = (*lang_host).dictionary;
         let mut didit = false;
         let mut slang = *h.first_lang;
         while !slang.is_null() {
-            if (h.same_file)(fname, (*slang).sl_fname) {
-                (h.slang_clear)(slang);
-                if !(h.load_into)(fname, slang) {
+            if super::language::same_file(fname, (*slang).sl_fname) {
+                super::dictionary::reovim_spell_dictionary_clear(slang, dict);
+                if super::file_read::reovim_spell_file_load(
+                    fname.cast_mut(),
+                    ptr::null_mut(),
+                    slang,
+                    false,
+                    read_host,
+                )
+                .is_null()
+                {
                     // reloading failed, clear the language
-                    (h.slang_clear)(slang);
+                    super::dictionary::reovim_spell_dictionary_clear(slang, dict);
                 }
-                (h.redraw)();
+                crate::screen::reovim_redraw_all_later(35, (*lang_host).screen);
                 didit = true;
             }
             slang = (*slang).sl_next;
         }
         // When a word was added to a new file, 'spelllang' needs to find it.
         if added_word && !didit {
-            (h.parse_spelllang)();
+            super::language::reovim_spell_language_parse_direct(*(*(*dict).characters).window);
         }
     }
 }
@@ -138,7 +142,7 @@ unsafe fn ex_mkspell(h: &CommandHost, eap: *mut c_void) {
         }
         let forceit = *eap.cast::<u8>().add(h.forceit).cast::<i32>() != 0;
         (h.mkspell)(fcount, fnames, ascii, forceit);
-        (h.free_wild)(fcount, fnames);
+        crate::paths::native_paths().free_wild(fcount, fnames);
     }
 }
 

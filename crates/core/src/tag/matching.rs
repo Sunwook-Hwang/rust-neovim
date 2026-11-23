@@ -3,17 +3,23 @@ use super::{
     Pointers,
     stream::{MatchArgs, SearchInfo, State, StreamHost},
 };
-use crate::{hashtab::HashHost, text_unicode::Decompose};
+use crate::hashtab::HashHost;
 use core::{mem, ptr};
 #[repr(C)]
 pub struct MatchHost {
     pub stream: *const StreamHost,
     pub hash: *const HashHost,
     pub fold_flags: i32,
-    pub decompose: Decompose,
 }
 unsafe extern "C" {
     fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
+    fn utf8proc_decompose_char(
+        codepoint: i32,
+        dst: *mut i32,
+        bufsize: isize,
+        options: i32,
+        last_boundclass: *mut i32,
+    ) -> isize;
 }
 #[inline]
 unsafe fn literal(a: *const u8, b: *const u8, n: usize) -> i32 {
@@ -21,7 +27,16 @@ unsafe fn literal(a: *const u8, b: *const u8, n: usize) -> i32 {
 }
 #[inline]
 unsafe fn folded(h: &MatchHost, a: *const u8, b: *const u8, n: usize) -> i32 {
-    unsafe { crate::text_unicode::reovim_text_utf_compare(a, b, n, n, h.fold_flags, h.decompose) }
+    unsafe {
+        crate::text_unicode::reovim_text_utf_compare(
+            a,
+            b,
+            n,
+            n,
+            h.fold_flags,
+            utf8proc_decompose_char,
+        )
+    }
 }
 #[inline]
 unsafe fn clamp(h: &MatchHost, n: i32) -> i32 {
@@ -91,7 +106,7 @@ unsafe fn parse(
                     return 4;
                 }
                 if cmp < 0 {
-                    (*i).current = ((*h.stream).tell)((*s).file);
+                    (*i).current = super::stream::tell_file((*s).file);
                     if (*i).current < (*i).high {
                         (*i).low = (*i).current;
                         (*i).low_char = initial((*t).name, (*a).sorted_case);
@@ -113,7 +128,7 @@ unsafe fn parse(
                 return 4;
             } else if (*s).state == 4 {
                 if folded(h, (*t).name, (*pattern).head, n as usize) != 0 {
-                    return if ((*h.stream).tell)((*s).file) > (*i).matched {
+                    return if super::stream::tell_file((*s).file) > (*i).matched {
                         3
                     } else {
                         4
@@ -237,7 +252,6 @@ crate::foundations::layout!(
     MatchHost {
         stream,
         hash,
-        fold_flags,
-        decompose
+        fold_flags
     }
 );

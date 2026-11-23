@@ -20,6 +20,7 @@ pub struct JumpHost {
     pub settings: *const crate::command::settings::SettingHost,
     pub folds: *const crate::fold::QueryHost,
     pub boundary: *const crate::regex::boundaries::BoundaryHost,
+    pub autocmd: *const crate::autocmd::execution::ExecutionHost,
     pub keep_help: *mut bool,
     pub magic: *mut i32,
     pub sandbox: *mut i32,
@@ -30,9 +31,7 @@ pub struct JumpHost {
     pub keep_search: i32,
     pub fold_tag: u32,
     pub valid_redraw: i32,
-    pub exists: unsafe extern "C" fn(*const u8) -> bool,
-    pub bufread: unsafe extern "C" fn(*const u8) -> bool,
-    pub full_name: unsafe extern "C" fn(*const u8, bool) -> *mut u8,
+    pub bufread_event: i32,
 }
 #[inline]
 unsafe fn slot<T>(p: *mut c_void, offset: usize) -> *mut T {
@@ -114,7 +113,14 @@ unsafe fn run(
             let mut filename =
                 super::files::expand(&*files, (*t).filename, (*t).tag_filename, true, frame);
             owned_filename = filename;
-            if !(h.exists)(filename) && !(h.bufread)(filename) {
+            if !crate::filesystem::reovim_os_path_exists(filename)
+                && !crate::autocmd::execution::reovim_autocmd_has_match(
+                    h.bufread_event,
+                    filename,
+                    ptr::null_mut(),
+                    h.autocmd,
+                )
+            {
                 ret = 99;
                 (r.free)((*h.nofile).cast());
                 let n = crate::text::length(filename) + 1;
@@ -129,7 +135,7 @@ unsafe fn run(
                 *w.postponed_split = 0;
                 saved_window = *w.current_win;
                 if *slot::<i32>(*w.current_win, w.win_preview) == 0 {
-                    full = (h.full_name)(filename, false);
+                    full = crate::paths::full_name_save(filename, false);
                     filename = full;
                     crate::command::printing::reovim_tag_prepare_preview(true, h.printing);
                 }
@@ -262,14 +268,18 @@ unsafe fn run(
                         }
                         if found == 0 {
                             crate::message::reovim_emsg(
-                                (d.translate)(c"E434: Can't find tag pattern".as_ptr().cast()),
+                                super::display::translate(
+                                    d,
+                                    c"E434: Can't find tag pattern".as_ptr().cast(),
+                                ),
                                 m,
                             );
                             (*slot::<Position>(*w.current_win, f.window_cursor)).line = old_line;
                         } else {
                             if found == 2 || old_ic == 0 {
                                 crate::message::reovim_msg(
-                                    (d.translate)(
+                                    super::display::translate(
+                                        d,
                                         c"E435: Couldn't find tag, just guessing!".as_ptr().cast(),
                                     ),
                                     0,
@@ -376,6 +386,7 @@ crate::foundations::layout!(
         settings,
         folds,
         boundary,
+        autocmd,
         keep_help,
         magic,
         sandbox,
@@ -386,8 +397,6 @@ crate::foundations::layout!(
         keep_search,
         fold_tag,
         valid_redraw,
-        exists,
-        bufread,
-        full_name
+        bufread_event
     }
 );

@@ -2,7 +2,6 @@
 use super::files::{FileHost, NameState};
 use crate::options::OptionHost;
 use core::{ffi::c_void, mem, ptr};
-pub type Found = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
 #[repr(C)]
 pub struct EnumerateHost {
     pub files: *const FileHost,
@@ -12,9 +11,6 @@ pub struct EnumerateHost {
     pub tags: *const *mut u8,
     pub help_file: *const *mut u8,
     pub runtime_flags: i32,
-    pub found: Found,
-    pub runtime: unsafe extern "C" fn(*mut u8, i32, Found, *mut c_void) -> i32,
-    pub stopdir: unsafe extern "C" fn(*mut u8) -> *mut u8,
     pub next: unsafe extern "C" fn(*mut c_void) -> *mut u8,
     pub init: unsafe extern "C" fn(
         *mut u8,
@@ -28,10 +24,46 @@ pub struct EnumerateHost {
         i32,
         *mut u8,
     ) -> *mut c_void,
-    pub slash: unsafe extern "C" fn(*mut u8),
 }
 unsafe extern "C" {
     fn strcmp(a: *const u8, b: *const u8) -> i32;
+}
+unsafe extern "C" fn found_cb(
+    count: i32,
+    names: *mut *mut u8,
+    all: bool,
+    cookie: *mut c_void,
+) -> bool {
+    unsafe {
+        found(
+            &*cookie.cast::<EnumerateHost>(),
+            count,
+            names,
+            all,
+            ptr::null_mut(),
+        )
+    }
+}
+unsafe fn split_stopdir(mut src: *mut u8) -> *mut u8 {
+    unsafe {
+        let mut dst = src;
+        while *src != 0 && *src != b';' {
+            if *src == b'\\' && *src.add(1) == b';' {
+                src = src.add(1);
+            }
+            *dst = *src;
+            dst = dst.add(1);
+            src = src.add(1);
+        }
+        let has_next = *src == b';';
+        *dst = 0;
+        if has_next {
+            *src = 0;
+            src.add(1)
+        } else {
+            ptr::null_mut()
+        }
+    }
 }
 unsafe fn found(
     h: &EnumerateHost,
@@ -49,8 +81,8 @@ unsafe fn found(
             let len = crate::text::length(src) + 1;
             let copy = (r.alloc)(len).cast::<u8>();
             ptr::copy_nonoverlapping(src, copy, len);
-            if f.path_flags & 2 != 0 {
-                (h.slash)(copy);
+            if crate::paths::native_paths().backslash_filenames() {
+                super::files::adjust_slashes(copy);
             }
             (f.simplify)(copy);
             crate::garray::reovim_ga_grow((*r.values).array, f.names, 1);
@@ -88,11 +120,11 @@ unsafe fn next(h: &EnumerateHost, n: *mut NameState, first: i32, buf: *mut u8) -
                     mem::size_of::<*mut u8>() as i32,
                     10,
                 );
-                (h.runtime)(
+                crate::runtime::reovim_do_in_runtimepath(
                     c"doc/tags doc/tags-??".as_ptr().cast_mut().cast(),
                     h.runtime_flags,
-                    h.found,
-                    ptr::null_mut(),
+                    found_cb,
+                    ptr::from_ref(h).cast_mut().cast(),
                 );
             }
             if (*n).help_index >= (*f.names).len {
@@ -101,10 +133,10 @@ unsafe fn next(h: &EnumerateHost, n: *mut NameState, first: i32, buf: *mut u8) -
                 }
                 (*n).help_index += 1;
                 crate::text::reovim_text_strlcpy(buf, *h.help_file, f.max_path - 4);
-                let tail = crate::paths::reovim_path_tail(buf, f.path_flags, f.alpha);
+                let tail = crate::paths::path_tail(buf);
                 ptr::copy_nonoverlapping(c"tags".as_ptr().cast::<u8>(), tail, 5);
-                if f.path_flags & 2 != 0 {
-                    (h.slash)(buf);
+                if crate::paths::native_paths().backslash_filenames() {
+                    super::files::adjust_slashes(buf);
                 }
                 (f.simplify)(buf);
                 let mut i = 0;
@@ -162,8 +194,8 @@ unsafe fn next(h: &EnumerateHost, n: *mut NameState, first: i32, buf: *mut u8) -
                     c" ,".as_ptr().cast_mut().cast(),
                     h.options,
                 );
-                let mut stop = (h.stopdir)(buf);
-                let mut filename = crate::paths::reovim_path_tail(buf, f.path_flags, f.alpha);
+                let mut stop = split_stopdir(buf);
+                let mut filename = crate::paths::path_tail(buf);
                 if !stop.is_null() {
                     shift(stop);
                     stop = stop.add(1);
@@ -214,11 +246,7 @@ crate::foundations::layout!(
         tags,
         help_file,
         runtime_flags,
-        found,
-        runtime,
-        stopdir,
         next,
-        init,
-        slash
+        init
     }
 );

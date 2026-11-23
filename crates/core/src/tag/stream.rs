@@ -57,6 +57,7 @@ pub struct State {
 pub struct StreamHost {
     pub tag: *const TagHost,
     pub regex_boundary: *const BoundaryHost,
+    pub mbyte: *const crate::value::mbyte::MbyteHost,
     pub buffer: *const *mut c_void,
     pub buffer_name: usize,
     pub help_language: *const *mut u8,
@@ -66,15 +67,48 @@ pub struct StreamHost {
     pub max_path: usize,
     pub line_size: i32,
     pub flags: [i32; 4],
-    pub seek: unsafe extern "C" fn(*mut c_void, i64, i32) -> i32,
-    pub tell: unsafe extern "C" fn(*mut c_void) -> i64,
-    pub reset: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub read: unsafe extern "C" fn(*mut u8, i32, *mut c_void) -> bool,
-    pub setup: unsafe extern "C" fn(*mut Conversion, *mut u8, *mut u8) -> i32,
-    pub convert: unsafe extern "C" fn(*const Conversion, *mut u8, *mut usize) -> *mut u8,
 }
 unsafe extern "C" {
     fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
+    #[cfg(unix)]
+    fn fseeko(stream: *mut c_void, offset: i64, origin: i32) -> i32;
+    #[cfg(unix)]
+    fn ftello(stream: *mut c_void) -> i64;
+    #[cfg(windows)]
+    fn _fseeki64(stream: *mut c_void, offset: i64, origin: i32) -> i32;
+    #[cfg(windows)]
+    fn _ftelli64(stream: *mut c_void) -> i64;
+    fn fseek(stream: *mut c_void, offset: core::ffi::c_long, origin: i32) -> i32;
+}
+#[inline]
+pub(super) unsafe fn seek_file(fp: *mut c_void, offset: i64, origin: i32) -> i32 {
+    #[cfg(unix)]
+    unsafe {
+        fseeko(fp, offset, origin)
+    }
+    #[cfg(windows)]
+    unsafe {
+        _fseeki64(fp, offset, origin)
+    }
+}
+#[inline]
+pub(super) unsafe fn tell_file(fp: *mut c_void) -> i64 {
+    #[cfg(unix)]
+    unsafe {
+        ftello(fp)
+    }
+    #[cfg(windows)]
+    unsafe {
+        _ftelli64(fp)
+    }
+}
+#[inline]
+unsafe fn reset_file(fp: *mut c_void) -> i32 {
+    unsafe { fseek(fp, 0, 0) }
+}
+#[inline]
+unsafe fn read_line(buf: *mut u8, size: i32, stream: *mut c_void) -> bool {
+    unsafe { crate::fileio::vim_fgets(buf, size, stream) }
 }
 #[inline]
 unsafe fn compare(a: *const u8, b: *const u8, n: usize) -> i32 {
@@ -203,10 +237,13 @@ unsafe fn header(h: &StreamHost, s: *mut State) -> bool {
                 p = p.add(1);
             }
             *p = 0;
-            (h.setup)(
-                ptr::addr_of_mut!((*s).conversion),
+            crate::value::mbyte::reovim_convert_setup_ext(
+                ptr::addr_of_mut!((*s).conversion).cast(),
                 line.add(20),
+                true,
                 *h.encoding,
+                true,
+                h.mbyte,
             );
         }
         false
@@ -244,11 +281,11 @@ unsafe fn start(
             (*s).state = 1;
         }
         if (*s).state == 2 {
-            if (h.seek)((*s).file, 0, 2) != 0 {
+            if seek_file((*s).file, 0, 2) != 0 {
                 (*s).state = 1;
             } else {
-                let size = (h.tell)((*s).file);
-                *h.ignored = (h.seek)((*s).file, 0, 0);
+                let size = tell_file((*s).file);
+                *h.ignored = seek_file((*s).file, 0, 0);
                 (*info).low = 0;
                 (*info).low_char = 0;
                 (*info).high = size;
@@ -282,36 +319,36 @@ unsafe fn next(h: &StreamHost, s: *mut State, i: *mut SearchInfo) -> i32 {
             (*i).current -= ((*s).line_size * 2) as i64;
             if (*i).current < 0 {
                 (*i).current = 0;
-                (h.reset)((*s).file);
+                reset_file((*s).file);
                 (*s).state = 4;
             }
         }
         let mut eof;
         if (*s).state == 2 || (*s).state == 3 {
             (*i).used = (*i).current;
-            *h.ignored = (h.seek)((*s).file, (*i).current, 0);
-            eof = (h.read)((*s).line, (*s).line_size, (*s).file);
+            *h.ignored = seek_file((*s).file, (*i).current, 0);
+            eof = read_line((*s).line, (*s).line_size, (*s).file);
             if !eof && (*i).current != 0 {
-                (*i).current = (h.tell)((*s).file);
+                (*i).current = tell_file((*s).file);
                 if (*i).current == (*i).high {
-                    *h.ignored = (h.seek)((*s).file, (*i).low, 0);
+                    *h.ignored = seek_file((*s).file, (*i).low, 0);
                     (*i).current = (*i).low;
                 }
-                eof = (h.read)((*s).line, (*s).line_size, (*s).file);
+                eof = read_line((*s).line, (*s).line_size, (*s).file);
             }
             while !eof && crate::text::reovim_text_blank((*s).line) {
-                (*i).current = (h.tell)((*s).file);
-                eof = (h.read)((*s).line, (*s).line_size, (*s).file);
+                (*i).current = tell_file((*s).file);
+                eof = read_line((*s).line, (*s).line_size, (*s).file);
             }
             if eof {
                 (*s).state = 3;
-                (*i).matched = (h.tell)((*s).file);
+                (*i).matched = tell_file((*s).file);
                 (*i).current = (*i).used;
                 return 3;
             }
         } else {
             loop {
-                eof = (h.read)((*s).line, (*s).line_size, (*s).file);
+                eof = read_line((*s).line, (*s).line_size, (*s).file);
                 if eof || !crate::text::reovim_text_blank((*s).line) {
                     break;
                 }
@@ -325,10 +362,12 @@ unsafe fn next(h: &StreamHost, s: *mut State, i: *mut SearchInfo) -> i32 {
 }
 unsafe fn convert(h: &StreamHost, s: *mut State) {
     unsafe {
-        let result = (h.convert)(
-            ptr::addr_of_mut!((*s).conversion),
+        let result = crate::value::mbyte::reovim_string_convert_ext(
+            ptr::addr_of_mut!((*s).conversion).cast(),
             (*s).line,
             ptr::null_mut(),
+            ptr::null_mut(),
+            h.mbyte,
         );
         if result.is_null() {
             return;
@@ -426,6 +465,7 @@ crate::foundations::layout!(
     StreamHost {
         tag,
         regex_boundary,
+        mbyte,
         buffer,
         buffer_name,
         help_language,
@@ -434,12 +474,6 @@ crate::foundations::layout!(
         ignored,
         max_path,
         line_size,
-        flags,
-        seek,
-        tell,
-        reset,
-        read,
-        setup,
-        convert
+        flags
     }
 );

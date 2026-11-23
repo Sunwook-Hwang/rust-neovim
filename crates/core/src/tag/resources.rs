@@ -17,7 +17,6 @@ pub struct ResourceHost {
     pub global: *mut Callback,
     pub preview: *mut Entry,
     pub flags: [i32; 2],
-    pub cache_free: unsafe extern "C" fn(),
 }
 unsafe fn local(h: &ResourceHost, buffer: *mut core::ffi::c_void) {
     unsafe {
@@ -83,7 +82,7 @@ unsafe fn all(h: &ResourceHost) {
         let r = &*(*f.tag).regex;
         crate::garray::reovim_ga_clear_strings((*r.values).array, f.names);
         if !(*(*(*h.stack).function).window).is_null() {
-            (h.cache_free)();
+            super::controller::free_cache(h.options);
         }
         super::files::reovim_tag_free_match(h.files);
         super::stack::reovim_tag_stack_free(h.preview, h.stack);
@@ -108,7 +107,6 @@ crate::foundations::layout!(
         files,
         global,
         preview,
-        flags,
-        cache_free
+        flags
     }
 );

@@ -25,7 +25,6 @@ pub struct CharacterHost {
     pub property: unicode::Property,
     pub decomposition: text_unicode::Decompose,
     pub folding: i32,
-    pub no_spell: unsafe extern "C-unwind" fn(),
 }
 unsafe fn field<T>(p: *const c_void, offset: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(offset).cast_mut().cast() }
@@ -211,13 +210,18 @@ unsafe fn check_window(h: &CharacterHost, w: *mut c_void) -> bool {
         a.len > 0 && !a.data.cast::<*const c_void>().read().is_null()
     }
 }
+pub(crate) unsafe extern "C-unwind" fn no_spell_error() {
+    unsafe {
+        crate::message::emsg(c"E756: Spell checking is not possible".as_ptr().cast());
+    }
+}
 unsafe fn no_spell(h: &CharacterHost, w: *mut c_void) -> bool {
     unsafe {
         if *field::<i32>(w, h.offsets[1]) == 0
             || **field::<*const u8>(syntax(h, w), h.offsets[2]) == 0
             || (*field::<GArray>(syntax(h, w), h.offsets[3])).len == 0
         {
-            (h.no_spell)();
+            no_spell_error();
             true
         } else {
             false
@@ -554,8 +558,7 @@ crate::foundations::layout!(
         breaks,
         property,
         decomposition,
-        folding,
-        no_spell
+        folding
     },
     Table {
         word,

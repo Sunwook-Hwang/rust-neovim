@@ -22,10 +22,38 @@ pub struct CommandHost {
     pub title: *mut u8,
     pub text_function: *const *mut u8,
     pub invalid: *const u8,
-    pub error: unsafe extern "C" fn(i32, *const u8),
-    pub busy_error: unsafe extern "C" fn(i64),
-    pub close: unsafe extern "C" fn(*mut c_void),
-    pub open: unsafe extern "C" fn(*mut Exarg),
+}
+unsafe fn command_error(code: i32, p: *const u8) {
+    unsafe {
+        match code {
+            0 => {
+                crate::message::emsg(c"E776: No location list".as_ptr().cast());
+            }
+            1 => {
+                crate::message::emsg(c"E715: Dictionary required".as_ptr().cast());
+            }
+            2 => {
+                crate::message::emsg(c"E714: List required".as_ptr().cast());
+            }
+            3 => {
+                crate::message::emsg(
+                    c"E952: Autocommand caused recursive behavior"
+                        .as_ptr()
+                        .cast(),
+                );
+            }
+            4 => {
+                crate::message::emsg(c"E928: String required".as_ptr().cast());
+            }
+            5 => {
+                crate::message::semsg_fmt(
+                    c"E927: Invalid action: '%s'".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str(p)],
+                );
+            }
+            _ => {}
+        }
+    }
 }
 unsafe fn control(h: &CommandHost) -> &ControlHost {
     unsafe { &*(*(*(*(*h.buffer).render).lifecycle).setters).control }
@@ -59,7 +87,7 @@ unsafe fn stack(h: &CommandHost, e: *const Exarg, print: bool) -> *mut Stack {
             );
             if s.is_null() {
                 if print {
-                    (h.error)(0, ptr::null());
+                    command_error(0, ptr::null());
                 }
                 return ptr::null_mut();
             }
@@ -176,7 +204,7 @@ unsafe fn get(h: &CommandHost, quick: bool, w: *mut c_void, what: *const Value, 
                         properties::reovim_qf_query_properties(w, d, (*ret).data.dict, control(h));
                     }
                 } else {
-                    (h.error)(1, ptr::null());
+                    command_error(1, ptr::null());
                 }
             }
         }
@@ -186,11 +214,11 @@ unsafe fn set(h: &CommandHost, w: *mut c_void, args: *mut Value, ret: *mut Value
     unsafe {
         (*ret).data.number = -1;
         if (*args).kind != 4 {
-            (h.error)(2, ptr::null());
+            command_error(2, ptr::null());
             return;
         }
         if *h.recursive != 0 {
-            (h.error)(3, ptr::null());
+            command_error(3, ptr::null());
             return;
         }
         let mut action = b' ';
@@ -199,14 +227,14 @@ unsafe fn set(h: &CommandHost, w: *mut c_void, args: *mut Value, ret: *mut Value
         let a = args.add(1);
         if (*a).kind != 0 {
             if (*a).kind != 2 {
-                (h.error)(4, ptr::null());
+                command_error(4, ptr::null());
                 return;
             }
             let act = ((*h.buffer).string)(a);
             if matches!(*act, b'a' | b'r' | b'u' | b' ' | b'f') && *act.add(1) == 0 {
                 action = *act;
             } else {
-                (h.error)(5, act);
+                command_error(5, act);
                 return;
             }
             let q = args.add(2);
@@ -219,7 +247,7 @@ unsafe fn set(h: &CommandHost, w: *mut c_void, args: *mut Value, ret: *mut Value
                 } else if (*q).kind == 5 && !(*q).data.dict.is_null() {
                     what = (*q).data.dict;
                 } else {
-                    (h.error)(1, ptr::null());
+                    command_error(1, ptr::null());
                     return;
                 }
             }
@@ -271,7 +299,8 @@ unsafe fn busy(h: &CommandHost) {
     unsafe {
         let o = owner(h);
         if *o.busy != 0 {
-            (h.busy_error)(i64::from(*o.busy));
+            let n = i64::from(*o.busy);
+            crate::message::semsg_bytes(format!("quickfix_busy not zero on exit: {n}").as_bytes());
             if o.abort_on_internal {
                 std::process::abort();
             }
@@ -369,7 +398,7 @@ unsafe fn close(h: &CommandHost, e: *mut Exarg) {
         }
         let w = properties::reovim_qf_find_window(s, control(h));
         if !w.is_null() {
-            (h.close)(w);
+            window::reovim_win_close(w, false, false, (*control(h).flow).windows);
         }
     }
 }
@@ -386,7 +415,7 @@ unsafe fn cwindow(h: &CommandHost, e: *mut Exarg) {
                 close(h, e);
             }
         } else if w.is_null() {
-            (h.open)(e);
+            super::open::reovim_qf_open_native(e);
         }
     }
 }
@@ -429,10 +458,6 @@ pub unsafe extern "C" fn reovim_qf_command_layout(out: *mut usize, capacity: usi
         offset_of!(CommandHost, title),
         offset_of!(CommandHost, text_function),
         offset_of!(CommandHost, invalid),
-        offset_of!(CommandHost, error),
-        offset_of!(CommandHost, busy_error),
-        offset_of!(CommandHost, close),
-        offset_of!(CommandHost, open),
         size_of::<Exarg>(),
         align_of::<Exarg>(),
         offset_of!(Exarg, cmdidx),

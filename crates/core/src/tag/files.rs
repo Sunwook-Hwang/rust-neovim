@@ -10,6 +10,10 @@ pub struct NameState {
     pub help_index: i32,
     pub context: *mut c_void,
 }
+#[cfg(unix)]
+const PATH_FLAGS: u32 = 1;
+#[cfg(windows)]
+const PATH_FLAGS: u32 = 6;
 #[repr(C)]
 pub struct FileHost {
     pub tag: *const TagHost,
@@ -18,14 +22,32 @@ pub struct FileHost {
     pub buffer: *const *mut c_void,
     pub buffer_help: usize,
     pub max_path: usize,
-    pub path_flags: u32,
     pub expansion: [i32; 3],
-    pub alpha: unsafe extern "C" fn(i32) -> i32,
     pub simplify: unsafe extern "C" fn(*mut u8) -> usize,
     pub compare: unsafe extern "C" fn(*mut u8, *mut u8, bool, bool) -> i32,
     pub match_name: *mut *mut u8,
     pub names: *mut GArray,
     pub cleanup: unsafe extern "C" fn(*mut c_void),
+}
+pub(super) unsafe fn adjust_slashes(path: *mut u8) {
+    unsafe {
+        if crate::paths::reovim_path_with_url(path) != 0 {
+            return;
+        }
+        let len = crate::text::length(path);
+        if *path == b'`' && len > 2 && *path.add(len - 1) == b'`' {
+            return;
+        }
+        let normal = crate::paths::native_paths().separator_byte();
+        let opposite = if normal == b'/' { b'\\' } else { b'/' };
+        let mut p = path;
+        while *p != 0 {
+            if *p == opposite {
+                *p = normal;
+            }
+            p = p.add(1);
+        }
+    }
 }
 #[inline]
 unsafe fn duplicate(h: &FileHost, text: *const u8) -> *mut u8 {
@@ -48,7 +70,7 @@ pub(super) unsafe fn expand(
         let r = &*(*h.tag).regex;
         let mut expanded = ptr::null_mut();
         if expand
-            && crate::paths::reovim_path_wild(filename, h.path_flags, 0)
+            && crate::paths::reovim_path_wild(filename, PATH_FLAGS, 0)
             && crate::text_unicode::entry_vim_strchr(filename, b'`' as i32).is_null()
         {
             crate::completion::boundary::reovim_ExpandInit(frame, h.command);
@@ -71,9 +93,9 @@ pub(super) unsafe fn expand(
         }
         let result;
         if (*h.relative != 0 || *(*h.buffer).cast::<u8>().add(h.buffer_help).cast::<bool>())
-            && !crate::paths::reovim_path_abs_name(filename, h.path_flags)
+            && !crate::paths::reovim_path_abs_name(filename, PATH_FLAGS)
         {
-            let tail = crate::paths::reovim_path_tail(tag_file, h.path_flags, h.alpha);
+            let tail = crate::paths::path_tail(tag_file);
             if tail != tag_file {
                 result = (r.alloc)(h.max_path).cast::<u8>();
                 let offset = tail.offset_from(tag_file) as usize;
@@ -162,9 +184,7 @@ crate::foundations::layout!(
         buffer,
         buffer_help,
         max_path,
-        path_flags,
         expansion,
-        alpha,
         simplify,
         compare,
         match_name,

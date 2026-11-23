@@ -46,9 +46,44 @@ pub struct VimgrepHost {
     pub modelines: *mut i64,
     pub ignorecase: *const i32,
     pub arguments: unsafe extern "C-unwind" fn(*mut u8, *mut i32, *mut *mut *mut u8, bool) -> i32,
-    pub shorten: unsafe extern "C" fn(*mut u8) -> *mut u8,
-    pub time: unsafe extern "C" fn() -> i64,
-    pub error: unsafe extern "C-unwind" fn(i32, *const u8),
+}
+unsafe fn vgr_error(code: i32, value: *const u8) {
+    unsafe {
+        match code {
+            0 => {
+                crate::message::emsg(c"E35: No previous regular expression".as_ptr().cast());
+            }
+            1 => {
+                crate::message::emsg(c"E682: Invalid search pattern or delimiter".as_ptr().cast());
+            }
+            2 => {
+                crate::message::emsg(
+                    c"E683: File name missing or invalid pattern"
+                        .as_ptr()
+                        .cast(),
+                );
+            }
+            3 => {
+                crate::message::emsg(c"E479: No match".as_ptr().cast());
+            }
+            4 => {
+                crate::message::emsg(c"E926: Current location list was changed".as_ptr().cast());
+            }
+            5 => {
+                crate::message::smsg_fmt(
+                    0,
+                    c"Cannot open file \"%s\"".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str(value)],
+                );
+            }
+            _ => {
+                crate::message::semsg_fmt(
+                    c"E480: No match: %s".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str(value)],
+                );
+            }
+        }
+    }
 }
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
@@ -79,7 +114,7 @@ unsafe fn initialize(h: &VimgrepHost, m: *mut MultiMatch, s: *mut u8) {
         if pattern.is_null() || *pattern == 0 {
             pattern = state::reovim_search_last_used_pattern(h.search);
             if pattern.is_null() {
-                (h.error)(0, ptr::null());
+                vgr_error(0, ptr::null());
                 return;
             }
         }
@@ -121,7 +156,7 @@ unsafe fn valid(h: &VimgrepHost, win: *mut c_void, s: *mut Stack, id: u32, title
     unsafe {
         if !window_state::reovim_qf_valid_id(win, id, open::control(opens(h))) {
             if !win.is_null() {
-                (h.error)(4, ptr::null());
+                vgr_error(4, ptr::null());
                 return false;
             }
             super::reovim_qf_new_list(s, title, open::owner(opens(h)));
@@ -318,7 +353,7 @@ unsafe fn arguments(h: &VimgrepHost, e: *mut Exarg, a: *mut Arguments) -> i32 {
             (*(*h.make).shell).substitution,
         );
         if p.is_null() {
-            (h.error)(1, ptr::null());
+            vgr_error(1, ptr::null());
             return 0;
         }
         initialize(h, &mut (*a).matched, (*a).pattern);
@@ -327,11 +362,11 @@ unsafe fn arguments(h: &VimgrepHost, e: *mut Exarg, a: *mut Arguments) -> i32 {
         }
         let p = text::reovim_text_skipwhite(p);
         if *p == 0 {
-            (h.error)(2, ptr::null());
+            vgr_error(2, ptr::null());
             return 0;
         }
         if (h.arguments)(p, &mut (*a).count, &mut (*a).names, true) == 0 || (*a).count == 0 {
-            (h.error)(3, ptr::null());
+            vgr_error(3, ptr::null());
             return 0;
         }
         1
@@ -362,9 +397,10 @@ unsafe fn files(
             if *open::control(o).interrupted || (*a).maximum <= 0 {
                 break;
             }
-            let fname = (h.shorten)(*(*a).names.add(i as usize));
-            if (h.time)() > seconds {
-                seconds = (h.time)();
+            let fname = super::try_shorten_fname(*(*a).names.add(i as usize));
+            let now_time = crate::os_time::reovim_os_time() as i64;
+            if now_time > seconds {
+                seconds = now_time;
                 display(h, fname);
             }
             let mut b = window::reovim_buflist_findname_exp(*(*a).names.add(i as usize), w);
@@ -381,7 +417,7 @@ unsafe fn files(
             id = (*super::reovim_qf_current_list(s)).id;
             if b.is_null() {
                 if !*open::control(o).interrupted {
-                    (h.error)(5, fname);
+                    vgr_error(5, fname);
                 }
             } else {
                 let found = matches(
@@ -507,7 +543,7 @@ unsafe fn execute(h: &VimgrepHost, e: *mut Exarg) {
                             jump_match(h, s, (*e).forceit, &mut redraw, first, target);
                         }
                     } else {
-                        (h.error)(6, a.pattern);
+                        vgr_error(6, a.pattern);
                     }
                 }
                 super::reovim_qf_decrement_busy(owner);
@@ -564,9 +600,6 @@ pub unsafe extern "C" fn reovim_qf_vgr_layout(out: *mut usize, capacity: usize) 
         mem::offset_of!(VimgrepHost, modelines),
         mem::offset_of!(VimgrepHost, ignorecase),
         mem::offset_of!(VimgrepHost, arguments),
-        mem::offset_of!(VimgrepHost, shorten),
-        mem::offset_of!(VimgrepHost, time),
-        mem::offset_of!(VimgrepHost, error),
         mem::size_of::<Arguments>(),
         mem::align_of::<Arguments>(),
         mem::offset_of!(Arguments, maximum),

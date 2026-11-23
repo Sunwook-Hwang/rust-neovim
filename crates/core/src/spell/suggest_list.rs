@@ -1,10 +1,19 @@
 //! The list of spelling suggestions: adding, banning, rescoring with sound-alike scores,
 //! pruning, and combining the word-based and sound-based lists.
-use super::models::Slang;
+use super::characters::{self, CharacterHost};
+use super::dictionary::DictionaryHost;
+use super::lookup;
+use super::models::{Language, Slang};
+use super::navigation::NavigationHost;
+use super::phonetic;
 use super::suggest_score::{self, ScoreHost};
-use crate::garray::GArray;
-use crate::hashtab::{HashItem, HashTable};
-use core::{ffi::CStr, ffi::c_void, mem, ptr};
+use super::suggest_walk::TryState;
+use crate::allocation;
+use crate::garray::{self, GArray};
+use crate::hashtab::{self, HashTable};
+use crate::utf8;
+use crate::value::mbyte;
+use core::{ffi::CStr, mem, ptr};
 
 const MAXWLEN: usize = 254;
 const SCORE_INS: i32 = 96;
@@ -54,28 +63,29 @@ const _: () = assert!(
 #[repr(C)]
 pub struct ListHost {
     pub score: *const ScoreHost,
-    pub soundfold: unsafe extern "C" fn(*mut Slang, *const u8, bool, *mut u8),
-    pub casefold: unsafe extern "C" fn(*const u8, i32, *mut u8, i32),
-    /// Whether the text is flagged by the spell checker of the current window.
-    pub is_bad: unsafe extern "C-unwind" fn(*mut u8) -> bool,
-    pub ga_init: unsafe extern "C" fn(*mut GArray, i32, i32),
-    pub ga_grow: unsafe extern "C" fn(*mut GArray, i32),
-    pub ga_clear: unsafe extern "C" fn(*mut GArray),
-    pub memdupz: unsafe extern "C" fn(*const u8, usize) -> *mut u8,
-    pub free: unsafe extern "C" fn(*mut c_void),
-    pub head_off: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    pub sort: unsafe extern "C" fn(*mut Suggest, usize),
-    pub hash_hash: unsafe extern "C" fn(*const u8) -> usize,
-    pub hash_lookup: unsafe extern "C" fn(*mut HashTable, *const u8, usize, usize) -> *mut HashItem,
-    pub hash_empty: unsafe extern "C" fn(*const HashItem) -> bool,
-    pub hash_add_item: unsafe extern "C" fn(*mut HashTable, *mut HashItem, *mut u8, usize),
-    pub hash_clear_all: unsafe extern "C" fn(*mut HashTable),
-    pub lang_count: unsafe extern "C" fn() -> i32,
-    pub lang_at: unsafe extern "C" fn(i32) -> *mut Slang,
-    pub ts_size: usize,
-    pub ts_score: usize,
-    pub ts_curi: usize,
-    pub ts_flags: usize,
+    pub navigation: *const NavigationHost,
+}
+#[inline]
+pub(super) unsafe fn nav(h: &ListHost) -> &NavigationHost {
+    unsafe { &*h.navigation }
+}
+#[inline]
+pub(super) unsafe fn dict(h: &ListHost) -> &DictionaryHost {
+    unsafe { &*(*(*h.navigation).lookup).dictionary }
+}
+#[inline]
+pub(super) unsafe fn chars(h: &ListHost) -> &CharacterHost {
+    unsafe { &*dict(h).characters }
+}
+#[inline]
+pub(super) unsafe fn win_langs(h: &ListHost) -> *mut GArray {
+    unsafe {
+        let c = chars(h);
+        characters::syntax(c, *c.window)
+            .cast::<u8>()
+            .add(c.offsets[3])
+            .cast::<GArray>()
+    }
 }
 unsafe fn strlen(s: *const u8) -> usize {
     unsafe { CStr::from_ptr(s.cast()).count_bytes() }
@@ -106,8 +116,9 @@ unsafe fn skiptowhite(mut p: *mut u8) -> *mut u8 {
 /// The first language of the current window that has sound folding.
 unsafe fn first_sal_lang(h: &ListHost) -> *mut Slang {
     unsafe {
-        for lpi in 0..(h.lang_count)() {
-            let slang = (h.lang_at)(lpi);
+        let langs = win_langs(h);
+        for lpi in 0..(*langs).len {
+            let slang = (*(*langs).data.cast::<Language>().add(lpi as usize)).lp_slang;
             if (*slang).sl_sal.len > 0 {
                 return slang;
             }
@@ -125,6 +136,8 @@ unsafe fn sal_score(
     badsound: *const u8,
 ) -> i32 {
     unsafe {
+        let d = dict(h);
+        let c = chars(h);
         let mut badsound2 = [0u8; MAXWLEN];
         let mut fword = [0u8; MAXWLEN];
         let mut goodsound = [0u8; MAXWLEN];
@@ -137,7 +150,14 @@ unsafe fn sal_score(
             badsound
         } else {
             // soundfold the bad word with more characters following
-            (h.casefold)(badptr, (*stp).orglen, fword.as_mut_ptr(), MAXWLEN as i32);
+            characters::reovim_spell_casefold(
+                *c.window,
+                badptr,
+                (*stp).orglen,
+                fword.as_mut_ptr(),
+                MAXWLEN as i32,
+                d.characters,
+            );
             // When joining two words the sound often changes a lot. E.g., "t he" sounds like
             // "t h" while "the" sounds like "@". Avoid that by removing the space. Don't do
             // it when the good word also contains a space.
@@ -149,7 +169,13 @@ unsafe fn sal_score(
                     p = skiptowhite(p);
                 }
             }
-            (h.soundfold)(slang, fword.as_ptr(), true, badsound2.as_mut_ptr());
+            phonetic::reovim_spell_phonetic_fold(
+                slang,
+                fword.as_mut_ptr(),
+                true,
+                badsound2.as_mut_ptr(),
+                d,
+            );
             badsound2.as_ptr()
         };
 
@@ -171,7 +197,13 @@ unsafe fn sal_score(
         };
 
         // Sound-fold the word and compute the score for the difference.
-        (h.soundfold)(slang, pgood, false, goodsound.as_mut_ptr());
+        phonetic::reovim_spell_phonetic_fold(
+            slang,
+            pgood.cast_mut(),
+            false,
+            goodsound.as_mut_ptr(),
+            d,
+        );
         suggest_score::soundalike_score(goodsound.as_ptr(), pbad)
     }
 }
@@ -185,11 +217,12 @@ unsafe fn rescore_one(h: &ListHost, su: *mut SugInfo, stp: *mut Suggest) {
             let p = if slang == (*su).sallang {
                 (*su).sal_badword.as_ptr()
             } else {
-                (h.soundfold)(
+                phonetic::reovim_spell_phonetic_fold(
                     slang,
-                    (*su).fbadword.as_ptr(),
+                    (*su).fbadword.as_mut_ptr(),
                     true,
                     sal_badword.as_mut_ptr(),
+                    dict(h),
                 );
                 sal_badword.as_ptr()
             };
@@ -213,18 +246,29 @@ pub(super) unsafe fn rescore(h: &ListHost, su: *mut SugInfo) {
     }
 }
 /// Sort the suggestions and keep the best `keep`; returns the new maximum score.
-pub(super) unsafe fn cleanup(h: &ListHost, gap: *mut GArray, maxscore: i32, keep: i32) -> i32 {
+pub(super) unsafe fn cleanup(_h: &ListHost, gap: *mut GArray, maxscore: i32, keep: i32) -> i32 {
     unsafe {
         if (*gap).len <= 0 {
             return maxscore;
         }
-        // Sort the list.
-        (h.sort)((*gap).data.cast(), (*gap).len as usize);
+        // Sort the list using libc qsort to preserve exact C tie-breaking before truncation.
+        unsafe extern "C" fn sug_qsort_cmp(
+            a: *const core::ffi::c_void,
+            b: *const core::ffi::c_void,
+        ) -> i32 {
+            unsafe { suggest_score::sug_compare(a.cast(), b.cast()) }
+        }
+        super::suggest_drive::qsort(
+            (*gap).data.cast(),
+            (*gap).len as usize,
+            size_of::<Suggest>(),
+            sug_qsort_cmp,
+        );
         // Truncate the list to the number of suggestions that will be displayed.
         if (*gap).len > keep {
             let stp: *mut Suggest = (*gap).data.cast();
             for i in keep..(*gap).len {
-                (h.free)((*stp.add(i as usize)).word.cast());
+                allocation::xfree((*stp.add(i as usize)).word.cast());
             }
             (*gap).len = keep;
             if keep >= 1 {
@@ -249,7 +293,8 @@ pub(super) unsafe fn add(
     maxsf: bool,
 ) {
     unsafe {
-        let ptr2char = (*h.score).ptr2char;
+        let d = dict(h);
+        let mb = chars(h).mbyte;
         let badptr = (*su).badptr;
         // Minimize "badlen" for consistency. Avoids that changing "the the" to "thee the" is
         // added next to changing the first "the" the "thee".
@@ -262,9 +307,9 @@ pub(super) unsafe fn add(
             if goodlen <= 0 || badlen <= 0 {
                 break;
             }
-            pgood = pgood.sub((h.head_off)(goodword, pgood.sub(1)) as usize + 1);
-            pbad = pbad.sub((h.head_off)(badptr, pbad.sub(1)) as usize + 1);
-            if ptr2char(pgood) != ptr2char(pbad) {
+            pgood = pgood.sub(mbyte::reovim_utf_head_off(goodword, pgood.sub(1), mb) as usize + 1);
+            pbad = pbad.sub(mbyte::reovim_utf_head_off(badptr, pbad.sub(1), mb) as usize + 1);
+            if utf8::reovim_utf_ptr2char(pgood) != utf8::reovim_utf_ptr2char(pbad) {
                 break;
             }
         }
@@ -325,10 +370,10 @@ pub(super) unsafe fn add(
 
         if !found {
             // Add a suggestion.
-            (h.ga_grow)(gap, 1);
+            garray::reovim_ga_grow((*d.values).array, gap, 1);
             let stp = (*gap).data.cast::<Suggest>().add((*gap).len as usize);
             (*gap).len += 1;
-            (*stp).word = (h.memdupz)(goodword, goodlen as usize);
+            (*stp).word = allocation::xmemdupz(goodword.cast(), goodlen as usize);
             (*stp).wordlen = goodlen;
             (*stp).score = score;
             (*stp).altscore = altscore;
@@ -369,13 +414,15 @@ pub(super) unsafe fn check(h: &ListHost, su: *mut SugInfo, gap: *mut GArray) {
         if (*gap).len == 0 {
             return;
         }
+        let n = nav(h);
+        let c = chars(h);
         let stp: *mut Suggest = (*gap).data.cast();
         let mut longword = [0u8; MAXWLEN + 1];
         let copy = |dst: *mut u8, src: *const u8, room: usize| {
             // xstrlcpy: copy at most room - 1 bytes and terminate.
-            let n = strlen(src).min(room - 1);
-            ptr::copy_nonoverlapping(src, dst, n);
-            *dst.add(n) = 0;
+            let len = strlen(src).min(room - 1);
+            ptr::copy_nonoverlapping(src, dst, len);
+            *dst.add(len) = 0;
         };
         let mut i = (*gap).len - 1;
         while i >= 0 {
@@ -388,9 +435,18 @@ pub(super) unsafe fn check(h: &ListHost, su: *mut SugInfo, gap: *mut GArray) {
                 (*su).badptr.add((*item).orglen as usize),
                 MAXWLEN + 1 - len,
             );
-            if (h.is_bad)(longword.as_mut_ptr()) {
+            let mut attr = n.attribute_count;
+            lookup::reovim_spell_lookup_check(
+                *c.window,
+                longword.as_mut_ptr(),
+                &mut attr,
+                ptr::null_mut(),
+                false,
+                n.lookup,
+            );
+            if attr != n.attribute_count {
                 // Remove this entry.
-                (h.free)((*item).word.cast());
+                allocation::xfree((*item).word.cast());
                 (*gap).len -= 1;
                 if i < (*gap).len {
                     ptr::copy(item.add(1), item, ((*gap).len - i) as usize);
@@ -403,47 +459,64 @@ pub(super) unsafe fn check(h: &ListHost, su: *mut SugInfo, gap: *mut GArray) {
 /// Add a word to the table of banned words.
 pub(super) unsafe fn add_banned(h: &ListHost, su: *mut SugInfo, word: *const u8) {
     unsafe {
-        let hash = (h.hash_hash)(word);
+        let hashes = dict(h).hashes;
+        let hash = crate::reovim_hash_hash(word);
         let word_len = strlen(word);
         let table = ptr::addr_of_mut!((*su).banned);
-        let hi = (h.hash_lookup)(table, word, word_len, hash);
-        if !(h.hash_empty)(hi) {
+        let hi = hashtab::reovim_hash_lookup_host(
+            (*table).array,
+            (*table).mask,
+            word,
+            word_len,
+            hash,
+            hashes,
+        );
+        if !(*hi).key.is_null() && (*hi).key != (*hashes).removed {
             // already present
             return;
         }
-        let s = (h.memdupz)(word, word_len);
-        (h.hash_add_item)(table, hi, s, hash);
+        let s = allocation::xmemdupz(word.cast(), word_len);
+        hashtab::reovim_hash_add_item_full(table, hi, s, hash, hashes);
     }
 }
 /// Free the info put in `su` by the search.
 pub(super) unsafe fn find_cleanup(h: &ListHost, su: *mut SugInfo) {
     unsafe {
+        let d = dict(h);
+        let array = (*d.values).array;
         for gap in [ptr::addr_of_mut!((*su).ga), ptr::addr_of_mut!((*su).sga)] {
             if !(*gap).data.is_null() {
                 for item in items(gap) {
-                    (h.free)(item.word.cast());
+                    allocation::xfree(item.word.cast());
                 }
             }
-            (h.ga_clear)(gap);
+            garray::reovim_ga_clear(array, gap);
         }
         // Free the banned words.
-        (h.hash_clear_all)(ptr::addr_of_mut!((*su).banned));
+        hashtab::reovim_hash_clear_all(ptr::addr_of_mut!((*su).banned), 0, d.hashes);
     }
 }
 /// For the 'spellsuggest' "double" method: add sound-alike scores for the suggestions
 /// found by changing the word.
 pub(super) unsafe fn score_comp_sal(h: &ListHost, su: *mut SugInfo) {
     unsafe {
+        let d = dict(h);
         let mut badsound = [0u8; MAXWLEN];
         let sga = ptr::addr_of_mut!((*su).sga);
-        (h.ga_grow)(sga, (*su).ga.len);
+        garray::reovim_ga_grow((*d.values).array, sga, (*su).ga.len);
         // Use the sound-folding of the first language that supports it.
         let slang = first_sal_lang(h);
         if slang.is_null() {
             return;
         }
         // soundfold the bad word
-        (h.soundfold)(slang, (*su).fbadword.as_ptr(), true, badsound.as_mut_ptr());
+        phonetic::reovim_spell_phonetic_fold(
+            slang,
+            (*su).fbadword.as_mut_ptr(),
+            true,
+            badsound.as_mut_ptr(),
+            d,
+        );
         for i in 0..(*su).ga.len.max(0) as usize {
             let stp = (*su).ga.data.cast::<Suggest>().add(i);
             // Case-fold the suggested word, sound-fold it and compute the sound-alike score.
@@ -451,7 +524,7 @@ pub(super) unsafe fn score_comp_sal(h: &ListHost, su: *mut SugInfo) {
             if score < SCORE_MAXMAX {
                 // Add the suggestion.
                 let sstp = (*sga).data.cast::<Suggest>().add((*sga).len as usize);
-                (*sstp).word = (h.memdupz)((*stp).word, strlen((*stp).word));
+                (*sstp).word = allocation::xmemdupz((*stp).word.cast(), strlen((*stp).word));
                 (*sstp).wordlen = (*stp).wordlen;
                 (*sstp).score = score;
                 (*sstp).altscore = 0;
@@ -465,6 +538,8 @@ pub(super) unsafe fn score_comp_sal(h: &ListHost, su: *mut SugInfo) {
 /// list, alternating between them.
 pub(super) unsafe fn score_combine(h: &ListHost, su: *mut SugInfo) {
     unsafe {
+        let d = dict(h);
+        let array = (*d.values).array;
         let mut badsound = [0u8; MAXWLEN];
         let ga_p = ptr::addr_of_mut!((*su).ga);
         let sga_p = ptr::addr_of_mut!((*su).sga);
@@ -477,7 +552,13 @@ pub(super) unsafe fn score_combine(h: &ListHost, su: *mut SugInfo) {
             return;
         }
         // soundfold the bad word
-        (h.soundfold)(slang, (*su).fbadword.as_ptr(), true, badsound.as_mut_ptr());
+        phonetic::reovim_spell_phonetic_fold(
+            slang,
+            (*su).fbadword.as_mut_ptr(),
+            true,
+            badsound.as_mut_ptr(),
+            d,
+        );
         for i in 0..(*ga_p).len.max(0) as usize {
             let stp = (*ga_p).data.cast::<Suggest>().add(i);
             (*stp).altscore = sal_score(h, stp, su, slang, badsound.as_ptr());
@@ -509,8 +590,8 @@ pub(super) unsafe fn score_combine(h: &ListHost, su: *mut SugInfo) {
         cleanup(h, sga_p, (*su).maxscore, (*su).maxcount);
 
         let mut ga = mem::zeroed::<GArray>();
-        (h.ga_init)(&mut ga, mem::size_of::<SugInfo>() as i32, 1);
-        (h.ga_grow)(&mut ga, (*ga_p).len + (*sga_p).len);
+        garray::reovim_ga_init(array, &mut ga, mem::size_of::<SugInfo>() as i32, 1);
+        garray::reovim_ga_grow(array, &mut ga, (*ga_p).len + (*sga_p).len);
         let stp: *mut Suggest = ga.data.cast();
         let mut i = 0;
         while i < (*ga_p).len || i < (*sga_p).len {
@@ -525,7 +606,7 @@ pub(super) unsafe fn score_combine(h: &ListHost, su: *mut SugInfo) {
                             == CStr::from_ptr(item.word.cast())
                     });
                     if known {
-                        (h.free)(item.word.cast());
+                        allocation::xfree(item.word.cast());
                     } else {
                         *stp.add(ga.len as usize) = item;
                         ga.len += 1;
@@ -534,13 +615,13 @@ pub(super) unsafe fn score_combine(h: &ListHost, su: *mut SugInfo) {
             }
             i += 1;
         }
-        (h.ga_clear)(ga_p);
-        (h.ga_clear)(sga_p);
+        garray::reovim_ga_clear(array, ga_p);
+        garray::reovim_ga_clear(array, sga_p);
 
         // Truncate the list to the number of suggestions that will be displayed.
         if ga.len > (*su).maxcount {
             for i in (*su).maxcount..ga.len {
-                (h.free)((*stp.add(i as usize)).word.cast());
+                allocation::xfree((*stp.add(i as usize)).word.cast());
             }
             ga.len = (*su).maxcount;
         }
@@ -548,15 +629,15 @@ pub(super) unsafe fn score_combine(h: &ListHost, su: *mut SugInfo) {
     }
 }
 /// Push a copy of the search state one level deeper, starting over at the first byte.
-pub(super) unsafe fn go_deeper(h: &ListHost, stack: *mut u8, depth: i32, score_add: i32) {
+pub(super) unsafe fn go_deeper(stack: *mut u8, depth: i32, score_add: i32) {
     unsafe {
-        let from = stack.add(depth as usize * h.ts_size);
-        let to = from.add(h.ts_size);
-        ptr::copy_nonoverlapping(from, to, h.ts_size);
-        *to.cast::<i32>() = STATE_START;
-        *to.add(h.ts_score).cast::<i32>() = *from.add(h.ts_score).cast::<i32>() + score_add;
-        *to.add(h.ts_curi).cast::<i16>() = 1; // start just after length byte
-        *to.add(h.ts_flags) = 0;
+        let from = stack.cast::<TryState>().add(depth as usize);
+        let to = from.add(1);
+        *to = *from;
+        (*to).state = STATE_START;
+        (*to).score = (*from).score + score_add;
+        (*to).curi = 1; // start just after length byte
+        (*to).flags = 0;
     }
 }
 
@@ -674,7 +755,7 @@ pub unsafe extern "C" fn reovim_spell_suglist_go_deeper(
     stack: *mut u8,
     depth: i32,
     score_add: i32,
-    host: *const ListHost,
+    _host: *const ListHost,
 ) {
-    unsafe { go_deeper(&*host, stack, depth, score_add) }
+    unsafe { go_deeper(stack, depth, score_add) }
 }

@@ -130,7 +130,7 @@ unsafe fn native_host() -> SpellHost {
             language: chars.offsets[2],
             parse: crate::spell::language::reovim_spell_language_parse_direct,
             check: crate::spell::incoming::reovim_spell_lookup_check_direct,
-            no_spell: chars.no_spell,
+            no_spell: crate::spell::characters::no_spell_error,
             // LookupHost stores [HLF_SPB, HLF_SPC, HLF_SPR, HLF_SPL].
             attributes: [
                 HLF_COUNT,

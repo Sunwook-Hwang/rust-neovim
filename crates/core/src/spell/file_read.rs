@@ -15,16 +15,7 @@ use core::{ffi::c_void, mem, ptr};
 pub struct ReadHost {
     pub language: *const LanguageHost,
     pub verbose: *const i64,
-    pub open: unsafe extern "C" fn(*const u8, *const u8) -> *mut c_void,
-    pub short: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub triple: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub word: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub time: unsafe extern "C" fn(*mut c_void) -> i64,
-    pub string: unsafe extern "C" fn(*mut c_void, usize) -> *mut u8,
-    pub stack_begin: unsafe extern "C" fn(*mut u8) -> i32,
-    pub stack_end: unsafe extern "C" fn(i32),
-    pub error: unsafe extern "C-unwind" fn(i32, *const u8, *const u8),
-    pub reading: unsafe extern "C-unwind" fn(*const u8),
+    pub reading: unsafe extern "C-unwind" fn(bool, *const u8),
 }
 unsafe extern "C" {
     fn getc(fd: *mut c_void) -> i32;
@@ -39,6 +30,48 @@ unsafe extern "C" {
 const TRUNC: i32 = -1;
 const FORM: i32 = -2;
 const OTHER: i32 = -3;
+unsafe fn read_number(fd: *mut c_void, width: u32) -> i64 {
+    let mut value = 0u64;
+    for _ in 0..width {
+        let byte = unsafe { getc(fd) };
+        if byte < 0 {
+            return -1;
+        }
+        value = (value << 8) | u64::from(byte as u8);
+    }
+    value as i64
+}
+pub(super) unsafe fn get2c(fd: *mut c_void) -> i32 {
+    unsafe { read_number(fd, 2) as i32 }
+}
+pub(super) unsafe fn get3c(fd: *mut c_void) -> i32 {
+    unsafe { read_number(fd, 3) as i32 }
+}
+pub(super) unsafe fn get4c(fd: *mut c_void) -> i32 {
+    unsafe { read_number(fd, 4) as i32 }
+}
+pub(super) unsafe fn get8ctime(fd: *mut c_void) -> i64 {
+    unsafe { read_number(fd, 8) }
+}
+unsafe fn read_string(h: &ReadHost, fd: *mut c_void, len: usize) -> *mut u8 {
+    unsafe {
+        let buf = allocation::reovim_xmallocz(len, d(h).allocation).cast::<u8>();
+        for i in 0..len {
+            let byte = getc(fd);
+            if byte < 0 {
+                allocation::reovim_xfree(buf.cast(), d(h).allocation);
+                return ptr::null_mut();
+            }
+            *buf.add(i) = byte as u8;
+        }
+        buf
+    }
+}
+pub(super) unsafe fn close_file(fd: *mut c_void) {
+    unsafe {
+        fclose(fd);
+    }
+}
 unsafe fn d(h: &ReadHost) -> &dictionary::DictionaryHost {
     unsafe { &*(*h.language).dictionary }
 }
@@ -106,7 +139,7 @@ unsafe fn cnt_string(h: &ReadHost, fd: *mut c_void, n: i32, cnt: *mut i32) -> *m
         if value == 0 {
             return ptr::null_mut();
         }
-        let s = (h.string)(fd, value as i32 as usize);
+        let s = read_string(h, fd, value as i32 as usize);
         if s.is_null() {
             *cnt = OTHER;
         }
@@ -136,7 +169,11 @@ unsafe fn finish(h: &ReadHost, t: *mut Table) -> i32 {
                     || (*c.table).fold[i] != (*t).fold[i]
                     || (*c.table).capitals[i] != (*t).capitals[i]
                 {
-                    (h.error)(8, ptr::null(), ptr::null());
+                    crate::message::emsg(
+                        c"E763: Word characters differ between spell files"
+                            .as_ptr()
+                            .cast(),
+                    );
                     return 0;
                 }
             }
@@ -191,7 +228,7 @@ unsafe fn read_charflags(h: &ReadHost, fd: *mut c_void) -> i32 {
 }
 unsafe fn prefcond(h: &ReadHost, fd: *mut c_void, p: *mut Slang) -> i32 {
     unsafe {
-        let n = (h.short)(fd);
+        let n = get2c(fd);
         if n <= 0 {
             return FORM;
         }
@@ -224,7 +261,7 @@ unsafe fn prefcond(h: &ReadHost, fd: *mut c_void, p: *mut Slang) -> i32 {
 }
 unsafe fn rep(h: &ReadHost, fd: *mut c_void, g: *mut GArray, first: *mut i16) -> i32 {
     unsafe {
-        let n = (h.short)(fd);
+        let n = get2c(fd);
         if n < 0 {
             return TRUNC;
         }
@@ -314,7 +351,7 @@ unsafe fn sal(h: &ReadHost, fd: *mut c_void, slang: *mut Slang) -> i32 {
         if flags & 4 != 0 {
             (*slang).sl_rem_accents = true;
         }
-        let cnt = (h.short)(fd);
+        let cnt = get2c(fd);
         if cnt < 0 {
             return TRUNC;
         }
@@ -554,7 +591,7 @@ unsafe fn compound(h: &ReadHost, fd: *mut c_void, p: *mut Slang, len: i32) -> i3
             todo -= 1;
             (*p).sl_compoptions = c;
             let g = &mut (*p).sl_comppat;
-            c = (h.short)(fd);
+            c = get2c(fd);
             if c < 0 {
                 return TRUNC;
             }
@@ -698,7 +735,7 @@ unsafe fn map(h: &ReadHost, p: *mut Slang, input: *const u8) {
                 if (*item).key.is_null() || (*item).key == (*d(h).hashes).removed {
                     hashtab::reovim_hash_add_item_full(table, item, b, hash, d(h).hashes);
                 } else {
-                    (h.error)(9, ptr::null(), ptr::null());
+                    crate::message::emsg(c"E783: Duplicate char in MAP entry".as_ptr().cast());
                     free(h, b);
                 }
             }
@@ -707,7 +744,7 @@ unsafe fn map(h: &ReadHost, p: *mut Slang, input: *const u8) {
 }
 #[allow(clippy::too_many_arguments)]
 unsafe fn node(
-    h: &ReadHost,
+    _h: &ReadHost,
     fd: *mut c_void,
     byts: *mut u8,
     idxs: *mut i32,
@@ -744,7 +781,7 @@ unsafe fn node(
                     if prefix {
                         c = if c == 2 { getc(fd).wrapping_shl(24) } else { 0 };
                         c |= getc(fd);
-                        let z = (h.short)(fd);
+                        let z = get2c(fd);
                         if z >= conditions {
                             return FORM;
                         }
@@ -765,7 +802,7 @@ unsafe fn node(
                     *idxs.add(idx as usize) = c;
                     c = 0;
                 } else {
-                    let z = (h.triple)(fd);
+                    let z = get3c(fd);
                     if z < 0 || z >= max {
                         return FORM;
                     }
@@ -783,7 +820,7 @@ unsafe fn node(
                     *idxs.add(slot) &= !SHARED;
                 } else {
                     *idxs.add(slot) = idx;
-                    idx = node(h, fd, byts, idxs, max, idx, prefix, conditions, depth + 1);
+                    idx = node(_h, fd, byts, idxs, max, idx, prefix, conditions, depth + 1);
                     if idx < 0 {
                         break;
                     }
@@ -803,7 +840,7 @@ unsafe fn tree(
     conditions: i32,
 ) -> i32 {
     unsafe {
-        let n = (h.word)(fd);
+        let n = get4c(fd);
         if n < 0 {
             return TRUNC;
         }
@@ -831,12 +868,12 @@ unsafe fn tree(
         }
     }
 }
-unsafe fn error_result(h: &ReadHost, r: i32) -> bool {
+unsafe fn error_result(_h: &ReadHost, r: i32) -> bool {
     unsafe {
         if r == FORM {
-            (h.error)(6, ptr::null(), ptr::null());
+            crate::message::emsg(c"E759: Format error in spell file".as_ptr().cast());
         } else if r == TRUNC {
-            (h.error)(7, ptr::null(), ptr::null());
+            crate::message::emsg(c"E758: Truncated spell file".as_ptr().cast());
         }
         r != 0
     }
@@ -845,22 +882,32 @@ unsafe fn contents(h: &ReadHost, fd: *mut c_void, p: *mut Slang, name: *const u8
     unsafe {
         match magic(h, fd) {
             FORM | TRUNC => {
-                (h.error)(1, ptr::null(), ptr::null());
+                crate::message::semsg_bytes(b"E757: This does not look like a spell file");
                 return false;
             }
             OTHER => {
-                (h.error)(2, name, strerror(ferror(fd)));
+                crate::message::semsg_fmt(
+                    c"E5042: Failed to read spell file %s: %s".as_ptr().cast(),
+                    &[
+                        crate::message::FormatArg::Str(name),
+                        crate::message::FormatArg::Str(strerror(ferror(fd))),
+                    ],
+                );
                 return false;
             }
             _ => {}
         }
         let version = getc(fd);
         if version < 50 {
-            (h.error)(3, ptr::null(), ptr::null());
+            crate::message::emsg(c"E771: Old spell file, needs to be updated".as_ptr().cast());
             return false;
         }
         if version > 50 {
-            (h.error)(4, ptr::null(), ptr::null());
+            crate::message::emsg(
+                c"E772: Spell file is for newer version of Vim"
+                    .as_ptr()
+                    .cast(),
+            );
             return false;
         }
         loop {
@@ -869,7 +916,7 @@ unsafe fn contents(h: &ReadHost, fd: *mut c_void, p: *mut Slang, name: *const u8
                 break;
             }
             let flags = getc(fd);
-            let mut n = (h.word)(fd);
+            let mut n = get4c(fd);
             if n < 0 {
                 error_result(h, TRUNC);
                 return false;
@@ -878,7 +925,7 @@ unsafe fn contents(h: &ReadHost, fd: *mut c_void, p: *mut Slang, name: *const u8
                 15 => {
                     free(h, (*p).sl_info);
                     (*p).sl_info = ptr::null_mut();
-                    (*p).sl_info = (h.string)(fd, n as usize);
+                    (*p).sl_info = read_string(h, fd, n as usize);
                     if (*p).sl_info.is_null() {
                         return false;
                     }
@@ -887,7 +934,7 @@ unsafe fn contents(h: &ReadHost, fd: *mut c_void, p: *mut Slang, name: *const u8
                 0 => region(h, fd, p, n),
                 1 => read_charflags(h, fd),
                 2 => {
-                    (*p).sl_midword = (h.string)(fd, n as usize);
+                    (*p).sl_midword = read_string(h, fd, n as usize);
                     if (*p).sl_midword.is_null() {
                         return false;
                     }
@@ -904,7 +951,7 @@ unsafe fn contents(h: &ReadHost, fd: *mut c_void, p: *mut Slang, name: *const u8
                 5 => sal(h, fd, p),
                 6 => read_sofo(h, fd, p),
                 7 => {
-                    let s = (h.string)(fd, n as usize);
+                    let s = read_string(h, fd, n as usize);
                     if s.is_null() {
                         return false;
                     }
@@ -914,7 +961,7 @@ unsafe fn contents(h: &ReadHost, fd: *mut c_void, p: *mut Slang, name: *const u8
                 }
                 13 => words(h, fd, p, n),
                 11 => {
-                    (*p).sl_sugtime = (h.time)(fd);
+                    (*p).sl_sugtime = get8ctime(fd);
                     0
                 }
                 14 => {
@@ -931,7 +978,7 @@ unsafe fn contents(h: &ReadHost, fd: *mut c_void, p: *mut Slang, name: *const u8
                     0
                 }
                 9 => {
-                    (*p).sl_syllable = (h.string)(fd, n as usize);
+                    (*p).sl_syllable = read_string(h, fd, n as usize);
                     if (*p).sl_syllable.is_null()
                         || dictionary::reovim_spell_dictionary_syllable_init(p, d(h)) != 1
                     {
@@ -941,7 +988,9 @@ unsafe fn contents(h: &ReadHost, fd: *mut c_void, p: *mut Slang, name: *const u8
                 }
                 _ => {
                     if flags & 1 != 0 {
-                        (h.error)(5, ptr::null(), ptr::null());
+                        crate::message::emsg(
+                            c"E770: Unsupported section in spell file".as_ptr().cast(),
+                        );
                         return false;
                     }
                     while n > 0 {
@@ -1002,30 +1051,34 @@ unsafe fn load(
     silent: bool,
 ) -> *mut Slang {
     unsafe {
-        let fd = (h.open)(name, c"r".as_ptr().cast());
+        let fd = crate::filesystem::reovim_os_fopen(name, c"r".as_ptr().cast());
         let mut p = ptr::null_mut();
-        let mut stack = None;
+        let mut stack = false;
         let ok = if fd.is_null() {
             if !silent {
-                (h.error)(0, name, ptr::null());
+                crate::message::semsg_fmt(
+                    c"E484: Can't open file %s".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str(name)],
+                );
             } else if *h.verbose > 2 {
-                (h.error)(10, name, ptr::null());
+                (h.reading)(true, name);
             }
             false
         } else {
             if *h.verbose > 2 {
-                (h.reading)(name);
+                (h.reading)(false, name);
             }
             p = if old.is_null() {
                 let q = dictionary::reovim_spell_dictionary_alloc(lang, d(h));
                 (*q).sl_fname = allocation::reovim_xstrdup(name, d(h).allocation);
                 (*q).sl_add =
-                    !strstr(((*h.language).tail)(name), c".add.spl".as_ptr().cast()).is_null();
+                    !strstr(crate::paths::path_tail(name), c".add.spl".as_ptr().cast()).is_null();
                 q
             } else {
                 old
             };
-            stack = Some((h.stack_begin)(name));
+            crate::runtime::reovim_estack_push(9, name, 0);
+            stack = true;
             contents(h, fd, p, name)
         };
         if ok {
@@ -1045,8 +1098,8 @@ unsafe fn load(
         if !fd.is_null() {
             fclose(fd);
         }
-        if let Some(saved) = stack {
-            (h.stack_end)(saved);
+        if stack {
+            crate::runtime::reovim_estack_pop();
         }
         p
     }
@@ -1096,15 +1149,6 @@ crate::foundations::layout!(
     ReadHost {
         language,
         verbose,
-        open,
-        short,
-        triple,
-        word,
-        time,
-        string,
-        stack_begin,
-        stack_end,
-        error,
         reading
     }
 );

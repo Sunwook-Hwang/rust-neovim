@@ -37,10 +37,8 @@ pub struct InputHost {
     pub interrupted: i32,
     pub read: unsafe extern "C" fn(*mut u8, i32, *mut c_void) -> *mut u8,
     pub close: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub open: unsafe extern "C" fn(*const u8, *const u8) -> *mut c_void,
     pub stdin_fd: unsafe extern "C" fn() -> i32,
     pub fdopen: unsafe extern "C" fn(i32, *const u8) -> *mut c_void,
-    pub open_error: unsafe extern "C" fn(*const u8),
 }
 unsafe fn grow(s: *mut State, n: usize, h: &InputHost) -> *mut u8 {
     unsafe {
@@ -49,7 +47,7 @@ unsafe fn grow(s: *mut State, n: usize, h: &InputHost) -> *mut u8 {
             (*s).growing = ((*(*h.ownership).values).malloc)((*s).length + 1).cast();
             (*s).capacity = (*s).length;
         } else if (*s).length > (*s).capacity {
-            (*s).growing = ((*h.ownership).reallocate)((*s).growing.cast(), (*s).length + 1).cast();
+            (*s).growing = crate::allocation::xrealloc((*s).growing.cast(), (*s).length + 1).cast();
             (*s).capacity = (*s).length;
         }
         (*s).growing
@@ -182,7 +180,7 @@ unsafe fn file(s: *mut State, h: &InputHost) -> i32 {
                 }
                 (*s).capacity = (2 * (*s).capacity).min(h.max_line);
                 (*s).growing =
-                    ((*h.ownership).reallocate)((*s).growing.cast(), (*s).capacity).cast();
+                    crate::allocation::xrealloc((*s).growing.cast(), (*s).capacity).cast();
             }
             if discard {
                 loop {
@@ -283,10 +281,13 @@ unsafe fn setup(
             (*s).file = if *path == b'-' && *path.add(1) == 0 {
                 (h.fdopen)((h.stdin_fd)(), c"r".as_ptr().cast())
             } else {
-                (h.open)(path, c"r".as_ptr().cast())
+                crate::filesystem::reovim_os_fopen(path, c"r".as_ptr().cast())
             };
             if (*s).file.is_null() {
-                (h.open_error)(path);
+                crate::message::semsg_fmt(
+                    c"E40: Can't open errorfile %s".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str(path)],
+                );
                 return 0;
             }
         }
@@ -374,10 +375,8 @@ pub unsafe extern "C" fn reovim_qf_input_layout(out: *mut usize, capacity: usize
         core::mem::offset_of!(InputHost, interrupted),
         core::mem::offset_of!(InputHost, read),
         core::mem::offset_of!(InputHost, close),
-        core::mem::offset_of!(InputHost, open),
         core::mem::offset_of!(InputHost, stdin_fd),
         core::mem::offset_of!(InputHost, fdopen),
-        core::mem::offset_of!(InputHost, open_error),
     ];
     if capacity >= v.len() {
         unsafe {

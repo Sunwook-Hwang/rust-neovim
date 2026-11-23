@@ -18,27 +18,15 @@ static mut CACHE: Cache = Cache {
     matches: ptr::null_mut(),
     flags: 0,
 };
+pub(super) unsafe fn free_cache(options: *const crate::options::OptionHost) {
+    unsafe {
+        ((*options).free_wild)(CACHE.count, CACHE.matches);
+        CACHE.count = 0;
+    }
+}
 #[repr(C)]
 pub struct ControllerHost {
     pub jump: *const JumpHost,
-    pub find: unsafe extern "C" fn(
-        *mut u8,
-        *mut i32,
-        *mut *mut *mut u8,
-        i32,
-        i32,
-        *mut u8,
-        *mut c_void,
-        *const super::search::SearchControllerHost,
-    ) -> i32,
-    pub jump_to: unsafe extern "C" fn(*const u8, i32, bool, *mut c_void, *const JumpHost) -> i32,
-    pub prompt: unsafe extern "C" fn(
-        *mut u8,
-        i32,
-        bool,
-        *mut bool,
-        *const crate::input::prompt::PromptHost,
-    ) -> i32,
     pub marks: *const MarkHost,
     pub cache: *mut Cache,
     pub stack_enabled: *const i32,
@@ -48,12 +36,10 @@ pub struct ControllerHost {
     pub warning_highlight: i32,
     pub exit_free: bool,
     pub errors: [*const u8; 8],
-    pub formatted: unsafe extern "C" fn(i32, *const u8),
-    pub count_message: unsafe extern "C" fn(i32, i32, bool, bool),
-    pub swap_message: unsafe extern "C" fn(*const u8) -> usize,
 }
 unsafe extern "C" {
     fn strcmp(a: *const u8, b: *const u8) -> i32;
+    fn snprintf(out: *mut u8, size: usize, format: *const u8, ...) -> i32;
 }
 #[inline]
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
@@ -62,7 +48,87 @@ unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
 unsafe fn error(h: &ControllerHost, id: usize) {
     unsafe {
         let d = &*(*h.jump).display;
-        crate::message::reovim_emsg((d.translate)(h.errors[id]), (*d.results).message);
+        crate::message::reovim_emsg(
+            super::display::translate(d, h.errors[id]),
+            (*d.results).message,
+        );
+    }
+}
+unsafe fn formatted(m: *const crate::message::Host, code: i32, name: *const u8) {
+    unsafe {
+        let arg = if name.is_null() {
+            c"[NULL]".as_ptr().cast()
+        } else {
+            name
+        };
+        if code == 0 || code == 1 {
+            if crate::message::reovim_emsg_not_now(m) != 0 {
+                return;
+            }
+            let raw = if code == 0 {
+                c"E426: Tag not found: %s".as_ptr().cast()
+            } else {
+                c"E429: File \"%s\" does not exist".as_ptr().cast()
+            };
+            let fmt = ((*(*m).prompt_input).translate)(raw);
+            snprintf((*m).error_buffer, (*m).io_capacity, fmt, arg);
+            crate::message::reovim_semsg(m);
+        } else {
+            let fmt =
+                ((*(*m).prompt_input).translate)(c"File \"%s\" does not exist".as_ptr().cast());
+            snprintf((*m).io_buffer, (*m).io_capacity, fmt, arg);
+            crate::message::reovim_smsg(0, m);
+        }
+    }
+}
+unsafe fn count_message(
+    d: &super::display::DisplayHost,
+    m: *const crate::message::Host,
+    current: i32,
+    count: i32,
+    more: bool,
+    ic: bool,
+) {
+    unsafe {
+        let cap = (*m).io_capacity;
+        let fmt = super::display::translate(d, c"tag %d of %d%s".as_ptr().cast());
+        let suffix = if more {
+            super::display::translate(d, c" or more".as_ptr().cast())
+        } else {
+            c"".as_ptr().cast()
+        };
+        snprintf(d.io, cap, fmt, current, count, suffix);
+        if ic {
+            crate::text::reovim_text_strlcat(
+                d.io,
+                super::display::translate(d, c"  Using tag with different case!".as_ptr().cast()),
+                cap,
+            );
+        }
+    }
+}
+unsafe fn swap_message(
+    d: &super::display::DisplayHost,
+    m: *const crate::message::Host,
+    name: *const u8,
+) -> usize {
+    unsafe {
+        let cap = (*m).io_capacity;
+        if cap == 0 {
+            return 0;
+        }
+        let arg = if name.is_null() {
+            c"[NULL]".as_ptr().cast()
+        } else {
+            name
+        };
+        let n = snprintf(d.io, cap, c":ta %s\r".as_ptr().cast(), arg);
+        if n < 0 {
+            *d.io = 0;
+            0
+        } else {
+            (n as usize).min(cap - 1)
+        }
     }
 }
 unsafe fn duplicate(h: &ControllerHost, text: *const u8) -> *mut u8 {
@@ -377,7 +443,7 @@ unsafe fn run(
                     (*cache).flags |= if !use_function { 256 } else { 0 };
                     let mut new_count = MaybeUninit::<i32>::uninit();
                     let mut new_matches = MaybeUninit::<*mut *mut u8>::uninit();
-                    let found = (h.find)(
+                    let found = super::search::reovim_tag_find(
                         name,
                         new_count.as_mut_ptr(),
                         new_matches.as_mut_ptr(),
@@ -427,7 +493,7 @@ unsafe fn run(
                 }
                 if (*cache).count <= 0 {
                     if verbose {
-                        (h.formatted)(0, name);
+                        formatted(message, 0, name);
                     }
                     *w.tag_preview = 0;
                 } else {
@@ -458,7 +524,7 @@ unsafe fn run(
                         current = 0;
                     }
                     if choose {
-                        let n = (h.prompt)(
+                        let n = crate::input::prompt::reovim_prompt_for_input(
                             ptr::null_mut(),
                             0,
                             false,
@@ -510,11 +576,13 @@ unsafe fn run(
                         (*d.preview.cast_mut()).number = number;
                     }
                     if !(*j.nofile).is_null() && error_match != current {
-                        (h.formatted)(2, *j.nofile);
+                        formatted(message, 2, *j.nofile);
                     }
                     let ic = *(*(*cache).matches.add(current as usize)) & 4 != 0;
                     if !matches!(kind, 1 | 7 | 9) && ((*cache).count > 1 || ic) && !skip_message {
-                        (h.count_message)(
+                        count_message(
+                            d,
+                            message,
                             current + 1,
                             (*cache).count,
                             (*cache).maximum != i32::MAX,
@@ -534,14 +602,14 @@ unsafe fn run(
                             crate::message::reovim_msg_delay(1007, true, message);
                         }
                     }
-                    let n = (h.swap_message)(name);
+                    let n = swap_message(d, message, name);
                     crate::value::expression::evaluator::reovim_set_vim_var_string(
                         f.evaluator,
                         h.swap_variable,
                         d.io,
                         n as isize,
                     );
-                    let status = (h.jump_to)(
+                    let status = super::jump::reovim_tag_jump(
                         *(*cache).matches.add(current as usize),
                         force,
                         true,
@@ -571,7 +639,7 @@ unsafe fn run(
                             }
                             continue;
                         }
-                        (h.formatted)(1, *j.nofile);
+                        formatted(message, 1, *j.nofile);
                     } else if use_stack && index > *field::<i32>(*w.current_win, f.window_length) {
                         index = *field::<i32>(*w.current_win, f.window_index);
                     }
@@ -611,9 +679,6 @@ crate::foundations::layout!(
     },
     ControllerHost {
         jump,
-        find,
-        jump_to,
-        prompt,
         marks,
         cache,
         stack_enabled,
@@ -622,9 +687,6 @@ crate::foundations::layout!(
         swap_variable,
         warning_highlight,
         exit_free,
-        errors,
-        formatted,
-        count_message,
-        swap_message
+        errors
     }
 );

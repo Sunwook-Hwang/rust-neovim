@@ -30,9 +30,6 @@ pub struct DictionaryHost {
     pub first_buffer: *mut *mut c_void,
     pub first_window: *mut *mut c_void,
     pub offsets: [usize; 3],
-    pub remove: unsafe extern "C" fn(*const u8) -> i32,
-    pub parse: unsafe extern "C-unwind" fn(*mut c_void) -> *mut u8,
-    pub open_error: unsafe extern "C" fn(),
 }
 // Reuse the first scalar only within this live cluster; never cache option state.
 unsafe fn character_length(h: &CharacterHost, p: *const u8) -> (i32, usize) {
@@ -474,7 +471,14 @@ unsafe fn open_buffer(h: &DictionaryHost) -> *mut c_void {
         *field::<bool>(b, h.spell_offset) = true;
         *field::<i32>(b, h.swap_offset) = 1;
         if lifecycle::reovim_storage_open(b, h.memory) == 0 {
-            (h.open_error)();
+            crate::logging::log_cstr(
+                4,
+                ptr::null(),
+                c"open_buffer",
+                line!(),
+                true,
+                c"Error opening a new memline",
+            );
         }
         lifecycle::reovim_storage_open_file(b, h.memory);
         b
@@ -504,9 +508,9 @@ unsafe fn delete_wordlist(h: &DictionaryHost) {
             return;
         }
         let mut file = [0; 4096];
-        (h.remove)(*h.wordlist);
+        crate::filesystem::operations::reovim_os_remove(*h.wordlist);
         wordlist_filename(h, file.as_mut_ptr());
-        (h.remove)(file.as_ptr());
+        crate::filesystem::operations::reovim_os_remove(file.as_ptr());
         free_slot(h, h.wordlist);
     }
 }
@@ -536,7 +540,7 @@ unsafe fn reload(h: &DictionaryHost) {
         while !w.is_null() {
             let s = characters::syntax(c, w);
             if **field::<*const u8>(s, c.offsets[2]) != 0 && *field::<i32>(w, c.offsets[1]) != 0 {
-                (h.parse)(w);
+                super::language::reovim_spell_language_parse_direct(w);
                 break;
             }
             w = *field(w, h.offsets[2]);
@@ -587,9 +591,6 @@ crate::foundations::layout!(
         replacement,
         first_buffer,
         first_window,
-        offsets,
-        remove,
-        parse,
-        open_error
+        offsets
     }
 );

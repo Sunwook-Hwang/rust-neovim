@@ -27,9 +27,35 @@ pub struct Pattern {
 #[repr(C)]
 pub struct TagHost {
     pub regex: *const RegexHost,
+    pub options: *const crate::options::OptionHost,
     pub length: *const i64,
-    pub magic: unsafe extern "C" fn() -> bool,
-    pub compose: unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool,
+}
+#[inline]
+unsafe fn cluster_len(h: &TagHost, p: *const u8) -> i32 {
+    unsafe {
+        if *p == 0 {
+            return 0;
+        }
+        if *p < 0x80 && *p.add(1) < 0x80 {
+            return 1;
+        }
+        let r = &*h.regex;
+        let arabic = *r.arabic_shape != 0 && *r.terminal_bidi == 0;
+        crate::grapheme::cluster_from_length_with::<false>(
+            p,
+            usize::MAX,
+            crate::utf8::byte_length(p, usize::MAX),
+            |first, second, state| {
+                crate::grapheme::reovim_composinglike(
+                    first,
+                    second,
+                    state,
+                    r.grapheme_break,
+                    arabic,
+                )
+            },
+        )
+    }
 }
 unsafe extern "C" {
     fn strstr(text: *const u8, needle: *const u8) -> *mut u8;
@@ -151,9 +177,7 @@ unsafe fn parse_match(h: &TagHost, mut line: *mut u8, t: *mut Pointers) -> i32 {
             let separator = *p;
             p = p.add(1);
             if separator == b'\t' {
-                while (*p).is_ascii_alphabetic()
-                    || crate::grapheme::reovim_utfc_ptr2len(p, h.compose) > 1
-                {
+                while (*p).is_ascii_alphabetic() || cluster_len(h, p) > 1 {
                     if prefix(p, b"kind:") {
                         (*t).kind = p.add(5);
                     } else if prefix(p, b"user_data:") {
@@ -174,21 +198,21 @@ unsafe fn parse_match(h: &TagHost, mut line: *mut u8, t: *mut Pointers) -> i32 {
                     if tab.is_null() {
                         break;
                     }
-                    p = tab.add(crate::grapheme::reovim_utfc_ptr2len(tab, h.compose) as usize);
+                    p = tab.add(cluster_len(h, tab) as usize);
                 }
             }
         }
         if !(*t).kind.is_null() {
             p = (*t).kind;
             while *p != 0 && !matches!(*p, b'\t' | b'\r' | b'\n') {
-                p = p.add(crate::grapheme::reovim_utfc_ptr2len(p, h.compose) as usize);
+                p = p.add(cluster_len(h, p) as usize);
             }
             (*t).kind_end = p;
         }
         if !(*t).user_data.is_null() {
             p = (*t).user_data;
             while *p != 0 && !matches!(*p, b'\t' | b'\r' | b'\n') {
-                p = p.add(crate::grapheme::reovim_utfc_ptr2len(p, h.compose) as usize);
+                p = p.add(cluster_len(h, p) as usize);
             }
             (*t).user_data_end = p;
         }
@@ -245,7 +269,7 @@ unsafe fn prepare(h: &TagHost, p: *mut Pattern, has_regex: bool) {
                 (*p).head_len = 0;
                 while *(*p).head.offset((*p).head_len as isize) != 0 {
                     // Keep the original repeated magic query: it is a Native option accessor.
-                    let magic = (h.magic)();
+                    let magic = crate::options::reovim_magic_isset(h.options);
                     let byte = *(*p).head.offset((*p).head_len as isize);
                     if matches!(byte, b'\\' | b'$')
                         || magic && matches!(byte, b'.' | b'[' | b'~' | b'*')
@@ -260,7 +284,11 @@ unsafe fn prepare(h: &TagHost, p: *mut Pattern, has_regex: bool) {
             }
         }
         (*p).matched.prog = if has_regex {
-            crate::regex::reovim_vim_regcomp((*p).pattern, i32::from((h.magic)()), h.regex)
+            crate::regex::reovim_vim_regcomp(
+                (*p).pattern,
+                i32::from(crate::options::reovim_magic_isset(h.options)),
+                h.regex,
+            )
         } else {
             ptr::null_mut()
         };
@@ -320,9 +348,8 @@ crate::foundations::layout!(
     },
     TagHost {
         regex,
-        length,
-        magic,
-        compose
+        options,
+        length
     }
 );
 

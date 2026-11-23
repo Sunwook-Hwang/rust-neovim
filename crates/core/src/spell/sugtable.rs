@@ -12,10 +12,8 @@ const FAIL: i32 = 0;
 #[repr(C)]
 pub struct SugTableHost {
     pub affix: *const AffixHost,
-    pub open_spellbuf: unsafe extern "C" fn() -> *mut c_void,
     /// Append a line to the word-number buffer; returns true on failure.
     pub append: unsafe extern "C-unwind" fn(*mut c_void, i32, *mut u8, i32) -> bool,
-    pub breakcheck: unsafe extern "C" fn(),
     pub spellbuf: usize,
 }
 /// Store in `idxs` the number of words below each node of the compressed tree `byts`.
@@ -36,7 +34,7 @@ pub(super) unsafe fn count_words(h: &SugTableHost, byts: *const u8, byts_len: i3
                     wordcount[d - 1] += wordcount[d];
                 }
                 depth -= 1;
-                (h.breakcheck)();
+                crate::input::os::reovim_fast_breakcheck(crate::runtime::os_input_host());
             } else {
                 // Do one more byte at this node.
                 let mut n = arridx[d] + curi[d];
@@ -127,7 +125,6 @@ unsafe fn fill(
     gap: *mut GArray,
 ) -> i32 {
     unsafe {
-        let a = &*h.affix;
         let mut wordnr = startwordnr;
         let mut p = node;
         while !p.is_null() {
@@ -136,7 +133,7 @@ unsafe fn fill(
                 let mut prev_nr = 0i32;
                 let mut np = p;
                 while !np.is_null() && (*np).byte == 0 {
-                    (a.ga_grow)(gap, 10);
+                    crate::garray::ga_grow(gap, 10);
                     let mut nr = (i32::from((*np).flags) << 16)
                         .wrapping_add(i32::from((*np).region) & 0xffff);
                     // Compute the offset from the previous nr and store the offset in bytes.
@@ -174,8 +171,10 @@ unsafe fn fill(
 pub(super) unsafe fn make_table(h: &SugTableHost, spin: *mut c_void) -> i32 {
     unsafe {
         let t = &*(*h.affix).tree;
+        let dict = (*(*t.read).language).dictionary;
         // Allocate a buffer, use a growarray to collect the offsets of one word.
-        *at::<*mut c_void>(spin, h.spellbuf) = (h.open_spellbuf)();
+        *at::<*mut c_void>(spin, h.spellbuf) =
+            super::dictionary::reovim_spell_dictionary_open(dict);
         let mut ga = GArray {
             len: 0,
             maxlen: 0,

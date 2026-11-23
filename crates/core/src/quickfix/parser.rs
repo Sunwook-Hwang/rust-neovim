@@ -41,8 +41,36 @@ pub struct ParserHost {
     pub backslash_filename: bool,
     pub compile_flags: i32,
     pub command_size: usize,
-    pub error: unsafe extern "C" fn(i32, i32),
-    pub exists: unsafe extern "C" fn(*const u8) -> bool,
+}
+unsafe fn parser_error(code: i32, c: i32) {
+    let (prefix, suffix): (&[u8], &[u8]) = match code {
+        372 => (b"E372: Too many %", b" in format string"),
+        373 => (b"E373: Unexpected %", b" in format string"),
+        374 => {
+            unsafe { crate::message::emsg(c"E374: Missing ] in format string".as_ptr().cast()) };
+            return;
+        }
+        375 => (b"E375: Unsupported %", b" in format string"),
+        376 => (b"E376: Invalid %", b" in format string prefix"),
+        377 => (b"E377: Invalid %", b" in format string"),
+        378 => {
+            unsafe {
+                crate::message::emsg(c"E378: 'errorformat' contains no pattern".as_ptr().cast())
+            };
+            return;
+        }
+        _ => return,
+    };
+    let mut buf = [0u8; 64];
+    let mut len = prefix.len();
+    buf[..len].copy_from_slice(prefix);
+    buf[len] = c as u8;
+    len += 1;
+    buf[len..len + suffix.len()].copy_from_slice(suffix);
+    len += suffix.len();
+    unsafe {
+        crate::message::semsg_bytes(&buf[..len]);
+    }
 }
 const CODES: &[u8; 14] = b"fbnlecktmrpvso";
 const PATTERNS: [&[u8]; 14] = [
@@ -86,13 +114,13 @@ unsafe fn specifier(
     unsafe {
         let idx = index as usize;
         if (*info).captures[idx] != 0 {
-            (h.error)(372, i32::from(*input));
+            parser_error(372, i32::from(*input));
             return ptr::null_mut();
         }
         if (index != 0 && index < 9 && b"DXOPQ".contains(&((*info).prefix as u8)))
             || (index == 9 && !b"OPQ".contains(&((*info).prefix as u8)))
         {
-            (h.error)(373, i32::from(*input));
+            parser_error(373, i32::from(*input));
             return ptr::null_mut();
         }
         (*info).captures[idx] = round.wrapping_add(1) as i8;
@@ -116,7 +144,7 @@ unsafe fn specifier(
     }
 }
 unsafe fn scanf(
-    h: &ParserHost,
+    _h: &ParserHost,
     slot: *mut *const u8,
     base: *const u8,
     len: i32,
@@ -148,7 +176,7 @@ unsafe fn scanf(
                         }
                     }
                     if p == end {
-                        (h.error)(374, 0);
+                        parser_error(374, 0);
                         return ptr::null_mut();
                     }
                 }
@@ -159,14 +187,14 @@ unsafe fn scanf(
             }
             output = write(output, b"\\+");
         } else {
-            (h.error)(375, i32::from(*p));
+            parser_error(375, i32::from(*p));
             return ptr::null_mut();
         }
         *slot = p;
         output
     }
 }
-unsafe fn prefix(h: &ParserHost, mut p: *const u8, info: *mut Format) -> *const u8 {
+unsafe fn prefix(_h: &ParserHost, mut p: *const u8, info: *mut Format) -> *const u8 {
     unsafe {
         if matches!(*p, b'+' | b'-') {
             (*info).flags = *p as i8;
@@ -175,7 +203,7 @@ unsafe fn prefix(h: &ParserHost, mut p: *const u8, info: *mut Format) -> *const 
         if b"DXAEWINCZGOPQ".contains(&*p) {
             (*info).prefix = *p as i8;
         } else {
-            (h.error)(376, i32::from(*p));
+            parser_error(376, i32::from(*p));
             return ptr::null();
         }
         p
@@ -223,7 +251,7 @@ unsafe fn compile_pattern(
                         return 0;
                     }
                 } else {
-                    (h.error)(377, i32::from(*p));
+                    parser_error(377, i32::from(*p));
                     return 0;
                 }
             } else {
@@ -327,7 +355,7 @@ unsafe fn parse(h: &ParserHost, mut input: *mut u8) -> *mut Format {
         }
         // The empty-pattern error only applies to an initially empty option, not parse failures.
         if last.is_null() {
-            (h.error)(378, 0);
+            parser_error(378, 0);
         }
         (v.free)(buffer.cast());
         first
@@ -406,18 +434,16 @@ crate::foundations::layout!(
         start,
         backslash_filename,
         compile_flags,
-        command_size,
-        error,
-        exists
+        command_size
     }
 );
 unsafe extern "C" {
     fn atol(input: *const u8) -> core::ffi::c_long;
 }
-unsafe fn copy_message(h: &ParserHost, input: *const u8, len: usize, f: *mut Fields) -> i32 {
+unsafe fn copy_message(_h: &ParserHost, input: *const u8, len: usize, f: *mut Fields) -> i32 {
     unsafe {
         if len >= (*f).message_capacity {
-            (*f).message = ((*h.ownership).reallocate)((*f).message.cast(), len + 1).cast();
+            (*f).message = crate::allocation::xrealloc((*f).message.cast(), len + 1).cast();
             (*f).message_capacity = len + 1;
         }
         unsafe extern "C" {
@@ -460,7 +486,9 @@ unsafe fn field(
                     ptr::null(),
                 );
                 *end = c;
-                if b"OPQ".contains(&(prefix as u8)) && !(h.exists)((*f).filename) {
+                if b"OPQ".contains(&(prefix as u8))
+                    && !crate::filesystem::reovim_os_path_exists((*f).filename)
+                {
                     return 0;
                 }
             }

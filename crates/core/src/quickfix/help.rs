@@ -21,8 +21,6 @@ pub struct HelpSearchHost {
     pub flags: [i32; 2],
     pub cpo: *mut *mut u8,
     pub cpo_option: i32,
-    pub compare: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
-    pub no_match: unsafe extern "C" fn(*const u8),
 }
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
@@ -123,9 +121,11 @@ unsafe fn directory(
                 let name = *names.add(i as usize);
                 let tail = name.add(string_len(name) - 3);
                 if !lang.is_null()
-                    && (h.compare)(lang, tail, 2) != 0
-                    && !((h.compare)(lang, c"en".as_ptr().cast(), 2) == 0
-                        && (h.compare)(c"txt".as_ptr().cast(), tail, 3) == 0)
+                    && crate::text::reovim_text_ascii_compare(lang, tail, 2) != 0
+                    && !(crate::text::reovim_text_ascii_compare(lang, c"en".as_ptr().cast(), 2)
+                        == 0
+                        && crate::text::reovim_text_ascii_compare(c"txt".as_ptr().cast(), tail, 3)
+                            == 0)
                 {
                     continue;
                 }
@@ -241,7 +241,10 @@ unsafe fn execute(h: &HelpSearchHost, e: *mut Exarg) {
         if !super::reovim_qf_list_empty(super::reovim_qf_current_list(s)) {
             jump::reovim_qf_jump(s, 0, 0, 0, (*h.intake).jumps);
         } else {
-            (h.no_match)((*e).arg);
+            crate::message::semsg_fmt(
+                c"E480: No match: %s".as_ptr().cast(),
+                &[crate::message::FormatArg::Str((*e).arg)],
+            );
         }
         super::reovim_qf_decrement_busy(owner);
         if (*e).cmdidx == h.ids[1] {
@@ -281,8 +284,6 @@ pub unsafe extern "C" fn reovim_qf_help_layout(out: *mut usize, capacity: usize)
         mem::offset_of!(HelpSearchHost, flags),
         mem::offset_of!(HelpSearchHost, cpo),
         mem::offset_of!(HelpSearchHost, cpo_option),
-        mem::offset_of!(HelpSearchHost, compare),
-        mem::offset_of!(HelpSearchHost, no_match),
     ];
     unsafe {
         if capacity >= values.len() {

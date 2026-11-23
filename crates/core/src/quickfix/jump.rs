@@ -24,9 +24,21 @@ pub struct JumpHost {
     pub buffer_windows: usize,
     pub fold_flags: *const u32,
     pub fold_quickfix: u32,
-    pub error: unsafe extern "C" fn(i32),
     pub advance: unsafe extern "C" fn(*mut c_void, i32) -> i32,
     pub display: *const super::display::DisplayHost,
+}
+unsafe fn jump_error(code: i32) {
+    let msg = match code {
+        0 => c"E42: No Errors",
+        1 => c"E925: Current quickfix list was changed",
+        2 => c"E926: Current location list was changed",
+        3 => c"E1513: Cannot switch buffer. 'winfixbuf' is enabled",
+        4 => c"E924: Current window was closed",
+        _ => return,
+    };
+    unsafe {
+        crate::message::emsg(msg.as_ptr().cast());
+    }
 }
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
@@ -155,9 +167,9 @@ unsafe fn goto_line(h: &JumpHost, line: i32, column: i32, visual: i8, pattern: *
         }
     }
 }
-unsafe fn changed(h: &JumpHost, kind: i32) {
+unsafe fn changed(_h: &JumpHost, kind: i32) {
     unsafe {
-        (h.error)(if kind == 0 { 1 } else { 2 });
+        jump_error(if kind == 0 { 1 } else { 2 });
     }
 }
 unsafe fn edit_buffer(
@@ -204,7 +216,7 @@ unsafe fn edit_buffer(
                 && *field::<i32>(*w.current_buf, w.buf_number) != number
             {
                 if (*s).kind == 1 {
-                    (h.error)(3);
+                    jump_error(3);
                     return 0;
                 }
                 let p = *w.prev_win;
@@ -219,7 +231,7 @@ unsafe fn edit_buffer(
                         *opened = true;
                     }
                     if *field::<i32>(*w.current_win, w.win_fixbuf) != 0 {
-                        (h.error)(3);
+                        jump_error(3);
                         result = 0;
                     }
                 }
@@ -232,7 +244,7 @@ unsafe fn edit_buffer(
             let p = window::reovim_win_id2wp(previous, w);
             if p.is_null() && *field::<*mut Stack>(*w.current_win, open::owner(o).window_list) != s
             {
-                (h.error)(4);
+                jump_error(4);
                 *opened = false;
                 return 6;
             }
@@ -352,7 +364,7 @@ unsafe fn jump_new(
             assert!(!s.is_null());
         }
         if super::reovim_qf_stack_empty(s) || super::reovim_qf_list_empty(current(s)) {
-            (h.error)(0);
+            jump_error(0);
             return;
         }
         super::reovim_qf_increment_busy(open::owner(o));
@@ -461,7 +473,6 @@ pub unsafe extern "C" fn reovim_qf_jump_layout(out: *mut usize, capacity: usize)
         offset_of!(JumpHost, buffer_windows),
         offset_of!(JumpHost, fold_flags),
         offset_of!(JumpHost, fold_quickfix),
-        offset_of!(JumpHost, error),
         offset_of!(JumpHost, display),
         offset_of!(JumpHost, advance),
     ];

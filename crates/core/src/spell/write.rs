@@ -46,9 +46,6 @@ const PFX_FLAGS: u16 = 0xff00;
 #[repr(C)]
 pub struct WriteHost {
     pub words: *const WordFileHost,
-    pub open: unsafe extern "C" fn(*const u8) -> *mut c_void,
-    pub notopen: unsafe extern "C-unwind" fn(*const u8),
-    pub write_error: unsafe extern "C-unwind" fn(),
     pub isw: *const bool,
     pub isu: *const bool,
     pub fold: *const u8,
@@ -106,7 +103,7 @@ unsafe fn index(np: *mut Node) -> *mut i32 {
 }
 /// Number the nodes of a tree and, with a file, write them. Returns the next free index.
 pub(super) unsafe fn put_node(
-    h: &WriteHost,
+    _h: &WriteHost,
     fd: *mut c_void,
     node: *mut Node,
     idx: i32,
@@ -187,7 +184,7 @@ pub(super) unsafe fn put_node(
                     (*child).next = node;
                 }
                 if !fd.is_null() && fputc(i32::from((*np).byte), fd) == EOF {
-                    (h.write_error)();
+                    crate::message::emsg(c"E80: Error while writing".as_ptr().cast());
                     return 0;
                 }
             }
@@ -201,7 +198,7 @@ pub(super) unsafe fn put_node(
         let mut np = node;
         while !np.is_null() {
             if (*np).byte != 0 && (*(*np).child).next == node {
-                newindex = put_node(h, fd, (*np).child, newindex, regionmask, prefixtree);
+                newindex = put_node(_h, fd, (*np).child, newindex, regionmask, prefixtree);
             }
             np = (*np).sibling;
         }
@@ -222,9 +219,12 @@ pub(super) unsafe fn write(h: &WriteHost, spin: *mut c_void, fname: *const u8) -
             fputc(flags, fd);
         };
 
-        let fd = (h.open)(fname);
+        let fd = crate::filesystem::reovim_os_fopen(fname, c"w".as_ptr().cast());
         if fd.is_null() {
-            (h.notopen)(fname);
+            crate::message::semsg_fmt(
+                c"E484: Can't open file %s".as_ptr().cast(),
+                &[crate::message::FormatArg::Str(fname)],
+            );
             return FAIL;
         }
 
@@ -495,7 +495,7 @@ pub(super) unsafe fn write(h: &WriteHost, spin: *mut c_void, fname: *const u8) -
             retval = FAIL;
         }
         if retval == FAIL {
-            (h.write_error)();
+            crate::message::emsg(c"E80: Error while writing".as_ptr().cast());
         }
         retval
     }

@@ -15,8 +15,21 @@ pub struct NavigationHost {
     pub messages: *const message::Host,
     pub ids: [i32; 32],
     pub buffer_flags: usize,
-    pub error: unsafe extern "C" fn(i32),
     pub translate: unsafe extern "C" fn(*const u8) -> *const u8,
+}
+unsafe fn navigation_error(code: i32) {
+    let msg = match code {
+        0 => c"E42: No Errors",
+        1 => c"E776: No location list",
+        2 => c"E16: Invalid range",
+        3 => c"E380: At bottom of quickfix stack",
+        4 => c"E381: At top of quickfix stack",
+        5 => c"E553: No more items",
+        _ => return,
+    };
+    unsafe {
+        crate::message::emsg(msg.as_ptr().cast());
+    }
 }
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
@@ -75,7 +88,7 @@ unsafe fn history(h: &NavigationHost, e: *mut Exarg) {
         let s = stack(h, e, false);
         if (*e).addr_count > 0 {
             if s.is_null() {
-                (h.error)(1);
+                navigation_error(1);
                 return;
             }
             if (*e).line2 > 0 && (*e).line2 <= (*s).count {
@@ -87,7 +100,7 @@ unsafe fn history(h: &NavigationHost, e: *mut Exarg) {
                     (*(*(*h.jumps).opens).commands).buffer,
                 );
             } else {
-                (h.error)(2);
+                navigation_error(2);
             }
             return;
         }
@@ -122,13 +135,13 @@ unsafe fn age(h: &NavigationHost, e: *mut Exarg) {
             n = n.wrapping_sub(1);
             if command_in(h, &*e, 0..2) {
                 if (*s).current == 0 {
-                    (h.error)(3);
+                    navigation_error(3);
                     break;
                 }
                 (*s).current -= 1;
             } else {
                 if (*s).current >= (*s).count - 1 {
-                    (h.error)(4);
+                    navigation_error(4);
                     break;
                 }
                 (*s).current += 1;
@@ -198,14 +211,14 @@ unsafe fn next(h: &NavigationHost, e: *mut Exarg) {
 unsafe fn nearby(h: &NavigationHost, e: *mut Exarg) {
     unsafe {
         if (*e).addr_count > 0 && (*e).line2 <= 0 {
-            (h.error)(2);
+            navigation_error(2);
             return;
         }
         let o = &*(*h.jumps).opens;
         let w = open::windows(o);
         let flags = if command_in(h, &*e, 22..26) { 1 } else { 2 };
         if *field::<i32>(*w.current_buf, h.buffer_flags) & flags == 0 {
-            (h.error)(0);
+            navigation_error(0);
             return;
         }
         let s = stack(h, e, true);
@@ -214,7 +227,7 @@ unsafe fn nearby(h: &NavigationHost, e: *mut Exarg) {
         }
         let l = current(s);
         if !super::reovim_qf_list_valid(l) {
-            (h.error)(0);
+            navigation_error(0);
             return;
         }
         let direction = if [h.ids[23], h.ids[25], h.ids[27], h.ids[29]].contains(&(*e).cmdidx) {
@@ -236,7 +249,7 @@ unsafe fn nearby(h: &NavigationHost, e: *mut Exarg) {
         if index > 0 {
             jump::reovim_qf_jump(s, 0, index, 0, h.jumps);
         } else {
-            (h.error)(5);
+            navigation_error(5);
         }
     }
 }
@@ -251,7 +264,7 @@ unsafe fn view(h: &NavigationHost, split: bool) {
             s = *field(*w.current_win, owner.window_reference);
         }
         if (*current(s)).count <= 0 {
-            (h.error)(0);
+            navigation_error(0);
             return;
         }
         if split {
@@ -303,7 +316,6 @@ pub unsafe extern "C" fn reovim_qf_navigation_layout(out: *mut usize, capacity: 
         offset_of!(NavigationHost, messages),
         offset_of!(NavigationHost, ids),
         offset_of!(NavigationHost, buffer_flags),
-        offset_of!(NavigationHost, error),
         offset_of!(NavigationHost, translate),
     ];
     if capacity >= v.len() {

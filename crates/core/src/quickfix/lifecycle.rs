@@ -11,7 +11,6 @@ use core::{ffi::c_void, mem::size_of, ptr};
 pub struct LifecycleHost {
     pub setters: *const SetHost,
     pub callback: *mut Callback,
-    pub argument_error: unsafe extern "C" fn(),
 }
 unsafe fn control(h: &LifecycleHost) -> &ControlHost {
     unsafe { &*(*h.setters).control }
@@ -53,7 +52,7 @@ unsafe fn free(h: &LifecycleHost, mut w: *mut c_void, s: *mut Stack) {
             if (*s).current < (*s).count {
                 super::reovim_qf_free_list((*s).lists.add((*s).current as usize), o)
             }
-            (o.update)(s, ptr::null_mut());
+            super::buffer::reovim_qf_buffer_update_native(s, ptr::null_mut());
         }
         if !w.is_null() && properties::ll_window(c, w) {
             let normal = properties::reovim_qf_find_file_window(s, c);
@@ -96,7 +95,11 @@ unsafe fn set_errors(
             return 1;
         }
         if !items.is_null() && (*items).len != 0 && !what.is_null() {
-            (h.argument_error)();
+            crate::message::emsg(
+                c"E475: Invalid argument: cannot have both a list and a \"what\" argument"
+                    .as_ptr()
+                    .cast(),
+            );
             return 0;
         }
         super::reovim_qf_increment_busy(owner(h));
@@ -231,7 +234,6 @@ pub unsafe extern "C" fn reovim_qf_lifecycle_layout(out: *mut usize, capacity: u
         core::mem::align_of::<LifecycleHost>(),
         core::mem::offset_of!(LifecycleHost, setters),
         core::mem::offset_of!(LifecycleHost, callback),
-        core::mem::offset_of!(LifecycleHost, argument_error),
     ];
     if capacity >= a.len() {
         unsafe { ptr::copy_nonoverlapping(a.as_ptr(), out, a.len()) }

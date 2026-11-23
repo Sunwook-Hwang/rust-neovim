@@ -1,11 +1,21 @@
 //! Drivers of the spelling suggestion search: the 'spellsuggest' option, the expression and
 //! file methods, the special "the the" case and the sequence of word and sound searches.
-use super::suggest_list::Suggest;
-use super::suggest_list::{self, SugInfo};
+use super::characters;
+use super::lookup;
+use super::phonetic;
+use super::suggest_list::{self, SugInfo, Suggest};
 use super::suggest_score;
-use super::suggest_sound::LangP;
-use super::suggest_sound::{self, SoundHost};
-use crate::garray::GArray;
+use super::suggest_sound::{self, LangP, SoundHost};
+use super::suggest_walk;
+use super::sugload::{self, SugLoadHost};
+use crate::{
+    allocation, fileio, filesystem,
+    garray::{self, GArray},
+    hashtab,
+    input::{buffer as input_buffer, os as input_os},
+    options, text, utf8,
+    value::expression::text as value_text,
+};
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::{ffi::CStr, ffi::c_void, mem, ptr};
 
@@ -24,11 +34,11 @@ const SCORE_SFMAX: [i32; 3] = [200, 300, 400];
 #[repr(C)]
 pub struct DriveHost {
     pub sound: *const SoundHost,
+    pub sugload: *const SugLoadHost,
     pub sps: *const *mut u8,
     pub sps_flags: *mut i32,
     pub sps_limit: *mut i32,
-    pub option_part: unsafe extern "C" fn(*mut *mut u8, *mut u8, usize),
-    pub digits: unsafe extern "C" fn(*mut *mut u8) -> i32,
+    pub got_int: *mut bool,
     /// Evaluate the expression and call the visitor for every `[word, score]` item.
     pub expr_each: unsafe extern "C-unwind" fn(
         *mut u8,
@@ -36,17 +46,16 @@ pub struct DriveHost {
         unsafe extern "C-unwind" fn(*mut c_void, *const u8, i32),
         *mut c_void,
     ),
-    pub open: unsafe extern "C" fn(*const u8) -> *mut c_void,
-    pub gets: unsafe extern "C" fn(*mut u8, i32, *mut c_void) -> bool,
     pub notopen: unsafe extern "C-unwind" fn(*const u8),
-    pub got_int: *mut bool,
-    pub line_breakcheck: unsafe extern "C" fn(),
-    pub os_breakcheck: unsafe extern "C" fn(),
-    pub vgetc: unsafe extern "C-unwind" fn(),
-    pub load_files: unsafe extern "C-unwind" fn(),
 }
 unsafe extern "C" {
     fn fclose(fd: *mut c_void) -> i32;
+    pub(super) fn qsort(
+        base: *mut c_void,
+        nmemb: usize,
+        size: usize,
+        compar: unsafe extern "C" fn(*const c_void, *const c_void) -> i32,
+    );
 }
 unsafe fn bytes<'a>(s: *const u8) -> &'a [u8] {
     unsafe { CStr::from_ptr(s.cast()).to_bytes() }
@@ -54,18 +63,25 @@ unsafe fn bytes<'a>(s: *const u8) -> &'a [u8] {
 /// Check the 'spellsuggest' option and set the method flags and the limit.
 unsafe fn check_sps(h: &DriveHost) -> i32 {
     unsafe {
+        let chars = suggest_list::chars(&*(*h.sound).list);
         let mut buf = vec![0u8; MAXPATHL];
         *h.sps_flags = 0;
         *h.sps_limit = 9999;
         let mut p = *h.sps;
         while *p != 0 {
-            (h.option_part)(&mut p, buf.as_mut_ptr(), MAXPATHL);
+            options::reovim_copy_option_part(
+                &mut p,
+                buf.as_mut_ptr(),
+                MAXPATHL,
+                c",".as_ptr().cast_mut().cast(),
+                chars.options,
+            );
             let item = bytes(buf.as_ptr());
             let digit = |i: usize| item.get(i).is_some_and(u8::is_ascii_digit);
             let mut f = 0;
             if digit(0) {
                 let mut s = buf.as_mut_ptr();
-                *h.sps_limit = (h.digits)(&mut s);
+                *h.sps_limit = value_text::reovim_getdigits_int(chars.text, &mut s, true, 0);
                 if *s != 0 && !(*s).is_ascii_digit() {
                     f = -1;
                 }
@@ -150,23 +166,24 @@ unsafe fn suggest_file(h: &DriveHost, su: *mut SugInfo, fname: *const u8) {
     unsafe {
         let sound = &*h.sound;
         let list = &*sound.list;
-        let sc = &*list.score;
+        let nav = suggest_list::nav(list);
+        let d = suggest_list::dict(list);
         let mut line = [0u8; MAXWLEN * 2];
         let mut cword = [0u8; MAXWLEN];
         // Open the file.
-        let fd = (h.open)(fname);
+        let fd = filesystem::reovim_os_fopen(fname, c"r".as_ptr().cast());
         if fd.is_null() {
             (h.notopen)(fname);
             return;
         }
         // Read it line by line.
-        while !(h.gets)(line.as_mut_ptr(), (MAXWLEN * 2) as i32, fd) && !*h.got_int {
-            (h.line_breakcheck)();
+        while !fileio::vim_fgets(line.as_mut_ptr(), (MAXWLEN * 2) as i32, fd) && !*h.got_int {
+            input_os::reovim_line_breakcheck(nav.input);
             let Some(slash) = bytes(line.as_ptr()).iter().position(|b| *b == b'/') else {
                 continue; // No Tab found, just skip the line.
             };
             line[slash] = 0;
-            if (sc.stricmp)((*su).badword.as_ptr(), line.as_ptr()) == 0 {
+            if text::case_compare::strcasecmp((*su).badword.as_ptr(), line.as_ptr()) == 0 {
                 // Match! Isolate the good word, until the end of line or CTRL chars.
                 let mut p = line.as_mut_ptr().add(slash + 1);
                 let mut len = 0;
@@ -176,8 +193,13 @@ unsafe fn suggest_file(h: &DriveHost, su: *mut SugInfo, fname: *const u8) {
                 *p.add(len) = 0;
                 // If the suggestion doesn't have specific case duplicate the case of the bad
                 // word.
-                if (sc.captype)(p, ptr::null()) == 0 {
-                    (sound.make_case_word)(p, cword.as_mut_ptr(), (*su).badflags);
+                if characters::reovim_spell_caps(p, ptr::null(), d.characters) == 0 {
+                    characters::reovim_spell_make_case(
+                        p,
+                        cword.as_mut_ptr(),
+                        (*su).badflags,
+                        d.characters,
+                    );
                     p = cword.as_mut_ptr();
                 }
                 suggest_list::add(
@@ -202,6 +224,8 @@ unsafe fn suggest_file(h: &DriveHost, su: *mut SugInfo, fname: *const u8) {
 unsafe fn try_special(h: &DriveHost, su: *mut SugInfo) {
     unsafe {
         let sound = &*h.sound;
+        let list = &*sound.list;
+        let d = suggest_list::dict(list);
         let mut word = [0u8; MAXWLEN];
         // Recognize a word that is repeated: "the the".
         let fbad = (*su).fbadword.as_mut_ptr();
@@ -220,11 +244,16 @@ unsafe fn try_special(h: &DriveHost, su: *mut SugInfo) {
             // too: "The the" -> "The".
             let c = *fbad.add(len);
             *fbad.add(len) = 0;
-            (sound.make_case_word)(fbad, word.as_mut_ptr(), (*su).badflags);
+            characters::reovim_spell_make_case(
+                fbad,
+                word.as_mut_ptr(),
+                (*su).badflags,
+                d.characters,
+            );
             *fbad.add(len) = c;
             // Give a soundalike score of 0, compute the score as if deleting one character.
             suggest_list::add(
-                &*sound.list,
+                list,
                 su,
                 ptr::addr_of_mut!((*su).ga),
                 word.as_ptr(),
@@ -243,6 +272,8 @@ unsafe fn try_change(h: &DriveHost, su: *mut SugInfo) {
     unsafe {
         let sound = &*h.sound;
         let list = &*sound.list;
+        let d = suggest_list::dict(list);
+        let c = suggest_list::chars(list);
         let mut fword = [0u8; MAXWLEN]; // copy of the bad word, case-folded
         // We make a copy of the case-folded bad word, so that we can modify it to find
         // matches (esp. REP items). Append some more text, changing chars after the bad
@@ -251,26 +282,36 @@ unsafe fn try_change(h: &DriveHost, su: *mut SugInfo) {
         let n = folded.len();
         fword[..n].copy_from_slice(folded);
         let p = (*su).badptr.add((*su).badlen as usize);
-        (list.casefold)(
+        characters::reovim_spell_casefold(
+            *c.window,
             p,
             bytes(p).len() as i32,
             fword.as_mut_ptr().add(n),
             (MAXWLEN - n) as i32,
+            d.characters,
         );
         // Make sure the resulting text is not longer than the original text.
         let n = bytes((*su).badptr).len();
         if n < MAXWLEN {
             fword[n] = 0;
         }
-        for lpi in 0..(list.lang_count)() {
-            let lp = (sound.langp_at)(lpi);
+        let langs = suggest_list::win_langs(list);
+        for lpi in 0..(*langs).len {
+            let lp = (*langs).data.cast::<LangP>().add(lpi as usize);
             // If reloading a spell file fails it's still in the list but everything has been
             // cleared.
             if (*(*lp).slang).sl_fbyts.is_null() {
                 continue;
             }
             // Try it for this language. Will add possible suggestions.
-            (sound.trie_walk)(su, lp, fword.as_mut_ptr(), false);
+            suggest_walk::walk(
+                sound.walk,
+                su,
+                lp,
+                fword.as_mut_ptr(),
+                false,
+                sound.profiled,
+            );
         }
     }
 }
@@ -279,9 +320,10 @@ unsafe fn suggest_intern(h: &DriveHost, su: *mut SugInfo, interactive: bool) {
     unsafe {
         let sound = &*h.sound;
         let list = &*sound.list;
+        let nav = suggest_list::nav(list);
         let flags = *h.sps_flags;
         // Load the .sug file(s) that are available and not done yet.
-        (h.load_files)();
+        sugload::reovim_spell_sugload_files(h.sugload);
         // 1. Try special cases, such as repeating a word: "the the" -> "the". Set a maximum
         // score to limit the combination of operations that is tried.
         try_special(h, su);
@@ -319,9 +361,9 @@ unsafe fn suggest_intern(h: &DriveHost, su: *mut SugInfo, interactive: bool) {
 
         // When CTRL-C was hit while searching do show the results. Only clear got_int when
         // using a command, not for spellsuggest().
-        (h.os_breakcheck)();
+        input_os::reovim_os_breakcheck(nav.input);
         if interactive && *h.got_int {
-            (h.vgetc)();
+            input_buffer::reovim_plain_vgetc((*nav.input).buffers);
             *h.got_int = false;
         }
 
@@ -398,10 +440,6 @@ static EXPR_BUSY: AtomicBool = AtomicBool::new(false);
 #[repr(C)]
 pub struct FindHost {
     pub drive: *const DriveHost,
-    /// Length of the word at the pointer; sets the flag when it is not a good word.
-    pub check: unsafe extern "C-unwind" fn(*mut u8, *mut bool) -> usize,
-    pub buffer_lang_count: unsafe extern "C" fn() -> i32,
-    pub buffer_langp_at: unsafe extern "C" fn(i32) -> *mut LangP,
     pub timeout: *mut i32,
 }
 /// C `atoi`: optional blanks and sign, then digits.
@@ -445,6 +483,9 @@ pub(super) unsafe fn find_suggest(
         let sound = &*drive.sound;
         let list = &*sound.list;
         let sc = &*list.score;
+        let nav = suggest_list::nav(list);
+        let d = suggest_list::dict(list);
+        let c = suggest_list::chars(list);
         let mut flagged = false;
         let mut buf = vec![0u8; MAXPATHL];
         let mut do_combine = false;
@@ -453,18 +494,28 @@ pub(super) unsafe fn find_suggest(
         // Set the info in "*su".
         ptr::write_bytes(su, 0, 1);
         for gap in [ptr::addr_of_mut!((*su).ga), ptr::addr_of_mut!((*su).sga)] {
-            (list.ga_init)(gap, mem::size_of::<Suggest>() as i32, 10);
+            garray::ga_init(gap, mem::size_of::<Suggest>() as i32, 10);
         }
         if *badptr == 0 {
             return;
         }
-        (sound.hash_init)(ptr::addr_of_mut!((*su).banned));
+        hashtab::reovim_hash_init(ptr::addr_of_mut!((*su).banned));
 
         (*su).badptr = badptr;
         (*su).badlen = if badlen != 0 {
             badlen
         } else {
-            (h.check)(badptr, &mut flagged) as i32
+            let mut attr = nav.attribute_count;
+            let len = lookup::reovim_spell_lookup_check(
+                *c.window,
+                badptr,
+                &mut attr,
+                ptr::null_mut(),
+                false,
+                nav.lookup,
+            ) as i32;
+            flagged = attr != nav.attribute_count;
+            len
         };
         (*su).maxcount = maxcount;
         (*su).maxscore = SCORE_MAXINIT;
@@ -472,11 +523,13 @@ pub(super) unsafe fn find_suggest(
         let len = (*su).badlen as usize;
         ptr::copy_nonoverlapping(badptr, (*su).badword.as_mut_ptr(), len);
         (*su).badword[len] = 0;
-        (list.casefold)(
+        characters::reovim_spell_casefold(
+            *c.window,
             badptr,
             (*su).badlen,
             (*su).fbadword.as_mut_ptr(),
             MAXWLEN as i32,
+            d.characters,
         );
         // TODO(vim): make sure su_badword and su_fbadword always end with NUL.
         (*su).fbadword[len] = 0;
@@ -491,8 +544,9 @@ pub(super) unsafe fn find_suggest(
         // 'spelllang' that supports sound folding. That's good for when using multiple
         // languages for Western languages, although it doesn't work well for mixing with
         // Chinese, for example.
-        for i in 0..(h.buffer_lang_count)() {
-            let lp = (h.buffer_langp_at)(i);
+        let buf_langs = (*c.buffer).cast::<u8>().add(d.offsets[1]).cast::<GArray>();
+        for i in 0..(*buf_langs).len {
+            let lp = (*buf_langs).data.cast::<LangP>().add(i as usize);
             if !(*lp).sallang.is_null() {
                 (*su).sallang = (*lp).sallang;
                 break;
@@ -501,18 +555,24 @@ pub(super) unsafe fn find_suggest(
         // Soundfold the bad word with the default sound folding, so that we don't have to do
         // this many times.
         if !(*su).sallang.is_null() {
-            (list.soundfold)(
+            phonetic::reovim_spell_phonetic_fold(
                 (*su).sallang,
-                (*su).fbadword.as_ptr(),
+                (*su).fbadword.as_mut_ptr(),
                 true,
                 (*su).sal_badword.as_mut_ptr(),
+                d,
             );
         }
 
         // If the word is not capitalised and spell_check() doesn't complain, then it is only
         // bad because of the missing capital. Suggest the capitalised word.
-        if !(sc.isupper)((sc.ptr2char)(badptr)) && !flagged {
-            (sound.make_case_word)((*su).badword.as_mut_ptr(), buf.as_mut_ptr(), WF_ONECAP);
+        if !suggest_score::isupper(sc, utf8::reovim_utf_ptr2char(badptr)) && !flagged {
+            characters::reovim_spell_make_case(
+                (*su).badword.as_mut_ptr(),
+                buf.as_mut_ptr(),
+                WF_ONECAP,
+                d.characters,
+            );
             suggest_list::add(
                 list,
                 su,
@@ -538,7 +598,13 @@ pub(super) unsafe fn find_suggest(
         // Loop over the items in 'spellsuggest'.
         let mut p = sps_copy.as_mut_ptr();
         while *p != 0 {
-            (drive.option_part)(&mut p, buf.as_mut_ptr(), MAXPATHL);
+            options::reovim_copy_option_part(
+                &mut p,
+                buf.as_mut_ptr(),
+                MAXPATHL,
+                c",".as_ptr().cast_mut().cast(),
+                c.options,
+            );
             let item = bytes(buf.as_ptr());
             if item.starts_with(b"expr:") {
                 // Evaluate an expression. Skip this when called recursively, when using
@@ -585,15 +651,15 @@ unsafe fn suggest_list_of(
         find_suggest(h, word, 0, &mut sug, maxcount, false, need_cap, interactive);
 
         // Make room in "gap".
-        (list.ga_init)(gap, mem::size_of::<*mut u8>() as i32, sug.ga.len + 1);
-        (list.ga_grow)(gap, sug.ga.len);
+        garray::ga_init(gap, mem::size_of::<*mut u8>() as i32, sug.ga.len + 1);
+        garray::ga_grow(gap, sug.ga.len);
         for i in 0..sug.ga.len.max(0) as usize {
             let stp = &*sug.ga.data.cast::<Suggest>().add(i);
             // The suggested word may replace only part of "word", add the not replaced part.
             let head = bytes(stp.word);
             let tail = bytes(sug.badptr.add(stp.orglen as usize));
             let wlen = stp.wordlen as usize;
-            let wcopy = (sound.malloc)(wlen + tail.len() + 1);
+            let wcopy = allocation::xmalloc(wlen + tail.len() + 1).cast::<u8>();
             ptr::copy_nonoverlapping(head.as_ptr(), wcopy, head.len() + 1);
             ptr::copy_nonoverlapping(tail.as_ptr(), wcopy.add(wlen), tail.len() + 1);
             *(*gap).data.cast::<*mut u8>().add((*gap).len as usize) = wcopy;

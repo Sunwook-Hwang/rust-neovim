@@ -16,10 +16,7 @@ pub struct RenderHost {
     pub textlock: *mut i32,
     pub buffer_name: usize,
     pub buffer_short_name: usize,
-    pub alpha: crate::paths::Alpha,
-    pub directory: unsafe extern "C" fn(*mut u8),
     pub shorten: unsafe extern "C" fn(*mut c_void, *mut u8),
-    pub append: unsafe extern "C" fn(*mut c_void, i32, *mut u8, i32) -> i32,
 }
 unsafe fn control(h: &RenderHost) -> &super::control::ControlHost {
     unsafe { &*(*(*h.lifecycle).setters).control }
@@ -188,11 +185,7 @@ unsafe fn line(
                     && !(*field::<*mut u8>(error_buffer, h.buffer_name)).is_null()
                 {
                     if (*e).kind == 1 {
-                        let tail = crate::paths::reovim_path_tail(
-                            *field(error_buffer, h.buffer_name),
-                            f.path_flags,
-                            h.alpha,
-                        );
+                        let tail = crate::paths::path_tail(*field(error_buffer, h.buffer_name));
                         garray::reovim_ga_concat(arrays, gap, tail);
                     } else {
                         let short = *field::<*mut u8>(error_buffer, h.buffer_short_name);
@@ -201,7 +194,7 @@ unsafe fn line(
                                 || crate::paths::reovim_path_abs_name(short, f.path_flags))
                         {
                             if *directory == 0 {
-                                (h.directory)(directory);
+                                crate::filesystem::operations::reovim_os_dirname(directory, 4096);
                             }
                             (h.shorten)(error_buffer, directory);
                         }
@@ -234,7 +227,16 @@ unsafe fn line(
             );
         }
         garray::reovim_ga_append(arrays, gap, 0);
-        i32::from((h.append)(b, n, (*gap).data, (*gap).len) != 0)
+        i32::from(
+            crate::storage::memline::reovim_ml_append_buffer(
+                b,
+                n,
+                (*gap).data,
+                (*gap).len,
+                false,
+                (*(*control(h).flow).input).memline,
+            ) != 0,
+        )
     }
 }
 unsafe fn callback(
@@ -344,10 +346,7 @@ pub unsafe extern "C" fn reovim_qf_render_layout(out: *mut usize, capacity: usiz
         offset_of!(RenderHost, textlock),
         offset_of!(RenderHost, buffer_name),
         offset_of!(RenderHost, buffer_short_name),
-        offset_of!(RenderHost, alpha),
-        offset_of!(RenderHost, directory),
         offset_of!(RenderHost, shorten),
-        offset_of!(RenderHost, append),
     ];
     if capacity >= layout.len() {
         unsafe {

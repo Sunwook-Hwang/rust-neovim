@@ -4,26 +4,62 @@ use super::{
     results::ResultHost,
     stack::{Entry, StackHost},
 };
-use crate::value::{self, List, marks::Mark};
+use crate::value::{self, marks::MarkHost};
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 #[repr(C)]
 pub struct DisplayHost {
     pub results: *const ResultHost,
     pub stack: *const StackHost,
+    pub marks: *const MarkHost,
+    pub quickfix: *const crate::quickfix::lifecycle::LifecycleHost,
     pub preview: *const Entry,
     pub preview_mode: *const i32,
     pub buffer_number: usize,
     pub io: *mut u8,
     pub labels: [*const u8; 3],
-    pub translate: unsafe extern "C" fn(*const u8) -> *const u8,
     pub highlights: [i32; 3],
     pub priorities: *const *const u8,
     pub priority_mask: i32,
     pub command_size: i32,
-    pub mark_name: unsafe extern "C" fn(*mut Mark, i32) -> *mut u8,
-    pub format: unsafe extern "C" fn(i32, i32, i32, *const u8, i32, i32),
-    pub error_list: unsafe extern "C" fn(*mut c_void, *mut List, *const u8),
-    pub poll: unsafe extern "C" fn(),
+}
+#[inline]
+pub(super) unsafe fn translate(h: &DisplayHost, text: *const u8) -> *const u8 {
+    unsafe { ((*(*(*h.results).message).prompt_input).translate)(text) }
+}
+unsafe fn format(
+    h: &DisplayHost,
+    mode: i32,
+    index: i32,
+    match_nr: i32,
+    name: *const u8,
+    line: i32,
+    marker: i32,
+) {
+    unsafe {
+        let cap = (*(*h.results).message).io_capacity;
+        let arg = if name.is_null() {
+            c"[NULL]".as_ptr().cast()
+        } else {
+            name
+        };
+        if mode == 0 {
+            snprintf(
+                h.io,
+                cap,
+                c"%c%2d %2d %-15s %5d  ".as_ptr().cast(),
+                marker,
+                index,
+                match_nr,
+                arg,
+                line,
+            );
+        } else if mode == 1 {
+            *h.io = marker as u8;
+            snprintf(h.io.add(1), cap - 1, c"%2d %s ".as_ptr().cast(), index, arg);
+        } else {
+            snprintf(h.io, cap, c"ltag %s".as_ptr().cast(), arg);
+        }
+    }
 }
 unsafe fn stack(h: &DisplayHost) {
     unsafe {
@@ -33,16 +69,17 @@ unsafe fn stack(h: &DisplayHost) {
         let index = *w.add(f.window_index).cast::<i32>();
         let len = *w.add(f.window_length).cast::<i32>();
         let r = &*h.results;
-        crate::message::reovim_msg_puts_title((h.translate)(h.labels[0]), r.message);
+        crate::message::reovim_msg_puts_title(translate(h, h.labels[0]), r.message);
         for i in 0..len {
             let e = entries.add(i as usize);
             if !(*e).name.is_null() {
-                let name = (h.mark_name)(&raw mut (*e).mark, 30);
+                let name = crate::value::marks::reovim_fm_getname(&raw mut (*e).mark, 30, h.marks);
                 if name.is_null() {
                     continue;
                 }
                 crate::message::reovim_msg_putchar(10, r.message);
-                (h.format)(
+                format(
+                    h,
                     0,
                     i + 1,
                     (*e).current.wrapping_add(1),
@@ -103,7 +140,7 @@ unsafe fn print(
         crate::message::reovim_msg_ext_set_kind(c"confirm".as_ptr().cast(), r.message);
         crate::message::reovim_msg_start(r.message);
         crate::message::reovim_msg_puts_hl(
-            (h.translate)(h.labels[1]),
+            translate(h, h.labels[1]),
             h.highlights[1],
             false,
             r.message,
@@ -111,7 +148,7 @@ unsafe fn print(
         crate::message::reovim_msg_clr_eos(r.message);
         super::results::reovim_tag_length_advance(taglen, h.results);
         crate::message::reovim_msg_puts_hl(
-            (h.translate)(h.labels[2]),
+            translate(h, h.labels[2]),
             h.highlights[1],
             false,
             r.message,
@@ -126,7 +163,7 @@ unsafe fn print(
             let priority = *h
                 .priorities
                 .add((i32::from(*record) & h.priority_mask) as usize);
-            (h.format)(1, i + 1, 0, priority, 0, if selected { 62 } else { 32 });
+            format(h, 1, i + 1, 0, priority, 0, if selected { 62 } else { 32 });
             crate::message::reovim_msg_puts(h.io, r.message);
             if !(*t).kind.is_null() {
                 crate::message::reovim_msg_outtrans_len(
@@ -255,7 +292,7 @@ unsafe fn print(
             if *m.column != 0 && (!*(*m.ui).extensions.add(4) || i < count - 1) {
                 crate::message::reovim_msg_putchar(10, r.message);
             }
-            (h.poll)();
+            crate::input::os::reovim_os_breakcheck((*m.prompt_input).os);
             i += 1;
         }
         if *m.interrupt {
@@ -357,8 +394,15 @@ unsafe fn list(
                 value::reovim_tv_dict_add_str_len(v, d, c"pattern".as_ptr().cast(), 7, cmd, -1);
             }
         }
-        (h.format)(2, 0, 0, tag, 0, 0);
-        (h.error_list)(*(*(*h.stack).function).window, list, h.io);
+        format(h, 2, 0, 0, tag, 0, 0);
+        crate::quickfix::lifecycle::reovim_qf_set_errors(
+            *(*(*h.stack).function).window,
+            list,
+            i32::from(b' '),
+            h.io,
+            ptr::null_mut(),
+            h.quickfix,
+        );
         value::reovim_tv_list_free(v, list);
         (r.free)(fname.cast());
         (r.free)(cmd.cast());
@@ -378,19 +422,16 @@ crate::foundations::layout!(
     DisplayHost {
         results,
         stack,
+        marks,
+        quickfix,
         preview,
         preview_mode,
         buffer_number,
         io,
         labels,
-        translate,
         highlights,
         priorities,
         priority_mask,
-        command_size,
-        mark_name,
-        format,
-        error_list,
-        poll
+        command_size
     }
 );

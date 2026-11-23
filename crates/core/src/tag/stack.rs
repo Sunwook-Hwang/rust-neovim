@@ -22,7 +22,19 @@ pub struct StackHost {
     pub number_buffer: *mut u8,
     pub capacity: i32,
     pub max_line: i32,
-    pub error: unsafe extern "C" fn(i32),
+}
+unsafe fn error(h: &StackHost, code: i32) {
+    unsafe {
+        let msg = if code == 0 {
+            c"E986: Cannot modify the tag stack within tagfunc"
+                .as_ptr()
+                .cast()
+        } else {
+            c"E714: List required".as_ptr().cast()
+        };
+        let m = (*h.function).message;
+        crate::message::reovim_emsg(((*(*m).prompt_input).translate)(msg), m);
+    }
 }
 // Immutable literal hashes avoid recomputation; table and values stay live.
 const fn key_hash(key: &[u8]) -> usize {
@@ -268,7 +280,7 @@ unsafe fn set_index(h: &StackHost, w: *mut c_void, i: i32) {
 unsafe fn set(h: &StackHost, w: *mut c_void, d: *const Dict, action: i32) -> i32 {
     unsafe {
         if *h.active {
-            (h.error)(0);
+            error(h, 0);
             return 0;
         }
         let v = (*h.function).values;
@@ -276,7 +288,7 @@ unsafe fn set(h: &StackHost, w: *mut c_void, d: *const Dict, action: i32) -> i32
         let di = value::dict_find_known(v, d, c"items".as_ptr().cast(), 5, ITEMS_HASH);
         if !di.is_null() {
             if (*di).value.kind != 4 {
-                (h.error)(1);
+                error(h, 1);
                 return 0;
             }
             list = (*di).value.data.list;
@@ -349,7 +361,6 @@ crate::foundations::layout!(
         active,
         number_buffer,
         capacity,
-        max_line,
-        error
+        max_line
     }
 );

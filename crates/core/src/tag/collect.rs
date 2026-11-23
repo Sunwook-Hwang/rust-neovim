@@ -10,24 +10,79 @@ use core::{ffi::c_void, mem, ptr};
 pub struct CollectHost {
     pub matching: *const MatchHost,
     pub files: *const FileHost,
+    pub message: *const crate::message::Host,
+    pub completion: *const crate::input::complete::CompleteHost,
     pub mode: *const i32,
     pub show_full: *const i32,
     pub interrupted: *const bool,
     pub verbose: *const i64,
     pub flags: [i32; 3],
-    pub slash: unsafe extern "C" fn(*mut u8),
-    pub line_break: unsafe extern "C" fn(),
-    pub fast_break: unsafe extern "C" fn(),
-    pub check_keys: unsafe extern "C" fn(i32, bool),
-    pub completion_interrupted: unsafe extern "C" fn() -> bool,
-    pub format_error: unsafe extern "C" fn(i32, *mut u8),
-    pub position_error: unsafe extern "C" fn(i64),
-    pub open: unsafe extern "C" fn(*const u8, *const u8) -> *mut c_void,
-    pub close: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub searching: unsafe extern "C" fn(*mut u8),
 }
 unsafe extern "C" {
     fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
+    fn fclose(stream: *mut c_void) -> i32;
+}
+unsafe fn format_error(m: *const crate::message::Host, kind: i32, filename: *mut u8) {
+    unsafe {
+        if crate::message::reovim_emsg_not_now(m) != 0 {
+            return;
+        }
+        let raw = if kind == 0 {
+            c"E431: Format error in tags file \"%s\"".as_ptr().cast()
+        } else {
+            c"E432: Tags file not sorted: %s".as_ptr().cast()
+        };
+        let fmt = ((*(*m).prompt_input).translate)(raw);
+        let arg = if filename.is_null() {
+            c"[NULL]".as_ptr().cast()
+        } else {
+            filename.cast_const()
+        };
+        snprintf((*m).error_buffer, (*m).io_capacity, fmt, arg);
+        crate::message::reovim_semsg(m);
+    }
+}
+unsafe fn position_error(m: *const crate::message::Host, offset: i64) {
+    unsafe {
+        if crate::message::reovim_emsg_not_now(m) != 0 {
+            return;
+        }
+        #[cfg(all(unix, target_pointer_width = "64", not(target_os = "macos")))]
+        {
+            let fmt = ((*(*m).prompt_input).translate)(c"Before byte %ld".as_ptr().cast());
+            snprintf(
+                (*m).error_buffer,
+                (*m).io_capacity,
+                fmt,
+                offset as core::ffi::c_long,
+            );
+        }
+        #[cfg(not(all(unix, target_pointer_width = "64", not(target_os = "macos"))))]
+        {
+            let fmt = ((*(*m).prompt_input).translate)(c"Before byte %lld".as_ptr().cast());
+            snprintf(
+                (*m).error_buffer,
+                (*m).io_capacity,
+                fmt,
+                offset as core::ffi::c_longlong,
+            );
+        }
+        crate::message::reovim_semsg(m);
+    }
+}
+unsafe fn searching(m: *const crate::message::Host, filename: *mut u8) {
+    unsafe {
+        crate::message::reovim_verbose_enter(m);
+        let fmt = ((*(*m).prompt_input).translate)(c"Searching tags file %s".as_ptr().cast());
+        let arg = if filename.is_null() {
+            c"[NULL]".as_ptr().cast()
+        } else {
+            filename.cast_const()
+        };
+        snprintf((*m).io_buffer, (*m).io_capacity, fmt, arg);
+        crate::message::reovim_smsg(0, m);
+        crate::message::reovim_verbose_leave(m);
+    }
 }
 unsafe fn add(
     h: &CollectHost,
@@ -121,8 +176,8 @@ unsafe fn add(
             record = (r.alloc)(len + 2).cast::<u8>();
             *record = (bucket + 1) as u8;
             ptr::copy_nonoverlapping((*s).filename, record.add(1), prefix + 1);
-            if (*h.files).path_flags & 2 != 0 {
-                (h.slash)(record.add(1));
+            if crate::paths::native_paths().backslash_filenames() {
+                super::files::adjust_slashes(record.add(1));
             }
             *record.add(prefix + 1) = 2;
             let line = (*s).line;
@@ -169,14 +224,16 @@ unsafe fn all(
         let mut hash = 0;
         loop {
             if (*s).state == 2 || (*s).state == 3 {
-                (h.line_break)();
+                crate::input::os::reovim_line_breakcheck((*(*h.message).prompt_input).os);
             } else {
-                (h.fast_break)();
+                crate::input::os::reovim_fast_breakcheck((*(*h.message).prompt_input).os);
             }
             if (*s).flags & h.flags[1] != 0 {
-                (h.check_keys)(30, false);
+                crate::input::complete::reovim_ins_compl_check_keys(30, false, h.completion);
             }
-            if ptr::read_volatile(h.interrupted) || (h.completion_interrupted)() {
+            if ptr::read_volatile(h.interrupted)
+                || crate::input::complete::tail::reovim_ins_compl_interrupted(h.completion)
+            {
                 (*s).stop = true;
                 break;
             }
@@ -211,7 +268,7 @@ unsafe fn all(
                 (r.free)((*s).line.cast());
                 (*s).line = (r.alloc)((*s).line_size as usize).cast();
                 if (*s).state == 4 || (*s).state == 1 {
-                    *stream.ignored = (stream.seek)((*s).file, info.current, 0);
+                    *stream.ignored = super::stream::seek_file((*s).file, info.current, 0);
                 }
                 info.current = 0;
                 continue;
@@ -230,9 +287,9 @@ unsafe fn all(
                 break;
             }
             if result == 2 {
-                (h.format_error)(0, (*s).filename);
-                let offset = (stream.tell)((*s).file);
-                (h.position_error)(offset);
+                format_error(h.message, 0, (*s).filename);
+                let offset = super::stream::tell_file((*s).file);
+                position_error(h.message, offset);
                 (*s).stop = true;
                 return;
             }
@@ -265,29 +322,32 @@ unsafe fn file(
         {
             return;
         }
-        (*s).file = (h.open)((*s).filename, c"r".as_ptr().cast());
+        (*s).file = crate::filesystem::reovim_os_fopen((*s).filename, c"r".as_ptr().cast());
         if (*s).file.is_null() {
             return;
         }
         if *h.verbose >= 5 {
-            (h.searching)((*s).filename);
+            searching(h.message, (*s).filename);
         }
         (*s).opened = true;
         (*s).state = 0;
         all(h, s, args.as_mut_ptr(), buffer_file, frame);
         if !(*s).file.is_null() {
-            (h.close)((*s).file);
+            fclose((*s).file);
             (*s).file = ptr::null_mut();
         }
         if (*s).conversion.kind != 0 {
-            (stream.setup)(
-                ptr::addr_of_mut!((*s).conversion),
+            crate::value::mbyte::reovim_convert_setup_ext(
+                ptr::addr_of_mut!((*s).conversion).cast(),
                 ptr::null_mut(),
+                true,
                 ptr::null_mut(),
+                true,
+                stream.mbyte,
             );
         }
         if (*args.as_ptr()).sort_error {
-            (h.format_error)(1, (*s).filename);
+            format_error(h.message, 1, (*s).filename);
         }
         if (*s).count >= (*s).minimum {
             (*s).stop = true;
@@ -308,20 +368,12 @@ crate::foundations::layout!(
     CollectHost {
         matching,
         files,
+        message,
+        completion,
         mode,
         show_full,
         interrupted,
         verbose,
-        flags,
-        slash,
-        line_break,
-        fast_break,
-        check_keys,
-        completion_interrupted,
-        format_error,
-        position_error,
-        open,
-        close,
-        searching
+        flags
     }
 );

@@ -23,7 +23,6 @@ use core::{
     ffi::{c_char, c_void},
     mem, ptr,
 };
-type RuntimeCallback = unsafe extern "C-unwind" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
 #[repr(C)]
 pub struct LoadState {
     pub sl_lang: [u8; 255],
@@ -44,12 +43,6 @@ pub struct LanguageHost {
     pub missing_event: i32,
     pub invalid_redraw: i32,
     pub invalid_argument: *const u8,
-    pub runtime: unsafe extern "C-unwind" fn(*mut u8, i32, RuntimeCallback, *mut c_void) -> i32,
-    pub load_file: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut Slang, bool) -> *mut Slang,
-    pub full_compare: unsafe extern "C" fn(*mut u8, *mut u8, bool, bool) -> i32,
-    pub name_compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    pub tail: unsafe extern "C" fn(*const u8) -> *mut u8,
-    pub warning: unsafe extern "C-unwind" fn(i32, *const u8, *const u8),
 }
 struct Cookie {
     state: LoadState,
@@ -95,6 +88,42 @@ unsafe fn case_equal(h: &LanguageHost, a: *const u8, b: *const u8) -> bool {
 unsafe fn equal(a: *const u8, b: *const u8) -> bool {
     unsafe { strcmp(a, b) == 0 }
 }
+/// Equivalent to `path_full_compare(a, b, false, true) == kEqualFiles`.
+pub(super) unsafe fn same_file(a: *const u8, b: *const u8) -> bool {
+    unsafe {
+        if a.is_null() || b.is_null() {
+            return false;
+        }
+        let mut expanded = [0u8; 4096];
+        crate::environment::reovim_expand_env(a, expanded.as_mut_ptr(), 4096);
+        #[cfg(unix)]
+        {
+            use core::ffi::CStr;
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+            use std::os::unix::fs::MetadataExt;
+            let pa = OsStr::from_bytes(CStr::from_ptr(expanded.as_ptr().cast()).to_bytes());
+            let pb = OsStr::from_bytes(CStr::from_ptr(b.cast()).to_bytes());
+            match (std::fs::metadata(pa), std::fs::metadata(pb)) {
+                (Ok(ma), Ok(mb)) => ma.dev() == mb.dev() && ma.ino() == mb.ino(),
+                _ => false,
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let mut sa = crate::filesystem::Stat::default();
+            let mut sb = crate::filesystem::Stat::default();
+            if !crate::filesystem::reovim_os_fileinfo(expanded.as_ptr(), &mut sa)
+                || !crate::filesystem::reovim_os_fileinfo(b, &mut sb)
+            {
+                return false;
+            }
+            let a_words = (&raw const sa).cast::<u64>();
+            let b_words = (&raw const sb).cast::<u64>();
+            *a_words == *b_words && *a_words.add(6) == *b_words.add(6)
+        }
+    }
+}
 // snprintf's fixed literal/%s output, preserving raw bytes and capacity-1 truncation.
 pub(super) unsafe fn join(out: *mut u8, capacity: usize, parts: &[*const u8]) {
     unsafe {
@@ -108,7 +137,7 @@ pub(super) unsafe fn join(out: *mut u8, capacity: usize, parts: &[*const u8]) {
     }
 }
 unsafe fn callback(
-    h: &LanguageHost,
+    _h: &LanguageHost,
     count: i32,
     names: *mut *mut u8,
     all: bool,
@@ -116,7 +145,7 @@ unsafe fn callback(
 ) -> bool {
     unsafe {
         for i in 0..count {
-            let lang = (h.load_file)(
+            let lang = super::incoming::reovim_spell_file_load_direct(
                 *names.add(i as usize),
                 (*state).sl_lang.as_mut_ptr(),
                 ptr::null_mut(),
@@ -138,7 +167,7 @@ unsafe fn callback(
         count > 0
     }
 }
-unsafe extern "C-unwind" fn runtime_callback(
+unsafe extern "C" fn runtime_callback(
     count: i32,
     names: *mut *mut u8,
     all: bool,
@@ -176,7 +205,7 @@ unsafe fn load(h: &LanguageHost, lang: *mut u8) {
                     c".spl".as_ptr().cast(),
                 ],
             );
-            result = (h.runtime)(
+            result = crate::runtime::reovim_do_in_runtimepath(
                 file,
                 0,
                 runtime_callback,
@@ -192,7 +221,7 @@ unsafe fn load(h: &LanguageHost, lang: *mut u8) {
                         c".ascii.spl".as_ptr().cast(),
                     ],
                 );
-                result = (h.runtime)(
+                result = crate::runtime::reovim_do_in_runtimepath(
                     file,
                     0,
                     runtime_callback,
@@ -232,12 +261,23 @@ unsafe fn load(h: &LanguageHost, lang: *mut u8) {
                 );
                 services::reovim_do_cmdline_cmd(command.as_ptr(), h.commands);
             } else {
-                (h.warning)(0, lang, characters::encoding(chars(h)));
+                let enc = characters::encoding(chars(h));
+                crate::message::smsg_fmt(
+                    0,
+                    c"Warning: Cannot find word list \"%s.%s.spl\" or \"%s.ascii.spl\""
+                        .as_ptr()
+                        .cast(),
+                    &[
+                        crate::message::FormatArg::Str(lang),
+                        crate::message::FormatArg::Str(enc),
+                        crate::message::FormatArg::Str(lang),
+                    ],
+                );
             }
         } else if !cookie.state.sl_slang.is_null() {
             let end = text::length(file);
             ptr::copy_nonoverlapping(c"add.spl".as_ptr().cast::<u8>(), file.add(end - 3), 8);
-            (h.runtime)(
+            crate::runtime::reovim_do_in_runtimepath(
                 file,
                 1,
                 runtime_callback,
@@ -318,10 +358,12 @@ unsafe fn parse(h: &LanguageHost, w: *mut c_void) -> *mut u8 {
                     *field::<i32>(syntax(h, w), chars(h).offsets[6]) = 1;
                     continue;
                 }
-                let filename =
-                    len > 4 && (h.name_compare)(name.add(len - 4), c".spl".as_ptr().cast()) == 0;
+                let filename = len > 4
+                    && crate::paths::native_paths()
+                        .fnamecmp(name.add(len - 4), c".spl".as_ptr().cast())
+                        == 0;
                 if filename {
-                    let p = text_unicode::reovim_text_strchr((h.tail)(name), 95);
+                    let p = text_unicode::reovim_text_strchr(crate::paths::path_tail(name), 95);
                     if !p.is_null()
                         && (*p.add(1)).is_ascii_alphabetic()
                         && (*p.add(2)).is_ascii_alphabetic()
@@ -343,7 +385,7 @@ unsafe fn parse(h: &LanguageHost, w: *mut c_void) -> *mut u8 {
                 let mut language = *d.first_language;
                 while !language.is_null() {
                     let matched = if filename {
-                        (h.full_compare)(name, (*language).sl_fname, false, true) == 1
+                        same_file(name, (*language).sl_fname)
                     } else {
                         case_equal(h, name, (*language).sl_name)
                     };
@@ -360,7 +402,12 @@ unsafe fn parse(h: &LanguageHost, w: *mut c_void) -> *mut u8 {
                 }
                 if language.is_null() {
                     if filename {
-                        (h.load_file)(name, name, ptr::null_mut(), false);
+                        super::incoming::reovim_spell_file_load_direct(
+                            name,
+                            name,
+                            ptr::null_mut(),
+                            false,
+                        );
                     } else {
                         load(h, name);
                         if !window::reovim_bufref_valid(
@@ -378,7 +425,7 @@ unsafe fn parse(h: &LanguageHost, w: *mut c_void) -> *mut u8 {
                 language = *d.first_language;
                 while !language.is_null() {
                     let matched = if filename {
-                        (h.full_compare)(name, (*language).sl_fname, false, true) == 1
+                        same_file(name, (*language).sl_fname)
                     } else {
                         case_equal(h, name, (*language).sl_name)
                     };
@@ -396,7 +443,11 @@ unsafe fn parse(h: &LanguageHost, w: *mut c_void) -> *mut u8 {
                                         mask = 0;
                                     }
                                 } else {
-                                    (h.warning)(1, region, ptr::null());
+                                    crate::message::smsg_fmt(
+                                        0,
+                                        c"Warning: region %s not supported".as_ptr().cast(),
+                                        &[crate::message::FormatArg::Str(region)],
+                                    );
                                 }
                             } else {
                                 mask = 1 << found;
@@ -431,7 +482,7 @@ unsafe fn parse(h: &LanguageHost, w: *mut c_void) -> *mut u8 {
                     while i < array.len {
                         let old =
                             (*(*array.data.cast::<Language>().add(i as usize)).lp_slang).sl_fname;
-                        if !old.is_null() && (h.full_compare)(file, old, false, true) == 1 {
+                        if !old.is_null() && same_file(file, old) {
                             break;
                         }
                         i += 1;
@@ -442,7 +493,7 @@ unsafe fn parse(h: &LanguageHost, w: *mut c_void) -> *mut u8 {
                 }
                 let mut language = *d.first_language;
                 while !language.is_null() {
-                    if (h.full_compare)(file, (*language).sl_fname, false, true) == 1 {
+                    if same_file(file, (*language).sl_fname) {
                         break;
                     }
                     language = (*language).sl_next;
@@ -455,13 +506,18 @@ unsafe fn parse(h: &LanguageHost, w: *mut c_void) -> *mut u8 {
                             18,
                         );
                     } else {
-                        text::reovim_text_strlcpy(name, (h.tail)(file), 255);
+                        text::reovim_text_strlcpy(name, crate::paths::path_tail(file), 255);
                         let dot = text_unicode::reovim_text_strchr(name, 46);
                         if !dot.is_null() {
                             *dot = 0;
                         }
                     }
-                    language = (h.load_file)(file, name, ptr::null_mut(), true);
+                    language = super::incoming::reovim_spell_file_load_direct(
+                        file,
+                        name,
+                        ptr::null_mut(),
+                        true,
+                    );
                     if !language.is_null() && nobreak {
                         (*language).sl_nobreak = true;
                     }
@@ -604,13 +660,7 @@ crate::foundations::layout!(
         starting,
         missing_event,
         invalid_redraw,
-        invalid_argument,
-        runtime,
-        load_file,
-        full_compare,
-        name_compare,
-        tail,
-        warning
+        invalid_argument
     },
     LoadState {
         sl_lang,

@@ -40,15 +40,8 @@ pub struct WordTreeHost {
     pub compress_inc: *const i32,
     pub compress_added: *const i32,
     pub removed: *const u8,
-    pub valid: unsafe extern "C" fn(*const u8, *const u8) -> bool,
-    pub captype: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    pub casefold: unsafe extern "C" fn(*const u8, i32, *mut u8, i32),
-    pub cluster: unsafe extern "C" fn(*const u8) -> i32,
-    pub hash_add: unsafe extern "C" fn(*mut HashTable, *mut hashtab::HashItem, *mut u8, usize),
-    pub hash_clear: unsafe extern "C" fn(*mut HashTable),
     pub compressing: unsafe extern "C" fn(),
     pub compressed: unsafe extern "C" fn(*mut c_void, *const u8, i32, i32, i64),
-    pub breakcheck: unsafe extern "C" fn(),
     pub foldroot: usize,
     pub foldwcount: usize,
     pub keeproot: usize,
@@ -217,7 +210,8 @@ unsafe fn compress_node(
                         (*head).next = child;
                     }
                 } else {
-                    (h.hash_add)(ht, hi, key, hash);
+                    let hashes = (*(*(*h.read).language).dictionary).hashes;
+                    hashtab::reovim_hash_add_item_full(ht, hi, key, hash, hashes);
                 }
             }
             np = (*np).sibling;
@@ -242,7 +236,7 @@ unsafe fn compress_node(
         (*node).hashkey[3] = key_byte((nr >> 16) & 0xff);
         (*node).hashkey[4] = key_byte((nr >> 24) & 0xff);
         (*node).hashkey[5] = 0;
-        (h.breakcheck)();
+        crate::input::os::reovim_veryfast_breakcheck(crate::runtime::os_input_host());
         compressed
     }
 }
@@ -273,7 +267,8 @@ pub(super) unsafe fn compress(
         if let Some(debug) = h.debug.as_ref() {
             debug.print_tree((*root).sibling);
         }
-        (h.hash_clear)(ht.as_mut_ptr());
+        let hashes = (*(*(*h.read).language).dictionary).hashes;
+        hashtab::reovim_hash_clear(ht.as_mut_ptr(), hashes);
     }
 }
 pub(super) unsafe fn add_word(
@@ -419,9 +414,9 @@ pub(super) unsafe fn add_word(
         OK
     }
 }
-unsafe fn valid_word(h: &WordTreeHost, word: *const u8, end: *const u8) -> bool {
+pub(super) unsafe fn valid_word(word: *const u8, end: *const u8) -> bool {
     unsafe {
-        if !(h.valid)(word, end) {
+        if !crate::text_unicode::reovim_text_valid(word, end) {
             return false;
         }
         let mut p = word;
@@ -429,7 +424,7 @@ unsafe fn valid_word(h: &WordTreeHost, word: *const u8, end: *const u8) -> bool 
             if *p < b' ' || (*p == b'/' && *p.add(1) == 0) {
                 return false;
             }
-            p = p.add((h.cluster)(p) as usize);
+            p = p.add(crate::grapheme::utfc_ptr2len(p) as usize);
         }
         true
     }
@@ -509,16 +504,17 @@ export!(h, reovim_spell_tree_alloc(spin: *mut c_void) -> *mut Node {
     room(h, spin, mem::size_of::<Node>(), true).cast()
 });
 export!(h, reovim_spell_tree_valid_word(word: *const u8, end: *const u8) -> bool {
-    valid_word(h, word, end)
+    valid_word(word, end)
 });
 export!(h, reovim_spell_tree_store_word(spin: *mut c_void, word: *mut u8, flags: i32, region: i32, pfxlist: *const u8, need_affix: bool) -> i32 {
+    let chars = (*(*(*h.read).language).dictionary).characters;
     let len = strlen(word);
-    let ct = (h.captype)(word, word.add(len));
+    let ct = super::characters::reovim_spell_caps(word, word.add(len), chars);
     let mut fold = [0u8; MAXWLEN];
-    if !valid_word(h, word, word.add(len)) {
+    if !valid_word(word, word.add(len)) {
         return FAIL;
     }
-    (h.casefold)(word, len as i32, fold.as_mut_ptr(), MAXWLEN as i32);
+    super::characters::reovim_spell_casefold(*(*chars).window, word, len as i32, fold.as_mut_ptr(), MAXWLEN as i32, chars);
     let mut res = add_with_prefixes(h, spin, fold.as_ptr(), h.foldroot, ct | flags, region, pfxlist, need_affix);
     *at::<i32>(spin, h.foldwcount) += 1;
     if res == OK && (ct == WF_KEEPCAP || flags & WF_KEEPCAP != 0) {

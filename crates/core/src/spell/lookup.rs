@@ -42,7 +42,6 @@ pub struct LookupHost {
     pub offsets: [usize; 2],
     pub camel: u32,
     pub attributes: [i32; 4],
-    pub format_error: unsafe extern "C-unwind" fn(),
 }
 const FOLD: i32 = 0;
 const KEEP: i32 = 1;
@@ -258,7 +257,7 @@ unsafe fn find(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
             index += 1;
             if *bytes.add(index as usize) == 0 {
                 if ends == 254 {
-                    (h.format_error)();
+                    crate::message::emsg(c"E759: Format error in spell file".as_ptr().cast());
                     return;
                 }
                 endings[ends] = length;
@@ -752,8 +751,7 @@ crate::foundations::layout!(
         dictionary,
         offsets,
         camel,
-        attributes,
-        format_error
+        attributes
     },
     MatchInfo {
         mi_lp,

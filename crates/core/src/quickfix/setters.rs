@@ -19,9 +19,6 @@ pub struct SetHost {
     pub number_buffer: *mut u8,
     pub buffer_error_seen: *mut bool,
     pub secure: unsafe extern "C" fn() -> bool,
-    pub buffer_error: unsafe extern "C" fn(i32),
-    pub update_title: unsafe extern "C" fn(*mut Stack),
-    pub update_position: unsafe extern "C" fn(*mut Stack, i32) -> bool,
 }
 unsafe fn owner(h: &SetHost) -> &super::Host {
     unsafe { &*(*(*(*h.control).flow).parser).ownership }
@@ -105,7 +102,7 @@ unsafe fn add_dict(
         if buffer != 0 && value::window::reovim_buflist_findnr(buffer, f.windows).is_null() {
             if !*h.buffer_error_seen {
                 *h.buffer_error_seen = true;
-                (h.buffer_error)(buffer)
+                crate::message::semsg_bytes(format!("E92: Buffer {buffer} not found").as_bytes());
             }
             valid = false;
             buffer = 0;
@@ -254,7 +251,7 @@ unsafe fn add_entries(
             (*l).current = select;
             (*l).index = select_index
         }
-        (owner(h).update)(s, old_last);
+        super::buffer::reovim_qf_buffer_update_native(s, old_last);
         result
     }
 }
@@ -326,7 +323,7 @@ unsafe fn title(
         free(h, (*l).title);
         (*l).title = text(h, what, c"title".as_ptr().cast(), true);
         if index == (*s).current {
-            (h.update_title)(s)
+            super::buffer::reovim_qf_buffer_titles_native(s)
         }
         1
     }
@@ -429,7 +426,7 @@ unsafe fn current(h: &SetHost, s: *mut Stack, l: *mut List, di: *const DictItem)
         (*l).current = p;
         (*l).index = index;
         if (*list(s, (*s).current)).id == (*l).id {
-            (h.update_position)(s, old);
+            super::buffer::reovim_qf_buffer_position_native(s, old);
         }
         1
     }
@@ -479,7 +476,7 @@ unsafe fn properties(
             super::reovim_qf_changed(l)
         }
         if new {
-            (owner(h).update)(s, ptr::null_mut())
+            super::buffer::reovim_qf_buffer_update_native(s, ptr::null_mut())
         }
         result
     }
@@ -523,9 +520,6 @@ pub unsafe extern "C" fn reovim_qf_set_layout(out: *mut usize, capacity: usize) 
         core::mem::offset_of!(SetHost, number_buffer),
         core::mem::offset_of!(SetHost, buffer_error_seen),
         core::mem::offset_of!(SetHost, secure),
-        core::mem::offset_of!(SetHost, buffer_error),
-        core::mem::offset_of!(SetHost, update_title),
-        core::mem::offset_of!(SetHost, update_position),
     ];
     if capacity >= a.len() {
         unsafe { ptr::copy_nonoverlapping(a.as_ptr(), out, a.len()) }

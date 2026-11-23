@@ -1,6 +1,6 @@
 //! Top-level tag search owns rounds and restoration; file scanning stays in Rust.
 use super::{collect::CollectHost, enumerate::EnumerateHost, files::NameState, stream::State};
-use crate::{garray::GArray, search::patterns::SearchHost};
+use crate::search::patterns::SearchHost;
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 #[repr(C)]
 pub struct SearchControllerHost {
@@ -17,19 +17,7 @@ pub struct SearchControllerHost {
     pub flags: [i32; 6],
     pub cases: [u32; 5],
     pub many: i32,
-    pub tagfunc: unsafe extern "C" fn(
-        *mut u8,
-        *mut GArray,
-        *mut i32,
-        i32,
-        *mut u8,
-        *const super::function::FunctionHost,
-    ) -> i32,
-    pub missing_file: unsafe extern "C" fn(),
     pub function: *const super::function::FunctionHost,
-}
-unsafe extern "C" {
-    fn abort() -> !;
 }
 unsafe fn apply(h: &SearchControllerHost, s: *mut State, pat: *mut u8, filename: *mut u8) -> i32 {
     unsafe {
@@ -45,7 +33,7 @@ unsafe fn apply(h: &SearchControllerHost, s: *mut State, pat: *mut u8, filename:
             return 2;
         }
         *h.tagfunc_active = true;
-        let result = (h.tagfunc)(
+        let result = super::function::reovim_tag_function(
             pat,
             ptr::addr_of_mut!((*s).arrays).cast(),
             ptr::addr_of_mut!((*s).count),
@@ -101,7 +89,7 @@ unsafe fn find(
         } else if case == h.cases[4] {
             *h.ignore_case = crate::search::patterns::reovim_ignorecase_opt(pat, 1, 1, h.search);
         } else {
-            abort();
+            std::process::abort();
         }
         let saved_help = *(*f.buffer).cast::<u8>().add(f.buffer_help).cast::<bool>();
         let mut state = MaybeUninit::<State>::uninit();
@@ -195,7 +183,11 @@ unsafe fn find(
             }
             if !(*s).stop {
                 if !(*s).opened && flags & h.flags[2] != 0 {
-                    (h.missing_file)();
+                    let m = (*h.collect).message;
+                    crate::message::reovim_emsg(
+                        ((*(*m).prompt_input).translate)(c"E433: No tags file".as_ptr().cast()),
+                        m,
+                    );
                 }
                 result = 1;
             }
@@ -258,8 +250,6 @@ crate::foundations::layout!(
         flags,
         cases,
         many,
-        tagfunc,
-        missing_file,
         function
     }
 );

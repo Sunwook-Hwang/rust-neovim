@@ -19,30 +19,12 @@ const M_ADDED: i32 = 8;
 #[repr(C)]
 pub struct WordListHost {
     pub builder: *const BuilderHost,
-    pub valid: unsafe extern "C" fn(*const u8, *const u8) -> bool,
     /// `(kind, fname, word, len, number)`
     pub message: unsafe extern "C-unwind" fn(i32, *const u8, *const u8, i32, i32),
     pub int_wordlist: *mut *mut u8,
-    pub tempname: unsafe extern "C" fn() -> *mut u8,
-    pub spellfile: unsafe extern "C" fn() -> *mut u8,
-    pub option_part: unsafe extern "C" fn(*mut *mut u8, *mut u8, usize),
     pub find_buffer: unsafe extern "C" fn(*mut u8) -> *mut c_void,
     pub buffer_changed: unsafe extern "C" fn(*mut c_void) -> bool,
     pub buffer_reload: unsafe extern "C-unwind" fn(*mut c_void),
-    pub redraw: unsafe extern "C" fn(),
-    pub open: unsafe extern "C" fn(*const u8, *const u8) -> *mut c_void,
-    pub gets: unsafe extern "C" fn(*mut u8, i32, *mut c_void) -> bool,
-    pub dir_exists: unsafe extern "C" fn(*const u8) -> bool,
-    pub tail_with_sep: unsafe extern "C" fn(*mut u8) -> *mut u8,
-    pub mkdir: unsafe extern "C" fn(*const u8),
-    pub buffer_spelllang: unsafe extern "C" fn() -> *mut u8,
-    pub window_spelllang: unsafe extern "C" fn() -> *mut u8,
-    pub no_languages: unsafe extern "C" fn() -> bool,
-    pub first_language_file: unsafe extern "C" fn() -> *const u8,
-    pub is_path_separator: unsafe extern "C" fn(i32) -> bool,
-    pub data_home: unsafe extern "C" fn() -> *mut u8,
-    pub free: unsafe extern "C" fn(*mut c_void),
-    pub mkdir_recurse: unsafe extern "C" fn(*const u8) -> bool,
     pub set_spellfile: unsafe extern "C-unwind" fn(*const u8),
     pub add_bad: i32,
     pub add_rare: i32,
@@ -55,13 +37,27 @@ unsafe extern "C" {
     fn fclose(fd: *mut c_void) -> i32;
     fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
 }
+unsafe fn lang_host(h: &WordListHost) -> &super::language::LanguageHost {
+    unsafe { &*(*(*(*(*(*(*(*h.builder).sugfile).write).words).affix).tree).read).language }
+}
 /// Initialize 'spellfile' for the current buffer from the first 'spelllang' name.
 unsafe fn init_spellfile(h: &WordListHost) {
     unsafe {
-        let b = &*h.builder;
-        let buffer_lang = (h.buffer_spelllang)();
-        let window_lang = (h.window_spelllang)();
-        if *window_lang == 0 || (h.no_languages)() {
+        let lang = lang_host(h);
+        let dict = &*lang.dictionary;
+        let chars = &*dict.characters;
+        let win_syn = super::characters::syntax(chars, *chars.window);
+        let buf_syn_offset = dict.offsets[1] - chars.offsets[3];
+        let buffer_lang = *(*chars.buffer)
+            .cast::<u8>()
+            .add(buf_syn_offset + chars.offsets[2])
+            .cast::<*mut u8>();
+        let window_lang = *win_syn.cast::<u8>().add(chars.offsets[2]).cast::<*mut u8>();
+        let langp = &*win_syn
+            .cast::<u8>()
+            .add(chars.offsets[3])
+            .cast::<crate::garray::GArray>();
+        if *window_lang == 0 || langp.len == 0 {
             return;
         }
         // Find the end of the language name. Exclude the region. If there is a path
@@ -70,7 +66,7 @@ unsafe fn init_spellfile(h: &WordListHost) {
         let mut lstart = buffer_lang;
         let mut lend = window_lang;
         while *lend != 0 && !b",._".contains(&*lend) {
-            if (h.is_path_separator)(i32::from(*lend)) {
+            if crate::paths::is_pathsep(i32::from(*lend)) {
                 aspath = true;
                 lstart = lend.add(1);
             }
@@ -80,13 +76,22 @@ unsafe fn init_spellfile(h: &WordListHost) {
         let mut buf: Vec<u8>;
         if !aspath {
             // Use the "site/spell" directory below the data home; create it when needed.
-            let home = (h.data_home)();
+            let home = crate::environment::reovim_get_xdg_home(1);
             buf = CStr::from_ptr(home.cast()).to_bytes().to_vec();
-            (h.free)(home.cast());
+            crate::allocation::xfree(home.cast());
             buf.extend_from_slice(b"/site/spell");
             buf.truncate(MAXPATHL - 1);
             buf.push(0);
-            if !(h.mkdir_recurse)(buf.as_ptr()) {
+            let mut failed: *mut u8 = ptr::null_mut();
+            if crate::filesystem::operations::reovim_os_mkdir_recurse(
+                buf.as_ptr(),
+                0o755,
+                &mut failed,
+                ptr::null_mut(),
+                crate::paths::native_paths().separator_byte(),
+            ) != 0
+            {
+                crate::allocation::xfree(failed.cast());
                 return;
             }
             buf.pop();
@@ -105,9 +110,9 @@ unsafe fn init_spellfile(h: &WordListHost) {
         buf.push(b'/');
         buf.extend_from_slice(name);
         buf.truncate(MAXPATHL - 1);
-        let fname = (h.first_language_file)();
+        let fname = (*(*langp.data.cast::<super::models::Language>()).lp_slang).sl_fname;
         let ascii = !fname.is_null()
-            && CStr::from_ptr((b.tail)(fname).cast())
+            && CStr::from_ptr(crate::paths::path_tail(fname).cast())
                 .to_bytes()
                 .windows(7)
                 .any(|w| w == b".ascii.");
@@ -115,7 +120,7 @@ unsafe fn init_spellfile(h: &WordListHost) {
         buf.extend_from_slice(if ascii {
             b"ascii"
         } else {
-            CStr::from_ptr((b.enc)().cast()).to_bytes()
+            CStr::from_ptr(super::characters::encoding(chars).cast()).to_bytes()
         });
         buf.extend_from_slice(b".add");
         buf.truncate(MAXPATHL - 1);
@@ -127,10 +132,16 @@ unsafe fn init_spellfile(h: &WordListHost) {
 /// it out when `undo`; then rebuild the matching .spl file.
 unsafe fn add_word(h: &WordListHost, word: *mut u8, len: i32, what: i32, idx: i32, undo: bool) {
     unsafe {
-        if !(h.valid)(word, word.add(len as usize)) {
+        if !super::wordtree::valid_word(word, word.add(len as usize)) {
             (h.message)(M_ILLEGAL, ptr::null(), ptr::null(), 0, 0);
             return;
         }
+        let lang = lang_host(h);
+        let chars = &*(*lang.dictionary).characters;
+        let get_spellfile = || -> *mut u8 {
+            let syn = super::characters::syntax(chars, *chars.window);
+            *syn.cast::<u8>().add(lang.offsets[3]).cast::<*mut u8>()
+        };
         let mut buffer: *mut c_void = ptr::null_mut();
         let mut new_spf = false;
         let mut fnamebuf = vec![0u8; MAXPATHL];
@@ -138,7 +149,7 @@ unsafe fn add_word(h: &WordListHost, word: *mut u8, len: i32, what: i32, idx: i3
         if idx == 0 {
             // use internal wordlist
             if (*h.int_wordlist).is_null() {
-                *h.int_wordlist = (h.tempname)();
+                *h.int_wordlist = crate::filesystem::tempdir::tempname();
                 if (*h.int_wordlist).is_null() {
                     return;
                 }
@@ -146,18 +157,24 @@ unsafe fn add_word(h: &WordListHost, word: *mut u8, len: i32, what: i32, idx: i3
             fname = *h.int_wordlist;
         } else {
             // If 'spellfile' isn't set figure out a good default value.
-            if *(h.spellfile)() == 0 {
+            if *get_spellfile() == 0 {
                 init_spellfile(h);
                 new_spf = true;
             }
-            if *(h.spellfile)() == 0 {
+            if *get_spellfile() == 0 {
                 (h.message)(M_NOTSET, ptr::null(), ptr::null(), 0, 0);
                 return;
             }
-            let mut spf = (h.spellfile)();
+            let mut spf = get_spellfile();
             let mut i = 1;
             while *spf != 0 {
-                (h.option_part)(&mut spf, fnamebuf.as_mut_ptr(), MAXPATHL);
+                crate::options::reovim_copy_option_part(
+                    &mut spf,
+                    fnamebuf.as_mut_ptr(),
+                    MAXPATHL,
+                    c",".as_ptr().cast_mut().cast(),
+                    chars.options,
+                );
                 if i == idx {
                     break;
                 }
@@ -181,12 +198,12 @@ unsafe fn add_word(h: &WordListHost, word: *mut u8, len: i32, what: i32, idx: i3
         if what == h.add_bad || undo {
             // When the word appears as good word we need to remove that one, since its flags
             // sort before the one with WF_BANNED.
-            let mut fd = (h.open)(fname, c"r".as_ptr().cast());
+            let mut fd = crate::filesystem::reovim_os_fopen(fname, c"r".as_ptr().cast());
             if !fd.is_null() {
                 opened = true;
                 let mut line = [0u8; MAXWLEN * 2];
                 let mut fpos_next: core::ffi::c_long = 0;
-                while !(h.gets)(line.as_mut_ptr(), (MAXWLEN * 2) as i32, fd) {
+                while !crate::fileio::vim_fgets(line.as_mut_ptr(), (MAXWLEN * 2) as i32, fd) {
                     let fpos = fpos_next;
                     fpos_next = core::ffi::c_long::from(ftell(fd) as i32);
                     if fpos_next < 0 {
@@ -200,7 +217,7 @@ unsafe fn add_word(h: &WordListHost, word: *mut u8, len: i32, what: i32, idx: i3
                         // the line. Mixing reading and writing doesn't work for all systems,
                         // close the file first.
                         fclose(fd);
-                        fd = (h.open)(fname, c"r+".as_ptr().cast());
+                        fd = crate::filesystem::reovim_os_fopen(fname, c"r+".as_ptr().cast());
                         if fd.is_null() {
                             opened = false;
                             break;
@@ -224,21 +241,33 @@ unsafe fn add_word(h: &WordListHost, word: *mut u8, len: i32, what: i32, idx: i3
         }
 
         if !undo {
-            let mut fd = (h.open)(fname, c"a".as_ptr().cast());
+            let mut fd = crate::filesystem::reovim_os_fopen(fname, c"a".as_ptr().cast());
             if fd.is_null() && new_spf {
                 // We just initialized the 'spellfile' option and can't open the file. We may
                 // need to create the "spell" directory first. We already checked the runtime
                 // directory is writable in init_spellfile().
-                if !(h.dir_exists)(fname) {
-                    let p = (h.tail_with_sep)(fname);
+                if !crate::paths::native_paths().directory_exists(fname) {
+                    let p = crate::paths::path_tail_with_sep(fname);
                     if p != fname {
                         let c = *p;
                         // The directory doesn't exist. Try creating it and opening the file
                         // again.
                         *p = 0;
-                        (h.mkdir)(fname);
+                        #[cfg(unix)]
+                        {
+                            use std::ffi::OsStr;
+                            use std::os::unix::ffi::OsStrExt;
+                            use std::os::unix::fs::DirBuilderExt;
+                            let path = OsStr::from_bytes(CStr::from_ptr(fname.cast()).to_bytes());
+                            let _ = std::fs::DirBuilder::new().mode(0o755).create(path);
+                        }
+                        #[cfg(not(unix))]
+                        {
+                            let path = CStr::from_ptr(fname.cast()).to_string_lossy();
+                            let _ = std::fs::create_dir(path.as_ref());
+                        }
                         *p = c;
-                        fd = (h.open)(fname, c"a".as_ptr().cast());
+                        fd = crate::filesystem::reovim_os_fopen(fname, c"a".as_ptr().cast());
                     }
                 }
             }
@@ -272,7 +301,7 @@ unsafe fn add_word(h: &WordListHost, word: *mut u8, len: i32, what: i32, idx: i3
             if !buffer.is_null() {
                 (h.buffer_reload)(buffer);
             }
-            (h.redraw)();
+            crate::screen::reovim_redraw_all_later(35, lang.screen);
         }
     }
 }

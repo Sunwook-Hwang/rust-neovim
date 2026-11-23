@@ -10,10 +10,24 @@ pub struct ResultHost {
     pub search: *const SearchControllerHost,
     pub message: *const Host,
     pub verbose: *const i64,
-    pub duplicate: unsafe extern "C" fn(*const u8),
 }
 unsafe extern "C" {
     fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
+    fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
+}
+unsafe fn duplicate(m: *const Host, field: *const u8) {
+    unsafe {
+        crate::message::reovim_verbose_enter(m);
+        let fmt = ((*(*m).prompt_input).translate)(c"Duplicate field name: %s".as_ptr().cast());
+        let arg = if field.is_null() {
+            c"[NULL]".as_ptr().cast()
+        } else {
+            field
+        };
+        snprintf((*m).io_buffer, (*m).io_capacity, fmt, arg);
+        crate::message::reovim_smsg(0, m);
+        crate::message::reovim_verbose_leave(m);
+    }
 }
 #[inline]
 pub(super) unsafe fn prefix(p: *const u8, s: *const u8, n: usize) -> bool {
@@ -98,7 +112,7 @@ unsafe fn field(
         let v = r.values;
         if !value::reovim_tv_dict_find(v, d, key, -1).is_null() {
             if *h.verbose > 0 {
-                (h.duplicate)(key);
+                duplicate(h.message, key);
             }
             return 0;
         }
@@ -261,7 +275,6 @@ crate::foundations::layout!(
     ResultHost {
         search,
         message,
-        verbose,
-        duplicate
+        verbose
     }
 );

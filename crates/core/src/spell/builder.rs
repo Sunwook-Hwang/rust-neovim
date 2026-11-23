@@ -12,33 +12,13 @@ const MAXPATHL: usize = 4096;
 const MAXREGIONS: usize = 8;
 const FAIL: i32 = 0;
 
-const M_INVARG: i32 = 1;
-const M_REGION_IN_NAME: i32 = 2;
-const M_TOO_MANY_REGIONS: i32 = 3;
-const M_EXISTS: i32 = 4;
-const M_IS_DIR: i32 = 5;
-const M_INVALID_REGION: i32 = 6;
-const M_NOBREAK_WARNING: i32 = 7;
-const M_COMPRESSING: i32 = 8;
-const M_WRITING: i32 = 9;
-const M_DONE: i32 = 10;
-const M_MEMORY: i32 = 11;
-
 #[repr(C)]
 pub struct BuilderHost {
     pub sugfile: *const SugFileHost,
     pub command: *const CommandHost,
     pub spin_size: usize,
-    pub init: unsafe extern "C" fn(*mut c_void),
-    pub finish: unsafe extern "C" fn(*mut c_void),
     pub conv_none: unsafe extern "C" fn(*mut c_void),
     pub conv_reset: unsafe extern "C" fn(*mut c_void),
-    /// `(kind, spin, text)`
-    pub message: unsafe extern "C-unwind" fn(i32, *mut c_void, *const u8),
-    pub enc: unsafe extern "C" fn() -> *const u8,
-    pub tail: unsafe extern "C" fn(*const u8) -> *const u8,
-    pub exists: unsafe extern "C" fn(*const u8) -> bool,
-    pub isdir: unsafe extern "C" fn(*const u8) -> bool,
 }
 /// The bytes of `parts` joined into a NUL-terminated name of at most `MAXPATHL - 1` bytes.
 fn name(parts: &[&[u8]]) -> Vec<u8> {
@@ -64,6 +44,8 @@ pub(super) unsafe fn build(
         let words = &*w.words;
         let aff = &*words.affix;
         let t = &*aff.tree;
+        let dict = &*(*(*t.read).language).dictionary;
+        let chars = &*dict.characters;
         let arg = |i: usize| CStr::from_ptr((*fnames.add(i)).cast()).to_bytes();
 
         let mut storage = vec![0u64; h.spin_size.div_ceil(8)];
@@ -72,7 +54,15 @@ pub(super) unsafe fn build(
         *at::<i32>(spin, aff.ascii) = i32::from(ascii);
         *at::<i32>(spin, aff.followup) = 1;
         *at::<i32>(spin, aff.rem_accents) = 1;
-        (h.init)(spin);
+        let fromto_sz = mem::size_of::<affix::FromTo>() as i32;
+        let ptr_sz = mem::size_of::<*mut u8>() as i32;
+        crate::garray::ga_init(at(spin, aff.rep), fromto_sz, 20);
+        crate::garray::ga_init(at(spin, aff.repsal), fromto_sz, 20);
+        crate::garray::ga_init(at(spin, aff.sal), fromto_sz, 20);
+        crate::garray::ga_init(at(spin, aff.map), 1, 100);
+        crate::garray::ga_init(at(spin, aff.comppat), ptr_sz, 20);
+        crate::garray::ga_init(at(spin, aff.prefcond), ptr_sz, 50);
+        crate::hashtab::reovim_hash_init(at(spin, aff.commonwords));
         // start compound ID at first maximum
         *at::<i32>(spin, aff.newcompid) = 127;
 
@@ -86,7 +76,7 @@ pub(super) unsafe fn build(
             let enc: &[u8] = if ascii {
                 b"ascii"
             } else {
-                CStr::from_ptr((h.enc)().cast()).to_bytes()
+                CStr::from_ptr(super::characters::encoding(chars).cast()).to_bytes()
             };
             if fcount == 1 && out.len() > 4 && out.ends_with(b".add") {
                 // For ":mkspell path/en.latin1.add" output file is "path/en.latin1.add.spl".
@@ -103,7 +93,7 @@ pub(super) unsafe fn build(
                 // Name should be language, make the file name from it.
                 wfname = name(&[out, b".", enc, b".spl"]);
             }
-            let tail = CStr::from_ptr((h.tail)(wfname.as_ptr()).cast()).to_bytes();
+            let tail = CStr::from_ptr(crate::paths::path_tail(wfname.as_ptr()).cast()).to_bytes();
             // Check for .ascii.spl.
             if contains(tail, b".ascii.") {
                 *at::<i32>(spin, aff.ascii) = 1;
@@ -116,23 +106,33 @@ pub(super) unsafe fn build(
         let wf = wfname.as_ptr();
 
         if incount <= 0 {
-            (h.message)(M_INVARG, spin, ptr::null()); // need at least output and input names
-        } else if CStr::from_ptr((h.tail)(wf).cast())
+            crate::message::emsg(c"E474: Invalid argument".as_ptr().cast());
+        } else if CStr::from_ptr(crate::paths::path_tail(wf).cast())
             .to_bytes()
             .contains(&b'_')
         {
-            (h.message)(M_REGION_IN_NAME, spin, ptr::null());
+            crate::message::emsg(
+                c"E751: Output file name must not have region name"
+                    .as_ptr()
+                    .cast(),
+            );
         } else if incount > MAXREGIONS as i32 {
-            (h.message)(M_TOO_MANY_REGIONS, spin, ptr::null());
+            crate::message::semsg_fmt(
+                c"E754: Only up to %d regions supported".as_ptr().cast(),
+                &[crate::message::FormatArg::Unsigned(MAXREGIONS as u64)],
+            );
         } else {
             let incount = incount as usize;
             // Check for overwriting before doing things that may take a lot of time.
-            if !over_write && (h.exists)(wf) {
-                (h.message)(M_EXISTS, spin, ptr::null());
+            if !over_write && crate::filesystem::reovim_os_path_exists(wf) {
+                crate::message::emsg(c"E13: File exists (add ! to override)".as_ptr().cast());
                 return;
             }
-            if (h.isdir)(wf) {
-                (h.message)(M_IS_DIR, spin, wf);
+            if crate::filesystem::reovim_os_isdir(wf) {
+                crate::message::semsg_fmt(
+                    c"E17: \"%s\" is a directory".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str(wf)],
+                );
                 return;
             }
 
@@ -144,8 +144,12 @@ pub(super) unsafe fn build(
                 if incount > 1 {
                     let input = arg(first_in + i);
                     let len = input.len();
-                    if strlen((h.tail)(input.as_ptr())) < 5 || input[len - 3] != b'_' {
-                        (h.message)(M_INVALID_REGION, spin, input.as_ptr());
+                    if strlen(crate::paths::path_tail(input.as_ptr())) < 5 || input[len - 3] != b'_'
+                    {
+                        crate::message::semsg_fmt(
+                            c"E755: Invalid region in %s".as_ptr().cast(),
+                            &[crate::message::FormatArg::Str(input.as_ptr())],
+                        );
                         return;
                     }
                     *region_name.add(i * 2) = input[len - 2].to_ascii_lowercase();
@@ -178,7 +182,7 @@ pub(super) unsafe fn build(
                 *at::<i32>(spin, words.region) = 1 << i;
                 let input = arg(first_in + i);
                 let fname = name(&[input, b".aff"]);
-                if (h.exists)(fname.as_ptr()) {
+                if crate::filesystem::reovim_os_path_exists(fname.as_ptr()) {
                     // Read the .aff file. Will init "spin->si_conv" based on the "SET" line.
                     *slot = affix::read(aff, spin, fname.as_ptr());
                     if slot.is_null() {
@@ -201,12 +205,12 @@ pub(super) unsafe fn build(
 
             if !(*at::<*mut u8>(spin, aff.compflags)).is_null() && *at::<u8>(spin, aff.nobreak) != 0
             {
-                (h.message)(M_NOBREAK_WARNING, spin, ptr::null());
+                crate::message::smsg_bytes(0, b"Warning: both compounding and NOBREAK specified");
             }
 
             if !error && !*t.got_int {
                 // Combine tails in the tree.
-                (h.message)(M_COMPRESSING, spin, ptr::null());
+                sugfile::say(sug, spin, c"Compressing word tree...".as_ptr().cast());
                 for (root, label) in [
                     (t.foldroot, c"case-folded"),
                     (t.keeproot, c"keep-case"),
@@ -223,10 +227,17 @@ pub(super) unsafe fn build(
 
             if !error && !*t.got_int {
                 // Write the info in the spell file.
-                (h.message)(M_WRITING, spin, wf);
+                let mut msg = b"Writing spell file ".to_vec();
+                msg.extend_from_slice(CStr::from_ptr(wf.cast()).to_bytes());
+                msg.extend_from_slice(b"...\0");
+                sugfile::say(sug, spin, msg.as_ptr());
                 error = write::write(w, spin, wf) == FAIL;
-                (h.message)(M_DONE, spin, ptr::null());
-                (h.message)(M_MEMORY, spin, ptr::null());
+                sugfile::say(sug, spin, c"Done!".as_ptr().cast());
+                let mem_msg = format!(
+                    "Estimated runtime memory use: {} bytes\0",
+                    *at::<i32>(spin, w.memtot)
+                );
+                sugfile::say(sug, spin, mem_msg.as_ptr());
                 // If the file is loaded need to reload it.
                 if !error {
                     commands::reload_one(&*h.command, wf, added_word);
@@ -234,7 +245,13 @@ pub(super) unsafe fn build(
             }
 
             // Free the allocated memory.
-            (h.finish)(spin);
+            crate::garray::ga_clear(at(spin, aff.rep));
+            crate::garray::ga_clear(at(spin, aff.repsal));
+            crate::garray::ga_clear(at(spin, aff.sal));
+            crate::garray::ga_clear(at(spin, aff.map));
+            crate::garray::ga_clear(at(spin, aff.comppat));
+            crate::garray::ga_clear(at(spin, aff.prefcond));
+            crate::hashtab::reovim_hash_clear_all(at(spin, aff.commonwords), 0, dict.hashes);
             // Free the .aff file structures.
             for slot in afile.iter().take(incount) {
                 if !slot.is_null() {

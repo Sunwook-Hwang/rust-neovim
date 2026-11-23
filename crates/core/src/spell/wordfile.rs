@@ -48,18 +48,160 @@ const M_FLAGS: i32 = 16;
 #[repr(C)]
 pub struct WordFileHost {
     pub affix: *const AffixHost,
-    /// `(kind, fname, lnum, text, count)`
-    pub message: unsafe extern "C-unwind" fn(i32, *const u8, i32, *const u8, i32),
     pub reading_dic: unsafe extern "C-unwind" fn(*mut c_void, *const u8),
     pub reading_words: unsafe extern "C-unwind" fn(*mut c_void, *const u8),
     pub progress: unsafe extern "C-unwind" fn(i32, i32, *const u8),
     pub ignored: unsafe extern "C-unwind" fn(*mut c_void, i32),
-    pub time: unsafe extern "C" fn() -> u64,
-    pub regexec: unsafe extern "C-unwind" fn(*mut *mut c_void, *const u8) -> bool,
-    pub charlen: unsafe extern "C" fn(*const u8) -> i32,
     pub region: usize,
     pub region_count: usize,
     pub region_name: usize,
+}
+unsafe fn dict(h: &WordFileHost) -> &super::dictionary::DictionaryHost {
+    unsafe { &*(*(*(*(*h.affix).tree).read).language).dictionary }
+}
+unsafe fn chars(h: &WordFileHost) -> &super::characters::CharacterHost {
+    unsafe { &*dict(h).characters }
+}
+unsafe fn mb_charlen(mut s: *const u8) -> i32 {
+    unsafe {
+        if s.is_null() {
+            return 0;
+        }
+        let mut count = 0;
+        while *s != 0 {
+            let l = crate::utf8::reovim_utf_ptr2len(s);
+            s = s.add(l.max(1) as usize);
+            count += 1;
+        }
+        count
+    }
+}
+unsafe fn message(
+    h: &WordFileHost,
+    kind: i32,
+    fname: *const u8,
+    lnum: i32,
+    text: *const u8,
+    count: i32,
+) {
+    use crate::message::{FormatArg, semsg_fmt, smsg_fmt};
+    let s = FormatArg::Str;
+    let u = |v: i32| FormatArg::Unsigned(v as u64);
+    unsafe {
+        match kind {
+            M_NOTOPEN => {
+                semsg_fmt(c"E484: Can't open file %s".as_ptr().cast(), &[s(fname)]);
+            }
+            M_NO_COUNT => {
+                semsg_fmt(c"E760: No word count in %s".as_ptr().cast(), &[s(fname)]);
+            }
+            M_DIC_CONVERSION | M_WORD_CONVERSION => {
+                smsg_fmt(
+                    0,
+                    c"Conversion failure for word in %s line %d: %s"
+                        .as_ptr()
+                        .cast(),
+                    &[s(fname), u(lnum), s(text)],
+                );
+            }
+            M_DUPLICATE => {
+                smsg_fmt(
+                    0,
+                    c"Duplicate word in %s line %d: %s".as_ptr().cast(),
+                    &[s(fname), u(lnum), s(text)],
+                );
+            }
+            M_FIRST_DUPLICATE => {
+                smsg_fmt(
+                    0,
+                    c"First duplicate word in %s line %d: %s".as_ptr().cast(),
+                    &[s(fname), u(lnum), s(text)],
+                );
+            }
+            M_DUPLICATE_TOTAL => {
+                smsg_fmt(
+                    0,
+                    c"%d duplicate word(s) in %s".as_ptr().cast(),
+                    &[u(count), s(fname)],
+                );
+            }
+            M_NON_ASCII_TOTAL => {
+                smsg_fmt(
+                    0,
+                    c"Ignored %d word(s) with non-ASCII characters in %s"
+                        .as_ptr()
+                        .cast(),
+                    &[u(count), s(fname)],
+                );
+            }
+            M_ENCODING_DUPLICATE => {
+                smsg_fmt(
+                    0,
+                    c"Duplicate /encoding= line ignored in %s line %d: %s"
+                        .as_ptr()
+                        .cast(),
+                    &[s(fname), u(lnum), s(text)],
+                );
+            }
+            M_ENCODING_LATE => {
+                smsg_fmt(
+                    0,
+                    c"/encoding= line after word ignored in %s line %d: %s"
+                        .as_ptr()
+                        .cast(),
+                    &[s(fname), u(lnum), s(text)],
+                );
+            }
+            M_ENCODING_UNSUPPORTED => {
+                let enc = *chars(h).encoding;
+                smsg_fmt(
+                    0,
+                    c"Conversion in %s not supported: from %s to %s"
+                        .as_ptr()
+                        .cast(),
+                    &[s(fname), s(text), s(enc)],
+                );
+            }
+            M_REGIONS_DUPLICATE => {
+                smsg_fmt(
+                    0,
+                    c"Duplicate /regions= line ignored in %s line %d: %s"
+                        .as_ptr()
+                        .cast(),
+                    &[s(fname), u(lnum), s(text)],
+                );
+            }
+            M_REGIONS_TOO_MANY => {
+                smsg_fmt(
+                    0,
+                    c"Too many regions in %s line %d: %s".as_ptr().cast(),
+                    &[s(fname), u(lnum), s(text)],
+                );
+            }
+            M_SLASH_IGNORED => {
+                smsg_fmt(
+                    0,
+                    c"/ line ignored in %s line %d: %s".as_ptr().cast(),
+                    &[s(fname), u(lnum), s(text)],
+                );
+            }
+            M_REGION_NUMBER => {
+                smsg_fmt(
+                    0,
+                    c"Invalid region nr in %s line %d: %s".as_ptr().cast(),
+                    &[s(fname), u(lnum), s(text)],
+                );
+            }
+            M_FLAGS => {
+                smsg_fmt(
+                    0,
+                    c"Unrecognized flags in %s line %d: %s".as_ptr().cast(),
+                    &[s(fname), u(lnum), s(text)],
+                );
+            }
+            _ => {}
+        }
+    }
 }
 unsafe fn store(
     h: &WordFileHost,
@@ -156,7 +298,7 @@ unsafe fn id_list(
                 } else {
                     &(*affile).pref
                 };
-                let hi = (a.hash_find)(table, key.as_ptr());
+                let hi = affix::hash_find(table, key.as_ptr(), t.removed);
                 if !affix::empty(t, hi) {
                     let id = if compound {
                         (*(*hi).key.cast::<CompItem>()).new_id
@@ -233,7 +375,14 @@ unsafe fn aff_word(
                     || !(*e).chop.is_null()
                     || !(*e).flags.is_null())
                     && ((*e).chop.is_null() || strlen((*e).chop) < wordlen)
-                    && ((*e).prog.is_null() || (h.regexec)(&mut (*e).prog, word))
+                    && ((*e).prog.is_null()
+                        || crate::regex::boundaries::reovim_regex_exec_program(
+                            (&raw mut (*e).prog).cast(),
+                            false,
+                            word,
+                            0,
+                            dict(h).regex,
+                        ))
                     && ((condit & CONDIT_CFIX == 0)
                         == (condit & CONDIT_AFF == 0
                             || (*e).flags.is_null()
@@ -252,9 +401,9 @@ unsafe fn aff_word(
                     }
                     let mut p = word.cast_const();
                     if !(*e).chop.is_null() {
-                        let mut i = (h.charlen)((*e).chop);
+                        let mut i = mb_charlen((*e).chop);
                         while i > 0 {
-                            p = p.add((t.cluster)(p) as usize);
+                            p = p.add(crate::grapheme::utfc_ptr2len(p) as usize);
                             i -= 1;
                         }
                     }
@@ -265,9 +414,16 @@ unsafe fn aff_word(
                     if !(*e).chop.is_null() {
                         let base = newword.as_mut_ptr();
                         let mut p = base.add(strlen(base));
-                        let mut i = (h.charlen)((*e).chop);
+                        let mut i = mb_charlen((*e).chop);
                         while i > 0 {
-                            p = p.sub((a.head_off)(base, p.sub(1)) as usize + 1);
+                            p = p.sub(
+                                crate::value::mbyte::reovim_utf_head_off(
+                                    base,
+                                    p.sub(1),
+                                    chars(h).mbyte,
+                                ) as usize
+                                    + 1,
+                            );
                             i -= 1;
                         }
                         *p = 0;
@@ -460,9 +616,9 @@ pub(super) unsafe fn read_dic(
         let mut last_msg_time = 0u64;
         let ascii = *at::<i32>(spin, a.ascii) != 0;
 
-        let fd = (a.open)(fname);
+        let fd = crate::filesystem::reovim_os_fopen(fname, c"r".as_ptr().cast());
         if fd.is_null() {
-            (h.message)(M_NOTOPEN, fname, 0, ptr::null(), 0);
+            message(h, M_NOTOPEN, fname, 0, ptr::null(), 0);
             return FAIL;
         }
         // The hashtable is only used to detect duplicated words.
@@ -477,19 +633,19 @@ pub(super) unsafe fn read_dic(
 
         // The first line is the word count, which is not used.
         let mut first = line.as_ptr();
-        let missing = (a.gets)(line.as_mut_ptr(), MAXLINELEN as i32, fd);
+        let missing = crate::fileio::vim_fgets(line.as_mut_ptr(), MAXLINELEN as i32, fd);
         if !missing {
             while *first == b' ' || *first == b'\t' {
                 first = first.add(1);
             }
         }
         if missing || !(*first).is_ascii_digit() {
-            (h.message)(M_NO_COUNT, fname, 0, ptr::null(), 0);
+            message(h, M_NO_COUNT, fname, 0, ptr::null(), 0);
         }
 
         // The words themselves: "word/flags". Every word is stored, also when it has affixes.
-        while !(a.gets)(line.as_mut_ptr(), MAXLINELEN as i32, fd) && !*t.got_int {
-            (a.breakcheck)();
+        while !crate::fileio::vim_fgets(line.as_mut_ptr(), MAXLINELEN as i32, fd) && !*t.got_int {
+            crate::input::os::reovim_line_breakcheck(crate::runtime::os_input_host());
             lnum += 1;
             if line[0] == b'#' || line[0] == b'/' {
                 continue;
@@ -505,7 +661,7 @@ pub(super) unsafe fn read_dic(
             if (a.conv_active)(spin) {
                 pc = (a.convert)(spin, line.as_mut_ptr());
                 if pc.is_null() {
-                    (h.message)(M_DIC_CONVERSION, fname, lnum, line.as_ptr(), 0);
+                    message(h, M_DIC_CONVERSION, fname, lnum, line.as_ptr(), 0);
                     continue;
                 }
                 w = pc;
@@ -527,7 +683,7 @@ pub(super) unsafe fn read_dic(
                     afflist = p.add(1);
                     break;
                 }
-                p = p.add((t.cluster)(p) as usize);
+                p = p.add(crate::grapheme::utfc_ptr2len(p) as usize);
             }
 
             // Skip non-ASCII words when "ascii" is set.
@@ -541,8 +697,8 @@ pub(super) unsafe fn read_dic(
             // once per second.
             if *at::<i32>(spin, t.verbose_flag) != 0 && *msg_count > 10000 {
                 *msg_count = 0;
-                if (h.time)() > last_msg_time {
-                    last_msg_time = (h.time)();
+                if crate::os_time::reovim_os_time() > last_msg_time {
+                    last_msg_time = crate::os_time::reovim_os_time();
                     let count = *at::<i32>(spin, t.foldwcount) + *at::<i32>(spin, t.keepwcount);
                     (h.progress)(lnum, count, w);
                 }
@@ -560,12 +716,12 @@ pub(super) unsafe fn read_dic(
                 t.removed,
             );
             if affix::empty(t, hi) {
-                (t.hash_add)(ht, hi, dw, hash);
+                hashtab::reovim_hash_add_item_full(ht, hi, dw, hash, dict(h).hashes);
             } else {
                 if *t.verbose > 0 {
-                    (h.message)(M_DUPLICATE, fname, lnum, dw, 0);
+                    message(h, M_DUPLICATE, fname, lnum, dw, 0);
                 } else if duplicate == 0 {
-                    (h.message)(M_FIRST_DUPLICATE, fname, lnum, dw, 0);
+                    message(h, M_FIRST_DUPLICATE, fname, lnum, dw, 0);
                 }
                 duplicate += 1;
             }
@@ -631,13 +787,13 @@ pub(super) unsafe fn read_dic(
         }
 
         if duplicate > 0 {
-            (h.message)(M_DUPLICATE_TOTAL, fname, 0, ptr::null(), duplicate);
+            message(h, M_DUPLICATE_TOTAL, fname, 0, ptr::null(), duplicate);
         }
         if ascii && non_ascii > 0 {
-            (h.message)(M_NON_ASCII_TOTAL, fname, 0, ptr::null(), non_ascii);
+            message(h, M_NON_ASCII_TOTAL, fname, 0, ptr::null(), non_ascii);
         }
-        (t.hash_clear)(ht);
-        (a.close)(fd);
+        hashtab::reovim_hash_clear(ht, dict(h).hashes);
+        super::file_read::close_file(fd);
         retval
     }
 }
@@ -663,15 +819,15 @@ pub(super) unsafe fn read_words(h: &WordFileHost, spin: *mut c_void, fname: *con
         let region: *mut i32 = at(spin, h.region);
         let region_count: *mut i32 = at(spin, h.region_count);
 
-        let fd = (a.open)(fname);
+        let fd = crate::filesystem::reovim_os_fopen(fname, c"r".as_ptr().cast());
         if fd.is_null() {
-            (h.message)(M_NOTOPEN, fname, 0, ptr::null(), 0);
+            message(h, M_NOTOPEN, fname, 0, ptr::null(), 0);
             return FAIL;
         }
         (h.reading_words)(spin, fname);
 
-        while !(a.gets)(rline.as_mut_ptr(), MAXLINELEN as i32, fd) && !*t.got_int {
-            (a.breakcheck)();
+        while !crate::fileio::vim_fgets(rline.as_mut_ptr(), MAXLINELEN as i32, fd) && !*t.got_int {
+            crate::input::os::reovim_line_breakcheck(crate::runtime::os_input_host());
             lnum += 1;
             if rline[0] == b'#' {
                 continue;
@@ -688,7 +844,7 @@ pub(super) unsafe fn read_words(h: &WordFileHost, spin: *mut c_void, fname: *con
             if (a.conv_active)(spin) {
                 pc = (a.convert)(spin, rline.as_mut_ptr());
                 if pc.is_null() {
-                    (h.message)(M_WORD_CONVERSION, fname, lnum, rline.as_ptr(), 0);
+                    message(h, M_WORD_CONVERSION, fname, lnum, rline.as_ptr(), 0);
                     continue;
                 }
                 line = pc;
@@ -701,15 +857,15 @@ pub(super) unsafe fn read_words(h: &WordFileHost, spin: *mut c_void, fname: *con
                 line = line.add(1);
                 if starts(line, b"encoding=") {
                     if (a.conv_active)(spin) {
-                        (h.message)(M_ENCODING_DUPLICATE, fname, lnum, line.sub(1), 0);
+                        message(h, M_ENCODING_DUPLICATE, fname, lnum, line.sub(1), 0);
                     } else if did_word {
-                        (h.message)(M_ENCODING_LATE, fname, lnum, line.sub(1), 0);
+                        message(h, M_ENCODING_LATE, fname, lnum, line.sub(1), 0);
                     } else {
                         // Set up conversion from the file's encoding to 'encoding'.
                         line = line.add(9);
-                        let enc = (a.canonize)(line);
+                        let enc = crate::value::mbyte::reovim_enc_canonize(line, chars(h).mbyte);
                         if !ascii && (a.conv_setup_failed)(spin, enc) {
-                            (h.message)(M_ENCODING_UNSUPPORTED, fname, 0, line, 0);
+                            message(h, M_ENCODING_UNSUPPORTED, fname, 0, line, 0);
                         }
                         allocation_free(enc, allocator);
                         (a.conv_fail)(spin);
@@ -718,12 +874,12 @@ pub(super) unsafe fn read_words(h: &WordFileHost, spin: *mut c_void, fname: *con
                 }
                 if starts(line, b"regions=") {
                     if *region_count > 1 {
-                        (h.message)(M_REGIONS_DUPLICATE, fname, lnum, line, 0);
+                        message(h, M_REGIONS_DUPLICATE, fname, lnum, line, 0);
                     } else {
                         line = line.add(8);
                         let len = strlen(line);
                         if len > MAXREGIONS * 2 {
-                            (h.message)(M_REGIONS_TOO_MANY, fname, lnum, line, 0);
+                            message(h, M_REGIONS_TOO_MANY, fname, lnum, line, 0);
                         } else {
                             *region_count = len as i32 / 2;
                             ptr::copy_nonoverlapping(line, at(spin, h.region_name), len + 1);
@@ -733,7 +889,7 @@ pub(super) unsafe fn read_words(h: &WordFileHost, spin: *mut c_void, fname: *con
                     }
                     continue;
                 }
-                (h.message)(M_SLASH_IGNORED, fname, lnum, line.sub(1), 0);
+                message(h, M_SLASH_IGNORED, fname, lnum, line.sub(1), 0);
                 continue;
             }
 
@@ -741,7 +897,7 @@ pub(super) unsafe fn read_words(h: &WordFileHost, spin: *mut c_void, fname: *con
             let mut regionmask = *region;
 
             // Check for flags and region after a slash.
-            let mut p = (a.strchr)(line, i32::from(b'/'));
+            let mut p = crate::text_unicode::reovim_text_strchr(line, i32::from(b'/'));
             if !p.is_null() {
                 *p = 0;
                 p = p.add(1);
@@ -760,12 +916,12 @@ pub(super) unsafe fn read_words(h: &WordFileHost, spin: *mut c_void, fname: *con
                         flags |= WF_REGION;
                         let nr = i32::from(*p - b'0');
                         if nr == 0 || nr > *region_count {
-                            (h.message)(M_REGION_NUMBER, fname, lnum, p, 0);
+                            message(h, M_REGION_NUMBER, fname, lnum, p, 0);
                             break;
                         }
                         regionmask |= 1 << (nr - 1);
                     } else {
-                        (h.message)(M_FLAGS, fname, lnum, p, 0);
+                        message(h, M_FLAGS, fname, lnum, p, 0);
                         break;
                     }
                     p = p.add(1);
@@ -787,7 +943,7 @@ pub(super) unsafe fn read_words(h: &WordFileHost, spin: *mut c_void, fname: *con
         }
 
         allocation_free(pc, allocator);
-        (a.close)(fd);
+        super::file_read::close_file(fd);
         if ascii && non_ascii > 0 {
             (h.ignored)(spin, non_ascii);
         }

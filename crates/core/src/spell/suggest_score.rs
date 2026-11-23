@@ -1,7 +1,12 @@
 //! Scoring helpers for spelling suggestions: edit distance, sound-alike distance, character
 //! similarity, word-frequency bonus, case type of the bad word and suggestion ordering.
+use super::characters::{self, CharacterHost};
+use super::dictionary::{self, DictionaryHost};
 use super::models::Slang;
-use core::ffi::c_void;
+use super::suggest_list::Suggest;
+use super::suggest_walk::TryState;
+use crate::{grapheme, hashtab, text::case_compare, text_unicode, unicode, utf8};
+use core::ffi::{CStr, c_void};
 
 const MAXWLEN: usize = 254;
 const SCORE_ICASE: i32 = 52;
@@ -24,29 +29,39 @@ const WF_MIXCAP: i32 = 0x20;
 
 #[repr(C)]
 pub struct ScoreHost {
-    pub char_adv: unsafe extern "C" fn(*mut *const u8) -> i32,
-    pub tofold: unsafe extern "C" fn(i32) -> i32,
-    pub isupper: unsafe extern "C" fn(i32) -> bool,
-    /// MAP class of a character above 255, or 0.
-    pub map_wide: unsafe extern "C" fn(*mut Slang, i32) -> i32,
-    /// Times the word was seen, or -1 when it was not counted.
-    pub wordcount: unsafe extern "C" fn(*mut Slang, *const u8) -> i32,
-    pub match_compoundrule: unsafe extern "C" fn(*mut Slang, *const u8) -> bool,
-    pub captype: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    pub ptr2char: unsafe extern "C" fn(*const u8) -> i32,
-    pub char_len: unsafe extern "C" fn(*const u8) -> i32,
-    pub stricmp: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    pub ts_complen: usize,
-    pub ts_compsplit: usize,
-    pub st_word: usize,
-    pub st_score: usize,
-    pub st_altscore: usize,
+    pub dictionary: *const DictionaryHost,
+}
+#[inline]
+unsafe fn chars(h: &ScoreHost) -> &CharacterHost {
+    unsafe { &*(*h.dictionary).characters }
+}
+#[inline]
+pub(super) unsafe fn tofold(h: &ScoreHost, c: i32) -> i32 {
+    unsafe {
+        let ch = chars(h);
+        if c >= 128 {
+            text_unicode::reovim_text_fold(c, ch.folding, ch.decomposition)
+        } else {
+            i32::from((*ch.table).fold[c as usize])
+        }
+    }
+}
+#[inline]
+pub(super) unsafe fn isupper(h: &ScoreHost, c: i32) -> bool {
+    unsafe { characters::upper(chars(h), c) }
+}
+#[inline]
+pub(super) unsafe fn char_len(h: &ScoreHost, p: *const u8) -> i32 {
+    unsafe {
+        let ch = chars(h);
+        grapheme::reovim_cluster_len(p, 0, false, ch.breaks, *ch.arabic != 0 && *ch.bidi == 0)
+    }
 }
 unsafe fn same(a: *const u8, b: *const u8) -> bool {
-    unsafe { core::ffi::CStr::from_ptr(a.cast()) == core::ffi::CStr::from_ptr(b.cast()) }
+    unsafe { CStr::from_ptr(a.cast()) == CStr::from_ptr(b.cast()) }
 }
 unsafe fn len(s: *const u8) -> i32 {
-    unsafe { core::ffi::CStr::from_ptr(s.cast()).count_bytes() as i32 }
+    unsafe { CStr::from_ptr(s.cast()).count_bytes() as i32 }
 }
 unsafe fn in_str(s: *const u8, byte: i32) -> bool {
     unsafe {
@@ -69,8 +84,9 @@ pub(super) unsafe fn can_be_compound(
     flag: i32,
 ) -> bool {
     unsafe {
-        let complen = usize::from(*sp.cast::<u8>().add(h.ts_complen));
-        let compsplit = usize::from(*sp.cast::<u8>().add(h.ts_compsplit));
+        let sp = &*sp.cast::<TryState>();
+        let complen = usize::from(sp.complen);
+        let compsplit = usize::from(sp.compsplit);
         // If the flag doesn't appear in sl_compstartflags or sl_compallflags then it can't
         // possibly compound.
         let flags = if complen == compsplit {
@@ -87,7 +103,11 @@ pub(super) unsafe fn can_be_compound(
         if !(*slang).sl_comprules.is_null() && complen > compsplit {
             *compflags.add(complen) = flag as u8;
             *compflags.add(complen + 1) = 0;
-            let v = (h.match_compoundrule)(slang, compflags.add(compsplit));
+            let v = dictionary::reovim_spell_dictionary_compound_rule(
+                slang,
+                compflags.add(compsplit),
+                h.dictionary,
+            );
             *compflags.add(complen) = 0;
             return v;
         }
@@ -103,10 +123,16 @@ pub(super) unsafe fn wordcount_adj(
     split: bool,
 ) -> i32 {
     unsafe {
-        let count = (h.wordcount)(slang, word);
-        if count < 0 {
+        let hashes = (*h.dictionary).hashes;
+        let table = &(*slang).sl_wordcount;
+        let wlen = CStr::from_ptr(word.cast()).count_bytes();
+        let hash = crate::reovim_hash_hash(word);
+        let hi =
+            hashtab::reovim_hash_lookup_host(table.array, table.mask, word, wlen, hash, hashes);
+        if (*hi).key.is_null() || (*hi).key == (*hashes).removed {
             return score;
         }
+        let count = i32::from(*(*hi).key.sub(2).cast::<u16>());
         let bonus = if count < SCORE_THRES2 {
             SCORE_COMMON1
         } else if count < SCORE_THRES3 {
@@ -126,7 +152,7 @@ pub(super) unsafe fn wordcount_adj(
 /// ALLCAP/MIXCAP by counting upper and lower case letters.
 pub(super) unsafe fn badword_captype(h: &ScoreHost, word: *const u8, end: *const u8) -> i32 {
     unsafe {
-        let mut flags = (h.captype)(word, end);
+        let mut flags = characters::reovim_spell_caps(word, end, (*h.dictionary).characters);
         // If there is at least one lower case character it is not KEEPCAP.
         if flags & WF_KEEPCAP == 0 {
             return flags;
@@ -136,7 +162,7 @@ pub(super) unsafe fn badword_captype(h: &ScoreHost, word: *const u8, end: *const
         let mut first = false;
         let mut p = word;
         while p < end {
-            if (h.isupper)((h.ptr2char)(p)) {
+            if isupper(h, utf8::reovim_utf_ptr2char(p)) {
                 u += 1;
                 if p == word {
                     first = true;
@@ -144,7 +170,7 @@ pub(super) unsafe fn badword_captype(h: &ScoreHost, word: *const u8, end: *const
             } else {
                 l += 1;
             }
-            p = p.add((h.char_len)(p) as usize);
+            p = p.add(char_len(h, p) as usize);
         }
         // If there are more UPPER than lower case letters suggest an ALLCAP word. Otherwise,
         // if the first letter is UPPER then suggest ONECAP. Exception: "ALl" most likely
@@ -194,9 +220,28 @@ pub(super) unsafe fn bytes2offset(pp: *mut *mut u8) -> i32 {
 /// Whether `c1` and `c2` are in the same MAP class.
 pub(super) unsafe fn similar_chars(h: &ScoreHost, slang: *mut Slang, c1: i32, c2: i32) -> bool {
     unsafe {
+        let hashes = (*h.dictionary).hashes;
         let class = |c: i32| {
             if c >= 256 {
-                (h.map_wide)(slang, c)
+                let mut buf = [0u8; 7];
+                let n = unicode::reovim_utf_char2bytes(c, buf.as_mut_ptr()) as usize;
+                buf[n] = 0;
+                let table = &(*slang).sl_map_hash;
+                let hash = crate::reovim_hash_hash(buf.as_ptr());
+                let hi = hashtab::reovim_hash_lookup_host(
+                    table.array,
+                    table.mask,
+                    buf.as_ptr(),
+                    n,
+                    hash,
+                    hashes,
+                );
+                if (*hi).key.is_null() || (*hi).key == (*hashes).removed {
+                    0
+                } else {
+                    let klen = CStr::from_ptr((*hi).key.cast()).count_bytes();
+                    utf8::reovim_utf_ptr2char((*hi).key.add(klen + 1))
+                }
             } else {
                 (*slang).sl_map_array[c as usize]
             }
@@ -209,9 +254,8 @@ pub(super) unsafe fn similar_chars(h: &ScoreHost, slang: *mut Slang, c1: i32, c2
     }
 }
 /// Order suggestions by score, then alternate score, then word ignoring case.
-unsafe fn sug_compare(h: &ScoreHost, s1: *const u8, s2: *const u8) -> i32 {
+pub(super) unsafe fn sug_compare(s1: *const Suggest, s2: *const Suggest) -> i32 {
     unsafe {
-        let int = |s: *const u8, offset: usize| *s.add(offset).cast::<i32>();
         let order = |a: i32, b: i32| {
             if a == b {
                 0
@@ -221,14 +265,11 @@ unsafe fn sug_compare(h: &ScoreHost, s1: *const u8, s2: *const u8) -> i32 {
                 -1
             }
         };
-        let mut n = order(int(s1, h.st_score), int(s2, h.st_score));
+        let mut n = order((*s1).score, (*s2).score);
         if n == 0 {
-            n = order(int(s1, h.st_altscore), int(s2, h.st_altscore));
+            n = order((*s1).altscore, (*s2).altscore);
             if n == 0 {
-                n = (h.stricmp)(
-                    *s1.add(h.st_word).cast::<*const u8>(),
-                    *s2.add(h.st_word).cast::<*const u8>(),
-                );
+                n = case_compare::strcasecmp((*s1).word, (*s2).word);
             }
         }
         n
@@ -398,12 +439,12 @@ pub(super) unsafe fn soundalike_score(goodstart: *const u8, badstart: *const u8)
     }
 }
 /// The characters of `word` followed by a 0; returns the count including that 0.
-unsafe fn wide(h: &ScoreHost, word: *const u8, out: &mut [i32; MAXWLEN]) -> usize {
+unsafe fn wide(word: *const u8, out: &mut [i32; MAXWLEN]) -> usize {
     unsafe {
         let mut n = 0;
         let mut p = word;
         while *p != 0 {
-            out[n] = (h.char_adv)(&mut p);
+            out[n] = text_unicode::reovim_text_char_adv(&mut p);
             n += 1;
         }
         out[n] = 0;
@@ -413,7 +454,7 @@ unsafe fn wide(h: &ScoreHost, word: *const u8, out: &mut [i32; MAXWLEN]) -> usiz
 /// Score of changing one character into another that differ.
 unsafe fn change_score(h: &ScoreHost, slang: *mut Slang, bc: i32, gc: i32) -> i32 {
     unsafe {
-        if (h.tofold)(bc) == (h.tofold)(gc) {
+        if tofold(h, bc) == tofold(h, gc) {
             SCORE_ICASE
         } else if !slang.is_null() && (*slang).sl_has_map && similar_chars(h, slang, gc, bc) {
             // For a similar character use SCORE_SIMILAR.
@@ -434,8 +475,8 @@ pub(super) unsafe fn edit_score(
         let mut wbadword = [0i32; MAXWLEN];
         let mut wgoodword = [0i32; MAXWLEN];
         // Lengths with NUL.
-        let badlen = wide(h, badword, &mut wbadword);
-        let goodlen = wide(h, goodword, &mut wgoodword);
+        let badlen = wide(badword, &mut wbadword);
+        let goodlen = wide(goodword, &mut wgoodword);
 
         // We use "cnt" as an array: cnt[i + j * (badlen + 1)].
         let width = badlen + 1;
@@ -479,8 +520,8 @@ pub(super) unsafe fn edit_score_limit(
         let mut stack = [(0usize, 0usize, 0i32); 10]; // allow for over 3 * 2 edits
         let mut wbadword = [0i32; MAXWLEN];
         let mut wgoodword = [0i32; MAXWLEN];
-        wide(h, badword, &mut wbadword);
-        wide(h, goodword, &mut wgoodword);
+        wide(badword, &mut wbadword);
+        wide(goodword, &mut wgoodword);
 
         // The idea is to go from start to end over the words. So long as characters are equal
         // just continue, this always gives the lowest score. When there is a difference try
@@ -670,9 +711,9 @@ pub unsafe extern "C" fn reovim_spell_score_similar_chars(
 pub unsafe extern "C" fn reovim_spell_score_compare(
     s1: *const u8,
     s2: *const u8,
-    host: *const ScoreHost,
+    _host: *const ScoreHost,
 ) -> i32 {
-    unsafe { sug_compare(&*host, s1, s2) }
+    unsafe { sug_compare(s1.cast(), s2.cast()) }
 }
 /// # Safety
 /// Both arguments are NUL-terminated sound-folded words with the C slack after the NUL.

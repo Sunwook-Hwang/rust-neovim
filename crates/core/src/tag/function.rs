@@ -12,6 +12,7 @@ pub struct FunctionHost {
     pub values: *const ValueHost,
     pub evaluator: *const EvaluatorHost,
     pub cursor: *const CursorHost,
+    pub message: *const crate::message::Host,
     pub buffer: *const *mut c_void,
     pub window: *const *mut c_void,
     pub buffer_option: usize,
@@ -23,7 +24,16 @@ pub struct FunctionHost {
     pub window_index: usize,
     pub window_cursor: usize,
     pub at_cursor: *const bool,
-    pub invalid: unsafe extern "C" fn(),
+}
+unsafe fn invalid(h: &FunctionHost) {
+    unsafe {
+        crate::message::reovim_emsg(
+            ((*(*h.message).prompt_input).translate)(
+                c"E987: Invalid return value from tagfunc".as_ptr().cast(),
+            ),
+            h.message,
+        );
+    }
 }
 #[inline]
 unsafe fn key_type(key: *const u8) -> u8 {
@@ -167,7 +177,7 @@ unsafe fn run(
         }
         if (*ret).kind != 4 || (*ret).data.list.is_null() {
             value::clear_value(v, ret);
-            (h.invalid)();
+            invalid(h);
             return 0;
         }
         let names_only = flags & 2 != 0;
@@ -177,7 +187,7 @@ unsafe fn run(
         while !item.is_null() {
             let tv = ptr::addr_of_mut!((*item).value);
             if (*tv).kind != 5 {
-                (h.invalid)();
+                invalid(h);
                 break;
             }
             let d = (*tv).data.dict;
@@ -207,7 +217,7 @@ unsafe fn run(
                 true
             });
             if fields[..3].iter().any(|p| p.is_null()) {
-                (h.invalid)();
+                invalid(h);
                 break;
             }
             if extra {
@@ -283,6 +293,7 @@ crate::foundations::layout!(
         values,
         evaluator,
         cursor,
+        message,
         buffer,
         window,
         buffer_option,
@@ -293,7 +304,6 @@ crate::foundations::layout!(
         window_length,
         window_index,
         window_cursor,
-        at_cursor,
-        invalid
+        at_cursor
     }
 );

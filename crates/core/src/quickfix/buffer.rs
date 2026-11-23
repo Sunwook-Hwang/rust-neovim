@@ -20,7 +20,6 @@ pub struct BufferHost {
     pub redraw_buffer: unsafe extern "C" fn(*mut c_void, i32),
     pub redraw_current: unsafe extern "C" fn(i32),
     pub title: unsafe extern "C" fn(*mut u8),
-    pub delete: unsafe extern "C" fn(i32) -> i32,
     pub undo: unsafe extern "C" fn(*mut c_void),
     pub internal_error: unsafe extern "C" fn(),
     pub check_lines: unsafe extern "C" fn(bool),
@@ -29,7 +28,6 @@ pub struct BufferHost {
     pub string: unsafe extern "C" fn(*const Value) -> *const u8,
     pub prepare: unsafe extern "C" fn(*mut AutoCommandSave, *mut c_void),
     pub restore: unsafe extern "C" fn(*mut AutoCommandSave),
-    pub line_length: unsafe extern "C" fn(*mut c_void, i32) -> i32,
     pub byte_count: unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32) -> isize,
     pub splice: unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32, isize, i32, i32, isize),
     pub changed: unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32, bool),
@@ -119,8 +117,9 @@ unsafe fn fill(h: &BufferHost, l: *mut List, b: *mut c_void, old: *mut Entry, wi
                 (h.internal_error)();
                 return;
             }
+            let ml = (*(*control(h).flow).input).memline;
             while (*lines(h, *wh.current_buf)).flags & 1 == 0 {
-                if (h.delete)(1) == 0 {
+                if crate::storage::memline::reovim_ml_delete_current(1, 0, ml) == 0 {
                     (h.internal_error)();
                     return;
                 }
@@ -196,7 +195,11 @@ unsafe fn fill(h: &BufferHost, l: *mut List, b: *mut c_void, old: *mut Entry, wi
                 }
             }
             if old.is_null() {
-                (h.delete)(n + 1);
+                crate::storage::memline::reovim_ml_delete_current(
+                    n + 1,
+                    0,
+                    (*(*control(h).flow).input).memline,
+                );
             }
             render::reovim_qf_render_clear(h.render);
         }
@@ -223,8 +226,9 @@ unsafe fn update(h: &BufferHost, s: *mut Stack, old: *mut Entry) {
         if b.is_null() {
             return;
         }
+        let ml = (*(*c.flow).input).memline;
         let old_count = (*lines(h, b)).count;
-        let old_end = (h.line_length)(b, old_count);
+        let old_end = crate::storage::memline::reovim_ml_get_length(b, old_count, ml);
         let old_bytes = (h.byte_count)(b, 1, old_count, 0, old_end);
         let mut winid = 0;
         if (*s).kind == 1 {
@@ -252,7 +256,7 @@ unsafe fn update(h: &BufferHost, s: *mut Stack, old: *mut Entry) {
         titles(h, s);
         fill(h, current_list(s), b, old, winid);
         let new_count = (*lines(h, b)).count;
-        let new_end = (h.line_length)(b, new_count);
+        let new_end = crate::storage::memline::reovim_ml_get_length(b, new_count, ml);
         let delta = new_count - old_count;
         if old.is_null() {
             let new_bytes = (h.byte_count)(b, 1, new_count, 0, new_end);
@@ -352,7 +356,6 @@ pub unsafe extern "C" fn reovim_qf_buffer_layout(out: *mut usize, capacity: usiz
         offset_of!(BufferHost, redraw_buffer),
         offset_of!(BufferHost, redraw_current),
         offset_of!(BufferHost, title),
-        offset_of!(BufferHost, delete),
         offset_of!(BufferHost, undo),
         offset_of!(BufferHost, internal_error),
         offset_of!(BufferHost, check_lines),
@@ -361,7 +364,6 @@ pub unsafe extern "C" fn reovim_qf_buffer_layout(out: *mut usize, capacity: usiz
         offset_of!(BufferHost, string),
         offset_of!(BufferHost, prepare),
         offset_of!(BufferHost, restore),
-        offset_of!(BufferHost, line_length),
         offset_of!(BufferHost, byte_count),
         offset_of!(BufferHost, splice),
         offset_of!(BufferHost, changed),

@@ -17,7 +17,6 @@ pub struct DisplayHost {
     pub fallback: [i32; 3],
     pub redraw: *const i32,
     pub screen: unsafe extern "C" fn() -> i32,
-    pub trailing: unsafe extern "C" fn(*const u8),
 }
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
@@ -71,7 +70,7 @@ unsafe fn list_entry(h: &DisplayHost, e: *mut Entry, index: i32, selected: bool)
                         (*e).filename
                     };
                     if (*e).kind == 1 {
-                        fname = crate::paths::reovim_path_tail(fname, flow.path_flags, (*r).alpha);
+                        fname = crate::paths::path_tail(fname);
                     }
                 }
             }
@@ -158,7 +157,7 @@ unsafe fn list(h: &DisplayHost, e: *mut Exarg) {
             return;
         }
         if (*s).count <= 0 || (*(*s).lists.add((*s).current as usize)).count <= 0 {
-            ((*h.navigation).error)(0);
+            crate::message::emsg(c"E42: No Errors".as_ptr().cast());
             return;
         }
         let mut arg = (*e).arg;
@@ -175,7 +174,10 @@ unsafe fn list(h: &DisplayHost, e: *mut Exarg) {
         ) == 0
             || *arg != 0
         {
-            (h.trailing)(arg);
+            crate::message::semsg_fmt(
+                c"E488: Trailing characters: %s".as_ptr().cast(),
+                &[crate::message::FormatArg::Str(arg)],
+            );
             return;
         }
         let l = (*s).lists.add((*s).current as usize);
@@ -307,7 +309,6 @@ pub unsafe extern "C" fn reovim_qf_display_layout(out: *mut usize, capacity: usi
         offset_of!(DisplayHost, fallback),
         offset_of!(DisplayHost, redraw),
         offset_of!(DisplayHost, screen),
-        offset_of!(DisplayHost, trailing),
     ];
     if capacity >= a.len() {
         unsafe {

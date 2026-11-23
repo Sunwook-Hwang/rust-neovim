@@ -97,10 +97,20 @@ pub struct Host {
     pub window_list: usize,
     pub window_reference: usize,
     pub abort_on_internal: bool,
-    pub wipe: unsafe extern "C" fn(*mut Stack),
-    pub reallocate: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void,
-    pub update: unsafe extern "C" fn(*mut Stack, *mut Entry),
-    pub busy_error: unsafe extern "C" fn(),
+}
+pub(super) unsafe fn try_shorten_fname(path: *mut u8) -> *mut u8 {
+    unsafe {
+        let paths = crate::paths::native_paths();
+        let mut dir = [0u8; 4096];
+        let mut result = path;
+        if paths.cwd(dir.as_mut_ptr(), dir.len()) != 0 {
+            let suffix = paths.shorten(path, dir.as_mut_ptr());
+            if !suffix.is_null() && *suffix != 0 {
+                result = suffix;
+            }
+        }
+        result
+    }
 }
 unsafe fn clear_directory(h: &Host, slot: *mut *mut Directory) {
     unsafe {
@@ -266,8 +276,8 @@ unsafe fn resize(h: &Host, stack: *mut Stack, n: i32) {
                 pop(h, stack, true);
             }
         }
-        let p =
-            (h.reallocate)((*stack).lists.cast(), size_of::<List>() * n as usize).cast::<List>();
+        let p = crate::allocation::xrealloc((*stack).lists.cast(), size_of::<List>() * n as usize)
+            .cast::<List>();
         if n > (*stack).capacity {
             ptr::write_bytes(
                 p.add((*stack).capacity as usize),
@@ -277,7 +287,7 @@ unsafe fn resize(h: &Host, stack: *mut Stack, n: i32) {
         }
         (*stack).lists = p;
         (*stack).capacity = n;
-        (h.update)(stack, ptr::null_mut());
+        buffer::reovim_qf_buffer_update_native(stack, ptr::null_mut());
     }
 }
 unsafe fn queue_delete(h: &Host, stack: *mut Stack) {
@@ -301,7 +311,7 @@ unsafe fn free_location(h: &Host, slot: *mut *mut Stack) {
         }
         (*stack).refs -= 1;
         if (*stack).refs < 1 {
-            (h.wipe)(stack);
+            dummy::reovim_qf_dummy_wipe_stack_native(stack);
             free_stack(h, stack);
         }
     }
@@ -318,7 +328,8 @@ unsafe fn decrement_busy(h: &Host) {
             }
         }
         if h.abort_on_internal && *h.busy < 0 {
-            (h.busy_error)();
+            crate::message::emsg(c"quickfix_busy has become negative".as_ptr().cast());
+            std::process::abort();
         }
     }
 }
@@ -529,10 +540,6 @@ crate::foundations::layout!(
         delete_queue,
         window_list,
         window_reference,
-        abort_on_internal,
-        wipe,
-        reallocate,
-        update,
-        busy_error
+        abort_on_internal
     }
 );

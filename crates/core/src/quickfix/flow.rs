@@ -23,14 +23,8 @@ pub struct FlowHost {
     pub buffer_entry: usize,
     pub path_flags: u32,
     pub text: *const value::expression::text::TextHost,
-    pub concat: unsafe extern "C" fn(*const u8, *const u8, bool) -> *mut u8,
-    pub is_directory: unsafe extern "C" fn(*const u8) -> bool,
     pub slash: unsafe extern "C" fn(*mut u8),
-    pub fix_name: unsafe extern "C" fn(*const u8) -> *mut u8,
-    pub compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    pub shorten: unsafe extern "C" fn(*const u8) -> *mut u8,
     pub breakcheck: unsafe extern "C" fn(),
-    pub directory_error: unsafe extern "C" fn(),
 }
 unsafe fn duplicate(h: &FlowHost, p: *const u8) -> *mut u8 {
     unsafe {
@@ -59,8 +53,8 @@ unsafe fn push(h: &FlowHost, name: *mut u8, slot: *mut *mut Directory, file: boo
             node = (**slot).next;
             (**slot).name = ptr::null_mut();
             while !node.is_null() {
-                let path = (h.concat)((*node).name, name, true);
-                if (h.is_directory)(path) {
+                let path = crate::paths::native_paths().concat_fnames((*node).name, name);
+                if crate::filesystem::reovim_os_isdir(path) {
                     free(h, (**slot).name);
                     (**slot).name = path;
                     break;
@@ -112,8 +106,8 @@ unsafe fn guess(h: &FlowHost, list: *mut List, name: *mut u8) -> *mut u8 {
         let mut full = ptr::null_mut();
         while !node.is_null() {
             free(h, full);
-            full = (h.concat)((*node).name, name, true);
-            if ((*h.parser).exists)(full) {
+            full = crate::paths::native_paths().concat_fnames((*node).name, name);
+            if crate::filesystem::reovim_os_path_exists(full) {
                 break;
             }
             node = (*node).next;
@@ -160,12 +154,12 @@ unsafe fn fnum(h: &FlowHost, list: *mut List, mut directory: *mut u8, name: *mut
         let mut allocated = ptr::null_mut();
         let text =
             if !directory.is_null() && !crate::paths::reovim_path_abs_name(name, h.path_flags) {
-                allocated = (h.concat)(directory, name, true);
-                if !((*h.parser).exists)(allocated) {
+                allocated = crate::paths::native_paths().concat_fnames(directory, name);
+                if !crate::filesystem::reovim_os_path_exists(allocated) {
                     free(h, allocated);
                     directory = guess(h, list, name);
                     allocated = if !directory.is_null() {
-                        (h.concat)(directory, name, true)
+                        crate::paths::native_paths().concat_fnames(directory, name)
                     } else {
                         duplicate(h, name)
                     };
@@ -202,7 +196,7 @@ unsafe fn directory_prefix(h: &FlowHost, code: i32, f: *mut Fields, list: *mut L
     unsafe {
         if code == b'D' as i32 {
             if *(*f).filename == 0 {
-                (h.directory_error)();
+                crate::message::emsg(c"E379: Missing or empty directory name".as_ptr().cast());
                 return 0;
             }
             (*list).directory = push(h, (*f).filename, &raw mut (*list).directories, false);
@@ -224,7 +218,7 @@ unsafe fn file_prefix(
 ) -> i32 {
     unsafe {
         (*f).valid = false;
-        if *(*f).filename == 0 || ((*h.parser).exists)((*f).filename) {
+        if *(*f).filename == 0 || crate::filesystem::reovim_os_path_exists((*f).filename) {
             if *(*f).filename != 0 && code == b'P' as i32 {
                 (*list).filename = push(h, (*f).filename, &raw mut (*list).files, true);
             } else if code == b'Q' as i32 {
@@ -260,8 +254,7 @@ unsafe fn multiline(h: &FlowHost, code: i32, list: *mut List, f: *mut Fields) ->
             if *(*f).message != 0 {
                 let n = crate::text::length((*e).text);
                 let m = crate::text::length((*f).message);
-                (*e).text =
-                    ((*(*h.parser).ownership).reallocate)((*e).text.cast(), n + m + 2).cast();
+                (*e).text = crate::allocation::xrealloc((*e).text.cast(), n + m + 2).cast();
                 *(*e).text.add(n) = b'\n';
                 ptr::copy_nonoverlapping((*f).message, (*e).text.add(n + 1), m + 1);
             }
@@ -423,15 +416,18 @@ unsafe fn add(
             b = window::reovim_buflist_findnr((*e).buffer, h.windows);
         }
         let full = if !name.is_null() {
-            (h.fix_name)(name)
+            crate::paths::native_paths().fix_name(name)
         } else {
             ptr::null_mut()
         };
         (*e).filename = ptr::null_mut();
         if !b.is_null() {
             let bname = *b.add((*h.windows).buffer_full_name).cast::<*mut u8>();
-            if !bname.is_null() && !full.is_null() && (h.compare)(full, bname) != 0 {
-                let p = (h.shorten)(full);
+            if !bname.is_null()
+                && !full.is_null()
+                && crate::paths::native_paths().fnamecmp(full, bname) != 0
+            {
+                let p = super::try_shorten_fname(full);
                 if !p.is_null() {
                     (*e).filename = duplicate(h, p);
                 }
@@ -558,14 +554,8 @@ pub unsafe extern "C" fn reovim_qf_flow_layout(out: *mut usize, capacity: usize)
         core::mem::offset_of!(FlowHost, buffer_entry),
         core::mem::offset_of!(FlowHost, path_flags),
         core::mem::offset_of!(FlowHost, text),
-        core::mem::offset_of!(FlowHost, concat),
-        core::mem::offset_of!(FlowHost, is_directory),
         core::mem::offset_of!(FlowHost, slash),
-        core::mem::offset_of!(FlowHost, fix_name),
-        core::mem::offset_of!(FlowHost, compare),
-        core::mem::offset_of!(FlowHost, shorten),
         core::mem::offset_of!(FlowHost, breakcheck),
-        core::mem::offset_of!(FlowHost, directory_error),
     ];
     if capacity >= v.len() {
         unsafe {

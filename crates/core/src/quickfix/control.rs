@@ -17,7 +17,6 @@ pub struct ControlHost {
     pub window_history: usize,
     pub interrupted: *mut bool,
     pub file_error: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub error: unsafe extern "C" fn(i32),
 }
 unsafe fn duplicate(h: &ControlHost, p: *const u8) -> *mut u8 {
     unsafe {
@@ -64,7 +63,6 @@ unsafe fn initialize(
     unsafe {
         let f = &*h.flow;
         let p = &*f.parser;
-        let owner = &*p.ownership;
         let mut state: State = core::mem::zeroed();
         let mut fields: Fields = core::mem::zeroed();
         let mut old = ptr::null_mut();
@@ -139,7 +137,7 @@ unsafe fn initialize(
                         }
                         result = (*list).count;
                     } else {
-                        (h.error)(1);
+                        crate::message::emsg(c"E47: Error while reading errorfile".as_ptr().cast());
                         failed = true;
                     }
                 }
@@ -153,7 +151,7 @@ unsafe fn initialize(
             }
         }
         if index == (*stack).current {
-            (owner.update)(stack, old);
+            super::buffer::reovim_qf_buffer_update_native(stack, old);
         }
         input::reovim_qf_input_cleanup(&mut state, f.input);
         parser::reovim_qf_fields_free(&mut fields, f.parser);
@@ -369,7 +367,7 @@ unsafe fn nth_valid(
                 e = old;
                 i = old_index;
                 if error {
-                    (h.error)(0);
+                    crate::message::emsg(c"E553: No more items".as_ptr().cast());
                     return ptr::null_mut();
                 }
                 break;
@@ -451,7 +449,6 @@ pub unsafe extern "C" fn reovim_qf_control_layout(out: *mut usize, capacity: usi
         core::mem::offset_of!(ControlHost, window_history),
         core::mem::offset_of!(ControlHost, interrupted),
         core::mem::offset_of!(ControlHost, file_error),
-        core::mem::offset_of!(ControlHost, error),
     ];
     if capacity >= v.len() {
         unsafe {
