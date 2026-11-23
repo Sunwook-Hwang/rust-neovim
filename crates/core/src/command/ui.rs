@@ -226,7 +226,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs(host: *const UiCommandHost) {
             count += 1;
             (h.outtrans)(file.io, id(h, 2), false);
             (h.breakcheck)();
-            let mut w = *slot::<*mut c_void>(tab, 2, h);
+            let mut w = if tab == *(*h.range).tab {
+                *(*h.range).first_window
+            } else {
+                *slot::<*mut c_void>(tab, 2, h)
+            };
             while !w.is_null() {
                 if *h.interrupted {
                     break;
