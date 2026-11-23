@@ -209,6 +209,22 @@ unsafe fn errors(
         if (*l).count <= 0 {
             return 0;
         }
+        if selected > (*l).count {
+            return 1;
+        }
+        if selected > (*l).count / 2 {
+            let mut e = (*l).last;
+            for i in (selected..=(*l).count).rev() {
+                if ptr::read_volatile(h.interrupted) || e.is_null() {
+                    break;
+                }
+                if i == selected {
+                    return entry(h, e, list);
+                }
+                e = (*e).previous;
+            }
+            return 1;
+        }
         let mut e = (*l).first;
         let mut i = 1;
         while !ptr::read_volatile(h.interrupted) && i <= (*l).count && !e.is_null() {
