@@ -10,6 +10,7 @@ use super::{
 };
 use crate::{
     garray::{GArray, grow, reovim_ga_clear, reovim_ga_init},
+    input::edit::reovim_input_unicode_property,
     linematch::File,
     options::{field, load},
     storage::memline::reovim_ml_get_buf,
@@ -20,9 +21,6 @@ use crate::{
 };
 use core::{ffi::c_void, ptr, slice};
 
-unsafe extern "C" {
-    fn reovim_unicode_property(code: i32) -> u32;
-}
 const WORD: i32 = 0x10000;
 const IWHITE: i32 = 8;
 const ALL_SPACE: i32 = 16;
@@ -49,7 +47,8 @@ unsafe fn tokenize(
         let mut in_word = false;
         let mut trailing = None;
         while *p != 0 {
-            let word = flags & WORD != 0 && reovim_mb_class(p, table, reovim_unicode_property) == 2;
+            let word =
+                flags & WORD != 0 && reovim_mb_class(p, table, reovim_input_unicode_property) == 2;
             if in_word && !word {
                 bytes.push(b'\n');
             }
@@ -212,8 +211,11 @@ unsafe fn refine_words(
                             && (0..gap as usize)
                                 .take_while(|&i| *text.add(i) != 0)
                                 .all(|i| {
-                                    reovim_mb_class(text.add(i), table, reovim_unicode_property)
-                                        != 2
+                                    reovim_mb_class(
+                                        text.add(i),
+                                        table,
+                                        reovim_input_unicode_property,
+                                    ) != 2
                                 });
                         if only_separators
                             && changed_bytes(&*block, maps, buffers)
@@ -346,5 +348,64 @@ pub(super) unsafe fn diff_find_change_inline_diff(block: *mut Block) {
         (*block).has_changes = true;
         reovim_diff_clear(&mut first);
         reovim_ga_clear(&raw const reovim_array_host, &mut hunks);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{input::edit::pack_unicode_property, unicode::reovim_mb_class};
+
+    unsafe extern "C" fn mock_property(c: i32) -> u32 {
+        // Emoji-like boundclass (19 = Extended_Pictographic) for U+1F600, standard width 1 otherwise.
+        let raw = if c == 0x1f600 { 2 | (19 << 8) } else { 1 };
+        pack_unicode_property(raw)
+    }
+
+    #[test]
+    fn pack_unicode_property_matches_c_bitfield_contract() {
+        assert_eq!(pack_unicode_property(1), 1);
+        assert_eq!(pack_unicode_property(2 | 4), 6);
+        assert_eq!(pack_unicode_property(2 | (11 << 8)), 2 | 8);
+        assert_eq!(pack_unicode_property(2 | 4 | (19 << 8)), 2 | 4 | 8);
+        assert_eq!(pack_unicode_property(1 | (6 << 8)), 1);
+    }
+
+    #[test]
+    fn diff_tokens_has_no_unicode_property_extern_trampoline() {
+        let src = include_str!("tokens.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(
+            !src.contains("fn reovim_unicode_property("),
+            "diff/tokens.rs must call crate::input::edit::reovim_input_unicode_property directly"
+        );
+    }
+
+    #[test]
+    fn mb_class_respects_direct_unicode_property_encoding() {
+        // Keyword table marking ASCII 'a'..'z' as word characters (class 2).
+        let mut chartab = [0u64; 4];
+        for c in b'a'..=b'z' {
+            chartab[(c as usize) >> 6] |= 1u64 << (c & 63);
+        }
+        unsafe {
+            assert_eq!(
+                reovim_mb_class(c" ".as_ptr().cast(), chartab.as_ptr(), mock_property),
+                0
+            );
+            assert_eq!(
+                reovim_mb_class(c"!".as_ptr().cast(), chartab.as_ptr(), mock_property),
+                1
+            );
+            assert_eq!(
+                reovim_mb_class(c"a".as_ptr().cast(), chartab.as_ptr(), mock_property),
+                2
+            );
+            assert_eq!(
+                reovim_mb_class(c"😀".as_ptr().cast(), chartab.as_ptr(), mock_property),
+                3
+            );
+        }
     }
 }

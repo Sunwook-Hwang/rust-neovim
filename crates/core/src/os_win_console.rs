@@ -187,7 +187,11 @@ unsafe extern "C" fn reovim_os_title_reset() {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_tty_guess_term(term: *mut *const u8, out: i32, supported: i32) {
+pub(crate) unsafe extern "C" fn reovim_os_tty_guess_term(
+    term: *mut *const u8,
+    out: i32,
+    supported: i32,
+) {
     unsafe {
         let ansi = reovim_os_getenv_noalloc(c"ConEmuANSI".as_ptr().cast());
         let conemu = !ansi.is_null() && CStr::from_ptr(ansi.cast()) == c"ON";

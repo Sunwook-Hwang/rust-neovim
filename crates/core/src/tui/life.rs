@@ -14,8 +14,10 @@ use crate::{
     garray::ArrayHost,
     grid::tui::{ugrid_free, ugrid_init},
     highlight::HlAttrs,
+    input::tui::stream::{tinput_destroy, tinput_start, tinput_stop},
     maps::{Set, reovim_set_destroy},
     storage::updates::Vector,
+    ui_client::{Host as UiClientHost, reovim_ui_client_attach, reovim_ui_client_detach},
 };
 use core::{ffi::c_void, ptr};
 
@@ -64,17 +66,11 @@ unsafe extern "C" {
     static reovim_tui_life: Life;
     static reovim_rpc_channel_host: rpc_channel::Host;
     static reovim_array_host: ArrayHost;
+    static reovim_ui_client_host: UiClientHost;
     static reovim_tui_urls: *mut Set;
-    static mut ui_client_exit_status: i32;
-    static ui_client_error_exit: i32;
     fn tinput_init(input: Tui, loop_: Tui, ti: Tui);
-    fn tinput_start(input: Tui);
-    fn tinput_stop(input: Tui);
-    fn tinput_destroy(input: Tui);
     fn stream_set_blocking(fd: i32, blocking: bool) -> i32;
     fn uv_tty_reset_mode() -> i32;
-    fn ui_client_detach();
-    fn ui_client_attach(width: i32, height: i32, term: *mut u8, rgb: bool);
     #[cfg(unix)]
     fn kill(pid: i32, signal: i32) -> i32;
 }
@@ -211,10 +207,12 @@ unsafe extern "C" fn reovim_tui_terminfo_stop(tui: Tui) {
         let h = &reovim_tui_life;
         let uv = runtime::native_host();
         let a = allocation::host();
-        if ui_client_exit_status == 0 && ui_client_error_exit > 0 {
-            ui_client_exit_status = ui_client_error_exit;
+        let exit_status = &mut *reovim_ui_client_host.exit_status;
+        let error_exit = *reovim_ui_client_host.error_exit;
+        if *exit_status == 0 && error_exit > 0 {
+            *exit_status = error_exit;
         }
-        if ui_client_exit_status == ui_client_error_exit.max(0) {
+        if *exit_status == error_exit.max(0) {
             render::reovim_tui_cursor_goto(tui, read::<i32>(tui, h.height) - 1, 0);
             ti(tui, h.exit_ca_mode);
         }
@@ -311,7 +309,7 @@ unsafe extern "C" fn reovim_tui_stop(tui: Tui) {
 unsafe extern "C" fn reovim_tui_suspend(tui: Tui) {
     unsafe {
         if reovim_tui_life.stop != 0 {
-            ui_client_detach();
+            reovim_ui_client_detach(&raw const reovim_ui_client_host);
             write(
                 tui,
                 reovim_tui_life.mouse_enabled_save,
@@ -340,11 +338,12 @@ unsafe extern "C" fn reovim_tui_suspend_cb(tui: Tui) {
             reovim_tui_mouse_on(tui);
         }
         stream_set_blocking(read(tui, h.in_fd), false);
-        ui_client_attach(
+        reovim_ui_client_attach(
             read(tui, h.width),
             read(tui, h.height),
             read(tui, h.term),
             read(tui, h.rgb),
+            &raw const reovim_ui_client_host,
         );
     }
 }

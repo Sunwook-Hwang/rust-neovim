@@ -3,10 +3,14 @@ use super::*;
 use crate::{
     allocation::xrealloc,
     decoration::ApiString,
-    event::{loop_state, runtime},
-    grid::tui::{ugrid_clear, ugrid_clear_chunk, ugrid_resize, ugrid_scroll},
+    event::{loop_state, runtime, unpacker},
+    grid::{
+        controller::abi::reovim_grid_schar_cache_clear_if_full,
+        tui::{ugrid_clear, ugrid_clear_chunk, ugrid_resize, ugrid_scroll},
+    },
     highlight::HlAttrs,
     storage::updates::Vector,
+    ui_client::{Host as UiClientHost, reovim_ui_client_set_size},
 };
 
 #[repr(C)]
@@ -39,8 +43,7 @@ struct Rect {
 }
 unsafe extern "C" {
     static reovim_tui_grid_events: Layout;
-    fn schar_cache_clear_if_full() -> bool;
-    fn ui_client_set_size(width: i32, height: i32);
+    static reovim_ui_client_host: UiClientHost;
     fn out_printf(tui: Tui, limit: usize, fmt: *const u8, ...);
 }
 unsafe fn regions(tui: Tui) -> *mut Vector<Rect> {
@@ -128,7 +131,7 @@ unsafe extern "C" fn reovim_tui_grid_clear(tui: Tui) {
     unsafe {
         let h = &reovim_tui_render;
         ugrid_clear(grid(tui));
-        schar_cache_clear_if_full();
+        reovim_grid_schar_cache_clear_if_full(unpacker::native_host().grid);
         (*regions(tui)).size = 0;
         reovim_tui_clear_region(tui, 0, read(tui, h.height), 0, read(tui, h.width), 0);
     }
@@ -153,7 +156,7 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_set_size(tui: Tui, width: i32
         );
         write(tui, r.width, width);
         write(tui, r.height, height);
-        ui_client_set_size(width, height);
+        reovim_ui_client_set_size(width, height, &raw const reovim_ui_client_host);
     }
 }
 #[unsafe(no_mangle)]

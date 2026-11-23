@@ -5,7 +5,16 @@ use super::{
     output::{self, reovim_tui_terminfo_out as ti, reovim_tui_terminfo_print_num as num},
     read, reovim_tui_modes, reovim_tui_set_term_mode, write,
 };
-use crate::grid::tui::{Cell, Grid};
+use crate::{
+    event::unpacker,
+    grid::{
+        controller::{self, abi::reovim_grid_schar_get},
+        tui::{Cell, Grid},
+    },
+    input::edit::reovim_input_unicode_property,
+    unicode::reovim_utf_ambiguous,
+    utf8::reovim_utf_ptr2char,
+};
 use core::ffi::CStr;
 
 #[repr(C)]
@@ -44,10 +53,6 @@ struct Render {
 }
 unsafe extern "C" {
     static reovim_tui_render: Render;
-    fn schar_get_ascii(c: u32) -> i8;
-    fn schar_get(buf: *mut u8, c: u32) -> usize;
-    fn utf_ptr2char(buf: *const u8) -> i32;
-    fn utf_ambiguous_width(buf: *const u8) -> bool;
     fn utf_char2cells(c: i32) -> i32;
 }
 pub(super) unsafe fn grid(tui: Tui) -> *mut Grid {
@@ -102,7 +107,7 @@ unsafe extern "C" fn reovim_tui_cheap_to_print(tui: Tui, row: i32, col: i32, nex
                 read(tui, reovim_tui_modes.attr),
                 read(tui, h.rgb),
             ) && read::<bool>(tui, h.default_attr)
-                || schar_get_ascii(cell.data) == 0
+                || controller::schar_get_ascii(cell.data) == 0
             {
                 return false;
             }
@@ -196,9 +201,9 @@ unsafe extern "C" fn reovim_tui_print_cell_at_pos(
         }
         reovim_tui_cursor_goto(tui, row, col);
         let mut buf = [0u8; 32];
-        schar_get(buf.as_mut_ptr(), (*cell).data);
-        let c = utf_ptr2char(buf.as_ptr());
-        let mut ambiguous = utf_ambiguous_width(buf.as_ptr());
+        reovim_grid_schar_get(buf.as_mut_ptr(), (*cell).data, unpacker::native_host().grid);
+        let c = reovim_utf_ptr2char(buf.as_ptr());
+        let mut ambiguous = reovim_utf_ambiguous(buf.as_ptr(), reovim_input_unicode_property);
         if double && (ambiguous || utf_char2cells(c) == 1) {
             ambiguous = true;
             (reovim_tui_render.attrs)(tui, (*cell).attr);
@@ -291,5 +296,117 @@ unsafe extern "C" fn reovim_tui_reset_scroll_region(tui: Tui, fullwidth: bool) {
             reovim_tui_set_term_mode(tui, 69, false);
         }
         (*grid(tui)).row = -1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tui_has_no_retired_extern_trampolines() {
+        let cases: &[(&str, &str, &[&str])] = &[
+            (
+                "tui/device.rs",
+                include_str!("device.rs"),
+                &["fn os_getenv_noalloc("],
+            ),
+            (
+                "tui/startup.rs",
+                include_str!("startup.rs"),
+                &[
+                    "fn os_isatty(",
+                    "fn os_getenv(",
+                    "fn os_tty_guess_term(",
+                    "fn os_setenv(",
+                ],
+            ),
+            (
+                "tui/render.rs",
+                include_str!("render.rs"),
+                &[
+                    "fn schar_get_ascii(",
+                    "fn schar_get(",
+                    "fn utf_ptr2char(",
+                    "fn utf_ambiguous_width(",
+                ],
+            ),
+            ("tui/style.rs", include_str!("style.rs"), &["fn schar_get("]),
+            (
+                "tui/render/events.rs",
+                include_str!("render/events.rs"),
+                &["fn schar_cache_clear_if_full(", "fn ui_client_set_size("],
+            ),
+            (
+                "tui/life.rs",
+                include_str!("life.rs"),
+                &[
+                    "fn tinput_start(",
+                    "fn tinput_stop(",
+                    "fn tinput_destroy(",
+                    "fn ui_client_detach(",
+                    "fn ui_client_attach(",
+                ],
+            ),
+        ];
+        for &(file, src, symbols) in cases {
+            let body = src.split("#[cfg(test)]").next().unwrap();
+            for &sym in symbols {
+                assert!(
+                    !body.contains(sym),
+                    "{file} must not declare extern trampoline {sym}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn direct_tui_render_schar_and_utf_helpers_match_expected_behavior() {
+        unsafe extern "C" fn mock_property(c: i32) -> u32 {
+            match c {
+                0x2500 => 1 | 4,  // ambiguous width
+                0x1f600 => 2 | 8, // emoji-like
+                _ => 1,
+            }
+        }
+
+        assert_eq!(
+            super::controller::schar_get_ascii(u32::from_ne_bytes([b'A', 0, 0, 0])),
+            b'A' as i8
+        );
+        assert_eq!(super::controller::schar_get_ascii(0), 0);
+        assert_eq!(
+            super::controller::schar_get_ascii(u32::from_ne_bytes([0xc3, 0xa9, 0, 0])),
+            0
+        );
+        assert_eq!(
+            super::controller::schar_get_ascii(u32::from_ne_bytes([255, 1, 0, 0])),
+            0
+        );
+
+        unsafe {
+            assert_eq!(
+                super::reovim_utf_ptr2char(c"A".as_ptr().cast()),
+                i32::from(b'A')
+            );
+            assert_eq!(super::reovim_utf_ptr2char(c"─".as_ptr().cast()), 0x2500);
+            assert_eq!(super::reovim_utf_ptr2char(c"\xff".as_ptr().cast()), 0xff);
+
+            assert!(!super::reovim_utf_ambiguous(
+                c"A".as_ptr().cast(),
+                mock_property
+            ));
+            assert!(super::reovim_utf_ambiguous(
+                c"─".as_ptr().cast(),
+                mock_property
+            ));
+            assert!(super::reovim_utf_ambiguous(
+                c"😀".as_ptr().cast(),
+                mock_property
+            ));
+            // ASCII followed by VS-16 (U+FE0F = EF B8 8F) is ambiguous.
+            assert!(super::reovim_utf_ambiguous(
+                c"#\xef\xb8\x8f".as_ptr().cast(),
+                mock_property
+            ));
+        }
     }
 }

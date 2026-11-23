@@ -19,12 +19,11 @@ unsafe extern "C" {
     static reovim_tui_device: Device;
     fn reovim_tui_read_erase(input: Tui) -> i32;
     fn uv_tty_get_winsize(handle: Tui, width: *mut i32, height: *mut i32) -> i32;
-    fn os_getenv_noalloc(name: *const u8) -> *const u8;
     fn sscanf(input: *const u8, fmt: *const u8, ...) -> i32;
 }
 unsafe fn dimension(name: &CStr) -> Option<i32> {
     unsafe {
-        let text = os_getenv_noalloc(name.as_ptr().cast());
+        let text = crate::environment::reovim_os_getenv_noalloc(name.as_ptr().cast());
         if text.is_null() {
             return None;
         }

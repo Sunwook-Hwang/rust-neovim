@@ -110,7 +110,7 @@ pub(crate) unsafe extern "C" fn reovim_os_dirname(buf: *mut u8, capacity: usize)
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_exepath(buf: *mut u8, size: *mut usize) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_os_exepath(buf: *mut u8, size: *mut usize) -> i32 {
     unsafe { uv_exepath(buf, size) }
 }
 #[unsafe(no_mangle)]
@@ -151,7 +151,7 @@ pub(super) unsafe extern "C" fn reovim_os_mkdir(path: *const u8, mode: i32) -> i
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_mkdir_recurse(
+pub(crate) unsafe extern "C" fn reovim_os_mkdir_recurse(
     path: *const u8,
     mode: i32,
     failed: *mut *mut u8,

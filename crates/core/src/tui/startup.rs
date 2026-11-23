@@ -7,8 +7,9 @@ use super::{
 };
 use crate::{
     allocation::{Arena, reovim_arena_strdup, xfree},
-    environment::reovim_os_env_exists as os_env_exists,
+    environment::{reovim_os_env_exists as os_env_exists, reovim_os_getenv},
     event::runtime,
+    input::os::{OsHost, reovim_os_isatty},
     terminfo::entries::{self, Entry},
 };
 use core::{
@@ -67,9 +68,8 @@ struct Startup {
 }
 unsafe extern "C" {
     static reovim_tui_startup: Startup;
+    static reovim_os_input_host: OsHost;
     static mut t_colors: i32;
-    fn os_isatty(fd: i32) -> bool;
-    fn os_getenv(name: *const u8) -> *mut u8;
     fn strtol(text: *const u8, end: *mut *mut u8, base: i32) -> c_long;
     fn uv_tty_init(loop_: Tui, tty: Tui, fd: i32, readable: i32) -> i32;
     #[cfg(not(windows))]
@@ -77,15 +77,11 @@ unsafe extern "C" {
     fn uv_pipe_init(loop_: Tui, pipe: Tui, ipc: i32) -> i32;
     fn uv_pipe_open(pipe: Tui, fd: i32) -> i32;
     fn uv_strerror(code: i32) -> *const u8;
-    #[cfg(windows)]
-    fn os_tty_guess_term(guess: *mut *const u8, fd: i32);
-    #[cfg(windows)]
-    fn os_setenv(name: *const u8, value: *const u8, overwrite: i32) -> i32;
 }
 struct Env(*mut u8);
 impl Env {
     fn get(name: &CStr) -> Self {
-        Self(unsafe { os_getenv(name.as_ptr().cast()) })
+        Self(unsafe { reovim_os_getenv(name.as_ptr().cast()) })
     }
     fn bytes(&self) -> &[u8] {
         if self.0.is_null() {
@@ -150,7 +146,7 @@ unsafe extern "C" fn reovim_tui_terminfo_start(tui: Tui) {
             write(tui, o, ptr::null::<u8>());
         }
         write(tui, h.out_fd, h.stdout_fd);
-        let tty = os_isatty(h.stdout_fd);
+        let tty = reovim_os_isatty(h.stdout_fd, &raw const reovim_os_input_host);
         write(tui, h.out_isatty, tty);
         write(tui, h.tui_data, tui);
         let arena = tui.byte_add(h.ti_arena).cast::<Arena>();
@@ -165,10 +161,11 @@ unsafe extern "C" fn reovim_tui_terminfo_start(tui: Tui) {
         let term = {
             let mut term = term;
             let mut guessed = ptr::null();
-            os_tty_guess_term(&mut guessed, h.stdout_fd);
+            // UV_TTY_SUPPORTED == 0 in libuv's uv_tty_vtermstate_t.
+            crate::os_win_console::reovim_os_tty_guess_term(&mut guessed, h.stdout_fd, 0);
             if term.0.is_null() && !guessed.is_null() {
                 term.0 = crate::allocation::xstrdup(guessed);
-                os_setenv(c"TERM".as_ptr().cast(), guessed, 1);
+                crate::environment::reovim_os_setenv(c"TERM".as_ptr().cast(), guessed, 1);
             }
             term
         };

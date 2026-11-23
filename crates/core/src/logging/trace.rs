@@ -7,7 +7,6 @@ use std::os::unix::ffi::OsStrExt;
 use std::process::{Command, Stdio};
 
 unsafe extern "C" {
-    fn os_exepath(buf: *mut c_char, size: *mut usize) -> i32;
     fn fwrite(ptr: *const c_void, size: usize, count: usize, file: *mut c_void) -> usize;
 }
 
@@ -35,7 +34,7 @@ pub unsafe extern "C" fn reovim_log_callstack_to_file(
     unsafe {
         let mut frames = [ptr::null_mut(); 100];
         let count = (host.capture)(frames.as_mut_ptr(), frames.len() as i32);
-        if os_exepath(exe, &mut capacity) != 0 {
+        if crate::filesystem::operations::reovim_os_exepath(exe.cast(), &mut capacity) != 0 {
             std::process::abort();
         }
         let bytes = CStr::from_ptr(exe).to_bytes();

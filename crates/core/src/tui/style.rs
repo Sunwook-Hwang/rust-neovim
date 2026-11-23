@@ -7,6 +7,8 @@ use crate::{
     allocation::xfree,
     cursor::shape::Entry,
     decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString},
+    event::unpacker,
+    grid::controller::abi::reovim_grid_schar_get,
     highlight::HlAttrs,
     input::tui::stream::{boolean, send, string},
     storage::updates::Vector,
@@ -63,7 +65,6 @@ unsafe extern "C" {
     fn fopen(path: *const u8, mode: *const u8) -> Tui;
     fn fclose(file: Tui) -> i32;
     fn fprintf(file: Tui, fmt: *const u8, ...) -> i32;
-    fn schar_get(buf: *mut u8, c: u32) -> usize;
 }
 unsafe fn tui_cursor_decode_shape(name: *const u8) -> i32 {
     unsafe {
@@ -262,7 +263,7 @@ unsafe extern "C" fn reovim_tui_screenshot(tui: Tui, path: ApiString) {
             for col in 0..(*g).width {
                 let cell = *line.add(col as usize);
                 let mut buf = [0u8; 32];
-                schar_get(buf.as_mut_ptr(), cell.data);
+                reovim_grid_schar_get(buf.as_mut_ptr(), cell.data, unpacker::native_host().grid);
                 render::reovim_tui_print_cell(tui, buf.as_ptr(), cell.attr);
             }
         }

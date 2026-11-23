@@ -1,5 +1,14 @@
 //! Log path selection and native stream ownership.
-use crate::allocation::xfree;
+use crate::{
+    allocation::xfree,
+    environment::{
+        reovim_expand_env, reovim_get_xdg_home, reovim_os_setenv,
+        reovim_stdpaths_user_state_subpath,
+    },
+    filesystem::{operations::reovim_os_mkdir_recurse, reovim_os_isdir},
+    paths::native_paths,
+    text::reovim_text_strlcpy,
+};
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr;
 mod records;
@@ -8,22 +17,11 @@ mod trace;
 unsafe extern "C" {
     fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;
     fn fclose(stream: *mut c_void) -> c_int;
-    fn expand_env(input: *const c_char, dst: *mut c_char, len: c_int) -> usize;
-    fn os_isdir(path: *const c_char) -> bool;
-    fn os_setenv(name: *const c_char, value: *const c_char, overwrite: c_int) -> c_int;
-    fn get_xdg_home(kind: c_int) -> *mut c_char;
-    fn os_mkdir_recurse(
-        path: *const c_char,
-        mode: i32,
-        failed: *mut *mut c_char,
-        created: *mut *mut c_char,
-    ) -> c_int;
-    fn stdpaths_user_state_subpath(
-        name: *const c_char,
-        trailing: usize,
-        escape: bool,
-    ) -> *mut c_char;
-    fn xstrlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
+}
+
+#[inline]
+fn pathsep() -> u8 {
+    native_paths().separator_byte()
 }
 
 /// # Safety
@@ -53,36 +51,41 @@ pub unsafe extern "C" fn reovim_log_path_init(
 ) {
     let requested = c"$NVIM_LOG_FILE";
     unsafe {
-        expand_env(requested.as_ptr(), path, (capacity - 1) as c_int);
+        reovim_expand_env(
+            requested.as_ptr().cast(),
+            path.cast(),
+            (capacity - 1) as i32,
+        );
         let user_set = CStr::from_ptr(path) != requested;
-        if user_set && *path != 0 && !os_isdir(path) && reovim_log_try_create(path) {
+        if user_set && *path != 0 && !reovim_os_isdir(path.cast()) && reovim_log_try_create(path) {
             return;
         }
         if user_set {
-            os_setenv(c"__NVIM_LOG_FILE_WANT".as_ptr(), path, 1);
+            reovim_os_setenv(c"__NVIM_LOG_FILE_WANT".as_ptr().cast(), path.cast(), 1);
         }
-        let home = get_xdg_home(state_home);
-        let mut failed_dir = ptr::null_mut();
-        let failure = if os_isdir(home) {
+        let home = reovim_get_xdg_home(state_home as usize);
+        let mut failed_dir: *mut u8 = ptr::null_mut();
+        let failure = if reovim_os_isdir(home) {
             0
         } else {
-            os_mkdir_recurse(home, 0o700, &mut failed_dir, ptr::null_mut())
+            reovim_os_mkdir_recurse(home, 0o700, &mut failed_dir, ptr::null_mut(), pathsep())
         };
         xfree(home.cast());
-        let default = stdpaths_user_state_subpath(c"nvim.log".as_ptr(), 0, true);
-        let len = xstrlcpy(path, default, capacity);
+        let default =
+            reovim_stdpaths_user_state_subpath(c"nvim.log".as_ptr().cast(), 0, true, pathsep());
+        let len = reovim_text_strlcpy(path.cast(), default, capacity);
         xfree(default.cast());
         if len >= capacity || !reovim_log_try_create(path) {
             if !user_set {
-                os_setenv(c"__NVIM_LOG_FILE_WANT".as_ptr(), path, 1);
+                reovim_os_setenv(c"__NVIM_LOG_FILE_WANT".as_ptr().cast(), path.cast(), 1);
             }
-            xstrlcpy(path, c"nvim.log".as_ptr(), capacity);
+            reovim_text_strlcpy(path.cast(), c"nvim.log".as_ptr().cast(), capacity);
         }
         // Upstream reopens even a successful default path before publishing it.
         if reovim_log_try_create(path) {
-            os_setenv(c"NVIM_LOG_FILE".as_ptr(), path, 1);
+            reovim_os_setenv(c"NVIM_LOG_FILE".as_ptr().cast(), path.cast(), 1);
             if failure != 0 {
-                warn(failed_dir, failure);
+                warn(failed_dir.cast(), failure);
             }
         } else {
             *path = 0;

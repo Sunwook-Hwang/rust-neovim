@@ -3,7 +3,7 @@ use crate::text::reovim_text_strlcpy;
 use core::ffi::c_void;
 
 #[unsafe(no_mangle)]
-extern "C" fn reovim_os_get_pid() -> i64 {
+pub(crate) extern "C" fn reovim_os_get_pid() -> i64 {
     i64::from(std::process::id())
 }
 

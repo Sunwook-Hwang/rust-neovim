@@ -47,7 +47,6 @@ unsafe extern "C" {
     fn fputc(c: i32, file: *mut c_void) -> i32;
     fn fflush(file: *mut c_void) -> i32;
     fn snprintf(dst: *mut u8, size: usize, fmt: *const u8, ...) -> i32;
-    fn os_get_pid() -> i64;
 }
 
 #[repr(C)]
@@ -159,7 +158,7 @@ unsafe fn instance_name(
                 name.len(),
                 c"%s.%-5lld".as_ptr().cast(),
                 prefix.as_ptr(),
-                os_get_pid(),
+                crate::environment::reovim_os_get_pid(),
             );
         }
     }
@@ -302,5 +301,57 @@ mod tests {
         });
         reovim_log_unlock();
         assert!(MUTEX.try_lock().is_ok());
+    }
+
+    #[test]
+    fn logging_has_no_retired_extern_trampolines() {
+        let root_src = include_str!("../logging.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        for sym in [
+            "fn expand_env(",
+            "fn os_isdir(",
+            "fn os_setenv(",
+            "fn get_xdg_home(",
+            "fn os_mkdir_recurse(",
+            "fn stdpaths_user_state_subpath(",
+            "fn xstrlcpy(",
+        ] {
+            assert!(
+                !root_src.contains(sym),
+                "logging.rs must not declare extern trampoline {sym}"
+            );
+        }
+        let records_src = include_str!("records.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(
+            !records_src.contains("fn os_get_pid("),
+            "logging/records.rs must not declare extern trampoline os_get_pid"
+        );
+        let trace_src = include_str!("trace.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(
+            !trace_src.contains("fn os_exepath("),
+            "logging/trace.rs must not declare extern trampoline os_exepath"
+        );
+    }
+
+    #[test]
+    fn direct_pid_and_strlcpy_match_expected_behavior() {
+        assert_eq!(
+            crate::environment::reovim_os_get_pid(),
+            i64::from(std::process::id())
+        );
+        let mut buf = [0u8; 5];
+        let len = unsafe {
+            crate::text::reovim_text_strlcpy(buf.as_mut_ptr(), c"nvim.log".as_ptr().cast(), 5)
+        };
+        assert_eq!(len, 8);
+        assert_eq!(&buf, b"nvim\0");
     }
 }

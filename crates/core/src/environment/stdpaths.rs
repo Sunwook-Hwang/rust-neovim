@@ -151,7 +151,7 @@ pub(crate) unsafe extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mu
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_get_xdg_home(index: usize) -> *mut u8 {
+pub(crate) unsafe extern "C" fn reovim_get_xdg_home(index: usize) -> *mut u8 {
     unsafe {
         let h = &reovim_stdpath_settings;
         let dir = reovim_stdpaths_get_xdg_var(index);
@@ -203,7 +203,7 @@ unsafe extern "C" fn reovim_stdpaths_user_data_subpath(name: *const u8) -> *mut 
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_stdpaths_user_state_subpath(
+pub(crate) unsafe extern "C" fn reovim_stdpaths_user_state_subpath(
     name: *const u8,
     trailing: usize,
     escape_commas: bool,

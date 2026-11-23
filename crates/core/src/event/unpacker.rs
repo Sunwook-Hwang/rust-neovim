@@ -176,7 +176,7 @@ pub struct Host {
 unsafe extern "C" {
     static reovim_unpacker_host: Host;
 }
-unsafe fn native_host() -> &'static Host {
+pub(crate) unsafe fn native_host() -> &'static Host {
     unsafe { &reovim_unpacker_host }
 }
 fn nil() -> Object {

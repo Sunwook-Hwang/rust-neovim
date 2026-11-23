@@ -1,6 +1,7 @@
 //! Route raw terminal chunks through focus, bracketed paste, or libtermkey.
 mod controller;
 mod replies;
+pub(crate) use controller::{tinput_destroy, tinput_start, tinput_stop};
 
 use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
 use crate::event::{

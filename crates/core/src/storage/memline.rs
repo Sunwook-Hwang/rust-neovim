@@ -1802,8 +1802,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_find_offset(
 
 // Position iteration shares the same cached-line controller as text mutation.
 unsafe extern "C" {
-    fn utf_head_off(base: *const u8, p: *const u8) -> i32;
-    fn utfc_ptr2len(p: *const u8) -> i32;
+    static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
 }
 /// # Safety
 /// Position references a live current-buffer line and valid byte column.
@@ -1939,7 +1938,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_increment(
         if (*p).col != i32::MAX {
             let text = reovim_ml_position(p, host);
             if *text != 0 {
-                let len = utfc_ptr2len(text);
+                let len = crate::grapheme::reovim_utfc_ptr2len(text, reovim_mbyte_host.compose);
                 (*p).col += len;
                 return if *text.add(len as usize) != 0 { 0 } else { 2 };
             }
@@ -1994,7 +1993,11 @@ pub unsafe extern "C-unwind" fn reovim_ml_decrement(
         if (*p).col == i32::MAX || result == 1 {
             (*p).col = reovim_ml_get_length(*(*h).current, (*p).line, h);
         }
-        (*p).col -= utf_head_off(text, text.add((*p).col as usize));
+        (*p).col -= crate::value::mbyte::reovim_utf_head_off(
+            text,
+            text.add((*p).col as usize),
+            &raw const reovim_mbyte_host,
+        );
         result
     }
 }
@@ -2024,3 +2027,218 @@ pub mod report;
 pub mod selection;
 
 pub mod recovery;
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        grapheme::reovim_utfc_ptr2len,
+        value::mbyte::{MbyteHost, reovim_utf_head_off},
+    };
+    use core::{ffi::c_void, ptr};
+
+    unsafe extern "C" fn compose_combining(
+        _first: *const u8,
+        second: *const u8,
+        _state: *mut i32,
+    ) -> bool {
+        // Treat U+0301 COMBINING ACUTE ACCENT (0xCC 0x81) as composing.
+        unsafe { *second == 0xcc && *second.add(1) == 0x81 }
+    }
+
+    unsafe extern "C" fn boundclass_stub(c: i32) -> i32 {
+        // Mark U+0301 as Extend (boundclass 6), others as Other (0).
+        if c == 0x0301 { 6 } else { 0 }
+    }
+
+    unsafe extern "C" fn i32_id(c: i32) -> i32 {
+        c
+    }
+    unsafe extern "C" fn u32_zero(_: *const u8, _: usize) -> u32 {
+        0
+    }
+    unsafe extern "C" fn null_const() -> *const u8 {
+        ptr::null()
+    }
+    unsafe extern "C" fn null_const_arg(_: *const u8) -> *const u8 {
+        ptr::null()
+    }
+    unsafe extern "C" fn null_line(_: *mut c_void, _: i32) -> *mut u8 {
+        ptr::null_mut()
+    }
+    unsafe extern "C" fn noop_ptr(_: *const u8) {}
+    unsafe extern "C" fn false_i32(_: i32) -> bool {
+        false
+    }
+    unsafe extern "C" fn i32_ptr(_: *const u8) -> i32 {
+        0
+    }
+    unsafe extern "C" fn null_iconv_open(_: *const u8, _: *const u8) -> *mut c_void {
+        ptr::null_mut()
+    }
+    unsafe extern "C" fn i32_void(_: *mut c_void) -> i32 {
+        0
+    }
+    unsafe extern "C" fn zero_iconv(
+        _: *mut c_void,
+        _: *mut *const u8,
+        _: *mut usize,
+        _: *mut *mut u8,
+        _: *mut usize,
+    ) -> usize {
+        0
+    }
+    unsafe extern "C" fn i32_zero() -> i32 {
+        0
+    }
+    unsafe extern "C" fn noop() {}
+    unsafe extern "C" fn noop_width_err(_: i32, _: i64) {}
+
+    fn mock_mbyte_host(arabic: &i32, bidi: &i32) -> MbyteHost {
+        MbyteHost {
+            viewport: ptr::null(),
+            values: ptr::null(),
+            encodings: ptr::null(),
+            encodings_len: 0,
+            aliases: ptr::null(),
+            default_encoding: ptr::null(),
+            cmp_flags: ptr::null(),
+            ascii_upper: i32_id,
+            ascii_lower: i32_id,
+            wide_upper: i32_id,
+            wide_lower: i32_id,
+            unicode_upper: i32_id,
+            unicode_lower: i32_id,
+            store: u32_zero,
+            compose: compose_combining,
+            boundclass: boundclass_stub,
+            arabic,
+            bidi,
+            locale_codeset: null_const,
+            locale_setting: null_const,
+            getenv: null_const_arg,
+            current_win: ptr::null(),
+            window_cursor: 0,
+            window_buffer: 0,
+            get_line: null_line,
+            show: noop_ptr,
+            io: ptr::null_mut(),
+            io_size: 0,
+            print: false_i32,
+            cells: i32_ptr,
+            iconv_status: ptr::null_mut(),
+            iconv_open: null_iconv_open,
+            iconv_close: i32_void,
+            iconv: zero_iconv,
+            get_errno: i32_zero,
+            errnos: ptr::null(),
+            utf8_lengths_zero: ptr::null(),
+            iscomposing: false_i32,
+            char_cells: i32_id,
+            current_buf: ptr::null(),
+            buffer_encoding: 0,
+            buffer_lines: 0,
+            internal_encoding: ptr::null(),
+            beep: noop,
+            locale_alnum: false_i32,
+            widths: ptr::null_mut(),
+            widths_len: ptr::null_mut(),
+            width_error: noop_width_err,
+            check_options: null_const,
+            redraw: noop,
+        }
+    }
+
+    #[test]
+    fn memline_has_no_utf_extern_trampolines() {
+        let src = include_str!("memline.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(
+            !src.contains("fn utf_head_off("),
+            "storage/memline.rs must call crate::value::mbyte::reovim_utf_head_off directly"
+        );
+        assert!(
+            !src.contains("fn utfc_ptr2len("),
+            "storage/memline.rs must call crate::grapheme::reovim_utfc_ptr2len directly"
+        );
+    }
+
+    #[test]
+    fn direct_utf_head_off_and_utfc_ptr2len_handle_ascii_multibyte_and_invalid() {
+        let (arabic, bidi) = (0i32, 0i32);
+        let host = mock_mbyte_host(&arabic, &bidi);
+        unsafe {
+            // ASCII + NUL
+            let ascii = b"ab\0";
+            assert_eq!(reovim_utfc_ptr2len(ascii.as_ptr(), host.compose), 1);
+            assert_eq!(reovim_utfc_ptr2len(ascii.as_ptr().add(2), host.compose), 0);
+            assert_eq!(
+                reovim_utf_head_off(ascii.as_ptr(), ascii.as_ptr(), &host),
+                0
+            );
+            assert_eq!(
+                reovim_utf_head_off(ascii.as_ptr(), ascii.as_ptr().add(1), &host),
+                0
+            );
+
+            // 2-byte ('é' = C3 A9), 3-byte ('日' = E6 97 A5), 4-byte ('😀' = F0 9F 98 80)
+            let multi = "é日😀\0".as_bytes();
+            assert_eq!(reovim_utfc_ptr2len(multi.as_ptr(), host.compose), 2);
+            assert_eq!(reovim_utfc_ptr2len(multi.as_ptr().add(2), host.compose), 3);
+            assert_eq!(reovim_utfc_ptr2len(multi.as_ptr().add(5), host.compose), 4);
+            assert_eq!(
+                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr(), &host),
+                0
+            );
+            assert_eq!(
+                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(1), &host),
+                1
+            );
+            assert_eq!(
+                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(4), &host),
+                2
+            );
+            assert_eq!(
+                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(8), &host),
+                3
+            );
+
+            // Composing cluster: 'e' + U+0301 (0x65 0xCC 0x81)
+            let cluster = b"e\xcc\x81x\0";
+            assert_eq!(reovim_utfc_ptr2len(cluster.as_ptr(), host.compose), 3);
+            assert_eq!(
+                reovim_utf_head_off(cluster.as_ptr(), cluster.as_ptr().add(1), &host),
+                1
+            );
+            assert_eq!(
+                reovim_utf_head_off(cluster.as_ptr(), cluster.as_ptr().add(2), &host),
+                2
+            );
+
+            // Invalid lead bytes and lone continuation bytes
+            let invalid = b"\xff\x80\xe2x\0";
+            assert_eq!(reovim_utfc_ptr2len(invalid.as_ptr(), host.compose), 1);
+            assert_eq!(
+                reovim_utfc_ptr2len(invalid.as_ptr().add(1), host.compose),
+                1
+            );
+            assert_eq!(
+                reovim_utfc_ptr2len(invalid.as_ptr().add(2), host.compose),
+                1
+            );
+            assert_eq!(
+                reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr(), &host),
+                0
+            );
+            assert_eq!(
+                reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr().add(1), &host),
+                0
+            );
+            assert_eq!(
+                reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr().add(2), &host),
+                0
+            );
+        }
+    }
+}

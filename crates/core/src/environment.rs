@@ -14,8 +14,12 @@ pub(crate) use access::reovim_os_env_exists;
 pub(crate) use access::reovim_restore_env_var;
 pub(crate) use access::{reovim_os_getenv, reovim_os_getenv_noalloc};
 pub(crate) use expand::reovim_expand_env;
+pub(crate) use identity::reovim_os_get_pid;
 pub(crate) use runtime::{reovim_vim_get_prefix_from_exepath, reovim_vim_getenv};
-pub(crate) use stdpaths::{reovim_get_appname, reovim_stdpaths_get_xdg_var, store_display_name};
+pub(crate) use stdpaths::{
+    reovim_get_appname, reovim_get_xdg_home, reovim_stdpaths_get_xdg_var,
+    reovim_stdpaths_user_state_subpath, store_display_name,
+};
 pub(crate) use users::reovim_os_get_username;
 
 use crate::allocation::{xfree, xmemdupz};

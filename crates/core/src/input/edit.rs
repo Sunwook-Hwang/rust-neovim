@@ -51,14 +51,15 @@ unsafe fn cursor(h: &EditHost) -> *mut Position {
 unsafe extern "C" {
     fn reovim_input_unicode_raw_property(character: i32) -> u32;
 }
+#[inline]
+pub(crate) fn pack_unicode_property(raw: u32) -> u32 {
+    (raw & 7) | (u32::from(crate::grapheme::reovim_prop_is_emojilike((raw >> 8) as i32)) << 3)
+}
 /// # Safety
 /// Native utf8proc supplies the pinned width/ambiguous/boundclass bitfield encoding.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_input_unicode_property(character: i32) -> u32 {
-    unsafe {
-        let raw = reovim_input_unicode_raw_property(character);
-        (raw & 7) | (u32::from(crate::grapheme::reovim_prop_is_emojilike((raw >> 8) as i32)) << 3)
-    }
+    unsafe { pack_unicode_property(reovim_input_unicode_raw_property(character)) }
 }
 
 pub(crate) unsafe fn messages(h: &EditHost) -> *const crate::message::Host {
