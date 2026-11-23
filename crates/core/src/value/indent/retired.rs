@@ -65,13 +65,13 @@ unsafe extern "C" {
     fn semsg(format: *const u8, ...) -> bool;
     fn was_set_insecurely(window: *mut c_void, option: i32, flags: i32) -> i32;
     fn set_vim_var_nr(index: i32, value: i64);
-    fn eval_to_number(expr: *mut u8, simple: bool) -> i64;
-    fn handle_did_throw();
+    pub(super) fn eval_to_number(expr: *mut u8, simple: bool) -> i64;
+    pub(super) fn handle_did_throw();
     fn findmatch(op: *mut c_void, c: i32) -> *mut Position;
     fn shift_line(left: bool, round: bool, amount: i32, call: i32);
-    fn u_savesub(line: i32) -> i32;
+    pub(super) fn u_savesub(line: i32) -> i32;
     fn extmark_splice_cols(buf: *mut c_void, row: i32, col: i32, old: i32, new: i32, undo: i32);
-    fn changed_bytes(line: i32, col: i32);
+    pub(super) fn changed_bytes(line: i32, col: i32);
     fn u_savecommon(buf: *mut c_void, top: i32, bot: i32, newbot: i32, reload: bool) -> i32;
     fn msg_progress(
         s: *mut u8,
@@ -81,32 +81,32 @@ unsafe extern "C" {
         hist: bool,
         trunc: bool,
     ) -> *mut u8;
-    fn beginline(flags: i32);
+    pub(super) fn beginline(flags: i32);
     fn changed_lines(buf: *mut c_void, line: i32, col: i32, last: i32, extra: i32, event: bool);
     fn redraw_curbuf_later(kind: i32);
-    fn ins_str(s: *mut u8, len: usize);
-    fn replace_join(off: i32);
-    fn replace_push_nul();
-    fn backspace_until_column(col: i32);
-    fn ins_bytes(p: *mut u8);
-    fn u_save(top: i32, bot: i32) -> i32;
-    fn line_breakcheck();
+    pub(super) fn ins_str(s: *mut u8, len: usize);
+    pub(super) fn replace_join(off: i32);
+    pub(super) fn replace_push_nul();
+    pub(super) fn backspace_until_column(col: i32);
+    pub(super) fn ins_bytes(p: *mut u8);
+    pub(super) fn u_save(top: i32, bot: i32) -> i32;
+    pub(super) fn line_breakcheck();
     fn set_option_direct(option: i32, value: OptVal, flags: i32, sid: i32);
     fn u_clearline(buf: *mut c_void);
-    fn byte2cells(b: i32) -> i32;
+    pub(super) fn byte2cells(b: i32) -> i32;
     fn ml_get_buf(buf: *mut c_void, line: i32) -> *mut u8;
     fn ml_get_buf_len(buf: *mut c_void, line: i32) -> i32;
     fn get_flp_value(buf: *mut c_void) -> *mut u8;
     fn get_showbreak_value(window: *mut c_void) -> *mut u8;
-    fn vim_strsize(s: *const u8) -> i32;
-    fn vim_regcomp(expr: *const u8, flags: i32) -> *mut Prog;
-    fn vim_regexec(m: *mut Match, line: *const u8, col: i32) -> bool;
-    fn vim_regfree(prog: *mut Prog);
+    pub(super) fn vim_strsize(s: *const u8) -> i32;
+    pub(super) fn vim_regcomp(expr: *const u8, flags: i32) -> *mut Prog;
+    pub(super) fn vim_regexec(m: *mut Match, line: *const u8, col: i32) -> bool;
+    pub(super) fn vim_regfree(prog: *mut Prog);
     fn has_format_option(x: i32) -> bool;
     fn get_leader_len(line: *mut u8, flags: *mut *mut u8, backward: bool, space: bool) -> i32;
     fn tv_get_lnum(tv: *const Value) -> i32;
-    fn linewhite(line: i32) -> bool;
-    fn cindent_on() -> bool;
+    pub(super) fn linewhite(line: i32) -> bool;
+    pub(super) fn cindent_on() -> bool;
     fn copy_option_part(s: *mut *mut u8, buf: *mut u8, n: usize, sep: *const u8) -> usize;
     fn get_nolist_virtcol() -> i32;
     fn getwhitecols_curline() -> isize;
@@ -115,7 +115,7 @@ unsafe extern "C" {
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
     fn get_cursor_line_ptr() -> *mut u8;
-    fn do_c_expr_indent();
+    pub(super) fn do_c_expr_indent();
     #[link_name = "ml_get"]
     fn ml_get_unwind(line: i32) -> *mut u8;
     #[link_name = "ml_get_buf"]
@@ -235,31 +235,31 @@ unsafe extern "C" fn native_tabstop() -> i32 {
 }
 
 // reovim_indent_edit_host
-unsafe extern "C" fn native_edit_line(b: *mut c_void, n: i32) -> *mut u8 {
+pub(super) unsafe extern "C" fn native_edit_line(b: *mut c_void, n: i32) -> *mut u8 {
     unsafe { ml_get_buf(b, n) }
 }
-unsafe extern "C" fn native_edit_len(b: *mut c_void, n: i32) -> i32 {
+pub(super) unsafe extern "C" fn native_edit_len(b: *mut c_void, n: i32) -> i32 {
     unsafe { ml_get_buf_len(b, n) }
 }
-unsafe extern "C" fn native_edit_flp(b: *mut c_void) -> *mut u8 {
+pub(super) unsafe extern "C" fn native_edit_flp(b: *mut c_void) -> *mut u8 {
     unsafe { get_flp_value(b) }
 }
-unsafe extern "C" fn native_edit_tick(b: *mut c_void) -> i64 {
+pub(super) unsafe extern "C" fn native_edit_tick(b: *mut c_void) -> i64 {
     unsafe { *b.cast::<u8>().add(B_CHANGEDTICK).cast::<i64>() }
 }
-unsafe extern "C" fn native_edit_showbreak(w: *mut c_void) -> *mut u8 {
+pub(super) unsafe extern "C" fn native_edit_showbreak(w: *mut c_void) -> *mut u8 {
     unsafe { get_showbreak_value(w) }
 }
-unsafe extern "C" fn native_edit_format() -> bool {
+pub(super) unsafe extern "C" fn native_edit_format() -> bool {
     unsafe { has_format_option(FO_Q_COMS) }
 }
-unsafe extern "C" fn native_edit_leader(s: *mut u8) -> i32 {
+pub(super) unsafe extern "C" fn native_edit_leader(s: *mut u8) -> i32 {
     unsafe { get_leader_len(s, ptr::null_mut(), false, true) }
 }
-unsafe extern "C" fn native_edit_lnum(a: *mut Value) -> i32 {
+pub(super) unsafe extern "C" fn native_edit_lnum(a: *mut Value) -> i32 {
     unsafe { tv_get_lnum(a) }
 }
-unsafe extern "C" fn native_edit_option_part(
+pub(super) unsafe extern "C" fn native_edit_option_part(
     s: *mut *mut u8,
     buf: *mut u8,
     n: usize,
@@ -267,22 +267,27 @@ unsafe extern "C" fn native_edit_option_part(
 ) -> usize {
     unsafe { copy_option_part(s, buf, n, sep) }
 }
-unsafe extern "C" fn native_edit_insecure() -> bool {
+pub(super) unsafe extern "C" fn native_edit_insecure() -> bool {
     unsafe { was_set_insecurely(curwin, OPT_INDENTEXPR, OPT_LOCAL) != 0 }
 }
-unsafe extern "C" fn native_edit_set_lnum(n: i64) {
+pub(super) unsafe extern "C" fn native_edit_set_lnum(n: i64) {
     unsafe { set_vim_var_nr(VV_LNUM, n) }
 }
-unsafe extern "C" fn native_edit_findmatch(c: i32) -> *mut Position {
+pub(super) unsafe extern "C" fn native_edit_findmatch(c: i32) -> *mut Position {
     unsafe { findmatch(ptr::null_mut(), c) }
 }
-unsafe extern "C" fn native_edit_shift(left: bool, round: bool, amount: i32, call: bool) {
+pub(super) unsafe extern "C" fn native_edit_shift(
+    left: bool,
+    round: bool,
+    amount: i32,
+    call: bool,
+) {
     unsafe { shift_line(left, round, amount, i32::from(call)) }
 }
-unsafe extern "C" fn native_edit_splice(line: i32, col: i32, old: i32, new: i32) {
+pub(super) unsafe extern "C" fn native_edit_splice(line: i32, col: i32, old: i32, new: i32) {
     unsafe { extmark_splice_cols(curbuf, line, col, old, new, EXTMARK_UNDO) }
 }
-unsafe extern "C" fn native_edit_modifiable() -> bool {
+pub(super) unsafe extern "C" fn native_edit_modifiable() -> bool {
     unsafe {
         if *buffer_field::<i32>(B_P_MA) != 0 {
             return true;
@@ -291,10 +296,10 @@ unsafe extern "C" fn native_edit_modifiable() -> bool {
         false
     }
 }
-unsafe extern "C" fn native_edit_undo_lines(top: i32, bottom: i32) -> i32 {
+pub(super) unsafe extern "C" fn native_edit_undo_lines(top: i32, bottom: i32) -> i32 {
     unsafe { u_savecommon(curbuf, top, bottom, bottom, false) }
 }
-unsafe extern "C" fn native_edit_progress(count: i32, done: bool) {
+pub(super) unsafe extern "C" fn native_edit_progress(count: i32, done: bool) {
     let text = if !done {
         format!("{count} lines to indent... ")
     } else if count == 1 {
@@ -318,21 +323,21 @@ unsafe extern "C" fn native_edit_progress(count: i32, done: bool) {
         );
     }
 }
-unsafe extern "C" fn native_edit_changed_lines(first: i32, last: i32) {
+pub(super) unsafe extern "C" fn native_edit_changed_lines(first: i32, last: i32) {
     unsafe { changed_lines(curbuf, first, 0, last, 0, true) }
 }
-unsafe extern "C" fn native_edit_redraw_inverted() {
+pub(super) unsafe extern "C" fn native_edit_redraw_inverted() {
     unsafe { redraw_curbuf_later(UPD_INVERTED) }
 }
-unsafe extern "C" fn native_edit_interrupted() {
+pub(super) unsafe extern "C" fn native_edit_interrupted() {
     unsafe {
         emsg((&raw const e_interr).cast());
     }
 }
-unsafe extern "C" fn native_edit_redraw_invalid() {
+pub(super) unsafe extern "C" fn native_edit_redraw_invalid() {
     unsafe { redraw_curbuf_later(UPD_NOT_VALID) }
 }
-unsafe extern "C" fn native_edit_vartabs(s: *mut u8) {
+pub(super) unsafe extern "C" fn native_edit_vartabs(s: *mut u8) {
     unsafe {
         let size = if s.is_null() {
             0
@@ -346,11 +351,11 @@ unsafe extern "C" fn native_edit_vartabs(s: *mut u8) {
         set_option_direct(OPT_VARTABSTOP, value, OPT_LOCAL, 0);
     }
 }
-unsafe extern "C" fn native_edit_undo_clear(b: *mut c_void) {
+pub(super) unsafe extern "C" fn native_edit_undo_clear(b: *mut c_void) {
     unsafe { u_clearline(b) }
 }
 /// `emsg_text_too_long()`.
-unsafe extern "C" fn native_text_too_long() {
+pub(super) unsafe extern "C" fn native_text_too_long() {
     unsafe { options::emsg_text_too_long() }
 }
 
@@ -514,32 +519,6 @@ pub static reovim_indent_edit_host: IndentEditHost = IndentEditHost {
     buf_lisp: B_P_LISP,
     buf_ai: B_P_AI,
     buf_lispwords: B_P_LW,
-    byte_cells: byte2cells,
-    line: native_edit_line,
-    line_len: native_edit_len,
-    flp: native_edit_flp,
-    changedtick: native_edit_tick,
-    showbreak: native_edit_showbreak,
-    strsize: vim_strsize,
-    compile: vim_regcomp,
-    execute: vim_regexec,
-    free_regex: vim_regfree,
-    format_coms: native_edit_format,
-    leader: native_edit_leader,
-    lnum: native_edit_lnum,
-    indent_line: entry_get_indent_lnum,
-    lisp_indent: entry_get_lisp_indent,
-    change_indent: entry_change_indent,
-    linewhite,
-    use_expr_lisp: entry_use_indentexpr_for_lisp,
-    cindent: cindent_on,
-    // The same address typed as the plain-C host field (identical call ABI).
-    expr_indent: unsafe {
-        core::mem::transmute::<unsafe extern "C-unwind" fn(), unsafe extern "C" fn()>(
-            do_c_expr_indent,
-        )
-    },
-    option_part: native_edit_option_part,
     script_context: &raw mut current_sctx,
     sandbox: &raw mut sandbox,
     textlock: &raw mut textlock,
@@ -556,17 +535,9 @@ pub static reovim_indent_edit_host: IndentEditHost = IndentEditHost {
     buf_indentexpr: B_P_INDE,
     buf_expandtab: B_P_ET,
     buf_indent_context: B_P_SCRIPT_CTX_INDENTEXPR,
-    insecure: native_edit_insecure,
-    set_lnum: native_edit_set_lnum,
-    evaluate: eval_to_number,
-    handle_throw: handle_did_throw,
     findmatch: native_edit_findmatch,
-    shift_line: native_edit_shift,
     buf_preserveindent: B_P_PI,
     saved_cursor: &raw mut saved_cursor,
-    undo_sub: u_savesub,
-    splice: native_edit_splice,
-    changed_bytes,
     got_int: &raw const got_int,
     report: &raw const p_report,
     cmd_flags: &raw const cmdmod,
@@ -576,33 +547,15 @@ pub static reovim_indent_edit_host: IndentEditHost = IndentEditHost {
     op_end: OP_END,
     buf_op_start: B_OP_START,
     buf_op_end: B_OP_END,
-    modifiable: native_edit_modifiable,
-    undo_lines: native_edit_undo_lines,
-    progress: native_edit_progress,
-    beginline,
-    changed_lines: native_edit_changed_lines,
-    redraw_inverted: native_edit_redraw_inverted,
     insstart: &raw mut Insstart,
     splice_pending: &raw mut curbuf_splice_pending,
     win_virtcol: W_VIRTCOL,
-    insert_string: ins_str,
-    replace_join,
-    replace_push_nul,
-    backspace_col: backspace_until_column,
-    insert_bytes: ins_bytes,
     tabstops: &raw const reovim_indent_host,
     ex_arg: EX_ARG,
     ex_force: EX_FORCEIT,
     ex_first: EX_LINE1,
     ex_last: EX_LINE2,
     buf_ml_line: B_ML_LINE_PTR,
-    undo_save: u_save,
-    too_long: native_text_too_long,
-    interrupted: native_edit_interrupted,
-    breakcheck: line_breakcheck,
-    redraw_invalid: native_edit_redraw_invalid,
-    set_vartabs: native_edit_vartabs,
-    undo_clear: native_edit_undo_clear,
 };
 
 // C entry points of the retired file.

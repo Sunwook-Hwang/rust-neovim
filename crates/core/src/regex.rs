@@ -514,20 +514,13 @@ pub struct RegexHost {
     pub time_limit: *mut *mut u64,
     pub timed_out: *mut *mut i32,
     pub alloc: unsafe extern "C" fn(usize) -> *mut c_void,
-    pub realloc: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void,
     pub free: unsafe extern "C" fn(*mut c_void),
     pub grapheme_break: crate::grapheme::Break,
     pub arabic_shape: *const i32,
     pub terminal_bidi: *const i32,
-    pub head_off: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    pub class: unsafe extern "C" fn(*const u8, *const c_void) -> i32,
-    pub line_len: unsafe extern "C" fn(*mut c_void, i32) -> i32,
     pub buffer_line_count: usize,
     pub meta_flags: *const u8,
     pub breakcheck_count: *mut i32,
-    pub function_arity: unsafe extern "C" fn(*const c_void, *mut i32, *mut bool),
-    pub static_list: unsafe extern "C" fn(*mut StaticList10),
-    pub passed_limit: unsafe extern "C" fn(u64) -> bool,
     pub current_buf: *mut *mut c_void,
     pub tokens: *const i32,
     pub end_position: *mut *mut SaveExpr,
@@ -537,13 +530,10 @@ pub struct RegexHost {
     pub ext_out: *mut *mut ExtMatch,
     pub time_count: *mut i32,
     pub matched: *mut i32,
-    pub class_error: unsafe extern "C" fn(i64),
-    pub is_file: unsafe extern "C" fn(i32) -> bool,
     pub current_win: *mut *mut c_void,
     pub window_cursor: usize,
     pub window_buffer: usize,
     pub buffer_tabstop: usize,
-    pub virtual_width: unsafe extern "C" fn(*mut c_void, i32, *const u8, i32) -> i32,
     pub cursor_host: *const crate::cursor::CursorHost,
     pub visual_pos: *const crate::value::mbyte::Position,
     pub visual_active: *const bool,
@@ -560,29 +550,13 @@ pub struct RegexHost {
     pub verbose: *const i64,
     pub rex_in_use: *mut bool,
     pub extmatch_flags: *mut i32,
-    pub exec_string: unsafe extern "C" fn(*mut Match, *const u8, i32, bool) -> i32,
-    pub exec_multi: unsafe extern "C" fn(
-        *mut MultiMatch,
-        *mut c_void,
-        *mut c_void,
-        i32,
-        i32,
-        *mut u64,
-        *mut i32,
-    ) -> i32,
-    pub free_program: unsafe extern "C" fn(*mut Prog),
     pub values: *const crate::value::ValueHost,
     pub can_submatch: *mut bool,
     pub previous_sub: *mut *mut u8,
     pub previous_sub_len: *mut usize,
     pub bt_engine: *mut c_void,
-    pub bt_error: unsafe extern "C" fn(i32, bool, i32),
     pub nfa_flags: *const i32,
     pub sub_nesting: *mut i32,
-    pub sub_error: unsafe extern "C" fn(i32),
-    pub sub_evaluate: unsafe extern "C" fn(*mut u8) -> *mut u8,
-    pub sub_call: unsafe extern "C" fn(*mut Value, *mut Value, *mut Value),
-    pub escape_backslash: unsafe extern "C" fn(*mut u8) -> *mut u8,
     pub backpos: *mut GArray,
     pub backpos_size: i32,
     pub one_exactly: *mut i32,
@@ -1131,7 +1105,7 @@ kernel!(reg_getline_common,(h,n:i32,flags:i32,line:*mut *mut u8,length:*mut i32)
         *line = h.get_line(r.buf, first)
     }
     if flags & 2 != 0 {
-        *length = (h.line_len)(r.buf, first)
+        *length = reovim_regex_line_len(r.buf, first)
     }
 });
 #[inline]
@@ -1176,7 +1150,7 @@ kernel!(reg_prev_class,(h)->i32, {
     let r = &*h.rex;
     if r.input > r.line {
         let p = r.input.sub(1);
-        (h.class)(p.sub((h.head_off)(r.line, p) as usize), r.buf)
+        reovim_regex_class(p.sub(reovim_regex_head_off(r.line, p) as usize), r.buf)
     } else {
         -1
     }
@@ -1404,12 +1378,12 @@ kernel!(cstrchr,(h,s:*const u8,c:i32)->*mut u8, {
 });
 kernel!(fill_submatch_list,(h,argc:i32,argv:*mut Value,skip:i32,function:*mut c_void)->i32, {
     let (mut count, mut varargs) = (0, false);
-    (h.function_arity)(function, &mut count, &mut varargs);
+    reovim_regex_function_arity(function, &mut count, &mut varargs);
     if !varargs && count <= skip {
         return skip;
     }
     let list = (*argv.offset(skip as isize)).data.list;
-    (h.static_list)(list.cast::<StaticList10>());
+    reovim_regex_static_list(list.cast::<StaticList10>());
     let mut item = (*list).first;
     for i in 0..10 {
         let m = (*h.rsm).single;
@@ -1825,7 +1799,7 @@ kernel!(realloc_post_list,(h)->(), {
     let start = *h.post_start;
     let n = (*h.post_end).offset_from(start) as usize * 3 / 2;
     let offset = (*h.post_ptr).offset_from(start);
-    let p = (h.realloc)(start.cast(), n * size_of::<i32>()).cast::<i32>();
+    let p = reovim_regex_realloc(start.cast(), n * size_of::<i32>()).cast::<i32>();
     *h.post_ptr = p.offset(offset);
     *h.post_end = p.add(n);
     *h.post_start = p;
@@ -2083,7 +2057,7 @@ kernel!(nfa_re_num_cmp,(h,value:u64,op:i32,pos:u64)->bool, {
 });
 kernel!(nfa_did_time_out,(h)->i32, {
     let limit = *h.time_limit;
-    if !limit.is_null() && (h.passed_limit)(*limit) {
+    if !limit.is_null() && crate::profile_retired::profile_passed_limit(*limit) {
         if !(*h.timed_out).is_null() {
             **h.timed_out = 1
         }
@@ -4029,128 +4003,6 @@ pub unsafe extern "C" fn reovim_regex_layout(out: *mut usize, capacity: usize) -
         offset_of!(AChar, initial),
         offset_of!(AChar, medial),
         offset_of!(AChar, final_form),
-        size_of::<RegexHost>(),
-        core::mem::align_of::<RegexHost>(),
-        offset_of!(RegexHost, prevchr_len),
-        offset_of!(RegexHost, curchr),
-        offset_of!(RegexHost, prevchr),
-        offset_of!(RegexHost, prevprevchr),
-        offset_of!(RegexHost, nextchr),
-        offset_of!(RegexHost, at_start),
-        offset_of!(RegexHost, prev_at_start),
-        offset_of!(RegexHost, regnpar),
-        offset_of!(RegexHost, regnzpar),
-        offset_of!(RegexHost, re_has_z),
-        offset_of!(RegexHost, had_eol),
-        offset_of!(RegexHost, reg_magic),
-        offset_of!(RegexHost, reg_string),
-        offset_of!(RegexHost, reg_strict),
-        offset_of!(RegexHost, num_complex_braces),
-        offset_of!(RegexHost, reg_toolong),
-        offset_of!(RegexHost, nstate),
-        offset_of!(RegexHost, istate),
-        offset_of!(RegexHost, nfa_ll_index),
-        offset_of!(RegexHost, wants_nfa),
-        offset_of!(RegexHost, reg_cpo_lit),
-        offset_of!(RegexHost, rc_did_emsg),
-        offset_of!(RegexHost, regparse),
-        offset_of!(RegexHost, regflags),
-        offset_of!(RegexHost, regsize),
-        offset_of!(RegexHost, regcode),
-        offset_of!(RegexHost, post_start),
-        offset_of!(RegexHost, post_end),
-        offset_of!(RegexHost, post_ptr),
-        offset_of!(RegexHost, state_ptr),
-        offset_of!(RegexHost, rex),
-        offset_of!(RegexHost, rsm),
-        offset_of!(RegexHost, regstack),
-        offset_of!(RegexHost, had_endbrace),
-        offset_of!(RegexHost, class_tab),
-        offset_of!(RegexHost, class_done),
-        offset_of!(RegexHost, reg_startzp),
-        offset_of!(RegexHost, reg_endzp),
-        offset_of!(RegexHost, reg_startzpos),
-        offset_of!(RegexHost, reg_endzpos),
-        offset_of!(RegexHost, reg_tofree),
-        offset_of!(RegexHost, reg_tofreelen),
-        offset_of!(RegexHost, eval_result),
-        offset_of!(RegexHost, decomp),
-        offset_of!(RegexHost, nfa_engine),
-        offset_of!(RegexHost, bt_program_offset),
-        offset_of!(RegexHost, maxmem),
-        offset_of!(RegexHost, got_int),
-        offset_of!(RegexHost, time_limit),
-        offset_of!(RegexHost, timed_out),
-        offset_of!(RegexHost, alloc),
-        offset_of!(RegexHost, realloc),
-        offset_of!(RegexHost, free),
-        offset_of!(RegexHost, grapheme_break),
-        offset_of!(RegexHost, arabic_shape),
-        offset_of!(RegexHost, terminal_bidi),
-        offset_of!(RegexHost, head_off),
-        offset_of!(RegexHost, class),
-        offset_of!(RegexHost, line_len),
-        offset_of!(RegexHost, buffer_line_count),
-        offset_of!(RegexHost, meta_flags),
-        offset_of!(RegexHost, breakcheck_count),
-        offset_of!(RegexHost, function_arity),
-        offset_of!(RegexHost, static_list),
-        offset_of!(RegexHost, tokens),
-        offset_of!(RegexHost, current_buf),
-        offset_of!(RegexHost, end_position),
-        offset_of!(RegexHost, add_temp),
-        offset_of!(RegexHost, add_depth),
-        offset_of!(RegexHost, ext_in),
-        offset_of!(RegexHost, ext_out),
-        offset_of!(RegexHost, time_count),
-        offset_of!(RegexHost, matched),
-        offset_of!(RegexHost, class_error),
-        offset_of!(RegexHost, is_file),
-        offset_of!(RegexHost, current_win),
-        offset_of!(RegexHost, window_cursor),
-        offset_of!(RegexHost, window_buffer),
-        offset_of!(RegexHost, buffer_tabstop),
-        offset_of!(RegexHost, virtual_width),
-        offset_of!(RegexHost, cursor_host),
-        offset_of!(RegexHost, visual_pos),
-        offset_of!(RegexHost, visual_active),
-        offset_of!(RegexHost, visual_mode),
-        offset_of!(RegexHost, selection),
-        offset_of!(RegexHost, window_curswant),
-        offset_of!(RegexHost, buffer_visual_start),
-        offset_of!(RegexHost, buffer_visual_end),
-        offset_of!(RegexHost, buffer_visual_mode),
-        offset_of!(RegexHost, buffer_visual_want),
-        offset_of!(RegexHost, option_engine),
-        offset_of!(RegexHost, compiler_engine),
-        offset_of!(RegexHost, called_emsg),
-        offset_of!(RegexHost, verbose),
-        offset_of!(RegexHost, rex_in_use),
-        offset_of!(RegexHost, extmatch_flags),
-        offset_of!(RegexHost, exec_string),
-        offset_of!(RegexHost, exec_multi),
-        offset_of!(RegexHost, free_program),
-        offset_of!(RegexHost, values),
-        offset_of!(RegexHost, can_submatch),
-        offset_of!(RegexHost, previous_sub),
-        offset_of!(RegexHost, previous_sub_len),
-        offset_of!(RegexHost, bt_engine),
-        offset_of!(RegexHost, bt_error),
-        offset_of!(RegexHost, nfa_flags),
-        offset_of!(RegexHost, sub_nesting),
-        offset_of!(RegexHost, sub_error),
-        offset_of!(RegexHost, sub_evaluate),
-        offset_of!(RegexHost, sub_call),
-        offset_of!(RegexHost, escape_backslash),
-        offset_of!(RegexHost, backpos),
-        offset_of!(RegexHost, backpos_size),
-        offset_of!(RegexHost, one_exactly),
-        offset_of!(RegexHost, brace_min),
-        offset_of!(RegexHost, brace_max),
-        offset_of!(RegexHost, brace_count),
-        offset_of!(RegexHost, brace_simple_min),
-        offset_of!(RegexHost, brace_simple_max),
-        offset_of!(RegexHost, behind_position),
         size_of::<ArabicHost>(),
         core::mem::align_of::<ArabicHost>(),
         offset_of!(ArabicHost, table),
@@ -4614,7 +4466,12 @@ unsafe fn reg_match_visual(h: &RegexHost) -> bool {
             }
             (*rex).line = h.get_line((*rex).buf, (*rex).line_number + (*rex).first);
             (*rex).input = (*rex).line.add(col as usize);
-            let width = (h.virtual_width)(win, (*rex).first + (*rex).line_number, (*rex).line, col);
+            let width = reovim_regex_virtual_width(
+                win,
+                (*rex).first + (*rex).line_number,
+                (*rex).line,
+                col,
+            );
             if width < start || width > end - i32::from(**h.selection == b'e') {
                 return false;
             }
@@ -4694,7 +4551,7 @@ unsafe fn vim_regexec_string(
         (*h.rex).endp = ptr::null_mut();
         (*h.rex).startpos = ptr::null_mut();
         (*h.rex).endpos = ptr::null_mut();
-        let mut result = (h.exec_string)(m, line, col, nl);
+        let mut result = reovim_regex_exec_string(m, line, col, nl);
         (*(*m).prog).in_use = false;
         if (*(*m).prog).engine_number == 0 && result == -1 {
             let opt_engine = option_engine_ptr(h);
@@ -4703,12 +4560,12 @@ unsafe fn vim_regexec_string(
             let pattern = (*(*m).prog.cast::<NfaProg>()).pattern;
             let pattern = duplicate(h, pattern, garray::string_len(pattern));
             *opt_engine = 1;
-            (h.free_program)((*m).prog);
+            entry_vim_regfree((*m).prog);
             report_re_switch(h, pattern);
             (*m).prog = vim_regcomp(h, pattern, flags);
             if !(*m).prog.is_null() {
                 (*(*m).prog).in_use = true;
-                result = (h.exec_string)(m, line, col, nl);
+                result = reovim_regex_exec_string(m, line, col, nl);
                 (*(*m).prog).in_use = false;
             }
             (h.free)(pattern.cast());
@@ -4742,7 +4599,7 @@ unsafe fn execute_multi(
             init_regexec_multi(h, m, win, buf, line_number);
             bt::bt_regexec_both(h, ptr::null_mut(), col, time, timeout)
         } else {
-            (h.exec_multi)(m, win, buf, line_number, col, time, timeout)
+            reovim_regex_exec_multi(m, win, buf, line_number, col, time, timeout)
         }
     }
 }
@@ -4786,7 +4643,7 @@ unsafe fn vim_regexec_multi(
             if (*m).prog.is_null() {
                 (*m).prog = previous;
             } else {
-                (h.free_program)(previous);
+                entry_vim_regfree(previous);
                 (*(*m).prog).in_use = true;
                 result = execute_multi(h, m, win, buf, line, col, time, timeout);
                 (*(*m).prog).in_use = false;
@@ -5453,22 +5310,22 @@ static REOVIM_REGEX_TOKENS: [i32; 28] = [
 unsafe extern "C" fn reovim_regex_alloc(size: usize) -> *mut c_void {
     unsafe { crate::allocation::reovim_xmalloc(size, &raw const reovim_allocation_host) }
 }
-unsafe extern "C" fn reovim_regex_realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
+pub(crate) unsafe extern "C" fn reovim_regex_realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
     unsafe { crate::allocation::reovim_xrealloc(ptr, size, &raw const reovim_allocation_host) }
 }
 unsafe extern "C" fn reovim_regex_free(ptr: *mut c_void) {
     unsafe { crate::allocation::reovim_xfree(ptr, &raw const reovim_allocation_host) }
 }
-unsafe extern "C" fn reovim_regex_head_off(base: *const u8, p: *const u8) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_regex_head_off(base: *const u8, p: *const u8) -> i32 {
     unsafe { crate::value::mbyte::reovim_utf_head_off(base, p, &raw const reovim_mbyte_host) }
 }
-unsafe extern "C" fn reovim_regex_line_len(buf: *mut c_void, lnum: i32) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_regex_line_len(buf: *mut c_void, lnum: i32) -> i32 {
     unsafe { crate::storage::memline::native::ml_get_buf_len(buf, lnum) }
 }
-unsafe extern "C" fn reovim_regex_static_list(list: *mut StaticList10) {
+pub(crate) unsafe extern "C" fn reovim_regex_static_list(list: *mut StaticList10) {
     unsafe { crate::value::reovim_tv_list_init_static10(&raw const reovim_value_host, list) }
 }
-unsafe extern "C" fn reovim_regex_class(p: *const u8, buf: *const c_void) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_regex_class(p: *const u8, buf: *const c_void) -> i32 {
     unsafe {
         let chartab = buf.cast::<u8>().add(5592).cast::<u64>();
         let b0 = *p;
@@ -5489,7 +5346,7 @@ unsafe extern "C" fn reovim_regex_class(p: *const u8, buf: *const c_void) -> i32
 unsafe extern "C" fn reovim_regex_alloc_u8(size: usize) -> *mut u8 {
     unsafe { crate::allocation::reovim_xmalloc(size, &raw const reovim_allocation_host).cast() }
 }
-unsafe extern "C" fn reovim_regex_is_file(c: i32) -> bool {
+pub(crate) unsafe extern "C" fn reovim_regex_is_file(c: i32) -> bool {
     unsafe {
         if c >= 0x100 {
             return true;
@@ -5522,7 +5379,7 @@ unsafe extern "C" fn reovim_regex_is_word_buf(c: i32, buf: *mut c_void) -> bool 
         )
     }
 }
-unsafe extern "C" fn reovim_regex_class_error(c: i64) {
+pub(crate) unsafe extern "C" fn reovim_regex_class_error(c: i64) {
     unsafe {
         snprintf(
             reovim_message_core_host.error_buffer,
@@ -5535,7 +5392,7 @@ unsafe extern "C" fn reovim_regex_class_error(c: i64) {
         crate::message::reovim_siemsg(&raw const reovim_message_core_host);
     }
 }
-unsafe extern "C" fn reovim_regex_virtual_width(
+pub(crate) unsafe extern "C" fn reovim_regex_virtual_width(
     win: *mut c_void,
     line: i32,
     text: *const u8,
@@ -5556,7 +5413,7 @@ unsafe extern "C" fn reovim_regex_virtual_width(
         }
     }
 }
-unsafe extern "C" fn reovim_regex_function_arity(
+pub(crate) unsafe extern "C" fn reovim_regex_function_arity(
     p: *const c_void,
     argc: *mut i32,
     varargs: *mut bool,
@@ -5566,7 +5423,7 @@ unsafe extern "C" fn reovim_regex_function_arity(
         *varargs = *p.cast::<bool>();
     }
 }
-unsafe extern "C" fn reovim_regex_exec_string(
+pub(crate) unsafe extern "C" fn reovim_regex_exec_string(
     m: *mut Match,
     s: *const u8,
     col: i32,
@@ -5578,7 +5435,7 @@ unsafe extern "C" fn reovim_regex_exec_string(
     }
 }
 #[allow(clippy::too_many_arguments)]
-unsafe extern "C" fn reovim_regex_exec_multi(
+pub(crate) unsafe extern "C" fn reovim_regex_exec_multi(
     m: *mut MultiMatch,
     w: *mut c_void,
     b: *mut c_void,
@@ -5592,7 +5449,7 @@ unsafe extern "C" fn reovim_regex_exec_multi(
         ((*engine).regexec_multi)(m, w, b, line, col, t, timeout)
     }
 }
-unsafe extern "C" fn reovim_regex_bt_error(kind: i32, magic: bool, c: i32) {
+pub(crate) unsafe extern "C" fn reovim_regex_bt_error(kind: i32, magic: bool, c: i32) {
     let slash: *const u8 = if magic {
         c"".as_ptr().cast()
     } else {
@@ -5740,7 +5597,7 @@ unsafe extern "C" fn reovim_regex_bt_error(kind: i32, magic: bool, c: i32) {
         }
     }
 }
-unsafe extern "C" fn reovim_regex_sub_error(kind: i32) {
+pub(crate) unsafe extern "C" fn reovim_regex_sub_error(kind: i32) {
     unsafe {
         let mh = &raw const reovim_message_core_host;
         match kind {
@@ -5766,13 +5623,13 @@ unsafe extern "C" fn reovim_regex_sub_error(kind: i32) {
         }
     }
 }
-unsafe extern "C" fn reovim_regex_sub_evaluate(s: *mut u8) -> *mut u8 {
+pub(crate) unsafe extern "C" fn reovim_regex_sub_evaluate(s: *mut u8) -> *mut u8 {
     unsafe { (reovim_ex_setting_host.evaluate)(s, true, false) }
 }
 unsafe extern "C" fn reovim_regex_rem_backslash(p: *const u8) -> bool {
     unsafe { *p == b'\\' && *p.add(1) != 0 }
 }
-unsafe extern "C" fn reovim_regex_escape_backslash(s: *mut u8) -> *mut u8 {
+pub(crate) unsafe extern "C" fn reovim_regex_escape_backslash(s: *mut u8) -> *mut u8 {
     unsafe {
         crate::text_unicode::reovim_text_escape(
             s,
@@ -5794,7 +5651,11 @@ unsafe extern "C" fn fill_submatch_list_cb(
 ) -> i32 {
     unsafe { fill_submatch_list(&reovim_regex_host, argc, argv, argskip, fp) }
 }
-unsafe extern "C" fn reovim_regex_sub_call(expr: *mut Value, argv: *mut Value, ret: *mut Value) {
+pub(crate) unsafe extern "C" fn reovim_regex_sub_call(
+    expr: *mut Value,
+    argv: *mut Value,
+    ret: *mut Value,
+) {
     #[repr(C, align(8))]
     struct FuncExeBuf([u8; 64]);
     let mut call = FuncExeBuf([0u8; 64]);
@@ -5874,20 +5735,13 @@ pub static reovim_regex_host: RegexHost = RegexHost {
     time_limit: &raw mut NFA_TIME_LIMIT,
     timed_out: &raw mut NFA_TIMED_OUT,
     alloc: reovim_regex_alloc,
-    realloc: reovim_regex_realloc,
     free: reovim_regex_free,
     grapheme_break: utf8proc_grapheme_break_stateful,
     arabic_shape: &raw const p_arshape,
     terminal_bidi: &raw const p_tbidi,
-    head_off: reovim_regex_head_off,
-    class: reovim_regex_class,
-    line_len: reovim_regex_line_len,
     buffer_line_count: 8,
     meta_flags: META_FLAGS.as_ptr(),
     breakcheck_count: &raw mut REOVIM_BREAKCHECK_COUNT,
-    function_arity: reovim_regex_function_arity,
-    static_list: reovim_regex_static_list,
-    passed_limit: crate::profile_retired::profile_passed_limit,
     current_buf: &raw mut curbuf,
     tokens: REOVIM_REGEX_TOKENS.as_ptr(),
     end_position: &raw mut NFA_ENDP,
@@ -5897,13 +5751,10 @@ pub static reovim_regex_host: RegexHost = RegexHost {
     ext_out: &raw mut RE_EXTMATCH_OUT,
     time_count: &raw mut NFA_TIME_COUNT,
     matched: &raw mut REOVIM_NFA_MATCH,
-    class_error: reovim_regex_class_error,
-    is_file: reovim_regex_is_file,
     current_win: &raw mut curwin,
     window_cursor: 136,
     window_buffer: 8,
     buffer_tabstop: 10696,
-    virtual_width: reovim_regex_virtual_width,
     cursor_host: &raw const reovim_cursor_host,
     visual_pos: &raw const VIsual,
     visual_active: &raw const VIsual_active,
@@ -5920,21 +5771,13 @@ pub static reovim_regex_host: RegexHost = RegexHost {
     verbose: &raw const p_verbose,
     rex_in_use: &raw mut REX_IN_USE,
     extmatch_flags: &raw mut REG_DO_EXTMATCH,
-    exec_string: reovim_regex_exec_string,
-    exec_multi: reovim_regex_exec_multi,
-    free_program: entry_vim_regfree,
     values: &raw const reovim_value_host,
     can_submatch: &raw mut CAN_F_SUBMATCH,
     previous_sub: &raw mut REG_PREV_SUB,
     previous_sub_len: &raw mut REG_PREV_SUBLEN,
     bt_engine: (&raw mut BT_REGENGINE).cast(),
-    bt_error: reovim_regex_bt_error,
     nfa_flags: &raw const NFA_RE_FLAGS,
     sub_nesting: &raw mut REOVIM_SUB_NESTING,
-    sub_error: reovim_regex_sub_error,
-    sub_evaluate: reovim_regex_sub_evaluate,
-    sub_call: reovim_regex_sub_call,
-    escape_backslash: reovim_regex_escape_backslash,
     backpos: &raw mut BACKPOS,
     backpos_size: 16,
     one_exactly: &raw mut ONE_EXACTLY,

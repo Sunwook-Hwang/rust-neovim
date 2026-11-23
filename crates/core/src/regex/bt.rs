@@ -29,7 +29,7 @@ const HASNL: i32 = 8;
 const HASLOOKBH: i32 = 16;
 unsafe fn error(h: &RegexHost, kind: i32, magic: bool, c: i32) -> *mut u8 {
     unsafe {
-        (h.bt_error)(kind, magic, c);
+        crate::regex::reovim_regex_bt_error(kind, magic, c);
         *h.rc_did_emsg = true;
         ptr::null_mut()
     }
@@ -546,7 +546,7 @@ pub(super) unsafe fn bt_regexec_both(
         let mut result = 0;
         'execute: {
             if prog.is_null() || text.is_null() {
-                (h.bt_error)(8, false, 0);
+                crate::regex::reovim_regex_bt_error(8, false, 0);
                 break 'execute;
             }
             if prog_magic_wrong(h) != 0 || ((*r).maxcol > 0 && col >= (*r).maxcol) {
@@ -623,7 +623,7 @@ pub(super) unsafe fn bt_regexec_both(
                         time_count += 1;
                         if time_count == 20 {
                             time_count = 0;
-                            if (h.passed_limit)(*tm) {
+                            if crate::profile_retired::profile_passed_limit(*tm) {
                                 if !timed_out.is_null() {
                                     *timed_out = 1;
                                 }
@@ -810,7 +810,7 @@ unsafe fn regrepeat(h: &RegexHost, program: *mut u8, maxcount: i64) -> i32 {
                         let property = match op {
                             23 | 24 => h.is_ident(c),
                             25 | 26 => h.word_text(scan, (*r).buf),
-                            27 | 28 => (h.is_file)(c),
+                            27 | 28 => crate::regex::reovim_regex_is_file(c),
                             _ => h.is_print(c),
                         };
                         property && (include_digit || !(*scan).is_ascii_digit())
@@ -1165,7 +1165,7 @@ unsafe fn collection_atom(h: &RegexHost, flags: *mut i32, c: i32, extra: i32) ->
                                     11 => byte.is_ascii_hexdigit(),
                                     16 => h.is_ident(cu),
                                     17 => h.is_word(cu),
-                                    18 => (h.is_file)(cu),
+                                    18 => crate::regex::reovim_regex_is_file(cu),
                                     _ => false,
                                 };
                                 if matches {
@@ -1388,7 +1388,7 @@ unsafe fn percent_atom(h: &RegexHost, flagp: *mut i32, saved_start: i32) -> *mut
             35 => {
                 let p = *h.regparse;
                 if *p == 61 && (48..=50).contains(&*p.add(1)) {
-                    (h.bt_error)(10, false, i32::from(*p.add(1)));
+                    crate::regex::reovim_regex_bt_error(10, false, i32::from(*p.add(1)));
                     return ptr::null_mut();
                 }
                 regnode(h, 203)

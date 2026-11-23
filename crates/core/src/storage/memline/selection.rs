@@ -44,7 +44,7 @@ pub unsafe fn select_swap(
             if !native::link_exists(name) {
                 break;
             }
-            if !old.is_null() && (l.name_compare)(name, old) == 0 {
+            if !old.is_null() && super::native::path_fnamecmp(name, old) == 0 {
                 break;
             }
             if *name.add(length - 2) == b'w'
@@ -72,11 +72,11 @@ pub unsafe fn select_swap(
                         );
                         let full = *field::<*mut u8>(buffer, l.full_name);
                         let compare = if (*z).filename[898] & SAME_DIRECTORY_FLAG != 0 {
-                            (l.name_compare)(
+                            super::native::path_fnamecmp(
                                 (l.path_tail)(full),
                                 (l.path_tail)((*z).filename.as_ptr()),
                             ) != 0
-                                || !(l.same_directory)(name, full)
+                                || !super::native::same_directory(name, full)
                         } else {
                             true
                         };

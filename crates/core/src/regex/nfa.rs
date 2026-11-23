@@ -120,7 +120,7 @@ unsafe fn grow_state_threads(h: &RegexHost, l: *mut StateList, mut subs: *mut Su
             }
             subs = h.add_temp;
         }
-        (*l).threads = (h.realloc)((*l).threads.cast(), bytes).cast();
+        (*l).threads = crate::regex::reovim_regex_realloc((*l).threads.cast(), bytes).cast();
         (*l).len = len;
         subs
     }
@@ -780,9 +780,10 @@ unsafe fn recursive_regmatch(
                 }
                 if (*h.rex).input.offset_from((*h.rex).line) as i32 >= (*state).val {
                     (*h.rex).input = (*h.rex).input.offset(-((*state).val as isize));
-                    (*h.rex).input = (*h.rex)
-                        .input
-                        .offset(-((h.head_off)((*h.rex).line, (*h.rex).input) as isize));
+                    (*h.rex).input = (*h.rex).input.offset(
+                        -(crate::regex::reovim_regex_head_off((*h.rex).line, (*h.rex).input)
+                            as isize),
+                    );
                 } else {
                     (*h.rex).input = (*h.rex).line;
                 }
@@ -1186,9 +1187,9 @@ unsafe fn check_char_class(h: &RegexHost, cls: i32, c: i32) -> i32 {
             NFA_CLASS_ESCAPE => c == 27,
             NFA_CLASS_IDENT => h.is_ident(c),
             NFA_CLASS_KEYWORD => h.is_word(c),
-            NFA_CLASS_FNAME => (h.is_file)(c),
+            NFA_CLASS_FNAME => crate::regex::reovim_regex_is_file(c),
             _ => {
-                (h.class_error)(cls as i64);
+                crate::regex::reovim_regex_class_error(cls as i64);
                 return 0;
             }
         };
@@ -1310,7 +1311,7 @@ unsafe fn nfa_regpiece(h: &RegexHost) -> i32 {
                     _ => 0,
                 };
                 if code == 0 {
-                    (h.bt_error)(9, false, op);
+                    crate::regex::reovim_regex_bt_error(9, false, op);
                     return 0;
                 }
                 emit(h, code);
@@ -1753,7 +1754,7 @@ export!(reovim_post2nfa,post2nfa,(postfix:*mut i32,end:*mut i32,calculate:i32)->
 
 unsafe fn atom_diagnostic(h: &RegexHost, kind: i32, c: i32, set_error: bool) -> i32 {
     unsafe {
-        (h.bt_error)(kind, false, c);
+        crate::regex::reovim_regex_bt_error(kind, false, c);
         if set_error {
             *h.rc_did_emsg = true;
         }
@@ -2212,7 +2213,7 @@ unsafe fn collection_atom(h: &RegexHost, c: i32, old: *mut u8, mut extra: i32) -
                         }
                         collated = true;
                         let p = (*h.regparse).sub(1);
-                        *h.regparse = p.sub((h.head_off)(old, p) as usize);
+                        *h.regparse = p.sub(crate::regex::reovim_regex_head_off(old, p) as usize);
                     }
                     _ => start = backslash_trans(h, i32::from(**h.regparse)),
                 }
@@ -2280,7 +2281,7 @@ unsafe fn collection_atom(h: &RegexHost, c: i32, old: *mut u8, mut extra: i32) -
             *h.regparse = (*h.regparse).add(cluster(h, *h.regparse));
         }
         let p = (*h.regparse).sub(1);
-        *h.regparse = p.sub((h.head_off)(old, p) as usize);
+        *h.regparse = p.sub(crate::regex::reovim_regex_head_off(old, p) as usize);
         if **h.regparse == 45 {
             emit(h, 45);
             emit(h, NFA_CONCAT);

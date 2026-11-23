@@ -197,15 +197,19 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                 {
                     n = 1;
                 }
-                let v =
-                    (h.virtual_width)(win, n, (*r).line, (*r).input.offset_from((*r).line) as i32);
+                let v = crate::regex::reovim_regex_virtual_width(
+                    win,
+                    n,
+                    (*r).line,
+                    (*r).input.offset_from((*r).line) as i32,
+                );
                 if re_num_cmp(h, v as u32 + 1, scan) == 0 {
                     status = NO;
                 }
             }
             15 => {
                 let empty = *(*r).input == 0;
-                let class = (h.class)((*r).input, (*r).buf);
+                let class = crate::regex::reovim_regex_class((*r).input, (*r).buf);
                 if empty || class <= 1 || reg_prev_class(h) == class {
                     status = NO;
                 }
@@ -213,7 +217,7 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
             16 => {
                 let prev = reg_prev_class(h);
                 if (*r).input == (*r).line
-                    || (h.class)((*r).input, (*r).buf) == prev
+                    || crate::regex::reovim_regex_class((*r).input, (*r).buf) == prev
                     || prev == 0
                     || prev == 1
                 {
@@ -229,7 +233,10 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                         h.word_text((*r).input, (*r).buf)
                             && (op == 25 || !(*(*r).input).is_ascii_digit())
                     }
-                    27 | 28 => (h.is_file)(c) && (op == 27 || !(*(*r).input).is_ascii_digit()),
+                    27 | 28 => {
+                        crate::regex::reovim_regex_is_file(c)
+                            && (op == 27 || !(*(*r).input).is_ascii_digit())
+                    }
                     29 | 30 => h.is_print(c) && (op == 29 || !(*(*r).input).is_ascii_digit()),
                     31 => matches!(c, 9 | 32),
                     32 => c != 0 && !matches!(c, 9 | 32),
@@ -632,7 +639,7 @@ unsafe fn restore_capture(h: &RegexHost, item: *mut RegItem) {
 unsafe fn back_char(h: &RegexHost, p: *mut u8) -> *mut u8 {
     unsafe {
         let q = p.sub(1);
-        q.sub((h.head_off)((*h.rex).line, q) as usize)
+        q.sub(crate::regex::reovim_regex_head_off((*h.rex).line, q) as usize)
     }
 }
 unsafe fn top(h: &RegexHost) -> *mut RegItem {
@@ -672,7 +679,7 @@ pub(super) unsafe fn regmatch(
                     time_count += 1;
                     if time_count == 100 {
                         time_count = 0;
-                        if (h.passed_limit)(*time) {
+                        if crate::profile_retired::profile_passed_limit(*time) {
                             if !timed_out.is_null() {
                                 *timed_out = 1;
                             }
@@ -816,7 +823,7 @@ pub(super) unsafe fn regmatch(
                                 } else {
                                     let text = line(h, p.line);
                                     let q = text.offset(p.col as isize - 1);
-                                    p.col -= (h.head_off)(text, q) + 1;
+                                    p.col -= crate::regex::reovim_regex_head_off(text, q) + 1;
                                 }
                                 (*saved).location.pos = p;
                             } else {

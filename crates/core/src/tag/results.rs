@@ -73,7 +73,7 @@ unsafe fn expand(
                 let mut len = (*t).name_end.offset_from((*t).name) as usize;
                 if len > size - 3 {
                     size = len + 3;
-                    buffer = (r.realloc)(buffer.cast(), size).cast();
+                    buffer = crate::regex::reovim_regex_realloc(buffer.cast(), size).cast();
                 }
                 ptr::copy((*t).name, buffer, len);
                 *buffer.add(len) = 0;

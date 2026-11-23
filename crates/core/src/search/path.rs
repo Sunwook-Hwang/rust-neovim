@@ -264,11 +264,13 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                 let mut n = if use_match {
                                     include.end[0].offset_from(p) as usize
                                 } else {
-                                    while *p != 0 && !(r.is_file)(i32::from(*p)) {
+                                    while *p != 0
+                                        && !crate::regex::reovim_regex_is_file(i32::from(*p))
+                                    {
                                         p = p.add(1);
                                     }
                                     let mut n = 0;
-                                    while (r.is_file)(i32::from(*p.add(n))) {
+                                    while crate::regex::reovim_regex_is_file(i32::from(*p.add(n))) {
                                         n += 1;
                                     }
                                     n
@@ -661,9 +663,9 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
             }
         }
         (values.free)(file_line.cast());
-        (r.free_program)(matched.prog);
-        (r.free_program)(include.prog);
-        (r.free_program)(define.prog);
+        crate::regex::entry_vim_regfree(matched.prog);
+        crate::regex::entry_vim_regfree(include.prog);
+        crate::regex::entry_vim_regfree(define.prog);
     }
 }
 

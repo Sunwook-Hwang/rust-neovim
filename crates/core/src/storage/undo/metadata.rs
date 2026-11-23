@@ -54,7 +54,7 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
                 let size = string_len(name);
                 result = allocation::reovim_xmalloc(size + 6, a).cast::<u8>();
                 ptr::copy_nonoverlapping(name, result, size + 1);
-                let tail = (l.path_tail)(result);
+                let tail = crate::storage::memline::native::path_tail(result);
                 let tail_len = string_len(tail);
                 ptr::copy(tail, tail.add(1), tail_len + 1);
                 *tail = b'.';
@@ -64,7 +64,7 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
                 // Keep Native's unmodified dir_len condition and bytewise stripping order.
                 if len > 1 {
                     let mut end = directory.add(len - 1);
-                    while (l.path_separator)(i32::from(*end)) {
+                    while crate::storage::memline::native::vim_ispathsep(i32::from(*end)) {
                         *end = 0;
                         end = end.sub(1);
                     }
@@ -78,13 +78,14 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
                         munged = allocation::reovim_xstrdup(name, a);
                         let mut p = munged;
                         while *p != 0 {
-                            if (l.path_separator)(i32::from(*p)) {
+                            if crate::storage::memline::native::vim_ispathsep(i32::from(*p)) {
                                 *p = b'%';
                             }
                             p = p.add(crate::utf8::reovim_utf_ptr2len(p) as usize);
                         }
                     }
-                    result = (l.concat)(directory, munged, true);
+                    result =
+                        crate::storage::memline::native::concat_fnames(directory, munged, true);
                 }
             }
             if !result.is_null() && (!reading || (l.exists)(result)) {

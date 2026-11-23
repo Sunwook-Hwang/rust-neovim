@@ -135,10 +135,10 @@ unsafe fn window_attr(w: *mut c_void, n: i32, h: &Host) -> i32 {
         .add(n as usize)
     }
 }
-unsafe fn free_program(p: *mut Prog, h: &Host) {
+unsafe fn free_program(p: *mut Prog, _h: &Host) {
     unsafe {
         if !p.is_null() {
-            ((*h.regex).free_program)(p)
+            crate::regex::entry_vim_regfree(p)
         }
     }
 }

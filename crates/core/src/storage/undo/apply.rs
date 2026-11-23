@@ -26,7 +26,7 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                 0
             }
             | (old_flags & 4);
-        ((*c.lifecycle).set_mark)();
+        crate::storage::memline::native::setpcmark();
         let marks = field::<Mark>(current(u), s.marks);
         reovim_undo_clear_mark_data(marks, u);
         let mut saved_marks = core::mem::MaybeUninit::<[Mark; 26]>::uninit();
@@ -217,7 +217,10 @@ pub unsafe fn undo_apply(undo: bool, event: bool) {
                 if ((*u.window).virtual_active)(*(*u.window).current_win)
                     && (*header).cursor_column >= 0
                 {
-                    ((*c.lifecycle).advance)(*(*u.window).current_win, (*header).cursor_column);
+                    crate::storage::memline::native::coladvance(
+                        *(*u.window).current_win,
+                        (*header).cursor_column,
+                    );
                 } else {
                     (*cursor(u)).extra = 0;
                 }

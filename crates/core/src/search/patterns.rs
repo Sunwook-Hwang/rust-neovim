@@ -882,7 +882,7 @@ unsafe fn searchc(h: &SearchHost, cap: *mut c_void, mut until: bool) -> i32 {
             .cast::<crate::value::mbyte::Position>();
         let p = (h.line)(*h.current_buf, (*pos).line);
         let mut col = (*pos).col;
-        let len = ((*h.regex).line_len)(*h.current_buf, (*pos).line);
+        let len = crate::regex::reovim_regex_line_len(*h.current_buf, (*pos).line);
         while count != 0 {
             count -= 1;
             loop {
@@ -1012,7 +1012,7 @@ unsafe fn is_zero_width(
                 );
             }
         }
-        ((*h.regex).free_program)(matched.prog);
+        crate::regex::entry_vim_regfree(matched.prog);
         result
     }
 }
@@ -1212,7 +1212,7 @@ unsafe fn current_search(h: &SearchHost, count: i32, forward: bool) -> i32 {
                             .cast::<*mut c_void>(),
                     );
                     pos.line = ptr::read(buffer.cast::<u8>().add(h.buf_lines).cast::<i32>());
-                    pos.col = (regex.line_len)(buffer, pos.line);
+                    pos.col = crate::regex::reovim_regex_line_len(buffer, pos.line);
                 }
             }
         }
@@ -1561,7 +1561,7 @@ unsafe fn update_search_stat(
                 ) != 0
             {
                 done = true;
-                if timeout > 0 && ((*h.regex).passed_limit)(start) {
+                if timeout > 0 && crate::profile_retired::profile_passed_limit(start) {
                     (*cache).stat.incomplete = 1;
                     break;
                 }
@@ -1578,7 +1578,7 @@ unsafe fn update_search_stat(
                     break;
                 }
             }
-            ((*h.regex).free_program)(reusable.prog);
+            crate::regex::entry_vim_regfree(reusable.prog);
             if *(*h.regex).got_int {
                 (*cache).stat.current = -1;
             }
@@ -1649,7 +1649,7 @@ unsafe fn show_pat_in_path(
                     break;
                 }
                 text = (h.line)(buffer, *line_number);
-                len = ((*h.regex).line_len)(buffer, *line_number) as usize;
+                len = crate::regex::reovim_regex_line_len(buffer, *line_number) as usize;
             }
             h.message_char(10);
         }
@@ -1779,7 +1779,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                 0
             } else if (*pos).line >= 1 && (*pos).line <= lines() && (*pos).col < i32::MAX - 2 {
                 let text = (h.line)(buf, (*pos).line);
-                if (regex.line_len)(buf, (*pos).line) <= (*pos).col {
+                if crate::regex::reovim_regex_line_len(buf, (*pos).line) <= (*pos).col {
                     1
                 } else {
                     crate::regex::cluster(regex, text.offset((*pos).col as isize)) as i32
@@ -1826,7 +1826,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                     {
                         break;
                     }
-                    if !tm.is_null() && (regex.passed_limit)(*tm) {
+                    if !tm.is_null() && crate::profile_retired::profile_passed_limit(*tm) {
                         break;
                     }
                     let col = if first_line && options & 0x1000 != 0 {
@@ -1988,7 +1988,9 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                                     );
                                 }
                                 if ended || nmatched == 0 {
-                                    if !tm.is_null() && (regex.passed_limit)(*tm) {
+                                    if !tm.is_null()
+                                        && crate::profile_retired::profile_passed_limit(*tm)
+                                    {
                                         ok = false;
                                     }
                                     break;
@@ -2011,14 +2013,17 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
                             if end.col == 0 {
                                 if (*pos).line > 1 {
                                     (*pos).line -= 1;
-                                    (*pos).col = (regex.line_len)(buf, (*pos).line);
+                                    (*pos).col =
+                                        crate::regex::reovim_regex_line_len(buf, (*pos).line);
                                 }
                             } else {
                                 (*pos).col -= 1;
                                 if (*pos).line <= lines() {
                                     let text = (h.line)(buf, (*pos).line);
-                                    (*pos).col -=
-                                        (regex.head_off)(text, text.offset((*pos).col as isize));
+                                    (*pos).col -= crate::regex::reovim_regex_head_off(
+                                        text,
+                                        text.offset((*pos).col as isize),
+                                    );
                                 }
                             }
                             if !end_pos.is_null() {
@@ -2088,7 +2093,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
             }
         }
         if reusable.is_null() {
-            (regex.free_program)(matched.prog);
+            crate::regex::entry_vim_regfree(matched.prog);
         } else if !COUNT_ONLY {
             ptr::copy_nonoverlapping(local.as_ptr(), reusable, 1);
         }
@@ -2111,7 +2116,7 @@ unsafe fn searchit_impl<const COUNT_ONLY: bool>(
         }
         if (*pos).line > lines() {
             (*pos).line = lines();
-            (*pos).col = (regex.line_len)(buf, (*pos).line);
+            (*pos).col = crate::regex::reovim_regex_line_len(buf, (*pos).line);
             if (*pos).col > 0 {
                 (*pos).col -= 1;
             }
@@ -2550,7 +2555,7 @@ unsafe fn findmatchlimit(
         };
         let lines = || ptr::read((*h.current_buf).cast::<u8>().add(h.buf_lines).cast::<i32>());
         let line = |number| (h.line)(*h.current_buf, number);
-        let length = |number| ((*h.regex).line_len)(*h.current_buf, number);
+        let length = |number| crate::regex::reovim_regex_line_len(*h.current_buf, number);
         let prefix = |text: *mut u8, word: &core::ffi::CStr| {
             h.compare_prefix(false, text, word.as_ptr().cast(), word.to_bytes().len()) == 0
         };

@@ -208,19 +208,19 @@ unsafe extern "C" {
     fn vim_isIDc(c: i32) -> bool;
     fn rem_backslash(str: *const u8) -> bool;
     fn invocation_path_tail(invocation: *mut u8, len: *mut usize) -> *mut u8;
-    fn get_cursor_line_ptr() -> *mut u8;
+    pub(super) fn get_cursor_line_ptr() -> *mut u8;
     fn get_indent() -> i32;
     fn set_indent(size: i32, flags: i32) -> bool;
     fn check_pos(buf: *mut c_void, pos: *mut Position);
     fn check_cursor(win: *mut c_void);
-    fn changed_line_abv_curs();
+    pub(super) fn changed_line_abv_curs();
     fn get_vim_var_str(index: i32) -> *mut u8;
     fn get_indent_lnum(lnum: i32) -> i32;
-    fn check_cursor_lnum(win: *mut c_void);
+    pub(super) fn check_cursor_lnum(win: *mut c_void);
     fn save_re_pat(idx: i32, pat: *mut u8, patlen: usize, magic: i32);
     fn add_to_history(histype: i32, new_entry: *const u8, len: usize, in_map: bool, sep: i32);
     fn os_file_mkdir(path: *mut u8, mode: i32) -> i32;
-    fn shortmess(x: i32) -> bool;
+    pub(super) fn shortmess(x: i32) -> bool;
     fn fileinfo(fullname: i32, shorthelp: i32, forceit: bool);
     fn fname_expand(buf: *mut c_void, ffname: *mut *mut u8, sfname: *mut *mut u8);
     fn otherfile(ffname: *mut u8) -> bool;
@@ -261,26 +261,26 @@ unsafe extern "C" {
     fn set_option_direct(option: i32, value: OptVal, flags: i32, sid: i32);
     #[cfg(any(target_os = "macos", windows))]
     fn path_fix_case(name: *mut u8);
-    fn win_valid_any_tab(win: *mut c_void) -> bool;
-    fn buf_valid(buf: *mut c_void) -> bool;
-    fn buflist_altfpos(win: *mut c_void);
+    pub(super) fn win_valid_any_tab(win: *mut c_void) -> bool;
+    pub(super) fn buf_valid(buf: *mut c_void) -> bool;
+    pub(super) fn buflist_altfpos(win: *mut c_void);
     fn buflist_findfmark(buf: *mut c_void) -> *mut Position;
-    fn buf_copy_options(buf: *mut c_void, flags: i32);
-    fn terminal_running(buf: *const c_void) -> bool;
-    fn set_file_options(set_options: bool, eap: *mut Exarg);
-    fn set_forced_fenc(eap: *mut Exarg);
-    fn get_winopts(buf: *mut c_void);
-    fn prepare_help_buffer();
-    fn bt_help(buf: *const c_void) -> bool;
-    fn buf_clear_file(buf: *mut c_void);
-    fn curwin_init();
-    fn foldUpdateAll(win: *mut c_void);
-    fn diff_buf_add(buf: *mut c_void);
-    fn diff_invalidate(buf: *mut c_void);
-    fn check_cursor_col(win: *mut c_void);
-    fn check_lnums(do_curwin: bool);
-    fn plines_m_win_fill(wp: *mut c_void, first: i32, last: i32) -> i32;
-    fn terminal_check_size(buf: *mut c_void);
+    pub(super) fn buf_copy_options(buf: *mut c_void, flags: i32);
+    pub(super) fn terminal_running(buf: *const c_void) -> bool;
+    pub(super) fn set_file_options(set_options: bool, eap: *mut Exarg);
+    pub(super) fn set_forced_fenc(eap: *mut Exarg);
+    pub(super) fn get_winopts(buf: *mut c_void);
+    pub(super) fn prepare_help_buffer();
+    pub(super) fn bt_help(buf: *const c_void) -> bool;
+    pub(super) fn buf_clear_file(buf: *mut c_void);
+    pub(super) fn curwin_init();
+    pub(super) fn foldUpdateAll(win: *mut c_void);
+    pub(super) fn diff_buf_add(buf: *mut c_void);
+    pub(super) fn diff_invalidate(buf: *mut c_void);
+    pub(super) fn check_cursor_col(win: *mut c_void);
+    pub(super) fn check_lnums(do_curwin: bool);
+    pub(super) fn plines_m_win_fill(wp: *mut c_void, first: i32, last: i32) -> i32;
+    pub(super) fn terminal_check_size(buf: *mut c_void);
     fn re_multiline(prog: *const Prog) -> i32;
     fn do_check_cursorbind();
     fn getvcol(
@@ -349,15 +349,15 @@ unsafe extern "C-unwind" {
     ) -> i32;
     fn foldUpdate(wp: *mut c_void, top: i32, bot: i32);
     fn buf_ensure_loaded(buf: *mut c_void) -> bool;
-    fn reset_VIsual();
-    fn close_buffer(
+    pub(super) fn reset_VIsual();
+    pub(super) fn close_buffer(
         win: *mut c_void,
         buf: *mut c_void,
         action: i32,
         abort_if_last: bool,
         ignore_abort: bool,
     ) -> bool;
-    fn buf_freeall(buf: *mut c_void, flags: i32);
+    pub(super) fn buf_freeall(buf: *mut c_void, flags: i32);
     fn apply_autocmds_retval(
         event: i32,
         fname: *mut u8,
@@ -366,10 +366,10 @@ unsafe extern "C-unwind" {
         buf: *mut c_void,
         retval: *mut i32,
     ) -> bool;
-    fn parse_spelllang(wp: *mut c_void) -> *mut u8;
+    pub(super) fn parse_spelllang(wp: *mut c_void) -> *mut u8;
     #[link_name = "fileinfo"]
-    fn fileinfo_unwind(fullname: i32, shorthelp: i32, forceit: bool);
-    fn keymap_init() -> *mut u8;
+    pub(super) fn fileinfo_unwind(fullname: i32, shorthelp: i32, forceit: bool);
+    pub(super) fn keymap_init() -> *mut u8;
     fn getcmdline_prompt(
         firstc: i32,
         prompt: *mut u8,
@@ -513,7 +513,7 @@ unsafe extern "C-unwind" fn do_sub(
     }
 }
 
-unsafe extern "C-unwind" fn delbuf_msg(name: *mut u8) {
+pub(super) unsafe extern "C-unwind" fn delbuf_msg(name: *mut u8) {
     unsafe { reovim_write_deleted(name, &raw const reovim_write_host) }
 }
 
@@ -531,7 +531,7 @@ unsafe extern "C" fn reovim_command_preview_shortmess(text: *const u8) {
     }
 }
 
-unsafe extern "C" fn reovim_file_edit_case(text: *mut u8) {
+pub(super) unsafe extern "C" fn reovim_file_edit_case(text: *mut u8) {
     #[cfg(any(target_os = "macos", windows))]
     unsafe {
         path_fix_case(text);
@@ -540,11 +540,11 @@ unsafe extern "C" fn reovim_file_edit_case(text: *mut u8) {
     let _ = text;
 }
 
-unsafe extern "C" fn reovim_file_edit_last_position(buffer: *mut c_void) -> Position {
+pub(super) unsafe extern "C" fn reovim_file_edit_last_position(buffer: *mut c_void) -> Position {
     unsafe { *buflist_findfmark(buffer) }
 }
 
-unsafe extern "C-unwind" fn reovim_file_edit_autocmd_retval(
+pub(super) unsafe extern "C-unwind" fn reovim_file_edit_autocmd_retval(
     event: i32,
     buffer: *mut c_void,
     result: *mut i32,
@@ -878,39 +878,6 @@ pub static reovim_file_edit_host: FileEditHost = FileEditHost {
     command_window: &raw mut cmdwin_win,
     command_window_old: &raw mut cmdwin_old_curwin,
     new_autocmd_buffer: &raw mut au_new_curbuf,
-    fix_case: reovim_file_edit_case,
-    reset_visual: reset_VIsual,
-    valid_any_window: win_valid_any_tab,
-    valid_buffer: buf_valid,
-    alternate_position: buflist_altfpos,
-    last_position: reovim_file_edit_last_position,
-    deleted_message: delbuf_msg,
-    copy_options: buf_copy_options,
-    close: close_buffer,
-    terminal_running,
-    file_options: set_file_options,
-    force_encoding: set_forced_fenc,
-    window_options: get_winopts,
-    prepare_help: prepare_help_buffer,
-    is_help: bt_help,
-    free_buffer: buf_freeall,
-    clear_file: buf_clear_file,
-    window_init: curwin_init,
-    update_folds: foldUpdateAll,
-    autocmd_retval: reovim_file_edit_autocmd_retval,
-    cursor_line: get_cursor_line_ptr,
-    changed_above: changed_line_abv_curs,
-    diff_add: diff_buf_add,
-    diff_invalidate,
-    parse_spell: parse_spelllang,
-    check_line: check_cursor_lnum,
-    check_column: check_cursor_col,
-    check_lines: check_lnums,
-    shortmess,
-    fileinfo: fileinfo_unwind,
-    keymap_init,
-    filled_lines: plines_m_win_fill,
-    terminal_size: terminal_check_size,
 };
 
 #[unsafe(no_mangle)]

@@ -137,35 +137,35 @@ unsafe extern "C" {
     pub(super) static reovim_storage_change_host: ChangeHost;
 
     fn get_fileformat(buf: *mut c_void) -> i32;
-    fn same_directory(a: *mut u8, b: *mut u8) -> bool;
-    fn os_get_username(out: *mut u8, len: usize) -> i32;
-    fn os_get_hostname(out: *mut u8, len: usize);
-    fn os_get_pid() -> i64;
-    fn home_replace(
+    pub(crate) fn same_directory(a: *mut u8, b: *mut u8) -> bool;
+    pub(crate) fn os_get_username(out: *mut u8, len: usize) -> i32;
+    pub(crate) fn os_get_hostname(out: *mut u8, len: usize);
+    pub(crate) fn os_get_pid() -> i64;
+    pub(crate) fn home_replace(
         buf: *const c_void,
         src: *const u8,
         dst: *mut u8,
         len: usize,
         one: bool,
     ) -> usize;
-    fn vim_tempname() -> *mut u8;
-    fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
-    fn vim_rename(from: *const u8, to: *const u8) -> i32;
-    fn spell_delete_wordlist();
-    fn vim_deltempdir();
-    fn setpcmark();
-    fn coladvance(window: *mut c_void, column: i32) -> i32;
-    fn mb_adjust_cursor();
-    fn fix_fname(name: *const u8) -> *mut u8;
-    fn vim_ispathsep(c: i32) -> bool;
-    fn path_tail(name: *const u8) -> *mut u8;
-    fn concat_fnames(a: *const u8, b: *const u8, separator: bool) -> *mut u8;
-    fn vim_FullName(name: *const u8, out: *mut u8, len: usize, force: bool) -> i32;
-    fn uv_uptime(uptime: *mut f64) -> i32;
-    fn os_time() -> u64;
-    fn os_proc_running(pid: i32) -> bool;
+    pub(crate) fn vim_tempname() -> *mut u8;
+    pub(crate) fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
+    pub(crate) fn vim_rename(from: *const u8, to: *const u8) -> i32;
+    pub(crate) fn spell_delete_wordlist();
+    pub(crate) fn vim_deltempdir();
+    pub(crate) fn setpcmark();
+    pub(crate) fn coladvance(window: *mut c_void, column: i32) -> i32;
+    pub(crate) fn mb_adjust_cursor();
+    pub(crate) fn fix_fname(name: *const u8) -> *mut u8;
+    pub(crate) fn vim_ispathsep(c: i32) -> bool;
+    pub(crate) fn path_tail(name: *const u8) -> *mut u8;
+    pub(crate) fn concat_fnames(a: *const u8, b: *const u8, separator: bool) -> *mut u8;
+    pub(crate) fn vim_FullName(name: *const u8, out: *mut u8, len: usize, force: bool) -> i32;
+    pub(crate) fn uv_uptime(uptime: *mut f64) -> i32;
+    pub(crate) fn os_time() -> u64;
+    pub(crate) fn os_proc_running(pid: i32) -> bool;
     fn os_path_exists(path: *const u8) -> bool;
-    fn strcasecmp(left: *const u8, right: *const u8) -> i32;
+    pub(crate) fn strcasecmp(left: *const u8, right: *const u8) -> i32;
     pub(super) fn path_is_absolute(path: *const u8) -> bool;
     pub(super) fn modname(name: *const u8, extension: *const u8, prepend_dot: bool) -> *mut u8;
     pub(super) fn set_vim_var_string(index: i32, value: *const u8, len: isize);
@@ -416,7 +416,7 @@ pub static REOVIM_MEMLINE_HOST: SyncWrap<Host> = SyncWrap(Host {
     open_buffer: ml_open_buffer,
 });
 
-unsafe extern "C-unwind" fn find_swap_name(
+pub(crate) unsafe extern "C-unwind" fn find_swap_name(
     buf: *mut c_void,
     dirp: *mut *mut u8,
     old_fname: *mut u8,
@@ -424,7 +424,7 @@ unsafe extern "C-unwind" fn find_swap_name(
 ) -> *mut u8 {
     unsafe { selection::select_swap(buf, dirp, old_fname, found_existing_dir) }
 }
-unsafe extern "C" fn storage_stat(name: *const u8, out: *mut FileStat) -> bool {
+pub(crate) unsafe extern "C" fn storage_stat(name: *const u8, out: *mut FileStat) -> bool {
     unsafe {
         let mut info = MaybeUninit::<FileInfo>::uninit();
         if !os_fileinfo(name, info.as_mut_ptr()) {
@@ -441,7 +441,7 @@ unsafe extern "C" fn storage_stat(name: *const u8, out: *mut FileStat) -> bool {
         true
     }
 }
-unsafe extern "C-unwind" fn storage_error(id: i32, buf: *mut c_void) {
+pub(crate) unsafe extern "C-unwind" fn storage_error(id: i32, buf: *mut c_void) {
     unsafe {
         match id {
             1 => {
@@ -516,33 +516,13 @@ pub static REOVIM_STORAGE_LIFECYCLE_HOST: SyncWrap<LifecycleHost> = SyncWrap(Lif
     readonly_flag: 0,
     // MAXPATHL
     path_capacity: 4096,
-    find_swap: find_swap_name,
-    same_directory,
-    stat: storage_stat,
-    username: os_get_username,
-    hostname: os_get_hostname,
-    pid: os_get_pid,
-    home_replace,
-    temporary_name: vim_tempname,
-    name_compare: path_fnamecmp,
-    rename: vim_rename,
-    error: storage_error,
-    delete_wordlist: spell_delete_wordlist,
-    delete_tempdir: vim_deltempdir,
-    set_mark: setpcmark,
-    advance: coladvance,
-    adjust_cursor: mb_adjust_cursor,
-    fix_name: fix_fname,
-    path_separator: vim_ispathsep,
+    exists: os_path_exists,
+    full_path: vim_FullName,
     path_tail,
     concat: concat_fnames,
-    full_path: vim_FullName,
-    uptime: uv_uptime,
-    time: os_time,
-    process_running: os_proc_running,
-    exists: os_path_exists,
+    home_replace,
+    stat: storage_stat,
     // STRICMP(a, b) is strcasecmp with HAVE_STRCASECMP.
-    compare_case: strcasecmp,
 });
 
 pub(super) unsafe extern "C" fn read_link(

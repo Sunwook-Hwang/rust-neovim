@@ -28,14 +28,14 @@ unsafe extern "C" {
     static mut did_emsg: i32;
     static mut u_sync_once: i32;
 
-    fn check_secure() -> bool;
-    fn u_savesub(line: i32) -> i32;
-    fn inserted_bytes(line: i32, col: i32, old: i32, new: i32);
-    fn appended_lines_mark(line: i32, count: i32);
-    fn block_autocmds();
-    fn u_sync(force: bool);
-    fn u_save(top: i32, bot: i32) -> i32;
-    fn deleted_lines_mark(line: i32, count: i32);
+    pub(super) fn check_secure() -> bool;
+    pub(super) fn u_savesub(line: i32) -> i32;
+    pub(super) fn inserted_bytes(line: i32, col: i32, old: i32, new: i32);
+    pub(super) fn appended_lines_mark(line: i32, count: i32);
+    pub(super) fn block_autocmds();
+    pub(super) fn u_sync(force: bool);
+    pub(super) fn u_save(top: i32, bot: i32) -> i32;
+    pub(super) fn deleted_lines_mark(line: i32, count: i32);
 
     fn buflist_findnr(nr: i32) -> *mut c_void;
     fn buflist_findname_exp(name: *const u8) -> *mut c_void;
@@ -89,104 +89,109 @@ const COB_SIZE: usize = 72;
 const _: () = assert!(size_of::<ChangeContext>() >= COB_SIZE && align_of::<ChangeContext>() >= 8);
 
 // Static C callbacks of the retired file, ported.
-unsafe extern "C" fn native_find_nr(n: i32) -> *mut c_void {
+pub(super) unsafe extern "C" fn native_find_nr(n: i32) -> *mut c_void {
     unsafe { buflist_findnr(n) }
 }
-unsafe extern "C" fn native_find_name(s: *const u8) -> *mut c_void {
+pub(super) unsafe extern "C" fn native_find_name(s: *const u8) -> *mut c_void {
     unsafe { buflist_findname_exp(s) }
 }
-unsafe extern "C" fn native_url(s: *const u8) -> bool {
+pub(super) unsafe extern "C" fn native_url(s: *const u8) -> bool {
     unsafe { path_with_url(s) != 0 }
 }
-unsafe extern "C" fn native_nofilename(b: *mut c_void) -> bool {
+pub(super) unsafe extern "C" fn native_nofilename(b: *mut c_void) -> bool {
     unsafe { bt_nofilename(b) }
 }
-unsafe extern "C" fn native_prep(a: *mut c_void, b: *mut c_void) {
+pub(super) unsafe extern "C" fn native_prep(a: *mut c_void, b: *mut c_void) {
     unsafe { aucmd_prepbuf(a, b) }
 }
-unsafe extern "C" fn native_restore(a: *mut c_void) {
+pub(super) unsafe extern "C" fn native_restore(a: *mut c_void) {
     unsafe { aucmd_restbuf(a) }
 }
-unsafe extern "C" fn native_buf_arg(a: *mut Value) -> *mut c_void {
+pub(super) unsafe extern "C" fn native_buf_arg(a: *mut Value) -> *mut c_void {
     unsafe { tv_get_buf_from_arg(a) }
 }
-unsafe extern "C" fn native_get_buf(a: *mut Value, d: bool) -> *mut c_void {
+pub(super) unsafe extern "C" fn native_get_buf(a: *mut Value, d: bool) -> *mut c_void {
     unsafe { tv_get_buf(a, i32::from(d)) }
 }
-unsafe extern "C" fn native_get_arg(a: *mut Value) -> *mut c_void {
+pub(super) unsafe extern "C" fn native_get_arg(a: *mut Value) -> *mut c_void {
     unsafe { get_buf_arg(a) }
 }
-unsafe extern "C" fn native_check_arg(a: *const Value) -> bool {
+pub(super) unsafe extern "C" fn native_check_arg(a: *const Value) -> bool {
     unsafe { tv_check_str_or_nr(a) }
 }
-unsafe extern "C" fn native_new_buf(s: *const u8) -> *mut c_void {
+pub(super) unsafe extern "C" fn native_new_buf(s: *const u8) -> *mut c_void {
     unsafe { buflist_new(s, ptr::null(), 1, 0) }
 }
-unsafe extern "C" fn native_ensure_loaded(b: *mut c_void) {
+pub(super) unsafe extern "C" fn native_ensure_loaded(b: *mut c_void) {
     unsafe {
         buf_ensure_loaded(b);
     }
 }
-unsafe extern "C" fn native_has_winnr(w: *mut c_void, t: *mut c_void) -> bool {
+pub(super) unsafe extern "C" fn native_has_winnr(w: *mut c_void, t: *mut c_void) -> bool {
     unsafe { win_has_winnr(w, t) }
 }
-unsafe extern "C" fn native_find_lnum(b: *mut c_void) -> i32 {
+pub(super) unsafe extern "C" fn native_find_lnum(b: *mut c_void) -> i32 {
     unsafe { buflist_findlnum(b) }
 }
-unsafe extern "C" fn native_changed(b: *mut c_void) -> bool {
+pub(super) unsafe extern "C" fn native_changed(b: *mut c_void) -> bool {
     unsafe { bufIsChanged(b) }
 }
-unsafe extern "C" fn native_changedtick(b: *mut c_void) -> i64 {
+pub(super) unsafe extern "C" fn native_changedtick(b: *mut c_void) -> i64 {
     unsafe { *b.cast::<u8>().add(B_CHANGEDTICK).cast::<i64>() }
 }
-unsafe extern "C" fn native_has_signs(b: *mut c_void) -> bool {
+pub(super) unsafe extern "C" fn native_has_signs(b: *mut c_void) -> bool {
     unsafe { buf_has_signs(b) }
 }
-unsafe extern "C" fn native_signs(b: *mut c_void) -> *mut List {
+pub(super) unsafe extern "C" fn native_signs(b: *mut c_void) -> *mut List {
     unsafe { get_buffer_signs(b) }
 }
-unsafe extern "C" fn native_line(b: *mut c_void, n: i32) -> *const u8 {
+pub(super) unsafe extern "C" fn native_line(b: *mut c_void, n: i32) -> *const u8 {
     unsafe { ml_get_buf(b, n) }
 }
-unsafe extern "C" fn native_line_len(b: *mut c_void, n: i32) -> i32 {
+pub(super) unsafe extern "C" fn native_line_len(b: *mut c_void, n: i32) -> i32 {
     unsafe { ml_get_buf_len(b, n) }
 }
-unsafe extern "C" fn native_lnum_buf(a: *mut Value, b: *mut c_void) -> i32 {
+pub(super) unsafe extern "C" fn native_lnum_buf(a: *mut Value, b: *mut c_void) -> i32 {
     unsafe { tv_get_lnum_buf(a, b) }
 }
-unsafe extern "C" fn native_lnum(a: *mut Value) -> i32 {
+pub(super) unsafe extern "C" fn native_lnum(a: *mut Value) -> i32 {
     unsafe { tv_get_lnum(a) }
 }
-unsafe extern "C" fn native_unblock() {
+pub(super) unsafe extern "C" fn native_unblock() {
     unsafe { unblock_autocmds() }
 }
-unsafe extern "C" fn native_ref_valid(r: *mut c_void) -> bool {
+pub(super) unsafe extern "C" fn native_ref_valid(r: *mut c_void) -> bool {
     unsafe { bufref_valid(r) }
 }
-unsafe extern "C" fn native_delete_line(n: i32) {
+pub(super) unsafe extern "C" fn native_delete_line(n: i32) {
     unsafe {
         ml_delete_flags(n, ML_DEL_MESSAGE);
     }
 }
-unsafe extern "C" fn native_replace(line: i32, text: *const u8, copy: bool) -> i32 {
+pub(super) unsafe extern "C" fn native_replace(line: i32, text: *const u8, copy: bool) -> i32 {
     unsafe { ml_replace(line, text, copy) }
 }
-unsafe extern "C" fn native_append(line: i32, text: *const u8, length: i32, file: bool) -> i32 {
+pub(super) unsafe extern "C" fn native_append(
+    line: i32,
+    text: *const u8,
+    length: i32,
+    file: bool,
+) -> i32 {
     unsafe { ml_append(line, text, length, file) }
 }
-unsafe extern "C" fn native_add(name: *const u8, flags: i32) -> i32 {
+pub(super) unsafe extern "C" fn native_add(name: *const u8, flags: i32) -> i32 {
     unsafe { buflist_add(name, flags) }
 }
-unsafe extern "C" fn native_prompt(buffer: *mut c_void) -> bool {
+pub(super) unsafe extern "C" fn native_prompt(buffer: *mut c_void) -> bool {
     unsafe { bt_prompt(buffer) }
 }
-unsafe extern "C" fn native_set_ref(r: *mut c_void, buffer: *mut c_void) {
+pub(super) unsafe extern "C" fn native_set_ref(r: *mut c_void, buffer: *mut c_void) {
     unsafe { set_bufref(r, buffer) }
 }
-unsafe extern "C" fn native_prompt_string(buffer: *mut c_void) -> *const u8 {
+pub(super) unsafe extern "C" fn native_prompt_string(buffer: *mut c_void) -> *const u8 {
     unsafe { buf_prompt_text(buffer) }
 }
-unsafe extern "C" fn native_replace_buf(
+pub(super) unsafe extern "C" fn native_replace_buf(
     buffer: *mut c_void,
     line: i32,
     text: *const u8,
@@ -195,10 +200,16 @@ unsafe extern "C" fn native_replace_buf(
 ) -> i32 {
     unsafe { ml_replace_buf(buffer, line, text, copy, noalloc) }
 }
-unsafe extern "C" fn native_splice(buffer: *mut c_void, row: i32, col: i32, old: i32, new: i32) {
+pub(super) unsafe extern "C" fn native_splice(
+    buffer: *mut c_void,
+    row: i32,
+    col: i32,
+    old: i32,
+    new: i32,
+) {
     unsafe { extmark_splice_cols(buffer, row, col, old, new, EXTMARK_NO_UNDO) }
 }
-unsafe extern "C" fn native_changed_lines(
+pub(super) unsafe extern "C" fn native_changed_lines(
     buffer: *mut c_void,
     line: i32,
     col: i32,
@@ -208,7 +219,7 @@ unsafe extern "C" fn native_changed_lines(
 ) {
     unsafe { changed_lines(buffer, line, col, end, extra, deleted) }
 }
-unsafe extern "C" fn native_clear_undo(buffer: *mut c_void) {
+pub(super) unsafe extern "C" fn native_clear_undo(buffer: *mut c_void) {
     unsafe { u_clearallandblockfree(buffer) }
 }
 
@@ -299,48 +310,10 @@ pub static reovim_buffer_host: BufferHost = BufferHost {
     cob_visual: 68,
     ref_buffer: 0,
     cob_size: COB_SIZE,
-    find_nr: native_find_nr,
-    find_name: native_find_name,
-    url: native_url,
-    nofilename: native_nofilename,
-    prep: native_prep,
-    restore: native_restore,
-    buf_arg: native_buf_arg,
-    get_buf: native_get_buf,
-    get_arg: native_get_arg,
-    check_arg: native_check_arg,
-    new_buf: native_new_buf,
-    ensure_loaded: native_ensure_loaded,
-    has_winnr: native_has_winnr,
-    find_lnum: native_find_lnum,
-    changed: native_changed,
-    changedtick: native_changedtick,
-    has_signs: native_has_signs,
-    signs: native_signs,
-    line: native_line,
-    line_len: native_line_len,
-    lnum_buf: native_lnum_buf,
-    lnum: native_lnum,
-    unblock: native_unblock,
-    ref_valid: native_ref_valid,
     cursor: (&raw const reovim_cursor_host).cast(),
     sync_once: &raw mut u_sync_once,
-    undo_sync: u_sync,
-    undo_save: u_save,
-    delete_line: native_delete_line,
-    deleted: deleted_lines_mark,
     evaluator: (&raw const reovim_evaluator_host).cast(),
     expression: (&raw const reovim_expression_host).cast(),
-    secure: check_secure,
-    undo_sub: u_savesub,
-    replace: native_replace,
-    append: native_append,
-    inserted: inserted_bytes,
-    appended: appended_lines_mark,
-    add_buffer: native_add,
-    prompt: native_prompt,
-    block: block_autocmds,
-    set_ref: native_set_ref,
     prompt_new_line: 11216,
     prompt_line: 11224,
     prompt_callback: 11184,
@@ -348,11 +321,6 @@ pub static reovim_buffer_host: BufferHost = BufferHost {
     prompt_text: 11176,
     prompt_column: 11228,
     win_cursor_column: 140,
-    prompt_string: native_prompt_string,
-    replace_buffer: native_replace_buf,
-    splice_columns: native_splice,
-    changed_lines: native_changed_lines,
-    clear_undo: native_clear_undo,
 };
 
 // C entry points of the retired file.
