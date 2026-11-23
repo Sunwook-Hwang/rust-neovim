@@ -16,6 +16,7 @@ mod filesystem;
 pub mod fold;
 pub mod format;
 mod foundations;
+mod logging;
 pub mod fuzzy;
 pub mod grapheme;
 pub mod grid;
@@ -42,6 +43,7 @@ pub mod text;
 pub mod text_unicode;
 pub mod unicode;
 pub mod utf8;
+mod version;
 
 /// Hash a NUL-terminated Neovim dictionary key with the upstream algorithm.
 ///
