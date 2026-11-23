@@ -90,9 +90,11 @@ motion!(reovim_oneright,()->i32,h,{
   l.advance(window(h).cast(),l.visual_column()+width);*window(h).add(m.set_want_offset).cast::<bool>()=true;
   return i32::from(saved.col!=(*cursor(e)).col||saved.extra!=(*cursor(e)).extra);
  }
+ // Resolve the window and viewport once: the per-step stores below would otherwise force the host chains to be reloaded.
+ let win=window(h);let v=super::viewport(e);
  let p=super::lifecycle::cursor_text(l);if *p==0{return 0;}let length=crate::grapheme::reovim_utfc_ptr2len(p,(*e.mbyte).compose);
- if *p.add(length as usize)==0&&h.virtual_flags(window(h).cast())&h.onemore==0{return 0;}
- (*cursor(e)).col+=length;*window(h).add(m.set_want_offset).cast::<bool>()=true;h.adjust_skip();1
+ if *p.add(length as usize)==0&&h.virtual_flags(win.cast())&h.onemore==0{return 0;}
+ (*cursor(e)).col+=length;*win.add(m.set_want_offset).cast::<bool>()=true;crate::cursor::viewport::reovim_adjust_skipcol(v);1
 });
 motion!(reovim_oneleft,()->i32,h,{
  let m=&*h.movement;let l=&*m.lifecycle;let e=&*(*l.arrow).edit;
@@ -102,7 +104,10 @@ motion!(reovim_oneleft,()->i32,h,{
   if (*cursor(e)).extra==1{let p=super::lifecycle::cursor_text(l);if *p!=9&&crate::unicode::reovim_isprint(crate::utf8::reovim_utf_ptr2char(p),(*h.text).chartab)&&crate::value::expression::text::reovim_ptr2cells(h.text,p)>1{(*cursor(e)).extra=0;}}
   *window(h).add(m.set_want_offset).cast::<bool>()=true;h.adjust_skip();return 1;
  }
- if (*cursor(e)).col==0{return 0;}*window(h).add(m.set_want_offset).cast::<bool>()=true;(*cursor(e)).col-=1;if (*cursor(e)).col>0||(*cursor(e)).extra>1{super::lifecycle::adjust_cursor(l);}h.adjust_skip();1
+ if (*cursor(e)).col==0{return 0;}
+ // Resolve the viewport once: the per-step stores below would otherwise force the host chain to be reloaded.
+ let v=super::viewport(e);
+ *window(h).add(m.set_want_offset).cast::<bool>()=true;(*cursor(e)).col-=1;if (*cursor(e)).col>0||(*cursor(e)).extra>1{super::lifecycle::adjust_cursor(l);}crate::cursor::viewport::reovim_adjust_skipcol(v);1
 });
 motion!(reovim_cursor_up_inner,(win:*mut c_void,count:i32,skip_conceal:bool)->(),h,{
  let m=&*h.movement;let l=&*m.lifecycle;let e=&*(*l.arrow).edit;let mut n=count;let mut line=(*position(h,win)).line;

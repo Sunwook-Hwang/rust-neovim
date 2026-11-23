@@ -2036,6 +2036,20 @@ const K_END: usize = 11;
 const K_BS: usize = 14;
 const K_CMDWIN: usize = 15;
 
+unsafe extern "C" {
+    static reovim_insert_motion_host: crate::input::edit::motion::MotionHost;
+}
+// The production `oneleft` and `oneright` callbacks are C relays to these Rust
+// owners. `h`, `l` and `<Space>` run them once per counted step, so they call them directly.
+unsafe fn oneleft() -> bool {
+    unsafe { crate::input::edit::motion::reovim_oneleft(&raw const reovim_insert_motion_host) != 0 }
+}
+unsafe fn oneright() -> bool {
+    unsafe {
+        crate::input::edit::motion::reovim_oneright(&raw const reovim_insert_motion_host) != 0
+    }
+}
+
 /// Cursor left commands.
 ///
 /// @return  true when operator end should not be adjusted.
@@ -2054,7 +2068,7 @@ unsafe fn nv_left(h: &NormalHost, cap: *mut c_void) {
         set_inclusive(h, cap, false);
         let mut n = *count1(h, cap);
         while n > 0 {
-            if !(h.oneleft)() {
+            if !oneleft() {
                 // <BS> and <Del> wrap to previous line if 'whichwrap' has 'b'.
                 //                 'h' wraps to previous line if 'whichwrap' has 'h'.
                 //         CURS_LEFT wraps to previous line if 'whichwrap' has '<'.
@@ -2122,7 +2136,7 @@ unsafe fn nv_right(h: &NormalHost, cap: *mut c_void) {
 
         let mut n = *count1(h, cap);
         while n > 0 {
-            if (!past_line && !(h.oneright)()) || (past_line && *(h.cursor_pos_ptr)() == 0) {
+            if (!past_line && !oneright()) || (past_line && *(h.cursor_pos_ptr)() == 0) {
                 //    <Space> wraps to next line if 'whichwrap' has 's'.
                 //        'l' wraps to next line if 'whichwrap' has 'l'.
                 // CURS_RIGHT wraps to next line if 'whichwrap' has '>'.
@@ -2163,7 +2177,7 @@ unsafe fn nv_right(h: &NormalHost, cap: *mut c_void) {
             } else if past_line {
                 set_curswant_later(h, true);
                 if (h.virtual_active)() {
-                    (h.oneright)();
+                    oneright();
                 } else {
                     (*cursor(h)).col += (h.utfc_ptr2len)((h.cursor_pos_ptr)());
                 }
