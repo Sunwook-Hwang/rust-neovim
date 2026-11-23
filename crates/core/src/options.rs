@@ -1180,8 +1180,13 @@ export!(reovim_check_stl_option, (value:*const u8) -> *const u8, h, {
                 value = value.add(1);
                 if *value == b'}' { return reovim_illegal_char(h.status_error, h.status_error_capacity, b'}' as i32, h); }
             }
-            while *value != 0 && (*value != b'}' || (reevaluate && *value.sub(1) != b'%')) { value = value.add(1); }
-            if *value != b'}' { return h.unclosed_expression; }
+            if reevaluate {
+                while *value != 0 && (*value != b'}' || *value.sub(1) != b'%') { value = value.add(1); }
+                if *value == 0 { return h.unclosed_expression; }
+            } else if *value != b'}' {
+                value = crate::text_unicode::reovim_text_strchr(value, i32::from(b'}'));
+                if value.is_null() { return h.unclosed_expression; }
+            }
         }
     }
     if depth != 0 { h.unbalanced_groups } else { ptr::null() }
