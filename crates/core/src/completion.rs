@@ -41,15 +41,11 @@ export!(reovim_cmdline_fuzzy_complete, (text:*const u8) -> bool, h, {
     *h.wildoption_flags & h.wildoption_fuzzy != 0 && *text != 0
 });
 export!(reovim_sort_func_compare, (left:*const c_void,right:*const c_void) -> i32, _h, {
-    let left = *left.cast::<*const u8>();
-    let right = *right.cast::<*const u8>();
-    if *left != b'<' && *right == b'<' { return -1; }
-    if *left == b'<' && *right != b'<' { return 1; }
-    match bytes(left).cmp(bytes(right)) {
-        core::cmp::Ordering::Less => -1,
-        core::cmp::Ordering::Equal => 0,
-        core::cmp::Ordering::Greater => 1,
-    }
+    let left_byte = **left.cast::<*const u8>();
+    let right_byte = **right.cast::<*const u8>();
+    if left_byte != b'<' && right_byte == b'<' { return -1; }
+    if left_byte == b'<' && right_byte != b'<' { return 1; }
+    crate::text::reovim_sort_compare(left, right).signum()
 });
 export!(reovim_skip_wildmenu_char, (xp:*mut c_void,text:*const u8) -> i32, h, {
     let current = load::<i32>(xp,h.expand_context);
