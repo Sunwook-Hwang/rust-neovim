@@ -353,6 +353,24 @@ kernel!(list_unref, reovim_tv_list_unref, (host: *const ValueHost, l: *mut List)
         }
     }
 });
+#[inline]
+unsafe fn unlink_list_range(l: *mut List, start: *mut ListItem, end: *mut ListItem) {
+    unsafe {
+        let prev = (*start).prev;
+        let next = (*end).next;
+        if next.is_null() {
+            (*l).last = prev;
+        } else {
+            (*next).prev = prev;
+        }
+        if prev.is_null() {
+            (*l).first = next;
+        } else {
+            (*prev).next = next;
+        }
+        (*l).idx_item = ptr::null_mut();
+    }
+}
 kernel!(list_drop, reovim_tv_list_drop_items, (host: *const ValueHost, l: *mut List, start: *mut ListItem, end: *mut ListItem) -> (), {
     // SAFETY: inclusive contiguous range belongs to l; watcher updates precede unlinking.
     unsafe {
@@ -362,10 +380,7 @@ kernel!(list_drop, reovim_tv_list_drop_items, (host: *const ValueHost, l: *mut L
             watch_fix(host, l, item);
             item = (*item).next;
         }
-        let prev = (*start).prev; let next = (*end).next;
-        if next.is_null() { (*l).last = prev; } else { (*next).prev = prev; }
-        if prev.is_null() { (*l).first = next; } else { (*prev).next = next; }
-        (*l).idx_item = ptr::null_mut();
+        unlink_list_range(l, start, end);
     }
 });
 kernel!(list_item_remove, reovim_tv_list_item_remove, (host: *const ValueHost, l: *mut List, item: *mut ListItem) -> *mut ListItem, {
@@ -395,7 +410,12 @@ kernel!(list_remove_items, reovim_tv_list_remove_items, (host: *const ValueHost,
 kernel!(list_move, reovim_tv_list_move_items, (host: *const ValueHost, l: *mut List, start: *mut ListItem, end: *mut ListItem, target: *mut List, count: i32) -> (), {
     // SAFETY: range ownership transfers after watcher notification, preserving node identities.
     unsafe {
-        list_drop(host, l, start, end);
+        if (*l).watch.is_null() {
+            (*l).len -= count;
+            unlink_list_range(l, start, end);
+        } else {
+            list_drop(host, l, start, end);
+        }
         (*start).prev = (*target).last; (*end).next = ptr::null_mut();
         if (*target).last.is_null() { (*target).first = start; }
         else { (*(*target).last).next = start; }
