@@ -30,7 +30,6 @@ unsafe extern "C" {
     static reovim_storage_undo_host: u8;
     static reovim_storage_view_host: u8;
     static reovim_mark_host: u8;
-    static reovim_extmark_host: u8;
     static reovim_mapping_host: u8;
     static reovim_lua_runtime_host: u8;
     static reovim_write_host: u8;
@@ -1647,7 +1646,7 @@ pub static reovim_api_buffer_host: Host = Host {
     undo: (&raw const reovim_storage_undo_host).cast(),
     changes: (&raw const reovim_storage_view_host).cast(),
     marks: (&raw const reovim_mark_host).cast(),
-    extmarks: (&raw const reovim_extmark_host).cast(),
+    extmarks: (&raw const crate::extmark::native::REOVIM_EXTMARK_HOST.0).cast(),
     mapping: (&raw const reovim_mapping_host).cast(),
     lua: (&raw const reovim_lua_runtime_host).cast(),
     write: (&raw const reovim_write_host).cast(),

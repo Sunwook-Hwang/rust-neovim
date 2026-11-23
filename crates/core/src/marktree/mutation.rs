@@ -684,6 +684,9 @@ pub unsafe fn pivot_left(
 }
 unsafe extern "C" {
     fn abort() -> !;
+    // Typed allocation/array hosts linked by `retired::REOVIM_MARKTREE_HOST`.
+    pub(super) static reovim_allocation_host: AllocationHost;
+    pub(super) static reovim_array_host: ArrayHost;
 }
 /// # Safety
 /// Iterator selects a live key in this tree; forward deletion repairs its stack.

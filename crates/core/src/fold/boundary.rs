@@ -1,10 +1,8 @@
 //! Host callbacks enter the existing Rust fold owners without C relay wrappers.
-use super::*;
-unsafe extern "C" {
-    static reovim_fold_mutation_host: MutationHost;
-    static reovim_fold_marker_host: MarkerHost;
-    static reovim_fold_engine_host: engine::EngineHost;
-}
+use super::{
+    retired::{reovim_fold_engine_host, reovim_fold_marker_host, reovim_fold_mutation_host},
+    *,
+};
 macro_rules! native {($name:ident,($($arg:ident:$ty:ty),*),$body:block)=>{
 /// # Safety
 /// Native arguments and the canonical Native host storage remain live during the callback.

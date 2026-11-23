@@ -9,6 +9,7 @@ pub mod command;
 pub mod completion;
 pub mod decoration_diagnostic;
 pub mod decoration_lifecycle;
+pub mod decoration_provider;
 mod diff;
 mod environment;
 pub mod event;
@@ -148,6 +149,7 @@ pub mod cursor;
 pub mod syntax;
 
 pub mod decoration;
+pub mod decoration_retired;
 
 pub mod highlight_group;
 

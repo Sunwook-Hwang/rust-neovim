@@ -182,7 +182,6 @@ unsafe fn invoke(
 }
 /// # Safety
 /// The host and argument array belong to the active native editor.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_provider_invoke(
     index: i32,
     name: *const u8,
@@ -206,7 +205,6 @@ pub unsafe extern "C" fn reovim_decor_provider_invoke(
 }
 /// # Safety
 /// Window and host point to live native editor storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_providers_invoke_spell(
     window: *mut c_void,
     start_row: i32,
@@ -250,7 +248,6 @@ unsafe fn key_count(h: &ProviderHost, window: *mut c_void) -> usize {
 }
 /// # Safety
 /// Window and host point to live native editor storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_providers_invoke_conceal_line(
     window: *mut c_void,
     row: i32,
@@ -284,7 +281,6 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_conceal_line(
 }
 /// # Safety
 /// Host points to live native editor storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_providers_start(host: *const ProviderHost) {
     unsafe {
         let h = &*host;
@@ -310,7 +306,6 @@ pub unsafe extern "C" fn reovim_decor_providers_start(host: *const ProviderHost)
 }
 /// # Safety
 /// Window and host point to live native editor storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_providers_invoke_win(
     window: *mut c_void,
     host: *const ProviderHost,
@@ -355,7 +350,6 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_win(
 }
 /// # Safety
 /// Window and host point to live native editor storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_providers_invoke_line(
     window: *mut c_void,
     row: i32,
@@ -392,7 +386,6 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_line(
 }
 /// # Safety
 /// Window and host point to live native editor storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
     window: *mut c_void,
     start_row: i32,
@@ -461,7 +454,6 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_range(
 }
 /// # Safety
 /// Buffer and host point to live native editor storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_providers_invoke_buf(
     buffer: *mut c_void,
     host: *const ProviderHost,
@@ -490,7 +482,6 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_buf(
 }
 /// # Safety
 /// Host points to live native editor storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_providers_invoke_end(host: *const ProviderHost) {
     unsafe {
         let h = &*host;
@@ -514,7 +505,6 @@ pub unsafe extern "C" fn reovim_decor_providers_invoke_end(host: *const Provider
 }
 /// # Safety
 /// Host points to live native editor storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_provider_invalidate_hl(host: *const ProviderHost) {
     unsafe {
         let h = &*host;
@@ -529,7 +519,6 @@ pub unsafe extern "C" fn reovim_decor_provider_invalidate_hl(host: *const Provid
 }
 /// # Safety
 /// Host points to live native editor storage; namespace is positive.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_get_decor_provider(
     namespace: i32,
     force: bool,
@@ -573,7 +562,6 @@ pub unsafe extern "C" fn reovim_get_decor_provider(
 }
 /// # Safety
 /// Provider is null or native-owned storage; host points to the editor.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_provider_clear(p: *mut Provider, host: *const ProviderHost) {
     unsafe {
         if p.is_null() {
@@ -603,7 +591,6 @@ pub unsafe extern "C" fn reovim_decor_provider_clear(p: *mut Provider, host: *co
 }
 /// # Safety
 /// Host points to the native editor during teardown.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decor_free_all_mem(host: *const ProviderHost) {
     unsafe {
         let h = &*host;

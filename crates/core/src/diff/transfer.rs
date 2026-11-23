@@ -18,7 +18,6 @@ unsafe extern "C" {
     static reovim_storage_buffer_host: buffer::Host;
     static reovim_storage_undo_host: undo::UndoHost;
     static reovim_storage_view_host: views::ViewHost;
-    static reovim_extmark_host: extmark::Host;
     static reovim_mark_host: marks::MarkHost;
 }
 
@@ -129,7 +128,7 @@ impl Region {
                 i32::MAX,
                 added,
                 1,
-                &raw const reovim_extmark_host,
+                &raw const extmark::native::REOVIM_EXTMARK_HOST.0,
             );
             views::reovim_change_lines(
                 *w.current_buf,

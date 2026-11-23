@@ -105,7 +105,6 @@ pub struct Host {
     pub details_capacity: usize,
 }
 unsafe extern "C" {
-    static reovim_extmark_host: u8;
     static reovim_decoration_host: u8;
     static reovim_decoration_lifecycle_host: u8;
     static reovim_array_host: u8;
@@ -1723,7 +1722,7 @@ unsafe impl Sync for Host {}
 #[allow(non_upper_case_globals)]
 pub static reovim_api_extmark_host: Host = Host {
     helpers: (&raw const crate::api::helpers::reovim_api_helpers_host).cast(),
-    marks: (&raw const reovim_extmark_host).cast(),
+    marks: (&raw const crate::extmark::native::REOVIM_EXTMARK_HOST.0).cast(),
     decorations: (&raw const reovim_decoration_host).cast(),
     lifecycle: (&raw const reovim_decoration_lifecycle_host).cast(),
     arrays: (&raw const reovim_array_host).cast(),

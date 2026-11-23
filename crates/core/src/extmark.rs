@@ -2,6 +2,7 @@
 //! Tree operations call the Rust marktree implementation directly.
 #![allow(clippy::too_many_arguments)] // Original Native entry-point contracts.
 pub mod abi;
+pub mod native;
 use crate::{
     allocation,
     decoration::{self, DecorationHost, InlineDecoration, NativeVec},
