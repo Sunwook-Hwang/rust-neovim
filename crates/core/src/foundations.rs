@@ -12,3 +12,12 @@ macro_rules! layout {
  }
 }
 pub(crate) use layout;
+
+mod hashtab_retired;
+mod map_retired;
+
+mod garray_retired;
+mod memory_retired;
+
+mod cmdhist_retired;
+mod state_retired;

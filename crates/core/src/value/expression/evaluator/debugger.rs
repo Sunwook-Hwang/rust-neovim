@@ -2,6 +2,7 @@
 use super::*;
 use crate::garray::GArray;
 use userfunc::ExCommand;
+mod retired;
 #[repr(C)]
 pub struct Entry {
     number: i32,
