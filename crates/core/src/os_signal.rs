@@ -12,42 +12,16 @@ use crate::event::{
 };
 use crate::value::expression::evaluator::vars::{VarRuntimeHost, reovim_vars_set_number};
 use core::{
-    ffi::{CStr, c_char, c_void},
+    ffi::{CStr, c_void},
     ptr,
     sync::atomic::{AtomicBool, Ordering},
 };
 
-#[repr(C)]
-struct Signal {
-    watcher: *mut c_void,
-    number: i32,
-}
+#[repr(C, align(8))]
+struct WatcherSlot([u8; 256]);
 
-#[repr(C)]
-struct Config {
-    signals: [Signal; 9],
-    io_buf: *mut u8,
-    io_size: usize,
-    buf_fname: usize,
-    vv_dying: i32,
-    event: i32,
-    unblock: unsafe extern "C" fn() -> i32,
-    mask_error: unsafe extern "C" fn(),
-    log_deadly: unsafe extern "C" fn(i32, *const c_char),
-    log_invalid: unsafe extern "C" fn(i32),
-    sync_swap: Option<unsafe extern "C" fn(i32, i32, bool)>,
-    clear_hwnd: Option<unsafe extern "C" fn()>,
-}
-unsafe extern "C" {
-    static reovim_os_signal_config: Config;
-    static reovim_var_runtime_host: VarRuntimeHost;
-    static reovim_write_host: WriteHost;
-    static mut main_loop: c_void;
-    static mut curbuf: *mut c_void;
-    static mut v_dying: i32;
-    static mut p_awa: i32;
-    fn snprintf(buf: *mut u8, cap: usize, fmt: *const u8, ...) -> i32;
-}
+static mut WATCHERS: [WatcherSlot; 9] = [const { WatcherSlot([0; 256]) }; 9];
+
 const PIPE: usize = 0;
 const HUP: usize = 1;
 const INT: usize = 2;
@@ -57,6 +31,25 @@ const TSTP: usize = 5;
 const PWR: usize = 6;
 const USR1: usize = 7;
 const WINCH: usize = 8;
+
+#[cfg(any(
+    target_vendor = "apple",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+))]
+const SIGNAL_NUMBERS: [i32; 9] = [13, 1, 2, 3, 15, 18, -1, 30, 28];
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const SIGNAL_NUMBERS: [i32; 9] = [13, 1, 2, 3, 15, 20, 30, 10, 28];
+#[cfg(windows)]
+const SIGNAL_NUMBERS: [i32; 9] = [-1, 1, 2, -1, 15, -1, -1, -1, -1];
+
+const IOSIZE: usize = 1025;
+const BUF_FNAME_OFFSET: usize = 176;
+const VV_DYING: i32 = 29;
+const EVENT_SIGNAL: i32 = 102;
+
 const NAMES: [&CStr; 9] = [
     c"SIGPIPE",
     c"SIGHUP",
@@ -68,111 +61,195 @@ const NAMES: [&CStr; 9] = [
     c"SIGUSR1",
     c"SIGWINCH",
 ];
+
 static REJECT_DEADLY: AtomicBool = AtomicBool::new(false);
 
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn reovim_signal_init() {
+unsafe extern "C" {
+    static reovim_var_runtime_host: VarRuntimeHost;
+    static reovim_write_host: WriteHost;
+    static mut main_loop: c_void;
+    static mut curbuf: *mut c_void;
+    static mut v_dying: i32;
+    static mut p_awa: i32;
+    static mut IObuff: [u8; IOSIZE];
+    fn snprintf(buf: *mut u8, cap: usize, fmt: *const u8, ...) -> i32;
+    #[cfg(not(windows))]
+    fn sigemptyset(set: *mut c_void) -> i32;
+    #[cfg(not(windows))]
+    fn pthread_sigmask(how: i32, set: *const c_void, oldset: *mut c_void) -> i32;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn ml_sync_all(check_file: i32, check_char: i32, dofsync: bool);
+    #[cfg(windows)]
+    fn os_clear_hwnd();
+}
+
+unsafe fn watcher_ptr(index: usize) -> *mut c_void {
+    unsafe { (&raw mut WATCHERS).cast::<WatcherSlot>().add(index).cast() }
+}
+
+unsafe fn unblock_signals() -> i32 {
+    #[cfg(windows)]
+    {
+        0
+    }
+    #[cfg(any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    ))]
     unsafe {
-        let c = &reovim_os_signal_config;
-        if (c.unblock)() != 0 {
-            (c.mask_error)();
+        let mut mask = [0u64; 16];
+        sigemptyset(mask.as_mut_ptr().cast());
+        pthread_sigmask(3, mask.as_ptr().cast(), ptr::null_mut())
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    unsafe {
+        let mut mask = [0u64; 16];
+        sigemptyset(mask.as_mut_ptr().cast());
+        pthread_sigmask(2, mask.as_ptr().cast(), ptr::null_mut())
+    }
+}
+
+pub(crate) unsafe fn reovim_signal_init() {
+    unsafe {
+        if unblock_signals() != 0 {
+            crate::logging::log_cstr(
+                4,
+                ptr::null(),
+                c"signal_init",
+                line!(),
+                true,
+                c"Could not unblock signals, nvim might behave strangely.",
+            );
         }
-        for s in &c.signals {
-            if !s.watcher.is_null() {
+        for (i, &num) in SIGNAL_NUMBERS.iter().enumerate() {
+            if num >= 0 || i <= TSTP {
                 init(
                     &raw mut main_loop,
-                    s.watcher,
+                    watcher_ptr(i),
                     ptr::null_mut(),
                     native_host(),
                 );
             }
         }
-        reovim_signal_start();
+        signal_start();
     }
 }
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn reovim_signal_teardown() {
+
+/// # Safety
+/// Initializes Neovim's global signal watchers on `main_loop`.
+#[unsafe(export_name = "signal_init")]
+pub unsafe extern "C" fn signal_init() {
+    unsafe { reovim_signal_init() }
+}
+
+pub(crate) unsafe fn reovim_signal_teardown() {
     unsafe {
-        reovim_signal_stop();
-        for s in &reovim_os_signal_config.signals {
-            if !s.watcher.is_null() {
-                close(s.watcher, None, native_host());
+        signal_stop();
+        for (i, &num) in SIGNAL_NUMBERS.iter().enumerate() {
+            if num >= 0 || i <= TSTP {
+                close(watcher_ptr(i), None, native_host());
             }
         }
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_signal_start() {
+
+/// # Safety
+/// Tears down Neovim's global signal watchers.
+#[unsafe(export_name = "signal_teardown")]
+pub unsafe extern "C" fn signal_teardown() {
+    unsafe { reovim_signal_teardown() }
+}
+
+/// # Safety
+/// Starts Neovim's global signal watchers.
+#[unsafe(export_name = "signal_start")]
+pub unsafe extern "C" fn signal_start() {
     unsafe {
-        for s in &reovim_os_signal_config.signals {
-            if s.number >= 0 {
-                start(s.watcher, reovim_on_signal, s.number, native_host());
+        for (i, &num) in SIGNAL_NUMBERS.iter().enumerate() {
+            if num >= 0 {
+                start(watcher_ptr(i), on_signal, num, native_host());
             }
         }
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_signal_stop() {
+
+/// # Safety
+/// Stops Neovim's global signal watchers (leaving `SIGTSTP` until teardown).
+#[unsafe(export_name = "signal_stop")]
+pub unsafe extern "C" fn signal_stop() {
     unsafe {
-        for (kind, s) in reovim_os_signal_config.signals.iter().enumerate() {
+        for (kind, &num) in SIGNAL_NUMBERS.iter().enumerate() {
             // The suspend watcher stays active until it is closed by teardown.
-            if kind != TSTP && s.number >= 0 {
-                stop(s.watcher, native_host());
+            if kind != TSTP && num >= 0 {
+                stop(watcher_ptr(kind), native_host());
             }
         }
     }
 }
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn reovim_signal_reject_deadly() {
+
+pub(crate) fn reovim_signal_reject_deadly() {
     REJECT_DEADLY.store(true, Ordering::Relaxed);
 }
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn reovim_signal_accept_deadly() {
+
+#[unsafe(export_name = "signal_reject_deadly")]
+pub extern "C" fn signal_reject_deadly() {
+    reovim_signal_reject_deadly();
+}
+
+pub(crate) fn reovim_signal_accept_deadly() {
     REJECT_DEADLY.store(false, Ordering::Relaxed);
 }
 
+#[unsafe(export_name = "signal_accept_deadly")]
+pub extern "C" fn signal_accept_deadly() {
+    reovim_signal_accept_deadly();
+}
+
 fn kind(signum: i32) -> Option<usize> {
-    unsafe {
-        reovim_os_signal_config
-            .signals
-            .iter()
-            .position(|s| s.number >= 0 && s.number == signum)
-    }
+    SIGNAL_NUMBERS.iter().position(|&n| n >= 0 && n == signum)
 }
-#[unsafe(no_mangle)]
-extern "C" fn reovim_signal_name(signum: i32) -> *const c_char {
-    kind(signum).map_or(c"Unknown", |i| NAMES[i]).as_ptr()
+
+fn signal_name(signum: i32) -> &'static CStr {
+    kind(signum).map_or(c"Unknown", |i| NAMES[i])
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_deadly_signal(signum: i32) -> ! {
+
+unsafe fn deadly_signal(signum: i32) -> ! {
     unsafe {
-        let c = &reovim_os_signal_config;
-        reovim_vars_set_number(c.vv_dying, 1, &raw const reovim_var_runtime_host);
+        reovim_vars_set_number(VV_DYING, 1, &raw const reovim_var_runtime_host);
         v_dying = 1;
-        let name = reovim_signal_name(signum);
-        (c.log_deadly)(signum, name);
-        snprintf(
-            c.io_buf,
-            c.io_size,
-            c"Nvim: Caught deadly signal '%s'\n".as_ptr().cast(),
-            name,
+        let name = signal_name(signum);
+        crate::logging::log_fmt(
+            2,
+            ptr::null(),
+            c"deadly_signal",
+            line!(),
+            true,
+            format_args!("got signal {signum} ({})", name.to_string_lossy()),
         );
-        if p_awa != 0 && signum != c.signals[INT].number && signum != c.signals[TERM].number {
+        let io_buf = (&raw mut IObuff).cast::<u8>();
+        snprintf(
+            io_buf,
+            IOSIZE,
+            c"Nvim: Caught deadly signal '%s'\n".as_ptr().cast(),
+            name.as_ptr(),
+        );
+        if p_awa != 0 && signum != SIGNAL_NUMBERS[INT] && signum != SIGNAL_NUMBERS[TERM] {
             reovim_cmd_autowrite_all(reovim_write_host.buffers);
         }
-        reovim_preserve_exit(c.io_buf.cast())
+        reovim_preserve_exit(io_buf.cast())
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_on_signal(_watcher: *mut c_void, signum: i32, _data: *mut c_void) {
+
+unsafe extern "C" fn on_signal(_watcher: *mut c_void, signum: i32, _data: *mut c_void) {
     unsafe {
-        let c = &reovim_os_signal_config;
         debug_assert!(signum >= 0);
         match kind(signum) {
             Some(PWR) => {
-                if let Some(sync) = c.sync_swap {
-                    sync(0, 0, true);
-                }
+                #[cfg(any(target_os = "linux", target_os = "android"))]
+                ml_sync_all(0, 0, true);
             }
             Some(PIPE) => {}
             Some(TSTP) => {
@@ -181,30 +258,35 @@ unsafe extern "C" fn reovim_on_signal(_watcher: *mut c_void, signum: i32, _data:
                 }
             }
             Some(k @ (HUP | INT | TERM | QUIT)) => {
-                if k == HUP
-                    && let Some(clear) = c.clear_hwnd
-                {
-                    clear();
+                #[cfg(windows)]
+                if k == HUP {
+                    os_clear_hwnd();
                 }
+                let _ = k;
                 if !REJECT_DEADLY.load(Ordering::Relaxed) {
-                    reovim_deadly_signal(signum);
+                    deadly_signal(signum);
                 }
             }
             Some(k @ (USR1 | WINCH)) => {
-                let fname = curbuf.byte_add(c.buf_fname).cast::<*const u8>().read();
+                let fname = curbuf.byte_add(BUF_FNAME_OFFSET).cast::<*const u8>().read();
                 crate::autocmd::apply_autocmds(
-                    c.event,
+                    EVENT_SIGNAL,
                     NAMES[k].as_ptr().cast(),
                     fname,
                     true,
                     curbuf,
                 );
             }
-            _ => (c.log_invalid)(signum),
+            _ => {
+                crate::logging::log_fmt(
+                    4,
+                    ptr::null(),
+                    c"on_signal",
+                    line!(),
+                    true,
+                    format_args!("invalid signal: {signum}"),
+                );
+            }
         }
     }
-}
-
-pub(crate) unsafe fn signal_stop() {
-    unsafe { reovim_signal_stop() }
 }

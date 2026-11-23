@@ -15,14 +15,7 @@ struct Key {
     event: i32,
     utf8: [u8; 7],
 }
-#[repr(C)]
-struct KittyKey {
-    code: i32,
-    name: *const u8,
-}
 unsafe extern "C" {
-    static reovim_tui_kitty_keys: *const KittyKey;
-    static reovim_tui_kitty_count: usize;
     fn termkey_strfkey(
         tk: *mut c_void,
         buf: *mut u8,
@@ -31,6 +24,87 @@ unsafe extern "C" {
         format: i32,
     ) -> usize;
 }
+
+// Ascending Kitty keyboard protocol PUA codepoints (see tui/input_defs.h).
+const KITTY_KEYS: &[(i32, &[u8])] = &[
+    (57344, b"Esc"),
+    (57345, b"CR"),
+    (57346, b"Tab"),
+    (57347, b"BS"),
+    (57348, b"Insert"),
+    (57349, b"Del"),
+    (57350, b"Left"),
+    (57351, b"Right"),
+    (57352, b"Up"),
+    (57353, b"Down"),
+    (57354, b"PageUp"),
+    (57355, b"PageDown"),
+    (57356, b"Home"),
+    (57357, b"End"),
+    (57364, b"F1"),
+    (57365, b"F2"),
+    (57366, b"F3"),
+    (57367, b"F4"),
+    (57368, b"F5"),
+    (57369, b"F6"),
+    (57370, b"F7"),
+    (57371, b"F8"),
+    (57372, b"F9"),
+    (57373, b"F10"),
+    (57374, b"F11"),
+    (57375, b"F12"),
+    (57376, b"F13"),
+    (57377, b"F14"),
+    (57378, b"F15"),
+    (57379, b"F16"),
+    (57380, b"F17"),
+    (57381, b"F18"),
+    (57382, b"F19"),
+    (57383, b"F20"),
+    (57384, b"F21"),
+    (57385, b"F22"),
+    (57386, b"F23"),
+    (57387, b"F24"),
+    (57388, b"F25"),
+    (57389, b"F26"),
+    (57390, b"F27"),
+    (57391, b"F28"),
+    (57392, b"F29"),
+    (57393, b"F30"),
+    (57394, b"F31"),
+    (57395, b"F32"),
+    (57396, b"F33"),
+    (57397, b"F34"),
+    (57398, b"F35"),
+    (57399, b"k0"),
+    (57400, b"k1"),
+    (57401, b"k2"),
+    (57402, b"k3"),
+    (57403, b"k4"),
+    (57404, b"k5"),
+    (57405, b"k6"),
+    (57406, b"k7"),
+    (57407, b"k8"),
+    (57408, b"k9"),
+    (57409, b"kPoint"),
+    (57410, b"kDivide"),
+    (57411, b"kMultiply"),
+    (57412, b"kMinus"),
+    (57413, b"kPlus"),
+    (57414, b"kEnter"),
+    (57415, b"kEqual"),
+    (57417, b"kLeft"),
+    (57418, b"kRight"),
+    (57419, b"kUp"),
+    (57420, b"kDown"),
+    (57421, b"kPageUp"),
+    (57422, b"kPageDown"),
+    (57423, b"kHome"),
+    (57424, b"kEnd"),
+    (57425, b"kInsert"),
+    (57426, b"kDel"),
+    (57427, b"kOrigin"),
+];
 
 // Checked against the bundled libtermkey definitions by the C adapter.
 const UNICODE: i32 = 0;
@@ -77,8 +151,7 @@ fn simple_utf8(buf: &mut [u8; 64], utf8: &[u8]) -> usize {
     len
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_key_bytes(
+unsafe fn reovim_tui_key_bytes(
     tk: *mut c_void,
     key: *mut Key,
     modified: bool,
@@ -86,16 +159,11 @@ unsafe extern "C" fn reovim_tui_key_bytes(
 ) -> usize {
     unsafe {
         let (code, bits, kind) = ((*key).code, (*key).modifiers, (*key).kind);
-        if kind == UNICODE && (0xe000..=0xf8ff).contains(&code) {
-            // The native table follows the ascending Kitty PUA codepoints.
-            let keys = core::slice::from_raw_parts(reovim_tui_kitty_keys, reovim_tui_kitty_count);
-            if let Ok(index) = keys.binary_search_by_key(&code, |entry| entry.code) {
-                return kitty_key(
-                    buf,
-                    CStr::from_ptr(keys[index].name.cast()).to_bytes(),
-                    bits,
-                );
-            }
+        if kind == UNICODE
+            && (0xe000..=0xf8ff).contains(&code)
+            && let Ok(index) = KITTY_KEYS.binary_search_by_key(&code, |&(k, _)| k)
+        {
+            return kitty_key(buf, KITTY_KEYS[index].1, bits);
         }
         if !modified {
             let utf8 = CStr::from_ptr((&raw const (*key).utf8).cast()).to_bytes();
@@ -126,8 +194,7 @@ unsafe extern "C" fn reovim_tui_key_bytes(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_mouse_bytes(
+unsafe fn reovim_tui_mouse_bytes(
     bits: i32,
     event: i32,
     button: i32,

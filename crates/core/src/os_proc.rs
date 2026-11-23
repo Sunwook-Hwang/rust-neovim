@@ -2,9 +2,36 @@
 use crate::allocation::xrealloc;
 use core::{ffi::c_void, ptr};
 
+#[cfg(unix)]
+const UV_ESRCH: i32 = -3;
+#[cfg(windows)]
+const UV_ESRCH: i32 = -4040;
+#[cfg(not(windows))]
+const SIGTERM: i32 = 15;
+
 unsafe extern "C" {
-    static reovim_os_esrch: i32;
     fn uv_kill(pid: i32, signum: i32) -> i32;
+    #[cfg(any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    ))]
+    fn sysctl(
+        mib: *const i32,
+        count: u32,
+        old: *mut c_void,
+        len: *mut usize,
+        new: *mut c_void,
+        new_len: usize,
+    ) -> i32;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn fopen(name: *const u8, mode: *const u8) -> *mut c_void;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn fscanf(file: *mut c_void, format: *const u8, ...) -> i32;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn fclose(file: *mut c_void) -> i32;
 }
 
 unsafe fn add_child(list: &mut *mut i32, count: &mut usize, pid: i32) {
@@ -24,7 +51,6 @@ unsafe fn add_child(list: &mut *mut i32, count: &mut usize, pid: i32) {
 ))]
 unsafe fn children(pid: i32, list: &mut *mut i32, count: &mut usize) -> i32 {
     use crate::allocation::{xfree, xmalloc};
-    #[repr(C)]
     struct Table {
         size: usize,
         pid: usize,
@@ -32,24 +58,44 @@ unsafe fn children(pid: i32, list: &mut *mut i32, count: &mut usize) -> i32 {
         mib_count: u32,
         mib: [i32; 6],
     }
-    unsafe extern "C" {
-        static reovim_proc_table: Table;
-        fn sysctl(
-            mib: *const i32,
-            count: u32,
-            old: *mut c_void,
-            len: *mut usize,
-            new: *mut c_void,
-            new_len: usize,
-        ) -> i32;
-    }
+    #[cfg(target_vendor = "apple")]
+    const TABLE: Table = Table {
+        size: 648,
+        pid: 40,
+        ppid: 560,
+        mib_count: 3,
+        mib: [1, 14, 0, 0, 0, 0], // CTL_KERN, KERN_PROC, KERN_PROC_ALL
+    };
+    #[cfg(target_os = "freebsd")]
+    const TABLE: Table = Table {
+        size: 1088,
+        pid: 72,
+        ppid: 76,
+        mib_count: 3,
+        mib: [1, 14, 0, 0, 0, 0],
+    };
+    #[cfg(target_os = "netbsd")]
+    const TABLE: Table = Table {
+        size: 648,
+        pid: 40,
+        ppid: 44,
+        mib_count: 5,
+        mib: [1, 47, 0, 0, 648, 0],
+    };
+    #[cfg(any(target_os = "openbsd", target_os = "dragonfly"))]
+    const TABLE: Table = Table {
+        size: 648,
+        pid: 40,
+        ppid: 44,
+        mib_count: 3,
+        mib: [1, 14, 0, 0, 0, 0],
+    };
     unsafe {
-        let table = &reovim_proc_table;
         let mut len = 0;
         let load = |out, len| {
             sysctl(
-                table.mib.as_ptr(),
-                table.mib_count,
+                TABLE.mib.as_ptr(),
+                TABLE.mib_count,
                 out,
                 len,
                 ptr::null_mut(),
@@ -65,11 +111,11 @@ unsafe fn children(pid: i32, list: &mut *mut i32, count: &mut usize) -> i32 {
             return 2;
         }
         let mut exists = false;
-        for i in 0..len / table.size {
-            let row = procs.byte_add(i * table.size);
-            let child = row.byte_add(table.pid).cast::<i32>().read();
+        for i in 0..len / TABLE.size {
+            let row = procs.byte_add(i * TABLE.size);
+            let child = row.byte_add(TABLE.pid).cast::<i32>().read();
             exists |= child == pid;
-            if row.byte_add(table.ppid).cast::<i32>().read() == pid {
+            if row.byte_add(TABLE.ppid).cast::<i32>().read() == pid {
                 add_child(list, count, child);
             }
         }
@@ -79,11 +125,6 @@ unsafe fn children(pid: i32, list: &mut *mut i32, count: &mut usize) -> i32 {
 }
 #[cfg(any(target_os = "linux", target_os = "android"))]
 unsafe fn children(pid: i32, list: &mut *mut i32, count: &mut usize) -> i32 {
-    unsafe extern "C" {
-        fn fopen(name: *const u8, mode: *const u8) -> *mut c_void;
-        fn fscanf(file: *mut c_void, format: *const u8, ...) -> i32;
-        fn fclose(file: *mut c_void) -> i32;
-    }
     unsafe {
         let path = format!("/proc/{pid}/task/{pid}/children\0");
         let file = fopen(path.as_ptr(), c"r".as_ptr().cast());
@@ -112,12 +153,10 @@ unsafe fn children(_: i32, _: &mut *mut i32, _: &mut usize) -> i32 {
     0
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_proc_children(
-    pid: i32,
-    out: *mut *mut i32,
-    count: *mut usize,
-) -> i32 {
+/// # Safety
+/// `out` and `count` are valid writable pointers per Neovim's `os_proc_children` contract.
+#[unsafe(export_name = "os_proc_children")]
+pub unsafe extern "C" fn os_proc_children(pid: i32, out: *mut *mut i32, count: *mut usize) -> i32 {
     if pid < 0 {
         return 2;
     }
@@ -137,26 +176,76 @@ unsafe extern "C" fn reovim_os_proc_children(
     }
 }
 
+#[cfg(windows)]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_proc_running(pid: i32) -> bool {
-    unsafe { uv_kill(pid, 0) != reovim_os_esrch }
+unsafe extern "C" fn reovim_os_proc_children(
+    pid: i32,
+    out: *mut *mut i32,
+    count: *mut usize,
+) -> i32 {
+    unsafe { os_proc_children(pid, out, count) }
 }
 
+/// # Safety
+/// Calls libuv `uv_kill(pid, 0)` per Neovim's `os_proc_running` contract.
+#[unsafe(export_name = "os_proc_running")]
+pub unsafe extern "C" fn os_proc_running(pid: i32) -> bool {
+    unsafe { uv_kill(pid, 0) != UV_ESRCH }
+}
+
+/// # Safety
+/// Signals the process group led by `pid` per Neovim's `os_proc_tree_kill` contract.
+#[unsafe(export_name = "os_proc_tree_kill")]
+pub unsafe extern "C" fn os_proc_tree_kill(pid: i32, sig: i32) -> bool {
+    #[cfg(not(windows))]
+    unsafe {
+        if pid == 0 {
+            return false;
+        }
+        let name = if sig == SIGTERM { "SIGTERM" } else { "SIGKILL" };
+        crate::logging::log_fmt(
+            2,
+            ptr::null(),
+            c"os_proc_tree_kill",
+            line!(),
+            true,
+            format_args!("sending {name} to PID {}", pid.wrapping_neg()),
+        );
+        uv_kill(pid.wrapping_neg(), sig) == 0
+    }
+    #[cfg(windows)]
+    unsafe {
+        if pid > 0 {
+            crate::logging::log_fmt(
+                2,
+                ptr::null(),
+                c"os_proc_tree_kill",
+                line!(),
+                true,
+                format_args!("terminating process tree: {pid}"),
+            );
+            win::kill_tree(pid as u32, sig)
+        } else {
+            crate::logging::log_fmt(
+                4,
+                ptr::null(),
+                c"os_proc_tree_kill",
+                line!(),
+                true,
+                format_args!("invalid pid: {pid}"),
+            );
+            false
+        }
+    }
+}
+
+#[cfg(windows)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_os_proc_tree_kill(
     pid: i32,
     sig: i32,
     log: unsafe extern "C" fn(i32, i32),
 ) -> bool {
-    #[cfg(not(windows))]
-    unsafe {
-        if pid == 0 {
-            return false;
-        }
-        log(pid, sig);
-        uv_kill(pid.wrapping_neg(), sig) == 0
-    }
-    #[cfg(windows)]
     unsafe {
         log(pid, sig);
         if pid <= 0 {
@@ -197,11 +286,9 @@ mod win {
         fn TerminateProcess(h: Handle, status: u32) -> i32;
         fn CloseHandle(h: Handle) -> i32;
     }
-    unsafe extern "C" {
-        static reovim_process_access: u32;
-    }
+    const PROCESS_ALL_ACCESS: u32 = 0x001F_0FFF;
     pub(super) unsafe fn open(pid: u32) -> Handle {
-        unsafe { OpenProcess(reovim_process_access, 0, pid) }
+        unsafe { OpenProcess(PROCESS_ALL_ACCESS, 0, pid) }
     }
     struct Snapshot(Handle);
     impl Drop for Snapshot {
@@ -287,6 +374,10 @@ mod win {
             }
             TerminateProcess(proc, sig as u32) != 0
         }
+    }
+    #[unsafe(export_name = "os_proc_info")]
+    pub unsafe extern "C" fn os_proc_info(pid: i32, arena: *mut Arena) -> ApiDict {
+        unsafe { reovim_os_proc_info(pid, arena) }
     }
     #[unsafe(no_mangle)]
     unsafe extern "C" fn reovim_os_proc_info(pid: i32, arena: *mut Arena) -> ApiDict {

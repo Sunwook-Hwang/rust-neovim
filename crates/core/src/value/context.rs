@@ -51,6 +51,115 @@ pub struct ContextHost {
     copy_array: unsafe extern "C" fn(ApiArray, *mut Arena) -> ApiArray,
     copy_object: unsafe extern "C" fn(ApiObject, *mut Arena) -> ApiObject,
 }
+unsafe impl Sync for ContextHost {}
+
+#[unsafe(no_mangle)]
+pub static mut kCtxAll: i32 = 63;
+
+static mut CTX_STACK: ContextVec = ContextVec {
+    size: 0,
+    capacity: 0,
+    items: ptr::null_mut(),
+};
+
+const OPT_SHADA: i32 = 254;
+const OPT_GLOBAL: i32 = 1;
+const SHADA_READ_FLAGS: i32 = 5;
+
+unsafe extern "C" {
+    static reovim_allocation_host: AllocationHost;
+    static reovim_value_host: ValueHost;
+    static reovim_evaluator_host: EvaluatorHost;
+    static reovim_user_function_host: UserFunctionHost;
+    fn shada_encode_regs() -> ApiString;
+    fn shada_encode_jumps() -> ApiString;
+    fn shada_encode_buflist() -> ApiString;
+    fn shada_encode_gvars() -> ApiString;
+    fn shada_read_string(text: ApiString, flags: i32) -> i32;
+    fn get_option_value(opt_idx: i32, opt_flags: i32) -> OptionValue;
+    fn set_option_value(opt_idx: i32, value: OptionValue, opt_flags: i32) -> *const u8;
+    fn optval_free(value: OptionValue);
+    fn do_cmdline_cmd(cmd: *const core::ffi::c_char) -> i32;
+}
+
+unsafe extern "C" fn ctx_command(cmd: *const u8) -> i32 {
+    unsafe { do_cmdline_cmd(cmd.cast()) }
+}
+
+unsafe extern "C" fn ctx_get_shada() -> OptionValue {
+    unsafe { get_option_value(OPT_SHADA, OPT_GLOBAL) }
+}
+unsafe extern "C" fn ctx_set_shada(value: OptionValue) {
+    unsafe {
+        set_option_value(OPT_SHADA, value, OPT_GLOBAL);
+    }
+}
+unsafe extern "C" fn ctx_read_shada(text: ApiString, flags: i32) {
+    unsafe {
+        shada_read_string(text, flags);
+    }
+}
+unsafe extern "C" fn ctx_free_string(value: ApiString) {
+    unsafe { crate::api::incoming::reovim_api_direct_api_free_string(value) }
+}
+unsafe extern "C" fn ctx_free_array(value: ApiArray) {
+    unsafe { crate::api::incoming::reovim_api_direct_api_free_array(value) }
+}
+unsafe extern "C" fn ctx_execute(command: ApiString, error: *mut ApiError) -> ApiString {
+    unsafe { crate::api::incoming::reovim_api_indirect_reovim_ctx_execute(command, error) }
+}
+unsafe extern "C" fn ctx_clear_error(error: *mut ApiError) {
+    unsafe { crate::api::helpers::reovim_api_api_clear_error_native(error) }
+}
+unsafe extern "C" fn ctx_object_to_vim(obj: ApiObject, tv: *mut Value, err: *mut ApiError) {
+    unsafe { crate::api::converter::reovim_api_object_to_vim_native(obj, tv, err) }
+}
+unsafe extern "C" fn ctx_error(error: *mut ApiError, kind: i32, text: *const u8) {
+    unsafe { crate::api::incoming::reovim_api_indirect_reovim_ctx_error(error, kind, text) }
+}
+unsafe extern "C" fn ctx_string_to_array(
+    text: ApiString,
+    keep_empty: bool,
+    arena: *mut Arena,
+) -> ApiArray {
+    unsafe { crate::api::helpers::reovim_api_string_to_array_native(text, keep_empty, arena) }
+}
+unsafe extern "C" fn ctx_copy_array(array: ApiArray, arena: *mut Arena) -> ApiArray {
+    unsafe { crate::api::helpers::reovim_api_copy_array_native(array, arena) }
+}
+unsafe extern "C" fn ctx_copy_object(object: ApiObject, arena: *mut Arena) -> ApiObject {
+    unsafe { crate::api::helpers::reovim_api_copy_object_native(object, arena) }
+}
+
+#[unsafe(no_mangle)]
+pub static reovim_context_host: ContextHost = ContextHost {
+    stack: &raw mut CTX_STACK,
+    allocator: &raw const reovim_allocation_host,
+    values: &raw const reovim_value_host,
+    evaluator: &raw const reovim_evaluator_host,
+    user: &raw const reovim_user_function_host,
+    encode_regs: shada_encode_regs,
+    encode_jumps: shada_encode_jumps,
+    encode_bufs: shada_encode_buflist,
+    encode_gvars: shada_encode_gvars,
+    read: ctx_read_shada,
+    read_flags: SHADA_READ_FLAGS,
+    get_shada: ctx_get_shada,
+    set_shada: ctx_set_shada,
+    free_option: optval_free,
+    free_string: ctx_free_string,
+    free_array: ctx_free_array,
+    execute: ctx_execute,
+    command: ctx_command,
+    clear_error: ctx_clear_error,
+    object_to_vim: ctx_object_to_vim,
+    error: ctx_error,
+    no_error: -1,
+    exception: 0,
+    string_to_array: ctx_string_to_array,
+    copy_array: ctx_copy_array,
+    copy_object: ctx_copy_object,
+};
 fn empty_string() -> ApiString {
     ApiString {
         data: ptr::null_mut(),
@@ -191,7 +300,7 @@ unsafe fn array_string(array: ApiArray, error: *mut ApiError, h: &ContextHost) -
 macro_rules! context{($name:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Native context/value/host pointers and allocator callbacks must remain live.
- #[unsafe(no_mangle)] pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const ContextHost)->$ret{unsafe{let $h=&*host;$body}}
+ pub(crate) unsafe fn $name($($arg:$ty,)*host:*const ContextHost)->$ret{unsafe{let $h=&*host;$body}}
 };}
 context!(reovim_ctx_free,(h,ctx:*mut Context)->(),{
     free(ctx, h)
@@ -297,27 +406,6 @@ context!(reovim_ctx_restore,(h,ctx:*mut Context,flags:i32)->bool,{
     (h.free_option)(saved);
     true
 });
-context!(reovim_ctx_restore_regs,(h,ctx:*mut Context)->(),{
-    (h.read)((*ctx).regs, h.read_flags)
-});
-context!(reovim_ctx_restore_jumps,(h,ctx:*mut Context)->(),{
-    (h.read)((*ctx).jumps, h.read_flags)
-});
-context!(reovim_ctx_restore_bufs,(h,ctx:*mut Context)->(),{
-    (h.read)((*ctx).bufs, h.read_flags)
-});
-context!(reovim_ctx_restore_gvars,(h,ctx:*mut Context)->(),{
-    (h.read)((*ctx).gvars, h.read_flags)
-});
-context!(reovim_ctx_save_funcs,(h,ctx:*mut Context,script_only:bool)->(),{
-    save_functions(ctx, script_only, h)
-});
-context!(reovim_ctx_restore_funcs,(h,ctx:*mut Context)->(),{
-    restore_functions(ctx, h)
-});
-context!(reovim_ctx_array_to_string,(h,array:ApiArray,error:*mut ApiError)->ApiString,{
-    array_string(array, error, h)
-});
 context!(reovim_ctx_to_dict,(h,ctx:*mut Context,arena:*mut Arena)->ApiDict,{
     let items = allocation::reovim_arena_alloc(
         arena,
@@ -406,6 +494,66 @@ context!(reovim_ctx_from_dict,(h,dict:ApiDict,ctx:*mut Context,error:*mut ApiErr
     }
     flags
 });
+
+/// # Safety
+/// Direct C entry point for `ctx_free_all`.
+#[unsafe(export_name = "ctx_free_all")]
+pub unsafe extern "C" fn ctx_free_all() {
+    unsafe { reovim_ctx_free_all(&raw const reovim_context_host) }
+}
+
+/// # Safety
+/// Direct C entry point for `ctx_size`.
+#[unsafe(export_name = "ctx_size")]
+pub unsafe extern "C" fn ctx_size() -> usize {
+    unsafe { reovim_ctx_size(&raw const reovim_context_host) }
+}
+
+/// # Safety
+/// Direct C entry point for `ctx_get`.
+#[unsafe(export_name = "ctx_get")]
+pub unsafe extern "C" fn ctx_get(index: usize) -> *mut Context {
+    unsafe { reovim_ctx_get(index, &raw const reovim_context_host) }
+}
+
+/// # Safety
+/// Direct C entry point for `ctx_free`.
+#[unsafe(export_name = "ctx_free")]
+pub unsafe extern "C" fn ctx_free(ctx: *mut Context) {
+    unsafe { reovim_ctx_free(ctx, &raw const reovim_context_host) }
+}
+
+/// # Safety
+/// Direct C entry point for `ctx_save`.
+#[unsafe(export_name = "ctx_save")]
+pub unsafe extern "C" fn ctx_save(ctx: *mut Context, flags: i32) {
+    unsafe { reovim_ctx_save(ctx, flags, &raw const reovim_context_host) }
+}
+
+/// # Safety
+/// Direct C entry point for `ctx_restore`.
+#[unsafe(export_name = "ctx_restore")]
+pub unsafe extern "C" fn ctx_restore(ctx: *mut Context, flags: i32) -> bool {
+    unsafe { reovim_ctx_restore(ctx, flags, &raw const reovim_context_host) }
+}
+
+/// # Safety
+/// Direct C entry point for `ctx_to_dict`.
+#[unsafe(export_name = "ctx_to_dict")]
+pub unsafe extern "C" fn ctx_to_dict(ctx: *mut Context, arena: *mut Arena) -> ApiDict {
+    unsafe { reovim_ctx_to_dict(ctx, arena, &raw const reovim_context_host) }
+}
+
+/// # Safety
+/// Direct C entry point for `ctx_from_dict`.
+#[unsafe(export_name = "ctx_from_dict")]
+pub unsafe extern "C" fn ctx_from_dict(
+    dict: ApiDict,
+    ctx: *mut Context,
+    error: *mut ApiError,
+) -> i32 {
+    unsafe { reovim_ctx_from_dict(dict, ctx, error, &raw const reovim_context_host) }
+}
 crate::foundations::layout!(
     reovim_context_layout,
     Context {

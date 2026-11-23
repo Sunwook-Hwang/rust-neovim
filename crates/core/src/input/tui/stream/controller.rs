@@ -25,18 +25,16 @@ unsafe extern "C" {
     fn os_exit(status: i32) -> !;
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tinput_init(
-    input: Input,
-    loop_: Input,
-    ti: Input,
-    stdin_fd: i32,
-    timeout: bool,
-    timeoutlen: i64,
-) {
+/// # Safety
+/// `input`, `loop_`, and `ti` point to valid Neovim TUI structures per `tinput_init`.
+#[unsafe(export_name = "tinput_init")]
+pub unsafe extern "C" fn tinput_init(input: Input, loop_: Input, ti: Input) {
     unsafe {
         let h = &reovim_tinput_layout;
         let uv = runtime::native_host();
+        let stdin_fd = 0;
+        let timeout = *h.ttimeout_opt != 0;
+        let timeoutlen = *h.ttm_opt;
         write(input, h.loop_, loop_);
         write(input, h.paste, 0i8);
         write(input, h.in_fd, stdin_fd);

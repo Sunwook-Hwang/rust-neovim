@@ -14,62 +14,131 @@ use crate::value::{
     },
     window::{WindowHost, reovim_maketitle},
 };
-use core::{ffi::CStr, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 
-#[repr(C)]
-struct Locales {
-    all: i32,
-    ctype: i32,
-    time: i32,
-    collate: i32,
-    messages: i32,
-    numeric: i32,
-    v_ctype: i32,
-    v_lang: i32,
-    v_time: i32,
-    v_collate: i32,
-    v_progpath: i32,
-    silent: i32,
-    error_level: i32,
-    maxpath: usize,
-    message_counter: *mut i32,
-    set: unsafe extern "C" fn(i32, *const u8) -> *mut u8,
-    bind: unsafe extern "C" fn(*const u8),
-    prefix: unsafe extern "C" fn(*const u8, *const u8, usize) -> bool,
-    translation: unsafe extern "C" fn(*const u8) -> *const u8,
-    primary: Option<unsafe extern "C" fn(*mut u8, u32) -> i32>,
-}
+#[cfg(any(
+    target_vendor = "apple",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+))]
+const LC_ALL: i32 = 0;
+#[cfg(any(
+    target_vendor = "apple",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+))]
+const LC_COLLATE: i32 = 1;
+#[cfg(any(
+    target_vendor = "apple",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+))]
+const LC_CTYPE: i32 = 2;
+#[cfg(any(
+    target_vendor = "apple",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+))]
+const LC_NUMERIC: i32 = 4;
+#[cfg(any(
+    target_vendor = "apple",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+))]
+const LC_TIME: i32 = 5;
+#[cfg(any(
+    target_vendor = "apple",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+))]
+const LC_MESSAGES: i32 = 6;
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const LC_CTYPE: i32 = 0;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const LC_NUMERIC: i32 = 1;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const LC_TIME: i32 = 2;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const LC_COLLATE: i32 = 3;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const LC_MESSAGES: i32 = 5;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const LC_ALL: i32 = 6;
+
+#[cfg(windows)]
+const LC_ALL: i32 = 0;
+#[cfg(windows)]
+const LC_COLLATE: i32 = 1;
+#[cfg(windows)]
+const LC_CTYPE: i32 = 2;
+#[cfg(windows)]
+const LC_NUMERIC: i32 = 4;
+#[cfg(windows)]
+const LC_TIME: i32 = 5;
+#[cfg(windows)]
+const LC_MESSAGES: i32 = -1;
+
+const VV_LANG: i32 = 13;
+const VV_LC_TIME: i32 = 14;
+const VV_CTYPE: i32 = 15;
+const VV_PROGPATH: i32 = 60;
+const VV_COLLATE: i32 = 90;
+const SHELL_OPT_SILENT: i32 = 8;
+#[cfg(target_vendor = "apple")]
+const LOGLVL_ERR: i32 = 4;
+const MAXPATHL: usize = 4096;
+#[cfg(target_vendor = "apple")]
+const LOCALE_PRIMARY_MASK: u32 = 51;
 
 unsafe extern "C" {
-    static reovim_locale_settings: Locales;
+    static mut time_fd: *mut c_void;
     static reovim_evaluator_host: EvaluatorHost;
     static reovim_var_runtime_host: VarRuntimeHost;
     static reovim_window_host: WindowHost;
+    fn setlocale(category: i32, locale: *const u8) -> *mut u8;
     fn set_helplang_default(name: *const u8);
+    fn time_msg(mesg: *const u8, start: *const c_void);
+    #[cfg(target_vendor = "apple")]
+    fn LocaleRefGetPartString(locale: *const c_void, mask: u32, max_len: u32, out: *mut u8) -> i32;
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_get_locale_val(category: i32) -> *mut u8 {
-    unsafe { (reovim_locale_settings.set)(category, ptr::null()) }
+unsafe fn get_locale_val(category: i32) -> *mut u8 {
+    unsafe { setlocale(category, ptr::null()) }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_is_valid_mess_lang(name: *const u8) -> bool {
+unsafe fn is_valid_mess_lang(name: *const u8) -> bool {
     unsafe {
         !name.is_null() && (*name).is_ascii_alphabetic() && (*name.add(1)).is_ascii_alphabetic()
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_get_mess_lang() -> *mut u8 {
+/// # Safety
+/// Returns a static/C-library locale string pointer or NULL per Neovim's `get_mess_lang`.
+#[unsafe(export_name = "get_mess_lang")]
+pub unsafe extern "C" fn get_mess_lang() -> *mut u8 {
     unsafe {
-        let h = &reovim_locale_settings;
-        let name = reovim_get_locale_val(if h.messages >= 0 {
-            h.messages
+        let name = get_locale_val(if LC_MESSAGES >= 0 {
+            LC_MESSAGES
         } else {
-            h.collate
+            LC_COLLATE
         });
-        if reovim_is_valid_mess_lang(name) {
+        if is_valid_mess_lang(name) {
             name
         } else {
             ptr::null_mut()
@@ -77,12 +146,10 @@ unsafe extern "C" fn reovim_get_mess_lang() -> *mut u8 {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_get_mess_env() -> *mut u8 {
+unsafe fn get_mess_env() -> *mut u8 {
     unsafe {
-        let h = &reovim_locale_settings;
-        if h.messages >= 0 {
-            return reovim_get_locale_val(h.messages);
+        if LC_MESSAGES >= 0 {
+            return get_locale_val(LC_MESSAGES);
         }
         for key in [c"LC_ALL", c"LC_MESSAGES"] {
             let value = access::reovim_os_getenv_noalloc(key.as_ptr().cast());
@@ -94,53 +161,56 @@ unsafe extern "C" fn reovim_get_mess_env() -> *mut u8 {
         if !lang.is_null() && !(*lang).is_ascii_digit() {
             lang
         } else {
-            reovim_get_locale_val(h.ctype)
+            get_locale_val(LC_CTYPE)
         }
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_set_lang_var() {
+/// # Safety
+/// Updates `v:ctype`, `v:lang`, `v:lc_time`, and `v:collate` per Neovim's `set_lang_var`.
+#[unsafe(export_name = "set_lang_var")]
+pub unsafe extern "C" fn set_lang_var() {
     unsafe {
-        let h = &reovim_locale_settings;
         let eval = &raw const reovim_evaluator_host;
-        reovim_set_vim_var_string(eval, h.v_ctype, reovim_get_locale_val(h.ctype), -1);
-        reovim_set_vim_var_string(eval, h.v_lang, reovim_get_mess_env(), -1);
-        reovim_set_vim_var_string(eval, h.v_time, reovim_get_locale_val(h.time), -1);
-        reovim_set_vim_var_string(eval, h.v_collate, reovim_get_locale_val(h.collate), -1);
+        reovim_set_vim_var_string(eval, VV_CTYPE, get_locale_val(LC_CTYPE), -1);
+        reovim_set_vim_var_string(eval, VV_LANG, get_mess_env(), -1);
+        reovim_set_vim_var_string(eval, VV_LC_TIME, get_locale_val(LC_TIME), -1);
+        reovim_set_vim_var_string(eval, VV_COLLATE, get_locale_val(LC_COLLATE), -1);
     }
 }
 
 unsafe fn numeric_c() {
     unsafe {
-        let h = &reovim_locale_settings;
-        if h.numeric >= 0 {
-            (h.set)(h.numeric, c"C".as_ptr().cast());
+        if LC_NUMERIC >= 0 {
+            setlocale(LC_NUMERIC, c"C".as_ptr().cast());
         }
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_init_locale() {
+/// # Safety
+/// Initializes process locale per Neovim's `init_locale`.
+#[unsafe(export_name = "init_locale")]
+pub unsafe extern "C" fn init_locale() {
     unsafe {
-        let h = &reovim_locale_settings;
-        (h.set)(h.all, c"".as_ptr().cast());
+        setlocale(LC_ALL, c"".as_ptr().cast());
         numeric_c();
-        let mut path = vec![0u8; h.maxpath];
+        let mut path = vec![0u8; MAXPATHL];
         let start = path.as_mut_ptr();
         reovim_text_strlcpy(
             start,
-            reovim_vars_get_string(h.v_progpath, &raw const reovim_var_runtime_host),
-            h.maxpath,
+            reovim_vars_get_string(VV_PROGPATH, &raw const reovim_var_runtime_host),
+            MAXPATHL,
         );
         *path_tail_with_sep(start) = 0;
         let tail = path_tail(start);
         reovim_text_strlcpy(
             tail,
             c"share/locale".as_ptr().cast(),
-            h.maxpath - tail.offset_from(start) as usize,
+            MAXPATHL - tail.offset_from(start) as usize,
         );
-        (h.bind)(start);
+        if !time_fd.is_null() {
+            time_msg(c"locale set".as_ptr().cast(), ptr::null());
+        }
     }
 }
 
@@ -151,40 +221,58 @@ const CATEGORIES: [(&CStr, &CStr); 4] = [
     (c"collate", c"collate "),
 ];
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_ex_language(arg: *mut u8) {
+unsafe fn prefix_eq_ignore_ascii(left: *const u8, right: *const u8, len: usize) -> bool {
     unsafe {
-        let h = &reovim_locale_settings;
+        for i in 0..len {
+            let a = *left.add(i);
+            let b = *right.add(i);
+            if !a.eq_ignore_ascii_case(&b) {
+                return false;
+            }
+            if a == 0 {
+                return true;
+            }
+        }
+        true
+    }
+}
+
+/// # Safety
+/// `eap` points to a valid `exarg_T` whose first field is `char *arg`.
+#[unsafe(export_name = "ex_language")]
+pub unsafe extern "C" fn ex_language(eap: *mut *mut u8) {
+    unsafe {
+        let arg = *eap;
         let end = reovim_text_skiptowhite(arg);
         let len = end.offset_from(arg) as usize;
         let selection = if len >= 3 {
             CATEGORIES
                 .iter()
-                .position(|(name, _)| (h.prefix)(arg, name.as_ptr().cast(), len))
+                .position(|(name, _)| prefix_eq_ignore_ascii(arg, name.as_ptr().cast(), len))
         } else {
             None
         };
         let (what, label, name) = if let Some(i) = selection {
             (
-                [h.messages, h.ctype, h.time, h.collate][i],
+                [LC_MESSAGES, LC_CTYPE, LC_TIME, LC_COLLATE][i],
                 CATEGORIES[i].1,
                 reovim_text_skipwhite(end),
             )
         } else {
-            (h.all, c"", arg)
+            (LC_ALL, c"", arg)
         };
         if *name == 0 {
             let mut current = if selection == Some(0) {
-                reovim_get_mess_env()
+                get_mess_env()
             } else {
-                reovim_get_locale_val(what)
+                get_locale_val(what)
             };
             if current.is_null() || *current == 0 {
                 current = c"Unknown".as_ptr().cast_mut().cast();
             }
             crate::message::smsg_fmt(
                 0,
-                (h.translation)(c"Current %slanguage: \"%s\"".as_ptr().cast()),
+                c"Current %slanguage: \"%s\"".as_ptr().cast(),
                 &[
                     crate::message::FormatArg::Str(label.as_ptr().cast()),
                     crate::message::FormatArg::Str(current),
@@ -193,18 +281,15 @@ unsafe extern "C" fn reovim_ex_language(arg: *mut u8) {
             return;
         }
         if what >= 0 {
-            let locale = (h.set)(what, name);
+            let locale = setlocale(what, name);
             numeric_c();
             if locale.is_null() {
                 crate::message::semsg_fmt(
-                    (h.translation)(c"E197: Cannot set language to \"%s\"".as_ptr().cast()),
+                    c"E197: Cannot set language to \"%s\"".as_ptr().cast(),
                     &[crate::message::FormatArg::Str(name)],
                 );
                 return;
             }
-        }
-        if !h.message_counter.is_null() {
-            *h.message_counter = (*h.message_counter).wrapping_add(1);
         }
         let set =
             |key: &CStr, value: *const u8| access::reovim_os_setenv(key.as_ptr().cast(), value, 1);
@@ -219,7 +304,7 @@ unsafe extern "C" fn reovim_ex_language(arg: *mut u8) {
                 set_helplang_default(name);
             }
         }
-        reovim_set_lang_var();
+        set_lang_var();
         reovim_maketitle(&raw const reovim_window_host);
     }
 }
@@ -230,13 +315,12 @@ static mut COUNT: usize = 0;
 static mut CHECKED: bool = false;
 
 #[cfg(not(windows))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_find_locales(count: *mut usize) -> *mut *mut u8 {
+unsafe fn find_locales(count: *mut usize) -> *mut *mut u8 {
     unsafe {
         let output = crate::os_shell::reovim_get_cmd_output(
             c"locale -a".as_ptr().cast_mut().cast(),
             ptr::null_mut(),
-            reovim_locale_settings.silent,
+            SHELL_OPT_SILENT,
             ptr::null_mut(),
         );
         if output.is_null() {
@@ -260,19 +344,17 @@ unsafe extern "C" fn reovim_find_locales(count: *mut usize) -> *mut *mut u8 {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_init_locales() {
+unsafe fn init_locales() {
     #[cfg(not(windows))]
     unsafe {
         if !CHECKED {
             CHECKED = true;
-            AVAILABLE = reovim_find_locales(&raw mut COUNT);
+            AVAILABLE = find_locales(&raw mut COUNT);
         }
     }
 }
 
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn reovim_free_locales() {
+pub(crate) unsafe fn reovim_free_locales() {
     unsafe {
         if AVAILABLE.is_null() {
             return;
@@ -286,10 +368,19 @@ pub(crate) unsafe extern "C" fn reovim_free_locales() {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_get_locales(index: i32) -> *mut u8 {
+/// # Safety
+/// Frees cached locale strings during editor shutdown per Neovim's `free_locales`.
+#[unsafe(export_name = "free_locales")]
+pub unsafe extern "C" fn free_locales() {
+    unsafe { reovim_free_locales() }
+}
+
+/// # Safety
+/// Callback for `ExpandGeneric()` per Neovim's `get_locales`.
+#[unsafe(export_name = "get_locales")]
+pub unsafe extern "C" fn get_locales(_xp: *mut c_void, index: i32) -> *mut u8 {
     unsafe {
-        reovim_init_locales();
+        init_locales();
         if (index as usize) < COUNT {
             *AVAILABLE.add(index as usize)
         } else {
@@ -298,39 +389,42 @@ unsafe extern "C" fn reovim_get_locales(index: i32) -> *mut u8 {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_get_lang_arg(index: i32) -> *mut u8 {
+/// # Safety
+/// Callback for `ExpandGeneric()` per Neovim's `get_lang_arg`.
+#[unsafe(export_name = "get_lang_arg")]
+pub unsafe extern "C" fn get_lang_arg(xp: *mut c_void, index: i32) -> *mut u8 {
     if let Some((name, _)) = CATEGORIES.get(index as usize) {
         name.as_ptr().cast_mut().cast()
     } else if index >= 4 {
-        unsafe { reovim_get_locales(index - 4) }
+        unsafe { get_locales(xp, index - 4) }
     } else {
         ptr::null_mut()
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_lang_init() {
+/// # Safety
+/// Initializes `$LANG` from macOS primary language when unset per Neovim's `lang_init`.
+#[unsafe(export_name = "lang_init")]
+pub unsafe extern "C" fn lang_init() {
+    #[cfg(target_vendor = "apple")]
     unsafe {
-        let h = &reovim_locale_settings;
-        let Some(primary) = h.primary else {
-            return;
-        };
         if access::reovim_os_env_exists(c"LANG".as_ptr().cast(), true) {
             return;
         }
         let mut buf = [0u8; 50];
-        if primary(buf.as_mut_ptr(), 40) == 0 && buf[0] != 0 {
+        if LocaleRefGetPartString(ptr::null(), LOCALE_PRIMARY_MASK, 40, buf.as_mut_ptr()) == 0
+            && buf[0] != 0
+        {
             let name = CStr::from_ptr(buf.as_ptr().cast()).to_bytes();
             if !name.windows(5).any(|s| s.eq_ignore_ascii_case(b"utf-8")) {
                 reovim_text_strlcat(buf.as_mut_ptr(), c".UTF-8".as_ptr().cast(), 50);
             }
             access::reovim_os_setenv(c"LANG".as_ptr().cast(), buf.as_ptr(), 1);
-            (h.set)(h.all, c"".as_ptr().cast());
+            setlocale(LC_ALL, c"".as_ptr().cast());
             numeric_c();
         } else {
             crate::logging::log_cstr(
-                h.error_level,
+                LOGLVL_ERR,
                 ptr::null(),
                 c"lang_init",
                 line!(),
@@ -339,12 +433,4 @@ unsafe extern "C" fn reovim_lang_init() {
             );
         }
     }
-}
-
-pub(crate) unsafe fn init_locale() {
-    unsafe { reovim_init_locale() }
-}
-
-pub(crate) unsafe fn set_lang_var() {
-    unsafe { reovim_set_lang_var() }
 }

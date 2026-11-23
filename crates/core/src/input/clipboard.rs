@@ -26,10 +26,82 @@ pub struct ClipboardHost {
     pub message: unsafe extern "C-unwind" fn(i32),
     pub provider: unsafe extern "C-unwind" fn(bool, *mut List) -> Value,
 }
+unsafe impl Sync for ClipboardHost {}
+
+static mut BATCH_CHANGE_COUNT: i32 = 0;
+static mut CLIPBOARD_DELAY_UPDATE: bool = false;
+static mut CLIPBOARD_NEEDS_UPDATE: bool = false;
+static mut CLIPBOARD_DIDWARN: bool = false;
+
+unsafe extern "C" {
+    static reovim_register_host: RegisterHost;
+    static reovim_allocation_host: AllocationHost;
+    static mut cb_flags: u32;
+    fn redirecting() -> i32;
+    fn eval_has_provider(name: *const core::ffi::c_char, fast: bool) -> bool;
+    fn eval_call_provider(
+        name: *const u8,
+        method: *const u8,
+        args: *mut core::ffi::c_void,
+        discard: bool,
+    ) -> Value;
+    #[allow(clashing_extern_declarations)]
+    fn msg(s: *const u8, hl_id: i32) -> bool;
+}
+
+unsafe extern "C-unwind" fn clipboard_available() -> bool {
+    unsafe { eval_has_provider(c"clipboard".as_ptr(), false) }
+}
+unsafe extern "C-unwind" fn clipboard_message(kind: i32) {
+    unsafe {
+        if kind == 0 {
+            msg(
+                c"clipboard: No provider. Try \":checkhealth\" or \":h clipboard\"."
+                    .as_ptr()
+                    .cast(),
+                0,
+            );
+        } else {
+            crate::message::emsg(c"clipboard: provider returned invalid data".as_ptr().cast());
+        }
+    }
+}
+unsafe extern "C-unwind" fn clipboard_provider(setting: bool, args: *mut List) -> Value {
+    let method = if setting { c"set" } else { c"get" };
+    unsafe {
+        eval_call_provider(
+            c"clipboard".as_ptr().cast(),
+            method.as_ptr().cast(),
+            args.cast(),
+            setting,
+        )
+    }
+}
+
+#[unsafe(no_mangle)]
+pub static reovim_clipboard_host: ClipboardHost = ClipboardHost {
+    registers: &raw const reovim_register_host,
+    allocation: &raw const reovim_allocation_host,
+    batch: &raw mut BATCH_CHANGE_COUNT,
+    delayed: &raw mut CLIPBOARD_DELAY_UPDATE,
+    needs_update: &raw mut CLIPBOARD_NEEDS_UPDATE,
+    warned: &raw mut CLIPBOARD_DIDWARN,
+    flags: &raw const cb_flags,
+    unnamed: 1,
+    unnamed_plus: 2,
+    motion_unknown: -1,
+    motion_char: 0,
+    motion_line: 1,
+    motion_block: 2,
+    provider_exists: clipboard_available,
+    redirecting,
+    message: clipboard_message,
+    provider: clipboard_provider,
+};
+
 /// # Safety
 /// Native register globals and provider callbacks are live; provider reentry may update batch flags.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_clipboard_adjust(
+pub(crate) unsafe fn reovim_clipboard_adjust(
     name: *mut i32,
     quiet: bool,
     writing: bool,
@@ -82,8 +154,7 @@ unsafe fn length(list: *mut List) -> i32 {
 }
 /// # Safety
 /// Provider values retain their Native lifetime; target receives Native-owned strings and storage.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_clipboard_get(
+pub(crate) unsafe fn reovim_clipboard_get(
     mut name: i32,
     target: *mut *mut YankRegister,
     quiet: bool,
@@ -200,8 +271,7 @@ pub unsafe extern "C-unwind" fn reovim_clipboard_get(
 }
 /// # Safety
 /// Register contents remain valid through list construction; provider owns its original argument lifecycle.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_clipboard_set(
+pub(crate) unsafe fn reovim_clipboard_set(
     mut name: i32,
     reg: *mut YankRegister,
     host: *const ClipboardHost,
@@ -241,8 +311,7 @@ pub unsafe extern "C-unwind" fn reovim_clipboard_set(
 }
 /// # Safety
 /// Shared batch globals are writable; nested batches defer provider writes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_clipboard_start(host: *const ClipboardHost) {
+unsafe fn reovim_clipboard_start(host: *const ClipboardHost) {
     unsafe {
         let h = &*host;
         *h.batch += 1;
@@ -253,8 +322,7 @@ pub unsafe extern "C" fn reovim_clipboard_start(host: *const ClipboardHost) {
 }
 /// # Safety
 /// Globals preserve Native nesting; needs_update is cleared before provider reentry.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_clipboard_end(host: *const ClipboardHost) {
+unsafe fn reovim_clipboard_end(host: *const ClipboardHost) {
     unsafe {
         let h = &*host;
         *h.batch -= 1;
@@ -270,8 +338,7 @@ pub unsafe extern "C-unwind" fn reovim_clipboard_end(host: *const ClipboardHost)
 }
 /// # Safety
 /// Temporarily resets batch state and may call a reentrant clipboard provider.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_clipboard_save(host: *const ClipboardHost) -> i32 {
+pub(crate) unsafe fn reovim_clipboard_save(host: *const ClipboardHost) -> i32 {
     unsafe {
         let h = &*host;
         let saved = *h.batch;
@@ -286,8 +353,7 @@ pub unsafe extern "C-unwind" fn reovim_clipboard_save(host: *const ClipboardHost
 }
 /// # Safety
 /// Native callers restore only outside a batch.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_clipboard_restore(saved: i32, host: *const ClipboardHost) {
+pub(crate) unsafe fn reovim_clipboard_restore(saved: i32, host: *const ClipboardHost) {
     unsafe {
         let h = &*host;
         assert!(*h.batch == 0);
@@ -296,4 +362,61 @@ pub unsafe extern "C" fn reovim_clipboard_restore(saved: i32, host: *const Clipb
             *h.delayed = true;
         }
     }
+}
+
+/// # Safety
+/// Direct C entry point for `adjust_clipboard_name`.
+#[unsafe(export_name = "adjust_clipboard_name")]
+pub unsafe extern "C-unwind" fn adjust_clipboard_name(
+    name: *mut i32,
+    quiet: bool,
+    writing: bool,
+) -> *mut YankRegister {
+    unsafe { reovim_clipboard_adjust(name, quiet, writing, &raw const reovim_clipboard_host) }
+}
+
+/// # Safety
+/// Direct C entry point for `get_clipboard`.
+#[unsafe(export_name = "get_clipboard")]
+pub unsafe extern "C-unwind" fn get_clipboard(
+    name: i32,
+    target: *mut *mut YankRegister,
+    quiet: bool,
+) -> bool {
+    unsafe { reovim_clipboard_get(name, target, quiet, &raw const reovim_clipboard_host) }
+}
+
+/// # Safety
+/// Direct C entry point for `set_clipboard`.
+#[unsafe(export_name = "set_clipboard")]
+pub unsafe extern "C-unwind" fn set_clipboard(name: i32, reg: *mut YankRegister) {
+    unsafe { reovim_clipboard_set(name, reg, &raw const reovim_clipboard_host) }
+}
+
+/// # Safety
+/// Direct C entry point for `start_batch_changes`.
+#[unsafe(export_name = "start_batch_changes")]
+pub unsafe extern "C" fn start_batch_changes() {
+    unsafe { reovim_clipboard_start(&raw const reovim_clipboard_host) }
+}
+
+/// # Safety
+/// Direct C entry point for `end_batch_changes`.
+#[unsafe(export_name = "end_batch_changes")]
+pub unsafe extern "C-unwind" fn end_batch_changes() {
+    unsafe { reovim_clipboard_end(&raw const reovim_clipboard_host) }
+}
+
+/// # Safety
+/// Direct C entry point for `save_batch_count`.
+#[unsafe(export_name = "save_batch_count")]
+pub unsafe extern "C-unwind" fn save_batch_count() -> i32 {
+    unsafe { reovim_clipboard_save(&raw const reovim_clipboard_host) }
+}
+
+/// # Safety
+/// Direct C entry point for `restore_batch_count`.
+#[unsafe(export_name = "restore_batch_count")]
+pub unsafe extern "C" fn restore_batch_count(saved: i32) {
+    unsafe { reovim_clipboard_restore(saved, &raw const reovim_clipboard_host) }
 }

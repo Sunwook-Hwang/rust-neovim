@@ -54,8 +54,7 @@ unsafe fn response(data: &[u8]) {
     }
 }
 
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn reovim_tinput_term_response(input: Input, key: *const Key) {
+pub(super) unsafe fn reovim_tinput_term_response(input: Input, key: *const Key) {
     unsafe {
         let h = &reovim_tinput_layout;
         let mut value = ptr::null();
@@ -116,8 +115,7 @@ unsafe fn primary_device_attr(input: Input, params: &[Param]) {
     }
 }
 
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn reovim_tinput_modereport(input: Input, key: *const Key) {
+pub(super) unsafe fn reovim_tinput_modereport(input: Input, key: *const Key) {
     unsafe {
         let h = &reovim_tinput_layout;
         let (mut initial, mut mode, mut value) = (0, 0, 0);
@@ -133,8 +131,7 @@ unsafe extern "C" fn bg_query_timer_cb(timer: Input) {
     unsafe { tui_query_bg_color(read(uv_handle_get_data(timer), reovim_tinput_layout.tui)) }
 }
 
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn reovim_tinput_unknown_csi(input: Input, key: *const Key) {
+pub(super) unsafe fn reovim_tinput_unknown_csi(input: Input, key: *const Key) {
     unsafe {
         let h = &reovim_tinput_layout;
         let mut params = [Param {

@@ -33,6 +33,8 @@ struct Layout {
     timer: usize,
     loop_: usize,
     stream: usize,
+    ttimeout_opt: *const i32,
+    ttm_opt: *const i64,
 }
 
 unsafe extern "C" {
@@ -84,8 +86,7 @@ pub(crate) unsafe fn send(name: &CStr, args: &mut [ApiObject]) {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tinput_flush(input: Input) {
+unsafe fn reovim_tinput_flush(input: Input) {
     unsafe {
         let h = &reovim_tinput_layout;
         let len: usize = read(input, h.key_buffer_len);
@@ -106,8 +107,7 @@ unsafe extern "C" fn reovim_tinput_flush(input: Input) {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tinput_enqueue(input: Input, data: *const u8, size: usize) {
+unsafe fn reovim_tinput_enqueue(input: Input, data: *const u8, size: usize) {
     unsafe {
         let h = &reovim_tinput_layout;
         let mut len: usize = read(input, h.key_buffer_len);
@@ -172,13 +172,7 @@ unsafe fn resize(tk: *mut c_void, size: usize) {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tinput_raw(
-    input: Input,
-    force: bool,
-    data: *const u8,
-    size: usize,
-) -> usize {
+unsafe fn reovim_tinput_raw(input: Input, force: bool, data: *const u8, size: usize) -> usize {
     unsafe {
         let h = &reovim_tinput_layout;
         let mut offset = 0;
