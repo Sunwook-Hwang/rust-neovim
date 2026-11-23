@@ -480,6 +480,7 @@ unsafe extern "C" {
     fn strchr(s: *const u8, c: i32) -> *mut u8;
     fn strstr(s: *const u8, needle: *const u8) -> *mut u8;
     fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
+    fn strnlen(s: *const core::ffi::c_char, n: usize) -> usize;
 }
 #[inline]
 unsafe fn find_char(_h: &RegexHost, p: *const u8, c: i32) -> *mut u8 {

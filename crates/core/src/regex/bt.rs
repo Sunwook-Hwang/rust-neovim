@@ -676,8 +676,11 @@ unsafe fn repeat_any<const BULK: bool>(h: &RegexHost, maxcount: i64, with_newlin
         while count < maxcount {
             while *scan != 0 && count < maxcount {
                 if BULK && *scan < 128 && *scan.add(1) < 128 {
-                    if end.is_null() {
-                        end = scan.add(garray::string_len(scan));
+                    // Scan only one byte past the remaining count, so lazy
+                    // repeats of one item stay linear on long lines.
+                    let want = (maxcount - count) as usize;
+                    if end.is_null() || (*end != 0 && end.offset_from(scan) <= want as isize) {
+                        end = scan.add(strnlen(scan.cast(), want.saturating_add(1)));
                     }
                     let available = end.offset_from(scan) as usize;
                     let cap = available.min((maxcount - count) as usize);
