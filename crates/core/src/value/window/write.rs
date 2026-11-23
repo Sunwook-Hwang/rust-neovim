@@ -145,19 +145,29 @@ unsafe fn buf_write_convert(
         let mut consumed = *len;
         if flags & (FIO_UCS4 | FIO_UTF16 | FIO_UCS2 | FIO_LATIN1) != 0 {
             let latin = flags & FIO_LATIN1 != 0;
-            let mut output = if latin { *buffer } else { state.converted };
+            // The caller's buffer pointer and length cannot change inside the
+            // loop; read them once instead of after every output store.
+            let source = *buffer;
+            let total = *len;
+            let mut output = if latin { source } else { state.converted };
             consumed = 0;
-            while consumed < *len {
-                let input = (*buffer).add(consumed as usize);
-                let remaining = *len - consumed;
-                let size = crate::utf8::reovim_utf_ptr2len_len(input, remaining);
-                if size > remaining {
-                    break;
-                }
-                let code = if size > 1 {
-                    crate::utf8::reovim_utf_ptr2char(input) as u32
+            while consumed < total {
+                let input = source.add(consumed as usize);
+                let remaining = total - consumed;
+                let byte = *input;
+                let (size, code) = if byte < 0x80 {
+                    (1, u32::from(byte))
                 } else {
-                    u32::from(*input)
+                    let size = crate::utf8::reovim_utf_ptr2len_len(input, remaining);
+                    if size > remaining {
+                        break;
+                    }
+                    let code = if size > 1 {
+                        crate::utf8::reovim_utf_ptr2char(input) as u32
+                    } else {
+                        u32::from(byte)
+                    };
+                    (size, code)
                 };
                 if !latin {
                     let need =
