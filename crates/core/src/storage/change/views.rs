@@ -147,7 +147,11 @@ pub unsafe extern "C" fn reovim_change_invalidate_buffer(
         let w = &*(*h.change).window;
         let mut tab = *w.first_tab;
         while !tab.is_null() {
-            let mut win = *field::<*mut c_void>(tab, w.tab_first);
+            let mut win = if tab == *w.current_tab {
+                *w.first_win
+            } else {
+                *field::<*mut c_void>(tab, w.tab_first)
+            };
             while !win.is_null() {
                 if *field::<*mut c_void>(win, w.win_buffer) == b {
                     reovim_change_invalidate_window(win, line, col, end, extra, h);
