@@ -1138,6 +1138,16 @@ macro_rules! export {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $h:ident, $body:block) => {
         /// # Safety
         /// Native completion state and arguments satisfy the original function contract.
+        #[allow(non_snake_case)]
+        pub unsafe extern "C" fn $name($($arg:$typ,)*host:*const CompleteHost)->$ret {
+            unsafe {let $h=&*host;$body}
+        }
+    };
+}
+macro_rules! export_c {
+    ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $h:ident, $body:block) => {
+        /// # Safety
+        /// Native completion state and arguments satisfy the original function contract.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg:$typ,)*host:*const CompleteHost)->$ret {
             unsafe {let $h=&*host;$body}
@@ -1216,7 +1226,7 @@ export!(reovim_ins_compl_key2count,(key:i32)->i32,h,{
         let height=h.popup_height();if height>3 {height-2} else {height}
     } else {1}
 });
-export!(reovim_ins_compl_item_free,(entry:*mut Match)->(),h,{
+export_c!(reovim_ins_compl_item_free,(entry:*mut Match)->(),h,{
     (*h.input).free((*entry).text.data.cast());(*entry).text.data=ptr::null_mut();(*entry).text.size=0;
     if (*entry).flags & 2!=0 {(*h.input).free((*entry).filename.cast());}
     for text in (*entry).display {(*h.input).free(text.cast());}
@@ -1264,7 +1274,7 @@ export!(reovim_ins_compl_free,()->(),h,{
     }
     *h.first=ptr::null_mut();*h.current=ptr::null_mut();*h.shown=ptr::null_mut();*h.old=ptr::null_mut();
 });
-export!(reovim_ins_compl_has_preinsert,()->bool,h,{
+export_c!(reovim_ins_compl_has_preinsert,()->bool,h,{
     let flags=completion_flags(h);
     if *h.autocomplete && *h.ignore_case!=0 && *h.infer_case==0 {return false;}
     if !*h.autocomplete {flags & (h.preinsert|h.fuzzy|h.menu_one)==h.preinsert|h.menu_one}
@@ -1759,7 +1769,7 @@ export!(reovim_ins_compl_infercase_gettext,(text:*const u8,character_count:i32,o
     (*h.input).free(wide.cast());
     if !array.data.is_null() {*to_free=array.data;array.data} else {*output=0;h.io_buffer}
 });
-export!(reovim_ins_compl_add_infercase,(text:*mut u8,length:i32,ignore_case:bool,filename:*mut u8,direction:i32,continuation:bool,score:i32)->i32,h,{
+export_c!(reovim_ins_compl_add_infercase,(text:*mut u8,length:i32,ignore_case:bool,filename:*mut u8,direction:i32,continuation:bool,score:i32)->i32,h,{
     let mut text=text;let mut to_free=ptr::null_mut();
     if *h.ignore_case!=0 && *(*h.current_buffer).cast::<u8>().add(h.buffer_infer_case_offset).cast::<i32>()!=0 && length>0 {
         let mut source=text;let mut count=0;
@@ -2403,7 +2413,7 @@ export!(reovim_f_complete,(arguments:*mut Value,_result:*mut Value,_function:sup
     if (*arguments.add(1)).kind!=4 {(*h.buffers).error(h.invalid_argument);} else {let start=(*h.input).value_number_checked(arguments,ptr::null_mut()) as i32;if start>0 {reovim_set_completion(start-1,(*arguments.add(1)).data.list,h);}}
 });
 export!(reovim_f_complete_check,(_arguments:*mut Value,result:*mut Value,_function:super::HistoryFunctionData)->(),h,{
-    let previous= *h.redraw_disabled;*h.redraw_disabled=0;reovim_ins_compl_check_keys(0,true,h);(*result).data.number=i64::from(*h.completion_interrupted);*h.redraw_disabled=previous;
+    let previous= *h.redraw_disabled;*h.redraw_disabled=0;reovim_ins_compl_check_keys(0,true,h);(*result).data.number=i64::from(*h.completion_interrupted || *h.time_expired);*h.redraw_disabled=previous;
 });
 
 export!(reovim_thesaurus_add_words_in_line,(filename:*mut u8,buffer:*mut *mut u8,direction:i32,skip:*const u8)->i32,h,{
@@ -3210,6 +3220,7 @@ unsafe fn completion_flags(h: &CompleteHost) -> u32 {
         if local != 0 { local } else { *h.global_flags }
     }
 }
+pub mod retired;
 pub mod tail;
 
 unsafe fn clear_extmarks(h: &CompleteHost) {

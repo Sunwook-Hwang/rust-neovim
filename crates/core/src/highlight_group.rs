@@ -1,5 +1,6 @@
 //! Highlight groups borrow native arrays, maps and namespace callbacks.
 pub mod boundary;
+pub mod retired;
 use crate::garray::{self, ArrayHost, GArray};
 use crate::value::expression::evaluator::parser::ScriptContext;
 use core::ffi::c_void;
@@ -195,7 +196,6 @@ unsafe fn lookup(h: &GroupHost, name: *const u8, len: usize) -> i32 {
 }
 /// # Safety
 /// Name has len readable bytes, host points to the native highlight map.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_syn_name2id_len(
     name: *const u8,
     len: usize,
@@ -205,7 +205,6 @@ pub unsafe extern "C" fn reovim_syn_name2id_len(
 }
 /// # Safety
 /// Index names a live native highlight group.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_highlight_clear(index: i32, host: *const GroupHost) {
     unsafe {
         let g = group(&*host, index);
@@ -284,7 +283,6 @@ unsafe fn add_group(h: &GroupHost, name: *const u8, len: usize) -> i32 {
 }
 /// # Safety
 /// Name has len readable bytes and host points to native highlight storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_syn_add_group(
     name: *const u8,
     len: usize,
@@ -304,7 +302,6 @@ unsafe fn check_group(h: &GroupHost, name: *const u8, len: usize) -> i32 {
 }
 /// # Safety
 /// Name has len readable bytes and host points to native highlight storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_syn_check_group(
     name: *const u8,
     len: usize,
@@ -351,7 +348,6 @@ unsafe fn final_id(h: &GroupHost, namespace: *mut i32, id: *mut i32) -> bool {
 }
 /// # Safety
 /// Output pointers are writable; host references the active namespace state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_syn_ns_get_final_id(
     namespace: *mut i32,
     id: *mut i32,
@@ -361,7 +357,6 @@ pub unsafe extern "C" fn reovim_syn_ns_get_final_id(
 }
 /// # Safety
 /// ID resolves to a native group; optional and host reference live editor storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_syn_ns_id2attr(
     mut namespace: i32,
     mut id: i32,
@@ -390,7 +385,6 @@ pub unsafe extern "C" fn reovim_syn_ns_id2attr(
 }
 /// # Safety
 /// Host references mutable native groups and normal colors.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_highlight_attr_set_all(host: *const GroupHost) {
     unsafe {
         let h = &*host;
@@ -424,7 +418,6 @@ pub unsafe extern "C" fn reovim_highlight_attr_set_all(host: *const GroupHost) {
 }
 /// # Safety
 /// Name is NUL-terminated; host references native color names and terminal lookup.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_name_to_ctermcolor(name: *const u8, host: *const GroupHost) -> i32 {
     unsafe {
         let h = &*host;
@@ -441,7 +434,6 @@ pub unsafe extern "C" fn reovim_name_to_ctermcolor(name: *const u8, host: *const
 }
 /// # Safety
 /// Name is NUL-terminated, index is writable and host references native colors.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_name_to_color(
     name: *const u8,
     index: *mut i32,
@@ -504,7 +496,6 @@ pub unsafe extern "C" fn reovim_name_to_color(
 }
 /// # Safety
 /// Hex buffer has eight writable bytes; nonnegative index names a native color.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_coloridx_to_name(
     index: i32,
     value: i32,
@@ -530,7 +521,6 @@ pub unsafe extern "C" fn reovim_coloridx_to_name(
 }
 /// # Safety
 /// Host points to native completion state and the native highlight group array.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_get_highlight_name_ext(
     _expand: *mut c_void,
     index: i32,
@@ -563,7 +553,6 @@ pub unsafe extern "C" fn reovim_get_highlight_name_ext(
 }
 /// # Safety
 /// Index is within the native terminal color tables; bold is writable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_lookup_color(
     index: i32,
     foreground: bool,
@@ -595,7 +584,6 @@ pub unsafe extern "C" fn reovim_lookup_color(
 }
 /// # Safety
 /// Index names a live native group; color/index are writable native slots.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_set_gui_color(
     index: i32,
     initialize: bool,
@@ -658,7 +646,6 @@ unsafe fn set_attr(h: &GroupHost, index: i32) {
 }
 /// # Safety
 /// Index names a live native highlight group.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_set_hl_attr(index: i32, host: *const GroupHost) {
     unsafe {
         set_attr(&*host, index);
@@ -666,7 +653,6 @@ pub unsafe extern "C" fn reovim_set_hl_attr(index: i32, host: *const GroupHost) 
 }
 /// # Safety
 /// Host points to native highlight groups.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_highlight_has_attr(
     id: i32,
     flag: i32,
@@ -698,7 +684,6 @@ pub unsafe extern "C" fn reovim_highlight_has_attr(
 }
 /// # Safety
 /// What is NUL-terminated; host points to native colors, groups and scratch storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_highlight_color(
     id: i32,
     what: *const u8,
@@ -770,7 +755,6 @@ pub unsafe extern "C" fn reovim_highlight_color(
 }
 /// # Safety
 /// Native array has room for the temporary groups and table output entry.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_combine_stl_hlt(
     id: i32,
     status: i32,
@@ -844,7 +828,6 @@ unsafe fn update_script(h: &GroupHost, context: *mut ScriptContext) {
 }
 /// # Safety
 /// Index refers to a live native highlight group.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hl_has_settings(
     index: i32,
     check_link: bool,
@@ -854,7 +837,6 @@ pub unsafe extern "C" fn reovim_hl_has_settings(
 }
 /// # Safety
 /// Dict follows the native highlight keyset layout; group and callbacks remain live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_set_hl_group(
     id: i32,
     attrs: crate::highlight::HlAttrs,
@@ -991,13 +973,11 @@ unsafe fn load_colors(h: &GroupHost, name: *mut u8) -> i32 {
 }
 /// # Safety
 /// Colorscheme name remains a valid native string across synchronous callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_load_colors(name: *mut u8, host: *const GroupHost) -> i32 {
     unsafe { load_colors(&*host, name) }
 }
 /// # Safety
 /// Host owns live highlight state, initialization tables and synchronous callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_init_highlight(both: bool, reset: bool, host: *const GroupHost) {
     unsafe {
         let h = &*host;
@@ -1042,7 +1022,6 @@ pub unsafe extern "C" fn reovim_init_highlight(both: bool, reset: bool, host: *c
 
 /// # Safety
 /// Host references live built-in group tables, UI attributes and provider caches.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_highlight_changed(host: *const GroupHost) {
     unsafe {
         let h = &*host;
@@ -1136,7 +1115,6 @@ unsafe fn list_highlight(h: &GroupHost) {
 }
 /// # Safety
 /// Host references native message services and highlight state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_highlight_list(host: *const GroupHost) {
     unsafe {
         list_highlight(&*host);
@@ -1166,7 +1144,6 @@ unsafe fn is_prefix(word: &[u8], p: *const u8, end: *const u8) -> bool {
 }
 /// # Safety
 /// Completion state follows native expand_T layout; arg is a terminated command string.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_set_context_in_highlight_cmd(
     completion: *mut u8,
     arg: *const u8,
@@ -1343,7 +1320,6 @@ unsafe fn list_argument(
 }
 /// # Safety
 /// ID and strings follow native highlight listing contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_highlight_list_arg(
     id: i32,
     did_header: bool,
@@ -1357,7 +1333,6 @@ pub unsafe extern "C" fn reovim_highlight_list_arg(
 }
 /// # Safety
 /// ID names a native highlight group and message services remain live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_syn_list_header(
     did_header: bool,
     output_length: i32,
@@ -1369,7 +1344,6 @@ pub unsafe extern "C" fn reovim_syn_list_header(
 }
 /// # Safety
 /// ID names a live native group; message callbacks obey native listing lifetime rules.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_highlight_list_one(id: i32, host: *const GroupHost) {
     unsafe {
         let h = &*host;
@@ -1590,7 +1564,6 @@ unsafe fn current_final_id(h: &GroupHost, mut id: i32) -> i32 {
 }
 /// # Safety
 /// ID and namespace follow native highlight lookup contracts; arena outlives the result.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hlgroup2dict(
     dict: *mut crate::decoration::ApiDict,
     namespace: i32,
@@ -1602,7 +1575,6 @@ pub unsafe extern "C" fn reovim_hlgroup2dict(
 }
 /// # Safety
 /// Options follow the native get_highlight keyset; error and arena are native-owned.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ns_get_hl_defs(
     namespace: i32,
     options: *const u8,
@@ -2103,7 +2075,6 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
 }
 /// # Safety
 /// Command is a terminated native highlight command; callbacks follow native reentrancy rules.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_do_highlight(
     line: *const u8,
     force: bool,
@@ -2117,7 +2088,6 @@ pub unsafe extern "C" fn reovim_do_highlight(
 // Support initializer is deliberately excluded from the original-function count.
 /// # Safety
 /// Host references writable native normal-color state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_restore_cterm_colors(host: *const GroupHost) {
     unsafe {
         restore_terminal_colors(&*host);

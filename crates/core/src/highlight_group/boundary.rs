@@ -11,7 +11,6 @@ pub struct BoundaryHost {
 }
 /// # Safety
 /// Host owns the Native group array, name map and arena, with no live consumers.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_group_free_highlight(host: *const BoundaryHost) {
     unsafe {
         let h = &*host;
@@ -24,7 +23,6 @@ pub unsafe extern "C" fn reovim_group_free_highlight(host: *const BoundaryHost) 
 }
 /// # Safety
 /// Expand and host obey the existing completion contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_group_get_highlight_name(
     expand: *mut c_void,
     index: i32,
@@ -34,7 +32,6 @@ pub unsafe extern "C" fn reovim_group_get_highlight_name(
 }
 /// # Safety
 /// Name is Native NUL-terminated text and the group host is live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_group_highlight_exists(
     name: *const u8,
     host: *const BoundaryHost,
@@ -43,7 +40,6 @@ pub unsafe extern "C" fn reovim_group_highlight_exists(
 }
 /// # Safety
 /// Index is a valid zero-based Native highlight table slot.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_group_highlight_group_name(
     index: i32,
     host: *const BoundaryHost,
@@ -52,7 +48,6 @@ pub unsafe extern "C" fn reovim_group_highlight_group_name(
 }
 /// # Safety
 /// Index is a valid zero-based Native highlight table slot.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_group_highlight_link_id(
     index: i32,
     host: *const BoundaryHost,
@@ -61,7 +56,6 @@ pub unsafe extern "C" fn reovim_group_highlight_link_id(
 }
 /// # Safety
 /// Count follows the Native list pacing range; host services obey message lifetimes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_group_highlight_list_two(
     count: i32,
     id: i32,
@@ -92,19 +86,16 @@ pub unsafe extern "C" fn reovim_group_highlight_list_two(
 }
 /// # Safety
 /// Group array is live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_group_highlight_num_groups(host: *const BoundaryHost) -> i32 {
     unsafe { (*(*(*host).groups).groups).len }
 }
 /// # Safety
 /// Current window and namespace/group services obey their Native lifetimes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_group_syn_get_final_id(id: i32, host: *const BoundaryHost) -> i32 {
     unsafe { current_final_id(&*(*host).groups, id) }
 }
 /// # Safety
 /// ID names a valid Native group.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_group_syn_id2attr(id: i32, host: *const BoundaryHost) -> i32 {
     unsafe {
         let mut optional = false;
@@ -113,7 +104,6 @@ pub unsafe extern "C" fn reovim_group_syn_id2attr(id: i32, host: *const Boundary
 }
 /// # Safety
 /// Host points to a live Native group array; result is borrowed storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_group_syn_id2name(id: i32, host: *const BoundaryHost) -> *mut u8 {
     unsafe {
         let h = &*(*host).groups;
@@ -126,7 +116,6 @@ pub unsafe extern "C" fn reovim_group_syn_id2name(id: i32, host: *const Boundary
 }
 /// # Safety
 /// Command list and Native command execution services remain live through callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_group_syn_init_cmdline_highlight(
     reset: bool,
     init: bool,
@@ -143,7 +132,6 @@ pub unsafe extern "C" fn reovim_group_syn_init_cmdline_highlight(
 }
 /// # Safety
 /// Name is Native NUL-terminated text and namespace callbacks obey Native lifetimes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_group_syn_name2attr(
     name: *const u8,
     host: *const BoundaryHost,
@@ -159,7 +147,6 @@ pub unsafe extern "C" fn reovim_group_syn_name2attr(
 }
 /// # Safety
 /// Name is Native NUL-terminated text; @ lookup can add parent groups.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_group_syn_name2id(
     name: *const u8,
     host: *const BoundaryHost,

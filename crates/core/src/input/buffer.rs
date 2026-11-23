@@ -538,7 +538,7 @@ macro_rules! export {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $h:ident, $body:block) => {
         /// # Safety
         /// Native buffers, ownership and arguments satisfy the original getchar contract.
-        #[unsafe(no_mangle)]
+        #[allow(non_snake_case)]
         pub unsafe extern "C" fn $name($($arg:$typ,)* host:*const BufferHost) -> $ret {
             unsafe { let $h = &*host; $body }
         }
@@ -1730,3 +1730,6 @@ pub(crate) unsafe fn ungetchars(length: i32) {
 pub(crate) unsafe fn vgetc() -> i32 {
     unsafe { reovim_vgetc(crate::host_tables::input_buffer()) }
 }
+
+#[path = "getchar_retired.rs"]
+pub mod retired;

@@ -1,4 +1,7 @@
 //! Encoding names, case conversion, and byte-cluster navigation share C-owned state.
+#[path = "mbyte_retired.rs"]
+pub mod retired;
+
 use super::*;
 use crate::{grapheme, unicode, utf8};
 unsafe extern "C" {
@@ -118,7 +121,6 @@ macro_rules! export {
     ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed host state and arguments satisfy the corresponding pinned C contract.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $symbol($($arg: $ty,)* host: *const MbyteHost) -> $ret {
             unsafe { $kernel(&*host, $($arg),*) }
         }
@@ -1128,7 +1130,6 @@ export!(reovim_mb_isupper,uppercase,(character:i32)->bool);
 export!(reovim_mb_isalpha,alphabetic,(character:i32)->bool);
 /// # Safety
 /// The comparator's two slots address nonempty lists with numeric first items.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_tv_nr_compare(left: *const c_void, right: *const c_void) -> i32 {
     unsafe {
         let a = (*(**left.cast::<*const List>()).first).value.data.number;
@@ -1299,7 +1300,6 @@ pub(crate) unsafe fn utf8_to_utf16(input: *const u8, length: i32, output: *mut *
 }
 /// # Safety
 /// Both strings and native comparison/decomposition callbacks are valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mb_strcmp_ic(
     ignore_case: bool,
     left: *const u8,

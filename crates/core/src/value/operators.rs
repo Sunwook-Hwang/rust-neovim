@@ -1,4 +1,6 @@
 //! Operators (ops.c).
+#[path = "operators_retired.rs"]
+pub mod retired;
 use crate::value::mbyte::Position;
 use core::ffi::c_void;
 use core::ptr;
@@ -282,7 +284,6 @@ macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C-unwind" fn $symbol($($arg:$ty,)*host:*const OpsHost) -> $ret {
             unsafe { $kernel(&*host,$($arg),*) }
         }
@@ -472,7 +473,6 @@ unsafe fn get_vts(vts_array: *const i32, index: i32) -> i32 {
 }
 /// # Safety
 /// "vts_array" is a 'vartabstop' array with its length in element 0.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_get_vts(
     vts_array: *const i32,
     index: i32,
@@ -505,7 +505,6 @@ unsafe fn get_vts_sum(vts_array: *const i32, index: i32) -> i32 {
 }
 /// # Safety
 /// "vts_array" is a 'vartabstop' array with its length in element 0.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_get_vts_sum(
     vts_array: *const i32,
     index: i32,

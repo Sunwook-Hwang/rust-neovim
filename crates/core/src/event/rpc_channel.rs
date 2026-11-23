@@ -112,11 +112,11 @@ pub struct Host {
     pub strerror: unsafe extern "C" fn(i32) -> *const u8,
     pub epipe: i32,
 }
-unsafe extern "C" {
-    static reovim_rpc_channel_host: Host;
-}
+#[path = "rpc_channel_retired.rs"]
+pub mod retired;
+
 pub(crate) unsafe fn native_host() -> &'static Host {
-    unsafe { &reovim_rpc_channel_host }
+    &retired::reovim_rpc_channel_host
 }
 unsafe fn state(ch: Channel, h: &Host) -> *mut State {
     unsafe { ch.byte_add(h.rpc).cast() }
@@ -1047,7 +1047,7 @@ unsafe extern "C" fn flush_native(buffer: *mut packer::Buffer) {
 macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Native channel state/layout, borrowed frame lifetime and queued callback ownership match the host.
- #[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
+ pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
 }}
 export!(reovim_rpc_channel_rpc_init,init,()->());
 export!(reovim_rpc_channel_rpc_start,start,(ch:Channel)->());

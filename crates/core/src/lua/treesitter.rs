@@ -134,13 +134,11 @@ unsafe extern "C" {
 }
 /// # Safety
 /// Lua stack slot is node userdata with the original treesitter_node metatable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_node_check(state: *mut State, index: i32) -> Node {
     unsafe { *luaL_checkudata(state, index, c"treesitter_node".as_ptr().cast()).cast::<Node>() }
 }
 /// # Safety
 /// Result is writable and state/index identify a Native node userdata slot.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_node_check_opt(
     state: *mut State,
     index: i32,
@@ -158,7 +156,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_node_check_opt(
 }
 /// # Safety
 /// The source userdata environment holds a tree reference for the borrowed node.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_push_node(state: *mut State, node: Node, index: i32) {
     unsafe {
         debug_assert!(!(-20..=0).contains(&index));
@@ -178,7 +175,6 @@ macro_rules! binding {
     ($name:ident,($state:ident),$body:block) => {
         /// # Safety
         /// Lua stack arguments follow the original Tree-sitter node binding contract.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C-unwind" fn $name($state: *mut State) -> i32 {
             unsafe { $body }
         }
@@ -520,7 +516,6 @@ struct Edit {
 }
 /// # Safety
 /// Tree ownership transfers to a Native Lua userdata with the original metatable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_push_tree(state: *mut State, tree: *const c_void) {
     unsafe {
         if tree.is_null() {
@@ -602,7 +597,6 @@ binding!(reovim_ts_tree_edit, (s), {
 });
 /// # Safety
 /// Ranges is readable for length records; output tables use the Native Lua layout.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_push_ranges(
     state: *mut State,
     ranges: *const Range,
@@ -649,7 +643,6 @@ binding!(reovim_ts_tree_get_ranges, (s), {
 });
 /// # Safety
 /// Stack slot must be an initialized Native parser userdata.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_parser_check(
     state: *mut State,
     index: i32,
@@ -682,7 +675,6 @@ binding!(reovim_ts_parser_get_ranges, (s), {
 });
 /// # Safety
 /// Lua numeric argument is checked before conversion is used as a range coordinate.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_check_uint32(state: *mut State, index: i32) -> u32 {
     unsafe {
         let value = luaL_checknumber(state, index);
@@ -695,7 +687,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_check_uint32(state: *mut State, index:
 }
 /// # Safety
 /// State has an active protected Lua frame to receive the range error.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_range_error(state: *mut State) {
     unsafe {
         luaL_error(
@@ -708,7 +699,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_range_error(state: *mut State) {
 }
 /// # Safety
 /// Range is writable; current Lua slot contains a range table or node userdata.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_range_from_lua(state: *mut State, range: *mut Range) {
     unsafe {
         if lua_type(state, -1) == TABLE {
@@ -803,7 +793,6 @@ struct Capture {
 }
 /// # Safety
 /// Logger payload uses the Native options layout if a callback is installed.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_logger_gc(logger: Logger) {
     unsafe {
         if logger.callback.is_none() {
@@ -816,7 +805,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_logger_gc(logger: Logger) {
 }
 /// # Safety
 /// Parser logger owns a valid Native options payload and active Lua state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_logger_callback(
     payload: *mut c_void,
     kind: i32,
@@ -901,7 +889,6 @@ unsafe fn checked_pointer(
 }
 /// # Safety
 /// Lua slot holds query userdata with a live query pointer.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_query_check(
     state: *mut State,
     index: i32,
@@ -917,7 +904,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_query_check(
 }
 /// # Safety
 /// Lua slot holds cursor userdata with a live query cursor pointer.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_querycursor_check(
     state: *mut State,
     index: i32,
@@ -1016,7 +1002,6 @@ binding!(reovim_ts_querymatch_captures, (s), {
 });
 /// # Safety
 /// Match captures borrow Native query-cursor storage and the source fenv holds its tree.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_push_querymatch(
     state: *mut State,
     matched: *const QueryMatch,
@@ -1116,17 +1101,16 @@ binding!(reovim_ts_query_inspect, (s), {
 
 #[repr(C)]
 pub struct InputHost {
-    line_count: usize,
-    binary: usize,
-    fixed_eol: usize,
-    eol: usize,
-    no_eol_line: usize,
-    line: unsafe extern "C" fn(*mut c_void, i32) -> *mut u8,
-    line_length: unsafe extern "C" fn(*mut c_void, i32) -> i32,
+    pub(super) line_count: usize,
+    pub(super) binary: usize,
+    pub(super) fixed_eol: usize,
+    pub(super) eol: usize,
+    pub(super) no_eol_line: usize,
+    pub(super) line: unsafe extern "C" fn(*mut c_void, i32) -> *mut u8,
+    pub(super) line_length: unsafe extern "C" fn(*mut c_void, i32) -> i32,
 }
 /// # Safety
 /// Buffer and 256-byte output belong to Native; offsets are verified against buf_T.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ts_input(
     buffer: *mut c_void,
     position: Point,
@@ -1171,7 +1155,6 @@ pub unsafe extern "C" fn reovim_ts_input(
 }
 /// # Safety
 /// Payload has the two Native parser callback u64 timing fields.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ts_parser_progress(
     payload: *const u64,
     clock: unsafe extern "C" fn() -> u64,
@@ -1187,8 +1170,8 @@ struct Input {
     decode: Option<unsafe extern "C" fn(*const u8, u32, *mut i32) -> u32>,
 }
 #[repr(C)]
-struct ParseState {
-    payload: *mut c_void,
+pub(super) struct ParseState {
+    pub(super) payload: *mut c_void,
     offset: u32,
     error: bool,
 }
@@ -1200,19 +1183,18 @@ struct ParseOptions {
 #[repr(C)]
 pub struct ParserHost {
     #[allow(dead_code)]
-    buffer: unsafe extern "C" fn(i32) -> *mut c_void,
-    read: unsafe extern "C" fn(*mut c_void, u32, Point, *mut u32) -> *const u8,
+    pub(super) buffer: unsafe extern "C" fn(i32) -> *mut c_void,
+    pub(super) read: unsafe extern "C" fn(*mut c_void, u32, Point, *mut u32) -> *const u8,
     #[allow(dead_code)]
-    progress: unsafe extern "C" fn(*mut ParseState) -> bool,
+    pub(super) progress: unsafe extern "C" fn(*mut ParseState) -> bool,
     #[allow(dead_code)]
-    clock: unsafe extern "C" fn() -> u64,
+    pub(super) clock: unsafe extern "C" fn() -> u64,
 }
 unsafe extern "C" fn parser_progress(state: *mut ParseState) -> bool {
     unsafe { reovim_ts_parser_progress((*state).payload.cast(), crate::os_time::reovim_os_hrtime) }
 }
 /// # Safety
 /// Lua parser/tree userdata and buffer callback use the audited Native layouts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(
     state: *mut State,
     host: *const ParserHost,
@@ -1346,7 +1328,6 @@ binding!(reovim_ts_push_querycursor, (s), {
 });
 /// # Safety
 /// Query error discriminant comes from the Tree-sitter API.
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_ts_query_error_kind(kind: i32) -> *const u8 {
     match kind {
         1 => c"Invalid syntax:\n",
@@ -1361,7 +1342,6 @@ pub extern "C" fn reovim_ts_query_error_kind(kind: i32) -> *const u8 {
 }
 /// # Safety
 /// Source is a NUL-terminated query with a valid API error offset; output is writable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ts_query_error_string(
     source: *const u8,
     error_offset: i32,
@@ -1457,6 +1437,9 @@ mod language;
 
 #[path = "treesitter_runtime.rs"]
 mod runtime;
+
+#[path = "treesitter_retired.rs"]
+pub mod retired;
 
 crate::foundations::layout!(
     reovim_final_layout_2,

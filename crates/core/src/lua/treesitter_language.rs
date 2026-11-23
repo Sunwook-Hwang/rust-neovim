@@ -2,20 +2,21 @@
 use super::*;
 #[repr(C)]
 pub struct LanguageHost {
-    contains: unsafe extern "C" fn(*const u8) -> bool,
-    lookup: unsafe extern "C" fn(*const u8) -> *mut c_void,
-    insert: unsafe extern "C" fn(*const u8, *mut c_void),
-    remove: unsafe extern "C" fn(*const u8, *mut *const u8),
-    duplicate: unsafe extern "C" fn(*const u8) -> *mut u8,
-    open: unsafe extern "C" fn(*const u8, *mut c_void) -> i32,
-    symbol: unsafe extern "C" fn(*mut c_void, *const u8, *mut *mut c_void) -> i32,
-    loader_error: unsafe extern "C" fn(*const c_void) -> *const u8,
-    close: unsafe extern "C" fn(*mut c_void),
-    error_buffer: *mut u8,
-    error_capacity: usize,
-    minimum: u32,
-    maximum: u32,
-    wasm_load: unsafe extern "C-unwind" fn(*mut State, *const u8, *const u8) -> *const c_void,
+    pub(super) contains: unsafe extern "C" fn(*const u8) -> bool,
+    pub(super) lookup: unsafe extern "C" fn(*const u8) -> *mut c_void,
+    pub(super) insert: unsafe extern "C" fn(*const u8, *mut c_void),
+    pub(super) remove: unsafe extern "C" fn(*const u8, *mut *const u8),
+    pub(super) duplicate: unsafe extern "C" fn(*const u8) -> *mut u8,
+    pub(super) open: unsafe extern "C" fn(*const u8, *mut c_void) -> i32,
+    pub(super) symbol: unsafe extern "C" fn(*mut c_void, *const u8, *mut *mut c_void) -> i32,
+    pub(super) loader_error: unsafe extern "C" fn(*const c_void) -> *const u8,
+    pub(super) close: unsafe extern "C" fn(*mut c_void),
+    pub(super) error_buffer: *mut u8,
+    pub(super) error_capacity: usize,
+    pub(super) minimum: u32,
+    pub(super) maximum: u32,
+    pub(super) wasm_load:
+        unsafe extern "C-unwind" fn(*mut State, *const u8, *const u8) -> *const c_void,
 }
 #[repr(C, align(16))]
 struct Library {
@@ -38,7 +39,6 @@ unsafe fn copy_error(h: &LanguageHost, library: *const c_void) {
 }
 /// # Safety
 /// Borrowed Lua state and Native map services preserve owned language names.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_has_language(
     state: *mut State,
     host: *const LanguageHost,
@@ -51,7 +51,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_has_language(
 }
 /// # Safety
 /// Host map contains language pointers retained by their loaded library.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_language_check(
     state: *mut State,
     index: i32,
@@ -68,7 +67,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_language_check(
 }
 /// # Safety
 /// Host dynamic library services accept the asserted opaque storage shape.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_language_load_object(
     state: *mut State,
     path: *const u8,
@@ -124,7 +122,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_language_load_object(
 }
 /// # Safety
 /// Arguments are borrowed Lua strings; installed parser stays library-owned.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_add_language(
     state: *mut State,
     wasm: bool,
@@ -168,7 +165,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_add_language(
 }
 /// # Safety
 /// Removal returns the owned Native map key only when the name exists.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_remove_language(
     state: *mut State,
     host: *const LanguageHost,
@@ -188,7 +184,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_remove_language(
 }
 /// # Safety
 /// Version is the pinned Native Tree-sitter ABI constant.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_language_version(state: *mut State, version: i32) -> i32 {
     unsafe {
         lua_pushnumber(state, version as f64);
@@ -216,7 +211,6 @@ unsafe extern "C" {
 }
 /// # Safety
 /// Language metadata and symbol arrays obey the Tree-sitter API lifetime contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_inspect_language(
     state: *mut State,
     host: *const LanguageHost,

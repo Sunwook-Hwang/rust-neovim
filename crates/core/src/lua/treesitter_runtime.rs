@@ -26,29 +26,29 @@ pub struct WasmHost {
 }
 #[repr(C)]
 pub struct Meta {
-    name: *const u8,
-    functions: *const c_void,
+    pub(super) name: *const u8,
+    pub(super) functions: *const c_void,
 }
 #[repr(C)]
 pub struct Registration {
-    name: *const u8,
-    callback: unsafe extern "C-unwind" fn(*mut State) -> i32,
+    pub(super) name: *const u8,
+    pub(super) callback: unsafe extern "C-unwind" fn(*mut State) -> i32,
 }
 #[repr(C)]
 pub struct RuntimeHost {
-    language: *const language::LanguageHost,
-    wasm: *const WasmHost,
-    query_count: *mut u64,
-    error_size: usize,
-    open: Option<unsafe extern "C" fn(*const u8, *const u8) -> *mut c_void>,
-    malloc: unsafe extern "C" fn(usize) -> *mut c_void,
-    calloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
-    realloc: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void,
-    free: unsafe extern "C" fn(*mut c_void),
-    metas: *const Meta,
-    meta_count: usize,
-    registrations: *const Registration,
-    registration_count: usize,
+    pub(super) language: *const language::LanguageHost,
+    pub(super) wasm: *const WasmHost,
+    pub(super) query_count: *mut u64,
+    pub(super) error_size: usize,
+    pub(super) open: Option<unsafe extern "C" fn(*const u8, *const u8) -> *mut c_void>,
+    pub(super) malloc: unsafe extern "C" fn(usize) -> *mut c_void,
+    pub(super) calloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
+    pub(super) realloc: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void,
+    pub(super) free: unsafe extern "C" fn(*mut c_void),
+    pub(super) metas: *const Meta,
+    pub(super) meta_count: usize,
+    pub(super) registrations: *const Registration,
+    pub(super) registration_count: usize,
 }
 unsafe extern "C" {
     fn fseek(file: *mut c_void, offset: core::ffi::c_long, origin: i32) -> i32;
@@ -78,7 +78,6 @@ unsafe extern "C-unwind" {
 }
 /// # Safety
 /// File length output and Native allocation services are valid on this thread.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ts_read_file(
     path: *const u8,
     length: *mut usize,
@@ -103,7 +102,6 @@ pub unsafe extern "C" fn reovim_ts_read_file(
         data.cast()
     }
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_ts_wasm_error_kind(kind: i32) -> *const u8 {
     match kind {
         1 => c"PARSE",
@@ -117,7 +115,6 @@ pub extern "C" fn reovim_ts_wasm_error_kind(kind: i32) -> *const u8 {
 }
 /// # Safety
 /// Host WASM store and Lua state have the Native lifetime; no Rust Drop spans Lua errors.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_load_wasm(
     state: *mut State,
     path: *const u8,
@@ -178,7 +175,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_load_wasm(
 }
 /// # Safety
 /// The state and retained language map satisfy the original add-language contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_add_object(
     state: *mut State,
     host: *const RuntimeHost,
@@ -187,7 +183,7 @@ pub unsafe extern "C-unwind" fn reovim_ts_add_object(
 }
 /// # Safety
 /// WASM registration is exposed only when the Native WASM services are present.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub unsafe extern "C-unwind" fn reovim_ts_add_wasm(
     state: *mut State,
     host: *const RuntimeHost,
@@ -196,7 +192,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_add_wasm(
 }
 /// # Safety
 /// Parser userdata acquires its metatable only after language assignment succeeds.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_push_parser(
     state: *mut State,
     host: *const RuntimeHost,
@@ -239,7 +234,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_push_parser(
 }
 /// # Safety
 /// Query source is retained on the Lua stack throughout parsing and error formatting.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_parse_query(
     state: *mut State,
     host: *const RuntimeHost,
@@ -277,7 +271,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_parse_query(
 }
 /// # Safety
 /// Native metatable registration arrays are terminated Lua function tables.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_build_meta(
     state: *mut State,
     name: *const u8,
@@ -294,7 +287,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_build_meta(
 }
 /// # Safety
 /// Metadata arrays and allocator functions are immutable for this Native library.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_initialize(state: *mut State, host: *const RuntimeHost) {
     unsafe {
         let h = &*host;
@@ -307,7 +299,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_initialize(state: *mut State, host: *c
 }
 /// # Safety
 /// Native registrations stay live and operate on the library table atop the Lua stack.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_register(state: *mut State, host: *const RuntimeHost) {
     unsafe {
         reovim_ts_initialize(state, host);
@@ -321,7 +312,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_register(state: *mut State, host: *con
 }
 /// # Safety
 /// Called with the same shutdown lifetime/order as the original library cleanup.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ts_free(host: *const RuntimeHost) {
     unsafe {
         let h = &*host;
