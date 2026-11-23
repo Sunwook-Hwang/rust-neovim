@@ -384,6 +384,16 @@ unsafe fn nth(_h: &ControlHost, list: *mut List, n: i32, index: *mut i32) -> *mu
     unsafe {
         let mut e = (*list).current;
         let mut i = (*list).index;
+        let distance = n.abs_diff(i);
+        if distance > 1 {
+            if n < i && n.abs_diff(1) < distance {
+                e = (*list).first;
+                i = 1;
+            } else if n > i && n.abs_diff((*list).count) < distance {
+                e = (*list).last;
+                i = (*list).count;
+            }
+        }
         while n < i && i > 1 && !(*e).previous.is_null() {
             i -= 1;
             e = (*e).previous;
