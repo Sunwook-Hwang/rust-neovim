@@ -37,9 +37,6 @@ pub struct Host {
     pub pty_flush: unsafe extern "C" fn(*mut c_void),
     pub pty_teardown: unsafe extern "C" fn(*mut c_void),
     pub tree_kill: unsafe extern "C" fn(i32, i32),
-    pub free_argv: unsafe extern "C" fn(*mut c_void),
-    pub unref: unsafe extern "C" fn(*mut c_void),
-    pub recv_size: unsafe extern "C" fn(*mut c_void, *mut i32) -> i32,
     pub coverage: unsafe extern "C" fn(),
     pub log: unsafe extern "C" fn(*mut c_void, i32),
     pub os_exit: unsafe extern "C" fn(i32),
@@ -53,6 +50,8 @@ pub struct Host {
 }
 unsafe extern "C" {
     static reovim_proc_host: Host;
+    pub(super) fn uv_unref(handle: *mut c_void);
+    pub(super) fn uv_recv_buffer_size(handle: *mut c_void, value: *mut i32) -> i32;
 }
 pub(crate) unsafe fn native_host() -> &'static Host {
     unsafe { &reovim_proc_host }
@@ -94,9 +93,6 @@ crate::foundations::layout!(
         pty_flush,
         pty_teardown,
         tree_kill,
-        free_argv,
-        unref,
-        recv_size,
         coverage,
         log,
         os_exit,

@@ -16,14 +16,6 @@ pub struct Host {
     pub num_bytes: usize,
     pub handle_type: usize,
     pub block_size: usize,
-    pub read_start: unsafe extern "C" fn(
-        *mut c_void,
-        unsafe extern "C" fn(*mut c_void, usize, *mut c_void),
-        unsafe extern "C" fn(*mut c_void, isize, *const c_void),
-    ) -> i32,
-    pub read_stop: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub idle_start: unsafe extern "C" fn(*mut c_void, unsafe extern "C" fn(*mut c_void)) -> i32,
-    pub idle_stop: unsafe extern "C" fn(*mut c_void) -> i32,
     pub fill_buf: unsafe extern "C" fn(*mut c_void, *mut u8, usize),
     pub file_read: unsafe extern "C" fn(*mut c_void, i32, *mut c_void, i64) -> isize,
     pub log_error: unsafe extern "C" fn(*mut c_void, i32),
@@ -32,6 +24,14 @@ pub struct Host {
 }
 unsafe extern "C" {
     static reovim_rstream_host: Host;
+    pub(super) fn uv_read_start(
+        stream: *mut c_void,
+        alloc_cb: unsafe extern "C" fn(*mut c_void, usize, *mut c_void),
+        read_cb: unsafe extern "C" fn(*mut c_void, isize, *const c_void),
+    ) -> i32;
+    pub(super) fn uv_read_stop(stream: *mut c_void) -> i32;
+    pub(super) fn uv_idle_start(idle: *mut c_void, cb: unsafe extern "C" fn(*mut c_void)) -> i32;
+    pub(super) fn uv_idle_stop(idle: *mut c_void) -> i32;
 }
 pub(crate) unsafe fn native_host() -> &'static Host {
     unsafe { &reovim_rstream_host }
@@ -52,10 +52,6 @@ crate::foundations::layout!(
         num_bytes,
         handle_type,
         block_size,
-        read_start,
-        read_stop,
-        idle_start,
-        idle_stop,
         fill_buf,
         file_read,
         log_error,

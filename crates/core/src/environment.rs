@@ -172,7 +172,7 @@ unsafe extern "C" fn reovim_os_copy_fullenv(env: *mut *mut u8, size: usize) {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_free_fullenv(env: *mut *mut u8) {
+pub(crate) unsafe extern "C" fn reovim_os_free_fullenv(env: *mut *mut u8) {
     if env.is_null() {
         return;
     }

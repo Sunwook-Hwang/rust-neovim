@@ -106,7 +106,7 @@ unsafe extern "C" fn reovim_pty_proc_close(p: *mut c_void) {
 unsafe extern "C" fn reovim_pty_proc_teardown(loop_: *mut c_void) {
     unsafe {
         let h = runtime::native_host();
-        (h.signal_stop)(loop_.byte_add(h.children_watcher));
+        runtime::uv_signal_stop(loop_.byte_add(h.children_watcher));
     }
 }
 

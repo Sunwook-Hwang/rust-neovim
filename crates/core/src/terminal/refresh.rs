@@ -213,7 +213,7 @@ unsafe extern "C" fn reovim_terminal_state_change_event(argv: *mut Terminal) {
     }
 }
 #[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn reovim_terminal_set_state(term: Terminal, suspended: bool) {
+pub(crate) unsafe extern "C" fn reovim_terminal_set_state(term: Terminal, suspended: bool) {
     unsafe {
         if reovim_terminal_suspended(term) != suspended {
             let mut argv = [ptr::null_mut(); 10];

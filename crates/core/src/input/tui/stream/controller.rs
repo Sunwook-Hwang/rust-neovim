@@ -54,7 +54,7 @@ pub unsafe extern "C" fn tinput_init(input: Input, loop_: Input, ti: Input) {
         termkey_set_canonflags(tk, termkey_get_canonflags(tk) | 2); // DELBS
         for offset in [h.timer, h.bg_timer] {
             let timer = input.byte_add(offset);
-            (uv.timer_init)(loop_.byte_add(uv.loop_uv), timer);
+            runtime::uv_timer_init(loop_.byte_add(uv.loop_uv), timer);
             write(timer, uv.handle_data, input);
         }
     }
@@ -64,9 +64,8 @@ pub unsafe extern "C" fn tinput_init(input: Input, loop_: Input, ti: Input) {
 pub(crate) unsafe extern "C" fn tinput_destroy(input: Input) {
     unsafe {
         let h = &reovim_tinput_layout;
-        let uv = runtime::native_host();
-        (uv.close)(input.byte_add(h.timer), None);
-        (uv.close)(input.byte_add(h.bg_timer), None);
+        runtime::uv_close(input.byte_add(h.timer), None);
+        runtime::uv_close(input.byte_add(h.bg_timer), None);
         rs::reovim_event_rstream_rstream_may_close(
             input.byte_add(h.stream),
             rstream_host::native_host(),
@@ -92,13 +91,12 @@ pub(crate) unsafe extern "C" fn tinput_start(input: Input) {
 pub(crate) unsafe extern "C" fn tinput_stop(input: Input) {
     unsafe {
         let h = &reovim_tinput_layout;
-        let uv = runtime::native_host();
         rs::reovim_event_rstream_rstream_stop(
             input.byte_add(h.stream),
             rstream_host::native_host(),
         );
-        (uv.timer_stop)(input.byte_add(h.timer));
-        (uv.timer_stop)(input.byte_add(h.bg_timer));
+        runtime::uv_timer_stop(input.byte_add(h.timer));
+        runtime::uv_timer_stop(input.byte_add(h.bg_timer));
     }
 }
 
@@ -108,10 +106,9 @@ unsafe extern "C" fn done_event(_: *mut Input) {
 
 unsafe fn arm_timeout(input: Input, ms: u64) {
     unsafe {
-        let uv = runtime::native_host();
         let timer = input.byte_add(reovim_tinput_layout.timer);
-        (uv.timer_stop)(timer);
-        (uv.timer_start)(timer, timer_cb, ms, 0);
+        runtime::uv_timer_stop(timer);
+        runtime::uv_timer_start(timer, timer_cb, ms, 0);
     }
 }
 

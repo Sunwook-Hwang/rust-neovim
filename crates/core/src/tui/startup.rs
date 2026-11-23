@@ -258,7 +258,7 @@ unsafe extern "C" fn reovim_tui_terminfo_start(tui: Tui) {
         reovim_tui_query_bg_color_noflush(tui);
         let loop_ = tui.byte_add(h.write_loop);
         let handle = tui.byte_add(h.output_handle);
-        (runtime::native_host().loop_init)(loop_);
+        runtime::uv_loop_init(loop_);
         if tty {
             check(c"uv_tty_init", uv_tty_init(loop_, handle, h.stdout_fd, 0));
             #[cfg(not(windows))]

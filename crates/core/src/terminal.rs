@@ -4,7 +4,9 @@ mod keys;
 mod mode;
 mod owner;
 mod refresh;
-pub(crate) use refresh::{reovim_terminal_init, reovim_terminal_teardown};
+pub(crate) use refresh::{
+    reovim_terminal_init, reovim_terminal_set_state, reovim_terminal_teardown,
+};
 mod requests;
 use crate::{
     allocation::xrealloc,
@@ -187,7 +189,11 @@ unsafe extern "C" fn reovim_terminal_on_sync_flush(argv: *mut *mut c_void) {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_terminal_receive(term: Terminal, data: *const u8, len: usize) {
+pub(crate) unsafe extern "C" fn reovim_terminal_receive(
+    term: Terminal,
+    data: *const u8,
+    len: usize,
+) {
     if data.is_null() {
         return;
     }

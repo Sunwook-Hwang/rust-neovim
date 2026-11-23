@@ -1,7 +1,8 @@
 //! Stream initialization and close sequencing share one Rust owner.
 use super::{
     loop_state::{read, write},
-    stream_host::{Host, native_host},
+    runtime,
+    stream_host::{self, Host, native_host},
 };
 use core::{ffi::c_void, ptr};
 type Callback = unsafe extern "C" fn(*mut c_void, *mut c_void);
@@ -21,19 +22,19 @@ pub(crate) unsafe fn init(
         let r = &*h.runtime;
         write(s, h.uvstream, uvstream);
         if fd >= 0 {
-            let kind = (h.guess)(fd);
+            let kind = stream_host::uv_guess_handle(fd);
             write(s, h.fd, fd);
             let uv = s.byte_add(h.uv);
             if kind == h.file_type {
-                (h.idle_init)(loop_.byte_add(r.loop_uv), uv);
+                stream_host::uv_idle_init(loop_.byte_add(r.loop_uv), uv);
                 write(uv, r.handle_data, s);
             } else if h.windows && kind == h.tty_type {
                 (h.tty_init)(loop_.byte_add(r.loop_uv), s, fd);
                 write(s, h.uvstream, uv);
             } else {
                 assert!(kind == h.pipe_type || kind == h.tty_type);
-                (h.pipe_init)(loop_.byte_add(r.loop_uv), uv, 0);
-                (h.pipe_open)(uv, fd);
+                stream_host::uv_pipe_init(loop_.byte_add(r.loop_uv), uv, 0);
+                stream_host::uv_pipe_open(uv, fd);
                 write(s, h.uvstream, uv);
             }
         }
@@ -65,7 +66,7 @@ pub(crate) unsafe fn may_close(s: *mut c_void, h: &Host) {
         }
         (h.log_closing)(s);
         write(s, h.closed, true);
-        if h.windows && (h.guess)(read(s, h.fd)) == h.tty_type {
+        if h.windows && stream_host::uv_guess_handle(read(s, h.fd)) == h.tty_type {
             (h.tty_restore)(s);
         }
         if read::<usize>(s, h.pending_reqs) == 0 {
@@ -75,14 +76,13 @@ pub(crate) unsafe fn may_close(s: *mut c_void, h: &Host) {
 }
 pub(crate) unsafe fn close_handle(s: *mut c_void, h: &Host) {
     unsafe {
-        let r = &*h.runtime;
         let uv = read::<*mut c_void>(s, h.uvstream);
         let handle = if uv.is_null() {
             s.byte_add(h.uv)
         } else {
-            let size = (h.queue_size)(uv);
+            let size = stream_host::uv_stream_get_write_queue_size(uv);
             if size > 0 {
-                (h.log_unwritten)(s, (h.queue_size)(uv));
+                (h.log_unwritten)(s, stream_host::uv_stream_get_write_queue_size(uv));
             }
             uv
         };
@@ -99,8 +99,8 @@ pub(crate) unsafe fn close_handle(s: *mut c_void, h: &Host) {
                 read::<usize>(s, h.pending_reqs).wrapping_sub(1),
             );
         }
-        if (r.is_closing)(handle) == 0 {
-            (r.close)(handle, Some(close_native));
+        if runtime::uv_is_closing(handle) == 0 {
+            runtime::uv_close(handle, Some(close_native));
         }
     }
 }
@@ -136,13 +136,13 @@ pub unsafe extern "C" fn reovim_event_stream_set_blocking(
     unsafe {
         let h = &*h;
         let r = &*h.runtime;
-        (r.loop_init)(loop_);
-        (h.pipe_init)(loop_, pipe, 0);
-        (h.pipe_open)(pipe, fd);
-        let result = (h.set_blocking)(pipe, i32::from(blocking));
-        (r.close)(pipe, None);
-        (r.run)(loop_, r.run_nowait);
-        (r.loop_close)(loop_);
+        runtime::uv_loop_init(loop_);
+        stream_host::uv_pipe_init(loop_, pipe, 0);
+        stream_host::uv_pipe_open(pipe, fd);
+        let result = stream_host::uv_stream_set_blocking(pipe, i32::from(blocking));
+        runtime::uv_close(pipe, None);
+        runtime::uv_run(loop_, r.run_nowait);
+        runtime::uv_loop_close(loop_);
         result
     }
 }

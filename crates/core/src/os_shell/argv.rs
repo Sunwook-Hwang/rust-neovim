@@ -100,7 +100,7 @@ pub(super) unsafe extern "C" fn reovim_shell_build_argv(
         out
     }
 }
-pub(super) unsafe extern "C" fn reovim_shell_free_argv(argv: *mut *mut u8) {
+pub(crate) unsafe extern "C" fn reovim_shell_free_argv(argv: *mut *mut u8) {
     unsafe {
         if argv.is_null() {
             return;

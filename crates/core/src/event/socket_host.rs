@@ -22,31 +22,8 @@ pub struct Host {
     pub read_size: usize,
     pub lookup:
         unsafe extern "C" fn(*mut c_void, *const u8, *const u8, bool, *mut *mut c_void) -> i32,
-    pub free_info: unsafe extern "C" fn(*mut c_void),
-    pub tcp_init: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32,
-    pub nodelay: unsafe extern "C" fn(*mut c_void, i32) -> i32,
-    pub tcp_bind: unsafe extern "C" fn(*mut c_void, *const c_void, u32) -> i32,
-    pub pipe_bind: unsafe extern "C" fn(*mut c_void, *const u8, usize, u32) -> i32,
-    pub listen:
-        unsafe extern "C" fn(*mut c_void, i32, unsafe extern "C" fn(*mut c_void, i32)) -> i32,
-    pub accept: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32,
-    pub tcp_connect: unsafe extern "C" fn(
-        *mut c_void,
-        *mut c_void,
-        *const c_void,
-        unsafe extern "C" fn(*mut c_void, i32),
-    ) -> i32,
-    pub pipe_connect: unsafe extern "C" fn(
-        *mut c_void,
-        *mut c_void,
-        *const u8,
-        unsafe extern "C" fn(*mut c_void, i32),
-    ),
     pub get_port: unsafe extern "C" fn(*mut c_void) -> u16,
     pub digits: unsafe extern "C" fn(*mut *mut u8, *mut i64) -> bool,
-    pub remove: unsafe extern "C" fn(*const u8) -> i32,
-    pub path_tail: unsafe extern "C" fn(*const u8) -> *mut u8,
-    pub path_exists: unsafe extern "C" fn(*const u8) -> bool,
     pub translate: unsafe extern "C" fn(*const u8) -> *const u8,
     pub log: unsafe extern "C" fn(i32, *const u8, i32),
     pub alive_scratch: unsafe extern "C" fn(*mut c_void, *const u8) -> bool,
@@ -59,6 +36,34 @@ pub struct Host {
 }
 unsafe extern "C" {
     static reovim_socket_host: Host;
+    pub(super) fn uv_freeaddrinfo(ai: *mut c_void);
+    pub(super) fn uv_tcp_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
+    pub(super) fn uv_tcp_nodelay(handle: *mut c_void, enable: i32) -> i32;
+    pub(super) fn uv_tcp_bind(handle: *mut c_void, addr: *const c_void, flags: u32) -> i32;
+    pub(super) fn uv_pipe_bind2(
+        handle: *mut c_void,
+        name: *const u8,
+        namelen: usize,
+        flags: u32,
+    ) -> i32;
+    pub(super) fn uv_listen(
+        stream: *mut c_void,
+        backlog: i32,
+        cb: unsafe extern "C" fn(*mut c_void, i32),
+    ) -> i32;
+    pub(super) fn uv_accept(server: *mut c_void, client: *mut c_void) -> i32;
+    pub(super) fn uv_tcp_connect(
+        req: *mut c_void,
+        handle: *mut c_void,
+        addr: *const c_void,
+        cb: unsafe extern "C" fn(*mut c_void, i32),
+    ) -> i32;
+    pub(super) fn uv_pipe_connect(
+        req: *mut c_void,
+        handle: *mut c_void,
+        name: *const u8,
+        cb: unsafe extern "C" fn(*mut c_void, i32),
+    );
 }
 pub(crate) unsafe fn native_host() -> &'static Host {
     unsafe { &reovim_socket_host }
@@ -84,20 +89,8 @@ crate::foundations::layout!(
         request_handle,
         read_size,
         lookup,
-        free_info,
-        tcp_init,
-        nodelay,
-        tcp_bind,
-        pipe_bind,
-        listen,
-        accept,
-        tcp_connect,
-        pipe_connect,
         get_port,
         digits,
-        remove,
-        path_tail,
-        path_exists,
         translate,
         log,
         alive_scratch,

@@ -1,7 +1,12 @@
 //! RPC server lifecycle and address-list ownership.
-use super::{socket, socket_host};
+use super::{channel, socket, socket_host};
 use crate::{
     allocation::{AllocationHost, reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xstrdup},
+    environment::{
+        access::{os_getenv, os_unsetenv, reovim_os_env_exists},
+        identity::os_get_pid,
+        stdpaths::get_appname,
+    },
     garray::{ArrayHost, GArray, reovim_ga_clear, reovim_ga_grow, reovim_ga_init},
 };
 use core::{ffi::c_void, mem, ptr};
@@ -17,16 +22,10 @@ pub struct Host {
     pub address_size: usize,
     pub name: *const u8,
     pub test_log: *const u8,
-    pub env_exists: unsafe extern "C" fn(*const u8, bool) -> bool,
-    pub getenv: unsafe extern "C" fn(*const u8) -> *mut u8,
-    pub unsetenv: unsafe extern "C" fn(*const u8) -> i32,
-    pub appname: unsafe extern "C" fn(bool) -> *const u8,
     pub runtime_dir: unsafe extern "C" fn() -> *mut u8,
-    pub pid: unsafe extern "C" fn() -> i64,
     pub fix_name: unsafe extern "C" fn(*const u8) -> *mut u8,
     pub get_primary: unsafe extern "C" fn() -> *const u8,
     pub set_primary: unsafe extern "C" fn(*const u8),
-    pub from_connection: unsafe extern "C" fn(*mut c_void),
     pub log: unsafe extern "C" fn(i32, *const u8, i32),
     pub init_error: unsafe extern "C" fn(bool, i32, *const u8),
     pub windows: bool,
@@ -118,7 +117,7 @@ unsafe fn new_address(name: *const u8, h: &Host) -> *mut u8 {
         } else {
             (h.runtime_dir)()
         };
-        (h.appname)(true);
+        get_appname(true);
         if h.windows {
             append(&mut out, &mut used, b"\\\\.\\pipe\\");
         } else {
@@ -131,7 +130,7 @@ unsafe fn new_address(name: *const u8, h: &Host) -> *mut u8 {
             text(if name.is_null() { h.name } else { name }),
         );
         append(&mut out, &mut used, b".");
-        decimal(&mut out, &mut used, (h.pid)() as u64);
+        decimal(&mut out, &mut used, os_get_pid() as u64);
         append(&mut out, &mut used, b".");
         let count = *h.count;
         *h.count = count.wrapping_add(1);
@@ -169,7 +168,7 @@ unsafe fn connection(w: *mut c_void, result: i32, _data: *mut c_void, h: &Host) 
             (h.log)(3, ptr::null(), result);
             return;
         }
-        (h.from_connection)(w);
+        channel::reovim_channel_from_connection_native(w);
     }
 }
 unsafe extern "C" fn connection_native(w: *mut c_void, result: i32, data: *mut c_void) {
@@ -210,7 +209,9 @@ unsafe fn start(endpoint: *const u8, h: &Host) -> i32 {
                 (h.log)(1, address(w, h), 0);
                 let stream = w.cast::<u8>().add(sh.stream).cast::<*mut c_void>().read();
                 if stream.cast::<u8>().add(sh.handle_type).cast::<i32>().read() == sh.tcp_type {
-                    (sh.free_info)(w.cast::<u8>().add(sh.addrinfo).cast::<*mut c_void>().read());
+                    socket_host::uv_freeaddrinfo(
+                        w.cast::<u8>().add(sh.addrinfo).cast::<*mut c_void>().read(),
+                    );
                 }
                 socket::reovim_event_socket_socket_watcher_close(w, Some(free_native), h.socket);
                 return 2;
@@ -244,9 +245,9 @@ unsafe fn init(mut endpoint: *const u8, h: &Host) -> bool {
         let mut supplied = 1;
         let env = c"NVIM_LISTEN_ADDRESS".as_ptr().cast();
         if endpoint.is_null() || *endpoint == 0 {
-            if (h.env_exists)(env, true) {
+            if reovim_os_env_exists(env, true) {
                 supplied = 0;
-                endpoint = (h.getenv)(env);
+                endpoint = os_getenv(env);
             } else {
                 supplied = -1;
                 endpoint = new_address(ptr::null(), h);
@@ -254,15 +255,15 @@ unsafe fn init(mut endpoint: *const u8, h: &Host) -> bool {
             owned = true;
         }
         let result = start(endpoint, h);
-        if (h.env_exists)(h.test_log, false) {
+        if reovim_os_env_exists(h.test_log, false) {
             (h.log)(5, ptr::null(), 0);
         }
         let ok = result == 0 || supplied == -1;
         if !ok {
             (h.init_error)(supplied == 1, result, endpoint);
         }
-        if (h.env_exists)(env, false) {
-            (h.unsetenv)(env);
+        if reovim_os_env_exists(env, false) {
+            os_unsetenv(env);
         }
         if owned {
             reovim_xfree(endpoint.cast_mut().cast(), h.allocation);
@@ -354,16 +355,10 @@ crate::foundations::layout!(
         address_size,
         name,
         test_log,
-        env_exists,
-        getenv,
-        unsetenv,
-        appname,
         runtime_dir,
-        pid,
         fix_name,
         get_primary,
         set_primary,
-        from_connection,
         log,
         init_error,
         windows

@@ -2,7 +2,7 @@
 use super::{
     loop_state::{read, write},
     multiqueue as q,
-    rstream_host::{Host, native_host},
+    rstream_host::{self, Host, native_host},
     stream,
 };
 use crate::allocation::{reovim_alloc_block, reovim_free_block};
@@ -52,9 +52,9 @@ unsafe fn start_inner(s: *mut c_void, h: &Host) {
         let sh = &*h.stream;
         let uv = read::<*mut c_void>(s, sh.uvstream);
         if uv.is_null() {
-            (h.idle_start)(s.byte_add(sh.uv), idle_native);
+            rstream_host::uv_idle_start(s.byte_add(sh.uv), idle_native);
         } else {
-            (h.read_start)(uv, alloc_native, read_native);
+            rstream_host::uv_read_start(uv, alloc_native, read_native);
         }
     }
 }
@@ -63,9 +63,9 @@ unsafe fn stop_inner(s: *mut c_void, h: &Host) {
         let sh = &*h.stream;
         let uv = read::<*mut c_void>(s, sh.uvstream);
         if uv.is_null() {
-            (h.idle_stop)(s.byte_add(sh.uv));
+            rstream_host::uv_idle_stop(s.byte_add(sh.uv));
         } else {
-            (h.read_stop)(uv);
+            rstream_host::uv_read_stop(uv);
         }
     }
 }
@@ -137,7 +137,7 @@ unsafe fn read_callback(uv: *mut c_void, count: isize, _buf: *const c_void, h: &
                 invoke(s, true, h);
             } else {
                 (h.log_error)(s, count as i32);
-                (h.read_stop)(uv);
+                rstream_host::uv_read_stop(uv);
                 invoke(s, true, h);
             }
             return;
@@ -169,7 +169,7 @@ unsafe fn idle(handle: *mut c_void, h: &Host) {
             read(s, sh.fpos),
         );
         if result <= 0 {
-            (h.idle_stop)(s.byte_add(sh.uv));
+            rstream_host::uv_idle_stop(s.byte_add(sh.uv));
             invoke(s, true, h);
             return;
         }

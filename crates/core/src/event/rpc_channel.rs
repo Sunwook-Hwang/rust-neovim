@@ -1,14 +1,19 @@
 //! RPC channel ownership, request scheduling and transport serialization.
 //! Raw field reads are deliberate: dispatch, queue insertion and UI callbacks may reenter.
 use super::{
+    channel,
     loop_state::{read, write},
-    multiqueue as q, packer, rstream, unpacker, wstream,
+    multiqueue as q, packer, proc, rstream, unpacker, wstream,
 };
 use crate::{
     allocation::{
         AllocationHost, Arena, Block, reovim_alloc_block, reovim_arena_finish,
         reovim_arena_mem_free, reovim_arena_strdup, reovim_free_block, reovim_xcalloc,
         reovim_xfree, reovim_xmalloc, reovim_xrealloc,
+    },
+    api::helpers::{
+        reovim_api_api_clear_error_native, reovim_api_api_free_dict_native,
+        reovim_api_api_free_object_native, reovim_api_copy_dict_native,
     },
     decoration::{
         ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
@@ -92,25 +97,14 @@ pub struct Host {
     pub get_mode: Option<unpacker::Dispatch>,
     pub resize: Option<unpacker::Dispatch>,
     pub paste: Option<unpacker::Dispatch>,
-    pub find: unsafe extern "C" fn(u64) -> Channel,
-    pub incref: unsafe extern "C" fn(Channel),
-    pub decref: unsafe extern "C" fn(Channel),
-    pub close: unsafe extern "C" fn(u64, i32, *mut *const u8) -> bool,
-    pub info_changed: unsafe extern "C" fn(Channel, bool),
-    pub each: unsafe extern "C" fn(unsafe extern "C" fn(Channel, *mut c_void), *mut c_void),
     pub runtime: *const super::runtime::Host,
     pub main_loop: *mut c_void,
     pub blocking: unsafe extern "C" fn() -> bool,
     pub error: unsafe extern "C" fn(*mut Error, i32, *const u8),
-    pub clear_error: unsafe extern "C" fn(*mut Error),
-    pub free_object: unsafe extern "C" fn(Object),
-    pub free_dict: unsafe extern "C" fn(Dict),
-    pub copy_dict: unsafe extern "C" fn(Dict, *mut Arena) -> Dict,
     pub raw_line: unsafe extern "C" fn(*mut unpacker::GridEvent),
     pub flush_ui: unsafe extern "C" fn(*mut c_void),
     pub disconnect_ui: unsafe extern "C" fn(u64, *mut Error, bool),
     pub restart_ui: unsafe extern "C" fn(),
-    pub exit: unsafe extern "C" fn(i32),
     pub log: unsafe extern "C" fn(i32, *const u8, u64, u32, *const u8),
     pub log_read: unsafe extern "C" fn(u64, usize, *mut c_void),
     pub log_error: unsafe extern "C" fn(i32, *const u8),
@@ -180,7 +174,7 @@ impl Write for Message {
 }
 unsafe fn find(channel_id: u64, h: &Host) -> Channel {
     unsafe {
-        let ch = (h.find)(channel_id);
+        let ch = channel::reovim_channel_find_native(channel_id);
         if ch.is_null() || !read::<bool>(ch, h.is_rpc) || (*state(ch, h)).closed {
             ptr::null_mut()
         } else {
@@ -230,7 +224,7 @@ unsafe fn init(h: &Host) {
 }
 unsafe fn start(ch: Channel, h: &Host) {
     unsafe {
-        (h.incref)(ch);
+        channel::reovim_channel_incref_native(ch);
         write(ch, h.is_rpc, true);
         let rpc = state(ch, h);
         (*rpc).closed = false;
@@ -298,7 +292,7 @@ unsafe fn send_call(
             invalid(err, channel_id, h);
             return EMPTY;
         }
-        (h.incref)(ch);
+        channel::reovim_channel_incref_native(ch);
         let rpc = state(ch, h);
         // Zero denotes a notification on the wire, never a synchronous request.
         let request = (*rpc).next_request.max(1);
@@ -345,7 +339,7 @@ unsafe fn send_call(
         (*stack).size -= 1;
         if !frame.returned {
             invalid(err, channel_id, h);
-            (h.decref)(ch);
+            channel::reovim_channel_decref_native(ch);
             return EMPTY;
         }
         if frame.errored {
@@ -368,7 +362,7 @@ unsafe fn send_call(
             reovim_arena_mem_free(frame.memory, h.allocation);
             frame.memory = ptr::null_mut();
         }
-        (h.decref)(ch);
+        channel::reovim_channel_decref_native(ch);
         *memory = frame.memory;
         if frame.errored { EMPTY } else { frame.result }
     }
@@ -382,7 +376,7 @@ unsafe fn receive(
     h: &Host,
 ) -> usize {
     unsafe {
-        (h.incref)(ch);
+        channel::reovim_channel_incref_native(ch);
         let mut consumed = 0;
         (h.log_read)(id(ch, h), count, stream);
         if count > 0 {
@@ -399,7 +393,7 @@ unsafe fn receive(
             let _ = write!(msg, "ch {} was closed by the peer", id(ch, h));
             close_error(ch, msg.bytes.as_ptr(), 2, h);
         }
-        (h.decref)(ch);
+        channel::reovim_channel_decref_native(ch);
         consumed
     }
 }
@@ -496,7 +490,7 @@ unsafe fn parse(ch: Channel, h: &Host) {
         }
         if (*p).state < 0 {
             close_error(ch, (*p).unpack_error.message, 2, h);
-            (h.clear_error)(ptr::addr_of_mut!((*p).unpack_error));
+            reovim_api_api_clear_error_native(ptr::addr_of_mut!((*p).unpack_error));
         }
     }
 }
@@ -518,7 +512,7 @@ unsafe fn handle(ch: Channel, p: *mut unpacker::Unpacker, args: Array, h: &Host)
                 (*p).unpack_error.message,
                 h,
             );
-            (h.clear_error)(ptr::addr_of_mut!((*p).unpack_error));
+            reovim_api_api_clear_error_native(ptr::addr_of_mut!((*p).unpack_error));
             reovim_arena_mem_free(
                 reovim_arena_finish(ptr::addr_of_mut!((*p).arena), h.allocation),
                 h.allocation,
@@ -535,7 +529,7 @@ unsafe fn handle(ch: Channel, p: *mut unpacker::Unpacker, args: Array, h: &Host)
             arena: ptr::read(ptr::addr_of!((*p).arena)),
         });
         (*p).arena = arena();
-        (h.incref)(ch);
+        channel::reovim_channel_incref_native(ch);
         if (*p).handler.fast {
             if same((*p).handler.function, h.get_mode) && !(h.blocking)() {
                 enqueue(
@@ -601,16 +595,16 @@ unsafe fn request_event(argv: *mut *mut c_void, h: &Host) {
                 );
             }
             if handler.allocated {
-                (h.free_object)(result);
+                reovim_api_api_free_object_native(result);
             }
         }
         reovim_arena_mem_free(
             reovim_arena_finish(ptr::addr_of_mut!((*e).arena), h.allocation),
             h.allocation,
         );
-        (h.decref)(ch);
+        channel::reovim_channel_decref_native(ch);
         reovim_xfree(e.cast(), h.allocation);
-        (h.clear_error)(&mut err);
+        reovim_api_api_clear_error_native(&mut err);
     }
 }
 unsafe fn write_raw(channel_id: u64, buffer: *mut wstream::Buffer, h: &Host) -> bool {
@@ -631,7 +625,7 @@ unsafe fn channel_write(ch: Channel, buffer: *mut wstream::Buffer, h: &Host) -> 
             return false;
         }
         let err = if read::<i32>(ch, h.streamtype) == 4 {
-            (h.incref)(ch);
+            channel::reovim_channel_incref_native(ch);
             let events = read::<*mut q::Queue>(ch, h.channel_events);
             if events.is_null() {
                 let mut argv = [ch, buffer.cast()];
@@ -674,7 +668,7 @@ unsafe fn internal_read(argv: *mut *mut c_void, h: &Host) {
                 h,
             );
         }
-        (h.decref)(ch);
+        channel::reovim_channel_decref_native(ch);
         wstream::reovim_event_wstream_wstream_release_wbuffer(buffer, h.wstream);
     }
 }
@@ -691,7 +685,7 @@ unsafe fn send_error(
         (h.error)(&mut err, 0, message);
         let mut result = EMPTY;
         serialize_response(ch, handler, kind, request, &mut err, &mut result, h);
-        (h.clear_error)(&mut err);
+        reovim_api_api_clear_error_native(&mut err);
     }
 }
 struct Broadcast {
@@ -739,7 +733,7 @@ unsafe fn broadcast(name: *const u8, args: Array, h: &Host) {
             host: h,
         };
         list.items = list.inline.as_mut_ptr();
-        (h.each)(collect, ptr::addr_of_mut!(list).cast());
+        channel::reovim_channel_each_native(collect, ptr::addr_of_mut!(list).cast());
         if list.size > 0 {
             serialize_request(list.items, list.size, 0, name, args, h);
         }
@@ -762,7 +756,7 @@ unsafe fn close_event(argv: *mut *mut c_void, h: &Host) {
     unsafe {
         let ch = *argv;
         assert!(!ch.is_null());
-        (h.decref)(ch);
+        channel::reovim_channel_decref_native(ch);
         (h.disconnect_ui)(id(ch, h), ptr::null_mut(), false);
         if *h.ui_channel != 0 && id(ch, h) == *h.ui_channel {
             (h.restart_ui)();
@@ -771,9 +765,9 @@ unsafe fn close_event(argv: *mut *mut c_void, h: &Host) {
             {
                 return;
             }
-            (h.exit)(0);
+            proc::exit_on_closed_native(0);
         } else if read::<i32>(ch, h.streamtype) == 2 && !read::<bool>(ch, h.detach) {
-            (h.exit)(0);
+            proc::exit_on_closed_native(0);
         }
     }
 }
@@ -783,7 +777,7 @@ unsafe fn free(ch: Channel, h: &Host) {
         unpacker::reovim_unpacker_teardown((*rpc).unpacker, h.unpacker);
         reovim_xfree((*rpc).unpacker.cast(), h.allocation);
         reovim_xfree((*rpc).frames.items.cast(), h.allocation);
-        (h.free_dict)((*rpc).info);
+        reovim_api_api_free_dict_native((*rpc).info);
     }
 }
 unsafe fn close_error(ch: Channel, message: *const u8, level: i32, h: &Host) {
@@ -814,7 +808,7 @@ unsafe fn close_error(ch: Channel, message: *const u8, level: i32, h: &Host) {
             };
             (*frame).memory = reovim_arena_finish(arena, h.allocation);
         }
-        (h.close)(id(ch, h), 3, ptr::null_mut());
+        channel::reovim_channel_close_native(id(ch, h), 3, ptr::null_mut());
         (h.log_error)(level, message);
     }
 }
@@ -910,7 +904,7 @@ unsafe fn serialize_response(
         if (*err).kind != -1 && kind == 2 {
             if same(handler.function, h.paste) {
                 (h.paste_error)((*err).message);
-                (h.clear_error)(err);
+                reovim_api_api_clear_error_native(err);
             } else {
                 let mut items = [
                     Object {
@@ -995,7 +989,7 @@ unsafe fn set_info(channel_id: u64, info: Dict, h: &Host) {
             std::process::abort()
         }
         let rpc = state(ch, h);
-        (h.free_dict)((*rpc).info);
+        reovim_api_api_free_dict_native((*rpc).info);
         (*rpc).info = info;
         let p = get_info(ch, c"type".as_ptr().cast(), h);
         (*rpc).client = if p.is_null() {
@@ -1011,11 +1005,11 @@ unsafe fn set_info(channel_id: u64, info: Dict, h: &Host) {
                 _ => -1,
             }
         };
-        (h.info_changed)(ch, false);
+        channel::reovim_channel_info_changed_native(ch, false);
     }
 }
 unsafe fn client_info(ch: Channel, h: &Host) -> Dict {
-    unsafe { (h.copy_dict)((*state(ch, h)).info, ptr::null_mut()) }
+    unsafe { reovim_api_copy_dict_native((*state(ch, h)).info, ptr::null_mut()) }
 }
 unsafe fn free_all(h: &Host) {
     unsafe { q::reovim_multiqueue_free(*h.before_blocking, h.allocation) }
@@ -1146,25 +1140,14 @@ crate::foundations::layout!(
         get_mode,
         resize,
         paste,
-        find,
-        incref,
-        decref,
-        close,
-        info_changed,
-        each,
         runtime,
         main_loop,
         blocking,
         error,
-        clear_error,
-        free_object,
-        free_dict,
-        copy_dict,
         raw_line,
         flush_ui,
         disconnect_ui,
         restart_ui,
-        exit,
         log,
         log_read,
         log_error,

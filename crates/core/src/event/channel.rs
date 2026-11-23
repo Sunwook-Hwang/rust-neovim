@@ -10,11 +10,15 @@ use crate::{
         AllocationHost, Arena, reovim_arena_alloc, reovim_arena_finish, reovim_arena_mem_free,
         reovim_arena_strdup, reovim_xcalloc, reovim_xfree, reovim_xmemdup, reovim_xstrdup,
     },
+    api::converter::reovim_api_object_to_vim_native,
+    autocmd::dispatch::direct::has_event,
     decoration::{
         ApiArray as Array, ApiData, ApiDict, ApiObject as Object, ApiPair, ApiString as String,
     },
     garray::{self, ArrayHost},
     maps::{self, Map},
+    os_shell::reovim_shell_free_argv,
+    terminal::{reovim_terminal_receive, reovim_terminal_set_state},
     value::{
         self, Callback, Dict, List, Payload, Value, ValueHost,
         expression::{
@@ -118,24 +122,18 @@ pub struct Host {
     pub pty_name: unsafe extern "C" fn(*mut c_void) -> *const u8,
     pub pty_resize: unsafe extern "C" fn(*mut c_void, u16, u16),
     pub pty_resume: unsafe extern "C" fn(*mut c_void),
-    pub terminal_receive: unsafe extern "C" fn(*mut c_void, *const u8, usize),
     pub terminal_close: unsafe extern "C" fn(*mut *mut c_void, i32),
     pub terminal_destroy: unsafe extern "C" fn(*mut *mut c_void),
-    pub terminal_state: unsafe extern "C" fn(*mut c_void, bool),
     pub terminal_alloc: unsafe extern "C" fn(*mut c_void, TerminalOptions) -> *mut c_void,
     pub terminal_buf: unsafe extern "C" fn(*mut c_void) -> i32,
     pub free_luaref: unsafe extern "C" fn(i32),
-    pub shell_free: unsafe extern "C" fn(*mut *mut u8),
     pub error: unsafe extern "C" fn(i32, *const u8, u64),
     pub log: unsafe extern "C" fn(i32, i32),
     pub debug_source: unsafe extern "C" fn() -> *const u8,
     pub log_created: unsafe extern "C" fn(u64, *const u8, *const u8),
-    pub object_to_vim: unsafe extern "C" fn(Object, *mut Value, *mut c_void),
     pub json: unsafe extern "C" fn(*mut Value) -> *mut u8,
-    pub has_event: unsafe extern "C" fn(i32) -> bool,
     pub autocmd: unsafe extern "C" fn(i32, *const u8, *const u8, bool, *mut c_void) -> bool,
     pub restart: unsafe extern "C" fn(),
-    pub exit: unsafe extern "C" fn(i32),
 }
 unsafe extern "C" {
     static reovim_channel_host: Host;
@@ -528,7 +526,7 @@ unsafe fn create_event(ch: Channel, source: *const u8, h: &Host) {
             let mut arena = arena();
             let info = info(read(ch, h.id), &mut arena, h);
             let mut tv = value();
-            (h.object_to_vim)(dict(info), &mut tv, ptr::null_mut());
+            reovim_api_object_to_vim_native(dict(info), &mut tv, ptr::null_mut());
             assert_eq!(tv.kind, 5);
             let json = (h.json)(&mut tv);
             (h.log_created)(read(ch, h.id), source, json);
@@ -584,7 +582,7 @@ unsafe fn send(
                         if term.is_null() || read::<bool>(ch, h.internal_closed) {
                             *error = (h.translate)(h.errors[3]);
                         } else {
-                            (h.terminal_receive)(term, data, len);
+                            reovim_terminal_receive(term, data, len);
                             written = len;
                         }
                     }
@@ -649,7 +647,7 @@ unsafe fn output(
     unsafe {
         let term = read::<*mut c_void>(ch, h.term);
         if !term.is_null() {
-            (h.terminal_receive)(term, bytes, count);
+            reovim_terminal_receive(term, bytes, count);
         }
         if eof {
             (*r).eof = true;
@@ -769,7 +767,7 @@ unsafe fn proc_exit(_p: *mut c_void, status: i32, ch: Channel, h: &Host) {
         if !*h.exiting && *h.ui_channel == read::<u64>(ch, h.id) {
             (h.restart)();
             if *h.ui_channel == read::<u64>(ch, h.id) {
-                (h.exit)(status);
+                proc::exit_on_closed_native(status);
             }
         }
         let exited = status >= 0;
@@ -786,7 +784,7 @@ unsafe fn proc_state(_p: *mut c_void, suspended: bool, ch: Channel, h: &Host) {
     unsafe {
         let term = read::<*mut c_void>(ch, h.term);
         if !term.is_null() {
-            (h.terminal_state)(term, suspended);
+            reovim_terminal_set_state(term, suspended);
         }
     }
 }
@@ -935,7 +933,7 @@ unsafe fn term_close(ch: Channel, h: &Host) {
 pub(crate) unsafe fn info_changed(ch: Channel, new: bool, h: &Host) {
     unsafe {
         let event = if new { h.chan_open } else { h.chan_info };
-        if (h.has_event)(event) {
+        if has_event(event) {
             incref(ch, h);
             enqueue(*h.events, info_native, ch, event as isize as *mut c_void, h);
         }
@@ -950,7 +948,7 @@ unsafe fn info_event(argv: *mut *mut c_void, h: &Host) {
         let mut arena = arena();
         let info = info(read(ch, h.id), &mut arena, h);
         let mut tv = value();
-        (h.object_to_vim)(dict(info), &mut tv, ptr::null_mut());
+        reovim_api_object_to_vim_native(dict(info), &mut tv, ptr::null_mut());
         assert_eq!(tv.kind, 5);
         value::reovim_tv_dict_add_dict(h.values, v, c"info".as_ptr().cast(), 4, tv.data.dict);
         value::reovim_tv_dict_set_keys_readonly(h.values, v);
@@ -1178,7 +1176,7 @@ unsafe fn job_start(
         if pty {
             if detach {
                 (h.error)(0, ptr::null(), 0);
-                (h.shell_free)(argv);
+                reovim_shell_free_argv(argv);
                 if !env.is_null() {
                     value::reovim_tv_dict_free(h.values, env);
                 }
@@ -1724,23 +1722,17 @@ crate::foundations::layout!(
         pty_name,
         pty_resize,
         pty_resume,
-        terminal_receive,
         terminal_close,
         terminal_destroy,
-        terminal_state,
         terminal_alloc,
         terminal_buf,
         free_luaref,
-        shell_free,
         error,
         log,
         debug_source,
         log_created,
-        object_to_vim,
         json,
-        has_event,
         autocmd,
-        restart,
-        exit
+        restart
     }
 );

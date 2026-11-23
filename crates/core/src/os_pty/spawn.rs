@@ -174,8 +174,7 @@ unsafe extern "C" fn reovim_set_duplicating_descriptor(fd: i32, pipe: *mut c_voi
             );
             -err
         } else {
-            let stream = &*(*proc_host::native_host().read).stream;
-            let code = (stream.pipe_open)(pipe, copy);
+            let code = crate::event::stream_host::uv_pipe_open(pipe, copy);
             if code == 0 {
                 return 0;
             }
@@ -243,7 +242,7 @@ unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
             reovim_init_termios(h.defaults);
         }
         let loop_ = read::<*mut c_void>(p, ph.loop_);
-        (run.signal_start)(
+        runtime::uv_signal_start(
             loop_.byte_add(run.children_watcher),
             reovim_chld_handler,
             h.reset_signals[0],

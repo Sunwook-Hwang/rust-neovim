@@ -34,34 +34,6 @@ pub struct Host {
     pub signal_close_cb: usize,
     pub signal_events: usize,
     pub signal_number: usize,
-    pub loop_init: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub mutex_init: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub mutex_lock: unsafe extern "C" fn(*mut c_void),
-    pub mutex_unlock: unsafe extern "C" fn(*mut c_void),
-    pub mutex_destroy: unsafe extern "C" fn(*mut c_void),
-    pub async_init:
-        unsafe extern "C" fn(*mut c_void, *mut c_void, unsafe extern "C" fn(*mut c_void)) -> i32,
-    pub async_send: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub signal_init: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32,
-    pub signal_start:
-        unsafe extern "C" fn(*mut c_void, unsafe extern "C" fn(*mut c_void, i32), i32) -> i32,
-    pub signal_stop: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub timer_init: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32,
-    pub timer_start:
-        unsafe extern "C" fn(*mut c_void, unsafe extern "C" fn(*mut c_void), u64, u64) -> i32,
-    pub timer_stop: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub run: unsafe extern "C" fn(*mut c_void, i32) -> i32,
-    pub stop: unsafe extern "C" fn(*mut c_void),
-    pub close: unsafe extern "C" fn(*mut c_void, Option<unsafe extern "C" fn(*mut c_void)>),
-    pub is_closing: unsafe extern "C" fn(*const c_void) -> i32,
-    pub loop_close: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub walk: unsafe extern "C" fn(
-        *mut c_void,
-        unsafe extern "C" fn(*mut c_void, *mut c_void),
-        *mut c_void,
-    ),
-    pub hrtime: unsafe extern "C" fn() -> u64,
-    pub abort: unsafe extern "C" fn() -> !,
     pub report_hang: unsafe extern "C" fn(*mut c_void),
     pub run_once: i32,
     pub run_nowait: i32,
@@ -71,6 +43,42 @@ pub struct Host {
 }
 unsafe extern "C" {
     static reovim_event_runtime_host: Host;
+    pub(crate) fn uv_loop_init(loop_: *mut c_void) -> i32;
+    pub(crate) fn uv_mutex_init(mutex: *mut c_void) -> i32;
+    pub(crate) fn uv_mutex_lock(mutex: *mut c_void);
+    pub(crate) fn uv_mutex_unlock(mutex: *mut c_void);
+    pub(crate) fn uv_mutex_destroy(mutex: *mut c_void);
+    pub(crate) fn uv_async_init(
+        loop_: *mut c_void,
+        handle: *mut c_void,
+        cb: unsafe extern "C" fn(*mut c_void),
+    ) -> i32;
+    pub(crate) fn uv_async_send(handle: *mut c_void) -> i32;
+    pub(crate) fn uv_signal_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
+    pub(crate) fn uv_signal_start(
+        handle: *mut c_void,
+        cb: unsafe extern "C" fn(*mut c_void, i32),
+        signum: i32,
+    ) -> i32;
+    pub(crate) fn uv_signal_stop(handle: *mut c_void) -> i32;
+    pub(crate) fn uv_timer_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
+    pub(crate) fn uv_timer_start(
+        handle: *mut c_void,
+        cb: unsafe extern "C" fn(*mut c_void),
+        timeout: u64,
+        repeat: u64,
+    ) -> i32;
+    pub(crate) fn uv_timer_stop(handle: *mut c_void) -> i32;
+    pub(crate) fn uv_run(loop_: *mut c_void, mode: i32) -> i32;
+    pub(crate) fn uv_stop(loop_: *mut c_void);
+    pub(crate) fn uv_close(handle: *mut c_void, cb: Option<unsafe extern "C" fn(*mut c_void)>);
+    pub(crate) fn uv_is_closing(handle: *const c_void) -> i32;
+    pub(crate) fn uv_loop_close(loop_: *mut c_void) -> i32;
+    pub(crate) fn uv_walk(
+        loop_: *mut c_void,
+        cb: unsafe extern "C" fn(*mut c_void, *mut c_void),
+        arg: *mut c_void,
+    );
 }
 /// The Native descriptor is immutable and static; callbacks do not cache mutable state.
 pub(crate) unsafe fn native_host() -> &'static Host {
@@ -110,27 +118,6 @@ crate::foundations::layout!(
         signal_close_cb,
         signal_events,
         signal_number,
-        loop_init,
-        mutex_init,
-        mutex_lock,
-        mutex_unlock,
-        mutex_destroy,
-        async_init,
-        async_send,
-        signal_init,
-        signal_start,
-        signal_stop,
-        timer_init,
-        timer_start,
-        timer_stop,
-        run,
-        stop,
-        close,
-        is_closing,
-        loop_close,
-        walk,
-        hrtime,
-        abort,
         report_hang,
         run_once,
         run_nowait,

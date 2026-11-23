@@ -116,9 +116,9 @@ pub(crate) unsafe extern "C" fn reovim_tui_start(
         ugrid_init(tui.byte_add(h.grid).cast());
         reovim_tui_terminal_start(tui);
         let timer = tui.byte_add(h.startup_delay_timer);
-        (uv.timer_init)(loop_.byte_add(uv.loop_uv), timer);
+        runtime::uv_timer_init(loop_.byte_add(uv.loop_uv), timer);
         write(timer, uv.handle_data, tui);
-        (uv.timer_start)(timer, reovim_tui_after_startup_cb, 100, 0);
+        runtime::uv_timer_start(timer, reovim_tui_after_startup_cb, 100, 0);
         *tui_p = tui;
         lp::reovim_event_loop_loop_poll_events(loop_, 1, uv);
         *width = read(tui, h.width);
@@ -217,10 +217,10 @@ unsafe extern "C" fn reovim_tui_terminfo_stop(tui: Tui) {
         }
         output::reovim_tui_flush_buf(tui);
         uv_tty_reset_mode();
-        (uv.close)(tui.byte_add(h.output_handle), None);
+        runtime::uv_close(tui.byte_add(h.output_handle), None);
         let loop_ = tui.byte_add(h.write_loop);
-        (uv.run)(loop_, uv.run_default);
-        if (uv.loop_close)(loop_) != 0 {
+        runtime::uv_run(loop_, uv.run_default);
+        if runtime::uv_loop_close(loop_) != 0 {
             std::process::abort();
         }
         reovim_arena_mem_free(
@@ -249,7 +249,7 @@ pub(crate) unsafe extern "C" fn reovim_tui_stop(tui: Tui) {
     unsafe {
         let h = &reovim_tui_life;
         let uv = runtime::native_host();
-        if (uv.is_closing)(tui.byte_add(h.output_handle)) != 0 {
+        if runtime::uv_is_closing(tui.byte_add(h.output_handle)) != 0 {
             crate::logging::log_cstr(
                 4,
                 ptr::null(),
@@ -269,7 +269,7 @@ pub(crate) unsafe extern "C" fn reovim_tui_stop(tui: Tui) {
         reovim_tui_terminfo_disable(tui);
         let loop_: Tui = read(tui, h.loop_);
         let mut remaining = 1000i64;
-        let mut before = (uv.hrtime)();
+        let mut before = crate::os_time::reovim_os_hrtime();
         while !read::<bool>(tui, h.stopped) && !read::<bool>(tui, h.did_eof) {
             let events = read::<*mut q::Queue>(loop_, uv.loop_events);
             if !events.is_null() && !q::reovim_multiqueue_empty(events, uv.allocation) {
@@ -277,7 +277,7 @@ pub(crate) unsafe extern "C" fn reovim_tui_stop(tui: Tui) {
             } else {
                 lp::reovim_event_loop_loop_poll_events(loop_, remaining, uv);
             }
-            let now = (uv.hrtime)();
+            let now = crate::os_time::reovim_os_hrtime();
             remaining -= ((now - before) / 1_000_000) as i64;
             before = now;
             if remaining <= 0 {
@@ -301,7 +301,7 @@ pub(crate) unsafe extern "C" fn reovim_tui_stop(tui: Tui) {
         let sig = tui.byte_add(h.winch_handle);
         watchers::reovim_event_signal_signal_watcher_stop(sig, uv);
         watchers::reovim_event_signal_signal_watcher_close(sig, None, uv);
-        (uv.close)(tui.byte_add(h.startup_delay_timer), None);
+        runtime::uv_close(tui.byte_add(h.startup_delay_timer), None);
     }
 }
 #[unsafe(no_mangle)]

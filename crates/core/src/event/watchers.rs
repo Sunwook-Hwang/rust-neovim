@@ -2,7 +2,7 @@
 use super::{
     loop_state::{read, write},
     multiqueue as q,
-    runtime::{Host, native_host},
+    runtime::{self, Host, native_host},
 };
 use core::{ffi::c_void, ptr};
 pub(crate) type TimeCallback = unsafe extern "C" fn(*mut c_void, *mut c_void);
@@ -33,7 +33,7 @@ unsafe fn dispatch(
 unsafe fn time_init(loop_: *mut c_void, watcher: *mut c_void, data: *mut c_void, h: &Host) {
     unsafe {
         let uv = watcher.byte_add(h.time_uv);
-        (h.timer_init)(loop_.byte_add(h.loop_uv), uv);
+        runtime::uv_timer_init(loop_.byte_add(h.loop_uv), uv);
         write(uv, h.handle_data, watcher);
         write(watcher, h.time_data, data);
         write(
@@ -53,18 +53,18 @@ unsafe fn time_start(
 ) {
     unsafe {
         write(watcher, h.time_cb, Some(callback));
-        (h.timer_start)(watcher.byte_add(h.time_uv), time_native, timeout, repeat);
+        runtime::uv_timer_start(watcher.byte_add(h.time_uv), time_native, timeout, repeat);
     }
 }
 unsafe fn time_stop(watcher: *mut c_void, h: &Host) {
     unsafe {
-        (h.timer_stop)(watcher.byte_add(h.time_uv));
+        runtime::uv_timer_stop(watcher.byte_add(h.time_uv));
     }
 }
 unsafe fn time_close(watcher: *mut c_void, callback: Option<TimeCallback>, h: &Host) {
     unsafe {
         write(watcher, h.time_close_cb, callback);
-        (h.close)(watcher.byte_add(h.time_uv), Some(time_close_native));
+        runtime::uv_close(watcher.byte_add(h.time_uv), Some(time_close_native));
     }
 }
 unsafe fn time_event(argv: *mut *mut c_void, h: &Host) {
@@ -102,7 +102,7 @@ unsafe fn time_close_callback(handle: *mut c_void, h: &Host) {
 unsafe fn signal_init(loop_: *mut c_void, watcher: *mut c_void, data: *mut c_void, h: &Host) {
     unsafe {
         let uv = watcher.byte_add(h.signal_uv);
-        (h.signal_init)(loop_.byte_add(h.loop_uv), uv);
+        runtime::uv_signal_init(loop_.byte_add(h.loop_uv), uv);
         write(uv, h.handle_data, watcher);
         write(watcher, h.signal_data, data);
         write(watcher, h.signal_cb, None::<SignalCallback>);
@@ -116,18 +116,18 @@ unsafe fn signal_init(loop_: *mut c_void, watcher: *mut c_void, data: *mut c_voi
 unsafe fn signal_start(watcher: *mut c_void, callback: SignalCallback, number: i32, h: &Host) {
     unsafe {
         write(watcher, h.signal_cb, Some(callback));
-        (h.signal_start)(watcher.byte_add(h.signal_uv), signal_native, number);
+        runtime::uv_signal_start(watcher.byte_add(h.signal_uv), signal_native, number);
     }
 }
 unsafe fn signal_stop(watcher: *mut c_void, h: &Host) {
     unsafe {
-        (h.signal_stop)(watcher.byte_add(h.signal_uv));
+        runtime::uv_signal_stop(watcher.byte_add(h.signal_uv));
     }
 }
 unsafe fn signal_close(watcher: *mut c_void, callback: Option<TimeCallback>, h: &Host) {
     unsafe {
         write(watcher, h.signal_close_cb, callback);
-        (h.close)(watcher.byte_add(h.signal_uv), Some(signal_close_native));
+        runtime::uv_close(watcher.byte_add(h.signal_uv), Some(signal_close_native));
     }
 }
 unsafe fn signal_event(argv: *mut *mut c_void, h: &Host) {
