@@ -1213,6 +1213,14 @@ evaluation!(eval_lit_string, reovim_eval_lit_string, (e: *const EvaluatorHost, a
         let string = (e.expression.string_alloc)((p.offset_from(*arg) - reduce) as usize);
         (*ret).kind = STRING;
         (*ret).data.string = string;
+        if reduce == if interpolate { -1 } else { 0 } {
+            let start = (*arg).add(off);
+            let len = p.offset_from(start) as usize;
+            ptr::copy_nonoverlapping(start, string, len);
+            *string.add(len) = 0;
+            *arg = p.add(off);
+            return 1;
+        }
         let mut dest = string;
         p = (*arg).add(off);
         while *p != 0 {
