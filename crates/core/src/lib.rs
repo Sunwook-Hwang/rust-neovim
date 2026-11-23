@@ -39,6 +39,7 @@ pub mod render;
 pub mod search;
 pub mod signs;
 pub mod spell;
+mod startup;
 pub mod text;
 pub mod text_unicode;
 pub mod unicode;
