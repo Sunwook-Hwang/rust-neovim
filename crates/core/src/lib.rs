@@ -165,6 +165,7 @@ pub mod drawline;
 pub mod statusline;
 
 pub mod profile;
+mod profile_retired;
 
 pub mod ex_session;
 

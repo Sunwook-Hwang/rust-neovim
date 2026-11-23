@@ -206,6 +206,7 @@ mod tests {
 }
 
 pub mod controller;
+mod retired;
 pub(crate) mod tui;
 
 pub(crate) unsafe fn line_puts(col: i32, s: *const u8, len: i32, attr: i32) -> i32 {

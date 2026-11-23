@@ -10,6 +10,8 @@ use core::{ffi::c_void, ptr};
 pub type State = c_void;
 #[path = "base64.rs"]
 mod base64;
+#[path = "converter_retired.rs"]
+mod converter_retired;
 #[path = "encode.rs"]
 mod encode;
 #[path = "executor.rs"]
