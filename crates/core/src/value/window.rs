@@ -1153,12 +1153,48 @@ pub(crate) struct ApiError {
     message: *mut u8,
 }
 macro_rules! export {
-    ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty) => {
+    ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Borrowed editor objects and value arguments satisfy the pinned C contract.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const WindowHost)->$ret {
-            unsafe { $kernel(&*host,$($arg),*) }
+        pub unsafe extern "C" fn $symbol($($arg: $ty,)* host: *const WindowHost) -> $ret {
+            unsafe { $kernel(&*host, $($arg),*) }
+        }
+    };
+    (internal $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
+        pub(crate) unsafe fn $helper($($arg: $ty,)* host: *const WindowHost) -> $ret {
+            unsafe { $kernel(&*host, $($arg),*) }
+        }
+    };
+    (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Retains Neovim's C window entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            unsafe { $kernel(&reovim_window_host, $($arg),*) }
+        }
+    };
+    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Borrowed editor objects and value arguments satisfy the pinned C contract.
+        pub(crate) unsafe fn $helper($($arg: $ty,)* host: *const WindowHost) -> $ret {
+            unsafe { $kernel(&*host, $($arg),*) }
+        }
+        /// # Safety
+        /// Retains Neovim's C window entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            unsafe { $kernel(&reovim_window_host, $($arg),*) }
+        }
+    };
+    (entry_custom $c_name:literal, $entry:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:block) => {
+        /// # Safety
+        /// Retains Neovim's C window entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            unsafe { $body }
         }
     };
 }
@@ -1413,6 +1449,13 @@ unsafe fn get_framelayout(h: &WindowHost, fr: *mut c_void, l: *mut List, outer: 
 export!(reovim_get_framelayout,get_framelayout,(fr:*mut c_void,l:*mut List,outer:bool)->());
 unsafe extern "C" {
     fn strtol(p: *const u8, end: *mut *mut u8, base: i32) -> core::ffi::c_long;
+    pub(crate) static reovim_window_host: WindowHost;
+    fn qsort(
+        base: *mut c_void,
+        nel: usize,
+        width: usize,
+        compar: unsafe extern "C" fn(*const c_void, *const c_void) -> i32,
+    );
 }
 unsafe fn get_winnr(h: &WindowHost, tp: *mut c_void, arg: *mut Value) -> i32 {
     unsafe {

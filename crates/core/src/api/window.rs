@@ -701,11 +701,42 @@ unsafe fn open_tab(h: &Host, bid: i32, enter: bool, opts: *const TabOptions, e: 
         read(t, w.tab_handle)
     }
 }
-macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Actual Native Host and API values must retain their original ownership/ABI.
- #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name(h:*const Host,$($arg:$ty),*)->$ret{unsafe{$kernel(&*h,$($arg),*)}}
-}}
+#[inline]
+fn tabpage_host() -> Host {
+    Host {
+        helpers: &raw const helpers::reovim_api_helpers_host,
+        windows: &raw const window::reovim_window_host,
+        lua: ptr::null(),
+        screen: ptr::null(),
+        editing: ptr::null(),
+        hl_needs_update: 0,
+        height_bits: [0; 5],
+        // `Dict(tabpage_config)` has a single optional key `after` (1-based optidx 1).
+        after_bit: 1u64 << 1,
+        redraw_valid: 0,
+        redraw_invalid: 0,
+        cmdwin_error: &raw const super::incoming::e_cmdwin,
+    }
+}
+macro_rules! export {
+    ($name:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Actual Native Host and API values must retain their original ownership/ABI.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C-unwind" fn $name(h: *const Host, $($arg: $ty),*) -> $ret {
+            unsafe { $kernel(&*h, $($arg),*) }
+        }
+    };
+    (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Retains Neovim's C tabpage API entry point contract (`C-unwind` for LuaJIT/error unwinding).
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C-unwind" fn $entry($($arg: $ty),*) -> $ret {
+            let h = tabpage_host();
+            unsafe { $kernel(&h, $($arg),*) }
+        }
+    };
+}
 export!(reovim_api_window_get_buf,get_buf,(id:i32,e:*mut Error)->i32);
 export!(reovim_api_window_set_buf,set_buf,(id:i32,bid:i32,e:*mut Error)->());
 export!(reovim_api_window_get_cursor,get_cursor,(id:i32,a:*mut Arena,e:*mut Error)->Array);
@@ -726,15 +757,15 @@ export!(reovim_api_window_close,close,(id:i32,force:bool,e:*mut Error)->());
 export!(reovim_api_window_call,call,(id:i32,fun:i32,e:*mut Error,scratch:*mut c_void)->Object);
 export!(reovim_api_window_set_hl_ns,set_hl_ns,(id:i32,ns:i64,e:*mut Error)->());
 export!(reovim_api_window_text_height,text_height,(id:i32,opts:*const HeightOptions,a:*mut Arena,e:*mut Error)->Dict);
-export!(reovim_api_tabpage_list_wins,list_wins,(id:i32,a:*mut Arena,e:*mut Error)->Array);
-export!(reovim_api_tabpage_get_var,tab_get_var,(id:i32,n:String,a:*mut Arena,e:*mut Error)->Object);
-export!(reovim_api_tabpage_set_var,tab_set_var,(id:i32,n:String,v:Object,e:*mut Error)->());
-export!(reovim_api_tabpage_del_var,tab_del_var,(id:i32,n:String,e:*mut Error)->());
-export!(reovim_api_tabpage_get_win,tab_get_win,(id:i32,e:*mut Error)->i32);
-export!(reovim_api_tabpage_set_win,tab_set_win,(id:i32,wid:i32,e:*mut Error)->());
-export!(reovim_api_tabpage_get_number,tab_number,(id:i32,e:*mut Error)->i64);
-export!(reovim_api_tabpage_is_valid,tab_valid,(id:i32)->bool);
-export!(reovim_api_tabpage_open,open_tab,(bid:i32,enter:bool,opts:*const TabOptions,e:*mut Error)->i32);
+export!(entry "nvim_tabpage_list_wins", entry_nvim_tabpage_list_wins, list_wins, (tabpage: i32, arena: *mut Arena, err: *mut Error) -> Array);
+export!(entry "nvim_tabpage_get_var", entry_nvim_tabpage_get_var, tab_get_var, (tabpage: i32, name: String, arena: *mut Arena, err: *mut Error) -> Object);
+export!(entry "nvim_tabpage_set_var", entry_nvim_tabpage_set_var, tab_set_var, (tabpage: i32, name: String, value: Object, err: *mut Error) -> ());
+export!(entry "nvim_tabpage_del_var", entry_nvim_tabpage_del_var, tab_del_var, (tabpage: i32, name: String, err: *mut Error) -> ());
+export!(entry "nvim_tabpage_get_win", entry_nvim_tabpage_get_win, tab_get_win, (tabpage: i32, err: *mut Error) -> i32);
+export!(entry "nvim_tabpage_set_win", entry_nvim_tabpage_set_win, tab_set_win, (tabpage: i32, win: i32, err: *mut Error) -> ());
+export!(entry "nvim_tabpage_get_number", entry_nvim_tabpage_get_number, tab_number, (tabpage: i32, err: *mut Error) -> i64);
+export!(entry "nvim_tabpage_is_valid", entry_nvim_tabpage_is_valid, tab_valid, (tabpage: i32) -> bool);
+export!(entry "nvim_open_tabpage", entry_nvim_open_tabpage, open_tab, (buf: i32, enter: bool, config: *const TabOptions, err: *mut Error) -> i32);
 
 /// # Safety
 /// `out` holds capacity entries and is null only at zero capacity.

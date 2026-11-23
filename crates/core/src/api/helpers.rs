@@ -1460,12 +1460,32 @@ unsafe fn set_formatted_error(
         (*err).kind = kind;
     }
 }
-macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Host and arguments follow the original Native API's layout and ownership contract.
- #[allow(clippy::too_many_arguments)]
- #[unsafe(no_mangle)]pub unsafe extern "C" fn $name(h:*const Host,$($arg:$ty),*)->$ret{unsafe{$kernel(&*h,$($arg),*)}}
-}}
+macro_rules! export {
+    ($name:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Host and arguments follow the original Native API's layout and ownership contract.
+        #[allow(clippy::too_many_arguments)]
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(h: *const Host, $($arg: $ty),*) -> $ret {
+            unsafe { $kernel(&*h, $($arg),*) }
+        }
+    };
+    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Host and arguments follow the original Native API's layout and ownership contract.
+        #[allow(clippy::too_many_arguments)]
+        pub(crate) unsafe fn $helper(h: *const Host, $($arg: $ty),*) -> $ret {
+            unsafe { $kernel(&*h, $($arg),*) }
+        }
+        /// # Safety
+        /// Retains Neovim's C validation entry point contract.
+        #[allow(clippy::too_many_arguments)]
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            unsafe { $kernel(&reovim_api_helpers_host, $($arg),*) }
+        }
+    };
+}
 export!(reovim_api_try_enter,try_enter,(s:*mut TryState)->());
 export!(reovim_api_try_leave,try_leave,(s:*const TryState,err:*mut Error)->());
 export!(reovim_api_dict_get_value,dict_get,(d:*mut VimDict,key:String,arena:*mut Arena,err:*mut Error)->Object);
@@ -1505,11 +1525,11 @@ export!(reovim_api_api_luarefs_free_dict,luarefs_dict,(d:Dict)->());
 export!(reovim_api_set_mark,mark,(buf:*mut c_void,name:String,line:i64,col:i64,err:*mut Error)->bool);
 export!(reovim_api_get_default_stl_hl,stl,(win:*mut c_void,bar:bool,id:i32)->*const u8);
 export!(reovim_api_api_set_sctx,sctx,(id:u64)->ScriptContext);
-export!(reovim_api_api_err_invalid,invalid,(err:*mut Error,name:*const u8,text:*const u8,n:i64,quote:bool)->());
-export!(reovim_api_api_err_exp,expected,(err:*mut Error,name:*const u8,want:*const u8,actual:*const u8)->());
-export!(reovim_api_api_err_required,required,(err:*mut Error,name:*const u8)->());
-export!(reovim_api_api_err_conflict,conflict,(err:*mut Error,name:*const u8,other:*const u8)->());
-export!(reovim_api_check_string_array,check_strings,(a:Array,name:*const u8,no_newline:bool,err:*mut Error)->bool);
+export!(entry "api_err_invalid", entry_api_err_invalid, reovim_api_api_err_invalid, invalid, (err: *mut Error, name: *const u8, text: *const u8, n: i64, quote: bool) -> ());
+export!(entry "api_err_exp", entry_api_err_exp, reovim_api_api_err_exp, expected, (err: *mut Error, name: *const u8, want: *const u8, actual: *const u8) -> ());
+export!(entry "api_err_required", entry_api_err_required, reovim_api_api_err_required, required, (err: *mut Error, name: *const u8) -> ());
+export!(entry "api_err_conflict", entry_api_err_conflict, reovim_api_api_err_conflict, conflict, (err: *mut Error, name: *const u8, other: *const u8) -> ());
+export!(entry "check_string_array", entry_check_string_array, reovim_api_check_string_array, check_strings, (a: Array, name: *const u8, no_newline: bool, err: *mut Error) -> bool);
 /// # Safety
 /// Follow the original Native bounded string contract.
 #[unsafe(no_mangle)]

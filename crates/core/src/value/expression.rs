@@ -83,6 +83,23 @@ macro_rules! expression {
             }
         }
     };
+    (entry $c_name:literal, $entry:ident, $name:ident, ($host:ident: *const ExpressionHost $(, $arg:ident: $ty:ty)*) -> $ret:ty, $body:block) => {
+        #[allow(clippy::too_many_arguments)]
+        unsafe fn $name($host: &ExpressionFrame<'_>, $($arg: $ty),*) -> $ret $body
+        /// # Safety
+        /// Retains Neovim's C expression entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            // SAFETY: static host services are separate from mutable argument/container storage.
+            unsafe {
+                let frame = ExpressionFrame {
+                    host: &reovim_expression_host,
+                    variables: [std::cell::Cell::new(ptr::null_mut()), std::cell::Cell::new(ptr::null_mut())],
+                };
+                $name(&frame, $($arg),*)
+            }
+        }
+    };
 }
 mod executor;
 #[inline]
@@ -426,6 +443,7 @@ expression!(string_to_list, reovim_string_to_list, (e: *const ExpressionHost, s:
 });
 unsafe extern "C" {
     fn strtod(s: *const u8, end: *mut *mut u8) -> f64;
+    static reovim_expression_host: ExpressionHost;
 }
 expression!(string2float, reovim_string2float, (e: *const ExpressionHost, s: *const u8, output: *mut f64) -> usize, {
     // SAFETY: preserve the platform/locale comparison and strtod's exact consumed endpoint.

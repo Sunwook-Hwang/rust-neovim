@@ -17,13 +17,7 @@ unsafe fn source(state: *mut State, length: *mut usize) -> *const u8 {
         lua_tolstring(state, 1, length)
     }
 }
-/// # Safety
-/// Lua state and the borrowed Native allocator follow the codec host contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_lua_base64_encode(
-    state: *mut State,
-    host: *const CodecHost,
-) -> i32 {
+unsafe fn reovim_lua_base64_encode(state: *mut State, host: *const CodecHost) -> i32 {
     unsafe {
         let mut length = 0;
         let bytes = source(state, &mut length);
@@ -36,13 +30,7 @@ pub unsafe extern "C-unwind" fn reovim_lua_base64_encode(
         1
     }
 }
-/// # Safety
-/// Lua state and allocator are valid; only POD state survives Lua errors.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_lua_base64_decode(
-    state: *mut State,
-    host: *const CodecHost,
-) -> i32 {
+unsafe fn reovim_lua_base64_decode(state: *mut State, host: *const CodecHost) -> i32 {
     unsafe {
         let mut length = 0;
         let bytes = source(state, &mut length);
@@ -56,16 +44,49 @@ pub unsafe extern "C-unwind" fn reovim_lua_base64_decode(
         1
     }
 }
-/// # Safety
-/// Functions is a terminated Native luaL_Reg table with Lua callback ABI.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_lua_base64_open(
-    state: *mut State,
-    functions: *const c_void,
-) -> i32 {
+unsafe fn reovim_lua_base64_open(state: *mut State, functions: *const c_void) -> i32 {
     unsafe {
         lua_createtable(state, 0, 0);
         luaL_register(state, ptr::null(), functions);
         1
     }
+}
+
+#[repr(C)]
+struct LuaLReg {
+    name: *const core::ffi::c_char,
+    func: Option<unsafe extern "C-unwind" fn(*mut State) -> i32>,
+}
+
+struct SyncRegs([LuaLReg; 3]);
+unsafe impl Sync for SyncRegs {}
+
+unsafe extern "C-unwind" fn nlua_base64_encode_entry(state: *mut State) -> i32 {
+    unsafe { reovim_lua_base64_encode(state, &codec::REOVIM_BINARY_CODEC_HOST) }
+}
+
+unsafe extern "C-unwind" fn nlua_base64_decode_entry(state: *mut State) -> i32 {
+    unsafe { reovim_lua_base64_decode(state, &codec::REOVIM_BINARY_CODEC_HOST) }
+}
+
+static BASE64_FUNCTIONS: SyncRegs = SyncRegs([
+    LuaLReg {
+        name: c"encode".as_ptr(),
+        func: Some(nlua_base64_encode_entry),
+    },
+    LuaLReg {
+        name: c"decode".as_ptr(),
+        func: Some(nlua_base64_decode_entry),
+    },
+    LuaLReg {
+        name: ptr::null(),
+        func: None,
+    },
+]);
+
+/// # Safety
+/// Retains Neovim's `luaopen_base64` C entry point contract.
+#[unsafe(export_name = "luaopen_base64")]
+pub unsafe extern "C-unwind" fn entry_luaopen_base64(state: *mut State) -> i32 {
+    unsafe { reovim_lua_base64_open(state, BASE64_FUNCTIONS.0.as_ptr().cast()) }
 }

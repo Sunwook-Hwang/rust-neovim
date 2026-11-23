@@ -98,6 +98,14 @@ pub struct Blob {
     pub refs: i32,
     pub lock: i32,
 }
+
+/// Head of list of all dictionaries (retires `eval/gc.c`).
+#[unsafe(export_name = "gc_first_dict")]
+pub static mut GC_FIRST_DICT: *mut Dict = ptr::null_mut();
+
+/// Head of list of all lists (retires `eval/gc.c`).
+#[unsafe(export_name = "gc_first_list")]
+pub static mut GC_FIRST_LIST: *mut List = ptr::null_mut();
 /// Host services operate on C allocations; kernels retain no Rust references across callbacks.
 #[repr(C)]
 pub struct ValueHost {

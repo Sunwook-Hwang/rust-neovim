@@ -28,6 +28,7 @@ pub struct Map {
 
 unsafe extern "C" {
     fn abort() -> !;
+    static reovim_array_host: ArrayHost;
 }
 /// Copies one key or value slot. Integer and pointer slots are copied inline instead of
 /// through an out-of-line `memmove`; the full slot is read before it is written.
@@ -667,10 +668,7 @@ pub unsafe extern "C" fn reovim_map_equal_bytes(
         key_equal(left, right, size, 4)
     }
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_mh_find_bucket_glyph(
+unsafe fn reovim_mh_find_bucket_glyph(
     set: *mut Set,
     key: ApiString,
     put: bool,
@@ -746,10 +744,7 @@ pub unsafe extern "C" fn reovim_mh_get_glyph(
         }
     }
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_mh_rehash_glyph(set: *mut Set, host: *const ArrayHost) {
+unsafe fn reovim_mh_rehash_glyph(set: *mut Set, host: *const ArrayHost) {
     unsafe {
         let h = &*host;
         let mut key = 0u32;
@@ -970,4 +965,40 @@ pub unsafe extern "C" fn reovim_mh_get_u32(set: *const Set, key: u32) -> u32 {
             get_u32(set, key)
         }
     }
+}
+
+/// # Safety
+/// Retains Neovim's `mh_find_bucket_glyph` C entry point contract.
+#[unsafe(export_name = "mh_find_bucket_glyph")]
+pub unsafe extern "C" fn entry_mh_find_bucket_glyph(
+    set: *mut Set,
+    key: ApiString,
+    put: bool,
+) -> u32 {
+    unsafe { reovim_mh_find_bucket_glyph(set, key, put, &raw const reovim_array_host) }
+}
+
+/// # Safety
+/// Retains Neovim's `mh_get_glyph` C entry point contract.
+#[unsafe(export_name = "mh_get_glyph")]
+pub unsafe extern "C" fn entry_mh_get_glyph(set: *mut Set, key: ApiString) -> u32 {
+    unsafe { reovim_mh_get_glyph(set, key, &raw const reovim_array_host) }
+}
+
+/// # Safety
+/// Retains Neovim's `mh_rehash_glyph` C entry point contract.
+#[unsafe(export_name = "mh_rehash_glyph")]
+pub unsafe extern "C" fn entry_mh_rehash_glyph(set: *mut Set) {
+    unsafe { reovim_mh_rehash_glyph(set, &raw const reovim_array_host) }
+}
+
+/// # Safety
+/// Retains Neovim's `mh_put_glyph` C entry point contract.
+#[unsafe(export_name = "mh_put_glyph")]
+pub unsafe extern "C" fn entry_mh_put_glyph(
+    set: *mut Set,
+    key: ApiString,
+    status: *mut i32,
+) -> u32 {
+    unsafe { reovim_mh_put_glyph(set, key, status, &raw const reovim_array_host) }
 }
