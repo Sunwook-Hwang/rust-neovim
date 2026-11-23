@@ -1378,9 +1378,10 @@ export!(reovim_did_set_foldignore, (args:*mut OptionSet) -> *const u8, h, {
     ptr::null()
 });
 export!(reovim_did_set_foldmarker, (args:*mut OptionSet) -> *const u8, h, {
-    let text = bytes(option_text(args));
-    let Some(comma) = text.iter().position(|&character| character == b',') else { return h.comma_error; };
-    if comma == 0 || comma + 1 == text.len() { return h.invalid_argument; }
+    let text = option_text(args);
+    let comma = crate::text_unicode::reovim_text_strchr(text, i32::from(b','));
+    if comma.is_null() { return h.comma_error; }
+    if comma == text || *comma.add(1) == 0 { return h.invalid_argument; }
     if (h.fold_marker)((*args).window) { (h.fold_update)((*args).window); }
     ptr::null()
 });
