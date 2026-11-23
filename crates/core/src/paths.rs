@@ -35,6 +35,7 @@ fn separator(c: i32, flags: u32, no_colon: bool) -> bool {
             && ((c == 58 && (!no_colon || flags & BACKSLASH == 0))
                 || (c == 92 && flags & BACKSLASH != 0)))
 }
+#[unsafe(no_mangle)]
 pub extern "C" fn reovim_path_separator(c: i32, flags: u32, no_colon: bool) -> bool {
     separator(c, flags, no_colon)
 }
@@ -108,12 +109,14 @@ unsafe fn tail(p: *const u8, flags: u32, alpha: Alpha) -> *const u8 {
 }
 /// # Safety
 /// p is readable through NUL; alpha is the host's unsigned-byte isalpha predicate.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_head(p: *const u8, flags: u32, alpha: Alpha) -> bool {
     // SAFETY: caller supplies the original terminated pathname.
     unsafe { head(p, flags, alpha) }
 }
 /// # Safety
 /// p is terminated; alpha has the same contract as reovim_path_head.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_past_head(p: *const u8, flags: u32, alpha: Alpha) -> *mut u8 {
     // SAFETY: the result aliases the original pathname.
     unsafe { past_head(p, flags, alpha).cast_mut() }
@@ -127,6 +130,7 @@ pub unsafe extern "C" fn reovim_path_tail(p: *const u8, flags: u32, alpha: Alpha
 }
 /// # Safety
 /// p is terminated and nonnull; alpha has the same predicate contract.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_tail_sep(p: *mut u8, flags: u32, alpha: Alpha) -> *mut u8 {
     // SAFETY: backward separator reads cannot cross the pathname head.
     unsafe {
@@ -140,6 +144,7 @@ pub unsafe extern "C" fn reovim_path_tail_sep(p: *mut u8, flags: u32, alpha: Alp
 }
 /// # Safety
 /// p is terminated; len is null or writable and disjoint from p.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_invocation(
     p: *const u8,
     len: *mut usize,
@@ -170,6 +175,7 @@ pub unsafe extern "C" fn reovim_path_invocation(
 }
 /// # Safety
 /// p is a terminated pathname.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_next(p: *const u8, flags: u32) -> *const u8 {
     // SAFETY: ASCII separators cannot be swallowed by cluster traversal.
     unsafe {
@@ -203,6 +209,7 @@ unsafe fn drive(p: *const u8, len: usize) -> bool {
 }
 /// # Safety
 /// p has len readable bytes.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_drive(p: *const u8, len: usize) -> bool {
     // SAFETY: drive performs bounded probes.
     unsafe { drive(p, len) }
@@ -222,6 +229,7 @@ unsafe fn url(p: *const u8) -> i32 {
 }
 /// # Safety
 /// p is terminated through the URL prefix probe.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_url(p: *const u8) -> i32 {
     // SAFETY: caller supplies the prefix boundary.
     unsafe { url(p) }
@@ -268,18 +276,21 @@ unsafe fn absolute(p: *const u8, flags: u32) -> bool {
 }
 /// # Safety
 /// p is a terminated pathname.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_absolute(p: *const u8, flags: u32) -> bool {
     // SAFETY: only original absolute-prefix positions are read.
     unsafe { absolute(p, flags) }
 }
 /// # Safety
 /// p is a terminated pathname.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_abs_name(p: *const u8, flags: u32) -> bool {
     // SAFETY: both predicates stop at the pathname NUL.
     unsafe { with_url(p) != 0 || absolute(p, flags) }
 }
 /// # Safety
 /// p is a terminated pathname. mode selects full wildcard, expansion or environment scan.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_wild(p: *const u8, flags: u32, mode: i32) -> bool {
     // SAFETY: escaped-byte probes require a non-NUL following byte.
     unsafe {
@@ -309,6 +320,7 @@ pub unsafe extern "C" fn reovim_path_wild(p: *const u8, flags: u32, mode: i32) -
 }
 /// # Safety
 /// p and special are terminated byte strings; notfound is the original EW_NOTFOUND flag.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_special_wild(
     p: *const u8,
     special: *const u8,
@@ -401,6 +413,7 @@ pub unsafe extern "C" fn reovim_path_shorten_dir(
 /// # Safety
 /// path has capacity max and a NUL; extra and pathsep are terminated and do not
 /// overlap path, matching the original xstrlcpy contract.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_append(
     path: *mut u8,
     extra: *const u8,
@@ -440,6 +453,7 @@ pub unsafe extern "C" fn reovim_path_append(
 /// # Safety
 /// full is null or terminated, dir is terminated; compare is path_fnamencmp and
 /// does not mutate inputs. Returned pointer aliases full.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_shorten(
     full: *mut u8,
     dir: *mut u8,

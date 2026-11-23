@@ -203,6 +203,7 @@ pub unsafe extern "C" fn reovim_text_skip_escaped(p: *const u8) -> *mut u8 {
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_blank(p: *const u8) -> bool {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe { matches!(*scan::<0, false, false>(p, usize::MAX), 0 | b'\r' | b'\n') }
@@ -217,12 +218,14 @@ fn hex(c: i32) -> i32 {
         c.wrapping_sub(48)
     }
 }
+#[unsafe(no_mangle)]
 pub extern "C" fn reovim_text_hex(c: i32) -> i32 {
     hex(c)
 }
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_hexbyte(p: *const u8) -> i32 {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
@@ -237,12 +240,14 @@ pub unsafe extern "C" fn reovim_text_hexbyte(p: *const u8) -> i32 {
 fn nibble(n: u32) -> u8 {
     b"0123456789abcdef"[(n & 15) as usize]
 }
+#[unsafe(no_mangle)]
 pub extern "C" fn reovim_text_nibble(n: u32) -> u32 {
     u32::from(nibble(n))
 }
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_reverse(p: *mut u8, end: *mut u8) {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
@@ -259,6 +264,7 @@ pub unsafe extern "C" fn reovim_text_reverse(p: *mut u8, end: *mut u8) {
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_halve(p: *mut u8, remove: RemoveSlash) {
     unsafe { halve_with(p, |text| remove(text)) }
 }
@@ -285,6 +291,7 @@ pub(crate) unsafe fn halve_with(p: *mut u8, mut remove: impl FnMut(*const u8) ->
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_halve_save(
     p: *const u8,
     remove: RemoveSlash,
@@ -321,6 +328,7 @@ pub unsafe extern "C" fn reovim_text_halve_save(
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_chartab(
     c: i32,
     table: *const u8,
@@ -339,6 +347,7 @@ pub unsafe extern "C" fn reovim_text_chartab(
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_fname(c: i32, table: *const u8) -> bool {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
@@ -349,6 +358,7 @@ pub unsafe extern "C" fn reovim_text_fname(c: i32, table: *const u8) -> bool {
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_hexchar(out: *mut u8, c: i32) -> usize {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
@@ -727,6 +737,7 @@ unsafe fn nonprint(out: *mut u8, mut c: i32, mac: bool, uhex: bool) {
 }
 /// # Safety
 /// out has at least five writable bytes; c is a C byte/nonprintable code.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_nonprint(out: *mut u8, c: i32, mac: bool, uhex: bool) {
     // SAFETY: caller supplies translation capacity and original fileformat/display flags.
     unsafe { nonprint(out, c, mac, uhex) }
@@ -734,6 +745,7 @@ pub unsafe extern "C" fn reovim_text_nonprint(out: *mut u8, c: i32, mac: bool, u
 /// # Safety
 /// out has eleven writable bytes; table has 256 readable bytes. Output retains
 /// the C static-buffer lifetime. Flags are the original option snapshots.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_translate(
     c: i32,
     out: *mut u8,
@@ -768,6 +780,7 @@ pub unsafe extern "C" fn reovim_text_translate(
 /// # Safety
 /// p is terminated through any cluster starting before limit. Options' tables
 /// and Unicode callbacks obey the original width/cluster contracts.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_screen_size(
     p: *const u8,
     limit: i32,
