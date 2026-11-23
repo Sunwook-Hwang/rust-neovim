@@ -475,8 +475,11 @@ unsafe fn field(
                 if end.is_null() {
                     return 0;
                 }
-                let mut p = p;
-                (*f).column = 0;
+                let first_tab = crate::text::reovim_text_memscan(
+                    p, b'\t' as _, end.offset_from(p) as usize,
+                );
+                (*f).column = first_tab.offset_from(p) as i32;
+                let mut p = first_tab;
                 while p != end {
                     (*f).column += 1;
                     if *p == b'\t' {
