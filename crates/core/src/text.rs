@@ -1247,10 +1247,7 @@ pub unsafe extern "C" fn reovim_striequal(
     compare: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
 ) -> bool {
     unsafe {
-        if left.is_null() || right.is_null() {
-            left == right
-        } else {
-            compare(left, right, usize::MAX) == 0
-        }
+        left == right
+            || (!left.is_null() && !right.is_null() && compare(left, right, usize::MAX) == 0)
     }
 }
