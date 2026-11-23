@@ -161,7 +161,7 @@ unsafe fn unit_info(p: *const u8, remaining: usize) -> (usize, usize) {
     // SAFETY: retain the bounded-length/full-decoding contract on truncated inputs.
     unsafe {
         if *p < 128 {
-            return (usize::from(*p != 0), 0);
+            return (1, 0);
         }
         if let Some((n, code)) = decode_bounded(p, remaining) {
             return (n, usize::from(code > 0xffff));
@@ -193,8 +193,8 @@ pub(crate) unsafe fn ascii_run(p: *const u8, len: usize) -> usize {
 }
 
 /// # Safety
-/// p is readable through C's decoding boundaries; len excludes NUL (C's loop
-/// does not make progress on an embedded NUL). Outputs are writable/disjoint.
+/// p is readable through the native decoding boundaries, including embedded NULs.
+/// The output counters are writable and disjoint.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_utflen(
     p: *const u8,
@@ -202,7 +202,7 @@ pub unsafe extern "C" fn reovim_text_utflen(
     codepoints: *mut usize,
     codeunits: *mut usize,
 ) {
-    // SAFETY: host supplies a region without embedded NUL and writable counters.
+    // SAFETY: decoding uses the explicit byte length, including embedded NULs.
     unsafe {
         let (mut i, mut count, mut extra) = (0, 0usize, 0usize);
         if len >= 8 && ptr::read_unaligned(p.cast::<u64>()) & 0x8080_8080_8080_8080 == 0 {
