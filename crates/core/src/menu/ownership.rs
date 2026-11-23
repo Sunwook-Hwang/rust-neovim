@@ -2,6 +2,7 @@
 use crate::allocation::{AllocationHost, reovim_xmallocz, reovim_xmemdupz, reovim_xstrdup};
 use crate::garray::GArray;
 use crate::options::bytes;
+use crate::text::case_compare::{strcasecmp, strncasecmp};
 use core::ptr;
 #[repr(C)]
 pub struct Menu {
@@ -33,10 +34,6 @@ pub struct StringHost {
     pub mode_chars: *const *const u8,
     pub translations: *const GArray,
     pub cluster: unsafe extern "C" fn(*const u8) -> i32,
-}
-unsafe extern "C" {
-    fn strncasecmp(left: *const u8, right: *const u8, length: usize) -> i32;
-    fn strcasecmp(left: *const u8, right: *const u8) -> i32;
 }
 unsafe fn cluster_length(h: &StringHost, p: *const u8) -> i32 {
     unsafe {

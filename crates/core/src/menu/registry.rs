@@ -378,10 +378,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_menu(
                 return;
             }
             let mut buffer = ptr::null_mut();
-            unsafe extern "C" {
-                fn strcasecmp(left: *const u8, right: *const u8) -> i32;
-            }
-            if strcasecmp(mapping, c"<nop>".as_ptr().cast()) == 0 {
+            if crate::text::case_compare::strcasecmp(mapping, c"<nop>".as_ptr().cast()) == 0 {
                 mapping = c"".as_ptr().cast_mut().cast();
             } else if modes & 128 == 0 {
                 mapping = crate::keycodes::reovim_replace_termcodes(

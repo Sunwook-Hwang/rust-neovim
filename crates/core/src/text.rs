@@ -1,5 +1,6 @@
 //! Borrowed byte-string kernels for Neovim's command parsing and text utilities.
 //! Inputs retain the pinned C contracts; no UTF-8 scalar validation is imposed.
+pub(crate) mod case_compare;
 use std::ptr;
 
 unsafe extern "C" {
