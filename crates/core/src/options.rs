@@ -1487,7 +1487,7 @@ export!(reovim_did_set_showbreak, (args:*mut OptionSet) -> *const u8, h, {
     let mut text = option_text(args);
     while *text != 0 {
         if (h.pointer_cells)(text) != 1 { return h.showbreak_error; }
-        text = text.add(crate::utf8::reovim_utf_ptr2len(text) as usize);
+        text = text.add((h.cluster_length)(text) as usize);
     }
     ptr::null()
 });
