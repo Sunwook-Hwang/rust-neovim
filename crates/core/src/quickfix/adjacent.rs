@@ -1,5 +1,5 @@
 //! Position comparisons and adjacent-entry selection traverse the Rust-owned chain.
-use super::{control::ControlHost, Entry, List};
+use super::{Entry, List, control::ControlHost};
 use crate::value::mbyte::Position;
 use core::ptr;
 unsafe fn after(e: *const Entry, p: *const Position, linewise: bool, inclusive: bool) -> bool {
@@ -248,11 +248,7 @@ unsafe fn nth_valid(h: &ControlHost, l: *mut List, n: usize, files: bool) -> usi
             i += 1;
             e = (*e).next;
         }
-        if i <= (*l).count {
-            i as usize
-        } else {
-            1
-        }
+        if i <= (*l).count { i as usize } else { 1 }
     }
 }
 macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{

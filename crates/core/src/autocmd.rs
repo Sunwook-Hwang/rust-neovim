@@ -21,15 +21,15 @@ pub struct MetadataHost {
     pub duplicate_error: unsafe extern "C-unwind" fn(*const u8),
 }
 include!("autocmd/event_lookup.rs");
-pub mod registry;
-pub mod registration;
 pub mod commands;
-pub mod dispatch;
-pub mod execution;
-pub mod engine;
 pub mod context;
-pub mod triggers;
+pub mod dispatch;
+pub mod engine;
+pub mod execution;
 pub mod groups;
+pub mod registration;
+pub mod registry;
+pub mod triggers;
 unsafe extern "C" {
     fn atoi(p: *const u8) -> i32;
     fn snprintf(p: *mut u8, size: usize, format: *const u8, ...) -> i32;

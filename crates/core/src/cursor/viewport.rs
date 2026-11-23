@@ -103,16 +103,25 @@ pub(crate) unsafe fn col_offsets(h: &Host, w: *mut c_void) -> (i32, i32) {
         }
         let status = load::<*mut u8>(w, h.win_statuscolumn);
         let number = if load::<i32>(w, h.win_number) != 0
-            || load::<i32>(w, h.win_relative_number) != 0 || *status != 0 {
+            || load::<i32>(w, h.win_relative_number) != 0
+            || *status != 0
+        {
             screen::reovim_number_width(w, h.screen) + i32::from(*status == 0)
-        } else { 0 };
-        let first = number + i32::from(w == *wh.command_win)
+        } else {
+            0
+        };
+        let first = number
+            + i32::from(w == *wh.command_win)
             + (i32::from(fold) - i32::from(b'0'))
             + load::<i32>(w, h.win_sign_width) * 2;
         let continuation = if number != 0
-            && !crate::text_unicode::reovim_text_strchr(*(*h.screen).compatibility, i32::from(b'n')).is_null() {
+            && !crate::text_unicode::reovim_text_strchr(*(*h.screen).compatibility, i32::from(b'n'))
+                .is_null()
+        {
             number
-        } else { 0 };
+        } else {
+            0
+        };
         (first, continuation)
     }
 }

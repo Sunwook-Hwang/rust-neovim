@@ -145,12 +145,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_get_impl(
 }
 
 #[inline(never)]
-unsafe fn ml_get_impl_slow(
-    b: *mut c_void,
-    mut n: i32,
-    change: bool,
-    host: *const Host,
-) -> *mut u8 {
+unsafe fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool, host: *const Host) -> *mut u8 {
     unsafe {
         let h = &*host;
         let l = lines(b, h);

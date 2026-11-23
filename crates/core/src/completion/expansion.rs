@@ -285,9 +285,12 @@ pub unsafe extern "C" fn reovim_uc_check_code(
                         let mut prefix = 0;
                         if text.len() >= 32 {
                             let start = text.as_ptr();
-                            let slash = crate::text::reovim_text_memscan(start, b'\\' as _, text.len());
+                            let slash =
+                                crate::text::reovim_text_memscan(start, b'\\' as _, text.len());
                             let end = crate::text::reovim_text_memscan(
-                                start, b'"' as _, slash.offset_from(start) as usize,
+                                start,
+                                b'"' as _,
+                                slash.offset_from(start) as usize,
                             );
                             prefix = end.offset_from(start) as usize;
                             emit(output, &mut position, &text[..prefix]);

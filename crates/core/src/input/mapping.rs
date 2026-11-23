@@ -142,22 +142,61 @@ unsafe extern "C" {
     fn fputs(text: *const u8, file: *mut c_void) -> i32;
     fn fputc(character: i32, file: *mut c_void) -> i32;
 }
-fn string_value(text: *const u8) -> Value { Value { kind: 2, lock: 0, data: Payload { string: text.cast_mut() } } }
-fn number_value(number: i64) -> Value { Value { kind: 1, lock: 0, data: Payload { number } } }
-fn end_value() -> Value { Value { kind: 0, lock: 0, data: Payload { number: 0 } } }
+fn string_value(text: *const u8) -> Value {
+    Value {
+        kind: 2,
+        lock: 0,
+        data: Payload {
+            string: text.cast_mut(),
+        },
+    }
+}
+fn number_value(number: i64) -> Value {
+    Value {
+        kind: 1,
+        lock: 0,
+        data: Payload { number },
+    }
+}
+fn end_value() -> Value {
+    Value {
+        kind: 0,
+        lock: 0,
+        data: Payload { number: 0 },
+    }
+}
 impl MappingHost {
     #[inline]
     unsafe fn clear_lua(&self, reference: *mut i32) {
-        unsafe { if *reference != -2 { self.free_lua(*reference); *reference = -2; } }
+        unsafe {
+            if *reference != -2 {
+                self.free_lua(*reference);
+                *reference = -2;
+            }
+        }
     }
 
     #[inline]
     unsafe fn word_character(&self, text: *const u8) -> bool {
-        unsafe { crate::value::expression::text::reovim_vim_iswordp_buf((*(*self.input).messages).text, text, *self.current_buffer) }
+        unsafe {
+            crate::value::expression::text::reovim_vim_iswordp_buf(
+                (*(*self.input).messages).text,
+                text,
+                *self.current_buffer,
+            )
+        }
     }
     #[inline]
     unsafe fn last_set(&self, context: MappingScriptContext) {
-        unsafe { crate::value::expression::evaluator::message::reovim_message_last_set(self.evaluation_messages, ptr::read((&context as *const MappingScriptContext).cast::<crate::value::expression::evaluator::parser::ScriptContext>())) }
+        unsafe {
+            crate::value::expression::evaluator::message::reovim_message_last_set(
+                self.evaluation_messages,
+                ptr::read(
+                    (&context as *const MappingScriptContext)
+                        .cast::<crate::value::expression::evaluator::parser::ScriptContext>(),
+                ),
+            )
+        }
     }
     #[inline]
     unsafe fn put_end_of_line(&self, file: *mut c_void) -> i32 {
@@ -165,96 +204,266 @@ impl MappingHost {
     }
     #[inline]
     unsafe fn illegal_mode(&self) {
-        unsafe { crate::message::reovim_iemsg(self.translate(c"E228: makemap: Illegal mode".as_ptr().cast()), (*self.input).messages) }
+        unsafe {
+            crate::message::reovim_iemsg(
+                self.translate(c"E228: makemap: Illegal mode".as_ptr().cast()),
+                (*self.input).messages,
+            )
+        }
     }
     #[inline]
     unsafe fn missing_mapping(&self, abbreviation: bool) {
-        unsafe { crate::message::reovim_msg(self.translate(if abbreviation { c"No abbreviation found" } else { c"No mapping found" }.as_ptr().cast()), 0, (*self.input).messages); }
+        unsafe {
+            crate::message::reovim_msg(
+                self.translate(
+                    if abbreviation {
+                        c"No abbreviation found"
+                    } else {
+                        c"No mapping found"
+                    }
+                    .as_ptr()
+                    .cast(),
+                ),
+                0,
+                (*self.input).messages,
+            );
+        }
     }
     #[inline]
     unsafe fn exists_error(&self, code: i32, abbreviation: bool, text: *const u8) {
-        unsafe { crate::message::typed_error(self.api_exists_errors[(code - 5) as usize * 2 + usize::from(abbreviation)], text, false, &*(*self.input).messages) }
+        unsafe {
+            crate::message::typed_error(
+                self.api_exists_errors[(code - 5) as usize * 2 + usize::from(abbreviation)],
+                text,
+                false,
+                &*(*self.input).messages,
+            )
+        }
     }
     #[inline]
-    unsafe fn dictionary_string(&self, dictionary: *const crate::value::Dict, key: *const u8, save: bool) -> *mut u8 {
-        unsafe { crate::value::reovim_tv_dict_get_string((*self.expression_host).value, dictionary, key, save, self.dictionary_number_buffer) }
+    unsafe fn dictionary_string(
+        &self,
+        dictionary: *const crate::value::Dict,
+        key: *const u8,
+        save: bool,
+    ) -> *mut u8 {
+        unsafe {
+            crate::value::reovim_tv_dict_get_string(
+                (*self.expression_host).value,
+                dictionary,
+                key,
+                save,
+                self.dictionary_number_buffer,
+            )
+        }
     }
     #[inline]
     unsafe fn find_function(&self, name: *const u8) -> *mut c_void {
-        unsafe { crate::value::expression::evaluator::userfunc::reovim_user_find_func((*(*(*self.input).messages).vars).user, name).cast() }
+        unsafe {
+            crate::value::expression::evaluator::userfunc::reovim_user_find_func(
+                (*(*(*self.input).messages).vars).user,
+                name,
+            )
+            .cast()
+        }
     }
     #[inline]
     unsafe fn illegal_map_mode(&self, mode: *const u8) {
-        unsafe { crate::message::typed_error(self.illegal_mode_format, mode, false, &*(*self.input).messages) }
+        unsafe {
+            crate::message::typed_error(
+                self.illegal_mode_format,
+                mode,
+                false,
+                &*(*self.input).messages,
+            )
+        }
     }
     #[inline]
     unsafe fn set_character(&self, character: i32) {
-        unsafe { crate::value::expression::evaluator::vars::reovim_vars_set_char(character, (*(*self.input).messages).vars) }
+        unsafe {
+            crate::value::expression::evaluator::vars::reovim_vars_set_char(
+                character,
+                (*(*self.input).messages).vars,
+            )
+        }
     }
     unsafe fn translate(&self, text: *const u8) -> *const u8 {
         unsafe { ((*(*(*self.input).messages).prompt_input).translate)(text) }
     }
-    unsafe fn format(&self, output: *mut u8, capacity: usize, format: *const u8, args: &mut [Value]) {
-        unsafe { crate::format::output::reovim_vsnprintf_typval(output, capacity, format, ptr::null_mut(), args.as_mut_ptr(), (*(*self.input).messages).formatter); }
+    unsafe fn format(
+        &self,
+        output: *mut u8,
+        capacity: usize,
+        format: *const u8,
+        args: &mut [Value],
+    ) {
+        unsafe {
+            crate::format::output::reovim_vsnprintf_typval(
+                output,
+                capacity,
+                format,
+                ptr::null_mut(),
+                args.as_mut_ptr(),
+                (*(*self.input).messages).formatter,
+            );
+        }
     }
     unsafe fn missing_character(&self, output: *mut u8, capacity: usize, character: i32) {
         unsafe {
             let m = &*(*self.input).messages;
             let t = &*m.text;
-            let decoded = if character < 0 { (-character) & 255 } else { character };
+            let decoded = if character < 0 {
+                (-character) & 255
+            } else {
+                character
+            };
             let buffer = *self.current_buffer;
-            let translated = crate::text::reovim_text_translate(character, t.translate_buf, t.chartab, *t.initialized, !buffer.is_null() && decoded == 13 && crate::options::reovim_get_fileformat(buffer, self.options) == 2, *m.display_flags & m.uhex_mask != 0);
+            let translated = crate::text::reovim_text_translate(
+                character,
+                t.translate_buf,
+                t.chartab,
+                *t.initialized,
+                !buffer.is_null()
+                    && decoded == 13
+                    && crate::options::reovim_get_fileformat(buffer, self.options) == 2,
+                *m.display_flags & m.uhex_mask != 0,
+            );
             let mut args = [string_value(translated), end_value()];
-            self.format(output, capacity, self.translate(c"E357: 'langmap': Matching character missing for %s".as_ptr().cast()), &mut args);
+            self.format(
+                output,
+                capacity,
+                self.translate(
+                    c"E357: 'langmap': Matching character missing for %s"
+                        .as_ptr()
+                        .cast(),
+                ),
+                &mut args,
+            );
         }
     }
     unsafe fn extra_characters(&self, output: *mut u8, capacity: usize, text: *const u8) {
         unsafe {
             let mut args = [string_value(text), end_value()];
-            self.format(output, capacity, self.translate(c"E358: 'langmap': Extra characters after semicolon: %s".as_ptr().cast()), &mut args);
+            self.format(
+                output,
+                capacity,
+                self.translate(
+                    c"E358: 'langmap': Extra characters after semicolon: %s"
+                        .as_ptr()
+                        .cast(),
+                ),
+                &mut args,
+            );
         }
     }
-    unsafe fn warn_mapping(&self, from: *const u8, from_length: i32, to: *const u8, to_length: i32) {
+    unsafe fn warn_mapping(
+        &self,
+        from: *const u8,
+        from_length: i32,
+        to: *const u8,
+        to_length: i32,
+    ) {
         unsafe {
             let m = &*(*self.input).messages;
-            let mut args = [number_value(i64::from(from_length)), string_value(from), number_value(i64::from(to_length)), string_value(to), end_value()];
-            self.format(m.io_buffer, m.io_capacity, c"'langmap': Mapping from %.*s to %.*s will not work properly".as_ptr().cast(), &mut args);
+            let mut args = [
+                number_value(i64::from(from_length)),
+                string_value(from),
+                number_value(i64::from(to_length)),
+                string_value(to),
+                end_value(),
+            ];
+            self.format(
+                m.io_buffer,
+                m.io_capacity,
+                c"'langmap': Mapping from %.*s to %.*s will not work properly"
+                    .as_ptr()
+                    .cast(),
+                &mut args,
+            );
             crate::message::reovim_swmsg(true, m);
         }
     }
     pub(crate) unsafe fn report_lua_error(&self, text: *const u8) {
         unsafe {
             let m = &*(*self.input).messages;
-            if crate::message::reovim_emsg_not_now(m) != 0 { return; }
+            if crate::message::reovim_emsg_not_now(m) != 0 {
+                return;
+            }
             let mut args = [string_value(text), end_value()];
-            self.format(m.multiline_buffer, m.multiline_capacity, c"E5108: %s".as_ptr().cast(), &mut args);
+            self.format(
+                m.multiline_buffer,
+                m.multiline_capacity,
+                c"E5108: %s".as_ptr().cast(),
+                &mut args,
+            );
             crate::message::reovim_semsg_multiline(c"emsg".as_ptr().cast(), m);
         }
     }
 
     #[inline]
     unsafe fn lua_script(&self, context: *mut MappingScriptContext) {
-        unsafe { crate::lua::converter::executor::reovim_lua_set_sctx(context.cast(), (*(*(*self.input).messages).ui).lua_runtime) }
+        unsafe {
+            crate::lua::converter::executor::reovim_lua_set_sctx(
+                context.cast(),
+                (*(*(*self.input).messages).ui).lua_runtime,
+            )
+        }
     }
     #[inline]
     unsafe fn lua_description(&self, reference: i32, arena: *mut c_void) -> *mut u8 {
-        unsafe { crate::lua::converter::executor::reovim_lua_funcref_str(reference, arena.cast(), (*(*(*self.input).messages).ui).lua_runtime) }
+        unsafe {
+            crate::lua::converter::executor::reovim_lua_funcref_str(
+                reference,
+                arena.cast(),
+                (*(*(*self.input).messages).ui).lua_runtime,
+            )
+        }
     }
     #[inline]
     unsafe fn retain_lua(&self, reference: i32) -> i32 {
-        unsafe { crate::lua::converter::executor::reovim_lua_copy_ref(reference, (*(*(*self.input).messages).ui).lua_runtime) }
+        unsafe {
+            crate::lua::converter::executor::reovim_lua_copy_ref(
+                reference,
+                (*(*(*self.input).messages).ui).lua_runtime,
+            )
+        }
     }
     #[inline]
     unsafe fn free_lua(&self, reference: i32) {
-        unsafe { crate::lua::converter::executor::reovim_lua_free_ref(reference, (*(*(*self.input).messages).ui).lua_runtime) }
+        unsafe {
+            crate::lua::converter::executor::reovim_lua_free_ref(
+                reference,
+                (*(*(*self.input).messages).ui).lua_runtime,
+            )
+        }
     }
     #[inline]
-    unsafe fn call_lua(&self, reference: i32, error: *mut crate::decoration::ApiError) -> ApiObject {
-        unsafe { crate::lua::converter::executor::reovim_lua_call_ref(reference, ptr::null(), ApiArray { size: 0, capacity: 0, items: ptr::null_mut() }, 0, ptr::null_mut(), error, (*(*(*self.input).messages).ui).lua_runtime) }
+    unsafe fn call_lua(
+        &self,
+        reference: i32,
+        error: *mut crate::decoration::ApiError,
+    ) -> ApiObject {
+        unsafe {
+            crate::lua::converter::executor::reovim_lua_call_ref(
+                reference,
+                ptr::null(),
+                ApiArray {
+                    size: 0,
+                    capacity: 0,
+                    items: ptr::null_mut(),
+                },
+                0,
+                ptr::null_mut(),
+                error,
+                (*(*(*self.input).messages).ui).lua_runtime,
+            )
+        }
     }
     #[inline]
     unsafe fn boolean(&self, value: *const Value) -> i64 {
-        unsafe { crate::value::control::reovim_value_bool((*(*self.input).messages).value_control, value) }
+        unsafe {
+            crate::value::control::reovim_value_bool((*(*self.input).messages).value_control, value)
+        }
     }
     #[inline]
     unsafe fn clear_error(&self, error: *mut crate::decoration::ApiError) {
@@ -262,7 +471,15 @@ impl MappingHost {
     }
     #[inline]
     unsafe fn eval_string(&self, source: *mut u8, join: bool, simple: bool) -> *mut u8 {
-        unsafe { crate::value::expression::evaluator::reovim_eval_to_string_eap((*(*self.input).messages).evaluator, source, join, ptr::null_mut(), simple) }
+        unsafe {
+            crate::value::expression::evaluator::reovim_eval_to_string_eap(
+                (*(*self.input).messages).evaluator,
+                source,
+                join,
+                ptr::null_mut(),
+                simple,
+            )
+        }
     }
 
     #[inline]
@@ -287,11 +504,20 @@ impl MappingHost {
     }
     #[inline]
     unsafe fn put_highlight(&self, text: *const u8, highlight: i32, history: bool) {
-        unsafe { crate::message::reovim_msg_puts_hl(text, highlight, history, (*self.input).messages) }
+        unsafe {
+            crate::message::reovim_msg_puts_hl(text, highlight, history, (*self.input).messages)
+        }
     }
     #[inline]
     unsafe fn put_special(&self, text: *const u8, spaces: bool, maximum: i32) -> i32 {
-        unsafe { crate::message::reovim_msg_outtrans_special(text, spaces, maximum, (*self.input).messages) }
+        unsafe {
+            crate::message::reovim_msg_outtrans_special(
+                text,
+                spaces,
+                maximum,
+                (*self.input).messages,
+            )
+        }
     }
     #[inline]
     unsafe fn clear_message(&self) {
@@ -299,11 +525,27 @@ impl MappingHost {
     }
     #[inline]
     unsafe fn special_save(&self, text: *const u8, spaces: bool, less: bool) -> *mut u8 {
-        unsafe { crate::message::reovim_str2special_save(text, spaces, less, (*self.input).messages) }
+        unsafe {
+            crate::message::reovim_str2special_save(text, spaces, less, (*self.input).messages)
+        }
     }
     #[inline]
-    unsafe fn special_arena(&self, text: *const u8, spaces: bool, less: bool, arena: *mut crate::ui::Arena) -> *mut u8 {
-        unsafe { crate::message::reovim_str2special_arena(text, spaces, less, arena.cast(), (*self.input).messages) }
+    unsafe fn special_arena(
+        &self,
+        text: *const u8,
+        spaces: bool,
+        less: bool,
+        arena: *mut crate::ui::Arena,
+    ) -> *mut u8 {
+        unsafe {
+            crate::message::reovim_str2special_arena(
+                text,
+                spaces,
+                less,
+                arena.cast(),
+                (*self.input).messages,
+            )
+        }
     }
 }
 

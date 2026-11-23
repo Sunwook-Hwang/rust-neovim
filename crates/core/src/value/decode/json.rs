@@ -424,8 +424,10 @@ fn plain_ascii_span(bytes: &[u8]) -> usize {
         }
         n += 8;
     }
-    while n < bytes.len() && (0x20..0x80).contains(&bytes[n])
-        && bytes[n] != b'"' && bytes[n] != b'\\'
+    while n < bytes.len()
+        && (0x20..0x80).contains(&bytes[n])
+        && bytes[n] != b'"'
+        && bytes[n] != b'\\'
     {
         n += 1;
     }
@@ -526,7 +528,14 @@ unsafe fn parse_string(
                     }
                     if byte < 0x80 {
                         // The explicit end bounds every word read; stop before escapes, quotes or UTF-8.
-                        let span = if escaped { 1 } else { plain_ascii_span(core::slice::from_raw_parts(p, end.offset_from(p) as usize)) };
+                        let span = if escaped {
+                            1
+                        } else {
+                            plain_ascii_span(core::slice::from_raw_parts(
+                                p,
+                                end.offset_from(p) as usize,
+                            ))
+                        };
                         size += span;
                         p = p.add(span);
                         continue;
@@ -607,12 +616,15 @@ unsafe fn parse_string(
                             } else if (0xdc00..=0xdfff).contains(&ch) && pending != 0 {
                                 let full = (ch - 0xdc00) + ((pending - 0xd800) << 10) + 0x10000;
                                 output = output
-                                    .add(crate::unicode::reovim_utf_char2bytes(full, output) as usize);
+                                    .add(crate::unicode::reovim_utf_char2bytes(full, output)
+                                        as usize);
                                 pending = 0;
                             } else {
                                 flush_surrogate(&mut pending, &mut output);
-                                output = output
-                                    .add(crate::unicode::reovim_utf_char2bytes(ch, output) as usize);
+                                output =
+                                    output
+                                        .add(crate::unicode::reovim_utf_char2bytes(ch, output)
+                                            as usize);
                             }
                         } else {
                             *output = match *t {

@@ -56,31 +56,70 @@ pub struct InputHost {
 impl InputHost {
     #[inline]
     pub(crate) unsafe fn first_character(&self) -> i32 {
-        unsafe { crate::completion::boundary::reovim_get_cmdline_firstc((*(*(*self.messages).screen).popup).command) }
+        unsafe {
+            crate::completion::boundary::reovim_get_cmdline_firstc(
+                (*(*(*self.messages).screen).popup).command,
+            )
+        }
     }
     #[inline]
-    pub(crate) unsafe fn list_range(&self, text: *mut *mut u8, first: *mut i32, last: *mut i32) -> i32 {
-        unsafe { crate::completion::reovim_get_list_range(text, first, last, (*self.messages).options) }
+    pub(crate) unsafe fn list_range(
+        &self,
+        text: *mut *mut u8,
+        first: *mut i32,
+        last: *mut i32,
+    ) -> i32 {
+        unsafe {
+            crate::completion::reovim_get_list_range(text, first, last, (*self.messages).options)
+        }
     }
     #[inline]
     pub(crate) unsafe fn check_secure(&self) -> bool {
         unsafe { crate::command::write_commands::reovim_write_secure(self.security) }
     }
     #[inline]
-    pub(crate) unsafe fn value_string_checked(&self, value: *const crate::value::Value) -> *const u8 {
-        unsafe { crate::value::control::reovim_value_string_checked((*self.messages).value_control, value) }
+    pub(crate) unsafe fn value_string_checked(
+        &self,
+        value: *const crate::value::Value,
+    ) -> *const u8 {
+        unsafe {
+            crate::value::control::reovim_value_string_checked(
+                (*self.messages).value_control,
+                value,
+            )
+        }
     }
     #[inline]
-    pub(crate) unsafe fn value_string_buffer(&self, value: *const crate::value::Value, buffer: *mut u8) -> *const u8 {
-        unsafe { crate::value::control::reovim_value_string_buffer((*self.messages).value_control, value, buffer) }
+    pub(crate) unsafe fn value_string_buffer(
+        &self,
+        value: *const crate::value::Value,
+        buffer: *mut u8,
+    ) -> *const u8 {
+        unsafe {
+            crate::value::control::reovim_value_string_buffer(
+                (*self.messages).value_control,
+                value,
+                buffer,
+            )
+        }
     }
     #[inline]
     pub(crate) unsafe fn value_number(&self, value: *const crate::value::Value) -> i64 {
         unsafe { crate::value::control::reovim_value_number((*self.messages).value_control, value) }
     }
     #[inline]
-    pub(crate) unsafe fn value_number_checked(&self, value: *const crate::value::Value, error: *mut bool) -> i64 {
-        unsafe { crate::value::control::reovim_value_bool_checked((*self.messages).value_control, value, error) }
+    pub(crate) unsafe fn value_number_checked(
+        &self,
+        value: *const crate::value::Value,
+        error: *mut bool,
+    ) -> i64 {
+        unsafe {
+            crate::value::control::reovim_value_bool_checked(
+                (*self.messages).value_control,
+                value,
+                error,
+            )
+        }
     }
 
     #[inline]
@@ -89,7 +128,13 @@ impl InputHost {
     }
     #[inline]
     pub(crate) unsafe fn message(&self, text: *const u8, highlight: i32) -> bool {
-        unsafe { crate::message::reovim_msg(((*(*self.messages).prompt_input).translate)(text), highlight, self.messages) }
+        unsafe {
+            crate::message::reovim_msg(
+                ((*(*self.messages).prompt_input).translate)(text),
+                highlight,
+                self.messages,
+            )
+        }
     }
     #[inline]
     pub(crate) unsafe fn argument_error(&self, format: *const u8, text: *const u8) {
@@ -104,13 +149,38 @@ impl InputHost {
         unsafe { crate::message::reovim_msg_putchar(code, self.messages) }
     }
     #[inline]
-    pub(crate) unsafe fn output_translated(&self, text: *const u8, highlight: i32, history: bool) -> i32 {
+    pub(crate) unsafe fn output_translated(
+        &self,
+        text: *const u8,
+        highlight: i32,
+        history: bool,
+    ) -> i32 {
         unsafe { crate::message::reovim_msg_outtrans(text, highlight, history, self.messages) }
     }
     pub(crate) unsafe fn history_title(&self, name: *const u8) {
         unsafe {
-            let mut args = [crate::value::Value { kind: 2, lock: 0, data: crate::value::Payload { string: name.cast_mut() } }, crate::value::Value { kind: 0, lock: 0, data: crate::value::Payload { number: 0 } }];
-            crate::format::output::reovim_vsnprintf_typval(self.io_buffer, self.io_capacity, c"\n      #  %s history".as_ptr().cast(), core::ptr::null_mut(), args.as_mut_ptr(), (*self.messages).formatter);
+            let mut args = [
+                crate::value::Value {
+                    kind: 2,
+                    lock: 0,
+                    data: crate::value::Payload {
+                        string: name.cast_mut(),
+                    },
+                },
+                crate::value::Value {
+                    kind: 0,
+                    lock: 0,
+                    data: crate::value::Payload { number: 0 },
+                },
+            ];
+            crate::format::output::reovim_vsnprintf_typval(
+                self.io_buffer,
+                self.io_capacity,
+                c"\n      #  %s history".as_ptr().cast(),
+                core::ptr::null_mut(),
+                args.as_mut_ptr(),
+                (*self.messages).formatter,
+            );
             crate::message::reovim_msg_puts_title(self.io_buffer, self.messages);
         }
     }
@@ -121,15 +191,30 @@ impl InputHost {
     }
     #[inline]
     pub(crate) unsafe fn execute(&self, matched: *mut Match, text: *const u8, column: i32) -> bool {
-        unsafe { crate::regex::reovim_vim_regexec_string(matched, text, column, false, (*(*self.messages).options).regex) }
+        unsafe {
+            crate::regex::reovim_vim_regexec_string(
+                matched,
+                text,
+                column,
+                false,
+                (*(*self.messages).options).regex,
+            )
+        }
     }
 
     #[inline]
     pub(crate) unsafe fn string_width(&self, text: *const u8) -> i32 {
-        unsafe { crate::statusline::string_width(text, &*(*(*self.messages).options).completion_status) }
+        unsafe {
+            crate::statusline::string_width(text, &*(*(*self.messages).options).completion_status)
+        }
     }
     #[inline]
-    pub(crate) unsafe fn string_copy(&self, output: *mut u8, text: *const u8, size: usize) -> usize {
+    pub(crate) unsafe fn string_copy(
+        &self,
+        output: *mut u8,
+        text: *const u8,
+        size: usize,
+    ) -> usize {
         unsafe { crate::text::entry_xstrlcpy(output, text, size) }
     }
 
@@ -219,7 +304,11 @@ unsafe fn initialize(h: &InputHost) {
         for kind in 0..5 {
             let table = *h.history.add(kind);
             let output = if new_length > 0 {
-                crate::allocation::reovim_xmalloc(new_length as usize * size_of::<HistoryEntry>(), (*h.messages).allocation).cast::<HistoryEntry>()
+                crate::allocation::reovim_xmalloc(
+                    new_length as usize * size_of::<HistoryEntry>(),
+                    (*h.messages).allocation,
+                )
+                .cast::<HistoryEntry>()
             } else {
                 ptr::null_mut()
             };

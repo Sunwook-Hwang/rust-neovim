@@ -2544,5 +2544,9 @@ runtime!(reovim_lua_do_ucmd,(h,user:*mut c_void,command:*mut crate::value::expre
 
 impl RuntimeHost {
     #[inline]
-    pub(crate) unsafe fn check_cursor(&self) { unsafe { crate::cursor::reovim_check_cursor(*(*self.cursor_owner).current_win,self.cursor_owner) } }
+    pub(crate) unsafe fn check_cursor(&self) {
+        unsafe {
+            crate::cursor::reovim_check_cursor(*(*self.cursor_owner).current_win, self.cursor_owner)
+        }
+    }
 }

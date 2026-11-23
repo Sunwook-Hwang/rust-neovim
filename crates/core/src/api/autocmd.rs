@@ -921,7 +921,9 @@ unsafe fn get(h: &Host, o: *const GetOptions, a: *mut Arena, e: *mut Error) -> A
                         unsafe extern "C" {
                             fn strcmp(left: *const u8, right: *const u8) -> i32;
                         }
-                        let matched = filters[..count].iter().any(|&pat| strcmp(ap.pattern, pat) == 0);
+                        let matched = filters[..count]
+                            .iter()
+                            .any(|&pat| strcmp(ap.pattern, pat) == 0);
                         if !matched {
                             continue;
                         }

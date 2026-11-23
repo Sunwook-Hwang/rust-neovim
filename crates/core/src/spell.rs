@@ -1,17 +1,17 @@
 //! Spell checking owners share the existing Unicode and option contracts.
+pub mod affix;
 pub mod builder;
 pub mod characters;
 pub mod commands;
-pub mod models;
 pub mod dictionary;
-pub mod phonetic;
-pub mod lookup;
+pub mod file_read;
+pub mod incoming;
 pub mod language;
+pub mod lookup;
+pub mod models;
 pub mod navigation;
 pub mod output;
-pub mod incoming;
-pub mod file_read;
-pub mod affix;
+pub mod phonetic;
 pub mod sugfile;
 pub mod suggest_command;
 pub mod suggest_drive;

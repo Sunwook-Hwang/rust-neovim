@@ -79,7 +79,12 @@ impl ControllerHost {
     pub(crate) unsafe fn set_variable(&self, index: i32, value: *const u8, length: isize) {
         unsafe {
             let m = super::messages(&*(*(*self.lifecycle).arrow).edit);
-            crate::value::expression::evaluator::reovim_set_vim_var_string((*m).evaluator, index, value, length)
+            crate::value::expression::evaluator::reovim_set_vim_var_string(
+                (*m).evaluator,
+                index,
+                value,
+                length,
+            )
         }
     }
     #[inline]

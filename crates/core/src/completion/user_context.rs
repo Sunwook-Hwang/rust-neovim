@@ -36,8 +36,10 @@ pub unsafe extern "C" fn reovim_find_ucmd(
         let registry = &*h.registry;
         let command = load::<*mut u8>(eap, h.command);
         let length = p.offset_from(command) as i32;
-        let plain = length >= 8 && !core::slice::from_raw_parts(command, length as usize)
-            .iter().any(u8::is_ascii_digit);
+        let plain = length >= 8
+            && !core::slice::from_raw_parts(command, length as usize)
+                .iter()
+                .any(u8::is_ascii_digit);
         let mut match_length = 0;
         let mut found = false;
         let mut possible = false;
@@ -46,12 +48,17 @@ pub unsafe extern "C" fn reovim_find_ucmd(
         loop {
             let global = array == registry.global;
             unsafe extern "C" {
-                fn strncmp(left: *const core::ffi::c_char, right: *const core::ffi::c_char, length: usize) -> i32;
+                fn strncmp(
+                    left: *const core::ffi::c_char,
+                    right: *const core::ffi::c_char,
+                    length: usize,
+                ) -> i32;
             }
             let mut j = 0;
             if plain && (*array).len >= 16 {
                 let commands = core::slice::from_raw_parts(
-                    (*array).data.cast::<Command>(), (*array).len as usize,
+                    (*array).data.cast::<Command>(),
+                    (*array).len as usize,
                 );
                 j = commands.partition_point(|entry| {
                     strncmp(entry.name.cast(), command.cast(), length as usize) < 0

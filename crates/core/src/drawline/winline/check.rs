@@ -185,8 +185,7 @@ pub(super) unsafe fn kernel_check(
                             (word.offset_from(next_line) + (*spell).capital_column as isize
                                 - next_index as isize) as i32;
                     } else {
-                        (*spell).capital_column +=
-                            state.previous.offset_from(state.text) as i32;
+                        (*spell).capital_column += state.previous.offset_from(state.text) as i32;
                     }
                 }
             }
@@ -230,14 +229,15 @@ pub(super) unsafe fn kernel_check(
             );
             let character = state.position.sub(offset as usize + 1);
             let kind = cursor.init_size(size_context, w, 0, state.text);
-            line.extra_count = cursor.char_size(
-                kind,
-                line.virtual_column,
-                character,
-                crate::render::char_info(character).chr.value,
-                size_context,
-            )
-            .width
+            line.extra_count = cursor
+                .char_size(
+                    kind,
+                    line.virtual_column,
+                    character,
+                    crate::render::char_info(character).chr.value,
+                    size_context,
+                )
+                .width
                 - 1;
             if state.code != 9 {
                 if state.last_column
@@ -305,18 +305,16 @@ pub(super) unsafe fn kernel_check(
                     && column >= leading as isize
                     && column <= trailing as isize))
         {
-            state.cell = if state.in_multispace
-                && !(*field::<*const u32>(w, h.list_offsets[1])).is_null()
-            {
-                multispace(w, 1, state, h)
-            } else {
-                list_cell(w, if state.code == 32 { 0 } else { 5 }, h)
-            };
+            state.cell =
+                if state.in_multispace && !(*field::<*const u32>(w, h.list_offsets[1])).is_null() {
+                    multispace(w, 1, state, h)
+                } else {
+                    list_cell(w, if state.code == 32 { 0 } else { 5 }, h)
+                };
             line.attribute_count = 1;
             line.extra_attribute = attribute(w, h.whitespace_attribute, h);
             state.saved_attribute = line.character_attribute;
-            state.code =
-                crate::grid::controller::schar_get_first_codepoint(state.cell, &*h.grid);
+            state.code = crate::grid::controller::schar_get_first_codepoint(state.cell, &*h.grid);
         }
         if state.code == 32
             && state.length == 1
@@ -339,8 +337,7 @@ pub(super) unsafe fn kernel_check(
             line.attribute_count = 1;
             line.extra_attribute = attribute(w, h.whitespace_attribute, h);
             state.saved_attribute = line.character_attribute;
-            state.code =
-                crate::grid::controller::schar_get_first_codepoint(state.cell, &*h.grid);
+            state.code = crate::grid::controller::schar_get_first_codepoint(state.cell, &*h.grid);
         }
     }
 }

@@ -2722,7 +2722,11 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
                 }
             } else {
                 code = 13;
-                crate::command::lifecycle::reovim_cmd_sleep(i64::from(*h.message_wait), true, h.sleep_host);
+                crate::command::lifecycle::reovim_cmd_sleep(
+                    i64::from(*h.message_wait),
+                    true,
+                    h.sleep_host,
+                );
             }
         }
         *h.redirect_off = false;
@@ -4325,5 +4329,14 @@ pub(crate) unsafe fn schedule_text(text: *const u8, multiple: bool, h: &Host) {
 
 impl Host {
     #[inline]
-    pub(crate) unsafe fn mouse_position(&self) { unsafe { let _=crate::cursor::mouse::jump::reovim_jump_to_mouse(8,core::ptr::null_mut(),0,self.jump_owner); } }
+    pub(crate) unsafe fn mouse_position(&self) {
+        unsafe {
+            let _ = crate::cursor::mouse::jump::reovim_jump_to_mouse(
+                8,
+                core::ptr::null_mut(),
+                0,
+                self.jump_owner,
+            );
+        }
+    }
 }

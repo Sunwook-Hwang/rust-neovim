@@ -708,7 +708,11 @@ pub unsafe extern "C" fn reovim_text_escape_keys(
     unsafe {
         let length = crate::text::length(p);
         let out = alloc(length * 4 + 1);
-        let prefix = if special as u8 >= 128 { ascii_run(p, length) } else { 0 };
+        let prefix = if special as u8 >= 128 {
+            ascii_run(p, length)
+        } else {
+            0
+        };
         ptr::copy_nonoverlapping(p, out, prefix);
         let (mut p, mut dst) = (p.add(prefix), out.add(prefix));
         while *p != 0 {
@@ -735,7 +739,11 @@ pub unsafe extern "C" fn reovim_text_unescape_keys(p: *mut u8, special: i32, ks:
         if !(1..=255).contains(&special) {
             return;
         }
-        let first = if i32::from(*p) == special { p } else { strchr(p, special) };
+        let first = if i32::from(*p) == special {
+            p
+        } else {
+            strchr(p, special)
+        };
         if first.is_null() {
             return;
         }
@@ -770,7 +778,11 @@ pub unsafe extern "C" fn reovim_text_reverse_clusters(
         let n = crate::text::length(p);
         let out = alloc(n + 1);
         let prefix = ascii_run(p, n);
-        let mut offset = if prefix == n { n } else { prefix.saturating_sub(1) };
+        let mut offset = if prefix == n {
+            n
+        } else {
+            prefix.saturating_sub(1)
+        };
         let mut target = n - offset;
         for i in 0..offset {
             out.add(n - 1 - i).write(*p.add(i));

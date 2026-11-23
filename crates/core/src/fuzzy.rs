@@ -407,7 +407,8 @@ unsafe fn match_rows<const POSITIONS: bool>(
 ) -> f64 {
     unsafe {
         let rows = if POSITIONS { n } else { n.min(2) };
-        let block = ((*h.codecs).allocate)(core::mem::size_of::<f64>() * m * rows * 2).cast::<f64>();
+        let block =
+            ((*h.codecs).allocate)(core::mem::size_of::<f64>() * m * rows * 2).cast::<f64>();
         let d = block;
         let scores = block.add(m * rows);
         reovim_match_row(state, 0, d, scores, d, scores, h);
@@ -466,7 +467,11 @@ pub unsafe extern "C" fn reovim_fuzzy_match(
         let mut complete = false;
         let mut matched = 0i32;
         *score = 0;
-        let saved = if sequence { ptr::null_mut() } else { (h.save_string)(pattern) };
+        let saved = if sequence {
+            ptr::null_mut()
+        } else {
+            (h.save_string)(pattern)
+        };
         let mut word = pattern;
         let mut p = saved;
         loop {

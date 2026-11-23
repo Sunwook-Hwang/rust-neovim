@@ -14,14 +14,11 @@ pub struct MotionHost {
     pub fold: unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32) -> bool,
     pub fold_window:
         unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32, bool, *mut c_void) -> bool,
-
 }
 impl MotionHost {
     #[inline]
     pub(crate) unsafe fn virtual_flags(&self, window: *mut c_void) -> u32 {
-        unsafe {
-            crate::options::lifecycle::reovim_get_ve_flags(window, self.options)
-        }
+        unsafe { crate::options::lifecycle::reovim_get_ve_flags(window, self.options) }
     }
     #[inline]
     pub(crate) unsafe fn concealed(&self, window: *mut c_void) -> bool {
@@ -136,7 +133,19 @@ motion!(reovim_cursor_down,(count:i32,update:bool)->i32,h,{
 
 impl MotionHost {
     #[inline]
-    pub(crate) unsafe fn adjust_skip(&self) { unsafe { let e=&*(*(*(*self.movement).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::reovim_adjust_skipcol(v) } }
+    pub(crate) unsafe fn adjust_skip(&self) {
+        unsafe {
+            let e = &*(*(*(*self.movement).lifecycle).arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::viewport::reovim_adjust_skipcol(v)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn update_top(&self, a0: *mut c_void) { unsafe { let e=&*(*(*(*self.movement).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::scroll::reovim_update_topline(a0, (*v).scroll) } }
+    pub(crate) unsafe fn update_top(&self, a0: *mut c_void) {
+        unsafe {
+            let e = &*(*(*(*self.movement).lifecycle).arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::viewport::scroll::reovim_update_topline(a0, (*v).scroll)
+        }
+    }
 }

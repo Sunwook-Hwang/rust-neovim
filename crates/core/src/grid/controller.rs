@@ -340,7 +340,13 @@ unsafe fn grid_line_cursor_goto(col: i32, h: &Host) {
         crate::ui::reovim_ui_grid_cursor_goto((**h.grid).handle, *h.row, col, h.ui);
     }
 }
-pub(crate) unsafe fn linebuf_mirror(first: *mut i32, last: *mut i32, clear: *mut i32, width: i32, h: &Host) {
+pub(crate) unsafe fn linebuf_mirror(
+    first: *mut i32,
+    last: *mut i32,
+    clear: *mut i32,
+    width: i32,
+    h: &Host,
+) {
     unsafe {
         let f = *first;
         let l = *last;
@@ -599,7 +605,9 @@ unsafe fn grid_put_linebuf(
             while c < end {
                 let attrs = *h.attrs;
                 let attr = *attrs.offset(c as isize);
-                let cached = if attr == 0 { bg } else {
+                let cached = if attr == 0 {
+                    bg
+                } else {
                     crate::highlight::core::cached_combination(bg, attr, &*h.highlight)
                 };
                 if cached > 0 {

@@ -1,6 +1,6 @@
 //! Cursor bounds, visual-column movement, and horizontal scrolling.
-pub mod plines;
 pub mod mouse;
+pub mod plines;
 pub mod shape;
 pub mod viewport;
 use crate::value::mbyte::Position;
@@ -99,7 +99,8 @@ unsafe fn coladvance2(
                 *field::<i32>(w, h.win_curswant) = if want > 0 { want - 1 } else { want };
             }
         } else {
-            let width = load::<i32>(w, h.win_view_width) - viewport::reovim_win_col_off(w, (*(*(*h.plines).windows).mouse).viewport);
+            let width = load::<i32>(w, h.win_view_width)
+                - viewport::reovim_win_col_off(w, (*(*(*h.plines).windows).mouse).viewport);
             let mut csize = 0;
             if finetune
                 && load::<i32>(w, h.win_wrap) != 0
@@ -217,8 +218,19 @@ unsafe fn coladvance(h: &CursorHost, w: *mut c_void, wcol: i32, context: *mut c_
         let rc = coladvance2(h, w, p, false, (h.virtual_active)(w), wcol, context);
         if wcol == MAXCOL || rc == 0 {
             *field::<i32>(w, h.win_valid) &= !4;
-        } else if *crate::storage::memline::reovim_ml_get_buf(load(w, h.win_buffer), (*p).line, h.memline).add((*p).col as usize) != b'\t' {
-            viewport::reovim_set_valid_virtcol(*h.current_win, wcol, (*(*(*h.plines).windows).mouse).viewport);
+        } else if *crate::storage::memline::reovim_ml_get_buf(
+            load(w, h.win_buffer),
+            (*p).line,
+            h.memline,
+        )
+        .add((*p).col as usize)
+            != b'\t'
+        {
+            viewport::reovim_set_valid_virtcol(
+                *h.current_win,
+                wcol,
+                (*(*(*h.plines).windows).mouse).viewport,
+            );
         }
         rc
     }
@@ -303,7 +315,8 @@ unsafe fn check_visual_pos(h: &CursorHost) {
             (*p).col = 0;
             (*p).extra = 0;
         } else {
-            let len = crate::storage::memline::reovim_ml_get_length(*h.current_buf, (*p).line, h.memline);
+            let len =
+                crate::storage::memline::reovim_ml_get_length(*h.current_buf, (*p).line, h.memline);
             if (*p).col > len {
                 (*p).col = len;
                 (*p).extra = 0;
@@ -320,7 +333,11 @@ unsafe fn set_leftcol(h: &CursorHost, left: i32, context: *mut c_void) -> bool {
         }
         *field::<i32>(w, h.win_leftcol) = left;
         viewport::reovim_changed_cline_bef_curs(w, (*(*(*h.plines).windows).mouse).viewport);
-        let last = i64::from(left + load::<i32>(w, h.win_view_width) - viewport::reovim_win_col_off(w, (*(*(*h.plines).windows).mouse).viewport) - 1);
+        let last = i64::from(
+            left + load::<i32>(w, h.win_view_width)
+                - viewport::reovim_win_col_off(w, (*(*(*h.plines).windows).mouse).viewport)
+                - 1,
+        );
         viewport::reovim_validate_virtcol(w, (*(*(*h.plines).windows).mouse).viewport);
         let mut moved = false;
         let siso = (h.sidescroll)(w);
@@ -339,7 +356,14 @@ unsafe fn set_leftcol(h: &CursorHost, left: i32, context: *mut c_void) -> bool {
             );
         }
         let (mut start, mut end) = (0, 0);
-        plines::vvcol(&*h.plines, w, cursor(h, w), &mut start, ptr::null_mut(), &mut end);
+        plines::vvcol(
+            &*h.plines,
+            w,
+            cursor(h, w),
+            &mut start,
+            ptr::null_mut(),
+            &mut end,
+        );
         if end > last as i32 {
             moved = true;
             coladvance(h, w, start - 1, context);
@@ -347,7 +371,10 @@ unsafe fn set_leftcol(h: &CursorHost, left: i32, context: *mut c_void) -> bool {
             moved = true;
             if coladvance(h, w, end + 1, context) == 0 {
                 *field::<i32>(w, h.win_leftcol) = start;
-                viewport::reovim_changed_cline_bef_curs(w, (*(*(*h.plines).windows).mouse).viewport);
+                viewport::reovim_changed_cline_bef_curs(
+                    w,
+                    (*(*(*h.plines).windows).mouse).viewport,
+                );
             }
         }
         if moved {
@@ -424,13 +451,25 @@ pub unsafe extern "C" fn reovim_cursor_layout(out: *mut usize, capacity: usize) 
 }
 
 unsafe fn get_cursor_line_ptr(h: &CursorHost) -> *mut u8 {
-    unsafe { crate::storage::memline::reovim_ml_get_buf(*h.current_buf, (*cursor(h, *h.current_win)).line, h.memline) }
+    unsafe {
+        crate::storage::memline::reovim_ml_get_buf(
+            *h.current_buf,
+            (*cursor(h, *h.current_win)).line,
+            h.memline,
+        )
+    }
 }
 unsafe fn get_cursor_pos_ptr(h: &CursorHost) -> *mut u8 {
     unsafe { get_cursor_line_ptr(h).add((*cursor(h, *h.current_win)).col as usize) }
 }
 unsafe fn get_cursor_line_len(h: &CursorHost) -> i32 {
-    unsafe { crate::storage::memline::reovim_ml_get_length(*h.current_buf, (*cursor(h, *h.current_win)).line, h.memline) }
+    unsafe {
+        crate::storage::memline::reovim_ml_get_length(
+            *h.current_buf,
+            (*cursor(h, *h.current_win)).line,
+            h.memline,
+        )
+    }
 }
 unsafe fn get_cursor_pos_len(h: &CursorHost) -> i32 {
     unsafe { get_cursor_line_len(h) - (*cursor(h, *h.current_win)).col }
@@ -441,7 +480,8 @@ unsafe fn gchar_cursor(h: &CursorHost) -> i32 {
 unsafe fn pchar_cursor(h: &CursorHost, character: u8) {
     unsafe {
         let position = cursor(h, *h.current_win);
-        let text = crate::storage::memline::reovim_ml_get_mut(*h.current_buf, (*position).line, h.memline);
+        let text =
+            crate::storage::memline::reovim_ml_get_mut(*h.current_buf, (*position).line, h.memline);
         *text.add((*position).col as usize) = character;
     }
 }
@@ -452,36 +492,86 @@ unsafe fn dec_cursor(h: &CursorHost) -> i32 {
     unsafe { crate::storage::memline::reovim_ml_decrement(cursor(h, *h.current_win), h.memline) }
 }
 unsafe fn check_cursor(h: &CursorHost, window: *mut c_void) {
-    unsafe { check_cursor_lnum(h, window); check_cursor_col(h, window); }
+    unsafe {
+        check_cursor_lnum(h, window);
+        check_cursor_col(h, window);
+    }
 }
 unsafe fn check_pos(h: &CursorHost, buffer: *mut c_void, position: *mut Position) {
     unsafe {
         (*position).line = (*position).line.min(load(buffer, h.buf_lines));
         if (*position).col > 0 {
-            (*position).col = (*position).col.min(crate::storage::memline::reovim_ml_get_length(buffer, (*position).line, h.memline));
+            (*position).col = (*position)
+                .col
+                .min(crate::storage::memline::reovim_ml_get_length(
+                    buffer,
+                    (*position).line,
+                    h.memline,
+                ));
         }
     }
 }
 unsafe fn adjust_cursor_col(h: &CursorHost) {
     unsafe {
-        if (*cursor(h, *h.current_win)).col > 0 && (!*h.visual_active || **h.selection == b'o') && gchar_cursor(h) == 0 {
+        if (*cursor(h, *h.current_win)).col > 0
+            && (!*h.visual_active || **h.selection == b'o')
+            && gchar_cursor(h) == 0
+        {
             (*cursor(h, *h.current_win)).col -= 1;
         }
     }
 }
 unsafe fn getviscol(h: &CursorHost) -> i32 {
-    unsafe { let mut column = 0; plines::vvcol(&*h.plines, *h.current_win, cursor(h, *h.current_win), &mut column, ptr::null_mut(), ptr::null_mut()); column }
+    unsafe {
+        let mut column = 0;
+        plines::vvcol(
+            &*h.plines,
+            *h.current_win,
+            cursor(h, *h.current_win),
+            &mut column,
+            ptr::null_mut(),
+            ptr::null_mut(),
+        );
+        column
+    }
 }
 unsafe fn getviscol2(h: &CursorHost, column: i32, extra: i32) -> i32 {
     unsafe {
-        let mut position = Position { line: (*cursor(h, *h.current_win)).line, col: column, extra };
+        let mut position = Position {
+            line: (*cursor(h, *h.current_win)).line,
+            col: column,
+            extra,
+        };
         let mut result = 0;
-        plines::vvcol(&*h.plines, *h.current_win, &mut position, &mut result, ptr::null_mut(), ptr::null_mut());
+        plines::vvcol(
+            &*h.plines,
+            *h.current_win,
+            &mut position,
+            &mut result,
+            ptr::null_mut(),
+            ptr::null_mut(),
+        );
         result
     }
 }
-unsafe fn getvpos(h: &CursorHost, window: *mut c_void, position: *mut Position, column: i32, context: *mut c_void) -> i32 {
-    unsafe { coladvance2(h, window, position, false, (h.virtual_active)(window), column, context) }
+unsafe fn getvpos(
+    h: &CursorHost,
+    window: *mut c_void,
+    position: *mut Position,
+    column: i32,
+    context: *mut c_void,
+) -> i32 {
+    unsafe {
+        coladvance2(
+            h,
+            window,
+            position,
+            false,
+            (h.virtual_active)(window),
+            column,
+            context,
+        )
+    }
 }
 export!(reovim_get_cursor_line_ptr,get_cursor_line_ptr,()->*mut u8);
 export!(reovim_get_cursor_pos_ptr,get_cursor_pos_ptr,()->*mut u8);
@@ -499,13 +589,32 @@ export!(reovim_getviscol2,getviscol2,(column:i32,extra:i32)->i32);
 export!(reovim_getvpos,getvpos,(window:*mut c_void,position:*mut Position,column:i32,context:*mut c_void)->i32);
 
 impl CursorHost {
-    pub(crate) unsafe fn vvcol(&self,window:*mut c_void,position:*mut Position,start:*mut i32,end:*mut i32) {
-        unsafe {plines::vvcol(&*self.plines,window,position,start,ptr::null_mut(),end)}
+    pub(crate) unsafe fn vvcol(
+        &self,
+        window: *mut c_void,
+        position: *mut Position,
+        start: *mut i32,
+        end: *mut i32,
+    ) {
+        unsafe { plines::vvcol(&*self.plines, window, position, start, ptr::null_mut(), end) }
     }
-    pub(crate) unsafe fn init_size(&self,context:*mut c_void,window:*mut c_void,line:i32,text:*mut u8)->bool {
-        unsafe {plines::init(&*self.plines,context.cast(),window,line,text)}
+    pub(crate) unsafe fn init_size(
+        &self,
+        context: *mut c_void,
+        window: *mut c_void,
+        line: i32,
+        text: *mut u8,
+    ) -> bool {
+        unsafe { plines::init(&*self.plines, context.cast(), window, line, text) }
     }
-    pub(crate) unsafe fn char_size(&self,fast:bool,column:i32,text:*mut u8,character:i32,context:*mut c_void)->CharSize {
-        unsafe {plines::size(&*self.plines,context.cast(),fast,text,column,character)}
+    pub(crate) unsafe fn char_size(
+        &self,
+        fast: bool,
+        column: i32,
+        text: *mut u8,
+        character: i32,
+        context: *mut c_void,
+    ) -> CharSize {
+        unsafe { plines::size(&*self.plines, context.cast(), fast, text, column, character) }
     }
 }

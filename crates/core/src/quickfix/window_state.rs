@@ -1,8 +1,9 @@
 //! Window/history lookup and entry line adjustment reuse canonical Quickfix owners.
 use super::{
+    Stack,
     control::ControlHost,
     lifecycle::{self, LifecycleHost},
-    properties, Stack,
+    properties,
 };
 use crate::value::window;
 use core::{ffi::c_void, ptr};

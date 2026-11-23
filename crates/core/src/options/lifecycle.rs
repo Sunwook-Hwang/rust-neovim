@@ -128,5 +128,7 @@ crate::foundations::layout!(
 
 impl LifecycleHost {
     #[inline]
-    pub(crate) unsafe fn screen_rows(&self) { unsafe { crate::value::window::reovim_win_new_screen_rows((*self.base).windows) } }
+    pub(crate) unsafe fn screen_rows(&self) {
+        unsafe { crate::value::window::reovim_win_new_screen_rows((*self.base).windows) }
+    }
 }

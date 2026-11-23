@@ -23,10 +23,6 @@ pub struct InsertUiHost {
     pub saved_row: *mut i32,
     pub saved_column: *mut i32,
     pub dollar_column: *mut i32,
-
-
-
-
 }
 impl InsertUiHost {
     #[inline]
@@ -40,21 +36,42 @@ impl InsertUiHost {
     pub(crate) unsafe fn grid_character(&self, column: i32, attribute: *mut i32) -> u32 {
         unsafe {
             let m = super::messages(&*(*(*(*(*self.text).controller).lifecycle).arrow).edit);
-            crate::grid::controller::abi::reovim_grid_grid_line_getchar(column, attribute, (*m).grids)
+            crate::grid::controller::abi::reovim_grid_grid_line_getchar(
+                column,
+                attribute,
+                (*m).grids,
+            )
         }
     }
     #[inline]
     pub(crate) unsafe fn grid_put(&self, column: i32, character: u32, attribute: i32) {
         unsafe {
             let m = super::messages(&*(*(*(*(*self.text).controller).lifecycle).arrow).edit);
-            crate::grid::controller::abi::reovim_grid_grid_line_put_schar(column, character, attribute, (*m).grids)
+            crate::grid::controller::abi::reovim_grid_grid_line_put_schar(
+                column,
+                character,
+                attribute,
+                (*m).grids,
+            )
         }
     }
     #[inline]
-    pub(crate) unsafe fn grid_text(&self, column: i32, text: *const u8, length: i32, attribute: i32) -> i32 {
+    pub(crate) unsafe fn grid_text(
+        &self,
+        column: i32,
+        text: *const u8,
+        length: i32,
+        attribute: i32,
+    ) -> i32 {
         unsafe {
             let m = super::messages(&*(*(*(*(*self.text).controller).lifecycle).arrow).edit);
-            crate::grid::controller::abi::reovim_grid_grid_line_puts(column, text, length, attribute, (*m).grids)
+            crate::grid::controller::abi::reovim_grid_grid_line_puts(
+                column,
+                text,
+                length,
+                attribute,
+                (*m).grids,
+            )
         }
     }
     #[inline]
@@ -118,11 +135,35 @@ ui!(reovim_get_nolist_virtcol,()->i32,h,{
 
 impl InsertUiHost {
     #[inline]
-    pub(crate) unsafe fn update_top(&self, a0: *mut c_void) { unsafe { let e=&*(*(*(*(*self.text).controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::scroll::reovim_update_topline(a0, (*v).scroll) } }
+    pub(crate) unsafe fn update_top(&self, a0: *mut c_void) {
+        unsafe {
+            let e = &*(*(*(*(*self.text).controller).lifecycle).arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::viewport::scroll::reovim_update_topline(a0, (*v).scroll)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn validate_cursor(&self, a0: *mut c_void) { unsafe { let e=&*(*(*(*(*self.text).controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::reovim_validate_cursor(a0, v) } }
+    pub(crate) unsafe fn validate_cursor(&self, a0: *mut c_void) {
+        unsafe {
+            let e = &*(*(*(*(*self.text).controller).lifecycle).arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::viewport::reovim_validate_cursor(a0, v)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn columns(&self, a0: *mut c_void, a1: i32) { unsafe { let e=&*(*(*(*(*self.text).controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::scroll::reovim_curs_columns(a0, a1, (*v).scroll) } }
+    pub(crate) unsafe fn columns(&self, a0: *mut c_void, a1: i32) {
+        unsafe {
+            let e = &*(*(*(*(*self.text).controller).lifecycle).arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::viewport::scroll::reovim_curs_columns(a0, a1, (*v).scroll)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn validate_virtual(&self, a0: *mut c_void) { unsafe { let e=&*(*(*(*(*self.text).controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::reovim_validate_virtcol(a0, v) } }
+    pub(crate) unsafe fn validate_virtual(&self, a0: *mut c_void) {
+        unsafe {
+            let e = &*(*(*(*(*self.text).controller).lifecycle).arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::viewport::reovim_validate_virtcol(a0, v)
+        }
+    }
 }

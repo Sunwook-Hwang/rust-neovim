@@ -67,7 +67,8 @@ pub unsafe extern "C" fn reovim_uc_nargs_upper_bound(arg: *const u8, length: usi
         // A tab after the first space cannot end the first word.
         unsafe {
             let space = crate::text::reovim_text_memscan(arg, b' ' as _, length);
-            let end = crate::text::reovim_text_memscan(arg, b'\t' as _, space.offset_from(arg) as usize);
+            let end =
+                crate::text::reovim_text_memscan(arg, b'\t' as _, space.offset_from(arg) as usize);
             end.offset_from(arg) as usize
         }
     } else {

@@ -1015,10 +1015,8 @@ unsafe fn get_config(h: &Host, id: i32, a: *mut Arena, e: *mut Error) -> Options
                     let s =
                         helpers::reovim_api_cstrn_as_string((*c).border_chars[i].as_mut_ptr(), 32);
                     let groups = (*(*h.extmark).lifecycle).groups;
-                    let name = crate::highlight_group::boundary::reovim_group_syn_id2name(
-                        hl_id,
-                        groups,
-                    );
+                    let name =
+                        crate::highlight_group::boundary::reovim_group_syn_id2name(hl_id, groups);
                     let object = if *name != 0 {
                         let mut pair = helpers::reovim_api_arena_array((*h.api).helpers, a, 2);
                         pair.items.write(Object {

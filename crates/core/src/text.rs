@@ -184,7 +184,9 @@ pub unsafe extern "C" fn reovim_text_skip_escaped(p: *const u8) -> *mut u8 {
         let mut literal = 0;
         while !matches!(*p, 0 | b' ' | b'\t') {
             if matches!(*p, b'\\' | 22) {
-                if *p.add(1) != 0 { p = p.add(1); }
+                if *p.add(1) != 0 {
+                    p = p.add(1);
+                }
                 literal = 0;
             } else if literal == 8 {
                 p = p.add(strcspn(p, c" \t\\\x16".as_ptr().cast()));
@@ -571,7 +573,11 @@ pub unsafe fn reovim_text_find_nul(p: *const u8, c: std::ffi::c_char) -> *mut u8
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
         let found = strchr(p, i32::from(c));
-        if found.is_null() { p.add(length(p)).cast_mut() } else { found }
+        if found.is_null() {
+            p.add(length(p)).cast_mut()
+        } else {
+            found
+        }
     }
 }
 /// # Safety
@@ -1136,9 +1142,7 @@ pub unsafe extern "C" fn reovim_text_white_columns(text: *const u8) -> isize {
 /// Text is NUL terminated.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_to_newline(text: *const u8) -> *mut u8 {
-    unsafe {
-        reovim_text_find_nul(text, b'\n' as _)
-    }
+    unsafe { reovim_text_find_nul(text, b'\n' as _) }
 }
 
 unsafe extern "C" {

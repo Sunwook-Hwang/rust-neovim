@@ -682,23 +682,50 @@ kernel!(list_find_str, reovim_tv_list_find_str, (host: *const ValueHost, l: *mut
 
 #[inline]
 unsafe fn list_copy_mode<const DEEP: bool>(
-    host: &ValueHost, conv: *const c_void, orig: *mut List, copy_id: i32,
+    host: &ValueHost,
+    conv: *const c_void,
+    orig: *mut List,
+    copy_id: i32,
 ) -> *mut List {
     // SAFETY: GC/copy identity is published before recursive callbacks; failed node ownership is cleaned up.
     unsafe {
-        if orig.is_null() { return ptr::null_mut(); }
-        let copy = list_alloc(host, (*orig).len as isize); (*copy).refs += 1;
-        if copy_id != 0 { (*orig).copy_id = copy_id; (*orig).copy_list = copy; }
+        if orig.is_null() {
+            return ptr::null_mut();
+        }
+        let copy = list_alloc(host, (*orig).len as isize);
+        (*copy).refs += 1;
+        if copy_id != 0 {
+            (*orig).copy_id = copy_id;
+            (*orig).copy_list = copy;
+        }
         let mut item = (*orig).first;
         while !item.is_null() {
-            if *host.got_int { break; }
+            if *host.got_int {
+                break;
+            }
             let ni = item_alloc(host);
             if DEEP {
-                if (host.deep_copy)(conv, ptr::addr_of_mut!((*item).value), ptr::addr_of_mut!((*ni).value), DEEP, copy_id) == 0 {
-                    (host.free)(ni.cast()); list_unref(host, copy); return ptr::null_mut();
+                if (host.deep_copy)(
+                    conv,
+                    ptr::addr_of_mut!((*item).value),
+                    ptr::addr_of_mut!((*ni).value),
+                    DEEP,
+                    copy_id,
+                ) == 0
+                {
+                    (host.free)(ni.cast());
+                    list_unref(host, copy);
+                    return ptr::null_mut();
                 }
-            } else { clone_new(host, ptr::addr_of!((*item).value), &mut *ptr::addr_of_mut!((*ni).value).cast::<core::mem::MaybeUninit<Value>>()); }
-            list_append(host, copy, ni); item = (*item).next;
+            } else {
+                clone_new(
+                    host,
+                    ptr::addr_of!((*item).value),
+                    &mut *ptr::addr_of_mut!((*ni).value).cast::<core::mem::MaybeUninit<Value>>(),
+                );
+            }
+            list_append(host, copy, ni);
+            item = (*item).next;
         }
         copy
     }
@@ -1008,37 +1035,64 @@ kernel!(dict_get_tv, reovim_tv_dict_get_tv, (host: *const ValueHost, d: *mut Dic
     }
 });
 pub(crate) unsafe fn dict_find_known(
-    host: *const ValueHost, d: *const Dict, key: *const u8, len: usize, hash: usize,
+    host: *const ValueHost,
+    d: *const Dict,
+    key: *const u8,
+    len: usize,
+    hash: usize,
 ) -> *mut DictItem {
     unsafe {
-        if d.is_null() { return ptr::null_mut(); }
+        if d.is_null() {
+            return ptr::null_mut();
+        }
         let host = &*host;
         let slot = crate::hashtab::reovim_hash_lookup(
-            (*d).table.array, (*d).table.mask, key, len, hash, host.removed,
+            (*d).table.array,
+            (*d).table.mask,
+            key,
+            len,
+            hash,
+            host.removed,
         );
-        if (*slot).key.is_null() || (*slot).key == host.removed { ptr::null_mut() }
-        else { dict_slot_item(slot) }
+        if (*slot).key.is_null() || (*slot).key == host.removed {
+            ptr::null_mut()
+        } else {
+            dict_slot_item(slot)
+        }
     }
 }
 // Fixed tag-stack keys reuse canonical conversion and ownership services.
 pub(crate) unsafe fn dict_number_known(
-    host: *const ValueHost, d: *const Dict, key: *const u8, len: usize, hash: usize,
+    host: *const ValueHost,
+    d: *const Dict,
+    key: *const u8,
+    len: usize,
+    hash: usize,
 ) -> i64 {
     unsafe {
         let host = &*host;
         let di = dict_find_known(host, d, key, len, hash);
-        if di.is_null() { return 0; }
+        if di.is_null() {
+            return 0;
+        }
         let mut error = false;
         value_number(host, ptr::addr_of!((*di).value), &mut error)
     }
 }
 pub(crate) unsafe fn dict_owned_string_known(
-    host: *const ValueHost, d: *const Dict, key: *const u8, len: usize, hash: usize, buf: *mut u8,
+    host: *const ValueHost,
+    d: *const Dict,
+    key: *const u8,
+    len: usize,
+    hash: usize,
+    buf: *mut u8,
 ) -> *mut u8 {
     unsafe {
         let host = &*host;
         let di = dict_find_known(host, d, key, len, hash);
-        if di.is_null() { return ptr::null_mut(); }
+        if di.is_null() {
+            return ptr::null_mut();
+        }
         let s = value_string(host, ptr::addr_of!((*di).value), buf);
         let s = if s.is_null() { host.empty } else { s };
         duplicate(host, s, garray::string_len(s))
@@ -1481,32 +1535,72 @@ kernel!(dict_extend, reovim_tv_dict_extend, (host: *const ValueHost, d1: *mut Di
 });
 #[inline]
 unsafe fn dict_copy_mode<const DEEP: bool>(
-    host: &ValueHost, conv: *const c_void, orig: *mut Dict, copy_id: i32,
+    host: &ValueHost,
+    conv: *const c_void,
+    orig: *mut Dict,
+    copy_id: i32,
 ) -> *mut Dict {
     // SAFETY: copy identity is published before deep recursion; partial-copy and interrupt semantics match C.
     unsafe {
-        if orig.is_null() { return ptr::null_mut(); }
+        if orig.is_null() {
+            return ptr::null_mut();
+        }
         let copy = dict_alloc(host);
-        if copy_id != 0 { (*orig).copy_id = copy_id; (*orig).copy_dict = copy; }
+        if copy_id != 0 {
+            (*orig).copy_id = copy_id;
+            (*orig).copy_dict = copy;
+        }
         each_dict(host, orig, |_, di| {
-            if *host.got_int { return false; }
-            let key = dict_key(di); let mut len = garray::string_len(key);
-            let new_di = if conv.is_null() || *conv.cast::<i32>() == 0 { dict_item_alloc(host, key, len) }
-            else {
+            if *host.got_int {
+                return false;
+            }
+            let key = dict_key(di);
+            let mut len = garray::string_len(key);
+            let new_di = if conv.is_null() || *conv.cast::<i32>() == 0 {
+                dict_item_alloc(host, key, len)
+            } else {
                 let converted = (host.convert)(conv, key, &mut len);
-                if converted.is_null() { dict_item_alloc(host, key, len) }
-                else { let item = dict_item_alloc(host, converted, len); (host.free)(converted.cast()); item }
+                if converted.is_null() {
+                    dict_item_alloc(host, key, len)
+                } else {
+                    let item = dict_item_alloc(host, converted, len);
+                    (host.free)(converted.cast());
+                    item
+                }
             };
             if DEEP {
-                if (host.deep_copy)(conv, ptr::addr_of_mut!((*di).value), ptr::addr_of_mut!((*new_di).value), DEEP, copy_id) == 0 {
-                    (host.free)(new_di.cast()); return false;
+                if (host.deep_copy)(
+                    conv,
+                    ptr::addr_of_mut!((*di).value),
+                    ptr::addr_of_mut!((*new_di).value),
+                    DEEP,
+                    copy_id,
+                ) == 0
+                {
+                    (host.free)(new_di.cast());
+                    return false;
                 }
-            } else { clone_new(host, ptr::addr_of!((*di).value), &mut *ptr::addr_of_mut!((*new_di).value).cast::<core::mem::MaybeUninit<Value>>()); }
-            if dict_add(host, copy, new_di) == 0 { dict_item_free(host, new_di); return false; }
+            } else {
+                clone_new(
+                    host,
+                    ptr::addr_of!((*di).value),
+                    &mut *ptr::addr_of_mut!((*new_di).value)
+                        .cast::<core::mem::MaybeUninit<Value>>(),
+                );
+            }
+            if dict_add(host, copy, new_di) == 0 {
+                dict_item_free(host, new_di);
+                return false;
+            }
             true
         });
         (*copy).refs += 1;
-        if *host.got_int { dict_unref(host, copy); ptr::null_mut() } else { copy }
+        if *host.got_int {
+            dict_unref(host, copy);
+            ptr::null_mut()
+        } else {
+            copy
+        }
     }
 }
 kernel!(dict_copy, reovim_tv_dict_copy, (host: *const ValueHost, conv: *const c_void, orig: *mut Dict, deep: bool, copy_id: i32) -> *mut Dict, {

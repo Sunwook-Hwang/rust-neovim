@@ -95,18 +95,18 @@ unsafe fn cleanup(h: &FoldTextHost, base: *mut u8) {
         let (mut did_start, mut did_end) = (false, false);
         let mut s = base;
         while *s != 0 {
-            let mut len =
-                if (*m.start_length == 0
-                    || *s == **field::<*mut u8>(window(h), m.markers))
-                    && marker_compare(s, *field::<*mut u8>(window(h), m.markers), *m.start_length) == 0
-                {
-                    *m.start_length
-                } else if (*m.end_length == 0 || *s == **m.end_marker)
-                    && marker_compare(s, *m.end_marker, *m.end_length) == 0 {
-                    *m.end_length
-                } else {
-                    0
-                };
+            let mut len = if (*m.start_length == 0
+                || *s == **field::<*mut u8>(window(h), m.markers))
+                && marker_compare(s, *field::<*mut u8>(window(h), m.markers), *m.start_length) == 0
+            {
+                *m.start_length
+            } else if (*m.end_length == 0 || *s == **m.end_marker)
+                && marker_compare(s, *m.end_marker, *m.end_length) == 0
+            {
+                *m.end_length
+            } else {
+                0
+            };
             if len > 0 {
                 if (*s.add(len)).is_ascii_digit() {
                     len += 1;
@@ -122,10 +122,18 @@ unsafe fn cleanup(h: &FoldTextHost, base: *mut u8) {
                     s = p.sub(start_len);
                 }
             } else if !end.is_null() {
-                if !did_start && start_len > 0 && *s == *cms && marker_compare(s, cms, start_len) == 0 {
+                if !did_start
+                    && start_len > 0
+                    && *s == *cms
+                    && marker_compare(s, cms, start_len) == 0
+                {
                     len = start_len;
                     did_start = true;
-                } else if !did_end && end_len > 0 && *s == *end && marker_compare(s, end, end_len) == 0 {
+                } else if !did_end
+                    && end_len > 0
+                    && *s == *end
+                    && marker_compare(s, end, end_len) == 0
+                {
                     len = end_len;
                     did_end = true;
                 }

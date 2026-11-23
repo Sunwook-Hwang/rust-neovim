@@ -29,10 +29,32 @@ pub struct FunctionHost {
 unsafe fn key_type(key: *const u8) -> u8 {
     unsafe {
         match *key {
-            b'n' if *key.add(1) == b'a' && *key.add(2) == b'm' && *key.add(3) == b'e' && *key.add(4) == 0 => 1,
-            b'f' if *key.add(1) == b'i' && *key.add(2) == b'l' && *key.add(3) == b'e' && *key.add(4) == b'n' && *key.add(5) == b'a' && *key.add(6) == b'm' && *key.add(7) == b'e' && *key.add(8) == 0 => 2,
+            b'n' if *key.add(1) == b'a'
+                && *key.add(2) == b'm'
+                && *key.add(3) == b'e'
+                && *key.add(4) == 0 =>
+            {
+                1
+            }
+            b'f' if *key.add(1) == b'i'
+                && *key.add(2) == b'l'
+                && *key.add(3) == b'e'
+                && *key.add(4) == b'n'
+                && *key.add(5) == b'a'
+                && *key.add(6) == b'm'
+                && *key.add(7) == b'e'
+                && *key.add(8) == 0 =>
+            {
+                2
+            }
             b'c' if *key.add(1) == b'm' && *key.add(2) == b'd' && *key.add(3) == 0 => 3,
-            b'k' if *key.add(1) == b'i' && *key.add(2) == b'n' && *key.add(3) == b'd' && *key.add(4) == 0 => 4,
+            b'k' if *key.add(1) == b'i'
+                && *key.add(2) == b'n'
+                && *key.add(3) == b'd'
+                && *key.add(4) == 0 =>
+            {
+                4
+            }
             _ => 0,
         }
     }

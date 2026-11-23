@@ -198,5 +198,7 @@ crate::foundations::layout!(
 
 impl ShutdownHost {
     #[inline]
-    pub(crate) unsafe fn free_tab(&self, a0: *mut c_void) { unsafe { crate::value::window::reovim_free_tabpage(a0,self.window_owner) } }
+    pub(crate) unsafe fn free_tab(&self, a0: *mut c_void) {
+        unsafe { crate::value::window::reovim_free_tabpage(a0, self.window_owner) }
+    }
 }

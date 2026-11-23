@@ -3941,7 +3941,7 @@ unsafe fn peekchr_inner(h: &RegexHost, after_slash: bool) -> i32 {
                 if c >= 128 {
                     c = utf8::reovim_utf_ptr2char(p);
                 }
-            },
+            }
         }
         *h.curchr = c;
         c

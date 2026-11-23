@@ -121,7 +121,12 @@ pub(crate) unsafe fn border(h: &Host, w: *mut c_void, col: i32) -> bool {
     }
 }
 pub(crate) unsafe fn fast(
-    h: &Host, w: *mut c_void, p: *const u8, use_tab: bool, col: i32, ch: i32,
+    h: &Host,
+    w: *mut c_void,
+    p: *const u8,
+    use_tab: bool,
+    col: i32,
+    ch: i32,
 ) -> CharSize {
     unsafe { fast_impl::<false>(h, w, p, use_tab, col, ch, 0) }
 }
@@ -141,9 +146,13 @@ unsafe fn fast_impl<const DECODED: bool>(
                 head: 0,
             };
         }
-        let width = if ch < 0 { 4 } else if DECODED && *p >= 128 {
+        let width = if ch < 0 {
+            4
+        } else if DECODED && *p >= 128 {
             crate::unicode::decoded_cells(p, ch, len, &(h.width_options)(), h.property)
-        } else { cells(h, p) };
+        } else {
+            cells(h, p)
+        };
         if width == 2
             && ch >= 128
             && load::<i32>(w, (*h.windows).win_wrap) != 0
@@ -195,7 +204,11 @@ unsafe fn indent(h: &Host, ctx: *mut Context, sbr: *mut u8) -> i32 {
     }
 }
 pub(crate) unsafe fn regular(
-    h: &Host, ctx: *mut Context, cur: *const u8, vcol: i32, ch: i32,
+    h: &Host,
+    ctx: *mut Context,
+    cur: *const u8,
+    vcol: i32,
+    ch: i32,
 ) -> CharSize {
     unsafe { regular_impl::<false>(h, ctx, cur, vcol, ch, 0) }
 }
@@ -292,7 +305,8 @@ unsafe fn regular_impl<const DECODED: bool>(
             let sbr = (h.showbreak)(w);
             if *sbr != 0 || load::<i32>(w, h.win_breakindent) != 0 {
                 let view = load::<i32>(w, wh.win_view_width);
-                let (mut prev_off, off2) = crate::cursor::viewport::col_offsets(&*(*wh.mouse).viewport, w);
+                let (mut prev_off, off2) =
+                    crate::cursor::viewport::col_offsets(&*(*wh.mouse).viewport, w);
                 let width2 = view - prev_off + off2;
                 let mut wcol = vcol + prev_off;
                 let max_head = (*ctx).maximum_head;
@@ -327,8 +341,8 @@ unsafe fn regular_impl<const DECODED: bool>(
                         if max_head == 0 || vcol + size + added < max_head {
                             head += count * mid;
                         } else if width2 > 0 && max_head > vcol + prev_head + remain {
-                            head +=
-                                (max_head - (vcol + prev_head + remain) + width2 - 1) / width2 * mid;
+                            head += (max_head - (vcol + prev_head + remain) + width2 - 1) / width2
+                                * mid;
                         } else if max_head < 0 {
                             let off = mb_added + cursor_off(h, ctx, *cur == 0);
                             if off >= remain {
@@ -386,7 +400,11 @@ unsafe fn regular_impl<const DECODED: bool>(
                     cells(h, ci.ptr)
                 } else {
                     crate::unicode::decoded_cells(
-                        ci.ptr, ci.chr.value, ci.chr.len, &(h.width_options)(), h.property,
+                        ci.ptr,
+                        ci.chr.value,
+                        ci.chr.len,
+                        &(h.width_options)(),
+                        h.property,
                     )
                 };
                 if col >= max {
@@ -436,7 +454,15 @@ pub(crate) unsafe fn size_decoded(
 ) -> CharSize {
     unsafe {
         if fast_type {
-            fast_impl::<true>(h, (*ctx).window, ci.ptr, (*ctx).tabstop, col, ci.chr.value, ci.chr.len)
+            fast_impl::<true>(
+                h,
+                (*ctx).window,
+                ci.ptr,
+                (*ctx).tabstop,
+                col,
+                ci.chr.value,
+                ci.chr.len,
+            )
         } else {
             regular_impl::<true>(h, ctx, ci.ptr, col, ci.chr.value, ci.chr.len)
         }
@@ -458,7 +484,9 @@ unsafe fn linesize(
                 let (off, off2) = crate::cursor::viewport::col_offsets(&*(*wh.mouse).viewport, w);
                 let first = load::<i32>(w, wh.win_view_width) - off;
                 (first, first + off2)
-            } else { (0, 0) };
+            } else {
+                (0, 0)
+            };
             // No callback occurs here: keep one invocation-local Native option snapshot.
             let width_options = (h.width_options)();
             let b = buffer(h, w);
@@ -488,7 +516,9 @@ unsafe fn linesize(
         let mut ci = crate::render::char_info(text);
         let mut total = i64::from(column);
         while ci.ptr.offset_from(text) < limit as isize && *ci.ptr != 0 {
-            total += i64::from(regular_impl::<true>(h, ctx, ci.ptr, column, ci.chr.value, ci.chr.len).width);
+            total += i64::from(
+                regular_impl::<true>(h, ctx, ci.ptr, column, ci.chr.value, ci.chr.len).width,
+            );
             ci = next(h, ci);
             if total > i64::from(i32::MAX) {
                 column = i32::MAX;
@@ -694,7 +724,8 @@ unsafe fn nofold(h: &Host, w: *mut c_void, n: i32) -> i32 {
             col += 1;
         }
         let wh = &*h.windows;
-        let mut width = load::<i32>(w, wh.win_view_width) - crate::cursor::viewport::reovim_win_col_off(w, (*wh.mouse).viewport);
+        let mut width = load::<i32>(w, wh.win_view_width)
+            - crate::cursor::viewport::reovim_win_col_off(w, (*wh.mouse).viewport);
         if width <= 0 {
             return 32000;
         }

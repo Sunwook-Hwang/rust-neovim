@@ -513,7 +513,15 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
                         saved_attribute: saved_second,
                         decremented,
                     };
-                    kernel_character(w, &mut *line, width, area.area, area.search, &mut character, h);
+                    kernel_character(
+                        w,
+                        &mut *line,
+                        width,
+                        area.area,
+                        area.search,
+                        &mut character,
+                        h,
+                    );
                     position = character.position;
                     code = character.code;
                     length = character.length;
@@ -790,7 +798,10 @@ pub unsafe extern "C-unwind" fn reovim_win_line(
             }
         }
         crate::decoration::reovim_clear_virttext(&mut fold_virtual, screen.decorations);
-        crate::allocation::reovim_xfree(virtual_lines.items.cast(), (*(*l.screen).messages).allocation);
+        crate::allocation::reovim_xfree(
+            virtual_lines.items.cast(),
+            (*(*l.screen).messages).allocation,
+        );
         crate::allocation::reovim_xfree(fold_owned.cast(), (*(*l.screen).messages).allocation);
         (*line).row
     }

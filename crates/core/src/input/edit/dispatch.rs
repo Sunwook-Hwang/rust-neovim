@@ -446,11 +446,11 @@ pub unsafe extern "C" fn reovim_insert_handle_key(
             K_LEFTMOUSE | K_LEFTMOUSE_NM | K_LEFTDRAG | K_LEFTRELEASE | K_LEFTRELEASE_NM
             | K_MOUSEMOVE | K_MIDDLEMOUSE | K_MIDDLEDRAG | K_MIDDLERELEASE | K_RIGHTMOUSE
             | K_RIGHTDRAG | K_RIGHTRELEASE | K_X1MOUSE | K_X1DRAG | K_X1RELEASE | K_X2MOUSE
-            | K_X2DRAG | K_X2RELEASE => crate::cursor::mouse::click::reovim_ins_mouse(raw,h.mouse),
-            K_MOUSEDOWN => crate::cursor::mouse::control::reovim_ins_mousescroll(0,h.scroll),
-            K_MOUSEUP => crate::cursor::mouse::control::reovim_ins_mousescroll(1,h.scroll),
-            K_MOUSELEFT => crate::cursor::mouse::control::reovim_ins_mousescroll(-1,h.scroll),
-            K_MOUSERIGHT => crate::cursor::mouse::control::reovim_ins_mousescroll(-2,h.scroll),
+            | K_X2DRAG | K_X2RELEASE => crate::cursor::mouse::click::reovim_ins_mouse(raw, h.mouse),
+            K_MOUSEDOWN => crate::cursor::mouse::control::reovim_ins_mousescroll(0, h.scroll),
+            K_MOUSEUP => crate::cursor::mouse::control::reovim_ins_mousescroll(1, h.scroll),
+            K_MOUSELEFT => crate::cursor::mouse::control::reovim_ins_mousescroll(-1, h.scroll),
+            K_MOUSERIGHT => crate::cursor::mouse::control::reovim_ins_mousescroll(-2, h.scroll),
             K_IGNORE => {}
             K_PASTE_START => {
                 buffer::reovim_paste_repeat(1, b);

@@ -551,7 +551,8 @@ pub unsafe extern "C" fn reovim_do_put(
                             increment = if typ && *info.ptr < 128 && *info.ptr != 9 {
                                 i32::from(*(*insert.text).chartab.add(*info.ptr as usize) & 7)
                             } else {
-                                sizes.char_size(typ, virtual_col, info.ptr, info.chr.value, raw)
+                                sizes
+                                    .char_size(typ, virtual_col, info.ptr, info.chr.value, raw)
                                     .width
                             };
                             virtual_col += increment;
@@ -968,9 +969,31 @@ pub unsafe extern "C" fn reovim_do_put(
 }
 
 impl PutHost {
-    pub(crate) unsafe fn virtual_position(&self, a0: *mut c_void, a1: *mut Position, a2: i32) -> i32 { unsafe { let mut scratch=core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit(); let v=(*(*(*(*self.controller).registers).buffers).mouse).viewport; crate::cursor::reovim_getvpos(a0, a1, a2, scratch.as_mut_ptr().cast(), (*v).cursor) } }
+    pub(crate) unsafe fn virtual_position(
+        &self,
+        a0: *mut c_void,
+        a1: *mut Position,
+        a2: i32,
+    ) -> i32 {
+        unsafe {
+            let mut scratch =
+                core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit();
+            let v = (*(*(*(*self.controller).registers).buffers).mouse).viewport;
+            crate::cursor::reovim_getvpos(a0, a1, a2, scratch.as_mut_ptr().cast(), (*v).cursor)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn before_cursor(&self, a0: *mut c_void) { unsafe { let v=(*(*(*(*self.controller).registers).buffers).mouse).viewport; crate::cursor::viewport::reovim_changed_cline_bef_curs(a0, v) } }
+    pub(crate) unsafe fn before_cursor(&self, a0: *mut c_void) {
+        unsafe {
+            let v = (*(*(*(*self.controller).registers).buffers).mouse).viewport;
+            crate::cursor::viewport::reovim_changed_cline_bef_curs(a0, v)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn invalidate_bottom(&self, a0: *mut c_void) { unsafe { let v=(*(*(*(*self.controller).registers).buffers).mouse).viewport; crate::cursor::viewport::reovim_invalidate_botline_win(a0, v) } }
+    pub(crate) unsafe fn invalidate_bottom(&self, a0: *mut c_void) {
+        unsafe {
+            let v = (*(*(*(*self.controller).registers).buffers).mouse).viewport;
+            crate::cursor::viewport::reovim_invalidate_botline_win(a0, v)
+        }
+    }
 }

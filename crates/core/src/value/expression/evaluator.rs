@@ -5360,9 +5360,15 @@ pub mod builtins;
 
 impl EvaluatorHost {
     #[inline]
-    pub(crate) unsafe fn find_tab(&self, a0: i32) -> *mut c_void { unsafe { crate::value::window::reovim_find_tabpage(a0,self.window_owner) } }
+    pub(crate) unsafe fn find_tab(&self, a0: i32) -> *mut c_void {
+        unsafe { crate::value::window::reovim_find_tabpage(a0, self.window_owner) }
+    }
     #[inline]
-    pub(crate) unsafe fn valid_tab(&self, a0: *mut c_void) -> bool { unsafe { crate::value::window::reovim_valid_tabpage(a0,self.window_owner) } }
+    pub(crate) unsafe fn valid_tab(&self, a0: *mut c_void) -> bool {
+        unsafe { crate::value::window::reovim_valid_tabpage(a0, self.window_owner) }
+    }
     #[inline]
-    pub(crate) unsafe fn goto_tab(&self, a0: *mut c_void, a1: bool, a2: bool) { unsafe { crate::value::window::reovim_goto_tabpage_tp(a0,a1,a2,self.window_owner) } }
+    pub(crate) unsafe fn goto_tab(&self, a0: *mut c_void, a1: bool, a2: bool) {
+        unsafe { crate::value::window::reovim_goto_tabpage_tp(a0, a1, a2, self.window_owner) }
+    }
 }

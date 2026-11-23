@@ -73,7 +73,6 @@ impl MappingReaderHost {
     }
 }
 
-
 unsafe extern "C" {
     fn strncmp(
         left: *const core::ffi::c_char,
@@ -512,7 +511,6 @@ impl ReaderHost {
     }
 }
 
-
 unsafe fn window(h: &ReaderHost) -> *mut u8 {
     unsafe { *(*(*h.mapping).buffers).current_window as *mut u8 }
 }
@@ -560,9 +558,9 @@ unsafe fn escape_position(h: &ReaderHost) -> (i32, i32) {
                         if !matches!(info.chr.value, 32 | 9) {
                             *column(h) = virtual_column;
                         }
-                        virtual_column +=
-                            sizes.char_size(typ, virtual_column, info.ptr, info.chr.value, raw)
-                                .width;
+                        virtual_column += sizes
+                            .char_size(typ, virtual_column, info.ptr, info.chr.value, raw)
+                            .width;
                         let next = info.ptr.add(info.chr.len as usize);
                         info = if *next < 128 {
                             crate::render::char_info(next)
@@ -913,5 +911,10 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
 
 impl ReaderHost {
     #[inline]
-    pub(crate) unsafe fn column_offset(&self, a0: *mut core::ffi::c_void) -> i32 { unsafe { let v=(*(*(*self.mapping).buffers).mouse).viewport; crate::cursor::viewport::reovim_win_col_off(a0, v) } }
+    pub(crate) unsafe fn column_offset(&self, a0: *mut core::ffi::c_void) -> i32 {
+        unsafe {
+            let v = (*(*(*self.mapping).buffers).mouse).viewport;
+            crate::cursor::viewport::reovim_win_col_off(a0, v)
+        }
+    }
 }

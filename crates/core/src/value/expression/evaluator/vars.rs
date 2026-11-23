@@ -1912,5 +1912,25 @@ variable!(reovim_vars_getbufvar,(h,args:*mut Value,result:*mut Value)->(),{
 
 impl VarRuntimeHost {
     #[inline]
-    pub(crate) unsafe fn completion_table(&self, a0: i32) -> *mut HashTable { unsafe { let w=&*(*self.window_control).windows;let dict=if a0==1 || a0==2 {let window=crate::value::window::control::reovim_prevwin_curwin(self.window_control);if a0==1 {let buffer=*window.cast::<u8>().add(w.win_buffer).cast::<*mut u8>();*buffer.add((*self.buffer).buf_vars).cast::<*mut Dict>()}else{*window.cast::<u8>().add(w.win_vars).cast::<*mut Dict>()}}else{*(*w.current_tab).cast::<u8>().add(w.tab_vars).cast::<*mut Dict>()};core::ptr::addr_of_mut!((*dict).table) } }
+    pub(crate) unsafe fn completion_table(&self, a0: i32) -> *mut HashTable {
+        unsafe {
+            let w = &*(*self.window_control).windows;
+            let dict = if a0 == 1 || a0 == 2 {
+                let window =
+                    crate::value::window::control::reovim_prevwin_curwin(self.window_control);
+                if a0 == 1 {
+                    let buffer = *window.cast::<u8>().add(w.win_buffer).cast::<*mut u8>();
+                    *buffer.add((*self.buffer).buf_vars).cast::<*mut Dict>()
+                } else {
+                    *window.cast::<u8>().add(w.win_vars).cast::<*mut Dict>()
+                }
+            } else {
+                *(*w.current_tab)
+                    .cast::<u8>()
+                    .add(w.tab_vars)
+                    .cast::<*mut Dict>()
+            };
+            core::ptr::addr_of_mut!((*dict).table)
+        }
+    }
 }

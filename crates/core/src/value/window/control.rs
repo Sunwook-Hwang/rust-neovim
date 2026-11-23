@@ -23,16 +23,32 @@ control!(reovim_frames_locked,()->bool,h,{*(h.frame_lock)()!=0});
 control!(reovim_get_last_winid,()->i32,h,{*(h.last_win_id)()});
 control!(reovim_window_int_cmp,(a:*const i32,b:*const i32)->i32,h,{let _=h;match (*a).cmp(&*b) {core::cmp::Ordering::Less=>-1,core::cmp::Ordering::Equal=>0,core::cmp::Ordering::Greater=>1}});
 control!(reovim_last_window,(window:*mut c_void)->bool,h,{last_window(h,window)});
-pub(crate) unsafe fn last_window(h: &WindowHost, window: *mut c_void) -> bool { unsafe {
- one_window(h,window,ptr::null_mut())&&load::<*mut c_void>(*h.first_tab,h.tab_next).is_null()
-} }
+pub(crate) unsafe fn last_window(h: &WindowHost, window: *mut c_void) -> bool {
+    unsafe {
+        one_window(h, window, ptr::null_mut())
+            && load::<*mut c_void>(*h.first_tab, h.tab_next).is_null()
+    }
+}
 control!(reovim_min_rows,(tab:*mut c_void)->i32,h,{min_rows(h,tab)});
-pub(crate) unsafe fn min_rows(h: &WindowHost, tab: *mut c_void) -> i32 { unsafe {
- if (*h.first_win).is_null(){return 2;}
- let mut total=frame_minheight(h,load(tab,h.tab_frame),ptr::null_mut())+tabline_height(h)+global_stl_height(h);
- if (if tab==*h.current_tab {*h.command_height} else {load::<i64>(tab,h.tab_ch_used)})>0 {total+=1;}
- total
-} }
+pub(crate) unsafe fn min_rows(h: &WindowHost, tab: *mut c_void) -> i32 {
+    unsafe {
+        if (*h.first_win).is_null() {
+            return 2;
+        }
+        let mut total = frame_minheight(h, load(tab, h.tab_frame), ptr::null_mut())
+            + tabline_height(h)
+            + global_stl_height(h);
+        if (if tab == *h.current_tab {
+            *h.command_height
+        } else {
+            load::<i64>(tab, h.tab_ch_used)
+        }) > 0
+        {
+            total += 1;
+        }
+        total
+    }
+}
 control!(reovim_only_one_window,()->bool,h,{
  if !load::<*mut c_void>(*h.first_tab,h.tab_next).is_null(){return false;}
  let mut count=0;let mut w=*h.first_win;
@@ -60,17 +76,17 @@ pub unsafe extern "C" fn reovim_prevwin_curwin(host: *const ControlHost) -> *mut
     }
 }
 control!(reovim_win_default_scroll,(window:*mut c_void)->i64,h,{default_scroll(h,window)});
-pub(crate) unsafe fn default_scroll(h: &WindowHost, window: *mut c_void) -> i64 { unsafe {
- i64::from((load::<i32>(window,h.win_view_height)/2).max(1))
-} }
+pub(crate) unsafe fn default_scroll(h: &WindowHost, window: *mut c_void) -> i64 {
+    unsafe { i64::from((load::<i32>(window, h.win_view_height) / 2).max(1)) }
+}
 control!(reovim_win_enter,(window:*mut c_void,sync:bool)->(),h,{super::frame::reovim_win_enter_ext(window,i32::from(sync)|8|16,h)});
 control!(reovim_win_locked,(window:*mut c_void)->i32,h,{i32::from(load::<bool>(window,h.win_locked))});
 control!(reovim_win_setheight,(height:i32)->(),h,{super::frame::reovim_win_setheight_win(height,*h.current_win,h)});
 control!(reovim_win_setwidth,(width:i32)->(),h,{super::frame::reovim_win_setwidth_win(width,*h.current_win,h)});
 control!(reovim_win_valid,(window:*mut c_void)->bool,h,{valid_window(h,window)});
-pub(crate) unsafe fn valid_window(h: &WindowHost, window: *mut c_void) -> bool { unsafe {
- tabpage_win_valid(h,*h.current_tab,window)
-} }
+pub(crate) unsafe fn valid_window(h: &WindowHost, window: *mut c_void) -> bool {
+    unsafe { tabpage_win_valid(h, *h.current_tab, window) }
+}
 control!(reovim_window_layout_lock,()->(),h,{*(h.split_lock)()+=1;*(h.close_lock)()+=1;});
 control!(reovim_window_layout_unlock,()->(),h,{*(h.split_lock)()-=1;*(h.close_lock)()-=1;});
 unsafe fn log_frame(control: &ControlHost, frame: *mut c_void) {

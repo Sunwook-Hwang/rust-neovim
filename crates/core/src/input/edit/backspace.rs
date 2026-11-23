@@ -9,7 +9,6 @@ pub struct BackspaceHost {
     pub spacing: *const SpacingHost,
     pub autoindent: usize,
     pub tab_character: usize,
-
 }
 fn white(c: i32) -> bool {
     matches!(c, 9 | 32)
@@ -21,14 +20,22 @@ unsafe fn class(p: *const u8, h: &BackspaceHost) -> i32 {
     unsafe {
         let t = &*(*h.spacing).text;
         let e = &*(*(*(*t.controller).lifecycle).arrow).edit;
-        crate::unicode::reovim_mb_class(p, buffer(e).add(t.keyword_offset).cast(), super::reovim_input_unicode_property)
+        crate::unicode::reovim_mb_class(
+            p,
+            buffer(e).add(t.keyword_offset).cast(),
+            super::reovim_input_unicode_property,
+        )
     }
 }
 unsafe fn word(c: i32, h: &BackspaceHost) -> bool {
     unsafe {
         let t = &*(*h.spacing).text;
         let e = &*(*(*(*t.controller).lifecycle).arrow).edit;
-        crate::unicode::reovim_isword(c, buffer(e).add(t.keyword_offset).cast(), super::reovim_input_unicode_property)
+        crate::unicode::reovim_isword(
+            c,
+            buffer(e).add(t.keyword_offset).cast(),
+            super::reovim_input_unicode_property,
+        )
     }
 }
 unsafe fn next(ci: crate::render::StrCharInfo, h: &BackspaceHost) -> crate::render::StrCharInfo {
@@ -395,5 +402,18 @@ pub unsafe extern "C" fn reovim_ins_bs(
 
 impl BackspaceHost {
     #[inline]
-    pub(crate) unsafe fn nowrap(&self, a0: *mut core::ffi::c_void, a1: *const u8, a2: bool, a3: i32, a4: i32) -> i32 { unsafe { let e=&*(*(*(*(*(*self.spacing).text).controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::plines::reovim_charsize_nowrap(a0, a1, a2, a3, a4, (*v).text) } }
+    pub(crate) unsafe fn nowrap(
+        &self,
+        a0: *mut core::ffi::c_void,
+        a1: *const u8,
+        a2: bool,
+        a3: i32,
+        a4: i32,
+    ) -> i32 {
+        unsafe {
+            let e = &*(*(*(*(*(*self.spacing).text).controller).lifecycle).arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::plines::reovim_charsize_nowrap(a0, a1, a2, a3, a4, (*v).text)
+        }
+    }
 }

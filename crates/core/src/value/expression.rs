@@ -669,14 +669,20 @@ expression!(max_min, reovim_max_min, (e: *const ExpressionHost, tv: *const Value
 unsafe fn dict2list_entries<const WHAT: i32>(e: &ExpressionFrame<'_>, d: *mut Dict, l: *mut List) {
     // SAFETY: preserve dictionary slot traversal and each mode's Native allocation/refcount order.
     unsafe {
-        each_dict(values(e),d,|_,di| {
-            let key=ptr::addr_of!((*di).key).cast::<u8>();
+        each_dict(values(e), d, |_, di| {
+            let key = ptr::addr_of!((*di).key).cast::<u8>();
             match WHAT {
-                0 => list_append_string(values(e),l,key,-1),
-                1 => list_append_tv(values(e),l,ptr::addr_of!((*di).value)),
-                2 => { let inner=list_alloc(values(e),2); list_append_list(values(e),l,inner); list_append_string(values(e),inner,key,-1); list_append_tv(values(e),inner,ptr::addr_of!((*di).value)); },
+                0 => list_append_string(values(e), l, key, -1),
+                1 => list_append_tv(values(e), l, ptr::addr_of!((*di).value)),
+                2 => {
+                    let inner = list_alloc(values(e), 2);
+                    list_append_list(values(e), l, inner);
+                    list_append_string(values(e), inner, key, -1);
+                    list_append_tv(values(e), inner, ptr::addr_of!((*di).value));
+                }
                 _ => unreachable!(),
-            } true
+            }
+            true
         });
     }
 }
@@ -1166,7 +1172,11 @@ unsafe fn copy_temporary(host: &ValueHost, from: *const Value, to: *mut Value) {
 }
 #[inline(always)]
 unsafe fn filter_map_one_mode<const MODE: i32>(
-    e: &ExpressionFrame<'_>, tv: *mut Value, expr: *mut Value, newtv: *mut Value, remove: *mut bool,
+    e: &ExpressionFrame<'_>,
+    tv: *mut Value,
+    expr: *mut Value,
+    newtv: *mut Value,
+    remove: *mut bool,
 ) -> i32 {
     // SAFETY: the general caller retains tv_copy's type, alias and ownership contracts.
     unsafe { filter_map_one_inner::<MODE, false>(e, tv, expr, newtv, remove, 0) }
@@ -1189,7 +1199,9 @@ unsafe fn filter_map_one_inner<const MODE: i32, const KNOWN_STRING: bool>(
             (*val).lock = 0;
             ptr::copy(ptr::addr_of!((*tv).data), ptr::addr_of_mut!((*val).data), 1);
             let string = (*tv).data.string;
-            if !string.is_null() { (*val).data.string = duplicate(values(e), string, string_length); }
+            if !string.is_null() {
+                (*val).data.string = duplicate(values(e), string, string_length);
+            }
         } else {
             copy_temporary(values(e), tv, val);
         }
@@ -1319,28 +1331,90 @@ expression!(filter_map_list, reovim_filter_map_list, (e: *const ExpressionHost, 
     } }
 });
 #[inline]
-unsafe fn filter_map_dict_mode<const MODE: i32>(e: &ExpressionFrame<'_>, d: *mut Dict, _name: *const u8, message: *const u8, expr: *mut Value, ret: *mut Value) {
+unsafe fn filter_map_dict_mode<const MODE: i32>(
+    e: &ExpressionFrame<'_>,
+    d: *mut Dict,
+    _name: *const u8,
+    message: *const u8,
+    expr: *mut Value,
+    ret: *mut Value,
+) {
     // SAFETY: locked hash slots stay stable across callbacks; value/key temporaries follow the original cleanup branches.
     unsafe {
-        if MODE==2 { (*ret).kind=DICT; (*ret).data.dict=ptr::null_mut(); }
-        if d.is_null() || (MODE==0 && value_check_lock(e,(*d).lock,message,values(e).translate)) { return; }
-        let dest=if MODE==2 {dict_alloc_ret(values(e),ret);(*ret).data.dict}else{ptr::null_mut()};
-        let prev=(*d).lock; if prev==0 { (*d).lock=1; } crate::hashtab::reovim_hash_lock(ptr::addr_of_mut!((*d).table));
-        each_dict(values(e),d,|_,di| {
-            if MODE==1 && (value_check_lock(e,(*di).value.lock,message,values(e).translate) || (values(e).readonly)((*di).flags,message,values(e).translate)) { return false; }
-            let key=e.variable(0); let key_string=ptr::addr_of!((*di).key).cast::<u8>();
-            clear_value(values(e),key); (*key).kind=STRING; (*key).data.string=duplicate(values(e),key_string,garray::string_len(key_string));
-            let mut newtv=core::mem::MaybeUninit::<Value>::uninit(); let mut remove=false;
-            let result=filter_map_one_mode::<MODE>(e,ptr::addr_of_mut!((*di).value),expr,newtv.as_mut_ptr(),&mut remove); clear_value(values(e),key);
-            if result==0 || *e.did_emsg!=0 { clear_value(values(e),newtv.as_mut_ptr()); return false; }
-            if MODE==1 { clear_value(values(e),ptr::addr_of_mut!((*di).value)); (*newtv.as_mut_ptr()).lock=0; ptr::copy_nonoverlapping(newtv.as_ptr(),ptr::addr_of_mut!((*di).value),1); }
-            else if MODE==2 { let result=dict_add_tv(values(e),dest,key_string,garray::string_len(key_string),newtv.as_ptr()); clear_value(values(e),newtv.as_mut_ptr()); if result==0 { return false; } }
-            else if MODE==0 && remove {
-                if (e.fixed_check)((*di).flags,message,values(e).translate) || (values(e).readonly)((*di).flags,message,values(e).translate) { return false; }
-                dict_item_remove(values(e),d,di);
-            } true
+        if MODE == 2 {
+            (*ret).kind = DICT;
+            (*ret).data.dict = ptr::null_mut();
+        }
+        if d.is_null()
+            || (MODE == 0 && value_check_lock(e, (*d).lock, message, values(e).translate))
+        {
+            return;
+        }
+        let dest = if MODE == 2 {
+            dict_alloc_ret(values(e), ret);
+            (*ret).data.dict
+        } else {
+            ptr::null_mut()
+        };
+        let prev = (*d).lock;
+        if prev == 0 {
+            (*d).lock = 1;
+        }
+        crate::hashtab::reovim_hash_lock(ptr::addr_of_mut!((*d).table));
+        each_dict(values(e), d, |_, di| {
+            if MODE == 1
+                && (value_check_lock(e, (*di).value.lock, message, values(e).translate)
+                    || (values(e).readonly)((*di).flags, message, values(e).translate))
+            {
+                return false;
+            }
+            let key = e.variable(0);
+            let key_string = ptr::addr_of!((*di).key).cast::<u8>();
+            clear_value(values(e), key);
+            (*key).kind = STRING;
+            (*key).data.string = duplicate(values(e), key_string, garray::string_len(key_string));
+            let mut newtv = core::mem::MaybeUninit::<Value>::uninit();
+            let mut remove = false;
+            let result = filter_map_one_mode::<MODE>(
+                e,
+                ptr::addr_of_mut!((*di).value),
+                expr,
+                newtv.as_mut_ptr(),
+                &mut remove,
+            );
+            clear_value(values(e), key);
+            if result == 0 || *e.did_emsg != 0 {
+                clear_value(values(e), newtv.as_mut_ptr());
+                return false;
+            }
+            if MODE == 1 {
+                clear_value(values(e), ptr::addr_of_mut!((*di).value));
+                (*newtv.as_mut_ptr()).lock = 0;
+                ptr::copy_nonoverlapping(newtv.as_ptr(), ptr::addr_of_mut!((*di).value), 1);
+            } else if MODE == 2 {
+                let result = dict_add_tv(
+                    values(e),
+                    dest,
+                    key_string,
+                    garray::string_len(key_string),
+                    newtv.as_ptr(),
+                );
+                clear_value(values(e), newtv.as_mut_ptr());
+                if result == 0 {
+                    return false;
+                }
+            } else if MODE == 0 && remove {
+                if (e.fixed_check)((*di).flags, message, values(e).translate)
+                    || (values(e).readonly)((*di).flags, message, values(e).translate)
+                {
+                    return false;
+                }
+                dict_item_remove(values(e), d, di);
+            }
+            true
         });
-        (values(e).hash_unlock)(ptr::addr_of_mut!((*d).table)); (*d).lock=prev;
+        (values(e).hash_unlock)(ptr::addr_of_mut!((*d).table));
+        (*d).lock = prev;
     }
 }
 expression!(filter_map_dict, reovim_filter_map_dict, (e: *const ExpressionHost, d: *mut Dict, mode: i32, _name: *const u8, message: *const u8, expr: *mut Value, ret: *mut Value) -> (), {
@@ -1354,26 +1428,83 @@ expression!(filter_map_dict, reovim_filter_map_dict, (e: *const ExpressionHost, 
     } }
 });
 #[inline]
-unsafe fn filter_map_blob_mode<const MODE: i32>(e: &ExpressionFrame<'_>, b: *mut Blob, expr: *mut Value, message: *const u8, ret: *mut Value) {
+unsafe fn filter_map_blob_mode<const MODE: i32>(
+    e: &ExpressionFrame<'_>,
+    b: *mut Blob,
+    expr: *mut Value,
+    message: *const u8,
+    ret: *mut Value,
+) {
     // SAFETY: reread length/buffer after callbacks; overlapping removals preserve forward compaction and original index values.
     unsafe {
-        if MODE==2 { (*ret).kind=BLOB; (*ret).data.blob=ptr::null_mut(); }
-        if b.is_null() || (MODE==0 && value_check_lock(e,(*b).lock,message,values(e).translate)) { return; }
-        let dest=if MODE==2 {blob_copy(values(e),b,ret);(*ret).data.blob}else{b};
-        let key=e.variable(0); (*key).kind=NUMBER; let prev=(*b).lock; if prev==0 { (*b).lock=1; }
-        let(mut i,mut index)=(0i32,0i32);
-        while i<(*b).array.len {
-            let val=i64::from(*(*b).array.data.add(i as usize)); let mut tv=Value{kind:NUMBER,lock:0,data:Payload{number:val}}; (*key).data.number=i64::from(index);
-            let mut newtv=core::mem::MaybeUninit::<Value>::uninit(); let mut remove=false;
-            if filter_map_one_mode::<MODE>(e,&mut tv,expr,newtv.as_mut_ptr(),&mut remove)==0 || *e.did_emsg!=0 { break; }
-            if MODE!=3 {
-                let newp=newtv.as_mut_ptr(); if !matches!((*newp).kind,NUMBER|BOOL) { clear_value(values(e),newp); (values(e).message)(c"E978: Invalid operation for Blob".as_ptr().cast()); break; }
-                if MODE!=0 { let n=if (*newp).kind==BOOL {i64::from((*newp).data.small)}else{(*newp).data.number}; if n!=val { *(*dest).array.data.add(i as usize)=n as u8; } }
-                else if remove { let p=(*b).array.data; ptr::copy(p.add(i as usize+1),p.add(i as usize),((*b).array.len-i-1) as usize); (*b).array.len-=1; i-=1; }
-            }
-            index=index.wrapping_add(1); i+=1;
+        if MODE == 2 {
+            (*ret).kind = BLOB;
+            (*ret).data.blob = ptr::null_mut();
         }
-        (*b).lock=prev;
+        if b.is_null()
+            || (MODE == 0 && value_check_lock(e, (*b).lock, message, values(e).translate))
+        {
+            return;
+        }
+        let dest = if MODE == 2 {
+            blob_copy(values(e), b, ret);
+            (*ret).data.blob
+        } else {
+            b
+        };
+        let key = e.variable(0);
+        (*key).kind = NUMBER;
+        let prev = (*b).lock;
+        if prev == 0 {
+            (*b).lock = 1;
+        }
+        let (mut i, mut index) = (0i32, 0i32);
+        while i < (*b).array.len {
+            let val = i64::from(*(*b).array.data.add(i as usize));
+            let mut tv = Value {
+                kind: NUMBER,
+                lock: 0,
+                data: Payload { number: val },
+            };
+            (*key).data.number = i64::from(index);
+            let mut newtv = core::mem::MaybeUninit::<Value>::uninit();
+            let mut remove = false;
+            if filter_map_one_mode::<MODE>(e, &mut tv, expr, newtv.as_mut_ptr(), &mut remove) == 0
+                || *e.did_emsg != 0
+            {
+                break;
+            }
+            if MODE != 3 {
+                let newp = newtv.as_mut_ptr();
+                if !matches!((*newp).kind, NUMBER | BOOL) {
+                    clear_value(values(e), newp);
+                    (values(e).message)(c"E978: Invalid operation for Blob".as_ptr().cast());
+                    break;
+                }
+                if MODE != 0 {
+                    let n = if (*newp).kind == BOOL {
+                        i64::from((*newp).data.small)
+                    } else {
+                        (*newp).data.number
+                    };
+                    if n != val {
+                        *(*dest).array.data.add(i as usize) = n as u8;
+                    }
+                } else if remove {
+                    let p = (*b).array.data;
+                    ptr::copy(
+                        p.add(i as usize + 1),
+                        p.add(i as usize),
+                        ((*b).array.len - i - 1) as usize,
+                    );
+                    (*b).array.len -= 1;
+                    i -= 1;
+                }
+            }
+            index = index.wrapping_add(1);
+            i += 1;
+        }
+        (*b).lock = prev;
     }
 }
 expression!(filter_map_blob, reovim_filter_map_blob, (e: *const ExpressionHost, b: *mut Blob, mode: i32, expr: *mut Value, message: *const u8, ret: *mut Value) -> (), {
@@ -1387,27 +1518,76 @@ expression!(filter_map_blob, reovim_filter_map_blob, (e: *const ExpressionHost, 
     } }
 });
 #[inline]
-unsafe fn filter_map_string_mode<const MODE: i32>(e: &ExpressionFrame<'_>, string: *const u8, expr: *mut Value, ret: *mut Value) {
+unsafe fn filter_map_string_mode<const MODE: i32>(
+    e: &ExpressionFrame<'_>,
+    string: *const u8,
+    expr: *mut Value,
+    ret: *mut Value,
+) {
     // SAFETY: each temporary owns its cluster; callbacks and failure branches release the same values as C.
     unsafe {
-        (*ret).kind=STRING; (*ret).data.string=ptr::null_mut(); let key=e.variable(0); (*key).kind=NUMBER;
-        let mut ga=core::mem::MaybeUninit::<GArray>::uninit(); garray::reovim_ga_init(values(e).array,ga.as_mut_ptr(),1,80); let mut ga=ga.assume_init(); let mut p=string; let mut index=0i32;
-        while *p!=0 {
-            let len=cluster(e,p); let mut tv=Value{kind:STRING,lock:0,data:Payload{string:duplicate(values(e),p,len)}}; (*key).data.number=i64::from(index);
-            let mut newtv=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}}; let mut remove=false;
-            if filter_map_one_inner::<MODE, true>(e,&mut tv,expr,&mut newtv,&mut remove,len)==0 || *e.did_emsg!=0 { clear_value(values(e),&mut newtv); clear_value(values(e),&mut tv); break; }
-            let source=if MODE==1 || MODE==2 {
-                if newtv.kind!=STRING { clear_value(values(e),&mut newtv); clear_value(values(e),&mut tv); (values(e).message)(c"E928: String required".as_ptr().cast()); break; }
+        (*ret).kind = STRING;
+        (*ret).data.string = ptr::null_mut();
+        let key = e.variable(0);
+        (*key).kind = NUMBER;
+        let mut ga = core::mem::MaybeUninit::<GArray>::uninit();
+        garray::reovim_ga_init(values(e).array, ga.as_mut_ptr(), 1, 80);
+        let mut ga = ga.assume_init();
+        let mut p = string;
+        let mut index = 0i32;
+        while *p != 0 {
+            let len = cluster(e, p);
+            let mut tv = Value {
+                kind: STRING,
+                lock: 0,
+                data: Payload {
+                    string: duplicate(values(e), p, len),
+                },
+            };
+            (*key).data.number = i64::from(index);
+            let mut newtv = Value {
+                kind: UNKNOWN,
+                lock: 0,
+                data: Payload { number: 0 },
+            };
+            let mut remove = false;
+            if filter_map_one_inner::<MODE, true>(e, &mut tv, expr, &mut newtv, &mut remove, len)
+                == 0
+                || *e.did_emsg != 0
+            {
+                clear_value(values(e), &mut newtv);
+                clear_value(values(e), &mut tv);
+                break;
+            }
+            let source = if MODE == 1 || MODE == 2 {
+                if newtv.kind != STRING {
+                    clear_value(values(e), &mut newtv);
+                    clear_value(values(e), &mut tv);
+                    (values(e).message)(c"E928: String required".as_ptr().cast());
+                    break;
+                }
                 newtv.data.string
-            } else if MODE==3 || !remove { tv.data.string } else { ptr::null_mut() };
+            } else if MODE == 3 || !remove {
+                tv.data.string
+            } else {
+                ptr::null_mut()
+            };
             if !source.is_null() {
                 // Filtering/foreach output is this frame's owned cluster, not the callback's v:val copy.
-                let output_len = if MODE == 1 || MODE == 2 { garray::string_len(source) } else { len };
-                garray::concat(values(e).array,&mut ga,source,output_len);
+                let output_len = if MODE == 1 || MODE == 2 {
+                    garray::string_len(source)
+                } else {
+                    len
+                };
+                garray::concat(values(e).array, &mut ga, source, output_len);
             }
-            clear_value(values(e),&mut newtv); clear_value(values(e),&mut tv); index=index.wrapping_add(1); p=p.add(len);
+            clear_value(values(e), &mut newtv);
+            clear_value(values(e), &mut tv);
+            index = index.wrapping_add(1);
+            p = p.add(len);
         }
-        garray::reovim_ga_append(values(e).array,&mut ga,0); (*ret).data.string=ga.data;
+        garray::reovim_ga_append(values(e).array, &mut ga, 0);
+        (*ret).data.string = ga.data;
     }
 }
 expression!(filter_map_string, reovim_filter_map_string, (e: *const ExpressionHost, string: *const u8, mode: i32, expr: *mut Value, ret: *mut Value) -> (), {

@@ -64,7 +64,8 @@ unsafe fn tail(p: *const u8, flags: u32, alpha: Alpha) -> *const u8 {
             let mut remaining = length(first);
             let mut end = first.add(remaining);
             while remaining >= 8 {
-                let word = end.sub(8).cast::<u64>().read_unaligned() ^ u64::from_ne_bytes([b'/'; 8]);
+                let word =
+                    end.sub(8).cast::<u64>().read_unaligned() ^ u64::from_ne_bytes([b'/'; 8]);
                 // Subtracting one from each byte exposes a zero byte in its high bit.
                 if word.wrapping_sub(0x0101_0101_0101_0101) & !word & 0x8080_8080_8080_8080 != 0 {
                     break;
@@ -161,7 +162,11 @@ pub unsafe extern "C" fn reovim_path_next(p: *const u8, flags: u32) -> *const u8
     unsafe {
         if flags & UNIX != 0 {
             let slash = crate::text_unicode::reovim_text_strchr(p, i32::from(b'/'));
-            return if slash.is_null() { p.add(length(p)) } else { slash.add(1) };
+            return if slash.is_null() {
+                p.add(length(p))
+            } else {
+                slash.add(1)
+            };
         }
         let mut p = p;
         while *p != 0 && !separator(i32::from(*p), flags, false) {

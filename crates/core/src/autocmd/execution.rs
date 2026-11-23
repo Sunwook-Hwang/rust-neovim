@@ -72,9 +72,15 @@ unsafe fn event_string(h: &ExecutionHost, event: i32) -> ApiString {
         let metadata = &*(*(*h.registration).groups).metadata;
         if event >= 0 && event < metadata.count {
             let entry = &*metadata.names.add(event as usize);
-            ApiString { data: entry.name.cast_mut(), size: entry.length }
+            ApiString {
+                data: entry.name.cast_mut(),
+                size: entry.length,
+            }
         } else {
-            ApiString { data: c"Unknown".as_ptr().cast_mut().cast(), size: 7 }
+            ApiString {
+                data: c"Unknown".as_ptr().cast_mut().cast(),
+                size: 7,
+            }
         }
     }
 }
@@ -84,7 +90,13 @@ struct CallbackSnapshot {
     callback: Callback,
 }
 unsafe fn callback_snapshot(ac: *const Command) -> CallbackSnapshot {
-    unsafe { CallbackSnapshot { pattern: (*ac).pattern, id: (*ac).id, callback: (*ac).callback } }
+    unsafe {
+        CallbackSnapshot {
+            pattern: (*ac).pattern,
+            id: (*ac).id,
+            callback: (*ac).callback,
+        }
+    }
 }
 fn integer(value: i64) -> ApiObject {
     ApiObject {
@@ -194,13 +206,24 @@ unsafe fn callback(h: &ExecutionHost, ac: &CallbackSnapshot, apc: *const ActiveC
             let mut size = 0;
             let mut put = |key: &'static core::ffi::CStr, value: ApiObject| {
                 pairs[size].write(ApiPair {
-                    key: ApiString { data: key.as_ptr().cast_mut().cast(), size: key.to_bytes().len() },
+                    key: ApiString {
+                        data: key.as_ptr().cast_mut().cast(),
+                        size: key.to_bytes().len(),
+                    },
                     value,
                 });
                 size += 1;
             };
             put(c"id", integer(ac.id));
-            put(c"event", ApiObject { kind: 4, data: ApiData { string: event_string(h, (*apc).event) } });
+            put(
+                c"event",
+                ApiObject {
+                    kind: 4,
+                    data: ApiData {
+                        string: event_string(h, (*apc).event),
+                    },
+                },
+            );
             put(c"file", string((*apc).original_file));
             put(c"match", string(*h.matched));
             put(c"buf", integer(*h.number as i64));

@@ -107,11 +107,18 @@ unsafe fn parse_map(h: &Host, arg: *const u8, arena: *mut Arena) -> Array {
     unsafe {
         let all = bytes(arg);
         let short = all.len().min(8);
-        let mut lhs = all[..short].iter().position(|b| matches!(b, b' ' | b'\t')).unwrap_or(short);
+        let mut lhs = all[..short]
+            .iter()
+            .position(|b| matches!(b, b' ' | b'\t'))
+            .unwrap_or(short);
         if lhs == 8 {
             let start = arg.add(lhs);
             let space = crate::text::reovim_text_memscan(start, b' ' as _, all.len() - lhs);
-            let end = crate::text::reovim_text_memscan(start, b'\t' as _, space.offset_from(start) as usize);
+            let end = crate::text::reovim_text_memscan(
+                start,
+                b'\t' as _,
+                space.offset_from(start) as usize,
+            );
             lhs = end.offset_from(arg) as usize;
         }
         let mut out = helpers::arena_array(helper(h), arena, 2);
@@ -170,9 +177,8 @@ unsafe fn delete_buffer(h: &Host, id: i32, name: String, e: *mut Error) {
             fn strcmp(left: *const u8, right: *const u8) -> i32;
         }
         if (*array).len > 0 {
-            let commands = core::slice::from_raw_parts(
-                (*array).data.cast::<Command>(), (*array).len as usize,
-            );
+            let commands =
+                core::slice::from_raw_parts((*array).data.cast::<Command>(), (*array).len as usize);
             let i = commands.partition_point(|cmd| strcmp(cmd.name, name.data) < 0);
             if i < commands.len() && strcmp(commands[i].name, name.data) == 0 {
                 let cmd = (*array).data.cast::<Command>().add(i);

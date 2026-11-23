@@ -29,8 +29,6 @@ pub struct LifecycleHost {
 
     pub ui: *const super::ui::InsertUiHost,
     pub views: *const crate::storage::change::views::ViewHost,
-
-
 }
 impl LifecycleHost {
     // Keep the large character-size scratch out of callers on nonvirtual cursor paths.
@@ -447,9 +445,39 @@ pub unsafe extern "C" fn reovim_backspace_until_column(column: i32, host: *const
 
 impl LifecycleHost {
     #[inline]
-    pub(crate) unsafe fn visual_column(&self) -> i32 { unsafe { let e=&*(*self.arrow).edit; let v=super::viewport(e); crate::cursor::reovim_getviscol((*v).cursor) } }
+    pub(crate) unsafe fn visual_column(&self) -> i32 {
+        unsafe {
+            let e = &*(*self.arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::reovim_getviscol((*v).cursor)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn virtual_column(&self, a0: *mut core::ffi::c_void, a1: *mut Position, a2: *mut i32, a3: *mut i32, a4: *mut i32) { unsafe { let e=&*(*self.arrow).edit; let v=super::viewport(e); crate::cursor::plines::reovim_getvcol(a0, a1, a2, a3, a4, (*v).text) } }
+    pub(crate) unsafe fn virtual_column(
+        &self,
+        a0: *mut core::ffi::c_void,
+        a1: *mut Position,
+        a2: *mut i32,
+        a3: *mut i32,
+        a4: *mut i32,
+    ) {
+        unsafe {
+            let e = &*(*self.arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::plines::reovim_getvcol(a0, a1, a2, a3, a4, (*v).text)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn cell_width(&self, a0: *mut core::ffi::c_void, a1: *mut u8, a2: i32) -> i32 { unsafe { let e=&*(*self.arrow).edit; let v=super::viewport(e); crate::cursor::plines::reovim_win_chartabsize(a0, a1, a2, (*v).text) } }
+    pub(crate) unsafe fn cell_width(
+        &self,
+        a0: *mut core::ffi::c_void,
+        a1: *mut u8,
+        a2: i32,
+    ) -> i32 {
+        unsafe {
+            let e = &*(*self.arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::plines::reovim_win_chartabsize(a0, a1, a2, (*v).text)
+        }
+    }
 }

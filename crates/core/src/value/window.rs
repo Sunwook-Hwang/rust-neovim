@@ -1449,10 +1449,26 @@ unsafe fn get_winnr(h: &WindowHost, tp: *mut c_void, arg: *mut Value) -> i32 {
                     let count = (strtol(text, &mut end, 10) as i32).max(1);
                     let tail = CStr::from_ptr(end.cast()).to_bytes();
                     match tail {
-                        b"j" => twin = crate::value::window::frame::reovim_win_vert_neighbor(tp,twin,false,count, h),
-                        b"k" => twin = crate::value::window::frame::reovim_win_vert_neighbor(tp,twin,true,count, h),
-                        b"h" => twin = crate::value::window::frame::reovim_win_horz_neighbor(tp,twin,true,count, h),
-                        b"l" => twin = crate::value::window::frame::reovim_win_horz_neighbor(tp,twin,false,count, h),
+                        b"j" => {
+                            twin = crate::value::window::frame::reovim_win_vert_neighbor(
+                                tp, twin, false, count, h,
+                            )
+                        }
+                        b"k" => {
+                            twin = crate::value::window::frame::reovim_win_vert_neighbor(
+                                tp, twin, true, count, h,
+                            )
+                        }
+                        b"h" => {
+                            twin = crate::value::window::frame::reovim_win_horz_neighbor(
+                                tp, twin, true, count, h,
+                            )
+                        }
+                        b"l" => {
+                            twin = crate::value::window::frame::reovim_win_horz_neighbor(
+                                tp, twin, false, count, h,
+                            )
+                        }
                         _ => {
                             (h.error)(0, text);
                             nr = 0
@@ -1513,7 +1529,15 @@ unsafe fn get_win_info(h: &WindowHost, wp: *mut c_void, tab: i16, win: i16) -> *
         let buf = load(wp, h.win_buffer);
         let quick = (h.buffer_type)(buf, false);
         dict_nr(h, d, c"bufnr", i64::from(load::<i32>(buf, h.buf_number)));
-        dict_nr(h, d, c"textoff", i64::from(crate::cursor::viewport::reovim_win_col_off(wp, (*h.mouse).viewport)));
+        dict_nr(
+            h,
+            d,
+            c"textoff",
+            i64::from(crate::cursor::viewport::reovim_win_col_off(
+                wp,
+                (*h.mouse).viewport,
+            )),
+        );
         dict_nr(h, d, c"terminal", i64::from((h.buffer_type)(buf, true)));
         dict_nr(h, d, c"quickfix", i64::from(quick));
         dict_nr(
@@ -2188,7 +2212,10 @@ unsafe fn f_win_splitmove(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut
             }
             size = reovim_tv_dict_get_number_def(h.values, d, c"size".as_ptr().cast(), 0) as i32;
         }
-        if (h.aucmd)(wp) || (h.locked)() || crate::value::window::frame::reovim_check_split_disallowed(wp, h) == 0 {
+        if (h.aucmd)(wp)
+            || (h.locked)()
+            || crate::value::window::frame::reovim_check_split_disallowed(wp, h) == 0
+        {
             return;
         }
         if *h.current_win != target {
@@ -4375,8 +4402,14 @@ pub(crate) use frame::reovim_free_buf_options;
 
 pub(crate) use frame::reovim_buf_valid;
 
-pub(crate) use frame::{reovim_buf_clear, reovim_buflist_findnr, reovim_do_buffer_ext, reovim_buflist_findpat, reovim_buflist_name_nr, reovim_getaltfname};
-pub(crate) use frame::{reovim_close_windows, reovim_win_enter_ext, reovim_win_split, reovim_win_drag_status_line, reovim_win_drag_vsep_line, reovim_tabpage_move};
+pub(crate) use frame::{
+    reovim_buf_clear, reovim_buflist_findnr, reovim_buflist_findpat, reovim_buflist_name_nr,
+    reovim_do_buffer_ext, reovim_getaltfname,
+};
+pub(crate) use frame::{
+    reovim_close_windows, reovim_tabpage_move, reovim_win_drag_status_line,
+    reovim_win_drag_vsep_line, reovim_win_enter_ext, reovim_win_split,
+};
 
 pub(crate) use frame::reovim_buf_set_changedtick;
 pub(crate) use frame::{reovim_win_size_restore, reovim_win_size_save};
@@ -4394,12 +4427,12 @@ pub(crate) use frame::reovim_buflist_findname_exp;
 
 pub(crate) use frame::reovim_win_config_float;
 
-pub(crate) use frame::{reovim_win_float_find_preview, reovim_win_float_create_preview};
+pub(crate) use frame::{reovim_win_float_create_preview, reovim_win_float_find_preview};
 
-pub(crate) use frame::{reovim_win_setheight_win, reovim_valid_tabpage, reovim_goto_tabpage_tp};
-pub(crate) use frame::reovim_goto_tabpage_win;
 pub(crate) use frame::reovim_buflist_nr2name;
-pub(crate) use frame::{reovim_buflist_new, reovim_buf_close_terminal, reovim_read_buffer_into};
+pub(crate) use frame::reovim_goto_tabpage_win;
+pub(crate) use frame::{reovim_buf_close_terminal, reovim_buflist_new, reovim_read_buffer_into};
+pub(crate) use frame::{reovim_goto_tabpage_tp, reovim_valid_tabpage, reovim_win_setheight_win};
 
 pub(crate) use frame::reovim_win_ui_flush;
 
@@ -4417,19 +4450,41 @@ pub(crate) use frame::reovim_win_check_anchored_floats;
 
 pub(crate) use frame::reovim_win_float_update_statusline;
 
-pub(crate) use frame::{reovim_win_setwidth_win, reovim_win_equal, reovim_win_new_screen_rows, reovim_set_winbar, reovim_command_height};
+pub(crate) use frame::{
+    reovim_command_height, reovim_set_winbar, reovim_win_equal, reovim_win_new_screen_rows,
+    reovim_win_setwidth_win,
+};
 
 impl WindowHost {
     #[inline]
-    pub(crate) unsafe fn may_open_tab(&self) -> i32 { unsafe { frame::reovim_may_open_tabpage(self) } }
+    pub(crate) unsafe fn may_open_tab(&self) -> i32 {
+        unsafe { frame::reovim_may_open_tabpage(self) }
+    }
     #[inline]
-    pub(crate) unsafe fn check_cursor_col(&self, a0: *mut c_void) { unsafe { crate::cursor::reovim_check_cursor_col(a0,(*(*self.mouse).viewport).cursor) } }
+    pub(crate) unsafe fn check_cursor_col(&self, a0: *mut c_void) {
+        unsafe { crate::cursor::reovim_check_cursor_col(a0, (*(*self.mouse).viewport).cursor) }
+    }
     #[inline]
-    pub(crate) unsafe fn get_window_fill(&self, a0: *mut c_void, a1: i32) -> i32 { unsafe { crate::cursor::plines::reovim_win_get_fill(a0,a1,(*(*self.mouse).viewport).text) } }
+    pub(crate) unsafe fn get_window_fill(&self, a0: *mut c_void, a1: i32) -> i32 {
+        unsafe {
+            crate::cursor::plines::reovim_win_get_fill(a0, a1, (*(*self.mouse).viewport).text)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn scroll_halfway(&self, a0: *mut c_void) { unsafe { crate::cursor::viewport::scroll::reovim_scroll_cursor_halfway(a0,false,false,(*(*self.mouse).viewport).scroll) } }
+    pub(crate) unsafe fn scroll_halfway(&self, a0: *mut c_void) {
+        unsafe {
+            crate::cursor::viewport::scroll::reovim_scroll_cursor_halfway(
+                a0,
+                false,
+                false,
+                (*(*self.mouse).viewport).scroll,
+            )
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn validate_virtual_column(&self, a0: *mut c_void) { unsafe { crate::cursor::viewport::reovim_validate_virtcol(a0,(*self.mouse).viewport) } }
+    pub(crate) unsafe fn validate_virtual_column(&self, a0: *mut c_void) {
+        unsafe { crate::cursor::viewport::reovim_validate_virtcol(a0, (*self.mouse).viewport) }
+    }
 }
 
 pub(crate) use frame::{reovim_check_colorcolumn, reovim_free_tabpage};
@@ -4438,9 +4493,18 @@ pub(crate) use frame::reovim_win_free_all;
 
 pub(crate) use frame::reovim_buf_ensure_loaded;
 
-pub(crate) use frame::{reovim_win_set_buf,reovim_can_close_in_cmdwin,reovim_win_close_othertab,reovim_win_new_tabpage};
+pub(crate) use frame::{
+    reovim_can_close_in_cmdwin, reovim_win_close_othertab, reovim_win_new_tabpage,
+    reovim_win_set_buf,
+};
 
-pub(crate) use frame::{reovim_merge_win_config,reovim_clear_float_config,reovim_win_new_float,reovim_win_set_minimal_style,reovim_winframe_find_altwin,reovim_win_float_find_altwin,reovim_window_layout_locked_err,reovim_check_split_disallowed_err,reovim_win_split_ins,reovim_winframe_remove,reovim_winframe_restore,reovim_win_remove,reovim_win_append,reovim_win_valid_any_tab};
+pub(crate) use frame::{
+    reovim_check_split_disallowed_err, reovim_clear_float_config, reovim_merge_win_config,
+    reovim_win_append, reovim_win_float_find_altwin, reovim_win_new_float, reovim_win_remove,
+    reovim_win_set_minimal_style, reovim_win_split_ins, reovim_win_valid_any_tab,
+    reovim_window_layout_locked_err, reovim_winframe_find_altwin, reovim_winframe_remove,
+    reovim_winframe_restore,
+};
 
 pub(crate) use frame::reovim_wipe_buffer;
 

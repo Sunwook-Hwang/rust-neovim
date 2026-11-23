@@ -34,7 +34,6 @@ pub struct PathHost {
     pub prepare_window: unsafe extern "C" fn(i32),
 
     pub get_file: unsafe extern "C" fn(i32, *mut u8, i32, bool) -> bool,
-
 }
 macro_rules! layout {
     ($($field:ident),*) => { &[core::mem::size_of::<PathHost>(), core::mem::align_of::<PathHost>(), $(core::mem::offset_of!(PathHost,$field)),*] };
@@ -659,9 +658,26 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
 
 impl PathHost {
     #[inline]
-    pub(crate) unsafe fn split_window(&self) -> bool { unsafe { let v=&*(*(*self.search).mbyte).viewport;crate::value::window::reovim_win_split(0,0,v.windows)!=0 } }
+    pub(crate) unsafe fn split_window(&self) -> bool {
+        unsafe {
+            let v = &*(*(*self.search).mbyte).viewport;
+            crate::value::window::reovim_win_split(0, 0, v.windows) != 0
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn valid_window(&self, a0: *mut c_void) -> bool { unsafe { crate::value::window::control::valid_window(&*(*(*(*self.search).mbyte).viewport).windows,a0) } }
+    pub(crate) unsafe fn valid_window(&self, a0: *mut c_void) -> bool {
+        unsafe {
+            crate::value::window::control::valid_window(
+                &*(*(*(*self.search).mbyte).viewport).windows,
+                a0,
+            )
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn enter_window(&self, a0: *mut c_void) { unsafe { let v=&*(*(*self.search).mbyte).viewport;crate::value::window::reovim_win_enter_ext(a0,1|8|16,v.windows) } }
+    pub(crate) unsafe fn enter_window(&self, a0: *mut c_void) {
+        unsafe {
+            let v = &*(*(*self.search).mbyte).viewport;
+            crate::value::window::reovim_win_enter_ext(a0, 1 | 8 | 16, v.windows)
+        }
+    }
 }

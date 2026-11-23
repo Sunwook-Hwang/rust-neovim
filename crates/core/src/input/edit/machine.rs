@@ -25,7 +25,6 @@ pub struct MachineHost {
     pub timestamps: unsafe extern "C" fn(i32) -> i32,
     pub close_folds: unsafe extern "C" fn(),
 
-
     pub scrollbind: unsafe extern "C" fn(bool),
 
     pub dispatch: *const super::dispatch::DispatchHost,
@@ -550,9 +549,27 @@ pub unsafe extern "C" fn reovim_edit(
 
 impl MachineHost {
     #[inline]
-    pub(crate) unsafe fn validate_column(&self, a0: *mut core::ffi::c_void) { unsafe { let e=&*(*(*(*(*self.text).controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::reovim_validate_cursor_col(a0, v) } }
+    pub(crate) unsafe fn validate_column(&self, a0: *mut core::ffi::c_void) {
+        unsafe {
+            let e = &*(*(*(*(*self.text).controller).lifecycle).arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::viewport::reovim_validate_cursor_col(a0, v)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn set_top(&self, a0: *mut core::ffi::c_void, a1: i32) { unsafe { let e=&*(*(*(*(*self.text).controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::reovim_set_topline(a0, a1, v) } }
+    pub(crate) unsafe fn set_top(&self, a0: *mut core::ffi::c_void, a1: i32) {
+        unsafe {
+            let e = &*(*(*(*(*self.text).controller).lifecycle).arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::viewport::reovim_set_topline(a0, a1, v)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn cursorbind(&self) { unsafe { let e=&*(*(*(*(*self.text).controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::scroll::reovim_do_check_cursorbind((*v).scroll) } }
+    pub(crate) unsafe fn cursorbind(&self) {
+        unsafe {
+            let e = &*(*(*(*(*self.text).controller).lifecycle).arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::viewport::scroll::reovim_do_check_cursorbind((*v).scroll)
+        }
+    }
 }

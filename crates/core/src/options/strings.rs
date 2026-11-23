@@ -101,5 +101,7 @@ crate::foundations::layout!(
 
 impl StringHost {
     #[inline]
-    pub(crate) unsafe fn colorcolumn(&self, a0: *mut u8, a1: *mut c_void) -> *const u8 { unsafe { crate::value::window::reovim_check_colorcolumn(a0,a1,(*self.base).windows) } }
+    pub(crate) unsafe fn colorcolumn(&self, a0: *mut u8, a1: *mut c_void) -> *const u8 {
+        unsafe { crate::value::window::reovim_check_colorcolumn(a0, a1, (*self.base).windows) }
+    }
 }

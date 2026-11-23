@@ -12,7 +12,6 @@ pub struct ModifierHost {
     pub window_owner: *const crate::value::window::WindowHost,
     pub flags: [i32; 14],
     pub splits: [i32; 6],
-
 }
 struct Cursor {
     output: *mut u8,
@@ -216,5 +215,12 @@ crate::foundations::layout!(
 
 impl ModifierHost {
     #[inline]
-    pub(crate) unsafe fn current_tab_index(&self) -> i32 { unsafe { crate::value::window::reovim_tabpage_index(*(*self.window_owner).current_tab,self.window_owner) } }
+    pub(crate) unsafe fn current_tab_index(&self) -> i32 {
+        unsafe {
+            crate::value::window::reovim_tabpage_index(
+                *(*self.window_owner).current_tab,
+                self.window_owner,
+            )
+        }
+    }
 }

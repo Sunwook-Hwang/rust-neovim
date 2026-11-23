@@ -201,5 +201,7 @@ crate::foundations::layout!(
 
 impl StartupHost {
     #[inline]
-    pub(crate) unsafe fn parse_shape(&self, a0: i32) -> *const u8 { unsafe { (*(*self.initial).base).parse_cursor_shape(a0) } }
+    pub(crate) unsafe fn parse_shape(&self, a0: i32) -> *const u8 {
+        unsafe { (*(*self.initial).base).parse_cursor_shape(a0) }
+    }
 }

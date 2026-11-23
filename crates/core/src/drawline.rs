@@ -98,8 +98,19 @@ pub struct LineHost {
     pub decoration_state: *mut crate::decoration::DecorState,
     pub push_watched: unsafe extern "C" fn(u32, u32, i32, i32),
     pub list_precedes: usize,
-    pub grid_put_line:
-        unsafe extern "C" fn(*mut crate::compositor::Grid, i32, i32, i32, i32, i32, i32, i32, i32, i32, *const crate::grid::controller::Host),
+    pub grid_put_line: unsafe extern "C" fn(
+        *mut crate::compositor::Grid,
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+        *const crate::grid::controller::Host,
+    ),
     pub status: *const crate::statusline::StatusHost,
     pub number_width: usize,
     pub redraw_statuscolumn: usize,
@@ -114,64 +125,136 @@ pub struct LineHost {
 unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
     unsafe { p.cast::<u8>().add(offset).cast::<T>().read() }
 }
-unsafe fn window_attribute(h:&LineHost,w:*mut c_void,kind:i32)->i32 {
+unsafe fn window_attribute(h: &LineHost, w: *mut c_void, kind: i32) -> i32 {
     unsafe {
-        let core=&*h.highlight;
-        let local=load::<*mut i32>(w,core.window_offsets[2]);
-        let attrs=if !local.is_null() && *core.ns_fast<0 {local} else {*core.active_attributes};
+        let core = &*h.highlight;
+        let local = load::<*mut i32>(w, core.window_offsets[2]);
+        let attrs = if !local.is_null() && *core.ns_fast < 0 {
+            local
+        } else {
+            *core.active_attributes
+        };
         *attrs.offset(kind as isize)
     }
 }
-unsafe fn combine(h:&LineHost,base:i32,priority:i32)->i32 {
-    unsafe {crate::highlight::core::abi::reovim_hlcore_hl_combine_attr(base,priority,h.highlight)}
-}
-unsafe fn group_attribute(h:&LineHost,id:i32)->i32 {
-    unsafe {crate::highlight_group::boundary::reovim_group_syn_id2attr(id,(*h.highlight).groups)}
-}
-unsafe fn underline(h:&LineHost)->i32 {
-    unsafe {crate::highlight::core::abi::reovim_hlcore_hl_get_underline(h.highlight)}
-}
-unsafe fn attribute_entry(h:&LineHost,id:i32)->crate::highlight::HlAttrs {
-    unsafe {crate::highlight::core::abi::reovim_hlcore_syn_attr2entry(id,h.highlight)}
-}
-unsafe fn blend(h:&LineHost,base:i32,priority:i32,through:*mut bool)->i32 {
-    unsafe {crate::highlight::core::abi::reovim_hlcore_hl_blend_attrs(base,priority,through,h.highlight)}
-}
-unsafe fn global_attribute(h:&LineHost,kind:i32)->i32 {
-    unsafe {*(*h.highlight).attributes.offset(kind as isize)}
-}
-unsafe fn text_cells(h:&LineHost,p:*const u8)->i32 {
+unsafe fn combine(h: &LineHost, base: i32, priority: i32) -> i32 {
     unsafe {
-        if *p<128 {return 1;}
-        let options=&*(*h.grid).options;let widths=(options.unicode_width_options)();
-        crate::unicode::reovim_unicode_ptr2cells(p,&widths,options.unicode_property)
+        crate::highlight::core::abi::reovim_hlcore_hl_combine_attr(base, priority, h.highlight)
     }
 }
-unsafe fn cluster_length(h:&LineHost,p:*const u8)->i32 {
+unsafe fn group_attribute(h: &LineHost, id: i32) -> i32 {
+    unsafe { crate::highlight_group::boundary::reovim_group_syn_id2attr(id, (*h.highlight).groups) }
+}
+unsafe fn underline(h: &LineHost) -> i32 {
+    unsafe { crate::highlight::core::abi::reovim_hlcore_hl_get_underline(h.highlight) }
+}
+unsafe fn attribute_entry(h: &LineHost, id: i32) -> crate::highlight::HlAttrs {
+    unsafe { crate::highlight::core::abi::reovim_hlcore_syn_attr2entry(id, h.highlight) }
+}
+unsafe fn blend(h: &LineHost, base: i32, priority: i32, through: *mut bool) -> i32 {
     unsafe {
-        if *p==0 {return 0;}
-        if *p<128 && *p.add(1)<128 {return 1;}
-        let grid=&*h.grid;
-        crate::grapheme::reovim_cluster_len(p,0,false,(*grid.regex).grapheme_break,*grid.arabic!=0 && *grid.bidi==0)
+        crate::highlight::core::abi::reovim_hlcore_hl_blend_attrs(
+            base,
+            priority,
+            through,
+            h.highlight,
+        )
     }
 }
-unsafe fn cluster(h:&LineHost,p:*const u8,length:*mut i32,store:bool)->u32 {
+unsafe fn global_attribute(h: &LineHost, kind: i32) -> i32 {
+    unsafe { *(*h.highlight).attributes.offset(kind as isize) }
+}
+unsafe fn text_cells(h: &LineHost, p: *const u8) -> i32 {
     unsafe {
-        if *p==0 {*length=0;return 0;}
-        if *p<128 && *p.add(1)<128 {*length=1;return ascii_cell(*p);}
-        let grid=&*h.grid;let mut first=0;
-        crate::render::decode_cluster(p,length,&mut first,
-            |c| !(grid.first_break)(32,c),
-            |a,b,state| crate::grapheme::composes(a,b,state,(*grid.regex).grapheme_break,*grid.arabic!=0 && *grid.bidi==0),
-            |p,n| if store {crate::grid::controller::schar_from_buf(p,n,grid)} else {0})
+        if *p < 128 {
+            return 1;
+        }
+        let options = &*(*h.grid).options;
+        let widths = (options.unicode_width_options)();
+        crate::unicode::reovim_unicode_ptr2cells(p, &widths, options.unicode_property)
     }
 }
-unsafe fn character_count(h:&LineHost,p:*const u8)->i32 {
-    unsafe {let grid=&*h.grid;crate::text_unicode::reovim_text_clusters(p,0,false,(*grid.regex).grapheme_break,*grid.arabic!=0 && *grid.bidi==0)}
+unsafe fn cluster_length(h: &LineHost, p: *const u8) -> i32 {
+    unsafe {
+        if *p == 0 {
+            return 0;
+        }
+        if *p < 128 && *p.add(1) < 128 {
+            return 1;
+        }
+        let grid = &*h.grid;
+        crate::grapheme::reovim_cluster_len(
+            p,
+            0,
+            false,
+            (*grid.regex).grapheme_break,
+            *grid.arabic != 0 && *grid.bidi == 0,
+        )
+    }
 }
-unsafe fn string_cells(h:&LineHost,p:*const u8)->usize {
-    unsafe {let grid=&*h.grid;let options=&*grid.options;let widths=(options.unicode_width_options)();
-        crate::unicode::reovim_string_cells(p,0,false,&widths,options.unicode_property,(*grid.regex).grapheme_break,*grid.arabic!=0 && *grid.bidi==0)}
+unsafe fn cluster(h: &LineHost, p: *const u8, length: *mut i32, store: bool) -> u32 {
+    unsafe {
+        if *p == 0 {
+            *length = 0;
+            return 0;
+        }
+        if *p < 128 && *p.add(1) < 128 {
+            *length = 1;
+            return ascii_cell(*p);
+        }
+        let grid = &*h.grid;
+        let mut first = 0;
+        crate::render::decode_cluster(
+            p,
+            length,
+            &mut first,
+            |c| !(grid.first_break)(32, c),
+            |a, b, state| {
+                crate::grapheme::composes(
+                    a,
+                    b,
+                    state,
+                    (*grid.regex).grapheme_break,
+                    *grid.arabic != 0 && *grid.bidi == 0,
+                )
+            },
+            |p, n| {
+                if store {
+                    crate::grid::controller::schar_from_buf(p, n, grid)
+                } else {
+                    0
+                }
+            },
+        )
+    }
+}
+unsafe fn character_count(h: &LineHost, p: *const u8) -> i32 {
+    unsafe {
+        let grid = &*h.grid;
+        crate::text_unicode::reovim_text_clusters(
+            p,
+            0,
+            false,
+            (*grid.regex).grapheme_break,
+            *grid.arabic != 0 && *grid.bidi == 0,
+        )
+    }
+}
+unsafe fn string_cells(h: &LineHost, p: *const u8) -> usize {
+    unsafe {
+        let grid = &*h.grid;
+        let options = &*grid.options;
+        let widths = (options.unicode_width_options)();
+        crate::unicode::reovim_string_cells(
+            p,
+            0,
+            false,
+            &widths,
+            options.unicode_property,
+            (*grid.regex).grapheme_break,
+            *grid.arabic != 0 && *grid.bidi == 0,
+        )
+    }
 }
 fn ascii_digit(cell: u32) -> bool {
     let bytes = cell.to_ne_bytes();
@@ -211,14 +294,14 @@ unsafe fn put_character(
     unsafe {
         debug_assert!(*destination != 0);
         let text = *source;
-        let mut cells = text_cells(h,text);
+        let mut cells = text_cells(h, text);
         debug_assert!(maximum > 0);
         if cells > maximum {
             *destination = ascii_cell(b' ');
             return 1;
         }
         let mut length = 0;
-        let glyph = cluster(h,text,&mut length,*text != b'\t');
+        let glyph = cluster(h, text, &mut length, *text != b'\t');
         if *text == b'\t' {
             cells = crate::render::reovim_tabstop_padding(
                 column,
@@ -434,33 +517,24 @@ unsafe fn number_attribute(h: &LineHost, win: *mut c_void, line: *mut LineVars) 
                 );
                 if (*line).previous_number_attribute > 0 {
                     (*line).previous_number_attribute =
-                        group_attribute(h,(*line).previous_number_attribute);
+                        group_attribute(h, (*line).previous_number_attribute);
                 }
             }
             attr = (*line).previous_number_attribute;
         }
         if cursor_number(h, win, line) {
-            return combine(h,
-                window_attribute(h,win, h.cursor_number_highlight),
-                attr,
-            );
+            return combine(h, window_attribute(h, win, h.cursor_number_highlight), attr);
         }
         if load::<i32>(win, w.win_relativenumber) != 0 {
             let cursor = load::<i32>(win, w.win_cursor);
             if (*line).line < cursor {
-                return combine(h,
-                    window_attribute(h,win, h.above_number_highlight),
-                    attr,
-                );
+                return combine(h, window_attribute(h, win, h.above_number_highlight), attr);
             }
             if (*line).line > cursor {
-                return combine(h,
-                    window_attribute(h,win, h.below_number_highlight),
-                    attr,
-                );
+                return combine(h, window_attribute(h, win, h.below_number_highlight), attr);
             }
         }
-        combine(h,window_attribute(h,win, h.number_highlight), attr)
+        combine(h, window_attribute(h, win, h.number_highlight), attr)
     }
 }
 export!(reovim_get_line_number_str, (win: *mut c_void, line: i32, buffer: *mut u8, size: usize) -> (), h, {
@@ -1125,7 +1199,17 @@ pub mod winline;
 
 impl LineHost {
     #[inline]
-    pub(crate) unsafe fn column_offset(&self, a0: *mut c_void) -> i32 { unsafe { let v=(*(*self.windows).mouse).viewport; crate::cursor::viewport::reovim_win_col_off(a0, v) } }
+    pub(crate) unsafe fn column_offset(&self, a0: *mut c_void) -> i32 {
+        unsafe {
+            let v = (*(*self.windows).mouse).viewport;
+            crate::cursor::viewport::reovim_win_col_off(a0, v)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn column_offset2(&self, a0: *mut c_void) -> i32 { unsafe { let v=(*(*self.windows).mouse).viewport; crate::cursor::viewport::reovim_win_col_off2(a0, v) } }
+    pub(crate) unsafe fn column_offset2(&self, a0: *mut c_void) -> i32 {
+        unsafe {
+            let v = (*(*self.windows).mouse).viewport;
+            crate::cursor::viewport::reovim_win_col_off2(a0, v)
+        }
+    }
 }

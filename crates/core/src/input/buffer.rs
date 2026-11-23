@@ -556,7 +556,8 @@ unsafe fn append(buffer: *mut Buffer, string: *const u8, length: isize, h: &Buff
             (*buffer).space -= length;
         } else {
             let capacity = length.max(20);
-            let block = (*h.input).allocate(core::mem::offset_of!(Block, string) + capacity + 1)
+            let block = (*h.input)
+                .allocate(core::mem::offset_of!(Block, string) + capacity + 1)
                 .cast::<Block>();
             let output = ptr::addr_of_mut!((*block).string).cast::<u8>();
             ptr::copy_nonoverlapping(string, output, length);

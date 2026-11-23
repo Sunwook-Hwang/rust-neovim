@@ -3128,9 +3128,24 @@ unsafe fn clear_extmarks(h: &CompleteHost) {
 
 impl CompleteHost {
     #[inline]
-    pub(crate) unsafe fn changed_line(&self, a0: *mut c_void) { unsafe { let v=(*(*self.buffers).mouse).viewport; crate::cursor::viewport::reovim_changed_cline_bef_curs(a0, v) } }
+    pub(crate) unsafe fn changed_line(&self, a0: *mut c_void) {
+        unsafe {
+            let v = (*(*self.buffers).mouse).viewport;
+            crate::cursor::viewport::reovim_changed_cline_bef_curs(a0, v)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn validate_cursor(&self, a0: *mut c_void) { unsafe { let v=(*(*self.buffers).mouse).viewport; crate::cursor::viewport::reovim_validate_cursor(a0, v) } }
+    pub(crate) unsafe fn validate_cursor(&self, a0: *mut c_void) {
+        unsafe {
+            let v = (*(*self.buffers).mouse).viewport;
+            crate::cursor::viewport::reovim_validate_cursor(a0, v)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn cursor_columns(&self, a0: *mut c_void, a1: i32) { unsafe { let v=(*(*self.buffers).mouse).viewport; crate::cursor::viewport::scroll::reovim_curs_columns(a0, a1, (*v).scroll) } }
+    pub(crate) unsafe fn cursor_columns(&self, a0: *mut c_void, a1: i32) {
+        unsafe {
+            let v = (*(*self.buffers).mouse).viewport;
+            crate::cursor::viewport::scroll::reovim_curs_columns(a0, a1, (*v).scroll)
+        }
+    }
 }

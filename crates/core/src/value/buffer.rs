@@ -1142,5 +1142,12 @@ export!(reovim_f_prompt_setprompt,f_prompt_setprompt,(args:*mut Value,result:*mu
 
 impl BufferHost {
     #[inline]
-    pub(crate) unsafe fn topline(&self, a0: *mut c_void) { unsafe { crate::cursor::viewport::scroll::reovim_update_topline(a0,(*(*(*self.cursor).mbyte).viewport).scroll) } }
+    pub(crate) unsafe fn topline(&self, a0: *mut c_void) {
+        unsafe {
+            crate::cursor::viewport::scroll::reovim_update_topline(
+                a0,
+                (*(*(*self.cursor).mbyte).viewport).scroll,
+            )
+        }
+    }
 }

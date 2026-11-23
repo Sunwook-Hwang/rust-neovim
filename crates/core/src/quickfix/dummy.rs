@@ -115,7 +115,12 @@ pub(super) unsafe fn unload(h: &DummyHost, b: *mut c_void, start: *mut u8) {
         restore(h, start);
     }
 }
-pub(super) unsafe fn load(h: &DummyHost, name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_void {
+pub(super) unsafe fn load(
+    h: &DummyHost,
+    name: *mut u8,
+    start: *mut u8,
+    result: *mut u8,
+) -> *mut c_void {
     unsafe {
         let o = opens(h);
         let w = open::windows(o);

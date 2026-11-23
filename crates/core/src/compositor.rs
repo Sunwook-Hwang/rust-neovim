@@ -221,15 +221,18 @@ unsafe fn compose_line(h: &CompositorHost, row: i64, start: i64, end: i64, mut f
                         thru &= next == h.space || next == h.braille_space;
                     }
                     *(*h.attrs).add(i) = crate::highlight::core::hl_blend_attrs(
-                        *bg_attrs.add(i), *(*h.attrs).add(i), &mut thru,
+                        *bg_attrs.add(i),
+                        *(*h.attrs).add(i),
+                        &mut thru,
                         &*(*(*h.groups).groups).core,
                     );
                     if width == 2 {
-                        *(*h.attrs).add(i + 1) =
-                            crate::highlight::core::hl_blend_attrs(
-                                *bg_attrs.add(i + 1), *(*h.attrs).add(i + 1), &mut thru,
-                                &*(*(*h.groups).groups).core,
-                            );
+                        *(*h.attrs).add(i + 1) = crate::highlight::core::hl_blend_attrs(
+                            *bg_attrs.add(i + 1),
+                            *(*h.attrs).add(i + 1),
+                            &mut thru,
+                            &*(*(*h.groups).groups).core,
+                        );
                     }
                     if thru {
                         ptr::copy_nonoverlapping(bg_chars.add(i), (*h.chars).add(i), width);

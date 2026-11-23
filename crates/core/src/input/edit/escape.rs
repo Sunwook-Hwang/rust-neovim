@@ -21,7 +21,8 @@ impl EscapeHost {
     pub(crate) unsafe fn mouse(&self) {
         unsafe {
             let m = super::messages(&*(*(*(*self.controller).lifecycle).arrow).edit);
-            crate::ui::reovim_ui_cursor_shape((*m).ui); crate::ui::reovim_ui_check_mouse((*m).ui)
+            crate::ui::reovim_ui_cursor_shape((*m).ui);
+            crate::ui::reovim_ui_check_mouse((*m).ui)
         }
     }
     #[inline]
@@ -119,8 +120,7 @@ pub unsafe extern "C" fn reovim_ins_esc(
             && (*b.restart_edit == 0 || (l.character() == 0 && !*l.visual))
             && !*l.reverse
         {
-            if (*cursor(e)).extra > 0 || motion.virtual_flags(*b.current_window) == h.virtual_all
-            {
+            if (*cursor(e)).extra > 0 || motion.virtual_flags(*b.current_window) == h.virtual_all {
                 super::motion::reovim_oneleft(m.motion);
                 if *b.restart_edit != 0 {
                     (*cursor(e)).extra += 1;

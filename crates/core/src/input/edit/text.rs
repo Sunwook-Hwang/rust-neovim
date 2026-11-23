@@ -33,7 +33,6 @@ pub struct InsertTextHost {
     pub copy_beep: u32,
     pub text_width_offset: usize,
 
-
     pub alphanumeric: unsafe extern "C" fn(i32) -> bool,
     pub clear_show: unsafe extern "C" fn(),
 }
@@ -68,7 +67,8 @@ impl InsertTextHost {
     pub(crate) unsafe fn show_character(&self, character: i32) {
         unsafe {
             let m = super::messages(&*(*(*(*self.controller).lifecycle).arrow).edit);
-            ((*(*(*(*self.controller).lifecycle).arrow).edit).show_command)(character); crate::screen::reovim_setcursor((*m).screen)
+            ((*(*(*(*self.controller).lifecycle).arrow).edit).show_command)(character);
+            crate::screen::reovim_setcursor((*m).screen)
         }
     }
 }
@@ -321,7 +321,19 @@ text!(reovim_ins_shift,(character:i32,last:i32)->(),h,{
 
 impl InsertTextHost {
     #[inline]
-    pub(crate) unsafe fn scroll_down(&self) { unsafe { let e=&*(*(*(*self.controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::scroll::reovim_scrolldown_clamp((*v).scroll) } }
+    pub(crate) unsafe fn scroll_down(&self) {
+        unsafe {
+            let e = &*(*(*(*self.controller).lifecycle).arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::viewport::scroll::reovim_scrolldown_clamp((*v).scroll)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn scroll_up(&self) { unsafe { let e=&*(*(*(*self.controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::scroll::reovim_scrollup_clamp((*v).scroll) } }
+    pub(crate) unsafe fn scroll_up(&self) {
+        unsafe {
+            let e = &*(*(*(*self.controller).lifecycle).arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::viewport::scroll::reovim_scrollup_clamp((*v).scroll)
+        }
+    }
 }

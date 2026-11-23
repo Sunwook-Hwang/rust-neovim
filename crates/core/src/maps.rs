@@ -76,8 +76,12 @@ unsafe fn key_hash(key: *const u8, size: usize, kind: u32) -> u32 {
                 // Read each byte only after proving the preceding byte is not NUL.
                 // Four independent terms shorten the rolling-hash dependency chain.
                 let first = *text;
-                if first == 0 { return 0; }
-                if *text.add(1) == 0 { return u32::from(first); }
+                if first == 0 {
+                    return 0;
+                }
+                if *text.add(1) == 0 {
+                    return u32::from(first);
+                }
                 let mut hash = 0u32;
                 let mut cursor = text;
                 loop {
@@ -137,7 +141,9 @@ unsafe fn key_equal(a: *const u8, b: *const u8, size: usize, kind: u32) -> bool 
                 let right = ptr::read_unaligned(b.cast::<*const u8>());
                 // Borrowed keys may be queried through their exact stored pointer.
                 // This identity is checked only within the current lookup.
-                if left == right { return true; }
+                if left == right {
+                    return true;
+                }
                 // Stop at the first difference or shared NUL. Neither side
                 // needs a length scan before comparing a collision candidate.
                 let mut offset = 0;
@@ -675,10 +681,14 @@ pub unsafe extern "C" fn reovim_mh_find_bucket_glyph(
                     let mut offset = 0;
                     while offset < key.size {
                         let byte = *text.add(offset);
-                        if byte == 0 || byte != *key.data.add(offset) { break; }
+                        if byte == 0 || byte != *key.data.add(offset) {
+                            break;
+                        }
                         offset += 1;
                     }
-                    if offset == key.size && *text.add(offset) == 0 { return index; }
+                    if offset == key.size && *text.add(offset) == 0 {
+                        return index;
+                    }
                 } else if CStr::from_ptr(text.cast()).count_bytes() == key.size
                     && core::slice::from_raw_parts(text, key.size)
                         == core::slice::from_raw_parts(key.data, key.size)

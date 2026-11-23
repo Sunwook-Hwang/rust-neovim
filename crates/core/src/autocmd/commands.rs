@@ -151,7 +151,12 @@ unsafe fn show(h: &CommandHost, group: i32, event: i32, mut text: *const u8) {
 unsafe fn show_all(h: &CommandHost, group: i32, text: *const u8) {
     unsafe {
         for e in 0..(*(*(*h.registration).groups).registry).count {
-            if (*(*(*(*h.registration).groups).registry).commands.add(e as usize)).size != 0 {
+            if (*(*(*(*h.registration).groups).registry)
+                .commands
+                .add(e as usize))
+            .size
+                != 0
+            {
                 show(h, group, e, text);
             }
         }

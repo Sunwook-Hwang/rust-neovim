@@ -3108,10 +3108,26 @@ export!(reovim_f_setcharsearch,f_setcharsearch,(args:*mut crate::value::Value)->
 
 impl SearchHost {
     #[inline]
-    pub(crate) unsafe fn setmouse(&self) { unsafe { crate::cursor::mouse::reovim_setmouse((*(*(*self.mbyte).viewport).windows).mouse) } }
+    pub(crate) unsafe fn setmouse(&self) {
+        unsafe { crate::cursor::mouse::reovim_setmouse((*(*(*self.mbyte).viewport).windows).mouse) }
+    }
 }
 
 impl SearchHost {
     #[inline]
-    pub(crate) unsafe fn match_col(&self, a0: *mut crate::value::mbyte::Position) -> i32 { unsafe { let v=&*(*self.mbyte).viewport;let mut column=0;crate::cursor::plines::reovim_getvcol(*(*v.windows).current_win,a0,core::ptr::null_mut(),&mut column,core::ptr::null_mut(),v.text);column } }
+    pub(crate) unsafe fn match_col(&self, a0: *mut crate::value::mbyte::Position) -> i32 {
+        unsafe {
+            let v = &*(*self.mbyte).viewport;
+            let mut column = 0;
+            crate::cursor::plines::reovim_getvcol(
+                *(*v.windows).current_win,
+                a0,
+                core::ptr::null_mut(),
+                &mut column,
+                core::ptr::null_mut(),
+                v.text,
+            );
+            column
+        }
+    }
 }

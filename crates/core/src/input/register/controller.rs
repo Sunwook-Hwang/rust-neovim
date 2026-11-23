@@ -1,5 +1,7 @@
 //! Register operations own allocation and dispatch, borrowing buffer and hook state.
-use super::{BlockDefinition, RegisterHost, YankRegister, end_value, format, number_value, string_value};
+use super::{
+    BlockDefinition, RegisterHost, YankRegister, end_value, format, number_value, string_value,
+};
 use crate::{
     decoration::ApiString,
     input::buffer::OperatorArguments,
@@ -247,7 +249,9 @@ pub unsafe extern "C" fn reovim_op_yank_reg(
         (*reg).count = line_count;
         (*reg).motion = motion;
         (*reg).width = 0;
-        (*reg).lines = alloc.allocate(line_count * core::mem::size_of::<ApiString>()).cast();
+        (*reg).lines = alloc
+            .allocate(line_count * core::mem::size_of::<ApiString>())
+            .cast();
         ptr::write_bytes((*reg).lines, 0, line_count);
         (*reg).additional = ptr::null_mut();
         (*reg).timestamp = (alloc.time)();
@@ -295,9 +299,9 @@ pub unsafe extern "C" fn reovim_op_yank_reg(
         }
         if target != reg {
             let mut index = (*target).count;
-            let new_lines =
-                alloc.allocate((index + (*reg).count) * core::mem::size_of::<ApiString>())
-                    .cast::<ApiString>();
+            let new_lines = alloc
+                .allocate((index + (*reg).count) * core::mem::size_of::<ApiString>())
+                .cast::<ApiString>();
             ptr::copy_nonoverlapping((*target).lines, new_lines, index);
             alloc.free((*target).lines.cast());
             (*target).lines = new_lines;
@@ -579,5 +583,10 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, host: *const Control
 
 impl ControllerHost {
     #[inline]
-    pub(crate) unsafe fn update_top(&self, a0: *mut c_void) { unsafe { let v=(*(*(*self.registers).buffers).mouse).viewport; crate::cursor::viewport::scroll::reovim_update_topline(a0, (*v).scroll) } }
+    pub(crate) unsafe fn update_top(&self, a0: *mut c_void) {
+        unsafe {
+            let v = (*(*(*self.registers).buffers).mouse).viewport;
+            crate::cursor::viewport::scroll::reovim_update_topline(a0, (*v).scroll)
+        }
+    }
 }

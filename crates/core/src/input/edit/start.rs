@@ -20,7 +20,9 @@ pub struct StartHost {
 impl StartHost {
     #[inline]
     unsafe fn warning(&self, buffer: *mut c_void, column: i32) {
-        unsafe { crate::storage::change::notify::reovim_change_warning(buffer, column, self.notify) }
+        unsafe {
+            crate::storage::change::notify::reovim_change_warning(buffer, column, self.notify)
+        }
     }
 }
 

@@ -2465,13 +2465,23 @@ export!(reovim_find_dup_item, (original:*const u8, value:*const u8, length:usize
 
 unsafe fn bounded_string_equal(left: *const u8, right: *const u8, length: usize) -> bool {
     unsafe {
-        if length == 0 { return true; }
-        if *left != *right { return false; }
-        if length >= 16 { return strncmp(left.cast(), right.cast(), length) == 0; }
+        if length == 0 {
+            return true;
+        }
+        if *left != *right {
+            return false;
+        }
+        if length >= 16 {
+            return strncmp(left.cast(), right.cast(), length) == 0;
+        }
         for index in 0..length {
             let byte = *left.add(index);
-            if byte != *right.add(index) { return false; }
-            if byte == 0 { break; }
+            if byte != *right.add(index) {
+                return false;
+            }
+            if byte == 0 {
+                break;
+            }
         }
         true
     }
@@ -6767,40 +6777,126 @@ pub mod startup;
 
 impl OptionHost {
     #[inline]
-    pub(crate) unsafe fn height(&self, a0: i32) { unsafe { crate::value::window::reovim_win_setheight_win(a0,*(*self.windows).current_win,self.windows) } }
+    pub(crate) unsafe fn height(&self, a0: i32) {
+        unsafe {
+            crate::value::window::reovim_win_setheight_win(
+                a0,
+                *(*self.windows).current_win,
+                self.windows,
+            )
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn width(&self, a0: i32) { unsafe { crate::value::window::reovim_win_setwidth_win(a0,*(*self.windows).current_win,self.windows) } }
+    pub(crate) unsafe fn width(&self, a0: i32) {
+        unsafe {
+            crate::value::window::reovim_win_setwidth_win(
+                a0,
+                *(*self.windows).current_win,
+                self.windows,
+            )
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn parse_cursor_shape(&self, a0: i32) -> *const u8 { unsafe { crate::cursor::shape::reovim_parse_shape_opt(a0,(*(*(*(*(*(*self.windows).mouse).viewport).screen).messages).ui).shape) } }
+    pub(crate) unsafe fn parse_cursor_shape(&self, a0: i32) -> *const u8 {
+        unsafe {
+            crate::cursor::shape::reovim_parse_shape_opt(
+                a0,
+                (*(*(*(*(*(*self.windows).mouse).viewport).screen).messages).ui).shape,
+            )
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn set_mouse(&self) { unsafe { crate::cursor::mouse::reovim_setmouse((*self.windows).mouse) } }
+    pub(crate) unsafe fn set_mouse(&self) {
+        unsafe { crate::cursor::mouse::reovim_setmouse((*self.windows).mouse) }
+    }
     #[inline]
-    pub(crate) unsafe fn set_winbar(&self, a0: bool) { unsafe { crate::value::window::reovim_set_winbar(a0,self.windows) } }
+    pub(crate) unsafe fn set_winbar(&self, a0: bool) {
+        unsafe { crate::value::window::reovim_set_winbar(a0, self.windows) }
+    }
     #[inline]
-    pub(crate) unsafe fn command_height(&self) { unsafe { crate::value::window::reovim_command_height(self.windows) } }
+    pub(crate) unsafe fn command_height(&self) {
+        unsafe { crate::value::window::reovim_command_height(self.windows) }
+    }
     #[inline]
-    pub(crate) unsafe fn search_cursor_character(&self) -> i32 { unsafe { crate::cursor::reovim_gchar_cursor((*(*(*self.windows).mouse).viewport).cursor) } }
+    pub(crate) unsafe fn search_cursor_character(&self) -> i32 {
+        unsafe { crate::cursor::reovim_gchar_cursor((*(*(*self.windows).mouse).viewport).cursor) }
+    }
     #[inline]
-    pub(crate) unsafe fn search_cursor_text(&self) -> *mut u8 { unsafe { crate::cursor::reovim_get_cursor_pos_ptr((*(*(*self.windows).mouse).viewport).cursor) } }
+    pub(crate) unsafe fn search_cursor_text(&self) -> *mut u8 {
+        unsafe {
+            crate::cursor::reovim_get_cursor_pos_ptr((*(*(*self.windows).mouse).viewport).cursor)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn equalize_window(&self, a0: *mut c_void) { unsafe { crate::value::window::reovim_win_equal(a0,false,0,self.windows) } }
-    pub(crate) unsafe fn advance_column(&self, a0: *mut c_void, a1: i32) -> bool { unsafe { let mut scratch=core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit(); crate::cursor::reovim_coladvance(a0,a1,scratch.as_mut_ptr().cast(),(*(*(*self.windows).mouse).viewport).cursor)!=0 } }
+    pub(crate) unsafe fn equalize_window(&self, a0: *mut c_void) {
+        unsafe { crate::value::window::reovim_win_equal(a0, false, 0, self.windows) }
+    }
+    pub(crate) unsafe fn advance_column(&self, a0: *mut c_void, a1: i32) -> bool {
+        unsafe {
+            let mut scratch =
+                core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit();
+            crate::cursor::reovim_coladvance(
+                a0,
+                a1,
+                scratch.as_mut_ptr().cast(),
+                (*(*(*self.windows).mouse).viewport).cursor,
+            ) != 0
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn minimum_rows(&self, a0: *mut c_void) -> i32 { unsafe { crate::value::window::control::min_rows(&*self.windows,a0) } }
+    pub(crate) unsafe fn minimum_rows(&self, a0: *mut c_void) -> i32 {
+        unsafe { crate::value::window::control::min_rows(&*self.windows, a0) }
+    }
     #[inline]
-    pub(crate) unsafe fn search_changed_line(&self, a0: *mut c_void) { unsafe { crate::cursor::viewport::reovim_changed_cline_bef_curs(a0,(*(*self.windows).mouse).viewport) } }
+    pub(crate) unsafe fn search_changed_line(&self, a0: *mut c_void) {
+        unsafe {
+            crate::cursor::viewport::reovim_changed_cline_bef_curs(
+                a0,
+                (*(*self.windows).mouse).viewport,
+            )
+        }
+    }
 }
 
 impl OptionHost {
     #[inline]
-    pub(crate) unsafe fn check_colorcolumn(&self, a0: *mut c_void) { unsafe { let _=crate::value::window::reovim_check_colorcolumn(core::ptr::null(),a0,self.windows); } }
+    pub(crate) unsafe fn check_colorcolumn(&self, a0: *mut c_void) {
+        unsafe {
+            let _ =
+                crate::value::window::reovim_check_colorcolumn(core::ptr::null(), a0, self.windows);
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn changed_window_settings(&self, a0: *mut c_void) { unsafe { crate::cursor::viewport::reovim_changed_window_setting(a0,(*(*self.windows).mouse).viewport) } }
+    pub(crate) unsafe fn changed_window_settings(&self, a0: *mut c_void) {
+        unsafe {
+            crate::cursor::viewport::reovim_changed_window_setting(
+                a0,
+                (*(*self.windows).mouse).viewport,
+            )
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn default_scroll(&self, a0: *mut c_void) -> i64 { unsafe { crate::value::window::control::default_scroll(&*self.windows,a0) } }
-    pub(crate) unsafe fn search_column_advance(&self, a0: *mut c_void, a1: i32) -> i32 { unsafe { let mut scratch=core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit();crate::cursor::reovim_coladvance(a0,a1,scratch.as_mut_ptr().cast(),(*(*(*self.windows).mouse).viewport).cursor) } }
+    pub(crate) unsafe fn default_scroll(&self, a0: *mut c_void) -> i64 {
+        unsafe { crate::value::window::control::default_scroll(&*self.windows, a0) }
+    }
+    pub(crate) unsafe fn search_column_advance(&self, a0: *mut c_void, a1: i32) -> i32 {
+        unsafe {
+            let mut scratch =
+                core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit();
+            crate::cursor::reovim_coladvance(
+                a0,
+                a1,
+                scratch.as_mut_ptr().cast(),
+                (*(*(*self.windows).mouse).viewport).cursor,
+            )
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn cmdwin_valid_window(&self, a0: *mut c_void) -> bool { unsafe { crate::value::window::control::valid_window(&*self.windows,a0) } }
+    pub(crate) unsafe fn cmdwin_valid_window(&self, a0: *mut c_void) -> bool {
+        unsafe { crate::value::window::control::valid_window(&*self.windows, a0) }
+    }
     #[inline]
-    pub(crate) unsafe fn cmdwin_last_window(&self, a0: *mut c_void) -> bool { unsafe { crate::value::window::control::last_window(&*self.windows,a0) } }
+    pub(crate) unsafe fn cmdwin_last_window(&self, a0: *mut c_void) -> bool {
+        unsafe { crate::value::window::control::last_window(&*self.windows, a0) }
+    }
 }

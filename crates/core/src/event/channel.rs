@@ -974,7 +974,10 @@ unsafe fn add(d: *mut ApiDict, key: &CStr, value: Object) {
     unsafe {
         let i = (*d).size;
         (*d).items.add(i).write(ApiPair {
-            key: String { data: key.as_ptr().cast_mut().cast(), size: key.count_bytes() },
+            key: String {
+                data: key.as_ptr().cast_mut().cast(),
+                size: key.count_bytes(),
+            },
             value,
         });
         (*d).size = i + 1;
@@ -1006,11 +1009,7 @@ unsafe fn info(id: u64, arena: *mut Arena, h: &Host) -> ApiDict {
             items: reovim_arena_alloc(arena, 9 * mem::size_of::<ApiPair>(), true, h.allocation)
                 .cast(),
         };
-        add(
-            &mut d,
-            c"id",
-            number(read::<u64>(ch, h.id) as i64),
-        );
+        add(&mut d, c"id", number(read::<u64>(ch, h.id) as i64));
         let desc = match read::<i32>(ch, h.kind) {
             0 => {
                 let p = ch.byte_add(h.process);
@@ -1073,17 +1072,9 @@ unsafe fn info(id: u64, arena: *mut Arena, h: &Host) -> ApiDict {
             }
             _ => c"socket",
         };
-        add(
-            &mut d,
-            c"stream",
-            string(desc.as_ptr().cast()),
-        );
+        add(&mut d, c"stream", string(desc.as_ptr().cast()));
         let mode = if read::<bool>(ch, h.is_rpc) {
-            add(
-                &mut d,
-                c"client",
-                dict((*rpc_state(ch, h)).info),
-            );
+            add(&mut d, c"client", dict((*rpc_state(ch, h)).info));
             c"rpc"
         } else {
             let term = read::<*mut c_void>(ch, h.term);
@@ -1120,11 +1111,7 @@ unsafe fn info(id: u64, arena: *mut Arena, h: &Host) -> ApiDict {
                 c"bytes"
             }
         };
-        add(
-            &mut d,
-            c"mode",
-            string(mode.as_ptr().cast()),
-        );
+        add(&mut d, c"mode", string(mode.as_ptr().cast()));
         d
     }
 }

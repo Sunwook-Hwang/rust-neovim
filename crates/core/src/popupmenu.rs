@@ -624,7 +624,9 @@ unsafe fn position_at_mouse(h: &Host, minimum_width: i32) {
         (*s).window_row_offset = 0;
         (*s).window_col_offset = 0;
         if *(*h.ui).extensions.add(6) && grid == 0 {
-            crate::cursor::mouse::reovim_mouse_find_win_outer(&mut grid, &mut row, &mut col, h.mouse);
+            crate::cursor::mouse::reovim_mouse_find_win_outer(
+                &mut grid, &mut row, &mut col, h.mouse,
+            );
         }
         if grid > 1 {
             let window = crate::grid::controller::get_win_by_grid_handle(grid, &*h.grids);
@@ -690,7 +692,9 @@ unsafe fn select_mouse(h: &Host) {
         let s = h.state;
         let (mut grid, mut row, mut col) = (*h.mouse_grid, *h.mouse_row, *h.mouse_col);
         if grid == 0 {
-            crate::cursor::mouse::reovim_mouse_find_win_outer(&mut grid, &mut row, &mut col, h.mouse);
+            crate::cursor::mouse::reovim_mouse_find_win_outer(
+                &mut grid, &mut row, &mut col, h.mouse,
+            );
         }
         if grid == (*h.grid).handle {
             let item = row - i32::from(border_width(h) == 2);
@@ -1451,7 +1455,8 @@ unsafe fn set_selected(h: &Host, selected: i32, repeat: i32, scratch: *mut c_voi
                 *w.redrawing_disabled += 1;
                 *h.no_undo_sync += 1;
                 if !floating {
-                    resized = crate::command::printing::reovim_tag_prepare_preview(false, h.printing);
+                    resized =
+                        crate::command::printing::reovim_tag_prepare_preview(false, h.printing);
                 } else {
                     let window = crate::value::window::reovim_win_float_find_preview(w);
                     if !window.is_null() {
@@ -1595,7 +1600,10 @@ unsafe fn set_selected(h: &Host, selected: i32, repeat: i32, scratch: *mut c_voi
                                     .cast::<bool>()
                                     .write(false);
                             }
-                            crate::cursor::viewport::reovim_validate_cursor(*w.current_win, (*w.mouse).viewport);
+                            crate::cursor::viewport::reovim_validate_cursor(
+                                *w.current_win,
+                                (*w.mouse).viewport,
+                            );
                             crate::screen::reovim_redraw_later(
                                 *w.current_win,
                                 h.redraw_some_valid,
@@ -1720,7 +1728,12 @@ unsafe fn redraw(h: &Host, config: *mut c_void) {
                 kind: -1,
                 message: ptr::null_mut(),
             };
-            if !crate::api::win_config::reovim_api_win_config_winborder(options.border_parser, config.cast(), *options.popup_border, &mut error) {
+            if !crate::api::win_config::reovim_api_win_config_winborder(
+                options.border_parser,
+                config.cast(),
+                *options.popup_border,
+                &mut error,
+            ) {
                 if error.kind != -1 {
                     crate::message::reovim_emsg(error.message, (*h.screen).messages);
                 }
@@ -2266,9 +2279,24 @@ export!(reovim_pum_redraw, (config:*mut c_void) -> (), h, {redraw(h,config)});
 
 impl Host {
     #[inline]
-    pub(crate) unsafe fn validate_height(&self, a0: *mut c_void) { unsafe { let v=(*self.mouse).viewport; crate::cursor::viewport::reovim_validate_cheight(a0, v) } }
+    pub(crate) unsafe fn validate_height(&self, a0: *mut c_void) {
+        unsafe {
+            let v = (*self.mouse).viewport;
+            crate::cursor::viewport::reovim_validate_cheight(a0, v)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn validate_column(&self, a0: *mut c_void) { unsafe { let v=(*self.mouse).viewport; crate::cursor::viewport::reovim_validate_cursor_col(a0, v) } }
+    pub(crate) unsafe fn validate_column(&self, a0: *mut c_void) {
+        unsafe {
+            let v = (*self.mouse).viewport;
+            crate::cursor::viewport::reovim_validate_cursor_col(a0, v)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn line_height(&self, a0: *mut c_void, a1: i32, a2: i32, a3: i32) -> i32 { unsafe { let v=(*self.mouse).viewport; crate::cursor::plines::reovim_plines_m_win(a0, a1, a2, a3, (*v).text) } }
+    pub(crate) unsafe fn line_height(&self, a0: *mut c_void, a1: i32, a2: i32, a3: i32) -> i32 {
+        unsafe {
+            let v = (*self.mouse).viewport;
+            crate::cursor::plines::reovim_plines_m_win(a0, a1, a2, a3, (*v).text)
+        }
+    }
 }

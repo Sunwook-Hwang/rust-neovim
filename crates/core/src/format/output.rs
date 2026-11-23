@@ -541,12 +541,17 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                                 );
                             } else if matches!(spec, b'b' | b'B') {
                                 if unsigned != 0 {
-                                    length += digits::<2>(unsigned, false, &mut temporary[length..]);
+                                    length +=
+                                        digits::<2>(unsigned, false, &mut temporary[length..]);
                                 }
                             } else {
                                 length += match spec {
                                     b'o' => digits::<8>(unsigned, false, &mut temporary[length..]),
-                                    b'x' | b'X' => digits::<16>(unsigned, spec == b'X', &mut temporary[length..]),
+                                    b'x' | b'X' => digits::<16>(
+                                        unsigned,
+                                        spec == b'X',
+                                        &mut temporary[length..],
+                                    ),
                                     _ => digits::<10>(unsigned, false, &mut temporary[length..]),
                                 };
                             }

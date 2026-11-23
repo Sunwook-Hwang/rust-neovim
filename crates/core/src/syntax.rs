@@ -2283,7 +2283,8 @@ unsafe fn syntax_word(h: &SyntaxHost, text: *const u8, buffer: *mut c_void) -> b
         if byte < 128 {
             byte != 0
                 && *field::<u64>(buffer, h.buf_chartab).add(usize::from(byte) >> 6)
-                    & (1u64 << (byte & 63)) != 0
+                    & (1u64 << (byte & 63))
+                    != 0
         } else {
             (h.word)(text.cast_mut(), buffer)
         }
@@ -2687,11 +2688,14 @@ unsafe fn syn_cmd_conceal(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
         }
         let end = skiptowhite(arg);
         if *arg == 0 {
-            (h.error)(21, if (*window_block(h)).conceal != 0 {
-                c"syntax conceal on".as_ptr().cast()
-            } else {
-                c"syntax conceal off".as_ptr().cast()
-            });
+            (h.error)(
+                21,
+                if (*window_block(h)).conceal != 0 {
+                    c"syntax conceal on".as_ptr().cast()
+                } else {
+                    c"syntax conceal off".as_ptr().cast()
+                },
+            );
         } else if token_matches(arg, end.offset_from(arg) as usize, b"on") {
             (*window_block(h)).conceal = 1;
         } else if token_matches(arg, end.offset_from(arg) as usize, b"off") {
@@ -2711,11 +2715,14 @@ unsafe fn syn_cmd_case(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
         }
         let end = skiptowhite(arg);
         if *arg == 0 {
-            (h.error)(21, if (*window_block(h)).ic != 0 {
-                c"syntax case ignore".as_ptr().cast()
-            } else {
-                c"syntax case match".as_ptr().cast()
-            });
+            (h.error)(
+                21,
+                if (*window_block(h)).ic != 0 {
+                    c"syntax case ignore".as_ptr().cast()
+                } else {
+                    c"syntax case match".as_ptr().cast()
+                },
+            );
         } else if token_matches(arg, end.offset_from(arg) as usize, b"match") {
             (*window_block(h)).ic = 0;
         } else if token_matches(arg, end.offset_from(arg) as usize, b"ignore") {
@@ -2766,11 +2773,14 @@ unsafe fn syn_cmd_spell(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
         }
         let end = skiptowhite(arg);
         if *arg == 0 {
-            (h.error)(21, match (*window_block(h)).spell {
-                1 => c"syntax spell toplevel".as_ptr().cast(),
-                2 => c"syntax spell notoplevel".as_ptr().cast(),
-                _ => c"syntax spell default".as_ptr().cast(),
-            });
+            (h.error)(
+                21,
+                match (*window_block(h)).spell {
+                    1 => c"syntax spell toplevel".as_ptr().cast(),
+                    2 => c"syntax spell notoplevel".as_ptr().cast(),
+                    _ => c"syntax spell default".as_ptr().cast(),
+                },
+            );
         } else if token_matches(arg, end.offset_from(arg) as usize, b"toplevel") {
             (*window_block(h)).spell = 1;
         } else if token_matches(arg, end.offset_from(arg) as usize, b"notoplevel") {
@@ -4148,9 +4158,13 @@ unsafe fn get_id_list(
                                 15
                             },
                             match bytes {
-                                b"ALLBUT" => c"ALLBUT", b"ALL" => c"ALL",
-                                b"TOP" => c"TOP", _ => c"CONTAINED",
-                            }.as_ptr().cast(),
+                                b"ALLBUT" => c"ALLBUT",
+                                b"ALL" => c"ALL",
+                                b"TOP" => c"TOP",
+                                _ => c"CONTAINED",
+                            }
+                            .as_ptr()
+                            .cast(),
                         );
                         failed = true;
                         break;

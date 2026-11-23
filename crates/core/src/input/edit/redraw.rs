@@ -164,5 +164,11 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, host: *const RedrawHost)
 
 impl RedrawHost {
     #[inline]
-    pub(crate) unsafe fn cursor_want(&self) { unsafe { let e=&*(*(*(*(*self.text).controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::reovim_update_curswant(v) } }
+    pub(crate) unsafe fn cursor_want(&self) {
+        unsafe {
+            let e = &*(*(*(*(*self.text).controller).lifecycle).arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::viewport::reovim_update_curswant(v)
+        }
+    }
 }

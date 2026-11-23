@@ -94,7 +94,11 @@ unsafe fn list(s: *mut State, h: &InputHost) -> i32 {
         unsafe extern "C" {
             fn strnlen(text: *const core::ffi::c_char, max: usize) -> usize;
         }
-        select(s, strnlen(text.cast(), h.max_line.max(h.io_size - 2).saturating_add(1)), h);
+        select(
+            s,
+            strnlen(text.cast(), h.max_line.max(h.io_size - 2).saturating_add(1)),
+            h,
+        );
         ptr::copy_nonoverlapping(text, (*s).line, (*s).length);
         *(*s).line.add((*s).length) = 0;
         (*s).item = (*p).next;

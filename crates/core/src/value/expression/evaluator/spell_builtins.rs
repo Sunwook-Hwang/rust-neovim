@@ -77,5 +77,7 @@ crate::foundations::layout!(
 
 impl SpellBuiltinHost {
     #[inline]
-    pub(crate) unsafe fn cursor_text(&self) -> *mut u8 { unsafe { crate::cursor::reovim_get_cursor_pos_ptr(self.cursor_owner) } }
+    pub(crate) unsafe fn cursor_text(&self) -> *mut u8 {
+        unsafe { crate::cursor::reovim_get_cursor_pos_ptr(self.cursor_owner) }
+    }
 }

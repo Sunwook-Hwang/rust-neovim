@@ -1,11 +1,11 @@
 //! Quickfix public mutation, window references and GC roots share Native lifetimes.
 use super::{
+    Stack,
     control::ControlHost,
     properties,
     setters::{self, SetHost},
-    Stack,
 };
-use crate::value::{expression::evaluator, Callback, Dict, List as Values, Value};
+use crate::value::{Callback, Dict, List as Values, Value, expression::evaluator};
 use core::{ffi::c_void, mem::size_of, ptr};
 #[repr(C)]
 pub struct LifecycleHost {

@@ -1,9 +1,9 @@
 //! Quickfix dictionary queries preserve key order, partial insertion and value owners.
 use super::{
-    control::{self, ControlHost},
     Entry, List, Stack,
+    control::{self, ControlHost},
 };
-use crate::value::{self, window, Dict, DictItem, List as Values, Value, ValueHost};
+use crate::value::{self, Dict, DictItem, List as Values, Value, ValueHost, window};
 use core::{ffi::c_void, ptr};
 unsafe fn values(h: &ControlHost) -> *const ValueHost {
     unsafe { (*(*(*h.flow).parser).ownership).values }

@@ -295,7 +295,11 @@ crate::foundations::layout!(
 
 impl ExecutionHost {
     #[inline]
-    pub(crate) unsafe fn cursor_character(&self) -> i32 { unsafe { crate::cursor::reovim_gchar_cursor(self.cursor_owner) } }
+    pub(crate) unsafe fn cursor_character(&self) -> i32 {
+        unsafe { crate::cursor::reovim_gchar_cursor(self.cursor_owner) }
+    }
     #[inline]
-    pub(crate) unsafe fn check_cursor(&self, a0: *mut c_void) { unsafe { crate::cursor::reovim_check_cursor(a0,self.cursor_owner) } }
+    pub(crate) unsafe fn check_cursor(&self, a0: *mut c_void) {
+        unsafe { crate::cursor::reovim_check_cursor(a0, self.cursor_owner) }
+    }
 }

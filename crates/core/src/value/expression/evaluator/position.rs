@@ -12,8 +12,6 @@ pub struct PositionHost {
     pub(super) line: unsafe extern "C" fn(*mut c_void, i32) -> *mut u8,
     pub(super) line_length: unsafe extern "C" fn(*mut c_void, i32) -> i32,
     mark: unsafe extern "C" fn(*mut c_void, *mut c_void, i32) -> *const u8,
-
-
 }
 unsafe fn characters(h: &PositionHost, buffer: *mut u8, line: i32) -> i32 {
     unsafe {
@@ -170,9 +168,30 @@ crate::foundations::layout!(
 
 impl PositionHost {
     #[inline]
-    pub(crate) unsafe fn check_cursor(&self, a0: *mut c_void) { unsafe { crate::cursor::viewport::reovim_check_cursor_moved(a0,(*(*(*self.evaluator).window_owner).mouse).viewport) } }
+    pub(crate) unsafe fn check_cursor(&self, a0: *mut c_void) {
+        unsafe {
+            crate::cursor::viewport::reovim_check_cursor_moved(
+                a0,
+                (*(*(*self.evaluator).window_owner).mouse).viewport,
+            )
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn update_top(&self, a0: *mut c_void) { unsafe { crate::cursor::viewport::scroll::reovim_update_topline(a0,(*(*(*(*self.evaluator).window_owner).mouse).viewport).scroll) } }
+    pub(crate) unsafe fn update_top(&self, a0: *mut c_void) {
+        unsafe {
+            crate::cursor::viewport::scroll::reovim_update_topline(
+                a0,
+                (*(*(*(*self.evaluator).window_owner).mouse).viewport).scroll,
+            )
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn validate_bottom(&self, a0: *mut c_void) { unsafe { crate::cursor::viewport::reovim_validate_botline_win(a0,(*(*(*self.evaluator).window_owner).mouse).viewport) } }
+    pub(crate) unsafe fn validate_bottom(&self, a0: *mut c_void) {
+        unsafe {
+            crate::cursor::viewport::reovim_validate_botline_win(
+                a0,
+                (*(*(*self.evaluator).window_owner).mouse).viewport,
+            )
+        }
+    }
 }

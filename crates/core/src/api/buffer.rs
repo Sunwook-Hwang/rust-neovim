@@ -269,7 +269,11 @@ unsafe fn push_line(
                     .unwrap_or(len)
             } else {
                 let newline = strchr(s, i32::from(b'\n'));
-                if newline.is_null() { len } else { newline.offset_from(s) as usize }
+                if newline.is_null() {
+                    len
+                } else {
+                    newline.offset_from(s) as usize
+                }
             };
             if first < len {
                 push_replaced_line(h, state, s, len, first);
@@ -888,11 +892,7 @@ unsafe fn set_text(
         let mut last = ptr::null_mut();
         if n == 1 {
             if tail > 0 {
-                ptr::copy_nonoverlapping(
-                    end,
-                    first.add(sc as usize + first_item.size),
-                    tail,
-                );
+                ptr::copy_nonoverlapping(end, first.add(sc as usize + first_item.size), tail);
             }
         } else {
             last = allocation::reovim_arena_allocz(

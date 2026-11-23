@@ -1153,7 +1153,9 @@ unsafe fn get_lisp_indent(h: &IndentEditHost, context: *mut c_void) -> i32 {
             let mut col = pos.col;
             amount = 0;
             while *sci.ptr != 0 && col > 0 {
-                amount += ch.char_size(typ, amount, sci.ptr, sci.chr.value, context).width;
+                amount += ch
+                    .char_size(typ, amount, sci.ptr, sci.chr.value, context)
+                    .width;
                 sci = next_lisp_char(h, sci);
                 col -= 1;
             }
@@ -1167,7 +1169,9 @@ unsafe fn get_lisp_indent(h: &IndentEditHost, context: *mut c_void) -> i32 {
                 }
                 let mut firsttry = amount;
                 while matches!(*that, b' ' | b'\t') {
-                    amount += ch.char_size(typ, amount, that, i32::from(*that), context).width;
+                    amount += ch
+                        .char_size(typ, amount, that, i32::from(*that), context)
+                        .width;
                     that = that.add(1);
                 }
                 if *that != 0 && *that != b';' {
@@ -1191,20 +1195,22 @@ unsafe fn get_lisp_indent(h: &IndentEditHost, context: *mut c_void) -> i32 {
                                 parencount -= 1;
                             }
                             if ci.chr.value == 92 && *ci.ptr.add(1) != 0 {
-                                amount +=
-                                    ch.char_size(typ, amount, ci.ptr, ci.chr.value, context)
-                                        .width;
+                                amount += ch
+                                    .char_size(typ, amount, ci.ptr, ci.chr.value, context)
+                                    .width;
                                 ci = next_lisp_char(h, ci);
                             }
-                            amount +=
-                                ch.char_size(typ, amount, ci.ptr, ci.chr.value, context).width;
+                            amount += ch
+                                .char_size(typ, amount, ci.ptr, ci.chr.value, context)
+                                .width;
                             ci = next_lisp_char(h, ci);
                         }
                     }
                     that = ci.ptr;
                     while matches!(*that, b' ' | b'\t') {
-                        amount +=
-                            ch.char_size(typ, amount, that, i32::from(*that), context).width;
+                        amount += ch
+                            .char_size(typ, amount, that, i32::from(*that), context)
+                            .width;
                         that = that.add(1);
                     }
                     if *that == 0 || *that == b';' {
@@ -1355,8 +1361,9 @@ unsafe fn change_indent(
                 let kind = ch.init_size(context, *h.current_win, 0, line);
                 let mut ci = crate::render::char_info(line);
                 loop {
-                    let next =
-                        vcol + ch.char_size(kind, vcol, ci.ptr, ci.chr.value, context).width;
+                    let next = vcol
+                        + ch.char_size(kind, vcol, ci.ptr, ci.chr.value, context)
+                            .width;
                     if next > end {
                         break;
                     }
@@ -1615,18 +1622,56 @@ export!(reovim_ex_retab,ex_retab,(ex:*mut c_void,context:*mut c_void) -> ());
 
 impl IndentEditHost {
     #[inline]
-    pub(crate) unsafe fn vcol_nolist(&self, a0: *mut Position) -> i32 { unsafe { let v=(*self.cursor).plines; crate::cursor::plines::reovim_getvcol_nolist(a0, v) } }
+    pub(crate) unsafe fn vcol_nolist(&self, a0: *mut Position) -> i32 {
+        unsafe {
+            let v = (*self.cursor).plines;
+            crate::cursor::plines::reovim_getvcol_nolist(a0, v)
+        }
+    }
 }
 
 impl IndentEditHost {
     #[inline]
-    pub(crate) unsafe fn col_off(&self, a0: *mut c_void) -> i32 { unsafe { let v=(*(*(*(*self.cursor).plines).windows).mouse).viewport; crate::cursor::viewport::reovim_win_col_off(a0, v) } }
+    pub(crate) unsafe fn col_off(&self, a0: *mut c_void) -> i32 {
+        unsafe {
+            let v = (*(*(*(*self.cursor).plines).windows).mouse).viewport;
+            crate::cursor::viewport::reovim_win_col_off(a0, v)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn col_off2(&self, a0: *mut c_void) -> i32 { unsafe { let v=(*(*(*(*self.cursor).plines).windows).mouse).viewport; crate::cursor::viewport::reovim_win_col_off2(a0, v) } }
+    pub(crate) unsafe fn col_off2(&self, a0: *mut c_void) -> i32 {
+        unsafe {
+            let v = (*(*(*(*self.cursor).plines).windows).mouse).viewport;
+            crate::cursor::viewport::reovim_win_col_off2(a0, v)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn chartabsize(&self, a0: *mut c_void, a1: *mut u8, a2: i32) -> i32 { unsafe { let v=(*(*(*(*self.cursor).plines).windows).mouse).viewport; crate::cursor::plines::reovim_win_chartabsize(a0, a1, a2, (*v).text) } }
+    pub(crate) unsafe fn chartabsize(&self, a0: *mut c_void, a1: *mut u8, a2: i32) -> i32 {
+        unsafe {
+            let v = (*(*(*(*self.cursor).plines).windows).mouse).viewport;
+            crate::cursor::plines::reovim_win_chartabsize(a0, a1, a2, (*v).text)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn vcol(&self, a0: *mut Position) -> i32 { unsafe { let mut col=0; crate::cursor::plines::reovim_getvcol(*self.current_win,a0,&mut col,core::ptr::null_mut(),core::ptr::null_mut(),(*self.cursor).plines); col } }
+    pub(crate) unsafe fn vcol(&self, a0: *mut Position) -> i32 {
+        unsafe {
+            let mut col = 0;
+            crate::cursor::plines::reovim_getvcol(
+                *self.current_win,
+                a0,
+                &mut col,
+                core::ptr::null_mut(),
+                core::ptr::null_mut(),
+                (*self.cursor).plines,
+            );
+            col
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn changed_cline(&self, a0: *mut c_void) { unsafe { let v=(*(*(*(*self.cursor).plines).windows).mouse).viewport; crate::cursor::viewport::reovim_changed_cline_bef_curs(a0, v) } }
+    pub(crate) unsafe fn changed_cline(&self, a0: *mut c_void) {
+        unsafe {
+            let v = (*(*(*(*self.cursor).plines).windows).mouse).viewport;
+            crate::cursor::viewport::reovim_changed_cline_bef_curs(a0, v)
+        }
+    }
 }

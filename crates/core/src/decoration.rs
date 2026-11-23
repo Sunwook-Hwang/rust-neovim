@@ -172,7 +172,10 @@ unsafe fn invoke(
                 (*p).state = DISABLED;
             }
         }
-        clear_api_error(&mut error, (*(*(*h.decorations).screen).messages).allocation);
+        clear_api_error(
+            &mut error,
+            (*(*(*h.decorations).screen).messages).allocation,
+        );
         (h.free_object)(ret);
         false
     }
@@ -588,7 +591,10 @@ pub unsafe extern "C" fn reovim_decor_provider_clear(p: *mut Provider, host: *co
             ptr::addr_of_mut!((*p).conceal),
         ] {
             if *reference != h.no_ref {
-                crate::lua::converter::executor::reovim_lua_free_ref(*reference, (*(*(*(*h.decorations).screen).messages).ui).lua_runtime);
+                crate::lua::converter::executor::reovim_lua_free_ref(
+                    *reference,
+                    (*(*(*(*h.decorations).screen).messages).ui).lua_runtime,
+                );
                 *reference = h.no_ref;
             }
         }
@@ -604,7 +610,10 @@ pub unsafe extern "C" fn reovim_decor_free_all_mem(host: *const ProviderHost) {
         for i in 0..(*h.providers).size {
             reovim_decor_provider_clear(provider(h, i), host);
         }
-        crate::allocation::reovim_xfree((*h.providers).items.cast(), (*(*(*h.decorations).screen).messages).allocation);
+        crate::allocation::reovim_xfree(
+            (*h.providers).items.cast(),
+            (*(*(*h.decorations).screen).messages).allocation,
+        );
         (*h.providers).items = ptr::null_mut();
         (*h.providers).size = 0;
         (*h.providers).capacity = 0;
@@ -762,7 +771,10 @@ pub unsafe extern "C" fn reovim_decor_put_sh(
 unsafe fn clear_text(h: &DecorationHost, text: *mut NativeVec<VirtChunk>) {
     unsafe {
         for i in 0..(*text).size {
-            crate::allocation::reovim_xfree((*(*text).items.add(i)).text.cast(), (*(*h.screen).messages).allocation);
+            crate::allocation::reovim_xfree(
+                (*(*text).items.add(i)).text.cast(),
+                (*(*h.screen).messages).allocation,
+            );
         }
         crate::allocation::reovim_xfree((*text).items.cast(), (*(*h.screen).messages).allocation);
         (*text).items = ptr::null_mut();
@@ -819,12 +831,18 @@ unsafe fn free_inner(h: &DecorationHost, mut vt: *mut VirtText, first: u32) {
         while index != INVALID_DECOR {
             let sh = sign(h, index);
             if (*sh).flags & 1 != 0 {
-                crate::allocation::reovim_xfree((*sh).sign_name.cast(), (*(*h.screen).messages).allocation);
+                crate::allocation::reovim_xfree(
+                    (*sh).sign_name.cast(),
+                    (*(*h.screen).messages).allocation,
+                );
                 (*sh).sign_name = ptr::null_mut();
             }
             (*sh).flags = 0;
             if !(*sh).url.is_null() {
-                crate::allocation::reovim_xfree((*sh).url.cast_mut().cast(), (*(*h.screen).messages).allocation);
+                crate::allocation::reovim_xfree(
+                    (*sh).url.cast_mut().cast(),
+                    (*(*h.screen).messages).allocation,
+                );
                 (*sh).url = ptr::null();
             }
             if (*sh).next == INVALID_DECOR {
@@ -1078,7 +1096,14 @@ unsafe fn redraw(
                 let lnum = row1 + 1 + i32::from(below);
                 crate::screen::reovim_redraw_buf_line_later(buffer, lnum, true, h.screen);
                 if lines || (*vt).position == 2 {
-                    crate::storage::change::views::reovim_change_invalidate_buffer(buffer, lnum, if lines { 0 } else { col1 }, lnum + 1, 0, h.views);
+                    crate::storage::change::views::reovim_change_invalidate_buffer(
+                        buffer,
+                        lnum,
+                        if lines { 0 } else { col1 },
+                        lnum + 1,
+                        0,
+                        h.views,
+                    );
                 }
                 vt = (*vt).next;
             }
@@ -1322,9 +1347,9 @@ fn mark_pair(pair: *mut MarkPair) -> *mut crate::marktree::Pair {
 #[inline]
 unsafe fn mark_current(iterator: *mut MarkIter) -> MarkKey {
     unsafe {
-        core::mem::transmute::<crate::marktree::Key, MarkKey>(crate::marktree::abi::reovim_mt_marktree_itr_current(
-            mark_iter(iterator),
-        ))
+        core::mem::transmute::<crate::marktree::Key, MarkKey>(
+            crate::marktree::abi::reovim_mt_marktree_itr_current(mark_iter(iterator)),
+        )
     }
 }
 #[inline]
@@ -2113,9 +2138,15 @@ unsafe fn redraw_col(
                     if (*range).kind == 2 {
                         let vt = (*range).data.virtual_text;
                         clear_text(h, ptr::addr_of_mut!((*vt).data.text));
-                        crate::allocation::reovim_xfree(vt.cast(), (*(*h.screen).messages).allocation);
+                        crate::allocation::reovim_xfree(
+                            vt.cast(),
+                            (*(*h.screen).messages).allocation,
+                        );
                     } else if (*range).kind == 0 {
-                        crate::allocation::reovim_xfree((*range).data.sign.url.cast_mut().cast(), (*(*h.screen).messages).allocation);
+                        crate::allocation::reovim_xfree(
+                            (*range).data.sign.url.cast_mut().cast(),
+                            (*(*h.screen).messages).allocation,
+                        );
                     }
                 }
                 (*slot).next_free = (*state).free_slot;
@@ -3294,27 +3325,56 @@ pub unsafe extern "C" fn reovim_render_layout_inlinedecoration(
 }
 
 // Native api_clear_error preserves unset errors and frees the message before resetting its tag.
-pub(crate) unsafe fn clear_api_error(error: *mut ApiError, allocation: *const crate::allocation::AllocationHost) {
+pub(crate) unsafe fn clear_api_error(
+    error: *mut ApiError,
+    allocation: *const crate::allocation::AllocationHost,
+) {
     unsafe {
-        if (*error).kind == -1 { return; }
+        if (*error).kind == -1 {
+            return;
+        }
         crate::allocation::reovim_xfree((*error).message.cast(), allocation);
         (*error).message = core::ptr::null_mut();
         (*error).kind = -1;
     }
 }
-unsafe fn provider_call(reference: i32, name: *const u8, args: ApiArray, multi: bool,
-    error: *mut ApiError, h: &ProviderHost) -> ApiObject {
-    unsafe { crate::lua::converter::executor::reovim_lua_call_ref(reference, name, args,
-        if multi { 3 } else { 1 }, core::ptr::null_mut(), error,
-        (*(*(*(*h.decorations).screen).messages).ui).lua_runtime) }
+unsafe fn provider_call(
+    reference: i32,
+    name: *const u8,
+    args: ApiArray,
+    multi: bool,
+    error: *mut ApiError,
+    h: &ProviderHost,
+) -> ApiObject {
+    unsafe {
+        crate::lua::converter::executor::reovim_lua_call_ref(
+            reference,
+            name,
+            args,
+            if multi { 3 } else { 1 },
+            core::ptr::null_mut(),
+            error,
+            (*(*(*(*h.decorations).screen).messages).ui).lua_runtime,
+        )
+    }
 }
 
 impl DecorationHost {
     #[inline]
-    pub(crate) unsafe fn changed_window(&self, a0: *mut c_void) { unsafe { let v=(*(*self.windows).mouse).viewport; crate::cursor::viewport::reovim_changed_window_setting(a0, v) } }
+    pub(crate) unsafe fn changed_window(&self, a0: *mut c_void) {
+        unsafe {
+            let v = (*(*self.windows).mouse).viewport;
+            crate::cursor::viewport::reovim_changed_window_setting(a0, v)
+        }
+    }
 }
 
 impl ProviderHost {
     #[inline]
-    pub(crate) unsafe fn validate_botline(&self, a0: *mut c_void) { unsafe { let v=(*(*(*self.decorations).windows).mouse).viewport; crate::cursor::viewport::reovim_validate_botline_win(a0, v) } }
+    pub(crate) unsafe fn validate_botline(&self, a0: *mut c_void) {
+        unsafe {
+            let v = (*(*(*self.decorations).windows).mouse).viewport;
+            crate::cursor::viewport::reovim_validate_botline_win(a0, v)
+        }
+    }
 }

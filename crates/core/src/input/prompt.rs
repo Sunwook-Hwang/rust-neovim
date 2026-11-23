@@ -161,7 +161,8 @@ pub unsafe extern "C" fn reovim_get_keystroke(events: *mut c_void, host: *const 
                 };
                 if second == 252
                     || key == h.ignore_key
-                    || (crate::cursor::mouse::reovim_is_mouse_key(key,b.mouse) && key != h.left_mouse)
+                    || (crate::cursor::mouse::reovim_is_mouse_key(key, b.mouse)
+                        && key != h.left_mouse)
                 {
                     if second == 252 {
                         *modifiers = third as i32;

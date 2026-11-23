@@ -40,8 +40,7 @@ pub(super) unsafe fn kernel_special(
         if crate::unicode::reovim_isprint(state.code, chartab) {
             return;
         }
-        if state.code == 9 && (*field::<i32>(w, windows.win_list) == 0 || tab_cell(w, 0, h) != 0)
-        {
+        if state.code == 9 && (*field::<i32>(w, windows.win_list) == 0 || tab_cell(w, 0, h) != 0) {
             let mut virtual_column = line.virtual_column;
             let mut first = tab_cell(w, 0, h);
             let mut middle = tab_cell(w, 1, h);
@@ -154,8 +153,7 @@ pub(super) unsafe fn kernel_special(
                 line.extra_cell = super::super::ascii_cell(b' ');
                 state.cell = super::super::ascii_cell(b' ');
             }
-            state.code =
-                crate::grid::controller::schar_get_first_codepoint(state.cell, &*h.grid);
+            state.code = crate::grid::controller::schar_get_first_codepoint(state.cell, &*h.grid);
         } else if state.cell == 0
             && (*field::<i32>(w, windows.win_list) != 0
                 || ((line.from_column >= 0 || previous_start >= 0)
@@ -194,8 +192,7 @@ pub(super) unsafe fn kernel_special(
             state.position = state.position.wrapping_sub(1);
             line.extra_attribute = attribute(w, l.attention_highlight, h);
             line.attribute_count = 1;
-            state.code =
-                crate::grid::controller::schar_get_first_codepoint(state.cell, &*h.grid);
+            state.code = crate::grid::controller::schar_get_first_codepoint(state.cell, &*h.grid);
         } else if state.cell != 0 {
             let buffer = *field::<*mut c_void>(w, windows.win_buffer);
             let text_host = &*windows.text_host;
@@ -209,7 +206,11 @@ pub(super) unsafe fn kernel_special(
                 text_host.translate_buf,
                 chartab,
                 *text_host.initialized,
-                decoded == 13 && crate::options::reovim_get_fileformat(buffer, (*(*(*h.lines).screen).messages).options) == h.mac_format,
+                decoded == 13
+                    && crate::options::reovim_get_fileformat(
+                        buffer,
+                        (*(*(*h.lines).screen).messages).options,
+                    ) == h.mac_format,
                 *(*l.screen).display_flags & h.uhex_flag != 0,
             );
             let n = crate::text::length(translated).min(line.extra.len() - 1);
@@ -217,8 +218,7 @@ pub(super) unsafe fn kernel_special(
             line.extra[n] = 0;
             line.extra_pointer = line.extra.as_mut_ptr();
             if line.extra_count == 0 {
-                line.extra_count =
-                    crate::text::reovim_text_byte_cells(state.code, chartab) - 1;
+                line.extra_count = crate::text::reovim_text_byte_cells(state.code, chartab) - 1;
             }
             if *(*l.screen).display_flags & h.uhex_flag != 0
                 && *field::<i32>(w, l.win_rightleft) != 0
@@ -229,8 +229,7 @@ pub(super) unsafe fn kernel_special(
             line.final_cell = 0;
             if *field::<i32>(w, h.window_linebreak) != 0 {
                 state.code = *line.extra_pointer as i32;
-                let p =
-                    super::super::reovim_get_extra_buf(line.extra_count as usize + 1, h.lines);
+                let p = super::super::reovim_get_extra_buf(line.extra_count as usize + 1, h.lines);
                 ptr::write_bytes(p, b' ', line.extra_count as usize);
                 ptr::copy_nonoverlapping(
                     line.extra_pointer.add(1),
@@ -240,8 +239,7 @@ pub(super) unsafe fn kernel_special(
                 *p.add(line.extra_count as usize) = 0;
                 line.extra_pointer = p;
             } else {
-                line.extra_count =
-                    crate::text::reovim_text_byte_cells(state.code, chartab) - 1;
+                line.extra_count = crate::text::reovim_text_byte_cells(state.code, chartab) - 1;
                 state.code = *line.extra_pointer as i32;
                 line.extra_pointer = line.extra_pointer.add(1);
             }

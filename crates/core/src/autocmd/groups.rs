@@ -39,9 +39,7 @@ unsafe fn borrowed(text: *const u8) -> ApiString {
     }
 }
 unsafe fn find(h: &GroupHost, name: *const u8) -> i32 {
-    unsafe {
-        find_key(h, borrowed(name))
-    }
+    unsafe { find_key(h, borrowed(name)) }
 }
 unsafe fn find_key(h: &GroupHost, key: ApiString) -> i32 {
     unsafe {

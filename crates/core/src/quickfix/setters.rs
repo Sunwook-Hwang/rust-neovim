@@ -1,15 +1,15 @@
 //! Quickfix mutation follows live list selection, value ownership and update boundaries.
 use super::{
+    Entry, List, Stack,
     control::{self, ControlHost},
-    flow, Entry, List, Stack,
+    flow,
 };
 use crate::value::{
-    self,
+    self, Callback, Dict, DictItem, List as Values, Value, ValueHost,
     expression::{self, evaluator::EvaluatorHost},
-    Callback, Dict, DictItem, List as Values, Value, ValueHost,
 };
 use core::{
-    mem::{size_of, MaybeUninit},
+    mem::{MaybeUninit, size_of},
     ptr,
 };
 #[repr(C)]

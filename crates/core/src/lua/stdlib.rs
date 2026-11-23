@@ -857,5 +857,7 @@ stdlib!(reovim_lua_std_push_error_va,(h,state:*mut State,format:*const u8,args:*
 
 impl StdlibHost {
     #[inline]
-    pub(crate) unsafe fn window_tab(&self, a0: *mut c_void) -> *mut c_void { unsafe { crate::value::window::reovim_win_find_tabpage(a0,self.window_owner) } }
+    pub(crate) unsafe fn window_tab(&self, a0: *mut c_void) -> *mut c_void {
+        unsafe { crate::value::window::reovim_win_find_tabpage(a0, self.window_owner) }
+    }
 }

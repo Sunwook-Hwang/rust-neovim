@@ -1,7 +1,7 @@
 //! Mouse byte/virtual-column and screen-line decisions reuse the window text owner.
-pub mod jump;
-pub mod control;
 pub mod click;
+pub mod control;
+pub mod jump;
 use super::viewport::{Host as ViewportHost, buffer, col_off, col_off2, position};
 use super::{field, load, plines};
 use crate::value::mbyte::Position;

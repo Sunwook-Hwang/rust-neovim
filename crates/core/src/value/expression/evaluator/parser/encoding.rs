@@ -60,7 +60,7 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                     1 => self.packed(&[0xc0]),
                     14 => self.pack_count(0, false),
                     18 => self.pack_count(0, true),
-                    16 | 17 | 20..=22 => {},
+                    16 | 17 | 20..=22 => {}
                     _ => return self.event(Event::new(kind, value)),
                 }
                 return true;
@@ -195,7 +195,10 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                 // Leaf prefixes cannot create traversal frames. Keep the same
                 // per-value refill checks and recursion marker lifetime.
                 while !item.is_null()
-                    && matches!((*item).value.kind, NUMBER | FLOAT | BOOL | SPECIAL | STRING | BLOB)
+                    && matches!(
+                        (*item).value.kind,
+                        NUMBER | FLOAT | BOOL | SPECIAL | STRING | BLOB
+                    )
                 {
                     let next = (*item).next;
                     if !self.one(ptr::addr_of_mut!((*item).value)) {

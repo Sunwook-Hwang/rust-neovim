@@ -68,8 +68,7 @@ pub(super) unsafe fn kernel_paint(
             }
             if *position != 0
                 || (eol > 0 && eol_pending)
-                || (line.extra_count > 0
-                    && (line.extra_cell != 0 || *line.extra_pointer != 0))
+                || (line.extra_count > 0 && (line.extra_cell != 0 || *line.extra_pointer != 0))
                 || (inline
                     && crate::drawline::reovim_has_more_inline_virt(line, byte_column, h.lines))
             {
@@ -117,11 +116,12 @@ pub(super) unsafe fn kernel_paint(
                 } else {
                     (*groups.normal_bg, *groups.normal_cterm_bg)
                 };
-                let normal = if crate::ui::reovim_ui_rgb_attached((*(*(*h.lines).screen).messages).ui) {
-                    char_attr.rgb_bg_color == normal_bg
-                } else {
-                    char_attr.cterm_bg_color as i32 == normal_cterm_bg
-                };
+                let normal =
+                    if crate::ui::reovim_ui_rgb_attached((*(*(*h.lines).screen).messages).ui) {
+                        char_attr.rgb_bg_color == normal_bg
+                    } else {
+                        char_attr.cterm_bg_color as i32 == normal_cterm_bg
+                    };
                 if (line_attr.rgb_bg_color >= 0 || line_attr.cterm_bg_color > 0) && normal {
                     core::mem::swap(&mut low, &mut high);
                 }
@@ -289,8 +289,7 @@ pub(super) unsafe fn kernel_prefix(
             *field::<i32>(w, windows.win_valid) |= h.cursor_valid;
         }
         if line.attribute_count > 0 && !out.search_from_match {
-            line.character_attribute =
-                combine(h, line.character_attribute, line.extra_attribute);
+            line.character_attribute = combine(h, line.character_attribute, line.extra_attribute);
             if line.reset_extra_attribute {
                 line.reset_extra_attribute = false;
                 if out.next_attribute >= 0 {

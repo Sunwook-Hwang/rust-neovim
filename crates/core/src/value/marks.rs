@@ -2022,7 +2022,14 @@ unsafe fn mark_adjust(h: &MarkHost, first: i32, last: i32, amount: i32, after: i
     unsafe { mark_adjust_buf(h, *h.current_buf, first, last, amount, after, true, 0, op) }
 }
 export!(reovim_mark_adjust,mark_adjust,(first:i32,last:i32,amount:i32,after:i32,op:i32) -> ());
-unsafe fn mark_adjust_nofold(h: &MarkHost, first: i32, last: i32, amount: i32, after: i32, op: i32) {
+unsafe fn mark_adjust_nofold(
+    h: &MarkHost,
+    first: i32,
+    last: i32,
+    amount: i32,
+    after: i32,
+    op: i32,
+) {
     unsafe { mark_adjust_buf(h, *h.current_buf, first, last, amount, after, false, 0, op) }
 }
 export!(reovim_mark_adjust_nofold,mark_adjust_nofold,(first:i32,last:i32,amount:i32,after:i32,op:i32) -> ());
@@ -2207,7 +2214,13 @@ pub unsafe extern "C" fn reovim_mark_layout(out: *mut usize, capacity: usize) ->
 
 impl MarkHost {
     #[inline]
-    pub(crate) unsafe fn topline(&self, a0: *mut c_void, a1: i32) { unsafe { crate::cursor::viewport::reovim_set_topline(a0,a1,(*self.mbyte).viewport) } }
+    pub(crate) unsafe fn topline(&self, a0: *mut c_void, a1: i32) {
+        unsafe { crate::cursor::viewport::reovim_set_topline(a0, a1, (*self.mbyte).viewport) }
+    }
     #[inline]
-    pub(crate) unsafe fn tabsize(&self, a0: *mut c_void, a1: i32) -> i32 { unsafe { crate::cursor::plines::reovim_linetabsize_eol(a0,a1,(*(*self.mbyte).viewport).text) } }
+    pub(crate) unsafe fn tabsize(&self, a0: *mut c_void, a1: i32) -> i32 {
+        unsafe {
+            crate::cursor::plines::reovim_linetabsize_eol(a0, a1, (*(*self.mbyte).viewport).text)
+        }
+    }
 }

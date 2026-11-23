@@ -236,7 +236,17 @@ unsafe fn refresh(h: &UiHost) {
         }
         if had_messages != *h.extensions.add(4) {
             if *h.refresh_cmdheight {
-                crate::options::reovim_set_option_value((*(*(*h.messages).options).table).command_height_index, crate::options::OptionValue { kind: 1, data: crate::options::OptionData { number: i64::from(had_messages) } }, 0, (*h.messages).options);
+                crate::options::reovim_set_option_value(
+                    (*(*(*h.messages).options).table).command_height_index,
+                    crate::options::OptionValue {
+                        kind: 1,
+                        data: crate::options::OptionData {
+                            number: i64::from(had_messages),
+                        },
+                    },
+                    0,
+                    (*h.messages).options,
+                );
                 let w = &*h.windows;
                 let mut tab = *w.first_tab;
                 while !tab.is_null() {
@@ -498,7 +508,9 @@ pub unsafe extern "C" fn reovim_ui_attach_impl(
         *h.clients.add(*h.count) = ui;
         *h.count += 1;
         crate::options::reovim_ui_refresh_options((*h.messages).options);
-        crate::storage::buffer::reovim_buffer_reset_title((*(*(*h.messages).options).completion_status).storage_buffer);
+        crate::storage::buffer::reovim_buffer_reset_title(
+            (*(*(*h.messages).options).completion_status).storage_buffer,
+        );
         let mut cwd = vec![0u8; h.path_size];
         let mut length = cwd.len();
         if (h.cwd)(cwd.as_mut_ptr(), &mut length) == 0 {
@@ -570,10 +582,26 @@ pub struct EventCallback {
     pub errors: u8,
     pub extensions: [bool; GLOBAL_COUNT],
 }
-unsafe fn invoke_event(fast: bool, reference: i32, name: *const u8, args: ApiArray,
-    error: *mut ApiError, h: &UiHost) -> ApiObject {
-    unsafe { crate::lua::converter::executor::reovim_lua_call_ref_ctx(fast, reference, name, args,
-        1, core::ptr::null_mut(), error, h.lua_runtime) }
+unsafe fn invoke_event(
+    fast: bool,
+    reference: i32,
+    name: *const u8,
+    args: ApiArray,
+    error: *mut ApiError,
+    h: &UiHost,
+) -> ApiObject {
+    unsafe {
+        crate::lua::converter::executor::reovim_lua_call_ref_ctx(
+            fast,
+            reference,
+            name,
+            args,
+            1,
+            core::ptr::null_mut(),
+            error,
+            h.lua_runtime,
+        )
+    }
 }
 unsafe fn update_callback_extensions(h: &UiHost) {
     unsafe {
@@ -639,7 +667,12 @@ pub unsafe extern "C" fn reovim_ui_add_cb(
 ) {
     unsafe {
         let h = &*host;
-        let callback = crate::allocation::reovim_xcalloc(1, core::mem::size_of::<EventCallback>(), (*h.messages).allocation).cast::<EventCallback>();
+        let callback = crate::allocation::reovim_xcalloc(
+            1,
+            core::mem::size_of::<EventCallback>(),
+            (*h.messages).allocation,
+        )
+        .cast::<EventCallback>();
         (*callback).reference = reference;
         core::ptr::copy_nonoverlapping(
             extensions,
@@ -841,7 +874,10 @@ pub unsafe extern "C" fn reovim_ui_flush(host: *const UiHost) {
             };
             let style = h.mode_styles(&mut arena);
             (h.mode_info_event)(**h.guicursor != 0, style);
-            let memory = crate::allocation::reovim_arena_finish((&mut arena as *mut Arena).cast(), (*h.messages).allocation);
+            let memory = crate::allocation::reovim_arena_finish(
+                (&mut arena as *mut Arena).cast(),
+                (*h.messages).allocation,
+            );
             crate::allocation::reovim_arena_mem_free(memory, (*h.messages).allocation);
             *h.pending_mode_info = false;
         }
@@ -1294,11 +1330,18 @@ unsafe fn excessive_errors(namespace: u32, h: &UiHost) {
 /// # Safety
 /// Output has capacity writable usize elements; Native callback storage shares this layout.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_ui_event_callback_layout(out: *mut usize, capacity: usize) -> usize {
+pub unsafe extern "C" fn reovim_ui_event_callback_layout(
+    out: *mut usize,
+    capacity: usize,
+) -> usize {
     use core::mem::{align_of, offset_of, size_of};
-    let fields = [size_of::<EventCallback>(), align_of::<EventCallback>(),
-        offset_of!(EventCallback, reference), offset_of!(EventCallback, errors),
-        offset_of!(EventCallback, extensions)];
+    let fields = [
+        size_of::<EventCallback>(),
+        align_of::<EventCallback>(),
+        offset_of!(EventCallback, reference),
+        offset_of!(EventCallback, errors),
+        offset_of!(EventCallback, extensions),
+    ];
     if capacity >= fields.len() && !out.is_null() {
         unsafe { core::ptr::copy_nonoverlapping(fields.as_ptr(), out, fields.len()) };
     }
@@ -1307,7 +1350,11 @@ pub unsafe extern "C" fn reovim_ui_event_callback_layout(out: *mut usize, capaci
 
 impl UiHost {
     #[inline]
-    pub(crate) unsafe fn mode_idx(&self) -> i32 { unsafe { crate::cursor::shape::reovim_cursor_get_mode_idx(self.shape) } }
+    pub(crate) unsafe fn mode_idx(&self) -> i32 {
+        unsafe { crate::cursor::shape::reovim_cursor_get_mode_idx(self.shape) }
+    }
     #[inline]
-    pub(crate) unsafe fn mode_styles(&self, a0: *mut Arena) -> ApiArray { unsafe { crate::cursor::shape::reovim_mode_style_array(a0.cast(),self.shape) } }
+    pub(crate) unsafe fn mode_styles(&self, a0: *mut Arena) -> ApiArray {
+        unsafe { crate::cursor::shape::reovim_mode_style_array(a0.cast(), self.shape) }
+    }
 }

@@ -784,7 +784,12 @@ pub unsafe extern "C" fn reovim_winline_highlights(
         if sign_attr > 0 {
             (*line).line_attribute = group(sign_attr);
         }
-        if crate::storage::buffer::reovim_buffer_type(*field::<*mut c_void>(w, windows.win_buffer), 2, (*(*l.screen).status).storage_buffer) && (l.quickfix_line)(w) == n {
+        if crate::storage::buffer::reovim_buffer_type(
+            *field::<*mut c_void>(w, windows.win_buffer),
+            2,
+            (*(*l.screen).status).storage_buffer,
+        ) && (l.quickfix_line)(w) == n
+        {
             (*line).line_attribute = attribute(w, h.quickfix_attr, h);
         }
         if (*line).low_priority_attribute != 0 || (*line).line_attribute != 0 {
@@ -1066,12 +1071,7 @@ pub(super) unsafe fn kernel_extra(
             line.extra_count -= 1;
         } else {
             debug_assert!(!line.extra_pointer.is_null());
-            out.cell = cluster(
-                line.extra_pointer,
-                &mut out.length,
-                &mut out.code,
-                h,
-            );
+            out.cell = cluster(line.extra_pointer, &mut out.length, &mut out.code, h);
             if out.length > line.extra_count || out.length == 0 {
                 out.length = 1;
             }
@@ -1330,8 +1330,7 @@ pub(super) unsafe fn kernel_area(
             out.active = true;
         } else if *area != 0
             && (line.virtual_column == line.to_column
-                || (no_invert
-                    && line.virtual_column == *field::<i32>(w, (*h.cursor).win_virtcol)))
+                || (no_invert && line.virtual_column == *field::<i32>(w, (*h.cursor).win_virtcol)))
         {
             *area = 0;
             out.active = false;
@@ -1389,8 +1388,7 @@ pub(super) unsafe fn kernel_priority(
             {
                 line.diff_highlight = h.diff_flags[if added { 1 } else { 2 }];
             }
-            if (line.diff_highlight == h.diff_flags[2]
-                || line.diff_highlight == h.diff_flags[1])
+            if (line.diff_highlight == h.diff_flags[2] || line.diff_highlight == h.diff_flags[1])
                 && ((column >= (*diff).end as isize && line.extra_count == 0)
                     || (line.extra_count > 0 && line.extra_for_extmark))
             {
@@ -1482,8 +1480,7 @@ pub(super) unsafe fn kernel_character(
         } else if out.length == 0 {
             out.length = 1;
         }
-        if line.column >= width - 1
-            && crate::grid::controller::schar_cells(out.cell, &*h.grid) == 2
+        if line.column >= width - 1 && crate::grid::controller::schar_cells(out.cell, &*h.grid) == 2
         {
             out.cell = super::ascii_cell(b'>');
             out.code = b'>' as i32;
@@ -1602,8 +1599,7 @@ pub(super) unsafe fn kernel_conceal(
                 } else {
                     super::ascii_cell(b' ')
                 };
-                out.code =
-                    crate::grid::controller::schar_get_first_codepoint(out.cell, &*h.grid);
+                out.code = crate::grid::controller::schar_get_first_codepoint(out.cell, &*h.grid);
                 out.previous_syntax = syntax_sequence;
                 if line.extra_count > 0 {
                     line.conceal_offset += line.extra_count;
@@ -1807,12 +1803,43 @@ pub unsafe extern "C" fn reovim_winline_conceal(
 
 impl Host {
     #[inline]
-    pub(crate) unsafe fn columns(&self, a0: *mut c_void, a1: *mut Position, a2: *mut i32, a3: *mut i32, a4: *mut i32) { unsafe { let v=(*(*(*self.lines).windows).mouse).viewport; crate::cursor::plines::reovim_getvcol(a0, a1, a2, a3, a4, (*v).text) } }
+    pub(crate) unsafe fn columns(
+        &self,
+        a0: *mut c_void,
+        a1: *mut Position,
+        a2: *mut i32,
+        a3: *mut i32,
+        a4: *mut i32,
+    ) {
+        unsafe {
+            let v = (*(*(*self.lines).windows).mouse).viewport;
+            crate::cursor::plines::reovim_getvcol(a0, a1, a2, a3, a4, (*v).text)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn virtual_columns(&self, a0: *mut c_void, a1: *mut Position, a2: *mut i32, a3: *mut i32, a4: *mut i32) { unsafe { let v=(*(*(*self.lines).windows).mouse).viewport; crate::cursor::plines::reovim_getvvcol(a0, a1, a2, a3, a4, (*v).text) } }
+    pub(crate) unsafe fn virtual_columns(
+        &self,
+        a0: *mut c_void,
+        a1: *mut Position,
+        a2: *mut i32,
+        a3: *mut i32,
+        a4: *mut i32,
+    ) {
+        unsafe {
+            let v = (*(*(*self.lines).windows).mouse).viewport;
+            crate::cursor::plines::reovim_getvvcol(a0, a1, a2, a3, a4, (*v).text)
+        }
+    }
 }
 
 impl Host {
     #[inline]
-    pub(crate) unsafe fn cursor_block(&self, a0: bool) -> bool { unsafe { crate::cursor::shape::reovim_cursor_is_block_during_visual(a0,(*(*(*(*self.lines).screen).messages).ui).shape) } }
+    pub(crate) unsafe fn cursor_block(&self, a0: bool) -> bool {
+        unsafe {
+            crate::cursor::shape::reovim_cursor_is_block_during_visual(
+                a0,
+                (*(*(*(*self.lines).screen).messages).ui).shape,
+            )
+        }
+    }
 }

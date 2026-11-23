@@ -134,10 +134,21 @@ pub struct GroupHost {
 unsafe fn set_background(dark: bool, h: &GroupHost) {
     unsafe {
         let name = if dark { c"dark" } else { c"light" };
-        let value = crate::options::OptionValue { kind: 2,
-            data: crate::options::OptionData { string: crate::options::OptionString {
-                data: name.as_ptr().cast_mut().cast(), size: name.to_bytes().len() } } };
-        crate::options::reovim_set_option_value_give_err(h.background_index, value, 0, (*h.messages).options);
+        let value = crate::options::OptionValue {
+            kind: 2,
+            data: crate::options::OptionData {
+                string: crate::options::OptionString {
+                    data: name.as_ptr().cast_mut().cast(),
+                    size: name.to_bytes().len(),
+                },
+            },
+        };
+        crate::options::reovim_set_option_value_give_err(
+            h.background_index,
+            value,
+            0,
+            (*h.messages).options,
+        );
     }
 }
 unsafe fn group_error(kind: i32, h: &GroupHost) {
@@ -248,7 +259,12 @@ unsafe fn add_group(h: &GroupHost, name: *const u8, len: usize) -> i32 {
         let g = group(h, (*h.groups).len);
         (*h.groups).len += 1;
         ptr::write_bytes(g, 0, 1);
-        (*g).name = crate::allocation::reovim_arena_memdupz(h.name_arena, name, len, (*h.messages).allocation);
+        (*g).name = crate::allocation::reovim_arena_memdupz(
+            h.name_arena,
+            name,
+            len,
+            (*h.messages).allocation,
+        );
         (*g).rgb_fg = -1;
         (*g).rgb_bg = -1;
         (*g).rgb_sp = -1;
@@ -256,7 +272,8 @@ unsafe fn add_group(h: &GroupHost, name: *const u8, len: usize) -> i32 {
         (*g).rgb_bg_index = -1;
         (*g).rgb_sp_index = -1;
         (*g).blend = -1;
-        (*g).uppercase_name = crate::allocation::reovim_arena_allocz(h.name_arena, len, (*h.messages).allocation);
+        (*g).uppercase_name =
+            crate::allocation::reovim_arena_allocz(h.name_arena, len, (*h.messages).allocation);
         (*g).parent = parent;
         (*g).cleared = true;
         crate::text::reovim_text_upper((*g).uppercase_name, name, len, false);
@@ -819,7 +836,10 @@ unsafe fn update_script(h: &GroupHost, context: *mut ScriptContext) {
         *context = *h.script_context;
         let line = context.cast::<u8>().add(h.script_line).cast::<i32>();
         *line = (*line).wrapping_add((h.source_line)());
-        crate::lua::converter::executor::reovim_lua_set_sctx(context, (*(*h.messages).ui).lua_runtime);
+        crate::lua::converter::executor::reovim_lua_set_sctx(
+            context,
+            (*(*h.messages).ui).lua_runtime,
+        );
     }
 }
 /// # Safety
@@ -941,7 +961,8 @@ unsafe fn load_colors(h: &GroupHost, name: *mut u8) -> i32 {
         }
         *h.loading_colors = true;
         let length = core::ffi::CStr::from_ptr(name.cast()).count_bytes();
-        let pattern = crate::allocation::reovim_xmalloc(length + 12, (*h.messages).allocation).cast::<u8>();
+        let pattern =
+            crate::allocation::reovim_xmalloc(length + 12, (*h.messages).allocation).cast::<u8>();
         let w = &*h.windows;
         let buffer = *w.current_buf;
         let file = *buffer.cast::<u8>().add(h.buffer_name).cast::<*mut u8>();
@@ -980,10 +1001,14 @@ pub unsafe extern "C" fn reovim_load_colors(name: *mut u8, host: *const GroupHos
 pub unsafe extern "C" fn reovim_init_highlight(both: bool, reset: bool, host: *const GroupHost) {
     unsafe {
         let h = &*host;
-        let name = crate::value::expression::evaluator::vars::reovim_vars_get_var_value(c"g:colors_name".as_ptr().cast(), (*h.messages).vars);
+        let name = crate::value::expression::evaluator::vars::reovim_vars_get_var_value(
+            c"g:colors_name".as_ptr().cast(),
+            (*h.messages).vars,
+        );
         if !name.is_null() {
             let length = core::ffi::CStr::from_ptr(name.cast()).count_bytes();
-            let copy = crate::allocation::reovim_xmalloc(length + 1, (*h.messages).allocation).cast::<u8>();
+            let copy = crate::allocation::reovim_xmalloc(length + 1, (*h.messages).allocation)
+                .cast::<u8>();
             ptr::copy_nonoverlapping(name, copy, length + 1);
             let result = load_colors(h, copy);
             crate::allocation::reovim_xfree(copy.cast(), (*h.messages).allocation);
@@ -1295,7 +1320,9 @@ unsafe fn list_argument(
         list_header(
             h,
             did_header,
-            crate::statusline::string_width(value, &*(*(*h.messages).screen).status) + name_length + 1,
+            crate::statusline::string_width(value, &*(*(*h.messages).screen).status)
+                + name_length
+                + 1,
             id,
             false,
         );
@@ -1431,7 +1458,10 @@ pub unsafe extern "C" fn reovim_highlight_list_one(id: i32, host: *const GroupHo
             );
         }
         if *h.verbose > 0 {
-            crate::value::expression::evaluator::message::reovim_message_last_set(h.source_messages, (*g).script_context);
+            crate::value::expression::evaluator::message::reovim_message_last_set(
+                h.source_messages,
+                (*g).script_context,
+            );
         }
     }
 }
@@ -1741,7 +1771,12 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
         if clear {
             line = rest;
             if ends_command(*line) {
-                crate::value::expression::evaluator::parser::reovim_do_unlet((*(*h.messages).vars).evaluator, c"g:colors_name".as_ptr().cast(), c"g:colors_name".to_bytes().len(), true);
+                crate::value::expression::evaluator::parser::reovim_do_unlet(
+                    (*(*h.messages).vars).evaluator,
+                    c"g:colors_name".as_ptr().cast(),
+                    c"g:colors_name".to_bytes().len(),
+                    true,
+                );
                 restore_terminal_colors(h);
                 let mut i = 0;
                 while i < (*h.groups).len {
@@ -1980,10 +2015,16 @@ unsafe fn highlight_command(h: &GroupHost, mut line: *const u8, force: bool, ini
                                         };
                                         if let Some(dark) = dark
                                             && dark != (**h.background == b'd')
-                                            && !crate::options::lifecycle::reovim_option_was_set(h.background_index, (*(*h.messages).options).table)
+                                            && !crate::options::lifecycle::reovim_option_was_set(
+                                                h.background_index,
+                                                (*(*h.messages).options).table,
+                                            )
                                         {
                                             set_background(dark, h);
-                                            crate::options::lifecycle::reovim_reset_option_was_set(h.background_index, (*(*h.messages).options).table);
+                                            crate::options::lifecycle::reovim_reset_option_was_set(
+                                                h.background_index,
+                                                (*(*h.messages).options).table,
+                                            );
                                         }
                                     }
                                 }
@@ -2235,5 +2276,9 @@ pub unsafe extern "C" fn reovim_render_layout_group(out: *mut usize, capacity: u
 
 impl GroupHost {
     #[inline]
-    pub(crate) unsafe fn cursor_uses_group(&self, a0: i32) -> bool { unsafe { crate::cursor::shape::reovim_cursor_mode_uses_syn_id(a0,(*(*self.messages).ui).shape) } }
+    pub(crate) unsafe fn cursor_uses_group(&self, a0: i32) -> bool {
+        unsafe {
+            crate::cursor::shape::reovim_cursor_mode_uses_syn_id(a0, (*(*self.messages).ui).shape)
+        }
+    }
 }

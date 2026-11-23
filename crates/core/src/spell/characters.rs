@@ -257,7 +257,8 @@ unsafe fn byte_in_string(_h: &CharacterHost, p: *mut u8, n: i32) -> bool {
     }
     unsafe {
         let first = *p;
-        first != 0 && (i32::from(first) == n || ((1..=255).contains(&n) && !strchr(p.add(1), n).is_null()))
+        first != 0
+            && (i32::from(first) == n || ((1..=255).contains(&n) && !strchr(p.add(1), n).is_null()))
     }
 }
 unsafe fn clear_table(_h: &CharacterHost, t: *mut Table) {
@@ -396,7 +397,9 @@ unsafe fn all_cap(h: &CharacterHost, word: *const u8, output: *mut u8) {
             if (*p).is_ascii() {
                 let mapped = (*h.table).capitals[*p as usize];
                 if mapped.is_ascii() {
-                    if dst.offset_from(output) >= 254 - 21 { break; }
+                    if dst.offset_from(output) >= 254 - 21 {
+                        break;
+                    }
                     *dst = mapped;
                     dst = dst.add(1);
                     p = p.add(1);
@@ -427,8 +430,14 @@ unsafe fn nofold_length(h: &CharacterHost, folded: *mut u8, len: i32, word: *mut
         let end = folded.offset(len as isize);
         let mut p = folded;
         let mut original = word;
-        while p < end && *p != 0 && (*p).is_ascii() && (*p.add(1)).is_ascii()
-            && *original != 0 && (*original).is_ascii() && (*original.add(1)).is_ascii() {
+        while p < end
+            && *p != 0
+            && (*p).is_ascii()
+            && (*p.add(1)).is_ascii()
+            && *original != 0
+            && (*original).is_ascii()
+            && (*original.add(1)).is_ascii()
+        {
             p = p.add(1);
             original = original.add(1);
         }
