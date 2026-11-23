@@ -388,7 +388,6 @@ export!(reovim_get_extra_op_char,get_extra_op_char,(optype:i32) -> i32);
 /// handle a shift operation
 unsafe fn op_shift(h: &OpsHost, oap: *mut c_void, curs_top: bool, amount: i32) {
     unsafe {
-        let cur = cursor(h);
         let start: Position = load(oap, h.op_start);
         let end: Position = load(oap, h.op_end);
         let motion_type: i32 = load(oap, h.op_motion_type);
@@ -400,6 +399,7 @@ unsafe fn op_shift(h: &OpsHost, oap: *mut c_void, curs_top: bool, amount: i32) {
             return;
         }
 
+        let cur = cursor(h);
         if motion_type == MT_BLOCK_WISE {
             block_col = (*cur).col;
         }
