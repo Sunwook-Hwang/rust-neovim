@@ -5,6 +5,7 @@ use crate::allocation::{xfree, xmalloc, xstrdup};
 use crate::filesystem::operations::{
     reovim_os_dirname as os_dirname, reovim_os_realpath as os_realpath,
 };
+use crate::paths::{is_pathsep, path_tail};
 use crate::text::{length, reovim_text_skipwhite, reovim_text_strlcpy};
 use core::ptr;
 
@@ -31,9 +32,7 @@ unsafe extern "C" {
         buf: *mut *mut u8,
         len: *mut usize,
     ) -> i32;
-    fn path_tail(name: *const u8) -> *mut u8;
     fn path_fnamencmp(left: *const u8, right: *const u8, len: usize) -> i32;
-    fn vim_ispathsep(c: i32) -> bool;
 }
 
 #[unsafe(no_mangle)]
@@ -210,7 +209,7 @@ pub(crate) unsafe extern "C" fn reovim_home_replace(
             );
             if !modified.is_null() {
                 let len = length(modified);
-                if len != 0 && vim_ispathsep(i32::from(*modified.add(len - 1))) {
+                if len != 0 && is_pathsep(i32::from(*modified.add(len - 1))) {
                     *modified.add(len - 1) = 0;
                 }
             }
@@ -228,8 +227,7 @@ pub(crate) unsafe extern "C" fn reovim_home_replace(
                     continue;
                 }
                 let end = *src.add(len);
-                if end == 0 || vim_ispathsep(i32::from(end)) || (!one && matches!(end, b' ' | b','))
-                {
+                if end == 0 || is_pathsep(i32::from(end)) || (!one && matches!(end, b' ' | b',')) {
                     src = src.add(len);
                     *dst.add(written) = b'~';
                     written += 1;

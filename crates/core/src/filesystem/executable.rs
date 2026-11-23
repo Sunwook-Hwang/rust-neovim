@@ -37,8 +37,6 @@ unsafe extern "C" {
     fn ui_call_chdir(path: ApiString);
     #[cfg(windows)]
     static p_sh: *mut u8;
-    #[cfg(windows)]
-    fn path_tail(p: *const u8) -> *mut u8;
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_os_chdir(path: *const u8, verbosity: i64) -> i32 {
@@ -146,7 +144,7 @@ unsafe extern "C" fn reovim_is_executable(name: *const u8, absolute: *mut *mut u
 #[cfg(windows)]
 unsafe fn shell_contains(token: &[u8]) -> bool {
     unsafe {
-        CStr::from_ptr(path_tail(p_sh).cast())
+        CStr::from_ptr(crate::paths::path_tail(p_sh).cast())
             .to_bytes()
             .windows(token.len())
             .any(|s| s == token)

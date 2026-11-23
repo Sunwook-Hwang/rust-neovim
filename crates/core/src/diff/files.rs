@@ -2,6 +2,7 @@
 use super::{DiffTabs, engine, hunk};
 use crate::{
     allocation::xstrdup,
+    environment::reovim_os_env_exists as os_env_exists,
     garray::GArray,
     linematch::File,
     options::{field, load},
@@ -59,7 +60,6 @@ unsafe extern "C" {
     fn free_string_option(value: *mut u8);
     fn eval_diff(a: *const u8, b: *const u8, c: *const u8);
     fn append_redir(buf: *mut u8, size: usize, option: *const u8, name: *const u8);
-    fn os_env_exists(name: *const u8, nonempty: bool) -> bool;
     fn os_unsetenv(name: *const u8) -> i32;
     fn block_autocmds();
     fn unblock_autocmds();

@@ -1,5 +1,6 @@
 //! Expand dollar-prefixed variables and home directories in filenames and option lists.
 use crate::allocation::{xfree, xmalloc};
+use crate::paths::{after_pathsep, is_pathsep};
 use crate::text::{length, reovim_text_skipwhite};
 use core::{
     ffi::{CStr, c_void},
@@ -12,8 +13,6 @@ pub(super) static mut reovim_env_homedir: *mut u8 = ptr::null_mut();
 unsafe extern "C" {
     fn skip_expr(src: *mut *mut u8, evalarg: *mut c_void) -> i32;
     fn vim_isIDc(c: i32) -> bool;
-    fn vim_ispathsep(c: i32) -> bool;
-    fn after_pathsep(start: *const u8, end: *const u8) -> i32;
     fn vim_strsave_escaped(text: *const u8, escape: *const u8) -> *mut u8;
     #[cfg(unix)]
     fn vim_isfilec(c: i32) -> bool;
@@ -65,7 +64,7 @@ unsafe fn lookup(src: &[u8], dst: *mut u8, max_name: usize) -> Option<(Value, us
                 start + len + usize::from(brace),
             ));
         }
-        if matches!(src[1], 0 | b' ' | b',' | b'\t' | b'\n') || vim_ispathsep(i32::from(src[1])) {
+        if matches!(src[1], 0 | b' ' | b',' | b'\t' | b'\n') || is_pathsep(i32::from(src[1])) {
             return Some((
                 Value {
                     text: reovim_env_homedir,
@@ -79,9 +78,7 @@ unsafe fn lookup(src: &[u8], dst: *mut u8, max_name: usize) -> Option<(Value, us
             let len = src
                 .iter()
                 .take(max_name)
-                .take_while(|&&b| {
-                    b != 0 && vim_isfilec(i32::from(b)) && !vim_ispathsep(i32::from(b))
-                })
+                .take_while(|&&b| b != 0 && vim_isfilec(i32::from(b)) && !is_pathsep(i32::from(b)))
                 .count();
             ptr::copy_nonoverlapping(src.as_ptr(), dst, len);
             *dst.add(len) = 0;
@@ -127,9 +124,9 @@ unsafe fn substitute(src: &[u8], dst: *mut u8, room: usize, esc: bool) -> Option
             return None;
         }
         ptr::copy_nonoverlapping(value.text, dst, len + 1);
-        if after_pathsep(dst, dst.add(len)) != 0
+        if after_pathsep(dst, dst.add(len))
             && !(cfg!(windows) && *dst.add(len - 1) == b':')
-            && vim_ispathsep(i32::from(src[consumed]))
+            && is_pathsep(i32::from(src[consumed]))
         {
             consumed += 1;
         }

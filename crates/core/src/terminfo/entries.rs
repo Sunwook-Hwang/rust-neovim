@@ -96,10 +96,9 @@ pub(crate) unsafe extern "C" fn terminfo_is_bsd_console(_term: Text) -> bool {
         }
         #[cfg(target_os = "freebsd")]
         if term == c"xterm" {
-            unsafe extern "C" {
-                fn os_env_exists(name: Text, nonempty: bool) -> bool;
-            }
-            return unsafe { os_env_exists(c"XTERM_VERSION".as_ptr(), true) };
+            return unsafe {
+                crate::environment::reovim_os_env_exists(c"XTERM_VERSION".as_ptr().cast(), true)
+            };
         }
     }
     false

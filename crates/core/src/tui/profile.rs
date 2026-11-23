@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     allocation::reovim_arena_memdupz,
+    environment::reovim_os_env_exists as os_env_exists,
     terminfo::entries::{self, Entry},
 };
 use core::{ffi::CStr, ptr};
@@ -47,7 +48,6 @@ struct Profile {
 }
 unsafe extern "C" {
     static reovim_tui_profile: Profile;
-    fn os_env_exists(name: *const u8, nonempty: bool) -> bool;
 }
 unsafe fn bytes<'a>(p: *const u8) -> &'a [u8] {
     if p.is_null() {

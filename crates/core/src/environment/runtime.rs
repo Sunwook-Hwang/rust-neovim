@@ -5,6 +5,7 @@ use super::access::{
 };
 use crate::allocation::{xfree, xmalloc, xmemdupz, xstrdup};
 use crate::filesystem::reovim_os_isdir as os_isdir;
+use crate::paths::{after_pathsep, path_tail, path_tail_with_sep};
 use crate::text::{length, reovim_text_strlcpy};
 use core::{ffi::CStr, ptr};
 
@@ -22,9 +23,6 @@ unsafe extern "C" {
     fn get_vim_var_str(index: i32) -> *mut u8;
     fn concat_fnames(a: *const u8, b: *const u8, sep: bool) -> *mut u8;
     fn path_is_absolute(path: *const u8) -> bool;
-    fn path_tail(path: *const u8) -> *mut u8;
-    fn path_tail_with_sep(path: *mut u8) -> *mut u8;
-    fn after_pathsep(start: *const u8, end: *const u8) -> i32;
     fn path_fnamencmp(left: *const u8, right: *const u8, len: usize) -> i32;
     fn append_path(path: *mut u8, suffix: *const u8, maxlen: usize) -> i32;
     fn internal_error(where_: *const u8);
@@ -51,8 +49,7 @@ unsafe extern "C" fn reovim_remove_tail(path: *mut u8, end: *mut u8, dir: *const
         let len = length(dir);
         if end.offset_from_unsigned(path) > len {
             let start = end.sub(len + 1);
-            if path_fnamencmp(start, dir, len) == 0
-                && (start == path || after_pathsep(path, start) != 0)
+            if path_fnamencmp(start, dir, len) == 0 && (start == path || after_pathsep(path, start))
             {
                 return start;
             }
@@ -98,7 +95,7 @@ unsafe fn installed_path(runtime: bool) -> *mut u8 {
         if !runtime {
             end = reovim_remove_tail(path, end, paths.runtime_name);
         }
-        if end > path && after_pathsep(path, end) != 0 {
+        if end > path && after_pathsep(path, end) {
             end = end.sub(1);
         }
         let candidate = xmemdupz(path.cast(), end.offset_from_unsigned(path)).cast();

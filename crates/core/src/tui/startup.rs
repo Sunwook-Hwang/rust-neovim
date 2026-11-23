@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{
     allocation::{Arena, reovim_arena_strdup, xfree},
+    environment::reovim_os_env_exists as os_env_exists,
     event::runtime,
     terminfo::entries::{self, Entry},
 };
@@ -69,7 +70,6 @@ unsafe extern "C" {
     static mut t_colors: i32;
     fn os_isatty(fd: i32) -> bool;
     fn os_getenv(name: *const u8) -> *mut u8;
-    fn os_env_exists(name: *const u8, nonempty: bool) -> bool;
     fn strtol(text: *const u8, end: *mut *mut u8, base: i32) -> c_long;
     fn uv_tty_init(loop_: Tui, tty: Tui, fd: i32, readable: i32) -> i32;
     #[cfg(not(windows))]

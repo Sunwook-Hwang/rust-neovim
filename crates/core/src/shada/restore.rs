@@ -10,6 +10,7 @@ use crate::{
     garray::ArrayHost,
     input::{HistoryEntry, register::YankRegister},
     maps::{self, Map, Set},
+    os_time::reovim_os_time as os_time,
     value::{
         List, Value, ValueHost,
         expression::evaluator::{EvaluatorHost, reovim_set_vim_var_list},
@@ -64,7 +65,6 @@ unsafe extern "C" {
     fn path_try_shorten_fname(path: *mut u8) -> *mut u8;
     static reovim_window_host: WindowHost;
     fn buflist_setfpos(buf: Native, win: Native, line: i32, col: i32, copy: bool);
-    fn os_time() -> u64;
     fn init_history();
     fn clr_history(kind: i32) -> i32;
     fn hist_get_array(kind: u8, index: *mut *mut i32, count: *mut *mut i32) -> *mut HistoryEntry;

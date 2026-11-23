@@ -4,6 +4,7 @@ use crate::{
     event::packer::{self, Buffer as Packer, Host as PackerHost},
     garray::ArrayHost,
     maps::{self, Set},
+    os_time::reovim_os_time as os_time,
     value::Value,
 };
 use core::mem;
@@ -20,7 +21,6 @@ unsafe extern "C" {
     fn file_flush(file: *mut File) -> i32;
     fn encode_vim_to_msgpack(packer: *mut Packer, value: *mut Value, description: *const u8)
     -> i32;
-    fn os_time() -> u64;
     fn tv_clear(value: *mut Value);
     fn tv_copy(src: *const Value, dst: *mut Value);
 }

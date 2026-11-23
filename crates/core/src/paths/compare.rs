@@ -27,6 +27,33 @@ pub(super) struct CompareHost {
     current_drive: Option<unsafe extern "C" fn() -> i32>,
 }
 
+#[cfg(test)]
+impl CompareHost {
+    pub(super) fn for_test(alpha: Alpha) -> Self {
+        unsafe extern "C" fn no_break(_: i32, _: i32, _: *mut i32) -> bool {
+            false
+        }
+        unsafe extern "C" fn no_decompose(
+            _: i32,
+            _: *mut i32,
+            _: isize,
+            _: i32,
+            _: *mut i32,
+        ) -> isize {
+            0
+        }
+        Self {
+            options: core::ptr::null(),
+            breaks: no_break,
+            alpha,
+            ignore_case: core::ptr::null(),
+            fold_option: 0,
+            decompose: no_decompose,
+            current_drive: None,
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_path_compare(
     a: *const u8,

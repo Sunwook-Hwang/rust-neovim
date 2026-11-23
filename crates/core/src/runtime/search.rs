@@ -30,11 +30,10 @@ unsafe extern "C" {
     static reovim_option_host: OptionHost;
     static p_verbose: i64;
     static p_rtp: *const u8;
-    static reovim_native_path_host: crate::paths::NativePathHost;
 }
 
 pub(super) fn native_paths() -> &'static crate::paths::NativePathHost {
-    unsafe { &reovim_native_path_host }
+    crate::paths::native_paths()
 }
 
 pub(super) fn runtime_option() -> i32 {

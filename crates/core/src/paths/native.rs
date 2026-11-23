@@ -13,7 +13,74 @@ pub struct NativePathHost {
     generate: *const GenerateHost,
 }
 
+unsafe extern "C" {
+    static reovim_native_path_host: NativePathHost;
+}
+
+pub(crate) fn native_paths() -> &'static NativePathHost {
+    unsafe { &reovim_native_path_host }
+}
+
+pub(crate) unsafe fn path_tail(path: *const u8) -> *mut u8 {
+    unsafe { native_paths().tail(path) }
+}
+
+pub(crate) unsafe fn path_tail_with_sep(path: *mut u8) -> *mut u8 {
+    unsafe { native_paths().tail_with_sep(path) }
+}
+
+pub(crate) fn is_pathsep(c: i32) -> bool {
+    native_paths().is_pathsep(c)
+}
+
+pub(crate) unsafe fn add_pathsep(path: *mut u8) -> bool {
+    unsafe { native_paths().add_pathsep(path) }
+}
+
+pub(crate) unsafe fn after_pathsep(base: *const u8, end: *const u8) -> bool {
+    unsafe { native_paths().after_separator(base, end) }
+}
+
+pub(crate) unsafe fn full_name_save(path: *const u8, force: bool) -> *mut u8 {
+    unsafe { native_paths().full_name(path, force) }
+}
+
+#[cfg(test)]
+pub(crate) struct TestPaths {
+    host: NativePathHost,
+}
+
+#[cfg(test)]
+impl Drop for TestPaths {
+    fn drop(&mut self) {
+        if !self.host.compare.is_null() {
+            unsafe { drop(Box::from_raw(self.host.compare.cast_mut())) };
+        }
+    }
+}
+
+#[cfg(test)]
+impl core::ops::Deref for TestPaths {
+    type Target = NativePathHost;
+
+    fn deref(&self) -> &Self::Target {
+        &self.host
+    }
+}
+
 impl NativePathHost {
+    #[cfg(test)]
+    pub(crate) fn for_test(platform: u32, alpha: super::Alpha) -> TestPaths {
+        let compare = Box::into_raw(Box::new(CompareHost::for_test(alpha)));
+        TestPaths {
+            host: Self {
+                platform,
+                resolve: core::ptr::null(),
+                compare,
+                generate: core::ptr::null(),
+            },
+        }
+    }
     pub(crate) unsafe fn directory_exists(&self, path: *mut u8) -> bool {
         unsafe {
             super::directory::reovim_path_directory_exists(
@@ -65,6 +132,10 @@ impl NativePathHost {
 
     pub(crate) unsafe fn tail(&self, path: *const u8) -> *mut u8 {
         unsafe { super::reovim_path_tail(path, self.platform, (*self.compare).alpha) }
+    }
+
+    pub(crate) unsafe fn tail_with_sep(&self, path: *mut u8) -> *mut u8 {
+        unsafe { super::reovim_path_tail_sep(path, self.platform, (*self.compare).alpha) }
     }
 
     pub(crate) fn separator_byte(&self) -> u8 {
@@ -158,14 +229,20 @@ impl NativePathHost {
             reovim_path_add_separator(path, resolve.maxpath, self.platform, *resolve.pathsep as _)
         }
     }
+    pub(crate) fn is_pathsep(&self, c: i32) -> bool {
+        super::separator(c, self.platform, false)
+    }
+    pub(crate) fn is_pathsep_nocolon(&self, c: i32) -> bool {
+        super::separator(c, self.platform, true)
+    }
     pub(crate) fn is_separator(&self, byte: u8) -> bool {
-        super::reovim_path_separator(i32::from(byte), self.platform, false)
+        self.is_pathsep(i32::from(byte))
     }
     pub(crate) unsafe fn past_head(&self, path: *const u8) -> *mut u8 {
         unsafe { super::reovim_path_past_head(path, self.platform, (*self.compare).alpha) }
     }
     pub(crate) fn is_separator_no_colon(&self, byte: u8) -> bool {
-        super::reovim_path_separator(i32::from(byte), self.platform, true)
+        self.is_pathsep_nocolon(i32::from(byte))
     }
     pub(crate) unsafe fn character_len(&self, path: *const u8) -> usize {
         unsafe {

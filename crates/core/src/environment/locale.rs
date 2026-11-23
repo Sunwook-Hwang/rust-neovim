@@ -3,6 +3,7 @@ use super::access;
 use crate::allocation::xfree;
 #[cfg(not(windows))]
 use crate::allocation::{xmalloc, xmemdupz};
+use crate::paths::{path_tail, path_tail_with_sep};
 use crate::text::{
     reovim_text_skiptowhite, reovim_text_skipwhite, reovim_text_strlcat, reovim_text_strlcpy,
 };
@@ -36,8 +37,6 @@ unsafe extern "C" {
     static reovim_locale_settings: Locales;
     fn set_vim_var_string(index: i32, value: *const u8, len: isize);
     fn get_vim_var_str(index: i32) -> *mut u8;
-    fn path_tail_with_sep(path: *mut u8) -> *mut u8;
-    fn path_tail(path: *const u8) -> *mut u8;
     fn set_helplang_default(name: *const u8);
     fn maketitle();
     fn smsg(group: i32, format: *const u8, ...) -> i32;

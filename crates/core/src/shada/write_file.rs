@@ -1,5 +1,6 @@
 //! Publish ShaDa using a protected temporary file when merging into an existing file.
 use super::*;
+use crate::paths::path_tail_with_sep;
 #[repr(C)]
 struct Info {
     mode: u64,
@@ -34,7 +35,6 @@ unsafe extern "C" {
     fn modname(fname: *const u8, suffix: *const u8, dot: bool) -> *mut u8;
     fn os_getperm(fname: *const u8) -> i32;
     fn os_isdir(path: *const c_char) -> bool;
-    fn path_tail_with_sep(path: *mut u8) -> *mut u8;
     fn os_mkdir_recurse(
         path: *const c_char,
         mode: i32,

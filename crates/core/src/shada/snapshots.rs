@@ -6,6 +6,7 @@ use crate::{
     hashtab::HashTable,
     input::register::YankRegister,
     maps::{self, Map, Set},
+    os_time::reovim_os_time as os_time,
     value::{DictItem, Value, marks::ExtendedMark, mbyte::Position},
 };
 use core::mem::offset_of;
@@ -51,7 +52,6 @@ unsafe extern "C" {
     fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
     fn bt_quickfix(buffer: Native) -> bool;
     fn bt_terminal(buffer: Native) -> bool;
-    fn os_time() -> u64;
     fn op_global_reg_iter(
         iter: *const c_void,
         name: *mut u8,

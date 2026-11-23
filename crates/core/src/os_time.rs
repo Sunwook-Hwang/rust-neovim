@@ -223,6 +223,6 @@ unsafe extern "C" fn reovim_os_strptime(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_time() -> u64 {
+pub(crate) unsafe extern "C" fn reovim_os_time() -> u64 {
     unsafe { (reovim_clock_settings.seconds)() as u64 }
 }

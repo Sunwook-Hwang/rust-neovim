@@ -1,6 +1,7 @@
 //! Filesystem changes, recursive directory creation, enumeration and canonicalization.
 use super::{Callback, reovim_os_isdir, uv_fs_req_cleanup, with_request};
 use crate::allocation::{xfree, xmalloc, xmemdupz};
+use crate::paths::{full_name_save, is_pathsep, path_tail_with_sep};
 use crate::text::{length, reovim_text_strlcpy};
 use core::{
     ffi::{c_char, c_void},
@@ -91,10 +92,7 @@ unsafe extern "C" {
     fn uv_fs_get_ptr(req: *const c_void) -> *mut c_void;
     fn uv_fs_get_path(req: *const c_void) -> *const u8;
     fn get_past_head(path: *const u8) -> *mut u8;
-    fn path_tail_with_sep(path: *mut u8) -> *mut u8;
-    fn FullName_save(path: *const u8, force: bool) -> *mut u8;
     fn dir_of_file_exists(path: *mut u8) -> bool;
-    fn vim_ispathsep(c: i32) -> bool;
     fn emsg(msg: *const u8) -> bool;
     fn semsg(fmt: *const c_char, ...) -> bool;
 }
@@ -192,7 +190,7 @@ unsafe extern "C" fn reovim_os_mkdir_recurse(
                 return status;
             }
             if !created.is_null() && (*created).is_null() {
-                created.write(FullName_save(dir, false));
+                created.write(full_name_save(dir, false));
             }
         }
         xfree(dir.cast());
@@ -214,7 +212,7 @@ unsafe extern "C" fn reovim_os_file_mkdir(
         }
         let tail = path_tail_with_sep(path);
         let end = tail.add(length(tail));
-        if end > path && vim_ispathsep(i32::from(*end.sub(1))) {
+        if end > path && is_pathsep(i32::from(*end.sub(1))) {
             emsg(no_name);
             return -1;
         }

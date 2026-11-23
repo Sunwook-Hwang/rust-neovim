@@ -1,6 +1,7 @@
 //! Process, option and argument-list initialization.
 use crate::allocation::xfree;
 use crate::garray::GArray;
+use crate::paths::path_tail;
 use core::ffi::{c_char, c_int, c_void};
 
 unsafe extern "C" {
@@ -28,7 +29,6 @@ unsafe extern "C" {
     fn os_exepath(dest: *mut c_char, size: *mut usize) -> c_int;
     fn path_guess_exepath(name: *const c_char, dest: *mut c_char, size: usize);
     fn set_vim_var_string(index: c_int, value: *const u8, len: isize);
-    fn path_tail(path: *const u8) -> *mut u8;
     fn alist_name(entry: *mut u8) -> *mut c_char;
     fn tv_list_alloc(count: isize) -> *mut c_void;
     fn vim_FullName(name: *const c_char, dest: *mut c_char, size: usize, force: bool) -> c_int;

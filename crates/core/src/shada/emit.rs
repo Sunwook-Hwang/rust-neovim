@@ -7,6 +7,7 @@ use crate::{
     garray::ArrayHost,
     hashtab::HashTable,
     maps::{self, Set},
+    os_time::reovim_os_time as os_time,
     value::{
         List as ValueList, Value,
         marks::{ExtendedMark, Mark as EditorMark},
@@ -41,7 +42,6 @@ unsafe extern "C" {
     static mut longVersion: *mut u8;
     static mut no_hlsearch: bool;
     fn set_last_cursor(win: Native);
-    fn os_time() -> u64;
     fn os_get_pid() -> i64;
     fn get_copyID() -> i32;
     fn set_ref_in_ht(ht: *mut HashTable, id: i32, stack: Native) -> bool;

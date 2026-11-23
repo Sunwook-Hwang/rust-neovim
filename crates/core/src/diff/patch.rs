@@ -34,7 +34,6 @@ unsafe extern "C" {
     fn os_chdir(path: *const u8) -> i32;
     fn vim_gettempdir() -> *mut u8;
     fn shorten_fnames(force: i32);
-    fn FullName_save(path: *const u8, force: bool) -> *mut u8;
 }
 
 struct TempFile(*mut u8);
@@ -79,7 +78,7 @@ unsafe fn enter_tempdir() -> Option<Vec<u8>> {
 unsafe fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
     unsafe {
         #[cfg(unix)]
-        let full = FullName_save((*e).arg, false);
+        let full = crate::paths::full_name_save((*e).arg, false);
         #[cfg(unix)]
         let patch = if full.is_null() { (*e).arg } else { full };
         #[cfg(not(unix))]

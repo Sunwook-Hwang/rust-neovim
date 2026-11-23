@@ -6,7 +6,7 @@ use crate::{
     },
     message,
     os_time::reovim_os_delay,
-    paths::reovim_path_wild,
+    paths::{add_pathsep, path_tail, reovim_path_wild},
     text::reovim_text_halve,
 };
 use core::{
@@ -33,10 +33,8 @@ unsafe extern "C" {
     static mut secure: i32;
     static mut cmdline_row: i32;
     static Rows: i32;
-    fn path_tail(name: *const u8) -> *mut u8;
     #[cfg(unix)]
     fn invocation_path_tail(invocation: *const u8, len: *mut usize) -> *const u8;
-    fn add_pathsep(name: *mut u8) -> bool;
     fn rem_backslash(name: *const u8) -> bool;
     fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;
 }

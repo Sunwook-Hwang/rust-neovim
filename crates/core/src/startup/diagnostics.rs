@@ -1,9 +1,9 @@
 //! Startup help, diagnostics, and the Lua local-config entry point.
+use crate::paths::path_tail;
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr;
 
 unsafe extern "C" {
-    fn path_tail(path: *const u8) -> *mut u8;
     fn signal_stop();
     fn fprintf(file: *mut c_void, format: *const u8, ...) -> c_int;
     fn os_exit(status: i32) -> !;
