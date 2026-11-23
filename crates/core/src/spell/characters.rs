@@ -248,15 +248,13 @@ pub(super) unsafe fn encoding(h: &CharacterHost) -> *mut u8 {
         }
     }
 }
-unsafe fn byte_in_string(_h: &CharacterHost, mut p: *mut u8, n: i32) -> bool {
+unsafe fn byte_in_string(_h: &CharacterHost, p: *mut u8, n: i32) -> bool {
+    unsafe extern "C" {
+        fn strchr(text: *const u8, byte: i32) -> *mut u8;
+    }
     unsafe {
-        while *p != 0 {
-            if i32::from(*p) == n {
-                return true;
-            }
-            p = p.add(1);
-        }
-        false
+        let first = *p;
+        first != 0 && (i32::from(first) == n || ((1..=255).contains(&n) && !strchr(p.add(1), n).is_null()))
     }
 }
 unsafe fn clear_table(_h: &CharacterHost, t: *mut Table) {
