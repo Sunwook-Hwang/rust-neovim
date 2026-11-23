@@ -60,9 +60,19 @@ pub struct CommandlineHost {
     pub block_leave: unsafe extern "C" fn(),
     pub message_start: unsafe extern "C" fn(),
     pub breakcheck: unsafe extern "C" fn(),
-    pub error_text: unsafe extern "C" fn(i32) -> *const u8,
     pub debug: unsafe extern "C-unwind" fn(*const u8),
     pub wait_return: unsafe extern "C-unwind" fn(i32),
+}
+fn commandline_error_text(kind: i32) -> *const u8 {
+    match kind {
+        0 => c"E169: Command too recursive".as_ptr().cast(),
+        1 => c"E600: Missing :endtry".as_ptr().cast(),
+        2 => c"E170: Missing :endwhile".as_ptr().cast(),
+        3 => c"E170: Missing :endfor".as_ptr().cast(),
+        4 => c"E171: Missing :endif".as_ptr().cast(),
+        5 => c"End of sourced file".as_ptr().cast(),
+        _ => c"End of function".as_ptr().cast(),
+    }
 }
 unsafe fn clear_lines(lines: *mut GArray, h: &super::lines::LineHost) {
     unsafe {
@@ -121,7 +131,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
         let saved_messages = *ex.messages;
         *ex.messages = &mut private_messages;
         if reovim_do_cmdline_start(n.services) == 0 {
-            (life.error)((h.error_text)(0));
+            (life.error)(commandline_error_text(0));
             reovim_do_errthrow(ptr::null_mut(), ptr::null(), n.exceptions);
             *ex.messages = saved_messages;
             return 0;
@@ -404,7 +414,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                     || (equal(n.function_getter) && (h.func_ended)(real_cookie) == 0))
             {
                 let active = stack.flags[stack.index as usize];
-                (life.error)((h.error_text)(if active & 256 != 0 {
+                (life.error)(commandline_error_text(if active & 256 != 0 {
                     1
                 } else if active & 8 != 0 {
                     2
@@ -465,7 +475,11 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             if (equal(h.source_getter) || equal(n.function_getter))
                 && *exec.nesting < *h.debug_level
             {
-                (h.debug)((h.error_text)(if equal(h.source_getter) { 5 } else { 6 }));
+                (h.debug)(commandline_error_text(if equal(h.source_getter) {
+                    5
+                } else {
+                    6
+                }));
             }
         }
         if flags & 0x10 != 0 {
@@ -536,7 +550,6 @@ crate::foundations::layout!(
         block_leave,
         message_start,
         breakcheck,
-        error_text,
         debug,
         wait_return
     }

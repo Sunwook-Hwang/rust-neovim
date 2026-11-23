@@ -5,7 +5,10 @@ use super::{
     navigation::NavigationHost,
     ranges::{Exarg, RangeHost, read},
 };
-use crate::decoration::ApiError;
+use crate::{
+    api::helpers::api_clear_error, decoration::ApiError, environment::access::os_getenv_noalloc,
+    event::lifecycle::leave::getout, input::os::os_breakcheck, message::msg_putchar,
+};
 use core::{ffi::c_void, ptr};
 #[repr(C)]
 pub struct UiCommandHost {
@@ -32,22 +35,49 @@ pub struct UiCommandHost {
     pub detach: unsafe extern "C" fn(u64, bool, *mut ApiError),
     pub disconnect: unsafe extern "C-unwind" fn(u64, *mut ApiError, bool),
     pub close: unsafe extern "C-unwind" fn(u64, i32, *mut *const u8) -> bool,
-    pub clear_error: unsafe extern "C" fn(*mut ApiError),
     pub hidden_console: unsafe extern "C" fn(),
     pub log_detach: unsafe extern "C" fn(u64),
-    pub exit: unsafe extern "C-unwind" fn(i32) -> !,
     pub error_exit: unsafe extern "C" fn(i64),
     pub lua: unsafe extern "C-unwind" fn(i32, *const u8, usize, *const u8, *mut ApiError),
     pub add_modifiers: unsafe extern "C" fn(*mut u8, *mut c_void, *mut bool) -> usize,
-    pub environment: unsafe extern "C" fn(*const u8) -> *mut u8,
     pub error: unsafe extern "C-unwind" fn(i32, *const u8),
     pub start: unsafe extern "C" fn(),
     pub kind: unsafe extern "C" fn(*const u8),
-    pub putchar: unsafe extern "C" fn(i32),
-    pub tab_title: unsafe extern "C" fn(*mut u8, usize, i32),
     pub outtrans: unsafe extern "C" fn(*const u8, i32, bool) -> i32,
-    pub breakcheck: unsafe extern "C" fn(),
     pub home_replace: unsafe extern "C" fn(*const c_void, *const u8, *mut u8, usize, bool) -> usize,
+}
+unsafe fn write_tab_title(out: *mut u8, size: usize, count: i32) {
+    unsafe {
+        if size == 0 {
+            return;
+        }
+        let mut buf = [0u8; 32];
+        let prefix = b"Tab page ";
+        buf[..prefix.len()].copy_from_slice(prefix);
+        let mut len = prefix.len();
+        let neg = count < 0;
+        let mut mag = count.unsigned_abs();
+        let mut digits = [0u8; 16];
+        let mut dpos = digits.len();
+        loop {
+            dpos -= 1;
+            digits[dpos] = b'0' + (mag % 10) as u8;
+            mag /= 10;
+            if mag == 0 {
+                break;
+            }
+        }
+        if neg {
+            buf[len] = b'-';
+            len += 1;
+        }
+        let dslice = &digits[dpos..];
+        buf[len..len + dslice.len()].copy_from_slice(dslice);
+        len += dslice.len();
+        let n = len.min(size - 1);
+        ptr::copy_nonoverlapping(buf.as_ptr(), out, n);
+        *out.add(n) = 0;
+    }
 }
 unsafe fn id(h: &UiCommandHost, i: usize) -> i32 {
     unsafe { *h.ids.add(i) }
@@ -82,12 +112,12 @@ pub unsafe extern "C-unwind" fn reovim_ex_detach(e: *mut Exarg, host: *const UiC
         }
         let mut error = empty_error();
         (h.detach)(*slot::<u64>(channel, 0, h), true, &mut error);
-        (h.clear_error)(&mut error);
+        api_clear_error((&mut error as *mut ApiError).cast());
         let mut error = empty_error();
         (h.disconnect)(*slot::<u64>(channel, 0, h), &mut error, true);
         if error.kind != -1 {
             (h.error)(0, error.message);
-            (h.clear_error)(&mut error);
+            api_clear_error((&mut error as *mut ApiError).cast());
             return;
         }
         let mut message = ptr::null();
@@ -113,13 +143,13 @@ pub unsafe extern "C-unwind" fn reovim_ex_connect(e: *mut Exarg, host: *const Ui
         (h.connect)(*h.current_ui, (*e).arg, &mut error);
         if error.kind != -1 {
             (h.error)(0, error.message);
-            (h.clear_error)(&mut error);
+            api_clear_error((&mut error as *mut ApiError).cast());
             return;
         }
         reovim_ex_detach(ptr::null_mut(), host);
         if stop {
             *h.exiting = true;
-            (h.exit)(0);
+            getout(0);
         }
     }
 }
@@ -141,7 +171,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_checkhealth(e: *mut Exarg, host: *cons
         if error.kind == -1 {
             return;
         }
-        let runtime = (h.environment)(c"VIMRUNTIME".as_ptr().cast());
+        let runtime = os_getenv_noalloc(c"VIMRUNTIME".as_ptr().cast());
         if runtime.is_null() {
             (h.error)(2, ptr::null());
         } else {
@@ -158,7 +188,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_checkhealth(e: *mut Exarg, host: *cons
             );
         }
         (h.error)(5, error.message);
-        (h.clear_error)(&mut error);
+        api_clear_error((&mut error as *mut ApiError).cast());
     }
 }
 /// # Safety
@@ -172,15 +202,15 @@ pub unsafe extern "C-unwind" fn reovim_ex_lsp(e: *mut Exarg, host: *const UiComm
         if error.kind != -1 {
             (h.error)(6, error.message);
         }
-        (h.clear_error)(&mut error);
+        api_clear_error((&mut error as *mut ApiError).cast());
     }
 }
 /// # Safety
 /// Native error text is static; Exarg retains its borrowed pointer until command error processing.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_ex_nogui(e: *mut Exarg, host: *const UiCommandHost) {
+pub unsafe extern "C" fn reovim_ex_nogui(e: *mut Exarg, _host: *const UiCommandHost) {
     unsafe {
-        (*e).errmsg = ((*(*host).filename).error_text)(16).cast_mut();
+        (*e).errmsg = super::filename::filename_error_text(16).cast_mut();
     }
 }
 /// # Safety
@@ -195,7 +225,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_cquit(e: *mut Exarg, host: *const UiCo
             id(h, 1)
         };
         (h.error_exit)(i64::from(status));
-        (h.exit)(status)
+        getout(status)
     }
 }
 /// # Safety
@@ -220,12 +250,12 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs(host: *const UiCommandHost) {
                 break;
             }
             if *h.message_col > 0 {
-                (h.putchar)(10);
+                msg_putchar(10);
             }
-            (h.tab_title)(file.io, file.io_size, count);
+            write_tab_title(file.io, file.io_size, count);
             count += 1;
             (h.outtrans)(file.io, id(h, 2), false);
-            (h.breakcheck)();
+            os_breakcheck();
             let mut w = if tab == *(*h.range).tab {
                 *(*h.range).first_window
             } else {
@@ -239,22 +269,22 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs(host: *const UiCommandHost) {
                     w = read(w, 5, &*h.range);
                     continue;
                 }
-                (h.putchar)(10);
-                (h.putchar)(i32::from(if w == *(*h.range).window {
+                msg_putchar(10);
+                msg_putchar(i32::from(if w == *(*h.range).window {
                     b'>'
                 } else if w == last {
                     b'#'
                 } else {
                     b' '
                 }));
-                (h.putchar)(32);
+                msg_putchar(32);
                 let b = *slot::<*mut c_void>(w, 5, h);
-                (h.putchar)(i32::from(if ((*h.buffers).changed)(b) {
+                msg_putchar(i32::from(if ((*h.buffers).changed)(b) {
                     b'+'
                 } else {
                     b' '
                 }));
-                (h.putchar)(32);
+                msg_putchar(32);
                 let special = ((*h.buffers).special_name)(b);
                 if !special.is_null() {
                     let special = ((*h.buffers).special_name)(b);
@@ -263,7 +293,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs(host: *const UiCommandHost) {
                     (h.home_replace)(b, *slot::<*mut u8>(b, 6, h), file.io, file.io_size, true);
                 }
                 (h.outtrans)(file.io, 0, false);
-                (h.breakcheck)();
+                os_breakcheck();
                 w = read(w, 5, &*h.range);
             }
             tab = read(tab, 10, &*h.range);
@@ -297,21 +327,15 @@ crate::foundations::layout!(
         detach,
         disconnect,
         close,
-        clear_error,
         hidden_console,
         log_detach,
-        exit,
         error_exit,
         lua,
         add_modifiers,
-        environment,
         error,
         start,
         kind,
-        putchar,
-        tab_title,
         outtrans,
-        breakcheck,
         home_replace
     }
 );

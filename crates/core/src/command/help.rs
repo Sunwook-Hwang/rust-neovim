@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     allocation::{AllocationHost, reovim_xfree, reovim_xmalloc, reovim_xstrdup},
-    decoration::{ApiError, ApiObject},
+    decoration::ApiError,
     garray::{
         ArrayHost, GArray, reovim_ga_append_via_ptr, reovim_ga_clear, reovim_ga_clear_strings,
         reovim_ga_grow, reovim_ga_init, string_len,
@@ -41,57 +41,132 @@ pub struct HelpHost {
     pub columns: *const i32,
     pub height: *const i64,
     pub interrupted: *const bool,
-    pub lua: unsafe extern "C-unwind" fn(i32, *const u8, *mut ApiError) -> ApiObject,
-    pub free_object: unsafe extern "C" fn(ApiObject),
-    pub clear_error: unsafe extern "C" fn(*mut ApiError),
-    pub error: unsafe extern "C-unwind" fn(i32, *const u8, *const u8, *const u8),
-    pub find_tags:
-        unsafe extern "C-unwind" fn(*mut u8, *mut i32, *mut *mut *mut u8, i32, i32, *mut u8) -> i32,
     pub free_wild: unsafe extern "C" fn(i32, *mut *mut u8),
-    pub qsort: unsafe extern "C" fn(
-        *mut c_void,
-        usize,
-        usize,
-        unsafe extern "C" fn(*const c_void, *const c_void) -> i32,
-    ),
     pub compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
     pub case_compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    pub is_help: unsafe extern "C" fn(*mut c_void) -> bool,
     pub open: unsafe extern "C" fn(*const u8, *const u8) -> *mut c_void,
     pub close: unsafe extern "C" fn(*mut c_void) -> i32,
     pub split: unsafe extern "C-unwind" fn(i32, i32) -> i32,
-    pub set_height: unsafe extern "C" fn(i32),
-    pub edit:
-        unsafe extern "C-unwind" fn(i32, *mut u8, *mut u8, *mut u8, i32, i32, *mut c_void) -> i32,
-    pub tag: unsafe extern "C-unwind" fn(*mut u8, i32, i32, i32, bool),
-    pub find_buffer: unsafe extern "C" fn(i32) -> *mut c_void,
-    pub wipe: unsafe extern "C-unwind" fn(*mut c_void, bool),
-    pub close_window: unsafe extern "C-unwind" fn(*mut c_void, bool, bool) -> i32,
     pub set_option: unsafe extern "C-unwind" fn(i32, *const u8, i32, i32),
-    pub check_options: unsafe extern "C" fn(*mut c_void),
-    pub chartab: unsafe extern "C" fn(*mut c_void, bool) -> i32,
-    pub listed: unsafe extern "C-unwind" fn(i32),
     pub pathsep: unsafe extern "C" fn(*mut u8) -> bool,
     pub expand_wildcards:
         unsafe extern "C-unwind" fn(i32, *mut *mut u8, *mut i32, *mut *mut *mut u8, i32) -> i32,
-    pub same_file: unsafe extern "C" fn(*const u8, *const u8, bool, bool) -> i32,
     pub gets: unsafe extern "C" fn(*mut u8, i32, *mut c_void) -> bool,
-    pub character: unsafe extern "C" fn(*const u8, i32) -> *mut u8,
     pub breakcheck: unsafe extern "C" fn(),
-    pub sort_strings: unsafe extern "C" fn(*mut *mut u8, i32),
-    pub puts: unsafe extern "C" fn(*const u8, *mut c_void) -> i32,
-    pub putc: unsafe extern "C" fn(i32, *mut c_void) -> i32,
-    pub duplicate: unsafe extern "C-unwind" fn(*mut u8, usize, *const u8, *const u8, *const u8),
-    pub is_directory: unsafe extern "C" fn(*const u8) -> bool,
-    pub expand_directory: unsafe extern "C-unwind" fn(*mut u8, i32, i32, i32) -> *mut u8,
-    pub in_path: unsafe extern "C-unwind" fn(
-        *mut u8,
-        *const u8,
-        *const u8,
-        i32,
-        unsafe extern "C-unwind" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool,
-        *mut c_void,
-    ) -> i32,
+}
+unsafe fn help_error(kind: i32, a: *const u8, b: *const u8) {
+    use crate::message::FormatArg;
+    unsafe {
+        match kind {
+            0 => {
+                crate::message::reovim_emsg_multiline(
+                    a,
+                    c"lua_error".as_ptr().cast(),
+                    6,
+                    true,
+                    (*crate::host_tables::screen()).messages,
+                );
+            }
+            1 => {
+                crate::message::emsg(c"E349: No identifier under cursor".as_ptr().cast());
+            }
+            2 => {
+                crate::message::semsg_fmt(
+                    c"E661: No '%s' help for %s".as_ptr().cast(),
+                    &[FormatArg::Str(a), FormatArg::Str(b)],
+                );
+            }
+            3 => {
+                crate::message::semsg_fmt(
+                    c"E149: No help for %s".as_ptr().cast(),
+                    &[FormatArg::Str(b)],
+                );
+            }
+            4 => {
+                crate::message::smsg_fmt(
+                    0,
+                    c"Help file \"%s\" not found".as_ptr().cast(),
+                    &[FormatArg::Str(a)],
+                );
+            }
+            5 => {
+                crate::message::emsg(c"E856: Filename too long".as_ptr().cast());
+            }
+            6 => {
+                crate::message::semsg_fmt(
+                    c"E151: No match: %s".as_ptr().cast(),
+                    &[FormatArg::Str(a)],
+                );
+            }
+            7 => {
+                crate::message::semsg_fmt(
+                    c"E152: Cannot open %s for writing".as_ptr().cast(),
+                    &[FormatArg::Str(a)],
+                );
+            }
+            8 => {
+                crate::message::semsg_fmt(
+                    c"E153: Unable to open %s for reading".as_ptr().cast(),
+                    &[FormatArg::Str(a)],
+                );
+            }
+            9 => {
+                crate::message::emsg(a);
+            }
+            _ => {
+                crate::message::semsg_fmt(
+                    c"E150: Not a directory: %s".as_ptr().cast(),
+                    &[FormatArg::Str(a)],
+                );
+            }
+        }
+    }
+}
+unsafe fn find_byte(mut p: *const u8, needle: u8) -> *mut u8 {
+    unsafe {
+        while *p != 0 {
+            if *p == needle {
+                return p.cast_mut();
+            }
+            p = p.add(1);
+        }
+        ptr::null_mut()
+    }
+}
+unsafe fn format_duplicate(
+    out: *mut u8,
+    size: usize,
+    tag: *const u8,
+    dir: *const u8,
+    file: *const u8,
+) {
+    unsafe {
+        if size == 0 {
+            return;
+        }
+        let dst = core::slice::from_raw_parts_mut(out, size);
+        let cap = size - 1;
+        let parts: [&[u8]; 6] = [
+            b"E154: Duplicate tag \"",
+            core::slice::from_raw_parts(tag, string_len(tag)),
+            b"\" in file ",
+            core::slice::from_raw_parts(dir, string_len(dir)),
+            b"/",
+            core::slice::from_raw_parts(file, string_len(file)),
+        ];
+        let mut pos = 0usize;
+        for part in parts {
+            let take = part.len().min(cap - pos);
+            dst[pos..pos + take].copy_from_slice(&part[..take]);
+            pos += take;
+        }
+        dst[pos] = 0;
+    }
+}
+unsafe fn is_help_buffer(b: *mut c_void) -> bool {
+    unsafe {
+        crate::storage::buffer::reovim_buffer_type(b, 0, crate::host_tables::storage_buffer())
+    }
 }
 unsafe fn allocation(h: &HelpHost) -> *const AllocationHost {
     unsafe { (*(*(*h.range).lookup).arguments).allocation }
@@ -205,27 +280,27 @@ pub unsafe extern "C-unwind" fn reovim_help_find_tags(
             kind: -1,
             message: ptr::null_mut(),
         };
-        let result = (h.lua)(1, arg, &mut error);
+        let result = retired::help_lua(1, arg, &mut error);
         if error.kind != -1 {
-            (h.error)(0, error.message, ptr::null(), ptr::null());
-            (h.clear_error)(&mut error);
+            help_error(0, error.message, ptr::null());
+            crate::api::incoming::reovim_api_direct_api_clear_error(&mut error);
             return 0;
         }
-        (h.clear_error)(&mut error);
+        crate::api::incoming::reovim_api_direct_api_clear_error(&mut error);
         assert_eq!(result.kind, 4);
         crate::text::reovim_text_strlcpy(h.io, result.data.string.data, h.io_size);
-        (h.free_object)(result);
+        crate::api::incoming::reovim_api_direct_api_free_object(result);
         *matches = ptr::null_mut();
         *count = 0;
         let flags = id(h, 0) | if keep { id(h, 1) } else { 0 };
-        if (h.find_tags)(h.io, count, matches, flags, i32::MAX, ptr::null_mut()) == 1 && *count > 0
+        if retired::find_tags(h.io, count, matches, flags, i32::MAX, ptr::null_mut()) == 1
+            && *count > 0
         {
-            (h.qsort)(
-                (*matches).cast(),
-                *count as usize,
-                mem::size_of::<*mut u8>(),
-                reovim_help_compare,
-            );
+            let slice = core::slice::from_raw_parts_mut(*matches, *count as usize);
+            slice.sort_unstable_by(|a, b| {
+                reovim_help_compare((a as *const *mut u8).cast(), (b as *const *mut u8).cast())
+                    .cmp(&0)
+            });
             while *count > id(h, 2) {
                 *count -= 1;
                 reovim_xfree((*(*matches).add(*count as usize)).cast(), allocation(h));
@@ -301,8 +376,12 @@ pub unsafe extern "C-unwind" fn reovim_help_prepare_buffer(host: *const HelpHost
         let keyword = c"!-~,^*,^|,^\",192-255".as_ptr().cast();
         if (h.compare)(field(buffer(h), 9, h), keyword) != 0 {
             (h.set_option)(id(h, 4), keyword, id(h, 6), 0);
-            (h.check_options)(buffer(h));
-            (h.chartab)(buffer(h), false);
+            crate::options::reovim_check_buf_options(buffer(h), crate::host_tables::option());
+            crate::value::expression::text::reovim_buf_init_chartab(
+                (*(*crate::host_tables::screen()).messages).text,
+                buffer(h),
+                false,
+            );
         }
         (h.set_option)(id(h, 5), c"manual".as_ptr().cast(), id(h, 6), 0);
         *slot::<i64>(buffer(h), 10, h) = 8;
@@ -312,25 +391,24 @@ pub unsafe extern "C-unwind" fn reovim_help_prepare_buffer(host: *const HelpHost
         for index in 14..=22 {
             *slot::<i32>(window(h), index, h) = 0;
         }
-        (h.listed)(0);
+        crate::value::window::frame::direct::set_buflisted(0);
     }
 }
 /// # Safety
 /// API objects and errors returned by the Lua service are freed in original order.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_help_local_additions(host: *const HelpHost) {
+pub unsafe extern "C-unwind" fn reovim_help_local_additions(_host: *const HelpHost) {
     unsafe {
-        let h = &*host;
         let mut error = ApiError {
             kind: -1,
             message: ptr::null_mut(),
         };
-        let result = (h.lua)(2, ptr::null(), &mut error);
+        let result = retired::help_lua(2, ptr::null(), &mut error);
         if error.kind != -1 {
-            (h.error)(0, error.message, ptr::null(), ptr::null());
+            help_error(0, error.message, ptr::null());
         }
-        (h.free_object)(result);
-        (h.clear_error)(&mut error);
+        crate::api::incoming::reovim_api_direct_api_free_object(result);
+        crate::api::incoming::reovim_api_direct_api_clear_error(&mut error);
     }
 }
 /// # Safety
@@ -341,8 +419,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_helpclose(e: *mut Exarg, host: *const 
         let h = &*host;
         let mut w = *(*h.range).first_window;
         while !w.is_null() {
-            if (h.is_help)(field(w, 0, h)) {
-                (h.close_window)(w, false, (*e).forceit != 0);
+            if is_help_buffer(field(w, 0, h)) {
+                crate::value::window::frame::direct::win_close(w, false, (*e).forceit != 0);
                 return;
             }
             w = super::ranges::read(w, 5, &*h.range);
@@ -393,15 +471,15 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg, host: *const HelpH
                 kind: -1,
                 message: ptr::null_mut(),
             };
-            let result = (h.lua)(0, ptr::null(), &mut error);
+            let result = retired::help_lua(0, ptr::null(), &mut error);
             if error.kind == -1 && result.kind == 4 && result.data.string.size > 0 {
                 owned = reovim_xstrdup(result.data.string.data, allocation(h));
                 arg = owned;
             }
-            (h.free_object)(result);
-            (h.clear_error)(&mut error);
+            crate::api::incoming::reovim_api_direct_api_free_object(result);
+            crate::api::incoming::reovim_api_direct_api_clear_error(&mut error);
             if owned.is_null() {
-                (h.error)(1, ptr::null(), ptr::null(), ptr::null());
+                help_error(1, ptr::null(), ptr::null());
                 return;
             }
         }
@@ -427,7 +505,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg, host: *const HelpH
             }
         }
         if i >= count || n == 0 {
-            (h.error)(if lang.is_null() { 3 } else { 2 }, lang, arg, ptr::null());
+            help_error(if lang.is_null() { 3 } else { 2 }, lang, arg);
             if n != 0 {
                 (h.free_wild)(count, matches);
             }
@@ -439,12 +517,12 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg, host: *const HelpH
         let mut empty = 0;
         let mut alt = 0;
         let mut proceed = true;
-        if !(h.is_help)(field(window(h), 0, h)) || *h.modifier_tab != 0 {
+        if !is_help_buffer(field(window(h), 0, h)) || *h.modifier_tab != 0 {
             let mut target = ptr::null_mut();
             if *h.modifier_tab == 0 {
                 let mut w = *(*h.range).first_window;
                 while !w.is_null() {
-                    if (h.is_help)(field(w, 0, h))
+                    if is_help_buffer(field(w, 0, h))
                         && !field::<bool>(w, 1, h)
                         && field::<bool>(w, 2, h)
                     {
@@ -459,7 +537,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg, host: *const HelpH
             } else {
                 let fd = (h.open)(*h.helpfile, c"rb".as_ptr().cast());
                 if fd.is_null() {
-                    (h.error)(4, *h.helpfile, ptr::null(), ptr::null());
+                    help_error(4, *h.helpfile, ptr::null());
                     proceed = false;
                 } else {
                     (h.close)(fd);
@@ -478,10 +556,13 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg, host: *const HelpH
                         proceed = false;
                     } else {
                         if i64::from(field::<i32>(window(h), 5, h)) < *h.height {
-                            (h.set_height)(*h.height as i32);
+                            crate::value::window::control::reovim_win_setheight(
+                                *h.height as i32,
+                                crate::host_tables::window_control(),
+                            );
                         }
                         alt = super::ranges::read(buffer(h), 3, &*h.range);
-                        (h.edit)(
+                        crate::command::file_edit::reovim_do_ecmd(
                             0,
                             ptr::null_mut(),
                             ptr::null_mut(),
@@ -489,6 +570,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg, host: *const HelpH
                             id(h, 10),
                             id(h, 11),
                             ptr::null_mut(),
+                            crate::host_tables::file_edit(),
                         );
                         if *h.modifier_flags & id(h, 12) == 0 {
                             *slot::<i32>(window(h), 6, h) = alt;
@@ -501,11 +583,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg, host: *const HelpH
         if proceed {
             *h.restart = 0;
             *h.key_typed = old_key;
-            (h.tag)(tag, id(h, 13), 1, 0, true);
+            retired::do_tag(tag, id(h, 13), 1, 0, true);
             if empty != 0 && super::ranges::read::<i32>(buffer(h), 3, &*h.range) != empty {
-                let b = (h.find_buffer)(empty);
+                let b = crate::value::window::frame::direct::buflist_findnr(empty);
                 if !b.is_null() && field::<i32>(b, 3, h) == 0 {
-                    (h.wipe)(b, true);
+                    crate::value::window::reovim_wipe_buffer(b, true, crate::host_tables::window());
                 }
             }
             if alt != 0
@@ -556,7 +638,7 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
                 >= h.path_size
             || crate::text::reovim_text_strlcat(h.name, extension, h.path_size) >= h.path_size
         {
-            (h.error)(5, ptr::null(), ptr::null(), ptr::null());
+            help_error(5, ptr::null(), ptr::null());
             return;
         }
         let mut patterns = [h.name];
@@ -566,7 +648,7 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
             (h.expand_wildcards)(1, patterns.as_mut_ptr(), &mut count, &mut files, id(h, 14));
         if result == 0 || count == 0 {
             if !*h.interrupted {
-                (h.error)(6, h.name, ptr::null(), ptr::null());
+                help_error(6, h.name, ptr::null());
             }
             if result != 0 {
                 (h.free_wild)(count, files);
@@ -577,20 +659,23 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
         if !(h.pathsep)(h.name)
             || crate::text::reovim_text_strlcat(h.name, tagfile, h.path_size) >= h.path_size
         {
-            (h.error)(5, ptr::null(), ptr::null(), ptr::null());
+            help_error(5, ptr::null(), ptr::null());
             return;
         }
         let tags = (h.open)(h.name, c"w".as_ptr().cast());
         if tags.is_null() {
             if !ignore {
-                (h.error)(7, h.name, ptr::null(), ptr::null());
+                help_error(7, h.name, ptr::null());
             }
             (h.free_wild)(count, files);
             return;
         }
         let mut ga: GArray = mem::zeroed();
         reovim_ga_init(h.array, &mut ga, mem::size_of::<*mut u8>() as i32, 100);
-        if add || (h.same_file)(c"$VIMRUNTIME/doc".as_ptr().cast(), dir, false, true) == id(h, 15) {
+        if add
+            || retired::path_full_compare(c"$VIMRUNTIME/doc".as_ptr().cast(), dir, false, true)
+                == id(h, 15)
+        {
             let s = reovim_xmalloc(18 + string_len(tagfile), allocation(h)).cast::<u8>();
             concatenate(
                 s,
@@ -609,7 +694,7 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
             let file = *files.add(index as usize);
             let input = (h.open)(file, c"r".as_ptr().cast());
             if input.is_null() {
-                (h.error)(8, file, ptr::null(), ptr::null());
+                help_error(8, file, ptr::null());
                 continue;
             }
             let filename = file.add(dirlen + 1);
@@ -621,7 +706,7 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
                     }
                     example = false;
                 }
-                let mut start = (h.character)(h.io, i32::from(b'*'));
+                let mut start = find_byte(h.io, b'*');
                 while !start.is_null() {
                     let mut end = start.add(1);
                     while *end != 0 && *end != b'*' {
@@ -648,7 +733,7 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
                             let s = reovim_xmalloc(bytes, allocation(h)).cast::<u8>();
                             append_tag(h, &mut ga, s);
                             concatenate(s, &[start, c"\t".as_ptr().cast(), filename]);
-                            end = (h.character)(end.add(1), i32::from(b'*'));
+                            end = find_byte(end.add(1), b'*');
                         }
                     }
                     start = end;
@@ -672,21 +757,21 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
         }
         (h.free_wild)(count, files);
         if !*h.interrupted && !ga.data.is_null() {
-            (h.sort_strings)(ga.data.cast(), ga.len);
+            crate::text::reovim_sort_strings(ga.data.cast(), ga.len);
             for i in 1..ga.len {
                 let mut a = *ga.data.cast::<*mut u8>().add(i as usize - 1);
                 let mut b = *ga.data.cast::<*mut u8>().add(i as usize);
                 while *a == *b {
                     if *b == b'\t' {
                         *b = 0;
-                        (h.duplicate)(
+                        format_duplicate(
                             h.name,
                             h.path_size,
                             *ga.data.cast::<*mut u8>().add(i as usize),
                             dir,
                             b.add(1),
                         );
-                        (h.error)(9, h.name, ptr::null(), ptr::null());
+                        help_error(9, h.name, ptr::null());
                         *b = b'\t';
                         break;
                     }
@@ -699,15 +784,15 @@ pub unsafe extern "C-unwind" fn reovim_helptags_one(
                 let help = b"help-tags\t";
                 let special = (0..help.len()).all(|k| *s.add(k) == help[k]);
                 if special {
-                    (h.puts)(s, tags);
+                    fprintf(tags, c"%s".as_ptr().cast(), s);
                 } else {
                     fprintf(tags, c"%s\t/*".as_ptr().cast(), s);
                     let mut p = s;
                     while *p != b'\t' {
                         if *p == b'\\' || *p == b'/' {
-                            (h.putc)(i32::from(b'\\'), tags);
+                            fprintf(tags, c"%c".as_ptr().cast(), i32::from(b'\\'));
                         }
-                        (h.putc)(i32::from(*p as i8), tags);
+                        fprintf(tags, c"%c".as_ptr().cast(), i32::from(*p as i8));
                         p = p.add(1);
                     }
                     fprintf(tags, c"*\n".as_ptr().cast());
@@ -734,7 +819,7 @@ pub unsafe extern "C-unwind" fn reovim_helptags_directory(
             || crate::text::reovim_text_strlcat(h.name, c"**".as_ptr().cast(), h.path_size)
                 >= h.path_size
         {
-            (h.error)(5, ptr::null(), ptr::null(), ptr::null());
+            help_error(5, ptr::null(), ptr::null());
             return;
         }
         let mut patterns = [h.name];
@@ -743,7 +828,7 @@ pub unsafe extern "C-unwind" fn reovim_helptags_directory(
         if (h.expand_wildcards)(1, patterns.as_mut_ptr(), &mut count, &mut files, id(h, 14)) == 0
             || count == 0
         {
-            (h.error)(6, h.name, ptr::null(), ptr::null());
+            help_error(6, h.name, ptr::null());
             return;
         }
         let mut ga: GArray = mem::zeroed();
@@ -853,7 +938,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_helptags(e: *mut Exarg, host: *const H
                 }
             }
             let mut pair = (host, add);
-            (h.in_path)(
+            retired::do_in_path(
                 *h.runtime,
                 c"".as_ptr().cast(),
                 c"doc".as_ptr().cast(),
@@ -862,9 +947,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_helptags(e: *mut Exarg, host: *const H
                 (&raw mut pair).cast(),
             );
         } else {
-            let dir = (h.expand_directory)((*e).arg, id(h, 17), id(h, 18), id(h, 19));
-            if dir.is_null() || !(h.is_directory)(dir) {
-                (h.error)(10, (*e).arg, ptr::null(), ptr::null());
+            let dir = retired::help_expand_directory((*e).arg, id(h, 17), id(h, 18), id(h, 19));
+            if dir.is_null() || !crate::filesystem::os_isdir(dir) {
+                help_error(10, (*e).arg, ptr::null());
             } else {
                 reovim_helptags_directory(dir, add, false, host);
             }
@@ -898,41 +983,16 @@ crate::foundations::layout!(
         columns,
         height,
         interrupted,
-        lua,
-        free_object,
-        clear_error,
-        error,
-        find_tags,
         free_wild,
-        qsort,
         compare,
         case_compare,
-        is_help,
         open,
         close,
         split,
-        set_height,
-        edit,
-        tag,
-        find_buffer,
-        wipe,
-        close_window,
         set_option,
-        check_options,
-        chartab,
-        listed,
         pathsep,
         expand_wildcards,
-        same_file,
         gets,
-        character,
-        breakcheck,
-        sort_strings,
-        puts,
-        putc,
-        duplicate,
-        is_directory,
-        expand_directory,
-        in_path
+        breakcheck
     }
 );

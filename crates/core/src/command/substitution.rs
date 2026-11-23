@@ -35,14 +35,68 @@ pub struct SubstitutionHost {
     pub shell_quote: *const *mut u8,
     pub shell_redir: *const *mut u8,
     pub unix: bool,
-    pub character_length: unsafe extern "C" fn(*mut u8) -> i32,
     pub identifier: unsafe extern "C" fn(i32) -> bool,
-    pub regexp: unsafe extern "C" fn(*mut u8, i32, i32) -> *mut u8,
     pub rem_backslash: unsafe extern "C" fn(*const u8) -> bool,
     pub invocation: unsafe extern "C" fn(*mut u8, *mut usize) -> *mut u8,
-    pub error: unsafe extern "C-unwind" fn(i32),
-    pub format: unsafe extern "C" fn(*mut u8, usize, *const u8, *const u8),
-    pub format_redir: unsafe extern "C" fn(*mut u8, usize, *const u8, *const u8),
+}
+unsafe fn format_percent_s(out: *mut u8, size: usize, fmt: *const u8, value: *const u8) {
+    unsafe {
+        if size == 0 {
+            return;
+        }
+        let max = size - 1;
+        let mut written = 0usize;
+        let mut p = fmt;
+        let mut replaced = false;
+        while *p != 0 && written < max {
+            if *p == b'%' && *p.add(1) == b'%' {
+                *out.add(written) = b'%';
+                written += 1;
+                p = p.add(2);
+            } else if !replaced && *p == b'%' && *p.add(1) == b's' {
+                let mut v = value;
+                while *v != 0 && written < max {
+                    *out.add(written) = *v;
+                    written += 1;
+                    v = v.add(1);
+                }
+                replaced = true;
+                p = p.add(2);
+            } else {
+                *out.add(written) = *p;
+                written += 1;
+                p = p.add(1);
+            }
+        }
+        *out.add(written) = 0;
+    }
+}
+unsafe fn format_redir_pair(out: *mut u8, size: usize, opt: *const u8, name: *const u8) {
+    unsafe {
+        if size == 0 {
+            return;
+        }
+        let max = size - 1;
+        let mut written = 0usize;
+        let push_byte = |b: u8, w: &mut usize| {
+            if *w < max {
+                *out.add(*w) = b;
+                *w += 1;
+            }
+        };
+        let push_cstr = |mut s: *const u8, w: &mut usize| {
+            while *s != 0 && *w < max {
+                *out.add(*w) = *s;
+                *w += 1;
+                s = s.add(1);
+            }
+        };
+        push_byte(b' ', &mut written);
+        push_cstr(opt, &mut written);
+        push_byte(b' ', &mut written);
+        push_cstr(name, &mut written);
+        *out.add(written) = 0;
+    }
 }
 unsafe fn allocation(h: &SubstitutionHost) -> *const AllocationHost {
     unsafe { (*(*(*h.range).lookup).arguments).allocation }
@@ -173,13 +227,20 @@ pub unsafe extern "C" fn reovim_sub_flags(
 /// # Safety
 /// Delimiter follows Native ctype input requirements (unsigned byte or EOF).
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_sub_delimiter(c: i32, host: *const SubstitutionHost) -> i32 {
+pub unsafe extern "C-unwind" fn reovim_sub_delimiter(
+    c: i32,
+    _host: *const SubstitutionHost,
+) -> i32 {
     unsafe {
         unsafe extern "C" {
             fn isalpha(c: i32) -> i32;
         }
         if isalpha(c) != 0 {
-            ((*host).error)(0);
+            crate::message::emsg(
+                c"E146: Regular expressions can't be delimited by letters"
+                    .as_ptr()
+                    .cast(),
+            );
             0
         } else {
             1
@@ -192,10 +253,9 @@ pub unsafe extern "C-unwind" fn reovim_sub_delimiter(c: i32, host: *const Substi
 pub unsafe extern "C" fn reovim_sub_skip(
     mut p: *mut u8,
     delimiter: i32,
-    host: *const SubstitutionHost,
+    _host: *const SubstitutionHost,
 ) -> *mut u8 {
     unsafe {
-        let h = &*host;
         while *p != 0 {
             if i32::from(*p as i8) == delimiter {
                 *p = 0;
@@ -204,7 +264,7 @@ pub unsafe extern "C" fn reovim_sub_skip(
             if *p == b'\\' && *p.add(1) != 0 {
                 p = p.add(1);
             }
-            p = p.add((h.character_length)(p) as usize);
+            p = p.add(crate::grapheme::utfc_ptr2len(p) as usize);
         }
         p
     }
@@ -234,7 +294,15 @@ pub unsafe extern "C" fn reovim_vimgrep_pattern(
                 *subject = p.add(1);
             }
             let c = i32::from(*p);
-            p = (h.regexp)(p.add(1), c, 1);
+            p = crate::regex::reovim_skip_regexp_ex(
+                p.add(1),
+                c,
+                1,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                crate::host_tables::regex(),
+            );
             if i32::from(*p as i8) != c {
                 return ptr::null_mut();
             }
@@ -292,10 +360,9 @@ pub unsafe extern "C" fn reovim_filter_append_redir(
     len: usize,
     opt: *const u8,
     name: *const u8,
-    host: *const SubstitutionHost,
+    _host: *const SubstitutionHost,
 ) {
     unsafe {
-        let h = &*host;
         let end = string_len(buf);
         let mut p = opt;
         let mut found = false;
@@ -314,9 +381,9 @@ pub unsafe extern "C" fn reovim_filter_append_redir(
         }
         if found {
             *buf.add(end) = b' ';
-            (h.format)(buf.add(end + 1), len.wrapping_sub(end + 1), opt, name);
+            format_percent_s(buf.add(end + 1), len.wrapping_sub(end + 1), opt, name);
         } else {
-            (h.format_redir)(buf.add(end), len.wrapping_sub(end), opt, name);
+            format_redir_pair(buf.add(end), len.wrapping_sub(end), opt, name);
         }
     }
 }
@@ -347,7 +414,7 @@ pub unsafe extern "C" fn reovim_filter_free_previous(host: *const SubstitutionHo
 pub unsafe extern "C-unwind" fn reovim_filter_has_previous(host: *const SubstitutionHost) -> i32 {
     unsafe {
         if (*(*host).previous).is_null() {
-            ((*host).error)(1);
+            crate::message::emsg(c"E34: No previous command".as_ptr().cast());
             0
         } else {
             1
@@ -407,7 +474,7 @@ pub unsafe extern "C" fn reovim_filter_command(
             }
         } else if h.unix {
             if !input.is_null() || !output.is_null() {
-                (h.format)(
+                format_percent_s(
                     buf,
                     len,
                     if fish {
@@ -486,13 +553,8 @@ crate::foundations::layout!(
         shell_quote,
         shell_redir,
         unix,
-        character_length,
         identifier,
-        regexp,
         rem_backslash,
-        invocation,
-        error,
-        format,
-        format_redir
+        invocation
     }
 );

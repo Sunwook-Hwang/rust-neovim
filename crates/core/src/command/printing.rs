@@ -44,49 +44,20 @@ pub struct PrintingHost {
     pub visual: *mut Position,
     pub locale_sort: *const bool,
     pub ignore_case_sort: *const bool,
-    pub save: unsafe extern "C-unwind" fn(i32, i32) -> i32,
-    pub filtered: unsafe extern "C" fn(*const u8) -> bool,
-    pub start: unsafe extern "C" fn(),
-    pub kind: unsafe extern "C" fn(*const u8),
-    pub putchar: unsafe extern "C" fn(i32),
-    pub line: unsafe extern "C" fn(i32) -> *mut u8,
-    pub line_length: unsafe extern "C" fn(i32) -> i32,
-    pub number_width: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub format_number: unsafe extern "C" fn(*mut u8, usize, i32, i32),
-    pub puts: unsafe extern "C" fn(*const u8, i32, bool),
-    pub print: unsafe extern "C" fn(*const u8, bool),
     pub cursor_line: unsafe extern "C" fn() -> *mut u8,
     pub line_width: unsafe extern "C" fn(*mut u8) -> i32,
-    pub character: unsafe extern "C" fn(*const u8, i32) -> *mut u8,
-    pub messaging: unsafe extern "C" fn() -> bool,
-    pub sub_prefix: unsafe extern "C" fn(*mut u8),
-    pub format_subs: unsafe extern "C" fn(*mut u8, usize, bool, i64, i64),
-    pub message: unsafe extern "C" fn(*const u8, i32) -> bool,
-    pub keep: unsafe extern "C" fn(*const u8, i32),
-    pub error: unsafe extern "C" fn(i32),
     pub indent: unsafe extern "C" fn() -> i32,
     pub set_indent: unsafe extern "C" fn(i32, i32) -> bool,
-    pub changed_lines: unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32, bool),
-    pub append: unsafe extern "C" fn(i32, *mut u8, i32, bool) -> i32,
-    pub appended_mark: unsafe extern "C" fn(i32, i32),
     pub check_position: unsafe extern "C" fn(*mut c_void, *mut Position),
-    pub more: unsafe extern "C" fn(i32),
-    pub first_marked: unsafe extern "C" fn() -> i32,
     pub check_cursor: unsafe extern "C" fn(*mut c_void),
     pub changed_above: unsafe extern "C" fn(),
     pub variable: unsafe extern "C" fn(i32) -> *mut u8,
-    pub set_variable: unsafe extern "C" fn(i32, *const u8, isize),
     pub append_indent: *mut i32,
     pub indent_line: unsafe extern "C" fn(i32) -> i32,
-    pub delete_line: unsafe extern "C" fn(i32) -> i32,
-    pub deleted_mark: unsafe extern "C" fn(i32, i32),
     pub check_cursor_line: unsafe extern "C" fn(*mut c_void),
     pub append_command: unsafe extern "C-unwind" fn(*mut Exarg),
-    pub may_print: unsafe extern "C-unwind" fn(*mut Exarg),
-    pub magic: unsafe extern "C" fn() -> bool,
     pub save_pattern: unsafe extern "C" fn(i32, *mut u8, usize, i32),
     pub history: unsafe extern "C" fn(i32, *const u8, usize, bool, i32),
-    pub format_swap: unsafe extern "C" fn(*mut u8, usize, *const u8, i64) -> usize,
 }
 unsafe fn id(h: &PrintingHost, i: usize) -> i32 {
     unsafe { *h.ids.add(i) }
@@ -120,17 +91,22 @@ pub unsafe extern "C-unwind" fn reovim_print_line_body(
 ) {
     unsafe {
         let h = &*host;
+        let msg_host = (*crate::host_tables::ui()).messages;
         let mut text = [0u8; 30];
         if field::<i32>(window(h), 0, h) != 0 || number {
-            (h.format_number)(
-                text.as_mut_ptr(),
-                text.len(),
-                (h.number_width)(window(h)),
-                line,
-            );
-            (h.puts)(text.as_ptr(), id(h, 7), false);
+            let width = crate::screen::reovim_number_width(window(h), crate::host_tables::screen())
+                .max(0) as usize;
+            let formatted = format!("{line:>width$} ");
+            let n = formatted.len().min(text.len() - 1);
+            text[..n].copy_from_slice(&formatted.as_bytes()[..n]);
+            text[n] = 0;
+            crate::message::reovim_msg_puts_hl(text.as_ptr(), id(h, 7), false, msg_host);
         }
-        (h.print)((h.line)(line), list);
+        crate::message::reovim_msg_prt_line(
+            crate::storage::memline::reovim_ml_get(line, crate::host_tables::memline()),
+            list,
+            msg_host,
+        );
     }
 }
 /// # Safety
@@ -145,22 +121,26 @@ pub unsafe extern "C-unwind" fn reovim_print_line(
 ) {
     unsafe {
         let h = &*host;
+        let msg_host = (*crate::host_tables::ui()).messages;
         let saved = *h.silent;
-        if (h.filtered)((h.line)(line)) {
+        if crate::message::reovim_message_filtered(
+            crate::storage::memline::reovim_ml_get(line, crate::host_tables::memline()),
+            msg_host,
+        ) {
             return;
         }
         *h.silent = false;
         *h.info = true;
         if (*h.busy == 0 || *h.need_kind) && first {
-            (h.start)();
-            (h.kind)(c"list_cmd".as_ptr().cast());
+            crate::message::reovim_msg_start(msg_host);
+            crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast(), msg_host);
             *h.need_kind = false;
         } else if !saved {
-            (h.putchar)(i32::from(b'\n'));
+            crate::message::msg_putchar(i32::from(b'\n'));
         }
         reovim_print_line_body(line, number, list, host);
         if saved {
-            (h.putchar)(i32::from(b'\n'));
+            crate::message::msg_putchar(i32::from(b'\n'));
             *h.silent = saved;
         }
         *h.info = false;
@@ -188,7 +168,9 @@ pub unsafe extern "C-unwind" fn reovim_align_line_length(
         *last = 0;
         let len = (h.line_width)(line);
         if !has_tab.is_null() {
-            *has_tab = i32::from(!(h.character)(first, i32::from(b'\t')).is_null());
+            *has_tab = i32::from(
+                !crate::text_unicode::reovim_text_strchr(first, i32::from(b'\t')).is_null(),
+            );
         }
         *last = saved;
         len
@@ -203,30 +185,33 @@ pub unsafe extern "C-unwind" fn reovim_sub_message(
 ) -> bool {
     unsafe {
         let h = &*host;
+        let msg_host = (*crate::host_tables::ui()).messages;
         if ((i64::from(*h.substitutions) > *h.report
             && (*h.key_typed || *h.sub_lines > 1 || *h.report < 1))
             || count_only)
-            && (h.messaging)()
+            && crate::message::reovim_messaging(msg_host)
         {
-            if *h.interrupted {
-                (h.sub_prefix)(h.message_buffer);
+            let subs = i64::from(*h.substitutions);
+            let lines = i64::from(*h.sub_lines);
+            let noun = if count_only {
+                if subs == 1 { "match" } else { "matches" }
+            } else if subs == 1 {
+                "substitution"
             } else {
-                *h.message_buffer = 0;
-            }
-            (h.format_subs)(
-                h.message_buffer,
-                h.message_capacity,
-                count_only,
-                i64::from(*h.substitutions),
-                i64::from(*h.sub_lines),
-            );
-            if (h.message)(h.message_buffer, 0) {
-                (h.keep)(h.message_buffer, 0);
+                "substitutions"
+            };
+            let line_word = if lines == 1 { "line" } else { "lines" };
+            let prefix = if *h.interrupted { "(Interrupted) " } else { "" };
+            let formatted = format!("{prefix}{subs} {noun} on {lines} {line_word}");
+            let dst = core::slice::from_raw_parts_mut(h.message_buffer, h.message_capacity);
+            crate::message::copy_fixed_message(dst, formatted.as_bytes());
+            if crate::message::reovim_msg(h.message_buffer, 0, msg_host) {
+                crate::message::reovim_set_keep_msg(h.message_buffer, 0, msg_host);
             }
             return true;
         }
         if *h.interrupted {
-            (h.error)(0);
+            crate::message::emsg(c"Interrupted".as_ptr().cast());
             return true;
         }
         false
@@ -266,7 +251,12 @@ pub unsafe extern "C-unwind" fn reovim_ex_align(e: *mut Exarg, host: *const Prin
                 width = 80;
             }
         }
-        if (h.save)((*e).line1 - 1, (*e).line2 + 1) == 0 {
+        if crate::storage::undo::reovim_undo_save_current(
+            (*e).line1 - 1,
+            (*e).line2 + 1,
+            (*crate::host_tables::storage_change()).undo,
+        ) == 0
+        {
             return;
         }
         (*position(h)).line = (*e).line1;
@@ -314,7 +304,14 @@ pub unsafe extern "C-unwind" fn reovim_ex_align(e: *mut Exarg, host: *const Prin
             (h.set_indent)(new_indent.max(0), 0);
             (*position(h)).line += 1;
         }
-        (h.changed_lines)(buffer(h), (*e).line1, 0, (*e).line2 + 1, 0, true);
+        crate::storage::change::views::changed_lines(
+            buffer(h),
+            (*e).line1,
+            0,
+            (*e).line2 + 1,
+            0,
+            true,
+        );
         *position(h) = saved;
         ((*h.operations).begin)(id(h, 6));
     }
@@ -337,15 +334,22 @@ pub unsafe extern "C-unwind" fn reovim_ex_copy(
             (*slot::<Position>(buffer(h), 6, h)).col = 0;
             (*slot::<Position>(buffer(h), 5, h)).col = 0;
         }
-        if (h.save)(destination, destination + 1) == 0 {
+        let change = crate::host_tables::storage_change();
+        if crate::storage::undo::reovim_undo_save_current(
+            destination,
+            destination + 1,
+            (*change).undo,
+        ) == 0
+        {
             return;
         }
+        let ml = crate::host_tables::memline();
         (*position(h)).line = destination;
         while first <= last {
-            let line = (h.line)(first);
-            let len = (h.line_length)(first);
+            let line = crate::storage::memline::reovim_ml_get(first, ml);
+            let len = crate::storage::memline::reovim_ml_length(first, ml);
             let copy = reovim_xstrnsave(line, len as usize, allocation(h));
-            (h.append)((*position(h)).line, copy, 0, false);
+            crate::storage::memline::reovim_ml_append_current((*position(h)).line, copy, 0, 0, ml);
             reovim_xfree(copy.cast(), allocation(h));
             if first == destination {
                 first = (*position(h)).line;
@@ -359,11 +363,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_copy(
             }
             (*position(h)).line += 1;
         }
-        (h.appended_mark)(destination, count);
+        crate::storage::change::reovim_change_line_marks(destination, count, false, change);
         if *h.visual_active {
             (h.check_position)(buffer(h), h.visual);
         }
-        (h.more)(count);
+        crate::message::reovim_msgmore(count, (*crate::host_tables::ui()).messages);
     }
 }
 /// # Safety
@@ -405,12 +409,13 @@ pub unsafe extern "C-unwind" fn reovim_global_execute(cmd: *mut u8, host: *const
         *h.need_begin = 0;
         *h.busy = 1;
         let old_count = super::ranges::lines(&*h.range);
+        let ml = crate::host_tables::memline();
         loop {
             // Native polling/command callbacks can mutate the shared interrupt flag.
             if *h.interrupted {
                 break;
             }
-            let line = (h.first_marked)();
+            let line = crate::storage::memline::reovim_ml_first_marked(ml);
             if line == 0 || *h.busy != 1 {
                 break;
             }
@@ -428,7 +433,10 @@ pub unsafe extern "C-unwind" fn reovim_global_execute(cmd: *mut u8, host: *const
             *h.did_out = false;
         }
         if !reovim_sub_message(false, host) && buffer(h) == original {
-            (h.more)(super::ranges::lines(&*h.range) - old_count);
+            crate::message::reovim_msgmore(
+                super::ranges::lines(&*h.range) - old_count,
+                (*crate::host_tables::ui()).messages,
+            );
         }
     }
 }
@@ -485,8 +493,24 @@ pub unsafe extern "C-unwind" fn reovim_set_swapcommand(
             string_len(command) + 3
         };
         let text = reovim_xmalloc(size, allocation(h)).cast::<u8>();
-        let len = (h.format_swap)(text, size, command, i64::from(line));
-        (h.set_variable)(id(h, 10), text, len as isize);
+        let dst = core::slice::from_raw_parts_mut(text, size);
+        let len = if command.is_null() {
+            let formatted = format!("{}G", i64::from(line));
+            crate::message::copy_fixed_message(dst, formatted.as_bytes())
+        } else {
+            let cmd_bytes = core::slice::from_raw_parts(command, string_len(command));
+            let mut buf = Vec::with_capacity(cmd_bytes.len() + 2);
+            buf.push(b':');
+            buf.extend_from_slice(cmd_bytes);
+            buf.push(b'\r');
+            crate::message::copy_fixed_message(dst, &buf)
+        };
+        crate::value::expression::evaluator::reovim_set_vim_var_string(
+            crate::host_tables::evaluator(),
+            id(h, 10),
+            text,
+            len as isize,
+        );
         reovim_xfree(text.cast(), allocation(h));
         true
     }
@@ -516,7 +540,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_z(e: *mut Exarg, host: *const Printing
         }
         if *p != 0 {
             if !(*p).is_ascii_digit() {
-                (h.error)(1);
+                crate::message::emsg(c"E144: Non-numeric argument to :z".as_ptr().cast());
                 return;
             }
             unsafe extern "C" {
@@ -595,10 +619,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_z(e: *mut Exarg, host: *const Printing
 }
 unsafe fn separator(h: &PrintingHost) {
     unsafe {
-        (h.putchar)(i32::from(b'\n'));
+        crate::message::msg_putchar(i32::from(b'\n'));
         let mut j = 1;
         while j < *h.columns {
-            (h.putchar)(i32::from(b'-'));
+            crate::message::msg_putchar(i32::from(b'-'));
             j += 1;
         }
     }
@@ -632,23 +656,36 @@ pub unsafe extern "C-unwind" fn reovim_sort_string_compare(
 pub unsafe extern "C-unwind" fn reovim_ex_change(e: *mut Exarg, host: *const PrintingHost) {
     unsafe {
         let h = &*host;
-        if (*e).line2 >= (*e).line1 && (h.save)((*e).line1 - 1, (*e).line2 + 1) == 0 {
+        let change = crate::host_tables::storage_change();
+        if (*e).line2 >= (*e).line1
+            && crate::storage::undo::reovim_undo_save_current(
+                (*e).line1 - 1,
+                (*e).line2 + 1,
+                (*change).undo,
+            ) == 0
+        {
             return;
         }
         let auto = field::<i32>(buffer(h), 14, h) != 0;
         if if (*e).forceit != 0 { !auto } else { auto } {
             *h.append_indent = (h.indent_line)((*e).line1);
         }
+        let ml = crate::host_tables::memline();
         let mut line = (*e).line2;
         while line >= (*e).line1 {
             if field::<i32>(buffer(h), 15, h) & id(h, 15) != 0 {
                 break;
             }
-            (h.delete_line)((*e).line1);
+            crate::storage::memline::reovim_ml_delete_current((*e).line1, 0, ml);
             line -= 1;
         }
         (h.check_cursor_line)(window(h));
-        (h.deleted_mark)((*e).line1, (*e).line2 - line);
+        crate::storage::change::reovim_change_line_marks(
+            (*e).line1,
+            (*e).line2 - line,
+            true,
+            change,
+        );
         (*e).line2 = (*e).line1;
         (h.append_command)(e);
     }
@@ -694,11 +731,16 @@ pub unsafe extern "C-unwind" fn reovim_sub_join_lines(
             *h.substitutions = count - 1;
             *h.sub_lines = 1;
             reovim_sub_message(false, host);
-            (h.may_print)(e);
+            super::operations::reovim_ex_may_print(e, h.operations);
         }
         if save {
             if !keep {
-                (h.save_pattern)(id(h, 12), pat, len, i32::from((h.magic)()));
+                (h.save_pattern)(
+                    id(h, 12),
+                    pat,
+                    len,
+                    i32::from(crate::options::magic_isset()),
+                );
             }
             (h.history)(id(h, 13), pat, len, true, 0);
         }
@@ -739,48 +781,19 @@ crate::foundations::layout!(
         visual,
         locale_sort,
         ignore_case_sort,
-        save,
-        filtered,
-        start,
-        kind,
-        putchar,
-        line,
-        line_length,
-        number_width,
-        format_number,
-        puts,
-        print,
         cursor_line,
         line_width,
-        character,
-        messaging,
-        sub_prefix,
-        format_subs,
-        message,
-        keep,
-        error,
         indent,
         set_indent,
-        changed_lines,
-        append,
-        appended_mark,
         check_position,
-        more,
-        first_marked,
         check_cursor,
         changed_above,
         variable,
-        set_variable,
         append_indent,
         indent_line,
-        delete_line,
-        deleted_mark,
         check_cursor_line,
         append_command,
-        may_print,
-        magic,
         save_pattern,
-        history,
-        format_swap
+        history
     }
 );

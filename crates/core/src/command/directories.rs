@@ -1,7 +1,12 @@
 //! Current/previous directory ownership and scoped change notifications.
 use super::ranges::{Exarg, RangeHost};
-use crate::allocation::{AllocationHost, reovim_xfree, reovim_xstrdup};
-use core::ptr;
+use crate::{
+    allocation::{AllocationHost, reovim_xfree, reovim_xstrdup},
+    environment::expand::expand_env,
+    message::{FormatArg, emsg, smsg_bytes, smsg_fmt},
+    paths::native_paths,
+};
+use core::{ffi::CStr, ptr};
 #[repr(C)]
 pub struct DirectoryHost {
     pub range: *const RangeHost,
@@ -20,10 +25,6 @@ pub struct DirectoryHost {
     pub backslash: bool,
     pub locked: unsafe extern "C" fn() -> bool,
     pub dirname: unsafe extern "C" fn(*mut u8, usize) -> i32,
-    pub slash: unsafe extern "C" fn(*mut u8),
-    pub message: unsafe extern "C-unwind" fn(*const u8, *const u8),
-    pub error: unsafe extern "C-unwind" fn(i32),
-    pub expand: unsafe extern "C" fn(*mut u8, *mut u8, i32) -> usize,
     pub compare: unsafe extern "C" fn(*const u8, *const u8, i32) -> i32,
     pub autocmd: unsafe extern "C-unwind" fn(*mut u8, i32, i32, bool),
     pub chdir: unsafe extern "C" fn(*mut u8) -> i32,
@@ -81,7 +82,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_pwd(_e: *mut Exarg, host: *const Direc
         let h = &*host;
         if (h.dirname)(h.name, h.capacity) == 1 {
             if h.backslash {
-                (h.slash)(h.name);
+                native_paths().adjust_slashes(h.name);
             }
             if *h.verbose > 0 {
                 let context = if !(*h.reason).is_null() {
@@ -93,12 +94,16 @@ pub unsafe extern "C-unwind" fn reovim_ex_pwd(_e: *mut Exarg, host: *const Direc
                 } else {
                     c"global".as_ptr().cast_mut().cast()
                 };
-                (h.message)(context, h.name);
+                smsg_fmt(
+                    0,
+                    c"[%s] %s".as_ptr().cast(),
+                    &[FormatArg::Str(context), FormatArg::Str(h.name)],
+                );
             } else {
-                (h.message)(ptr::null(), h.name);
+                smsg_bytes(0, CStr::from_ptr(h.name.cast()).to_bytes());
             }
         } else {
-            (h.error)(0);
+            emsg(c"E187: Unknown".as_ptr().cast());
         }
     }
 }
@@ -181,7 +186,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_change_directory(
         if *new_dir == b'-' && *new_dir.add(1) == 0 {
             new_dir = reovim_cmd_previous_directory(scope, host);
             if new_dir.is_null() {
-                (h.error)(1);
+                emsg(c"E186: No previous directory".as_ptr().cast());
                 return false;
             }
         }
@@ -191,18 +196,14 @@ pub unsafe extern "C-unwind" fn reovim_cmd_change_directory(
             ptr::null_mut()
         };
         if *new_dir == 0 && *h.home != 0 {
-            (h.expand)(
-                c"$HOME".as_ptr().cast_mut().cast(),
-                h.name,
-                h.capacity as i32,
-            );
+            expand_env(c"$HOME".as_ptr().cast(), h.name, h.capacity as i32);
             new_dir = h.name;
         }
         let differs = previous.is_null() || (h.compare)(previous, new_dir, -1) != 0;
         if differs {
             (h.autocmd)(new_dir, scope, id(h, 4), true);
             if (h.chdir)(new_dir) != 0 {
-                (h.error)(2);
+                emsg(c"E472: Command failed".as_ptr().cast());
                 reovim_xfree(previous.cast(), allocation(h));
                 return false;
             }
@@ -261,10 +262,6 @@ crate::foundations::layout!(
         backslash,
         locked,
         dirname,
-        slash,
-        message,
-        error,
-        expand,
         compare,
         autocmd,
         chdir,

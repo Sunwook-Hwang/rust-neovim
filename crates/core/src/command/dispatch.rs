@@ -53,20 +53,29 @@ pub struct DispatchHost {
     pub command_window: *const i32,
     pub global_busy: *const i32,
     pub set_eventignore: unsafe extern "C" fn(*const u8),
-    pub free_option: unsafe extern "C" fn(*mut u8),
     pub free_regexp: unsafe extern "C" fn(*mut Prog),
     pub redirecting: unsafe extern "C" fn() -> i32,
     pub modifiable: unsafe extern "C" fn(*const c_void) -> bool,
     pub text_locked: unsafe extern "C-unwind" fn() -> bool,
     pub locked_message: unsafe extern "C" fn() -> *const u8,
     pub buffer_locked: unsafe extern "C-unwind" fn() -> bool,
-    pub error_text: unsafe extern "C" fn(i32) -> *const u8,
-    pub error: unsafe extern "C-unwind" fn(*const u8) -> bool,
     pub folding: unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32) -> bool,
     pub buffer_pattern: unsafe extern "C" fn(*const u8, *const u8, bool, bool, bool) -> i32,
     pub user_command: unsafe extern "C-unwind" fn(*mut Exarg, bool) -> i32,
     pub preview_namespace: unsafe extern "C" fn() -> i32,
     pub preview_buffer: unsafe extern "C" fn() -> i32,
+}
+fn dispatch_error_text(kind: i32) -> *const u8 {
+    match kind {
+        0 => c"E16: Invalid range".as_ptr().cast(),
+        1 => c"E169: Command too recursive".as_ptr().cast(),
+        2 => c"E21: Cannot make changes, 'modifiable' is off"
+            .as_ptr()
+            .cast(),
+        _ => c"E11: Invalid in command-line window; <CR> executes, CTRL-C quits"
+            .as_ptr()
+            .cast(),
+    }
 }
 unsafe fn id(h: &DispatchHost, i: usize) -> i32 {
     unsafe { *h.ids.add(i) }
@@ -129,7 +138,7 @@ pub unsafe extern "C" fn reovim_undo_cmdmod(mods: *mut NativeModifiers, host: *c
         }
         if !(*mods).saved_eventignore.is_null() {
             (h.set_eventignore)((*mods).saved_eventignore);
-            (h.free_option)((*mods).saved_eventignore);
+            crate::options::strings::free_string_option((*mods).saved_eventignore);
             (*mods).saved_eventignore = ptr::null_mut();
         }
         reovim_xfree((*mods).filter_pattern.cast(), allocation(h));
@@ -169,7 +178,7 @@ pub unsafe extern "C-unwind" fn reovim_range_without_command(
         } else if (*e).addr_count != 0 {
             (*e).line2 = (*e).line2.min(lines(&*h.range));
             if (*e).line2 < 0 {
-                error = (h.error_text)(0).cast_mut();
+                error = dispatch_error_text(0).cast_mut();
             } else {
                 (*cursor(&*h.operations)).line = if (*e).line2 == 0 { 1 } else { (*e).line2 };
                 ((*h.operations).begin)(id(h, 7));
@@ -272,7 +281,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
         let h = &*host;
         let mut result = 0;
         if reovim_do_cmdline_start(h.services) == 0 {
-            (h.error)((h.error_text)(1));
+            crate::message::emsg(dispatch_error_text(1));
             return result;
         }
         let mut error = ptr::null();
@@ -288,12 +297,12 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
                 && (*e).argt & id(h, 15) as u32 != 0
                 && !(!terminal.is_null() && ((*e).cmdidx == id(h, 16) || (*e).cmdidx == id(h, 17)))
             {
-                error = (h.error_text)(2);
+                error = dispatch_error_text(2);
                 break 'execute;
             }
             if (*e).cmdidx >= 0 {
                 if *h.command_window != 0 && (*e).argt & id(h, 18) as u32 == 0 {
-                    error = (h.error_text)(3);
+                    error = dispatch_error_text(3);
                     break 'execute;
                 }
                 if (h.text_locked)() && (*e).argt & id(h, 19) as u32 == 0 {
@@ -341,7 +350,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_cmd(
             reovim_execute_cmd_body(&mut result, e, &mut error, preview, host);
         }
         if !error.is_null() && *error != 0 {
-            (h.error)(error);
+            crate::message::emsg(error);
         }
         reovim_undo_cmdmod(h.modifiers, host);
         ptr::copy_nonoverlapping(saved.as_ptr(), h.modifiers, 1);
@@ -392,15 +401,12 @@ crate::foundations::layout!(
         command_window,
         global_busy,
         set_eventignore,
-        free_option,
         free_regexp,
         redirecting,
         modifiable,
         text_locked,
         locked_message,
         buffer_locked,
-        error_text,
-        error,
         folding,
         buffer_pattern,
         user_command,

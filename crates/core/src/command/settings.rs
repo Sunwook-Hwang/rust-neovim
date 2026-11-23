@@ -3,6 +3,7 @@ use super::ranges::{Exarg, RangeHost};
 use crate::{
     allocation::{reovim_xfree, reovim_xstrdup},
     completion::reovim_script_get,
+    message::{FormatArg, semsg_fmt, smsg_fmt},
     options::OptionHost,
     text::reovim_text_skipwhite,
 };
@@ -19,8 +20,6 @@ pub struct SettingHost {
     pub runtime_flags: i32,
     pub source: unsafe extern "C-unwind" fn(*mut u8, i32) -> i32,
     pub autocmd: unsafe extern "C-unwind" fn(*mut u8, bool, *mut bool) -> i32,
-    pub modelines: unsafe extern "C-unwind" fn(i32),
-    pub status: unsafe extern "C-unwind" fn(*const u8, *const u8, *const u8),
     pub errors_off: *mut i32,
     pub evaluate: unsafe extern "C-unwind" fn(*mut u8, bool, bool) -> *mut u8,
     pub kind: unsafe extern "C" fn(*const u8),
@@ -30,11 +29,7 @@ pub struct SettingHost {
     pub set_filetype: unsafe extern "C-unwind" fn(*const u8),
     pub no_search: *mut bool,
     pub search_highlight: *const i32,
-    pub variable: unsafe extern "C" fn(i32, i64),
-    pub redraw: unsafe extern "C" fn(i32),
     pub ids: *const i32,
-    pub error: unsafe extern "C-unwind" fn(i32, *const u8),
-    pub text: unsafe extern "C" fn(i32) -> *mut u8,
 }
 unsafe fn allocation(h: &SettingHost) -> *const crate::allocation::AllocationHost {
     unsafe { (*(*(*h.range).lookup).arguments).allocation }
@@ -75,18 +70,24 @@ pub unsafe extern "C-unwind" fn reovim_ex_filetype(e: *mut Exarg, host: *const S
             let on = c"ON".as_ptr().cast();
             let off = c"OFF".as_ptr().cast();
             let dormant = c"(on)".as_ptr().cast();
-            (h.status)(
-                if *h.detect == 1 { on } else { off },
-                if *h.plugin == 1 {
-                    if *h.detect == 1 { on } else { dormant }
-                } else {
-                    off
-                },
-                if *h.indent == 1 {
-                    if *h.detect == 1 { on } else { dormant }
-                } else {
-                    off
-                },
+            smsg_fmt(
+                0,
+                c"filetype detection:%s  plugin:%s  indent:%s"
+                    .as_ptr()
+                    .cast(),
+                &[
+                    FormatArg::Str(if *h.detect == 1 { on } else { off }),
+                    FormatArg::Str(if *h.plugin == 1 {
+                        if *h.detect == 1 { on } else { dormant }
+                    } else {
+                        off
+                    }),
+                    FormatArg::Str(if *h.indent == 1 {
+                        if *h.detect == 1 { on } else { dormant }
+                    } else {
+                        off
+                    }),
+                ],
             );
             return;
         }
@@ -125,7 +126,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_filetype(e: *mut Exarg, host: *const S
                     true,
                     ptr::null_mut(),
                 );
-                (h.modelines)(0);
+                crate::value::window::frame::direct::do_modelines(0);
             }
         } else if equals(arg, b"off") {
             if plugin || indent {
@@ -142,7 +143,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_filetype(e: *mut Exarg, host: *const S
                 *h.detect = 0;
             }
         } else {
-            (h.error)(0, arg);
+            semsg_fmt(
+                c"E475: Invalid argument: %s".as_ptr().cast(),
+                &[FormatArg::Str(arg)],
+            );
         }
     }
 }
@@ -194,7 +198,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_colorscheme(e: *mut Exarg, host: *cons
                 (h.message)(c"default".as_ptr().cast(), 0);
             }
         } else if (h.load_colors)((*e).arg) == 0 {
-            (h.error)(1, (*e).arg);
+            semsg_fmt(
+                c"E185: Cannot find color scheme '%s'".as_ptr().cast(),
+                &[FormatArg::Str((*e).arg)],
+            );
         }
     }
 }
@@ -205,7 +212,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_highlight(e: *mut Exarg, host: *const 
     unsafe {
         let h = &*host;
         if *(*e).arg == 0 && *(*e).cmd.add(2) == b'!' {
-            (h.message)((h.text)(0), 0);
+            (h.message)(c"Greetings, Vim user!".as_ptr().cast(), 0);
         }
         (h.highlight)((*e).arg, (*e).forceit != 0, false);
     }
@@ -236,7 +243,10 @@ pub unsafe extern "C" fn reovim_set_no_hlsearch(flag: bool, host: *const Setting
     unsafe {
         let h = &*host;
         *h.no_search = flag;
-        (h.variable)(*h.ids, i64::from(!*h.no_search && *h.search_highlight != 0));
+        crate::value::expression::evaluator::vars::set_vim_var_nr(
+            *h.ids,
+            i64::from(!*h.no_search && *h.search_highlight != 0),
+        );
     }
 }
 /// # Safety
@@ -245,16 +255,19 @@ pub unsafe extern "C" fn reovim_set_no_hlsearch(flag: bool, host: *const Setting
 pub unsafe extern "C" fn reovim_ex_nohlsearch(_e: *mut Exarg, host: *const SettingHost) {
     unsafe {
         reovim_set_no_hlsearch(true, host);
-        ((*host).redraw)(*(*host).ids.add(1));
+        crate::screen::reovim_redraw_all_later(*(*host).ids.add(1), crate::host_tables::screen());
     }
 }
 /// # Safety
 /// Exarg stores a borrowed translated error string when execution is not skipped.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_ex_ni(e: *mut Exarg, host: *const SettingHost) {
+pub unsafe extern "C" fn reovim_ex_ni(e: *mut Exarg, _host: *const SettingHost) {
     unsafe {
         if (*e).skip == 0 {
-            (*e).errmsg = ((*host).text)(1);
+            (*e).errmsg = c"E319: The command is not available in this version"
+                .as_ptr()
+                .cast_mut()
+                .cast();
         }
     }
 }
@@ -278,9 +291,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_script_ni(e: *mut Exarg, host: *const 
 /// # Safety
 /// Exarg stores the Native borrowed translated invalid-command string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_ex_wrongmodifier(e: *mut Exarg, host: *const SettingHost) {
+pub unsafe extern "C" fn reovim_ex_wrongmodifier(e: *mut Exarg, _host: *const SettingHost) {
     unsafe {
-        (*e).errmsg = ((*host).text)(2);
+        (*e).errmsg = c"E476: Invalid command".as_ptr().cast_mut().cast();
     }
 }
 
@@ -297,8 +310,6 @@ crate::foundations::layout!(
         runtime_flags,
         source,
         autocmd,
-        modelines,
-        status,
         errors_off,
         evaluate,
         kind,
@@ -308,11 +319,7 @@ crate::foundations::layout!(
         set_filetype,
         no_search,
         search_highlight,
-        variable,
-        redraw,
-        ids,
-        error,
-        text
+        ids
     }
 );
 

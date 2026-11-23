@@ -19,29 +19,22 @@ pub struct FileHost {
     pub cpoptions: *const *mut u8,
     pub alternate_read: u8,
     pub pressed_return: *mut bool,
-    pub shada_read: unsafe extern "C-unwind" fn(*const u8, bool, bool) -> i32,
     pub shada_write: unsafe extern "C-unwind" fn(*const u8, bool) -> i32,
     pub changed: unsafe extern "C-unwind" fn(*mut c_void, i32) -> bool,
-    pub set_name: unsafe extern "C-unwind" fn(*mut c_void, *mut u8, *mut u8, bool) -> i32,
     pub recover: unsafe extern "C-unwind" fn(bool),
     pub bang: unsafe extern "C-unwind" fn(i32, *mut Exarg, bool, bool, bool),
     pub save: unsafe extern "C" fn(i32, i32) -> i32,
     pub check_name: unsafe extern "C" fn() -> i32,
-    pub read:
-        unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32, i32, i32, *mut Exarg, i32, bool) -> i32,
     pub alternate: unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32) -> *mut c_void,
-    pub aborting: unsafe extern "C" fn() -> bool,
     pub line: unsafe extern "C" fn(i32) -> *mut u8,
     pub save_delete: unsafe extern "C" fn(i32, i32) -> i32,
     pub delete: unsafe extern "C" fn(i32) -> i32,
     pub deleted_mark: unsafe extern "C" fn(i32, i32),
-    pub redraw: unsafe extern "C" fn(i32),
     pub compare_name: unsafe extern "C" fn(*const u8, *const u8) -> i32,
     pub other_file: unsafe extern "C" fn(*mut u8) -> bool,
     pub can_change: unsafe extern "C" fn(i32) -> bool,
     pub prompt: unsafe extern "C" fn(*mut c_void) -> bool,
     pub edit: unsafe extern "C-unwind" fn(*mut Exarg, *mut c_void),
-    pub error: unsafe extern "C-unwind" fn(i32, *const u8),
 }
 unsafe fn field<T: Copy>(p: *mut c_void, i: usize, h: &FileHost) -> T {
     unsafe { *p.cast::<u8>().add(*h.offsets.add(i)).cast::<T>() }
@@ -74,7 +67,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_shada(e: *mut Exarg, host: *const File
             *h.shada = c"'100".as_ptr().cast_mut().cast();
         }
         if (*e).cmdidx == id(h, 0) || (*e).cmdidx == id(h, 1) {
-            (h.shada_read)((*e).arg, (*e).forceit != 0, false);
+            crate::shada::shada_read_everything((*e).arg, (*e).forceit != 0, false);
         } else {
             (h.shada_write)((*e).arg, (*e).forceit != 0);
         }
@@ -91,7 +84,13 @@ pub unsafe extern "C-unwind" fn reovim_ex_recover(e: *mut Exarg, host: *const Fi
         let flags =
             if *h.autowrite != 0 { 1 } else { 0 } | 2 | if (*e).forceit != 0 { 4 } else { 0 } | 16;
         if !(h.changed)(buffer(h), flags)
-            && (*(*e).arg == 0 || (h.set_name)(buffer(h), (*e).arg, ptr::null_mut(), true) == 1)
+            && (*(*e).arg == 0
+                || crate::value::window::frame::direct::setfname(
+                    buffer(h),
+                    (*e).arg,
+                    ptr::null_mut(),
+                    true,
+                ) == 1)
         {
             (h.recover)(true);
         }
@@ -116,7 +115,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_read(e: *mut Exarg, host: *const FileH
             if (h.check_name)() == 0 {
                 return;
             }
-            (h.read)(
+            crate::fileio::read::readfile(
                 field(buffer(h), 1, h),
                 field(buffer(h), 2, h),
                 (*e).line2,
@@ -130,7 +129,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_read(e: *mut Exarg, host: *const FileH
             if contains(*h.cpoptions, h.alternate_read) {
                 (h.alternate)((*e).arg, (*e).arg, 1);
             }
-            (h.read)(
+            crate::fileio::read::readfile(
                 (*e).arg,
                 ptr::null_mut(),
                 (*e).line2,
@@ -142,8 +141,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_read(e: *mut Exarg, host: *const FileH
             )
         };
         if result != 1 {
-            if !(h.aborting)() {
-                (h.error)(0, (*e).arg);
+            if !crate::ex_eval::aborting() {
+                crate::message::semsg_fmt(
+                    c"E484: Can't open file %s".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str((*e).arg)],
+                );
             }
         } else {
             if empty && *h.exmode {
@@ -157,7 +159,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_read(e: *mut Exarg, host: *const FileH
                     (h.deleted_mark)(line, 1);
                 }
             }
-            (h.redraw)(id(h, 7));
+            crate::screen::reovim_redraw_curbuf_later(id(h, 7), crate::host_tables::screen());
         }
     }
 }
@@ -206,7 +208,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_edit(e: *mut Exarg, host: *const FileH
             return;
         }
         if (h.prompt)(buffer(h)) && (*e).cmdidx == id(h, 5) && *(*e).arg == 0 {
-            (h.error)(1, ptr::null());
+            crate::message::emsg(c"cannot :edit a prompt buffer".as_ptr().cast());
             return;
         }
         (h.edit)(e, ptr::null_mut());
@@ -220,7 +222,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_swapname(_e: *mut Exarg, host: *const 
         let h = &*host;
         let m = read::<*mut c_void>(buffer(h), 2, &*h.range);
         if m.is_null() || field::<*mut u8>(m, 3, h).is_null() {
-            (h.error)(2, ptr::null());
+            crate::message::smsg_bytes(0, b"No swap file");
         } else {
             ((*h.settings).message)(field(m, 3, h), 0);
         }
@@ -256,27 +258,21 @@ crate::foundations::layout!(
         cpoptions,
         alternate_read,
         pressed_return,
-        shada_read,
         shada_write,
         changed,
-        set_name,
         recover,
         bang,
         save,
         check_name,
-        read,
         alternate,
-        aborting,
         line,
         save_delete,
         delete,
         deleted_mark,
-        redraw,
         compare_name,
         other_file,
         can_change,
         prompt,
-        edit,
-        error
+        edit
     }
 );

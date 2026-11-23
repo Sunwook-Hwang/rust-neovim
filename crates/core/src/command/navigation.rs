@@ -1,6 +1,10 @@
 //! Buffer, window and tab Ex controllers preserve live state across autocommands.
-use super::ranges::{Exarg, RangeHost, read, reovim_cmd_current_tab};
+use super::{
+    ranges::{Exarg, RangeHost, read, reovim_cmd_current_tab},
+    services::reovim_ex_errmsg,
+};
 use crate::{
+    message::{FormatArg, emsg, semsg_fmt, smsg_bytes},
     text::reovim_text_skipwhite,
     value::expression::text::{reovim_getdigits, reovim_getdigits_int},
 };
@@ -28,11 +32,9 @@ pub struct NavigationHost {
     pub tag_preview: *mut i32,
     pub goto_buffer: unsafe extern "C-unwind" fn(*mut Exarg, i32, i32, i32),
     pub command: unsafe extern "C-unwind" fn(*const u8) -> i32,
-    pub error: unsafe extern "C-unwind" fn(i32, *const u8) -> *mut u8,
     pub prepare: unsafe extern "C-unwind" fn(bool) -> bool,
     pub valid_window: unsafe extern "C" fn(*const c_void) -> bool,
     pub validate: unsafe extern "C" fn(*mut c_void),
-    pub redraw: unsafe extern "C" fn(*mut c_void, i32),
     pub enter: unsafe extern "C-unwind" fn(*mut c_void, bool),
     pub delete: unsafe extern "C-unwind" fn(i32, *mut u8, i32, i32, i32, i32) -> *mut u8,
     pub close: unsafe extern "C-unwind" fn(i32, *mut c_void, *mut c_void),
@@ -44,14 +46,57 @@ pub struct NavigationHost {
     pub width: unsafe extern "C" fn(i32, *mut c_void),
     pub height: unsafe extern "C" fn(i32, *mut c_void),
     pub resize: unsafe extern "C-unwind" fn(i32, i32),
-    pub hide: unsafe extern "C-unwind" fn(*mut c_void, bool, bool) -> i32,
     pub valid_tab: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub goto_tab: unsafe extern "C-unwind" fn(i32),
     pub move_tab: unsafe extern "C-unwind" fn(i32),
     pub find_tab: unsafe extern "C" fn(i32) -> *mut c_void,
     pub closed_pre: unsafe extern "C-unwind" fn(*mut c_void),
     pub beep: unsafe extern "C" fn(),
     pub split_view: unsafe extern "C-unwind" fn(*mut Exarg),
+}
+unsafe fn nav_error(kind: i32, arg: *const u8) -> *mut u8 {
+    unsafe {
+        match kind {
+            0 => c"E16: Invalid range".as_ptr().cast_mut().cast(),
+            1 => reovim_ex_errmsg(
+                c"E475: Invalid argument: %s".as_ptr().cast(),
+                arg,
+                crate::host_tables::ex_service(),
+            ),
+            2 => reovim_ex_errmsg(
+                c"E475: Invalid value for argument %s".as_ptr().cast(),
+                arg,
+                crate::host_tables::ex_service(),
+            ),
+            3 => reovim_ex_errmsg(
+                c"E488: Trailing characters: %s".as_ptr().cast(),
+                arg,
+                crate::host_tables::ex_service(),
+            ),
+            4 => {
+                emsg(
+                    c"E465: :winsize requires two number arguments"
+                        .as_ptr()
+                        .cast(),
+                );
+                ptr::null_mut()
+            }
+            5 => {
+                smsg_bytes(0, b"Already only one tab page");
+                ptr::null_mut()
+            }
+            6 => {
+                emsg(c"E784: Cannot close last tab page".as_ptr().cast());
+                ptr::null_mut()
+            }
+            _ => {
+                semsg_fmt(
+                    c"E475: Invalid argument: %s".as_ptr().cast(),
+                    &[FormatArg::Str(arg)],
+                );
+                ptr::null_mut()
+            }
+        }
+    }
 }
 unsafe fn id(h: &NavigationHost, i: usize) -> i32 {
     unsafe { *h.ids.add(i) }
@@ -107,7 +152,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_do_buffer(e: *mut Exarg, host: *const 
     unsafe {
         let h = &*host;
         if *(*e).arg != 0 {
-            (*e).errmsg = (h.error)(3, (*e).arg);
+            (*e).errmsg = nav_error(3, (*e).arg);
         } else {
             if (*e).addr_count == 0 {
                 (h.goto_buffer)(e, 0, 1, 0);
@@ -202,7 +247,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_back_window(
         let r = range(h);
         if *r.window != saved && (h.valid_window)(saved) {
             (h.validate)(*r.window);
-            (h.redraw)(*r.window, id(h, 17));
+            crate::screen::redraw_later(*r.window, id(h, 17));
             (h.enter)(saved, true);
         }
         *h.tag_preview = 0;
@@ -315,7 +360,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_winsize(e: *mut Exarg, host: *const Na
         let h = &*host;
         let mut arg = (*e).arg;
         if !(*arg).is_ascii_digit() {
-            (h.error)(7, arg);
+            nav_error(7, arg);
             return;
         }
         let w = reovim_getdigits_int(range(h).text, &raw mut arg, false, 10);
@@ -325,7 +370,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_winsize(e: *mut Exarg, host: *const Na
         if *p != 0 && *arg == 0 {
             (h.resize)(w, height);
         } else {
-            (h.error)(4, ptr::null());
+            nav_error(4, ptr::null());
         }
     }
 }
@@ -342,7 +387,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_hide(e: *mut Exarg, host: *const Navig
         if !*field::<bool>(p, 1, h) && (h.layout_locked)(id(h, 4)) {
             return;
         }
-        (h.hide)(p, false, (*e).forceit != 0);
+        crate::value::window::frame::direct::win_close(p, false, (*e).forceit != 0);
     }
 }
 /// # Safety
@@ -377,18 +422,18 @@ pub unsafe extern "C-unwind" fn reovim_ex_tab_argument(
                     if (h.valid_tab)(*h.last_tab) {
                         number = reovim_cmd_current_tab(*h.last_tab, h.range);
                     } else {
-                        (*e).errmsg = (h.error)(2, (*e).arg);
+                        (*e).errmsg = nav_error(2, (*e).arg);
                         return 0;
                     }
                 } else if p == saved || *saved == b'-' || *p != 0 || number > last_tab(h) {
-                    (*e).errmsg = (h.error)(1, (*e).arg);
+                    (*e).errmsg = nav_error(1, (*e).arg);
                     return number;
                 }
             } else {
                 if *saved == 0 {
                     number = 1;
                 } else if p == saved || *saved == b'-' || *p != 0 || number == 0 {
-                    (*e).errmsg = (h.error)(1, (*e).arg);
+                    (*e).errmsg = nav_error(1, (*e).arg);
                     return number;
                 }
                 number = number.wrapping_mul(relative).wrapping_add(current_tab(h));
@@ -397,11 +442,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_tab_argument(
                 }
             }
             if number < minimum || number > last_tab(h) {
-                (*e).errmsg = (h.error)(1, (*e).arg);
+                (*e).errmsg = nav_error(1, (*e).arg);
             }
         } else if (*e).addr_count > 0 {
             if !zero && (*e).line2 == 0 {
-                (*e).errmsg = (h.error)(0, ptr::null());
+                (*e).errmsg = nav_error(0, ptr::null());
                 return 0;
             }
             number = (*e).line2;
@@ -418,7 +463,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tab_argument(
                 if *p == b'-' {
                     number -= 1;
                     if number < minimum {
-                        (*e).errmsg = (h.error)(0, ptr::null());
+                        (*e).errmsg = nav_error(0, ptr::null());
                     }
                 }
             }
@@ -453,16 +498,16 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabnext(e: *mut Exarg, host: *const Na
     unsafe {
         let h = &*host;
         if (*e).cmdidx == id(h, 7) || (*e).cmdidx == id(h, 8) {
-            (h.goto_tab)(1);
+            crate::value::window::frame::direct::goto_tabpage(1);
         } else if (*e).cmdidx == id(h, 9) {
-            (h.goto_tab)(9999);
+            crate::value::window::frame::direct::goto_tabpage(9999);
         } else if (*e).cmdidx == id(h, 10) || (*e).cmdidx == id(h, 11) {
             let number = if !(*e).arg.is_null() && *(*e).arg != 0 {
                 let mut p = (*e).arg;
                 let saved = p;
                 let n = reovim_getdigits(range(h).text, &raw mut p, false, 0) as i32;
                 if p == saved || matches!(*saved, b'-' | b'+') || *p != 0 || n == 0 {
-                    (*e).errmsg = (h.error)(1, (*e).arg);
+                    (*e).errmsg = nav_error(1, (*e).arg);
                     return;
                 }
                 n
@@ -471,16 +516,16 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabnext(e: *mut Exarg, host: *const Na
             } else {
                 let n = (*e).line2;
                 if n < 1 {
-                    (*e).errmsg = (h.error)(0, ptr::null());
+                    (*e).errmsg = nav_error(0, ptr::null());
                     return;
                 }
                 n
             };
-            (h.goto_tab)(number.wrapping_neg());
+            crate::value::window::frame::direct::goto_tabpage(number.wrapping_neg());
         } else {
             let n = reovim_ex_tab_argument(e, host);
             if (*e).errmsg.is_null() {
-                (h.goto_tab)(n);
+                crate::value::window::frame::direct::goto_tabpage(n);
             }
         }
     }
@@ -559,7 +604,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabclose(e: *mut Exarg, host: *const N
             return;
         }
         if read::<*mut c_void>(*range(h).first_tab, 10, range(h)).is_null() {
-            (h.error)(6, ptr::null());
+            nav_error(6, ptr::null());
             return;
         }
         if (h.layout_locked)(id(h, 13)) {
@@ -593,7 +638,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabonly(e: *mut Exarg, host: *const Na
             return;
         }
         if read::<*mut c_void>(*r.first_tab, 10, r).is_null() {
-            (h.error)(5, ptr::null());
+            nav_error(5, ptr::null());
             return;
         }
         if (h.layout_locked)(id(h, 12)) {
@@ -603,7 +648,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabonly(e: *mut Exarg, host: *const Na
         if !(*e).errmsg.is_null() {
             return;
         }
-        (h.goto_tab)(n);
+        crate::value::window::frame::direct::goto_tabpage(n);
         for _ in 0..1000 {
             let mut tab = *r.first_tab;
             let mut stop = false;
@@ -656,11 +701,9 @@ crate::foundations::layout!(
         tag_preview,
         goto_buffer,
         command,
-        error,
         prepare,
         valid_window,
         validate,
-        redraw,
         enter,
         delete,
         close,
@@ -672,9 +715,7 @@ crate::foundations::layout!(
         width,
         height,
         resize,
-        hide,
         valid_tab,
-        goto_tab,
         move_tab,
         find_tab,
         closed_pre,

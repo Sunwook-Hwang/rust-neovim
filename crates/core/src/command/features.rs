@@ -25,7 +25,6 @@ pub struct FeatureHost {
     pub autocmd: unsafe extern "C-unwind" fn(*mut Exarg, *mut u8, i32),
     pub group: unsafe extern "C-unwind" fn(*mut u8, bool),
     pub no_modeline: unsafe extern "C" fn(*mut *mut u8) -> bool,
-    pub curdir: unsafe extern "C" fn() -> *mut u8,
     pub fold_allowed: unsafe extern "C" fn(bool) -> i32,
     pub fold_create: unsafe extern "C-unwind" fn(*mut c_void, Position, Position),
     pub fold_range: unsafe extern "C-unwind" fn(Position, Position, i32, i32, bool),
@@ -36,7 +35,6 @@ pub struct FeatureHost {
     pub put_digraph: unsafe extern "C-unwind" fn(*mut u8),
     pub list_digraphs: unsafe extern "C-unwind" fn(bool),
     pub tag: unsafe extern "C-unwind" fn(*mut u8, i32, i32, i32, bool),
-    pub magic: unsafe extern "C" fn() -> bool,
     pub skip_pattern: unsafe extern "C" fn(*mut u8, i32, i32) -> *mut u8,
     pub find: unsafe extern "C-unwind" fn(
         *mut u8,
@@ -52,7 +50,6 @@ pub struct FeatureHost {
         bool,
         bool,
     ),
-    pub trailing: unsafe extern "C" fn(*const u8) -> *mut u8,
 }
 unsafe fn id(h: &FeatureHost, i: usize) -> i32 {
     unsafe { *h.ids.add(i) }
@@ -76,7 +73,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_autocmd(e: *mut Exarg, host: *const Fe
         let h = &*host;
         if *h.secure != 0 {
             *h.secure = 2;
-            (*e).errmsg = (h.curdir)();
+            (*e).errmsg = c"E12: Command not allowed in secure mode in current dir or tag search"
+                .as_ptr()
+                .cast_mut()
+                .cast();
         } else if (*e).cmdidx == id(h, 0) {
             (h.autocmd)(e, (*e).arg, (*e).forceit);
         } else {
@@ -95,7 +95,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_doautocmd(e: *mut Exarg, host: *const 
         let mut did = false;
         ((*h.settings).autocmd)(arg, false, &raw mut did);
         if modeline && did {
-            ((*h.settings).modelines)(0);
+            crate::value::window::frame::direct::do_modelines(0);
         }
     }
 }
@@ -269,12 +269,20 @@ pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg, host: *const Fe
         if *(*e).arg == b'/' {
             whole = false;
             (*e).arg = (*e).arg.add(1);
-            let mut p = (h.skip_pattern)((*e).arg, i32::from(b'/'), i32::from((h.magic)()));
+            let mut p = (h.skip_pattern)(
+                (*e).arg,
+                i32::from(b'/'),
+                i32::from(crate::options::magic_isset()),
+            );
             if *p != 0 {
                 *p = 0;
                 p = reovim_text_skipwhite(p.add(1));
                 if reovim_ends_excmd(i32::from(*p as i8)) == 0 {
-                    (*e).errmsg = (h.trailing)(p);
+                    (*e).errmsg = super::services::reovim_ex_errmsg(
+                        c"E488: Trailing characters: %s".as_ptr().cast(),
+                        p,
+                        crate::host_tables::ex_service(),
+                    );
                 } else {
                     (*e).nextcmd = reovim_cmd_check_nextcmd(p);
                 }
@@ -345,7 +353,6 @@ crate::foundations::layout!(
         autocmd,
         group,
         no_modeline,
-        curdir,
         fold_allowed,
         fold_create,
         fold_range,
@@ -356,9 +363,7 @@ crate::foundations::layout!(
         put_digraph,
         list_digraphs,
         tag,
-        magic,
         skip_pattern,
-        find,
-        trailing
+        find
     }
 );

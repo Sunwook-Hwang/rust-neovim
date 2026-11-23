@@ -4,6 +4,13 @@ use super::{
     navigation::NavigationHost,
     ranges::{Exarg, RangeHost},
 };
+use crate::{
+    api::ui::may_trigger_vim_suspend_resume,
+    autocmd::apply_autocmds,
+    message::{FormatArg, semsg_fmt},
+    ui::{ui_busy_start, ui_busy_stop, ui_flush},
+    value::{expression::evaluator::direct::set_vim_var_string, window::control::only_one_window},
+};
 use core::{ffi::c_void, ptr};
 #[repr(C)]
 pub struct LifecycleHost {
@@ -17,21 +24,12 @@ pub struct LifecycleHost {
     pub mapping_lock: *const i32,
     pub interrupted: *const bool,
     pub get_string: unsafe extern "C" fn(i32) -> *mut u8,
-    pub set_string: unsafe extern "C" fn(i32, *const u8, isize),
-    pub autocmd: unsafe extern "C-unwind" fn(i32, *mut u8, *mut u8, bool, *mut c_void) -> bool,
     pub current_locked: unsafe extern "C" fn() -> bool,
-    pub only_window: unsafe extern "C" fn() -> bool,
     pub locked_message: unsafe extern "C-unwind" fn(),
     pub confirm_more: unsafe extern "C-unwind" fn(i32) -> i32,
-    pub error_more: unsafe extern "C-unwind" fn(i32),
-    pub suspend_resume: unsafe extern "C-unwind" fn(bool),
     pub suspend: unsafe extern "C" fn(),
-    pub flush: unsafe extern "C" fn(),
     pub cursor_valid: unsafe extern "C" fn(*mut c_void) -> i32,
     pub cursor: unsafe extern "C" fn(*mut c_void, bool),
-    pub invalid_argument: unsafe extern "C-unwind" fn(*const u8),
-    pub busy_start: unsafe extern "C" fn(),
-    pub busy_stop: unsafe extern "C" fn(),
     pub peek: unsafe extern "C-unwind" fn() -> i32,
     pub loop_: *mut c_void,
     pub events: *const *mut c_void,
@@ -67,7 +65,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_check_more(
         let h = &*host;
         let n = arguments(h) - field::<i32>(window(h), 2, h) - 1;
         if !force
-            && (h.only_window)()
+            && only_one_window()
             && arguments(h) > 1
             && !*h.had_last
             && n > 0
@@ -80,7 +78,14 @@ pub unsafe extern "C-unwind" fn reovim_cmd_check_more(
                 {
                     return i32::from((h.confirm_more)(n) == 2);
                 }
-                (h.error_more)(n);
+                semsg_fmt(
+                    if n == 1 {
+                        c"E173: %llu more file to edit".as_ptr().cast()
+                    } else {
+                        c"E173: %llu more files to edit".as_ptr().cast()
+                    },
+                    &[FormatArg::Unsigned(n as u64)],
+                );
                 *h.quit_more = 2;
             }
             return 0;
@@ -101,29 +106,23 @@ pub unsafe extern "C-unwind" fn reovim_cmd_before_quit(
         let h = &*host;
         let nav = &*h.navigation;
         if *(h.get_string)(id(h, 1)) == 0 {
-            (h.set_string)(id(h, 1), c"quit".as_ptr().cast(), 4);
+            set_vim_var_string(id(h, 1), c"quit".as_ptr().cast(), 4);
         }
-        (h.autocmd)(
-            id(h, 2),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            false,
-            field(w, 4, h),
-        );
+        apply_autocmds(id(h, 2), ptr::null(), ptr::null(), false, field(w, 4, h));
         if !(nav.valid_window)(w) || (h.current_locked)() || {
             let b = field::<*mut c_void>(w, 4, h);
             field::<i32>(b, 5, h) == 1 && field::<i32>(b, 6, h) > 0
         } {
-            (h.set_string)(id(h, 1), ptr::null(), -1);
+            set_vim_var_string(id(h, 1), ptr::null(), -1);
             return true;
         }
-        if all || (reovim_cmd_check_more(false, force, host) == 1 && (h.only_window)()) {
-            (h.autocmd)(id(h, 3), ptr::null_mut(), ptr::null_mut(), false, buffer(h));
+        if all || (reovim_cmd_check_more(false, force, host) == 1 && only_one_window()) {
+            apply_autocmds(id(h, 3), ptr::null(), ptr::null(), false, buffer(h));
             if !(nav.valid_window)(w)
                 || (h.current_locked)()
                 || (field::<i32>(buffer(h), 5, h) == 1 && field::<i32>(buffer(h), 6, h) > 0)
             {
-                (h.set_string)(id(h, 1), ptr::null(), -1);
+                set_vim_var_string(id(h, 1), ptr::null(), -1);
                 return true;
             }
         }
@@ -178,9 +177,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_stop(e: *mut Exarg, host: *const Lifec
         if (*e).forceit == 0 {
             reovim_cmd_autowrite_all(h.buffers);
         }
-        (h.suspend_resume)(true);
+        may_trigger_vim_suspend_resume(true);
         (h.suspend)();
-        (h.flush)();
+        ui_flush();
     }
 }
 /// # Safety
@@ -194,9 +193,9 @@ pub unsafe extern "C-unwind" fn reovim_cmd_sleep(
     unsafe {
         let h = &*host;
         if hide {
-            (h.busy_start)();
+            ui_busy_start();
         }
-        (h.flush)();
+        ui_flush();
         let mut remaining = msec;
         let mut before = if remaining > 0 { (h.clock)() } else { 0 };
         loop {
@@ -225,7 +224,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_sleep(
             (h.peek)();
         }
         if hide {
-            (h.busy_stop)();
+            ui_busy_stop();
         }
     }
 }
@@ -243,7 +242,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_sleep(e: *mut Exarg, host: *const Life
             b'm' => {}
             0 => len *= 1000,
             _ => {
-                (h.invalid_argument)((*e).arg);
+                semsg_fmt(
+                    c"E475: Invalid argument: %s".as_ptr().cast(),
+                    &[FormatArg::Str((*e).arg)],
+                );
                 return;
             }
         }
@@ -264,21 +266,12 @@ crate::foundations::layout!(
         mapping_lock,
         interrupted,
         get_string,
-        set_string,
-        autocmd,
         current_locked,
-        only_window,
         locked_message,
         confirm_more,
-        error_more,
-        suspend_resume,
         suspend,
-        flush,
         cursor_valid,
         cursor,
-        invalid_argument,
-        busy_start,
-        busy_stop,
         peek,
         loop_,
         events,

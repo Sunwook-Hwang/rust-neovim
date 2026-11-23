@@ -58,7 +58,6 @@ pub struct RangeHost {
     pub quickfix_index: unsafe extern "C" fn(*mut Exarg) -> usize,
     pub quickfix_valid_index: unsafe extern "C" fn(*mut Exarg) -> i32,
     pub quickfix_size: unsafe extern "C" fn(*mut Exarg) -> usize,
-    pub quickfix_buffer: unsafe extern "C" fn(*const c_void) -> bool,
     pub highest_buffer: unsafe extern "C" fn() -> i32,
     pub error: unsafe extern "C-unwind" fn(i32) -> *mut u8,
     pub ids: *const i32,
@@ -217,7 +216,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_set_address(
             reovim_cmd_window_address(reovim_text_skipwhite(p), e);
         }
         if ((*e).cmdidx == *h.ids.add(1) || (*e).cmdidx == *h.ids.add(2))
-            && (h.quickfix_buffer)(*h.buffer)
+            && crate::storage::buffer::bt_quickfix(*h.buffer)
         {
             (*e).addr_type = OTHER;
         }
@@ -550,7 +549,6 @@ crate::foundations::layout!(
         quickfix_index,
         quickfix_valid_index,
         quickfix_size,
-        quickfix_buffer,
         highest_buffer,
         error,
         ids
