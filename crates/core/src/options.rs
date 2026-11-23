@@ -1434,6 +1434,12 @@ export!(reovim_did_set_lispoptions, (args:*mut OptionSet) -> *const u8, h, {
 export!(reovim_did_set_matchpairs, (args:*mut OptionSet) -> *const u8, h, {
     let mut value = option_text(args);
     while *value != 0 {
+        if (*value).is_ascii() && *value.add(1) == b':' && *value.add(2) != 0
+            && (*value.add(2)).is_ascii() && matches!(*value.add(3), 0 | b',') {
+            if *value.add(3) == 0 { break; }
+            value = value.add(4);
+            continue;
+        }
         let mut separator = -1;
         let mut following = -1;
         value = value.add((h.cluster_length)(value) as usize);
