@@ -1465,10 +1465,58 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(
 pub unsafe extern "C-unwind" fn reovim_ml_update_chunk(
     b: *mut c_void,
     line: i32,
-    mut len: i32,
+    len: i32,
     kind: i32,
     host: *const Host,
 ) {
+    unsafe {
+        if !add_line_cached(b, line, len, kind, &*host) {
+            update_chunk(b, line, len, kind, host);
+        }
+    }
+}
+/// The common append case: a line added right after the previous one, in a chunk that
+/// neither grows the chunk array nor splits. Returns false, without changing anything,
+/// whenever the general update below has more to do.
+#[inline]
+unsafe fn add_line_cached(b: *mut c_void, line: i32, len: i32, kind: i32, h: &Host) -> bool {
+    unsafe {
+        let l = lines(b, h);
+        if kind != 1
+            || len == 0
+            || (*l).chunk_count == -1
+            || (*l).chunks.is_null()
+            || b != *h.last_buffer
+            || line != *h.last_line + 1
+            || (*l).chunk_count + 1 >= (*l).chunk_capacity
+        {
+            return false;
+        }
+        let mut current_line = *h.last_chunk_line;
+        let mut current_index = *h.last_chunk;
+        if current_index < (*l).chunk_count - 1
+            && line >= current_line + (*(*l).chunks.add(current_index as usize)).lines
+        {
+            current_line += (*(*l).chunks.add(current_index as usize)).lines;
+            current_index += 1;
+        }
+        let chunk = (*l).chunks.add(current_index as usize);
+        let added = (*chunk).lines + 1;
+        if added >= 800
+            || (added >= 400 && current_index == (*l).chunk_count - 1 && (*l).count - line <= 1)
+        {
+            return false;
+        }
+        (*chunk).bytes += len;
+        (*chunk).lines = added;
+        *h.last_line = line;
+        *h.last_chunk_line = current_line;
+        *h.last_chunk = current_index;
+        true
+    }
+}
+#[inline(never)]
+unsafe fn update_chunk(b: *mut c_void, line: i32, mut len: i32, kind: i32, host: *const Host) {
     unsafe {
         let h = &*host;
         let l = lines(b, h);
