@@ -14,16 +14,16 @@ unsafe extern "C" {
 }
 
 #[repr(C)]
-struct MessageHost {
-    messages: *const Host,
-    list_overwrite: *const i32,
+pub(super) struct MessageHost {
+    pub(super) messages: *const Host,
+    pub(super) list_overwrite: *const i32,
     crnl: bool,
     translate: unsafe extern "C" fn(i32, i64) -> *const u8,
 }
 
 impl MessageHost {
     #[unsafe(export_name = "reovim_fileio_quoted_name")]
-    unsafe extern "C-unwind" fn quoted(
+    pub(super) unsafe extern "C-unwind" fn quoted(
         &self,
         dst: *mut u8,
         cap: usize,
@@ -51,7 +51,12 @@ impl MessageHost {
     }
 
     #[unsafe(export_name = "reovim_fileio_message")]
-    unsafe extern "C-unwind" fn message(&self, buf: *mut c_void, name: *const u8, text: *const u8) {
+    pub(super) unsafe extern "C-unwind" fn message(
+        &self,
+        buf: *mut c_void,
+        name: *const u8,
+        text: *const u8,
+    ) {
         unsafe {
             let h = &*self.messages;
             let prev = *h.column;
@@ -97,7 +102,7 @@ impl MessageHost {
     }
 
     #[unsafe(export_name = "reovim_fileio_format_message")]
-    unsafe extern "C-unwind" fn format(&self, eol: i32) -> bool {
+    pub(super) unsafe extern "C-unwind" fn format(&self, eol: i32) -> bool {
         unsafe {
             if !(eol == 2 || (eol == 0 && self.crnl) || (eol == 1 && !self.crnl)) {
                 return false;
@@ -109,7 +114,7 @@ impl MessageHost {
         }
     }
     #[unsafe(export_name = "reovim_fileio_count_message")]
-    unsafe extern "C-unwind" fn count(&self, insert: i32, lines: i32, bytes: i64) {
+    pub(super) unsafe extern "C-unwind" fn count(&self, insert: i32, lines: i32, bytes: i64) {
         unsafe {
             let h = &*self.messages;
             let sep = if insert != 0 { c" " } else { c"" }.as_ptr();

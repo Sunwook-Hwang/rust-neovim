@@ -6,15 +6,18 @@ use crate::{
 };
 use core::{ffi::CStr, ptr, slice};
 
-const LATIN1: i32 = 1;
-const UTF8: i32 = 2;
-const UCS2: i32 = 4;
-const UCS4: i32 = 8;
-const UTF16: i32 = 16;
-const LITTLE: i32 = 0x80;
+pub(super) const LATIN1: i32 = 1;
+pub(super) const UTF8: i32 = 2;
+pub(super) const UCS2: i32 = 4;
+pub(super) const UCS4: i32 = 8;
+pub(super) const UTF16: i32 = 16;
+pub(super) const LITTLE: i32 = 0x80;
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_fileio_encoding_flags(mut name: *const u8, mb: &MbyteHost) -> i32 {
+pub(super) unsafe extern "C" fn reovim_fileio_encoding_flags(
+    mut name: *const u8,
+    mb: &MbyteHost,
+) -> i32 {
     unsafe {
         if *name == 0 {
             name = *mb.internal_encoding;
@@ -37,7 +40,10 @@ unsafe extern "C" fn reovim_fileio_encoding_flags(mut name: *const u8, mb: &Mbyt
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_fileio_need_conversion(name: *const u8, mb: &MbyteHost) -> bool {
+pub(super) unsafe extern "C" fn reovim_fileio_need_conversion(
+    name: *const u8,
+    mb: &MbyteHost,
+) -> bool {
     unsafe {
         let enc = *mb.internal_encoding;
         if *name == 0 || CStr::from_ptr(name.cast()) == CStr::from_ptr(enc.cast()) {
@@ -50,7 +56,7 @@ unsafe extern "C" fn reovim_fileio_need_conversion(name: *const u8, mb: &MbyteHo
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_fileio_next_encoding(
+pub(super) unsafe extern "C" fn reovim_fileio_next_encoding(
     cursor: *mut *mut u8,
     owned: *mut bool,
     mb: &MbyteHost,
@@ -81,7 +87,7 @@ unsafe extern "C" fn reovim_fileio_next_encoding(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_fileio_bom(
+pub(super) unsafe extern "C" fn reovim_fileio_bom(
     text: *const u8,
     size: i32,
     len: *mut i32,
@@ -139,7 +145,7 @@ pub(crate) unsafe extern "C" fn reovim_fileio_prep_exarg(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_fileio_set_options(
+pub(super) unsafe extern "C-unwind" fn reovim_fileio_set_options(
     set: bool,
     e: *mut crate::command::ranges::Exarg,
     h: &crate::options::OptionHost,
@@ -171,7 +177,7 @@ unsafe extern "C-unwind" fn reovim_fileio_set_options(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_fileio_set_encoding(
+pub(super) unsafe extern "C-unwind" fn reovim_fileio_set_encoding(
     e: *mut crate::command::ranges::Exarg,
     id: i32,
     h: &crate::options::OptionHost,
@@ -198,7 +204,7 @@ unsafe extern "C-unwind" fn reovim_fileio_set_encoding(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_fileio_read_linenr(
+pub(super) unsafe extern "C" fn reovim_fileio_read_linenr(
     before: i32,
     start: *const u8,
     end: *const u8,

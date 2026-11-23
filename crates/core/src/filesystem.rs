@@ -5,7 +5,7 @@ mod descriptors;
 mod directory;
 #[cfg(unix)]
 pub(crate) use descriptors::reovim_os_set_cloexec;
-pub(crate) use descriptors::{reovim_os_fopen, reovim_os_open};
+pub(crate) use descriptors::{reovim_fileio_read_eintr, reovim_os_fopen, reovim_os_open};
 mod executable;
 pub(crate) use executable::reovim_os_can_exe;
 pub(crate) mod operations;
@@ -42,7 +42,7 @@ pub(crate) struct Stat {
     pub(crate) mode: u64,
     links: u64,
     uid: u64,
-    gid: u64,
+    pub(crate) gid: u64,
     special_device: u64,
     inode: u64,
     pub(crate) size: u64,
@@ -215,7 +215,7 @@ unsafe extern "C" fn reovim_os_fileid_equal_fileinfo(id: *const FileId, info: *c
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_getperm(path: *const u8) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_os_getperm(path: *const u8) -> i32 {
     unsafe { metadata(Query::Path(path)).map_or_else(|code| code, |s| s.mode as i32) }
 }
 #[unsafe(no_mangle)]
@@ -264,7 +264,7 @@ pub(crate) unsafe extern "C" fn reovim_os_file_is_readable(path: *const u8) -> b
     unsafe { accessible(path, reovim_fs_modes.read_mode) }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_file_is_writable(path: *const u8) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_os_file_is_writable(path: *const u8) -> i32 {
     unsafe {
         if !accessible(path, reovim_fs_modes.write_mode) {
             0

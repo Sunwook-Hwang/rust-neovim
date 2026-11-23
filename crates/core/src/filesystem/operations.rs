@@ -129,7 +129,7 @@ pub(super) unsafe extern "C" fn reovim_os_fsync(fd: i32, calls: *mut i64) -> i32
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_setperm(path: *const u8, mode: i32) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_os_setperm(path: *const u8, mode: i32) -> i32 {
     unsafe { i32::from(with_request(|r| uv_fs_chmod(ptr::null_mut(), r, path, mode, None)) == 0) }
 }
 #[unsafe(no_mangle)]
@@ -137,7 +137,7 @@ unsafe extern "C" fn reovim_os_chown(path: *const u8, uid: Owner, gid: Owner) ->
     unsafe { with_request(|r| uv_fs_chown(ptr::null_mut(), r, path, uid, gid, None)) }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_fchown(fd: i32, uid: Owner, gid: Owner) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_os_fchown(fd: i32, uid: Owner, gid: Owner) -> i32 {
     unsafe { with_request(|r| uv_fs_fchown(ptr::null_mut(), r, fd, uid, gid, None)) }
 }
 #[unsafe(no_mangle)]

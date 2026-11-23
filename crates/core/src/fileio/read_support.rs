@@ -31,19 +31,23 @@ pub(crate) struct ReadHost {
     pub(crate) exceptions: *const ExceptionHost,
     pub(crate) lines: *const Lines,
     temp: *const TempHost,
-    read_only: i32,
+    pub(super) read_only: i32,
     events: [i32; 4],
     pub(crate) not_edited: i32,
-    changed_error: unsafe extern "C-unwind" fn(),
+    pub(super) changed_error: unsafe extern "C-unwind" fn(),
     conversion_error: unsafe extern "C" fn(i32) -> *const u8,
 }
 
 impl ReadHost {
+    pub(super) unsafe fn autocmd_did_filetype(&self, buffer: *mut c_void) -> *mut bool {
+        // The autocommand engine records FileType execution separately from b_did_filetype.
+        unsafe { field(buffer, (*(*self.dispatch).engine).buffer[3]) }
+    }
     pub(crate) unsafe fn windows(&self) -> &WindowHost {
         unsafe { &*(*(*self.messages).options).windows }
     }
     #[unsafe(export_name = "reovim_fileio_character_convert")]
-    unsafe extern "C-unwind" fn convert(
+    pub(super) unsafe extern "C-unwind" fn convert(
         &self,
         name: *mut u8,
         enc: *mut u8,
@@ -80,7 +84,7 @@ impl ReadHost {
     }
 
     #[unsafe(export_name = "reovim_fileio_set_rw_name")]
-    unsafe extern "C-unwind" fn set_name(&self, name: *mut u8, short: *mut u8) -> i32 {
+    pub(super) unsafe extern "C-unwind" fn set_name(&self, name: *mut u8, short: *mut u8) -> i32 {
         unsafe {
             let w = self.windows();
             let orig = *w.current_buf;

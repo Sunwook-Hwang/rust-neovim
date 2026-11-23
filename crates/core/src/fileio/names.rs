@@ -29,7 +29,7 @@ struct NameHost {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_fileio_is_dev_fd(name: *const u8) -> bool {
+pub(super) unsafe extern "C" fn reovim_fileio_is_dev_fd(name: *const u8) -> bool {
     unsafe {
         CStr::from_ptr(name.cast())
             .to_bytes()

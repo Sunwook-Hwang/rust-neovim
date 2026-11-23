@@ -68,7 +68,7 @@ unsafe fn write_once(fd: i32, buf: *const u8, len: usize) -> isize {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_fileio_read_eintr(
+pub(crate) unsafe extern "C" fn reovim_fileio_read_eintr(
     fd: i32,
     buf: *mut u8,
     len: usize,

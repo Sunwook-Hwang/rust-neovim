@@ -271,7 +271,7 @@ unsafe extern "C" fn reovim_shada_read_everything(
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_check_marks_read() {
+pub(crate) unsafe extern "C" fn reovim_check_marks_read() {
     unsafe {
         let h = &reovim_shada_io;
         if !read::<bool>(curbuf, h.marks_read)

@@ -14,6 +14,16 @@ pub struct NativePathHost {
 }
 
 impl NativePathHost {
+    pub(crate) unsafe fn directory_exists(&self, path: *mut u8) -> bool {
+        unsafe {
+            super::directory::reovim_path_directory_exists(
+                path,
+                self.platform,
+                (*self.compare).alpha,
+                crate::filesystem::reovim_os_isdir,
+            )
+        }
+    }
     pub(crate) unsafe fn native_separator(&self) -> u8 {
         unsafe { *(*self.resolve).pathsep }
     }

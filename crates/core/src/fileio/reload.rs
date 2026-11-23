@@ -45,16 +45,6 @@ unsafe extern "C" {
     static reovim_scroll_host: ScrollHost;
     static reovim_fold_host: fold::Host;
     static reovim_fold_mutation_host: MutationHost;
-    fn readfile(
-        name: *mut core::ffi::c_char,
-        short: *mut core::ffi::c_char,
-        from: i32,
-        skip: i32,
-        count: i32,
-        ea: *mut c_void,
-        flags: i32,
-        silent: bool,
-    ) -> i32;
 }
 #[repr(C)]
 pub(crate) struct ReloadHost {
@@ -151,9 +141,9 @@ impl ReloadHost {
             if saved != 0 {
                 *field::<i32>(*current, w.buffer_flags) |= 2; // BF_CHECK_RO
                 *field::<bool>(*current, self.keep_filetype) = true;
-                if readfile(
-                    (*field::<*mut u8>(buf, w.buffer_full_name)).cast(),
-                    (*field::<*mut u8>(buf, w.buf_fname)).cast(),
+                if super::read::reovim_fileio_read(
+                    *field::<*mut u8>(buf, w.buffer_full_name),
+                    *field::<*mut u8>(buf, w.buf_fname),
                     0,
                     0,
                     i32::MAX,
