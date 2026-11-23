@@ -1,4 +1,5 @@
 //! Process, option and argument-list initialization.
+use crate::allocation::xfree;
 use crate::garray::GArray;
 use core::ffi::{c_char, c_int, c_void};
 
@@ -22,7 +23,6 @@ unsafe extern "C" {
     fn set_lang_var();
     fn qf_init_stack();
     fn os_getenv(key: *const u8) -> *mut u8;
-    fn xfree(address: *mut c_void);
     fn xstrlcpy(dest: *mut c_char, src: *const c_char, size: usize) -> usize;
     fn os_unsetenv(key: *const u8) -> i32;
     fn os_exepath(dest: *mut c_char, size: *mut usize) -> c_int;

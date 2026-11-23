@@ -373,9 +373,6 @@ pub unsafe extern "C" fn reovim_linematch_nbuffers(
     out: *mut *mut i32,
     white: bool,
 ) -> usize {
-    unsafe extern "C" {
-        fn xmalloc(size: usize) -> *mut core::ffi::c_void;
-    }
     let mut input = [File {
         data: core::ptr::null_mut(),
         size: 0,
@@ -390,7 +387,7 @@ pub unsafe extern "C" fn reovim_linematch_nbuffers(
     };
     let decisions = unsafe { linematch_nbuffers(&input[..n], lengths, white) };
     unsafe {
-        *out = xmalloc(core::mem::size_of_val(decisions.as_slice())).cast();
+        *out = crate::allocation::xmalloc(core::mem::size_of_val(decisions.as_slice())).cast();
         core::ptr::copy_nonoverlapping(decisions.as_ptr(), *out, decisions.len());
     }
     decisions.len()

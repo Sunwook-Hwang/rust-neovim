@@ -1,21 +1,15 @@
 //! Process enumeration, process-group termination and liveness.
-use crate::allocation::{AllocationHost, reovim_xrealloc};
+use crate::allocation::xrealloc;
 use core::{ffi::c_void, ptr};
 
 unsafe extern "C" {
-    static reovim_allocation_host: AllocationHost;
     static reovim_os_esrch: i32;
     fn uv_kill(pid: i32, signum: i32) -> i32;
 }
 
 unsafe fn add_child(list: &mut *mut i32, count: &mut usize, pid: i32) {
     unsafe {
-        *list = reovim_xrealloc(
-            (*list).cast(),
-            (*count + 1) * size_of::<i32>(),
-            &raw const reovim_allocation_host,
-        )
-        .cast();
+        *list = xrealloc((*list).cast(), (*count + 1) * size_of::<i32>()).cast();
         (*list).add(*count).write(pid);
         *count += 1;
     }
@@ -29,7 +23,7 @@ unsafe fn add_child(list: &mut *mut i32, count: &mut usize, pid: i32) {
     target_os = "dragonfly"
 ))]
 unsafe fn children(pid: i32, list: &mut *mut i32, count: &mut usize) -> i32 {
-    use crate::allocation::{reovim_xfree, reovim_xmalloc};
+    use crate::allocation::{xfree, xmalloc};
     #[repr(C)]
     struct Table {
         size: usize,
@@ -65,9 +59,9 @@ unsafe fn children(pid: i32, list: &mut *mut i32, count: &mut usize) -> i32 {
         if load(ptr::null_mut(), &mut len) != 0 {
             return 2;
         }
-        let procs = reovim_xmalloc(len, &raw const reovim_allocation_host);
+        let procs = xmalloc(len);
         if load(procs, &mut len) != 0 {
-            reovim_xfree(procs, &raw const reovim_allocation_host);
+            xfree(procs);
             return 2;
         }
         let mut exists = false;
@@ -79,7 +73,7 @@ unsafe fn children(pid: i32, list: &mut *mut i32, count: &mut usize) -> i32 {
                 add_child(list, count, child);
             }
         }
-        reovim_xfree(procs, &raw const reovim_allocation_host);
+        xfree(procs);
         i32::from(!exists)
     }
 }
@@ -137,7 +131,7 @@ unsafe extern "C" fn reovim_os_proc_children(
         if status == 0 {
             *out = list;
         } else if !list.is_null() {
-            crate::allocation::reovim_xfree(list.cast(), &raw const reovim_allocation_host);
+            crate::allocation::xfree(list.cast());
         }
         status
     }

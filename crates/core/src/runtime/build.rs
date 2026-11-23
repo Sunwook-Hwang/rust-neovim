@@ -1,11 +1,10 @@
 //! Build the ordered runtime search path, inserting packages before explicit after directories.
 use super::{
     cache::{Item, SearchPath},
-    reovim_allocation_host,
     search::{native_paths, path_limit, reovim_path_is_after},
 };
 use crate::{
-    allocation::{reovim_xmalloc, reovim_xstrdup},
+    allocation::{xmalloc, xstrdup},
     options::{OptionHost, reovim_copy_option_part},
 };
 use core::{ffi::CStr, ptr, slice};
@@ -30,7 +29,7 @@ impl Builder {
         }
         self.seen.insert(dir.to_bytes().to_vec());
         self.items.push(Item {
-            path: unsafe { reovim_xstrdup(dir.as_ptr().cast(), &raw const reovim_allocation_host) },
+            path: unsafe { xstrdup(dir.as_ptr().cast()) },
             after,
             pack_inserted: false,
             has_lua: -1,
@@ -88,9 +87,7 @@ impl Builder {
             ptr::null_mut()
         } else {
             unsafe {
-                let storage =
-                    reovim_xmalloc(cap * size_of::<Item>(), &raw const reovim_allocation_host)
-                        .cast();
+                let storage = xmalloc(cap * size_of::<Item>()).cast();
                 ptr::copy_nonoverlapping(self.items.as_ptr(), storage, n);
                 storage
             }

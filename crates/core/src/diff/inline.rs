@@ -3,11 +3,11 @@ use super::{
     Block, Buffers, SLOTS, active_slots,
     compare::{copy_line, reovim_diff_equal_char, reovim_mbyte_host},
     engine::reovim_memline_host,
-    reovim_allocation_host, reovim_diff_check_sanity,
+    reovim_diff_check_sanity,
     status::{Change, DiffLine, reovim_diff_tabs},
 };
 use crate::{
-    allocation::reovim_xfree,
+    allocation::xfree,
     options::{field, load},
     storage::memline::reovim_ml_get_buf,
     text::{length, reovim_text_skipwhite},
@@ -114,7 +114,7 @@ unsafe fn diff_find_change_simple(
             );
             compare_ends(text, peer, flags, first, last);
         }
-        reovim_xfree(text.cast(), &raw const reovim_allocation_host);
+        xfree(text.cast());
         added
     }
 }

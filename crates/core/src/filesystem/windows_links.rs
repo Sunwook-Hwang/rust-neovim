@@ -1,12 +1,11 @@
 //! Shell-link resolution and reparse-point detection.
-use crate::allocation::{AllocationHost, reovim_xfree};
+use crate::allocation::xfree;
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
 
 unsafe extern "C" {
-    static reovim_allocation_host: AllocationHost;
     fn utf8_to_utf16(path: *const u8, len: i32, wide: *mut *mut u16) -> i32;
     fn utf16_to_utf8(wide: *const u16, len: i32, path: *mut *mut u8) -> i32;
     fn semsg(format: *const core::ffi::c_char, ...) -> bool;
@@ -66,7 +65,7 @@ unsafe extern "C" fn reovim_os_resolve_shortcut(
                         }
                     }
                 }
-                reovim_xfree(name.cast(), &raw const reovim_allocation_host);
+                xfree(name.cast());
             }
         }
         if !file.is_null() {
@@ -128,7 +127,7 @@ unsafe extern "C" fn reovim_os_is_reparse_point_include(
             }
             start = end.add(1);
         }
-        reovim_xfree(wide.cast(), &raw const reovim_allocation_host);
+        xfree(wide.cast());
         found
     }
 }

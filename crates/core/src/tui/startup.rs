@@ -6,7 +6,7 @@ use super::{
     reovim_tui_query_kitty_keyboard, reovim_tui_request_term_mode, reovim_tui_set_term_mode, write,
 };
 use crate::{
-    allocation::{AllocationHost, Arena, reovim_arena_strdup, reovim_xfree},
+    allocation::{Arena, reovim_arena_strdup, xfree},
     event::runtime,
     terminfo::entries::{self, Entry},
 };
@@ -66,7 +66,6 @@ struct Startup {
 }
 unsafe extern "C" {
     static reovim_tui_startup: Startup;
-    static reovim_allocation_host: AllocationHost;
     static mut t_colors: i32;
     fn os_isatty(fd: i32) -> bool;
     fn os_getenv(name: *const u8) -> *mut u8;
@@ -106,7 +105,7 @@ impl Env {
 impl Drop for Env {
     fn drop(&mut self) {
         unsafe {
-            reovim_xfree(self.0.cast(), &raw const reovim_allocation_host);
+            xfree(self.0.cast());
         }
     }
 }
@@ -168,8 +167,7 @@ unsafe extern "C" fn reovim_tui_terminfo_start(tui: Tui) {
             let mut guessed = ptr::null();
             os_tty_guess_term(&mut guessed, h.stdout_fd);
             if term.0.is_null() && !guessed.is_null() {
-                term.0 =
-                    crate::allocation::reovim_xstrdup(guessed, &raw const reovim_allocation_host);
+                term.0 = crate::allocation::xstrdup(guessed);
                 os_setenv(c"TERM".as_ptr().cast(), guessed, 1);
             }
             term
@@ -181,7 +179,7 @@ unsafe extern "C" fn reovim_tui_terminfo_start(tui: Tui) {
             write(
                 tui,
                 h.term,
-                reovim_arena_strdup(arena, term.0, &raw const reovim_allocation_host),
+                reovim_arena_strdup(arena, term.0, crate::allocation::host()),
             );
         } else {
             let mut name = ptr::null();

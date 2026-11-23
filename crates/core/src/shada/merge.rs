@@ -1,7 +1,7 @@
 //! Merge previously serialized records against current timestamps when writing a ShaDa file.
 use super::{history::*, pack::*, parse::reovim_shada_read_next_item, snapshots::*, *};
 use crate::{
-    allocation::{reovim_xcalloc, reovim_xrealloc},
+    allocation::{xcalloc, xrealloc},
     event::packer::Buffer as Packer,
     garray::ArrayHost,
     input::register::YankRegister,
@@ -96,11 +96,10 @@ pub(super) unsafe fn file_marks(files: *mut Map, name: *mut u8) -> (*mut *mut u8
         )
         .cast::<*mut FileMarks>();
         if new {
-            *key.cast::<*mut u8>() = reovim_xstrdup(name, &raw const reovim_allocation_host);
+            *key.cast::<*mut u8>() = xstrdup(name);
         }
         if (*slot).is_null() {
-            *slot =
-                reovim_xcalloc(1, size_of::<FileMarks>(), &raw const reovim_allocation_host).cast();
+            *slot = xcalloc(1, size_of::<FileMarks>()).cast();
         }
         (key.cast(), *slot)
     }
@@ -121,12 +120,7 @@ unsafe fn merge_local(w: &mut WriterState, entry: &mut Entry, part: *mut u8) {
         }
         let Some(index) = local_index(m.name) else {
             file.extra_count += 1;
-            file.extra = reovim_xrealloc(
-                file.extra.cast(),
-                file.extra_count * size_of::<Entry>(),
-                &raw const reovim_allocation_host,
-            )
-            .cast();
+            file.extra = xrealloc(file.extra.cast(), file.extra_count * size_of::<Entry>()).cast();
             file.extra.add(file.extra_count - 1).write(*entry);
             return;
         };

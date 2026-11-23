@@ -18,19 +18,18 @@ pub(crate) use runtime::{reovim_vim_get_prefix_from_exepath, reovim_vim_getenv};
 pub(crate) use stdpaths::{reovim_get_appname, reovim_stdpaths_get_xdg_var, store_display_name};
 pub(crate) use users::reovim_os_get_username;
 
-use crate::allocation::{AllocationHost, reovim_xfree, reovim_xmemdupz};
+use crate::allocation::{xfree, xmemdupz};
 use crate::text::{length, reovim_text_strlcpy};
 use core::{ffi::c_char, ptr};
 
 unsafe extern "C" {
-    static reovim_allocation_host: AllocationHost;
     fn strchr(s: *const u8, c: i32) -> *mut u8;
 }
 
 #[cfg(unix)]
 mod native {
     use super::*;
-    use crate::allocation::reovim_xstrdup;
+    use crate::allocation::xstrdup;
 
     pub(super) unsafe fn entries() -> impl Iterator<Item = *const u8> {
         #[cfg(target_vendor = "apple")]
@@ -57,7 +56,7 @@ mod native {
     }
 
     pub(super) unsafe fn copy(entry: *const u8) -> *mut u8 {
-        unsafe { reovim_xstrdup(entry, &raw const reovim_allocation_host) }
+        unsafe { xstrdup(entry) }
     }
 
     pub(super) unsafe fn name(entry: *const u8) -> *mut u8 {
@@ -134,7 +133,7 @@ mod native {
             }
             // Drive-specific entries such as "=C:=..." have an initial '=' in the name.
             let result = copy_name(text, usize::from(*text == b'='));
-            reovim_xfree(text.cast(), &raw const reovim_allocation_host);
+            xfree(text.cast());
             result
         }
     }
@@ -147,12 +146,7 @@ unsafe fn copy_name(entry: *const u8, skip: usize) -> *mut u8 {
         if end.is_null() {
             return ptr::null_mut();
         }
-        reovim_xmemdupz(
-            entry.cast(),
-            end.offset_from_unsigned(entry),
-            &raw const reovim_allocation_host,
-        )
-        .cast()
+        xmemdupz(entry.cast(), end.offset_from_unsigned(entry)).cast()
     }
 }
 
@@ -182,11 +176,11 @@ unsafe extern "C" fn reovim_os_free_fullenv(env: *mut *mut u8) {
     unsafe {
         let mut slot = env;
         while !(*slot).is_null() {
-            reovim_xfree((*slot).cast(), &raw const reovim_allocation_host);
+            xfree((*slot).cast());
             slot.write(ptr::null_mut());
             slot = slot.add(1);
         }
-        reovim_xfree(env.cast(), &raw const reovim_allocation_host);
+        xfree(env.cast());
     }
 }
 
@@ -209,7 +203,7 @@ unsafe extern "C" fn reovim_get_env_name(buf: *mut u8, size: usize, index: i32) 
             return name;
         }
         reovim_text_strlcpy(buf, name, size);
-        reovim_xfree(name.cast(), &raw const reovim_allocation_host);
+        xfree(name.cast());
         buf
     }
 }

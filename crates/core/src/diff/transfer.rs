@@ -2,11 +2,11 @@
 use super::{
     Block, Buffers, DiffTabs,
     compare::reovim_diff_equal_entry,
-    reovim_allocation_host, reovim_diff_free,
+    reovim_diff_free,
     status::{reovim_diff_fold_update, reovim_diff_tabs, reovim_valid_diff},
 };
 use crate::{
-    allocation::{reovim_xfree, reovim_xstrdup},
+    allocation::{xfree, xstrdup},
     extmark,
     options::{field, load},
     storage::{buffer, change::views, memline, undo},
@@ -82,12 +82,9 @@ impl Region {
                 if nr > load(source, w.buf_lines) {
                     break;
                 }
-                let line = reovim_xstrdup(
-                    memline::reovim_ml_get_buf(source, nr, h),
-                    &raw const reovim_allocation_host,
-                );
+                let line = xstrdup(memline::reovim_ml_get_buf(source, nr, h));
                 memline::reovim_ml_append_current(self.first + i - 1, line, 0, 0, h);
-                reovim_xfree(line.cast(), &raw const reovim_allocation_host);
+                xfree(line.cast());
                 added += 1;
                 if empty && load::<i32>(*w.current_buf, w.buf_lines) == 2 {
                     empty = false;

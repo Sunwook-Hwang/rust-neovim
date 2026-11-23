@@ -1,6 +1,6 @@
 //! Terminal-mode state transitions, window options and terminal input dispatch.
 use super::*;
-use crate::{allocation::reovim_xstrdup, input::state::VimState};
+use crate::{allocation::xstrdup, input::state::VimState};
 use core::ffi::CStr;
 
 // The native state loop sees the VimState prefix. Terminal mode owns the enclosing state.
@@ -141,11 +141,7 @@ unsafe extern "C" fn reovim_terminal_set_terminal_winopts(s: &mut Mode) {
             let p = read::<*mut u8>(opts, h.culopt);
             if CStr::from_ptr(p.cast()) != c"number" {
                 s.culopt = p;
-                write(
-                    opts,
-                    h.culopt,
-                    reovim_xstrdup(c"number".as_ptr().cast(), &raw const reovim_allocation_host),
-                );
+                write(opts, h.culopt, xstrdup(c"number".as_ptr().cast()));
             }
             write(win, h.win_flags, h.number);
         } else {

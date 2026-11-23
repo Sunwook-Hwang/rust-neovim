@@ -1,7 +1,7 @@
 //! Apply UI grid events and repaint invalid rectangles.
 use super::*;
 use crate::{
-    allocation::{AllocationHost, reovim_xrealloc},
+    allocation::xrealloc,
     decoration::ApiString,
     event::{loop_state, runtime},
     grid::tui::{ugrid_clear, ugrid_clear_chunk, ugrid_resize, ugrid_scroll},
@@ -39,7 +39,6 @@ struct Rect {
 }
 unsafe extern "C" {
     static reovim_tui_grid_events: Layout;
-    static reovim_allocation_host: AllocationHost;
     fn schar_cache_clear_if_full() -> bool;
     fn ui_client_set_size(width: i32, height: i32);
     fn out_printf(tui: Tui, limit: usize, fmt: *const u8, ...);
@@ -49,12 +48,7 @@ unsafe fn regions(tui: Tui) -> *mut Vector<Rect> {
 }
 unsafe fn grow<T>(vec: *mut Vector<T>, capacity: usize) {
     unsafe {
-        (*vec).items = reovim_xrealloc(
-            (*vec).items.cast(),
-            capacity * size_of::<T>(),
-            &raw const reovim_allocation_host,
-        )
-        .cast();
+        (*vec).items = xrealloc((*vec).items.cast(), capacity * size_of::<T>()).cast();
         (*vec).capacity = capacity;
     }
 }

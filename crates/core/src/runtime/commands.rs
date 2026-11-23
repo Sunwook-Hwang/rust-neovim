@@ -1,7 +1,7 @@
 //! Ex entry points for sourcing Vimscript files, buffer ranges and strings.
-use super::{StackEntry, exestack, lines, reovim_allocation_host, reovim_array_host};
+use super::{StackEntry, exestack, lines, reovim_array_host};
 use crate::{
-    allocation::{reovim_xfree, reovim_xstrdup},
+    allocation::{xfree, xstrdup},
     command::ranges::Exarg,
     ex_eval::{
         cleanup::{CleanupHost, ConditionalStack, reovim_cleanup_conditionals},
@@ -200,7 +200,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_do_source_buffer_init(
             );
             name = h.io;
         }
-        let result = reovim_xstrdup(name, &raw const reovim_allocation_host);
+        let result = xstrdup(name);
         let arr = lines::buffer_lines(cookie);
         reovim_ga_init(
             &raw const reovim_array_host,
@@ -213,7 +213,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_do_source_buffer_init(
             let slot =
                 reovim_ga_append_via_ptr(&raw const reovim_array_host, arr, size_of::<*mut u8>())
                     .cast::<*mut u8>();
-            slot.write(reovim_xstrdup(line, &raw const reovim_allocation_host));
+            slot.write(xstrdup(line));
         }
         lines::start_buffer(cookie, (*e).line1 - 1);
         result
@@ -244,7 +244,7 @@ unsafe extern "C-unwind" fn reovim_ex_scriptencoding(e: *mut Exarg) {
             &raw const reovim_mbyte_host,
         );
         if arg != name {
-            reovim_xfree(name.cast(), &raw const reovim_allocation_host);
+            xfree(name.cast());
         }
     }
 }

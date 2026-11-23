@@ -344,7 +344,7 @@ pub(super) unsafe extern "C" fn reovim_shada_pack_entry(
         } else {
             status = 3;
         }
-        reovim_xfree(payload.start.cast(), &raw const reovim_allocation_host);
+        xfree(payload.start.cast());
         status
     }
 }
@@ -403,10 +403,7 @@ unsafe extern "C" fn reovim_shada_encode_buflist(part: *mut u8) -> ApiString {
         if reovim_shada_pack_entry(&mut out, &raw const entry, 0) == 2 {
             std::process::abort()
         }
-        reovim_xfree(
-            entry.data.buffers.items.cast(),
-            &raw const reovim_allocation_host,
-        );
+        xfree(entry.data.buffers.items.cast());
         take(&mut out)
     }
 }

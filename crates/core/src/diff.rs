@@ -16,7 +16,7 @@ mod transfer;
 mod update;
 mod windows;
 
-use crate::allocation::{AllocationHost, reovim_xcalloc, reovim_xfree};
+use crate::allocation::{xcalloc, xfree};
 use crate::cursor::viewport;
 use crate::garray::{ArrayHost, GArray, reovim_ga_clear, reovim_ga_init};
 use crate::linematch::{File, linematch_nbuffers};
@@ -81,7 +81,6 @@ extern "C" fn reovim_get_max_diff_length(block: &Block, buffers: &Buffers) -> i3
 
 unsafe extern "C" {
     static reovim_array_host: ArrayHost;
-    static reovim_allocation_host: AllocationHost;
 }
 
 unsafe fn link(first: *mut *mut Block, prev: *mut Block, next: *mut Block) {
@@ -101,8 +100,7 @@ unsafe extern "C" fn reovim_diff_alloc_new(
     next: *mut Block,
 ) -> *mut Block {
     unsafe {
-        let block = reovim_xcalloc(1, size_of::<Block>(), &raw const reovim_allocation_host)
-            .cast::<Block>();
+        let block = xcalloc(1, size_of::<Block>()).cast::<Block>();
         (*block).next = next;
         link(first, prev, block);
         reovim_ga_init(
@@ -119,7 +117,7 @@ unsafe extern "C" fn reovim_diff_alloc_new(
 unsafe extern "C" fn reovim_clear_diffblock(block: *mut Block) {
     unsafe {
         reovim_ga_clear(&raw const reovim_array_host, &raw mut (*block).changes);
-        reovim_xfree(block.cast(), &raw const reovim_allocation_host);
+        xfree(block.cast());
     }
 }
 
@@ -215,7 +213,7 @@ unsafe extern "C" fn reovim_run_linematch_algorithm(
             } {
                 for file in &files[..used] {
                     unsafe {
-                        reovim_xfree(file.data.cast(), &raw const reovim_allocation_host);
+                        xfree(file.data.cast());
                     }
                 }
                 return;
@@ -227,7 +225,7 @@ unsafe extern "C" fn reovim_run_linematch_algorithm(
     let decisions = unsafe { linematch_nbuffers(&files[..used], &lengths[..used], white) };
     for file in &files[..used] {
         unsafe {
-            reovim_xfree(file.data.cast(), &raw const reovim_allocation_host);
+            xfree(file.data.cast());
         }
     }
     unsafe {

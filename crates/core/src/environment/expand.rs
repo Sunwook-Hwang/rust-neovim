@@ -1,6 +1,5 @@
 //! Expand dollar-prefixed variables and home directories in filenames and option lists.
-use super::reovim_allocation_host;
-use crate::allocation::{reovim_xfree, reovim_xmalloc};
+use crate::allocation::{xfree, xmalloc};
 use crate::text::{length, reovim_text_skipwhite};
 use core::{
     ffi::{CStr, c_void},
@@ -28,7 +27,7 @@ struct Value {
 impl Drop for Value {
     fn drop(&mut self) {
         if self.owned {
-            unsafe { reovim_xfree(self.text.cast(), &raw const reovim_allocation_host) };
+            unsafe { xfree(self.text.cast()) };
         }
     }
 }
@@ -110,10 +109,7 @@ unsafe fn substitute(src: &[u8], dst: *mut u8, room: usize, esc: bool) -> Option
                 fn forward_slash(path: *mut u8);
             }
             if p_ssl != 0 && !super::strchr(value.text, i32::from(b'\\')).is_null() {
-                value = Value::allocated(crate::allocation::reovim_xstrdup(
-                    value.text,
-                    &raw const reovim_allocation_host,
-                ));
+                value = Value::allocated(crate::allocation::xstrdup(value.text));
                 forward_slash(value.text);
             }
         }
@@ -214,7 +210,7 @@ unsafe extern "C" fn reovim_expand_env_save_opt(
     capacity: i32,
 ) -> *mut u8 {
     unsafe {
-        let dst = reovim_xmalloc(capacity as usize, &raw const reovim_allocation_host).cast();
+        let dst = xmalloc(capacity as usize).cast();
         reovim_expand_env_esc(src, dst, capacity, false, one, ptr::null());
         dst
     }

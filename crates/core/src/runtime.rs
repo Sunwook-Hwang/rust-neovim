@@ -18,7 +18,7 @@ mod scripts;
 mod search;
 mod source;
 use crate::{
-    allocation::{AllocationHost, reovim_xmemdupz, reovim_xstrdup},
+    allocation::{xmemdupz, xstrdup},
     garray::{ArrayHost, GArray, reovim_ga_grow},
     options::{field, load},
     value::{
@@ -44,7 +44,6 @@ struct Fields {
 unsafe extern "C" {
     static reovim_runtime_stack_fields: Fields;
     static reovim_array_host: ArrayHost;
-    static reovim_allocation_host: AllocationHost;
     static reovim_value_host: ValueHost;
     static mut exestack: GArray;
     static mut script_items: GArray;
@@ -132,7 +131,7 @@ unsafe extern "C" fn reovim_estack_sfile(which: i32) -> *mut u8 {
             return if last.name.is_null() {
                 ptr::null_mut()
             } else {
-                reovim_xstrdup(last.name, &raw const reovim_allocation_host)
+                xstrdup(last.name)
             };
         }
         if which == 3 {
@@ -152,7 +151,7 @@ unsafe extern "C" fn reovim_estack_sfile(which: i32) -> *mut u8 {
                     1 => entry.name,
                     _ => continue,
                 };
-                return reovim_xstrdup(name, &raw const reovim_allocation_host);
+                return xstrdup(name);
             }
             return ptr::null_mut();
         }
@@ -184,12 +183,7 @@ unsafe extern "C" fn reovim_estack_sfile(which: i32) -> *mut u8 {
         if !named {
             return ptr::null_mut();
         }
-        reovim_xmemdupz(
-            text.as_ptr().cast(),
-            text.len(),
-            &raw const reovim_allocation_host,
-        )
-        .cast()
+        xmemdupz(text.as_ptr().cast(), text.len()).cast()
     }
 }
 

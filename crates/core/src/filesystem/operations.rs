@@ -1,6 +1,6 @@
 //! Filesystem changes, recursive directory creation, enumeration and canonicalization.
 use super::{Callback, reovim_os_isdir, uv_fs_req_cleanup, with_request};
-use crate::allocation::{AllocationHost, reovim_xfree, reovim_xmalloc, reovim_xmemdupz};
+use crate::allocation::{xfree, xmalloc, xmemdupz};
 use crate::text::{length, reovim_text_strlcpy};
 use core::{
     ffi::{c_char, c_void},
@@ -19,7 +19,6 @@ pub(super) struct Dirent {
 }
 
 unsafe extern "C" {
-    static reovim_allocation_host: AllocationHost;
     fn uv_cwd(buf: *mut u8, size: *mut usize) -> i32;
     fn uv_exepath(buf: *mut u8, size: *mut usize) -> i32;
     fn uv_strerror(status: i32) -> *const u8;
@@ -163,8 +162,7 @@ unsafe extern "C" fn reovim_os_mkdir_recurse(
 ) -> i32 {
     unsafe {
         let len = length(path);
-        let dir: *mut u8 =
-            reovim_xmemdupz(path.cast(), len, &raw const reovim_allocation_host).cast();
+        let dir: *mut u8 = xmemdupz(path.cast(), len).cast();
         let head = get_past_head(dir);
         let saved = *head;
         let end = dir.add(len);
@@ -197,7 +195,7 @@ unsafe extern "C" fn reovim_os_mkdir_recurse(
                 created.write(FullName_save(dir, false));
             }
         }
-        reovim_xfree(dir.cast(), &raw const reovim_allocation_host);
+        xfree(dir.cast());
         0
     }
 }
@@ -226,7 +224,7 @@ unsafe extern "C" fn reovim_os_file_mkdir(
         let status = reovim_os_mkdir_recurse(path, mode, &mut failed, ptr::null_mut(), sep);
         if status < 0 {
             semsg(mkdir_error.cast(), failed, uv_strerror(status));
-            reovim_xfree(failed.cast(), &raw const reovim_allocation_host);
+            xfree(failed.cast());
         }
         *tail = saved;
         status
@@ -299,7 +297,7 @@ pub(crate) unsafe extern "C" fn reovim_os_realpath(
                 return ptr::null_mut();
             }
             let out = if buf.is_null() {
-                reovim_xmalloc(size, &raw const reovim_allocation_host).cast()
+                xmalloc(size).cast()
             } else {
                 buf
             };

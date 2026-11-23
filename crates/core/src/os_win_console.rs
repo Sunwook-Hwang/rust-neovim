@@ -1,6 +1,6 @@
 //! Windows console attachment, terminal detection and saved window state.
 use crate::{
-    allocation::{AllocationHost, reovim_xfree},
+    allocation::xfree,
     environment::{reovim_os_getenv, reovim_os_getenv_noalloc},
     filesystem::reovim_os_path_exists,
 };
@@ -52,7 +52,6 @@ unsafe extern "system" {
     fn SendMessageA(window: Handle, message: u32, what: usize, icon: isize) -> isize;
 }
 unsafe extern "C" {
-    static reovim_allocation_host: AllocationHost;
     fn _open_osfhandle(handle: isize, flags: i32) -> i32;
     fn _get_osfhandle(fd: i32) -> isize;
     fn _close(fd: i32) -> i32;
@@ -171,7 +170,7 @@ unsafe extern "C" fn reovim_os_icon_init(buffer: *mut u8, size: usize) {
                     buffer,
                 );
             }
-            reovim_xfree(runtime.cast(), &raw const reovim_allocation_host);
+            xfree(runtime.cast());
         }
     }
 }

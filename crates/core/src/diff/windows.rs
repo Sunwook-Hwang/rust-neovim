@@ -1,14 +1,13 @@
 //! Save and restore window-local settings when entering or leaving diff mode.
 use super::{
-    reovim_allocation_host, reovim_diff_buf_add, reovim_diff_buf_adjust, reovim_diff_buf_clear,
-    reovim_diff_clear,
+    reovim_diff_buf_add, reovim_diff_buf_adjust, reovim_diff_buf_clear, reovim_diff_clear,
     status::{
         reovim_diff_tabs, reovim_fold_host, reovim_fold_mutation_host, reovim_fold_query_host,
     },
     update::reovim_diff_update_host,
 };
 use crate::{
-    allocation::reovim_xstrdup,
+    allocation::xstrdup,
     command::services,
     cursor::viewport,
     fold,
@@ -54,7 +53,7 @@ unsafe extern "C" {
 const FOLLOW_WRAP: i32 = 0x800;
 
 unsafe fn copy_text(source: *const u8) -> *mut u8 {
-    unsafe { reovim_xstrdup(source, &raw const reovim_allocation_host) }
+    unsafe { xstrdup(source) }
 }
 
 unsafe fn release(text: *mut u8) {

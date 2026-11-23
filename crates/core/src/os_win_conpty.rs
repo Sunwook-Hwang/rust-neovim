@@ -1,7 +1,5 @@
 //! Native Windows pseudoconsole lookup, process startup and attribute ownership.
-use crate::allocation::{
-    AllocationHost, reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xmemdupz,
-};
+use crate::allocation::{xcalloc, xfree, xmalloc, xmemdupz};
 use core::{
     ffi::{CStr, c_void},
     mem::{self, size_of},
@@ -44,7 +42,6 @@ type Close = unsafe extern "system" fn(Handle);
 const INVALID: Handle = usize::MAX as Handle;
 unsafe extern "C" {
     static reovim_conpty_layout: Layout;
-    static reovim_allocation_host: AllocationHost;
     static mut pCreatePseudoConsole: Option<Create>;
     static mut pResizePseudoConsole: Option<Resize>;
     static mut pClosePseudoConsole: Option<Close>;
@@ -152,12 +149,7 @@ unsafe fn pipe(name: *mut *mut u8, direction: &str, count: u32, attrs: &mut Attr
             r"\\.\pipe\nvim-term-{direction}-{}-{count}",
             std::process::id()
         );
-        *name = reovim_xmemdupz(
-            text.as_ptr().cast(),
-            text.len(),
-            &raw const reovim_allocation_host,
-        )
-        .cast();
+        *name = xmemdupz(text.as_ptr().cast(), text.len()).cast();
         // Duplex byte pipe, first instance, blocking, with one server instance.
         CreateNamedPipeA(*name, 0x80003, 0, 1, 0, 0, 30000, attrs)
     }
@@ -171,10 +163,10 @@ unsafe fn init_attributes(p: Handle) -> Result<(), (&'static CStr, u32)> {
         let dest = p.byte_add(l.attributes).cast::<Handle>();
         let mut size = 0usize;
         InitializeProcThreadAttributeList(ptr::null_mut(), 1, 0, &mut size);
-        let list = reovim_xmalloc(size, &raw const reovim_allocation_host);
+        let list = xmalloc(size);
         if InitializeProcThreadAttributeList(list, 1, 0, &mut size) == 0 {
             let err = GetLastError();
-            reovim_xfree(list, &raw const reovim_allocation_host);
+            xfree(list);
             return Err((c"InitializeProcThreadAttributeList failed", err));
         }
         dest.write(list);
@@ -203,11 +195,7 @@ pub(crate) unsafe extern "C" fn reovim_os_conpty_init(
     static COUNT: AtomicU32 = AtomicU32::new(0);
     unsafe {
         let count = COUNT.load(Ordering::Relaxed);
-        let p = reovim_xcalloc(
-            1,
-            reovim_conpty_layout.size,
-            &raw const reovim_allocation_host,
-        );
+        let p = xcalloc(1, reovim_conpty_layout.size);
         let mut attrs = Attributes {
             len: size_of::<Attributes>() as u32,
             descriptor: ptr::null_mut(),
@@ -316,13 +304,13 @@ pub(crate) unsafe extern "C" fn reovim_os_conpty_free(p: Handle) {
                 .read();
             if !list.is_null() {
                 DeleteProcThreadAttributeList(list);
-                reovim_xfree(list, &raw const reovim_allocation_host);
+                xfree(list);
             }
             let terminal = p.cast::<Handle>().read();
             if !terminal.is_null() {
                 pClosePseudoConsole.unwrap()(terminal);
             }
         }
-        reovim_xfree(p, &raw const reovim_allocation_host);
+        xfree(p);
     }
 }

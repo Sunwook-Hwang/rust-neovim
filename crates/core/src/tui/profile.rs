@@ -5,7 +5,7 @@ use super::{
     reovim_tui_enable_extended_underline, write,
 };
 use crate::{
-    allocation::{AllocationHost, reovim_arena_memdupz},
+    allocation::reovim_arena_memdupz,
     terminfo::entries::{self, Entry},
 };
 use core::{ffi::CStr, ptr};
@@ -47,7 +47,6 @@ struct Profile {
 }
 unsafe extern "C" {
     static reovim_tui_profile: Profile;
-    static reovim_allocation_host: AllocationHost;
     fn os_env_exists(name: *const u8, nonempty: bool) -> bool;
 }
 unsafe fn bytes<'a>(p: *const u8) -> &'a [u8] {
@@ -90,7 +89,7 @@ unsafe fn remove_linux_suffix(tui: Tui, id: i32, suffix: &[u8]) {
                 tui.byte_add(reovim_tui_profile.ti_arena).cast(),
                 source,
                 normal.len(),
-                &raw const reovim_allocation_host,
+                crate::allocation::host(),
             );
         }
     }

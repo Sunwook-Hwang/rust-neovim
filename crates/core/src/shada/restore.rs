@@ -79,7 +79,7 @@ fn empty_view() -> View {
     }
 }
 unsafe fn free<T>(p: *mut T) {
-    unsafe { reovim_xfree(p.cast(), &raw const reovim_allocation_host) }
+    unsafe { xfree(p.cast()) }
 }
 unsafe fn search(e: &mut Entry, force: bool) {
     unsafe {
@@ -287,7 +287,7 @@ impl Restore {
                 )
             {
                 let saved = if self.marks {
-                    reovim_xstrdup(name, &raw const reovim_allocation_host)
+                    xstrdup(name)
                 } else {
                     e.data.mark.filename = ptr::null_mut();
                     name

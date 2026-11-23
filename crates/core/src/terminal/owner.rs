@@ -1,7 +1,7 @@
 //! Allocate, attach and close terminal instances in the selected Neovim buffer.
 use super::*;
 use crate::{
-    allocation::{reovim_xcalloc, reovim_xfree},
+    allocation::{xcalloc, xfree},
     decoration::{ApiData, ApiDict, ApiObject},
     event::multiqueue as q,
     maps,
@@ -133,7 +133,7 @@ unsafe extern "C" fn reovim_terminal_alloc(
     unsafe {
         let h = &reovim_terminal_owner;
         let t = &reovim_terminal_transport;
-        let term = reovim_xcalloc(1, h.size, &raw const reovim_allocation_host);
+        let term = xcalloc(1, h.size);
         ptr::copy_nonoverlapping(opts.cast::<u8>(), term.byte_add(h.opts).cast(), h.opts_size);
         write(term, t.buf_handle, read::<i32>(buf, h.handle));
         write(buf, t.buf_term, term);
@@ -150,7 +150,7 @@ unsafe extern "C" fn reovim_terminal_alloc(
         vterm_screen_set_damage_merge(screen, h.damage);
         vterm_screen_reset(screen, 1);
         vterm_output_set_callback(vt, reovim_term_output_callback, term);
-        let selection = reovim_xcalloc(1024, 1, &raw const reovim_allocation_host).cast::<u8>();
+        let selection = xcalloc(1024, 1).cast::<u8>();
         write(term, h.selection_buf, selection);
         vterm_state_set_selection_callbacks(state, h.select_cbs, term, selection, 1024);
         let shape = if (*h.shape).shape == h.hor {
@@ -168,7 +168,7 @@ unsafe extern "C" fn reovim_terminal_alloc(
         write(
             term,
             h.pending,
-            q::reovim_multiqueue_new(None, ptr::null_mut(), &raw const reovim_allocation_host),
+            q::reovim_multiqueue_new(None, ptr::null_mut(), crate::allocation::host()),
         );
         if read::<i32>(buf, h.buf_flags) & h.empty == 0 {
             let lines = read::<i32>(buf, h.buf_lines);
@@ -272,7 +272,7 @@ unsafe extern "C" fn reovim_terminal_open(slot: *mut Terminal, buf: Terminal, ac
                     vterm_state_set_palette_color(state, i.into(), &raw const color);
                     *term.byte_add(h.colors).cast::<bool>().add(i.into()) = true;
                 }
-                reovim_xfree(name.cast(), &raw const reovim_allocation_host);
+                xfree(name.cast());
             }
         }
     }
@@ -313,20 +313,17 @@ unsafe extern "C" fn reovim_terminal_destroy(slot: *mut Terminal) {
         }
         let rows: *mut Terminal = read(term, h.sb);
         for i in 0..read::<usize>(term, h.current_rows) {
-            reovim_xfree(*rows.add(i), &raw const reovim_allocation_host);
+            xfree(*rows.add(i));
         }
         for off in [h.sb, h.title, h.selection_buf] {
-            reovim_xfree(read(term, off), &raw const reovim_allocation_host);
+            xfree(read(term, off));
         }
         for off in [h.selection, h.request] {
-            reovim_xfree(
-                (*term.byte_add(off).cast::<Builder>()).items.cast(),
-                &raw const reovim_allocation_host,
-            );
+            xfree((*term.byte_add(off).cast::<Builder>()).items.cast());
         }
         vterm_free(vt(term));
-        q::reovim_multiqueue_free(read(term, h.pending), &raw const reovim_allocation_host);
-        reovim_xfree(term, &raw const reovim_allocation_host);
+        q::reovim_multiqueue_free(read(term, h.pending), crate::allocation::host());
+        xfree(term);
         *slot = ptr::null_mut();
     }
 }

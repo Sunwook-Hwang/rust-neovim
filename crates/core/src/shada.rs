@@ -8,7 +8,7 @@ mod restore;
 mod snapshots;
 mod write_file;
 use crate::{
-    allocation::{AllocationHost, reovim_xfree, reovim_xmemdupz, reovim_xstrdup},
+    allocation::{xfree, xmemdupz, xstrdup},
     decoration::ApiString,
     event::loop_state::{read, write},
 };
@@ -69,7 +69,6 @@ enum Status {
 
 unsafe extern "C" {
     static reovim_shada_io: Host;
-    static reovim_allocation_host: AllocationHost;
     static mut p_shada: *mut u8;
     static mut p_shadafile: *mut u8;
     static mut p_verbose: i64;
@@ -161,10 +160,10 @@ unsafe extern "C" fn reovim_shada_filename(mut name: *const u8) -> *mut u8 {
                 }
                 let tmp = &raw mut NameBuff;
                 let len = expand_env(name.cast(), tmp.cast(), reovim_shada_io.maxpath as i32);
-                return reovim_xmemdupz(tmp.cast(), len, &raw const reovim_allocation_host).cast();
+                return xmemdupz(tmp.cast(), len).cast();
             }
         }
-        reovim_xstrdup(name, &raw const reovim_allocation_host)
+        xstrdup(name)
     }
 }
 #[unsafe(no_mangle)]
@@ -185,7 +184,7 @@ unsafe extern "C" fn reovim_shada_removable(name: *const u8, part: *mut u8) -> b
                 }
             }
         }
-        reovim_xfree(expanded.cast(), &raw const reovim_allocation_host);
+        xfree(expanded.cast());
         found
     }
 }
@@ -244,7 +243,7 @@ unsafe extern "C" fn reovim_shada_read_file(name: *const u8, flags: i32) -> i32 
         if err != 0 && (err != reovim_shada_io.missing || flags & 16 != 0) {
             semsg(msg(Message::OpenError), path, uv_strerror(err));
         }
-        reovim_xfree(path.cast(), &raw const reovim_allocation_host);
+        xfree(path.cast());
         if err != 0 {
             return 0;
         }

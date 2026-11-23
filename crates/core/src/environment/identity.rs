@@ -46,7 +46,7 @@ unsafe fn windows_hostname(dst: *mut u8, capacity: usize, wide: *mut u16, wide_s
             return;
         }
         reovim_text_strlcpy(dst, utf8, capacity);
-        crate::allocation::reovim_xfree(utf8.cast(), &raw const super::reovim_allocation_host);
+        crate::allocation::xfree(utf8.cast());
     }
 }
 

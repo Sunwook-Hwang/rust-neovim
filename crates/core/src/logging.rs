@@ -1,4 +1,5 @@
 //! Log path selection and native stream ownership.
+use crate::allocation::xfree;
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr;
 mod records;
@@ -23,7 +24,6 @@ unsafe extern "C" {
         escape: bool,
     ) -> *mut c_char;
     fn xstrlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
-    fn xfree(ptr: *mut c_void);
 }
 
 /// # Safety

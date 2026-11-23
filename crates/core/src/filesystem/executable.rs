@@ -2,7 +2,7 @@
 #[cfg(unix)]
 use super::{Query, metadata};
 use super::{reovim_fs_modes, reovim_os_getperm};
-use crate::allocation::{AllocationHost, reovim_xfree};
+use crate::allocation::xfree;
 use crate::decoration::ApiString;
 use crate::environment::reovim_os_getenv;
 use crate::text::length;
@@ -27,7 +27,6 @@ struct Executable {
 }
 unsafe extern "C" {
     static reovim_fs_executable_settings: Executable;
-    static reovim_allocation_host: AllocationHost;
     fn save_abs_path(name: *const u8) -> *mut u8;
     fn gettail_dir(name: *const u8) -> *const u8;
     fn append_path(dir: *mut u8, name: *const u8, size: usize) -> i32;
@@ -242,7 +241,7 @@ unsafe extern "C" fn reovim_is_executable_in_path(name: *const u8, absolute: *mu
                 append_path(buf.as_mut_ptr(), name, buf.len());
                 reovim_is_executable_ext(buf.as_ptr(), absolute)
             });
-        reovim_xfree(env.cast(), &raw const reovim_allocation_host);
+        xfree(env.cast());
         found
     }
 }

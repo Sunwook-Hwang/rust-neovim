@@ -1,5 +1,6 @@
 //! Connect the startup RPC client and interpret vim._cs_remote's response.
 use super::params::StartupParams;
+use crate::allocation::{xfree, xmalloc};
 use crate::api::helpers::borrowed;
 use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
 use core::ffi::{CStr, c_char, c_int, c_void};
@@ -10,8 +11,6 @@ unsafe extern "C" {
     fn os_getenv_noalloc(name: *const u8) -> *const u8;
     fn os_exit(status: i32) -> !;
     fn fprintf(stream: *mut c_void, format: *const u8, ...) -> i32;
-    fn xmalloc(size: usize) -> *mut c_void;
-    fn xfree(pointer: *mut c_void);
     fn nlua_exec(
         script: ApiString,
         name: *const u8,

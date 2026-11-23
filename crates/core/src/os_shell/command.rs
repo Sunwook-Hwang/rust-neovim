@@ -5,7 +5,7 @@ use super::{
     process::reovim_do_os_system,
 };
 use crate::{
-    allocation::{AllocationHost, reovim_xfree, reovim_xmalloc},
+    allocation::{xfree, xmalloc},
     decoration::NativeVec,
     filesystem::{operations::reovim_os_remove, reovim_os_fopen},
     message::{self, Host},
@@ -37,7 +37,6 @@ pub(super) struct Config {
 }
 unsafe extern "C" {
     pub(super) static reovim_shell_command: Config;
-    pub(super) static reovim_allocation_host: AllocationHost;
     pub(super) static reovim_message_core_host: Host;
     static reovim_profile_host: ProfileHost;
     static mut State: i32;
@@ -65,7 +64,7 @@ unsafe extern "C" {
 }
 pub(super) unsafe fn free(p: *mut u8) {
     unsafe {
-        reovim_xfree(p.cast(), &raw const reovim_allocation_host);
+        xfree(p.cast());
     }
 }
 #[unsafe(no_mangle)]
@@ -172,7 +171,7 @@ unsafe fn read_temp(path: *mut u8, ret_len: *mut usize) -> *mut u8 {
             return ptr::null_mut();
         }
         let len = len as usize;
-        let out = reovim_xmalloc(len + 1, &raw const reovim_allocation_host).cast::<u8>();
+        let out = xmalloc(len + 1).cast::<u8>();
         let n = fread(out.cast(), 1, len, f);
         fclose(f);
         reovim_os_remove(path);

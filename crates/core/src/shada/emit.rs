@@ -1,7 +1,7 @@
 //! Gather editor state, merge on-disk records, and write ShaDa in its established record order.
 use super::{history::*, merge::*, pack::*, snapshots::*, *};
 use crate::{
-    allocation::reovim_xcalloc,
+    allocation::xcalloc,
     decoration::{ApiData, ApiDict, ApiObject, ApiPair},
     event::packer::Buffer as Packer,
     garray::ArrayHost,
@@ -340,10 +340,7 @@ unsafe fn write_records(
         if !reovim_find_shada_parameter(i32::from(b'%')).is_null() {
             let e = reovim_shada_get_buflist(removable);
             let status = reovim_shada_pack_entry(out, &e, 0);
-            reovim_xfree(
-                e.data.buffers.items.cast(),
-                &raw const reovim_allocation_host,
-            );
+            xfree(e.data.buffers.items.cast());
             if status == 2 {
                 return 2;
             }
@@ -471,7 +468,7 @@ unsafe fn write_records(
                     return 2;
                 }
             }
-            reovim_xfree(f.extra.cast(), &raw const reovim_allocation_host);
+            xfree(f.extra.cast());
             f.extra = ptr::null_mut();
         }
         for (idx, &enabled) in o.history.iter().enumerate() {
@@ -516,12 +513,7 @@ pub(super) unsafe extern "C" fn reovim_shada_write(
         if o.reg_lines < 0 {
             o.reg_lines = option(b'"');
         }
-        let state = reovim_xcalloc(
-            1,
-            size_of::<WriterState>(),
-            &raw const reovim_allocation_host,
-        )
-        .cast::<WriterState>();
+        let state = xcalloc(1, size_of::<WriterState>()).cast::<WriterState>();
         let w = &mut *state;
         let mut removable: Set = mem::zeroed();
         for i in 0..5 {
@@ -550,14 +542,14 @@ pub(super) unsafe extern "C" fn reovim_shada_write(
         for i in 0..w.files.set.hash.keys as usize {
             let key = *w.files.set.keys.cast::<Native>().add(i);
             let val = *w.files.values.cast::<Native>().add(i);
-            reovim_xfree(key, &raw const reovim_allocation_host);
-            reovim_xfree(val, &raw const reovim_allocation_host);
+            xfree(key);
+            xfree(val);
         }
         maps::reovim_map_destroy(&raw mut w.files, &raw const reovim_array_host);
         maps::reovim_set_destroy(&raw mut removable, &raw const reovim_array_host);
         (out.flush)(&mut out);
         maps::reovim_set_destroy(&raw mut w.variables, &raw const reovim_array_host);
-        reovim_xfree(state.cast(), &raw const reovim_allocation_host);
+        xfree(state.cast());
         result
     }
 }

@@ -7,8 +7,7 @@ use super::{
 };
 use crate::{
     allocation::{
-        AllocationHost, Arena, reovim_arena_finish, reovim_arena_mem_free, reovim_xcalloc,
-        reovim_xfree, reovim_xmalloc,
+        self, Arena, reovim_arena_finish, reovim_arena_mem_free, xcalloc, xfree, xmalloc,
     },
     decoration::ApiString,
     event::{loop_state as lp, multiqueue as q, rpc_channel, runtime, watchers},
@@ -64,7 +63,6 @@ struct Life {
 unsafe extern "C" {
     static reovim_tui_life: Life;
     static reovim_rpc_channel_host: rpc_channel::Host;
-    static reovim_allocation_host: AllocationHost;
     static reovim_array_host: ArrayHost;
     static reovim_tui_urls: *mut Set;
     static mut ui_client_exit_status: i32;
@@ -90,9 +88,8 @@ unsafe extern "C" fn reovim_tui_start(
 ) {
     unsafe {
         let h = &reovim_tui_life;
-        let a = &raw const reovim_allocation_host;
         let uv = runtime::native_host();
-        let tui = reovim_xcalloc(1, h.size, a);
+        let tui = xcalloc(1, h.size);
         let loop_ = reovim_rpc_channel_host.main_loop;
         write(tui, h.is_starting, true);
         write(tui, h.loop_, loop_);
@@ -103,7 +100,7 @@ unsafe extern "C" fn reovim_tui_start(
         let attrs = tui.byte_add(h.attrs).cast::<Vector<HlAttrs>>();
         (*attrs).capacity = 8;
         (*attrs).size = 1;
-        (*attrs).items = reovim_xmalloc(8 * size_of::<HlAttrs>(), a).cast();
+        (*attrs).items = xmalloc(8 * size_of::<HlAttrs>()).cast();
         (*attrs).items.write(HlAttrs {
             rgb_ae_attr: 0,
             cterm_ae_attr: 0,
@@ -213,7 +210,7 @@ unsafe extern "C" fn reovim_tui_terminfo_stop(tui: Tui) {
     unsafe {
         let h = &reovim_tui_life;
         let uv = runtime::native_host();
-        let a = &raw const reovim_allocation_host;
+        let a = allocation::host();
         if ui_client_exit_status == 0 && ui_client_error_exit > 0 {
             ui_client_exit_status = ui_client_error_exit;
         }
@@ -355,22 +352,20 @@ unsafe extern "C" fn reovim_tui_suspend_cb(tui: Tui) {
 unsafe extern "C" fn reovim_tui_free_all_mem(tui: Tui) {
     unsafe {
         let h = &reovim_tui_life;
-        let a = &raw const reovim_allocation_host;
         ugrid_free(tui.byte_add(h.grid).cast());
-        reovim_xfree(
+        xfree(
             (*tui.byte_add(h.invalid_regions).cast::<Vector<u8>>())
                 .items
                 .cast(),
-            a,
         );
         let urls = reovim_tui_urls;
         for i in 0..(*urls).hash.keys as usize {
-            reovim_xfree(*(*urls).keys.cast::<*mut c_void>().add(i), a);
+            xfree(*(*urls).keys.cast::<*mut c_void>().add(i));
         }
         reovim_set_destroy(urls, &raw const reovim_array_host);
         for offset in [h.attrs, h.urlbuf] {
-            reovim_xfree((*tui.byte_add(offset).cast::<Vector<u8>>()).items.cast(), a);
+            xfree((*tui.byte_add(offset).cast::<Vector<u8>>()).items.cast());
         }
-        reovim_xfree(tui, a);
+        xfree(tui);
     }
 }

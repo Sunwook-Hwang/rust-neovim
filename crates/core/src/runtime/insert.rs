@@ -2,11 +2,10 @@
 use super::{
     cache::{Item, SearchPath, reovim_runtime_cache},
     pack::reovim_pack_has_entries,
-    reovim_allocation_host,
     search::{native_paths, path_limit, runtime_option},
 };
 use crate::{
-    allocation::{reovim_try_malloc, reovim_xfree, reovim_xrealloc, reovim_xstrdup},
+    allocation::{reovim_try_malloc, xfree, xrealloc, xstrdup},
     filesystem::reovim_os_isdir,
     options::{
         OptionData, OptionHost, OptionString, OptionValue, reovim_copy_option_part,
@@ -20,7 +19,7 @@ unsafe extern "C" {
 }
 unsafe fn free(p: *mut u8) {
     unsafe {
-        reovim_xfree(p.cast(), &raw const reovim_allocation_host);
+        xfree(p.cast());
     }
 }
 unsafe fn roots(fname: *mut u8) -> *mut u8 {
@@ -103,17 +102,12 @@ unsafe fn insert_item(
     unsafe {
         if cache.size == cache.capacity {
             cache.capacity = (cache.capacity * 2).max(8);
-            cache.items = reovim_xrealloc(
-                cache.items.cast(),
-                cache.capacity * size_of::<Item>(),
-                &raw const reovim_allocation_host,
-            )
-            .cast();
+            cache.items = xrealloc(cache.items.cast(), cache.capacity * size_of::<Item>()).cast();
         }
         let slot = cache.items.add(before);
         ptr::copy(slot, slot.add(1), cache.size - before);
         slot.write(Item {
-            path: reovim_xstrdup(name, &raw const reovim_allocation_host),
+            path: xstrdup(name),
             after,
             pack_inserted: true,
             has_lua: -1,
@@ -171,7 +165,7 @@ pub(super) unsafe extern "C" fn reovim_add_pack_dir_to_rtp(fname: *mut u8, is_pa
         let addlen = file.len() + 1;
         let afterlen = if has_after { ad.len() + 1 } else { 0 };
         let new_len = old.len() + addlen + afterlen;
-        let new = reovim_try_malloc(new_len + 1, &raw const reovim_allocation_host).cast::<u8>();
+        let new = reovim_try_malloc(new_len + 1, crate::allocation::host()).cast::<u8>();
         if new.is_null() {
             free(afterdir);
             return 0;

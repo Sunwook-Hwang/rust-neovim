@@ -1,10 +1,10 @@
 //! Source files, buffer ranges and strings under a nestable script context.
 use super::{
-    ScriptContext, exestack, reovim_allocation_host, reovim_array_host, reovim_estack_pop,
-    reovim_estack_push, reovim_runtime_stack_fields, script_items, search::native_paths,
+    ScriptContext, exestack, reovim_array_host, reovim_estack_pop, reovim_estack_push,
+    reovim_runtime_stack_fields, script_items, search::native_paths,
 };
 use crate::{
-    allocation::{reovim_xfree, reovim_xstrdup},
+    allocation::{xfree, xstrdup},
     command::lines::Getter,
     filesystem::reovim_os_isdir,
     garray::{GArray, reovim_ga_clear_strings},
@@ -115,10 +115,10 @@ unsafe extern "C-unwind" {
 }
 
 unsafe fn duplicate(name: *const u8) -> *mut u8 {
-    unsafe { reovim_xstrdup(name, &raw const reovim_allocation_host) }
+    unsafe { xstrdup(name) }
 }
 unsafe fn free(name: *mut u8) {
-    unsafe { reovim_xfree(name.cast(), &raw const reovim_allocation_host) }
+    unsafe { xfree(name.cast()) }
 }
 unsafe fn autocmd(event: i32, name: *mut u8) -> bool {
     unsafe { apply_autocmds(event, name.cast(), name.cast(), false, curbuf) }

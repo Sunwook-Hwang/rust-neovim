@@ -1,10 +1,7 @@
 //! Construct the ordered default runtimepath from the editor installation and XDG directories.
-use super::{
-    reovim_allocation_host,
-    search::{native_paths, path_limit},
-};
+use super::search::{native_paths, path_limit};
 use crate::{
-    allocation::{reovim_xfree, reovim_xmemdupz, reovim_xstrdup},
+    allocation::{xfree, xmemdupz, xstrdup},
     environment::{
         reovim_get_appname, reovim_stdpaths_get_xdg_var, reovim_vim_get_prefix_from_exepath,
         reovim_vim_getenv,
@@ -20,16 +17,15 @@ unsafe extern "C" {
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_get_lib_dir() -> *mut u8 {
     unsafe {
-        let alloc = &raw const reovim_allocation_host;
         if *default_lib_dir != 0 && reovim_os_isdir(default_lib_dir) {
-            return reovim_xstrdup(default_lib_dir, alloc);
+            return xstrdup(default_lib_dir);
         }
         let mut path = vec![0; path_limit()];
         reovim_vim_get_prefix_from_exepath(path.as_mut_ptr());
         if native_paths().append(path.as_mut_ptr(), c"lib/nvim".as_ptr().cast(), path.len()) == 0 {
             return ptr::null_mut();
         }
-        reovim_xstrdup(path.as_ptr(), alloc)
+        xstrdup(path.as_ptr())
     }
 }
 
@@ -132,14 +128,13 @@ unsafe extern "C" fn reovim_runtimepath_default(clean: bool) -> *mut u8 {
         out.home(data_home, true, &[b"site", b"after"]);
         out.directories(config_dirs, &[b"after"], true);
         out.home(config_home, false, &[b"after"]);
-        let alloc = &raw const reovim_allocation_host;
         let value = if out.bytes.pop().is_some() {
-            reovim_xmemdupz(out.bytes.as_ptr().cast(), out.bytes.len(), alloc).cast()
+            xmemdupz(out.bytes.as_ptr().cast(), out.bytes.len())
         } else {
             ptr::null_mut()
         };
         for value in owned {
-            reovim_xfree(value.cast(), alloc);
+            xfree(value.cast());
         }
         value
     }

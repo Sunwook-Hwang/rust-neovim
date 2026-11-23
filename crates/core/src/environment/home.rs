@@ -1,6 +1,6 @@
 //! Cached home directory discovery and abbreviation.
-use super::{access::reovim_os_getenv, expand::reovim_env_homedir, reovim_allocation_host};
-use crate::allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup};
+use super::{access::reovim_os_getenv, expand::reovim_env_homedir};
+use crate::allocation::{xfree, xmalloc, xstrdup};
 #[cfg(unix)]
 use crate::filesystem::operations::{
     reovim_os_dirname as os_dirname, reovim_os_realpath as os_realpath,
@@ -81,8 +81,8 @@ unsafe fn windows_home(mut home: *mut u8, b: &Buffers) -> *mut u8 {
                     home = b.os;
                 }
             }
-            reovim_xfree(path.cast(), &raw const reovim_allocation_host);
-            reovim_xfree(drive.cast(), &raw const reovim_allocation_host);
+            xfree(path.cast());
+            xfree(drive.cast());
         }
         if home.is_null() {
             home = reovim_os_uv_homedir();
@@ -109,7 +109,7 @@ unsafe fn windows_home(mut home: *mut u8, b: &Buffers) -> *mut u8 {
                         );
                         home = b.os;
                     }
-                    reovim_xfree(expanded.cast(), &raw const reovim_allocation_host);
+                    xfree(expanded.cast());
                 }
             }
         }
@@ -125,7 +125,7 @@ unsafe fn windows_home(mut home: *mut u8, b: &Buffers) -> *mut u8 {
 pub(super) unsafe extern "C" fn reovim_init_homedir() {
     unsafe {
         let b = &reovim_env_home_buffers;
-        reovim_xfree(reovim_env_homedir.cast(), &raw const reovim_allocation_host);
+        xfree(reovim_env_homedir.cast());
         reovim_env_homedir = ptr::null_mut();
         let env = reovim_os_getenv(c"HOME".as_ptr().cast());
         #[cfg(windows)]
@@ -146,9 +146,9 @@ pub(super) unsafe extern "C" fn reovim_init_homedir() {
             home
         };
         if !home.is_null() {
-            reovim_env_homedir = reovim_xstrdup(home, &raw const reovim_allocation_host);
+            reovim_env_homedir = xstrdup(home);
         }
-        reovim_xfree(env.cast(), &raw const reovim_allocation_host);
+        xfree(env.cast());
     }
 }
 
@@ -168,7 +168,7 @@ unsafe extern "C" fn reovim_os_homedir() -> *const u8 {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_free_homedir() {
-    unsafe { reovim_xfree(reovim_env_homedir.cast(), &raw const reovim_allocation_host) };
+    unsafe { xfree(reovim_env_homedir.cast()) };
 }
 
 #[unsafe(no_mangle)]
@@ -249,9 +249,9 @@ pub(crate) unsafe extern "C" fn reovim_home_replace(
         }
         *dst.add(written) = 0;
         if modified != env {
-            reovim_xfree(modified.cast(), &raw const reovim_allocation_host);
+            xfree(modified.cast());
         }
-        reovim_xfree(env.cast(), &raw const reovim_allocation_host);
+        xfree(env.cast());
         written
     }
 }
@@ -260,7 +260,7 @@ pub(crate) unsafe extern "C" fn reovim_home_replace(
 pub(crate) unsafe extern "C" fn reovim_home_replace_save(help: bool, src: *const u8) -> *mut u8 {
     unsafe {
         let size = 3 + if src.is_null() { 0 } else { length(src) };
-        let dst = reovim_xmalloc(size, &raw const reovim_allocation_host).cast();
+        let dst = xmalloc(size).cast();
         reovim_home_replace(help, src, dst, size, true);
         dst
     }

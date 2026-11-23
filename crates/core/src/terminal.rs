@@ -6,7 +6,7 @@ mod owner;
 mod refresh;
 mod requests;
 use crate::{
-    allocation::{AllocationHost, reovim_xrealloc},
+    allocation::xrealloc,
     api::helpers::reovim_api_helpers_host,
     decoration::ApiString,
     event::{
@@ -43,7 +43,6 @@ struct Transport {
 }
 unsafe extern "C" {
     static reovim_terminal_transport: Transport;
-    static reovim_allocation_host: AllocationHost;
     static mut curbuf: *mut c_void;
     static mut tpf_flags: u32;
     static mut State: i32;
@@ -79,12 +78,7 @@ unsafe fn append(builder: *mut Builder, data: *const u8, len: usize) {
                 capacity |= capacity >> shift;
             }
             (*builder).capacity = capacity + 1;
-            (*builder).items = reovim_xrealloc(
-                (*builder).items.cast(),
-                (*builder).capacity,
-                &raw const reovim_allocation_host,
-            )
-            .cast();
+            (*builder).items = xrealloc((*builder).items.cast(), (*builder).capacity).cast();
         }
         ptr::copy_nonoverlapping(data, (*builder).items.add((*builder).size), len);
         (*builder).size = end;
@@ -235,7 +229,7 @@ unsafe extern "C" fn reovim_terminal_receive(term: Terminal, data: *const u8, le
                     handler: Some(reovim_terminal_on_sync_flush),
                     argv,
                 },
-                &raw const reovim_allocation_host,
+                crate::allocation::host(),
             );
         }
     }

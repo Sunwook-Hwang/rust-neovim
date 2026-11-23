@@ -4,7 +4,7 @@ use super::{
     reovim_tui_mouse_on, write,
 };
 use crate::{
-    allocation::{AllocationHost, reovim_xfree},
+    allocation::xfree,
     cursor::shape::Entry,
     decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair, ApiString},
     highlight::HlAttrs,
@@ -57,7 +57,6 @@ unsafe extern "C" {
     static reovim_cursor_shape_host: crate::cursor::shape::Host;
     static stdin_isatty: bool;
     static ui_client_channel_id: u64;
-    static reovim_allocation_host: AllocationHost;
     fn uv_tty_set_mode(tty: Tui, mode: i32) -> i32;
     fn uv_strerror(status: i32) -> *const u8;
     fn uv_chdir(path: *const u8) -> i32;
@@ -375,6 +374,6 @@ unsafe extern "C" fn reovim_tui_show_verbose_terminfo(tui: Tui) {
             },
         };
         send(c"nvim_echo", &mut [array(&mut chunks), boolean(true), dict]);
-        reovim_xfree(text.data.cast(), &raw const reovim_allocation_host);
+        xfree(text.data.cast());
     }
 }

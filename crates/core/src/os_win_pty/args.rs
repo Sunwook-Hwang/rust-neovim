@@ -1,12 +1,11 @@
 use crate::{
-    allocation::{AllocationHost, reovim_xfree, reovim_xmalloc},
+    allocation::{xfree, xmalloc},
     event::libuv_proc_host,
 };
 use core::{ffi::c_void, ptr, slice};
 #[path = "quote.rs"]
 mod quote;
 unsafe extern "C" {
-    static reovim_allocation_host: AllocationHost;
     pub(super) fn utf8_to_utf16(src: *const u8, len: i32, out: *mut *mut u16) -> i32;
 }
 #[unsafe(no_mangle)]
@@ -42,17 +41,13 @@ pub(super) unsafe extern "C" fn reovim_build_env_block(
                 len += 1;
             }
             block.extend_from_slice(slice::from_raw_parts(wide, len + 1));
-            reovim_xfree(wide.cast(), &raw const reovim_allocation_host);
+            xfree(wide.cast());
             item = item.add(1);
         }
         (uv.free_env)(env);
         if code == 0 {
             block.push(0);
-            *out = reovim_xmalloc(
-                size_of_val(block.as_slice()),
-                &raw const reovim_allocation_host,
-            )
-            .cast();
+            *out = xmalloc(size_of_val(block.as_slice())).cast();
             ptr::copy_nonoverlapping(block.as_ptr(), *out, block.len());
         }
         code

@@ -1,10 +1,10 @@
 //! Resolve Vimscript autoload names and remember scripts already requested by the editor.
 use super::{
-    reovim_allocation_host, reovim_array_host,
+    reovim_array_host,
     source::{START, reovim_do_in_runtimepath, reovim_source_callback},
 };
 use crate::{
-    allocation::{reovim_xfree, reovim_xmemdupz},
+    allocation::{xfree, xmemdupz},
     garray::{GArray, reovim_ga_clear_strings, reovim_ga_grow},
 };
 use core::{ffi::CStr, ptr, slice};
@@ -30,12 +30,7 @@ pub(crate) unsafe extern "C" fn reovim_autoload_name(name: *const u8, len: usize
             );
         }
         path.extend_from_slice(b".vim");
-        reovim_xmemdupz(
-            path.as_ptr().cast(),
-            path.len(),
-            &raw const reovim_allocation_host,
-        )
-        .cast()
+        xmemdupz(path.as_ptr().cast(), path.len()).cast()
     }
 }
 #[unsafe(no_mangle)]
@@ -64,7 +59,7 @@ unsafe extern "C" fn reovim_script_autoload(name: *const u8, len: usize, reload:
             && reovim_do_in_runtimepath(file, START, reovim_source_callback, (&raw mut sid).cast())
                 != 0;
         if previously_loaded {
-            reovim_xfree(file.cast(), &raw const reovim_allocation_host);
+            xfree(file.cast());
         }
         ok
     }

@@ -1,7 +1,7 @@
 //! File and string source cookies, line continuations and nested Ex line getters.
-use super::{StackEntry, exestack, reovim_allocation_host, reovim_array_host};
+use super::{StackEntry, exestack, reovim_array_host};
 use crate::{
-    allocation::reovim_xmemdupz,
+    allocation::xmemdupz,
     command::{
         lines::{Getter, LineHost, reovim_cmd_getline_cookie, reovim_cmd_getline_equal},
         ranges::Exarg,
@@ -123,10 +123,9 @@ pub(super) unsafe extern "C" fn reovim_do_source_str_init(cookie: *mut c_void, t
         let mut rest = CStr::from_ptr(text.cast()).to_bytes();
         while !rest.is_empty() {
             let end = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
-            let line =
-                reovim_xmemdupz(rest.as_ptr().cast(), end, &raw const reovim_allocation_host);
+            let line = xmemdupz(rest.as_ptr().cast(), end);
             reovim_ga_append_via_ptr(array, arr, size_of::<*mut u8>())
-                .cast::<*mut c_void>()
+                .cast::<*mut u8>()
                 .write(line);
             rest = &rest[(end + usize::from(end < rest.len()))..];
         }

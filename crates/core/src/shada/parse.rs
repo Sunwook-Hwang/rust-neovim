@@ -1,7 +1,7 @@
 //! Decode one framed ShaDa record, preserving unrecognized fields and entries for later writes.
 use super::{history::*, *};
 use crate::{
-    allocation::{reovim_xcalloc, reovim_xmalloc, reovim_xmemdup},
+    allocation::{xcalloc, xmalloc, xmemdup},
     value::Value,
 };
 use core::mem;
@@ -99,10 +99,10 @@ unsafe extern "C" {
     fn copy_string(s: ApiString, arena: Native) -> ApiString;
 }
 unsafe fn deallocate<T>(p: *mut T) {
-    unsafe { reovim_xfree(p.cast(), &raw const reovim_allocation_host) }
+    unsafe { xfree(p.cast()) }
 }
 unsafe fn dupz(s: ApiString) -> *mut u8 {
-    unsafe { reovim_xmemdupz(s.data.cast(), s.size, &raw const reovim_allocation_host).cast() }
+    unsafe { xmemdupz(s.data.cast(), s.size).cast() }
 }
 fn has(fields: u64, index: u32) -> bool {
     fields & (1u64 << index) != 0
@@ -217,11 +217,7 @@ impl Reader {
                     }
                     let r = &mut e.data.reg;
                     r.count = d.lines.size;
-                    r.contents = reovim_xmalloc(
-                        r.count * size_of::<ApiString>(),
-                        &raw const reovim_allocation_host,
-                    )
-                    .cast();
+                    r.contents = xmalloc(r.count * size_of::<ApiString>()).cast();
                     for i in 0..r.count {
                         r.contents
                             .add(i)
@@ -263,8 +259,7 @@ impl Reader {
                     } else {
                         0
                     };
-                    let text =
-                        reovim_xmalloc(s.size + 2, &raw const reovim_allocation_host).cast::<u8>();
+                    let text = xmalloc(s.size + 2).cast::<u8>();
                     ptr::copy_nonoverlapping(s.data, text, s.size);
                     *text.add(s.size) = 0;
                     *text.add(s.size + 1) = separator;
@@ -321,12 +316,7 @@ impl Reader {
                         return Ok(0);
                     }
                     let buffers = &mut e.data.buffers;
-                    buffers.items = reovim_xcalloc(
-                        n as usize,
-                        size_of::<Buffer>(),
-                        &raw const reovim_allocation_host,
-                    )
-                    .cast();
+                    buffers.items = xcalloc(n as usize, size_of::<Buffer>()).cast();
                     for i in 0..n as usize {
                         buffers.count += 1;
                         let mut d: BufDict = mem::zeroed();
@@ -438,7 +428,7 @@ pub(super) unsafe extern "C" fn reovim_shada_read_next_item(
             let mut buf = file_try_read_buffered(fp, len);
             let allocated = buf.is_null();
             if allocated {
-                buf = reovim_xmalloc(len, &raw const reovim_allocation_host).cast();
+                buf = xmalloc(len).cast();
                 let result = reovim_shada_fread_len(fp, buf, len);
                 if result != Status::Success {
                     deallocate(buf);
@@ -472,7 +462,7 @@ pub(super) unsafe extern "C" fn reovim_shada_read_next_item(
                     bytes: if allocated {
                         buf
                     } else {
-                        reovim_xmemdup(buf.cast(), len, &raw const reovim_allocation_host).cast()
+                        xmemdup(buf.cast(), len).cast()
                     },
                 };
                 return Status::Success;

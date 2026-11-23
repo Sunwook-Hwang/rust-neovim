@@ -1,5 +1,6 @@
 //! Open startup tabs and windows, and load their arguments around autocommands.
 use super::params::StartupParams;
+use crate::allocation::{xfree, xstrdup};
 use crate::garray::GArray;
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr;
@@ -48,8 +49,6 @@ unsafe extern "C" {
         oldwin: *mut u8,
     ) -> i32;
     fn alist_name(entry: *mut u8) -> *mut c_char;
-    fn xstrdup(s: *const c_char) -> *mut c_char;
-    fn xfree(p: *mut c_void);
     fn snprintf(out: *mut u8, len: usize, fmt: *const u8, ...) -> i32;
 }
 
@@ -198,7 +197,7 @@ unsafe extern "C" fn reovim_edit_buffers(params: *const StartupParams, host: *co
         let h = &*host;
         let tabs = p.window_layout == 3;
         let mut advance = true;
-        let mut saved = ptr::null_mut();
+        let mut saved: *mut c_char = ptr::null_mut();
         autocmd_no_enter += 1;
         autocmd_no_leave += 1;
         if *field::<i32>(curwin, h.arg_index) == -1 {
@@ -220,7 +219,7 @@ unsafe extern "C" fn reovim_edit_buffers(params: *const StartupParams, host: *co
                     }
                     goto_tabpage(0);
                     if i == 1 {
-                        saved = xstrdup(p_shm);
+                        saved = xstrdup(p_shm.cast()).cast();
                         let mut shortmess = [0u8; 100];
                         snprintf(
                             shortmess.as_mut_ptr(),

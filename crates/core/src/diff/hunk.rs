@@ -184,10 +184,7 @@ unsafe extern "C" {
 pub(super) unsafe extern "C" fn reovim_clear_diffin(filename: *const u8, data: *mut *mut u8) {
     unsafe {
         if filename.is_null() {
-            crate::allocation::reovim_xfree(
-                (*data).cast(),
-                &raw const super::reovim_allocation_host,
-            );
+            crate::allocation::xfree((*data).cast());
             *data = ptr::null_mut();
         } else {
             os_remove(filename);

@@ -1,6 +1,6 @@
 //! Shell input from buffer ranges, captured byte streams and line-ending handling.
 use crate::{
-    allocation::{AllocationHost, reovim_xrealloc},
+    allocation::xrealloc,
     decoration::NativeVec,
     event::{stream, stream_host},
     storage::memline,
@@ -18,7 +18,6 @@ struct Fields {
 }
 unsafe extern "C" {
     static reovim_shell_io: Fields;
-    static reovim_allocation_host: AllocationHost;
     static reovim_window_host: window::WindowHost;
     static reovim_memline_host: memline::Host;
     static reovim_ui_host: UiHost;
@@ -46,12 +45,7 @@ pub(super) unsafe extern "C" fn reovim_system_data_cb(
                 n |= n >> shift;
             }
             out.capacity = n + 1;
-            out.items = reovim_xrealloc(
-                out.items.cast(),
-                out.capacity,
-                &raw const reovim_allocation_host,
-            )
-            .cast();
+            out.items = xrealloc(out.items.cast(), out.capacity).cast();
         }
         ptr::copy_nonoverlapping(buf, out.items.add(out.size), count);
         out.size = size;

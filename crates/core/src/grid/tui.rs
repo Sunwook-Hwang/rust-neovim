@@ -1,5 +1,5 @@
 //! Row storage for the terminal UI, shared with native TUI rendering.
-use crate::allocation::{AllocationHost, reovim_xcalloc, reovim_xfree, reovim_xmalloc};
+use crate::allocation::{xcalloc, xfree, xmalloc};
 use core::{ptr, slice};
 
 #[repr(C)]
@@ -18,10 +18,6 @@ pub(crate) struct Grid {
     pub(crate) cells: *mut *mut Cell,
 }
 
-unsafe extern "C" {
-    static reovim_allocation_host: AllocationHost;
-}
-
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn ugrid_init(grid: *mut Grid) {
     // The caller may supply uninitialized storage. Only initialize the row table.
@@ -32,12 +28,9 @@ unsafe fn destroy_cells(grid: *mut Grid) {
     unsafe {
         if !(*grid).cells.is_null() {
             for row in 0..(*grid).height as usize {
-                reovim_xfree(
-                    (*(*grid).cells.add(row)).cast(),
-                    &raw const reovim_allocation_host,
-                );
+                xfree((*(*grid).cells.add(row)).cast());
             }
-            reovim_xfree((*grid).cells.cast(), &raw const reovim_allocation_host);
+            xfree((*grid).cells.cast());
             (*grid).cells = ptr::null_mut();
         }
     }
@@ -52,11 +45,9 @@ pub(crate) unsafe extern "C" fn ugrid_free(grid: *mut Grid) {
 pub(crate) unsafe extern "C" fn ugrid_resize(grid: *mut Grid, width: i32, height: i32) {
     unsafe {
         destroy_cells(grid);
-        let host = &raw const reovim_allocation_host;
-        (*grid).cells = reovim_xmalloc(height as usize * size_of::<*mut Cell>(), host).cast();
+        (*grid).cells = xmalloc(height as usize * size_of::<*mut Cell>()).cast();
         for row in 0..height as usize {
-            *(*grid).cells.add(row) =
-                reovim_xcalloc(width as usize, size_of::<Cell>(), host).cast();
+            *(*grid).cells.add(row) = xcalloc(width as usize, size_of::<Cell>()).cast();
         }
         (*grid).width = width;
         (*grid).height = height;

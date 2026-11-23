@@ -1,7 +1,7 @@
 //! Windows ConPTY process lifetime, pipe connections and completion notification.
 use super::args::{reovim_build_cmd_line, reovim_build_env_block, utf8_to_utf16};
 use crate::{
-    allocation::{AllocationHost, reovim_xfree, reovim_xmalloc},
+    allocation::{xfree, xmalloc},
     event::{
         libuv_proc::init_proc_object,
         libuv_proc_host,
@@ -35,7 +35,6 @@ struct Layout {
 }
 unsafe extern "C" {
     static reovim_win_pty: Layout;
-    static reovim_allocation_host: AllocationHost;
     fn uv_translate_sys_error(code: i32) -> i32;
     fn uv_pipe_connect(
         req: Handle,
@@ -219,7 +218,7 @@ unsafe fn connect(p: Handle, s: &mut Startup) {
         for (i, offset) in [ph.input, ph.out].into_iter().enumerate() {
             let stream = p.byte_add(offset);
             if !read::<bool>(stream, sh.closed) {
-                let req = reovim_xmalloc(l.connect_size, &raw const reovim_allocation_host);
+                let req = xmalloc(l.connect_size);
                 s.connects[i] = req;
                 uv_pipe_connect(
                     req,
@@ -341,7 +340,7 @@ unsafe extern "C" fn reovim_pty_proc_spawn(p: Handle) -> i32 {
             .chain(startup.names.map(|p| p.cast()))
             .chain([startup.cwd.cast(), startup.cmd.cast(), startup.env.cast()])
         {
-            reovim_xfree(p, &raw const reovim_allocation_host);
+            xfree(p);
         }
         status
     }

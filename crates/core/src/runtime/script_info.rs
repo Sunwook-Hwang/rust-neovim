@@ -1,9 +1,7 @@
 //! Vimscript script listings and script-local variable/function inspection.
-use super::{
-    reovim_allocation_host, reovim_runtime_stack_fields, reovim_value_host, script_items, scripts,
-};
+use super::{reovim_runtime_stack_fields, reovim_value_host, script_items, scripts};
 use crate::{
-    allocation::reovim_xfree,
+    allocation::xfree,
     command::{
         editing::{EditingHost, reovim_do_exedit},
         ranges::Exarg,
@@ -210,6 +208,6 @@ unsafe extern "C-unwind" fn reovim_f_getscriptinfo(args: *const Value, ret: *mut
             }
         }
         reovim_regex_free_program(matches.prog, &raw const reovim_regex_boundary_host);
-        reovim_xfree(pat.cast(), &raw const reovim_allocation_host);
+        xfree(pat.cast());
     }
 }

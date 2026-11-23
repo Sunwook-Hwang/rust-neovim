@@ -1,7 +1,7 @@
 //! Run editor diffs against in-memory inputs, a diff expression or temporary files.
-use super::{DiffTabs, engine, hunk, reovim_allocation_host};
+use super::{DiffTabs, engine, hunk};
 use crate::{
-    allocation::reovim_xstrdup,
+    allocation::xstrdup,
     garray::GArray,
     linematch::File,
     options::{field, load},
@@ -96,7 +96,7 @@ pub(super) unsafe extern "C" fn reovim_diff_write(
         let format = field::<*mut u8>(buf, h.format);
         let saved_flags = *flags;
         let saved_format = *format;
-        *format = reovim_xstrdup(c"unix".as_ptr().cast(), &raw const reovim_allocation_host);
+        *format = xstrdup(c"unix".as_ptr().cast());
         // The pinned editor stores this snapshot in a C bool.
         let had_modifiers = *h.modifiers != 0;
         *h.modifiers |= 0x0800;

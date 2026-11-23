@@ -48,6 +48,119 @@ pub struct AllocationHost {
     pub allocated: *mut usize,
 }
 
+#[cfg(not(test))]
+unsafe extern "C" {
+    static reovim_allocation_host: AllocationHost;
+}
+
+#[cfg(test)]
+static TEST_FREE_CALLS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+unsafe fn test_host() -> *const AllocationHost {
+    use core::sync::atomic::Ordering;
+
+    unsafe extern "C" {
+        fn malloc(size: usize) -> *mut c_void;
+        fn calloc(count: usize, size: usize) -> *mut c_void;
+        fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void;
+        fn free(ptr: *mut c_void);
+    }
+
+    unsafe extern "C" fn test_free(p: *mut c_void) {
+        TEST_FREE_CALLS.fetch_add(1, Ordering::SeqCst);
+        unsafe { free(p) };
+    }
+    unsafe extern "C" fn test_release_scrollback(_force: bool) {}
+    unsafe extern "C" fn test_release_memfiles() -> bool {
+        false
+    }
+    unsafe extern "C" fn test_exit(_msg: *const u8) {
+        std::process::abort();
+    }
+    unsafe extern "C" fn test_report(_size: usize) {}
+
+    struct SyncHost(AllocationHost);
+    unsafe impl Sync for SyncHost {}
+
+    static mut TRYING: bool = false;
+    static mut REPORTED: bool = false;
+    static mut SILENT: i32 = 0;
+    static mut REUSE: *mut Block = ptr::null_mut();
+    static mut REUSED: usize = 0;
+    static mut ALLOCATED: usize = 0;
+
+    static TEST_HOST: SyncHost = SyncHost(AllocationHost {
+        malloc,
+        calloc,
+        realloc,
+        free: test_free,
+        release_scrollback: test_release_scrollback,
+        release_memfiles: test_release_memfiles,
+        exit: test_exit,
+        report: test_report,
+        out_of_memory: c"out of memory".as_ptr().cast(),
+        too_large: c"too large".as_ptr().cast(),
+        trying: &raw mut TRYING,
+        reported: &raw mut REPORTED,
+        silent: &raw mut SILENT,
+        reuse: &raw mut REUSE,
+        reused: &raw mut REUSED,
+        allocated: &raw mut ALLOCATED,
+    });
+
+    &raw const TEST_HOST.0
+}
+
+#[inline]
+pub(crate) fn host() -> *const AllocationHost {
+    #[cfg(not(test))]
+    {
+        &raw const reovim_allocation_host
+    }
+    #[cfg(test)]
+    {
+        unsafe { test_host() }
+    }
+}
+
+#[inline]
+pub(crate) unsafe fn xmalloc(size: usize) -> *mut c_void {
+    unsafe { reovim_xmalloc(size, host()) }
+}
+
+#[inline]
+pub(crate) unsafe fn xcalloc(count: usize, size: usize) -> *mut c_void {
+    unsafe { reovim_xcalloc(count, size, host()) }
+}
+
+#[inline]
+pub(crate) unsafe fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void {
+    unsafe { reovim_xrealloc(ptr, size, host()) }
+}
+
+#[inline]
+pub(crate) unsafe fn xfree(ptr: *mut c_void) {
+    if !ptr.is_null() {
+        unsafe { reovim_xfree(ptr, host()) };
+    }
+}
+
+#[inline]
+pub(crate) unsafe fn xstrdup(s: *const u8) -> *mut u8 {
+    unsafe { reovim_xstrdup(s, host()) }
+}
+
+#[inline]
+pub(crate) unsafe fn xmemdup(data: *const c_void, len: usize) -> *mut c_void {
+    unsafe { reovim_xmemdup(data, len, host()) }
+}
+
+#[inline]
+pub(crate) unsafe fn xmemdupz(data: *const c_void, len: usize) -> *mut u8 {
+    unsafe { reovim_xmemdupz(data, len, host()).cast() }
+}
+
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 #[unsafe(no_mangle)]
@@ -222,7 +335,9 @@ pub unsafe extern "C" fn reovim_xmemdupz(
     unsafe {
         let h = &*host;
         let result = reovim_xmallocz(length, h);
-        ptr::copy_nonoverlapping(source.cast::<u8>(), result.cast::<u8>(), length);
+        if length != 0 {
+            ptr::copy_nonoverlapping(source.cast::<u8>(), result.cast::<u8>(), length);
+        }
         result
     }
 }
@@ -238,7 +353,9 @@ pub unsafe extern "C" fn reovim_xmemcpyz(
     unsafe {
         let h = &*host;
         let _ = h;
-        ptr::copy_nonoverlapping(source.cast::<u8>(), destination.cast::<u8>(), length);
+        if length != 0 {
+            ptr::copy_nonoverlapping(source.cast::<u8>(), destination.cast::<u8>(), length);
+        }
         *destination.cast::<u8>().add(length) = 0;
         destination
     }
@@ -346,7 +463,9 @@ pub unsafe extern "C" fn reovim_xmemdup(
     unsafe {
         let h = &*host;
         let result = reovim_xmalloc(length, h);
-        ptr::copy_nonoverlapping(source.cast::<u8>(), result.cast::<u8>(), length);
+        if length != 0 {
+            ptr::copy_nonoverlapping(source.cast::<u8>(), result.cast::<u8>(), length);
+        }
         result
     }
 }
@@ -814,3 +933,111 @@ crate::foundations::layout!(
         size
     }
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::sync::atomic::Ordering;
+    use std::sync::Mutex;
+
+    static OOM_EVENTS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+    unsafe extern "C" fn mock_malloc(_size: usize) -> *mut c_void {
+        ptr::null_mut()
+    }
+    unsafe extern "C" fn mock_calloc(_count: usize, _size: usize) -> *mut c_void {
+        ptr::null_mut()
+    }
+    unsafe extern "C" fn mock_realloc(_ptr: *mut c_void, _size: usize) -> *mut c_void {
+        ptr::null_mut()
+    }
+    unsafe extern "C" fn mock_free_block(p: *mut c_void) {
+        OOM_EVENTS.lock().unwrap().push("free");
+        if !p.is_null() {
+            unsafe {
+                drop(Box::from_raw(p.cast::<Block>()));
+            }
+        }
+    }
+    unsafe extern "C" fn mock_release_scrollback(force: bool) {
+        assert!(force);
+        OOM_EVENTS.lock().unwrap().push("scrollback");
+    }
+    unsafe extern "C" fn mock_release_memfiles() -> bool {
+        OOM_EVENTS.lock().unwrap().push("memfiles");
+        true
+    }
+    unsafe extern "C" fn mock_exit(_msg: *const u8) {
+        panic!("unexpected oom exit");
+    }
+    unsafe extern "C" fn mock_report(_size: usize) {}
+
+    #[test]
+    fn test_direct_alloc_zero_and_null_and_reentrant_oom() {
+        unsafe {
+            let free_before = TEST_FREE_CALLS.load(Ordering::SeqCst);
+            crate::allocation::xfree(ptr::null_mut());
+            assert_eq!(TEST_FREE_CALLS.load(Ordering::SeqCst), free_before);
+
+            let zero_ptr = crate::allocation::xmalloc(0);
+            assert!(!zero_ptr.is_null());
+            crate::allocation::xfree(zero_ptr);
+            assert_eq!(TEST_FREE_CALLS.load(Ordering::SeqCst), free_before + 1);
+
+            OOM_EVENTS.lock().unwrap().clear();
+            let b1 = Box::into_raw(Box::new(Block {
+                previous: ptr::null_mut(),
+            }));
+            let b2 = Box::into_raw(Box::new(Block { previous: b1 }));
+            let mut trying = true;
+            let mut reported = false;
+            let mut silent = 0i32;
+            let mut reuse = b2;
+            let mut reused = 2usize;
+            let mut allocated = 2usize;
+            let host = AllocationHost {
+                malloc: mock_malloc,
+                calloc: mock_calloc,
+                realloc: mock_realloc,
+                free: mock_free_block,
+                release_scrollback: mock_release_scrollback,
+                release_memfiles: mock_release_memfiles,
+                exit: mock_exit,
+                report: mock_report,
+                out_of_memory: c"oom".as_ptr().cast(),
+                too_large: c"too_large".as_ptr().cast(),
+                trying: &raw mut trying,
+                reported: &raw mut reported,
+                silent: &raw mut silent,
+                reuse: &raw mut reuse,
+                reused: &raw mut reused,
+                allocated: &raw mut allocated,
+            };
+
+            reovim_try_to_free_memory(&raw const host);
+            assert!(OOM_EVENTS.lock().unwrap().is_empty());
+            assert!(trying);
+            assert_eq!(reused, 2);
+
+            trying = false;
+            reovim_try_to_free_memory(&raw const host);
+            assert_eq!(
+                *OOM_EVENTS.lock().unwrap(),
+                vec!["scrollback", "memfiles", "free", "free"]
+            );
+            assert!(!trying);
+            assert_eq!(reused, 0);
+            assert!(reuse.is_null());
+
+            let empty = crate::allocation::xmemdupz(b"".as_ptr().cast(), 0);
+            assert!(!empty.is_null());
+            assert_eq!(*empty, 0);
+            crate::allocation::xfree(empty.cast());
+
+            let non_empty = crate::allocation::xmemdupz(b"reovim".as_ptr().cast(), 6);
+            assert!(!non_empty.is_null());
+            assert_eq!(core::slice::from_raw_parts(non_empty, 7), b"reovim\0");
+            crate::allocation::xfree(non_empty.cast());
+        }
+    }
+}

@@ -1,12 +1,11 @@
 //! Startup config discovery, in the order specified by :help initialization.
-use core::ffi::{CStr, c_char, c_int, c_void};
+use crate::allocation::{xfree, xmalloc};
+use core::ffi::{CStr, c_char, c_int};
 use core::{ptr, slice};
 
 unsafe extern "C" {
     fn get_appname(namelike: bool) -> *const c_char;
     fn stdpaths_user_conf_subpath(name: *const c_char) -> *mut c_char;
-    fn xmalloc(size: usize) -> *mut c_void;
-    fn xfree(address: *mut c_void);
     fn os_path_exists(path: *const c_char) -> bool;
     fn do_source(path: *mut u8, check_other: bool, is_vimrc: c_int, sid: *mut c_int) -> c_int;
 }

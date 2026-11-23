@@ -6,10 +6,10 @@ use super::{
     files::{self, Files, Io},
     hunk,
     options::reovim_diff_internal,
-    reovim_allocation_host, reovim_array_host, reovim_diff_clear,
+    reovim_array_host, reovim_diff_clear,
 };
 use crate::{
-    allocation::reovim_xfree,
+    allocation::xfree,
     autocmd::dispatch::{DispatchHost, reovim_autocmd_apply},
     garray::reovim_ga_init,
     options::{field, load},
@@ -210,7 +210,7 @@ pub(super) unsafe extern "C" fn reovim_ex_diffupdate(force: bool) {
             io.internal = i32::from(reovim_diff_internal(*tabs.flags, *files.expr));
             diff_try_update(&mut io, src, force, h);
             for name in [io.original.filename, io.new.filename, io.output.filename] {
-                reovim_xfree(name.cast(), &raw const reovim_allocation_host);
+                xfree(name.cast());
             }
             (*field::<Position>(*windows.current_win, (*tabs.view).win_valid_cursor)).line = 0;
         }

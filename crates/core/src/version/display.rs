@@ -1,4 +1,5 @@
 //! Version messages, column-major argument lists, and the startup introduction.
+use crate::allocation::{xfree, xmalloc};
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr;
 
@@ -21,8 +22,6 @@ unsafe extern "C" {
     fn grid_line_puts(col: i32, s: *const u8, len: i32, attr: i32) -> i32;
     fn grid_line_flush();
     fn snprintf(dst: *mut u8, size: usize, fmt: *const u8, ...) -> i32;
-    fn xmalloc(size: usize) -> *mut c_void;
-    fn xfree(p: *mut c_void);
 }
 
 unsafe extern "C-unwind" {

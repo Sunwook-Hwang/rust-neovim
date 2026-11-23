@@ -1,7 +1,7 @@
 //! Mirror libvterm screen cells and scrollback rows into Neovim buffers.
 use super::*;
 use crate::{
-    allocation::{reovim_xfree, reovim_xmalloc},
+    allocation::{xfree, xmalloc},
     highlight::HlAttrs,
 };
 use core::mem::{self, MaybeUninit};
@@ -128,14 +128,7 @@ pub(super) unsafe extern "C" fn reovim_term_may_alloc_scrollback(
         }
         let n = option(buf);
         write(term, h.capacity, n);
-        write(
-            term,
-            h.rows,
-            reovim_xmalloc(
-                n * mem::size_of::<*mut Row>(),
-                &raw const reovim_allocation_host,
-            ),
-        );
+        write(term, h.rows, xmalloc(n * mem::size_of::<*mut Row>()));
         true
     }
 }
@@ -156,7 +149,7 @@ unsafe extern "C" fn reovim_term_sb_push(cols: i32, cells: *const Cell, term: Te
             if (*last).cols == cols {
                 row = last
             } else {
-                reovim_xfree(last.cast(), &raw const reovim_allocation_host);
+                xfree(last.cast());
             }
             write(term, h.deleted, read::<usize>(term, h.deleted) + 1);
             count - 1
@@ -165,11 +158,7 @@ unsafe extern "C" fn reovim_term_sb_push(cols: i32, cells: *const Cell, term: Te
         };
         ptr::copy(rows, rows.add(1), retained);
         if row.is_null() {
-            row = reovim_xmalloc(
-                mem::size_of::<Row>() + cols * mem::size_of::<Cell>(),
-                &raw const reovim_allocation_host,
-            )
-            .cast::<Row>();
+            row = xmalloc(mem::size_of::<Row>() + cols * mem::size_of::<Cell>()).cast::<Row>();
             (*row).cols = cols;
         }
         *rows = row;
@@ -210,7 +199,7 @@ unsafe extern "C" fn reovim_term_sb_pop(cols: i32, cells: *mut Cell, term: Termi
             (*cells.add(col)).glyph = 0;
             (*cells.add(col)).width = 1;
         }
-        reovim_xfree(row.cast(), &raw const reovim_allocation_host);
+        xfree(row.cast());
         mark_dirty(term);
         1
     }
@@ -225,7 +214,7 @@ unsafe extern "C" fn reovim_term_sb_clear(term: Terminal) -> i32 {
         }
         let rows = rows(term);
         for i in 0..count {
-            reovim_xfree((*rows.add(i)).cast(), &raw const reovim_allocation_host);
+            xfree((*rows.add(i)).cast());
         }
         write(term, h.deleted, read::<usize>(term, h.deleted) + count);
         write(term, h.current, 0usize);
@@ -437,10 +426,7 @@ unsafe extern "C" fn reovim_terminal_adjust_scrollback(term: Terminal, buf: Term
                 ml_delete_buf(buf, 1, false);
                 let n = read::<usize>(term, h.current) - 1;
                 write(term, h.current, n);
-                reovim_xfree(
-                    (*rows(term).add(n)).cast(),
-                    &raw const reovim_allocation_host,
-                );
+                xfree((*rows(term).add(n)).cast());
             }
             adjust_marks(buf, diff as i32);
             deleted_lines_buf(buf, 1, diff as i32);
@@ -449,11 +435,7 @@ unsafe extern "C" fn reovim_terminal_adjust_scrollback(term: Terminal, buf: Term
             write(
                 term,
                 h.rows,
-                reovim_xrealloc(
-                    rows(term).cast(),
-                    limit * mem::size_of::<*mut Row>(),
-                    &raw const reovim_allocation_host,
-                ),
+                xrealloc(rows(term).cast(), limit * mem::size_of::<*mut Row>()),
             );
         }
         write(term, h.capacity, limit);

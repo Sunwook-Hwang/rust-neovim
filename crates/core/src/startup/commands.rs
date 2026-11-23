@@ -1,4 +1,5 @@
 //! Run startup Ex commands in their original script contexts.
+use crate::allocation::xfree;
 use crate::value::expression::evaluator::parser::ScriptContext;
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr;
@@ -8,7 +9,6 @@ unsafe extern "C" {
     fn estack_pop();
     fn os_getenv(key: *const u8) -> *mut u8;
     fn do_cmdline_cmd(cmd: *const c_char) -> c_int;
-    fn xfree(address: *mut c_void);
     fn qf_jump(info: *mut c_void, direction: c_int, error: c_int, force: c_int);
 }
 

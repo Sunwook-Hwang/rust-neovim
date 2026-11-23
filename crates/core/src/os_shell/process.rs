@@ -1,10 +1,10 @@
 //! Synchronous libuv process lifetime and stream collection for shell commands.
 use super::{
-    command::{free, reovim_allocation_host, reovim_message_core_host, reovim_shell_command},
+    command::{free, reovim_message_core_host, reovim_shell_command},
     display, io,
 };
 use crate::{
-    allocation::reovim_xrealloc,
+    allocation::xrealloc,
     decoration::NativeVec,
     event::{
         libuv_proc, libuv_proc_host, loop_state, multiqueue as q, proc as child, proc_host,
@@ -146,12 +146,7 @@ unsafe fn wait(proc: *mut c_void, r: &Request, buf: &mut NativeVec<u8>) -> i32 {
             } else {
                 if buf.size == buf.capacity {
                     buf.capacity *= 2;
-                    buf.items = reovim_xrealloc(
-                        buf.items.cast(),
-                        buf.capacity,
-                        &raw const reovim_allocation_host,
-                    )
-                    .cast();
+                    buf.items = xrealloc(buf.items.cast(), buf.capacity).cast();
                 }
                 *buf.items.add(buf.size) = 0;
                 *r.output = buf.items;

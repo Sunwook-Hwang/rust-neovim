@@ -1,8 +1,8 @@
 //! Completion of runtime, colorscheme, compiler, filetype and optional package names.
 use super::source::{NO_RTP, OPT, START};
-use super::{reovim_allocation_host, reovim_array_host, search::native_paths};
+use super::{reovim_array_host, search::native_paths};
 use crate::{
-    allocation::reovim_xstrdup,
+    allocation::xstrdup,
     completion::reovim_globpath,
     garray::{GArray, reovim_ga_grow, reovim_ga_remove_duplicate_strings},
     options::OptionHost,
@@ -155,7 +155,7 @@ unsafe extern "C" fn reovim_expand_runtime_cmd(
                 if value.to_bytes().starts_with(prefix) {
                     reovim_ga_grow(&raw const reovim_array_host, &mut output, 1);
                     *output.data.cast::<*mut u8>().add(output.len as usize) =
-                        reovim_xstrdup(value.as_ptr().cast(), &raw const reovim_allocation_host);
+                        xstrdup(value.as_ptr().cast());
                     output.len += 1;
                 }
             }

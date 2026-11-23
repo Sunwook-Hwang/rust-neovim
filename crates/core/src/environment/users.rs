@@ -1,6 +1,5 @@
 //! Account lookup, enumeration and cached username completion.
-use super::reovim_allocation_host;
-use crate::allocation::{reovim_xfree, reovim_xstrdup};
+use crate::allocation::{xfree, xstrdup};
 use crate::garray::{
     ArrayHost, GArray, reovim_ga_append_via_ptr, reovim_ga_clear_strings, reovim_ga_init,
 };
@@ -41,13 +40,13 @@ unsafe fn field(record: *const u8, offset: usize) -> *mut u8 {
 unsafe extern "C" fn reovim_add_user(users: *mut GArray, name: *mut u8, copy: bool) {
     unsafe {
         let name = if copy && !name.is_null() {
-            reovim_xstrdup(name, &raw const reovim_allocation_host)
+            xstrdup(name)
         } else {
             name
         };
         if name.is_null() || *name == 0 {
             if copy {
-                reovim_xfree(name.cast(), &raw const reovim_allocation_host);
+                xfree(name.cast());
             }
             return;
         }
@@ -194,10 +193,7 @@ pub(super) unsafe extern "C" fn reovim_os_get_userdir(name: *const u8) -> *mut u
         {
             let user = (db.by_name)(name);
             if !user.is_null() {
-                return reovim_xstrdup(
-                    field(user, db.dir_offset),
-                    &raw const reovim_allocation_host,
-                );
+                return xstrdup(field(user, db.dir_offset));
             }
         }
         ptr::null_mut()

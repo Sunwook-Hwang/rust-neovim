@@ -1,7 +1,7 @@
 //! Prepare marks, search patterns, registers and the list of persisted buffers.
 use super::{history::*, *};
 use crate::{
-    allocation::reovim_xmalloc,
+    allocation::xmalloc,
     garray::ArrayHost,
     hashtab::HashTable,
     input::register::YankRegister,
@@ -137,8 +137,7 @@ pub(super) unsafe extern "C" fn reovim_shada_find_buffer(
         )
         .cast::<Native>();
         if created {
-            *allocated.cast::<*mut u8>() =
-                reovim_xstrdup(filename, &raw const reovim_allocation_host);
+            *allocated.cast::<*mut u8>() = xstrdup(filename);
             let mut buf = firstbuf;
             while !buf.is_null() {
                 let path = read::<*mut u8>(buf, reovim_shada_io.fullname);
@@ -226,11 +225,7 @@ pub(super) unsafe extern "C" fn reovim_shada_get_buflist(set: *mut Set) -> Entry
             buf = read(buf, h.next);
         }
         let stamp = os_time();
-        let items = reovim_xmalloc(
-            count * size_of::<Buffer>(),
-            &raw const reovim_allocation_host,
-        )
-        .cast::<Buffer>();
+        let items = xmalloc(count * size_of::<Buffer>()).cast::<Buffer>();
         let mut index = 0;
         buf = firstbuf;
         while index < count && !buf.is_null() {

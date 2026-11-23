@@ -1,6 +1,6 @@
 //! Dispatch of external-command output to messages, including throttle pulses and its saved tail.
 use crate::{
-    allocation::{AllocationHost, reovim_xfree, reovim_xmemdupz},
+    allocation::{self, xfree, xmemdupz},
     decoration::ApiString,
     event::multiqueue::{self, Event, Queue},
     message::{self, Host},
@@ -21,7 +21,6 @@ struct Display {
 }
 unsafe extern "C" {
     static reovim_shell_display: Display;
-    static reovim_allocation_host: AllocationHost;
     static reovim_message_core_host: Host;
     static utf8len_tab_zero: [u8; 256];
     fn utfc_ptr2len_len(s: *const u8, size: i32) -> i32;
@@ -126,7 +125,7 @@ unsafe extern "C" fn reovim_out_data_event(argv: *mut *mut c_void) {
             &mut clear,
             h,
         );
-        reovim_xfree(text, &raw const reovim_allocation_host);
+        xfree(text);
         ui::reovim_ui_flush(h.ui);
     }
 }
@@ -153,8 +152,7 @@ unsafe extern "C" fn reovim_out_data_append_to_screen(
             }
             at += len;
         }
-        let allocation = &raw const reovim_allocation_host;
-        let copy = reovim_xmemdupz(data.cast(), *count, allocation);
+        let copy = xmemdupz(data.cast(), *count).cast();
         let mut args = [ptr::null_mut(); 10];
         args[0] = copy;
         args[1] = ptr::without_provenance_mut(*count);
@@ -167,7 +165,7 @@ unsafe extern "C" fn reovim_out_data_append_to_screen(
                     handler: Some(reovim_out_data_event),
                     argv: args,
                 },
-                allocation,
+                allocation::host(),
             );
         } else {
             reovim_out_data_event(args.as_mut_ptr());

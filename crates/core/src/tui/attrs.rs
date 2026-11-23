@@ -5,7 +5,7 @@ use super::{
     read, reovim_tui_modes, write,
 };
 use crate::{
-    allocation::{AllocationHost, reovim_xstrdup},
+    allocation::xstrdup,
     format::output::Builder,
     garray::ArrayHost,
     highlight::HlAttrs,
@@ -46,7 +46,6 @@ unsafe extern "C" {
     static reovim_tui_highlight: Attrs;
     static reovim_tui_urls: *mut Set;
     static reovim_array_host: ArrayHost;
-    static reovim_allocation_host: AllocationHost;
     fn kv_do_printf(builder: *mut Builder, fmt: *const core::ffi::c_char, ...) -> i32;
     fn out_printf(tui: Tui, limit: usize, fmt: *const u8, ...);
 }
@@ -71,7 +70,7 @@ unsafe extern "C" fn reovim_tui_add_url(url: *const u8) -> i32 {
                 .keys
                 .cast::<*mut u8>()
                 .add(idx as usize)
-                .write(reovim_xstrdup(url, &raw const reovim_allocation_host));
+                .write(xstrdup(url));
         }
         idx as i32
     }

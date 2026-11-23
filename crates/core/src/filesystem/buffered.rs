@@ -5,7 +5,7 @@ use super::descriptors::{
     reovim_os_close, reovim_os_open, reovim_os_open_stdin_fd, reovim_os_read, reovim_os_write,
 };
 use super::operations::reovim_os_fsync;
-use crate::allocation::{AllocationHost, reovim_alloc_block, reovim_free_block};
+use crate::allocation::{reovim_alloc_block, reovim_free_block};
 use core::ptr;
 
 const READ: i32 = 1;
@@ -43,7 +43,6 @@ struct BufferedIo {
 }
 unsafe extern "C" {
     static reovim_buffered_io: BufferedIo;
-    static reovim_allocation_host: AllocationHost;
     fn os_file_mkdir(path: *mut u8, mode: i32) -> i32;
 }
 
@@ -104,7 +103,7 @@ unsafe extern "C" fn reovim_file_open_fd(file: *mut Descriptor, fd: i32, flags: 
         let writing = flags & WRITING != 0;
         let nonblocking = flags & NONBLOCK != 0;
         debug_assert!(!writing || !nonblocking);
-        let buffer = reovim_alloc_block(&raw const reovim_allocation_host).cast();
+        let buffer = reovim_alloc_block(crate::allocation::host()).cast();
         file.write(Descriptor {
             fd,
             buffer,
@@ -210,7 +209,7 @@ unsafe extern "C" fn reovim_file_close(file: &mut Descriptor, sync: bool, errno:
             reovim_file_flush(file, errno)
         };
         let closed = reovim_os_close(file.fd);
-        reovim_free_block(file.buffer.cast(), &raw const reovim_allocation_host);
+        reovim_free_block(file.buffer.cast(), crate::allocation::host());
         if closed != 0 { closed } else { flushed }
     }
 }

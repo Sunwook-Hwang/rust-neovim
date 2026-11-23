@@ -1,13 +1,12 @@
 //! Apply a patch to a temporary copy, then open the result as a diff.
 use super::{
     hunk::{os_remove, reovim_text_host},
-    reovim_allocation_host,
     status::reovim_diff_tabs,
     update::{reovim_autocmd_dispatch_host, reovim_diff_update_host, vim_tempname},
     windows,
 };
 use crate::{
-    allocation::reovim_xfree,
+    allocation::xfree,
     autocmd::{dispatch, groups},
     command::{ranges::Exarg, services, write_commands},
     options::load,
@@ -45,7 +44,7 @@ impl Drop for TempFile {
             if !self.0.is_null() {
                 os_remove(self.0);
             }
-            reovim_xfree(self.0.cast(), &raw const reovim_allocation_host);
+            xfree(self.0.cast());
         }
     }
 }
@@ -117,9 +116,9 @@ unsafe fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
                 }
                 shorten_fnames(1);
             }
-            reovim_xfree(full.cast(), &raw const reovim_allocation_host);
+            xfree(full.cast());
         }
-        reovim_xfree(escaped.cast(), &raw const reovim_allocation_host);
+        xfree(escaped.cast());
         for suffix in [b".orig\0".as_slice(), b".rej\0"] {
             os_remove([bytes(new), suffix].concat().as_ptr());
         }

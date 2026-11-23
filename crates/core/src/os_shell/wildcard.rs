@@ -1,6 +1,6 @@
 use super::command::*;
 use crate::{
-    allocation::{reovim_xmalloc, reovim_xstrdup},
+    allocation::{xmalloc, xstrdup},
     filesystem::{
         operations::reovim_os_remove, reovim_os_can_exe, reovim_os_isdir, reovim_os_path_exists,
     },
@@ -52,13 +52,7 @@ unsafe fn patterns<'a>(count: i32, list: *mut *mut u8) -> &'a [*mut u8] {
     }
 }
 unsafe fn allocate_list(len: usize) -> *mut *mut u8 {
-    unsafe {
-        reovim_xmalloc(
-            len * size_of::<*mut u8>(),
-            &raw const reovim_allocation_host,
-        )
-        .cast()
-    }
+    unsafe { xmalloc(len * size_of::<*mut u8>()).cast() }
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_save_patterns(
@@ -71,7 +65,7 @@ unsafe extern "C" fn reovim_save_patterns(
         let pats = patterns(count, list);
         *out = allocate_list(pats.len());
         for (i, &pat) in pats.iter().enumerate() {
-            let item = reovim_xstrdup(pat, &raw const reovim_allocation_host);
+            let item = xstrdup(pat);
             reovim_text_halve(item, rem_backslash);
             *(*out).add(i) = item;
         }
@@ -343,8 +337,7 @@ unsafe fn select_files(
                 continue;
             }
             let len = bytes(p).len() + 1;
-            let copy = reovim_xmalloc(len + usize::from(dir), &raw const reovim_allocation_host)
-                .cast::<u8>();
+            let copy = xmalloc(len + usize::from(dir)).cast::<u8>();
             ptr::copy_nonoverlapping(p, copy, len);
             if dir {
                 add_pathsep(copy);

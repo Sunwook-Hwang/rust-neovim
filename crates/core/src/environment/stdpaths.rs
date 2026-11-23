@@ -1,8 +1,8 @@
 //! XDG directory lookup, application names, and editor-specific subpaths.
-use super::{access, expand, reovim_allocation_host};
+use super::{access, expand};
 #[cfg(not(windows))]
-use crate::allocation::reovim_xstrdup;
-use crate::allocation::{reovim_xfree, reovim_xmemdupz, reovim_xrealloc};
+use crate::allocation::xstrdup;
+use crate::allocation::{xfree, xmemdupz, xrealloc};
 use crate::text::{length, reovim_text_memsub, reovim_text_strlcpy};
 use core::{ffi::CStr, ptr, slice};
 
@@ -104,14 +104,9 @@ unsafe extern "C" fn reovim_xdg_remove_duplicate(list: *mut u8, sep: *const u8) 
                 }
                 joined.extend_from_slice(&path[..path.len() - 1]);
             }
-            reovim_xmemdupz(
-                joined.as_ptr().cast(),
-                joined.len(),
-                &raw const reovim_allocation_host,
-            )
-            .cast()
+            xmemdupz(joined.as_ptr().cast(), joined.len()).cast()
         };
-        reovim_xfree(list.cast(), &raw const reovim_allocation_host);
+        xfree(list.cast());
         result
     }
 }
@@ -132,7 +127,7 @@ pub(crate) unsafe extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mu
             }
             #[cfg(not(windows))]
             if access::reovim_os_env_exists(env, false) {
-                value = reovim_xstrdup(c"".as_ptr().cast(), &raw const reovim_allocation_host);
+                value = xstrdup(c"".as_ptr().cast());
             }
         }
         if value.is_null() {
@@ -145,7 +140,7 @@ pub(crate) unsafe extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mu
                     temp = c"/tmp/".as_ptr().cast_mut().cast();
                 }
                 let len = length(temp).saturating_sub(1);
-                value = reovim_xmemdupz(temp.cast(), len, &raw const reovim_allocation_host).cast();
+                value = xmemdupz(temp.cast(), len).cast();
             }
         }
         if matches!(index, CONFIG_DIRS | DATA_DIRS) && !value.is_null() {
@@ -227,12 +222,7 @@ unsafe extern "C" fn reovim_stdpaths_user_state_subpath(
             return path;
         }
         let end = len + commas;
-        path = reovim_xrealloc(
-            path.cast(),
-            end + trailing + 1,
-            &raw const reovim_allocation_host,
-        )
-        .cast();
+        path = xrealloc(path.cast(), end + trailing + 1).cast();
         let mut index = 0;
         while index < end {
             if *path.add(index) == b',' {

@@ -1,6 +1,5 @@
 //! libuv environment access and Vim's environment-change side effects.
-use super::reovim_allocation_host;
-use crate::allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemcpyz, reovim_xmemdupz};
+use crate::allocation::{reovim_xmemcpyz, xfree, xmalloc, xmemdupz};
 use core::{ffi::CStr, ptr};
 
 #[repr(C)]
@@ -64,7 +63,7 @@ unsafe fn check_read_status(caller: &CStr, name: *const u8, status: i32, line: u
 // The second call updates size again and can fail if the environment changed.
 unsafe fn retry_read(name: *const u8, size: &mut usize) -> (*mut u8, i32) {
     unsafe {
-        let value = reovim_xmalloc(*size, &raw const reovim_allocation_host).cast();
+        let value = xmalloc(*size).cast();
         let status = uv_os_getenv(name, value, size);
         (value, status)
     }
@@ -84,11 +83,10 @@ pub(crate) unsafe extern "C" fn reovim_os_getenv(name: *const u8) -> *mut u8 {
             if status == 0 && size > 0 && *value != 0 {
                 return value;
             }
-            reovim_xfree(value.cast(), &raw const reovim_allocation_host);
+            xfree(value.cast());
             check_read_status(c"os_getenv", name, status, line!());
         } else if status == 0 && size > 0 && buf[0] != 0 {
-            return reovim_xmemdupz(buf.as_ptr().cast(), size, &raw const reovim_allocation_host)
-                .cast();
+            return xmemdupz(buf.as_ptr().cast(), size).cast();
         } else {
             check_read_status(c"os_getenv", name, status, line!());
         }
@@ -116,10 +114,10 @@ unsafe extern "C" fn reovim_os_getenv_buf(
                     buf.cast(),
                     value.cast(),
                     bufsize.min(size) - 1,
-                    &raw const reovim_allocation_host,
+                    crate::allocation::host(),
                 );
             }
-            reovim_xfree(value.cast(), &raw const reovim_allocation_host);
+            xfree(value.cast());
         }
         if status != 0 || size == 0 || bufsize == 0 || *buf == 0 {
             check_read_status(c"os_getenv_buf", name, status, line!());
@@ -256,7 +254,7 @@ pub(crate) unsafe extern "C" fn reovim_restore_env_var(
         } else {
             reovim_os_setenv(name, old_value, 1);
             if must_free {
-                reovim_xfree(old_value.cast(), &raw const reovim_allocation_host);
+                xfree(old_value.cast());
             }
         }
     }

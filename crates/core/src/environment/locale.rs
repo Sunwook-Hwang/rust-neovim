@@ -1,8 +1,8 @@
 //! Locale discovery, message language and the :language command.
-use super::{access, reovim_allocation_host};
-use crate::allocation::reovim_xfree;
+use super::access;
+use crate::allocation::xfree;
 #[cfg(not(windows))]
-use crate::allocation::{reovim_xmalloc, reovim_xmemdupz};
+use crate::allocation::{xmalloc, xmemdupz};
 use crate::text::{
     reovim_text_skiptowhite, reovim_text_skipwhite, reovim_text_strlcat, reovim_text_strlcpy,
 };
@@ -236,21 +236,12 @@ unsafe extern "C" fn reovim_find_locales(count: *mut usize) -> *mut *mut u8 {
             .split(|&b| b == b'\n')
             .filter(|s| !s.is_empty());
         let len = lines.clone().count();
-        let array = reovim_xmalloc(
-            (len + 1) * size_of::<*mut u8>(),
-            &raw const reovim_allocation_host,
-        )
-        .cast::<*mut u8>();
+        let array = xmalloc((len + 1) * size_of::<*mut u8>()).cast::<*mut u8>();
         for (i, line) in lines.enumerate() {
-            *array.add(i) = reovim_xmemdupz(
-                line.as_ptr().cast(),
-                line.len(),
-                &raw const reovim_allocation_host,
-            )
-            .cast();
+            *array.add(i) = xmemdupz(line.as_ptr().cast(), line.len()).cast();
         }
         *array.add(len) = ptr::null_mut();
-        reovim_xfree(output.cast(), &raw const reovim_allocation_host);
+        xfree(output.cast());
         if !count.is_null() {
             *count = len;
         }
@@ -276,12 +267,9 @@ unsafe extern "C" fn reovim_free_locales() {
             return;
         }
         for index in 0..COUNT {
-            reovim_xfree(
-                (*AVAILABLE.add(index)).cast(),
-                &raw const reovim_allocation_host,
-            );
+            xfree((*AVAILABLE.add(index)).cast());
         }
-        reovim_xfree(AVAILABLE.cast(), &raw const reovim_allocation_host);
+        xfree(AVAILABLE.cast());
         AVAILABLE = ptr::null_mut();
         COUNT = 0;
     }

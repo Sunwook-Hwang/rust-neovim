@@ -1,11 +1,10 @@
 //! Match runtime files in the current path, cached path and package directories.
 use super::{
     cache::{reovim_runtime_search_path_get_cached, reovim_runtime_search_path_unref},
-    reovim_allocation_host,
     source::{AFTER, ALL, Callback},
 };
 use crate::{
-    allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup},
+    allocation::{xfree, xmalloc, xstrdup},
     options::{OptionHost, reovim_copy_option_part},
 };
 use core::{
@@ -183,9 +182,9 @@ pub(super) unsafe extern "C" fn reovim_do_in_path(
             cookie,
             found: false,
         };
-        let owner = reovim_xstrdup(path, &raw const reovim_allocation_host);
+        let owner = xstrdup(path);
         let mut cursor = owner;
-        let mut buf = reovim_xmalloc(limit + 1, &raw const reovim_allocation_host).cast::<u8>();
+        let mut buf = xmalloc(limit + 1).cast::<u8>();
         *buf.add(limit) = 0;
         if p_verbose > 10 && !name.is_null() {
             message(0, name, prefix, path);
@@ -211,8 +210,8 @@ pub(super) unsafe extern "C" fn reovim_do_in_path(
                 query.patterns(buf, false);
             }
         }
-        reovim_xfree(buf.cast(), &raw const reovim_allocation_host);
-        reovim_xfree(owner.cast(), &raw const reovim_allocation_host);
+        xfree(buf.cast());
+        xfree(owner.cast());
         let base = if path == p_rtp {
             c"runtimepath"
         } else {

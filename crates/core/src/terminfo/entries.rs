@@ -1,6 +1,6 @@
 //! Terminal families, optional database capabilities, and the verbose startup report.
 use crate::{
-    allocation::{AllocationHost, Arena, reovim_arena_strdup},
+    allocation::{Arena, reovim_arena_strdup},
     decoration::ApiString,
     format::output::Builder,
     value::expression::text::{TextHost, reovim_kv_transstr},
@@ -62,7 +62,6 @@ unsafe extern "C" {
     static reovim_ti_cap_names: [Text; CAPS];
     static reovim_ti_key_names: [Text; KEYS];
     static reovim_ti_fkey_names: [Text; FKEYS];
-    static reovim_allocation_host: AllocationHost;
     static reovim_text_host: TextHost;
     fn kv_do_printf(builder: *mut Builder, format: Text, ...) -> i32;
 }
@@ -162,7 +161,7 @@ pub(crate) unsafe extern "C" fn terminfo_from_database(
             if s.is_null() {
                 ptr::null()
             } else {
-                reovim_arena_strdup(arena, s.cast(), &raw const reovim_allocation_host).cast()
+                reovim_arena_strdup(arena, s.cast(), crate::allocation::host()).cast()
             }
         };
         (*ti).bce = (db.get_bool)(term, db.bce) != 0;

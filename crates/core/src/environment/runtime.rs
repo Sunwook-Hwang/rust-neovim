@@ -3,8 +3,7 @@ use super::access::{
     didset_vim, didset_vimruntime, reovim_os_getenv, reovim_os_getenv_noalloc, reovim_os_setenv,
     striequal,
 };
-use super::reovim_allocation_host;
-use crate::allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz, reovim_xstrdup};
+use crate::allocation::{xfree, xmalloc, xmemdupz, xstrdup};
 use crate::filesystem::reovim_os_isdir as os_isdir;
 use crate::text::{length, reovim_text_strlcpy};
 use core::{ffi::CStr, ptr};
@@ -41,7 +40,7 @@ unsafe extern "C" fn reovim_vim_runtime_dir(dir: *const u8) -> *mut u8 {
         if os_isdir(path) {
             return path;
         }
-        reovim_xfree(path.cast(), &raw const reovim_allocation_host);
+        xfree(path.cast());
         ptr::null_mut()
     }
 }
@@ -102,16 +101,11 @@ unsafe fn installed_path(runtime: bool) -> *mut u8 {
         if end > path && after_pathsep(path, end) != 0 {
             end = end.sub(1);
         }
-        let candidate = reovim_xmemdupz(
-            path.cast(),
-            end.offset_from_unsigned(path),
-            &raw const reovim_allocation_host,
-        )
-        .cast();
+        let candidate = xmemdupz(path.cast(), end.offset_from_unsigned(path)).cast();
         if os_isdir(candidate) {
             return candidate;
         }
-        reovim_xfree(candidate.cast(), &raw const reovim_allocation_host);
+        xfree(candidate.cast());
         ptr::null_mut()
     }
 }
@@ -123,10 +117,7 @@ pub(crate) unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
         let key = CStr::from_ptr(name.cast());
         #[cfg(windows)]
         if key == c"HOME" {
-            return reovim_xstrdup(
-                super::expand::reovim_env_homedir,
-                &raw const reovim_allocation_host,
-            );
+            return xstrdup(super::expand::reovim_env_homedir);
         }
         let env = reovim_os_getenv(name);
         if !env.is_null() {
@@ -144,7 +135,7 @@ pub(crate) unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
                 if path.is_null() {
                     path = dir;
                 } else {
-                    reovim_xfree(dir.cast(), &raw const reovim_allocation_host);
+                    xfree(dir.cast());
                 }
             }
         }
@@ -153,11 +144,11 @@ pub(crate) unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
         }
         if path.is_null() && runtime {
             if *default_vimruntime_dir != 0 {
-                path = reovim_xstrdup(default_vimruntime_dir, &raw const reovim_allocation_host);
+                path = xstrdup(default_vimruntime_dir);
             } else if *default_vim_dir != 0 {
                 path = reovim_vim_runtime_dir(default_vim_dir);
                 if path.is_null() {
-                    path = reovim_xstrdup(default_vim_dir, &raw const reovim_allocation_host);
+                    path = xstrdup(default_vim_dir);
                 }
             }
         }
@@ -200,7 +191,7 @@ unsafe extern "C" fn reovim_os_setenv_append_path(
             i32::MAX as usize
         };
         if total < maximum {
-            let joined: *mut u8 = reovim_xmalloc(total, &raw const reovim_allocation_host).cast();
+            let joined: *mut u8 = xmalloc(total).cast();
             let mut offset = n;
             if n > 0 {
                 ptr::copy_nonoverlapping(old, joined, n);
@@ -211,9 +202,9 @@ unsafe extern "C" fn reovim_os_setenv_append_path(
             }
             ptr::copy_nonoverlapping(scratch, joined.add(offset), dirlen + 1);
             reovim_os_setenv(c"PATH".as_ptr().cast(), joined, 1);
-            reovim_xfree(joined.cast(), &raw const reovim_allocation_host);
+            xfree(joined.cast());
         }
-        reovim_xfree(old.cast(), &raw const reovim_allocation_host);
+        xfree(old.cast());
         total < maximum
     }
 }

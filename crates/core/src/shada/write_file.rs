@@ -122,7 +122,7 @@ unsafe fn create_direct(fp: *mut File, file: *mut u8) -> bool {
                 let err = os_mkdir_recurse(file.cast(), 0o700, &raw mut failed, ptr::null_mut());
                 if err != 0 {
                     semsg(message(Error::MakeDir), failed, uv_strerror(err));
-                    reovim_xfree(failed.cast(), &raw const reovim_allocation_host);
+                    xfree(failed.cast());
                     *tail = saved;
                     return false;
                 }
@@ -213,8 +213,8 @@ unsafe extern "C" fn reovim_shada_write_file(name: *const u8, force: bool, part:
         } else if reader_open {
             reovim_shada_close_file(reader.as_mut_ptr());
         }
-        reovim_xfree(temp.cast(), &raw const reovim_allocation_host);
-        reovim_xfree(file.cast(), &raw const reovim_allocation_host);
+        xfree(temp.cast());
+        xfree(file.cast());
         i32::from(opened)
     }
 }

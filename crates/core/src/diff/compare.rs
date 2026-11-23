@@ -1,10 +1,9 @@
 //! Compare buffer lines and trim common edges from a diff block.
 use super::{
-    Block, Buffers, DiffTabs, active_slots, engine::reovim_memline_host, reovim_allocation_host,
-    reovim_diff_check_sanity,
+    Block, Buffers, DiffTabs, active_slots, engine::reovim_memline_host, reovim_diff_check_sanity,
 };
 use crate::{
-    allocation::{reovim_xfree, reovim_xstrdup},
+    allocation::{xfree, xstrdup},
     grapheme::reovim_cluster_len,
     options::field,
     storage::memline::reovim_ml_get_buf,
@@ -126,10 +125,11 @@ unsafe extern "C" fn reovim_diff_cmp(mut a: *const u8, mut b: *const u8, flags: 
 
 pub(super) unsafe fn copy_line(buffer: *mut c_void, line: i32) -> *mut u8 {
     unsafe {
-        reovim_xstrdup(
-            reovim_ml_get_buf(buffer, line, &raw const reovim_memline_host),
-            &raw const reovim_allocation_host,
-        )
+        xstrdup(reovim_ml_get_buf(
+            buffer,
+            line,
+            &raw const reovim_memline_host,
+        ))
     }
 }
 unsafe fn matches_line(text: *const u8, buffer: *mut c_void, line: i32, flags: i32) -> bool {
@@ -160,7 +160,7 @@ pub(super) unsafe extern "C" fn reovim_diff_equal_entry(
         (0..block.count[a]).all(|off| {
             let line = copy_line(buffers[a], block.line[a] + off);
             let eq = matches_line(line, buffers[b], block.line[b] + off, *tabs.flags);
-            reovim_xfree(line.cast(), &raw const reovim_allocation_host);
+            xfree(line.cast());
             eq
         })
     }
@@ -193,7 +193,7 @@ pub(super) unsafe extern "C" fn reovim_diff_check_unchanged(
                             *tabs.flags,
                         )
                 });
-                reovim_xfree(text.cast(), &raw const reovim_allocation_host);
+                xfree(text.cast());
                 if !same {
                     break;
                 }

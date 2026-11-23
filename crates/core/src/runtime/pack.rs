@@ -1,7 +1,6 @@
 //! Add packages to runtimepath, then source plugins and filetype detectors in editor order.
 use super::{
     cache::reovim_update_runtime_search_path_thread,
-    reovim_allocation_host,
     search::{native_paths, path_limit, reovim_do_in_path, reovim_gen_expand_wildcards_and_cb},
     source::{
         AFTER, ALL, Callback, reovim_source_callback_vim_lua, reovim_source_in_path_vim_lua,
@@ -9,7 +8,7 @@ use super::{
     },
 };
 use crate::{
-    allocation::{reovim_xfree, reovim_xstrdup},
+    allocation::{xfree, xstrdup},
     api::helpers::reovim_api_helpers_host,
     command::{
         ranges::Exarg,
@@ -82,7 +81,7 @@ unsafe extern "C" fn reovim_load_pack_plugin(opt: bool, fname: *mut u8) -> i32 {
                 &raw const reovim_ex_service_host,
             );
         }
-        reovim_xfree(absolute.cast(), &raw const reovim_allocation_host);
+        xfree(absolute.cast());
         1
     }
 }
@@ -237,7 +236,7 @@ unsafe extern "C" fn reovim_load_plugins() {
         let pattern = c"plugin/**/*".as_ptr().cast_mut().cast();
         let owns_path = !did_source_packages;
         if owns_path {
-            path = reovim_xstrdup(path, &raw const reovim_allocation_host);
+            path = xstrdup(path);
             reovim_add_pack_start_dirs();
         }
         reovim_source_in_path_vim_lua(path, pattern, ALL | NO_AFTER);
@@ -247,7 +246,7 @@ unsafe extern "C" fn reovim_load_plugins() {
             &raw const reovim_startup_host,
         );
         if owns_path {
-            reovim_xfree(path.cast(), &raw const reovim_allocation_host);
+            xfree(path.cast());
         }
         if !did_source_packages {
             reovim_load_start_packages();

@@ -1,5 +1,6 @@
 //! Tree-sitter node userdata borrows its tree through the original Lua fenv.
 use super::*;
+use crate::allocation::{xfree, xmalloc};
 use core::{ffi::CStr, mem::size_of};
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -60,7 +61,6 @@ unsafe extern "C" {
     fn ts_node_child_with_descendant(node: Node, descendant: Node) -> Node;
     fn ts_node_field_name_for_child(node: Node, index: u32) -> *const u8;
     fn ts_tree_root_node(tree: *const c_void) -> Node;
-    fn xfree(pointer: *mut c_void);
 }
 /// # Safety
 /// Lua stack slot is node userdata with the original treesitter_node metatable.
@@ -467,7 +467,6 @@ unsafe extern "C" {
         ranges: *const Range,
         length: u32,
     ) -> bool;
-    fn xmalloc(size: usize) -> *mut c_void;
 }
 /// # Safety
 /// Tree ownership transfers to a Native Lua userdata with the original metatable.

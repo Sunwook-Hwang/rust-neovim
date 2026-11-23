@@ -1,7 +1,7 @@
 //! ShaDa entry ownership and bounded, timestamp-ordered history merging.
 use super::*;
 use crate::{
-    allocation::reovim_xcalloc,
+    allocation::xcalloc,
     decoration::ApiDict,
     garray::ArrayHost,
     input::{HistoryEntry, InputHost, reovim_hist_iter},
@@ -132,7 +132,7 @@ unsafe extern "C" {
 }
 unsafe fn free<T>(p: *mut T) {
     unsafe {
-        reovim_xfree(p.cast(), &raw const reovim_allocation_host);
+        xfree(p.cast());
     }
 }
 #[unsafe(no_mangle)]
@@ -182,8 +182,7 @@ unsafe extern "C" fn reovim_shada_hmll_init(p: *mut List, size: usize) {
         p.write(mem::zeroed());
         let l = &mut *p;
         l.limit = size;
-        l.entries =
-            reovim_xcalloc(size, size_of::<Node>(), &raw const reovim_allocation_host).cast();
+        l.entries = xcalloc(size, size_of::<Node>()).cast();
         l.unused = l.entries;
     }
 }

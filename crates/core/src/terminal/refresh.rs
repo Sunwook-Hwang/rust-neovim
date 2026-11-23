@@ -114,7 +114,7 @@ unsafe extern "C" fn reovim_terminal_init() {
         time_watcher_init(h.main_loop, h.timer, ptr::null_mut());
         *h.timer_events = q::reovim_multiqueue_new_child(
             *reovim_terminal_transport.events,
-            &raw const reovim_allocation_host,
+            crate::allocation::host(),
         );
     }
 }
@@ -123,7 +123,7 @@ unsafe extern "C" fn reovim_terminal_teardown() {
     unsafe {
         let h = &reovim_terminal_refresh;
         time_watcher_stop(h.timer);
-        q::reovim_multiqueue_free(*h.timer_events, &raw const reovim_allocation_host);
+        q::reovim_multiqueue_free(*h.timer_events, crate::allocation::host());
         time_watcher_close(h.timer, None);
         reovim_set_destroy(h.dirty, &raw const reovim_array_host);
         h.dirty.write(core::mem::zeroed());
@@ -186,7 +186,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_check_refresh() {
     unsafe {
         q::reovim_multiqueue_process_events(
             *reovim_terminal_refresh.timer_events,
-            &raw const reovim_allocation_host,
+            crate::allocation::host(),
         );
     }
 }
@@ -233,7 +233,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_set_state(term: Terminal, suspen
                     handler: Some(reovim_terminal_state_change_event),
                     argv,
                 },
-                &raw const reovim_allocation_host,
+                crate::allocation::host(),
             );
         }
         write(term, reovim_terminal_transport.suspended, suspended);
@@ -382,7 +382,7 @@ pub(super) unsafe extern "C" fn reovim_terminal_refresh_terminal(term: Terminal)
         q::reovim_multiqueue_move_events(
             *t.events,
             read(term, h.events),
-            &raw const reovim_allocation_host,
+            crate::allocation::host(),
         );
     }
 }

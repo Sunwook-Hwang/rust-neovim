@@ -1,12 +1,11 @@
 //! Dynamic-library calls for VimL libcall() and libcallnr().
-use crate::allocation::{AllocationHost, reovim_xstrdup};
+use crate::allocation::xstrdup;
 use core::{
     ffi::{c_char, c_void},
     mem, ptr,
 };
 
 unsafe extern "C" {
-    static reovim_allocation_host: AllocationHost;
     fn uv_dlopen(name: *const u8, lib: *mut c_void) -> i32;
     fn uv_dlsym(lib: *mut c_void, name: *const u8, out: *mut *mut c_void) -> i32;
     fn uv_dlerror(lib: *const c_void) -> *const u8;
@@ -48,7 +47,7 @@ unsafe extern "C" fn reovim_os_libcall(
             *string_result = if matches!(value.addr(), 0 | 1 | usize::MAX) {
                 ptr::null_mut()
             } else {
-                reovim_xstrdup(value, &raw const reovim_allocation_host)
+                xstrdup(value)
             };
         } else {
             *int_result = if string.is_null() {

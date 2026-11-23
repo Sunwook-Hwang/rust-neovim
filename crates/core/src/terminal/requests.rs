@@ -1,7 +1,7 @@
 //! Collect libvterm string fragments and deliver terminal requests after scrollback refresh.
 use super::*;
 use crate::{
-    allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdup, reovim_xmemdupz},
+    allocation::{xfree, xmalloc, xmemdup, xmemdupz},
     decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair},
     value::Value,
 };
@@ -61,7 +61,7 @@ unsafe fn queue(q: *mut Queue, handler: unsafe extern "C" fn(*mut Terminal), arg
                 handler: Some(handler),
                 argv,
             },
-            &raw const reovim_allocation_host,
+            crate::allocation::host(),
         );
     }
 }
@@ -164,9 +164,9 @@ unsafe extern "C" fn reovim_terminal_emit_termrequest(argv: *mut Terminal) {
             read::<Terminal>(buf, t.buf_term)
         };
         if term.is_null() {
-            reovim_xfree(seq.cast(), &raw const reovim_allocation_host);
-            reovim_xfree((*pending).items.cast(), &raw const reovim_allocation_host);
-            reovim_xfree(pending.cast(), &raw const reovim_allocation_host);
+            xfree(seq.cast());
+            xfree((*pending).items.cast());
+            xfree(pending.cast());
             return;
         }
         if read::<i32>(term, h.pending) > 0 {
@@ -184,17 +184,17 @@ unsafe extern "C" fn reovim_terminal_emit_termrequest(argv: *mut Terminal) {
             args[5] as isize as i32 as i64,
             args[7].is_null(),
         );
-        reovim_xfree(seq.cast(), &raw const reovim_allocation_host);
+        xfree(seq.cast());
         let saved = read::<*mut Builder>(term, t.pending_send);
         write(term, t.pending_send, ptr::null_mut::<Builder>());
         if (*pending).size != 0 {
             reovim_terminal_send(term, (*pending).items, (*pending).size);
-            reovim_xfree((*pending).items.cast(), &raw const reovim_allocation_host);
+            xfree((*pending).items.cast());
         }
         if saved != pending {
             write(term, t.pending_send, saved);
         }
-        reovim_xfree(pending.cast(), &raw const reovim_allocation_host);
+        xfree(pending.cast());
         if reovim_terminal_buf(term) == 0 && read::<usize>(term, h.refcount) == 0 {
             write(term, h.destroy, true);
             read::<unsafe extern "C" fn(Terminal)>(term, h.close)(read(term, t.data));
@@ -206,11 +206,7 @@ unsafe extern "C" fn reovim_terminal_schedule_termrequest(term: Terminal) {
     unsafe {
         let h = &reovim_terminal_requests;
         let t = &reovim_terminal_transport;
-        let pending = reovim_xmalloc(
-            core::mem::size_of::<Builder>(),
-            &raw const reovim_allocation_host,
-        )
-        .cast::<Builder>();
+        let pending = xmalloc(core::mem::size_of::<Builder>()).cast::<Builder>();
         pending.write(Builder {
             size: 0,
             capacity: 0,
@@ -224,11 +220,7 @@ unsafe extern "C" fn reovim_terminal_schedule_termrequest(term: Terminal) {
             reovim_terminal_emit_termrequest,
             &[
                 reovim_terminal_buf(term) as isize as Terminal,
-                reovim_xmemdup(
-                    (*b).items.cast(),
-                    (*b).size,
-                    &raw const reovim_allocation_host,
-                ),
+                xmemdup((*b).items.cast(), (*b).size),
                 (*b).size as Terminal,
                 pending.cast(),
                 line as isize as Terminal,
@@ -363,7 +355,7 @@ unsafe extern "C" fn reovim_term_clipboard_set(argv: *mut Terminal) {
         for line in bytes.split(|&b| b == b'\n') {
             tv_list_append_string(lines, line.as_ptr(), line.len() as isize);
         }
-        reovim_xfree(data.cast(), &raw const reovim_allocation_host);
+        xfree(data.cast());
         let args = tv_list_alloc(3);
         tv_list_append_list(args, lines);
         tv_list_append_string(args, b"v".as_ptr(), 1);
@@ -394,11 +386,7 @@ unsafe extern "C" fn reovim_term_selection_set(
         }
         append(b, p, len);
         if last {
-            let data = reovim_xmemdupz(
-                (*b).items.cast(),
-                (*b).size,
-                &raw const reovim_allocation_host,
-            );
+            let data = xmemdupz((*b).items.cast(), (*b).size);
             queue(
                 *reovim_terminal_transport.events,
                 reovim_term_clipboard_set,
@@ -506,11 +494,7 @@ unsafe extern "C" fn reovim_term_settermprop(
                     let capacity = len.max(1024);
                     write(term, h.len, 0usize);
                     write(term, h.capacity, capacity);
-                    write(
-                        term,
-                        h.title,
-                        reovim_xmalloc(capacity, &raw const reovim_allocation_host),
-                    );
+                    write(term, h.title, xmalloc(capacity));
                 }
                 let used: usize = read(term, h.len);
                 let required = used + len;
@@ -518,15 +502,7 @@ unsafe extern "C" fn reovim_term_settermprop(
                 if required > capacity {
                     let next = required.max(capacity * 2);
                     write(term, h.capacity, next);
-                    write(
-                        term,
-                        h.title,
-                        reovim_xrealloc(
-                            read(term, h.title),
-                            next,
-                            &raw const reovim_allocation_host,
-                        ),
-                    );
+                    write(term, h.title, xrealloc(read(term, h.title), next));
                 }
                 let title = read::<*mut u8>(term, h.title);
                 if len != 0 {
@@ -535,7 +511,7 @@ unsafe extern "C" fn reovim_term_settermprop(
                 write(term, h.len, required);
                 if last {
                     reovim_terminal_buf_set_term_title(buf, title, required);
-                    reovim_xfree(title.cast(), &raw const reovim_allocation_host);
+                    xfree(title.cast());
                     write(term, h.title, ptr::null_mut::<u8>());
                 }
             }

@@ -1,7 +1,6 @@
 //! Manage the main-thread runtime search cache and its locked worker-thread copy.
-use super::reovim_allocation_host;
 use crate::{
-    allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup},
+    allocation::{xfree, xmalloc, xstrdup},
     decoration::NativeVec,
     lua::converter::executor,
     message,
@@ -53,16 +52,12 @@ unsafe extern "C" fn reovim_copy_runtime_search_path(src: SearchPath) -> SearchP
         let items = if capacity == 0 {
             ptr::null_mut()
         } else {
-            reovim_xmalloc(
-                capacity * size_of::<Item>(),
-                &raw const reovim_allocation_host,
-            )
-            .cast::<Item>()
+            xmalloc(capacity * size_of::<Item>()).cast::<Item>()
         };
         for i in 0..src.size {
             let item = *src.items.add(i);
             items.add(i).write(Item {
-                path: reovim_xstrdup(item.path, &raw const reovim_allocation_host),
+                path: xstrdup(item.path),
                 ..item
             });
         }
@@ -78,12 +73,9 @@ unsafe extern "C" fn reovim_copy_runtime_search_path(src: SearchPath) -> SearchP
 unsafe extern "C" fn reovim_runtime_search_path_free(path: SearchPath) {
     unsafe {
         for i in 0..path.size {
-            reovim_xfree(
-                (*path.items.add(i)).path.cast(),
-                &raw const reovim_allocation_host,
-            );
+            xfree((*path.items.add(i)).path.cast());
         }
-        reovim_xfree(path.items.cast(), &raw const reovim_allocation_host);
+        xfree(path.items.cast());
     }
 }
 
