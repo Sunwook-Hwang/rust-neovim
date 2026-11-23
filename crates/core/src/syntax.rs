@@ -96,14 +96,81 @@ pub struct SyntaxHost {
     pub runtime_state: *mut SynRuntime,
 }
 macro_rules! export {
- ($symbol:ident,$kernel:ident,($($n:ident:$ty:ty),*)->$ret:ty) => {
+ (entry $c_name:literal, $entry:ident, $symbol:ident, $kernel:ident, ($($n:ident:$ty:ty),*)->$ret:ty) => {
+ /// # Safety
+ /// The caller supplies native layouts and live pointers following the original C contract.
+ pub unsafe extern "C" fn $symbol($($n:$ty,)*host:*const SyntaxHost)->$ret {
+  unsafe { $kernel(&*host,$($n),*) }
+ }
+ /// # Safety
+ /// Retains Neovim's C syntax.c entry point contract.
+ #[unsafe(export_name = $c_name)]
+ pub unsafe extern "C" fn $entry($($n:$ty),*)->$ret {
+  unsafe { $kernel(&reovim_syntax_host,$($n),*) }
+ }
+ };
+ (entry_keep $c_name:literal, $entry:ident, $symbol:ident, $kernel:ident, ($($n:ident:$ty:ty),*)->$ret:ty) => {
  /// # Safety
  /// The caller supplies native layouts and live pointers following the original C contract.
  #[unsafe(no_mangle)]
  pub unsafe extern "C" fn $symbol($($n:$ty,)*host:*const SyntaxHost)->$ret {
   unsafe { $kernel(&*host,$($n),*) }
  }
+ /// # Safety
+ /// Retains Neovim's C syntax.c entry point contract.
+ #[unsafe(export_name = $c_name)]
+ pub unsafe extern "C" fn $entry($($n:$ty),*)->$ret {
+  unsafe { $kernel(&reovim_syntax_host,$($n),*) }
+ }
  };
+ ($symbol:ident,$kernel:ident,($($n:ident:$ty:ty),*)->$ret:ty) => {
+ /// # Safety
+ /// The caller supplies native layouts and live pointers following the original C contract.
+ pub unsafe extern "C" fn $symbol($($n:$ty,)*host:*const SyntaxHost)->$ret {
+  unsafe { $kernel(&*host,$($n),*) }
+ }
+ };
+}
+
+#[inline]
+unsafe fn empty_option(h: &SyntaxHost) -> *mut u8 {
+    unsafe {
+        if h.empty_option.is_null() {
+            reovim_option_host.empty
+        } else {
+            h.empty_option
+        }
+    }
+}
+#[inline]
+unsafe fn include_link_ptr(h: &SyntaxHost) -> *mut i32 {
+    unsafe {
+        if h.include_link.is_null() {
+            reovim_highlight_group_host.include_link.cast_mut()
+        } else {
+            h.include_link
+        }
+    }
+}
+#[inline]
+unsafe fn include_default_ptr(h: &SyntaxHost) -> *mut i32 {
+    unsafe {
+        if h.include_default.is_null() {
+            reovim_highlight_group_host.include_default.cast_mut()
+        } else {
+            h.include_default
+        }
+    }
+}
+#[inline]
+unsafe fn include_none_ptr(h: &SyntaxHost) -> *mut i32 {
+    unsafe {
+        if h.include_none.is_null() {
+            reovim_highlight_group_host.include_none.cast_mut()
+        } else {
+            h.include_none
+        }
+    }
 }
 unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(offset).cast() }
@@ -269,7 +336,7 @@ unsafe fn syn_set_timeout(h: &SyntaxHost, tm: *mut u64) {
         *h.syn_tm = tm;
     }
 }
-export!(reovim_syn_set_timeout,syn_set_timeout,(tm:*mut u64)->());
+export!(entry "syn_set_timeout", entry_syn_set_timeout, reovim_syn_set_timeout, syn_set_timeout,(tm:*mut u64)->());
 unsafe fn clear_syn_state(h: &SyntaxHost, p: *mut SynState) {
     unsafe {
         let data = saved(p);
@@ -318,7 +385,7 @@ unsafe fn validate_current_state(h: &SyntaxHost) {
 export!(reovim_validate_current_state,validate_current_state,()->());
 unsafe fn save_chartab(h: &SyntaxHost, table: *mut u8) {
     unsafe {
-        if load::<*mut u8>(((*h.runtime_state).syn_block).cast(), h.block_isk) == h.empty_option {
+        if load::<*mut u8>(((*h.runtime_state).syn_block).cast(), h.block_isk) == empty_option(h) {
             return;
         }
         ptr::copy(
@@ -337,7 +404,7 @@ unsafe fn save_chartab(h: &SyntaxHost, table: *mut u8) {
 unsafe fn restore_chartab(h: &SyntaxHost, table: *mut u8) {
     unsafe {
         let block = load::<*mut SynBlock>((*h.runtime_state).syn_win, h.win_s);
-        if load::<*mut u8>(block.cast(), h.block_isk) != h.empty_option {
+        if load::<*mut u8>(block.cast(), h.block_isk) != empty_option(h) {
             ptr::copy(
                 table,
                 field::<u8>((*h.runtime_state).syn_buf, h.buf_chartab),
@@ -377,7 +444,7 @@ unsafe fn syn_stack_free_all(h: &SyntaxHost, block: *mut SynBlock) {
         }
     }
 }
-export!(reovim_syn_stack_free_all,syn_stack_free_all,(block:*mut SynBlock)->());
+export!(entry "syn_stack_free_all", entry_syn_stack_free_all, reovim_syn_stack_free_all, syn_stack_free_all,(block:*mut SynBlock)->());
 unsafe fn syn_stack_free_entry(h: &SyntaxHost, block: *mut SynBlock, p: *mut SynState) {
     unsafe {
         clear_syn_state(h, p);
@@ -458,7 +525,7 @@ unsafe fn syn_stack_apply_changes(h: &SyntaxHost, buffer: *mut c_void) {
         }
     }
 }
-export!(reovim_syn_stack_apply_changes,syn_stack_apply_changes,(buffer:*mut c_void)->());
+export!(entry "syn_stack_apply_changes", entry_syn_stack_apply_changes, reovim_syn_stack_apply_changes, syn_stack_apply_changes,(buffer:*mut c_void)->());
 unsafe fn syn_stack_cleanup(h: &SyntaxHost) -> bool {
     unsafe {
         if (*(*h.runtime_state).syn_block).first.is_null() {
@@ -739,7 +806,7 @@ unsafe fn syntax_end_parsing(h: &SyntaxHost, window: *mut c_void, lnum: i32) {
         }
     }
 }
-export!(reovim_syntax_end_parsing,syntax_end_parsing,(window:*mut c_void,lnum:i32)->());
+export!(entry "syntax_end_parsing", entry_syntax_end_parsing, reovim_syntax_end_parsing, syntax_end_parsing,(window:*mut c_void,lnum:i32)->());
 unsafe fn syntax_check_changed(h: &SyntaxHost, lnum: i32) -> bool {
     unsafe {
         let mut changed = true;
@@ -759,7 +826,7 @@ unsafe fn syntax_check_changed(h: &SyntaxHost, lnum: i32) -> bool {
         changed
     }
 }
-export!(reovim_syntax_check_changed,syntax_check_changed,(lnum:i32)->bool);
+export!(entry "syntax_check_changed", entry_syntax_check_changed, reovim_syntax_check_changed, syntax_check_changed,(lnum:i32)->bool);
 unsafe fn update_si_attr(h: &SyntaxHost, index: i32) {
     unsafe {
         let si = item(h, index);
@@ -1070,7 +1137,7 @@ unsafe fn get_syntax_attr(
         attr
     }
 }
-export!(reovim_get_syntax_attr,get_syntax_attr,(column:i32,can_spell:*mut bool,keep_state:bool)->i32);
+export!(entry_keep "get_syntax_attr", entry_get_syntax_attr, reovim_get_syntax_attr, get_syntax_attr,(column:i32,can_spell:*mut bool,keep_state:bool)->i32);
 unsafe fn did_match_already(h: &SyntaxHost, index: i32, array: *mut GArray) -> bool {
     unsafe {
         for i in (0..((*h.runtime_state).current_state).len).rev() {
@@ -1118,14 +1185,14 @@ unsafe fn syn_get_id(
         }
     }
 }
-export!(reovim_syn_get_id,syn_get_id,(window:*mut c_void,line:i32,column:i32,trans:i32,spell:*mut bool,keep:i32)->i32);
+export!(entry "syn_get_id", entry_syn_get_id, reovim_syn_get_id, syn_get_id,(window:*mut c_void,line:i32,column:i32,trans:i32,spell:*mut bool,keep:i32)->i32);
 unsafe fn get_syntax_info(h: &SyntaxHost, sequence: *mut i32) -> i32 {
     unsafe {
         *sequence = (*h.runtime_state).current_seqnr;
         (*h.runtime_state).current_flags
     }
 }
-export!(reovim_get_syntax_info,get_syntax_info,(sequence:*mut i32)->i32);
+export!(entry_keep "get_syntax_info", entry_get_syntax_info, reovim_get_syntax_info, get_syntax_info,(sequence:*mut i32)->i32);
 unsafe fn syn_get_concealed_id(h: &SyntaxHost, window: *mut c_void, line: i32, column: i32) -> i32 {
     unsafe {
         syn_get_id(h, window, line, column, 0, ptr::null_mut(), 0);
@@ -1137,7 +1204,7 @@ unsafe fn syn_get_concealed_id(h: &SyntaxHost, window: *mut c_void, line: i32, c
         }
     }
 }
-export!(reovim_syn_get_concealed_id,syn_get_concealed_id,(window:*mut c_void,line:i32,column:i32)->i32);
+export!(entry "syn_get_concealed_id", entry_syn_get_concealed_id, reovim_syn_get_concealed_id, syn_get_concealed_id,(window:*mut c_void,line:i32,column:i32)->i32);
 unsafe fn syn_get_stack_item(h: &SyntaxHost, index: i32) -> i32 {
     unsafe {
         if index >= ((*h.runtime_state).current_state).len {
@@ -1148,7 +1215,7 @@ unsafe fn syn_get_stack_item(h: &SyntaxHost, index: i32) -> i32 {
         (*item(h, index)).id
     }
 }
-export!(reovim_syn_get_stack_item,syn_get_stack_item,(index:i32)->i32);
+export!(entry "syn_get_stack_item", entry_syn_get_stack_item, reovim_syn_get_stack_item, syn_get_stack_item,(index:i32)->i32);
 unsafe fn syn_cur_foldlevel(h: &SyntaxHost) -> i32 {
     unsafe {
         let mut level = 0;
@@ -1189,7 +1256,7 @@ unsafe fn syn_get_foldlevel(h: &SyntaxHost, window: *mut c_void, line: i32) -> i
         level
     }
 }
-export!(reovim_syn_get_foldlevel,syn_get_foldlevel,(window:*mut c_void,line:i32)->i32);
+export!(entry "syn_get_foldlevel", entry_syn_get_foldlevel, reovim_syn_get_foldlevel, syn_get_foldlevel,(window:*mut c_void,line:i32)->i32);
 unsafe fn syntax_present(h: &SyntaxHost, window: *mut c_void) -> bool {
     unsafe {
         let block = load::<*mut SynBlock>(window, h.win_s);
@@ -1199,7 +1266,7 @@ unsafe fn syntax_present(h: &SyntaxHost, window: *mut c_void) -> bool {
             || (*block).keywords_ic.used > 0
     }
 }
-export!(reovim_syntax_present,syntax_present,(window:*mut c_void)->bool);
+export!(entry "syntax_present", entry_syntax_present, reovim_syntax_present, syntax_present,(window:*mut c_void)->bool);
 unsafe fn check_state_ends(h: &SyntaxHost) {
     unsafe {
         let mut si = item(h, ((*h.runtime_state).current_state).len - 1);
@@ -1609,7 +1676,7 @@ unsafe fn syntax_start(h: &SyntaxHost, window: *mut c_void, line: i32) {
         syn_start_line(h);
     }
 }
-export!(reovim_syntax_start,syntax_start,(window:*mut c_void,line:i32)->());
+export!(entry_keep "syntax_start", entry_syntax_start, reovim_syntax_start, syntax_start,(window:*mut c_void,line:i32)->());
 unsafe fn syn_sync(
     h: &SyntaxHost,
     window: *mut c_void,
@@ -1968,7 +2035,7 @@ unsafe fn syntax_clear(h: &SyntaxHost, block: *mut SynBlock) {
         *h.running_syn_inc_tag = 0;
     }
 }
-export!(reovim_syntax_clear,syntax_clear,(block:*mut SynBlock)->());
+export!(entry "syntax_clear", entry_syntax_clear, reovim_syntax_clear, syntax_clear,(block:*mut SynBlock)->());
 unsafe fn syntax_sync_clear(h: &SyntaxHost) {
     unsafe {
         for i in (0..(*window_block(h)).patterns.len).rev() {
@@ -2016,7 +2083,7 @@ unsafe fn reset_synblock(h: &SyntaxHost, window: *mut c_void) {
         }
     }
 }
-export!(reovim_reset_synblock,reset_synblock,(window:*mut c_void)->());
+export!(entry "reset_synblock", entry_reset_synblock, reovim_reset_synblock, reset_synblock,(window:*mut c_void)->());
 unsafe fn copy_id_list(h: &SyntaxHost, list: *const i16) -> *mut i16 {
     unsafe {
         if list.is_null() {
@@ -2350,7 +2417,362 @@ unsafe extern "C" {
     static reovim_autocmd_dispatch_host: crate::autocmd::dispatch::DispatchHost;
     static reovim_window_host: crate::value::window::WindowHost;
     static reovim_var_runtime_host: crate::value::expression::evaluator::vars::VarRuntimeHost;
+    static reovim_array_host: crate::garray::ArrayHost;
+    static reovim_value_host: crate::value::ValueHost;
+    static reovim_regex_host: crate::regex::RegexHost;
+    static reovim_highlight_group_host: crate::highlight_group::GroupHost;
+    static reovim_highlight_group_boundary_host: crate::highlight_group::boundary::BoundaryHost;
+    static reovim_filename_host: crate::command::filename::FilenameHost;
+    static reovim_screen_host: crate::screen::ScreenHost;
+    static display_tick: u64;
+    static Rows: i32;
+    static mut curwin: *mut c_void;
+    static mut curbuf: *mut c_void;
+    static mut curtab: *mut c_void;
+    static mut firstwin: *mut c_void;
+    static got_int: bool;
+    static hash_removed: u8;
+    static msg_col: i32;
+    static Columns: i32;
+    static mut emsg_skip: i32;
+    static mut p_cpo: *mut u8;
 }
+
+static mut SYN_TM: *mut u64 = ptr::null_mut();
+static mut CURRENT_SYN_INC_TAG: i32 = 0;
+static mut RUNNING_SYN_INC_TAG: i32 = 0;
+static mut SYN_TIME_ON: bool = false;
+static mut DID_SYNTAX_ONOFF: bool = false;
+static mut REOVIM_SYNTAX_CHANGEDTICK: i64 = 0;
+static mut REOVIM_SYNTAX_DEPTH: i32 = 0;
+static mut LAST_MATCHGROUP: i32 = 0;
+static mut SYN_CMDLINEP: *mut *mut u8 = ptr::null_mut();
+static mut EXPAND_WHAT: i32 = 0;
+static mut REOVIM_SYNTAX_TRY_NEXT_COLUMN: bool = false;
+static mut REOVIM_SYNTAX_STATE: SynRuntime = SynRuntime {
+    current_attr: 0,
+    current_id: 0,
+    current_trans_id: 0,
+    current_flags: 0,
+    current_seqnr: 0,
+    current_sub_char: 0,
+    keepend_level: -1,
+    next_seqnr: 1,
+    next_match_col: 0,
+    next_match_m_endpos: Pos { line: 0, col: 0 },
+    next_match_h_startpos: Pos { line: 0, col: 0 },
+    next_match_h_endpos: Pos { line: 0, col: 0 },
+    next_match_idx: 0,
+    next_match_flags: 0,
+    next_match_eos_pos: Pos { line: 0, col: 0 },
+    next_match_eoe_pos: Pos { line: 0, col: 0 },
+    next_match_end_idx: 0,
+    next_match_extmatch: ptr::null_mut(),
+    current_lnum: 0,
+    current_col: 0,
+    current_state_stored: false,
+    current_finished: false,
+    current_state: GArray {
+        len: 0,
+        maxlen: 0,
+        itemsize: 0,
+        growsize: 0,
+        data: ptr::null_mut(),
+    },
+    current_next_list: ptr::null_mut(),
+    current_next_flags: 0,
+    current_line_id: 0,
+    syn_win: ptr::null_mut(),
+    syn_buf: ptr::null_mut(),
+    syn_block: ptr::null_mut(),
+};
+
+static SYNTAX_SUBCOMMAND_NAMES: [&core::ffi::CStr; 19] = [
+    c"case",
+    c"clear",
+    c"cluster",
+    c"conceal",
+    c"enable",
+    c"foldlevel",
+    c"include",
+    c"iskeyword",
+    c"keyword",
+    c"list",
+    c"manual",
+    c"match",
+    c"on",
+    c"off",
+    c"region",
+    c"reset",
+    c"spell",
+    c"sync",
+    c"",
+];
+
+unsafe extern "C" fn reovim_syntax_subcommand_count() -> usize {
+    SYNTAX_SUBCOMMAND_NAMES.len()
+}
+unsafe extern "C" fn reovim_syntax_subcommand_name(i: usize) -> *mut u8 {
+    SYNTAX_SUBCOMMAND_NAMES[i].as_ptr().cast_mut().cast()
+}
+unsafe extern "C" fn reovim_syntax_subcommand_call(i: usize, args: *mut c_void, syncing: i32) {
+    let h = &reovim_syntax_host;
+    unsafe {
+        match i {
+            0 => syn_cmd_case(h, args, syncing),
+            1 => syn_cmd_clear(h, args, syncing),
+            2 => syn_cmd_cluster(h, args, syncing),
+            3 => syn_cmd_conceal(h, args, syncing),
+            4 => syn_cmd_on(h, args, syncing),
+            5 => syn_cmd_foldlevel(h, args, syncing),
+            6 => syn_cmd_include(h, args, syncing),
+            7 => syn_cmd_iskeyword(h, args, syncing),
+            8 => syn_cmd_keyword(h, args, syncing),
+            9 => syn_cmd_list(h, args, syncing),
+            10 => syn_cmd_manual(h, args, syncing),
+            11 => syn_cmd_match(h, args, syncing),
+            12 => syn_cmd_on(h, args, syncing),
+            13 => syn_cmd_off(h, args, syncing),
+            14 => syn_cmd_region(h, args, syncing),
+            15 => syn_cmd_reset(h, args, syncing),
+            16 => syn_cmd_spell(h, args, syncing),
+            17 => syn_cmd_sync(h, args, syncing),
+            _ => syn_cmd_list(h, args, syncing),
+        }
+    }
+}
+unsafe extern "C" fn reovim_syntax_id_attr(hl_id: i32) -> i32 {
+    unsafe { crate::highlight_group::boundary::syn_id2attr(hl_id) }
+}
+unsafe extern "C" fn reovim_syntax_find_comment(ind_maxcomment: i32) -> *mut c_void {
+    unsafe { crate::value::cindent::retired::native_find_start_comment(ind_maxcomment).cast() }
+}
+unsafe extern "C" fn reovim_syntax_group_name(id: i32) -> *mut u8 {
+    unsafe {
+        crate::highlight_group::boundary::reovim_group_highlight_group_name(
+            id,
+            &raw const reovim_highlight_group_boundary_host,
+        )
+    }
+}
+unsafe extern "C" fn reovim_syntax_group_count() -> i32 {
+    unsafe {
+        crate::highlight_group::boundary::reovim_group_highlight_num_groups(
+            &raw const reovim_highlight_group_boundary_host,
+        )
+    }
+}
+unsafe extern "C" fn reovim_syntax_group_link(id: i32) -> i32 {
+    unsafe {
+        crate::highlight_group::boundary::reovim_group_highlight_link_id(
+            id,
+            &raw const reovim_highlight_group_boundary_host,
+        )
+    }
+}
+unsafe extern "C" fn reovim_syntax_list_header(
+    did_header: bool,
+    outlen: i32,
+    id: i32,
+    force_newline: bool,
+) -> bool {
+    unsafe {
+        crate::highlight_group::reovim_syn_list_header(
+            did_header,
+            outlen,
+            id,
+            force_newline,
+            &raw const reovim_highlight_group_host,
+        )
+    }
+}
+unsafe extern "C" fn reovim_syntax_redraw(window: *mut c_void, kind: i32) {
+    unsafe { crate::screen::reovim_redraw_later(window, kind, &raw const reovim_screen_host) }
+}
+unsafe extern "C" fn reovim_syntax_redraw_buffer(kind: i32) {
+    unsafe { crate::screen::reovim_redraw_curbuf_later(kind, &raw const reovim_screen_host) }
+}
+unsafe extern "C" fn reovim_syntax_init_highlight(both: bool, reset: bool) {
+    unsafe { crate::highlight_group::init_highlight(both, reset) }
+}
+unsafe extern "C" fn reovim_syntax_group_id(name: *const u8, len: usize) -> i32 {
+    unsafe {
+        crate::highlight_group::reovim_syn_name2id_len(
+            name,
+            len,
+            &raw const reovim_highlight_group_host,
+        )
+    }
+}
+unsafe extern "C" fn reovim_syntax_separate_nextcmd(eap: *mut c_void) {
+    unsafe {
+        crate::command::filename::reovim_separate_nextcmd(
+            eap.cast(),
+            &raw const reovim_filename_host,
+        )
+    }
+}
+unsafe extern "C" fn reovim_syntax_expand_filename(
+    eap: *mut c_void,
+    cmdlinep: *mut *mut u8,
+    errormsgp: *mut *const u8,
+) -> i32 {
+    unsafe {
+        crate::command::filename::reovim_expand_filename(
+            eap.cast(),
+            cmdlinep,
+            errormsgp,
+            &raw const reovim_filename_host,
+        )
+    }
+}
+unsafe extern "C" fn reovim_syntax_source(name: *mut u8) -> i32 {
+    unsafe { crate::runtime::commands::do_source(name, false, 0, ptr::null_mut()) }
+}
+unsafe extern "C" fn reovim_syntax_source_cb(
+    num_fnames: i32,
+    fnames: *mut *mut u8,
+    all: bool,
+    _cookie: *mut c_void,
+) -> bool {
+    unsafe {
+        if num_fnames <= 0 {
+            return false;
+        }
+        let count = if all { num_fnames } else { 1 };
+        for i in 0..count {
+            let _ = crate::runtime::commands::do_source(
+                *fnames.add(i as usize),
+                false,
+                0,
+                ptr::null_mut(),
+            );
+        }
+        true
+    }
+}
+unsafe extern "C" fn reovim_syntax_runtime(name: *mut u8) -> i32 {
+    unsafe {
+        crate::runtime::reovim_do_in_runtimepath(name, 1, reovim_syntax_source_cb, ptr::null_mut())
+    }
+}
+unsafe extern "C" fn reovim_syntax_check_group(pp: *const u8, len: usize) -> i32 {
+    unsafe {
+        crate::highlight_group::reovim_syn_check_group(
+            pp,
+            len,
+            &raw const reovim_highlight_group_host,
+        )
+    }
+}
+unsafe extern "C" fn reovim_syntax_keyword_trailing_error(kw: *const u8, tail: *const u8) {
+    unsafe {
+        snprintf(
+            reovim_message_core_host.error_buffer,
+            reovim_message_core_host.io_capacity,
+            c"E890: Trailing char after ']': %s]%s".as_ptr().cast(),
+            kw,
+            tail,
+        );
+        crate::message::reovim_semsg(&raw const reovim_message_core_host);
+    }
+}
+
+// SAFETY: immutable host table pointing to process-lifetime Native/Rust globals.
+unsafe impl Sync for SyntaxHost {}
+
+/// Retired `syntax.c` host table (`reovim_syntax_host`).
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static reovim_syntax_host: SyntaxHost = SyntaxHost {
+    array: &raw const reovim_array_host,
+    values: &raw const reovim_value_host,
+    regex: &raw const reovim_regex_host,
+    syn_tm: &raw mut SYN_TM,
+    current_syn_inc_tag: &raw mut CURRENT_SYN_INC_TAG,
+    running_syn_inc_tag: &raw mut RUNNING_SYN_INC_TAG,
+    syn_time_on: &raw mut SYN_TIME_ON,
+    did_syntax_onoff: &raw mut DID_SYNTAX_ONOFF,
+    display_tick: &raw const display_tick,
+    rows: &raw const Rows,
+    empty_option: ptr::null_mut(),
+    changedtick: &raw mut REOVIM_SYNTAX_CHANGEDTICK,
+    block_isk: 1160,
+    block_chartab: 1128,
+    win_s: 16,
+    win_buffer: 8,
+    win_next: 112,
+    win_fdn: 912,
+    buf_chartab: 5592,
+    buf_lines: 8,
+    buf_smc: 10680,
+    buf_mod_top: 276,
+    buf_mod_bot: 280,
+    buf_mod_xlines: 284,
+    buf_s: 11264,
+    buf_changedtick: 224,
+    curwin: &raw mut curwin,
+    curbuf: &raw mut curbuf,
+    curtab: &raw mut curtab,
+    tab_firstwin: 40,
+    first_win: &raw mut firstwin,
+    id_attr: reovim_syntax_id_attr,
+    win_cursor: 136,
+    got_int: &raw const got_int,
+    find_comment: reovim_syntax_find_comment,
+    depth: &raw mut REOVIM_SYNTAX_DEPTH,
+    hash_removed: &raw const hash_removed,
+    last_matchgroup: &raw mut LAST_MATCHGROUP,
+    msg_col: &raw const msg_col,
+    columns: &raw const Columns,
+    group_name: reovim_syntax_group_name,
+    group_count: reovim_syntax_group_count,
+    group_link: reovim_syntax_group_link,
+    list_header: reovim_syntax_list_header,
+    redraw: reovim_syntax_redraw,
+    redraw_buffer: reovim_syntax_redraw_buffer,
+    init_highlight: reovim_syntax_init_highlight,
+    group_id: reovim_syntax_group_id,
+    ex_arg: 0,
+    ex_skip: 72,
+    ex_nextcmd: 32,
+    buf_isk: 10448,
+    syntax_fname: c"$VIMRUNTIME/syntax/%s.vim".as_ptr().cast(),
+    directory_highlight: 5,
+    syn_cmdlinep: &raw mut SYN_CMDLINEP,
+    emsg_skip: &raw mut emsg_skip,
+    ex_cmdlinep: 48,
+    block_size: 1168,
+    win_spell: 1036,
+    block_spc: 1080,
+    block_spf: 1096,
+    block_spl: 1104,
+    block_spo: 1112,
+    subcommand_count: reovim_syntax_subcommand_count,
+    subcommand_name: reovim_syntax_subcommand_name,
+    subcommand_call: reovim_syntax_subcommand_call,
+    expand_what: &raw mut EXPAND_WHAT,
+    include_link: ptr::null_mut(),
+    include_default: ptr::null_mut(),
+    include_none: ptr::null_mut(),
+    xp_context: 8,
+    xp_pattern: 0,
+    xp_buf: 120,
+    xp_buf_len: 256,
+    expand_syntax: 12,
+    expand_highlight: 13,
+    expand_nothing: 0,
+    cpo: &raw mut p_cpo,
+    ex_argt: 68,
+    separate_nextcmd: reovim_syntax_separate_nextcmd,
+    expand_filename: reovim_syntax_expand_filename,
+    source: reovim_syntax_source,
+    runtime: reovim_syntax_runtime,
+    check_group: reovim_syntax_check_group,
+    keyword_trailing_error: reovim_syntax_keyword_trailing_error,
+    try_next_column: &raw mut REOVIM_SYNTAX_TRY_NEXT_COLUMN,
+    runtime_state: &raw mut REOVIM_SYNTAX_STATE,
+};
 unsafe fn syn_combine_list(
     h: &SyntaxHost,
     first: *mut *mut i16,
@@ -2611,11 +3033,11 @@ unsafe fn get_syntime_arg(_h: &SyntaxHost, _xp: *mut c_void, index: i32) -> *mut
         _ => ptr::null_mut(),
     }
 }
-export!(reovim_get_syntime_arg,get_syntime_arg,(_xp:*mut c_void,index:i32)->*mut u8);
+export!(entry "get_syntime_arg", entry_get_syntime_arg, reovim_get_syntime_arg, get_syntime_arg,(_xp:*mut c_void,index:i32)->*mut u8);
 unsafe fn syn_get_sub_char(h: &SyntaxHost) -> i32 {
     unsafe { (*h.runtime_state).current_sub_char }
 }
-export!(reovim_syn_get_sub_char,syn_get_sub_char,()->i32);
+export!(entry "syn_get_sub_char", entry_syn_get_sub_char, reovim_syn_get_sub_char, syn_get_sub_char,()->i32);
 unsafe fn skipwhite(mut p: *mut u8) -> *mut u8 {
     unsafe {
         while *p == b' ' || *p == b'\t' {
@@ -2776,7 +3198,7 @@ unsafe fn syn_cmd_iskeyword(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
         if *arg == 0 {
             h.puts(c"\n".as_ptr().cast());
             let option = load::<*mut u8>(window_block(h).cast(), h.block_isk);
-            if option != h.empty_option {
+            if option != empty_option(h) {
                 h.puts(c"syntax iskeyword ".as_ptr().cast());
                 h.outtrans(option);
             } else {
@@ -3559,7 +3981,7 @@ unsafe fn syn_maybe_enable(h: &SyntaxHost) {
         }
     }
 }
-export!(reovim_syn_maybe_enable,syn_maybe_enable,()->());
+export!(entry "syn_maybe_enable", entry_syn_maybe_enable, reovim_syn_maybe_enable, syn_maybe_enable,()->());
 unsafe fn ex_syntax(h: &SyntaxHost, args: *mut c_void) {
     unsafe {
         let arg = command_argument(h, args);
@@ -3592,7 +4014,7 @@ unsafe fn ex_syntax(h: &SyntaxHost, args: *mut c_void) {
         }
     }
 }
-export!(reovim_ex_syntax,ex_syntax,(args:*mut c_void)->());
+export!(entry "ex_syntax", entry_ex_syntax, reovim_ex_syntax, ex_syntax,(args:*mut c_void)->());
 unsafe fn ex_ownsyntax(h: &SyntaxHost, args: *mut c_void) {
     unsafe {
         if window_block(h) == field::<SynBlock>(load(*h.curwin, h.win_buffer), h.buf_s) {
@@ -3628,7 +4050,7 @@ unsafe fn ex_ownsyntax(h: &SyntaxHost, args: *mut c_void) {
         }
     }
 }
-export!(reovim_ex_ownsyntax,ex_ownsyntax,(args:*mut c_void)->());
+export!(entry "ex_ownsyntax", entry_ex_ownsyntax, reovim_ex_ownsyntax, ex_ownsyntax,(args:*mut c_void)->());
 unsafe fn ex_syntime(h: &SyntaxHost, args: *mut c_void) {
     unsafe {
         let arg = command_argument(h, args);
@@ -3641,7 +4063,7 @@ unsafe fn ex_syntime(h: &SyntaxHost, args: *mut c_void) {
         }
     }
 }
-export!(reovim_ex_syntime,ex_syntime,(args:*mut c_void)->());
+export!(entry "ex_syntime", entry_ex_syntime, reovim_ex_syntime, ex_syntime,(args:*mut c_void)->());
 unsafe extern "C" fn compare_time(a: *const c_void, b: *const c_void) -> i32 {
     unsafe {
         let a = (*a.cast::<TimeEntry>()).total;
@@ -3741,20 +4163,20 @@ export!(reovim_syntime_report,syntime_report,()->());
 
 unsafe fn reset_expand_highlight(h: &SyntaxHost) {
     unsafe {
-        *h.include_link = 0;
-        *h.include_default = 0;
-        *h.include_none = 0;
+        *include_link_ptr(h) = 0;
+        *include_default_ptr(h) = 0;
+        *include_none_ptr(h) = 0;
     }
 }
-export!(reovim_reset_expand_highlight,reset_expand_highlight,()->());
+export!(entry "reset_expand_highlight", entry_reset_expand_highlight, reovim_reset_expand_highlight, reset_expand_highlight,()->());
 unsafe fn set_context_in_echohl_cmd(h: &SyntaxHost, xp: *mut c_void, arg: *const u8) {
     unsafe {
         *field::<i32>(xp, h.xp_context) = h.expand_highlight;
         *field::<*mut u8>(xp, h.xp_pattern) = arg.cast_mut();
-        *h.include_none = 1;
+        *include_none_ptr(h) = 1;
     }
 }
-export!(reovim_set_context_in_echohl_cmd,set_context_in_echohl_cmd,(xp:*mut c_void,arg:*const u8)->());
+export!(entry "set_context_in_echohl_cmd", entry_set_context_in_echohl_cmd, reovim_set_context_in_echohl_cmd, set_context_in_echohl_cmd,(xp:*mut c_void,arg:*const u8)->());
 unsafe fn prefix_case(p: *const u8, length: usize, token: &[u8]) -> bool {
     unsafe {
         length <= token.len()
@@ -3766,8 +4188,8 @@ unsafe fn set_context_in_syntax_cmd(h: &SyntaxHost, xp: *mut c_void, arg: *const
         *field::<i32>(xp, h.xp_context) = h.expand_syntax;
         *h.expand_what = 0;
         *field::<*mut u8>(xp, h.xp_pattern) = arg.cast_mut();
-        *h.include_link = 0;
-        *h.include_default = 0;
+        *include_link_ptr(h) = 0;
+        *include_default_ptr(h) = 0;
         if *arg == 0 {
             return;
         }
@@ -3801,7 +4223,7 @@ unsafe fn set_context_in_syntax_cmd(h: &SyntaxHost, xp: *mut c_void, arg: *const
         }
     }
 }
-export!(reovim_set_context_in_syntax_cmd,set_context_in_syntax_cmd,(xp:*mut c_void,arg:*const u8)->());
+export!(entry "set_context_in_syntax_cmd", entry_set_context_in_syntax_cmd, reovim_set_context_in_syntax_cmd, set_context_in_syntax_cmd,(xp:*mut c_void,arg:*const u8)->());
 unsafe fn get_syntax_name(h: &SyntaxHost, xp: *mut c_void, index: i32) -> *mut u8 {
     unsafe {
         match *h.expand_what {
@@ -3866,7 +4288,7 @@ unsafe fn get_syntax_name(h: &SyntaxHost, xp: *mut c_void, index: i32) -> *mut u
         }
     }
 }
-export!(reovim_get_syntax_name,get_syntax_name,(xp:*mut c_void,index:i32)->*mut u8);
+export!(entry "get_syntax_name", entry_get_syntax_name, reovim_get_syntax_name, get_syntax_name,(xp:*mut c_void,index:i32)->*mut u8);
 unsafe fn get_syn_pattern(h: &SyntaxHost, arg: *mut u8, pat: *mut SynPattern) -> *mut u8 {
     unsafe {
         if arg.is_null() || *arg == 0 || *arg.add(1) == 0 || *arg.add(2) == 0 {
@@ -3887,7 +4309,7 @@ unsafe fn get_syn_pattern(h: &SyntaxHost, arg: *mut u8, pat: *mut SynPattern) ->
         }
         (*pat).pattern = h.strndup(arg.add(1), end.offset_from(arg) as usize - 1);
         let saved = *h.cpo;
-        *h.cpo = h.empty_option;
+        *h.cpo = empty_option(h);
         (*pat).prog = crate::regex::reovim_vim_regcomp((*pat).pattern, 1, h.regex).cast();
         *h.cpo = saved;
         if (*pat).prog.is_null() {
@@ -4870,7 +5292,7 @@ unsafe fn syn_cmd_sync(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
                         h.strndup(next.add(1), end.offset_from(next) as usize - 1);
                     (*window_block(h)).linecont_ic = (*window_block(h)).ic;
                     let saved = *h.cpo;
-                    *h.cpo = h.empty_option;
+                    *h.cpo = empty_option(h);
                     (*window_block(h)).linecont_prog = crate::regex::reovim_vim_regcomp(
                         (*window_block(h)).linecont_pattern,
                         1,

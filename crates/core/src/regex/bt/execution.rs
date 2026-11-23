@@ -44,7 +44,7 @@ unsafe fn save_capture(h: &RegexHost, item: *mut RegItem, z: bool, end: bool, n:
 }
 unsafe fn extra_stack(h: &RegexHost, size: usize) -> bool {
     unsafe {
-        if i64::from((*h.regstack).len as u32 >> 10) >= *h.maxmem {
+        if i64::from((*h.regstack).len as u32 >> 10) >= crate::regex::maxmem_value(h) {
             h.message(
                 c"E363: Pattern uses more memory than 'maxmempattern'"
                     .as_ptr()

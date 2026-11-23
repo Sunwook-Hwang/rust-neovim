@@ -105,7 +105,7 @@ unsafe fn grow_state_threads(h: &RegexHost, l: *mut StateList, mut subs: *mut Su
     unsafe {
         let len = (*l).len * 3 / 2 + 50;
         let bytes = len as usize * size_of::<Thread>();
-        if (bytes >> 10) as i64 >= *h.maxmem {
+        if (bytes >> 10) as i64 >= super::maxmem_value(h) {
             h.message(
                 c"E363: Pattern uses more memory than 'maxmempattern'"
                     .as_ptr()
@@ -473,7 +473,7 @@ unsafe fn addstate_here(
             if (*l).n + count > (*l).len {
                 let len = (*l).len * 3 / 2 + 50;
                 let bytes = len as usize * size_of::<Thread>();
-                if (bytes >> 10) as i64 >= *h.maxmem {
+                if (bytes >> 10) as i64 >= super::maxmem_value(h) {
                     h.message(
                         c"E363: Pattern uses more memory than 'maxmempattern'"
                             .as_ptr()
