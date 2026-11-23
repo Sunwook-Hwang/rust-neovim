@@ -4,6 +4,9 @@ mod expand;
 mod home;
 mod identity;
 mod runtime;
+pub(crate) use access::reovim_os_getenv;
+#[cfg(windows)]
+pub(crate) use access::{reovim_os_env_exists, reovim_os_getenv_noalloc};
 
 use crate::allocation::{AllocationHost, reovim_xfree, reovim_xmemdupz};
 use crate::text::{length, reovim_text_strlcpy};

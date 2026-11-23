@@ -71,7 +71,7 @@ unsafe fn retry_read(name: *const u8, size: &mut usize) -> (*mut u8, i32) {
 }
 
 #[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn reovim_os_getenv(name: *const u8) -> *mut u8 {
+pub(crate) unsafe extern "C" fn reovim_os_getenv(name: *const u8) -> *mut u8 {
     unsafe {
         if *name == 0 {
             return ptr::null_mut();
@@ -130,12 +130,12 @@ unsafe extern "C" fn reovim_os_getenv_buf(
 }
 
 #[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn reovim_os_getenv_noalloc(name: *const u8) -> *mut u8 {
+pub(crate) unsafe extern "C" fn reovim_os_getenv_noalloc(name: *const u8) -> *mut u8 {
     unsafe { reovim_os_getenv_buf(name, reovim_env_uv.name_buf, reovim_env_uv.name_buf_size) }
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_env_exists(name: *const u8, nonempty: bool) -> bool {
+pub(crate) unsafe extern "C" fn reovim_os_env_exists(name: *const u8, nonempty: bool) -> bool {
     unsafe {
         if *name == 0 {
             return false;

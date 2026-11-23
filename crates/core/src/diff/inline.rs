@@ -120,12 +120,11 @@ unsafe fn diff_find_change_simple(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_diff_find_change(
+pub(super) unsafe extern "C" fn reovim_diff_find_change(
     win: *mut c_void,
     line: i32,
     out: *mut DiffLine,
     simple: *mut Change,
-    compute: unsafe extern "C" fn(*mut Block),
 ) -> bool {
     unsafe {
         let tabs = &reovim_diff_tabs;
@@ -159,7 +158,7 @@ unsafe extern "C" fn reovim_diff_find_change(
             return added;
         }
         if !(*block).has_changes {
-            compute(block);
+            super::tokens::diff_find_change_inline_diff(block);
         }
         let array = &(*block).changes;
         let mut first = ptr::null_mut();

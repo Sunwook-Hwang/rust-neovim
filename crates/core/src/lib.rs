@@ -156,5 +156,6 @@ pub mod message;
 pub mod ui_client;
 
 mod terminfo;
+mod tui;
 
 pub mod tag;

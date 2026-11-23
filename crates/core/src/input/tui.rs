@@ -15,8 +15,14 @@ struct Key {
     event: i32,
     utf8: [u8; 7],
 }
+#[repr(C)]
+struct KittyKey {
+    code: i32,
+    name: *const u8,
+}
 unsafe extern "C" {
-    fn reovim_tui_kitty_key_name(code: i32) -> *const u8;
+    static reovim_tui_kitty_keys: *const KittyKey;
+    static reovim_tui_kitty_count: usize;
     fn termkey_strfkey(
         tk: *mut c_void,
         buf: *mut u8,
@@ -81,9 +87,14 @@ unsafe extern "C" fn reovim_tui_key_bytes(
     unsafe {
         let (code, bits, kind) = ((*key).code, (*key).modifiers, (*key).kind);
         if kind == UNICODE && (0xe000..=0xf8ff).contains(&code) {
-            let name = reovim_tui_kitty_key_name(code);
-            if !name.is_null() {
-                return kitty_key(buf, CStr::from_ptr(name.cast()).to_bytes(), bits);
+            // The native table follows the ascending Kitty PUA codepoints.
+            let keys = core::slice::from_raw_parts(reovim_tui_kitty_keys, reovim_tui_kitty_count);
+            if let Ok(index) = keys.binary_search_by_key(&code, |entry| entry.code) {
+                return kitty_key(
+                    buf,
+                    CStr::from_ptr(keys[index].name.cast()).to_bytes(),
+                    bits,
+                );
             }
         }
         if !modified {

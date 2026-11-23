@@ -21,16 +21,16 @@ use core::{ffi::c_void, ptr};
 pub(super) struct Update {
     pub(super) files: *const Files,
     anchors: *const Anchors,
-    pub(super) busy: *const bool,
-    pending: *mut bool,
-    memfile: usize,
-    updated_event: i32,
+    pub(super) busy: *mut bool,
+    pub(super) pending: *mut bool,
+    pub(super) memfile: usize,
+    pub(super) updated_event: i32,
 }
 
 unsafe extern "C" {
     pub(super) static reovim_diff_update_host: Update;
-    static reovim_autocmd_dispatch_host: DispatchHost;
-    fn vim_tempname() -> *mut u8;
+    pub(super) static reovim_autocmd_dispatch_host: DispatchHost;
+    pub(super) fn vim_tempname() -> *mut u8;
     fn buf_check_timestamp(buf: *mut c_void) -> i32;
 }
 

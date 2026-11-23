@@ -38,7 +38,7 @@ pub(super) struct Files {
     pub(super) expr: *const *const u8,
     redirect: *const *const u8,
     ascii_diff: *mut i32,
-    algorithm: *const i32,
+    pub(super) algorithm: *const i32,
     pub error: unsafe extern "C" fn(i32),
 }
 

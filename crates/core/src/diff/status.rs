@@ -16,9 +16,9 @@ use core::{ffi::c_void, ptr};
 
 unsafe extern "C" {
     pub(super) static reovim_diff_tabs: DiffTabs;
-    static reovim_fold_mutation_host: fold::MutationHost;
-    static reovim_fold_query_host: fold::QueryHost;
-    static reovim_fold_host: fold::Host;
+    pub(super) static reovim_fold_mutation_host: fold::MutationHost;
+    pub(super) static reovim_fold_query_host: fold::QueryHost;
+    pub(super) static reovim_fold_host: fold::Host;
     static mut need_diff_redraw: bool;
 }
 
@@ -32,7 +32,7 @@ unsafe fn find_block(mut block: *mut Block, slot: usize, line: i32) -> *mut Bloc
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_valid_diff(needle: *const Block) -> bool {
+pub(super) unsafe extern "C" fn reovim_valid_diff(needle: *const Block) -> bool {
     unsafe {
         let mut current = reovim_diff_tabs.current_head();
         while !current.is_null() {
@@ -80,7 +80,7 @@ pub(super) struct DiffLine {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_diff_change_parse(
+pub(super) unsafe extern "C" fn reovim_diff_change_parse(
     line: &DiffLine,
     change: &Change,
     start: *mut i32,
@@ -121,7 +121,7 @@ unsafe fn status(block: &Block, slots: &Buffers, index: usize, tabs: &DiffTabs) 
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_diff_check_with_linestatus(
+pub(super) unsafe extern "C" fn reovim_diff_check_with_linestatus(
     win: *mut c_void,
     line: i32,
     result: *mut i32,
@@ -197,7 +197,7 @@ unsafe extern "C" fn reovim_diff_check_with_linestatus(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_diff_check_fill(win: *mut c_void, line: i32) -> i32 {
+pub(super) unsafe extern "C" fn reovim_diff_check_fill(win: *mut c_void, line: i32) -> i32 {
     unsafe {
         if *reovim_diff_tabs.flags & 1 == 0 {
             0
@@ -208,7 +208,7 @@ unsafe extern "C" fn reovim_diff_check_fill(win: *mut c_void, line: i32) -> i32 
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_diff_fold_update(block: &Block, skip: i32) {
+pub(super) unsafe extern "C" fn reovim_diff_fold_update(block: &Block, skip: i32) {
     unsafe {
         let tabs = &reovim_diff_tabs;
         let windows = tabs.windows();

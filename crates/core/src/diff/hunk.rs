@@ -13,7 +13,7 @@ pub(super) struct Hunk {
 }
 
 unsafe extern "C" {
-    static reovim_text_host: TextHost;
+    pub(super) static reovim_text_host: TextHost;
     pub(super) fn vim_fgets(line: *mut u8, size: i32, file: *mut c_void) -> bool;
 }
 
@@ -169,9 +169,9 @@ pub(super) unsafe extern "C-unwind" fn reovim_xdiff_out(
 }
 
 use super::{
-    Block, DiffTabs, reovim_clear_diffblock, reovim_diff_alloc_new, reovim_diff_copy_entry,
+    Block, Buffers, DiffTabs, reovim_clear_diffblock, reovim_diff_alloc_new, reovim_diff_copy_entry,
 };
-use crate::options::{field, load};
+use crate::options::field;
 use core::ptr;
 
 unsafe extern "C" {
@@ -224,10 +224,15 @@ impl MergeCursor {
         }
     }
 
-    unsafe fn process_hunk(&mut self, h: Hunk, src: usize, dst: usize, tabs: &DiffTabs) {
+    unsafe fn process_hunk(
+        &mut self,
+        h: Hunk,
+        src: usize,
+        dst: usize,
+        head: *mut *mut Block,
+        buffers: &Buffers,
+    ) {
         unsafe {
-            let tab = *tabs.windows().current_tab;
-            let buffers = &*field::<super::Buffers>(tab, tabs.buffers);
             let active = |start: usize| (start..dst).filter(|&slot| !buffers[slot].is_null());
             while !self.block.is_null()
                 && h.old_line > (*self.block).line[src] + (*self.block).count[src]
@@ -236,8 +241,7 @@ impl MergeCursor {
             }
             let end = h.old_line + h.old_count;
             if self.block.is_null() || end < (*self.block).line[src] {
-                self.block =
-                    reovim_diff_alloc_new(field(tab, tabs.first), self.previous, self.block);
+                self.block = reovim_diff_alloc_new(head, self.previous, self.block);
                 let b = &mut *self.block;
                 b.line[src] = h.old_line;
                 b.count[src] = h.old_count;
@@ -293,6 +297,48 @@ impl MergeCursor {
     }
 }
 
+// The same hunk merger is used for a tab's line diff and private token diffs.
+unsafe fn merge(
+    head: *mut *mut Block,
+    buffers: &Buffers,
+    src: usize,
+    dst: usize,
+    hunks: impl Iterator<Item = Hunk>,
+) {
+    unsafe {
+        let mut cursor = MergeCursor {
+            block: *head,
+            previous: ptr::null_mut(),
+            fresh: true,
+        };
+        for hunk in hunks {
+            cursor.process_hunk(hunk, src, dst, head, buffers);
+        }
+        while !cursor.block.is_null() {
+            cursor.advance(src, dst);
+        }
+    }
+}
+
+pub(super) unsafe fn merge_internal(
+    head: *mut *mut Block,
+    buffers: &Buffers,
+    src: usize,
+    dst: usize,
+    array: &GArray,
+) {
+    let mut index = 0;
+    unsafe {
+        merge(
+            head,
+            buffers,
+            src,
+            dst,
+            core::iter::from_fn(|| reovim_extract_hunk_internal(array, &mut index)),
+        )
+    }
+}
+
 #[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_diff_read(
     src: i32,
@@ -303,33 +349,24 @@ pub(super) unsafe extern "C" fn reovim_diff_read(
     tabs: &DiffTabs,
 ) -> bool {
     unsafe {
-        let mut cursor = MergeCursor {
-            block: load(*tabs.windows().current_tab, tabs.first),
-            previous: ptr::null_mut(),
-            fresh: true,
-        };
-        let file = if internal {
-            ptr::null_mut()
+        let tab = *tabs.windows().current_tab;
+        let head = field(tab, tabs.first);
+        let buffers = &*field(tab, tabs.buffers);
+        if internal {
+            merge_internal(head, buffers, src as usize, dst as usize, &*array);
         } else {
             let file = os_fopen(filename, c"r".as_ptr().cast());
             if file.is_null() {
                 return false;
             }
-            file
-        };
-        let mut index = 0;
-        let mut style = Style::Unknown;
-        while let Some(hunk) = if internal {
-            reovim_extract_hunk_internal(&*array, &mut index)
-        } else {
-            reovim_extract_hunk(file, &mut style)
-        } {
-            cursor.process_hunk(hunk, src as usize, dst as usize, tabs);
-        }
-        while !cursor.block.is_null() {
-            cursor.advance(src as usize, dst as usize);
-        }
-        if !file.is_null() {
+            let mut style = Style::Unknown;
+            merge(
+                head,
+                buffers,
+                src as usize,
+                dst as usize,
+                core::iter::from_fn(|| reovim_extract_hunk(file, &mut style)),
+            );
             fclose(file);
         }
         true

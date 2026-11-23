@@ -1,14 +1,20 @@
 //! Project line alignment onto the editor's linked diff blocks.
 mod anchors;
+mod commands;
 mod compare;
 mod edit;
 pub(crate) mod engine;
 mod files;
+mod functions;
 mod hunk;
 mod inline;
 mod options;
+mod patch;
 mod status;
+mod tokens;
+mod transfer;
 mod update;
+mod windows;
 
 use crate::allocation::{AllocationHost, reovim_xcalloc, reovim_xfree};
 use crate::cursor::viewport;

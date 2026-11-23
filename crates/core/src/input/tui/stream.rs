@@ -1,4 +1,7 @@
 //! Route raw terminal chunks through focus, bracketed paste, or libtermkey.
+mod controller;
+mod replies;
+
 use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
 use crate::event::{
     loop_state::{read, write},
@@ -18,6 +21,17 @@ struct Layout {
     key_buffer_len: usize,
     key_buffer_size: usize,
     initial_buffer_size: usize,
+    tui: usize,
+    primary_cb: usize,
+    key_encoding: usize,
+    bg_timer: usize,
+    in_fd: usize,
+    timeout: usize,
+    timeoutlen: usize,
+    hook: usize,
+    timer: usize,
+    loop_: usize,
+    stream: usize,
 }
 
 unsafe extern "C" {
@@ -163,7 +177,6 @@ unsafe extern "C" fn reovim_tinput_raw(
     force: bool,
     data: *const u8,
     size: usize,
-    getkeys: unsafe extern "C" fn(Input, bool),
 ) -> usize {
     unsafe {
         let h = &reovim_tinput_layout;
@@ -207,7 +220,7 @@ unsafe extern "C" fn reovim_tinput_raw(
                         resize(tk, (old + (count - remaining)).max(old * 2));
                     }
                     offset += termkey_push_bytes(tk, bytes.as_ptr(), count);
-                    getkeys(input, false);
+                    controller::getkeys(input, false);
                 }
             }
             if offset == size {

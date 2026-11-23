@@ -1,0 +1,264 @@
+//! Executable search, node kinds, and directory-change notifications.
+#[cfg(unix)]
+use super::{Query, metadata};
+use super::{reovim_fs_modes, reovim_os_getperm};
+use crate::allocation::{AllocationHost, reovim_xfree};
+use crate::decoration::ApiString;
+use crate::environment::reovim_os_getenv;
+use crate::text::length;
+#[cfg(windows)]
+use crate::text::reovim_text_strlcpy;
+use core::ffi::CStr;
+#[cfg(windows)]
+use core::ptr;
+
+#[repr(C)]
+struct Executable {
+    regular: u64,
+    block: u64,
+    execute: i32,
+    open_flags: i32,
+    tty: i32,
+    file: i32,
+    error_level: i32,
+    scratch: *mut u8,
+    scratch_size: usize,
+    separators: *const u8,
+}
+unsafe extern "C" {
+    static reovim_fs_executable_settings: Executable;
+    static reovim_allocation_host: AllocationHost;
+    fn save_abs_path(name: *const u8) -> *mut u8;
+    fn gettail_dir(name: *const u8) -> *const u8;
+    fn append_path(dir: *mut u8, name: *const u8, size: usize) -> i32;
+    fn uv_chdir(path: *const u8) -> i32;
+    fn verbose_enter();
+    fn verbose_leave();
+    fn smsg(hl: i32, fmt: *const u8, ...) -> i32;
+    fn ui_call_chdir(path: ApiString);
+    #[cfg(windows)]
+    static p_sh: *mut u8;
+    #[cfg(windows)]
+    fn path_tail(p: *const u8) -> *mut u8;
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_chdir(path: *const u8, verbosity: i64) -> i32 {
+    unsafe {
+        if verbosity >= 5 {
+            verbose_enter();
+            smsg(0, c"chdir(%s)".as_ptr().cast(), path);
+            verbose_leave();
+        }
+        let result = uv_chdir(path);
+        if result == 0 {
+            ui_call_chdir(ApiString {
+                data: path.cast_mut(),
+                size: length(path),
+            });
+        }
+        result
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_nodetype(name: *const u8) -> i32 {
+    unsafe {
+        let h = &reovim_fs_executable_settings;
+        #[cfg(unix)]
+        {
+            let Ok(stat) = metadata(Query::Path(name)) else {
+                return 0;
+            };
+            let kind = stat.mode & reovim_fs_modes.type_mask;
+            if kind == h.regular || kind == reovim_fs_modes.directory {
+                0
+            } else if h.block != 0 && kind == h.block {
+                2
+            } else {
+                1
+            }
+        }
+        #[cfg(windows)]
+        {
+            unsafe extern "C" {
+                fn uv_guess_handle(fd: i32) -> i32;
+                fn _close(fd: i32) -> i32;
+                fn logmsg(
+                    level: i32,
+                    context: *const u8,
+                    function: *const u8,
+                    line: i32,
+                    eol: bool,
+                    fmt: *const u8,
+                    ...
+                ) -> bool;
+            }
+            if CStr::from_ptr(name.cast()).to_bytes().starts_with(br"\\.\") {
+                return 1;
+            }
+            let fd = super::descriptors::reovim_os_open(name, h.open_flags, 0);
+            if fd < 0 {
+                return 0;
+            }
+            let kind = uv_guess_handle(fd);
+            if _close(fd) == -1 {
+                logmsg(
+                    h.error_level,
+                    ptr::null(),
+                    c"os_nodetype".as_ptr().cast(),
+                    line!() as i32,
+                    true,
+                    c"close(%d) failed. name='%s'".as_ptr().cast(),
+                    fd,
+                    name,
+                );
+            }
+            if kind == h.tty {
+                1
+            } else if kind == h.file {
+                0
+            } else {
+                2
+            }
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_is_executable(name: *const u8, absolute: *mut *mut u8) -> bool {
+    unsafe {
+        let mode = reovim_os_getperm(name);
+        if mode < 0
+            || (mode as u64 & reovim_fs_modes.type_mask) != reovim_fs_executable_settings.regular
+        {
+            return false;
+        }
+        #[cfg(unix)]
+        if !super::accessible(name, reovim_fs_executable_settings.execute) {
+            return false;
+        }
+        if !absolute.is_null() {
+            absolute.write(save_abs_path(name));
+        }
+        true
+    }
+}
+
+#[cfg(windows)]
+unsafe fn shell_contains(token: &[u8]) -> bool {
+    unsafe {
+        CStr::from_ptr(path_tail(p_sh).cast())
+            .to_bytes()
+            .windows(token.len())
+            .any(|s| s == token)
+    }
+}
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_is_executable_ext(name: *const u8, absolute: *mut *mut u8) -> bool {
+    unsafe extern "C" {
+        fn copy_option_part(
+            part: *mut *mut u8,
+            out: *mut u8,
+            max: usize,
+            separators: *const u8,
+        ) -> usize;
+        fn mb_strnicmp(left: *const u8, right: *const u8, len: usize) -> i32;
+    }
+    unsafe {
+        let h = &reovim_fs_executable_settings;
+        let unix_shell =
+            !shell_contains(b"powershell") && !shell_contains(b"pwsh") && shell_contains(b"sh");
+        let bytes = CStr::from_ptr(name.cast()).to_bytes();
+        let suffix = bytes.iter().rposition(|&b| b == b'.').map(|i| &bytes[i..]);
+        reovim_text_strlcpy(h.scratch, name, h.scratch_size);
+        let used = length(h.scratch);
+        let mut extension =
+            crate::environment::reovim_os_getenv_noalloc(c"PATHEXT".as_ptr().cast());
+        if extension.is_null() {
+            extension = c".com;.exe;.bat;.cmd".as_ptr().cast_mut().cast();
+        }
+        while *extension != 0 {
+            if *extension == b'.' && (*extension.add(1) == 0 || *extension.add(1) == *h.separators)
+            {
+                if reovim_is_executable(name, absolute) {
+                    return true;
+                }
+                extension = extension.add(1);
+                if *extension != 0 {
+                    extension = extension.add(1);
+                }
+                continue;
+            }
+            let previous = extension;
+            let n = copy_option_part(
+                &mut extension,
+                h.scratch.add(used),
+                h.scratch_size - used,
+                h.separators,
+            );
+            if n != 0 {
+                let matches = suffix
+                    .is_some_and(|s| s.len() == n && mb_strnicmp(s.as_ptr(), previous, n) == 0);
+                if ((matches || unix_shell) && reovim_is_executable(name, absolute))
+                    || reovim_is_executable(h.scratch, absolute)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+#[cfg(not(windows))]
+use reovim_is_executable as reovim_is_executable_ext;
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_is_executable_in_path(name: *const u8, absolute: *mut *mut u8) -> bool {
+    unsafe {
+        let env = reovim_os_getenv(c"PATH".as_ptr().cast());
+        if env.is_null() {
+            return false;
+        }
+        let dirs = CStr::from_ptr(env.cast()).to_bytes();
+        let sep = *reovim_fs_executable_settings.separators;
+        let size = length(name) + dirs.len() + 2;
+        #[cfg(windows)]
+        let prepend = !crate::environment::reovim_os_env_exists(
+            c"NoDefaultCurrentDirectoryInExePath".as_ptr().cast(),
+            false,
+        ) && shell_contains(b"cmd.exe");
+        #[cfg(not(windows))]
+        let prepend = false;
+        let mut buf = vec![0u8; size + if prepend { 2 } else { 0 }];
+        let found = prepend
+            .then_some(&b"."[..])
+            .into_iter()
+            .chain(dirs.split(|&b| b == sep))
+            .any(|dir| {
+                buf[..dir.len()].copy_from_slice(dir);
+                buf[dir.len()] = 0;
+                append_path(buf.as_mut_ptr(), name, buf.len());
+                reovim_is_executable_ext(buf.as_ptr(), absolute)
+            });
+        reovim_xfree(env.cast(), &raw const reovim_allocation_host);
+        found
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_can_exe(
+    name: *const u8,
+    absolute: *mut *mut u8,
+    use_path: bool,
+) -> bool {
+    unsafe {
+        let has_dir = gettail_dir(name) != name;
+        if !use_path || has_dir {
+            return (cfg!(windows) || use_path || has_dir)
+                && reovim_is_executable_ext(name, absolute);
+        }
+        reovim_is_executable_in_path(name, absolute)
+    }
+}

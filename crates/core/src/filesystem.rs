@@ -1,5 +1,10 @@
 //! Synchronous libuv filesystem requests and the editor's FileInfo/FileID API.
+mod attributes;
+mod descriptors;
+mod executable;
 pub(crate) mod operations;
+#[cfg(windows)]
+mod windows_links;
 
 use core::{
     ffi::{c_long, c_void},
