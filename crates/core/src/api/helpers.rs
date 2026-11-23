@@ -7,6 +7,7 @@ use crate::{
     },
     event::unpacker,
     garray::GArray,
+    maps::{self, Map},
     value::{
         self, Dict as VimDict, DictItem, Payload, Value, ValueHost,
         decode::DecodeHost,
@@ -75,9 +76,9 @@ pub struct Host {
     pub buffer_handle: usize,
     pub max_line: i64,
     pub max_column: i64,
-    pub find_buffer: unsafe extern "C" fn(i32) -> *mut c_void,
-    pub find_window: unsafe extern "C" fn(i32) -> *mut c_void,
-    pub find_tab: unsafe extern "C" fn(i32) -> *mut c_void,
+    pub buffer_handles: *mut Map,
+    pub window_handles: *mut Map,
+    pub tabpage_handles: *mut Map,
     pub error_highlight: i32,
     pub exception: *mut *mut c_void,
     pub messages: *mut *mut *mut c_void,
@@ -1070,15 +1071,15 @@ unsafe fn try_leave(h: &Host, s: *const TryState, err: *mut Error) {
 }
 unsafe fn handle(h: &Host, id: i32, kind: i32, err: *mut Error) -> *mut c_void {
     unsafe {
-        let (current, find, name) = match kind {
-            0 => (h.current_buffer, h.find_buffer, c"buffer id"),
-            1 => (h.current_window, h.find_window, c"window id"),
-            _ => (h.current_tab, h.find_tab, c"tabpage id"),
+        let (current, handles, name) = match kind {
+            0 => (h.current_buffer, h.buffer_handles, c"buffer id"),
+            1 => (h.current_window, h.window_handles, c"window id"),
+            _ => (h.current_tab, h.tabpage_handles, c"tabpage id"),
         };
         if id == 0 {
             return *current;
         }
-        let p = find(id);
+        let p = maps::pmap_get_int(handles, id);
         if p.is_null() {
             invalid(h, err, name.as_ptr().cast(), ptr::null(), id as i64, false);
         }
@@ -1661,9 +1662,9 @@ crate::foundations::layout!(
         buffer_handle,
         max_line,
         max_column,
-        find_buffer,
-        find_window,
-        find_tab,
+        buffer_handles,
+        window_handles,
+        tabpage_handles,
         error_highlight,
         exception,
         messages,

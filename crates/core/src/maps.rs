@@ -879,6 +879,26 @@ pub unsafe extern "C" fn reovim_set_has(
         reovim_mh_get(set, key, size, kind, h) != TOMBSTONE
     }
 }
+/// Pointer lookup under an `int` key, as `pmap_get(int)` does through `reovim_map_get`.
+///
+/// # Safety
+/// `map` is a live `PMap(int)`.
+// Kept out of line so handle 0 (the current buffer, window or tab page) stays inlined in callers.
+#[inline(never)]
+pub(crate) unsafe fn pmap_get_int(map: *mut Map, key: i32) -> *mut c_void {
+    unsafe {
+        let set = ptr::addr_of!((*map).set);
+        if (*set).hash.buckets == 0 {
+            return ptr::null_mut();
+        }
+        let index = get_u32(set, key as u32);
+        if index == TOMBSTONE {
+            ptr::null_mut()
+        } else {
+            *(*map).values.cast::<*mut c_void>().add(index as usize)
+        }
+    }
+}
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 #[unsafe(no_mangle)]
