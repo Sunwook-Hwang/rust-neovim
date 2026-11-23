@@ -213,9 +213,6 @@ unsafe extern "C" {
 }
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    fn siemsg(fmt: *const c_char, ...);
-    fn semsg(fmt: *const c_char, ...) -> bool;
-    fn smsg(highlight: i32, fmt: *const c_char, ...) -> i32;
     fn get_trans_bufname(buf: *mut c_void);
     fn shorten_dir(text: *mut u8);
     fn open_buffer(stdin: bool, cmd: *mut c_void, flags: i32) -> i32;
@@ -349,25 +346,33 @@ unsafe impl<T> Sync for SyncWrap<T> {}
 unsafe extern "C-unwind" fn ml_error(kind: i32, buf: *mut c_void, number: i64) {
     unsafe {
         match kind {
-            0 => siemsg(c"E315: ml_get: Invalid lnum: %lld".as_ptr(), number),
+            0 => {
+                let text = format!("E315: ml_get: Invalid lnum: {number}");
+                crate::message::siemsg_bytes(text.as_bytes());
+            }
             1 => {
                 get_trans_bufname(buf);
                 shorten_dir((&raw mut NameBuff).cast());
-                siemsg(
-                    c"E316: ml_get: Cannot find line %lldin buffer %d %s".as_ptr(),
-                    number,
-                    *buf.cast::<u8>().add(BUF_FNUM).cast::<i32>(),
-                    (&raw const NameBuff).cast::<c_char>(),
-                );
+                let fnum = *buf.cast::<u8>().add(BUF_FNUM).cast::<i32>();
+                let name = crate::logging::cstr_lossy((&raw const NameBuff).cast());
+                let text =
+                    format!("E316: ml_get: Cannot find line {number}in buffer {fnum} {name}");
+                crate::message::siemsg_bytes(text.as_bytes());
             }
             2 => iemsg(c"E317: Pointer block id wrong".as_ptr()),
-            3 => siemsg(
-                c"E322: Line number out of range: %lld past the end".as_ptr(),
-                number,
-            ),
-            4 => siemsg(c"E323: Line count wrong in block %lld".as_ptr(), number),
+            3 => {
+                let text = format!("E322: Line number out of range: {number} past the end");
+                crate::message::siemsg_bytes(text.as_bytes());
+            }
+            4 => {
+                let text = format!("E323: Line count wrong in block {number}");
+                crate::message::siemsg_bytes(text.as_bytes());
+            }
             5 => iemsg(c"E317: Pointer block id wrong 2".as_ptr()),
-            6 => siemsg(c"E320: Cannot find line %lld".as_ptr(), number),
+            6 => {
+                let text = format!("E320: Cannot find line {number}");
+                crate::message::siemsg_bytes(text.as_bytes());
+            }
             7 => iemsg(c"E317: Pointer block id wrong 3".as_ptr()),
             8 => iemsg(c"E318: Updated too many blocks?".as_ptr()),
             9 => set_keep_msg((&raw const no_lines_msg).cast(), 0),
@@ -458,9 +463,11 @@ pub(crate) unsafe extern "C-unwind" fn storage_error(id: i32, buf: *mut c_void) 
                 } else {
                     special
                 };
-                semsg(
-                    c"E303: Unable to open swap file for \"%s\", recovery impossible".as_ptr(),
-                    name,
+                crate::message::semsg_fmt(
+                    c"E303: Unable to open swap file for \"%s\", recovery impossible"
+                        .as_ptr()
+                        .cast(),
+                    &[crate::message::FormatArg::Str(name)],
                 );
             }
             5 => {
@@ -541,7 +548,10 @@ pub(super) unsafe extern "C" fn read_link(
 }
 pub(super) unsafe extern "C-unwind" fn symlink_error(name: *const u8) {
     unsafe {
-        semsg(c"E773: Symlink loop for \"%s\"".as_ptr(), name);
+        crate::message::semsg_fmt(
+            c"E773: Symlink loop for \"%s\"".as_ptr().cast(),
+            &[crate::message::FormatArg::Str(name)],
+        );
     }
 }
 pub(super) unsafe extern "C" fn after_separator(base: *const u8, p: *const u8) -> bool {
@@ -716,11 +726,14 @@ pub(super) unsafe extern "C-unwind" fn make_directory(name: *const u8) {
         let mut failed: *mut u8 = ptr::null_mut();
         let ret = os_mkdir_recurse(name, 0o755, &mut failed, ptr::null_mut());
         if ret != 0 {
-            semsg(
+            crate::message::semsg_fmt(
                 c"E303: Unable to create directory \"%s\" for swap file, recovery impossible: %s"
-                    .as_ptr(),
-                failed,
-                uv_strerror(ret),
+                    .as_ptr()
+                    .cast(),
+                &[
+                    crate::message::FormatArg::Str(failed),
+                    crate::message::FormatArg::Str(uv_strerror(ret).cast()),
+                ],
             );
             xfree(failed.cast());
         }
@@ -886,11 +899,17 @@ pub(super) unsafe extern "C-unwind" fn recovery_message(
     unsafe {
         match kind {
             0 => {
-                semsg(c"E305: No swap file found for %s".as_ptr(), name);
+                crate::message::semsg_fmt(
+                    c"E305: No swap file found for %s".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str(name)],
+                );
             }
             1 => msg_putchar(i32::from(b'\n')),
             2 => {
-                semsg(c"E306: Cannot open %s".as_ptr(), name);
+                crate::message::semsg_fmt(
+                    c"E306: Cannot open %s".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str(name)],
+                );
             }
             3 => {
                 msg_start();
@@ -915,9 +934,11 @@ pub(super) unsafe extern "C-unwind" fn recovery_message(
                 msg_end();
             }
             5 => {
-                semsg(
-                    c"E307: %s does not look like a Nvim swap file".as_ptr(),
-                    name,
+                crate::message::semsg_fmt(
+                    c"E307: %s does not look like a Nvim swap file"
+                        .as_ptr()
+                        .cast(),
+                    &[crate::message::FormatArg::Str(name)],
                 );
             }
             6 => {
@@ -941,26 +962,39 @@ pub(super) unsafe extern "C-unwind" fn recovery_message(
                 msg_end();
             }
             8 => {
-                smsg(0, c"Using swap file \"%s\"".as_ptr(), name);
+                crate::message::smsg_fmt(
+                    0,
+                    c"Using swap file \"%s\"".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str(name)],
+                );
             }
             9 => {
                 msg_putchar(i32::from(b'\n'));
-                smsg(0, c"Original file \"%s\"".as_ptr(), name);
+                crate::message::smsg_fmt(
+                    0,
+                    c"Original file \"%s\"".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str(name)],
+                );
                 msg_putchar(i32::from(b'\n'));
             }
             10 => {
                 emsg(c"E308: Warning: Original file may have been changed".as_ptr());
             }
             11 => {
-                semsg(c"E309: Unable to read block 1 from %s".as_ptr(), name);
+                crate::message::semsg_fmt(
+                    c"E309: Unable to read block 1 from %s".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str(name)],
+                );
             }
             12 => {
                 emsg(c"E1364: Warning: Pointer block corrupted".as_ptr());
             }
             13 => {
-                semsg(
-                    c"E310: Block 1 ID wrong (%s not a .swp file?)".as_ptr(),
-                    name,
+                crate::message::semsg_fmt(
+                    c"E310: Block 1 ID wrong (%s not a .swp file?)"
+                        .as_ptr()
+                        .cast(),
+                    &[crate::message::FormatArg::Str(name)],
                 );
             }
             14 => {

@@ -9,10 +9,7 @@ use super::{
     views::{self, ViewHost},
 };
 use crate::value::mbyte::Position;
-use core::{
-    ffi::{c_char, c_void},
-    mem, ptr,
-};
+use core::{ffi::c_void, mem, ptr};
 
 // value/textformat/retired.rs declares set_vim_var_string with the C-unwind ABI.
 #[allow(clashing_extern_declarations)]
@@ -148,7 +145,6 @@ unsafe extern "C" {
     pub(super) fn utf_head_off(base: *const u8, p: *const u8) -> i32;
     pub(super) fn getwhitecols_curline() -> isize;
     pub(super) fn get_lisp_indent() -> i32;
-    pub(super) fn siemsg(format: *const c_char, ...);
     pub(super) fn set_vim_var_string(index: i32, value: *const u8, len: isize);
 }
 
@@ -206,12 +202,8 @@ pub(super) const K_MT_META_LINES: usize = 1;
 
 // `static` callbacks of the retired file, ported one to one.
 pub(super) unsafe extern "C-unwind" fn invalid_count(count: i32) {
-    unsafe {
-        siemsg(
-            c"E292: Invalid count for del_bytes(): %ld".as_ptr(),
-            i64::from(count),
-        )
-    }
+    let text = format!("E292: Invalid count for del_bytes(): {}", i64::from(count));
+    unsafe { crate::message::siemsg_bytes(text.as_bytes()) }
 }
 /// `buf_meta_total(buf, kind == 0 ? kMTMetaLines : kMTMetaInline)`. `b_marktree` is an
 /// inline `MarkTree[1]` whose `meta_root` directly follows the `root` pointer.

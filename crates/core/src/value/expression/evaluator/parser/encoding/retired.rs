@@ -13,8 +13,6 @@ unsafe extern "C" {
     static reovim_evaluator_host: EvaluatorHost;
     static eval_msgpack_type_lists: [*const List; 8];
     static mut IObuff: [u8; IOSIZE];
-    fn semsg(format: *const u8, ...) -> bool;
-    fn vim_snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
 }
 
 /// `IOSIZE` (`1024 + 1`).
@@ -62,23 +60,18 @@ unsafe extern "C" fn reovim_codec_msgpack_string() -> *const List {
 }
 unsafe extern "C" fn reovim_codec_json_error(kind: i32, length: i32, text: *const u8) {
     unsafe {
-        if kind == 0 {
-            semsg(
-                c"E474: String \"%.*s\" contains byte that does not start any UTF-8 character"
-                    .as_ptr()
-                    .cast(),
-                length,
-                text,
-            );
+        let fmt = if kind == 0 {
+            c"E474: String \"%.*s\" contains byte that does not start any UTF-8 character"
         } else {
-            semsg(
-                c"E474: UTF-8 string contains code point which belongs to a surrogate pair: %.*s"
-                    .as_ptr()
-                    .cast(),
-                length,
-                text,
-            );
-        }
+            c"E474: UTF-8 string contains code point which belongs to a surrogate pair: %.*s"
+        };
+        crate::message::semsg_fmt(
+            fmt.as_ptr().cast(),
+            &[
+                crate::message::FormatArg::Signed(i64::from(length)),
+                crate::message::FormatArg::Str(text),
+            ],
+        );
     }
 }
 /// Leading `size`, `capacity`, `items` of `kvec_withinit_t(MPConvStackVal, 8)`.
@@ -99,19 +92,34 @@ unsafe extern "C" fn reovim_codec_stack(
     }
 }
 unsafe extern "C" fn reovim_codec_path(kind: i32, index: i32, key: *const u8) -> *const u8 {
+    use crate::message::{FormatArg, format_to_buf};
     unsafe {
         let buffer = (&raw mut IObuff).cast::<u8>();
         match kind {
-            0 => vim_snprintf(buffer, IOSIZE, c"key %s".as_ptr().cast(), key),
-            1 => vim_snprintf(buffer, IOSIZE, c"index %i".as_ptr().cast(), index),
-            2 => vim_snprintf(
+            0 => format_to_buf(
+                buffer,
+                IOSIZE,
+                c"key %s".as_ptr().cast(),
+                &[FormatArg::Str(key)],
+            ),
+            1 => format_to_buf(
+                buffer,
+                IOSIZE,
+                c"index %i".as_ptr().cast(),
+                &[FormatArg::Signed(i64::from(index))],
+            ),
+            2 => format_to_buf(
                 buffer,
                 IOSIZE,
                 c"key %s at index %i from special map".as_ptr().cast(),
-                key,
-                index,
+                &[FormatArg::Str(key), FormatArg::Signed(i64::from(index))],
             ),
-            _ => vim_snprintf(buffer, IOSIZE, c"argument %i".as_ptr().cast(), index),
+            _ => format_to_buf(
+                buffer,
+                IOSIZE,
+                c"argument %i".as_ptr().cast(),
+                &[FormatArg::Signed(i64::from(index))],
+            ),
         };
         buffer
     }

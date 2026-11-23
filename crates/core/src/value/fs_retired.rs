@@ -70,7 +70,6 @@ unsafe extern "C" {
     pub(super) fn expand_env_save(src: *mut u8) -> *mut u8;
     pub(super) fn simplify_filename(filename: *mut u8) -> usize;
     pub(super) fn vim_tempname() -> *mut u8;
-    pub(super) fn semsg(fmt: *const u8, ...) -> bool;
     #[cfg(windows)]
     pub(super) fn os_resolve_shortcut(fname: *const u8) -> *mut u8;
     #[cfg(windows)]
@@ -143,10 +142,12 @@ pub(super) unsafe extern "C" fn fs_stream_seek(
 
 pub(super) unsafe extern "C" fn fs_scope_error(scope: *const u8) {
     unsafe {
-        semsg(
+        crate::message::semsg_fmt(
             crate::os_shell::reovim_text_gettext(&raw const e_invargNval),
-            c"scope".as_ptr().cast::<u8>(),
-            scope,
+            &[
+                crate::message::FormatArg::Str(c"scope".as_ptr().cast::<u8>()),
+                crate::message::FormatArg::Str(scope),
+            ],
         );
     }
 }
@@ -156,9 +157,15 @@ pub(super) unsafe extern "C" fn fs_io_error(format: *const u8, error: i32, name:
         let fmt = crate::os_shell::reovim_text_gettext(format);
         let err = uv_strerror(error);
         if name.is_null() {
-            semsg(fmt, err);
+            crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Str(err)]);
         } else {
-            semsg(fmt, name, err);
+            crate::message::semsg_fmt(
+                fmt,
+                &[
+                    crate::message::FormatArg::Str(name),
+                    crate::message::FormatArg::Str(err),
+                ],
+            );
         }
     }
 }

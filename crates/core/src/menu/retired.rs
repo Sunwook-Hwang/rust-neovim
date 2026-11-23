@@ -71,7 +71,6 @@ unsafe extern "C-unwind" {
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     pub(super) fn utfc_ptr2len(p: *const u8) -> i32;
-    pub(super) fn semsg(format: *const u8, ...) -> bool;
     pub(super) static reovim_allocation_host: AllocationHost;
     pub(super) static reovim_array_host: ArrayHost;
     pub(super) static reovim_value_host: ValueHost;
@@ -190,13 +189,19 @@ pub(crate) unsafe extern "C-unwind" fn reovim_menu_native_tree_error(
                 emsg(&raw const e_menu_only_exists_in_another_mode);
             }
             2 => {
-                semsg(s(c"E329: No menu \"%s\""), argument);
+                crate::message::semsg_fmt(
+                    s(c"E329: No menu \"%s\""),
+                    &[crate::message::FormatArg::Str(argument)],
+                );
             }
             3 => {
                 emsg(s(c"E333: Menu path must lead to a menu item"));
             }
             4 => {
-                semsg(s(c"E334: Menu not found: %s"), argument);
+                crate::message::semsg_fmt(
+                    s(c"E334: Menu not found: %s"),
+                    &[crate::message::FormatArg::Str(argument)],
+                );
             }
             5 => {
                 emsg(s(c"E336: Menu path must lead to a sub-menu"));
@@ -243,9 +248,15 @@ pub(super) unsafe extern "C-unwind" fn reovim_menu_native_execution_error(
 ) {
     unsafe {
         if kind == 0 {
-            semsg(s(c"E335: Menu not defined for %s mode"), argument);
+            crate::message::semsg_fmt(
+                s(c"E335: Menu not defined for %s mode"),
+                &[crate::message::FormatArg::Str(argument)],
+            );
         } else {
-            semsg(&raw const e_invarg2, argument);
+            crate::message::semsg_fmt(
+                &raw const e_invarg2,
+                &[crate::message::FormatArg::Str(argument)],
+            );
         }
     }
 }
@@ -271,10 +282,16 @@ pub(super) unsafe extern "C-unwind" fn reovim_menu_native_registry_error(
                 emsg(s(c"E332: Separator cannot be part of a menu path"));
             }
             5 => {
-                semsg(&raw const e_invarg2, argument);
+                crate::message::semsg_fmt(
+                    &raw const e_invarg2,
+                    &[crate::message::FormatArg::Str(argument)],
+                );
             }
             6 => {
-                semsg(&raw const e_trailing_arg, argument);
+                crate::message::semsg_fmt(
+                    &raw const e_trailing_arg,
+                    &[crate::message::FormatArg::Str(argument)],
+                );
             }
             _ => {}
         }

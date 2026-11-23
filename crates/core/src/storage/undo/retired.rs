@@ -81,8 +81,6 @@ unsafe extern "C" {
     fn read_eintr(fd: i32, buf: *mut c_void, len: usize) -> isize;
     fn os_localtime_r(clock: *const i64, result: *mut c_void) -> *mut c_void;
     fn strftime(out: *mut u8, capacity: usize, format: *const u8, tm: *const c_void) -> usize;
-    fn vim_snprintf(out: *mut u8, capacity: usize, format: *const u8, ...) -> i32;
-    fn vim_snprintf_add(out: *mut u8, capacity: usize, format: *const u8, ...) -> i32;
     /// `os_strerror` is a macro for `uv_strerror`.
     fn uv_strerror(code: i32) -> *const u8;
     fn xfree(p: *mut c_void);
@@ -104,9 +102,6 @@ unsafe extern "C" {
 unsafe extern "C-unwind" {
     fn emsg(text: *const c_char) -> bool;
     fn iemsg(text: *const c_char);
-    fn semsg(format: *const c_char, ...) -> bool;
-    fn smsg(highlight: i32, format: *const c_char, ...) -> i32;
-    fn smsg_keep(highlight: i32, format: *const c_char, ...) -> i32;
     fn msg(text: *const c_char, highlight: i32) -> bool;
     fn verb_msg(text: *const c_char) -> i32;
     fn give_warning(text: *const c_char, highlight: bool, history: bool);
@@ -261,7 +256,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_time_error(step: i32, 
         if internal {
             internal_error(c"undo_time()".as_ptr().cast());
         } else {
-            semsg(s(c"E830: Undo number %lld not found"), i64::from(step));
+            let text = format!("E830: Undo number {} not found", i64::from(step));
+            crate::message::semsg_bytes(text.as_bytes());
         }
     }
 }
@@ -283,13 +279,13 @@ pub(super) unsafe extern "C" fn reovim_undo_native_seconds(
     capacity: usize,
     seconds: i64,
 ) {
-    let format: &CStr = if seconds as u32 == 1 {
-        c"%lld second ago"
+    let text = if seconds as u32 == 1 {
+        format!("{seconds} second ago")
     } else {
-        c"%lld seconds ago"
+        format!("{seconds} seconds ago")
     };
     unsafe {
-        vim_snprintf(out, capacity, format.as_ptr().cast(), seconds);
+        crate::message::copy_bytes_to_buf(out, capacity, text.as_bytes());
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_undo_native_summary(
@@ -299,24 +295,23 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_summary(
     sequence: i32,
     stamp: *const u8,
 ) {
-    const MESSAGES: [&CStr; 6] = [
-        c"more line",
-        c"more lines",
-        c"line less",
-        c"fewer lines",
-        c"change",
-        c"changes",
+    const MESSAGES: [&str; 6] = [
+        "more line",
+        "more lines",
+        "line less",
+        "fewer lines",
+        "change",
+        "changes",
     ];
     unsafe {
-        smsg_keep(
-            0,
-            s(c"%lld %s; %s #%lld  %s"),
-            count,
-            MESSAGES[kind as usize].as_ptr(),
-            if undo { s(c"before") } else { s(c"after") },
+        let dir = if undo { "before" } else { "after" };
+        let stamp_str = crate::logging::cstr_lossy(stamp);
+        let text = format!(
+            "{count} {}; {dir} #{}  {stamp_str}",
+            MESSAGES[kind as usize],
             i64::from(sequence),
-            stamp,
         );
+        crate::message::smsg_keep_bytes(0, text.as_bytes());
     }
 }
 pub(super) unsafe extern "C" fn reovim_undo_native_leaf_prefix(
@@ -325,14 +320,9 @@ pub(super) unsafe extern "C" fn reovim_undo_native_leaf_prefix(
     sequence: i32,
     changes: i32,
 ) {
+    let text = format!("{sequence:6} {changes:7}  ");
     unsafe {
-        vim_snprintf(
-            out,
-            capacity,
-            c"%6d %7d  ".as_ptr().cast(),
-            sequence,
-            changes,
-        );
+        crate::message::copy_bytes_to_buf(out, capacity, text.as_bytes());
     }
 }
 pub(super) unsafe extern "C" fn reovim_undo_native_leaf_saved(
@@ -340,8 +330,9 @@ pub(super) unsafe extern "C" fn reovim_undo_native_leaf_saved(
     capacity: usize,
     saved: i32,
 ) {
+    let text = format!("  {saved:3}");
     unsafe {
-        vim_snprintf_add(out, capacity, c"  %3d".as_ptr().cast(), saved);
+        crate::message::append_bytes_to_buf(out, capacity, text.as_bytes());
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_undo_native_list_message(header: bool) {
@@ -360,10 +351,14 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_make_directory(
         let mut failed: *mut u8 = ptr::null_mut();
         let ret = os_mkdir_recurse(directory, 0o755, &mut failed, ptr::null_mut());
         if ret != 0 {
-            semsg(
-                s(c"E5003: Unable to create directory \"%s\" for undo file: %s"),
-                failed,
-                uv_strerror(ret),
+            crate::message::semsg_fmt(
+                c"E5003: Unable to create directory \"%s\" for undo file: %s"
+                    .as_ptr()
+                    .cast(),
+                &[
+                    crate::message::FormatArg::Str(failed),
+                    crate::message::FormatArg::Str(uv_strerror(ret)),
+                ],
             );
             xfree(failed.cast());
             return false;
@@ -456,54 +451,86 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_file_message(
     heads: i64,
 ) {
     unsafe {
+        use crate::message::{FormatArg, semsg_bytes, semsg_fmt, smsg_bytes, smsg_fmt};
         match kind {
             0 => {
-                smsg(
-                    0,
-                    s(c"%s"),
-                    s(c"Cannot write undo file in any directory in 'undodir'"),
-                );
+                smsg_bytes(0, b"Cannot write undo file in any directory in 'undodir'");
             }
             1 => {
-                smsg(
+                smsg_fmt(
                     0,
-                    s(c"Will not overwrite with undo file, cannot read: %s"),
-                    name,
+                    c"Will not overwrite with undo file, cannot read: %s"
+                        .as_ptr()
+                        .cast(),
+                    &[FormatArg::Str(name)],
                 );
             }
             2 => {
-                smsg(
+                smsg_fmt(
                     0,
-                    s(c"Will not overwrite, this is not an undo file: %s"),
-                    name,
+                    c"Will not overwrite, this is not an undo file: %s"
+                        .as_ptr()
+                        .cast(),
+                    &[FormatArg::Str(name)],
                 );
             }
             3 => {
                 verb_msg(s(c"Skipping undo file write, nothing to undo"));
             }
             4 => {
-                semsg(s(c"E828: Cannot open undo file for writing: %s"), name);
+                semsg_fmt(
+                    c"E828: Cannot open undo file for writing: %s"
+                        .as_ptr()
+                        .cast(),
+                    &[FormatArg::Str(name)],
+                );
             }
             5 => {
-                smsg(0, s(c"Writing undo file: %s"), name);
+                smsg_fmt(
+                    0,
+                    c"Writing undo file: %s".as_ptr().cast(),
+                    &[FormatArg::Str(name)],
+                );
             }
             6 => {
-                semsg(s(c"E829: Write error in undo file: %s"), name);
+                semsg_fmt(
+                    c"E829: Write error in undo file: %s".as_ptr().cast(),
+                    &[FormatArg::Str(name)],
+                );
             }
             7 => {
-                smsg(0, s(c"Not reading undo file, owner differs: %s"), name);
+                smsg_fmt(
+                    0,
+                    c"Not reading undo file, owner differs: %s".as_ptr().cast(),
+                    &[FormatArg::Str(name)],
+                );
             }
             8 => {
-                smsg(0, s(c"Reading undo file: %s"), name);
+                smsg_fmt(
+                    0,
+                    c"Reading undo file: %s".as_ptr().cast(),
+                    &[FormatArg::Str(name)],
+                );
             }
             9 => {
-                semsg(s(c"E822: Cannot open undo file for reading: %s"), name);
+                semsg_fmt(
+                    c"E822: Cannot open undo file for reading: %s"
+                        .as_ptr()
+                        .cast(),
+                    &[FormatArg::Str(name)],
+                );
             }
             10 => {
-                semsg(s(c"E823: Not an undo file: %s"), name);
+                semsg_fmt(
+                    c"E823: Not an undo file: %s".as_ptr().cast(),
+                    &[FormatArg::Str(name)],
+                );
             }
             11 => {
-                semsg(s(c"E824: Incompatible undo file: %s"), name);
+                semsg_fmt(
+                    c"E824: Incompatible undo file: %s".as_ptr().cast(),
+                    &[FormatArg::Str(name)],
+                );
             }
             12 => give_warning(
                 s(c"File contents changed, cannot use undo info"),
@@ -511,17 +538,27 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_file_message(
                 true,
             ),
             13 => {
-                smsg(0, s(c"Finished reading undo file %s"), name);
+                smsg_fmt(
+                    0,
+                    c"Finished reading undo file %s".as_ptr().cast(),
+                    &[FormatArg::Str(name)],
+                );
             }
             14 => {
-                semsg(s(c"E825: Corrupted undo file (%s): %s"), tag, name);
+                semsg_fmt(
+                    c"E825: Corrupted undo file (%s): %s".as_ptr().cast(),
+                    &[FormatArg::Str(tag), FormatArg::Str(name)],
+                );
             }
             15 => {
-                semsg(s(c"Written %lld headers, ..."), count);
-                semsg(s(c"... but numhead is %lld"), heads);
+                let first = format!("Written {count} headers, ...");
+                let second = format!("... but numhead is {heads}");
+                semsg_bytes(first.as_bytes());
+                semsg_bytes(second.as_bytes());
             }
             16 => {
-                semsg(s(c"uhp_table entry %lld not used, leaking memory"), count);
+                let text = format!("uhp_table entry {count} not used, leaking memory");
+                semsg_bytes(text.as_bytes());
             }
             _ => {}
         }

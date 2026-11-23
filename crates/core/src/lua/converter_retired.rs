@@ -22,7 +22,6 @@ unsafe extern "C-unwind" {
     fn api_free_luaref(reference: i32);
     fn syn_check_group(name: *const u8, length: usize) -> i32;
     fn internal_error(name: *const u8);
-    fn semsg(format: *const u8, ...) -> bool;
 }
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
@@ -55,9 +54,9 @@ static mut typval_conv_special: bool = false;
 // `static` C callbacks of the retired file, ported one to one.
 unsafe extern "C-unwind" fn reovim_lua_container_stack_error(size: i32) {
     unsafe {
-        semsg(
+        crate::message::semsg_fmt(
             reovim_text_gettext(c"E5102: Lua failed to grow stack to %i".as_ptr().cast()),
-            size,
+            &[crate::message::FormatArg::Signed(i64::from(size))],
         );
     }
 }
@@ -69,9 +68,9 @@ unsafe extern "C-unwind" fn reovim_lua_empty_dictionary() -> i32 {
 }
 unsafe extern "C-unwind" fn reovim_lua_stack_error(size: i32) {
     unsafe {
-        semsg(
+        crate::message::semsg_fmt(
             reovim_text_gettext(c"E1502: Lua failed to grow stack to %i".as_ptr().cast()),
-            size,
+            &[crate::message::FormatArg::Signed(i64::from(size))],
         );
     }
 }

@@ -17,7 +17,6 @@ unsafe extern "C" {
     static reovim_evaluator_host: EvaluatorHost;
     static eval_msgpack_type_lists: [*const List; 8];
     fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void;
-    fn semsg(format: *const u8, ...) -> bool;
 }
 
 /// `kMPInteger`, `kMPMap` and `kMPExt` of `MessagePackType`.
@@ -29,7 +28,13 @@ const MP_EXT: i32 = 7;
 // this build (`ENABLE_LIBINTL=OFF`).
 unsafe extern "C" fn reovim_json_sized_error(format: *const u8, length: i32, text: *const u8) {
     unsafe {
-        semsg(format, length, text);
+        crate::message::semsg_fmt(
+            format,
+            &[
+                crate::message::FormatArg::Signed(i64::from(length)),
+                crate::message::FormatArg::Str(text),
+            ],
+        );
     }
 }
 unsafe extern "C" fn reovim_json_conversion_error(
@@ -40,23 +45,24 @@ unsafe extern "C" fn reovim_json_conversion_error(
     expected: usize,
 ) {
     unsafe {
-        if floating {
-            semsg(
-                c"E685: internal error: while converting number \"%.*s\" to float string2float consumed %zu bytes in place of %zu".as_ptr().cast(),
-                length,
-                text,
-                consumed,
-                expected,
-            );
+        let fmt = if floating {
+            c"E685: internal error: while converting number \"%.*s\" to float string2float consumed %zu bytes in place of %zu"
         } else {
-            semsg(
-                c"E685: internal error: while converting number \"%.*s\" to integer vim_str2nr consumed %i bytes in place of %zu".as_ptr().cast(),
-                length,
-                text,
-                consumed as i32,
-                expected,
-            );
-        }
+            c"E685: internal error: while converting number \"%.*s\" to integer vim_str2nr consumed %i bytes in place of %zu"
+        };
+        crate::message::semsg_fmt(
+            fmt.as_ptr().cast(),
+            &[
+                crate::message::FormatArg::Signed(i64::from(length)),
+                crate::message::FormatArg::Str(text),
+                if floating {
+                    crate::message::FormatArg::Unsigned(consumed as u64)
+                } else {
+                    crate::message::FormatArg::Signed(i64::from(consumed as i32))
+                },
+                crate::message::FormatArg::Unsigned(expected as u64),
+            ],
+        );
     }
 }
 

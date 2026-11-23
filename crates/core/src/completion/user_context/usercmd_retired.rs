@@ -81,7 +81,6 @@ unsafe extern "C-unwind" {
 unsafe extern "C" {
     pub(in crate::completion) fn emsg(text: *const u8) -> bool;
     pub(in crate::completion) fn line_breakcheck();
-    pub(in crate::completion) fn semsg(format: *const u8, ...) -> bool;
     pub(in crate::completion) fn snprintf(
         output: *mut u8,
         size: usize,
@@ -382,13 +381,20 @@ static addr_type_complete: Addresses = Addresses([
 
 /// `static void reovim_attribute_error(int kind, const char *text)`
 unsafe extern "C" fn reovim_usercmd_native_attribute_error(kind: i32, text: *const u8) {
+    use crate::message::{FormatArg, semsg_fmt};
     unsafe {
         match kind {
             0 => {
-                semsg(s(c"E180: Invalid address type value: %s"), text);
+                semsg_fmt(
+                    s(c"E180: Invalid address type value: %s"),
+                    &[FormatArg::Str(text)],
+                );
             }
             1 => {
-                semsg(s(c"E180: Invalid complete value: %s"), text);
+                semsg_fmt(
+                    s(c"E180: Invalid complete value: %s"),
+                    &[FormatArg::Str(text)],
+                );
             }
             2 => {
                 emsg(s(
@@ -411,10 +417,13 @@ unsafe extern "C" fn reovim_usercmd_native_attribute_error(kind: i32, text: *con
                 emsg(s(c"E178: Invalid default value for count"));
             }
             8 => {
-                semsg(s(c"E179: Argument required for %s"), text);
+                semsg_fmt(
+                    s(c"E179: Argument required for %s"),
+                    &[FormatArg::Str(text)],
+                );
             }
             9 => {
-                semsg(s(c"E181: Invalid attribute: %s"), text);
+                semsg_fmt(s(c"E181: Invalid attribute: %s"), &[FormatArg::Str(text)]);
             }
             _ => {}
         }
@@ -438,19 +447,23 @@ unsafe extern "C" fn reovim_usercmd_native_registry_sourcing() -> i32 {
 
 /// `static void reovim_registry_error(int kind, const char *name)`
 unsafe extern "C" fn reovim_usercmd_native_registry_error(kind: i32, name: *const u8) {
+    use crate::message::{FormatArg, semsg_fmt};
     unsafe {
         if kind == 0 {
-            semsg(
+            semsg_fmt(
                 s(c"E174: Command already exists: add ! to replace it: %s"),
-                name,
+                &[FormatArg::Str(name)],
             );
         } else if kind == 2 {
-            semsg(
+            semsg_fmt(
                 s(c"E1237: No such user-defined command in current buffer: %s"),
-                name,
+                &[FormatArg::Str(name)],
             );
         } else {
-            semsg(s(c"E184: No such user-defined command: %s"), name);
+            semsg_fmt(
+                s(c"E184: No such user-defined command: %s"),
+                &[FormatArg::Str(name)],
+            );
         }
     }
 }

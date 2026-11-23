@@ -58,13 +58,6 @@ unsafe extern "C" {
     pub(super) fn set_vim_var_string(idx: i32, val: *const u8, len: isize);
     pub(super) fn estack_sfile(which: i32) -> *mut u8;
     pub(super) fn emsg(text: *const u8) -> bool;
-    pub(super) fn vim_snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
-    pub(super) fn vim_snprintf_safelen(
-        buffer: *mut u8,
-        size: usize,
-        format: *const u8,
-        ...
-    ) -> usize;
 }
 
 /// `IOSIZE` (`1024 + 1`).
@@ -78,35 +71,6 @@ const VV_TESTING: i32 = 76;
 /// `ESTACK_NONE` of `estack_arg_T`.
 const ESTACK_NONE: i32 = 0;
 
-/// A C format string `prefix "%" PRId64 [middle "%" PRId64] suffix`, with `PRId64` of the
-/// target C library.
-macro_rules! int64 {
-    ($prefix:literal, $suffix:literal) => {
-        if cfg!(all(
-            unix,
-            not(target_vendor = "apple"),
-            target_pointer_width = "64"
-        )) {
-            concat!($prefix, "%ld", $suffix, "\0")
-        } else {
-            concat!($prefix, "%lld", $suffix, "\0")
-        }
-        .as_ptr()
-    };
-    ($prefix:literal, $middle:literal, $suffix:literal) => {
-        if cfg!(all(
-            unix,
-            not(target_vendor = "apple"),
-            target_pointer_width = "64"
-        )) {
-            concat!($prefix, "%ld", $middle, "%ld", $suffix, "\0")
-        } else {
-            concat!($prefix, "%lld", $middle, "%lld", $suffix, "\0")
-        }
-        .as_ptr()
-    };
-}
-
 // `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
 // this build (`ENABLE_LIBINTL=OFF`).
 pub(super) unsafe fn reovim_testing_echo(value: *mut Value) -> *mut u8 {
@@ -119,12 +83,14 @@ pub(super) unsafe fn reovim_testing_float_range(
     upper: f64,
 ) {
     unsafe {
-        vim_snprintf(
+        crate::message::format_to_buf(
             buffer,
             size,
             c"range %g - %g,".as_ptr().cast(),
-            lower,
-            upper,
+            &[
+                crate::message::FormatArg::Float(lower),
+                crate::message::FormatArg::Float(upper),
+            ],
         );
     }
 }
@@ -134,8 +100,9 @@ pub(super) unsafe fn reovim_testing_integer_range(
     lower: i64,
     upper: i64,
 ) {
+    let text = format!("range {lower} - {upper},");
     unsafe {
-        vim_snprintf(buffer, size, int64!("range ", " - ", ","), lower, upper);
+        crate::message::copy_bytes_to_buf(buffer, size, text.as_bytes());
     }
 }
 pub(super) unsafe fn reovim_testing_flag() -> i64 {
@@ -164,35 +131,38 @@ pub(super) unsafe fn reovim_testing_line() -> i32 {
     }
 }
 pub(super) unsafe fn reovim_testing_format_line(buffer: *mut u8, size: usize, line: i64) -> usize {
-    unsafe { vim_snprintf_safelen(buffer, size, int64!("line ", ""), line) }
+    let text = format!("line {line}");
+    unsafe { crate::message::copy_bytes_to_buf(buffer, size, text.as_bytes()) }
 }
 pub(super) unsafe fn reovim_testing_format_count(
     buffer: *mut u8,
     size: usize,
     count: i32,
 ) -> usize {
-    unsafe { vim_snprintf_safelen(buffer, size, c"%d".as_ptr().cast(), count) }
+    let text = format!("{count}");
+    unsafe { crate::message::copy_bytes_to_buf(buffer, size, text.as_bytes()) }
 }
 pub(super) unsafe fn reovim_testing_encode(value: *mut Value) -> *mut u8 {
     unsafe { encode_tv2string(value, core::ptr::null_mut()) }
 }
 pub(super) unsafe fn reovim_testing_omitted(buffer: *mut u8, size: usize, count: i32) -> usize {
-    unsafe {
-        vim_snprintf_safelen(
-            buffer,
-            size,
-            c" - %d equal item%s omitted".as_ptr().cast(),
-            count,
-            if count == 1 { c"" } else { c"s" }.as_ptr(),
-        )
-    }
+    let suffix = if count == 1 { "" } else { "s" };
+    let text = format!(" - {count} equal item{suffix} omitted");
+    unsafe { crate::message::copy_bytes_to_buf(buffer, size, text.as_bytes()) }
 }
 pub(super) unsafe fn reovim_testing_file_error(
     buffer: *mut u8,
     size: usize,
     name: *const u8,
 ) -> usize {
-    unsafe { vim_snprintf_safelen(buffer, size, &raw const e_cant_read_file_str, name) }
+    unsafe {
+        crate::message::format_to_buf_safelen(
+            buffer,
+            size,
+            &raw const e_cant_read_file_str,
+            &[crate::message::FormatArg::Str(name)],
+        )
+    }
 }
 pub(super) unsafe fn reovim_testing_difference(
     buffer: *mut u8,
@@ -200,15 +170,8 @@ pub(super) unsafe fn reovim_testing_difference(
     count: i64,
     line: i64,
 ) -> usize {
-    unsafe {
-        vim_snprintf_safelen(
-            buffer,
-            size,
-            int64!("difference at byte ", ", line ", ""),
-            count,
-            line,
-        )
-    }
+    let text = format!("difference at byte {count}, line {line}");
+    unsafe { crate::message::copy_bytes_to_buf(buffer, size, text.as_bytes()) }
 }
 pub(super) unsafe fn reovim_testing_exception_string() -> *const u8 {
     unsafe { get_vim_var_str(VV_EXCEPTION) }

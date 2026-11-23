@@ -56,8 +56,6 @@ unsafe extern "C" {
 
     fn estack_sfile(which: i32) -> *mut u8;
     fn msg(text: *const u8, hl_id: i32) -> bool;
-    fn smsg(hl_id: i32, format: *const u8, ...) -> i32;
-    fn semsg(format: *const u8, ...) -> bool;
     fn emsg(text: *const u8) -> bool;
     fn do_cmdline_cmd(cmd: *const core::ffi::c_char) -> i32;
     fn vim_regexec_prog(prog: *mut *mut u8, ignore_case: bool, line: *const u8, col: i32) -> bool;
@@ -162,43 +160,62 @@ pub unsafe extern "C" fn reovim_debugger_native_message(
     first: *const u8,
     second: *const u8,
 ) {
+    use crate::message::{FormatArg, semsg_fmt, smsg_bytes, smsg_fmt};
     unsafe {
         match kind {
             0 => {
                 msg(c"frame is zero".as_ptr().cast(), 0);
             }
             1 => {
-                smsg(0, c"frame at highest level: %d".as_ptr().cast(), number);
+                let text = format!("frame at highest level: {number}");
+                smsg_bytes(0, text.as_bytes());
             }
             2 => {
-                smsg(0, c"->%d %s".as_ptr().cast(), number, first);
+                smsg_fmt(
+                    0,
+                    c"->%d %s".as_ptr().cast(),
+                    &[FormatArg::Signed(i64::from(number)), FormatArg::Str(first)],
+                );
             }
             3 => {
-                smsg(0, c"  %d %s".as_ptr().cast(), number, first);
+                smsg_fmt(
+                    0,
+                    c"  %d %s".as_ptr().cast(),
+                    &[FormatArg::Signed(i64::from(number)), FormatArg::Str(first)],
+                );
             }
             4 => {
-                smsg(0, c"line %lld: %s".as_ptr().cast(), number as i64, first);
+                smsg_fmt(
+                    0,
+                    c"line %lld: %s".as_ptr().cast(),
+                    &[FormatArg::Signed(i64::from(number)), FormatArg::Str(first)],
+                );
             }
             5 => {
-                smsg(0, c"cmd: %s".as_ptr().cast(), first);
+                smsg_fmt(0, c"cmd: %s".as_ptr().cast(), &[FormatArg::Str(first)]);
             }
             6 => {
-                smsg(
+                smsg_fmt(
                     0,
                     c"Breakpoint in \"%s%s\" line %lld".as_ptr().cast(),
-                    first,
-                    second,
-                    number as i64,
+                    &[
+                        FormatArg::Str(first),
+                        FormatArg::Str(second),
+                        FormatArg::Signed(i64::from(number)),
+                    ],
                 );
             }
             7 => {
-                semsg(&raw const e_invarg2, first);
+                semsg_fmt(&raw const e_invarg2, &[FormatArg::Str(first)]);
             }
             8 => {
                 emsg(&raw const e_noname);
             }
             9 => {
-                semsg(c"E161: Breakpoint not found: %s".as_ptr().cast(), first);
+                semsg_fmt(
+                    c"E161: Breakpoint not found: %s".as_ptr().cast(),
+                    &[FormatArg::Str(first)],
+                );
             }
             10 => {
                 msg(c"No breakpoints defined".as_ptr().cast(), 0);
@@ -212,10 +229,18 @@ pub unsafe extern "C" fn reovim_debugger_native_message(
                 );
             }
             14 => {
-                smsg(0, c"Oldval = \"%s\"".as_ptr().cast(), first);
+                smsg_fmt(
+                    0,
+                    c"Oldval = \"%s\"".as_ptr().cast(),
+                    &[FormatArg::Str(first)],
+                );
             }
             15 => {
-                smsg(0, c"Newval = \"%s\"".as_ptr().cast(), first);
+                smsg_fmt(
+                    0,
+                    c"Newval = \"%s\"".as_ptr().cast(),
+                    &[FormatArg::Str(first)],
+                );
             }
             _ => {
                 msg(first, 0);
@@ -265,17 +290,24 @@ pub unsafe extern "C" fn reovim_debugger_native_list_message(
     name: *const u8,
     line: i32,
 ) {
+    use crate::message::{FormatArg, smsg_fmt};
     unsafe {
         if expression {
-            smsg(0, c"%3d  expr %s".as_ptr().cast(), number, name);
+            smsg_fmt(
+                0,
+                c"%3d  expr %s".as_ptr().cast(),
+                &[FormatArg::Signed(i64::from(number)), FormatArg::Str(name)],
+            );
         } else {
-            smsg(
+            smsg_fmt(
                 0,
                 c"%3d  %s %s  line %lld".as_ptr().cast(),
-                number,
-                kind,
-                name,
-                line as i64,
+                &[
+                    FormatArg::Signed(i64::from(number)),
+                    FormatArg::Str(kind),
+                    FormatArg::Str(name),
+                    FormatArg::Signed(i64::from(line)),
+                ],
             );
         }
     }

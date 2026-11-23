@@ -19,7 +19,6 @@ unsafe extern "C" {
     static mut firstbuf: *mut c_void;
 
     pub(super) fn check_secure() -> bool;
-    fn semsg(format: *const u8, ...) -> bool;
     fn channel_job_start(
         argv: *mut *mut u8,
         exepath: *const u8,
@@ -91,20 +90,18 @@ fn callback_reader_init() -> CallbackReader {
 // Static C callbacks of the retired file, ported. `_()` does not translate in this build
 // (`ENABLE_LIBINTL=OFF`).
 pub(super) unsafe fn native_item_error(index: i32) {
+    let text = format!("E5010: List item {index} of the second argument is not a string");
     unsafe {
-        semsg(
-            c"E5010: List item %d of the second argument is not a string"
-                .as_ptr()
-                .cast(),
-            index,
-        );
+        crate::message::semsg_bytes(text.as_bytes());
     }
 }
 pub(super) unsafe fn native_expected_dict() {
     unsafe {
-        semsg(
+        crate::message::semsg_fmt(
             (&raw const e_invarg2).cast(),
-            c"expected dictionary".as_ptr(),
+            &[crate::message::FormatArg::Str(
+                c"expected dictionary".as_ptr().cast(),
+            )],
         );
     }
 }

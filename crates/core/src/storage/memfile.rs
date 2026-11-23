@@ -868,7 +868,6 @@ unsafe extern "C" {
     fn strerror(code: i32) -> *mut u8;
     fn emsg(text: *const u8) -> bool;
     fn iemsg(text: *const u8);
-    fn semsg(format: *const u8, ...) -> bool;
 }
 unsafe extern "C-unwind" {
     fn ml_open_file(buf: *mut c_void);
@@ -913,7 +912,13 @@ unsafe extern "C" fn cloexec(fd: i32) {
 unsafe fn perror(text: &core::ffi::CStr) {
     unsafe {
         let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
-        semsg(c"%s: %s".as_ptr().cast(), text.as_ptr(), strerror(code));
+        crate::message::semsg_fmt(
+            c"%s: %s".as_ptr().cast(),
+            &[
+                crate::message::FormatArg::Str(text.as_ptr().cast()),
+                crate::message::FormatArg::Str(strerror(code)),
+            ],
+        );
     }
 }
 unsafe extern "C-unwind" fn error(kind: i32) {

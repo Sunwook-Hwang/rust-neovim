@@ -19,7 +19,6 @@ unsafe extern "C" {
     static mut p_ef: *mut c_char;
     static mut p_efm: *mut c_char;
     static mut p_menc: *mut c_char;
-    fn vim_snprintf(dst: *mut u8, size: usize, fmt: *const u8, ...) -> i32;
     fn os_exit(status: c_int) -> !;
     fn ui_call_error_exit(status: i64);
     fn qf_init(
@@ -61,7 +60,15 @@ unsafe extern "C" fn reovim_handle_quickfix(
         if !file.is_null() {
             set_file(file);
         }
-        vim_snprintf(io, size, c"cfile %s".as_ptr().cast(), p_ef);
+        let ef = if p_ef.is_null() {
+            b"[NULL]" as &[u8]
+        } else {
+            core::ffi::CStr::from_ptr(p_ef).to_bytes()
+        };
+        let mut msg = Vec::with_capacity(6 + ef.len());
+        msg.extend_from_slice(b"cfile ");
+        msg.extend_from_slice(ef);
+        crate::message::copy_bytes_to_buf(io, size, &msg);
         if qf_init(ptr::null_mut(), p_ef, p_efm, 1, io.cast(), p_menc) < 0 {
             crate::message::msg_putchar(i32::from(b'\n'));
             os_exit(3);
@@ -82,7 +89,11 @@ unsafe extern "C" fn reovim_handle_tag(
     }
     unsafe {
         swap_exists_did_quit = false;
-        vim_snprintf(io, size, c"ta %s".as_ptr().cast(), tag);
+        let tag_bytes = core::ffi::CStr::from_ptr(tag).to_bytes();
+        let mut cmd = Vec::with_capacity(3 + tag_bytes.len());
+        cmd.extend_from_slice(b"ta ");
+        cmd.extend_from_slice(tag_bytes);
+        crate::message::copy_bytes_to_buf(io, size, &cmd);
         do_cmdline_cmd(io);
         timing(c"jumping to tag".as_ptr());
         if swap_exists_did_quit {
@@ -127,19 +138,15 @@ unsafe extern "C" fn reovim_read_stdin(fields: *const BufferFields, maxline: i32
             let stdin_handle = *stdin.cast::<u8>().add(fields.handle).cast::<c_int>();
             let empty = buf_is_empty(curbuf.cast());
             let mut command = [0u8; 100];
-            vim_snprintf(
-                command.as_mut_ptr(),
-                command.len(),
-                c"silent! buffer %d".as_ptr().cast(),
-                initial_handle,
-            );
+            let text = format!("silent! buffer {initial_handle}");
+            crate::message::copy_bytes_to_buf(command.as_mut_ptr(), command.len(), text.as_bytes());
             do_cmdline_cmd(command.as_ptr());
             if empty {
-                vim_snprintf(
+                let text = format!("silent! bwipeout! {stdin_handle}");
+                crate::message::copy_bytes_to_buf(
                     command.as_mut_ptr(),
                     command.len(),
-                    c"silent! bwipeout! %d".as_ptr().cast(),
-                    stdin_handle,
+                    text.as_bytes(),
                 );
                 do_cmdline_cmd(command.as_ptr());
             }

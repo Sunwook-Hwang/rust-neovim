@@ -62,7 +62,6 @@ unsafe extern "C" {
     fn atoi(s: *const u8) -> i32;
     fn strtol(s: *const u8, end: *mut *mut u8, base: i32) -> i64;
     fn emsg(text: *const u8) -> bool;
-    fn semsg(format: *const u8, ...) -> bool;
     fn was_set_insecurely(window: *mut c_void, option: i32, flags: i32) -> i32;
     fn set_vim_var_nr(index: i32, value: i64);
     pub(super) fn eval_to_number(expr: *mut u8, simple: bool) -> i64;
@@ -224,7 +223,7 @@ unsafe extern "C" fn native_message(msg: *const u8) {
 }
 unsafe extern "C" fn native_message_arg(msg: *const u8, arg: *const u8) {
     unsafe {
-        semsg(msg, arg);
+        crate::message::semsg_fmt(msg, &[crate::message::FormatArg::Str(arg)]);
     }
 }
 unsafe extern "C" fn native_strtol(s: *const u8, end: *mut *mut u8, base: i32) -> i64 {

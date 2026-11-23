@@ -9,17 +9,6 @@ const VV_TERMRESPONSE: i32 = 11;
 unsafe extern "C-unwind" {
     fn do_termresponse_autocmd(sequence: String);
 }
-unsafe extern "C" {
-    fn logmsg(
-        level: i32,
-        context: *const u8,
-        function: *const u8,
-        line: i32,
-        eol: bool,
-        fmt: *const u8,
-        ...
-    ) -> bool;
-}
 
 unsafe extern "C" fn log_error(channel: u64, _kind: i64, message: String) {
     // ELOG(...) from the retired api/events.c helper (LOGLVL_ERR == 4).
@@ -29,15 +18,14 @@ unsafe extern "C" fn log_error(channel: u64, _kind: i64, message: String) {
         c"".as_ptr().cast()
     };
     unsafe {
-        logmsg(
+        let msg = crate::logging::cstr_lossy(text);
+        crate::logging::log_fmt(
             4,
             core::ptr::null(),
-            c"reovim_api_event_log".as_ptr().cast(),
+            c"reovim_api_event_log",
             92,
             true,
-            c"async error on channel %lld: %s".as_ptr().cast(),
-            channel as i64,
-            text,
+            format_args!("async error on channel {}: {}", channel as i64, msg),
         );
     }
 }

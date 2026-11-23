@@ -4357,7 +4357,9 @@ pub(crate) fn copy_fixed_message(dst: &mut [u8], text: &[u8]) -> usize {
 
 pub(crate) enum FormatArg {
     Str(*const u8),
+    Signed(i64),
     Unsigned(u64),
+    Float(f64),
 }
 
 unsafe fn format_values(
@@ -4366,7 +4368,7 @@ unsafe fn format_values(
     format: *const u8,
     args: &[FormatArg],
     h: &Host,
-) {
+) -> i32 {
     debug_assert!(args.len() < 8);
     let mut values = [crate::value::Value {
         kind: 0,
@@ -4386,12 +4388,22 @@ unsafe fn format_values(
                     },
                 },
             },
+            FormatArg::Signed(number) => crate::value::Value {
+                kind: 1,
+                lock: 0,
+                data: crate::value::Payload { number },
+            },
             FormatArg::Unsigned(number) => crate::value::Value {
                 kind: 1,
                 lock: 0,
                 data: crate::value::Payload {
                     number: number as i64,
                 },
+            },
+            FormatArg::Float(number) => crate::value::Value {
+                kind: 6,
+                lock: 0,
+                data: crate::value::Payload { float: number },
             },
         };
     }
@@ -4403,7 +4415,55 @@ unsafe fn format_values(
             ptr::null_mut(),
             values.as_mut_ptr(),
             h.formatter,
-        );
+        )
+    }
+}
+
+pub(crate) unsafe fn copy_bytes_to_buf(dst: *mut u8, capacity: usize, text: &[u8]) -> usize {
+    if capacity == 0 || dst.is_null() {
+        return 0;
+    }
+    let slice = unsafe { core::slice::from_raw_parts_mut(dst, capacity) };
+    copy_fixed_message(slice, text)
+}
+
+pub(crate) unsafe fn append_bytes_to_buf(dst: *mut u8, capacity: usize, text: &[u8]) -> usize {
+    if capacity == 0 || dst.is_null() {
+        return 0;
+    }
+    let len = unsafe { core::ffi::CStr::from_ptr(dst.cast()).count_bytes() };
+    let remaining = capacity.saturating_sub(len);
+    if remaining == 0 {
+        return 0;
+    }
+    let slice = unsafe { core::slice::from_raw_parts_mut(dst.add(len), remaining) };
+    copy_fixed_message(slice, text)
+}
+
+pub(crate) unsafe fn format_to_buf(
+    dst: *mut u8,
+    capacity: usize,
+    format: *const u8,
+    args: &[FormatArg],
+) -> i32 {
+    unsafe { format_values(dst, capacity, format, args, &reovim_message_core_host) }
+}
+
+pub(crate) unsafe fn format_to_buf_safelen(
+    dst: *mut u8,
+    capacity: usize,
+    format: *const u8,
+    args: &[FormatArg],
+) -> usize {
+    if capacity == 0 {
+        return 0;
+    }
+    let printed = unsafe { format_values(dst, capacity, format, args, &reovim_message_core_host) };
+    if printed < 0 {
+        unsafe { *dst = 0 };
+        0
+    } else {
+        (printed as usize).min(capacity - 1)
     }
 }
 
@@ -4433,12 +4493,40 @@ pub(crate) unsafe fn semsg_bytes(text: &[u8]) -> bool {
     }
 }
 
+pub(crate) unsafe fn siemsg_bytes(text: &[u8]) {
+    unsafe {
+        let h = &reovim_message_core_host;
+        if error_not_now(h) {
+            return;
+        }
+        let dst = core::slice::from_raw_parts_mut(h.error_buffer, h.io_capacity);
+        copy_fixed_message(dst, text);
+        error(
+            h.error_buffer,
+            c"emsg".as_ptr().cast(),
+            h.error_highlight,
+            false,
+            h,
+        );
+        abort_formatted(h);
+    }
+}
+
 pub(crate) unsafe fn smsg_bytes(highlight: i32, text: &[u8]) -> i32 {
     unsafe {
         let h = &reovim_message_core_host;
         let dst = core::slice::from_raw_parts_mut(h.io_buffer, h.io_capacity);
         copy_fixed_message(dst, text);
         i32::from(message(h.io_buffer, highlight, false, false, h))
+    }
+}
+
+pub(crate) unsafe fn smsg_keep_bytes(highlight: i32, text: &[u8]) -> i32 {
+    unsafe {
+        let h = &reovim_message_core_host;
+        let dst = core::slice::from_raw_parts_mut(h.io_buffer, h.io_capacity);
+        copy_fixed_message(dst, text);
+        i32::from(message(h.io_buffer, highlight, true, false, h))
     }
 }
 
@@ -4487,5 +4575,21 @@ mod tests {
         let written = copy_fixed_message(&mut embedded_nul, b"100% %s\0ignored");
         assert_eq!(written, 7);
         assert_eq!(&embedded_nul[..=written], b"100% %s\0");
+    }
+
+    #[test]
+    fn test_copy_and_append_bytes_to_buf() {
+        let mut buf = [0xAAu8; 16];
+        let n = unsafe { copy_bytes_to_buf(buf.as_mut_ptr(), buf.len(), b"hello") };
+        assert_eq!(n, 5);
+        assert_eq!(&buf[..6], b"hello\0");
+
+        let added = unsafe { append_bytes_to_buf(buf.as_mut_ptr(), buf.len(), b" world!") };
+        assert_eq!(added, 7);
+        assert_eq!(&buf[..13], b"hello world!\0");
+
+        let clipped = unsafe { append_bytes_to_buf(buf.as_mut_ptr(), buf.len(), b"12345") };
+        assert_eq!(clipped, 3);
+        assert_eq!(&buf[..16], b"hello world!123\0");
     }
 }

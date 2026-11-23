@@ -30,7 +30,6 @@ unsafe extern "C" {
     fn xstrdup(string: *const u8) -> *mut u8;
     fn reovim_unicode_property(c: i32) -> u32;
     fn utf8proc_grapheme_break_stateful(a: i32, b: i32, state: *mut i32) -> bool;
-    fn semsg(format: *const u8, ...) -> bool;
     fn qsort(
         array: *mut c_void,
         count: usize,
@@ -65,12 +64,16 @@ unsafe extern "C" fn fuzzy_match_func_compare(s1: *const c_void, s2: *const c_vo
 // `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
 // this build (`ENABLE_LIBINTL=OFF`).
 unsafe extern "C" fn reovim_fuzzy_native_error(kind: i32, name: *const u8, value: *const u8) {
+    use crate::message::{FormatArg, semsg_fmt};
     unsafe {
         match kind {
-            0 => semsg(&raw const e_listarg, name),
-            1 => semsg(&raw const e_invarg2, name),
-            2 => semsg(&raw const e_invargNval, name, value),
-            _ => semsg(&raw const e_invargval, name),
+            0 => semsg_fmt(&raw const e_listarg, &[FormatArg::Str(name)]),
+            1 => semsg_fmt(&raw const e_invarg2, &[FormatArg::Str(name)]),
+            2 => semsg_fmt(
+                &raw const e_invargNval,
+                &[FormatArg::Str(name), FormatArg::Str(value)],
+            ),
+            _ => semsg_fmt(&raw const e_invargval, &[FormatArg::Str(name)]),
         };
     }
 }
