@@ -648,3 +648,5 @@ pub(crate) unsafe fn validate_cursor(w: *mut c_void) {
 pub(crate) unsafe fn win_col_off(w: *mut c_void) -> i32 {
     unsafe { reovim_win_col_off(w, crate::host_tables::viewport()) }
 }
+
+pub mod retired;

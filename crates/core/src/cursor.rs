@@ -1,7 +1,9 @@
 //! Cursor bounds, visual-column movement, and horizontal scrolling.
 pub mod mouse;
 pub mod plines;
+mod retired;
 pub mod shape;
+mod shape_retired;
 pub mod viewport;
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};

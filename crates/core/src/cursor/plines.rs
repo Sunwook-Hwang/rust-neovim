@@ -906,3 +906,5 @@ pub unsafe extern "C" fn reovim_plines_layout(out: *mut usize, capacity: usize) 
     }
     DATA.len()
 }
+
+pub mod retired;

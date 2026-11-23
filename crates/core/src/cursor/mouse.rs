@@ -2,6 +2,7 @@
 pub mod click;
 pub mod control;
 pub mod jump;
+pub mod retired;
 use super::viewport::{Host as ViewportHost, buffer, col_off, col_off2, position};
 use super::{field, load, plines};
 use crate::value::mbyte::Position;
