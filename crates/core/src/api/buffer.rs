@@ -259,12 +259,18 @@ unsafe fn push_line(
 ) {
     unsafe {
         if !state.is_null() {
-            let newline = if !s.is_null() && replace {
-                strchr(s, i32::from(b'\n'))
+            let first = if s.is_null() || !replace || len == 0 {
+                len
+            } else if len <= 32 {
+                core::slice::from_raw_parts(s, len)
+                    .iter()
+                    .position(|&byte| matches!(byte, 0 | b'\n'))
+                    .filter(|&i| *s.add(i) == b'\n')
+                    .unwrap_or(len)
             } else {
-                ptr::null_mut()
+                let newline = strchr(s, i32::from(b'\n'));
+                if newline.is_null() { len } else { newline.offset_from(s) as usize }
             };
-            let first = if newline.is_null() { len } else { newline.offset_from(s) as usize };
             if first < len {
                 push_replaced_line(h, state, s, len, first);
             } else {
