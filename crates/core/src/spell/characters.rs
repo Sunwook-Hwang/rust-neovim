@@ -390,6 +390,16 @@ unsafe fn all_cap(h: &CharacterHost, word: *const u8, output: *mut u8) {
         let mut p = word;
         let mut dst = output;
         while *p != 0 {
+            if (*p).is_ascii() {
+                let mapped = (*h.table).capitals[*p as usize];
+                if mapped.is_ascii() {
+                    if dst.offset_from(output) >= 254 - 21 { break; }
+                    *dst = mapped;
+                    dst = dst.add(1);
+                    p = p.add(1);
+                    continue;
+                }
+            }
             let mut c = text_unicode::reovim_text_char_adv(&mut p);
             if c == 0xdf {
                 c = 83;
