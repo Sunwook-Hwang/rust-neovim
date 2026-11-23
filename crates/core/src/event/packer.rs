@@ -222,7 +222,7 @@ unsafe fn handle(kind: i32, value: i32, buffer: *mut Buffer, h: &Host) {
     }
 }
 #[inline]
-unsafe fn container_header(out: *mut *mut u8, len: u32, map: bool) {
+pub(crate) unsafe fn container_header(out: *mut *mut u8, len: u32, map: bool) {
     unsafe {
         if len < 16 {
             byte(out, (if map { 0x80 } else { 0x90 }) | len as u8);

@@ -1,0 +1,483 @@
+//! Restore selected ShaDa records into live editor state with timestamp and ownership checks.
+use super::{
+    emit::{Replacement, walk_windows},
+    history::*,
+    parse::reovim_shada_read_next_item,
+    snapshots::*,
+    *,
+};
+use crate::{
+    garray::ArrayHost,
+    input::{HistoryEntry, register::YankRegister},
+    maps::{self, Map, Set},
+    value::{
+        List, Value, ValueHost,
+        marks::{ExtendedMark, Mark as EditorMark, View},
+        mbyte::Position,
+        reovim_tv_list_alloc,
+    },
+};
+use core::mem;
+#[repr(C)]
+struct Layout {
+    args: usize,
+    argc: usize,
+    number: usize,
+    last_cursor: usize,
+    changes: usize,
+    change_count: usize,
+    jumps: usize,
+    jump_count: usize,
+    jump_index: usize,
+    win_buf: usize,
+    change_index: usize,
+    oldfiles: i32,
+}
+unsafe extern "C" {
+    static reovim_shada_restore: Layout;
+    static reovim_array_host: ArrayHost;
+    static mut p_hi: i64;
+    static mut curwin: Native;
+    fn get_vim_var_list(idx: i32) -> *mut List;
+    fn set_vim_var_list(idx: i32, list: *mut List);
+    static reovim_value_host: ValueHost;
+    fn tv_list_append_allocated_string(list: *mut List, owned: *mut u8);
+    fn get_search_pattern(p: *mut Pattern);
+    fn get_substitute_pattern(p: *mut Pattern);
+    fn set_substitute_pattern(p: Pattern);
+    fn set_search_pattern(p: Pattern);
+    fn set_last_used_pattern(sub: bool);
+    fn set_no_hlsearch(disabled: bool);
+    fn sub_get_replacement(p: *mut Replacement);
+    fn sub_set_replacement(p: Replacement);
+    fn regtilde(s: *mut u8, magic: i32, preview: bool) -> *mut u8;
+    fn magic_isset() -> bool;
+    fn op_reg_get(name: u8) -> *const YankRegister;
+    fn op_reg_set(name: u8, r: YankRegister, unnamed: bool) -> bool;
+    fn var_set_global(name: *const u8, value: Value);
+    fn mark_set_global(name: u8, mark: ExtendedMark, update: bool) -> bool;
+    fn mark_set_local(name: u8, buf: Native, mark: EditorMark, update: bool) -> bool;
+    fn free_fmark(m: EditorMark);
+    fn free_xfmark(m: ExtendedMark);
+    fn path_try_shorten_fname(path: *mut u8) -> *mut u8;
+    fn buflist_new(full: *mut u8, short: *mut u8, line: i32, flags: i32) -> Native;
+    fn buflist_setfpos(buf: Native, win: Native, line: i32, col: i32, copy: bool);
+    fn os_time() -> u64;
+    fn init_history();
+    fn clr_history(kind: i32) -> i32;
+    fn hist_get_array(kind: u8, index: *mut *mut i32, count: *mut *mut i32) -> *mut HistoryEntry;
+}
+fn position([line, col, extra]: [i32; 3]) -> Position {
+    Position { line, col, extra }
+}
+fn empty_view() -> View {
+    View {
+        top_offset: i32::MAX,
+        skipcol: 0,
+    }
+}
+unsafe fn free<T>(p: *mut T) {
+    unsafe { reovim_xfree(p.cast(), &raw const reovim_allocation_host) }
+}
+unsafe fn search(e: &mut Entry, force: bool) {
+    unsafe {
+        let s = e.data.search;
+        if !force {
+            let mut current = MaybeUninit::uninit();
+            if s.substitute {
+                get_substitute_pattern(current.as_mut_ptr())
+            } else {
+                get_search_pattern(current.as_mut_ptr())
+            };
+            let pat = current.assume_init();
+            if !pat.text.is_null() && pat.timestamp >= e.timestamp {
+                reovim_shada_free_shada_entry(e);
+                return;
+            }
+        }
+        let pat = Pattern {
+            text: s.pattern.data,
+            len: s.pattern.size,
+            magic: s.magic,
+            no_smartcase: !s.smartcase,
+            timestamp: e.timestamp,
+            extra: e.extra,
+            offset: PatternOffset {
+                direction: if s.backward { b'?' } else { b'/' },
+                line: s.has_offset,
+                end: s.at_end,
+                offset: s.offset,
+            },
+        };
+        if s.substitute {
+            set_substitute_pattern(pat)
+        } else {
+            set_search_pattern(pat)
+        }
+        if s.last {
+            set_last_used_pattern(s.substitute);
+            set_no_hlsearch(!s.highlight);
+        }
+    }
+}
+unsafe fn replacement(e: &mut Entry, force: bool) {
+    unsafe {
+        if !force {
+            let mut p = MaybeUninit::uninit();
+            sub_get_replacement(p.as_mut_ptr());
+            let p = p.assume_init();
+            if !p.text.is_null() && p.timestamp >= e.timestamp {
+                reovim_shada_free_shada_entry(e);
+                return;
+            }
+        }
+        let text = e.data.substitution;
+        sub_set_replacement(Replacement {
+            text,
+            timestamp: e.timestamp,
+            extra: e.extra,
+        });
+        regtilde(text, i32::from(magic_isset()), false);
+    }
+}
+unsafe fn register(e: &mut Entry, force: bool) {
+    unsafe {
+        let r = e.data.reg;
+        let save = matches!(r.kind, 0..=2)
+            && (force
+                || op_reg_get(r.name)
+                    .as_ref()
+                    .is_some_and(|v| v.timestamp < e.timestamp))
+            && op_reg_set(
+                r.name,
+                YankRegister {
+                    lines: r.contents,
+                    count: r.count,
+                    motion: r.kind,
+                    width: r.width as i32,
+                    timestamp: e.timestamp,
+                    additional: e.extra,
+                },
+                r.unnamed,
+            );
+        if !save {
+            reovim_shada_free_shada_entry(e);
+        }
+    }
+}
+unsafe fn global_mark(cache: *mut Map, e: &mut Entry, force: bool) {
+    unsafe {
+        let layout = &reovim_shada_restore;
+        let buf = reovim_shada_find_buffer(cache, e.data.mark.filename);
+        if !buf.is_null() {
+            free(e.data.mark.filename);
+            e.data.mark.filename = ptr::null_mut();
+        }
+        let m = e.data.mark;
+        let fm = ExtendedMark {
+            mark: EditorMark {
+                position: position(m.position),
+                number: if buf.is_null() {
+                    0
+                } else {
+                    read(buf, layout.number)
+                },
+                timestamp: e.timestamp,
+                view: empty_view(),
+                additional: e.extra,
+            },
+            name: m.filename,
+        };
+        if e.kind == 7 {
+            if !mark_set_global(m.name, fm, !force) {
+                reovim_shada_free_shada_entry(e);
+            }
+            return;
+        }
+        let list = curwin.byte_add(layout.jumps).cast::<ExtendedMark>();
+        let count = read::<i32>(curwin, layout.jump_count);
+        let mut i = count;
+        while i > 0 {
+            let old = *list.add(i as usize - 1);
+            if old.mark.timestamp <= e.timestamp {
+                if reovim_shada_marks_equal(old.mark.position, fm.mark.position)
+                    && if buf.is_null() {
+                        !old.name.is_null()
+                            && CStr::from_ptr(fm.name.cast()) == CStr::from_ptr(old.name.cast())
+                    } else {
+                        fm.mark.number == old.mark.number
+                    }
+                {
+                    i = -1;
+                }
+                break;
+            }
+            i -= 1;
+        }
+        if i > 0 && count == 100 {
+            free_xfmark(*list);
+        }
+        i = reovim_shada_marklist_insert(list.cast(), size_of::<ExtendedMark>(), count, i);
+        if i < 0 {
+            reovim_shada_free_shada_entry(e);
+            return;
+        }
+        list.add(i as usize).write(fm);
+        let count = (count + 1).min(100);
+        write(curwin, layout.jump_count, count);
+        let idx = read::<i32>(curwin, layout.jump_index);
+        if idx >= i && idx < count {
+            write(curwin, layout.jump_index, idx + 1);
+        }
+    }
+}
+unsafe fn buffers(e: &mut Entry) {
+    unsafe {
+        let layout = &reovim_shada_restore;
+        let v = e.data.buffers;
+        for i in 0..v.count {
+            let b = &mut *v.items.add(i);
+            let short = path_try_shorten_fname(b.filename);
+            let buf = buflist_new(b.filename, short, 0, 2);
+            if !buf.is_null() {
+                let m = buf.byte_add(layout.last_cursor).cast::<EditorMark>();
+                free_fmark(*m);
+                let pos = position(b.pos);
+                m.write(EditorMark {
+                    position: pos,
+                    number: 0,
+                    timestamp: os_time(),
+                    view: empty_view(),
+                    additional: ptr::null_mut(),
+                });
+                buflist_setfpos(buf, curwin, pos.line, pos.col, false);
+                let offset = reovim_shada_snapshots.additional;
+                free(read::<Native>(buf, offset));
+                write(buf, offset, b.extra);
+                b.extra = ptr::null_mut();
+            }
+        }
+        reovim_shada_free_shada_entry(e);
+    }
+}
+struct Restore {
+    files: Map,
+    changed: Set,
+    names: Set,
+    oldfiles: *mut List,
+    get_old: bool,
+    marks: bool,
+    force: bool,
+    histories: [Merger; 5],
+}
+impl Restore {
+    unsafe fn local_mark(&mut self, e: &mut Entry) {
+        unsafe {
+            let layout = &reovim_shada_restore;
+            let name = e.data.mark.filename;
+            if self.get_old
+                && !maps::reovim_set_has(
+                    &raw mut self.names,
+                    (&raw const name).cast(),
+                    size_of::<Native>(),
+                    2,
+                    &raw const reovim_array_host,
+                )
+            {
+                let saved = if self.marks {
+                    reovim_xstrdup(name, &raw const reovim_allocation_host)
+                } else {
+                    e.data.mark.filename = ptr::null_mut();
+                    name
+                };
+                maps::reovim_set_put(
+                    &raw mut self.names,
+                    (&raw const saved).cast(),
+                    size_of::<Native>(),
+                    2,
+                    ptr::null_mut(),
+                    &raw const reovim_array_host,
+                );
+                tv_list_append_allocated_string(self.oldfiles, saved);
+            }
+            if !self.marks {
+                reovim_shada_free_shada_entry(e);
+                return;
+            }
+            let b = reovim_shada_find_buffer(&raw mut self.files, name);
+            if b.is_null() {
+                reovim_shada_free_shada_entry(e);
+                return;
+            }
+            let m = e.data.mark;
+            let fm = EditorMark {
+                position: position(m.position),
+                number: read(b, layout.number),
+                timestamp: e.timestamp,
+                view: empty_view(),
+                additional: e.extra,
+            };
+            if e.kind == 10 {
+                if !mark_set_local(m.name, b, fm, !self.force) {
+                    reovim_shada_free_shada_entry(e);
+                    return;
+                }
+            } else {
+                maps::reovim_set_put(
+                    &raw mut self.changed,
+                    (&raw const b).cast(),
+                    size_of::<Native>(),
+                    (size_of::<Native>() == 8) as u32,
+                    ptr::null_mut(),
+                    &raw const reovim_array_host,
+                );
+                let list = b.byte_add(layout.changes).cast::<EditorMark>();
+                let count = read::<i32>(b, layout.change_count);
+                let mut i = count;
+                while i > 0 {
+                    let old = *list.add(i as usize - 1);
+                    if old.timestamp <= e.timestamp {
+                        if reovim_shada_marks_equal(old.position, fm.position) {
+                            i = -1;
+                        }
+                        break;
+                    }
+                    i -= 1;
+                }
+                if i > 0 && count == 100 {
+                    free_fmark(*list);
+                }
+                i = reovim_shada_marklist_insert(list.cast(), size_of::<EditorMark>(), count, i);
+                if i >= 0 {
+                    list.add(i as usize).write(fm);
+                    write(b, layout.change_count, (count + 1).min(100));
+                } else {
+                    free(fm.additional);
+                }
+            }
+            free(name);
+        }
+    }
+    unsafe fn consume(&mut self, e: &mut Entry) {
+        unsafe {
+            match e.kind {
+                0 => std::process::abort(),
+                -1 => {}
+                1 => reovim_shada_free_shada_entry(e),
+                2 => search(e, self.force),
+                3 => replacement(e, self.force),
+                4 => {
+                    if let Some(h) = self.histories.get_mut(e.data.history.kind as usize) {
+                        reovim_shada_hms_insert(h, e, true);
+                    } else {
+                        reovim_shada_free_shada_entry(e);
+                    }
+                }
+                5 => register(e, self.force),
+                6 => {
+                    var_set_global(e.data.variable.name, e.data.variable.value);
+                    e.data.variable.value.kind = 0;
+                    reovim_shada_free_shada_entry(e);
+                }
+                7 | 8 => global_mark(&raw mut self.files, e, self.force),
+                9 => buffers(e),
+                10 | 11 => self.local_mark(e),
+                _ => std::process::abort(),
+            }
+        }
+    }
+    unsafe fn finish(&mut self, history: bool) {
+        unsafe {
+            if history {
+                for (idx, h) in self.histories.iter_mut().enumerate() {
+                    reovim_shada_hms_insert_whole_neovim_history(h);
+                    clr_history(idx as i32);
+                    let (mut at, mut count) = (ptr::null_mut(), ptr::null_mut());
+                    let a = hist_get_array(idx as u8, &raw mut at, &raw mut count);
+                    if !a.is_null() {
+                        reovim_shada_hms_to_he_array(h, a, at, count);
+                    }
+                    reovim_shada_hms_dealloc(h);
+                }
+            }
+            if self.changed.hash.occupied != 0 {
+                walk_windows(|w| {
+                    let h = &reovim_shada_restore;
+                    let b = read::<Native>(w, h.win_buf);
+                    if maps::reovim_set_has(
+                        &raw mut self.changed,
+                        (&raw const b).cast(),
+                        size_of::<Native>(),
+                        (size_of::<Native>() == 8) as u32,
+                        &raw const reovim_array_host,
+                    ) {
+                        write(w, h.change_index, read::<i32>(b, h.change_count));
+                    }
+                });
+            }
+            maps::reovim_set_destroy(&raw mut self.changed, &raw const reovim_array_host);
+            for i in 0..self.files.set.hash.keys as usize {
+                free(*self.files.set.keys.cast::<Native>().add(i));
+            }
+            maps::reovim_map_destroy(&raw mut self.files, &raw const reovim_array_host);
+            maps::reovim_set_destroy(&raw mut self.names, &raw const reovim_array_host);
+        }
+    }
+}
+#[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn reovim_shada_read(fp: *mut File, flags: i32) {
+    unsafe {
+        let h = &reovim_shada_restore;
+        let mut state: Restore = mem::zeroed();
+        state.oldfiles = get_vim_var_list(h.oldfiles);
+        state.force = flags & 4 != 0;
+        state.marks = flags & 2 != 0;
+        state.get_old = flags & (8 | 4) != 0
+            && (state.force || state.oldfiles.is_null() || (*state.oldfiles).len == 0);
+        let mut wanted = 0;
+        if flags & 1 != 0 {
+            wanted = (1 << 2) | (1 << 3) | (1 << 8) | (1 << 5) | (1 << 7);
+            if p_hi != 0 {
+                wanted |= 1 << 4
+            }
+            if !reovim_find_shada_parameter(i32::from(b'!')).is_null() {
+                wanted |= 1 << 6
+            }
+            if !reovim_find_shada_parameter(i32::from(b'%')).is_null()
+                && read::<i32>(read::<Native>(curwin, h.args), h.argc) == 0
+            {
+                wanted |= 1 << 9
+            }
+        }
+        if state.marks && reovim_get_shada_parameter(i32::from(b'\'')) > 0 {
+            wanted |= (1 << 10) | (1 << 11)
+        }
+        if state.get_old {
+            wanted |= 1 << 10
+        }
+        if wanted == 0 {
+            return;
+        }
+        let history = wanted & (1 << 4) != 0;
+        if history {
+            // Each merger borrows entries until all disk records have been read.
+            init_history();
+            for (idx, h) in state.histories.iter_mut().enumerate() {
+                reovim_shada_hms_init(h, idx as u8, p_hi as usize, true, true);
+            }
+        }
+        if state.get_old && (state.oldfiles.is_null() || state.force) {
+            state.oldfiles = reovim_tv_list_alloc(&raw const reovim_value_host, -1);
+            set_vim_var_list(h.oldfiles, state.oldfiles);
+        }
+        loop {
+            let mut e = MaybeUninit::uninit();
+            match reovim_shada_read_next_item(fp, e.as_mut_ptr(), wanted, 0) {
+                Status::Success => state.consume(&mut e.assume_init()),
+                Status::Malformed => continue,
+                _ => break,
+            }
+        }
+        state.finish(history);
+    }
+}

@@ -1,5 +1,12 @@
 //! ShaDa file selection, reads and MessagePack entry framing.
+mod emit;
 mod history;
+mod merge;
+mod pack;
+mod parse;
+mod restore;
+mod snapshots;
+mod write_file;
 use crate::{
     allocation::{AllocationHost, reovim_xfree, reovim_xmemdupz, reovim_xstrdup},
     decoration::ApiString,
@@ -29,7 +36,6 @@ struct Host {
     marks_read: usize,
     fullname: usize,
     missing: i32,
-    read_entries: unsafe extern "C" fn(*mut File, i32),
     message: unsafe extern "C" fn(i32) -> *const c_char,
 }
 #[repr(i32)]
@@ -49,6 +55,7 @@ enum Message {
     IntegerError,
     MissingInteger,
     InvalidInteger,
+    FailedVariable,
 }
 #[repr(i32)]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -57,6 +64,7 @@ enum Status {
     Finished,
     ReadError,
     NotShaDa,
+    Malformed,
 }
 
 unsafe extern "C" {
@@ -240,7 +248,7 @@ unsafe extern "C" fn reovim_shada_read_file(name: *const u8, flags: i32) -> i32 
         if err != 0 {
             return 0;
         }
-        (reovim_shada_io.read_entries)(fp, flags);
+        restore::reovim_shada_read(fp, flags);
         reovim_shada_close_file(fp);
         1
     }
@@ -282,7 +290,7 @@ unsafe extern "C" fn reovim_shada_read_string(data: ApiString, flags: i32) {
             let mut file = MaybeUninit::uninit();
             let fp = file.as_mut_ptr();
             file_open_buffer(fp, data.data, data.size);
-            (reovim_shada_io.read_entries)(fp, flags);
+            restore::reovim_shada_read(fp, flags);
             reovim_shada_close_file(fp);
         }
     }

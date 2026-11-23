@@ -98,25 +98,25 @@ pub(super) struct Entry {
     pub extra: Native,
 }
 #[repr(C)]
-struct Node {
-    entry: Entry,
-    next: *mut Node,
+pub(super) struct Node {
+    pub(super) entry: Entry,
+    pub(super) next: *mut Node,
     prev: *mut Node,
 }
 #[repr(C)]
-struct List {
+pub(super) struct List {
     entries: *mut Node,
-    first: *mut Node,
+    pub(super) first: *mut Node,
     last: *mut Node,
     free: *mut Node,
     unused: *mut Node,
-    limit: usize,
+    pub(super) limit: usize,
     length: usize,
     by_text: Map,
 }
 #[repr(C)]
-struct Merger {
-    list: List,
+pub(super) struct Merger {
+    pub(super) list: List,
     merging: bool,
     reading: bool,
     iter: *const c_void,
@@ -330,7 +330,11 @@ unsafe extern "C" fn reovim_shada_hist_iter(
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_shada_hms_insert(p: *mut Merger, source: *const Entry, iterate: bool) {
+pub(super) unsafe extern "C" fn reovim_shada_hms_insert(
+    p: *mut Merger,
+    source: *const Entry,
+    iterate: bool,
+) {
     unsafe {
         let e = *source;
         if iterate {
@@ -378,7 +382,7 @@ unsafe extern "C" fn reovim_shada_hms_insert(p: *mut Merger, source: *const Entr
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_shada_hms_init(
+pub(super) unsafe extern "C" fn reovim_shada_hms_init(
     p: *mut Merger,
     kind: u8,
     size: usize,
@@ -394,7 +398,7 @@ unsafe extern "C" fn reovim_shada_hms_init(
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_shada_hms_insert_whole_neovim_history(p: *mut Merger) {
+pub(super) unsafe extern "C" fn reovim_shada_hms_insert_whole_neovim_history(p: *mut Merger) {
     unsafe {
         while (*p).last.kind != 0 {
             reovim_shada_hms_insert(p, &raw const (*p).last, false);
@@ -407,7 +411,7 @@ unsafe extern "C" fn reovim_shada_hms_insert_whole_neovim_history(p: *mut Merger
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_shada_hms_to_he_array(
+pub(super) unsafe extern "C" fn reovim_shada_hms_to_he_array(
     p: *const Merger,
     out: *mut HistoryEntry,
     idx: *mut i32,
@@ -434,11 +438,11 @@ unsafe extern "C" fn reovim_shada_hms_to_he_array(
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_shada_hms_dealloc(p: *mut Merger) {
+pub(super) unsafe extern "C" fn reovim_shada_hms_dealloc(p: *mut Merger) {
     unsafe { reovim_shada_hmll_dealloc(&raw mut (*p).list) }
 }
 #[unsafe(no_mangle)]
-extern "C" fn reovim_shada_hist_type2char(kind: i32) -> i32 {
+pub(super) extern "C" fn reovim_shada_hist_type2char(kind: i32) -> i32 {
     i32::from(
         *b":/=@>"
             .get(kind as usize)
