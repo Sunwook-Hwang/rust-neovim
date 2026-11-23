@@ -43,6 +43,7 @@ unsafe extern "C" {
     static nvim_testing: bool;
     static p_ttimeout: i32;
     static p_ttm: i64;
+    #[allow(clashing_extern_declarations)]
     fn uv_write(
         req: *mut c_void,
         handle: *mut c_void,

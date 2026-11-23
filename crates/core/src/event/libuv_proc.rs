@@ -1,4 +1,6 @@
 //! Backend stdio/spawn and close/exit callbacks are direct Rust process paths.
+#[path = "libuv_proc_retired.rs"]
+pub(crate) mod retired;
 pub(crate) use super::libuv_proc_host::native_host;
 use super::{
     libuv_proc_host::{self, Host},

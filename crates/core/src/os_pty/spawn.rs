@@ -11,35 +11,35 @@ use crate::{
 use core::{ffi::c_void, ptr};
 
 #[repr(C)]
-struct Config {
-    defaults: *mut c_void,
-    state_cb: usize,
-    flag_width: usize,
-    flag_offsets: [usize; 4],
-    cc: usize,
-    initial: [u64; 4],
-    extra: [u64; 4],
-    cc_index: [i32; 15],
-    disabled: i32,
-    reset_signals: [i32; 6],
-    wait_flags: i32,
-    getfl: i32,
-    setfl: i32,
-    nonblock: i32,
-    getfd: i32,
-    setfd: i32,
-    cloexec: i32,
-    error_number: unsafe extern "C" fn() -> *mut i32,
-    reset_signal: unsafe extern "C" fn(i32),
-    speeds: unsafe extern "C" fn(*mut c_void, u32),
-    fork_pty: unsafe extern "C" fn(*mut i32, *mut c_void, *mut c_void) -> i32,
-    environment: unsafe extern "C" fn() -> *mut *mut c_void,
-    wstopped: unsafe extern "C" fn(i32) -> i32,
-    wcontinued: unsafe extern "C" fn(i32) -> i32,
-    wexited: unsafe extern "C" fn(i32) -> i32,
-    wexitstatus: unsafe extern "C" fn(i32) -> i32,
-    wsignaled: unsafe extern "C" fn(i32) -> i32,
-    wtermsig: unsafe extern "C" fn(i32) -> i32,
+pub(super) struct Config {
+    pub(super) defaults: *mut c_void,
+    pub(super) state_cb: usize,
+    pub(super) flag_width: usize,
+    pub(super) flag_offsets: [usize; 4],
+    pub(super) cc: usize,
+    pub(super) initial: [u64; 4],
+    pub(super) extra: [u64; 4],
+    pub(super) cc_index: [i32; 15],
+    pub(super) disabled: i32,
+    pub(super) reset_signals: [i32; 6],
+    pub(super) wait_flags: i32,
+    pub(super) getfl: i32,
+    pub(super) setfl: i32,
+    pub(super) nonblock: i32,
+    pub(super) getfd: i32,
+    pub(super) setfd: i32,
+    pub(super) cloexec: i32,
+    pub(super) error_number: unsafe extern "C" fn() -> *mut i32,
+    pub(super) reset_signal: unsafe extern "C" fn(i32),
+    pub(super) speeds: unsafe extern "C" fn(*mut c_void, u32),
+    pub(super) fork_pty: unsafe extern "C" fn(*mut i32, *mut c_void, *mut c_void) -> i32,
+    pub(super) environment: unsafe extern "C" fn() -> *mut *mut c_void,
+    pub(super) wstopped: unsafe extern "C" fn(i32) -> i32,
+    pub(super) wcontinued: unsafe extern "C" fn(i32) -> i32,
+    pub(super) wexited: unsafe extern "C" fn(i32) -> i32,
+    pub(super) wexitstatus: unsafe extern "C" fn(i32) -> i32,
+    pub(super) wsignaled: unsafe extern "C" fn(i32) -> i32,
+    pub(super) wtermsig: unsafe extern "C" fn(i32) -> i32,
 }
 unsafe extern "C" {
     static reovim_unix_pty_spawn: Config;
@@ -232,7 +232,7 @@ unsafe fn attach_master(p: *mut c_void, fd: i32) -> Result<(), i32> {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
+pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: *mut c_void) -> i32 {
     unsafe {
         let c = &reovim_unix_pty;
         let h = &reovim_unix_pty_spawn;

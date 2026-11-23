@@ -3,3 +3,5 @@
 mod args;
 mod close;
 mod process;
+#[cfg(windows)]
+mod retired;

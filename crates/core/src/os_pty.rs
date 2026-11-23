@@ -7,15 +7,15 @@ use crate::event::{
 use core::ffi::{c_ulong, c_void};
 
 #[repr(C)]
-struct Config {
-    size: usize,
-    fd: usize,
-    width: usize,
-    height: usize,
-    winsize: usize,
-    set_winsize: c_ulong,
-    cont: i32,
-    interrupted: i32,
+pub(super) struct Config {
+    pub(super) size: usize,
+    pub(super) fd: usize,
+    pub(super) width: usize,
+    pub(super) height: usize,
+    pub(super) winsize: usize,
+    pub(super) set_winsize: c_ulong,
+    pub(super) cont: i32,
+    pub(super) interrupted: i32,
 }
 unsafe extern "C" {
     static reovim_unix_pty: Config;
@@ -26,7 +26,11 @@ unsafe extern "C" {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_pty_proc_init(p: *mut c_void, loop_: *mut c_void, data: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_pty_proc_init(
+    p: *mut c_void,
+    loop_: *mut c_void,
+    data: *mut c_void,
+) {
     unsafe {
         let c = &reovim_unix_pty;
         let proc = proc_host::native_host();
@@ -37,11 +41,11 @@ unsafe extern "C" fn reovim_pty_proc_init(p: *mut c_void, loop_: *mut c_void, da
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_pty_proc_tty_name(p: *mut c_void) -> *const u8 {
+pub(super) unsafe extern "C" fn reovim_pty_proc_tty_name(p: *mut c_void) -> *const u8 {
     unsafe { ptsname(read(p, reovim_unix_pty.fd)) }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_pty_proc_resize(p: *mut c_void, width: u16, height: u16) {
+pub(super) unsafe extern "C" fn reovim_pty_proc_resize(p: *mut c_void, width: u16, height: u16) {
     unsafe {
         let c = &reovim_unix_pty;
         write(p, c.winsize, [height, width, 0, 0]);
@@ -49,13 +53,13 @@ unsafe extern "C" fn reovim_pty_proc_resize(p: *mut c_void, width: u16, height: 
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_pty_proc_resume(p: *mut c_void) {
+pub(super) unsafe extern "C" fn reovim_pty_proc_resume(p: *mut c_void) {
     unsafe {
         killpg(read(p, proc_host::native_host().pid), reovim_unix_pty.cont);
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_pty_proc_flush_master(_p: *mut c_void) {
+pub(super) unsafe extern "C" fn reovim_pty_proc_flush_master(_p: *mut c_void) {
     #[cfg(target_os = "linux")]
     unsafe {
         #[repr(C)]
@@ -80,7 +84,7 @@ unsafe extern "C" fn reovim_pty_proc_flush_master(_p: *mut c_void) {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_pty_proc_close_master(p: *mut c_void) {
+pub(super) unsafe extern "C" fn reovim_pty_proc_close_master(p: *mut c_void) {
     unsafe {
         let offset = reovim_unix_pty.fd;
         let fd: i32 = read(p, offset);
@@ -91,7 +95,7 @@ unsafe extern "C" fn reovim_pty_proc_close_master(p: *mut c_void) {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_pty_proc_close(p: *mut c_void) {
+pub(super) unsafe extern "C" fn reovim_pty_proc_close(p: *mut c_void) {
     unsafe {
         reovim_pty_proc_close_master(p);
         if let Some(cb) = read::<Option<unsafe extern "C" fn(*mut c_void)>>(
@@ -103,7 +107,7 @@ unsafe extern "C" fn reovim_pty_proc_close(p: *mut c_void) {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_pty_proc_teardown(loop_: *mut c_void) {
+pub(super) unsafe extern "C" fn reovim_pty_proc_teardown(loop_: *mut c_void) {
     unsafe {
         let h = runtime::native_host();
         runtime::uv_signal_stop(loop_.byte_add(h.children_watcher));
@@ -111,4 +115,6 @@ unsafe extern "C" fn reovim_pty_proc_teardown(loop_: *mut c_void) {
 }
 
 mod fallback;
+#[cfg(unix)]
+mod retired;
 mod spawn;

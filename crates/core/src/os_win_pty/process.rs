@@ -19,19 +19,19 @@ use core::{
     ptr,
 };
 
-type Handle = *mut c_void;
+pub(super) type Handle = *mut c_void;
 #[repr(C)]
-struct Layout {
-    size: usize,
-    width: usize,
-    height: usize,
-    conpty: usize,
-    finish_wait: usize,
-    process: usize,
-    connect_size: usize,
-    connect_handle: usize,
-    uv_once: i32,
-    unavailable: i32,
+pub(super) struct Layout {
+    pub(super) size: usize,
+    pub(super) width: usize,
+    pub(super) height: usize,
+    pub(super) conpty: usize,
+    pub(super) finish_wait: usize,
+    pub(super) process: usize,
+    pub(super) connect_size: usize,
+    pub(super) connect_handle: usize,
+    pub(super) uv_once: i32,
+    pub(super) unavailable: i32,
 }
 unsafe extern "C" {
     static reovim_win_pty: Layout;
@@ -284,7 +284,7 @@ unsafe fn spawn(p: Handle, s: &mut Startup) -> Result<(), (Option<&'static CStr>
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_pty_proc_spawn(p: Handle) -> i32 {
+pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: Handle) -> i32 {
     unsafe {
         let l = &reovim_win_pty;
         let ph = proc_host::native_host();
@@ -338,25 +338,25 @@ unsafe extern "C" fn reovim_pty_proc_spawn(p: Handle) -> i32 {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_pty_proc_tty_name(_p: Handle) -> *const u8 {
+pub(super) unsafe extern "C" fn reovim_pty_proc_tty_name(_p: Handle) -> *const u8 {
     c"?".as_ptr().cast()
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_pty_proc_resize(p: Handle, w: u16, h: u16) {
+pub(super) unsafe extern "C" fn reovim_pty_proc_resize(p: Handle, w: u16, h: u16) {
     unsafe {
         reovim_os_conpty_set_size(read(p, reovim_win_pty.conpty), w, h);
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_pty_proc_resume(_p: Handle) {}
+pub(super) unsafe extern "C" fn reovim_pty_proc_resume(_p: Handle) {}
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_pty_proc_flush_master(_p: Handle) {}
+pub(super) unsafe extern "C" fn reovim_pty_proc_flush_master(_p: Handle) {}
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_pty_proc_close_master(_p: Handle) {}
+pub(super) unsafe extern "C" fn reovim_pty_proc_close_master(_p: Handle) {}
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_pty_proc_teardown(_loop: Handle) {}
+pub(super) unsafe extern "C" fn reovim_pty_proc_teardown(_loop: Handle) {}
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_pty_proc_close(p: Handle) {
+pub(super) unsafe extern "C" fn reovim_pty_proc_close(p: Handle) {
     unsafe {
         let l = &reovim_win_pty;
         let ph = proc_host::native_host();
