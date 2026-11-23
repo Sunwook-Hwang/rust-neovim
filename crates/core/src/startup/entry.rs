@@ -69,7 +69,6 @@ unsafe extern "C" {
     fn update_topline(window: Window);
     fn check_scrollbind(lines: i32, cols: i32);
     fn eval_has_provider(name: *const c_char, fast: bool) -> bool;
-    fn nlua_exec_file(path: *const c_char) -> bool;
     fn getout(code: i32) -> !;
     fn os_exit(code: i32) -> !;
     fn exit(code: i32) -> !;
@@ -77,6 +76,7 @@ unsafe extern "C" {
 }
 
 unsafe extern "C-unwind" {
+    fn nlua_exec_file(path: *const c_char) -> bool;
     fn screenclear();
     fn msg_putchar(c: i32);
 }

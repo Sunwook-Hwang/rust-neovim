@@ -57,9 +57,9 @@ struct Layout {
     source_pre: i32,
     source_post: i32,
     sequence: *mut i32,
-    range_is_lua: unsafe extern "C" fn(*const c_void) -> bool,
-    message: unsafe extern "C" fn(i32, *const u8),
-    time_message: unsafe extern "C" fn(*const u8, *mut u64),
+    range_is_lua: unsafe extern "C-unwind" fn(*const c_void) -> bool,
+    message: unsafe extern "C-unwind" fn(i32, *const u8),
+    time_message: unsafe extern "C-unwind" fn(*const u8, *mut u64),
     check_stack: unsafe extern "C" fn(i32),
 }
 
@@ -80,13 +80,6 @@ unsafe extern "C" {
 
     fn expand_env_save(name: *mut u8) -> *mut u8;
     fn has_autocmd(event: i32, name: *mut u8, buffer: *mut c_void) -> bool;
-    fn apply_autocmds(
-        event: i32,
-        name: *const core::ffi::c_char,
-        io: *const core::ffi::c_char,
-        force: bool,
-        buf: *mut c_void,
-    ) -> bool;
     fn aborting() -> bool;
     fn vimrc_found(name: *mut u8, env: *const u8);
     fn verbose_enter();
@@ -103,14 +96,21 @@ unsafe extern "C" {
     fn profile_start() -> u64;
     fn profile_end(start: u64) -> u64;
     fn profile_sub_wait(wait: u64, total: u64) -> u64;
-    fn nlua_exec_ga(lines: *mut GArray, name: *mut u8);
-    fn nlua_exec_file(name: *const core::ffi::c_char) -> bool;
     fn convert_setup(conv: *mut Conversion, from: *const u8, to: *const u8) -> i32;
     fn string_convert(conv: *const Conversion, text: *mut u8, len: *mut usize) -> *mut u8;
-    fn do_cmdline(line: *mut u8, get: Getter, cookie: *mut c_void, flags: i32) -> i32;
     fn fclose(file: *mut c_void) -> i32;
 }
 unsafe extern "C-unwind" {
+    fn apply_autocmds(
+        event: i32,
+        name: *const core::ffi::c_char,
+        io: *const core::ffi::c_char,
+        force: bool,
+        buf: *mut c_void,
+    ) -> bool;
+    fn nlua_exec_ga(lines: *mut GArray, name: *mut u8);
+    fn nlua_exec_file(name: *const core::ffi::c_char) -> bool;
+    fn do_cmdline(line: *mut u8, get: Getter, cookie: *mut c_void, flags: i32) -> i32;
     fn getsourceline(c: i32, cookie: *mut c_void, indent: i32, concat: bool) -> *mut u8;
 }
 
@@ -180,23 +180,24 @@ unsafe fn buffer_is_lua() -> bool {
         let h = &reovim_source_engine;
         let ft = load::<*const u8>(curbuf, h.ft);
         let name = load::<*const u8>(curbuf, h.fname);
-        CStr::from_ptr(ft.cast()) == c"lua"
+        (!ft.is_null() && CStr::from_ptr(ft.cast()) == c"lua")
             || (!name.is_null() && native_paths().path_with_extension(name, c"lua".as_ptr().cast()))
     }
 }
 
-unsafe fn source_vim(cookie: &mut Cookie) -> *mut u8 {
+unsafe fn source_vim(cookie: *mut Cookie) -> *mut u8 {
     unsafe {
-        let raw = ptr::from_mut(cookie).cast();
+        let raw = cookie.cast();
         let mut line = super::reader::reovim_getsourceline(0, raw, 0, true);
         if !line.is_null()
             && CStr::from_ptr(line.cast())
                 .to_bytes()
                 .starts_with(&[0xef, 0xbb, 0xbf])
         {
-            convert_setup(&mut cookie.conversion, c"utf-8".as_ptr().cast(), p_enc);
+            let conversion = &raw mut (*cookie).conversion;
+            convert_setup(conversion, c"utf-8".as_ptr().cast(), p_enc);
             let text = line.add(3);
-            let converted = string_convert(&cookie.conversion, text, ptr::null_mut());
+            let converted = string_convert(conversion.cast_const(), text, ptr::null_mut());
             let replacement = if converted.is_null() {
                 duplicate(text)
             } else {
@@ -226,7 +227,7 @@ unsafe fn alternate_rc(name: *mut u8) -> bool {
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn reovim_do_source_ext(
+pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
     fname: *mut u8,
     check_other: bool,
     is_vimrc: i32,
@@ -368,7 +369,7 @@ pub(crate) unsafe extern "C" fn reovim_do_source_ext(
         } else if !item.is_null() && load::<bool>(item, h.lua) {
             nlua_exec_file(name.cast());
         } else {
-            firstline = source_vim(&mut cookie);
+            firstline = source_vim(&raw mut cookie);
         }
 
         if profiling && !item.is_null() {

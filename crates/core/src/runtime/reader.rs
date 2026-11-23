@@ -25,7 +25,7 @@ struct Reader {
     format: usize,
     error: usize,
     read: unsafe extern "C" fn(*mut c_void, *mut u8, i32) -> i32,
-    warn_separator: unsafe extern "C" fn(),
+    warn_separator: unsafe extern "C-unwind" fn(),
 }
 
 unsafe extern "C" {
@@ -36,9 +36,12 @@ unsafe extern "C" {
     static mut do_profiling: i32;
     static mut p_cpo: *mut u8;
     fn dbg_find_breakpoint(file: bool, name: *mut u8, after: i32) -> i32;
-    fn dbg_breakpoint(name: *mut u8, line: i32);
     fn script_line_start();
     fn script_line_end();
+}
+
+unsafe extern "C-unwind" {
+    fn dbg_breakpoint(name: *mut u8, line: i32);
 }
 
 fn byte_array(growsize: i32) -> GArray {
@@ -62,7 +65,7 @@ unsafe fn source_line() -> *mut i32 {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_get_one_sourceline(
+unsafe extern "C-unwind" fn reovim_get_one_sourceline(
     cookie: *mut c_void,
     reader: *const Reader,
 ) -> *mut u8 {

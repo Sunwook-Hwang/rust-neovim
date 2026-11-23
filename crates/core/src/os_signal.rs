@@ -45,6 +45,8 @@ unsafe extern "C" {
     fn set_vim_var_nr(idx: i32, val: i64);
     fn autowrite_all();
     fn preserve_exit(msg: *const c_char) -> !;
+}
+unsafe extern "C-unwind" {
     fn apply_autocmds(
         event: i32,
         fname: *const c_char,

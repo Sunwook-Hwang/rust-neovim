@@ -88,13 +88,6 @@ unsafe extern "C" {
     fn parse_shape_opt(kind: i32) -> *const u8;
     fn may_trigger_modechanged();
     fn may_trigger_win_scrolled_resized();
-    fn apply_autocmds(
-        event: i32,
-        name: *const core::ffi::c_char,
-        io: *const core::ffi::c_char,
-        force: bool,
-        buf: Terminal,
-    ) -> bool;
     fn has_event(ev: i32) -> bool;
     fn state_enter(s: *mut VimState);
     fn state_handle_k_event();
@@ -107,6 +100,15 @@ unsafe extern "C" {
     fn merge_modifiers(k: i32, m: *mut i32) -> i32;
     fn paste_repeat(n: i32);
     fn map_execute_lua(repeat: bool, discard: bool) -> bool;
+}
+unsafe extern "C-unwind" {
+    fn apply_autocmds(
+        event: i32,
+        name: *const core::ffi::c_char,
+        io: *const core::ffi::c_char,
+        force: bool,
+        buf: Terminal,
+    ) -> bool;
 }
 
 unsafe fn redraw_options(s: &Mode, win: Terminal) {

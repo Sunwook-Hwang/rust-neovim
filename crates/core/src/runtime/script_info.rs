@@ -43,9 +43,9 @@ unsafe extern "C" {
     static reovim_message_core_host: MessageHost;
     static reovim_regex_host: RegexHost;
     static reovim_regex_boundary_host: BoundaryHost;
-    static p_ic: i32;
-    static got_int: bool;
-    static msg_col: i32;
+    static mut p_ic: i32;
+    static mut got_int: bool;
+    static mut msg_col: i32;
     static hash_removed: u8;
     fn func_tbl_get() -> *mut HashTable;
     fn line_breakcheck();

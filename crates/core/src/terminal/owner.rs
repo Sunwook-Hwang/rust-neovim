@@ -91,13 +91,6 @@ unsafe extern "C" {
     fn set_option_value(idx: i32, v: OptionValue, scope: i32) -> *const u8;
     fn aucmd_prepbuf(save: Terminal, buf: Terminal);
     fn aucmd_restbuf(save: Terminal);
-    fn apply_autocmds(
-        event: i32,
-        name: *const core::ffi::c_char,
-        io: *const core::ffi::c_char,
-        force: bool,
-        buf: Terminal,
-    ) -> bool;
     fn apply_autocmds_group(
         event: i32,
         name: *const u8,
@@ -120,6 +113,15 @@ unsafe extern "C" {
     fn tv_dict_set_keys_readonly(dict: Terminal);
     fn ml_delete_buf(buf: Terminal, line: i32, message: bool) -> i32;
     fn deleted_lines_buf(buf: Terminal, line: i32, count: i32);
+}
+unsafe extern "C-unwind" {
+    fn apply_autocmds(
+        event: i32,
+        name: *const core::ffi::c_char,
+        io: *const core::ffi::c_char,
+        force: bool,
+        buf: Terminal,
+    ) -> bool;
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_terminal_alloc(
