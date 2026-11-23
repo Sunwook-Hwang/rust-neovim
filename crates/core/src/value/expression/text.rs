@@ -1408,16 +1408,26 @@ text!(parse_isopt, (e, option: *const u8, buffer: *mut c_void, check_only: bool)
                     end = c;
                 }
             }
+            let option_kind = if option == (e.options)(0) {
+                0
+            } else if option == (e.options)(1) {
+                1
+            } else if option == (e.options)(2) {
+                2
+            } else {
+                3
+            };
+            let keyword = if option_kind == 3 { (e.buffer_table)(buffer) } else { ptr::null_mut() };
             while c <= end {
                 if !alpha || (e.islower)(c) || (e.isupper)(c) {
                     let slot = e.chartab.add(c as usize);
-                    if option == (e.options)(0) {
+                    if option_kind == 0 {
                         if exclude {
                             *slot &= !32;
                         } else {
                             *slot |= 32;
                         }
-                    } else if option == (e.options)(1) {
+                    } else if option_kind == 1 {
                         if !(32..=126).contains(&c) {
                             *slot = (*slot & !7)
                                 + if exclude {
@@ -1431,14 +1441,14 @@ text!(parse_isopt, (e, option: *const u8, buffer: *mut c_void, check_only: bool)
                                 *slot |= 16;
                             }
                         }
-                    } else if option == (e.options)(2) {
+                    } else if option_kind == 2 {
                         if exclude {
                             *slot &= !64;
                         } else {
                             *slot |= 64;
                         }
                     } else {
-                        let table = (e.buffer_table)(buffer).add((c as usize) >> 6);
+                        let table = keyword.add((c as usize) >> 6);
                         let bit = 1u64 << (c & 63);
                         if exclude {
                             *table &= !bit;
