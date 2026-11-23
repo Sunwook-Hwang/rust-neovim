@@ -3,7 +3,7 @@ mod access;
 pub(crate) use access::reovim_os_setenv;
 mod expand;
 mod home;
-pub(crate) use home::reovim_home_replace_save;
+pub(crate) use home::{reovim_home_replace, reovim_home_replace_save};
 mod identity;
 mod locale;
 mod runtime;

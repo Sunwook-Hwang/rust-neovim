@@ -18,18 +18,18 @@ use core::{
     ptr,
 };
 #[repr(C)]
-struct Layout {
-    line: usize,
-    finished: usize,
-    from_buffer: usize,
-    buf_line: usize,
-    lines: usize,
-    breakpoint: usize,
-    tick: usize,
+pub(super) struct Layout {
+    pub(super) line: usize,
+    pub(super) finished: usize,
+    pub(super) from_buffer: usize,
+    pub(super) buf_line: usize,
+    pub(super) lines: usize,
+    pub(super) breakpoint: usize,
+    pub(super) tick: usize,
     level: usize,
 }
 unsafe extern "C" {
-    static reovim_runtime_cookie: Layout;
+    pub(super) static reovim_runtime_cookie: Layout;
     static reovim_ex_line_host: LineHost;
 }
 unsafe extern "C-unwind" {
@@ -90,7 +90,7 @@ pub(crate) unsafe extern "C" fn reovim_source_finished(
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_concat_continued_line(
+pub(super) unsafe extern "C" fn reovim_concat_continued_line(
     arr: *mut GArray,
     initial: i32,
     p: *const u8,
@@ -114,7 +114,7 @@ unsafe extern "C" fn reovim_concat_continued_line(
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_do_source_str_init(cookie: *mut c_void, text: *const u8) {
+pub(super) unsafe extern "C" fn reovim_do_source_str_init(cookie: *mut c_void, text: *const u8) {
     unsafe {
         let h = &reovim_runtime_cookie;
         let arr = field::<GArray>(cookie, h.lines);

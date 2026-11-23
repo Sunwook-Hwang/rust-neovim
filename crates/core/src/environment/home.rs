@@ -172,7 +172,7 @@ unsafe extern "C" fn reovim_free_homedir() {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_home_replace(
+pub(crate) unsafe extern "C" fn reovim_home_replace(
     help: bool,
     mut src: *const u8,
     dst: *mut u8,

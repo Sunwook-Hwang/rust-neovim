@@ -29,16 +29,19 @@ unsafe extern "C" {
     fn slash_adjust(name: *mut u8);
 }
 
-unsafe fn script(id: i32) -> *mut c_void {
+pub(super) unsafe fn script(id: i32) -> *mut c_void {
     unsafe { *script_items.data.cast::<*mut c_void>().add(id as usize - 1) }
 }
 
-unsafe fn name(id: i32) -> *mut u8 {
+pub(super) unsafe fn name(id: i32) -> *mut u8 {
     unsafe { load(script(id), reovim_runtime_stack_fields.script_name) }
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_new_script_item(filename: *mut u8, sid_out: *mut i32) -> *mut c_void {
+pub(super) unsafe extern "C" fn reovim_new_script_item(
+    filename: *mut u8,
+    sid_out: *mut i32,
+) -> *mut c_void {
     static mut LAST_ID: i32 = 0;
     unsafe {
         LAST_ID += 1;
@@ -70,7 +73,7 @@ unsafe extern "C" fn reovim_new_script_item(filename: *mut u8, sid_out: *mut i32
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_script_is_lua(id: i32) -> bool {
+pub(super) unsafe extern "C" fn reovim_script_is_lua(id: i32) -> bool {
     unsafe {
         id == -8
             || ((1..=script_items.len).contains(&id)
@@ -79,7 +82,7 @@ unsafe extern "C" fn reovim_script_is_lua(id: i32) -> bool {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_find_script_by_name(filename: *const u8) -> i32 {
+pub(super) unsafe extern "C" fn reovim_find_script_by_name(filename: *const u8) -> i32 {
     unsafe {
         (1..=script_items.len)
             .rev()

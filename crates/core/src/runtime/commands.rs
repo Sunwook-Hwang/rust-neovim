@@ -29,15 +29,6 @@ struct Commands {
     read_mode: *const u8,
     open_stream: unsafe extern "C" fn(i32, *const u8) -> *mut c_void,
     add_modifiers: unsafe extern "C" fn(*mut u8, *const c_void, *mut bool) -> usize,
-    source: unsafe extern "C-unwind" fn(
-        *mut u8,
-        bool,
-        i32,
-        *mut i32,
-        *const Exarg,
-        bool,
-        *const u8,
-    ) -> i32,
     error: unsafe extern "C-unwind" fn(i32, *const u8),
 }
 
@@ -62,7 +53,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_do_source(
     sid: *mut i32,
 ) -> i32 {
     unsafe {
-        (reovim_runtime_commands.source)(
+        super::engine::reovim_do_source_ext(
             name,
             check_other,
             vimrc,
@@ -77,12 +68,12 @@ pub(super) unsafe extern "C-unwind" fn reovim_do_source(
 #[unsafe(no_mangle)]
 unsafe extern "C-unwind" fn reovim_cmd_source_buffer(e: *const Exarg, lua: bool) {
     unsafe {
-        (reovim_runtime_commands.source)(
+        super::engine::reovim_do_source_ext(
             ptr::null_mut(),
             false,
             0,
             ptr::null_mut(),
-            e,
+            e.cast(),
             lua,
             ptr::null(),
         );
@@ -108,7 +99,15 @@ unsafe extern "C-unwind" fn reovim_do_source_str(text: *const u8, mut name: *mut
             );
             name = buffer.as_mut_ptr();
         }
-        (reovim_runtime_commands.source)(name, false, 0, ptr::null_mut(), ptr::null(), false, text)
+        super::engine::reovim_do_source_ext(
+            name,
+            false,
+            0,
+            ptr::null_mut(),
+            ptr::null(),
+            false,
+            text,
+        )
     }
 }
 
@@ -163,7 +162,7 @@ unsafe extern "C-unwind" fn reovim_ex_options() {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_fopen_noinh_readbin(filename: *const u8) -> *mut c_void {
+pub(super) unsafe extern "C" fn reovim_fopen_noinh_readbin(filename: *const u8) -> *mut c_void {
     unsafe {
         let h = &reovim_runtime_commands;
         let fd = crate::filesystem::reovim_os_open(filename, h.open_flags, 0);
@@ -176,7 +175,7 @@ unsafe extern "C" fn reovim_fopen_noinh_readbin(filename: *const u8) -> *mut c_v
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_do_source_buffer_init(
+pub(super) unsafe extern "C-unwind" fn reovim_do_source_buffer_init(
     cookie: *mut c_void,
     e: *const Exarg,
     lua: bool,
