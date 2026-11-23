@@ -251,11 +251,13 @@ pub unsafe extern "C" fn reovim_ml_deleted_len(
                 prefix += 1;
             }
             len = prefix;
-        } else {
-            let maximum = string_len(text) as isize;
-            if len == -1 || len > maximum {
-                len = maximum;
+        } else if len >= 0 {
+            unsafe extern "C" {
+                fn strnlen(text: *const core::ffi::c_char, bound: usize) -> usize;
             }
+            len = strnlen(text.cast(), len as usize) as isize;
+        } else if len == -1 {
+            len = string_len(text) as isize;
         }
         let bytes = (len as usize).wrapping_add(1);
         *field::<usize>(b, h.deleted_bytes) =
