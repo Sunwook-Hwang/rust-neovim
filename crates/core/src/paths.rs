@@ -359,11 +359,10 @@ pub unsafe extern "C" fn reovim_path_shorten_dir(
         let (mut skip, mut kept) = (false, 0);
         loop {
             if src >= last {
-                *dst = *src;
-                dst = dst.add(1);
-                if *src == 0 {
-                    break;
+                if dst != src {
+                    ptr::copy(src, dst, length(src) + 1);
                 }
+                return;
             } else if separator(i32::from(*src as std::ffi::c_char), flags, false) {
                 *dst = *src;
                 dst = dst.add(1);
