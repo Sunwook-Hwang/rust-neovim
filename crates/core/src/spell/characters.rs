@@ -421,13 +421,20 @@ unsafe fn all_cap(h: &CharacterHost, word: *const u8, output: *mut u8) {
 }
 unsafe fn nofold_length(h: &CharacterHost, folded: *mut u8, len: i32, word: *mut u8) -> i32 {
     unsafe {
-        let mut count = 0;
+        let end = folded.offset(len as isize);
         let mut p = folded;
-        while p < folded.offset(len as isize) {
+        let mut original = word;
+        while p < end && *p != 0 && (*p).is_ascii() && (*p.add(1)).is_ascii()
+            && *original != 0 && (*original).is_ascii() && (*original.add(1)).is_ascii() {
+            p = p.add(1);
+            original = original.add(1);
+        }
+        let mut count = 0;
+        while p < end {
             count += 1;
             p = advance(h, p).cast_mut();
         }
-        p = word;
+        p = original;
         while count > 0 {
             count -= 1;
             p = advance(h, p).cast_mut();
