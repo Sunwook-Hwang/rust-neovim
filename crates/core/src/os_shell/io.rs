@@ -10,14 +10,13 @@ use crate::{
 use core::{ffi::c_void, ptr};
 
 #[repr(C)]
-struct Fields {
+struct UndoApplyOffsets {
+    _replay: *const c_void,
     op_start: usize,
     op_end: usize,
-    binary: usize,
-    no_eol: usize,
 }
 unsafe extern "C" {
-    static reovim_shell_io: Fields;
+    static reovim_storage_undo_apply_host: UndoApplyOffsets;
     static reovim_window_host: window::WindowHost;
     static reovim_memline_host: memline::Host;
     static reovim_ui_host: UiHost;
@@ -26,7 +25,6 @@ unsafe extern "C" {
     fn msg_schedule_semsg(fmt: *const u8, ...);
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_system_data_cb(
     buf: *const u8,
     count: usize,
@@ -52,16 +50,15 @@ pub(super) unsafe extern "C" fn reovim_system_data_cb(
         count
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_read_input(out: *mut NativeVec<u8>) {
     unsafe {
         let win = &reovim_window_host;
         let buf = *win.current_buf;
-        let f = &reovim_shell_io;
+        let undo = &reovim_storage_undo_apply_host;
         window::reovim_read_buffer_into(
             buf,
-            buf.byte_add(f.op_start).cast::<i32>().read(),
-            buf.byte_add(f.op_end).cast::<i32>().read(),
+            buf.byte_add(undo.op_start).cast::<i32>().read(),
+            buf.byte_add(undo.op_end).cast::<i32>().read(),
             out.cast(),
             win,
         );
@@ -82,7 +79,6 @@ unsafe fn append(data: *mut u8, len: i32) {
         memline::reovim_ml_append_current(before, data, len, 0, &raw const reovim_memline_host);
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_write_output(
     data: *mut u8,
     size: usize,
@@ -92,13 +88,13 @@ pub(super) unsafe extern "C" fn reovim_write_output(
         if data.is_null() {
             return 0;
         }
-        let current = reovim_window_host.current_buf;
-        let f = &reovim_shell_io;
+        let win = &reovim_window_host;
+        let current = win.current_buf;
         let mut start = 0;
         let mut at = 0;
         while at < size {
             let c = *data.add(at);
-            let cr = c == b'\r' && (*current).byte_add(f.binary).cast::<i32>().read() == 0;
+            let cr = c == b'\r' && (*current).byte_add(win.buffer_binary).cast::<i32>().read() == 0;
             if cr || c == b'\n' {
                 let skip = if cr && at + 1 < size && *data.add(at + 1) == b'\n' {
                     2
@@ -124,13 +120,15 @@ pub(super) unsafe extern "C" fn reovim_write_output(
             } else {
                 0
             };
-            (*current).byte_add(f.no_eol).cast::<i32>().write(lnum);
+            (*current)
+                .byte_add(win.buffer_noeol_line)
+                .cast::<i32>()
+                .write(lnum);
         }
         reovim_ui_flush(&raw const reovim_ui_host);
         start
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shell_write_cb(
     stream: *mut c_void,
     status: i32,

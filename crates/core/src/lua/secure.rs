@@ -13,6 +13,8 @@ pub struct SecureHost {
     trust_error: *const u8,
 }
 unsafe extern "C-unwind" {
+    static reovim_value_host: value::ValueHost;
+    static reovim_lua_runtime_host: executor::RuntimeHost;
     fn lua_getfield(state: *mut State, index: i32, key: *const u8);
     fn lua_settable(state: *mut State, index: i32);
 }
@@ -25,7 +27,6 @@ unsafe fn secure_function(state: *mut State, name: *const u8) {
 }
 /// # Safety
 /// Path and host are borrowed Native storage; Lua state belongs to this thread.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_lua_read_secure(
     path: *const u8,
     host: *const SecureHost,
@@ -58,7 +59,6 @@ pub unsafe extern "C-unwind" fn reovim_lua_read_secure(
 }
 /// # Safety
 /// Action/path are borrowed C strings; Lua stack cleanup follows protected calls.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_lua_trust(
     action: *const u8,
     path: *const u8,
@@ -113,7 +113,6 @@ pub unsafe extern "C-unwind" fn reovim_lua_trust(
 }
 /// # Safety
 /// ExCommand layout and Native allocator match the command host ABI.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_lua_ex_trust(
     command: *mut ExCommand,
     host: *const SecureHost,
@@ -160,3 +159,47 @@ crate::foundations::layout!(
         trust_error
     }
 );
+
+unsafe extern "C-unwind" fn secure_translate(text: *const u8) -> *const u8 {
+    unsafe { crate::os_shell::reovim_text_gettext(text) }
+}
+
+unsafe extern "C-unwind" fn secure_error(format: *const u8, text: *const u8) {
+    unsafe {
+        crate::message::semsg_fmt(format, &[crate::message::FormatArg::Str(text)]);
+    }
+}
+
+unsafe extern "C-unwind" fn secure_message(format: *const u8, text: *const u8) {
+    unsafe {
+        crate::message::smsg_fmt(0, format, &[crate::message::FormatArg::Str(text)]);
+    }
+}
+
+fn native_host() -> SecureHost {
+    SecureHost {
+        values: &raw const reovim_value_host,
+        runtime: &raw const reovim_lua_runtime_host,
+        translate: secure_translate,
+        error: secure_error,
+        message: secure_message,
+        invalid: c"E475: Invalid argument: %s".as_ptr().cast(),
+        trust_error: c"E5570: Cannot update trust file: %s".as_ptr().cast(),
+    }
+}
+
+/// # Safety
+/// Retains Neovim's `nlua_read_secure` C entry point contract.
+#[unsafe(export_name = "nlua_read_secure")]
+pub unsafe extern "C-unwind" fn entry_nlua_read_secure(path: *const u8) -> *mut u8 {
+    let host = native_host();
+    unsafe { reovim_lua_read_secure(path, &host) }
+}
+
+/// # Safety
+/// Retains Neovim's `ex_trust` C entry point contract.
+#[unsafe(export_name = "ex_trust")]
+pub unsafe extern "C-unwind" fn entry_ex_trust(eap: *mut ExCommand) {
+    let host = native_host();
+    unsafe { reovim_lua_ex_trust(eap, &host) }
+}

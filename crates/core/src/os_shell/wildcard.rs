@@ -52,7 +52,6 @@ unsafe fn patterns<'a>(count: i32, list: *mut *mut u8) -> &'a [*mut u8] {
 unsafe fn allocate_list(len: usize) -> *mut *mut u8 {
     unsafe { xmalloc(len * size_of::<*mut u8>()).cast() }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_save_patterns(
     count: i32,
     list: *mut *mut u8,
@@ -70,7 +69,6 @@ unsafe extern "C" fn reovim_save_patterns(
         *num = count;
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_have_wildcard(count: i32, list: *mut *mut u8) -> bool {
     unsafe {
         patterns(count, list)
@@ -78,7 +76,6 @@ unsafe extern "C" fn reovim_have_wildcard(count: i32, list: *mut *mut u8) -> boo
             .any(|&p| reovim_path_wild(p, u32::from(cfg!(unix)), 0))
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_have_dollars(count: i32, list: *mut *mut u8) -> bool {
     unsafe {
         patterns(count, list)
@@ -206,11 +203,7 @@ unsafe fn wild_error(command_failed: bool, flags: i32) {
                 message::reovim_msg_putchar(10, h);
                 cmdline_row = Rows - 1;
             }
-            message::reovim_msg(
-                (reovim_shell_command.translate)(&raw const e_wildexpand),
-                0,
-                h,
-            );
+            message::reovim_msg(reovim_text_gettext(&raw const e_wildexpand), 0, h);
             message::reovim_msg_start(h);
         }
     }
@@ -221,12 +214,11 @@ enum ReadError {
 }
 unsafe fn read_output(name: *mut u8) -> Result<Vec<u8>, ReadError> {
     unsafe {
-        let h = &reovim_shell_command;
-        let f = fopen(name, h.readbin);
+        let f = fopen(name, READBIN.as_ptr().cast());
         if f.is_null() {
             return Err(ReadError::NoFile);
         }
-        let len = if fseek(f, 0, h.seek_end) < 0 {
+        let len = if fseek(f, 0, SEEK_END) < 0 {
             -1
         } else {
             ftell(f)
@@ -235,7 +227,7 @@ unsafe fn read_output(name: *mut u8) -> Result<Vec<u8>, ReadError> {
             fclose(f);
             return Err(ReadError::Read);
         }
-        fseek(f, 0, h.seek_start);
+        fseek(f, 0, SEEK_SET);
         let len = len as usize;
         let mut buffer = vec![0; len + 1];
         let read = fread(buffer.as_mut_ptr().cast(), 1, len, f);
@@ -243,7 +235,7 @@ unsafe fn read_output(name: *mut u8) -> Result<Vec<u8>, ReadError> {
         reovim_os_remove(name);
         if read != len {
             crate::message::semsg_fmt(
-                (h.translate)(&raw const e_cant_read_file_str),
+                reovim_text_gettext(&raw const e_cant_read_file_str),
                 &[crate::message::FormatArg::Str(name)],
             );
             return Err(ReadError::Read);
@@ -354,7 +346,6 @@ unsafe fn select_files(
         true
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_os_expand_wildcards(
     count: i32,
     list: *mut *mut u8,
@@ -376,9 +367,8 @@ unsafe extern "C" fn reovim_os_expand_wildcards(
             return 0;
         }
         let name = vim_tempname();
-        let h = &reovim_shell_command;
         if name.is_null() {
-            crate::message::emsg((h.translate)(&raw const e_notmp));
+            crate::message::emsg(reovim_text_gettext(&raw const e_notmp));
             return 0;
         }
         let style = style(pats);
@@ -388,7 +378,13 @@ unsafe extern "C" fn reovim_os_expand_wildcards(
             Style::Glob if !reovim_have_dollars(count, list) => c"-f".as_ptr().cast_mut().cast(),
             _ => ptr::null_mut(),
         };
-        let opts = h.expand | h.silent | if flags & SILENT != 0 { h.hide } else { 0 };
+        let opts = SHELL_OPT_EXPAND
+            | SHELL_OPT_SILENT
+            | if flags & SILENT != 0 {
+                SHELL_OPT_HIDE_MESS
+            } else {
+                0
+            };
         let code = reovim_call_shell(cmd.as_mut_ptr(), opts, extra);
         if background {
             reovim_os_delay(10, true);
@@ -420,4 +416,17 @@ unsafe extern "C" fn reovim_os_expand_wildcards(
             0
         }
     }
+}
+
+/// # Safety
+/// Retains Neovim's `os_expand_wildcards` C entry point contract.
+#[unsafe(export_name = "os_expand_wildcards")]
+pub unsafe extern "C" fn entry_os_expand_wildcards(
+    num_pat: i32,
+    pat: *mut *mut u8,
+    num_file: *mut i32,
+    file: *mut *mut *mut u8,
+    flags: i32,
+) -> i32 {
+    unsafe { reovim_os_expand_wildcards(num_pat, pat, num_file, file, flags) }
 }

@@ -6,13 +6,13 @@ use core::{
 };
 
 #[repr(C)]
-struct IoConstants {
-    read_only: i32,
-    write_only: i32,
-    read_write: i32,
-    create: i32,
-    truncate: i32,
-    append: i32,
+pub(super) struct IoConstants {
+    pub(super) read_only: i32,
+    pub(super) write_only: i32,
+    pub(super) read_write: i32,
+    pub(super) create: i32,
+    pub(super) truncate: i32,
+    pub(super) append: i32,
     binary: i32,
     interrupted: i32,
     again: i32,
@@ -20,7 +20,7 @@ struct IoConstants {
     error_level: i32,
 }
 unsafe extern "C" {
-    static reovim_fs_io: IoConstants;
+    pub(super) static reovim_fs_io: IoConstants;
     fn uv_fs_open(
         l: *mut c_void,
         req: *mut c_void,

@@ -19,7 +19,6 @@ unsafe extern "C" {
 unsafe extern "C" fn alloc(size: usize) -> *mut u8 {
     unsafe { xmalloc(size).cast() }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_word_length(word: *const u8) -> usize {
     unsafe {
         let mut p = word;
@@ -35,7 +34,6 @@ unsafe extern "C" fn reovim_word_length(word: *const u8) -> usize {
         p.offset_from(word) as usize
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_tokenize(mut p: *const u8, out: *mut *mut u8) -> usize {
     unsafe {
         let mut count = 0;
@@ -50,7 +48,6 @@ unsafe extern "C" fn reovim_tokenize(mut p: *const u8, out: *mut *mut u8) -> usi
         count
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shell_xescape_xquote(cmd: *const u8) -> *mut u8 {
     unsafe {
         let quote = CStr::from_ptr(p_sxq.cast()).to_bytes();
@@ -79,7 +76,6 @@ unsafe extern "C" fn reovim_shell_xescape_xquote(cmd: *const u8) -> *mut u8 {
         out
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shell_build_argv(
     cmd: *const u8,
     extra: *const u8,
@@ -105,7 +101,6 @@ pub(super) unsafe extern "C" fn reovim_shell_build_argv(
         out
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_shell_free_argv(argv: *mut *mut u8) {
     unsafe {
         if argv.is_null() {
@@ -119,7 +114,6 @@ pub(super) unsafe extern "C" fn reovim_shell_free_argv(argv: *mut *mut u8) {
         xfree(argv.cast());
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shell_argv_to_str(mut argv: *const *const u8) -> *mut u8 {
     unsafe {
         let out = xcalloc(256, 1).cast::<u8>();
@@ -139,4 +133,28 @@ unsafe extern "C" fn reovim_shell_argv_to_str(mut argv: *const *const u8) -> *mu
         }
         out
     }
+}
+
+/// # Safety
+/// Retains Neovim's `shell_build_argv` C entry point contract.
+#[unsafe(export_name = "shell_build_argv")]
+pub unsafe extern "C" fn entry_shell_build_argv(
+    cmd: *const u8,
+    extra_args: *const u8,
+) -> *mut *mut u8 {
+    unsafe { reovim_shell_build_argv(cmd, extra_args) }
+}
+
+/// # Safety
+/// Retains Neovim's `shell_free_argv` C entry point contract.
+#[unsafe(export_name = "shell_free_argv")]
+pub unsafe extern "C" fn entry_shell_free_argv(argv: *mut *mut u8) {
+    unsafe { reovim_shell_free_argv(argv) }
+}
+
+/// # Safety
+/// Retains Neovim's `shell_argv_to_str` C entry point contract.
+#[unsafe(export_name = "shell_argv_to_str")]
+pub unsafe extern "C" fn entry_shell_argv_to_str(argv: *const *const u8) -> *mut u8 {
+    unsafe { reovim_shell_argv_to_str(argv) }
 }

@@ -1840,3 +1840,36 @@ expression!(f_map, reovim_f_map, (e: *const ExpressionHost, args: *mut Value, re
 expression!(f_mapnew, reovim_f_mapnew, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {unsafe {filter_map(e,args,ret,2);}});
 
 expression!(f_foreach, reovim_f_foreach, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {unsafe {filter_map(e,args,ret,3);}});
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union EvalFuncData {
+    pub null: *mut c_void,
+}
+
+macro_rules! list_builtin_entry {
+    ($c_name:literal, $entry:ident, $reovim:ident) => {
+        /// # Safety
+        /// Retains Neovim's `eval/list.c` VimLFunc C entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry(
+            argvars: *mut Value,
+            rettv: *mut Value,
+            _fptr: EvalFuncData,
+        ) {
+            unsafe { $reovim(&raw const reovim_expression_host, argvars, rettv) }
+        }
+    };
+}
+
+list_builtin_entry!("f_filter", entry_f_filter, reovim_f_filter);
+list_builtin_entry!("f_map", entry_f_map, reovim_f_map);
+list_builtin_entry!("f_mapnew", entry_f_mapnew, reovim_f_mapnew);
+list_builtin_entry!("f_foreach", entry_f_foreach, reovim_f_foreach);
+list_builtin_entry!("f_add", entry_f_add, reovim_f_add);
+list_builtin_entry!("f_count", entry_f_count, reovim_f_count);
+list_builtin_entry!("f_extend", entry_f_extend, reovim_f_extend);
+list_builtin_entry!("f_extendnew", entry_f_extendnew, reovim_f_extendnew);
+list_builtin_entry!("f_insert", entry_f_insert, reovim_f_insert);
+list_builtin_entry!("f_remove", entry_f_remove, reovim_f_remove);
+list_builtin_entry!("f_reverse", entry_f_reverse, reovim_f_reverse);

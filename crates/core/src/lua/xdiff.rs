@@ -32,11 +32,11 @@ struct Options {
 pub struct Host {
     converter: *const ConverterHost,
     lookup: FieldLookup,
-    free_string: unsafe extern "C" fn(ApiString),
+    free_string: unsafe extern "C-unwind" fn(ApiString),
     free_ref: unsafe extern "C-unwind" fn(i32),
-    error: unsafe extern "C" fn(*mut ApiError, i32, *const u8),
-    hunk_error: unsafe extern "C" fn(*mut ApiError, *const u8),
-    clear_error: unsafe extern "C" fn(*mut ApiError),
+    error: unsafe extern "C-unwind" fn(*mut ApiError, i32, *const u8),
+    hunk_error: unsafe extern "C-unwind" fn(*mut ApiError, *const u8),
+    clear_error: unsafe extern "C-unwind" fn(*mut ApiError),
     buffer_size: usize,
 }
 #[repr(C)]
@@ -66,7 +66,6 @@ unsafe extern "C-unwind" {
 }
 /// # Safety
 /// Lua stack contains the output array; coordinates follow the Native diff contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_xdiff_push_hunk(
     state: *mut State,
     mut a: c_long,
@@ -92,7 +91,6 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_push_hunk(
 }
 /// # Safety
 /// Native file ranges and linematch decisions are valid and use the Native allocator.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_xdiff_linematch(
     state: *mut State,
     a: *mut File,
@@ -144,7 +142,6 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_linematch(
 }
 /// # Safety
 /// Buffer is a Native luaL_Buffer and chunk equals its actual inline buffer capacity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_xdiff_write(
     buffer: *mut c_void,
     segments: *mut File,
@@ -182,7 +179,6 @@ unsafe extern "C-unwind" fn write_callback(
 }
 /// # Safety
 /// Callback private storage retains the Lua state and input strings during xdl_diff.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_xdiff_locations(
     a: i32,
     ca: i32,
@@ -208,7 +204,6 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_locations(
 }
 /// # Safety
 /// Lua function atop the stack is protected with the original lua_pcall semantics.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_xdiff_on_hunk(
     mut a: i32,
     ca: i32,
@@ -264,7 +259,6 @@ unsafe extern "C-unwind" fn on_hunk_callback(
 }
 /// # Safety
 /// String pointer remains borrowed from the Lua argument stack and fits Native int size.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_xdiff_string(state: *mut State, index: i32) -> File {
     unsafe {
         if lua_type(state, index) != STRING {
@@ -283,7 +277,6 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_string(state: *mut State, index: i3
 }
 /// # Safety
 /// Options table is consumed through the existing typed key dictionary converter.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_xdiff_options(
     state: *mut State,
     configuration: *mut Configuration,
@@ -389,7 +382,6 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_options(
 }
 /// # Safety
 /// Native allocates buffer storage; all Rust locals are POD across possible Lua errors.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_xdiff_diff(
     state: *mut State,
     buffer: *mut c_void,
@@ -558,3 +550,46 @@ crate::foundations::layout!(
         indent
     }
 );
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const LUAL_BUFFERSIZE: usize = 8192;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    all(target_os = "linux", not(target_env = "gnu")),
+))]
+const LUAL_BUFFERSIZE: usize = 1024;
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "linux")))]
+const LUAL_BUFFERSIZE: usize = 512;
+
+#[repr(C)]
+struct LuaLBufferStorage {
+    position: *mut u8,
+    level: i32,
+    state: *mut State,
+    buffer: [u8; 8192],
+}
+
+unsafe extern "C-unwind" {
+    static reovim_lua_converter_host: ConverterHost;
+    fn KeyDict_xdl_diff_get_field(str_: *const u8, len: usize) -> *mut KeyField;
+    fn api_free_luaref(reference: i32);
+}
+
+/// # Safety
+/// Retains Neovim's `nlua_xdl_diff` C entry point contract.
+#[unsafe(export_name = "nlua_xdl_diff")]
+pub unsafe extern "C-unwind" fn entry_nlua_xdl_diff(state: *mut State) -> i32 {
+    let host = Host {
+        converter: &raw const reovim_lua_converter_host,
+        lookup: KeyDict_xdl_diff_get_field,
+        free_string: crate::api::incoming::reovim_api_direct_api_free_string,
+        free_ref: api_free_luaref,
+        error: crate::api::incoming::reovim_api_indirect_reovim_xdiff_error,
+        hunk_error: crate::api::incoming::reovim_api_indirect_reovim_xdiff_hunk_error,
+        clear_error: crate::api::incoming::reovim_api_direct_api_clear_error,
+        buffer_size: LUAL_BUFFERSIZE,
+    };
+    let mut buffer = core::mem::MaybeUninit::<LuaLBufferStorage>::uninit();
+    unsafe { reovim_xdiff_diff(state, buffer.as_mut_ptr().cast(), &host) }
+}

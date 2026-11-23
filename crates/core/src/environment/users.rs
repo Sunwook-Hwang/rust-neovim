@@ -2,22 +2,71 @@
 use crate::allocation::{xfree, xstrdup};
 use crate::garray::{GArray, ga_append_via_ptr, ga_clear_strings, ga_init};
 use crate::text::reovim_text_strlcpy;
-use core::{ffi::CStr, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 
+#[cfg(unix)]
+type UvUid = u32;
+#[cfg(windows)]
+type UvUid = u8;
+
+#[cfg(unix)]
 #[repr(C)]
-struct Accounts {
-    begin: unsafe extern "C" fn(),
-    next: unsafe extern "C" fn() -> *const u8,
-    end: unsafe extern "C" fn(),
-    by_name: unsafe extern "C" fn(*const u8) -> *const u8,
-    by_uid: unsafe extern "C" fn(u32) -> *const u8,
-    name_offset: usize,
-    dir_offset: usize,
+struct Passwd {
+    pw_name: *mut u8,
+    pw_passwd: *mut u8,
+    pw_uid: u32,
+    pw_gid: u32,
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly",
+    ))]
+    pw_change: isize,
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly",
+    ))]
+    pw_class: *mut u8,
+    pw_gecos: *mut u8,
+    pw_dir: *mut u8,
+    pw_shell: *mut u8,
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly",
+    ))]
+    pw_expire: isize,
 }
 
 unsafe extern "C" {
-    static reovim_pwd_accounts: *const Accounts;
     fn snprintf(out: *mut u8, n: usize, fmt: *const u8, ...) -> i32;
+    #[cfg(unix)]
+    fn setpwent();
+    #[cfg(unix)]
+    fn getpwent() -> *mut Passwd;
+    #[cfg(unix)]
+    fn endpwent();
+    #[cfg(unix)]
+    fn getpwnam(name: *const u8) -> *mut Passwd;
+    #[cfg(unix)]
+    fn getpwuid(uid: u32) -> *mut Passwd;
+    #[cfg(unix)]
+    fn getuid() -> u32;
+    #[cfg(windows)]
+    fn utf16_to_utf8(name: *const u16, len: i32, result: *mut *mut u8) -> i32;
 }
 
 static mut USERS: GArray = GArray {
@@ -29,11 +78,6 @@ static mut USERS: GArray = GArray {
 };
 static mut INITIALIZED: bool = false;
 
-unsafe fn field(record: *const u8, offset: usize) -> *mut u8 {
-    unsafe { record.add(offset).cast::<*mut u8>().read() }
-}
-
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_add_user(users: *mut GArray, name: *mut u8, copy: bool) {
     unsafe {
         let name = if copy && !name.is_null() {
@@ -72,10 +116,7 @@ unsafe fn windows_names(users: *mut GArray) {
             total: *mut u32,
             resume: *mut u32,
         ) -> u32;
-        fn NetApiBufferFree(data: *mut core::ffi::c_void) -> u32;
-    }
-    unsafe extern "C" {
-        fn utf16_to_utf8(name: *const u16, len: i32, result: *mut *mut u8) -> i32;
+        fn NetApiBufferFree(data: *mut c_void) -> u32;
     }
     unsafe {
         let (mut count, mut total) = (0, 0);
@@ -107,23 +148,23 @@ unsafe fn windows_names(users: *mut GArray) {
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_os_get_usernames(users: *mut GArray) -> i32 {
     unsafe {
         if users.is_null() {
             return 0;
         }
         ga_init(users, size_of::<*mut u8>() as i32, 20);
-        if let Some(db) = reovim_pwd_accounts.as_ref() {
-            (db.begin)();
+        #[cfg(unix)]
+        {
+            setpwent();
             loop {
-                let user = (db.next)();
+                let user = getpwent();
                 if user.is_null() {
                     break;
                 }
-                reovim_add_user(users, field(user, db.name_offset), true);
+                reovim_add_user(users, (*user).pw_name, true);
             }
-            (db.end)();
+            endpwent();
             let remote = super::access::reovim_os_getenv_noalloc(c"USER".as_ptr().cast());
             if !remote.is_null() && *remote != 0 {
                 let name = CStr::from_ptr(remote.cast());
@@ -131,27 +172,26 @@ unsafe extern "C" fn reovim_os_get_usernames(users: *mut GArray) -> i32 {
                     .iter()
                     .any(|&local| CStr::from_ptr(local.cast()) == name)
                 {
-                    let user = (db.by_name)(remote);
+                    let user = getpwnam(remote);
                     if !user.is_null() {
-                        reovim_add_user(users, field(user, db.name_offset), true);
+                        reovim_add_user(users, (*user).pw_name, true);
                     }
                 }
             }
-        } else {
-            #[cfg(windows)]
-            windows_names(users);
         }
+        #[cfg(windows)]
+        windows_names(users);
         1
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_os_get_uname(uid: u32, out: *mut u8, size: usize) -> i32 {
     unsafe {
-        if let Some(db) = reovim_pwd_accounts.as_ref() {
-            let user = (db.by_uid)(uid);
+        #[cfg(unix)]
+        {
+            let user = getpwuid(uid);
             if !user.is_null() {
-                let name = field(user, db.name_offset);
+                let name = (*user).pw_name;
                 if !name.is_null() && *name != 0 {
                     reovim_text_strlcpy(out, name, size);
                     return 1;
@@ -163,12 +203,7 @@ unsafe extern "C" fn reovim_os_get_uname(uid: u32, out: *mut u8, size: usize) ->
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_get_username(out: *mut u8, size: usize) -> i32 {
-    #[cfg(unix)]
-    unsafe extern "C" {
-        fn getuid() -> u32;
-    }
     #[cfg(unix)]
     let uid = unsafe { getuid() };
     #[cfg(not(unix))]
@@ -176,23 +211,21 @@ pub(crate) unsafe extern "C" fn reovim_os_get_username(out: *mut u8, size: usize
     unsafe { reovim_os_get_uname(uid, out, size) }
 }
 
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_os_get_userdir(name: *const u8) -> *mut u8 {
     unsafe {
-        if let Some(db) = reovim_pwd_accounts.as_ref()
-            && !name.is_null()
-            && *name != 0
-        {
-            let user = (db.by_name)(name);
+        #[cfg(unix)]
+        if !name.is_null() && *name != 0 {
+            let user = getpwnam(name);
             if !user.is_null() {
-                return xstrdup(field(user, db.dir_offset));
+                return xstrdup((*user).pw_dir);
             }
         }
+        #[cfg(not(unix))]
+        let _ = name;
         ptr::null_mut()
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_init_users() {
     unsafe {
         if !INITIALIZED {
@@ -202,12 +235,10 @@ unsafe extern "C" fn reovim_init_users() {
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_free_users() {
     unsafe { ga_clear_strings(&raw mut USERS) };
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_get_users(index: i32) -> *mut u8 {
     unsafe {
         reovim_init_users();
@@ -219,7 +250,6 @@ unsafe extern "C" fn reovim_get_users(index: i32) -> *mut u8 {
     }
 }
 
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_match_user(name: *const u8) -> i32 {
     unsafe {
         reovim_init_users();
@@ -237,4 +267,54 @@ unsafe extern "C" fn reovim_match_user(name: *const u8) -> i32 {
         }
         result
     }
+}
+
+/// # Safety
+/// Retains Neovim's `os_get_usernames` C entry point contract.
+#[unsafe(export_name = "os_get_usernames")]
+pub unsafe extern "C" fn entry_os_get_usernames(users: *mut GArray) -> i32 {
+    unsafe { reovim_os_get_usernames(users) }
+}
+
+/// # Safety
+/// Retains Neovim's `os_get_username` C entry point contract.
+#[unsafe(export_name = "os_get_username")]
+pub unsafe extern "C" fn entry_os_get_username(s: *mut u8, len: usize) -> i32 {
+    unsafe { reovim_os_get_username(s, len) }
+}
+
+/// # Safety
+/// Retains Neovim's `os_get_uname` C entry point contract.
+#[unsafe(export_name = "os_get_uname")]
+#[allow(clippy::useless_conversion)]
+pub unsafe extern "C" fn entry_os_get_uname(uid: UvUid, s: *mut u8, len: usize) -> i32 {
+    unsafe { reovim_os_get_uname(u32::from(uid), s, len) }
+}
+
+/// # Safety
+/// Retains Neovim's `os_get_userdir` C entry point contract.
+#[unsafe(export_name = "os_get_userdir")]
+pub unsafe extern "C" fn entry_os_get_userdir(name: *const u8) -> *mut u8 {
+    unsafe { reovim_os_get_userdir(name) }
+}
+
+/// # Safety
+/// Retains Neovim's `free_users` C entry point contract.
+#[unsafe(export_name = "free_users")]
+pub unsafe extern "C" fn entry_free_users() {
+    unsafe { reovim_free_users() }
+}
+
+/// # Safety
+/// Retains Neovim's `get_users` C entry point contract.
+#[unsafe(export_name = "get_users")]
+pub unsafe extern "C" fn entry_get_users(_xp: *mut c_void, idx: i32) -> *mut u8 {
+    unsafe { reovim_get_users(idx) }
+}
+
+/// # Safety
+/// Retains Neovim's `match_user` C entry point contract.
+#[unsafe(export_name = "match_user")]
+pub unsafe extern "C" fn entry_match_user(name: *const u8) -> i32 {
+    unsafe { reovim_match_user(name) }
 }

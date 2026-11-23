@@ -78,8 +78,8 @@ impl Stat {
 }
 
 #[repr(C)]
-struct Modes {
-    invalid: i32,
+pub(super) struct Modes {
+    pub(super) invalid: i32,
     read_mode: i32,
     write_mode: i32,
     type_mask: u64,
@@ -89,7 +89,7 @@ struct Modes {
 type Callback = Option<unsafe extern "C" fn(*mut c_void)>;
 
 unsafe extern "C" {
-    static reovim_fs_modes: Modes;
+    pub(super) static reovim_fs_modes: Modes;
     fn uv_fs_stat(loop_: *mut c_void, req: *mut c_void, path: *const u8, callback: Callback)
     -> i32;
     fn uv_fs_lstat(

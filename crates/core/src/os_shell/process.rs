@@ -1,6 +1,6 @@
 //! Synchronous libuv process lifetime and stream collection for shell commands.
 use super::{
-    command::{free, reovim_message_core_host, reovim_shell_command},
+    command::{MAXPATHL, free, reovim_message_core_host, reovim_text_gettext},
     display, io,
 };
 use crate::{
@@ -26,10 +26,6 @@ struct Request {
     forward: bool,
 }
 unsafe extern "C" {
-    fn reovim_shell_process_storage(
-        context: *mut c_void,
-        run: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32,
-    ) -> i32;
     fn uv_strerror(status: i32) -> *const u8;
     static reovim_wstream_host: wstream::Host;
     static mut msg_no_more: bool;
@@ -58,7 +54,7 @@ unsafe extern "C" fn forward(
 }
 unsafe extern "C" fn write_done(stream: *mut c_void, _: *mut c_void, status: i32) {
     unsafe {
-        let message = (reovim_shell_command.translate)(
+        let message = reovim_text_gettext(
             c"E5677: Error writing input to shell-command: %s"
                 .as_ptr()
                 .cast(),
@@ -160,11 +156,10 @@ unsafe extern "C" fn run(context: *mut c_void, proc: *mut c_void) -> i32 {
         let r = &*context.cast::<Request>();
         let h = proc_host::native_host();
         let runtime = runtime::native_host();
-        let settings = &reovim_shell_command;
         let has_input = !r.input.is_null() && r.len > 0;
         let mut buf: NativeVec<u8> = mem::zeroed();
-        let mut program = vec![0u8; settings.maxpath];
-        reovim_text_strlcpy(program.as_mut_ptr(), *r.argv, settings.maxpath);
+        let mut program = vec![0u8; MAXPATHL];
+        reovim_text_strlcpy(program.as_mut_ptr(), *r.argv, MAXPATHL);
         libuv_proc::reovim_event_libuv_proc_init(
             proc,
             h.main_loop,
@@ -186,7 +181,7 @@ unsafe extern "C" fn run(context: *mut c_void, proc: *mut c_void) -> i32 {
             if !r.silent {
                 let m = &reovim_message_core_host;
                 msg::reovim_msg_puts(
-                    (settings.translate)(c"\nshell failed to start: ".as_ptr().cast()),
+                    reovim_text_gettext(c"\nshell failed to start: ".as_ptr().cast()),
                     m,
                 );
                 msg::reovim_msg_outtrans(uv_strerror(status), 0, false, m);
@@ -237,7 +232,6 @@ mod windows {
         }
     }
 }
-#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_do_os_system(
     argv: *mut *mut u8,
     input: *const u8,
@@ -264,13 +258,13 @@ pub(super) unsafe extern "C" fn reovim_do_os_system(
             silent,
             forward,
         };
-        let code = reovim_shell_process_storage((&raw mut r).cast(), run);
+        let mut storage = vec![0u128; libuv_proc_host::native_host().object_size.div_ceil(16)];
+        let code = run((&raw mut r).cast(), storage.as_mut_ptr().cast());
         #[cfg(windows)]
         windows::restore(windows);
         code
     }
 }
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_os_system(
     argv: *mut *mut u8,
     input: *const u8,
@@ -279,4 +273,17 @@ unsafe extern "C" fn reovim_os_system(
     nread: *mut usize,
 ) -> i32 {
     unsafe { reovim_do_os_system(argv, input, len, output, nread, true, false) }
+}
+
+/// # Safety
+/// Retains Neovim's `os_system` C entry point contract.
+#[unsafe(export_name = "os_system")]
+pub unsafe extern "C" fn entry_os_system(
+    argv: *mut *mut u8,
+    input: *const u8,
+    len: usize,
+    output: *mut *mut u8,
+    nread: *mut usize,
+) -> i32 {
+    unsafe { reovim_os_system(argv, input, len, output, nread) }
 }

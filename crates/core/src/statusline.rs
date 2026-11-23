@@ -864,7 +864,6 @@ unsafe fn byte_length(text: *const u8) -> usize {
 /// # Safety
 /// All item/output arrays and their native allocations remain live through post-processing.
 /// Output includes the native builder's reserved terminator and fill capacity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_stl_postprocess(
     out: *mut u8,
     capacity: usize,
@@ -1084,7 +1083,6 @@ pub unsafe extern "C" fn reovim_stl_postprocess(
 
 /// # Safety
 /// Native builder item storage and output pointers remain live, with space for the terminator.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_stl_close_group(
     output: *mut *mut u8,
     output_end: *mut u8,
@@ -1217,7 +1215,6 @@ pub struct ItemPrefix {
 /// # Safety
 /// Native format, output, item arrays and group/evaluation state remain valid through parsing.
 /// Returns -1 to stop parsing, 0 to continue with the next format token, or 1 to expand an item.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_stl_item_prefix(
     format: *mut *mut u8,
     output: *mut u8,
@@ -1370,7 +1367,6 @@ pub struct ItemValue {
 /// # Safety
 /// Builder output and item storage remain valid; expression strings follow native allocation ownership.
 /// False stops the builder before consuming this item, as native output-capacity early exits do.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_stl_output_item(
     output: *mut *mut u8,
     output_end: *mut u8,
@@ -1553,7 +1549,6 @@ pub unsafe extern "C" fn reovim_stl_output_item(
 /// # Safety
 /// Builder strings/output and native window globals remain live; evaluator results use native allocation.
 /// Returns true when the format was replaced and parsing must continue without consuming an item.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_stl_expression(
     win: *mut c_void,
     out: *mut u8,
@@ -1695,7 +1690,6 @@ pub unsafe extern "C" fn reovim_stl_expression(
 /// # Safety
 /// Native window/buffer, temporary storage and shared item arrays obey builder lifetimes.
 /// 0 delegates remaining specialized items, 1 expands a value, 2 continues after a highlight item.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_stl_basic_value(
     win: *mut c_void,
     format: *mut *mut u8,
@@ -1948,7 +1942,6 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
 
 /// # Safety
 /// Native status-column sign/fold arrays and builder scratch/item storage remain live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_stl_special_value(
     win: *mut c_void,
     output: *mut u8,

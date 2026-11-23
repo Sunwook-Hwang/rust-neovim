@@ -12,13 +12,14 @@ pub struct SpellHost {
     attributes: [i32; 5],
 }
 unsafe extern "C-unwind" {
+    static reovim_spell_character_host: crate::spell::characters::CharacterHost;
+    static reovim_spell_lookup_host: crate::spell::lookup::LookupHost;
     fn luaL_error(state: *mut State, message: *const u8, ...) -> i32;
     fn luaL_argerror(state: *mut State, index: i32, message: *const u8) -> i32;
     fn luaL_register(state: *mut State, name: *const u8, functions: *const c_void);
 }
 /// # Safety
 /// Native window option and syntax offsets are audited; Lua stack owns its strings.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_lua_spell_check(
     state: *mut State,
     host: *const SpellHost,
@@ -91,7 +92,6 @@ pub unsafe extern "C-unwind" fn reovim_lua_spell_check(
 }
 /// # Safety
 /// Functions is a terminated Native spell registration table.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_lua_spell_open(
     state: *mut State,
     functions: *const c_void,
@@ -116,3 +116,66 @@ crate::foundations::layout!(
         attributes
     }
 );
+
+const HLF_COUNT: i32 = 76;
+
+unsafe fn native_host() -> SpellHost {
+    unsafe {
+        let chars = &reovim_spell_character_host;
+        let lookup = &reovim_spell_lookup_host;
+        SpellHost {
+            window: chars.window,
+            spell: chars.offsets[1],
+            syntax: chars.offsets[0],
+            language: chars.offsets[2],
+            parse: crate::spell::language::reovim_spell_language_parse_direct,
+            check: crate::spell::incoming::reovim_spell_lookup_check_direct,
+            no_spell: chars.no_spell,
+            // LookupHost stores [HLF_SPB, HLF_SPC, HLF_SPR, HLF_SPL].
+            attributes: [
+                HLF_COUNT,
+                lookup.attributes[0],
+                lookup.attributes[2],
+                lookup.attributes[3],
+                lookup.attributes[1],
+            ],
+        }
+    }
+}
+
+/// # Safety
+/// Retains Neovim's `nlua_spell_check` C entry point contract.
+#[unsafe(export_name = "nlua_spell_check")]
+pub unsafe extern "C-unwind" fn entry_nlua_spell_check(state: *mut State) -> i32 {
+    unsafe {
+        let host = native_host();
+        reovim_lua_spell_check(state, &host)
+    }
+}
+
+#[repr(C)]
+struct LuaLReg {
+    name: *const core::ffi::c_char,
+    func: Option<unsafe extern "C-unwind" fn(*mut State) -> i32>,
+}
+
+struct SyncRegs([LuaLReg; 2]);
+unsafe impl Sync for SyncRegs {}
+
+static SPELL_FUNCTIONS: SyncRegs = SyncRegs([
+    LuaLReg {
+        name: c"check".as_ptr(),
+        func: Some(entry_nlua_spell_check),
+    },
+    LuaLReg {
+        name: ptr::null(),
+        func: None,
+    },
+]);
+
+/// # Safety
+/// Retains Neovim's `luaopen_spell` C entry point contract.
+#[unsafe(export_name = "luaopen_spell")]
+pub unsafe extern "C-unwind" fn entry_luaopen_spell(state: *mut State) -> i32 {
+    unsafe { reovim_lua_spell_open(state, SPELL_FUNCTIONS.0.as_ptr().cast()) }
+}
