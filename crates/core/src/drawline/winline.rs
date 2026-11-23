@@ -1040,7 +1040,7 @@ unsafe fn cluster(p: *const u8, length: *mut i32, first: *mut i32, h: &Host) -> 
             p,
             length,
             first,
-            |n| ((*c.mbyte).iscomposing)(n),
+            |n| crate::value::mbyte::iscomposing_legacy_direct(n),
             |a, b, state| crate::grapheme::composes(a, b, state, c.breaks, arabic),
             |p, len| crate::grid::controller::schar_from_buf(p, len, &*h.grid),
         )

@@ -96,7 +96,7 @@ pub(in crate::tui) unsafe extern "C" fn reovim_tui_invalidate(
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_grid_resize(tui: Tui, width: i64, height: i64) {
+pub(crate) unsafe extern "C" fn reovim_tui_grid_resize(tui: Tui, width: i64, height: i64) {
     unsafe {
         let h = &reovim_tui_grid_events;
         let g = grid(tui);
@@ -279,7 +279,7 @@ unsafe fn print_cells(tui: Tui, row: i32, left: i32, right: i32) {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_raw_line(
+pub(crate) unsafe extern "C" fn reovim_tui_raw_line(
     tui: Tui,
     row: i64,
     start: i64,
@@ -365,7 +365,7 @@ unsafe extern "C" fn reovim_tui_flush(tui: Tui) {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_is_stopped(tui: Tui) -> bool {
+pub(crate) unsafe extern "C" fn reovim_tui_is_stopped(tui: Tui) -> bool {
     unsafe { read(tui, reovim_tui_grid_events.stopped) }
 }
 #[unsafe(no_mangle)]

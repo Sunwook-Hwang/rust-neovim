@@ -592,7 +592,7 @@ unsafe fn escape_position(h: &ReaderHost) -> (i32, i32) {
                     line.add(correction as usize),
                     edit.mbyte,
                 );
-                if ((*edit.mbyte).cells)(line.add(correction as usize)) > 1 {
+                if crate::value::mbyte::ptr2cells_direct(line.add(correction as usize)) > 1 {
                     *column(h) -= 1;
                 }
             }

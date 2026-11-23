@@ -49,7 +49,7 @@ unsafe extern "C" {
     fn out_printf(tui: Tui, limit: usize, fmt: *const u8, ...);
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_add_url(url: *const u8) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_tui_add_url(url: *const u8) -> i32 {
     unsafe {
         if url.is_null() {
             return -1;

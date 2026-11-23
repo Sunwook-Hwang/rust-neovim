@@ -800,7 +800,7 @@ pub unsafe extern "C" fn reovim_regex_stack_error(
             }
         }
         // Native st_error emits the message without changing rc_did_emsg.
-        ((*h.regex).message)(c"E874: (NFA) Could not pop the stack!".as_ptr().cast());
+        (*h.regex).message(c"E874: (NFA) Could not pop the stack!".as_ptr().cast());
     }
 }
 crate::foundations::layout!(

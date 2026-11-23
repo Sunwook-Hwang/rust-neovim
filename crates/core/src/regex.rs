@@ -15,6 +15,211 @@ use core::{
     ptr,
 };
 pub(crate) use substitute::{reovim_vim_regsub, reovim_vim_regsub_multi};
+
+unsafe extern "C" {
+    fn snprintf(s: *mut u8, n: usize, format: *const u8, ...) -> i32;
+    pub(crate) fn utf8proc_grapheme_break_stateful(
+        codepoint1: i32,
+        codepoint2: i32,
+        state: *mut i32,
+    ) -> bool;
+    fn utf8proc_decompose_char(
+        codepoint: i32,
+        dst: *mut i32,
+        bufsize: isize,
+        options: i32,
+        last_boundclass: *mut i32,
+    ) -> isize;
+    static reovim_allocation_host: crate::allocation::AllocationHost;
+    static reovim_array_host: crate::garray::ArrayHost;
+    static reovim_mark_host: crate::value::marks::MarkHost;
+    static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
+    static reovim_memline_host: crate::storage::memline::Host;
+    static reovim_message_core_host: crate::message::Host;
+    static reovim_os_input_host: crate::input::os::OsHost;
+    static reovim_regex_boundary_host: crate::regex::boundaries::BoundaryHost;
+    static reovim_text_host: crate::value::expression::text::TextHost;
+}
+
+impl RegexHost {
+    #[inline]
+    pub(crate) unsafe fn calloc(&self, count: usize, size: usize) -> *mut c_void {
+        unsafe { crate::allocation::reovim_xcalloc(count, size, &raw const reovim_allocation_host) }
+    }
+    #[inline]
+    pub(crate) unsafe fn message(&self, msg: *const u8) {
+        unsafe {
+            let translated = ((*reovim_message_core_host.prompt_input).translate)(msg);
+            crate::message::reovim_emsg(translated, &raw const reovim_message_core_host);
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn message_arg(&self, msg: *const u8, arg: *const u8) {
+        unsafe {
+            let translated = ((*reovim_message_core_host.prompt_input).translate)(msg);
+            snprintf(
+                reovim_message_core_host.error_buffer,
+                reovim_message_core_host.io_capacity,
+                translated,
+                arg,
+            );
+            crate::message::reovim_semsg(&raw const reovim_message_core_host);
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn switch_message(&self, pat: *const u8) {
+        unsafe {
+            crate::message::reovim_verbose_enter(&raw const reovim_message_core_host);
+            let msg = ((*reovim_message_core_host.prompt_input).translate)(
+                c"Switching to backtracking RE engine for pattern: "
+                    .as_ptr()
+                    .cast(),
+            );
+            crate::message::reovim_msg_puts(msg, &raw const reovim_message_core_host);
+            crate::message::reovim_msg_puts(pat, &raw const reovim_message_core_host);
+            crate::message::reovim_verbose_leave(&raw const reovim_message_core_host);
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn internal_message(&self, msg: *const u8) {
+        unsafe {
+            let translated = ((*reovim_message_core_host.prompt_input).translate)(msg);
+            crate::message::reovim_iemsg(translated, &raw const reovim_message_core_host);
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn fold(&self, c: i32) -> i32 {
+        unsafe { crate::text_unicode::reovim_text_fold(c, 1024, utf8proc_decompose_char) }
+    }
+    #[inline]
+    pub(crate) unsafe fn compare(&self, a: *const u8, b: *const u8, na: usize, nb: usize) -> i32 {
+        unsafe {
+            crate::text_unicode::reovim_text_utf_compare(
+                a,
+                b,
+                na,
+                nb,
+                1024,
+                utf8proc_decompose_char,
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn strnicmp(&self, a: *const u8, b: *const u8, n: usize) -> i32 {
+        unsafe {
+            crate::text_unicode::reovim_text_utf_compare(a, b, n, n, 1024, utf8proc_decompose_char)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn get_line(&self, buf: *mut c_void, line: i32) -> *mut u8 {
+        unsafe {
+            crate::storage::memline::reovim_ml_get_buf(buf, line, &raw const reovim_memline_host)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn cpo(&self) {
+        unsafe {
+            crate::regex::boundaries::reovim_regex_cpo_flags(&raw const reovim_regex_boundary_host);
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn poll_breakcheck(&self) {
+        unsafe {
+            crate::input::os::reovim_os_breakcheck(&raw const reovim_os_input_host);
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn getdigits(&self, pp: *mut *mut u8, strict: bool, def: i32) -> i32 {
+        unsafe {
+            crate::value::expression::text::reovim_getdigits_int(
+                &raw const reovim_text_host,
+                pp,
+                strict,
+                def,
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn iscomposing(&self, c: i32) -> bool {
+        unsafe { crate::value::mbyte::iscomposing_legacy_direct(c) }
+    }
+    #[inline]
+    pub(crate) unsafe fn grow(&self, array: *mut GArray, count: i32) {
+        unsafe {
+            crate::garray::reovim_ga_grow(&raw const reovim_array_host, array, count);
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn is_ident(&self, c: i32) -> bool {
+        unsafe { crate::text::reovim_text_chartab(c, reovim_text_host.chartab, 0x20, false) }
+    }
+    #[inline]
+    pub(crate) unsafe fn is_word(&self, c: i32) -> bool {
+        unsafe {
+            crate::regex::boundaries::reovim_regex_word(c, &raw const reovim_regex_boundary_host)
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn word_text(&self, p: *const u8, buf: *const c_void) -> bool {
+        unsafe {
+            crate::value::expression::text::reovim_vim_iswordp_buf(
+                &raw const reovim_text_host,
+                p,
+                buf.cast_mut(),
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn recursive_error(&self) {
+        unsafe { self.message(c"E956: Cannot use pattern recursively".as_ptr().cast()) }
+    }
+    #[inline]
+    pub(crate) unsafe fn sub_too_long(&self) {
+        unsafe { self.message(c"E1240: Resulting text too long".as_ptr().cast()) }
+    }
+    #[inline]
+    pub(crate) unsafe fn is_print(&self, c: i32) -> bool {
+        unsafe { crate::value::mbyte::isprintc_direct(c) }
+    }
+    #[inline]
+    pub(crate) unsafe fn is_lower(&self, c: i32) -> bool {
+        unsafe { crate::value::mbyte::reovim_mb_islower(c, &raw const reovim_mbyte_host) }
+    }
+    #[inline]
+    pub(crate) unsafe fn is_upper(&self, c: i32) -> bool {
+        unsafe { crate::value::mbyte::reovim_mb_isupper(c, &raw const reovim_mbyte_host) }
+    }
+    #[inline]
+    pub(crate) unsafe fn mark_position(&self, buf: *mut c_void, name: i32, pos: *mut Pos) -> bool {
+        unsafe {
+            let fm = crate::value::marks::reovim_mark_get(
+                buf,
+                *self.current_win,
+                ptr::null_mut(),
+                0,
+                name,
+                &raw const reovim_mark_host,
+            );
+            if fm.is_null() {
+                return false;
+            }
+            *pos = Pos {
+                line: (*fm).position.line,
+                col: (*fm).position.col,
+            };
+            true
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn case_upper(&self, c: i32) -> i32 {
+        unsafe { crate::value::mbyte::reovim_mb_toupper(c, &raw const reovim_mbyte_host) }
+    }
+    #[inline]
+    pub(crate) unsafe fn case_lower(&self, c: i32) -> i32 {
+        unsafe { crate::value::mbyte::reovim_mb_tolower(c, &raw const reovim_mbyte_host) }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Pos {
@@ -286,34 +491,21 @@ pub struct RegexHost {
     pub time_limit: *mut *mut u64,
     pub timed_out: *mut *mut i32,
     pub alloc: unsafe extern "C" fn(usize) -> *mut c_void,
-    pub calloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
     pub realloc: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void,
     pub free: unsafe extern "C" fn(*mut c_void),
-    pub message: unsafe extern "C" fn(*const u8),
-    pub message_arg: unsafe extern "C" fn(*const u8, *const u8),
     pub grapheme_break: crate::grapheme::Break,
     pub arabic_shape: *const i32,
     pub terminal_bidi: *const i32,
-    pub fold: unsafe extern "C" fn(i32) -> i32,
     pub head_off: unsafe extern "C" fn(*const u8, *const u8) -> i32,
     pub class: unsafe extern "C" fn(*const u8, *const c_void) -> i32,
-    pub compare: unsafe extern "C" fn(*const u8, *const u8, usize, usize) -> i32,
-    pub strnicmp: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
-    pub get_line: unsafe extern "C" fn(*mut c_void, i32) -> *mut u8,
     pub line_len: unsafe extern "C" fn(*mut c_void, i32) -> i32,
     pub buffer_line_count: usize,
     pub meta_flags: *const u8,
-    pub cpo: unsafe extern "C" fn(),
     pub breakcheck_count: *mut i32,
-    pub poll_breakcheck: unsafe extern "C" fn(),
-    pub getdigits: unsafe extern "C" fn(*mut *mut u8, bool, i32) -> i32,
-    pub iscomposing: unsafe extern "C" fn(i32) -> bool,
-    pub grow: unsafe extern "C" fn(*mut GArray, i32),
     pub function_arity: unsafe extern "C" fn(*const c_void, *mut i32, *mut bool),
     pub static_list: unsafe extern "C" fn(*mut StaticList10),
     pub passed_limit: unsafe extern "C" fn(u64) -> bool,
     pub current_buf: *mut *mut c_void,
-    pub internal_message: unsafe extern "C" fn(*const u8),
     pub tokens: *const i32,
     pub end_position: *mut *mut SaveExpr,
     pub add_temp: *mut Subs,
@@ -322,20 +514,13 @@ pub struct RegexHost {
     pub ext_out: *mut *mut ExtMatch,
     pub time_count: *mut i32,
     pub matched: *mut i32,
-    pub is_ident: unsafe extern "C" fn(i32) -> bool,
-    pub is_word: unsafe extern "C" fn(i32) -> bool,
-    pub is_file: unsafe extern "C" fn(i32) -> bool,
-    pub is_print: unsafe extern "C" fn(i32) -> bool,
-    pub is_lower: unsafe extern "C" fn(i32) -> bool,
-    pub is_upper: unsafe extern "C" fn(i32) -> bool,
-    pub word_text: unsafe extern "C" fn(*const u8, *const c_void) -> bool,
     pub class_error: unsafe extern "C" fn(i64),
+    pub is_file: unsafe extern "C" fn(i32) -> bool,
     pub current_win: *mut *mut c_void,
     pub window_cursor: usize,
     pub window_buffer: usize,
     pub buffer_tabstop: usize,
     pub virtual_width: unsafe extern "C" fn(*mut c_void, i32, *const u8, i32) -> i32,
-    pub mark_position: unsafe extern "C" fn(*mut c_void, i32, *mut Pos) -> bool,
     pub cursor_host: *const crate::cursor::CursorHost,
     pub visual_pos: *const crate::value::mbyte::Position,
     pub visual_active: *const bool,
@@ -362,20 +547,15 @@ pub struct RegexHost {
         *mut u64,
         *mut i32,
     ) -> i32,
-    pub recursive_error: unsafe extern "C" fn(),
-    pub switch_message: unsafe extern "C" fn(*const u8),
     pub free_program: unsafe extern "C" fn(*mut Prog),
     pub values: *const crate::value::ValueHost,
     pub can_submatch: *mut bool,
     pub previous_sub: *mut *mut u8,
     pub previous_sub_len: *mut usize,
-    pub sub_too_long: unsafe extern "C" fn(),
     pub bt_engine: *mut c_void,
     pub bt_error: unsafe extern "C" fn(i32, bool, i32),
     pub nfa_flags: *const i32,
     pub sub_nesting: *mut i32,
-    pub case_upper: unsafe extern "C" fn(i32) -> i32,
-    pub case_lower: unsafe extern "C" fn(i32) -> i32,
     pub sub_error: unsafe extern "C" fn(i32),
     pub sub_evaluate: unsafe extern "C" fn(*mut u8) -> *mut u8,
     pub sub_call: unsafe extern "C" fn(*mut Value, *mut Value, *mut Value),
@@ -410,14 +590,14 @@ fn advance_breakcheck(count: &mut i32) -> bool {
 unsafe fn reg_breakcheck(h: &RegexHost) {
     unsafe {
         if !(*h.rex).nobreak && advance_breakcheck(&mut *h.breakcheck_count) {
-            (h.poll_breakcheck)();
+            h.poll_breakcheck();
         }
     }
 }
 #[inline]
 unsafe fn legacy_composing(h: &RegexHost, c: i32) -> bool {
     // The pinned utf8proc Mn/Me categories begin at U+0300.
-    unsafe { c >= 0x300 && (h.iscomposing)(c) }
+    unsafe { c >= 0x300 && h.iscomposing(c) }
 }
 #[inline]
 pub(crate) unsafe fn cluster(h: &RegexHost, p: *const u8) -> usize {
@@ -426,8 +606,13 @@ pub(crate) unsafe fn cluster(h: &RegexHost, p: *const u8) -> usize {
         if (1..128).contains(&*p) && *p.add(1) < 128 {
             return 1;
         }
-        crate::grapheme::reovim_cluster_len(p, 0, false, h.grapheme_break, arabic_enabled(h))
-            as usize
+        crate::grapheme::reovim_cluster_len(
+            p,
+            0,
+            false,
+            crate::regex::utf8proc_grapheme_break_stateful,
+            arabic_enabled(h),
+        ) as usize
     }
 }
 #[inline]
@@ -441,7 +626,7 @@ unsafe fn compose(h: &RegexHost, first: *const u8, second: *const u8, state: *mu
             first,
             second,
             state,
-            h.grapheme_break,
+            crate::regex::utf8proc_grapheme_break_stateful,
             arabic_enabled(h),
         )
     }
@@ -483,7 +668,7 @@ unsafe extern "C" {
     fn strnlen(s: *const core::ffi::c_char, n: usize) -> usize;
     fn strtol(s: *const u8, end: *mut *mut u8, base: core::ffi::c_int) -> core::ffi::c_long;
     fn atoi(s: *const u8) -> i32;
-    static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
+
 }
 #[inline]
 unsafe fn find_char(_h: &RegexHost, p: *const u8, c: i32) -> *mut u8 {
@@ -690,7 +875,7 @@ kernel!(skip_regexp_err,(h,start:*mut u8,delimiter:i32,magic:i32)->*mut u8, {
         ptr::null_mut(),
     );
     if i32::from(*p as i8) != delimiter {
-        (h.message_arg)(
+        h.message_arg(
             c"E654: Missing delimiter after search pattern: %s"
                 .as_ptr()
                 .cast(),
@@ -706,7 +891,7 @@ kernel!(skip_regexp_ex,(h,start:*mut u8,delimiter:i32,magic:i32,newp:*mut *mut u
     let mut p = start;
     let mut mode = if magic != 0 { 3 } else { 2 };
     let mut n = 0;
-    (h.cpo)();
+    h.cpo();
     while *p != 0 {
         if i32::from(*p as i8) == delimiter {
             break;
@@ -872,11 +1057,11 @@ kernel!(read_limits,(h,min:*mut i32,max:*mut i32)->i32, {
         *h.regparse = (*h.regparse).add(1)
     }
     let first = *h.regparse;
-    *min = (h.getdigits)(h.regparse, false, 0);
+    *min = h.getdigits(h.regparse, false, 0);
     if **h.regparse == b',' {
         *h.regparse = (*h.regparse).add(1);
         *max = if (**h.regparse).is_ascii_digit() {
-            (h.getdigits)(h.regparse, false, 32767 << 16)
+            h.getdigits(h.regparse, false, 32767 << 16)
         } else {
             32767 << 16
         }
@@ -891,7 +1076,7 @@ kernel!(read_limits,(h,min:*mut i32,max:*mut i32)->i32, {
         *h.regparse = (*h.regparse).add(1)
     }
     if **h.regparse != b'}' {
-        (h.message_arg)(
+        h.message_arg(
             c"E554: Syntax error in %s{...}".as_ptr().cast(),
             if *h.reg_magic == 4 {
                 c"".as_ptr().cast()
@@ -929,7 +1114,7 @@ kernel!(reg_getline_common,(h,n:i32,flags:i32,line:*mut *mut u8,length:*mut i32)
         return;
     }
     if flags & 1 != 0 {
-        *line = (h.get_line)(r.buf, first)
+        *line = h.get_line(r.buf, first)
     }
     if flags & 2 != 0 {
         *length = (h.line_len)(r.buf, first)
@@ -952,7 +1137,7 @@ unsafe fn line_len(h: &RegexHost, n: i32) -> i32 {
     }
 }
 kernel!(make_extmatch,(h)->*mut ExtMatch, {
-    let p = (h.calloc)(1, size_of::<ExtMatch>()).cast::<ExtMatch>();
+    let p = h.calloc(1, size_of::<ExtMatch>()).cast::<ExtMatch>();
     (*p).refs = 1;
     p
 });
@@ -993,7 +1178,7 @@ kernel!(prog_magic_wrong,(h)->i32, {
         return 0;
     }
     if *p.cast::<u8>().add(h.bt_program_offset) != 0o234 {
-        (h.message)(c"E44: Corrupted regexp program".as_ptr().cast());
+        h.message(c"E44: Corrupted regexp program".as_ptr().cast());
         return 1;
     }
     0
@@ -1060,7 +1245,7 @@ kernel!(match_with_backref,(h,start_line:i32,start_col:i32,end_line:i32,end_col:
             line_len(h, n) - col
         };
         if ((!(*r).ic) && cstrncmp(h, p.offset(col as isize), (*r).input, &mut len) != 0)
-            || ((*r).ic && (h.strnicmp)(p.offset(col as isize), (*r).input, len as usize) != 0)
+            || ((*r).ic && h.strnicmp(p.offset(col as isize), (*r).input, len as usize) != 0)
         {
             return 5;
         }
@@ -1087,7 +1272,7 @@ kernel!(match_with_backref,(h,start_line:i32,start_col:i32,end_line:i32,end_col:
 });
 kernel!(re_mult_next,(h,what:*mut u8)->bool, {
     if re_multi_type(h, peekchr(h)) == 2 {
-        (h.message_arg)(c"E888: (NFA regexp) cannot repeat %s".as_ptr().cast(), what);
+        h.message_arg(c"E888: (NFA regexp) cannot repeat %s".as_ptr().cast(), what);
         *h.rc_did_emsg = true;
         false
     } else {
@@ -1132,7 +1317,7 @@ kernel!(cstrncmp,(h,a:*mut u8,b:*mut u8,n:*mut i32)->i32, {
             count -= 1;
         }
         let bytes = p.offset_from(b) as i32;
-        result = (h.compare)(a, b, *n as usize, bytes as usize);
+        result = h.compare(a, b, *n as usize, bytes as usize);
         if result == 0 && bytes < *n {
             *n = bytes
         }
@@ -1146,13 +1331,13 @@ kernel!(cstrncmp,(h,a:*mut u8,b:*mut u8,n:*mut i32)->i32, {
             p = p.add(cluster(h, p));
             c2 = utf8::reovim_utf_ptr2char(q);
             q = q.add(cluster(h, q));
-            if c1 != c2 && (!(*r).ic || (h.fold)(c1) != (h.fold)(c2)) {
+            if c1 != c2 && (!(*r).ic || h.fold(c1) != h.fold(c2)) {
                 let (mut base1, mut base2, mut unused) = (0, 0, 0);
                 mb_decompose(h, c1, &mut base1, &mut unused, &mut unused);
                 mb_decompose(h, c2, &mut base2, &mut unused, &mut unused);
                 c1 = base1;
                 c2 = base2;
-                if c1 != c2 && (!(*r).ic || (h.fold)(c1) != (h.fold)(c2)) {
+                if c1 != c2 && (!(*r).ic || h.fold(c1) != h.fold(c2)) {
                     break;
                 }
             }
@@ -1169,7 +1354,7 @@ kernel!(cstrchr,(h,s:*const u8,c:i32)->*mut u8, {
         return find_char(h, s, c);
     }
     let (other, lower) = if c > 128 {
-        let folded = (h.fold)(c);
+        let folded = h.fold(c);
         (folded, folded)
     } else if (65..=90).contains(&c) {
         (c + 32, c + 32)
@@ -1193,7 +1378,7 @@ kernel!(cstrchr,(h,s:*const u8,c:i32)->*mut u8, {
         if *p == 0 { break; }
         let decoded = utf8::reovim_utf_ptr2char(p);
         if c > 128 || decoded > 128 {
-            if (decoded < 128 || decoded != i32::from(*p)) && (h.fold)(decoded) == lower {
+            if (decoded < 128 || decoded != i32::from(*p)) && h.fold(decoded) == lower {
                 return p.cast_mut();
             }
         } else if i32::from(*p) == c || i32::from(*p) == other {
@@ -1260,7 +1445,7 @@ kernel!(regcomp_start,(h,s:*mut u8,flags:i32)->(), {
     *h.reg_magic = if flags & 1 != 0 { 3 } else { 2 };
     *h.reg_string = flags & 2;
     *h.reg_strict = flags & 4;
-    (h.cpo)();
+    h.cpo();
     *h.num_complex_braces = 0;
     *h.regnpar = 1;
     ptr::write_bytes(h.had_endbrace, 0, 10);
@@ -1272,7 +1457,7 @@ kernel!(regcomp_start,(h,s:*mut u8,flags:i32)->(), {
     *h.had_eol = 0;
 });
 kernel!(use_multibytecode,(h,c:i32)->bool, {
-    char_bytes(c) > 1 && (re_multi_type(h, peekchr(h)) != 0 || (h.iscomposing)(c))
+    char_bytes(c) > 1 && (re_multi_type(h, peekchr(h)) != 0 || h.iscomposing(c))
 });
 kernel!(regc,(h,b:i32)->(), {
     if *h.regcode as usize == usize::MAX {
@@ -1392,7 +1577,7 @@ kernel!(seen_endbrace,(h,n:i32)->i32, {
             p = p.add(1)
         }
         if *p == 0 {
-            (h.message)(c"E65: Illegal back reference".as_ptr().cast());
+            h.message(c"E65: Illegal back reference".as_ptr().cast());
             *h.rc_did_emsg = true;
             return 0;
         }
@@ -1467,14 +1652,14 @@ kernel!(save_se_one,(h,s:*mut SaveExpr,p:*mut *mut u8)->(), {
 kernel!(regstack_push,(h,state:i32,scan:*mut u8)->*mut RegItem, {
     let a = h.regstack;
     if i64::from((*a).len as u32 >> 10) >= *h.maxmem {
-        (h.message)(
+        h.message(
             c"E363: Pattern uses more memory than 'maxmempattern'"
                 .as_ptr()
                 .cast(),
         );
         return ptr::null_mut();
     }
-    (h.grow)(a, size_of::<RegItem>() as i32);
+    h.grow(a, size_of::<RegItem>() as i32);
     let p = (*a).data.add((*a).len as usize).cast::<RegItem>();
     (*p).state = state;
     (*p).scan = scan;
@@ -3963,35 +4148,21 @@ pub unsafe extern "C" fn reovim_regex_layout(out: *mut usize, capacity: usize) -
         offset_of!(RegexHost, time_limit),
         offset_of!(RegexHost, timed_out),
         offset_of!(RegexHost, alloc),
-        offset_of!(RegexHost, calloc),
         offset_of!(RegexHost, realloc),
         offset_of!(RegexHost, free),
-        offset_of!(RegexHost, message),
-        offset_of!(RegexHost, message_arg),
         offset_of!(RegexHost, grapheme_break),
         offset_of!(RegexHost, arabic_shape),
         offset_of!(RegexHost, terminal_bidi),
-        offset_of!(RegexHost, fold),
         offset_of!(RegexHost, head_off),
         offset_of!(RegexHost, class),
-        offset_of!(RegexHost, compare),
-        offset_of!(RegexHost, strnicmp),
-        offset_of!(RegexHost, get_line),
         offset_of!(RegexHost, line_len),
         offset_of!(RegexHost, buffer_line_count),
         offset_of!(RegexHost, meta_flags),
-        offset_of!(RegexHost, cpo),
         offset_of!(RegexHost, breakcheck_count),
-        offset_of!(RegexHost, poll_breakcheck),
-        offset_of!(RegexHost, getdigits),
-        offset_of!(RegexHost, iscomposing),
-        offset_of!(RegexHost, grow),
         offset_of!(RegexHost, function_arity),
         offset_of!(RegexHost, static_list),
-        offset_of!(RegexHost, passed_limit),
         offset_of!(RegexHost, tokens),
         offset_of!(RegexHost, current_buf),
-        offset_of!(RegexHost, internal_message),
         offset_of!(RegexHost, end_position),
         offset_of!(RegexHost, add_temp),
         offset_of!(RegexHost, add_depth),
@@ -3999,20 +4170,13 @@ pub unsafe extern "C" fn reovim_regex_layout(out: *mut usize, capacity: usize) -
         offset_of!(RegexHost, ext_out),
         offset_of!(RegexHost, time_count),
         offset_of!(RegexHost, matched),
-        offset_of!(RegexHost, is_ident),
-        offset_of!(RegexHost, is_word),
-        offset_of!(RegexHost, is_file),
-        offset_of!(RegexHost, is_print),
-        offset_of!(RegexHost, is_lower),
-        offset_of!(RegexHost, is_upper),
-        offset_of!(RegexHost, word_text),
         offset_of!(RegexHost, class_error),
+        offset_of!(RegexHost, is_file),
         offset_of!(RegexHost, current_win),
         offset_of!(RegexHost, window_cursor),
         offset_of!(RegexHost, window_buffer),
         offset_of!(RegexHost, buffer_tabstop),
         offset_of!(RegexHost, virtual_width),
-        offset_of!(RegexHost, mark_position),
         offset_of!(RegexHost, cursor_host),
         offset_of!(RegexHost, visual_pos),
         offset_of!(RegexHost, visual_active),
@@ -4031,20 +4195,15 @@ pub unsafe extern "C" fn reovim_regex_layout(out: *mut usize, capacity: usize) -
         offset_of!(RegexHost, extmatch_flags),
         offset_of!(RegexHost, exec_string),
         offset_of!(RegexHost, exec_multi),
-        offset_of!(RegexHost, recursive_error),
-        offset_of!(RegexHost, switch_message),
         offset_of!(RegexHost, free_program),
         offset_of!(RegexHost, values),
         offset_of!(RegexHost, can_submatch),
         offset_of!(RegexHost, previous_sub),
         offset_of!(RegexHost, previous_sub_len),
-        offset_of!(RegexHost, sub_too_long),
         offset_of!(RegexHost, bt_engine),
         offset_of!(RegexHost, bt_error),
         offset_of!(RegexHost, nfa_flags),
         offset_of!(RegexHost, sub_nesting),
-        offset_of!(RegexHost, case_upper),
-        offset_of!(RegexHost, case_lower),
         offset_of!(RegexHost, sub_error),
         offset_of!(RegexHost, sub_evaluate),
         offset_of!(RegexHost, sub_call),
@@ -4108,7 +4267,7 @@ unsafe fn literal_fold(h: &RegexHost, c: i32) -> i32 {
     if (0..128).contains(&c) {
         if (65..=90).contains(&c) { c + 32 } else { c }
     } else {
-        unsafe { (h.fold)(c) }
+        unsafe { h.fold(c) }
     }
 }
 #[inline]
@@ -4139,7 +4298,7 @@ kernel!(find_match_text,(h,start:*mut i32,first:i32,text:*mut u8)->i32, {
         if first_bytes > 1
             && utf8::byte_length((*r).line.offset(col as isize), usize::MAX) != first_bytes
         {
-            first_bytes = char_bytes((h.fold)(first))
+            first_bytes = char_bytes(h.fold(first))
         }
         let mut b = (*r).line.offset(col as isize + first_bytes as isize);
         let matched;
@@ -4167,7 +4326,7 @@ kernel!(find_match_text,(h,start:*mut i32,first:i32,text:*mut u8)->i32, {
             }
             matched = same;
         }
-        if matched && (*b < 128 || !(h.iscomposing)(utf8::reovim_utf_ptr2char(b))) {
+        if matched && (*b < 128 || !h.iscomposing(utf8::reovim_utf_ptr2char(b))) {
             cleanup_subexpr(h);
             if (*r).single.is_null() {
                 *(*r).startpos = Pos {
@@ -4208,7 +4367,7 @@ kernel!(nfa_regexec_both,(h,input:*mut u8,start:i32,time:*mut u64,timed_out:*mut
         ((*m).prog.cast::<NfaProg>(), input)
     };
     if p.is_null() || input.is_null() {
-        (h.internal_message)(c"E38: Null argument".as_ptr().cast());
+        h.internal_message(c"E38: Null argument".as_ptr().cast());
         return 0;
     }
     if (*p).flags & 1 != 0 {
@@ -4525,7 +4684,7 @@ unsafe fn reg_match_visual(h: &RegexHost) -> bool {
             if top.col == i32::MAX || bottom.col == i32::MAX || want == i32::MAX {
                 end = i32::MAX;
             }
-            (*rex).line = (h.get_line)((*rex).buf, (*rex).line_number + (*rex).first);
+            (*rex).line = h.get_line((*rex).buf, (*rex).line_number + (*rex).first);
             (*rex).input = (*rex).line.add(col as usize);
             let width = (h.virtual_width)(win, (*rex).first + (*rex).line_number, (*rex).line, col);
             if width < start || width > end - i32::from(**h.selection == b'e') {
@@ -4544,7 +4703,7 @@ pub unsafe extern "C" fn reovim_reg_match_visual(host: *const RegexHost) -> bool
 unsafe fn report_re_switch(h: &RegexHost, pattern: *const u8) {
     unsafe {
         if *h.verbose > 0 {
-            (h.switch_message)(pattern);
+            h.switch_message(pattern);
         }
     }
 }
@@ -4558,7 +4717,7 @@ unsafe fn vim_regcomp(h: &RegexHost, expr_arg: *const u8, flags: i32) -> *mut Pr
                 *h.compiler_engine = engine;
                 expr = expr.add(5);
             } else {
-                (h.message)(c"E864: \\%#= can only be followed by 0, 1, or 2. The automatic engine will be used ".as_ptr().cast());
+                h.message(c"E864: \\%#= can only be followed by 0, 1, or 2. The automatic engine will be used ".as_ptr().cast());
                 *h.compiler_engine = 0;
             }
         }
@@ -4594,7 +4753,7 @@ unsafe fn vim_regexec_string(
 ) -> bool {
     unsafe {
         if (*(*m).prog).in_use {
-            (h.recursive_error)();
+            h.recursive_error();
             return false;
         }
         (*(*m).prog).in_use = true;
@@ -4672,7 +4831,7 @@ unsafe fn vim_regexec_multi(
 ) -> i32 {
     unsafe {
         if (*(*m).prog).in_use {
-            (h.recursive_error)();
+            h.recursive_error();
             return 0;
         }
         (*(*m).prog).in_use = true;
@@ -4946,7 +5105,7 @@ unsafe fn regtilde(h: &RegexHost, source: *mut u8, magic: i32, preview: bool) ->
                 let new_len = prefix + *h.previous_sub_len + postfix_len;
                 if new_len > 0 && !(*h.previous_sub).is_null() {
                     if new_len > i32::MAX as usize {
-                        (h.sub_too_long)();
+                        h.sub_too_long();
                         if newsub != source {
                             (h.free)(newsub.cast());
                         }

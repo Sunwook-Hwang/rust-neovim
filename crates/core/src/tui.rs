@@ -8,6 +8,12 @@ mod render;
 mod startup;
 mod style;
 
+pub(crate) use attrs::reovim_tui_add_url;
+pub(crate) use life::{reovim_tui_free_all_mem, reovim_tui_start, reovim_tui_stop};
+pub(crate) use render::events::{
+    reovim_tui_grid_resize, reovim_tui_is_stopped, reovim_tui_raw_line,
+};
+
 use crate::event::loop_state::{read, write};
 use core::{ffi::c_void, ptr};
 use std::io::Write;

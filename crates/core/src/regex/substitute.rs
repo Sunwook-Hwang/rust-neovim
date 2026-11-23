@@ -10,8 +10,8 @@ unsafe fn transformed(h: &RegexHost, c: i32, once: &mut i32, all: i32) -> i32 {
             all
         };
         match mode {
-            1 => (h.case_upper)(c),
-            2 => (h.case_lower)(c),
+            1 => h.case_upper(c),
+            2 => h.case_lower(c),
             _ => c,
         }
     }

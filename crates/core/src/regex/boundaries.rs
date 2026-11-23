@@ -28,8 +28,8 @@ export!(reovim_regex_bt_string,(matched:*mut Match,line:*mut u8,col:i32,newlines
     super::bt::bt_regexec_both(r,line,col,ptr::null_mut(),ptr::null_mut())
 });
 export!(reovim_regex_bt_free,(prog:*mut Prog)->(),_h,r,{(r.free)(prog.cast());});
-export!(reovim_regex_lower,(dest:*mut i32,character:i32)->(),_h,r,{*dest=(r.case_lower)(character);});
-export!(reovim_regex_upper,(dest:*mut i32,character:i32)->(),_h,r,{*dest=(r.case_upper)(character);});
+export!(reovim_regex_lower,(dest:*mut i32,character:i32)->(),_h,r,{*dest=r.case_lower(character);});
+export!(reovim_regex_upper,(dest:*mut i32,character:i32)->(),_h,r,{*dest=r.case_upper(character);});
 export!(reovim_regex_free_scratch,()->(),_h,r,{
     let arrays=(*r.values).array;
     crate::garray::clear(arrays,r.regstack);crate::garray::clear(arrays,r.backpos);

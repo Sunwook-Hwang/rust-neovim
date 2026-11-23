@@ -1,6 +1,28 @@
 //! Encoding names, case conversion, and byte-cluster navigation share C-owned state.
 use super::*;
 use crate::{grapheme, unicode, utf8};
+unsafe extern "C" {
+    fn utf8proc_category(c: i32) -> i32;
+    static reovim_text_host: crate::value::expression::text::TextHost;
+}
+#[inline]
+pub(crate) unsafe fn isprintc_direct(c: i32) -> bool {
+    unsafe {
+        if c < 0x100 {
+            c > 0 && (*reovim_text_host.chartab.add(c as usize) & 0x10) != 0
+        } else {
+            unicode::reovim_isprint(c, reovim_text_host.chartab)
+        }
+    }
+}
+#[inline]
+pub(crate) unsafe fn ptr2cells_direct(p: *const u8) -> i32 {
+    unsafe { crate::value::expression::text::reovim_ptr2cells(&raw const reovim_text_host, p) }
+}
+#[inline]
+pub(crate) unsafe fn iscomposing_legacy_direct(c: i32) -> bool {
+    unsafe { grapheme::reovim_utf_iscomposing_legacy(utf8proc_category(c)) }
+}
 #[repr(C)]
 pub struct Encoding {
     name: *const u8,

@@ -4863,7 +4863,7 @@ export!(reovim_open_cmdwin, () -> i32, h, {
     *field::<i32>(*w.current_win,w.win_cursor)=load(*w.current_buf,w.buf_lines);
     *field::<i32>(*w.current_win,w.win_cursor+4)=command_load(h,(h.cmdline)(),3);
     crate::cursor::viewport::reovim_changed_line_abv_curs((*w.mouse).viewport);crate::cursor::viewport::reovim_invalidate_botline_win(*w.current_win, (*w.mouse).viewport);h.cmdline_ui_hide(false);crate::screen::reovim_redraw_later(*w.current_win,35,h.screen);
-    *h.exmode_active.cast_mut()=false;*h.state.cast_mut()=constants[7];h.set_mouse();((*h.screen).clear_showcmd)();
+    *h.exmode_active.cast_mut()=false;*h.state.cast_mut()=constants[7];h.set_mouse();crate::screen::clear_showcmd();
     *w.cmdwin_result=0;(h.cmdwin_trigger_event)(*h.cmdline_window_type,true);
     if *w.restart_edit!=0 { h.stuff_character(keys[1]); }
     let disabled = *w.redrawing_disabled;*w.redrawing_disabled=0;let batch=h.cmdwin_save_batch();

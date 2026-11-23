@@ -74,7 +74,7 @@ unsafe extern "C" {
     fn kill(pid: i32, signal: i32) -> i32;
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_start(
+pub(crate) unsafe extern "C" fn reovim_tui_start(
     tui_p: *mut Tui,
     width: *mut i32,
     height: *mut i32,
@@ -245,7 +245,7 @@ unsafe extern "C" fn reovim_tui_stop_cb(tui: Tui) {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_stop(tui: Tui) {
+pub(crate) unsafe extern "C" fn reovim_tui_stop(tui: Tui) {
     unsafe {
         let h = &reovim_tui_life;
         let uv = runtime::native_host();
@@ -347,7 +347,7 @@ unsafe extern "C" fn reovim_tui_suspend_cb(tui: Tui) {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_free_all_mem(tui: Tui) {
+pub(crate) unsafe extern "C" fn reovim_tui_free_all_mem(tui: Tui) {
     unsafe {
         let h = &reovim_tui_life;
         ugrid_free(tui.byte_add(h.grid).cast());

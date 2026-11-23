@@ -65,14 +65,14 @@ unsafe fn character_class(h: &RegexHost, state: i32, c: i32) -> bool {
     unsafe {
         let digit = (48..=57).contains(&c);
         match state {
-            NFA_IDENT => (h.is_ident)(c),
-            NFA_SIDENT => !digit && (h.is_ident)(c),
-            NFA_KWORD => (h.word_text)((*h.rex).input, (*h.rex).buf),
-            NFA_SKWORD => !digit && (h.word_text)((*h.rex).input, (*h.rex).buf),
+            NFA_IDENT => h.is_ident(c),
+            NFA_SIDENT => !digit && h.is_ident(c),
+            NFA_KWORD => h.word_text((*h.rex).input, (*h.rex).buf),
+            NFA_SKWORD => !digit && h.word_text((*h.rex).input, (*h.rex).buf),
             NFA_FNAME => (h.is_file)(c),
             NFA_SFNAME => !digit && (h.is_file)(c),
-            NFA_PRINT => (h.is_print)(c),
-            NFA_SPRINT => !digit && (h.is_print)(c),
+            NFA_PRINT => h.is_print(c),
+            NFA_SPRINT => !digit && h.is_print(c),
             NFA_WHITE => matches!(c, 9 | 32),
             NFA_NWHITE => c != 0 && !matches!(c, 9 | 32),
             NFA_DIGIT => ri(h, c, 1),
@@ -188,7 +188,7 @@ pub(super) unsafe fn nfa_regmatch(
                         (*h.rex).input,
                         usize::MAX,
                         (char_len, current),
-                        h.grapheme_break,
+                        crate::regex::utf8proc_grapheme_break_stateful,
                         arabic_enabled(h),
                     ) as i32
                 };
@@ -637,7 +637,7 @@ pub(super) unsafe fn nfa_regmatch(
                                 0
                             };
                             let mut pos = Pos { line: 0, col: 0 };
-                            let exists = (h.mark_position)((*h.rex).buf, (*state).val, &mut pos);
+                            let exists = h.mark_position((*h.rex).buf, (*state).val, &mut pos);
                             if (*h.rex).single.is_null() {
                                 (*h.rex).line = line(h, (*h.rex).line_number);
                                 (*h.rex).input = (*h.rex).line.offset(col);

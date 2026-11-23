@@ -233,7 +233,7 @@ pub(super) unsafe extern "C" fn reovim_diff_fold_update(block: &Block, skip: i32
 }
 
 #[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn reovim_diff_redraw(folds: bool) {
+pub(crate) unsafe extern "C" fn reovim_diff_redraw(folds: bool) {
     unsafe {
         let tabs = &reovim_diff_tabs;
         let windows = tabs.windows();

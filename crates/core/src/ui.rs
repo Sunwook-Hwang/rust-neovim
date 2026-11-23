@@ -2,6 +2,9 @@
 use crate::decoration::{ApiArray, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
 use crate::value::window::WindowHost;
 use core::ffi::c_void;
+unsafe extern "C" {
+    fn uv_cwd(buffer: *mut u8, size: *mut usize) -> i32;
+}
 const EXT_COUNT: usize = 10;
 const GLOBAL_COUNT: usize = 5;
 #[repr(C)]
@@ -67,7 +70,6 @@ pub struct UiHost {
     pub options: unsafe extern "C" fn(ApiString, ApiObject),
     pub remote_option: unsafe extern "C" fn(*mut RemoteUi, ApiString, ApiObject),
 
-    pub cwd: unsafe extern "C" fn(*mut u8, *mut usize) -> i32,
     pub path_size: usize,
     pub chdir_event: unsafe extern "C" fn(ApiString),
     pub enter: unsafe extern "C" fn(u64, bool),
@@ -80,7 +82,6 @@ pub struct UiHost {
     pub callback_put: unsafe extern "C" fn(u32) -> *mut *mut EventCallback,
     pub callback_get: unsafe extern "C" fn(u32) -> *mut EventCallback,
     pub callback_delete: unsafe extern "C" fn(u32),
-    pub remote_event: unsafe extern "C" fn(*mut RemoteUi, *mut u8, ApiArray),
     pub flush_was_busy: *mut bool,
     pub flush_cursor_obscured: *mut bool,
     pub pending_mode_info: *mut bool,
@@ -95,14 +96,10 @@ pub struct UiHost {
     pub cursor_event: unsafe extern "C" fn(i32, i32, i32),
 
     pub mode_info_event: unsafe extern "C" fn(bool, ApiArray),
-    pub mode_name: unsafe extern "C" fn(i32) -> *const u8,
     pub mode_event: unsafe extern "C" fn(ApiString, i32),
     pub mouse_on: unsafe extern "C" fn(),
     pub mouse_off: unsafe extern "C" fn(),
     pub flush_event: unsafe extern "C" fn(),
-    pub sleep: unsafe extern "C" fn(u64),
-    pub make_array: unsafe extern "C" fn(*mut Arena, usize) -> ApiArray,
-    pub make_dict: unsafe extern "C" fn(*mut Arena, usize) -> ApiDict,
     pub called_beep: *mut bool,
     pub silent_errors: *const i32,
     pub assert_fails: *const bool,
@@ -112,10 +109,8 @@ pub struct UiHost {
     pub debug: *const *mut u8,
     pub beep_count: *mut i32,
     pub beep_start: *mut u64,
-    pub clock: unsafe extern "C" fn() -> u64,
     pub bell: unsafe extern "C" fn(),
     pub visual_bell_event: unsafe extern "C" fn(),
-    pub invalid_grid: unsafe extern "C" fn(*mut ApiError, i64),
     pub raw_line: unsafe extern "C" fn(i32, i32, i32, i32, i32, i32, i32, *const u32, *const i32),
     pub lua_runtime: *const crate::lua::converter::executor::RuntimeHost,
     pub messages: *const crate::message::Host,
@@ -124,7 +119,6 @@ pub struct UiHost {
     pub colors: [*const i32; 5],
     pub default_colors: unsafe extern "C" fn(i64, i64, i64, i64, i64),
     pub max_clients: usize,
-    pub namespace_name: unsafe extern "C" fn(u32) -> *const u8,
     pub callback_log: unsafe extern "C" fn(*const u8, *const u8, *const u8),
     pub enqueue_refresh: unsafe extern "C" fn(unsafe extern "C" fn(*mut *mut c_void), *mut c_void),
 }
@@ -513,7 +507,7 @@ pub unsafe extern "C" fn reovim_ui_attach_impl(
         );
         let mut cwd = vec![0u8; h.path_size];
         let mut length = cwd.len();
-        if (h.cwd)(cwd.as_mut_ptr(), &mut length) == 0 {
+        if uv_cwd(cwd.as_mut_ptr(), &mut length) == 0 {
             (h.chdir_event)(ApiString {
                 data: cwd.as_mut_ptr(),
                 size: length,
@@ -765,7 +759,11 @@ pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray, hos
             let mut i = 0;
             let mut any = false;
             while i < *h.count {
-                (h.remote_event)(client(h, i), name, args);
+                crate::api::incoming::reovim_api_direct_remote_ui_event(
+                    client(h, i).cast(),
+                    name,
+                    args,
+                );
                 any = true;
                 i += 1;
             }
@@ -828,7 +826,7 @@ pub unsafe extern "C" fn reovim_ui_line(
         if *h.write_delay != 0 && (*h.redraw_debug & h.debug_line) != 0 {
             (h.cursor_event)((*grid).handle, row, clear.min((*grid).cols - 1));
             (h.flush_event)();
-            (h.sleep)((*h.write_delay).unsigned_abs());
+            crate::os_time::reovim_os_sleep((*h.write_delay).unsigned_abs());
             *h.pending_cursor = true;
         }
     }
@@ -884,7 +882,10 @@ pub unsafe extern "C" fn reovim_ui_flush(host: *const UiHost) {
         let obscured = reovim_ui_cursor_is_behind_floatwin(host);
         if (obscured != *h.flush_cursor_obscured || *h.pending_mode) && *h.starting == 0 {
             let index = if obscured { 3 } else { *h.mode_index };
-            (h.mode_event)(string((h.mode_name)(index)), index);
+            let name = (*(*h.shape).table.add(index as usize))
+                .full_name
+                .cast_const();
+            (h.mode_event)(string(name), index);
             *h.pending_mode = false;
             *h.flush_cursor_obscured = obscured;
         }
@@ -898,7 +899,7 @@ pub unsafe extern "C" fn reovim_ui_flush(host: *const UiHost) {
         }
         (h.flush_event)();
         if *h.write_delay != 0 && (*h.redraw_debug & h.debug_flush) != 0 {
-            (h.sleep)((*h.write_delay).unsigned_abs());
+            crate::os_time::reovim_os_sleep((*h.write_delay).unsigned_abs());
         }
     }
 }
@@ -924,11 +925,12 @@ unsafe fn put_info(dict: &mut ApiDict, key: *const u8, value: ApiObject) {
 pub unsafe extern "C" fn reovim_ui_array(arena: *mut Arena, host: *const UiHost) -> ApiArray {
     unsafe {
         let h = &*host;
-        let mut all = (h.make_array)(arena, *h.count);
+        let mut all = crate::api::incoming::reovim_api_direct_arena_array(arena.cast(), *h.count);
         let mut i = 0;
         while i < *h.count {
             let ui = client(h, i);
-            let mut info = (h.make_dict)(arena, 10 + EXT_COUNT);
+            let mut info =
+                crate::api::incoming::reovim_api_direct_arena_dict(arena.cast(), 10 + EXT_COUNT);
             put_info(
                 &mut info,
                 c"width".as_ptr().cast(),
@@ -1013,9 +1015,11 @@ pub unsafe extern "C" fn reovim_vim_beep(value: u32, host: *const UiHost) {
             return;
         }
         if (*h.bell_flags & (value | h.bell_all)) == 0 {
-            if *h.beep_start == 0 || (h.clock)().wrapping_sub(*h.beep_start) > 500_000_000 {
+            if *h.beep_start == 0
+                || crate::os_time::reovim_os_hrtime().wrapping_sub(*h.beep_start) > 500_000_000
+            {
                 *h.beep_count = 0;
-                *h.beep_start = (h.clock)();
+                *h.beep_start = crate::os_time::reovim_os_hrtime();
             }
             *h.beep_count = (*h.beep_count).wrapping_add(1);
             if *h.beep_count <= 3 {
@@ -1065,7 +1069,7 @@ pub unsafe extern "C" fn reovim_ui_grid_resize(
             win = load(win, w.win_next);
         }
         if win.is_null() {
-            (h.invalid_grid)(error, handle as i64);
+            crate::api::incoming::reovim_api_indirect_reovim_ui_invalid_grid(error, handle as i64);
             return;
         }
         if load::<bool>(win, w.win_floating) {
@@ -1174,7 +1178,6 @@ pub unsafe extern "C" fn reovim_render_layout_uihost(out: *mut usize, capacity: 
         core::mem::offset_of!(UiHost, win_allocated_grid),
         core::mem::offset_of!(UiHost, options),
         core::mem::offset_of!(UiHost, remote_option),
-        core::mem::offset_of!(UiHost, cwd),
         core::mem::offset_of!(UiHost, path_size),
         core::mem::offset_of!(UiHost, chdir_event),
         core::mem::offset_of!(UiHost, enter),
@@ -1187,7 +1190,6 @@ pub unsafe extern "C" fn reovim_render_layout_uihost(out: *mut usize, capacity: 
         core::mem::offset_of!(UiHost, callback_put),
         core::mem::offset_of!(UiHost, callback_get),
         core::mem::offset_of!(UiHost, callback_delete),
-        core::mem::offset_of!(UiHost, remote_event),
         core::mem::offset_of!(UiHost, flush_was_busy),
         core::mem::offset_of!(UiHost, flush_cursor_obscured),
         core::mem::offset_of!(UiHost, pending_mode_info),
@@ -1201,14 +1203,10 @@ pub unsafe extern "C" fn reovim_render_layout_uihost(out: *mut usize, capacity: 
         core::mem::offset_of!(UiHost, busy_stop),
         core::mem::offset_of!(UiHost, cursor_event),
         core::mem::offset_of!(UiHost, mode_info_event),
-        core::mem::offset_of!(UiHost, mode_name),
         core::mem::offset_of!(UiHost, mode_event),
         core::mem::offset_of!(UiHost, mouse_on),
         core::mem::offset_of!(UiHost, mouse_off),
         core::mem::offset_of!(UiHost, flush_event),
-        core::mem::offset_of!(UiHost, sleep),
-        core::mem::offset_of!(UiHost, make_array),
-        core::mem::offset_of!(UiHost, make_dict),
         core::mem::offset_of!(UiHost, called_beep),
         core::mem::offset_of!(UiHost, silent_errors),
         core::mem::offset_of!(UiHost, assert_fails),
@@ -1218,10 +1216,8 @@ pub unsafe extern "C" fn reovim_render_layout_uihost(out: *mut usize, capacity: 
         core::mem::offset_of!(UiHost, debug),
         core::mem::offset_of!(UiHost, beep_count),
         core::mem::offset_of!(UiHost, beep_start),
-        core::mem::offset_of!(UiHost, clock),
         core::mem::offset_of!(UiHost, bell),
         core::mem::offset_of!(UiHost, visual_bell_event),
-        core::mem::offset_of!(UiHost, invalid_grid),
         core::mem::offset_of!(UiHost, raw_line),
         core::mem::offset_of!(UiHost, lua_runtime),
         core::mem::offset_of!(UiHost, messages),
@@ -1230,7 +1226,6 @@ pub unsafe extern "C" fn reovim_render_layout_uihost(out: *mut usize, capacity: 
         core::mem::offset_of!(UiHost, colors),
         core::mem::offset_of!(UiHost, default_colors),
         core::mem::offset_of!(UiHost, max_clients),
-        core::mem::offset_of!(UiHost, namespace_name),
         core::mem::offset_of!(UiHost, callback_log),
         core::mem::offset_of!(UiHost, enqueue_refresh),
     ];
@@ -1301,7 +1296,7 @@ core_export!(reovim_ui_mode_info_set,()->(),h,{*h.pending_mode_info=true;});
 core_export!(reovim_ui_init,()->(),h,{let message=&*h.messages;(*(h.default_grid.cast_mut().cast::<crate::compositor::Grid>())).handle=1;(*message.view).target=h.default_grid.cast_mut().cast();crate::compositor::reovim_ui_comp_init(message.compositor);});
 core_export!(reovim_ui_refresh_event,(args:*mut *mut c_void)->(),h,{let _=args;reovim_ui_refresh(h);});
 core_export!(reovim_ui_schedule_refresh,()->(),h,{(h.enqueue_refresh)(reovim_ui_refresh_callback,(h as *const UiHost).cast_mut().cast());});
-core_export!(reovim_ui_attach_error,(namespace:u32,name:*const u8,text:*const u8)->(),h,{let ns=(h.namespace_name)(namespace);(h.callback_log)(name,ns,text);let mut args=[crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:name.cast_mut()}},crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:ns.cast_mut()}},crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:text.cast_mut()}},crate::value::Value{kind:0,lock:0,data:crate::value::Payload{number:0}}];crate::message::schedule_typed(c"Error in \"%s\" UI event handler (ns=%s):\n%s".as_ptr().cast(),args.as_mut_ptr(),true,&*h.messages);});
+core_export!(reovim_ui_attach_error,(namespace:u32,name:*const u8,text:*const u8)->(),h,{let ns=crate::api::incoming::reovim_api_indirect_reovim_ui_namespace_name(namespace);(h.callback_log)(name,ns,text);let mut args=[crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:name.cast_mut()}},crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:ns.cast_mut()}},crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:text.cast_mut()}},crate::value::Value{kind:0,lock:0,data:crate::value::Payload{number:0}}];crate::message::schedule_typed(c"Error in \"%s\" UI event handler (ns=%s):\n%s".as_ptr().cast(),args.as_mut_ptr(),true,&*h.messages);});
 /// # Safety
 /// Event argv[0] contains the live host enqueued by the matching scheduler.
 #[unsafe(no_mangle)]
@@ -1313,7 +1308,7 @@ pub unsafe extern "C" fn reovim_ui_refresh_callback(args: *mut *mut c_void) {
 
 unsafe fn excessive_errors(namespace: u32, h: &UiHost) {
     unsafe {
-        let ns = (h.namespace_name)(namespace);
+        let ns = crate::api::incoming::reovim_api_indirect_reovim_ui_namespace_name(namespace);
         let mut args = [
             crate::value::Value {
                 kind: 2,
