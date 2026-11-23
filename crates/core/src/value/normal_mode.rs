@@ -114,8 +114,6 @@ pub struct NormalHost {
     pub emsg_modifiable: unsafe extern "C-unwind" fn(),
     pub coladvance_viscol: unsafe extern "C-unwind" fn(),
     pub invoke_edit: unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32),
-    pub nv_replace: unsafe extern "C-unwind" fn(*mut c_void),
-    pub nv_colon: unsafe extern "C-unwind" fn(*mut c_void),
     pub n_swapchar: unsafe extern "C-unwind" fn(*mut c_void),
     pub nv_g_cmd: unsafe extern "C-unwind" fn(*mut c_void),
     pub get_literal: unsafe extern "C-unwind" fn() -> i32,
@@ -161,7 +159,6 @@ pub struct NormalHost {
     pub nv_edit: unsafe extern "C-unwind" fn(*mut c_void),
     pub halfpage: unsafe extern "C-unwind" fn(i32, i32),
     pub do_join: unsafe extern "C-unwind" fn(usize, bool),
-    pub nv_put_opt: unsafe extern "C-unwind" fn(*mut c_void, bool),
     pub nv_diffgetput: unsafe extern "C-unwind" fn(bool, usize),
     pub v_swap_corners: unsafe extern "C-unwind" fn(i32),
     pub prompt_before_start: unsafe extern "C-unwind" fn() -> bool,
@@ -198,7 +195,6 @@ pub struct NormalHost {
     pub ex_normal_typebuf_empty: unsafe extern "C-unwind" fn() -> bool,
     pub check_cursor_col: unsafe extern "C-unwind" fn(),
     pub beep_esc: unsafe extern "C-unwind" fn(),
-    pub nv_object: unsafe extern "C-unwind" fn(*mut c_void),
     pub can_insert: unsafe extern "C-unwind" fn() -> bool,
     pub ve_block: unsafe extern "C-unwind" fn() -> bool,
     pub coladvance_virtcol: unsafe extern "C-unwind" fn(),
@@ -266,9 +262,39 @@ pub struct NormalHost {
     pub no_zero_mapping: *mut i32,
     pub buf_keyword_table: usize,
     pub ident_missing: unsafe extern "C-unwind" fn(bool),
-    pub nv_ident: unsafe extern "C-unwind" fn(*mut crate::cursor::mouse::control::Command),
+    pub scroll_options: *const *const c_char,
+    pub did_syncbind: *mut bool,
+    pub diff_set_topline: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void),
+    pub str_cells: unsafe extern "C-unwind" fn(*const u8) -> i32,
+    pub utf_cells: unsafe extern "C-unwind" fn(*const u8) -> i32,
+    pub end_key: usize,
+    pub keypad_end: usize,
+    pub ops: *const crate::value::operators::OpsHost,
+    pub objects: *const crate::value::textobject::TextObjectHost,
+    pub buf_matchpairs: usize,
+    pub buf_prompt_start: usize,
+    pub buf_ml_flags: usize,
+    pub smarttab: *const i32,
+    pub buf_expandtab: usize,
+    pub char_count: unsafe extern "C-unwind" fn(*const u8) -> i32,
+    pub update_insert_folds: unsafe extern "C-unwind" fn(),
+    pub command_key: usize,
+    pub lua_key: usize,
+    pub ex_input: unsafe extern "C-unwind" fn(bool, bool) -> bool,
+    pub execute_ex: unsafe extern "C-unwind" fn(*const u8) -> i32,
+    pub word_ptr: unsafe extern "C-unwind" fn(*mut u8) -> bool,
+    pub comment_leader: unsafe extern "C-unwind" fn(*mut u8) -> bool,
+    pub reset_search_dir: unsafe extern "C-unwind" fn(),
+    pub show_search_count: unsafe extern "C-unwind" fn() -> bool,
+    pub grab_file: unsafe extern "C-unwind" fn(i32, *mut i32) -> *mut u8,
+    pub hide_buffer: unsafe extern "C-unwind" fn(*mut c_void) -> bool,
+    pub buf_nwindows: usize,
+    pub keywordprg: *const *const u8,
+    pub buf_keywordprg: usize,
+    pub tag_at_cursor: *mut bool,
+    pub keyword_terminal_map: unsafe extern "C-unwind" fn(),
 }
-const _: () = assert!(core::mem::size_of::<NormalHost>() == 253 * 8);
+const _: () = assert!(core::mem::size_of::<NormalHost>() == 279 * 8);
 macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
@@ -287,9 +313,14 @@ unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
 unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
     unsafe { ptr::read(field(p, offset)) }
 }
+mod ex_commands;
 mod ident;
+mod replace;
+mod screen_motion;
+mod scrollbind;
 mod showcmd;
 mod state;
+mod visual_commands;
 
 /// Position of a mark or the cursor; the next batches use it.
 #[allow(dead_code)]
@@ -1482,7 +1513,7 @@ unsafe fn nv_vreplace(h: &NormalHost, cap: *mut c_void) {
         if *h.visual_active {
             *cmdchar(h, cap) = i32::from(b'r');
             *field::<i32>(cap, h.cap_nchar) = *extra;
-            (h.nv_replace)(cap); // Do same as "r" in Visual mode for now
+            replace::nv_replace(h, cap.cast()); // Do same as "r" in Visual mode for now
             return;
         }
 
@@ -1645,7 +1676,7 @@ unsafe fn nv_window(h: &NormalHost, cap: *mut c_void) {
             // "CTRL-W :" is the same as typing ":"; useful in a terminal window
             *cmdchar(h, cap) = i32::from(b':');
             *field::<i32>(cap, h.cap_nchar) = 0;
-            (h.nv_colon)(cap);
+            ex_commands::nv_colon(h, cap.cast());
         } else if !checkclearop(h, oap(h, cap)) {
             (h.do_window)(load(cap, h.cap_nchar), count0(h, cap), 0); // everything is in window.c
         }
@@ -2171,7 +2202,7 @@ export!(reovim_nv_join,nv_join,(cap:*mut c_void) -> ());
 
 /// "P", "gP", "p" and "gp" commands.
 unsafe fn nv_put(h: &NormalHost, cap: *mut c_void) {
-    unsafe { (h.nv_put_opt)(cap, false) }
+    unsafe { visual_commands::nv_put_opt(h, cap.cast(), false) }
 }
 export!(reovim_nv_put,nv_put,(cap:*mut c_void) -> ());
 
@@ -2643,7 +2674,7 @@ unsafe fn nv_edit(h: &NormalHost, cap: *mut c_void) {
             && (op_type(h, cap) != OP_NOP || *h.visual_active)
         {
             // in Visual mode and after an operator "a" and "i" are for text objects
-            (h.nv_object)(cap);
+            visual_commands::nv_object(h, cap.cast());
         } else if !(h.can_insert)() {
             (h.emsg_modifiable)();
             clearop(h, oap(h, cap));

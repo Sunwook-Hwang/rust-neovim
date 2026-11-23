@@ -118,7 +118,7 @@ unsafe fn check_text_locked(h: &NormalHost, oa: *mut c_void) -> bool {
 }
 export!(reovim_check_text_locked,check_text_locked,(oa:*mut c_void) -> bool);
 
-unsafe fn check_text_or_curbuf_locked(h: &NormalHost, oa: *mut c_void) -> bool {
+pub(super) unsafe fn check_text_or_curbuf_locked(h: &NormalHost, oa: *mut c_void) -> bool {
     unsafe {
         if check_text_locked(h, oa) {
             return true;

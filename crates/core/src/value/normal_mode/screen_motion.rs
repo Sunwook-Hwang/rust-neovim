@@ -1,0 +1,326 @@
+//! Motions measured in visible screen rows and columns.
+use super::*;
+use crate::cursor::{mouse::control::Command, plines, viewport as vp};
+use crate::input::{buffer::OperatorArguments, edit::motion};
+
+unsafe fn viewport(h: &NormalHost) -> &vp::Host {
+    unsafe { &*(*(*(*(*h.messages).screen).windows).mouse).viewport }
+}
+
+// Column just after the last displayed row, allowing for different margins on continuations.
+fn row_end(length: i32, first: i32, continuation: i32) -> i32 {
+    if length > first {
+        ((length - first - 1) / continuation + 1) * continuation + first
+    } else {
+        first
+    }
+}
+
+unsafe fn nv_screengo(
+    h: &NormalHost,
+    oa: *mut OperatorArguments,
+    dir: i32,
+    dist: i32,
+    skip: bool,
+) -> bool {
+    unsafe {
+        let v = viewport(h);
+        let windows = &*v.windows;
+        let w = *h.current_win;
+        let pos = cursor(h);
+        let want = field::<i32>(w, h.win_curswant);
+        let virt = field::<i32>(w, (*v.cursor).win_virtcol);
+        let width = load::<i32>(w, windows.win_view_width);
+        let first = width - vp::reovim_win_col_off(w, v);
+        let cont = first + vp::reovim_win_col_off2(w, v);
+        let cont = if cont == 0 { 1 } else { cont };
+        let at_end = width != 0 && *want == MAXCOL;
+        (*oa).motion = 0;
+        (*oa).inclusive = *want == MAXCOL;
+        let mut length = plines::reovim_linetabsize(w, (*pos).line, v.text);
+        let mut success = true;
+        let folded = |line| {
+            crate::fold::reovim_fold_has(
+                w,
+                line,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                (*h.folds).query,
+            )
+        };
+        if width != 0 {
+            if at_end {
+                vp::reovim_validate_virtcol(w, v);
+                *want = if first <= 0 {
+                    0
+                } else if *virt >= first {
+                    first - 1 + ((*virt - first) / cont + 1) * cont
+                } else {
+                    first - 1
+                };
+            } else {
+                *want = (*want).min(row_end(length, first, cont) - 1);
+            }
+            for _ in 0..dist {
+                if dir == BACKWARD {
+                    if *want >= first && !folded((*pos).line) {
+                        *want -= cont;
+                    } else if (*pos).line <= 1 {
+                        success = false;
+                        break;
+                    } else {
+                        motion::reovim_cursor_up_inner(w, 1, skip, (*v.scroll).motion);
+                        length = plines::reovim_linetabsize(w, (*pos).line, v.text);
+                        *want += row_end(length, first, cont) - first;
+                    }
+                } else if *want + cont < row_end(length, first, cont) && !folded((*pos).line) {
+                    *want += cont;
+                } else if (*pos).line >= line_count(h) {
+                    success = false;
+                    break;
+                } else {
+                    motion::reovim_cursor_down_inner(w, 1, skip, (*v.scroll).motion);
+                    *want %= cont;
+                    if *want >= first {
+                        *want -= cont;
+                    }
+                    length = plines::reovim_linetabsize(w, (*pos).line, v.text);
+                }
+            }
+        }
+        (h.coladvance)(if (h.virtual_active)() && at_end {
+            MAXCOL
+        } else {
+            *want
+        });
+        if (*pos).col > 0 && load::<i32>(w, windows.win_wrap) != 0 {
+            vp::reovim_validate_virtcol(w, v);
+            let mut col = *virt;
+            if col > first {
+                let showbreak = crate::options::reovim_get_showbreak_value(w, v.options);
+                if *showbreak != 0 {
+                    col -= (h.str_cells)(showbreak);
+                }
+            }
+            let code = crate::utf8::reovim_utf_ptr2char((h.cursor_pos_ptr)().cast());
+            if dir == FORWARD
+                && col < *want
+                && *want <= first
+                && code > 255
+                && !crate::unicode::reovim_isprint(code, (*(*h.messages).text).chartab)
+            {
+                (h.oneright)();
+            }
+            if col > *want
+                && (if *want < first {
+                    *want > first / 2
+                } else {
+                    (*want - first) % cont > cont / 2
+                })
+            {
+                (*pos).col -= 1;
+            }
+        }
+        if at_end {
+            *want = MAXCOL;
+        }
+        vp::reovim_adjust_skipcol(v);
+        success
+    }
+}
+export!(reovim_nv_screengo,nv_screengo,(oa:*mut OperatorArguments,dir:i32,dist:i32,skip:bool)->bool);
+
+unsafe fn nv_g_home_m_cmd(h: &NormalHost, cap: *mut Command) {
+    unsafe {
+        let v = viewport(h);
+        let windows = &*v.windows;
+        let w = *h.current_win;
+        let oa = (*cap).operator;
+        (*oa).motion = 0;
+        (*oa).inclusive = false;
+        let width = load::<i32>(w, windows.win_view_width);
+        let wrap = load::<i32>(w, windows.win_wrap) != 0;
+        let first = width - vp::reovim_win_col_off(w, v);
+        let mut col;
+        if wrap && width != 0 {
+            let cont = first + vp::reovim_win_col_off2(w, v);
+            vp::reovim_validate_virtcol(w, v);
+            let virt = load::<i32>(w, (*v.cursor).win_virtcol);
+            col = if virt >= first && cont > 0 {
+                (virt - first) / cont * cont + first
+            } else {
+                0
+            };
+            let skip = load::<i32>(w, windows.win_skipcol);
+            if skip > 0 && (*cursor(h)).line == load::<i32>(w, windows.win_topline) {
+                let overlap = vp::reovim_sms_marker_overlap(w, width - cont, v);
+                if overlap > 0 && col == skip {
+                    col += overlap;
+                }
+            }
+        } else {
+            col = load(w, windows.win_leftcol);
+        }
+        if (*cap).next == i32::from(b'm') {
+            col += (first
+                + if wrap && col > 0 {
+                    vp::reovim_win_col_off2(w, v)
+                } else {
+                    0
+                })
+                / 2;
+        }
+        (h.coladvance)(col);
+        if (*cap).next == i32::from(b'^') {
+            while matches!((h.gchar_cursor)(), 9 | 32) && (h.oneright)() {}
+            *field::<i32>(w, v.win_valid) &= !2;
+        }
+        set_curswant_later(h, true);
+        if crate::fold::reovim_fold_any(w, (*(*(*h.folds).query).control).tree) != 0 {
+            vp::reovim_validate_cheight(w, v);
+            if load::<bool>(w, v.win_cline_folded) {
+                vp::reovim_update_curswant_force(v);
+            }
+        }
+        vp::reovim_adjust_skipcol(v);
+    }
+}
+export!(reovim_nv_g_home_m_cmd,nv_g_home_m_cmd,(cap:*mut Command)->());
+
+unsafe fn nv_g_dollar_cmd(h: &NormalHost, cap: *mut Command) {
+    unsafe {
+        let v = viewport(h);
+        let windows = &*v.windows;
+        let w = *h.current_win;
+        let oa = (*cap).operator;
+        (*oa).motion = 0;
+        (*oa).inclusive = true;
+        let width = load::<i32>(w, windows.win_view_width);
+        let first = width - vp::reovim_win_col_off(w, v);
+        let pos = cursor(h);
+        let count = (*cap).count_one;
+        if load::<i32>(w, windows.win_wrap) != 0 && width != 0 {
+            *field::<i32>(w, h.win_curswant) = MAXCOL;
+            if count == 1 {
+                let cont = first + vp::reovim_win_col_off2(w, v);
+                vp::reovim_validate_virtcol(w, v);
+                let virt = field::<i32>(w, (*v.cursor).win_virtcol);
+                let mut col = first - 1;
+                if *virt >= first && cont != 0 {
+                    col += ((*virt - first) / cont + 1) * cont;
+                }
+                (h.coladvance)(col);
+                vp::reovim_update_curswant_force(v);
+                if (*pos).col > 0 && *virt > col {
+                    (*pos).col -= 1;
+                }
+            } else if !nv_screengo(h, oa, FORWARD, count - 1, false) {
+                clearopbeep(h, oa.cast());
+            }
+        } else {
+            if count > 1 {
+                (h.cursor_down)(count - 1, false);
+            }
+            let end = load::<i32>(w, windows.win_leftcol) + first;
+            (h.coladvance)(end - 1);
+            if (*pos).col > 0 && (h.utf_cells)((h.cursor_pos_ptr)().cast()) > 1 {
+                let mut col = 0;
+                plines::reovim_getvvcol(w, pos, ptr::null_mut(), ptr::null_mut(), &mut col, v.text);
+                if col >= load::<i32>(w, windows.win_leftcol) + first {
+                    (*pos).col -= 1;
+                }
+            }
+            vp::reovim_update_curswant_force(v);
+        }
+        if (*cap).next == h.end_key as i32 || (*cap).next == h.keypad_end as i32 {
+            while matches!((h.gchar_cursor)(), 0 | 9 | 32) && (h.oneleft)() {}
+            *field::<i32>(w, v.win_valid) &= !2;
+        }
+    }
+}
+export!(reovim_nv_g_dollar_cmd,nv_g_dollar_cmd,(cap:*mut Command)->());
+
+unsafe fn nv_scroll(h: &NormalHost, cap: *mut Command) {
+    unsafe {
+        let v = viewport(h);
+        let windows = &*v.windows;
+        let w = *h.current_win;
+        let oa = (*cap).operator;
+        (*oa).motion = 1;
+        (h.setpcmark)();
+        let pos = cursor(h);
+        let top = || load::<i32>(w, windows.win_topline);
+        let bottom = || load::<i32>(w, windows.win_botline);
+        let concealed =
+            || crate::decoration_lifecycle::reovim_win_lines_concealed(w, (*v.screen).lifecycle);
+        let hidden =
+            |row| crate::decoration::reovim_decor_conceal_line(w, row, true, (*v.text).decorations);
+        let fold = |n, a, b| crate::fold::reovim_fold_has(w, n, a, b, (*h.folds).query);
+        let count = (*cap).count_one - 1;
+        if (*cap).character == i32::from(b'L') {
+            vp::reovim_validate_botline_win(w, v);
+            (*pos).line = bottom() - 1;
+            if count >= (*pos).line {
+                (*pos).line = 1;
+            } else if concealed() {
+                let mut remaining = count;
+                while remaining > 0 && (*pos).line > top() {
+                    fold((*pos).line, &raw mut (*pos).line, ptr::null_mut());
+                    remaining += i32::from(hidden((*pos).line)) - 1;
+                    if (*pos).line > top() {
+                        (*pos).line -= 1;
+                    }
+                }
+            } else {
+                (*pos).line -= count;
+            }
+        } else {
+            let mut n = count;
+            if (*cap).character == i32::from(b'M') {
+                let height = load::<i32>(w, windows.win_view_height);
+                let mut used = load::<i32>(w, windows.win_topfill)
+                    - plines::reovim_win_get_fill(w, top(), v.text);
+                vp::reovim_validate_botline_win(w, v);
+                let half = (height - load::<i32>(w, v.win_empty_rows) + 1) / 2;
+                n = 0;
+                while top() + n < line_count(h) {
+                    if n > 0 && used + plines::reovim_win_get_fill(w, top() + n, v.text) / 2 >= half
+                    {
+                        n -= 1;
+                        break;
+                    }
+                    used += plines::reovim_plines_win(w, top() + n, true, v.text);
+                    if used >= half {
+                        break;
+                    }
+                    let mut last = 0;
+                    if fold(top() + n, ptr::null_mut(), &mut last) {
+                        n = last - top();
+                    }
+                    n += 1;
+                }
+                if n > 0 && used > height {
+                    n -= 1;
+                }
+            } else if concealed() {
+                let mut line = top();
+                while (hidden(line - 1) || {
+                    let old = n;
+                    n -= 1;
+                    old > 0
+                }) && line < bottom() - 1
+                {
+                    fold(line, ptr::null_mut(), &mut line);
+                    line += 1;
+                }
+                n = line - top();
+            }
+            (*pos).line = (top() + n).min(line_count(h));
+        }
+        if (*oa).operation == OP_NOP {
+            vp::scroll::reovim_cursor_correct(w, v.scroll);
+        }
+        (h.beginline)(BL_SOL | BL_FIX);
+    }
+}
+export!(reovim_nv_scroll,nv_scroll,(cap:*mut Command)->());
