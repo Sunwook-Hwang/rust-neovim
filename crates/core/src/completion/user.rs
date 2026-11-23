@@ -60,9 +60,22 @@ pub unsafe extern "C" fn reovim_uc_nargs_upper_bound(arg: *const u8, length: usi
         return 0;
     }
     let text = unsafe { core::slice::from_raw_parts(arg, length) };
+    if length == 1 {
+        return usize::from(!matches!(text[0], b' ' | b'\t'));
+    }
+    let prefix = if length >= 64 && !text[..8].iter().any(|&b| matches!(b, b' ' | b'\t')) {
+        // A tab after the first space cannot end the first word.
+        unsafe {
+            let space = crate::text::reovim_text_memscan(arg, b' ' as _, length);
+            let end = crate::text::reovim_text_memscan(arg, b'\t' as _, space.offset_from(arg) as usize);
+            end.offset_from(arg) as usize
+        }
+    } else {
+        0
+    };
     let mut previous = true;
-    let mut count = 0;
-    for &byte in text {
+    let mut count = usize::from(prefix != 0);
+    for &byte in &text[prefix..] {
         let white = matches!(byte, b' ' | b'\t');
         count += usize::from(previous && !white);
         previous = white;
