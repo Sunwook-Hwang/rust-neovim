@@ -899,7 +899,14 @@ expression!(f_reverse, reovim_f_reverse, (e: *const ExpressionHost, args: *mut V
     unsafe {
         if tv_check_for_string_or_list_or_blob_arg(e,args,0)==0 { return; }
         match (*args).kind {
-            BLOB=>{ let b=(*args).data.blob; let len=blob_len(b); for i in 0..len/2 { ptr::swap((*b).array.data.add(i as usize),(*b).array.data.add((len-i-1) as usize)); } blob_set_ret(ret,b); },
+            BLOB => {
+                let b = (*args).data.blob;
+                let len = blob_len(b);
+                if len > 1 {
+                    core::slice::from_raw_parts_mut((*b).array.data, len as usize).reverse();
+                }
+                blob_set_ret(ret, b);
+            }
             STRING=>{ (*ret).kind=STRING; (*ret).data.string=if (*args).data.string.is_null(){ptr::null_mut()}else{crate::text_unicode::reovim_text_reverse_clusters((*args).data.string,e.breaks,*e.arabic != 0 && *e.termbidi == 0,e.string_alloc)}; },
             LIST=>{ let l=(*args).data.list; if !value_check_lock(e,if l.is_null(){2}else{(*l).lock},c"reverse() argument".as_ptr().cast(),values(e).translate) { list_reverse(values(e),l); (*ret).kind=LIST; (*ret).data.list=l; if !l.is_null(){(*l).refs+=1;} } },
             _=>unreachable!(),
