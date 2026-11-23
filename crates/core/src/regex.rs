@@ -14,7 +14,7 @@ use core::{
     mem::{offset_of, size_of},
     ptr,
 };
-pub(crate) use substitute::reovim_vim_regsub_multi;
+pub(crate) use substitute::{reovim_vim_regsub, reovim_vim_regsub_multi};
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Pos {

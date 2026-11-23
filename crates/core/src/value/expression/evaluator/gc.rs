@@ -14,9 +14,9 @@ pub struct ListStack {
 #[repr(C)]
 pub struct GcHost {
     evaluator: *const EvaluatorHost,
-    user: *const userfunc::UserFunctionHost,
+    pub(super) user: *const userfunc::UserFunctionHost,
     fatal: unsafe extern "C" fn() -> !,
-    root: *const GcRootHost,
+    pub(super) root: *const GcRootHost,
 }
 macro_rules! marking {
  ($name:ident,$symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
@@ -153,7 +153,7 @@ pub struct GcRootHost {
     tabs: *mut *mut u8,
     current_tab: *mut *mut u8,
     windows: *mut *mut u8,
-    buffer_offsets: [usize; 11],
+    pub(super) buffer_offsets: [usize; 11],
     tab_offsets: [usize; 3],
     window_offsets: [usize; 2],
     autocmd_count: unsafe extern "C" fn() -> i32,

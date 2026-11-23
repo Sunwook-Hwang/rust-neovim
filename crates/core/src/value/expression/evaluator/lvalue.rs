@@ -33,7 +33,7 @@ unsafe fn copy_key(h: &LValueHost, key: *const u8, len: usize) -> *mut u8 {
     }
 }
 unsafe fn lua_value(h: &LValueHost, tv: *const Value) -> bool {
-    unsafe { (*tv).kind == PARTIAL && ((*h.evaluator).is_lua_partial)((*tv).data.pointer.cast()) }
+    unsafe { (*tv).kind == PARTIAL && (*h.evaluator).is_lua_partial((*tv).data.pointer.cast()) }
 }
 lvalue!(get_lval_dict_item,reovim_lvalue_dict_item,(h,lp:*mut LValue,name:*mut u8,key:*mut u8,length:i32,end:*mut *mut u8,first:*mut Value,flags:i32,unlet:bool,result:*mut Value)->i32,{
     unsafe {
@@ -121,7 +121,7 @@ lvalue!(get_lval,reovim_lvalue_get,(h,name:*mut u8,result:*mut Value,lp:*mut LVa
         if skip{(*lp).name=name;return reovim_find_name_end(h.evaluator,name,ptr::null_mut(),ptr::null_mut(),1|name_flags).cast_mut();}
         let mut start=ptr::null();let mut end=ptr::null();let mut cursor=reovim_find_name_end(h.evaluator,name,&mut start,&mut end,name_flags).cast_mut();
         if !start.is_null(){
-            if unlet && !matches!(*cursor,b' '|b'\t'|b'['|b'.') && !(e.ends_command)(i32::from(*cursor)){(h.diagnostic)(9,cursor,0);return ptr::null_mut();}
+            if unlet && !matches!(*cursor,b' '|b'\t'|b'['|b'.') && !e.ends_command(i32::from(*cursor)){(h.diagnostic)(9,cursor,0);return ptr::null_mut();}
             (*lp).expanded=reovim_make_expanded_name(h.evaluator,name,start.cast_mut(),end.cast_mut(),cursor);(*lp).name=(*lp).expanded;
             if (*lp).expanded.is_null(){if !(e.aborting)() && flags&2==0{*h.severe=true;(h.diagnostic)(10,name,0);return ptr::null_mut();}(*lp).len=0;}
             else{(*lp).len=garray::string_len((*lp).name);}
@@ -186,7 +186,7 @@ lvalue!(set_var_lval,reovim_lvalue_set,(h,lp:*mut LValue,end:*mut u8,result:*mut
                 if constant{(h.diagnostic)(14,(*lp).name,0);*end=saved;return;}
                 let mut item=ptr::null_mut();let mut value=core::mem::MaybeUninit::<Value>::uninit();
                 if reovim_eval_variable(h.evaluator,(*lp).name,(*lp).len as i32,value.as_mut_ptr(),&mut item,true,false)==1{
-                    if (item.is_null() || (!reovim_var_check_ro(h.evaluator,i32::from((*item).flags),(*lp).name,v.cstring) && !crate::value::expression::reovim_tv_check_lock(e.expression,ptr::addr_of!((*item).value),(*lp).name,v.cstring))) && (v.mod_op)(value.as_mut_ptr(),result,op)==1{(e.set_var)((*lp).name,(*lp).len,value.as_mut_ptr(),false);}
+                    if (item.is_null() || (!reovim_var_check_ro(h.evaluator,i32::from((*item).flags),(*lp).name,v.cstring) && !crate::value::expression::reovim_tv_check_lock(e.expression,ptr::addr_of!((*item).value),(*lp).name,v.cstring))) && (v.mod_op)(value.as_mut_ptr(),result,op)==1{e.set_var((*lp).name,(*lp).len,value.as_mut_ptr(),false);}
                     (v.clear)(value.as_mut_ptr());
                 }
             }else{(h.set_constant)((*lp).name,(*lp).len,result,copy,constant);}

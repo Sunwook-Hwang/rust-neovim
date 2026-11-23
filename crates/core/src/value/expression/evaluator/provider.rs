@@ -90,7 +90,7 @@ provider!(eval_call_provider,reovim_provider_call,(h,key:*mut u8,method:*mut u8,
   let mut entry=core::mem::MaybeUninit::<userfunc::SavedCall>::uninit();userfunc::reovim_user_save_funccal(h.user,entry.as_mut_ptr());*h.nesting+=1;
   let mut args=[Value{kind:STRING,lock:0,data:Payload{string:method}},Value{kind:LIST,lock:0,data:Payload{list:arguments}},Value{kind:UNKNOWN,lock:0,data:Payload{number:0}}];let mut ret=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}};
   if !arguments.is_null(){(*arguments).refs+=1;}
-  let line=((*h.evaluator).cursor_line)();let mut execution=FuncExec{firstline:line,lastline:line,..FuncExec::evaluated()};
+  let line=(*h.evaluator).cursor_line();let mut execution=FuncExec{firstline:line,lastline:line,..FuncExec::evaluated()};
   userfunc::reovim_user_call_func(h.user,buffer.as_ptr(),len,&mut ret,2,args.as_mut_ptr(),&mut execution);
   crate::value::reovim_tv_list_unref(values(h),arguments);userfunc::reovim_user_restore_funccal(h.user);*h.scope=saved;*h.nesting-=1;assert!(*h.nesting>=0);
   if discard{(values(h).clear)(&mut ret);}ret
@@ -98,7 +98,7 @@ provider!(eval_call_provider,reovim_provider_call,(h,key:*mut u8,method:*mut u8,
 });
 provider!(script_host_eval,reovim_provider_eval,(h,key:*mut u8,args:*mut Value,ret:*mut Value)->(),{
  unsafe{
-  if ((*h.evaluator).secure)(){return;}
+  if (*h.evaluator).secure(){return;}
 if (*args).kind!=STRING{(values(h).message)((values(h).translate_text)(c"E474: Invalid argument".as_ptr().cast()));return;}
   let list=crate::value::reovim_tv_list_alloc(values(h),1);crate::value::reovim_tv_list_append_string(values(h),list,(*args).data.string,-1);
   *ret=eval_call_provider(h,key,c"eval".as_ptr().cast_mut().cast(),list,false);

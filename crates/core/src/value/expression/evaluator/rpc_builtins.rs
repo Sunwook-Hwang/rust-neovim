@@ -82,7 +82,7 @@ pub unsafe extern "C" fn reovim_rpc_api(
 ) {
     unsafe {
         let h = &*host;
-        if ((*h.evaluator).secure)() {
+        if (*h.evaluator).secure() {
             return;
         }
         let handler = *handler;
@@ -131,7 +131,7 @@ pub unsafe extern "C" fn reovim_rpc_notify(
         let h = &*host;
         (*result).kind = NUMBER;
         (*result).data.number = 0;
-        if ((*h.evaluator).secure)() {
+        if (*h.evaluator).secure() {
             return;
         }
         if (*args).kind != NUMBER || (*args).data.number < 0 {
@@ -180,7 +180,7 @@ pub unsafe extern "C" fn reovim_rpc_request(
         (*result).kind = NUMBER;
         (*result).data.number = 0;
         let nesting = *p.nesting;
-        if ((*h.evaluator).secure)() {
+        if (*h.evaluator).secure() {
             return;
         }
         if (*args).kind != NUMBER || (*args).data.number <= 0 {

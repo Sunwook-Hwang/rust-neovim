@@ -104,7 +104,7 @@ system!(tv_to_argv,reovim_system_argv,(h,tv:*mut Value,command:*mut *const u8,ex
 system!(get_system_output_as_rettv,reovim_system_output,(h,args:*mut Value,ret:*mut Value,retlist:bool)->(),{
  unsafe{
   let profiling=*h.profiling==h.profile_yes;(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();
-  if ((*h.evaluator).secure)(){return;}
+  if (*h.evaluator).secure(){return;}
   let mut len=0;let input=save_tv_as_string(h,args.add(1),&mut len,false,false);if len<0{assert!(input.is_null());return;}
   let mut executable=true;let argv=tv_to_argv(h,args,ptr::null_mut(),&mut executable);
   if argv.is_null(){if !executable{(h.shell_error)(-1);}(values(h).free)(input.cast());return;}

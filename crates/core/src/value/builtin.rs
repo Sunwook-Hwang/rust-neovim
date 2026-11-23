@@ -4,21 +4,13 @@ use super::*;
 pub struct BuiltinHost {
     values: *const ValueHost,
     control: *const control::ControlHost,
-    secure: unsafe extern "C" fn() -> bool,
     invalid_argument: *const u8,
-    server_new: unsafe extern "C" fn(*const u8) -> *mut u8,
-    server_start: unsafe extern "C" fn(*const u8) -> i32,
-    server_list: unsafe extern "C" fn(*mut usize) -> *mut *mut u8,
-    server_stop: unsafe extern "C" fn(*const u8, bool) -> bool,
     server_error: unsafe extern "C" fn(i32),
-    stuff_empty: unsafe extern "C" fn() -> bool,
     typebuf_length: *const i32,
     using_script: unsafe extern "C" fn() -> i32,
-    op_pending: unsafe extern "C" fn() -> bool,
     autocmd_busy: *const bool,
     completion_active: unsafe extern "C" fn() -> bool,
     safe_state: unsafe extern "C" fn() -> bool,
-    callback_depth: unsafe extern "C" fn() -> i32,
     message_scrolled: *const i32,
     last_search: unsafe extern "C" fn() -> *const u8,
     last_forward: unsafe extern "C" fn() -> i32,
@@ -33,8 +25,6 @@ pub struct BuiltinHost {
     break_process: Option<unsafe extern "C" fn(*mut c_void) -> i32>,
     close_process: Option<unsafe extern "C" fn(*mut c_void) -> i32>,
     random: unsafe extern "C" fn(*mut u8, usize) -> i32,
-    hrtime: unsafe extern "C" fn() -> u64,
-    pid: unsafe extern "C" fn() -> i64,
     current_buffer: *mut *mut c_void,
     buffer_number: usize,
     buffer_sequence: usize,
@@ -43,7 +33,6 @@ pub struct BuiltinHost {
     wild_menu: *const i32,
     state: *const i32,
     command_mode: i32,
-    command_pum: unsafe extern "C" fn() -> bool,
     pum_visible: unsafe extern "C" fn() -> bool,
     wordcount: unsafe extern "C" fn(*mut Dict),
     pum_info: unsafe extern "C" fn(*mut Dict),
@@ -51,10 +40,6 @@ pub struct BuiltinHost {
     swap_info: unsafe extern "C" fn(*const u8, *mut Dict),
     current_window: *mut *mut c_void,
     find_buffer: unsafe extern "C" fn(*mut Value, bool) -> *mut c_void,
-    find_window: unsafe extern "C" fn(*mut Value, *mut Value) -> *mut c_void,
-    global_marks: unsafe extern "C" fn(*mut List),
-    buffer_marks: unsafe extern "C" fn(*mut c_void, *mut List),
-    cleanup_jumps: unsafe extern "C" fn(*mut c_void, bool),
     buffer_offsets: [usize; 6],
     window_offsets: [usize; 5],
     wininfo_offsets: [usize; 2],
@@ -69,21 +54,13 @@ crate::foundations::layout!(
     BuiltinHost {
         values,
         control,
-        secure,
         invalid_argument,
-        server_new,
-        server_start,
-        server_list,
-        server_stop,
         server_error,
-        stuff_empty,
         typebuf_length,
         using_script,
-        op_pending,
         autocmd_busy,
         completion_active,
         safe_state,
-        callback_depth,
         message_scrolled,
         last_search,
         last_forward,
@@ -98,8 +75,6 @@ crate::foundations::layout!(
         break_process,
         close_process,
         random,
-        hrtime,
-        pid,
         current_buffer,
         buffer_number,
         buffer_sequence,
@@ -108,7 +83,6 @@ crate::foundations::layout!(
         wild_menu,
         state,
         command_mode,
-        command_pum,
         pum_visible,
         wordcount,
         pum_info,
@@ -116,10 +90,6 @@ crate::foundations::layout!(
         swap_info,
         current_window,
         find_buffer,
-        find_window,
-        global_marks,
-        buffer_marks,
-        cleanup_jumps,
         buffer_offsets,
         window_offsets,
         wininfo_offsets,
@@ -159,12 +129,14 @@ macro_rules! builtin {
     };
 }
 builtin!(reovim_builtin_serverstart, (h, args, ret), {
+    use crate::value::expression::evaluator::lifecycle;
     (*ret).kind = STRING;
     (*ret).data.string = ptr::null_mut();
-    if (h.secure)() {
+    if crate::command::write_commands::reovim_write_secure(lifecycle::write_host()) {
         return;
     }
     let v = &*h.values;
+    let sh = lifecycle::server_host();
     let address = if (*args).kind != UNKNOWN {
         if (*args).kind != STRING {
             (v.message)(h.invalid_argument);
@@ -172,16 +144,16 @@ builtin!(reovim_builtin_serverstart, (h, args, ret), {
         }
         duplicate(v, string(h, args))
     } else {
-        (h.server_new)(ptr::null())
+        crate::event::server::reovim_server_address_new(ptr::null(), sh)
     };
-    let result = (h.server_start)(address);
+    let result = crate::event::server::reovim_server_start(address, sh);
     (v.free)(address.cast());
     if result != 0 {
         (h.server_error)(result);
         return;
     }
     let mut count = 0;
-    let addresses = (h.server_list)(&mut count);
+    let addresses = crate::event::server::reovim_server_address_list(&mut count, sh);
     (*ret).data.string = *addresses.add(count - 1);
     for index in 0..count - 1 {
         (v.free)((*addresses.add(index)).cast());
@@ -189,7 +161,8 @@ builtin!(reovim_builtin_serverstart, (h, args, ret), {
     (v.free)(addresses.cast());
 });
 builtin!(reovim_builtin_serverstop, (h, args, ret), {
-    if (h.secure)() {
+    use crate::value::expression::evaluator::lifecycle;
+    if crate::command::write_commands::reovim_write_secure(lifecycle::write_host()) {
         return;
     }
     let v = &*h.values;
@@ -201,7 +174,11 @@ builtin!(reovim_builtin_serverstop, (h, args, ret), {
     (*ret).data.number = 0;
     let address = (*args).data.string;
     if !address.is_null() {
-        (*ret).data.number = i64::from((h.server_stop)(address, false));
+        (*ret).data.number = i64::from(crate::event::server::reovim_server_stop(
+            address,
+            false,
+            lifecycle::server_host(),
+        ));
     }
 });
 unsafe fn state_char(h: &BuiltinHost, array: *mut GArray, include: *const u8, character: u8) {
@@ -233,10 +210,14 @@ builtin!(reovim_builtin_state, (h, args, ret), {
     } else {
         ptr::null()
     };
-    if !((h.stuff_empty)() && *h.typebuf_length == 0 && (h.using_script)() == 0) {
+    use crate::value::expression::evaluator::lifecycle;
+    if !(crate::input::buffer::reovim_stuff_empty(lifecycle::input_buffer_host())
+        && *h.typebuf_length == 0
+        && (h.using_script)() == 0)
+    {
         state_char(h, array, include, b'm');
     }
-    if (h.op_pending)() {
+    if crate::value::normal_mode::reovim_op_pending(lifecycle::normal_mode_host()) {
         state_char(h, array, include, b'o');
     }
     if *h.autocmd_busy {
@@ -249,7 +230,8 @@ builtin!(reovim_builtin_state, (h, args, ret), {
         state_char(h, array, include, b'S');
     }
     let mut index = 0;
-    while index < (h.callback_depth)() && index < 3 {
+    let depth = *(*lifecycle::evaluator_host()).callback_depth;
+    while index < depth && index < 3 {
         state_char(h, array, include, b'c');
         index += 1;
     }
@@ -368,7 +350,8 @@ pub unsafe extern "C" fn reovim_builtin_init_srand(host: *const BuiltinHost, out
         if (h.random)(bytes.as_mut_ptr().cast(), size_of::<u32>()) == 0 {
             *output = bytes.assume_init();
         } else {
-            *output = (h.hrtime)() as u32 ^ (h.pid)() as u32;
+            *output = crate::os_time::reovim_os_hrtime() as u32
+                ^ crate::environment::reovim_os_get_pid() as u32;
         }
     }
 }
@@ -398,7 +381,12 @@ builtin!(reovim_builtin_pumvisible, (h, _args, ret), {
     }
 });
 builtin!(reovim_builtin_wildmenumode, (h, _args, ret), {
-    if *h.wild_menu != 0 || (*h.state & h.command_mode != 0 && (h.command_pum)()) {
+    if *h.wild_menu != 0
+        || (*h.state & h.command_mode != 0
+            && crate::completion::reovim_cmdline_pum_active(
+                crate::value::expression::evaluator::lifecycle::option_host(),
+            ))
+    {
         (*ret).data.number = 1;
     }
 });
@@ -472,24 +460,27 @@ unsafe fn mark_dictionary(h: &BuiltinHost, list: *mut List, mark: *const c_void,
     }
 }
 builtin!(reovim_builtin_getmarklist, (h, args, ret), {
+    use crate::value::expression::evaluator::lifecycle;
     let list = reovim_tv_list_alloc_ret(h.values, ret, -3);
     if (*args).kind == UNKNOWN {
-        (h.global_marks)(list);
+        crate::value::marks::reovim_get_global_marks(list, lifecycle::mark_host());
         return;
     }
     let buffer = (h.find_buffer)(args, false);
     if buffer.is_null() {
         return;
     }
-    (h.buffer_marks)(buffer, list);
+    crate::value::marks::reovim_get_buf_local_marks(buffer, list, lifecycle::mark_host());
 });
 builtin!(reovim_builtin_getjumplist, (h, args, ret), {
+    use crate::value::expression::evaluator::lifecycle;
     reovim_tv_list_alloc_ret(h.values, ret, -3);
-    let window = (h.find_window)(args, args.add(1));
+    let window =
+        crate::value::window::reovim_find_tabwin(args, args.add(1), lifecycle::window_host());
     if window.is_null() {
         return;
     }
-    (h.cleanup_jumps)(window, true);
+    crate::value::marks::reovim_cleanup_jumplist(window, true, lifecycle::mark_host());
     let list = reovim_tv_list_alloc(h.values, int_at(window, h.window_offsets[1]) as isize);
     reovim_tv_list_append_list(h.values, (*ret).data.list, list);
     reovim_tv_list_append_number(

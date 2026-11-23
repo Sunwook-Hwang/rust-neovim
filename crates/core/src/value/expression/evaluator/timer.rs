@@ -143,7 +143,7 @@ timer!(f_timer_pause,reovim_f_timer_pause,(h,args:*mut Value,ret:*mut Value)->()
 });
 timer!(f_timer_start,reovim_f_timer_start,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{
-  let v=values(h);let mut repeat=1;(*ret).data.number= -1;if ((*h.evaluator).secure)(){return;}
+  let v=values(h);let mut repeat=1;(*ret).data.number= -1;if (*h.evaluator).secure(){return;}
   if (*args.add(2)).kind!=UNKNOWN{
    if crate::value::expression::reovim_tv_check_for_nonnull_dict_arg((*h.evaluator).expression,args,2)==0{return;}
    let item=crate::value::reovim_tv_dict_find(v,(*args.add(2)).data.dict,c"repeat".as_ptr().cast(),6);

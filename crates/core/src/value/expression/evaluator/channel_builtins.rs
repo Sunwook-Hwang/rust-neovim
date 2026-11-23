@@ -54,7 +54,7 @@ unsafe fn initialize(h: &ChannelBuiltinHost, ret: *mut Value) -> bool {
     unsafe {
         (*ret).kind = NUMBER;
         (*ret).data.number = 0;
-        !((*h.evaluator).secure)()
+        !(*h.evaluator).secure()
     }
 }
 unsafe fn invalid(h: &ChannelBuiltinHost) {
@@ -168,7 +168,7 @@ pub unsafe extern "C" fn reovim_jobwait(
         let v = &*(*(*h.evaluator).expression).value;
         (*result).kind = NUMBER;
         (*result).data.number = 0;
-        if ((*h.evaluator).secure)() {
+        if (*h.evaluator).secure() {
             return;
         }
         if (*args).kind != LIST || !matches!((*args.add(1)).kind, NUMBER | UNKNOWN) {
