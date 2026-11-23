@@ -198,7 +198,6 @@ mod win {
         fn CloseHandle(h: Handle) -> i32;
     }
     unsafe extern "C" {
-        static reovim_api_helpers_host: helpers::Host;
         static reovim_process_access: u32;
     }
     pub(super) unsafe fn open(pid: u32) -> Handle {
@@ -300,7 +299,7 @@ mod win {
                 if entry.pid != pid as u32 {
                     return true;
                 }
-                let h = &reovim_api_helpers_host;
+                let h = &crate::api::helpers::reovim_api_helpers_host;
                 out = helpers::reovim_api_arena_dict(h, arena, 3);
                 vim::put(&mut out, c"pid", vim::integer(i64::from(pid)));
                 vim::put(

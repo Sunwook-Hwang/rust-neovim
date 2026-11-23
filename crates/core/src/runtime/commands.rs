@@ -85,7 +85,10 @@ unsafe extern "C-unwind" fn reovim_cmd_source_buffer(e: *const Exarg, lua: bool)
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_do_source_str(text: *const u8, mut name: *mut u8) -> i32 {
+pub(crate) unsafe extern "C-unwind" fn reovim_do_source_str(
+    text: *const u8,
+    mut name: *mut u8,
+) -> i32 {
     unsafe {
         let entry = exestack
             .data

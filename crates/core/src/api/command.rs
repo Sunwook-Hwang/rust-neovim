@@ -524,20 +524,6 @@ unsafe fn create(
         allocation::reovim_xfree(completion_argument.cast(), r.allocation);
     }
 }
-macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// API values and Native command/Host storage retain original lifetimes.
- #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name(h:*const Host,$($arg:$ty),*)->$ret{unsafe{$kernel(&*h,$($arg),*)}}
-}}
-export!(reovim_api_command_map,parse_map,(arg:*const u8,a:*mut Arena)->Array);
-export!(reovim_api_command_iswhite,iswhite,(s:String)->bool);
-export!(reovim_api_command_create,create_global,(id:u64,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->());
-export!(reovim_api_command_buf_create,create_buffer,(id:u64,bid:i32,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->());
-export!(reovim_api_command_create_kernel,create,(id:u64,name:String,cmd:Object,o:*mut UserOptions,local:i32,e:*mut Error)->());
-export!(reovim_api_command_del,delete_global,(name:String,e:*mut Error)->());
-export!(reovim_api_command_buf_del,delete_buffer,(id:i32,name:String,e:*mut Error)->());
-export!(reovim_api_command_get,get_global,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict);
-export!(reovim_api_command_buf_get,get_buffer,(id:i32,o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict);
 
 #[repr(C)]
 pub struct CommandOptions {
@@ -864,7 +850,6 @@ unsafe fn parse(
         out
     }
 }
-export!(reovim_api_command_parse,parse,(input:String,o:*const c_void,a:*mut Arena,e:*mut Error)->CommandOptions);
 // Decimal arguments are copied into their final arena/buffer before this scratch expires.
 fn decimal(value: i64, scratch: &mut [u8; 20]) -> &[u8] {
     let mut magnitude = value.unsigned_abs();
@@ -1022,7 +1007,6 @@ unsafe fn build(h: &Host, line: *mut *mut u8, ea: *mut Exarg, info: *const Parse
         }
     }
 }
-export!(reovim_api_command_build,build,(line:*mut *mut u8,ea:*mut Exarg,info:*const ParseInfo,args:Array)->());
 #[repr(C)]
 pub struct ExecuteOptions {
     pub output: bool,
@@ -1581,7 +1565,140 @@ unsafe fn execute(
         ret
     }
 }
-export!(reovim_api_command_execute,execute,(id:u64,cmd:*const CommandOptions,opts:*const ExecuteOptions,a:*mut Arena,e:*mut Error)->String);
+
+// `api/command.c` is not compiled under REOVIM_RUST_CORE: its Host table and API entry
+// points live here.
+unsafe extern "C" {
+    static reovim_registry_host: RegistryHost;
+    static reovim_metadata_host: MetadataHost;
+    static reovim_command_parser_host: parser::ParserHost;
+    static reovim_modifier_host: crate::completion::modifiers::ModifierHost;
+    static reovim_ex_exception_host: crate::ex_eval::ExceptionHost;
+    fn KeyDict_cmd_magic_get_field(name: *const u8, len: usize) -> *mut helpers::Key;
+    fn KeyDict_cmd_mods_get_field(name: *const u8, len: usize) -> *mut helpers::Key;
+    fn KeyDict_cmd_mods_filter_get_field(name: *const u8, len: usize) -> *mut helpers::Key;
+}
+// Same signature as the other crate declarations (`clashing_extern_declarations`).
+unsafe extern "C-unwind" {
+    fn apply_autocmds(
+        event: i32,
+        name: *const core::ffi::c_char,
+        io: *const core::ffi::c_char,
+        force: bool,
+        buf: *mut c_void,
+    ) -> bool;
+}
+type ApplyHost = unsafe extern "C-unwind" fn(i32, *mut u8, *mut u8, bool, *mut c_void) -> bool;
+type ApplyAutocmds = unsafe extern "C-unwind" fn(
+    i32,
+    *const core::ffi::c_char,
+    *const core::ffi::c_char,
+    bool,
+    *mut c_void,
+) -> bool;
+unsafe impl Sync for Host {}
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static reovim_api_command_host: Host = Host {
+    api: &raw const crate::api::vim::reovim_api_vim_host,
+    registry: &raw const reovim_registry_host,
+    metadata: &raw const reovim_metadata_host,
+    // 1 << KEYSET_OPTIDX_user_command__{addr,bang,bar,complete,count,desc,force,keepscript,
+    // nargs,preview,range,register}
+    user_bits: [
+        1 << 2,
+        1 << 3,
+        1 << 1,
+        1 << 10,
+        1 << 5,
+        1 << 4,
+        1 << 6,
+        1 << 12,
+        1 << 7,
+        1 << 9,
+        1 << 8,
+        1 << 11,
+    ],
+    // EX_PREVIEW
+    preview_flag: 0x0800_0000,
+    parser: &raw const reovim_command_parser_host,
+    modifiers: &raw const reovim_modifier_host,
+    // 1 << KEYSET_OPTIDX_cmd__{cmd,range,count,reg,bang,args,magic,mods,nargs,addr,nextcmd}
+    cmd_bits: [
+        1 << 1,
+        1 << 10,
+        1 << 7,
+        1 << 2,
+        1 << 3,
+        1 << 6,
+        1 << 8,
+        1 << 5,
+        1 << 9,
+        1 << 4,
+        1 << 11,
+    ],
+    // ADDR_{LINES,ARGUMENTS,BUFFERS,LOADED_BUFFERS,WINDOWS,TABS,QUICKFIX,NONE}
+    address_kinds: [0, 2, 4, 3, 1, 5, 8, 11],
+    // EX_SBOXOK, EX_ARGOPT, EX_CMDARG
+    extra_flags: [0x40000, 0x20000, 0x4000],
+    // CMD_put, CMD_iput
+    put_ids: [344, 197],
+    exceptions: &raw const reovim_ex_exception_host,
+    // EVENT_CMDUNDEFINED
+    undefined_event: 29,
+    // SAFETY: identical C ABI; only pointer mutability differs.
+    apply_autocmd: unsafe { mem::transmute::<ApplyAutocmds, ApplyHost>(apply_autocmds) },
+    hashes: [
+        KeyDict_cmd_magic_get_field,
+        KeyDict_cmd_mods_get_field,
+        KeyDict_cmd_mods_filter_get_field,
+    ],
+    // 1 << KEYSET_OPTIDX_cmd_magic__{file,bar}
+    magic_bits: [1 << 2, 1 << 1],
+    // 1 << KEYSET_OPTIDX_cmd_mods__{silent,emsg_silent,unsilent,filter,sandbox,noautocmd,browse,
+    // confirm,hide,horizontal,keepalt,keepjumps,keepmarks,keeppatterns,lockmarks,noswapfile,tab,
+    // verbose,vertical,split}
+    mod_bits: [
+        1 << 6,
+        1 << 19,
+        1 << 11,
+        1 << 5,
+        1 << 9,
+        1 << 16,
+        1 << 4,
+        1 << 7,
+        1 << 2,
+        1 << 17,
+        1 << 8,
+        1 << 13,
+        1 << 14,
+        1 << 20,
+        1 << 15,
+        1 << 18,
+        1 << 1,
+        1 << 10,
+        1 << 12,
+        1 << 3,
+    ],
+    // 1 << KEYSET_OPTIDX_cmd_mods_filter__{pattern,force}
+    filter_bits: [1 << 2, 1 << 1],
+    // RE_MAGIC
+    regex_magic: 1,
+};
+macro_rules! entry{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+ /// # Safety
+ /// Retains Neovim's `api/command.c` C entry point contract.
+ #[unsafe(export_name=$symbol)]pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel(&crate::api::command::reovim_api_command_host,$($arg),*)}}
+}}
+entry!("nvim_parse_cmd",entry_nvim_parse_cmd,parse,(input:String,o:*const c_void,a:*mut Arena,e:*mut Error)->CommandOptions);
+entry!("nvim_cmd",entry_nvim_cmd,execute,(id:u64,cmd:*const CommandOptions,opts:*const ExecuteOptions,a:*mut Arena,e:*mut Error)->String);
+entry!("nvim_create_user_command",entry_nvim_create_user_command,create_global,(id:u64,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->());
+entry!("nvim_del_user_command",entry_nvim_del_user_command,delete_global,(name:String,e:*mut Error)->());
+entry!("nvim_buf_create_user_command",entry_nvim_buf_create_user_command,create_buffer,(id:u64,bid:i32,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->());
+entry!("nvim_buf_del_user_command",entry_nvim_buf_del_user_command,delete_buffer,(id:i32,name:String,e:*mut Error)->());
+entry!("create_user_command",entry_create_user_command,create,(id:u64,name:String,cmd:Object,o:*mut UserOptions,local:i32,e:*mut Error)->());
+entry!("nvim_get_commands",entry_nvim_get_commands,get_global,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict);
+entry!("nvim_buf_get_commands",entry_nvim_buf_get_commands,get_buffer,(id:i32,o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict);
 
 /// # Safety
 /// Output has capacity usize cells; null is valid only for capacity queries.

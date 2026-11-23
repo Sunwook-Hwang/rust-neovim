@@ -9,6 +9,7 @@ mod defaults;
 pub(crate) mod engine;
 pub(crate) mod lines;
 pub(crate) mod reader;
+pub(crate) use commands::reovim_do_source_str;
 pub(crate) use defaults::reovim_get_lib_dir;
 mod insert;
 pub(crate) mod named;

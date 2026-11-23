@@ -392,18 +392,89 @@ unsafe fn info(h: &Host, name: String, o: *const Options, a: *mut Arena, e: *mut
         )
     }
 }
-macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Native option values, Host storage and callback scratch obey original lifetimes.
- #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name(h:*const Host,$($arg:$ty),*)->$ret{unsafe{$kernel(&*h,$($arg),*)}}
-}}
-export!(reovim_api_option_validate,validate,(o:*const Options,name:*const u8,index:*mut i32,flags:*mut i32,scope:*mut i32,from:*mut *mut c_void,ft:*mut *const u8,e:*mut Error)->i32);
-export!(reovim_api_option_ft_buffer,ft_buffer,(ft:*const u8,aco:*mut c_void,used:*mut bool,e:*mut Error)->*mut c_void);
-export!(reovim_api_option_wipe,wipe,(b:*mut c_void)->());
-export!(reovim_api_option_get,get,(name:String,o:*const Options,e:*mut Error,aco:*mut c_void)->Object);
-export!(reovim_api_option_set,set,(id:u64,name:String,value:Object,o:*const Options,e:*mut Error)->());
-export!(reovim_api_option_all,all,(a:*mut Arena,e:*mut Error)->Dict);
-export!(reovim_api_option_info,info,(name:String,o:*const Options,a:*mut Arena,e:*mut Error)->Dict);
+// `api/options.c` is not compiled under REOVIM_RUST_CORE: its Host table and API entry
+// points live here.
+unsafe extern "C" {
+    static reovim_storage_buffer_host: buffer::Host;
+}
+unsafe extern "C-unwind" {
+    fn do_filetype_autocmd(buf: *mut c_void, force: bool) -> bool;
+}
+unsafe impl Sync for Host {}
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static reovim_api_option_host: Host = Host {
+    api: &raw const crate::api::vim::reovim_api_vim_host,
+    buffers: &raw const reovim_storage_buffer_host,
+    // EVENT_FILETYPE
+    filetype_event: 58,
+    filetype_autocmd: do_filetype_autocmd,
+    // 1 << KEYSET_OPTIDX_option__{scope,win,buf,filetype}
+    bits: [1 << 3, 1 << 2, 1 << 1, 1 << 4],
+};
+/// Stack scratch with the size and alignment of C `aco_save_T`.
+#[repr(C, align(8))]
+struct AcoSave([u8; 56]);
+/// # Safety
+/// Retains Neovim's `nvim_get_option_value` C entry point contract.
+#[unsafe(export_name = "nvim_get_option_value")]
+pub unsafe extern "C-unwind" fn entry_nvim_get_option_value(
+    name: String,
+    o: *const Options,
+    e: *mut Error,
+) -> Object {
+    let mut aco = mem::MaybeUninit::<AcoSave>::uninit();
+    unsafe {
+        get(
+            &crate::api::options::reovim_api_option_host,
+            name,
+            o,
+            e,
+            aco.as_mut_ptr().cast(),
+        )
+    }
+}
+/// # Safety
+/// Retains Neovim's `nvim_set_option_value` C entry point contract.
+#[unsafe(export_name = "nvim_set_option_value")]
+pub unsafe extern "C-unwind" fn entry_nvim_set_option_value(
+    id: u64,
+    name: String,
+    value: Object,
+    o: *const Options,
+    e: *mut Error,
+) {
+    unsafe {
+        set(
+            &crate::api::options::reovim_api_option_host,
+            id,
+            name,
+            value,
+            o,
+            e,
+        )
+    }
+}
+/// # Safety
+/// Retains Neovim's `nvim_get_all_options_info` C entry point contract.
+#[unsafe(export_name = "nvim_get_all_options_info")]
+pub unsafe extern "C-unwind" fn entry_nvim_get_all_options_info(
+    a: *mut Arena,
+    e: *mut Error,
+) -> Dict {
+    unsafe { all(&crate::api::options::reovim_api_option_host, a, e) }
+}
+/// # Safety
+/// Retains Neovim's `nvim_get_option_info2` C entry point contract.
+#[unsafe(export_name = "nvim_get_option_info2")]
+pub unsafe extern "C-unwind" fn entry_nvim_get_option_info2(
+    name: String,
+    o: *const Options,
+    a: *mut Arena,
+    e: *mut Error,
+) -> Dict {
+    unsafe { info(&crate::api::options::reovim_api_option_host, name, o, a, e) }
+}
 
 /// # Safety
 /// Output holds capacity usize cells; null is valid only for a capacity query.

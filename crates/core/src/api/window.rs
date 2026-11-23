@@ -597,6 +597,11 @@ unsafe fn tab_get_win(h: &Host, id: i32, e: *mut Error) -> i32 {
 }
 unsafe extern "C" {
     fn abort() -> !;
+    static reovim_window_host: u8;
+    static reovim_lua_runtime_host: u8;
+    static reovim_screen_host: u8;
+    static reovim_editing_host: u8;
+    static e_cmdwin: u8;
 }
 unsafe fn tab_set_win(h: &Host, id: i32, wid: i32, e: *mut Error) {
     unsafe {
@@ -737,26 +742,6 @@ macro_rules! export {
         }
     };
 }
-export!(reovim_api_window_get_buf,get_buf,(id:i32,e:*mut Error)->i32);
-export!(reovim_api_window_set_buf,set_buf,(id:i32,bid:i32,e:*mut Error)->());
-export!(reovim_api_window_get_cursor,get_cursor,(id:i32,a:*mut Arena,e:*mut Error)->Array);
-export!(reovim_api_window_set_cursor,set_cursor,(id:i32,pos:Array,e:*mut Error)->());
-export!(reovim_api_window_get_height,get_height,(id:i32,e:*mut Error)->i64);
-export!(reovim_api_window_set_height,set_height,(id:i32,n:i64,e:*mut Error)->());
-export!(reovim_api_window_get_width,get_width,(id:i32,e:*mut Error)->i64);
-export!(reovim_api_window_set_width,set_width,(id:i32,n:i64,e:*mut Error)->());
-export!(reovim_api_window_get_var,win_get_var,(id:i32,n:String,a:*mut Arena,e:*mut Error)->Object);
-export!(reovim_api_window_set_var,win_set_var,(id:i32,n:String,v:Object,e:*mut Error)->());
-export!(reovim_api_window_del_var,win_del_var,(id:i32,n:String,e:*mut Error)->());
-export!(reovim_api_window_get_position,get_position,(id:i32,a:*mut Arena,e:*mut Error)->Array);
-export!(reovim_api_window_get_tabpage,get_tabpage,(id:i32,e:*mut Error)->i32);
-export!(reovim_api_window_get_number,get_number,(id:i32,e:*mut Error)->i64);
-export!(reovim_api_window_is_valid,is_valid,(id:i32)->bool);
-export!(reovim_api_window_hide,hide,(id:i32,e:*mut Error)->());
-export!(reovim_api_window_close,close,(id:i32,force:bool,e:*mut Error)->());
-export!(reovim_api_window_call,call,(id:i32,fun:i32,e:*mut Error,scratch:*mut c_void)->Object);
-export!(reovim_api_window_set_hl_ns,set_hl_ns,(id:i32,ns:i64,e:*mut Error)->());
-export!(reovim_api_window_text_height,text_height,(id:i32,opts:*const HeightOptions,a:*mut Arena,e:*mut Error)->Dict);
 export!(entry "nvim_tabpage_list_wins", entry_nvim_tabpage_list_wins, list_wins, (tabpage: i32, arena: *mut Arena, err: *mut Error) -> Array);
 export!(entry "nvim_tabpage_get_var", entry_nvim_tabpage_get_var, tab_get_var, (tabpage: i32, name: String, arena: *mut Arena, err: *mut Error) -> Object);
 export!(entry "nvim_tabpage_set_var", entry_nvim_tabpage_set_var, tab_set_var, (tabpage: i32, name: String, value: Object, err: *mut Error) -> ());
@@ -811,4 +796,67 @@ pub unsafe extern "C" fn reovim_api_window_layout(out: *mut usize, capacity: usi
         }
     }
     values.len()
+}
+
+// Retired `api/window.c`: the host table and the C entry points now live here.
+// SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
+unsafe impl Sync for Host {}
+/// `reovim_api_window_host` from the retired `api/window.c`; every scalar is the
+/// value of the original C initializer (checked by `tests/api_retired_buffer_verify.py`).
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static reovim_api_window_host: Host = Host {
+    helpers: (&raw const crate::api::helpers::reovim_api_helpers_host).cast(),
+    windows: (&raw const reovim_window_host).cast(),
+    lua: (&raw const reovim_lua_runtime_host).cast(),
+    screen: (&raw const reovim_screen_host).cast(),
+    editing: (&raw const reovim_editing_host).cast(),
+    hl_needs_update: 100,
+    height_bits: [1 << 3, 1 << 1, 1 << 5, 1 << 2, 1 << 4],
+    after_bit: 1 << 1,
+    redraw_valid: 10,
+    redraw_invalid: 40,
+    cmdwin_error: &raw const e_cmdwin,
+};
+/// Stack scratch with the `sizeof`/`_Alignof` of `win_execute_T` (4160/8).
+#[repr(C, align(8))]
+pub(crate) struct WinExecute(mem::MaybeUninit<[u8; 4160]>);
+macro_rules! entry {($c:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+ /// # Safety
+ /// Retains the C entry point of the retired `api/window.c`.
+ #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel(&crate::api::window::reovim_api_window_host,$($arg),*)}}
+}}
+entry!("nvim_win_get_buf",entry_nvim_win_get_buf,get_buf,(id:i32,e:*mut Error)->i32);
+entry!("nvim_win_set_buf",entry_nvim_win_set_buf,set_buf,(id:i32,bid:i32,e:*mut Error)->());
+entry!("nvim_win_get_cursor",entry_nvim_win_get_cursor,get_cursor,(id:i32,a:*mut Arena,e:*mut Error)->Array);
+entry!("nvim_win_set_cursor",entry_nvim_win_set_cursor,set_cursor,(id:i32,pos:Array,e:*mut Error)->());
+entry!("nvim_win_get_height",entry_nvim_win_get_height,get_height,(id:i32,e:*mut Error)->i64);
+entry!("nvim_win_set_height",entry_nvim_win_set_height,set_height,(id:i32,n:i64,e:*mut Error)->());
+entry!("nvim_win_get_width",entry_nvim_win_get_width,get_width,(id:i32,e:*mut Error)->i64);
+entry!("nvim_win_set_width",entry_nvim_win_set_width,set_width,(id:i32,n:i64,e:*mut Error)->());
+entry!("nvim_win_get_var",entry_nvim_win_get_var,win_get_var,(id:i32,n:String,a:*mut Arena,e:*mut Error)->Object);
+entry!("nvim_win_set_var",entry_nvim_win_set_var,win_set_var,(id:i32,n:String,v:Object,e:*mut Error)->());
+entry!("nvim_win_del_var",entry_nvim_win_del_var,win_del_var,(id:i32,n:String,e:*mut Error)->());
+entry!("nvim_win_get_position",entry_nvim_win_get_position,get_position,(id:i32,a:*mut Arena,e:*mut Error)->Array);
+entry!("nvim_win_get_tabpage",entry_nvim_win_get_tabpage,get_tabpage,(id:i32,e:*mut Error)->i32);
+entry!("nvim_win_get_number",entry_nvim_win_get_number,get_number,(id:i32,e:*mut Error)->i64);
+entry!("nvim_win_is_valid",entry_nvim_win_is_valid,is_valid,(id:i32)->bool);
+entry!("nvim_win_hide",entry_nvim_win_hide,hide,(id:i32,e:*mut Error)->());
+entry!("nvim_win_close",entry_nvim_win_close,close,(id:i32,force:bool,e:*mut Error)->());
+entry!("nvim_win_set_hl_ns",entry_nvim_win_set_hl_ns,set_hl_ns,(id:i32,ns:i64,e:*mut Error)->());
+entry!("nvim_win_text_height",entry_nvim_win_text_height,text_height,(id:i32,opts:*const HeightOptions,a:*mut Arena,e:*mut Error)->Dict);
+/// # Safety
+/// Retains the C entry point of the retired `api/window.c` (stack `win_execute_T` scratch).
+#[unsafe(export_name = "nvim_win_call")]
+pub unsafe extern "C-unwind" fn entry_nvim_win_call(id: i32, fun: i32, e: *mut Error) -> Object {
+    let mut scratch = WinExecute(mem::MaybeUninit::uninit());
+    unsafe {
+        call(
+            &crate::api::window::reovim_api_window_host,
+            id,
+            fun,
+            e,
+            (&raw mut scratch).cast(),
+        )
+    }
 }

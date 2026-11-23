@@ -25,6 +25,20 @@ use core::{
 };
 unsafe extern "C" {
     fn strchr(text: *const u8, byte: i32) -> *mut u8;
+    static reovim_window_host: u8;
+    static reovim_memline_host: u8;
+    static reovim_storage_update_host: u8;
+    static reovim_storage_undo_host: u8;
+    static reovim_storage_view_host: u8;
+    static reovim_mark_host: u8;
+    static reovim_extmark_host: u8;
+    static reovim_mapping_host: u8;
+    static reovim_lua_runtime_host: u8;
+    static reovim_write_host: u8;
+    static VIsual_mode: i32;
+    fn aucmd_prepbuf(aco: *mut c_void, buf: *mut c_void);
+    fn aucmd_restbuf(aco: *mut c_void);
+    fn get_region_bytecount(buf: *mut c_void, sl: i32, el: i32, sc: i32, ec: i32) -> isize;
 }
 #[repr(C)]
 pub struct AttachOptions {
@@ -1425,37 +1439,8 @@ macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:t
  #[unsafe(no_mangle)] pub unsafe extern "C-unwind" fn $name(h:*const Host,$($arg:$ty),*)->$ret{unsafe{$kernel(&*h,$($arg),*)}}
 }}
 export!(reovim_api_buffer_ensure_loaded,ensure_loaded,(id:i32,e:*mut Error)->*mut c_void);
-export!(reovim_api_buffer_line_count,count,(id:i32,e:*mut Error)->i64);
-export!(reovim_api_buffer_attach,attach,(c:u64,id:i32,send:bool,opts:*mut AttachOptions,e:*mut Error)->bool);
-export!(reovim_api_buffer_detach,detach,(c:u64,id:i32,e:*mut Error)->bool);
 export!(reovim_api_buffer_get_lines,get_lines,(c:u64,id:i32,start:i64,end:i64,strict:bool,arena:*mut Arena,state:*mut c_void,e:*mut Error)->Array);
 export!(reovim_api_buffer_set_lines,set_lines,(c:u64,id:i32,start:i64,end:i64,strict:bool,replacement:Array,arena:*mut Arena,e:*mut Error)->());
-export!(reovim_api_buffer_set_text,set_text,(c:u64,id:i32,sr:i64,sc:i64,er:i64,ec:i64,replacement:Array,arena:*mut Arena,e:*mut Error)->());
-export!(reovim_api_buffer_get_text,get_text,(c:u64,id:i32,sr:i64,sc:i64,er:i64,ec:i64,opts:*const u8,arena:*mut Arena,state:*mut c_void,e:*mut Error)->Array);
-export!(reovim_api_buffer_get_offset,offset,(id:i32,index:i64,e:*mut Error)->i64);
-export!(reovim_api_buffer_get_var,get_var,(id:i32,name:String,arena:*mut Arena,e:*mut Error)->Object);
-export!(reovim_api_buffer_set_var,set_var,(id:i32,name:String,value:Object,e:*mut Error)->());
-export!(reovim_api_buffer_del_var,del_var,(id:i32,name:String,e:*mut Error)->());
-export!(reovim_api_buffer_get_changedtick,tick,(id:i32,e:*mut Error)->i64);
-export!(reovim_api_buffer_get_keymap,get_keymap,(id:i32,mode:String,arena:*mut Arena,e:*mut Error)->Array);
-export!(reovim_api_buffer_set_keymap,set_keymap,(c:u64,id:i32,mode:String,lhs:String,rhs:String,opts:*mut mapping::KeymapOptions,e:*mut Error)->());
-export!(reovim_api_buffer_del_keymap,del_keymap,(c:u64,id:i32,mode:String,lhs:String,e:*mut Error)->());
-export!(reovim_api_buffer_get_name,name,(id:i32,e:*mut Error)->String);
-export!(reovim_api_buffer_set_name,set_name,(id:i32,name:String,e:*mut Error,scratch:*mut c_void)->());
-export!(reovim_api_buffer_is_loaded,is_loaded,(id:i32)->bool);
-export!(reovim_api_buffer_is_valid,is_valid,(id:i32)->bool);
-export!(reovim_api_buffer_delete,delete,(id:i32,opts:*const DeleteOptions,e:*mut Error)->());
-export!(reovim_api_buffer_del_mark,del_mark,(id:i32,name:String,e:*mut Error)->bool);
-export!(reovim_api_buffer_set_mark,set_mark,(id:i32,name:String,line:i64,col:i64,opts:*const u8,e:*mut Error)->bool);
-export!(reovim_api_buffer_get_mark,get_mark,(id:i32,name:String,arena:*mut Arena,e:*mut Error)->Array);
-export!(reovim_api_buffer_call,call,(id:i32,fun:i32,e:*mut Error,scratch:*mut c_void)->Object);
-export!(reovim_api_buffer_stats,stats,(id:i32,arena:*mut Arena,e:*mut Error)->Dict);
-export!(reovim_api_buffer_fix_cursor,fix_cursor,(win:*mut c_void,lo:i32,hi:i32,extra:i32)->());
-export!(reovim_api_buffer_fix_pos_col,fix_position,(b:*mut c_void,p:*mut Position,sr:i32,sc:i32,er:i32,ec:i32,new_rows:i32,new_cols:i32,mode:i32)->());
-export!(reovim_api_buffer_fix_cursor_cols,fix_columns,(win:*mut c_void,sr:i32,sc:i32,er:i32,ec:i32,new_rows:i32,new_cols:i32)->());
-export!(reovim_api_buffer_init_line_array,init_lines,(state:*mut c_void,a:*mut Array,size:usize,arena:*mut Arena)->());
-export!(reovim_api_buffer_push_linestr,push_line,(state:*mut c_void,a:*mut Array,s:*const u8,len:usize,idx:i32,replace:bool,arena:*mut Arena)->());
-export!(reovim_api_buffer_buf_collect_lines,collect,(b:*mut c_void,n:usize,start:i32,idx:i32,replace:bool,a:*mut Array,state:*mut c_void,arena:*mut Arena)->());
 unsafe fn legacy_index(i: i64) -> i64 {
     if i < 0 { i.wrapping_sub(1) } else { i }
 }
@@ -1530,9 +1515,7 @@ unsafe fn legacy_del(h: &Host, id: i32, index: i64, arena: *mut Arena, e: *mut E
 export!(reovim_api_buffer_legacy_get_line,legacy_get,(id:i32,index:i64,arena:*mut Arena,e:*mut Error)->String);
 export!(reovim_api_buffer_legacy_set_line,legacy_set,(id:i32,index:i64,line:String,arena:*mut Arena,e:*mut Error)->());
 export!(reovim_api_buffer_legacy_del_line,legacy_del,(id:i32,index:i64,arena:*mut Arena,e:*mut Error)->());
-unsafe extern "C" {
-    pub(crate) static reovim_api_buffer_host: Host;
-}
+unsafe extern "C" {}
 /// # Safety
 /// Actual Native update service buffers, arrays, Lua state and arena must be live.
 #[unsafe(no_mangle)]
@@ -1548,7 +1531,7 @@ pub unsafe extern "C-unwind" fn reovim_api_buffer_collect_native(
 ) {
     unsafe {
         collect(
-            &reovim_api_buffer_host,
+            &crate::api::buffer::reovim_api_buffer_host,
             b,
             n,
             start,
@@ -1648,4 +1631,123 @@ pub unsafe extern "C" fn reovim_api_buffer_layout(out: *mut usize, capacity: usi
         }
     }
     values.len()
+}
+
+// Retired `api/buffer.c`: the host table and the C entry points now live here.
+// SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
+unsafe impl Sync for Host {}
+/// `reovim_api_buffer_host` from the retired `api/buffer.c`; every scalar is the
+/// value of the original C initializer (checked by `tests/api_retired_buffer_verify.py`).
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static reovim_api_buffer_host: Host = Host {
+    helpers: (&raw const crate::api::helpers::reovim_api_helpers_host).cast(),
+    windows: (&raw const reovim_window_host).cast(),
+    lines: (&raw const reovim_memline_host).cast(),
+    updates: (&raw const reovim_storage_update_host).cast(),
+    undo: (&raw const reovim_storage_undo_host).cast(),
+    changes: (&raw const reovim_storage_view_host).cast(),
+    marks: (&raw const reovim_mark_host).cast(),
+    extmarks: (&raw const reovim_extmark_host).cast(),
+    mapping: (&raw const reovim_mapping_host).cast(),
+    lua: (&raw const reovim_lua_runtime_host).cast(),
+    write: (&raw const reovim_write_host).cast(),
+    fullname: 160,
+    changedtick: 224,
+    flush_count: 12744,
+    deleted_bytes: 12712,
+    deleted_bytes2: 12720,
+    old_undo: 7768,
+    new_undo: 7760,
+    undo_extmarks: 1120,
+    line_dirty: 2,
+    meta_lines: 1,
+    update_bits: [1 << 3, 1 << 2, 1 << 7, 1 << 5, 1 << 6],
+    no_ref: -2,
+    lua_channel: (1 << 63) + 1,
+    vim_channel: 1 << 63,
+    mark_flags: 2,
+    mark_adjust: 1,
+    extmark_noop: 0,
+    extmark_undo: 1,
+    valid_botline: 64,
+    insert_mode: 16,
+    visual_mode: &raw const VIsual_mode,
+    delete_actions: [4, 2],
+    buffer_first: 1,
+    prep: aucmd_prepbuf,
+    restore: aucmd_restbuf,
+    region_bytes: get_region_bytecount,
+};
+/// `sizeof`/`_Alignof` of `aco_save_T` (56/8) rounded to the scratch below.
+#[repr(C, align(8))]
+pub(crate) struct AcoSave(mem::MaybeUninit<[u8; 56]>);
+/// Scratch layout exported for `tests/api_retired_buffer_verify.py`:
+/// `aco_save_T` size/align and `win_execute_T` size/align.
+#[unsafe(export_name = "reovim_api_retired_scratch_layout")]
+pub static RETIRED_SCRATCH_LAYOUT: [usize; 4] = [
+    mem::size_of::<AcoSave>(),
+    mem::align_of::<AcoSave>(),
+    mem::size_of::<super::window::WinExecute>(),
+    mem::align_of::<super::window::WinExecute>(),
+];
+macro_rules! entry {($c:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+ /// # Safety
+ /// Retains the C entry point of the retired `api/buffer.c`.
+ #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel(&crate::api::buffer::reovim_api_buffer_host,$($arg),*)}}
+}}
+entry!("api_buf_ensure_loaded",entry_api_buf_ensure_loaded,ensure_loaded,(id:i32,e:*mut Error)->*mut c_void);
+entry!("nvim_buf_line_count",entry_nvim_buf_line_count,count,(id:i32,e:*mut Error)->i64);
+entry!("nvim_buf_attach",entry_nvim_buf_attach,attach,(c:u64,id:i32,send:bool,opts:*mut AttachOptions,e:*mut Error)->bool);
+entry!("nvim_buf_detach",entry_nvim_buf_detach,detach,(c:u64,id:i32,e:*mut Error)->bool);
+entry!("nvim_buf_get_lines",entry_nvim_buf_get_lines,get_lines,(c:u64,id:i32,start:i64,end:i64,strict:bool,arena:*mut Arena,state:*mut c_void,e:*mut Error)->Array);
+entry!("nvim_buf_set_lines",entry_nvim_buf_set_lines,set_lines,(c:u64,id:i32,start:i64,end:i64,strict:bool,replacement:Array,arena:*mut Arena,e:*mut Error)->());
+entry!("nvim_buf_set_text",entry_nvim_buf_set_text,set_text,(c:u64,id:i32,sr:i64,sc:i64,er:i64,ec:i64,replacement:Array,arena:*mut Arena,e:*mut Error)->());
+entry!("nvim_buf_get_text",entry_nvim_buf_get_text,get_text,(c:u64,id:i32,sr:i64,sc:i64,er:i64,ec:i64,opts:*const u8,arena:*mut Arena,state:*mut c_void,e:*mut Error)->Array);
+entry!("nvim_buf_get_offset",entry_nvim_buf_get_offset,offset,(id:i32,index:i64,e:*mut Error)->i64);
+entry!("nvim_buf_get_var",entry_nvim_buf_get_var,get_var,(id:i32,name:String,arena:*mut Arena,e:*mut Error)->Object);
+entry!("nvim_buf_get_changedtick",entry_nvim_buf_get_changedtick,tick,(id:i32,e:*mut Error)->i64);
+entry!("nvim_buf_get_keymap",entry_nvim_buf_get_keymap,get_keymap,(id:i32,mode:String,arena:*mut Arena,e:*mut Error)->Array);
+entry!("nvim_buf_set_keymap",entry_nvim_buf_set_keymap,set_keymap,(c:u64,id:i32,mode:String,lhs:String,rhs:String,opts:*mut mapping::KeymapOptions,e:*mut Error)->());
+entry!("nvim_buf_del_keymap",entry_nvim_buf_del_keymap,del_keymap,(c:u64,id:i32,mode:String,lhs:String,e:*mut Error)->());
+entry!("nvim_buf_set_var",entry_nvim_buf_set_var,set_var,(id:i32,name:String,value:Object,e:*mut Error)->());
+entry!("nvim_buf_del_var",entry_nvim_buf_del_var,del_var,(id:i32,name:String,e:*mut Error)->());
+entry!("nvim_buf_get_name",entry_nvim_buf_get_name,name,(id:i32,e:*mut Error)->String);
+entry!("nvim_buf_is_loaded",entry_nvim_buf_is_loaded,is_loaded,(id:i32)->bool);
+entry!("nvim_buf_delete",entry_nvim_buf_delete,delete,(id:i32,opts:*const DeleteOptions,e:*mut Error)->());
+entry!("nvim_buf_is_valid",entry_nvim_buf_is_valid,is_valid,(id:i32)->bool);
+entry!("nvim_buf_del_mark",entry_nvim_buf_del_mark,del_mark,(id:i32,name:String,e:*mut Error)->bool);
+entry!("nvim_buf_set_mark",entry_nvim_buf_set_mark,set_mark,(id:i32,name:String,line:i64,col:i64,opts:*const u8,e:*mut Error)->bool);
+entry!("nvim_buf_get_mark",entry_nvim_buf_get_mark,get_mark,(id:i32,name:String,arena:*mut Arena,e:*mut Error)->Array);
+entry!("nvim__buf_stats",entry_nvim_buf_stats,stats,(id:i32,arena:*mut Arena,e:*mut Error)->Dict);
+entry!("buf_collect_lines",entry_buf_collect_lines,collect,(b:*mut c_void,n:usize,start:i32,idx:i32,replace:bool,a:*mut Array,state:*mut c_void,arena:*mut Arena)->());
+/// # Safety
+/// Retains the C entry point of the retired `api/buffer.c` (stack `aco_save_T` scratch).
+#[unsafe(export_name = "nvim_buf_set_name")]
+pub unsafe extern "C-unwind" fn entry_nvim_buf_set_name(id: i32, name: String, e: *mut Error) {
+    let mut scratch = AcoSave(mem::MaybeUninit::uninit());
+    unsafe {
+        set_name(
+            &crate::api::buffer::reovim_api_buffer_host,
+            id,
+            name,
+            e,
+            (&raw mut scratch).cast(),
+        )
+    }
+}
+/// # Safety
+/// Retains the C entry point of the retired `api/buffer.c` (stack `aco_save_T` scratch).
+#[unsafe(export_name = "nvim_buf_call")]
+pub unsafe extern "C-unwind" fn entry_nvim_buf_call(id: i32, fun: i32, e: *mut Error) -> Object {
+    let mut scratch = AcoSave(mem::MaybeUninit::uninit());
+    unsafe {
+        call(
+            &crate::api::buffer::reovim_api_buffer_host,
+            id,
+            fun,
+            e,
+            (&raw mut scratch).cast(),
+        )
+    }
 }

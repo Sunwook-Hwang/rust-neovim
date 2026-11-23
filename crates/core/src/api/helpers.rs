@@ -17,7 +17,7 @@ use crate::{
     },
 };
 use core::{
-    ffi::{CStr, c_void},
+    ffi::{CStr, VaList, c_void},
     mem, ptr,
 };
 #[repr(C)]
@@ -104,9 +104,6 @@ pub struct Host {
     pub format: unsafe extern "C" fn(*mut u8, usize, *const u8, *mut c_void) -> i32,
     pub scratch: *mut u8,
     pub scratch_size: usize,
-}
-unsafe extern "C" {
-    pub static reovim_api_helpers_host: Host;
 }
 
 pub(crate) fn nil() -> Object {
@@ -1447,16 +1444,15 @@ unsafe fn set_formatted_error(
     err: *mut Error,
     kind: i32,
     fmt: *const u8,
-    args1: *mut c_void,
-    args2: *mut c_void,
+    args: VaList<'_>,
 ) {
     unsafe {
         assert_ne!(kind, -1);
-        let n = (h.format)(ptr::null_mut(), 0, fmt, args1);
+        let n = vsnprintf(ptr::null_mut(), 0, fmt, args.clone());
         assert!(n >= 0);
         let size = (n as usize + 1).min(1024 * 1024);
         (*err).message = allocation::reovim_xmalloc(size, h.allocation).cast();
-        (h.format)((*err).message, size, fmt, args2);
+        vsnprintf((*err).message, size, fmt, args);
         (*err).kind = kind;
     }
 }
@@ -1491,11 +1487,8 @@ export!(reovim_api_try_leave,try_leave,(s:*const TryState,err:*mut Error)->());
 export!(reovim_api_dict_get_value,dict_get,(d:*mut VimDict,key:String,arena:*mut Arena,err:*mut Error)->Object);
 export!(reovim_api_dict_check_writable,writable,(d:*mut VimDict,key:String,del:bool,err:*mut Error)->*mut DictItem);
 export!(reovim_api_dict_set_var,dict_set,(d:*mut VimDict,key:String,o:Object,del:bool,retval:bool,arena:*mut Arena,err:*mut Error)->Object);
-export!(reovim_api_cchar_to_string,cchar,(c:u8)->String);
 export!(reovim_api_cstr_to_string,cstr,(p:*const u8)->String);
 export!(reovim_api_string_to_cstr,string_cstr,(s:String)->*mut u8);
-export!(reovim_api_cbuf_to_string,cbuf,(p:*const u8,n:usize)->String);
-export!(reovim_api_cstrn_to_string,cstrn,(p:*const u8,n:usize)->String);
 export!(reovim_api_string_to_array,lines,(s:String,crlf:bool,arena:*mut Arena)->Array);
 export!(reovim_api_normalize_index,normalize,(buf:*mut c_void,index:i64,end:bool,oob:*mut bool)->i64);
 export!(reovim_api_buf_get_text,text,(buf:*mut c_void,lnum:i64,start:i64,end:i64,err:*mut Error)->String);
@@ -1505,23 +1498,16 @@ export!(reovim_api_arena_string,arena_string,(arena:*mut Arena,s:String)->String
 export!(reovim_api_arena_take_arraybuilder,take_builder,(arena:*mut Arena,b:*mut Builder)->Array);
 export!(reovim_api_api_free_object,free_object,(o:Object)->());
 export!(reovim_api_api_free_array,free_array,(a:Array)->());
-export!(reovim_api_api_free_dict,free_dict,(d:Dict)->());
 export!(reovim_api_api_clear_error,clear_error,(err:*mut Error)->());
 export!(reovim_api_api_metadata,metadata,()->Object);
 export!(reovim_api_copy_string,copy_string,(s:String,arena:*mut Arena)->String);
 export!(reovim_api_copy_array,copy_array,(a:Array,arena:*mut Arena)->Array);
 export!(reovim_api_copy_dict,copy_dict,(d:Dict,arena:*mut Arena)->Dict);
 export!(reovim_api_copy_object,copy_object,(o:Object,arena:*mut Arena)->Object);
-export!(reovim_api_api_set_error,set_formatted_error,(err:*mut Error,kind:i32,fmt:*const u8,args1:*mut c_void,args2:*mut c_void)->());
 export!(reovim_api_api_object_to_bool,bool_object,(o:Object,what:*const u8,nil_value:bool,err:*mut Error)->bool);
 export!(reovim_api_object_to_hl_id,hl_id,(o:Object,what:*const u8,err:*mut Error)->i32);
 export!(reovim_api_parse_hl_msg,parse_message,(a:Array,is_err:bool,err:*mut Error)->Message);
 export!(reovim_api_api_dict_to_keydict,dict_to_key,(v:*mut c_void,hash:Hash,d:Dict,err:*mut Error)->bool);
-export!(reovim_api_api_keydict_to_dict,key_to_dict,(v:*mut c_void,table:*const Key,max:usize,arena:*mut Arena)->Dict);
-export!(reovim_api_api_luarefs_free_object,luarefs_object,(o:Object)->());
-export!(reovim_api_api_luarefs_free_keydict,luarefs_key,(v:*mut c_void,table:*const Key)->());
-export!(reovim_api_api_luarefs_free_array,luarefs_array,(a:Array)->());
-export!(reovim_api_api_luarefs_free_dict,luarefs_dict,(d:Dict)->());
 export!(reovim_api_set_mark,mark,(buf:*mut c_void,name:String,line:i64,col:i64,err:*mut Error)->bool);
 export!(reovim_api_get_default_stl_hl,stl,(win:*mut c_void,bar:bool,id:i32)->*const u8);
 export!(reovim_api_api_set_sctx,sctx,(id:u64)->ScriptContext);
@@ -1532,7 +1518,6 @@ export!(entry "api_err_conflict", entry_api_err_conflict, reovim_api_api_err_con
 export!(entry "check_string_array", entry_check_string_array, reovim_api_check_string_array, check_strings, (a: Array, name: *const u8, no_newline: bool, err: *mut Error) -> bool);
 /// # Safety
 /// Follow the original Native bounded string contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_cstrn_as_string(p: *mut u8, n: usize) -> String {
     unsafe { borrowed_n(p, n) }
 }
@@ -1543,27 +1528,9 @@ pub unsafe extern "C" fn reovim_api_cstr_as_string(p: *const u8) -> String {
     unsafe { borrowed(p) }
 }
 /// # Safety
-/// Valid writable Native garray with transferable data allocation.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_api_ga_take_string(g: *mut GArray) -> String {
-    unsafe { ga_take(g) }
-}
-/// # Safety
 /// Kind is a valid Native ObjectType.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_api_typename(kind: i32) -> *const u8 {
     typename(kind)
-}
-/// # Safety
-/// Host metadata bytes are static and borrowed.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_api_api_metadata_raw(h: *const Host) -> String {
-    unsafe {
-        String {
-            data: (*h).packed.cast_mut(),
-            size: (*h).packed_size,
-        }
-    }
 }
 macro_rules! handles {
     ($name:ident,$kind:expr) => {
@@ -1580,7 +1547,6 @@ handles!(reovim_api_find_window_by_handle, 1);
 handles!(reovim_api_find_tab_by_handle, 2);
 /// # Safety
 /// String owns a canonical Native heap allocation or NULL.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_api_free_string(h: *const Host, s: String) {
     unsafe {
         allocation::reovim_xfree(s.data.cast(), (*h).allocation);
@@ -1722,12 +1688,231 @@ crate::foundations::layout!(
     }
 );
 
+// `api/private/helpers.c` is not compiled under REOVIM_RUST_CORE: its Host table, metadata
+// state and C entry points live here.
+const IOSIZE: usize = 1024 + 1;
+static PACKED_API_METADATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/api_metadata.bin"));
+static mut API_METADATA: Object = Object {
+    kind: 0,
+    data: ApiData { integer: 0 },
+};
+static mut API_METADATA_MEMORY: *mut c_void = ptr::null_mut();
+unsafe extern "C" {
+    static reovim_allocation_host: AllocationHost;
+    static reovim_value_host: ValueHost;
+    static reovim_evaluator_host: EvaluatorHost;
+    static reovim_decode_host: DecodeHost;
+    static reovim_user_function_host: UserFunctionHost;
+    static reovim_unpacker_host: unpacker::Host;
+    static reovim_memline_host: crate::storage::memline::Host;
+    static reovim_lua_runtime_host: crate::lua::converter::executor::RuntimeHost;
+    static reovim_highlight_group_boundary_host: crate::highlight_group::boundary::BoundaryHost;
+    static reovim_ex_lifecycle_host: crate::ex_eval::lifecycle::LifecycleHost;
+    static reovim_mark_host: crate::value::marks::MarkHost;
+    static mut curbuf: *mut c_void;
+    static mut curwin: *mut c_void;
+    static mut curtab: *mut c_void;
+    static mut buffer_handles: Map;
+    static mut window_handles: Map;
+    static mut tabpage_handles: Map;
+    static mut current_exception: *mut c_void;
+    static mut msg_list: *mut *mut c_void;
+    static mut got_int: bool;
+    static mut did_throw: bool;
+    static mut need_rethrow: bool;
+    static mut did_emsg: i32;
+    static mut force_abort: bool;
+    static mut trylevel: i32;
+    static mut current_sctx: ScriptContext;
+    static mut IObuff: [u8; IOSIZE];
+    fn script_is_lua(sid: i32) -> bool;
+    fn vsnprintf(out: *mut u8, size: usize, format: *const u8, args: VaList<'_>) -> i32;
+}
+/// Formats one `va_list` passed by address; kept for the shared C Host layout.
+unsafe extern "C" fn format_va_list(
+    out: *mut u8,
+    size: usize,
+    format: *const u8,
+    args: *mut c_void,
+) -> i32 {
+    unsafe { vsnprintf(out, size, format, args.cast::<VaList<'_>>().read()) }
+}
+unsafe impl Sync for Host {}
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static reovim_api_helpers_host: Host = Host {
+    allocation: &raw const reovim_allocation_host,
+    values: &raw const reovim_value_host,
+    evaluator: &raw const reovim_evaluator_host,
+    decode: &raw const reovim_decode_host,
+    user: &raw const reovim_user_function_host,
+    unpacker: &raw const reovim_unpacker_host,
+    storage: &raw const reovim_memline_host,
+    lua: &raw const reovim_lua_runtime_host,
+    groups: &raw const reovim_highlight_group_boundary_host,
+    exceptions: &raw const reovim_ex_lifecycle_host,
+    marks: &raw const reovim_mark_host,
+    current_buffer: &raw mut curbuf,
+    current_window: &raw mut curwin,
+    current_tab: &raw mut curtab,
+    // offsetof(buf_T, b_ml.ml_line_count), offsetof(buf_T, handle)
+    buffer_lines: 8,
+    buffer_handle: 0,
+    // MAXLNUM, MAXCOL
+    max_line: i32::MAX as i64,
+    max_column: i32::MAX as i64,
+    buffer_handles: &raw mut buffer_handles,
+    window_handles: &raw mut window_handles,
+    tabpage_handles: &raw mut tabpage_handles,
+    // HLF_E
+    error_highlight: 6,
+    exception: &raw mut current_exception,
+    messages: &raw mut msg_list,
+    interrupted: &raw mut got_int,
+    throwing: &raw mut did_throw,
+    rethrow: &raw mut need_rethrow,
+    emsg: &raw mut did_emsg,
+    force_abort: &raw mut force_abort,
+    try_level: &raw mut trylevel,
+    // offsetof(except_T, throw_name), offsetof(except_T, throw_lnum), offsetof(except_T, value)
+    exception_name: 24,
+    exception_line: 32,
+    exception_value: 8,
+    script: &raw mut current_sctx,
+    // VIML_INTERNAL_CALL (INTERNAL_CALL_MASK), LUA_INTERNAL_CALL
+    internal_vim: 1 << 63,
+    internal_lua: (1 << 63) + 1,
+    // SID_LUA, SID_API_CLIENT
+    sid_lua: -8,
+    sid_api: -9,
+    script_is_lua,
+    packed: PACKED_API_METADATA.as_ptr(),
+    packed_size: PACKED_API_METADATA.len(),
+    metadata: &raw mut API_METADATA,
+    metadata_memory: &raw mut API_METADATA_MEMORY,
+    format: format_va_list,
+    scratch: (&raw mut IObuff).cast(),
+    scratch_size: IOSIZE,
+};
+macro_rules! entry{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+ /// # Safety
+ /// Retains Neovim's `api/private/helpers.c` C entry point contract.
+ #[allow(clippy::too_many_arguments)]
+ #[unsafe(export_name=$symbol)]pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel(&reovim_api_helpers_host,$($arg),*)}}
+}}
+entry!("try_enter",entry_try_enter,try_enter,(s:*mut TryState)->());
+entry!("try_leave",entry_try_leave,try_leave,(s:*const TryState,err:*mut Error)->());
+entry!("dict_get_value",entry_dict_get_value,dict_get,(d:*mut VimDict,key:String,arena:*mut Arena,err:*mut Error)->Object);
+entry!("dict_check_writable",entry_dict_check_writable,writable,(d:*mut VimDict,key:String,del:bool,err:*mut Error)->*mut DictItem);
+entry!("dict_set_var",entry_dict_set_var,dict_set,(d:*mut VimDict,key:String,o:Object,del:bool,retval:bool,arena:*mut Arena,err:*mut Error)->Object);
+entry!("cchar_to_string",entry_cchar_to_string,cchar,(c:u8)->String);
+entry!("cstr_to_string",entry_cstr_to_string,cstr,(p:*const u8)->String);
+entry!("string_to_cstr",entry_string_to_cstr,string_cstr,(s:String)->*mut u8);
+entry!("cbuf_to_string",entry_cbuf_to_string,cbuf,(p:*const u8,n:usize)->String);
+entry!("cstrn_to_string",entry_cstrn_to_string,cstrn,(p:*const u8,n:usize)->String);
+entry!("string_to_array",entry_string_to_array,lines,(s:String,crlf:bool,arena:*mut Arena)->Array);
+entry!("normalize_index",entry_normalize_index,normalize,(buf:*mut c_void,index:i64,end:bool,oob:*mut bool)->i64);
+entry!("buf_get_text",entry_buf_get_text,text,(buf:*mut c_void,lnum:i64,start:i64,end:i64,err:*mut Error)->String);
+entry!("arena_array",entry_arena_array,arena_array,(arena:*mut Arena,n:usize)->Array);
+entry!("arena_dict",entry_arena_dict,arena_dict,(arena:*mut Arena,n:usize)->Dict);
+entry!("arena_string",entry_arena_string,arena_string,(arena:*mut Arena,s:String)->String);
+entry!("arena_take_arraybuilder",entry_arena_take_arraybuilder,take_builder,(arena:*mut Arena,b:*mut Builder)->Array);
+entry!("api_free_object",entry_api_free_object,free_object,(o:Object)->());
+entry!("api_free_array",entry_api_free_array,free_array,(a:Array)->());
+entry!("api_free_dict",entry_api_free_dict,free_dict,(d:Dict)->());
+entry!("api_clear_error",entry_api_clear_error,clear_error,(err:*mut Error)->());
+entry!("api_metadata",entry_api_metadata,metadata,()->Object);
+entry!("copy_string",entry_copy_string,copy_string,(s:String,arena:*mut Arena)->String);
+entry!("copy_array",entry_copy_array,copy_array,(a:Array,arena:*mut Arena)->Array);
+entry!("copy_dict",entry_copy_dict,copy_dict,(d:Dict,arena:*mut Arena)->Dict);
+entry!("copy_object",entry_copy_object,copy_object,(o:Object,arena:*mut Arena)->Object);
+entry!("api_object_to_bool",entry_api_object_to_bool,bool_object,(o:Object,what:*const u8,nil_value:bool,err:*mut Error)->bool);
+entry!("object_to_hl_id",entry_object_to_hl_id,hl_id,(o:Object,what:*const u8,err:*mut Error)->i32);
+entry!("parse_hl_msg",entry_parse_hl_msg,parse_message,(a:Array,is_err:bool,err:*mut Error)->Message);
+entry!("api_dict_to_keydict",entry_api_dict_to_keydict,dict_to_key,(v:*mut c_void,hash:Hash,d:Dict,err:*mut Error)->bool);
+entry!("api_keydict_to_dict",entry_api_keydict_to_dict,key_to_dict,(v:*mut c_void,table:*const Key,max:usize,arena:*mut Arena)->Dict);
+entry!("api_luarefs_free_object",entry_api_luarefs_free_object,luarefs_object,(o:Object)->());
+entry!("api_luarefs_free_keydict",entry_api_luarefs_free_keydict,luarefs_key,(v:*mut c_void,table:*const Key)->());
+entry!("api_luarefs_free_array",entry_api_luarefs_free_array,luarefs_array,(a:Array)->());
+entry!("api_luarefs_free_dict",entry_api_luarefs_free_dict,luarefs_dict,(d:Dict)->());
+entry!("set_mark",entry_set_mark,mark,(buf:*mut c_void,name:String,line:i64,col:i64,err:*mut Error)->bool);
+entry!("get_default_stl_hl",entry_get_default_stl_hl,stl,(win:*mut c_void,bar:bool,id:i32)->*const u8);
+entry!("api_set_sctx",entry_api_set_sctx,sctx,(id:u64)->ScriptContext);
+/// # Safety
+/// Retains Neovim's `find_buffer_by_handle` C entry point contract.
+#[unsafe(export_name = "find_buffer_by_handle")]
+pub unsafe extern "C" fn entry_find_buffer_by_handle(id: i32, e: *mut Error) -> *mut c_void {
+    unsafe { handle(&reovim_api_helpers_host, id, 0, e) }
+}
+/// # Safety
+/// Retains Neovim's `find_window_by_handle` C entry point contract.
+#[unsafe(export_name = "find_window_by_handle")]
+pub unsafe extern "C" fn entry_find_window_by_handle(id: i32, e: *mut Error) -> *mut c_void {
+    unsafe { handle(&reovim_api_helpers_host, id, 1, e) }
+}
+/// # Safety
+/// Retains Neovim's `find_tab_by_handle` C entry point contract.
+#[unsafe(export_name = "find_tab_by_handle")]
+pub unsafe extern "C" fn entry_find_tab_by_handle(id: i32, e: *mut Error) -> *mut c_void {
+    unsafe { handle(&reovim_api_helpers_host, id, 2, e) }
+}
+/// # Safety
+/// Retains Neovim's `cstrn_as_string` C entry point contract.
+#[unsafe(export_name = "cstrn_as_string")]
+pub unsafe extern "C" fn entry_cstrn_as_string(p: *mut u8, n: usize) -> String {
+    unsafe { borrowed_n(p, n) }
+}
+/// # Safety
+/// Retains Neovim's `cstr_as_string` C entry point contract.
+#[unsafe(export_name = "cstr_as_string")]
+pub unsafe extern "C" fn entry_cstr_as_string(p: *const u8) -> String {
+    unsafe { borrowed(p) }
+}
+/// # Safety
+/// Retains Neovim's `ga_take_string` C entry point contract.
+#[unsafe(export_name = "ga_take_string")]
+pub unsafe extern "C" fn entry_ga_take_string(g: *mut GArray) -> String {
+    unsafe { ga_take(g) }
+}
+/// # Safety
+/// Retains Neovim's `api_free_string` C entry point contract.
+#[unsafe(export_name = "api_free_string")]
+pub unsafe extern "C" fn entry_api_free_string(s: String) {
+    unsafe { allocation::reovim_xfree(s.data.cast(), reovim_api_helpers_host.allocation) }
+}
+/// # Safety
+/// Retains Neovim's `api_typename` C entry point contract.
+#[unsafe(export_name = "api_typename")]
+pub unsafe extern "C" fn entry_api_typename(kind: i32) -> *const u8 {
+    typename(kind)
+}
+/// # Safety
+/// Retains Neovim's `api_metadata_raw` C entry point contract: the bytes are static.
+#[unsafe(export_name = "api_metadata_raw")]
+pub unsafe extern "C" fn entry_api_metadata_raw() -> String {
+    String {
+        data: PACKED_API_METADATA.as_ptr().cast_mut(),
+        size: PACKED_API_METADATA.len(),
+    }
+}
+/// # Safety
+/// Retains Neovim's variadic `api_set_error` C entry point contract.
+#[unsafe(export_name = "api_set_error")]
+pub unsafe extern "C" fn entry_api_set_error(
+    err: *mut Error,
+    kind: i32,
+    format: *const u8,
+    args: ...
+) {
+    unsafe { set_formatted_error(&reovim_api_helpers_host, err, kind, format, args) }
+}
+
 pub(crate) unsafe fn api_clear_error(err: *mut Error) {
     unsafe { reovim_api_api_clear_error(crate::host_tables::api_helpers(), err) }
 }
 
 pub(crate) unsafe fn api_free_dict(d: Dict) {
-    unsafe { reovim_api_api_free_dict(crate::host_tables::api_helpers(), d) }
+    unsafe { free_dict(&reovim_api_helpers_host, d) }
 }
 
 pub(crate) unsafe fn api_free_object(o: Object) {

@@ -676,6 +676,79 @@ export!(reovim_api_vimscript_call_function,call_function,(name:String,args:Array
 export!(reovim_api_vimscript_call_dict,call_dict,(input:Object,name:String,args:Array,a:*mut Arena,e:*mut Error)->Object);
 export!(reovim_api_vimscript_parse,parse,(expr:String,flags:String,highlight:bool,a:*mut Arena,e:*mut Error)->Dict);
 
+// The api/vimscript.c host table now lives here; api/deprecated.c takes its address only.
+unsafe extern "C" {
+    static reovim_ex_service_host: crate::command::services::ServiceHost;
+    static reovim_array_host: garray::ArrayHost;
+    static reovim_viml_reader_host: viml::Host;
+    static reovim_viml_expression_host: ast::Host;
+    static reovim_window_host: value::window::WindowHost;
+    static east_node_type_tab: *const u8;
+    static eltkn_cmp_type_tab: *const u8;
+    static ccs_tab: *const u8;
+    static expr_asgn_type_tab: *const u8;
+    static mut capture_ga: *mut GArray;
+    static mut msg_silent: i32;
+    static mut redir_off: bool;
+    static mut msg_col: i32;
+    static mut suppress_errthrow: bool;
+    static mut EVALARG_EVALUATE: EvalArg;
+}
+static mut EVAL_DEPTH: i32 = 0;
+static mut CALL_DEPTH: i32 = 0;
+unsafe extern "C-unwind" fn source_text(source: *mut u8, name: *mut u8) {
+    unsafe {
+        crate::runtime::reovim_do_source_str(source, name);
+    }
+}
+unsafe extern "C" fn cursor_line() -> i32 {
+    // curwin->w_cursor.lnum (pos_T starts with lnum).
+    unsafe {
+        let w = &reovim_window_host;
+        (*w.current_win).byte_add(w.win_cursor).cast::<i32>().read()
+    }
+}
+unsafe impl Sync for Host {}
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static reovim_api_vimscript_host: Host = Host {
+    helpers: &raw const helpers::reovim_api_helpers_host,
+    services: &raw const reovim_ex_service_host,
+    arrays: &raw const reovim_array_host,
+    reader: &raw const reovim_viml_reader_host,
+    parser: &raw const reovim_viml_expression_host,
+    names: [
+        &raw const east_node_type_tab,
+        &raw const eltkn_cmp_type_tab,
+        &raw const ccs_tab,
+        &raw const expr_asgn_type_tab,
+    ],
+    source: source_text,
+    capture: &raw mut capture_ga,
+    silent: &raw mut msg_silent,
+    redirect_off: &raw mut redir_off,
+    column: &raw mut msg_col,
+    suppress_throw: &raw mut suppress_errthrow,
+    eval_depth: &raw mut EVAL_DEPTH,
+    call_depth: &raw mut CALL_DEPTH,
+    evalarg: &raw mut EVALARG_EVALUATE,
+    cursor_line,
+    // C MAX_FUNC_ARGS; `call` keeps a fixed 21-slot argument scratch.
+    max_args: 20,
+};
+macro_rules! api_entry {($name:literal,$fn:ident,$f:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+    /// # Safety
+    /// Retains the Neovim API entry point contract of the retired api/vimscript.c.
+    #[unsafe(export_name = $name)]pub unsafe extern "C-unwind" fn $fn($($arg:$ty),*)->$ret{unsafe{$f(&reovim_api_vimscript_host,$($arg),*)}}
+};}
+api_entry!("nvim_exec2",nvim_exec2,exec,(id:u64,src:String,o:*const ExecOptions,e:*mut Error)->Dict);
+api_entry!("exec_impl",entry_exec_impl,exec_impl,(id:u64,src:String,o:*const ExecOptions,e:*mut Error)->String);
+api_entry!("nvim_command",nvim_command,command,(cmd:String,e:*mut Error)->());
+api_entry!("nvim_eval",nvim_eval,eval,(expr:String,a:*mut Arena,e:*mut Error)->Object);
+api_entry!("nvim_call_function",nvim_call_function,call_function,(name:String,args:Array,a:*mut Arena,e:*mut Error)->Object);
+api_entry!("nvim_call_dict_function",nvim_call_dict_function,call_dict,(input:Object,name:String,args:Array,a:*mut Arena,e:*mut Error)->Object);
+api_entry!("nvim_parse_expression",nvim_parse_expression,parse,(expr:String,flags:String,highlight:bool,a:*mut Arena,e:*mut Error)->Dict);
+
 /// # Safety
 /// `out` has room for `capacity` usize values.
 #[unsafe(no_mangle)]

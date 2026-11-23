@@ -105,7 +105,15 @@ pub struct Host {
     pub details_capacity: usize,
 }
 unsafe extern "C" {
-    pub static reovim_api_extmark_host: Host;
+    static reovim_extmark_host: u8;
+    static reovim_decoration_host: u8;
+    static reovim_decoration_lifecycle_host: u8;
+    static reovim_array_host: u8;
+    static reovim_text_host: u8;
+    static reovim_window_host: u8;
+    static mut namespace_ids: u8;
+    static mut namespace_localscope: u8;
+    static mut next_namespace_id: i32;
 }
 const ONE_HL_NAME: usize = 1;
 const MANY_LIMIT: usize = 0;
@@ -975,21 +983,10 @@ macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:t
 }}
 export!(reovim_api_extmark_free_all,free_all,()->());
 export!(reovim_api_create_namespace,create_namespace,(name:String)->i64);
-export!(reovim_api_get_namespaces,namespaces,(arena:*mut Arena)->Dict);
-export!(reovim_api_describe_ns,describe,(ns:i32,unknown:*const u8)->*const u8);
-export!(reovim_api_ns_initialized,valid,(ns:u32)->bool);
 export!(reovim_api_virt_text_to_array,virtual_to_array,(vt:NativeVec<VirtChunk>,hl_name:bool,arena:*mut Arena)->Array);
-export!(reovim_api_extmark_to_array,mark_to_array,(mark:Pair,id:bool,details:bool,hl_name:bool,arena:*mut Arena)->Array);
-export!(reovim_api_get_extmark_by_id,get_one,(buf:i32,ns:i64,id:i64,opts:*const GetOne,arena:*mut Arena,err:*mut Error)->Array);
-export!(reovim_api_get_extmarks,get_many,(buf:i32,ns:i64,start:Object,end:Object,opts:*const GetMany,arena:*mut Arena,err:*mut Error)->Array);
-export!(reovim_api_del_extmark,del,(buf:i32,ns:i64,id:i64,err:*mut Error)->bool);
+export!(reovim_api_ns_initialized,valid,(ns:u32)->bool);
 export!(reovim_api_clear_namespace,clear,(buf:i32,ns:i64,start:i64,end:i64,err:*mut Error)->());
-export!(reovim_api_set_decoration_provider,provider,(ns:i64,opts:*mut ProviderOptions,err:*mut Error)->());
-export!(reovim_api_extmark_get_index,get_index,(buf:*mut c_void,ns:i64,obj:Object,row:*mut i32,col:*mut i32,err:*mut Error)->bool);
 export!(reovim_api_parse_virt_text,parse_text,(chunks:Array,err:*mut Error,width:*mut i32)->NativeVec<VirtChunk>);
-export!(reovim_api_debug_extmarks,debug,(buf:i32,keys:bool,dot:bool,err:*mut Error)->String);
-export!(reovim_api_ns_set,ns_set,(ns:i64,opts:*const NamespaceOptions,err:*mut Error)->());
-export!(reovim_api_ns_get,ns_get,(ns:i64,arena:*mut Arena,err:*mut Error)->NamespaceOptions);
 unsafe fn range(h: &Host, err: *mut Error, name: &CStr) -> bool {
     unsafe {
         helpers::invalid(
@@ -1592,7 +1589,6 @@ unsafe fn set_mark(
         }
     }
 }
-export!(reovim_api_set_extmark,set_mark,(buf:i32,ns:i64,line:i64,col:i64,opts:*mut SetOptions,err:*mut Error)->i64);
 
 unsafe fn text_width(h: &Host, p: *const u8) -> usize {
     unsafe {
@@ -1717,3 +1713,86 @@ crate::foundations::layout!(
         details_capacity
     }
 );
+
+// Retired `api/extmark.c`: the host table and the C entry points now live here.
+// SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
+unsafe impl Sync for Host {}
+/// `reovim_api_extmark_host` from the retired `api/extmark.c`; every scalar is the
+/// value of the original C initializer (checked by `tests/api_retired_buffer_verify.py`).
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static reovim_api_extmark_host: Host = Host {
+    helpers: (&raw const crate::api::helpers::reovim_api_helpers_host).cast(),
+    marks: (&raw const reovim_extmark_host).cast(),
+    decorations: (&raw const reovim_decoration_host).cast(),
+    lifecycle: (&raw const reovim_decoration_lifecycle_host).cast(),
+    arrays: (&raw const reovim_array_host).cast(),
+    text: (&raw const reovim_text_host).cast(),
+    names: (&raw mut namespace_ids).cast(),
+    scoped: (&raw mut namespace_localscope).cast(),
+    next_namespace: &raw mut next_namespace_id,
+    windows: (&raw const reovim_window_host).cast(),
+    window_namespaces: 48,
+    set_bits: [
+        1 << 1,
+        1 << 11,
+        1 << 10,
+        1 << 7,
+        1 << 12,
+        1 << 16,
+        1 << 26,
+        1 << 31,
+        1 << 27,
+        1 << 35,
+        1 << 5,
+        1 << 9,
+        1 << 17,
+        1 << 14,
+        1 << 13,
+        1 << 24,
+        1 << 30,
+        1 << 19,
+        1 << 29,
+        1 << 32,
+        1 << 34,
+        1 << 6,
+        1 << 15,
+        1 << 25,
+        1 << 28,
+        1 << 23,
+        1 << 33,
+        1 << 8,
+        1 << 22,
+        1 << 3,
+        1 << 18,
+        1 << 21,
+        1 << 2,
+        1 << 4,
+        1 << 20,
+    ],
+    one_bits: [1 << 1, 1 << 2],
+    many_bits: [1 << 2, 1 << 3, 1 << 4, 1 << 5, 1 << 1],
+    ns_bits: [1 << 1],
+    details_capacity: 36,
+};
+macro_rules! entry {($c:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+/// # Safety
+/// Retains the C entry point of the retired `api/extmark.c`.
+#[unsafe(export_name = $c)]pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret {unsafe {$kernel(&crate::api::extmark::reovim_api_extmark_host,$($arg),*)}}
+}}
+entry!("api_extmark_free_all_mem",entry_api_extmark_free_all_mem,free_all,()->());
+entry!("nvim_create_namespace",entry_nvim_create_namespace,create_namespace,(name:String)->i64);
+entry!("nvim_get_namespaces",entry_nvim_get_namespaces,namespaces,(arena:*mut Arena)->Dict);
+entry!("describe_ns",entry_describe_ns,describe,(ns:i32,unknown:*const u8)->*const u8);
+entry!("ns_initialized",entry_ns_initialized,valid,(ns:u32)->bool);
+entry!("virt_text_to_array",entry_virt_text_to_array,virtual_to_array,(vt:NativeVec<VirtChunk>,hl_name:bool,arena:*mut Arena)->Array);
+entry!("nvim_buf_get_extmark_by_id",entry_nvim_buf_get_extmark_by_id,get_one,(buf:i32,ns:i64,id:i64,opts:*const GetOne,arena:*mut Arena,err:*mut Error)->Array);
+entry!("nvim_buf_get_extmarks",entry_nvim_buf_get_extmarks,get_many,(buf:i32,ns:i64,start:Object,end:Object,opts:*const GetMany,arena:*mut Arena,err:*mut Error)->Array);
+entry!("nvim_buf_set_extmark",entry_nvim_buf_set_extmark,set_mark,(buf:i32,ns:i64,line:i64,col:i64,opts:*mut SetOptions,err:*mut Error)->i64);
+entry!("nvim_buf_del_extmark",entry_nvim_buf_del_extmark,del,(buf:i32,ns:i64,id:i64,err:*mut Error)->bool);
+entry!("nvim_buf_clear_namespace",entry_nvim_buf_clear_namespace,clear,(buf:i32,ns:i64,start:i64,end:i64,err:*mut Error)->());
+entry!("nvim_set_decoration_provider",entry_nvim_set_decoration_provider,provider,(ns:i64,opts:*mut ProviderOptions,err:*mut Error)->());
+entry!("parse_virt_text",entry_parse_virt_text,parse_text,(chunks:Array,err:*mut Error,width:*mut i32)->NativeVec<VirtChunk>);
+entry!("nvim__buf_debug_extmarks",entry_nvim_buf_debug_extmarks,debug,(buf:i32,keys:bool,dot:bool,err:*mut Error)->String);
+entry!("nvim__ns_set",entry_nvim_ns_set,ns_set,(ns:i64,opts:*const NamespaceOptions,err:*mut Error)->());
+entry!("nvim__ns_get",entry_nvim_ns_get,ns_get,(ns:i64,arena:*mut Arena,err:*mut Error)->NamespaceOptions);

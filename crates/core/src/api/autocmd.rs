@@ -1006,23 +1006,148 @@ unsafe fn get(h: &Host, o: *const GetOptions, a: *mut Arena, e: *mut Error) -> A
         array_from(h, a, &output)
     }
 }
-macro_rules! export{($symbol:ident,$f:ident,($($arg:ident:$ty:ty),*)->$result:ty)=>{
+// `api/autocmd.c` is not compiled under REOVIM_RUST_CORE: its Host table, autocmd id counter
+// and API entry points live here.
+static mut NEXT_AUTOCMD_ID: i64 = 1;
+unsafe extern "C" {
+    static reovim_expression_host: ExpressionHost;
+    static reovim_window_host: crate::value::window::WindowHost;
+    // Same signature as the other crate declarations (`clashing_extern_declarations`).
+    fn apply_autocmds_group(
+        event: i32,
+        name: *const u8,
+        io: *const u8,
+        force: bool,
+        group: i32,
+        buf: *mut c_void,
+        eap: *mut c_void,
+        data: *mut Object,
+    ) -> bool;
+}
+unsafe extern "C-unwind" {
+    fn augroup_find(name: *const u8) -> i32;
+    fn augroup_name(group: i32) -> *mut u8;
+    fn augroup_exists(name: *const u8) -> bool;
+    fn augroup_add(name: *const u8) -> i32;
+    fn augroup_del(name: *mut u8, stupid_legacy_mode: bool);
+    fn aucmd_del_for_event_and_group(event: i32, group: i32);
+    fn event_name2nr_str(name: String) -> i32;
+    fn event_nr2name(event: i32) -> *const u8;
+    fn au_get_autocmds_for_event(event: i32) -> *mut Commands;
+    fn aucmd_span_pattern(pattern: *const u8, end: *mut *const u8) -> usize;
+    fn aupat_is_buflocal(pattern: *const u8, len: i32) -> bool;
+    fn aupat_get_buflocal_nr(pattern: *const u8, len: i32) -> i32;
+    fn aupat_normalize_buflocal_pat(dest: *mut u8, pattern: *const u8, len: i32, buflocal: i32);
+    fn autocmd_register(
+        id: i64,
+        event: i32,
+        pattern: *const u8,
+        len: i32,
+        group: i32,
+        once: bool,
+        nested: bool,
+        desc: *const u8,
+        command: *const u8,
+        callback: *mut Callback,
+    ) -> i32;
+    fn autocmd_delete_id(id: i64) -> bool;
+    fn do_autocmd_event(
+        event: i32,
+        pattern: *const u8,
+        once: bool,
+        nested: i32,
+        command: *const u8,
+        delete: bool,
+        group: i32,
+    ) -> i32;
+}
+type ApplyHost = unsafe extern "C-unwind" fn(
+    i32,
+    *mut u8,
+    *mut u8,
+    bool,
+    i32,
+    *mut c_void,
+    *mut c_void,
+    *mut Object,
+) -> bool;
+type ApplyGroup = unsafe extern "C" fn(
+    i32,
+    *const u8,
+    *const u8,
+    bool,
+    i32,
+    *mut c_void,
+    *mut c_void,
+    *mut Object,
+) -> bool;
+unsafe impl Sync for Host {}
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static reovim_api_autocmd_host: Host = Host {
+    api: &raw const crate::api::vim::reovim_api_vim_host,
+    expression: &raw const reovim_expression_host,
+    next_id: &raw mut NEXT_AUTOCMD_ID,
+    // NUM_EVENTS, AUGROUP_DEFAULT, AUGROUP_ERROR, AUGROUP_ALL, LUA_NOREF
+    events: 145,
+    default_group: -1,
+    error_group: -2,
+    all_groups: -3,
+    no_ref: -2,
+    // 1 << KEYSET_OPTIDX_clear_autocmds__{buffer,buf,event,group,pattern}
+    clear_bits: [1 << 4, 1 << 1, 1 << 2, 1 << 3, 1 << 5],
+    // 1 << KEYSET_OPTIDX_create_autocmd__{buffer,buf,callback,command,desc,group,nested,once,
+    // pattern}
+    create_bits: [
+        1 << 5,
+        1 << 1,
+        1 << 9,
+        1 << 7,
+        1 << 2,
+        1 << 4,
+        1 << 6,
+        1 << 3,
+        1 << 8,
+    ],
+    // 1 << KEYSET_OPTIDX_exec_autocmds__{buffer,buf,group,modeline,pattern,data}
+    exec_bits: [1 << 4, 1 << 1, 1 << 3, 1 << 6, 1 << 5, 1 << 2],
+    // 1 << KEYSET_OPTIDX_get_autocmds__{event,group,pattern,buffer,buf,id}
+    get_bits: [1 << 3, 1 << 4, 1 << 6, 1 << 5, 1 << 2, 1 << 1],
+    // 1 << KEYSET_OPTIDX_create_augroup__clear
+    group_clear: 1 << 1,
+    group_find: augroup_find,
+    group_name: augroup_name,
+    group_exists: augroup_exists,
+    group_add: augroup_add,
+    group_delete: augroup_del,
+    delete_group_event: aucmd_del_for_event_and_group,
+    event_number: event_name2nr_str,
+    event_name: event_nr2name,
+    commands: au_get_autocmds_for_event,
+    span: aucmd_span_pattern,
+    is_local: aupat_is_buflocal,
+    local_number: aupat_get_buflocal_nr,
+    normalize: aupat_normalize_buflocal_pat,
+    register: autocmd_register,
+    delete_id: autocmd_delete_id,
+    clear_event: do_autocmd_event,
+    // SAFETY: identical C ABI; only pointer mutability and the unwind ABI marker differ.
+    apply: unsafe { mem::transmute::<ApplyGroup, ApplyHost>(apply_autocmds_group) },
+    windows: &raw const reovim_window_host,
+};
+macro_rules! entry{($symbol:literal,$name:ident,$f:ident,($($arg:ident:$ty:ty),*)->$result:ty)=>{
  /// # Safety
- /// Arguments follow the corresponding Native API contract and actual typed Host layout.
- #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $symbol(h:*const Host,$($arg:$ty),*)->$result{unsafe{$f(&*h,$($arg),*)}}
+ /// Retains Neovim's `api/autocmd.c` C entry point contract.
+ #[unsafe(export_name=$symbol)]pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$result{unsafe{$f(&crate::api::autocmd::reovim_api_autocmd_host,$($arg),*)}}
 };}
-export!(reovim_api_autocmd_get,get,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Array);
-export!(reovim_api_autocmd_create,create,(channel:u64,ev:Object,o:*mut CreateOptions,a:*mut Arena,e:*mut Error)->i64);
-export!(reovim_api_autocmd_del,del,(id:i64,e:*mut Error)->());
-export!(reovim_api_autocmd_clear,clear,(o:*const ClearOptions,a:*mut Arena,e:*mut Error)->());
-export!(reovim_api_autocmd_group_create,group_create,(channel:u64,name:String,o:*const GroupOptions,e:*mut Error)->i64);
-export!(reovim_api_autocmd_group_del_id,group_del_id,(id:i64,e:*mut Error)->());
-export!(reovim_api_autocmd_group_del_name,group_del_name,(name:String,e:*mut Error)->());
-export!(reovim_api_autocmd_execute,execute,(ev:Object,o:*mut ExecOptions,a:*mut Arena,e:*mut Error)->());
-export!(reovim_api_autocmd_unpack,unpack,(v:Object,k:*const u8,required_value:bool,a:*mut Arena,e:*mut Error)->Array);
-export!(reovim_api_autocmd_group,group,(v:Object,e:*mut Error)->i32);
-export!(reovim_api_autocmd_patterns,patterns,(v:Object,has_buf:bool,buf:i32,fallback:*const u8,a:*mut Arena,e:*mut Error)->Array);
-export!(reovim_api_autocmd_clear_one,clear_one,(ev:i32,pat:*const u8,group:i32,e:*mut Error)->bool);
+entry!("nvim_get_autocmds",entry_nvim_get_autocmds,get,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Array);
+entry!("nvim_create_autocmd",entry_nvim_create_autocmd,create,(channel:u64,ev:Object,o:*mut CreateOptions,a:*mut Arena,e:*mut Error)->i64);
+entry!("nvim_del_autocmd",entry_nvim_del_autocmd,del,(id:i64,e:*mut Error)->());
+entry!("nvim_clear_autocmds",entry_nvim_clear_autocmds,clear,(o:*const ClearOptions,a:*mut Arena,e:*mut Error)->());
+entry!("nvim_create_augroup",entry_nvim_create_augroup,group_create,(channel:u64,name:String,o:*const GroupOptions,e:*mut Error)->i64);
+entry!("nvim_del_augroup_by_id",entry_nvim_del_augroup_by_id,group_del_id,(id:i64,e:*mut Error)->());
+entry!("nvim_del_augroup_by_name",entry_nvim_del_augroup_by_name,group_del_name,(name:String,e:*mut Error)->());
+entry!("nvim_exec_autocmds",entry_nvim_exec_autocmds,execute,(ev:Object,o:*mut ExecOptions,a:*mut Arena,e:*mut Error)->());
 
 /// # Safety
 /// `out` has space for capacity entries;NULL is allowed only for zero capacity.

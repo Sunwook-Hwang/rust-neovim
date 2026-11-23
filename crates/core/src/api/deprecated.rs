@@ -851,6 +851,92 @@ export!(reovim_api_deprecated_err,err,(s:String)->());
 export!(reovim_api_deprecated_errln,errln,(s:String)->());
 export!(reovim_api_deprecated_notify,notify,(msg:String,level:i64,opts:Dict,a:*mut Arena,e:*mut Error)->Object);
 
+/// `Sync` wrapper for the immutable exported Host table.
+// SAFETY: The table is immutable after link time;its pointers name process-global Native state
+// owned by the single editor thread, matching the retired C `const ReovimApiDeprecatedHost`.
+unsafe impl Sync for Host {}
+unsafe extern "C" {
+    static reovim_highlight_group_boundary_host: highlight_group::boundary::BoundaryHost;
+    static mut msg_didout: bool;
+}
+/// Retired `api/deprecated.c` `static StringBuilder reovim_deprecated_output,reovim_deprecated_errors`.
+static mut OUTPUT: NativeVec<u8> = NativeVec {
+    size: 0,
+    capacity: 0,
+    items: ptr::null_mut(),
+};
+static mut ERRORS: NativeVec<u8> = NativeVec {
+    size: 0,
+    capacity: 0,
+    items: ptr::null_mut(),
+};
+/// `MT_FLAG_DECOR_HL` (`marktree.h`: `((uint16_t)1) << 8`).
+const MT_FLAG_DECOR_HL: u16 = 1 << 8;
+/// Retired `api/deprecated.c` `const ReovimApiDeprecatedHost reovim_api_deprecated_host`.
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static reovim_api_deprecated_host: Host = Host {
+    api: &raw const crate::api::vim::reovim_api_vim_host,
+    buffers: &raw const crate::api::buffer::reovim_api_buffer_host,
+    script: &raw const crate::api::vimscript::reovim_api_vimscript_host,
+    extmarks: &raw const crate::api::extmark::reovim_api_extmark_host,
+    groups: &raw const reovim_highlight_group_boundary_host,
+    output: &raw mut OUTPUT,
+    errors: &raw mut ERRORS,
+    did_output: &raw mut msg_didout,
+    highlight_flag: MT_FLAG_DECOR_HL,
+};
+// Retired `api/deprecated.c` entry points: exact C names and ABI, calling the Rust kernels
+// directly with the Rust-owned Host table.
+macro_rules! entry{($rust:ident=$symbol:literal,$f:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+ /// # Safety
+ /// Retains the retired C entry point's argument, ownership and lifetime contract.
+ #[unsafe(export_name=$symbol)]pub unsafe extern "C-unwind" fn $rust($($arg:$ty),*)->$ret{unsafe{self::$f(&crate::api::deprecated::reovim_api_deprecated_host,$($arg),*)}}
+};}
+entry!(entry_nvim_exec="nvim_exec",exec,(id:u64,src:String,output:bool,e:*mut Error)->String);
+entry!(entry_nvim_command_output="nvim_command_output",command_output,(id:u64,src:String,e:*mut Error)->String);
+entry!(entry_nvim_execute_lua="nvim_execute_lua",lua,(code:String,args:Array,a:*mut Arena,e:*mut Error)->Object);
+entry!(entry_nvim_buf_get_number="nvim_buf_get_number",number,(id:i32,e:*mut Error)->i64);
+entry!(entry_nvim_buf_clear_highlight="nvim_buf_clear_highlight",clear,(b:i32,ns:i64,start:i64,end:i64,e:*mut Error)->());
+entry!(entry_nvim_buf_add_highlight="nvim_buf_add_highlight",highlight,(b:i32,ns:i64,name:String,line:i64,start:i64,end:i64,e:*mut Error)->i64);
+entry!(entry_nvim_buf_set_virtual_text="nvim_buf_set_virtual_text",virtual_text,(b:i32,source:i64,line:i64,chunks:Array,o:*const u8,e:*mut Error)->i64);
+entry!(entry_nvim_get_hl_by_id="nvim_get_hl_by_id",hl_id,(id:i64,rgb:bool,a:*mut Arena,e:*mut Error)->Dict);
+entry!(entry_nvim_get_hl_by_name="nvim_get_hl_by_name",hl_name,(name:String,rgb:bool,a:*mut Arena,e:*mut Error)->Dict);
+entry!(entry_buffer_insert="buffer_insert",insert,(b:i32,line:i64,lines:Array,a:*mut Arena,e:*mut Error)->());
+entry!(entry_buffer_get_line_slice="buffer_get_line_slice",get_slice,(b:i32,start:i64,end:i64,include_start:bool,include_end:bool,a:*mut Arena,e:*mut Error)->Array);
+entry!(entry_buffer_set_line_slice="buffer_set_line_slice",set_slice,(b:i32,start:i64,end:i64,include_start:bool,include_end:bool,lines:Array,a:*mut Arena,e:*mut Error)->());
+entry!(entry_buffer_set_var="buffer_set_var",buffer_set_var,(b:i32,name:String,value:Object,a:*mut Arena,e:*mut Error)->Object);
+entry!(entry_buffer_del_var="buffer_del_var",buffer_del_var,(b:i32,name:String,a:*mut Arena,e:*mut Error)->Object);
+entry!(entry_window_set_var="window_set_var",window_set_var,(w:i32,name:String,value:Object,a:*mut Arena,e:*mut Error)->Object);
+entry!(entry_window_del_var="window_del_var",window_del_var,(w:i32,name:String,a:*mut Arena,e:*mut Error)->Object);
+entry!(entry_tabpage_set_var="tabpage_set_var",tab_set_var,(t:i32,name:String,value:Object,a:*mut Arena,e:*mut Error)->Object);
+entry!(entry_tabpage_del_var="tabpage_del_var",tab_del_var,(t:i32,name:String,a:*mut Arena,e:*mut Error)->Object);
+entry!(entry_vim_set_var="vim_set_var",global_set_var,(name:String,value:Object,a:*mut Arena,e:*mut Error)->Object);
+entry!(entry_vim_del_var="vim_del_var",global_del_var,(name:String,a:*mut Arena,e:*mut Error)->Object);
+entry!(entry_nvim_get_option_info="nvim_get_option_info",option_info,(name:String,a:*mut Arena,e:*mut Error)->Dict);
+entry!(entry_nvim_set_option="nvim_set_option",global_set_option,(id:u64,name:String,value:Object,e:*mut Error)->());
+entry!(entry_nvim_get_option="nvim_get_option",global_get_option,(name:String,e:*mut Error)->Object);
+entry!(entry_nvim_buf_get_option="nvim_buf_get_option",buffer_get_option,(b:i32,name:String,e:*mut Error)->Object);
+entry!(entry_nvim_buf_set_option="nvim_buf_set_option",buffer_set_option,(id:u64,b:i32,name:String,value:Object,e:*mut Error)->());
+entry!(entry_nvim_win_get_option="nvim_win_get_option",window_get_option,(w:i32,name:String,e:*mut Error)->Object);
+entry!(entry_nvim_win_set_option="nvim_win_set_option",window_set_option,(id:u64,w:i32,name:String,value:Object,e:*mut Error)->());
+entry!(entry_nvim_call_atomic="nvim_call_atomic",atomic,(id:u64,calls:Array,a:*mut Arena,e:*mut Error)->Array);
+entry!(entry_nvim_subscribe="nvim_subscribe",noop,(id:u64,event:String)->());
+entry!(entry_nvim_unsubscribe="nvim_unsubscribe",noop,(id:u64,event:String)->());
+entry!(entry_nvim_out_write="nvim_out_write",out,(s:String)->());
+entry!(entry_nvim_err_write="nvim_err_write",err,(s:String)->());
+entry!(entry_nvim_err_writeln="nvim_err_writeln",errln,(s:String)->());
+entry!(entry_nvim_notify="nvim_notify",notify,(msg:String,level:i64,opts:Dict,a:*mut Arena,e:*mut Error)->Object);
+// The three legacy line entries were thin relays into the buffer API's Rust kernels.
+macro_rules! buffer_entry{($rust:ident=$symbol:literal,$f:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+ /// # Safety
+ /// Retains the retired C entry point's argument, ownership and lifetime contract.
+ #[unsafe(export_name=$symbol)]pub unsafe extern "C-unwind" fn $rust($($arg:$ty),*)->$ret{unsafe{buffer::$f(&raw const crate::api::buffer::reovim_api_buffer_host,$($arg),*)}}
+};}
+buffer_entry!(entry_buffer_get_line="buffer_get_line",reovim_api_buffer_legacy_get_line,(b:i32,index:i64,a:*mut Arena,e:*mut Error)->String);
+buffer_entry!(entry_buffer_set_line="buffer_set_line",reovim_api_buffer_legacy_set_line,(b:i32,index:i64,line:String,a:*mut Arena,e:*mut Error)->());
+buffer_entry!(entry_buffer_del_line="buffer_del_line",reovim_api_buffer_legacy_del_line,(b:i32,index:i64,a:*mut Arena,e:*mut Error)->());
+
 /// # Safety
 /// `out` has room for `capacity` usize values.
 #[unsafe(no_mangle)]

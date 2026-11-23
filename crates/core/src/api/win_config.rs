@@ -1750,94 +1750,7 @@ macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:t
  /// Host, Native configuration storage and API values retain original ABI and lifetimes.
  #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name(h:*const Host,$($arg:$ty),*)->$ret{unsafe{$kernel(&*h,$($arg),*)}}
 }}
-export!(reovim_api_win_config_open,open_window,(bid:i32,enter:bool,o:*const Options,e:*mut Error)->i32);
-export!(reovim_api_win_config_set,set_config,(id:i32,o:*const Options,e:*mut Error)->());
-export!(reovim_api_win_config_get,get_config,(id:i32,a:*mut Arena,e:*mut Error)->Options);
-export!(reovim_api_win_config_split_dir,split_dir,(win:*mut c_void)->i32);
-export!(reovim_api_win_config_split_flags,split_flags,(split:i32,top:bool)->i32);
-export!(reovim_api_win_config_can_move,can_move,(win:*mut c_void,tp:*mut c_void,e:*mut Error)->bool);
-export!(reovim_api_win_config_altwin,find_altwin,(win:*mut c_void,tp:*mut c_void)->*mut c_void);
-/// # Safety
-/// Native option and configuration pointers remain valid for this call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_api_win_config_split(
-    h: *const Host,
-    win: *mut c_void,
-    o: *const Options,
-    c: *mut Config,
-    e: *mut Error,
-) -> bool {
-    unsafe { config_split(&*h, win, &*o, c, e) }
-}
-/// # Safety
-/// Native option and configuration pointers remain valid for this call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_api_win_config_float(
-    h: *const Host,
-    win: *mut c_void,
-    o: *const Options,
-    c: *const Config,
-    e: *mut Error,
-) -> bool {
-    unsafe { config_float(&*h, win, &*o, &*c, e) }
-}
-export!(reovim_api_win_config_put_bordertext,output_bordertext,(out:*mut Options,c:*mut Config,kind:i32,a:*mut Arena)->());
-export!(reovim_api_win_config_bordertext,parse_bordertext,(text:Object,kind:i32,c:*mut Config,e:*mut Error)->());
-export!(reovim_api_win_config_bordertext_pos,parse_bordertext_pos,(win:*mut c_void,s:String,kind:i32,c:*mut Config,e:*mut Error)->bool);
-export!(reovim_api_win_config_border,parse_border,(style:Object,c:*mut Config,e:*mut Error)->());
-/// # Safety
-/// Attribute is a Native NUL-terminated string and error storage is valid.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_api_win_config_error(
-    h: *const Host,
-    win: *mut c_void,
-    attribute: *const u8,
-    e: *mut Error,
-) {
-    unsafe { generate_error(&*h, win, CStr::from_ptr(attribute.cast()), e) }
-}
 export!(reovim_api_win_config_winborder,parse_winborder,(c:*mut Config,value:*mut u8,e:*mut Error)->bool);
-export!(reovim_api_win_config_parse,parse_config,(win:*mut c_void,o:*mut Options,c:*mut Config,reconf:bool,e:*mut Error)->bool);
-/// # Safety
-/// String and output pointer satisfy the actual Native parser contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_api_win_config_anchor(
-    _h: *const Host,
-    s: String,
-    out: *mut i32,
-) -> bool {
-    unsafe { parse_anchor(s, out) }
-}
-/// # Safety
-/// String and output pointer satisfy the actual Native parser contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_api_win_config_relative(
-    _h: *const Host,
-    s: String,
-    out: *mut i32,
-) -> bool {
-    unsafe { parse_relative(s, out) }
-}
-/// # Safety
-/// String and output pointer satisfy the actual Native parser contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_api_win_config_split_parse(
-    _h: *const Host,
-    s: String,
-    out: *mut i32,
-) -> bool {
-    unsafe { parse_split(s, out) }
-}
-/// # Safety
-/// Array and output pointer satisfy the actual Native parser contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_api_win_config_bufpos(
-    _h: *const Host,
-    a: Array,
-    out: *mut LinePosition,
-) -> bool {
-    unsafe { parse_bufpos(a, out) }
-}
 
 /// # Safety
 /// Output has capacity usize cells; null is valid only for a capacity query.
@@ -1938,3 +1851,69 @@ pub unsafe extern "C" fn reovim_api_win_config_layout(out: *mut usize, capacity:
     }
     values.len()
 }
+
+// Retired `api/win_config.c`: the host table and the C entry points now live here.
+unsafe extern "C" {
+    static reovim_storage_buffer_host: u8;
+    static reovim_grid_host: u8;
+    static reovim_compositor_host: u8;
+    static mut cmdline_win: *mut c_void;
+    static textlock: i32;
+    static e_textlock: u8;
+}
+// SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
+unsafe impl Sync for Host {}
+/// `reovim_api_win_config_host` from the retired `api/win_config.c`; every scalar is the
+/// value of the original C initializer (checked by `tests/api_retired_buffer_verify.py`).
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static reovim_api_win_config_host: Host = Host {
+    api: &crate::api::window::reovim_api_window_host,
+    buffers: (&raw const reovim_storage_buffer_host).cast(),
+    extmark: &crate::api::extmark::reovim_api_extmark_host,
+    grids: (&raw const reovim_grid_host).cast(),
+    compositor: (&raw const reovim_compositor_host).cast(),
+    cmdline_window: &raw mut cmdline_win,
+    textlock: &raw const textlock,
+    textlock_error: &raw const e_textlock,
+    buffer_split_locked: 148,
+    key_bits: [
+        1 << 17,
+        1 << 9,
+        1 << 20,
+        1 << 15,
+        1 << 23,
+        1 << 4,
+        1 << 13,
+        1 << 8,
+        1 << 18,
+        1 << 2,
+        1 << 10,
+        1 << 21,
+        1 << 19,
+        1 << 3,
+        1 << 5,
+        1 << 14,
+        1 << 11,
+        1 << 16,
+        1 << 12,
+        1 << 1,
+        1 << 6,
+        1 << 7,
+        1 << 22,
+        1 << 24,
+    ],
+    split_flags: [4, 2, 8, 16, 128, 64],
+    noenter_flag: 512,
+    frame_column: 2,
+};
+macro_rules! entry {($c:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+ /// # Safety
+ /// Retains the C entry point of the retired `api/win_config.c`.
+ #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel(&crate::api::win_config::reovim_api_win_config_host,$($arg),*)}}
+}}
+entry!("nvim_open_win",entry_nvim_open_win,open_window,(bid:i32,enter:bool,o:*const Options,e:*mut Error)->i32);
+entry!("nvim_win_set_config",entry_nvim_win_set_config,set_config,(id:i32,o:*const Options,e:*mut Error)->());
+entry!("nvim_win_get_config",entry_nvim_win_get_config,get_config,(id:i32,a:*mut Arena,e:*mut Error)->Options);
+entry!("parse_border_style",entry_parse_border_style,parse_border,(style:Object,c:*mut Config,e:*mut Error)->());
+entry!("parse_winborder",entry_parse_winborder,parse_winborder,(c:*mut Config,value:*mut u8,e:*mut Error)->bool);
