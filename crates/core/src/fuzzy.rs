@@ -23,6 +23,8 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
+pub mod retired;
+
 use crate::{
     codec::CodecHost,
     garray::{ArrayHost, GArray},

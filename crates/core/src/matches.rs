@@ -18,6 +18,7 @@ use crate::{
 use core::{ffi::c_void, mem, ptr};
 pub mod abi;
 pub mod builtins;
+pub mod retired;
 const MAXCOL: i32 = i32::MAX;
 #[repr(C)]
 pub struct Search {

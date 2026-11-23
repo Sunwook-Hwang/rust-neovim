@@ -19,6 +19,7 @@ use core::{
 pub mod abi;
 pub mod builtins;
 pub mod commands;
+pub mod retired;
 #[repr(C)]
 pub struct Definition {
     pub name: *mut u8,
