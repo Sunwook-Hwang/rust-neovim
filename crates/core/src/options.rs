@@ -2318,7 +2318,7 @@ export!(reovim_set_chars_option, (window:*mut c_void, value:*const u8, what:i32,
             for index in 0..count {
                 let entry = &*table.add(index);
                 let name = core::slice::from_raw_parts(entry.name.data, entry.name.size);
-                if !bytes(position).starts_with(name) || *position.add(name.len()) != b':' { continue; }
+                if !bounded_string_equal(position, name.as_ptr(), name.len()) || *position.add(name.len()) != b':' { continue; }
                 let mut next = position.add(name.len() + 1);
                 let multi = if list && name == b"multispace" { Some(0) }
                     else if list && name == b"leadmultispace" { Some(1) } else { None };
