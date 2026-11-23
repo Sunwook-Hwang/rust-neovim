@@ -2,7 +2,7 @@
 use super::*;
 unsafe extern "C" {
     fn strnlen(source: *const core::ffi::c_char, bound: usize) -> usize;
-    fn strrchr(source: *const u8, byte: i32) -> *const u8;
+    fn strrchr(source: *const u8, byte: i32) -> *mut u8;
     fn strtoimax(
         source: *const core::ffi::c_char,
         end: *mut *mut core::ffi::c_char,

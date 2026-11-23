@@ -191,7 +191,7 @@ unsafe fn camel(h: &CharacterHost, start: *mut u8, w: *mut c_void, result: *mut 
         end.cast_mut()
     }
 }
-fn valid_case(word: i32, tree: i32) -> bool {
+pub(super) fn valid_case(word: i32, tree: i32) -> bool {
     (word == 4 && tree & 0x40 == 0) || (tree & (4 | 0x80) == 0 && (tree & 2 == 0 || word & 2 != 0))
 }
 unsafe fn check_window(h: &CharacterHost, w: *mut c_void) -> bool {

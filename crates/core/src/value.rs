@@ -1788,6 +1788,14 @@ pub mod marks;
 
 pub mod indent;
 
+pub mod indent_options;
+
+pub mod textformat;
+
+pub mod cindent;
+
+pub mod textobject;
+
 pub mod window;
 
 pub mod decode;

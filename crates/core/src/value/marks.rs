@@ -1380,7 +1380,7 @@ unsafe fn ex_marks(h: &MarkHost, eap: *mut c_void) {
         for i in 0..36 {
             let m = h.global_marks.add(i);
             let name = if (*m).mark.number != 0 {
-                (h.mark_name)(&raw mut (*m).mark, 15)
+                fm_getname(h, &raw mut (*m).mark, 15)
             } else {
                 (*m).name
             };
@@ -1578,7 +1578,7 @@ unsafe fn ex_jumps(h: &MarkHost, _eap: *mut c_void) {
         while i < load::<i32>(*h.current_win, h.win_jump_len) && !*(*h.values).got_int {
             let m = field::<ExtendedMark>(*h.current_win, h.win_jump).add(i as usize);
             if (*m).mark.position.line != 0 {
-                let mut name = (h.mark_name)(&raw mut (*m).mark, 16);
+                let mut name = fm_getname(h, &raw mut (*m).mark, 16);
                 if name.is_null() && i == load::<i32>(*h.current_win, h.win_jump_idx) {
                     name = duplicate(&*h.values, c"-invalid-".as_ptr().cast(), 9);
                 }
@@ -1957,6 +1957,99 @@ unsafe fn mark_col_adjust(
     }
 }
 export!(reovim_mark_col_adjust,mark_col_adjust,(line:i32,mincol:i32,line_amount:i32,col_amount:i32,spaces:i32) -> ());
+unsafe fn mark_view_make(h: &MarkHost, w: *const c_void, p: Position) -> View {
+    unsafe {
+        let w = w.cast_mut();
+        View {
+            top_offset: p.line.wrapping_sub(load::<i32>(w, h.win_topline)),
+            skipcol: load(w, h.win_skipcol),
+        }
+    }
+}
+export!(reovim_mark_view_make,mark_view_make,(w:*const c_void,p:Position) -> View);
+unsafe fn setmark(h: &MarkHost, c: i32) -> i32 {
+    unsafe {
+        let w = *h.current_win;
+        let cursor = field::<Position>(w, h.win_cursor);
+        let mut view = mark_view_make(h, w, *cursor);
+        setmark_pos(
+            h,
+            c,
+            cursor,
+            load(*h.current_buf, h.buf_number),
+            &raw mut view,
+        )
+    }
+}
+export!(reovim_setmark,setmark,(c:i32) -> i32);
+export!(reovim_free_fmark,free_mark,(m:Mark) -> ());
+export!(reovim_free_xfmark,free_extended,(m:ExtendedMark) -> ());
+export!(reovim_clear_fmark,clear_mark,(m:*mut Mark,time:u64) -> ());
+export!(reovim_mark_check_line_bounds,check_bounds,(b:*mut c_void,m:*mut Mark,error:*mut *const u8) -> bool);
+/// Name of the file a mark is in: the line text for the current buffer,
+/// otherwise the host's buffer-list name.
+unsafe fn fm_getname(h: &MarkHost, m: *mut Mark, lead: i32) -> *mut u8 {
+    unsafe {
+        if (*m).number == load::<i32>(*h.current_buf, h.buf_number) {
+            return mark_line(h, &raw mut (*m).position, lead);
+        }
+        (h.mark_name)(m, lead)
+    }
+}
+export!(reovim_fm_getname,fm_getname,(m:*mut Mark,lead:i32) -> *mut u8);
+unsafe fn free_jumplist(h: &MarkHost, w: *mut c_void) {
+    unsafe {
+        for i in 0..load::<i32>(w, h.win_jump_len) {
+            free_extended(
+                h,
+                ptr::read(field::<ExtendedMark>(w, h.win_jump).add(i as usize)),
+            );
+        }
+        *field::<i32>(w, h.win_jump_len) = 0;
+    }
+}
+export!(reovim_free_jumplist,free_jumplist,(w:*mut c_void) -> ());
+unsafe fn ex_clearjumps(h: &MarkHost, _eap: *mut c_void) {
+    unsafe {
+        let w = *h.current_win;
+        free_jumplist(h, w);
+        *field::<i32>(w, h.win_jump_len) = 0;
+        *field::<i32>(w, h.win_jump_idx) = 0;
+    }
+}
+export!(reovim_ex_clearjumps,ex_clearjumps,(eap:*mut c_void) -> ());
+unsafe fn mark_adjust(h: &MarkHost, first: i32, last: i32, amount: i32, after: i32, op: i32) {
+    unsafe { mark_adjust_buf(h, *h.current_buf, first, last, amount, after, true, 0, op) }
+}
+export!(reovim_mark_adjust,mark_adjust,(first:i32,last:i32,amount:i32,after:i32,op:i32) -> ());
+unsafe fn mark_adjust_nofold(h: &MarkHost, first: i32, last: i32, amount: i32, after: i32, op: i32) {
+    unsafe { mark_adjust_buf(h, *h.current_buf, first, last, amount, after, false, 0, op) }
+}
+export!(reovim_mark_adjust_nofold,mark_adjust_nofold,(first:i32,last:i32,amount:i32,after:i32,op:i32) -> ());
+unsafe fn set_last_cursor(h: &MarkHost, w: *mut c_void) {
+    unsafe {
+        let b = load::<*mut c_void>(w, h.win_buffer);
+        if !b.is_null() {
+            let m = field::<Mark>(b, h.buf_last_cursor);
+            free_mark(h, ptr::read(m));
+            set_mark(
+                h,
+                m,
+                load(w, h.win_cursor),
+                0,
+                View {
+                    top_offset: MAXCOL,
+                    skipcol: 0,
+                },
+            );
+        }
+    }
+}
+export!(reovim_set_last_cursor,set_last_cursor,(w:*mut c_void) -> ());
+unsafe fn get_raw_global_mark(h: &MarkHost, name: i8) -> ExtendedMark {
+    unsafe { ptr::read(mark_get_global(h, false, i32::from(name))) }
+}
+export!(reovim_get_raw_global_mark,get_raw_global_mark,(name:i8) -> ExtendedMark);
 
 /// # Safety
 /// Output is writable for capacity usize values, or null for a size query.
