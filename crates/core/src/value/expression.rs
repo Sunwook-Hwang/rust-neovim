@@ -733,7 +733,18 @@ expression!(f_list2str, reovim_f_list2str, (e: *const ExpressionHost, args: *mut
         (*ret).kind=STRING; (*ret).data.string=ptr::null_mut(); if (*args).kind!=LIST { (values(e).message)(c"E474: Invalid argument".as_ptr().cast()); return; }
         let l=(*args).data.list; if l.is_null() { return; } let mut array=core::mem::MaybeUninit::<GArray>::uninit(); garray::reovim_ga_init(values(e).array,array.as_mut_ptr(),1,80); let mut array=array.assume_init();
         let mut item=first(l);
-        while !item.is_null() { let mut error=false; let n=value_number(values(e),ptr::addr_of!((*item).value),&mut error); let mut buf=[0u8;7]; let len=crate::unicode::reovim_utf_char2bytes(n as i32,buf.as_mut_ptr()) as usize; garray::concat(values(e).array,&mut array,buf.as_ptr(),len); item=(*item).next; }
+        while !item.is_null() {
+            let mut error = false;
+            let n = value_number(values(e), ptr::addr_of!((*item).value), &mut error) as i32;
+            if (0..128).contains(&n) {
+                garray::reovim_ga_append(values(e).array, &mut array, n as u8);
+            } else {
+                let mut buf = [0u8; 7];
+                let len = crate::unicode::reovim_utf_char2bytes(n, buf.as_mut_ptr()) as usize;
+                garray::concat(values(e).array, &mut array, buf.as_ptr(), len);
+            }
+            item = (*item).next;
+        }
         garray::reovim_ga_append(values(e).array,&mut array,0); (*ret).data.string=array.data;
     }
 });
