@@ -2719,9 +2719,9 @@ export!(reovim_get_op, (argument:*const u8) -> i32, _h, {
     } else { 0 }
 });
 export!(reovim_get_option_prefix, (argument:*mut *mut u8) -> i32, _h, {
-    let text = bytes(*argument);
-    if text.starts_with(b"no") { *argument = (*argument).add(2); 0 }
-    else if text.starts_with(b"inv") { *argument = (*argument).add(3); 2 }
+    let text = *argument;
+    if *text == b'n' && *text.add(1) == b'o' { *argument = text.add(2); 0 }
+    else if *text == b'i' && *text.add(1) == b'n' && *text.add(2) == b'v' { *argument = text.add(3); 2 }
     else { 1 }
 });
 export!(reovim_find_tty_option_end, (argument:*const u8) -> *const u8, _h, {
