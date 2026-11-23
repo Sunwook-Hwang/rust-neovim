@@ -345,8 +345,14 @@ text!(byteidx_common, (e, args: *mut Value, ret: *mut Value, count_combining: bo
                 return;
             }
         }
-        if idx > 8 && utf16 != 0 && count_combining && *s < 0xf0 {
-            let mut p = s;
+        let mut p = s;
+        if count_combining && idx >= 32 && *p < 128 {
+            let available = strnlen(p.cast(), usize::try_from(idx).unwrap_or(usize::MAX));
+            let ascii = crate::text_unicode::ascii_run(p, available);
+            p = p.add(ascii);
+            idx -= ascii as i64;
+        }
+        if idx > 8 && utf16 != 0 && count_combining && *p < 0xf0 {
             while idx > 0 {
                 if *p == 0 {
                     return;
@@ -363,7 +369,6 @@ text!(byteidx_common, (e, args: *mut Value, ret: *mut Value, count_combining: bo
             (*ret).data.number = p.offset_from(s) as i64;
             return;
         }
-        let mut p = s;
         while idx > 0 {
             if *p == 0 {
                 return;
