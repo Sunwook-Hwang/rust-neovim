@@ -1,5 +1,5 @@
 //! Terminal cursor motion, cell widths, and region clearing.
-mod events;
+pub(super) mod events;
 use super::{
     Tui, out,
     output::{self, reovim_tui_terminfo_out as ti, reovim_tui_terminfo_print_num as num},
@@ -50,7 +50,7 @@ unsafe extern "C" {
     fn utf_ambiguous_width(buf: *const u8) -> bool;
     fn utf_char2cells(c: i32) -> i32;
 }
-unsafe fn grid(tui: Tui) -> *mut Grid {
+pub(super) unsafe fn grid(tui: Tui) -> *mut Grid {
     unsafe { tui.byte_add(reovim_tui_render.grid).cast() }
 }
 unsafe fn move_to(g: *mut Grid, row: i32, col: i32) {
@@ -74,7 +74,7 @@ unsafe extern "C" fn reovim_tui_final_column_wrap(tui: Tui) {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_print_cell(tui: Tui, buf: *const u8, attr: i32) {
+pub(super) unsafe extern "C" fn reovim_tui_print_cell(tui: Tui, buf: *const u8, attr: i32) {
     unsafe {
         let h = &reovim_tui_render;
         let immediate = read::<bool>(tui, h.immediate_wrap_after_last_column);
@@ -112,7 +112,7 @@ unsafe extern "C" fn reovim_tui_cheap_to_print(tui: Tui, row: i32, col: i32, nex
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_cursor_goto(tui: Tui, row: i32, col: i32) {
+pub(super) unsafe extern "C" fn reovim_tui_cursor_goto(tui: Tui, row: i32, col: i32) {
     unsafe {
         let h = &reovim_tui_render;
         let g = grid(tui);

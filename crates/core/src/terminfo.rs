@@ -24,7 +24,7 @@
 // (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
 // THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-mod entries;
+pub(crate) mod entries;
 
 use core::{
     ffi::{CStr, c_int, c_long, c_ulong},
@@ -40,7 +40,7 @@ unsafe extern "C" {
 #[repr(C)]
 pub(crate) struct Param {
     num: c_long,
-    string: *const u8,
+    pub(crate) string: *const u8,
 }
 
 impl Param {

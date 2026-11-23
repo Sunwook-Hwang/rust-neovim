@@ -60,7 +60,13 @@ unsafe fn grow<T>(vec: *mut Vector<T>, capacity: usize) {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_invalidate(tui: Tui, top: i32, bot: i32, left: i32, right: i32) {
+pub(in crate::tui) unsafe extern "C" fn reovim_tui_invalidate(
+    tui: Tui,
+    top: i32,
+    bot: i32,
+    left: i32,
+    right: i32,
+) {
     unsafe {
         let v = regions(tui);
         for i in 0..(*v).size {

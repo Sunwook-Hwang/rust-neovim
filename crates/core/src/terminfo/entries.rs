@@ -17,7 +17,7 @@ const FKEYS: usize = 63;
 type Text = *const c_char;
 
 #[repr(C)]
-struct Entry {
+pub(crate) struct Entry {
     bce: bool,
     rgb: bool,
     underline: bool,
@@ -213,7 +213,11 @@ fn fmt(value: bool) -> Text {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn terminfo_info_msg(ti: &Entry, termname: Text, from_db: bool) -> ApiString {
+pub(crate) unsafe extern "C" fn terminfo_info_msg(
+    ti: &Entry,
+    termname: Text,
+    from_db: bool,
+) -> ApiString {
     let mut data = Builder {
         size: 0,
         capacity: 0,

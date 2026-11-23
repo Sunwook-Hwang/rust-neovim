@@ -1,5 +1,5 @@
 //! Translate libtermkey keyboard and mouse events into Neovim input notation.
-mod stream;
+pub(crate) mod stream;
 
 use core::{
     ffi::{CStr, c_void},

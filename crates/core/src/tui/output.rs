@@ -34,7 +34,7 @@ unsafe extern "C" {
     fn uv_sleep(ms: u32);
 }
 
-unsafe fn cap(tui: Tui, what: i32) -> *mut *const u8 {
+pub(super) unsafe fn cap(tui: Tui, what: i32) -> *mut *const u8 {
     unsafe {
         tui.byte_add(reovim_tui_output.defs)
             .cast::<*const u8>()
@@ -71,7 +71,11 @@ unsafe extern "C" fn reovim_tui_term_has_truecolor(tui: Tui, colorterm: *const u
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_terminfo_print(tui: Tui, what: i32, params: *mut [Param; 9]) {
+pub(super) unsafe extern "C" fn reovim_tui_terminfo_print(
+    tui: Tui,
+    what: i32,
+    params: *mut [Param; 9],
+) {
     unsafe {
         let h = &reovim_tui_output;
         if what as u32 >= h.caps as u32 {

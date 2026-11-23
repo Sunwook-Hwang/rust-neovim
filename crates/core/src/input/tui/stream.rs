@@ -44,7 +44,7 @@ unsafe extern "C" {
     fn termkey_push_bytes(tk: *mut c_void, data: *const u8, size: usize) -> usize;
 }
 
-fn boolean(n: bool) -> ApiObject {
+pub(crate) fn boolean(n: bool) -> ApiObject {
     ApiObject {
         kind: 1,
         data: ApiData { boolean: n },
@@ -56,7 +56,7 @@ fn integer(n: i64) -> ApiObject {
         data: ApiData { integer: n },
     }
 }
-fn string(data: *const u8, size: usize) -> ApiObject {
+pub(crate) fn string(data: *const u8, size: usize) -> ApiObject {
     ApiObject {
         kind: 4,
         data: ApiData {
@@ -67,7 +67,7 @@ fn string(data: *const u8, size: usize) -> ApiObject {
         },
     }
 }
-unsafe fn send(name: &CStr, args: &mut [ApiObject]) {
+pub(crate) unsafe fn send(name: &CStr, args: &mut [ApiObject]) {
     let array = ApiArray {
         size: args.len(),
         capacity: args.len(),
