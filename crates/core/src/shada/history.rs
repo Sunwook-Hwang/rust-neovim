@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     allocation::xcalloc,
     decoration::ApiDict,
-    garray::ArrayHost,
+    garray::array_host,
     input::{HistoryEntry, InputHost, reovim_hist_iter},
     maps::{self, Map},
     value::Value,
@@ -124,7 +124,6 @@ pub(super) struct Merger {
     kind: u8,
 }
 unsafe extern "C" {
-    static reovim_array_host: ArrayHost;
     static reovim_input_host: InputHost;
     fn api_free_dict(d: ApiDict);
     fn api_free_string(s: ApiString);
@@ -208,7 +207,7 @@ unsafe extern "C" fn reovim_shada_hmll_remove(p: *mut List, node: *mut Node) {
             PTR,
             (&raw mut old).cast(),
             ptr::null_mut(),
-            &raw const reovim_array_host,
+            array_host(),
         );
         debug_assert!(!old.is_null());
         let (next, prev) = ((*node).next, (*node).prev);
@@ -261,7 +260,7 @@ unsafe extern "C" fn reovim_shada_hmll_insert(
             (&raw const empty).cast(),
             ptr::null_mut(),
             &raw mut new,
-            &raw const reovim_array_host,
+            array_host(),
         )
         .cast::<*mut Node>();
         if new {
@@ -286,7 +285,7 @@ unsafe extern "C" fn reovim_shada_hmll_insert(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_shada_hmll_dealloc(p: *mut List) {
     unsafe {
-        maps::reovim_map_destroy(&raw mut (*p).by_text, &raw const reovim_array_host);
+        maps::reovim_map_destroy(&raw mut (*p).by_text, array_host());
         free((*p).entries);
     }
 }
@@ -357,7 +356,7 @@ pub(super) unsafe extern "C" fn reovim_shada_hms_insert(
             CSTR,
             PTR,
             &raw mut stored,
-            &raw const reovim_array_host,
+            array_host(),
         )
         .cast::<*mut Node>();
         if !slot.is_null() {

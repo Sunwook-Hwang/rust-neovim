@@ -1,15 +1,12 @@
 //! File and string source cookies, line continuations and nested Ex line getters.
-use super::{StackEntry, exestack, reovim_array_host};
+use super::{StackEntry, exestack};
 use crate::{
     allocation::xmemdupz,
     command::{
         lines::{Getter, LineHost, reovim_cmd_getline_cookie, reovim_cmd_getline_equal},
         ranges::Exarg,
     },
-    garray::{
-        GArray, reovim_ga_append_via_ptr, reovim_ga_concat_len, reovim_ga_init,
-        reovim_ga_set_growsize,
-    },
+    garray::{GArray, ga_append_via_ptr, ga_concat_len, ga_init, ga_set_growsize},
     options::{field, load},
     text::reovim_text_skipwhite_len,
 };
@@ -105,11 +102,10 @@ pub(super) unsafe extern "C" fn reovim_concat_continued_line(
         let Some(rest) = bytes.strip_prefix(b"\\") else {
             return false;
         };
-        let h = &raw const reovim_array_host;
         if (*arr).len > initial {
-            reovim_ga_set_growsize(h, arr, (*arr).len.min(8000));
+            ga_set_growsize(arr, (*arr).len.min(8000));
         }
-        reovim_ga_concat_len(h, arr, rest.as_ptr(), rest.len());
+        ga_concat_len(arr, rest.as_ptr(), rest.len());
         true
     }
 }
@@ -118,13 +114,12 @@ pub(super) unsafe extern "C" fn reovim_do_source_str_init(cookie: *mut c_void, t
     unsafe {
         let h = &reovim_runtime_cookie;
         let arr = field::<GArray>(cookie, h.lines);
-        let array = &raw const reovim_array_host;
-        reovim_ga_init(array, arr, size_of::<*mut u8>() as i32, 100);
+        ga_init(arr, size_of::<*mut u8>() as i32, 100);
         let mut rest = CStr::from_ptr(text.cast()).to_bytes();
         while !rest.is_empty() {
             let end = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
             let line = xmemdupz(rest.as_ptr().cast(), end);
-            reovim_ga_append_via_ptr(array, arr, size_of::<*mut u8>())
+            ga_append_via_ptr(arr, size_of::<*mut u8>())
                 .cast::<*mut u8>()
                 .write(line);
             rest = &rest[(end + usize::from(end < rest.len()))..];

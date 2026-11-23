@@ -2,7 +2,7 @@
 use super::{history::*, *};
 use crate::{
     allocation::xmalloc,
-    garray::ArrayHost,
+    garray::array_host,
     hashtab::HashTable,
     input::register::YankRegister,
     maps::{self, Map, Set},
@@ -42,7 +42,6 @@ pub(super) struct Pattern {
 }
 unsafe extern "C" {
     pub(super) static reovim_shada_snapshots: Layout;
-    static reovim_array_host: ArrayHost;
     static mut firstbuf: Native;
     static mut curwin: Native;
     static hash_removed: u8;
@@ -133,7 +132,7 @@ pub(super) unsafe extern "C" fn reovim_shada_find_buffer(
             (&raw const empty).cast(),
             &raw mut allocated,
             &raw mut created,
-            &raw const reovim_array_host,
+            array_host(),
         )
         .cast::<Native>();
         if created {
@@ -201,13 +200,7 @@ pub(super) unsafe extern "C" fn reovim_shada_ignore_buf(buf: Native, set: *mut S
             || read::<i32>(buf, h.listed) == 0 && read::<bool>(buf, h.initialized)
             || bt_quickfix(buf)
             || bt_terminal(buf)
-            || maps::reovim_set_has(
-                set,
-                (&raw const buf).cast(),
-                PTR,
-                POINTER_KEY,
-                &raw const reovim_array_host,
-            )
+            || maps::reovim_set_has(set, (&raw const buf).cast(), PTR, POINTER_KEY, array_host())
     }
 }
 #[unsafe(no_mangle)]
@@ -365,7 +358,7 @@ pub(super) unsafe extern "C" fn reovim_shada_find_removable_bufs(set: *mut Set, 
                     PTR,
                     POINTER_KEY,
                     ptr::null_mut(),
-                    &raw const reovim_array_host,
+                    array_host(),
                 );
             }
             buf = read(buf, reovim_shada_snapshots.next);

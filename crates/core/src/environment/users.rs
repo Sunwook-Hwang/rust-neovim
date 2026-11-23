@@ -1,8 +1,6 @@
 //! Account lookup, enumeration and cached username completion.
 use crate::allocation::{xfree, xstrdup};
-use crate::garray::{
-    ArrayHost, GArray, reovim_ga_append_via_ptr, reovim_ga_clear_strings, reovim_ga_init,
-};
+use crate::garray::{GArray, ga_append_via_ptr, ga_clear_strings, ga_init};
 use crate::text::reovim_text_strlcpy;
 use core::{ffi::CStr, ptr};
 
@@ -19,7 +17,6 @@ struct Accounts {
 
 unsafe extern "C" {
     static reovim_pwd_accounts: *const Accounts;
-    static reovim_array_host: ArrayHost;
     fn snprintf(out: *mut u8, n: usize, fmt: *const u8, ...) -> i32;
 }
 
@@ -50,8 +47,7 @@ unsafe extern "C" fn reovim_add_user(users: *mut GArray, name: *mut u8, copy: bo
             }
             return;
         }
-        let slot =
-            reovim_ga_append_via_ptr(&raw const reovim_array_host, users, size_of::<*mut u8>());
+        let slot = ga_append_via_ptr(users, size_of::<*mut u8>());
         slot.cast::<*mut u8>().write(name);
     }
 }
@@ -117,12 +113,7 @@ unsafe extern "C" fn reovim_os_get_usernames(users: *mut GArray) -> i32 {
         if users.is_null() {
             return 0;
         }
-        reovim_ga_init(
-            &raw const reovim_array_host,
-            users,
-            size_of::<*mut u8>() as i32,
-            20,
-        );
+        ga_init(users, size_of::<*mut u8>() as i32, 20);
         if let Some(db) = reovim_pwd_accounts.as_ref() {
             (db.begin)();
             loop {
@@ -213,7 +204,7 @@ unsafe extern "C" fn reovim_init_users() {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_free_users() {
-    unsafe { reovim_ga_clear_strings(&raw const reovim_array_host, &raw mut USERS) };
+    unsafe { ga_clear_strings(&raw mut USERS) };
 }
 
 #[unsafe(no_mangle)]

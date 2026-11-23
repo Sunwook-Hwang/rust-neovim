@@ -7,7 +7,7 @@ use super::*;
 use crate::{
     cursor::shape::Entry,
     event::multiqueue as q,
-    garray::ArrayHost,
+    garray::array_host,
     maps::{Set, reovim_set_destroy},
 };
 #[repr(C)]
@@ -63,7 +63,6 @@ struct Refresh {
 }
 unsafe extern "C" {
     static reovim_terminal_refresh: Refresh;
-    static reovim_array_host: ArrayHost;
     static mut first_tabpage: Terminal;
     static mut curtab: Terminal;
     static mut firstwin: Terminal;
@@ -125,7 +124,7 @@ unsafe extern "C" fn reovim_terminal_teardown() {
         time_watcher_stop(h.timer);
         q::reovim_multiqueue_free(*h.timer_events, crate::allocation::host());
         time_watcher_close(h.timer, None);
-        reovim_set_destroy(h.dirty, &raw const reovim_array_host);
+        reovim_set_destroy(h.dirty, array_host());
         h.dirty.write(core::mem::zeroed());
     }
 }
@@ -207,7 +206,7 @@ unsafe extern "C" fn reovim_terminal_refresh_timer_cb(_timer: Terminal, _data: T
                 reovim_terminal_refresh_terminal(term);
             }
         }
-        reovim_set_destroy(&raw mut dirty, &raw const reovim_array_host);
+        reovim_set_destroy(&raw mut dirty, array_host());
         unblock_autocmds();
     }
 }

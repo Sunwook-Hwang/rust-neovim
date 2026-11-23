@@ -260,7 +260,7 @@ unsafe extern "C" fn reovim_init_locales() {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_free_locales() {
+pub(crate) unsafe extern "C" fn reovim_free_locales() {
     unsafe {
         if AVAILABLE.is_null() {
             return;

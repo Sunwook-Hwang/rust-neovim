@@ -18,7 +18,7 @@ mod windows;
 
 use crate::allocation::{xcalloc, xfree};
 use crate::cursor::viewport;
-use crate::garray::{ArrayHost, GArray, reovim_ga_clear, reovim_ga_init};
+use crate::garray::{GArray, ga_clear, ga_init};
 use crate::linematch::{File, linematch_nbuffers};
 use crate::options::{field, load};
 use core::{ffi::c_void, ptr};
@@ -79,10 +79,6 @@ extern "C" fn reovim_get_max_diff_length(block: &Block, buffers: &Buffers) -> i3
     active_slots(buffers).fold(0, |max, i| max.max(block.count[i]))
 }
 
-unsafe extern "C" {
-    static reovim_array_host: ArrayHost;
-}
-
 unsafe fn link(first: *mut *mut Block, prev: *mut Block, next: *mut Block) {
     unsafe {
         if prev.is_null() {
@@ -103,8 +99,7 @@ unsafe extern "C" fn reovim_diff_alloc_new(
         let block = xcalloc(1, size_of::<Block>()).cast::<Block>();
         (*block).next = next;
         link(first, prev, block);
-        reovim_ga_init(
-            &raw const reovim_array_host,
+        ga_init(
             &raw mut (*block).changes,
             size_of::<[[i32; SLOTS]; 4]>() as i32,
             20,
@@ -116,7 +111,7 @@ unsafe extern "C" fn reovim_diff_alloc_new(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_clear_diffblock(block: *mut Block) {
     unsafe {
-        reovim_ga_clear(&raw const reovim_array_host, &raw mut (*block).changes);
+        ga_clear(&raw mut (*block).changes);
         xfree(block.cast());
     }
 }

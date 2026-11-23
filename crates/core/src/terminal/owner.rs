@@ -61,7 +61,6 @@ struct Owner {
 }
 unsafe extern "C" {
     static reovim_terminal_owner: Owner;
-    static reovim_array_host: crate::garray::ArrayHost;
     static mut curwin: Terminal;
     static mut firstwin: Terminal;
     fn vterm_new(rows: i32, cols: i32) -> Terminal;
@@ -279,7 +278,7 @@ unsafe extern "C" fn reovim_terminal_destroy(slot: *mut Terminal) {
             (&raw const key).cast(),
             size,
             h.kind,
-            &raw const reovim_array_host,
+            crate::garray::array_host(),
         ) {
             block_autocmds();
             refresh::reovim_terminal_refresh_terminal(term);
@@ -289,7 +288,7 @@ unsafe extern "C" fn reovim_terminal_destroy(slot: *mut Terminal) {
                 (&raw mut key).cast(),
                 size,
                 h.kind,
-                &raw const reovim_array_host,
+                crate::garray::array_host(),
             );
         }
         let rows: *mut Terminal = read(term, h.sb);

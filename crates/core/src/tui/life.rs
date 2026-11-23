@@ -11,7 +11,7 @@ use crate::{
     },
     decoration::ApiString,
     event::{loop_state as lp, multiqueue as q, rpc_channel, runtime, watchers},
-    garray::ArrayHost,
+    garray::array_host,
     grid::tui::{ugrid_free, ugrid_init},
     highlight::HlAttrs,
     input::tui::stream::{tinput_destroy, tinput_start, tinput_stop},
@@ -65,7 +65,6 @@ struct Life {
 unsafe extern "C" {
     static reovim_tui_life: Life;
     static reovim_rpc_channel_host: rpc_channel::Host;
-    static reovim_array_host: ArrayHost;
     static reovim_ui_client_host: UiClientHost;
     static reovim_tui_urls: *mut Set;
     fn tinput_init(input: Tui, loop_: Tui, ti: Tui);
@@ -361,7 +360,7 @@ unsafe extern "C" fn reovim_tui_free_all_mem(tui: Tui) {
         for i in 0..(*urls).hash.keys as usize {
             xfree(*(*urls).keys.cast::<*mut c_void>().add(i));
         }
-        reovim_set_destroy(urls, &raw const reovim_array_host);
+        reovim_set_destroy(urls, array_host());
         for offset in [h.attrs, h.urlbuf] {
             xfree((*tui.byte_add(offset).cast::<Vector<u8>>()).items.cast());
         }

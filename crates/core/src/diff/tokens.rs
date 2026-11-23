@@ -4,12 +4,12 @@ use super::{
     compare::{cluster, fold},
     engine::{reovim_diff_file_internal, reovim_memline_host},
     hunk::{self, Hunk},
-    reovim_array_host, reovim_clear_diffblock, reovim_diff_clear,
+    reovim_clear_diffblock, reovim_diff_clear,
     status::{Change, reovim_diff_tabs},
     update::reovim_diff_update_host,
 };
 use crate::{
-    garray::{GArray, grow, reovim_ga_clear, reovim_ga_init},
+    garray::{GArray, ga_clear, ga_grow, ga_init},
     input::edit::reovim_input_unicode_property,
     linematch::File,
     options::{field, load},
@@ -281,12 +281,7 @@ pub(super) unsafe fn diff_find_change_inline_diff(block: *mut Block) {
         let mut table = ptr::null();
         let mut first = ptr::null_mut();
         let mut hunks: GArray = core::mem::zeroed();
-        reovim_ga_init(
-            &raw const reovim_array_host,
-            &mut hunks,
-            size_of::<Hunk>() as i32,
-            1000,
-        );
+        ga_init(&mut hunks, size_of::<Hunk>() as i32, 1000);
         let mut ok = true;
         for (i, map) in maps.iter_mut().enumerate() {
             let buf = buffers[i];
@@ -320,7 +315,7 @@ pub(super) unsafe fn diff_find_change_inline_diff(block: *mut Block) {
                 }
                 // The line merger uses slot zero for the reference token stream.
                 hunk::merge_internal(&mut first, &buffers, 0, i, &hunks);
-                reovim_ga_clear(&raw const reovim_array_host, &mut hunks);
+                ga_clear(&mut hunks);
             }
         }
         if ok {
@@ -335,7 +330,7 @@ pub(super) unsafe fn diff_find_change_inline_diff(block: *mut Block) {
             array.len = 0;
             let mut cur = first;
             while !cur.is_null() {
-                grow(&raw const reovim_array_host, array, 1);
+                ga_grow(array, 1);
                 array
                     .data
                     .cast::<Change>()
@@ -347,7 +342,7 @@ pub(super) unsafe fn diff_find_change_inline_diff(block: *mut Block) {
         }
         (*block).has_changes = true;
         reovim_diff_clear(&mut first);
-        reovim_ga_clear(&raw const reovim_array_host, &mut hunks);
+        ga_clear(&mut hunks);
     }
 }
 

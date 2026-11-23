@@ -1,13 +1,13 @@
 //! Source files, buffer ranges and strings under a nestable script context.
 use super::{
-    ScriptContext, exestack, reovim_array_host, reovim_estack_pop, reovim_estack_push,
-    reovim_runtime_stack_fields, script_items, search::native_paths,
+    ScriptContext, exestack, reovim_estack_pop, reovim_estack_push, reovim_runtime_stack_fields,
+    script_items, search::native_paths,
 };
 use crate::{
     allocation::{xfree, xstrdup},
     command::lines::Getter,
     filesystem::reovim_os_isdir,
-    garray::{GArray, reovim_ga_clear_strings},
+    garray::{GArray, ga_clear_strings},
     options::{field, load},
     profile::{reovim_profile_add, reovim_profile_self},
     text::case_compare::strcasecmp,
@@ -392,7 +392,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
             fclose(cookie.file);
         }
         if cookie.from_memory {
-            reovim_ga_clear_strings(&raw const reovim_array_host, &mut cookie.lines);
+            ga_clear_strings(&mut cookie.lines);
         }
         free(cookie.next);
         free(firstline);

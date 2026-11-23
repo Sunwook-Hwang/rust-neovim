@@ -3,7 +3,7 @@ use super::{history::*, pack::*, parse::reovim_shada_read_next_item, snapshots::
 use crate::{
     allocation::{xcalloc, xrealloc},
     event::packer::Buffer as Packer,
-    garray::ArrayHost,
+    garray::array_host,
     input::register::YankRegister,
     maps::{self, Map, Set},
     value::marks::{ExtendedMark, Mark as EditorMark},
@@ -34,7 +34,6 @@ pub(super) struct WriterState {
     pub files: Map,
 }
 unsafe extern "C" {
-    static reovim_array_host: ArrayHost;
     static mut namedfm: [ExtendedMark; 36];
     static mut firstbuf: Native;
     static mut curwin: Native;
@@ -92,7 +91,7 @@ pub(super) unsafe fn file_marks(files: *mut Map, name: *mut u8) -> (*mut *mut u8
             (&raw const empty).cast(),
             &raw mut key,
             &raw mut new,
-            &raw const reovim_array_host,
+            array_host(),
         )
         .cast::<*mut FileMarks>();
         if new {
@@ -297,7 +296,7 @@ pub(super) unsafe extern "C" fn reovim_shada_read_when_writing(
                         (&raw const key).cast(),
                         size_of::<Native>(),
                         2,
-                        &raw const reovim_array_host,
+                        array_host(),
                     ) {
                         result = reovim_shada_pack_entry(out, &raw const e, 0);
                     }

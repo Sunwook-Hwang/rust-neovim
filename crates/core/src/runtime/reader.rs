@@ -2,10 +2,9 @@
 use super::{
     StackEntry, exestack,
     lines::{reovim_concat_continued_line, reovim_runtime_cookie},
-    reovim_array_host,
 };
 use crate::{
-    garray::{GArray, reovim_ga_append, reovim_ga_concat, reovim_ga_grow},
+    garray::{GArray, ga_append, ga_concat, ga_free, ga_grow},
     input::os::{OsHost, reovim_line_breakcheck},
     options::{field, load},
     text::reovim_text_skipwhite_len,
@@ -72,13 +71,12 @@ unsafe extern "C-unwind" fn reovim_get_one_sourceline(
     unsafe {
         let layout = &reovim_runtime_cookie;
         let reader = &*reader;
-        let arrays = &raw const reovim_array_host;
         let mut arr = byte_array(250);
         let mut have_read = false;
         let number = field::<i32>(cookie, layout.line);
         *number += 1;
         loop {
-            reovim_ga_grow(arrays, &mut arr, 120);
+            ga_grow(&mut arr, 120);
             let mut len = if load::<bool>(cookie, layout.from_buffer) {
                 let index = field::<i32>(cookie, layout.buf_line);
                 let lines = field::<GArray>(cookie, layout.lines);
@@ -86,9 +84,9 @@ unsafe extern "C-unwind" fn reovim_get_one_sourceline(
                     break;
                 }
                 let line = *(*lines).data.cast::<*mut u8>().add(*index as usize);
-                reovim_ga_concat(arrays, &mut arr, line);
+                ga_concat(&mut arr, line);
                 *index += 1;
-                reovim_ga_append(arrays, &mut arr, 0);
+                ga_append(&mut arr, 0);
                 arr.len
             } else {
                 let file = load(cookie, reader.file);
@@ -159,7 +157,7 @@ unsafe extern "C-unwind" fn reovim_get_one_sourceline(
         if have_read {
             arr.data
         } else {
-            ((*arrays).free)(arr.data.cast());
+            ga_free(arr.data.cast());
             ptr::null_mut()
         }
     }
@@ -184,7 +182,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_getsourceline(
     unsafe {
         let reader = &reovim_source_reader;
         let layout = &reovim_runtime_cookie;
-        let arrays = &raw const reovim_array_host;
         let from_buffer = load::<bool>(cookie, layout.from_buffer);
         let tick = field::<i32>(cookie, layout.tick);
         let breakpoint = field::<i32>(cookie, layout.breakpoint);
@@ -216,7 +213,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_getsourceline(
             *next = reovim_get_one_sourceline(cookie, reader);
             if !(*next).is_null() && continued(*next) {
                 let mut arr = byte_array(400);
-                reovim_ga_concat(arrays, &mut arr, line);
+                ga_concat(&mut arr, line);
                 while !(*next).is_null()
                     && reovim_concat_continued_line(
                         &mut arr,
@@ -225,11 +222,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_getsourceline(
                         CStr::from_ptr((*next).cast()).count_bytes(),
                     )
                 {
-                    ((*arrays).free)((*next).cast());
+                    ga_free((*next).cast());
                     *next = reovim_get_one_sourceline(cookie, reader);
                 }
-                reovim_ga_append(arrays, &mut arr, 0);
-                ((*arrays).free)(line.cast());
+                ga_append(&mut arr, 0);
+                ga_free(line.cast());
                 line = arr.data;
             }
         }
@@ -243,7 +240,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_getsourceline(
                 &raw const reovim_mbyte_host,
             );
             if !converted.is_null() {
-                ((*arrays).free)(line.cast());
+                ga_free(line.cast());
                 line = converted;
             }
         }

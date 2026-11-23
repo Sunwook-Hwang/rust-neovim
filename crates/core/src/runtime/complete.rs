@@ -1,10 +1,10 @@
 //! Completion of runtime, colorscheme, compiler, filetype and optional package names.
+use super::search::native_paths;
 use super::source::{NO_RTP, OPT, START};
-use super::{reovim_array_host, search::native_paths};
 use crate::{
     allocation::xstrdup,
     completion::reovim_globpath,
-    garray::{GArray, reovim_ga_grow, reovim_ga_remove_duplicate_strings},
+    garray::{GArray, ga_grow, ga_remove_duplicate_strings},
     options::OptionHost,
 };
 use core::{ffi::CStr, ptr};
@@ -117,7 +117,7 @@ unsafe fn runtime_matches(
             }
         }
         if output.len != 0 {
-            reovim_ga_remove_duplicate_strings(&raw const reovim_array_host, &mut output);
+            ga_remove_duplicate_strings(&mut output);
         }
     }
     output
@@ -153,7 +153,7 @@ unsafe extern "C" fn reovim_expand_runtime_cmd(
         if flags == 0 {
             for value in [c"START", c"OPT", c"PACK", c"ALL"] {
                 if value.to_bytes().starts_with(prefix) {
-                    reovim_ga_grow(&raw const reovim_array_host, &mut output, 1);
+                    ga_grow(&mut output, 1);
                     *output.data.cast::<*mut u8>().add(output.len as usize) =
                         xstrdup(value.as_ptr().cast());
                     output.len += 1;
@@ -182,7 +182,7 @@ unsafe extern "C" fn reovim_expand_packadd_dir(
             ptr::copy(tail, name, n);
         }
         if output.len != 0 {
-            reovim_ga_remove_duplicate_strings(&raw const reovim_array_host, &mut output);
+            ga_remove_duplicate_strings(&mut output);
         }
         finish(output, count, files)
     }

@@ -4,7 +4,7 @@ use crate::{
     allocation::xcalloc,
     decoration::{ApiData, ApiDict, ApiObject, ApiPair},
     event::packer::Buffer as Packer,
-    garray::ArrayHost,
+    garray::array_host,
     hashtab::HashTable,
     maps::{self, Set},
     os_time::reovim_os_time as os_time,
@@ -31,7 +31,6 @@ pub(super) struct Replacement {
 }
 unsafe extern "C" {
     static reovim_shada_write_layout: Layout;
-    static reovim_array_host: ArrayHost;
     static mut first_tabpage: Native;
     static mut curtab: Native;
     static mut firstwin: Native;
@@ -218,7 +217,7 @@ unsafe fn write_variables(w: &mut WriterState, out: &mut Packer, limit: usize) -
                         size_of::<Native>(),
                         2,
                         ptr::null_mut(),
-                        &raw const reovim_array_host,
+                        array_host(),
                     );
                 }
             } else {
@@ -257,7 +256,7 @@ unsafe fn capture_globals(w: &mut WriterState, removable: *mut Set, part: *mut u
                         (&raw const b).cast(),
                         size_of::<Native>(),
                         (size_of::<Native>() == 8) as u32,
-                        &raw const reovim_array_host,
+                        array_host(),
                     )
                 {
                     ptr::null_mut()
@@ -545,10 +544,10 @@ pub(super) unsafe extern "C" fn reovim_shada_write(
             xfree(key);
             xfree(val);
         }
-        maps::reovim_map_destroy(&raw mut w.files, &raw const reovim_array_host);
-        maps::reovim_set_destroy(&raw mut removable, &raw const reovim_array_host);
+        maps::reovim_map_destroy(&raw mut w.files, array_host());
+        maps::reovim_set_destroy(&raw mut removable, array_host());
         (out.flush)(&mut out);
-        maps::reovim_set_destroy(&raw mut w.variables, &raw const reovim_array_host);
+        maps::reovim_set_destroy(&raw mut w.variables, array_host());
         xfree(state.cast());
         result
     }

@@ -6,6 +6,7 @@ mod home;
 pub(crate) use home::{reovim_home_replace, reovim_home_replace_save};
 mod identity;
 mod locale;
+pub(crate) use locale::reovim_free_locales;
 mod runtime;
 mod stdpaths;
 mod users;

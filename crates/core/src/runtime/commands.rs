@@ -1,5 +1,5 @@
 //! Ex entry points for sourcing Vimscript files, buffer ranges and strings.
-use super::{StackEntry, exestack, lines, reovim_array_host};
+use super::{StackEntry, exestack, lines};
 use crate::{
     allocation::{xfree, xstrdup},
     command::ranges::Exarg,
@@ -7,7 +7,7 @@ use crate::{
         cleanup::{CleanupHost, ConditionalStack, reovim_cleanup_conditionals},
         pending::reovim_report_make_pending,
     },
-    garray::{reovim_ga_append_via_ptr, reovim_ga_init},
+    garray::{ga_append_via_ptr, ga_init},
     input::buffer::{BufferHost, reovim_openscript},
     options::{field, load},
     storage::memline::{Host as MemlineHost, reovim_ml_get},
@@ -202,17 +202,10 @@ pub(super) unsafe extern "C-unwind" fn reovim_do_source_buffer_init(
         }
         let result = xstrdup(name);
         let arr = lines::buffer_lines(cookie);
-        reovim_ga_init(
-            &raw const reovim_array_host,
-            arr,
-            size_of::<*mut u8>() as i32,
-            100,
-        );
+        ga_init(arr, size_of::<*mut u8>() as i32, 100);
         for n in (*e).line1..=(*e).line2 {
             let line = reovim_ml_get(n, &raw const reovim_memline_host);
-            let slot =
-                reovim_ga_append_via_ptr(&raw const reovim_array_host, arr, size_of::<*mut u8>())
-                    .cast::<*mut u8>();
+            let slot = ga_append_via_ptr(arr, size_of::<*mut u8>()).cast::<*mut u8>();
             slot.write(xstrdup(line));
         }
         lines::start_buffer(cookie, (*e).line1 - 1);

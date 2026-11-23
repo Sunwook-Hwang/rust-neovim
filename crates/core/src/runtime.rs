@@ -1,6 +1,6 @@
 //! Vimscript sourcing and function frames share the editor execution stack.
 mod autoload;
-pub(crate) use autoload::reovim_autoload_name;
+pub(crate) use autoload::{reovim_autoload_name, reovim_free_autoload_scriptnames};
 mod build;
 mod cache;
 mod commands;
@@ -15,11 +15,12 @@ pub(crate) mod named;
 mod pack;
 mod script_info;
 mod scripts;
+pub(crate) use scripts::reovim_free_scriptnames;
 mod search;
 mod source;
 use crate::{
     allocation::{xmemdupz, xstrdup},
-    garray::{ArrayHost, GArray, reovim_ga_grow},
+    garray::{GArray, ga_grow},
     options::{field, load},
     value::{
         self, List, Payload, Value, ValueHost,
@@ -43,7 +44,6 @@ struct Fields {
 }
 unsafe extern "C" {
     static reovim_runtime_stack_fields: Fields;
-    static reovim_array_host: ArrayHost;
     static reovim_value_host: ValueHost;
     static mut exestack: GArray;
     static mut script_items: GArray;
@@ -51,7 +51,7 @@ unsafe extern "C" {
 
 unsafe fn push(kind: i32, name: *mut u8, line: i32, reserve: i32) -> *mut StackEntry {
     unsafe {
-        reovim_ga_grow(&raw const reovim_array_host, &raw mut exestack, reserve);
+        ga_grow(&raw mut exestack, reserve);
         let slot = exestack
             .data
             .cast::<StackEntry>()

@@ -481,6 +481,8 @@ unsafe extern "C" {
     fn strstr(s: *const u8, needle: *const u8) -> *mut u8;
     fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
     fn strnlen(s: *const core::ffi::c_char, n: usize) -> usize;
+    fn strtol(s: *const u8, end: *mut *mut u8, base: core::ffi::c_int) -> core::ffi::c_long;
+    fn atoi(s: *const u8) -> i32;
     static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
 }
 #[inline]
@@ -2027,7 +2029,7 @@ unsafe fn tabstop_set(h: &IndentHost, var: *mut u8, array: *mut *mut i32) -> boo
         while *p != 0 {
             if p == var || *p.sub(1) == b',' {
                 let mut end = ptr::null_mut();
-                if (h.strtol)(p, &mut end, 10) <= 0 {
+                if strtol(p, &mut end, 10) <= 0 {
                     if end != p {
                         (h.message)(c"E487: Argument must be positive".as_ptr().cast())
                     } else {
@@ -2051,7 +2053,7 @@ unsafe fn tabstop_set(h: &IndentHost, var: *mut u8, array: *mut *mut i32) -> boo
         p = var;
         let mut i = 1;
         while *p != 0 {
-            let n = (h.atoi)(p);
+            let n = atoi(p);
             if n <= 0 || n > 9999 {
                 (h.message_arg)(c"E475: Invalid argument: %s".as_ptr().cast(), p);
                 (h.free)((*array).cast());
@@ -2223,6 +2225,94 @@ unsafe fn tabstop_count(_h: &IndentHost, a: *mut i32) -> i32 {
 }
 unsafe fn tabstop_first(_h: &IndentHost, a: *mut i32) -> i32 {
     unsafe { if a.is_null() { 8 } else { *a.add(1) } }
+}
+
+#[cfg(test)]
+mod indent_host_tests {
+    use super::*;
+    use std::alloc::{Layout, alloc, dealloc};
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex};
+
+    static ALLOCS: LazyLock<Mutex<HashMap<usize, Layout>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    static ERRORS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
+    unsafe extern "C" fn test_alloc(size: usize) -> *mut c_void {
+        let layout = Layout::from_size_align(size.max(1), 8).unwrap();
+        let ptr = unsafe { alloc(layout) };
+        ALLOCS.lock().unwrap().insert(ptr as usize, layout);
+        ptr.cast()
+    }
+    unsafe extern "C" fn test_free(ptr: *mut c_void) {
+        if ptr.is_null() {
+            return;
+        }
+        let layout = ALLOCS.lock().unwrap().remove(&(ptr as usize)).unwrap();
+        unsafe { dealloc(ptr.cast(), layout) };
+    }
+    unsafe extern "C" fn test_msg(msg: *const u8) {
+        let s = unsafe { std::ffi::CStr::from_ptr(msg.cast()) }
+            .to_string_lossy()
+            .into_owned();
+        ERRORS.lock().unwrap().push(s);
+    }
+    unsafe extern "C" fn test_msg_arg(msg: *const u8, arg: *const u8) {
+        let m = unsafe { std::ffi::CStr::from_ptr(msg.cast()) }.to_string_lossy();
+        let a = unsafe { std::ffi::CStr::from_ptr(arg.cast()) }.to_string_lossy();
+        ERRORS.lock().unwrap().push(format!("{m}:{a}"));
+    }
+    unsafe extern "C" fn panic_strtol(_: *const u8, _: *mut *mut u8, _: i32) -> i64 {
+        panic!("IndentHost.strtol callback should be collapsed to direct libc strtol");
+    }
+    unsafe extern "C" fn panic_atoi(_: *const u8) -> i32 {
+        panic!("IndentHost.atoi callback should be collapsed to direct libc atoi");
+    }
+    unsafe extern "C" fn test_tabstop() -> i32 {
+        8
+    }
+
+    fn host() -> IndentHost {
+        IndentHost {
+            alloc: test_alloc,
+            free: test_free,
+            message: test_msg,
+            message_arg: test_msg_arg,
+            strtol: panic_strtol,
+            atoi: panic_atoi,
+            tabstop: test_tabstop,
+        }
+    }
+
+    #[test]
+    fn tabstop_set_uses_direct_strtol_and_atoi_without_host_callbacks() {
+        let h = host();
+        unsafe {
+            let mut arr: *mut i32 = ptr::null_mut();
+            let mut spec = *b"4,8,12\0";
+            assert!(tabstop_set(&h, spec.as_mut_ptr(), &mut arr));
+            assert!(!arr.is_null());
+            assert_eq!(core::slice::from_raw_parts(arr, 4), &[3, 4, 8, 12]);
+            assert_eq!(tabstop_count(&h, arr), 3);
+            assert_eq!(tabstop_first(&h, arr), 4);
+            assert_eq!(tabstop_at(&h, 0, 8, arr, false), 4);
+            assert_eq!(tabstop_at(&h, 5, 8, arr, false), 8);
+            assert_eq!(tabstop_start(&h, 6, 8, arr), 4);
+            let copy = tabstop_copy(&h, arr);
+            assert!(tabstop_eq(&h, arr, copy));
+            test_free(copy.cast());
+            test_free(arr.cast());
+
+            let mut zero = *b"0\0";
+            assert!(tabstop_set(&h, zero.as_mut_ptr(), &mut arr));
+            assert!(arr.is_null());
+
+            let mut neg = *b"-1\0";
+            assert!(!tabstop_set(&h, neg.as_mut_ptr(), &mut arr));
+            let mut big = *b"10000\0";
+            assert!(!tabstop_set(&h, big.as_mut_ptr(), &mut arr));
+        }
+    }
 }
 
 /// # Safety

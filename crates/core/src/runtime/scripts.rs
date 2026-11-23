@@ -1,8 +1,8 @@
 //! The editor owns script IDs for its lifetime. Names belong to their script items.
-use super::{reovim_array_host, reovim_runtime_stack_fields, script_items};
+use super::{reovim_runtime_stack_fields, script_items};
 use crate::{
     allocation::{xcalloc, xfree},
-    garray::{reovim_ga_clear, reovim_ga_grow},
+    garray::{ga_clear, ga_grow},
     options::{field, load},
     value::expression::evaluator::{parser::ScriptContext, vars},
 };
@@ -49,11 +49,7 @@ pub(super) unsafe extern "C" fn reovim_new_script_item(
         if !sid_out.is_null() {
             sid_out.write(id);
         }
-        reovim_ga_grow(
-            &raw const reovim_array_host,
-            &raw mut script_items,
-            id - script_items.len,
-        );
+        ga_grow(&raw mut script_items, id - script_items.len);
         let layout = &reovim_runtime_script_layout;
         while script_items.len < id {
             let item = xcalloc(1, layout.size);
@@ -146,7 +142,7 @@ pub(super) unsafe extern "C" fn reovim_get_scriptname(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_free_scriptnames() {
+pub(crate) unsafe extern "C" fn reovim_free_scriptnames() {
     unsafe {
         profile_reset();
         let layout = &reovim_runtime_script_layout;
@@ -154,12 +150,9 @@ unsafe extern "C" fn reovim_free_scriptnames() {
             let item = script(id);
             xfree(load(item, layout.variables));
             xfree(name(id).cast());
-            reovim_ga_clear(
-                &raw const reovim_array_host,
-                field(item, layout.profile_lines),
-            );
+            ga_clear(field(item, layout.profile_lines));
             xfree(item);
         }
-        reovim_ga_clear(&raw const reovim_array_host, &raw mut script_items);
+        ga_clear(&raw mut script_items);
     }
 }

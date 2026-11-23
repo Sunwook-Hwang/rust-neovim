@@ -1,5 +1,5 @@
 //! Read ed and unified diff headers, or take hunks directly from xdiff output.
-use crate::garray::{GArray, grow};
+use crate::garray::GArray;
 use crate::value::expression::text::{TextHost, reovim_getdigits_int};
 use core::ffi::c_void;
 
@@ -152,7 +152,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_xdiff_out(
 ) -> i32 {
     unsafe {
         let array = &mut *data.cast::<GArray>();
-        grow(&raw const super::reovim_array_host, array, 1);
+        crate::garray::ga_grow(array, 1);
         array
             .data
             .cast::<Hunk>()
@@ -196,7 +196,7 @@ pub(super) unsafe extern "C" fn reovim_clear_diffin(filename: *const u8, data: *
 pub(super) unsafe extern "C" fn reovim_clear_diffout(filename: *const u8, array: *mut GArray) {
     unsafe {
         if filename.is_null() {
-            crate::garray::reovim_ga_clear(&raw const super::reovim_array_host, array);
+            crate::garray::ga_clear(array);
         } else {
             os_remove(filename);
         }

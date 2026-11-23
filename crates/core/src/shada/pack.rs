@@ -2,7 +2,7 @@
 use super::{history::*, snapshots::*, *};
 use crate::{
     event::packer::{self, Buffer as Packer, Host as PackerHost},
-    garray::ArrayHost,
+    garray::array_host,
     maps::{self, Set},
     os_time::reovim_os_time as os_time,
     value::Value,
@@ -17,7 +17,6 @@ struct Additional {
 }
 unsafe extern "C" {
     static reovim_packer_host: PackerHost;
-    static reovim_array_host: ArrayHost;
     fn file_flush(file: *mut File) -> i32;
     fn encode_vim_to_msgpack(packer: *mut Packer, value: *mut Value, description: *const u8)
     -> i32;
@@ -382,7 +381,7 @@ unsafe extern "C" fn reovim_shada_encode_jumps(part: *mut u8) -> ApiString {
         let mut jumps = MaybeUninit::<[Entry; 100]>::uninit();
         let items = jumps.as_mut_ptr().cast::<Entry>();
         let count = reovim_shada_init_jumps(items, &raw mut set);
-        maps::reovim_set_destroy(&raw mut set, &raw const reovim_array_host);
+        maps::reovim_set_destroy(&raw mut set, array_host());
         let mut out = string_buffer();
         for i in 0..count {
             if reovim_shada_pack_pfreed_entry(&mut out, items.add(i), 0) == 2 {
@@ -398,7 +397,7 @@ unsafe extern "C" fn reovim_shada_encode_buflist(part: *mut u8) -> ApiString {
         let mut set: Set = mem::zeroed();
         reovim_shada_find_removable_bufs(&raw mut set, part);
         let entry = reovim_shada_get_buflist(&raw mut set);
-        maps::reovim_set_destroy(&raw mut set, &raw const reovim_array_host);
+        maps::reovim_set_destroy(&raw mut set, array_host());
         let mut out = string_buffer();
         if reovim_shada_pack_entry(&mut out, &raw const entry, 0) == 2 {
             std::process::abort()

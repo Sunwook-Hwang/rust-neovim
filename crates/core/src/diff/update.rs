@@ -6,12 +6,12 @@ use super::{
     files::{self, Files, Io},
     hunk,
     options::reovim_diff_internal,
-    reovim_array_host, reovim_diff_clear,
+    reovim_diff_clear,
 };
 use crate::{
     allocation::xfree,
     autocmd::dispatch::{DispatchHost, reovim_autocmd_apply},
-    garray::reovim_ga_init,
+    garray::ga_init,
     options::{field, load},
     value::{mbyte::Position, window::reovim_buf_valid},
 };
@@ -111,12 +111,7 @@ unsafe fn diff_try_update(io: &mut Io, src: usize, force: bool, h: &Update) {
         let files = &*h.files;
         let tabs = &*files.tabs;
         if io.internal != 0 {
-            reovim_ga_init(
-                &raw const reovim_array_host,
-                &mut io.output.hunks,
-                size_of::<hunk::Hunk>() as i32,
-                100,
-            );
+            ga_init(&mut io.output.hunks, size_of::<hunk::Hunk>() as i32, 100);
         } else {
             io.original.filename = vim_tempname();
             io.new.filename = vim_tempname();

@@ -1,11 +1,8 @@
 //! Resolve Vimscript autoload names and remember scripts already requested by the editor.
-use super::{
-    reovim_array_host,
-    source::{START, reovim_do_in_runtimepath, reovim_source_callback},
-};
+use super::source::{START, reovim_do_in_runtimepath, reovim_source_callback};
 use crate::{
     allocation::{xfree, xmemdupz},
-    garray::{GArray, reovim_ga_clear_strings, reovim_ga_grow},
+    garray::{GArray, ga_clear_strings, ga_grow},
 };
 use core::{ffi::CStr, ptr, slice};
 // Like the script table, the autoload registry is mutated on the editor thread.
@@ -50,7 +47,7 @@ unsafe extern "C" fn reovim_script_autoload(name: *const u8, len: usize, reload:
             CStr::from_ptr(stored.cast()) == CStr::from_ptr(file.cast())
         });
         if !previously_loaded {
-            reovim_ga_grow(&raw const reovim_array_host, &raw mut LOADED, 1);
+            ga_grow(&raw mut LOADED, 1);
             *LOADED.data.cast::<*mut u8>().add(LOADED.len as usize) = file;
             LOADED.len += 1;
         }
@@ -65,8 +62,8 @@ unsafe extern "C" fn reovim_script_autoload(name: *const u8, len: usize, reload:
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_free_autoload_scriptnames() {
+pub(crate) unsafe extern "C" fn reovim_free_autoload_scriptnames() {
     unsafe {
-        reovim_ga_clear_strings(&raw const reovim_array_host, &raw mut LOADED);
+        ga_clear_strings(&raw mut LOADED);
     }
 }

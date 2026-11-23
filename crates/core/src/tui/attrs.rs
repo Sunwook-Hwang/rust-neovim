@@ -7,7 +7,7 @@ use super::{
 use crate::{
     allocation::xstrdup,
     format::output::Builder,
-    garray::ArrayHost,
+    garray::array_host,
     highlight::HlAttrs,
     maps::{Set, reovim_mh_put},
     storage::updates::Vector,
@@ -45,7 +45,6 @@ struct Attrs {
 unsafe extern "C" {
     static reovim_tui_highlight: Attrs;
     static reovim_tui_urls: *mut Set;
-    static reovim_array_host: ArrayHost;
     fn kv_do_printf(builder: *mut Builder, fmt: *const core::ffi::c_char, ...) -> i32;
     fn out_printf(tui: Tui, limit: usize, fmt: *const u8, ...);
 }
@@ -63,7 +62,7 @@ unsafe extern "C" fn reovim_tui_add_url(url: *const u8) -> i32 {
             size_of::<*const u8>(),
             2,
             &mut status,
-            &raw const reovim_array_host,
+            array_host(),
         );
         if status != 0 {
             (*set)

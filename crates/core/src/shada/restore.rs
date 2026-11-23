@@ -7,7 +7,7 @@ use super::{
     *,
 };
 use crate::{
-    garray::ArrayHost,
+    garray::array_host,
     input::{HistoryEntry, register::YankRegister},
     maps::{self, Map, Set},
     os_time::reovim_os_time as os_time,
@@ -38,7 +38,6 @@ struct Layout {
 }
 unsafe extern "C" {
     static reovim_shada_restore: Layout;
-    static reovim_array_host: ArrayHost;
     static mut p_hi: i64;
     static mut curwin: Native;
     fn get_vim_var_list(idx: i32) -> *mut List;
@@ -283,7 +282,7 @@ impl Restore {
                     (&raw const name).cast(),
                     size_of::<Native>(),
                     2,
-                    &raw const reovim_array_host,
+                    array_host(),
                 )
             {
                 let saved = if self.marks {
@@ -298,7 +297,7 @@ impl Restore {
                     size_of::<Native>(),
                     2,
                     ptr::null_mut(),
-                    &raw const reovim_array_host,
+                    array_host(),
                 );
                 tv_list_append_allocated_string(self.oldfiles, saved);
             }
@@ -331,7 +330,7 @@ impl Restore {
                     size_of::<Native>(),
                     (size_of::<Native>() == 8) as u32,
                     ptr::null_mut(),
-                    &raw const reovim_array_host,
+                    array_host(),
                 );
                 let list = b.byte_add(layout.changes).cast::<EditorMark>();
                 let count = read::<i32>(b, layout.change_count);
@@ -411,18 +410,18 @@ impl Restore {
                         (&raw const b).cast(),
                         size_of::<Native>(),
                         (size_of::<Native>() == 8) as u32,
-                        &raw const reovim_array_host,
+                        array_host(),
                     ) {
                         write(w, h.change_index, read::<i32>(b, h.change_count));
                     }
                 });
             }
-            maps::reovim_set_destroy(&raw mut self.changed, &raw const reovim_array_host);
+            maps::reovim_set_destroy(&raw mut self.changed, array_host());
             for i in 0..self.files.set.hash.keys as usize {
                 free(*self.files.set.keys.cast::<Native>().add(i));
             }
-            maps::reovim_map_destroy(&raw mut self.files, &raw const reovim_array_host);
-            maps::reovim_set_destroy(&raw mut self.names, &raw const reovim_array_host);
+            maps::reovim_map_destroy(&raw mut self.files, array_host());
+            maps::reovim_set_destroy(&raw mut self.names, array_host());
         }
     }
 }
