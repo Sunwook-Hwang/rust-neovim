@@ -2050,18 +2050,26 @@ evaluation!(eval_variable, reovim_eval_variable, (e: *const EvaluatorHost, name:
 evaluation!(valid_varname, reovim_valid_varname, (e: *const EvaluatorHost, name: *const u8) -> bool, {
     // SAFETY: ASCII variable grammar retains autoload '#' and rejects a leading digit.
     unsafe {
-        let mut p = name;
-        while *p != 0 {
-            if !eval_isnamec1(&e.expression, i32::from(*p))
-                && (p == name || !(*p).is_ascii_digit())
-                && *p != b'#'
-            {
-                (e.values().string_error)(e.illvar, name);
-                return false;
+        const NAME_BYTE: [bool; 256] = {
+            let mut table = [false; 256];
+            let mut i = 0;
+            while i < table.len() {
+                table[i] = (i as u8).is_ascii_alphanumeric() || i == b'_' as usize || i == b'#' as usize;
+                i += 1;
             }
-            p = p.add(1);
+            table
+        };
+        let mut p = name;
+        if !(*p).is_ascii_digit() {
+            while NAME_BYTE[*p as usize] {
+                p = p.add(1);
+            }
+            if *p == 0 {
+                return true;
+            }
         }
-        true
+        (e.values().string_error)(e.illvar, name);
+        false
     }
 });
 #[inline]
