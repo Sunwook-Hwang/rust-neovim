@@ -425,7 +425,7 @@ impl DiffTabs {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_diff_buf_add(buffer: *mut c_void, tabs: &DiffTabs) -> bool {
+pub(crate) unsafe extern "C" fn reovim_diff_buf_add(buffer: *mut c_void, tabs: &DiffTabs) -> bool {
     unsafe {
         let tab = *tabs.windows().current_tab;
         if tabs.slot(tab, buffer).is_some() {
@@ -480,7 +480,7 @@ unsafe extern "C" fn reovim_diff_buf_clear(tabs: &DiffTabs) {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_diff_buf_delete(
+pub(crate) unsafe extern "C" fn reovim_diff_buf_delete(
     buf: *mut c_void,
     tabs: &DiffTabs,
     redraw: *mut bool,
@@ -524,7 +524,7 @@ pub(crate) unsafe extern "C" fn reovim_diff_invalidate(buf: *mut c_void, tabs: &
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_diff_mode_buf(buffer: *mut c_void, tabs: &DiffTabs) -> bool {
+pub(crate) unsafe extern "C" fn reovim_diff_mode_buf(buffer: *mut c_void, tabs: &DiffTabs) -> bool {
     unsafe {
         let windows = tabs.windows();
         let mut tab = *windows.first_tab;

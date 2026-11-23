@@ -107,11 +107,11 @@ pub(crate) unsafe extern "C" fn reovim_os_exepath(buf: *mut u8, size: *mut usize
     unsafe { uv_exepath(buf, size) }
 }
 #[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn reovim_os_copy(from: *const u8, to: *const u8, flags: i32) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_os_copy(from: *const u8, to: *const u8, flags: i32) -> i32 {
     unsafe { with_request(|r| uv_fs_copyfile(ptr::null_mut(), r, from, to, flags, None)) }
 }
 #[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn reovim_os_fsync(fd: i32, calls: *mut i64) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_os_fsync(fd: i32, calls: *mut i64) -> i32 {
     unsafe {
         let status = with_request(|r| uv_fs_fsync(ptr::null_mut(), r, fd, None));
         *calls += 1;
@@ -123,7 +123,7 @@ pub(crate) unsafe extern "C" fn reovim_os_setperm(path: *const u8, mode: i32) ->
     unsafe { i32::from(with_request(|r| uv_fs_chmod(ptr::null_mut(), r, path, mode, None)) == 0) }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_chown(path: *const u8, uid: Owner, gid: Owner) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_os_chown(path: *const u8, uid: Owner, gid: Owner) -> i32 {
     unsafe { with_request(|r| uv_fs_chown(ptr::null_mut(), r, path, uid, gid, None)) }
 }
 #[unsafe(no_mangle)]
@@ -131,7 +131,11 @@ pub(crate) unsafe extern "C" fn reovim_os_fchown(fd: i32, uid: Owner, gid: Owner
     unsafe { with_request(|r| uv_fs_fchown(ptr::null_mut(), r, fd, uid, gid, None)) }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_file_settime(path: *const u8, atime: f64, mtime: f64) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_os_file_settime(
+    path: *const u8,
+    atime: f64,
+    mtime: f64,
+) -> i32 {
     unsafe { with_request(|r| uv_fs_utime(ptr::null_mut(), r, path, atime, mtime, None)) }
 }
 #[unsafe(no_mangle)]

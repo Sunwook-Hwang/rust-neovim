@@ -90,8 +90,25 @@ pub(crate) unsafe extern "C" fn reovim_fileio_read_eintr(
     }
 }
 
+pub(crate) unsafe fn write_eintr(fd: i32, buf: *const u8, len: usize) -> isize {
+    unsafe {
+        let mut count = 0;
+        while count < len {
+            let n = write_once(fd, buf.add(count), len - count);
+            if n < 0 {
+                if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                    break;
+                }
+            } else {
+                count += n as usize;
+            }
+        }
+        count as isize
+    }
+}
+
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_fileio_write_eintr(
+pub(crate) unsafe extern "C" fn reovim_fileio_write_eintr(
     fd: i32,
     buf: *const u8,
     len: usize,
@@ -124,7 +141,7 @@ pub(crate) unsafe extern "C" fn reovim_os_open(path: *const u8, flags: i32, mode
     }
 }
 #[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn reovim_os_close(fd: i32) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_os_close(fd: i32) -> i32 {
     unsafe { with_request(|req| uv_fs_close(ptr::null_mut(), req, fd, None)) }
 }
 #[unsafe(no_mangle)]

@@ -1,14 +1,14 @@
 //! Synchronous libuv filesystem requests and the editor's FileInfo/FileID API.
-mod attributes;
+pub(crate) mod attributes;
 pub(crate) mod buffered;
-mod descriptors;
+pub(crate) mod descriptors;
 mod directory;
 #[cfg(unix)]
 pub(crate) use descriptors::reovim_os_set_cloexec;
 #[cfg(windows)]
 pub(crate) use descriptors::translate_sys_error;
 pub(crate) use descriptors::{reovim_fileio_read_eintr, reovim_os_fopen, reovim_os_open};
-mod executable;
+pub(crate) mod executable;
 #[cfg(unix)]
 pub(crate) use executable::chdir;
 pub(crate) use executable::reovim_os_can_exe;
@@ -59,7 +59,7 @@ pub(crate) struct Stat {
 
 #[repr(C)]
 #[derive(Copy, Clone, PartialEq, Eq)]
-struct FileId {
+pub(crate) struct FileId {
     inode: u64,
     device: u64,
 }
@@ -165,7 +165,7 @@ pub(crate) unsafe extern "C" fn reovim_os_fileinfo(path: *const u8, out: *mut St
     unsafe { fileinfo(Query::Path(path), out) }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_fileinfo_link(path: *const u8, out: *mut Stat) -> bool {
+pub(crate) unsafe extern "C" fn reovim_os_fileinfo_link(path: *const u8, out: *mut Stat) -> bool {
     unsafe { fileinfo(Query::Link(path), out) }
 }
 #[unsafe(no_mangle)]
@@ -174,7 +174,10 @@ unsafe extern "C" fn reovim_os_fileinfo_fd(fd: i32, out: *mut Stat) -> bool {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_fileinfo_id_equal(a: *const Stat, b: *const Stat) -> bool {
+pub(crate) unsafe extern "C" fn reovim_os_fileinfo_id_equal(
+    a: *const Stat,
+    b: *const Stat,
+) -> bool {
     unsafe { (*a).id() == (*b).id() }
 }
 #[unsafe(no_mangle)]
@@ -190,7 +193,7 @@ unsafe extern "C" fn reovim_os_fileinfo_size(info: *const Stat) -> u64 {
     unsafe { (*info).size }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_fileinfo_hardlinks(info: *const Stat) -> u64 {
+pub(crate) unsafe extern "C" fn reovim_os_fileinfo_hardlinks(info: *const Stat) -> u64 {
     unsafe { (*info).links }
 }
 #[unsafe(no_mangle)]
@@ -199,7 +202,7 @@ unsafe extern "C" fn reovim_os_fileinfo_blocksize(info: *const Stat) -> u64 {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_fileid(path: *const u8, id: *mut FileId) -> bool {
+pub(crate) unsafe extern "C" fn reovim_os_fileid(path: *const u8, id: *mut FileId) -> bool {
     unsafe {
         if let Ok(info) = metadata(Query::Path(path)) {
             id.write(info.id());

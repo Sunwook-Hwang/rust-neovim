@@ -342,13 +342,13 @@ unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
 }
 mod brackets;
 mod ex_commands;
-mod ident;
+pub(crate) mod ident;
 mod prefixes;
 mod replace;
 mod screen_motion;
 pub(crate) mod scrollbind;
 pub(crate) use scrollbind::reovim_check_scrollbind;
-mod showcmd;
+pub(crate) mod showcmd;
 pub(crate) mod state;
 mod visual_commands;
 

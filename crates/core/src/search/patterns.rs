@@ -1,7 +1,7 @@
 //! Search-pattern ownership and nested saves operate directly on C-owned slots.
 use core::{ffi::c_void, ptr};
 #[path = "path.rs"]
-mod path;
+pub(crate) mod path;
 #[path = "state.rs"]
 pub mod state;
 pub(crate) use path::{PathHost, reovim_find_pattern_in_path};

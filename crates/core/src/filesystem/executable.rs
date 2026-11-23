@@ -108,7 +108,7 @@ pub(crate) unsafe fn chdir(path: *const u8) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_nodetype(name: *const u8) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_os_nodetype(name: *const u8) -> i32 {
     unsafe {
         let h = &reovim_fs_executable_settings;
         #[cfg(unix)]

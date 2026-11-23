@@ -12,13 +12,13 @@ unsafe fn append_float_option(h: &WindowHost, slot: *mut *mut u8, suffix: &[u8])
         ptr::copy_nonoverlapping(text.as_ptr(), new, text.len());
         ptr::copy_nonoverlapping(tail.as_ptr(), new.add(text.len()), tail.len());
         *new.add(text.len() + tail.len()) = 0;
-        (h.free_string_option)(old);
+        h.free_string_option(old);
         *slot = new;
     }
 }
 unsafe fn replace_float_option(h: &WindowHost, slot: *mut *mut u8, text: &[u8]) {
     unsafe {
-        (h.free_string_option)(*slot);
+        h.free_string_option(*slot);
         let new = ((*h.values).malloc)(text.len() + 1).cast::<u8>();
         ptr::copy_nonoverlapping(text.as_ptr(), new, text.len());
         *new.add(text.len()) = 0;
@@ -41,7 +41,7 @@ unsafe fn win_set_minimal_style(h: &WindowHost, window: *mut c_void) {
             append_float_option(h, field(window, h.win_fillchars), b",eob: ");
         }
         append_float_option(h, field(window, h.win_highlights), b",EndOfBuffer:");
-        (h.parse_highlights)(window);
+        h.parse_highlights(window);
         let sign = load::<*mut u8>(window, h.win_signcolumn);
         if *sign != b'a' || CStr::from_ptr(sign.cast()).to_bytes().len() >= 8 {
             replace_float_option(h, field(window, h.win_signcolumn), b"auto");
@@ -55,12 +55,12 @@ unsafe fn win_set_minimal_style(h: &WindowHost, window: *mut c_void) {
         }
         let statuscol = load::<*mut u8>(window, h.win_statuscolumn);
         if !statuscol.is_null() && *statuscol != 0 {
-            (h.free_string_option)(statuscol);
+            h.free_string_option(statuscol);
             *field::<*mut u8>(window, h.win_statuscolumn) = h.empty_option;
         }
         let status = load::<*mut u8>(window, h.win_statusline);
         if load::<bool>(window, h.win_floating) && !status.is_null() && *status != 0 {
-            (h.free_string_option)(status);
+            h.free_string_option(status);
             *field::<*mut u8>(window, h.win_statusline) = h.empty_option;
             if load::<i32>(window, h.win_status_height) > 0 {
                 configure_float_copy(h, window, field(window, h.win_config));
@@ -138,7 +138,7 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
                 *adjust.add(i) = new;
             }
         }
-        if !(h.multigrid)() {
+        if !h.multigrid() {
             let above = if load::<i32>(destination, h.config_zindex) < h.messages_zindex {
                 *h.command_height as i32
             } else {
@@ -150,7 +150,7 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
                 load::<i32>(window, h.win_width).min(*h.columns - *adjust.add(1) - *adjust.add(3));
         }
         crate::value::window::frame::reovim_win_set_inner_size(window, true, h);
-        (h.must_redraw)(h.update_valid);
+        h.must_redraw(h.update_valid);
         *field::<bool>(window, h.win_redr_status) = load::<i32>(window, h.win_status_height) != 0;
         *field::<bool>(window, h.win_pos_changed) = true;
         if external_changed || border_changed {
@@ -164,7 +164,7 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
             if !parent.is_null() {
                 row += load::<i32>(parent, h.win_row);
                 col += load::<i32>(parent, h.win_col);
-                (h.adjust_grid)(field(parent, h.win_gridview), &mut row, &mut col);
+                h.adjust_grid(field(parent, h.win_gridview), &mut row, &mut col);
                 let pos = load::<[i32; 2]>(destination, h.config_bufpos);
                 if pos[0] >= 0 {
                     let mut position = crate::value::mbyte::Position {
@@ -218,7 +218,7 @@ unsafe fn win_float_remove(h: &WindowHost, bang: bool, mut count: i32) {
         }
         // Keep libc qsort's tie order: WinClosed hooks can observe removal order.
         if !windows.is_empty() {
-            (h.sort_floats)(windows.as_mut_ptr(), windows.len());
+            h.sort_floats(windows.as_mut_ptr(), windows.len());
         }
         for window in windows {
             if tabpage_win_valid(h, *h.current_tab, window)
@@ -349,7 +349,7 @@ unsafe fn handle_error_and_cleanup(
 ) -> *mut c_void {
     unsafe {
         if (*error).kind != h.error_none {
-            (h.show_api_error)(error.cast());
+            h.show_api_error(error.cast());
         }
         if !window.is_null() {
             win_remove(h, window, ptr::null_mut());
@@ -392,7 +392,7 @@ unsafe fn win_float_create_preview(h: &WindowHost, enter: bool, new_buffer: bool
                 return handle_error_and_cleanup(h, window, &mut error);
             }
             *field::<i32>(buffer, h.buf_listed) = 0;
-            (h.preview_buffer_wipe)(buffer);
+            h.preview_buffer_wipe(buffer);
             win_set_buf(h, window, buffer, &mut error);
             if error.kind != h.error_none {
                 return handle_error_and_cleanup(h, window, &mut error);

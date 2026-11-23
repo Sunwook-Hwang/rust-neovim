@@ -311,7 +311,7 @@ pub(super) unsafe fn win_drag_status_line(h: &WindowHost, dragwin: *mut c_void, 
         win_comp_pos(h);
         crate::value::window::frame::reovim_win_fix_scroll(true, h);
         (h.redraw_level)(ptr::null_mut(), h.update_some);
-        (h.showmode)();
+        h.showmode();
     }
 }
 export!(reovim_win_drag_status_line,win_drag_status_line,(dragwin:*mut c_void,offset:i32)->());
@@ -398,7 +398,7 @@ unsafe fn clear_clicks(h: &WindowHost, wp: *mut c_void, bar: bool) {
         };
         let items = load::<*mut c_void>(wp, off);
         let count = load::<usize>(wp, len);
-        (h.clear_click)(items, count);
+        h.clear_click(items, count);
         ((*h.values).free)(items);
         *field::<usize>(wp, len) = 0;
         *field::<*mut c_void>(wp, off) = ptr::null_mut();
@@ -417,7 +417,7 @@ unsafe fn win_remove_status_line(h: &WindowHost, wp: *mut c_void, separator: boo
             };
             win_new_height(h, wp, load::<i32>(wp, off) + 1)
         }
-        (h.comp_col)();
+        h.comp_col();
         clear_clicks(h, wp, false)
     }
 }
@@ -445,7 +445,7 @@ unsafe fn resize_frame_for_status(h: &WindowHost, fr: *mut c_void) -> bool {
         let wp = load::<*mut c_void>(fr, h.frame_win);
         let target = find_horizontally_resizable_frame(h, fr);
         if target.is_null() {
-            (h.error)(5, ptr::null());
+            h.error(5, ptr::null());
             return false;
         }
         if target != fr {
@@ -471,7 +471,7 @@ unsafe fn resize_frame_for_winbar(h: &WindowHost, fr: *mut c_void) -> bool {
         let wp = load::<*mut c_void>(fr, h.frame_win);
         let target = find_horizontally_resizable_frame(h, fr);
         if target.is_null() || target == fr {
-            (h.error)(5, ptr::null());
+            h.error(5, ptr::null());
             return false;
         }
         frame_new_height(
@@ -502,7 +502,7 @@ unsafe fn last_status_rec(h: &WindowHost, fr: *mut c_void, status: bool, global:
                     if !resize_frame_for_status(h, fr) {
                         return;
                     }
-                    (h.comp_col)();
+                    h.comp_col();
                 }
                 let height = load::<i32>(wp, h.win_height);
                 if (height - load::<i32>(wp, h.win_prev_height)).abs() == 1 {
@@ -513,7 +513,7 @@ unsafe fn last_status_rec(h: &WindowHost, fr: *mut c_void, status: bool, global:
             } else if load::<i32>(wp, h.win_status_height) == 0 && !global {
                 *field::<i32>(wp, h.win_status_height) = 1;
                 *field::<i32>(wp, h.win_hsep) = 0;
-                (h.comp_col)();
+                h.comp_col();
             }
         } else {
             let mut child = load::<*mut c_void>(fr, h.frame_child);
@@ -548,7 +548,7 @@ unsafe fn set_winbar_win(h: &WindowHost, wp: *mut c_void, room: bool, valid: boo
         if load::<i32>(wp, h.win_bar_height) != bar {
             if bar == 1 && load::<i32>(wp, h.win_view_height) <= 1 {
                 if load::<bool>(wp, h.win_floating) {
-                    (h.error)(5, ptr::null());
+                    h.error(5, ptr::null());
                     return h.notdone;
                 } else if !room || !resize_frame_for_winbar(h, load(wp, h.win_frame)) {
                     return 0;
@@ -1187,7 +1187,7 @@ unsafe fn win_new_screen_rows(h: &WindowHost) {
         }
         win_comp_pos(h);
         win_reconfig_floats(h);
-        (h.compute_cmdrow)();
+        h.compute_cmdrow();
         *field::<i64>(*h.current_tab, h.tab_ch_used) = *h.command_height;
         if !*h.skip_scroll_fix {
             crate::value::window::frame::reovim_win_fix_scroll(true, h);
@@ -1258,7 +1258,7 @@ unsafe fn win_fdccol_count(h: &WindowHost, window: *mut c_void) -> i32 {
             } else {
                 1
             };
-            requested.min((h.deepest_nesting)(window))
+            requested.min(h.deepest_nesting(window))
         } else {
             i32::from(*column) - i32::from(b'0')
         }
@@ -1726,14 +1726,14 @@ unsafe fn win_fix_cursor(h: &WindowHost, normal: bool) {
             return;
         }
         *field::<bool>(window, h.win_fix_cursor_pending) = false;
-        let scrolloff = i64::from(height / 2).min((h.scrolloff)(window)) as i32;
+        let scrolloff = i64::from(height / 2).min(h.scrolloff(window)) as i32;
         let cursor = field::<crate::value::mbyte::Position>(window, h.win_cursor);
         let line = (*cursor).line;
         (*cursor).line = load(window, h.win_topline);
-        (h.cursor_down)(window, scrolloff);
+        h.cursor_down(window, scrolloff);
         let top = (*cursor).line;
         (*cursor).line = load::<i32>(window, h.win_botline) - 1;
-        (h.cursor_up)(window, scrolloff);
+        h.cursor_up(window, scrolloff);
         let bottom = (*cursor).line;
         (*cursor).line = line;
         let target = if line > bottom
@@ -1747,7 +1747,7 @@ unsafe fn win_fix_cursor(h: &WindowHost, normal: bool) {
         };
         if target != 0 {
             if normal {
-                (h.set_jumpmark)();
+                h.set_jumpmark();
                 (*cursor).line = target;
             } else {
                 *field::<i32>(window, h.win_fraction) =
@@ -1786,9 +1786,9 @@ unsafe fn win_fix_scroll(h: &WindowHost, resize: bool) {
                     let saved = *cursor;
                     (*cursor).line = load::<i32>(window, h.win_botline) - 1;
                     if difference > 0 {
-                        (h.cursor_down)(window, difference);
+                        h.cursor_down(window, difference);
                     } else {
-                        (h.cursor_up)(window, -difference);
+                        h.cursor_up(window, -difference);
                     }
                     *field::<i32>(window, h.win_fraction) = h.fraction_mult;
                     scroll_to_fraction(h, window, previous_height);
@@ -1805,7 +1805,7 @@ unsafe fn win_fix_scroll(h: &WindowHost, resize: bool) {
             window = load(window, h.win_next);
         }
         *h.skip_update_topline = false;
-        if (h.real_state)() & h.normal_modes == 0 {
+        if h.real_state() & h.normal_modes == 0 {
             win_fix_cursor(h, false);
         } else if resize {
             win_fix_cursor(h, true);
@@ -1825,7 +1825,7 @@ unsafe fn did_set_winminheight(h: &WindowHost, _args: *mut c_void) -> *const u8 
             }
             *minimum -= 1;
             if first {
-                (h.error)(5, ptr::null());
+                h.error(5, ptr::null());
                 first = false;
             }
         }
@@ -1842,7 +1842,7 @@ unsafe fn did_set_winminwidth(h: &WindowHost, _args: *mut c_void) -> *const u8 {
             }
             *minimum -= 1;
             if first {
-                (h.error)(5, ptr::null());
+                h.error(5, ptr::null());
                 first = false;
             }
         }
@@ -1855,10 +1855,10 @@ export!(reovim_did_set_winminwidth,did_set_winminwidth,(args:*mut c_void)->*cons
 unsafe fn goto_tabpage_tp(h: &WindowHost, tab: *mut c_void, enter: bool, leave: bool) {
     unsafe {
         if (enter || leave) && *h.cmdwin_type != 0 {
-            (h.cmdwin_error)();
+            h.cmdwin_error();
             return;
         }
-        (h.clear_keep_msg)();
+        h.clear_keep_msg();
         *h.skip_scroll_fix.cast_mut() = true;
         if tab != *h.current_tab
             && leave_tabpage(h, load(load(tab, h.tab_current), h.win_buffer), leave) != 0
@@ -1876,7 +1876,7 @@ unsafe fn goto_tabpage_tp(h: &WindowHost, tab: *mut c_void, enter: bool, leave: 
 export!(reovim_goto_tabpage_tp,goto_tabpage_tp,(tab:*mut c_void,enter:bool,leave:bool)->());
 unsafe fn goto_tabpage(h: &WindowHost, count: i32) {
     unsafe {
-        if (h.text_locked)() {
+        if h.text_locked() {
             (h.text_locked_msg)();
             return;
         }
@@ -1944,7 +1944,7 @@ export!(reovim_goto_tabpage_win,goto_tabpage_win,(tab:*mut c_void,window:*mut c_
 unsafe fn win_goto(h: &WindowHost, window: *mut c_void) {
     unsafe {
         let previous = *h.current_win;
-        if (h.locked)() {
+        if h.locked() {
             (h.beep)();
             return;
         }
@@ -2038,7 +2038,7 @@ unsafe fn tabpage_check_windows(h: &WindowHost, old: *mut c_void) {
                         ptr::null_mut(),
                     );
                 } else {
-                    (h.remove_grid)(field::<u8>(window, h.win_grid).cast());
+                    h.remove_grid(field::<u8>(window, h.win_grid).cast());
                 }
             }
             *field::<bool>(window, h.win_pos_changed) = true;
@@ -2075,7 +2075,7 @@ export!(reovim_make_tabpages,make_tabpages,(maximum:i32)->i32);
 unsafe fn leaving_window(h: &WindowHost, window: *mut c_void) {
     unsafe {
         let buffer = load::<*mut c_void>(window, h.win_buffer);
-        if !(h.prompt)(buffer) || (h.aucmd)(window) {
+        if !h.prompt(buffer) || (h.aucmd)(window) {
             return;
         }
         *field::<i32>(buffer, h.buf_prompt_insert) = *h.restart_edit;
@@ -2095,7 +2095,7 @@ export!(reovim_leaving_window,leaving_window,(window:*mut c_void)->());
 unsafe fn entering_window(h: &WindowHost, window: *mut c_void) {
     unsafe {
         let buffer = load::<*mut c_void>(window, h.win_buffer);
-        if !(h.prompt)(buffer) || (h.aucmd)(window) {
+        if !h.prompt(buffer) || (h.aucmd)(window) {
             return;
         }
         let insert = load::<i32>(buffer, h.buf_prompt_insert);
@@ -2115,16 +2115,16 @@ unsafe fn leave_tabpage(h: &WindowHost, new_buffer: *mut c_void, trigger: bool) 
         (h.reset_visual)();
         if trigger {
             if new_buffer != *h.current_buf {
-                (h.autocmd)(h.event_bufleave);
+                h.autocmd(h.event_bufleave);
                 if *h.current_tab != tab {
                     return 0;
                 }
             }
-            (h.autocmd)(h.event_winleave);
+            h.autocmd(h.event_winleave);
             if *h.current_tab != tab {
                 return 0;
             }
-            (h.autocmd)(h.event_tableave);
+            h.autocmd(h.event_tableave);
             if *h.current_tab != tab {
                 return 0;
             }
@@ -2164,7 +2164,7 @@ unsafe fn enter_tabpage(
                 *field::<i64>(current, h.tab_ch_used) = *h.command_height;
                 let resize = (h.command_frame)();
                 *resize = false;
-                (h.set_ch)(stored);
+                h.set_ch(stored);
                 *resize = true;
             }
         }
@@ -2193,9 +2193,9 @@ unsafe fn enter_tabpage(
         }
         *h.lastused_tab = old_tab;
         if enter {
-            (h.autocmd)(h.event_tabenter);
+            h.autocmd(h.event_tabenter);
             if old_buffer != *h.current_buf {
-                (h.autocmd)(h.event_bufenter);
+                h.autocmd(h.event_bufenter);
             }
         }
         (h.redraw_level)(ptr::null_mut(), h.update_invalid);
@@ -2235,7 +2235,7 @@ unsafe fn win_init_some(h: &WindowHost, new: *mut c_void, old: *mut c_void) {
         *field::<*mut c_void>(new, h.win_alist) = arguments;
         *field::<i32>(arguments, h.alist_refs) += 1;
         *field::<i32>(new, h.win_arg_index) = load(old, h.win_arg_index);
-        (h.copy_win_options)(old, new);
+        h.copy_win_options(old, new);
     }
 }
 export!(reovim_win_init_some,win_init_some,(new:*mut c_void,old:*mut c_void)->());
@@ -2309,8 +2309,8 @@ export!(reovim_win_free_mem,win_free_mem,(window:*mut c_void,direction:*mut i32,
 unsafe fn free_wininfo(h: &WindowHost, info: *mut c_void, buffer: *mut c_void) {
     unsafe {
         if load::<bool>(info, h.info_optset) {
-            (h.clear_options)(field::<u8>(info, h.info_options).cast());
-            (h.delete_folds)(buffer, field::<u8>(info, h.info_folds).cast());
+            h.clear_options(field::<u8>(info, h.info_options).cast());
+            h.delete_folds(buffer, field::<u8>(info, h.info_folds).cast());
         }
         ((*h.values).free)(info);
     }
@@ -2319,7 +2319,7 @@ export!(reovim_free_wininfo,free_wininfo,(info:*mut c_void,buffer:*mut c_void)->
 unsafe fn win_free_grid(h: &WindowHost, window: *mut c_void, reinit: bool) {
     unsafe {
         let handle = load::<i32>(window, h.grid_handle);
-        if handle != 0 && (h.multigrid)() {
+        if handle != 0 && h.multigrid() {
             (h.destroy_grid)(handle);
         }
         let grid = field::<u8>(window, h.win_grid);
@@ -2359,7 +2359,7 @@ unsafe fn check_colorcolumn(h: &WindowHost, setting: *const u8, window: *mut c_v
                 if !(*text).is_ascii_digit() {
                     return h.invalid_argument;
                 }
-                column = sign * (h.digits_int)(&mut text);
+                column = sign * h.digits_int(&mut text);
                 if textwidth == 0 {
                     skip = true;
                 } else {
@@ -2369,7 +2369,7 @@ unsafe fn check_colorcolumn(h: &WindowHost, setting: *const u8, window: *mut c_v
                     }
                 }
             } else if (*text).is_ascii_digit() {
-                column = (h.digits_int)(&mut text);
+                column = h.digits_int(&mut text);
             } else {
                 return h.invalid_argument;
             }
@@ -2420,8 +2420,7 @@ unsafe fn win_new_screensize(h: &WindowHost) {
     static mut OLD_COLUMNS: i32 = 0;
     unsafe {
         if OLD_ROWS != *h.rows {
-            if *h.window_option == i64::from(OLD_ROWS - 1)
-                || (OLD_ROWS == 0 && !(h.window_was_set)())
+            if *h.window_option == i64::from(OLD_ROWS - 1) || (OLD_ROWS == 0 && !h.window_was_set())
             {
                 *h.window_option = i64::from(*h.rows - 1);
             }
@@ -2470,7 +2469,7 @@ unsafe fn win_ui_flush(h: &WindowHost, validate: bool) {
             tab = load(tab, h.tab_next);
         }
         (h.popup_flush)();
-        (h.message_flush)();
+        h.message_flush();
     }
 }
 export!(reovim_win_ui_flush,win_ui_flush,(validate:bool)->());
@@ -2490,10 +2489,10 @@ unsafe fn win_exchange(h: &WindowHost, mut count: i32) {
     unsafe {
         let current = *h.current_win;
         if load::<bool>(current, h.win_floating) {
-            (h.move_error)(0);
+            h.move_error(0);
             return;
         }
-        if one_window(h, current, ptr::null_mut()) || (h.locked)() {
+        if one_window(h, current, ptr::null_mut()) || h.locked() {
             (h.beep)();
             return;
         }
@@ -2562,7 +2561,7 @@ unsafe fn win_rotate(h: &WindowHost, upwards: bool, mut count: i32) {
     unsafe {
         let current = *h.current_win;
         if load::<bool>(current, h.win_floating) {
-            (h.move_error)(0);
+            h.move_error(0);
             return;
         }
         if count <= 0 || one_window(h, current, ptr::null_mut()) {
@@ -2573,7 +2572,7 @@ unsafe fn win_rotate(h: &WindowHost, upwards: bool, mut count: i32) {
         let mut frame = load::<*mut c_void>(parent, h.frame_child);
         while !frame.is_null() {
             if load::<*mut c_void>(frame, h.frame_win).is_null() {
-                (h.move_error)(1);
+                h.move_error(1);
                 return;
             }
             frame = load(frame, h.frame_next);
@@ -2637,7 +2636,7 @@ unsafe fn win_move_after(h: &WindowHost, moved: *mut c_void, after: *mut c_void)
             if load::<*mut c_void>(frame, h.frame_parent)
                 != load::<*mut c_void>(after_frame, h.frame_parent)
             {
-                (h.move_error)(2);
+                h.move_error(2);
                 return;
             }
             if moved == *h.last_win {
@@ -2725,7 +2724,7 @@ unsafe fn win_split(h: &WindowHost, size: i32, mut flags: i32) -> i32 {
         }
         flags |= *h.split_modifiers;
         if flags & h.split_top != 0 && flags & h.split_bottom != 0 {
-            (h.move_error)(3);
+            h.move_error(3);
             return 0;
         }
         for (flag, index) in [
@@ -2825,7 +2824,7 @@ unsafe fn win_init(h: &WindowHost, new: *mut c_void, old: *mut c_void, flags: i3
         for offset in [h.win_pcmark, h.win_prev_pcmark] {
             *field::<crate::value::mbyte::Position>(new, offset) = load(old, offset);
         }
-        (h.copy_jumps)(old, new);
+        h.copy_jumps(old, new);
         if flags & h.split_newloc != 0 {
             *field::<*mut c_void>(new, h.win_llist) = ptr::null_mut();
             *field::<*mut c_void>(new, h.win_llist_ref) = ptr::null_mut();
@@ -2859,7 +2858,7 @@ unsafe fn win_init(h: &WindowHost, new: *mut c_void, old: *mut c_void, flags: i3
         ] {
             *field::<i32>(new, offset) = load(old, offset);
         }
-        (h.copy_folding)(old, new);
+        h.copy_folding(old, new);
         win_init_some(h, new, old);
         *field::<i32>(new, h.win_bar_height) = load(old, h.win_bar_height);
     }
@@ -2890,7 +2889,7 @@ unsafe fn window_layout_locked(h: &WindowHost, command: i32) -> bool {
         };
         let locked = window_layout_locked_err(h, command, ptr::addr_of_mut!(error).cast());
         if error.kind != h.error_none {
-            (h.show_api_error)(ptr::addr_of_mut!(error).cast());
+            h.show_api_error(ptr::addr_of_mut!(error).cast());
         }
         locked
     }
@@ -2922,7 +2921,7 @@ unsafe fn check_split_disallowed(h: &WindowHost, window: *mut c_void) -> i32 {
         };
         let allowed = check_split_disallowed_err(h, window, ptr::addr_of_mut!(error).cast());
         if error.kind != h.error_none {
-            (h.show_api_error)(ptr::addr_of_mut!(error).cast());
+            h.show_api_error(ptr::addr_of_mut!(error).cast());
         }
         i32::from(allowed)
     }
@@ -3215,7 +3214,7 @@ unsafe fn can_close_floating_windows(h: &WindowHost, tab: *mut c_void) -> bool {
             let buffer = load::<*mut c_void>(window, h.win_buffer);
             if (h.buffer_changed)(buffer)
                 && load::<i32>(buffer, h.buf_windows) <= 1
-                && !(h.buffer_hide)(buffer)
+                && !h.buffer_hide(buffer)
             {
                 return false;
             }
@@ -3249,11 +3248,11 @@ unsafe fn win_close_buffer(
 ) -> bool {
     unsafe {
         if !load::<*mut c_void>(window, h.win_buffer).is_null() {
-            (h.reset_syntax)(window);
+            h.reset_syntax(window);
         }
         let buffer = load::<*mut c_void>(window, h.win_buffer);
         if !buffer.is_null()
-            && (h.buffer_type)(buffer, false)
+            && h.buffer_type(buffer, false)
             && load::<i32>(buffer, h.buf_windows) == 1
         {
             *field::<i32>(buffer, h.buf_listed) = 0;
@@ -3304,7 +3303,7 @@ unsafe fn trigger_winnewpre(h: &WindowHost) {
     unsafe {
         *(h.split_lock)() += 1;
         *(h.close_lock)() += 1;
-        (h.autocmd_null)(h.event_winnewpre);
+        h.autocmd_null(h.event_winnewpre);
         *(h.split_lock)() -= 1;
         *(h.close_lock)() -= 1;
     }
@@ -3318,7 +3317,7 @@ unsafe fn do_autocmd_winclosed(h: &WindowHost, window: *mut c_void) {
         }
         RECURSIVE = true;
         let name = WindowDecimal::new(i64::from(load::<i32>(window, h.win_handle)));
-        (h.autocmd_named)(h.event_winclosed, name.as_ptr(), load(window, h.win_buffer));
+        h.autocmd_named(h.event_winclosed, name.as_ptr(), load(window, h.win_buffer));
         RECURSIVE = false;
     }
 }
@@ -3336,7 +3335,7 @@ unsafe fn trigger_tabclosedpre(h: &WindowHost, tab: *mut c_void) {
         RECURSIVE = true;
         *(h.split_lock)() += 1;
         *(h.close_lock)() += 1;
-        (h.autocmd_null)(h.event_tabclosedpre);
+        h.autocmd_null(h.event_tabclosedpre);
         *(h.split_lock)() -= 1;
         *(h.close_lock)() -= 1;
         RECURSIVE = false;
@@ -3381,7 +3380,7 @@ unsafe fn may_open_tabpage(h: &WindowHost) -> i32 {
         let status =
             i32::from(!win_new_tabpage(h, number, ptr::null(), true, ptr::null_mut()).is_null());
         if status != 0 {
-            (h.autocmd)(h.event_tabnewentered);
+            h.autocmd(h.event_tabnewentered);
         }
         status
     }
@@ -3465,10 +3464,10 @@ unsafe fn close_last_window_tabpage(
             close_other_tab(h, window, free_buffer, previous, false);
         }
         entering_window(h, *h.current_win);
-        (h.autocmd)(h.event_winenter);
-        (h.autocmd)(h.event_tabenter);
+        h.autocmd(h.event_winenter);
+        h.autocmd(h.event_tabenter);
         if old_buffer != *h.current_buf {
-            (h.autocmd)(h.event_bufenter);
+            h.autocmd(h.event_bufenter);
         }
         true
     }
@@ -3495,7 +3494,7 @@ unsafe fn win_fix_current_dir(h: &WindowHost) {
             dynamic.resize(h.path_size, 0);
             dynamic.as_mut_ptr()
         };
-        if (h.dirname)(cwd, h.path_size) != 1 {
+        if h.dirname(cwd, h.path_size) != 1 {
             *cwd = 0;
         }
         if !new_dir.is_null() {
@@ -3508,7 +3507,7 @@ unsafe fn win_fix_current_dir(h: &WindowHost) {
                 let scope = i32::from(load::<*mut u8>(*h.current_win, h.win_localdir).is_null());
                 (h.dirchanged)(new_dir, scope, true);
             }
-            if (h.chdir)(new_dir) == 0 && *h.acd == 0 && differs {
+            if h.chdir(new_dir) == 0 && *h.acd == 0 && differs {
                 let scope = i32::from(load::<*mut u8>(*h.current_win, h.win_localdir).is_null());
                 (h.dirchanged)(new_dir, scope, false);
             }
@@ -3519,7 +3518,7 @@ unsafe fn win_fix_current_dir(h: &WindowHost) {
             if *h.acd == 0 && differs {
                 (h.dirchanged)(*h.global_dir, 2, true);
             }
-            if (h.chdir)(*h.global_dir) == 0 && *h.acd == 0 && differs {
+            if h.chdir(*h.global_dir) == 0 && *h.acd == 0 && differs {
                 (h.dirchanged)(*h.global_dir, 2, false);
             }
             ((*h.values).free)((*h.global_dir).cast());
@@ -3683,7 +3682,7 @@ unsafe fn win_alloc(h: &WindowHost, after: *mut c_void, hidden: bool) -> *mut c_
         }
         *field::<i32>(window, h.win_fraction) = 0;
         *field::<i32>(window, h.win_prev_fraction_row) = -1;
-        (h.init_folds)(window);
+        h.init_folds(window);
         (h.block)(false);
         *field::<i32>(window, h.win_next_match_id) = 1000;
         window
@@ -3703,7 +3702,7 @@ unsafe fn win_alloc_firstwin(h: &WindowHost, old: *mut c_void) -> i32 {
     unsafe {
         *h.current_win = win_alloc(h, ptr::null_mut(), false);
         if old.is_null() {
-            *h.current_buf = (h.new_buffer)();
+            *h.current_buf = h.new_buffer();
             if (*h.current_buf).is_null() {
                 return 0;
             }
@@ -3742,12 +3741,12 @@ export!(reovim_win_alloc_first,win_alloc_first,()->());
 unsafe fn win_free(h: &WindowHost, window: *mut c_void, tab: *mut c_void) {
     unsafe {
         (h.unregister_window)(window);
-        (h.clear_folds)(window);
+        h.clear_folds(window);
         (h.unlink_alist)(load(window, h.win_alist));
         (h.block)(true);
         (h.destroy_namespace_set)(window);
         for offset in [h.win_onebuf_options, h.win_allbuf_options] {
-            (h.clear_options)(field::<u8>(window, offset).cast());
+            h.clear_options(field::<u8>(window, offset).cast());
         }
         for offset in [h.win_multispace, h.win_leadmultispace] {
             ((*h.values).free)(load(window, offset));
@@ -3783,7 +3782,7 @@ unsafe fn win_free(h: &WindowHost, window: *mut c_void, tab: *mut c_void) {
             (h.win_statuscol_click, h.win_statuscol_click_size),
         ] {
             let pointer = load::<*mut c_void>(window, items);
-            (h.clear_click)(pointer, load(window, size));
+            h.clear_click(pointer, load(window, size));
             ((*h.values).free)(pointer);
         }
         let mut buffer = *h.first_buffer;
@@ -3807,8 +3806,8 @@ unsafe fn win_free(h: &WindowHost, window: *mut c_void, tab: *mut c_void) {
                 *field::<*mut c_void>(matched, h.info_window) = ptr::null_mut();
                 let style = load::<i32>(field::<u8>(window, h.win_config).cast(), h.config_style);
                 if style == h.minimal_style && load::<bool>(matched, h.info_optset) {
-                    (h.clear_options)(field::<u8>(matched, h.info_options).cast());
-                    (h.delete_folds)(buffer, field::<u8>(matched, h.info_folds).cast());
+                    h.clear_options(field::<u8>(matched, h.info_options).cast());
+                    h.delete_folds(buffer, field::<u8>(matched, h.info_folds).cast());
                     *field::<bool>(matched, h.info_optset) = false;
                 }
                 if null_index < load::<usize>(buffer, h.buffer_infos_size) {
@@ -3832,7 +3831,7 @@ unsafe fn win_free(h: &WindowHost, window: *mut c_void, tab: *mut c_void) {
             (h.clear_virttext)(config.add(offset).cast());
         }
         (h.clear_matches)(window);
-        (h.free_jumps)(window);
+        h.free_jumps(window);
         (h.free_quickfix)(window);
         ((*h.values).free)(load(window, h.win_colorcolumns));
         win_free_grid(h, window, false);
@@ -3862,19 +3861,19 @@ unsafe fn win_enter_ext(h: &WindowHost, wp: *mut c_void, flags: i32) {
         }
         if !invalid && flags & h.leave_autocmd != 0 {
             if load::<*mut c_void>(wp, h.win_buffer) != *h.current_buf {
-                (h.autocmd)(h.event_bufleave);
+                h.autocmd(h.event_bufleave);
                 other_buffer = true;
                 if !tabpage_win_valid(h, *h.current_tab, wp) {
                     return;
                 }
             }
-            (h.autocmd)(h.event_winleave);
+            h.autocmd(h.event_winleave);
             if !tabpage_win_valid(h, *h.current_tab, wp) || (h.script_aborting)() {
                 return;
             }
         }
         if flags & h.enter_undo != 0 && load::<*mut c_void>(wp, h.win_buffer) != *h.current_buf {
-            (h.sync_undo)();
+            h.sync_undo();
         }
         if **h.split_keep == b'c' && !invalid {
             crate::cursor::viewport::scroll::reovim_update_topline(
@@ -3884,7 +3883,7 @@ unsafe fn win_enter_ext(h: &WindowHost, wp: *mut c_void, flags: i32) {
         }
         let buffer = load::<*mut c_void>(wp, h.win_buffer);
         if buffer != *h.current_buf {
-            (h.copy_buffer_options)(buffer);
+            h.copy_buffer_options(buffer);
         }
         if !invalid {
             *h.prev_win = *h.current_win;
@@ -3899,17 +3898,17 @@ unsafe fn win_enter_ext(h: &WindowHost, wp: *mut c_void, flags: i32) {
         if **h.split_keep == b'c' {
             crate::cursor::viewport::reovim_changed_line_abv_curs((*h.mouse).viewport);
         } else {
-            win_fix_cursor(h, (h.real_state)() & h.normal_modes != 0);
+            win_fix_cursor(h, h.real_state() & h.normal_modes != 0);
         }
         win_fix_current_dir(h);
         entering_window(h, *h.current_win);
         if flags & h.enter_new != 0 {
-            (h.autocmd)(h.event_winnew);
+            h.autocmd(h.event_winnew);
         }
         if flags & h.enter_autocmd != 0 {
-            (h.autocmd)(h.event_winenter);
+            h.autocmd(h.event_winenter);
             if other_buffer {
-                (h.autocmd)(h.event_bufenter);
+                h.autocmd(h.event_bufenter);
             }
         }
         maketitle(h);
@@ -3944,7 +3943,7 @@ unsafe fn win_enter_ext(h: &WindowHost, wp: *mut c_void, flags: i32) {
             win_setwidth_win(h, *h.wanted_width as i32, current);
         }
         crate::cursor::mouse::reovim_setmouse(h.mouse);
-        (h.autochdir)();
+        h.autochdir();
     }
 }
 export!(reovim_win_enter_ext,win_enter_ext,(wp:*mut c_void,flags:i32)->());
@@ -3959,7 +3958,7 @@ unsafe fn win_new_tabpage(
     unsafe {
         let old = *h.current_tab;
         if enter && *h.cmdwin_type != 0 {
-            (h.cmdwin_error)();
+            h.cmdwin_error();
             return ptr::null_mut();
         }
         if window_layout_locked(h, h.command_tabnew) {
@@ -4019,10 +4018,10 @@ unsafe fn win_new_tabpage(
             tabpage_check_windows(h, old);
             *h.lastused_tab = old;
             entering_window(h, *h.current_win);
-            (h.autocmd)(h.event_winnew);
-            (h.autocmd)(h.event_winenter);
-            (h.autocmd_named)(h.event_tabnew, filename, *h.current_buf);
-            (h.autocmd)(h.event_tabenter);
+            h.autocmd(h.event_winnew);
+            h.autocmd(h.event_winenter);
+            h.autocmd_named(h.event_tabnew, filename, *h.current_buf);
+            h.autocmd(h.event_tabenter);
         } else {
             unuse_tabpage(h, *h.current_tab);
             use_tabpage(h, old);
@@ -4034,8 +4033,8 @@ unsafe fn win_new_tabpage(
             let result =
                 switch_win_noblock(h, switch.as_mut_ptr(), load(tab, h.tab_current), tab, true);
             debug_assert_eq!(result, 1);
-            (h.autocmd)(h.event_winnew);
-            (h.autocmd_named)(h.event_tabnew, filename, *h.current_buf);
+            h.autocmd(h.event_winnew);
+            h.autocmd_named(h.event_tabnew, filename, *h.current_buf);
             restore_win_noblock(h, switch.as_mut_ptr(), true);
         }
         tab
@@ -4048,7 +4047,7 @@ unsafe fn close_others(h: &WindowHost, message: i32, force: i32) {
         let old = *h.current_win;
         if load::<bool>(old, h.win_floating) {
             if message != 0 && !*h.autocmd_busy {
-                (h.close_others_message)(0);
+                h.close_others_message(0);
             }
             return;
         }
@@ -4056,7 +4055,7 @@ unsafe fn close_others(h: &WindowHost, message: i32, force: i32) {
             && !load::<bool>(*h.last_win, h.win_floating)
         {
             if message != 0 && !*h.autocmd_busy {
-                (h.close_others_message)(1);
+                h.close_others_message(1);
             }
             return;
         }
@@ -4105,13 +4104,13 @@ unsafe fn close_others(h: &WindowHost, message: i32, force: i32) {
             win_close(
                 h,
                 window,
-                !(h.buffer_hide)(buffer) && !(h.buffer_changed)(buffer),
+                !h.buffer_hide(buffer) && !(h.buffer_changed)(buffer),
                 false,
             );
             window = next;
         }
         if message != 0 && *h.first_win != *h.last_win {
-            (h.close_others_message)(2);
+            h.close_others_message(2);
         }
     }
 }
@@ -4134,7 +4133,7 @@ unsafe fn command_height(h: &WindowHost) {
         }
         while *h.command_height > i64::from(old) && *(h.command_frame)() {
             if frame.is_null() {
-                (h.error)(5, ptr::null());
+                h.error(5, ptr::null());
                 *h.command_height.cast_mut() = i64::from(old);
                 break;
             }
@@ -4192,7 +4191,7 @@ export!(reovim_win_alloc_aucmd_win,win_alloc_aucmd_win,(index:i32)->());
 
 unsafe fn ui_ext_win_viewport(h: &WindowHost, window: *mut c_void) {
     unsafe {
-        if (window != *h.current_win && !(h.multigrid)())
+        if (window != *h.current_win && !h.multigrid())
             || !load::<bool>(window, h.win_viewport_invalid)
             || load::<i32>(window, h.win_redraw_type) != 0
         {
@@ -4360,7 +4359,7 @@ unsafe fn may_trigger_win_scrolled_resized(h: &WindowHost) {
                 } else {
                     *h.current_buf
                 };
-                (h.autocmd_named)(h.event_winresized, resize_name.as_ptr(), buffer);
+                h.autocmd_named(h.event_winresized, resize_name.as_ptr(), buffer);
             }
             (h.restore_event)(event, save.as_mut_ptr().cast());
         }
@@ -4375,7 +4374,7 @@ unsafe fn may_trigger_win_scrolled_resized(h: &WindowHost) {
             } else {
                 *h.current_buf
             };
-            (h.autocmd_named)(h.event_winscrolled, scroll_name.as_ptr(), buffer);
+            h.autocmd_named(h.event_winscrolled, scroll_name.as_ptr(), buffer);
             (h.restore_event)(event, save.as_mut_ptr().cast());
         }
         RECURSIVE = false;
@@ -4402,7 +4401,7 @@ unsafe fn win_set_buf(
             if !(*switch.as_ptr()).same {
                 *h.acd.cast_mut() = 0;
             }
-            (h.goto_buffer)(load(buffer, h.buf_number));
+            h.goto_buffer(load(buffer, h.buf_number));
             if !(*switch.as_ptr()).same {
                 *h.acd.cast_mut() = saved_acd;
             }
@@ -4471,7 +4470,7 @@ unsafe fn win_close_othertab(
             return false;
         }
         if (h.aucmd)(window) {
-            (h.close_error)(1);
+            h.close_error(1);
             return false;
         }
         let result = 'close: {
@@ -4482,7 +4481,7 @@ unsafe fn win_close_othertab(
                         if !win_close_othertab(
                             h,
                             last,
-                            i32::from(!(h.buffer_hide)(load(last, h.win_buffer))),
+                            i32::from(!h.buffer_hide(load(last, h.win_buffer))),
                             tab,
                             true,
                         ) {
@@ -4493,7 +4492,7 @@ unsafe fn win_close_othertab(
                         return false;
                     }
                 } else {
-                    (h.close_error)(3);
+                    h.close_error(3);
                     break 'close false;
                 }
             }
@@ -4528,7 +4527,7 @@ unsafe fn win_close_othertab(
                 break 'close false;
             }
             if load::<bool>(load(tab, h.tab_last), h.win_floating) && one_window(h, window, tab) {
-                (h.close_error)(3);
+                h.close_error(3);
                 break 'close false;
             }
             let mut freed_index = 0;
@@ -4543,7 +4542,7 @@ unsafe fn win_close_othertab(
                         previous = load(previous, h.tab_next);
                     }
                     if previous.is_null() {
-                        (h.close_error)(4);
+                        h.close_error(4);
                         return false;
                     }
                     *field::<*mut c_void>(previous, h.tab_next) = load(tab, h.tab_next);
@@ -4554,11 +4553,11 @@ unsafe fn win_close_othertab(
                 }
             }
             let grid = field::<c_void>(window, h.win_grid);
-            if (h.multigrid)() {
+            if h.multigrid() {
                 (h.close_grid)(load(grid, h.screen_handle));
             }
             if load::<bool>(window, h.win_floating) {
-                (h.remove_grid)(grid);
+                h.remove_grid(grid);
             }
             (h.set_buffer_ref)(
                 (&mut reference as *mut BufferRef).cast(),
@@ -4585,7 +4584,7 @@ unsafe fn win_close_othertab(
                     } else {
                         *h.current_buf
                     };
-                    (h.autocmd_named)(h.event_tabclosed, name.as_ptr(), buffer);
+                    h.autocmd_named(h.event_tabclosed, name.as_ptr(), buffer);
                 }
             }
             true
@@ -4613,7 +4612,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
                 && load::<*mut c_void>(*h.first_tab, h.tab_next).is_null()
         };
         if last_window(window) {
-            (h.close_error)(0);
+            h.close_error(0);
             return 0;
         }
         if !floating && window_layout_locked(h, h.command_close) {
@@ -4626,18 +4625,18 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
             return 0;
         }
         if (h.aucmd)(window) {
-            (h.close_error)(1);
+            h.close_error(1);
             return 0;
         }
         if load::<bool>(*h.last_win, h.win_floating) && one_window(h, window, ptr::null_mut()) {
             if (h.aucmd)(*h.last_win) {
-                (h.close_error)(2);
+                h.close_error(2);
                 return 0;
             }
             if force || can_close_floating_windows(h, ptr::null_mut()) {
                 while load::<bool>(*h.last_win, h.win_floating) {
                     let last = *h.last_win;
-                    if win_close(h, last, !(h.buffer_hide)(load(last, h.win_buffer)), true) == 0 {
+                    if win_close(h, last, !h.buffer_hide(load(last, h.win_buffer)), true) == 0 {
                         return 0;
                     }
                 }
@@ -4645,11 +4644,11 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
                     return 0;
                 }
                 if last_window(window) {
-                    (h.close_error)(0);
+                    h.close_error(0);
                     return 0;
                 }
             } else {
-                (h.close_error)(3);
+                h.close_error(3);
                 return 0;
             }
         }
@@ -4660,7 +4659,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
         if !help {
             clear_snapshot(h, *h.current_tab, h.snapshot_help);
         }
-        let quickfix = (h.buffer_type)(load(window, h.win_buffer), false);
+        let quickfix = h.buffer_type(load(window, h.win_buffer), false);
         if !quickfix {
             clear_snapshot(h, *h.current_tab, h.snapshot_quickfix);
         }
@@ -4683,7 +4682,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
                     return 0;
                 }
                 *field::<bool>(window, h.win_locked) = true;
-                (h.autocmd)(h.event_bufleave);
+                h.autocmd(h.event_bufleave);
                 if !tabpage_win_valid(h, *h.current_tab, window) {
                     return 0;
                 }
@@ -4693,7 +4692,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
                 }
             }
             *field::<bool>(window, h.win_locked) = true;
-            (h.autocmd)(h.event_winleave);
+            h.autocmd(h.event_winleave);
             if !tabpage_win_valid(h, *h.current_tab, window) {
                 return 0;
             }
@@ -4722,7 +4721,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
             if load::<*mut c_void>(*h.current_win, h.win_buffer).is_null() {
                 *field::<*mut c_void>(*h.current_win, h.win_buffer) = *h.current_buf;
             }
-            (h.exit_editor)();
+            h.exit_editor();
         }
         if *h.current_tab != previous_tab
             && win_valid_any_tab(h, window)
@@ -4739,7 +4738,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
                 || load::<bool>(*h.last_win, h.win_floating))
         {
             if !load::<*mut c_void>(*h.first_tab, h.tab_next).is_null() {
-                (h.close_error)(3);
+                h.close_error(3);
             }
             win_unclose_buffer(h, window, reference.as_mut_ptr(), decremented);
             return 0;
@@ -4750,11 +4749,11 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
         *(h.split_lock)() += 1;
         let was_floating = load::<bool>(window, h.win_floating);
         let grid = field::<c_void>(window, h.win_grid);
-        if (h.multigrid)() {
+        if h.multigrid() {
             (h.close_grid)(load(grid, h.screen_handle));
         }
         if was_floating {
-            (h.remove_grid)(grid);
+            h.remove_grid(grid);
             if load::<bool>(window, h.win_external) {
                 let mut tab = *h.first_tab;
                 while !tab.is_null() {
@@ -4788,7 +4787,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
         if window == *h.current_win {
             *h.current_win = alternate;
             if load::<i32>(alternate, h.win_preview) != 0
-                || (h.buffer_type)(load(alternate, h.win_buffer), false)
+                || h.buffer_type(load(alternate, h.win_buffer), false)
             {
                 loop {
                     let next = load::<*mut c_void>(alternate, h.win_next);
@@ -4797,7 +4796,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
                         break;
                     }
                     if load::<i32>(alternate, h.win_preview) == 0
-                        && !(h.buffer_type)(load(alternate, h.win_buffer), false)
+                        && !h.buffer_type(load(alternate, h.win_buffer), false)
                         && !(load::<bool>(alternate, h.win_floating)
                             && (load::<bool>(alternate, h.win_hide)
                                 || !load::<bool>(alternate, h.win_focusable)))
@@ -4841,7 +4840,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
                 h.enter_invalid | h.enter_autocmd | h.leave_autocmd,
             );
             if other_buffer {
-                (h.autocmd)(h.event_bufenter);
+                h.autocmd(h.event_bufenter);
             }
         }
         if *h.first_win == *h.last_win
@@ -4849,7 +4848,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
             && load::<i32>(*h.current_buf, h.buffer_split_lock) != 0
             && !load::<*mut c_void>(*h.first_tab, h.tab_next).is_null()
         {
-            (h.autocmd)(h.event_tableave);
+            h.autocmd(h.event_tableave);
         }
         *(h.split_lock)() -= 1;
         if help || quickfix {
@@ -4871,7 +4870,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
                 current = load(current, h.win_next);
             }
             if count == 1 {
-                (h.command)(c"diffoff!".as_ptr().cast());
+                h.command(c"diffoff!".as_ptr().cast());
             }
         }
         *field::<bool>(*h.current_win, h.win_pos_changed) = true;
@@ -4888,7 +4887,7 @@ unsafe fn ui_ext_win_position(h: &WindowHost, window: *mut c_void, validate: boo
         *field::<bool>(window, h.win_pos_changed) = false;
         let allocated = field::<c_void>(window, h.win_grid);
         if !load::<bool>(window, h.win_floating) {
-            if (h.multigrid)() {
+            if h.multigrid() {
                 *field::<i32>(allocated, h.grid_comp_col) = load(window, h.win_col);
                 *field::<i32>(allocated, h.grid_comp_row) = load(window, h.win_row);
             }
@@ -4926,7 +4925,7 @@ unsafe fn ui_ext_win_position(h: &WindowHost, window: *mut c_void, validate: boo
                 }
                 let (mut row_off, mut col_off) = (0, 0);
                 (h.alloc_window_grid)(anchor);
-                grid = (h.adjust_grid)(
+                grid = h.adjust_grid(
                     field::<c_void>(anchor, h.win_gridview),
                     &mut row_off,
                     &mut col_off,
@@ -4959,9 +4958,9 @@ unsafe fn ui_ext_win_position(h: &WindowHost, window: *mut c_void, validate: boo
         let resort = index != 0 && previous_zindex != zindex;
         *field::<i32>(allocated, h.grid_zindex) = zindex;
         if resort {
-            (h.adjust_layers)(index, previous_zindex < zindex);
+            h.adjust_layers(index, previous_zindex < zindex);
         }
-        let valid = load::<i32>(window, h.win_redraw_type) == 0 || (h.multigrid)();
+        let valid = load::<i32>(window, h.win_redraw_type) == 0 || h.multigrid();
         if !valid && !validate {
             *field::<bool>(window, h.win_pos_changed) = true;
             return;
@@ -4988,11 +4987,11 @@ unsafe fn ui_ext_win_position(h: &WindowHost, window: *mut c_void, validate: boo
         *field::<i32>(window, h.win_row) = comp_row;
         *field::<i32>(window, h.win_col) = comp_col;
         if !load::<bool>(config, h.config_hide) {
-            (h.put_grid)(allocated, comp_row, comp_col, height, width, valid);
-            if (h.multigrid)() {
+            h.put_grid(allocated, comp_row, comp_col, height, width, valid);
+            if h.multigrid() {
                 (h.send_float_position)(window, config, grid, row, col);
             }
-            (h.check_cursor_grid)(load(allocated, h.screen_handle));
+            h.check_cursor_grid(load(allocated, h.screen_handle));
             *field::<bool>(allocated, h.screen_mouse) =
                 load(field::<c_void>(window, h.win_config), h.config_mouse);
             if !valid {
@@ -5000,10 +4999,10 @@ unsafe fn ui_ext_win_position(h: &WindowHost, window: *mut c_void, validate: boo
                 (h.redraw_level)(window, h.update_invalid);
             }
         } else {
-            if (h.multigrid)() {
+            if h.multigrid() {
                 (h.hide_grid)(load(allocated, h.screen_handle));
             }
-            (h.remove_grid)(allocated);
+            h.remove_grid(allocated);
         }
     }
 }
@@ -5049,13 +5048,13 @@ unsafe fn win_new_float(
             let bar = load::<*mut u8>(window, h.win_localbar);
             if !bar.is_null() && load::<i32>(config, h.config_height) == 1 {
                 if bar != h.empty_option {
-                    (h.free_string_option)(bar);
+                    h.free_string_option(bar);
                 }
                 *field::<*mut u8>(window, h.win_localbar) = h.empty_option;
             }
             let status = load::<*mut u8>(window, h.win_statusline);
             if !status.is_null() && status != h.empty_option {
-                (h.free_string_option)(status);
+                h.free_string_option(status);
                 *field::<*mut u8>(window, h.win_statusline) = h.empty_option;
             }
         } else {
@@ -5151,7 +5150,7 @@ unsafe fn win_split_ins(
             && load::<i32>(old, h.win_status_height) == 0
         {
             if i64::from(load::<i32>(old, h.win_height)) <= *h.min_height {
-                (h.error)(5, ptr::null());
+                h.error(5, ptr::null());
                 return ptr::null_mut();
             }
             need_status = 1;
@@ -5230,7 +5229,7 @@ unsafe fn win_split_ins(
         };
         needed += min_extent;
         if available < needed {
-            (h.error)(5, ptr::null());
+            h.error(5, ptr::null());
             return ptr::null_mut();
         }
         if !vertical {
@@ -5318,8 +5317,8 @@ unsafe fn win_split_ins(
             win_init(h, window, *h.current_win, flags);
         } else if load::<bool>(window, h.win_floating) {
             let grid = field::<c_void>(window, h.win_grid);
-            (h.remove_grid)(grid);
-            if (h.multigrid)() {
+            h.remove_grid(grid);
+            if h.multigrid() {
                 *field::<bool>(window, h.win_pos_changed) = true;
             } else {
                 (h.hide_grid)(load(grid, h.screen_handle));
@@ -5574,7 +5573,7 @@ export!(reovim_win_split_ins,win_split_ins,(size:i32,flags:i32,new:*mut c_void,d
 // Window selection, splitting, binding reset and failure rollback stay in Rust.
 unsafe fn window_goto_file(h: &WindowHost, command: i32, count: i32) {
     unsafe {
-        if (h.text_or_buffer_locked)() {
+        if h.text_or_buffer_locked() {
             return;
         }
         let mut line = -1;
@@ -5584,12 +5583,12 @@ unsafe fn window_goto_file(h: &WindowHost, command: i32, count: i32) {
         }
         let old_tab = *h.current_tab;
         let old_window = *h.current_win;
-        (h.set_jumpmark)();
+        h.set_jumpmark();
         let mut window = ptr::null_mut();
         if *h.switchbuf_flags & (h.switchbuf_useopen | h.switchbuf_usetab) != 0
             && *h.tab_modifier == 0
         {
-            window = swbuf_goto_win_with_buf(h, (h.find_filename_buffer)(filename));
+            window = swbuf_goto_win_with_buf(h, h.find_filename_buffer(filename));
         }
         if window.is_null() && win_split(h, 0, 0) != 0 {
             *field::<i32>(*h.current_win, h.win_scrollbind) = 0;
@@ -5604,7 +5603,7 @@ unsafe fn window_goto_file(h: &WindowHost, command: i32, count: i32) {
         if !window.is_null() && command == i32::from(b'F') && line >= 0 {
             (*field::<crate::value::mbyte::Position>(*h.current_win, h.win_cursor)).line = line;
             crate::cursor::reovim_check_cursor_lnum(*h.current_win, (*(*h.mouse).viewport).cursor);
-            (h.begin_start_line)();
+            h.begin_start_line();
         }
         ((*h.values).free)(filename.cast());
     }
@@ -5682,14 +5681,14 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
                 | 103
         ) && *h.cmdwin_type != 0
         {
-            (h.cmdwin_error)();
+            h.cmdwin_error();
             return;
         }
         let mut buffer = [0u8; 40];
         match command {
             115 | 118 | 110 => {
                 (h.reset_visual)();
-                if command == 110 || (h.buffer_type)(*h.current_buf, false) {
+                if command == 110 || h.buffer_type(*h.current_buf, false) {
                     let decimal = WindowDecimal::new(i64::from(count));
                     let prefix = if count != 0 { decimal.digits() } else { &[] };
                     buffer[..prefix.len()].copy_from_slice(prefix);
@@ -5699,7 +5698,7 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
                         b"new\0".as_slice()
                     };
                     buffer[prefix.len()..prefix.len() + suffix.len()].copy_from_slice(suffix);
-                    (h.command)(buffer.as_ptr());
+                    h.command(buffer.as_ptr());
                 } else {
                     win_split(h, count, if command == 118 { h.split_vertical } else { 0 });
                 }
@@ -5711,10 +5710,10 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
                 } else {
                     count
                 };
-                if (h.find_buffer)(number).is_null() {
-                    (h.window_command_error)(i32::from(count != 0), count);
-                } else if !(h.current_buffer_locked)() && win_split(h, 0, 0) != 0 {
-                    (h.edit_alternate)(if count == 0 {
+                if h.find_buffer(number).is_null() {
+                    h.window_command_error(i32::from(count != 0), count);
+                } else if !h.current_buffer_locked() && win_split(h, 0, 0) != 0 {
+                    h.edit_alternate(if count == 0 {
                         load(*h.current_win, h.win_alt_fnum)
                     } else {
                         count
@@ -5737,11 +5736,11 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
                     buffer.len(),
                     i64::from(count),
                 );
-                (h.command)(buffer.as_ptr());
+                h.command(buffer.as_ptr());
             }
             122 => {
                 (h.reset_visual)();
-                (h.command)(c"pclose".as_ptr().cast());
+                h.command(c"pclose".as_ptr().cast());
             }
             80 => {
                 let mut window = first(h, *h.current_tab);
@@ -5749,7 +5748,7 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
                     window = load(window, h.win_next);
                 }
                 if window.is_null() {
-                    (h.window_command_error)(2, 0);
+                    h.window_command_error(2, 0);
                 } else {
                     win_goto(h, window);
                 }
@@ -5810,7 +5809,7 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
             104 | 108 => win_goto_hor(h, command == 104, count_one),
             84 => {
                 if one_window(h, *h.current_win, ptr::null_mut()) {
-                    (h.close_others_message)(1);
+                    h.close_others_message(1);
                 } else {
                     let old = *h.current_tab;
                     let window = *h.current_win;
@@ -5824,7 +5823,7 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
                         }
                         if valid_tabpage(h, new) {
                             goto_tabpage_tp(h, new, true, true);
-                            (h.autocmd)(h.event_tabnewentered);
+                            h.autocmd(h.event_tabnewentered);
                         }
                     }
                 }
@@ -5913,25 +5912,25 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
                     0
                 };
                 *h.postponed_split = if count != 0 { count } else { -1 };
-                (h.identify)(29, 0);
+                h.identify(29, 0);
                 *h.postponed_split = 0;
             }
             102 | 70 => window_goto_file(h, command, count_one),
             105 | 100 => {
                 let mut identifier = ptr::null_mut();
-                let len = (h.find_identifier)(&mut identifier);
+                let len = h.find_identifier(&mut identifier);
                 if len == 0 {
                     return;
                 }
                 let copy = ((*h.values).malloc)(len + 1).cast::<u8>();
                 ptr::copy_nonoverlapping(identifier, copy, len);
                 *copy.add(len) = 0;
-                (h.find_path_pattern)(copy, len, count == 0, command == 105, count_one);
+                h.find_path_pattern(copy, len, count == 0, command == 105, count_one);
                 ((*h.values).free)(copy.cast());
                 *field::<i32>(*h.current_win, h.win_set_curswant) = 1;
             }
             13 => {
-                if (h.buffer_type)(*h.current_buf, false) {
+                if h.buffer_type(*h.current_buf, false) {
                     (h.view_quickfix)();
                 }
             }
@@ -5939,12 +5938,12 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
                 *h.no_mapping += 1;
                 *h.allow_keys += 1;
                 if extra == 0 {
-                    extra = (h.read_key)();
+                    extra = h.read_key();
                 }
                 extra = (h.langmap_key)(extra);
                 *h.no_mapping -= 1;
                 *h.allow_keys -= 1;
-                (h.show_command_key)(extra);
+                h.show_command_key(extra);
                 match extra {
                     125 | 93 | 29 => {
                         if extra == 125 {
@@ -5956,7 +5955,7 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
                             };
                         }
                         *h.postponed_split = if count != 0 { count } else { -1 };
-                        (h.identify)(i32::from(b'g'), extra);
+                        h.identify(i32::from(b'g'), extra);
                         *h.postponed_split = 0;
                     }
                     102 | 70 => {
@@ -5971,7 +5970,7 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
                         }
                     }
                     101 => {
-                        if load::<bool>(*h.current_win, h.win_floating) || !(h.multigrid)() {
+                        if load::<bool>(*h.current_win, h.win_floating) || !h.multigrid() {
                             (h.beep)();
                             return;
                         }
@@ -5986,7 +5985,7 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
                             message: ptr::null_mut(),
                         };
                         if win_new_float(h, *h.current_win, false, config, &mut error).is_null() {
-                            (h.show_api_error)((&mut error as *mut ApiError).cast());
+                            h.show_api_error((&mut error as *mut ApiError).cast());
                             (h.beep)();
                         }
                     }
