@@ -541,11 +541,7 @@ unsafe fn lines(h: &Host, s: String, crlf: bool, arena: *mut Arena) -> Array {
                     },
                 )
             };
-            for j in 0..n {
-                if *text.data.add(j) == 0 {
-                    *text.data.add(j) = b'\n';
-                }
-            }
+            crate::text::reovim_text_memsub(text.data, 0, b'\n' as _, n);
             out.items.add(out.size).write(Object {
                 kind: 4,
                 data: ApiData { string: text },
