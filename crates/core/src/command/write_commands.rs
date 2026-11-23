@@ -87,8 +87,7 @@ unsafe fn free(p: *mut u8, h: &WriteHost) {
 }
 /// # Safety
 /// Host globals and callbacks must retain Native lifetimes across error reporting.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_write_secure(host: *const WriteHost) -> bool {
+pub(crate) unsafe extern "C-unwind" fn reovim_write_secure(host: *const WriteHost) -> bool {
     unsafe {
         let h = &*host;
         if *h.secure != 0 {
@@ -105,8 +104,7 @@ pub unsafe extern "C-unwind" fn reovim_write_secure(host: *const WriteHost) -> b
 }
 /// # Safety
 /// Name is a terminated Native path, borrowed by the filesystem and message services.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_write_writable(
+pub(crate) unsafe extern "C-unwind" fn reovim_write_writable(
     name: *const u8,
     host: *const WriteHost,
 ) -> i32 {
@@ -122,8 +120,7 @@ pub unsafe extern "C-unwind" fn reovim_write_writable(
 }
 /// # Safety
 /// Host refers to live writing options and error services.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_write_disabled(host: *const WriteHost) -> bool {
+pub(crate) unsafe extern "C-unwind" fn reovim_write_disabled(host: *const WriteHost) -> bool {
     unsafe {
         let h = &*host;
         if *(*h.buffers).write != 0 {
@@ -135,8 +132,7 @@ pub unsafe extern "C-unwind" fn reovim_write_disabled(host: *const WriteHost) ->
 }
 /// # Safety
 /// Name is owned by the Native allocator and consumed exactly once.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_write_deleted(name: *mut u8, host: *const WriteHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_write_deleted(name: *mut u8, host: *const WriteHost) {
     unsafe {
         let h = &*host;
         write_error(
@@ -154,8 +150,7 @@ pub unsafe extern "C-unwind" fn reovim_write_deleted(name: *mut u8, host: *const
 }
 /// # Safety
 /// Exarg and name are valid for the synchronous filesystem callback.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_write_mkdir(
+pub(crate) unsafe extern "C-unwind" fn reovim_write_mkdir(
     e: *mut Exarg,
     name: *mut u8,
     host: *const WriteHost,
@@ -167,8 +162,7 @@ pub unsafe extern "C-unwind" fn reovim_write_mkdir(
 }
 /// # Safety
 /// Buffer fields are re-read after Native services that may reenter the editor.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_update(e: *mut Exarg, host: *const WriteHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_update(e: *mut Exarg, host: *const WriteHost) {
     unsafe {
         let h = &*host;
         let undo = (*crate::host_tables::storage_change()).undo;
@@ -183,8 +177,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_update(e: *mut Exarg, host: *const Wri
 }
 /// # Safety
 /// Exarg is mutable and all line counts come from the live current buffer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_write(e: *mut Exarg, host: *const WriteHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_write(e: *mut Exarg, host: *const WriteHost) {
     unsafe {
         let h = &*host;
         if (*e).cmdidx == id(h, 1) {
@@ -207,8 +200,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_write(e: *mut Exarg, host: *const Writ
 }
 /// # Safety
 /// Command has a second character, as required by the Native command table.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_wnext(e: *mut Exarg, host: *const WriteHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_wnext(e: *mut Exarg, host: *const WriteHost) {
     unsafe {
         let h = &*host;
         let index = *slot::<i32>(win(h), 4, h);
@@ -228,8 +220,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_wnext(e: *mut Exarg, host: *const Writ
 }
 /// # Safety
 /// Name and buffer ownership follow Native setfname/autocommand reentry contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_write_rename(name: *mut u8, host: *const WriteHost) -> i32 {
+pub(crate) unsafe extern "C-unwind" fn reovim_write_rename(
+    name: *mut u8,
+    host: *const WriteHost,
+) -> i32 {
     unsafe {
         let h = &*host;
         let original = buf(h);
@@ -268,8 +262,7 @@ pub unsafe extern "C-unwind" fn reovim_write_rename(name: *mut u8, host: *const 
 }
 /// # Safety
 /// Exarg strings and live current buffer fields retain Native command lifetimes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_file(e: *mut Exarg, host: *const WriteHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_file(e: *mut Exarg, host: *const WriteHost) {
     unsafe {
         let h = &*host;
         if (*e).addr_count > 0 && (*(*e).arg != 0 || (*e).line2 > 0 || (*e).addr_count > 1) {
@@ -289,8 +282,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_file(e: *mut Exarg, host: *const Write
 }
 /// # Safety
 /// Expanded filenames are owned by the Native allocator and editor callbacks may replace buffer/window.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_write_getfile(
+pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
     number: i32,
     mut full: *mut u8,
     mut short: *mut u8,

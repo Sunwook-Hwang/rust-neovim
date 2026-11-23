@@ -131,8 +131,7 @@ unsafe fn sort_error(kind: i32, text: *const u8) {
 }
 /// # Safety
 /// Records contain the key variant selected by Native sort flags; line buffers are allocated for the longest key plus NUL.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_sort_records_compare(
+pub(crate) unsafe extern "C-unwind" fn reovim_sort_records_compare(
     a: *const SortRecord,
     b: *const SortRecord,
     host: *const SortingHost,
@@ -200,8 +199,7 @@ pub unsafe extern "C-unwind" fn reovim_sort_records_compare(
 }
 /// # Safety
 /// Exarg range is validated; Native regex/line/undo callbacks retain the original mutation and allocation contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg, host: *const SortingHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg, host: *const SortingHost) {
     unsafe {
         let h = &*host;
         let p = &*h.printing;
@@ -473,8 +471,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg, host: *const Sorti
 }
 /// # Safety
 /// Mutable line contents permit the temporary key terminator; copies precede deletion and Native callbacks retain buffer ownership.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg, host: *const SortingHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg, host: *const SortingHost) {
     unsafe {
         let h = &*host;
         let p = &*h.printing;

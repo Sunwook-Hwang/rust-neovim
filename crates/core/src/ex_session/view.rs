@@ -53,7 +53,6 @@ unsafe fn editable_buffer(buffer: *const c_void, h: &ViewHost) -> bool {
 /// Native field offsets, window/tab objects, FILE and host services obey the
 /// original put_view lifetime/reentry contract. Writer callbacks must not
 /// invalidate live window storage. Current window/buffer slots are writable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_put_view(
     file: *mut c_void,
     window: *mut c_void,

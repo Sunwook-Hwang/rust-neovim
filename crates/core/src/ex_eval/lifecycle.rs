@@ -98,7 +98,6 @@ unsafe fn report(ex: *mut Exception, kind: i32, preserve_io: bool, h: &Lifecycle
 }
 /// # Safety
 /// Inputs and message mutation permissions follow get_exception_string's Native contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_get_exception_string(
     value: *mut c_void,
     kind: i32,
@@ -194,7 +193,6 @@ pub unsafe extern "C-unwind" fn reovim_get_exception_string(
 }
 /// # Safety
 /// Exception storage and services follow the original throw_exception contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_throw_exception(
     value: *mut c_void,
     kind: i32,
@@ -250,7 +248,6 @@ pub unsafe extern "C-unwind" fn reovim_throw_exception(
 }
 /// # Safety
 /// Exception and owned fields are valid until the original discard points.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_discard_exception(
     ex: *mut Exception,
     finished: bool,
@@ -280,7 +277,6 @@ pub unsafe extern "C-unwind" fn reovim_discard_exception(
 }
 /// # Safety
 /// Native current exception and global slots obey the original contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_discard_current_exception(host: *const LifecycleHost) {
     unsafe {
         let h = &*host;
@@ -310,7 +306,6 @@ unsafe fn throwpoint(ex: *mut Exception, h: &LifecycleHost) {
 }
 /// # Safety
 /// Exception/caught stack and Native variable setters obey the original contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_catch_exception(
     ex: *mut Exception,
     host: *const LifecycleHost,
@@ -327,7 +322,6 @@ pub unsafe extern "C-unwind" fn reovim_catch_exception(
 }
 /// # Safety
 /// Caught stack is nonempty and exception ownership follows finish_exception.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_finish_exception(
     ex: *mut Exception,
     host: *const LifecycleHost,
@@ -352,7 +346,6 @@ pub unsafe extern "C-unwind" fn reovim_finish_exception(
 }
 /// # Safety
 /// Native pending messages and conditional stack follow do_errthrow.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_do_errthrow(
     stack: *mut c_void,
     command: *const u8,
@@ -380,7 +373,6 @@ pub unsafe extern "C-unwind" fn reovim_do_errthrow(
 }
 /// # Safety
 /// Native interrupt/exception/conditional state follows do_intthrow.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_do_intthrow(
     stack: *mut c_void,
     host: *const LifecycleHost,

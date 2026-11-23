@@ -82,8 +82,7 @@ unsafe fn allocation(h: &PrintingHost) -> *const crate::allocation::AllocationHo
 }
 /// # Safety
 /// Native print services borrow the current line only for the duration of each callback.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_print_line_body(
+pub(crate) unsafe extern "C-unwind" fn reovim_print_line_body(
     line: i32,
     number: bool,
     list: bool,
@@ -111,8 +110,7 @@ pub unsafe extern "C-unwind" fn reovim_print_line_body(
 }
 /// # Safety
 /// Message globals are refreshed across Native callbacks and filtering retains early-return behavior.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_print_line(
+pub(crate) unsafe extern "C-unwind" fn reovim_print_line(
     line: i32,
     number: bool,
     list: bool,
@@ -148,8 +146,7 @@ pub unsafe extern "C-unwind" fn reovim_print_line(
 }
 /// # Safety
 /// The cursor line is temporarily writable and remains borrowed until width/tab checks return.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_align_line_length(
+pub(crate) unsafe extern "C-unwind" fn reovim_align_line_length(
     has_tab: *mut i32,
     host: *const PrintingHost,
 ) -> i32 {
@@ -178,8 +175,7 @@ pub unsafe extern "C-unwind" fn reovim_align_line_length(
 }
 /// # Safety
 /// Substitute counters and messaging services follow Native report and interrupt contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_sub_message(
+pub(crate) unsafe extern "C-unwind" fn reovim_sub_message(
     count_only: bool,
     host: *const PrintingHost,
 ) -> bool {
@@ -219,8 +215,7 @@ pub unsafe extern "C-unwind" fn reovim_sub_message(
 }
 /// # Safety
 /// Exarg and live cursor/buffer fields are refreshed after indent/undo callbacks.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_align(e: *mut Exarg, host: *const PrintingHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_align(e: *mut Exarg, host: *const PrintingHost) {
     unsafe {
         let h = &*host;
         if field::<i32>(window(h), 1, h) != 0 {
@@ -318,8 +313,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_align(e: *mut Exarg, host: *const Prin
 }
 /// # Safety
 /// Undo/append callbacks preserve borrowed source line lifetimes and refresh current cursor.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_copy(
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_copy(
     mut first: i32,
     mut last: i32,
     destination: i32,
@@ -372,8 +366,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_copy(
 }
 /// # Safety
 /// Marked-line iteration and command execution may mutate current buffer/window state.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_global_execute_one(
+pub(crate) unsafe extern "C-unwind" fn reovim_global_execute_one(
     cmd: *mut u8,
     line: i32,
     host: *const PrintingHost,
@@ -396,8 +389,10 @@ pub unsafe extern "C-unwind" fn reovim_global_execute_one(
 }
 /// # Safety
 /// Current buffer may change during global commands; line delta is reported only for the original buffer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_global_execute(cmd: *mut u8, host: *const PrintingHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(
+    cmd: *mut u8,
+    host: *const PrintingHost,
+) {
     unsafe {
         let h = &*host;
         let original = buffer(h);
@@ -442,8 +437,7 @@ pub unsafe extern "C-unwind" fn reovim_global_execute(cmd: *mut u8, host: *const
 }
 /// # Safety
 /// Preview-window globals and option services retain Native split/entry contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_tag_prepare_preview(
+pub(crate) unsafe extern "C-unwind" fn reovim_tag_prepare_preview(
     undo: bool,
     host: *const PrintingHost,
 ) -> bool {
@@ -476,8 +470,7 @@ pub unsafe extern "C-unwind" fn reovim_tag_prepare_preview(
 }
 /// # Safety
 /// Swap-command allocations and variable setter retain original borrowed lifetime contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_set_swapcommand(
+pub(crate) unsafe extern "C-unwind" fn reovim_set_swapcommand(
     command: *mut u8,
     line: i32,
     host: *const PrintingHost,
@@ -517,8 +510,7 @@ pub unsafe extern "C-unwind" fn reovim_set_swapcommand(
 }
 /// # Safety
 /// Ex ranges satisfy Native line arithmetic constraints; cursor/message state remains live.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_z(e: *mut Exarg, host: *const PrintingHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_z(e: *mut Exarg, host: *const PrintingHost) {
     unsafe {
         let h = &*host;
         let line = (*e).line2;
@@ -629,8 +621,7 @@ unsafe fn separator(h: &PrintingHost) {
 }
 /// # Safety
 /// Strings are terminated; locale and case globals are consulted for every comparison.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_sort_string_compare(
+pub(crate) unsafe extern "C-unwind" fn reovim_sort_string_compare(
     a: *const c_void,
     b: *const c_void,
     host: *const PrintingHost,
@@ -652,8 +643,7 @@ pub unsafe extern "C-unwind" fn reovim_sort_string_compare(
 
 /// # Safety
 /// Exarg ranges are validated by Native; deletion callbacks may update live buffer state.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_change(e: *mut Exarg, host: *const PrintingHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_change(e: *mut Exarg, host: *const PrintingHost) {
     unsafe {
         let h = &*host;
         let change = crate::host_tables::storage_change();
@@ -692,8 +682,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_change(e: *mut Exarg, host: *const Pri
 }
 /// # Safety
 /// Pattern, replacement and command are terminated strings; Native services borrow them synchronously.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_sub_join_lines(
+pub(crate) unsafe extern "C-unwind" fn reovim_sub_join_lines(
     e: *mut Exarg,
     pat: *mut u8,
     len: usize,

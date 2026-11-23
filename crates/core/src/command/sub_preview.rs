@@ -57,8 +57,7 @@ unsafe fn format_preview_line(out: *mut u8, size: usize, width: i32, number: i32
 }
 /// # Safety
 /// Result storage is borrowed for the synchronous preview; buffer pointers and callbacks obey Native contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_show_sub(
+pub(crate) unsafe extern "C-unwind" fn reovim_show_sub(
     e: *const Exarg,
     old: Position,
     preview_lines: *const PreviewLines,

@@ -21,7 +21,6 @@ unsafe fn length(s: *const u8) -> usize {
 }
 /// # Safety
 /// Native globals, mutable messages and ignore pointer obey cause_errthrow's contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cause_errthrow(
     message: *const u8,
     multiline: bool,
@@ -109,7 +108,6 @@ pub unsafe extern "C-unwind" fn reovim_cause_errthrow(
 }
 /// # Safety
 /// Pending throw values are nonnull exceptions; return values and diagnostics follow Native contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_report_pending(
     action: i32,
     pending: i32,
@@ -194,7 +192,6 @@ macro_rules! report_export {
     ($name:ident,$action:expr) => {
         /// # Safety
         /// Pending value and Native diagnostics services follow the original report contract.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C-unwind" fn $name(
             pending: i32,
             value: *mut c_void,

@@ -68,7 +68,6 @@ unsafe fn edit_candidate(window: *const c_void, h: &OpensHost) -> bool {
 /// # Safety
 /// Native lists/frames, option slots and field offsets are live and valid.
 /// FILE/services obey original makeopens reentry and list lifetime contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_makeopens(
     file: *mut c_void,
     directory: *const u8,

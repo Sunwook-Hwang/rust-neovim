@@ -23,19 +23,16 @@ unsafe fn field<T: Copy>(object: *const c_void, index: usize, host: &SessionHost
 }
 /// # Safety
 /// File is a live writable Native FILE stream.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_put_eol(file: *mut c_void) -> i32 {
     unsafe { i32::from(putc(10, file) >= 0) }
 }
 /// # Safety
 /// File is a live Native FILE stream; text is NUL terminated.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_put_line(file: *mut c_void, text: *const u8) -> i32 {
     unsafe { i32::from(fprintf(file, c"%s\n".as_ptr().cast(), text) >= 0) }
 }
 /// # Safety
 /// Native window fields and host offsets are valid; spaces is NUL terminated.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_put_view_curpos(
     file: *mut c_void,
     window: *const c_void,
@@ -59,7 +56,6 @@ pub unsafe extern "C" fn reovim_put_view_curpos(
 }
 /// # Safety
 /// Window and buffer are live Native objects with valid Native buftype strings.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ses_do_win(window: *const c_void, host: *const SessionHost) -> i32 {
     unsafe {
         let h = &*host;
@@ -86,7 +82,6 @@ pub unsafe extern "C" fn reovim_ses_do_win(window: *const c_void, host: *const S
 }
 /// # Safety
 /// Frame graph is a valid acyclic Native tree with live windows.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ses_do_frame(
     frame: *const c_void,
     host: *const SessionHost,
@@ -108,7 +103,6 @@ pub unsafe extern "C" fn reovim_ses_do_frame(
 }
 /// # Safety
 /// Frame siblings and Native session host follow ses_skipframe's contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ses_skipframe(
     mut frame: *const c_void,
     host: *const SessionHost,
@@ -125,7 +119,6 @@ pub unsafe extern "C" fn reovim_ses_skipframe(
 }
 /// # Safety
 /// Linked windows, topframe and dimensions obey Native ses_winsizes's contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ses_winsizes(
     file: *mut c_void,
     restore: bool,
@@ -181,7 +174,6 @@ pub unsafe extern "C" fn reovim_ses_winsizes(
 }
 /// # Safety
 /// File/frame/window graph and session services follow ses_win_rec's contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ses_win_rec(
     file: *mut c_void,
     frame: *const c_void,
@@ -259,3 +251,5 @@ pub mod view;
 pub mod opens;
 
 pub mod write;
+
+pub mod retired;

@@ -109,16 +109,17 @@ unsafe fn prefix(p: *const u8, b: &[u8]) -> bool {
 }
 /// # Safety
 /// Replacement points to readable storage; the returned value retains Native borrowed ownership.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_sub_get(output: *mut Replacement, host: *const SubstitutionHost) {
+pub(crate) unsafe extern "C" fn reovim_sub_get(
+    output: *mut Replacement,
+    host: *const SubstitutionHost,
+) {
     unsafe {
         *output = *(*host).replacement;
     }
 }
 /// # Safety
 /// Transferred string is allocated; unchanged additional_data is retained without freeing.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_sub_set(sub: Replacement, host: *const SubstitutionHost) {
+pub(crate) unsafe extern "C" fn reovim_sub_set(sub: Replacement, host: *const SubstitutionHost) {
     unsafe {
         let h = &*host;
         reovim_xfree((*h.replacement).sub.cast(), allocation(h));
@@ -130,8 +131,8 @@ pub unsafe extern "C" fn reovim_sub_set(sub: Replacement, host: *const Substitut
 }
 /// # Safety
 /// Current replacement allocations belong to the Native allocator.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_sub_free(host: *const SubstitutionHost) {
+#[allow(dead_code)]
+pub(crate) unsafe extern "C" fn reovim_sub_free(host: *const SubstitutionHost) {
     unsafe {
         reovim_sub_set(
             Replacement {
@@ -145,8 +146,7 @@ pub unsafe extern "C" fn reovim_sub_free(host: *const SubstitutionHost) {
 }
 /// # Safety
 /// Capacity and needed_len satisfy Native signed-size preconditions; allocation is writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_sub_grow(
+pub(crate) unsafe extern "C" fn reovim_sub_grow(
     start: *mut *mut u8,
     capacity: *mut i32,
     mut needed: i32,
@@ -175,8 +175,7 @@ pub unsafe extern "C" fn reovim_sub_grow(
 }
 /// # Safety
 /// Flags and pattern selector are writable and command is terminated.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_sub_flags(
+pub(crate) unsafe extern "C" fn reovim_sub_flags(
     mut cmd: *mut u8,
     f: *mut Flags,
     pattern: *mut i32,
@@ -226,8 +225,7 @@ pub unsafe extern "C" fn reovim_sub_flags(
 }
 /// # Safety
 /// Delimiter follows Native ctype input requirements (unsigned byte or EOF).
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_sub_delimiter(
+pub(crate) unsafe extern "C-unwind" fn reovim_sub_delimiter(
     c: i32,
     _host: *const SubstitutionHost,
 ) -> i32 {
@@ -249,8 +247,7 @@ pub unsafe extern "C-unwind" fn reovim_sub_delimiter(
 }
 /// # Safety
 /// Replacement is writable through NUL and the composed-character service preserves Native stepping.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_sub_skip(
+pub(crate) unsafe extern "C" fn reovim_sub_skip(
     mut p: *mut u8,
     delimiter: i32,
     _host: *const SubstitutionHost,
@@ -271,8 +268,7 @@ pub unsafe extern "C" fn reovim_sub_skip(
 }
 /// # Safety
 /// Pattern is writable and optional output/flags slots follow Native caller contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_vimgrep_pattern(
+pub(crate) unsafe extern "C" fn reovim_vimgrep_pattern(
     mut p: *mut u8,
     subject: *mut *mut u8,
     flags: *mut i32,
@@ -329,8 +325,7 @@ pub unsafe extern "C" fn reovim_vimgrep_pattern(
 }
 /// # Safety
 /// Shell command is terminated and rem_backslash observes current Native option state.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_filter_pipe(
+pub(crate) unsafe extern "C" fn reovim_filter_pipe(
     cmd: *const u8,
     host: *const SubstitutionHost,
 ) -> *mut u8 {
@@ -354,8 +349,7 @@ pub unsafe extern "C" fn reovim_filter_pipe(
 }
 /// # Safety
 /// Shell redirection format satisfies the original printf contract; output has buflen capacity.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_filter_append_redir(
+pub(crate) unsafe extern "C" fn reovim_filter_append_redir(
     buf: *mut u8,
     len: usize,
     opt: *const u8,
@@ -401,8 +395,8 @@ pub(crate) unsafe fn append_redir(buf: *mut u8, len: usize, opt: *const u8, name
 }
 /// # Safety
 /// Previous command allocation is released without changing Native's borrowed global pointer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_filter_free_previous(host: *const SubstitutionHost) {
+#[allow(dead_code)]
+pub(crate) unsafe extern "C" fn reovim_filter_free_previous(host: *const SubstitutionHost) {
     unsafe {
         let h = &*host;
         reovim_xfree((*h.previous).cast(), allocation(h));
@@ -410,8 +404,9 @@ pub unsafe extern "C" fn reovim_filter_free_previous(host: *const SubstitutionHo
 }
 /// # Safety
 /// Previous command global and error service retain Native contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_filter_has_previous(host: *const SubstitutionHost) -> i32 {
+pub(crate) unsafe extern "C-unwind" fn reovim_filter_has_previous(
+    host: *const SubstitutionHost,
+) -> i32 {
     unsafe {
         if (*(*host).previous).is_null() {
             crate::message::emsg(c"E34: No previous command".as_ptr().cast());
@@ -423,8 +418,7 @@ pub unsafe extern "C-unwind" fn reovim_filter_has_previous(host: *const Substitu
 }
 /// # Safety
 /// Shell globals and input strings remain readable across Native allocation callbacks.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_filter_command(
+pub(crate) unsafe extern "C" fn reovim_filter_command(
     cmd: *mut u8,
     input: *mut u8,
     output: *mut u8,

@@ -39,7 +39,6 @@ unsafe fn buffer_name(buffer: *const c_void, index: usize, h: &PathHost) -> *mut
 }
 /// # Safety
 /// Native buffer names, flag identity and session globals are live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ses_get_fname(
     buffer: *const c_void,
     flags: *const u32,
@@ -62,7 +61,6 @@ pub unsafe extern "C-unwind" fn reovim_ses_get_fname(
 }
 /// # Safety
 /// Name and host services follow Native home replacement/fname escaping contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ses_escape_fname(
     name: *const u8,
     _flags: *const u32,
@@ -91,7 +89,6 @@ pub unsafe extern "C-unwind" fn reovim_ses_escape_fname(
 }
 /// # Safety
 /// File and Native filename services are valid for session writing.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ses_put_fname(
     file: *mut c_void,
     name: *const u8,
@@ -108,7 +105,6 @@ pub unsafe extern "C-unwind" fn reovim_ses_put_fname(
 }
 /// # Safety
 /// Native file/buffer/flags follow ses_fname's original contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ses_fname(
     file: *mut c_void,
     buffer: *const c_void,
@@ -129,7 +125,6 @@ pub unsafe extern "C-unwind" fn reovim_ses_fname(
 }
 /// # Safety
 /// Mutable Native argument array and FILE/filename services follow ses_arglist.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ses_arglist(
     file: *mut c_void,
     command: *const u8,
@@ -210,7 +205,6 @@ unsafe fn encode_view_name<const UNIX: bool>(
 /// # Safety
 /// Current buffer name/viewdir are valid Native storage and callbacks preserve
 /// the source/target lifetimes used by get_view_file.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_get_view_file(
     character: u8,
     host: *const PathHost,
@@ -268,7 +262,6 @@ pub unsafe extern "C-unwind" fn reovim_get_view_file(
 }
 /// # Safety
 /// View character and Native source/error services follow ex_loadview's contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_loadview(character: u8, host: *const PathHost) {
     unsafe {
         let h = &*host;

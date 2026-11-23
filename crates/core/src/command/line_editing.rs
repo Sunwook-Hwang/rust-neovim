@@ -68,8 +68,7 @@ unsafe fn move_folds(first: i32, last: i32, dest: i32, h: &LineEditingHost) {
 }
 /// # Safety
 /// Validated ranges and Native undo/line/mark callbacks preserve the buffer lifetime and event ordering.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_do_move(
+pub(crate) unsafe extern "C-unwind" fn reovim_do_move(
     first: i32,
     last: i32,
     mut dest: i32,
@@ -261,8 +260,10 @@ pub unsafe extern "C-unwind" fn reovim_do_move(
 }
 /// # Safety
 /// Getter owns each returned line; the Ex stack and buffer remain live while the callback may replace current state.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg, host: *const LineEditingHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(
+    e: *mut Exarg,
+    host: *const LineEditingHost,
+) {
     unsafe {
         let h = &*host;
         let p = &*h.printing;
@@ -425,8 +426,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg, host: *const Lin
 }
 /// # Safety
 /// Cursor data is readable through its cluster; Native display/format callbacks preserve message buffer ownership.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_do_ascii(host: *const LineEditingHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_do_ascii(host: *const LineEditingHost) {
     unsafe {
         let h = &*host;
         let p = &*h.printing;

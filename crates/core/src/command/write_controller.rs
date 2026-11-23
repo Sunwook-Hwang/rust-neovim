@@ -144,8 +144,7 @@ unsafe fn contains(text: *const u8, c: u8) -> bool {
 }
 /// # Safety
 /// Native filenames/options remain readable; dialogs may modify host state before forceit is written.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_check_readonly(
+pub(crate) unsafe extern "C-unwind" fn reovim_check_readonly(
     force: *mut i32,
     buffer: *mut c_void,
     host: *const WriteControllerHost,
@@ -183,8 +182,7 @@ pub unsafe extern "C-unwind" fn reovim_check_readonly(
 }
 /// # Safety
 /// Path and buffer follow Native overwrite checks; temporary directory/swap strings are freed on every branch.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_check_overwrite(
+pub(crate) unsafe extern "C-unwind" fn reovim_check_overwrite(
     e: *mut Exarg,
     buffer: *mut c_void,
     name: *mut u8,
@@ -261,8 +259,7 @@ pub unsafe extern "C-unwind" fn reovim_check_overwrite(
 }
 /// # Safety
 /// Write/autocommand callbacks may switch current buffers or names; each state probe is performed in original order.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_do_write(
+pub(crate) unsafe extern "C-unwind" fn reovim_do_write(
     e: *mut Exarg,
     host: *const WriteControllerHost,
 ) -> i32 {
@@ -428,8 +425,10 @@ pub unsafe extern "C-unwind" fn reovim_do_write(
 }
 /// # Safety
 /// Buffer references are validated after writes/autocommands; iteration restarts exactly as Native when a buffer was deleted.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_do_wqall(e: *mut Exarg, host: *const WriteControllerHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_do_wqall(
+    e: *mut Exarg,
+    host: *const WriteControllerHost,
+) {
     unsafe {
         let h = &*host;
         let w = &*h.write;

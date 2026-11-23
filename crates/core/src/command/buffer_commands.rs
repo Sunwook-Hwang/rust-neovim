@@ -193,8 +193,7 @@ unsafe fn confirmed(h: &BufferCommandHost) -> bool {
 }
 /// # Safety
 /// Native buffer remains live until a write callback; buffer references track deletion.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_cmd_autowrite(
+pub(crate) unsafe extern "C-unwind" fn reovim_cmd_autowrite(
     b: *mut c_void,
     force: bool,
     host: *const BufferCommandHost,
@@ -220,8 +219,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_autowrite(
 }
 /// # Safety
 /// Traversal follows Native restart semantics when autocommands delete a buffer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_cmd_autowrite_all(host: *const BufferCommandHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_cmd_autowrite_all(host: *const BufferCommandHost) {
     unsafe {
         let h = &*host;
         if (*h.autowrite == 0 && *h.autowrite_all == 0) || *h.write == 0 {
@@ -242,8 +240,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_autowrite_all(host: *const BufferComm
 }
 /// # Safety
 /// Callers use CCGD flags; buffer validity is checked after writing and dialogs.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_cmd_check_changed(
+pub(crate) unsafe extern "C-unwind" fn reovim_cmd_check_changed(
     b: *mut c_void,
     flags: i32,
     host: *const BufferCommandHost,
@@ -293,8 +290,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_check_changed(
 }
 /// # Safety
 /// Dialog callbacks follow the original Native buffer lifetime and overwrite contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_cmd_dialog_changed(
+pub(crate) unsafe extern "C-unwind" fn reovim_cmd_dialog_changed(
     b: *mut c_void,
     all: bool,
     host: *const BufferCommandHost,
@@ -374,8 +370,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_dialog_changed(
 }
 /// # Safety
 /// The terminal name is borrowed for the duration of the Native dialog.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_cmd_close_terminal(
+pub(crate) unsafe extern "C-unwind" fn reovim_cmd_close_terminal(
     b: *mut c_void,
     host: *const BufferCommandHost,
 ) -> bool {
@@ -398,8 +393,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_close_terminal(
 }
 /// # Safety
 /// Buffer and Native write callbacks obey abandonment contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_cmd_can_abandon(
+pub(crate) unsafe extern "C-unwind" fn reovim_cmd_can_abandon(
     b: *mut c_void,
     force: bool,
     host: *const BufferCommandHost,
@@ -415,8 +409,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_can_abandon(
 }
 /// # Safety
 /// Array capacity is at least the total live buffer count; count is writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_cmd_add_buffer_number(
+pub(crate) unsafe extern "C" fn reovim_cmd_add_buffer_number(
     numbers: *mut i32,
     count: *mut i32,
     number: i32,
@@ -433,8 +426,7 @@ pub unsafe extern "C" fn reovim_cmd_add_buffer_number(
 }
 /// # Safety
 /// Buffer names and line count are reread before entering the Native write service.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_cmd_write_all(
+pub(crate) unsafe extern "C-unwind" fn reovim_cmd_write_all(
     b: *mut c_void,
     force: bool,
     host: *const BufferCommandHost,
@@ -463,8 +455,9 @@ pub unsafe extern "C-unwind" fn reovim_cmd_write_all(
 }
 /// # Safety
 /// The current buffer remains live during name lookup and diagnostic callback.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_cmd_check_filename(host: *const BufferCommandHost) -> i32 {
+pub(crate) unsafe extern "C-unwind" fn reovim_cmd_check_filename(
+    host: *const BufferCommandHost,
+) -> i32 {
     unsafe {
         let h = &*host;
         if field::<*mut u8>(current(h), 1, h).is_null() {
@@ -477,8 +470,10 @@ pub unsafe extern "C-unwind" fn reovim_cmd_check_filename(host: *const BufferCom
 }
 /// # Safety
 /// Native timestamp callbacks may change current state; suppression is restored afterward.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_checktime(e: *mut Exarg, host: *const BufferCommandHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_checktime(
+    e: *mut Exarg,
+    host: *const BufferCommandHost,
+) {
     unsafe {
         let h = &*host;
         let saved = *h.no_check;
@@ -508,8 +503,7 @@ unsafe fn tab_first(h: &BufferCommandHost, t: *mut c_void) -> *mut c_void {
 }
 /// # Safety
 /// Snapshot buffer numbers survive callback deletion; refs guard later dereferences.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_cmd_changed_any(
+pub(crate) unsafe extern "C-unwind" fn reovim_cmd_changed_any(
     hidden: bool,
     unload: bool,
     host: *const BufferCommandHost,
@@ -647,8 +641,10 @@ pub unsafe extern "C-unwind" fn reovim_cmd_changed_any(
 }
 /// # Safety
 /// Compiler runtime callbacks may mutate variables and Exarg; all state is reread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_compiler(e: *mut Exarg, host: *const BufferCommandHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_compiler(
+    e: *mut Exarg,
+    host: *const BufferCommandHost,
+) {
     unsafe {
         let h = &*host;
         let command = (*h.services).command;
@@ -776,8 +772,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_compiler(e: *mut Exarg, host: *const B
 }
 /// # Safety
 /// Script allocation is transferred to the provider argument list exactly once.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_script_host_execute(
+pub(crate) unsafe extern "C-unwind" fn reovim_script_host_execute(
     name: *const u8,
     e: *mut Exarg,
     host: *const BufferCommandHost,
@@ -812,8 +807,7 @@ pub unsafe extern "C-unwind" fn reovim_script_host_execute(
 }
 /// # Safety
 /// Full filename buffer capacity follows the Native MAXPATHL constant.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_script_host_file(
+pub(crate) unsafe extern "C-unwind" fn reovim_script_host_file(
     name: *const u8,
     e: *mut Exarg,
     host: *const BufferCommandHost,
@@ -848,8 +842,7 @@ pub unsafe extern "C-unwind" fn reovim_script_host_file(
 }
 /// # Safety
 /// Borrowed argument strings are copied into a provider-owned list.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_script_host_range(
+pub(crate) unsafe extern "C-unwind" fn reovim_script_host_range(
     name: *const u8,
     e: *mut Exarg,
     _host: *const BufferCommandHost,
@@ -880,8 +873,10 @@ pub unsafe extern "C-unwind" fn reovim_script_host_range(
 }
 /// # Safety
 /// Argument list and Native window references follow drop-command reentry contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_drop(e: *mut Exarg, host: *const BufferCommandHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_drop(
+    e: *mut Exarg,
+    host: *const BufferCommandHost,
+) {
     unsafe {
         let h = &*host;
         (h.argument_list)((*e).arg);
@@ -947,8 +942,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_drop(e: *mut Exarg, host: *const Buffe
 }
 /// # Safety
 /// Iterator nodes are validated or replaced after commands that may close windows/buffers.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_listdo(e: *mut Exarg, host: *const BufferCommandHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_listdo(
+    e: *mut Exarg,
+    host: *const BufferCommandHost,
+) {
     unsafe {
         let h = &*host;
         let nav = &*h.navigation;

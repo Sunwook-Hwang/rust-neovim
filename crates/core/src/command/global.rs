@@ -80,8 +80,7 @@ unsafe fn global_message(kind: i32, pattern: *const u8) {
 }
 /// # Safety
 /// Regex storage initializes only active slots; marked-line execution may replace current buffer/window.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg, host: *const GlobalHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg, host: *const GlobalHost) {
     unsafe {
         let h = &*host;
         let print = &*h.printing;
@@ -199,8 +198,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg, host: *const Glo
 }
 /// # Safety
 /// Oldfile list remains Native-owned across messages; expansion string is freed after the editor callback.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg, host: *const GlobalHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg, host: *const GlobalHost) {
     unsafe {
         let h = &*host;
         let print = &*h.printing;
@@ -268,8 +266,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg, host: *const G
 }
 /// # Safety
 /// Exarg is borrowed through synchronous substitution execution; profile callback supplies Native zero time.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_substitute_entry(e: *mut Exarg, host: *const GlobalHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_substitute_entry(
+    e: *mut Exarg,
+    host: *const GlobalHost,
+) {
     unsafe {
         let h = &*host;
         (h.substitute)(e, crate::profile::reovim_profile_zero(), 0, 0);
@@ -277,8 +277,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_substitute_entry(e: *mut Exarg, host: 
 }
 /// # Safety
 /// Argument pointer is restored after preview substitution; bytes are interpreted with Native ASCII classification.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_substitute_preview_entry(
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_substitute_preview_entry(
     e: *mut Exarg,
     namespace: i32,
     buffer: i32,

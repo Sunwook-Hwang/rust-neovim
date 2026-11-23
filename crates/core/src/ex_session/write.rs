@@ -42,7 +42,6 @@ unsafe fn arg_field<T: Copy>(argument: *const c_void, index: usize, h: &WriteHos
 /// # Safety
 /// Argument/options and host tables follow Native ex_mkrc contracts; services
 /// preserve its borrowed filename lifetime and filesystem/event reentry rules.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void, host: *const WriteHost) {
     unsafe {
         let h = &*host;

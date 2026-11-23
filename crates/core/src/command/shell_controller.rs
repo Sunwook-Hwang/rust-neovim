@@ -105,8 +105,7 @@ unsafe fn has(text: *const u8, c: u8) -> bool {
 }
 /// # Safety
 /// Shell callbacks retain command borrowing and live message/autocommand state.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_do_shell(
+pub(crate) unsafe extern "C-unwind" fn reovim_do_shell(
     cmd: *mut u8,
     flags: i32,
     host: *const ShellControllerHost,
@@ -151,8 +150,7 @@ pub unsafe extern "C-unwind" fn reovim_do_shell(
 }
 /// # Safety
 /// Command expansion retains Native allocator ownership and scans escaped bang bytes in order; filter callbacks may recurse.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_do_bang(
+pub(crate) unsafe extern "C-unwind" fn reovim_do_bang(
     addresses: i32,
     e: *mut Exarg,
     force: bool,
@@ -289,8 +287,7 @@ pub unsafe extern "C-unwind" fn reovim_do_bang(
 }
 /// # Safety
 /// Filter file/pipe services may reenter or change current buffers; modifier/counter restoration follows Native branch ordering.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_do_filter(
+pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
     first: i32,
     last: i32,
     e: *mut Exarg,

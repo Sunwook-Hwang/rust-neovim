@@ -38,7 +38,6 @@ pub struct CleanupHost {
 }
 /// # Safety
 /// Native stack, pending ownership and callbacks follow cleanup_conditionals's contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cleanup_conditionals(
     stack: *mut ConditionalStack,
     searched: i32,
@@ -134,7 +133,6 @@ pub unsafe extern "C-unwind" fn reovim_cleanup_conditionals(
 }
 /// # Safety
 /// Native globals and cleanup storage obey enter_cleanup; exception ownership transfers to cleanup.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_enter_cleanup(
     cleanup: *mut Cleanup,
     host: *const CleanupHost,
@@ -172,7 +170,6 @@ pub unsafe extern "C-unwind" fn reovim_enter_cleanup(
 }
 /// # Safety
 /// Cleanup storage came from enter_cleanup and Native services preserve original lifetimes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_leave_cleanup(
     cleanup: *mut Cleanup,
     host: *const CleanupHost,
@@ -225,7 +222,6 @@ pub unsafe extern "C-unwind" fn reovim_leave_cleanup(
 }
 /// # Safety
 /// Native conditional stack and exception state obey the original do_throw contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_do_throw(
     stack: *mut ConditionalStack,
     host: *const CleanupHost,

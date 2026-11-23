@@ -196,8 +196,7 @@ fn push_preview(results: &mut Vec<SubResult>, needed: &mut i32, result: SubResul
 }
 /// # Safety
 /// Match captures are read only after Native compilation/execution initializes their active slots. Callbacks may reenter and change static substitute flags; saved flags are restored at the original boundaries.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_do_sub(
+pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
     e: *mut Exarg,
     mut time: u64,
     namespace: i32,
