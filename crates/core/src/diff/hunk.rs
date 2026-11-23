@@ -14,7 +14,7 @@ struct Hunk {
 
 unsafe extern "C" {
     static reovim_text_host: TextHost;
-    fn vim_fgets(line: *mut u8, size: i32, file: *mut c_void) -> bool;
+    pub(super) fn vim_fgets(line: *mut u8, size: i32, file: *mut c_void) -> bool;
 }
 
 // The cursor points into the NUL-terminated line returned by vim_fgets.
@@ -175,9 +175,9 @@ use crate::options::{field, load};
 use core::ptr;
 
 unsafe extern "C" {
-    fn os_fopen(path: *const u8, mode: *const u8) -> *mut c_void;
-    fn fclose(file: *mut c_void) -> i32;
-    fn os_remove(path: *const u8) -> i32;
+    pub(super) fn os_fopen(path: *const u8, mode: *const u8) -> *mut c_void;
+    pub(super) fn fclose(file: *mut c_void) -> i32;
+    pub(super) fn os_remove(path: *const u8) -> i32;
 }
 
 #[unsafe(no_mangle)]

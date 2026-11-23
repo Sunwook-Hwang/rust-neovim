@@ -127,7 +127,7 @@ pub(super) unsafe extern "C" fn reovim_diff_write_buffer(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_diff_file_internal(
+pub(super) unsafe extern "C" fn reovim_diff_file_internal(
     a: *mut File,
     b: *mut File,
     result: *mut GArray,

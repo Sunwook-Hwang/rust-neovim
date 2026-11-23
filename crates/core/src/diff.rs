@@ -1,5 +1,6 @@
 //! Project line alignment onto the editor's linked diff blocks.
 pub(crate) mod engine;
+mod files;
 mod hunk;
 mod options;
 
