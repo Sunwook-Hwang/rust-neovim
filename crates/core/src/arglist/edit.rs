@@ -93,7 +93,7 @@ unsafe extern "C-unwind" fn reovim_arglist_delete_patterns(gap: *mut GArray, h: 
         let mut i = 0;
         while i < (*gap).len && !h.interrupted.read_volatile() {
             let name = *(*gap).data.cast::<*mut u8>().add(i as usize);
-            let pat = (h.pattern)(name, ptr::null(), ptr::null_mut(), 0);
+            let pat = (*h.pattern).translate(name, ptr::null(), ptr::null_mut(), 0);
             if pat.is_null() {
                 break;
             }

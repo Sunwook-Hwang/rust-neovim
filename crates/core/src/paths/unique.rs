@@ -50,7 +50,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_uniquefy(
         let prefixed = reovim_xmalloc(pattern_len + 2, alloc).cast::<u8>();
         *prefixed = b'*';
         ptr::copy_nonoverlapping(pattern, prefixed.add(1), pattern_len + 1);
-        let regex_pattern = (host.pattern)(prefixed, ptr::null(), ptr::null_mut(), 0);
+        let regex_pattern = (*host.pattern).translate(prefixed, ptr::null(), ptr::null_mut(), 0);
         reovim_xfree(prefixed.cast(), alloc);
         if regex_pattern.is_null() {
             return;

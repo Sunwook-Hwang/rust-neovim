@@ -456,6 +456,16 @@ pub unsafe extern "C" fn reovim_path_shorten(
     alpha: Alpha,
     compare: Compare,
 ) -> *mut u8 {
+    unsafe { shorten(full, dir, flags, alpha, |a, b, n| compare(a, b, n)) }
+}
+
+unsafe fn shorten(
+    full: *mut u8,
+    dir: *mut u8,
+    flags: u32,
+    alpha: Alpha,
+    compare: impl FnOnce(*const u8, *const u8, usize) -> i32,
+) -> *mut u8 {
     // SAFETY: comparison validates the prefix before reading its following separator.
     unsafe {
         if full.is_null() {

@@ -2,15 +2,15 @@
 use core::{ffi::c_void, ptr};
 
 #[unsafe(no_mangle)]
-extern "C" fn reovim_os_get_acl(_path: *const u8) -> *mut c_void {
+pub(super) extern "C" fn reovim_os_get_acl(_path: *const u8) -> *mut c_void {
     ptr::null_mut()
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn reovim_os_set_acl(_path: *const u8, _acl: *mut c_void) {}
+pub(super) extern "C" fn reovim_os_set_acl(_path: *const u8, _acl: *mut c_void) {}
 
 #[unsafe(no_mangle)]
-extern "C" fn reovim_os_free_acl(_acl: *mut c_void) {}
+pub(super) extern "C" fn reovim_os_free_acl(_acl: *mut c_void) {}
 
 #[repr(C)]
 struct Xattrs {

@@ -13,7 +13,7 @@ type Owner = u32;
 type Owner = u8;
 
 #[repr(C)]
-struct Dirent {
+pub(super) struct Dirent {
     name: *const u8,
     kind: i32,
 }
@@ -117,7 +117,7 @@ unsafe extern "C" fn reovim_os_exepath(buf: *mut u8, size: *mut usize) -> i32 {
     unsafe { uv_exepath(buf, size) }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_copy(from: *const u8, to: *const u8, flags: i32) -> i32 {
+pub(super) unsafe extern "C" fn reovim_os_copy(from: *const u8, to: *const u8, flags: i32) -> i32 {
     unsafe { with_request(|r| uv_fs_copyfile(ptr::null_mut(), r, from, to, flags, None)) }
 }
 #[unsafe(no_mangle)]
@@ -145,7 +145,7 @@ unsafe extern "C" fn reovim_os_file_settime(path: *const u8, atime: f64, mtime: 
     unsafe { with_request(|r| uv_fs_utime(ptr::null_mut(), r, path, atime, mtime, None)) }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_rename(from: *const u8, to: *const u8) -> i32 {
+pub(super) unsafe extern "C" fn reovim_os_rename(from: *const u8, to: *const u8) -> i32 {
     unsafe { i32::from(with_request(|r| uv_fs_rename(ptr::null_mut(), r, from, to, None)) == 0) }
 }
 #[unsafe(no_mangle)]
@@ -246,11 +246,11 @@ unsafe extern "C" fn reovim_os_mkdtemp(template: *const u8, path: *mut u8, capac
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_rmdir(path: *const u8) -> i32 {
+pub(super) unsafe extern "C" fn reovim_os_rmdir(path: *const u8) -> i32 {
     unsafe { with_request(|r| uv_fs_rmdir(ptr::null_mut(), r, path, None)) }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_scandir(req: *mut c_void, path: *const u8) -> bool {
+pub(super) unsafe extern "C" fn reovim_os_scandir(req: *mut c_void, path: *const u8) -> bool {
     unsafe {
         let status = uv_fs_scandir(ptr::null_mut(), req, path, 0, None);
         if status < 0 {
@@ -260,7 +260,7 @@ unsafe extern "C" fn reovim_os_scandir(req: *mut c_void, path: *const u8) -> boo
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_scandir_next(
+pub(super) unsafe extern "C" fn reovim_os_scandir_next(
     req: *mut c_void,
     ent: *mut Dirent,
     eof: i32,
@@ -274,7 +274,7 @@ unsafe extern "C" fn reovim_os_scandir_next(
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_closedir(req: *mut c_void) {
+pub(super) unsafe extern "C" fn reovim_os_closedir(req: *mut c_void) {
     unsafe {
         uv_fs_req_cleanup(req);
     }

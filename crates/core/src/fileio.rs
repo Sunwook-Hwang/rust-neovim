@@ -1,3 +1,44 @@
 //! Buffer file input, filesystem utilities and binary stream formats.
 mod encoding;
+mod names;
+pub(crate) mod patterns;
 mod stdio;
+
+#[unsafe(no_mangle)]
+extern "C" fn reovim_fileio_time_differs(
+    sec: i64,
+    ns: i64,
+    mtime: i64,
+    mtime_ns: i64,
+    slop: u64,
+) -> bool {
+    ns != mtime_ns || sec.abs_diff(mtime) > slop
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_fileio_store_metadata(
+    sec: *mut i64,
+    ns: *mut i64,
+    size: *mut u64,
+    mode: *mut i32,
+    time: i64,
+    nsec: i64,
+    length: u64,
+    permissions: u64,
+) {
+    unsafe {
+        *sec = time;
+        *ns = nsec;
+        *size = length;
+        *mode = permissions as i32;
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_fileio_adjust_write_line(line: *mut i32, offset: i32) {
+    unsafe {
+        if *line != 0 {
+            *line += offset;
+        }
+    }
+}

@@ -45,6 +45,70 @@ unsafe extern "C" {
     fn _write(fd: i32, buf: *const u8, len: u32) -> i32;
 }
 
+unsafe fn read_once(fd: i32, buf: *mut u8, len: usize) -> isize {
+    #[cfg(unix)]
+    unsafe {
+        read(fd, buf.cast(), len)
+    }
+    #[cfg(windows)]
+    unsafe {
+        _read(fd, buf, len as u32) as isize
+    }
+}
+
+unsafe fn write_once(fd: i32, buf: *const u8, len: usize) -> isize {
+    #[cfg(unix)]
+    unsafe {
+        write(fd, buf.cast(), len)
+    }
+    #[cfg(windows)]
+    unsafe {
+        _write(fd, buf, len as u32) as isize
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_fileio_read_eintr(
+    fd: i32,
+    buf: *mut u8,
+    len: usize,
+    errno: *const i32,
+    eintr: i32,
+) -> isize {
+    unsafe {
+        loop {
+            let n = read_once(fd, buf, len);
+            if n >= 0 || *errno != eintr {
+                return n;
+            }
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_fileio_write_eintr(
+    fd: i32,
+    buf: *const u8,
+    len: usize,
+    errno: *const i32,
+    eintr: i32,
+) -> isize {
+    unsafe {
+        let mut count = 0;
+        while count < len {
+            let n = write_once(fd, buf.add(count), len - count);
+            if n < 0 {
+                if *errno != eintr {
+                    break;
+                }
+            } else {
+                count += n as usize;
+            }
+        }
+        count as isize
+    }
+}
+
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn reovim_os_open(path: *const u8, flags: i32, mode: i32) -> i32 {
     unsafe {
@@ -221,10 +285,7 @@ pub(super) unsafe extern "C" fn reovim_os_read(
         }
         let mut count = 0;
         while count < len {
-            #[cfg(unix)]
-            let n = read(fd, buf.add(count).cast(), len - count);
-            #[cfg(windows)]
-            let n = _read(fd, buf.add(count), (len - count) as u32) as isize;
+            let n = read_once(fd, buf.add(count), len - count);
             if n > 0 {
                 count += n as usize;
             } else if n == 0 {
@@ -257,10 +318,7 @@ pub(super) unsafe extern "C" fn reovim_os_write(
         }
         let mut count = 0;
         while count < len {
-            #[cfg(unix)]
-            let n = write(fd, buf.add(count).cast(), len - count);
-            #[cfg(windows)]
-            let n = _write(fd, buf.add(count), (len - count) as u32) as isize;
+            let n = write_once(fd, buf.add(count), len - count);
             if n > 0 {
                 count += n as usize;
             } else if n == 0 {

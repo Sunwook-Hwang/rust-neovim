@@ -44,7 +44,7 @@ struct Host {
     paths: *const crate::paths::NativePathHost,
     win_index_invalid: usize,
     options: *const crate::options::OptionHost,
-    pattern: unsafe extern "C-unwind" fn(*const u8, *const u8, *mut u8, i32) -> *mut u8,
+    pattern: *const crate::fileio::patterns::PatternHost,
     no_match: unsafe extern "C" fn(*const u8),
     full_compare: unsafe extern "C" fn(*mut u8, *mut u8, bool, bool) -> i32,
 }

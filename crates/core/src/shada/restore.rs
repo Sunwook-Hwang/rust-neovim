@@ -12,9 +12,11 @@ use crate::{
     maps::{self, Map, Set},
     value::{
         List, Value, ValueHost,
+        expression::evaluator::{EvaluatorHost, reovim_set_vim_var_list},
         marks::{ExtendedMark, Mark as EditorMark, View},
         mbyte::Position,
         reovim_tv_list_alloc,
+        window::{WindowHost, reovim_buflist_new},
     },
 };
 use core::mem;
@@ -39,7 +41,7 @@ unsafe extern "C" {
     static mut p_hi: i64;
     static mut curwin: Native;
     fn get_vim_var_list(idx: i32) -> *mut List;
-    fn set_vim_var_list(idx: i32, list: *mut List);
+    static reovim_evaluator_host: EvaluatorHost;
     static reovim_value_host: ValueHost;
     fn tv_list_append_allocated_string(list: *mut List, owned: *mut u8);
     fn get_search_pattern(p: *mut Pattern);
@@ -60,7 +62,7 @@ unsafe extern "C" {
     fn free_fmark(m: EditorMark);
     fn free_xfmark(m: ExtendedMark);
     fn path_try_shorten_fname(path: *mut u8) -> *mut u8;
-    fn buflist_new(full: *mut u8, short: *mut u8, line: i32, flags: i32) -> Native;
+    static reovim_window_host: WindowHost;
     fn buflist_setfpos(buf: Native, win: Native, line: i32, col: i32, copy: bool);
     fn os_time() -> u64;
     fn init_history();
@@ -238,7 +240,7 @@ unsafe fn buffers(e: &mut Entry) {
         for i in 0..v.count {
             let b = &mut *v.items.add(i);
             let short = path_try_shorten_fname(b.filename);
-            let buf = buflist_new(b.filename, short, 0, 2);
+            let buf = reovim_buflist_new(b.filename, short, 0, 2, &raw const reovim_window_host);
             if !buf.is_null() {
                 let m = buf.byte_add(layout.last_cursor).cast::<EditorMark>();
                 free_fmark(*m);
@@ -468,7 +470,7 @@ pub(super) unsafe extern "C" fn reovim_shada_read(fp: *mut File, flags: i32) {
         }
         if state.get_old && (state.oldfiles.is_null() || state.force) {
             state.oldfiles = reovim_tv_list_alloc(&raw const reovim_value_host, -1);
-            set_vim_var_list(h.oldfiles, state.oldfiles);
+            reovim_set_vim_var_list(&raw const reovim_evaluator_host, h.oldfiles, state.oldfiles);
         }
         loop {
             let mut e = MaybeUninit::uninit();

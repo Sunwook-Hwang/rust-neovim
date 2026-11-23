@@ -32,7 +32,7 @@ pub(super) struct TreeHost {
     silent: *mut i32,
     pub(super) breakcheck: unsafe extern "C-unwind" fn(),
     readable: unsafe extern "C" fn(*const u8) -> bool,
-    pub(super) pattern: unsafe extern "C-unwind" fn(*const u8, *const u8, *mut u8, i32) -> *mut u8,
+    pub(super) pattern: *const crate::fileio::patterns::PatternHost,
     sort: unsafe extern "C" fn(*mut *mut u8, usize),
 }
 
@@ -153,7 +153,7 @@ impl Expansion<'_> {
                 .windows(2)
                 .any(|w| w == b"**");
             let starts_dot = *component == b'.';
-            let pat = (self.host.pattern)(component, buf.add(end), ptr::null_mut(), 0);
+            let pat = (*self.host.pattern).translate(component, buf.add(end), ptr::null_mut(), 0);
             if pat.is_null() {
                 reovim_xfree(buf.cast(), resolve.allocation);
                 return 0;

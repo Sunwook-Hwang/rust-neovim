@@ -31,7 +31,7 @@ pub(super) struct ExpandHost {
     emsg_off: *mut i32,
     pub(super) interrupted: *const bool,
     native: *const super::NativePathHost,
-    matches: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut u8) -> bool,
+    patterns: *const crate::fileio::patterns::PatternHost,
     glob: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut GArray, i32, bool),
 }
 
@@ -117,11 +117,18 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
         }
         let resolve = &*(*host.wild).resolve;
         if **host.wildignore != 0 {
+            let scratch = reovim_xmalloc(resolve.maxpath, resolve.allocation).cast::<u8>();
             let mut i = 0;
             while i < *num_files {
                 let slot = (*files).add(i as usize);
                 let full = reovim_path_save_full_name(*slot, false, platform, resolve);
-                if (host.matches)(*host.wildignore, *slot, full) {
+                if (*host.patterns).matches_list(
+                    *host.wildignore,
+                    *slot,
+                    full,
+                    scratch,
+                    resolve.maxpath,
+                ) {
                     reovim_xfree((*slot).cast(), resolve.allocation);
                     *num_files -= 1;
                     ptr::copy(slot.add(1), slot, (*num_files - i) as usize);
@@ -130,6 +137,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
                 }
                 reovim_xfree(full.cast(), resolve.allocation);
             }
+            reovim_xfree(scratch.cast(), resolve.allocation);
         }
         if *num_files > 1 && !host.interrupted.read_volatile() {
             let mut primary = 0;

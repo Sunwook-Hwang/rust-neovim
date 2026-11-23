@@ -14,8 +14,25 @@ pub struct NativePathHost {
 }
 
 impl NativePathHost {
-    pub(crate) unsafe fn tail(&self, name: *const u8) -> *mut u8 {
-        unsafe { super::reovim_path_tail(name, self.platform, (*self.compare).alpha) }
+    pub(crate) unsafe fn cwd(&self, buf: *mut u8, len: usize) -> i32 {
+        unsafe { ((*self.resolve).cwd)(buf, len) }
+    }
+    pub(crate) unsafe fn is_absolute(&self, name: *const u8) -> bool {
+        unsafe { super::absolute(name, self.platform) }
+    }
+    pub(crate) unsafe fn shorten(&self, full: *mut u8, dir: *mut u8) -> *mut u8 {
+        unsafe {
+            let compare = &*self.compare;
+            super::shorten(full, dir, self.platform, compare.alpha, |a, b, n| {
+                super::compare::reovim_path_fnamencmp(a, b, n, self.platform, compare)
+            })
+        }
+    }
+    pub(crate) fn backslash_filenames(&self) -> bool {
+        self.platform & super::BACKSLASH != 0
+    }
+    pub(crate) unsafe fn tail(&self, path: *const u8) -> *mut u8 {
+        unsafe { super::reovim_path_tail(path, self.platform, (*self.compare).alpha) }
     }
     pub(crate) fn separator_byte(&self) -> u8 {
         unsafe { *(*self.resolve).pathsep }
