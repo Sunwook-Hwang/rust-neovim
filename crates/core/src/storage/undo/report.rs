@@ -106,7 +106,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_end(
         if !header.is_null() {
             reovim_undo_format_time(text.as_mut_ptr(), text.len(), (*header).time, h);
         }
-        let mut win = *field::<*mut c_void>(*w.current_tab, w.tab_first);
+        let mut win = *w.first_win;
         while !win.is_null() {
             if *field::<*mut c_void>(win, w.win_buffer) == current(u)
                 && *field::<i64>(win, w.win_conceal) > 0
