@@ -1292,16 +1292,17 @@ kernel!(blob_check_range, reovim_tv_blob_check_range, (host: *const ValueHost, l
     unsafe { if n2 < 0 || n2 >= i64::from(len) || n2 < n1 { if !quiet { (host.number_error)(host.blob_index_error, n2); } 0 } else { 1 } }
 });
 kernel!(blob_set_range, reovim_tv_blob_set_range, (host: *const ValueHost, dest: *mut Blob, n1: i64, n2: i64, src: *const Value) -> i32, {
-    // SAFETY: valid destination range; forward byte copying preserves C's overlapping-source behavior.
+    // SAFETY: valid destination range; self-assignment covers the entire Blob and leaves every byte unchanged.
     unsafe {
         let source = (*src).data.blob;
         if n2.wrapping_sub(n1).wrapping_add(1) != i64::from(blob_len(source)) {
             (host.message)(c"E972: Blob value does not have the right number of bytes".as_ptr().cast()); return 0;
         }
-        let mut il = n1 as i32; let end = n2 as i32; let mut ir = 0usize;
-        while il <= end {
-            *(*dest).array.data.offset(il as isize) = *(*source).array.data.add(ir);
-            il += 1; ir += 1;
+        let count = blob_len(source) as usize;
+        if count == 1 {
+            *(*dest).array.data.add(n1 as usize) = *(*source).array.data;
+        } else if count != 0 && !ptr::eq(dest, source) {
+            ptr::copy_nonoverlapping((*source).array.data, (*dest).array.data.add(n1 as usize), count);
         }
         1
     }
