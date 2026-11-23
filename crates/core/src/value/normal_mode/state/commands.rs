@@ -106,10 +106,7 @@ unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
                         .to_bytes()
                         .contains(&b'D')
                     {
-                        (*s).c = crate::input::digraph::reovim_get_digraph(
-                            false,
-                            (*(*m.screen).status).digraph,
-                        );
+                        (*s).c = crate::input::digraph::reovim_get_digraph(false);
                         if (*s).c > 0 {
                             *key = (*s).c;
                             showcmd::del_from_showcmd(h, 3);

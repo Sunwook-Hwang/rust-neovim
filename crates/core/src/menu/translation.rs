@@ -23,9 +23,8 @@ pub unsafe fn ex_menutranslate_impl(
     error: unsafe extern "C-unwind" fn(),
 ) {
     unsafe {
-        let strings_ptr = &raw const retired::reovim_menu_string_host;
         let array = &raw const retired::reovim_array_host;
-        let allocation = (*strings_ptr).allocation;
+        let allocation = &raw const retired::reovim_allocation_host;
         if (*translations).itemsize == 0 {
             reovim_ga_init(
                 array,
@@ -63,14 +62,13 @@ pub unsafe fn ex_menutranslate_impl(
                 error();
             } else {
                 from = reovim_xmemdupz(from.cast(), from_length, allocation).cast();
-                let without_ampersand =
-                    reovim_menu_text(from, ptr::null_mut(), ptr::null_mut(), strings_ptr);
+                let without_ampersand = reovim_menu_text(from, ptr::null_mut(), ptr::null_mut());
                 let to = reovim_xmemdupz(to.cast(), arg.offset_from(to) as usize, allocation)
                     .cast::<u8>();
                 super::reovim_menu_translate_tab_and_shift(from);
                 super::reovim_menu_translate_tab_and_shift(to);
-                reovim_menu_unescape_name(from, strings_ptr);
-                reovim_menu_unescape_name(to, strings_ptr);
+                reovim_menu_unescape_name(from);
+                reovim_menu_unescape_name(to);
                 let entry = reovim_ga_append_via_ptr(
                     array,
                     translations,

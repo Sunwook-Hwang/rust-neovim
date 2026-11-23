@@ -39,7 +39,7 @@ pub struct Want {
 pub struct Host {
     pub mouse: *const crate::cursor::mouse::Host,
     pub state: *mut State,
-    pub menu_execution: *const crate::menu::execution::ExecutionHost,
+    pub menu_execution: *const c_void,
     pub exarg_size: usize,
     pub completion: *const crate::input::complete::CompleteHost,
     pub command: *const crate::completion::boundary::BoundaryHost,
@@ -814,13 +814,7 @@ unsafe fn execute_menu(
                 index += 1;
                 if current == (*h.state).selected {
                     ptr::write_bytes(eap.cast::<u8>(), 0, h.exarg_size);
-                    crate::menu::execution::reovim_execute_menu(
-                        eap,
-                        entry,
-                        -1,
-                        saved,
-                        h.menu_execution,
-                    );
+                    crate::menu::execution::reovim_execute_menu(eap, entry, -1, saved);
                     break;
                 }
             }
@@ -1229,10 +1223,9 @@ unsafe fn show_menu(
         undisplay(h, true);
         let state = h.state;
         (*state).size = 0;
-        let execution = &*h.menu_execution;
         let mode = crate::menu::execution::reovim_get_menu_mode_flag(
             *h.mode,
-            *execution.visual_active,
+            crate::menu::retired::VIsual_active,
             *h.visual_select,
             *h.finish_operator,
         );
@@ -1246,7 +1239,7 @@ unsafe fn show_menu(
             entry = (*entry).next;
         }
         if (*state).size <= 0 {
-            ((*execution.tree).error)(1, ptr::null());
+            crate::menu::retired::reovim_menu_native_tree_error(1, ptr::null());
             return;
         }
         let allocation = &*(*h.grids).allocation;
@@ -1366,7 +1359,7 @@ unsafe fn make_popup(
                 *h.mouse_col.cast_mut() += load::<i32>(window, w.win_col);
             }
         }
-        let menu = crate::menu::tree::reovim_menu_find(path, (*h.menu_execution).tree);
+        let menu = crate::menu::tree::reovim_menu_find(path);
         if !menu.is_null() {
             show_menu(h, menu, eap, saved, config);
         }
@@ -1729,7 +1722,6 @@ unsafe fn redraw(h: &Host, config: *mut c_void) {
                 message: ptr::null_mut(),
             };
             if !crate::api::win_config::reovim_api_win_config_winborder(
-                options.border_parser,
                 config.cast(),
                 *options.popup_border,
                 &mut error,

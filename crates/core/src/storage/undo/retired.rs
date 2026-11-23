@@ -3,7 +3,7 @@
 //! live here. Every scalar host field is the value of the original C initializer on
 //! the build target (checked by `tests/storage_retired_undo_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
-use super::{codec::Extmark, file::FileHost, save::SaveHost, *};
+use super::{codec::Extmark, save::SaveHost, *};
 use crate::value::Value;
 use core::ffi::c_char;
 
@@ -29,8 +29,8 @@ unsafe extern "C" {
     pub(super) static global_busy: i32;
     pub(super) static mut IObuff: u8;
     pub(super) static p_udir: *mut u8;
-    static p_verbose: i64;
-    static p_fs: i32;
+    pub(super) static p_verbose: i64;
+    pub(super) static p_fs: i32;
     static e_modifiable: c_char;
     static e_sandbox: c_char;
     static e_textlock: c_char;
@@ -44,8 +44,8 @@ unsafe extern "C" {
     pub(super) fn get8ctime(f: *mut c_void) -> i64;
     pub(super) fn os_time() -> u64;
     fn internal_error(place: *const u8);
-    fn time(t: *mut i64) -> i64;
-    fn fast_breakcheck();
+    pub(super) fn time(t: *mut i64) -> i64;
+    pub(super) fn fast_breakcheck();
     pub(super) fn msg_ext_set_kind(kind: *const u8);
     pub(super) fn block_autocmds();
     pub(super) fn unblock_autocmds();
@@ -66,18 +66,18 @@ unsafe extern "C" {
     #[allow(clashing_extern_declarations)] // the C `char *` spelled as `u8` like the host field
     pub(super) fn os_isdir(name: *const u8) -> bool;
     pub(super) fn FullName_save(name: *const u8, force: bool) -> *mut u8;
-    fn os_open(path: *const u8, flags: i32, mode: i32) -> i32;
-    fn close(fd: i32) -> i32;
-    fn os_remove(path: *const u8) -> i32;
-    fn os_getperm(name: *const u8) -> i32;
-    fn os_setperm(name: *const u8, perm: i32) -> i32;
-    fn fdopen(fd: i32, mode: *const u8) -> *mut c_void;
-    fn os_fopen(path: *const u8, mode: *const u8) -> *mut c_void;
-    fn fclose(f: *mut c_void) -> i32;
-    fn fflush(f: *mut c_void) -> i32;
-    fn os_fsync(fd: i32) -> i32;
-    fn verbose_enter();
-    fn verbose_leave();
+    pub(super) fn os_open(path: *const u8, flags: i32, mode: i32) -> i32;
+    pub(super) fn close(fd: i32) -> i32;
+    pub(super) fn os_remove(path: *const u8) -> i32;
+    pub(super) fn os_getperm(name: *const u8) -> i32;
+    pub(super) fn os_setperm(name: *const u8, perm: i32) -> i32;
+    pub(super) fn fdopen(fd: i32, mode: *const u8) -> *mut c_void;
+    pub(super) fn os_fopen(path: *const u8, mode: *const u8) -> *mut c_void;
+    pub(super) fn fclose(f: *mut c_void) -> i32;
+    pub(super) fn fflush(f: *mut c_void) -> i32;
+    pub(super) fn os_fsync(fd: i32) -> i32;
+    pub(super) fn verbose_enter();
+    pub(super) fn verbose_leave();
     fn read_eintr(fd: i32, buf: *mut c_void, len: usize) -> isize;
     fn os_localtime_r(clock: *const i64, result: *mut c_void) -> *mut c_void;
     fn strftime(out: *mut u8, capacity: usize, format: *const u8, tm: *const c_void) -> usize;
@@ -111,7 +111,7 @@ unsafe extern "C-unwind" {
     fn verb_msg(text: *const c_char) -> i32;
     fn give_warning(text: *const c_char, highlight: bool, history: bool);
     fn msg_puts_hl(text: *const c_char, highlight: i32, history: bool);
-    fn change_warning(b: *mut c_void, col: i32);
+    pub(super) fn change_warning(b: *mut c_void, col: i32);
     fn extmark_apply_undo(object: Extmark, undo: bool);
     pub(super) fn changed(b: *mut c_void);
     pub(super) fn text_locked_msg();
@@ -146,7 +146,7 @@ struct FileInfo {
 pub(super) static mut u_newcount: i32 = 0;
 pub(super) static mut u_oldcount: i32 = 0;
 /// 'cpoptions' "u" flag state: whether "u" undoes (vi-compatible undo of undo).
-static mut undo_undoes: bool = false;
+pub(super) static mut undo_undoes: bool = false;
 pub(super) static mut lastmark: i32 = 0;
 
 /// `NO_LOCAL_UNDOLEVEL` (option_vars.h).
@@ -158,24 +158,24 @@ pub(super) const FDO_FLAG_UNDO: u32 = 512;
 /// `IOSIZE` (globals.h).
 pub(super) const IOSIZE: usize = 1025;
 /// `O_RDONLY` and `O_CREAT | O_WRONLY | O_EXCL | O_NOFOLLOW` of the target C library.
-const READ_FLAGS: i32 = 0;
+pub(super) const READ_FLAGS: i32 = 0;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
-const WRITE_FLAGS: i32 = 0x200 | 0x1 | 0x800 | 0x100;
+pub(super) const WRITE_FLAGS: i32 = 0x200 | 0x1 | 0x800 | 0x100;
 #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
-const WRITE_FLAGS: i32 = 0o100 | 0o1 | 0o200 | 0o100000;
+pub(super) const WRITE_FLAGS: i32 = 0o100 | 0o1 | 0o200 | 0o100000;
 #[cfg(all(
     target_os = "linux",
     not(any(target_arch = "aarch64", target_arch = "arm"))
 ))]
-const WRITE_FLAGS: i32 = 0o100 | 0o1 | 0o200 | 0o400000;
+pub(super) const WRITE_FLAGS: i32 = 0o100 | 0o1 | 0o200 | 0o400000;
 #[cfg(windows)]
-const WRITE_FLAGS: i32 = 0x100 | 0x1 | 0x400;
+pub(super) const WRITE_FLAGS: i32 = 0x100 | 0x1 | 0x400;
 
 // `buf_T` field offsets of the original initializers.
-const B_FFNAME: usize = 160;
-const B_NAMEDM: usize = 384;
-const B_VISUAL: usize = 1424;
-const B_NEW_CHANGE: usize = 5588;
+pub(super) const B_FFNAME: usize = 160;
+pub(super) const B_NAMEDM: usize = 384;
+pub(super) const B_VISUAL: usize = 1424;
+pub(super) const B_NEW_CHANGE: usize = 5588;
 pub(crate) const B_OP_START: usize = 7704;
 pub(crate) const B_OP_END: usize = 7728;
 const B_MODIFIED_WAS_SET: usize = 7741;
@@ -192,7 +192,7 @@ const B_U_SAVE_NR_CUR: usize = 7808;
 const B_U_LINE_PTR: usize = 7816;
 const B_U_LINE_LNUM: usize = 7824;
 const B_U_LINE_COLNR: usize = 7828;
-const B_P_FS: usize = 10532;
+pub(super) const B_P_FS: usize = 10532;
 const B_P_MA: usize = 10584;
 const B_P_UL: usize = 10928;
 const B_DID_WARN: usize = 11169;
@@ -229,9 +229,9 @@ pub(super) unsafe extern "C-unwind" fn reovim_undo_native_corruption(
     tag: *const u8,
     name: *const u8,
 ) {
-    unsafe { file::reovim_undo_corruption(tag, name, &raw const reovim_storage_undo_file_host) }
+    unsafe { file::reovim_undo_corruption(tag, name) }
 }
-unsafe extern "C-unwind" fn reovim_undo_native_check(_may_be_null: bool) {}
+pub(super) unsafe extern "C-unwind" fn reovim_undo_native_check(_may_be_null: bool) {}
 pub(super) unsafe extern "C-unwind" fn reovim_undo_native_replay_message(kind: i32) {
     unsafe {
         match kind {
@@ -387,14 +387,14 @@ pub(super) unsafe extern "C" fn reovim_undo_native_resolve(name: *const u8, out:
         0 // FAIL
     }
 }
-unsafe extern "C" fn reovim_undo_native_descriptor_read(
+pub(super) unsafe extern "C" fn reovim_undo_native_descriptor_read(
     fd: i32,
     out: *mut u8,
     length: usize,
 ) -> isize {
     unsafe { read_eintr(fd, out.cast(), length) }
 }
-unsafe extern "C" fn reovim_undo_native_file_group(
+pub(super) unsafe extern "C" fn reovim_undo_native_file_group(
     original: *const u8,
     filename: *const u8,
     fd: i32,
@@ -419,14 +419,17 @@ unsafe extern "C" fn reovim_undo_native_file_group(
         let _ = (original, filename, fd, perm);
     }
 }
-unsafe extern "C" fn reovim_undo_native_file_acl(original: *const u8, filename: *const u8) {
+pub(super) unsafe extern "C" fn reovim_undo_native_file_acl(
+    original: *const u8,
+    filename: *const u8,
+) {
     unsafe {
         let acl = os_get_acl(original);
         os_set_acl(filename, acl);
         os_free_acl(acl);
     }
 }
-unsafe extern "C" fn reovim_undo_native_owner_matches(
+pub(super) unsafe extern "C" fn reovim_undo_native_owner_matches(
     original: *const u8,
     filename: *const u8,
 ) -> bool {
@@ -445,7 +448,7 @@ unsafe extern "C" fn reovim_undo_native_owner_matches(
         true
     }
 }
-unsafe extern "C-unwind" fn reovim_undo_native_file_message(
+pub(super) unsafe extern "C-unwind" fn reovim_undo_native_file_message(
     kind: i32,
     name: *const u8,
     tag: *const u8,
@@ -560,7 +563,6 @@ pub static reovim_undo_native_callbacks: [Callback; 21] = [
 // SAFETY: the tables are immutable; their pointers name process-lifetime objects.
 unsafe impl Sync for UndoHost {}
 unsafe impl Sync for SaveHost {}
-unsafe impl Sync for FileHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_storage_undo_host: UndoHost = UndoHost {
@@ -611,33 +613,6 @@ pub static reovim_storage_undo_save_host: SaveHost = SaveHost {
     breakcheck: fast_breakcheck,
     check: reovim_undo_native_check,
 };
-#[unsafe(no_mangle)]
-pub static reovim_storage_undo_file_host: FileHost = FileHost {
-    verbose: &raw const p_verbose,
-    last_mark: &raw mut lastmark,
-    full_name: B_FFNAME,
-    fsync_option: B_P_FS,
-    global_fsync: &raw const p_fs,
-    read_flags: READ_FLAGS,
-    write_flags: WRITE_FLAGS,
-    open: os_open,
-    descriptor_read: reovim_undo_native_descriptor_read,
-    descriptor_close: close,
-    remove: os_remove,
-    permission: os_getperm,
-    set_permission: os_setperm,
-    group: reovim_undo_native_file_group,
-    acl: reovim_undo_native_file_acl,
-    owner_matches: reovim_undo_native_owner_matches,
-    fdopen,
-    fopen: os_fopen,
-    fclose,
-    flush: fflush,
-    fsync: os_fsync,
-    verbose_enter,
-    verbose_leave,
-    message: reovim_undo_native_file_message,
-};
 
 // C entry points of the retired file.
 const UNDO: *const UndoHost = &raw const reovim_storage_undo_host;
@@ -659,9 +634,9 @@ entry!("u_compute_hash",entry_u_compute_hash,(b:*mut c_void,hash:*mut u8)->(),me
 entry!("u_get_undo_file_name",entry_u_get_undo_file_name,(name:*const u8,reading:bool)->*mut u8,
     metadata::file_name(name,reading));
 entry!("u_write_undo",entry_u_write_undo,(name:*const u8,force:bool,b:*mut c_void,hash:*mut u8)->(),
-    file::reovim_undo_write_file(name,force,b,hash,&raw const reovim_storage_undo_file_host));
+    file::reovim_undo_write_file(name,force,b,hash));
 entry!("u_read_undo",entry_u_read_undo,(name:*mut u8,hash:*const u8,original:*const u8)->(),
-    file::reovim_undo_read_file(name,hash,original,&raw const reovim_storage_undo_file_host));
+    file::reovim_undo_read_file(name,hash,original));
 entry!("u_undo",entry_u_undo,(count:i32)->(),replay::undo_command(count,false));
 entry!("u_redo",entry_u_redo,(count:i32)->(),replay::undo_command(count,true));
 entry!("u_undo_and_forget",entry_u_undo_and_forget,(count:i32,event:bool)->bool,

@@ -277,7 +277,7 @@ impl OptionHost {
                 stream,
                 text,
                 kind,
-                (*(*self.completion_status).digraph).mappings,
+                (&raw const crate::input::digraph::retired::reovim_mapping_host),
             )
         }
     }
@@ -479,14 +479,17 @@ impl OptionHost {
         unsafe {
             crate::grid::controller::abi::reovim_grid_schar_from_char(
                 c,
-                (*self.border_parser).grids,
+                (&raw const crate::api::win_config::reovim_grid_host).cast(),
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn glyph_from_string(&self, s: *const u8) -> u32 {
         unsafe {
-            crate::grid::controller::abi::reovim_grid_schar_from_str(s, (*self.border_parser).grids)
+            crate::grid::controller::abi::reovim_grid_schar_from_str(
+                s,
+                (&raw const crate::api::win_config::reovim_grid_host).cast(),
+            )
         }
     }
     #[inline]
@@ -503,7 +506,7 @@ impl OptionHost {
                 text,
                 len,
                 attr,
-                (*self.border_parser).grids,
+                (&raw const crate::api::win_config::reovim_grid_host).cast(),
             )
         }
     }
@@ -1216,36 +1219,40 @@ impl OptionHost {
     // ── Input / Digraph / Mapping / State / Register / Clipboard / History ──
     #[inline]
     pub(crate) unsafe fn init_keymap(&self) -> *mut u8 {
-        unsafe { crate::input::digraph::reovim_keymap_init((*self.completion_status).digraph) }
+        unsafe { crate::input::digraph::reovim_keymap_init() }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_digraph(&self, ch: i32) -> i32 {
-        unsafe { crate::input::digraph::reovim_do_digraph(ch, (*self.completion_status).digraph) }
+        unsafe { crate::input::digraph::reovim_do_digraph(ch) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_get_digraph(&self, cmdline: bool) -> i32 {
-        unsafe {
-            crate::input::digraph::reovim_get_digraph(cmdline, (*self.completion_status).digraph)
-        }
+        unsafe { crate::input::digraph::reovim_get_digraph(cmdline) }
     }
     #[inline]
     pub(crate) unsafe fn stuff_character(&self, c: i32) {
         unsafe {
             crate::input::buffer::reovim_stuffcharReadbuff(
                 c,
-                (*(*self.completion_status).digraph).buffers,
+                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn completion_character_available(&self) -> bool {
         unsafe {
-            crate::input::buffer::reovim_char_avail((*(*self.completion_status).digraph).buffers)
+            crate::input::buffer::reovim_char_avail(
+                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
+            )
         }
     }
     #[inline]
     pub(crate) unsafe fn completion_peek_character(&self) -> i32 {
-        unsafe { crate::input::buffer::reovim_vpeekc((*(*self.completion_status).digraph).buffers) }
+        unsafe {
+            crate::input::buffer::reovim_vpeekc(
+                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
+            )
+        }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_insert_typeahead(
@@ -1263,44 +1270,57 @@ impl OptionHost {
                 offset,
                 nottyped,
                 silent,
-                (*(*self.completion_status).digraph).buffers,
+                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn command_stuff_empty(&self) -> bool {
         unsafe {
-            crate::input::buffer::reovim_stuff_empty((*(*self.completion_status).digraph).buffers)
+            crate::input::buffer::reovim_stuff_empty(
+                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
+            )
         }
     }
     #[inline]
     pub(crate) unsafe fn command_peek_any(&self) -> i32 {
         unsafe {
-            crate::input::buffer::reovim_vpeekc_any((*(*self.completion_status).digraph).buffers)
+            crate::input::buffer::reovim_vpeekc_any(
+                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
+            )
         }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_plain_character(&self) -> i32 {
         unsafe {
-            crate::input::buffer::reovim_plain_vgetc((*(*self.completion_status).digraph).buffers)
+            crate::input::buffer::reovim_plain_vgetc(
+                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
+            )
         }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_unget_character(&self, c: i32) {
         unsafe {
-            crate::input::buffer::reovim_vungetc(c, (*(*self.completion_status).digraph).buffers)
+            crate::input::buffer::reovim_vungetc(
+                c,
+                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
+            )
         }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_get_character(&self) -> i32 {
-        unsafe { crate::input::buffer::reovim_vgetc((*(*self.completion_status).digraph).buffers) }
+        unsafe {
+            crate::input::buffer::reovim_vgetc(
+                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
+            )
+        }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_stuff_read_buffer(&self, s: *const u8) {
         unsafe {
             crate::input::buffer::reovim_stuffReadbuffSpec(
                 s,
-                (*(*self.completion_status).digraph).buffers,
+                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
             )
         }
     }
@@ -1310,7 +1330,7 @@ impl OptionHost {
             crate::input::buffer::reovim_map_execute_lua(
                 may_repeat,
                 discard,
-                (*(*self.completion_status).digraph).buffers,
+                (&raw const crate::input::digraph::retired::reovim_input_buffer_host),
             )
         }
     }
@@ -1318,7 +1338,7 @@ impl OptionHost {
     pub(crate) unsafe fn completion_beep_flush(&self) {
         unsafe {
             crate::input::reader::reovim_beep_flush(
-                (*(*(*(*self.completion_status).digraph).buffers).reader).mapping,
+                (*crate::input::digraph::retired::reovim_input_buffer_host.reader).mapping,
             )
         }
     }
@@ -1336,7 +1356,7 @@ impl OptionHost {
                 regmatch,
                 count,
                 matches,
-                (*(*self.completion_status).digraph).mappings,
+                (&raw const crate::input::digraph::retired::reovim_mapping_host),
             )
         }
     }
@@ -1354,7 +1374,7 @@ impl OptionHost {
                 line,
                 col,
                 mincol,
-                (*(*self.completion_status).digraph).mappings,
+                (&raw const crate::input::digraph::retired::reovim_mapping_host),
             )
         }
     }
@@ -1370,7 +1390,7 @@ impl OptionHost {
                 rhs,
                 mode,
                 abbr,
-                (*(*self.completion_status).digraph).mappings,
+                (&raw const crate::input::digraph::retired::reovim_mapping_host),
             )
         }
     }
@@ -1395,7 +1415,7 @@ impl OptionHost {
                 abbrev,
                 unmap,
                 index,
-                (*(*self.completion_status).digraph).mappings,
+                (&raw const crate::input::digraph::retired::reovim_mapping_host),
             )
         }
     }
@@ -1413,7 +1433,7 @@ impl OptionHost {
                 rhs.cast_mut(),
                 mode,
                 buffer,
-                (*(*self.completion_status).digraph).mappings,
+                (&raw const crate::input::digraph::retired::reovim_mapping_host),
             )
         }
     }
@@ -1422,7 +1442,7 @@ impl OptionHost {
         unsafe {
             crate::input::state::reovim_may_trigger_safestate(
                 safe,
-                (*(*(*self.completion_status).digraph).buffers).state,
+                crate::input::digraph::retired::reovim_input_buffer_host.state,
             )
         }
     }
@@ -1430,7 +1450,7 @@ impl OptionHost {
     pub(crate) unsafe fn cmdline_handle_event(&self) {
         unsafe {
             crate::input::state::reovim_state_handle_k_event(
-                (*(*(*self.completion_status).digraph).buffers).state,
+                crate::input::digraph::retired::reovim_input_buffer_host.state,
             )
         }
     }
@@ -1438,7 +1458,7 @@ impl OptionHost {
     pub(crate) unsafe fn cmdline_mode_changed(&self) {
         unsafe {
             crate::input::state::reovim_may_trigger_modechanged(
-                (*(*(*self.completion_status).digraph).buffers).state,
+                crate::input::digraph::retired::reovim_input_buffer_host.state,
             )
         }
     }
@@ -1508,20 +1528,11 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn cmdwin_save_batch(&self) -> i32 {
-        unsafe {
-            crate::input::clipboard::reovim_clipboard_save(
-                (*(*(*self.screen).messages).registers).clipboard,
-            )
-        }
+        unsafe { crate::input::clipboard::reovim_clipboard_save() }
     }
     #[inline]
     pub(crate) unsafe fn cmdwin_restore_batch(&self, saved: i32) {
-        unsafe {
-            crate::input::clipboard::reovim_clipboard_restore(
-                saved,
-                (*(*(*self.screen).messages).registers).clipboard,
-            )
-        }
+        unsafe { crate::input::clipboard::reovim_clipboard_restore(saved) }
     }
     #[inline]
     pub(crate) unsafe fn cmdline_paste_breakcheck(&self) {
@@ -1652,7 +1663,7 @@ impl OptionHost {
     pub(crate) unsafe fn buffer_is_changed(&self) -> bool {
         unsafe {
             crate::storage::undo::reovim_undo_current_changed(
-                (*(*(*self.border_parser).extmark).marks).undo,
+                (&raw const crate::storage::undo::retired::reovim_storage_undo_host),
             )
         }
     }
@@ -1661,7 +1672,7 @@ impl OptionHost {
         unsafe {
             crate::storage::undo::reovim_undo_sync(
                 force,
-                (*(*(*self.border_parser).extmark).marks).undo,
+                (&raw const crate::storage::undo::retired::reovim_storage_undo_host),
             )
         }
     }
@@ -1671,27 +1682,20 @@ impl OptionHost {
             crate::storage::undo::metadata::reovim_undo_hash(
                 b,
                 hash,
-                (*(*(*self.border_parser).extmark).marks).undo,
+                (&raw const crate::storage::undo::retired::reovim_storage_undo_host),
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn read_undo(&self, name: *mut u8, hash: *const u8, orig: *const u8) {
-        unsafe {
-            crate::storage::undo::file::reovim_undo_read_file(
-                name,
-                hash,
-                orig,
-                &raw const reovim_storage_undo_file_host,
-            )
-        }
+        unsafe { crate::storage::undo::file::reovim_undo_read_file(name, hash, orig) }
     }
     #[inline]
     pub(crate) unsafe fn cmdpreview_clear_undo(&self, b: *mut c_void) {
         unsafe {
             crate::storage::undo::reovim_undo_clear(
                 b,
-                (*(*(*self.border_parser).extmark).marks).undo,
+                (&raw const crate::storage::undo::retired::reovim_storage_undo_host),
             )
         }
     }
@@ -1700,7 +1704,7 @@ impl OptionHost {
         unsafe {
             crate::storage::undo::reovim_undo_block_free(
                 b,
-                (*(*(*self.border_parser).extmark).marks).undo,
+                (&raw const crate::storage::undo::retired::reovim_storage_undo_host),
             )
         }
     }
@@ -1801,7 +1805,7 @@ impl OptionHost {
                 lc,
                 ur,
                 uc,
-                (*(*self.border_parser).extmark).marks,
+                (&raw const crate::extmark::native::REOVIM_EXTMARK_HOST.0),
             )
         }
     }

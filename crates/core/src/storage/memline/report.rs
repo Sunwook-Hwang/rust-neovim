@@ -12,7 +12,6 @@ unsafe fn append(msg: *mut c_void, kind: i32, text: *const u8) {
 pub unsafe fn swap_info(name: *mut u8, msg: *mut c_void) -> i64 {
     unsafe {
         assert!(!name.is_null());
-        let d = &native::REOVIM_STORAGE_DISCOVERY_HOST.0;
         let mut time = 0i64;
         let mut stamp = 0i64;
         let mut uid = 0u64;
@@ -32,10 +31,10 @@ pub unsafe fn swap_info(name: *mut u8, msg: *mut c_void) -> i64 {
                 native::os_ctime_r(&time, date.as_mut_ptr(), 100, true),
             );
         }
-        let fd = (d.open)(name, d.read_flags, 0);
+        let fd = native::os_open(name, 0i32, 0);
         if fd >= 0 {
             let mut block = MaybeUninit::<ZeroBlock>::uninit();
-            if (d.read)(fd, block.as_mut_ptr().cast(), mem::size_of::<ZeroBlock>())
+            if native::read_eintr(fd, block.as_mut_ptr().cast(), mem::size_of::<ZeroBlock>())
                 == mem::size_of::<ZeroBlock>() as isize
             {
                 let z = block.as_ptr();
@@ -70,8 +69,11 @@ pub unsafe fn swap_info(name: *mut u8, msg: *mut c_void) -> i64 {
                     if pid != 0 {
                         append(msg, 15, ptr::null());
                         native::report_append(msg, 16, ptr::null(), pid as i32);
-                        native::PROC_RUNNING =
-                            lifecycle::reovim_storage_process_running(z, name, d.lifecycle);
+                        native::PROC_RUNNING = lifecycle::reovim_storage_process_running(
+                            z,
+                            name,
+                            &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0,
+                        );
                         if native::PROC_RUNNING != 0 {
                             append(msg, 17, ptr::null());
                         }
@@ -83,7 +85,7 @@ pub unsafe fn swap_info(name: *mut u8, msg: *mut c_void) -> i64 {
             } else {
                 append(msg, 19, ptr::null());
             }
-            (d.close)(fd);
+            native::close(fd);
         } else {
             append(msg, 20, ptr::null());
         }
@@ -95,18 +97,17 @@ pub unsafe fn swap_info(name: *mut u8, msg: *mut c_void) -> i64 {
 /// Buffer stays live and message is a Native StringBuilder; names are terminated.
 pub unsafe fn attention(buffer: *mut c_void, name: *mut u8, display: *mut u8, msg: *mut c_void) {
     unsafe {
-        let d = &native::REOVIM_STORAGE_DISCOVERY_HOST.0;
-        assert!(!(*field::<*mut u8>(buffer, d.buffer_name)).is_null());
+        assert!(!(*field::<*mut u8>(buffer, native::BUF_FNAME)).is_null());
         native::attention_error();
         append(msg, 22, ptr::null());
         append(msg, 23, display);
         let swap_time = swap_info(name, msg);
         append(msg, 24, ptr::null());
-        append(msg, 23, *field::<*mut u8>(buffer, d.buffer_name));
+        append(msg, 23, *field::<*mut u8>(buffer, native::BUF_FNAME));
         let mut time = 0i64;
         let mut uid = 0u64;
         if !native::report_stat(
-            *field::<*mut u8>(buffer, d.buffer_name),
+            *field::<*mut u8>(buffer, native::BUF_FNAME),
             &mut time,
             &mut uid,
         ) {
@@ -126,7 +127,7 @@ pub unsafe fn attention(buffer: *mut c_void, name: *mut u8, display: *mut u8, ms
         for kind in [27, 28, 29] {
             append(msg, kind, ptr::null());
         }
-        append(msg, 3, *field::<*mut u8>(buffer, d.buffer_name));
+        append(msg, 3, *field::<*mut u8>(buffer, native::BUF_FNAME));
         append(msg, 30, ptr::null());
         append(msg, 31, ptr::null());
         append(msg, 3, name);

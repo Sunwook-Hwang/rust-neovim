@@ -539,7 +539,7 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, host: *const Control
             } else {
                 r.registers.add(index.max(0) as usize)
             };
-            super::super::clipboard::reovim_clipboard_get(name, &mut reg, true, r.clipboard);
+            super::super::clipboard::reovim_clipboard_get(name, &mut reg, true);
             if name == value::mbyte::reovim_mb_tolower(*h.redirect_register, (*r.options).mbyte)
                 || (*h.redirect_register == 34 && reg == *r.previous)
             {

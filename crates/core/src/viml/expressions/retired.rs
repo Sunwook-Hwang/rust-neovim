@@ -4,21 +4,10 @@
 //! every pointer names the same object or function (checked by
 //! `tests/evalrpc_retired_viml_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::{Ast, Host, Node, Token, reovim_viml_free_ast, reovim_viml_next_token};
+use super::{Ast, Node, Token, reovim_viml_free_ast, reovim_viml_next_token};
 use super::{reovim_viml_parse, reovim_viml_token_string};
-use crate::viml::retired::{reovim_key_host, reovim_text_gettext, stderr};
-use crate::viml::{self, State};
-use core::{ffi::c_void, ptr};
-
-/// `static void *reovim_viml_debug_stream(void) { return stderr; }`
-unsafe extern "C" fn reovim_viml_debug_stream() -> *mut c_void {
-    unsafe { stderr }
-}
-
-/// The `static` C callbacks the table named, for the layout test.
-#[unsafe(no_mangle)]
-pub static reovim_viml_expression_native_callbacks: [unsafe extern "C" fn() -> *mut c_void; 1] =
-    [reovim_viml_debug_stream];
+use crate::viml::State;
+use core::ptr;
 
 /// A C `const char *const name[]` table.
 #[repr(transparent)]
@@ -142,31 +131,11 @@ pub static node_maxchildren: [u8; 39] = [
     2, // Assignment
 ];
 
-#[repr(transparent)]
-pub struct ExpressionHost(Host);
-unsafe impl Sync for ExpressionHost {}
-
-#[unsafe(no_mangle)]
-pub static reovim_viml_expression_host: ExpressionHost = ExpressionHost(Host {
-    reader: &raw const viml::retired::reovim_viml_reader_host.0,
-    max_children: &raw const node_maxchildren as *const u8,
-    // `#ifndef NDEBUG true #else false`: the Release build defines NDEBUG.
-    debug_checks: false,
-    keys: &raw const reovim_key_host,
-    translate: reovim_text_gettext,
-    debug_stream: reovim_viml_debug_stream,
-    node_names: &raw const east_node_type_tab as *const *const u8,
-});
-
-fn host() -> *const Host {
-    &raw const reovim_viml_expression_host.0
-}
-
 /// # Safety
 /// Parser state is initialized; see `reovim_viml_next_token`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn viml_pexpr_next_token(pstate: *mut State, flags: i32) -> Token {
-    unsafe { reovim_viml_next_token(pstate, flags, host()) }
+    unsafe { reovim_viml_next_token(pstate, flags) }
 }
 
 /// # Safety
@@ -184,14 +153,14 @@ pub unsafe extern "C" fn viml_pexpr_repr_token(
 /// The AST was returned by `viml_pexpr_parse` and is not used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn viml_pexpr_free_ast(ast: Ast) {
-    unsafe { reovim_viml_free_ast(ast, host()) }
+    unsafe { reovim_viml_free_ast(ast) }
 }
 
 /// # Safety
 /// Parser state is initialized; the returned AST is freed with `viml_pexpr_free_ast`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn viml_pexpr_parse(pstate: *mut State, flags: i32) -> Ast {
-    unsafe { reovim_viml_parse(pstate, flags, host()) }
+    unsafe { reovim_viml_parse(pstate, flags) }
 }
 
 // The original file's `_Static_assert`s on the Rust expression node ABI.

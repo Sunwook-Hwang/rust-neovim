@@ -23,16 +23,14 @@ pub unsafe fn select_swap(
     found_directory: *mut bool,
 ) -> *mut u8 {
     unsafe {
-        let discovery_ptr = &raw const native::REOVIM_STORAGE_DISCOVERY_HOST.0;
-        let d = &*discovery_ptr;
-        let l = &*d.lifecycle;
+        let l = &native::REOVIM_STORAGE_LIFECYCLE_HOST.0;
         let m = &*l.lines;
         let a = (*m.memfile).allocation;
-        let buffer_name = *field::<*mut u8>(buffer, d.buffer_name);
+        let buffer_name = *field::<*mut u8>(buffer, native::BUF_FNAME);
         let directory_len = string_len(*parts) + 1;
         let directory = allocation::reovim_xmalloc(directory_len, a).cast::<u8>();
-        (d.option_part)(parts, directory, directory_len, c",".as_ptr().cast());
-        let mut name = discovery::reovim_storage_make_swap(buffer_name, directory, discovery_ptr);
+        native::copy_option_part(parts, directory, directory_len, c",".as_ptr().cast());
+        let mut name = discovery::reovim_storage_make_swap(buffer_name, directory);
         loop {
             if name.is_null() {
                 break;
@@ -56,16 +54,22 @@ pub unsafe fn select_swap(
                 && !*field::<bool>(buffer, BUF_HELP)
                 && *field::<i32>(buffer, l.flags) & DUMMY_FLAG == 0
             {
-                let fd = (d.open)(name, d.read_flags, 0);
+                let fd = native::os_open(name, 0i32, 0);
                 let mut differ = false;
                 if fd >= 0 {
                     let mut block = MaybeUninit::<ZeroBlock>::uninit();
-                    if (d.read)(fd, block.as_mut_ptr().cast(), mem::size_of::<ZeroBlock>())
-                        == mem::size_of::<ZeroBlock>() as isize
+                    if native::read_eintr(
+                        fd,
+                        block.as_mut_ptr().cast(),
+                        mem::size_of::<ZeroBlock>(),
+                    ) == mem::size_of::<ZeroBlock>() as isize
                     {
                         let z = block.as_ptr();
-                        native::PROC_RUNNING =
-                            lifecycle::reovim_storage_process_running(z, name, d.lifecycle);
+                        native::PROC_RUNNING = lifecycle::reovim_storage_process_running(
+                            z,
+                            name,
+                            &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0,
+                        );
                         let full = *field::<*mut u8>(buffer, l.full_name);
                         let compare = if (*z).filename[898] & SAME_DIRECTORY_FLAG != 0 {
                             (l.name_compare)(
@@ -83,11 +87,11 @@ pub unsafe fn select_swap(
                                 full,
                                 name_buffer,
                                 reovim_ml_bytes_to_long((*z).inode.as_ptr()),
-                                d.lifecycle,
+                                &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0,
                             );
                         }
                     }
-                    (d.close)(fd);
+                    native::close(fd);
                 }
                 if !differ
                     && *field::<i32>(*m.current, l.flags) & RECOVERED_FLAG == 0
@@ -96,8 +100,11 @@ pub unsafe fn select_swap(
                         .contains(&ATTENTION_FLAG)
                 {
                     let mut choice = 0;
-                    if (l.exists)(*field::<*mut u8>(buffer, d.buffer_name))
-                        && lifecycle::reovim_storage_swap_unchanged(name, d.lifecycle)
+                    if (l.exists)(*field::<*mut u8>(buffer, native::BUF_FNAME))
+                        && lifecycle::reovim_storage_swap_unchanged(
+                            name,
+                            &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0,
+                        )
                     {
                         choice = 4;
                         if native::p_verbose > 0 {
@@ -108,7 +115,7 @@ pub unsafe fn select_swap(
                         && native::swap_exists_action != ACTIONS[0]
                         && native::has_swap_event(buffer_name, buffer)
                     {
-                        choice = discovery::reovim_storage_swap_exists(buffer, name, discovery_ptr);
+                        choice = discovery::reovim_storage_swap_exists(buffer, name);
                     }
                     if choice == 0 && native::swap_exists_action == ACTIONS[1] {
                         choice = 1;

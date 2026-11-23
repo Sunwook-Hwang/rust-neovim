@@ -164,12 +164,11 @@ pub(super) unsafe fn nv_object(h: &NormalHost, cap: *mut Command) {
         let count = (*cap).count_one;
         let include = (*cap).character != i32::from(b'i');
         let op = (*cap).operator.cast();
-        let obj = h.objects;
         let saved = field::<*const u8>(*h.current_buf, h.buf_matchpairs)
             .replace(c"(:),{:},[:],<:>".as_ptr().cast());
         let ok = match u8::try_from((*cap).next) {
             Ok(c @ (b'w' | b'W')) => {
-                textobject::reovim_current_word(op, count, include, c == b'W', obj) != 0
+                textobject::reovim_current_word(op, count, include, c == b'W') != 0
             }
             Ok(c @ (b'b' | b'(' | b')' | b'B' | b'{' | b'}' | b'[' | b']' | b'<' | b'>')) => {
                 let (a, b) = match c {
@@ -178,25 +177,17 @@ pub(super) unsafe fn nv_object(h: &NormalHost, cap: *mut Command) {
                     b'[' | b']' => (b'[', b']'),
                     _ => (b'<', b'>'),
                 };
-                textobject::reovim_current_block(
-                    op,
-                    count,
-                    include,
-                    i32::from(a),
-                    i32::from(b),
-                    obj,
-                ) != 0
+                textobject::reovim_current_block(op, count, include, i32::from(a), i32::from(b))
+                    != 0
             }
             Ok(b't') => {
                 (*cap).result |= 2;
-                textobject::reovim_current_tagblock(op, count, include, obj) != 0
+                textobject::reovim_current_tagblock(op, count, include) != 0
             }
-            Ok(b'p') => {
-                textobject::reovim_current_par(op, count, include, i32::from(b'p'), obj) != 0
-            }
-            Ok(b's') => textobject::reovim_current_sent(op, count, include, obj) != 0,
+            Ok(b'p') => textobject::reovim_current_par(op, count, include, i32::from(b'p')) != 0,
+            Ok(b's') => textobject::reovim_current_sent(op, count, include) != 0,
             Ok(b'"' | b'\'' | b'`') => {
-                textobject::reovim_current_quote(op, count, include, (*cap).next, obj)
+                textobject::reovim_current_quote(op, count, include, (*cap).next)
             }
             _ => false,
         };
@@ -217,9 +208,8 @@ pub(super) unsafe fn nv_put_opt(h: &NormalHost, cap: *mut Command, fix_indent: b
         let m = &*h.messages;
         let reg = &*m.registers;
         let put = &*reg.put_host;
-        let clipboard = &*reg.clipboard;
         let ops = &*h.ops;
-        let fold_offset = (*(*(*(*h.folds).query).control).tree).enabled;
+        let fold_offset = (*(*crate::fold::retired::reovim_fold_query_host.control).tree).enabled;
         let saved_fold = load::<i32>(*h.current_win, fold_offset);
         if (*oa).operation != OP_NOP {
             if (*oa).operation == OP_DELETE && (*cap).character == i32::from(b'p') {
@@ -266,7 +256,7 @@ pub(super) unsafe fn nv_put_opt(h: &NormalHost, cap: *mut Command, fix_indent: b
         if visual {
             let name = (*oa).register;
             let clip = matches!(u8::try_from(name), Ok(b'+' | b'*'))
-                && *clipboard.flags & (clipboard.unnamed | clipboard.unnamed_plus) != 0;
+                && crate::input::clipboard::unnamed_clipboard_active();
             if matches!(u8::try_from(name), Ok(0 | b'"' | b'-' | b'0'..=b'9')) || clip {
                 saved = register::reovim_copy_register(name, reg);
             }

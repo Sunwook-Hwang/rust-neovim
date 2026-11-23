@@ -11,31 +11,20 @@ unsafe fn case_suffix(token: &mut Token, bytes: &[u8]) {
         token.data.comparison.case = 0;
     }
 }
-unsafe fn invalid_token(
-    token: &mut Token,
-    suggested: i32,
-    message: &'static core::ffi::CStr,
-    h: &Host,
-) {
+unsafe fn invalid_token(token: &mut Token, suggested: i32, message: &'static core::ffi::CStr) {
     unsafe {
         token.kind = 0;
         token.data.error = LexError {
             kind: suggested,
-            message: (h.translate)(message.as_ptr().cast()),
+            message: crate::viml::retired::reovim_text_gettext(message.as_ptr().cast()),
         };
     }
 }
 /// # Safety
 /// State and host are initialized. Reader lines provide a trailing terminator
 /// for the shared bounded numeric primitive, retaining the original reader ABI.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_viml_next_token(
-    state: *mut State,
-    flags: i32,
-    host: *const Host,
-) -> Token {
+pub(crate) unsafe fn reovim_viml_next_token(state: *mut State, flags: i32) -> Token {
     unsafe {
-        let h = &*host;
         let mut token = Token {
             start: (*state).position,
             length: 0,
@@ -43,7 +32,11 @@ pub unsafe extern "C" fn reovim_viml_next_token(
             data: core::mem::zeroed(),
         };
         let mut line = MaybeUninit::<Line>::uninit();
-        if !super::super::reovim_viml_remaining_line(state, line.as_mut_ptr(), h.reader) {
+        if !super::super::reovim_viml_remaining_line(
+            state,
+            line.as_mut_ptr(),
+            &raw const crate::viml::retired::reovim_viml_reader_host.0,
+        ) {
             token.kind = 3;
             return token;
         }
@@ -89,7 +82,6 @@ pub unsafe extern "C" fn reovim_viml_next_token(
                         &mut token,
                         2,
                         c"E15: Invalid control character present in input: %.*s",
-                        h,
                     );
                 }
                 b'0'..=b'9' => {
@@ -182,7 +174,7 @@ pub unsafe extern "C" fn reovim_viml_next_token(
                             exponent -= fractional_size as u64;
                         }
                         token.data.number.value =
-                            reovim_viml_scale(significand, 10, exponent, negative, host).to_bits();
+                            reovim_viml_scale(significand, 10, exponent, negative).to_bits();
                     } else {
                         let mut length = 0;
                         let mut prefix = 0;
@@ -259,7 +251,7 @@ pub unsafe extern "C" fn reovim_viml_next_token(
                         token.kind = 7;
                         token.length += 1;
                     } else if bytes.len() == 1 || !bytes[1].is_ascii_alphabetic() {
-                        invalid_token(&mut token, 17, c"E112: Option name missing: %.*s", h);
+                        invalid_token(&mut token, 17, c"E112: Option name missing: %.*s");
                     } else {
                         token.kind = 17;
                         let (offset, scope) = if bytes.len() > 2
@@ -287,7 +279,7 @@ pub unsafe extern "C" fn reovim_viml_next_token(
                             scope,
                         };
                         if length == 0 {
-                            invalid_token(&mut token, 17, c"E112: Option name missing: %.*s", h);
+                            invalid_token(&mut token, 17, c"E112: Option name missing: %.*s");
                         } else {
                             token.length += length;
                         }
@@ -385,7 +377,7 @@ pub unsafe extern "C" fn reovim_viml_next_token(
                 }
                 0 | b'\n' => {
                     if flags & 16 != 0 {
-                        invalid_token(&mut token, 2, c"E15: Unexpected EOC character: %.*s", h);
+                        invalid_token(&mut token, 2, c"E15: Unexpected EOC character: %.*s");
                     } else {
                         token.kind = 3;
                     }
@@ -395,7 +387,7 @@ pub unsafe extern "C" fn reovim_viml_next_token(
                         token.length += 1;
                         token.kind = 6;
                     } else if flags & 16 != 0 {
-                        invalid_token(&mut token, 6, c"E15: Unexpected EOC character: %.*s", h);
+                        invalid_token(&mut token, 6, c"E15: Unexpected EOC character: %.*s");
                     } else {
                         token.kind = 3;
                     }
@@ -404,14 +396,18 @@ pub unsafe extern "C" fn reovim_viml_next_token(
                     token.length = crate::grapheme::reovim_utfc_ptr2len_len(
                         line.data,
                         line.size as i32,
-                        (*(*h.reader).mbyte).compose,
+                        (*crate::viml::retired::reovim_viml_reader_host.0.mbyte).compose,
                     ) as usize;
-                    invalid_token(&mut token, 20, c"E15: Unidentified character: %.*s", h);
+                    invalid_token(&mut token, 20, c"E15: Unidentified character: %.*s");
                 }
             }
         }
         if flags & 1 == 0 {
-            super::super::reovim_viml_advance(state, token.length, h.reader);
+            super::super::reovim_viml_advance(
+                state,
+                token.length,
+                &raw const crate::viml::retired::reovim_viml_reader_host.0,
+            );
         }
         token
     }

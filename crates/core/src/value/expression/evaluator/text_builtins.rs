@@ -1,10 +1,10 @@
 //! Scalar/string builtin conversion and ownership; SHA uses the adopted Rust codec.
 use super::*;
-use crate::codec::sha256::{self, ShaHost};
+use crate::codec::sha256;
 #[repr(C)]
 pub struct TextBuiltinHost {
     evaluator: *const EvaluatorHost,
-    sha: *const ShaHost,
+    sha: *const c_void,
     permissions: unsafe extern "C" fn(*const u8, i32) -> i32,
     shell_escape: unsafe extern "C" fn(*const u8, bool, bool) -> *mut u8,
     escape_keys: unsafe extern "C" fn(*mut u8) -> *mut u8,
@@ -85,7 +85,7 @@ text_builtin!(f_sha256, reovim_f_sha256, {
             let data = string(h, args, buffer.as_mut_ptr());
             (data, garray::string_len(data))
         };
-        let hash = sha256::reovim_sha256_bytes(data, len, ptr::null(), 0, h.sha);
+        let hash = sha256::reovim_sha256_bytes(data, len, ptr::null(), 0);
         let output = (v.malloc)(65).cast::<u8>();
         ptr::copy_nonoverlapping(hash, output, 65);
         (*ret).data.string = output;

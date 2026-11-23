@@ -30,7 +30,6 @@ unsafe extern "C" {
     static reovim_regex_boundary_host: crate::regex::boundaries::BoundaryHost;
     static reovim_storage_change_host: crate::storage::change::ChangeHost;
     static reovim_storage_lifecycle_host: crate::storage::memline::lifecycle::LifecycleHost;
-    static reovim_storage_undo_file_host: crate::storage::undo::file::FileHost;
     static reovim_write_host: crate::command::write_commands::WriteHost;
 }
 
@@ -273,7 +272,7 @@ pub struct OptionHost {
     pub fillchars_name: OptionGetter,
     pub configure_float: unsafe extern "C" fn(*mut c_void),
     pub init_window_config: unsafe extern "C" fn(*mut c_void),
-    pub border_parser: *const crate::api::win_config::Host,
+    pub border_parser: *const c_void,
     pub option_size: usize,
     pub option_count: usize,
     pub local_option_fields: *const LocalOptionField,
@@ -2781,7 +2780,7 @@ export!(reovim_parse_border_opt, (value:*mut u8) -> bool, h, {
     let mut config = core::mem::MaybeUninit::<crate::api::win_config::Config>::uninit();
     (h.init_window_config)(config.as_mut_ptr().cast());
     let mut error = crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
-    let result = crate::api::win_config::reovim_api_win_config_winborder(h.border_parser,config.as_mut_ptr(),value,&mut error);
+    let result = crate::api::win_config::reovim_api_win_config_winborder(config.as_mut_ptr(),value,&mut error);
     h.clear_error(&mut error);
     result
 });
@@ -5017,7 +5016,7 @@ pub unsafe extern "C" fn reovim_options_layout(out: *mut usize, capacity: usize)
         core::mem::offset_of!(OptionHost, init_window_config),
         core::mem::size_of::<unsafe extern "C" fn(*mut c_void)>(),
         core::mem::offset_of!(OptionHost, border_parser),
-        core::mem::size_of::<*const crate::api::win_config::Host>(),
+        core::mem::size_of::<*const c_void>(),
         core::mem::offset_of!(OptionHost, option_size),
         core::mem::size_of::<usize>(),
         core::mem::offset_of!(OptionHost, option_count),

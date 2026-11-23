@@ -22,7 +22,7 @@ pub struct LifecycleHost {
     pub at_eol: *mut bool,
     pub reverse: *const bool,
     pub old_indent: *mut i32,
-    pub open: *const crate::storage::change::open::OpenHost,
+    pub open: *const core::ffi::c_void,
 
     pub ui: *const super::ui::InsertUiHost,
     pub views: *const crate::storage::change::views::ViewHost,
@@ -64,7 +64,7 @@ impl LifecycleHost {
         unsafe {
             crate::storage::memline::reovim_ml_position_char(
                 position,
-                (*(*self.open).change).memline,
+                crate::storage::change::retired::reovim_storage_change_host.memline,
             )
         }
     }
@@ -73,7 +73,7 @@ impl LifecycleHost {
         unsafe {
             crate::storage::memline::reovim_ml_increment(
                 cursor(&*(*self.arrow).edit),
-                (*(*self.open).change).memline,
+                crate::storage::change::retired::reovim_storage_change_host.memline,
             )
         }
     }
@@ -83,7 +83,12 @@ impl LifecycleHost {
     }
     #[inline]
     pub(crate) unsafe fn delete_character(&self, fix: bool) -> i32 {
-        unsafe { crate::storage::change::reovim_change_delete_character(fix, (*self.open).change) }
+        unsafe {
+            crate::storage::change::reovim_change_delete_character(
+                fix,
+                &raw const crate::storage::change::retired::reovim_storage_change_host,
+            )
+        }
     }
     #[inline]
     pub(crate) unsafe fn check_visual(&self) {
@@ -96,7 +101,7 @@ impl LifecycleHost {
                 count,
                 fix,
                 combine,
-                (*self.open).change,
+                &raw const crate::storage::change::retired::reovim_storage_change_host,
             )
         }
     }
@@ -130,8 +135,10 @@ pub(super) unsafe fn cursor_text(h: &LifecycleHost) -> *mut u8 {
 pub(super) unsafe fn text_length(h: &LifecycleHost) -> i32 {
     unsafe {
         let e = &*(*h.arrow).edit;
-        crate::storage::memline::reovim_ml_length((*cursor(e)).line, (*(*h.open).change).memline)
-            - (*cursor(e)).col
+        crate::storage::memline::reovim_ml_length(
+            (*cursor(e)).line,
+            crate::storage::change::retired::reovim_storage_change_host.memline,
+        ) - (*cursor(e)).col
     }
 }
 unsafe fn compatibility_indent(mut text: *const u8) -> bool {
@@ -370,7 +377,6 @@ pub unsafe extern "C" fn reovim_ins_eol(character: i32, host: *const LifecycleHo
             if h.format_option(114) { 2 } else { 0 },
             *h.old_indent,
             ptr::null_mut(),
-            h.open,
         );
         *h.old_indent = 0;
         *e.cindent = true;

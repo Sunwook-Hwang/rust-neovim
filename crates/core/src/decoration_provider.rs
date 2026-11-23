@@ -9,20 +9,20 @@ use crate::api::incoming;
 use crate::decoration::{
     self, ApiArray, ApiError, ApiObject, DecorState, Provider, ProviderHost, ProviderVec,
 };
-use core::ffi::{CStr, c_void};
+use core::ffi::c_void;
 
 #[repr(transparent)]
-pub struct SyncHost<T>(pub T);
+pub struct SyncWrap<T>(pub T);
 // SAFETY: the tables are immutable; their pointers name process-lifetime Native objects that
 // are only used from the editor thread.
-unsafe impl<T> Sync for SyncHost<T> {}
+unsafe impl<T> Sync for SyncWrap<T> {}
 
 // The one extern block of both retired files: the C objects named by
-// `reovim_decor_provider_host`, `reovim_decoration_diagnostic_host` and (via `pub(crate)`)
-// `reovim_extmark_host` in `crate::extmark::native`.
+// `reovim_decor_provider_host` and (via `pub(crate)`) `reovim_extmark_host` in
+// `crate::extmark::native`.
 unsafe extern "C" {
-    static reovim_allocation_host: u8;
-    static reovim_message_core_host: u8;
+    pub(crate) static reovim_allocation_host: crate::allocation::AllocationHost;
+    pub(crate) static reovim_message_core_host: crate::message::Host;
     pub(crate) static reovim_decoration_host: u8;
     static reovim_highlight_core_host: u8;
     pub(crate) static reovim_marktree_host: u8;
@@ -64,20 +64,6 @@ static mut DECOR_PROVIDERS: ProviderVec = ProviderVec {
     items: core::ptr::null_mut(),
 };
 
-/// `ELOG("%s", text)` of the retired `reovim_provider_log` (decoration_provider.c:40).
-unsafe extern "C" fn reovim_provider_log(text: *const u8) {
-    unsafe {
-        crate::logging::log_cstr(
-            4, // LOGLVL_ERR
-            core::ptr::null(),
-            c"reovim_provider_log",
-            40,
-            true,
-            CStr::from_ptr(text.cast()),
-        );
-    }
-}
-
 /// `&kv_a(decor_providers, index)` of the retired `reovim_provider_reserve`.
 unsafe extern "C" fn reovim_provider_reserve(index: usize) -> *mut Provider {
     unsafe {
@@ -103,17 +89,8 @@ unsafe extern "C" fn reovim_provider_reserve(index: usize) -> *mut Provider {
     }
 }
 
-#[unsafe(export_name = "reovim_decoration_diagnostic_host")]
-pub static REOVIM_DECORATION_DIAGNOSTIC_HOST: SyncHost<crate::decoration_diagnostic::Host> =
-    SyncHost(crate::decoration_diagnostic::Host {
-        allocation: (&raw const reovim_allocation_host).cast(),
-        describe: crate::api::extmark::reovim_api_describe_ns_native,
-        log: reovim_provider_log,
-        messages: (&raw const reovim_message_core_host).cast(),
-    });
-
 #[unsafe(export_name = "reovim_decor_provider_host")]
-pub static REOVIM_DECOR_PROVIDER_HOST: SyncHost<ProviderHost> = SyncHost(ProviderHost {
+pub static REOVIM_DECOR_PROVIDER_HOST: SyncWrap<ProviderHost> = SyncWrap(ProviderHost {
     providers: &raw mut DECOR_PROVIDERS,
     textlock: &raw mut textlock,
     display_tick: &raw const display_tick,
@@ -135,7 +112,6 @@ pub static REOVIM_DECOR_PROVIDER_HOST: SyncHost<ProviderHost> = SyncHost(Provide
     buf_marktree: 12504,
     tree_keys: 32,
     to_bool: TO_BOOL,
-    diagnostics: &raw const REOVIM_DECORATION_DIAGNOSTIC_HOST.0,
     free_object: FREE_OBJECT,
     free_array: FREE_ARRAY,
     reserve: reovim_provider_reserve,

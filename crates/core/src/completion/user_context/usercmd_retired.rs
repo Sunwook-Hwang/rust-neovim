@@ -12,8 +12,8 @@ use crate::completion::attributes::{
 use crate::completion::definition::{DefinitionHost, reovim_ex_command};
 use crate::completion::execution::{ExecutionHost, reovim_do_ucmd};
 use crate::completion::expansion::ExpansionHost;
-use crate::completion::listing::{ListingHost, reovim_uc_list};
-use crate::completion::metadata::{MetadataHost, reovim_commands_array};
+use crate::completion::listing::reovim_uc_list;
+use crate::completion::metadata::reovim_commands_array;
 use crate::completion::modifiers::{
     CommandModifiers, ModifierHost, reovim_add_win_cmd_modifiers, reovim_uc_mods,
 };
@@ -47,40 +47,66 @@ use core::{
 // them with other pointee types or the other unwind ABI.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    fn msg(text: *const u8, hl_id: i32) -> bool;
-    fn msg_ext_set_kind(kind: *const u8);
-    fn message_filtered(text: *const u8) -> bool;
-    fn msg_puts_title(text: *const u8);
-    fn msg_putchar(c: i32);
-    fn msg_puts(text: *const u8);
-    fn msg_outtrans(text: *const u8, hl_id: i32, hist: bool) -> i32;
-    fn msg_puts_hl(text: *const u8, hl_id: i32, hist: bool);
-    fn msg_outtrans_special(text: *const u8, from: bool, maxlen: i32) -> i32;
-    fn nlua_funcref_str(reference: i32, arena: *mut c_void) -> *mut u8;
-    fn last_set_msg(context: ScriptContext);
-    fn nlua_set_sctx(context: *mut ScriptContext);
-    fn api_free_luaref(reference: i32);
-    fn api_new_luaref(reference: i32) -> i32;
-    fn nlua_do_ucmd(cmd: *mut Command, eap: *mut c_void, preview: bool) -> i32;
-    fn do_cmdline(text: *mut u8, getline: Getter, cookie: *mut c_void, flags: i32) -> i32;
+    pub(in crate::completion) fn msg(text: *const u8, hl_id: i32) -> bool;
+    pub(in crate::completion) fn msg_ext_set_kind(kind: *const u8);
+    pub(in crate::completion) fn message_filtered(text: *const u8) -> bool;
+    pub(in crate::completion) fn msg_puts_title(text: *const u8);
+    pub(in crate::completion) fn msg_putchar(c: i32);
+    pub(in crate::completion) fn msg_puts(text: *const u8);
+    pub(in crate::completion) fn msg_outtrans(text: *const u8, hl_id: i32, hist: bool) -> i32;
+    pub(in crate::completion) fn msg_puts_hl(text: *const u8, hl_id: i32, hist: bool);
+    pub(in crate::completion) fn msg_outtrans_special(
+        text: *const u8,
+        from: bool,
+        maxlen: i32,
+    ) -> i32;
+    pub(in crate::completion) fn nlua_funcref_str(reference: i32, arena: *mut c_void) -> *mut u8;
+    pub(in crate::completion) fn last_set_msg(context: ScriptContext);
+    pub(in crate::completion) fn nlua_set_sctx(context: *mut ScriptContext);
+    pub(in crate::completion) fn api_free_luaref(reference: i32);
+    pub(in crate::completion) fn api_new_luaref(reference: i32) -> i32;
+    pub(in crate::completion) fn nlua_do_ucmd(
+        cmd: *mut Command,
+        eap: *mut c_void,
+        preview: bool,
+    ) -> i32;
+    pub(in crate::completion) fn do_cmdline(
+        text: *mut u8,
+        getline: Getter,
+        cookie: *mut c_void,
+        flags: i32,
+    ) -> i32;
 }
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    fn emsg(text: *const u8) -> bool;
-    fn line_breakcheck();
-    fn semsg(format: *const u8, ...) -> bool;
-    fn snprintf(output: *mut u8, size: usize, format: *const u8, ...) -> i32;
-    fn arena_printf(arena: *mut c_void, format: *const u8, ...) -> ApiString;
-    fn strncasecmp(a: *const u8, b: *const u8, n: usize) -> i32;
-    fn utfc_ptr2len(p: *const u8) -> i32;
-    fn utf8proc_grapheme_break_stateful(a: i32, b: i32, state: *mut i32) -> bool;
-    fn set_context_in_menu_cmd(
+    pub(in crate::completion) fn emsg(text: *const u8) -> bool;
+    pub(in crate::completion) fn line_breakcheck();
+    pub(in crate::completion) fn semsg(format: *const u8, ...) -> bool;
+    pub(in crate::completion) fn snprintf(
+        output: *mut u8,
+        size: usize,
+        format: *const u8,
+        ...
+    ) -> i32;
+    pub(in crate::completion) fn arena_printf(
+        arena: *mut c_void,
+        format: *const u8,
+        ...
+    ) -> ApiString;
+    pub(in crate::completion) fn strncasecmp(a: *const u8, b: *const u8, n: usize) -> i32;
+    pub(in crate::completion) fn utfc_ptr2len(p: *const u8) -> i32;
+    pub(in crate::completion) fn utf8proc_grapheme_break_stateful(
+        a: i32,
+        b: i32,
+        state: *mut i32,
+    ) -> bool;
+    pub(in crate::completion) fn set_context_in_menu_cmd(
         xp: *mut c_void,
         cmd: *const u8,
         arg: *const u8,
         force: bool,
     ) -> *const u8;
-    fn set_context_in_map_cmd(
+    pub(in crate::completion) fn set_context_in_map_cmd(
         xp: *mut c_void,
         cmd: *const u8,
         arg: *const u8,
@@ -89,7 +115,7 @@ unsafe extern "C" {
         isunmap: bool,
         cmdidx: i32,
     ) -> *const u8;
-    fn replace_termcodes(
+    pub(in crate::completion) fn replace_termcodes(
         from: *const u8,
         from_len: usize,
         bufp: *mut *mut u8,
@@ -98,26 +124,31 @@ unsafe extern "C" {
         did_simplify: *mut bool,
         cpo: *const u8,
     ) -> *mut u8;
-    fn reovim_api_indirect_reovim_metadata_dictionary(arena: *mut c_void, size: usize) -> ApiDict;
-    fn reovim_api_indirect_reovim_metadata_string(arena: *mut c_void, text: ApiString)
-    -> ApiString;
-    static reovim_window_host: WindowHost;
-    static reovim_window_control_host: ControlHost;
-    static reovim_text_host: TextHost;
-    static reovim_array_host: ArrayHost;
-    static reovim_allocation_host: AllocationHost;
-    static mut curbuf: *mut c_void;
-    static mut current_sctx: ScriptContext;
-    static p_cpo: *const u8;
-    static p_arshape: i32;
-    static p_tbidi: i32;
-    static p_verbose: i64;
-    static got_int: bool;
-    static Columns: i32;
-    static mut IObuff: [u8; IOSIZE];
+    pub(in crate::completion) fn reovim_api_indirect_reovim_metadata_dictionary(
+        arena: *mut c_void,
+        size: usize,
+    ) -> ApiDict;
+    pub(in crate::completion) fn reovim_api_indirect_reovim_metadata_string(
+        arena: *mut c_void,
+        text: ApiString,
+    ) -> ApiString;
+    pub(in crate::completion) static reovim_window_host: WindowHost;
+    pub(in crate::completion) static reovim_window_control_host: ControlHost;
+    pub(in crate::completion) static reovim_text_host: TextHost;
+    pub(in crate::completion) static reovim_array_host: ArrayHost;
+    pub(in crate::completion) static reovim_allocation_host: AllocationHost;
+    pub(in crate::completion) static mut curbuf: *mut c_void;
+    pub(in crate::completion) static mut current_sctx: ScriptContext;
+    pub(in crate::completion) static p_cpo: *const u8;
+    pub(in crate::completion) static p_arshape: i32;
+    pub(in crate::completion) static p_tbidi: i32;
+    pub(in crate::completion) static p_verbose: i64;
+    pub(in crate::completion) static got_int: bool;
+    pub(in crate::completion) static Columns: i32;
+    pub(in crate::completion) static mut IObuff: [u8; IOSIZE];
     /// `cmdmod_T`; only its address is used here.
-    static mut cmdmod: u8;
-    static exestack: GArray;
+    pub(in crate::completion) static mut cmdmod: u8;
+    pub(in crate::completion) static exestack: GArray;
 }
 
 // Values of the original C expressions (the test checks each one against C).
@@ -198,11 +229,11 @@ const KS_SPECIAL: u8 = 254;
 const KE_FILLER: u8 = 88;
 const DOCMD_FLAGS: i32 = 11;
 /// `kObjectType{Nil,Boolean,Integer,String,Dict,LuaRef}`.
-const OBJECT_KINDS: [i32; 6] = [0, 1, 2, 4, 6, 7];
+pub(in crate::completion) const OBJECT_KINDS: [i32; 6] = [0, 1, 2, 4, 6, 7];
 /// `IOSIZE`, `HLF_D`, `HLF_8`.
-const IOSIZE: usize = 1025;
-const HLF_D: i32 = 5;
-const HLF_8: i32 = 1;
+pub(in crate::completion) const IOSIZE: usize = 1025;
+pub(in crate::completion) const HLF_D: i32 = 5;
+pub(in crate::completion) const HLF_8: i32 = 1;
 /// `offsetof(buf_T,b_ucmds)`.
 const BUF_UCMDS: usize = 7680;
 /// `exarg_T` offsets: `arg`, `args`, `arglens`, `argc`, `cmd`, `cmdidx`, `argt`, `forceit`,
@@ -435,7 +466,7 @@ unsafe extern "C" fn reovim_usercmd_native_context_mapping(
 
 /// `static void uc_list(char *name, size_t name_len)`
 unsafe extern "C-unwind" fn reovim_usercmd_native_list(name: *mut u8, length: usize) {
-    unsafe { reovim_uc_list(name, length, &raw const reovim_listing_host) }
+    unsafe { reovim_uc_list(name, length) }
 }
 
 /// `static void reovim_definition_error(int kind)`
@@ -495,7 +526,7 @@ unsafe extern "C" fn reovim_usercmd_native_metadata_number(
     unsafe { arena_printf(arena, s(c"%lld"), number as core::ffi::c_longlong) }
 }
 
-unsafe extern "C-unwind" fn reovim_usercmd_native_listing_title() {
+pub(in crate::completion) unsafe extern "C-unwind" fn reovim_usercmd_native_listing_title() {
     unsafe {
         msg_puts_title(s(
             c"\n    Name              Args Address Complete    Definition",
@@ -503,7 +534,7 @@ unsafe extern "C-unwind" fn reovim_usercmd_native_listing_title() {
     }
 }
 
-unsafe extern "C-unwind" fn reovim_usercmd_native_listing_none() {
+pub(in crate::completion) unsafe extern "C-unwind" fn reovim_usercmd_native_listing_none() {
     unsafe {
         msg(s(c"No user-defined commands found"), 0);
     }
@@ -583,8 +614,6 @@ unsafe impl Sync for RegistryHost {}
 unsafe impl Sync for ContextHost {}
 unsafe impl Sync for DefinitionHost {}
 unsafe impl Sync for ExecutionHost {}
-unsafe impl Sync for MetadataHost {}
-unsafe impl Sync for ListingHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_user_command_host: UserHost = UserHost {
@@ -750,46 +779,10 @@ pub static reovim_execution_host: ExecutionHost = ExecutionHost {
 };
 
 #[unsafe(no_mangle)]
-pub static reovim_metadata_host: MetadataHost = MetadataHost {
-    registry: &raw const reovim_registry_host,
-    dictionary: reovim_api_indirect_reovim_metadata_dictionary,
-    string: reovim_api_indirect_reovim_metadata_string,
-    number: reovim_usercmd_native_metadata_number,
-    duplicate_reference: api_new_luaref,
-    kinds: OBJECT_KINDS,
-};
+pub static reovim_metadata_host: u8 = 0;
 
 #[unsafe(no_mangle)]
-pub static reovim_listing_host: ListingHost = ListingHost {
-    registry: &raw const reovim_registry_host,
-    buffer: (&raw mut IObuff).cast(),
-    capacity: IOSIZE,
-    interrupt: &raw const got_int,
-    columns: &raw const Columns,
-    verbose: &raw const p_verbose,
-    name_highlight: HLF_D,
-    lua_highlight: HLF_8,
-    kind: msg_ext_set_kind,
-    filter: message_filtered,
-    title: reovim_usercmd_native_listing_title,
-    character: msg_putchar,
-    put: msg_puts,
-    translate: msg_outtrans,
-    highlight: msg_puts_hl,
-    reference: nlua_funcref_str,
-    special: msg_outtrans_special,
-    last_set: last_set_msg,
-    // SAFETY: the shared declaration of `line_breakcheck` uses the "C" ABI; the table
-    // field (like the C one) only needs the same function address.
-    break_check: unsafe {
-        core::mem::transmute::<unsafe extern "C" fn(), unsafe extern "C-unwind" fn()>(
-            line_breakcheck,
-        )
-    },
-    none: reovim_usercmd_native_listing_none,
-    number: reovim_usercmd_native_listing_number,
-    text: reovim_usercmd_native_listing_text,
-};
+pub static reovim_listing_host: u8 = 0;
 
 // C entry points of the retired file. Each forwards to its Rust implementation with the
 // table the C wrapper passed.
@@ -1162,5 +1155,5 @@ pub unsafe extern "C-unwind" fn do_ucmd(eap: *mut c_void, preview: bool) -> i32 
 /// Arguments follow the C contract.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn commands_array(buf: *mut c_void, arena: *mut c_void) -> ApiDict {
-    unsafe { reovim_commands_array(buf, arena, &raw const reovim_metadata_host) }
+    unsafe { reovim_commands_array(buf, arena) }
 }

@@ -13,7 +13,7 @@ pub struct Host {
     pub evaluator: *const crate::value::expression::evaluator::EvaluatorHost,
     pub values: *const crate::value::control::ControlHost,
     pub provider: *const crate::value::expression::evaluator::provider::ProviderHost,
-    pub menu: *const crate::menu::execution::PopupHost,
+    pub menu: *const c_void,
     pub search: *const crate::search::patterns::SearchHost,
     pub buffer_types: *const crate::storage::buffer::Host,
     pub got_click: *mut bool,
@@ -159,7 +159,6 @@ unsafe fn popup(h: &Host, button: i32, area: i32, mut pos: Position) -> i32 {
             *wh.visual_active,
             *(*(*h.registers).buffers).visual_select,
             *h.finish_operator,
-            h.menu,
         );
         *h.got_click = false;
         flags

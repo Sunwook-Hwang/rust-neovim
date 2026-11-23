@@ -24,7 +24,7 @@ use crate::{
     screen::{self, ScreenHost},
     value::{
         self,
-        context::{self, Context, ContextHost},
+        context::{self, Context},
         window::{self, WindowHost},
     },
 };
@@ -109,7 +109,6 @@ pub struct Host {
     pub helpers: *const HelpersHost,
     pub windows: *const WindowHost,
     pub channels: *const channel::Host,
-    pub context: *const ContextHost,
     pub input: *const os::OsHost,
     pub state: *const state::StateHost,
     pub lua: *const executor::RuntimeHost,
@@ -523,9 +522,9 @@ unsafe fn get_context(
             };
         }
         let mut ctx: Context = mem::zeroed();
-        context::reovim_ctx_save(&mut ctx, flags, h.context);
-        let out = context::reovim_ctx_to_dict(&mut ctx, arena, h.context);
-        context::reovim_ctx_free(&mut ctx, h.context);
+        context::ctx_save(&mut ctx, flags);
+        let out = context::ctx_to_dict(&mut ctx, arena);
+        context::ctx_free(&mut ctx);
         out
     }
 }
@@ -535,11 +534,11 @@ unsafe fn load_context(h: &Host, d: Dict, err: *mut Error) -> Object {
         let emsg = (*h.helpers).emsg;
         let saved = *emsg;
         *emsg = 0;
-        context::reovim_ctx_from_dict(d, &mut ctx, err, h.context);
+        context::ctx_from_dict(d, &mut ctx, err);
         if (*err).kind == -1 {
-            context::reovim_ctx_restore(&mut ctx, *h.context_all, h.context);
+            context::ctx_restore(&mut ctx, *h.context_all);
         }
-        context::reovim_ctx_free(&mut ctx, h.context);
+        context::ctx_free(&mut ctx);
         *emsg = saved;
         helpers::nil()
     }
@@ -1271,38 +1270,19 @@ unsafe fn current_line(h: &Host) -> (i32, i64) {
 unsafe fn get_current_line(h: &Host, arena: *mut Arena, err: *mut Error) -> String {
     unsafe {
         let (b, l) = current_line(h);
-        super::buffer::reovim_api_buffer_legacy_get_line(
-            ptr::addr_of!(super::buffer::reovim_api_buffer_host),
-            b,
-            l,
-            arena,
-            err,
-        )
+        super::buffer::reovim_api_buffer_legacy_get_line(b, l, arena, err)
     }
 }
 unsafe fn set_current_line(h: &Host, line: String, arena: *mut Arena, err: *mut Error) {
     unsafe {
         let (b, l) = current_line(h);
-        super::buffer::reovim_api_buffer_legacy_set_line(
-            ptr::addr_of!(super::buffer::reovim_api_buffer_host),
-            b,
-            l,
-            line,
-            arena,
-            err,
-        )
+        super::buffer::reovim_api_buffer_legacy_set_line(b, l, line, arena, err)
     }
 }
 unsafe fn del_current_line(h: &Host, arena: *mut Arena, err: *mut Error) {
     unsafe {
         let (b, l) = current_line(h);
-        super::buffer::reovim_api_buffer_legacy_del_line(
-            ptr::addr_of!(super::buffer::reovim_api_buffer_host),
-            b,
-            l,
-            arena,
-            err,
-        )
+        super::buffer::reovim_api_buffer_legacy_del_line(b, l, arena, err)
     }
 }
 #[repr(C)]
@@ -2361,11 +2341,7 @@ unsafe fn create_buffer(h: &Host, listed: bool, scratch: bool, err: *mut Error) 
 }
 unsafe fn open_terminal(h: &Host, id: i32, opts: *mut TerminalOptions, err: *mut Error) -> i64 {
     unsafe {
-        let b = super::buffer::reovim_api_buffer_ensure_loaded(
-            ptr::addr_of!(super::buffer::reovim_api_buffer_host),
-            id,
-            err,
-        );
+        let b = super::buffer::reovim_api_buffer_ensure_loaded(id, err);
         if b.is_null() {
             return 0;
         }
@@ -2751,7 +2727,6 @@ export!(reovim_api_vim_find_runtime_cb,native_runtime_callback,(n:i32,names:*mut
 // api/command.c, api/options.c, api/deprecated.c) take its address only.
 unsafe extern "C" {
     static reovim_channel_host: channel::Host;
-    static reovim_context_host: ContextHost;
     static reovim_os_input_host: os::OsHost;
     static reovim_state_host: state::StateHost;
     static reovim_lua_runtime_host: executor::RuntimeHost;
@@ -2837,7 +2812,6 @@ pub static reovim_api_vim_host: Host = Host {
     helpers: &raw const helpers::reovim_api_helpers_host,
     windows: &raw const reovim_window_host,
     channels: &raw const reovim_channel_host,
-    context: &raw const reovim_context_host,
     input: &raw const reovim_os_input_host,
     state: &raw const reovim_state_host,
     lua: &raw const reovim_lua_runtime_host,
@@ -3139,7 +3113,6 @@ pub unsafe extern "C" fn reovim_api_vim_layout(out: *mut usize, capacity: usize)
         mem::offset_of!(Host, helpers),
         mem::offset_of!(Host, windows),
         mem::offset_of!(Host, channels),
-        mem::offset_of!(Host, context),
         mem::offset_of!(Host, input),
         mem::offset_of!(Host, state),
         mem::offset_of!(Host, lua),

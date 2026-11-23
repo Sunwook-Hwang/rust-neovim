@@ -53,12 +53,12 @@ unsafe fn nv_bracket_block(h: &NormalHost, cap: *mut Command, old: *const Positi
                 count -= i32::from(near);
             }
             while count > 0 {
-                let step = if backward {
-                    (*h.objects).dec
+                let stepped = if backward {
+                    crate::value::textobject_retired::dec(cursor(h))
                 } else {
-                    (*h.objects).inc
+                    crate::value::textobject_retired::inc(cursor(h))
                 };
-                if step(cursor(h)) < 0 {
+                if stepped < 0 {
                     if destination.is_none() {
                         clearopbeep(h, oa.cast());
                     }
@@ -162,7 +162,6 @@ unsafe fn nv_brackets(h: &NormalHost, cap: *mut Command) {
                     count,
                     i32::from(flag),
                     both,
-                    h.objects,
                 ) {
                     clearopbeep(h, oa.cast());
                 } else if (*oa).operation == OP_NOP {

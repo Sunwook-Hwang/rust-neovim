@@ -162,7 +162,7 @@ pub unsafe extern "C" fn reovim_insert_execute(
             }
         }
         if (*s).character != c.event_key {
-            (*s).character = crate::input::digraph::reovim_do_digraph((*s).character, t.digraphs);
+            (*s).character = crate::input::digraph::reovim_do_digraph((*s).character);
         }
         if matches!((*s).character, 22 | 17)
             && complete::tail::reovim_ctrl_x_mode_cmdline(completion)

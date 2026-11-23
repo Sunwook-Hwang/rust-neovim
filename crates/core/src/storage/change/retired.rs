@@ -5,7 +5,7 @@
 use super::{
     ChangeHost, common, leader,
     notify::{self, NotifyHost},
-    open::{self, OpenHost},
+    open,
     views::{self, ViewHost},
 };
 use crate::value::mbyte::Position;
@@ -17,89 +17,93 @@ use core::{
 // value/textformat/retired.rs declares set_vim_var_string with the C-unwind ABI.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static mut reovim_option_host: u8;
-    static mut reovim_memline_host: u8;
-    static mut reovim_storage_lifecycle_host: u8;
-    static mut reovim_storage_buffer_host: u8;
-    static mut reovim_window_host: u8;
-    static mut reovim_mbyte_host: u8;
-    static mut reovim_allocation_host: u8;
-    static mut reovim_storage_undo_host: u8;
-    static mut reovim_storage_update_host: u8;
+    pub(super) static mut reovim_option_host: u8;
+    pub(super) static mut reovim_memline_host: u8;
+    pub(super) static mut reovim_storage_lifecycle_host: u8;
+    pub(super) static mut reovim_storage_buffer_host: u8;
+    pub(super) static mut reovim_window_host: u8;
+    pub(super) static mut reovim_mbyte_host: u8;
+    pub(super) static mut reovim_allocation_host: u8;
+    pub(super) static mut reovim_storage_undo_host: u8;
+    pub(super) static mut reovim_storage_update_host: u8;
     pub(super) static mut reovim_mark_host: u8;
-    static mut reovim_indent_edit_host: u8;
-    static mut curbuf: *mut c_void;
-    static mut redraw_tabline: u8;
-    static mut need_maketitle: u8;
-    static mut curbuf_splice_pending: u8;
-    static mut p_deco: u8;
-    static mut restart_edit: u8;
-    static mut State: u8;
-    static mut p_sm: u8;
-    static mut p_ri: u8;
-    static mut msg_silent: u8;
-    static mut p_cpo: u8;
-    static mut autocmd_busy: u8;
-    static mut Rows: u8;
-    static mut msg_row: u8;
-    static mut msg_col: u8;
-    static mut redraw_cmdline: u8;
-    static mut msg_scroll: u8;
-    static mut silent_mode: u8;
-    static mut emsg_silent: u8;
-    static mut in_assert_fails: u8;
-    static mut highlight_match: u8;
+    pub(super) static mut reovim_indent_edit_host: u8;
+    pub(super) static mut curbuf: *mut c_void;
+    pub(super) static mut redraw_tabline: u8;
+    pub(super) static mut need_maketitle: u8;
+    pub(super) static mut curbuf_splice_pending: u8;
+    pub(super) static mut p_deco: u8;
+    pub(super) static mut restart_edit: u8;
+    pub(super) static mut State: u8;
+    pub(super) static mut p_sm: u8;
+    pub(super) static mut p_ri: u8;
+    pub(super) static mut msg_silent: u8;
+    pub(super) static mut p_cpo: u8;
+    pub(super) static mut autocmd_busy: u8;
+    pub(super) static mut Rows: u8;
+    pub(super) static mut msg_row: u8;
+    pub(super) static mut msg_col: u8;
+    pub(super) static mut redraw_cmdline: u8;
+    pub(super) static mut msg_scroll: u8;
+    pub(super) static mut silent_mode: u8;
+    pub(super) static mut emsg_silent: u8;
+    pub(super) static mut in_assert_fails: u8;
+    pub(super) static mut highlight_match: u8;
     pub(super) static mut redraw_not_allowed: u8;
     pub(super) static mut search_hl_has_cursor_lnum: u8;
     pub(super) static mut last_cursormoved_win: u8;
     pub(super) static mut last_cursormoved: u8;
-    static mut orig_line_count: u8;
-    static mut vr_lines_changed: u8;
-    static mut Insstart: u8;
-    static mut did_ai: u8;
-    static mut did_si: u8;
-    static mut can_si: u8;
-    static mut can_si_back: u8;
-    static mut ai_col: u8;
-    static mut end_comment_pending: u8;
-    static mut inhibit_delete_count: u8;
+    pub(super) static mut orig_line_count: u8;
+    pub(super) static mut vr_lines_changed: u8;
+    pub(super) static mut Insstart: u8;
+    pub(super) static mut did_ai: u8;
+    pub(super) static mut did_si: u8;
+    pub(super) static mut can_si: u8;
+    pub(super) static mut can_si_back: u8;
+    pub(super) static mut ai_col: u8;
+    pub(super) static mut end_comment_pending: u8;
+    pub(super) static mut inhibit_delete_count: u8;
     /// `cmdmod_T`; `cmod_flags` is its first member.
-    static mut cmdmod: u8;
-    static mut p_paste: u8;
-    static mut p_sr: u8;
+    pub(super) static mut cmdmod: u8;
+    pub(super) static mut p_paste: u8;
+    pub(super) static mut p_sr: u8;
 
-    fn redraw_buf_status_later(buffer: *mut c_void);
-    fn utf_composinglike(previous: *const u8, current: *const u8, state: *mut i32) -> bool;
-    fn coladvance_force(column: i32) -> i32;
-    fn getviscol() -> i32;
-    fn mb_adjust_cursor();
-    fn get_ve_flags(window: *mut c_void) -> u32;
-    fn check_cursor_lnum(window: *mut c_void);
-    fn getvcol(
+    pub(super) fn redraw_buf_status_later(buffer: *mut c_void);
+    pub(super) fn utf_composinglike(
+        previous: *const u8,
+        current: *const u8,
+        state: *mut i32,
+    ) -> bool;
+    pub(super) fn coladvance_force(column: i32) -> i32;
+    pub(super) fn getviscol() -> i32;
+    pub(super) fn mb_adjust_cursor();
+    pub(super) fn get_ve_flags(window: *mut c_void) -> u32;
+    pub(super) fn check_cursor_lnum(window: *mut c_void);
+    pub(super) fn getvcol(
         window: *mut c_void,
         position: *mut Position,
         start: *mut i32,
         cursor: *mut i32,
         end: *mut i32,
     );
-    fn win_chartabsize(window: *mut c_void, text: *mut u8, column: i32) -> i32;
-    fn replace_push_nul();
-    fn replace_push(text: *mut u8, len: usize);
-    fn ins_compl_active() -> bool;
-    fn find_wl_entry(window: *mut c_void, line: i32) -> i32;
-    fn changed_line_abv_curs_win(window: *mut c_void);
-    fn changed_cline_bef_curs(window: *mut c_void);
-    fn invalidate_botline_win(window: *mut c_void);
-    fn approximate_botline_win(window: *mut c_void);
-    fn spell_check_window(window: *mut c_void) -> bool;
-    fn redraw_later(window: *mut c_void, kind: i32);
-    fn diff_lnum_win(line: i32, window: *mut c_void) -> i32;
-    fn diff_internal() -> i32;
-    fn msg_start();
-    fn msg_clr_eos();
-    fn msg_end() -> bool;
-    fn msg_delay(ms: u64, ignore_input: bool);
-    fn showmode() -> i32;
+    pub(super) fn win_chartabsize(window: *mut c_void, text: *mut u8, column: i32) -> i32;
+    pub(super) fn replace_push_nul();
+    pub(super) fn replace_push(text: *mut u8, len: usize);
+    pub(super) fn ins_compl_active() -> bool;
+    pub(super) fn find_wl_entry(window: *mut c_void, line: i32) -> i32;
+    pub(super) fn changed_line_abv_curs_win(window: *mut c_void);
+    pub(super) fn changed_cline_bef_curs(window: *mut c_void);
+    pub(super) fn invalidate_botline_win(window: *mut c_void);
+    pub(super) fn approximate_botline_win(window: *mut c_void);
+    pub(super) fn spell_check_window(window: *mut c_void) -> bool;
+    pub(super) fn redraw_later(window: *mut c_void, kind: i32);
+    pub(super) fn diff_lnum_win(line: i32, window: *mut c_void) -> i32;
+    pub(super) fn diff_internal() -> i32;
+    pub(super) fn msg_start();
+    pub(super) fn msg_clr_eos();
+    pub(super) fn msg_end() -> bool;
+    pub(super) fn msg_delay(ms: u64, ignore_input: bool);
+    pub(super) fn showmode() -> i32;
     pub(super) fn diff_update_line(line: i32);
     pub(super) fn comp_textwidth(format: bool) -> i32;
     pub(super) fn check_visual_pos();
@@ -108,23 +112,29 @@ unsafe extern "C" {
     pub(super) fn foldUpdate(window: *mut c_void, top: i32, bottom: i32);
     pub(super) fn set_topline(window: *mut c_void, line: i32);
     pub(super) fn set_must_redraw(kind: i32);
-    fn may_do_si() -> bool;
-    fn cin_is_cinword(line: *const u8) -> bool;
-    fn linewhite(line: i32) -> bool;
-    fn check_linecomment(line: *mut u8) -> i32;
-    fn vim_strnsize(text: *const u8, len: i32) -> i32;
-    fn ptr2cells(text: *const u8) -> i32;
-    fn utfc_ptr2len(text: *const u8) -> i32;
-    fn utf_iscomposing_first(character: i32) -> bool;
-    fn prompt_text() -> *mut u8;
-    fn mark_col_adjust(line: i32, column: i32, line_amount: i32, column_amount: i32, spaces: i32);
-    fn get_sw_value(buffer: *mut c_void) -> i32;
-    fn use_indentexpr_for_lisp() -> bool;
+    pub(super) fn may_do_si() -> bool;
+    pub(super) fn cin_is_cinword(line: *const u8) -> bool;
+    pub(super) fn linewhite(line: i32) -> bool;
+    pub(super) fn check_linecomment(line: *mut u8) -> i32;
+    pub(super) fn vim_strnsize(text: *const u8, len: i32) -> i32;
+    pub(super) fn ptr2cells(text: *const u8) -> i32;
+    pub(super) fn utfc_ptr2len(text: *const u8) -> i32;
+    pub(super) fn utf_iscomposing_first(character: i32) -> bool;
+    pub(super) fn prompt_text() -> *mut u8;
+    pub(super) fn mark_col_adjust(
+        line: i32,
+        column: i32,
+        line_amount: i32,
+        column_amount: i32,
+        spaces: i32,
+    );
+    pub(super) fn get_sw_value(buffer: *mut c_void) -> i32;
+    pub(super) fn use_indentexpr_for_lisp() -> bool;
     // Callees of the ported `static` callbacks.
-    fn ui_active() -> usize;
-    fn ui_has(extension: i32) -> bool;
-    fn hasAnyFolding(window: *mut c_void) -> i32;
-    fn hasFoldingWin(
+    pub(super) fn ui_active() -> usize;
+    pub(super) fn ui_has(extension: i32) -> bool;
+    pub(super) fn hasAnyFolding(window: *mut c_void) -> i32;
+    pub(super) fn hasFoldingWin(
         window: *mut c_void,
         line: i32,
         first: *mut i32,
@@ -132,18 +142,18 @@ unsafe extern "C" {
         cache: bool,
         info: *mut c_void,
     ) -> bool;
-    fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool;
-    fn has_format_option(option: i32) -> bool;
-    fn mb_prevptr(line: *mut u8, p: *mut u8) -> *mut u8;
-    fn utf_head_off(base: *const u8, p: *const u8) -> i32;
-    fn getwhitecols_curline() -> isize;
-    fn get_lisp_indent() -> i32;
-    fn siemsg(format: *const c_char, ...);
-    fn set_vim_var_string(index: i32, value: *const u8, len: isize);
+    pub(super) fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool;
+    pub(super) fn has_format_option(option: i32) -> bool;
+    pub(super) fn mb_prevptr(line: *mut u8, p: *mut u8) -> *mut u8;
+    pub(super) fn utf_head_off(base: *const u8, p: *const u8) -> i32;
+    pub(super) fn getwhitecols_curline() -> isize;
+    pub(super) fn get_lisp_indent() -> i32;
+    pub(super) fn siemsg(format: *const c_char, ...);
+    pub(super) fn set_vim_var_string(index: i32, value: *const u8, len: isize);
 }
 
 unsafe extern "C-unwind" {
-    fn extmark_splice_cols(
+    pub(super) fn extmark_splice_cols(
         buffer: *mut c_void,
         row: i32,
         column: i32,
@@ -151,8 +161,8 @@ unsafe extern "C-unwind" {
         new: i32,
         undo: i32,
     );
-    fn mark_adjust(line1: i32, line2: i32, amount: i32, amount_after: i32, op: i32);
-    fn extmark_adjust(
+    pub(super) fn mark_adjust(line1: i32, line2: i32, amount: i32, amount_after: i32, op: i32);
+    pub(super) fn extmark_adjust(
         buffer: *mut c_void,
         line1: i32,
         line2: i32,
@@ -160,10 +170,10 @@ unsafe extern "C-unwind" {
         amount_after: i32,
         undo: i32,
     );
-    fn showmatch(character: i32);
-    fn wait_return(redraw: i32);
+    pub(super) fn showmatch(character: i32);
+    pub(super) fn wait_return(redraw: i32);
     #[allow(clippy::too_many_arguments)]
-    fn extmark_splice(
+    pub(super) fn extmark_splice(
         buffer: *mut c_void,
         start_row: i32,
         start_column: i32,
@@ -175,27 +185,27 @@ unsafe extern "C-unwind" {
         new_byte: i64,
         undo: i32,
     );
-    fn do_c_expr_indent();
-    fn msg_source(highlight: i32);
-    fn msg_ext_set_kind(kind: *const u8);
-    fn msg_puts_hl(text: *const u8, highlight: i32, history: bool);
-    fn fixthisline(getter: unsafe extern "C" fn() -> i32);
+    pub(super) fn do_c_expr_indent();
+    pub(super) fn msg_source(highlight: i32);
+    pub(super) fn msg_ext_set_kind(kind: *const u8);
+    pub(super) fn msg_puts_hl(text: *const u8, highlight: i32, history: bool);
+    pub(super) fn fixthisline(getter: unsafe extern "C" fn() -> i32);
 }
 
 // Values of the C enums/macros the ported callbacks used.
-const EVENT_FILECHANGEDRO: i32 = 51;
-const HLF_W: i32 = 26;
-const VV_WARNINGMSG: i32 = 4;
-const K_UI_MESSAGES: i32 = 4;
-const FORWARD: i32 = 1;
-const KEY_OPEN_FORW: i32 = 0x101;
-const KEY_OPEN_BACK: i32 = 0x102;
-const FO_NO_OPEN_COMS: i32 = b'/' as i32;
-const K_MT_META_INLINE: usize = 0;
-const K_MT_META_LINES: usize = 1;
+pub(super) const EVENT_FILECHANGEDRO: i32 = 51;
+pub(super) const HLF_W: i32 = 26;
+pub(super) const VV_WARNINGMSG: i32 = 4;
+pub(super) const K_UI_MESSAGES: i32 = 4;
+pub(super) const FORWARD: i32 = 1;
+pub(super) const KEY_OPEN_FORW: i32 = 0x101;
+pub(super) const KEY_OPEN_BACK: i32 = 0x102;
+pub(super) const FO_NO_OPEN_COMS: i32 = b'/' as i32;
+pub(super) const K_MT_META_INLINE: usize = 0;
+pub(super) const K_MT_META_LINES: usize = 1;
 
 // `static` callbacks of the retired file, ported one to one.
-unsafe extern "C-unwind" fn invalid_count(count: i32) {
+pub(super) unsafe extern "C-unwind" fn invalid_count(count: i32) {
     unsafe {
         siemsg(
             c"E292: Invalid count for del_bytes(): %ld".as_ptr(),
@@ -205,7 +215,7 @@ unsafe extern "C-unwind" fn invalid_count(count: i32) {
 }
 /// `buf_meta_total(buf, kind == 0 ? kMTMetaLines : kMTMetaInline)`. `b_marktree` is an
 /// inline `MarkTree[1]` whose `meta_root` directly follows the `root` pointer.
-unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 {
+pub(super) unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 {
     unsafe {
         let offset = reovim_storage_view_host.marktree;
         let tree = buffer.cast::<u8>().add(offset);
@@ -217,7 +227,7 @@ unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 {
         })
     }
 }
-unsafe extern "C-unwind" fn changed_common(
+pub(super) unsafe extern "C-unwind" fn changed_common(
     buffer: *mut c_void,
     line: i32,
     column: i32,
@@ -226,7 +236,7 @@ unsafe extern "C-unwind" fn changed_common(
 ) {
     unsafe { common::change_common(buffer, line, column, end, extra) }
 }
-unsafe extern "C-unwind" fn readonly_event(buffer: *mut c_void) {
+pub(super) unsafe extern "C-unwind" fn readonly_event(buffer: *mut c_void) {
     unsafe {
         crate::autocmd::apply_autocmds(
             EVENT_FILECHANGEDRO,
@@ -237,7 +247,7 @@ unsafe extern "C-unwind" fn readonly_event(buffer: *mut c_void) {
         );
     }
 }
-unsafe extern "C-unwind" fn readonly_warning() {
+pub(super) unsafe extern "C-unwind" fn readonly_warning() {
     // `_()` is the identity: the build has no working libintl.
     let warning = c"W10: Warning: Changing a readonly file"
         .as_ptr()
@@ -249,10 +259,10 @@ unsafe extern "C-unwind" fn readonly_warning() {
         set_vim_var_string(VV_WARNINGMSG, warning, -1);
     }
 }
-unsafe extern "C" fn active() -> bool {
+pub(super) unsafe extern "C" fn active() -> bool {
     unsafe { ui_active() != 0 }
 }
-unsafe extern "C" fn external_messages() -> bool {
+pub(super) unsafe extern "C" fn external_messages() -> bool {
     unsafe { ui_has(K_UI_MESSAGES) }
 }
 pub(super) unsafe extern "C" fn has_folding(window: *mut c_void) -> bool {
@@ -266,7 +276,7 @@ pub(super) unsafe extern "C" fn fold(
 ) -> bool {
     unsafe { hasFoldingWin(window, line, first, last, false, ptr::null_mut()) }
 }
-unsafe extern "C" fn open_cinkeys(dir: i32, white: bool) -> bool {
+pub(super) unsafe extern "C" fn open_cinkeys(dir: i32, white: bool) -> bool {
     let key = if dir == FORWARD {
         KEY_OPEN_FORW
     } else {
@@ -274,19 +284,19 @@ unsafe extern "C" fn open_cinkeys(dir: i32, white: bool) -> bool {
     };
     unsafe { in_cinkeys(key, i32::from(b' '), white) }
 }
-unsafe extern "C" fn open_no_comments() -> bool {
+pub(super) unsafe extern "C" fn open_no_comments() -> bool {
     unsafe { has_format_option(FO_NO_OPEN_COMS) }
 }
-unsafe extern "C" fn open_previous(base: *const u8, p: *const u8) -> *mut u8 {
+pub(super) unsafe extern "C" fn open_previous(base: *const u8, p: *const u8) -> *mut u8 {
     unsafe { mb_prevptr(base.cast_mut(), p.cast_mut()) }
 }
-unsafe extern "C" fn open_head(base: *const u8, p: *const u8) -> i32 {
+pub(super) unsafe extern "C" fn open_head(base: *const u8, p: *const u8) -> i32 {
     unsafe { utf_head_off(base, p) }
 }
-unsafe extern "C-unwind" fn open_lisp_indent() {
+pub(super) unsafe extern "C-unwind" fn open_lisp_indent() {
     unsafe { fixthisline(get_lisp_indent) }
 }
-unsafe extern "C" fn open_white() -> i32 {
+pub(super) unsafe extern "C" fn open_white() -> i32 {
     unsafe { getwhitecols_curline() as i32 }
 }
 
@@ -294,7 +304,6 @@ unsafe extern "C" fn open_white() -> i32 {
 unsafe impl Sync for ChangeHost {}
 unsafe impl Sync for ViewHost {}
 unsafe impl Sync for NotifyHost {}
-unsafe impl Sync for OpenHost {}
 
 /// `reovim_storage_change_host` of the retired `change.c`.
 #[unsafe(no_mangle)]
@@ -410,57 +419,11 @@ pub static reovim_storage_notify_host: NotifyHost = NotifyHost {
 /// `reovim_storage_open_host` of the retired `change.c`.
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
-pub static reovim_storage_open_host: OpenHost = OpenHost {
-    change: &raw const reovim_storage_change_host,
-    indent: (&raw const reovim_indent_edit_host).cast(),
-    state: (&raw mut State).cast(),
-    original_lines: (&raw const orig_line_count).cast(),
-    vr_lines: (&raw mut vr_lines_changed).cast(),
-    insstart: (&raw const Insstart).cast(),
-    did_ai: (&raw mut did_ai).cast(),
-    did_si: (&raw mut did_si).cast(),
-    can_si: (&raw mut can_si).cast(),
-    can_si_back: (&raw mut can_si_back).cast(),
-    ai_column: (&raw mut ai_col).cast(),
-    end_comment: (&raw mut end_comment_pending).cast(),
-    splice_pending: (&raw mut curbuf_splice_pending).cast(),
-    inhibit_delete: (&raw mut inhibit_delete_count).cast(),
-    command_flags: (&raw mut cmdmod).cast(),
-    paste: (&raw const p_paste).cast(),
-    shift_round: (&raw const p_sr).cast(),
-    buf_cindent: 10184,
-    buf_indentexpr: 10488,
-    buf_copyindent: 10132,
-    force_forward: FORWARD,
-    lockmarks: 2048,
-    indent_flags: 10,
-    extmark_undo: 1,
-    may_si: may_do_si,
-    cinword: cin_is_cinword,
-    in_cinkeys: open_cinkeys,
-    line_white: linewhite,
-    no_open_comments: open_no_comments,
-    line_comment: check_linecomment,
-    screen_size: vim_strnsize,
-    cell_size: ptr2cells,
-    previous_char: open_previous,
-    head_offset: open_head,
-    cluster_size: utfc_ptr2len,
-    composing: utf_iscomposing_first,
-    prompt_text,
-    column_adjust: mark_col_adjust,
-    splice: extmark_splice,
-    prompt_mark: 11224,
-    shift_width: get_sw_value,
-    lisp_expression: use_indentexpr_for_lisp,
-    lisp_indent: open_lisp_indent,
-    c_indent: do_c_expr_indent,
-    white_columns: open_white,
-};
+pub static reovim_storage_open_host: u8 = 0;
 
-const CHANGE: *const ChangeHost = &raw const reovim_storage_change_host;
-const VIEW: *const ViewHost = &raw const reovim_storage_view_host;
-const NOTIFY: *const NotifyHost = &raw const reovim_storage_notify_host;
+pub(super) const CHANGE: *const ChangeHost = &raw const reovim_storage_change_host;
+pub(super) const VIEW: *const ViewHost = &raw const reovim_storage_view_host;
+pub(super) const NOTIFY: *const NotifyHost = &raw const reovim_storage_notify_host;
 
 // C entry points of the retired `change.c`, calling the Rust kernels directly.
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
@@ -493,7 +456,7 @@ entry!("ins_str",ins_str,(s:*mut u8,slen:usize),super::reovim_change_insert_stri
 entry!("del_char",del_char,(fixpos:bool)->i32,super::reovim_change_delete_character(fixpos,CHANGE));
 entry!("del_chars",del_chars,(count:i32,fixpos:i32)->i32,super::reovim_change_delete_characters(count,fixpos,CHANGE));
 entry!("del_bytes",del_bytes,(count:i32,fixpos_arg:bool,use_delcombine:bool)->i32,super::reovim_change_delete_bytes(count,fixpos_arg,use_delcombine,CHANGE));
-entry!("open_line",open_line,(dir:i32,flags:i32,second_line_indent:i32,did_do_comment:*mut bool)->bool,open::reovim_change_open_line(dir,flags,second_line_indent,did_do_comment,&raw const reovim_storage_open_host));
+entry!("open_line",open_line,(dir:i32,flags:i32,second_line_indent:i32,did_do_comment:*mut bool)->bool,open::reovim_change_open_line(dir,flags,second_line_indent,did_do_comment));
 entry!("truncate_line",truncate_line,(fixpos:i32),super::reovim_change_truncate(fixpos,CHANGE));
 entry!("del_lines",del_lines,(nlines:i32,undo:bool),super::reovim_change_delete_lines(nlines,undo,CHANGE));
 entry!("get_leader_len",get_leader_len,(line:*mut u8,flags:*mut *mut u8,backward:bool,include_space:bool)->i32,leader::reovim_change_leader_length(line,flags,backward,include_space,CHANGE));

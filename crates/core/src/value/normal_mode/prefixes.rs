@@ -109,7 +109,6 @@ pub(super) unsafe fn nv_g_cmd(h: &NormalHost, cap: *mut Command) {
                     (*cap).count_one,
                     key == i32::from(b'E'),
                     false,
-                    h.objects,
                 ) == 0
                 {
                     clearopbeep(h, oa.cast());
@@ -225,7 +224,7 @@ unsafe fn nv_zet(h: &NormalHost, cap: *mut Command) {
         let m = &*h.messages;
         let v = screen_motion::viewport(h);
         let w = &*v.windows;
-        let q = &*(*h.folds).query;
+        let q = &crate::fold::retired::reovim_fold_query_host;
         let control = &*q.control;
         let tree = &*control.tree;
         let old_enabled = load::<i32>(*h.current_win, tree.enabled);

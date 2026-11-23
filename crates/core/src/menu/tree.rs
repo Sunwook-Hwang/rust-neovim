@@ -1,16 +1,8 @@
 //! Menu tree navigation and recursive mode changes keep Native error services.
-use super::ownership::{
-    Menu, StringHost, reovim_free_menu, reovim_free_menu_string, reovim_menu_name_skip,
-};
+use super::ownership::{Menu, reovim_free_menu, reovim_free_menu_string, reovim_menu_name_skip};
+use super::retired;
 use crate::allocation::reovim_xstrdup;
 use core::ptr;
-#[repr(C)]
-pub struct TreeHost {
-    pub strings: *const StringHost,
-    pub root: *mut *mut Menu,
-    pub locked: *mut i32,
-    pub error: unsafe extern "C-unwind" fn(i32, *const u8),
-}
 unsafe fn equal(name: *const u8, menu: *const Menu) -> bool {
     unsafe {
         super::reovim_menu_name_equal(
@@ -23,19 +15,11 @@ unsafe fn equal(name: *const u8, menu: *const Menu) -> bool {
     }
 }
 /// # Safety
-/// Host carries the current Native menu root link.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_get_root_menu(host: *const TreeHost) -> *mut *mut Menu {
-    unsafe { (*host).root }
-}
-/// # Safety
 /// Host carries the Native menu lock counter and error service.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_is_menus_locked(host: *const TreeHost) -> i32 {
+pub(crate) unsafe fn reovim_is_menus_locked() -> i32 {
     unsafe {
-        let h = &*host;
-        if *h.locked > 0 {
-            (h.error)(7, ptr::null());
+        if retired::menus_locked > 0 {
+            retired::reovim_menu_native_tree_error(7, ptr::null());
             1
         } else {
             0
@@ -44,29 +28,25 @@ pub unsafe extern "C-unwind" fn reovim_is_menus_locked(host: *const TreeHost) ->
 }
 /// # Safety
 /// Menu is a live Native tree; mutable path and host obey original enable contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_menu_enable_recurse(
+pub(crate) unsafe fn reovim_menu_enable_recurse(
     mut menu: *mut Menu,
     name: *mut u8,
     modes: i32,
     enable: i32,
-    host: *const TreeHost,
 ) -> i32 {
     unsafe {
         if menu.is_null() {
             return 1;
         }
-        let h = &*host;
-        let next = reovim_menu_name_skip(name, h.strings);
+        let next = reovim_menu_name_skip(name);
         while !menu.is_null() {
             if *name == 0 || *name == b'*' || equal(name, menu) {
                 if *next != 0 {
                     if (*menu).children.is_null() {
-                        (h.error)(0, ptr::null());
+                        retired::reovim_menu_native_tree_error(0, ptr::null());
                         return 0;
                     }
-                    if reovim_menu_enable_recurse((*menu).children, next, modes, enable, host) == 0
-                    {
+                    if reovim_menu_enable_recurse((*menu).children, next, modes, enable) == 0 {
                         return 0;
                     }
                 } else if enable != 0 {
@@ -81,7 +61,7 @@ pub unsafe extern "C-unwind" fn reovim_menu_enable_recurse(
             menu = (*menu).next;
         }
         if *name != 0 && *name != b'*' && menu.is_null() {
-            (h.error)(2, name);
+            retired::reovim_menu_native_tree_error(2, name);
             return 0;
         }
         1
@@ -89,20 +69,17 @@ pub unsafe extern "C-unwind" fn reovim_menu_enable_recurse(
 }
 /// # Safety
 /// Link points into a live owned Native tree and mutable path follows remove_menu's contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_remove_menu(
+pub(crate) unsafe fn reovim_remove_menu(
     mut link: *mut *mut Menu,
     name: *mut u8,
     modes: i32,
     silent: bool,
-    host: *const TreeHost,
 ) -> i32 {
     unsafe {
         if (*link).is_null() {
             return 1;
         }
-        let h = &*host;
-        let next = reovim_menu_name_skip(name, h.strings);
+        let next = reovim_menu_name_skip(name);
         let mut menu;
         loop {
             menu = *link;
@@ -112,24 +89,19 @@ pub unsafe extern "C-unwind" fn reovim_remove_menu(
             if *name == 0 || equal(name, menu) {
                 if *next != 0 && (*menu).children.is_null() {
                     if !silent {
-                        (h.error)(0, ptr::null());
+                        retired::reovim_menu_native_tree_error(0, ptr::null());
                     }
                     return 0;
                 }
                 if (*menu).modes & modes != 0 {
-                    if reovim_remove_menu(
-                        ptr::addr_of_mut!((*menu).children),
-                        next,
-                        modes,
-                        silent,
-                        host,
-                    ) == 0
+                    if reovim_remove_menu(ptr::addr_of_mut!((*menu).children), next, modes, silent)
+                        == 0
                     {
                         return 0;
                     }
                 } else if *name != 0 {
                     if !silent {
-                        (h.error)(1, ptr::null());
+                        retired::reovim_menu_native_tree_error(1, ptr::null());
                     }
                     return 0;
                 }
@@ -138,10 +110,10 @@ pub unsafe extern "C-unwind" fn reovim_remove_menu(
                 }
                 (*menu).modes &= !modes;
                 if modes & 128 != 0 {
-                    reovim_free_menu_string(menu, 7, h.strings);
+                    reovim_free_menu_string(menu, 7);
                 }
                 if (*menu).modes & 127 == 0 {
-                    reovim_free_menu(link, h.strings);
+                    reovim_free_menu(link);
                 } else {
                     link = ptr::addr_of_mut!((*menu).next);
                 }
@@ -152,7 +124,7 @@ pub unsafe extern "C-unwind" fn reovim_remove_menu(
         if *name != 0 {
             if menu.is_null() {
                 if !silent {
-                    (h.error)(2, name);
+                    retired::reovim_menu_native_tree_error(2, name);
                 }
                 return 0;
             }
@@ -164,11 +136,11 @@ pub unsafe extern "C-unwind" fn reovim_remove_menu(
             }
             (*menu).modes = remaining_modes;
             if modes & 128 != 0 {
-                reovim_free_menu_string(menu, 7, h.strings);
+                reovim_free_menu_string(menu, 7);
             }
             if (*menu).modes & 127 == 0 {
                 *link = menu;
-                reovim_free_menu(link, h.strings);
+                reovim_free_menu(link);
             }
         }
         1
@@ -176,29 +148,26 @@ pub unsafe extern "C-unwind" fn reovim_remove_menu(
 }
 /// # Safety
 /// Nonempty terminated path, starting menu and host obey original find_menu contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_find_menu(
+pub(crate) unsafe fn reovim_find_menu(
     mut menu: *mut Menu,
     path: *const u8,
     modes: i32,
-    host: *const TreeHost,
 ) -> *mut Menu {
     unsafe {
         debug_assert!(*path != 0);
-        let h = &*host;
-        let allocation = (*h.strings).allocation;
+        let allocation = &raw const retired::reovim_allocation_host;
         let saved = reovim_xstrdup(path, allocation);
         let mut name = saved;
         'path: while *name != 0 {
-            let next = reovim_menu_name_skip(name, h.strings);
+            let next = reovim_menu_name_skip(name);
             while !menu.is_null() {
                 if equal(name, menu) {
                     if *next != 0 && (*menu).children.is_null() {
-                        (h.error)(0, ptr::null());
+                        retired::reovim_menu_native_tree_error(0, ptr::null());
                         menu = ptr::null_mut();
                         break 'path;
                     } else if (*menu).modes & modes == 0 {
-                        (h.error)(1, ptr::null());
+                        retired::reovim_menu_native_tree_error(1, ptr::null());
                         menu = ptr::null_mut();
                         break 'path;
                     } else if *next == 0 {
@@ -209,7 +178,7 @@ pub unsafe extern "C-unwind" fn reovim_find_menu(
                 menu = (*menu).next;
             }
             if menu.is_null() {
-                (h.error)(2, name);
+                retired::reovim_menu_native_tree_error(2, name);
                 break;
             }
             name = next;
@@ -222,28 +191,23 @@ pub unsafe extern "C-unwind" fn reovim_find_menu(
 }
 /// # Safety
 /// Path and Native tree follow menu_getbyname's leaf-only lookup contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_menu_getbyname(
-    path: *const u8,
-    host: *const TreeHost,
-) -> *mut Menu {
+pub(crate) unsafe fn reovim_menu_getbyname(path: *const u8) -> *mut Menu {
     unsafe {
-        let h = &*host;
-        let allocation = (*h.strings).allocation;
+        let allocation = &raw const retired::reovim_allocation_host;
         let saved = reovim_xstrdup(path, allocation);
-        let mut menu = *h.root;
+        let mut menu = retired::root_menu;
         let mut name = saved;
         let mut gave_error = false;
         while *name != 0 {
-            let next = reovim_menu_name_skip(name, h.strings);
+            let next = reovim_menu_name_skip(name);
             while !menu.is_null() {
                 if equal(name, menu) {
                     if *next == 0 && !(*menu).children.is_null() {
-                        (h.error)(3, ptr::null());
+                        retired::reovim_menu_native_tree_error(3, ptr::null());
                         gave_error = true;
                         menu = ptr::null_mut();
                     } else if *next != 0 && (*menu).children.is_null() {
-                        (h.error)(0, ptr::null());
+                        retired::reovim_menu_native_tree_error(0, ptr::null());
                         menu = ptr::null_mut();
                     }
                     break;
@@ -258,31 +222,29 @@ pub unsafe extern "C-unwind" fn reovim_menu_getbyname(
         }
         ((*allocation).free)(saved.cast());
         if menu.is_null() && !gave_error {
-            (h.error)(4, path);
+            retired::reovim_menu_native_tree_error(4, path);
         }
         menu
     }
 }
 /// # Safety
 /// Path and Native tree follow menu_find's submenu-only lookup contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_menu_find(
-    path: *const u8,
-    host: *const TreeHost,
-) -> *mut Menu {
+pub(crate) unsafe fn reovim_menu_find(path: *const u8) -> *mut Menu {
     unsafe {
-        let h = &*host;
-        let allocation = (*h.strings).allocation;
-        let mut menu = *h.root;
+        let allocation = &raw const retired::reovim_allocation_host;
+        let mut menu = retired::root_menu;
         let saved = reovim_xstrdup(path, allocation);
         let mut name = saved;
         let mut path_error = false;
         'path: while *name != 0 {
-            let next = reovim_menu_name_skip(name, h.strings);
+            let next = reovim_menu_name_skip(name);
             while !menu.is_null() {
                 if equal(name, menu) {
                     if (*menu).children.is_null() {
-                        (h.error)(if *next == 0 { 5 } else { 0 }, ptr::null());
+                        retired::reovim_menu_native_tree_error(
+                            if *next == 0 { 5 } else { 0 },
+                            ptr::null(),
+                        );
                         menu = ptr::null_mut();
                         path_error = true;
                         break 'path;
@@ -301,18 +263,9 @@ pub unsafe extern "C-unwind" fn reovim_menu_find(
             name = next;
         }
         if menu.is_null() && !path_error {
-            (h.error)(6, ptr::null());
+            retired::reovim_menu_native_tree_error(6, ptr::null());
         }
         ((*allocation).free)(saved.cast());
         menu
     }
 }
-crate::foundations::layout!(
-    reovim_menu_tree_host_layout,
-    TreeHost {
-        strings,
-        root,
-        locked,
-        error
-    }
-);

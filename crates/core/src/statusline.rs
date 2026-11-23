@@ -90,7 +90,7 @@ pub struct StatusHost {
 
     pub make_dict: unsafe extern "C" fn(*mut crate::ui::Arena, usize) -> crate::decoration::ApiDict,
     pub storage_buffer: *const crate::storage::buffer::Host,
-    pub digraph: *const crate::input::digraph::DigraphHost,
+    pub digraph: *const c_void,
     pub path_flags: u32,
     pub path_alpha: crate::paths::Alpha,
     pub error_script_id: i32,
@@ -1794,7 +1794,6 @@ pub unsafe extern "C" fn reovim_stl_basic_value(
                     c"<%s>".as_ptr().cast_mut().cast(),
                     temporary,
                     70,
-                    h.digraph,
                 ) > 0
                 {
                     v.text = temporary;

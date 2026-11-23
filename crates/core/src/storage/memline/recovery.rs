@@ -1,69 +1,32 @@
 //! Swap recovery walks borrowed block trees and appends directly through Rust memline.
-use super::{discovery, lifecycle, *};
+use super::{discovery, lifecycle, native, *};
 use crate::{
     allocation,
     storage::{buffer, change},
 };
 use core::ffi::CStr;
-#[repr(C)]
-pub struct RecoveryHost {
-    pub discovery: *const discovery::DiscoveryHost,
-    pub change: *const change::ChangeHost,
-    pub buffer_size: usize,
-    pub minimum_page: u32,
-    pub recovered_flag: i32,
-    pub read_new: i32,
-    pub not_done: i32,
-    pub recovery: *mut bool,
-    pub interrupt: *mut bool,
-    pub name_buffer: *mut u8,
-    pub message_row: *const i32,
-    pub command_row: *mut i32,
-    pub external_messages: unsafe extern "C" fn() -> bool,
-    pub choose: unsafe extern "C-unwind" fn() -> i32,
-    pub quit: unsafe extern "C-unwind" fn(i32),
-    pub kind: unsafe extern "C" fn(i32),
-    pub message: unsafe extern "C-unwind" fn(i32, *const u8, *mut ZeroBlock),
-    pub text: unsafe extern "C" fn(i32) -> *mut u8,
-    pub expand: unsafe extern "C" fn(*const u8, *mut u8, usize),
-    pub set_name: unsafe extern "C-unwind" fn(*mut c_void, *const u8) -> i32,
-    pub special_name: unsafe extern "C" fn(*mut c_void) -> *const u8,
-    pub read_file: unsafe extern "C-unwind" fn(*const u8, i32, i32, i32, i32) -> i32,
-    pub set_format: unsafe extern "C" fn(i32),
-    pub set_encoding: unsafe extern "C-unwind" fn(*const u8),
-    pub breakcheck: unsafe extern "C" fn(),
-    pub check_cursor: unsafe extern "C" fn(*mut c_void),
-    pub redraw: unsafe extern "C" fn(),
-    pub post_event: unsafe extern "C-unwind" fn(i32, *mut c_void),
-}
-unsafe fn missing(h: &RecoveryHost, line: &mut i32, kind: i32) {
+unsafe fn missing(line: &mut i32, kind: i32) {
     unsafe {
-        let m = (*h.discovery).lifecycle;
+        let m = &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0;
         let m = (*m).lines;
         let n = *line;
         *line += 1;
-        reovim_ml_append_current(n, (h.text)(kind), 0, 1, m);
+        reovim_ml_append_current(n, native::recovery_text(kind), 0, 1, m);
     }
 }
-unsafe fn changed(h: &RecoveryHost) {
+unsafe fn changed() {
     unsafe {
-        let c = &*h.change;
+        let c = &native::reovim_storage_change_host;
         let m = &*c.memline;
-        change::reovim_change_internal(*m.current, h.change);
+        change::reovim_change_internal(*m.current, &raw const native::reovim_storage_change_host);
         buffer::reovim_buffer_increment_tick(*m.current, c.buffer);
     }
 }
 /// # Safety
 /// Host provides the pinned Native buffer layout and storage/UI/file primitives.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_storage_recover(
-    check_extension: bool,
-    host: *const RecoveryHost,
-) {
+pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
     unsafe {
-        let h = &*host;
-        let d = &*h.discovery;
-        let l = &*d.lifecycle;
+        let l = &native::REOVIM_STORAGE_LIFECYCLE_HOST.0;
         let m = &*l.lines;
         let f = &*m.memfile;
         let a = f.allocation;
@@ -72,10 +35,10 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
         let mut used = ptr::null_mut();
         let mut block: *mut Block = ptr::null_mut();
         let mut serious = true;
-        *h.recovery = true;
+        native::recoverymode = true;
         let called_main = (*lines(*m.current, m)).file.is_null();
         'recover: {
-            let mut name = *field::<*mut u8>(*m.current, d.buffer_name);
+            let mut name = *field::<*mut u8>(*m.current, native::BUF_FNAME);
             if name.is_null() {
                 name = c"".as_ptr().cast_mut().cast();
             }
@@ -95,10 +58,9 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
                     ptr::null_mut(),
                     0,
                     ptr::null_mut(),
-                    h.discovery,
                 );
                 if count == 0 {
-                    (h.message)(0, name, ptr::null_mut());
+                    native::recovery_message(0, name, ptr::null_mut());
                     break 'recover;
                 }
                 let ordinal = if count == 1 {
@@ -110,12 +72,11 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
                         ptr::null_mut(),
                         0,
                         ptr::null_mut(),
-                        h.discovery,
                     );
-                    if !(h.external_messages)() {
-                        (h.message)(1, ptr::null(), ptr::null_mut());
+                    if !native::recovery_external() {
+                        native::recovery_message(1, ptr::null(), ptr::null_mut());
                     }
-                    let n = (h.choose)();
+                    let n = native::recovery_choose();
                     if n < 1 || n > count {
                         break 'recover;
                     }
@@ -127,16 +88,20 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
                     ptr::null_mut(),
                     ordinal,
                     &mut used,
-                    h.discovery,
                 );
             }
             if used.is_null() {
                 break 'recover;
             }
-            if called_main && lifecycle::reovim_storage_open(*m.current, d.lifecycle) == 0 {
-                (h.quit)(1);
+            if called_main
+                && lifecycle::reovim_storage_open(
+                    *m.current,
+                    &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0,
+                ) == 0
+            {
+                native::getout(1);
             }
-            temporary = allocation::reovim_xmalloc(h.buffer_size, a);
+            temporary = allocation::reovim_xmalloc(12752usize, a);
             let state = lines(temporary, m);
             (*state).capacity = 0;
             (*state).stack = ptr::null_mut();
@@ -146,31 +111,31 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
             (*state).locked = ptr::null_mut();
             (*state).flags = 0;
             let copy = allocation::reovim_xstrdup(used, a);
-            file = memfile::reovim_mf_open(used, d.read_flags, m.memfile);
+            file = memfile::reovim_mf_open(used, 0i32, m.memfile);
             used = copy;
             if file.is_null() || (*file).fd < 0 {
-                (h.message)(2, used, ptr::null_mut());
+                native::recovery_message(2, used, ptr::null_mut());
                 break 'recover;
             }
             (*state).file = file;
-            (*file).page_size = h.minimum_page;
-            (h.kind)(0);
+            (*file).page_size = 1048u32;
+            native::recovery_kind(0);
             block = memfile::reovim_mf_get(file, 0, 1, m.memfile);
             if block.is_null() {
-                (h.message)(3, (*file).name, ptr::null_mut());
+                native::recovery_message(3, (*file).name, ptr::null_mut());
                 break 'recover;
             }
             let mut zero: *mut ZeroBlock = (*block).data.cast();
             if (&(*zero).version)[..7] == *b"VIM 3.0" {
-                (h.message)(4, (*file).name, zero);
+                native::recovery_message(4, (*file).name, zero);
                 break 'recover;
             }
             if !reovim_ml_check_id(zero) {
-                (h.message)(5, (*file).name, zero);
+                native::recovery_message(5, (*file).name, zero);
                 break 'recover;
             }
             if reovim_ml_magic_wrong(zero) != 0 {
-                (h.message)(6, (*file).name, zero);
+                native::recovery_message(6, (*file).name, zero);
                 break 'recover;
             }
             let page = reovim_ml_bytes_to_long((*zero).page_size.as_ptr()) as u32;
@@ -178,7 +143,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
                 let previous = (*file).page_size;
                 memfile::reovim_mf_page_size(file, page);
                 if (*file).page_size < previous {
-                    (h.message)(7, (*file).name, zero);
+                    native::recovery_message(7, (*file).name, zero);
                     break 'recover;
                 }
                 let size = (f.seek)((*file).fd, 0, 2);
@@ -195,35 +160,44 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
                 zero = data.cast();
             }
             if direct {
-                (h.expand)((*zero).filename.as_ptr(), h.name_buffer, l.path_capacity);
-                if (h.set_name)(*m.current, h.name_buffer) == 0 {
+                native::expand(
+                    (*zero).filename.as_ptr(),
+                    (&raw mut native::NameBuff).cast::<u8>(),
+                    l.path_capacity,
+                );
+                if native::recovery_name(*m.current, (&raw mut native::NameBuff).cast::<u8>()) == 0
+                {
                     break 'recover;
                 }
             }
-            (h.kind)(1);
-            *d.skip_flush = true;
+            native::recovery_kind(1);
+            native::msg_ext_skip_flush = true;
             (l.home_replace)(
                 ptr::null(),
                 (*file).name,
-                h.name_buffer,
+                (&raw mut native::NameBuff).cast::<u8>(),
                 l.path_capacity,
                 true,
             );
-            (h.message)(8, h.name_buffer, ptr::null_mut());
-            let special = (h.special_name)(*m.current);
+            native::recovery_message(8, (&raw mut native::NameBuff).cast::<u8>(), ptr::null_mut());
+            let special = native::recovery_special(*m.current);
             if !special.is_null() {
-                crate::text::reovim_text_strlcpy(h.name_buffer, special, l.path_capacity);
+                crate::text::reovim_text_strlcpy(
+                    (&raw mut native::NameBuff).cast::<u8>(),
+                    special,
+                    l.path_capacity,
+                );
             } else {
                 (l.home_replace)(
                     ptr::null(),
                     *field::<*mut u8>(*m.current, l.full_name),
-                    h.name_buffer,
+                    (&raw mut native::NameBuff).cast::<u8>(),
                     l.path_capacity,
                     true,
                 );
             }
-            (h.message)(9, h.name_buffer, ptr::null_mut());
-            *d.skip_flush = false;
+            native::recovery_message(9, (&raw mut native::NameBuff).cast::<u8>(), ptr::null_mut());
+            native::msg_ext_skip_flush = false;
             let mut original = lifecycle::FileStat::default();
             let mut swap = lifecycle::FileStat::default();
             let full = *field::<*mut u8>(*m.current, l.full_name);
@@ -233,9 +207,9 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
                 && (((l.stat)((*file).name, &mut swap) && original.seconds > swap.seconds)
                     || original.seconds != i64::from(mtime))
             {
-                (h.message)(10, ptr::null(), ptr::null_mut());
+                native::recovery_message(10, ptr::null(), ptr::null_mut());
             }
-            (d.ui_flush)();
+            native::ui_flush();
             let format = (*zero).filename[898] & 3;
             let encoding = if (*zero).filename[898] & 8 != 0 {
                 let start = (*zero).filename.as_ptr();
@@ -254,18 +228,23 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
             }
             let full = *field::<*mut u8>(*m.current, l.full_name);
             let original_status = if full.is_null() {
-                h.not_done
+                2i32
             } else {
-                (h.read_file)(full, 0, 0, i32::MAX, h.read_new)
+                native::recovery_read(full, 0, 0, i32::MAX, 1i32)
             };
             if format != 0 {
-                (h.set_format)(i32::from(format) - 1);
+                native::recovery_format(i32::from(format) - 1);
             }
             if !encoding.is_null() {
-                (h.set_encoding)(encoding);
+                native::recovery_encoding(encoding);
                 allocation::reovim_xfree(encoding.cast(), a);
             }
-            change::reovim_change_unchanged(*m.current, true, true, h.change);
+            change::reovim_change_unchanged(
+                *m.current,
+                true,
+                true,
+                &raw const native::reovim_storage_change_host,
+            );
             let mut number = 1i64;
             let mut pages = 1u32;
             let mut line = 0i32;
@@ -278,7 +257,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
             let mut cannot_open = (*field::<*mut u8>(*m.current, l.full_name)).is_null();
             serious = false;
             loop {
-                if *h.interrupt {
+                if native::got_int {
                     break;
                 }
                 if !block.is_null() {
@@ -287,11 +266,11 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
                 block = memfile::reovim_mf_get(file, number, pages, m.memfile);
                 if block.is_null() {
                     if number == 1 {
-                        (h.message)(11, (*file).name, ptr::null_mut());
+                        native::recovery_message(11, (*file).name, ptr::null_mut());
                         break 'recover;
                     }
                     errors += 1;
-                    missing(h, &mut line, 0);
+                    missing(&mut line, 0);
                 } else {
                     let pointer = (*block).data.cast::<PointerBlock>();
                     if (*pointer).id == POINTER {
@@ -308,7 +287,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
                             (*pointer).count = (*pointer).maximum;
                         }
                         if damaged {
-                            (h.message)(12, ptr::null(), ptr::null_mut());
+                            native::recovery_message(12, ptr::null(), ptr::null_mut());
                         }
                         let entries = ptr::addr_of!((*pointer).entries).cast::<Entry>();
                         if index == 0 && line_count != 0 {
@@ -317,11 +296,11 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
                             }
                             if line_count != 0 {
                                 errors += 1;
-                                missing(h, &mut line, 1);
+                                missing(&mut line, 1);
                             }
                         }
                         if (*pointer).count == 0 {
-                            missing(h, &mut line, 2);
+                            missing(&mut line, 2);
                             errors += 1;
                         } else if index < i32::from((*pointer).count) {
                             let entry = entries.add(index as usize);
@@ -331,7 +310,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
                                     let old = (*entry).old_line;
                                     if line_count <= 0
                                         || old < 1
-                                        || (h.read_file)(
+                                        || native::recovery_read(
                                             *field::<*mut u8>(*m.current, l.full_name),
                                             line,
                                             old - 1,
@@ -346,10 +325,10 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
                                 }
                                 if cannot_open {
                                     errors += 1;
-                                    missing(h, &mut line, 3);
+                                    missing(&mut line, 3);
                                 }
                                 index += 1;
-                                (h.breakcheck)();
+                                native::line_breakcheck();
                                 continue;
                             }
                             let top = reovim_ml_add_stack(temporary, m);
@@ -361,39 +340,39 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
                             pages = (*entry).pages as u32;
                             if pages < 1 || number + i64::from(pages) > (*file).maximum + 1 {
                                 errors += 1;
-                                missing(h, &mut line, 4);
+                                missing(&mut line, 4);
                                 index = (*stack).index + 1;
                                 number = (*stack).number;
                                 pages = 1;
                                 (*state).top -= 1;
-                                (h.breakcheck)();
+                                native::line_breakcheck();
                                 continue;
                             }
                             index = 0;
-                            (h.breakcheck)();
+                            native::line_breakcheck();
                             continue;
                         }
                     } else {
                         let data = (*block).data.cast::<DataBlock>();
                         if (*data).id != DATA {
                             if number == 1 {
-                                (h.message)(13, (*file).name, ptr::null_mut());
+                                native::recovery_message(13, (*file).name, ptr::null_mut());
                                 break 'recover;
                             }
                             errors += 1;
-                            missing(h, &mut line, 5);
+                            missing(&mut line, 5);
                         } else {
                             let mut damaged = false;
                             let total = pages.wrapping_mul((*file).page_size);
                             if total != (*data).end {
-                                missing(h, &mut line, 6);
+                                missing(&mut line, 6);
                                 errors += 1;
                                 damaged = true;
                                 (*data).end = total;
                             }
                             *data.cast::<u8>().add((*data).end as usize - 1) = 0;
                             if i64::from(line_count) != (*data).count {
-                                missing(h, &mut line, 7);
+                                missing(&mut line, 7);
                                 errors += 1;
                                 damaged = true;
                             }
@@ -406,7 +385,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
                                     >= data.cast::<u8>().add((*data).start as usize)
                                 {
                                     errors += 1;
-                                    missing(h, &mut line, 8);
+                                    missing(&mut line, 8);
                                     break;
                                 }
                                 let start = (*slot & MASK) as i32;
@@ -430,7 +409,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
                                 i += 1;
                             }
                             if damaged {
-                                missing(h, &mut line, 9);
+                                missing(&mut line, 9);
                             }
                         }
                     }
@@ -443,11 +422,11 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
                 number = (*stack).number;
                 index = (*stack).index + 1;
                 pages = 1;
-                (h.breakcheck)();
+                native::line_breakcheck();
             }
             if original_status != 1 || (*lines(*m.current, m)).count != line * 2 + 1 {
                 if !((*lines(*m.current, m)).count == 2 && *reovim_ml_get(1, m) == 0) {
-                    changed(h);
+                    changed();
                 }
             } else {
                 for n in 1..=line {
@@ -458,7 +437,7 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
                     let differs = CStr::from_ptr(copy.cast()) != CStr::from_ptr(other.cast());
                     allocation::reovim_xfree(copy.cast(), a);
                     if differs {
-                        changed(h);
+                        changed();
                         break;
                     }
                 }
@@ -466,21 +445,21 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
             while (*lines(*m.current, m)).count > line && (*lines(*m.current, m)).flags & 1 == 0 {
                 reovim_ml_delete_current((*lines(*m.current, m)).count, 0, m);
             }
-            *field::<i32>(*m.current, l.flags) |= h.recovered_flag;
-            (h.check_cursor)(*(*l.window).current_win);
-            *d.skip_flush = !*h.interrupt;
-            *h.recovery = false;
-            if *h.interrupt {
-                (h.message)(14, ptr::null(), ptr::null_mut());
+            *field::<i32>(*m.current, l.flags) |= 1i32;
+            native::check_cursor(*(*l.window).current_win);
+            native::msg_ext_skip_flush = !native::got_int;
+            native::recoverymode = false;
+            if native::got_int {
+                native::recovery_message(14, ptr::null(), ptr::null_mut());
             } else if errors != 0 {
                 *l.no_wait += 1;
-                (h.kind)(0);
-                (h.message)(15, ptr::null(), ptr::null_mut());
+                native::recovery_kind(0);
+                native::recovery_message(15, ptr::null(), ptr::null_mut());
                 *l.no_wait -= 1;
-                (h.message)(16, ptr::null(), ptr::null_mut());
+                native::recovery_message(16, ptr::null(), ptr::null_mut());
             } else {
-                (h.kind)(1);
-                (h.message)(
+                native::recovery_kind(1);
+                native::recovery_message(
                     if *field::<i32>(*m.current, l.changed) != 0 {
                         17
                     } else {
@@ -489,20 +468,25 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
                     ptr::null(),
                     ptr::null_mut(),
                 );
-                (h.message)(19, ptr::null(), ptr::null_mut());
-                if lifecycle::reovim_storage_process_running(zero, used, d.lifecycle) != 0 {
-                    (h.message)(20, ptr::null(), zero);
+                native::recovery_message(19, ptr::null(), ptr::null_mut());
+                if lifecycle::reovim_storage_process_running(
+                    zero,
+                    used,
+                    &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0,
+                ) != 0
+                {
+                    native::recovery_message(20, ptr::null(), zero);
                 }
-                if !(h.external_messages)() {
-                    (h.message)(21, ptr::null(), ptr::null_mut());
+                if !native::recovery_external() {
+                    native::recovery_message(21, ptr::null(), ptr::null_mut());
                 }
-                *h.command_row = *h.message_row;
+                native::cmdline_row = native::msg_row;
             }
-            (h.redraw)();
+            native::recovery_redraw();
         }
-        *d.skip_flush = false;
+        native::msg_ext_skip_flush = false;
         allocation::reovim_xfree(used.cast(), a);
-        *h.recovery = false;
+        native::recoverymode = false;
         if !file.is_null() {
             if !block.is_null() {
                 memfile::reovim_mf_put(file, block, false, false, m.memfile);
@@ -514,10 +498,14 @@ pub unsafe extern "C-unwind" fn reovim_storage_recover(
             allocation::reovim_xfree(temporary, a);
         }
         if serious && called_main {
-            lifecycle::reovim_storage_close(*m.current, 1, d.lifecycle);
+            lifecycle::reovim_storage_close(
+                *m.current,
+                1,
+                &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0,
+            );
         } else {
-            (h.post_event)(0, *m.current);
-            (h.post_event)(1, *m.current);
+            native::recovery_post(0, *m.current);
+            native::recovery_post(1, *m.current);
         }
     }
 }

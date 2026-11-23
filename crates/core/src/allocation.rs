@@ -72,8 +72,8 @@ unsafe fn test_host() -> *const AllocationHost {
     }
     unsafe extern "C" fn test_report(_size: usize) {}
 
-    struct SyncHost(AllocationHost);
-    unsafe impl Sync for SyncHost {}
+    struct SyncWrap(AllocationHost);
+    unsafe impl Sync for SyncWrap {}
 
     static mut TRYING: bool = false;
     static mut REPORTED: bool = false;
@@ -82,7 +82,7 @@ unsafe fn test_host() -> *const AllocationHost {
     static mut REUSED: usize = 0;
     static mut ALLOCATED: usize = 0;
 
-    static TEST_HOST: SyncHost = SyncHost(AllocationHost {
+    static TEST_HOST: SyncWrap = SyncWrap(AllocationHost {
         malloc,
         calloc,
         realloc,

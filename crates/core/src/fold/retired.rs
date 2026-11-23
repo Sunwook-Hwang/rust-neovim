@@ -3,7 +3,7 @@
 //! the tables named live here. Every scalar host field is the value of the original C
 //! initializer on the build target (checked by `tests/deco_retired_fold_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
-use super::{engine::EngineHost, finish::FinishHost, text::TextState, *};
+use super::{text::TextState, *};
 use crate::{
     decoration::{NativeVec, VirtChunk},
     value::{Value, expression::evaluator::parser::ScriptContext},
@@ -17,22 +17,22 @@ unsafe extern "C-unwind" {
     fn get_vim_var_nr(index: i32) -> i64;
     fn get_vim_var_str(index: i32) -> *mut u8;
     pub(super) fn vim_isprintc(c: i32) -> bool;
-    fn ml_get_len(line: i32) -> i32;
-    fn get_indent_buf(buffer: *mut c_void, line: i32) -> i32;
-    fn vim_strchr(string: *const u8, c: i32) -> *mut u8;
-    fn diff_infold(window: *mut c_void, line: i32) -> bool;
-    fn syn_get_foldlevel(window: *mut c_void, line: i32) -> i32;
-    fn eval_foldexpr(window: *mut c_void, character: *mut i32) -> i32;
-    fn redraw_win_range_later(window: *mut c_void, first: i32, last: i32);
-    fn ml_get_buf_len(buffer: *mut c_void, line: i32) -> i32;
-    fn u_save(top: i32, bottom: i32) -> i32;
-    fn skip_comment(
+    pub(super) fn ml_get_len(line: i32) -> i32;
+    pub(super) fn get_indent_buf(buffer: *mut c_void, line: i32) -> i32;
+    pub(super) fn vim_strchr(string: *const u8, c: i32) -> *mut u8;
+    pub(super) fn diff_infold(window: *mut c_void, line: i32) -> bool;
+    pub(super) fn syn_get_foldlevel(window: *mut c_void, line: i32) -> i32;
+    pub(super) fn eval_foldexpr(window: *mut c_void, character: *mut i32) -> i32;
+    pub(super) fn redraw_win_range_later(window: *mut c_void, first: i32, last: i32);
+    pub(super) fn ml_get_buf_len(buffer: *mut c_void, line: i32) -> i32;
+    pub(super) fn u_save(top: i32, bottom: i32) -> i32;
+    pub(super) fn skip_comment(
         line: *mut u8,
         process: bool,
         include_space: bool,
         comment: *mut bool,
     ) -> *mut u8;
-    fn extmark_splice_cols(
+    pub(super) fn extmark_splice_cols(
         buffer: *mut c_void,
         line: i32,
         column: i32,
@@ -56,16 +56,16 @@ unsafe extern "C" {
     pub(super) static reovim_evaluator_host: u8;
     pub(super) static reovim_decoration_host: u8;
     pub(super) static reovim_text_host: u8;
-    static reovim_expression_host: u8;
+    pub(super) static reovim_expression_host: u8;
     pub(super) static mut current_sctx: ScriptContext;
     pub(super) static mut did_emsg: i32;
     pub(super) static mut emsg_off: i32;
-    static VIsual_active: bool;
-    static mut VIsual: Position;
-    static p_sel: *const u8;
-    static mut curbuf: *mut c_void;
-    static mut KeyTyped: bool;
-    static diff_context: i32;
+    pub(super) static VIsual_active: bool;
+    pub(super) static mut VIsual: Position;
+    pub(super) static p_sel: *const u8;
+    pub(super) static mut curbuf: *mut c_void;
+    pub(super) static mut KeyTyped: bool;
+    pub(super) static diff_context: i32;
     static disable_fold_update: i32;
     static need_diff_redraw: bool;
     static mut got_int: bool;
@@ -76,18 +76,18 @@ unsafe extern "C" {
     static e_modifiable: c_char;
     fn emsg(text: *const u8) -> bool;
     fn set_vim_var_nr(index: i32, value: i64);
-    fn mb_adjust_cursor();
-    fn get_sw_value(buffer: *mut c_void) -> i32;
-    fn line_breakcheck();
-    fn ml_get_buf(buffer: *mut c_void, line: i32) -> *mut u8;
-    fn ml_replace_buf(
+    pub(super) fn mb_adjust_cursor();
+    pub(super) fn get_sw_value(buffer: *mut c_void) -> i32;
+    pub(super) fn line_breakcheck();
+    pub(super) fn ml_get_buf(buffer: *mut c_void, line: i32) -> *mut u8;
+    pub(super) fn ml_replace_buf(
         buffer: *mut c_void,
         line: i32,
         text: *mut u8,
         copy: bool,
         noalloc: bool,
     ) -> i32;
-    fn utfc_ptr2len(p: *const u8) -> i32;
+    pub(super) fn utfc_ptr2len(p: *const u8) -> i32;
     fn redraw_later(window: *mut c_void, kind: i32);
     fn changed_lines(
         buffer: *mut c_void,
@@ -110,14 +110,14 @@ macro_rules! unwind {($f:expr,fn($($a:ty),*)$(->$r:ty)?)=>{
 static mut fold_changed: bool = false;
 /// Lines between `invalid_top` and `invalid_bot` have an undefined fold level while the
 /// folds of the window being updated are rebuilt.
-static mut invalid_top: i32 = 0;
-static mut invalid_bot: i32 = 0;
+pub(super) static mut invalid_top: i32 = 0;
+pub(super) static mut invalid_bot: i32 = 0;
 /// Line whose fold level is cached in `prev_lnum_lvl`; zero when none is.
-static mut prev_lnum: i32 = 0;
-static mut prev_lnum_lvl: i32 = -1;
-static mut foldstartmarkerlen: usize = 0;
-static mut foldendmarker: *mut u8 = ptr::null_mut();
-static mut foldendmarkerlen: usize = 0;
+pub(super) static mut prev_lnum: i32 = 0;
+pub(super) static mut prev_lnum_lvl: i32 = -1;
+pub(super) static mut foldstartmarkerlen: usize = 0;
+pub(super) static mut foldendmarker: *mut u8 = ptr::null_mut();
+pub(super) static mut foldendmarkerlen: usize = 0;
 pub(super) static mut reovim_fold_text_state: TextState = TextState {
     error: false,
     window: ptr::null_mut(),
@@ -128,14 +128,14 @@ pub(super) static mut reovim_fold_text_state: TextState = TextState {
 /// `MODE_INSERT` (state_defs.h).
 const MODE_INSERT: i32 = 0x10;
 /// `kExtmarkUndo` (extmark_defs.h).
-const EXTMARK_UNDO: i32 = 1;
+pub(super) const EXTMARK_UNDO: i32 = 1;
 /// `UPD_NOT_VALID` and `UPD_INVERTED` (drawscreen.h).
 const UPD_NOT_VALID: i32 = 40;
 const UPD_INVERTED: i32 = 20;
 /// `FORWARD` (vim_defs.h).
 const FORWARD: i32 = 1;
 /// `VV_LNUM`, `VV_FOLDSTART`, `VV_FOLDEND`, `VV_FOLDDASHES` and `VV_FOLDLEVEL` (eval.h).
-const VV_LNUM: i32 = 9;
+pub(super) const VV_LNUM: i32 = 9;
 pub(super) const VV_FOLDSTART: i32 = 23;
 pub(super) const VV_FOLDEND: i32 = 24;
 pub(super) const VV_FOLDDASHES: i32 = 25;
@@ -144,28 +144,28 @@ pub(super) const VV_FOLDLEVEL: i32 = 26;
 // `win_T`, `buf_T` and `typval_T` field offsets of the original initializers.
 const W_BUFFER: usize = 8;
 const W_NEXT: usize = 112;
-const W_CURSOR: usize = 136;
+pub(super) const W_CURSOR: usize = 136;
 const W_LINES_VALID: usize = 620;
 const W_LINES: usize = 624;
 const W_FOLDS: usize = 640;
 const W_FOLD_MANUAL: usize = 664;
 const W_FOLDINVALID: usize = 665;
 const W_P_FEN: usize = 856;
-const W_P_FDI: usize = 864;
+pub(super) const W_P_FDI: usize = 864;
 const W_P_FDL: usize = 872;
 const W_P_FDM: usize = 888;
 const W_P_FML: usize = 904;
-const W_P_FDN: usize = 912;
+pub(super) const W_P_FDN: usize = 912;
 pub(super) const W_P_FDT: usize = 928;
-const W_P_FMR: usize = 936;
+pub(super) const W_P_FMR: usize = 936;
 const W_P_SCB: usize = 1096;
 /// `w_p_script_ctx[kWinOptFoldtext]`.
 pub(super) const W_P_SCRIPT_CTX_FOLDTEXT: usize = 1752;
 const B_ML_LINE_COUNT: usize = 8;
-const B_P_CMS: usize = 10232;
-const B_P_MA: usize = 10584;
+pub(super) const B_P_CMS: usize = 10232;
+pub(super) const B_P_MA: usize = 10584;
 const B_TERMINAL: usize = 12480;
-const TV_NUMBER: usize = 8;
+pub(super) const TV_NUMBER: usize = 8;
 
 const fn s(text: &CStr) -> *const c_char {
     text.as_ptr()
@@ -194,10 +194,10 @@ pub(super) unsafe extern "C-unwind" fn reovim_fold_native_text_plural(
     };
     text.as_ptr().cast()
 }
-unsafe extern "C-unwind" fn reovim_fold_native_set_number(index: i32, value: i64) {
+pub(super) unsafe extern "C-unwind" fn reovim_fold_native_set_number(index: i32, value: i64) {
     unsafe { set_vim_var_nr(index, value) }
 }
-unsafe extern "C-unwind" fn reovim_fold_native_marker_error() {
+pub(super) unsafe extern "C-unwind" fn reovim_fold_native_marker_error() {
     unsafe {
         emsg((&raw const e_modifiable).cast());
     }
@@ -221,20 +221,20 @@ unsafe extern "C-unwind" fn reovim_fold_native_nofold_error() {
 }
 // The `foldlevel*` level getters: `foldUpdateIEMSRecurse` callers identify the method by
 // these addresses.
-unsafe extern "C-unwind" fn reovim_fold_native_indent_getter(info: *mut FoldLine) {
-    unsafe { engine::reovim_fold_indent_level(info, &raw const reovim_fold_engine_host) }
+pub(super) unsafe extern "C-unwind" fn reovim_fold_native_indent_getter(info: *mut FoldLine) {
+    unsafe { engine::reovim_fold_indent_level(info) }
 }
-unsafe extern "C-unwind" fn reovim_fold_native_expr_getter(info: *mut FoldLine) {
-    unsafe { engine::reovim_fold_expr_level(info, &raw const reovim_fold_engine_host) }
+pub(super) unsafe extern "C-unwind" fn reovim_fold_native_expr_getter(info: *mut FoldLine) {
+    unsafe { engine::reovim_fold_expr_level(info) }
 }
-unsafe extern "C-unwind" fn reovim_fold_native_marker_getter(info: *mut FoldLine) {
-    unsafe { reovim_fold_marker_level(info, &raw const reovim_fold_marker_host) }
+pub(super) unsafe extern "C-unwind" fn reovim_fold_native_marker_getter(info: *mut FoldLine) {
+    unsafe { reovim_fold_marker_level(info) }
 }
-unsafe extern "C-unwind" fn reovim_fold_native_syntax_getter(info: *mut FoldLine) {
-    unsafe { engine::reovim_fold_syntax_level(info, &raw const reovim_fold_engine_host) }
+pub(super) unsafe extern "C-unwind" fn reovim_fold_native_syntax_getter(info: *mut FoldLine) {
+    unsafe { engine::reovim_fold_syntax_level(info) }
 }
-unsafe extern "C-unwind" fn reovim_fold_native_diff_getter(info: *mut FoldLine) {
-    unsafe { engine::reovim_fold_diff_level(info, &raw const reovim_fold_engine_host) }
+pub(super) unsafe extern "C-unwind" fn reovim_fold_native_diff_getter(info: *mut FoldLine) {
+    unsafe { engine::reovim_fold_diff_level(info) }
 }
 
 /// A callback address; immutable and process-lifetime.
@@ -261,76 +261,13 @@ pub static reovim_fold_native_callbacks: [Callback; 12] = [
 
 // Host tables of the retired file.
 // SAFETY: the tables are immutable; their pointers name process-lifetime objects.
-unsafe impl Sync for FinishHost {}
-unsafe impl Sync for EngineHost {}
-unsafe impl Sync for MarkerHost {}
 unsafe impl Sync for MutationHost {}
 unsafe impl Sync for QueryHost {}
 unsafe impl Sync for ControlHost {}
 unsafe impl Sync for Host {}
 
 #[unsafe(no_mangle)]
-pub static reovim_fold_finish_host: FinishHost = FinishHost {
-    query: &raw const reovim_fold_query_host,
-    visual_active: &raw const VIsual_active,
-    visual: &raw mut VIsual,
-    selection: &raw const p_sel,
-    cursor: W_CURSOR,
-    number: TV_NUMBER,
-    line_length: ml_get_len,
-    adjust_cursor: unwind!(mb_adjust_cursor, fn()),
-    expression: (&raw const reovim_expression_host).cast(),
-};
-#[unsafe(no_mangle)]
-pub static reovim_fold_engine_host: EngineHost = EngineHost {
-    marker: &raw const reovim_fold_marker_host,
-    current_buffer: &raw mut curbuf,
-    key_typed: &raw mut KeyTyped,
-    context: &raw const diff_context,
-    invalid_top: &raw mut invalid_top,
-    invalid_bottom: &raw mut invalid_bot,
-    previous_line: &raw mut prev_lnum,
-    previous_level: &raw mut prev_lnum_lvl,
-    ignore: W_P_FDI,
-    nestmax: W_P_FDN,
-    indent: get_indent_buf,
-    shiftwidth: unwind!(get_sw_value, fn(*mut c_void) -> i32),
-    find_character: vim_strchr,
-    in_diff: diff_infold,
-    syntax: syn_get_foldlevel,
-    evaluate: eval_foldexpr,
-    set_number: reovim_fold_native_set_number,
-    breakcheck: unwind!(line_breakcheck, fn()),
-    redraw_range: redraw_win_range_later,
-    indent_getter: reovim_fold_native_indent_getter,
-    expr_getter: reovim_fold_native_expr_getter,
-    marker_getter: reovim_fold_native_marker_getter,
-    syntax_getter: reovim_fold_native_syntax_getter,
-    diff_getter: reovim_fold_native_diff_getter,
-    line_variable: VV_LNUM,
-};
-#[unsafe(no_mangle)]
-pub static reovim_fold_marker_host: MarkerHost = MarkerHost {
-    mutation: &raw const reovim_fold_mutation_host,
-    comment: B_P_CMS,
-    modifiable: B_P_MA,
-    markers: W_P_FMR,
-    start_length: &raw mut foldstartmarkerlen,
-    end_marker: &raw mut foldendmarker,
-    end_length: &raw mut foldendmarkerlen,
-    line: unwind!(ml_get_buf, fn(*mut c_void, i32) -> *mut u8),
-    line_length: ml_get_buf_len,
-    save: u_save,
-    skip_comment,
-    replace: unwind!(
-        ml_replace_buf,
-        fn(*mut c_void, i32, *mut u8, bool, bool) -> i32
-    ),
-    splice: extmark_splice_cols,
-    error: reovim_fold_native_marker_error,
-    cluster_length: unwind!(utfc_ptr2len, fn(*const u8) -> i32),
-    undo_mode: EXTMARK_UNDO,
-};
+pub static reovim_fold_finish_host: u8 = 0;
 #[unsafe(no_mangle)]
 pub static reovim_fold_mutation_host: MutationHost = MutationHost {
     query: &raw const reovim_fold_query_host,
@@ -401,7 +338,6 @@ const TREE: *const Host = &raw const reovim_fold_host;
 const CONTROL: *const ControlHost = &raw const reovim_fold_control_host;
 const QUERY: *const QueryHost = &raw const reovim_fold_query_host;
 const MUTATION: *const MutationHost = &raw const reovim_fold_mutation_host;
-const FINISH: *const FinishHost = &raw const reovim_fold_finish_host;
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  /// # Safety
  /// Retains the C entry point of the retired `fold.c`; same contract as the C function.
@@ -441,7 +377,7 @@ entry!("foldUpdateAll",entry_foldUpdateAll,(w:Window)->(),reovim_fold_update_all
 entry!("foldMoveTo",entry_foldMoveTo,(updown:bool,dir:i32,count:i32)->i32,reovim_fold_move_to(updown,dir,count,MUTATION));
 entry!("foldInitWin",entry_foldInitWin,(w:Window)->(),reovim_fold_init(w,TREE));
 entry!("find_wl_entry",entry_find_wl_entry,(w:Window,line:i32)->i32,reovim_fold_cache_entry(w,line,QUERY));
-entry!("foldAdjustVisual",entry_foldAdjustVisual,()->(),finish::reovim_fold_visual(FINISH));
+entry!("foldAdjustVisual",entry_foldAdjustVisual,()->(),finish::reovim_fold_visual());
 entry!("foldAdjustCursor",entry_foldAdjustCursor,(w:Window)->(),reovim_fold_adjust_cursor(w,QUERY));
 entry!("cloneFoldGrowArray",entry_cloneFoldGrowArray,(from:*mut GArray,to:*mut GArray)->(),reovim_fold_clone(from,to,TREE));
 entry!("deleteFoldRecurse",entry_deleteFoldRecurse,(buffer:*mut c_void,array:*mut GArray)->(),reovim_fold_delete_tree(buffer,array,TREE));
@@ -452,13 +388,13 @@ entry!("get_foldtext",entry_get_foldtext,(w:Window,line:i32,last:i32,info:FoldIn
     text::get_text(w,line,last,info,buf,vt));
 entry!("foldMoveRange",entry_foldMoveRange,(w:Window,array:*mut GArray,line1:i32,line2:i32,dest:i32)->(),
     reovim_fold_move_range(w,array,line1,line2,dest,MUTATION));
-entry!("put_folds",entry_put_folds,(file:*mut c_void,w:Window)->i32,finish::reovim_fold_put(file,w,FINISH));
+entry!("put_folds",entry_put_folds,(file:*mut c_void,w:Window)->i32,finish::reovim_fold_put(file,w));
 entry!("f_foldclosed",entry_f_foldclosed,(args:*mut c_void,result:*mut c_void,_data:*mut c_void)->(),
-    finish::reovim_fold_script_closed(args,result,false,FINISH));
+    finish::reovim_fold_script_closed(args,result,false));
 entry!("f_foldclosedend",entry_f_foldclosedend,(args:*mut c_void,result:*mut c_void,_data:*mut c_void)->(),
-    finish::reovim_fold_script_closed(args,result,true,FINISH));
+    finish::reovim_fold_script_closed(args,result,true));
 entry!("f_foldlevel",entry_f_foldlevel,(args:*mut c_void,result:*mut c_void,_data:*mut c_void)->(),
-    finish::reovim_fold_script_level(args,result,FINISH));
+    finish::reovim_fold_script_level(args,result));
 entry!("f_foldtext",entry_f_foldtext,(_args:*mut Value,result:*mut Value,_data:*mut c_void)->(),
     text::builtin(result));
 entry!("f_foldtextresult",entry_f_foldtextresult,(args:*mut Value,result:*mut Value,_data:*mut c_void)->(),

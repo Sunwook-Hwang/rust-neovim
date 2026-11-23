@@ -1259,7 +1259,6 @@ unsafe extern "C" {
     pub(super) static reovim_storage_lifecycle_host:
         crate::storage::memline::lifecycle::LifecycleHost;
     pub(super) static reovim_storage_undo_host: crate::storage::undo::UndoHost;
-    pub(super) static reovim_storage_undo_file_host: crate::storage::undo::file::FileHost;
     pub(super) static reovim_storage_update_host: crate::storage::updates::UpdateHost;
     pub(super) static reovim_memline_host: crate::storage::memline::Host;
     pub(super) static reovim_autocmd_dispatch_host: crate::autocmd::dispatch::DispatchHost;

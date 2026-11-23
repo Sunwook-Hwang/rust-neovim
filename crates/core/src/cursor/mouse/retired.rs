@@ -167,7 +167,7 @@ pub static reovim_mouse_click_host: click::Host = click::Host {
     evaluator: &raw const reovim_evaluator_host,
     values: &raw const reovim_value_control_host,
     provider: &raw const reovim_provider_host,
-    menu: &raw const crate::menu::retired::reovim_menu_popup_host,
+    menu: (&raw const crate::menu::retired::reovim_menu_popup_host).cast(),
     search: &raw const reovim_search_host,
     buffer_types: &raw const reovim_storage_buffer_host,
     got_click: &raw mut got_click,

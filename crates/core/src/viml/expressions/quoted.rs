@@ -104,17 +104,14 @@ unsafe fn highlight(
 /// # Safety
 /// Token is a string token in the reader's buffered line. Its closed flag and span
 /// come from the lexer; node owns its resulting allocation after this call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_viml_quoted_string(
+pub(crate) unsafe fn reovim_viml_quoted_string(
     state: *mut State,
     node: *mut Node,
     token: Token,
     invalid: bool,
-    host: *const Host,
 ) {
     unsafe {
-        let h = &*host;
-        let reader = &*h.reader;
+        let reader = &crate::viml::retired::reovim_viml_reader_host.0;
         let line = *(*state).reader.lines.items.add(token.start.line);
         let source = line.data.add(token.start.column);
         let closed = token.data.closed;
@@ -126,7 +123,14 @@ pub unsafe extern "C" fn reovim_viml_quoted_string(
             (false, false) => c"NvimSingleQuote",
             (false, true) => c"NvimInvalidSingleQuote",
         };
-        highlight(state, token, token.start.column, 1, quote, h.reader);
+        highlight(
+            state,
+            token,
+            token.start.column,
+            1,
+            quote,
+            &raw const crate::viml::retired::reovim_viml_reader_host.0,
+        );
         let body = match (double, invalid) {
             (true, false) => c"NvimDoubleQuotedBody",
             (true, true) => c"NvimInvalidDoubleQuotedBody",
@@ -302,7 +306,7 @@ pub unsafe extern "C" fn reovim_viml_quoted_string(
                             flags,
                             false,
                             ptr::null_mut(),
-                            h.keys,
+                            &raw const crate::viml::retired::reovim_key_host,
                         ) as usize;
                         if written != 0 {
                             position = cursor.offset_from(source) as usize;
@@ -378,7 +382,14 @@ pub unsafe extern "C" fn reovim_viml_quoted_string(
             for index in 0..(*shifts).size {
                 let shift = *(*shifts).items.add(index);
                 if shift.start > column {
-                    highlight(state, token, column, shift.start - column, body, h.reader)
+                    highlight(
+                        state,
+                        token,
+                        column,
+                        shift.start - column,
+                        body,
+                        &raw const crate::viml::retired::reovim_viml_reader_host.0,
+                    )
                 }
                 highlight(
                     state,
@@ -386,7 +397,7 @@ pub unsafe extern "C" fn reovim_viml_quoted_string(
                     shift.start,
                     shift.length,
                     if shift.unknown { unknown } else { escape },
-                    h.reader,
+                    &raw const crate::viml::retired::reovim_viml_reader_host.0,
                 );
                 column = shift.start + shift.length;
             }
@@ -397,7 +408,7 @@ pub unsafe extern "C" fn reovim_viml_quoted_string(
                     column,
                     token.start.column + end - column,
                     body,
-                    h.reader,
+                    &raw const crate::viml::retired::reovim_viml_reader_host.0,
                 )
             }
         }
@@ -408,7 +419,7 @@ pub unsafe extern "C" fn reovim_viml_quoted_string(
                 token.start.column + token.length - 1,
                 1,
                 quote,
-                h.reader,
+                &raw const crate::viml::retired::reovim_viml_reader_host.0,
             )
         }
         destroy(shifts, reader);

@@ -33,7 +33,7 @@ pub struct RegisterHost {
     pub empty: *mut YankRegister,
     pub expression: *mut *mut u8,
     pub expression_depth: *mut i32,
-    pub clipboard: *const super::clipboard::ClipboardHost,
+    pub clipboard: *const c_void,
     pub current_window: *const *mut c_void,
     pub alternate_number_offset: usize,
     pub buffer_number_offset: usize,
@@ -473,7 +473,7 @@ export!(reovim_valid_yank_reg,(register:i32,writing:bool)->bool,_h,{
     matches!(register,48..=57|65..=90|97..=122|35|34|45|95|42|43)
         || (!writing && matches!(register,47|46|37|58|61))
 });
-export!(reovim_get_default_register_name,()->i32,h,{let mut name=0;super::clipboard::reovim_clipboard_adjust(&mut name,true,false,h.clipboard);name});
+export!(reovim_get_default_register_name,()->i32,_h,{let mut name=0;super::clipboard::reovim_clipboard_adjust(&mut name,true,false);name});
 export!(reovim_op_reg_iter,(iterator:*const c_void,registers:*const YankRegister,output_name:*mut u8,output:*mut YankRegister,unnamed:*mut bool)->*const c_void,h,{
     *output_name=0;
     let mut current=if iterator.is_null() {registers} else {iterator.cast::<YankRegister>()};
@@ -508,7 +508,7 @@ export!(reovim_update_yankreg_width,(register:*mut YankRegister)->(),h,{
 });
 export!(reovim_get_yank_register,(name:i32,mode:i32)->*mut YankRegister,h,{
     let mut result=ptr::null_mut();
-    if (mode==0 || mode==2) && super::clipboard::reovim_clipboard_get(name,&mut result,false,h.clipboard) {return result;}
+    if (mode==0 || mode==2) && super::clipboard::reovim_clipboard_get(name,&mut result,false) {return result;}
     if mode==2 && matches!(name,42|43) {return h.empty;}
     if mode!=1 && matches!(name,0|34|42|43) && !(*h.previous).is_null() {return *h.previous;}
     let index=index(name).max(0);result=h.registers.add(index as usize);
@@ -595,7 +595,7 @@ export!(reovim_init_write_reg,(name:i32,previous:*mut *mut YankRegister,append:b
     register
 });
 export!(reovim_finish_write_reg,(name:i32,register:*mut YankRegister,previous:*mut YankRegister)->(),h,{
-    super::clipboard::reovim_clipboard_set(name,register,h.clipboard);if name!=34 {*h.previous=previous;}
+    super::clipboard::reovim_clipboard_set(name,register);if name!=34 {*h.previous=previous;}
 });
 export!(reovim_str_to_reg,(register:*mut YankRegister,motion:i32,text:*const u8,length:usize,block_width:i32,list:bool)->(),h,{
     if (*register).lines.is_null() {(*register).count=0;}
@@ -965,7 +965,7 @@ export!(reovim_op_yank,(operator:*mut c_void,message:bool)->bool,h,{
     let register=reovim_get_yank_register(name,1,h);
     controller::reovim_op_yank_reg(operator.cast(),message,register,matches!(name,65..=90),h.controller);
     let name= *operator.cast::<u8>().add(h.operator_register_offset).cast::<i32>();
-    super::clipboard::reovim_clipboard_set(name,register,h.clipboard);controller::reovim_do_autocmd_textyankpost(operator.cast(),register,h.controller);true
+    super::clipboard::reovim_clipboard_set(name,register);controller::reovim_do_autocmd_textyankpost(operator.cast(),register,h.controller);true
 });
 
 pub(crate) unsafe fn get_default_register_name() -> i32 {

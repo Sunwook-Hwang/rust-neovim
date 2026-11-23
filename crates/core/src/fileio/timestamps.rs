@@ -10,11 +10,7 @@ use crate::{
     options::field,
     storage::{
         buffer,
-        undo::{
-            self, UndoHost,
-            file::{FileHost, reovim_undo_write_file},
-            metadata::reovim_undo_hash,
-        },
+        undo::{self, UndoHost, file::reovim_undo_write_file, metadata::reovim_undo_hash},
     },
     text::length,
     ui,
@@ -31,7 +27,6 @@ use core::{
 unsafe extern "C" {
     static reovim_storage_buffer_host: buffer::Host;
     static reovim_storage_undo_host: UndoHost;
-    static reovim_storage_undo_file_host: FileHost;
     fn snprintf(dst: *mut u8, n: usize, fmt: *const u8, ...) -> i32;
 }
 #[repr(C)]
@@ -375,13 +370,7 @@ impl TimestampHost {
                 {
                     let mut hash = [0; 32];
                     reovim_undo_hash(b, hash.as_mut_ptr(), &raw const reovim_storage_undo_host);
-                    reovim_undo_write_file(
-                        ptr::null(),
-                        false,
-                        b,
-                        hash.as_mut_ptr(),
-                        &raw const reovim_storage_undo_file_host,
-                    );
+                    reovim_undo_write_file(ptr::null(), false, b, hash.as_mut_ptr());
                 }
             }
             if window::reovim_bufref_valid(saved.as_mut_ptr(), w) && result != 0 {

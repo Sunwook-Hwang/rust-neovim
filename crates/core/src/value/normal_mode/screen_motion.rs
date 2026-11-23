@@ -45,7 +45,7 @@ pub(super) unsafe fn nv_screengo(
                 line,
                 ptr::null_mut(),
                 ptr::null_mut(),
-                (*h.folds).query,
+                (&raw const crate::fold::retired::reovim_fold_query_host),
             )
         };
         if width != 0 {
@@ -176,7 +176,11 @@ pub(super) unsafe fn nv_g_home_m_cmd(h: &NormalHost, cap: *mut Command) {
             *field::<i32>(w, v.win_valid) &= !2;
         }
         set_curswant_later(h, true);
-        if crate::fold::reovim_fold_any(w, (*(*(*h.folds).query).control).tree) != 0 {
+        if crate::fold::reovim_fold_any(
+            w,
+            (*crate::fold::retired::reovim_fold_query_host.control).tree,
+        ) != 0
+        {
             vp::reovim_validate_cheight(w, v);
             if load::<bool>(w, v.win_cline_folded) {
                 vp::reovim_update_curswant_force(v);
@@ -255,7 +259,15 @@ unsafe fn nv_scroll(h: &NormalHost, cap: *mut Command) {
             || crate::decoration_lifecycle::reovim_win_lines_concealed(w, (*v.screen).lifecycle);
         let hidden =
             |row| crate::decoration::reovim_decor_conceal_line(w, row, true, (*v.text).decorations);
-        let fold = |n, a, b| crate::fold::reovim_fold_has(w, n, a, b, (*h.folds).query);
+        let fold = |n, a, b| {
+            crate::fold::reovim_fold_has(
+                w,
+                n,
+                a,
+                b,
+                (&raw const crate::fold::retired::reovim_fold_query_host),
+            )
+        };
         let count = (*cap).count_one - 1;
         if (*cap).character == i32::from(b'L') {
             vp::reovim_validate_botline_win(w, v);

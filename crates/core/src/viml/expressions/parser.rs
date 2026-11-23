@@ -18,15 +18,9 @@ unsafe fn stack_pop<T: Copy, const N: usize>(stack: *mut Vector<T, N>) -> T {
 // Recovery macros retain Native invalid-state updates, including dead stores
 // after a branch has emitted its final highlight.
 #[allow(unused_assignments)]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_viml_parse(
-    state: *mut State,
-    flags: i32,
-    host: *const Host,
-) -> Ast {
+pub(crate) unsafe fn reovim_viml_parse(state: *mut State, flags: i32) -> Ast {
     unsafe {
-        let h = &*host;
-        let reader = &*h.reader;
+        let reader = &crate::viml::retired::reovim_viml_reader_host.0;
         let mut ast = Ast {
             error: Error {
                 message: ptr::null(),
@@ -68,8 +62,7 @@ pub unsafe extern "C" fn reovim_viml_parse(
                 } else {
                     0
                 };
-            let mut token =
-                reovim_viml_next_token(state, if wanted == 1 { 8 } else { 2 } | extra, host);
+            let mut token = reovim_viml_next_token(state, if wanted == 1 { 8 } else { 2 } | extra);
             if token.kind == 3 {
                 break;
             }
@@ -93,7 +86,7 @@ pub unsafe extern "C" fn reovim_viml_parse(
                             token.start,
                             token.length,
                             group!($name),
-                            h.reader,
+                            &raw const crate::viml::retired::reovim_viml_reader_host.0,
                         )
                     };
                 }
@@ -104,7 +97,7 @@ pub unsafe extern "C" fn reovim_viml_parse(
                             $position,
                             $length,
                             group!($name),
-                            h.reader,
+                            &raw const crate::viml::retired::reovim_viml_reader_host.0,
                         )
                     };
                 }
@@ -114,7 +107,7 @@ pub unsafe extern "C" fn reovim_viml_parse(
                         reovim_viml_set_error(
                             state,
                             &mut ast.error,
-                            (h.translate)($message.as_ptr().cast()),
+                            crate::viml::retired::reovim_text_gettext($message.as_ptr().cast()),
                             $position,
                         );
                     }};
@@ -126,7 +119,7 @@ pub unsafe extern "C" fn reovim_viml_parse(
                 }
                 macro_rules! new {
                     ($kind:expr) => {{
-                        let node = reovim_viml_new_node($kind, host);
+                        let node = reovim_viml_new_node($kind);
                         (*node).start = token.start;
                         (*node).length = token.length;
                         if previous.kind == 2 {
@@ -160,7 +153,7 @@ pub unsafe extern "C" fn reovim_viml_parse(
                         previous.start,
                         previous.length,
                         group!("Spacing"),
-                        h.reader,
+                        &raw const crate::viml::retired::reovim_viml_reader_host.0,
                     );
                     invalid = false;
                     highlighted_spacing = true;
@@ -168,7 +161,7 @@ pub unsafe extern "C" fn reovim_viml_parse(
                 let line = *(*state).reader.lines.items.add(token.start.line);
                 let top = stack_last(stack);
                 (reader.check)((*stack).size >= 1);
-                if h.debug_checks {
+                if false {
                     let want_value = wanted == 1;
                     (reader.check)(want_value == (*top).is_null());
                     (reader.check)(*(*stack).items == ptr::addr_of_mut!(ast.root));
@@ -261,7 +254,6 @@ pub unsafe extern "C" fn reovim_viml_parse(
                             $node,
                             &mut wanted,
                             &mut ast.error,
-                            host,
                         );
                     }};
                 }
@@ -286,11 +278,8 @@ pub unsafe extern "C" fn reovim_viml_parse(
                         let missing = new!(1);
                         (*missing).length = 0;
                         add_operator!(missing);
-                        token = reovim_viml_next_token(
-                            state,
-                            if wanted == 1 { 8 } else { 2 } | extra,
-                            host,
-                        );
+                        token =
+                            reovim_viml_next_token(state, if wanted == 1 { 8 } else { 2 } | extra);
                         continue 'process;
                     }};
                 }
@@ -328,11 +317,8 @@ pub unsafe extern "C" fn reovim_viml_parse(
                             token.start,
                         );
                         token_kind = token.data.error.kind;
-                        token = reovim_viml_next_token(
-                            state,
-                            if wanted == 1 { 8 } else { 2 } | extra,
-                            host,
-                        );
+                        token =
+                            reovim_viml_next_token(state, if wanted == 1 { 8 } else { 2 } | extra);
                         continue 'process;
                     }
                     18 => {
@@ -989,7 +975,7 @@ pub unsafe extern "C" fn reovim_viml_parse(
                                 }
                                 error!(c"E15: Unexpected closing parenthesis: %.*s");
                                 mark!("NestingParenthesis");
-                                let node = reovim_viml_new_node(9, host);
+                                let node = reovim_viml_new_node(9);
                                 (*node).start = token.start;
                                 (*node).length = 0;
                                 (*node).children = *new_top;
@@ -1044,7 +1030,7 @@ pub unsafe extern "C" fn reovim_viml_parse(
                         }
                         let node = new!(if double { 27 } else { 26 });
                         *top = node;
-                        reovim_viml_quoted_string(state, node, token, invalid, host);
+                        reovim_viml_quoted_string(state, node, token, invalid);
                         wanted = 0;
                     }
                     26 => {
@@ -1076,7 +1062,11 @@ pub unsafe extern "C" fn reovim_viml_parse(
             }
             previous = token;
             highlighted_spacing = false;
-            super::super::reovim_viml_advance(state, token.length, h.reader);
+            super::super::reovim_viml_advance(
+                state,
+                token.length,
+                &raw const crate::viml::retired::reovim_viml_reader_host.0,
+            );
         }
         (reader.check)((*types).size != 0);
         (reader.check)((*stack).size != 0);
@@ -1084,7 +1074,9 @@ pub unsafe extern "C" fn reovim_viml_parse(
             reovim_viml_set_error(
                 state,
                 &mut ast.error,
-                (h.translate)(c"E15: Expected value, got EOC: %.*s".as_ptr().cast()),
+                crate::viml::retired::reovim_text_gettext(
+                    c"E15: Expected value, got EOC: %.*s".as_ptr().cast(),
+                ),
                 (*state).position,
             );
         } else if (*stack).size != 1 {
@@ -1108,7 +1100,7 @@ pub unsafe extern "C" fn reovim_viml_parse(
                     reovim_viml_set_error(
                         state,
                         &mut ast.error,
-                        (h.translate)(message.as_ptr().cast()),
+                        crate::viml::retired::reovim_text_gettext(message.as_ptr().cast()),
                         (*node).start,
                     );
                 }

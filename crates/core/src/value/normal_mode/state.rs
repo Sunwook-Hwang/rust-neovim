@@ -273,8 +273,8 @@ export!(reovim_normal_check_safe_state,normal_check_safe_state,(s:*mut NormalSta
 
 unsafe fn normal_check_folds(h: &NormalHost, _s: *mut NormalState) {
     unsafe {
-        crate::fold::finish::reovim_fold_visual(h.folds);
-        let query = &*(*h.folds).query;
+        crate::fold::finish::reovim_fold_visual();
+        let query = &crate::fold::retired::reovim_fold_query_host;
         let control = &*query.control;
         if crate::fold::reovim_fold_any(*h.current_win, control.tree) != 0
             && !buffer::reovim_char_avail((*h.input_state).buffers)

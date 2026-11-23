@@ -1495,13 +1495,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn write_undo(&self, buffer: *mut c_void, hash: *mut u8) {
         unsafe {
-            crate::storage::undo::file::reovim_undo_write_file(
-                ptr::null(),
-                false,
-                buffer,
-                hash,
-                &raw const super::reovim_storage_undo_file_host,
-            )
+            crate::storage::undo::file::reovim_undo_write_file(ptr::null(), false, buffer, hash)
         }
     }
     #[inline]

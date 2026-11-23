@@ -81,13 +81,7 @@ unsafe fn window(id: i32, e: *mut Error) -> *mut c_void {
 }
 unsafe fn exec(id: u64, src: String, output: bool, e: *mut Error) -> String {
     unsafe {
-        vimscript::reovim_api_vimscript_exec_impl(
-            (&raw const vimscript::reovim_api_vimscript_host),
-            id,
-            src,
-            &vimscript::ExecOptions { output },
-            e,
-        )
+        vimscript::reovim_api_vimscript_exec_impl(id, src, &vimscript::ExecOptions { output }, e)
     }
 }
 unsafe fn command_output(id: u64, src: String, e: *mut Error) -> String {
@@ -119,13 +113,10 @@ unsafe fn number(id: i32, e: *mut Error) -> i64 {
 unsafe fn src2ns(source: *mut i64) -> u32 {
     unsafe {
         if *source == 0 {
-            *source = extmark::reovim_api_create_namespace(
-                (&raw const extmark::reovim_api_extmark_host),
-                String {
-                    data: ptr::null_mut(),
-                    size: 0,
-                },
-            );
+            *source = extmark::reovim_api_create_namespace(String {
+                data: ptr::null_mut(),
+                size: 0,
+            });
         }
         if *source < 0 {
             (1u32 << 31) - 1
@@ -135,16 +126,7 @@ unsafe fn src2ns(source: *mut i64) -> u32 {
     }
 }
 unsafe fn clear(b: i32, ns: i64, start: i64, end: i64, e: *mut Error) {
-    unsafe {
-        extmark::reovim_api_clear_namespace(
-            (&raw const extmark::reovim_api_extmark_host),
-            b,
-            ns,
-            start,
-            end,
-            e,
-        )
-    }
+    unsafe { extmark::reovim_api_clear_namespace(b, ns, start, end, e) }
 }
 unsafe fn highlight(
     b: i32,
@@ -210,7 +192,7 @@ unsafe fn highlight(
             false,
             false,
             ptr::null_mut(),
-            &*extmark::reovim_api_extmark_host.marks,
+            &crate::extmark::native::REOVIM_EXTMARK_HOST.0,
         );
         ns
     }
@@ -234,12 +216,7 @@ unsafe fn virtual_text(
         }
         let ns = src2ns(&mut source);
         let mut width = 0;
-        let text = extmark::reovim_api_parse_virt_text(
-            (&raw const extmark::reovim_api_extmark_host),
-            chunks,
-            e,
-            &mut width,
-        );
+        let text = extmark::reovim_api_parse_virt_text(chunks, e, &mut width);
         if (*e).kind != -1 {
             return 0;
         }
@@ -247,12 +224,12 @@ unsafe fn virtual_text(
             buf,
             line as i32,
             ns as u64,
-            extmark::reovim_api_extmark_host.decorations,
+            (&raw const extmark::reovim_decoration_host).cast(),
         );
         if !existing.is_null() {
             decoration::reovim_clear_virttext(
                 ptr::addr_of_mut!((*existing).data.text),
-                extmark::reovim_api_extmark_host.decorations,
+                (&raw const extmark::reovim_decoration_host).cast(),
             );
             (*existing).data.text = text;
             (*existing).width = width;
@@ -286,7 +263,7 @@ unsafe fn virtual_text(
             false,
             false,
             ptr::null_mut(),
-            &*extmark::reovim_api_extmark_host.marks,
+            &crate::extmark::native::REOVIM_EXTMARK_HOST.0,
         );
         source
     }
@@ -346,19 +323,7 @@ unsafe fn index(index: i64) -> i64 {
     }
 }
 unsafe fn insert(b: i32, line: i64, lines: Array, a: *mut Arena, e: *mut Error) {
-    unsafe {
-        buffer::reovim_api_buffer_set_lines(
-            (&raw const buffer::reovim_api_buffer_host),
-            0,
-            b,
-            line,
-            line,
-            true,
-            lines,
-            a,
-            e,
-        )
-    }
+    unsafe { buffer::reovim_api_buffer_set_lines(0, b, line, line, true, lines, a, e) }
 }
 unsafe fn get_slice(
     b: i32,
@@ -371,7 +336,6 @@ unsafe fn get_slice(
 ) -> Array {
     unsafe {
         buffer::reovim_api_buffer_get_lines(
-            (&raw const buffer::reovim_api_buffer_host),
             0,
             b,
             index(start).wrapping_add(i64::from(!include_start)),
@@ -395,7 +359,6 @@ unsafe fn set_slice(
 ) {
     unsafe {
         buffer::reovim_api_buffer_set_lines(
-            (&raw const buffer::reovim_api_buffer_host),
             0,
             b,
             index(start).wrapping_add(i64::from(!include_start)),
@@ -876,7 +839,7 @@ entry!(entry_nvim_notify="nvim_notify",notify,(msg:String,level:i64,opts:Dict,a:
 macro_rules! buffer_entry{($rust:ident=$symbol:literal,$f:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Retains the retired C entry point's argument, ownership and lifetime contract.
- #[unsafe(export_name=$symbol)]pub unsafe extern "C-unwind" fn $rust($($arg:$ty),*)->$ret{unsafe{buffer::$f(&raw const crate::api::buffer::reovim_api_buffer_host,$($arg),*)}}
+ #[unsafe(export_name=$symbol)]pub unsafe extern "C-unwind" fn $rust($($arg:$ty),*)->$ret{unsafe{buffer::$f($($arg),*)}}
 };}
 buffer_entry!(entry_buffer_get_line="buffer_get_line",reovim_api_buffer_legacy_get_line,(b:i32,index:i64,a:*mut Arena,e:*mut Error)->String);
 buffer_entry!(entry_buffer_set_line="buffer_set_line",reovim_api_buffer_legacy_set_line,(b:i32,index:i64,line:String,a:*mut Arena,e:*mut Error)->());

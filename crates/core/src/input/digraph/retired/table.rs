@@ -12,9 +12,9 @@ macro_rules! digraphs {
 }
 
 /// Number of entries including the terminator.
-pub(super) const DEFAULT_COUNT: usize = 1367;
+pub(in crate::input::digraph) const DEFAULT_COUNT: usize = 1367;
 
-pub(super) static DIGRAPHDEFAULT: [Digraph; DEFAULT_COUNT] = digraphs! {
+pub(in crate::input::digraph) static DIGRAPHDEFAULT: [Digraph; DEFAULT_COUNT] = digraphs! {
     // digraphs for Unicode from RFC1345
     // (also work for ISO-8859-1 aka latin1)
     b'N' b'U' 0x0a,  // LF for NUL

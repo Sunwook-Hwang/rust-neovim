@@ -257,19 +257,12 @@ unsafe fn find_decl(
         }
         pattern.push(0);
         let origin = *cursor(h);
-        let wrap = (*h.objects).wrapscan.replace(0);
+        let wrap = (&raw mut crate::value::textobject_retired::p_ws).replace(0);
         let smart = search.smartcase.cast_mut().replace(0);
         let mut inclusive = false;
         let paragraph_line;
         if !local
-            || !textobject::reovim_findpar(
-                &mut inclusive,
-                BACKWARD,
-                1,
-                i32::from(b'{'),
-                false,
-                h.objects,
-            )
+            || !textobject::reovim_findpar(&mut inclusive, BACKWARD, 1, i32::from(b'{'), false)
         {
             (h.setpcmark)();
             (*cursor(h)).line = 1;
@@ -354,7 +347,7 @@ unsafe fn find_decl(
         } else {
             *cursor(h) = origin;
         }
-        *(*h.objects).wrapscan = wrap;
+        crate::value::textobject_retired::p_ws = wrap;
         *search.smartcase.cast_mut() = smart;
         found
     }

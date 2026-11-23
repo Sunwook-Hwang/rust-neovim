@@ -5,102 +5,10 @@ use core::ptr;
 
 pub(crate) mod retired;
 
-#[repr(C)]
-pub struct CIndentHost {
-    pub current_buf: *mut *mut c_void,
-    pub current_win: *mut *mut c_void,
-    pub paste: *const i32,
-    pub comment_pos_copy: *mut Position,
-    pub line_comment_pos: *mut Position,
-    pub win_cursor: usize,
-    pub buf_maxcomment: usize,
-    pub buf_cinw: usize,
-    pub buf_cin: usize,
-    pub buf_inde: usize,
-    pub buf_hash_comment: usize,
-    pub findmatch_back: unsafe extern "C-unwind" fn(i32, i64) -> *mut Position,
-    pub line: unsafe extern "C-unwind" fn(i32) -> *mut u8,
-    pub option_part: unsafe extern "C-unwind" fn(*mut *mut u8, *mut u8, usize, *const u8) -> usize,
-    pub iswordc: unsafe extern "C-unwind" fn(i32) -> bool,
-    pub isidc: unsafe extern "C-unwind" fn(i32) -> bool,
-    pub buf_cinsd: usize,
-    pub ptr2len: unsafe extern "C-unwind" fn(*const u8) -> i32,
-    pub cursor_line: unsafe extern "C-unwind" fn() -> *mut u8,
-    pub vcol: unsafe extern "C-unwind" fn(*mut Position) -> i32,
-    pub indent: unsafe extern "C-unwind" fn() -> i32,
-    pub buf_maxparen: usize,
-    pub buf_lines: usize,
-    pub indent_lnum: unsafe extern "C-unwind" fn(i32) -> i32,
-    pub buf_cpp_baseclass: usize,
-    pub ind_level: usize,
-    pub ind_open_imag: usize,
-    pub ind_no_brace: usize,
-    pub ind_first_open: usize,
-    pub ind_open_extra: usize,
-    pub ind_close_extra: usize,
-    pub ind_open_left_imag: usize,
-    pub ind_jump_label: usize,
-    pub ind_case: usize,
-    pub ind_case_code: usize,
-    pub ind_case_break: usize,
-    pub ind_scopedecl: usize,
-    pub ind_scopedecl_code: usize,
-    pub ind_param: usize,
-    pub ind_func_type: usize,
-    pub ind_continuation: usize,
-    pub ind_unclosed: usize,
-    pub ind_unclosed2: usize,
-    pub ind_unclosed_noignore: usize,
-    pub ind_unclosed_wrapped: usize,
-    pub ind_unclosed_whiteok: usize,
-    pub ind_matching_paren: usize,
-    pub ind_paren_prev: usize,
-    pub ind_comment: usize,
-    pub ind_in_comment: usize,
-    pub ind_in_comment2: usize,
-    pub ind_java: usize,
-    pub ind_js: usize,
-    pub ind_keep_case_label: usize,
-    pub ind_cpp_namespace: usize,
-    pub ind_if_for_while: usize,
-    pub ind_cpp_extern_c: usize,
-    pub ind_pragma: usize,
-    pub buf_cino: usize,
-    pub sw_value: unsafe extern "C-unwind" fn(*mut c_void) -> i32,
-    pub getdigits: unsafe extern "C-unwind" fn(*mut *mut u8) -> i32,
-    pub atoi: unsafe extern "C-unwind" fn(*const u8) -> i32,
-    pub state: *const i32,
-    pub buf_com: usize,
-    pub check_linecomment: unsafe extern "C-unwind" fn(*const u8) -> i32,
-    pub strsize: unsafe extern "C-unwind" fn(*const u8) -> i32,
-    pub linewhite: unsafe extern "C-unwind" fn(i32) -> bool,
-    pub buf_indk: usize,
-    pub buf_cink: usize,
-    pub tv_number: usize,
-    pub special_key_code: unsafe extern "C-unwind" fn(*const u8) -> i32,
-    pub strnicmp: unsafe extern "C-unwind" fn(*const u8, *const u8, usize) -> i32,
-    pub prevptr: unsafe extern "C-unwind" fn(*const u8, *const u8) -> *const u8,
-    pub iswordp: unsafe extern "C-unwind" fn(*const u8) -> bool,
-    pub tolower: unsafe extern "C-unwind" fn(i32) -> i32,
-    pub cursor_pos: unsafe extern "C-unwind" fn() -> *mut u8,
-    pub whitecols: unsafe extern "C-unwind" fn() -> i32,
-    pub skip_option_part: unsafe extern "C-unwind" fn(*const u8) -> *mut u8,
-    pub fixthisline: unsafe extern "C-unwind" fn(bool),
-    pub tv_lnum: unsafe extern "C-unwind" fn(*mut c_void) -> i32,
-    pub brace_pos_copy: *mut Position,
-    pub match_pos_copy: *mut Position,
-    pub findmatchlimit: unsafe extern "C-unwind" fn(i32, i32, i64) -> *mut Position,
-    pub findmatch_any: unsafe extern "C-unwind" fn(i64) -> *mut Position,
-    pub pos_ptr: unsafe extern "C-unwind" fn(*mut Position) -> *mut u8,
-}
-const _: () = assert!(core::mem::size_of::<CIndentHost>() == 85 * 8);
 macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $symbol($($arg:$ty,)*host:*const CIndentHost) -> $ret {
-            unsafe { $kernel(&*host,$($arg),*) }
+        pub(super) unsafe fn $symbol($($arg:$ty),*) -> $ret {
+            unsafe { $kernel($($arg),*) }
         }
     };
 }
@@ -113,8 +21,8 @@ unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
     unsafe { ptr::read(field(p, offset)) }
 }
 
-unsafe fn cursor(h: &CIndentHost) -> *mut Position {
-    unsafe { field(*h.current_win, h.win_cursor) }
+unsafe fn cursor() -> *mut Position {
+    unsafe { field(retired::curwin, retired::W_CURSOR) }
 }
 const FM_BLOCKSTOP: i32 = 0x04;
 fn lt(a: Position, b: Position) -> bool {
@@ -152,31 +60,30 @@ unsafe fn same_prefix(a: *const u8, b: *const u8, n: usize) -> bool {
     }
 }
 
-unsafe fn ind_find_start_comment(h: &CIndentHost) -> *mut Position {
-    unsafe { find_start_comment(h, load(*h.current_buf, h.buf_maxcomment)) }
+unsafe fn ind_find_start_comment() -> *mut Position {
+    unsafe { find_start_comment(load(retired::curbuf, retired::B_IND_MAXCOMMENT)) }
 }
-export!(reovim_ind_find_start_comment,ind_find_start_comment,() -> *mut Position);
 
 /// Find the start of a comment, not knowing if we are in a comment right now.
 /// Search starts at w_cursor.lnum and goes backwards.
 /// Return NULL when not inside a comment.
-unsafe fn find_start_comment(h: &CIndentHost, ind_maxcomment: i32) -> *mut Position {
+unsafe fn find_start_comment(ind_maxcomment: i32) -> *mut Position {
     unsafe {
         let mut pos: *mut Position;
         let mut cur_maxcomment = i64::from(ind_maxcomment);
 
         loop {
-            pos = (h.findmatch_back)(i32::from(b'*'), cur_maxcomment);
+            pos = retired::findmatch_back(i32::from(b'*'), cur_maxcomment);
             if pos.is_null() {
                 break;
             }
 
             // Check if the comment start we found is inside a string.
             // If it is then restrict the search to below this line and try again.
-            if is_pos_in_string((h.line)((*pos).line), (*pos).col) == 0 {
+            if is_pos_in_string(retired::line((*pos).line), (*pos).col) == 0 {
                 break;
             }
-            cur_maxcomment = i64::from((*cursor(h)).line - (*pos).line - 1);
+            cur_maxcomment = i64::from((*cursor()).line - (*pos).line - 1);
             if cur_maxcomment <= 0 {
                 pos = ptr::null_mut();
                 break;
@@ -193,16 +100,16 @@ export!(reovim_find_start_comment,find_start_comment,(ind_maxcomment:i32) -> *mu
 /// If is_raw is given and returns start of raw_string, sets it to true.
 /// Return NULL when not inside a comment or raw string.
 /// "CORS" -> Comment Or Raw String
-unsafe fn ind_find_start_cors(h: &CIndentHost, is_raw: *mut i32) -> *mut Position {
+unsafe fn ind_find_start_cors(is_raw: *mut i32) -> *mut Position {
     unsafe {
-        let mut comment_pos = find_start_comment(h, load(*h.current_buf, h.buf_maxcomment));
+        let mut comment_pos = find_start_comment(load(retired::curbuf, retired::B_IND_MAXCOMMENT));
         if !comment_pos.is_null() {
             // Need to make a copy of the static pos in findmatchlimit(),
             // calling find_start_rawstring() may change it.
-            *h.comment_pos_copy = *comment_pos;
-            comment_pos = h.comment_pos_copy;
+            retired::reovim_cindent_comment_pos = *comment_pos;
+            comment_pos = (&raw mut retired::reovim_cindent_comment_pos);
         }
-        let rs_pos = find_start_rawstring(h, load(*h.current_buf, h.buf_maxcomment));
+        let rs_pos = find_start_rawstring(load(retired::curbuf, retired::B_IND_MAXCOMMENT));
 
         // If comment_pos is before rs_pos the raw string is inside the comment.
         // If rs_pos is before comment_pos the comment is inside the raw string.
@@ -215,28 +122,27 @@ unsafe fn ind_find_start_cors(h: &CIndentHost, is_raw: *mut i32) -> *mut Positio
         comment_pos
     }
 }
-export!(reovim_ind_find_start_CORS,ind_find_start_cors,(is_raw:*mut i32) -> *mut Position);
 
 /// Find the start of a raw string, not knowing if we are in one right now.
 /// Search starts at w_cursor.lnum and goes backwards.
 /// Return NULL when not inside a raw string.
-unsafe fn find_start_rawstring(h: &CIndentHost, ind_maxcomment: i32) -> *mut Position {
+unsafe fn find_start_rawstring(ind_maxcomment: i32) -> *mut Position {
     unsafe {
         let mut pos: *mut Position;
         let mut cur_maxcomment = ind_maxcomment;
 
         loop {
-            pos = (h.findmatch_back)(i32::from(b'R'), i64::from(cur_maxcomment));
+            pos = retired::findmatch_back(i32::from(b'R'), i64::from(cur_maxcomment));
             if pos.is_null() {
                 break;
             }
 
             // Check if the raw string start we found is inside a string.
             // If it is then restrict the search to below this line and try again.
-            if is_pos_in_string((h.line)((*pos).line), (*pos).col) == 0 {
+            if is_pos_in_string(retired::line((*pos).line), (*pos).col) == 0 {
                 break;
             }
-            cur_maxcomment = (*cursor(h)).line - (*pos).line - 1;
+            cur_maxcomment = (*cursor()).line - (*pos).line - 1;
             if cur_maxcomment <= 0 {
                 pos = ptr::null_mut();
                 break;
@@ -245,7 +151,6 @@ unsafe fn find_start_rawstring(h: &CIndentHost, ind_maxcomment: i32) -> *mut Pos
         pos
     }
 }
-export!(reovim_find_start_rawstring,find_start_rawstring,(ind_maxcomment:i32) -> *mut Position);
 
 /// Skip to the end of a "string" and a 'c' character.
 /// If there is no string or character, return argument unmodified.
@@ -328,10 +233,7 @@ unsafe fn skip_string(mut p: *const u8) -> *const u8 {
 /// # Safety
 /// "p" is a NUL-terminated line.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_skip_string(
-    p: *const u8,
-    _host: *const CIndentHost,
-) -> *const u8 {
+pub unsafe extern "C-unwind" fn reovim_skip_string(p: *const u8) -> *const u8 {
     unsafe { skip_string(p) }
 }
 
@@ -349,34 +251,30 @@ unsafe fn is_pos_in_string(line: *const u8, col: i32) -> i32 {
 /// # Safety
 /// "line" is a NUL-terminated line.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_is_pos_in_string(
-    line: *const u8,
-    col: i32,
-    _host: *const CIndentHost,
-) -> i32 {
+pub unsafe extern "C-unwind" fn reovim_is_pos_in_string(line: *const u8, col: i32) -> i32 {
     unsafe { is_pos_in_string(line, col) }
 }
 
 /// Check that "line" starts with a word from 'cinwords'.
-unsafe fn cin_is_cinword(h: &CIndentHost, line: *const u8) -> bool {
+unsafe fn cin_is_cinword(line: *const u8) -> bool {
     unsafe {
         let mut retval = false;
-        let mut cinw = load::<*mut u8>(*h.current_buf, h.buf_cinw);
+        let mut cinw = load::<*mut u8>(retired::curbuf, retired::B_P_CINW);
         let cinw_len = strlen(cinw) + 1;
         let mut cinw_buf = vec![0u8; cinw_len];
 
         let line = skipwhite(line);
 
         while *cinw != 0 {
-            let len = (h.option_part)(
+            let len = retired::option_part(
                 &raw mut cinw,
                 cinw_buf.as_mut_ptr(),
                 cinw_len,
                 c",".as_ptr().cast(),
             );
             if same_prefix(line, cinw_buf.as_ptr(), len)
-                && (!(h.iswordc)(i32::from(*line.add(len)))
-                    || !(h.iswordc)(i32::from(*line.add(len).sub(1))))
+                && (!retired::vim_iswordc(i32::from(*line.add(len)))
+                    || !retired::vim_iswordc(i32::from(*line.add(len).sub(1))))
             {
                 retval = true;
                 break;
@@ -388,17 +286,19 @@ unsafe fn cin_is_cinword(h: &CIndentHost, line: *const u8) -> bool {
 export!(reovim_cin_is_cinword,cin_is_cinword,(line:*const u8) -> bool);
 
 /// Whether C indenting (or an indent expression) is in effect.
-unsafe fn cindent_on(h: &CIndentHost) -> bool {
+unsafe fn cindent_on() -> bool {
     unsafe {
-        let b = *h.current_buf;
-        *h.paste == 0 && (load::<i32>(b, h.buf_cin) != 0 || *load::<*const u8>(b, h.buf_inde) != 0)
+        let b = retired::curbuf;
+        retired::p_paste == 0
+            && (load::<i32>(b, retired::B_P_CIN) != 0
+                || *load::<*const u8>(b, retired::B_P_INDE) != 0)
     }
 }
 export!(reovim_cindent_on,cindent_on,() -> bool);
 
 /// Skip over white space and C comments within the line.
 /// Also skip over Perl/shell comments if desired.
-unsafe fn cin_skipcomment(h: &CIndentHost, mut s: *const u8) -> *const u8 {
+unsafe fn cin_skipcomment(mut s: *const u8) -> *const u8 {
     unsafe {
         while *s != 0 {
             let prev_s = s;
@@ -407,7 +307,10 @@ unsafe fn cin_skipcomment(h: &CIndentHost, mut s: *const u8) -> *const u8 {
 
             // Perl/shell # comment continues until eol.  Require a space
             // before # to avoid recognizing $#array.
-            if load::<i32>(*h.current_buf, h.buf_hash_comment) != 0 && s != prev_s && *s == b'#' {
+            if load::<i32>(retired::curbuf, retired::B_IND_HASH_COMMENT) != 0
+                && s != prev_s
+                && *s == b'#'
+            {
                 s = s.add(strlen(s));
                 break;
             }
@@ -436,14 +339,12 @@ unsafe fn cin_skipcomment(h: &CIndentHost, mut s: *const u8) -> *const u8 {
         s
     }
 }
-export!(reovim_cin_skipcomment,cin_skipcomment,(s:*const u8) -> *const u8);
 
 /// Return true if there is no code at *s.  White space and comments are
 /// not considered code.
-unsafe fn cin_nocode(h: &CIndentHost, s: *const u8) -> i32 {
-    unsafe { i32::from(*cin_skipcomment(h, s) == 0) }
+unsafe fn cin_nocode(s: *const u8) -> i32 {
+    unsafe { i32::from(*cin_skipcomment(s) == 0) }
 }
-export!(reovim_cin_nocode,cin_nocode,(s:*const u8) -> i32);
 
 /// Recognize the start of a C or C++ comment.
 unsafe fn cin_iscomment(p: *const u8) -> i32 {
@@ -452,10 +353,7 @@ unsafe fn cin_iscomment(p: *const u8) -> i32 {
 /// # Safety
 /// "p" is a NUL-terminated string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_cin_iscomment(
-    p: *const u8,
-    _host: *const CIndentHost,
-) -> i32 {
+pub unsafe extern "C-unwind" fn reovim_cin_iscomment(p: *const u8) -> i32 {
     unsafe { cin_iscomment(p) }
 }
 /// Recognize the start of a "//" comment.
@@ -465,24 +363,21 @@ unsafe fn cin_islinecomment(p: *const u8) -> i32 {
 /// # Safety
 /// "p" is a NUL-terminated string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_cin_islinecomment(
-    p: *const u8,
-    _host: *const CIndentHost,
-) -> i32 {
+pub unsafe extern "C-unwind" fn reovim_cin_islinecomment(p: *const u8) -> i32 {
     unsafe { cin_islinecomment(p) }
 }
 
 /// Check previous lines for a "//" line comment, skipping over blank lines.
-unsafe fn find_line_comment(h: &CIndentHost) -> *mut Position {
+unsafe fn find_line_comment() -> *mut Position {
     unsafe {
-        let pos = h.line_comment_pos;
-        *pos = *cursor(h);
+        let pos = (&raw mut retired::reovim_cindent_line_pos);
+        *pos = *cursor();
         loop {
             (*pos).line -= 1;
             if (*pos).line <= 0 {
                 break;
             }
-            let line = (h.line)((*pos).line);
+            let line = retired::line((*pos).line);
             let p = skipwhite(line);
             if cin_islinecomment(p) != 0 {
                 (*pos).col = p.offset_from(line.cast_const()) as i32;
@@ -495,10 +390,9 @@ unsafe fn find_line_comment(h: &CIndentHost) -> *mut Position {
         ptr::null_mut()
     }
 }
-export!(reovim_find_line_comment,find_line_comment,() -> *mut Position);
 
 /// Whether "text" starts with "key:".
-unsafe fn cin_has_js_key(h: &CIndentHost, text: *const u8) -> bool {
+unsafe fn cin_has_js_key(text: *const u8) -> bool {
     unsafe {
         let mut s = skipwhite(text);
 
@@ -508,43 +402,42 @@ unsafe fn cin_has_js_key(h: &CIndentHost, text: *const u8) -> bool {
             quote = *s;
             s = s.add(1);
         }
-        if !(h.isidc)(i32::from(*s)) {
+        if !retired::vim_isIDc(i32::from(*s)) {
             // need at least one ID character
             return false;
         }
 
-        while (h.isidc)(i32::from(*s)) {
+        while retired::vim_isIDc(i32::from(*s)) {
             s = s.add(1);
         }
         if *s != 0 && *s == quote {
             s = s.add(1);
         }
 
-        s = cin_skipcomment(h, s);
+        s = cin_skipcomment(s);
 
         // "::" is not a label, it's C++
         *s == b':' && *s.add(1) != b':'
     }
 }
-export!(reovim_cin_has_js_key,cin_has_js_key,(text:*const u8) -> bool);
 
-unsafe fn idc_signed(h: &CIndentHost, p: *const u8) -> bool {
-    unsafe { (h.isidc)(i32::from(*p as i8)) }
+unsafe fn idc_signed(p: *const u8) -> bool {
+    unsafe { retired::vim_isIDc(i32::from(*p as i8)) }
 }
 
 /// Recognize a "label:"; skips the label and the colon in "*s".
-unsafe fn cin_islabel_skip(h: &CIndentHost, s: *mut *const u8) -> bool {
+unsafe fn cin_islabel_skip(s: *mut *const u8) -> bool {
     unsafe {
-        if !(h.isidc)(i32::from(**s)) {
+        if !retired::vim_isIDc(i32::from(**s)) {
             // need at least one ID character
             return false;
         }
 
-        while (h.isidc)(i32::from(**s)) {
-            *s = (*s).add((h.ptr2len)(*s) as usize);
+        while retired::vim_isIDc(i32::from(**s)) {
+            *s = (*s).add(retired::ptr2len(*s) as usize);
         }
 
-        *s = cin_skipcomment(h, *s);
+        *s = cin_skipcomment(*s);
 
         // "::" is not a label, it's C++
         if **s != b':' {
@@ -554,74 +447,72 @@ unsafe fn cin_islabel_skip(h: &CIndentHost, s: *mut *const u8) -> bool {
         **s != b':'
     }
 }
-export!(reovim_cin_islabel_skip,cin_islabel_skip,(s:*mut *const u8) -> bool);
 
 /// Recognize a label: "label:".
 /// Note: curwin->w_cursor must be where we are looking for the label.
-unsafe fn cin_islabel(h: &CIndentHost) -> bool {
+unsafe fn cin_islabel() -> bool {
     unsafe {
-        let mut s = cin_skipcomment(h, (h.cursor_line)());
+        let mut s = cin_skipcomment(retired::get_cursor_line_ptr());
 
         // Exclude "default" from labels, since it should be indented
         // like a switch label.  Same for C++ scope declarations.
-        if cin_isdefault(h, s) != 0 {
+        if cin_isdefault(s) != 0 {
             return false;
         }
-        if cin_isscopedecl(h, s) {
+        if cin_isscopedecl(s) {
             return false;
         }
-        if !cin_islabel_skip(h, &raw mut s) {
+        if !cin_islabel_skip(&raw mut s) {
             return false;
         }
 
         // Only accept a label if the previous line is terminated or is a case
         // label.
-        if !ind_find_start_cors(h, ptr::null_mut()).is_null() {
+        if !ind_find_start_cors(ptr::null_mut()).is_null() {
             // Don't accept a label in a comment or a raw string.
             return false;
         }
 
-        let cursor_save = *cursor(h);
-        while (*cursor(h)).line > 1 {
-            (*cursor(h)).line -= 1;
+        let cursor_save = *cursor();
+        while (*cursor()).line > 1 {
+            (*cursor()).line -= 1;
 
             // If we're in a comment or raw string now, skip to the start of
             // it.
-            (*cursor(h)).col = 0;
-            let trypos = ind_find_start_cors(h, ptr::null_mut());
+            (*cursor()).col = 0;
+            let trypos = ind_find_start_cors(ptr::null_mut());
             if !trypos.is_null() {
-                *cursor(h) = *trypos;
+                *cursor() = *trypos;
             }
 
-            let mut line: *const u8 = (h.cursor_line)();
+            let mut line: *const u8 = retired::get_cursor_line_ptr();
             if cin_ispreproc(line) != 0 {
                 // ignore #defines, #if, etc.
                 continue;
             }
-            line = cin_skipcomment(h, line);
+            line = cin_skipcomment(line);
             if *line == 0 {
                 continue;
             }
 
-            *cursor(h) = cursor_save;
-            return cin_isterminated(h, line, 1, 0) != 0
-                || cin_isscopedecl(h, line)
-                || cin_iscase(h, line, true)
-                || (cin_islabel_skip(h, &raw mut line) && cin_nocode(h, line) != 0);
+            *cursor() = cursor_save;
+            return cin_isterminated(line, 1, 0) != 0
+                || cin_isscopedecl(line)
+                || cin_iscase(line, true)
+                || (cin_islabel_skip(&raw mut line) && cin_nocode(line) != 0);
         }
-        *cursor(h) = cursor_save;
+        *cursor() = cursor_save;
         true // label at start of file???
     }
 }
-export!(reovim_cin_islabel,cin_islabel,() -> bool);
 
 /// Strings can be concatenated with comments between: "string0" |*comment*| "string1"
-unsafe fn cin_skip_comment_and_string(h: &CIndentHost, s: *const u8) -> *const u8 {
+unsafe fn cin_skip_comment_and_string(s: *const u8) -> *const u8 {
     unsafe {
         let mut p = s;
         loop {
             let r = p;
-            p = cin_skipcomment(h, p);
+            p = cin_skipcomment(p);
             if *p != 0 {
                 p = skip_string(p);
             }
@@ -632,26 +523,25 @@ unsafe fn cin_skip_comment_and_string(h: &CIndentHost, s: *const u8) -> *const u
         p
     }
 }
-export!(reovim_cin_skip_comment_and_string,cin_skip_comment_and_string,(s:*const u8) -> *const u8);
 
 /// Recognize structure or compound literal initialization.
-unsafe fn cin_is_compound_init(h: &CIndentHost, s: *const u8) -> bool {
+unsafe fn cin_is_compound_init(s: *const u8) -> bool {
     unsafe {
         let mut p = s;
         let mut r: *const u8 = ptr::null();
 
         while *p != 0 {
             if *p == b'=' {
-                r = cin_skipcomment(h, p.add(1));
+                r = cin_skipcomment(p.add(1));
                 p = r;
             } else if same_prefix(p, c"return".as_ptr().cast(), 6)
-                && !idc_signed(h, p.add(6))
-                && (p == s || (p > s && !idc_signed(h, p.sub(1))))
+                && !idc_signed(p.add(6))
+                && (p == s || (p > s && !idc_signed(p.sub(1))))
             {
-                r = cin_skipcomment(h, p.add(6));
+                r = cin_skipcomment(p.add(6));
                 p = r;
             } else {
-                p = cin_skip_comment_and_string(h, p.add(1));
+                p = cin_skip_comment_and_string(p.add(1));
             }
         }
         if r.is_null() {
@@ -659,20 +549,20 @@ unsafe fn cin_is_compound_init(h: &CIndentHost, s: *const u8) -> bool {
         }
         p = r; // p points to the first byte following '=' or "return"
 
-        if cin_nocode(h, p) != 0 {
+        if cin_nocode(p) != 0 {
             return true;
         }
 
         if *p == b'&' {
-            p = cin_skipcomment(h, p.add(1));
+            p = cin_skipcomment(p.add(1));
         }
 
         if *p == b'(' {
             // skip a "(type)" cast
             let mut open_count = 1;
             loop {
-                p = cin_skip_comment_and_string(h, p.add(1));
-                if cin_nocode(h, p) != 0 {
+                p = cin_skip_comment_and_string(p.add(1));
+                if cin_nocode(p) != 0 {
                     return true;
                 }
                 open_count += i32::from(*p == b'(') - i32::from(*p == b')');
@@ -680,37 +570,36 @@ unsafe fn cin_is_compound_init(h: &CIndentHost, s: *const u8) -> bool {
                     break;
                 }
             }
-            p = cin_skipcomment(h, p.add(1));
-            if cin_nocode(h, p) != 0 {
+            p = cin_skipcomment(p.add(1));
+            if cin_nocode(p) != 0 {
                 return true;
             }
         }
 
         while *p == b'{' {
-            p = cin_skipcomment(h, p.add(1));
+            p = cin_skipcomment(p.add(1));
         }
-        cin_nocode(h, p) != 0
+        cin_nocode(p) != 0
     }
 }
-export!(reovim_cin_is_compound_init,cin_is_compound_init,(s:*const u8) -> bool);
 
 /// Recognize enumerations: "[typedef] [static|public|protected|private] enum"
 /// and structure or compound literal initialization.
-unsafe fn cin_isinit(h: &CIndentHost) -> bool {
+unsafe fn cin_isinit() -> bool {
     unsafe {
         let skip: [&core::ffi::CStr; 4] = [c"static", c"public", c"protected", c"private"];
 
-        let mut s = cin_skipcomment(h, (h.cursor_line)());
+        let mut s = cin_skipcomment(retired::get_cursor_line_ptr());
 
-        if cin_starts_with(h, s, c"typedef".as_ptr().cast()) != 0 {
-            s = cin_skipcomment(h, s.add(7));
+        if cin_starts_with(s, c"typedef".as_ptr().cast()) != 0 {
+            s = cin_skipcomment(s.add(7));
         }
 
         loop {
             let mut matched = false;
             for word in skip {
-                if cin_starts_with(h, s, word.as_ptr().cast()) != 0 {
-                    s = cin_skipcomment(h, s.add(word.to_bytes().len()));
+                if cin_starts_with(s, word.as_ptr().cast()) != 0 {
+                    s = cin_skipcomment(s.add(word.to_bytes().len()));
                     matched = true;
                     break;
                 }
@@ -720,23 +609,22 @@ unsafe fn cin_isinit(h: &CIndentHost) -> bool {
             }
         }
 
-        if cin_starts_with(h, s, c"enum".as_ptr().cast()) != 0 {
+        if cin_starts_with(s, c"enum".as_ptr().cast()) != 0 {
             return true;
         }
 
-        cin_is_compound_init(h, s)
+        cin_is_compound_init(s)
     }
 }
-export!(reovim_cin_isinit,cin_isinit,() -> bool);
 
 /// Recognize a switch label: "case .*:" or "default:".
-unsafe fn cin_iscase(h: &CIndentHost, s: *const u8, strict: bool) -> bool {
+unsafe fn cin_iscase(s: *const u8, strict: bool) -> bool {
     unsafe {
-        let mut s = cin_skipcomment(h, s);
-        if cin_starts_with(h, s, c"case".as_ptr().cast()) != 0 {
+        let mut s = cin_skipcomment(s);
+        if cin_starts_with(s, c"case".as_ptr().cast()) != 0 {
             s = s.add(4);
             while *s != 0 {
-                s = cin_skipcomment(h, s);
+                s = cin_skipcomment(s);
                 if *s == 0 {
                     break;
                 }
@@ -762,43 +650,41 @@ unsafe fn cin_iscase(h: &CIndentHost, s: *const u8, strict: bool) -> bool {
             return false;
         }
 
-        cin_isdefault(h, s) != 0
+        cin_isdefault(s) != 0
     }
 }
-export!(reovim_cin_iscase,cin_iscase,(s:*const u8,strict:bool) -> bool);
 
 /// Recognize a "default" switch label.
-unsafe fn cin_isdefault(h: &CIndentHost, s: *const u8) -> i32 {
+unsafe fn cin_isdefault(s: *const u8) -> i32 {
     unsafe {
         if !same_prefix(s, c"default".as_ptr().cast(), 7) {
             return 0;
         }
-        let s = cin_skipcomment(h, s.add(7));
+        let s = cin_skipcomment(s.add(7));
         i32::from(*s == b':' && *s.add(1) != b':')
     }
 }
-export!(reovim_cin_isdefault,cin_isdefault,(s:*const u8) -> i32);
 
 /// Recognize a scope declaration label from the 'cinscopedecls' option.
-unsafe fn cin_isscopedecl(h: &CIndentHost, p: *const u8) -> bool {
+unsafe fn cin_isscopedecl(p: *const u8) -> bool {
     unsafe {
-        let s = cin_skipcomment(h, p);
+        let s = cin_skipcomment(p);
 
-        let mut cinsd = load::<*mut u8>(*h.current_buf, h.buf_cinsd);
+        let mut cinsd = load::<*mut u8>(retired::curbuf, retired::B_P_CINSD);
         let cinsd_len = strlen(cinsd) + 1;
         let mut cinsd_buf = vec![0u8; cinsd_len];
 
         let mut found = false;
 
         while *cinsd != 0 {
-            let len = (h.option_part)(
+            let len = retired::option_part(
                 &raw mut cinsd,
                 cinsd_buf.as_mut_ptr(),
                 cinsd_len,
                 c",".as_ptr().cast(),
             );
             if same_prefix(s, cinsd_buf.as_ptr(), len) {
-                let skip = cin_skipcomment(h, s.add(len));
+                let skip = cin_skipcomment(s.add(len));
                 if *skip == b':' && *skip.add(1) != b':' {
                     found = true;
                     break;
@@ -808,41 +694,43 @@ unsafe fn cin_isscopedecl(h: &CIndentHost, p: *const u8) -> bool {
         found
     }
 }
-export!(reovim_cin_isscopedecl,cin_isscopedecl,(p:*const u8) -> bool);
 
 /// Recognize a "namespace" scope declaration.
-unsafe fn cin_is_cpp_namespace(h: &CIndentHost, s: *const u8) -> bool {
+unsafe fn cin_is_cpp_namespace(s: *const u8) -> bool {
     unsafe {
         let mut has_name = false;
         let mut has_name_start = false;
 
-        let mut s = cin_skipcomment(h, s);
+        let mut s = cin_skipcomment(s);
 
         // skip over "inline" and "export" in any order
         while (same_prefix(s, c"inline".as_ptr().cast(), 6)
             || same_prefix(s, c"export".as_ptr().cast(), 6))
-            && (*s.add(6) == 0 || !(h.iswordc)(i32::from(*s.add(6))))
+            && (*s.add(6) == 0 || !retired::vim_iswordc(i32::from(*s.add(6))))
         {
-            s = cin_skipcomment(h, skipwhite(s.add(6)));
+            s = cin_skipcomment(skipwhite(s.add(6)));
         }
 
         if same_prefix(s, c"namespace".as_ptr().cast(), 9)
-            && (*s.add(9) == 0 || !(h.iswordc)(i32::from(*s.add(9))))
+            && (*s.add(9) == 0 || !retired::vim_iswordc(i32::from(*s.add(9))))
         {
-            let mut p = cin_skipcomment(h, skipwhite(s.add(9)));
+            let mut p = cin_skipcomment(skipwhite(s.add(9)));
             while *p != 0 {
                 if *p == b' ' || *p == b'\t' {
                     has_name = true; // found end of a name
-                    p = cin_skipcomment(h, skipwhite(p));
+                    p = cin_skipcomment(skipwhite(p));
                 } else if *p == b'{' {
                     break;
-                } else if (h.iswordc)(i32::from(*p)) {
+                } else if retired::vim_iswordc(i32::from(*p)) {
                     has_name_start = true;
                     if has_name {
                         return false; // word character after skipping past name
                     }
                     p = p.add(1);
-                } else if *p == b':' && *p.add(1) == b':' && (h.iswordc)(i32::from(*p.add(2))) {
+                } else if *p == b':'
+                    && *p.add(1) == b':'
+                    && retired::vim_iswordc(i32::from(*p.add(2)))
+                {
                     if !has_name_start || has_name {
                         return false;
                     }
@@ -857,18 +745,17 @@ unsafe fn cin_is_cpp_namespace(h: &CIndentHost, s: *const u8) -> bool {
         false
     }
 }
-export!(reovim_cin_is_cpp_namespace,cin_is_cpp_namespace,(s:*const u8) -> bool);
 
 /// Return a pointer to the first non-empty non-comment character after a ':'.
 /// Return NULL if not found.
-unsafe fn after_label(h: &CIndentHost, mut l: *const u8) -> *const u8 {
+unsafe fn after_label(mut l: *const u8) -> *const u8 {
     unsafe {
         while *l != 0 {
             if *l == b':' {
                 if *l.add(1) == b':' {
                     // skip over "::" for C++
                     l = l.add(1);
-                } else if !cin_iscase(h, l.add(1), false) {
+                } else if !cin_iscase(l.add(1), false) {
                     break;
                 }
             } else if *l == b'\'' && *l.add(1) != 0 && *l.add(2) == b'\'' {
@@ -879,21 +766,20 @@ unsafe fn after_label(h: &CIndentHost, mut l: *const u8) -> *const u8 {
         if *l == 0 {
             return ptr::null();
         }
-        l = cin_skipcomment(h, l.add(1));
+        l = cin_skipcomment(l.add(1));
         if *l == 0 {
             return ptr::null();
         }
         l
     }
 }
-export!(reovim_after_label,after_label,(l:*const u8) -> *const u8);
 
 /// Get indent of line "lnum", skipping a label.
 /// Return 0 if there is nothing after the label.
-unsafe fn get_indent_nolabel(h: &CIndentHost, lnum: i32) -> i32 {
+unsafe fn get_indent_nolabel(lnum: i32) -> i32 {
     unsafe {
-        let l: *const u8 = (h.line)(lnum);
-        let p = after_label(h, l);
+        let l: *const u8 = retired::line(lnum);
+        let p = after_label(l);
         if p.is_null() {
             return 0;
         }
@@ -903,38 +789,36 @@ unsafe fn get_indent_nolabel(h: &CIndentHost, lnum: i32) -> i32 {
             col: p.offset_from(l) as i32,
             extra: 0,
         };
-        (h.vcol)(&raw mut fp)
+        retired::vcol(&raw mut fp)
     }
 }
-export!(reovim_get_indent_nolabel,get_indent_nolabel,(lnum:i32) -> i32);
 
 /// Find indent for line "lnum", ignoring any case or jump label.
 /// Also return a pointer to the text (after the label) in "pp".
-unsafe fn skip_label(h: &CIndentHost, lnum: i32, pp: *mut *const u8) -> i32 {
+unsafe fn skip_label(lnum: i32, pp: *mut *const u8) -> i32 {
     unsafe {
         let amount;
-        let cursor_save = *cursor(h);
-        (*cursor(h)).line = lnum;
-        let mut l: *const u8 = (h.cursor_line)();
+        let cursor_save = *cursor();
+        (*cursor()).line = lnum;
+        let mut l: *const u8 = retired::get_cursor_line_ptr();
         // XXX
-        if cin_iscase(h, l, false) || cin_isscopedecl(h, l) || cin_islabel(h) {
-            amount = get_indent_nolabel(h, lnum);
-            l = after_label(h, (h.cursor_line)());
+        if cin_iscase(l, false) || cin_isscopedecl(l) || cin_islabel() {
+            amount = get_indent_nolabel(lnum);
+            l = after_label(retired::get_cursor_line_ptr());
             if l.is_null() {
                 // just in case
-                l = (h.cursor_line)();
+                l = retired::get_cursor_line_ptr();
             }
         } else {
-            amount = (h.indent)();
-            l = (h.cursor_line)();
+            amount = retired::get_indent();
+            l = retired::get_cursor_line_ptr();
         }
         *pp = l;
 
-        *cursor(h) = cursor_save;
+        *cursor() = cursor_save;
         amount
     }
 }
-export!(reovim_skip_label,skip_label,(lnum:i32,pp:*mut *const u8) -> i32);
 
 unsafe fn starts(p: *const u8, lit: &[u8]) -> bool {
     unsafe { same_prefix(p, lit.as_ptr(), lit.len()) }
@@ -954,8 +838,8 @@ fn white(c: u8) -> bool {
 unsafe fn ends_in_backslash(line: *const u8) -> bool {
     unsafe { *line != 0 && *line.add(strlen(line) - 1) == b'\\' }
 }
-unsafe fn line_count(h: &CIndentHost) -> i32 {
-    unsafe { load(*h.current_buf, h.buf_lines) }
+unsafe fn line_count() -> i32 {
+    unsafe { load(retired::curbuf, retired::B_ML_LINE_COUNT) }
 }
 
 /// Return the indent of the first variable name after a type in a declaration.
@@ -963,9 +847,9 @@ unsafe fn line_count(h: &CIndentHost) -> i32 {
 ///  static struct foo    b,        indent of "b"
 ///  enum bla    c,     indent of "c"
 /// Returns zero when it doesn't look like a declaration.
-unsafe fn cin_first_id_amount(h: &CIndentHost) -> i32 {
+unsafe fn cin_first_id_amount() -> i32 {
     unsafe {
-        let line: *const u8 = (h.cursor_line)();
+        let line: *const u8 = retired::get_cursor_line_ptr();
         let mut p = skipwhite(line);
         let mut len = skiptowhite(p).offset_from(p) as usize;
         if len == 6 && starts(p, b"static") {
@@ -987,23 +871,22 @@ unsafe fn cin_first_id_amount(h: &CIndentHost) -> i32 {
             }
         }
         len = 0;
-        while (h.isidc)(i32::from(*p.add(len))) {
+        while retired::vim_isIDc(i32::from(*p.add(len))) {
             len += 1;
         }
-        if len == 0 || !white(*p.add(len)) || cin_nocode(h, p) != 0 {
+        if len == 0 || !white(*p.add(len)) || cin_nocode(p) != 0 {
             return 0;
         }
 
         p = skipwhite(p.add(len));
         let mut fp = Position {
-            line: (*cursor(h)).line,
+            line: (*cursor()).line,
             col: p.offset_from(line) as i32,
             extra: 0,
         };
-        (h.vcol)(&raw mut fp)
+        retired::vcol(&raw mut fp)
     }
 }
-export!(reovim_cin_first_id_amount,cin_first_id_amount,() -> i32);
 
 /// Return the indent of the first non-blank after an equal sign.
 ///       char *foo = "here";
@@ -1012,18 +895,18 @@ export!(reovim_cin_first_id_amount,cin_first_id_amount,() -> i32);
 ///      foo = "asdf\
 ///      asdf\
 ///      here";
-unsafe fn cin_get_equal_amount(h: &CIndentHost, lnum: i32) -> i32 {
+unsafe fn cin_get_equal_amount(lnum: i32) -> i32 {
     unsafe {
-        if lnum > 1 && ends_in_backslash((h.line)(lnum - 1)) {
+        if lnum > 1 && ends_in_backslash(retired::line(lnum - 1)) {
             return -1;
         }
 
-        let line: *const u8 = (h.line)(lnum);
+        let line: *const u8 = retired::line(lnum);
         let mut s = line;
         while *s != 0 && !b"=;{}\"'".contains(&*s) {
             if cin_iscomment(s) != 0 {
                 // ignore comments
-                s = cin_skipcomment(h, s);
+                s = cin_skipcomment(s);
             } else {
                 s = s.add(1);
             }
@@ -1033,7 +916,7 @@ unsafe fn cin_get_equal_amount(h: &CIndentHost, lnum: i32) -> i32 {
         }
 
         s = skipwhite(s.add(1));
-        if cin_nocode(h, s) != 0 {
+        if cin_nocode(s) != 0 {
             return 0;
         }
 
@@ -1047,10 +930,9 @@ unsafe fn cin_get_equal_amount(h: &CIndentHost, lnum: i32) -> i32 {
             col: s.offset_from(line) as i32,
             extra: 0,
         };
-        (h.vcol)(&raw mut fp)
+        retired::vcol(&raw mut fp)
     }
 }
-export!(reovim_cin_get_equal_amount,cin_get_equal_amount,(lnum:i32) -> i32);
 
 /// Recognize a preprocessor statement: Any line that starts with '#'.
 unsafe fn cin_ispreproc(s: *const u8) -> i32 {
@@ -1059,10 +941,7 @@ unsafe fn cin_ispreproc(s: *const u8) -> i32 {
 /// # Safety
 /// "s" is a NUL-terminated line.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_cin_ispreproc(
-    s: *const u8,
-    _host: *const CIndentHost,
-) -> i32 {
+pub unsafe extern "C-unwind" fn reovim_cin_ispreproc(s: *const u8) -> i32 {
     unsafe { cin_ispreproc(s) }
 }
 
@@ -1070,12 +949,7 @@ pub unsafe extern "C-unwind" fn reovim_cin_ispreproc(
 /// continuation line of a preprocessor statement.  Decrease "*lnump" to the
 /// start and return the line in "*pp".
 /// Put the amount of indent in "*amount".
-unsafe fn cin_ispreproc_cont(
-    h: &CIndentHost,
-    pp: *mut *const u8,
-    lnump: *mut i32,
-    amount: *mut i32,
-) -> i32 {
+unsafe fn cin_ispreproc_cont(pp: *mut *const u8, lnump: *mut i32, amount: *mut i32) -> i32 {
     unsafe {
         let mut line = *pp;
         let mut lnum = *lnump;
@@ -1083,7 +957,7 @@ unsafe fn cin_ispreproc_cont(
         let mut candidate_amount = *amount;
 
         if ends_in_backslash(line) {
-            candidate_amount = (h.indent_lnum)(lnum);
+            candidate_amount = retired::get_indent_lnum(lnum);
         }
 
         loop {
@@ -1096,14 +970,14 @@ unsafe fn cin_ispreproc_cont(
                 break;
             }
             lnum -= 1;
-            line = (h.line)(lnum);
+            line = retired::line(lnum);
             if !ends_in_backslash(line) {
                 break;
             }
         }
 
         if lnum != *lnump {
-            *pp = (h.line)(*lnump);
+            *pp = retired::line(*lnump);
         }
         if retval != 0 {
             *amount = candidate_amount;
@@ -1111,7 +985,6 @@ unsafe fn cin_ispreproc_cont(
         retval
     }
 }
-export!(reovim_cin_ispreproc_cont,cin_ispreproc_cont,(pp:*mut *const u8,lnump:*mut i32,amount:*mut i32) -> i32);
 
 /// Recognize a line that starts with '{' or '}', or ends with ';', ',', '{' or '}'.
 /// Don't consider "} else" a terminated line.
@@ -1119,35 +992,35 @@ export!(reovim_cin_ispreproc_cont,cin_ispreproc_cont,(pp:*mut *const u8,lnump:*m
 /// opening braces follow (handle "else { foo();" correctly).
 /// Return the character terminating the line (ending char's have precedence if
 /// both apply in order to determine initializations).
-unsafe fn cin_isterminated(h: &CIndentHost, s: *const u8, incl_open: i32, incl_comma: i32) -> i8 {
+unsafe fn cin_isterminated(s: *const u8, incl_open: i32, incl_comma: i32) -> i8 {
     unsafe {
         let mut found_start = 0u8;
         let mut n_open = 0u32;
         let mut is_else = false;
 
-        let mut s = cin_skipcomment(h, s);
+        let mut s = cin_skipcomment(s);
 
-        if *s == b'{' || (*s == b'}' && cin_iselse(h, s) == 0) {
+        if *s == b'{' || (*s == b'}' && cin_iselse(s) == 0) {
             found_start = *s;
         }
 
         if found_start == 0 {
-            is_else = cin_iselse(h, s) != 0;
+            is_else = cin_iselse(s) != 0;
         }
 
         while *s != 0 {
             // skip over comments, "" strings and 'c'haracters
-            s = skip_string(cin_skipcomment(h, s));
+            s = skip_string(cin_skipcomment(s));
             if *s == b'}' && n_open > 0 {
                 n_open -= 1;
             }
             if (!is_else || n_open == 0)
                 && (*s == b';' || *s == b'}' || (incl_comma != 0 && *s == b','))
-                && cin_nocode(h, s.add(1)) != 0
+                && cin_nocode(s.add(1)) != 0
             {
                 return *s as i8;
             } else if *s == b'{' {
-                if incl_open != 0 && cin_nocode(h, s.add(1)) != 0 {
+                if incl_open != 0 && cin_nocode(s.add(1)) != 0 {
                     return *s as i8;
                 }
                 n_open += 1;
@@ -1160,7 +1033,6 @@ unsafe fn cin_isterminated(h: &CIndentHost, s: *const u8, incl_open: i32, incl_c
         found_start as i8
     }
 }
-export!(reovim_cin_isterminated,cin_isterminated,(s:*const u8,incl_open:i32,incl_comma:i32) -> i8);
 
 /// Recognizes the basic picture of a function declaration -- it needs to
 /// have an open paren somewhere and a close paren at the end of the line and
@@ -1170,33 +1042,32 @@ export!(reovim_cin_isterminated,cin_isterminated,(s:*const u8,incl_open:i32,incl
 /// be restored to the line.  When it's NULL fetch lines here.
 /// "first_lnum" is where we start looking.
 /// "min_lnum" is the line before which we will not be looking.
-unsafe fn cin_isfuncdecl(
-    h: &CIndentHost,
-    sp: *mut *const u8,
-    first_lnum: i32,
-    min_lnum: i32,
-) -> i32 {
+unsafe fn cin_isfuncdecl(sp: *mut *const u8, first_lnum: i32, min_lnum: i32) -> i32 {
     unsafe {
         let mut lnum = first_lnum;
-        let save_lnum = (*cursor(h)).line;
+        let save_lnum = (*cursor()).line;
         let mut retval = 0;
         let mut just_started = true;
 
-        let mut s: *const u8 = if sp.is_null() { (h.line)(lnum) } else { *sp };
+        let mut s: *const u8 = if sp.is_null() {
+            retired::line(lnum)
+        } else {
+            *sp
+        };
 
-        (*cursor(h)).line = lnum;
-        if find_last_paren(h, s, b'(' as i8, b')' as i8) != 0 {
-            let trypos = find_match_paren(h, load(*h.current_buf, h.buf_maxparen));
+        (*cursor()).line = lnum;
+        if find_last_paren(s, b'(' as i8, b')' as i8) != 0 {
+            let trypos = find_match_paren(load(retired::curbuf, retired::B_IND_MAXPAREN));
             if !trypos.is_null() {
                 lnum = (*trypos).line;
                 if lnum < min_lnum {
-                    (*cursor(h)).line = save_lnum;
+                    (*cursor()).line = save_lnum;
                     return 0;
                 }
-                s = (h.line)(lnum);
+                s = retired::line(lnum);
             }
         }
-        (*cursor(h)).line = save_lnum;
+        (*cursor()).line = save_lnum;
 
         // Ignore line starting with #.
         if cin_ispreproc(s) != 0 {
@@ -1206,7 +1077,7 @@ unsafe fn cin_isfuncdecl(
         while *s != 0 && *s != b'(' && *s != b';' && *s != b'\'' && *s != b'"' {
             // ignore comments
             if cin_iscomment(s) != 0 {
-                s = cin_skipcomment(h, s);
+                s = cin_skipcomment(s);
             } else if *s == b':' {
                 if *s.add(1) == b':' {
                     s = s.add(2);
@@ -1228,21 +1099,19 @@ unsafe fn cin_isfuncdecl(
 
         'done: {
             while *s != 0 && *s != b';' && *s != b'\'' && *s != b'"' {
-                if *s == b')' && cin_nocode(h, s.add(1)) != 0 {
+                if *s == b')' && cin_nocode(s.add(1)) != 0 {
                     // ')' at the end: may have found a match
                     // Check for the previous line not to end in a backslash:
                     //       #if defined(x) && {backslash}
                     //		 defined(y)
                     lnum = first_lnum - 1;
-                    s = (h.line)(lnum);
+                    s = retired::line(lnum);
                     if *s == 0 || *s.add(strlen(s) - 1) != b'\\' {
                         retval = 1;
                     }
                     break 'done;
                 }
-                if (*s == b',' && cin_nocode(h, s.add(1)) != 0)
-                    || *s.add(1) == 0
-                    || cin_nocode(h, s) != 0
+                if (*s == b',' && cin_nocode(s.add(1)) != 0) || *s.add(1) == 0 || cin_nocode(s) != 0
                 {
                     let comma = *s == b',';
 
@@ -1251,16 +1120,16 @@ unsafe fn cin_isfuncdecl(
                     // func(arg1
                     //       , arg2)
                     loop {
-                        if lnum >= line_count(h) {
+                        if lnum >= line_count() {
                             break;
                         }
                         lnum += 1;
-                        s = (h.line)(lnum);
+                        s = retired::line(lnum);
                         if cin_ispreproc(s) == 0 {
                             break;
                         }
                     }
-                    if lnum >= line_count(h) {
+                    if lnum >= line_count() {
                         break;
                     }
                     // Require a comma at end of the line or a comma or ')' at the
@@ -1272,7 +1141,7 @@ unsafe fn cin_isfuncdecl(
                     just_started = false;
                 } else if cin_iscomment(s) != 0 {
                     // ignore comments
-                    s = cin_skipcomment(h, s);
+                    s = cin_skipcomment(s);
                 } else {
                     s = s.add(1);
                     just_started = false;
@@ -1281,77 +1150,71 @@ unsafe fn cin_isfuncdecl(
         }
 
         if lnum != first_lnum && !sp.is_null() {
-            *sp = (h.line)(first_lnum);
+            *sp = retired::line(first_lnum);
         }
 
         retval
     }
 }
-export!(reovim_cin_isfuncdecl,cin_isfuncdecl,(sp:*mut *const u8,first_lnum:i32,min_lnum:i32) -> i32);
 
-unsafe fn cin_isif(h: &CIndentHost, p: *const u8) -> i32 {
-    unsafe { i32::from(starts(p, b"if") && !(h.isidc)(i32::from(*p.add(2)))) }
+unsafe fn cin_isif(p: *const u8) -> i32 {
+    unsafe { i32::from(starts(p, b"if") && !retired::vim_isIDc(i32::from(*p.add(2)))) }
 }
-export!(reovim_cin_isif,cin_isif,(p:*const u8) -> i32);
 
-unsafe fn cin_iselse(h: &CIndentHost, mut p: *const u8) -> i32 {
+unsafe fn cin_iselse(mut p: *const u8) -> i32 {
     unsafe {
         if *p == b'}' {
             // accept "} else"
-            p = cin_skipcomment(h, p.add(1));
+            p = cin_skipcomment(p.add(1));
         }
-        i32::from(starts(p, b"else") && !(h.isidc)(i32::from(*p.add(4))))
+        i32::from(starts(p, b"else") && !retired::vim_isIDc(i32::from(*p.add(4))))
     }
 }
-export!(reovim_cin_iselse,cin_iselse,(p:*const u8) -> i32);
 
-unsafe fn cin_isdo(h: &CIndentHost, p: *const u8) -> i32 {
-    unsafe { i32::from(starts(p, b"do") && !(h.isidc)(i32::from(*p.add(2)))) }
+unsafe fn cin_isdo(p: *const u8) -> i32 {
+    unsafe { i32::from(starts(p, b"do") && !retired::vim_isIDc(i32::from(*p.add(2)))) }
 }
-export!(reovim_cin_isdo,cin_isdo,(p:*const u8) -> i32);
 
 /// Check if this is a "while" that should have a matching "do".
 /// We only accept a "while (condition) ;", with only white space between the
 /// ')' and ';'. The condition may be spread over several lines.
-unsafe fn cin_iswhileofdo(h: &CIndentHost, p: *const u8, lnum: i32) -> i32 {
+unsafe fn cin_iswhileofdo(p: *const u8, lnum: i32) -> i32 {
     unsafe {
         let mut retval = 0;
 
-        let mut p = cin_skipcomment(h, p);
+        let mut p = cin_skipcomment(p);
         if *p == b'}' {
             // accept "} while (cond);"
-            p = cin_skipcomment(h, p.add(1));
+            p = cin_skipcomment(p.add(1));
         }
-        if cin_starts_with(h, p, c"while".as_ptr().cast()) != 0 {
-            let cursor_save = *cursor(h);
-            (*cursor(h)).line = lnum;
-            (*cursor(h)).col = 0;
-            p = (h.cursor_line)();
+        if cin_starts_with(p, c"while".as_ptr().cast()) != 0 {
+            let cursor_save = *cursor();
+            (*cursor()).line = lnum;
+            (*cursor()).col = 0;
+            p = retired::get_cursor_line_ptr();
             while *p != 0 && *p != b'w' {
                 // skip any '}', until the 'w' of the "while"
                 p = p.add(1);
-                (*cursor(h)).col += 1;
+                (*cursor()).col += 1;
             }
-            let trypos = (h.findmatch_any)(i64::from(load::<i32>(*h.current_buf, h.buf_maxparen)));
-            if !trypos.is_null() && *cin_skipcomment(h, (h.pos_ptr)(trypos).add(1)) == b';' {
+            let trypos = retired::findmatch_any(i64::from(load::<i32>(
+                retired::curbuf,
+                retired::B_IND_MAXPAREN,
+            )));
+            if !trypos.is_null() && *cin_skipcomment(retired::pos_ptr(trypos).add(1)) == b';' {
                 retval = 1;
             }
-            *cursor(h) = cursor_save;
+            *cursor() = cursor_save;
         }
         retval
     }
 }
-export!(reovim_cin_iswhileofdo,cin_iswhileofdo,(p:*const u8,lnum:i32) -> i32);
 
 /// Check whether in "p" there is an "if", "for" or "while" before "*poffset".
 /// Return 0 if there is none.
 /// Otherwise return !0 and update "*poffset" to point to the place where the
 /// string was found.
-unsafe fn cin_is_if_for_while_before_offset(
-    h: &CIndentHost,
-    line: *const u8,
-    poffset: *mut i32,
-) -> i32 {
+unsafe fn cin_is_if_for_while_before_offset(line: *const u8, poffset: *mut i32) -> i32 {
     unsafe {
         let mut offset = *poffset;
 
@@ -1386,14 +1249,13 @@ unsafe fn cin_is_if_for_while_before_offset(
             return 0;
         }
 
-        if offset == 0 || !(h.isidc)(i32::from(*line.offset((offset - 1) as isize))) {
+        if offset == 0 || !retired::vim_isIDc(i32::from(*line.offset((offset - 1) as isize))) {
             *poffset = offset;
             return 1;
         }
         0
     }
 }
-export!(reovim_cin_is_if_for_while_before_offset,cin_is_if_for_while_before_offset,(line:*const u8,poffset:*mut i32) -> i32);
 
 /// Return true if we are at the end of a do-while.
 ///    do
@@ -1401,39 +1263,39 @@ export!(reovim_cin_is_if_for_while_before_offset,cin_is_if_for_while_before_offs
 ///    while (foo
 ///        && bar);  <-- here
 /// Adjust the cursor to the line with "while".
-unsafe fn cin_iswhileofdo_end(h: &CIndentHost, terminated: i32) -> i32 {
+unsafe fn cin_iswhileofdo_end(terminated: i32) -> i32 {
     unsafe {
         if terminated != i32::from(b';') {
             // there must be a ';' at the end
             return 0;
         }
 
-        let mut line: *const u8 = (h.cursor_line)();
+        let mut line: *const u8 = retired::get_cursor_line_ptr();
         let mut p = line;
         while *p != 0 {
-            p = cin_skipcomment(h, p);
+            p = cin_skipcomment(p);
             if *p == b')' {
                 let mut s = skipwhite(p.add(1));
-                if *s == b';' && cin_nocode(h, s.add(1)) != 0 {
+                if *s == b';' && cin_nocode(s.add(1)) != 0 {
                     // Found ");" at end of the line, now check there is "while"
                     // before the matching '('.  XXX
                     let i = p.offset_from(line) as i32;
-                    (*cursor(h)).col = i;
-                    let trypos = find_match_paren(h, load(*h.current_buf, h.buf_maxparen));
+                    (*cursor()).col = i;
+                    let trypos = find_match_paren(load(retired::curbuf, retired::B_IND_MAXPAREN));
                     if !trypos.is_null() {
-                        s = cin_skipcomment(h, (h.line)((*trypos).line));
+                        s = cin_skipcomment(retired::line((*trypos).line));
                         if *s == b'}' {
                             // accept "} while (cond);"
-                            s = cin_skipcomment(h, s.add(1));
+                            s = cin_skipcomment(s.add(1));
                         }
-                        if cin_starts_with(h, s, c"while".as_ptr().cast()) != 0 {
-                            (*cursor(h)).line = (*trypos).line;
+                        if cin_starts_with(s, c"while".as_ptr().cast()) != 0 {
+                            (*cursor()).line = (*trypos).line;
                             return 1;
                         }
                     }
 
                     // Searching may have made "line" invalid, get it again.
-                    line = (h.cursor_line)();
+                    line = retired::get_cursor_line_ptr();
                     p = line.offset(i as isize);
                 }
             }
@@ -1444,21 +1306,18 @@ unsafe fn cin_iswhileofdo_end(h: &CIndentHost, terminated: i32) -> i32 {
         0
     }
 }
-export!(reovim_cin_iswhileofdo_end,cin_iswhileofdo_end,(terminated:i32) -> i32);
 
-unsafe fn cin_isbreak(h: &CIndentHost, p: *const u8) -> i32 {
-    unsafe { i32::from(starts(p, b"break") && !(h.isidc)(i32::from(*p.add(5)))) }
+unsafe fn cin_isbreak(p: *const u8) -> i32 {
+    unsafe { i32::from(starts(p, b"break") && !retired::vim_isIDc(i32::from(*p.add(5)))) }
 }
-export!(reovim_cin_isbreak,cin_isbreak,(p:*const u8) -> i32);
 
 /// Return true when "s" starts with "word" and then a non-ID character.
-unsafe fn cin_starts_with(h: &CIndentHost, s: *const u8, word: *const u8) -> i32 {
+unsafe fn cin_starts_with(s: *const u8, word: *const u8) -> i32 {
     unsafe {
         let l = strlen(word);
-        i32::from(same_prefix(s, word, l) && !(h.isidc)(i32::from(*s.add(l))))
+        i32::from(same_prefix(s, word, l) && !retired::vim_isIDc(i32::from(*s.add(l))))
     }
 }
-export!(reovim_cin_starts_with,cin_starts_with,(s:*const u8,word:*const u8) -> i32);
 
 /// Find result cache for cpp_baseclass (cpp_baseclass_cache_T).
 #[repr(C)]
@@ -1470,10 +1329,10 @@ pub struct BaseclassCache {
 
 /// Return true if the current line is a C++ base class declaration or
 /// constructor initialization; the position of the first item is cached.
-unsafe fn cin_is_cpp_baseclass(h: &CIndentHost, cached: *mut BaseclassCache) -> i32 {
+unsafe fn cin_is_cpp_baseclass(cached: *mut BaseclassCache) -> i32 {
     unsafe {
-        let mut lnum = (*cursor(h)).line;
-        let mut line: *const u8 = (h.cursor_line)();
+        let mut lnum = (*cursor()).line;
+        let mut line: *const u8 = retired::get_cursor_line_ptr();
 
         if (*cached).lnum <= lnum {
             return (*cached).found;
@@ -1486,7 +1345,7 @@ unsafe fn cin_is_cpp_baseclass(h: &CIndentHost, cached: *mut BaseclassCache) -> 
             // skip #define FOO x ? (x) : x
             return 0;
         }
-        s = cin_skipcomment(h, s);
+        s = cin_skipcomment(s);
         if *s == 0 {
             return 0;
         }
@@ -1508,14 +1367,14 @@ unsafe fn cin_is_cpp_baseclass(h: &CIndentHost, cached: *mut BaseclassCache) -> 
         //		somethingelse(3)
         //	{}
         while lnum > 1 {
-            line = (h.line)(lnum - 1);
+            line = retired::line(lnum - 1);
             s = skipwhite(line);
             if *s == b'#' || *s == 0 {
                 break;
             }
             while *s != 0 {
-                s = cin_skipcomment(h, s);
-                if *s == b'{' || *s == b'}' || (*s == b';' && cin_nocode(h, s.add(1)) != 0) {
+                s = cin_skipcomment(s);
+                if *s == b'{' || *s == b'}' || (*s == b';' && cin_nocode(s.add(1)) != 0) {
                     break;
                 }
                 if *s != 0 {
@@ -1529,24 +1388,24 @@ unsafe fn cin_is_cpp_baseclass(h: &CIndentHost, cached: *mut BaseclassCache) -> 
         }
 
         (*cached).lnum = lnum;
-        line = (h.line)(lnum);
+        line = retired::line(lnum);
         s = line;
         loop {
             if *s == 0 {
-                if lnum == (*cursor(h)).line {
+                if lnum == (*cursor()).line {
                     break;
                 }
                 // Continue in the cursor line.
                 lnum += 1;
-                line = (h.line)(lnum);
+                line = retired::line(lnum);
                 s = line;
             }
             if s == line {
                 // don't recognize "case (foo):" as a baseclass
-                if cin_iscase(h, s, false) {
+                if cin_iscase(s, false) {
                     break;
                 }
-                s = cin_skipcomment(h, line);
+                s = cin_skipcomment(line);
                 if *s == 0 {
                     continue;
                 }
@@ -1559,7 +1418,7 @@ unsafe fn cin_is_cpp_baseclass(h: &CIndentHost, cached: *mut BaseclassCache) -> 
                     // skip double colon. It can't be a constructor
                     // initialization any more
                     lookfor_ctor_init = false;
-                    s = cin_skipcomment(h, s.add(2));
+                    s = cin_skipcomment(s.add(2));
                 } else if lookfor_ctor_init || class_or_struct {
                     // we have something found, that looks like the start of
                     // cpp-base-class-declaration or constructor-initialization
@@ -1567,20 +1426,20 @@ unsafe fn cin_is_cpp_baseclass(h: &CIndentHost, cached: *mut BaseclassCache) -> 
                     lookfor_ctor_init = false;
                     class_or_struct = false;
                     (*cached).col = 0;
-                    s = cin_skipcomment(h, s.add(1));
+                    s = cin_skipcomment(s.add(1));
                 } else {
-                    s = cin_skipcomment(h, s.add(1));
+                    s = cin_skipcomment(s.add(1));
                 }
-            } else if (starts(s, b"class") && !(h.isidc)(i32::from(*s.add(5))))
-                || (starts(s, b"struct") && !(h.isidc)(i32::from(*s.add(6))))
+            } else if (starts(s, b"class") && !retired::vim_isIDc(i32::from(*s.add(5))))
+                || (starts(s, b"struct") && !retired::vim_isIDc(i32::from(*s.add(6))))
             {
                 class_or_struct = true;
                 lookfor_ctor_init = false;
 
                 if *s == b'c' {
-                    s = cin_skipcomment(h, s.add(5));
+                    s = cin_skipcomment(s.add(5));
                 } else {
-                    s = cin_skipcomment(h, s.add(6));
+                    s = cin_skipcomment(s.add(6));
                 }
             } else {
                 if *s == b'{' || *s == b'}' || *s == b';' {
@@ -1595,7 +1454,7 @@ unsafe fn cin_is_cpp_baseclass(h: &CIndentHost, cached: *mut BaseclassCache) -> 
                 } else if *s == b'?' {
                     // Avoid seeing '() :' after '?' as constructor init.
                     return 0;
-                } else if !(h.isidc)(i32::from(*s)) {
+                } else if !retired::vim_isIDc(i32::from(*s)) {
                     // if it is not an identifier, we are wrong
                     class_or_struct = false;
                     lookfor_ctor_init = false;
@@ -1610,11 +1469,11 @@ unsafe fn cin_is_cpp_baseclass(h: &CIndentHost, cached: *mut BaseclassCache) -> 
                 }
 
                 // When the line ends in a comma don't align with it.
-                if lnum == (*cursor(h)).line && *s == b',' && cin_nocode(h, s.add(1)) != 0 {
+                if lnum == (*cursor()).line && *s == b',' && cin_nocode(s.add(1)) != 0 {
                     (*cached).col = 0;
                 }
 
-                s = cin_skipcomment(h, s.add(1));
+                s = cin_skipcomment(s.add(1));
             }
         }
 
@@ -1625,27 +1484,26 @@ unsafe fn cin_is_cpp_baseclass(h: &CIndentHost, cached: *mut BaseclassCache) -> 
         i32::from(cpp_base_class)
     }
 }
-export!(reovim_cin_is_cpp_baseclass,cin_is_cpp_baseclass,(cached:*mut BaseclassCache) -> i32);
 
-unsafe fn get_baseclass_amount(h: &CIndentHost, col: i32) -> i32 {
+unsafe fn get_baseclass_amount(col: i32) -> i32 {
     unsafe {
         let mut amount;
-        let base: i32 = load(*h.current_buf, h.buf_cpp_baseclass);
+        let base: i32 = load(retired::curbuf, retired::B_IND_CPP_BASECLASS);
 
         if col == 0 {
-            amount = (h.indent)();
-            if find_last_paren(h, (h.cursor_line)(), b'(' as i8, b')' as i8) != 0 {
-                let trypos = find_match_paren(h, load(*h.current_buf, h.buf_maxparen));
+            amount = retired::get_indent();
+            if find_last_paren(retired::get_cursor_line_ptr(), b'(' as i8, b')' as i8) != 0 {
+                let trypos = find_match_paren(load(retired::curbuf, retired::B_IND_MAXPAREN));
                 if !trypos.is_null() {
-                    amount = (h.indent_lnum)((*trypos).line); // XXX
+                    amount = retired::get_indent_lnum((*trypos).line); // XXX
                 }
             }
-            if cin_ends_in(h, (h.cursor_line)(), c",".as_ptr().cast()) == 0 {
+            if cin_ends_in(retired::get_cursor_line_ptr(), c",".as_ptr().cast()) == 0 {
                 amount += base;
             }
         } else {
-            (*cursor(h)).col = col;
-            amount = (h.vcol)(cursor(h));
+            (*cursor()).col = col;
+            amount = retired::vcol(cursor());
         }
         if amount < base {
             amount = base;
@@ -1653,20 +1511,19 @@ unsafe fn get_baseclass_amount(h: &CIndentHost, col: i32) -> i32 {
         amount
     }
 }
-export!(reovim_get_baseclass_amount,get_baseclass_amount,(col:i32) -> i32);
 
 /// Return true if string "s" ends with the string "find", possibly followed by
 /// white space and comments.  Skip strings and comments.
-unsafe fn cin_ends_in(h: &CIndentHost, s: *const u8, find: *const u8) -> i32 {
+unsafe fn cin_ends_in(s: *const u8, find: *const u8) -> i32 {
     unsafe {
         let mut p = s;
         let len = strlen(find);
 
         while *p != 0 {
-            p = cin_skipcomment(h, p);
+            p = cin_skipcomment(p);
             if same_prefix(p, find, len) {
                 let r = skipwhite(p.add(len));
-                if cin_nocode(h, r) != 0 {
+                if cin_nocode(r) != 0 {
                     return 1;
                 }
             }
@@ -1677,19 +1534,18 @@ unsafe fn cin_ends_in(h: &CIndentHost, s: *const u8, find: *const u8) -> i32 {
         0
     }
 }
-export!(reovim_cin_ends_in,cin_ends_in,(s:*const u8,find:*const u8) -> i32);
 
 /// Recognize a `extern "C"` or `extern "C++"` linkage specifications.
-unsafe fn cin_is_cpp_extern_c(h: &CIndentHost, s: *const u8) -> i32 {
+unsafe fn cin_is_cpp_extern_c(s: *const u8) -> i32 {
     unsafe {
         let mut has_string_literal = false;
 
-        let s = cin_skipcomment(h, s);
-        if starts(s, b"extern") && (*s.add(6) == 0 || !(h.iswordc)(i32::from(*s.add(6)))) {
-            let mut p = cin_skipcomment(h, skipwhite(s.add(6)));
+        let s = cin_skipcomment(s);
+        if starts(s, b"extern") && (*s.add(6) == 0 || !retired::vim_iswordc(i32::from(*s.add(6)))) {
+            let mut p = cin_skipcomment(skipwhite(s.add(6)));
             while *p != 0 {
                 if white(*p) {
-                    p = cin_skipcomment(h, skipwhite(p));
+                    p = cin_skipcomment(skipwhite(p));
                 } else if *p == b'{' {
                     break;
                 } else if *p == b'"' && *p.add(1) == b'C' && *p.add(2) == b'"' {
@@ -1718,16 +1574,15 @@ unsafe fn cin_is_cpp_extern_c(h: &CIndentHost, s: *const u8) -> i32 {
         0
     }
 }
-export!(reovim_cin_is_cpp_extern_c,cin_is_cpp_extern_c,(s:*const u8) -> i32);
 
 /// Return the column of the first non-comment/string text up to "trypos".
-unsafe fn cin_skip2pos(h: &CIndentHost, trypos: *mut Position) -> i32 {
+unsafe fn cin_skip2pos(trypos: *mut Position) -> i32 {
     unsafe {
-        let line: *const u8 = (h.line)((*trypos).line);
+        let line: *const u8 = retired::line((*trypos).line);
         let mut p = line;
         while *p != 0 && (p.offset_from(line) as i32) < (*trypos).col {
             if cin_iscomment(p) != 0 {
-                p = cin_skipcomment(h, p);
+                p = cin_skipcomment(p);
             } else {
                 let new_p = skip_string(p);
                 if new_p == p {
@@ -1740,74 +1595,71 @@ unsafe fn cin_skip2pos(h: &CIndentHost, trypos: *mut Position) -> i32 {
         p.offset_from(line) as i32
     }
 }
-export!(reovim_cin_skip2pos,cin_skip2pos,(trypos:*mut Position) -> i32);
 
 /// Find the '{' at the start of the block we are in.
 /// Return NULL if no match found.
 /// Ignore a '{' that is in a comment, makes indenting the next three lines work.
-unsafe fn find_start_brace(h: &CIndentHost) -> *mut Position {
+unsafe fn find_start_brace() -> *mut Position {
     unsafe {
-        let cursor_save = *cursor(h);
+        let cursor_save = *cursor();
         let mut trypos;
         loop {
-            trypos = (h.findmatchlimit)(i32::from(b'{'), FM_BLOCKSTOP, 0);
+            trypos = retired::findmatchlimit_(i32::from(b'{'), FM_BLOCKSTOP, 0);
             if trypos.is_null() {
                 break;
             }
-            *h.brace_pos_copy = *trypos; // copy pos_T, next findmatch will change it
-            trypos = h.brace_pos_copy;
-            *cursor(h) = *trypos;
+            retired::reovim_cindent_brace_pos = *trypos; // copy pos_T, next findmatch will change it
+            trypos = (&raw mut retired::reovim_cindent_brace_pos);
+            *cursor() = *trypos;
             let mut pos = ptr::null_mut();
             // ignore the { if it's in a // or / *  * / comment
-            if cin_skip2pos(h, trypos) == (*trypos).col {
-                pos = ind_find_start_cors(h, ptr::null_mut());
+            if cin_skip2pos(trypos) == (*trypos).col {
+                pos = ind_find_start_cors(ptr::null_mut());
                 if pos.is_null() {
                     break;
                 }
             }
             if !pos.is_null() {
-                *cursor(h) = *pos;
+                *cursor() = *pos;
             }
         }
-        *cursor(h) = cursor_save;
+        *cursor() = cursor_save;
         trypos
     }
 }
-export!(reovim_find_start_brace,find_start_brace,() -> *mut Position);
 
 /// Find the matching '(', ignoring it if it is in a comment.
 /// @returns NULL or the found match.
-unsafe fn find_match_paren(h: &CIndentHost, ind_maxparen: i32) -> *mut Position {
-    unsafe { find_match_char(h, b'(' as i8, ind_maxparen) }
+unsafe fn find_match_paren(ind_maxparen: i32) -> *mut Position {
+    unsafe { find_match_char(b'(' as i8, ind_maxparen) }
 }
-export!(reovim_find_match_paren,find_match_paren,(ind_maxparen:i32) -> *mut Position);
 
-unsafe fn find_match_char(h: &CIndentHost, c: i8, ind_maxparen: i32) -> *mut Position {
+unsafe fn find_match_char(c: i8, ind_maxparen: i32) -> *mut Position {
     unsafe {
-        let cursor_save = *cursor(h);
+        let cursor_save = *cursor();
         let mut ind_maxp_wk = ind_maxparen;
         let mut trypos;
         loop {
-            trypos = (h.findmatchlimit)(i32::from(c as u8), 0, i64::from(ind_maxp_wk));
+            trypos = retired::findmatchlimit_(i32::from(c as u8), 0, i64::from(ind_maxp_wk));
             if !trypos.is_null() {
                 // check if the ( is in a // comment
-                if cin_skip2pos(h, trypos) > (*trypos).col {
+                if cin_skip2pos(trypos) > (*trypos).col {
                     ind_maxp_wk = ind_maxparen - (cursor_save.line - (*trypos).line);
                     if ind_maxp_wk > 0 {
-                        *cursor(h) = *trypos;
-                        (*cursor(h)).col = 0;
+                        *cursor() = *trypos;
+                        (*cursor()).col = 0;
                         continue;
                     }
                     trypos = ptr::null_mut();
                 } else {
-                    *h.match_pos_copy = *trypos; // copy trypos, findmatch will change it
-                    trypos = h.match_pos_copy;
-                    *cursor(h) = *trypos;
-                    let trypos_wk = ind_find_start_cors(h, ptr::null_mut()); // XXX
+                    retired::reovim_cindent_match_pos = *trypos; // copy trypos, findmatch will change it
+                    trypos = (&raw mut retired::reovim_cindent_match_pos);
+                    *cursor() = *trypos;
+                    let trypos_wk = ind_find_start_cors(ptr::null_mut()); // XXX
                     if !trypos_wk.is_null() {
                         ind_maxp_wk = ind_maxparen - (cursor_save.line - (*trypos_wk).line);
                         if ind_maxp_wk > 0 {
-                            *cursor(h) = *trypos_wk;
+                            *cursor() = *trypos_wk;
                             continue;
                         }
                         trypos = ptr::null_mut();
@@ -1816,23 +1668,22 @@ unsafe fn find_match_char(h: &CIndentHost, c: i8, ind_maxparen: i32) -> *mut Pos
             }
             break;
         }
-        *cursor(h) = cursor_save;
+        *cursor() = cursor_save;
         trypos
     }
 }
-export!(reovim_find_match_char,find_match_char,(c:i8,ind_maxparen:i32) -> *mut Position);
 
 /// Find the matching '(', ignoring it if it is in a comment or before an
 /// unmatched {.
 /// @returns NULL or the found match.
-unsafe fn find_match_paren_after_brace(h: &CIndentHost, ind_maxparen: i32) -> *mut Position {
+unsafe fn find_match_paren_after_brace(ind_maxparen: i32) -> *mut Position {
     unsafe {
-        let mut trypos = find_match_paren(h, ind_maxparen);
+        let mut trypos = find_match_paren(ind_maxparen);
         if trypos.is_null() {
             return ptr::null_mut();
         }
 
-        let brace = find_start_brace(h);
+        let brace = find_start_brace();
         // If both an unmatched '(' and '{' is found.  Ignore the '('
         // position if the '{' is further down.
         if !brace.is_null()
@@ -1847,36 +1698,34 @@ unsafe fn find_match_paren_after_brace(h: &CIndentHost, ind_maxparen: i32) -> *m
         trypos
     }
 }
-export!(reovim_find_match_paren_after_brace,find_match_paren_after_brace,(ind_maxparen:i32) -> *mut Position);
 
 /// Return ind_maxparen corrected for the difference in line number between the
 /// cursor position and "startpos".  This makes sure that searching for a
 /// matching paren above the cursor line doesn't find a match because of
 /// looking a few lines further.
-unsafe fn corr_ind_maxparen(h: &CIndentHost, startpos: *mut Position) -> i32 {
+unsafe fn corr_ind_maxparen(startpos: *mut Position) -> i32 {
     unsafe {
-        let n = (*startpos).line - (*cursor(h)).line;
-        let maxparen: i32 = load(*h.current_buf, h.buf_maxparen);
+        let n = (*startpos).line - (*cursor()).line;
+        let maxparen: i32 = load(retired::curbuf, retired::B_IND_MAXPAREN);
         if n > 0 && n < maxparen / 2 {
             return maxparen - n;
         }
         maxparen
     }
 }
-export!(reovim_corr_ind_maxparen,corr_ind_maxparen,(startpos:*mut Position) -> i32);
 
 /// Set w_cursor.col to the column number of the last unmatched ')' or '{' in
 /// line "l".  "l" must point to the start of the line.
-unsafe fn find_last_paren(h: &CIndentHost, l: *const u8, start: i8, end: i8) -> i32 {
+unsafe fn find_last_paren(l: *const u8, start: i8, end: i8) -> i32 {
     unsafe {
         let mut retval = 0;
         let mut open_count = 0;
 
-        (*cursor(h)).col = 0; // default is start of line
+        (*cursor()).col = 0; // default is start of line
 
         let mut i: isize = 0;
         while *l.offset(i) != 0 {
-            i = cin_skipcomment(h, l.offset(i)).offset_from(l); // ignore parens in comments
+            i = cin_skipcomment(l.offset(i)).offset_from(l); // ignore parens in comments
             i = skip_string(l.offset(i)).offset_from(l); // ignore parens in quotes
             let c = *l.offset(i) as i8;
             if c == start {
@@ -1885,7 +1734,7 @@ unsafe fn find_last_paren(h: &CIndentHost, l: *const u8, start: i8, end: i8) -> 
                 if open_count > 0 {
                     open_count -= 1;
                 } else {
-                    (*cursor(h)).col = i as i32;
+                    (*cursor()).col = i as i32;
                     retval = 1;
                 }
             }
@@ -1895,7 +1744,6 @@ unsafe fn find_last_paren(h: &CIndentHost, l: *const u8, start: i8, end: i8) -> 
         retval
     }
 }
-export!(reovim_find_last_paren,find_last_paren,(l:*const u8,start:i8,end:i8) -> i32);
 
 unsafe fn set_ind(buf: *mut c_void, offset: usize, value: i32) {
     unsafe { *field::<i32>(buf, offset) = value }
@@ -1903,55 +1751,55 @@ unsafe fn set_ind(buf: *mut c_void, offset: usize, value: i32) {
 
 /// Parse 'cinoptions' and set the values in "buf".
 /// Must be called when 'cinoptions', 'shiftwidth' and/or 'tabstop' changes.
-unsafe fn parse_cino(h: &CIndentHost, buf: *mut c_void) {
+unsafe fn parse_cino(buf: *mut c_void) {
     unsafe {
         let mut fraction = 0;
-        let sw = (h.sw_value)(buf);
+        let sw = retired::sw_value(buf);
 
         // Set the default values.
         for (offset, value) in [
-            (h.ind_level, sw),
-            (h.ind_open_imag, 0),
-            (h.ind_no_brace, 0),
-            (h.ind_first_open, 0),
-            (h.ind_open_extra, 0),
-            (h.ind_close_extra, 0),
-            (h.ind_open_left_imag, 0),
-            (h.ind_jump_label, -1),
-            (h.ind_case, sw),
-            (h.ind_case_code, sw),
-            (h.ind_case_break, 0),
-            (h.ind_scopedecl, sw),
-            (h.ind_scopedecl_code, sw),
-            (h.ind_param, sw),
-            (h.ind_func_type, sw),
-            (h.buf_cpp_baseclass, sw),
-            (h.ind_continuation, sw),
-            (h.ind_unclosed, sw.wrapping_mul(2)),
-            (h.ind_unclosed2, sw),
-            (h.ind_unclosed_noignore, 0),
-            (h.ind_unclosed_wrapped, 0),
-            (h.ind_unclosed_whiteok, 0),
-            (h.ind_matching_paren, 0),
-            (h.ind_paren_prev, 0),
-            (h.ind_comment, 0),
-            (h.ind_in_comment, 3),
-            (h.ind_in_comment2, 0),
-            (h.buf_maxparen, 20),
-            (h.buf_maxcomment, 70),
-            (h.ind_java, 0),
-            (h.ind_js, 0),
-            (h.ind_keep_case_label, 0),
-            (h.ind_cpp_namespace, 0),
-            (h.ind_if_for_while, 0),
-            (h.buf_hash_comment, 0),
-            (h.ind_cpp_extern_c, 0),
-            (h.ind_pragma, 0),
+            (retired::B_IND_LEVEL, sw),
+            (retired::B_IND_OPEN_IMAG, 0),
+            (retired::B_IND_NO_BRACE, 0),
+            (retired::B_IND_FIRST_OPEN, 0),
+            (retired::B_IND_OPEN_EXTRA, 0),
+            (retired::B_IND_CLOSE_EXTRA, 0),
+            (retired::B_IND_OPEN_LEFT_IMAG, 0),
+            (retired::B_IND_JUMP_LABEL, -1),
+            (retired::B_IND_CASE, sw),
+            (retired::B_IND_CASE_CODE, sw),
+            (retired::B_IND_CASE_BREAK, 0),
+            (retired::B_IND_SCOPEDECL, sw),
+            (retired::B_IND_SCOPEDECL_CODE, sw),
+            (retired::B_IND_PARAM, sw),
+            (retired::B_IND_FUNC_TYPE, sw),
+            (retired::B_IND_CPP_BASECLASS, sw),
+            (retired::B_IND_CONTINUATION, sw),
+            (retired::B_IND_UNCLOSED, sw.wrapping_mul(2)),
+            (retired::B_IND_UNCLOSED2, sw),
+            (retired::B_IND_UNCLOSED_NOIGNORE, 0),
+            (retired::B_IND_UNCLOSED_WRAPPED, 0),
+            (retired::B_IND_UNCLOSED_WHITEOK, 0),
+            (retired::B_IND_MATCHING_PAREN, 0),
+            (retired::B_IND_PAREN_PREV, 0),
+            (retired::B_IND_COMMENT, 0),
+            (retired::B_IND_IN_COMMENT, 3),
+            (retired::B_IND_IN_COMMENT2, 0),
+            (retired::B_IND_MAXPAREN, 20),
+            (retired::B_IND_MAXCOMMENT, 70),
+            (retired::B_IND_JAVA, 0),
+            (retired::B_IND_JS, 0),
+            (retired::B_IND_KEEP_CASE_LABEL, 0),
+            (retired::B_IND_CPP_NAMESPACE, 0),
+            (retired::B_IND_IF_FOR_WHILE, 0),
+            (retired::B_IND_HASH_COMMENT, 0),
+            (retired::B_IND_CPP_EXTERN_C, 0),
+            (retired::B_IND_PRAGMA, 0),
         ] {
             set_ind(buf, offset, value);
         }
 
-        let mut p = load::<*mut u8>(buf, h.buf_cino);
+        let mut p = load::<*mut u8>(buf, retired::B_P_CINO);
         while *p != 0 {
             let l = p;
             p = p.add(1);
@@ -1959,12 +1807,12 @@ unsafe fn parse_cino(h: &CIndentHost, buf: *mut c_void) {
                 p = p.add(1);
             }
             let digits_start = p; // remember where the digits start
-            let mut n = i64::from((h.getdigits)(&raw mut p));
+            let mut n = i64::from(retired::getdigits(&raw mut p));
             let mut divider = 0i32;
             if *p == b'.' {
                 // ".5s" means a fraction.
                 p = p.add(1);
-                fraction = (h.atoi)(p);
+                fraction = retired::atoi_(p);
                 while (*p).is_ascii_digit() {
                     p = p.add(1);
                     if divider != 0 {
@@ -1996,43 +1844,43 @@ unsafe fn parse_cino(h: &CIndentHost, buf: *mut c_void) {
             // When adding an entry here, also update the default 'cinoptions' in
             // doc/indent.txt, and add explanation for it!
             let offset = match *l {
-                b'>' => h.ind_level,
-                b'e' => h.ind_open_imag,
-                b'n' => h.ind_no_brace,
-                b'f' => h.ind_first_open,
-                b'{' => h.ind_open_extra,
-                b'}' => h.ind_close_extra,
-                b'^' => h.ind_open_left_imag,
-                b'L' => h.ind_jump_label,
-                b':' => h.ind_case,
-                b'=' => h.ind_case_code,
-                b'b' => h.ind_case_break,
-                b'p' => h.ind_param,
-                b't' => h.ind_func_type,
-                b'/' => h.ind_comment,
-                b'c' => h.ind_in_comment,
-                b'C' => h.ind_in_comment2,
-                b'i' => h.buf_cpp_baseclass,
-                b'+' => h.ind_continuation,
-                b'(' => h.ind_unclosed,
-                b'u' => h.ind_unclosed2,
-                b'U' => h.ind_unclosed_noignore,
-                b'W' => h.ind_unclosed_wrapped,
-                b'w' => h.ind_unclosed_whiteok,
-                b'm' => h.ind_matching_paren,
-                b'M' => h.ind_paren_prev,
-                b')' => h.buf_maxparen,
-                b'*' => h.buf_maxcomment,
-                b'g' => h.ind_scopedecl,
-                b'h' => h.ind_scopedecl_code,
-                b'j' => h.ind_java,
-                b'J' => h.ind_js,
-                b'l' => h.ind_keep_case_label,
-                b'#' => h.buf_hash_comment,
-                b'N' => h.ind_cpp_namespace,
-                b'k' => h.ind_if_for_while,
-                b'E' => h.ind_cpp_extern_c,
-                b'P' => h.ind_pragma,
+                b'>' => retired::B_IND_LEVEL,
+                b'e' => retired::B_IND_OPEN_IMAG,
+                b'n' => retired::B_IND_NO_BRACE,
+                b'f' => retired::B_IND_FIRST_OPEN,
+                b'{' => retired::B_IND_OPEN_EXTRA,
+                b'}' => retired::B_IND_CLOSE_EXTRA,
+                b'^' => retired::B_IND_OPEN_LEFT_IMAG,
+                b'L' => retired::B_IND_JUMP_LABEL,
+                b':' => retired::B_IND_CASE,
+                b'=' => retired::B_IND_CASE_CODE,
+                b'b' => retired::B_IND_CASE_BREAK,
+                b'p' => retired::B_IND_PARAM,
+                b't' => retired::B_IND_FUNC_TYPE,
+                b'/' => retired::B_IND_COMMENT,
+                b'c' => retired::B_IND_IN_COMMENT,
+                b'C' => retired::B_IND_IN_COMMENT2,
+                b'i' => retired::B_IND_CPP_BASECLASS,
+                b'+' => retired::B_IND_CONTINUATION,
+                b'(' => retired::B_IND_UNCLOSED,
+                b'u' => retired::B_IND_UNCLOSED2,
+                b'U' => retired::B_IND_UNCLOSED_NOIGNORE,
+                b'W' => retired::B_IND_UNCLOSED_WRAPPED,
+                b'w' => retired::B_IND_UNCLOSED_WHITEOK,
+                b'm' => retired::B_IND_MATCHING_PAREN,
+                b'M' => retired::B_IND_PAREN_PREV,
+                b')' => retired::B_IND_MAXPAREN,
+                b'*' => retired::B_IND_MAXCOMMENT,
+                b'g' => retired::B_IND_SCOPEDECL,
+                b'h' => retired::B_IND_SCOPEDECL_CODE,
+                b'j' => retired::B_IND_JAVA,
+                b'J' => retired::B_IND_JS,
+                b'l' => retired::B_IND_KEEP_CASE_LABEL,
+                b'#' => retired::B_IND_HASH_COMMENT,
+                b'N' => retired::B_IND_CPP_NAMESPACE,
+                b'k' => retired::B_IND_IF_FOR_WHILE,
+                b'E' => retired::B_IND_CPP_EXTERN_C,
+                b'P' => retired::B_IND_PRAGMA,
                 _ => usize::MAX,
             };
             if offset != usize::MAX {
@@ -2079,14 +1927,14 @@ const RBRACE: i8 = b'}' as i8;
     clippy::cognitive_complexity,
     unused_assignments
 )]
-unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
+unsafe fn get_c_indent() -> i32 {
     unsafe {
-        let b = *h.current_buf;
+        let b = retired::curbuf;
         let ind = |offset: usize| -> i32 { load::<i32>(b, offset) };
-        let cur = cursor(h);
-        let cl = || -> *const u8 { (h.cursor_line)() };
-        let gl = |lnum: i32| -> *const u8 { (h.line)(lnum) };
-        let maxparen = || -> i32 { load::<i32>(b, h.buf_maxparen) };
+        let cur = cursor();
+        let cl = || -> *const u8 { retired::get_cursor_line_ptr() };
+        let gl = |lnum: i32| -> *const u8 { retired::line(lnum) };
+        let maxparen = || -> i32 { load::<i32>(b, retired::B_IND_MAXPAREN) };
 
         let mut scope_amount: i32;
         let mut cur_amount = MAXCOL;
@@ -2119,7 +1967,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
         };
 
         // make a copy, value is changed below
-        let mut ind_continuation = ind(h.ind_continuation);
+        let mut ind_continuation = ind(retired::B_IND_CONTINUATION);
 
         // remember where the cursor was when we started
         let mut cur_curpos = *cur;
@@ -2132,7 +1980,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
         // Get a copy of the current contents of the line.
         // This is required, because only the most recent line obtained with
         // ml_get is valid!
-        let src: *const u8 = (h.line)(cur_curpos.line);
+        let src: *const u8 = retired::line(cur_curpos.line);
         let src_len = strlen(src);
         let mut linecopy = core::slice::from_raw_parts(src, src_len + 1).to_vec();
 
@@ -2141,7 +1989,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
         // inserting new stuff.
         // For unknown reasons the cursor might be past the end of the line, thus
         // check for that.
-        if (*h.state & MODE_INSERT) != 0
+        if (retired::State & MODE_INSERT) != 0
             && (*cur).col >= 0
             && ((*cur).col as usize) < src_len
             && linecopy[(*cur).col as usize] == b')'
@@ -2155,7 +2003,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
         // move the cursor to the start of the line
         (*cur).col = 0;
 
-        let original_line_islabel = cin_islabel(h); // XXX
+        let original_line_islabel = cin_islabel(); // XXX
 
         macro_rules! continued {
             ($amount:ident) => {
@@ -2172,13 +2020,13 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
             'theend: {
                 // If we are inside a raw string we don't change the indent.
                 // Ignore a raw string inside a comment.
-                let mut comment_pos = ind_find_start_comment(h);
+                let mut comment_pos = ind_find_start_comment();
                 if !comment_pos.is_null() {
                     // findmatchlimit() static pos is overwritten, make a copy
                     trypos_copy = *comment_pos;
                     comment_pos = &raw mut trypos_copy;
                 }
-                trypos = find_start_rawstring(h, ind(h.buf_maxcomment));
+                trypos = find_start_rawstring(ind(retired::B_IND_MAXCOMMENT));
                 if !trypos.is_null() && (comment_pos.is_null() || lt(*trypos, *comment_pos)) {
                     break 'laterend -1;
                 }
@@ -2186,12 +2034,11 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                 // #defines and so on go at the left when included in 'cinkeys',
                 // excluding pragmas when customized in 'cinoptions'
                 if t0 == b'#'
-                    && (linecopy[0] == b'#'
-                        || in_cinkeys(h, i32::from(b'#'), i32::from(b' '), true))
+                    && (linecopy[0] == b'#' || in_cinkeys(i32::from(b'#'), i32::from(b' '), true))
                 {
                     let directive = skipwhite(theline.add(1));
-                    if ind(h.ind_pragma) == 0 || !starts(directive, b"pragma") {
-                        amount = ind(h.buf_hash_comment);
+                    if ind(retired::B_IND_PRAGMA) == 0 || !starts(directive, b"pragma") {
+                        amount = ind(retired::B_IND_HASH_COMMENT);
                         break 'theend;
                     }
                 }
@@ -2199,7 +2046,10 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                 // Is it a non-case label?  Then that goes at the left margin too unless:
                 //  - JS flag is set.
                 //  - 'L' item has a positive value.
-                if original_line_islabel && ind(h.ind_js) == 0 && ind(h.ind_jump_label) < 0 {
+                if original_line_islabel
+                    && ind(retired::B_IND_JS) == 0
+                    && ind(retired::B_IND_JUMP_LABEL) < 0
+                {
                     amount = 0;
                     break 'theend;
                 }
@@ -2208,11 +2058,11 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                 if cin_islinecomment(theline) != 0 {
                     let mut linecomment_pos = zero;
 
-                    trypos = find_line_comment(h); // XXX
+                    trypos = find_line_comment(); // XXX
                     if trypos.is_null() && (*cur).line > 1 {
                         // There may be a statement before the comment, search from the end
                         // of the line for a comment start.
-                        linecomment_pos.col = (h.check_linecomment)(gl((*cur).line - 1));
+                        linecomment_pos.col = retired::check_linecomment_(gl((*cur).line - 1));
                         if linecomment_pos.col != MAXCOL {
                             trypos = &raw mut linecomment_pos;
                             (*trypos).line = (*cur).line - 1;
@@ -2220,7 +2070,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                     }
                     if !trypos.is_null() {
                         // find how indented the line beginning the comment is
-                        amount = (h.vcol)(trypos);
+                        amount = retired::vcol(trypos);
                         break 'theend;
                     }
                 }
@@ -2238,8 +2088,8 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                     let mut done = false;
 
                     // find how indented the line beginning the comment is
-                    amount = (h.vcol)(comment_pos);
-                    let mut p = load::<*mut u8>(b, h.buf_com);
+                    amount = retired::vcol(comment_pos);
+                    let mut p = load::<*mut u8>(b, retired::B_P_COM);
                     while *p != 0 {
                         let mut align = 0u8;
                         let mut off = 0;
@@ -2253,7 +2103,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                 align = *p;
                                 p = p.add(1);
                             } else if (*p).is_ascii_digit() || *p == b'-' {
-                                off = (h.getdigits)(&raw mut p);
+                                off = retired::getdigits(&raw mut p);
                             } else {
                                 p = p.add(1);
                             }
@@ -2262,7 +2112,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                         if *p == b':' {
                             p = p.add(1);
                         }
-                        let lead_end_len = (h.option_part)(
+                        let lead_end_len = retired::option_part(
                             &raw mut p,
                             lead_end.as_mut_ptr(),
                             COM_MAX_LEN,
@@ -2290,13 +2140,13 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                     // line, use the indent of that line.  XXX
                                     look = skipwhite(gl((*cur).line - 1));
                                     if same_prefix(look, lead_start.as_ptr(), lead_start_len) {
-                                        amount = (h.indent_lnum)((*cur).line - 1);
+                                        amount = retired::get_indent_lnum((*cur).line - 1);
                                     } else if same_prefix(
                                         look,
                                         lead_middle.as_ptr(),
                                         lead_middle_len,
                                     ) {
-                                        amount = (h.indent_lnum)((*cur).line - 1);
+                                        amount = retired::get_indent_lnum((*cur).line - 1);
                                         break;
                                     } else if !same_prefix(
                                         gl((*comment_pos).line).offset((*comment_pos).col as isize),
@@ -2311,8 +2161,8 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                 if start_off != 0 {
                                     amount += start_off;
                                 } else if start_align == b'r' {
-                                    amount += (h.strsize)(lead_start.as_ptr())
-                                        - (h.strsize)(lead_middle.as_ptr());
+                                    amount += retired::strsize(lead_start.as_ptr())
+                                        - retired::strsize(lead_middle.as_ptr());
                                 }
                                 break;
                             }
@@ -2322,13 +2172,13 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                             if !same_prefix(theline, lead_middle.as_ptr(), lead_middle_len)
                                 && same_prefix(theline, lead_end.as_ptr(), lead_end_len)
                             {
-                                amount = (h.indent_lnum)((*cur).line - 1);
+                                amount = retired::get_indent_lnum((*cur).line - 1);
                                 // XXX
                                 if off != 0 {
                                     amount += off;
                                 } else if align == b'r' {
-                                    amount += (h.strsize)(lead_start.as_ptr())
-                                        - (h.strsize)(lead_middle.as_ptr());
+                                    amount += retired::strsize(lead_start.as_ptr())
+                                        - retired::strsize(lead_middle.as_ptr());
                                 }
                                 done = true;
                                 break;
@@ -2352,15 +2202,15 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                         amount = -1;
                         lnum = cur_curpos.line - 1;
                         while lnum > (*comment_pos).line {
-                            if !(h.linewhite)(lnum) {
-                                amount = (h.indent_lnum)(lnum);
+                            if !retired::linewhite(lnum) {
+                                amount = retired::get_indent_lnum(lnum);
                                 break;
                             }
                             lnum -= 1;
                         }
                         if amount == -1 {
                             // use the comment opener
-                            if ind(h.ind_in_comment2) == 0 {
+                            if ind(retired::B_IND_IN_COMMENT2) == 0 {
                                 let start = gl((*comment_pos).line);
                                 look = start.offset((*comment_pos).col as isize + 2); // skip / and *
                                 if *look != 0 {
@@ -2368,9 +2218,9 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                     (*comment_pos).col = skipwhite(look).offset_from(start) as i32;
                                 }
                             }
-                            amount = (h.vcol)(comment_pos);
-                            if ind(h.ind_in_comment2) != 0 || *look == 0 {
-                                amount += ind(h.ind_in_comment);
+                            amount = retired::vcol(comment_pos);
+                            if ind(retired::B_IND_IN_COMMENT2) != 0 || *look == 0 {
+                                amount += ind(retired::B_IND_IN_COMMENT);
                             }
                         }
                     }
@@ -2378,19 +2228,19 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                 }
                 // Are we looking at a ']' that has a match?
                 if *skipwhite(theline) == b']' {
-                    trypos = find_match_char(h, b'[' as i8, maxparen());
+                    trypos = find_match_char(b'[' as i8, maxparen());
                     if !trypos.is_null() {
                         // align with the line containing the '['.
-                        amount = (h.indent_lnum)((*trypos).line);
+                        amount = retired::get_indent_lnum((*trypos).line);
                         break 'theend;
                     }
                 }
                 // Are we inside parentheses or braces?
                 // XXX
-                trypos = find_match_paren(h, maxparen());
-                if (!trypos.is_null() && ind(h.ind_java) == 0)
+                trypos = find_match_paren(maxparen());
+                if (!trypos.is_null() && ind(retired::B_IND_JAVA) == 0)
                     || {
-                        trypos_brace = find_start_brace(h);
+                        trypos_brace = find_start_brace();
                         !trypos_brace.is_null()
                     }
                     || !trypos.is_null()
@@ -2413,21 +2263,20 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                         our_paren_pos = *trypos;
                         // If the matching paren is more than one line away, use the indent of
                         // a previous non-empty line that matches the same paren.
-                        if t0 == b')' && ind(h.ind_paren_prev) != 0 {
+                        if t0 == b')' && ind(retired::B_IND_PAREN_PREV) != 0 {
                             // Line up with the start of the matching paren line.
-                            amount = (h.indent_lnum)((*cur).line - 1); // XXX
+                            amount = retired::get_indent_lnum((*cur).line - 1); // XXX
                         } else {
                             amount = -1;
                             lnum = cur_curpos.line - 1;
                             'paren: while lnum > our_paren_pos.line {
                                 'body: {
                                     l = skipwhite(gl(lnum));
-                                    if cin_nocode(h, l) != 0 {
+                                    if cin_nocode(l) != 0 {
                                         // skip comment lines
                                         break 'body;
                                     }
                                     if cin_ispreproc_cont(
-                                        h,
                                         &raw mut l,
                                         &raw mut lnum,
                                         &raw mut amount,
@@ -2438,22 +2287,20 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                     (*cur).line = lnum;
 
                                     // Skip a comment or raw string. XXX
-                                    trypos = ind_find_start_cors(h, ptr::null_mut());
+                                    trypos = ind_find_start_cors(ptr::null_mut());
                                     if !trypos.is_null() {
                                         lnum = (*trypos).line + 1;
                                         break 'body;
                                     }
 
                                     // XXX
-                                    trypos = find_match_paren(
-                                        h,
-                                        corr_ind_maxparen(h, &raw mut cur_curpos),
-                                    );
+                                    trypos =
+                                        find_match_paren(corr_ind_maxparen(&raw mut cur_curpos));
                                     if !trypos.is_null()
                                         && (*trypos).line == our_paren_pos.line
                                         && (*trypos).col == our_paren_pos.col
                                     {
-                                        amount = (h.indent_lnum)(lnum); // XXX
+                                        amount = retired::get_indent_lnum(lnum); // XXX
 
                                         if t0 == b')' {
                                             if our_paren_pos.line != lnum && cur_amount > amount {
@@ -2475,7 +2322,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                             let mut ignore_paren_col = 0;
                             let mut is_if_for_while = 0;
 
-                            if ind(h.ind_if_for_while) != 0 {
+                            if ind(retired::B_IND_IF_FOR_WHILE) != 0 {
                                 // Look for the outermost opening parenthesis on this line
                                 // and check whether it belongs to an "if", "for" or "while".
                                 let cursor_save = *cur;
@@ -2487,7 +2334,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                     (*cur).line = outermost.line;
                                     (*cur).col = outermost.col;
 
-                                    trypos = find_match_paren(h, maxparen());
+                                    trypos = find_match_paren(maxparen());
                                     if trypos.is_null() || (*trypos).line != outermost.line {
                                         break;
                                     }
@@ -2497,14 +2344,11 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
 
                                 let line = gl(outermost.line);
 
-                                is_if_for_while = cin_is_if_for_while_before_offset(
-                                    h,
-                                    line,
-                                    &raw mut outermost.col,
-                                );
+                                is_if_for_while =
+                                    cin_is_if_for_while_before_offset(line, &raw mut outermost.col);
                             }
 
-                            amount = skip_label(h, our_paren_pos.line, &raw mut look);
+                            amount = skip_label(our_paren_pos.line, &raw mut look);
                             look = skipwhite(look);
                             if *look == b'(' {
                                 let save_lnum = (*cur).line;
@@ -2515,8 +2359,11 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                 let line = cl();
                                 let look_col = look.offset_from(line) as i32;
                                 (*cur).col = look_col + 1;
-                                trypos =
-                                    (h.findmatchlimit)(i32::from(b')'), 0, i64::from(maxparen()));
+                                trypos = retired::findmatchlimit_(
+                                    i32::from(b')'),
+                                    0,
+                                    i64::from(maxparen()),
+                                );
                                 if !trypos.is_null()
                                     && (*trypos).line == our_paren_pos.line
                                     && (*trypos).col < our_paren_pos.col
@@ -2528,8 +2375,8 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                 look = gl(our_paren_pos.line).offset(look_col as isize);
                             }
                             if t0 == b')'
-                                || (ind(h.ind_unclosed) == 0 && is_if_for_while == 0)
-                                || (ind(h.ind_unclosed_noignore) == 0
+                                || (ind(retired::B_IND_UNCLOSED) == 0 && is_if_for_while == 0)
+                                || (ind(retired::B_IND_UNCLOSED_NOIGNORE) == 0
                                     && *look == b'('
                                     && ignore_paren_col == 0)
                             {
@@ -2543,8 +2390,8 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                 if t0 != b')' {
                                     cur_amount = MAXCOL;
                                     l = gl(our_paren_pos.line);
-                                    if ind(h.ind_unclosed_wrapped) != 0
-                                        && cin_ends_in(h, l, c"(".as_ptr().cast()) != 0
+                                    if ind(retired::B_IND_UNCLOSED_WRAPPED) != 0
+                                        && cin_ends_in(l, c"(".as_ptr().cast()) != 0
                                     {
                                         // look for opening unmatched paren, indent one level
                                         // for each additional level
@@ -2560,8 +2407,8 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                         }
 
                                         our_paren_pos.col = 0;
-                                        amount += n * ind(h.ind_unclosed_wrapped);
-                                    } else if ind(h.ind_unclosed_whiteok) != 0 {
+                                        amount += n * ind(retired::B_IND_UNCLOSED_WRAPPED);
+                                    } else if ind(retired::B_IND_UNCLOSED_WHITEOK) != 0 {
                                         our_paren_pos.col += 1;
                                     } else {
                                         col = our_paren_pos.col + 1;
@@ -2580,17 +2427,17 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                 // Find how indented the paren is, or the character after it
                                 // if we did the above "if".
                                 if our_paren_pos.col > 0 {
-                                    col = (h.vcol)(&raw mut our_paren_pos);
+                                    col = retired::vcol(&raw mut our_paren_pos);
                                     if cur_amount > col {
                                         cur_amount = col;
                                     }
                                 }
                             }
 
-                            if t0 == b')' && ind(h.ind_matching_paren) != 0 {
+                            if t0 == b')' && ind(retired::B_IND_MATCHING_PAREN) != 0 {
                                 // Line up with the start of the matching paren line.
-                            } else if (ind(h.ind_unclosed) == 0 && is_if_for_while == 0)
-                                || (ind(h.ind_unclosed_noignore) == 0
+                            } else if (ind(retired::B_IND_UNCLOSED) == 0 && is_if_for_while == 0)
+                                || (ind(retired::B_IND_UNCLOSED_NOIGNORE) == 0
                                     && *look == b'('
                                     && ignore_paren_col == 0)
                             {
@@ -2603,13 +2450,13 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                 col = our_paren_pos.col;
                                 while our_paren_pos.col > ignore_paren_col {
                                     our_paren_pos.col -= 1;
-                                    match *(h.pos_ptr)(&raw mut our_paren_pos) {
+                                    match *retired::pos_ptr(&raw mut our_paren_pos) {
                                         b'(' => {
-                                            amount += ind(h.ind_unclosed2);
+                                            amount += ind(retired::B_IND_UNCLOSED2);
                                             col = our_paren_pos.col;
                                         }
                                         b')' => {
-                                            amount -= ind(h.ind_unclosed2);
+                                            amount -= ind(retired::B_IND_UNCLOSED2);
                                             col = MAXCOL;
                                         }
                                         _ => {}
@@ -2619,16 +2466,16 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                 // Use b_ind_unclosed once, when the first '(' is not inside
                                 // braces
                                 if col == MAXCOL {
-                                    amount += ind(h.ind_unclosed);
+                                    amount += ind(retired::B_IND_UNCLOSED);
                                 } else {
                                     (*cur).line = our_paren_pos.line;
                                     (*cur).col = col;
-                                    if !find_match_paren_after_brace(h, maxparen()).is_null() {
-                                        amount += ind(h.ind_unclosed2);
+                                    if !find_match_paren_after_brace(maxparen()).is_null() {
+                                        amount += ind(retired::B_IND_UNCLOSED2);
                                     } else if is_if_for_while != 0 {
-                                        amount += ind(h.ind_if_for_while);
+                                        amount += ind(retired::B_IND_IF_FOR_WHILE);
                                     } else {
-                                        amount += ind(h.ind_unclosed);
+                                        amount += ind(retired::B_IND_UNCLOSED);
                                     }
                                 }
                                 // For a line starting with ')' use the minimum of the two
@@ -2645,7 +2492,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
 
                         // add extra indent for a comment
                         if cin_iscomment(theline) != 0 {
-                            amount += ind(h.ind_comment);
+                            amount += ind(retired::B_IND_COMMENT);
                         }
                     } else {
                         // We are inside braces, there is a { before this line at the position
@@ -2664,7 +2511,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                         // a whole and then add the "imaginary indent" to that.
                         look = skipwhite(start);
                         if *look == b'{' {
-                            amount = (h.vcol)(trypos);
+                            amount = retired::vcol(trypos);
                             if *start == b'{' {
                                 start_brace = BRACE_IN_COL0;
                             } else {
@@ -2678,8 +2525,8 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                             // Position the cursor over the rightmost paren, so that
                             // matching it will take us back to the start of the line.
                             lnum = ourscope;
-                            if find_last_paren(h, start, LPAREN, RPAREN) != 0 {
-                                trypos = find_match_paren(h, maxparen());
+                            if find_last_paren(start, LPAREN, RPAREN) != 0 {
+                                trypos = find_match_paren(maxparen());
                                 if !trypos.is_null() {
                                     lnum = (*trypos).line;
                                 }
@@ -2689,21 +2536,23 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                             //	   case 1: if (asdf &&
                             //			ldfd) {
                             //		    }
-                            if (ind(h.ind_js) != 0 || ind(h.ind_keep_case_label) != 0)
-                                && cin_iscase(h, skipwhite(cl()), false)
+                            if (ind(retired::B_IND_JS) != 0
+                                || ind(retired::B_IND_KEEP_CASE_LABEL) != 0)
+                                && cin_iscase(skipwhite(cl()), false)
                             {
-                                amount = (h.indent)();
-                            } else if ind(h.ind_js) != 0 {
-                                amount = (h.indent_lnum)(lnum);
+                                amount = retired::get_indent();
+                            } else if ind(retired::B_IND_JS) != 0 {
+                                amount = retired::get_indent_lnum(lnum);
                             } else {
-                                amount = skip_label(h, lnum, &raw mut l);
+                                amount = skip_label(lnum, &raw mut l);
                             }
 
                             start_brace = BRACE_AT_END;
                         }
 
                         // For Javascript check if the line starts with "key:".
-                        let mut js_cur_has_key = ind(h.ind_js) != 0 && cin_has_js_key(h, theline);
+                        let mut js_cur_has_key =
+                            ind(retired::B_IND_JS) != 0 && cin_has_js_key(theline);
 
                         // If we're looking at a closing brace, that's where
                         // we want to be.  Otherwise, add the amount of room
@@ -2711,23 +2560,23 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                         if t0 == b'}' {
                             // they may want closing braces to line up with something
                             // other than the open brace.  indulge them, if so.
-                            amount += ind(h.ind_close_extra);
+                            amount += ind(retired::B_IND_CLOSE_EXTRA);
                         } else {
                             // If we're looking at an "else", try to find an "if"
                             // to match it with.
                             // If we're looking at a "while", try to find a "do"
                             // to match it with.
                             lookfor = LOOKFOR_INITIAL;
-                            if cin_iselse(h, theline) != 0 {
+                            if cin_iselse(theline) != 0 {
                                 lookfor = LOOKFOR_IF;
-                            } else if cin_iswhileofdo(h, theline, cur_curpos.line) != 0 {
+                            } else if cin_iswhileofdo(theline, cur_curpos.line) != 0 {
                                 // XXX
                                 lookfor = LOOKFOR_DO;
                             }
                             if lookfor != LOOKFOR_INITIAL {
                                 (*cur).line = cur_curpos.line;
-                                if find_match(h, lookfor, ourscope) == OK {
-                                    amount = (h.indent)(); // XXX
+                                if find_match(lookfor, ourscope) == OK {
+                                    amount = retired::get_indent(); // XXX
                                     break 'theend;
                                 }
                             }
@@ -2742,21 +2591,21 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                             // location for b_ind_open_extra.
                             if start_brace == BRACE_IN_COL0 {
                                 // '{' is in column 0
-                                amount = ind(h.ind_open_left_imag);
+                                amount = ind(retired::B_IND_OPEN_LEFT_IMAG);
                                 lookfor_cpp_namespace = true;
                             } else if start_brace == BRACE_AT_END {
                                 // '{' is at end of line
-                                amount += ind(h.ind_open_imag);
+                                amount += ind(retired::B_IND_OPEN_IMAG);
 
                                 l = skipwhite(cl());
-                                if cin_is_cpp_namespace(h, l) {
-                                    amount += ind(h.ind_cpp_namespace);
-                                } else if cin_is_cpp_extern_c(h, l) != 0 {
-                                    amount += ind(h.ind_cpp_extern_c);
+                                if cin_is_cpp_namespace(l) {
+                                    amount += ind(retired::B_IND_CPP_NAMESPACE);
+                                } else if cin_is_cpp_extern_c(l) != 0 {
+                                    amount += ind(retired::B_IND_CPP_EXTERN_C);
                                 }
                             } else {
                                 // Compensate for adding b_ind_open_extra later.
-                                amount -= ind(h.ind_open_extra);
+                                amount -= ind(retired::B_IND_OPEN_EXTRA);
                                 if amount < 0 {
                                     amount = 0;
                                 }
@@ -2764,23 +2613,24 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
 
                             lookfor_break = false;
 
-                            if cin_iscase(h, theline, false) {
+                            if cin_iscase(theline, false) {
                                 // it's a switch() label
                                 lookfor = LOOKFOR_CASE; // find a previous switch() label
-                                amount += ind(h.ind_case);
-                            } else if cin_isscopedecl(h, theline) {
+                                amount += ind(retired::B_IND_CASE);
+                            } else if cin_isscopedecl(theline) {
                                 // private:, ...
                                 lookfor = LOOKFOR_SCOPEDECL; // class decl is this block
-                                amount += ind(h.ind_scopedecl);
+                                amount += ind(retired::B_IND_SCOPEDECL);
                             } else {
-                                if ind(h.ind_case_break) != 0 && cin_isbreak(h, theline) != 0 {
+                                if ind(retired::B_IND_CASE_BREAK) != 0 && cin_isbreak(theline) != 0
+                                {
                                     // break; ...
                                     lookfor_break = true;
                                 }
 
                                 lookfor = LOOKFOR_INITIAL;
                                 // b_ind_level from start of block
-                                amount += ind(h.ind_level);
+                                amount += ind(retired::B_IND_LEVEL);
                             }
                             scope_amount = amount;
                             whilelevel = 0;
@@ -2814,7 +2664,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                             // initialization)
                                             if cont_amount > 0 {
                                                 amount = cont_amount;
-                                            } else if ind(h.ind_js) == 0 {
+                                            } else if ind(retired::B_IND_JS) == 0 {
                                                 amount += ind_continuation;
                                             }
                                             break 'main;
@@ -2822,7 +2672,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
 
                                         // If we're in a comment or raw string now, skip to
                                         // the start of it.
-                                        trypos = ind_find_start_cors(h, ptr::null_mut());
+                                        trypos = ind_find_start_cors(ptr::null_mut());
                                         if !trypos.is_null() {
                                             (*cur).line = (*trypos).line + 1;
                                             (*cur).col = 0;
@@ -2833,7 +2683,6 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
 
                                         // Skip preprocessor directives and blank lines.
                                         if cin_ispreproc_cont(
-                                            h,
                                             &raw mut l,
                                             &raw mut (*cur).line,
                                             &raw mut amount,
@@ -2842,17 +2691,17 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                             continue 'main;
                                         }
 
-                                        if cin_nocode(h, l) != 0 {
+                                        if cin_nocode(l) != 0 {
                                             continue 'main;
                                         }
 
-                                        let terminated = cin_isterminated(h, l, 0, 1) as u8;
+                                        let terminated = cin_isterminated(l, 0, 1) as u8;
 
                                         // If we are at top level and the line looks like a
                                         // function declaration, we are done
                                         // (it's a variable declaration).
                                         if start_brace != BRACE_IN_COL0
-                                            || cin_isfuncdecl(h, &raw mut l, (*cur).line, 0) == 0
+                                            || cin_isfuncdecl(&raw mut l, (*cur).line, 0) == 0
                                         {
                                             // if the line is terminated with another ','
                                             // it is a continued variable initialization.
@@ -2866,7 +2715,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
 
                                             // if it is an enum declaration or an assignment,
                                             // we are done.
-                                            if terminated != b';' && cin_isinit(h) {
+                                            if terminated != b';' && cin_isinit() {
                                                 break 'main;
                                             }
 
@@ -2882,14 +2731,14 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                             // will take us back to the start of the line.
                                             // XXX
                                             trypos = ptr::null_mut();
-                                            if find_last_paren(h, l, LPAREN, RPAREN) != 0 {
-                                                trypos = find_match_paren(h, maxparen());
+                                            if find_last_paren(l, LPAREN, RPAREN) != 0 {
+                                                trypos = find_match_paren(maxparen());
                                             }
 
                                             if trypos.is_null()
-                                                && find_last_paren(h, l, LBRACE, RBRACE) != 0
+                                                && find_last_paren(l, LBRACE, RBRACE) != 0
                                             {
-                                                trypos = find_start_brace(h);
+                                                trypos = find_start_brace();
                                             }
 
                                             if !trypos.is_null() {
@@ -2913,8 +2762,8 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                         {
                                             amount = scope_amount;
                                             if t0 == b'{' {
-                                                amount += ind(h.ind_open_extra);
-                                                added_to_amount = ind(h.ind_open_extra);
+                                                amount += ind(retired::B_IND_OPEN_EXTRA);
+                                                added_to_amount = ind(retired::B_IND_OPEN_EXTRA);
                                             }
                                         }
 
@@ -2933,7 +2782,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
 
                                             // If we're in a comment or raw string now, skip
                                             // to the start of it.
-                                            trypos = ind_find_start_cors(h, ptr::null_mut());
+                                            trypos = ind_find_start_cors(ptr::null_mut());
                                             if !trypos.is_null() {
                                                 (*cur).line = (*trypos).line + 1;
                                                 (*cur).col = 0;
@@ -2944,7 +2793,6 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
 
                                             // Skip preprocessor directives and blank lines.
                                             if cin_ispreproc_cont(
-                                                h,
                                                 &raw mut l,
                                                 &raw mut (*cur).line,
                                                 &raw mut amount,
@@ -2954,16 +2802,17 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                             }
 
                                             // Finally the actual check for "namespace".
-                                            if cin_is_cpp_namespace(h, l) {
-                                                amount +=
-                                                    ind(h.ind_cpp_namespace) - added_to_amount;
+                                            if cin_is_cpp_namespace(l) {
+                                                amount += ind(retired::B_IND_CPP_NAMESPACE)
+                                                    - added_to_amount;
                                                 break 'main;
-                                            } else if cin_is_cpp_extern_c(h, l) != 0 {
-                                                amount += ind(h.ind_cpp_extern_c) - added_to_amount;
+                                            } else if cin_is_cpp_extern_c(l) != 0 {
+                                                amount += ind(retired::B_IND_CPP_EXTERN_C)
+                                                    - added_to_amount;
                                                 break 'main;
                                             }
 
-                                            if cin_nocode(h, l) != 0 {
+                                            if cin_nocode(l) != 0 {
                                                 continue 'main;
                                             }
                                         }
@@ -2974,7 +2823,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                 // If we're in a comment or raw string now, skip to the start
                                 // of it.
                                 // XXX
-                                trypos = ind_find_start_cors(h, &raw mut raw_string_start);
+                                trypos = ind_find_start_cors(&raw mut raw_string_start);
                                 if !trypos.is_null() {
                                     (*cur).line = (*trypos).line + 1;
                                     (*cur).col = 0;
@@ -2985,8 +2834,8 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
 
                                 // If this is a switch() label, may line up relative to that.
                                 // If this is a C++ scope declaration, do the same.
-                                let mut iscase = cin_iscase(h, l, false);
-                                if iscase || cin_isscopedecl(h, l) {
+                                let mut iscase = cin_iscase(l, false);
+                                if iscase || cin_isscopedecl(l) {
                                     // we are only looking for cpp base class
                                     // declaration/initialization any longer
                                     if lookfor == LOOKFOR_CPP_BASECLASS {
@@ -3018,15 +2867,15 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                         // Check that this case label is not for another
                                         // switch()
                                         // XXX
-                                        trypos = find_start_brace(h);
+                                        trypos = find_start_brace();
                                         if trypos.is_null() || (*trypos).line == ourscope {
-                                            amount = (h.indent)(); // XXX
+                                            amount = retired::get_indent(); // XXX
                                             break 'main;
                                         }
                                         continue 'main;
                                     }
 
-                                    n = get_indent_nolabel(h, (*cur).line); // XXX
+                                    n = get_indent_nolabel((*cur).line); // XXX
 
                                     //	 case xx: if (cond)	    <- line up with this if
                                     //		      y = y + 1;
@@ -3053,12 +2902,13 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                     // ->	       y = y + 1;
                                     if n != 0 {
                                         amount = n;
-                                        l = after_label(h, cl());
-                                        if !l.is_null() && cin_is_cinword(h, l) {
+                                        l = after_label(cl());
+                                        if !l.is_null() && cin_is_cinword(l) {
                                             if t0 == b'{' {
-                                                amount += ind(h.ind_open_extra);
+                                                amount += ind(retired::B_IND_OPEN_EXTRA);
                                             } else {
-                                                amount += ind(h.ind_level) + ind(h.ind_no_brace);
+                                                amount += ind(retired::B_IND_LEVEL)
+                                                    + ind(retired::B_IND_NO_BRACE);
                                             }
                                         }
                                         break 'main;
@@ -3070,14 +2920,14 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                     //	    break;		<- may line up with this line
                                     //	 case xx:
                                     // ->   y = 1;
-                                    scope_amount = (h.indent)()
+                                    scope_amount = retired::get_indent()
                                         + if iscase {
                                             // XXX
-                                            ind(h.ind_case_code)
+                                            ind(retired::B_IND_CASE_CODE)
                                         } else {
-                                            ind(h.ind_scopedecl_code)
+                                            ind(retired::B_IND_SCOPEDECL_CODE)
                                         };
-                                    lookfor = if ind(h.ind_case_break) != 0 {
+                                    lookfor = if ind(retired::B_IND_CASE_BREAK) != 0 {
                                         LOOKFOR_NOBREAK
                                     } else {
                                         LOOKFOR_ANY
@@ -3088,8 +2938,8 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                 // Looking for a switch() label or C++ scope declaration,
                                 // ignore other lines, skip {}-blocks.
                                 if lookfor == LOOKFOR_CASE || lookfor == LOOKFOR_SCOPEDECL {
-                                    if find_last_paren(h, l, LBRACE, RBRACE) != 0 {
-                                        trypos = find_start_brace(h);
+                                    if find_last_paren(l, LBRACE, RBRACE) != 0 {
+                                        trypos = find_start_brace();
                                         if !trypos.is_null() {
                                             (*cur).line = (*trypos).line + 1;
                                             (*cur).col = 0;
@@ -3099,9 +2949,9 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                 }
 
                                 // Ignore jump labels with nothing after them.
-                                if ind(h.ind_js) == 0 && cin_islabel(h) {
-                                    l = after_label(h, cl());
-                                    if l.is_null() || cin_nocode(h, l) != 0 {
+                                if ind(retired::B_IND_JS) == 0 && cin_islabel() {
+                                    l = after_label(cl());
+                                    if l.is_null() || cin_nocode(l) != 0 {
                                         continue 'main;
                                     }
                                 }
@@ -3112,12 +2962,11 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                 // unlocked it)
                                 l = cl();
                                 if cin_ispreproc_cont(
-                                    h,
                                     &raw mut l,
                                     &raw mut (*cur).line,
                                     &raw mut amount,
                                 ) != 0
-                                    || cin_nocode(h, l) != 0
+                                    || cin_nocode(l) != 0
                                 {
                                     continue 'main;
                                 }
@@ -3125,8 +2974,9 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                 // Are we at the start of a cpp base class declaration or
                                 // constructor initialization?  XXX
                                 n = 0;
-                                if lookfor != LOOKFOR_TERM && ind(h.buf_cpp_baseclass) > 0 {
-                                    n = cin_is_cpp_baseclass(h, &raw mut cache);
+                                if lookfor != LOOKFOR_TERM && ind(retired::B_IND_CPP_BASECLASS) > 0
+                                {
+                                    n = cin_is_cpp_baseclass(&raw mut cache);
                                     l = cl();
                                 }
                                 if n != 0 {
@@ -3139,13 +2989,13 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                         continue 'main;
                                     } else {
                                         // XXX
-                                        amount = get_baseclass_amount(h, cache.col);
+                                        amount = get_baseclass_amount(cache.col);
                                     }
                                     break 'main;
                                 } else if lookfor == LOOKFOR_CPP_BASECLASS {
                                     // only look, whether there is a cpp base class
                                     // declaration or initialization before the opening brace.
-                                    if cin_isterminated(h, l, 1, 0) != 0 {
+                                    if cin_isterminated(l, 1, 0) != 0 {
                                         break 'main;
                                     }
                                     continue 'main;
@@ -3160,11 +3010,11 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                 // Otherwise check whether it is an enumeration or structure
                                 // initialisation (not indented) or a variable declaration
                                 // (indented).
-                                let terminated = cin_isterminated(h, l, 0, 1) as u8;
+                                let terminated = cin_isterminated(l, 0, 1) as u8;
 
                                 if js_cur_has_key {
                                     js_cur_has_key = false; // only check the first line
-                                    if ind(h.ind_js) != 0 && terminated == b',' {
+                                    if ind(retired::B_IND_JS) != 0 && terminated == b',' {
                                         // For Javascript we might be inside an object:
                                         //   key: something,  <- align with this
                                         //   key: something
@@ -3175,8 +3025,8 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                         lookfor = LOOKFOR_JS_KEY;
                                     }
                                 }
-                                if lookfor == LOOKFOR_JS_KEY && cin_has_js_key(h, l) {
-                                    amount = (h.indent)();
+                                if lookfor == LOOKFOR_JS_KEY && cin_has_js_key(l) {
+                                    amount = retired::get_indent();
                                     break 'main;
                                 }
                                 if lookfor == LOOKFOR_COMMA {
@@ -3190,7 +3040,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                         // (possibly broken) line ending in a comma.
                                         break 'main;
                                     }
-                                    amount = (h.indent)();
+                                    amount = retired::get_indent();
                                     if (*cur).line - 1 == ourscope {
                                         // line above is start of the scope, thus current
                                         // line is the one that stars a (possibly broken)
@@ -3216,11 +3066,9 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                     // Position the cursor over the rightmost paren, so that
                                     // matching it will take us back to the start of the line.
                                     // Ignore a match before the start of the block.
-                                    find_last_paren(h, l, LPAREN, RPAREN);
-                                    trypos = find_match_paren(
-                                        h,
-                                        corr_ind_maxparen(h, &raw mut cur_curpos),
-                                    );
+                                    find_last_paren(l, LPAREN, RPAREN);
+                                    trypos =
+                                        find_match_paren(corr_ind_maxparen(&raw mut cur_curpos));
                                     if !trypos.is_null()
                                         && ((*trypos).line < (*trypos_brace).line
                                             || ((*trypos).line == (*trypos_brace).line
@@ -3234,8 +3082,8 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                     // If we are looking for ',', we also look for matching
                                     // braces.
                                     if trypos.is_null() && terminated == b',' {
-                                        if find_last_paren(h, l, LBRACE, RBRACE) != 0 {
-                                            trypos = find_start_brace(h);
+                                        if find_last_paren(l, LBRACE, RBRACE) != 0 {
+                                            trypos = find_start_brace();
                                         }
                                         l = cl();
                                     }
@@ -3247,7 +3095,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                         //			    asdf)
                                         *cur = *trypos;
                                         l = cl();
-                                        if cin_iscase(h, l, false) || cin_isscopedecl(h, l) {
+                                        if cin_iscase(l, false) || cin_isscopedecl(l) {
                                             (*cur).line += 1;
                                             (*cur).col = 0;
                                             continue 'main;
@@ -3273,10 +3121,10 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
 
                                     // Get indent and pointer to text for current line,
                                     // ignoring any jump label.  XXX
-                                    if ind(h.ind_js) != 0 {
-                                        cur_amount = (h.indent)();
+                                    if ind(retired::B_IND_JS) != 0 {
+                                        cur_amount = retired::get_indent();
                                     } else {
-                                        cur_amount = skip_label(h, (*cur).line, &raw mut l);
+                                        cur_amount = skip_label((*cur).line, &raw mut l);
                                     }
                                     // If this is just above the line we are indenting, and it
                                     // starts with a '{', line it up with this line.
@@ -3291,10 +3139,12 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                         //	{ 1, 2 },
                                         // ->	{ 3, 4 }
                                         if *skipwhite(l) != b'{' {
-                                            amount += ind(h.ind_open_extra);
+                                            amount += ind(retired::B_IND_OPEN_EXTRA);
                                         }
 
-                                        if ind(h.buf_cpp_baseclass) != 0 && ind(h.ind_js) == 0 {
+                                        if ind(retired::B_IND_CPP_BASECLASS) != 0
+                                            && ind(retired::B_IND_JS) == 0
+                                        {
                                             // have to look back, whether it is a cpp base
                                             // class declaration or initialization
                                             lookfor = LOOKFOR_CPP_BASECLASS;
@@ -3305,7 +3155,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
 
                                     // Check if we are after an "if", "while", etc.
                                     // Also allow "   } else".
-                                    if cin_is_cinword(h, l) || cin_iselse(h, skipwhite(l)) != 0 {
+                                    if cin_is_cinword(l) || cin_iselse(skipwhite(l)) != 0 {
                                         // Found an unterminated line after an if (), line up
                                         // with the last one.
                                         //	 if (cond)
@@ -3331,10 +3181,11 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                         // ->	here;
                                         amount = cur_amount;
                                         if t0 == b'{' {
-                                            amount += ind(h.ind_open_extra);
+                                            amount += ind(retired::B_IND_OPEN_EXTRA);
                                         }
                                         if lookfor != LOOKFOR_TERM {
-                                            amount += ind(h.ind_level) + ind(h.ind_no_brace);
+                                            amount += ind(retired::B_IND_LEVEL)
+                                                + ind(retired::B_IND_NO_BRACE);
                                             break 'main;
                                         }
 
@@ -3344,7 +3195,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                         //	    x = 1;
                                         // ->  here
                                         l = skipwhite(cl());
-                                        if cin_isdo(h, l) != 0 {
+                                        if cin_isdo(l) != 0 {
                                             if whilelevel == 0 {
                                                 break 'main;
                                             }
@@ -3355,7 +3206,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                         // one between the "if" and the matching "else".
                                         // Need to use the scope of this "else".  XXX
                                         // If whilelevel != 0 continue looking for a "do {".
-                                        if cin_iselse(h, l) != 0 && whilelevel == 0 {
+                                        if cin_iselse(l) != 0 && whilelevel == 0 {
                                             // If we're looking at "} else", let's make sure we
                                             // find the opening brace of the enclosing scope,
                                             // not the one from "if () {".
@@ -3363,9 +3214,9 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                                 (*cur).col = l.offset_from(cl()) as i32 + 1;
                                             }
 
-                                            trypos = find_start_brace(h);
+                                            trypos = find_start_brace();
                                             if trypos.is_null()
-                                                || find_match(h, LOOKFOR_IF, (*trypos).line) == FAIL
+                                                || find_match(LOOKFOR_IF, (*trypos).line) == FAIL
                                             {
                                                 break 'main;
                                             }
@@ -3396,7 +3247,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                             // opening brace or we are looking just for
                                             // enumerations/initializations.
                                             if terminated == b',' {
-                                                if ind(h.buf_cpp_baseclass) == 0 {
+                                                if ind(retired::B_IND_CPP_BASECLASS) == 0 {
                                                     break 'main;
                                                 }
 
@@ -3418,7 +3269,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                             amount = cur_amount;
 
                                             n = strlen(l) as i32;
-                                            if ind(h.ind_js) != 0
+                                            if ind(retired::B_IND_JS) != 0
                                                 && terminated == b','
                                                 && (*skipwhite(l) == b']'
                                                     || (n >= 2
@@ -3437,7 +3288,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                             // but only, of no other statement has been found
                                             // yet.
                                             if lookfor == LOOKFOR_INITIAL && terminated == b',' {
-                                                if ind(h.ind_js) != 0 {
+                                                if ind(retired::B_IND_JS) != 0 {
                                                     // Search for a line ending in a comma
                                                     // and line up with the line below it
                                                     // (could be the current line).
@@ -3454,7 +3305,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                                     }
                                                     lookfor = LOOKFOR_COMMA;
                                                     trypos =
-                                                        find_match_char(h, b'[' as i8, maxparen());
+                                                        find_match_char(b'[' as i8, maxparen());
                                                     if !trypos.is_null() {
                                                         if (*trypos).line == (*cur).line - 1 {
                                                             // Current line is first inside
@@ -3465,15 +3316,14 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                                     }
                                                 } else {
                                                     lookfor = LOOKFOR_ENUM_OR_INIT;
-                                                    cont_amount = cin_first_id_amount(h);
+                                                    cont_amount = cin_first_id_amount();
                                                 }
                                             } else {
                                                 if lookfor == LOOKFOR_INITIAL
                                                     && ends_in_backslash(l)
                                                 {
                                                     // XXX
-                                                    cont_amount =
-                                                        cin_get_equal_amount(h, (*cur).line);
+                                                    cont_amount = cin_get_equal_amount((*cur).line);
                                                 }
                                                 if lookfor != LOOKFOR_TERM
                                                     && lookfor != LOOKFOR_JS_KEY
@@ -3485,7 +3335,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                             }
                                         }
                                     }
-                                } else if cin_iswhileofdo_end(h, i32::from(terminated)) != 0 {
+                                } else if cin_iswhileofdo_end(i32::from(terminated)) != 0 {
                                     // Check whether this is a "while" that should have a
                                     // matching "do"
                                     // XXX
@@ -3502,9 +3352,9 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
 
                                     if whilelevel == 0 {
                                         lookfor = LOOKFOR_TERM;
-                                        amount = (h.indent)(); // XXX
+                                        amount = retired::get_indent(); // XXX
                                         if t0 == b'{' {
-                                            amount += ind(h.ind_open_extra);
+                                            amount += ind(retired::B_IND_OPEN_EXTRA);
                                         }
                                     }
                                     whilelevel += 1;
@@ -3518,7 +3368,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                     // Skip single break line, if before a switch label. It
                                     // may be lined up with the case label.
                                     if lookfor == LOOKFOR_NOBREAK
-                                        && cin_isbreak(h, skipwhite(cl())) != 0
+                                        && cin_isbreak(skipwhite(cl())) != 0
                                     {
                                         lookfor = LOOKFOR_ANY;
                                         continue 'main;
@@ -3526,9 +3376,9 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
 
                                     // Handle "do {" line.
                                     if whilelevel > 0 {
-                                        l = cin_skipcomment(h, cl());
-                                        if cin_isdo(h, l) != 0 {
-                                            amount = (h.indent)(); // XXX
+                                        l = cin_skipcomment(cl());
+                                        if cin_isdo(l) != 0 {
+                                            amount = retired::get_indent(); // XXX
                                             whilelevel -= 1;
                                             continue 'main;
                                         }
@@ -3569,8 +3419,8 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                             // take us back to the start of the line.
                                             // XXX
                                             l = cl();
-                                            if find_last_paren(h, l, LPAREN, RPAREN) != 0 {
-                                                trypos = find_match_paren(h, maxparen());
+                                            if find_last_paren(l, LPAREN, RPAREN) != 0 {
+                                                trypos = find_match_paren(maxparen());
                                                 if !trypos.is_null() {
                                                     // Check if we are on a case label now.
                                                     // This is handled above.
@@ -3578,9 +3428,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                                     //			    asdf)
                                                     *cur = *trypos;
                                                     l = cl();
-                                                    if cin_iscase(h, l, false)
-                                                        || cin_isscopedecl(h, l)
-                                                    {
+                                                    if cin_iscase(l, false) || cin_isscopedecl(l) {
                                                         (*cur).line += 1;
                                                         (*cur).col = 0;
                                                         continue 'main;
@@ -3596,20 +3444,20 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                             //  case 2:
                                             //	stat;
                                             // }
-                                            iscase = ind(h.ind_keep_case_label) != 0
-                                                && cin_iscase(h, l, false);
+                                            iscase = ind(retired::B_IND_KEEP_CASE_LABEL) != 0
+                                                && cin_iscase(l, false);
 
                                             // Get indent and pointer to text for current
                                             // line, ignoring any jump label.
-                                            amount = skip_label(h, (*cur).line, &raw mut l);
+                                            amount = skip_label((*cur).line, &raw mut l);
 
                                             if t0 == b'{' {
-                                                amount += ind(h.ind_open_extra);
+                                                amount += ind(retired::B_IND_OPEN_EXTRA);
                                             }
                                             // See remark above: "Only add b_ind_open_extra.."
                                             l = skipwhite(l);
                                             if *l == b'{' {
-                                                amount -= ind(h.ind_open_extra);
+                                                amount -= ind(retired::B_IND_OPEN_EXTRA);
                                             }
                                             lookfor =
                                                 if iscase { LOOKFOR_ANY } else { LOOKFOR_TERM };
@@ -3623,12 +3471,12 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                             // "do {".
                                             if lookfor == LOOKFOR_TERM
                                                 && *l != b'}'
-                                                && cin_iselse(h, l) != 0
+                                                && cin_iselse(l) != 0
                                                 && whilelevel == 0
                                             {
-                                                trypos = find_start_brace(h);
+                                                trypos = find_start_brace();
                                                 if trypos.is_null()
-                                                    || find_match(h, LOOKFOR_IF, (*trypos).line)
+                                                    || find_match(LOOKFOR_IF, (*trypos).line)
                                                         == FAIL
                                                 {
                                                     break 'main;
@@ -3639,15 +3487,15 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                             // If we're at the end of a block, skip to the
                                             // start of that block.
                                             l = cl();
-                                            if find_last_paren(h, l, LBRACE, RBRACE) != 0 {
+                                            if find_last_paren(l, LBRACE, RBRACE) != 0 {
                                                 // XXX
-                                                trypos = find_start_brace(h);
+                                                trypos = find_start_brace();
                                                 if !trypos.is_null() {
                                                     *cur = *trypos;
                                                     // if not "else {" check for terminated
                                                     // again, but skip block for "} else {"
-                                                    l = cin_skipcomment(h, cl());
-                                                    if *l == b'}' || cin_iselse(h, l) == 0 {
+                                                    l = cin_skipcomment(cl());
+                                                    if *l == b'}' || cin_iselse(l) == 0 {
                                                         continue;
                                                     }
                                                     (*cur).line += 1;
@@ -3664,12 +3512,12 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
 
                     // add extra indent for a comment
                     if cin_iscomment(theline) != 0 {
-                        amount += ind(h.ind_comment);
+                        amount += ind(retired::B_IND_COMMENT);
                     }
 
                     // subtract extra left-shift for jump labels
-                    if ind(h.ind_jump_label) > 0 && original_line_islabel {
-                        amount -= ind(h.ind_jump_label);
+                    if ind(retired::B_IND_JUMP_LABEL) > 0 && original_line_islabel {
+                        amount -= ind(retired::B_IND_JUMP_LABEL);
                     }
 
                     break 'theend;
@@ -3686,7 +3534,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                 // prevailing indent and make sure it looks like the start
                 // of a function
                 if t0 == b'{' {
-                    amount = ind(h.ind_first_open);
+                    amount = ind(retired::B_IND_FIRST_OPEN);
                     break 'theend;
                 }
                 // If the NEXT line is a function declaration, the current
@@ -3694,19 +3542,19 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                 // Don't do this if the current line looks like a comment or if the
                 // current line is terminated, ie. ends in ';', or if the current line
                 // contains { or }: "void f() {\n if (1)"
-                if cur_curpos.line < line_count(h)
-                    && cin_nocode(h, theline) == 0
+                if cur_curpos.line < line_count()
+                    && cin_nocode(theline) == 0
                     && !core::ffi::CStr::from_ptr(theline.cast())
                         .to_bytes()
                         .iter()
                         .any(|c| *c == b'{' || *c == b'}')
-                    && cin_ends_in(h, theline, c":".as_ptr().cast()) == 0
-                    && cin_ends_in(h, theline, c",".as_ptr().cast()) == 0
-                    && cin_isfuncdecl(h, ptr::null_mut(), cur_curpos.line + 1, cur_curpos.line + 1)
+                    && cin_ends_in(theline, c":".as_ptr().cast()) == 0
+                    && cin_ends_in(theline, c",".as_ptr().cast()) == 0
+                    && cin_isfuncdecl(ptr::null_mut(), cur_curpos.line + 1, cur_curpos.line + 1)
                         != 0
-                    && cin_isterminated(h, theline, 0, 1) == 0
+                    && cin_isterminated(theline, 0, 1) == 0
                 {
-                    amount = ind(h.ind_func_type);
+                    amount = ind(retired::B_IND_FUNC_TYPE);
                     break 'theend;
                 }
 
@@ -3722,7 +3570,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                     // If we're in a comment or raw string now, skip to the start
                     // of it.
                     // XXX
-                    trypos = ind_find_start_cors(h, ptr::null_mut());
+                    trypos = ind_find_start_cors(ptr::null_mut());
                     if !trypos.is_null() {
                         (*cur).line = (*trypos).line + 1;
                         (*cur).col = 0;
@@ -3732,23 +3580,22 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                     // Are we at the start of a cpp base class declaration or
                     // constructor initialization?  XXX
                     n = 0;
-                    if ind(h.buf_cpp_baseclass) != 0 {
-                        n = cin_is_cpp_baseclass(h, &raw mut cache);
+                    if ind(retired::B_IND_CPP_BASECLASS) != 0 {
+                        n = cin_is_cpp_baseclass(&raw mut cache);
                         l = cl();
                     }
                     if n != 0 {
                         // XXX
-                        amount = get_baseclass_amount(h, cache.col);
+                        amount = get_baseclass_amount(cache.col);
                         break;
                     }
 
                     // Skip preprocessor directives and blank lines.
-                    if cin_ispreproc_cont(h, &raw mut l, &raw mut (*cur).line, &raw mut amount) != 0
-                    {
+                    if cin_ispreproc_cont(&raw mut l, &raw mut (*cur).line, &raw mut amount) != 0 {
                         continue;
                     }
 
-                    if cin_nocode(h, l) != 0 {
+                    if cin_nocode(l) != 0 {
                         continue;
                     }
 
@@ -3762,15 +3609,15 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                     //   ...
                     // } foo,
                     //   bar;
-                    let mut continues = cin_ends_in(h, l, c",".as_ptr().cast()) != 0;
+                    let mut continues = cin_ends_in(l, c",".as_ptr().cast()) != 0;
                     if !continues && *l != 0 {
                         n = i32::from(*l.add(strlen(l) - 1));
                         continues = n == i32::from(b'\\');
                     }
                     if continues {
                         // take us back to opening paren
-                        if find_last_paren(h, l, LPAREN, RPAREN) != 0 {
-                            trypos = find_match_paren(h, maxparen());
+                        if find_last_paren(l, LPAREN, RPAREN) != 0 {
+                            trypos = find_match_paren(maxparen());
                             if !trypos.is_null() {
                                 *cur = *trypos;
                             }
@@ -3790,10 +3637,10 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                             (*cur).col = 0;
                         }
 
-                        amount = (h.indent)(); // XXX
+                        amount = retired::get_indent(); // XXX
 
                         if amount == 0 {
-                            amount = cin_first_id_amount(h);
+                            amount = cin_first_id_amount();
                         }
                         if amount == 0 {
                             amount = ind_continuation;
@@ -3803,7 +3650,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
 
                     // If the line looks like a function declaration, and we're
                     // not in a comment, put it the left margin.
-                    if cin_isfuncdecl(h, ptr::null_mut(), cur_curpos.line, 0) != 0 {
+                    if cin_isfuncdecl(ptr::null_mut(), cur_curpos.line, 0) != 0 {
                         // XXX
                         break;
                     }
@@ -3820,7 +3667,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                     // comments) align at column 0.  For example:
                     // char *string_array[] = { "foo",
                     //     / * x * / "b};ar" }; / * foobar * /
-                    if cin_ends_in(h, l, c"};".as_ptr().cast()) != 0 {
+                    if cin_ends_in(l, c"};".as_ptr().cast()) != 0 {
                         break;
                     }
 
@@ -3828,8 +3675,8 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                     // array constant:
                     // something = [
                     //     234,  <- extra indent
-                    if cin_ends_in(h, l, c"[".as_ptr().cast()) != 0 {
-                        amount = (h.indent)() + ind_continuation;
+                    if cin_ends_in(l, c"[".as_ptr().cast()) != 0 {
+                        amount = retired::get_indent() + ind_continuation;
                         break;
                     }
 
@@ -3837,15 +3684,14 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                     // line ending in '}', e.g. before an #endif.  Don't increase
                     // indent then.
                     look = skipwhite(l);
-                    if *look == b';' && cin_nocode(h, look.add(1)) != 0 {
+                    if *look == b';' && cin_nocode(look.add(1)) != 0 {
                         let curpos_save = *cur;
 
                         while (*cur).line > 1 {
                             (*cur).line -= 1;
                             look = gl((*cur).line);
-                            if !(cin_nocode(h, look) != 0
+                            if !(cin_nocode(look) != 0
                                 || cin_ispreproc_cont(
-                                    h,
                                     &raw mut look,
                                     &raw mut (*cur).line,
                                     &raw mut amount,
@@ -3854,7 +3700,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                                 break;
                             }
                         }
-                        if (*cur).line > 0 && cin_ends_in(h, look, c"}".as_ptr().cast()) != 0 {
+                        if (*cur).line > 0 && cin_ends_in(look, c"}".as_ptr().cast()) != 0 {
                             break;
                         }
 
@@ -3864,8 +3710,8 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                     // If the PREVIOUS line is a function declaration, the current
                     // line (and the ones that follow) needs to be indented as
                     // parameters.
-                    if cin_isfuncdecl(h, &raw mut l, (*cur).line, 0) != 0 {
-                        amount = ind(h.ind_param);
+                    if cin_isfuncdecl(&raw mut l, (*cur).line, 0) != 0 {
+                        amount = ind(retired::B_IND_PARAM);
                         break;
                     }
 
@@ -3874,9 +3720,9 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                     // int foo,
                     //     bar;
                     // indent_to_0 here;
-                    if cin_ends_in(h, l, c";".as_ptr().cast()) != 0 {
+                    if cin_ends_in(l, c";".as_ptr().cast()) != 0 {
                         l = gl((*cur).line - 1);
-                        if cin_ends_in(h, l, c",".as_ptr().cast()) != 0 || ends_in_backslash(l) {
+                        if cin_ends_in(l, c",".as_ptr().cast()) != 0 || ends_in_backslash(l) {
                             break;
                         }
                         l = cl();
@@ -3887,19 +3733,19 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                     //
                     // Position the cursor over the rightmost paren, so that
                     // matching it will take us back to the start of the line.
-                    find_last_paren(h, l, LPAREN, RPAREN);
+                    find_last_paren(l, LPAREN, RPAREN);
 
-                    trypos = find_match_paren(h, maxparen());
+                    trypos = find_match_paren(maxparen());
                     if !trypos.is_null() {
                         *cur = *trypos;
                     }
-                    amount = (h.indent)(); // XXX
+                    amount = retired::get_indent(); // XXX
                     break;
                 }
 
                 // add extra indent for a comment
                 if cin_iscomment(theline) != 0 {
-                    amount += ind(h.ind_comment);
+                    amount += ind(retired::B_IND_COMMENT);
                 }
 
                 // add extra indent if the previous line ended in a backslash:
@@ -3910,7 +3756,7 @@ unsafe fn get_c_indent(h: &CIndentHost) -> i32 {
                 if cur_curpos.line > 1 {
                     l = gl(cur_curpos.line - 1);
                     if ends_in_backslash(l) {
-                        cur_amount = cin_get_equal_amount(h, cur_curpos.line - 1);
+                        cur_amount = cin_get_equal_amount(cur_curpos.line - 1);
                         if cur_amount > 0 {
                             amount = cur_amount;
                         } else if cur_amount == 0 {
@@ -3935,9 +3781,9 @@ export!(reovim_get_c_indent,get_c_indent,() -> i32);
 
 /// Find the matching "if" for an "else" (or "do" for a "while") within the
 /// scope starting at "ourscope"; leaves the cursor on it and returns OK.
-unsafe fn find_match(h: &CIndentHost, lookfor: i32, ourscope: i32) -> i32 {
+unsafe fn find_match(lookfor: i32, ourscope: i32) -> i32 {
     unsafe {
-        let cur = cursor(h);
+        let cur = cursor();
         let mut elselevel;
         let mut whilelevel;
 
@@ -3955,18 +3801,18 @@ unsafe fn find_match(h: &CIndentHost, lookfor: i32, ourscope: i32) -> i32 {
             (*cur).line -= 1;
             (*cur).col = 0;
 
-            let mut look = cin_skipcomment(h, (h.cursor_line)());
-            if cin_iselse(h, look) == 0
-                && cin_isif(h, look) == 0
-                && cin_isdo(h, look) == 0 // XXX
-                && cin_iswhileofdo(h, look, (*cur).line) == 0
+            let mut look = cin_skipcomment(retired::get_cursor_line_ptr());
+            if cin_iselse(look) == 0
+                && cin_isif(look) == 0
+                && cin_isdo(look) == 0 // XXX
+                && cin_iswhileofdo(look, (*cur).line) == 0
             {
                 continue;
             }
 
             // if we've gone outside the braces entirely,
             // we must be out of scope...
-            let theirscope = find_start_brace(h); // XXX
+            let theirscope = find_start_brace(); // XXX
             if theirscope.is_null() {
                 break;
             }
@@ -3988,11 +3834,11 @@ unsafe fn find_match(h: &CIndentHost, lookfor: i32, ourscope: i32) -> i32 {
             // if it was an "else" (that's not an "else if")
             // then we need to go back to another if, so
             // increment elselevel
-            look = cin_skipcomment(h, (h.cursor_line)());
+            look = cin_skipcomment(retired::get_cursor_line_ptr());
             if !(lookfor == LOOKFOR_IF && whilelevel != 0) {
-                if cin_iselse(h, look) != 0 {
-                    let mightbeif = cin_skipcomment(h, look.add(4));
-                    if cin_isif(h, mightbeif) == 0 {
+                if cin_iselse(look) != 0 {
+                    let mightbeif = cin_skipcomment(look.add(4));
+                    if cin_isif(mightbeif) == 0 {
                         elselevel += 1;
                     }
                     continue;
@@ -4000,7 +3846,7 @@ unsafe fn find_match(h: &CIndentHost, lookfor: i32, ourscope: i32) -> i32 {
 
                 // if it was a "while" then we need to go back to
                 // another "do", so increment whilelevel.  XXX
-                if cin_isif(h, look) != 0 {
+                if cin_isif(look) != 0 {
                     elselevel -= 1;
                     // When looking for an "if" ignore "while"s that
                     // get in the way.
@@ -4010,13 +3856,13 @@ unsafe fn find_match(h: &CIndentHost, lookfor: i32, ourscope: i32) -> i32 {
                 }
             }
 
-            if cin_iswhileofdo(h, look, (*cur).line) != 0 {
+            if cin_iswhileofdo(look, (*cur).line) != 0 {
                 whilelevel += 1;
                 continue;
             }
 
             // If it's a "do" decrement whilelevel
-            if cin_isdo(h, look) != 0 {
+            if cin_isdo(look) != 0 {
                 whilelevel -= 1;
             }
 
@@ -4030,7 +3876,6 @@ unsafe fn find_match(h: &CIndentHost, lookfor: i32, ourscope: i32) -> i32 {
         FAIL
     }
 }
-export!(reovim_find_match,find_match,(lookfor:i32,ourscope:i32) -> i32);
 
 const KEY_OPEN_FORW: i32 = 0x101;
 const KEY_OPEN_BACK: i32 = 0x102;
@@ -4038,19 +3883,19 @@ const KEY_COMPLETE: i32 = 0x103;
 
 /// Check if character "keytyped" is in 'cinkeys' (or 'indentkeys' when an
 /// indent expression is set) for the stage "when".
-unsafe fn in_cinkeys(h: &CIndentHost, keytyped: i32, when: i32, line_is_empty: bool) -> bool {
+unsafe fn in_cinkeys(keytyped: i32, when: i32, line_is_empty: bool) -> bool {
     unsafe {
         if keytyped == 0 {
             // Can happen with CTRL-Y and CTRL-E on a short line.
             return false;
         }
 
-        let b = *h.current_buf;
-        let cur = cursor(h);
-        let mut look: *mut u8 = if *load::<*const u8>(b, h.buf_inde) != 0 {
-            load(b, h.buf_indk) // 'indentexpr' set: use 'indentkeys'
+        let b = retired::curbuf;
+        let cur = cursor();
+        let mut look: *mut u8 = if *load::<*const u8>(b, retired::B_P_INDE) != 0 {
+            load(b, retired::B_P_INDK) // 'indentexpr' set: use 'indentkeys'
         } else {
-            load(b, h.buf_cink) // 'indentexpr' empty: use 'cinkeys'
+            load(b, retired::B_P_CINK) // 'indentexpr' empty: use 'cinkeys'
         };
         while *look != 0 {
             // Find out if we want to try a match with this key, depending on
@@ -4099,7 +3944,7 @@ unsafe fn in_cinkeys(h: &CIndentHost, keytyped: i32, when: i32, line_is_empty: b
                 // 'e' means to check for "else" at start of line and just before the
                 // cursor.
                 if try_match && keytyped == i32::from(b'e') && (*cur).col >= 4 {
-                    let p: *const u8 = (h.cursor_line)();
+                    let p: *const u8 = retired::get_cursor_line_ptr();
                     let at = p.offset((*cur).col as isize - 4);
                     if skipwhite(p) == at && starts(at, b"else") {
                         return true;
@@ -4111,17 +3956,17 @@ unsafe fn in_cinkeys(h: &CIndentHost, keytyped: i32, when: i32, line_is_empty: b
                 // statement, or when it was before typing the ':' (to fix
                 // class::method for C++).
                 if try_match && keytyped == i32::from(b':') {
-                    let mut p = (h.cursor_line)();
-                    if cin_iscase(h, p, false) || cin_isscopedecl(h, p) || cin_islabel(h) {
+                    let mut p = retired::get_cursor_line_ptr();
+                    if cin_iscase(p, false) || cin_isscopedecl(p) || cin_islabel() {
                         return true;
                     }
                     // Need to get the line again after cin_islabel().
-                    p = (h.cursor_line)();
+                    p = retired::get_cursor_line_ptr();
                     let col = (*cur).col as isize;
                     if col > 2 && *p.offset(col - 1) == b':' && *p.offset(col - 2) == b':' {
                         *p.offset(col - 1) = b' ';
-                        let i = cin_iscase(h, p, false) || cin_isscopedecl(h, p) || cin_islabel(h);
-                        p = (h.cursor_line)();
+                        let i = cin_iscase(p, false) || cin_isscopedecl(p) || cin_islabel();
+                        p = retired::get_cursor_line_ptr();
                         *p.offset(col - 1) = b':';
                         if i {
                             return true;
@@ -4139,7 +3984,7 @@ unsafe fn in_cinkeys(h: &CIndentHost, keytyped: i32, when: i32, line_is_empty: b
                         return true;
                     }
 
-                    if keytyped == (h.special_key_code)(look.add(1)) {
+                    if keytyped == retired::special_key_code(look.add(1)) {
                         return true;
                     }
                 }
@@ -4165,7 +4010,7 @@ unsafe fn in_cinkeys(h: &CIndentHost, keytyped: i32, when: i32, line_is_empty: b
                     let mut matched = false;
                     let same = |s: *const u8| -> bool {
                         if icase {
-                            (h.strnicmp)(s, look, len as usize) == 0
+                            retired::strnicmp(s, look, len as usize) == 0
                         } else {
                             same_prefix(s, look, len as usize)
                         }
@@ -4174,11 +4019,11 @@ unsafe fn in_cinkeys(h: &CIndentHost, keytyped: i32, when: i32, line_is_empty: b
                     if keytyped == KEY_COMPLETE {
                         // Just completed a word, check if it starts with "look".
                         // search back for the start of a word.
-                        let line: *const u8 = (h.cursor_line)();
+                        let line: *const u8 = retired::get_cursor_line_ptr();
                         let mut s = line.offset((*cur).col as isize);
                         while s > line {
-                            let n = (h.prevptr)(line, s);
-                            if !(h.iswordp)(n) {
+                            let n = retired::prevptr(line, s);
+                            if !retired::iswordp(n) {
                                 break;
                             }
                             s = n;
@@ -4192,11 +4037,11 @@ unsafe fn in_cinkeys(h: &CIndentHost, keytyped: i32, when: i32, line_is_empty: b
                         if keytyped == last
                             || (icase
                                 && (0..256).contains(&keytyped)
-                                && (h.tolower)(keytyped) == (h.tolower)(last))
+                                && retired::tolower_(keytyped) == retired::tolower_(last))
                         {
-                            let line: *const u8 = (h.cursor_pos)();
+                            let line: *const u8 = retired::get_cursor_pos_ptr();
                             if ((*cur).col as isize == len
-                                || !(h.iswordc)(i32::from(*line.offset(-len - 1))))
+                                || !retired::vim_iswordc(i32::from(*line.offset(-len - 1))))
                                 && same(line.offset(-len))
                             {
                                 matched = true;
@@ -4206,7 +4051,7 @@ unsafe fn in_cinkeys(h: &CIndentHost, keytyped: i32, when: i32, line_is_empty: b
                     if matched
                         && try_match_word
                         && !try_match
-                        && (h.whitecols)() as isize != (*cur).col as isize - len
+                        && retired::whitecols() as isize != (*cur).col as isize - len
                     {
                         // "0=word": Check if there are only blanks before the
                         // word.
@@ -4228,7 +4073,7 @@ unsafe fn in_cinkeys(h: &CIndentHost, keytyped: i32, when: i32, line_is_empty: b
             }
 
             // Skip over ", ".
-            look = (h.skip_option_part)(look);
+            look = retired::skip_option_part(look);
         }
         false
     }
@@ -4236,26 +4081,26 @@ unsafe fn in_cinkeys(h: &CIndentHost, keytyped: i32, when: i32, line_is_empty: b
 export!(reovim_in_cinkeys,in_cinkeys,(keytyped:i32,when:i32,line_is_empty:bool) -> bool);
 
 /// Do C or expression indenting on the current line.
-unsafe fn do_c_expr_indent(h: &CIndentHost) {
-    unsafe { (h.fixthisline)(*load::<*const u8>(*h.current_buf, h.buf_inde) != 0) }
+unsafe fn do_c_expr_indent() {
+    unsafe { retired::fixthisline_(*load::<*const u8>(retired::curbuf, retired::B_P_INDE) != 0) }
 }
 export!(reovim_do_c_expr_indent,do_c_expr_indent,() -> ());
 
 /// "cindent(lnum)" function
-unsafe fn f_cindent(h: &CIndentHost, argvars: *mut c_void, rettv: *mut c_void, _fptr: *mut c_void) {
+unsafe fn f_cindent(argvars: *mut c_void, rettv: *mut c_void, _fptr: *mut c_void) {
     unsafe {
-        let cur = cursor(h);
+        let cur = cursor();
         let pos = *cur;
-        let lnum = (h.tv_lnum)(argvars);
-        let number = if lnum >= 1 && lnum <= line_count(h) {
+        let lnum = retired::tv_lnum(argvars);
+        let number = if lnum >= 1 && lnum <= line_count() {
             (*cur).line = lnum;
-            let n = get_c_indent(h);
+            let n = get_c_indent();
             *cur = pos;
             i64::from(n)
         } else {
             -1
         };
-        *field::<i64>(rettv, h.tv_number) = number;
+        *field::<i64>(rettv, retired::TV_NUMBER) = number;
     }
 }
 export!(reovim_f_cindent,f_cindent,(argvars:*mut c_void,rettv:*mut c_void,fptr:*mut c_void) -> ());

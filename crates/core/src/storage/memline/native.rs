@@ -7,8 +7,7 @@
 use super::{
     Host, ZeroBlock,
     discovery::{
-        DiscoveryHost, reovim_storage_find_recovery, reovim_storage_make_swap,
-        reovim_storage_swap_dictionary,
+        reovim_storage_find_recovery, reovim_storage_make_swap, reovim_storage_swap_dictionary,
     },
     lifecycle::{
         FileStat, LifecycleHost, reovim_storage_all, reovim_storage_check_swap,
@@ -17,7 +16,7 @@ use super::{
         reovim_storage_preserve, reovim_storage_set_flags, reovim_storage_set_name,
         reovim_storage_sync_all, reovim_storage_update_header,
     },
-    recovery::{RecoveryHost, reovim_storage_recover},
+    recovery::reovim_storage_recover,
     reovim_ml_allocated, reovim_ml_append_buffer, reovim_ml_append_current,
     reovim_ml_bytes_to_long, reovim_ml_clear_marked, reovim_ml_current_deleted,
     reovim_ml_decrement, reovim_ml_decrement_skip, reovim_ml_delete_buffer,
@@ -69,7 +68,7 @@ pub(super) const IOSIZE: usize = 1025;
 /// `offsetof(buf_T, b_fnum)` (`b_fnum` is `handle`)
 const BUF_FNUM: usize = 0;
 /// `offsetof(buf_T, b_fname)`
-const BUF_FNAME: usize = 176;
+pub(super) const BUF_FNAME: usize = 176;
 
 /// `uv_stat_t` inside `FileInfo`: 12 `uint64_t` fields and four `uv_timespec_t`.
 #[repr(C)]
@@ -111,7 +110,7 @@ unsafe extern "C" {
     static inhibit_delete_count: i32;
     static mut cmdmod: i32;
     static p_uc: i64;
-    static mut p_dir: *mut u8;
+    pub(super) static mut p_dir: *mut u8;
     pub(super) static mut p_shm: *mut u8;
     pub(super) static p_verbose: i64;
     static mut msg_silent: i32;
@@ -120,22 +119,22 @@ unsafe extern "C" {
     static mut did_check_timestamps: bool;
     static mut need_check_timestamps: bool;
     static Versions: [*mut u8; 0];
-    static mut allbuf_lock: i32;
-    static mut msg_ext_skip_flush: bool;
+    pub(super) static mut allbuf_lock: i32;
+    pub(super) static mut msg_ext_skip_flush: bool;
     pub(super) static mut recoverymode: bool;
     pub(super) static mut swap_exists_action: i32;
     pub(super) static mut got_int: bool;
     pub(super) static mut NameBuff: [u8; 4096];
-    static msg_row: i32;
-    static mut cmdline_row: i32;
+    pub(super) static msg_row: i32;
+    pub(super) static mut cmdline_row: i32;
     static no_lines_msg: [c_char; 0];
 
     static reovim_memfile_host: MemfileHost;
     static reovim_allocation_host: AllocationHost;
     static reovim_window_host: WindowHost;
     static reovim_storage_undo_host: UndoHost;
-    static reovim_value_host: ValueHost;
-    static reovim_storage_change_host: ChangeHost;
+    pub(super) static reovim_value_host: ValueHost;
+    pub(super) static reovim_storage_change_host: ChangeHost;
 
     fn get_fileformat(buf: *mut c_void) -> i32;
     fn same_directory(a: *mut u8, b: *mut u8) -> bool;
@@ -167,31 +166,41 @@ unsafe extern "C" {
     fn os_proc_running(pid: i32) -> bool;
     fn os_path_exists(path: *const u8) -> bool;
     fn strcasecmp(left: *const u8, right: *const u8) -> i32;
-    fn path_is_absolute(path: *const u8) -> bool;
-    fn modname(name: *const u8, extension: *const u8, prepend_dot: bool) -> *mut u8;
-    fn set_vim_var_string(index: i32, value: *const u8, len: isize);
-    fn get_vim_var_str(index: i32) -> *const u8;
-    fn os_open(path: *const u8, flags: i32, mode: i32) -> i32;
-    fn read_eintr(fd: i32, buffer: *mut c_void, len: usize) -> isize;
-    fn close(fd: i32) -> i32;
-    fn copy_option_part(option: *mut *mut u8, buf: *mut u8, size: usize, seps: *const u8) -> usize;
-    fn expand_wildcards(
+    pub(super) fn path_is_absolute(path: *const u8) -> bool;
+    pub(super) fn modname(name: *const u8, extension: *const u8, prepend_dot: bool) -> *mut u8;
+    pub(super) fn set_vim_var_string(index: i32, value: *const u8, len: isize);
+    pub(super) fn get_vim_var_str(index: i32) -> *const u8;
+    pub(super) fn os_open(path: *const u8, flags: i32, mode: i32) -> i32;
+    pub(super) fn read_eintr(fd: i32, buffer: *mut c_void, len: usize) -> isize;
+    pub(super) fn close(fd: i32) -> i32;
+    pub(super) fn copy_option_part(
+        option: *mut *mut u8,
+        buf: *mut u8,
+        size: usize,
+        seps: *const u8,
+    ) -> usize;
+    pub(super) fn expand_wildcards(
         count: i32,
         patterns: *mut *mut u8,
         found: *mut i32,
         files: *mut *mut *mut u8,
         flags: i32,
     ) -> i32;
-    fn FreeWild(count: i32, files: *mut *mut u8);
-    fn path_full_compare(a: *mut u8, b: *mut u8, check_name: bool, expand_env: bool) -> i32;
-    fn ui_flush();
+    pub(super) fn FreeWild(count: i32, files: *mut *mut u8);
+    pub(super) fn path_full_compare(
+        a: *mut u8,
+        b: *mut u8,
+        check_name: bool,
+        expand_env: bool,
+    ) -> i32;
+    pub(super) fn ui_flush();
     pub(super) fn os_ctime_r(clock: *const i64, out: *mut u8, len: usize, newline: bool)
     -> *mut u8;
     pub(super) fn os_isdir(path: *const u8) -> bool;
     pub(super) fn msg_reset_scroll();
     pub(super) fn os_remove(path: *const u8) -> i32;
-    fn line_breakcheck();
-    fn check_cursor(window: *mut c_void);
+    pub(super) fn line_breakcheck();
+    pub(super) fn check_cursor(window: *mut c_void);
 
     fn os_fileinfo(path: *const u8, info: *mut FileInfo) -> bool;
     fn os_fileinfo_size(info: *const FileInfo) -> u64;
@@ -244,7 +253,7 @@ unsafe extern "C-unwind" {
         one_key: bool,
         mouse: *mut bool,
     ) -> i32;
-    fn getout(exitval: i32);
+    pub(super) fn getout(exitval: i32);
     fn buf_spname(buf: *mut c_void) -> *const u8;
     fn setfname(buf: *mut c_void, full: *mut u8, short: *mut u8, message: bool) -> i32;
     fn readfile(
@@ -332,8 +341,8 @@ static mut LAST_CHUNK: i32 = 0;
 pub(super) static mut PROC_RUNNING: i32 = 0;
 
 #[repr(transparent)]
-pub struct SyncHost<T>(pub T);
-unsafe impl<T> Sync for SyncHost<T> {}
+pub struct SyncWrap<T>(pub T);
+unsafe impl<T> Sync for SyncWrap<T> {}
 
 // `_()` is the identity here: the REOVIM_RUST_CORE build has no HAVE_WORKING_LIBINTL.
 
@@ -372,7 +381,7 @@ unsafe extern "C-unwind" fn ml_open_buffer() -> i32 {
 }
 
 #[unsafe(export_name = "reovim_memline_host")]
-pub static REOVIM_MEMLINE_HOST: SyncHost<Host> = SyncHost(Host {
+pub static REOVIM_MEMLINE_HOST: SyncWrap<Host> = SyncWrap(Host {
     memfile: &raw const reovim_memfile_host,
     allocation: &raw const reovim_allocation_host,
     current: &raw mut curbuf,
@@ -472,7 +481,7 @@ unsafe extern "C-unwind" fn storage_error(id: i32, buf: *mut c_void) {
 }
 
 #[unsafe(export_name = "reovim_storage_lifecycle_host")]
-pub static REOVIM_STORAGE_LIFECYCLE_HOST: SyncHost<LifecycleHost> = SyncHost(LifecycleHost {
+pub static REOVIM_STORAGE_LIFECYCLE_HOST: SyncWrap<LifecycleHost> = SyncWrap(LifecycleHost {
     lines: &raw const REOVIM_MEMLINE_HOST.0,
     window: &raw const reovim_window_host,
     undo: &raw const reovim_storage_undo_host,
@@ -536,7 +545,7 @@ pub static REOVIM_STORAGE_LIFECYCLE_HOST: SyncHost<LifecycleHost> = SyncHost(Lif
     compare_case: strcasecmp,
 });
 
-unsafe extern "C" fn read_link(
+pub(super) unsafe extern "C" fn read_link(
     name: *const u8,
     out: *mut u8,
     capacity: usize,
@@ -550,15 +559,15 @@ unsafe extern "C" fn read_link(
         ret
     }
 }
-unsafe extern "C-unwind" fn symlink_error(name: *const u8) {
+pub(super) unsafe extern "C-unwind" fn symlink_error(name: *const u8) {
     unsafe {
         semsg(c"E773: Symlink loop for \"%s\"".as_ptr(), name);
     }
 }
-unsafe extern "C" fn after_separator(base: *const u8, p: *const u8) -> bool {
+pub(super) unsafe extern "C" fn after_separator(base: *const u8, p: *const u8) -> bool {
     unsafe { after_pathsep(base, p) != 0 }
 }
-unsafe extern "C-unwind" fn swap_event(name: *const u8) {
+pub(super) unsafe extern "C-unwind" fn swap_event(name: *const u8) {
     unsafe {
         apply_autocmds(
             EVENT_SWAPEXISTS,
@@ -569,14 +578,14 @@ unsafe extern "C-unwind" fn swap_event(name: *const u8) {
         );
     }
 }
-unsafe extern "C-unwind" fn recovery_start() {
+pub(super) unsafe extern "C-unwind" fn recovery_start() {
     unsafe {
         msg_ext_set_kind(c"list_cmd".as_ptr());
         msg(c"Swap files found:".as_ptr(), 0);
         msg_putchar(i32::from(b'\n'));
     }
 }
-unsafe extern "C-unwind" fn recovery_directory(name: *const u8, unnamed: bool) {
+pub(super) unsafe extern "C-unwind" fn recovery_directory(name: *const u8, unnamed: bool) {
     unsafe {
         if *name == b'.' && *name.add(1) == 0 {
             msg_puts(if unnamed {
@@ -591,7 +600,7 @@ unsafe extern "C-unwind" fn recovery_directory(name: *const u8, unnamed: bool) {
         }
     }
 }
-unsafe extern "C-unwind" fn recovery_file(count: i32, name: *mut u8) {
+pub(super) unsafe extern "C-unwind" fn recovery_file(count: i32, name: *mut u8) {
     unsafe {
         msg_outnum(count);
         msg_puts(c".    ".as_ptr());
@@ -617,7 +626,7 @@ unsafe extern "C-unwind" fn recovery_file(count: i32, name: *mut u8) {
         xfree(message.items.cast());
     }
 }
-unsafe extern "C-unwind" fn recovery_none() {
+pub(super) unsafe extern "C-unwind" fn recovery_none() {
     unsafe { msg_puts(c"      -- none --\n".as_ptr()) }
 }
 pub(super) unsafe extern "C" fn expand(source: *const u8, dest: *mut u8, size: usize) {
@@ -625,48 +634,6 @@ pub(super) unsafe extern "C" fn expand(source: *const u8, dest: *mut u8, size: u
         expand_env(source.cast(), dest.cast(), size as i32);
     }
 }
-
-#[unsafe(export_name = "reovim_storage_discovery_host")]
-pub static REOVIM_STORAGE_DISCOVERY_HOST: SyncHost<DiscoveryHost> = SyncHost(DiscoveryHost {
-    lifecycle: &raw const REOVIM_STORAGE_LIFECYCLE_HOST.0,
-    values: &raw const reovim_value_host,
-    // HAVE_READLINK
-    has_readlink: cfg!(unix),
-    read_link,
-    absolute: path_is_absolute,
-    loop_error: symlink_error,
-    after_separator,
-    modified_name: modname,
-    // offsetof(buf_T, b_fname)
-    buffer_name: BUF_FNAME,
-    all_buffer_lock: &raw mut allbuf_lock,
-    // VV_SWAPNAME, VV_SWAPCHOICE
-    swap_name: 47,
-    swap_choice: 48,
-    set_variable: set_vim_var_string,
-    get_variable: get_vim_var_str,
-    swap_event,
-    open: os_open,
-    read: read_eintr,
-    close,
-    // O_RDONLY
-    read_flags: 0,
-    directory: &raw const p_dir,
-    skip_flush: &raw mut msg_ext_skip_flush,
-    option_part: copy_option_part,
-    expand: expand_wildcards,
-    free_wild: FreeWild,
-    compare: path_full_compare,
-    // EW_KEEPALL|EW_FILE|EW_SILENT
-    wildcard_flags: 50,
-    // kEqualFiles
-    equal_files: 1,
-    report_start: recovery_start,
-    report_directory: recovery_directory,
-    report_file: recovery_file,
-    report_none: recovery_none,
-    ui_flush,
-});
 
 pub(super) unsafe extern "C" fn report_stat(
     name: *const u8,
@@ -834,10 +801,10 @@ pub(super) unsafe extern "C-unwind" fn swap_multiline(out: *mut c_void) {
     }
 }
 
-unsafe extern "C" fn recovery_external() -> bool {
+pub(super) unsafe extern "C" fn recovery_external() -> bool {
     unsafe { ui_has(UI_MESSAGES) }
 }
-unsafe extern "C-unwind" fn recovery_choose() -> i32 {
+pub(super) unsafe extern "C-unwind" fn recovery_choose() -> i32 {
     unsafe {
         prompt_for_input(
             c"Enter number of swap file to use (0 to quit): ".as_ptr(),
@@ -847,16 +814,16 @@ unsafe extern "C-unwind" fn recovery_choose() -> i32 {
         )
     }
 }
-unsafe extern "C" fn recovery_kind(kind: i32) {
+pub(super) unsafe extern "C" fn recovery_kind(kind: i32) {
     unsafe { msg_ext_set_kind(if kind == 0 { c"emsg" } else { c"wmsg" }.as_ptr()) }
 }
-unsafe extern "C" fn recovery_special(buffer: *mut c_void) -> *const u8 {
+pub(super) unsafe extern "C" fn recovery_special(buffer: *mut c_void) -> *const u8 {
     unsafe { buf_spname(buffer) }
 }
-unsafe extern "C-unwind" fn recovery_name(buffer: *mut c_void, name: *const u8) -> i32 {
+pub(super) unsafe extern "C-unwind" fn recovery_name(buffer: *mut c_void, name: *const u8) -> i32 {
     unsafe { setfname(buffer, name.cast_mut(), ptr::null_mut(), true) }
 }
-unsafe extern "C-unwind" fn recovery_read(
+pub(super) unsafe extern "C-unwind" fn recovery_read(
     name: *const u8,
     line: i32,
     skip: i32,
@@ -876,10 +843,10 @@ unsafe extern "C-unwind" fn recovery_read(
         )
     }
 }
-unsafe extern "C" fn recovery_format(format: i32) {
+pub(super) unsafe extern "C" fn recovery_format(format: i32) {
     unsafe { set_fileformat(format, OPT_LOCAL) }
 }
-unsafe extern "C-unwind" fn recovery_encoding(encoding: *const u8) {
+pub(super) unsafe extern "C-unwind" fn recovery_encoding(encoding: *const u8) {
     unsafe {
         // CSTR_AS_OPTVAL(encoding)
         let size = core::ffi::CStr::from_ptr(encoding.cast()).count_bytes();
@@ -896,10 +863,10 @@ unsafe extern "C-unwind" fn recovery_encoding(encoding: *const u8) {
         );
     }
 }
-unsafe extern "C" fn recovery_redraw() {
+pub(super) unsafe extern "C" fn recovery_redraw() {
     unsafe { redraw_curbuf_later(UPD_NOT_VALID) }
 }
-unsafe extern "C-unwind" fn recovery_post(kind: i32, buffer: *mut c_void) {
+pub(super) unsafe extern "C-unwind" fn recovery_post(kind: i32, buffer: *mut c_void) {
     unsafe {
         let name = *buffer.cast::<u8>().add(BUF_FNAME).cast::<*mut u8>();
         apply_autocmds(
@@ -927,10 +894,14 @@ static RECOVERY_TEXT: [&core::ffi::CStr; 10] = [
     c"??? lines may be missing",
     c"???END",
 ];
-unsafe extern "C" fn recovery_text(kind: i32) -> *mut u8 {
+pub(super) unsafe extern "C" fn recovery_text(kind: i32) -> *mut u8 {
     RECOVERY_TEXT[kind as usize].as_ptr().cast_mut().cast()
 }
-unsafe extern "C-unwind" fn recovery_message(kind: i32, name: *const u8, block: *mut ZeroBlock) {
+pub(super) unsafe extern "C-unwind" fn recovery_message(
+    kind: i32,
+    name: *const u8,
+    block: *mut ZeroBlock,
+) {
     let hl_id = HLF_E;
     unsafe {
         match kind {
@@ -1052,44 +1023,8 @@ unsafe extern "C-unwind" fn recovery_message(kind: i32, name: *const u8, block: 
     }
 }
 
-#[unsafe(export_name = "reovim_storage_recovery_host")]
-pub static REOVIM_STORAGE_RECOVERY_HOST: SyncHost<RecoveryHost> = SyncHost(RecoveryHost {
-    discovery: &raw const REOVIM_STORAGE_DISCOVERY_HOST.0,
-    change: &raw const reovim_storage_change_host,
-    // sizeof(buf_T)
-    buffer_size: 12752,
-    // MIN_SWAP_PAGE_SIZE
-    minimum_page: 1048,
-    // BF_RECOVERED, READ_NEW, NOTDONE
-    recovered_flag: 1,
-    read_new: 1,
-    not_done: 2,
-    recovery: &raw mut recoverymode,
-    interrupt: &raw mut got_int,
-    name_buffer: (&raw mut NameBuff).cast(),
-    message_row: &raw const msg_row,
-    command_row: &raw mut cmdline_row,
-    external_messages: recovery_external,
-    choose: recovery_choose,
-    quit: getout,
-    kind: recovery_kind,
-    message: recovery_message,
-    text: recovery_text,
-    expand,
-    set_name: recovery_name,
-    special_name: recovery_special,
-    read_file: recovery_read,
-    set_format: recovery_format,
-    set_encoding: recovery_encoding,
-    breakcheck: line_breakcheck,
-    check_cursor,
-    redraw: recovery_redraw,
-    post_event: recovery_post,
-});
-
 const MEMLINE: *const Host = &raw const REOVIM_MEMLINE_HOST.0;
 const LIFECYCLE: *const LifecycleHost = &raw const REOVIM_STORAGE_LIFECYCLE_HOST.0;
-const DISCOVERY: *const DiscoveryHost = &raw const REOVIM_STORAGE_DISCOVERY_HOST.0;
 
 /// Defines the C entry points of the retired memline.c; each calls the Rust kernel with the
 /// Rust-owned Host directly.
@@ -1117,21 +1052,21 @@ entry! {
     "ml_timestamp" fn ml_timestamp(buf: *mut c_void) =
         reovim_storage_update_header(buf, 0, LIFECYCLE);
     "ml_recover" fn ml_recover(checkext: bool) =
-        reovim_storage_recover(checkext, &raw const REOVIM_STORAGE_RECOVERY_HOST.0);
+        reovim_storage_recover(checkext);
     "recover_names" fn recover_names(
         fname: *mut u8,
         do_list: bool,
         ret_list: *mut List,
         nr: i32,
         fname_out: *mut *mut u8
-    ) -> i32 = reovim_storage_find_recovery(fname, do_list, ret_list, nr, fname_out, DISCOVERY);
+    ) -> i32 = reovim_storage_find_recovery(fname, do_list, ret_list, nr, fname_out);
     "make_percent_swname" fn make_percent_swname(
         dir: *mut u8,
         dir_end: *mut u8,
         name: *const u8
     ) -> *mut u8 = reovim_storage_percent_name(dir, dir_end, name, LIFECYCLE);
     "swapfile_dict" fn swapfile_dict(fname: *const u8, d: *mut Dict) =
-        reovim_storage_swap_dictionary(fname, d, DISCOVERY);
+        reovim_storage_swap_dictionary(fname, d);
     "ml_sync_all" fn ml_sync_all(check_file: i32, check_char: i32, do_fsync: bool) =
         reovim_storage_sync_all(check_file, check_char, do_fsync, LIFECYCLE);
     "ml_preserve" fn ml_preserve(buf: *mut c_void, message: bool, do_fsync: bool) =
@@ -1202,7 +1137,7 @@ entry! {
         _ffname: *mut u8,
         _buf: *mut c_void,
         dir_name: *mut u8
-    ) -> *mut u8 = reovim_storage_make_swap(fname, dir_name, DISCOVERY);
+    ) -> *mut u8 = reovim_storage_make_swap(fname, dir_name);
     "get_file_in_dir" fn get_file_in_dir(fname: *mut u8, dname: *mut u8) -> *mut u8 =
         reovim_storage_file_in_directory(fname, dname, LIFECYCLE);
     "ml_setflags" fn ml_setflags(buf: *mut c_void) = reovim_storage_set_flags(buf, LIFECYCLE);
@@ -1223,7 +1158,7 @@ entry! {
 #[cfg(unix)]
 #[unsafe(export_name = "resolve_symlink")]
 pub unsafe extern "C-unwind" fn resolve_symlink(fname: *const u8, buf: *mut u8) -> i32 {
-    unsafe { super::discovery::reovim_storage_resolve_symlink(fname, buf, DISCOVERY) }
+    unsafe { super::discovery::reovim_storage_resolve_symlink(fname, buf) }
 }
 
 #[cfg(test)]

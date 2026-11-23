@@ -28,14 +28,8 @@ unsafe fn white(p: *mut u8) -> *mut u8 {
 fn iswhite(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }
-unsafe fn engine() -> &'static engine::EngineHost {
-    &retired::reovim_fold_engine_host
-}
-unsafe fn marker() -> &'static MarkerHost {
-    unsafe { &*engine().marker }
-}
 unsafe fn query() -> &'static QueryHost {
-    unsafe { &*(*marker().mutation).query }
+    &retired::reovim_fold_query_host
 }
 unsafe fn tree() -> &'static Host {
     unsafe { &*(*query().control).tree }
@@ -53,7 +47,7 @@ unsafe fn text_host() -> *const TextHost {
     (&raw const retired::reovim_text_host).cast()
 }
 unsafe fn line(lnum: i32) -> *mut u8 {
-    unsafe { (marker().line)(*engine().current_buffer, lnum) }
+    unsafe { retired::ml_get_buf(retired::curbuf, lnum) }
 }
 unsafe fn free(p: *mut u8) {
     unsafe {
@@ -62,9 +56,8 @@ unsafe fn free(p: *mut u8) {
 }
 unsafe fn cleanup(base: *mut u8) {
     unsafe {
-        let m = marker();
         let w = window();
-        let cms = white(*field::<*mut u8>(*engine().current_buffer, m.comment));
+        let cms = white(*field::<*mut u8>(retired::curbuf, retired::B_P_CMS));
         let mut start_len = garray::string_len(cms);
         while start_len > 0 && iswhite(*cms.add(start_len - 1)) {
             start_len -= 1;
@@ -81,18 +74,23 @@ unsafe fn cleanup(base: *mut u8) {
             end_len = end_len.wrapping_sub(after.offset_from(end) as usize);
             end = after;
         }
-        parse_markers(m, w);
+        parse_markers(w);
         let (mut did_start, mut did_end) = (false, false);
         let mut s = base;
         while *s != 0 {
-            let mut len = if (*m.start_length == 0 || *s == **field::<*mut u8>(window(), m.markers))
-                && marker_compare(s, *field::<*mut u8>(window(), m.markers), *m.start_length) == 0
+            let mut len = if (retired::foldstartmarkerlen == 0
+                || *s == **field::<*mut u8>(window(), retired::W_P_FMR))
+                && marker_compare(
+                    s,
+                    *field::<*mut u8>(window(), retired::W_P_FMR),
+                    retired::foldstartmarkerlen,
+                ) == 0
             {
-                *m.start_length
-            } else if (*m.end_length == 0 || *s == **m.end_marker)
-                && marker_compare(s, *m.end_marker, *m.end_length) == 0
+                retired::foldstartmarkerlen
+            } else if (retired::foldendmarkerlen == 0 || *s == *retired::foldendmarker)
+                && marker_compare(s, retired::foldendmarker, retired::foldendmarkerlen) == 0
             {
-                *m.end_length
+                retired::foldendmarkerlen
             } else {
                 0
             };
@@ -136,7 +134,7 @@ unsafe fn cleanup(base: *mut u8) {
                 s = s.add(if *s < 0x80 && *s.add(1) < 0x80 {
                     1
                 } else {
-                    (m.cluster_length)(s) as usize
+                    retired::utfc_ptr2len(s) as usize
                 });
             }
         }
@@ -168,21 +166,21 @@ pub(super) unsafe fn get_text(
             let mut dashes = [b'-'; 22];
             let level = info.level.min(21);
             dashes[level as usize] = 0;
-            (engine().set_number)(retired::VV_FOLDSTART, first as i64);
-            (engine().set_number)(retired::VV_FOLDEND, last as i64);
+            retired::reovim_fold_native_set_number(retired::VV_FOLDSTART, first as i64);
+            retired::reovim_fold_native_set_number(retired::VV_FOLDEND, last as i64);
             evaluator::reovim_set_vim_var_string(
                 evaluator_host(),
                 retired::VV_FOLDDASHES,
                 dashes.as_ptr(),
                 level as isize,
             );
-            (engine().set_number)(retired::VV_FOLDLEVEL, level as i64);
+            retired::reovim_fold_native_set_number(retired::VV_FOLDLEVEL, level as i64);
             if !(*state).error {
                 let current = (*query().control).current.cast_mut();
                 let saved_window = *current;
                 let saved_context = retired::current_sctx;
                 *current = w;
-                *engine().current_buffer = *field(w, tree().buffer);
+                retired::curbuf = *field(w, tree().buffer);
                 retired::current_sctx = *field(w, retired::W_P_SCRIPT_CTX_FOLDTEXT);
                 retired::emsg_off += 1;
                 let mut object = ApiObject {
@@ -196,7 +194,6 @@ pub(super) unsafe fn get_text(
                         message: ptr::null_mut(),
                     };
                     *vt = extmark::reovim_api_parse_virt_text(
-                        &raw const extmark::reovim_api_extmark_host,
                         object.data.array,
                         &mut error,
                         ptr::null_mut(),
@@ -219,7 +216,7 @@ pub(super) unsafe fn get_text(
                     (*state).error = true;
                 }
                 *current = saved_window;
-                *engine().current_buffer = *field(*current, tree().buffer);
+                retired::curbuf = *field(*current, tree().buffer);
                 retired::current_sctx = saved_context;
             }
             (*state).line = first;
@@ -239,7 +236,7 @@ pub(super) unsafe fn get_text(
                     let len = if *p < 0x80 && *p.add(1) < 0x80 {
                         1
                     } else {
-                        (marker().cluster_length)(p)
+                        retired::utfc_ptr2len(p)
                     };
                     if len > 1 {
                         if !retired::vim_isprintc(crate::utf8::reovim_utf_ptr2char(p)) {
@@ -282,7 +279,7 @@ pub(super) unsafe fn builtin(result: *mut Value) {
         let first = retired::reovim_fold_native_text_number(retired::VV_FOLDSTART) as i32;
         let last = retired::reovim_fold_native_text_number(retired::VV_FOLDEND) as i32;
         let dashes = retired::reovim_fold_native_text_string(retired::VV_FOLDDASHES);
-        if first > 0 && last <= *field::<i32>(*engine().current_buffer, query().line_count) {
+        if first > 0 && last <= *field::<i32>(retired::curbuf, query().line_count) {
             let mut n = first;
             while n < last {
                 if *white(line(n)) != 0 {

@@ -1968,7 +1968,7 @@ export!(reovim_ins_compl_expand_multiple,(text:*mut u8)->(),h,{
     while *current!=0 {
         if *current==10 {
             if current>start {crate::storage::change::reovim_change_insert_character_bytes(start,current.offset_from(start) as usize,(*completion_text(h)).changes);}
-            crate::storage::change::open::reovim_change_open_line(1,h.open_line_flags,indent,ptr::null_mut(),(*(*(*completion_text(h)).controller).lifecycle).open);start=current.add(1);
+            crate::storage::change::open::reovim_change_open_line(1,h.open_line_flags,indent,ptr::null_mut());start=current.add(1);
         }
         current=current.add(1);
     }

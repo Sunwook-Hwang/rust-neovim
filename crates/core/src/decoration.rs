@@ -76,7 +76,6 @@ pub struct ProviderHost {
     pub buf_marktree: usize,
     pub tree_keys: usize,
     pub to_bool: unsafe extern "C" fn(ApiObject, bool, *mut ApiError) -> bool,
-    pub diagnostics: *const crate::decoration_diagnostic::Host,
     pub free_object: unsafe extern "C" fn(ApiObject),
     pub free_array: unsafe extern "C" fn(ApiArray),
     pub reserve: unsafe extern "C" fn(usize) -> *mut Provider,
@@ -161,12 +160,7 @@ unsafe fn invoke(
             }
         }
         if error.kind != -1 && (*p).error_count < 3 {
-            crate::decoration_diagnostic::report(
-                (*p).namespace,
-                name,
-                error.message,
-                h.diagnostics,
-            );
+            crate::decoration_diagnostic::report((*p).namespace, name, error.message);
             (*p).error_count += 1;
             if (*p).error_count >= 3 {
                 (*p).state = DISABLED;
@@ -2958,7 +2952,6 @@ pub unsafe extern "C" fn reovim_render_layout_providerhost(
         core::mem::offset_of!(ProviderHost, buf_marktree),
         core::mem::offset_of!(ProviderHost, tree_keys),
         core::mem::offset_of!(ProviderHost, to_bool),
-        core::mem::offset_of!(ProviderHost, diagnostics),
         core::mem::offset_of!(ProviderHost, free_object),
         core::mem::offset_of!(ProviderHost, free_array),
         core::mem::offset_of!(ProviderHost, reserve),

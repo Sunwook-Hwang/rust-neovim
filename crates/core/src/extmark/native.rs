@@ -6,7 +6,7 @@
 //! checks every field against the C headers.
 use super::*;
 use crate::decoration_provider::{
-    SyncHost, curbuf, curbuf_splice_pending, reovim_decoration_host,
+    SyncWrap, curbuf, curbuf_splice_pending, reovim_decoration_host,
     reovim_decoration_lifecycle_host, reovim_marktree_host,
 };
 use crate::storage::{
@@ -15,7 +15,7 @@ use crate::storage::{
 };
 
 #[unsafe(export_name = "reovim_extmark_host")]
-pub static REOVIM_EXTMARK_HOST: SyncHost<Host> = SyncHost(Host {
+pub static REOVIM_EXTMARK_HOST: SyncWrap<Host> = SyncWrap(Host {
     tree: (&raw const reovim_marktree_host).cast(),
     decoration: (&raw const reovim_decoration_host).cast(),
     memline: &raw const REOVIM_MEMLINE_HOST.0,

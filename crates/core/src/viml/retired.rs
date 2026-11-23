@@ -26,11 +26,11 @@ unsafe extern "C" {
 unsafe extern "C" fn reovim_viml_check(_condition: bool) {}
 
 #[repr(transparent)]
-pub struct ReaderHost(pub(crate) Host);
-unsafe impl Sync for ReaderHost {}
+pub struct ReaderWrap(pub(crate) Host);
+unsafe impl Sync for ReaderWrap {}
 
 #[unsafe(no_mangle)]
-pub static reovim_viml_reader_host: ReaderHost = ReaderHost(Host {
+pub static reovim_viml_reader_host: ReaderWrap = ReaderWrap(Host {
     mbyte: &raw const reovim_mbyte_host,
     malloc: xmalloc,
     realloc: xrealloc,

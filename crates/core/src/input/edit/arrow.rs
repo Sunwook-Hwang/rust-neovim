@@ -38,7 +38,7 @@ impl ArrowHost {
 
 pub(crate) unsafe fn current_line(h: &ArrowHost) -> *mut u8 {
     unsafe {
-        let change = &*(*(*h.lifecycle).open).change;
+        let change = &crate::storage::change::retired::reovim_storage_change_host;
         crate::storage::memline::reovim_ml_get((*cursor(&*h.edit)).line, change.memline)
     }
 }

@@ -221,7 +221,7 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
             );
         }
         c.cursor_shape();
-        crate::input::digraph::reovim_do_digraph(-1, t.digraphs);
+        crate::input::digraph::reovim_do_digraph(-1);
         let inserted = buffer::reovim_get_inserted(b);
         *a.skip = inserted.size as i32;
         if !inserted.data.is_null() {

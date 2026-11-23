@@ -594,21 +594,21 @@ unsafe fn conceal_cursor(h: &ScreenHost, window: *mut c_void) -> bool {
         if *chars == 0 {
             return false;
         }
-        let mode =
-            if crate::input::state::reovim_get_real_state((*(*(*h.status).digraph).buffers).state)
-                & 2
-                != 0
-            {
-                b'v'
-            } else if *h.state & 0x10 != 0 {
-                b'i'
-            } else if *h.state & 1 != 0 {
-                b'n'
-            } else if *h.state & 8 != 0 {
-                b'c'
-            } else {
-                return false;
-            };
+        let mode = if crate::input::state::reovim_get_real_state(
+            crate::input::digraph::retired::reovim_input_buffer_host.state,
+        ) & 2
+            != 0
+        {
+            b'v'
+        } else if *h.state & 0x10 != 0 {
+            b'i'
+        } else if *h.state & 1 != 0 {
+            b'n'
+        } else if *h.state & 8 != 0 {
+            b'c'
+        } else {
+            return false;
+        };
         core::ffi::CStr::from_ptr(chars.cast())
             .to_bytes()
             .contains(&mode)
@@ -1460,7 +1460,7 @@ pub struct CursorPosition {
 }
 screen_export!(reovim_show_cursor_info_later, (force: bool) -> (), h, {
     let w = &*h.windows;
-    let state = crate::input::state::reovim_get_real_state((*(*(*h.status).digraph).buffers).state);
+    let state = crate::input::state::reovim_get_real_state(crate::input::digraph::retired::reovim_input_buffer_host.state);
     let win = *w.current_win;
     let position = load::<CursorPosition>(win, w.win_cursor);
     let empty = (*h.state & 0x10) == 0 && *crate::storage::memline::reovim_ml_get_buf(load(win, w.win_buffer), position.line, (*(*h.status).storage_buffer).memline) == 0;
@@ -1558,7 +1558,7 @@ screen_export!(reovim_showmode, () -> i32, h, {
                 else if *h.restart_edit == b'V' as i32 { translated_mode_text(h, c" (vreplace)"); }
                 if (*h.state & 0x20) != 0 {
                     if load::<i32>(*w.current_win, h.win_arabic) != 0 { translated_mode_text(h, c" Arabic"); }
-                    else if crate::input::digraph::reovim_get_keymap_str(*w.current_win, c" (%s)".as_ptr().cast_mut().cast(), h.name_buffer, h.name_buffer_size, (*h.status).digraph) > 0 {
+                    else if crate::input::digraph::reovim_get_keymap_str(*w.current_win, c" (%s)".as_ptr().cast_mut().cast(), h.name_buffer, h.name_buffer_size) > 0 {
                         crate::message::reovim_msg_puts_hl(h.name_buffer, highlight, false, h.messages);
                     }
                 }

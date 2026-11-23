@@ -5,12 +5,12 @@ use crate::{
     storage::change::ChangeHost,
     value::expression::text::TextHost,
 };
-use core::ffi::CStr;
+use core::ffi::{CStr, c_void};
 #[repr(C)]
 pub struct InsertTextHost {
     pub controller: *const ControllerHost,
     pub changes: *const ChangeHost,
-    pub digraphs: *const digraph::DigraphHost,
+    pub digraphs: *const c_void,
     pub text: *const TextHost,
     pub put_status: *mut i32,
     pub no_text_error: *const u8,
@@ -180,7 +180,7 @@ text!(reovim_ins_digraph,()->i32,h,{
  if first!=27{
   shown=false;if h.redrawing()&&!buffer::reovim_char_avail(b){super::redraw::reovim_ins_redraw(false,h.redraw);if crate::value::expression::text::reovim_char2cells(h.text,first)==1{super::redraw::reovim_ins_redraw(false,h.redraw);super::ui::reovim_edit_putchar(first,true,h.ui);shown=true;}h.show_character(first);}
   *b.no_mapping+=1;*b.allow_keys+=1;let second=buffer::reovim_plain_vgetc(b);*b.no_mapping-=1;*b.allow_keys-=1;if shown{super::ui::reovim_edit_unputchar(h.ui);}
-  if second!=27{buffer::reovim_AppendToRedobuff(c"\x16".as_ptr().cast(),b);let character=digraph::reovim_digraph_get(first,second,true,h.digraphs);h.clear_show();return character;}
+  if second!=27{buffer::reovim_AppendToRedobuff(c"\x16".as_ptr().cast(),b);let character=digraph::reovim_digraph_get(first,second,true);h.clear_show();return character;}
  }h.clear_show();0
 });
 fn special(character: i32) -> bool {
@@ -239,7 +239,7 @@ text!(reovim_insertchar,(character:i32,flags:i32,second_indent:i32)->(),h,{
    if !*a.no_abbreviation&&!word(character,h)&&word(text[length-1]as i32,h){break;}
    character=buffer::reovim_vgetc(b);text[length]=character as u8;length+=1;
   }
-  digraph::reovim_do_digraph(-1,h.digraphs);digraph::reovim_do_digraph(text[length-1]as i32,h.digraphs);text[length]=0;
+  digraph::reovim_do_digraph(-1);digraph::reovim_do_digraph(text[length-1]as i32);text[length]=0;
   crate::storage::change::reovim_change_insert_string(text.as_mut_ptr(),length,h.changes);
   let start=if flags&4!=0{super::reovim_redo_literal(text[0]as i32,e);1}else{0};
   if text[start]!=0{buffer::reovim_AppendToRedobuffLit(text.as_ptr().add(start),-1,b);}

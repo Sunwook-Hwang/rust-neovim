@@ -187,7 +187,7 @@ pub(crate) unsafe fn command_boundary() -> *const crate::completion::boundary::B
 }
 
 pub(crate) unsafe fn commandline() -> *const crate::command::commandline::CommandlineHost {
-    unsafe { (*(*(*option()).completion_status).digraph).commandline }
+    &raw const crate::input::digraph::retired::reovim_commandline_host
 }
 
 pub(crate) unsafe fn compositor() -> *const crate::compositor::CompositorHost {

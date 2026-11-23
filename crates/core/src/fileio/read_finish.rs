@@ -20,9 +20,8 @@ use crate::{
         change::{reovim_change_line_marks, reovim_change_save_format},
         memline::{reovim_ml_append_current, reovim_ml_delete_current},
         undo::{
-            UndoHost,
-            file::{FileHost, reovim_undo_read_file},
-            reovim_undo_clear_line, reovim_undo_first_changed,
+            UndoHost, file::reovim_undo_read_file, reovim_undo_clear_line,
+            reovim_undo_first_changed,
         },
     },
     text::length,
@@ -31,7 +30,6 @@ use crate::{
 use core::ptr;
 unsafe extern "C" {
     static reovim_storage_undo_host: UndoHost;
-    static reovim_storage_undo_file_host: FileHost;
     static reovim_cursor_host: CursorHost;
     static reovim_insert_motion_host: MotionHost;
     static reovim_fold_mutation_host: MutationHost;
@@ -202,12 +200,7 @@ impl Reader<'_> {
             if s.read_undo {
                 let mut hash = [0u8; 32];
                 reovim_sha256_finish(&mut s.hash, hash.as_mut_ptr());
-                reovim_undo_read_file(
-                    ptr::null_mut(),
-                    hash.as_ptr(),
-                    i.name,
-                    &raw const reovim_storage_undo_file_host,
-                );
+                reovim_undo_read_file(ptr::null_mut(), hash.as_ptr(), i.name);
             }
             if !i.stdin() && !i.fifo() && (!i.buffer() || !self.short.is_null()) {
                 let saved = *m.scroll;

@@ -90,14 +90,14 @@ unsafe fn selection_size(h: &NormalHost) {
             top,
             &mut top,
             ptr::null_mut(),
-            (*h.folds).query,
+            (&raw const crate::fold::retired::reovim_fold_query_host),
         );
         crate::fold::reovim_fold_has(
             *h.current_win,
             bottom,
             ptr::null_mut(),
             &mut bottom,
-            (*h.folds).query,
+            (&raw const crate::fold::retired::reovim_fold_query_host),
         );
         let lines = bottom - top + 1;
         let out = h.showcmd;
