@@ -1,0 +1,252 @@
+//! Environment snapshots, completion names, and delimited path lists.
+mod access;
+mod expand;
+mod home;
+mod identity;
+mod runtime;
+
+use crate::allocation::{AllocationHost, reovim_xfree, reovim_xmemdupz};
+use crate::text::{length, reovim_text_strlcpy};
+use core::{ffi::c_char, ptr};
+
+unsafe extern "C" {
+    static reovim_allocation_host: AllocationHost;
+    fn strchr(s: *const u8, c: i32) -> *mut u8;
+}
+
+#[cfg(unix)]
+mod native {
+    use super::*;
+    use crate::allocation::reovim_xstrdup;
+
+    pub(super) unsafe fn entries() -> impl Iterator<Item = *const u8> {
+        #[cfg(target_vendor = "apple")]
+        unsafe extern "C" {
+            fn _NSGetEnviron() -> *mut *mut *mut u8;
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        unsafe extern "C" {
+            static mut environ: *mut *mut u8;
+        }
+        #[cfg(target_vendor = "apple")]
+        let mut next = unsafe { *_NSGetEnviron() };
+        #[cfg(not(target_vendor = "apple"))]
+        let mut next = unsafe { environ };
+        core::iter::from_fn(move || unsafe {
+            let entry = *next;
+            if entry.is_null() {
+                None
+            } else {
+                next = next.add(1);
+                Some(entry.cast_const())
+            }
+        })
+    }
+
+    pub(super) unsafe fn copy(entry: *const u8) -> *mut u8 {
+        unsafe { reovim_xstrdup(entry, &raw const reovim_allocation_host) }
+    }
+
+    pub(super) unsafe fn name(entry: *const u8) -> *mut u8 {
+        unsafe { copy_name(entry, 0) }
+    }
+}
+
+#[cfg(windows)]
+mod native {
+    use super::*;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetEnvironmentStringsW() -> *mut u16;
+        fn FreeEnvironmentStringsW(block: *mut u16) -> i32;
+    }
+
+    unsafe extern "C" {
+        fn wcslen(s: *const u16) -> usize;
+        fn utf16_to_utf8(s: *const u16, len: i32, out: *mut *mut u8) -> i32;
+        fn semsg(fmt: *const c_char, ...) -> bool;
+    }
+
+    pub(super) struct Entries {
+        block: *mut u16,
+        next: *const u16,
+    }
+
+    impl Drop for Entries {
+        fn drop(&mut self) {
+            if !self.block.is_null() {
+                unsafe { FreeEnvironmentStringsW(self.block) };
+            }
+        }
+    }
+
+    impl Iterator for Entries {
+        type Item = *const u16;
+
+        fn next(&mut self) -> Option<Self::Item> {
+            unsafe {
+                let entry = self.next;
+                if entry.is_null() || *entry == 0 {
+                    return None;
+                }
+                self.next = entry.add(wcslen(entry) + 1);
+                Some(entry)
+            }
+        }
+    }
+
+    pub(super) unsafe fn entries() -> Entries {
+        let block = unsafe { GetEnvironmentStringsW() };
+        Entries { block, next: block }
+    }
+
+    pub(super) unsafe fn copy(entry: *const u16) -> *mut u8 {
+        unsafe {
+            let mut text = ptr::null_mut();
+            let status = utf16_to_utf8(entry, -1, &mut text);
+            if status != 0 {
+                semsg(c"utf16_to_utf8 failed: %d".as_ptr(), status);
+                return ptr::null_mut();
+            }
+            text
+        }
+    }
+
+    pub(super) unsafe fn name(entry: *const u16) -> *mut u8 {
+        unsafe {
+            let text = copy(entry);
+            if text.is_null() {
+                return text;
+            }
+            // Drive-specific entries such as "=C:=..." have an initial '=' in the name.
+            let result = copy_name(text, usize::from(*text == b'='));
+            reovim_xfree(text.cast(), &raw const reovim_allocation_host);
+            result
+        }
+    }
+}
+
+unsafe fn copy_name(entry: *const u8, skip: usize) -> *mut u8 {
+    unsafe {
+        let end = strchr(entry.add(skip), i32::from(b'=')).cast_const();
+        // Environment entries are NAME=VALUE. A bare '=' can still produce an empty name.
+        if end.is_null() {
+            return ptr::null_mut();
+        }
+        reovim_xmemdupz(
+            entry.cast(),
+            end.offset_from_unsigned(entry),
+            &raw const reovim_allocation_host,
+        )
+        .cast()
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_get_fullenv_size() -> usize {
+    unsafe { native::entries().count() }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_copy_fullenv(env: *mut *mut u8, size: usize) {
+    unsafe {
+        for (i, entry) in native::entries().take(size).enumerate() {
+            let copy = native::copy(entry);
+            if copy.is_null() {
+                break;
+            }
+            env.add(i).write(copy);
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_free_fullenv(env: *mut *mut u8) {
+    if env.is_null() {
+        return;
+    }
+    unsafe {
+        let mut slot = env;
+        while !(*slot).is_null() {
+            reovim_xfree((*slot).cast(), &raw const reovim_allocation_host);
+            slot.write(ptr::null_mut());
+            slot = slot.add(1);
+        }
+        reovim_xfree(env.cast(), &raw const reovim_allocation_host);
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_getenvname_at_index(index: usize) -> *mut u8 {
+    unsafe {
+        let mut entries = native::entries();
+        entries
+            .nth(index)
+            .map_or(ptr::null_mut(), |entry| native::name(entry))
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_get_env_name(buf: *mut u8, size: usize, index: i32) -> *mut u8 {
+    debug_assert!(index >= 0);
+    unsafe {
+        let name = reovim_os_getenvname_at_index(index as usize);
+        if name.is_null() {
+            return name;
+        }
+        reovim_text_strlcpy(buf, name, size);
+        reovim_xfree(name.cast(), &raw const reovim_allocation_host);
+        buf
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_vim_env_iter(
+    delim: c_char,
+    value: *const u8,
+    iter: *const u8,
+    dir: *mut *const u8,
+    len: *mut usize,
+) -> *const u8 {
+    unsafe {
+        let start = if iter.is_null() { value } else { iter };
+        dir.write(start);
+        let end = strchr(start, i32::from(delim));
+        if end.is_null() {
+            len.write(length(start));
+            return ptr::null();
+        }
+        len.write(end.offset_from_unsigned(start));
+        end.add(1)
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_vim_env_iter_rev(
+    delim: c_char,
+    value: *const u8,
+    iter: *const u8,
+    dir: *mut *const u8,
+    len: *mut usize,
+) -> *const u8 {
+    unsafe {
+        // The cookie just before value represents a leading empty field. Recover its
+        // exclusive end with wrapping_add before taking an in-bounds difference.
+        let size = if iter.is_null() {
+            length(value)
+        } else {
+            iter.wrapping_add(1).offset_from_unsigned(value)
+        };
+        let bytes = core::slice::from_raw_parts(value, size);
+        if let Some(i) = bytes.iter().rposition(|&byte| byte == delim as u8) {
+            dir.write(value.add(i + 1));
+            len.write(size - i - 1);
+            value.add(i).wrapping_sub(1)
+        } else {
+            dir.write(value);
+            len.write(size);
+            ptr::null()
+        }
+    }
+}

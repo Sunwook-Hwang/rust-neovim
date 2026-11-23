@@ -1,4 +1,12 @@
 //! Path byte operations. ASCII separators cannot occur inside a Neovim cluster.
+mod compare;
+mod directory;
+mod expand;
+mod identity;
+mod resolve;
+mod search;
+mod wildcard;
+
 use crate::grapheme::{Break, decoded_cluster};
 use crate::render::decode_bounded;
 use crate::text::length;
@@ -451,7 +459,7 @@ pub unsafe extern "C" fn reovim_path_shorten(
         if compare(dir, full, n) != 0 {
             return ptr::null_mut();
         }
-        if n == if flags & WINDOWS != 0 { 3 } else { 1 } && head(dir, flags, alpha) {
+        if n == search::reovim_path_head_length(flags) as usize && head(dir, flags, alpha) {
             return full.add(n);
         }
         let mut p = full.add(n);

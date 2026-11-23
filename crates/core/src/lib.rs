@@ -9,8 +9,10 @@ pub mod completion;
 pub mod decoration_diagnostic;
 pub mod decoration_lifecycle;
 mod diff;
+mod environment;
 pub mod event;
 pub mod extmark;
+mod filesystem;
 pub mod fold;
 pub mod format;
 mod foundations;
@@ -152,5 +154,7 @@ pub mod popupmenu;
 pub mod message;
 
 pub mod ui_client;
+
+mod terminfo;
 
 pub mod tag;

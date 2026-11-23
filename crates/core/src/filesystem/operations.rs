@@ -1,0 +1,306 @@
+//! Filesystem changes, recursive directory creation, enumeration and canonicalization.
+use super::{Callback, reovim_os_isdir, uv_fs_req_cleanup, with_request};
+use crate::allocation::{AllocationHost, reovim_xfree, reovim_xmalloc, reovim_xmemdupz};
+use crate::text::{length, reovim_text_strlcpy};
+use core::{
+    ffi::{c_char, c_void},
+    ptr,
+};
+
+#[cfg(unix)]
+type Owner = u32;
+#[cfg(windows)]
+type Owner = u8;
+
+#[repr(C)]
+struct Dirent {
+    name: *const u8,
+    kind: i32,
+}
+
+unsafe extern "C" {
+    static reovim_allocation_host: AllocationHost;
+    fn uv_cwd(buf: *mut u8, size: *mut usize) -> i32;
+    fn uv_exepath(buf: *mut u8, size: *mut usize) -> i32;
+    fn uv_strerror(status: i32) -> *const u8;
+    fn uv_fs_copyfile(
+        l: *mut c_void,
+        req: *mut c_void,
+        from: *const u8,
+        to: *const u8,
+        flags: i32,
+        cb: Callback,
+    ) -> i32;
+    fn uv_fs_fsync(l: *mut c_void, req: *mut c_void, fd: i32, cb: Callback) -> i32;
+    fn uv_fs_chmod(
+        l: *mut c_void,
+        req: *mut c_void,
+        path: *const u8,
+        mode: i32,
+        cb: Callback,
+    ) -> i32;
+    fn uv_fs_chown(
+        l: *mut c_void,
+        req: *mut c_void,
+        path: *const u8,
+        uid: Owner,
+        gid: Owner,
+        cb: Callback,
+    ) -> i32;
+    fn uv_fs_fchown(
+        l: *mut c_void,
+        req: *mut c_void,
+        fd: i32,
+        uid: Owner,
+        gid: Owner,
+        cb: Callback,
+    ) -> i32;
+    fn uv_fs_utime(
+        l: *mut c_void,
+        req: *mut c_void,
+        path: *const u8,
+        atime: f64,
+        mtime: f64,
+        cb: Callback,
+    ) -> i32;
+    fn uv_fs_rename(
+        l: *mut c_void,
+        req: *mut c_void,
+        from: *const u8,
+        to: *const u8,
+        cb: Callback,
+    ) -> i32;
+    fn uv_fs_mkdir(
+        l: *mut c_void,
+        req: *mut c_void,
+        path: *const u8,
+        mode: i32,
+        cb: Callback,
+    ) -> i32;
+    fn uv_fs_mkdtemp(l: *mut c_void, req: *mut c_void, template: *const u8, cb: Callback) -> i32;
+    fn uv_fs_rmdir(l: *mut c_void, req: *mut c_void, path: *const u8, cb: Callback) -> i32;
+    fn uv_fs_scandir(
+        l: *mut c_void,
+        req: *mut c_void,
+        path: *const u8,
+        flags: i32,
+        cb: Callback,
+    ) -> i32;
+    fn uv_fs_scandir_next(req: *mut c_void, ent: *mut Dirent) -> i32;
+    fn uv_fs_unlink(l: *mut c_void, req: *mut c_void, path: *const u8, cb: Callback) -> i32;
+    fn uv_fs_realpath(l: *mut c_void, req: *mut c_void, path: *const u8, cb: Callback) -> i32;
+    fn uv_fs_get_ptr(req: *const c_void) -> *mut c_void;
+    fn uv_fs_get_path(req: *const c_void) -> *const u8;
+    fn get_past_head(path: *const u8) -> *mut u8;
+    fn path_tail_with_sep(path: *mut u8) -> *mut u8;
+    fn FullName_save(path: *const u8, force: bool) -> *mut u8;
+    fn dir_of_file_exists(path: *mut u8) -> bool;
+    fn vim_ispathsep(c: i32) -> bool;
+    fn emsg(msg: *const u8) -> bool;
+    fn semsg(fmt: *const c_char, ...) -> bool;
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn reovim_os_dirname(buf: *mut u8, capacity: usize) -> i32 {
+    unsafe {
+        let mut size = capacity;
+        let status = uv_cwd(buf, &mut size);
+        if status == 0 {
+            return 1;
+        }
+        reovim_text_strlcpy(buf, uv_strerror(status), size.min(capacity));
+        0
+    }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_exepath(buf: *mut u8, size: *mut usize) -> i32 {
+    unsafe { uv_exepath(buf, size) }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_copy(from: *const u8, to: *const u8, flags: i32) -> i32 {
+    unsafe { with_request(|r| uv_fs_copyfile(ptr::null_mut(), r, from, to, flags, None)) }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_fsync(fd: i32, calls: *mut i64) -> i32 {
+    unsafe {
+        let status = with_request(|r| uv_fs_fsync(ptr::null_mut(), r, fd, None));
+        *calls += 1;
+        status
+    }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_setperm(path: *const u8, mode: i32) -> i32 {
+    unsafe { i32::from(with_request(|r| uv_fs_chmod(ptr::null_mut(), r, path, mode, None)) == 0) }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_chown(path: *const u8, uid: Owner, gid: Owner) -> i32 {
+    unsafe { with_request(|r| uv_fs_chown(ptr::null_mut(), r, path, uid, gid, None)) }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_fchown(fd: i32, uid: Owner, gid: Owner) -> i32 {
+    unsafe { with_request(|r| uv_fs_fchown(ptr::null_mut(), r, fd, uid, gid, None)) }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_file_settime(path: *const u8, atime: f64, mtime: f64) -> i32 {
+    unsafe { with_request(|r| uv_fs_utime(ptr::null_mut(), r, path, atime, mtime, None)) }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_rename(from: *const u8, to: *const u8) -> i32 {
+    unsafe { i32::from(with_request(|r| uv_fs_rename(ptr::null_mut(), r, from, to, None)) == 0) }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_mkdir(path: *const u8, mode: i32) -> i32 {
+    unsafe { with_request(|r| uv_fs_mkdir(ptr::null_mut(), r, path, mode, None)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_mkdir_recurse(
+    path: *const u8,
+    mode: i32,
+    failed: *mut *mut u8,
+    created: *mut *mut u8,
+    sep: u8,
+) -> i32 {
+    unsafe {
+        let len = length(path);
+        let dir: *mut u8 =
+            reovim_xmemdupz(path.cast(), len, &raw const reovim_allocation_host).cast();
+        let head = get_past_head(dir);
+        let saved = *head;
+        let end = dir.add(len);
+        let mut cursor = end;
+        while !reovim_os_isdir(dir) {
+            cursor = path_tail_with_sep(dir);
+            if cursor <= head {
+                *head = 0;
+                break;
+            }
+            *cursor = 0;
+        }
+        while cursor != end {
+            if cursor > head {
+                *cursor = sep;
+            } else {
+                *head = saved;
+            }
+            let component = core::ffi::CStr::from_ptr(cursor.cast()).to_bytes();
+            cursor = cursor.add(component.len());
+            if cursor == end && component.iter().all(|&b| b == sep) {
+                break;
+            }
+            let status = reovim_os_mkdir(dir, mode);
+            if status != 0 {
+                failed.write(dir);
+                return status;
+            }
+            if !created.is_null() && (*created).is_null() {
+                created.write(FullName_save(dir, false));
+            }
+        }
+        reovim_xfree(dir.cast(), &raw const reovim_allocation_host);
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_file_mkdir(
+    path: *mut u8,
+    mode: i32,
+    sep: u8,
+    no_name: *const u8,
+    mkdir_error: *const u8,
+) -> i32 {
+    unsafe {
+        if dir_of_file_exists(path) {
+            return 0;
+        }
+        let tail = path_tail_with_sep(path);
+        let end = tail.add(length(tail));
+        if end > path && vim_ispathsep(i32::from(*end.sub(1))) {
+            emsg(no_name);
+            return -1;
+        }
+        let saved = *tail;
+        *tail = 0;
+        let mut failed = ptr::null_mut();
+        let status = reovim_os_mkdir_recurse(path, mode, &mut failed, ptr::null_mut(), sep);
+        if status < 0 {
+            semsg(mkdir_error.cast(), failed, uv_strerror(status));
+            reovim_xfree(failed.cast(), &raw const reovim_allocation_host);
+        }
+        *tail = saved;
+        status
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_mkdtemp(template: *const u8, path: *mut u8, capacity: usize) -> i32 {
+    unsafe {
+        with_request(|r| {
+            let status = uv_fs_mkdtemp(ptr::null_mut(), r, template, None);
+            if status == 0 {
+                reovim_text_strlcpy(path, uv_fs_get_path(r), capacity);
+            }
+            status
+        })
+    }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_rmdir(path: *const u8) -> i32 {
+    unsafe { with_request(|r| uv_fs_rmdir(ptr::null_mut(), r, path, None)) }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_scandir(req: *mut c_void, path: *const u8) -> bool {
+    unsafe {
+        let status = uv_fs_scandir(ptr::null_mut(), req, path, 0, None);
+        if status < 0 {
+            reovim_os_closedir(req);
+        }
+        status >= 0
+    }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_scandir_next(
+    req: *mut c_void,
+    ent: *mut Dirent,
+    eof: i32,
+) -> *const u8 {
+    unsafe {
+        if uv_fs_scandir_next(req, ent) == eof {
+            ptr::null()
+        } else {
+            (*ent).name
+        }
+    }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_closedir(req: *mut c_void) {
+    unsafe {
+        uv_fs_req_cleanup(req);
+    }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_remove(path: *const u8) -> i32 {
+    unsafe { with_request(|r| uv_fs_unlink(ptr::null_mut(), r, path, None)) }
+}
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn reovim_os_realpath(
+    name: *const u8,
+    buf: *mut u8,
+    size: usize,
+) -> *mut u8 {
+    unsafe {
+        with_request(|r| {
+            if uv_fs_realpath(ptr::null_mut(), r, name, None) != 0 {
+                return ptr::null_mut();
+            }
+            let out = if buf.is_null() {
+                reovim_xmalloc(size, &raw const reovim_allocation_host).cast()
+            } else {
+                buf
+            };
+            reovim_text_strlcpy(out, uv_fs_get_ptr(r).cast(), size);
+            out
+        })
+    }
+}

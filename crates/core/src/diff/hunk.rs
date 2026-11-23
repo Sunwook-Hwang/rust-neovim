@@ -5,7 +5,7 @@ use core::ffi::c_void;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Hunk {
+pub(super) struct Hunk {
     old_line: i32,
     old_count: i32,
     new_line: i32,
@@ -181,7 +181,7 @@ unsafe extern "C" {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_clear_diffin(filename: *const u8, data: *mut *mut u8) {
+pub(super) unsafe extern "C" fn reovim_clear_diffin(filename: *const u8, data: *mut *mut u8) {
     unsafe {
         if filename.is_null() {
             crate::allocation::reovim_xfree(
@@ -196,7 +196,7 @@ unsafe extern "C" fn reovim_clear_diffin(filename: *const u8, data: *mut *mut u8
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_clear_diffout(filename: *const u8, array: *mut GArray) {
+pub(super) unsafe extern "C" fn reovim_clear_diffout(filename: *const u8, array: *mut GArray) {
     unsafe {
         if filename.is_null() {
             crate::garray::reovim_ga_clear(&raw const super::reovim_array_host, array);
@@ -294,7 +294,7 @@ impl MergeCursor {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_diff_read(
+pub(super) unsafe extern "C" fn reovim_diff_read(
     src: i32,
     dst: i32,
     internal: bool,

@@ -1,8 +1,12 @@
 //! Project line alignment onto the editor's linked diff blocks.
+mod anchors;
+mod compare;
 pub(crate) mod engine;
 mod files;
 mod hunk;
 mod options;
+mod status;
+mod update;
 
 use crate::allocation::{AllocationHost, reovim_xcalloc, reovim_xfree};
 use crate::cursor::viewport;
@@ -70,7 +74,6 @@ extern "C" fn reovim_get_max_diff_length(block: &Block, buffers: &Buffers) -> i3
 unsafe extern "C" {
     static reovim_array_host: ArrayHost;
     static reovim_allocation_host: AllocationHost;
-    fn ex_diffupdate(arg: *mut c_void);
 }
 
 unsafe fn link(first: *mut *mut Block, prev: *mut Block, next: *mut Block) {
@@ -318,7 +321,7 @@ unsafe extern "C" fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void,
             return;
         }
         if load::<i32>(tab, tabs.invalid) != 0 {
-            ex_diffupdate(ptr::null_mut());
+            update::reovim_ex_diffupdate(false);
         }
         // Updating the diff can rebuild the list or change the current tab.
         let tab = *windows.current_tab;
@@ -392,11 +395,10 @@ struct DiffTabs {
     invalid: usize,
     first: usize,
     flags: *mut i32,
+    match_limit: *const i32,
 }
 
-unsafe extern "C" {
-    fn diff_redraw(fold: bool);
-}
+use status::reovim_diff_redraw as diff_redraw;
 
 impl DiffTabs {
     unsafe fn windows(&self) -> &crate::value::window::WindowHost {
@@ -538,7 +540,7 @@ impl DiffTabs {
     unsafe fn updated_head(&self) -> *const Block {
         unsafe {
             if load::<i32>(*self.windows().current_tab, self.invalid) != 0 {
-                ex_diffupdate(ptr::null_mut());
+                update::reovim_ex_diffupdate(false);
             }
             self.current_head()
         }

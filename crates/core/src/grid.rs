@@ -206,3 +206,4 @@ mod tests {
 }
 
 pub mod controller;
+mod tui;

@@ -1,0 +1,258 @@
+//! Synchronous libuv filesystem requests and the editor's FileInfo/FileID API.
+pub(crate) mod operations;
+
+use core::{
+    ffi::{c_long, c_void},
+    mem::MaybeUninit,
+    ptr,
+};
+
+#[repr(C, align(16))]
+struct Request([MaybeUninit<u8>; 1024]);
+
+// The caller initializes the request with one synchronous libuv filesystem call and
+// copies any result it needs before returning. fs.c checks the storage against uv_fs_t.
+unsafe fn with_request<T>(f: impl FnOnce(*mut c_void) -> T) -> T {
+    unsafe {
+        let mut storage = MaybeUninit::<Request>::uninit();
+        let req = storage.as_mut_ptr().cast();
+        let output = f(req);
+        uv_fs_req_cleanup(req);
+        output
+    }
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+struct Stat {
+    device: u64,
+    mode: u64,
+    links: u64,
+    uid: u64,
+    gid: u64,
+    special_device: u64,
+    inode: u64,
+    size: u64,
+    block_size: u64,
+    blocks: u64,
+    flags: u64,
+    generation: u64,
+    times: [[c_long; 2]; 4],
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, PartialEq, Eq)]
+struct FileId {
+    inode: u64,
+    device: u64,
+}
+
+impl Stat {
+    fn id(&self) -> FileId {
+        FileId {
+            inode: self.inode,
+            device: self.device,
+        }
+    }
+}
+
+#[repr(C)]
+struct Modes {
+    invalid: i32,
+    read_mode: i32,
+    write_mode: i32,
+    type_mask: u64,
+    directory: u64,
+}
+
+type Callback = Option<unsafe extern "C" fn(*mut c_void)>;
+
+unsafe extern "C" {
+    static reovim_fs_modes: Modes;
+    fn uv_fs_stat(loop_: *mut c_void, req: *mut c_void, path: *const u8, callback: Callback)
+    -> i32;
+    fn uv_fs_lstat(
+        loop_: *mut c_void,
+        req: *mut c_void,
+        path: *const u8,
+        callback: Callback,
+    ) -> i32;
+    fn uv_fs_fstat(loop_: *mut c_void, req: *mut c_void, fd: i32, callback: Callback) -> i32;
+    fn uv_fs_access(
+        loop_: *mut c_void,
+        req: *mut c_void,
+        path: *const u8,
+        mode: i32,
+        callback: Callback,
+    ) -> i32;
+    fn uv_fs_get_statbuf(req: *mut c_void) -> *mut Stat;
+    fn uv_fs_req_cleanup(req: *mut c_void);
+}
+
+enum Query {
+    Path(*const u8),
+    Link(*const u8),
+    Fd(i32),
+}
+
+unsafe fn metadata(query: Query) -> Result<Stat, i32> {
+    unsafe {
+        if matches!(query, Query::Path(p) | Query::Link(p) if p.is_null()) {
+            return Err(reovim_fs_modes.invalid);
+        }
+        with_request(|req| {
+            let status = match query {
+                Query::Path(p) => uv_fs_stat(ptr::null_mut(), req, p, None),
+                Query::Link(p) => uv_fs_lstat(ptr::null_mut(), req, p, None),
+                Query::Fd(fd) => uv_fs_fstat(ptr::null_mut(), req, fd, None),
+            };
+            if status == 0 {
+                Ok(uv_fs_get_statbuf(req).read())
+            } else {
+                Err(status)
+            }
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_stat(path: *const u8, out: *mut Stat) -> i32 {
+    unsafe {
+        match metadata(Query::Path(path)) {
+            Ok(info) => {
+                out.write(info);
+                0
+            }
+            Err(code) => code,
+        }
+    }
+}
+
+unsafe fn fileinfo(query: Query, out: *mut Stat) -> bool {
+    unsafe {
+        let stat = metadata(query);
+        let found = stat.is_ok();
+        out.write(stat.unwrap_or_default());
+        found
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_fileinfo(path: *const u8, out: *mut Stat) -> bool {
+    unsafe { fileinfo(Query::Path(path), out) }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_fileinfo_link(path: *const u8, out: *mut Stat) -> bool {
+    unsafe { fileinfo(Query::Link(path), out) }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_fileinfo_fd(fd: i32, out: *mut Stat) -> bool {
+    unsafe { fileinfo(Query::Fd(fd), out) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_fileinfo_id_equal(a: *const Stat, b: *const Stat) -> bool {
+    unsafe { (*a).id() == (*b).id() }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_fileinfo_id(info: *const Stat, id: *mut FileId) {
+    unsafe { id.write((*info).id()) }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_fileinfo_inode(info: *const Stat) -> u64 {
+    unsafe { (*info).inode }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_fileinfo_size(info: *const Stat) -> u64 {
+    unsafe { (*info).size }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_fileinfo_hardlinks(info: *const Stat) -> u64 {
+    unsafe { (*info).links }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_fileinfo_blocksize(info: *const Stat) -> u64 {
+    unsafe { (*info).block_size }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_fileid(path: *const u8, id: *mut FileId) -> bool {
+    unsafe {
+        if let Ok(info) = metadata(Query::Path(path)) {
+            id.write(info.id());
+            true
+        } else {
+            false
+        }
+    }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_fileid_equal(a: *const FileId, b: *const FileId) -> bool {
+    unsafe { *a == *b }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_fileid_equal_fileinfo(id: *const FileId, info: *const Stat) -> bool {
+    unsafe { *id == (*info).id() }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_getperm(path: *const u8) -> i32 {
+    unsafe { metadata(Query::Path(path)).map_or_else(|code| code, |s| s.mode as i32) }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_path_exists(path: *const u8) -> bool {
+    unsafe { metadata(Query::Path(path)).is_ok() }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn reovim_os_isdir(path: *const u8) -> bool {
+    unsafe {
+        metadata(Query::Path(path))
+            .is_ok_and(|s| s.mode & reovim_fs_modes.type_mask == reovim_fs_modes.directory)
+    }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_isrealdir(path: *const u8) -> bool {
+    unsafe {
+        metadata(Query::Link(path))
+            .is_ok_and(|s| s.mode & reovim_fs_modes.type_mask == reovim_fs_modes.directory)
+    }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_file_owned(_path: *const u8) -> bool {
+    #[cfg(unix)]
+    unsafe {
+        unsafe extern "C" {
+            fn getuid() -> u32;
+        }
+        let uid = u64::from(getuid());
+        let file = metadata(Query::Path(_path));
+        let link = metadata(Query::Link(_path));
+        file.is_ok_and(|f| f.uid == uid) && link.is_ok_and(|f| f.uid == uid)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+unsafe fn accessible(path: *const u8, mode: i32) -> bool {
+    unsafe { with_request(|req| uv_fs_access(ptr::null_mut(), req, path, mode, None)) == 0 }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_file_is_readable(path: *const u8) -> bool {
+    unsafe { accessible(path, reovim_fs_modes.read_mode) }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_file_is_writable(path: *const u8) -> i32 {
+    unsafe {
+        if !accessible(path, reovim_fs_modes.write_mode) {
+            0
+        } else if reovim_os_isdir(path) {
+            2
+        } else {
+            1
+        }
+    }
+}

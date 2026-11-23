@@ -1,0 +1,271 @@
+//! Terminal families, optional database capabilities, and the verbose startup report.
+use crate::{
+    allocation::{AllocationHost, Arena, reovim_arena_strdup},
+    decoration::ApiString,
+    format::output::Builder,
+    value::expression::text::{TextHost, reovim_kv_transstr},
+};
+use core::{
+    ffi::{CStr, c_char, c_void},
+    ptr,
+};
+
+const CAPS: usize = 49;
+const STANDARD: usize = 41;
+const KEYS: usize = 16;
+const FKEYS: usize = 63;
+type Text = *const c_char;
+
+#[repr(C)]
+struct Entry {
+    bce: bool,
+    rgb: bool,
+    underline: bool,
+    max_colors: i32,
+    lines: i32,
+    columns: i32,
+    caps: [Text; CAPS],
+    keys: [[Text; 2]; KEYS],
+    fkeys: [Text; FKEYS],
+}
+#[repr(C)]
+struct Builtin {
+    name: Text,
+    entry: *const Entry,
+}
+#[repr(C)]
+struct Database {
+    open: unsafe extern "C" fn(Text) -> *mut c_void,
+    destroy: unsafe extern "C" fn(*mut c_void),
+    get_bool: unsafe extern "C" fn(*const c_void, i32) -> i32,
+    get_num: unsafe extern "C" fn(*const c_void, i32) -> i32,
+    get_str: unsafe extern "C" fn(*const c_void, i32) -> Text,
+    ext_bool_count: unsafe extern "C" fn(*const c_void) -> usize,
+    ext_bool_name: unsafe extern "C" fn(*const c_void, usize) -> Text,
+    ext_str_count: unsafe extern "C" fn(*const c_void) -> usize,
+    ext_str_name: unsafe extern "C" fn(*const c_void, usize) -> Text,
+    ext_str: unsafe extern "C" fn(*const c_void, usize) -> Text,
+    bce: i32,
+    max_colors: i32,
+    lines: i32,
+    columns: i32,
+    no_shift: i32,
+    caps: [i32; STANDARD],
+    keys: [[i32; 2]; KEYS],
+    fkeys: [i32; FKEYS],
+    ext_names: [Text; CAPS - STANDARD],
+}
+
+unsafe extern "C" {
+    static reovim_ti_builtins: [Builtin; 16];
+    static reovim_ti_database: *const Database;
+    static reovim_ti_cap_names: [Text; CAPS];
+    static reovim_ti_key_names: [Text; KEYS];
+    static reovim_ti_fkey_names: [Text; FKEYS];
+    static reovim_allocation_host: AllocationHost;
+    static reovim_text_host: TextHost;
+    fn kv_do_printf(builder: *mut Builder, format: Text, ...) -> i32;
+}
+
+fn family(term: &[u8], name: &[u8]) -> bool {
+    matches!(term.strip_prefix(name), Some([] | [b'-' | b'.', ..]))
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn terminfo_is_term_family(term: Text, name: Text) -> bool {
+    !term.is_null()
+        && unsafe {
+            family(
+                CStr::from_ptr(term).to_bytes(),
+                CStr::from_ptr(name).to_bytes(),
+            )
+        }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn terminfo_is_bsd_console(_term: Text) -> bool {
+    #[cfg(any(
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    ))]
+    if !_term.is_null() {
+        let term = unsafe { CStr::from_ptr(_term) };
+        if matches!(term.to_bytes(), b"vt220" | b"vt100") {
+            return true;
+        }
+        #[cfg(target_os = "freebsd")]
+        if term == c"xterm" {
+            unsafe extern "C" {
+                fn os_env_exists(name: Text, nonempty: bool) -> bool;
+            }
+            return unsafe { os_env_exists(c"XTERM_VERSION".as_ptr(), true) };
+        }
+    }
+    false
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn terminfo_from_builtin(term: Text, termname: *mut Text) -> *const Entry {
+    unsafe {
+        let term = if term.is_null() {
+            &[][..]
+        } else {
+            CStr::from_ptr(term).to_bytes()
+        };
+        let term = match term {
+            b"xterm-ghostty" => &b"ghostty"[..],
+            _ if [b"iterm2".as_slice(), b"iTerm.app", b"iTerm2.app"]
+                .iter()
+                .any(|alias| family(term, alias)) =>
+            {
+                b"iterm"
+            }
+            _ if family(term, b"gnome") => b"vte",
+            _ => term,
+        };
+        let selected = reovim_ti_builtins
+            .iter()
+            .find(|e| {
+                let name = CStr::from_ptr(e.name).to_bytes();
+                if name == b"ghostty" {
+                    term == name
+                } else {
+                    family(term, name)
+                }
+            })
+            .unwrap_or(&reovim_ti_builtins[0]);
+        *termname = selected.name;
+        selected.entry
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn terminfo_from_database(ti: *mut Entry, name: Text, arena: *mut Arena) -> bool {
+    unsafe {
+        let Some(db) = reovim_ti_database.as_ref() else {
+            return false;
+        };
+        let term = (db.open)(name);
+        if term.is_null() {
+            return false;
+        }
+        let copy = |s: Text| -> Text {
+            if s.is_null() {
+                ptr::null()
+            } else {
+                reovim_arena_strdup(arena, s.cast(), &raw const reovim_allocation_host).cast()
+            }
+        };
+        (*ti).bce = (db.get_bool)(term, db.bce) != 0;
+        (*ti).max_colors = (db.get_num)(term, db.max_colors);
+        (*ti).lines = (db.get_num)(term, db.lines);
+        (*ti).columns = (db.get_num)(term, db.columns);
+        (*ti).rgb = false;
+        (*ti).underline = false;
+        for i in 0..(db.ext_bool_count)(term) {
+            let name = (db.ext_bool_name)(term, i);
+            if !name.is_null() {
+                match CStr::from_ptr(name).to_bytes() {
+                    b"Tc" | b"RGB" => (*ti).rgb = true,
+                    b"Su" => (*ti).underline = true,
+                    _ => {}
+                }
+            }
+        }
+        for (i, &id) in db.caps.iter().enumerate() {
+            (*ti).caps[i] = copy((db.get_str)(term, id));
+        }
+        let count = (db.ext_str_count)(term);
+        for (i, &cap) in db.ext_names.iter().enumerate() {
+            for j in 0..count {
+                let name = (db.ext_str_name)(term, j);
+                if !name.is_null() && CStr::from_ptr(name) == CStr::from_ptr(cap) {
+                    (*ti).caps[STANDARD + i] = copy((db.ext_str)(term, j));
+                    break;
+                }
+            }
+        }
+        for (i, &[key, shift]) in db.keys.iter().enumerate() {
+            let data = (db.get_str)(term, key);
+            if !data.is_null() {
+                (*ti).keys[i][0] = copy(data);
+                if shift != db.no_shift {
+                    (*ti).keys[i][1] = copy((db.get_str)(term, shift));
+                }
+            }
+        }
+        for (i, &key) in db.fkeys.iter().enumerate() {
+            (*ti).fkeys[i] = copy((db.get_str)(term, key));
+        }
+        (db.destroy)(term);
+        true
+    }
+}
+
+fn fmt(value: bool) -> Text {
+    if value {
+        c"true".as_ptr()
+    } else {
+        c"false".as_ptr()
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn terminfo_info_msg(ti: &Entry, termname: Text, from_db: bool) -> ApiString {
+    let mut data = Builder {
+        size: 0,
+        capacity: 0,
+        items: ptr::null_mut(),
+    };
+    let out = &raw mut data;
+    unsafe {
+        kv_do_printf(
+            out,
+            c"&term: %s\nusing %s\n\n".as_ptr(),
+            termname,
+            if from_db {
+                c"terminfo database"
+            } else {
+                c"builtin terminfo"
+            }
+            .as_ptr(),
+        );
+        kv_do_printf(out, c"Boolean capabilities:\n  back_color_erase: %s\n  truecolor ('Tc' or 'RGB'): %s\n  extended underline ('Su'): %s\n\n".as_ptr(), fmt(ti.bce), fmt(ti.rgb), fmt(ti.underline));
+        // The upstream diagnostic displays the column count on both of the last two lines.
+        kv_do_printf(out, c"Numeric capabilities: (-1 for unknown)\n  lines: %d\n  columns: %d\n  max_colors: %d\n\nString capabilities:\n".as_ptr(), ti.lines, ti.columns, ti.columns);
+        let translate = |s: Text| {
+            reovim_kv_transstr(&raw const reovim_text_host, out.cast(), s.cast(), false);
+        };
+        for (i, &cap) in ti.caps.iter().enumerate() {
+            if !cap.is_null() {
+                kv_do_printf(out, c"  %-31s = ".as_ptr(), reovim_ti_cap_names[i]);
+                translate(cap);
+                kv_do_printf(out, c"\n".as_ptr());
+            }
+        }
+        for (i, &[key, shift]) in ti.keys.iter().enumerate().skip(1) {
+            if !key.is_null() {
+                kv_do_printf(out, c"  key_%-27s = ".as_ptr(), reovim_ti_key_names[i]);
+                translate(key);
+                if !shift.is_null() {
+                    kv_do_printf(out, c", key_s%s = ".as_ptr(), reovim_ti_key_names[i]);
+                    translate(shift);
+                }
+                kv_do_printf(out, c"\n".as_ptr());
+            }
+        }
+        for (i, &key) in ti.fkeys.iter().enumerate().skip(1) {
+            if !key.is_null() {
+                kv_do_printf(out, c"  key_%-27s = ".as_ptr(), reovim_ti_fkey_names[i]);
+                translate(key);
+                kv_do_printf(out, c"\n".as_ptr());
+            }
+        }
+    }
+    ApiString {
+        data: data.items,
+        size: data.size,
+    }
+}

@@ -165,6 +165,6 @@ extern "C" fn reovim_diffopt_filler(flags: i32) -> bool {
     flags & FILLER != 0
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_diff_internal(flags: i32, diffexpr: *const u8) -> bool {
+pub(super) unsafe extern "C" fn reovim_diff_internal(flags: i32, diffexpr: *const u8) -> bool {
     flags & INTERNAL != 0 && unsafe { *diffexpr == 0 }
 }

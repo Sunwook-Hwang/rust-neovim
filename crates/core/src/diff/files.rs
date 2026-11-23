@@ -35,7 +35,7 @@ pub(super) struct Files {
     format: usize,
     mem_flags: usize,
     modifiers: *mut i32,
-    expr: *const *const u8,
+    pub(super) expr: *const *const u8,
     redirect: *const *const u8,
     ascii_diff: *mut i32,
     algorithm: *const i32,

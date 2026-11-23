@@ -40,9 +40,7 @@ use crate::text_unicode::reovim_text_charlen;
 use core::{ffi::CStr, ptr};
 
 unsafe extern "C" {
-    static reovim_memline_host: memline::Host;
-    fn utfc_ptr2len(text: *const u8) -> i32;
-    fn utf_fold(code: i32) -> i32;
+    pub(super) static reovim_memline_host: memline::Host;
 }
 
 unsafe fn folded_line(source: &[u8], destination: &mut [u8]) {
@@ -61,14 +59,17 @@ unsafe fn folded_line(source: &[u8], destination: &mut [u8]) {
         unsafe {
             // source is an editor string with a readable NUL immediately after the slice.
             let p = source.as_ptr().add(i);
-            let cluster = utfc_ptr2len(p) as usize;
+            let cluster = super::compare::cluster(p) as usize;
             let code = if byte == b'\n' {
                 0
             } else {
                 crate::utf8::reovim_utf_ptr2char(p)
             };
             let mut bytes = [0u8; 8];
-            let len = crate::unicode::reovim_utf_char2bytes(utf_fold(code), bytes.as_mut_ptr());
+            let len = crate::unicode::reovim_utf_char2bytes(
+                super::compare::fold(code),
+                bytes.as_mut_ptr(),
+            );
             destination[i..i + cluster].copy_from_slice(&source[i..i + cluster]);
             if len == reovim_text_charlen(code) {
                 let n = cluster.min(len as usize);
