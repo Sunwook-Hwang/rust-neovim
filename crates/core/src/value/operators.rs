@@ -2554,7 +2554,6 @@ unsafe fn do_join(
     setmark: bool,
 ) -> i32 {
     unsafe {
-        let cur = cursor(h);
         let mut curr: *mut u8 = ptr::null_mut();
         let mut curr_start: *mut u8 = ptr::null_mut();
         let mut endcurr1 = 0i32;
@@ -2564,9 +2563,13 @@ unsafe fn do_join(
         let remove_comments = use_formatoptions && (h.has_format_option)(i32::from(b'j'));
         let mut prev_was_comment = false;
 
-        if save_undo && (h.u_save)((*cur).line - 1, (*cur).line + count as i32) == 0 {
-            return 0;
+        if save_undo {
+            let line = (*cursor(h)).line;
+            if (h.u_save)(line - 1, line + count as i32) == 0 {
+                return 0;
+            }
         }
+        let cur = cursor(h);
         // Allocate an array to store the number of spaces inserted before each
         // line.  We will use it to pre-compute the length of the new line and the
         // proper placement of each original line in the new one.
