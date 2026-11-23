@@ -32,6 +32,8 @@ pub mod matches;
 pub mod menu;
 pub mod options;
 mod os_time;
+#[cfg(windows)]
+mod os_win_console;
 pub mod paths;
 pub mod quickfix;
 pub mod regex;

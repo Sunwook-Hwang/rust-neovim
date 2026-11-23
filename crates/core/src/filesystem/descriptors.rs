@@ -118,12 +118,7 @@ pub(super) unsafe extern "C" fn reovim_os_open_stdin_fd(
     unsafe {
         let fd = reovim_os_dup(stdin_, errno);
         #[cfg(windows)]
-        {
-            unsafe extern "C" {
-                fn os_replace_stdin_to_conin();
-            }
-            os_replace_stdin_to_conin();
-        }
+        crate::os_win_console::reovim_os_replace_stdin_to_conin();
         fd
     }
 }
