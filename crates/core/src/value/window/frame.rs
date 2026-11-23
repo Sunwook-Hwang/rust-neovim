@@ -4088,7 +4088,7 @@ unsafe fn command_height(h: &WindowHost) {
         while *h.command_height > i64::from(old) && *(h.command_frame)() {
             if frame.is_null() {
                 (h.error)(5, ptr::null());
-                (h.set_ch)(i64::from(old));
+                *h.command_height.cast_mut() = i64::from(old);
                 break;
             }
             let amount = ((*h.command_height - i64::from(old)) as i32).min(
