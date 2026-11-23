@@ -1,5 +1,6 @@
 //! Buffer queries and context switching borrow editor objects without copying them.
 use super::*;
+mod retired;
 #[repr(C)]
 pub struct BufferHost {
     pub values: *const ValueHost,

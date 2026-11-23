@@ -1072,3 +1072,6 @@ pub unsafe extern "C" fn reovim_json_decode(
 ) -> i32 {
     unsafe { decode_json(&*host, buffer, length, result) }
 }
+
+#[path = "json/retired.rs"]
+mod retired;

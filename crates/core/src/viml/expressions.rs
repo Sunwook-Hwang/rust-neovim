@@ -390,6 +390,7 @@ pub use diagnostics::{reovim_viml_character_string, reovim_viml_token_string};
 pub use diagnostics::{reovim_viml_debug_node, reovim_viml_debug_stack, reovim_viml_debug_token};
 
 mod parser;
+mod retired;
 pub use parser::reovim_viml_parse;
 
 crate::foundations::layout!(

@@ -1226,3 +1226,5 @@ pub(crate) unsafe fn encode_api_objects(
         )
     }
 }
+
+mod retired;

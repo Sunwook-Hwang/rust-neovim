@@ -1,5 +1,6 @@
 //! Deprecated builtins retain Native process primitives and Rust value ownership.
 use super::*;
+mod retired;
 #[repr(C)]
 pub struct DeprecatedHost {
     values: *const ValueHost,

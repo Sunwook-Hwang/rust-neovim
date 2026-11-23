@@ -5,6 +5,7 @@ pub mod lifecycle;
 pub mod loop_state;
 pub mod multiqueue;
 pub mod packer;
+mod packer_retired;
 pub mod proc;
 pub mod proc_host;
 pub mod rstream;
@@ -20,6 +21,7 @@ pub mod wstream;
 pub mod server;
 
 pub mod unpacker;
+mod unpacker_retired;
 
 pub mod rpc_channel;
 
