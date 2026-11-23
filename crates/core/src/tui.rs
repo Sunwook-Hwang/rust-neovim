@@ -1,7 +1,11 @@
 //! Terminal capability negotiation and DEC private modes.
 mod attrs;
+mod device;
+mod life;
 mod output;
+mod profile;
 mod render;
+mod startup;
 mod style;
 
 use crate::event::loop_state::{read, write};

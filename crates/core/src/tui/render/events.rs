@@ -148,7 +148,7 @@ unsafe extern "C" fn reovim_tui_grid_cursor_goto(tui: Tui, row: i64, col: i64) {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_set_size(tui: Tui, width: i32, height: i32) {
+pub(in crate::tui) unsafe extern "C" fn reovim_tui_set_size(tui: Tui, width: i32, height: i32) {
     unsafe {
         let h = &reovim_tui_grid_events;
         let r = &reovim_tui_render;

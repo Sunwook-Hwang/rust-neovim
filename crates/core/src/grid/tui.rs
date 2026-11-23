@@ -23,7 +23,7 @@ unsafe extern "C" {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn ugrid_init(grid: *mut Grid) {
+pub(crate) unsafe extern "C" fn ugrid_init(grid: *mut Grid) {
     // The caller may supply uninitialized storage. Only initialize the row table.
     unsafe { (&raw mut (*grid).cells).write(ptr::null_mut()) };
 }
@@ -44,7 +44,7 @@ unsafe fn destroy_cells(grid: *mut Grid) {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn ugrid_free(grid: *mut Grid) {
+pub(crate) unsafe extern "C" fn ugrid_free(grid: *mut Grid) {
     unsafe { destroy_cells(grid) };
 }
 

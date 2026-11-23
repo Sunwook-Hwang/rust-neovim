@@ -180,7 +180,7 @@ unsafe extern "C" fn reovim_tui_set_mode(tui: Tui, mode: i32) {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_mode_change(tui: Tui, mode: i64) {
+pub(super) unsafe extern "C" fn reovim_tui_mode_change(tui: Tui, mode: i64) {
     unsafe {
         let h = &reovim_tui_style;
         let starting = read::<bool>(tui, h.is_starting);
@@ -209,7 +209,7 @@ unsafe extern "C" fn reovim_tui_mode_change(tui: Tui, mode: i64) {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_set_title(tui: Tui, title: ApiString) {
+pub(super) unsafe extern "C" fn reovim_tui_set_title(tui: Tui, title: ApiString) {
     unsafe {
         let h = &reovim_tui_style;
         if !read::<bool>(tui, h.can_set_title) {

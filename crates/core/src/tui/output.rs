@@ -42,13 +42,17 @@ pub(super) unsafe fn cap(tui: Tui, what: i32) -> *mut *const u8 {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_terminfo_set_str(tui: Tui, what: i32, val: *const u8) {
+pub(super) unsafe extern "C" fn reovim_tui_terminfo_set_str(tui: Tui, what: i32, val: *const u8) {
     unsafe {
         *cap(tui, what) = val;
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_terminfo_set_if_empty(tui: Tui, what: i32, val: *const u8) {
+pub(super) unsafe extern "C" fn reovim_tui_terminfo_set_if_empty(
+    tui: Tui,
+    what: i32,
+    val: *const u8,
+) {
     unsafe {
         let slot = cap(tui, what);
         if (*slot).is_null() {
@@ -57,7 +61,10 @@ unsafe extern "C" fn reovim_tui_terminfo_set_if_empty(tui: Tui, what: i32, val: 
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_tui_term_has_truecolor(tui: Tui, colorterm: *const u8) -> bool {
+pub(super) unsafe extern "C" fn reovim_tui_term_has_truecolor(
+    tui: Tui,
+    colorterm: *const u8,
+) -> bool {
     unsafe {
         let h = &reovim_tui_output;
         (!colorterm.is_null()

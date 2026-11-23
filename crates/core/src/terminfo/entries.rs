@@ -18,10 +18,10 @@ type Text = *const c_char;
 
 #[repr(C)]
 pub(crate) struct Entry {
-    bce: bool,
+    pub(crate) bce: bool,
     rgb: bool,
-    underline: bool,
-    max_colors: i32,
+    pub(crate) underline: bool,
+    pub(crate) max_colors: i32,
     lines: i32,
     columns: i32,
     caps: [Text; CAPS],
@@ -67,7 +67,7 @@ unsafe extern "C" {
     fn kv_do_printf(builder: *mut Builder, format: Text, ...) -> i32;
 }
 
-fn family(term: &[u8], name: &[u8]) -> bool {
+pub(crate) fn family(term: &[u8], name: &[u8]) -> bool {
     matches!(term.strip_prefix(name), Some([] | [b'-' | b'.', ..]))
 }
 
@@ -83,7 +83,7 @@ unsafe extern "C" fn terminfo_is_term_family(term: Text, name: Text) -> bool {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn terminfo_is_bsd_console(_term: Text) -> bool {
+pub(crate) unsafe extern "C" fn terminfo_is_bsd_console(_term: Text) -> bool {
     #[cfg(any(
         target_os = "freebsd",
         target_os = "netbsd",
@@ -107,7 +107,10 @@ unsafe extern "C" fn terminfo_is_bsd_console(_term: Text) -> bool {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn terminfo_from_builtin(term: Text, termname: *mut Text) -> *const Entry {
+pub(crate) unsafe extern "C" fn terminfo_from_builtin(
+    term: Text,
+    termname: *mut Text,
+) -> *const Entry {
     unsafe {
         let term = if term.is_null() {
             &[][..]
@@ -142,7 +145,11 @@ unsafe extern "C" fn terminfo_from_builtin(term: Text, termname: *mut Text) -> *
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn terminfo_from_database(ti: *mut Entry, name: Text, arena: *mut Arena) -> bool {
+pub(crate) unsafe extern "C" fn terminfo_from_database(
+    ti: *mut Entry,
+    name: Text,
+    arena: *mut Arena,
+) -> bool {
     unsafe {
         let Some(db) = reovim_ti_database.as_ref() else {
             return false;

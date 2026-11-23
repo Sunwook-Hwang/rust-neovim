@@ -1,0 +1,135 @@
+//! Query terminal dimensions and adapt the libtermkey driver to the terminal device.
+use super::{Tui, logmsg, read, render::events::reovim_tui_set_size};
+use core::{ffi::CStr, ptr};
+use std::sync::OnceLock;
+
+#[repr(C)]
+struct Device {
+    tty: usize,
+    out_isatty: usize,
+    rows: usize,
+    columns: usize,
+    stopped: usize,
+    resize_enabled: usize,
+    default_rows: i32,
+    default_columns: i32,
+    debug: bool,
+}
+unsafe extern "C" {
+    static reovim_tui_device: Device;
+    fn reovim_tui_read_erase(input: Tui) -> i32;
+    fn uv_tty_get_winsize(handle: Tui, width: *mut i32, height: *mut i32) -> i32;
+    fn os_getenv_noalloc(name: *const u8) -> *const u8;
+    fn sscanf(input: *const u8, fmt: *const u8, ...) -> i32;
+}
+unsafe fn dimension(name: &CStr) -> Option<i32> {
+    unsafe {
+        let text = os_getenv_noalloc(name.as_ptr().cast());
+        if text.is_null() {
+            return None;
+        }
+        let (mut value, mut consumed) = (0i32, 0i32);
+        let found = sscanf(
+            text,
+            c"%d%n".as_ptr().cast(),
+            &mut value as *mut i32,
+            &mut consumed as *mut i32,
+        );
+        (found == 1 && consumed != 0).then_some(value)
+    }
+}
+#[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn reovim_tui_guess_size(tui: Tui) {
+    unsafe {
+        let h = &reovim_tui_device;
+        let (mut w, mut r) = (0, 0);
+        if !read::<bool>(tui, h.out_isatty)
+            || uv_tty_get_winsize(tui.byte_add(h.tty), &mut w, &mut r) != 0
+        {
+            (r, w) = if let Some(pair) =
+                dimension(c"LINES").and_then(|r| dimension(c"COLUMNS").map(|w| (r, w)))
+            {
+                pair
+            } else {
+                (read(tui, h.rows), read(tui, h.columns))
+            };
+        }
+        if w <= 0 || r <= 0 {
+            w = h.default_columns;
+            r = h.default_rows;
+        }
+        reovim_tui_set_size(tui, w, r);
+    }
+}
+#[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn reovim_tui_sigwinch_cb(tui: Tui) {
+    unsafe {
+        let h = &reovim_tui_device;
+        if !read::<bool>(tui, h.stopped) && !read::<bool>(tui, h.resize_enabled) {
+            reovim_tui_guess_size(tui);
+        }
+    }
+}
+unsafe fn tui_get_stty_erase(input: Tui) -> [u8; 2] {
+    unsafe {
+        let c = reovim_tui_read_erase(input);
+        let bytes = [c.max(0) as u8, 0];
+        if c >= 0 && reovim_tui_device.debug && cfg!(unix) {
+            logmsg(
+                1,
+                ptr::null(),
+                c"tui_get_stty_erase".as_ptr().cast(),
+                line!() as i32,
+                true,
+                c"stty/termios:erase=%s".as_ptr().cast(),
+                bytes.as_ptr(),
+            );
+        }
+        bytes
+    }
+}
+#[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn reovim_tui_tk_ti_getstr(
+    name: *const u8,
+    value: *const u8,
+    input: Tui,
+) -> *const u8 {
+    static ERASE: OnceLock<[u8; 2]> = OnceLock::new();
+    unsafe {
+        let erase = ERASE.get_or_init(|| tui_get_stty_erase(input));
+        let name = CStr::from_ptr(name.cast()).to_bytes();
+        let fmt = match name {
+            b"key_backspace" => c"libtermkey:kbs=%s",
+            b"key_dc" => c"libtermkey:kdch1=%s",
+            b"key_mouse" => c"libtermkey:kmous=%s",
+            _ => return value,
+        };
+        if reovim_tui_device.debug {
+            logmsg(
+                1,
+                ptr::null(),
+                c"tui_tk_ti_getstr".as_ptr().cast(),
+                line!() as i32,
+                true,
+                fmt.as_ptr().cast(),
+                value,
+            );
+        }
+        match name {
+            b"key_backspace" if erase[0] != 0 => erase.as_ptr(),
+            b"key_dc"
+                if !value.is_null()
+                    && value.addr() != usize::MAX
+                    && CStr::from_ptr(erase.as_ptr().cast()) == CStr::from_ptr(value.cast()) =>
+            {
+                if erase[0] == 127 {
+                    c"\x08".as_ptr().cast()
+                } else {
+                    c"\x7f".as_ptr().cast()
+                }
+            }
+            b"key_mouse" => ptr::null(),
+            _ => value,
+        }
+    }
+}
