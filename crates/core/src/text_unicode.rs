@@ -133,6 +133,19 @@ pub unsafe extern "C" fn reovim_text_clusters(
             return 0;
         }
         let (mut offset, mut count) = (0usize, 0i32);
+        if (!bounded || limit >= 8) && (0..8).all(|i| (1..128).contains(&*p.add(i))) {
+            unsafe extern "C" {
+                fn strnlen(s: *const core::ffi::c_char, limit: usize) -> usize;
+            }
+            let len = if bounded {
+                strnlen(p.cast(), limit as usize)
+            } else {
+                crate::text::length(p)
+            };
+            // A following combining character may attach to the last ASCII base.
+            offset = ascii_run(p, len) - 1;
+            count = offset as i32;
+        }
         while *p.add(offset) != 0 && (!bounded || (offset as isize) < limit as isize) {
             let q = p.add(offset);
             let first = decode_bounded(q, usize::MAX).unwrap();
