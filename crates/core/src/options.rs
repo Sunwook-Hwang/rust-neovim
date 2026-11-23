@@ -1463,6 +1463,10 @@ export!(reovim_did_set_selection, (args:*mut OptionSet) -> *const u8, h, {
 export!(reovim_did_set_shellpipe_redir, (args:*mut OptionSet) -> *const u8, h, {
     let mut seen = false;
     let mut text = (*args).new.string.data;
+    if *text != 0 && *text != b'%' {
+        text = crate::text_unicode::reovim_text_strchr(text, i32::from(b'%'));
+        if text.is_null() { return ptr::null(); }
+    }
     while *text != 0 {
         if *text != b'%' { text = text.add(1); continue; }
         match *text.add(1) {
