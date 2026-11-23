@@ -37,7 +37,11 @@ pub(super) unsafe extern "C" fn reovim_path_backtick(p: *const u8) -> bool {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_path_adjust_slashes(path: *mut u8, normal: c_char, opposite: c_char) {
+pub(super) unsafe extern "C" fn reovim_path_adjust_slashes(
+    path: *mut u8,
+    normal: c_char,
+    opposite: c_char,
+) {
     unsafe {
         if with_url(path) != 0 || (*path == b'`' && length(path) > 2 && reovim_path_backtick(path))
         {
@@ -109,7 +113,7 @@ pub(super) unsafe extern "C" fn reovim_path_add_file(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_path_free_wild(
+pub(super) unsafe extern "C" fn reovim_path_free_wild(
     count: i32,
     files: *mut *mut u8,
     allocation: *const AllocationHost,

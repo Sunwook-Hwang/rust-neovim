@@ -9,7 +9,7 @@ use core::{ffi::c_void, ptr, slice};
 
 #[derive(Default, PartialEq)]
 #[repr(C)]
-struct FileId {
+pub(super) struct FileId {
     inode: u64,
     device: u64,
 }

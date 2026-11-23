@@ -2,6 +2,7 @@
 mod compare;
 mod directory;
 mod expand;
+mod file_search;
 mod generate;
 mod identity;
 mod resolve;
