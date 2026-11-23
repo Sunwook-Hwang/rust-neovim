@@ -51,6 +51,7 @@ pub mod quickfix;
 pub mod regex;
 pub mod render;
 pub mod search;
+mod shada;
 pub mod signs;
 pub mod spell;
 mod startup;

@@ -1,5 +1,16 @@
 //! Command line and startup decisions from main.c.
 
+mod buffers;
+mod commands;
+mod config;
+mod diagnostics;
+mod early;
+mod entry;
+mod params;
+mod remote;
+mod scan;
+mod windows;
+
 use core::ffi::{c_char, c_int};
 use core::slice;
 
