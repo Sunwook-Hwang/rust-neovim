@@ -1923,6 +1923,7 @@ pub mod operators;
 pub mod cindent;
 
 pub mod textobject;
+pub mod textobject_retired;
 
 pub mod window;
 

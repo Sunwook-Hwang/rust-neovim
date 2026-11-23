@@ -1375,3 +1375,5 @@ unsafe fn format_lines(h: &TextFormatHost, line_count: i32, avoid_fex: bool) {
     }
 }
 export!(reovim_format_lines,format_lines,(line_count:i32,avoid_fex:bool) -> ());
+
+pub mod retired;

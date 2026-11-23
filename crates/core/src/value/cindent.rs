@@ -3,6 +3,8 @@ use crate::value::mbyte::Position;
 use core::ffi::c_void;
 use core::ptr;
 
+mod retired;
+
 #[repr(C)]
 pub struct CIndentHost {
     pub current_buf: *mut *mut c_void,

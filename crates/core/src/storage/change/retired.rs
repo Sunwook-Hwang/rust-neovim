@@ -16,6 +16,8 @@ use core::{
     mem, ptr,
 };
 
+// value/textformat/retired.rs declares set_vim_var_string with the C-unwind ABI.
+#[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     static mut reovim_option_host: u8;
     static mut reovim_memline_host: u8;
