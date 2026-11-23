@@ -29,6 +29,22 @@ pub struct Map {
 unsafe extern "C" {
     fn abort() -> !;
 }
+/// Copies one key or value slot. Integer and pointer slots are copied inline instead of
+/// through an out-of-line `memmove`; the full slot is read before it is written.
+#[inline(always)]
+unsafe fn copy_slot(source: *const u8, target: *mut u8, size: usize) {
+    unsafe {
+        match size {
+            8 => target
+                .cast::<u64>()
+                .write_unaligned(source.cast::<u64>().read_unaligned()),
+            4 => target
+                .cast::<u32>()
+                .write_unaligned(source.cast::<u32>().read_unaligned()),
+            _ => ptr::copy(source, target, size),
+        }
+    }
+}
 unsafe fn hash_bytes(bytes: *const u8, size: usize) -> u32 {
     unsafe {
         if size < 4 {
@@ -424,7 +440,7 @@ pub unsafe extern "C" fn reovim_mh_put(
             } else {
                 *status = 1;
             }
-            ptr::copy_nonoverlapping(key, (*set).keys.add(position as usize * size), size);
+            copy_slot(key, (*set).keys.add(position as usize * size), size);
             *slot = position + 1;
             position
         } else {
@@ -471,7 +487,7 @@ unsafe fn delete_inner(
         (*set).hash.keys -= 1;
         let last = (*set).hash.keys;
         // Native callers may pass the stored key itself as the deletion query.
-        ptr::copy((*set).keys.add(position as usize * size), key, size);
+        copy_slot((*set).keys.add(position as usize * size), key, size);
         (*set).hash.size -= 1;
         if last != position {
             let source = (*set).keys.add(last as usize * size);
@@ -481,7 +497,7 @@ unsafe fn delete_inner(
                 abort();
             }
             *slot = position + 1;
-            ptr::copy_nonoverlapping(source, (*set).keys.add(position as usize * size), size);
+            copy_slot(source, (*set).keys.add(position as usize * size), size);
         }
         position
     }
@@ -543,7 +559,7 @@ pub unsafe extern "C" fn reovim_map_put_ref(
                 )
                 .cast();
             }
-            ptr::copy_nonoverlapping(
+            copy_slot(
                 initial,
                 (*map).values.add(position as usize * value_size),
                 value_size,
@@ -604,15 +620,15 @@ pub(crate) unsafe fn map_delete(
             return;
         }
         if !key_allocation.is_null() {
-            ptr::copy(key, key_allocation, key_size);
+            copy_slot(key, key_allocation, key_size);
         }
-        ptr::copy_nonoverlapping(
+        copy_slot(
             (*map).values.add(position as usize * value_size),
             result,
             value_size,
         );
         if position != (*map).set.hash.keys {
-            ptr::copy_nonoverlapping(
+            copy_slot(
                 (*map)
                     .values
                     .add((*map).set.hash.keys as usize * value_size),
