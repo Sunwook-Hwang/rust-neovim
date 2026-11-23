@@ -140,12 +140,13 @@ impl DigraphHost {
     }
     #[inline]
     pub(crate) unsafe fn command(&self, text: *const u8) -> i32 {
+        // do_cmdline_cmd(): DOCMD_VERBOSE | DOCMD_NOWAIT | DOCMD_KEYTYPED.
         unsafe {
             crate::command::commandline::reovim_do_cmdline(
                 text.cast_mut(),
                 None,
                 ptr::null_mut(),
-                0,
+                0x01 | 0x02 | 0x08,
                 self.commandline,
             )
         }
