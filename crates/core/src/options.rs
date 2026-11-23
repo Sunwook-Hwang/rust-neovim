@@ -2725,18 +2725,26 @@ export!(reovim_get_option_prefix, (argument:*mut *mut u8) -> i32, _h, {
     else { 1 }
 });
 export!(reovim_find_tty_option_end, (argument:*const u8) -> *const u8, _h, {
-    let text = bytes(argument);
-    if text == b"term" { return argument.add(4); }
-    if text == b"ttytype" { return argument.add(7); }
-    let delimit = text.first() == Some(&b'<');
-    let mut position = usize::from(delimit);
-    if text.get(position..position+2) == Some(b"t_") && text.get(position+2).is_some() && text.get(position+3).is_some() { position += 4; }
-    else if delimit { while position < text.len() && text[position] != b'>' { position += 1; } }
-    if delimit {
-        if text.get(position) != Some(&b'>') { return ptr::null(); }
-        position += 1;
+    let delimit = *argument == b'<';
+    if !delimit && *argument != b't' { return ptr::null(); }
+    if !delimit {
+        if bounded_string_equal(argument, c"term".as_ptr().cast(), 5) { return argument.add(4); }
+        if bounded_string_equal(argument, c"ttytype".as_ptr().cast(), 8) { return argument.add(7); }
     }
-    if position == 0 { ptr::null() } else { argument.add(position) }
+    let mut position = argument.add(usize::from(delimit));
+    if *position == b't' && *position.add(1) == b'_' && *position.add(2) != 0 && *position.add(3) != 0 {
+        position = position.add(4);
+    } else if delimit {
+        position = crate::text_unicode::reovim_text_strchr(position, i32::from(b'>'));
+        if position.is_null() { return ptr::null(); }
+    } else {
+        return ptr::null();
+    }
+    if delimit {
+        if *position != b'>' { return ptr::null(); }
+        position = position.add(1);
+    }
+    position
 });
 export!(reovim_find_option_end, (argument:*const u8, index:*mut i32) -> *const u8, h, {
     let tty = reovim_find_tty_option_end(argument,h);
