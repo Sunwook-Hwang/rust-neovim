@@ -314,6 +314,15 @@ unsafe fn casefold(
                 *buf.add(out as usize) = 0;
                 return 0;
             }
+            if *p != 0 && (*p).is_ascii() {
+                let folded = (*h.table).fold[*p as usize];
+                if folded.is_ascii() {
+                    *buf.add(out as usize) = folded;
+                    out += 1;
+                    p = p.add(1);
+                    continue;
+                }
+            }
             let mut c = text_unicode::reovim_text_char_adv(&mut p);
             if c == 0x03a3 || c == 0x03c2 {
                 c = if p == end || !is_word(h, p, w) {
