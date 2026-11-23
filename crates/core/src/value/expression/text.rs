@@ -278,8 +278,21 @@ text!(format_overflow_error, (e, start: *const u8) -> (), {
 text!(strrep, (e, source: *const u8, needle: *const u8, replacement: *const u8) -> *mut u8, {
     unsafe {
         let n = garray::string_len(needle);
-        let mut p = source;
-        let mut count = 0usize;
+        let first = strstr(source, needle);
+        if first.is_null() {
+            return ptr::null_mut();
+        }
+        let m = garray::string_len(replacement);
+        if n == 1 && m == 1 {
+            let len = garray::string_len(source);
+            let out = duplicate(e.values(), source, len);
+            let offset = first.offset_from(source) as usize;
+            *out.add(offset) = *replacement;
+            crate::text::reovim_text_memsub(out.add(offset + 1), *needle as _, *replacement as _, len - offset - 1);
+            return out;
+        }
+        let mut p = first.add(n).cast_const();
+        let mut count = 1usize;
         loop {
             p = strstr(p, needle);
             if p.is_null() {
@@ -288,10 +301,6 @@ text!(strrep, (e, source: *const u8, needle: *const u8, replacement: *const u8) 
             count += 1;
             p = p.add(n);
         }
-        if count == 0 {
-            return ptr::null_mut();
-        }
-        let m = garray::string_len(replacement);
         let source_len = garray::string_len(source);
         let len = source_len.wrapping_add(count.wrapping_mul(m.wrapping_sub(n)));
         let out = (e.values().malloc)(len + 1).cast::<u8>();
