@@ -80,7 +80,11 @@ unsafe fn move_folds(first: i32, last: i32, dest: i32, h: &LineEditingHost) {
         let r = &*(*h.printing).range;
         let mut tab = *r.first_tab;
         while !tab.is_null() {
-            let mut win = *field::<*mut c_void>(tab, 0, h);
+            let mut win = if tab == *r.tab {
+                *r.first_window
+            } else {
+                *field::<*mut c_void>(tab, 0, h)
+            };
             while !win.is_null() {
                 if *field::<*mut c_void>(win, 1, h) == *r.buffer {
                     (h.fold_move)(win, field::<c_void>(win, 2, h), first, last, dest);
