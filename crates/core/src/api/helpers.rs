@@ -1069,6 +1069,15 @@ unsafe fn try_leave(h: &Host, s: *const TryState, err: *mut Error) {
         *h.emsg = (*s).emsg;
     }
 }
+impl Host {
+    pub(crate) unsafe fn find_buffer(&self, handle: i32) -> *mut c_void {
+        unsafe { maps::pmap_get_int(self.buffer_handles, handle) }
+    }
+    pub(crate) unsafe fn find_window(&self, handle: i32) -> *mut c_void {
+        unsafe { maps::pmap_get_int(self.window_handles, handle) }
+    }
+}
+
 unsafe fn handle(h: &Host, id: i32, kind: i32, err: *mut Error) -> *mut c_void {
     unsafe {
         let (current, handles, name) = match kind {

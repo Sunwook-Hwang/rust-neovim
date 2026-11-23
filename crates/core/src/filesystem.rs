@@ -2,7 +2,11 @@
 mod attributes;
 mod buffered;
 mod descriptors;
+pub(crate) use descriptors::reovim_os_fopen;
+#[cfg(unix)]
+pub(crate) use descriptors::reovim_os_set_cloexec;
 mod executable;
+pub(crate) use executable::reovim_os_can_exe;
 pub(crate) mod operations;
 #[cfg(windows)]
 mod windows_links;

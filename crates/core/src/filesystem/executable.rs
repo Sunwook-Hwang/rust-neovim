@@ -248,7 +248,7 @@ unsafe extern "C" fn reovim_is_executable_in_path(name: *const u8, absolute: *mu
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_can_exe(
+pub(crate) unsafe extern "C" fn reovim_os_can_exe(
     name: *const u8,
     absolute: *mut *mut u8,
     use_path: bool,

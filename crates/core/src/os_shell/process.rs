@@ -1,0 +1,287 @@
+//! Synchronous libuv process lifetime and stream collection for shell commands.
+use super::{
+    command::{free, reovim_allocation_host, reovim_message_core_host, reovim_shell_command},
+    display, io,
+};
+use crate::{
+    allocation::reovim_xrealloc,
+    decoration::NativeVec,
+    event::{
+        libuv_proc, libuv_proc_host, loop_state, multiqueue as q, proc as child, proc_host,
+        rstream, runtime, wstream,
+    },
+    message as msg,
+    text::reovim_text_strlcpy,
+    ui,
+};
+use core::{ffi::c_void, mem, ptr};
+
+struct Request {
+    argv: *mut *mut u8,
+    input: *const u8,
+    len: usize,
+    output: *mut *mut u8,
+    nread: *mut usize,
+    silent: bool,
+    forward: bool,
+}
+unsafe extern "C" {
+    fn reovim_shell_process_storage(
+        context: *mut c_void,
+        run: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32,
+    ) -> i32;
+    fn uv_strerror(status: i32) -> *const u8;
+    static reovim_wstream_host: wstream::Host;
+    static mut msg_no_more: bool;
+    static mut lines_left: i32;
+    static mut no_wait_return: i32;
+    static mut got_int: bool;
+}
+type Reader = unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut c_void, bool) -> usize;
+unsafe extern "C" fn collect(
+    _: *mut c_void,
+    data: *const u8,
+    count: usize,
+    buf: *mut c_void,
+    _: bool,
+) -> usize {
+    unsafe { io::reovim_system_data_cb(data, count, buf.cast()) }
+}
+unsafe extern "C" fn forward(
+    stream: *mut c_void,
+    data: *const u8,
+    count: usize,
+    _: *mut c_void,
+    eof: bool,
+) -> usize {
+    unsafe { display::reovim_out_data_cb(stream, data, count, eof) }
+}
+unsafe extern "C" fn write_done(stream: *mut c_void, _: *mut c_void, status: i32) {
+    unsafe {
+        let message = (reovim_shell_command.translate)(
+            c"E5677: Error writing input to shell-command: %s"
+                .as_ptr()
+                .cast(),
+        );
+        io::reovim_shell_write_cb(stream, status, message);
+    }
+}
+
+unsafe fn start_streams(
+    proc: *mut c_void,
+    r: &Request,
+    buf: *mut NativeVec<u8>,
+    has_input: bool,
+) -> bool {
+    unsafe {
+        let h = proc_host::native_host();
+        let input = proc.byte_add(h.input);
+        let w = &reovim_wstream_host;
+        if has_input {
+            wstream::reovim_event_wstream_wstream_init(input, 0, w);
+        }
+        let cb: Option<Reader> = if r.forward {
+            Some(forward)
+        } else if !r.output.is_null() {
+            Some(collect)
+        } else {
+            None
+        };
+        for offset in [h.out, h.err] {
+            let stream = proc.byte_add(offset);
+            rstream::reovim_event_rstream_rstream_init(stream, h.read);
+            rstream::reovim_event_rstream_rstream_start(stream, cb, buf.cast(), h.read);
+        }
+        if has_input {
+            let data = wstream::reovim_event_wstream_wstream_new_buffer(
+                r.input.cast_mut().cast(),
+                r.len,
+                1,
+                None,
+                w,
+            );
+            if wstream::reovim_event_wstream_wstream_write(input, data, w) != 0 {
+                child::reovim_event_proc_proc_stop(proc, h);
+                return false;
+            }
+            wstream::reovim_event_wstream_wstream_set_write_cb(
+                input,
+                write_done,
+                ptr::null_mut(),
+                w,
+            );
+        }
+        true
+    }
+}
+
+unsafe fn wait(proc: *mut c_void, r: &Request, buf: &mut NativeVec<u8>) -> i32 {
+    unsafe {
+        let m = &reovim_message_core_host;
+        ui::reovim_ui_busy_start(m.ui);
+        ui::reovim_ui_flush(m.ui);
+        if r.forward {
+            msg::reovim_msg_sb_eol(m);
+            msg::reovim_msg_start(m);
+            msg_no_more = true;
+            lines_left = -1;
+        }
+        let code =
+            child::reovim_event_proc_proc_wait(proc, -1, ptr::null_mut(), proc_host::native_host());
+        if !got_int && display::reovim_out_data_decide_throttle(0) {
+            display::reovim_out_data_ring(ptr::null(), usize::MAX);
+        }
+        if r.forward {
+            no_wait_return += 1;
+            msg::reovim_msg_end(m);
+            no_wait_return -= 1;
+            msg_no_more = false;
+        }
+        ui::reovim_ui_busy_stop(m.ui);
+        if !r.output.is_null() {
+            *r.nread = buf.size;
+            if buf.size == 0 {
+                *r.output = ptr::null_mut();
+                free(buf.items);
+            } else {
+                if buf.size == buf.capacity {
+                    buf.capacity *= 2;
+                    buf.items = reovim_xrealloc(
+                        buf.items.cast(),
+                        buf.capacity,
+                        &raw const reovim_allocation_host,
+                    )
+                    .cast();
+                }
+                *buf.items.add(buf.size) = 0;
+                *r.output = buf.items;
+            }
+        }
+        code
+    }
+}
+unsafe extern "C" fn run(context: *mut c_void, proc: *mut c_void) -> i32 {
+    unsafe {
+        let r = &*context.cast::<Request>();
+        let h = proc_host::native_host();
+        let runtime = runtime::native_host();
+        let settings = &reovim_shell_command;
+        let has_input = !r.input.is_null() && r.len > 0;
+        let mut buf: NativeVec<u8> = mem::zeroed();
+        let mut program = vec![0u8; settings.maxpath];
+        reovim_text_strlcpy(program.as_mut_ptr(), *r.argv, settings.maxpath);
+        libuv_proc::reovim_event_libuv_proc_init(
+            proc,
+            h.main_loop,
+            (&raw mut buf).cast(),
+            libuv_proc_host::native_host(),
+        );
+        let queue = *h
+            .main_loop
+            .byte_add(runtime.loop_events)
+            .cast::<*mut q::Queue>();
+        let events = q::reovim_multiqueue_new_child(queue, runtime.allocation);
+        proc.byte_add(h.events)
+            .cast::<*mut q::Queue>()
+            .write(events);
+        proc.byte_add(h.argv).cast::<*mut *mut u8>().write(r.argv);
+        let status = child::reovim_event_proc_proc_spawn(proc, has_input, true, true, h);
+        let code = if status != 0 {
+            loop_state::reovim_event_loop_loop_poll_events(h.main_loop, 0, runtime);
+            if !r.silent {
+                let m = &reovim_message_core_host;
+                msg::reovim_msg_puts(
+                    (settings.translate)(c"\nshell failed to start: ".as_ptr().cast()),
+                    m,
+                );
+                msg::reovim_msg_outtrans(uv_strerror(status), 0, false, m);
+                msg::reovim_msg_puts(c": ".as_ptr().cast(), m);
+                msg::reovim_msg_outtrans(program.as_ptr(), 0, false, m);
+                msg::reovim_msg_putchar(10, m);
+            }
+            -1
+        } else if !start_streams(proc, r, &mut buf, has_input) {
+            -1
+        } else {
+            let code = wait(proc, r, &mut buf);
+            debug_assert!(q::reovim_multiqueue_empty(events, runtime.allocation));
+            code
+        };
+        q::reovim_multiqueue_free(events, runtime.allocation);
+        code
+    }
+}
+#[cfg(windows)]
+mod windows {
+    use crate::environment::{reovim_os_getenv, reovim_os_setenv, reovim_restore_env_var};
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetConsoleOutputCP() -> u32;
+        fn GetConsoleCP() -> u32;
+        fn SetConsoleOutputCP(cp: u32) -> i32;
+        fn SetConsoleCP(cp: u32) -> i32;
+    }
+    const NAME: &core::ffi::CStr = c"NoDefaultCurrentDirectoryInExePath";
+    pub(super) unsafe fn prepare() -> (*mut u8, u32, u32) {
+        unsafe {
+            let key = NAME.as_ptr().cast();
+            let old = reovim_os_getenv(key);
+            reovim_os_setenv(key, c"1".as_ptr().cast(), 1);
+            let output = GetConsoleOutputCP();
+            let input = GetConsoleCP();
+            SetConsoleOutputCP(65001);
+            SetConsoleCP(65001);
+            (old, output, input)
+        }
+    }
+    pub(super) unsafe fn restore((old, output, input): (*mut u8, u32, u32)) {
+        unsafe {
+            reovim_restore_env_var(NAME.as_ptr().cast(), old, true);
+            SetConsoleOutputCP(output);
+            SetConsoleCP(input);
+        }
+    }
+}
+#[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn reovim_do_os_system(
+    argv: *mut *mut u8,
+    input: *const u8,
+    len: usize,
+    output: *mut *mut u8,
+    nread: *mut usize,
+    silent: bool,
+    forward: bool,
+) -> i32 {
+    unsafe {
+        #[cfg(windows)]
+        let windows = windows::prepare();
+        display::reovim_out_data_decide_throttle(0);
+        display::reovim_out_data_ring(ptr::null(), 0);
+        if !nread.is_null() {
+            *nread = 0;
+        }
+        let mut r = Request {
+            argv,
+            input,
+            len,
+            output,
+            nread,
+            silent,
+            forward,
+        };
+        let code = reovim_shell_process_storage((&raw mut r).cast(), run);
+        #[cfg(windows)]
+        windows::restore(windows);
+        code
+    }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_system(
+    argv: *mut *mut u8,
+    input: *const u8,
+    len: usize,
+    output: *mut *mut u8,
+    nread: *mut usize,
+) -> i32 {
+    unsafe { reovim_do_os_system(argv, input, len, output, nread, true, false) }
+}

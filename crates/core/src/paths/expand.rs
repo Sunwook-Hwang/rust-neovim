@@ -30,8 +30,7 @@ pub(super) struct ExpandHost {
     suffixes: *const *mut u8,
     emsg_off: *mut i32,
     pub(super) interrupted: *const bool,
-    generate:
-        unsafe extern "C-unwind" fn(i32, *mut *mut u8, *mut i32, *mut *mut *mut u8, i32) -> i32,
+    native: *const super::NativePathHost,
     matches: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut u8) -> bool,
     glob: unsafe extern "C-unwind" fn(*mut u8, *mut u8, *mut GArray, i32, bool),
 }
@@ -102,7 +101,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_expand_in(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
+pub(super) unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
     count: i32,
     patterns: *mut *mut u8,
     num_files: *mut i32,
@@ -112,7 +111,7 @@ unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
     host: &ExpandHost,
 ) -> i32 {
     unsafe {
-        let ok = (host.generate)(count, patterns, num_files, files, expand);
+        let ok = (*host.native).gen_expand_wildcards(count, patterns, num_files, files, expand);
         if ok == 0 || expand & EW_KEEPALL != 0 {
             return ok;
         }

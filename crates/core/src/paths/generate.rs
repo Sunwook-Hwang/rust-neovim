@@ -18,7 +18,7 @@ type Shell =
     unsafe extern "C-unwind" fn(i32, *mut *mut u8, *mut i32, *mut *mut *mut u8, i32) -> i32;
 #[repr(C)]
 pub(super) struct GenerateHost {
-    tree: *const TreeHost,
+    pub(super) tree: *const TreeHost,
     local_path: unsafe extern "C" fn() -> *mut u8,
     buffer_file: unsafe extern "C" fn() -> *const u8,
     path: *const *mut u8,

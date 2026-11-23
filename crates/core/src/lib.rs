@@ -2,6 +2,7 @@
 
 pub mod allocation;
 pub mod api;
+pub mod arglist;
 pub mod autocmd;
 pub mod codec;
 pub mod command;
@@ -12,6 +13,7 @@ mod diff;
 mod environment;
 pub mod event;
 pub mod extmark;
+mod fileio;
 mod filesystem;
 pub mod fold;
 pub mod format;
@@ -31,6 +33,12 @@ pub mod marktree;
 pub mod matches;
 pub mod menu;
 pub mod options;
+mod os_libcall;
+mod os_proc;
+#[cfg(unix)]
+mod os_pty;
+mod os_shell;
+mod os_signal;
 mod os_time;
 #[cfg(windows)]
 mod os_win_conpty;
@@ -166,6 +174,7 @@ pub mod message;
 
 pub mod ui_client;
 
+mod terminal;
 mod terminfo;
 mod tui;
 

@@ -1,0 +1,127 @@
+//! Track which argument each window displays, including alternate names of one file.
+use super::{Host, current_list, entry, list_of, reovim_arglist_name};
+use crate::allocation::reovim_xfree;
+use crate::options::{field, load};
+use core::{ffi::c_void, ptr};
+
+pub(super) unsafe fn matches_buffer(
+    list: *mut super::ArgList,
+    index: i32,
+    buf: *mut c_void,
+    h: &Host,
+) -> bool {
+    unsafe {
+        let w = &*h.windows;
+        let item = entry(list, index);
+        if load::<i32>(buf, w.buf_number) == (*item).number {
+            return true;
+        }
+        let name = load::<*mut u8>(buf, w.buffer_full_name);
+        !name.is_null() && (h.full_compare)(reovim_arglist_name(item, h), name, true, true) & 1 != 0
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_arglist_editing_index(win: *mut c_void, h: &Host) -> bool {
+    unsafe {
+        let w = &*h.windows;
+        let list = list_of(win, h);
+        let index = load(win, w.win_arg_index);
+        (0..(*list).entries.len).contains(&index)
+            && matches_buffer(list, index, load(win, w.win_buffer), h)
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_arglist_check_index(win: *mut c_void, h: &Host) {
+    unsafe {
+        let w = &*h.windows;
+        let list = list_of(win, h);
+        let count = (*list).entries.len;
+        let index = load::<i32>(win, w.win_arg_index);
+        let invalid = count > 1 && !reovim_arglist_editing_index(win, h);
+        *field(win, h.win_index_invalid) = i32::from(invalid);
+        if list != h.global {
+            return;
+        }
+        if invalid {
+            if index != count - 1
+                && !*h.had_last
+                && count > 0
+                && index < count
+                && matches_buffer(list, count - 1, load(win, w.win_buffer), h)
+            {
+                *h.had_last = true;
+            }
+        } else if index == count - 1 {
+            *h.had_last = true;
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn reovim_arglist_check_indices(h: &Host) {
+    unsafe {
+        let w = &*h.windows;
+        let mut tp = *w.first_tab;
+        while !tp.is_null() {
+            let mut win: *mut c_void = if tp == *w.current_tab {
+                *w.first_win
+            } else {
+                load(tp, w.tab_first)
+            };
+            while !win.is_null() {
+                if list_of(win, h) == current_list(h) {
+                    reovim_arglist_check_index(win, h);
+                }
+                win = load(win, w.win_next);
+            }
+            tp = load(tp, w.tab_next);
+        }
+    }
+}
+
+pub(super) unsafe fn delete_range(first: i32, end: i32, h: &Host) {
+    unsafe {
+        let list = current_list(h);
+        for i in first..end {
+            reovim_xfree((*entry(list, i)).name.cast(), h.allocation);
+        }
+        ptr::copy(
+            entry(list, end),
+            entry(list, first),
+            ((*list).entries.len - end) as usize,
+        );
+        (*list).entries.len -= end - first;
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_arglist_dedupe(h: &Host) {
+    unsafe {
+        let w = &*h.windows;
+        let mut i = 0;
+        while i < (*current_list(h)).entries.len {
+            let first = (*h.paths).full_name((*entry(current_list(h), i)).name, false);
+            let mut j = i + 1;
+            while j < (*current_list(h)).entries.len {
+                let second = (*h.paths).full_name((*entry(current_list(h), j)).name, false);
+                let duplicate = (*h.paths).fnamecmp(first, second) == 0;
+                reovim_xfree(second.cast(), h.allocation);
+                if duplicate {
+                    delete_range(j, j + 1, h);
+                    let index = field::<i32>(*w.current_win, w.win_arg_index);
+                    if *index == j {
+                        *index = i;
+                    } else if *index > j {
+                        *index -= 1;
+                    }
+                } else {
+                    j += 1;
+                }
+            }
+            reovim_xfree(first.cast(), h.allocation);
+            i += 1;
+        }
+    }
+}

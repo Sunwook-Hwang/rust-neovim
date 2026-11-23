@@ -3,11 +3,12 @@ mod access;
 mod expand;
 mod home;
 mod identity;
+mod locale;
 mod runtime;
 mod stdpaths;
 mod users;
 #[cfg(windows)]
-pub(crate) use access::reovim_os_env_exists;
+pub(crate) use access::{reovim_os_env_exists, reovim_os_setenv, reovim_restore_env_var};
 pub(crate) use access::{reovim_os_getenv, reovim_os_getenv_noalloc};
 
 use crate::allocation::{AllocationHost, reovim_xfree, reovim_xmemdupz};

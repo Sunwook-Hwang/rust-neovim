@@ -18,6 +18,34 @@ impl NativePathHost {
         unsafe { super::resolve::reovim_path_fix_name(name, self.platform, &*self.resolve) }
     }
 
+    pub(crate) unsafe fn expand_wildcards(
+        &self,
+        count: i32,
+        patterns: *mut *mut u8,
+        num: *mut i32,
+        files: *mut *mut *mut u8,
+        flags: i32,
+    ) -> i32 {
+        unsafe {
+            let expand = &*(*(*self.generate).tree).expand;
+            super::expand::reovim_path_expand_wildcards(
+                count,
+                patterns,
+                num,
+                files,
+                flags,
+                self.platform,
+                expand,
+            )
+        }
+    }
+
+    pub(crate) unsafe fn full_name(&self, name: *const u8, force: bool) -> *mut u8 {
+        unsafe {
+            super::resolve::reovim_path_save_full_name(name, force, self.platform, &*self.resolve)
+        }
+    }
+
     pub(crate) unsafe fn fnamecmp(&self, first: *const u8, second: *const u8) -> i32 {
         unsafe {
             super::compare::reovim_path_fnamecmp(first, second, self.platform, &*self.compare)

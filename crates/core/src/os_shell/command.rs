@@ -1,0 +1,223 @@
+//! Shell command orchestration, v:shell_error and redirected output.
+use super::{
+    argv::reovim_shell_build_argv,
+    io::{reovim_read_input, reovim_write_output},
+    process::reovim_do_os_system,
+};
+use crate::{
+    allocation::{AllocationHost, reovim_xfree, reovim_xmalloc},
+    decoration::NativeVec,
+    filesystem::{operations::reovim_os_remove, reovim_os_fopen},
+    message::{self, Host},
+    os_signal::{reovim_signal_accept_deadly, reovim_signal_reject_deadly},
+    profile::{ProfileHost, reovim_profile_child_enter, reovim_profile_child_exit},
+    ui,
+};
+use core::{
+    ffi::{c_char, c_long, c_void},
+    mem, ptr, slice,
+};
+#[repr(C)]
+pub(super) struct Config {
+    pub(super) expand: i32,
+    redirect: i32,
+    pub(super) silent: i32,
+    read: i32,
+    write: i32,
+    pub(super) hide: i32,
+    external: i32,
+    profiling: i32,
+    shell_error: i32,
+    messages: i32,
+    pub(super) seek_end: i32,
+    pub(super) seek_start: i32,
+    pub(super) maxpath: usize,
+    pub(super) readbin: *const u8,
+    pub(super) translate: unsafe extern "C" fn(*const u8) -> *const u8,
+}
+unsafe extern "C" {
+    pub(super) static reovim_shell_command: Config;
+    pub(super) static reovim_allocation_host: AllocationHost;
+    pub(super) static reovim_message_core_host: Host;
+    static reovim_profile_host: ProfileHost;
+    static mut State: i32;
+    static mut emsg_silent: i32;
+    static mut p_verbose: i64;
+    pub(super) static mut p_sh: *mut u8;
+    static mut do_profiling: i32;
+    static mut no_check_timestamps: i32;
+    pub(super) static e_notmp: u8;
+    static e_shellempty: u8;
+    static e_cannot_read_from_str_2: u8;
+    pub(super) static e_cant_read_file_str: u8;
+    fn tag_freematch();
+    fn set_vim_var_nr(idx: i32, val: i64);
+    pub(super) fn check_secure() -> bool;
+    pub(super) fn vim_tempname() -> *mut u8;
+    fn make_filter_cmd(cmd: *mut u8, input: *mut u8, out: *mut u8, do_in: bool) -> *mut u8;
+    pub(super) fn emsg(msg: *const u8) -> bool;
+    pub(super) fn semsg(fmt: *const c_char, ...) -> bool;
+    fn smsg(hl: i32, fmt: *const u8, ...) -> i32;
+    pub(super) fn fseek(f: *mut c_void, offset: c_long, whence: i32) -> i32;
+    pub(super) fn ftell(f: *mut c_void) -> c_long;
+    pub(super) fn fread(out: *mut c_void, size: usize, num: usize, f: *mut c_void) -> usize;
+    pub(super) fn fclose(f: *mut c_void) -> i32;
+}
+pub(super) unsafe fn free(p: *mut u8) {
+    unsafe {
+        reovim_xfree(p.cast(), &raw const reovim_allocation_host);
+    }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *mut u8) -> i32 {
+    unsafe {
+        let h = &reovim_shell_command;
+        let msg = &reovim_message_core_host;
+        let previous = State;
+        let mut input: NativeVec<u8> = mem::zeroed();
+        let mut output = ptr::null_mut();
+        let mut dest = ptr::null_mut();
+        let mut forward = flags & (h.hide | h.expand) == 0;
+        reovim_signal_reject_deadly();
+        if forward {
+            State = h.external;
+            if flags & h.write != 0 {
+                reovim_read_input(&mut input);
+            }
+            if flags & h.read != 0 {
+                dest = &mut output;
+                forward = false;
+            } else if flags & h.redirect != 0 {
+                forward = false;
+            }
+        }
+        let mut nread = 0;
+        let code = reovim_do_os_system(
+            reovim_shell_build_argv(cmd, extra),
+            input.items,
+            input.size,
+            dest,
+            &mut nread,
+            emsg_silent != 0,
+            forward,
+        );
+        free(input.items);
+        if !output.is_null() {
+            reovim_write_output(output, nread, true);
+            free(output);
+        }
+        if emsg_silent == 0 && code != 0 && flags & h.silent == 0 {
+            message::reovim_msg_ext_set_kind(c"shell_ret".as_ptr().cast(), msg);
+            if !ui::reovim_ui_has(h.messages, msg.ui) {
+                message::reovim_msg_putchar(10, msg);
+            }
+            message::reovim_msg_puts((h.translate)(c"shell returned ".as_ptr().cast()), msg);
+            message::reovim_msg_outnum(code, msg);
+        }
+        State = previous;
+        reovim_signal_accept_deadly();
+        code
+    }
+}
+#[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut u8) -> i32 {
+    unsafe {
+        let h = &reovim_shell_command;
+        let msg = &reovim_message_core_host;
+        if p_verbose > 3 {
+            message::reovim_verbose_enter(msg);
+            smsg(
+                0,
+                (h.translate)(c"Executing command: \"%s\"".as_ptr().cast()),
+                if cmd.is_null() { p_sh } else { cmd },
+            );
+            message::reovim_msg_putchar(10, msg);
+            message::reovim_verbose_leave(msg);
+        }
+        let mut time = 0;
+        if do_profiling == h.profiling {
+            reovim_profile_child_enter(&mut time, &raw const reovim_profile_host);
+        }
+        let code = if *p_sh == 0 {
+            emsg((h.translate)(&raw const e_shellempty));
+            -1
+        } else {
+            tag_freematch();
+            reovim_os_call_shell(cmd, flags, extra)
+        };
+        set_vim_var_nr(h.shell_error, i64::from(code));
+        if do_profiling == h.profiling {
+            reovim_profile_child_exit(&mut time, &raw const reovim_profile_host);
+        }
+        code
+    }
+}
+unsafe fn read_temp(path: *mut u8, ret_len: *mut usize) -> *mut u8 {
+    unsafe {
+        let h = &reovim_shell_command;
+        let f = reovim_os_fopen(path, h.readbin);
+        let len = if f.is_null() || fseek(f, 0, h.seek_end) == -1 {
+            -1
+        } else {
+            ftell(f)
+        };
+        if len == -1 || fseek(f, 0, h.seek_start) == -1 {
+            semsg(
+                (h.translate)(&raw const e_cannot_read_from_str_2).cast(),
+                path,
+            );
+            if !f.is_null() {
+                fclose(f);
+            }
+            return ptr::null_mut();
+        }
+        let len = len as usize;
+        let out = reovim_xmalloc(len + 1, &raw const reovim_allocation_host).cast::<u8>();
+        let n = fread(out.cast(), 1, len, f);
+        fclose(f);
+        reovim_os_remove(path);
+        if n != len {
+            semsg((h.translate)(&raw const e_cant_read_file_str).cast(), path);
+            free(out);
+            return ptr::null_mut();
+        }
+        if ret_len.is_null() {
+            for b in slice::from_raw_parts_mut(out, len) {
+                if *b == 0 {
+                    *b = 1;
+                }
+            }
+            *out.add(len) = 0;
+        } else {
+            *ret_len = len;
+        }
+        out
+    }
+}
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn reovim_get_cmd_output(
+    cmd: *mut u8,
+    input: *mut u8,
+    flags: i32,
+    ret_len: *mut usize,
+) -> *mut u8 {
+    unsafe {
+        if check_secure() {
+            return ptr::null_mut();
+        }
+        let h = &reovim_shell_command;
+        let temp = vim_tempname();
+        if temp.is_null() {
+            emsg((h.translate)(&raw const e_notmp));
+            return ptr::null_mut();
+        }
+        let command = make_filter_cmd(cmd, input, temp, false);
+        no_check_timestamps += 1;
+        reovim_call_shell(command, h.redirect | h.expand | flags, ptr::null_mut());
+        no_check_timestamps -= 1;
+        free(command);
+        let output = read_temp(temp, ret_len);
+        free(temp);
+        output
+    }
+}

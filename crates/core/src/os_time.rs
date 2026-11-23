@@ -48,7 +48,7 @@ unsafe extern "C" {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_hrtime() -> u64 {
+pub(crate) unsafe extern "C" fn reovim_os_hrtime() -> u64 {
     unsafe { uv_hrtime() }
 }
 
@@ -84,7 +84,7 @@ unsafe extern "C" fn reovim_os_now() -> u64 {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
+pub(crate) unsafe extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
     unsafe {
         let h = &reovim_clock_settings;
         let mut remaining = ms.min(i32::MAX as u64) as i64;

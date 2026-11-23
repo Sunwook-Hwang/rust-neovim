@@ -280,7 +280,7 @@ unsafe extern "C" fn reovim_os_closedir(req: *mut c_void) {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_remove(path: *const u8) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_os_remove(path: *const u8) -> i32 {
     unsafe { with_request(|r| uv_fs_unlink(ptr::null_mut(), r, path, None)) }
 }
 #[unsafe(no_mangle)]

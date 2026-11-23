@@ -175,7 +175,7 @@ unsafe extern "C" fn reovim_os_unsetenv(name: *const u8) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn reovim_os_setenv(
+pub(crate) unsafe extern "C" fn reovim_os_setenv(
     name: *const u8,
     value: *const u8,
     overwrite: i32,
@@ -245,7 +245,11 @@ unsafe extern "C" fn reovim_vim_setenv_ext(name: *const u8, value: *const u8) {
 
 #[cfg(windows)]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_restore_env_var(name: *const u8, old_value: *mut u8, must_free: bool) {
+pub(crate) unsafe extern "C" fn reovim_restore_env_var(
+    name: *const u8,
+    old_value: *mut u8,
+    must_free: bool,
+) {
     unsafe {
         if old_value.is_null() {
             reovim_os_unsetenv(name);

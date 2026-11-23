@@ -59,7 +59,7 @@ pub(super) unsafe extern "C" fn reovim_os_close(fd: i32) -> i32 {
     unsafe { with_request(|req| uv_fs_close(ptr::null_mut(), req, fd, None)) }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_fopen(path: *const u8, flags: *const u8) -> *mut c_void {
+pub(crate) unsafe extern "C" fn reovim_os_fopen(path: *const u8, flags: *const u8) -> *mut c_void {
     unsafe {
         let f = &reovim_fs_io;
         let bytes = CStr::from_ptr(flags.cast()).to_bytes();
@@ -124,7 +124,7 @@ pub(super) unsafe extern "C" fn reovim_os_open_stdin_fd(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_os_set_cloexec(
+pub(crate) unsafe extern "C" fn reovim_os_set_cloexec(
     fd: i32,
     _get: i32,
     _set: i32,
