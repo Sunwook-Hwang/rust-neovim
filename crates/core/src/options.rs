@@ -1315,8 +1315,10 @@ export!(reovim_did_set_comments, (args:*mut OptionSet) -> *const u8, h, {
     ptr::null()
 });
 export!(reovim_did_set_commentstring, (args:*mut OptionSet) -> *const u8, _h, {
-    let value = bytes(option_text(args));
-    if !value.is_empty() && !value.windows(2).any(|part| part == b"%s") {
+    let value = option_text(args);
+    if *value == 0 { return ptr::null(); }
+    let percent = crate::text_unicode::reovim_text_strchr(value, i32::from(b'%'));
+    if percent.is_null() || (*percent.add(1) != b's' && !bytes(percent.add(1)).windows(2).any(|part| part == b"%s")) {
         c"E537: 'commentstring' must be empty or contain %s".as_ptr().cast()
     } else { ptr::null() }
 });
