@@ -52,8 +52,9 @@ unsafe fn clear(h: &RenderHost) {
 unsafe fn format(h: &RenderHost, gap: *mut GArray, mut text: *const u8) {
     unsafe {
         let arrays = values(h).array;
-        while *text != 0 {
-            // Preserve byte-at-a-time growth and allocator callback ordering.
+        let end = text.add(crate::text::length(text));
+        while text < end {
+            // Grow at the same boundaries as appending one byte at a time.
             garray::grow(arrays, gap, 1);
             let at = (*gap).data.add((*gap).len as usize);
             if *text == b'\n' {
@@ -63,10 +64,18 @@ unsafe fn format(h: &RenderHost, gap: *mut GArray, mut text: *const u8) {
                 while matches!(*text, b' ' | b'\t' | b'\n') {
                     text = text.add(1);
                 }
-            } else {
+            } else if matches!(*text.add(1), 0 | b'\n') {
                 *at = *text;
                 (*gap).len += 1;
                 text = text.add(1);
+            } else {
+                let available = ((*gap).maxlen - (*gap).len) as usize;
+                let limit = available.min(end.offset_from(text) as usize);
+                let stop = crate::text::reovim_text_memscan(text, b'\n' as _, limit);
+                let n = stop.offset_from(text) as usize;
+                ptr::copy_nonoverlapping(text, at, n);
+                (*gap).len += n as i32;
+                text = stop;
             }
         }
     }
