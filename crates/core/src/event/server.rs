@@ -323,26 +323,30 @@ unsafe fn list(size: *mut usize, h: &Host) -> *mut *mut u8 {
         addrs
     }
 }
-macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Native watcher/list/string layout and callback lifetime contracts remain valid.
- #[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
-}}
-export!(reovim_server_init,init,(endpoint:*const u8)->bool);
-export!(reovim_server_close_socket_watcher,close,(w:*mut *mut c_void)->());
-export!(reovim_server_set_vservername,set_primary,(g:*mut GArray)->());
-export!(reovim_server_teardown,teardown,()->());
+macro_rules! export {
+    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        pub(crate) unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
+            unsafe { $kernel($($arg,)* &*h) }
+        }
+        /// # Safety
+        /// Retains Neovim's C RPC server entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* native_host()) }
+        }
+    };
+}
+export!(entry "server_init", entry_server_init, reovim_server_init, init, (endpoint: *const u8) -> bool);
+export!(entry "server_teardown", entry_server_teardown, reovim_server_teardown, teardown, () -> ());
 
 pub(crate) unsafe fn teardown_native() {
     unsafe { reovim_server_teardown(native_host()) }
 }
-export!(reovim_server_address_new,new_address,(name:*const u8)->*mut u8);
-export!(reovim_server_owns_pipe_address,owns,(endpoint:*const u8)->bool);
-export!(reovim_server_start,start,(endpoint:*const u8)->i32);
-export!(reovim_server_stop,stop,(endpoint:*const u8,keep:bool)->bool);
-export!(reovim_server_address_list,list,(size:*mut usize)->*mut *mut u8);
-export!(reovim_server_connection_cb,connection,(w:*mut c_void,result:i32,data:*mut c_void)->());
-export!(reovim_server_free_server,free,(w:*mut c_void,data:*mut c_void)->());
+export!(entry "server_address_new", entry_server_address_new, reovim_server_address_new, new_address, (name: *const u8) -> *mut u8);
+export!(entry "server_owns_pipe_address", entry_server_owns_pipe_address, reovim_server_owns_pipe_address, owns, (endpoint: *const u8) -> bool);
+export!(entry "server_start", entry_server_start, reovim_server_start, start, (endpoint: *const u8) -> i32);
+export!(entry "server_stop", entry_server_stop, reovim_server_stop, stop, (endpoint: *const u8, keep: bool) -> bool);
+export!(entry "server_address_list", entry_server_address_list, reovim_server_address_list, list, (size: *mut usize) -> *mut *mut u8);
 crate::foundations::layout!(
     reovim_server_layout,
     Host {

@@ -123,10 +123,7 @@ unsafe extern "C" fn close_native(handle: *mut c_void) {
         close_callback(handle, native_host());
     }
 }
-/// # Safety
-/// Native supplies fresh stack-local libuv loop/pipe scratch and the static host.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_event_stream_set_blocking(
+pub(crate) unsafe fn reovim_event_stream_set_blocking(
     fd: i32,
     blocking: bool,
     loop_: *mut c_void,
@@ -166,16 +163,38 @@ pub(crate) unsafe fn set_blocking(fd: i32, blocking: bool) -> i32 {
         )
     }
 }
-macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*))=>{
- /// # Safety
- /// Native stream/loop layout, callback lifetime and static host match their declarations.
- #[unsafe(no_mangle)]
- pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host){unsafe{$kernel($($arg,)*&*h)}}
-}}
-export!(reovim_event_stream_stream_init,init,(loop_:*mut c_void,s:*mut c_void,fd:i32,uvstream:*mut c_void));
-export!(reovim_event_stream_stream_may_close,may_close,(s:*mut c_void));
-export!(reovim_event_stream_stream_close_handle,close_handle,(s:*mut c_void));
-export!(reovim_event_stream_close_cb,close_callback,(handle:*mut c_void));
+
+/// # Safety
+/// Retains Neovim's C `stream_set_blocking` entry point contract.
+#[unsafe(export_name = "stream_set_blocking")]
+pub unsafe extern "C" fn entry_stream_set_blocking(fd: i32, blocking: bool) -> i32 {
+    unsafe { set_blocking(fd, blocking) }
+}
+
+macro_rules! export {
+    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*)) => {
+        pub(crate) unsafe fn $helper($($arg: $ty,)* h: *const Host) {
+            unsafe { $kernel($($arg,)* &*h) }
+        }
+        /// # Safety
+        /// Retains Neovim's C stream entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) {
+            unsafe { $kernel($($arg,)* native_host()) }
+        }
+    };
+    (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*)) => {
+        /// # Safety
+        /// Retains Neovim's C stream entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) {
+            unsafe { $kernel($($arg,)* native_host()) }
+        }
+    };
+}
+export!(entry "stream_init", entry_stream_init, init, (loop_: *mut c_void, s: *mut c_void, fd: i32, uvstream: *mut c_void));
+export!(entry "stream_may_close", entry_stream_may_close, reovim_event_stream_stream_may_close, may_close, (s: *mut c_void));
+export!(entry "stream_close_handle", entry_stream_close_handle, close_handle, (s: *mut c_void));
 
 #[cfg(test)]
 mod tests {

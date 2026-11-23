@@ -232,24 +232,31 @@ unsafe fn timer_close(handle: *mut c_void, h: &Host) {
     }
 }
 macro_rules! export {
- ($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-  /// # Safety
-  /// Native storage/layout and static host services are valid. Queue synchronization and callback lifetimes follow the Native contract.
-  #[unsafe(no_mangle)]
-  pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const Host)->$ret {unsafe {$kernel($($arg,)*&*host)}}
- }
+    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        pub(crate) unsafe fn $helper($($arg: $ty,)* host: *const Host) -> $ret {
+            unsafe { $kernel($($arg,)* &*host) }
+        }
+        /// # Safety
+        /// Retains Neovim's C event loop entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* native_host()) }
+        }
+    };
+    (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Retains Neovim's C event loop entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* native_host()) }
+        }
+    };
 }
-export!(reovim_event_loop_loop_init,init,(loop_:*mut c_void,data:*mut c_void)->());
-export!(reovim_event_loop_loop_uv_run,uv_run,(loop_:*mut c_void,ms:i64)->bool);
-export!(reovim_event_loop_loop_poll_events,poll,(loop_:*mut c_void,ms:i64)->bool);
-export!(reovim_event_loop_loop_schedule_fast,schedule_fast,(loop_:*mut c_void,event:q::Event)->());
-export!(reovim_event_loop_loop_schedule_deferred,schedule_deferred,(loop_:*mut c_void,event:q::Event)->());
-export!(reovim_event_loop_loop_deferred_event,deferred,(argv:*mut *mut c_void)->());
-export!(reovim_event_loop_loop_on_put,on_put,(queue:*mut q::Queue,data:*mut c_void)->());
-export!(reovim_event_loop_loop_walk_cb,walk,(handle:*mut c_void,data:*mut c_void)->());
-export!(reovim_event_loop_loop_close,close,(loop_:*mut c_void,wait:bool)->bool);
-export!(reovim_event_loop_loop_purge,purge,(loop_:*mut c_void)->());
-export!(reovim_event_loop_loop_size,size,(loop_:*mut c_void)->usize);
-export!(reovim_event_loop_async_cb,async_callback,(handle:*mut c_void)->());
-export!(reovim_event_loop_timer_cb,timer_callback,(handle:*mut c_void)->());
-export!(reovim_event_loop_timer_close_cb,timer_close,(handle:*mut c_void)->());
+export!(entry "loop_init", entry_loop_init, reovim_event_loop_loop_init, init, (loop_: *mut c_void, data: *mut c_void) -> ());
+export!(entry "loop_poll_events", entry_loop_poll_events, reovim_event_loop_loop_poll_events, poll, (loop_: *mut c_void, ms: i64) -> bool);
+export!(entry "loop_schedule_fast", entry_loop_schedule_fast, reovim_event_loop_loop_schedule_fast, schedule_fast, (loop_: *mut c_void, event: q::Event) -> ());
+export!(entry "loop_schedule_deferred", entry_loop_schedule_deferred, schedule_deferred, (loop_: *mut c_void, event: q::Event) -> ());
+export!(entry "loop_on_put", entry_loop_on_put, on_put, (queue: *mut q::Queue, data: *mut c_void) -> ());
+export!(entry "loop_close", entry_loop_close, reovim_event_loop_loop_close, close, (loop_: *mut c_void, wait: bool) -> bool);
+export!(entry "loop_purge", entry_loop_purge, reovim_event_loop_loop_purge, purge, (loop_: *mut c_void) -> ());
+export!(entry "loop_size", entry_loop_size, reovim_event_loop_loop_size, size, (loop_: *mut c_void) -> usize);

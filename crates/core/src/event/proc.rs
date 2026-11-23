@@ -488,25 +488,48 @@ unsafe extern "C" fn stream_close_native(s: *mut c_void, data: *mut c_void) {
         on_stream_close(s, data, native_host());
     }
 }
-macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Native process/loop layout and callback lifetimes obey the static host contract.
- #[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
-}}
-export!(reovim_event_proc_proc_spawn,spawn,(p:*mut c_void,input:bool,out:bool,err:bool)->i32);
-export!(reovim_event_proc_proc_teardown,teardown,(loop_:*mut c_void)->());
-export!(reovim_event_proc_proc_close_streams,close_streams,(p:*mut c_void)->());
-export!(reovim_event_proc_proc_wait,wait,(p:*mut c_void,ms:i32,events:*mut q::Queue)->i32);
-export!(reovim_event_proc_proc_stop,stop,(p:*mut c_void)->());
-export!(reovim_event_proc_proc_free,free,(p:*mut c_void)->());
-export!(reovim_event_proc_children_kill_cb,kill,(handle:*mut c_void)->());
-export!(reovim_event_proc_proc_close_event,close_event,(argv:*mut *mut c_void)->());
-export!(reovim_event_proc_decref,decref,(p:*mut c_void)->());
-export!(reovim_event_proc_proc_close,close,(p:*mut c_void)->());
-export!(reovim_event_proc_flush_stream,flush,(p:*mut c_void,s:*mut c_void)->());
-export!(reovim_event_proc_proc_close_handles,close_handles,(argv:*mut *mut c_void)->());
-export!(reovim_event_proc_exit_delay_cb,exit_delay,(handle:*mut c_void)->());
-export!(reovim_event_proc_exit_event,exit_event,(argv:*mut *mut c_void)->());
-export!(reovim_event_proc_exit_on_closed_chan,exit_on_closed,(status:i32)->());
-export!(reovim_event_proc_on_proc_exit,on_exit,(p:*mut c_void)->());
-export!(reovim_event_proc_on_proc_stream_close,on_stream_close,(s:*mut c_void,data:*mut c_void)->());
+macro_rules! export {
+    (shim $name:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Native process/loop layout and callback lifetimes obey the static host contract.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name($($arg: $ty,)* h: *const Host) -> $ret {
+            unsafe { $kernel($($arg,)* &*h) }
+        }
+    };
+    (helper $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        #[allow(dead_code)]
+        pub(crate) unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
+            unsafe { $kernel($($arg,)* &*h) }
+        }
+    };
+    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        pub(crate) unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
+            unsafe { $kernel($($arg,)* &*h) }
+        }
+        /// # Safety
+        /// Retains Neovim's C process entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* native_host()) }
+        }
+    };
+    (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Retains Neovim's C process entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* native_host()) }
+        }
+    };
+}
+export!(entry "proc_spawn", entry_proc_spawn, reovim_event_proc_proc_spawn, spawn, (p: *mut c_void, input: bool, out: bool, err: bool) -> i32);
+export!(entry "proc_teardown", entry_proc_teardown, reovim_event_proc_proc_teardown, teardown, (loop_: *mut c_void) -> ());
+export!(entry "proc_close_streams", entry_proc_close_streams, close_streams, (p: *mut c_void) -> ());
+export!(entry "proc_wait", entry_proc_wait, reovim_event_proc_proc_wait, wait, (p: *mut c_void, ms: i32, events: *mut q::Queue) -> i32);
+export!(entry "proc_stop", entry_proc_stop, reovim_event_proc_proc_stop, stop, (p: *mut c_void) -> ());
+export!(entry "proc_free", entry_proc_free, reovim_event_proc_proc_free, free, (p: *mut c_void) -> ());
+export!(entry "exit_on_closed_chan", entry_exit_on_closed_chan, exit_on_closed, (status: i32) -> ());
+export!(shim reovim_event_proc_children_kill_cb, kill, (handle: *mut c_void) -> ());
+export!(shim reovim_event_proc_decref, decref, (p: *mut c_void) -> ());
+export!(helper reovim_event_proc_on_proc_stream_close, on_stream_close, (s: *mut c_void, data: *mut c_void) -> ());

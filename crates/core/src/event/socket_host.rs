@@ -36,6 +36,7 @@ pub struct Host {
 }
 unsafe extern "C" {
     static reovim_socket_host: Host;
+    pub(super) fn uv_req_size(kind: i32) -> usize;
     pub(super) fn uv_freeaddrinfo(ai: *mut c_void);
     pub(super) fn uv_tcp_init(loop_: *mut c_void, handle: *mut c_void) -> i32;
     pub(super) fn uv_tcp_nodelay(handle: *mut c_void, enable: i32) -> i32;

@@ -417,24 +417,73 @@ unsafe extern "C" fn early_native(handle: *mut c_void) {
         early(handle, native_host());
     }
 }
-macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Native layout/scratch and callback payloads remain live until completion and close.
- #[unsafe(no_mangle)] pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
-}}
-export!(reovim_event_socket_socket_address_tcp_host_end,host_end,(address:*mut u8)->*mut u8);
-export!(reovim_event_socket_socket_watcher_init,init,(loop_:*mut c_void,w:*mut c_void,endpoint:*const u8)->i32);
-export!(reovim_event_socket_connect_close_cb,closed,(s:*mut c_void,data:*mut c_void)->());
-export!(reovim_event_socket_alive,alive,(loop_:*mut c_void,addr:*const u8,s:*mut c_void,req:*mut c_void)->bool);
-export!(reovim_event_socket_early_server_close_cb,early,(handle:*mut c_void)->());
-export!(reovim_event_socket_socket_watcher_start,start,(w:*mut c_void,backlog:i32,cb:Connection)->i32);
-export!(reovim_event_socket_socket_watcher_accept,accept,(w:*mut c_void,s:*mut c_void)->i32);
-export!(reovim_event_socket_socket_watcher_close,close,(w:*mut c_void,cb:Option<Close>)->());
-export!(reovim_event_socket_connection_event,connection_event,(argv:*mut *mut c_void)->());
-export!(reovim_event_socket_connection_cb,connection,(handle:*mut c_void,status:i32)->());
-export!(reovim_event_socket_close_cb,close_callback,(handle:*mut c_void)->());
-export!(reovim_event_socket_connect_cb,connect_callback,(req:*mut c_void,status:i32)->());
-export!(reovim_event_socket_connect,connect,(loop_:*mut c_void,s:*mut c_void,tcp:bool,address:*const u8,timeout:i32,error:*mut *const u8,req:*mut c_void)->bool);
+const UV_CONNECT: i32 = 2;
+
+fn scratch_words(bytes: usize) -> usize {
+    bytes.div_ceil(core::mem::size_of::<u128>()).max(1)
+}
+
+/// # Safety
+/// Retains Neovim's C `socket_connect` entry point contract.
+#[unsafe(export_name = "socket_connect")]
+pub unsafe extern "C" fn entry_socket_connect(
+    loop_: *mut c_void,
+    s: *mut c_void,
+    tcp: bool,
+    address: *const u8,
+    timeout: i32,
+    error: *mut *const u8,
+) -> bool {
+    unsafe {
+        let mut req = vec![0u128; scratch_words(socket_host::uv_req_size(UV_CONNECT))];
+        connect(
+            loop_,
+            s,
+            tcp,
+            address,
+            timeout,
+            error,
+            req.as_mut_ptr().cast(),
+            native_host(),
+        )
+    }
+}
+
+macro_rules! export {
+    (shim $name:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Native layout/scratch and callback payloads remain live until completion and close.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name($($arg: $ty,)* h: *const Host) -> $ret {
+            unsafe { $kernel($($arg,)* &*h) }
+        }
+    };
+    (helper $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        #[allow(clippy::too_many_arguments)]
+        pub(crate) unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
+            unsafe { $kernel($($arg,)* &*h) }
+        }
+    };
+    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        pub(crate) unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
+            unsafe { $kernel($($arg,)* &*h) }
+        }
+        /// # Safety
+        /// Retains Neovim's C socket entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* native_host()) }
+        }
+    };
+}
+export!(entry "socket_address_tcp_host_end", entry_socket_address_tcp_host_end, reovim_event_socket_socket_address_tcp_host_end, host_end, (address: *mut u8) -> *mut u8);
+export!(entry "socket_watcher_init", entry_socket_watcher_init, reovim_event_socket_socket_watcher_init, init, (loop_: *mut c_void, w: *mut c_void, endpoint: *const u8) -> i32);
+export!(entry "socket_watcher_start", entry_socket_watcher_start, reovim_event_socket_socket_watcher_start, start, (w: *mut c_void, backlog: i32, cb: Connection) -> i32);
+export!(entry "socket_watcher_accept", entry_socket_watcher_accept, reovim_event_socket_socket_watcher_accept, accept, (w: *mut c_void, s: *mut c_void) -> i32);
+export!(entry "socket_watcher_close", entry_socket_watcher_close, reovim_event_socket_socket_watcher_close, close, (w: *mut c_void, cb: Option<Close>) -> ());
+export!(shim reovim_event_socket_alive, alive, (loop_: *mut c_void, addr: *const u8, s: *mut c_void, req: *mut c_void) -> bool);
+export!(shim reovim_event_socket_connection_cb, connection, (handle: *mut c_void, status: i32) -> ());
+export!(helper reovim_event_socket_connect, connect, (loop_: *mut c_void, s: *mut c_void, tcp: bool, address: *const u8, timeout: i32, error: *mut *const u8, req: *mut c_void) -> bool);
 
 pub(crate) unsafe fn socket_address_tcp_host_end(address: *mut u8) -> *mut u8 {
     unsafe {

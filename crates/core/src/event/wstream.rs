@@ -194,19 +194,34 @@ unsafe extern "C" fn write_native(req: *mut c_void, status: i32) {
         callback(req, status, native_host());
     }
 }
-macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Native request/stream layout and buffer reference ownership remain valid through callbacks.
- #[unsafe(no_mangle)] pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret {unsafe{$kernel($($arg,)*&*h)}}
-}}
-export!(reovim_event_wstream_wstream_init_fd,init_fd,(loop_:*mut c_void,s:*mut c_void,fd:i32,maxmem:usize)->());
-export!(reovim_event_wstream_wstream_init_stream,init_stream,(s:*mut c_void,uv:*mut c_void,maxmem:usize)->());
-export!(reovim_event_wstream_wstream_init,init,(s:*mut c_void,maxmem:usize)->());
-export!(reovim_event_wstream_wstream_set_write_cb,set_callback,(s:*mut c_void,cb:WriteCallback,data:*mut c_void)->());
-export!(reovim_event_wstream_wstream_write,write_buffer,(s:*mut c_void,buffer:*mut Buffer)->i32);
-export!(reovim_event_wstream_wstream_new_buffer,new_buffer,(data:*mut c_void,size:usize,refcount:usize,callback:Option<Finalizer>)->*mut Buffer);
-export!(reovim_event_wstream_write_cb,callback,(req:*mut c_void,status:i32)->());
-export!(reovim_event_wstream_wstream_release_wbuffer,release,(buffer:*mut Buffer)->());
+macro_rules! export {
+    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        pub(crate) unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
+            unsafe { $kernel($($arg,)* &*h) }
+        }
+        /// # Safety
+        /// Retains Neovim's C write stream entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* native_host()) }
+        }
+    };
+    (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Retains Neovim's C write stream entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* native_host()) }
+        }
+    };
+}
+export!(entry "wstream_init_fd", entry_wstream_init_fd, reovim_event_wstream_wstream_init_fd, init_fd, (loop_: *mut c_void, s: *mut c_void, fd: i32, maxmem: usize) -> ());
+export!(entry "wstream_init_stream", entry_wstream_init_stream, init_stream, (s: *mut c_void, uv: *mut c_void, maxmem: usize) -> ());
+export!(entry "wstream_init", entry_wstream_init, reovim_event_wstream_wstream_init, init, (s: *mut c_void, maxmem: usize) -> ());
+export!(entry "wstream_set_write_cb", entry_wstream_set_write_cb, reovim_event_wstream_wstream_set_write_cb, set_callback, (s: *mut c_void, cb: WriteCallback, data: *mut c_void) -> ());
+export!(entry "wstream_write", entry_wstream_write, reovim_event_wstream_wstream_write, write_buffer, (s: *mut c_void, buffer: *mut Buffer) -> i32);
+export!(entry "wstream_new_buffer", entry_wstream_new_buffer, reovim_event_wstream_wstream_new_buffer, new_buffer, (data: *mut c_void, size: usize, refcount: usize, callback: Option<Finalizer>) -> *mut Buffer);
+export!(entry "wstream_release_wbuffer", entry_wstream_release_wbuffer, reovim_event_wstream_wstream_release_wbuffer, release, (buffer: *mut Buffer) -> ());
 crate::foundations::layout!(
     reovim_event_wstream_layout,
     Host {
