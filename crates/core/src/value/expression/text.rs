@@ -147,7 +147,7 @@ text!(strcase_save, (e, source: *const u8, upper: bool) -> *mut u8, {
                 _ => 6,
             };
             if used + n > capacity {
-                capacity = used + n;
+                capacity = (used + n).max(capacity.saturating_add(capacity / 2));
                 out = (e.expression.realloc)(out.cast(), capacity + 1).cast();
             }
             char_bytes(c, out.add(used));
