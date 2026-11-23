@@ -156,19 +156,12 @@ unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
 unsafe fn cursor(h: &IndentEditHost) -> *mut Position {
     unsafe { field(*h.current_win, h.win_cursor) }
 }
-unsafe fn equal(mut a: *const u8, mut b: *const u8) -> bool {
-    unsafe {
-        loop {
-            if *a != *b {
-                return false;
-            }
-            if *a == 0 {
-                return true;
-            }
-            a = a.add(1);
-            b = b.add(1);
-        }
-    }
+unsafe extern "C" {
+    fn strcmp(left: *const u8, right: *const u8) -> i32;
+}
+// The breakindent cache compares the whole line on every wrapped row, as the C strcmp() did.
+unsafe fn equal(a: *const u8, b: *const u8) -> bool {
+    unsafe { strcmp(a, b) == 0 }
 }
 unsafe fn prefix(p: *const u8, word: &[u8]) -> bool {
     unsafe { word.iter().enumerate().all(|(i, c)| *p.add(i) == *c) }
