@@ -26,12 +26,15 @@ struct Timespec {
 use crate::ffi::libuv::uv_err_name;
 use crate::ffi::libuv::uv_sleep;
 
+pub(crate) unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
+    unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
+}
+
 unsafe extern "C" {
     fn uv_hrtime() -> u64;
     fn uv_now(loop_state: *const c_void) -> u64;
     fn uv_clock_gettime(id: i32, time: *mut Timespec) -> i32;
     fn strftime(out: *mut u8, capacity: usize, format: *const u8, time: *const c_void) -> usize;
-    fn reovim_text_gettext(message: *const u8) -> *const u8;
     #[cfg(unix)]
     fn tzset();
     #[cfg(unix)]

@@ -9,6 +9,11 @@ use core::ffi::c_void;
 
 // One block for both retired files: the C objects their host initializers named.
 #[inline]
+pub(super) unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
+    unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
+}
+
+#[inline]
 unsafe extern "C" fn xmalloc(size: usize) -> *mut c_void {
     unsafe { crate::allocation::xmalloc(size) }
 }
@@ -26,7 +31,6 @@ use crate::value::mbyte::retired::reovim_mbyte_host;
 unsafe extern "C" {
     // `_()`: the removed static `reovim_viml_translate` was `return _(text);`, which is
     // exactly this remaining C helper.
-    pub(super) fn reovim_text_gettext(message: *const u8) -> *const u8;
     #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
     pub(super) static stderr: *mut c_void;
 }

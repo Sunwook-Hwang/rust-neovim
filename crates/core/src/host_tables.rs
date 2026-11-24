@@ -7,14 +7,8 @@
 //! static symbols.
 
 unsafe extern "C" {
-    static reovim_api_helpers_host: crate::api::helpers::Host;
-    static reovim_api_ui_host: crate::api::ui::Host;
-    static reovim_api_vim_host: crate::api::vim::Host;
-    static reovim_autocmd_context_host: crate::autocmd::context::ContextHost;
-    static reovim_autocmd_dispatch_host: crate::autocmd::dispatch::DispatchHost;
     static reovim_cursor_shape_host: crate::cursor::shape::Host;
     static reovim_evaluator_host: crate::value::expression::evaluator::EvaluatorHost;
-    static reovim_ex_service_host: crate::command::services::ServiceHost;
     static reovim_input_buffer_host: crate::input::buffer::BufferHost;
     static reovim_input_host: crate::input::InputHost;
     static reovim_lua_runtime_host: crate::lua::converter::executor::RuntimeHost;
@@ -27,42 +21,33 @@ unsafe extern "C" {
     static reovim_option_string_host: crate::options::strings::StringHost;
     static reovim_os_input_host: crate::input::os::OsHost;
     static reovim_profile_host: crate::profile::ProfileHost;
-    static reovim_regex_host: crate::regex::RegexHost;
-    static reovim_scroll_host: crate::cursor::viewport::scroll::ScrollHost;
     static reovim_server_host: crate::event::server::Host;
     static reovim_socket_host: crate::event::socket_host::Host;
     static reovim_startup_host: crate::profile::startup::StartupHost;
-    static reovim_storage_buffer_host: crate::storage::buffer::Host;
-    static reovim_storage_change_host: crate::storage::change::ChangeHost;
-    static reovim_storage_view_host: crate::storage::change::views::ViewHost;
     static reovim_ui_host: crate::ui::UiHost;
     static reovim_unpacker_host: crate::event::unpacker::Host;
-    static reovim_value_control_host: crate::value::control::ControlHost;
-    static reovim_value_host: crate::value::ValueHost;
     static reovim_var_runtime_host: crate::value::expression::evaluator::vars::VarRuntimeHost;
-    static reovim_window_control_host: crate::value::window::control::ControlHost;
-    static reovim_window_host: crate::value::window::WindowHost;
 }
 
 // Direct root host table pointers.
 pub(crate) fn api_helpers() -> *const crate::api::helpers::Host {
-    &raw const reovim_api_helpers_host
+    &raw const crate::api::helpers::reovim_api_helpers_host
 }
 
 pub(crate) fn api_ui() -> *const crate::api::ui::Host {
-    &raw const reovim_api_ui_host
+    &raw const crate::api::ui::reovim_api_ui_host
 }
 
 pub(crate) fn api_vim() -> *const crate::api::vim::Host {
-    &raw const reovim_api_vim_host
+    &raw const crate::api::vim::reovim_api_vim_host
 }
 
 pub(crate) fn autocmd_context() -> *const crate::autocmd::context::ContextHost {
-    &raw const reovim_autocmd_context_host
+    &raw const crate::autocmd::retired::reovim_autocmd_context_host
 }
 
 pub(crate) fn autocmd_dispatch() -> *const crate::autocmd::dispatch::DispatchHost {
-    &raw const reovim_autocmd_dispatch_host
+    &raw const crate::autocmd::retired::reovim_autocmd_dispatch_host
 }
 
 pub(crate) fn cursor_shape() -> *const crate::cursor::shape::Host {
@@ -74,7 +59,7 @@ pub(crate) fn evaluator() -> *const crate::value::expression::evaluator::Evaluat
 }
 
 pub(crate) fn ex_service() -> *const crate::command::services::ServiceHost {
-    &raw const reovim_ex_service_host
+    &raw const crate::command::ex_docmd_retired::reovim_ex_service_host
 }
 
 pub(crate) fn input_buffer() -> *const crate::input::buffer::BufferHost {
@@ -122,11 +107,11 @@ pub(crate) fn profile() -> *const crate::profile::ProfileHost {
 }
 
 pub(crate) fn regex() -> *const crate::regex::RegexHost {
-    &raw const reovim_regex_host
+    &raw const crate::regex::reovim_regex_host
 }
 
 pub(crate) fn scroll() -> *const crate::cursor::viewport::scroll::ScrollHost {
-    &raw const reovim_scroll_host
+    &raw const crate::cursor::viewport::retired::reovim_scroll_host
 }
 
 pub(crate) fn server() -> *const crate::event::server::Host {
@@ -142,15 +127,15 @@ pub(crate) fn startup_profile() -> *const crate::profile::startup::StartupHost {
 }
 
 pub(crate) fn storage_buffer() -> *const crate::storage::buffer::Host {
-    &raw const reovim_storage_buffer_host
+    (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast()
 }
 
 pub(crate) fn storage_change() -> *const crate::storage::change::ChangeHost {
-    &raw const reovim_storage_change_host
+    &raw const crate::storage::change::retired::reovim_storage_change_host
 }
 
 pub(crate) fn storage_view() -> *const crate::storage::change::views::ViewHost {
-    &raw const reovim_storage_view_host
+    &raw const crate::storage::change::retired::reovim_storage_view_host
 }
 
 pub(crate) fn ui() -> *const crate::ui::UiHost {
@@ -162,11 +147,11 @@ pub(crate) fn unpacker() -> *const crate::event::unpacker::Host {
 }
 
 pub(crate) fn value_control() -> *const crate::value::control::ControlHost {
-    &raw const reovim_value_control_host
+    &raw const crate::value::typval_retired::reovim_value_control_host
 }
 
 pub(crate) fn value() -> *const crate::value::ValueHost {
-    &raw const reovim_value_host
+    &raw const crate::value::typval_retired::reovim_value_host
 }
 
 pub(crate) fn var_runtime() -> *const crate::value::expression::evaluator::vars::VarRuntimeHost {
@@ -174,11 +159,11 @@ pub(crate) fn var_runtime() -> *const crate::value::expression::evaluator::vars:
 }
 
 pub(crate) fn window_control() -> *const crate::value::window::control::ControlHost {
-    &raw const reovim_window_control_host
+    &raw const crate::value::window::retired::reovim_window_control_host
 }
 
 pub(crate) fn window() -> *const crate::value::window::WindowHost {
-    &raw const reovim_window_host
+    &raw const crate::value::window::reovim_window_host
 }
 
 // Nested host table pointers resolved through existing root tables.

@@ -46,10 +46,7 @@ unsafe extern "C" {
         err: *mut Error,
     ) -> Object;
     fn input_blocking() -> bool;
-    fn reovim_api_indirect_reovim_rpc_error(err: *mut Error, kind: i32, message: *const u8);
     fn ui_client_event_raw_line(event: *mut unpacker::GridEvent);
-    fn reovim_api_direct_remote_ui_flush_pending_data(ui: *mut c_void);
-    fn reovim_api_direct_remote_ui_disconnect(channel_id: u64, err: *mut Error, reset: bool);
     fn ui_client_attach_to_restarted_server();
 }
 
@@ -234,7 +231,7 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) unsafe fn error(&self, a0: *mut Error, a1: i32, a2: *const u8) {
-        unsafe { reovim_api_indirect_reovim_rpc_error(a0, a1, a2) }
+        unsafe { crate::api::incoming::reovim_api_indirect_reovim_rpc_error(a0.cast(), a1, a2) }
     }
     #[inline(always)]
     pub(crate) unsafe fn raw_line(&self, a0: *mut crate::event::unpacker::GridEvent) {
@@ -242,11 +239,11 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) unsafe fn flush_ui(&self, a0: *mut c_void) {
-        unsafe { reovim_api_direct_remote_ui_flush_pending_data(a0) }
+        unsafe { crate::api::incoming::reovim_api_direct_remote_ui_flush_pending_data(a0.cast()) }
     }
     #[inline(always)]
     pub(crate) unsafe fn disconnect_ui(&self, a0: u64, a1: *mut Error, a2: bool) {
-        unsafe { reovim_api_direct_remote_ui_disconnect(a0, a1, a2) }
+        unsafe { crate::api::incoming::reovim_api_direct_remote_ui_disconnect(a0, a1.cast(), a2) }
     }
     #[inline(always)]
     pub(crate) unsafe fn restart_ui(&self) {

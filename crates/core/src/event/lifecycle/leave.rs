@@ -25,25 +25,16 @@ use core::{
 
 type Handle = *mut c_void;
 
+use crate::startup::main_retired::{
+    os_exit, reovim_exit_buffer_event, reovim_exit_buffer_has_swap, reovim_exit_buffer_loaded,
+    reovim_exit_changedtick, reovim_exit_first_window, reovim_exit_next_buffer,
+    reovim_exit_next_tab, reovim_exit_next_window, reovim_exit_reason_empty,
+    reovim_exit_restore_title, reovim_exit_set_quit_reason, reovim_exit_set_status,
+    reovim_exit_shada_enabled, reovim_exit_stderr, reovim_exit_vimleave, reovim_exit_window_buffer,
+};
+
 unsafe extern "C" {
-    fn reovim_exit_set_status(value: i32);
-    fn reovim_exit_reason_empty() -> bool;
-    fn reovim_exit_set_quit_reason();
-    fn reovim_exit_next_tab(tab: Handle) -> Handle;
-    fn reovim_exit_first_window(tab: Handle) -> Handle;
-    fn reovim_exit_next_window(window: Handle) -> Handle;
-    fn reovim_exit_window_buffer(window: Handle) -> Handle;
-    fn reovim_exit_next_buffer(buffer: Handle) -> Handle;
-    fn reovim_exit_buffer_loaded(buffer: Handle) -> bool;
-    fn reovim_exit_buffer_has_swap(buffer: Handle) -> bool;
-    fn reovim_exit_buffer_event(buffer: Handle, unload: bool) -> bool;
-    fn reovim_exit_changedtick(buffer: Handle) -> i64;
-    fn reovim_exit_vimleave(pre: bool);
-    fn reovim_exit_shada_enabled() -> bool;
     fn profile_dump();
-    fn reovim_exit_restore_title();
-    fn reovim_exit_stderr(message: *const c_char);
-    fn os_exit(status: i32) -> !;
     fn exit(status: i32) -> !;
 }
 

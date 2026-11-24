@@ -39,10 +39,13 @@ pub(super) const READBIN: &CStr = c"rb";
 
 pub(super) use crate::ffi::libc_ext::fclose;
 
+pub(crate) unsafe fn reovim_text_gettext(message: *const u8) -> *const u8 {
+    unsafe { crate::text::strings_retired::reovim_text_gettext(message).cast_const() }
+}
+
 unsafe extern "C" {
     pub(super) static reovim_message_core_host: Host;
     static reovim_profile_host: ProfileHost;
-    pub(crate) fn reovim_text_gettext(message: *const u8) -> *const u8;
     pub(super) fn fseek(f: *mut c_void, offset: c_long, whence: i32) -> i32;
     pub(super) fn ftell(f: *mut c_void) -> c_long;
     pub(super) fn fread(out: *mut c_void, size: usize, num: usize, f: *mut c_void) -> usize;
