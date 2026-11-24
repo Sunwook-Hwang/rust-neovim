@@ -9,7 +9,7 @@ pub(crate) use refresh::{
     reovim_terminal_init, reovim_terminal_set_state, reovim_terminal_teardown,
 };
 mod requests;
-mod retired;
+pub(crate) mod retired;
 use crate::{
     allocation::xrealloc,
     api::helpers::reovim_api_helpers_host,

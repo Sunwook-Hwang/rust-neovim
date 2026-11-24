@@ -57,9 +57,10 @@ unsafe extern "C" {
     static e_noprevre: u8;
     static e_resulting_text_too_long: u8;
 
-    pub(super) fn last_search_pat() -> *mut u8;
-    pub(super) fn file_name_at_cursor(options: i32, count: i32, file_lnum: *mut i32) -> *mut u8;
 }
+// Rust definitions of the C symbols this module calls (formerly `extern` declarations).
+pub(super) use crate::paths::file_search::file_name_at_cursor;
+pub(super) use crate::search::patterns::retired::entry_last_search_pat as last_search_pat;
 
 /// `NUM_REGISTERS`
 const NUM_REGISTERS: usize = 39;

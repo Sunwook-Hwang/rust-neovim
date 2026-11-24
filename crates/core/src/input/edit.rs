@@ -57,13 +57,15 @@ unsafe fn cursor(h: &EditHost) -> *mut Position {
     }
 }
 unsafe extern "C" {
-    fn reovim_input_unicode_raw_property(character: i32) -> u32;
     pub(crate) static reovim_fold_query_host: crate::fold::QueryHost;
     pub(crate) static reovim_fold_mutation_host: crate::fold::MutationHost;
     pub(crate) static reovim_rstream_host: crate::event::rstream_host::Host;
     pub(crate) static reovim_event_runtime_host: crate::event::runtime::Host;
     pub(crate) static reovim_expression_host: crate::value::expression::ExpressionHost;
 }
+// Rust definitions of the C symbols this module calls (formerly `extern` declarations).
+use crate::value::mbyte::retired::reovim_input_unicode_raw_property;
+
 #[inline]
 pub(crate) fn pack_unicode_property(raw: u32) -> u32 {
     (raw & 7) | (u32::from(crate::grapheme::reovim_prop_is_emojilike((raw >> 8) as i32)) << 3)

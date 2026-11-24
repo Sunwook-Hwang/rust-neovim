@@ -20,4 +20,4 @@ mod garray_retired;
 pub(crate) mod memory_retired;
 
 mod cmdhist_retired;
-mod state_retired;
+pub(crate) mod state_retired;

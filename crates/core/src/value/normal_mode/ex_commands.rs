@@ -17,7 +17,7 @@ pub(super) unsafe fn nv_colon(h: &NormalHost, cap: *mut Command) {
         } else if (*cap).count != 0 && !key && !lua {
             crate::value::normal_mode::retired::stuffcharReadbuff(i32::from(b'.'));
             if (*cap).count > 1 {
-                crate::value::normal_mode::retired::stuffReadbuff(c",.+".as_ptr());
+                crate::value::normal_mode::retired::stuffReadbuff(c",.+".as_ptr().cast());
                 crate::value::normal_mode::retired::stuffnumReadbuff((*cap).count - 1);
             }
         }

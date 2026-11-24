@@ -7,7 +7,6 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 pub(super) mod callbacks;
 use super::{NormalHost, Pos};
-use crate::decoration::ApiArray;
 use crate::input::state::VimState;
 use core::ffi::{c_char, c_void};
 use core::ptr;
@@ -292,7 +291,7 @@ unsafe extern "C-unwind" fn nv_event(cap: *mut c_void) {
     unsafe { super::reovim_nv_event(cap.cast(), HOST) }
 }
 
-type LineGetter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut c_char;
+type LineGetter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
 
 // C declarations of this module and of `callbacks`.
 #[allow(clashing_extern_declarations)]
@@ -341,127 +340,14 @@ unsafe extern "C-unwind" {
     static mut e_modifiable: c_char;
     static mut e_noident: c_char;
 
-    fn simplify_key(key: i32, modifiers: *mut i32) -> i32;
-    fn ex_help(eap: *mut c_void);
     fn bt_prompt(buf: *mut c_void) -> bool;
     fn bt_quickfix(buf: *mut c_void) -> bool;
-    fn prompt_curpos_editable() -> bool;
-    fn pagescroll(dir: i32, count: i32, half: bool) -> i32;
-    fn do_execreg(regname: i32, colon: i32, addcr: i32, silent: i32) -> i32;
-    fn showmode() -> i32;
     fn fileinfo(fullname: i32, shorthelp: i32, dont_truncate: bool);
-    fn syn_stack_free_all(block: *mut c_void);
-    fn redraw_later(wp: *mut c_void, kind: i32);
-    fn redraw_curbuf_later(kind: i32);
     fn buflist_getfile(n: i32, lnum: i32, options: i32, forceit: i32) -> i32;
-    fn do_tag(tag: *const c_char, kind: i32, count: i32, forceit: i32, verbose: bool);
-    fn cursor_up(n: i32, upd_topline: bool) -> i32;
-    fn cursor_down(n: i32, upd_topline: bool) -> i32;
-    pub(super) fn beginline(flags: i32);
-    fn setmark(c: i32) -> i32;
-    fn findpar(pincl: *mut bool, dir: i32, count: i32, what: i32, both: bool) -> bool;
-    fn mark_move_to(fm: *mut c_void, flags: i32) -> i32;
-    fn qf_view_result(split: bool);
-    fn getcmdline(firstc: i32, count: i32, indent: i32, do_concat: bool) -> *mut c_char;
-    fn do_search(
-        oap: *mut c_void,
-        dirc: i32,
-        search_delim: i32,
-        pat: *mut c_char,
-        patlen: usize,
-        count: i32,
-        options: i32,
-        sia: *mut c_void,
-    ) -> i32;
-    fn check_cursor(wp: *mut c_void);
-    fn check_cursor_lnum(wp: *mut c_void);
-    fn check_cursor_col(wp: *mut c_void);
-    fn searchc(cap: *mut c_void, t_cmd: bool) -> i32;
-    fn findmatch(oap: *mut c_void, initc: i32) -> *mut Pos;
-    fn findsent(dir: i32, count: i32) -> i32;
     fn emsg(s: *const c_char) -> bool;
     fn msg(s: *const c_char, hl_id: i32) -> bool;
-    fn coladvance(wp: *mut c_void, wcol: i32) -> i32;
-    fn getviscol() -> i32;
-    fn get_literal(no_simplify: bool) -> i32;
-    fn mark_get(
-        buf: *mut c_void,
-        win: *mut c_void,
-        fmp: *mut c_void,
-        flag: i32,
-        name: i32,
-    ) -> *mut c_void;
-    fn get_changelist(buf: *mut c_void, win: *mut c_void, count: i32) -> *mut c_void;
-    fn get_jumplist(win: *mut c_void, count: i32) -> *mut c_void;
-    pub(super) fn do_cmdline_cmd(cmd: *const u8) -> i32;
-    fn do_cmdline(
-        cmdline: *mut c_char,
-        getline: LineGetter,
-        cookie: *mut c_void,
-        flags: i32,
-    ) -> i32;
-    fn getcmdkeycmd(promptc: i32, cookie: *mut c_void, indent: i32, do_concat: bool)
-    -> *mut c_char;
-    fn getexline(c: i32, cookie: *mut c_void, indent: i32, do_concat: bool) -> *mut c_char;
-    fn start_redo(count: i32, old_redo: bool) -> i32;
-    fn plain_vgetc() -> i32;
-    fn typebuf_maplen() -> i32;
-    fn langmap_adjust_mb(c: i32) -> i32;
-    pub(super) fn valid_yank_reg(regname: i32, writing: bool) -> bool;
-    fn op_is_change(op: i32) -> i32;
-    fn set_vim_var_string(idx: i32, val: *const c_char, len: isize);
-    fn bck_word(count: i32, bigword: bool, stop: bool) -> i32;
-    fn end_word(count: i32, bigword: bool, stop: bool, empty: bool) -> i32;
-    fn fwd_word(count: i32, bigword: bool, eol: bool) -> i32;
-    fn oneleft() -> i32;
-    fn oneright() -> i32;
-    fn vim_strchr(string: *const c_char, c: i32) -> *mut c_char;
-    fn ml_get(lnum: i32) -> *mut c_char;
-    fn ml_get_len(lnum: i32) -> i32;
-    fn utfc_ptr2len(p: *const c_char) -> i32;
-    fn do_join(
-        count: usize,
-        insert_space: bool,
-        save_undo: bool,
-        use_formatoptions: bool,
-        setmark: bool,
-    ) -> i32;
-    fn do_record(c: i32) -> i32;
-    fn state_handle_k_event();
-    fn hasFolding(win: *mut c_void, lnum: i32, firstp: *mut i32, lastp: *mut i32) -> bool;
-    fn u_save(top: i32, bot: i32) -> i32;
-    fn u_save_cursor() -> i32;
-    fn u_savesub(lnum: i32) -> i32;
-    fn u_clearline(buf: *mut c_void);
-    fn open_line(dir: i32, flags: i32, second_line_indent: i32, did_do_comment: *mut bool) -> bool;
-    fn has_format_option(x: i32) -> bool;
-    fn win_cursorline_standout(wp: *const c_void) -> bool;
-    fn getvcols(wp: *mut c_void, pos1: *mut Pos, pos2: *mut Pos, left: *mut i32, right: *mut i32);
-    fn getvcol(wp: *mut c_void, pos: *mut Pos, start: *mut i32, cursor: *mut i32, end: *mut i32);
-    fn changed_lines(buf: *mut c_void, lnum: i32, col: i32, lnume: i32, xtra: i32, event: bool);
-    fn anyBufIsChanged() -> bool;
-    fn vim_beep(val: u32);
-    fn validate_virtcol(wp: *mut c_void);
-    fn update_topline(wp: *mut c_void);
-    pub(super) fn setmouse();
-    fn stuff_empty() -> bool;
-    fn typebuf_typed() -> i32;
-    fn AppendNumberToRedobuff(n: i32);
-    fn ui_call_msg_showcmd(content: ApiArray);
-    fn get_leader_len(
-        line: *mut c_char,
-        flags: *mut *mut c_char,
-        backward: bool,
-        space: bool,
-    ) -> i32;
     fn messaging() -> bool;
     fn shortmess(x: i32) -> bool;
-    fn add_map(lhs: *const c_char, rhs: *const c_char, mode: i32, buffer: bool);
-    fn ex_diffupdate(eap: *mut c_void);
-    fn time_msg(mesg: *const c_char, start: *const c_void);
-    fn time_finish();
-    fn do_ascii(eap: *mut c_void);
-    fn undo_time(step: i32, sec: bool, file: bool, absolute: bool);
     // Other C objects the host table names; only their addresses are taken.
     static mut State: u8;
     static mut VIsual_active: u8;
@@ -510,68 +396,175 @@ unsafe extern "C-unwind" {
     static mut restart_VIsual_select: u8;
     static mut restart_edit: u8;
     static mut showcmd_buf: u8;
-    fn nv_mouse(cap: *mut c_void);
-    fn nv_mousescroll(cap: *mut c_void);
-    pub(super) fn AppendCharToRedobuff(a0: i32);
-    pub(super) fn AppendToRedobuff(a0: *const c_char);
-    pub(super) fn ResetRedobuff();
-    pub(super) fn adjust_cursor_eol();
-    fn beep_flush();
     pub(super) fn buf_hide(a0: *mut c_void) -> bool;
-    pub(super) fn conceal_check_cursor_line();
-    pub(super) fn deleteFold(a0: *mut c_void, a1: i32, a2: i32, a3: i32, a4: bool);
-    pub(super) fn diff_move_to(a0: i32, a1: i32) -> i32;
-    pub(super) fn diff_set_topline(a0: *mut c_void, a1: *mut c_void);
-    pub(super) fn do_exmode();
-    pub(super) fn do_window(a0: i32, a1: i32, a2: i32);
-    pub(super) fn edit(a0: i32, a1: bool, a2: i32) -> bool;
-    pub(super) fn foldAdjustVisual();
-    pub(super) fn foldManualAllowed(a0: bool) -> i32;
-    pub(super) fn foldMoveTo(a0: bool, a1: i32, a2: i32) -> i32;
-    pub(super) fn foldOpenCursor();
-    pub(super) fn foldUpdateAfterInsert();
-    pub(super) fn gchar_cursor() -> i32;
-    fn get_cursor_line_len() -> i32;
-    fn get_cursor_line_ptr() -> *mut c_char;
-    pub(super) fn get_cursor_pos_ptr() -> *mut c_char;
-    pub(super) fn get_expr_register() -> i32;
-    pub(super) fn get_extra_op_char(a0: i32) -> i32;
-    pub(super) fn get_op_char(a0: i32) -> i32;
-    pub(super) fn get_op_type(a0: i32, a1: i32) -> i32;
-    pub(super) fn goto_byte(a0: i32);
-    pub(super) fn goto_tabpage(a0: i32);
-    pub(super) fn goto_tabpage_lastused() -> bool;
-    pub(super) fn grab_file_name(a0: i32, a1: *mut i32) -> *mut u8;
-    pub(super) fn inc_cursor() -> i32;
-    pub(super) fn line_breakcheck();
-    pub(super) fn may_trigger_modechanged();
-    pub(super) fn mb_adjust_cursor();
-    pub(super) fn mb_charlen(a0: *const u8) -> i32;
-    pub(super) fn ml_get_pos(a0: *const Pos) -> *mut u8;
-    pub(super) fn nv_diffgetput(a0: bool, a1: usize);
-    pub(super) fn op_addsub(a0: *mut c_void, a1: i32, a2: bool);
-    pub(super) fn paste_repeat(a0: i32);
     pub(super) fn prompt_invoke_callback();
-    pub(super) fn reset_search_dir();
-    pub(super) fn scroll_redraw(a0: i32, a1: i32);
-    pub(super) fn set_leftcol(a0: i32) -> bool;
-    pub(super) fn set_reg_var(a0: i32);
-    pub(super) fn set_vcount(a0: i64, a1: i64, a2: bool);
-    pub(super) fn setpcmark();
-    pub(super) fn spell_suggest(a0: i32);
-    pub(super) fn stuffReadbuff(a0: *const c_char);
-    pub(super) fn stuffcharReadbuff(a0: i32);
-    pub(super) fn stuffnumReadbuff(a0: i32);
-    pub(super) fn swapchar(a0: i32, a1: *mut Pos) -> bool;
-    pub(super) fn terminal_check_refresh();
-    pub(super) fn transchar(a0: i32) -> *mut u8;
-    pub(super) fn u_redo(a0: i32);
-    pub(super) fn u_undo(a0: i32);
-    pub(super) fn u_undoline();
-    pub(super) fn utf_ptr2cells(a0: *const u8) -> i32;
-    pub(super) fn vim_iswordp(a0: *mut u8) -> bool;
-    pub(super) fn vim_strsize(a0: *const u8) -> i32;
 }
+
+// Rust definitions of the C symbols this module calls (formerly `extern` declarations).
+use crate::command::ex_cmds_retired::retired_do_ascii as do_ascii;
+use crate::command::ex_docmd_retired::do_cmdline;
+pub(super) use crate::command::ex_docmd_retired::do_cmdline_cmd;
+pub(super) use crate::command::ex_docmd_retired::do_exmode;
+use crate::command::help::retired::ex_help;
+use crate::completion::ex_getln_retired::c_getcmdline as getcmdline;
+use crate::completion::ex_getln_retired::c_getexline;
+pub(super) use crate::cursor::mouse::retired::entry_setmouse as setmouse;
+use crate::cursor::mouse::retired::{entry_nv_mouse, entry_nv_mousescroll};
+use crate::cursor::plines::retired::entry_getvcol as getvcol;
+use crate::cursor::plines::retired::entry_getvcols as getvcols;
+use crate::cursor::retired::entry_check_cursor as check_cursor;
+use crate::cursor::retired::entry_check_cursor_col as check_cursor_col;
+use crate::cursor::retired::entry_check_cursor_lnum as check_cursor_lnum;
+use crate::cursor::retired::entry_coladvance as coladvance;
+pub(super) use crate::cursor::retired::entry_gchar_cursor as gchar_cursor;
+pub(super) use crate::cursor::retired::entry_get_cursor_pos_ptr as get_cursor_pos_ptr;
+use crate::cursor::retired::entry_getviscol as getviscol;
+pub(super) use crate::cursor::retired::entry_inc_cursor as inc_cursor;
+pub(super) use crate::cursor::retired::entry_set_leftcol as set_leftcol;
+use crate::cursor::retired::{entry_get_cursor_line_len, entry_get_cursor_line_ptr};
+use crate::cursor::viewport::retired::entry_pagescroll as pagescroll;
+pub(super) use crate::cursor::viewport::retired::entry_scroll_redraw as scroll_redraw;
+use crate::cursor::viewport::retired::entry_update_topline as update_topline;
+use crate::cursor::viewport::retired::entry_validate_virtcol as validate_virtcol;
+use crate::diff::retired::ex_diffupdate;
+pub(super) use crate::diff::retired::{diff_move_to, diff_set_topline, nv_diffgetput};
+pub(super) use crate::fold::retired::entry_deleteFold as deleteFold;
+pub(super) use crate::fold::retired::entry_foldAdjustVisual as foldAdjustVisual;
+pub(super) use crate::fold::retired::entry_foldManualAllowed as foldManualAllowed;
+pub(super) use crate::fold::retired::entry_foldMoveTo as foldMoveTo;
+pub(super) use crate::fold::retired::entry_foldOpenCursor as foldOpenCursor;
+pub(super) use crate::fold::retired::entry_foldUpdateAfterInsert as foldUpdateAfterInsert;
+use crate::fold::retired::entry_hasFolding as hasFolding;
+pub(super) use crate::foundations::state_retired::entry_may_trigger_modechanged as may_trigger_modechanged;
+use crate::foundations::state_retired::entry_state_handle_k_event as state_handle_k_event;
+pub(super) use crate::input::buffer::retired::AppendCharToRedobuff;
+use crate::input::buffer::retired::AppendNumberToRedobuff;
+pub(super) use crate::input::buffer::retired::AppendToRedobuff;
+pub(super) use crate::input::buffer::retired::ResetRedobuff;
+pub(super) use crate::input::buffer::retired::paste_repeat;
+use crate::input::buffer::retired::plain_vgetc;
+use crate::input::buffer::retired::start_redo;
+use crate::input::buffer::retired::stuff_empty;
+pub(super) use crate::input::buffer::retired::stuffReadbuff;
+pub(super) use crate::input::buffer::retired::stuffcharReadbuff;
+pub(super) use crate::input::buffer::retired::stuffnumReadbuff;
+use crate::input::buffer::retired::typebuf_maplen;
+use crate::input::buffer::retired::typebuf_typed;
+pub(super) use crate::input::edit::retired::entry_beginline as beginline;
+use crate::input::edit::retired::entry_cursor_down as cursor_down;
+use crate::input::edit::retired::entry_cursor_up as cursor_up;
+pub(super) use crate::input::edit::retired::entry_edit as edit;
+use crate::input::edit::retired::entry_get_literal as get_literal;
+use crate::input::edit::retired::entry_oneleft as oneleft;
+use crate::input::edit::retired::entry_oneright as oneright;
+use crate::input::edit::retired::entry_prompt_curpos_editable as prompt_curpos_editable;
+use crate::input::mapping::retired::add_map;
+use crate::input::mapping::retired::langmap_adjust_mb;
+pub(super) use crate::input::os::retired::line_breakcheck;
+use crate::input::register::retired::entry_do_execreg as do_execreg;
+use crate::input::register::retired::entry_do_record as do_record;
+pub(super) use crate::input::register::retired::entry_get_expr_register as get_expr_register;
+pub(super) use crate::input::register::retired::entry_valid_yank_reg as valid_yank_reg;
+use crate::keycodes::retired::entry_simplify_key as simplify_key;
+pub(super) use crate::paths::file_search::grab_file_name;
+use crate::profile_retired::time_finish;
+use crate::profile_retired::time_msg;
+use crate::quickfix::retired::qf_view_result;
+pub(super) use crate::screen::retired::conceal_check_cursor_line;
+use crate::screen::retired::redraw_curbuf_later;
+use crate::screen::retired::redraw_later;
+use crate::screen::retired::showmode;
+use crate::screen::retired::win_cursorline_standout;
+use crate::search::patterns::retired::entry_do_search as do_search;
+use crate::search::patterns::retired::entry_findmatch as findmatch;
+pub(super) use crate::search::patterns::retired::entry_reset_search_dir as reset_search_dir;
+use crate::search::patterns::retired::entry_searchc as searchc;
+pub(super) use crate::spell::retired::entry_spell_suggest as spell_suggest;
+use crate::storage::change::retired::changed_lines;
+use crate::storage::change::retired::get_leader_len;
+use crate::storage::change::retired::open_line;
+pub(super) use crate::storage::memline::native::goto_byte;
+use crate::storage::memline::native::ml_get;
+use crate::storage::memline::native::ml_get_len;
+pub(super) use crate::storage::memline::native::ml_get_pos;
+use crate::storage::undo::retired::entry_anyBufIsChanged as anyBufIsChanged;
+use crate::storage::undo::retired::entry_u_clearline as u_clearline;
+pub(super) use crate::storage::undo::retired::entry_u_redo as u_redo;
+use crate::storage::undo::retired::entry_u_save as u_save;
+use crate::storage::undo::retired::entry_u_save_cursor as u_save_cursor;
+use crate::storage::undo::retired::entry_u_savesub as u_savesub;
+pub(super) use crate::storage::undo::retired::entry_u_undo as u_undo;
+pub(super) use crate::storage::undo::retired::entry_u_undoline as u_undoline;
+use crate::storage::undo::retired::entry_undo_time as undo_time;
+use crate::syntax::entry_syn_stack_free_all as syn_stack_free_all;
+use crate::tag::retired::do_tag;
+pub(super) use crate::terminal::retired::c_terminal_check_refresh as terminal_check_refresh;
+use crate::text_unicode::entry_vim_strchr as vim_strchr;
+use crate::ui::retired::ui_call_msg_showcmd;
+use crate::ui::retired::vim_beep;
+pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_reg_var as set_reg_var;
+pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_vcount as set_vcount;
+use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string as set_vim_var_string;
+pub(super) use crate::value::expression::text::retired::entry_transchar as transchar;
+pub(super) use crate::value::expression::text::retired::entry_vim_iswordp as vim_iswordp;
+pub(super) use crate::value::expression::text::retired::entry_vim_strsize as vim_strsize;
+use crate::value::marks::retired::entry_get_changelist as get_changelist;
+use crate::value::marks::retired::entry_get_jumplist as get_jumplist;
+use crate::value::marks::retired::entry_mark_get as mark_get;
+use crate::value::marks::retired::entry_mark_move_to as mark_move_to;
+use crate::value::marks::retired::entry_setmark as setmark;
+pub(super) use crate::value::marks::retired::entry_setpcmark as setpcmark;
+pub(super) use crate::value::mbyte::retired::mb_adjust_cursor;
+pub(super) use crate::value::mbyte::retired::mb_charlen;
+pub(super) use crate::value::mbyte::retired::utf_ptr2cells;
+use crate::value::mbyte::retired::utfc_ptr2len;
+pub(super) use crate::value::operators::retired::adjust_cursor_eol;
+use crate::value::operators::retired::do_join;
+pub(super) use crate::value::operators::retired::get_extra_op_char;
+pub(super) use crate::value::operators::retired::get_op_char;
+pub(super) use crate::value::operators::retired::get_op_type;
+pub(super) use crate::value::operators::retired::op_addsub;
+use crate::value::operators::retired::op_is_change;
+pub(super) use crate::value::operators::retired::swapchar;
+use crate::value::textformat::retired::entry_has_format_option as has_format_option;
+use crate::value::textobject_retired::bck_word;
+use crate::value::textobject_retired::end_word;
+use crate::value::textobject_retired::findpar;
+use crate::value::textobject_retired::findsent;
+use crate::value::textobject_retired::fwd_word;
+pub(super) use crate::value::window::retired::do_window;
+pub(super) use crate::value::window::retired::goto_tabpage;
+pub(super) use crate::value::window::retired::goto_tabpage_lastused;
+
+// The command and host tables hold "C-unwind" pointers while these Rust definitions use the C
+// ABI (same calling convention); only the pointer type changes, the address is the same.
+type CmdFn = unsafe extern "C-unwind" fn(*mut c_void);
+type MouseCmd = *mut crate::cursor::mouse::control::Command;
+type ExLine = unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8;
+const nv_mouse: CmdFn =
+    unsafe { core::mem::transmute::<unsafe extern "C" fn(MouseCmd), CmdFn>(entry_nv_mouse) };
+const nv_mousescroll: CmdFn =
+    unsafe { core::mem::transmute::<unsafe extern "C" fn(MouseCmd), CmdFn>(entry_nv_mousescroll) };
+const beep_flush: unsafe extern "C-unwind" fn() = unsafe {
+    core::mem::transmute::<unsafe extern "C" fn(), unsafe extern "C-unwind" fn()>(
+        crate::input::buffer::retired::beep_flush,
+    )
+};
+const get_cursor_line_ptr: unsafe extern "C-unwind" fn() -> *mut c_char = unsafe {
+    core::mem::transmute::<
+        unsafe extern "C" fn() -> *mut u8,
+        unsafe extern "C-unwind" fn() -> *mut c_char,
+    >(entry_get_cursor_line_ptr)
+};
+const get_cursor_line_len: unsafe extern "C-unwind" fn() -> i32 = unsafe {
+    core::mem::transmute::<unsafe extern "C" fn() -> i32, unsafe extern "C-unwind" fn() -> i32>(
+        entry_get_cursor_line_len,
+    )
+};
+const getcmdkeycmd: LineGetter = unsafe {
+    core::mem::transmute::<ExLine, LineGetter>(crate::input::buffer::retired::getcmdkeycmd)
+};
+const getexline: LineGetter = unsafe { core::mem::transmute::<ExLine, LineGetter>(c_getexline) };
 
 /// `struct nv_cmd` of normal.c.
 #[repr(C)]

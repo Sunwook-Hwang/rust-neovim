@@ -175,7 +175,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn file_info(fullname
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn clear_syntax_and_redraw() {
     unsafe {
-        syn_stack_free_all(*at::<*mut c_void>(curwin, W_S));
+        syn_stack_free_all((*at::<*mut c_void>(curwin, W_S)).cast());
         // FOR_ALL_WINDOWS_IN_TAB(wp, curtab) starts at firstwin for the current tab.
         let mut wp = firstwin;
         while !wp.is_null() {
@@ -191,7 +191,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn edit_alternate(n: 
     }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn tag_pop(count: i32) {
-    unsafe { do_tag(c"".as_ptr(), DT_POP, count, 0, true) }
+    unsafe { do_tag(c"".as_ptr().cast_mut().cast(), DT_POP, count, 0, true) }
 }
 pub(super) unsafe extern "C-unwind" fn cursor_up_cb(n: i32, upd_topline: bool) -> bool {
     unsafe { cursor_up(n, upd_topline) != 0 }
@@ -216,7 +216,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn mark_move(
     fm: *mut c_void,
     flags: i32,
 ) -> i32 {
-    unsafe { mark_move_to(fm, flags) }
+    unsafe { mark_move_to(fm.cast(), flags) }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn fdo_has(flag: i32) -> bool {
     unsafe { (fdo_flags & flag as u32) != 0 }
@@ -243,7 +243,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn get_cmdline(
     firstc: i32,
     count: i32,
 ) -> *mut c_char {
-    unsafe { getcmdline(firstc, count, 0, true) }
+    unsafe { getcmdline(firstc, count, 0, true).cast() }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn search(
     oap: *mut c_void,
@@ -261,11 +261,11 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn search(
             oap,
             dir,
             dir,
-            pat,
+            pat.cast(),
             patlen,
             count,
             opt | SEARCH_OPT_ECHO_MSG,
-            sia,
+            sia.cast(),
         );
         if !wrapped.is_null() {
             *wrapped = *at::<i32>(sia, SEARCHIT_ARG_WRAPPED);
@@ -320,15 +320,15 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn jop_view() -> bool
     unsafe { (jop_flags & OPT_JOP_FLAG_VIEW) != 0 }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn get_mark(name: i32) -> *mut c_void {
-    unsafe { mark_get(curbuf, curwin, ptr::null_mut(), K_MARK_ALL, name) }
+    unsafe { mark_get(curbuf, curwin, ptr::null_mut(), K_MARK_ALL, name).cast() }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn changelist(
     count: i32,
 ) -> *mut c_void {
-    unsafe { get_changelist(curbuf, curwin, count) }
+    unsafe { get_changelist(curbuf, curwin, count).cast() }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn jumplist(count: i32) -> *mut c_void {
-    unsafe { get_jumplist(curwin, count) }
+    unsafe { get_jumplist(curwin, count).cast() }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn changelist_error(count1: i32) {
     unsafe {
@@ -391,7 +391,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn set_op_string(
     s: *const c_char,
     len: isize,
 ) {
-    unsafe { set_vim_var_string(VV_OP, s, len) }
+    unsafe { set_vim_var_string(VV_OP, s.cast(), len) }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn col_advance(col: i32) {
     unsafe {
@@ -414,13 +414,13 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn one_right() -> boo
     unsafe { oneright() != 0 }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn whichwrap_has(c: i32) -> bool {
-    unsafe { !vim_strchr(p_ww, c).is_null() }
+    unsafe { !vim_strchr(p_ww.cast(), c).is_null() }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn line_empty(lnum: i32) -> bool {
     unsafe { *ml_get(lnum) == 0 }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn char_len(p: *const c_char) -> i32 {
-    unsafe { utfc_ptr2len(p) }
+    unsafe { utfc_ptr2len(p.cast()) }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn halfpage(dir: i32, count: i32) {
     unsafe {
@@ -501,7 +501,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn check_lnum() {
     unsafe { check_cursor_lnum(curwin) }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn cpo_changew() -> bool {
-    unsafe { !vim_strchr(p_cpo, CPO_CHANGEW).is_null() }
+    unsafe { !vim_strchr(p_cpo.cast(), CPO_CHANGEW).is_null() }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn word_end(
     count: i32,
@@ -618,7 +618,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn typed() -> bool {
     unsafe { typebuf_typed() != 0 }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn selectmode_has(c: i32) -> bool {
-    unsafe { !vim_strchr(p_slm, c).is_null() }
+    unsafe { !vim_strchr(p_slm.cast(), c).is_null() }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn adjust_pos(pos: *mut Pos) {
     unsafe { (reovim_cursor_host.adjust)(curbuf, pos) }
@@ -699,7 +699,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ex_input(
     unsafe {
         let getline: LineGetter = if key { getcmdkeycmd } else { getexline };
         let flags = if keep { DOCMD_KEEPLINE } else { 0 };
-        do_cmdline(ptr::null_mut(), getline, ptr::null_mut(), flags) != 0
+        do_cmdline(ptr::null_mut(), Some(getline), ptr::null_mut(), flags) != 0
     }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn comment_leader(
@@ -713,8 +713,8 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn show_search_count(
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn keyword_terminal_map() {
     unsafe {
         add_map(
-            c"<esc>".as_ptr(),
-            c"<Cmd>bdelete!<CR>".as_ptr(),
+            c"<esc>".as_ptr().cast_mut().cast(),
+            c"<Cmd>bdelete!<CR>".as_ptr().cast_mut().cast(),
             MODE_TERMINAL,
             true,
         )
@@ -727,7 +727,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn finish_startup_tim
     unsafe {
         if !time_fd.is_null() {
             // TIME_MSG("first screen update"); its own NULL check is already satisfied.
-            time_msg(c"first screen update".as_ptr(), ptr::null());
+            time_msg(c"first screen update".as_ptr().cast(), ptr::null());
             time_finish();
         }
     }

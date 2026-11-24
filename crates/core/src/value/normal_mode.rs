@@ -541,10 +541,9 @@ unsafe fn prep_redo_cmd(h: &NormalHost, cap: *mut c_void) {
             0,
         );
         if load::<i32>(cap, h.cap_nchar_len) > 0 {
-            crate::value::normal_mode::retired::AppendToRedobuff(field::<c_char>(
-                cap,
-                h.cap_nchar_composing,
-            ));
+            crate::value::normal_mode::retired::AppendToRedobuff(
+                field::<c_char>(cap, h.cap_nchar_composing).cast(),
+            );
         } else {
             crate::value::normal_mode::retired::AppendCharToRedobuff(load(cap, h.cap_nchar));
         }
@@ -957,7 +956,7 @@ unsafe fn nv_optrans(h: &NormalHost, cap: *mut c_void) {
             // Callers only pass a character from STR; C truncates to char first.
             let c = *cmdchar(h, cap) as u8;
             let at = STR.iter().position(|&t| t == c).unwrap_or(0);
-            crate::value::normal_mode::retired::stuffReadbuff(AR[at].as_ptr());
+            crate::value::normal_mode::retired::stuffReadbuff(AR[at].as_ptr().cast());
         }
         *field::<i32>(cap, h.cap_opcount) = 0;
     }
@@ -2000,7 +1999,7 @@ unsafe fn nv_left(h: &NormalHost, cap: *mut c_void) {
                         let cp = crate::value::normal_mode::retired::get_cursor_pos_ptr();
                         if *cp != 0 {
                             (*cursor(h)).col +=
-                                crate::value::normal_mode::retired::callbacks::char_len(cp);
+                                crate::value::normal_mode::retired::callbacks::char_len(cp.cast());
                         }
                         *field::<i32>(cap, h.cap_retval) |= CA_NO_ADJ_OP_END;
                     }
@@ -2104,7 +2103,7 @@ unsafe fn nv_right(h: &NormalHost, cap: *mut c_void) {
                     oneright();
                 } else {
                     (*cursor(h)).col += crate::value::normal_mode::retired::callbacks::char_len(
-                        crate::value::normal_mode::retired::get_cursor_pos_ptr(),
+                        crate::value::normal_mode::retired::get_cursor_pos_ptr().cast(),
                     );
                 }
             }
@@ -2302,10 +2301,11 @@ unsafe fn set_cursor_for_append_to_line(h: &NormalHost) {
             crate::value::normal_mode::retired::callbacks::col_advance(MAXCOL);
             *h.state = save_state;
         } else {
-            let rest =
-                core::ffi::CStr::from_ptr(crate::value::normal_mode::retired::get_cursor_pos_ptr())
-                    .to_bytes()
-                    .len();
+            let rest = core::ffi::CStr::from_ptr(
+                crate::value::normal_mode::retired::get_cursor_pos_ptr().cast(),
+            )
+            .to_bytes()
+            .len();
             (*cursor(h)).col += rest as i32;
         }
     }
