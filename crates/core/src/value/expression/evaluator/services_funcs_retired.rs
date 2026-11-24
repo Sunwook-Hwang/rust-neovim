@@ -25,16 +25,7 @@ pub unsafe extern "C" fn reovim_service_dialog(
     }
 }
 
-// SAFETY: the host only names immutable tables and C services.
-unsafe impl Sync for ServiceBuiltinHost {}
-
-pub static reovim_service_builtin_host: ServiceBuiltinHost = ServiceBuiltinHost {
-    evaluator: &raw const reovim_evaluator_host,
-    // VIM_GENERIC, VIM_ERROR, VIM_QUESTION, VIM_INFO, VIM_WARNING
-    dialog_types: [0, 1, 4, 3, 2],
-};
-
-funcs_retired::builtin_wrappers!(&raw const reovim_service_builtin_host;
+funcs_retired::builtin_wrappers!(@nohost;
     f_confirm => super::reovim_f_confirm,
     f_libcall => super::reovim_f_libcall,
     f_libcallnr => super::reovim_f_libcallnr,

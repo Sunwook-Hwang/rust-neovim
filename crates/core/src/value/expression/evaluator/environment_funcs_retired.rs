@@ -1,9 +1,9 @@
 //! Retired `eval/funcs.c` (REOVIM_RUST_CORE): `reovim_environment_host`, its static
 //! callbacks, and the environment builtin table wrappers.
 #![allow(non_upper_case_globals)]
-use super::*;
+pub(super) use super::*;
 
-use crate::value::expression::evaluator::funcs_retired::native::*;
+pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `strcase_save(key, true)`.
 pub unsafe extern "C" fn reovim_environment_uppercase(key: *const u8) -> *mut u8 {
@@ -26,24 +26,7 @@ pub unsafe extern "C" fn reovim_environment_time() -> i64 {
     unsafe { time(ptr::null_mut()) }
 }
 
-// SAFETY: the host only names immutable tables and C services.
-unsafe impl Sync for EnvironmentHost {}
-
-pub static reovim_environment_host: EnvironmentHost = EnvironmentHost {
-    evaluator: &raw const reovim_evaluator_host,
-    microsoft: cfg!(windows),
-    // kXDGConfigHome, kXDGDataHome, kXDGCacheHome, kXDGStateHome, kXDGRuntimeDir,
-    // kXDGConfigDirs, kXDGDataDirs
-    xdg_types: [0, 1, 2, 3, 4, 5, 6],
-    // ENV_SEPCHAR
-    separator: if cfg!(windows) {
-        b';' as i8
-    } else {
-        b':' as i8
-    },
-};
-
-funcs_retired::builtin_wrappers!(&raw const reovim_environment_host;
+funcs_retired::builtin_wrappers!(@nohost;
     f_environ => super::reovim_f_environ,
     f_getenv => super::reovim_f_getenv,
     f_getpid => super::reovim_f_getpid,

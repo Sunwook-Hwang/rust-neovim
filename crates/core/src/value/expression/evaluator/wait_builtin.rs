@@ -1,33 +1,31 @@
 //! Vimscript wait owns condition order and event timeout accounting in Rust.
+#[allow(unused_imports)]
+use self::wait_builtin_funcs_retired::*;
 use super::*;
-#[repr(C)]
-pub struct Host {
-    evaluator: *const EvaluatorHost,
-    loop_pointer: *mut c_void,
-    events: *const *mut c_void,
-    closing: *const bool,
-    watcher_size: usize,
-    watcher_events: usize,
-    called_emsg: *const i32,
-    got_int: *mut bool,
-}
-unsafe fn values(h: &Host) -> *const ValueHost {
-    unsafe { (*(*h.evaluator).expression).value }
+const LOOP_POINTER: *mut c_void = (&raw mut main_loop).cast();
+const EVENTS: *const *mut c_void = (&raw const main_loop).wrapping_byte_add(LOOP_EVENTS).cast();
+const CLOSING: *const bool = (&raw const main_loop)
+    .wrapping_byte_add(LOOP_CLOSING)
+    .cast();
+const WATCHER_SIZE: usize = 192;
+const WATCHER_EVENTS: usize = 176;
+const CALLED_EMSG: *const i32 = (&raw const called_emsg).cast();
+const GOT_INT: *mut bool = (&raw mut got_int).cast();
+unsafe fn values() -> *const ValueHost {
+    unsafe { (*vars::retired::reovim_evaluator_host.expression).value }
 }
 /// # Safety
 /// Watcher uses Native allocation and may outlive this call until its close callback runs.
-pub unsafe extern "C" fn reovim_wait_closed(watcher: *mut c_void, host: *const Host) {
+pub unsafe extern "C" fn reovim_wait_closed(watcher: *mut c_void) {
     unsafe {
-        let h = &*host;
-        ((*values(h)).free)(watcher);
+        ((*values()).free)(watcher);
     }
 }
 /// # Safety
 /// Native loop close state and watcher lifetime are read on the event loop thread.
-pub unsafe extern "C" fn reovim_wait_due(watcher: *mut c_void, host: *const Host) {
+pub unsafe extern "C" fn reovim_wait_due(watcher: *mut c_void) {
     unsafe {
-        let h = &*host;
-        if *h.closing {
+        if *CLOSING {
             funcs_retired::native::time_watcher_stop(watcher);
             funcs_retired::native::time_watcher_close(
                 watcher,
@@ -38,14 +36,9 @@ pub unsafe extern "C" fn reovim_wait_due(watcher: *mut c_void, host: *const Host
 }
 /// # Safety
 /// Arguments have the Native wait contract; callbacks may reenter the evaluator and mutate error state.
-pub unsafe extern "C" fn reovim_wait_builtin(
-    args: *mut Value,
-    result: *mut Value,
-    host: *const Host,
-) {
+pub unsafe extern "C" fn reovim_wait_builtin(args: *mut Value, result: *mut Value) {
     unsafe {
-        let h = &*host;
-        let v = values(h);
+        let v = values();
         (*result).kind = NUMBER;
         (*result).data.number = -1;
         if (*args).kind != NUMBER {
@@ -65,9 +58,9 @@ pub unsafe extern "C" fn reovim_wait_builtin(
         } else {
             200
         };
-        let watcher = ((*v).malloc)(h.watcher_size);
-        funcs_retired::native::time_watcher_init(h.loop_pointer, watcher, ptr::null_mut());
-        *watcher.byte_add(h.watcher_events).cast::<*mut c_void>() = ptr::null_mut();
+        let watcher = ((*v).malloc)(WATCHER_SIZE);
+        funcs_retired::native::time_watcher_init(LOOP_POINTER, watcher, ptr::null_mut());
+        *watcher.byte_add(WATCHER_EVENTS).cast::<*mut c_void>() = ptr::null_mut();
         funcs_retired::native::time_watcher_start(
             watcher,
             wait_builtin_funcs_retired::reovim_wait_timer_due,
@@ -81,7 +74,7 @@ pub unsafe extern "C" fn reovim_wait_builtin(
         };
         let mut value = argv;
         let mut error = false;
-        let before_errors = *h.called_emsg;
+        let before_errors = *CALLED_EMSG;
         funcs_retired::native::ui_flush();
         let mut remaining = i64::from(timeout);
         let mut before = if remaining > 0 {
@@ -90,20 +83,26 @@ pub unsafe extern "C" fn reovim_wait_builtin(
             0
         };
         loop {
-            if reovim_eval_expr_typval(h.evaluator, &expression, false, &mut argv, 0, &mut value)
-                != 1
+            if reovim_eval_expr_typval(
+                (&raw const vars::retired::reovim_evaluator_host),
+                &expression,
+                false,
+                &mut argv,
+                0,
+                &mut value,
+            ) != 1
                 || crate::value::reovim_tv_get_number_chk(v, &value, &mut error) != 0
-                || *h.called_emsg > before_errors
+                || *CALLED_EMSG > before_errors
                 || error
-                || *h.got_int
+                || *GOT_INT
             {
                 break;
             }
-            let queue = *h.events;
+            let queue = *EVENTS;
             if !queue.is_null() && !funcs_retired::native::multiqueue_empty(queue) {
-                funcs_retired::native::multiqueue_process_events(*h.events);
+                funcs_retired::native::multiqueue_process_events(*EVENTS);
             } else {
-                funcs_retired::native::loop_poll_events(h.loop_pointer, remaining);
+                funcs_retired::native::loop_poll_events(LOOP_POINTER, remaining);
             }
             if remaining == 0 {
                 break;
@@ -116,10 +115,10 @@ pub unsafe extern "C" fn reovim_wait_builtin(
                 }
             }
         }
-        if *h.called_emsg > before_errors || error {
+        if *CALLED_EMSG > before_errors || error {
             (*result).data.number = -3;
-        } else if *h.got_int {
-            *h.got_int = false;
+        } else if *GOT_INT {
+            *GOT_INT = false;
             funcs_retired::native::vgetc();
             (*result).data.number = -2;
         } else if crate::value::reovim_tv_get_number_chk(v, &value, &mut error) != 0 {
@@ -133,20 +132,6 @@ pub unsafe extern "C" fn reovim_wait_builtin(
         );
     }
 }
-
-crate::foundations::layout!(
-    reovim_final_layout_17,
-    Host {
-        evaluator,
-        loop_pointer,
-        events,
-        closing,
-        watcher_size,
-        watcher_events,
-        called_emsg,
-        got_int
-    }
-);
 
 #[path = "wait_builtin_funcs_retired.rs"]
 pub(crate) mod wait_builtin_funcs_retired;

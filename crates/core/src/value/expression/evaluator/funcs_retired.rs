@@ -794,6 +794,18 @@ use native::*;
 /// Defines the `eval/funcs.c` table wrappers `f_X(argvars, rettv, fptr)` that forward to
 /// `target(host, argvars, rettv)` (or, after `@last`, `target(argvars, rettv, host)`).
 macro_rules! builtin_wrappers {
+    (@nohost; $($c:ident => $target:path),* $(,)?) => {$(
+        /// # Safety
+        /// The retired `eval/funcs.c` table wrapper; arguments as for every builtin.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $c(
+            args: *mut $crate::value::Value,
+            ret: *mut $crate::value::Value,
+            _: $crate::value::expression::evaluator::funcs_retired::Data,
+        ) {
+            unsafe { $target(args, ret) }
+        }
+    )*};
     ($host:expr; $($c:ident => $target:path),* $(,)?) => {$(
         /// # Safety
         /// The retired `eval/funcs.c` table wrapper; arguments as for every builtin.

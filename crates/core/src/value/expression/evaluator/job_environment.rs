@@ -1,14 +1,11 @@
 //! Child environment assembly shares Rust dictionary and process-environment logic.
+#[allow(unused_imports)]
+use self::job_environment_funcs_retired::*;
 use super::*;
-#[repr(C)]
-pub struct Host {
-    evaluator: *const EvaluatorHost,
-    environment: *const environment::EnvironmentHost,
-    ignored: *const *const u8,
-    required: *const *const u8,
-    truecolor: *const i32,
-    microsoft: bool,
-}
+const IGNORED: *const *const u8 = (&raw const pty_ignored_env_vars).cast();
+const REQUIRED: *const *const u8 = (&raw const required_env_vars).cast();
+const TRUECOLOR: *const i32 = (&raw const p_tgc).cast();
+const MICROSOFT: bool = cfg!(windows);
 unsafe fn replace(
     v: *const ValueHost,
     dict: *mut Dict,
@@ -27,7 +24,6 @@ unsafe fn replace(
 /// # Safety
 /// Native environment strings and transferred OS allocations obey dictionary ownership.
 pub unsafe extern "C" fn reovim_job_environment(
-    host: *const Host,
     custom: *const DictItem,
     clear: bool,
     pty: bool,
@@ -35,8 +31,7 @@ pub unsafe extern "C" fn reovim_job_environment(
     term: *const u8,
 ) -> *mut Dict {
     unsafe {
-        let h = &*host;
-        let v = (*(*h.evaluator).expression).value;
+        let v = (*vars::retired::reovim_evaluator_host.expression).value;
         let env = crate::value::reovim_tv_dict_alloc(v);
         if !clear {
             let mut temporary = Value {
@@ -44,7 +39,7 @@ pub unsafe extern "C" fn reovim_job_environment(
                 lock: 0,
                 data: Payload { number: 0 },
             };
-            environment::reovim_f_environ(h.environment, ptr::null_mut(), &mut temporary);
+            environment::reovim_f_environ(ptr::null_mut(), &mut temporary);
             crate::value::reovim_tv_dict_extend(
                 v,
                 env,
@@ -53,7 +48,7 @@ pub unsafe extern "C" fn reovim_job_environment(
             );
             crate::value::reovim_tv_dict_free(v, temporary.data.dict);
             if pty {
-                let mut keys = h.ignored;
+                let mut keys = IGNORED;
                 while !(*keys).is_null() {
                     let item = crate::value::reovim_tv_dict_find(v, env, *keys, -1);
                     if !item.is_null() {
@@ -61,7 +56,7 @@ pub unsafe extern "C" fn reovim_job_environment(
                     }
                     keys = keys.add(1);
                 }
-                if *h.truecolor != 0 {
+                if *TRUECOLOR != 0 {
                     crate::value::reovim_tv_dict_add_str_len(
                         v,
                         env,
@@ -83,7 +78,7 @@ pub unsafe extern "C" fn reovim_job_environment(
             }
         }
         if !custom.is_null() {
-            if h.microsoft {
+            if MICROSOFT {
                 crate::value::each_dict(&*v, (*custom).value.data.dict, |_, item| {
                     let key = crate::value::expression::evaluator::environment::environment_funcs_retired::reovim_environment_uppercase(crate::value::dict_key(item));
                     let len = crate::garray::string_len(key);
@@ -106,7 +101,7 @@ pub unsafe extern "C" fn reovim_job_environment(
             }
         }
         if pty {
-            let mut keys = h.required;
+            let mut keys = REQUIRED;
             while !(*keys).is_null() {
                 let key = *keys;
                 let len = crate::garray::string_len(key);
@@ -122,18 +117,6 @@ pub unsafe extern "C" fn reovim_job_environment(
         env
     }
 }
-
-crate::foundations::layout!(
-    reovim_final_layout_21,
-    Host {
-        evaluator,
-        environment,
-        ignored,
-        required,
-        truecolor,
-        microsoft
-    }
-);
 
 #[path = "job_environment_funcs_retired.rs"]
 pub(crate) mod job_environment_funcs_retired;

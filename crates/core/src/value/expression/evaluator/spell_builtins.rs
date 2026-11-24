@@ -1,61 +1,57 @@
 //! Spelling builtin iteration and suggestion ownership use native spell lookup services.
+#[allow(unused_imports)]
+use self::spell_builtins_funcs_retired::*;
 use super::*;
-#[repr(C)]
-pub struct SpellBuiltinHost {
-    pub cursor_owner: *const crate::cursor::CursorHost,
-    evaluator: *const EvaluatorHost,
-    window: *const *mut u8,
-    buffer: *const *mut u8,
-    offsets: [usize; 5],
-    attributes: [i32; 5],
-    forward: i32,
-    all_words: i32,
-}
+const CURSOR_OWNER: *const crate::cursor::CursorHost = &raw const reovim_cursor_host;
+const WINDOW: *const *mut u8 = (&raw const curwin).cast();
+const BUFFER: *const *mut u8 = (&raw const curbuf).cast();
+const OFFSETS: [usize; 5] = [1036, 152, 16, 1104, 12368];
+const ATTRIBUTES: [i32; 5] = [76, 37, 39, 40, 38];
+const FORWARD: i32 = 1;
+const ALL_WORDS: i32 = 0;
 macro_rules! spell_builtin{
- ($name:ident,$symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
-  unsafe fn $name($h:&SpellBuiltinHost,$($arg:$ty),*)->$ret{$body}
+ ($name:ident,$symbol:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
+  unsafe fn $name($($arg:$ty),*)->$ret{$body}
   /// # Safety
   /// Current window spell state, values and suggestion allocations obey native contracts.
   #[unsafe(no_mangle)]
-  pub unsafe extern "C" fn $symbol(host:*const SpellBuiltinHost,$($arg:$ty),*)->$ret{unsafe{$name(&*host,$($arg),*)}}
+  pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }
-unsafe fn values(h: &SpellBuiltinHost) -> &ValueHost {
-    unsafe { &*(*(*h.evaluator).expression).value }
+unsafe fn values() -> &'static ValueHost {
+    unsafe { &*(*vars::retired::reovim_evaluator_host.expression).value }
 }
-unsafe fn spell_option(h: &SpellBuiltinHost) -> *mut i32 {
-    unsafe { (*h.window).add(h.offsets[0]).cast() }
+unsafe fn spell_option() -> *mut i32 {
+    unsafe { (*WINDOW).add(OFFSETS[0]).cast() }
 }
-unsafe fn language(h: &SpellBuiltinHost) -> *const u8 {
+unsafe fn language() -> *const u8 {
     unsafe {
-        let state = *(*h.window).add(h.offsets[2]).cast::<*mut u8>();
-        *state.add(h.offsets[3]).cast::<*const u8>()
+        let state = *(*WINDOW).add(OFFSETS[2]).cast::<*mut u8>();
+        *state.add(OFFSETS[3]).cast::<*const u8>()
     }
 }
-spell_builtin!(f_soundfold,reovim_f_soundfold,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{(*ret).kind=STRING;let mut buf=[0u8;65];let p=crate::value::reovim_tv_get_string_buf_chk(values(h),args,buf.as_mut_ptr());(*ret).data.string=funcs_retired::native::reovim_spell_soundfold_direct(if p.is_null(){values(h).empty}else{p});}
+spell_builtin!(f_soundfold,reovim_f_soundfold,(args:*mut Value,ret:*mut Value)->(),{
+ unsafe{(*ret).kind=STRING;let mut buf=[0u8;65];let p=crate::value::reovim_tv_get_string_buf_chk(values(),args,buf.as_mut_ptr());(*ret).data.string=funcs_retired::native::reovim_spell_soundfold_direct(if p.is_null(){values().empty}else{p});}
 });
-spell_builtin!(f_spellbadword,reovim_f_spellbadword,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let v=values(h);let saved=*spell_option(h);if *spell_option(h)==0{funcs_retired::native::reovim_spell_language_parse_direct(*h.window);*spell_option(h)=1;}
-if *language(h)==0{(crate::value::typval_retired::reovim_value_message)(c"E756: Spell checking is not possible".as_ptr().cast());*spell_option(h)=saved;return;}
-  let mut word=c"".as_ptr().cast::<u8>();let mut attr=h.attributes[0];let mut len=0;let mut argbuf=[0u8;65];if (*args).kind==UNKNOWN{len=funcs_retired::native::reovim_spell_navigation_move_direct(*h.window,h.forward,h.all_words,true,&mut attr);if len!=0{word=h.cursor_text();*(*h.window).add(h.offsets[1]).cast::<bool>()=true;}}
-  else if **(*h.buffer).add(h.offsets[4]).cast::<*const u8>()!=0{let mut text=crate::value::reovim_tv_get_string_buf_chk(v,args,argbuf.as_mut_ptr()).cast_mut();let mut capital=-1;if !text.is_null(){while *text!=0{len=funcs_retired::native::reovim_spell_lookup_check_direct(*h.window,text,&mut attr,&mut capital,false);if attr!=h.attributes[0]{word=text;break;}text=text.add(len);capital-=len as i32;len=0;}}}
-  *spell_option(h)=saved;assert!(len<=i32::MAX as usize);crate::value::reovim_tv_list_alloc_ret(v,ret,2);let list=(*ret).data.list;crate::value::reovim_tv_list_append_string(v,list,word,len as isize);let description=if attr==h.attributes[1]{c"bad".as_ptr().cast()}else if attr==h.attributes[2]{c"rare".as_ptr().cast()}else if attr==h.attributes[3]{c"local".as_ptr().cast()}else if attr==h.attributes[4]{c"caps".as_ptr().cast()}else{ptr::null()};crate::value::reovim_tv_list_append_string(v,list,description,-1);
+spell_builtin!(f_spellbadword,reovim_f_spellbadword,(args:*mut Value,ret:*mut Value)->(),{
+ unsafe{let v=values();let saved=*spell_option();if *spell_option()==0{funcs_retired::native::reovim_spell_language_parse_direct(*WINDOW);*spell_option()=1;}
+if *language()==0{(crate::value::typval_retired::reovim_value_message)(c"E756: Spell checking is not possible".as_ptr().cast());*spell_option()=saved;return;}
+  let mut word=c"".as_ptr().cast::<u8>();let mut attr=ATTRIBUTES[0];let mut len=0;let mut argbuf=[0u8;65];if (*args).kind==UNKNOWN{len=funcs_retired::native::reovim_spell_navigation_move_direct(*WINDOW,FORWARD,ALL_WORDS,true,&mut attr);if len!=0{word=cursor_text();*(*WINDOW).add(OFFSETS[1]).cast::<bool>()=true;}}
+  else if **(*BUFFER).add(OFFSETS[4]).cast::<*const u8>()!=0{let mut text=crate::value::reovim_tv_get_string_buf_chk(v,args,argbuf.as_mut_ptr()).cast_mut();let mut capital=-1;if !text.is_null(){while *text!=0{len=funcs_retired::native::reovim_spell_lookup_check_direct(*WINDOW,text,&mut attr,&mut capital,false);if attr!=ATTRIBUTES[0]{word=text;break;}text=text.add(len);capital-=len as i32;len=0;}}}
+  *spell_option()=saved;assert!(len<=i32::MAX as usize);crate::value::reovim_tv_list_alloc_ret(v,ret,2);let list=(*ret).data.list;crate::value::reovim_tv_list_append_string(v,list,word,len as isize);let description=if attr==ATTRIBUTES[1]{c"bad".as_ptr().cast()}else if attr==ATTRIBUTES[2]{c"rare".as_ptr().cast()}else if attr==ATTRIBUTES[3]{c"local".as_ptr().cast()}else if attr==ATTRIBUTES[4]{c"caps".as_ptr().cast()}else{ptr::null()};crate::value::reovim_tv_list_append_string(v,list,description,-1);
  }
 });
-spell_builtin!(f_spellsuggest,reovim_f_spellsuggest,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let v=values(h);let mut ga=GArray{len:0,maxlen:0,itemsize:0,growsize:0,data:ptr::null_mut()};let saved=*spell_option(h);if *spell_option(h)==0{funcs_retired::native::reovim_spell_language_parse_direct(*h.window);*spell_option(h)=1;}
-if *language(h)==0{(crate::value::typval_retired::reovim_value_message)(c"E756: Spell checking is not possible".as_ptr().cast());*spell_option(h)=saved;return;}
+spell_builtin!(f_spellsuggest,reovim_f_spellsuggest,(args:*mut Value,ret:*mut Value)->(),{
+ unsafe{let v=values();let mut ga=GArray{len:0,maxlen:0,itemsize:0,growsize:0,data:ptr::null_mut()};let saved=*spell_option();if *spell_option()==0{funcs_retired::native::reovim_spell_language_parse_direct(*WINDOW);*spell_option()=1;}
+if *language()==0{(crate::value::typval_retired::reovim_value_message)(c"E756: Spell checking is not possible".as_ptr().cast());*spell_option()=saved;return;}
   let mut buf=[0u8;65];let p=crate::value::reovim_tv_get_string_buf_chk(v,args,buf.as_mut_ptr());let text=if p.is_null(){v.empty.cast_mut()}else{p.cast_mut()};let mut capital=false;let mut call=true;let max=if (*args.add(1)).kind!=UNKNOWN{let mut error=false;let max=crate::value::reovim_tv_get_number_chk(v,args.add(1),&mut error) as i32;if max<=0{call=false;}else if (*args.add(2)).kind!=UNKNOWN{capital=crate::value::reovim_tv_get_number_chk(v,args.add(2),&mut error)!=0;if error{call=false;}}max}else{25};
-  if call{funcs_retired::native::spell_suggest_list(&mut ga,text,max,capital,false);}crate::value::reovim_tv_list_alloc_ret(v,ret,ga.len as isize);for i in 0..ga.len{crate::value::reovim_tv_list_append_allocated_string(v,(*ret).data.list,*ga.data.cast::<*mut u8>().add(i as usize));}garray::reovim_ga_clear(v.array,&mut ga);*spell_option(h)=saved;
+  if call{funcs_retired::native::spell_suggest_list(&mut ga,text,max,capital,false);}crate::value::reovim_tv_list_alloc_ret(v,ret,ga.len as isize);for i in 0..ga.len{crate::value::reovim_tv_list_append_allocated_string(v,(*ret).data.list,*ga.data.cast::<*mut u8>().add(i as usize));}garray::reovim_ga_clear(v.array,&mut ga);*spell_option()=saved;
  }
 });
 
-impl SpellBuiltinHost {
-    #[inline]
-    pub(crate) unsafe fn cursor_text(&self) -> *mut u8 {
-        unsafe { crate::cursor::reovim_get_cursor_pos_ptr(self.cursor_owner) }
-    }
+#[inline]
+unsafe fn cursor_text() -> *mut u8 {
+    unsafe { crate::cursor::reovim_get_cursor_pos_ptr(CURSOR_OWNER) }
 }
 
 #[path = "spell_builtins_funcs_retired.rs"]

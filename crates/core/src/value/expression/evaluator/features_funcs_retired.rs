@@ -1,11 +1,11 @@
 //! Retired `eval/funcs.c` (REOVIM_RUST_CORE): `reovim_feature_host`, the `has()` feature
 //! name list, its static callbacks and the `has()` table wrapper.
 #![allow(non_upper_case_globals)]
-use super::*;
-use crate::decoration::{ApiArray, ApiError, ApiObject, ApiString};
-use core::ffi::CStr;
+pub(super) use super::*;
+pub(super) use crate::decoration::{ApiArray, ApiError, ApiObject, ApiString};
+pub(super) use core::ffi::CStr;
 
-use crate::value::expression::evaluator::funcs_retired::native::*;
+pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 #[repr(transparent)]
 pub struct Names<const N: usize>([*const u8; N]);
@@ -13,7 +13,7 @@ pub struct Names<const N: usize>([*const u8; N]);
 unsafe impl<const N: usize> Sync for Names<N> {}
 
 /// `(const char *)` copies of `list`.
-const fn pointers<const N: usize>(list: &[&CStr]) -> [*const u8; N] {
+pub(super) const fn pointers<const N: usize>(list: &[&CStr]) -> [*const u8; N] {
     let mut out = [ptr::null(); N];
     let mut i = 0;
     while i < N {
@@ -27,7 +27,7 @@ const fn pointers<const N: usize>(list: &[&CStr]) -> [*const u8; N] {
 /// follow the REOVIM_RUST_CORE build: unibilium is required (`HAVE_UNIBILIUM`), libintl is
 /// not used (`HAVE_WORKING_LIBINTL` unset), `HAVE_XATTR` is the Linux `sys/xattr.h` check,
 /// and `CASE_INSENSITIVE_FILENAME` is set for Windows and macOS.
-const FEATURES: &[&CStr] = &[
+pub(super) const FEATURES: &[&CStr] = &[
     #[cfg(target_os = "android")]
     c"android",
     #[cfg(any(
@@ -152,7 +152,7 @@ const FEATURES: &[&CStr] = &[
     c"nvim",
 ];
 
-const FEATURE_COUNT: usize = FEATURES.len();
+pub(super) const FEATURE_COUNT: usize = FEATURES.len();
 pub static reovim_feature_names: Names<FEATURE_COUNT> = Names(pointers(FEATURES));
 
 /// `kNone` until the first `has("wsl")`.
@@ -213,22 +213,4 @@ pub unsafe extern "C" fn reovim_feature_unsigned(p: *const u8, end: *mut *mut u8
     unsafe { strtoul(p, end, 10) as u64 }
 }
 
-// SAFETY: the host only names immutable tables, C globals and C services.
-unsafe impl Sync for FeatureHost {}
-
-pub static reovim_feature_host: FeatureHost = FeatureHost {
-    evaluator: &raw const reovim_evaluator_host,
-    provider: &raw const reovim_provider_host,
-    names: (&raw const reovim_feature_names).cast(),
-    count: FEATURE_COUNT,
-    unix: cfg!(unix),
-    starting: (&raw const starting).cast(),
-    stdin_tty: (&raw const stdin_isatty).cast(),
-    stdout_tty: (&raw const stdout_isatty).cast(),
-    window: (&raw const curwin).cast(),
-    // VV_SHELL_ERROR
-    shell_error: 6,
-    wsl_cache: &raw mut reovim_feature_wsl_cache,
-};
-
-funcs_retired::builtin_wrappers!(&raw const reovim_feature_host; f_has => super::reovim_f_has);
+funcs_retired::builtin_wrappers!(@nohost; f_has => super::reovim_f_has);

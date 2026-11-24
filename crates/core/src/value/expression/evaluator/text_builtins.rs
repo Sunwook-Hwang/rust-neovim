@@ -1,39 +1,31 @@
 //! Scalar/string builtin conversion and ownership; SHA uses the adopted Rust codec.
 use super::*;
 use crate::codec::sha256;
-#[repr(C)]
-pub struct TextBuiltinHost {
-    evaluator: *const EvaluatorHost,
+unsafe fn values() -> &'static ValueHost {
+    unsafe { &*(*vars::retired::reovim_evaluator_host.expression).value }
 }
-unsafe fn values(h: &TextBuiltinHost) -> &ValueHost {
-    unsafe { &*(*(*h.evaluator).expression).value }
-}
-unsafe fn string(h: &TextBuiltinHost, tv: *const Value, buf: *mut u8) -> *const u8 {
+unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
     unsafe {
-        let p = crate::value::reovim_tv_get_string_buf_chk(values(h), tv, buf);
-        if p.is_null() { values(h).empty } else { p }
+        let p = crate::value::reovim_tv_get_string_buf_chk(values(), tv, buf);
+        if p.is_null() { values().empty } else { p }
     }
 }
 macro_rules! text_builtin {
     ($name:ident,$symbol:ident,$body:block) => {
-        unsafe fn $name(h: &TextBuiltinHost, args: *mut Value, ret: *mut Value) {
-            ($body)(h, args, ret)
+        unsafe fn $name(args: *mut Value, ret: *mut Value) {
+            ($body)(args, ret)
         }
         /// # Safety
         /// Values and host allocations follow the native builtin ownership contract.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $symbol(
-            host: *const TextBuiltinHost,
-            args: *mut Value,
-            ret: *mut Value,
-        ) {
-            unsafe { $name(&*host, args, ret) }
+        pub unsafe extern "C" fn $symbol(args: *mut Value, ret: *mut Value) {
+            unsafe { $name(args, ret) }
         }
     };
 }
 text_builtin!(f_setfperm, reovim_f_setfperm, {
-    |h: &TextBuiltinHost, args: *mut Value, ret: *mut Value| unsafe {
-        let v = values(h);
+    |args: *mut Value, ret: *mut Value| unsafe {
+        let v = values();
         (*ret).data.number = 0;
         let mut namebuf = [0u8; 65];
         let name = crate::value::reovim_tv_get_string_buf_chk(v, args, namebuf.as_mut_ptr());
@@ -64,8 +56,8 @@ text_builtin!(f_setfperm, reovim_f_setfperm, {
     }
 });
 text_builtin!(f_sha256, reovim_f_sha256, {
-    |h: &TextBuiltinHost, args: *mut Value, ret: *mut Value| unsafe {
-        let v = values(h);
+    |args: *mut Value, ret: *mut Value| unsafe {
+        let v = values();
         (*ret).kind = STRING;
         (*ret).data.string = ptr::null_mut();
         let mut buffer = [0u8; 65];
@@ -80,7 +72,7 @@ text_builtin!(f_sha256, reovim_f_sha256, {
                 )
             }
         } else {
-            let data = string(h, args, buffer.as_mut_ptr());
+            let data = string(args, buffer.as_mut_ptr());
             (data, garray::string_len(data))
         };
         let hash = sha256::reovim_sha256_bytes(data, len, ptr::null(), 0);
@@ -90,12 +82,12 @@ text_builtin!(f_sha256, reovim_f_sha256, {
     }
 });
 text_builtin!(f_shellescape, reovim_f_shellescape, {
-    |h: &TextBuiltinHost, args: *mut Value, ret: *mut Value| unsafe {
-        let expr = (*h.evaluator).expression;
+    |args: *mut Value, ret: *mut Value| unsafe {
+        let expr = vars::retired::reovim_evaluator_host.expression;
         let special = crate::value::expression::reovim_non_zero_arg(expr, args.add(1));
         let mut buffer = [0u8; 65];
         (*ret).data.string = funcs_retired::native::vim_strsave_shellescape(
-            string(h, args, buffer.as_mut_ptr()),
+            string(args, buffer.as_mut_ptr()),
             special,
             special,
         );
@@ -103,10 +95,10 @@ text_builtin!(f_shellescape, reovim_f_shellescape, {
     }
 });
 text_builtin!(f_keytrans, reovim_f_keytrans, {
-    |h: &TextBuiltinHost, args: *mut Value, ret: *mut Value| unsafe {
+    |args: *mut Value, ret: *mut Value| unsafe {
         (*ret).kind = STRING;
         if crate::value::expression::reovim_tv_check_for_string_arg(
-            (*h.evaluator).expression,
+            vars::retired::reovim_evaluator_host.expression,
             args,
             0,
         ) == 0
@@ -116,21 +108,21 @@ text_builtin!(f_keytrans, reovim_f_keytrans, {
         }
         let escaped = funcs_retired::native::vim_strsave_escape_ks((*args).data.string);
         (*ret).data.string = funcs_retired::native::str2special_save(escaped, true, true);
-        (values(h).free)(escaped.cast());
+        (values().free)(escaped.cast());
     }
 });
 
 text_builtin!(f_gettext, reovim_f_gettext, {
-    |h: &TextBuiltinHost, args: *mut Value, ret: *mut Value| unsafe {
+    |args: *mut Value, ret: *mut Value| unsafe {
         if crate::value::expression::reovim_tv_check_for_nonempty_string_arg(
-            (*h.evaluator).expression,
+            vars::retired::reovim_evaluator_host.expression,
             args,
             0,
         ) == 0
         {
             return;
         }
-        let v = values(h);
+        let v = values();
         (*ret).kind = STRING;
         let text = (v.translate_text)((*args).data.string);
         let size = garray::string_len(text) + 1;
@@ -140,9 +132,9 @@ text_builtin!(f_gettext, reovim_f_gettext, {
     }
 });
 text_builtin!(f_interrupt, reovim_f_interrupt, {
-    |h: &TextBuiltinHost, args: *mut Value, ret: *mut Value| unsafe {
+    |args: *mut Value, ret: *mut Value| unsafe {
         let _ = (args, ret);
-        *values(h).got_int.cast_mut() = true;
+        *values().got_int.cast_mut() = true;
     }
 });
 

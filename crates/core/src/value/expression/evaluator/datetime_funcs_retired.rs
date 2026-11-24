@@ -1,13 +1,13 @@
 //! Retired `eval/funcs.c` (REOVIM_RUST_CORE): `reovim_datetime_host`, its static callbacks,
 //! and the `strftime()`/`strptime()` table wrappers.
 #![allow(non_upper_case_globals)]
-use super::*;
+pub(super) use super::*;
 
-use crate::value::expression::evaluator::funcs_retired::native::*;
+pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `struct tm` stack storage: `sizeof(struct tm)` and `offsetof(struct tm, tm_isdst)`.
-const TM_SIZE: usize = 56;
-const TM_ISDST: usize = 32;
+pub(super) const TM_SIZE: usize = 56;
+pub(super) const TM_ISDST: usize = 32;
 type Tm = core::mem::MaybeUninit<[u64; TM_SIZE / 8]>;
 
 /// `time(NULL)`.
@@ -40,16 +40,6 @@ pub unsafe extern "C" fn reovim_datetime_epoch(tm: *mut c_void) -> i64 {
     unsafe { mktime(tm) }
 }
 
-// SAFETY: the host only names immutable tables and C services.
-unsafe impl Sync for DateTimeHost {}
-
-pub static reovim_datetime_host: DateTimeHost = DateTimeHost {
-    evaluator: &raw const reovim_evaluator_host,
-    mbyte: &raw const reovim_mbyte_host,
-    tm_size: TM_SIZE,
-    dst_offset: TM_ISDST,
-};
-
 /// `"strftime({format}[, {time}])"` function.
 ///
 /// # Safety
@@ -57,7 +47,7 @@ pub static reovim_datetime_host: DateTimeHost = DateTimeHost {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_strftime(args: *mut Value, ret: *mut Value, _: funcs_retired::Data) {
     let mut tm = Tm::uninit();
-    unsafe { super::reovim_f_strftime(&reovim_datetime_host, args, ret, tm.as_mut_ptr().cast()) }
+    unsafe { super::reovim_f_strftime(args, ret, tm.as_mut_ptr().cast()) }
 }
 
 /// `"strptime({format}, {timestring})"` function.
@@ -67,5 +57,5 @@ pub unsafe extern "C" fn f_strftime(args: *mut Value, ret: *mut Value, _: funcs_
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_strptime(args: *mut Value, ret: *mut Value, _: funcs_retired::Data) {
     let mut tm = Tm::uninit();
-    unsafe { super::reovim_f_strptime(&reovim_datetime_host, args, ret, tm.as_mut_ptr().cast()) }
+    unsafe { super::reovim_f_strptime(args, ret, tm.as_mut_ptr().cast()) }
 }

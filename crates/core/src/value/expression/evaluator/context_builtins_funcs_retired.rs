@@ -1,10 +1,10 @@
 //! Retired `eval/funcs.c` (REOVIM_RUST_CORE): `reovim_context_builtin_host`, its static
 //! callback, and the `ctx*()` table wrappers.
 #![allow(non_upper_case_globals)]
-use super::*;
-use crate::message::FormatArg;
+pub(super) use super::*;
+pub(super) use crate::message::FormatArg;
 
-use crate::value::expression::evaluator::funcs_retired::native::*;
+pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `semsg(_(e_invargNval), "index", "out of bounds")`.
 pub unsafe extern "C" fn reovim_context_invalid_index() {
@@ -19,22 +19,7 @@ pub unsafe extern "C" fn reovim_context_invalid_index() {
     }
 }
 
-// SAFETY: the host only names immutable tables, C globals and C services.
-unsafe impl Sync for ContextBuiltinHost {}
-
-pub static reovim_context_builtin_host: ContextBuiltinHost = ContextBuiltinHost {
-    evaluator: &raw const reovim_evaluator_host,
-    allocator: &raw const reovim_allocation_host,
-    all: &raw const kCtxAll,
-    // kCtxRegs, kCtxJumps, kCtxBufs, kCtxGVars, kCtxSFuncs, kCtxFuncs
-    flags: [1, 2, 4, 8, 16, 32],
-    // kObjectTypeDict, kErrorTypeNone
-    dictionary_kind: 6,
-    no_error: -1,
-    did_emsg: (&raw mut did_emsg).cast(),
-};
-
-funcs_retired::builtin_wrappers!(&raw const reovim_context_builtin_host;
+funcs_retired::builtin_wrappers!(@nohost;
     f_ctxget => super::reovim_f_ctxget,
     f_ctxpop => super::reovim_f_ctxpop,
     f_ctxpush => super::reovim_f_ctxpush,

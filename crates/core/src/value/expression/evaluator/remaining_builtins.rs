@@ -314,27 +314,25 @@ pub unsafe extern "C" fn reovim_remaining_find_internal(
     }
 }
 
-#[repr(C)]
-pub struct SearchFlagHost {
-    values: *const ValueHost,
-    wrapscan: *mut i32,
-    masks: [i32; 8],
-}
+/// SP_START, SP_END, SP_RETCOUNT, SP_NOMOVE, SP_SUBPAT, SP_REPEAT, SP_SETPCMARK, SP_COLUMN
+const SEARCH_FLAG_MASKS: [i32; 8] = [0x10, 0x40, 0x04, 0x01, 0x20, 0x02, 0x08, 0x80];
 /// # Safety
 /// Search flags are a Native value; optional output mask accumulates in caller storage.
 pub unsafe extern "C" fn reovim_remaining_search_flags(
     value: *const Value,
     flags: *mut i32,
-    host: *const SearchFlagHost,
 ) -> i32 {
     unsafe {
         if (*value).kind == UNKNOWN {
             return 1;
         }
-        let h = &*host;
+        let wrapscan = remaining_builtins_funcs_retired::search_wrapscan();
         let mut buffer = [0u8; 65];
-        let mut text =
-            crate::value::reovim_tv_get_string_buf_chk(h.values, value, buffer.as_mut_ptr());
+        let mut text = crate::value::reovim_tv_get_string_buf_chk(
+            &raw const crate::value::typval_retired::reovim_value_host,
+            value,
+            buffer.as_mut_ptr(),
+        );
         if text.is_null() {
             return 0;
         }
@@ -342,8 +340,8 @@ pub unsafe extern "C" fn reovim_remaining_search_flags(
         while *text != 0 {
             match *text {
                 b'b' => direction = -1,
-                b'w' => *h.wrapscan = 1,
-                b'W' => *h.wrapscan = 0,
+                b'w' => *wrapscan = 1,
+                b'W' => *wrapscan = 0,
                 byte => {
                     let index = match byte {
                         b'c' => Some(0),
@@ -359,7 +357,7 @@ pub unsafe extern "C" fn reovim_remaining_search_flags(
                     let mask = if flags.is_null() {
                         0
                     } else {
-                        index.map_or(0, |i| h.masks[i])
+                        index.map_or(0, |i| SEARCH_FLAG_MASKS[i])
                     };
                     if mask == 0 {
                         crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::reovim_rpc_invalid(text);
@@ -397,15 +395,6 @@ crate::foundations::layout!(
         expand_constants,
         user_command,
         nospace
-    }
-);
-
-crate::foundations::layout!(
-    reovim_final_layout_24,
-    SearchFlagHost {
-        values,
-        wrapscan,
-        masks
     }
 );
 

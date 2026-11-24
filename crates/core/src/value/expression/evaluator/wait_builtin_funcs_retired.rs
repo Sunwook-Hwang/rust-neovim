@@ -1,22 +1,22 @@
 //! Retired `eval/funcs.c` (REOVIM_RUST_CORE): `reovim_wait_builtin_host`, its static
 //! callbacks, and the `wait()` table wrapper.
 #![allow(non_upper_case_globals)]
-use super::*;
-use crate::message::FormatArg;
+pub(super) use super::*;
+pub(super) use crate::message::FormatArg;
 
-use crate::value::expression::evaluator::funcs_retired::native::*;
+pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `offsetof(Loop, events)`, `offsetof(Loop, closing)`.
-const LOOP_EVENTS: usize = 1072;
-const LOOP_CLOSING: usize = 1924;
+pub(super) const LOOP_EVENTS: usize = 1072;
+pub(super) const LOOP_CLOSING: usize = 1924;
 
 /// `dummy_timer_due_cb()`: the `wait()` timer tick.
 pub unsafe extern "C" fn reovim_wait_timer_due(watcher: *mut c_void, _data: *mut c_void) {
-    unsafe { super::reovim_wait_due(watcher, &reovim_wait_builtin_host) }
+    unsafe { super::reovim_wait_due(watcher) }
 }
 /// `dummy_timer_close_cb()`: frees the closed `wait()` timer.
 pub unsafe extern "C" fn reovim_wait_timer_closed(watcher: *mut c_void, _data: *mut c_void) {
-    unsafe { super::reovim_wait_closed(watcher, &reovim_wait_builtin_host) }
+    unsafe { super::reovim_wait_closed(watcher) }
 }
 /// `semsg(_(e_invargval), argument)`.
 pub unsafe extern "C" fn reovim_wait_invalid(argument: *const u8) {
@@ -25,23 +25,6 @@ pub unsafe extern "C" fn reovim_wait_invalid(argument: *const u8) {
     }
 }
 
-// SAFETY: the host only names immutable tables, C globals and C services.
-unsafe impl Sync for Host {}
-
-pub static reovim_wait_builtin_host: Host = Host {
-    evaluator: &raw const reovim_evaluator_host,
-    loop_pointer: (&raw mut main_loop).cast(),
-    events: (&raw const main_loop).wrapping_byte_add(LOOP_EVENTS).cast(),
-    closing: (&raw const main_loop)
-        .wrapping_byte_add(LOOP_CLOSING)
-        .cast(),
-    // sizeof(TimeWatcher), offsetof(TimeWatcher, events)
-    watcher_size: 192,
-    watcher_events: 176,
-    called_emsg: (&raw const called_emsg).cast(),
-    got_int: (&raw mut got_int).cast(),
-};
-
-funcs_retired::builtin_wrappers!(@last &raw const reovim_wait_builtin_host;
+funcs_retired::builtin_wrappers!(@nohost;
     f_wait => super::reovim_wait_builtin,
 );

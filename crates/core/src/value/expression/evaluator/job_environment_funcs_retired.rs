@@ -1,10 +1,9 @@
 //! Retired `eval/funcs.c` (REOVIM_RUST_CORE): `reovim_job_environment_host`, the job
 //! environment name lists, its static callback, and `create_environment()`.
 #![allow(non_upper_case_globals)]
-use super::*;
-use crate::value::expression::evaluator::environment::environment_funcs_retired;
+pub(super) use super::*;
 
-use crate::value::expression::evaluator::funcs_retired::native::*;
+pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `VV_SEND_SERVER`.
 pub(crate) const VV_SEND_SERVER: i32 = 28;
@@ -59,18 +58,6 @@ pub unsafe extern "C" fn reovim_job_server() -> *const u8 {
     unsafe { get_vim_var_str(VV_SEND_SERVER) }
 }
 
-// SAFETY: the host only names immutable tables, C globals and C services.
-unsafe impl Sync for Host {}
-
-pub static reovim_job_environment_host: Host = Host {
-    evaluator: &raw const reovim_evaluator_host,
-    environment: &raw const environment_funcs_retired::reovim_environment_host,
-    ignored: (&raw const pty_ignored_env_vars).cast(),
-    required: (&raw const required_env_vars).cast(),
-    truecolor: (&raw const p_tgc).cast(),
-    microsoft: cfg!(windows),
-};
-
 /// # Safety
 /// As the C function.
 pub unsafe extern "C" fn create_environment(
@@ -80,14 +67,5 @@ pub unsafe extern "C" fn create_environment(
     set_nvim_addr: bool,
     pty_term_name: *const u8,
 ) -> *mut Dict {
-    unsafe {
-        super::reovim_job_environment(
-            &reovim_job_environment_host,
-            job_env,
-            clear_env,
-            pty,
-            set_nvim_addr,
-            pty_term_name,
-        )
-    }
+    unsafe { super::reovim_job_environment(job_env, clear_env, pty, set_nvim_addr, pty_term_name) }
 }

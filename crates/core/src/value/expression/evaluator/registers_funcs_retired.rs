@@ -1,9 +1,9 @@
 //! Retired `eval/funcs.c` (REOVIM_RUST_CORE): `reovim_register_builtin_host`, its static
 //! callbacks, and the register builtin table wrappers.
 #![allow(non_upper_case_globals)]
-use super::*;
+pub(super) use super::*;
 
-use crate::value::expression::evaluator::funcs_retired::native::*;
+pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `YREG_YANK`, `DELETION_REGISTER`, `STAR_REGISTER`, `PLUS_REGISTER`.
 pub(crate) const YREG_YANK: i32 = 1;
@@ -34,24 +34,7 @@ pub unsafe extern "C" fn reovim_register_select_yank(name: i32) {
     }
 }
 
-// SAFETY: the host only names immutable tables, C globals and C services.
-unsafe impl Sync for RegisterHost {}
-
-pub static reovim_register_builtin_host: RegisterHost = RegisterHost {
-    evaluator: &raw const reovim_evaluator_host,
-    text: &raw const reovim_text_host,
-    // VV_REG
-    vim_register: 32,
-    // kGRegExprSrc, kGRegList
-    flags: [2, 4],
-    // kMTCharWise, kMTLineWise, kMTBlockWise, kMTUnknown
-    motions: [0, 1, 2, -1],
-    executing: (&raw const reg_executing).cast(),
-    recording: (&raw const reg_recording).cast(),
-    recorded: (&raw const reg_recorded).cast(),
-};
-
-funcs_retired::builtin_wrappers!(&raw const reovim_register_builtin_host;
+funcs_retired::builtin_wrappers!(@nohost;
     f_getreg => super::reovim_f_getreg,
     f_getreginfo => super::reovim_f_getreginfo,
     f_getregtype => super::reovim_f_getregtype,

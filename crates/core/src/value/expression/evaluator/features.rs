@@ -1,39 +1,35 @@
 //! Feature query dispatch owns lookup and provider state preservation in Rust.
+#[allow(unused_imports)]
+use self::features_funcs_retired::*;
 use super::*;
-#[repr(C)]
-pub struct FeatureHost {
-    evaluator: *const EvaluatorHost,
-    provider: *const provider::ProviderHost,
-    names: *const *const u8,
-    count: usize,
-    unix: bool,
-    starting: *const i32,
-    stdin_tty: *const bool,
-    stdout_tty: *const bool,
-    window: *const *mut c_void,
-    shell_error: i32,
-    wsl_cache: *mut i32,
-}
-unsafe fn equal(_h: &FeatureHost, p: *const u8, name: &core::ffi::CStr) -> bool {
+const PROVIDER: *const provider::ProviderHost = &raw const reovim_provider_host;
+const NAMES: *const *const u8 = (&raw const reovim_feature_names).cast();
+const COUNT: usize = FEATURE_COUNT;
+const UNIX: bool = cfg!(unix);
+const STARTING: *const i32 = (&raw const starting).cast();
+const STDIN_TTY: *const bool = (&raw const stdin_isatty).cast();
+const STDOUT_TTY: *const bool = (&raw const stdout_isatty).cast();
+const WINDOW: *const *mut c_void = (&raw const curwin).cast();
+const SHELL_ERROR: i32 = 6;
+const WSL_CACHE: *mut i32 = &raw mut reovim_feature_wsl_cache;
+unsafe fn equal(p: *const u8, name: &core::ffi::CStr) -> bool {
     unsafe { features_funcs_retired::reovim_feature_compare(p, name.as_ptr().cast()) == 0 }
 }
 /// # Safety
 /// The cache and Lua service are live native main-thread state.
-pub unsafe extern "C" fn reovim_has_wsl(host: *const FeatureHost) -> bool {
+pub unsafe extern "C" fn reovim_has_wsl() -> bool {
     unsafe {
-        let h = &*host;
-        if *h.wsl_cache == -1 {
-            *h.wsl_cache = i32::from(features_funcs_retired::reovim_feature_wsl_probe());
+        if *WSL_CACHE == -1 {
+            *WSL_CACHE = i32::from(features_funcs_retired::reovim_feature_wsl_probe());
         }
-        *h.wsl_cache == 1
+        *WSL_CACHE == 1
     }
 }
 /// # Safety
 /// Native feature data, values and provider services follow the has() builtin contract.
-pub unsafe extern "C" fn reovim_f_has(host: *const FeatureHost, args: *mut Value, ret: *mut Value) {
+pub unsafe extern "C" fn reovim_f_has(args: *mut Value, ret: *mut Value) {
     unsafe {
-        let h = &*host;
-        let e = &*(*h.evaluator).expression;
+        let e = &*vars::retired::reovim_evaluator_host.expression;
         let v = &*e.value;
         let mut buf = [0u8; 65];
         let p = crate::value::reovim_tv_get_string_buf_chk(v, args, buf.as_mut_ptr());
@@ -69,26 +65,26 @@ pub unsafe extern "C" fn reovim_f_has(host: *const FeatureHost, args: *mut Value
             == 0
         {
             found = funcs_retired::native::has_nvim_version(name.add(5));
-        } else if equal(h, name, c"vim_starting") {
-            found = *h.starting != 0;
-        } else if equal(h, name, c"ttyin") {
-            found = *h.stdin_tty;
-        } else if equal(h, name, c"ttyout") {
-            found = *h.stdout_tty;
-        } else if equal(h, name, c"multi_byte_encoding") {
+        } else if equal(name, c"vim_starting") {
+            found = *STARTING != 0;
+        } else if equal(name, c"ttyin") {
+            found = *STDIN_TTY;
+        } else if equal(name, c"ttyout") {
+            found = *STDOUT_TTY;
+        } else if equal(name, c"multi_byte_encoding") {
             found = true;
-        } else if equal(h, name, c"gui_running") {
+        } else if equal(name, c"gui_running") {
             found = funcs_retired::native::ui_gui_attached();
-        } else if equal(h, name, c"syntax_items") {
-            found = funcs_retired::native::syntax_present(*h.window);
-        } else if equal(h, name, c"wsl") {
-            found = reovim_has_wsl(host);
+        } else if equal(name, c"syntax_items") {
+            found = funcs_retired::native::syntax_present(*WINDOW);
+        } else if equal(name, c"wsl") {
+            found = reovim_has_wsl();
         } else {
             known = false;
         }
         if !known {
-            for i in 0..h.count {
-                if features_funcs_retired::reovim_feature_compare(name, *h.names.add(i)) == 0 {
+            for i in 0..COUNT {
+                if features_funcs_retired::reovim_feature_compare(name, *NAMES.add(i)) == 0 {
                     known = true;
                     found = true;
                     break;
@@ -96,20 +92,21 @@ pub unsafe extern "C" fn reovim_f_has(host: *const FeatureHost, args: *mut Value
             }
         }
         if !known {
-            let shell = ptr::addr_of_mut!((*(*h.evaluator).variable_slot(h.shell_error)).value);
+            let shell = ptr::addr_of_mut!(
+                (*vars::retired::reovim_evaluator_host.variable_slot(SHELL_ERROR)).value
+            );
             // Native get_vim_var_nr reads the union during Lua bootstrap, before
             // all builtin variable type tags have been initialized.
             let saved = (*shell).data.number as i32;
-            let feature = if equal(h, name, c"clipboard_working")
-                || (h.unix && equal(h, name, c"unnamedplus"))
-            {
-                c"clipboard".as_ptr().cast()
-            } else if equal(h, name, c"pythonx") {
-                c"python3".as_ptr().cast()
-            } else {
-                name
-            };
-            found = provider::reovim_provider_has(h.provider, feature, true);
+            let feature =
+                if equal(name, c"clipboard_working") || (UNIX && equal(name, c"unnamedplus")) {
+                    c"clipboard".as_ptr().cast()
+                } else if equal(name, c"pythonx") {
+                    c"python3".as_ptr().cast()
+                } else {
+                    name
+                };
+            found = provider::reovim_provider_has(PROVIDER, feature, true);
             (*shell).data.number = i64::from(saved);
         }
         (*ret).data.number = i64::from(found);

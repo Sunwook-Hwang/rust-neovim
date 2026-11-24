@@ -1,56 +1,48 @@
 //! Locale conversion and date builtin control; native code supplies stack tm storage.
+#[allow(unused_imports)]
+use self::datetime_funcs_retired::*;
 use super::*;
 use crate::value::mbyte::{self, Conversion, MbyteHost};
-#[repr(C)]
-pub struct DateTimeHost {
-    evaluator: *const EvaluatorHost,
-    mbyte: *const MbyteHost,
-    tm_size: usize,
-    dst_offset: usize,
+const MBYTE: *const MbyteHost = &raw const reovim_mbyte_host;
+const HOST_TM_SIZE: usize = TM_SIZE;
+const DST_OFFSET: usize = TM_ISDST;
+unsafe fn values() -> &'static ValueHost {
+    unsafe { &*(*vars::retired::reovim_evaluator_host.expression).value }
 }
-unsafe fn values(h: &DateTimeHost) -> &ValueHost {
-    unsafe { &*(*(*h.evaluator).expression).value }
-}
-unsafe fn string(h: &DateTimeHost, tv: *const Value, buf: *mut u8) -> *mut u8 {
+unsafe fn string(tv: *const Value, buf: *mut u8) -> *mut u8 {
     unsafe {
-        let p = crate::value::reovim_tv_get_string_buf_chk(values(h), tv, buf);
+        let p = crate::value::reovim_tv_get_string_buf_chk(values(), tv, buf);
         if p.is_null() {
-            values(h).empty.cast_mut()
+            values().empty.cast_mut()
         } else {
             p.cast_mut()
         }
     }
 }
-unsafe fn duplicate(h: &DateTimeHost, p: *const u8) -> *mut u8 {
+unsafe fn duplicate(p: *const u8) -> *mut u8 {
     unsafe {
         let n = garray::string_len(p);
-        let out = (values(h).malloc)(n + 1).cast::<u8>();
+        let out = (values().malloc)(n + 1).cast::<u8>();
         ptr::copy_nonoverlapping(p, out, n + 1);
         out
     }
 }
-unsafe fn setup(h: &DateTimeHost, c: *mut Conversion, from: *mut u8, to: *mut u8) {
+unsafe fn setup(c: *mut Conversion, from: *mut u8, to: *mut u8) {
     unsafe {
-        mbyte::reovim_convert_setup_ext(c, from, true, to, true, h.mbyte);
+        mbyte::reovim_convert_setup_ext(c, from, true, to, true, MBYTE);
     }
 }
-unsafe fn convert(h: &DateTimeHost, c: *const Conversion, p: *mut u8) -> *mut u8 {
-    unsafe { mbyte::reovim_string_convert_ext(c, p, ptr::null_mut(), ptr::null_mut(), h.mbyte) }
+unsafe fn convert(c: *const Conversion, p: *mut u8) -> *mut u8 {
+    unsafe { mbyte::reovim_string_convert_ext(c, p, ptr::null_mut(), ptr::null_mut(), MBYTE) }
 }
 /// # Safety
 /// tm points to native aligned stack storage of tm_size bytes; values follow builtin ABI.
-pub unsafe extern "C" fn reovim_f_strftime(
-    host: *const DateTimeHost,
-    args: *mut Value,
-    ret: *mut Value,
-    tm: *mut c_void,
-) {
+pub unsafe extern "C" fn reovim_f_strftime(args: *mut Value, ret: *mut Value, tm: *mut c_void) {
     unsafe {
-        let h = &*host;
-        let v = values(h);
+        let v = values();
         (*ret).kind = STRING;
         let mut buffer = [0u8; 65];
-        let mut format = string(h, args, buffer.as_mut_ptr());
+        let mut format = string(args, buffer.as_mut_ptr());
         let seconds = if (*args.add(1)).kind == UNKNOWN {
             datetime_funcs_retired::reovim_datetime_now()
         } else {
@@ -58,15 +50,15 @@ pub unsafe extern "C" fn reovim_f_strftime(
         };
         let local = datetime_funcs_retired::reovim_datetime_local(seconds, tm);
         if local.is_null() {
-            (*ret).data.string = duplicate(h, (v.translate_text)(c"(Invalid)".as_ptr().cast()));
+            (*ret).data.string = duplicate((v.translate_text)(c"(Invalid)".as_ptr().cast()));
             return;
         }
         let mut conv = core::mem::MaybeUninit::<Conversion>::uninit();
         ptr::addr_of_mut!((*conv.as_mut_ptr()).kind).write(0);
-        let enc = mbyte::reovim_enc_locale(h.mbyte);
-        setup(h, conv.as_mut_ptr(), *(*h.mbyte).internal_encoding, enc);
+        let enc = mbyte::reovim_enc_locale(MBYTE);
+        setup(conv.as_mut_ptr(), *(*MBYTE).internal_encoding, enc);
         if (*conv.as_ptr()).kind != 0 {
-            format = convert(h, conv.as_ptr(), format);
+            format = convert(conv.as_ptr(), format);
         }
         let mut output = [0u8; 256];
         if format.is_null()
@@ -82,38 +74,32 @@ pub unsafe extern "C" fn reovim_f_strftime(
         if (*conv.as_ptr()).kind != 0 {
             (v.free)(format.cast());
         }
-        setup(h, conv.as_mut_ptr(), enc, *(*h.mbyte).internal_encoding);
+        setup(conv.as_mut_ptr(), enc, *(*MBYTE).internal_encoding);
         (*ret).data.string = if (*conv.as_ptr()).kind != 0 {
-            convert(h, conv.as_ptr(), output.as_mut_ptr())
+            convert(conv.as_ptr(), output.as_mut_ptr())
         } else {
-            duplicate(h, output.as_ptr())
+            duplicate(output.as_ptr())
         };
-        setup(h, conv.as_mut_ptr(), ptr::null_mut(), ptr::null_mut());
+        setup(conv.as_mut_ptr(), ptr::null_mut(), ptr::null_mut());
         (v.free)(enc.cast());
     }
 }
 /// # Safety
 /// tm points to native aligned stack storage of tm_size bytes; values follow builtin ABI.
-pub unsafe extern "C" fn reovim_f_strptime(
-    host: *const DateTimeHost,
-    args: *mut Value,
-    ret: *mut Value,
-    tm: *mut c_void,
-) {
+pub unsafe extern "C" fn reovim_f_strptime(args: *mut Value, ret: *mut Value, tm: *mut c_void) {
     unsafe {
-        let h = &*host;
-        let v = values(h);
-        ptr::write_bytes(tm.cast::<u8>(), 0, h.tm_size);
-        tm.cast::<u8>().add(h.dst_offset).cast::<i32>().write(-1);
+        let v = values();
+        ptr::write_bytes(tm.cast::<u8>(), 0, HOST_TM_SIZE);
+        tm.cast::<u8>().add(DST_OFFSET).cast::<i32>().write(-1);
         let mut fmtbuf = [0u8; 65];
         let mut textbuf = [0u8; 65];
-        let mut fmt = string(h, args, fmtbuf.as_mut_ptr());
-        let text = string(h, args.add(1), textbuf.as_mut_ptr());
+        let mut fmt = string(args, fmtbuf.as_mut_ptr());
+        let text = string(args.add(1), textbuf.as_mut_ptr());
         let mut conv = core::mem::MaybeUninit::<Conversion>::zeroed();
-        let enc = mbyte::reovim_enc_locale(h.mbyte);
-        setup(h, conv.as_mut_ptr(), *(*h.mbyte).internal_encoding, enc);
+        let enc = mbyte::reovim_enc_locale(MBYTE);
+        setup(conv.as_mut_ptr(), *(*MBYTE).internal_encoding, enc);
         if (*conv.as_ptr()).kind != 0 {
-            fmt = convert(h, conv.as_ptr(), fmt);
+            fmt = convert(conv.as_ptr(), fmt);
         }
         if fmt.is_null() || datetime_funcs_retired::reovim_datetime_parse(text, fmt, tm).is_null() {
             (*ret).data.number = 0;
@@ -124,7 +110,7 @@ pub unsafe extern "C" fn reovim_f_strptime(
         if (*conv.as_ptr()).kind != 0 {
             (v.free)(fmt.cast());
         }
-        setup(h, conv.as_mut_ptr(), ptr::null_mut(), ptr::null_mut());
+        setup(conv.as_mut_ptr(), ptr::null_mut(), ptr::null_mut());
         (v.free)(enc.cast());
     }
 }

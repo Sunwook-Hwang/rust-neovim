@@ -3,16 +3,7 @@
 #![allow(non_upper_case_globals)]
 use super::*;
 
-use crate::value::expression::evaluator::funcs_retired::native::*;
-
-// SAFETY: the host only names immutable tables and C services.
-unsafe impl Sync for TextBuiltinHost {}
-
-pub static reovim_text_builtin_host: TextBuiltinHost = TextBuiltinHost {
-    evaluator: &raw const reovim_evaluator_host,
-};
-
-funcs_retired::builtin_wrappers!(&raw const reovim_text_builtin_host;
+funcs_retired::builtin_wrappers!(@nohost;
     f_gettext => super::reovim_f_gettext,
     f_interrupt => super::reovim_f_interrupt,
     f_keytrans => super::reovim_f_keytrans,

@@ -1,33 +1,25 @@
 //! Execute output capture saves and restores state across nested commands.
+#[allow(unused_imports)]
+use self::capture_funcs_retired::*;
 use super::*;
-#[repr(C)]
-pub struct CaptureHost {
-    evaluator: *const EvaluatorHost,
-    message_silent: *mut i32,
-    error_silent: *mut i32,
-    error_no_redirect: *mut bool,
-    redirect_off: *mut bool,
-    capture: *mut *mut GArray,
-    column: *mut i32,
-}
+const MESSAGE_SILENT: *mut i32 = (&raw mut msg_silent).cast();
+const ERROR_SILENT: *mut i32 = (&raw mut emsg_silent).cast();
+const ERROR_NO_REDIRECT: *mut bool = (&raw mut emsg_noredir).cast();
+const REDIRECT_OFF: *mut bool = (&raw mut redir_off).cast();
+const CAPTURE: *mut *mut GArray = (&raw mut capture_ga).cast();
+const COLUMN: *mut i32 = (&raw mut msg_col).cast();
 /// # Safety
 /// Capture state and values are native main-thread state; recursive commands preserve stack storage.
-pub unsafe extern "C" fn reovim_execute_common(
-    host: *const CaptureHost,
-    args: *mut Value,
-    ret: *mut Value,
-    offset: i32,
-) {
+pub unsafe extern "C" fn reovim_execute_common(args: *mut Value, ret: *mut Value, offset: i32) {
     unsafe {
-        let h = &*host;
-        let e = &*h.evaluator;
+        let e = &vars::retired::reovim_evaluator_host;
         let v = &*(*e.expression).value;
-        let saved_message = *h.message_silent;
-        let saved_error = *h.error_silent;
-        let saved_no_redirect = *h.error_no_redirect;
-        let saved_redirect = *h.redirect_off;
-        let saved_capture = *h.capture;
-        let saved_column = *h.column;
+        let saved_message = *MESSAGE_SILENT;
+        let saved_error = *ERROR_SILENT;
+        let saved_no_redirect = *ERROR_NO_REDIRECT;
+        let saved_redirect = *REDIRECT_OFF;
+        let saved_capture = *CAPTURE;
+        let saved_column = *COLUMN;
         let mut echo = false;
         if e.secure() {
             return;
@@ -42,21 +34,21 @@ pub unsafe extern "C" fn reovim_execute_common(
             let bytes = std::ffi::CStr::from_ptr(mode.cast()).to_bytes();
             echo = bytes.is_empty();
             if bytes.starts_with(b"silent") {
-                *h.message_silent += 1;
+                *MESSAGE_SILENT += 1;
             }
             if bytes == b"silent!" {
-                *h.error_silent = 1;
-                *h.error_no_redirect = true;
+                *ERROR_SILENT = 1;
+                *ERROR_NO_REDIRECT = true;
             }
         } else {
-            *h.message_silent += 1;
+            *MESSAGE_SILENT += 1;
         }
         let mut local = core::mem::MaybeUninit::<GArray>::uninit();
         garray::reovim_ga_init(v.array, local.as_mut_ptr(), 1, 80);
-        *h.capture = local.as_mut_ptr();
-        *h.redirect_off = false;
+        *CAPTURE = local.as_mut_ptr();
+        *REDIRECT_OFF = false;
         if !echo {
-            *h.column = 0;
+            *COLUMN = 0;
         }
         let input = args.offset(offset as isize);
         if (*input).kind != LIST {
@@ -79,25 +71,21 @@ pub unsafe extern "C" fn reovim_execute_common(
                 crate::value::reovim_tv_list_unref(v, list);
             }
         }
-        *h.message_silent = saved_message;
-        *h.error_silent = saved_error;
-        *h.error_no_redirect = saved_no_redirect;
-        *h.redirect_off = saved_redirect;
-        *h.column = if echo { 0 } else { saved_column };
-        garray::reovim_ga_append(v.array, *h.capture, 0);
+        *MESSAGE_SILENT = saved_message;
+        *ERROR_SILENT = saved_error;
+        *ERROR_NO_REDIRECT = saved_no_redirect;
+        *REDIRECT_OFF = saved_redirect;
+        *COLUMN = if echo { 0 } else { saved_column };
+        garray::reovim_ga_append(v.array, *CAPTURE, 0);
         (*ret).kind = STRING;
-        (*ret).data.string = (**h.capture).data;
-        *h.capture = saved_capture;
+        (*ret).data.string = (**CAPTURE).data;
+        *CAPTURE = saved_capture;
     }
 }
 /// # Safety
 /// Native builtin arguments follow execute_common contracts.
-pub unsafe extern "C" fn reovim_f_execute(
-    host: *const CaptureHost,
-    args: *mut Value,
-    ret: *mut Value,
-) {
-    unsafe { reovim_execute_common(host, args, ret, 0) }
+pub unsafe extern "C" fn reovim_f_execute(args: *mut Value, ret: *mut Value) {
+    unsafe { reovim_execute_common(args, ret, 0) }
 }
 
 #[path = "capture_funcs_retired.rs"]

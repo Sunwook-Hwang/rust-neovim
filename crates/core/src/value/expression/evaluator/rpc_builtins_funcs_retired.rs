@@ -1,16 +1,16 @@
 //! Retired `eval/funcs.c` (REOVIM_RUST_CORE): `reovim_rpc_builtin_host`,
-//! `reovim_server_builtin_host`, their static callbacks, `api_wrapper()` and the RPC/server
+//! their static callbacks, `api_wrapper()` and the RPC/server
 //! builtin table wrappers.
 #![allow(non_upper_case_globals)]
-use super::*;
-use crate::decoration::ApiString;
-use crate::message::FormatArg;
-use core::ffi::CStr;
+pub(super) use super::*;
+pub(super) use crate::decoration::ApiString;
+pub(super) use crate::message::FormatArg;
+pub(super) use core::ffi::CStr;
 
-use crate::value::expression::evaluator::funcs_retired::native::*;
+pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `VIML_INTERNAL_CALL`: the internal-call channel id.
-const VIML_INTERNAL_CALL: u64 = 1 << 63;
+pub(super) const VIML_INTERNAL_CALL: u64 = 1 << 63;
 
 /// `semsg(_(e_invarg2), text)`.
 pub unsafe extern "C" fn reovim_rpc_invalid(text: *const u8) {
@@ -97,28 +97,13 @@ pub unsafe extern "C" fn reovim_server_log_error(text: *const u8) {
     }
 }
 
-// SAFETY: the hosts only name immutable tables and C services.
-unsafe impl Sync for Host {}
-unsafe impl Sync for ServerHost {}
-
-pub static reovim_rpc_builtin_host: Host = Host {
-    evaluator: &raw const reovim_evaluator_host,
-    provider: &raw const reovim_provider_host,
-    allocation: &raw const reovim_allocation_host,
-    internal_id: VIML_INTERNAL_CALL,
-};
-
-pub static reovim_server_builtin_host: ServerHost = ServerHost {
-    rpc: &raw const reovim_rpc_builtin_host,
-};
-
 /// `api_wrapper()`: the table entry of every API function callable from Vimscript.
 ///
 /// # Safety
 /// `fptr.api_handler` is the entry's `method_handlers[]` element.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn api_wrapper(args: *mut Value, ret: *mut Value, fptr: funcs_retired::Data) {
-    unsafe { super::reovim_rpc_api(args, ret, fptr.api_handler.cast(), &reovim_rpc_builtin_host) }
+    unsafe { super::reovim_rpc_api(args, ret, fptr.api_handler.cast()) }
 }
 
 /// `"api_info()"` function.
@@ -127,7 +112,7 @@ pub unsafe extern "C" fn api_wrapper(args: *mut Value, ret: *mut Value, fptr: fu
 /// As every builtin.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_api_info(_: *mut Value, ret: *mut Value, _: funcs_retired::Data) {
-    unsafe { super::reovim_rpc_api_info(ret, &reovim_rpc_builtin_host) }
+    unsafe { super::reovim_rpc_api_info(ret) }
 }
 
 /// `"windowsversion()"` function.
@@ -136,19 +121,13 @@ pub unsafe extern "C" fn f_api_info(_: *mut Value, ret: *mut Value, _: funcs_ret
 /// As every builtin.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_windowsversion(_: *mut Value, ret: *mut Value, _: funcs_retired::Data) {
-    unsafe {
-        super::reovim_rpc_windowsversion(
-            ret,
-            (&raw const windowsVersion).cast(),
-            &reovim_rpc_builtin_host,
-        )
-    }
+    unsafe { super::reovim_rpc_windowsversion(ret, (&raw const windowsVersion).cast()) }
 }
 
-funcs_retired::builtin_wrappers!(@last &raw const reovim_rpc_builtin_host;
+funcs_retired::builtin_wrappers!(@nohost;
     f_rpcnotify => super::reovim_rpc_notify,
     f_rpcrequest => super::reovim_rpc_request,
 );
-funcs_retired::builtin_wrappers!(@last &raw const reovim_server_builtin_host;
+funcs_retired::builtin_wrappers!(@nohost;
     f_serverlist => super::reovim_rpc_serverlist,
 );

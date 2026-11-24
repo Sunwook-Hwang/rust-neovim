@@ -1,5 +1,5 @@
 //! Retired `eval/funcs.c` (REOVIM_RUST_CORE): `reovim_remaining_builtin_host`,
-//! `reovim_search_flag_host`, `get_function_name()` and the expansion/tag/menu builtin table
+//! `get_function_name()` and the expansion/tag/menu builtin table
 //! wrappers.
 #![allow(non_upper_case_globals)]
 use super::*;
@@ -20,7 +20,6 @@ pub static reovim_remaining_expand_constants: [i32; 7] = [69, 32, 256, 0, 2, 6, 
 
 // SAFETY: the hosts only name immutable tables, C globals and C services.
 unsafe impl Sync for Host {}
-unsafe impl Sync for SearchFlagHost {}
 
 pub static reovim_remaining_builtin_host: Host = Host {
     evaluator: &raw const reovim_evaluator_host,
@@ -51,12 +50,10 @@ pub static reovim_remaining_builtin_host: Host = Host {
     nospace: 16,
 };
 
-pub static reovim_search_flag_host: SearchFlagHost = SearchFlagHost {
-    values: &raw const reovim_value_host,
-    wrapscan: (&raw mut p_ws).cast(),
-    // SP_START, SP_END, SP_RETCOUNT, SP_NOMOVE, SP_SUBPAT, SP_REPEAT, SP_SETPCMARK, SP_COLUMN
-    masks: [0x10, 0x40, 0x04, 0x01, 0x20, 0x02, 0x08, 0x80],
-};
+/// The `'wrapscan'` option cell the search-flag parser toggles.
+pub(super) fn search_wrapscan() -> *mut i32 {
+    (&raw mut p_ws).cast()
+}
 
 /// # Safety
 /// As the C function: `xp` is the live completion context.

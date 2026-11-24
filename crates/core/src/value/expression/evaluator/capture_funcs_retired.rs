@@ -1,9 +1,9 @@
 //! Retired `eval/funcs.c` (REOVIM_RUST_CORE): `reovim_capture_host`, its static callbacks,
 //! `execute_common()` and the `execute()` table wrapper.
 #![allow(non_upper_case_globals)]
-use super::*;
+pub(super) use super::*;
 
-use crate::value::expression::evaluator::funcs_retired::native::*;
+pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `DOCMD_NOWAIT | DOCMD_VERBOSE | DOCMD_REPEAT | DOCMD_KEYTYPED`.
 pub(crate) const LIST_FLAGS: i32 = 0x02 | 0x01 | 0x04 | 0x08;
@@ -26,24 +26,11 @@ pub unsafe extern "C" fn reovim_capture_lines(cookie: *mut c_void) {
     }
 }
 
-// SAFETY: the host only names immutable tables, C globals and C services.
-unsafe impl Sync for CaptureHost {}
-
-pub static reovim_capture_host: CaptureHost = CaptureHost {
-    evaluator: &raw const reovim_evaluator_host,
-    message_silent: (&raw mut msg_silent).cast(),
-    error_silent: (&raw mut emsg_silent).cast(),
-    error_no_redirect: (&raw mut emsg_noredir).cast(),
-    redirect_off: (&raw mut redir_off).cast(),
-    capture: (&raw mut capture_ga).cast(),
-    column: (&raw mut msg_col).cast(),
-};
-
 /// # Safety
 /// As the C function.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn execute_common(args: *mut Value, ret: *mut Value, arg_off: i32) {
-    unsafe { super::reovim_execute_common(&reovim_capture_host, args, ret, arg_off) }
+    unsafe { super::reovim_execute_common(args, ret, arg_off) }
 }
 
-funcs_retired::builtin_wrappers!(&raw const reovim_capture_host; f_execute => super::reovim_f_execute);
+funcs_retired::builtin_wrappers!(@nohost; f_execute => super::reovim_f_execute);

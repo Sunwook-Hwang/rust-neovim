@@ -1,11 +1,11 @@
 //! Retired `eval/funcs.c` (REOVIM_RUST_CORE): `reovim_search_builtin_host`, its static
 //! callbacks, `do_searchpair()` and the `search*()` table wrappers.
 #![allow(non_upper_case_globals)]
-use super::*;
-use crate::options::{OptionData, OptionString, OptionValue};
-use core::ffi::CStr;
+pub(super) use super::*;
+pub(super) use crate::options::{OptionData, OptionString, OptionValue};
+pub(super) use core::ffi::CStr;
 
-use crate::value::expression::evaluator::funcs_retired::native::*;
+pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `kOptCpoptions`, `kOptValTypeString`.
 pub(crate) const K_OPT_CPOPTIONS: i32 = 61;
@@ -36,22 +36,6 @@ pub extern "C" fn reovim_search_assert(condition: bool) {
     debug_assert!(condition);
 }
 
-// SAFETY: the host only names immutable tables, C globals and C services.
-unsafe impl Sync for Host {}
-
-pub static reovim_search_builtin_host: Host = Host {
-    evaluator: &raw const reovim_evaluator_host,
-    flags: &raw const remaining_builtins::remaining_builtins_funcs_retired::reovim_search_flag_host,
-    wrapscan: (&raw mut p_ws).cast(),
-    cpoptions: (&raw mut p_cpo).cast(),
-    empty_option: (&raw mut empty_string_option).cast(),
-    window: (&raw const curwin).cast(),
-    buffer: (&raw const curbuf).cast(),
-    // offsetof(win_T, w_cursor / w_set_curswant)
-    cursor: 136,
-    wanted: 152,
-};
-
 /// # Safety
 /// As the C function.
 #[allow(clippy::too_many_arguments)]
@@ -68,21 +52,12 @@ pub unsafe extern "C" fn do_searchpair(
 ) -> i32 {
     unsafe {
         super::reovim_search_pair(
-            spat,
-            mpat,
-            epat,
-            dir,
-            skip,
-            flags,
-            match_pos,
-            lnum_stop,
-            time_limit,
-            &reovim_search_builtin_host,
+            spat, mpat, epat, dir, skip, flags, match_pos, lnum_stop, time_limit,
         )
     }
 }
 
-funcs_retired::builtin_wrappers!(@last &raw const reovim_search_builtin_host;
+funcs_retired::builtin_wrappers!(@nohost;
     f_search => super::reovim_f_search,
     f_searchpair => super::reovim_f_searchpair,
     f_searchpairpos => super::reovim_f_searchpairpos,

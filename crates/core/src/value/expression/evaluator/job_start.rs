@@ -1,48 +1,46 @@
 //! Job creation and terminal lifecycle preserve callback and autocommand ordering.
+#[allow(unused_imports)]
+use self::job_start_funcs_retired::*;
 use super::*;
 use crate::decoration::ApiError;
-#[repr(C)]
-pub struct Host {
-    evaluator: *const EvaluatorHost,
-    system: *const system::SystemHost,
-    environment: *const job_environment::Host,
-    buffer: *const *mut u8,
-    window: *const *mut u8,
-    offsets: [usize; 13],
-    microsoft: bool,
-    events: [i32; 2],
-    name_buffer: *mut u8,
-    name_size: usize,
-    io: *mut u8,
-    io_size: usize,
-}
+const SYSTEM: *const system::SystemHost = &raw const reovim_system_host;
+const BUFFER: *const *mut u8 = (&raw const curbuf).cast();
+const WINDOW: *const *mut u8 = (&raw const curwin).cast();
+const OFFSETS: [usize; 13] = [
+    208, 12480, 0, 10672, 16, 144, 11160, 504, 500, 56, 32, 1848, 0,
+];
+const MICROSOFT: bool = cfg!(windows);
+const EVENTS: [i32; 2] = [5, 4];
+const NAME_BUFFER: *mut u8 = (&raw mut NameBuff).cast();
+const HOST_NAME_SIZE: usize = NAME_SIZE;
+const IO: *mut u8 = (&raw mut IObuff).cast();
+const HOST_IO_SIZE: usize = IO_SIZE;
 use crate::ffi::libc_ext::snprintf;
-unsafe fn values(h: &Host) -> *const ValueHost {
-    unsafe { (*(*h.evaluator).expression).value }
+unsafe fn values() -> *const ValueHost {
+    unsafe { (*vars::retired::reovim_evaluator_host.expression).value }
 }
-unsafe fn option(h: &Host, dict: *const Dict, key: *const u8) -> i64 {
-    unsafe { crate::value::reovim_tv_dict_get_number_def(values(h), dict, key, 0) }
+unsafe fn option(dict: *const Dict, key: *const u8) -> i64 {
+    unsafe { crate::value::reovim_tv_dict_get_number_def(values(), dict, key, 0) }
 }
-unsafe fn live_terminal(h: &Host, channel: *mut u8) -> bool {
+unsafe fn live_terminal(channel: *mut u8) -> bool {
     unsafe {
-        let term = *channel.add(h.offsets[11]).cast::<*mut u8>();
+        let term = *channel.add(OFFSETS[11]).cast::<*mut u8>();
         !term.is_null() && funcs_retired::native::terminal_buf(term) != 0
     }
 }
 /// # Safety
 /// Native channel services take argv/environment/callback ownership and can reenter buffer state.
-pub unsafe extern "C" fn reovim_job_start(host: *const Host, args: *mut Value, result: *mut Value) {
+pub unsafe extern "C" fn reovim_job_start(args: *mut Value, result: *mut Value) {
     unsafe {
-        let h = &*host;
-        let v = values(h);
+        let v = values();
         (*result).kind = NUMBER;
         (*result).data.number = 0;
-        if (*h.evaluator).secure() {
+        if vars::retired::reovim_evaluator_host.secure() {
             return;
         }
         let mut command = ptr::null();
         let mut executable = true;
-        let argv = system::reovim_system_argv(h.system, args, &mut command, &mut executable);
+        let argv = system::reovim_system_argv(SYSTEM, args, &mut command, &mut executable);
         if argv.is_null() {
             (*result).data.number = if executable { 0 } else { -1 };
             return;
@@ -76,12 +74,12 @@ pub unsafe extern "C" fn reovim_job_start(host: *const Host, args: *mut Value, r
         let mut environment = ptr::null_mut();
         if (*args.add(1)).kind == DICT {
             options = (*args.add(1)).data.dict;
-            detach = option(h, options, c"detach".as_ptr().cast()) != 0;
-            rpc = option(h, options, c"rpc".as_ptr().cast()) != 0;
-            term = option(h, options, c"term".as_ptr().cast()) != 0;
-            pty = term || option(h, options, c"pty".as_ptr().cast()) != 0;
-            clear = option(h, options, c"clear_env".as_ptr().cast()) != 0;
-            overlapped = option(h, options, c"overlapped".as_ptr().cast()) != 0;
+            detach = option(options, c"detach".as_ptr().cast()) != 0;
+            rpc = option(options, c"rpc".as_ptr().cast()) != 0;
+            term = option(options, c"term".as_ptr().cast()) != 0;
+            pty = term || option(options, c"pty".as_ptr().cast()) != 0;
+            clear = option(options, c"clear_env".as_ptr().cast()) != 0;
+            overlapped = option(options, c"overlapped".as_ptr().cast()) != 0;
             let input =
                 funcs_retired::native::tv_dict_get_string(options, c"stdin".as_ptr().cast(), false);
             if !input.is_null() {
@@ -98,7 +96,7 @@ pub unsafe extern "C" fn reovim_job_start(host: *const Host, args: *mut Value, r
                 Some(c"'term' must be Boolean")
             } else if pty && rpc {
                 Some(c"job cannot have both 'pty' and 'rpc' options set")
-            } else if h.microsoft && pty && overlapped {
+            } else if MICROSOFT && pty && overlapped {
                 Some(c"job cannot have both 'pty' and 'overlapped' options set")
             } else {
                 None
@@ -129,7 +127,7 @@ pub unsafe extern "C" fn reovim_job_start(host: *const Host, args: *mut Value, r
                 return;
             }
             if !system::reovim_system_job_callbacks(
-                h.system,
+                SYSTEM,
                 options,
                 &mut stdout,
                 &mut stderr,
@@ -139,8 +137,8 @@ pub unsafe extern "C" fn reovim_job_start(host: *const Host, args: *mut Value, r
                 return;
             }
         }
-        let mut width = option(h, options, c"width".as_ptr().cast()) as u16;
-        let mut height = option(h, options, c"height".as_ptr().cast()) as u16;
+        let mut width = option(options, c"width".as_ptr().cast()) as u16;
+        let mut height = option(options, c"height".as_ptr().cast()) as u16;
         let mut term_name: *const u8 = ptr::null();
         if term {
             if funcs_retired::native::text_locked() {
@@ -148,23 +146,23 @@ pub unsafe extern "C" fn reovim_job_start(host: *const Host, args: *mut Value, r
                 funcs_retired::native::shell_free_argv(argv);
                 return;
             }
-            if *(*h.buffer).add(h.offsets[0]).cast::<i32>() != 0 {
+            if *(*BUFFER).add(OFFSETS[0]).cast::<i32>() != 0 {
                 job_start_funcs_retired::reovim_job_diagnostic(2, ptr::null(), 0);
                 funcs_retired::native::shell_free_argv(argv);
                 return;
             }
-            let current_terminal = *(*h.buffer).add(h.offsets[1]).cast::<*mut u8>();
+            let current_terminal = *(*BUFFER).add(OFFSETS[1]).cast::<*mut u8>();
             if !current_terminal.is_null() {
                 if funcs_retired::native::terminal_running(current_terminal) {
                     job_start_funcs_retired::reovim_job_diagnostic(
                         3,
                         ptr::null(),
-                        *(*h.buffer).add(h.offsets[2]).cast::<i32>(),
+                        *(*BUFFER).add(OFFSETS[2]).cast::<i32>(),
                     );
                     funcs_retired::native::shell_free_argv(argv);
                     return;
                 }
-                funcs_retired::native::buf_close_terminal(*h.buffer);
+                funcs_retired::native::buf_close_terminal(*BUFFER);
             }
             job_start_funcs_retired::reovim_job_assert(!rpc);
             term_name = c"xterm-256color".as_ptr().cast();
@@ -175,12 +173,12 @@ pub unsafe extern "C" fn reovim_job_start(host: *const Host, args: *mut Value, r
             detach = false;
             stdin = 0;
             if width == 0 {
-                width = (*(*h.window).add(h.offsets[7]).cast::<i32>())
-                    .wrapping_sub(funcs_retired::native::win_col_off(*h.window))
+                width = (*(*WINDOW).add(OFFSETS[7]).cast::<i32>())
+                    .wrapping_sub(funcs_retired::native::win_col_off(*WINDOW))
                     .max(0) as u16;
             }
             if height == 0 {
-                height = *(*h.window).add(h.offsets[8]).cast::<i32>() as u16;
+                height = *(*WINDOW).add(OFFSETS[8]).cast::<i32>() as u16;
             }
         }
         if pty {
@@ -195,14 +193,7 @@ pub unsafe extern "C" fn reovim_job_start(host: *const Host, args: *mut Value, r
                 term_name = c"ansi".as_ptr().cast();
             }
         }
-        let env = job_environment::reovim_job_environment(
-            h.environment,
-            environment,
-            clear,
-            pty,
-            true,
-            term_name,
-        );
+        let env = job_environment::reovim_job_environment(environment, clear, pty, true, term_name);
         let channel = funcs_retired::native::reovim_channel_job_start_native(
             argv,
             ptr::null(),
@@ -230,94 +221,76 @@ pub unsafe extern "C" fn reovim_job_start(host: *const Host, args: *mut Value, r
         if (*result).data.number <= 0 {
             return;
         }
-        let pid = *channel.add(h.offsets[9]).cast::<i32>();
-        let buffer = *h.buffer;
-        *buffer.add(h.offsets[3]).cast::<i32>() = 0;
-        if (*buffer.add(h.offsets[4]).cast::<*mut u8>()).is_null()
+        let pid = *channel.add(OFFSETS[9]).cast::<i32>();
+        let buffer = *BUFFER;
+        *buffer.add(OFFSETS[3]).cast::<i32>() = 0;
+        if (*buffer.add(OFFSETS[4]).cast::<*mut u8>()).is_null()
             && funcs_retired::native::ml_open(buffer) == 0
         {
-            funcs_retired::native::proc_stop(channel.add(h.offsets[10]).cast());
+            funcs_retired::native::proc_stop(channel.add(OFFSETS[10]).cast());
             funcs_retired::native::reovim_channel_decref_native(channel);
             return;
         }
         funcs_retired::native::reovim_channel_incref_native(channel);
         funcs_retired::native::reovim_channel_terminal_alloc_native(buffer, channel);
-        job_start_funcs_retired::reovim_job_autocmd(h.events[0], buffer);
+        job_start_funcs_retired::reovim_job_autocmd(EVENTS[0], buffer);
         'terminal: {
-            if !live_terminal(h, channel) {
+            if !live_terminal(channel) {
                 break 'terminal;
             }
-            funcs_retired::native::vim_FullName(cwd, h.name_buffer, h.name_size, false);
-            let len = job_start_funcs_retired::reovim_job_home(h.name_buffer, h.io, h.io_size);
-            if len > 1 && matches!(*h.io.add(len.wrapping_sub(1)), b'\\' | b'/') {
-                *h.io.add(len.wrapping_sub(1)) = 0;
+            funcs_retired::native::vim_FullName(cwd, NAME_BUFFER, HOST_NAME_SIZE, false);
+            let len = job_start_funcs_retired::reovim_job_home(NAME_BUFFER, IO, HOST_IO_SIZE);
+            if len > 1 && matches!(*IO.add(len.wrapping_sub(1)), b'\\' | b'/') {
+                *IO.add(len.wrapping_sub(1)) = 0;
             }
-            if len == 1 && *h.io == b'/' {
-                *h.io.add(1) = b'.';
-                *h.io.add(2) = 0;
+            if len == 1 && *IO == b'/' {
+                *IO.add(1) = b'.';
+                *IO.add(2) = 0;
             }
             snprintf(
-                h.name_buffer,
-                h.name_size,
+                NAME_BUFFER,
+                HOST_NAME_SIZE,
                 c"term://%s//%d:%s".as_ptr().cast(),
-                h.io,
+                IO,
                 pid,
                 command,
             );
-            funcs_retired::native::setfname(buffer, h.name_buffer, ptr::null_mut(), true);
-            job_start_funcs_retired::reovim_job_autocmd(h.events[1], buffer);
-            if !live_terminal(h, channel) {
+            funcs_retired::native::setfname(buffer, NAME_BUFFER, ptr::null_mut(), true);
+            job_start_funcs_retired::reovim_job_autocmd(EVENTS[1], buffer);
+            if !live_terminal(channel) {
                 break 'terminal;
             }
             let mut error = ApiError {
                 kind: -1,
                 message: ptr::null_mut(),
             };
-            *buffer.add(h.offsets[5]).cast::<i32>() =
-                (*buffer.add(h.offsets[5]).cast::<i32>()).wrapping_add(1);
+            *buffer.add(OFFSETS[5]).cast::<i32>() =
+                (*buffer.add(OFFSETS[5]).cast::<i32>()).wrapping_add(1);
             funcs_retired::native::reovim_api_indirect_reovim_job_set_variable(
-                *buffer.add(h.offsets[6]).cast::<*mut Dict>(),
+                *buffer.add(OFFSETS[6]).cast::<*mut Dict>(),
                 c"terminal_job_id".as_ptr().cast(),
-                *channel.add(h.offsets[12]).cast::<u64>() as i64,
+                *channel.add(OFFSETS[12]).cast::<u64>() as i64,
                 &mut error,
             );
             funcs_retired::native::reovim_api_api_clear_error_native(&mut error);
             funcs_retired::native::reovim_api_indirect_reovim_job_set_variable(
-                *buffer.add(h.offsets[6]).cast::<*mut Dict>(),
+                *buffer.add(OFFSETS[6]).cast::<*mut Dict>(),
                 c"terminal_job_pid".as_ptr().cast(),
                 i64::from(pid),
                 &mut error,
             );
             funcs_retired::native::reovim_api_api_clear_error_native(&mut error);
-            *buffer.add(h.offsets[5]).cast::<i32>() =
-                (*buffer.add(h.offsets[5]).cast::<i32>()).wrapping_sub(1);
-            if !live_terminal(h, channel) {
+            *buffer.add(OFFSETS[5]).cast::<i32>() =
+                (*buffer.add(OFFSETS[5]).cast::<i32>()).wrapping_sub(1);
+            if !live_terminal(channel) {
                 break 'terminal;
             }
-            funcs_retired::native::terminal_open(channel.add(h.offsets[11]).cast(), buffer);
+            funcs_retired::native::terminal_open(channel.add(OFFSETS[11]).cast(), buffer);
         }
         funcs_retired::native::reovim_channel_create_event_native(channel, ptr::null());
         funcs_retired::native::reovim_channel_decref_native(channel);
     }
 }
-
-crate::foundations::layout!(
-    reovim_final_layout_22,
-    Host {
-        evaluator,
-        system,
-        environment,
-        buffer,
-        window,
-        offsets,
-        microsoft,
-        events,
-        name_buffer,
-        name_size,
-        io,
-        io_size
-    }
-);
 
 #[path = "job_start_funcs_retired.rs"]
 pub(crate) mod job_start_funcs_retired;
