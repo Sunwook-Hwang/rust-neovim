@@ -19,12 +19,12 @@ macro_rules! control {
 control!(reovim_check_lnums,(current:bool)->(),h,{super::frame::reovim_check_lnums_both(current,false,h)});
 control!(reovim_check_lnums_nested,(current:bool)->(),h,{super::frame::reovim_check_lnums_both(current,true,h)});
 control!(reovim_curwin_init,()->(),h,{super::frame::reovim_win_init_empty(*h.current_win,h)});
-control!(reovim_frames_locked,()->bool,h,{*(h.frame_lock)()!=0});
+control!(reovim_frames_locked,()->bool,h,{let _=h;*retired::reovim_window_frame_lock()!=0});
 
-pub(crate) unsafe fn frames_locked(h: &WindowHost) -> bool {
-    unsafe { *(h.frame_lock)() != 0 }
+pub(crate) unsafe fn frames_locked(_h: &WindowHost) -> bool {
+    unsafe { *retired::reovim_window_frame_lock() != 0 }
 }
-control!(reovim_get_last_winid,()->i32,h,{*(h.last_win_id)()});
+control!(reovim_get_last_winid,()->i32,h,{let _=h;*retired::reovim_window_last_win_id()});
 control!(reovim_window_int_cmp,(a:*const i32,b:*const i32)->i32,h,{let _=h;match (*a).cmp(&*b) {core::cmp::Ordering::Less=>-1,core::cmp::Ordering::Equal=>0,core::cmp::Ordering::Greater=>1}});
 control!(reovim_last_window,(window:*mut c_void)->bool,h,{last_window(h,window)});
 pub(crate) unsafe fn last_window(h: &WindowHost, window: *mut c_void) -> bool {
@@ -58,7 +58,7 @@ control!(reovim_only_one_window,()->bool,h,{
  let mut count=0;let mut w=*h.first_win;
  while !w.is_null(){
   let b=load::<*mut c_void>(w,h.win_buffer);
-  if !b.is_null()&&(!(((h.help_buffer)(b)&&!(h.help_buffer)(*h.current_buf))||load::<bool>(w,h.win_floating)||load::<i32>(w,h.win_preview)!=0)||w==*h.current_win)&&!(h.aucmd)(w){count+=1;}
+  if !b.is_null()&&(!((eval_retired::reovim_window_help_buffer(b)&&!eval_retired::reovim_window_help_buffer(*h.current_buf))||load::<bool>(w,h.win_floating)||load::<i32>(w,h.win_preview)!=0)||w==*h.current_win)&&!(h.aucmd)(w){count+=1;}
   w=load(w,h.win_next);
  }
  count<=1
@@ -91,8 +91,8 @@ control!(reovim_win_valid,(window:*mut c_void)->bool,h,{valid_window(h,window)})
 pub(crate) unsafe fn valid_window(h: &WindowHost, window: *mut c_void) -> bool {
     unsafe { tabpage_win_valid(h, *h.current_tab, window) }
 }
-control!(reovim_window_layout_lock,()->(),h,{*(h.split_lock)()+=1;*(h.close_lock)()+=1;});
-control!(reovim_window_layout_unlock,()->(),h,{*(h.split_lock)()-=1;*(h.close_lock)()-=1;});
+control!(reovim_window_layout_lock,()->(),h,{let _=h;*retired::reovim_window_split_lock()+=1;*retired::reovim_window_close_lock()+=1;});
+control!(reovim_window_layout_unlock,()->(),h,{let _=h;*retired::reovim_window_split_lock()-=1;*retired::reovim_window_close_lock()-=1;});
 unsafe fn log_frame(control: &ControlHost, frame: *mut c_void) {
     unsafe {
         let Some(trace) = control.trace else {

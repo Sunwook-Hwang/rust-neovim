@@ -117,7 +117,7 @@ pub(super) unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mu
         let mut original: BufferReference = mem::zeroed();
         (retired::reovim_autocmd_context_host.set_reference)(&mut original, b);
         options::reovim_buf_copy_options(b, FLAGS[2], &raw const retired::reovim_option_host);
-        if (w.open_memline)(b) == 1 {
+        if crate::value::window::eval_retired::reovim_buffer_open_memline(b) == 1 {
             *field::<i32>(b, w.buffer_locked) += 1;
             let mut saved = mem::MaybeUninit::<AutoCommandSave>::uninit();
             context::reovim_autocmd_prepare(saved.as_mut_ptr(), b, ctx);

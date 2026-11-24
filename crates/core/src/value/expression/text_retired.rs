@@ -92,7 +92,7 @@ static TYPE_NAMES: [TypeNamePtr; 14] = [
 
 unsafe fn option_string(opt_idx: i32) -> *const u8 {
     unsafe {
-        let opt = (reovim_option_host.option)(opt_idx);
+        let opt = crate::options::retired::get_option(opt_idx);
         let varp = *(opt
             .cast::<u8>()
             .add(reovim_option_host.option_var)

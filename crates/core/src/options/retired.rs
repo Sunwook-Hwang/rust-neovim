@@ -149,7 +149,6 @@ unsafe extern "C" {
     static mut p_sm: u8;
     static mut p_so: i64;
     static p_sps: *mut u8;
-    static mut p_ssop: *mut u8;
     static mut p_sta: i32;
     static mut p_syn: u8;
     static p_tags: *mut u8;
@@ -224,52 +223,69 @@ unsafe extern "C" {
     static mut wim_flags: u8;
     static mut wop_flags: u32;
     static mut exestack: crate::garray::GArray;
-    fn aborting() -> bool;
-    fn backslash_halve_save(a0: *const u8) -> *mut u8;
-    fn call_func_retlist(a0: *const u8, a1: i32, a2: *mut crate::value::Value) -> *mut c_void;
-    fn call_func_retstr(a0: *const u8, a1: i32, a2: *mut crate::value::Value) -> *mut c_void;
-    fn check_ei(a0: *mut u8) -> i32;
-    fn cleanup_help_tags(a0: i32, a1: *mut *mut u8);
-    fn csh_like_shell() -> i32;
-    fn diff_buf_adjust(a0: *mut c_void);
-    fn diffanchors_changed(a0: bool) -> i32;
+    pub(crate) fn aborting() -> bool;
+    pub(crate) fn backslash_halve_save(a0: *const u8) -> *mut u8;
+    pub(crate) fn call_func_retlist(
+        a0: *const u8,
+        a1: i32,
+        a2: *mut crate::value::Value,
+    ) -> *mut c_void;
+    pub(crate) fn call_func_retstr(
+        a0: *const u8,
+        a1: i32,
+        a2: *mut crate::value::Value,
+    ) -> *mut c_void;
+    pub(crate) fn check_ei(a0: *mut u8) -> i32;
+    pub(crate) fn cleanup_help_tags(a0: i32, a1: *mut *mut u8);
+    pub(crate) fn csh_like_shell() -> i32;
+    pub(crate) fn diff_buf_adjust(a0: *mut c_void);
+    pub(crate) fn diffanchors_changed(a0: bool) -> i32;
     fn diffopt_changed() -> i32;
-    fn do_filetype_autocmd(a0: *mut c_void, a1: bool) -> bool;
+    pub(crate) fn do_filetype_autocmd(a0: *mut c_void, a1: bool) -> bool;
     fn eval_expr(arg: *mut u8, eap: *mut c_void) -> *mut crate::value::Value;
     fn eval_has_provider(name: *const u8, fast: bool) -> bool;
-    fn excmd_get_argt(a0: i32) -> u32;
-    fn excmd_get_cmdidx(a0: *const u8, a1: usize) -> i32;
-    fn execute_cmd(a0: *mut c_void, a1: *mut c_void, a2: bool) -> i32;
-    fn expand_argopt(
+    pub(crate) fn excmd_get_argt(a0: i32) -> u32;
+    pub(crate) fn excmd_get_cmdidx(a0: *const u8, a1: usize) -> i32;
+    pub(crate) fn execute_cmd(a0: *mut c_void, a1: *mut c_void, a2: bool) -> i32;
+    pub(crate) fn expand_argopt(
         a0: *mut u8,
         a1: *mut c_void,
         a2: *mut crate::regex::Match,
         a3: *mut *mut *mut u8,
         a4: *mut i32,
     ) -> i32;
-    fn expand_env_save_opt(a0: *mut u8, a1: bool) -> *mut u8;
-    fn expand_findfunc(a0: *mut u8, a1: *mut *mut *mut u8, a2: *mut i32) -> i32;
-    fn expand_runtime_cmd(a0: *mut u8, a1: *mut i32, a2: *mut *mut *mut u8) -> i32;
-    fn expand_tags(a0: bool, a1: *mut u8, a2: *mut i32, a3: *mut *mut *mut u8) -> i32;
-    fn expand_wildcards_eval(a0: *mut *mut u8, a1: *mut i32, a2: *mut *mut *mut u8, a3: i32)
-    -> i32;
-    fn ExpandPackAddDir(a0: *mut u8, a1: *mut i32, a2: *mut *mut *mut u8) -> i32;
-    fn ExpandRTDir(
+    pub(crate) fn expand_env_save_opt(a0: *mut u8, a1: bool) -> *mut u8;
+    pub(crate) fn expand_findfunc(a0: *mut u8, a1: *mut *mut *mut u8, a2: *mut i32) -> i32;
+    pub(crate) fn expand_runtime_cmd(a0: *mut u8, a1: *mut i32, a2: *mut *mut *mut u8) -> i32;
+    pub(crate) fn expand_tags(a0: bool, a1: *mut u8, a2: *mut i32, a3: *mut *mut *mut u8) -> i32;
+    pub(crate) fn expand_wildcards_eval(
+        a0: *mut *mut u8,
+        a1: *mut i32,
+        a2: *mut *mut *mut u8,
+        a3: i32,
+    ) -> i32;
+    pub(crate) fn ExpandPackAddDir(a0: *mut u8, a1: *mut i32, a2: *mut *mut *mut u8) -> i32;
+    pub(crate) fn ExpandRTDir(
         a0: *mut u8,
         a1: i32,
         a2: *mut i32,
         a3: *mut *mut *mut u8,
         a4: *mut *mut u8,
     ) -> i32;
-    fn find_help_tags(a0: *const u8, a1: *mut i32, a2: *mut *mut *mut u8, a3: bool) -> i32;
-    fn find_option_len(a0: *const u8, a1: usize) -> i32;
-    fn get_echo_hl_id() -> i32;
-    fn get_option(a0: i32) -> *mut c_void;
-    fn get_shada_parameter(a0: i32) -> i32;
-    fn last_search_pattern() -> *mut u8;
-    fn last_search_pattern_len() -> usize;
-    fn last_set_msg(a0: OptionContext);
-    fn match_user(a0: *mut u8) -> i32;
+    pub(crate) fn find_help_tags(
+        a0: *const u8,
+        a1: *mut i32,
+        a2: *mut *mut *mut u8,
+        a3: bool,
+    ) -> i32;
+    pub(crate) fn find_option_len(a0: *const u8, a1: usize) -> i32;
+    pub(crate) fn get_echo_hl_id() -> i32;
+    pub(crate) fn get_option(a0: i32) -> *mut c_void;
+    pub(crate) fn get_shada_parameter(a0: i32) -> i32;
+    pub(crate) fn last_search_pattern() -> *mut u8;
+    pub(crate) fn last_search_pattern_len() -> usize;
+    pub(crate) fn last_set_msg(a0: OptionContext);
+    pub(crate) fn match_user(a0: *mut u8) -> i32;
     fn nlua_exec(
         text: ApiString,
         chunkname: *const u8,
@@ -278,31 +294,31 @@ unsafe extern "C" {
         arena: *mut c_void,
         error: *mut ApiError,
     ) -> ApiObject;
-    fn on_scrollback_option_changed(a0: *mut c_void);
-    fn ptr2cells(a0: *const u8) -> i32;
-    fn pum_display(a0: *mut PopupItem, a1: i32, a2: i32, a3: bool, a4: i32);
-    fn pum_redraw();
-    fn rem_backslash(a0: *const u8) -> bool;
-    fn reovim_buffer_option_callback(a0: i32, a1: *mut c_void);
-    fn reovim_buffer_option_operations(a0: *mut usize) -> *const BufferOptionOperation;
-    fn reovim_dependent_option_fields(a0: i32) -> *const DependentOptionField;
-    fn reovim_dependent_option_indices(a0: i32) -> *mut i32;
-    fn reovim_option_completion_state() -> *const OptionCompletionState;
-    fn reovim_option_terminal_name(a0: i32) -> *mut *mut u8;
-    fn reovim_paste_strings(a0: i32) -> *mut *mut u8;
+    pub(crate) fn on_scrollback_option_changed(a0: *mut c_void);
+    pub(crate) fn ptr2cells(a0: *const u8) -> i32;
+    pub(crate) fn pum_display(a0: *mut PopupItem, a1: i32, a2: i32, a3: bool, a4: i32);
+    pub(crate) fn pum_redraw();
+    pub(crate) fn rem_backslash(a0: *const u8) -> bool;
+    pub(crate) fn reovim_buffer_option_callback(a0: i32, a1: *mut c_void);
+    pub(crate) fn reovim_buffer_option_operations(a0: *mut usize) -> *const BufferOptionOperation;
+    pub(crate) fn reovim_dependent_option_fields(a0: i32) -> *const DependentOptionField;
+    pub(crate) fn reovim_dependent_option_indices(a0: i32) -> *mut i32;
+    pub(crate) fn reovim_option_completion_state() -> *const OptionCompletionState;
+    pub(crate) fn reovim_option_terminal_name(a0: i32) -> *mut *mut u8;
+    pub(crate) fn reovim_paste_strings(a0: i32) -> *mut *mut u8;
     fn reovim_spell_compile_cap_direct(a0: *mut c_void) -> *const u8;
-    fn sb_text_start_cmdline();
-    fn set_context_for_expression(a0: *mut c_void, a1: *const u8, a2: i32);
-    fn set_context_in_autocmd(a0: *mut c_void, a1: *mut u8, a2: bool) -> *mut u8;
-    fn set_context_in_runtime_cmd(a0: *mut c_void, a1: *const u8);
-    fn skip_cmd_arg(a0: *mut u8, a1: bool) -> *mut u8;
+    pub(crate) fn sb_text_start_cmdline();
+    pub(crate) fn set_context_for_expression(a0: *mut c_void, a1: *const u8, a2: i32);
+    pub(crate) fn set_context_in_autocmd(a0: *mut c_void, a1: *mut u8, a2: bool) -> *mut u8;
+    pub(crate) fn set_context_in_runtime_cmd(a0: *mut c_void, a1: *const u8);
+    pub(crate) fn skip_cmd_arg(a0: *mut u8, a1: bool) -> *mut u8;
     fn source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32;
-    fn terminal_notify_theme(a0: *mut c_void, a1: bool);
-    fn transchar(a0: i32) -> *mut u8;
-    fn u_undo_and_forget(a0: i32, a1: bool) -> bool;
-    fn ui_call_cmdline_block_append(a0: crate::decoration::ApiArray);
-    fn ui_call_cmdline_block_show(a0: crate::decoration::ApiArray);
-    fn ui_call_cmdline_show(
+    pub(crate) fn terminal_notify_theme(a0: *mut c_void, a1: bool);
+    pub(crate) fn transchar(a0: i32) -> *mut u8;
+    pub(crate) fn u_undo_and_forget(a0: i32, a1: bool) -> bool;
+    pub(crate) fn ui_call_cmdline_block_append(a0: crate::decoration::ApiArray);
+    pub(crate) fn ui_call_cmdline_block_show(a0: crate::decoration::ApiArray);
+    pub(crate) fn ui_call_cmdline_show(
         a0: crate::decoration::ApiArray,
         a1: i64,
         a2: crate::decoration::ApiString,
@@ -311,22 +327,22 @@ unsafe extern "C" {
         a5: i64,
         a6: i64,
     );
-    fn undo_cmdmod(a0: *mut c_void);
-    fn utf8proc_grapheme_break_stateful(a0: i32, a1: i32, a2: *mut i32) -> bool;
-    fn vim_getenv(a0: *const u8) -> *mut u8;
-    fn vim_isprintc(a0: i32) -> bool;
-    fn vim_iswordc(a0: i32) -> bool;
-    fn vim_strsize(a0: *const u8) -> i32;
-    fn vim_unsetenv_ext(a0: *const u8);
-    fn viml_parser_destroy(a0: *mut c_void);
-    fn viml_pexpr_free_ast(a0: crate::completion::CommandExprAst);
-    fn viml_pexpr_parse(a0: *mut c_void, a1: i32) -> crate::completion::CommandExprAst;
-    fn xmalloc(a0: usize) -> *mut u8;
+    pub(crate) fn undo_cmdmod(a0: *mut c_void);
+    pub(crate) fn utf8proc_grapheme_break_stateful(a0: i32, a1: i32, a2: *mut i32) -> bool;
+    pub(crate) fn vim_getenv(a0: *const u8) -> *mut u8;
+    pub(crate) fn vim_isprintc(a0: i32) -> bool;
+    pub(crate) fn vim_iswordc(a0: i32) -> bool;
+    pub(crate) fn vim_strsize(a0: *const u8) -> i32;
+    pub(crate) fn vim_unsetenv_ext(a0: *const u8);
+    pub(crate) fn viml_parser_destroy(a0: *mut c_void);
+    pub(crate) fn viml_pexpr_free_ast(a0: crate::completion::CommandExprAst);
+    pub(crate) fn viml_pexpr_parse(a0: *mut c_void, a1: i32) -> crate::completion::CommandExprAst;
+    pub(crate) fn xmalloc(a0: usize) -> *mut u8;
 }
 
 // `path.c`'s retired entry point is declared `C-unwind` by the other Rust users.
 unsafe extern "C-unwind" {
-    fn expand_wildcards(
+    pub(crate) fn expand_wildcards(
         num_pat: i32,
         pat: *mut *mut u8,
         num_file: *mut i32,
@@ -334,9 +350,6 @@ unsafe extern "C-unwind" {
         flags: i32,
     ) -> i32;
 }
-type ExpandWildcards =
-    unsafe extern "C" fn(i32, *mut *mut u8, *mut i32, *mut *mut *mut u8, i32) -> i32;
-
 fn option_host() -> *const OptionHost {
     &raw const REOVIM_OPTION_HOST.0
 }
@@ -1492,7 +1505,7 @@ static E_WRONG_NUMBER_OF_CHARACTERS_FOR_FIELD_STR: &CStr =
 
 /// `*(WinConfig *)config = WIN_CONFIG_INIT;`: zero except `bufpos.lnum = -1`, `focusable`,
 /// `mouse`, `zindex = kZIndexFloatDefault` and `_cmdline_offset = INT_MAX`.
-unsafe extern "C" fn init_window_config(config: *mut c_void) {
+pub(crate) unsafe extern "C" fn init_window_config(config: *mut c_void) {
     unsafe {
         let base = config.cast::<u8>();
         ptr::write_bytes(base, 0, 480);
@@ -1504,7 +1517,7 @@ unsafe extern "C" fn init_window_config(config: *mut c_void) {
     }
 }
 /// `expand_env_esc(source, out, (int)capacity, escape, one, (char *)start)`
-unsafe extern "C" fn expand_environment(
+pub(crate) unsafe extern "C" fn expand_environment(
     source: *const u8,
     out: *mut u8,
     capacity: usize,
@@ -1524,12 +1537,12 @@ unsafe extern "C" fn expand_environment(
     }
 }
 /// `_(text)`: the build has no libintl, so `_()` is the identity.
-unsafe extern "C" fn translate(text: *const u8) -> *const u8 {
+pub(crate) unsafe extern "C" fn translate(text: *const u8) -> *const u8 {
     text
 }
 /// `SOURCING_LNUM`: `es_lnum` (offset 0 of the 32-byte `estack_T`) of the top
 /// `exestack` entry.
-unsafe extern "C" fn sourcing_line() -> i32 {
+pub(crate) unsafe extern "C" fn sourcing_line() -> i32 {
     unsafe {
         exestack
             .data
@@ -1539,60 +1552,60 @@ unsafe extern "C" fn sourcing_line() -> i32 {
     }
 }
 /// `source_runtime_vim_lua(name, DIP_ALL)`
-unsafe extern "C" fn source_runtime(name: *mut u8) {
+pub(crate) unsafe extern "C" fn source_runtime(name: *mut u8) {
     unsafe {
         source_runtime_vim_lua(name, 1);
     }
 }
 /// `emsg(_(message))`
-unsafe extern "C" fn error_message(message: *const u8) {
+pub(crate) unsafe extern "C" fn error_message(message: *const u8) {
     unsafe {
         crate::message::emsg(message);
     }
 }
 /// `eval_expr(expression, NULL)`
-unsafe extern "C" fn eval_expression(expression: *mut u8) -> *mut crate::value::Value {
+pub(crate) unsafe extern "C" fn eval_expression(expression: *mut u8) -> *mut crate::value::Value {
     unsafe { eval_expr(expression, ptr::null_mut()) }
 }
 /// `vim_beep(kOptBoFlagWildmode)`
-unsafe extern "C" fn completion_beep() {
+pub(crate) unsafe extern "C" fn completion_beep() {
     unsafe { crate::ui::retired::vim_beep(524288) }
 }
 /// `vim_beep(kOptBoFlagError)`
-unsafe extern "C" fn cmdline_error_beep() {
+pub(crate) unsafe extern "C" fn cmdline_error_beep() {
     unsafe { crate::ui::retired::vim_beep(64) }
 }
 /// `ui_has(kUICmdline)`
-unsafe extern "C" fn cmdline_external_ui() -> bool {
+pub(crate) unsafe extern "C" fn cmdline_external_ui() -> bool {
     unsafe { crate::ui::retired::ui_has(0) }
 }
 /// `ui_has(kUIWildmenu)`
-unsafe extern "C" fn completion_external_wildmenu() -> bool {
+pub(crate) unsafe extern "C" fn completion_external_wildmenu() -> bool {
     unsafe { crate::ui::retired::ui_has(3) }
 }
 /// `ui_call_cmdline_pos(position, level)`
-unsafe extern "C" fn cmdline_ui_position(position: i32, level: i32) {
+pub(crate) unsafe extern "C" fn cmdline_ui_position(position: i32, level: i32) {
     unsafe { crate::ui::retired::ui_call_cmdline_pos(i64::from(position), i64::from(level)) }
 }
 /// `semsg(_(e_nomatch2), pattern)`
-unsafe extern "C" fn completion_no_match(pattern: *const u8) {
+pub(crate) unsafe extern "C" fn completion_no_match(pattern: *const u8) {
     unsafe {
         semsg_fmt(c"E480: No match: %s".as_ptr().cast(), &[Str(pattern)]);
     }
 }
 /// `semsg(_(e_invarg2), type)`
-unsafe extern "C" fn completion_type_error(kind: *const u8) {
+pub(crate) unsafe extern "C" fn completion_type_error(kind: *const u8) {
     unsafe {
         semsg_fmt(c"E475: Invalid argument: %s".as_ptr().cast(), &[Str(kind)]);
     }
 }
 /// `eval_has_provider("clipboard", false)`
-unsafe extern "C" fn cmdline_clipboard_provider() -> bool {
+pub(crate) unsafe extern "C" fn cmdline_clipboard_provider() -> bool {
     unsafe { eval_has_provider(c"clipboard".as_ptr().cast(), false) }
 }
 /// `viml_parser_init(state, parser_simple_get_line, cookie, colors)` (an inline wrapper of
 /// `reovim_viml_init`).
-unsafe extern "C" fn cmdline_expression_parser_init(
+pub(crate) unsafe extern "C" fn cmdline_expression_parser_init(
     state: *mut c_void,
     cookie: *mut c_void,
     colors: *mut c_void,
@@ -1608,7 +1621,7 @@ unsafe extern "C" fn cmdline_expression_parser_init(
 }
 /// `NLUA_EXEC_STATIC("return vim.health._complete()", ...)` for kind 0, otherwise
 /// `require'vim._core.ex_cmd'.lsp_complete(line)`; `kRetObject`, no arena.
-unsafe extern "C" fn completion_lua_names(
+pub(crate) unsafe extern "C" fn completion_lua_names(
     kind: i32,
     line: *const u8,
     error: *mut ApiError,
@@ -1652,7 +1665,7 @@ unsafe extern "C" fn completion_lua_names(
     unsafe { nlua_exec(text, ptr::null(), arguments, 0, ptr::null_mut(), error) }
 }
 /// The `g:Nvim_color_cmdline` callback errors (`smsg(HLF_E, ...)`).
-unsafe extern "C" fn cmdline_color_error(
+pub(crate) unsafe extern "C" fn cmdline_color_error(
     kind: i32,
     index: i32,
     start: i64,
@@ -1778,7 +1791,10 @@ unsafe extern "C" fn did_set_str_generic(args: *mut OptionSet) -> *const u8 {
     unsafe { super::reovim_did_set_str_generic(args, option_host()) }
 }
 /// `static char *expand_set_opt_callback(expand_T *xp, int idx)`
-unsafe extern "C" fn expand_set_opt_callback(context: *mut c_void, index: i32) -> *mut u8 {
+pub(crate) unsafe extern "C" fn expand_set_opt_callback(
+    context: *mut c_void,
+    index: i32,
+) -> *mut u8 {
     unsafe { super::reovim_expand_set_opt_callback(context, index, option_host()) }
 }
 /// `const char *did_set_ambiwidth(optset_T *args)`
@@ -2305,12 +2321,12 @@ unsafe extern "C" fn set_chars_option(
 }
 /// `char *get_fillchars_name(expand_T *xp, int idx)`
 #[unsafe(no_mangle)]
-unsafe extern "C" fn get_fillchars_name(context: *mut c_void, index: i32) -> *mut u8 {
+pub(crate) unsafe extern "C" fn get_fillchars_name(context: *mut c_void, index: i32) -> *mut u8 {
     unsafe { super::strings::reovim_get_fillchars_name(context, index, string_host()) }
 }
 /// `char *get_listchars_name(expand_T *xp, int idx)`
 #[unsafe(no_mangle)]
-unsafe extern "C" fn get_listchars_name(context: *mut c_void, index: i32) -> *mut u8 {
+pub(crate) unsafe extern "C" fn get_listchars_name(context: *mut c_void, index: i32) -> *mut u8 {
     unsafe { super::strings::reovim_get_listchars_name(context, index, string_host()) }
 }
 /// `const char *check_chars_options(void)`
@@ -2346,7 +2362,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     option_flags_var: 40, // offsetof(vimoption_T,flags_var)
     option_values: 80, // offsetof(vimoption_T,values)
     option_values_len: 88, // offsetof(vimoption_T,values_len)
-    option: get_option, // reovim_option_by_index
     string_option_indices: STRING_OPTION_INDICES.as_ptr(),
     string_option_count: 17, // ARRAY_SIZE(reovim_string_option_indices)
     backspace: &raw mut p_bs,
@@ -2376,11 +2391,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     window_nrwidth_lines: 10912, // offsetof(win_T,w_nrwidth_line_count)
     buffer_complete: 10240, // offsetof(buf_T,b_p_cot)
     buffer_complete_flags: 10248, // offsetof(buf_T,b_cot_flags)
-    diffanchors: diffanchors_changed,
-    check_events: check_ei,
-    check_spell_memory: crate::spell::retired::entry_spell_check_msm,
-    check_spell_suggestion: crate::spell::retired::entry_spell_check_sps,
-    pointer_cells: ptr2cells,
     keyword_global: &raw mut p_isk,
     fileformats: (&raw mut p_ffs).cast(),
     showbreak: &raw mut p_sbr,
@@ -2388,7 +2398,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     tagcase: &raw mut p_tc,
     virtualedit: &raw mut p_ve,
     itemalign: &raw mut p_cia,
-    sessionoptions: &raw mut p_ssop,
     backup_flags: &raw mut bkc_flags,
     tag_flags: (&raw const tc_flags).cast_mut(),
     virtual_flags: &raw mut ve_flags,
@@ -2427,7 +2436,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     need_title: (&raw mut need_maketitle).cast(),
     title_syntax: &raw mut stl_syntax,
     indent: (&raw const crate::value::indent::retired::reovim_indent_host).cast(),
-    glyph_from_text: crate::value::mbyte::retired::utfc_ptr2schar,
     option_type: 20, // offsetof(vimoption_T,type)
     option_scopes: 24, // offsetof(vimoption_T,scope_flags)
     buffer_changed: 208, // offsetof(buf_T,b_changed)
@@ -2457,9 +2465,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     window_scrollbind_pos: 4120, // offsetof(win_T,w_scbind_pos)
     window_smoothscroll: 1032, // offsetof(win_T,w_p_sms)
     window_blend: 1192, // offsetof(win_T,w_p_winbl)
-    diff_adjust: diff_buf_adjust, // reovim_option_diff_adjust
-    popup_redraw: pum_redraw,
-    scrollback_changed: on_scrollback_option_changed, // reovim_option_scrollback_changed
     mouse_scroll: &raw mut p_mousescroll,
     shada: &raw mut p_shada,
     listchars: &raw mut p_lcs,
@@ -2474,8 +2479,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     modifiable_error: c"E21: Cannot make changes, 'modifiable' is off".as_ptr().cast(),
     didset_vim: (&raw mut didset_vim).cast_const(),
     didset_runtime: (&raw mut didset_vimruntime).cast_const(),
-    shada_parameter: get_shada_parameter,
-    unset_environment: vim_unsetenv_ext,
     list_char_table: LCS_TAB.0.as_ptr(),
     list_char_table_count: 12, // ARRAY_SIZE(lcs_tab)
     fill_char_table: FCS_TAB.0.as_ptr(),
@@ -2498,9 +2501,7 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     option_default: 112, // offsetof(vimoption_T,def_val)
     name_buffer: &raw mut NameBuff,
     path_capacity: 4096, // MAXPATHL
-    expand_environment,
     keyword_program: &raw mut p_kp,
-    find_option_name: find_option_len,
     modeline_index: 191, // kOptModeline
     autocomplete_index: 6, // kOptAutocomplete
     autoread_index: 10, // kOptAutoread
@@ -2531,7 +2532,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     max_line: 2147483647, // MAXLNUM
     comments_index: 48, // kOptComments
     no_script_id: -6, // SID_NONE
-    terminal_theme: terminal_notify_theme, // reovim_option_terminal_theme
     completion_original: &raw mut set_opt_callback_orig_option,
     completion_getter: &raw mut set_opt_callback_func,
     expand_pattern: 0, // offsetof(expand_T,xp_pattern)
@@ -2547,12 +2547,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     popup_border: &raw mut p_pumborder,
     ruler_width: &raw mut ru_wid,
     statusline_index: 294, // kOptStatusline
-    window_config_size: 480, // sizeof(WinConfig)
-    completion_callback: expand_set_opt_callback,
-    listchars_name: get_listchars_name,
-    fillchars_name: get_fillchars_name,
-    init_window_config,
-    border_parser: (&raw const crate::api::win_config::reovim_api_win_config_host).cast(),
     option_size: 160, // sizeof(vimoption_T)
     option_count: 374, // kOptCount
     local_option_fields: LOCAL_OPTION_FIELDS.as_ptr(),
@@ -2624,22 +2618,12 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     set_value_error: (&raw mut SET_VALUE_ERROR).cast(),
     set_direct_error: (&raw mut SET_DIRECT_ERROR).cast(),
     set_tty_error: (&raw mut SET_TTY_ERROR).cast(),
-    translate,
-    sourcing_line,
-    filetype_autocommands: do_filetype_autocmd, // reovim_option_filetype_autocommands
-    source_runtime,
-    error_message,
     window_copy_fields: WINDOW_OPTION_COPY_FIELDS.as_ptr(),
     window_copy_count: 61, // ARRAY_SIZE(reovim_window_option_copy_fields)
     window_string_fields: WINDOW_OPTION_STRING_FIELDS.as_ptr(),
     window_string_count: 23, // ARRAY_SIZE(reovim_window_option_string_fields)
     window_option_diff_saved: 292, // offsetof(winopt_T,wo_diff_saved)
     quickfix_history: (&raw const p_chi).cast_mut(),
-    environment_value: vim_getenv,
-    full_filename: crate::paths::retired::entry_full_name_save,
-    resize_quickfix: crate::quickfix::retired::qf_resize_stack,
-    resize_location: crate::quickfix::retired::ll_resize_stack, // reovim_option_resize_location
-    eval_expression,
     screen_lines: &raw mut p_lines,
     screen_columns: &raw mut p_columns,
     scroll_jump: (&raw const p_sj).cast_mut(),
@@ -2649,7 +2633,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     status_height: 1, // STATUS_HEIGHT
     updating_screen: &raw const updating_screen,
     option_shortname: 8, // offsetof(vimoption_T,shortname)
-    completion_state: reovim_option_completion_state,
     option_expand_callback: 104, // offsetof(vimoption_T,opt_expand_cb)
     expand_line: 112, // offsetof(expand_T,xp_line)
     escape_characters: (&raw mut escape_chars).cast_const(),
@@ -2657,10 +2640,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     terminal_bidi: &raw const p_tbidi,
     short_message: (&raw mut p_shm).cast_const(),
     short_message_abbreviations: c"rmlw".as_ptr().cast(),
-    escape_remove: rem_backslash,
-    grapheme_break: utf8proc_grapheme_break_stateful,
-    string_allocate: xmalloc, // reovim_option_string_allocate
-    trans_character: transchar,
     expand_context: 8, // offsetof(expand_T,xp_context)
     expand_shell: 76, // offsetof(expand_T,xp_shell)
     wildoption_flags: (&raw mut wop_flags).cast_const(),
@@ -2669,31 +2648,21 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     fuzzy_blocked_count: 25, // sizeof(reovim_fuzzy_blocked_contexts)/sizeof(int)
     completion_contexts: COMPLETION_CONTEXTS.as_ptr(),
     completion_commands: COMPLETION_COMMANDS.as_ptr(),
-    completion_selectors: crate::completion::retired::reovim_completion_selector,
-    shell_csh: csh_like_shell,
-    filename_tail: crate::paths::retired::entry_path_tail,
     regex: (&raw const reovim_regex_host).cast(),
     expand_backslash: 72, // offsetof(expand_T,xp_backslash)
     expand_files: 104, // offsetof(expand_T,xp_files)
     expand_file_count: 80, // offsetof(expand_T,xp_numfiles)
     expand_original: 96, // offsetof(expand_T,xp_orig)
-    free_wild: crate::paths::retired::entry_free_wild,
     file_ignore_case: &raw const p_fic,
-    wildmode_beep: completion_beep,
     mbyte: (&raw mut reovim_mbyte_host).cast_const().cast(),
     terminal_colors: (&raw mut t_colors).cast_const(),
     arabic_window: 808, // offsetof(win_T,w_p_arab)
     rightleft_window: 1008, // offsetof(win_T,w_p_rl)
     delete_combine: (&raw mut p_deco).cast(),
     keymap_index: 158, // kOptKeymap
-    dependent_fields: reovim_dependent_option_fields,
-    dependent_indices: reovim_dependent_option_indices,
     binary_global: &raw mut p_bin,
     paste_globals: PASTE_GLOBALS.0.as_ptr(),
-    paste_strings: reovim_paste_strings,
     buffer_soft_tabstop_saved: 10768, // offsetof(buf_T,b_p_vsts_nopaste)
-    cmdline: crate::completion::ex_getln_retired::c_reovim_cmdline_current,
-    cmdline_new_position: crate::completion::ex_getln_retired::c_reovim_cmdline_new_position,
     cmdline_offsets: CMDLINE_OFFSETS.as_ptr(),
     cmdline_color_vector: 120, // offsetof(CmdlineInfo,last_colors.colors)
     command_mode: 8, // MODE_CMDLINE
@@ -2713,9 +2682,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     skip_redraw: (&raw const skip_redraw).cast_mut(),
     cmdline_redrawing: &raw mut redrawing_cmdline,
     cmdline_was_drawn: &raw mut cmdline_was_last_drawn,
-    commandline_ui: cmdline_external_ui,
-    commandline_ui_position: cmdline_ui_position,
-    completion_type_string: crate::completion::user_context::usercmd_retired::cmdcomplete_type_to_str,
     expand_argument: 32, // offsetof(expand_T,xp_arg)
     expand_unsuccessful: -2, // EXPAND_UNSUCCESSFUL
     unicode_width_options: crate::value::mbyte::retired::reovim_width_options,
@@ -2726,102 +2692,60 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     option_info_message: &raw mut info_message,
     option_verbose: (&raw mut p_verbose).cast_const(),
     option_trailing_error: c"E488: Trailing characters".as_ptr().cast(),
-    last_set_message: last_set_msg,
     ex_command_index: 64, // offsetof(exarg_T,cmdidx)
     ex_force: 76, // offsetof(exarg_T,forceit)
     setlocal_command: 402, // CMD_setlocal
     setglobal_command: 401, // CMD_setglobal
-    terminal_names: reovim_option_terminal_name,
-    menu_names: crate::menu::retired::get_menu_names,
-    completion_runtime: crate::completion::retired::reovim_completion_runtime,
     expand_selected: 88, // offsetof(expand_T,xp_selected)
     expand_pattern_length: 16, // offsetof(expand_T,xp_pattern_len)
     expand_search_direction: 376, // offsetof(expand_T,xp_search_dir)
     expand_column: 84, // offsetof(expand_T,xp_col)
     wildmenu_enabled: (&raw mut p_wmnu).cast_const(),
     wild_ignore_case: &raw const p_wic,
-    popup_display: pum_display,
-    completion_match_suffix: crate::paths::retired::entry_match_suffix,
-    completion_no_match,
     completion_too_many: c"E77: Too many file names".as_ptr().cast(),
-    completion_expression_context: set_context_for_expression, // reovim_completion_expression_context
     wildmenu_showing: (&raw const wild_menu_showing).cast_mut().cast(),
     wildmenu_saved_status: &raw mut save_p_ls,
     wildmenu_saved_height: (&raw mut save_p_wmh).cast_const(),
     menu_key_enter: -16715, // K_KENTER
-    match_user,
     bang_command: 548, // CMD_bang
     terminal_command: 471, // CMD_terminal
     star_literal_contexts: STAR_LITERAL_CONTEXTS.as_ptr(),
     star_literal_count: 12, // sizeof(reovim_star_literal_contexts)/sizeof(int)
     screen: (&raw const reovim_screen_host).cast(),
     expand_script_context: 48, // offsetof(expand_T,xp_script_ctx)
-    call_user_string: call_func_retstr,
-    call_user_list: call_func_retlist,
-    lua_completion_names: completion_lua_names,
     completion_syntax: (&raw const reovim_syntax_host).cast(),
-    completion_skip_vimgrep: crate::command::ex_cmds_retired::retired_skip_vimgrep_pat,
     completion_find_context: 58, // EXPAND_FINDFUNC
-    completion_find_files: expand_findfunc,
-    completion_wildcards_eval: expand_wildcards_eval,
     completion_exact_text: 8, // kOptWopFlagExacttext
     completion_error_off: &raw mut emsg_off,
     completion_message_silent: (&raw mut msg_silent).cast(),
     completion_ignore_case: (&raw mut p_ic).cast_const(),
     completion_smart_case: (&raw mut p_scs).cast_const(),
     completion_search: &raw const reovim_search_host,
-    completion_generics: crate::completion::retired::reovim_completion_generics,
     completion_special_contexts: COMPLETION_SPECIAL_CONTEXTS.as_ptr(),
-    completion_help_tags: find_help_tags,
-    completion_cleanup_help: cleanup_help_tags,
-    completion_tags: expand_tags,
-    completion_runtime_dir: ExpandRTDir,
-    completion_packadd: ExpandPackAddDir,
-    completion_runtime_command: expand_runtime_cmd,
-    completion_argopt: expand_argopt,
-    completion_search_origin: crate::completion::retired::reovim_completion_search_origin,
     completion_search_last: &raw const search_last_line,
     completion_line_count: 8, // offsetof(buf_T,b_ml.ml_line_count)
     completion_interrupt: &raw mut got_int,
-    completion_wildcards: unsafe { core::mem::transmute::<unsafe extern "C-unwind" fn(i32, *mut *mut u8, *mut i32, *mut *mut *mut u8, i32) -> i32, ExpandWildcards>(expand_wildcards) },
     cmdline_paste_mode: (&raw mut p_paste).cast_const().cast(),
     cmdline_no_abbreviation: (&raw mut no_abbr).cast_const(),
     cmdline_wildmode: (&raw mut p_wim).cast_const(),
     cmdline_wildmode_flags: &raw mut wim_flags,
     cmdline_wildmode_values: CMDLINE_WILDMODE_VALUES.as_ptr(),
-    cmdline_special_ui: crate::completion::ex_getln_retired::c_reovim_cmdline_special_ui,
     completion_command_ids: COMPLETION_COMMAND_IDS.as_ptr(),
     completion_ex_command: 40, // offsetof(exarg_T,cmd)
-    completion_command_lookup: excmd_get_cmdidx,
-    completion_user_command: crate::completion::user_context::usercmd_retired::find_ucmd, // reovim_completion_user_command
     completion_directory_highlight: 5, // HLF_D
     completion_title_highlight: 23, // HLF_T
-    completion_environment_save: expand_env_save_opt,
-    completion_halve_backslash: backslash_halve_save,
-    completion_text_width: vim_strsize,
     completion_message_didany: &raw mut msg_didany,
-    cmdline_edit_key: crate::completion::ex_getln_retired::c_reovim_cmdline_edit_key,
     cmdline_edit_option: (&raw mut p_cedit).cast_const(),
-    cmdline_printable: vim_isprintc,
-    search_parse_initialize: crate::completion::ex_getln_retired::c_reovim_search_parse_initialize,
     search_address_offsets: SEARCH_ADDRESS_OFFSETS.as_ptr(),
-    search_incstate_offsets: crate::completion::ex_getln_retired::c_reovim_search_incstate_fields,
     search_incremental: (&raw mut p_is).cast_const(),
     search_match_lines: (&raw mut search_match_lines).cast_const(),
     search_match_end: (&raw mut search_match_endcol).cast_const(),
-    search_view_offsets: crate::completion::ex_getln_retired::c_reovim_search_view_fields,
     search_highlight_match: (&raw mut highlight_match).cast(),
     search_highlight_option: &raw const p_hls,
     search_highlight_disabled: (&raw mut no_hlsearch).cast_const(),
-    search_time_limit: crate::profile_retired::profile_setlimit,
     search_valid_cursor: 544, // offsetof(win_T,w_valid_cursor)
     completion_expression: (&raw const reovim_expression_host).cast(),
-    completion_type_context: crate::completion::user_context::usercmd_retired::cmdcomplete_str_to_type,
-    completion_type_error,
-    completion_menu_context: crate::menu::retired::set_context_in_menu_cmd, // reovim_completion_menu_context
-    completion_runtime_context: set_context_in_runtime_cmd, // reovim_completion_runtime_context
     completion_sign_type: 34, // EXPAND_SIGN
-    completion_original_line: crate::completion::retired::reovim_completion_original_line,
     script_getline: 168, // offsetof(exarg_T,ea_getline)
     script_skip: 72, // offsetof(exarg_T,skip)
     cmdline_trigger_key: CMDLINE_TRIGGER_KEY.as_ptr(),
@@ -2832,8 +2756,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     find_function_global: (&raw mut p_ffu).cast_const(),
     option_guard_indices: OPTION_GUARD_INDICES.as_ptr(),
     option_fold_fields: OPTION_FOLD_FIELDS.as_ptr(),
-    buffer_copy_operations: reovim_buffer_option_operations,
-    buffer_copy_callback: reovim_buffer_option_callback,
     buffer_context_bytes: 2208, // sizeof(((buf_T *)0)->b_p_script_ctx)
     buffer_encoding: 10400, // offsetof(buf_T,b_p_fenc)
     buffer_hidden: 10144, // offsetof(buf_T,b_p_bh)
@@ -2848,7 +2770,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     buffer_help_contexts: BUFFER_HELP_CONTEXTS.as_ptr(),
     buffer_help_indices: BUFFER_HELP_INDICES.as_ptr(),
     buffer_keyword_option: 10448, // offsetof(buf_T,b_p_isk)
-    command_state_offsets: crate::completion::ex_getln_retired::c_reovim_command_state_fields,
     command_normal_busy: (&raw mut ex_normal_busy).cast_const(),
     command_typeahead_length: ((&raw const typebuf).cast_mut()).wrapping_add(24).cast(), // &typebuf.tb_len
     command_redirect_off: &raw mut redir_off,
@@ -2861,22 +2782,14 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     command_preview_option: &raw const p_icm,
     command_evaluator: (&raw const reovim_evaluator_host).cast(),
     command_error_highlight: 6, // HLF_E
-    preview_undo_fields: crate::completion::ex_getln_retired::c_reovim_preview_undo_fields,
-    cmdline_show_event: ui_call_cmdline_show,
-    cmdline_word_character: vim_iswordc,
     cmdline_history_layout: CMDLINE_HISTORY_LAYOUT.as_ptr(),
     cmdline_history_keys: CMDLINE_HISTORY_KEYS.as_ptr(),
     cmdline_no_mapping: &raw mut no_mapping,
     cmdline_allow_keys: &raw mut allow_keys,
-    cmdline_aborting: aborting,
     cmdline_error_displayed: &raw mut emsg_on_display,
     cmdline_delete_keys: CMDLINE_DELETE_KEYS.as_ptr(),
-    cmdline_word_class: crate::value::mbyte::retired::mb_get_class,
     completion_command_context: 1, // EXPAND_COMMANDS
     completion_presearch_offset: 380, // offsetof(expand_T,xp_pre_incsearch_pos)
-    completion_original_slot: crate::completion::retired::reovim_completion_original_slot,
-    completion_external_wildmenu,
-    cmdpreview_buffer_number: crate::completion::ex_getln_retired::c_reovim_cmdpreview_buffer_number,
     cmdpreview_buffer_handle: 0, // offsetof(buf_T,handle)
     cmdpreview_textwidth: 10704, // offsetof(buf_T,b_p_tw)
     cmdpreview_height: &raw const p_cwh,
@@ -2884,53 +2797,29 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     cmdpreview_enter_flags: 24, // 0x18
     cmdpreview_goto_buffer: 0, // DOBUF_GOTO
     cmdpreview_first_buffer: 1, // DOBUF_FIRST
-    cmdpreview_state_layout: crate::completion::ex_getln_retired::c_reovim_cmdpreview_state_layout,
     cmdpreview_modifiers: (&raw mut cmdmod).cast(),
     cmdpreview_no_swap: 8192, // CMOD_NOSWAPFILE
-    cmdpreview_namespace: crate::completion::ex_getln_retired::c_reovim_cmdpreview_namespace,
-    cmdpreview_undo_forget: u_undo_and_forget,
     cmdpreview_undo_next: 0, // offsetof(u_header_T,uh_next.ptr)
-    cmdpreview_execute: execute_cmd, // reovim_cmdpreview_execute
-    cmdpreview_undo_modifiers: undo_cmdmod, // reovim_cmdpreview_undo_modifiers
-    cmdpreview_dispatch_layout: crate::completion::ex_getln_retired::c_reovim_cmdpreview_dispatch_layout,
     cmdpreview_errors_off: &raw mut emsg_off,
     cmdpreview_errors_silent: (&raw mut emsg_silent).cast(),
     cmdpreview_option_index: 144, // kOptInccommand
-    cmdpreview_namespace_slot: crate::completion::ex_getln_retired::c_reovim_cmdpreview_namespace_slot,
     cmdpreview_preview_flag: 134217728, // EX_PREVIEW
     cmdpreview_range_flag: 1, // EX_RANGE
     cmdline_structure_size: 184, // sizeof(CmdlineInfo)
-    cmdline_prompt_sequence: crate::completion::ex_getln_retired::c_reovim_cmdline_prompt_sequence,
-    cmdline_block: crate::completion::ex_getln_retired::c_reovim_cmdline_block,
-    cmdline_block_append_event: ui_call_cmdline_block_append,
-    cmdline_block_show_event: ui_call_cmdline_block_show,
-    cmdline_expression_parser_init,
-    cmdline_expression_parse: viml_pexpr_parse, // reovim_cmdline_expression_parse
-    cmdline_expression_ast_free: viml_pexpr_free_ast,
-    cmdline_expression_parser_destroy: viml_parser_destroy, // reovim_cmdline_expression_parser_destroy
     cmdline_colored_vector: 16, // offsetof(ColoredCmdline,colors)
     cmdline_expression_flags: 2, // kExprFlagsDisallowEOC
-    cmdline_color_interrupted: crate::completion::ex_getln_retired::c_reovim_cmdline_color_interrupted,
     cmdline_color_cache_prompt: 0, // offsetof(ColoredCmdline,prompt_id)
     cmdline_color_cache_text: 8, // offsetof(ColoredCmdline,cmdbuff)
     cmdline_color_utf8_lengths: (&raw const crate::value::mbyte::retired::utf8len_tab_zero).cast(),
-    cmdline_color_error,
-    cmdline_last_pattern: last_search_pattern,
-    cmdline_last_pattern_length: last_search_pattern_len,
-    cmdline_error_beep,
     completion_argument_flags: COMPLETION_ARGUMENT_FLAGS.as_ptr(),
     completion_argument_commands: COMPLETION_ARGUMENT_COMMANDS.as_ptr(),
     completion_ex_argument_flags: 68, // offsetof(exarg_T,argt)
-    completion_command_flags: excmd_get_argt,
-    completion_skip_command_arg: skip_cmd_arg,
     completion_status: (&raw const crate::statusline::retired::reovim_status_host).cast(),
     completion_max_character_bytes: 21, // MB_MAXBYTES
     completion_message_grid_view: (&raw mut msg_grid_adj).cast(),
     completion_default_grid_view: (&raw mut default_gridview).cast(),
     completion_selected_highlight: 27, // HLF_WM
     cmdline_register_executing: (&raw mut exec_from_reg).cast_const(),
-    cmdline_parse_completion: crate::completion::user_context::usercmd_retired::parse_compl_arg,
-    cmdline_echo_highlight: get_echo_hl_id,
     cmdline_message_didout: &raw mut msg_didout,
     cmdline_input_options_error: c"E5050: {opts} must be the only argument".as_ptr().cast(),
     completion_scripts: (&raw mut script_items).cast_const(),
@@ -2939,40 +2828,26 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     completion_context_rule_count: 557, // CMD_SIZE
     completion_context_user_commands: COMPLETION_CONTEXT_USER_COMMANDS.as_ptr(),
     completion_tagfile_flag: 2, // kOptWopFlagTagfile
-    completion_autocmd_context: set_context_in_autocmd, // reovim_completion_autocmd_context
-    completion_user_context: crate::completion::user_context::usercmd_retired::set_context_in_user_cmd, // reovim_completion_user_context
-    completion_user_argument_context: crate::completion::user_context::usercmd_retired::set_context_in_user_cmdarg, // reovim_completion_user_argument_context
-    completion_profile_context: crate::profile_retired::set_context_in_profile_cmd, // reovim_completion_profile_context
     cmdline_execute_keys: CMDLINE_EXECUTE_KEYS.as_ptr(),
-    cmdline_execute_layout: crate::completion::ex_getln_retired::c_reovim_cmdline_execute_layout,
     cmdline_key_stuffed: &raw const KeyStuffed,
     cmdline_global_busy: (&raw mut global_busy).cast_const(),
     cmdline_popup_finish: (&raw mut pum_want).wrapping_add(9).cast(), // &pum_want.finish
-    cmdline_execute_command: crate::completion::ex_getln_retired::c_reovim_cmdline_execute_command,
-    cmdline_leave_pre: crate::completion::ex_getln_retired::c_reovim_cmdline_leave_pre,
     cmdline_abbreviation_offset: 256, // ABBR_OFF
     cmdline_escape_option: 120, // CPO_ESC
     cmdline_rtl: &raw const cmdmsg_rl,
     cmdline_key_rules: CMDLINE_KEY_RULES.as_ptr(),
     cmdline_key_rule_count: 70, // ARRAY_SIZE(reovim_cmdline_key_rules)
     cmdline_modifier_mask: &raw mut mod_mask,
-    cmdline_clipboard_provider,
-    cmdline_literal: crate::input::edit::retired::entry_get_literal,
-    cmdline_composing_first: crate::value::mbyte::retired::utf_iscomposing_first,
     cmdline_allow_reverse: (&raw mut p_ari).cast_const(),
-    cmdline_enter_layout: crate::completion::ex_getln_retired::c_reovim_cmdline_enter_layout,
     cmdline_recursion_error: c"E169: Command too recursive".as_ptr().cast(),
-    cmdline_text_start: sb_text_start_cmdline,
     cmdline_enter_constants: CMDLINE_ENTER_CONSTANTS.as_ptr(),
     cmdline_enter_event: 26, // EVENT_CMDLINEENTER
     cmdline_leave_event: 27, // EVENT_CMDLINELEAVE
-    cmdline_state_enter: crate::completion::ex_getln_retired::c_reovim_cmdline_state_enter,
     cmdline_last_command: &raw mut new_last_cmdline,
     cmdline_tabline: (&raw const p_tal).cast(),
     cmdline_shell_backslashes: false, // reovim_cmdline_shell_backslashes
     cmdwin_height: &raw const p_cwh,
     cmdwin_constants: CMDWIN_CONSTANTS.as_ptr(),
-    cmdwin_trigger_event: crate::completion::ex_getln_retired::c_reovim_cmdwin_trigger_event,
     cmdline_no_script_id: -6, // SID_NONE
     table: (&raw const reovim_option_lifecycle_host).cast(),
 });

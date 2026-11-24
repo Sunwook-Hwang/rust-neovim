@@ -5069,7 +5069,7 @@ pub(crate) unsafe fn option_engine_ptr(h: &RegexHost) -> *mut i64 {
         static mut CACHED: *mut i64 = ptr::null_mut();
         if CACHED.is_null() {
             let idx = crate::options::lookup::reovim_find_option(c"regexpengine".as_ptr().cast());
-            let opt = (reovim_option_host.option)(idx);
+            let opt = crate::options::retired::get_option(idx);
             CACHED = *opt
                 .cast::<u8>()
                 .add(reovim_option_host.option_var)
@@ -5088,7 +5088,7 @@ pub(crate) unsafe fn maxmem_value(h: &RegexHost) -> i64 {
         static mut CACHED: *const i64 = ptr::null();
         if CACHED.is_null() {
             let idx = crate::options::lookup::reovim_find_option(c"maxmempattern".as_ptr().cast());
-            let opt = (reovim_option_host.option)(idx);
+            let opt = crate::options::retired::get_option(idx);
             CACHED = *opt
                 .cast::<u8>()
                 .add(reovim_option_host.option_var)

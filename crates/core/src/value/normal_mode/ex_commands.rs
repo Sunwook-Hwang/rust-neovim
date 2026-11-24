@@ -141,7 +141,7 @@ pub(super) unsafe fn nv_gotofile(h: &NormalHost, cap: *mut Command) {
             && load::<i32>(*h.current_buf, h.buf_nwindows) <= 1
             && !crate::value::normal_mode::retired::buf_hide(*h.current_buf)
         {
-            (windows.buffer_autowrite)(*h.current_buf);
+            crate::value::window::eval_retired::reovim_buffer_autowrite(*h.current_buf);
         }
         crate::value::normal_mode::retired::setpcmark();
         let result = crate::command::file_edit::reovim_do_ecmd(

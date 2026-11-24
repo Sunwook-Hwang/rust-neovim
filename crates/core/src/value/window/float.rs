@@ -160,7 +160,7 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
         let mut row = load::<f64>(destination, h.config_row) as i32;
         let mut col = load::<f64>(destination, h.config_col) as i32;
         if load::<i32>(destination, h.config_relative) == h.relative_window {
-            let parent = (h.find_api_window)(load(destination, h.config_window));
+            let parent = eval_retired::reovim_api_indirect_reovim_window_find_api_window(load(destination, h.config_window));
             if !parent.is_null() {
                 row += load::<i32>(parent, h.win_row);
                 col += load::<i32>(parent, h.win_col);
@@ -383,11 +383,11 @@ unsafe fn win_float_create_preview(h: &WindowHost, enter: bool, new_buffer: bool
             return handle_error_and_cleanup(h, window, &mut error);
         }
         if new_buffer {
-            let number = (h.create_preview_buffer)((&mut error as *mut ApiError).cast());
+            let number = eval_retired::reovim_api_indirect_reovim_window_create_preview_buffer((&mut error as *mut ApiError).cast());
             if number == 0 {
                 return handle_error_and_cleanup(h, window, &mut error);
             }
-            let buffer = (h.find_preview_buffer)(number, (&mut error as *mut ApiError).cast());
+            let buffer = eval_retired::reovim_api_indirect_reovim_window_find_preview_buffer(number, (&mut error as *mut ApiError).cast());
             if buffer.is_null() {
                 return handle_error_and_cleanup(h, window, &mut error);
             }

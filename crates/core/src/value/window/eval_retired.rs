@@ -3,17 +3,12 @@
 //! the file exported, which now call the Rust kernels directly with this host.
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
-use super::retired::{
-    reovim_window_close_lock, reovim_window_command_frame, reovim_window_delete_tab_handle,
-    reovim_window_frame_lock, reovim_window_initial_snapshot, reovim_window_last_win_id,
-    reovim_window_min_ch, reovim_window_register_tab, reovim_window_register_window,
-    reovim_window_split_lock, reovim_window_unregister_window,
-};
 use super::{List, SwitchWin, Value, WindowHost};
 use crate::decoration::ApiString;
 use crate::garray::ArrayHost;
 use crate::maps::{Map, Set, reovim_set_destroy};
-use crate::quickfix::retired::{copy_loclist_stack, qf_free_all, qf_stack_get_bufnr};
+use crate::quickfix::retired::{copy_loclist_stack, qf_free_all};
+use crate::storage::buffer_retired::{reovim_buffer_free_count, reovim_buffer_last_title_value};
 use crate::ui::retired::{
     ui_call_win_external_pos, ui_call_win_float_pos, ui_call_win_hide, ui_call_win_pos,
     ui_call_win_viewport, ui_call_win_viewport_margins,
@@ -196,7 +191,7 @@ unsafe extern "C" fn reovim_window_redraw_level(p: *mut c_void, level: i32) {
         }
     }
 }
-unsafe extern "C" fn reovim_window_event_ignored(p: *mut c_void, resize: bool) -> bool {
+pub(crate) unsafe extern "C" fn reovim_window_event_ignored(p: *mut c_void, resize: bool) -> bool {
     unsafe {
         let h = host();
         let event = if resize {
@@ -218,7 +213,7 @@ unsafe extern "C" fn reovim_window_folding(
 unsafe extern "C" fn reovim_window_terminal_size(terminal: *mut c_void) {
     unsafe { terminal_check_size(terminal) }
 }
-unsafe extern "C" fn reovim_window_viewport_margins(p: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_window_viewport_margins(p: *mut c_void) {
     unsafe {
         if ui_has(UI_MULTIGRID) {
             let h = host();
@@ -237,28 +232,28 @@ unsafe extern "C" fn reovim_window_viewport_margins(p: *mut c_void) {
 unsafe extern "C" fn reovim_window_redraw_line(w: *mut c_void, line: i32) {
     unsafe { redrawWinline(w, line) }
 }
-unsafe extern "C" fn reovim_window_diff_clear(t: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_window_diff_clear(t: *mut c_void) {
     unsafe { diff_clear(t) }
 }
-unsafe extern "C" fn reovim_window_hide_grid(grid: i32) {
+pub(crate) unsafe extern "C" fn reovim_window_hide_grid(grid: i32) {
     unsafe { ui_call_win_hide(i64::from(grid)) }
 }
-unsafe extern "C" fn reovim_window_copy_loclist(old: *mut c_void, new: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_window_copy_loclist(old: *mut c_void, new: *mut c_void) {
     unsafe { copy_loclist_stack(old, new) }
 }
 unsafe extern "C" fn reovim_window_buffer_changed(b: *mut c_void) -> bool {
     unsafe { bufIsChanged(b) }
 }
-unsafe extern "C" fn reovim_window_set_buffer_ref(r: *mut c_void, b: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_window_set_buffer_ref(r: *mut c_void, b: *mut c_void) {
     unsafe { set_bufref(r, b) }
 }
 unsafe extern "C" fn reovim_window_has_event(event: i32) -> bool {
     unsafe { has_event(event) }
 }
-unsafe extern "C" fn reovim_window_path_compare(a: *const u8, b: *const u8) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_window_path_compare(a: *const u8, b: *const u8) -> i32 {
     unsafe { pathcmp(a, b, -1) }
 }
-unsafe extern "C" fn reovim_window_dirchanged(dir: *mut u8, scope: i32, pre: bool) {
+pub(crate) unsafe extern "C" fn reovim_window_dirchanged(dir: *mut u8, scope: i32, pre: bool) {
     let scope = match scope {
         0 => CD_SCOPE_WINDOW,
         1 => CD_SCOPE_TABPAGE,
@@ -266,10 +261,10 @@ unsafe extern "C" fn reovim_window_dirchanged(dir: *mut u8, scope: i32, pre: boo
     };
     unsafe { do_autocmd_dirchanged(dir, scope, CD_CAUSE_WINDOW, pre) }
 }
-unsafe extern "C" fn reovim_window_shorten_names() {
+pub(crate) unsafe extern "C" fn reovim_window_shorten_names() {
     unsafe { shorten_fnames(1) }
 }
-unsafe extern "C" fn reovim_window_destroy_aucmd_vec() {
+pub(crate) unsafe extern "C" fn reovim_window_destroy_aucmd_vec() {
     unsafe {
         let v: *mut c_void = (&raw mut aucmd_win_vec).cast();
         xfree(*at::<*mut c_void>(v, KV_ITEMS));
@@ -288,25 +283,25 @@ unsafe extern "C" fn reovim_window_init_config(p: *mut c_void) {
         *at::<i32>(p, CONFIG_CMDLINE_OFFSET) = i32::MAX;
     }
 }
-unsafe extern "C" fn reovim_window_init_namespace_set(p: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_window_init_namespace_set(p: *mut c_void) {
     unsafe { at::<Set>(p, W_NS_SET).write_bytes(0, 1) }
 }
-unsafe extern "C" fn reovim_window_unlink_alist(a: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_window_unlink_alist(a: *mut c_void) {
     unsafe { alist_unlink(a) }
 }
-unsafe extern "C" fn reovim_window_destroy_namespace_set(p: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_window_destroy_namespace_set(p: *mut c_void) {
     unsafe { reovim_set_destroy(at::<Set>(p, W_NS_SET), &raw const reovim_array_host) }
 }
-unsafe extern "C" fn reovim_window_clear_tag_entry(p: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_window_clear_tag_entry(p: *mut c_void) {
     unsafe { tagstack_clear_entry(p) }
 }
-unsafe extern "C" fn reovim_window_free_quickfix(p: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_window_free_quickfix(p: *mut c_void) {
     unsafe { qf_free_all(p) }
 }
 unsafe extern "C" fn reovim_window_virtual_active(w: *mut c_void) -> bool {
     unsafe { virtual_active(w) }
 }
-unsafe extern "C" fn reovim_window_clear_command_area() {
+pub(crate) unsafe extern "C" fn reovim_window_clear_command_area() {
     unsafe {
         let h = host();
         let mut grid: *mut c_void = (&raw mut default_gridview).cast();
@@ -318,7 +313,7 @@ unsafe extern "C" fn reovim_window_clear_command_area() {
     }
 }
 #[allow(clippy::too_many_arguments)]
-unsafe extern "C" fn reovim_window_send_viewport(
+pub(crate) unsafe extern "C" fn reovim_window_send_viewport(
     grid: i32,
     win: i32,
     top: i32,
@@ -341,10 +336,10 @@ unsafe extern "C" fn reovim_window_send_viewport(
         )
     }
 }
-unsafe extern "C" fn reovim_window_help_buffer(b: *mut c_void) -> bool {
+pub(crate) unsafe extern "C" fn reovim_window_help_buffer(b: *mut c_void) -> bool {
     unsafe { bt_help(b) }
 }
-unsafe extern "C" fn reovim_window_send_position(p: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_window_send_position(p: *mut c_void) {
     unsafe {
         let h = host();
         ui_call_win_pos(
@@ -357,7 +352,7 @@ unsafe extern "C" fn reovim_window_send_position(p: *mut c_void) {
         );
     }
 }
-unsafe extern "C" fn reovim_window_send_float_position(
+pub(crate) unsafe extern "C" fn reovim_window_send_float_position(
     p: *mut c_void,
     config: *mut c_void,
     g: *mut c_void,
@@ -388,10 +383,10 @@ unsafe extern "C" fn reovim_window_send_float_position(
         );
     }
 }
-unsafe extern "C" fn reovim_window_send_external_position(grid: i32, win: i32) {
+pub(crate) unsafe extern "C" fn reovim_window_send_external_position(grid: i32, win: i32) {
     unsafe { ui_call_win_external_pos(i64::from(grid), win) }
 }
-unsafe extern "C" fn reovim_window_langmap_key(mut key: i32) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_window_langmap_key(mut key: i32) -> i32 {
     unsafe {
         // LANGMAP_ADJUST(key, true)
         if *p_langmap != 0
@@ -413,16 +408,19 @@ unsafe extern "C" fn reovim_window_langmap_key(mut key: i32) -> i32 {
         key
     }
 }
-unsafe extern "C" fn reovim_window_view_quickfix() {
+pub(crate) unsafe extern "C" fn reovim_window_view_quickfix() {
     unsafe { qf_view_result(true) }
 }
-unsafe extern "C" fn reovim_buffer_lookup(number: i32) -> *mut c_void {
+pub(crate) unsafe extern "C" fn reovim_buffer_lookup(number: i32) -> *mut c_void {
     unsafe { crate::maps::pmap_get_int((&raw mut buffer_handles).cast(), number) }
 }
-unsafe extern "C" fn reovim_buffer_replace_home(b: *mut c_void, name: *mut u8) -> *mut u8 {
+pub(crate) unsafe extern "C" fn reovim_buffer_replace_home(
+    b: *mut c_void,
+    name: *mut u8,
+) -> *mut u8 {
     unsafe { home_replace_save(b, name) }
 }
-unsafe extern "C" fn reovim_buffer_history_push(b: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_buffer_history_push(b: *mut c_void) {
     unsafe {
         // kv_pushp(buf->b_wininfo); the new slot is left for the caller.
         let h = host();
@@ -436,7 +434,7 @@ unsafe extern "C" fn reovim_buffer_history_push(b: *mut c_void) {
         *size += 1;
     }
 }
-unsafe extern "C" fn reovim_buffer_history_view(i: *mut c_void, w: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_buffer_history_view(i: *mut c_void, w: *mut c_void) {
     unsafe {
         let mark: *mut c_void = at(i, host().info_mark);
         *at::<MarkView>(mark, FMARK_VIEW) = mark_view_make(w, *mark.cast::<Pos>());
@@ -445,7 +443,7 @@ unsafe extern "C" fn reovim_buffer_history_view(i: *mut c_void, w: *mut c_void) 
 unsafe extern "C" fn reovim_buffer_didset_options(w: *mut c_void, valid: bool) {
     unsafe { didset_window_options(w, valid) }
 }
-unsafe extern "C" fn reovim_buffer_iconv_native(
+pub(crate) unsafe extern "C" fn reovim_buffer_iconv_native(
     fd: *mut c_void,
     from: *mut *const u8,
     fromlen: *mut usize,
@@ -459,13 +457,13 @@ unsafe extern "C" fn reovim_buffer_iconv_native(
         result
     }
 }
-unsafe extern "C" fn reovim_buffer_terminal_close(terminal: *mut *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_buffer_terminal_close(terminal: *mut *mut c_void) {
     unsafe { terminal_close(terminal, -1) }
 }
-unsafe extern "C" fn reovim_buffer_chdir_file(name: *mut u8) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_buffer_chdir_file(name: *mut u8) -> i32 {
     unsafe { vim_chdirfile(name, CD_CAUSE_AUTO) }
 }
-unsafe extern "C" fn reovim_buffer_resolve_shortcut(name: *mut u8) -> *mut u8 {
+pub(crate) unsafe extern "C" fn reovim_buffer_resolve_shortcut(name: *mut u8) -> *mut u8 {
     #[cfg(windows)]
     unsafe {
         os_resolve_shortcut(name)
@@ -476,7 +474,7 @@ unsafe extern "C" fn reovim_buffer_resolve_shortcut(name: *mut u8) -> *mut u8 {
         ptr::null_mut()
     }
 }
-unsafe extern "C" fn reovim_buffer_check_arg_index(window: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_buffer_check_arg_index(window: *mut c_void) {
     unsafe { check_arg_idx(window) }
 }
 unsafe extern "C" fn reovim_buffer_prep_buffer(context: *mut c_void, buffer: *mut c_void) {
@@ -485,13 +483,16 @@ unsafe extern "C" fn reovim_buffer_prep_buffer(context: *mut c_void, buffer: *mu
 unsafe extern "C" fn reovim_buffer_restore_buffer(context: *mut c_void) {
     unsafe { aucmd_restbuf(context) }
 }
-unsafe extern "C" fn reovim_buffer_get_line(buffer: *mut c_void, line: i32) -> *mut u8 {
+pub(crate) unsafe extern "C" fn reovim_buffer_get_line(buffer: *mut c_void, line: i32) -> *mut u8 {
     unsafe { ml_get_buf(buffer, line) }
 }
-unsafe extern "C" fn reovim_buffer_get_line_len(buffer: *mut c_void, line: i32) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_buffer_get_line_len(buffer: *mut c_void, line: i32) -> i32 {
     unsafe { ml_get_buf_len(buffer, line) }
 }
-unsafe extern "C" fn reovim_buffer_builder_extend(builder: *mut c_void, count: usize) -> *mut u8 {
+pub(crate) unsafe extern "C" fn reovim_buffer_builder_extend(
+    builder: *mut c_void,
+    count: usize,
+) -> *mut u8 {
     unsafe {
         let size = at::<usize>(builder, KV_SIZE);
         let capacity = at::<usize>(builder, KV_CAPACITY);
@@ -513,7 +514,7 @@ unsafe extern "C" fn reovim_buffer_builder_extend(builder: *mut c_void, count: u
         (*items).add(old)
     }
 }
-unsafe extern "C" fn reovim_buffer_read_file(
+pub(crate) unsafe extern "C" fn reovim_buffer_read_file(
     full: *mut u8,
     name: *mut u8,
     lines: i32,
@@ -534,10 +535,17 @@ unsafe extern "C" fn reovim_buffer_read_file(
         )
     }
 }
-unsafe extern "C" fn reovim_buffer_time_differs(info: *mut c_void, seconds: i64, ns: i64) -> bool {
+pub(crate) unsafe extern "C" fn reovim_buffer_time_differs(
+    info: *mut c_void,
+    seconds: i64,
+    ns: i64,
+) -> bool {
     unsafe { time_differs(info, seconds, ns) }
 }
-unsafe extern "C" fn reovim_buffer_file_pattern(pattern: *const u8, end: *const u8) -> *mut u8 {
+pub(crate) unsafe extern "C" fn reovim_buffer_file_pattern(
+    pattern: *const u8,
+    end: *const u8,
+) -> *mut u8 {
     unsafe { file_pat_to_reg_pat(pattern, end, ptr::null_mut(), 0) }
 }
 unsafe extern "C" fn reovim_buffer_apply_event(
@@ -547,20 +555,20 @@ unsafe extern "C" fn reovim_buffer_apply_event(
 ) -> bool {
     unsafe { apply_autocmds(event, name, name, false, buffer) }
 }
-unsafe extern "C" fn reovim_buffer_unregister(number: i32) {
+pub(crate) unsafe extern "C" fn reovim_buffer_unregister(number: i32) {
     unsafe {
         map_del_int_ptr_t(&raw mut buffer_handles, number, ptr::null_mut());
     }
 }
-unsafe extern "C" fn reovim_buffer_remove_local_autocommands(buffer: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_buffer_remove_local_autocommands(buffer: *mut c_void) {
     unsafe { aubuflocal_remove(buffer) }
 }
-unsafe extern "C" fn reovim_buffer_fix_filename_case(name: *mut u8) {
+pub(crate) unsafe extern "C" fn reovim_buffer_fix_filename_case(name: *mut u8) {
     if CASE_INSENSITIVE_FILENAME {
         unsafe { path_fix_case(name) }
     }
 }
-unsafe extern "C" fn reovim_buffer_may_end_visual() -> bool {
+pub(crate) unsafe extern "C" fn reovim_buffer_may_end_visual() -> bool {
     #[cfg(feature = "exitfree")]
     unsafe {
         !entered_free_all_mem
@@ -568,17 +576,17 @@ unsafe extern "C" fn reovim_buffer_may_end_visual() -> bool {
     #[cfg(not(feature = "exitfree"))]
     true
 }
-unsafe extern "C" fn reovim_buffer_check_timestamp(buffer: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_buffer_check_timestamp(buffer: *mut c_void) {
     unsafe {
         buf_check_timestamp(buffer);
     }
 }
-unsafe extern "C" fn reovim_buffer_keymap_init() {
+pub(crate) unsafe extern "C" fn reovim_buffer_keymap_init() {
     unsafe {
         keymap_init();
     }
 }
-unsafe extern "C" fn reovim_buffer_parse_spell_language(window: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_buffer_parse_spell_language(window: *mut c_void) {
     unsafe {
         parse_spelllang(window);
     }
@@ -586,16 +594,19 @@ unsafe extern "C" fn reovim_buffer_parse_spell_language(window: *mut c_void) {
 unsafe extern "C" fn reovim_buffer_current_time() -> i64 {
     unsafe { time(ptr::null_mut()) }
 }
-unsafe extern "C" fn reovim_buffer_recover() {
+pub(crate) unsafe extern "C" fn reovim_buffer_recover() {
     unsafe { ml_recover(false) }
 }
-unsafe extern "C" fn reovim_buffer_prepare_read_arguments(args: *mut c_void, buffer: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_buffer_prepare_read_arguments(
+    args: *mut c_void,
+    buffer: *mut c_void,
+) {
     unsafe { prep_exarg(args, buffer) }
 }
-unsafe extern "C" fn reovim_buffer_open_memline(buffer: *mut c_void) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_buffer_open_memline(buffer: *mut c_void) -> i32 {
     unsafe { ml_open(buffer) }
 }
-unsafe extern "C" fn reovim_buffer_allocation_error(fatal: bool) {
+pub(crate) unsafe extern "C" fn reovim_buffer_allocation_error(fatal: bool) {
     unsafe {
         if fatal {
             emsg(reovim_text_gettext(
@@ -614,36 +625,47 @@ unsafe extern "C" fn reovim_buffer_allocation_error(fatal: bool) {
         }
     }
 }
-unsafe extern "C" fn reovim_buffer_autowrite(buffer: *mut c_void) -> i32 {
+pub(crate) unsafe extern "C" fn reovim_buffer_autowrite(buffer: *mut c_void) -> i32 {
     unsafe { autowrite(buffer, false) }
 }
-unsafe extern "C" fn reovim_buffer_messages_ui() -> bool {
+pub(crate) unsafe extern "C" fn reovim_buffer_messages_ui() -> bool {
     unsafe { ui_has(UI_MESSAGES) }
 }
 unsafe extern "C" fn reovim_buffer_terminal_running(terminal: *mut c_void) -> bool {
     unsafe { terminal_running(terminal) }
 }
-unsafe extern "C" fn reovim_buffer_list_format_time(text: *mut u8, size: usize, used: i64) {
+pub(crate) unsafe extern "C" fn reovim_buffer_list_format_time(
+    text: *mut u8,
+    size: usize,
+    used: i64,
+) {
     unsafe { undo_fmt_time(text, size, used) }
 }
-unsafe extern "C" fn reovim_write_busy_message(buffer: *mut c_void, name: *mut u8) {
+pub(crate) unsafe extern "C" fn reovim_write_busy_message(buffer: *mut c_void, name: *mut u8) {
     unsafe { filemess(buffer, name, c"".as_ptr().cast_mut().cast()) }
 }
-unsafe extern "C" fn reovim_write_need_conversion(encoding: *mut u8) -> bool {
+pub(crate) unsafe extern "C" fn reovim_write_need_conversion(encoding: *mut u8) -> bool {
     unsafe { need_conversion(encoding) }
 }
-unsafe extern "C" fn reovim_write_iconv_close(descriptor: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_write_iconv_close(descriptor: *mut c_void) {
     unsafe {
         iconv_close(descriptor);
     }
 }
-unsafe extern "C" fn reovim_write_quoted_name(size: usize, buffer: *mut c_void, name: *mut u8) {
+pub(crate) unsafe extern "C" fn reovim_write_quoted_name(
+    size: usize,
+    buffer: *mut c_void,
+    name: *mut u8,
+) {
     unsafe { add_quoted_fname(host().io_buffer, size, buffer, name) }
 }
-unsafe extern "C" fn reovim_write_message_counts(space: bool, lines: i32, chars: i32) {
+pub(crate) unsafe extern "C" fn reovim_write_message_counts(space: bool, lines: i32, chars: i32) {
     unsafe { msg_add_lines(i32::from(space), lines, i64::from(chars)) }
 }
-unsafe extern "C" fn reovim_write_store_file_info(buffer: *mut c_void, info: *mut c_void) {
+pub(crate) unsafe extern "C" fn reovim_write_store_file_info(
+    buffer: *mut c_void,
+    info: *mut c_void,
+) {
     unsafe { buf_store_file_info(buffer, info) }
 }
 
@@ -1070,37 +1092,37 @@ unsafe extern "C" {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     fn __errno_location() -> *mut i32;
     fn beep_flush();
-    fn diffopt_closeoff() -> bool;
-    fn diffopt_hiddenoff() -> bool;
+    pub(crate) fn diffopt_closeoff() -> bool;
+    pub(crate) fn diffopt_hiddenoff() -> bool;
     fn end_visual_mode();
-    fn execute_common(_: *mut Value, _: *mut Value, _: i32);
-    fn fix_fname(_: *const u8) -> *mut u8;
-    fn get_fio_flags(_: *const u8) -> i32;
-    fn get_local_additions();
-    fn grab_file_name(_: i32, _: *mut i32) -> *mut u8;
-    fn modname(_: *const u8, _: *const u8, _: bool) -> *mut u8;
-    fn msg_add_fileformat(_: i32) -> bool;
+    pub(crate) fn execute_common(_: *mut Value, _: *mut Value, _: i32);
+    pub(crate) fn fix_fname(_: *const u8) -> *mut u8;
+    pub(crate) fn get_fio_flags(_: *const u8) -> i32;
+    pub(crate) fn get_local_additions();
+    pub(crate) fn grab_file_name(_: i32, _: *mut i32) -> *mut u8;
+    pub(crate) fn modname(_: *const u8, _: *const u8, _: bool) -> *mut u8;
+    pub(crate) fn msg_add_fileformat(_: i32) -> bool;
     fn msg_puts(_: *const u8);
-    fn msg_start();
-    fn reovim_api_indirect_reovim_window_create_preview_buffer(_: *mut c_void) -> i32;
-    fn reovim_api_indirect_reovim_window_find_api_window(_: i32) -> *mut c_void;
-    fn reovim_api_indirect_reovim_window_find_for_float(_: i32, _: *mut c_void) -> *mut c_void;
-    fn reovim_api_indirect_reovim_window_find_preview_buffer(_: i32, _: *mut c_void)
-    -> *mut c_void;
-    fn reovim_api_indirect_reovim_window_float_error(_: *mut c_void, _: bool);
-    fn reovim_api_indirect_reovim_window_switch_error(_: *mut c_void, _: i32);
-    fn reovim_api_indirect_reovim_window_try_enter(_: *mut c_void);
-    fn reovim_api_indirect_reovim_window_try_leave(_: *mut c_void, _: *mut c_void);
-    fn reovim_buffer_check_current();
-    fn reovim_buffer_free_count() -> *mut i32;
-    fn reovim_buffer_last_title_value(_: bool) -> *mut *mut u8;
-    fn reovim_buffer_next_number() -> *mut i32;
-    fn reovim_buffer_register(_: *mut c_void, _: i32);
+    pub(crate) fn msg_start();
+    pub(crate) fn reovim_api_indirect_reovim_window_create_preview_buffer(_: *mut c_void) -> i32;
+    pub(crate) fn reovim_api_indirect_reovim_window_find_api_window(_: i32) -> *mut c_void;
+    pub(crate) fn reovim_api_indirect_reovim_window_find_for_float(
+        _: i32,
+        _: *mut c_void,
+    ) -> *mut c_void;
+    pub(crate) fn reovim_api_indirect_reovim_window_find_preview_buffer(
+        _: i32,
+        _: *mut c_void,
+    ) -> *mut c_void;
+    pub(crate) fn reovim_api_indirect_reovim_window_float_error(_: *mut c_void, _: bool);
+    pub(crate) fn reovim_api_indirect_reovim_window_switch_error(_: *mut c_void, _: i32);
+    pub(crate) fn reovim_api_indirect_reovim_window_try_enter(_: *mut c_void);
+    pub(crate) fn reovim_api_indirect_reovim_window_try_leave(_: *mut c_void, _: *mut c_void);
     fn reset_VIsual_and_resel();
-    fn set_rw_fname(_: *mut u8, _: *mut u8) -> i32;
-    fn text_locked_msg();
-    fn vim_rename(_: *const u8, _: *const u8) -> i32;
-    fn vim_tempname() -> *mut u8;
+    pub(crate) fn set_rw_fname(_: *mut u8, _: *mut u8) -> i32;
+    pub(crate) fn text_locked_msg();
+    pub(crate) fn vim_rename(_: *const u8, _: *const u8) -> i32;
+    pub(crate) fn vim_tempname() -> *mut u8;
 }
 
 #[unsafe(export_name = "reovim_window_host")]
@@ -1178,7 +1200,6 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     exec_switch: 4136,    // offsetof(win_execute_T,switchwin)
     exec_size: 4160,      // sizeof(win_execute_T)
     path_size: 4096,      // MAXPATHL
-    execute: execute_common,
     topframe: (&raw mut topframe).cast(),
     win_frame: 128,      // offsetof(win_T,w_frame)
     win_prev: 104,       // offsetof(win_T,w_prev)
@@ -1205,7 +1226,6 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     last_status: (&raw const p_ls).cast(),
     rows: (&raw const Rows).cast(),
     winbar: (&raw const p_wbr).cast(),
-    min_ch: reovim_window_min_ch,
     win_relative: 10468, // offsetof(win_T,w_config.relative)
     tab_ch_used: 72,     // offsetof(tabpage_T,tp_ch_used)
     relative_window: 1,  // kFloatRelativeWindow
@@ -1230,7 +1250,6 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     win_saved_topline: 456,     // offsetof(win_T,w_save_cursor.w_topline_save)
     win_corrected_topline: 460, // offsetof(win_T,w_save_cursor.w_topline_corr)
     win_valid: 540,             // offsetof(win_T,w_valid)
-    frame_lock: reovim_window_frame_lock,
     split_below: (&raw const p_sb).cast(),
     split_right: (&raw const p_spr).cast(),
     lastused_tab: (&raw mut lastused_tabpage).cast(),
@@ -1250,7 +1269,6 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     skip_scroll_fix: (&raw const skip_win_fix_scroll).cast(),
     tab_move_disallowed: (&raw const tabpage_move_disallowed).cast(),
     redraw_tabline: (&raw mut redraw_tabline).cast(),
-    event_ignored: reovim_window_event_ignored,
     win_scrollbind: 1096,         // offsetof(win_T,w_p_scb)
     win_prev_fraction_row: 10908, // offsetof(win_T,w_prev_fraction_row)
     win_width_request: 512,       // offsetof(win_T,w_width_request)
@@ -1267,7 +1285,6 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     layout_sid: -7, // SID_WINLAYOUT
     folding: reovim_window_folding,
     terminal_size: reovim_window_terminal_size,
-    viewport_margins: reovim_window_viewport_margins,
     win_fix_cursor_pending: 488, // offsetof(win_T,w_do_win_fix_cursor)
     win_prev_row: 424,           // offsetof(win_T,w_prev_winrow)
     skip_cursor_fix: (&raw const skip_win_fix_cursor).cast(),
@@ -1275,7 +1292,6 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     valid_wcol: 2,     // VALID_WCOL
     valid_crow: 16,    // VALID_CROW
     normal_modes: 137, // MODE_NORMAL|MODE_CMDLINE|MODE_TERMINAL
-    text_locked_msg,
     beep: beep_flush,
     reset_visual: reset_VIsual_and_resel,
     win_conceal: 1128, // offsetof(win_T,w_p_cole)
@@ -1298,12 +1314,11 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     enter_invalid: 2,
     enter_autocmd: 8,
     leave_autocmd: 16,
-    event_bufleave: 7,   // EVENT_BUFLEAVE
-    event_winleave: 140, // EVENT_WINLEAVE
-    event_tableave: 114, // EVENT_TABLEAVE
-    event_tabenter: 113, // EVENT_TABENTER
-    event_bufenter: 3,   // EVENT_BUFENTER
-    command_frame: reovim_window_command_frame,
+    event_bufleave: 7,     // EVENT_BUFLEAVE
+    event_winleave: 140,   // EVENT_WINLEAVE
+    event_tableave: 114,   // EVENT_TABLEAVE
+    event_tabenter: 113,   // EVENT_TABENTER
+    event_bufenter: 3,     // EVENT_BUFENTER
     win_pcmark: 4160,      // offsetof(win_T,w_pcmark)
     win_prev_pcmark: 4172, // offsetof(win_T,w_prev_pcmark)
     win_syntax: 16,        // offsetof(win_T,w_s)
@@ -1319,17 +1334,13 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     grid_size: 96,         // sizeof(((win_T *)0)->w_grid_alloc)
     snapshot_count: 3,     // SNAP_COUNT
     cmdline_win: (&raw mut cmdline_win).cast(),
-    delete_tab_handle: reovim_window_delete_tab_handle,
-    diff_clear: reovim_window_diff_clear,
     win_colorcolumn: 1056,  // offsetof(win_T,w_p_cc)
     win_colorcolumns: 4088, // offsetof(win_T,w_p_cc_cols)
     buf_textwidth: 10704,   // offsetof(buf_T,b_p_tw)
     invalid_argument: (&raw const e_invarg).cast(),
     window_option: (&raw mut p_window).cast(),
-    initial_snapshot: reovim_window_initial_snapshot,
     grid_pending: 10409, // offsetof(win_T,w_grid_alloc.pending_comp_index_update)
     grid_chars: 10328,   // offsetof(win_T,w_grid_alloc.chars)
-    hide_grid: reovim_window_hide_grid,
     equal_always: (&raw const p_ea).cast(),
     split_modifiers: (&raw const cmdmod).wrapping_byte_add(CMOD_SPLIT).cast(),
     split_vertical: 2,          // WSP_VERT
@@ -1352,14 +1363,11 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     tag_user_data: 56,          // offsetof(taggy_T,user_data)
     tag_size: 64,               // sizeof(taggy_T)
     split_newloc: 256,          // WSP_NEWLOC
-    copy_loclist: reovim_window_copy_loclist,
-    split_lock: reovim_window_split_lock,
-    close_lock: reovim_window_close_lock,
-    buffer_split_lock: 148, // offsetof(buf_T,b_locked_split)
-    command_tabnew: 462,    // CMD_tabnew
-    error_none: -1,         // kErrorTypeNone
-    frame_new_height: 16,   // offsetof(frame_T,fr_newheight)
-    frame_new_width: 8,     // offsetof(frame_T,fr_newwidth)
+    buffer_split_lock: 148,     // offsetof(buf_T,b_locked_split)
+    command_tabnew: 462,        // CMD_tabnew
+    error_none: -1,             // kErrorTypeNone
+    frame_new_height: 16,       // offsetof(frame_T,fr_newheight)
+    frame_new_width: 8,         // offsetof(frame_T,fr_newwidth)
     equal_direction: (&raw const p_ead).cast(),
     first_buffer: (&raw mut firstbuf).cast(),
     cmdwin_old_win: (&raw mut cmdwin_old_curwin).cast(),
@@ -1367,7 +1375,6 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     buf_listed: 10172, // offsetof(buf_T,b_p_bl)
     win_locked: 120,   // offsetof(win_T,w_locked)
     buffer_changed: reovim_window_buffer_changed,
-    set_buffer_ref: reovim_window_set_buffer_ref,
     has_event: reovim_window_has_event,
     event_tabclosedpre: 112, // EVENT_TABCLOSEDPRE
     event_winclosed: 138,    // EVENT_WINCLOSED
@@ -1385,15 +1392,11 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     command_size: 557,  // CMD_SIZE
     global_dir: (&raw mut globaldir).cast(),
     last_chdir_reason: (&raw mut last_chdir_reason).cast(),
-    path_compare: reovim_window_path_compare,
-    dirchanged: reovim_window_dirchanged,
-    shorten_names: reovim_window_shorten_names,
     cmdwin_buffer: (&raw mut cmdwin_buf).cast(),
     aucmd_items: (&raw mut aucmd_win_vec).wrapping_byte_add(KV_ITEMS).cast(),
     aucmd_count: (&raw const aucmd_win_vec).wrapping_byte_add(KV_SIZE).cast(),
-    aucmd_size: 16,  // sizeof(aucmdwin_T)
-    aucmd_window: 0, // offsetof(aucmdwin_T,auc_win)
-    destroy_aucmd_vec: reovim_window_destroy_aucmd_vec,
+    aucmd_size: 16,             // sizeof(aucmdwin_T)
+    aucmd_window: 0,            // offsetof(aucmdwin_T,auc_win)
     config_size: 480,           // sizeof(WinConfig)
     config_title: 400,          // offsetof(WinConfig,title_chunks)
     config_footer: 440,         // offsetof(WinConfig,footer_chunks)
@@ -1420,10 +1423,6 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     tab_size: 240,               // sizeof(tabpage_T)
     win_size: 10992,             // sizeof(win_T)
     global_alist: (&raw mut global_alist).cast(),
-    last_win_id: reovim_window_last_win_id,
-    register_window: reovim_window_register_window,
-    register_tab: reovim_window_register_tab,
-    init_namespace_set: reovim_window_init_namespace_set,
     win_onebuf_options: 808,         // offsetof(win_T,w_onebuf_opt)
     win_allbuf_options: 2448,        // offsetof(win_T,w_allbuf_opt)
     win_multispace: 256,             // offsetof(win_T,w_p_lcs_chars.multispace)
@@ -1438,11 +1437,6 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     minimal_style: 1,                // kWinStyleMinimal
     autocmd_busy: (&raw const autocmd_busy).cast(),
     pending_free_win: (&raw mut au_pending_free_win).cast(),
-    unregister_window: reovim_window_unregister_window,
-    unlink_alist: reovim_window_unlink_alist,
-    destroy_namespace_set: reovim_window_destroy_namespace_set,
-    clear_tag_entry: reovim_window_clear_tag_entry,
-    free_quickfix: reovim_window_free_quickfix,
     enter_undo: 1,         // 0x01
     enter_new: 4,          // 0x04
     event_winnew: 141,     // EVENT_WINNEW
@@ -1457,7 +1451,6 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     cmdline_row_mut: (&raw mut cmdline_row).cast(),
     message_row: (&raw mut msg_row).cast(),
     full_screen: (&raw const full_screen).cast(),
-    clear_command_area: reovim_window_clear_command_area,
     config_width: 16,          // offsetof(WinConfig,width)
     config_height: 12,         // offsetof(WinConfig,height)
     config_focusable: 49,      // offsetof(WinConfig,focusable)
@@ -1467,50 +1460,38 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     win_viewport_skipcol: 580, // offsetof(win_T,w_viewport_last_skipcol)
     win_empty_rows: 612,       // offsetof(win_T,w_empty_rows)
     win_redraw_type: 684,      // offsetof(win_T,w_redr_type)
-    send_viewport: reovim_window_send_viewport,
-    event_winresized: 143,  // EVENT_WINRESIZED
-    event_winscrolled: 144, // EVENT_WINSCROLLED
-    try_enter: reovim_api_indirect_reovim_window_try_enter,
-    try_leave: reovim_api_indirect_reovim_window_try_leave,
-    switch_error: reovim_api_indirect_reovim_window_switch_error,
-    tab_closed_pre: 80, // offsetof(tabpage_T,tp_did_tabclosedpre)
-    win_diff: 824,      // offsetof(win_T,w_p_diff)
+    event_winresized: 143,     // EVENT_WINRESIZED
+    event_winscrolled: 144,    // EVENT_WINSCROLLED
+    tab_closed_pre: 80,        // offsetof(tabpage_T,tp_did_tabclosedpre)
+    win_diff: 824,             // offsetof(win_T,w_p_diff)
     ruler: (&raw const p_ru).cast(),
     command_close: 79,    // CMD_close
     unload_buffer: 2,     // DOBUF_UNLOAD
     event_tabclosed: 111, // EVENT_TABCLOSED
-    help_buffer: reovim_window_help_buffer,
-    diff_closeoff: diffopt_closeoff,
-    config_row: 24,      // offsetof(WinConfig,row)
-    config_col: 32,      // offsetof(WinConfig,col)
-    config_window: 0,    // offsetof(WinConfig,window)
-    config_bufpos: 4,    // offsetof(WinConfig,bufpos)
-    config_anchor: 40,   // offsetof(WinConfig,anchor)
-    config_fixed: 469,   // offsetof(WinConfig,fixed)
-    config_hide: 470,    // offsetof(WinConfig,hide)
-    config_external: 48, // offsetof(WinConfig,external)
-    config_relative: 44, // offsetof(WinConfig,relative)
-    config_zindex: 56,   // offsetof(WinConfig,zindex)
-    grid_comp_row: 64,   // offsetof(ScreenGrid,comp_row)
-    grid_comp_col: 68,   // offsetof(ScreenGrid,comp_col)
-    grid_comp_index: 80, // offsetof(ScreenGrid,comp_index)
-    grid_zindex: 60,     // offsetof(ScreenGrid,zindex)
-    grid_valid: 56,      // offsetof(ScreenGrid,valid)
-    win_gridview: 10304, // offsetof(win_T,w_grid)
+    config_row: 24,       // offsetof(WinConfig,row)
+    config_col: 32,       // offsetof(WinConfig,col)
+    config_window: 0,     // offsetof(WinConfig,window)
+    config_bufpos: 4,     // offsetof(WinConfig,bufpos)
+    config_anchor: 40,    // offsetof(WinConfig,anchor)
+    config_fixed: 469,    // offsetof(WinConfig,fixed)
+    config_hide: 470,     // offsetof(WinConfig,hide)
+    config_external: 48,  // offsetof(WinConfig,external)
+    config_relative: 44,  // offsetof(WinConfig,relative)
+    config_zindex: 56,    // offsetof(WinConfig,zindex)
+    grid_comp_row: 64,    // offsetof(ScreenGrid,comp_row)
+    grid_comp_col: 68,    // offsetof(ScreenGrid,comp_col)
+    grid_comp_index: 80,  // offsetof(ScreenGrid,comp_index)
+    grid_zindex: 60,      // offsetof(ScreenGrid,zindex)
+    grid_valid: 56,       // offsetof(ScreenGrid,valid)
+    win_gridview: 10304,  // offsetof(win_T,w_grid)
     default_grid: (&raw mut default_grid).cast(),
     relative_laststatus: 5, // kFloatRelativeLaststatus
     relative_tabline: 4,    // kFloatRelativeTabline
     anchor_east: 1,         // kFloatAnchorEast
     anchor_south: 2,        // kFloatAnchorSouth
     messages_zindex: 200,   // kZIndexMessages
-    find_api_window: reovim_api_indirect_reovim_window_find_api_window,
-    send_position: reovim_window_send_position,
-    send_float_position: reovim_window_send_float_position,
-    send_external_position: reovim_window_send_external_position,
     empty_option: (&raw mut empty_string_option).cast(),
     win_statusline: 1080, // offsetof(win_T,w_p_stl)
-    float_error: reovim_api_indirect_reovim_window_float_error,
-    find_window_for_float: reovim_api_indirect_reovim_window_find_for_float,
     split_room: 1,        // WSP_ROOM
     split_below_flag: 64, // WSP_BELOW
     split_noenter: 512,   // WSP_NOENTER
@@ -1519,16 +1500,13 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     tag_preview: (&raw mut g_do_tagpreview).cast(),
     preview_height: (&raw const p_pvh).cast(),
     postponed_split: (&raw mut postponed_split).cast(),
-    split_horizontal: 4,   // WSP_HOR
-    key_down: -25707,      // K_DOWN
-    key_up: -30059,        // K_UP
-    key_left: -27755,      // K_LEFT
-    key_right: -29291,     // K_RIGHT
-    key_backspace: -25195, // K_BS
-    key_enter: -16715,     // K_KENTER
-    grab_filename: grab_file_name,
-    langmap_key: reovim_window_langmap_key,
-    view_quickfix: reovim_window_view_quickfix,
+    split_horizontal: 4,         // WSP_HOR
+    key_down: -25707,            // K_DOWN
+    key_up: -30059,              // K_UP
+    key_left: -27755,            // K_LEFT
+    key_right: -29291,           // K_RIGHT
+    key_backspace: -25195,       // K_BS
+    key_enter: -16715,           // K_KENTER
     screen_handle: 0,            // offsetof(ScreenGrid,handle)
     screen_chars: 8,             // offsetof(ScreenGrid,chars)
     screen_mouse: 59,            // offsetof(ScreenGrid,mouse_enabled)
@@ -1559,8 +1537,6 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     mouse_row: (&raw const mouse_row).cast(),
     mouse_col: (&raw const mouse_col).cast(),
     mouse_grid: (&raw const mouse_grid).cast(),
-    create_preview_buffer: reovim_api_indirect_reovim_window_create_preview_buffer,
-    find_preview_buffer: reovim_api_indirect_reovim_window_find_preview_buffer,
     last_buffer: (&raw mut lastbuf).cast(),
     buffer_prev: 128,      // offsetof(buf_T,b_prev)
     buffer_full_name: 160, // offsetof(buf_T,b_ffname)
@@ -1570,10 +1546,8 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     info_mark: 8,          // offsetof(WinInfo,wi_mark)
     fmark_position: 0,     // offsetof(fmark_T,mark)
     buffer_free_count: reovim_buffer_free_count,
-    lookup_buffer: reovim_buffer_lookup,
     hidden_option: (&raw const p_hid).cast(),
     hide_flag: 32, // CMOD_HIDE
-    replace_home: reovim_buffer_replace_home,
     start_of_line: (&raw const p_sol).cast(),
     jump_options: (&raw const jop_flags).cast(),
     jump_view: 2,            // kOptJopFlagView
@@ -1586,14 +1560,9 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     window_foldlevel: 872,   // offsetof(win_T,w_p_fdl)
     info_size: 1736,         // sizeof(WinInfo)
     foldlevel_start: (&raw const p_fdls).cast(),
-    history_push: reovim_buffer_history_push,
-    history_view: reovim_buffer_history_view,
     didset_window_options: reovim_buffer_didset_options,
-    event_bufadd: 0,    // EVENT_BUFADD
-    event_bufdelete: 2, // EVENT_BUFDELETE
-    quickfix_number: qf_stack_get_bufnr,
-    fio_flags: get_fio_flags,
-    iconv_native: reovim_buffer_iconv_native,
+    event_bufadd: 0,           // EVENT_BUFADD
+    event_bufdelete: 2,        // EVENT_BUFDELETE
     buffer_flags: 140,         // offsetof(buf_T,b_flags)
     buffer_file_id: 192,       // offsetof(buf_T,file_id)
     buffer_file_id_valid: 184, // offsetof(buf_T,file_id_valid)
@@ -1608,26 +1577,18 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     buffer_bom: 10140,         // offsetof(buf_T,b_p_bomb)
     buffer_start_bom: 11132,   // offsetof(buf_T,b_start_bomb)
     updating_screen: (&raw const updating_screen).cast(),
-    empty_ml_flag: 1, // ML_EMPTY
-    terminal_close_raw: reovim_buffer_terminal_close,
+    empty_ml_flag: 1,         // ML_EMPTY
     buffer_binary: 10136,     // offsetof(buf_T,b_p_bin)
     buffer_fixeol: 10384,     // offsetof(buf_T,b_p_fixeol)
     buffer_noeol_line: 11100, // offsetof(buf_T,b_no_eol_lnum)
     auto_chdir_option: (&raw const p_acd).cast(),
-    chdir_file: reovim_buffer_chdir_file,
-    fix_filename: fix_fname,
-    resolve_shortcut: reovim_buffer_resolve_shortcut,
-    check_arg_index: reovim_buffer_check_arg_index,
     prep_buffer: reovim_buffer_prep_buffer,
     restore_buffer: reovim_buffer_restore_buffer,
-    event_filepre: 5,       // EVENT_BUFFILEPRE
-    event_filepost: 4,      // EVENT_BUFFILEPOST
-    buffer_vars: 11160,     // offsetof(buf_T,b_vars)
-    buffer_tick_value: 216, // offsetof(buf_T,changedtick_di.di_tv)
-    buffer_tick_key: 233,   // offsetof(buf_T,changedtick_di.di_key)
-    get_buffer_line: reovim_buffer_get_line,
-    get_buffer_line_len: reovim_buffer_get_line_len,
-    builder_extend: reovim_buffer_builder_extend,
+    event_filepre: 5,                // EVENT_BUFFILEPRE
+    event_filepost: 4,               // EVENT_BUFFILEPOST
+    buffer_vars: 11160,              // offsetof(buf_T,b_vars)
+    buffer_tick_value: 216,          // offsetof(buf_T,changedtick_di.di_tv)
+    buffer_tick_key: 233,            // offsetof(buf_T,changedtick_di.di_key)
     cleanup_b_p_fenc: 10400,         // offsetof(buf_T,b_p_fenc)
     cleanup_b_p_ff: 10408,           // offsetof(buf_T,b_p_ff)
     cleanup_b_p_bh: 10144,           // offsetof(buf_T,b_p_bh)
@@ -1710,7 +1671,6 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     buffer_modeline: 10576,          // offsetof(buf_T,b_p_ml)
     modeline_lines: (&raw const p_mls).cast(),
     readonly_mode: (&raw const readonlymode).cast(),
-    read_buffer_file: reovim_buffer_read_file,
     text_host: (&raw const reovim_text_host).cast(),
     modeline_secure: (&raw mut secure).cast(),
     modeline_context: (&raw mut current_sctx).cast(),
@@ -1725,13 +1685,10 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     read_mtime_ns: 352,    // offsetof(buf_T,b_mtime_read_ns)
     message_scroll: (&raw mut msg_scroll).cast(),
     message_silent: (&raw mut msg_silent).cast(),
-    file_time_differs: reovim_buffer_time_differs,
     io_buffer: (&raw mut IObuff).cast(),
-    modify_filename: modname,
     match_program: 0,       // offsetof(regmatch_T,regprog)
     match_ignore_case: 172, // offsetof(regmatch_T,rm_ic)
     file_ignore_case: (&raw const p_fic).cast(),
-    file_pattern: reovim_buffer_file_pattern,
     getfile_alt: 2,       // GETF_ALT
     getfile_switch: 4,    // GETF_SWITCH
     getfile_setmark: 1,   // GETF_SETMARK
@@ -1760,24 +1717,17 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     change_marks_bytes: 4000,       // sizeof(((buf_T *)0)->b_changelist)
     pending_free_buffer: (&raw mut au_pending_free_buf).cast(),
     dict_keep_threshold: 1073741823, // DO_NOT_FREE_CNT
-    unregister_buffer: reovim_buffer_unregister,
-    remove_local_autocommands: reovim_buffer_remove_local_autocommands,
-    keep_alt_flag: 256, // CMOD_KEEPALT
+    keep_alt_flag: 256,              // CMOD_KEEPALT
     need_fileinfo: (&raw mut need_fileinfo).cast(),
-    argument_count: 0,     // offsetof(alist_T,al_ga.ga_len)
-    argument_invalid: 788, // offsetof(win_T,w_arg_idx_invalid)
-    fix_filename_case: reovim_buffer_fix_filename_case,
+    argument_count: 0,           // offsetof(alist_T,al_ga.ga_len)
+    argument_invalid: 788,       // offsetof(win_T,w_arg_idx_invalid)
     buffer_help: 11170,          // offsetof(buf_T,b_help)
     buffer_filetype: 10416,      // offsetof(buf_T,b_p_ft)
     buffer_did_filetype: 7742,   // offsetof(buf_T,b_did_filetype)
     buffer_keymap_state: 7856,   // offsetof(buf_T,b_kmap_state)
     window_topline_was_set: 368, // offsetof(win_T,w_topline_was_set)
     syntax_spell_language: 1104, // offsetof(synblock_T,b_p_spl)
-    may_end_visual: reovim_buffer_may_end_visual,
-    check_buffer_timestamp: reovim_buffer_check_timestamp,
-    event_bufwinenter: 16, // EVENT_BUFWINENTER
-    keymap_init: reovim_buffer_keymap_init,
-    parse_spell_language: reovim_buffer_parse_spell_language,
+    event_bufwinenter: 16,       // EVENT_BUFWINENTER
     current_time: reovim_buffer_current_time,
     keymap_init_flag: 1, // KEYMAP_INIT
     visual_reselect: (&raw mut VIsual_reselect).cast(),
@@ -1789,7 +1739,6 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     swap_quit: 2,    // SEA_QUIT
     swap_recover: 3, // SEA_RECOVER
     swap_dialog: 1,  // SEA_DIALOG
-    recover_buffer: reovim_buffer_recover,
     message_puts: msg_puts,
     current_listed_flags: 3, // BLN_CURBUF|BLN_LISTED
     ex_command_id: 64,       // offsetof(exarg_T,cmdidx)
@@ -1800,8 +1749,6 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     force_buffer_flag: 1,    // DOBUF_FORCEIT
     skip_help_flag: 4,       // DOBUF_SKIPHELP
     dummy_creation_flags: 4, // BLN_DUMMY
-    prepare_read_arguments: reovim_buffer_prepare_read_arguments,
-    open_memline: reovim_buffer_open_memline,
     buffer_interrupt: (&raw const got_int).cast(),
     buffer_report: (&raw const p_report).cast(),
     buffer_current_start: 0,       // DOBUF_CURRENT
@@ -1825,8 +1772,6 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     buffer_read_stdin: 4,          // READ_STDIN
     buffer_read_nowinenter: 128,   // READ_NOWINENTER
     buffer_cpoptions: (&raw mut p_cpo).cast(),
-    buffer_allocation_error: reovim_buffer_allocation_error,
-    buffer_local_help: get_local_additions,
     no_wait_return: (&raw mut no_wait_return).cast(),
     lock_marks_flag: 2048,                   // CMOD_LOCKMARKS
     buffer_new_flag: 16,                     // BF_NEW
@@ -1867,13 +1812,9 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     copy_options_enter_flag: 1,              // BCO_ENTER
     copy_options_always_flag: 2,             // BCO_ALWAYS
     event_bufnew: 9,                         // EVENT_BUFNEW
-    buffer_next_number: reovim_buffer_next_number,
-    register_buffer: reovim_buffer_register,
-    callback_none_kind: 0, // kCallbackNone
-    event_bufwinleave: 17, // EVENT_BUFWINLEAVE
-    event_bufhidden: 6,    // EVENT_BUFHIDDEN
-    buffer_check_current: reovim_buffer_check_current,
-    diff_hiddenoff: diffopt_hiddenoff,
+    callback_none_kind: 0,                   // kCallbackNone
+    event_bufwinleave: 17,                   // EVENT_BUFWINLEAVE
+    event_bufhidden: 6,                      // EVENT_BUFHIDDEN
     marks_host: (&raw const reovim_mark_host).cast(),
     title_enabled: (&raw const p_title).cast(),
     icon_enabled: (&raw const p_icon).cast(),
@@ -1891,20 +1832,16 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     split_unhide_command: 438, // CMD_sunhide
     buffer_no_enter: (&raw mut autocmd_no_enter).cast(),
     buffer_no_leave: (&raw mut autocmd_no_leave).cast(),
-    jump_clean_flag: 4, // kOptJopFlagClean
-    buffer_autowrite: reovim_buffer_autowrite,
+    jump_clean_flag: 4,         // kOptJopFlagClean
     buffer_notedited_flag: 8,   // BF_NOTEDITED
     window_virtual_column: 596, // offsetof(win_T,w_virtcol)
     message_wait_return: (&raw const need_wait_return).cast(),
-    start_message: msg_start,
     ex_argument: 0,           // offsetof(exarg_T,arg)
     buffer_modifiable: 10584, // offsetof(buf_T,b_p_ma)
     list_name_buffer: (&raw mut NameBuff).cast(),
     list_name_capacity: 4096, // MAXPATHL
     message_column: (&raw const msg_col).cast(),
-    messages_ui: reovim_buffer_messages_ui,
     terminal_running: reovim_buffer_terminal_running,
-    list_format_time: reovim_buffer_list_format_time,
     buffer_last_start: 2,     // DOBUF_LAST
     buffer_modified_start: 3, // DOBUF_MOD
     autocommand_new_buffer: (&raw mut au_new_curbuf).cast(),
@@ -1922,7 +1859,6 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     backup_extension: (&raw mut p_bex).cast(),
     backup_directories: (&raw mut p_bdir).cast(),
     keep_backup: (&raw const p_bk).cast(),
-    rename_file: vim_rename,
     has_file_xattr: HAS_FILE_XATTR,
     backup_probe_open_flags: BACKUP_PROBE_OPEN_FLAGS,
     file_info_uid: 24,                // offsetof(FileInfo,stat.st_uid)
@@ -1956,13 +1892,4 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     shortmess_overwrite_flag: 111,    // SHM_OVER
     shortmess_write_flag: 87,         // SHM_WRITE
     shortmess_abbreviation_flag: 119, // SHM_WRI
-    write_set_filename: set_rw_fname,
-    write_busy_message: reovim_write_busy_message,
-    write_need_conversion: reovim_write_need_conversion,
-    write_temporary_name: vim_tempname,
-    write_iconv_close: reovim_write_iconv_close,
-    write_quoted_name: reovim_write_quoted_name,
-    write_message_file_format: msg_add_fileformat,
-    write_message_counts: reovim_write_message_counts,
-    write_store_file_info: reovim_write_store_file_info,
 });

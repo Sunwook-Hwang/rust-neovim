@@ -126,7 +126,7 @@ unsafe fn shorten_directory(text: *mut u8, h: &StatusHost) {
             1,
             h.path_flags,
             h.path_alpha,
-            o.grapheme_break,
+            crate::options::retired::utf8proc_grapheme_break_stateful,
             *o.arabic_shape != 0 && *o.terminal_bidi == 0,
         );
     }
@@ -164,7 +164,7 @@ unsafe fn text_width(text: *const u8, limit: i32, h: &StatusHost) -> i32 {
             limit,
             &widths,
             o.unicode_property,
-            o.grapheme_break,
+            crate::options::retired::utf8proc_grapheme_break_stateful,
             *o.arabic_shape != 0 && *o.terminal_bidi == 0,
         )
     }
@@ -794,7 +794,7 @@ export!(reovim_redraw_ruler, () -> (), h, {
         h.virtual_column(win, &mut virtual_column);
         *field::<i32>(win, w.win_list) = 1;
     }
-    let empty_line = *s.state & 16 == 0 && *(w.get_buffer_line)(load(win, w.win_buffer), *cursor) == 0;
+    let empty_line = *s.state & 16 == 0 && *crate::value::window::eval_retired::reovim_buffer_get_line(load(win, w.win_buffer), *cursor) == 0;
     let mut buffer = [0u8; 70];
     let line = if load::<i32>(load(win, w.win_buffer), h.buffer_memline_flags) & 1 != 0 { 0 } else { *cursor as i64 };
     let mut length = format_line(buffer.as_mut_ptr(), buffer.len(), line, h);
@@ -2176,9 +2176,9 @@ export!(reovim_build_stl_str_hl, (win: *mut c_void, out: *mut u8, capacity: usiz
         line_number = load(load(win, w.win_buffer), w.buf_lines);
         *field::<i32>(win, w.win_cursor) = line_number;
     }
-    let line = (w.get_buffer_line)(load(win, w.win_buffer), line_number);
+    let line = crate::value::window::eval_retired::reovim_buffer_get_line(load(win, w.win_buffer), line_number);
     let empty_line = *line == 0;
-    let length = (w.get_buffer_line_len)(load(win, w.win_buffer), line_number);
+    let length = crate::value::window::eval_retired::reovim_buffer_get_line_len(load(win, w.win_buffer), line_number);
     let cursor = field::<i32>(win, w.win_cursor);
     let byte_value = if *cursor.add(1) > length {
         *cursor.add(1) = length; *cursor.add(2) = 0; 0

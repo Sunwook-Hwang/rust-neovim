@@ -36,7 +36,7 @@ macro_rules! initial {
 }
 unsafe fn shell_contains(s: &InitialHost, needle: &[u8]) -> bool {
     unsafe {
-        let name = ((*s.base).filename_tail)(*s.shell);
+        let name = crate::paths::retired::entry_path_tail(*s.shell);
         bytes(name).windows(needle.len()).any(|part| part == needle)
     }
 }
@@ -74,7 +74,7 @@ initial!(reovim_set_init_default_shell,()->(),s,h,{
     }
 });
 initial!(reovim_set_init_default_cdpath,()->(),s,h,{
-    let value=(h.environment_value)(c"CDPATH".as_ptr().cast());
+    let value=crate::options::retired::vim_getenv(c"CDPATH".as_ptr().cast());
     if value.is_null() {return;}
     let source=bytes(value);let text=((*(*h.windows).values).malloc)(source.len()*2+2).cast::<u8>();*text=b',';let mut length=1;
     for &character in source {
@@ -89,7 +89,7 @@ initial!(reovim_set_init_default_backupskip,()->(),s,h,{
     let mut output=vec![0u8];let mut item=Vec::new();
     for index in 0..4 {
         let temporary=index==0;
-        let value=if temporary {s.temporary.cast_mut()} else {(h.environment_value)([c"TMPDIR",c"TEMP",c"TMP"][index-1].as_ptr().cast())};
+        let value=if temporary {s.temporary.cast_mut()} else {crate::options::retired::vim_getenv([c"TMPDIR",c"TEMP",c"TMP"][index-1].as_ptr().cast())};
         if !value.is_null() && *value!=0 {
             let source=bytes(value);
             let trailing=!temporary && crate::paths::reovim_path_after_separator(value,value.add(source.len()),s.path_flags)!=0;
@@ -114,7 +114,7 @@ initial!(reovim_set_init_expand_env,()->(),s,h,{
         let option=option_ptr(h,index);let flags=load::<u32>(option,h.option_flags);
         if flags&2!=0 {continue;}
         let variable=load::<*mut c_void>(option,h.option_var);
-        let text=if flags&(1<<15)!=0 && !variable.is_null() {(h.translate)(*variable.cast::<*const u8>()).cast_mut()}else{reovim_option_expand(index,ptr::null(),h)};
+        let text=if flags&(1<<15)!=0 && !variable.is_null() {crate::options::retired::translate(*variable.cast::<*const u8>()).cast_mut()}else{reovim_option_expand(index,ptr::null(),h)};
         if !text.is_null() {
             let copied=duplicate_option_text(h,bytes(text));let size=bytes(copied).len();reovim_set_option_varp(index,variable,OptionValue{kind:2,data:OptionData{string:OptionString{data:copied,size}}},true,h);
             let copied=duplicate_option_text(h,bytes(text));let size=bytes(copied).len();lifecycle::reovim_change_option_default(index,OptionValue{kind:2,data:OptionData{string:OptionString{data:copied,size}}},h.table);

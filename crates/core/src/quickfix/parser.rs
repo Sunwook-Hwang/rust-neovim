@@ -418,7 +418,7 @@ unsafe fn field(
                 }
                 let c = *end;
                 *end = 0;
-                (retired::reovim_option_host.expand_environment)(
+                crate::options::retired::expand_environment(
                     p,
                     (*f).filename,
                     COMMAND_SIZE,

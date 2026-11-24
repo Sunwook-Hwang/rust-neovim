@@ -349,7 +349,7 @@ entry_unwind!("expand_wildcards", entry_expand_wildcards,
     (num_pat: i32, pat: *mut *mut u8, num_files: *mut i32, files: *mut *mut *mut u8, flags: i32) -> i32,
     expand::reovim_path_expand_wildcards(num_pat, pat, num_files, files, flags, PLATFORM));
 entry!("match_suffix", entry_match_suffix, (fname: *mut u8) -> bool, {
-    let opt = ((*crate::host_tables::option()).option)(K_OPT_SUFFIXES);
+    let opt = crate::options::retired::get_option(K_OPT_SUFFIXES);
     let su = **(opt
         .cast::<u8>()
         .add((*crate::host_tables::option()).option_var)

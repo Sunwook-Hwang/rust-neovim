@@ -266,7 +266,7 @@ pub(super) unsafe fn win_drag_status_line(h: &WindowHost, dragwin: *mut c_void, 
             room = *h.rows - *h.cmdline_row;
             if !load::<*mut c_void>(current, h.frame_next).is_null() {
                 room -= *h.command_height as i32 + global_stl_height(h)
-            } else if *(h.min_ch)() > 0 {
+            } else if *retired::reovim_window_min_ch() > 0 {
                 room -= 1
             }
             room = room.max(0);
@@ -940,7 +940,7 @@ unsafe fn winframe_remove(
         }
         let closed = load::<*mut c_void>(win, h.win_frame);
         let parent = load::<*mut c_void>(closed, h.frame_parent);
-        let lock = (h.frame_lock)();
+        let lock = retired::reovim_window_frame_lock();
         *lock += 1;
         let top_left = frame2win(h, parent);
         let mut row = load::<i32>(top_left, h.win_row);
@@ -1356,8 +1356,8 @@ unsafe fn check_window_scroll_resize(
                 window = load(window, h.win_next);
                 continue;
             }
-            let ignored_scroll = (h.event_ignored)(window, false);
-            let size_changed = !(h.event_ignored)(window, true)
+            let ignored_scroll = eval_retired::reovim_window_event_ignored(window, false);
+            let size_changed = !eval_retired::reovim_window_event_ignored(window, true)
                 && (load::<i32>(window, h.win_last_width) != load::<i32>(window, h.win_width)
                     || load::<i32>(window, h.win_last_height) != load::<i32>(window, h.win_height));
             if size_changed {
@@ -1708,7 +1708,7 @@ unsafe fn win_set_inner_size(h: &WindowHost, window: *mut c_void, valid_cursor: 
             load::<i32>(window, h.win_view_width) + border[1] + border[3];
         *field::<i32>(window, h.win_row_offset) = border[0] + load::<i32>(window, h.win_bar_height);
         *field::<i32>(window, h.win_col_offset) = border[3];
-        (h.viewport_margins)(window);
+        eval_retired::reovim_window_viewport_margins(window);
         *field::<bool>(window, h.win_redr_status) = true;
     }
 }
@@ -1877,7 +1877,7 @@ export!(reovim_goto_tabpage_tp,goto_tabpage_tp,(tab:*mut c_void,enter:bool,leave
 unsafe fn goto_tabpage(h: &WindowHost, count: i32) {
     unsafe {
         if h.text_locked() {
-            (h.text_locked_msg)();
+            eval_retired::text_locked_msg();
             return;
         }
         if load::<*mut c_void>(*h.first_tab, h.tab_next).is_null() {
@@ -2162,7 +2162,7 @@ unsafe fn enter_tabpage(
             let stored = load::<i64>(current, h.tab_ch_used);
             if *h.command_height != stored {
                 *field::<i64>(current, h.tab_ch_used) = *h.command_height;
-                let resize = (h.command_frame)();
+                let resize = retired::reovim_window_command_frame();
                 *resize = false;
                 h.set_ch(stored);
                 *resize = true;
@@ -2241,8 +2241,8 @@ unsafe fn win_init_some(h: &WindowHost, new: *mut c_void, old: *mut c_void) {
 export!(reovim_win_init_some,win_init_some,(new:*mut c_void,old:*mut c_void)->());
 unsafe fn free_tabpage(h: &WindowHost, tab: *mut c_void) {
     unsafe {
-        (h.delete_tab_handle)(tab);
-        (h.diff_clear)(tab);
+        retired::reovim_window_delete_tab_handle(tab);
+        eval_retired::reovim_window_diff_clear(tab);
         for index in 0..h.snapshot_count {
             clear_snapshot(h, tab, index);
         }
@@ -2436,7 +2436,7 @@ unsafe fn win_new_screensize(h: &WindowHost) {
 export!(reovim_win_new_screensize,win_new_screensize,()->());
 unsafe fn may_make_initial_scroll_size_snapshot(h: &WindowHost) {
     unsafe {
-        let initialized = (h.initial_snapshot)();
+        let initialized = retired::reovim_window_initial_snapshot();
         if !*initialized {
             *initialized = true;
             snapshot_windows_scroll_size(h);
@@ -2456,7 +2456,7 @@ unsafe fn win_ui_flush(h: &WindowHost, validate: bool) {
                     if tab == *h.current_tab {
                         ui_ext_win_position(h, window, validate);
                     } else {
-                        (h.hide_grid)(load(window, h.grid_handle));
+                        eval_retired::reovim_window_hide_grid(load(window, h.grid_handle));
                         *field::<bool>(window, h.win_pos_changed) = false;
                     }
                     *field::<bool>(window, h.grid_pending) = false;
@@ -2829,7 +2829,7 @@ unsafe fn win_init(h: &WindowHost, new: *mut c_void, old: *mut c_void, flags: i3
             *field::<*mut c_void>(new, h.win_llist) = ptr::null_mut();
             *field::<*mut c_void>(new, h.win_llist_ref) = ptr::null_mut();
         } else {
-            (h.copy_loclist)(old, new);
+            eval_retired::reovim_window_copy_loclist(old, new);
         }
         copy_window_string(h, new, old, h.win_localdir);
         copy_window_string(h, new, old, h.win_prevdir);
@@ -2867,8 +2867,8 @@ export!(reovim_win_init,win_init,(new:*mut c_void,old:*mut c_void,flags:i32)->()
 
 unsafe fn window_layout_locked_err(h: &WindowHost, command: i32, error: *mut c_void) -> bool {
     unsafe {
-        if *(h.split_lock)() > 0 || *(h.close_lock)() > 0 {
-            let kind = if *(h.close_lock)() == 0 && command == h.command_tabnew {
+        if *retired::reovim_window_split_lock() > 0 || *retired::reovim_window_close_lock() > 0 {
+            let kind = if *retired::reovim_window_close_lock() == 0 && command == h.command_tabnew {
                 0
             } else {
                 1
@@ -2901,7 +2901,7 @@ unsafe fn check_split_disallowed_err(
     error: *mut c_void,
 ) -> bool {
     unsafe {
-        if *(h.split_lock)() > 0 {
+        if *retired::reovim_window_split_lock() > 0 {
             h.layout_error(error, 2);
             false
         } else if load::<i32>(load(window, h.win_buffer), h.buffer_split_lock) != 0 {
@@ -3261,7 +3261,10 @@ unsafe fn win_close_buffer(
         let buffer = load::<*mut c_void>(window, h.win_buffer);
         if !buffer.is_null() {
             let mut reference = core::mem::MaybeUninit::<BufferRef>::uninit();
-            (h.set_buffer_ref)(reference.as_mut_ptr().cast(), *h.current_buf);
+            eval_retired::reovim_window_set_buffer_ref(
+                reference.as_mut_ptr().cast(),
+                *h.current_buf,
+            );
             *field::<bool>(window, h.win_locked) = true;
             result = close_buffer(h, window, buffer, action, abort_if_last, true);
             if win_valid_any_tab(h, window) {
@@ -3301,11 +3304,11 @@ unsafe fn win_unclose_buffer(
 export!(reovim_win_unclose_buffer,win_unclose_buffer,(window:*mut c_void,reference:*mut BufferRef,decremented:bool)->());
 unsafe fn trigger_winnewpre(h: &WindowHost) {
     unsafe {
-        *(h.split_lock)() += 1;
-        *(h.close_lock)() += 1;
+        *retired::reovim_window_split_lock() += 1;
+        *retired::reovim_window_close_lock() += 1;
         h.autocmd_null(h.event_winnewpre);
-        *(h.split_lock)() -= 1;
-        *(h.close_lock)() -= 1;
+        *retired::reovim_window_split_lock() -= 1;
+        *retired::reovim_window_close_lock() -= 1;
     }
 }
 export!(reovim_trigger_winnewpre,trigger_winnewpre,()->());
@@ -3333,11 +3336,11 @@ unsafe fn trigger_tabclosedpre(h: &WindowHost, tab: *mut c_void) {
             goto_tabpage_tp(h, tab, false, false);
         }
         RECURSIVE = true;
-        *(h.split_lock)() += 1;
-        *(h.close_lock)() += 1;
+        *retired::reovim_window_split_lock() += 1;
+        *retired::reovim_window_close_lock() += 1;
         h.autocmd_null(h.event_tabclosedpre);
-        *(h.split_lock)() -= 1;
-        *(h.close_lock)() -= 1;
+        *retired::reovim_window_split_lock() -= 1;
+        *retired::reovim_window_close_lock() -= 1;
         RECURSIVE = false;
         let target = if valid_tabpage(h, previous) {
             previous
@@ -3502,29 +3505,29 @@ unsafe fn win_fix_current_dir(h: &WindowHost) {
                 *h.global_dir =
                     duplicate(&*h.values, cwd, CStr::from_ptr(cwd.cast()).count_bytes());
             }
-            let differs = (h.path_compare)(new_dir, cwd) != 0;
+            let differs = eval_retired::reovim_window_path_compare(new_dir, cwd) != 0;
             if *h.acd == 0 && differs {
                 let scope = i32::from(load::<*mut u8>(*h.current_win, h.win_localdir).is_null());
-                (h.dirchanged)(new_dir, scope, true);
+                eval_retired::reovim_window_dirchanged(new_dir, scope, true);
             }
             if h.chdir(new_dir) == 0 && *h.acd == 0 && differs {
                 let scope = i32::from(load::<*mut u8>(*h.current_win, h.win_localdir).is_null());
-                (h.dirchanged)(new_dir, scope, false);
+                eval_retired::reovim_window_dirchanged(new_dir, scope, false);
             }
             *h.last_chdir_reason = ptr::null_mut();
-            (h.shorten_names)();
+            eval_retired::reovim_window_shorten_names();
         } else if !(*h.global_dir).is_null() {
-            let differs = (h.path_compare)(*h.global_dir, cwd) != 0;
+            let differs = eval_retired::reovim_window_path_compare(*h.global_dir, cwd) != 0;
             if *h.acd == 0 && differs {
-                (h.dirchanged)(*h.global_dir, 2, true);
+                eval_retired::reovim_window_dirchanged(*h.global_dir, 2, true);
             }
             if h.chdir(*h.global_dir) == 0 && *h.acd == 0 && differs {
-                (h.dirchanged)(*h.global_dir, 2, false);
+                eval_retired::reovim_window_dirchanged(*h.global_dir, 2, false);
             }
             ((*h.values).free)((*h.global_dir).cast());
             *h.global_dir = ptr::null_mut();
             *h.last_chdir_reason = ptr::null_mut();
-            (h.shorten_names)();
+            eval_retired::reovim_window_shorten_names();
         }
     }
 }
@@ -3573,7 +3576,7 @@ unsafe fn win_free_all(h: &WindowHost) {
             }
             index += 1;
         }
-        (h.destroy_aucmd_vec)();
+        eval_retired::reovim_window_destroy_aucmd_vec();
         while !(*h.first_win).is_null() {
             let mut direction = 0;
             win_free_mem(h, *h.first_win, &mut direction, ptr::null_mut());
@@ -3626,7 +3629,7 @@ unsafe fn alloc_tabpage(h: &WindowHost) -> *mut c_void {
         let tab = ((*h.values).calloc)(1, h.tab_size);
         LAST_HANDLE = LAST_HANDLE.wrapping_add(1);
         *field::<i32>(tab, h.tab_handle) = LAST_HANDLE;
-        (h.register_tab)(tab);
+        retired::reovim_window_register_tab(tab);
         let vars = reovim_tv_dict_alloc(h.values);
         *field::<*mut Dict>(tab, h.tab_vars) = vars;
         h.init_vars(vars, field::<u8>(tab, h.tab_winvar).cast());
@@ -3639,10 +3642,10 @@ export!(reovim_alloc_tabpage,alloc_tabpage,()->*mut c_void);
 unsafe fn win_alloc(h: &WindowHost, after: *mut c_void, hidden: bool) -> *mut c_void {
     unsafe {
         let window = ((*h.values).calloc)(1, h.win_size);
-        let id = (h.last_win_id)();
+        let id = retired::reovim_window_last_win_id();
         *id = id.read().wrapping_add(1);
         *field::<i32>(window, h.win_handle) = *id;
-        (h.register_window)(window);
+        retired::reovim_window_register_window(window);
         *field::<bool>(window, h.grid_mouse) = true;
         h.assign_grid(field::<u8>(window, h.win_grid).cast());
         let vars = reovim_tv_dict_alloc(h.values);
@@ -3671,7 +3674,7 @@ unsafe fn win_alloc(h: &WindowHost, after: *mut c_void, hidden: bool) -> *mut c_
         *field::<bool>(window, h.win_viewport_invalid) = true;
         *field::<i32>(window, h.win_viewport_topline) = 1;
         *field::<i32>(window, h.win_ns_hl) = -1;
-        (h.init_namespace_set)(window);
+        eval_retired::reovim_window_init_namespace_set(window);
         for offset in [
             h.win_scrolloff,
             h.win_all_scrolloff,
@@ -3740,11 +3743,11 @@ export!(reovim_win_alloc_first,win_alloc_first,()->());
 
 unsafe fn win_free(h: &WindowHost, window: *mut c_void, tab: *mut c_void) {
     unsafe {
-        (h.unregister_window)(window);
+        retired::reovim_window_unregister_window(window);
         h.clear_folds(window);
-        (h.unlink_alist)(load(window, h.win_alist));
+        eval_retired::reovim_window_unlink_alist(load(window, h.win_alist));
         (h.block)(true);
-        (h.destroy_namespace_set)(window);
+        eval_retired::reovim_window_destroy_namespace_set(window);
         for offset in [h.win_onebuf_options, h.win_allbuf_options] {
             h.clear_options(field::<u8>(window, offset).cast());
         }
@@ -3767,7 +3770,7 @@ unsafe fn win_free(h: &WindowHost, window: *mut c_void, tab: *mut c_void) {
         }
         ((*h.values).free)(load(window, h.win_lines));
         for index in 0..load::<i32>(window, h.win_tagstack_len) {
-            (h.clear_tag_entry)(
+            eval_retired::reovim_window_clear_tag_entry(
                 field::<u8>(window, h.win_tagstack)
                     .add(index as usize * h.tag_size)
                     .cast(),
@@ -3832,7 +3835,7 @@ unsafe fn win_free(h: &WindowHost, window: *mut c_void, tab: *mut c_void) {
         }
         h.clear_matches(window);
         h.free_jumps(window);
-        (h.free_quickfix)(window);
+        eval_retired::reovim_window_free_quickfix(window);
         ((*h.values).free)(load(window, h.win_colorcolumns));
         win_free_grid(h, window, false);
         if win_valid_any_tab(h, window) {
@@ -4131,7 +4134,7 @@ unsafe fn command_height(h: &WindowHost) {
         {
             frame = load(frame, h.frame_prev);
         }
-        while *h.command_height > i64::from(old) && *(h.command_frame)() {
+        while *h.command_height > i64::from(old) && *retired::reovim_window_command_frame() {
             if frame.is_null() {
                 h.error(5, ptr::null());
                 *h.command_height.cast_mut() = i64::from(old);
@@ -4144,18 +4147,21 @@ unsafe fn command_height(h: &WindowHost) {
             old += amount;
             frame = load(frame, h.frame_prev);
         }
-        if *h.command_height < i64::from(old) && *(h.command_frame)() && !frame.is_null() {
+        if *h.command_height < i64::from(old)
+            && *retired::reovim_window_command_frame()
+            && !frame.is_null()
+        {
             frame_add_height(h, frame, (i64::from(old) - *h.command_height) as i32);
         }
         win_comp_pos(h);
         *h.cmdline_row_mut = *h.rows - *h.command_height as i32;
         *h.redraw_cmdline = true;
         if *h.msg_scrolled == 0 && *h.full_screen {
-            (h.clear_command_area)();
+            eval_retired::reovim_window_clear_command_area();
             *h.message_row = *h.cmdline_row;
         }
         *field::<i64>(*h.current_tab, h.tab_ch_used) = *h.command_height;
-        *(h.min_ch)() = *h.command_height;
+        *retired::reovim_window_min_ch() = *h.command_height;
     }
 }
 export!(reovim_command_height,command_height,()->());
@@ -4258,7 +4264,7 @@ unsafe fn ui_ext_win_viewport(h: &WindowHost, window: *mut c_void) {
             };
         let cursor = load::<crate::value::mbyte::Position>(window, h.win_cursor);
         let grid = field::<c_void>(window, h.win_grid);
-        (h.send_viewport)(
+        eval_retired::reovim_window_send_viewport(
             load(grid, h.screen_handle),
             load(window, h.win_handle),
             load::<i32>(window, h.win_topline) - 1,
@@ -4282,7 +4288,7 @@ unsafe fn may_trigger_win_scrolled_resized(h: &WindowHost) {
     unsafe {
         let resize = (h.has_event)(h.event_winresized);
         let scroll = (h.has_event)(h.event_winscrolled);
-        if RECURSIVE || !(resize || scroll) || !*(h.initial_snapshot)() {
+        if RECURSIVE || !(resize || scroll) || !*retired::reovim_window_initial_snapshot() {
             return;
         }
         let mut count = 0;
@@ -4331,7 +4337,7 @@ unsafe fn may_trigger_win_scrolled_resized(h: &WindowHost) {
         let mut resize_ref = core::mem::MaybeUninit::<BufferRef>::uninit();
         let mut scroll_ref = core::mem::MaybeUninit::<BufferRef>::uninit();
         let resize_name = if resize {
-            (h.set_buffer_ref)(
+            eval_retired::reovim_window_set_buffer_ref(
                 resize_ref.as_mut_ptr().cast(),
                 load(first_resize, h.win_buffer),
             );
@@ -4340,7 +4346,7 @@ unsafe fn may_trigger_win_scrolled_resized(h: &WindowHost) {
             WindowDecimal::new(0)
         };
         let scroll_name = if scroll {
-            (h.set_buffer_ref)(
+            eval_retired::reovim_window_set_buffer_ref(
                 scroll_ref.as_mut_ptr().cast(),
                 load(first_scroll, h.win_buffer),
             );
@@ -4394,7 +4400,7 @@ unsafe fn win_set_buf(
         *h.redrawing_disabled += 1;
         let mut switch = core::mem::MaybeUninit::<SwitchWin>::uninit();
         let mut state = core::mem::MaybeUninit::<[usize; 16]>::uninit();
-        (h.try_enter)(state.as_mut_ptr().cast());
+        eval_retired::reovim_api_indirect_reovim_window_try_enter(state.as_mut_ptr().cast());
         let result = switch_win_noblock(h, switch.as_mut_ptr(), window, tab, true);
         if result != 0 {
             let saved_acd = *h.acd;
@@ -4406,9 +4412,12 @@ unsafe fn win_set_buf(
                 *h.acd.cast_mut() = saved_acd;
             }
         }
-        (h.try_leave)(state.as_mut_ptr().cast(), error.cast());
+        eval_retired::reovim_api_indirect_reovim_window_try_leave(
+            state.as_mut_ptr().cast(),
+            error.cast(),
+        );
         if result == 0 && (*error).kind == h.error_none {
-            (h.switch_error)(error.cast(), handle);
+            eval_retired::reovim_api_indirect_reovim_window_switch_error(error.cast(), handle);
         }
         crate::cursor::viewport::reovim_validate_cursor(*h.current_win, (*h.mouse).viewport);
         restore_win_noblock(h, switch.as_mut_ptr(), true);
@@ -4511,7 +4520,10 @@ unsafe fn win_close_othertab(
                 }
             }
             let buffer = load::<*mut c_void>(window, h.win_buffer);
-            (h.set_buffer_ref)((&mut reference as *mut BufferRef).cast(), buffer);
+            eval_retired::reovim_window_set_buffer_ref(
+                (&mut reference as *mut BufferRef).cast(),
+                buffer,
+            );
             if !buffer.is_null() {
                 decremented = close_buffer(
                     h,
@@ -4559,7 +4571,7 @@ unsafe fn win_close_othertab(
             if load::<bool>(window, h.win_floating) {
                 h.remove_grid(grid);
             }
-            (h.set_buffer_ref)(
+            eval_retired::reovim_window_set_buffer_ref(
                 (&mut reference as *mut BufferRef).cast(),
                 load(window, h.win_buffer),
             );
@@ -4655,7 +4667,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
         if close_last_window_tabpage(h, window, free_buffer, previous_tab) {
             return 0;
         }
-        let help = (h.help_buffer)(load(window, h.win_buffer));
+        let help = eval_retired::reovim_window_help_buffer(load(window, h.win_buffer));
         if !help {
             clear_snapshot(h, *h.current_tab, h.snapshot_help);
         }
@@ -4706,7 +4718,10 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
             return 1;
         }
         let mut reference = core::mem::MaybeUninit::<BufferRef>::uninit();
-        (h.set_buffer_ref)(reference.as_mut_ptr().cast(), load(window, h.win_buffer));
+        eval_retired::reovim_window_set_buffer_ref(
+            reference.as_mut_ptr().cast(),
+            load(window, h.win_buffer),
+        );
         let decremented = win_close_buffer(
             h,
             window,
@@ -4746,7 +4761,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
         if close_last_window_tabpage(h, window, free_buffer, previous_tab) {
             return 0;
         }
-        *(h.split_lock)() += 1;
+        *retired::reovim_window_split_lock() += 1;
         let was_floating = load::<bool>(window, h.win_floating);
         let grid = field::<c_void>(window, h.win_grid);
         if h.multigrid() {
@@ -4764,7 +4779,10 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
                 }
             }
         }
-        (h.set_buffer_ref)(reference.as_mut_ptr().cast(), load(window, h.win_buffer));
+        eval_retired::reovim_window_set_buffer_ref(
+            reference.as_mut_ptr().cast(),
+            load(window, h.win_buffer),
+        );
         let had_ruler = *h.ruler != 0
             && window == *h.current_win
             && load::<i32>(window, h.win_status_height) == 0;
@@ -4850,7 +4868,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
         {
             h.autocmd(h.event_tableave);
         }
-        *(h.split_lock)() -= 1;
+        *retired::reovim_window_split_lock() -= 1;
         if help || quickfix {
             restore_snapshot(
                 h,
@@ -4862,7 +4880,7 @@ unsafe fn win_close(h: &WindowHost, window: *mut c_void, free_buffer: bool, forc
                 i32::from(close_current),
             );
         }
-        if (h.diff_closeoff)() && had_diff && *h.current_tab == previous_tab {
+        if eval_retired::diffopt_closeoff() && had_diff && *h.current_tab == previous_tab {
             let mut count = 0;
             let mut current = first(h, *h.current_tab);
             while !current.is_null() {
@@ -4891,7 +4909,7 @@ unsafe fn ui_ext_win_position(h: &WindowHost, window: *mut c_void, validate: boo
                 *field::<i32>(allocated, h.grid_comp_col) = load(window, h.win_col);
                 *field::<i32>(allocated, h.grid_comp_row) = load(window, h.win_row);
             }
-            (h.send_position)(window);
+            eval_retired::reovim_window_send_position(window);
             return;
         }
         // UI allocation can recurse, so preserve the original config snapshot.
@@ -4903,7 +4921,7 @@ unsafe fn ui_ext_win_position(h: &WindowHost, window: *mut c_void, validate: boo
             h.config_size,
         );
         if load::<bool>(config, h.config_external) {
-            (h.send_external_position)(
+            eval_retired::reovim_window_send_external_position(
                 load(allocated, h.screen_handle),
                 load(window, h.win_handle),
             );
@@ -4914,7 +4932,10 @@ unsafe fn ui_ext_win_position(h: &WindowHost, window: *mut c_void, validate: boo
         let mut col = load::<f64>(config, h.config_col);
         let relative = load::<i32>(config, h.config_relative);
         if relative == h.relative_window {
-            let anchor = (h.find_api_window)(load(config, h.config_window));
+            let anchor = eval_retired::reovim_api_indirect_reovim_window_find_api_window(load(
+                config,
+                h.config_window,
+            ));
             if !anchor.is_null() {
                 let anchor_grid = field::<c_void>(anchor, h.win_grid);
                 if load::<bool>(anchor, h.win_pos_changed)
@@ -4989,7 +5010,7 @@ unsafe fn ui_ext_win_position(h: &WindowHost, window: *mut c_void, validate: boo
         if !load::<bool>(config, h.config_hide) {
             h.put_grid(allocated, comp_row, comp_col, height, width, valid);
             if h.multigrid() {
-                (h.send_float_position)(window, config, grid, row, col);
+                eval_retired::reovim_window_send_float_position(window, config, grid, row, col);
             }
             h.check_cursor_grid(load(allocated, h.screen_handle));
             *field::<bool>(allocated, h.screen_mouse) =
@@ -5000,7 +5021,7 @@ unsafe fn ui_ext_win_position(h: &WindowHost, window: *mut c_void, validate: boo
             }
         } else {
             if h.multigrid() {
-                (h.hide_grid)(load(allocated, h.screen_handle));
+                eval_retired::reovim_window_hide_grid(load(allocated, h.screen_handle));
             }
             h.remove_grid(allocated);
         }
@@ -5026,7 +5047,10 @@ unsafe fn win_new_float(
             if handle != 0 {
                 debug_assert!(!last);
                 // Preserve the API error output when the configured parent is invalid.
-                let parent = (h.find_window_for_float)(handle, error.cast());
+                let parent = eval_retired::reovim_api_indirect_reovim_window_find_for_float(
+                    handle,
+                    error.cast(),
+                );
                 if parent.is_null() {
                     return ptr::null_mut();
                 }
@@ -5068,7 +5092,7 @@ unsafe fn win_new_float(
                     && load::<*mut c_void>(owner, h.tab_first) == window
                     && lastwin_nofloating(h, owner) == window)
             {
-                (h.float_error)(error.cast(), true);
+                eval_retired::reovim_api_indirect_reovim_window_float_error(error.cast(), true);
                 return ptr::null_mut();
             } else if !(*h.command_win).is_null() && !load::<bool>(*h.command_win, h.win_floating) {
                 let mut candidate = first(h, owner);
@@ -5084,7 +5108,10 @@ unsafe fn win_new_float(
                     candidate = load(candidate, h.win_next);
                 }
                 if !other {
-                    (h.float_error)(error.cast(), false);
+                    eval_retired::reovim_api_indirect_reovim_window_float_error(
+                        error.cast(),
+                        false,
+                    );
                     return ptr::null_mut();
                 }
             }
@@ -5321,7 +5348,7 @@ unsafe fn win_split_ins(
             if h.multigrid() {
                 *field::<bool>(window, h.win_pos_changed) = true;
             } else {
-                (h.hide_grid)(load(grid, h.screen_handle));
+                eval_retired::reovim_window_hide_grid(load(grid, h.screen_handle));
                 win_free_grid(h, window, true);
             }
             if load::<bool>(window, h.win_external) {
@@ -5577,7 +5604,7 @@ unsafe fn window_goto_file(h: &WindowHost, command: i32, count: i32) {
             return;
         }
         let mut line = -1;
-        let filename = (h.grab_filename)(count, &mut line);
+        let filename = eval_retired::grab_file_name(count, &mut line);
         if filename.is_null() {
             return;
         }
@@ -5885,7 +5912,7 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
                 } else if count != 0 {
                     count
                 } else {
-                    *h.rows - *(h.min_ch)() as i32
+                    *h.rows - *retired::reovim_window_min_ch() as i32
                 };
                 win_setheight_win(h, height, *h.current_win);
             }
@@ -5931,7 +5958,7 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
             }
             13 => {
                 if h.buffer_type(*h.current_buf, false) {
-                    (h.view_quickfix)();
+                    eval_retired::reovim_window_view_quickfix();
                 }
             }
             103 => {
@@ -5940,7 +5967,7 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
                 if extra == 0 {
                     extra = h.read_key();
                 }
-                extra = (h.langmap_key)(extra);
+                extra = eval_retired::reovim_window_langmap_key(extra);
                 *h.no_mapping -= 1;
                 *h.allow_keys -= 1;
                 h.show_command_key(extra);

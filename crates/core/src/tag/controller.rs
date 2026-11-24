@@ -24,7 +24,7 @@ static mut CACHE: Cache = Cache {
 };
 pub(super) unsafe fn free_cache() {
     unsafe {
-        (super::retired::reovim_option_host.free_wild)(CACHE.count, CACHE.matches);
+        crate::paths::retired::entry_free_wild(CACHE.count, CACHE.matches);
         CACHE.count = 0;
     }
 }
@@ -310,7 +310,7 @@ pub(crate) unsafe fn reovim_tag_control(
                                 &raw const crate::fold::retired::reovim_fold_query_host,
                             );
                         }
-                        ((*options).free_wild)((*cache).count, (*cache).matches);
+                        crate::paths::retired::entry_free_wild((*cache).count, (*cache).matches);
                         (*cache).count = 0;
                         super::files::reovim_tag_free_match();
                         break 'done;
@@ -448,7 +448,7 @@ pub(crate) unsafe fn reovim_tag_control(
                     }
                     if entries != field::<Entry>(*w.current_win, super::function::WINDOW_STACK) {
                         error(5);
-                        ((*options).free_wild)(new_count, new_matches);
+                        crate::paths::retired::entry_free_wild(new_count, new_matches);
                         break;
                     }
                     if !new_tag && !other {
@@ -475,7 +475,7 @@ pub(crate) unsafe fn reovim_tag_control(
                             }
                         }
                     }
-                    ((*options).free_wild)((*cache).count, (*cache).matches);
+                    crate::paths::retired::entry_free_wild((*cache).count, (*cache).matches);
                     (*cache).count = new_count;
                     (*cache).matches = new_matches;
                 }

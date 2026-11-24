@@ -875,8 +875,11 @@ pub(crate) unsafe fn reovim_invoke_range_next(
     unsafe {
         let w = &*windows_host();
         let buffer = load::<*mut c_void>(win, w.win_buffer);
-        let text = (w.get_buffer_line)(buffer, line);
-        let length = (w.get_buffer_line_len)(load(win, w.win_buffer), line);
+        let text = crate::value::window::eval_retired::reovim_buffer_get_line(buffer, line);
+        let length = crate::value::window::eval_retired::reovim_buffer_get_line_len(
+            load(win, w.win_buffer),
+            line,
+        );
         let offset = offset.max(1);
         let end = if offset <= length - begin {
             let end = begin + offset;
@@ -946,7 +949,10 @@ pub(crate) unsafe fn reovim_handle_breakindent(
             if (*line).diff_highlight != 0 {
                 attr = combine(attr, window_attribute(win, (*line).diff_highlight));
             }
-            let text = (w.get_buffer_line)(load(win, w.win_buffer), (*line).line);
+            let text = crate::value::window::eval_retired::reovim_buffer_get_line(
+                load(win, w.win_buffer),
+                (*line).line,
+            );
             let mut count =
                 crate::value::indent::reovim_get_breakindent_win(win, text, indent_host());
             if (*line).row == (*line).start_row {

@@ -1710,7 +1710,7 @@ unsafe fn redraw(h: &Host, config: *mut c_void) {
             col_off = 1;
             extra_space = true;
         }
-        (options.init_window_config)(config);
+        crate::options::retired::init_window_config(config);
         let border = border_width(h);
         let mut border_attr = 0;
         let mut border_char = 0;

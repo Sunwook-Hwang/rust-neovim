@@ -56,15 +56,18 @@ impl OptionHost {
     #[inline]
     pub(crate) unsafe fn format_illegal(&self, out: *mut u8, capacity: usize, character: i32) {
         unsafe {
-            let fmt = (self.translate)(c"E539: Illegal character <%s>".as_ptr().cast());
-            let ch = (self.trans_character)(character);
+            let fmt =
+                crate::options::retired::translate(c"E539: Illegal character <%s>".as_ptr().cast());
+            let ch = crate::options::retired::transchar(character);
             snprintf(out, capacity, fmt, ch);
         }
     }
     #[inline]
     pub(crate) unsafe fn format_after(&self, out: *mut u8, capacity: usize, character: i32) {
         unsafe {
-            let fmt = (self.translate)(c"E535: Illegal character after <%c>".as_ptr().cast());
+            let fmt = crate::options::retired::translate(
+                c"E535: Illegal character after <%c>".as_ptr().cast(),
+            );
             snprintf(out, capacity, fmt, character);
         }
     }
@@ -77,7 +80,7 @@ impl OptionHost {
         field: *const u8,
     ) {
         unsafe {
-            let fmt = (self.translate)(format);
+            let fmt = crate::options::retired::translate(format);
             snprintf(out, capacity, fmt, field);
         }
     }
@@ -98,7 +101,9 @@ impl OptionHost {
     #[inline]
     pub(crate) unsafe fn format_missing(&self, out: *mut u8, capacity: usize, character: i32) {
         unsafe {
-            let fmt = (self.translate)(c"E526: Missing number after <%s>".as_ptr().cast());
+            let fmt = crate::options::retired::translate(
+                c"E526: Missing number after <%s>".as_ptr().cast(),
+            );
             let ch = self.completion_translate_byte(character);
             snprintf(out, capacity, fmt, ch);
         }
@@ -128,7 +133,7 @@ impl OptionHost {
             } else {
                 c"E594: Need at least %d columns".as_ptr().cast()
             };
-            let fmt = (self.translate)(raw);
+            let fmt = crate::options::retired::translate(raw);
             snprintf(out, size, fmt, count);
         }
     }
@@ -143,7 +148,7 @@ impl OptionHost {
         representation: *const u8,
     ) {
         unsafe {
-            let fmt = (self.translate)(
+            let fmt = crate::options::retired::translate(
                 c"Invalid value for option '%s': expected %s, got %s %s"
                     .as_ptr()
                     .cast(),
@@ -162,7 +167,8 @@ impl OptionHost {
     #[inline]
     pub(crate) unsafe fn format_unknown_option(&self, out: *mut u8, size: usize, name: *const u8) {
         unsafe {
-            let fmt = (self.translate)(c"E355: Unknown option: %s".as_ptr().cast());
+            let fmt =
+                crate::options::retired::translate(c"E355: Unknown option: %s".as_ptr().cast());
             snprintf(out, size, fmt, name);
         }
     }
@@ -174,7 +180,7 @@ impl OptionHost {
         error: *const u8,
     ) -> i32 {
         unsafe {
-            let translated = (self.translate)(error);
+            let translated = crate::options::retired::translate(error);
             snprintf(out, capacity, c"%s".as_ptr().cast(), translated)
         }
     }
@@ -769,7 +775,7 @@ impl OptionHost {
                 1 => c"\n--- Global option values ---".as_ptr().cast(),
                 _ => c"\n--- Local option values ---".as_ptr().cast(),
             };
-            let title = (self.translate)(raw);
+            let title = crate::options::retired::translate(raw);
             crate::message::reovim_msg_puts_title(title, (*self.screen).messages);
         }
     }
@@ -782,7 +788,7 @@ impl OptionHost {
     #[inline]
     pub(crate) unsafe fn variable_error(&self) {
         unsafe {
-            let msg = (self.translate)(c"E356: get_varp ERROR".as_ptr().cast());
+            let msg = crate::options::retired::translate(c"E356: get_varp ERROR".as_ptr().cast());
             crate::message::reovim_iemsg(msg, (*self.screen).messages);
         }
     }
@@ -946,7 +952,7 @@ impl OptionHost {
                 p,
                 0,
                 false,
-                self.grapheme_break,
+                crate::options::retired::utf8proc_grapheme_break_stateful,
                 *self.arabic_shape != 0 && *self.terminal_bidi == 0,
             )
         }
@@ -2126,7 +2132,7 @@ impl OptionHost {
         const HLF_W: i32 = 26;
         const VV_WARNINGMSG: i32 = 4;
         unsafe {
-            let warning = (self.translate)(
+            let warning = crate::options::retired::translate(
                 c"W17: Arabic requires UTF-8, do ':set encoding=utf-8'"
                     .as_ptr()
                     .cast(),

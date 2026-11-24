@@ -182,7 +182,7 @@ unsafe fn list(e: *mut Exarg) {
                 };
             }
         }
-        (retired::reovim_window_host.shorten_names)();
+        crate::value::window::eval_retired::reovim_window_shorten_names();
         let highlights = [
             &raw mut retired::qfFile_hl_id,
             &raw mut retired::qfSep_hl_id,

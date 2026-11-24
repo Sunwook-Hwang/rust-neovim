@@ -26,7 +26,7 @@ const K_OPT_SUFFIXES: i32 = 295;
 #[inline]
 unsafe fn option_str(opt_idx: i32) -> *mut u8 {
     unsafe {
-        let opt = ((*crate::host_tables::option()).option)(opt_idx);
+        let opt = crate::options::retired::get_option(opt_idx);
         let varp = *(opt
             .cast::<u8>()
             .add((*crate::host_tables::option()).option_var)

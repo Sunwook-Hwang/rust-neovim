@@ -146,7 +146,12 @@ pub(crate) unsafe fn reovim_tag_jump(
             }
             if keep_help {
                 super::retired::keep_help_flag = if preview != 0 {
-                    (w.help_buffer)(*slot::<*mut c_void>(saved_window, w.win_buffer))
+                    crate::value::window::eval_retired::reovim_window_help_buffer(*slot::<
+                        *mut c_void,
+                    >(
+                        saved_window,
+                        w.win_buffer,
+                    ))
                 } else {
                     *slot::<bool>(*w.current_buf, super::files::BUFFER_HELP)
                 };

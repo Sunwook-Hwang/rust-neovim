@@ -87,7 +87,7 @@ const K_OPT_WILDIGNORECASE: i32 = 350;
 
 unsafe fn option_var_ptr(opt_idx: i32) -> *mut c_void {
     unsafe {
-        let opt = (reovim_option_host.option)(opt_idx);
+        let opt = crate::options::retired::get_option(opt_idx);
         *(opt
             .cast::<u8>()
             .add(reovim_option_host.option_var)

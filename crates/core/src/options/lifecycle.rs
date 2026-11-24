@@ -92,7 +92,7 @@ lifecycle!(reovim_set_string_default,(index:i32,value:*mut u8,allocated:bool)->(
 lifecycle!(reovim_set_init_tablocal,()->(),s,h,{*s.command_height=(*field::<OptionValue>(reovim_get_option(s.command_height_index,s),h.option_default)).data.number});
 lifecycle!(reovim_set_iminsert_global,(buffer:*mut c_void)->(),s,h,{let _=s;*h.insert_mode_global=load(buffer,h.buffer_insert_mode)});
 lifecycle!(reovim_set_imsearch_global,(buffer:*mut c_void)->(),s,h,{let _=s;*h.search_mode_global=load(buffer,h.buffer_search_mode)});
-lifecycle!(reovim_reset_modifiable,()->(),s,h,{*field::<i32>(*(*h.windows).current_buf,h.buffer_modifiable)=0;*h.modifiable_global.cast_mut()=0;let index=(*s.base).find_option_name;let index=index(c"modifiable".as_ptr().cast(),10);reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}},s)});
+lifecycle!(reovim_reset_modifiable,()->(),s,h,{*field::<i32>(*(*h.windows).current_buf,h.buffer_modifiable)=0;*h.modifiable_global.cast_mut()=0;let index=crate::options::retired::find_option_len;let index=index(c"modifiable".as_ptr().cast(),10);reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}},s)});
 lifecycle!(reovim_set_title_defaults,()->(),s,h,{let _=h;for (index,variable) in [(s.title_index,s.title),(s.icon_index,s.icon)] {if !reovim_option_was_set(index,s) {reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}},s);*variable=0;}}});
 crate::foundations::layout!(
     reovim_option_lifecycle_layout,

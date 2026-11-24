@@ -1686,7 +1686,7 @@ export!(reovim_check_abbr,(character:i32,line:*mut u8,column:i32,minimum:i32)->b
             if character<256 && !(32..=126).contains(&character) {typed[0]=22;size=1;}
             if character>=256 {character-=256;}
             let encoded=crate::unicode::reovim_utf_char2bytes(character,typed.as_mut_ptr().add(size));typed[size+encoded as usize]=0;
-            let escaped=crate::text_unicode::reovim_text_escape_keys(typed.as_ptr().add(size),128,254,88,(*h.options).string_allocate);
+            let escaped=crate::text_unicode::reovim_text_escape_keys(typed.as_ptr().add(size),128,254,88,crate::options::retired::xmalloc);
             if !escaped.is_null() {let length=CStr::from_ptr(escaped.cast()).count_bytes();ptr::copy(escaped,typed.as_mut_ptr().add(size),length);size+=length;(*h.input).free(escaped.cast());}
         }
         typed[size]=0;super::buffer::reovim_ins_typebuf(typed.as_mut_ptr(),1,0,true,(*entry).silent!=0,h.buffers);
@@ -1731,7 +1731,7 @@ export!(reovim_eval_map_expr,(entry:*mut MapBlock,character:i32)->*mut u8,h,{
     if text.is_null() {return ptr::null_mut();}
     let mut result=ptr::null_mut();
     if replace {crate::keycodes::reovim_replace_termcodes(text,CStr::from_ptr(text.cast()).count_bytes(),&mut result,0,2,ptr::null_mut(),*h.compatibility,h.keys);}
-    else {result=crate::text_unicode::reovim_text_escape_keys(text,128,254,88,(*h.options).string_allocate);}
+    else {result=crate::text_unicode::reovim_text_escape_keys(text,128,254,88,crate::options::retired::xmalloc);}
     (*h.input).free(text.cast());result
 });
 

@@ -137,7 +137,7 @@ impl RegisterHost {
                 true,
                 &widths,
                 o.unicode_property,
-                o.grapheme_break,
+                crate::options::retired::utf8proc_grapheme_break_stateful,
                 *o.arabic_shape != 0 && *o.terminal_bidi == 0,
             )
         }
@@ -326,7 +326,7 @@ impl RegisterHost {
                 text,
                 0,
                 false,
-                o.grapheme_break,
+                crate::options::retired::utf8proc_grapheme_break_stateful,
                 *o.arabic_shape != 0 && *o.terminal_bidi == 0,
             )
         }
@@ -755,7 +755,7 @@ export!(reovim_put_in_typebuf,(text:*mut u8,escape:bool,colon:bool,silent:i32)->
     reovim_put_reedit_in_typebuf(silent,h);
     if colon {result=super::buffer::reovim_ins_typebuf(c"\n".as_ptr().cast_mut().cast(),-1,0,true,silent!=0,h.buffers);}
     if result==1 {
-        let value=if escape {crate::text_unicode::reovim_text_escape_keys(text,128,254,88,(*h.options).string_allocate)} else {text};
+        let value=if escape {crate::text_unicode::reovim_text_escape_keys(text,128,254,88,crate::options::retired::xmalloc)} else {text};
         result=if value.is_null() {0}
             else {super::buffer::reovim_ins_typebuf(value,if escape {-1} else {0},0,true,silent!=0,h.buffers)};
         if escape {(*h.input).free(value.cast());}
@@ -798,7 +798,7 @@ export!(reovim_do_execreg,(name:i32,colon:i32,add_newline:i32,silent:i32)->i32,h
         let options=&*h.options;
         let escaped=crate::text_unicode::reovim_text_escape(*h.last_command,
             c"\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f".as_ptr().cast(),
-            22,false,options.escape_remove,options.grapheme_break,*options.arabic_shape!=0 && *options.terminal_bidi==0,options.string_allocate);
+            22,false,crate::options::retired::rem_backslash,crate::options::retired::utf8proc_grapheme_break_stateful,*options.arabic_shape!=0 && *options.terminal_bidi==0,crate::options::retired::xmalloc);
         let text=if *h.visual_active && CStr::from_ptr(escaped.cast()).to_bytes().starts_with(b"'<,'>") {escaped.add(5)} else {escaped};
         let result=reovim_put_in_typebuf(text,true,true,silent,h);(*h.input).free(escaped.cast());return result;
     }
@@ -821,7 +821,7 @@ export!(reovim_do_execreg,(name:i32,colon:i32,add_newline:i32,silent:i32)->i32,h
                 text=reovim_execreg_line_continuation((*register).lines,&mut index,h);allocated=true;
             }
         }
-        let escaped=crate::text_unicode::reovim_text_escape_keys(text,128,254,88,(*h.options).string_allocate);
+        let escaped=crate::text_unicode::reovim_text_escape_keys(text,128,254,88,crate::options::retired::xmalloc);
         if allocated {(*h.input).free(text.cast());}
         let result=super::buffer::reovim_ins_typebuf(escaped,remap,0,true,silent!=0,h.buffers);
         (*h.input).free(escaped.cast());if result==0 {return 0;}
@@ -952,7 +952,7 @@ export!(reovim_dis_msg,(text:*const u8,skip_escape:bool)->(),h,{
     let options=&*h.options;
     while *text!=0 && !(*text==27 && skip_escape && *text.add(1)==0) {
         remaining-=h.pointer_cells(text);if remaining<0 {break;}
-        let length=crate::grapheme::reovim_cluster_len(text,0,false,options.grapheme_break,*options.arabic_shape!=0 && *options.terminal_bidi==0);
+        let length=crate::grapheme::reovim_cluster_len(text,0,false,crate::options::retired::utf8proc_grapheme_break_stateful,*options.arabic_shape!=0 && *options.terminal_bidi==0);
         let length=length.max(1);h.outtrans(text,length,0,false);text=text.add(length as usize);
     }
     super::os::reovim_os_breakcheck((*(*h.buffers).reader).os);

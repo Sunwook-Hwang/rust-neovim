@@ -26,7 +26,7 @@ const K_OPT_FILEIGNORECASE: i32 = 96;
 #[inline]
 pub(super) unsafe fn ignore_case() -> bool {
     unsafe {
-        let opt = ((*crate::host_tables::option()).option)(K_OPT_FILEIGNORECASE);
+        let opt = crate::options::retired::get_option(K_OPT_FILEIGNORECASE);
         let varp = *(opt
             .cast::<u8>()
             .add((*crate::host_tables::option()).option_var)

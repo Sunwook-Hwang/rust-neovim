@@ -70,7 +70,7 @@ unsafe fn ucs2bytes(_h: &WindowHost, mut code: u32, destination: *mut *mut u8, f
 }
 unsafe fn make_bom(h: &WindowHost, buffer: *mut u8, name: *mut u8) -> i32 {
     unsafe {
-        let flags = (h.fio_flags)(name);
+        let flags = eval_retired::get_fio_flags(name);
         if flags == FIO_LATIN1 || flags == 0 {
             return 0;
         }
@@ -84,7 +84,7 @@ unsafe fn make_bom(h: &WindowHost, buffer: *mut u8, name: *mut u8) -> i32 {
     }
 }
 unsafe fn buf_write_convert_with_iconv(
-    h: &WindowHost,
+    _h: &WindowHost,
     state: *mut c_void,
     buffer: *mut *mut u8,
     len: *mut i32,
@@ -98,7 +98,7 @@ unsafe fn buf_write_convert_with_iconv(
         let mut to = state.converted;
         let mut incomplete = false;
         if state.first != 0 {
-            (h.iconv_native)(
+            eval_retired::reovim_buffer_iconv_native(
                 state.iconv,
                 ptr::null_mut(),
                 ptr::null_mut(),
@@ -112,7 +112,7 @@ unsafe fn buf_write_convert_with_iconv(
             }
             state.first = 0;
         }
-        if (h.iconv_native)(
+        if eval_retired::reovim_buffer_iconv_native(
             state.iconv,
             &mut from,
             &mut from_len,
@@ -353,7 +353,7 @@ unsafe fn get_fileinfo_os(
 unsafe fn check_mtime(h: &WindowHost, buffer: *mut c_void, info: *mut c_void) -> i32 {
     unsafe {
         let seconds = load::<i64>(buffer, h.read_mtime);
-        if seconds != 0 && (h.file_time_differs)(info, seconds, load(buffer, h.read_mtime_ns)) {
+        if seconds != 0 && eval_retired::reovim_buffer_time_differs(info, seconds, load(buffer, h.read_mtime_ns)) {
             *h.message_scroll = 1;
             *h.message_silent = 0;
             h.write_changed_warning();
@@ -387,14 +387,14 @@ unsafe fn buf_get_backup_name(
         if length > 1 && h.after_path_separator(h.io_buffer, end) && *end.sub(1) == *end.sub(2) {
             let name = h.percent_swap_name(h.io_buffer, end, filename);
             if !name.is_null() {
-                backup = (h.modify_filename)(name, extension, no_dot);
+                backup = eval_retired::modname(name, extension, no_dot);
                 ((*h.values).free)(name.cast());
             }
         }
         if backup.is_null() {
             let root = h.file_in_directory(filename, h.io_buffer);
             if !root.is_null() {
-                backup = (h.modify_filename)(root, extension, no_dot);
+                backup = eval_retired::modname(root, extension, no_dot);
                 ((*h.values).free)(root.cast());
             }
         }
@@ -878,7 +878,7 @@ unsafe fn buf_write_make_backup(
                     }
                 }
                 if !(*backup).is_null() {
-                    if (h.rename_file)(filename, *backup) == 0 {
+                    if eval_retired::vim_rename(filename, *backup) == 0 {
                         break;
                     }
                     ((*h.values).free)((*backup).cast());
@@ -917,13 +917,13 @@ unsafe fn restore_write_backup(
         if !backup.is_null() && destination == filename {
             if copy {
                 if !h.file_exists(filename) {
-                    (h.rename_file)(backup, filename);
+                    eval_retired::vim_rename(backup, filename);
                 }
                 if h.file_exists(filename) {
                     h.remove_file(backup);
                 }
             } else {
-                (h.rename_file)(backup, filename);
+                eval_retired::vim_rename(backup, filename);
             }
         }
         if !new_file && !h.file_exists(filename) {
@@ -1010,7 +1010,7 @@ unsafe fn buf_write(
                 .to_bytes()
                 .contains(&b'F')
         {
-            if (h.write_set_filename)(filename, short_name) == 0 {
+            if eval_retired::set_rw_fname(filename, short_name) == 0 {
                 return 0;
             }
             buffer = *h.current_buf;
@@ -1065,7 +1065,7 @@ unsafe fn buf_write(
         *h.message_scroll =
             i32::from(!(h.write_shortmessage(h.shortmess_overwrite_flag) && !*h.exiting));
         if !filtering {
-            (h.write_busy_message)(buffer, if cfg!(unix) { filename } else { short_name });
+            eval_retired::reovim_write_busy_message(buffer, if cfg!(unix) { filename } else { short_name });
         }
         *h.message_scroll = 0;
         let mut small_storage = core::mem::MaybeUninit::<[u8; 256]>::uninit();
@@ -1217,10 +1217,10 @@ unsafe fn buf_write(
             } else {
                 load::<*mut u8>(buffer, h.cleanup_b_p_fenc)
             };
-            let converted = (h.write_need_conversion)(encoding);
+            let converted = eval_retired::reovim_write_need_conversion(encoding);
             let mut write_flags = 0;
             if converted {
-                write_flags = (h.fio_flags)(encoding);
+                write_flags = eval_retired::get_fio_flags(encoding);
                 if write_flags & (FIO_UCS2 | FIO_UCS4 | FIO_UTF16 | FIO_UTF8) != 0 {
                     state.capacity = size as usize
                         * if write_flags & (FIO_UCS2 | FIO_UTF16 | FIO_UTF8) != 0 {
@@ -1248,7 +1248,7 @@ unsafe fn buf_write(
                     }
                     state.first = 1;
                 } else if **h.write_charconvert != 0 {
-                    destination = (h.write_temporary_name)();
+                    destination = eval_retired::vim_tempname();
                     if destination.is_null() {
                         write_error(
                             h,
@@ -1446,7 +1446,7 @@ unsafe fn buf_write(
                 let mut output = bytes;
                 line = start;
                 while line <= end {
-                    let mut input = (h.get_buffer_line)(buffer, line);
+                    let mut input = eval_retired::reovim_buffer_get_line(buffer, line);
                     if undo_file {
                         let length = CStr::from_ptr(input.cast()).to_bytes_with_nul().len();
                         h.write_hash_update(hash_state, input, length as u32 as usize);
@@ -1646,7 +1646,7 @@ unsafe fn buf_write(
                         if h.copy_file(backup, filename) == 0 {
                             end = 1;
                         }
-                    } else if (h.rename_file)(backup, filename) == 0 {
+                    } else if eval_retired::vim_rename(backup, filename) == 0 {
                         end = 1;
                     }
                 }
@@ -1659,7 +1659,7 @@ unsafe fn buf_write(
                 filename = short_name;
             }
             if !filtering {
-                (h.write_quoted_name)(1025, buffer, filename);
+                eval_retired::reovim_write_quoted_name(1025, buffer, filename);
                 let mut space = false;
                 if state.conversion_error != 0 {
                     write_message_append(h, c" CONVERSION ERROR");
@@ -1685,10 +1685,10 @@ unsafe fn buf_write(
                     write_message_append(h, c"[noeol]");
                     space = true;
                 }
-                if (h.write_message_file_format)(file_format) {
+                if eval_retired::msg_add_fileformat(file_format) {
                     space = true;
                 }
-                (h.write_message_counts)(space, line, characters);
+                eval_retired::reovim_write_message_counts(space, line, characters);
                 if !h.write_shortmessage(h.shortmess_write_flag) {
                     let abbreviated = h.write_shortmessage(h.shortmess_abbreviation_flag);
                     write_message_append(
@@ -1730,12 +1730,12 @@ unsafe fn buf_write(
                 };
             }
             if **h.write_patch_mode != 0 && do_backup {
-                let original = (h.modify_filename)(filename, *h.write_patch_mode, false);
+                let original = eval_retired::modname(filename, *h.write_patch_mode, false);
                 if !backup.is_null() {
                     if original.is_null() {
                         h.write_patch_error(0);
                     } else if !h.file_exists(original) {
-                        (h.rename_file)(backup, original);
+                        eval_retired::vim_rename(backup, original);
                         ((*h.values).free)(backup.cast());
                         backup = ptr::null_mut();
                         #[cfg(unix)]
@@ -1792,17 +1792,17 @@ unsafe fn buf_write(
         ((*h.values).free)(free_encoding.cast());
         ((*h.values).free)(state.converted.cast());
         if state.iconv as usize != usize::MAX {
-            (h.write_iconv_close)(state.iconv);
+            eval_retired::reovim_write_iconv_close(state.iconv);
         }
         h.write_free_acl(acl);
         if !error.message.is_null() {
-            (h.write_quoted_name)(925, buffer, if cfg!(unix) { filename } else { short_name });
+            eval_retired::reovim_write_quoted_name(925, buffer, if cfg!(unix) { filename } else { short_name });
             emit_err(h, error_ptr);
             status = 0;
             if end == 0 {
                 h.write_damage_warning();
                 if h.file_info(filename, old_info) {
-                    (h.write_store_file_info)(buffer, old_info);
+                    eval_retired::reovim_write_store_file_info(buffer, old_info);
                     *field::<i64>(buffer, h.read_mtime) = load(buffer, h.buffer_modified_seconds);
                     *field::<i64>(buffer, h.read_mtime_ns) =
                         load(buffer, h.buffer_modified_nanoseconds);

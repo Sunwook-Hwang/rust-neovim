@@ -2028,7 +2028,10 @@ pub unsafe extern "C" fn reovim_win_update_visual(
                                 position.line >= (*visual).line
                             } {
                                 position.col =
-                                    (w.get_buffer_line_len)(load(win, w.win_buffer), position.line);
+                                    crate::value::window::eval_retired::reovim_buffer_get_line_len(
+                                        load(win, w.win_buffer),
+                                        position.line,
+                                    );
                                 let mut column = 0;
                                 h.last_virtual_column(win, &mut position, &mut column);
                                 last_column = last_column.max(column);

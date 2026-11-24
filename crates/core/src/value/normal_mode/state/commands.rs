@@ -347,7 +347,7 @@ pub(super) unsafe fn normal_execute(h: &NormalHost, state: *mut VimState, key: i
         }
         if *h.visual_active
             && *h.visual_select
-            && (((*m.options).cmdline_printable)((*s).c)
+            && (crate::options::retired::vim_isprintc((*s).c)
                 || matches!((*s).c, 10 | 13)
                 || (*s).c == h.keypad_enter as i32)
         {
