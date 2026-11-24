@@ -5,12 +5,7 @@ pub(crate) mod strings_retired;
 mod strings_retired_prep;
 use std::ptr;
 
-unsafe extern "C" {
-    fn strchr(text: *const u8, byte: i32) -> *mut u8;
-    fn memchr(data: *const std::ffi::c_void, byte: i32, length: usize) -> *mut std::ffi::c_void;
-    fn strcspn(text: *const u8, reject: *const u8) -> usize;
-    fn strnlen(s: *const core::ffi::c_char, limit: usize) -> usize;
-}
+use crate::ffi::libc_ext::{memchr, qsort, strchr, strcmp, strnlen, tolower};
 
 pub type Alloc = unsafe extern "C" fn(usize) -> *mut u8;
 type RemoveSlash = unsafe extern "C" fn(*const u8) -> bool;
@@ -191,7 +186,9 @@ pub unsafe extern "C" fn reovim_text_skip_escaped(p: *const u8) -> *mut u8 {
                 }
                 literal = 0;
             } else if literal == 8 {
-                p = p.add(strcspn(p, c" \t\\\x16".as_ptr().cast()));
+                while !matches!(*p, 0 | b' ' | b'\t' | b'\\' | 0x16) {
+                    p = p.add(1);
+                }
                 literal = 0;
                 continue;
             } else {
@@ -1177,19 +1174,8 @@ pub unsafe extern "C" fn reovim_text_to_newline(text: *const u8) -> *mut u8 {
     unsafe { reovim_text_find_nul(text, b'\n' as _) }
 }
 
-unsafe extern "C" {
-    fn tolower(character: i32) -> i32;
-    fn strcmp(left: *const u8, right: *const u8) -> i32;
-    fn qsort(
-        array: *mut core::ffi::c_void,
-        count: usize,
-        size: usize,
-        compare: unsafe extern "C" fn(*const core::ffi::c_void, *const core::ffi::c_void) -> i32,
-    );
-}
 /// # Safety
 /// Strings are terminated or readable through maximum bytes, whichever comes first.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_vim_strnicmp(
     left: *const u8,
     right: *const u8,
@@ -1210,7 +1196,6 @@ pub unsafe extern "C" fn reovim_vim_strnicmp(
 }
 /// # Safety
 /// The source is terminated and the native allocator satisfies ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_save_upper(
     text: *const u8,
     length: usize,
@@ -1233,7 +1218,6 @@ pub unsafe extern "C" fn reovim_save_upper(
 }
 /// # Safety
 /// Both sort slots contain live string pointers.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sort_compare(
     left: *const core::ffi::c_void,
     right: *const core::ffi::c_void,
@@ -1242,7 +1226,6 @@ pub unsafe extern "C" fn reovim_sort_compare(
 }
 /// # Safety
 /// Array has count initialized, writable string slots and owns their allocation.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sort_strings(strings: *mut *mut u8, count: i32) {
     unsafe {
         qsort(
@@ -1262,7 +1245,6 @@ pub struct KeyValue {
 }
 /// # Safety
 /// Comparator records and their nullable strings satisfy native lifetime rules.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmp_keyvalue(
     left: *const core::ffi::c_void,
     right: *const core::ffi::c_void,
@@ -1276,7 +1258,6 @@ pub unsafe extern "C" fn reovim_cmp_keyvalue(
 }
 /// # Safety
 /// Non-NULL inputs are terminated, and the callback retains native locale semantics.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_striequal(
     left: *const u8,
     right: *const u8,

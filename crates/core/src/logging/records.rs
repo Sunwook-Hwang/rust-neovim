@@ -39,11 +39,10 @@ pub unsafe extern "C" fn reovim_log_init(
     INITIALIZED.store(true, Ordering::Release);
 }
 
+use crate::ffi::libc_ext::{fprintf, fwrite, snprintf};
+
 unsafe extern "C" {
-    fn fprintf(file: *mut c_void, fmt: *const u8, ...) -> i32;
-    fn fputc(c: i32, file: *mut c_void) -> i32;
     fn fflush(file: *mut c_void) -> i32;
-    fn snprintf(dst: *mut u8, size: usize, fmt: *const u8, ...) -> i32;
 }
 
 #[repr(C)]
@@ -94,7 +93,7 @@ pub unsafe extern "C" fn reovim_logmsg(
             );
             (streams.payload)(streams.err, record);
             if record.newline {
-                fputc(10, streams.err);
+                fwrite(b"\n".as_ptr().cast(), 1, 1, streams.err);
             }
             std::process::abort();
         }
@@ -272,7 +271,7 @@ unsafe fn write_record(
             return false;
         }
         if record.newline {
-            fputc(10, stream);
+            fwrite(b"\n".as_ptr().cast(), 1, 1, stream);
         }
         fflush(stream) != -1
     }

@@ -197,7 +197,6 @@ unsafe fn remove_byte(buffer: *mut u8, length: &mut usize, index: usize) {
 /// # Safety
 /// Host services, native values and va_list context obey their C contracts.
 /// Destination can be NULL only when capacity is zero. Source strings retain C lifetimes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_vsnprintf_typval(
     buffer: *mut u8,
     capacity: usize,
@@ -735,7 +734,6 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
 
 /// # Safety
 /// The native va_list context, selected indexes and type pointers are initialized.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_format_select(
     _context: *mut c_void,
     types: *mut *const u8,
@@ -766,7 +764,6 @@ pub struct Builder {
 }
 /// # Safety
 /// Builder, format and native va_list context are valid and exclusively mutable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_kv_do_printf(
     _builder: *mut Builder,
     _format: *const u8,
@@ -777,7 +774,6 @@ pub unsafe extern "C" fn reovim_kv_do_printf(
 }
 /// # Safety
 /// Arena and native argument context obey their ownership and va_list contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_arena_printf(
     arena: *mut crate::allocation::Arena,
     _format: *const u8,
@@ -834,16 +830,13 @@ pub(crate) unsafe fn arena_push_bytes(
     arena: *mut crate::allocation::Arena,
     bytes: &[u8],
 ) -> crate::decoration::ApiString {
-    unsafe extern "C" {
-        static reovim_allocation_host: crate::allocation::AllocationHost;
-    }
     unsafe {
         let len = bytes.len();
         let buffer = crate::allocation::reovim_arena_alloc(
             arena,
             len + 1,
             false,
-            &raw const reovim_allocation_host,
+            &raw const crate::foundations::memory_retired::reovim_allocation_host,
         )
         .cast::<u8>();
         if len > 0 {
@@ -866,7 +859,6 @@ pub(crate) unsafe fn arena_push_fmt(
 }
 /// # Safety
 /// Buffer has a terminated prefix and obeys the same formatting contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_snprintf_add(
     buffer: *mut u8,
     capacity: usize,
@@ -888,7 +880,6 @@ pub unsafe extern "C" fn reovim_snprintf_add(
 }
 /// # Safety
 /// Output has capacity bytes, and the Native va_list context is initialized.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_snprintf_safelen(
     buffer: *mut u8,
     capacity: usize,

@@ -6,9 +6,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::process::{Command, Stdio};
 
-unsafe extern "C" {
-    fn fwrite(ptr: *const c_void, size: usize, count: usize, file: *mut c_void) -> usize;
-}
+use crate::ffi::libc_ext::fwrite;
 
 #[repr(C)]
 pub struct Trace {

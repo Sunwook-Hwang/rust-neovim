@@ -19,32 +19,28 @@ struct UvTimeval64 {
     tv_usec: i32,
 }
 
+use crate::ffi::libc_ext::fputs;
+use crate::ffi::libuv::uv_strerror;
+#[cfg(feature = "exitfree")]
+use crate::foundations::memory_retired::entered_free_all_mem;
+use crate::os_time::entry_os_localtime as os_localtime;
+use crate::paths::path_tail;
+use crate::startup::globals_retired::{g_min_log_level, g_stats, ui_client_channel_id};
+use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
+
 unsafe extern "C" {
     #[cfg_attr(target_os = "macos", link_name = "__stdoutp")]
     static stdout: *mut c_void;
     #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
     static stderr: *mut c_void;
-    static mut g_stats: [u8; 24];
-    static g_min_log_level: i32;
-    static ui_client_channel_id: u64;
-    #[cfg(feature = "exitfree")]
-    static entered_free_all_mem: bool;
 
-    fn fputs(s: *const u8, stream: *mut c_void) -> c_int;
     fn strftime(out: *mut u8, max: usize, fmt: *const u8, tm: *const c_void) -> usize;
     fn strerror(errnum: c_int) -> *mut u8;
     fn uv_gettimeofday(tv: *mut UvTimeval64) -> c_int;
     fn uv_print_all_handles(loop_: *mut c_void, stream: *mut c_void);
-    fn uv_strerror(err: c_int) -> *const u8;
-    fn os_localtime(result: *mut c_void) -> *mut c_void;
     fn os_getenv_buf(name: *const u8, buf: *mut u8, bufsize: usize) -> *const u8;
-    fn get_vim_var_str(index: i32) -> *mut u8;
     #[cfg(unix)]
     fn backtrace(array: *mut *mut c_void, size: c_int) -> c_int;
-}
-
-unsafe extern "C-unwind" {
-    fn path_tail(fname: *const u8) -> *mut u8;
 }
 
 unsafe extern "C" fn reovim_log_payload_str(
@@ -104,7 +100,7 @@ unsafe extern "C" fn reovim_log_identity(
 
 unsafe fn log_output(scratch: *mut u8, size: usize) -> records::Output {
     records::Output {
-        ui: unsafe { ui_client_channel_id != 0 },
+        ui: unsafe { *((&raw const ui_client_channel_id).cast::<u64>()) != 0 },
         scratch,
         capacity: size,
         time: reovim_log_timestamp,
@@ -189,7 +185,13 @@ pub(super) unsafe fn log_text(
             .cast::<u8>()
             .add(OFF_G_STATS_LOG_SKIP)
             .cast::<i16>();
-        records::reovim_logmsg(&record, &streams, skipped, g_min_log_level, cleanup)
+        records::reovim_logmsg(
+            &record,
+            &streams,
+            skipped,
+            *((&raw const g_min_log_level).cast::<i32>()),
+            cleanup,
+        )
     }
 }
 

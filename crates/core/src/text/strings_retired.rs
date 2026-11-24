@@ -3,33 +3,10 @@
 
 use crate::allocation::AllocationHost;
 use crate::format::output::FormatHost;
-use crate::value::expression::evaluator::EvaluatorHost;
 use crate::value::expression::text::{self as expr_text, TextHost};
 use crate::value::mbyte::MbyteHost;
 use crate::value::{Value, ValueHost};
-use core::ffi::{c_char, c_int, c_void};
-
-#[repr(transparent)]
-pub struct TypeNames([*const u8; 14]);
-unsafe impl Sync for TypeNames {}
-
-#[unsafe(no_mangle)]
-pub static reovim_text_type_names: TypeNames = TypeNames([
-    c"unknown".as_ptr().cast(),
-    c"int".as_ptr().cast(),
-    c"long int".as_ptr().cast(),
-    c"long long int".as_ptr().cast(),
-    c"signed size_t".as_ptr().cast(),
-    c"unsigned int".as_ptr().cast(),
-    c"unsigned long int".as_ptr().cast(),
-    c"unsigned long long int".as_ptr().cast(),
-    c"size_t".as_ptr().cast(),
-    c"pointer".as_ptr().cast(),
-    c"percent".as_ptr().cast(),
-    c"char".as_ptr().cast(),
-    c"string".as_ptr().cast(),
-    c"float".as_ptr().cast(),
-]);
+use core::ffi::{c_char, c_void};
 
 /// # Safety
 /// `message` points to a NUL-terminated string.
@@ -38,20 +15,16 @@ pub unsafe extern "C" fn reovim_text_gettext(message: *const u8) -> *mut u8 {
     message.cast_mut()
 }
 
-unsafe extern "C" {
-    static reovim_allocation_host: AllocationHost;
-    static reovim_text_host: TextHost;
-    static reovim_value_host: ValueHost;
-    static reovim_mbyte_host: MbyteHost;
-    static reovim_evaluator_host: EvaluatorHost;
-    static p_arshape: i32;
-    static p_tbidi: i32;
-
-    fn snprintf(out: *mut u8, capacity: usize, fmt: *const u8, ...) -> c_int;
-    fn rem_backslash(p: *const u8) -> bool;
-    fn utf8proc_grapheme_break_stateful(a: i32, b: i32, state: *mut i32) -> bool;
-    fn utf_ptr2cells(p: *const u8) -> i32;
-}
+use crate::ffi::libc_ext::snprintf;
+use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
+use crate::foundations::memory_retired::reovim_allocation_host;
+use crate::startup::globals_retired::{p_arshape, p_tbidi};
+use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
+use crate::value::expression::text::retired::{
+    entry_rem_backslash as rem_backslash, reovim_text_host,
+};
+use crate::value::mbyte::retired::{reovim_mbyte_host, utf_ptr2cells};
+use crate::value::typval_retired::reovim_value_host;
 
 unsafe extern "C" fn alloc_u8(size: usize) -> *mut u8 {
     unsafe { crate::allocation::xmalloc(size).cast() }
@@ -103,7 +76,7 @@ pub(crate) unsafe fn format_error(kind: i32, arg: i32, fmt: *const u8) {
     }
 }
 
-#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
 pub static reovim_format_host: FormatHost = FormatHost(0);
 
 // --- String utilities ------------------------------------------------------------------
@@ -139,7 +112,8 @@ pub unsafe extern "C" fn vim_strsave_escaped_ext(
             bsl,
             rem_backslash,
             utf8proc_grapheme_break_stateful,
-            p_arshape != 0 && p_tbidi == 0,
+            *((&raw const p_arshape).cast::<i32>()) != 0
+                && *((&raw const p_tbidi).cast::<i32>()) == 0,
             alloc_u8,
         )
     }
@@ -192,7 +166,8 @@ pub unsafe extern "C" fn reverse_text(s: *const u8) -> *mut u8 {
         crate::text_unicode::reovim_text_reverse_clusters(
             s,
             utf8proc_grapheme_break_stateful,
-            p_arshape != 0 && p_tbidi == 0,
+            *((&raw const p_arshape).cast::<i32>()) != 0
+                && *((&raw const p_tbidi).cast::<i32>()) == 0,
             alloc_u8,
         )
     }
@@ -306,7 +281,8 @@ pub unsafe extern "C" fn f_strwidth(argvars: *mut Value, rettv: *mut Value, _fpt
             &raw const options,
             crate::value::mbyte::retired::reovim_unicode_property,
             utf8proc_grapheme_break_stateful,
-            p_arshape != 0 && p_tbidi == 0,
+            *((&raw const p_arshape).cast::<i32>()) != 0
+                && *((&raw const p_tbidi).cast::<i32>()) == 0,
         );
     }
 }

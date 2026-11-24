@@ -40,10 +40,8 @@ pub struct SourceFrame {
     pub kind: i32,
     pub info: *mut c_void,
 }
+use crate::ffi::libc_ext::snprintf;
 use retired::reovim_message_core_host;
-unsafe extern "C" {
-    fn snprintf(output: *mut u8, capacity: usize, format: *const u8, ...) -> i32;
-}
 #[repr(C)]
 pub struct MessageData {
     pub source: ApiString,
@@ -1100,7 +1098,12 @@ unsafe fn verbose_open(h: &Host) -> i32 {
             *h.verbose_opened = true;
             *h.verbose_stream = retired::os_fopen(*h.verbose_file, c"a".as_ptr().cast());
             if (*h.verbose_stream).is_null() {
-                typed_error((&raw const retired::e_notopen), *h.verbose_file, false, h);
+                typed_error(
+                    (&raw const retired::e_notopen).cast(),
+                    *h.verbose_file,
+                    false,
+                    h,
+                );
                 return 0;
             }
         }
@@ -4243,7 +4246,7 @@ unsafe fn progress_autocmd(
     }
 }
 export!(reovim_emsg_invreg,(name:i32)->(),h,{let text=translated(name,false,h);typed_error(c"E354: Invalid register name: '%s'".as_ptr().cast(),text,false,h)});
-export!(reovim_internal_error,(where_:*const u8)->(),h,{typed_error((&raw const retired::e_intern2),where_,true,h)});
+export!(reovim_internal_error,(where_:*const u8)->(),h,{typed_error((&raw const retired::e_intern2).cast(),where_,true,h)});
 export!(reovim_msgmore,(n:i32)->(),h,{more_lines(n,h)});
 export!(reovim_msg_progress,(text:*mut u8,id:*const u8,status:*const u8,highlight:i32,history:bool,trunc:bool)->*mut u8,h,{progress(text,id,status,highlight,history,trunc,h)});
 export!(reovim_do_autocmd_progress,(id:crate::decoration::ApiObject,message:Highlighted,data:*mut MessageData)->(),h,{progress_autocmd(id,message,data,h)});
