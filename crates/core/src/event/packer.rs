@@ -760,6 +760,7 @@ export!(reovim_rpc_mpack_ext,extension,(data:*mut u8,len:usize,kind:i8,buffer:*m
 export!(reovim_rpc_mpack_handle,handle,(kind:i32,value:i32,buffer:*mut Buffer)->());
 /// # Safety
 /// Native object/buffer/host layouts and flush callback lifetime remain valid.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_rpc_mpack_object(
     value: *mut Object,
     buffer: *mut Buffer,

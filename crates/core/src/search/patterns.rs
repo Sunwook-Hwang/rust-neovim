@@ -521,6 +521,7 @@ export!(reovim_find_mps_values,find_mps_values,(init:*mut i32,find:*mut i32,back
 
 /// # Safety
 /// Output is writable for capacity usize values, or is null for a size query.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_search_layout(out: *mut usize, capacity: usize) -> usize {
     const DATA: &[usize] = &[
         core::mem::size_of::<Offset>(),

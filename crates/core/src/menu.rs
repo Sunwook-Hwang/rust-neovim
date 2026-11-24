@@ -36,6 +36,7 @@ predicate!(reovim_menu_is_popup, b"PopUp");
 predicate!(reovim_menu_is_toolbar, b"ToolBar");
 /// # Safety
 /// Name must be a Native NUL-terminated menu name.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_menu_is_menubar(name: *const u8) -> bool {
     unsafe {
         !reovim_menu_is_popup(name)
@@ -46,16 +47,19 @@ pub unsafe extern "C" fn reovim_menu_is_menubar(name: *const u8) -> bool {
 }
 /// # Safety
 /// Name must be a Native NUL-terminated menu name.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_menu_is_separator(name: *const u8) -> bool {
     unsafe { *name == b'-' && *name.add(bytes(name).len() - 1) == b'-' }
 }
 /// # Safety
 /// Name must be a Native NUL-terminated menu name.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_menu_is_hidden(name: *const u8) -> bool {
     unsafe { *name == b']' || (reovim_menu_is_popup(name) && *name.add(5) != 0) }
 }
 /// # Safety
 /// Both names must be NUL-terminated menu names.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_menu_namecmp(name: *const u8, other: *const u8) -> bool {
     unsafe {
         let mut i = 0;
@@ -70,6 +74,7 @@ pub unsafe extern "C" fn reovim_menu_namecmp(name: *const u8, other: *const u8) 
 }
 /// # Safety
 /// Native menu name fields obey the original nullable translation contract.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_menu_name_equal(
     name: *const u8,
     translated: *const u8,
@@ -88,6 +93,7 @@ pub unsafe extern "C" fn reovim_menu_name_equal(
 }
 /// # Safety
 /// Cmd is the Native command spelling; optional output pointers are writable.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_get_menu_cmd_modes(
     cmd: *const u8,
     force: bool,
@@ -161,6 +167,7 @@ const MODE_INDEX: [u8; 256] = {
     }
     table
 };
+#[unsafe(no_mangle)]
 pub extern "C" fn reovim_get_menu_mode_str(modes: i32) -> *const u8 {
     MODE_TEXTS[MODE_INDEX[modes as u8 as usize] as usize]
         .as_ptr()
@@ -168,6 +175,7 @@ pub extern "C" fn reovim_get_menu_mode_str(modes: i32) -> *const u8 {
 }
 /// # Safety
 /// Path must be a Native mutable NUL-terminated menu argument.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_menu_skip_part(mut path: *mut u8) -> *mut u8 {
     unsafe {
         while !matches!(*path, 0 | b'.' | b' ' | b'\t') {
@@ -181,6 +189,7 @@ pub unsafe extern "C" fn reovim_menu_skip_part(mut path: *mut u8) -> *mut u8 {
 }
 /// # Safety
 /// Argument must be a Native mutable NUL-terminated menu argument.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_menu_translate_tab_and_shift(start: *mut u8) -> *mut u8 {
     unsafe {
         let mut arg = start;

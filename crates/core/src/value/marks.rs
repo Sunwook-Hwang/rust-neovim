@@ -2205,6 +2205,7 @@ export!(reovim_get_raw_global_mark,get_raw_global_mark,(name:i8) -> ExtendedMark
 
 /// # Safety
 /// Output is writable for capacity usize values, or null for a size query.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mark_layout(out: *mut usize, capacity: usize) -> usize {
     const DATA: &[usize] = &[
         core::mem::size_of::<View>(),
