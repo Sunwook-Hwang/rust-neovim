@@ -3645,3 +3645,4 @@ pub(crate) unsafe fn unshowmode(force: bool) {
 pub(crate) unsafe fn update_screen() -> i32 {
     unsafe { reovim_update_screen(crate::host_tables::screen()) }
 }
+pub(crate) mod retired;

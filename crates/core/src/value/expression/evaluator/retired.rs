@@ -1,0 +1,186 @@
+//! Retired `eval.c` (`REOVIM_RUST_CORE`): the C file no longer compiles. Its 104 C entry
+//! points (105 with `exitfree`), its file-scope state (`eval_lavars_used`, `echo_hl_id`, the
+//! timer map and id, the parser recursion counters, the position result) and the fifteen host
+//! tables it defined live here; `hosts.rs` holds the tables and the `static` C callbacks they
+//! name. Every entry point forwards to the same Rust kernel the C wrapper called, with the same
+//! host table. Checked by `tests/eval_retired_eval_verify.py`.
+#![allow(non_upper_case_globals, non_snake_case)]
+mod hosts;
+use crate::value::Value;
+use crate::value::expression::evaluator::parser::ScriptContext;
+use core::ffi::c_void;
+
+/// `&reovim_evaluator_host` (the Rust table that replaced `eval/vars.c`'s).
+fn ev() -> *const crate::value::expression::evaluator::EvaluatorHost {
+    crate::host_tables::evaluator()
+}
+
+/// Address of one of the host tables defined in `hosts.rs`, cast to the kernel's host type.
+macro_rules! host {
+    ($name:ident) => {
+        (&raw const hosts::$name).cast()
+    };
+}
+
+// C entry points of the retired file (same names and signatures as eval.h).
+macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+    /// # Safety
+    /// Retains the C entry point of the retired `eval.c`; same contract as the C function.
+    #[allow(clippy::too_many_arguments)]
+    #[unsafe(export_name = $c)]
+    pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+}}
+
+/// `bool *eval_lavars_used = NULL;`
+#[unsafe(no_mangle)]
+pub static mut eval_lavars_used: *mut bool = core::ptr::null_mut();
+
+/// `int reovim_callback_depth = 0;` (named by `reovim_evaluator_host`).
+#[unsafe(no_mangle)]
+pub static mut reovim_callback_depth: i32 = 0;
+
+/// `void eval_clear(void)` (`#ifdef EXITFREE`).
+///
+/// # Safety
+/// Same contract as the C function.
+#[cfg(feature = "exitfree")]
+#[unsafe(export_name = "eval_clear")]
+pub unsafe extern "C-unwind" fn eval_clear() {
+    unsafe {
+        crate::value::expression::evaluator::lifecycle::reovim_lifecycle_clear(host!(
+            reovim_lifecycle_host
+        ))
+    }
+}
+
+/// `Object eval_foldtext(win_T *wp)`: the kernel writes the result through a pointer.
+///
+/// # Safety
+/// Same contract as the C function.
+#[unsafe(export_name = "eval_foldtext")]
+pub unsafe extern "C-unwind" fn eval_foldtext(wp: *mut c_void) -> crate::decoration::ApiObject {
+    let mut output = core::mem::MaybeUninit::<crate::decoration::ApiObject>::uninit();
+    unsafe {
+        crate::value::expression::evaluator::parser::reovim_eval_foldtext(
+            ev(),
+            wp.cast_const(),
+            output.as_mut_ptr().cast(),
+        );
+        output.assume_init()
+    }
+}
+
+/// `static void timer_close_cb(TimeWatcher *tw, void *data)` (named by the timer host).
+unsafe extern "C" fn timer_close_cb(watcher: *mut c_void, data: *mut c_void) {
+    unsafe {
+        crate::value::expression::evaluator::timer::reovim_timer_closed(
+            host!(reovim_timer_host),
+            watcher,
+            data,
+        )
+    }
+}
+
+entry!("get_v_event",get_v_event,(saved:*mut c_void)->*mut c_void,crate::value::expression::evaluator::parser::reovim_get_v_event(ev(), saved.cast()).cast());
+entry!("restore_v_event",restore_v_event,(event:*mut c_void, saved:*mut c_void)->(),crate::value::expression::evaluator::parser::reovim_restore_v_event(ev(), event.cast(), saved.cast()));
+entry!("num_divide",num_divide,(a:i64, b:i64)->i64,crate::value::expression::reovim_num_divide(host!(reovim_expression_host), a, b));
+entry!("num_modulus",num_modulus,(a:i64, b:i64)->i64,crate::value::expression::reovim_num_modulus(host!(reovim_expression_host), a, b));
+entry!("eval_init",eval_init,()->(),crate::value::expression::evaluator::lifecycle::reovim_lifecycle_init(host!(reovim_lifecycle_host)));
+entry!("fill_evalarg_from_eap",fill_evalarg_from_eap,(arg:*mut c_void, command:*mut c_void, skip:bool)->(),crate::value::expression::evaluator::reovim_fill_evalarg_from_eap(ev(), arg.cast(), command.cast(), skip));
+entry!("eval_to_bool",eval_to_bool,(arg:*mut c_void, error:*mut c_void, command:*mut c_void, skip:bool, simple:bool)->bool,crate::value::expression::evaluator::reovim_eval_to_bool(ev(), arg.cast(), error.cast(), command.cast(), skip, simple));
+entry!("eval_expr_valid_arg",eval_expr_valid_arg,(tv:*const c_void)->bool,crate::value::expression::evaluator::reovim_eval_expr_valid_arg(ev(), tv.cast()));
+entry!("eval_expr_typval",eval_expr_typval,(expr:*const c_void, want_func:bool, argv:*mut c_void, argc:i32, ret:*mut c_void)->i32,crate::value::expression::evaluator::reovim_eval_expr_typval(ev(), expr.cast(), want_func, argv.cast(), argc, ret.cast()));
+entry!("eval_expr_to_bool",eval_expr_to_bool,(expr:*const c_void, error:*mut c_void)->bool,crate::value::expression::evaluator::reovim_eval_expr_to_bool(ev(), expr.cast(), error.cast()));
+entry!("eval_to_string_skip",eval_to_string_skip,(arg:*mut c_void, command:*mut c_void, skip:bool)->*mut c_void,crate::value::expression::evaluator::reovim_eval_to_string_skip(ev(), arg.cast(), command.cast(), skip).cast());
+entry!("skip_expr",skip_expr,(arg:*mut c_void, context:*mut c_void)->i32,crate::value::expression::evaluator::reovim_skip_expr(ev(), arg.cast(), context.cast()));
+entry!("eval_to_string_eap",eval_to_string_eap,(arg:*mut c_void, join:bool, command:*mut c_void, simple:bool)->*mut c_void,crate::value::expression::evaluator::reovim_eval_to_string_eap(ev(), arg.cast(), join, command.cast(), simple).cast());
+entry!("eval_to_string",eval_to_string,(source:*mut c_void, join:bool, simple:bool)->*mut c_void,crate::value::expression::evaluator::lifecycle::reovim_lifecycle_string(host!(reovim_lifecycle_host), source.cast(), join, simple).cast());
+entry!("eval_to_string_safe",eval_to_string_safe,(source:*mut c_void, sandbox:bool, simple:bool)->*mut c_void,crate::value::expression::evaluator::parser::reovim_eval_to_string_safe(ev(), source.cast(), sandbox, simple).cast());
+entry!("eval_to_number",eval_to_number,(expr:*mut c_void, simple:bool)->i64,crate::value::expression::evaluator::reovim_eval_to_number(ev(), expr.cast(), simple));
+entry!("eval_expr",eval_expr,(source:*mut c_void, command:*mut c_void)->*mut c_void,crate::value::expression::evaluator::lifecycle::reovim_lifecycle_expression(host!(reovim_lifecycle_host), source.cast(), command.cast()).cast());
+entry!("eval_expr_ext",eval_expr_ext,(source:*mut c_void, command:*mut c_void, simple:bool)->*mut c_void,crate::value::expression::evaluator::parser::reovim_eval_expr_ext(ev(), source.cast(), command.cast(), simple).cast());
+entry!("call_vim_function",call_vim_function,(name:*const c_void, argc:i32, argv:*mut c_void, ret:*mut c_void)->i32,crate::value::expression::evaluator::reovim_call_vim_function(ev(), name.cast(), argc, argv.cast(), ret.cast()));
+entry!("call_func_retstr",call_func_retstr,(name:*const c_void, argc:i32, args:*mut c_void)->*mut c_void,crate::value::expression::evaluator::parser::reovim_call_func_retstr(ev(), name.cast(), argc, args.cast()).cast());
+entry!("call_func_retlist",call_func_retlist,(name:*const c_void, argc:i32, args:*mut c_void)->*mut c_void,crate::value::expression::evaluator::parser::reovim_call_func_retlist(ev(), name.cast(), argc, args.cast()).cast());
+entry!("eval_foldexpr",eval_foldexpr,(window:*const c_void, prefix:*mut c_void)->i32,crate::value::expression::evaluator::parser::reovim_eval_foldexpr(ev(), window.cast(), prefix.cast()));
+entry!("get_lval",get_lval,(name:*mut c_void, result:*mut c_void, lp:*mut c_void, unlet:bool, skip:bool, flags:i32, name_flags:i32)->*mut c_void,crate::value::expression::evaluator::lvalue::reovim_lvalue_get(host!(reovim_lvalue_host), name.cast(), result.cast(), lp.cast(), unlet, skip, flags, name_flags).cast());
+entry!("clear_lval",clear_lval,(lp:*mut c_void)->(),crate::value::expression::evaluator::lvalue::reovim_lvalue_clear(host!(reovim_lvalue_host), lp.cast()));
+entry!("set_var_lval",set_var_lval,(lp:*mut c_void, end:*mut c_void, result:*mut c_void, copy:bool, constant:bool, op:*const c_void)->(),crate::value::expression::evaluator::lvalue::reovim_lvalue_set(host!(reovim_lvalue_host), lp.cast(), end.cast(), result.cast(), copy, constant, op.cast()));
+entry!("eval_for_line",eval_for_line,(arg:*const c_void, error:*mut c_void, command:*mut c_void, context:*mut c_void)->*mut c_void,crate::value::expression::evaluator::iteration::reovim_iteration_eval(host!(reovim_iteration_host), arg.cast(), error.cast(), command.cast(), context.cast()).cast());
+entry!("next_for_item",next_for_item,(state:*mut c_void, arg:*mut c_void)->bool,crate::value::expression::evaluator::iteration::reovim_iteration_next(host!(reovim_iteration_host), state.cast(), arg.cast()));
+entry!("free_for_info",free_for_info,(state:*mut c_void)->(),crate::value::expression::evaluator::iteration::reovim_iteration_free(host!(reovim_iteration_host), state.cast()));
+entry!("set_context_for_expression",set_context_for_expression,(xp:*mut c_void, arg:*mut c_void, command:i32)->(),crate::value::expression::evaluator::completion::reovim_expression_context(host!(reovim_expression_completion_host), xp.cast(), arg.cast(), command));
+entry!("pattern_match",pattern_match,(pattern:*const c_void, text:*const c_void, ic:bool)->i32,crate::value::expression::evaluator::reovim_pattern_match(ev(), pattern.cast(), text.cast(), ic));
+entry!("clear_evalarg",clear_evalarg,(arg:*mut c_void, command:*mut c_void)->(),crate::value::expression::evaluator::reovim_clear_evalarg(ev(), arg.cast(), command.cast()));
+entry!("eval0",eval0,(arg:*mut c_void, ret:*mut c_void, command:*mut c_void, context:*mut c_void)->i32,crate::value::expression::evaluator::reovim_eval0(ev(), arg.cast(), ret.cast(), command.cast(), context.cast()));
+entry!("may_call_simple_func",may_call_simple_func,(arg:*const c_void, ret:*mut c_void)->i32,crate::value::expression::evaluator::reovim_may_call_simple_func(ev(), arg.cast(), ret.cast()));
+entry!("eval1",eval1,(arg:*mut c_void, ret:*mut c_void, context:*mut c_void)->i32,crate::value::expression::evaluator::reovim_eval1(ev(), arg.cast(), ret.cast(), context.cast()));
+entry!("grow_string_tv",grow_string_tv,(a:*mut c_void, s:*const c_void)->i32,crate::value::expression::reovim_grow_string_tv(host!(reovim_expression_host), a.cast(), s.cast()));
+entry!("f_slice",f_slice,(args:*mut c_void, ret:*mut c_void)->(),crate::value::expression::evaluator::parser::reovim_f_slice(ev(), args.cast(), ret.cast()));
+entry!("eval_option",eval_option,(arg:*mut c_void, ret:*mut c_void, evaluate:bool)->i32,crate::value::expression::evaluator::parser::reovim_eval_option(ev(), arg.cast(), ret.cast(), evaluate));
+entry!("eval_interp_string",eval_interp_string,(arg:*mut c_void, ret:*mut c_void, evaluate:bool)->i32,crate::value::expression::evaluator::reovim_eval_interp_string(ev(), arg.cast(), ret.cast(), evaluate));
+entry!("partial_name",partial_name,(partial:*mut c_void)->*mut c_void,crate::value::expression::evaluator::reovim_partial_name(ev(), partial.cast()).cast());
+entry!("partial_unref",partial_unref,(partial:*mut c_void)->(),crate::value::expression::evaluator::reovim_partial_unref(ev(), partial.cast()));
+entry!("func_equal",func_equal,(a:*mut c_void, b:*mut c_void, ic:bool)->bool,crate::value::expression::evaluator::reovim_func_equal(ev(), a.cast(), b.cast(), ic));
+entry!("get_copyID",get_copyID,()->i32,crate::value::expression::evaluator::reovim_get_copyID(ev()));
+entry!("garbage_collect",garbage_collect,(testing:bool)->bool,crate::value::expression::evaluator::gc::reovim_gc_collect(host!(reovim_gc_host), testing));
+entry!("set_ref_in_ht",set_ref_in_ht,(table:*mut c_void, id:i32, list:*mut c_void)->bool,crate::value::expression::evaluator::gc::reovim_gc_hash(host!(reovim_gc_host), table.cast(), id, list.cast()));
+entry!("set_ref_in_list_items",set_ref_in_list_items,(list:*mut c_void, id:i32, hash:*mut c_void)->bool,crate::value::expression::evaluator::gc::reovim_gc_list(host!(reovim_gc_host), list.cast(), id, hash.cast()));
+entry!("set_ref_in_item",set_ref_in_item,(tv:*mut c_void, id:i32, hash:*mut c_void, list:*mut c_void)->bool,crate::value::expression::evaluator::gc::reovim_gc_item(host!(reovim_gc_host), tv.cast(), id, hash.cast(), list.cast()));
+entry!("string2float",string2float,(s:*const c_void, output:*mut c_void)->usize,crate::value::expression::reovim_string2float(host!(reovim_expression_host), s.cast(), output.cast()));
+entry!("tv_to_argv",tv_to_argv,(tv:*mut c_void, command:*mut c_void, executable:*mut c_void)->*mut c_void,crate::value::expression::evaluator::system::reovim_system_argv(host!(reovim_system_host), tv.cast(), command.cast(), executable.cast()).cast());
+entry!("f_system",f_system,(args:*mut c_void, ret:*mut c_void)->(),crate::value::expression::evaluator::system::reovim_f_system(host!(reovim_system_host), args.cast(), ret.cast()));
+entry!("f_systemlist",f_systemlist,(args:*mut c_void, ret:*mut c_void)->(),crate::value::expression::evaluator::system::reovim_f_systemlist(host!(reovim_system_host), args.cast(), ret.cast()));
+entry!("callback_from_typval",callback_from_typval,(callback:*mut c_void, arg:*const c_void)->bool,crate::value::expression::evaluator::reovim_callback_from_typval(ev(), callback.cast(), arg.cast()));
+entry!("get_callback_depth",get_callback_depth,()->i32,crate::value::expression::evaluator::lifecycle::reovim_lifecycle_callback_depth(host!(reovim_lifecycle_host)));
+entry!("callback_call",callback_call,(callback:*mut c_void, argc:i32, argv:*mut c_void, ret:*mut c_void)->bool,crate::value::expression::evaluator::reovim_callback_call(ev(), callback.cast(), argc, argv.cast(), ret.cast()));
+entry!("set_ref_in_callback",set_ref_in_callback,(callback:*mut c_void, copy_id:i32, hash_stack:*mut c_void, list_stack:*mut c_void)->bool,crate::value::expression::evaluator::reovim_set_ref_in_callback(ev(), callback.cast(), copy_id, hash_stack.cast(), list_stack.cast()));
+entry!("find_timer_by_nr",find_timer_by_nr,(number:i64)->*mut c_void,crate::value::expression::evaluator::timer::reovim_timer_find(host!(reovim_timer_host), number).cast());
+entry!("add_timer_info",add_timer_info,(ret:*mut c_void, t:*mut c_void)->(),crate::value::expression::evaluator::timer::reovim_timer_info(host!(reovim_timer_host), ret.cast(), t.cast()));
+entry!("add_timer_info_all",add_timer_info_all,(ret:*mut c_void)->(),crate::value::expression::evaluator::timer::reovim_timer_info_all(host!(reovim_timer_host), ret.cast()));
+entry!("timer_due_cb",timer_due_cb,(watcher:*mut c_void, data:*mut c_void)->(),crate::value::expression::evaluator::timer::reovim_timer_due(host!(reovim_timer_host), watcher.cast(), data.cast()));
+entry!("timer_start",timer_start,(timeout:i64, repeat:i32, callback:*const c_void)->u64,crate::value::expression::evaluator::timer::reovim_timer_start(host!(reovim_timer_host), timeout, repeat, callback.cast()));
+entry!("timer_stop",timer_stop,(t:*mut c_void)->(),crate::value::expression::evaluator::timer::reovim_timer_stop(host!(reovim_timer_host), t.cast()));
+entry!("timer_stop_all",timer_stop_all,()->(),crate::value::expression::evaluator::timer::reovim_timer_stop_all(host!(reovim_timer_host)));
+entry!("timer_teardown",timer_teardown,()->(),crate::value::expression::evaluator::timer::reovim_timer_teardown(host!(reovim_timer_host)));
+entry!("save_tv_as_string",save_tv_as_string,(tv:*mut c_void, length:*mut c_void, endnl:bool, crlf:bool)->*mut c_void,crate::value::expression::evaluator::system::reovim_system_save_string(host!(reovim_system_host), tv.cast(), length.cast(), endnl, crlf).cast());
+entry!("buf_byteidx_to_charidx",buf_byteidx_to_charidx,(buffer:*mut c_void, line:i32, byte:i32)->i32,crate::value::expression::evaluator::parser::reovim_buf_byteidx_to_charidx(ev(), buffer.cast(), line, byte));
+entry!("buf_charidx_to_byteidx",buf_charidx_to_byteidx,(buffer:*mut c_void, line:i32, character:i32)->i32,crate::value::expression::evaluator::parser::reovim_buf_charidx_to_byteidx(ev(), buffer.cast(), line, character));
+entry!("var2fpos",var2fpos,(tv:*const c_void, dollar:bool, number:*mut c_void, charcol:bool, window:*mut c_void)->*mut c_void,crate::value::expression::evaluator::position::reovim_var2fpos(host!(reovim_position_host), tv.cast(), dollar, number.cast(), charcol, window.cast()).cast());
+entry!("list2fpos",list2fpos,(arg:*mut c_void, position:*mut c_void, number:*mut c_void, wanted:*mut c_void, charcol:bool)->i32,crate::value::expression::evaluator::reovim_list2fpos(ev(), arg.cast(), position.cast(), number.cast(), wanted.cast(), charcol));
+entry!("get_env_len",get_env_len,(arg:*mut c_void)->i32,crate::value::expression::reovim_get_env_len(host!(reovim_expression_host), arg.cast()));
+entry!("get_id_len",get_id_len,(arg:*mut c_void)->i32,crate::value::expression::reovim_get_id_len(host!(reovim_expression_host), arg.cast()));
+entry!("get_name_len",get_name_len,(arg:*mut c_void, alias:*mut c_void, evaluate:bool, verbose:bool)->i32,crate::value::expression::evaluator::reovim_get_name_len(ev(), arg.cast(), alias.cast(), evaluate, verbose));
+entry!("find_name_end",find_name_end,(arg:*const c_void, expr_start:*mut c_void, expr_end:*mut c_void, flags:i32)->*const c_void,crate::value::expression::evaluator::reovim_find_name_end(ev(), arg.cast(), expr_start.cast(), expr_end.cast(), flags).cast());
+entry!("eval_isnamec",eval_isnamec,(c:i32)->bool,crate::value::expression::reovim_eval_isnamec(host!(reovim_expression_host), c));
+entry!("eval_isnamec1",eval_isnamec1,(c:i32)->bool,crate::value::expression::reovim_eval_isnamec1(host!(reovim_expression_host), c));
+entry!("eval_isdictc",eval_isdictc,(c:i32)->bool,crate::value::expression::reovim_eval_isdictc(host!(reovim_expression_host), c));
+entry!("set_argv_var",set_argv_var,(argv:*mut c_void, count:i32)->(),crate::value::expression::evaluator::lifecycle::reovim_lifecycle_argv(host!(reovim_lifecycle_host), argv.cast(), count));
+entry!("is_luafunc",is_luafunc,(partial:*mut c_void)->bool,crate::value::expression::evaluator::lifecycle::reovim_lifecycle_luafunc(host!(reovim_lifecycle_host), partial.cast()));
+entry!("skip_luafunc_name",skip_luafunc_name,(source:*const c_void)->*const c_void,crate::value::expression::evaluator::parser::reovim_skip_luafunc_name(ev(), source.cast()).cast());
+entry!("check_luafunc_name",check_luafunc_name,(source:*const c_void, paren:bool)->i32,crate::value::expression::evaluator::parser::reovim_check_luafunc_name(ev(), source.cast(), paren));
+entry!("char_from_string",char_from_string,(s:*const c_void, idx:i64)->*mut c_void,crate::value::expression::reovim_char_from_string(host!(reovim_expression_host), s.cast(), idx).cast());
+entry!("string_slice",string_slice,(s:*const c_void, first:i64, last:i64, exclusive:bool)->*mut c_void,crate::value::expression::reovim_string_slice(host!(reovim_expression_host), s.cast(), first, last, exclusive).cast());
+entry!("handle_subscript",handle_subscript,(arg:*mut c_void, ret:*mut c_void, context:*mut c_void, verbose:bool)->i32,crate::value::expression::evaluator::parser::reovim_handle_subscript(ev(), arg.cast(), ret.cast(), context.cast(), verbose));
+entry!("set_selfdict",set_selfdict,(ret:*mut c_void, dict:*mut c_void)->(),crate::value::expression::evaluator::parser::reovim_set_selfdict(ev(), ret.cast(), dict.cast()));
+entry!("var_item_copy",var_item_copy,(conversion:*const c_void, source:*const c_void, target:*mut c_void, deep:bool, copy_id:i32)->i32,crate::value::expression::evaluator::parser::reovim_var_item_copy(ev(), conversion.cast(), source.cast(), target.cast(), deep, copy_id));
+entry!("ex_echo",ex_echo,(command:*mut c_void)->(),crate::value::expression::evaluator::message::reovim_message_echo(host!(reovim_message_host), command.cast()));
+entry!("ex_echohl",ex_echohl,(command:*mut c_void)->(),crate::value::expression::evaluator::message::reovim_message_highlight(host!(reovim_message_host), command.cast()));
+entry!("get_echo_hl_id",get_echo_hl_id,()->i32,crate::value::expression::evaluator::message::reovim_message_highlight_id(host!(reovim_message_host)));
+entry!("ex_execute",ex_execute,(command:*mut c_void)->(),crate::value::expression::evaluator::message::reovim_message_execute(host!(reovim_message_host), command.cast()));
+entry!("find_option_var_end",find_option_var_end,(arg:*mut c_void, index:*mut c_void, flags:*mut c_void)->*const c_void,crate::value::expression::evaluator::parser::reovim_find_option_var_end(ev(), arg.cast(), index.cast(), flags.cast()).cast());
+entry!("var_flavour",var_flavour,(source:*const c_void)->i32,crate::value::expression::evaluator::parser::reovim_var_flavour(ev(), source.cast()));
+entry!("var_set_global",var_set_global,(name:*const c_void, value:Value)->(),crate::value::expression::evaluator::parser::reovim_var_set_global(ev(), name.cast(), value));
+entry!("last_set_msg",last_set_msg,(context:ScriptContext)->(),crate::value::expression::evaluator::message::reovim_message_last_set(host!(reovim_message_host), context));
+entry!("do_string_sub",do_string_sub,(source:*mut c_void, length:usize, pattern:*mut c_void, replacement:*mut c_void, expression:*mut c_void, flags:*const c_void, result_len:*mut c_void)->*mut c_void,crate::value::expression::evaluator::parser::reovim_do_string_sub(ev(), source.cast(), length, pattern.cast(), replacement.cast(), expression.cast(), flags.cast(), result_len.cast()).cast());
+entry!("common_job_callbacks",common_job_callbacks,(options:*mut c_void, stdout:*mut c_void, stderr:*mut c_void, exit:*mut c_void)->bool,crate::value::expression::evaluator::system::reovim_system_job_callbacks(host!(reovim_system_host), options.cast(), stdout.cast(), stderr.cast(), exit.cast()));
+entry!("find_job",find_job,(id:u64, show:bool)->*mut c_void,crate::value::expression::evaluator::system::reovim_system_find_job(host!(reovim_system_host), id, show).cast());
+entry!("script_host_eval",script_host_eval,(key:*mut c_void, args:*mut c_void, ret:*mut c_void)->(),crate::value::expression::evaluator::provider::reovim_provider_eval(host!(reovim_provider_host), key.cast(), args.cast(), ret.cast()));
+entry!("eval_call_provider",eval_call_provider,(key:*mut c_void, method:*mut c_void, arguments:*mut c_void, discard:bool)->Value,crate::value::expression::evaluator::provider::reovim_provider_call(host!(reovim_provider_host), key.cast(), method.cast(), arguments.cast(), discard));
+entry!("eval_has_provider",eval_has_provider,(feature:*const c_void, throw_fast:bool)->bool,crate::value::expression::evaluator::provider::reovim_provider_has(host!(reovim_provider_host), feature.cast(), throw_fast));
+entry!("eval_fmt_source_name_line",eval_fmt_source_name_line,(buffer:*mut c_void, capacity:usize)->(),crate::value::expression::evaluator::lifecycle::reovim_lifecycle_source_name(host!(reovim_lifecycle_host), buffer.cast(), capacity));
+entry!("prompt_get_input",prompt_get_input,(b:*mut c_void)->*mut c_void,crate::value::expression::evaluator::prompt::reovim_prompt_input(host!(reovim_prompt_host), b.cast()).cast());
+entry!("prompt_invoke_callback",prompt_invoke_callback,()->(),crate::value::expression::evaluator::prompt::reovim_prompt_submit(host!(reovim_prompt_host)));
+entry!("invoke_prompt_interrupt",invoke_prompt_interrupt,()->bool,crate::value::expression::evaluator::prompt::reovim_prompt_interrupt(host!(reovim_prompt_host)));
+entry!("typval_compare",typval_compare,(a:*mut c_void, b:*mut c_void, kind:i32, ic:bool)->i32,crate::value::expression::evaluator::reovim_typval_compare(ev(), a.cast(), b.cast(), kind, ic));
+entry!("typval_tostring",typval_tostring,(tv:*mut c_void, quotes:bool)->*mut c_void,crate::value::expression::evaluator::parser::reovim_typval_tostring(ev(), tv.cast(), quotes).cast());

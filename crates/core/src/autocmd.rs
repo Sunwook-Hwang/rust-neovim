@@ -29,6 +29,7 @@ pub mod execution;
 pub mod groups;
 pub mod registration;
 pub mod registry;
+pub mod retired;
 pub mod triggers;
 unsafe extern "C" {
     static reovim_autocmd_dispatch_host: dispatch::DispatchHost;

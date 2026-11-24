@@ -26,6 +26,7 @@ pub mod provider;
 pub mod region_builtins;
 pub mod registers;
 pub mod remaining_builtins;
+mod retired;
 pub mod rpc_builtins;
 pub mod screen_builtins;
 pub mod search_builtins;
