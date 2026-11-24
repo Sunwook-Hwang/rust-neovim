@@ -80,8 +80,9 @@ unsafe fn window() -> *mut u8 {
 }
 unsafe fn position(win: *mut c_void) -> *mut Position {
     unsafe {
-        let e = &crate::input::edit::retired::reovim_edit_host;
-        win.cast::<u8>().add((*e.buffers).window_cursor).cast()
+        win.cast::<u8>()
+            .add(crate::input::buffer::WINDOW_CURSOR)
+            .cast()
     }
 }
 unsafe fn line_count(win: *mut c_void) -> i32 {

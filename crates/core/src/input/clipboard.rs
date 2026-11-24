@@ -39,8 +39,6 @@ const MOTION_LINE: i32 = 1;
 const MOTION_BLOCK: i32 = 2;
 
 unsafe extern "C" {
-
-    static mut cb_flags: u32;
     fn redirecting() -> i32;
     #[allow(clashing_extern_declarations)]
     fn msg(s: *const u8, hl_id: i32) -> bool;
@@ -78,8 +76,13 @@ unsafe fn clipboard_provider(setting: bool, args: *mut List) -> Value {
 #[unsafe(no_mangle)]
 pub static reovim_clipboard_host: u8 = 0;
 
+#[inline]
+unsafe fn cb_flags() -> u32 {
+    unsafe { *(&raw const crate::startup::globals_retired::cb_flags).cast::<u32>() }
+}
+
 pub(crate) unsafe fn unnamed_clipboard_active() -> bool {
-    unsafe { cb_flags & (UNNAMED | UNNAMED_PLUS) != 0 }
+    unsafe { cb_flags() & (UNNAMED | UNNAMED_PLUS) != 0 }
 }
 
 /// # Safety
@@ -91,7 +94,7 @@ pub(crate) unsafe fn reovim_clipboard_adjust(
 ) -> *mut YankRegister {
     unsafe {
         let explicit = matches!(*name, 42 | 43);
-        let implicit = *name == 0 && cb_flags & (UNNAMED | UNNAMED_PLUS) != 0;
+        let implicit = *name == 0 && cb_flags() & (UNNAMED | UNNAMED_PLUS) != 0;
         if !explicit && !implicit {
             return ptr::null_mut();
         }
@@ -111,7 +114,7 @@ pub(crate) unsafe fn reovim_clipboard_adjust(
                 if star { 37 } else { 38 },
                 &raw const reovim_register_host,
             );
-            if writing && cb_flags & (if star { UNNAMED } else { UNNAMED_PLUS }) != 0 {
+            if writing && cb_flags() & (if star { UNNAMED } else { UNNAMED_PLUS }) != 0 {
                 CLIPBOARD_NEEDS_UPDATE = false;
             }
             return target;
@@ -123,8 +126,8 @@ pub(crate) unsafe fn reovim_clipboard_adjust(
         if !writing && CLIPBOARD_NEEDS_UPDATE {
             return ptr::null_mut();
         }
-        if cb_flags & UNNAMED_PLUS != 0 {
-            *name = if cb_flags & UNNAMED != 0 && writing {
+        if cb_flags() & UNNAMED_PLUS != 0 {
+            *name = if cb_flags() & UNNAMED != 0 && writing {
                 34
             } else {
                 43

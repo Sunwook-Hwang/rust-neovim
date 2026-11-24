@@ -19,7 +19,10 @@ unsafe fn nil(state: *mut State, h: &ConverterHost) {
         if *h.special {
             lua_pushnil(state);
         } else {
-            (h.push_ref)(state, (h.nil_ref)());
+            super::executor::retired::nlua_pushref(
+                state,
+                super::converter_retired::reovim_lua_nil_reference(),
+            );
         }
     }
 }
@@ -29,7 +32,10 @@ unsafe fn empty_dict(state: *mut State, h: &ConverterHost) {
             reovim_lua_create_typed_table(state, 0, 0, DICT_OBJECT, h);
         } else {
             lua_createtable(state, 0, 0);
-            (h.push_ref)(state, (h.empty_dict)());
+            super::executor::retired::nlua_pushref(
+                state,
+                super::converter_retired::reovim_lua_empty_dictionary(),
+            );
             lua_setmetatable(state, -2);
         }
     }
@@ -63,7 +69,7 @@ unsafe fn start(
         *id = copy_id;
         let top = lua_gettop(state);
         if lua_checkstack(state, top + 3) == 0 {
-            (h.container_stack_error)(top + 3);
+            super::converter_retired::reovim_lua_container_stack_error(top + 3);
             return false;
         }
         if frame.kind == 1 {
@@ -280,7 +286,7 @@ unsafe fn one(
                     userfunc::reovim_user_find_func(h.user, name)
                 };
                 if !function.is_null() && (*function).flags & 0x800 != 0 {
-                    (h.push_ref)(state, (*function).lua_ref);
+                    super::executor::retired::nlua_pushref(state, (*function).lua_ref);
                 } else {
                     nil(state, h);
                 }
@@ -306,7 +312,7 @@ unsafe fn one(
                 }
             }
             8 => {
-                if tv.data.small == h.special_null {
+                if tv.data.small == super::SPECIAL_NULL {
                     nil(state, h);
                 }
             }
@@ -320,7 +326,9 @@ unsafe fn one(
                 lua_pushlstring(state, text, length);
             }
             _ => {
-                (h.internal_error)(c"convert_one_value_to_lua()".as_ptr().cast());
+                super::converter_retired::internal_error(
+                    c"convert_one_value_to_lua()".as_ptr().cast(),
+                );
                 return false;
             }
         }
@@ -410,7 +418,7 @@ pub unsafe extern "C-unwind" fn reovim_lua_push_value(
         *h.special = flags & 1 != 0;
         let initial = lua_gettop(state);
         if lua_checkstack(state, initial + 2) == 0 {
-            (h.stack_error)(initial + 4);
+            super::converter_retired::reovim_lua_stack_error(initial + 4);
             return false;
         }
         if !encode(state, h, *value) {

@@ -843,8 +843,14 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
         let mut current = *position;
         let mut looped = false;
         let whole = *c.mode == 3;
-        let line_count =
-            || ptr::read_unaligned(buffer.cast::<u8>().add(c.line_count_offset).cast::<i32>());
+        let line_count = || {
+            ptr::read_unaligned(
+                buffer
+                    .cast::<u8>()
+                    .add(crate::input::complete::LINE_COUNT_OFFSET)
+                    .cast::<i32>(),
+            )
+        };
         let end = if buffer == *c.current_buffer {
             *start
         } else {

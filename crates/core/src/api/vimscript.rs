@@ -565,7 +565,11 @@ unsafe fn parse(
                 put(
                     d,
                     c"type",
-                    string(cstr(*(&raw const east_node_type_tab).add(kind as usize))),
+                    string(cstr(
+                        *(&raw const east_node_type_tab)
+                            .cast::<*const u8>()
+                            .add(kind as usize),
+                    )),
                 );
                 let mut start = helpers::arena_array(helper(), a, 2);
                 add(&mut start, integer((*node).start.line as i64));
@@ -600,12 +604,20 @@ unsafe fn parse(
                         put(
                             d,
                             c"cmp_type",
-                            string(cstr(*(&raw const eltkn_cmp_type_tab).add(v.kind as usize))),
+                            string(cstr(
+                                *(&raw const eltkn_cmp_type_tab)
+                                    .cast::<*const u8>()
+                                    .add(v.kind as usize),
+                            )),
                         );
                         put(
                             d,
                             c"ccs_strategy",
-                            string(cstr(*(&raw const ccs_tab).add(v.case as usize))),
+                            string(cstr(
+                                *(&raw const ccs_tab)
+                                    .cast::<*const u8>()
+                                    .add(v.case as usize),
+                            )),
                         );
                         put(
                             d,
@@ -644,7 +656,11 @@ unsafe fn parse(
                                     size: 0,
                                 }
                             } else {
-                                cstr(*(&raw const expr_asgn_type_tab).add(n as usize))
+                                cstr(
+                                    *(&raw const expr_asgn_type_tab)
+                                        .cast::<*const u8>()
+                                        .add(n as usize),
+                                )
                             }),
                         );
                     }
@@ -685,12 +701,9 @@ export!(reovim_api_vimscript_parse,parse,(expr:String,flags:String,highlight:boo
 
 // The api/vimscript.c host table now lives here; api/deprecated.c takes its address only.
 use crate::command::ex_docmd_retired::reovim_ex_service_host;
-unsafe extern "C" {
-    static east_node_type_tab: *const u8;
-    static eltkn_cmp_type_tab: *const u8;
-    static ccs_tab: *const u8;
-    static expr_asgn_type_tab: *const u8;
-}
+use crate::viml::expressions::retired::{
+    ccs_tab, east_node_type_tab, eltkn_cmp_type_tab, expr_asgn_type_tab,
+};
 static mut EVAL_DEPTH: i32 = 0;
 static mut CALL_DEPTH: i32 = 0;
 unsafe extern "C-unwind" fn source_text(source: *mut u8, name: *mut u8) {

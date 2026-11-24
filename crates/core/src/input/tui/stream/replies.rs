@@ -1,6 +1,11 @@
 //! Interpret terminal replies and notify the editor through the UI channel.
 use super::super::Key;
 use super::*;
+use crate::tui::retired::{
+    c_tui_enable_extended_underline as tui_enable_extended_underline,
+    c_tui_handle_term_mode as tui_handle_term_mode, c_tui_query_bg_color as tui_query_bg_color,
+    c_tui_set_size as tui_set_size,
+};
 use std::io::Write;
 
 #[repr(C)]
@@ -33,10 +38,6 @@ unsafe extern "C" {
         subparams: *mut i32,
         subcount: *mut usize,
     ) -> i32;
-    fn tui_enable_extended_underline(tui: Input);
-    fn tui_handle_term_mode(tui: Input, mode: i32, value: i32);
-    fn tui_set_size(tui: Input, width: i32, height: i32);
-    fn tui_query_bg_color(tui: Input);
     fn uv_timer_get_due_in(timer: Input) -> u64;
     fn uv_timer_start(timer: Input, callback: Callback, timeout: u64, repeat: u64) -> i32;
     fn uv_handle_get_data(handle: Input) -> Input;
@@ -56,7 +57,7 @@ unsafe fn response(data: &[u8]) {
 
 pub(super) unsafe fn reovim_tinput_term_response(input: Input, key: *const Key) {
     unsafe {
-        let h = &reovim_tinput_layout;
+        let h = tinput_layout();
         let mut value = ptr::null();
         if termkey_interpret_string(read(input, h.tk), key, &mut value) != 1 {
             return;
@@ -89,7 +90,7 @@ unsafe fn argument(param: Param) -> Option<i32> {
 
 unsafe fn primary_device_attr(input: Input, params: &[Param]) {
     unsafe {
-        let h = &reovim_tinput_layout;
+        let h = tinput_layout();
         let callback = input
             .byte_add(h.primary_cb)
             .cast::<Option<Callback>>()
@@ -117,7 +118,7 @@ unsafe fn primary_device_attr(input: Input, params: &[Param]) {
 
 pub(super) unsafe fn reovim_tinput_modereport(input: Input, key: *const Key) {
     unsafe {
-        let h = &reovim_tinput_layout;
+        let h = tinput_layout();
         let (mut initial, mut mode, mut value) = (0, 0, 0);
         if termkey_interpret_modereport(read(input, h.tk), key, &mut initial, &mut mode, &mut value)
             == 1
@@ -128,12 +129,12 @@ pub(super) unsafe fn reovim_tinput_modereport(input: Input, key: *const Key) {
 }
 
 unsafe extern "C" fn bg_query_timer_cb(timer: Input) {
-    unsafe { tui_query_bg_color(read(uv_handle_get_data(timer), reovim_tinput_layout.tui)) }
+    unsafe { tui_query_bg_color(read(uv_handle_get_data(timer), tinput_layout().tui)) }
 }
 
 pub(super) unsafe fn reovim_tinput_unknown_csi(input: Input, key: *const Key) {
     unsafe {
-        let h = &reovim_tinput_layout;
+        let h = tinput_layout();
         let mut params = [Param {
             text: ptr::null(),
             len: 0,

@@ -6,7 +6,7 @@ use super::{
 use crate::allocation::{self};
 use crate::ffi::libc_ext::{atoi, snprintf};
 use core::{ffi::c_void, ptr};
-mod retired;
+pub(crate) mod retired;
 #[repr(C)]
 pub struct PromptHost {
     pub buffers: *const BufferHost,

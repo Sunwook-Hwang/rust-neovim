@@ -26,6 +26,10 @@ pub struct BlockDefinition {
     pub text: *mut u8,
     pub remaining_fields: [i32; 10],
 }
+pub(crate) const ALTERNATE_NUMBER_OFFSET: usize = 768;
+pub(crate) const BUFFER_NUMBER_OFFSET: usize = 0;
+pub(crate) const FILENAME_OFFSET: usize = 176;
+pub(crate) const OPERATOR_REGISTER_OFFSET: usize = 4;
 #[repr(C)]
 pub struct RegisterHost {
     pub input: *const InputHost,
@@ -36,8 +40,6 @@ pub struct RegisterHost {
     pub expression_depth: *mut i32,
     pub clipboard: *const c_void,
     pub current_window: *const *mut c_void,
-    pub alternate_number_offset: usize,
-    pub buffer_number_offset: usize,
     pub values: *const crate::value::ValueHost,
     pub arrays: *const crate::garray::ArrayHost,
     pub buffers: *const super::buffer::BufferHost,
@@ -55,9 +57,7 @@ pub struct RegisterHost {
     pub command_height: *const i64,
     pub recording_events: [i32; 3],
     pub current_buffer: *const *mut c_void,
-    pub filename_offset: usize,
     pub put_host: *const put::PutHost,
-    pub operator_register_offset: usize,
     pub controller: *const controller::ControllerHost,
     pub search_owner: *const crate::search::patterns::SearchHost,
     pub missing_buffer_format: *const u8,
@@ -294,7 +294,7 @@ impl RegisterHost {
                 .add(crate::value::window::WIN_BUFFER)
                 .cast::<*mut c_void>();
             let position = win
-                .add((*self.buffers).window_cursor)
+                .add(crate::input::buffer::WINDOW_CURSOR)
                 .cast::<crate::value::mbyte::Position>();
             crate::storage::memline::reovim_ml_get_buf(
                 buffer,
@@ -661,8 +661,8 @@ export!(reovim_write_reg_contents_ex,(name:i32,text:*const u8,length:isize,appen
             if buffer.is_null() {h.missing_buffer(number);}buffer
         } else {h.buffer_number(h.buffer_pattern(text,text.add(length),true,false,false))};
         if !buffer.is_null() {
-            *(*h.current_window).cast::<u8>().add(h.alternate_number_offset).cast::<i32>()=
-                *buffer.cast::<u8>().add(h.buffer_number_offset).cast::<i32>();
+            *(*h.current_window).cast::<u8>().add(ALTERNATE_NUMBER_OFFSET).cast::<i32>()=
+                *buffer.cast::<u8>().add(BUFFER_NUMBER_OFFSET).cast::<i32>();
         }
         return;
     }
@@ -863,7 +863,7 @@ export!(reovim_do_record,(character:i32)->i32,h,{
 export!(reovim_get_spec_reg,(name:i32,output:*mut *mut u8,allocated:*mut bool,error:bool)->bool,h,{
     *output=ptr::null_mut();*allocated=false;
     match name {
-        37=>{if error {h.check_filename();}*output= *(*h.current_buffer).cast::<u8>().add(h.filename_offset).cast::<*mut u8>();}
+        37=>{if error {h.check_filename();}*output= *(*h.current_buffer).cast::<u8>().add(FILENAME_OFFSET).cast::<*mut u8>();}
         35=>*output=h.alternate_filename(error),
         61=>{*output=reovim_get_expr_line(h);*allocated=true;}
         58=>{if (*h.last_command).is_null() && error {h.execution_error(1);}*output= *h.last_command;}
@@ -918,9 +918,9 @@ export!(reovim_insert_reg,(name:i32,register:*mut YankRegister,literal:bool)->i3
             if *(*h.options).state & 0x100!=0 {
                 if h.save_cursor()==0 {return 0;}
                 h.delete_characters(h.character_count((*(*register).lines).data),1);
-                let position= *(*h.current_window).cast::<u8>().add((*h.buffers).window_cursor).cast::<crate::value::mbyte::Position>();
+                let position= *(*h.current_window).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>();
                 if super::edit::motion::reovim_oneright(&raw const crate::input::edit::retired::reovim_insert_motion_host)==0 {direction=1;}
-                *(*h.current_window).cast::<u8>().add((*h.buffers).window_cursor).cast::<crate::value::mbyte::Position>()=position;
+                *(*h.current_window).cast::<u8>().add(crate::input::buffer::WINDOW_CURSOR).cast::<crate::value::mbyte::Position>()=position;
             }
             super::buffer::reovim_AppendCharToRedobuff(18,h.buffers);
             super::buffer::reovim_AppendCharToRedobuff(name,h.buffers);
@@ -963,12 +963,12 @@ export!(reovim_dis_msg,(text:*const u8,skip_escape:bool)->(),h,{
     super::os::reovim_os_breakcheck((*(*h.buffers).reader).os);
 });
 export!(reovim_op_yank,(operator:*mut c_void,message:bool)->bool,h,{
-    let name= *operator.cast::<u8>().add(h.operator_register_offset).cast::<i32>();
+    let name= *operator.cast::<u8>().add(OPERATOR_REGISTER_OFFSET).cast::<i32>();
     if name!=0 && !reovim_valid_yank_reg(name,true,h) {super::reader::reovim_beep_flush((*(*h.buffers).reader).mapping);return false;}
     if name==95 {return true;}
     let register=reovim_get_yank_register(name,1,h);
     controller::reovim_op_yank_reg(operator.cast(),message,register,matches!(name,65..=90),h.controller);
-    let name= *operator.cast::<u8>().add(h.operator_register_offset).cast::<i32>();
+    let name= *operator.cast::<u8>().add(OPERATOR_REGISTER_OFFSET).cast::<i32>();
     super::clipboard::reovim_clipboard_set(name,register);controller::reovim_do_autocmd_textyankpost(operator.cast(),register,h.controller);true
 });
 

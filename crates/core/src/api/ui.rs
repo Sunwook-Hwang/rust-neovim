@@ -75,7 +75,6 @@ pub struct Host {
     pub stdin_fd: *mut i32,
     pub stdin_tty: *mut bool,
     pub stdout_tty: *mut bool,
-    pub no_screen: i32,
     pub stdio: u64,
     pub extension_names: *const *const u8,
     pub loop_: *mut c_void,
@@ -103,7 +102,7 @@ const CHAN_STDIO: u64 = 1;
 pub static reovim_api_ui_host: Host = Host {
     helpers: &raw const crate::api::helpers::reovim_api_helpers_host,
     ui: &raw const crate::ui::retired::reovim_ui_host,
-    packer: &raw const reovim_packer_host,
+    packer: &raw const crate::event::packer_retired::reovim_packer_host,
     rpc: &raw const crate::event::rpc_channel::retired::reovim_rpc_channel_host,
     highlights: &raw const reovim_highlight_core_host,
     grids: &raw const reovim_grid_host,
@@ -119,7 +118,6 @@ pub static reovim_api_ui_host: Host = Host {
     stdin_fd: (&raw mut crate::startup::globals_retired::stdin_fd).cast(),
     stdin_tty: (&raw mut crate::startup::globals_retired::stdin_isatty).cast(),
     stdout_tty: (&raw mut crate::startup::globals_retired::stdout_isatty).cast(),
-    no_screen: NO_SCREEN,
     stdio: CHAN_STDIO,
     extension_names: (&raw const crate::startup::globals_retired::ui_ext_names).cast(),
     loop_: (&raw mut crate::startup::globals_retired::main_loop).cast(),
@@ -1101,7 +1099,7 @@ unsafe fn set_option(
                     );
                     return;
                 }
-                if *h.starting != h.no_screen {
+                if *h.starting != NO_SCREEN {
                     helpers::set_error(
                         &*h.helpers,
                         e,
@@ -1535,8 +1533,3 @@ event!(remote_ui_msg_set_pos,c"msg_set_pos",(grid:i64=>integer(grid),row:i64=>in
 event!(remote_ui_win_viewport,c"win_viewport",(grid:i64=>integer(grid),win:i32=>window_object(win),topline:i64=>integer(topline),botline:i64=>integer(botline),curline:i64=>integer(curline),curcol:i64=>integer(curcol),line_count:i64=>integer(line_count),scroll_delta:i64=>integer(scroll_delta)));
 event!(remote_ui_win_viewport_margins,c"win_viewport_margins",(grid:i64=>integer(grid),win:i32=>window_object(win),top:i64=>integer(top),bottom:i64=>integer(bottom),left:i64=>integer(left),right:i64=>integer(right)));
 event!(remote_ui_error_exit,c"error_exit",(status:i64=>integer(status)));
-
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_packer_host: packer::Host;
-}

@@ -256,7 +256,7 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_options(
     error: *mut ApiError,
 ) -> i32 {
     unsafe {
-        let c = &reovim_lua_converter_host;
+        let c = &crate::lua::converter::converter_retired::reovim_lua_converter_host;
         let mut options: Options = core::mem::zeroed();
         let mut option_error = ptr::null_mut();
         reovim_lua_pop_keydict(
@@ -343,7 +343,7 @@ pub unsafe extern "C-unwind" fn reovim_xdiff_options(
             }
             if has(2) {
                 mode = 1;
-                (c.push_ref)(state, options.on_hunk);
+                super::executor::retired::nlua_pushref(state, options.on_hunk);
                 if lua_type(state, -1) != 6 {
                     crate::api::incoming::reovim_api_indirect_reovim_xdiff_error(
                         error,
@@ -533,7 +533,6 @@ struct LuaLBufferStorage {
 }
 
 unsafe extern "C-unwind" {
-    static reovim_lua_converter_host: ConverterHost;
     fn KeyDict_xdl_diff_get_field(str_: *const u8, len: usize) -> *mut KeyField;
 }
 

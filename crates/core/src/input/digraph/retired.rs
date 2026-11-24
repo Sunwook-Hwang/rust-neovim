@@ -24,19 +24,52 @@ pub(super) use table::{DEFAULT_COUNT, DIGRAPHDEFAULT};
 // other pointee types.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-
-    pub(super) static p_dg: i32;
-    pub(super) static mut no_mapping: i32;
-    pub(super) static mut allow_keys: i32;
-    pub(super) static cmdline_star: i32;
-    pub(super) static msg_col: i32;
-    pub(super) static e_number_exp: u8;
-    pub(super) static mut curbuf: *mut c_void;
-    pub(super) static mut p_enc: *mut u8;
-    pub(super) static mut p_cpo: *mut u8;
-    pub(super) static mut curwin: *mut c_void;
-    pub(super) static mut emsg_skip: i32;
     pub(super) fn utf8proc_grapheme_break(first: i32, second: i32) -> bool;
+}
+
+#[inline]
+pub(super) fn p_dg_ptr() -> *const i32 {
+    (&raw const crate::startup::globals_retired::p_dg).cast()
+}
+#[inline]
+pub(super) fn no_mapping_ptr() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::no_mapping).cast()
+}
+#[inline]
+pub(super) fn allow_keys_ptr() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::allow_keys).cast()
+}
+#[inline]
+pub(super) fn cmdline_star_ptr() -> *const i32 {
+    (&raw const crate::startup::globals_retired::cmdline_star).cast()
+}
+#[inline]
+pub(super) fn msg_col_ptr() -> *const i32 {
+    (&raw const crate::startup::globals_retired::msg_col).cast()
+}
+#[inline]
+pub(super) fn e_number_exp_ptr() -> *const u8 {
+    (&raw const crate::startup::globals_retired::e_number_exp).cast()
+}
+#[inline]
+pub(super) fn curbuf_ptr() -> *mut *mut c_void {
+    (&raw mut crate::startup::globals_retired::curbuf).cast()
+}
+#[inline]
+pub(super) fn p_enc_ptr() -> *mut *mut u8 {
+    (&raw mut crate::startup::globals_retired::p_enc).cast()
+}
+#[inline]
+pub(super) fn p_cpo_ptr() -> *mut *mut u8 {
+    (&raw mut crate::startup::globals_retired::p_cpo).cast()
+}
+#[inline]
+pub(super) fn curwin_ptr() -> *mut *mut c_void {
+    (&raw mut crate::startup::globals_retired::curwin).cast()
+}
+#[inline]
+pub(super) fn emsg_skip_ptr() -> *mut i32 {
+    (&raw mut crate::startup::globals_retired::emsg_skip).cast()
 }
 // Only its address is taken (`source_getter_identity`); spelled like the other declarations.
 unsafe extern "C-unwind" {

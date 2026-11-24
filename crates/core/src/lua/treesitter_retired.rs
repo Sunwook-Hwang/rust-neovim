@@ -31,18 +31,14 @@ use core::{
     ptr,
 };
 
+pub(super) use crate::allocation::xstrdup;
 pub(super) use crate::ffi::libuv::{uv_dlclose, uv_dlerror, uv_dlopen, uv_dlsym};
+pub(super) use crate::foundations::memory_retired::{xcalloc, xfree, xmalloc, xrealloc};
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     pub(super) fn ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
     pub(super) fn ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32;
-    pub(super) fn xmalloc(size: usize) -> *mut c_void;
-    pub(super) fn xcalloc(count: usize, size: usize) -> *mut c_void;
-    pub(super) fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void;
-    pub(super) fn xfree(ptr: *mut c_void);
-    pub(super) fn xstrdup(s: *const u8) -> *mut u8;
-    static mut IObuff: u8;
-    static mut tslua_query_parse_count: u64;
 }
 
 /// Verified `buf_T` field offsets.
@@ -58,12 +54,12 @@ pub(super) const TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION: u32 = 13;
 pub(super) const TREE_SITTER_LANGUAGE_VERSION: u32 = 15;
 
 pub(super) fn io_buff() -> *mut u8 {
-    &raw mut IObuff
+    (&raw mut crate::startup::globals_retired::IObuff).cast()
 }
 
 pub(super) unsafe fn bump_query_count() {
     unsafe {
-        let p = &raw mut tslua_query_parse_count;
+        let p = (&raw mut crate::startup::globals_retired::tslua_query_parse_count).cast::<u64>();
         *p = (*p).wrapping_add(1);
     }
 }

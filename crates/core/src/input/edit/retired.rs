@@ -190,10 +190,6 @@ pub static reovim_edit_host: EditHost = EditHost {
     skip: (&raw mut last_insert_skip).cast(),
     cindent: (&raw mut can_cindent).cast(),
     need_undo: (&raw const ins_need_undo).cast(),
-    prompt_text_offset: 11176,  // offsetof(buf_T,b_prompt_text)
-    prompt_start_offset: 11224, // offsetof(buf_T,b_prompt_start)+offsetof(fmark_T,mark)
-    byte_limit: 21,             // MB_MAXBYTES
-    zero_key: -22783,           // K_ZERO
     changes: (&raw const crate::storage::change::retired::reovim_storage_change_host).cast(),
     keycodes: [128, 254, 88],
 };

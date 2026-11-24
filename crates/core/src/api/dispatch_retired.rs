@@ -25,7 +25,7 @@ use crate::{
     },
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiString},
     event::unpacker::Handler,
-    startup::globals_retired::e_textlock,
+    startup::globals_retired::{e_textlock, textlock},
     ui_client::retired::handle_ui_client_redraw,
 };
 use core::ffi::c_void;
@@ -46,11 +46,6 @@ fn nil_object() -> ApiObject {
         kind: 0,
         data: ApiData { integer: 0 },
     }
-}
-
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static textlock: i32;
 }
 
 #[inline(always)]

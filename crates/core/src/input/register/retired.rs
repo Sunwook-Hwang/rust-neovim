@@ -21,13 +21,10 @@ pub(super) use crate::search::patterns::retired::entry_last_search_pat as last_s
 /// `NUM_REGISTERS`
 const NUM_REGISTERS: usize = 39;
 /// `offsetof(win_T, w_alt_fnum)`
-const WIN_ALT_FNUM: usize = 768;
 /// `offsetof(win_T, w_curswant)`
 pub(crate) const WIN_CURSWANT: usize = 148;
 /// `offsetof(buf_T, b_fnum)`
-const BUF_FNUM: usize = 0;
 /// `offsetof(buf_T, b_fname)`
-const BUF_FNAME: usize = 176;
 /// `offsetof(buf_T, b_op_start)`
 pub(crate) const BUF_OP_START: usize = 7704;
 /// `offsetof(buf_T, b_op_end)`
@@ -39,7 +36,6 @@ pub(crate) const BUF_VISUAL_START: usize = 1424;
 /// `offsetof(buf_T, b_visual.vi_end)`
 pub(crate) const BUF_VISUAL_END: usize = 1436;
 /// `offsetof(oparg_T, regname)`
-const OPARG_REGNAME: usize = 4;
 /// `EVENT_RECORDINGENTER`, `EVENT_RECORDINGLEAVE`, `EVENT_TEXTYANKPOST`
 const RECORDING_EVENTS: [i32; 3] = [92, 93, 128];
 /// `HLF_8`
@@ -110,8 +106,6 @@ pub static reovim_register_host: RegisterHost = RegisterHost {
     expression_depth: &raw mut reovim_register_expression_depth,
     clipboard: (&raw const crate::input::clipboard::reovim_clipboard_host).cast(),
     current_window: (&raw const globals::curwin).cast(),
-    alternate_number_offset: WIN_ALT_FNUM,
-    buffer_number_offset: BUF_FNUM,
     values: &raw const crate::value::typval_retired::reovim_value_host,
     arrays: &raw const crate::foundations::garray_retired::reovim_array_host,
     buffers: &raw const crate::input::buffer::retired::reovim_input_buffer_host,
@@ -129,9 +123,7 @@ pub static reovim_register_host: RegisterHost = RegisterHost {
     command_height: (&raw const globals::p_ch).cast(),
     recording_events: RECORDING_EVENTS,
     current_buffer: (&raw const globals::curbuf).cast(),
-    filename_offset: BUF_FNAME,
     put_host: &raw const reovim_register_put_host,
-    operator_register_offset: OPARG_REGNAME,
     controller: &raw const reovim_register_controller_host,
     search_owner: &raw const crate::search::patterns::retired::reovim_search_host,
     missing_buffer_format: (&raw const globals::e_nobufnr).cast(),

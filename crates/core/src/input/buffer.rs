@@ -75,6 +75,14 @@ pub struct OperatorArguments {
     pub previous_count: i32,
     pub exclude_whitespace: bool,
 }
+pub(crate) const WINDOW_CURSOR: usize = 136;
+pub(crate) const INITIAL_LENGTH: i32 = 265;
+pub(crate) const MAX_MAPPING: i32 = 50;
+pub(crate) const MAXIMUM_SCRIPTS: i32 = 15;
+pub(crate) const SCRIPT_FILE_STRIDE: usize = 48;
+pub(crate) const NAME_CAPACITY: i32 = 4096;
+pub(crate) const READ_ONLY: i32 = 1;
+pub(crate) const NONBLOCKING: i32 = 128;
 #[repr(C)]
 pub struct BufferHost {
     pub mouse: *const crate::cursor::mouse::Host,
@@ -95,7 +103,6 @@ pub struct BufferHost {
     pub command_silent: *mut bool,
     pub visual: *mut Position,
     pub current_window: *const *mut c_void,
-    pub window_cursor: usize,
     pub visual_active: *mut bool,
     pub visual_select: *mut bool,
     pub visual_reselect: *mut i32,
@@ -103,8 +110,6 @@ pub struct BufferHost {
     pub type_buffer: *mut TypeBuffer,
     pub initial_bytes: *mut u8,
     pub initial_noremap: *mut u8,
-    pub initial_length: i32,
-    pub max_mapping: i32,
     pub filled: *mut bool,
     pub key_noremap: *const i32,
     pub key_typed: *const bool,
@@ -139,19 +144,12 @@ pub struct BufferHost {
     pub modifiers: *const i32,
     pub key_stuffed: *const i32,
     pub ignored_keys: [i32; 4],
-    pub on_key_append: unsafe extern "C" fn(*const u8, usize),
     pub reader: *const super::reader::ReaderHost,
     pub completion: *const super::complete::CompleteHost,
-    pub maximum_scripts: i32,
     pub ignore_script: *const bool,
     pub script_files: *mut c_void,
-    pub script_file_stride: usize,
     pub name_buffer: *mut u8,
-    pub name_capacity: i32,
-    pub read_only: i32,
-    pub nonblocking: i32,
     pub nesting_error: *const u8,
-    pub stdin_error: unsafe extern "C" fn(*const u8, i32),
     pub message_scroll: *mut i32,
     pub command_keys: [i32; 2],
     pub command_errors: [*const u8; 2],
@@ -174,14 +172,12 @@ pub struct BufferHost {
     pub end_keys: [i32; 5],
     pub on_key_size: *mut usize,
     pub on_key_bytes: *mut *mut u8,
-    pub reset_on_key: unsafe extern "C" fn(),
     pub called_error: *const i32,
     pub message_position: [*const i32; 2],
     pub mouse_variables: [i32; 4],
     pub window_mouse_offsets: [usize; 2],
     pub storage_lifecycle: *const crate::storage::memline::lifecycle::LifecycleHost,
     pub display_owner: *const crate::command::display::DisplayHost,
-    pub system_error: unsafe extern "C" fn(i32) -> *const u8,
     pub open_error_format: *const u8,
     pub invalid_number_format: *const u8,
     pub invalid_cursor_format: *const u8,
@@ -316,7 +312,7 @@ impl BufferHost {
             if crate::message::reovim_emsg_not_now(m) != 0 {
                 return;
             }
-            let detail = (self.system_error)(error);
+            let detail = retired::uv_strerror(error);
             let mut args = [string_value(name), string_value(detail), end_value()];
             format_error(self.open_error_format, args.as_mut_ptr(), m)
         }
@@ -909,7 +905,7 @@ export!(reovim_start_redo,(count:i32,old:bool)->i32,h,{
         character=read_redo(false,old,h);
     }
     if character==118 {
-        *h.visual= *(*h.current_window).cast::<u8>().add(h.window_cursor).cast::<Position>();
+        *h.visual= *(*h.current_window).cast::<u8>().add(WINDOW_CURSOR).cast::<Position>();
         *h.visual_active=true;*h.visual_select=false;*h.visual_reselect=1;*h.redo_visual_busy=true;
         character=read_redo(false,old,h);
     }
@@ -941,9 +937,9 @@ unsafe fn initialize_type(h: &BufferHost) {
         }
         (*buffer).bytes = h.initial_bytes;
         (*buffer).noremap = h.initial_noremap;
-        (*buffer).capacity = h.initial_length;
+        (*buffer).capacity = INITIAL_LENGTH;
         (*buffer).length = 0;
-        (*buffer).offset = h.max_mapping + 4;
+        (*buffer).offset = MAX_MAPPING + 4;
         (*buffer).changed = 1;
     }
 }
@@ -963,10 +959,10 @@ export!(reovim_noremap_keys,()->bool,h,{*h.key_noremap & 3 !=0});
 unsafe fn allocate_type(h: &BufferHost) {
     unsafe {
         let buffer = h.type_buffer;
-        (*buffer).bytes = (*h.input).allocate(h.initial_length as usize).cast();
-        (*buffer).noremap = (*h.input).allocate(h.initial_length as usize).cast();
-        (*buffer).capacity = h.initial_length;
-        (*buffer).offset = h.max_mapping + 4;
+        (*buffer).bytes = (*h.input).allocate(INITIAL_LENGTH as usize).cast();
+        (*buffer).noremap = (*h.input).allocate(INITIAL_LENGTH as usize).cast();
+        (*buffer).capacity = INITIAL_LENGTH;
+        (*buffer).offset = MAX_MAPPING + 4;
         (*buffer).length = 0;
         (*buffer).mapped = 0;
         (*buffer).silent = 0;
@@ -1033,16 +1029,16 @@ unsafe fn insert_type(
                 (*buffer).bytes.add((*buffer).offset as usize),
                 added as usize,
             );
-        } else if (*buffer).length == 0 && (*buffer).capacity >= added + 3 * (h.max_mapping + 4) {
-            (*buffer).offset = ((*buffer).capacity - added - 3 * (h.max_mapping + 4)) / 2;
+        } else if (*buffer).length == 0 && (*buffer).capacity >= added + 3 * (MAX_MAPPING + 4) {
+            (*buffer).offset = ((*buffer).capacity - added - 3 * (MAX_MAPPING + 4)) / 2;
             ptr::copy(
                 string,
                 (*buffer).bytes.add((*buffer).offset as usize),
                 added as usize,
             );
         } else {
-            let new_offset = h.max_mapping + 4;
-            let extra = added + new_offset + 4 * (h.max_mapping + 4);
+            let new_offset = MAX_MAPPING + 4;
+            let extra = added + new_offset + 4 * (MAX_MAPPING + 4);
             if (*buffer).length > i32::MAX - extra {
                 h.error(h.complex_error);
                 h.set_cursor();
@@ -1140,14 +1136,14 @@ export!(reovim_del_typebuf,(length:i32,offset:i32)->(),h,{
     if length==0 { return; }
     let buffer=h.type_buffer;
     (*buffer).length-=length;
-    if offset==0 && (*buffer).capacity-((*buffer).offset+length)>=3*h.max_mapping+3 {
+    if offset==0 && (*buffer).capacity-((*buffer).offset+length)>=3*MAX_MAPPING+3 {
         (*buffer).offset+=length;
     } else {
         let previous=(*buffer).offset+offset;
-        if (*buffer).offset>h.max_mapping {
-            ptr::copy((*buffer).bytes.add((*buffer).offset as usize),(*buffer).bytes.add(h.max_mapping as usize),offset as usize);
-            ptr::copy((*buffer).noremap.add((*buffer).offset as usize),(*buffer).noremap.add(h.max_mapping as usize),offset as usize);
-            (*buffer).offset=h.max_mapping;
+        if (*buffer).offset>MAX_MAPPING {
+            ptr::copy((*buffer).bytes.add((*buffer).offset as usize),(*buffer).bytes.add(MAX_MAPPING as usize),offset as usize);
+            ptr::copy((*buffer).noremap.add((*buffer).offset as usize),(*buffer).noremap.add(MAX_MAPPING as usize),offset as usize);
+            (*buffer).offset=MAX_MAPPING;
         }
         let remaining=(*buffer).length-offset+1;
         debug_assert!(remaining>0);
@@ -1163,14 +1159,14 @@ export!(reovim_flush_buffers,(flush:i32)->(),h,{
     initialize_type(h);start(h);while read_buffers(true,h)!=0 {}
     let buffer=h.type_buffer;
     if flush==0 {
-        if (*buffer).offset+(*buffer).mapped>=(*buffer).capacity { (*buffer).offset=h.max_mapping;(*buffer).length=0; }
+        if (*buffer).offset+(*buffer).mapped>=(*buffer).capacity { (*buffer).offset=MAX_MAPPING;(*buffer).length=0; }
         else { (*buffer).offset+=(*buffer).mapped;(*buffer).length-=(*buffer).mapped; }
         if (*buffer).length==0 { *h.filled=false; }
     } else {
         if flush==2 {
             while reovim_inchar((*buffer).bytes,(*buffer).capacity-1,10,h)!=0 {}
         }
-        (*buffer).offset=h.max_mapping;(*buffer).length=0;*h.filled=false;
+        (*buffer).offset=MAX_MAPPING;(*buffer).length=0;*h.filled=false;
     }
     (*buffer).mapped=0;(*buffer).silent=0;*h.command_silent=false;(*buffer).no_abbreviation=0;
     change_type(h);
@@ -1265,7 +1261,7 @@ unsafe fn record(characters: *const u8, length: usize, h: &BufferHost) {
                 update_script((*state).bytes[byte] as i32, h);
             }
             if (*state).length > *h.on_key_ignore {
-                (h.on_key_append)(
+                retired::reovim_on_key_append(
                     (*state).bytes.as_ptr().add(*h.on_key_ignore),
                     (*state).length - *h.on_key_ignore,
                 );
@@ -1395,7 +1391,7 @@ unsafe fn script_file(h: &BufferHost) -> *mut c_void {
     unsafe {
         h.script_files
             .cast::<u8>()
-            .add(*h.current_script as usize * h.script_file_stride)
+            .add(*h.current_script as usize * SCRIPT_FILE_STRIDE)
             .cast()
     }
 }
@@ -1408,15 +1404,15 @@ export!(reovim_close_all_scripts,()->(),h,{
 });
 export!(reovim_open_scriptin,(name:*mut u8)->bool,h,{
     assert_eq!(*h.current_script,-1);*h.current_script.cast_mut()+=1;
-    let error=if CStr::from_ptr(name.cast()).to_bytes()==b"-" {h.open_stdin(h.script_files)} else {h.open_file(h.script_files,name,h.read_only|h.nonblocking,0)};
-    if error!=0 {(h.stdin_error)(name,error);*h.current_script.cast_mut()-=1;return false;}
+    let error=if CStr::from_ptr(name.cast()).to_bytes()==b"-" {h.open_stdin(h.script_files)} else {h.open_file(h.script_files,name,READ_ONLY|NONBLOCKING,0)};
+    if error!=0 {retired::reovim_script_stdin_error(name,error);*h.current_script.cast_mut()-=1;return false;}
     reovim_save_typebuf(h);true
 });
 export!(reovim_openscript,(name:*mut u8,directly:bool)->(),h,{
-    if *h.current_script+1==h.maximum_scripts {h.error(h.nesting_error);return;}
+    if *h.current_script+1==MAXIMUM_SCRIPTS {h.error(h.nesting_error);return;}
     if (*h.input).check_secure() || *h.ignore_script {return;}
-    *h.current_script.cast_mut()+=1;h.expand_environment(name,h.name_buffer,h.name_capacity);
-    let error=h.open_file(script_file(h),h.name_buffer,h.read_only,0);
+    *h.current_script.cast_mut()+=1;h.expand_environment(name,h.name_buffer,NAME_CAPACITY);
+    let error=h.open_file(script_file(h),h.name_buffer,READ_ONLY,0);
     if error!=0 {h.open_error(name,error);*h.current_script.cast_mut()-=1;return;}
     reovim_save_typebuf(h);
     if directly {
@@ -1570,7 +1566,7 @@ export!(reovim_inchar,(buffer:*mut u8,maximum:i32,wait:isize)->i32,h,{
     if read<=0 {
         if *(*h.state).interrupted {
             let mut discarded=[0u8;154];
-            loop {length=h.read_input(discarded.as_mut_ptr(),h.max_mapping*3+3,0,0);if length==0 || (length==1 && discarded[0]==3) {break;}}
+            loop {length=h.read_input(discarded.as_mut_ptr(),MAX_MAPPING*3+3,0,0);if length==0 || (length==1 && discarded[0]==3) {break;}}
             return i32::from(escape);
         }
         if wait== -1 || wait>10 {h.flush_ui();}
@@ -1627,14 +1623,14 @@ export!(reovim_vgetc,()->i32,h,{
         *h.last_get_recorded= *h.last_recorded;
     }
     *h.collect_allowed.cast_mut()=false;
-    (h.on_key_append)(c"".as_ptr().cast(),1);
+    retired::reovim_on_key_append(c"".as_ptr().cast(),1);
     if h.on_key(character,*h.on_key_bytes) {
         if character==h.command_keys[0] {let command=reovim_getcmdkeycmd(0,ptr::null_mut(),0,false,h);(*h.input).free(command.cast());}
         else if character==(*h.completion).deferred_keys()[2] {reovim_map_execute_lua(false,true,h);}
         else if character==h.paste_keys[0] {reovim_paste_repeat(0,h);}
         character=h.ignored_keys[0];
     }
-    (h.reset_on_key)();
+    retired::reovim_buffer_reset_on_key();
     if character!=h.ignored_keys[0] {reovim_state_no_longer_safe(c"key typed".as_ptr().cast(),h.state);}
     character
 });

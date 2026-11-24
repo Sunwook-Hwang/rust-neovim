@@ -24,20 +24,7 @@ use crate::value::expression::evaluator::retired::hosts::{
 
 /// `offsetof(buf_T, …)`, `offsetof(expand_T, …)` and `offsetof(ufunc_T, …)` of the
 /// original initializer.
-const B_MAPPED_CTRL_C: usize = 12496;
-const B_MAPHASH: usize = 5624;
-const B_FIRST_ABBR: usize = 7672;
-const B_HANDLE: usize = 0;
-const XP_CONTEXT: usize = 8;
-const XP_PATTERN: usize = 0;
-const UF_FLAGS: usize = 4;
-const UF_LUAREF: usize = 96;
 /// `CMD_map`, `CMD_unmap` (`cmdidx_T`), `EXPAND_NOTHING`, `EXPAND_MAPPINGS`, `HLF_8`.
-const CMD_MAP: i32 = 275;
-const CMD_UNMAP: i32 = 500;
-const EXPAND_NOTHING: i32 = 0;
-const EXPAND_MAPPINGS: i32 = 16;
-const HLF_8: i32 = 1;
 /// `KEYSET_OPTIDX_keymap__callback` and `KEYSET_OPTIDX_keymap__desc`.
 const KEYMAP_CALLBACK: u32 = 8;
 const KEYMAP_DESC: u32 = 1;
@@ -103,38 +90,25 @@ pub static reovim_mapping_host: MappingHost = MappingHost {
     compatibility: (&raw const globals::p_cpo).cast(),
     current_script: (&raw const globals::current_sctx).cast(),
     mapped_control_c: (&raw mut globals::mapped_ctrl_c).cast(),
-    buffer_control_c: B_MAPPED_CTRL_C,
     expansion_modes: &raw mut expand_mapmodes,
     expansion_abbreviation: &raw mut expand_isabbrev,
     expansion_local: &raw mut expand_buffer,
-    expansion_context_offset: XP_CONTEXT,
-    expansion_pattern_offset: XP_PATTERN,
-    command_map: CMD_MAP,
-    command_unmap: CMD_UNMAP,
-    expansion_nothing: EXPAND_NOTHING,
-    expansion_mappings: EXPAND_MAPPINGS,
     no_abbreviation: (&raw mut globals::no_abbr).cast(),
     message_column: (&raw const globals::msg_col).cast(),
     message_silent: (&raw const globals::msg_silent).cast(),
     verbose: (&raw const globals::p_verbose).cast(),
-    special_highlight: HLF_8,
     global_maps: (&raw mut maphash).cast(),
     global_abbreviation: &raw mut first_abbr,
     current_buffer: (&raw const globals::curbuf).cast(),
-    buffer_maps: B_MAPHASH,
-    buffer_abbreviation: B_FIRST_ABBR,
     language_array: &raw mut langmap_mapga,
     language_characters: (&raw mut globals::langmap_mapchar).cast(),
     language_option: (&raw const globals::p_langmap).cast(),
     arabic_shape: (&raw const globals::p_arshape).cast(),
     terminal_bidi: (&raw const globals::p_tbidi).cast(),
     grapheme_break: utf8proc_grapheme_break_stateful,
-    buffer_handle: B_HANDLE,
     invalid_argument: (&raw const globals::e_invarg).cast(),
     no_mapping: [E_NOMAP, E_NOABBR],
     expression_host: (&raw const reovim_expression_host).cast(),
-    function_flags: UF_FLAGS,
-    function_lua: UF_LUAREF,
     missing_entries: E_MAPSET_ENTRIES_MISSING,
     buffers: &raw const crate::input::buffer::retired::reovim_input_buffer_host,
     expression_lock: (&raw mut globals::expr_map_lock).cast(),
@@ -266,5 +240,3 @@ ex_entry! {
     ex_mapclear => 3;
     ex_abclear => 1;
 }
-
-const _: () = assert!(size_of::<MappingHost>() == 408);

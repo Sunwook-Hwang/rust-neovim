@@ -10,7 +10,7 @@ use crate::{
     lua::converter::executor,
     value::{
         Callback, CallbackPayload,
-        expression::{self, ExpressionHost, evaluator::parser::ScriptContext},
+        expression::{self, evaluator::parser::ScriptContext},
     },
 };
 use core::{
@@ -581,7 +581,7 @@ unsafe fn create(
         if !command.is_null() {
             crate::allocation::reovim_xfree(command.cast(), helper().allocation);
         } else {
-            expression::reovim_callback_free((&raw const reovim_expression_host), &mut callback);
+            expression::reovim_callback_free((&raw const crate::value::expression::evaluator::retired::hosts::reovim_expression_host).cast(), &mut callback);
         }
         id
     }
@@ -951,7 +951,7 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
                                     &mut info,
                                     c"callback",
                                     obj_string(borrowed(expression::reovim_callback_to_string(
-                                        (&raw const reovim_expression_host),
+                                        (&raw const crate::value::expression::evaluator::retired::hosts::reovim_expression_host).cast(),
                                         cb,
                                         a.cast(),
                                     ))),
@@ -982,9 +982,6 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
 // `api/autocmd.c` is not compiled under REOVIM_RUST_CORE: its Host table, autocmd id counter
 // and API entry points live here.
 static mut NEXT_AUTOCMD_ID: i64 = 1;
-unsafe extern "C" {
-    static reovim_expression_host: ExpressionHost;
-}
 use crate::autocmd::retired::{
     apply_autocmds_group, au_get_autocmds_for_event, aucmd_del_for_event_and_group,
     aucmd_span_pattern, augroup_add, augroup_del, augroup_exists, augroup_find, augroup_name,

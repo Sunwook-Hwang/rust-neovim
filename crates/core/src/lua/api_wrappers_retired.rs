@@ -45,17 +45,11 @@ use crate::{
         c_get_text_locked_msg as get_text_locked_msg, c_text_locked as text_locked,
     },
     decoration::{ApiArray, ApiDict, ApiError, ApiObject, ApiString},
-    startup::globals_retired::{e_fast_api_disabled, e_textlock},
+    startup::globals_retired::{e_fast_api_disabled, e_textlock, textlock},
 };
 use core::ffi::c_void;
 
 const LUA_INTERNAL_CALL: u64 = (1u64 << 63) + 1;
-
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-
-    static textlock: i32;
-}
 
 #[inline(always)]
 unsafe fn nlua_is_deferred_safe() -> bool {

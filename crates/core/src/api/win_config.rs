@@ -1986,9 +1986,7 @@ macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:t
 export!(reovim_api_win_config_winborder,parse_winborder,(c:*mut Config,value:*mut u8,e:*mut Error)->bool);
 
 // Retired `api/win_config.c`: the host table and the C entry points now live here.
-unsafe extern "C" {
-    pub(crate) static reovim_grid_host: u8;
-}
+pub(crate) use crate::grid::retired::reovim_grid_host;
 // SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
 /// `reovim_api_win_config_host` from the retired `api/win_config.c`; every scalar is the
 /// value of the original C initializer (checked by `tests/api_retired_buffer_verify.py`).

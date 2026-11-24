@@ -19,8 +19,6 @@ const READ_BUFFER_SIZE: usize = 0xfff;
 const MAX_KEY_CODE_LEN: usize = 6;
 const INPUT_BUFFER_SIZE: usize = (READ_BUFFER_SIZE * 4) + MAX_KEY_CODE_LEN;
 
-const BUF_MAPPED_CTRL_C_OFFSET: usize = 12496;
-
 const EVENT_CURSORHOLD: i32 = 37;
 const EVENT_CURSORHOLDI: i32 = 38;
 
@@ -33,13 +31,10 @@ const KE_MOUSERIGHT: i32 = 78;
 const KE_X1MOUSE: i32 = 89;
 const KE_X2MOUSE: i32 = 92;
 const KE_X2RELEASE: i32 = 94;
-const KE_MOUSEMOVE: i32 = 100;
 
 const MOD_MASK_2CLICK: u8 = 32;
 const MOD_MASK_3CLICK: u8 = 64;
 const MOD_MASK_4CLICK: u8 = 96;
-
-const FSK_KEYCODE: i32 = 1;
 
 const K_SPECIAL: u8 = 128;
 const KS_MODIFIER: u8 = 252;
@@ -88,21 +83,6 @@ pub static mut reovim_breakcheck_count: i32 = 0;
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-
-    static mut used_stdin: bool;
-    static mut main_loop: c_void;
-    static p_ut: i64;
-    static mapped_ctrl_c: i32;
-    static mut ctrl_c_interrupts: bool;
-    static silent_mode: bool;
-    static mut did_cursorhold: bool;
-    static mut current_ui: u64;
-    static p_mouset: i64;
-    static Columns: i32;
-    static Rows: i32;
-    static do_profiling: i32;
-    static ch_before_blocking_events: *mut c_void;
-
     pub(super) fn getout(exitval: i32) -> !;
     fn uv_guess_handle(file: i32) -> i32;
     fn rstream_start(
@@ -166,33 +146,31 @@ pub static reovim_os_input_host: OsHost = OsHost {
     state: &raw const reovim_state_host,
     stream: (&raw mut READ_STREAM).cast(),
     stream_closed: (&raw const READ_STREAM).cast(),
-    used_stdin: &raw mut used_stdin,
-    loop_state: &raw mut main_loop,
+    used_stdin: (&raw mut crate::startup::globals_retired::used_stdin).cast::<bool>(),
+    loop_state: (&raw mut crate::startup::globals_retired::main_loop).cast::<c_void>(),
     buffer: (&raw mut INPUT_BUFFER).cast(),
-    capacity: INPUT_BUFFER_SIZE,
     read: &raw mut INPUT_READ_POS,
     write: &raw mut INPUT_WRITE_POS,
     eof: &raw mut INPUT_EOF,
     blocking: &raw mut BLOCKING,
     hold_time: &raw mut CURSORHOLD_TIME,
     hold_changed: &raw mut CURSORHOLD_TB_CHANGE_CNT,
-    hold_option: &raw const p_ut,
-    mapped_control_c: &raw const mapped_ctrl_c,
-    buffer_mapped_offset: BUF_MAPPED_CTRL_C_OFFSET,
-    interrupt_control_c: &raw mut ctrl_c_interrupts,
-    silent: &raw const silent_mode,
-    hold_triggered: &raw mut did_cursorhold,
+    hold_option: (&raw const crate::startup::globals_retired::p_ut).cast::<i64>(),
+    mapped_control_c: (&raw const crate::startup::globals_retired::mapped_ctrl_c).cast::<i32>(),
+    interrupt_control_c: (&raw mut crate::startup::globals_retired::ctrl_c_interrupts)
+        .cast::<bool>(),
+    silent: (&raw const crate::startup::globals_retired::silent_mode).cast::<bool>(),
+    hold_triggered: (&raw mut crate::startup::globals_retired::did_cursorhold).cast::<bool>(),
     hold_events: [EVENT_CURSORHOLD, EVENT_CURSORHOLDI],
     breakcheck_count: &raw mut reovim_breakcheck_count,
-    current_ui: &raw mut current_ui,
+    current_ui: (&raw mut crate::startup::globals_retired::current_ui).cast::<u64>(),
     mouse_state: &raw mut MOUSE_CLICKS,
-    mouse_time: &raw const p_mouset,
+    mouse_time: (&raw const crate::startup::globals_retired::p_mouset).cast::<i64>(),
     mouse_ranges: [
         [KE_LEFTMOUSE, KE_RIGHTRELEASE],
         [KE_X1MOUSE, KE_X2RELEASE],
         [KE_MOUSEDOWN, KE_MOUSERIGHT],
     ],
-    mouse_move: KE_MOUSEMOVE,
     mouse_clicks: [
         KE_LEFTMOUSE,
         KE_RIGHTMOUSE,
@@ -201,12 +179,12 @@ pub static reovim_os_input_host: OsHost = OsHost {
         KE_X2MOUSE,
     ],
     click_modifiers: [MOD_MASK_2CLICK, MOD_MASK_3CLICK, MOD_MASK_4CLICK],
-    input_flags: FSK_KEYCODE,
     key_bytes: [K_SPECIAL, KS_MODIFIER, KS_EXTRA, KS_SPECIAL, KE_FILLER],
-    columns: &raw const Columns,
-    rows: &raw const Rows,
-    profiling: &raw const do_profiling,
-    blocking_events: &raw const ch_before_blocking_events,
+    columns: (&raw const crate::startup::globals_retired::Columns).cast::<i32>(),
+    rows: (&raw const crate::startup::globals_retired::Rows).cast::<i32>(),
+    profiling: (&raw const crate::startup::globals_retired::do_profiling).cast::<i32>(),
+    blocking_events: (&raw const crate::startup::globals_retired::ch_before_blocking_events)
+        .cast::<*mut c_void>(),
     event_index: &raw mut EVENT_INDEX,
     event_key: [K_SPECIAL, KS_EXTRA, KE_EVENT],
     profile_input_wait: &raw mut reovim_profile_input_wait_time,

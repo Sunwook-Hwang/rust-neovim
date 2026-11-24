@@ -652,7 +652,7 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, _host: *const Contro
                 1 => (b':', *r.last_command, false, c"\n  c  \":   ".as_ptr()),
                 _ => (
                     b'%',
-                    *buf().add(r.filename_offset).cast::<*mut u8>(),
+                    *buf().add(super::FILENAME_OFFSET).cast::<*mut u8>(),
                     false,
                     c"\n  c  \"%   ".as_ptr(),
                 ),

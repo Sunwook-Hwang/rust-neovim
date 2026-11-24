@@ -823,7 +823,7 @@ fn emit_handle_fn(
         );
     } else if f.textlock_allow_cmdwin {
         code.push_str(
-            "        if textlock != 0 || expr_map_locked() {\n\
+            "        if *(&raw const textlock).cast::<i32>() != 0 || expr_map_locked() {\n\
              \x20           api_set_error(error, 0, c\"%s\".as_ptr().cast(), (&raw const e_textlock).cast::<u8>());\n\
              \x20           return nil_object();\n\
              \x20       }\n",
@@ -1056,7 +1056,7 @@ fn emit_lua_api_fn(
         );
     } else if f.textlock_allow_cmdwin {
         code.push_str(
-            "            if textlock != 0 || expr_map_locked() {\n\
+            "            if *(&raw const textlock).cast::<i32>() != 0 || expr_map_locked() {\n\
              \x20               api_set_error(&mut err, 0, c\"%s\".as_ptr().cast(), (&raw const e_textlock).cast::<u8>());\n\
              \x20               break 'exit_0;\n\
              \x20           }\n",

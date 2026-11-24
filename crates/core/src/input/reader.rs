@@ -2,6 +2,7 @@
 use super::{buffer, mapping, state};
 use core::{ffi::CStr, ptr};
 
+pub(crate) const BEEP_FLAGS: u32 = 64;
 #[repr(C)]
 pub struct MappingReaderHost {
     pub buffers: *const buffer::BufferHost,
@@ -18,7 +19,6 @@ pub struct MappingReaderHost {
     pub command_row: *const i32,
     pub error_silent: *const i32,
     pub recursive_error_text: *const u8,
-    pub beep_flags: u32,
 }
 impl MappingReaderHost {
     #[inline]
@@ -68,7 +68,7 @@ impl MappingReaderHost {
     pub(crate) unsafe fn beep(&self) {
         unsafe {
             let m = (*(*self.buffers).input).messages;
-            crate::ui::reovim_vim_beep(self.beep_flags, (*m).ui)
+            crate::ui::reovim_vim_beep(BEEP_FLAGS, (*m).ui)
         }
     }
 }
@@ -436,6 +436,10 @@ pub unsafe extern "C" fn reovim_beep_flush(host: *const MappingReaderHost) {
     }
 }
 
+pub(crate) const VIEW_WIDTH: usize = 504;
+pub(crate) const CURSOR_LINE_ROW: usize = 592;
+pub(crate) const WRAP: usize = 1108;
+pub(crate) const SHOW_COLUMNS: i32 = 10;
 #[repr(C)]
 pub struct ReaderHost {
     pub mapping: *const MappingReaderHost,
@@ -457,10 +461,6 @@ pub struct ReaderHost {
     pub command_star: *const i32,
     pub show_mode: *const i32,
     pub redraw_command: *mut bool,
-    pub view_width: usize,
-    pub cursor_line_row: usize,
-    pub wrap: usize,
-    pub show_columns: i32,
 }
 impl ReaderHost {
     #[inline]
@@ -543,7 +543,7 @@ unsafe fn escape_position(h: &ReaderHost) -> (i32, i32) {
         let old_column = *column(h);
         let old_row = *row(h);
         let cursor = (*b.current_window as *mut u8)
-            .add(b.window_cursor)
+            .add(crate::input::buffer::WINDOW_CURSOR)
             .cast::<crate::value::mbyte::Position>();
         if (*cursor).col != 0 {
             let mut correction = 0;
@@ -583,17 +583,17 @@ unsafe fn escape_position(h: &ReaderHost) -> (i32, i32) {
                             )
                         };
                     }
-                    let width = *window(h).add(h.view_width).cast::<i32>();
-                    *row(h) = *window(h).add(h.cursor_line_row).cast::<i32>() + *column(h) / width;
+                    let width = *window(h).add(VIEW_WIDTH).cast::<i32>();
+                    *row(h) = *window(h).add(CURSOR_LINE_ROW).cast::<i32>() + *column(h) / width;
                     *column(h) %= width;
                     *column(h) += h.column_offset(*b.current_window);
                 } else {
                     *column(h) -= 1;
                     correction = (*cursor).col - 1;
                 }
-            } else if *window(h).add(h.wrap).cast::<i32>() != 0 && *row(h) != 0 {
+            } else if *window(h).add(WRAP).cast::<i32>() != 0 && *row(h) != 0 {
                 *row(h) -= 1;
-                *column(h) = *window(h).add(h.view_width).cast::<i32>() - 1;
+                *column(h) = *window(h).add(VIEW_WIDTH).cast::<i32>() - 1;
                 correction = (*cursor).col - 1;
             }
             if correction > 0 && *column(h) > 0 {
@@ -669,7 +669,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                         super::os::reovim_line_breakcheck(os);
                     } else {
                         let local_control = *(*(*mapping.mappings).current_buffer as *mut u8)
-                            .add(os.buffer_mapped_offset)
+                            .add(super::os::BUFFER_MAPPED_OFFSET)
                             .cast::<i32>();
                         if (*os.mapped_control_c | local_control)
                             & state::reovim_get_real_state(b.state)
@@ -763,7 +763,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                         *(*t).noremap.add(((*t).offset + index) as usize) = 0;
                     }
                     (*t).length += character;
-                    if (*t).length >= (*t).mapped + b.max_mapping {
+                    if (*t).length >= (*t).mapped + crate::input::buffer::MAX_MAPPING {
                         timed_out = true;
                         continue;
                     }
@@ -818,8 +818,8 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                             *column(h) = new_column;
                             *row(h) = new_row;
                             h.push_show();
-                            if (*t).length > h.show_columns {
-                                show_index = (*t).length - h.show_columns;
+                            if (*t).length > SHOW_COLUMNS {
+                                show_index = (*t).length - SHOW_COLUMNS;
                             }
                             while show_index < (*t).length {
                                 let byte = *(*t).bytes.add(((*t).offset + show_index) as usize);

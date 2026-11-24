@@ -249,7 +249,7 @@ text!(reovim_do_insert_char_pre,(character:i32)->*mut u8,_h,{
 unsafe fn prompt_start() -> *mut super::Position {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
-        super::buffer(e).add(e.prompt_start_offset).cast()
+        super::buffer(e).add(super::PROMPT_START_OFFSET).cast()
     }
 }
 text!(reovim_init_prompt,(pending_command:i32)->(),_h,{

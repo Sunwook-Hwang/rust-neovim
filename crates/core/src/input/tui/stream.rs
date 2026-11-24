@@ -39,12 +39,15 @@ struct Layout {
 }
 
 unsafe extern "C" {
-    static reovim_tinput_layout: Layout;
-    static ui_client_channel_id: u64;
     fn termkey_get_buffer_size(tk: *mut c_void) -> usize;
     fn termkey_get_buffer_remaining(tk: *mut c_void) -> usize;
     fn termkey_set_buffer_size(tk: *mut c_void, size: usize) -> i32;
     fn termkey_push_bytes(tk: *mut c_void, data: *const u8, size: usize) -> usize;
+}
+
+#[inline]
+unsafe fn tinput_layout() -> &'static Layout {
+    unsafe { &*(&raw const crate::tui::retired::reovim_tinput_layout).cast::<Layout>() }
 }
 
 pub(crate) fn boolean(n: bool) -> ApiObject {
@@ -78,7 +81,7 @@ pub(crate) unsafe fn send(name: &CStr, args: &mut [ApiObject]) {
     };
     unsafe {
         rpc_channel::reovim_rpc_channel_rpc_send_event(
-            ui_client_channel_id,
+            *(&raw const crate::startup::globals_retired::ui_client_channel_id).cast::<u64>(),
             name.as_ptr().cast(),
             array,
             &raw const reovim_rpc_channel_host,
@@ -88,7 +91,7 @@ pub(crate) unsafe fn send(name: &CStr, args: &mut [ApiObject]) {
 
 unsafe fn reovim_tinput_flush(input: Input) {
     unsafe {
-        let h = &reovim_tinput_layout;
+        let h = tinput_layout();
         let len: usize = read(input, h.key_buffer_len);
         let keys = string(input.byte_add(h.key_buffer).cast(), len);
         let phase: i8 = read(input, h.paste);
@@ -109,7 +112,7 @@ unsafe fn reovim_tinput_flush(input: Input) {
 
 unsafe fn reovim_tinput_enqueue(input: Input, data: *const u8, size: usize) {
     unsafe {
-        let h = &reovim_tinput_layout;
+        let h = tinput_layout();
         let mut len: usize = read(input, h.key_buffer_len);
         if len > h.key_buffer_size.wrapping_sub(size) {
             reovim_tinput_flush(input);
@@ -143,7 +146,7 @@ unsafe fn bracketed_paste(input: Input, data: &[u8]) -> PasteMarker {
     const START: &[u8] = b"\x1b[200~";
     const END: &[u8] = b"\x1b[201~";
     unsafe {
-        let h = &reovim_tinput_layout;
+        let h = tinput_layout();
         let phase: i8 = read(input, h.paste);
         if data.starts_with(START) {
             if phase != 0 {
@@ -174,7 +177,7 @@ unsafe fn resize(tk: *mut c_void, size: usize) {
 
 unsafe fn reovim_tinput_raw(input: Input, force: bool, data: *const u8, size: usize) -> usize {
     unsafe {
-        let h = &reovim_tinput_layout;
+        let h = tinput_layout();
         let mut offset = 0;
         loop {
             let bytes = if size == 0 {

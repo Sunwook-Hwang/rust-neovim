@@ -2743,7 +2743,6 @@ unsafe extern "C" {
 
     fn script_autoload(name: *const u8, len: usize, reload: bool) -> bool;
     fn xmalloc(size: usize) -> *mut c_void;
-    fn do_source(path: *mut u8, check_other: bool, is_vimrc: i32, sid: *mut i32) -> i32;
     static reovim_message_core_host: crate::message::Host;
 }
 use crate::fold::retired::entry_fold_info as fold_info;
@@ -2990,7 +2989,7 @@ native_callback!(reovim_api_vim_term_close_native,term_close,(ch:*mut c_void));
 
 #[inline(always)]
 unsafe fn do_source_const(path: *const u8, check: bool, is_vimrc: i32, ret_sid: *mut i32) -> i32 {
-    unsafe { do_source(path.cast_mut(), check, is_vimrc, ret_sid) }
+    unsafe { crate::runtime::retired::c_do_source(path.cast_mut(), check, is_vimrc, ret_sid) }
 }
 #[inline(always)]
 unsafe fn fold_info_screen(wp: *mut c_void, lnum: i32) -> crate::screen::FoldInfo {

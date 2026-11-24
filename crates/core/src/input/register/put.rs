@@ -148,7 +148,7 @@ unsafe fn cursor() -> *mut Position {
     unsafe {
         window()
             .cast::<u8>()
-            .add((*register().buffers).window_cursor)
+            .add(crate::input::buffer::WINDOW_CURSOR)
             .cast()
     }
 }

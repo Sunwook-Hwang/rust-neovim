@@ -260,7 +260,7 @@ export!(reovim_digraph_get,(first:i32,second:i32,meta:bool)->i32,h,{lookup(first
 export!(reovim_do_digraph,(character:i32)->i32,h,{
     let mut character = character;
     if character == -1 { retired::reovim_digraph_backspaced = -1; }
-    else if retired::p_dg != 0 {
+    else if (*retired::p_dg_ptr()) != 0 {
         if retired::reovim_digraph_backspaced >= 0 { character = lookup(retired::reovim_digraph_backspaced,character,false); }
         retired::reovim_digraph_backspaced = -1;
         if (character == retired::K_BS || character == 8) && retired::reovim_digraph_last_character >= 0 {
@@ -289,11 +289,11 @@ export!(reovim_get_digraph_for_char,(character:i32)->*mut u8,h,{
 });
 unsafe fn read_key() -> i32 {
     unsafe {
-        retired::no_mapping += 1;
-        retired::allow_keys += 1;
+        (*retired::no_mapping_ptr()) += 1;
+        (*retired::allow_keys_ptr()) += 1;
         let key = super::buffer::reovim_plain_vgetc(&raw const retired::reovim_input_buffer_host);
-        retired::no_mapping -= 1;
-        retired::allow_keys -= 1;
+        (*retired::no_mapping_ptr()) -= 1;
+        (*retired::allow_keys_ptr()) -= 1;
         key
     }
 }
@@ -302,7 +302,7 @@ export!(reovim_get_digraph,(command_line:bool)->i32,h,{
     if first == 27 { return 0; }
     if first < 0 { return first; }
     if command_line {
-        if cells(first) == 1 && first < 128 && retired::cmdline_star == 0 {
+        if cells(first) == 1 && first < 128 && (*retired::cmdline_star_ptr()) == 0 {
             put_command(first as i8,true);
         }
     } else { retired::add_to_showcmd(first); }
@@ -368,15 +368,15 @@ export!(reovim_putdigraph,(string:*mut u8)->(),h,{
         string = string.add(2);
         if !valid(first as i32,second as i32) { return; }
         while *string == b' ' || *string == b'\t' { string = string.add(1); }
-        if !(*string).is_ascii_digit() { error(&raw const retired::e_number_exp);return; }
+        if !(*string).is_ascii_digit() { error(retired::e_number_exp_ptr());return; }
         let result = digits(&mut string,false,-1);
-        if result < 0 { error(&raw const retired::e_number_exp);return; }
+        if result < 0 { error(retired::e_number_exp_ptr());return; }
         register(first as i32,second as i32,result);
     }
 });
 unsafe fn header(text: *const u8) {
     unsafe {
-        if retired::msg_col > 0 {
+        if (*retired::msg_col_ptr()) > 0 {
             retired::reovim_input_host.put_character(10);
         }
         retired::reovim_input_host.output_translated(text, retired::HLF_CM, false);
@@ -402,11 +402,11 @@ unsafe fn print(entry: *const Digraph, previous: *mut i32) {
             }
             *previous = (*entry).result;
         }
-        if retired::msg_col > *retired::reovim_input_host.columns - 13 {
+        if (*retired::msg_col_ptr()) > *retired::reovim_input_host.columns - 13 {
             retired::reovim_input_host.put_character(10);
         }
-        if retired::msg_col % 13 != 0 {
-            advance_message((retired::msg_col / 13 + 1) * 13);
+        if (*retired::msg_col_ptr()) % 13 != 0 {
+            advance_message(((*retired::msg_col_ptr()) / 13 + 1) * 13);
         }
         let mut buffer = [0u8; 30];
         buffer[0] = (*entry).first;
@@ -604,12 +604,7 @@ export!(reovim_f_digraph_setlist,(arguments:*mut Value,result:*mut Value,_data:H
 });
 
 unsafe fn keymap_field<T>(offset: usize) -> *mut T {
-    unsafe {
-        (*((&raw mut retired::curbuf).cast_const()))
-            .cast::<u8>()
-            .add(offset)
-            .cast()
-    }
+    unsafe { (*retired::curbuf_ptr()).cast::<u8>().add(offset).cast() }
 }
 unsafe fn copy_parts(output: *mut u8, capacity: usize, parts: &[&[u8]]) {
     unsafe {
@@ -635,7 +630,7 @@ export!(reovim_keymap_ga_clear,(array:*mut GArray)->(),h,{
 });
 export!(reovim_keymap_unload,()->(),h,{
     if *keymap_field::<i32>(retired::B_KMAP_STATE) & 2==0 {return;}
-    let saved= retired::p_cpo;retired::p_cpo=c"C".as_ptr().cast_mut().cast();
+    let saved= *retired::p_cpo_ptr();(*retired::p_cpo_ptr())=c"C".as_ptr().cast_mut().cast();
     let array=keymap_field::<GArray>(retired::B_KMAP_GA);
     let entries=(*array).data.cast::<KeymapEntry>();
     let mut command=[0u8;30];
@@ -645,7 +640,7 @@ export!(reovim_keymap_unload,()->(),h,{
         super::mapping::reovim_do_map(1,command.as_mut_ptr(),32,false,&raw const retired::reovim_mapping_host);index+=1;
     }
     reovim_keymap_ga_clear(keymap_field(retired::B_KMAP_GA));
-    retired::p_cpo=saved;
+    (*retired::p_cpo_ptr())=saved;
     crate::garray::clear(&raw const retired::reovim_array_host,keymap_field(retired::B_KMAP_GA));
     *keymap_field::<i32>(retired::B_KMAP_STATE) &= !2;
     redraw();
@@ -657,7 +652,7 @@ export!(reovim_keymap_init,()->*mut u8,h,{
         reovim_keymap_unload();command(c"unlet! b:keymap_name".as_ptr().cast());
     } else {
         let name=CStr::from_ptr(name.cast()).to_bytes();
-        let encoding=CStr::from_ptr((*((&raw mut retired::p_enc).cast_const())).cast()).to_bytes();
+        let encoding=CStr::from_ptr((*((&raw mut (*retired::p_enc_ptr())).cast_const())).cast()).to_bytes();
         let capacity=name.len()+encoding.len()+14;
         let file=retired::reovim_input_host.allocate(capacity).cast::<u8>();
         copy_parts(file,capacity,&[b"keymap/",name,b"_",encoding,b".vim"]);
@@ -675,12 +670,12 @@ export!(reovim_keymap_init,()->*mut u8,h,{
 
 export!(reovim_ex_loadkeymap,(command:*mut c_void)->(),h,{
     if !source_getter(command) {error(c"E105: Using :loadkeymap not in a sourced file".as_ptr().cast());return;}
-    let saved= retired::p_cpo;
+    let saved= *retired::p_cpo_ptr();
     reovim_keymap_unload();
     *keymap_field::<i32>(retired::B_KMAP_STATE)=0;
     let array=keymap_field::<GArray>(retired::B_KMAP_GA);
     array.write(GArray {len:0,maxlen:0,itemsize:core::mem::size_of::<KeymapEntry>() as i32,growsize:20,data:ptr::null_mut()});
-    retired::p_cpo=c"C".as_ptr().cast_mut().cast();
+    (*retired::p_cpo_ptr())=c"C".as_ptr().cast_mut().cast();
     loop {
         let line=retired::reovim_keymap_line(command);if line.is_null() {break;}
         let mut cursor=line;
@@ -709,20 +704,20 @@ export!(reovim_ex_loadkeymap,(command:*mut c_void)->(),h,{
         copy_parts(buffer.as_mut_ptr(),buffer.len(),&[b"<buffer> ",CStr::from_ptr((*entry).from.cast()).to_bytes(),b" ",CStr::from_ptr((*entry).to.cast()).to_bytes()]);
         super::mapping::reovim_do_map(0,buffer.as_mut_ptr(),32,false,&raw const retired::reovim_mapping_host);index+=1;
     }
-    retired::p_cpo=saved;
+    (*retired::p_cpo_ptr())=saved;
     *keymap_field::<i32>(retired::B_KMAP_STATE)|=2;
     redraw();
 });
 export!(reovim_get_keymap_str,(window:*mut c_void,format:*mut u8,output:*mut u8,length:i32)->i32,h,{
     let buffer= *window.cast::<u8>().add(retired::W_BUFFER).cast::<*mut c_void>();
     if *buffer.cast::<u8>().add(retired::B_P_IMINSERT).cast::<i64>() !=1 {return 0;}
-    let old_buffer= *((&raw mut retired::curbuf).cast_const());let old_window= retired::curwin;
-    *((&raw mut retired::curbuf).cast_const()).cast_mut()=buffer;retired::curwin=window;
-    retired::emsg_skip+=1;
+    let old_buffer= *retired::curbuf_ptr();let old_window= *retired::curwin_ptr();
+    *retired::curbuf_ptr()=buffer;(*retired::curwin_ptr())=window;
+    (*retired::emsg_skip_ptr())+=1;
     let mut expression= *b"b:keymap_name\0";
     let evaluated=evaluate_string(expression.as_mut_ptr(),false,false);
-    retired::emsg_skip-=1;
-    *((&raw mut retired::curbuf).cast_const()).cast_mut()=old_buffer;retired::curwin=old_window;
+    (*retired::emsg_skip_ptr())-=1;
+    *retired::curbuf_ptr()=old_buffer;(*retired::curwin_ptr())=old_window;
     let mut name=evaluated;
     if name.is_null() || *name==0 {
         let buffer= *window.cast::<u8>().add(retired::W_BUFFER).cast::<*mut c_void>();

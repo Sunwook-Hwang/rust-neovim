@@ -38,7 +38,6 @@ use crate::{
     input::{
         HistoryFunctionData,
         complete::retired::reovim_complete_host,
-        prompt::PromptHost,
         reader::{MappingReaderHost, ReaderHost, reovim_beep_flush, reovim_using_script},
     },
     options::OptionString,
@@ -56,81 +55,9 @@ unsafe extern "C" {
     #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
     static stderr: *mut c_void;
     fn fprintf(stream: *mut c_void, fmt: *const u8, ...) -> i32;
-    fn uv_strerror(err: i32) -> *const u8;
-
-    static mut restart_edit: i32;
-    static mut cmd_silent: bool;
-    static mut VIsual: Position;
-    static mut curwin: *mut c_void;
-    static mut VIsual_active: bool;
-    static mut VIsual_select: bool;
-    static mut VIsual_reselect: i32;
-    static mut redo_VIsual_busy: bool;
-    static mut typebuf: TypeBuffer;
-    static mut typebuf_was_filled: bool;
-    static mut typebuf_was_empty: bool;
-    static KeyTyped: bool;
-    static KeyStuffed: i32;
-    static reg_recording: i32;
-    static mut debug_did_msg: bool;
-    static mut maptick: i32;
-    static arrow_used: bool;
-    static scriptout: *mut c_void;
-    static p_uc: i64;
-    static p_fs: i32;
-    static mut reg_executing: i32;
-    static mut pending_end_reg_executing: bool;
-    static mut may_garbage_collect: bool;
-    static test_disable_char_avail: bool;
-    static mut no_mapping: i32;
-    static mouse_grid: i32;
-    static mouse_row: i32;
-    static mouse_col: i32;
-    static mod_mask: i32;
-    static ignore_script: bool;
-    static mut NameBuff: u8;
-    static mut msg_scroll: i32;
-    static mut vgetc_char: i32;
-    static mut vgetc_mod_mask: i32;
-    static p_sc: i32;
-    static msg_silent: i32;
-    static mut repeat_luaref: i32;
-    static mut did_outofmem_msg: bool;
-    static mut did_swapwrite_msg: bool;
-    static want_garbage_collect: bool;
-    static mut allow_keys: i32;
-    static called_emsg: i32;
-    static mut msg_row: i32;
-    static msg_col: i32;
-
-    static no_zero_mapping: i32;
-    static p_paste: i32;
-    static p_lrm: i32;
-    static mut vgetc_busy: i32;
-    static p_mmd: i64;
-    static did_emsg: i32;
-    static mut msg_didout: bool;
-    static cmdline_row: i32;
-    static emsg_silent: i32;
-
-    static ex_normal_busy: i32;
-    static did_ai: bool;
-    static mode_displayed: bool;
-    static p_timeout: i32;
-    static p_ttimeout: i32;
-    static p_tm: i64;
-    static p_ttm: i64;
-    static cmdwin_type: i32;
-    static pending_exmode_active: bool;
-    static mut exmode_active: bool;
-    static p_lz: i32;
-    static cmdline_star: i32;
-    static p_smd: i32;
-    static mut redraw_cmdline: bool;
-    static reovim_prompt_input_host: PromptHost;
+    pub(super) fn uv_strerror(err: i32) -> *const u8;
 }
 
-const MAXMAPLEN: i32 = 50;
 const TYPELEN_INIT: usize = 265;
 const NSCRIPT: usize = 15;
 const ON_KEY_INIT_CAP: usize = 51;
@@ -236,7 +163,7 @@ const fn kv_roundup32(mut x: usize) -> usize {
     x.wrapping_add(1)
 }
 
-unsafe extern "C" fn reovim_on_key_append(bytes: *const u8, length: usize) {
+pub(super) unsafe extern "C" fn reovim_on_key_append(bytes: *const u8, length: usize) {
     if length == 0 {
         return;
     }
@@ -267,7 +194,7 @@ unsafe extern "C" fn reovim_on_key_append(bytes: *const u8, length: usize) {
     }
 }
 
-unsafe extern "C" fn reovim_buffer_reset_on_key() {
+pub(super) unsafe extern "C" fn reovim_buffer_reset_on_key() {
     unsafe {
         let init_ptr = (&raw mut on_key_init_array).cast::<u8>();
         if on_key_buf.items != init_ptr {
@@ -279,7 +206,7 @@ unsafe extern "C" fn reovim_buffer_reset_on_key() {
     }
 }
 
-unsafe extern "C" fn reovim_script_stdin_error(name: *const u8, error: i32) {
+pub(super) unsafe extern "C" fn reovim_script_stdin_error(name: *const u8, error: i32) {
     unsafe {
         let fmt = ((*reovim_input_buffer_host.prompt).translate)(s(
             c"Cannot open for reading: \"%s\": %s\n",
@@ -296,7 +223,7 @@ unsafe impl Sync for ReaderHost {}
 #[unsafe(no_mangle)]
 pub static reovim_input_buffer_host: BufferHost = BufferHost {
     mouse: (&raw const reovim_mouse_host).cast::<MouseHost>(),
-    prompt: &raw const reovim_prompt_input_host,
+    prompt: &raw const crate::input::prompt::retired::reovim_prompt_input_host,
     input: &raw const reovim_input_host,
     state: &raw const reovim_state_host,
     keys: &raw const reovim_key_host,
@@ -307,25 +234,24 @@ pub static reovim_input_buffer_host: BufferHost = BufferHost {
     read_two: &raw mut readbuf2,
     blocked_redo: &raw mut block_redo,
     last_recorded: &raw mut last_recorded_len,
-    restart_edit: (&raw mut restart_edit).cast_const(),
+    restart_edit: ((&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>())
+        .cast_const(),
     redo_block: &raw mut reovim_redo_block,
     redo_pointer: &raw mut reovim_redo_pointer,
-    command_silent: &raw mut cmd_silent,
-    visual: &raw mut VIsual,
-    current_window: (&raw mut curwin).cast_const(),
-    window_cursor: 136,
-    visual_active: &raw mut VIsual_active,
-    visual_select: &raw mut VIsual_select,
-    visual_reselect: &raw mut VIsual_reselect,
-    redo_visual_busy: &raw mut redo_VIsual_busy,
-    type_buffer: &raw mut typebuf,
+    command_silent: (&raw mut crate::startup::globals_retired::cmd_silent).cast::<bool>(),
+    visual: (&raw mut crate::startup::globals_retired::VIsual).cast::<Position>(),
+    current_window: ((&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>())
+        .cast_const(),
+    visual_active: (&raw mut crate::startup::globals_retired::VIsual_active).cast::<bool>(),
+    visual_select: (&raw mut crate::startup::globals_retired::VIsual_select).cast::<bool>(),
+    visual_reselect: (&raw mut crate::startup::globals_retired::VIsual_reselect).cast::<i32>(),
+    redo_visual_busy: (&raw mut crate::startup::globals_retired::redo_VIsual_busy).cast::<bool>(),
+    type_buffer: (&raw mut crate::startup::globals_retired::typebuf).cast::<TypeBuffer>(),
     initial_bytes: (&raw mut typebuf_init).cast(),
     initial_noremap: (&raw mut noremapbuf_init).cast(),
-    initial_length: TYPELEN_INIT as i32,
-    max_mapping: MAXMAPLEN,
-    filled: &raw mut typebuf_was_filled,
+    filled: (&raw mut crate::startup::globals_retired::typebuf_was_filled).cast::<bool>(),
     key_noremap: (&raw mut KeyNoremap).cast_const(),
-    key_typed: &raw const KeyTyped,
+    key_typed: (&raw const crate::startup::globals_retired::KeyTyped).cast::<bool>(),
     on_key_ignore: &raw mut on_key_ignore_len,
     noflush_character: &raw mut typeahead_char,
     old_character: &raw mut old_char,
@@ -335,60 +261,60 @@ pub static reovim_input_buffer_host: BufferHost = BufferHost {
     saved_typebuffers: (&raw mut saved_typebuf).cast(),
     complex_error: s(c"E74: Command too complex"),
     recording_state: &raw mut reovim_recording_state,
-    recording_register: &raw const reg_recording,
-    debug_message: &raw mut debug_did_msg,
-    mapping_tick: &raw mut maptick,
-    arrow_used: &raw const arrow_used,
+    recording_register: (&raw const crate::startup::globals_retired::reg_recording).cast::<i32>(),
+    debug_message: (&raw mut crate::startup::globals_retired::debug_did_msg).cast::<bool>(),
+    mapping_tick: (&raw mut crate::startup::globals_retired::maptick).cast::<i32>(),
+    arrow_used: (&raw const crate::startup::globals_retired::arrow_used).cast::<bool>(),
     script_count: &raw mut reovim_script_count,
-    script_output: &raw const scriptout,
-    update_count: &raw const p_uc,
-    fsync: &raw const p_fs,
-    executing_register: &raw mut reg_executing,
-    pending_register_end: &raw mut pending_end_reg_executing,
-    collect_allowed: (&raw mut may_garbage_collect).cast_const(),
-    disable_available: &raw const test_disable_char_avail,
-    no_mapping: &raw mut no_mapping,
+    script_output: (&raw const crate::startup::globals_retired::scriptout).cast::<*mut c_void>(),
+    update_count: (&raw const crate::startup::globals_retired::p_uc).cast::<i64>(),
+    fsync: (&raw const crate::startup::globals_retired::p_fs).cast::<i32>(),
+    executing_register: (&raw mut crate::startup::globals_retired::reg_executing).cast::<i32>(),
+    pending_register_end: (&raw mut crate::startup::globals_retired::pending_end_reg_executing)
+        .cast::<bool>(),
+    collect_allowed: ((&raw mut crate::startup::globals_retired::may_garbage_collect)
+        .cast::<bool>())
+    .cast_const(),
+    disable_available: (&raw const crate::startup::globals_retired::test_disable_char_avail)
+        .cast::<bool>(),
+    no_mapping: (&raw mut crate::startup::globals_retired::no_mapping).cast::<i32>(),
     old_mouse_grid: &raw mut old_mouse_grid,
     old_mouse_row: &raw mut old_mouse_row,
     old_mouse_column: &raw mut old_mouse_col,
-    mouse_grid: &raw const mouse_grid,
-    mouse_row: &raw const mouse_row,
-    mouse_column: &raw const mouse_col,
-    modifiers: &raw const mod_mask,
-    key_stuffed: &raw const KeyStuffed,
+    mouse_grid: (&raw const crate::startup::globals_retired::mouse_grid).cast::<i32>(),
+    mouse_row: (&raw const crate::startup::globals_retired::mouse_row).cast::<i32>(),
+    mouse_column: (&raw const crate::startup::globals_retired::mouse_col).cast::<i32>(),
+    modifiers: (&raw const crate::startup::globals_retired::mod_mask).cast::<i32>(),
+    key_stuffed: (&raw const crate::startup::globals_retired::KeyStuffed).cast::<i32>(),
     ignored_keys: [-13821, -22777, -22776, -25853],
-    on_key_append: reovim_on_key_append,
     reader: &raw const reovim_reader_host,
     completion: &raw const reovim_complete_host,
-    maximum_scripts: NSCRIPT as i32,
-    ignore_script: &raw const ignore_script,
+    ignore_script: (&raw const crate::startup::globals_retired::ignore_script).cast::<bool>(),
     script_files: (&raw mut scriptin).cast(),
-    script_file_stride: FILE_DESCRIPTOR_SIZE,
-    name_buffer: &raw mut NameBuff,
-    name_capacity: 4096,
-    read_only: 1,
-    nonblocking: 128,
+    name_buffer: (&raw mut crate::startup::globals_retired::NameBuff).cast::<u8>(),
     nesting_error: s(c"E22: Scripts nested too deep"),
-    stdin_error: reovim_script_stdin_error,
-    message_scroll: &raw mut msg_scroll,
+    message_scroll: (&raw mut crate::startup::globals_retired::msg_scroll).cast::<i32>(),
     command_keys: [-26877, -21245],
     command_errors: [
         s(c"E1255: <Cmd> mapping must end with <CR>"),
         s(c"E1136: <Cmd> mapping must end with <CR> before second <Cmd>"),
     ],
     no_reduce: (&raw mut no_reduce_keys).cast_const(),
-    original_character: &raw mut vgetc_char,
-    original_modifiers: &raw mut vgetc_mod_mask,
-    show_commands: &raw const p_sc,
-    message_silent: &raw const msg_silent,
+    original_character: (&raw mut crate::startup::globals_retired::vgetc_char).cast::<i32>(),
+    original_modifiers: (&raw mut crate::startup::globals_retired::vgetc_mod_mask).cast::<i32>(),
+    show_commands: (&raw const crate::startup::globals_retired::p_sc).cast::<i32>(),
+    message_silent: (&raw const crate::startup::globals_retired::msg_silent).cast::<i32>(),
     show_command_state: &raw mut reovim_showcmd_state,
     internal_call_mask: 9223372036854775808,
     paste_keys: [-21328, -17744, -22783],
-    repeat_lua: &raw mut repeat_luaref,
-    input_error_flags: [&raw mut did_outofmem_msg, &raw mut did_swapwrite_msg],
-    want_collect: &raw const want_garbage_collect,
+    repeat_lua: (&raw mut crate::startup::globals_retired::repeat_luaref).cast::<i32>(),
+    input_error_flags: [
+        (&raw mut crate::startup::globals_retired::did_outofmem_msg).cast::<bool>(),
+        (&raw mut crate::startup::globals_retired::did_swapwrite_msg).cast::<bool>(),
+    ],
+    want_collect: (&raw const crate::startup::globals_retired::want_garbage_collect).cast::<bool>(),
     last_get_recorded: &raw mut reovim_last_get_recorded,
-    allow_keys: &raw mut allow_keys,
+    allow_keys: (&raw mut crate::startup::globals_retired::allow_keys).cast::<i32>(),
     modifier_flags: [8, 2, 4],
     key_aliases: [
         [-13899, b'+' as i32],
@@ -422,14 +348,15 @@ pub static reovim_input_buffer_host: BufferHost = BufferHost {
     end_keys: [-15869, -16125, -14122, -22781, -14144],
     on_key_size: unsafe { &raw mut on_key_buf.size },
     on_key_bytes: unsafe { &raw mut on_key_buf.items },
-    reset_on_key: reovim_buffer_reset_on_key,
-    called_error: &raw const called_emsg,
-    message_position: [(&raw mut msg_row).cast_const(), &raw const msg_col],
+    called_error: (&raw const crate::startup::globals_retired::called_emsg).cast::<i32>(),
+    message_position: [
+        ((&raw mut crate::startup::globals_retired::msg_row).cast::<i32>()).cast_const(),
+        (&raw const crate::startup::globals_retired::msg_col).cast::<i32>(),
+    ],
     mouse_variables: [51, 52, 53, 54],
     window_mouse_offsets: [112, 0],
     storage_lifecycle: (&raw const reovim_storage_lifecycle_host).cast::<StorageLifecycleHost>(),
     display_owner: &raw const reovim_ex_display_host,
-    system_error: uv_strerror,
     open_error_format: s(c"E484: Can't open file %s: %s"),
     invalid_number_format: s(c"E475: Invalid argument: %s"),
     invalid_cursor_format: s(c"E475: Invalid value for argument %s: %s"),
@@ -439,19 +366,18 @@ pub static reovim_input_buffer_host: BufferHost = BufferHost {
 pub static reovim_mapping_reader_host: MappingReaderHost = MappingReaderHost {
     buffers: &raw const reovim_input_buffer_host,
     mappings: &raw const reovim_mapping_host,
-    no_zero_mapping: &raw const no_zero_mapping,
-    paste: &raw const p_paste,
-    language_remap: &raw const p_lrm,
-    busy: &raw mut vgetc_busy,
-    maximum_depth: &raw const p_mmd,
-    collect: &raw mut may_garbage_collect,
-    did_error: &raw const did_emsg,
-    message_didout: &raw mut msg_didout,
-    message_row: &raw mut msg_row,
-    command_row: &raw const cmdline_row,
-    error_silent: &raw const emsg_silent,
+    no_zero_mapping: (&raw const crate::startup::globals_retired::no_zero_mapping).cast::<i32>(),
+    paste: (&raw const crate::startup::globals_retired::p_paste).cast::<i32>(),
+    language_remap: (&raw const crate::startup::globals_retired::p_lrm).cast::<i32>(),
+    busy: (&raw mut crate::startup::globals_retired::vgetc_busy).cast::<i32>(),
+    maximum_depth: (&raw const crate::startup::globals_retired::p_mmd).cast::<i64>(),
+    collect: (&raw mut crate::startup::globals_retired::may_garbage_collect).cast::<bool>(),
+    did_error: (&raw const crate::startup::globals_retired::did_emsg).cast::<i32>(),
+    message_didout: (&raw mut crate::startup::globals_retired::msg_didout).cast::<bool>(),
+    message_row: (&raw mut crate::startup::globals_retired::msg_row).cast::<i32>(),
+    command_row: (&raw const crate::startup::globals_retired::cmdline_row).cast::<i32>(),
+    error_silent: (&raw const crate::startup::globals_retired::emsg_silent).cast::<i32>(),
     recursive_error_text: s(c"E223: Recursive mapping"),
-    beep_flags: 64,
 };
 
 #[unsafe(no_mangle)]
@@ -459,26 +385,23 @@ pub static reovim_reader_host: ReaderHost = ReaderHost {
     mapping: &raw const reovim_mapping_reader_host,
     os: &raw const reovim_os_input_host,
     insert_ui: &raw const reovim_insert_ui_host,
-    normal_busy: &raw const ex_normal_busy,
-    was_empty: &raw mut typebuf_was_empty,
-    autoindent: &raw const did_ai,
-    mode_displayed: &raw const mode_displayed,
-    timeout: &raw const p_timeout,
-    terminal_timeout: &raw const p_ttimeout,
-    timeout_length: &raw const p_tm,
-    terminal_timeout_length: &raw const p_ttm,
-    command_window: &raw const cmdwin_type,
+    normal_busy: (&raw const crate::startup::globals_retired::ex_normal_busy).cast::<i32>(),
+    was_empty: (&raw mut crate::startup::globals_retired::typebuf_was_empty).cast::<bool>(),
+    autoindent: (&raw const crate::startup::globals_retired::did_ai).cast::<bool>(),
+    mode_displayed: (&raw const crate::startup::globals_retired::mode_displayed).cast::<bool>(),
+    timeout: (&raw const crate::startup::globals_retired::p_timeout).cast::<i32>(),
+    terminal_timeout: (&raw const crate::startup::globals_retired::p_ttimeout).cast::<i32>(),
+    timeout_length: (&raw const crate::startup::globals_retired::p_tm).cast::<i64>(),
+    terminal_timeout_length: (&raw const crate::startup::globals_retired::p_ttm).cast::<i64>(),
+    command_window: (&raw const crate::startup::globals_retired::cmdwin_type).cast::<i32>(),
     previous_normal_key: &raw mut reovim_reader_previous_normal_key,
-    pending_exmode: &raw const pending_exmode_active,
-    exmode: &raw mut exmode_active,
-    lazy_redraw: &raw const p_lz,
-    command_star: &raw const cmdline_star,
-    show_mode: &raw const p_smd,
-    redraw_command: &raw mut redraw_cmdline,
-    view_width: 504,
-    cursor_line_row: 592,
-    wrap: 1108,
-    show_columns: 10,
+    pending_exmode: (&raw const crate::startup::globals_retired::pending_exmode_active)
+        .cast::<bool>(),
+    exmode: (&raw mut crate::startup::globals_retired::exmode_active).cast::<bool>(),
+    lazy_redraw: (&raw const crate::startup::globals_retired::p_lz).cast::<i32>(),
+    command_star: (&raw const crate::startup::globals_retired::cmdline_star).cast::<i32>(),
+    show_mode: (&raw const crate::startup::globals_retired::p_smd).cast::<i32>(),
+    redraw_command: (&raw mut crate::startup::globals_retired::redraw_cmdline).cast::<bool>(),
 };
 
 const HOST: *const BufferHost = &raw const reovim_input_buffer_host;

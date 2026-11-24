@@ -7,30 +7,20 @@
 #![allow(non_upper_case_globals)]
 use super::encode::reovim_lua_push_value;
 use super::*;
-use crate::api::incoming::{
-    reovim_api_direct_api_free_array, reovim_api_direct_api_free_dict,
-    reovim_api_direct_api_free_object, reovim_api_indirect_reovim_lua_conversion_error,
-    reovim_api_indirect_reovim_lua_key_error, reovim_api_indirect_reovim_lua_type_error,
-};
 use crate::foundations::memory_retired::reovim_allocation_host;
-use crate::lua::converter::executor::retired::api_free_luaref;
-use crate::lua::converter::executor::retired::nlua_pushref;
-use crate::lua::converter::executor::retired::nlua_ref_global;
 use crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host;
 use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
+
+pub(super) use crate::highlight_group::retired::syn_check_group;
 
 // C functions and globals the table and the callbacks name.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    fn syn_check_group(name: *const u8, length: usize) -> i32;
-    fn internal_error(name: *const u8);
+    pub(super) fn internal_error(name: *const u8);
 }
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     fn reovim_text_gettext(message: *const u8) -> *const u8;
-    /// `nlua_ref_state_t *nlua_global_refs` (lua/executor.h).
-    static nlua_global_refs: *const RefState;
-    static reovim_decode_host: DecodeHost;
 }
 
 /// The leading fields of `nlua_ref_state_t`.
@@ -40,18 +30,11 @@ pub struct RefState {
     empty_dict_ref: i32,
 }
 
-/// `kErrorTypeValidation`, `kErrorTypeException`, `kErrorTypeNone` (api/private/defs.h).
-const ERROR_VALIDATION: i32 = 1;
-const ERROR_EXCEPTION: i32 = 0;
-const ERROR_NONE: i32 = -1;
-/// `kSpecialVarNull` (eval/typval_defs.h).
-const SPECIAL_NULL: i32 = 0;
-
 /// `static bool typval_conv_special = false;`
 static mut typval_conv_special: bool = false;
 
 // `static` C callbacks of the retired file, ported one to one.
-unsafe extern "C-unwind" fn reovim_lua_container_stack_error(size: i32) {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_container_stack_error(size: i32) {
     unsafe {
         crate::message::semsg_fmt(
             reovim_text_gettext(c"E5102: Lua failed to grow stack to %i".as_ptr().cast()),
@@ -59,13 +42,21 @@ unsafe extern "C-unwind" fn reovim_lua_container_stack_error(size: i32) {
         );
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_nil_reference() -> i32 {
-    unsafe { (*nlua_global_refs).nil_ref }
+pub(super) unsafe extern "C-unwind" fn reovim_lua_nil_reference() -> i32 {
+    unsafe {
+        let refs = *(&raw const crate::startup::globals_retired::nlua_global_refs)
+            .cast::<*const RefState>();
+        (*refs).nil_ref
+    }
 }
-unsafe extern "C-unwind" fn reovim_lua_empty_dictionary() -> i32 {
-    unsafe { (*nlua_global_refs).empty_dict_ref }
+pub(super) unsafe extern "C-unwind" fn reovim_lua_empty_dictionary() -> i32 {
+    unsafe {
+        let refs = *(&raw const crate::startup::globals_retired::nlua_global_refs)
+            .cast::<*const RefState>();
+        (*refs).empty_dict_ref
+    }
 }
-unsafe extern "C-unwind" fn reovim_lua_stack_error(size: i32) {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_stack_error(size: i32) {
     unsafe {
         crate::message::semsg_fmt(
             reovim_text_gettext(c"E1502: Lua failed to grow stack to %i".as_ptr().cast()),
@@ -79,29 +70,10 @@ unsafe impl Sync for ConverterHost {}
 #[unsafe(no_mangle)]
 pub static reovim_lua_converter_host: ConverterHost = ConverterHost {
     allocator: &raw const reovim_allocation_host,
-    empty_dict: reovim_lua_empty_dictionary,
-    push_ref: nlua_pushref,
-    global_ref: nlua_ref_global,
-    stack_error: reovim_lua_stack_error,
-    error: reovim_api_indirect_reovim_lua_conversion_error,
-    type_error: reovim_api_indirect_reovim_lua_type_error,
-    validation: ERROR_VALIDATION,
-    exception: ERROR_EXCEPTION,
-    no_error: ERROR_NONE,
-    nil_ref: reovim_lua_nil_reference,
-    free_ref: api_free_luaref,
-    free_object: reovim_api_direct_api_free_object,
-    free_array: reovim_api_direct_api_free_array,
-    free_dict: reovim_api_direct_api_free_dict,
-    decode: &raw const reovim_decode_host,
+    decode: &raw const crate::value::decode::json::retired::reovim_decode_host,
     user: &raw const reovim_user_function_host,
-    special_null: SPECIAL_NULL,
-    highlight: syn_check_group,
-    key_error: reovim_api_indirect_reovim_lua_key_error,
     evaluator: &raw const reovim_evaluator_host,
     special: &raw mut typval_conv_special,
-    container_stack_error: reovim_lua_container_stack_error,
-    internal_error,
 };
 
 #[repr(transparent)]

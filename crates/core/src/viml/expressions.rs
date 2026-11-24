@@ -352,7 +352,7 @@ mod diagnostics;
 pub use diagnostics::{reovim_viml_character_string, reovim_viml_token_string};
 
 mod parser;
-mod retired;
+pub(crate) mod retired;
 pub(crate) use parser::reovim_viml_parse;
 
 crate::foundations::layout!(

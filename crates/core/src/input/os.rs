@@ -13,6 +13,10 @@ pub struct MouseClicks {
     pub row: i32,
     pub time: u64,
 }
+pub(crate) const CAPACITY: usize = (0xfff * 4) + 6;
+pub(crate) const BUFFER_MAPPED_OFFSET: usize = 12496;
+pub(crate) const MOUSE_MOVE: i32 = 100;
+pub(crate) const INPUT_FLAGS: i32 = 1;
 #[repr(C)]
 pub struct OsHost {
     pub buffers: *const BufferHost,
@@ -22,7 +26,6 @@ pub struct OsHost {
     pub used_stdin: *mut bool,
     pub loop_state: *mut c_void,
     pub buffer: *mut u8,
-    pub capacity: usize,
     pub read: *mut *mut u8,
     pub write: *mut *mut u8,
     pub eof: *mut bool,
@@ -31,7 +34,6 @@ pub struct OsHost {
     pub hold_changed: *mut i32,
     pub hold_option: *const i64,
     pub mapped_control_c: *const i32,
-    pub buffer_mapped_offset: usize,
     pub interrupt_control_c: *mut bool,
     pub silent: *const bool,
     pub hold_triggered: *mut bool,
@@ -41,10 +43,8 @@ pub struct OsHost {
     pub mouse_state: *mut MouseClicks,
     pub mouse_time: *const i64,
     pub mouse_ranges: [[i32; 2]; 3],
-    pub mouse_move: i32,
     pub mouse_clicks: [i32; 5],
     pub click_modifiers: [u8; 3],
-    pub input_flags: i32,
     pub key_bytes: [u8; 5],
     pub columns: *const i32,
     pub rows: *const i32,
@@ -247,7 +247,7 @@ export!(reovim_create_cursorhold_event,(events_enabled:bool)->(),h,{
 });
 export!(reovim_reset_cursorhold_wait,(change:i32)->(),h,{*h.hold_time=0;*h.hold_changed=change;});
 export!(reovim_input_available,()->usize,h,{(*h.write).offset_from(*h.read) as usize});
-export!(reovim_input_space,()->usize,h,{h.buffer.add(h.capacity).offset_from(*h.write) as usize});
+export!(reovim_input_space,()->usize,h,{h.buffer.add(CAPACITY).offset_from(*h.write) as usize});
 export!(reovim_pending_events,(events:*mut c_void)->bool,h,{!events.is_null() && !(*h.state).queue_empty(events)});
 export!(reovim_os_input_ready,(events:*mut c_void)->bool,h,{*(*h.buffers).filled || reovim_input_available(h)!=0 || reovim_pending_events(events,h)});
 export!(reovim_input_blocking,()->bool,h,{*h.blocking});
@@ -273,7 +273,7 @@ export_c!(reovim_input_enqueue_raw,(data:*const u8,size:usize)->(),h,{
 export!(reovim_input_enqueue,(channel:u64,keys:crate::decoration::ApiString)->usize,h,{
     *h.current_ui=channel;let mut text=keys.data.cast_const();let end=text.add(keys.size);
     while reovim_input_space(h)>=19 && text<end {
-        let mut bytes=[0u8;19];let mut size=crate::keycodes::reovim_trans_special(&mut text,end.offset_from(text) as usize,bytes.as_mut_ptr(),h.input_flags,true,ptr::null_mut(),(*h.buffers).keys);
+        let mut bytes=[0u8;19];let mut size=crate::keycodes::reovim_trans_special(&mut text,end.offset_from(text) as usize,bytes.as_mut_ptr(),INPUT_FLAGS,true,ptr::null_mut(),(*h.buffers).keys);
         if size>0 {size=reovim_handle_mouse_event(&mut text,bytes.as_mut_ptr(),size,h);if size>0 {reovim_input_enqueue_raw(bytes.as_ptr(),size as usize,h);}continue;}
         if *text==b'<' {let old=text;loop {text=text.add(1);if text>=end || *text==b'>' {break;}}
     if *text!=b'>' {text=old;break;}text=text.add(1);continue;}
@@ -284,17 +284,17 @@ export!(reovim_input_enqueue,(channel:u64,keys:crate::decoration::ApiString)->us
 export_c!(reovim_check_multiclick,(code:i32,grid:i32,row:i32,column:i32,skip:*mut bool)->u8,h,{
     let range=h.mouse_ranges[2];if code>=range[0] && code<=range[1] {return 0;}
     let clicks=h.mouse_state;let stationary=(*clicks).grid==grid && (*clicks).column==column && (*clicks).row==row;
-    if code==h.mouse_move {if stationary {*skip=true;return 0;}}
+    if code==MOUSE_MOVE {if stationary {*skip=true;return 0;}}
     else if h.mouse_clicks.contains(&code) {
         let time=h.clock();let difference=time.wrapping_sub((*clicks).time);let limit=(*h.mouse_time as u64).wrapping_mul(1_000_000);
         if code==(*clicks).code && stationary && difference<limit && (*clicks).count!=4 {(*clicks).count+=1;} else {(*clicks).count=1;}(*clicks).code=code;(*clicks).time=time;
     }
     (*clicks).grid=grid;(*clicks).column=column;(*clicks).row=row;
-    if code==h.mouse_move {0} else {match (*clicks).count {2=>h.click_modifiers[0],3=>h.click_modifiers[1],4=>h.click_modifiers[2],_=>0}}
+    if code==MOUSE_MOVE {0} else {match (*clicks).count {2=>h.click_modifiers[0],3=>h.click_modifiers[1],4=>h.click_modifiers[2],_=>0}}
 });
 export!(reovim_handle_mouse_event,(text:*mut *const u8,bytes:*mut u8,size:u32)->u32,h,{
     let mut size=size;let (code,kind)=match size {3=>(*bytes.add(2) as i32,*bytes.add(1)),6=>(*bytes.add(5) as i32,*bytes.add(4)),_=>(0,0)};
-    if kind!=h.key_bytes[2] || !(h.mouse_ranges.iter().any(|range|code>=range[0] && code<=range[1]) || code==h.mouse_move) {return size;}
+    if kind!=h.key_bytes[2] || !(h.mouse_ranges.iter().any(|range|code>=range[0] && code<=range[1]) || code==MOUSE_MOVE) {return size;}
     let mut column=0;let mut row=0;let mut advance=0;let buffers=&*h.buffers;
     if h.coordinates(*text,&mut column,&mut row,&mut advance)!= -1 && advance!=0 {
         if column>=0 && row>=0 {column=column.min(*h.columns-1);row=row.min(*h.rows-1);*buffers.mouse_grid.cast_mut()=0;*buffers.mouse_row.cast_mut()=row;*buffers.mouse_column.cast_mut()=column;}*text=(*text).add(advance as usize);
@@ -356,7 +356,7 @@ export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,
     if let Some(count)=try_read(h,bytes,maximum,change) {return count;}
     let buffers=&*h.buffers;
     let current= *(*buffers.completion).current_buffer;
-    let mapped= *current.cast::<u8>().add(h.buffer_mapped_offset).cast::<i32>();
+    let mapped= *current.cast::<u8>().add(BUFFER_MAPPED_OFFSET).cast::<i32>();
     if (*h.mapped_control_c | mapped) & super::state::reovim_get_real_state(h.state)!=0 {*h.interrupt_control_c=false;}
     let mut result;
     if milliseconds>=0 {result=reovim_inbuf_poll(milliseconds,events,h);if result==0 {return 0;}}

@@ -1645,10 +1645,7 @@ static mut API_METADATA: Object = Object {
 };
 static mut API_METADATA_MEMORY: *mut c_void = ptr::null_mut();
 unsafe extern "C" {
-
     fn vsnprintf(out: *mut u8, size: usize, format: *const u8, args: VaList<'_>) -> i32;
-    static reovim_unpacker_host: unpacker::Host;
-    static reovim_decode_host: DecodeHost;
 }
 unsafe impl Sync for Host {}
 #[unsafe(no_mangle)]
@@ -1657,10 +1654,10 @@ pub static reovim_api_helpers_host: Host = Host {
     allocation: &raw const crate::foundations::memory_retired::reovim_allocation_host,
     values: &raw const crate::value::typval_retired::reovim_value_host,
     evaluator: &raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host,
-    decode: &raw const reovim_decode_host,
+    decode: &raw const crate::value::decode::json::retired::reovim_decode_host,
     user:
         &raw const crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host,
-    unpacker: &raw const reovim_unpacker_host,
+    unpacker: &raw const crate::event::unpacker_retired::reovim_unpacker_host,
     storage: (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST).cast(),
     lua: &raw const reovim_lua_runtime_host,
     groups: &raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host,

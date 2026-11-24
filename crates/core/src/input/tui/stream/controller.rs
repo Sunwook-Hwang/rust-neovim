@@ -2,6 +2,7 @@
 use super::super::{Key, reovim_tui_key_bytes, reovim_tui_mouse_bytes};
 use super::*;
 use crate::event::{loop_state, multiqueue::Event, rstream as rs, rstream_host, runtime};
+use crate::startup::main_retired::os_exit;
 use core::sync::atomic::{AtomicI32, Ordering};
 
 type Hook = unsafe extern "C" fn(*const u8, *const u8, Input) -> *const u8;
@@ -22,7 +23,6 @@ unsafe extern "C" {
         row: *mut i32,
         col: *mut i32,
     ) -> i32;
-    fn os_exit(status: i32) -> !;
 }
 
 /// # Safety
@@ -30,7 +30,7 @@ unsafe extern "C" {
 #[unsafe(export_name = "tinput_init")]
 pub unsafe extern "C" fn tinput_init(input: Input, loop_: Input, ti: Input) {
     unsafe {
-        let h = &reovim_tinput_layout;
+        let h = tinput_layout();
         let uv = runtime::native_host();
         let stdin_fd = 0;
         let timeout = *h.ttimeout_opt != 0;
@@ -62,7 +62,7 @@ pub unsafe extern "C" fn tinput_init(input: Input, loop_: Input, ti: Input) {
 
 pub(crate) unsafe extern "C" fn tinput_destroy(input: Input) {
     unsafe {
-        let h = &reovim_tinput_layout;
+        let h = tinput_layout();
         runtime::uv_close(input.byte_add(h.timer), None);
         runtime::uv_close(input.byte_add(h.bg_timer), None);
         rs::reovim_event_rstream_rstream_may_close(
@@ -77,7 +77,7 @@ pub(crate) unsafe extern "C" fn tinput_destroy(input: Input) {
 pub(crate) unsafe extern "C" fn tinput_start(input: Input) {
     unsafe {
         rs::reovim_event_rstream_rstream_start(
-            input.byte_add(reovim_tinput_layout.stream),
+            input.byte_add(tinput_layout().stream),
             Some(read_cb),
             input,
             rstream_host::native_host(),
@@ -87,7 +87,7 @@ pub(crate) unsafe extern "C" fn tinput_start(input: Input) {
 
 pub(crate) unsafe extern "C" fn tinput_stop(input: Input) {
     unsafe {
-        let h = &reovim_tinput_layout;
+        let h = tinput_layout();
         rs::reovim_event_rstream_rstream_stop(
             input.byte_add(h.stream),
             rstream_host::native_host(),
@@ -103,7 +103,7 @@ unsafe extern "C" fn done_event(_: *mut Input) {
 
 unsafe fn arm_timeout(input: Input, ms: u64) {
     unsafe {
-        let timer = input.byte_add(reovim_tinput_layout.timer);
+        let timer = input.byte_add(tinput_layout().timer);
         runtime::uv_timer_stop(timer);
         runtime::uv_timer_start(timer, timer_cb, ms, 0);
     }
@@ -121,7 +121,7 @@ unsafe fn getkey(tk: Input, key: *mut Key, force: bool) -> i32 {
 
 pub(super) unsafe fn getkeys(input: Input, mut force: bool) {
     unsafe {
-        let h = &reovim_tinput_layout;
+        let h = tinput_layout();
         let tk = read(input, h.tk);
         let mut key = core::mem::MaybeUninit::<Key>::zeroed();
         let key = key.as_mut_ptr();
@@ -181,7 +181,7 @@ pub(super) unsafe fn getkeys(input: Input, mut force: bool) {
 unsafe extern "C" fn timer_cb(timer: Input) {
     unsafe {
         let input: Input = read(timer, runtime::native_host().handle_data);
-        let stream = input.byte_add(reovim_tinput_layout.stream);
+        let stream = input.byte_add(tinput_layout().stream);
         let host = rstream_host::native_host();
         let size = rs::reovim_event_rstream_rstream_available(stream, host);
         if size != 0 {
@@ -213,7 +213,7 @@ unsafe extern "C" fn read_cb(
                 runtime::native_host(),
             );
         } else if consumed < count {
-            let h = &reovim_tinput_layout;
+            let h = tinput_layout();
             let ms = if read::<bool>(input, h.timeout) {
                 read::<i64>(input, h.timeoutlen).max(0)
             } else {

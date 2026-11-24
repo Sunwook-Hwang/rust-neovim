@@ -296,9 +296,8 @@ unsafe fn scope(state: *mut State, h: &StdlibHost) -> *mut Dict {
     unsafe {
         let key = luaL_checklstring(state, 1, ptr::null_mut());
         let handle = luaL_checkinteger(state, 2) as i32;
-        let c = &*h.converter();
         let mut error = ApiError {
-            kind: c.no_error,
+            kind: super::ERROR_NONE,
             message: ptr::null_mut(),
         };
         let kind = if *key != 0 && *key.add(1) == 0 {
@@ -332,7 +331,7 @@ unsafe fn scope(state: *mut State, h: &StdlibHost) -> *mut Dict {
                 return ptr::null_mut();
             }
         };
-        if error.kind != c.no_error {
+        if error.kind != super::ERROR_NONE {
             (h.push_error())(state, c"scoped variable: %s".as_ptr().cast(), error.message);
             (h.clear_error())(&mut error);
             lua_error(state);
@@ -543,14 +542,13 @@ stdlib!(reovim_lua_std_regex_tostring,(h,state:*mut State)->i32,{
     1
 });
 stdlib!(reovim_lua_std_regex,(h,state:*mut State)->i32,{
-    let c = &*h.converter();
     let mut error = ApiError {
-        kind: c.no_error,
+        kind: super::ERROR_NONE,
         message: ptr::null_mut(),
     };
     let text = luaL_checklstring(state, 1, ptr::null_mut());
     let program = (h.regcomp())(text, &mut error);
-    if error.kind != c.no_error {
+    if error.kind != super::ERROR_NONE {
         (h.push_error())(
             state,
             c"couldn't parse regex: %s".as_ptr().cast(),
@@ -598,7 +596,7 @@ stdlib!(reovim_lua_std_setvar,(h,state:*mut State)->i32,{
     let c = &*h.converter();
     let v = crate::value::decode::value_host();
     let mut error = ApiError {
-        kind: c.no_error,
+        kind: super::ERROR_NONE,
         message: ptr::null_mut(),
     };
     let mut item = (h.writable())(
@@ -610,7 +608,7 @@ stdlib!(reovim_lua_std_setvar,(h,state:*mut State)->i32,{
         del,
         &mut error,
     );
-    if error.kind != c.no_error {
+    if error.kind != super::ERROR_NONE {
         (h.push_error())(state, c"%s".as_ptr().cast(), error.message);
         (h.clear_error())(&mut error);
         lua_error(state);
@@ -768,7 +766,7 @@ stdlib!(reovim_lua_std_with,(h,state:*mut State)->i32,{
     *h.command_modifiers().byte_add(FLAGS_OFFSET).cast::<i32>() = flags;
     (h.apply_modifiers())(h.command_modifiers());
     let mut error = ApiError {
-        kind: (*h.converter()).no_error,
+        kind: super::ERROR_NONE,
         message: ptr::null_mut(),
     };
     let mut tried = ScopeStorage([core::mem::MaybeUninit::uninit(); 512]);
@@ -809,7 +807,7 @@ stdlib!(reovim_lua_std_with,(h,state:*mut State)->i32,{
     if status != 0 {
         return lua_error(state);
     }
-    if error.kind != (*h.converter()).no_error {
+    if error.kind != super::ERROR_NONE {
         (h.push_error())(state, c"%s".as_ptr().cast(), error.message);
         (h.clear_error())(&mut error);
         return lua_error(state);

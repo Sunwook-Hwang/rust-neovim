@@ -83,58 +83,6 @@ const _: () = {
     assert!(offset_of!(PumWant, insert) == 8);
 };
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-
-    static reovim_expression_host: ExpressionHost;
-
-    static pum_want: PumWant;
-    static curbuf: *mut c_void;
-    static p_ic: i32;
-    static p_inf: i32;
-    static mut p_tsrfu: *mut u8;
-    static did_emsg: i32;
-    static got_int: bool;
-    static mut IObuff: u8;
-    static mut edit_submode_extra: *mut u8;
-    static mut textlock: i32;
-    static firstbuf: *mut c_void;
-    static firstwin: *mut c_void;
-    static mut RedrawingDisabled: i32;
-    static mut dollar_vcol: i32;
-    static p_acl: i64;
-    static p_ac: i32;
-    static mut p_scs: i32;
-    static p_cto: i64;
-    static ex_normal_busy: i32;
-    static cot_flags: u32;
-    static p_dict: *mut u8;
-    static p_tsr: *mut u8;
-    static mut edit_submode: *mut u8;
-    static mut edit_submode_pre: *mut u8;
-    static mut redraw_mode: bool;
-    static emsg_silent: i32;
-    static in_assert_fails: bool;
-    static sc_col: i32;
-    static mut msg_hist_off: bool;
-    static mut redraw_cmdline: bool;
-    static mut g_tag_at_cursor: bool;
-    static mut emsg_off: i32;
-    static cmdwin_type: i32;
-    static mut did_ai: bool;
-    static mut did_si: bool;
-    static mut can_si: bool;
-    static mut can_si_back: bool;
-    static mut edit_submode_highl: i32;
-    static p_smd: i32;
-    static p_paste: i32;
-    static p_js: i32;
-    static mut p_ws: i32;
-    static p_act: i64;
-    static p_fic: i32;
-    static p_wic: i32;
-}
-
 const EXPAND_SIZE: usize = 392;
 #[repr(C, align(8))]
 struct Expand([u8; EXPAND_SIZE]);
@@ -304,11 +252,10 @@ unsafe impl Sync for CompleteHost {}
 #[unsafe(no_mangle)]
 pub static reovim_complete_host: CompleteHost = CompleteHost {
     mode: (&raw mut ctrl_x_mode).cast_const(),
-    current_buffer: &raw const curbuf,
-    ignore_case: &raw const p_ic,
+    current_buffer: (&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+    ignore_case: (&raw const crate::startup::globals_retired::p_ic).cast::<i32>(),
     buffers: &raw const reovim_input_buffer_host,
-    line_count_offset: 8,
-    wrap_scan: &raw mut p_ws,
+    wrap_scan: (&raw mut crate::startup::globals_retired::p_ws).cast::<i32>(),
 };
 
 impl CompleteHost {
@@ -439,7 +386,10 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn requested(&self) -> *const i32 {
-        unsafe { &raw const pum_want.item }
+        unsafe {
+            &raw const (*(&raw const crate::startup::globals_retired::pum_want).cast::<PumWant>())
+                .item
+        }
     }
     #[inline(always)]
     pub(crate) fn complete_option_offset(&self) -> usize {
@@ -495,11 +445,12 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn infer_case(&self) -> *const i32 {
-        &raw const p_inf
+        (&raw const crate::startup::globals_retired::p_inf).cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn expression(&self) -> *const crate::value::expression::ExpressionHost {
-        &raw const reovim_expression_host
+        (&raw const crate::value::expression::evaluator::retired::hosts::reovim_expression_host)
+            .cast::<ExpressionHost>()
     }
     #[inline(always)]
     pub(crate) fn callback_offsets(&self) -> [usize; 3] {
@@ -515,7 +466,7 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn global_thesaurus(&self) -> *mut *mut u8 {
-        &raw mut p_tsrfu
+        (&raw mut crate::startup::globals_retired::p_tsrfu).cast::<*mut u8>()
     }
     #[inline(always)]
     pub(crate) fn cached_callbacks(&self) -> *mut *mut Callback {
@@ -547,7 +498,7 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn did_error(&self) -> *const i32 {
-        &raw const did_emsg
+        (&raw const crate::startup::globals_retired::did_emsg).cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn refresh_always(&self) -> *mut bool {
@@ -579,7 +530,7 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn interrupted(&self) -> *const bool {
-        &raw const got_int
+        (&raw const crate::startup::globals_retired::got_int).cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn longest(&self) -> *const bool {
@@ -599,7 +550,7 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn io_buffer(&self) -> *mut u8 {
-        &raw mut IObuff
+        (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>()
     }
     #[inline(always)]
     pub(crate) fn io_capacity(&self) -> i32 {
@@ -619,11 +570,17 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn popup_wants_active(&self) -> *const bool {
-        unsafe { &raw const pum_want.active }
+        unsafe {
+            &raw const (*(&raw const crate::startup::globals_retired::pum_want).cast::<PumWant>())
+                .active
+        }
     }
     #[inline(always)]
     pub(crate) fn popup_wants_insert(&self) -> *const bool {
-        unsafe { &raw const pum_want.insert }
+        unsafe {
+            &raw const (*(&raw const crate::startup::globals_retired::pum_want).cast::<PumWant>())
+                .insert
+        }
     }
     #[inline(always)]
     pub(crate) fn started(&self) -> *mut bool {
@@ -647,7 +604,7 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn extra_submode(&self) -> *mut *mut u8 {
-        &raw mut edit_submode_extra
+        (&raw mut crate::startup::globals_retired::edit_submode_extra).cast::<*mut u8>()
     }
     #[inline(always)]
     pub(crate) fn enter_selects(&self) -> *mut bool {
@@ -687,15 +644,15 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn text_lock(&self) -> *mut i32 {
-        &raw mut textlock
+        (&raw mut crate::startup::globals_retired::textlock).cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn first_buffer(&self) -> *const *mut c_void {
-        &raw const firstbuf
+        (&raw const crate::startup::globals_retired::firstbuf).cast::<*mut c_void>()
     }
     #[inline(always)]
     pub(crate) fn first_window(&self) -> *const *mut c_void {
-        &raw const firstwin
+        (&raw const crate::startup::globals_retired::firstwin).cast::<*mut c_void>()
     }
     #[inline(always)]
     pub(crate) fn scan_window(&self) -> *mut *mut c_void {
@@ -727,7 +684,7 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn redraw_disabled(&self) -> *mut i32 {
-        &raw mut RedrawingDisabled
+        (&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn popup_array(&self) -> *mut *mut PopupItem {
@@ -743,11 +700,11 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn dollar_column(&self) -> *mut i32 {
-        &raw mut dollar_vcol
+        (&raw mut crate::startup::globals_retired::dollar_vcol).cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn autocomplete_delay(&self) -> *const i64 {
-        &raw const p_acl
+        (&raw const crate::startup::globals_retired::p_acl).cast::<i64>()
     }
     #[inline(always)]
     pub(crate) fn restarting(&self) -> *mut bool {
@@ -759,7 +716,7 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn global_autocomplete(&self) -> *const i32 {
-        &raw const p_ac
+        (&raw const crate::startup::globals_retired::p_ac).cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn buffer_handle_offset(&self) -> usize {
@@ -779,7 +736,7 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn smart_case(&self) -> *mut i32 {
-        &raw mut p_scs
+        (&raw mut crate::startup::globals_retired::p_scs).cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn spell_offset(&self) -> usize {
@@ -791,7 +748,7 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn timeout_option(&self) -> *const i64 {
-        &raw const p_cto
+        (&raw const crate::startup::globals_retired::p_cto).cast::<i64>()
     }
     #[inline(always)]
     pub(crate) fn timeout(&self) -> *mut u64 {
@@ -807,7 +764,7 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn normal_busy(&self) -> *const i32 {
-        &raw const ex_normal_busy
+        (&raw const crate::startup::globals_retired::ex_normal_busy).cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn pending(&self) -> *mut i32 {
@@ -815,7 +772,7 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn global_flags(&self) -> *const u32 {
-        &raw const cot_flags
+        (&raw const crate::startup::globals_retired::cot_flags).cast::<u32>()
     }
     #[inline(always)]
     pub(crate) fn start_position(&self) -> *mut crate::value::mbyte::Position {
@@ -835,19 +792,22 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn dictionary_globals(&self) -> [*const *mut u8; 2] {
-        [&raw const p_dict, &raw const p_tsr]
+        [
+            (&raw const crate::startup::globals_retired::p_dict).cast::<*mut u8>(),
+            (&raw const crate::startup::globals_retired::p_tsr).cast::<*mut u8>(),
+        ]
     }
     #[inline(always)]
     pub(crate) fn submode(&self) -> *mut *mut u8 {
-        &raw mut edit_submode
+        (&raw mut crate::startup::globals_retired::edit_submode).cast::<*mut u8>()
     }
     #[inline(always)]
     pub(crate) fn previous_submode(&self) -> *mut *mut u8 {
-        &raw mut edit_submode_pre
+        (&raw mut crate::startup::globals_retired::edit_submode_pre).cast::<*mut u8>()
     }
     #[inline(always)]
     pub(crate) fn redraw_mode(&self) -> *mut bool {
-        &raw mut redraw_mode
+        (&raw mut crate::startup::globals_retired::redraw_mode).cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn ctrl_x_message(&self) -> *const *const u8 {
@@ -855,11 +815,11 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn error_silent(&self) -> *const i32 {
-        &raw const emsg_silent
+        (&raw const crate::startup::globals_retired::emsg_silent).cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn assert_failure(&self) -> *const bool {
-        &raw const in_assert_fails
+        (&raw const crate::startup::globals_retired::in_assert_fails).cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn completion_beep(&self) -> u32 {
@@ -867,19 +827,19 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn status_column(&self) -> *const i32 {
-        &raw const sc_col
+        (&raw const crate::startup::globals_retired::sc_col).cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn message_history_off(&self) -> *mut bool {
-        &raw mut msg_hist_off
+        (&raw mut crate::startup::globals_retired::msg_hist_off).cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn redraw_command_line(&self) -> *mut bool {
-        &raw mut redraw_cmdline
+        (&raw mut crate::startup::globals_retired::redraw_cmdline).cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn tag_at_cursor(&self) -> *mut bool {
-        &raw mut g_tag_at_cursor
+        (&raw mut crate::startup::globals_retired::g_tag_at_cursor).cast::<bool>()
     }
     #[inline(always)]
     pub(crate) fn tag_flags(&self) -> [i32; 3] {
@@ -919,7 +879,7 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn error_off(&self) -> *mut i32 {
-        &raw mut emsg_off
+        (&raw mut crate::startup::globals_retired::emsg_off).cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn mode_keys(&self) -> [i32; 2] {
@@ -937,7 +897,7 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn command_window_type(&self) -> *const i32 {
-        &raw const cmdwin_type
+        (&raw const crate::startup::globals_retired::cmdwin_type).cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn complete_key(&self) -> i32 {
@@ -946,10 +906,10 @@ impl CompleteHost {
     #[inline(always)]
     pub(crate) fn indentation_flags(&self) -> [*mut bool; 4] {
         [
-            &raw mut did_ai,
-            &raw mut did_si,
-            &raw mut can_si,
-            &raw mut can_si_back,
+            (&raw mut crate::startup::globals_retired::did_ai).cast::<bool>(),
+            (&raw mut crate::startup::globals_retired::did_si).cast::<bool>(),
+            (&raw mut crate::startup::globals_retired::can_si).cast::<bool>(),
+            (&raw mut crate::startup::globals_retired::can_si_back).cast::<bool>(),
         ]
     }
     #[inline(always)]
@@ -962,7 +922,7 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn submode_highlight(&self) -> *mut i32 {
-        &raw mut edit_submode_highl
+        (&raw mut crate::startup::globals_retired::edit_submode_highl).cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn highlights(&self) -> [i32; 4] {
@@ -978,7 +938,7 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn show_mode_option(&self) -> *const i32 {
-        &raw const p_smd
+        (&raw const crate::startup::globals_retired::p_smd).cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn best_matches(&self) -> *mut *mut *mut Match {
@@ -994,11 +954,11 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn paste_mode(&self) -> *const i32 {
-        &raw const p_paste
+        (&raw const crate::startup::globals_retired::p_paste).cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn join_spaces(&self) -> *const i32 {
-        &raw const p_js
+        (&raw const crate::startup::globals_retired::p_js).cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn next_state(&self) -> *mut NextState {
@@ -1010,7 +970,7 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn autocomplete_timeout(&self) -> *const i64 {
-        &raw const p_act
+        (&raw const crate::startup::globals_retired::p_act).cast::<i64>()
     }
     #[inline(always)]
     pub(crate) fn collection_timeouts(&self) -> [u64; 3] {
@@ -1034,11 +994,11 @@ impl CompleteHost {
     }
     #[inline(always)]
     pub(crate) fn file_ignore_case(&self) -> *const i32 {
-        &raw const p_fic
+        (&raw const crate::startup::globals_retired::p_fic).cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn wild_ignore_case(&self) -> *const i32 {
-        &raw const p_wic
+        (&raw const crate::startup::globals_retired::p_wic).cast::<i32>()
     }
     #[inline(always)]
     pub(crate) fn local_flags_offset(&self) -> usize {

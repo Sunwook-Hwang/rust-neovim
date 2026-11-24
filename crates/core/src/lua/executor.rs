@@ -295,7 +295,7 @@ unsafe fn pop_result(
         let c = &*(&raw const crate::lua::converter::converter_retired::reovim_lua_converter_host)
             .cast::<crate::lua::converter::ConverterHost>();
         let mut dummy = ApiError {
-            kind: c.no_error,
+            kind: super::ERROR_NONE,
             message: ptr::null_mut(),
         };
         let error = if error.is_null() { &mut dummy } else { error };
@@ -333,7 +333,7 @@ unsafe fn pop_result(
                 .cast::<ApiObject>();
                 for index in (0..count).rev() {
                     ptr::write(items.add(index), pop_object(state, false, arena, error, c));
-                    if (*error).kind != c.no_error {
+                    if (*error).kind != super::ERROR_NONE {
                         return nil_object();
                     }
                 }
@@ -603,7 +603,7 @@ runtime!(reovim_lua_exec,(_h,text:ApiString,name:*const u8,args:ApiArray,mode:i3
     if luaL_loadbuffer(state, text.data, text.size, name) != 0 {
         let mut length = 0;
         let text = lua_tolstring(state, -1, &mut length);
-        reovim_api_indirect_reovim_lua_runtime_error(error, c.validation, length, text);
+        reovim_api_indirect_reovim_lua_runtime_error(error, super::ERROR_VALIDATION, length, text);
         return nil_object();
     }
     for index in 0..args.size {
@@ -612,7 +612,7 @@ runtime!(reovim_lua_exec,(_h,text:ApiString,name:*const u8,args:ApiArray,mode:i3
     if pcall(state, args.size as i32, 1) != 0 {
         let mut length = 0;
         let text = lua_tolstring(state, -1, &mut length);
-        reovim_api_indirect_reovim_lua_runtime_error(error, c.exception, length, text);
+        reovim_api_indirect_reovim_lua_runtime_error(error, super::ERROR_EXCEPTION, length, text);
         return nil_object();
     }
     pop_result(state, mode, arena, top, error)
@@ -633,14 +633,14 @@ runtime!(reovim_lua_call_ref_ctx,(_h,fast:bool,ref_:i32,name:*const u8,args:ApiA
     let nresults = if mode == 3 { -1 } else { 1 };
     if fast {
         if fast_call(state, nargs, nresults, -1) < 0 {
-            (c.error)(error, c.exception, c"fast context failure".as_ptr().cast());
+            crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(error, super::ERROR_EXCEPTION, c"fast context failure".as_ptr().cast());
             return nil_object();
         }
     } else if pcall(state, nargs, nresults) != 0 {
         if !error.is_null() {
             let mut length = 0;
             let text = lua_tolstring(state, -1, &mut length);
-            reovim_api_indirect_reovim_lua_runtime_error(error, c.exception, length, text);
+            reovim_api_indirect_reovim_lua_runtime_error(error, super::ERROR_EXCEPTION, length, text);
         } else {
             report(
                 state,
@@ -1176,7 +1176,7 @@ runtime!(reovim_lua_expand_pat,(h,expansion:*mut c_void)->(),{
         return;
     }
     let mut error = ApiError {
-        kind: (*(&raw const crate::lua::converter::converter_retired::reovim_lua_converter_host).cast::<crate::lua::converter::ConverterHost>()).no_error,
+        kind: super::ERROR_NONE,
         message: ptr::null_mut(),
     };
     let mut arena = Arena {
@@ -1186,9 +1186,9 @@ runtime!(reovim_lua_expand_pat,(h,expansion:*mut c_void)->(),{
     };
     let prefix = reovim_lua_pop_integer(state, &mut arena, &mut error, (&raw const crate::lua::converter::converter_retired::reovim_lua_converter_host).cast::<crate::lua::converter::ConverterHost>()) as isize;
     let mut success = false;
-    if error.kind == (*(&raw const crate::lua::converter::converter_retired::reovim_lua_converter_host).cast::<crate::lua::converter::ConverterHost>()).no_error && prefix <= length {
+    if error.kind == super::ERROR_NONE && prefix <= length {
         let completions = reovim_lua_pop_array(state, &mut arena, &mut error, (&raw const crate::lua::converter::converter_retired::reovim_lua_converter_host).cast::<crate::lua::converter::ConverterHost>());
-        if error.kind == (*(&raw const crate::lua::converter::converter_retired::reovim_lua_converter_host).cast::<crate::lua::converter::ConverterHost>()).no_error {
+        if error.kind == super::ERROR_NONE {
             crate::garray::reovim_ga_clear((&raw const crate::foundations::garray_retired::reovim_array_host).cast::<crate::garray::ArrayHost>(), (&raw mut crate::lua::converter::executor::retired::expand_result_array).cast::<crate::garray::GArray>());
             crate::garray::reovim_ga_init(
                 (&raw const crate::foundations::garray_retired::reovim_array_host).cast::<crate::garray::ArrayHost>(),
@@ -1248,7 +1248,7 @@ runtime!(reovim_lua_rpc,(_h,state:*mut State,request:bool)->i32,{
     let converter = &*(&raw const crate::lua::converter::converter_retired::reovim_lua_converter_host).cast::<crate::lua::converter::ConverterHost>();
     let allocator = converter.allocator;
     let mut error = ApiError {
-        kind: converter.no_error,
+        kind: super::ERROR_NONE,
         message: ptr::null_mut(),
     };
     let mut arena = Arena {
@@ -1276,15 +1276,15 @@ runtime!(reovim_lua_rpc,(_h,state:*mut State,request:bool)->i32,{
         let value = reovim_lua_pop_object(state, false, &mut arena, &mut error, converter);
         ptr::write(args.items.add(args.size), value);
         args.size += 1;
-        if error.kind != converter.no_error {
+        if error.kind != super::ERROR_NONE {
             break;
         }
     }
-    if error.kind == converter.no_error {
+    if error.kind == super::ERROR_NONE {
         if request {
             let mut memory = ptr::null_mut();
             let mut result = retired::rpc_send_call(channel, name, args, &mut memory, &mut error);
-            if error.kind == converter.no_error {
+            if error.kind == super::ERROR_NONE {
                 reovim_lua_push_object(state, &mut result, 0, converter);
                 allocation::reovim_arena_mem_free(memory, allocator);
             }
@@ -1294,7 +1294,7 @@ runtime!(reovim_lua_rpc,(_h,state:*mut State,request:bool)->i32,{
     }
     let memory = allocation::reovim_arena_finish(&mut arena, allocator);
     allocation::reovim_arena_mem_free(memory, allocator);
-    if error.kind != converter.no_error {
+    if error.kind != super::ERROR_NONE {
         lua_pushstring(state, error.message);
         reovim_api_direct_api_clear_error(&mut error);
         return lua_error(state);
@@ -1360,9 +1360,10 @@ runtime!(reovim_lua_viml_fast,(_h,name:*const u8)->bool,{
 #[repr(C, align(16))]
 struct TryStorage([core::mem::MaybeUninit<u8>; 128]);
 runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
-    let c = &*(&raw const crate::lua::converter::converter_retired::reovim_lua_converter_host).cast::<crate::lua::converter::ConverterHost>();
+    let c = &*(&raw const crate::lua::converter::converter_retired::reovim_lua_converter_host)
+        .cast::<crate::lua::converter::ConverterHost>();
     let mut error = ApiError {
-        kind: c.no_error,
+        kind: super::ERROR_NONE,
         message: ptr::null_mut(),
     };
     let mut length = 0;
@@ -1392,7 +1393,7 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
         }
         converted += 1;
     }
-    if error.kind == c.no_error {
+    if error.kind == super::ERROR_NONE {
         *(&raw mut crate::startup::globals_retired::force_abort).cast::<bool>() = false;
         *(&raw mut crate::startup::globals_retired::suppress_errthrow).cast::<bool>() = false;
         *(&raw mut crate::startup::globals_retired::did_throw).cast::<bool>() = false;
@@ -1415,7 +1416,7 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
         );
         reovim_api_indirect_reovim_lua_try_leave(tried.0.as_mut_ptr().cast(), &mut error);
         ptr::write((&raw mut crate::startup::globals_retired::current_sctx).cast::<crate::value::expression::evaluator::parser::ScriptContext>(), saved);
-        if error.kind == c.no_error {
+        if error.kind == super::ERROR_NONE {
             encode::reovim_lua_push_value(state, result.as_mut_ptr(), 0, c);
         }
         ((*(&raw const crate::value::typval_retired::reovim_value_host).cast::<crate::value::ValueHost>()).clear)(result.as_mut_ptr());
@@ -1424,7 +1425,7 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
         converted -= 1;
         ((*(&raw const crate::value::typval_retired::reovim_value_host).cast::<crate::value::ValueHost>()).clear)(args.add(converted as usize));
     }
-    if error.kind != c.no_error {
+    if error.kind != super::ERROR_NONE {
         lua_pushstring(state, error.message);
         reovim_api_direct_api_clear_error(&mut error);
         return lua_error(state);
@@ -1765,13 +1766,14 @@ runtime!(reovim_lua_thread_runtime,(_h,state:*mut State)->i32,{
     luaL_checktype(state, -1, BOOLEAN);
     let all = lua_toboolean(state, -1) != 0;
     pop(state, 1);
-    let c = &*(&raw const crate::lua::converter::converter_retired::reovim_lua_converter_host).cast::<crate::lua::converter::ConverterHost>();
+    let c = &*(&raw const crate::lua::converter::converter_retired::reovim_lua_converter_host)
+        .cast::<crate::lua::converter::ConverterHost>();
     let mut error = ApiError {
-        kind: c.no_error,
+        kind: super::ERROR_NONE,
         message: ptr::null_mut(),
     };
     let pattern = reovim_lua_pop_array(state, ptr::null_mut(), &mut error, c);
-    if error.kind != c.no_error {
+    if error.kind != super::ERROR_NONE {
         luaL_where(state, 1);
         lua_pushstring(state, error.message);
         reovim_api_direct_api_clear_error(&mut error);
@@ -1780,8 +1782,8 @@ runtime!(reovim_lua_thread_runtime,(_h,state:*mut State)->i32,{
     }
     let result = crate::runtime::named::reovim_runtime_get_named_thread(is_lua, pattern, all);
     reovim_lua_push_array(state, result, 1, c);
-    (c.free_array)(result);
-    (c.free_array)(pattern);
+    crate::api::incoming::reovim_api_direct_api_free_array(result);
+    crate::api::incoming::reovim_api_direct_api_free_array(pattern);
     1
 });
 
@@ -1830,9 +1832,8 @@ runtime!(reovim_lua_func_exists,(h,name:*const u8)->bool,{
         capacity: 1,
         items: &mut value,
     };
-    let c = &*(&raw const crate::lua::converter::converter_retired::reovim_lua_converter_host).cast::<crate::lua::converter::ConverterHost>();
     let mut error = ApiError {
-        kind: c.no_error,
+        kind: super::ERROR_NONE,
         message: ptr::null_mut(),
     };
     let code = c"return type(loadstring(...)()) == 'function'";
