@@ -143,7 +143,6 @@ unsafe fn children(_: i32, _: &mut *mut i32, _: &mut usize) -> i32 {
 
 /// # Safety
 /// `out` and `count` are valid writable pointers per Neovim's `os_proc_children` contract.
-#[unsafe(export_name = "os_proc_children")]
 pub unsafe extern "C" fn os_proc_children(pid: i32, out: *mut *mut i32, count: *mut usize) -> i32 {
     if pid < 0 {
         return 2;
@@ -176,14 +175,12 @@ unsafe extern "C" fn reovim_os_proc_children(
 
 /// # Safety
 /// Calls libuv `uv_kill(pid, 0)` per Neovim's `os_proc_running` contract.
-#[unsafe(export_name = "os_proc_running")]
 pub unsafe extern "C" fn os_proc_running(pid: i32) -> bool {
     unsafe { uv_kill(pid, 0) != UV_ESRCH }
 }
 
 /// # Safety
 /// Signals the process group led by `pid` per Neovim's `os_proc_tree_kill` contract.
-#[unsafe(export_name = "os_proc_tree_kill")]
 pub unsafe extern "C" fn os_proc_tree_kill(pid: i32, sig: i32) -> bool {
     #[cfg(not(windows))]
     unsafe {
@@ -363,7 +360,6 @@ mod win {
             TerminateProcess(proc, sig as u32) != 0
         }
     }
-    #[unsafe(export_name = "os_proc_info")]
     pub unsafe extern "C" fn os_proc_info(pid: i32, arena: *mut Arena) -> ApiDict {
         unsafe { reovim_os_proc_info(pid, arena) }
     }

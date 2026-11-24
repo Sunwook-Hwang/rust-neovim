@@ -190,42 +190,34 @@ pub static reovim_unix_pty_spawn: SpawnConfig = SpawnConfig {
     wtermsig: reovim_pty_wtermsig,
 };
 
-#[unsafe(export_name = "pty_proc_spawn")]
 pub unsafe extern "C" fn pty_proc_spawn(ptyproc: *mut c_void) -> i32 {
     unsafe { reovim_pty_proc_spawn(ptyproc) }
 }
 
-#[unsafe(export_name = "pty_proc_tty_name")]
 pub unsafe extern "C" fn pty_proc_tty_name(ptyproc: *mut c_void) -> *const u8 {
     unsafe { reovim_pty_proc_tty_name(ptyproc) }
 }
 
-#[unsafe(export_name = "pty_proc_resize")]
 pub unsafe extern "C" fn pty_proc_resize(ptyproc: *mut c_void, width: u16, height: u16) {
     unsafe { reovim_pty_proc_resize(ptyproc, width, height) }
 }
 
-#[unsafe(export_name = "pty_proc_resume")]
 pub unsafe extern "C" fn pty_proc_resume(ptyproc: *mut c_void) {
     unsafe { reovim_pty_proc_resume(ptyproc) }
 }
 
-#[unsafe(export_name = "pty_proc_flush_master")]
 pub unsafe extern "C" fn pty_proc_flush_master(ptyproc: *mut c_void) {
     unsafe { reovim_pty_proc_flush_master(ptyproc) }
 }
 
-#[unsafe(export_name = "pty_proc_close")]
 pub unsafe extern "C" fn pty_proc_close(ptyproc: *mut c_void) {
     unsafe { reovim_pty_proc_close(ptyproc) }
 }
 
-#[unsafe(export_name = "pty_proc_close_master")]
 pub unsafe extern "C" fn pty_proc_close_master(ptyproc: *mut c_void) {
     unsafe { reovim_pty_proc_close_master(ptyproc) }
 }
 
-#[unsafe(export_name = "pty_proc_teardown")]
 pub unsafe extern "C" fn pty_proc_teardown(loop_: *mut c_void) {
     unsafe { reovim_pty_proc_teardown(loop_) }
 }

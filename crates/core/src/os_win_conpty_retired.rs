@@ -29,17 +29,14 @@ pub static reovim_conpty_layout: Layout = Layout {
     attributes: 112,   // offsetof(conpty_t, si_ex.lpAttributeList)
 };
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn os_has_conpty_working() -> bool {
     unsafe { reovim_os_has_conpty_working() }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn os_dyn_conpty_init() -> i32 {
     unsafe { reovim_os_dyn_conpty_init() }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn os_conpty_init(
     in_name: *mut *mut u8,
     out_name: *mut *mut u8,
@@ -49,7 +46,6 @@ pub unsafe extern "C" fn os_conpty_init(
     unsafe { reovim_os_conpty_init(in_name, out_name, width, height) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn os_conpty_spawn(
     conpty_object: Handle,
     proc_handle: *mut Handle,
@@ -61,12 +57,10 @@ pub unsafe extern "C" fn os_conpty_spawn(
     unsafe { reovim_os_conpty_spawn(conpty_object, proc_handle, name, cmd_line, cwd, env) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn os_conpty_set_size(conpty_object: Handle, width: u16, height: u16) {
     unsafe { reovim_os_conpty_set_size(conpty_object, width, height) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn os_conpty_free(data: Handle) {
     unsafe { reovim_os_conpty_free(data) }
 }

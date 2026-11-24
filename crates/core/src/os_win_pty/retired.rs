@@ -28,42 +28,34 @@ pub static reovim_win_pty: Layout = Layout {
     unavailable: -4054,  // UV_ENOSYS
 };
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pty_proc_spawn(ptyproc: Handle) -> i32 {
     unsafe { reovim_pty_proc_spawn(ptyproc) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pty_proc_tty_name(ptyproc: Handle) -> *const u8 {
     unsafe { reovim_pty_proc_tty_name(ptyproc) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pty_proc_resize(ptyproc: Handle, width: u16, height: u16) {
     unsafe { reovim_pty_proc_resize(ptyproc, width, height) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pty_proc_resume(ptyproc: Handle) {
     unsafe { reovim_pty_proc_resume(ptyproc) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pty_proc_flush_master(ptyproc: Handle) {
     unsafe { reovim_pty_proc_flush_master(ptyproc) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pty_proc_close(ptyproc: Handle) {
     unsafe { reovim_pty_proc_close(ptyproc) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pty_proc_close_master(ptyproc: Handle) {
     unsafe { reovim_pty_proc_close_master(ptyproc) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pty_proc_teardown(loop_: Handle) {
     unsafe { reovim_pty_proc_teardown(loop_) }
 }
