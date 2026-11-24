@@ -160,7 +160,7 @@ unsafe extern "C" {
     #[cfg(unix)]
     pub(crate) fn gethostname(name: *mut c_char, len: usize) -> i32;
     #[cfg(target_vendor = "apple")]
-    pub(crate) static mach_task_self_: u32;
+    pub(crate) fn task_self_trap() -> u32;
     #[cfg(target_vendor = "apple")]
     pub(crate) fn task_policy_set(task: u32, flavor: i32, policy: *const i32, count: u32) -> i32;
     #[cfg(target_vendor = "apple")]

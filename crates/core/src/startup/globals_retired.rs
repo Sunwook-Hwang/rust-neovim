@@ -2851,3 +2851,19 @@ pub static mut window_handles: Align8<48> = Align8([0; 48]);
 pub static mut windowsVersion: Align8<22> = Align8([0; 22]);
 #[unsafe(no_mangle)]
 pub static mut wop_flags: Align8<4> = Align8([0; 4]);
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub static mut p_ssl: i32 = 0;
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub static mut p_csl: *mut u8 = ptr::null_mut();
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub static mut psepc: core::ffi::c_char = b'\\' as core::ffi::c_char;
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub static mut psepcN: core::ffi::c_char = b'/' as core::ffi::c_char;

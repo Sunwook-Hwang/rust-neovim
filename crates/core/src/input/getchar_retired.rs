@@ -47,10 +47,10 @@ use core::{
     ptr,
 };
 
+use crate::ffi::libc_ext::stderr;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
-    static stderr: *mut c_void;
     fn fprintf(stream: *mut c_void, fmt: *const u8, ...) -> i32;
     pub(super) fn uv_strerror(err: i32) -> *const u8;
 }

@@ -129,7 +129,7 @@ pub static reovim_grid_host: Host = Host {
     arabic_host: &raw const crate::regex::REOVIM_ARABIC_HOST.0,
     last_handle: &raw mut reovim_grid_last_handle,
     highlight: &raw const reovim_highlight_core_host,
-    windows: &raw const crate::value::window::reovim_window_host,
+    windows: &raw const crate::value::window::reovim_window_host.0,
     resizing: (&raw const globals_retired::resizing_screen).cast(),
     resize: ui_call_grid_resize,
     message_grid: (&raw mut globals_retired::msg_grid).cast(),

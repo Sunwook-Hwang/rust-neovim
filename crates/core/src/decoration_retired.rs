@@ -13,11 +13,9 @@ use crate::decoration_lifecycle::{self as lifecycle, Host as LifecycleHost};
 use crate::startup::globals_retired;
 use core::{ffi::c_void, mem, ptr};
 
-unsafe extern "C" {
-    static reovim_array_host: crate::garray::ArrayHost;
-    pub(crate) static reovim_grid_host: u8;
-}
 use crate::fold::retired::{entry_hasAnyFolding as hasAnyFolding, entry_hasFolding as hasFolding};
+use crate::foundations::garray_retired::reovim_array_host;
+pub(crate) use crate::grid::retired::reovim_grid_host;
 
 // Globals of the retired file.
 /// `uint32_t decor_freelist = UINT32_MAX;`

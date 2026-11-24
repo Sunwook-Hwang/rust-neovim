@@ -33,8 +33,9 @@ pub(super) struct Layout {
     pub(super) uv_once: i32,
     pub(super) unavailable: i32,
 }
+use super::retired::reovim_win_pty;
+
 unsafe extern "C" {
-    static reovim_win_pty: Layout;
     fn uv_translate_sys_error(code: i32) -> i32;
     fn uv_pipe_connect(
         req: Handle,

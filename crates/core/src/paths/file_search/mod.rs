@@ -129,10 +129,7 @@ unsafe extern "C-unwind" fn fs_eval_to_string_safe(
 }
 
 #[cfg(windows)]
-unsafe extern "C" {
-    static psepc: core::ffi::c_char;
-    static psepcN: core::ffi::c_char;
-}
+use crate::startup::globals_retired::{psepc, psepcN};
 
 use crate::options::option_retired::c_was_set_insecurely as was_set_insecurely;
 

@@ -1,7 +1,7 @@
 //! ShaDa record payloads and the MessagePack stream framing used by :wshada and contexts.
 use super::{history::*, snapshots::*, *};
 use crate::{
-    event::packer::{self, Buffer as Packer, Host as PackerHost},
+    event::packer::{self, Buffer as Packer},
     garray::array_host,
     maps::{self, Set},
     os_time::reovim_os_time as os_time,
@@ -15,11 +15,9 @@ struct Additional {
     size: u32,
     bytes: [u8; 0],
 }
+use crate::event::packer_retired::reovim_packer_host;
 use crate::filesystem::buffered::entry_file_flush;
 use crate::value::expression::evaluator::parser::encoding::retired::retired_encode_vim_to_msgpack;
-unsafe extern "C" {
-    static reovim_packer_host: PackerHost;
-}
 unsafe fn file_flush(file: *mut File) -> i32 {
     unsafe { entry_file_flush(file.cast()) }
 }

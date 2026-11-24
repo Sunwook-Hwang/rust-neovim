@@ -33,10 +33,7 @@ pub(crate) use crate::value::expression::evaluator::userfunc::retired::{
 
 pub(crate) use crate::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
 
-unsafe extern "C" {
-    #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
-    static stderr: *mut c_void;
-}
+use crate::ffi::libc_ext::stderr;
 
 /// `sizeof(estack_T)`, `offsetof(estack_T, es_lnum)` (runtime_defs.h).
 const ESTACK_SIZE: usize = 32;

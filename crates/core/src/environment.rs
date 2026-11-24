@@ -37,14 +37,10 @@ mod native {
     use crate::allocation::xstrdup;
 
     pub(super) unsafe fn entries() -> impl Iterator<Item = *const u8> {
-        #[cfg(not(target_vendor = "apple"))]
-        unsafe extern "C" {
-            static mut environ: *mut *mut u8;
-        }
         #[cfg(target_vendor = "apple")]
         let mut next = unsafe { *crate::ffi::libc_ext::_NSGetEnviron() };
         #[cfg(not(target_vendor = "apple"))]
-        let mut next = unsafe { environ };
+        let mut next = unsafe { crate::ffi::libc_ext::environ.cast::<*mut u8>() };
         core::iter::from_fn(move || unsafe {
             let entry = *next;
             if entry.is_null() {

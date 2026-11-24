@@ -44,11 +44,11 @@ use crate::ffi::libuv::uv_dlclose;
 use crate::ffi::libuv::uv_dlopen;
 use crate::ffi::libuv::uv_dlsym;
 
+use super::retired::{
+    pClosePseudoConsole, pCreatePseudoConsole, pResizePseudoConsole, reovim_conpty_layout,
+};
+
 unsafe extern "C" {
-    static reovim_conpty_layout: Layout;
-    static mut pCreatePseudoConsole: Option<Create>;
-    static mut pResizePseudoConsole: Option<Resize>;
-    static mut pClosePseudoConsole: Option<Close>;
     fn uv_translate_sys_error(code: i32) -> i32;
 }
 #[link(name = "kernel32")]

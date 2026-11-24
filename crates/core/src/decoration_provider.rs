@@ -19,11 +19,9 @@ pub struct SyncWrap<T>(pub T);
 // are only used from the editor thread.
 unsafe impl<T> Sync for SyncWrap<T> {}
 
-// `reovim_message_core_host` is defined in the private `message::retired`; this is the one
-// declaration the rest of the crate names it through.
-unsafe extern "C" {
-    pub(crate) static reovim_message_core_host: crate::message::Host;
-}
+// `reovim_message_core_host` is defined in `message::retired`; this is the one
+// re-export the rest of the crate names it through.
+pub(crate) use crate::message::retired::reovim_message_core_host;
 pub(crate) use crate::startup::globals_retired::curbuf;
 
 /// `static kvec_t(DecorProvider) decor_providers = KV_INITIAL_VALUE;`

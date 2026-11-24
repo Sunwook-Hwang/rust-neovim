@@ -411,6 +411,7 @@ pub(super) use crate::input::complete::retired::reovim_complete_host;
 pub(super) use crate::input::edit::retired::reovim_insert_motion_host;
 pub(super) use crate::input::mapping::retired::reovim_mapping_host;
 pub(super) use crate::input::os::retired::reovim_os_input_host;
+pub(super) use crate::message::retired::reovim_message_core_host;
 pub(super) use crate::regex::reovim_regex_boundary_host;
 pub(super) use crate::regex::reovim_regex_host;
 pub(super) use crate::startup::globals_retired::need_diff_redraw;
@@ -421,10 +422,7 @@ pub(super) use crate::storage::undo::retired::reovim_storage_undo_host;
 pub(super) use crate::storage::updates::reovim_storage_update_host;
 pub(super) use crate::ui::retired::reovim_ui_host;
 pub(super) use crate::value::normal_mode::retired::reovim_normal_mode_host;
-unsafe extern "C" {
-    pub(crate) static reovim_window_host: WindowHost;
-    pub(super) static reovim_message_core_host: crate::message::Host;
-}
+pub(crate) use eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 unsafe fn get_winnr(h: &WindowHost, tp: *mut c_void, arg: *mut Value) -> i32 {
     unsafe {
         let mut nr = 1;

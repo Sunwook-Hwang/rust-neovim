@@ -53,10 +53,7 @@ pub(super) use crate::value::window::retired::reovim_window_control_host;
 use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::value::expression::evaluator::retired::hosts::reovim_expression_host;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_hash_host: HashHost;
-}
+use crate::foundations::hashtab_retired::REOVIM_HASH_HOST;
 
 #[inline]
 pub(super) unsafe fn vim_findfile_cleanup(ctx: *mut c_void) {
@@ -103,7 +100,7 @@ pub(super) fn option_host() -> &'static OptionHost {
 }
 #[inline]
 pub(super) fn hash_host() -> &'static HashHost {
-    unsafe { &reovim_hash_host }
+    &REOVIM_HASH_HOST.0
 }
 #[inline]
 pub(super) fn window_host() -> &'static WindowHost {

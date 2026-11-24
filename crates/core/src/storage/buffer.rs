@@ -37,7 +37,7 @@ pub struct Host(pub u8);
 impl Host {
     #[inline(always)]
     pub(crate) fn window(&self) -> *const WindowHost {
-        &raw const crate::value::window::reovim_window_host
+        &raw const crate::value::window::reovim_window_host.0
     }
     #[inline(always)]
     pub(crate) fn memline(&self) -> *const MemlineHost {

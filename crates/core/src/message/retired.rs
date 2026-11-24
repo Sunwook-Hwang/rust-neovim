@@ -4,7 +4,7 @@
 use super::{Highlighted, History, Host, MessageData, Scroll};
 use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
 use crate::garray::GArray;
-use core::ffi::{c_int, c_void};
+use core::ffi::c_void;
 use core::ptr;
 
 // Exact compile-time constants verified against Neovim C headers.
@@ -187,16 +187,10 @@ use crate::value::expression::text::retired::reovim_text_host;
 use crate::value::mbyte::retired::{reovim_mb_unescape_buffer, reovim_mbyte_host};
 use crate::value::typval_retired::reovim_value_control_host;
 
-unsafe extern "C" {
-    static reovim_prompt_input_host: crate::input::prompt::PromptHost;
-    static p_vfile: *const u8;
-    #[cfg_attr(target_os = "macos", link_name = "__stdoutp")]
-    static stdout: *mut c_void;
-    #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
-    static stderr: *mut c_void;
-
-    pub(super) fn fputc(c: c_int, stream: *mut c_void) -> c_int;
-}
+pub(super) use crate::ffi::libc_ext::fputc;
+use crate::ffi::libc_ext::{stderr, stdout};
+use crate::input::prompt::retired::reovim_prompt_input_host;
+use crate::options::option_retired::p_vfile;
 
 pub(super) unsafe fn reovim_api_direct_api_free_array(array: ApiArray) {
     unsafe { crate::api::incoming::reovim_api_direct_api_free_array(array) }

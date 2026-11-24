@@ -1,5 +1,5 @@
 //! Message history and scrollback borrow Native state and allocator ownership.
-mod retired;
+pub(crate) mod retired;
 use crate::{allocation::AllocationHost, decoration::ApiString};
 use core::{ffi::c_void, ptr};
 #[repr(C)]

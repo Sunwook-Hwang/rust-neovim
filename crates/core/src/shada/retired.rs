@@ -386,15 +386,13 @@ pub(super) fn snapshots() -> &'static SnapshotsLayout {
 }
 
 pub(super) fn write_layout() -> &'static WriteLayout {
-    WRITE_LAYOUT.get_or_init(|| unsafe {
-        WriteLayout {
-            tab_next: crate::value::window::TAB_NEXT,
-            tab_first: crate::value::window::TAB_FIRST,
-            win_next: crate::value::window::WIN_NEXT,
-            win_pos: reovim_window_host.win_cursor,
-            changes: crate::value::window::BUFFER_CHANGE_MARKS,
-            change_count: crate::value::window::BUFFER_CHANGE_COUNT,
-        }
+    WRITE_LAYOUT.get_or_init(|| WriteLayout {
+        tab_next: crate::value::window::TAB_NEXT,
+        tab_first: crate::value::window::TAB_FIRST,
+        win_next: crate::value::window::WIN_NEXT,
+        win_pos: reovim_window_host.win_cursor,
+        changes: crate::value::window::BUFFER_CHANGE_MARKS,
+        change_count: crate::value::window::BUFFER_CHANGE_COUNT,
     })
 }
 

@@ -24,11 +24,8 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 
-unsafe extern "C-unwind" {
-    // C globals the tables point at.
-    #[cfg(windows)]
-    pub(crate) static mut p_ssl: i32;
-}
+#[cfg(windows)]
+pub(crate) use crate::startup::globals_retired::p_ssl;
 
 pub(super) use crate::lua::converter::executor::retired::{nlua_call_ref, nlua_set_sctx};
 // `forward_slash()` (BACKSLASH_IN_FILENAME) is the fileio kernel itself.

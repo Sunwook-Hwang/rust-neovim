@@ -541,22 +541,20 @@ unsafe extern "C" fn add_win_cmd_modifiers_wrap(
 }
 
 pub(super) fn commands_host() -> &'static Commands {
-    COMMANDS.get_or_init(|| unsafe {
-        Commands {
-            full_name: reovim_window_host.buffer_full_name,
-            buffer_id: crate::value::window::BUF_NUMBER,
-            conversion: offset_of!(SourceCookie, conv),
-            io: IOBUFF,
-            io_size: IOBUFF_SIZE,
-            encoding: P_ENC,
-            modifiers: CMDMOD.cast(),
-            options_script: c"$VIMRUNTIME/scripts/optwin.lua".as_ptr().cast_mut().cast(),
-            open_flags: OPEN_FLAGS,
-            read_mode: c"rb".as_ptr().cast(),
-            open_stream: fdopen,
-            add_modifiers: add_win_cmd_modifiers_wrap,
-            error: source_command_error,
-        }
+    COMMANDS.get_or_init(|| Commands {
+        full_name: reovim_window_host.buffer_full_name,
+        buffer_id: crate::value::window::BUF_NUMBER,
+        conversion: offset_of!(SourceCookie, conv),
+        io: IOBUFF,
+        io_size: IOBUFF_SIZE,
+        encoding: P_ENC,
+        modifiers: CMDMOD.cast(),
+        options_script: c"$VIMRUNTIME/scripts/optwin.lua".as_ptr().cast_mut().cast(),
+        open_flags: OPEN_FLAGS,
+        read_mode: c"rb".as_ptr().cast(),
+        open_stream: fdopen,
+        add_modifiers: add_win_cmd_modifiers_wrap,
+        error: source_command_error,
     })
 }
 

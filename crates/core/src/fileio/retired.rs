@@ -491,7 +491,7 @@ unsafe impl Send for ReadHost {}
 unsafe impl Sync for ReadHost {}
 
 pub(super) unsafe fn windows() -> &'static crate::value::window::WindowHost {
-    unsafe { &reovim_window_host }
+    &reovim_window_host
 }
 
 pub(super) unsafe fn paths() -> &'static NativePathHost {

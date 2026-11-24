@@ -19,8 +19,9 @@ pub(super) struct Config {
 }
 use crate::ffi::libc_ext::close;
 
+use retired::reovim_unix_pty;
+
 unsafe extern "C" {
-    static reovim_unix_pty: Config;
     fn ptsname(fd: i32) -> *const u8;
     fn ioctl(fd: i32, request: c_ulong, ...) -> i32;
     fn killpg(pid: i32, signal: i32) -> i32;

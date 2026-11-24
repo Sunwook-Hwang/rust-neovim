@@ -137,7 +137,7 @@ pub(crate) fn window_control() -> *const crate::value::window::control::ControlH
 }
 
 pub(crate) fn window() -> *const crate::value::window::WindowHost {
-    &raw const crate::value::window::reovim_window_host
+    &raw const crate::value::window::reovim_window_host.0
 }
 
 // Nested host table pointers resolved through existing root tables.
@@ -150,7 +150,7 @@ pub(crate) unsafe fn commandline() -> *const crate::command::commandline::Comman
 }
 
 pub(crate) unsafe fn compositor() -> *const crate::compositor::CompositorHost {
-    unsafe { reovim_message_core_host.compositor }
+    reovim_message_core_host.compositor
 }
 
 pub(crate) unsafe fn decode() -> *const crate::value::decode::DecodeHost {

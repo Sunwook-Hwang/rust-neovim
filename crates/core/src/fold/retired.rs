@@ -46,12 +46,8 @@ pub(super) use crate::decoration_retired::reovim_decoration_host;
 pub(super) use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
 pub(super) use crate::value::expression::text::retired::reovim_text_host;
 
-// C globals.
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(super) static reovim_array_host: u8;
-    pub(super) static reovim_expression_host: u8;
-}
+pub(super) use crate::foundations::garray_retired::reovim_array_host;
+pub(super) use crate::value::expression::reovim_expression_host;
 
 // File-scope state of the retired C file.
 /// Set when redrawing is needed.

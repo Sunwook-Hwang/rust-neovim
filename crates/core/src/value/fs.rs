@@ -1626,7 +1626,7 @@ impl Fs {
     #[inline]
     pub(crate) unsafe fn find_tab(&self, a0: i32) -> *mut c_void {
         unsafe {
-            crate::value::window::reovim_find_tabpage(a0, (&raw const retired::reovim_window_host))
+            crate::value::window::reovim_find_tabpage(a0, &raw const retired::reovim_window_host.0)
         }
     }
     #[inline]
@@ -1723,7 +1723,7 @@ impl Fs {
             crate::value::window::reovim_find_win_by_nr(
                 arg,
                 tab,
-                (&raw const retired::reovim_window_host),
+                &raw const retired::reovim_window_host.0,
             )
         }
     }

@@ -653,6 +653,8 @@ pub(crate) mod native {
     pub(crate) use crate::startup::globals_retired::e_invarg;
     pub(crate) use crate::startup::globals_retired::emsg_off;
     pub(crate) use crate::startup::globals_retired::msg_scrolled;
+    #[cfg(windows)]
+    pub(crate) use crate::startup::globals_retired::p_csl;
     pub(crate) use crate::startup::globals_retired::typebuf;
     pub(crate) use crate::startup::globals_retired::vgetc_busy;
     pub(crate) use crate::startup::globals_retired::vim_ignored;
@@ -661,11 +663,6 @@ pub(crate) mod native {
         do_dialog, msg_clr_eos, msg_ext_set_kind, msg_puts, msg_scroll_flush, msg_start,
         str2special_save, verb_msg,
     };
-    #[cfg(windows)]
-    unsafe extern "C" {
-        // BACKSLASH_IN_FILENAME option global: no Rust definition exists on any target.
-        pub(crate) static mut p_csl: *mut u8;
-    }
     /// `STRICMP(a, b)` (`vim_stricmp`, BACKSLASH_IN_FILENAME builds).
     #[cfg(windows)]
     pub(crate) unsafe fn vim_stricmp(a: *const u8, b: *const u8) -> i32 {

@@ -22,6 +22,13 @@ use core::{ffi::c_void, ptr};
 #[repr(transparent)]
 pub struct SyncHost(pub WindowHost);
 unsafe impl Sync for SyncHost {}
+impl core::ops::Deref for SyncHost {
+    type Target = WindowHost;
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
 
 /// `offsetof(cmdmod_T, cmod_flags / cmod_split / cmod_tab)`.
 pub(crate) const CMOD_FLAGS: usize = 0;

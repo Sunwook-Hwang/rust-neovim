@@ -39,7 +39,7 @@ pub struct CompositorHost(pub u8);
 impl CompositorHost {
     #[inline(always)]
     pub(crate) fn windows(&self) -> *const WindowHost {
-        &raw const crate::value::window::reovim_window_host
+        &raw const crate::value::window::reovim_window_host.0
     }
     #[inline(always)]
     pub(crate) fn layers(&self) -> *mut Layers {

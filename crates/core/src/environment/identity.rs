@@ -5,7 +5,7 @@ use crate::text::reovim_text_strlcpy;
 #[cfg(unix)]
 use crate::ffi::libc_ext::gethostname;
 #[cfg(target_vendor = "apple")]
-use crate::ffi::libc_ext::{mach_task_self_, task_policy_set};
+use crate::ffi::libc_ext::{task_policy_set, task_self_trap};
 
 #[unsafe(export_name = "os_get_pid")]
 pub(crate) extern "C" fn reovim_os_get_pid() -> i64 {
@@ -18,7 +18,7 @@ pub extern "C" fn os_hint_priority() {
         const TASK_CATEGORY_POLICY: i32 = 1;
         const TASK_DEFAULT_APPLICATION: i32 = 7;
         let policy = TASK_DEFAULT_APPLICATION;
-        task_policy_set(mach_task_self_, TASK_CATEGORY_POLICY, &policy, 1);
+        task_policy_set(task_self_trap(), TASK_CATEGORY_POLICY, &policy, 1);
     }
 }
 
