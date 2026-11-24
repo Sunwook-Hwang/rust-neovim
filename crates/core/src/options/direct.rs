@@ -848,7 +848,7 @@ impl OptionHost {
                     },
                 },
             };
-            reovim_set_option_direct(self.fileformat_index, value, flags, 0, self);
+            reovim_set_option_direct(super::FILEFORMAT_INDEX, value, flags, 0, self);
         }
     }
     #[inline]

@@ -45,7 +45,7 @@ pub(crate) unsafe fn min_rows(h: &WindowHost, tab: *mut c_void) -> i32 {
         if (if tab == *h.current_tab {
             *h.command_height
         } else {
-            load::<i64>(tab, h.tab_ch_used)
+            load::<i64>(tab, super::TAB_CH_USED)
         }) > 0
         {
             total += 1;

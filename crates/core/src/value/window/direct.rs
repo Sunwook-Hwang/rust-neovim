@@ -136,7 +136,7 @@ impl WindowHost {
                 ptr::null_mut(),
                 ptr::null_mut(),
                 1,
-                self.listed_buffer_creation_flag,
+                super::LISTED_BUFFER_CREATION_FLAG,
                 self,
             )
         }
@@ -145,9 +145,9 @@ impl WindowHost {
     pub(crate) unsafe fn goto_buffer(&self, number: i32) {
         unsafe {
             super::frame::reovim_do_buffer_ext(
-                self.goto_buffer_action,
-                self.buffer_first_start,
-                self.buffer_forward,
+                super::GOTO_BUFFER_ACTION,
+                super::BUFFER_FIRST_START,
+                super::BUFFER_FORWARD,
                 number,
                 0,
                 self,
@@ -161,7 +161,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn edit_alternate(&self, number: i32) {
         unsafe {
-            super::frame::reovim_buflist_getfile(number, 0, self.getfile_alt, 0, self);
+            super::frame::reovim_buflist_getfile(number, 0, super::GETFILE_ALT, 0, self);
         }
     }
     #[inline]
@@ -750,9 +750,9 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn buffer_delete_error(&self, action: i32) {
-        let msg: &[u8] = if action == self.unload_buffer_action {
+        let msg: &[u8] = if action == super::UNLOAD_BUFFER_ACTION {
             b"E515: No buffers were unloaded"
-        } else if action == self.delete_buffer_action {
+        } else if action == super::DELETE_BUFFER_ACTION {
             b"E516: No buffers were deleted"
         } else {
             b"E517: No buffers were wiped out"
@@ -763,9 +763,9 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn buffer_delete_report(&self, action: i32, count: i32) {
-        let verb = if action == self.unload_buffer_action {
+        let verb = if action == super::UNLOAD_BUFFER_ACTION {
             "unloaded"
-        } else if action == self.delete_buffer_action {
+        } else if action == super::DELETE_BUFFER_ACTION {
             "deleted"
         } else {
             "wiped out"
@@ -1629,7 +1629,7 @@ impl WindowHost {
     #[inline]
     pub(crate) unsafe fn clear_buffer_syntax(&self, buffer: *mut c_void) {
         unsafe {
-            let syn = field::<crate::syntax::SynBlock>(buffer, self.buf_syntax);
+            let syn = field::<crate::syntax::SynBlock>(buffer, super::BUF_SYNTAX);
             crate::syntax::reovim_syntax_clear(syn, (*opt_host()).completion_syntax)
         }
     }
@@ -1834,7 +1834,7 @@ impl WindowHost {
                 buffer,
                 crate::diff::diff_tabs(),
                 &raw mut super::need_diff_redraw,
-                self.update_valid,
+                super::UPDATE_VALID,
             )
         }
     }
@@ -1847,7 +1847,7 @@ impl WindowHost {
                 ((*self.values).free)((*e).message.cast());
                 (*e).message = ptr::null_mut();
             }
-            (*e).kind = self.error_none;
+            (*e).kind = super::ERROR_NONE;
         }
     }
     #[inline]

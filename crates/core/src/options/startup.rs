@@ -59,7 +59,7 @@ startup!(reovim_set_init_1,(clean:bool),s,a,h,{
     let w=&*h.windows;
     *field::<bool>(*w.current_buf,s.buffer_initialized)=true;
     for index in 0..3 {*field::<i32>(*w.current_buf,*s.buffer_sentinels.add(index)) = -1;}
-    *field::<i64>(*w.current_buf,h.buffer_undolevels) = -123456;
+    *field::<i64>(*w.current_buf,super::BUFFER_UNDOLEVELS) = -123456;
     reovim_check_buf_options(*w.current_buf,h);
     lifecycle::reovim_check_win_options(*w.current_win,h.table);
     reovim_check_options(h);
@@ -84,7 +84,7 @@ startup!(reovim_set_init_1,(clean:bool),s,a,h,{
 startup!(reovim_set_init_2,(headless:bool),s,a,h,{
     let _=(headless,a);
     (s.runtime_log)();
-    if !lifecycle::reovim_option_was_set(h.scroll_index,h.table) {reovim_set_option_default(h.scroll_index,2,h);}
+    if !lifecycle::reovim_option_was_set(super::SCROLL_INDEX,h.table) {reovim_set_option_default(super::SCROLL_INDEX,2,h);}
     h.compute_columns();
     let index=*s.indices.add(8);
     if !lifecycle::reovim_option_was_set(index,h.table) {*s.window_value= *(*h.windows).rows as i64-1;}
@@ -142,7 +142,7 @@ startup!(reovim_set_init_3, (), s, a, h, {
     }
     ((*(*h.windows).values).free)(shell.cast());
     if (*h.windows).buffer_empty(*(*h.windows).current_buf)
-        && lifecycle::reovim_option_was_set(h.fileformats_index, h.table)
+        && lifecycle::reovim_option_was_set(super::FILEFORMATS_INDEX, h.table)
     {
         reovim_set_fileformat(reovim_default_fileformat(h), 2, h);
     }
@@ -150,7 +150,7 @@ startup!(reovim_set_init_3, (), s, a, h, {
 });
 startup!(reovim_free_all_options, (), s, a, h, {
     let _ = a;
-    for index in 0..h.option_count as i32 {
+    for index in 0..super::OPTION_COUNT as i32 {
         let hidden = lifecycle::reovim_is_option_hidden(index, h.table);
         if if reovim_option_is_global_only(index, h) || hidden {
             !hidden
@@ -160,7 +160,7 @@ startup!(reovim_free_all_options, (), s, a, h, {
             let variable = load::<*mut c_void>(option_ptr(h, index), h.option_var);
             reovim_optval_free(reovim_optval_from_varp(index, variable, h), h);
         }
-        reovim_optval_free(load(option_ptr(h, index), h.option_default), h);
+        reovim_optval_free(load(option_ptr(h, index), super::OPTION_DEFAULT), h);
     }
     s.free_operator.unwrap_unchecked()();
     s.free_tag.unwrap_unchecked()();

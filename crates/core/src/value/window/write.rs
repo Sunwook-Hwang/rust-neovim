@@ -316,14 +316,14 @@ unsafe fn get_fileinfo_os(
 ) -> i32 {
     unsafe {
         let kind = if filename.is_null() {
-            h.node_other
+            super::NODE_OTHER
         } else {
             h.node_type(filename) as u8 as i8 as i32
         };
         let mut error_kind = None;
-        if kind == h.node_other {
+        if kind == super::NODE_OTHER {
             error_kind = Some(0);
-        } else if kind == h.node_writable {
+        } else if kind == super::NODE_WRITABLE {
             *device = true;
             *new_file = true;
             *permissions = -1;
@@ -470,13 +470,13 @@ unsafe fn buf_write_do_post_autocmds(
         let mut context = core::mem::MaybeUninit::<[usize; 16]>::uninit();
         (h.prep_buffer)(context.as_mut_ptr().cast(), buffer);
         let event = if append {
-            h.event_fileappendpost
+            super::EVENT_FILEAPPENDPOST
         } else if filtering {
-            h.event_filterwritepost
+            super::EVENT_FILTERWRITEPOST
         } else if reset_changed && whole {
-            h.event_bufwritepost
+            super::EVENT_BUFWRITEPOST
         } else {
-            h.event_filewritepost
+            super::EVENT_FILEWRITEPOST
         };
         h.write_event(
             event,
@@ -530,17 +530,17 @@ unsafe fn buf_write_do_autocmds(
         let mut did_command = false;
         let mut nofile_error = false;
         if append {
-            did_command = h.write_event(h.event_fileappendcmd, name, name, *h.current_buf, args);
+            did_command = h.write_event(super::EVENT_FILEAPPENDCMD, name, name, *h.current_buf, args);
             if !did_command {
                 if overwriting && bt_nofilename(h, *h.current_buf) {
                     nofile_error = true;
                 } else {
-                    h.write_event(h.event_fileappendpre, name, name, *h.current_buf, args);
+                    h.write_event(super::EVENT_FILEAPPENDPRE, name, name, *h.current_buf, args);
                 }
             }
         } else if filtering {
             h.write_event(
-                h.event_filterwritepre,
+                super::EVENT_FILTERWRITEPRE,
                 ptr::null_mut(),
                 name,
                 *h.current_buf,
@@ -548,7 +548,7 @@ unsafe fn buf_write_do_autocmds(
             );
         } else if reset_changed && whole {
             let was_changed = (h.buffer_changed)(*h.current_buf);
-            did_command = h.write_event(h.event_bufwritecmd, name, name, *h.current_buf, args);
+            did_command = h.write_event(super::EVENT_BUFWRITECMD, name, name, *h.current_buf, args);
             if did_command {
                 if was_changed && !(h.buffer_changed)(*h.current_buf) {
                     h.write_undo_unchanged(*h.current_buf);
@@ -557,15 +557,15 @@ unsafe fn buf_write_do_autocmds(
             } else if overwriting && bt_nofilename(h, *h.current_buf) {
                 nofile_error = true;
             } else {
-                h.write_event(h.event_bufwritepre, name, name, *h.current_buf, args);
+                h.write_event(super::EVENT_BUFWRITEPRE, name, name, *h.current_buf, args);
             }
         } else {
-            did_command = h.write_event(h.event_filewritecmd, name, name, *h.current_buf, args);
+            did_command = h.write_event(super::EVENT_FILEWRITECMD, name, name, *h.current_buf, args);
             if !did_command {
                 if overwriting && bt_nofilename(h, *h.current_buf) {
                     nofile_error = true;
                 } else {
-                    h.write_event(h.event_filewritepre, name, name, *h.current_buf, args);
+                    h.write_event(super::EVENT_FILEWRITEPRE, name, name, *h.current_buf, args);
                 }
             }
         }
@@ -602,7 +602,7 @@ unsafe fn buf_write_do_autocmds(
                     *field::<i32>(buffer, h.buffer_flags) &= if append {
                         !h.buffer_new_flag
                     } else {
-                        !h.buffer_write_mask
+                        !super::BUFFER_WRITE_MASK
                     };
                 }
                 if reset_changed
@@ -682,9 +682,9 @@ unsafe fn buf_write_make_backup(
     unsafe {
         let mut storage = core::mem::MaybeUninit::<[usize; 64]>::uninit();
         let info = storage.as_mut_ptr().cast::<c_void>();
-        if backup_options & h.backupcopy_yes != 0 || append {
+        if backup_options & super::BACKUPCOPY_YES != 0 || append {
             *copy = true;
-        } else if backup_options & h.backupcopy_auto != 0 {
+        } else if backup_options & super::BACKUPCOPY_AUTO != 0 {
             if h.file_hardlinks(old_info) > 1
                 || !h.file_info_link(filename, info)
                 || !h.file_info_same(info, old_info)
@@ -719,15 +719,15 @@ unsafe fn buf_write_make_backup(
                     {
                         h.set_descriptor_owner(
                             descriptor,
-                            load(old_info, h.file_info_uid),
-                            load(old_info, h.file_info_gid),
+                            load(old_info, super::FILE_INFO_UID),
+                            load(old_info, super::FILE_INFO_GID),
                         );
                         if !h.file_info(temporary_name, info)
-                            || load::<u64>(info, h.file_info_uid)
-                                != load::<u64>(old_info, h.file_info_uid)
-                            || load::<u64>(info, h.file_info_gid)
-                                != load::<u64>(old_info, h.file_info_gid)
-                            || load::<u64>(info, h.file_info_mode) as i32 != permissions
+                            || load::<u64>(info, super::FILE_INFO_UID)
+                                != load::<u64>(old_info, super::FILE_INFO_UID)
+                            || load::<u64>(info, super::FILE_INFO_GID)
+                                != load::<u64>(old_info, super::FILE_INFO_GID)
+                            || load::<u64>(info, super::FILE_INFO_MODE) as i32 != permissions
                         {
                             *copy = true;
                         }
@@ -738,15 +738,15 @@ unsafe fn buf_write_make_backup(
             }
         }
         #[cfg(unix)]
-        if backup_options & (h.backupcopy_break_symlink | h.backupcopy_break_hardlink) != 0 {
+        if backup_options & (super::BACKUPCOPY_BREAK_SYMLINK | super::BACKUPCOPY_BREAK_HARDLINK) != 0 {
             let valid_link = h.file_info_link(filename, info);
-            if backup_options & h.backupcopy_break_symlink != 0
+            if backup_options & super::BACKUPCOPY_BREAK_SYMLINK != 0
                 && valid_link
                 && !h.file_info_same(info, old_info)
             {
                 *copy = false;
             }
-            if backup_options & h.backupcopy_break_hardlink != 0
+            if backup_options & super::BACKUPCOPY_BREAK_HARDLINK != 0
                 && h.file_hardlinks(old_info) > 1
                 && (!valid_link || h.file_info_same(info, old_info))
             {
@@ -810,12 +810,12 @@ unsafe fn buf_write_make_backup(
                             valid_new_info = h.file_info(*backup, new_info);
                         }
                         if (!valid_new_info
-                            || load::<u64>(new_info, h.file_info_gid)
-                                != load::<u64>(old_info, h.file_info_gid))
+                            || load::<u64>(new_info, super::FILE_INFO_GID)
+                                != load::<u64>(old_info, super::FILE_INFO_GID))
                             && h.set_file_owner(
                                 *backup,
                                 u64::MAX,
-                                load(old_info, h.file_info_gid),
+                                load(old_info, super::FILE_INFO_GID),
                             ) != 0
                         {
                             h.set_permissions(
@@ -825,7 +825,7 @@ unsafe fn buf_write_make_backup(
                         }
                         h.set_file_times(
                             *backup,
-                            load::<i64>(old_info, h.file_info_access_seconds) as f64,
+                            load::<i64>(old_info, super::FILE_INFO_ACCESS_SECONDS) as f64,
                             load::<i64>(old_info, h.file_info_modified_seconds) as f64,
                         );
                     }
@@ -1063,19 +1063,19 @@ unsafe fn buf_write(
             *field::<crate::value::mbyte::Position>(buffer, h.buffer_operation_end) = original_end;
         }
         *h.message_scroll =
-            i32::from(!(h.write_shortmessage(h.shortmess_overwrite_flag) && !*h.exiting));
+            i32::from(!(h.write_shortmessage(super::SHORTMESS_OVERWRITE_FLAG) && !*h.exiting));
         if !filtering {
             eval_retired::reovim_write_busy_message(buffer, if cfg!(unix) { filename } else { short_name });
         }
         *h.message_scroll = 0;
         let mut small_storage = core::mem::MaybeUninit::<[u8; 256]>::uninit();
         let small = small_storage.as_mut_ptr().cast::<u8>();
-        let mut bytes = h.write_try_malloc(h.write_buffer_size as usize);
+        let mut bytes = h.write_try_malloc(super::WRITE_BUFFER_SIZE as usize);
         let size = if bytes.is_null() {
             bytes = small;
             256
         } else {
-            h.write_buffer_size
+            super::WRITE_BUFFER_SIZE
         };
         let mut error = reovim_bufwrite_set_err(ptr::null());
         let error_ptr = ptr::addr_of_mut!(error).cast::<c_void>();
@@ -1154,7 +1154,7 @@ unsafe fn buf_write(
             if force
                 && permissions >= 0
                 && permissions & 0o200 == 0
-                && load::<u64>(old_info, h.file_info_uid) == h.write_user_id()
+                && load::<u64>(old_info, super::FILE_INFO_UID) == h.write_user_id()
                 && !CStr::from_ptr((*h.buffer_cpoptions).cast())
                     .to_bytes()
                     .contains(&b'W')
@@ -1178,7 +1178,7 @@ unsafe fn buf_write(
                 start = end + 1;
             }
             if reset_changed && !new_file && overwriting && !(*h.exiting && !backup.is_null()) {
-                let fsync = load::<i32>(buffer, h.cleanup_b_p_fs);
+                let fsync = load::<i32>(buffer, super::CLEANUP_B_P_FS);
                 h.write_preserve(
                     buffer,
                     if fsync >= 0 {
@@ -1206,16 +1206,16 @@ unsafe fn buf_write(
                 }
             }
             destination = filename;
-            let encoding = if !args.is_null() && load::<i32>(args, h.write_ex_force_encoding) != 0 {
+            let encoding = if !args.is_null() && load::<i32>(args, super::WRITE_EX_FORCE_ENCODING) != 0 {
                 let encoding =
-                    load::<*mut u8>(args, h.ex_command_name)
-                        .add(load::<i32>(args, h.write_ex_force_encoding) as usize);
+                    load::<*mut u8>(args, super::EX_COMMAND_NAME)
+                        .add(load::<i32>(args, super::WRITE_EX_FORCE_ENCODING) as usize);
                 let canonical =
                     crate::value::mbyte::reovim_enc_canonize(encoding, (*h.marks_host).mbyte);
                 free_encoding = canonical;
                 canonical
             } else {
-                load::<*mut u8>(buffer, h.cleanup_b_p_fenc)
+                load::<*mut u8>(buffer, super::CLEANUP_B_P_FENC)
             };
             let converted = eval_retired::reovim_write_need_conversion(encoding);
             let mut write_flags = 0;
@@ -1241,7 +1241,7 @@ unsafe fn buf_write(
                     (*h.marks_host).mbyte,
                 );
                 if state.iconv as usize != usize::MAX {
-                    state.capacity = size as usize * h.write_iconv_multiplier;
+                    state.capacity = size as usize * super::WRITE_ICONV_MULTIPLIER;
                     state.converted = h.write_try_malloc(state.capacity);
                     if state.converted.is_null() {
                         end = 0;
@@ -1307,7 +1307,7 @@ unsafe fn buf_write(
                     descriptor = -1;
                     state.fd = -1;
                 } else {
-                    let open_flags = h.write_open_base
+                    let open_flags = super::WRITE_OPEN_BASE
                         | if append {
                             h.write_open_append | if force { h.write_open_create } else { 0 }
                         } else {
@@ -1355,9 +1355,9 @@ unsafe fn buf_write(
                                             made_writable = true;
                                         }
                                         permissions |= 0o200;
-                                        if load::<u64>(old_info, h.file_info_uid)
+                                        if load::<u64>(old_info, super::FILE_INFO_UID)
                                             != h.write_user_id()
-                                            || load::<u64>(old_info, h.file_info_gid)
+                                            || load::<u64>(old_info, super::FILE_INFO_GID)
                                                 != h.write_group_id()
                                         {
                                             permissions &= 0o777;
@@ -1409,10 +1409,10 @@ unsafe fn buf_write(
                 let forced_binary = if args.is_null() {
                     0
                 } else {
-                    load::<i32>(args, h.write_ex_force_binary)
+                    load::<i32>(args, super::WRITE_EX_FORCE_BINARY)
                 };
                 let binary = if forced_binary != 0 {
-                    i32::from(forced_binary == h.write_force_binary)
+                    i32::from(forced_binary == super::WRITE_FORCE_BINARY)
                 } else {
                     load::<i32>(buffer, h.buffer_binary)
                 };
@@ -1455,7 +1455,7 @@ unsafe fn buf_write(
                         let byte = *input;
                         *output = if byte == b'\n' {
                             0
-                        } else if byte == b'\r' && file_format == h.write_eol_mac {
+                        } else if byte == b'\r' && file_format == super::WRITE_EOL_MAC {
                             b'\n'
                         } else {
                             byte
@@ -1476,7 +1476,7 @@ unsafe fn buf_write(
                     }
                     if end == 0
                         || (line == end
-                            && (binary != 0 || load::<i32>(buffer, h.buffer_fixeol) == 0)
+                            && (binary != 0 || load::<i32>(buffer, super::BUFFER_FIXEOL) == 0)
                             && ((binary != 0 && line == load::<i32>(buffer, h.buffer_noeol_line))
                                 || (line == load::<i32>(buffer, h.buf_lines)
                                     && load::<i32>(buffer, h.buffer_eol) == 0)))
@@ -1485,13 +1485,13 @@ unsafe fn buf_write(
                         no_eol = true;
                         break;
                     }
-                    if file_format == h.write_eol_unix {
+                    if file_format == super::WRITE_EOL_UNIX {
                         *output = b'\n';
                         output = output.add(1);
                     } else {
                         *output = b'\r';
                         output = output.add(1);
-                        if file_format == h.write_eol_dos {
+                        if file_format == super::WRITE_EOL_DOS {
                             state.len += 1;
                             if state.len == size {
                                 if buf_write_bytes(h, ptr::addr_of_mut!(state).cast()) == 0 {
@@ -1533,7 +1533,7 @@ unsafe fn buf_write(
                     state.error_line = end;
                     end = 0;
                 }
-                if load::<i32>(buffer, h.buffer_fixeol) == 0
+                if load::<i32>(buffer, super::BUFFER_FIXEOL) == 0
                     && load::<i32>(buffer, h.buffer_eof) != 0
                 {
                     h.write_bytes_native(state.fd, c"\x1a".as_ptr().cast_mut().cast(), 1);
@@ -1544,7 +1544,7 @@ unsafe fn buf_write(
                 checking_conversion = false;
             }
             if !checking_conversion {
-                let fsync = load::<i32>(buffer, h.cleanup_b_p_fs);
+                let fsync = load::<i32>(buffer, super::CLEANUP_B_P_FS);
                 if (if fsync >= 0 {
                     fsync
                 } else {
@@ -1565,22 +1565,22 @@ unsafe fn buf_write(
                     let mut info_storage = core::mem::MaybeUninit::<[usize; 64]>::uninit();
                     let info = info_storage.as_mut_ptr().cast::<c_void>();
                     if !h.file_info(destination, info)
-                        || load::<u64>(info, h.file_info_uid)
-                            != load::<u64>(old_info, h.file_info_uid)
-                        || load::<u64>(info, h.file_info_gid)
-                            != load::<u64>(old_info, h.file_info_gid)
+                        || load::<u64>(info, super::FILE_INFO_UID)
+                            != load::<u64>(old_info, super::FILE_INFO_UID)
+                        || load::<u64>(info, super::FILE_INFO_GID)
+                            != load::<u64>(old_info, super::FILE_INFO_GID)
                     {
                         h.set_descriptor_owner(
                             descriptor,
-                            load(old_info, h.file_info_uid),
-                            load(old_info, h.file_info_gid),
+                            load(old_info, super::FILE_INFO_UID),
+                            load(old_info, super::FILE_INFO_GID),
                         );
                         if permissions >= 0 {
                             h.set_permissions(destination, permissions);
                         }
                     }
                     buf_set_file_id(h, buffer);
-                } else if !load::<bool>(buffer, h.buffer_file_id_valid) {
+                } else if !load::<bool>(buffer, super::BUFFER_FILE_ID_VALID) {
                     buf_set_file_id(h, buffer);
                 }
                 let close_error = h.write_close_descriptor(descriptor);
@@ -1689,8 +1689,8 @@ unsafe fn buf_write(
                     space = true;
                 }
                 eval_retired::reovim_write_message_counts(space, line, characters);
-                if !h.write_shortmessage(h.shortmess_write_flag) {
-                    let abbreviated = h.write_shortmessage(h.shortmess_abbreviation_flag);
+                if !h.write_shortmessage(super::SHORTMESS_WRITE_FLAG) {
+                    let abbreviated = h.write_shortmessage(super::SHORTMESS_ABBREVIATION_FLAG);
                     write_message_append(
                         h,
                         if append {
@@ -1726,7 +1726,7 @@ unsafe fn buf_write(
                 *field::<i32>(buffer, h.buffer_flags) &= if append {
                     !h.buffer_new_flag
                 } else {
-                    !h.buffer_write_mask
+                    !super::BUFFER_WRITE_MASK
                 };
             }
             if **h.write_patch_mode != 0 && do_backup {
@@ -1742,7 +1742,7 @@ unsafe fn buf_write(
                         {
                             h.set_file_times(
                                 original,
-                                load::<i64>(old_info, h.file_info_access_seconds) as f64,
+                                load::<i64>(old_info, super::FILE_INFO_ACCESS_SECONDS) as f64,
                                 load::<i64>(old_info, h.file_info_modified_seconds) as f64,
                             );
                         }

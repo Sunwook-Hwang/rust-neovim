@@ -368,7 +368,7 @@ static mut expand_eiw: bool = false;
 /// `static int reovim_option_syntax_recursion;`
 static mut reovim_option_syntax_recursion: i32 = 0;
 /// `static char reovim_status_option_error[ERR_BUFLEN];`
-static mut STATUS_OPTION_ERROR: [u8; 80] = [0; 80];
+static mut STATUS_OPTION_ERROR: [u8; STATUS_ERROR_CAPACITY] = [0; STATUS_ERROR_CAPACITY];
 /// `static char reovim_option_set_value_error[IOSIZE], reovim_option_set_direct_error[IOSIZE],
 /// reovim_option_set_tty_error[IOSIZE];`
 static mut SET_VALUE_ERROR: [u8; 1025] = [0; 1025];
@@ -380,7 +380,7 @@ static mut SHM_ALL: [u8; 23] = *b"rmlwaWtToOsAIcCqFSnfxi\x00";
 
 // `chars_tab` tables of 'listchars' / 'fillchars' (`fcs_chars_T` / `lcs_chars_T` are arrays of
 // `schar_T`).
-static LCS_TAB: SyncWrap<[CharEntry; 12]> = SyncWrap([
+static LCS_TAB: SyncWrap<[CharEntry; LIST_CHAR_TABLE_COUNT]> = SyncWrap([
     CharEntry {
         character: (&raw mut lcs_chars).cast::<u32>().wrapping_add(0),
         name: OptionString {
@@ -492,7 +492,7 @@ static LCS_TAB: SyncWrap<[CharEntry; 12]> = SyncWrap([
 ]);
 /// `static lcs_chars_T lcs_chars;`
 static mut lcs_chars: [u32; 20] = [0; 20];
-static FCS_TAB: SyncWrap<[CharEntry; 21]> = SyncWrap([
+static FCS_TAB: SyncWrap<[CharEntry; FILL_CHAR_TABLE_COUNT]> = SyncWrap([
     CharEntry {
         character: (&raw mut fcs_chars).cast::<u32>().wrapping_add(0),
         name: OptionString {
@@ -748,7 +748,7 @@ const fn key(key: i32, action: i32) -> CommandKeyRule {
 /// kOptSessionoptions, kOptViewoptions, kOptFoldopen, kOptDisplay, kOptJumpoptions,
 /// kOptRedrawdebug, kOptTagcase, kOptTermpastefilter, kOptVirtualedit, kOptSwitchbuf,
 /// kOptTabclose, kOptWildoptions, kOptClipboard
-static STRING_OPTION_INDICES: [i32; 17] = [
+static STRING_OPTION_INDICES: [i32; STRING_OPTION_COUNT] = [
     31, 16, 20, 54, 253, 342, 112, 76, 157, 231, 306, 315, 343, 298, 301, 353, 43,
 ];
 /// `reovim_buffer_strings_before_cino`: offsetof(buf_T,b_p_bh), offsetof(buf_T,b_p_bt),
@@ -761,7 +761,7 @@ static STRING_OPTION_INDICES: [i32; 17] = [
 /// offsetof(buf_T,b_p_syn), offsetof(buf_T,b_s.b_syn_isk), offsetof(buf_T,b_s.b_p_spc),
 /// offsetof(buf_T,b_s.b_p_spf), offsetof(buf_T,b_s.b_p_spl), offsetof(buf_T,b_s.b_p_spo),
 /// offsetof(buf_T,b_p_sua), offsetof(buf_T,b_p_cink), offsetof(buf_T,b_p_cino)
-static BUFFER_STRINGS_BEFORE_CINO: [usize; 29] = [
+static BUFFER_STRINGS_BEFORE_CINO: [usize; BUFFER_STRINGS_BEFORE_CINO_COUNT] = [
     10144, 10152, 10400, 10408, 10456, 10464, 10472, 10488, 10504, 10512, 10520, 10536, 10568,
     10424, 10432, 10448, 10224, 10232, 10592, 10608, 10688, 12424, 12344, 12360, 12368, 12376,
     10664, 10200, 10192,
@@ -776,7 +776,7 @@ static BUFFER_STRINGS_BEFORE_CINO: [usize; 29] = [
 /// offsetof(buf_T,b_p_dia), offsetof(buf_T,b_p_tsr), offsetof(buf_T,b_p_tsrfu),
 /// offsetof(buf_T,b_p_lw), offsetof(buf_T,b_p_bkc), offsetof(buf_T,b_p_menc),
 /// offsetof(buf_T,b_p_vsts), offsetof(buf_T,b_p_vts)
-static BUFFER_STRINGS_AFTER_CINO: [usize; 28] = [
+static BUFFER_STRINGS_AFTER_CINO: [usize; BUFFER_STRINGS_AFTER_CINO_COUNT] = [
     10552, 10416, 10208, 10216, 10240, 10256, 10280, 10304, 10792, 10800, 10808, 10816, 10824,
     10832, 10840, 10856, 10352, 10328, 10864, 10880, 10888, 10896, 10904, 10944, 10120, 10560,
     10752, 10776,
@@ -790,7 +790,7 @@ static BUFFER_STRINGS_AFTER_CINO: [usize; 28] = [
 /// offsetof(winopt_T,wo_briopt), offsetof(winopt_T,wo_winhl), offsetof(winopt_T,wo_lcs),
 /// offsetof(winopt_T,wo_fcs), offsetof(winopt_T,wo_ve), offsetof(winopt_T,wo_wbr),
 /// offsetof(winopt_T,wo_stc)
-static WINDOW_OPTION_STRING_FIELDS: [usize; 23] = [
+static WINDOW_OPTION_STRING_FIELDS: [usize; WINDOW_STRING_COUNT] = [
     24, 40, 56, 80, 88, 112, 120, 128, 32, 336, 208, 256, 272, 240, 248, 312, 8, 360, 368, 376,
     152, 280, 264,
 ];
@@ -800,7 +800,7 @@ static WINDOW_OPTION_STRING_FIELDS: [usize; 23] = [
 /// EXPAND_LUA, EXPAND_OLD_SETTING, EXPAND_STRING_SETTING, EXPAND_SETTING_SUBTRACT,
 /// EXPAND_OWNSYNTAX, EXPAND_PACKADD, EXPAND_RUNTIME, EXPAND_SHELLCMD, EXPAND_SHELLCMDLINE,
 /// EXPAND_TAGS, EXPAND_TAGS_LISTFILES, EXPAND_USER_LIST, EXPAND_USER_LUA
-static FUZZY_BLOCKED_CONTEXTS: [i32; 25] = [
+static FUZZY_BLOCKED_CONTEXTS: [i32; FUZZY_BLOCKED_COUNT] = [
     5, 28, 29, 3, 56, 2, 37, 36, 59, 58, 8, 55, 63, 7, 52, 53, 38, 44, 51, 33, 57, 6, 17, 31, 32,
 ];
 /// `reovim_completion_contexts`: EXPAND_HELP, EXPAND_PATTERN_IN_BUF, EXPAND_MENUS,
@@ -837,7 +837,8 @@ static CMDLINE_OFFSETS: [usize; 25] = [
 /// `reovim_star_literal_contexts`: EXPAND_FINDFUNC, EXPAND_HELP, EXPAND_COLORS,
 /// EXPAND_COMPILER, EXPAND_OWNSYNTAX, EXPAND_FILETYPE, EXPAND_KEYMAP, EXPAND_PACKADD,
 /// EXPAND_RUNTIME, EXPAND_CHECKHEALTH, EXPAND_LSP, EXPAND_LUA
-static STAR_LITERAL_CONTEXTS: [i32; 12] = [58, 8, 28, 29, 38, 36, 55, 44, 51, 62, 64, 63];
+static STAR_LITERAL_CONTEXTS: [i32; STAR_LITERAL_COUNT] =
+    [58, 8, 28, 29, 38, 36, 55, 44, 51, 62, 64, 63];
 /// `reovim_completion_special_contexts`: EXPAND_DIFF_BUFFERS, EXPAND_COLORS, EXPAND_COMPILER,
 /// EXPAND_USER_LUA, EXPAND_PACKADD, EXPAND_RUNTIME, EXPAND_LUA, EXPAND_MAPPINGS
 static COMPLETION_SPECIAL_CONTEXTS: [i32; 8] = [48, 28, 29, 32, 44, 51, 63, 16];
@@ -1343,7 +1344,7 @@ static COMPLETION_CONTEXT_RULES: [CommandContextRule; COMMAND_COUNT] = {
     t[552] = context(2, 63); // CMD_equal
     t
 };
-static WINDOW_OPTION_COPY_FIELDS: [OptionCopyField; 61] = [
+static WINDOW_OPTION_COPY_FIELDS: [OptionCopyField; WINDOW_COPY_COUNT] = [
     copy(0, 4, 0),
     copy(140, 4, 0),
     copy(368, 8, 1),
@@ -1416,7 +1417,7 @@ static OPTION_FOLD_FIELDS: [OptionFoldField; 8] = [
     fold(111, 912),
     fold(103, 856),
 ];
-static CMDLINE_KEY_RULES: [CommandKeyRule; 70] = [
+static CMDLINE_KEY_RULES: [CommandKeyRule; CMDLINE_KEY_RULE_COUNT] = [
     key(-25195, 1),
     key(8, 1),
     key(-17515, 1),
@@ -2347,23 +2348,9 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     unbalanced_groups: E_UNBALANCED_GROUPS.as_ptr().cast(),
     status_keys: c"fFtcvVlLnkoObBrRhHyYwWmMqpPaNSCs{=<*#$TX@TX@".as_ptr().cast(),
     status_error: (&raw mut STATUS_OPTION_ERROR).cast(),
-    status_error_capacity: 80, // sizeof(reovim_status_option_error)
     sign_values: (&raw mut opt_scl_values).cast_const(),
-    window_sign_option: 1144, // offsetof(win_T,w_p_scl)
-    window_min_sign_width: 676, // offsetof(win_T,w_minscwidth)
-    window_max_sign_width: 680, // offsetof(win_T,w_maxscwidth)
-    window_sign_width: 672, // offsetof(win_T,w_scwidth)
-    view_index: 342, // kOptViewoptions
-    session_index: 253, // kOptSessionoptions
-    fileformats_index: 95, // kOptFileformats
-    fileformat_index: 94, // kOptFileformat
     option_var: 32, // offsetof(vimoption_T,var)
-    option_flags: 16, // offsetof(vimoption_T,flags)
-    option_flags_var: 40, // offsetof(vimoption_T,flags_var)
-    option_values: 80, // offsetof(vimoption_T,values)
-    option_values_len: 88, // offsetof(vimoption_T,values_len)
     string_option_indices: STRING_OPTION_INDICES.as_ptr(),
-    string_option_count: 17, // ARRAY_SIZE(reovim_string_option_indices)
     backspace: &raw mut p_bs,
     backup_extension: &raw mut p_bex,
     patch_extension: &raw mut p_pm,
@@ -2385,12 +2372,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     comma_error: E_COMMA_REQUIRED.as_ptr().cast(),
     complete_values: (&raw mut opt_cot_values).cast_const(),
     complete_flags: (&raw const cot_flags).cast_mut(),
-    ambiwidth_index: 2, // kOptAmbiwidth
-    window_briopt: 816, // offsetof(win_T,w_p_briopt)
-    window_briopt_list: 4112, // offsetof(win_T,w_briopt_list)
-    window_nrwidth_lines: 10912, // offsetof(win_T,w_nrwidth_line_count)
-    buffer_complete: 10240, // offsetof(buf_T,b_p_cot)
-    buffer_complete_flags: 10248, // offsetof(buf_T,b_cot_flags)
     keyword_global: &raw mut p_isk,
     fileformats: (&raw mut p_ffs).cast(),
     showbreak: &raw mut p_sbr,
@@ -2412,33 +2393,14 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     magic_override: (&raw mut magic_overruled).cast_const(),
     magic: (&raw mut p_magic).cast_const(),
     state: (&raw mut State).cast_const().cast(),
-    window_cursorline_option: 1048, // offsetof(win_T,w_p_culopt)
     window_cursorline_flags: 4096, // offsetof(win_T,w_p_culopt_flags)
-    window_showbreak: 1064, // offsetof(win_T,w_p_sbr)
     buffer_format: 10408, // offsetof(buf_T,b_p_ff)
     buffer_binary: 10136, // offsetof(buf_T,b_p_bin)
-    buffer_terminal: 12480, // offsetof(buf_T,terminal)
-    command_force_format: 144, // offsetof(exarg_T,force_ff)
-    command_force_binary: 132, // offsetof(exarg_T,force_bin)
-    window_scrolloff: 1160, // offsetof(win_T,w_p_so)
-    buffer_backupcopy: 10120, // offsetof(buf_T,b_p_bkc)
-    buffer_backup_flags: 10128, // offsetof(buf_T,b_bkc_flags)
-    buffer_tagcase: 10864, // offsetof(buf_T,b_p_tc)
-    buffer_tag_flags: 10872, // offsetof(buf_T,b_tc_flags)
-    buffer_soft_tabstops: 10760, // offsetof(buf_T,b_p_vsts_array)
-    buffer_tabstops: 10784, // offsetof(buf_T,b_p_vts_array)
-    window_virtualedit: 960, // offsetof(win_T,w_p_ve)
-    window_virtual_flags: 968, // offsetof(win_T,w_ve_flags)
-    window_virtual_column: 596, // offsetof(win_T,w_virtcol)
-    syntax_spell_flags: 1120, // offsetof(synblock_T,b_p_spo_flags)
     global_scrolloff: (&raw mut p_so).cast_const(),
     tabline_redraw: (&raw mut redraw_tabline).cast(),
     need_title: (&raw mut need_maketitle).cast(),
     title_syntax: &raw mut stl_syntax,
     indent: (&raw const crate::value::indent::retired::reovim_indent_host).cast(),
-    option_type: 20, // offsetof(vimoption_T,type)
-    option_scopes: 24, // offsetof(vimoption_T,scope_flags)
-    buffer_changed: 208, // offsetof(buf_T,b_changed)
     equalalways: (&raw mut p_ea).cast_const(),
     highlight_search: &raw const p_hls,
     desired_height: &raw const p_wh,
@@ -2451,122 +2413,58 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     screen_rows: (&raw mut Rows).cast_const().cast(),
     startup: (&raw mut starting).cast_const(),
     readonly_mode: &raw mut readonlymode,
-    key_enter: -16715, // K_KENTER
-    buffer_listed: 10172, // offsetof(buf_T,b_p_bl)
-    buffer_modified_was_set: 7741, // offsetof(buf_T,b_modified_was_set)
-    buffer_readonly: 10616, // offsetof(buf_T,b_p_ro)
-    buffer_warned: 11169, // offsetof(buf_T,b_did_warn)
-    buffer_shiftwidth: 10624, // offsetof(buf_T,b_p_sw)
-    buffer_swapfile: 10672, // offsetof(buf_T,b_p_swf)
-    buffer_undolevels: 10928, // offsetof(buf_T,b_p_ul)
-    buffer_help: 11170, // offsetof(buf_T,b_help)
-    window_preview: 996, // offsetof(win_T,w_p_pvw)
-    window_scrollbind: 1096, // offsetof(win_T,w_p_scb)
     window_scrollbind_pos: 4120, // offsetof(win_T,w_scbind_pos)
-    window_smoothscroll: 1032, // offsetof(win_T,w_p_sms)
-    window_blend: 1192, // offsetof(win_T,w_p_winbl)
     mouse_scroll: &raw mut p_mousescroll,
     shada: &raw mut p_shada,
     listchars: &raw mut p_lcs,
     fillchars: &raw mut p_fcs,
     mouse_vertical: (&raw const p_mousescroll_vert).cast_mut(),
     mouse_horizontal: (&raw const p_mousescroll_hor).cast_mut(),
-    window_listchars: 1176, // offsetof(win_T,w_p_lcs)
-    window_fillchars: 1184, // offsetof(win_T,w_p_fcs)
-    buffer_modifiable: 10584, // offsetof(buf_T,b_p_ma)
     listchars_conflict: E_CONFLICTS_WITH_VALUE_OF_LISTCHARS.as_ptr().cast(),
     fillchars_conflict: E_CONFLICTS_WITH_VALUE_OF_FILLCHARS.as_ptr().cast(),
     modifiable_error: c"E21: Cannot make changes, 'modifiable' is off".as_ptr().cast(),
     didset_vim: (&raw mut didset_vim).cast_const(),
     didset_runtime: (&raw mut didset_vimruntime).cast_const(),
     list_char_table: LCS_TAB.0.as_ptr(),
-    list_char_table_count: 12, // ARRAY_SIZE(lcs_tab)
     fill_char_table: FCS_TAB.0.as_ptr(),
-    fill_char_table_count: 21, // ARRAY_SIZE(fcs_tab)
     list_char_state: (&raw mut lcs_chars).cast(),
     fill_char_state: (&raw mut fcs_chars).cast(),
-    window_list_char_state: 200, // offsetof(win_T,w_p_lcs_chars)
-    window_fill_char_state: 280, // offsetof(win_T,w_p_fcs_chars)
     char_count_error: E_WRONG_NUMBER_OF_CHARACTERS_FOR_FIELD_STR.as_ptr().cast(),
     char_width_error: E_WRONG_CHARACTER_WIDTH_FOR_FIELD_STR.as_ptr().cast(),
     leadtab_error: c"E1572: 'listchars' field \"leadtab\" requires \"tab\" to be specified".as_ptr().cast(),
     buffer_strings_before_cino: BUFFER_STRINGS_BEFORE_CINO.as_ptr(),
-    buffer_strings_before_cino_count: 29, // ARRAY_SIZE(reovim_buffer_strings_before_cino)
     buffer_strings_after_cino: BUFFER_STRINGS_AFTER_CINO.as_ptr(),
-    buffer_strings_after_cino_count: 28, // ARRAY_SIZE(reovim_buffer_strings_after_cino)
     tags_global: (&raw const p_tags).cast_mut(),
     path_global: (&raw const p_path).cast_mut(),
     spell_suggest_global: (&raw const p_sps).cast_mut(),
-    option_immutable: 72, // offsetof(vimoption_T,immutable)
-    option_default: 112, // offsetof(vimoption_T,def_val)
     name_buffer: &raw mut NameBuff,
-    path_capacity: 4096, // MAXPATHL
     keyword_program: &raw mut p_kp,
-    modeline_index: 191, // kOptModeline
-    autocomplete_index: 6, // kOptAutocomplete
-    autoread_index: 10, // kOptAutoread
-    fsync_index: 118, // kOptFsync
-    scrolloff_index: 247, // kOptScrolloff
-    sidescrolloff_index: 276, // kOptSidescrolloff
-    undolevels_index: 333, // kOptUndolevels
     background: &raw mut p_bg,
     file_encoding: &raw mut p_fenc,
     encoding: &raw mut p_enc,
     insert_mode_global: &raw mut p_iminsert,
     search_mode_global: &raw mut p_imsearch,
-    buffer_keymap: 10792, // offsetof(buf_T,b_p_keymap)
-    buffer_insert_mode: 7840, // offsetof(buf_T,b_p_iminsert)
-    buffer_search_mode: 7848, // offsetof(buf_T,b_p_imsearch)
-    buffer_type: 10152, // offsetof(buf_T,b_p_bt)
-    buffer_prompt_mark: 11224, // offsetof(buf_T,b_prompt_start)
-    window_highlight: 1168, // offsetof(win_T,w_p_winhl)
     buffer_type_values: (&raw mut opt_bt_values).cast_const(),
-    mark_line: 0, // offsetof(fmark_T,mark.lnum)
-    mark_column: 4, // offsetof(fmark_T,mark.col)
-    mark_column_add: 8, // offsetof(fmark_T,mark.coladd)
-    mark_number: 12, // offsetof(fmark_T,fnum)
-    mark_timestamp: 16, // offsetof(fmark_T,timestamp)
-    mark_view_top: 24, // offsetof(fmark_T,view.topline_offset)
-    mark_view_skip: 28, // offsetof(fmark_T,view.skipcol)
-    mark_additional: 32, // offsetof(fmark_T,additional_data)
-    max_line: 2147483647, // MAXLNUM
-    comments_index: 48, // kOptComments
     no_script_id: -6, // SID_NONE
     completion_original: &raw mut set_opt_callback_orig_option,
     completion_getter: &raw mut set_opt_callback_func,
     expand_pattern: 0, // offsetof(expand_T,xp_pattern)
     expand_eiw: &raw const expand_eiw,
     io_buffer: &raw mut IObuff,
-    io_capacity: 1025, // IOSIZE
     diff_algorithm_values: (&raw mut opt_dip_algorithm_values).cast_const(),
-    diff_algorithm_values_count: 4, // ARRAY_SIZE(opt_dip_algorithm_values)-1
     diff_inline_values: (&raw mut opt_dip_inline_values).cast_const(),
-    diff_inline_values_count: 4, // ARRAY_SIZE(opt_dip_inline_values)-1
     ruler_format: (&raw const p_ruf).cast_mut().cast(),
     window_border: &raw mut p_winborder,
     popup_border: &raw mut p_pumborder,
     ruler_width: &raw mut ru_wid,
-    statusline_index: 294, // kOptStatusline
-    option_size: 160, // sizeof(vimoption_T)
-    option_count: 374, // kOptCount
     local_option_fields: LOCAL_OPTION_FIELDS.as_ptr(),
     forced_local_option_fields: FORCED_LOCAL_OPTION_FIELDS.as_ptr(),
-    window_options_size: 1640, // sizeof(winopt_T)
-    buffer_wrapmargin: 10728, // offsetof(buf_T,b_p_wm)
     modeline_expression: (&raw mut p_mle).cast_const(),
     sandbox: (&raw mut sandbox).cast_const(),
     sandbox_error: c"E48: Not allowed in sandbox".as_ptr().cast(),
     foldmethod_index: 109, // kOptFoldmethod
-    wrap_index: 367, // kOptWrap
-    window_diff: 824, // offsetof(win_T,w_p_diff)
-    window_grid_blending: 10378, // offsetof(win_T,w_grid_alloc.blending)
     insecure_local_fields: INSECURE_LOCAL_FIELDS.as_ptr(),
     insecure_global_fields: INSECURE_GLOBAL_FIELDS.as_ptr(),
-    buffer_soft_tabstop_text: 10752, // offsetof(buf_T,b_p_vsts)
-    buffer_tabstop_text: 10776, // offsetof(buf_T,b_p_vts)
-    window_highlight_namespace: 24, // offsetof(win_T,w_ns_hl)
-    window_winhl_namespace: 28, // offsetof(win_T,w_ns_hl_winhl)
-    window_highlight_dirty: 100, // offsetof(win_T,w_hl_needs_update)
     providers: (&raw const reovim_decor_provider_host).cast(),
     highlight_groups: &raw const reovim_highlight_group_host,
     number_rules: OPTION_NUMBER_RULES.as_ptr(),
@@ -2576,28 +2474,10 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     height_error: c"E591: 'winheight' cannot be smaller than 'winminheight'".as_ptr().cast(),
     width_error: c"E592: 'winwidth' cannot be smaller than 'winminwidth'".as_ptr().cast(),
     scroll_error: c"E49: Invalid scroll size".as_ptr().cast(),
-    lines_index: 169, // kOptLines
-    columns_index: 47, // kOptColumns
-    pumblend_index: 222, // kOptPumblend
-    scrolljump_index: 246, // kOptScrolljump
-    scroll_index: 243, // kOptScroll
-    min_columns: 12, // MIN_COLUMNS
     keys: &raw const reovim_key_host,
-    zero_key: -22783, // K_ZERO
     wild_character: &raw mut p_wc,
     wild_character_mapping: &raw mut p_wcm,
-    option_name: 0, // offsetof(vimoption_T,fullname)
-    option_set_callback: 96, // offsetof(vimoption_T,opt_did_set_cb)
-    option_context: 136, // offsetof(vimoption_T,script_ctx)
-    option_scope_indices: 48, // offsetof(vimoption_T,scope_idx)
-    buffer_syntax_option: 10688, // offsetof(buf_T,b_p_syn)
-    buffer_filetype: 10416, // offsetof(buf_T,b_p_ft)
-    buffer_formatlist: 10432, // offsetof(buf_T,b_p_flp)
-    buffer_flags: 140, // offsetof(buf_T,b_flags)
     buffer_script_contexts: 7896, // offsetof(buf_T,b_p_script_ctx)
-    window_script_contexts: 1224, // offsetof(win_T,w_p_script_ctx)
-    window_all_script_contexts: 2864, // offsetof(win_T,w_allbuf_opt.wo_script_ctx)
-    window_winbar: 1088, // offsetof(win_T,w_p_wbr)
     mouse_option: (&raw const p_mouse).cast_mut(),
     formatlist_global: &raw mut p_flp,
     winbar_global: &raw mut p_wbr,
@@ -2605,67 +2485,36 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     unknown_option_error: c"E518: Unknown option".as_ptr().cast(),
     current_context: (&raw mut current_sctx).cast_const().cast(),
     syntax_recursion: &raw mut reovim_option_syntax_recursion,
-    syn_set_flag: 512, // BF_SYN_SET
-    max_column: 2147483647, // MAXCOL
-    syntax_event: 110, // EVENT_SYNTAX
-    optionset_event: 85, // EVENT_OPTIONSET
-    option_type_var: 67, // VV_OPTION_TYPE
-    option_old_var: 63, // VV_OPTION_OLD
-    option_new_var: 62, // VV_OPTION_NEW
-    option_command_var: 66, // VV_OPTION_COMMAND
-    option_old_local_var: 64, // VV_OPTION_OLDLOCAL
-    option_old_global_var: 65, // VV_OPTION_OLDGLOBAL
     set_value_error: (&raw mut SET_VALUE_ERROR).cast(),
     set_direct_error: (&raw mut SET_DIRECT_ERROR).cast(),
     set_tty_error: (&raw mut SET_TTY_ERROR).cast(),
     window_copy_fields: WINDOW_OPTION_COPY_FIELDS.as_ptr(),
-    window_copy_count: 61, // ARRAY_SIZE(reovim_window_option_copy_fields)
     window_string_fields: WINDOW_OPTION_STRING_FIELDS.as_ptr(),
-    window_string_count: 23, // ARRAY_SIZE(reovim_window_option_string_fields)
-    window_option_diff_saved: 292, // offsetof(winopt_T,wo_diff_saved)
     quickfix_history: (&raw const p_chi).cast_mut(),
     screen_lines: &raw mut p_lines,
     screen_columns: &raw mut p_columns,
     scroll_jump: (&raw const p_sj).cast_mut(),
     undo_file: (&raw mut p_udf).cast_const(),
-    buffer_undo_file: 10936, // offsetof(buf_T,b_p_udf)
-    window_index: 358, // kOptWindow
-    status_height: 1, // STATUS_HEIGHT
     updating_screen: &raw const updating_screen,
-    option_shortname: 8, // offsetof(vimoption_T,shortname)
-    option_expand_callback: 104, // offsetof(vimoption_T,opt_expand_cb)
-    expand_line: 112, // offsetof(expand_T,xp_line)
     escape_characters: (&raw mut escape_chars).cast_const(),
     arabic_shape: &raw const p_arshape,
     terminal_bidi: &raw const p_tbidi,
     short_message: (&raw mut p_shm).cast_const(),
     short_message_abbreviations: c"rmlw".as_ptr().cast(),
     expand_context: 8, // offsetof(expand_T,xp_context)
-    expand_shell: 76, // offsetof(expand_T,xp_shell)
     wildoption_flags: (&raw mut wop_flags).cast_const(),
-    wildoption_fuzzy: 1, // kOptWopFlagFuzzy
     fuzzy_blocked_contexts: FUZZY_BLOCKED_CONTEXTS.as_ptr(),
-    fuzzy_blocked_count: 25, // sizeof(reovim_fuzzy_blocked_contexts)/sizeof(int)
     completion_contexts: COMPLETION_CONTEXTS.as_ptr(),
     completion_commands: COMPLETION_COMMANDS.as_ptr(),
     regex: (&raw const reovim_regex_host).cast(),
-    expand_backslash: 72, // offsetof(expand_T,xp_backslash)
-    expand_files: 104, // offsetof(expand_T,xp_files)
-    expand_file_count: 80, // offsetof(expand_T,xp_numfiles)
-    expand_original: 96, // offsetof(expand_T,xp_orig)
     file_ignore_case: &raw const p_fic,
     mbyte: (&raw mut reovim_mbyte_host).cast_const().cast(),
     terminal_colors: (&raw mut t_colors).cast_const(),
-    arabic_window: 808, // offsetof(win_T,w_p_arab)
     rightleft_window: 1008, // offsetof(win_T,w_p_rl)
     delete_combine: (&raw mut p_deco).cast(),
-    keymap_index: 158, // kOptKeymap
     binary_global: &raw mut p_bin,
     paste_globals: PASTE_GLOBALS.0.as_ptr(),
-    buffer_soft_tabstop_saved: 10768, // offsetof(buf_T,b_p_vsts_nopaste)
     cmdline_offsets: CMDLINE_OFFSETS.as_ptr(),
-    cmdline_color_vector: 120, // offsetof(CmdlineInfo,last_colors.colors)
-    command_mode: 8, // MODE_CMDLINE
     cmdline_stars: &raw const cmdline_star,
     cmdline_silent: (&raw mut cmd_silent).cast_const(),
     cmdline_window_type: (&raw mut cmdwin_type).cast_const(),
@@ -2682,40 +2531,23 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     skip_redraw: (&raw const skip_redraw).cast_mut(),
     cmdline_redrawing: &raw mut redrawing_cmdline,
     cmdline_was_drawn: &raw mut cmdline_was_last_drawn,
-    expand_argument: 32, // offsetof(expand_T,xp_arg)
-    expand_unsuccessful: -2, // EXPAND_UNSUCCESSFUL
     unicode_width_options: crate::value::mbyte::retired::reovim_width_options,
     unicode_property: crate::value::mbyte::retired::reovim_unicode_property,
-    expand_prefix: 24, // offsetof(expand_T,xp_prefix)
     option_completion_variables: COMPLETION_VARIABLES.0.as_ptr(),
     option_silent: (&raw mut silent_mode).cast(),
     option_info_message: &raw mut info_message,
     option_verbose: (&raw mut p_verbose).cast_const(),
     option_trailing_error: c"E488: Trailing characters".as_ptr().cast(),
-    ex_command_index: 64, // offsetof(exarg_T,cmdidx)
     ex_force: 76, // offsetof(exarg_T,forceit)
-    setlocal_command: 402, // CMD_setlocal
-    setglobal_command: 401, // CMD_setglobal
-    expand_selected: 88, // offsetof(expand_T,xp_selected)
-    expand_pattern_length: 16, // offsetof(expand_T,xp_pattern_len)
-    expand_search_direction: 376, // offsetof(expand_T,xp_search_dir)
-    expand_column: 84, // offsetof(expand_T,xp_col)
     wildmenu_enabled: (&raw mut p_wmnu).cast_const(),
     wild_ignore_case: &raw const p_wic,
     completion_too_many: c"E77: Too many file names".as_ptr().cast(),
     wildmenu_showing: (&raw const wild_menu_showing).cast_mut().cast(),
     wildmenu_saved_status: &raw mut save_p_ls,
     wildmenu_saved_height: (&raw mut save_p_wmh).cast_const(),
-    menu_key_enter: -16715, // K_KENTER
-    bang_command: 548, // CMD_bang
-    terminal_command: 471, // CMD_terminal
     star_literal_contexts: STAR_LITERAL_CONTEXTS.as_ptr(),
-    star_literal_count: 12, // sizeof(reovim_star_literal_contexts)/sizeof(int)
     screen: (&raw const reovim_screen_host).cast(),
-    expand_script_context: 48, // offsetof(expand_T,xp_script_ctx)
     completion_syntax: (&raw const reovim_syntax_host).cast(),
-    completion_find_context: 58, // EXPAND_FINDFUNC
-    completion_exact_text: 8, // kOptWopFlagExacttext
     completion_error_off: &raw mut emsg_off,
     completion_message_silent: (&raw mut msg_silent).cast(),
     completion_ignore_case: (&raw mut p_ic).cast_const(),
@@ -2723,7 +2555,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     completion_search: &raw const reovim_search_host,
     completion_special_contexts: COMPLETION_SPECIAL_CONTEXTS.as_ptr(),
     completion_search_last: &raw const search_last_line,
-    completion_line_count: 8, // offsetof(buf_T,b_ml.ml_line_count)
     completion_interrupt: &raw mut got_int,
     cmdline_paste_mode: (&raw mut p_paste).cast_const().cast(),
     cmdline_no_abbreviation: (&raw mut no_abbr).cast_const(),
@@ -2732,8 +2563,6 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     cmdline_wildmode_values: CMDLINE_WILDMODE_VALUES.as_ptr(),
     completion_command_ids: COMPLETION_COMMAND_IDS.as_ptr(),
     completion_ex_command: 40, // offsetof(exarg_T,cmd)
-    completion_directory_highlight: 5, // HLF_D
-    completion_title_highlight: 23, // HLF_T
     completion_message_didany: &raw mut msg_didany,
     cmdline_edit_option: (&raw mut p_cedit).cast_const(),
     search_address_offsets: SEARCH_ADDRESS_OFFSETS.as_ptr(),
@@ -2743,112 +2572,66 @@ pub static REOVIM_OPTION_HOST: SyncWrap<OptionHost> = SyncWrap(OptionHost {
     search_highlight_match: (&raw mut highlight_match).cast(),
     search_highlight_option: &raw const p_hls,
     search_highlight_disabled: (&raw mut no_hlsearch).cast_const(),
-    search_valid_cursor: 544, // offsetof(win_T,w_valid_cursor)
     completion_expression: (&raw const reovim_expression_host).cast(),
-    completion_sign_type: 34, // EXPAND_SIGN
-    script_getline: 168, // offsetof(exarg_T,ea_getline)
-    script_skip: 72, // offsetof(exarg_T,skip)
     cmdline_trigger_key: CMDLINE_TRIGGER_KEY.as_ptr(),
-    cmdline_remap_none: -1, // REMAP_NONE
-    buffer_equal_program: 10832, // offsetof(buf_T,b_p_ep)
-    buffer_find_function: 10352, // offsetof(buf_T,b_p_ffu)
     equal_program_global: (&raw mut p_ep).cast_const(),
     find_function_global: (&raw mut p_ffu).cast_const(),
     option_guard_indices: OPTION_GUARD_INDICES.as_ptr(),
     option_fold_fields: OPTION_FOLD_FIELDS.as_ptr(),
-    buffer_context_bytes: 2208, // sizeof(((buf_T *)0)->b_p_script_ctx)
     buffer_encoding: 10400, // offsetof(buf_T,b_p_fenc)
-    buffer_hidden: 10144, // offsetof(buf_T,b_p_bh)
     fileformat_global: (&raw mut p_ff).cast_const(),
-    buffer_swap_context: 9744, // offsetof(buf_T,b_p_script_ctx[kBufOptSwapfile])
     buffer_swap_flags: (&raw mut cmdmod).cast(), // &cmdmod.cmod_flags
-    buffer_no_swap: 8192, // CMOD_NOSWAPFILE
     buffer_tabstop_global: (&raw mut p_ts).cast_const(),
-    buffer_tabstop_value: 10696, // offsetof(buf_T,b_p_ts)
     variable_tabstops_global: (&raw mut p_vts).cast_const(),
     modifiable_global: (&raw mut p_ma).cast_const(),
     buffer_help_contexts: BUFFER_HELP_CONTEXTS.as_ptr(),
     buffer_help_indices: BUFFER_HELP_INDICES.as_ptr(),
-    buffer_keyword_option: 10448, // offsetof(buf_T,b_p_isk)
     command_normal_busy: (&raw mut ex_normal_busy).cast_const(),
     command_typeahead_length: ((&raw const typebuf).cast_mut()).wrapping_add(24).cast(), // &typebuf.tb_len
     command_redirect_off: &raw mut redir_off,
     command_quit_more: &raw mut quit_more,
     command_did_error: &raw mut did_emsg,
-    command_wild_key: -27901, // K_WILD
     command_mouse_release_keys: COMMAND_MOUSE_RELEASE_KEYS.as_ptr(),
-    command_cursor_event: 40, // EVENT_CURSORMOVEDC
-    command_changed_event: 25, // EVENT_CMDLINECHANGED
     command_preview_option: &raw const p_icm,
     command_evaluator: (&raw const reovim_evaluator_host).cast(),
-    command_error_highlight: 6, // HLF_E
     cmdline_history_layout: CMDLINE_HISTORY_LAYOUT.as_ptr(),
     cmdline_history_keys: CMDLINE_HISTORY_KEYS.as_ptr(),
     cmdline_no_mapping: &raw mut no_mapping,
     cmdline_allow_keys: &raw mut allow_keys,
     cmdline_error_displayed: &raw mut emsg_on_display,
     cmdline_delete_keys: CMDLINE_DELETE_KEYS.as_ptr(),
-    completion_command_context: 1, // EXPAND_COMMANDS
-    completion_presearch_offset: 380, // offsetof(expand_T,xp_pre_incsearch_pos)
-    cmdpreview_buffer_handle: 0, // offsetof(buf_T,handle)
-    cmdpreview_textwidth: 10704, // offsetof(buf_T,b_p_tw)
     cmdpreview_height: &raw const p_cwh,
-    cmdpreview_fold_enabled: 856, // offsetof(win_T,w_p_fen)
-    cmdpreview_enter_flags: 24, // 0x18
-    cmdpreview_goto_buffer: 0, // DOBUF_GOTO
-    cmdpreview_first_buffer: 1, // DOBUF_FIRST
     cmdpreview_modifiers: (&raw mut cmdmod).cast(),
-    cmdpreview_no_swap: 8192, // CMOD_NOSWAPFILE
-    cmdpreview_undo_next: 0, // offsetof(u_header_T,uh_next.ptr)
     cmdpreview_errors_off: &raw mut emsg_off,
     cmdpreview_errors_silent: (&raw mut emsg_silent).cast(),
-    cmdpreview_option_index: 144, // kOptInccommand
-    cmdpreview_preview_flag: 134217728, // EX_PREVIEW
-    cmdpreview_range_flag: 1, // EX_RANGE
-    cmdline_structure_size: 184, // sizeof(CmdlineInfo)
-    cmdline_colored_vector: 16, // offsetof(ColoredCmdline,colors)
-    cmdline_expression_flags: 2, // kExprFlagsDisallowEOC
-    cmdline_color_cache_prompt: 0, // offsetof(ColoredCmdline,prompt_id)
-    cmdline_color_cache_text: 8, // offsetof(ColoredCmdline,cmdbuff)
     cmdline_color_utf8_lengths: (&raw const crate::value::mbyte::retired::utf8len_tab_zero).cast(),
     completion_argument_flags: COMPLETION_ARGUMENT_FLAGS.as_ptr(),
     completion_argument_commands: COMPLETION_ARGUMENT_COMMANDS.as_ptr(),
-    completion_ex_argument_flags: 68, // offsetof(exarg_T,argt)
     completion_status: (&raw const crate::statusline::retired::reovim_status_host).cast(),
-    completion_max_character_bytes: 21, // MB_MAXBYTES
     completion_message_grid_view: (&raw mut msg_grid_adj).cast(),
     completion_default_grid_view: (&raw mut default_gridview).cast(),
-    completion_selected_highlight: 27, // HLF_WM
     cmdline_register_executing: (&raw mut exec_from_reg).cast_const(),
     cmdline_message_didout: &raw mut msg_didout,
     cmdline_input_options_error: c"E5050: {opts} must be the only argument".as_ptr().cast(),
     completion_scripts: (&raw mut script_items).cast_const(),
-    completion_script_name_offset: 8, // offsetof(scriptitem_T,sn_name)
     completion_context_rules: COMPLETION_CONTEXT_RULES.as_ptr(),
-    completion_context_rule_count: 557, // CMD_SIZE
     completion_context_user_commands: COMPLETION_CONTEXT_USER_COMMANDS.as_ptr(),
-    completion_tagfile_flag: 2, // kOptWopFlagTagfile
     cmdline_execute_keys: CMDLINE_EXECUTE_KEYS.as_ptr(),
     cmdline_key_stuffed: &raw const KeyStuffed,
     cmdline_global_busy: (&raw mut global_busy).cast_const(),
     cmdline_popup_finish: (&raw mut pum_want).wrapping_add(9).cast(), // &pum_want.finish
-    cmdline_abbreviation_offset: 256, // ABBR_OFF
     cmdline_escape_option: 120, // CPO_ESC
     cmdline_rtl: &raw const cmdmsg_rl,
     cmdline_key_rules: CMDLINE_KEY_RULES.as_ptr(),
-    cmdline_key_rule_count: 70, // ARRAY_SIZE(reovim_cmdline_key_rules)
     cmdline_modifier_mask: &raw mut mod_mask,
     cmdline_allow_reverse: (&raw mut p_ari).cast_const(),
     cmdline_recursion_error: c"E169: Command too recursive".as_ptr().cast(),
     cmdline_enter_constants: CMDLINE_ENTER_CONSTANTS.as_ptr(),
-    cmdline_enter_event: 26, // EVENT_CMDLINEENTER
-    cmdline_leave_event: 27, // EVENT_CMDLINELEAVE
     cmdline_last_command: &raw mut new_last_cmdline,
     cmdline_tabline: (&raw const p_tal).cast(),
     cmdline_shell_backslashes: false, // reovim_cmdline_shell_backslashes
     cmdwin_height: &raw const p_cwh,
     cmdwin_constants: CMDWIN_CONSTANTS.as_ptr(),
-    cmdline_no_script_id: -6, // SID_NONE
     table: (&raw const reovim_option_lifecycle_host).cast(),
 });
 

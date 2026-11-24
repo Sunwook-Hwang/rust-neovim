@@ -193,11 +193,10 @@ unsafe extern "C" fn reovim_window_redraw_level(p: *mut c_void, level: i32) {
 }
 pub(crate) unsafe extern "C" fn reovim_window_event_ignored(p: *mut c_void, resize: bool) -> bool {
     unsafe {
-        let h = host();
         let event = if resize {
-            h.event_winresized
+            super::EVENT_WINRESIZED
         } else {
-            h.event_winscrolled
+            super::EVENT_WINSCROLLED
         };
         event_ignored(event, *at::<*mut u8>(p, W_P_EIW))
     }
@@ -372,12 +371,12 @@ pub(crate) unsafe extern "C" fn reovim_window_send_float_position(
             i64::from(*at::<i32>(p, h.grid_handle)),
             *at::<i32>(p, h.win_handle),
             anchor,
-            i64::from(*at::<i32>(g, h.screen_handle)),
+            i64::from(*at::<i32>(g, super::SCREEN_HANDLE)),
             row,
             col,
             *at::<bool>(config, h.config_mouse),
-            i64::from(*at::<i32>(grid, h.grid_zindex)),
-            i64::from(*at::<usize>(grid, h.grid_comp_index) as i32),
+            i64::from(*at::<i32>(grid, super::GRID_ZINDEX)),
+            i64::from(*at::<usize>(grid, super::GRID_COMP_INDEX) as i32),
             i64::from(*at::<i32>(p, h.win_row)),
             i64::from(*at::<i32>(p, h.win_col)),
         );
@@ -425,7 +424,7 @@ pub(crate) unsafe extern "C" fn reovim_buffer_history_push(b: *mut c_void) {
         // kv_pushp(buf->b_wininfo); the new slot is left for the caller.
         let h = host();
         let size = at::<usize>(b, h.buffer_infos_size);
-        let capacity = at::<usize>(b, h.buffer_infos_capacity);
+        let capacity = at::<usize>(b, super::BUFFER_INFOS_CAPACITY);
         let items = at::<*mut c_void>(b, h.buffer_infos_items);
         if *size == *capacity {
             *capacity = if *capacity != 0 { *capacity << 1 } else { 8 };
@@ -436,7 +435,7 @@ pub(crate) unsafe extern "C" fn reovim_buffer_history_push(b: *mut c_void) {
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_history_view(i: *mut c_void, w: *mut c_void) {
     unsafe {
-        let mark: *mut c_void = at(i, host().info_mark);
+        let mark: *mut c_void = at(i, super::INFO_MARK);
         *at::<MarkView>(mark, FMARK_VIEW) = mark_view_make(w, *mark.cast::<Pos>());
     }
 }
@@ -1169,7 +1168,6 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     tab_next: 8,            // offsetof(tabpage_T, tp_next)
     tab_current: 24,        // offsetof(tabpage_T, tp_curwin)
     tab_first: 40,          // offsetof(tabpage_T, tp_firstwin)
-    tab_last: 48,           // offsetof(tabpage_T, tp_lastwin)
     tab_prev: 32,           // offsetof(tabpage_T, tp_prevwin)
     tab_vars: 216,          // offsetof(tabpage_T, tp_vars)
     tab_frame: 16,          // offsetof(tabpage_T, tp_topframe)
@@ -1182,7 +1180,6 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     aucmd: reovim_window_aucmd,
     end_visual: end_visual_mode,
     block: reovim_window_block,
-    frame_row: 1, // FR_ROW
     acd: (&raw const p_acd).cast(),
     visual: (&raw mut VIsual).cast(),
     cmdwin_type: (&raw const cmdwin_type).cast(),
@@ -1191,183 +1188,91 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     buf_sfname: 168,      // offsetof(buf_T,b_sfname)
     buf_fname: 176,       // offsetof(buf_T,b_fname)
     win_redr_status: 700, // offsetof(win_T,w_redr_status)
-    exec_win: 0,          // offsetof(win_execute_T,wp)
-    exec_pos: 8,          // offsetof(win_execute_T,curpos)
-    exec_cwd: 20,         // offsetof(win_execute_T,cwd)
-    exec_status: 4116,    // offsetof(win_execute_T,cwd_status)
-    exec_acd: 4120,       // offsetof(win_execute_T,apply_acd)
-    exec_sfname: 4128,    // offsetof(win_execute_T,save_sfname)
-    exec_switch: 4136,    // offsetof(win_execute_T,switchwin)
-    exec_size: 4160,      // sizeof(win_execute_T)
     path_size: 4096,      // MAXPATHL
     topframe: (&raw mut topframe).cast(),
-    win_frame: 128,      // offsetof(win_T,w_frame)
-    win_prev: 104,       // offsetof(win_T,w_prev)
-    win_fixheight: 988,  // offsetof(win_T,w_p_wfh)
-    win_fixwidth: 992,   // offsetof(win_T,w_p_wfw)
-    win_fixbuf: 984,     // offsetof(win_T,w_p_wfb)
-    win_vsep: 452,       // offsetof(win_T,w_vsep_width)
-    win_hsep: 448,       // offsetof(win_T,w_hsep_height)
-    win_fraction: 10904, // offsetof(win_T,w_fraction)
-    frame_parent: 24,    // offsetof(frame_T,fr_parent)
-    frame_prev: 40,      // offsetof(frame_T,fr_prev)
-    frame_height: 12,    // offsetof(frame_T,fr_height)
-    frame_width: 4,      // offsetof(frame_T,fr_width)
-    tab_snapshot: 168,   // offsetof(tabpage_T,tp_snapshot)
-    frame_size: 64,      // sizeof(frame_T)
-    fraction_mult: 16384,
+    win_frame: 128,     // offsetof(win_T,w_frame)
+    win_prev: 104,      // offsetof(win_T,w_prev)
+    win_fixheight: 988, // offsetof(win_T,w_p_wfh)
+    win_fixbuf: 984,    // offsetof(win_T,w_p_wfb)
+    win_vsep: 452,      // offsetof(win_T,w_vsep_width)
+    win_hsep: 448,      // offsetof(win_T,w_hsep_height)
+    frame_parent: 24,   // offsetof(frame_T,fr_parent)
+    frame_prev: 40,     // offsetof(frame_T,fr_prev)
+    frame_height: 12,   // offsetof(frame_T,fr_height)
+    frame_width: 4,     // offsetof(frame_T,fr_width)
     min_height: (&raw const p_wmh).cast(),
     wanted_height: (&raw const p_wh).cast(),
     min_width: (&raw const p_wmw).cast(),
     wanted_width: (&raw const p_wiw).cast(),
-    win_pos_changed: 10416, // offsetof(win_T,w_pos_changed)
     command_height: (&raw const p_ch).cast(),
     show_tabline: (&raw const p_stal).cast(),
     last_status: (&raw const p_ls).cast(),
     rows: (&raw const Rows).cast(),
     winbar: (&raw const p_wbr).cast(),
-    win_relative: 10468, // offsetof(win_T,w_config.relative)
-    tab_ch_used: 72,     // offsetof(tabpage_T,tp_ch_used)
-    relative_window: 1,  // kFloatRelativeWindow
     columns: (&raw const Columns).cast(),
     cmdline_row: (&raw mut cmdline_row).cast(),
     redraw_cmdline: (&raw mut redraw_cmdline).cast(),
     win_config_height: 10436,     // offsetof(win_T,w_config.height)
     win_config_width: 10440,      // offsetof(win_T,w_config.width)
-    win_prev_height: 428,         // offsetof(win_T,w_prev_height)
     win_localbar: 1088,           // offsetof(win_T,w_p_wbr)
     win_status_click: 10944,      // offsetof(win_T,w_status_click_defs)
     win_status_click_size: 10952, // offsetof(win_T,w_status_click_defs_size)
     win_bar_click: 10960,         // offsetof(win_T,w_winbar_click_defs)
     win_bar_click_size: 10968,    // offsetof(win_T,w_winbar_click_defs_size)
     redraw_level: reovim_window_redraw_level,
-    update_valid: 10,           // UPD_VALID
-    update_some: 35,            // UPD_SOME_VALID
-    update_invalid: 40,         // UPD_NOT_VALID
-    notdone: 2,                 // NOTDONE
-    win_saved_cursor: 464,      // offsetof(win_T,w_save_cursor.w_cursor_save)
-    win_corrected_cursor: 476,  // offsetof(win_T,w_save_cursor.w_cursor_corr)
-    win_saved_topline: 456,     // offsetof(win_T,w_save_cursor.w_topline_save)
-    win_corrected_topline: 460, // offsetof(win_T,w_save_cursor.w_topline_corr)
-    win_valid: 540,             // offsetof(win_T,w_valid)
+    update_invalid: 40, // UPD_NOT_VALID
+    win_valid: 540,     // offsetof(win_T,w_valid)
     split_below: (&raw const p_sb).cast(),
     split_right: (&raw const p_spr).cast(),
     lastused_tab: (&raw mut lastused_tabpage).cast(),
     tabclose_flags: (&raw const tcl_flags).cast(),
-    tabclose_uselast: 2,   // kOptTclFlagUselast
-    tabclose_left: 1,      // kOptTclFlagLeft
-    win_outer_height: 532, // offsetof(win_T,w_height_outer)
-    win_outer_width: 536,  // offsetof(win_T,w_width_outer)
-    win_row_offset: 492,   // offsetof(win_T,w_winrow_off)
-    win_foldcolumn: 832,   // offsetof(win_T,w_p_fdc)
-    win_last_topline: 392, // offsetof(win_T,w_last_topline)
-    win_last_topfill: 396, // offsetof(win_T,w_last_topfill)
-    win_last_leftcol: 400, // offsetof(win_T,w_last_leftcol)
-    win_last_skipcol: 404, // offsetof(win_T,w_last_skipcol)
-    win_last_width: 408,   // offsetof(win_T,w_last_width)
-    win_last_height: 412,  // offsetof(win_T,w_last_height)
+    win_row_offset: 492, // offsetof(win_T,w_winrow_off)
+    win_foldcolumn: 832, // offsetof(win_T,w_p_fdc)
     skip_scroll_fix: (&raw const skip_win_fix_scroll).cast(),
     tab_move_disallowed: (&raw const tabpage_move_disallowed).cast(),
     redraw_tabline: (&raw mut redraw_tabline).cast(),
-    win_scrollbind: 1096,         // offsetof(win_T,w_p_scb)
-    win_prev_fraction_row: 10908, // offsetof(win_T,w_prev_fraction_row)
-    win_width_request: 512,       // offsetof(win_T,w_width_request)
-    win_height_request: 508,      // offsetof(win_T,w_height_request)
-    win_lines_valid: 620,         // offsetof(win_T,w_lines_valid)
-    win_border_adj: 516,          // offsetof(win_T,w_border_adj)
-    win_col_offset: 496,          // offsetof(win_T,w_wincol_off)
-    win_scroll: 1024,             // offsetof(win_T,w_p_scr)
-    win_scroll_sid: 2016,         // offsetof(win_T,w_p_script_ctx[kWinOptScroll].sc_sid)
-    win_scroll_lnum: 2024,        // offsetof(win_T,w_p_script_ctx[kWinOptScroll].sc_lnum)
-    buf_terminal: 12480,          // offsetof(buf_T,terminal)
+    win_scrollbind: 1096,    // offsetof(win_T,w_p_scb)
+    win_width_request: 512,  // offsetof(win_T,w_width_request)
+    win_height_request: 508, // offsetof(win_T,w_height_request)
+    win_lines_valid: 620,    // offsetof(win_T,w_lines_valid)
+    win_border_adj: 516,     // offsetof(win_T,w_border_adj)
+    win_col_offset: 496,     // offsetof(win_T,w_wincol_off)
+    win_scroll: 1024,        // offsetof(win_T,w_p_scr)
+    buf_terminal: 12480,     // offsetof(buf_T,terminal)
     split_keep: (&raw const p_spk).cast(),
     exiting: (&raw const exiting).cast(),
-    layout_sid: -7, // SID_WINLAYOUT
     folding: reovim_window_folding,
     terminal_size: reovim_window_terminal_size,
-    win_fix_cursor_pending: 488, // offsetof(win_T,w_do_win_fix_cursor)
-    win_prev_row: 424,           // offsetof(win_T,w_prev_winrow)
     skip_cursor_fix: (&raw const skip_win_fix_cursor).cast(),
     skip_update_topline: (&raw mut skip_update_topline).cast(),
-    valid_wcol: 2,     // VALID_WCOL
-    valid_crow: 16,    // VALID_CROW
-    normal_modes: 137, // MODE_NORMAL|MODE_CMDLINE|MODE_TERMINAL
     beep: beep_flush,
     reset_visual: reset_VIsual_and_resel,
     win_conceal: 1128, // offsetof(win_T,w_p_cole)
     msg_scrolled: (&raw const msg_scrolled).cast(),
     redraw_line: reovim_window_redraw_line,
-    win_external: 10472, // offsetof(win_T,w_config.external)
-    win_grid: 10320,     // offsetof(win_T,w_grid_alloc)
+    win_grid: 10320, // offsetof(win_T,w_grid_alloc)
     tab_max: (&raw const p_tpm).cast(),
     restart_edit: (&raw mut restart_edit).cast(),
     mode_displayed: (&raw const mode_displayed).cast(),
     clear_cmdline: (&raw mut clear_cmdline).cast(),
     stop_insert: (&raw mut stop_insert_mode).cast(),
     state: (&raw const State).cast(),
-    insert_mode: 16,          // MODE_INSERT
-    tab_old_rows: 56,         // offsetof(tabpage_T,tp_old_Rows_avail)
-    tab_old_columns: 64,      // offsetof(tabpage_T,tp_old_Columns)
     buf_prompt_insert: 11220, // offsetof(buf_T,b_prompt_insert)
     starting: (&raw const starting).cast(),
     diff_scrollbind: (&raw mut diff_need_scrollbind).cast(),
-    enter_invalid: 2,
     enter_autocmd: 8,
     leave_autocmd: 16,
-    event_bufleave: 7,     // EVENT_BUFLEAVE
-    event_winleave: 140,   // EVENT_WINLEAVE
-    event_tableave: 114,   // EVENT_TABLEAVE
-    event_tabenter: 113,   // EVENT_TABENTER
-    event_bufenter: 3,     // EVENT_BUFENTER
-    win_pcmark: 4160,      // offsetof(win_T,w_pcmark)
-    win_prev_pcmark: 4172, // offsetof(win_T,w_prev_pcmark)
-    win_syntax: 16,        // offsetof(win_T,w_s)
-    buf_syntax: 11264,     // offsetof(buf_T,b_s)
-    win_alist: 776,        // offsetof(win_T,w_alist)
-    win_arg_index: 784,    // offsetof(win_T,w_arg_idx)
-    alist_refs: 24,        // offsetof(alist_T,al_refcount)
-    tab_prevdir: 232,      // offsetof(tabpage_T,tp_prevdir)
-    info_optset: 48,       // offsetof(WinInfo,wi_optset)
-    info_options: 56,      // offsetof(WinInfo,wi_opt)
-    info_folds: 1704,      // offsetof(WinInfo,wi_folds)
-    grid_handle: 10320,    // offsetof(win_T,w_grid_alloc.handle)
-    grid_size: 96,         // sizeof(((win_T *)0)->w_grid_alloc)
-    snapshot_count: 3,     // SNAP_COUNT
+    win_alist: 776,     // offsetof(win_T,w_alist)
+    win_arg_index: 784, // offsetof(win_T,w_arg_idx)
+    grid_handle: 10320, // offsetof(win_T,w_grid_alloc.handle)
     cmdline_win: (&raw mut cmdline_win).cast(),
-    win_colorcolumn: 1056,  // offsetof(win_T,w_p_cc)
-    win_colorcolumns: 4088, // offsetof(win_T,w_p_cc_cols)
-    buf_textwidth: 10704,   // offsetof(buf_T,b_p_tw)
     invalid_argument: (&raw const e_invarg).cast(),
     window_option: (&raw mut p_window).cast(),
-    grid_pending: 10409, // offsetof(win_T,w_grid_alloc.pending_comp_index_update)
-    grid_chars: 10328,   // offsetof(win_T,w_grid_alloc.chars)
     equal_always: (&raw const p_ea).cast(),
     split_modifiers: (&raw const cmdmod).wrapping_byte_add(CMOD_SPLIT).cast(),
-    split_vertical: 2,          // WSP_VERT
-    split_above: 128,           // WSP_ABOVE
-    split_top: 8,               // WSP_TOP
-    split_bottom: 16,           // WSP_BOT
-    split_help: 32,             // WSP_HELP
-    split_quickfix: 1024,       // WSP_QUICKFIX
-    snapshot_help: 0,           // SNAP_HELP_IDX
-    snapshot_quickfix: 2,       // SNAP_QUICKFIX_IDX
-    buf_windows: 136,           // offsetof(buf_T,b_nwindows)
-    win_llist_ref: 10936,       // offsetof(win_T,w_llist_ref)
-    win_prevdir: 800,           // offsetof(win_T,w_prevdir)
-    win_alt_fnum: 768,          // offsetof(win_T,w_alt_fnum)
-    win_tagstack: 9016,         // offsetof(win_T,w_tagstack)
-    win_tagstack_len: 10300,    // offsetof(win_T,w_tagstacklen)
-    win_tagstack_index: 10296,  // offsetof(win_T,w_tagstackidx)
-    win_changelist_index: 8992, // offsetof(win_T,w_changelistidx)
-    tag_name: 0,                // offsetof(taggy_T,tagname)
-    tag_user_data: 56,          // offsetof(taggy_T,user_data)
-    tag_size: 64,               // sizeof(taggy_T)
-    split_newloc: 256,          // WSP_NEWLOC
-    buffer_split_lock: 148,     // offsetof(buf_T,b_locked_split)
-    command_tabnew: 462,        // CMD_tabnew
-    error_none: -1,             // kErrorTypeNone
-    frame_new_height: 16,       // offsetof(frame_T,fr_newheight)
-    frame_new_width: 8,         // offsetof(frame_T,fr_newwidth)
+    split_vertical: 2,    // WSP_VERT
+    buf_windows: 136,     // offsetof(buf_T,b_nwindows)
+    win_llist_ref: 10936, // offsetof(win_T,w_llist_ref)
     equal_direction: (&raw const p_ead).cast(),
     first_buffer: (&raw mut firstbuf).cast(),
     cmdwin_old_win: (&raw mut cmdwin_old_curwin).cast(),
@@ -1376,17 +1281,11 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     win_locked: 120,   // offsetof(win_T,w_locked)
     buffer_changed: reovim_window_buffer_changed,
     has_event: reovim_window_has_event,
-    event_tabclosedpre: 112, // EVENT_TABCLOSEDPRE
-    event_winclosed: 138,    // EVENT_WINCLOSED
-    event_winnewpre: 142,    // EVENT_WINNEWPRE
-    ctrl_c: 3,               // Ctrl_C
     switchbuf_flags: (&raw const swb_flags).cast(),
     switchbuf_useopen: 1, // kOptSwbFlagUseopen
     switchbuf_usetab: 2,  // kOptSwbFlagUsetab
     tab_modifier: (&raw mut cmdmod).wrapping_byte_add(CMOD_TAB).cast(),
     postponed_tab: (&raw mut postponed_split_tab).cast(),
-    event_tabnewentered: 116, // EVENT_TABNEWENTERED
-    event_winenter: 139,      // EVENT_WINENTER
     redrawing_disabled: (&raw mut RedrawingDisabled).cast(),
     buffer_locked: 144, // offsetof(buf_T,b_locked)
     command_size: 557,  // CMD_SIZE
@@ -1395,426 +1294,163 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     cmdwin_buffer: (&raw mut cmdwin_buf).cast(),
     aucmd_items: (&raw mut aucmd_win_vec).wrapping_byte_add(KV_ITEMS).cast(),
     aucmd_count: (&raw const aucmd_win_vec).wrapping_byte_add(KV_SIZE).cast(),
-    aucmd_size: 16,             // sizeof(aucmdwin_T)
-    aucmd_window: 0,            // offsetof(aucmdwin_T,auc_win)
     config_size: 480,           // sizeof(WinConfig)
-    config_title: 400,          // offsetof(WinConfig,title_chunks)
-    config_footer: 440,         // offsetof(WinConfig,footer_chunks)
-    config_style: 60,           // offsetof(WinConfig,style)
     config_cmdline_offset: 472, // offsetof(WinConfig,_cmdline_offset)
-    text_items: 16,             // offsetof(VirtText,items)
     init_config: reovim_window_init_config,
-    win_winvar: 4128,            // offsetof(win_T,w_winvar)
-    tab_winvar: 192,             // offsetof(tabpage_T,tp_winvar)
-    tab_handle: 0,               // offsetof(tabpage_T,handle)
-    tab_diff_invalid: 160,       // offsetof(tabpage_T,tp_diff_invalid)
-    grid_mouse: 10379,           // offsetof(win_T,w_grid_alloc.mouse_enabled)
-    win_scbind_pos: 4120,        // offsetof(win_T,w_scbind_pos)
-    win_config: 10424,           // offsetof(win_T,w_config)
-    win_viewport_invalid: 564,   // offsetof(win_T,w_viewport_invalid)
-    win_viewport_topline: 568,   // offsetof(win_T,w_viewport_last_topline)
-    win_ns_hl: 24,               // offsetof(win_T,w_ns_hl)
-    win_scrolloff: 1160,         // offsetof(win_T,w_p_so)
-    win_all_scrolloff: 2800,     // offsetof(win_T,w_allbuf_opt.wo_so)
-    win_sidescrolloff: 1152,     // offsetof(win_T,w_p_siso)
-    win_all_sidescrolloff: 2792, // offsetof(win_T,w_allbuf_opt.wo_siso)
-    win_next_match_id: 9008,     // offsetof(win_T,w_next_match_id)
-    win_cursorbind: 1136,        // offsetof(win_T,w_p_crb)
-    tab_size: 240,               // sizeof(tabpage_T)
-    win_size: 10992,             // sizeof(win_T)
+    win_winvar: 4128,          // offsetof(win_T,w_winvar)
+    tab_winvar: 192,           // offsetof(tabpage_T,tp_winvar)
+    tab_handle: 0,             // offsetof(tabpage_T,handle)
+    tab_diff_invalid: 160,     // offsetof(tabpage_T,tp_diff_invalid)
+    win_scbind_pos: 4120,      // offsetof(win_T,w_scbind_pos)
+    win_config: 10424,         // offsetof(win_T,w_config)
+    win_viewport_invalid: 564, // offsetof(win_T,w_viewport_invalid)
+    win_ns_hl: 24,             // offsetof(win_T,w_ns_hl)
+    win_scrolloff: 1160,       // offsetof(win_T,w_p_so)
+    win_cursorbind: 1136,      // offsetof(win_T,w_p_crb)
     global_alist: (&raw mut global_alist).cast(),
     win_onebuf_options: 808,         // offsetof(win_T,w_onebuf_opt)
-    win_allbuf_options: 2448,        // offsetof(win_T,w_allbuf_opt)
-    win_multispace: 256,             // offsetof(win_T,w_p_lcs_chars.multispace)
-    win_leadmultispace: 264,         // offsetof(win_T,w_p_lcs_chars.leadmultispace)
     win_lines: 624,                  // offsetof(win_T,w_lines)
     win_statuscol_click: 10976,      // offsetof(win_T,w_statuscol_click_defs)
     win_statuscol_click_size: 10984, // offsetof(win_T,w_statuscol_click_defs_size)
     buffer_next: 120,                // offsetof(buf_T,b_next)
     buffer_infos_size: 288,          // offsetof(buf_T,b_wininfo.size)
     buffer_infos_items: 304,         // offsetof(buf_T,b_wininfo.items)
-    info_window: 0,                  // offsetof(WinInfo,wi_win)
-    minimal_style: 1,                // kWinStyleMinimal
     autocmd_busy: (&raw const autocmd_busy).cast(),
     pending_free_win: (&raw mut au_pending_free_win).cast(),
-    enter_undo: 1,         // 0x01
-    enter_new: 4,          // 0x04
-    event_winnew: 141,     // EVENT_WINNEW
-    event_tabnew: 115,     // EVENT_TABNEW
-    win_normal_attr: 92,   // offsetof(win_T,w_hl_attr_normal)
-    win_normalnc_attr: 96, // offsetof(win_T,w_hl_attr_normalnc)
+    enter_undo: 1,     // 0x01
+    event_winnew: 141, // EVENT_WINNEW
     virtual_active: reovim_window_virtual_active,
     confirm: (&raw const p_confirm).cast(),
     write_enabled: (&raw const p_write).cast(),
     command_flags: (&raw const cmdmod).wrapping_byte_add(CMOD_FLAGS).cast(),
-    confirm_flag: 128, // CMOD_CONFIRM
     cmdline_row_mut: (&raw mut cmdline_row).cast(),
     message_row: (&raw mut msg_row).cast(),
     full_screen: (&raw const full_screen).cast(),
-    config_width: 16,          // offsetof(WinConfig,width)
-    config_height: 12,         // offsetof(WinConfig,height)
-    config_focusable: 49,      // offsetof(WinConfig,focusable)
-    config_mouse: 50,          // offsetof(WinConfig,mouse)
-    win_viewport_botline: 572, // offsetof(win_T,w_viewport_last_botline)
-    win_viewport_topfill: 576, // offsetof(win_T,w_viewport_last_topfill)
-    win_viewport_skipcol: 580, // offsetof(win_T,w_viewport_last_skipcol)
-    win_empty_rows: 612,       // offsetof(win_T,w_empty_rows)
-    win_redraw_type: 684,      // offsetof(win_T,w_redr_type)
-    event_winresized: 143,     // EVENT_WINRESIZED
-    event_winscrolled: 144,    // EVENT_WINSCROLLED
-    tab_closed_pre: 80,        // offsetof(tabpage_T,tp_did_tabclosedpre)
-    win_diff: 824,             // offsetof(win_T,w_p_diff)
+    config_width: 16,     // offsetof(WinConfig,width)
+    config_height: 12,    // offsetof(WinConfig,height)
+    config_mouse: 50,     // offsetof(WinConfig,mouse)
+    win_empty_rows: 612,  // offsetof(win_T,w_empty_rows)
+    win_redraw_type: 684, // offsetof(win_T,w_redr_type)
+    win_diff: 824,        // offsetof(win_T,w_p_diff)
     ruler: (&raw const p_ru).cast(),
-    command_close: 79,    // CMD_close
-    unload_buffer: 2,     // DOBUF_UNLOAD
-    event_tabclosed: 111, // EVENT_TABCLOSED
-    config_row: 24,       // offsetof(WinConfig,row)
-    config_col: 32,       // offsetof(WinConfig,col)
-    config_window: 0,     // offsetof(WinConfig,window)
-    config_bufpos: 4,     // offsetof(WinConfig,bufpos)
-    config_anchor: 40,    // offsetof(WinConfig,anchor)
-    config_fixed: 469,    // offsetof(WinConfig,fixed)
-    config_hide: 470,     // offsetof(WinConfig,hide)
-    config_external: 48,  // offsetof(WinConfig,external)
-    config_relative: 44,  // offsetof(WinConfig,relative)
-    config_zindex: 56,    // offsetof(WinConfig,zindex)
-    grid_comp_row: 64,    // offsetof(ScreenGrid,comp_row)
-    grid_comp_col: 68,    // offsetof(ScreenGrid,comp_col)
-    grid_comp_index: 80,  // offsetof(ScreenGrid,comp_index)
-    grid_zindex: 60,      // offsetof(ScreenGrid,zindex)
-    grid_valid: 56,       // offsetof(ScreenGrid,valid)
-    win_gridview: 10304,  // offsetof(win_T,w_grid)
+    config_row: 24,      // offsetof(WinConfig,row)
+    config_col: 32,      // offsetof(WinConfig,col)
+    config_anchor: 40,   // offsetof(WinConfig,anchor)
+    config_hide: 470,    // offsetof(WinConfig,hide)
+    win_gridview: 10304, // offsetof(win_T,w_grid)
     default_grid: (&raw mut default_grid).cast(),
-    relative_laststatus: 5, // kFloatRelativeLaststatus
-    relative_tabline: 4,    // kFloatRelativeTabline
-    anchor_east: 1,         // kFloatAnchorEast
-    anchor_south: 2,        // kFloatAnchorSouth
-    messages_zindex: 200,   // kZIndexMessages
     empty_option: (&raw mut empty_string_option).cast(),
     win_statusline: 1080, // offsetof(win_T,w_p_stl)
-    split_room: 1,        // WSP_ROOM
-    split_below_flag: 64, // WSP_BELOW
-    split_noenter: 512,   // WSP_NOENTER
     no_mapping: (&raw mut no_mapping).cast(),
     allow_keys: (&raw mut allow_keys).cast(),
     tag_preview: (&raw mut g_do_tagpreview).cast(),
     preview_height: (&raw const p_pvh).cast(),
     postponed_split: (&raw mut postponed_split).cast(),
-    split_horizontal: 4,         // WSP_HOR
-    key_down: -25707,            // K_DOWN
-    key_up: -30059,              // K_UP
-    key_left: -27755,            // K_LEFT
-    key_right: -29291,           // K_RIGHT
-    key_backspace: -25195,       // K_BS
-    key_enter: -16715,           // K_KENTER
-    screen_handle: 0,            // offsetof(ScreenGrid,handle)
-    screen_chars: 8,             // offsetof(ScreenGrid,chars)
-    screen_mouse: 59,            // offsetof(ScreenGrid,mouse_enabled)
     win_number: 952,             // offsetof(win_T,w_p_nu)
     win_relativenumber: 956,     // offsetof(win_T,w_p_rnu)
     win_cursorline: 1044,        // offsetof(win_T,w_p_cul)
     win_cursorcolumn: 1040,      // offsetof(win_T,w_p_cuc)
-    win_spell: 1036,             // offsetof(win_T,w_p_spell)
     win_list: 948,               // offsetof(win_T,w_p_list)
     win_fill_eob: 348,           // offsetof(win_T,w_p_fcs_chars.eob)
-    win_fillchars: 1184,         // offsetof(win_T,w_p_fcs)
-    win_highlights: 1168,        // offsetof(win_T,w_p_winhl)
-    win_signcolumn: 1144,        // offsetof(win_T,w_p_scl)
     win_statuscolumn: 1072,      // offsetof(win_T,w_p_stc)
-    win_highlight_update: 100,   // offsetof(win_T,w_hl_needs_update)
     win_border_redraw: 701,      // offsetof(win_T,w_redr_border)
     win_float_info: 10418,       // offsetof(win_T,w_float_is_info)
     win_wrap: 1108,              // offsetof(win_T,w_p_wrap)
     config_border: 64,           // offsetof(WinConfig,border)
     config_border_hl: 324,       // offsetof(WinConfig,border_hl_ids)
     config_border_chars: 66,     // offsetof(WinConfig,border_chars)
-    config_noautocmd: 468,       // offsetof(WinConfig,noautocmd)
     config_border_char_size: 32, // sizeof(((WinConfig *)0)->border_chars[0])
-    config_border_hl_size: 32,   // sizeof(((WinConfig *)0)->border_hl_ids)
-    relative_cursor: 2,          // kFloatRelativeCursor
-    relative_mouse: 3,           // kFloatRelativeMouse
-    relative_editor: 0,          // kFloatRelativeEditor
     mouse_row: (&raw const mouse_row).cast(),
     mouse_col: (&raw const mouse_col).cast(),
     mouse_grid: (&raw const mouse_grid).cast(),
     last_buffer: (&raw mut lastbuf).cast(),
-    buffer_prev: 128,      // offsetof(buf_T,b_prev)
     buffer_full_name: 160, // offsetof(buf_T,b_ffname)
     buffer_memfile: 16,    // offsetof(buf_T,b_ml.ml_mfp)
     buffer_hidden: 10144,  // offsetof(buf_T,b_p_bh)
-    info_diff: 72,         // offsetof(WinInfo,wi_opt.wo_diff)
-    info_mark: 8,          // offsetof(WinInfo,wi_mark)
     fmark_position: 0,     // offsetof(fmark_T,mark)
     buffer_free_count: reovim_buffer_free_count,
     hidden_option: (&raw const p_hid).cast(),
-    hide_flag: 32, // CMOD_HIDE
     start_of_line: (&raw const p_sol).cast(),
     jump_options: (&raw const jop_flags).cast(),
-    jump_view: 2,            // kOptJopFlagView
-    buffer_buftype: 10152,   // offsetof(buf_T,b_p_bt)
-    info_manual: 1696,       // offsetof(WinInfo,wi_fold_manual)
-    info_change: 1728,       // offsetof(WinInfo,wi_changelistidx)
-    window_manual: 664,      // offsetof(win_T,w_fold_manual)
-    window_foldinvalid: 665, // offsetof(win_T,w_foldinvalid)
-    window_folds: 640,       // offsetof(win_T,w_folds)
-    window_foldlevel: 872,   // offsetof(win_T,w_p_fdl)
-    info_size: 1736,         // sizeof(WinInfo)
+    window_foldlevel: 872, // offsetof(win_T,w_p_fdl)
     foldlevel_start: (&raw const p_fdls).cast(),
     didset_window_options: reovim_buffer_didset_options,
-    event_bufadd: 0,           // EVENT_BUFADD
-    event_bufdelete: 2,        // EVENT_BUFDELETE
-    buffer_flags: 140,         // offsetof(buf_T,b_flags)
-    buffer_file_id: 192,       // offsetof(buf_T,file_id)
-    buffer_file_id_valid: 184, // offsetof(buf_T,file_id_valid)
-    buffer_last_used: 376,     // offsetof(buf_T,b_last_used)
-    dummy_buffer_flag: 128,    // BF_DUMMY
-    buffer_saving: 272,        // offsetof(buf_T,b_saving)
-    buffer_mlflags: 40,        // offsetof(buf_T,b_ml.ml_flags)
-    buffer_eof: 10376,         // offsetof(buf_T,b_p_eof)
-    buffer_start_eof: 11104,   // offsetof(buf_T,b_start_eof)
-    buffer_eol: 10380,         // offsetof(buf_T,b_p_eol)
-    buffer_start_eol: 11108,   // offsetof(buf_T,b_start_eol)
-    buffer_bom: 10140,         // offsetof(buf_T,b_p_bomb)
-    buffer_start_bom: 11132,   // offsetof(buf_T,b_start_bomb)
+    buffer_flags: 140,       // offsetof(buf_T,b_flags)
+    buffer_last_used: 376,   // offsetof(buf_T,b_last_used)
+    dummy_buffer_flag: 128,  // BF_DUMMY
+    buffer_saving: 272,      // offsetof(buf_T,b_saving)
+    buffer_mlflags: 40,      // offsetof(buf_T,b_ml.ml_flags)
+    buffer_eof: 10376,       // offsetof(buf_T,b_p_eof)
+    buffer_start_eof: 11104, // offsetof(buf_T,b_start_eof)
+    buffer_eol: 10380,       // offsetof(buf_T,b_p_eol)
+    buffer_start_eol: 11108, // offsetof(buf_T,b_start_eol)
+    buffer_bom: 10140,       // offsetof(buf_T,b_p_bomb)
+    buffer_start_bom: 11132, // offsetof(buf_T,b_start_bomb)
     updating_screen: (&raw const updating_screen).cast(),
     empty_ml_flag: 1,         // ML_EMPTY
     buffer_binary: 10136,     // offsetof(buf_T,b_p_bin)
-    buffer_fixeol: 10384,     // offsetof(buf_T,b_p_fixeol)
     buffer_noeol_line: 11100, // offsetof(buf_T,b_no_eol_lnum)
     auto_chdir_option: (&raw const p_acd).cast(),
     prep_buffer: reovim_buffer_prep_buffer,
     restore_buffer: reovim_buffer_restore_buffer,
-    event_filepre: 5,                // EVENT_BUFFILEPRE
-    event_filepost: 4,               // EVENT_BUFFILEPOST
-    buffer_vars: 11160,              // offsetof(buf_T,b_vars)
-    buffer_tick_value: 216,          // offsetof(buf_T,changedtick_di.di_tv)
-    buffer_tick_key: 233,            // offsetof(buf_T,changedtick_di.di_key)
-    cleanup_b_p_fenc: 10400,         // offsetof(buf_T,b_p_fenc)
-    cleanup_b_p_ff: 10408,           // offsetof(buf_T,b_p_ff)
-    cleanup_b_p_bh: 10144,           // offsetof(buf_T,b_p_bh)
-    cleanup_b_p_bt: 10152,           // offsetof(buf_T,b_p_bt)
-    cleanup_b_p_def: 10456,          // offsetof(buf_T,b_p_def)
-    cleanup_b_p_inc: 10464,          // offsetof(buf_T,b_p_inc)
-    cleanup_b_p_inex: 10472,         // offsetof(buf_T,b_p_inex)
-    cleanup_b_p_inde: 10488,         // offsetof(buf_T,b_p_inde)
-    cleanup_b_p_indk: 10504,         // offsetof(buf_T,b_p_indk)
-    cleanup_b_p_fp: 10512,           // offsetof(buf_T,b_p_fp)
-    cleanup_b_p_fex: 10520,          // offsetof(buf_T,b_p_fex)
-    cleanup_b_p_kp: 10536,           // offsetof(buf_T,b_p_kp)
-    cleanup_b_p_mps: 10568,          // offsetof(buf_T,b_p_mps)
-    cleanup_b_p_fo: 10424,           // offsetof(buf_T,b_p_fo)
-    cleanup_b_p_flp: 10432,          // offsetof(buf_T,b_p_flp)
-    cleanup_b_p_isk: 10448,          // offsetof(buf_T,b_p_isk)
-    cleanup_b_p_vsts: 10752,         // offsetof(buf_T,b_p_vsts)
-    cleanup_b_p_vsts_nopaste: 10768, // offsetof(buf_T,b_p_vsts_nopaste)
-    cleanup_b_p_vsts_array: 10760,   // offsetof(buf_T,b_p_vsts_array)
-    cleanup_b_p_vts: 10776,          // offsetof(buf_T,b_p_vts)
-    cleanup_b_p_vts_array: 10784,    // offsetof(buf_T,b_p_vts_array)
-    cleanup_b_p_keymap: 10792,       // offsetof(buf_T,b_p_keymap)
-    cleanup_b_kmap_ga: 7864,         // offsetof(buf_T,b_kmap_ga)
-    cleanup_b_p_com: 10224,          // offsetof(buf_T,b_p_com)
-    cleanup_b_p_cms: 10232,          // offsetof(buf_T,b_p_cms)
-    cleanup_b_p_nf: 10592,           // offsetof(buf_T,b_p_nf)
-    cleanup_b_p_syn: 10688,          // offsetof(buf_T,b_p_syn)
-    cleanup_b_s_b_syn_isk: 12424,    // offsetof(buf_T,b_s.b_syn_isk)
-    cleanup_b_s_b_p_spc: 12344,      // offsetof(buf_T,b_s.b_p_spc)
-    cleanup_b_s_b_p_spf: 12360,      // offsetof(buf_T,b_s.b_p_spf)
-    cleanup_b_s_b_cap_prog: 12352,   // offsetof(buf_T,b_s.b_cap_prog)
-    cleanup_b_s_b_p_spl: 12368,      // offsetof(buf_T,b_s.b_p_spl)
-    cleanup_b_s_b_p_spo: 12376,      // offsetof(buf_T,b_s.b_p_spo)
-    cleanup_b_p_sua: 10664,          // offsetof(buf_T,b_p_sua)
-    cleanup_b_p_ft: 10416,           // offsetof(buf_T,b_p_ft)
-    cleanup_b_p_cink: 10200,         // offsetof(buf_T,b_p_cink)
-    cleanup_b_p_cino: 10192,         // offsetof(buf_T,b_p_cino)
-    cleanup_b_p_lop: 10552,          // offsetof(buf_T,b_p_lop)
-    cleanup_b_p_cinsd: 10216,        // offsetof(buf_T,b_p_cinsd)
-    cleanup_b_p_cinw: 10208,         // offsetof(buf_T,b_p_cinw)
-    cleanup_b_p_cot: 10240,          // offsetof(buf_T,b_p_cot)
-    cleanup_b_p_cpt: 10256,          // offsetof(buf_T,b_p_cpt)
-    cleanup_b_p_cfu: 10280,          // offsetof(buf_T,b_p_cfu)
-    cleanup_b_cfu_cb: 10288,         // offsetof(buf_T,b_cfu_cb)
-    cleanup_b_p_ofu: 10304,          // offsetof(buf_T,b_p_ofu)
-    cleanup_b_ofu_cb: 10312,         // offsetof(buf_T,b_ofu_cb)
-    cleanup_b_p_tsrfu: 10904,        // offsetof(buf_T,b_p_tsrfu)
-    cleanup_b_tsrfu_cb: 10912,       // offsetof(buf_T,b_tsrfu_cb)
-    cleanup_b_p_cpt_cb: 10264,       // offsetof(buf_T,b_p_cpt_cb)
-    cleanup_b_p_cpt_count: 10272,    // offsetof(buf_T,b_p_cpt_count)
-    cleanup_b_p_gefm: 10800,         // offsetof(buf_T,b_p_gefm)
-    cleanup_b_p_gp: 10808,           // offsetof(buf_T,b_p_gp)
-    cleanup_b_p_mp: 10816,           // offsetof(buf_T,b_p_mp)
-    cleanup_b_p_efm: 10824,          // offsetof(buf_T,b_p_efm)
-    cleanup_b_p_ep: 10832,           // offsetof(buf_T,b_p_ep)
-    cleanup_b_p_path: 10840,         // offsetof(buf_T,b_p_path)
-    cleanup_b_p_tags: 10856,         // offsetof(buf_T,b_p_tags)
-    cleanup_b_p_tc: 10864,           // offsetof(buf_T,b_p_tc)
-    cleanup_b_p_tfu: 10328,          // offsetof(buf_T,b_p_tfu)
-    cleanup_b_tfu_cb: 10336,         // offsetof(buf_T,b_tfu_cb)
-    cleanup_b_p_ffu: 10352,          // offsetof(buf_T,b_p_ffu)
-    cleanup_b_ffu_cb: 10360,         // offsetof(buf_T,b_ffu_cb)
-    cleanup_b_p_dict: 10880,         // offsetof(buf_T,b_p_dict)
-    cleanup_b_p_dia: 10888,          // offsetof(buf_T,b_p_dia)
-    cleanup_b_p_tsr: 10896,          // offsetof(buf_T,b_p_tsr)
-    cleanup_b_p_qe: 10608,           // offsetof(buf_T,b_p_qe)
-    cleanup_b_p_ac: 10104,           // offsetof(buf_T,b_p_ac)
-    cleanup_b_p_ar: 10848,           // offsetof(buf_T,b_p_ar)
-    cleanup_b_p_fs: 10532,           // offsetof(buf_T,b_p_fs)
-    cleanup_b_p_ul: 10928,           // offsetof(buf_T,b_p_ul)
-    cleanup_b_p_lw: 10944,           // offsetof(buf_T,b_p_lw)
-    cleanup_b_p_bkc: 10120,          // offsetof(buf_T,b_p_bkc)
-    cleanup_b_p_menc: 10560,         // offsetof(buf_T,b_p_menc)
-    no_local_undo: -123456,          // NO_LOCAL_UNDOLEVEL
-    buffer_languages: 12056,         // offsetof(buf_T,b_s.b_langp)
-    buffer_user_commands: 7680,      // offsetof(buf_T,b_ucmds)
-    buffer_start_encoding: 11120,    // offsetof(buf_T,b_start_fenc)
-    buffer_channel: 10176,           // offsetof(buf_T,b_p_channel)
-    wipe_action: 4,                  // DOBUF_WIPE
-    buffer_modeline: 10576,          // offsetof(buf_T,b_p_ml)
+    buffer_vars: 11160,           // offsetof(buf_T,b_vars)
+    buffer_tick_value: 216,       // offsetof(buf_T,changedtick_di.di_tv)
+    cleanup_b_p_bt: 10152,        // offsetof(buf_T,b_p_bt)
+    cleanup_b_p_sua: 10664,       // offsetof(buf_T,b_p_sua)
+    cleanup_b_p_ar: 10848,        // offsetof(buf_T,b_p_ar)
+    no_local_undo: -123456,       // NO_LOCAL_UNDOLEVEL
+    buffer_start_encoding: 11120, // offsetof(buf_T,b_start_fenc)
     modeline_lines: (&raw const p_mls).cast(),
     readonly_mode: (&raw const readonlymode).cast(),
     text_host: (&raw const reovim_text_host).cast(),
     modeline_secure: (&raw mut secure).cast(),
     modeline_context: (&raw mut current_sctx).cast(),
-    context_id: 0,         // offsetof(sctx_T,sc_sid)
-    context_sequence: 4,   // offsetof(sctx_T,sc_seq)
-    context_line: 8,       // offsetof(sctx_T,sc_lnum)
-    modeline_sid: -1,      // SID_MODELINE
-    modeline_set_flags: 6, // OPT_MODELINE|OPT_LOCAL
-    node_other: 2,         // NODE_OTHER
-    node_writable: 1,      // NODE_WRITABLE
-    read_mtime: 344,       // offsetof(buf_T,b_mtime_read)
-    read_mtime_ns: 352,    // offsetof(buf_T,b_mtime_read_ns)
+    read_mtime: 344,    // offsetof(buf_T,b_mtime_read)
+    read_mtime_ns: 352, // offsetof(buf_T,b_mtime_read_ns)
     message_scroll: (&raw mut msg_scroll).cast(),
     message_silent: (&raw mut msg_silent).cast(),
     io_buffer: (&raw mut IObuff).cast(),
-    match_program: 0,       // offsetof(regmatch_T,regprog)
-    match_ignore_case: 172, // offsetof(regmatch_T,rm_ic)
     file_ignore_case: (&raw const p_fic).cast(),
-    getfile_alt: 2,       // GETF_ALT
-    getfile_switch: 4,    // GETF_SWITCH
-    getfile_setmark: 1,   // GETF_SETMARK
-    switchbuf_split: 4,   // kOptSwbFlagSplit
     switchbuf_vsplit: 16, // kOptSwbFlagVsplit
     switchbuf_newtab: 8,  // kOptSwbFlagNewtab
     apply_buffer_event: reovim_buffer_apply_event,
-    event_bufunload: 15,            // EVENT_BUFUNLOAD
-    event_bufwipeout: 18,           // EVENT_BUFWIPEOUT
-    read_error_flag: 64,            // BF_READERR
-    buffer_additional: 12488,       // offsetof(buf_T,additional_data)
-    buffer_prompt_text: 11176,      // offsetof(buf_T,b_prompt_text)
-    buffer_prompt_callback: 11184,  // offsetof(buf_T,b_prompt_callback)
-    buffer_prompt_interrupt: 11200, // offsetof(buf_T,b_prompt_interrupt)
-    buffer_last_cursor: 1464,       // offsetof(buf_T,b_last_cursor)
-    buffer_last_insert: 1504,       // offsetof(buf_T,b_last_insert)
-    buffer_last_change: 1544,       // offsetof(buf_T,b_last_change)
-    buffer_prompt_start: 11224,     // offsetof(buf_T,b_prompt_start)
-    buffer_named_marks: 384,        // offsetof(buf_T,b_namedm)
-    buffer_change_marks: 1584,      // offsetof(buf_T,b_changelist)
-    buffer_change_count: 5584,      // offsetof(buf_T,b_changelistlen)
-    buffer_infos_capacity: 296,     // offsetof(buf_T,b_wininfo.capacity)
-    fmark_size: 40,                 // sizeof(fmark_T)
-    fmark_additional: 32,           // offsetof(fmark_T,additional_data)
-    named_marks_count: 26,          // NMARKS
-    change_marks_bytes: 4000,       // sizeof(((buf_T *)0)->b_changelist)
+    buffer_additional: 12488,  // offsetof(buf_T,additional_data)
+    buffer_last_cursor: 1464,  // offsetof(buf_T,b_last_cursor)
+    buffer_change_marks: 1584, // offsetof(buf_T,b_changelist)
+    buffer_change_count: 5584, // offsetof(buf_T,b_changelistlen)
     pending_free_buffer: (&raw mut au_pending_free_buf).cast(),
-    dict_keep_threshold: 1073741823, // DO_NOT_FREE_CNT
-    keep_alt_flag: 256,              // CMOD_KEEPALT
     need_fileinfo: (&raw mut need_fileinfo).cast(),
-    argument_count: 0,           // offsetof(alist_T,al_ga.ga_len)
-    argument_invalid: 788,       // offsetof(win_T,w_arg_idx_invalid)
-    buffer_help: 11170,          // offsetof(buf_T,b_help)
-    buffer_filetype: 10416,      // offsetof(buf_T,b_p_ft)
-    buffer_did_filetype: 7742,   // offsetof(buf_T,b_did_filetype)
-    buffer_keymap_state: 7856,   // offsetof(buf_T,b_kmap_state)
-    window_topline_was_set: 368, // offsetof(win_T,w_topline_was_set)
-    syntax_spell_language: 1104, // offsetof(synblock_T,b_p_spl)
-    event_bufwinenter: 16,       // EVENT_BUFWINENTER
+    buffer_help: 11170,     // offsetof(buf_T,b_help)
+    buffer_filetype: 10416, // offsetof(buf_T,b_p_ft)
     current_time: reovim_buffer_current_time,
     keymap_init_flag: 1, // KEYMAP_INIT
     visual_reselect: (&raw mut VIsual_reselect).cast(),
-    delete_buffer_action: 3, // DOBUF_DEL
-    goto_buffer_action: 0,   // DOBUF_GOTO
     swap_action: (&raw mut swap_exists_action).cast(),
     swap_did_quit: (&raw mut swap_exists_did_quit).cast(),
-    swap_none: 0,    // SEA_NONE
-    swap_quit: 2,    // SEA_QUIT
-    swap_recover: 3, // SEA_RECOVER
-    swap_dialog: 1,  // SEA_DIALOG
+    swap_quit: 2, // SEA_QUIT
     message_puts: msg_puts,
-    current_listed_flags: 3, // BLN_CURBUF|BLN_LISTED
-    ex_command_id: 64,       // offsetof(exarg_T,cmdidx)
-    ex_command_name: 40,     // offsetof(exarg_T,cmd)
-    ex_command_force: 76,    // offsetof(exarg_T,forceit)
     skip_help_commands: (&raw const SKIP_HELP_COMMANDS).cast(),
-    split_buffer_action: 1,  // DOBUF_SPLIT
     force_buffer_flag: 1,    // DOBUF_FORCEIT
-    skip_help_flag: 4,       // DOBUF_SKIPHELP
     dummy_creation_flags: 4, // BLN_DUMMY
     buffer_interrupt: (&raw const got_int).cast(),
     buffer_report: (&raw const p_report).cast(),
-    buffer_current_start: 0,       // DOBUF_CURRENT
-    buffer_first_start: 1,         // DOBUF_FIRST
-    buffer_forward: 1,             // FORWARD
-    unload_buffer_action: 2,       // DOBUF_UNLOAD
     buffer_readonly: 10616,        // offsetof(buf_T,b_p_ro)
     buffer_modified_set: 7741,     // offsetof(buf_T,b_modified_was_set)
     buffer_last_tick: 248,         // offsetof(buf_T,b_last_changedtick)
     buffer_last_insert_tick: 256,  // offsetof(buf_T,b_last_changedtick_i)
-    buffer_last_popup_tick: 264,   // offsetof(buf_T,b_last_changedtick_pum)
-    memfile_dirty: 172,            // offsetof(memfile_T,mf_dirty)
-    buffer_neverloaded_flag: 4,    // BF_NEVERLOADED
     buffer_check_readonly_flag: 2, // BF_CHECK_RO
     memfile_dirty_yes: 1,          // MF_DIRTY_YES
     memfile_dirty_nosync: 2,       // MF_DIRTY_YES_NOSYNC
-    buffer_valid_topline: 128,     // VALID_TOPLINE
     buffer_read_nofile: 256,       // READ_NOFILE
-    buffer_read_new: 1,            // READ_NEW
-    buffer_read_fifo: 64,          // READ_FIFO
-    buffer_read_stdin: 4,          // READ_STDIN
-    buffer_read_nowinenter: 128,   // READ_NOWINENTER
     buffer_cpoptions: (&raw mut p_cpo).cast(),
     no_wait_return: (&raw mut no_wait_return).cast(),
-    lock_marks_flag: 2048,                   // CMOD_LOCKMARKS
-    buffer_new_flag: 16,                     // BF_NEW
-    buffer_write_mask: 88,                   // BF_WRITE_MASK
-    buffer_operation_start: 7704,            // offsetof(buf_T,b_op_start)
-    buffer_operation_end: 7728,              // offsetof(buf_T,b_op_end)
-    buffer_changed_flag: 208,                // offsetof(buf_T,b_changed)
-    event_fileappendcmd: 48,                 // EVENT_FILEAPPENDCMD
-    event_fileappendpre: 50,                 // EVENT_FILEAPPENDPRE
-    event_filterwritepre: 65,                // EVENT_FILTERWRITEPRE
-    event_bufwritecmd: 20,                   // EVENT_BUFWRITECMD
-    event_bufwritepre: 22,                   // EVENT_BUFWRITEPRE
-    event_filewritecmd: 59,                  // EVENT_FILEWRITECMD
-    event_filewritepre: 61,                  // EVENT_FILEWRITEPRE
-    event_fileappendpost: 49,                // EVENT_FILEAPPENDPOST
-    event_filterwritepost: 64,               // EVENT_FILTERWRITEPOST
-    event_bufwritepost: 21,                  // EVENT_BUFWRITEPOST
-    event_filewritepost: 60,                 // EVENT_FILEWRITEPOST
-    buffer_scope_variable: 11136,            // offsetof(buf_T,b_bufvar)
-    buffer_options_initialized: 7888,        // offsetof(buf_T,b_p_initialized)
-    buffer_undo_synced: 7780,                // offsetof(buf_T,b_u_synced)
-    buffer_keywords: 11264,                  // offsetof(buf_T,b_s.b_keywtab)
-    buffer_keywords_ignore_case: 11560,      // offsetof(buf_T,b_s.b_keywtab_ic)
-    buffer_prompt_append: 11216,             // offsetof(buf_T,b_prompt_append_new_line)
-    buffer_update_channels_items: 12672,     // offsetof(buf_T,update_channels.items)
-    buffer_update_channels_size: 12656,      // offsetof(buf_T,update_channels.size)
-    buffer_update_channels_capacity: 12664,  // offsetof(buf_T,update_channels.capacity)
-    buffer_update_callbacks_items: 12696,    // offsetof(buf_T,update_callbacks.items)
-    buffer_update_callbacks_size: 12680,     // offsetof(buf_T,update_callbacks.size)
-    buffer_update_callbacks_capacity: 12688, // offsetof(buf_T,update_callbacks.capacity)
-    buffer_object_size: 12752,               // sizeof(buf_T)
-    new_buffer_flag: 8,                      // BLN_NEW
-    dummy_buffer_creation_flag: 4,           // BLN_DUMMY
-    current_buffer_creation_flag: 1,         // BLN_CURBUF
-    listed_buffer_creation_flag: 2,          // BLN_LISTED
-    no_options_creation_flag: 16,            // BLN_NOOPT
-    no_window_creation_flag: 128,            // BLN_NOCURWIN
-    copy_options_enter_flag: 1,              // BCO_ENTER
-    copy_options_always_flag: 2,             // BCO_ALWAYS
-    event_bufnew: 9,                         // EVENT_BUFNEW
-    callback_none_kind: 0,                   // kCallbackNone
-    event_bufwinleave: 17,                   // EVENT_BUFWINLEAVE
-    event_bufhidden: 6,                      // EVENT_BUFHIDDEN
+    lock_marks_flag: 2048,            // CMOD_LOCKMARKS
+    buffer_new_flag: 16,              // BF_NEW
+    buffer_operation_start: 7704,     // offsetof(buf_T,b_op_start)
+    buffer_operation_end: 7728,       // offsetof(buf_T,b_op_end)
+    buffer_changed_flag: 208,         // offsetof(buf_T,b_changed)
+    buffer_options_initialized: 7888, // offsetof(buf_T,b_p_initialized)
+    dummy_buffer_creation_flag: 4,    // BLN_DUMMY
     marks_host: (&raw const reovim_mark_host).cast(),
     title_enabled: (&raw const p_title).cast(),
     icon_enabled: (&raw const p_icon).cast(),
@@ -1822,62 +1458,27 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     title_format: (&raw mut p_titlestring).cast(),
     icon_format: (&raw mut p_iconstring).cast(),
     statusline_syntax: (&raw const stl_syntax).cast(),
-    statusline_in_title: 2, // STL_IN_TITLE
-    statusline_in_icon: 1,  // STL_IN_ICON
     need_title: (&raw mut need_maketitle).cast(),
     last_title_value: reovim_buffer_last_title_value,
-    ex_address_count: 80,      // offsetof(exarg_T,addr_count)
-    ex_last_line: 88,          // offsetof(exarg_T,line2)
-    unhide_command: 496,       // CMD_unhide
-    split_unhide_command: 438, // CMD_sunhide
     buffer_no_enter: (&raw mut autocmd_no_enter).cast(),
     buffer_no_leave: (&raw mut autocmd_no_leave).cast(),
-    jump_clean_flag: 4,         // kOptJopFlagClean
-    buffer_notedited_flag: 8,   // BF_NOTEDITED
     window_virtual_column: 596, // offsetof(win_T,w_virtcol)
     message_wait_return: (&raw const need_wait_return).cast(),
-    ex_argument: 0,           // offsetof(exarg_T,arg)
     buffer_modifiable: 10584, // offsetof(buf_T,b_p_ma)
     list_name_buffer: (&raw mut NameBuff).cast(),
-    list_name_capacity: 4096, // MAXPATHL
     message_column: (&raw const msg_col).cast(),
     terminal_running: reovim_buffer_terminal_running,
-    buffer_last_start: 2,     // DOBUF_LAST
-    buffer_modified_start: 3, // DOBUF_MOD
     autocommand_new_buffer: (&raw mut au_new_curbuf).cast(),
-    extended_mark_size: 48,       // sizeof(xfmark_T)
-    extended_mark_number: 12,     // offsetof(xfmark_T,fmark.fnum)
-    completion_diff_filter: 8192, // BUF_DIFF_FILTER
-    completion_home_replace: 2,   // WILD_HOME_REPLACE
-    completion_last_used: 4096,   // WILD_BUFLASTUSED
     completion_ignore_case: (&raw const p_wic).cast(),
-    completion_fuzzy_none: -2147483648, // FUZZY_SCORE_NONE
-    backupcopy_yes: 1,                  // kOptBkcFlagYes
-    backupcopy_auto: 2,                 // kOptBkcFlagAuto
-    backupcopy_break_symlink: 8,        // kOptBkcFlagBreaksymlink
-    backupcopy_break_hardlink: 16,      // kOptBkcFlagBreakhardlink
     backup_extension: (&raw mut p_bex).cast(),
     backup_directories: (&raw mut p_bdir).cast(),
     keep_backup: (&raw const p_bk).cast(),
     has_file_xattr: HAS_FILE_XATTR,
     backup_probe_open_flags: BACKUP_PROBE_OPEN_FLAGS,
-    file_info_uid: 24,                // offsetof(FileInfo,stat.st_uid)
-    file_info_gid: 32,                // offsetof(FileInfo,stat.st_gid)
-    file_info_mode: 8,                // offsetof(FileInfo,stat.st_mode)
-    file_info_access_seconds: 96,     // offsetof(FileInfo,stat.st_atim.tv_sec)
-    file_info_modified_seconds: 112,  // offsetof(FileInfo,stat.st_mtim.tv_sec)
-    write_ex_force_encoding: 148,     // offsetof(exarg_T,force_enc)
-    write_ex_force_binary: 132,       // offsetof(exarg_T,force_bin)
-    buffer_undofile: 10936,           // offsetof(buf_T,b_p_udf)
-    buffer_modified_seconds: 328,     // offsetof(buf_T,b_mtime)
+    file_info_modified_seconds: 112, // offsetof(FileInfo,stat.st_mtim.tv_sec)
+    buffer_undofile: 10936,          // offsetof(buf_T,b_p_udf)
+    buffer_modified_seconds: 328,    // offsetof(buf_T,b_mtime)
     buffer_modified_nanoseconds: 336, // offsetof(buf_T,b_mtime_ns)
-    write_buffer_size: 8192,          // WRITEBUFSIZE
-    write_force_binary: 1,            // FORCE_BIN
-    write_iconv_multiplier: 8,        // ICONV_MULT
-    write_eol_unix: 0,                // EOL_UNIX
-    write_eol_dos: 1,                 // EOL_DOS
-    write_eol_mac: 2,                 // EOL_MAC
-    write_open_base: 1,               // O_WRONLY
     write_open_append: O_APPEND,
     write_open_create: O_CREAT,
     write_open_truncate: O_TRUNC,
@@ -1889,7 +1490,4 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     write_backup_skip: (&raw mut p_bsk).cast(),
     write_charconvert: (&raw mut p_ccv).cast(),
     write_fsync_enabled: (&raw const p_fs).cast(),
-    shortmess_overwrite_flag: 111,    // SHM_OVER
-    shortmess_write_flag: 87,         // SHM_WRITE
-    shortmess_abbreviation_flag: 119, // SHM_WRI
 });

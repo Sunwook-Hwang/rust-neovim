@@ -51,11 +51,11 @@ unsafe fn skipwhite(value: *const u8) -> *const u8 {
 
 export!(reovim_cmdline_fuzzy_completion_supported, (xp:*const c_void) -> bool, h, {
     let current = load::<i32>(xp.cast_mut(),h.expand_context);
-    let blocked = core::slice::from_raw_parts(h.fuzzy_blocked_contexts,h.fuzzy_blocked_count);
-    !blocked.contains(&current) && *h.wildoption_flags & h.wildoption_fuzzy != 0
+    let blocked = core::slice::from_raw_parts(h.fuzzy_blocked_contexts,crate::options::FUZZY_BLOCKED_COUNT);
+    !blocked.contains(&current) && *h.wildoption_flags & crate::options::WILDOPTION_FUZZY != 0
 });
 export!(reovim_cmdline_fuzzy_complete, (text:*const u8) -> bool, h, {
-    *h.wildoption_flags & h.wildoption_fuzzy != 0 && *text != 0
+    *h.wildoption_flags & crate::options::WILDOPTION_FUZZY != 0 && *text != 0
 });
 export!(reovim_sort_func_compare, (left:*const c_void,right:*const c_void) -> i32, _h, {
     let left_byte = **left.cast::<*const u8>();
@@ -69,7 +69,7 @@ export!(reovim_skip_wildmenu_char, (xp:*mut c_void,text:*const u8) -> i32, h, {
     let menu = current == context(h,2) || current == context(h,3);
     if (crate::options::retired::rem_backslash(text) && current != context(h,0) && current != context(h,1))
         || (menu && (*text == b'\t' || (*text == b'\\' && *text.add(1) != 0))) {
-        if load::<bool>(xp,h.expand_shell) && crate::options::retired::csh_like_shell() != 0
+        if load::<bool>(xp,crate::options::EXPAND_SHELL) && crate::options::retired::csh_like_shell() != 0
             && *text.add(1) == b'\\' && *text.add(2) == b'!' { return 2; }
         return 1;
     }
@@ -307,7 +307,7 @@ export!(reovim_wildescape, (xp:*mut c_void,text:*const u8,count:i32,files:*mut *
         let kind = if current == context(h,18) { 2 } else { 0 };
         for index in 0..count as usize {
             let file = files.add(index);
-            let backslash = load::<i32>(xp,h.expand_backslash);
+            let backslash = load::<i32>(xp,crate::options::EXPAND_BACKSLASH);
             if backslash & 2 != 0 {
                 let characters = if backslash & 4 != 0 { c" ," } else { c" " };
                 let escaped = escape_text(h,*file,characters.as_ptr().cast());
@@ -318,14 +318,14 @@ export!(reovim_wildescape, (xp:*mut c_void,text:*const u8,count:i32,files:*mut *
                 ((*(*h.windows).values).free)((*file).cast());
                 *file = escaped;
             }
-            let escaped = reovim_vim_strsave_fnameescape(*file,if load::<bool>(xp,h.expand_shell) { 1 } else { kind },h);
+            let escaped = reovim_vim_strsave_fnameescape(*file,if load::<bool>(xp,crate::options::EXPAND_SHELL) { 1 } else { kind },h);
             ((*(*h.windows).values).free)((*file).cast());
             *file = escaped;
             if *text == b'\\' && *text.add(1) == b'~' && **file == b'~' {
                 reovim_escape_fname(file,h);
             }
         }
-        *field::<i32>(xp,h.expand_backslash) = 0;
+        *field::<i32>(xp,crate::options::EXPAND_BACKSLASH) = 0;
         if **files == b'+' { reovim_escape_fname(files,h); }
     } else if current == context(h,21) {
         for index in 0..count as usize {
@@ -341,18 +341,18 @@ export!(reovim_ExpandEscape, (xp:*mut c_void,text:*mut u8,count:i32,files:*mut *
     if options & 0x80 != 0 { reovim_wildescape(xp,text,count,files,h); }
 });
 export!(reovim_ExpandCleanup, (xp:*mut c_void) -> (), h, {
-    let count = load::<i32>(xp,h.expand_file_count);
+    let count = load::<i32>(xp,crate::options::EXPAND_FILE_COUNT);
     if count >= 0 {
-        crate::paths::retired::entry_free_wild(count,load(xp,h.expand_files));
-        *field::<i32>(xp,h.expand_file_count) = -1;
+        crate::paths::retired::entry_free_wild(count,load(xp,crate::options::EXPAND_FILES));
+        *field::<i32>(xp,crate::options::EXPAND_FILE_COUNT) = -1;
     }
-    let original = field::<*mut u8>(xp,h.expand_original);
+    let original = field::<*mut u8>(xp,crate::options::EXPAND_ORIGINAL);
     ((*(*h.windows).values).free)((*original).cast());
     *original = ptr::null_mut();
 });
 export!(reovim_find_longest_match, (xp:*mut c_void,options:i32) -> *mut u8, h, {
-    let files = load::<*mut *mut u8>(xp,h.expand_files);
-    let count = load::<i32>(xp,h.expand_file_count);
+    let files = load::<*mut *mut u8>(xp,crate::options::EXPAND_FILES);
+    let count = load::<i32>(xp,crate::options::EXPAND_FILE_COUNT);
     if count == 1 { return copy_text(h,*files); }
     let current = load::<i32>(xp,h.expand_context);
     let ignore_case = *h.file_ignore_case != 0 && [6,4,5,18].iter().any(|&index| current == context(h,index));
@@ -439,7 +439,7 @@ internal!(reovim_text_or_buf_locked, () -> bool, h, {
     else { reovim_curbuf_locked(h) }
 });
 internal!(reovim_get_ccline_ptr, () -> *mut c_void, h, {
-    if *h.state & h.command_mode == 0 { return ptr::null_mut(); }
+    if *h.state & crate::options::COMMAND_MODE == 0 { return ptr::null_mut(); }
     let line = crate::completion::ex_getln_retired::c_reovim_cmdline_current();
     if !command_load::<*mut u8>(h,line,0).is_null() { return line; }
     let previous = command_load::<*mut c_void>(h,line,19);
@@ -496,7 +496,7 @@ internal!(reovim_realloc_cmdbuff, (length:i32) -> (), h, {
     if !expansion.is_null() {
         let pattern = load::<*mut u8>(expansion,h.expand_pattern);
         let current = load::<i32>(expansion,h.expand_context);
-        if !pattern.is_null() && current != context(h,9) && current != h.expand_unsuccessful {
+        if !pattern.is_null() && current != context(h,9) && current != crate::options::EXPAND_UNSUCCESSFUL {
             // Native completion can also use patterns outside cmdbuff; preserve integer address subtraction.
             let offset = (pattern.addr().wrapping_sub(old.addr()) as isize) as i32;
             if offset >= 0 && offset <= used { *field::<*mut u8>(expansion,h.expand_pattern) = text.add(offset as usize); }
@@ -588,7 +588,7 @@ internal!(reovim_draw_cmdline, (start:i32,length:i32) -> (), h, {
             index += h.cluster_length(text);
         }
     } else {
-        let colors = field::<CommandColors>(line,h.cmdline_color_vector);
+        let colors = field::<CommandColors>(line,crate::options::CMDLINE_COLOR_VECTOR);
         if (*colors).size > 0 {
             let mut index = 0;
             while index < (*colors).size {
@@ -696,7 +696,7 @@ unsafe fn completion_context_for_line(h: &OptionHost, line: *mut c_void) -> (*mu
     unsafe {
         let xp = command_load::<*mut c_void>(h, line, 10);
         if xp.is_null() {
-            return (xp, h.expand_unsuccessful);
+            return (xp, crate::options::EXPAND_UNSUCCESSFUL);
         }
         let mut current = load::<i32>(xp, h.expand_context);
         if current == context(h, 9) {
@@ -712,7 +712,7 @@ internal!(reovim_get_cmdline_completion_pattern, () -> *mut u8, h, {
     let line = reovim_get_ccline_ptr(h);
     if line.is_null() { return ptr::null_mut(); }
     let (xp,current) = completion_context_for_line(h,line);
-    if current == h.expand_unsuccessful { return ptr::null_mut(); }
+    if current == crate::options::EXPAND_UNSUCCESSFUL { return ptr::null_mut(); }
     let pattern = load::<*mut u8>(xp,h.expand_pattern);
     if pattern.is_null() { return ptr::null_mut(); }
     let value = bytes(pattern);
@@ -725,8 +725,8 @@ internal!(reovim_get_cmdline_completion, () -> *mut u8, h, {
     let line = reovim_get_ccline_ptr(h);
     if line.is_null() { return ptr::null_mut(); }
     let (xp,current) = completion_context_for_line(h,line);
-    if current == h.expand_unsuccessful { return ptr::null_mut(); }
-    crate::completion::user_context::usercmd_retired::cmdcomplete_type_to_str(current,load(xp,h.expand_argument))
+    if current == crate::options::EXPAND_UNSUCCESSFUL { return ptr::null_mut(); }
+    crate::completion::user_context::usercmd_retired::cmdcomplete_type_to_str(current,load(xp,crate::options::EXPAND_ARGUMENT))
 });
 internal!(reovim_cmdline_paste_str, (text:*const u8,literally:bool) -> (), h, {
     let mut text=text;
@@ -751,8 +751,8 @@ unsafe fn option_hidden(h: &OptionHost, index: i32) -> bool {
             return false;
         }
         let option = crate::options::retired::get_option(index);
-        let default = field::<crate::options::OptionValue>(option, h.option_default);
-        load::<bool>(option, h.option_immutable)
+        let default = field::<crate::options::OptionValue>(option, crate::options::OPTION_DEFAULT);
+        load::<bool>(option, crate::options::OPTION_IMMUTABLE)
             && load::<*mut c_void>(option, h.option_var)
                 == ptr::addr_of_mut!((*default).data).cast()
     }
@@ -779,11 +779,11 @@ export!(reovim_set_context_in_set_cmd, (xp:*mut c_void,argument:*mut u8,option_f
     }
     if has_prefix(text, b"no") {
         *field::<i32>(xp,h.expand_context) = context(h,23);
-        *field::<i32>(xp,h.expand_prefix) = 1;
+        *field::<i32>(xp,crate::options::EXPAND_PREFIX) = 1;
         text = text.add(2);
     } else if has_prefix(text, b"inv") {
         *field::<i32>(xp,h.expand_context) = context(h,23);
-        *field::<i32>(xp,h.expand_prefix) = 2;
+        *field::<i32>(xp,crate::options::EXPAND_PREFIX) = 2;
         text = text.add(3);
     }
     *field::<*mut u8>(xp,h.expand_pattern) = text;
@@ -820,8 +820,8 @@ export!(reovim_set_context_in_set_cmd, (xp:*mut c_void,argument:*mut u8,option_f
         index = crate::options::retired::find_option_len(argument,text.offset_from(argument) as usize);
         if index == -1 || option_hidden(h,index) { *field::<i32>(xp,h.expand_context) = context(h,9); return; }
         let option = crate::options::retired::get_option(index);
-        flags = load::<u32>(option,h.option_flags);
-        if load::<i32>(option,h.option_type) == 0 { *field::<i32>(xp,h.expand_context) = context(h,9); return; }
+        flags = load::<u32>(option,crate::options::OPTION_FLAGS);
+        if load::<i32>(option,crate::options::OPTION_TYPE) == 0 { *field::<i32>(xp,h.expand_context) = context(h,9); return; }
         terminal = false;
     }
     *state.append = false;
@@ -833,12 +833,12 @@ export!(reovim_set_context_in_set_cmd, (xp:*mut c_void,argument:*mut u8,option_f
         next = b'=';
     }
     if !matches!(next,b'=' | b':') || load::<i32>(xp,h.expand_context) == context(h,23) {
-        *field::<i32>(xp,h.expand_context) = h.expand_unsuccessful;
+        *field::<i32>(xp,h.expand_context) = crate::options::EXPAND_UNSUCCESSFUL;
         return;
     }
     *state.index = if terminal { -1 } else { index };
     *field::<*mut u8>(xp,h.expand_pattern) = text.add(1);
-    *state.start_column = text.add(1).offset_from(load::<*mut u8>(xp,h.expand_line)) as i32;
+    *state.start_column = text.add(1).offset_from(load::<*mut u8>(xp,crate::options::EXPAND_LINE)) as i32;
     let option = crate::options::retired::get_option(index);
     let variable = load::<*const c_void>(option,h.option_var);
     let special = core::slice::from_raw_parts(h.option_completion_variables,12);
@@ -846,18 +846,18 @@ export!(reovim_set_context_in_set_cmd, (xp:*mut c_void,argument:*mut u8,option_f
         if variable == special[variable_index] { *field::<i32>(xp,h.expand_context) = context(h,context_index); return; }
     }
     if subtract { *field::<i32>(xp,h.expand_context) = context(h,27); return; }
-    if *state.index != -1 && !load::<*mut c_void>(crate::options::retired::get_option(*state.index),h.option_expand_callback).is_null() {
+    if *state.index != -1 && !load::<*mut c_void>(crate::options::retired::get_option(*state.index),crate::options::OPTION_EXPAND_CALLBACK).is_null() {
         *field::<i32>(xp,h.expand_context) = context(h,28);
     } else if *load::<*mut u8>(xp,h.expand_pattern) == 0 {
         *field::<i32>(xp,h.expand_context) = context(h,29);
         return;
     } else { *field::<i32>(xp,h.expand_context) = context(h,9); }
-    if terminal || load::<i32>(option,h.option_type) == 1 { return; }
+    if terminal || load::<i32>(option,crate::options::OPTION_TYPE) == 1 { return; }
     if flags & 1 != 0 {
         let directory = special[3..10].contains(&variable);
         *field::<i32>(xp,h.expand_context) = context(h,if directory { 6 } else { 4 });
-        *field::<i32>(xp,h.expand_backslash) = if variable == special[5] || variable == special[8] || (!directory && variable == special[10]) { 2 } else { 1 };
-        if flags & (1<<10) != 0 { *field::<i32>(xp,h.expand_backslash) |= 4; }
+        *field::<i32>(xp,crate::options::EXPAND_BACKSLASH) = if variable == special[5] || variable == special[8] || (!directory && variable == special[10]) { 2 } else { 1 };
+        if flags & (1<<10) != 0 { *field::<i32>(xp,crate::options::EXPAND_BACKSLASH) |= 4; }
     }
     if flags & (1 | (1<<10) | (1<<25)) != 0 {
         text = end.sub(1);
@@ -866,7 +866,7 @@ export!(reovim_set_context_in_set_cmd, (xp:*mut c_void,argument:*mut u8,option_f
                 let mut before = text;
                 while before > load::<*mut u8>(xp,h.expand_pattern) && *before.sub(1) == b'\\' { before = before.sub(1); }
                 let slashes = text.offset_from(before);
-                if (*text == b' ' && load::<i32>(xp,h.expand_backslash) & 2 != 0 && slashes < 3)
+                if (*text == b' ' && load::<i32>(xp,crate::options::EXPAND_BACKSLASH) & 2 != 0 && slashes < 3)
                     || (*text == b',' && flags & (1<<10) != 0 && slashes < 2)
                     || (*text == b':' && flags & (1<<25) != 0) {
                     *field::<*mut u8>(xp,h.expand_pattern) = text.add(1);
@@ -880,7 +880,7 @@ export!(reovim_set_context_in_set_cmd, (xp:*mut c_void,argument:*mut u8,option_f
     if variable == special[11] {
         let pattern = load::<*mut u8>(xp,h.expand_pattern);
         if has_prefix(pattern, b"file:") { *field::<*mut u8>(xp,h.expand_pattern) = pattern.add(5); }
-        else if !load::<*mut c_void>(crate::options::retired::get_option(*state.index),h.option_expand_callback).is_null() {
+        else if !load::<*mut c_void>(crate::options::retired::get_option(*state.index),crate::options::OPTION_EXPAND_CALLBACK).is_null() {
             *field::<i32>(xp,h.expand_context) = context(h,28);
         }
     }
@@ -929,15 +929,15 @@ export!(reovim_ExpandSettings, (xp:*mut c_void,expression:*mut crate::regex::Mat
             && reovim_match_str(c"all".as_ptr().cast_mut().cast(),expression,*matches,copied,pass==0,fuzzy,pattern,fuzzy_matches,h) {
             if pass == 0 { normal += 1; } else { copied += 1; }
         }
-        for index in 0..h.option_count as i32 {
+        for index in 0..crate::options::OPTION_COUNT as i32 {
             let option = crate::options::retired::get_option(index);
-            let text = load::<*mut u8>(option,h.option_name);
+            let text = load::<*mut u8>(option,crate::options::OPTION_NAME);
             if option_hidden(h,index) { continue; }
-            if load::<i32>(xp,h.expand_context) == context(h,23) && load::<i32>(option,h.option_type) != 0 { continue; }
+            if load::<i32>(xp,h.expand_context) == context(h,23) && load::<i32>(option,crate::options::OPTION_TYPE) != 0 { continue; }
             let matched = reovim_match_str(text,expression,*matches,copied,pass==0,fuzzy,pattern,fuzzy_matches,h);
             if matched { if pass == 0 { normal += 1; } else { copied += 1; } }
             else {
-                let short = load::<*mut u8>(option,h.option_shortname);
+                let short = load::<*mut u8>(option,crate::options::OPTION_SHORTNAME);
                 if !fuzzy && !short.is_null() && crate::regex::reovim_vim_regexec_string(expression,short,0,false,h.regex) {
                     if pass == 0 { normal += 1; }
                     else { *(*matches).add(copied as usize) = copy_text(h,text); copied += 1; }
@@ -1062,9 +1062,9 @@ export!(reovim_cmdline_pum_remove, (defer:bool) -> (), h, {
     *state.size = 0;
 });
 export!(reovim_get_next_or_prev_match, (mode:i32,xp:*mut c_void) -> *mut u8, h, {
-    let count = load::<i32>(xp,h.expand_file_count);
+    let count = load::<i32>(xp,crate::options::EXPAND_FILE_COUNT);
     if count <= 0 { return ptr::null_mut(); }
-    let mut index = load::<i32>(xp,h.expand_selected);
+    let mut index = load::<i32>(xp,crate::options::EXPAND_SELECTED);
     let state = &*crate::completion::retired::reovim_completion_runtime();
     match mode {
         5 => { if index == -1 { index = count; } index -= 1; },
@@ -1081,7 +1081,7 @@ export!(reovim_get_next_or_prev_match, (mode:i32,xp:*mut c_void) -> *mut u8, h, 
         _ => { debug_assert!(*state.want_active); index = *state.want_item; },
     }
     if index < 0 || index >= count {
-        index = if !load::<*mut u8>(xp,h.expand_original).is_null() { -1 }
+        index = if !load::<*mut u8>(xp,crate::options::EXPAND_ORIGINAL).is_null() { -1 }
             else if index < 0 { count-1 } else { 0 };
     }
     if *h.wildmenu_enabled != 0 {
@@ -1089,41 +1089,41 @@ export!(reovim_get_next_or_prev_match, (mode:i32,xp:*mut c_void) -> *mut u8, h, 
             *state.selected = index;
             reovim_cmdline_pum_display(false,h);
         } else if h.completion_use_popup(true) {
-            reovim_cmdline_pum_create(crate::completion::ex_getln_retired::c_reovim_cmdline_current(),xp,load(xp,h.expand_files),load(xp,h.expand_file_count),*state.show_tail,false,h);
+            reovim_cmdline_pum_create(crate::completion::ex_getln_retired::c_reovim_cmdline_current(),xp,load(xp,crate::options::EXPAND_FILES),load(xp,crate::options::EXPAND_FILE_COUNT),*state.show_tail,false,h);
             *state.selected = index;
             h.popup_clear();
             reovim_cmdline_pum_display(true,h);
         } else {
-            reovim_redraw_wildmenu(xp,load(xp,h.expand_file_count),load(xp,h.expand_files),index,*state.show_tail,h);
+            reovim_redraw_wildmenu(xp,load(xp,crate::options::EXPAND_FILE_COUNT),load(xp,crate::options::EXPAND_FILES),index,*state.show_tail,h);
         }
     }
-    *field::<i32>(xp,h.expand_selected) = index;
-    let text = if index == -1 { load(xp,h.expand_original) }
-        else { *load::<*mut *mut u8>(xp,h.expand_files).add(index as usize) };
+    *field::<i32>(xp,crate::options::EXPAND_SELECTED) = index;
+    let text = if index == -1 { load(xp,crate::options::EXPAND_ORIGINAL) }
+        else { *load::<*mut *mut u8>(xp,crate::options::EXPAND_FILES).add(index as usize) };
     copy_text(h,text)
 });
 export!(reovim_ExpandOne_start, (mode:i32,xp:*mut c_void,pattern:*mut u8,options:i32) -> *mut u8, h, {
-    let status = reovim_ExpandFromContext(xp,pattern,field(xp,h.expand_files),field(xp,h.expand_file_count),options,h);
+    let status = reovim_ExpandFromContext(xp,pattern,field(xp,crate::options::EXPAND_FILES),field(xp,crate::options::EXPAND_FILE_COUNT),options,h);
     if status == 0 { return ptr::null_mut(); }
-    let count = load::<i32>(xp,h.expand_file_count);
+    let count = load::<i32>(xp,crate::options::EXPAND_FILE_COUNT);
     if count == 0 {
         if options & 0x40 == 0 { crate::options::retired::completion_no_match(pattern); }
     } else {
-        reovim_ExpandEscape(xp,pattern,count,load(xp,h.expand_files),options,h);
+        reovim_ExpandEscape(xp,pattern,count,load(xp,crate::options::EXPAND_FILES),options,h);
         if !matches!(mode,6..=8) {
-            let mut non_suffix = if load::<i32>(xp,h.expand_file_count) != 0 { load::<i32>(xp,h.expand_file_count) } else { 1 };
+            let mut non_suffix = if load::<i32>(xp,crate::options::EXPAND_FILE_COUNT) != 0 { load::<i32>(xp,crate::options::EXPAND_FILE_COUNT) } else { 1 };
             let current = load::<i32>(xp,h.expand_context);
-            if (current == context(h,4) || current == context(h,6)) && load::<i32>(xp,h.expand_file_count) > 1 {
+            if (current == context(h,4) || current == context(h,6)) && load::<i32>(xp,crate::options::EXPAND_FILE_COUNT) > 1 {
                 non_suffix = 0;
                 for index in 0..2 {
-                    if crate::paths::retired::entry_match_suffix(*load::<*mut *mut u8>(xp,h.expand_files).add(index)) { non_suffix += 1; }
+                    if crate::paths::retired::entry_match_suffix(*load::<*mut *mut u8>(xp,crate::options::EXPAND_FILES).add(index)) { non_suffix += 1; }
                 }
             }
             if non_suffix != 1 {
                 if options & 0x40 == 0 { crate::options::retired::error_message(h.completion_too_many); }
                 else if options & 8 == 0 { h.completion_beep_flush(); }
             }
-            if !(non_suffix != 1 && mode == 2) { return copy_text(h,*load::<*mut *mut u8>(xp,h.expand_files)); }
+            if !(non_suffix != 1 && mode == 2) { return copy_text(h,*load::<*mut *mut u8>(xp,crate::options::EXPAND_FILES)); }
         }
     }
     ptr::null_mut()
@@ -1133,37 +1133,37 @@ export!(reovim_ExpandOne, (xp:*mut c_void,pattern:*mut u8,original:*mut u8,optio
     let mut result = ptr::null_mut();
     let mut original_saved = false;
     if mode == 9 {
-        let text = load::<*mut u8>(xp,h.expand_original);
+        let text = load::<*mut u8>(xp,crate::options::EXPAND_ORIGINAL);
         result = copy_text(h,if text.is_null() { c"".as_ptr().cast() } else { text });
     } else if mode == 10 {
-        let index = load::<i32>(xp,h.expand_selected);
+        let index = load::<i32>(xp,crate::options::EXPAND_SELECTED);
         let text = if index == -1 {
-            let original = load::<*mut u8>(xp,h.expand_original);
+            let original = load::<*mut u8>(xp,crate::options::EXPAND_ORIGINAL);
             if original.is_null() { c"".as_ptr().cast() } else { original.cast_const() }
-        } else { (*load::<*mut *mut u8>(xp,h.expand_files).add(index as usize)).cast_const() };
+        } else { (*load::<*mut *mut u8>(xp,crate::options::EXPAND_FILES).add(index as usize)).cast_const() };
         result = copy_text(h,text);
     }
-    if load::<i32>(xp,h.expand_file_count) != -1 && !matches!(mode,6 | 7) {
+    if load::<i32>(xp,crate::options::EXPAND_FILE_COUNT) != -1 && !matches!(mode,6 | 7) {
         reovim_ExpandCleanup(xp,h);
         if !(*(*crate::completion::retired::reovim_completion_runtime()).matches).is_null() { reovim_cmdline_pum_remove(false,h); }
     }
-    *field::<i32>(xp,h.expand_selected) = if options & 0x4000 != 0 { -1 } else { 0 };
+    *field::<i32>(xp,crate::options::EXPAND_SELECTED) = if options & 0x4000 != 0 { -1 } else { 0 };
     if mode == 1 { return ptr::null_mut(); }
-    if load::<i32>(xp,h.expand_file_count) == -1 && !matches!(mode,10 | 9) {
-        let slot = field::<*mut u8>(xp,h.expand_original);
+    if load::<i32>(xp,crate::options::EXPAND_FILE_COUNT) == -1 && !matches!(mode,10 | 9) {
+        let slot = field::<*mut u8>(xp,crate::options::EXPAND_ORIGINAL);
         ((*(*h.windows).values).free)((*slot).cast());
         *slot = original;
         original_saved = true;
         result = reovim_ExpandOne_start(mode,xp,pattern,options,h);
     }
-    if mode == 7 && load::<i32>(xp,h.expand_file_count) > 0 {
+    if mode == 7 && load::<i32>(xp,crate::options::EXPAND_FILE_COUNT) > 0 {
         result = reovim_find_longest_match(xp,options,h);
-        *field::<i32>(xp,h.expand_selected) = -1;
+        *field::<i32>(xp,crate::options::EXPAND_SELECTED) = -1;
     }
-    if mode == 6 && load::<i32>(xp,h.expand_file_count) > 0 && !*(*h.windows).buffer_interrupt {
-        let count = load::<i32>(xp,h.expand_file_count) as usize;
-        let files = load::<*mut *mut u8>(xp,h.expand_files);
-        let prefix = match load::<i32>(xp,h.expand_prefix) { 1 => b"no".as_slice(),2 => b"inv".as_slice(),_ => b"".as_slice() };
+    if mode == 6 && load::<i32>(xp,crate::options::EXPAND_FILE_COUNT) > 0 && !*(*h.windows).buffer_interrupt {
+        let count = load::<i32>(xp,crate::options::EXPAND_FILE_COUNT) as usize;
+        let files = load::<*mut *mut u8>(xp,crate::options::EXPAND_FILES);
+        let prefix = match load::<i32>(xp,crate::options::EXPAND_PREFIX) { 1 => b"no".as_slice(),2 => b"inv".as_slice(),_ => b"".as_slice() };
         let mut size = prefix.len()*(count-1)+1;
         for index in 0..count { size += bytes(*files.add(index)).len()+1; }
         result = crate::options::retired::xmalloc(size);
@@ -1192,7 +1192,7 @@ export!(reovim_set_cmd_context, (xp:*mut c_void,text:*mut u8,length:i32,column:i
     } else if use_line != 0 && command_load::<i32>(h,line,13) != 0 {
         *field::<i32>(xp,h.expand_context) = command_load(h,line,11);
         *field::<*mut u8>(xp,h.expand_pattern) = command_load(h,line,0);
-        *field::<*mut u8>(xp,h.expand_argument) = command_load(h,line,12);
+        *field::<*mut u8>(xp,crate::options::EXPAND_ARGUMENT) = command_load(h,line,12);
         if load::<i32>(xp,h.expand_context) == context(h,31) {
             let mut current = load::<i32>(xp,h.expand_context);
             reovim_set_context_for_wildcard_arg(ptr::null_mut(),load(xp,h.expand_pattern),false,xp,&mut current,h);
@@ -1201,8 +1201,8 @@ export!(reovim_set_cmd_context, (xp:*mut c_void,text:*mut u8,length:i32,column:i
         let mut next = text.cast_const();
         while !next.is_null() { next = reovim_set_one_cmd_context(xp,next,h); }
     }
-    *field::<*mut u8>(xp,h.expand_line) = text;
-    *field::<i32>(xp,h.expand_column) = column;
+    *field::<*mut u8>(xp,crate::options::EXPAND_LINE) = text;
+    *field::<i32>(xp,crate::options::EXPAND_COLUMN) = column;
     *text.add(column as usize) = old;
 });
 export!(reovim_set_expand_context, (xp:*mut c_void) -> (), h, {
@@ -1211,9 +1211,9 @@ export!(reovim_set_expand_context, (xp:*mut c_void) -> (), h, {
     let state = &*crate::completion::retired::reovim_completion_runtime();
     if matches!(character,47 | 63) && *state.may_expand {
         *field::<i32>(xp,h.expand_context) = context(h,1);
-        *field::<i32>(xp,h.expand_search_direction) = if character == 47 { 1 } else { -1 };
+        *field::<i32>(xp,crate::options::EXPAND_SEARCH_DIRECTION) = if character == 47 { 1 } else { -1 };
         *field::<*mut u8>(xp,h.expand_pattern) = command_load(h,line,0);
-        *field::<usize>(xp,h.expand_pattern_length) = command_load::<i32>(h,line,3) as usize;
+        *field::<usize>(xp,crate::options::EXPAND_PATTERN_LENGTH) = command_load::<i32>(h,line,3) as usize;
         *state.search_first = 0;
         return;
     }
@@ -1225,11 +1225,11 @@ export!(reovim_set_expand_context, (xp:*mut c_void) -> (), h, {
 });
 export!(reovim_expand_cmdline, (xp:*mut c_void,text:*const u8,column:i32,count:*mut i32,matches:*mut *mut *mut u8) -> i32, h, {
     let current = load::<i32>(xp,h.expand_context);
-    if current == h.expand_unsuccessful { h.completion_beep_flush(); return current; }
+    if current == crate::options::EXPAND_UNSUCCESSFUL { h.completion_beep_flush(); return current; }
     if current == context(h,9) { return current; }
     let pattern = load::<*mut u8>(xp,h.expand_pattern);
     let length = text.add(column as usize).offset_from(pattern) as usize;
-    *field::<usize>(xp,h.expand_pattern_length) = length;
+    *field::<usize>(xp,crate::options::EXPAND_PATTERN_LENGTH) = length;
     let expanded = if reovim_cmdline_fuzzy_completion_supported(xp,h) { copy_text(h,pattern) }
         else { reovim_addstar(pattern,length,current,h) };
     let options = 0x10 | 0x40 | if *h.wild_ignore_case != 0 { 0x100 } else { 0 };
@@ -1248,26 +1248,24 @@ export!(reovim_cmdline_del, (line:*mut c_void,from:i32) -> (), h, {
 });
 export!(reovim_wildmenu_translate_key, (line:*mut c_void,key:i32,xp:*mut c_void,listed:bool) -> i32, h, {
     let mut key=key;
-    let w = &*h.windows;
     if reovim_cmdline_pum_active(h) || listed || *h.wildmenu_showing != 0 {
-        if key == w.key_left { key = 16; } else if key == w.key_right { key = 14; }
+        if key == crate::value::window::KEY_LEFT { key = 16; } else if key == crate::value::window::KEY_RIGHT { key = 14; }
     }
     let position = command_load::<i32>(h,line,3);
     let text = command_load::<*mut u8>(h,line,0);
     if load::<i32>(xp,h.expand_context) == context(h,3) && position > 1
         && *text.add(position as usize-1) == b'.' && *text.add(position as usize-2) != b'\\'
-        && (matches!(key,10 | 13) || key == h.menu_key_enter) { key = w.key_down; }
+        && (matches!(key,10 | 13) || key == crate::options::MENU_KEY_ENTER) { key = crate::value::window::KEY_DOWN; }
     key
 });
 export!(reovim_wildmenu_process_key_menunames, (line:*mut c_void,key:i32,xp:*mut c_void) -> i32, h, {
     let mut key=key;
-    let w = &*h.windows;
     let position = command_load::<i32>(h,line,3);
     let text = command_load::<*mut u8>(h,line,0);
-    if key == w.key_down && position > 0 && *text.add(position as usize-1) == b'.' {
+    if key == crate::value::window::KEY_DOWN && position > 0 && *text.add(position as usize-1) == b'.' {
         key = *h.wild_character as i32;
         *h.key_typed.cast_mut() = true;
-    } else if key == w.key_up {
+    } else if key == crate::value::window::KEY_UP {
         let mut found = false;
         let mut index = load::<*mut u8>(xp,h.expand_pattern).offset_from(text) as i32;
         let mut start = 0;
@@ -1289,15 +1287,14 @@ export!(reovim_wildmenu_process_key_menunames, (line:*mut c_void,key:i32,xp:*mut
 });
 export!(reovim_wildmenu_process_key_filenames, (line:*mut c_void,key:i32,xp:*mut c_void) -> i32, h, {
     let mut key=key;
-    let w = &*h.windows;
     let text = command_load::<*mut u8>(h,line,0);
     let position = command_load::<i32>(h,line,3);
     let pattern = load::<*mut u8>(xp,h.expand_pattern);
-    if key == w.key_down && position > 0 && *text.add(position as usize-1) == b'/'
+    if key == crate::value::window::KEY_DOWN && position > 0 && *text.add(position as usize-1) == b'/'
         && (position < 3 || *text.add(position as usize-2) != b'.' || *text.add(position as usize-3) != b'.') {
         key = *h.wild_character as i32;
         *h.key_typed.cast_mut() = true;
-    } else if has_prefix(pattern, b"../") && key == w.key_down {
+    } else if has_prefix(pattern, b"../") && key == crate::value::window::KEY_DOWN {
         let mut found = false;
         let mut index = position;
         let start = pattern.offset_from(text) as i32;
@@ -1313,7 +1310,7 @@ export!(reovim_wildmenu_process_key_filenames, (line:*mut c_void,key:i32,xp:*mut
             key = *h.wild_character as i32;
             *h.key_typed.cast_mut() = true;
         }
-    } else if key == w.key_up {
+    } else if key == crate::value::window::KEY_UP {
         let mut found = false;
         let mut index = position-1;
         let mut start = pattern.offset_from(text) as i32;
@@ -1375,7 +1372,7 @@ export!(reovim_addstar, (filename:*mut u8,length:usize,current:i32) -> *mut u8, 
     let mut length=length;
     let source = core::slice::from_raw_parts(filename,length);
     if ![4,19,5,6,20].iter().any(|&index| current == context(h,index)) {
-        let literals = core::slice::from_raw_parts(h.star_literal_contexts,h.star_literal_count);
+        let literals = core::slice::from_raw_parts(h.star_literal_contexts,crate::options::STAR_LITERAL_COUNT);
         if literals.contains(&current) || ((current == context(h,21) || current == context(h,35)) && *filename == b'/') {
             let copy = crate::options::retired::xmalloc(length+1);
             ptr::copy_nonoverlapping(filename,copy,length);
@@ -1451,8 +1448,8 @@ export!(reovim_set_context_for_wildcard_arg, (command:*mut c_void,argument:*cons
     }
     if !word.is_null() && quoted { *field::<*const u8>(xp,h.expand_pattern) = word; }
     *field::<i32>(xp,h.expand_context) = context(h,4);
-    if filter || (!command.is_null() && matches!(load::<i32>(command,h.ex_command_index),value if value == h.bang_command || value == h.terminal_command)) || *completion == context(h,31) {
-        *field::<bool>(xp,h.expand_shell) = true;
+    if filter || (!command.is_null() && matches!(load::<i32>(command,crate::options::EX_COMMAND_INDEX),value if value == crate::options::BANG_COMMAND || value == crate::options::TERMINAL_COMMAND)) || *completion == context(h,31) {
+        *field::<bool>(xp,crate::options::EXPAND_SHELL) = true;
         if load::<*const u8>(xp,h.expand_pattern) == skipwhite(argument) { *field::<i32>(xp,h.expand_context) = context(h,5); }
     }
     let pattern = load::<*const u8>(xp,h.expand_pattern);
@@ -1481,8 +1478,8 @@ pub type UserExpand = unsafe extern "C" fn(*const u8, i32, *mut crate::value::Va
 export!(reovim_call_user_expand_func, (callback:UserExpand,xp:*mut c_void) -> *mut c_void, h, {
     let line = crate::completion::ex_getln_retired::c_reovim_cmdline_current();
     let saved_context = *h.current_context;
-    let name = load::<*const u8>(xp,h.expand_argument);
-    if name.is_null() || *name == 0 || load::<*mut u8>(xp,h.expand_line).is_null() { return ptr::null_mut(); }
+    let name = load::<*const u8>(xp,crate::options::EXPAND_ARGUMENT);
+    if name.is_null() || *name == 0 || load::<*mut u8>(xp,crate::options::EXPAND_LINE).is_null() { return ptr::null_mut(); }
     let mut keep = 0;
     let text = command_load::<*mut u8>(h,line,0);
     if !text.is_null() {
@@ -1490,17 +1487,17 @@ export!(reovim_call_user_expand_func, (callback:UserExpand,xp:*mut c_void) -> *m
         keep = *end;
         *end = 0;
     }
-    let length = load::<usize>(xp,h.expand_pattern_length);
+    let length = load::<usize>(xp,crate::options::EXPAND_PATTERN_LENGTH);
     let pattern = crate::options::retired::xmalloc(length+1);
     ptr::copy_nonoverlapping(load::<*mut u8>(xp,h.expand_pattern),pattern,length);
     *pattern.add(length) = 0;
     let mut arguments = [
         crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:pattern}},
-        crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:load(xp,h.expand_line)}},
-        crate::value::Value{kind:1,lock:0,data:crate::value::Payload{number:load::<i32>(xp,h.expand_column) as i64}},
+        crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:load(xp,crate::options::EXPAND_LINE)}},
+        crate::value::Value{kind:1,lock:0,data:crate::value::Payload{number:load::<i32>(xp,crate::options::EXPAND_COLUMN) as i64}},
         crate::value::Value{kind:0,lock:0,data:crate::value::Payload{number:0}},
     ];
-    *h.current_context.cast_mut() = load(xp,h.expand_script_context);
+    *h.current_context.cast_mut() = load(xp,crate::options::EXPAND_SCRIPT_CONTEXT);
     let result = callback(name,3,arguments.as_mut_ptr());
     *h.current_context.cast_mut() = saved_context;
     let text = command_load::<*mut u8>(h,line,0);
@@ -1612,7 +1609,7 @@ export!(reovim_get_healthcheck_names, (_xp:*mut c_void,index:i32) -> *mut u8, h,
     cached_name(HEALTH_NAMES,index)
 });
 export!(reovim_get_lsp_arg, (xp:*mut c_void,index:i32) -> *mut u8, h, {
-    let line = load::<*const u8>(xp,h.expand_line);
+    let line = load::<*const u8>(xp,crate::options::EXPAND_LINE);
     if LSP_LINE.is_null() || bytes(LSP_LINE) != bytes(line) || LSP_GENERATION != h.prompt_generation() {
         ((*(*h.windows).values).free)(LSP_LINE.cast());
         LSP_LINE = copy_text(h,line);
@@ -1650,7 +1647,7 @@ export!(reovim_set_context_in_match_cmd, (xp:*mut c_void,argument:*const u8) -> 
 });
 export!(reovim_expand_files_and_dirs, (xp:*mut c_void,pattern:*mut u8,matches:*mut *mut *mut u8,count:*mut i32,flags:i32,options:i32) -> i32, h, {
     let mut pattern=pattern; let mut flags=flags;
-    let backslash = load::<i32>(xp,h.expand_backslash);
+    let backslash = load::<i32>(xp,crate::options::EXPAND_BACKSLASH);
     let owned = backslash != 0;
     if owned {
         pattern = copy_text(h,pattern);
@@ -1672,7 +1669,7 @@ export!(reovim_expand_files_and_dirs, (xp:*mut c_void,pattern:*mut u8,matches:*m
         }
     }
     let current = load::<i32>(xp,h.expand_context);
-    let result = if current == h.completion_find_context { crate::options::retired::expand_findfunc(pattern,matches,count) }
+    let result = if current == crate::options::COMPLETION_FIND_CONTEXT { crate::options::retired::expand_findfunc(pattern,matches,count) }
     else {
         if current == context(h,4) { flags |= 2; }
         else if current == context(h,19) { flags |= 2 | 0x80; }
@@ -1690,7 +1687,7 @@ export!(reovim_globpath, (path:*mut u8,file:*mut u8,array:*mut crate::garray::GA
     let xp = storage.as_mut_ptr().cast::<c_void>();
     h.completion_initialize(xp);
     *field::<i32>(xp,h.expand_context) = context(h,if directories { 6 } else { 4 });
-    let capacity = h.path_capacity;
+    let capacity = crate::options::PATH_CAPACITY;
     let buffer = crate::options::retired::xmalloc(capacity);
     let file_length = bytes(file).len();
     while *path != 0 {
@@ -1717,7 +1714,7 @@ export!(reovim_globpath, (path:*mut u8,file:*mut u8,array:*mut crate::garray::GA
 export!(reovim_copy_substring_from_pos, (start:*mut crate::value::mbyte::Position,end:*mut crate::value::mbyte::Position,result:*mut *mut u8,match_end:*mut crate::value::mbyte::Position) -> i32, h, {
 
     if (*start).line > (*end).line || ((*start).line == (*end).line && (*start).col >= (*end).col) { return 0; }
-    let exact = *h.wildoption_flags & h.completion_exact_text != 0;
+    let exact = *h.wildoption_flags & crate::options::COMPLETION_EXACT_TEXT != 0;
     let single = (*start).line == (*end).line;
     let mut text = Vec::<u8>::new();
     let first = h.completion_current_line((*start).line);
@@ -1814,7 +1811,7 @@ export!(reovim_ExpandFromContext, (xp:*mut c_void,pattern:*mut u8,matches:*mut *
     let flags = reovim_map_wildopts_to_ewflags(options,h);
     let fuzzy = reovim_cmdline_fuzzy_complete(pattern,h) && reovim_cmdline_fuzzy_completion_supported(xp,h);
     let current = load::<i32>(xp,h.expand_context);
-    if [context(h,4),context(h,6),context(h,19),h.completion_find_context,context(h,20)].contains(&current) {
+    if [context(h,4),context(h,6),context(h,19),crate::options::COMPLETION_FIND_CONTEXT,context(h,20)].contains(&current) {
         return reovim_expand_files_and_dirs(xp,pattern,matches,count,flags,options,h);
     }
     *matches = ptr::null_mut(); *count = 0;
@@ -1846,7 +1843,7 @@ export!(reovim_ExpandFromContext, (xp:*mut c_void,pattern:*mut u8,matches:*mut *
     if current == *h.completion_special_contexts.add(3) { return reovim_ExpandUserLua(xp,count,matches,h); }
     if current == *h.completion_special_contexts.add(4) { return crate::options::retired::ExpandPackAddDir(pattern,count,matches); }
     if current == *h.completion_special_contexts.add(5) { return crate::options::retired::expand_runtime_cmd(pattern,count,matches); }
-    if current == context(h,1) { return reovim_expand_pattern_in_buf(pattern,load(xp,h.expand_search_direction),matches,count,h); }
+    if current == context(h,1) { return reovim_expand_pattern_in_buf(pattern,load(xp,crate::options::EXPAND_SEARCH_DIRECTION),matches,count,h); }
     let mut owned = ptr::null_mut();
     if current == context(h,10) && has_prefix(pattern, b"^s:") {
         let prefix = b"^<SNR>\\d\\+_";
@@ -1878,7 +1875,7 @@ export!(reovim_ExpandFromContext, (xp:*mut c_void,pattern:*mut u8,matches:*mut *
 });
 
 export!(reovim_expand_pattern_in_buf, (pattern:*mut u8,direction:i32,matches:*mut *mut *mut u8,count:*mut i32) -> i32, h, {
-    let exact = *h.wildoption_flags & h.completion_exact_text != 0;
+    let exact = *h.wildoption_flags & crate::options::COMPLETION_EXACT_TEXT != 0;
     let state = &*crate::completion::retired::reovim_completion_runtime();
     let has_range = *state.search_first != 0;
     *matches = ptr::null_mut(); *count = 0;
@@ -1915,7 +1912,7 @@ export!(reovim_expand_pattern_in_buf, (pattern:*mut u8,direction:i32,matches:*mu
             ((*(*h.windows).values).free)(array.data.cast());
             return 0;
         }
-        if end.line > load::<i32>(*(*h.windows).current_buf,h.completion_line_count) {
+        if end.line > load::<i32>(*(*h.windows).current_buf,crate::options::COMPLETION_LINE_COUNT) {
             position = crate::value::mbyte::Position{line:1,col:0,extra:0};
             continue;
         }
@@ -1976,7 +1973,7 @@ export!(reovim_expand_shellcmd_onedir, (pattern:*mut u8,path_length:usize,matche
 });
 export!(reovim_expand_shellcmd, (file_pattern:*mut u8,matches:*mut *mut *mut u8,count:*mut i32,flags:i32) -> (), h, {
     let mut flags=flags;
-    let buffer = crate::options::retired::xmalloc(h.path_capacity);
+    let buffer = crate::options::retired::xmalloc(crate::options::PATH_CAPACITY);
     let pattern = copy_text(h,file_pattern);
     let mut length = bytes(pattern).len();
     let mut index = 0;
@@ -2017,7 +2014,7 @@ export!(reovim_expand_shellcmd, (file_pattern:*mut u8,matches:*mut *mut *mut u8,
             else { flags &= !1; }
             separator = usize::from(path_length == 0 || *end.sub(1) != b'/');
         }
-        if path_length + separator + length < h.path_capacity {
+        if path_length + separator + length < crate::options::PATH_CAPACITY {
             if path_length != 0 {
                 ptr::copy_nonoverlapping(part,buffer,path_length);
                 *buffer.add(path_length) = 0;
@@ -2192,7 +2189,7 @@ export!(reovim_set_cmd_index, (command:*const u8,ex:*mut c_void,xp:*mut c_void,c
     let fuzzy = reovim_cmdline_fuzzy_complete(command,h);
     let mut text = command;
     if !fuzzy && *h.completion_ignore_case == 0 && *command == b'k' && *command.add(1) != b'e' {
-        *field::<i32>(ex,h.ex_command_index) = *h.completion_command_ids;
+        *field::<i32>(ex,crate::options::EX_COMMAND_INDEX) = *h.completion_command_ids;
         text = command.add(1);
     } else {
         while (*text).is_ascii_alphabetic() || *text == b'*' { text = text.add(1); }
@@ -2205,25 +2202,25 @@ export!(reovim_set_cmd_index, (command:*const u8,ex:*mut c_void,xp:*mut c_void,c
         }
         if text == command && *text != 0 && b"@*!=><&~#".contains(&*text) { text = text.add(1); }
         let length = text.offset_from(command) as usize;
-        if length == 0 { *field::<i32>(xp,h.expand_context) = h.expand_unsuccessful; return ptr::null(); }
-        *field::<i32>(ex,h.ex_command_index) = crate::options::retired::excmd_get_cmdidx(command,length);
-        if (*command).is_ascii_uppercase() || (fuzzy && load::<i32>(ex,h.ex_command_index) != h.bang_command && *text != 0) {
+        if length == 0 { *field::<i32>(xp,h.expand_context) = crate::options::EXPAND_UNSUCCESSFUL; return ptr::null(); }
+        *field::<i32>(ex,crate::options::EX_COMMAND_INDEX) = crate::options::retired::excmd_get_cmdidx(command,length);
+        if (*command).is_ascii_uppercase() || (fuzzy && load::<i32>(ex,crate::options::EX_COMMAND_INDEX) != crate::options::BANG_COMMAND && *text != 0) {
             while (*text).is_ascii_alphanumeric() || *text == b'*' { text = text.add(1); }
         }
     }
     if *text == 0 && (*text.sub(1)).is_ascii_alphanumeric() { return ptr::null(); }
-    if load::<i32>(ex,h.ex_command_index) == *h.completion_command_ids.add(1) {
+    if load::<i32>(ex,crate::options::EX_COMMAND_INDEX) == *h.completion_command_ids.add(1) {
         if *command == b's' && *command.add(1) != 0 && b"cgriI".contains(&*command.add(1)) {
-            *field::<i32>(ex,h.ex_command_index) = *h.completion_command_ids.add(2);
+            *field::<i32>(ex,crate::options::EX_COMMAND_INDEX) = *h.completion_command_ids.add(2);
             text = command.add(1);
         } else if (*command).is_ascii_uppercase() {
             *field::<*mut u8>(ex,h.completion_ex_command) = command.cast_mut();
             text = crate::completion::user_context::usercmd_retired::find_ucmd(ex,text.cast_mut(),ptr::null_mut(),xp,completion);
-            if text.is_null() { *field::<i32>(ex,h.ex_command_index) = *h.completion_command_ids.add(1); }
+            if text.is_null() { *field::<i32>(ex,crate::options::EX_COMMAND_INDEX) = *h.completion_command_ids.add(1); }
         }
     }
-    if load::<i32>(ex,h.ex_command_index) == *h.completion_command_ids.add(1) {
-        *field::<i32>(xp,h.expand_context) = h.expand_unsuccessful; return ptr::null();
+    if load::<i32>(ex,crate::options::EX_COMMAND_INDEX) == *h.completion_command_ids.add(1) {
+        *field::<i32>(xp,h.expand_context) = crate::options::EXPAND_UNSUCCESSFUL; return ptr::null();
     }
     text
 });
@@ -2235,18 +2232,18 @@ export!(reovim_showmatches_oneline, (xp:*mut c_void,matches:*mut *mut u8,count:i
         let current = load::<i32>(xp,h.expand_context);
         let name = *matches.add(index as usize);
         if current == context(h,35) {
-            h.completion_display_text(name,h.completion_directory_highlight,false);
+            h.completion_display_text(name,crate::options::COMPLETION_DIRECTORY_HIGHLIGHT,false);
             let rest = name.add(bytes(name).len()+1);
             h.message_advance(width+1);
             h.completion_display_plain(rest);
             h.message_advance(width+3);
-            h.completion_display_long(rest.add(2),h.completion_directory_highlight);
+            h.completion_display_long(rest.add(2),crate::options::COMPLETION_DIRECTORY_HIGHLIGHT);
             break;
         }
         for _ in 0..width-previous_width { h.message_character(b' ' as i32); }
         let mut directory = false;
         let text = if [context(h,4),context(h,5),context(h,18)].contains(&current) {
-            if load::<i32>(xp,h.expand_file_count) != -1 {
+            if load::<i32>(xp,crate::options::EXPAND_FILE_COUNT) != -1 {
                 let expanded = crate::options::retired::expand_env_save_opt(name,true);
                 let path = if expanded.is_null() { name } else { expanded };
                 let halved = crate::options::retired::backslash_halve_save(path);
@@ -2255,9 +2252,9 @@ export!(reovim_showmatches_oneline, (xp:*mut c_void,matches:*mut *mut u8,count:i
                 if halved != path { ((*(*h.windows).values).free)(halved.cast()); }
             } else { directory = h.completion_is_directory(name); }
             if tail { reovim_showmatches_gettail(name,false,h) }
-                else { h.completion_home_display(name,h.name_buffer,h.path_capacity); h.name_buffer }
+                else { h.completion_home_display(name,h.name_buffer,crate::options::PATH_CAPACITY); h.name_buffer }
         } else { if tail { reovim_showmatches_gettail(name,false,h) } else { name } };
-        previous_width = h.completion_display_text(text,if directory { h.completion_directory_highlight } else { 0 },false);
+        previous_width = h.completion_display_text(text,if directory { crate::options::COMPLETION_DIRECTORY_HIGHLIGHT } else { 0 },false);
         index += lines;
     }
     if *(*h.windows).message_column > 0 { h.cmdline_clear_eos(); h.message_character(b'\n' as i32); }
@@ -2267,7 +2264,7 @@ export!(reovim_showmatches, (xp:*mut c_void,display_menu:bool,display_list:bool,
     let mut count;
     let mut matches;
     let tail;
-    if load::<i32>(xp,h.expand_file_count) == -1 {
+    if load::<i32>(xp,crate::options::EXPAND_FILE_COUNT) == -1 {
         reovim_set_expand_context(xp,h);
         if load::<i32>(xp,h.expand_context) == *h.completion_special_contexts.add(6) { h.completion_lua_pattern(xp); }
         count = 0; matches = ptr::null_mut();
@@ -2275,7 +2272,7 @@ export!(reovim_showmatches, (xp:*mut c_void,display_menu:bool,display_list:bool,
         if result != -1 { return result; }
         tail = reovim_expand_showtail(xp,h);
     } else {
-        count = load(xp,h.expand_file_count); matches = load(xp,h.expand_files);
+        count = load(xp,crate::options::EXPAND_FILE_COUNT); matches = load(xp,crate::options::EXPAND_FILES);
         tail = *(*crate::completion::retired::reovim_completion_runtime()).show_tail;
     }
     if h.completion_use_popup(display_menu && !display_list) {
@@ -2302,16 +2299,16 @@ export!(reovim_showmatches, (xp:*mut c_void,display_menu:bool,display_list:bool,
             let name = *matches.add(index);
             let current = load::<i32>(xp,h.expand_context);
             let text = if !tail && [context(h,4),context(h,5),context(h,18)].contains(&current) {
-                h.completion_home_display(name,h.name_buffer,h.path_capacity); h.name_buffer
+                h.completion_home_display(name,h.name_buffer,crate::options::PATH_CAPACITY); h.name_buffer
             } else if tail { reovim_showmatches_gettail(name,false,h) } else { name };
             width = width.max(crate::options::retired::vim_strsize(text));
         }
         let rows = if load::<i32>(xp,h.expand_context) == context(h,35) { count }
         else { width += 2; let columns = ((*(*h.windows).columns+2)/width).max(1); (count+columns-1)/columns };
         if load::<i32>(xp,h.expand_context) == context(h,35) {
-            h.cmdline_prompt_text(crate::options::retired::translate(c"tagname".as_ptr().cast()),h.completion_title_highlight,false);
+            h.cmdline_prompt_text(crate::options::retired::translate(c"tagname".as_ptr().cast()),crate::options::COMPLETION_TITLE_HIGHLIGHT,false);
             h.cmdline_clear_eos(); h.message_advance(width-3);
-            h.cmdline_prompt_text(crate::options::retired::translate(c" kind file\n".as_ptr().cast()),h.completion_title_highlight,false);
+            h.cmdline_prompt_text(crate::options::retired::translate(c" kind file\n".as_ptr().cast()),crate::options::COMPLETION_TITLE_HIGHLIGHT,false);
         }
         for row in 0..rows {
             reovim_showmatches_oneline(xp,matches,count,rows,row,width,tail,h);
@@ -2319,7 +2316,7 @@ export!(reovim_showmatches, (xp:*mut c_void,display_menu:bool,display_list:bool,
         }
         *(*h.windows).cmdline_row = *(*h.windows).message_row;
     }
-    if load::<i32>(xp,h.expand_file_count) == -1 { crate::paths::retired::entry_free_wild(count,matches); }
+    if load::<i32>(xp,crate::options::EXPAND_FILE_COUNT) == -1 { crate::paths::retired::entry_free_wild(count,matches); }
     -1
 });
 
@@ -2428,15 +2425,15 @@ export!(reovim_set_context_with_pattern, (xp:*mut c_void) -> (), h, {
     let position = command_load::<i32>(h,line,3);
     if !valid || position <= skip || position > skip+length { return; }
     *field::<*mut u8>(xp,h.expand_pattern) = command_load::<*mut u8>(h,line,0).add(skip as usize);
-    *field::<usize>(xp,h.expand_pattern_length) = (position-skip) as usize;
+    *field::<usize>(xp,crate::options::EXPAND_PATTERN_LENGTH) = (position-skip) as usize;
     *field::<i32>(xp,h.expand_context) = context(h,1);
-    *field::<i32>(xp,h.expand_search_direction) = 1;
+    *field::<i32>(xp,crate::options::EXPAND_SEARCH_DIRECTION) = 1;
 });
 internal!(reovim_set_search_match, (position:*mut crate::value::mbyte::Position) -> (), h, {
 
     (*position).line += *h.search_match_lines;
     (*position).col = *h.search_match_end;
-    let count = load::<i32>(*(*h.windows).current_buf,h.completion_line_count);
+    let count = load::<i32>(*(*h.windows).current_buf,crate::options::COMPLETION_LINE_COUNT);
     if (*position).line > count { (*position).line = count; h.search_column_advance(*(*h.windows).current_win,i32::MAX); }
 });
 
@@ -2495,7 +2492,7 @@ internal!(reovim_may_do_incsearch_highlighting, (first:i32,count:i32,state:*mut 
     if length != 0 || last_pattern { h.search_busy_start(); h.completion_ui_flush(); }
     let w = &*h.windows;
     let first_line = *(*crate::completion::retired::reovim_completion_runtime()).search_first;
-    let line_count = load::<i32>(*w.current_buf,h.completion_line_count);
+    let line_count = load::<i32>(*w.current_buf,crate::options::COMPLETION_LINE_COUNT);
     if first_line == 0 { *field::<crate::value::mbyte::Position>(*w.current_win,w.win_cursor) = load(state,*offsets); }
     else {
         let cursor = field::<crate::value::mbyte::Position>(*w.current_win,w.win_cursor);
@@ -2553,7 +2550,7 @@ internal!(reovim_may_do_incsearch_highlighting, (first:i32,count:i32,state:*mut 
     if *command_load::<*mut u8>(h,line,0).add((skip+length) as usize) != 0 { *field::<crate::value::mbyte::Position>(*w.current_win,w.win_cursor) = load(state,*offsets); }
     else if found != 0 {
         *field::<crate::value::mbyte::Position>(*w.current_win,w.win_cursor) = end;
-        *field::<crate::value::mbyte::Position>(*w.current_win,h.search_valid_cursor) = end;
+        *field::<crate::value::mbyte::Position>(*w.current_win,crate::options::SEARCH_VALID_CURSOR) = end;
     }
     h.search_message_start(); reovim_redrawcmdline(h);
     *field::<bool>(state,*offsets.add(2)) = true;
@@ -2613,46 +2610,46 @@ export!(reovim_f_getcompletion, (arguments:*mut crate::value::Value,result:*mut 
         let length = bytes(pattern).len() as i32;
         reovim_set_cmd_context(xp,pattern.cast_mut(),length,length,0,h);
         origin = load(xp,h.expand_pattern);
-        *field::<usize>(xp,h.expand_pattern_length) = bytes(origin).len();
-        *field::<i32>(xp,h.expand_column) = length;
+        *field::<usize>(xp,crate::options::EXPAND_PATTERN_LENGTH) = bytes(origin).len();
+        *field::<i32>(xp,crate::options::EXPAND_COLUMN) = length;
     } else {
         h.completion_initialize(xp);
         *field::<*const u8>(xp,h.expand_pattern) = pattern;
-        *field::<usize>(xp,h.expand_pattern_length) = bytes(pattern).len();
-        *field::<*const u8>(xp,h.expand_line) = pattern;
+        *field::<usize>(xp,crate::options::EXPAND_PATTERN_LENGTH) = bytes(pattern).len();
+        *field::<*const u8>(xp,crate::options::EXPAND_LINE) = pattern;
         let current = crate::completion::user_context::usercmd_retired::cmdcomplete_str_to_type(kind);
         *field::<i32>(xp,h.expand_context) = current;
         if current == context(h,9) { crate::options::retired::completion_type_error(kind); return; }
         if current == context(h,32) {
             if !has_prefix(kind, b"custom,") { crate::options::retired::completion_type_error(kind); return; }
-            *field::<*const u8>(xp,h.expand_argument) = kind.add(7);
+            *field::<*const u8>(xp,crate::options::EXPAND_ARGUMENT) = kind.add(7);
         } else if current == context(h,33) {
             if !has_prefix(kind, b"customlist,") { crate::options::retired::completion_type_error(kind); return; }
-            *field::<*const u8>(xp,h.expand_argument) = kind.add(11);
-        } else if current == context(h,2) || current == h.completion_sign_type || current == *h.completion_special_contexts.add(5) || current == context(h,31) {
+            *field::<*const u8>(xp,crate::options::EXPAND_ARGUMENT) = kind.add(11);
+        } else if current == context(h,2) || current == crate::options::COMPLETION_SIGN_TYPE || current == *h.completion_special_contexts.add(5) || current == context(h,31) {
             if current == context(h,2) { crate::menu::retired::set_context_in_menu_cmd(xp,c"menu".as_ptr().cast(),load(xp,h.expand_pattern),false); }
-            else if current == h.completion_sign_type { h.completion_sign_context(xp,load(xp,h.expand_pattern)); }
+            else if current == crate::options::COMPLETION_SIGN_TYPE { h.completion_sign_context(xp,load(xp,h.expand_pattern)); }
             else if current == *h.completion_special_contexts.add(5) { crate::options::retired::set_context_in_runtime_cmd(xp,load(xp,h.expand_pattern)); }
             else { let mut current = context(h,31); reovim_set_context_for_wildcard_arg(ptr::null_mut(),load(xp,h.expand_pattern),false,xp,&mut current,h); }
-            *field::<usize>(xp,h.expand_pattern_length) -= load::<*const u8>(xp,h.expand_pattern).offset_from(origin) as usize;
+            *field::<usize>(xp,crate::options::EXPAND_PATTERN_LENGTH) -= load::<*const u8>(xp,h.expand_pattern).offset_from(origin) as usize;
         } else if current == context(h,7) { *crate::completion::retired::reovim_completion_selector(0) = 0; }
     }
     if load::<i32>(xp,h.expand_context) == *h.completion_special_contexts.add(6) {
-        *field::<i32>(xp,h.expand_column) = bytes(load(xp,h.expand_line)).len() as i32;
+        *field::<i32>(xp,crate::options::EXPAND_COLUMN) = bytes(load(xp,crate::options::EXPAND_LINE)).len() as i32;
         h.completion_lua_pattern(xp);
-        *field::<usize>(xp,h.expand_pattern_length) -= load::<*const u8>(xp,h.expand_pattern).offset_from(origin) as usize;
+        *field::<usize>(xp,crate::options::EXPAND_PATTERN_LENGTH) -= load::<*const u8>(xp,h.expand_pattern).offset_from(origin) as usize;
     }
     let expanded;
     if reovim_cmdline_fuzzy_completion_supported(xp,h) {
-        let length = load::<usize>(xp,h.expand_pattern_length);
+        let length = load::<usize>(xp,crate::options::EXPAND_PATTERN_LENGTH);
         expanded = crate::options::retired::xmalloc(length+1);
         ptr::copy_nonoverlapping(load::<*const u8>(xp,h.expand_pattern),expanded,length); *expanded.add(length) = 0;
-    } else { expanded = reovim_addstar(load(xp,h.expand_pattern),load(xp,h.expand_pattern_length),load(xp,h.expand_context),h); }
+    } else { expanded = reovim_addstar(load(xp,h.expand_pattern),load(xp,crate::options::EXPAND_PATTERN_LENGTH),load(xp,h.expand_context),h); }
     reovim_ExpandOne(xp,expanded,ptr::null_mut(),options,8,h);
-    crate::value::reovim_tv_list_alloc_ret(v,result,load::<i32>(xp,h.expand_file_count) as isize);
+    crate::value::reovim_tv_list_alloc_ret(v,result,load::<i32>(xp,crate::options::EXPAND_FILE_COUNT) as isize);
     let mut index = 0;
-    while index < load::<i32>(xp,h.expand_file_count) {
-        crate::value::reovim_tv_list_append_string(v,(*result).data.list,*load::<*mut *mut u8>(xp,h.expand_files).add(index as usize),-1); index += 1;
+    while index < load::<i32>(xp,crate::options::EXPAND_FILE_COUNT) {
+        crate::value::reovim_tv_list_append_string(v,(*result).data.list,*load::<*mut *mut u8>(xp,crate::options::EXPAND_FILES).add(index as usize),-1); index += 1;
     }
     ((*v).free)(expanded.cast()); reovim_ExpandCleanup(xp,h);
 });
@@ -2666,7 +2663,7 @@ export!(reovim_f_getcompletiontype, (arguments:*mut crate::value::Value,result:*
     h.completion_initialize(xp);
     let length = bytes(value).len() as i32;
     reovim_set_cmd_context(xp,value.cast_mut(),length,length,0,h);
-    (*result).data.string = crate::completion::user_context::usercmd_retired::cmdcomplete_type_to_str(load(xp,h.expand_context),load(xp,h.expand_argument));
+    (*result).data.string = crate::completion::user_context::usercmd_retired::cmdcomplete_type_to_str(load(xp,h.expand_context),load(xp,crate::options::EXPAND_ARGUMENT));
     reovim_ExpandCleanup(xp,h);
 });
 export!(reovim_f_cmdcomplete_info, (_arguments:*mut crate::value::Value,result:*mut crate::value::Value,_data:*mut c_void) -> (), h, {
@@ -2675,16 +2672,16 @@ export!(reovim_f_cmdcomplete_info, (_arguments:*mut crate::value::Value,result:*
     crate::value::reovim_tv_dict_alloc_ret(v,result);
     if line.is_null() { return; }
     let xp = command_load::<*mut c_void>(h,line,10);
-    if xp.is_null() || load::<*mut *mut u8>(xp,h.expand_files).is_null() { return; }
+    if xp.is_null() || load::<*mut *mut u8>(xp,crate::options::EXPAND_FILES).is_null() { return; }
     let dict = (*result).data.dict;
     if crate::value::reovim_tv_dict_add_str_len(v,dict,c"cmdline_orig".as_ptr().cast(),12,crate::completion::retired::reovim_completion_original_line(),-1) == 0 { return; }
     if crate::value::reovim_tv_dict_add_nr(v,dict,c"pum_visible".as_ptr().cast(),11,i64::from(h.popup_visible())) == 0 { return; }
-    if crate::value::reovim_tv_dict_add_nr(v,dict,c"selected".as_ptr().cast(),8,load::<i32>(xp,h.expand_selected) as i64) == 0 { return; }
-    let list = crate::value::reovim_tv_list_alloc(v,load::<i32>(xp,h.expand_file_count) as isize);
+    if crate::value::reovim_tv_dict_add_nr(v,dict,c"selected".as_ptr().cast(),8,load::<i32>(xp,crate::options::EXPAND_SELECTED) as i64) == 0 { return; }
+    let list = crate::value::reovim_tv_list_alloc(v,load::<i32>(xp,crate::options::EXPAND_FILE_COUNT) as isize);
     if crate::value::reovim_tv_dict_add_list(v,dict,c"matches".as_ptr().cast(),7,list) != 0 {
         let mut index = 0;
-        while index < load::<i32>(xp,h.expand_file_count) {
-            crate::value::reovim_tv_list_append_string(v,list,*load::<*mut *mut u8>(xp,h.expand_files).add(index as usize),-1); index += 1;
+        while index < load::<i32>(xp,crate::options::EXPAND_FILE_COUNT) {
+            crate::value::reovim_tv_list_append_string(v,list,*load::<*mut *mut u8>(xp,crate::options::EXPAND_FILES).add(index as usize),-1); index += 1;
         }
     }
 });
@@ -2704,10 +2701,10 @@ internal!(reovim_f_setcmdline, (arguments:*mut crate::value::Value,result:*mut c
     (*result).data.number = reovim_set_cmdline_str(value,position,h) as i64;
 });
 internal!(reovim_script_get, (command:*mut c_void,length:*mut usize) -> *mut u8, h, {
-    let text = load::<*mut u8>(command,(*h.windows).ex_argument);
-    if !has_prefix(text, b"<<") || load::<*const c_void>(command,h.script_getline).is_null() {
+    let text = load::<*mut u8>(command,crate::value::window::EX_ARGUMENT);
+    if !has_prefix(text, b"<<") || load::<*const c_void>(command,crate::options::SCRIPT_GETLINE).is_null() {
         *length = bytes(text).len();
-        return if load::<i32>(command,h.script_skip) != 0 { ptr::null_mut() } else { copy_text(h,text) };
+        return if load::<i32>(command,crate::options::SCRIPT_SKIP) != 0 { ptr::null_mut() } else { copy_text(h,text) };
     }
     let list = h.script_heredoc(command,text.add(2),true);
     if list.is_null() { return ptr::null_mut(); }
@@ -2715,7 +2712,7 @@ internal!(reovim_script_get, (command:*mut c_void,length:*mut usize) -> *mut u8,
     let v = (*h.windows).values;
     let mut item = (*list).first;
     while !item.is_null() {
-        if load::<i32>(command,h.script_skip) == 0 {
+        if load::<i32>(command,crate::options::SCRIPT_SKIP) == 0 {
             let mut temporary = [0u8;64];
             let text = crate::value::reovim_tv_get_string_buf_chk(v,ptr::addr_of!((*item).value),temporary.as_mut_ptr());
             let text = if text.is_null() { (*v).empty } else { text };
@@ -2728,7 +2725,7 @@ internal!(reovim_script_get, (command:*mut c_void,length:*mut usize) -> *mut u8,
         item = (*item).next;
     }
     *length = array.len as usize;
-    if load::<i32>(command,h.script_skip) == 0 {
+    if load::<i32>(command,crate::options::SCRIPT_SKIP) == 0 {
         crate::garray::reovim_ga_grow((*v).array,&mut array,1);
         *array.data.add(array.len as usize) = 0; array.len += 1;
     }
@@ -2737,11 +2734,11 @@ internal!(reovim_script_get, (command:*mut c_void,length:*mut usize) -> *mut u8,
 });
 internal!(reovim_f_wildtrigger, (_arguments:*mut crate::value::Value,_result:*mut crate::value::Value,_data:*mut c_void) -> (), h, {
 
-    if *h.state & h.command_mode == 0 || h.completion_character_available() || *h.wildmenu_showing != 0 || reovim_cmdline_pum_active(h) { return; }
+    if *h.state & crate::options::COMMAND_MODE == 0 || h.completion_character_available() || *h.wildmenu_showing != 0 || reovim_cmdline_pum_active(h) { return; }
     let kind = reovim_get_cmdline_type(h);
     if matches!(kind,58 | 47 | 63) {
         let mut key = [0u8;4]; ptr::copy_nonoverlapping(h.cmdline_trigger_key,key.as_mut_ptr(),4);
-        h.cmdline_insert_typeahead(key.as_mut_ptr(),h.cmdline_remap_none,0,true,false);
+        h.cmdline_insert_typeahead(key.as_mut_ptr(),crate::options::CMDLINE_REMAP_NONE,0,true,false);
     }
 });
 
@@ -2763,10 +2760,10 @@ internal!(reovim_command_line_check, (state:*mut c_void) -> i32, h, {
     ((*(*h.windows).values).free)((*previous).cast()); *previous = ptr::null_mut();
     *h.command_redirect_off = true; *h.command_quit_more = false; *h.command_did_error = 0;
     if *h.command_normal_busy == 0 && h.command_stuff_empty() && *h.command_typeahead_length == 0 { *state_field::<bool>(h,state,4) = true; }
-    h.command_safe_state(load::<i32>(state_field::<c_void>(h,state,6),h.expand_file_count)<=0);
+    h.command_safe_state(load::<i32>(state_field::<c_void>(h,state,6),crate::options::EXPAND_FILE_COUNT)<=0);
     let text = command_load::<*mut u8>(h,line,0);
     if !text.is_null() { *state_field::<*mut u8>(h,state,1) = copy_text(h,text); }
-    if state_load::<i32>(h,state,3) == h.command_wild_key && state_load::<i32>(h,state,2) != b'@' as i32 { *state_field::<bool>(h,state,5) = true; }
+    if state_load::<i32>(h,state,3) == crate::options::COMMAND_WILD_KEY && state_load::<i32>(h,state,2) != b'@' as i32 { *state_field::<bool>(h,state,5) = true; }
     reovim_cursorcmd(h); h.cursor_shape();
     1
 });
@@ -2779,8 +2776,8 @@ internal!(reovim_command_line_toggle_langmap, (state:*mut c_void) -> (), h, {
         if !mode.is_null() { *mode = i64::from(*h.state & 0x20 != 0); }
     }
     if !mode.is_null() {
-        if mode == field::<i64>(*w.current_buf,h.buffer_insert_mode) { *h.insert_mode_global = load(*w.current_buf,h.buffer_insert_mode); }
-        else { *h.search_mode_global = load(*w.current_buf,h.buffer_search_mode); }
+        if mode == field::<i64>(*w.current_buf,crate::options::BUFFER_INSERT_MODE) { *h.insert_mode_global = load(*w.current_buf,crate::options::BUFFER_INSERT_MODE); }
+        else { *h.search_mode_global = load(*w.current_buf,crate::options::BUFFER_SEARCH_MODE); }
     }
     h.cursor_shape();
     crate::screen::reovim_status_redraw_buf(*w.current_buf,h.screen);
@@ -2805,12 +2802,12 @@ internal!(reovim_may_trigger_cursormovedc, (state:*mut c_void) -> (), h, {
     let line = crate::completion::ex_getln_retired::c_reovim_cmdline_current();
     if command_load::<i32>(h,line,3) != state_load::<i32>(h,state,0) {
         let name = [state_load::<i32>(h,state,7) as u8,0];
-        h.autocommands(h.command_cursor_event,name.as_ptr().cast_mut(),name.as_ptr().cast_mut(),false,*(*h.windows).current_buf);
+        h.autocommands(crate::options::COMMAND_CURSOR_EVENT,name.as_ptr().cast_mut(),name.as_ptr().cast_mut(),false,*(*h.windows).current_buf);
         *command_field::<i32>(h,line,22) = command_load::<i32>(h,line,22).max(1);
     }
 });
 internal!(reovim_do_autocmd_cmdlinechanged, (first:i32) -> (), h, {
-    if !h.command_has_event(h.command_changed_event) { return; }
+    if !h.command_has_event(crate::options::COMMAND_CHANGED_EVENT) { return; }
     let v = (*h.windows).values;
     let mut error = crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
     let mut saved = core::mem::MaybeUninit::<crate::value::expression::evaluator::parser::SavedEvent>::uninit();
@@ -2821,13 +2818,13 @@ internal!(reovim_do_autocmd_cmdlinechanged, (first:i32) -> (), h, {
     crate::value::reovim_tv_dict_set_keys_readonly(v,dict);
     let mut try_state = core::mem::MaybeUninit::<[usize;16]>::uninit();
     h.command_try_enter(try_state.as_mut_ptr().cast());
-    h.autocommands(h.command_changed_event,name.as_ptr().cast_mut(),name.as_ptr().cast_mut(),false,*(*h.windows).current_buf);
+    h.autocommands(crate::options::COMMAND_CHANGED_EVENT,name.as_ptr().cast_mut(),name.as_ptr().cast_mut(),false,*(*h.windows).current_buf);
     crate::value::expression::evaluator::parser::reovim_restore_v_event(h.command_evaluator,dict,saved.as_mut_ptr());
     h.command_try_leave(try_state.as_mut_ptr().cast(),&mut error);
     if error.kind != -1 {
         if !crate::value::window::eval_retired::reovim_buffer_messages_ui() { h.message_character(b'\n' as i32); }
         *(*h.windows).message_scroll = 1;
-        h.cmdline_prompt_text(error.message,h.command_error_highlight,true);
+        h.cmdline_prompt_text(error.message,crate::options::COMMAND_ERROR_HIGHLIGHT,true);
         h.command_clear_error(&mut error);
         reovim_redrawcmd(h);
     }
@@ -2932,7 +2929,7 @@ unsafe fn command_content_item(
 internal!(reovim_ui_ext_cmdline_show, (line:*mut c_void) -> (), h, {
     use crate::decoration::ApiString;
     let mut arena=crate::ui::Arena{current_block:ptr::null_mut(),position:0,size:0};
-    let colors=field::<CommandColors>(line,h.cmdline_color_vector);
+    let colors=field::<CommandColors>(line,crate::options::CMDLINE_COLOR_VECTOR);
     let mut content;
     if *h.cmdline_stars!=0 {
         content=h.cmdline_arena_array(&mut arena,1);
@@ -3267,7 +3264,7 @@ internal!(reovim_command_line_end_wildmenu, (state:*mut c_void,key_is_wild:bool,
         reovim_cmdline_pum_remove(key!= -1 && state_load(h,state,5),h);
     }
     let xp=state_field::<c_void>(h,state,6);
-    if load::<i32>(xp,h.expand_file_count)!= -1 { reovim_ExpandOne(xp,ptr::null_mut(),ptr::null_mut(),0,1,h); }
+    if load::<i32>(xp,crate::options::EXPAND_FILE_COUNT)!= -1 { reovim_ExpandOne(xp,ptr::null_mut(),ptr::null_mut(),0,1,h); }
     *state_field::<bool>(h,state,20)=false;
     if *h.wildmenu_enabled==0 || (key!= *h.cmdline_history_keys && key!= *h.cmdline_history_keys.add(1)) { *field::<i32>(xp,h.expand_context)=context(h,9); }
     *state_field::<i32>(h,state,21)=0;
@@ -3291,9 +3288,9 @@ export!(reovim_nextwild, (xp:*mut c_void,mode:i32,options:i32,escape:bool) -> i3
     let navigating=matches!(mode,4 | 5 | 11 | 12 | 13);
     let line=crate::completion::ex_getln_retired::c_reovim_cmdline_current();
     let runtime=&*crate::completion::retired::reovim_completion_runtime();
-    if load::<i32>(xp,h.expand_file_count)== -1 {
-        *crate::completion::retired::reovim_completion_search_origin().cast_mut()=load(xp,h.completion_presearch_offset);
-        if command_load::<i32>(h,line,13)!=0 && command_load::<i32>(h,line,11)==h.completion_command_context {
+    if load::<i32>(xp,crate::options::EXPAND_FILE_COUNT)== -1 {
+        *crate::completion::retired::reovim_completion_search_origin().cast_mut()=load(xp,crate::options::COMPLETION_PRESEARCH_OFFSET);
+        if command_load::<i32>(h,line,13)!=0 && command_load::<i32>(h,line,11)==crate::options::COMPLETION_COMMAND_CONTEXT {
             reovim_set_cmd_context(xp,command_load(h,line,0),command_load(h,line,2),command_load(h,line,3),0,h);
         } else {
             *runtime.may_expand=options & 0x8000!=0;
@@ -3304,20 +3301,20 @@ export!(reovim_nextwild, (xp:*mut c_void,mode:i32,options:i32,escape:bool) -> i3
         *runtime.show_tail=reovim_expand_showtail(xp,h);
     }
     let current=load::<i32>(xp,h.expand_context);
-    if current==h.expand_unsuccessful { h.completion_beep_flush();return 1; }
+    if current==crate::options::EXPAND_UNSUCCESSFUL { h.completion_beep_flush();return 1; }
     if current==context(h,9) { return 0; }
     let start=load::<*mut u8>(xp,h.expand_pattern).offset_from(command_load::<*mut u8>(h,line,0)) as i32;
     let position=command_load::<i32>(h,line,3);
     assert!(position>=start);
-    *field::<usize>(xp,h.expand_pattern_length)=position as usize-start as usize;
-    if triggered && current==h.completion_command_context && load::<usize>(xp,h.expand_pattern_length)==0 { return 0; }
+    *field::<usize>(xp,crate::options::EXPAND_PATTERN_LENGTH)=position as usize-start as usize;
+    if triggered && current==crate::options::COMPLETION_COMMAND_CONTEXT && load::<usize>(xp,crate::options::EXPAND_PATTERN_LENGTH)==0 { return 0; }
     if !*h.cmdline_silent && !triggered && !navigating && !crate::options::retired::cmdline_external_ui() && !crate::options::retired::completion_external_wildmenu() {
         ((*h.windows).message_puts)(c"...".as_ptr().cast());h.completion_ui_flush();
     }
     let selected=if navigating { reovim_ExpandOne(xp,ptr::null_mut(),ptr::null_mut(),0,mode,h) }
         else {
             let pattern=load::<*mut u8>(xp,h.expand_pattern);
-            let length=load::<usize>(xp,h.expand_pattern_length);
+            let length=load::<usize>(xp,crate::options::EXPAND_PATTERN_LENGTH);
             let temporary=if reovim_cmdline_fuzzy_completion_supported(xp,h) || current==context(h,1) { command_copy_bounded(h,pattern,length) }
                 else { reovim_addstar(pattern,length,current,h) };
             let flags=options | 0x02 | 0x10 | 0x40 | if escape { 0x80 } else { 0 } | if *h.wild_ignore_case!=0 { 0x100 } else { 0 };
@@ -3326,7 +3323,7 @@ export!(reovim_nextwild, (xp:*mut c_void,mode:i32,options:i32,escape:bool) -> i3
             ((*(*h.windows).values).free)(temporary.cast());
             if !result.is_null() && mode==7 {
                 let mut prefix=0;
-                let length=load::<usize>(xp,h.expand_pattern_length);
+                let length=load::<usize>(xp,crate::options::EXPAND_PATTERN_LENGTH);
                 let buffer=command_load::<*mut u8>(h,line,0);
                 while prefix<length && !matches!(*buffer.add(start as usize+prefix),b'*' | b'?') { prefix+=1; }
                 if bytes(result).len()<prefix { ((*(*h.windows).values).free)(result.cast());result=ptr::null_mut(); }
@@ -3341,7 +3338,7 @@ export!(reovim_nextwild, (xp:*mut c_void,mode:i32,options:i32,escape:bool) -> i3
     }
     if !selected.is_null() && !*h.completion_interrupt && options & 0x4000==0 {
         let length=bytes(selected).len();
-        let difference=length as i32-load::<usize>(xp,h.expand_pattern_length) as i32;
+        let difference=length as i32-load::<usize>(xp,crate::options::EXPAND_PATTERN_LENGTH) as i32;
         let old_length=command_load::<i32>(h,line,2);
         if old_length+difference+4>command_load::<i32>(h,line,1) {
             reovim_realloc_cmdbuff(old_length+difference+4,h);
@@ -3357,8 +3354,8 @@ export!(reovim_nextwild, (xp:*mut c_void,mode:i32,options:i32,escape:bool) -> i3
     }
     reovim_redrawcmd(h);reovim_cursorcmd(h);
     if load::<i32>(xp,h.expand_context)== *h.completion_special_contexts.add(7) && selected.is_null() { return 0; }
-    if load::<i32>(xp,h.expand_file_count)<=0 && selected.is_null() { h.completion_beep_flush(); }
-    else if load::<i32>(xp,h.expand_file_count)==1 && options & 0x4000==0 && !navigating { reovim_ExpandOne(xp,ptr::null_mut(),ptr::null_mut(),0,1,h); }
+    if load::<i32>(xp,crate::options::EXPAND_FILE_COUNT)<=0 && selected.is_null() { h.completion_beep_flush(); }
+    else if load::<i32>(xp,crate::options::EXPAND_FILE_COUNT)==1 && options & 0x4000==0 && !navigating { reovim_ExpandOne(xp,ptr::null_mut(),ptr::null_mut(),0,1,h); }
     ((*(*h.windows).values).free)(selected.cast());
     1
 });
@@ -3367,15 +3364,15 @@ internal!(reovim_command_line_wildchar_complete, (state:*mut c_void) -> i32, h, 
     let mut options=0x08;
     let escape=state_load::<i32>(h,state,2)!=b'@' as i32;
     let key=state_load::<i32>(h,state,3);
-    let clear_if_empty=key==h.command_wild_key;
+    let clear_if_empty=key==crate::options::COMMAND_WILD_KEY;
     let values=core::slice::from_raw_parts(h.cmdline_wildmode_values,5);
     let noselect = *h.wildmenu_enabled!=0 && *h.cmdline_wildmode_flags & values[4]!=0;
     let xp=state_field::<c_void>(h,state,6);
     if *h.cmdline_wildmode_flags.add(state_load::<i32>(h,state,21) as usize) & values[3]!=0 { options|=0x1000; }
     let result;
-    if load::<i32>(xp,h.expand_file_count)>0 {
+    if load::<i32>(xp,crate::options::EXPAND_FILE_COUNT)>0 {
         let active = *h.cmdline_wildmode_flags.add(state_load::<i32>(h,state,21) as usize);
-        if load::<i32>(xp,h.expand_file_count)>1 && !state_load::<bool>(h,state,20) && active & values[2]!=0 {
+        if load::<i32>(xp,crate::options::EXPAND_FILE_COUNT)>1 && !state_load::<bool>(h,state,20) && active & values[2]!=0 {
             reovim_showmatches(xp,false,true,noselect,h);reovim_redrawcmd(h);
             *state_field::<bool>(h,state,20)=true;
         }
@@ -3386,22 +3383,22 @@ internal!(reovim_command_line_wildchar_complete, (state:*mut c_void) -> i32, h, 
         let list = *h.cmdline_wildmode_flags & values[2]!=0;
         let full = *h.cmdline_wildmode_flags & values[1]!=0;
         *state_field::<i32>(h,state,21)=0;
-        if key== *h.wild_character as i32 || key== *h.wild_character_mapping as i32 || key==h.command_wild_key || key==26 {
+        if key== *h.wild_character as i32 || key== *h.wild_character_mapping as i32 || key==crate::options::COMMAND_WILD_KEY || key==26 {
             options|=0x8000;
-            if key==h.command_wild_key { options|=0x10000; }
+            if key==crate::options::COMMAND_WILD_KEY { options|=0x10000; }
             let search=state_field::<c_void>(h,state,8);
-            *field::<crate::value::mbyte::Position>(xp,h.completion_presearch_offset)=load(search,*crate::completion::ex_getln_retired::c_reovim_search_incstate_fields());
+            *field::<crate::value::mbyte::Position>(xp,crate::options::COMPLETION_PRESEARCH_OFFSET)=load(search,*crate::completion::ex_getln_retired::c_reovim_search_incstate_fields());
         }
         let before=command_load::<i32>(h,crate::completion::ex_getln_retired::c_reovim_cmdline_current(),3);
         result=if longest { reovim_nextwild(xp,7,options,escape,h) }
             else { if noselect || list { options|=0x4000; } reovim_nextwild(xp,3,options,escape,h) };
-        if clear_if_empty && load::<i32>(xp,h.expand_file_count)<=0 { h.cmdline_popup_check_clear(); }
+        if clear_if_empty && load::<i32>(xp,crate::options::EXPAND_FILE_COUNT)<=0 { h.cmdline_popup_check_clear(); }
         if *h.completion_interrupt {
             h.completion_peek_character();*h.completion_interrupt=false;
             reovim_ExpandOne(xp,ptr::null_mut(),ptr::null_mut(),0,1,h);
             *field::<i32>(xp,h.expand_context)=context(h,9);return 2;
         }
-        if result==1 && load::<i32>(xp,h.expand_file_count)>if noselect { 0 } else { 1 } {
+        if result==1 && load::<i32>(xp,crate::options::EXPAND_FILE_COUNT)>if noselect { 0 } else { 1 } {
             if longest {
                 let found=command_load::<i32>(h,crate::completion::ex_getln_retired::c_reovim_cmdline_current(),3)!=before;
                 if list || (*h.wildmenu_enabled!=0 && full) { reovim_showmatches(xp,*h.wildmenu_enabled!=0,list,true,h); }
@@ -3420,7 +3417,7 @@ internal!(reovim_command_line_wildchar_complete, (state:*mut c_void) -> i32, h, 
             } else { crate::options::retired::completion_beep(); }
             reovim_redrawcmd(h);
             if list { *state_field::<bool>(h,state,20)=true; }
-        } else if load::<i32>(xp,h.expand_file_count)== -1 { *field::<i32>(xp,h.expand_context)=context(h,9); }
+        } else if load::<i32>(xp,crate::options::EXPAND_FILE_COUNT)== -1 { *field::<i32>(xp,h.expand_context)=context(h,9); }
     }
     let index=state_field::<i32>(h,state,21);
     if *index<3 { *index+=1; }
@@ -3447,27 +3444,27 @@ internal!(reovim_cmdpreview_open_buf, () -> *mut c_void, h, {
     h.cmdpreview_prepare_buffer(save.as_mut_ptr().cast(),buffer);
     crate::value::window::reovim_buf_clear(h.windows);
     let current = *w.current_buf;
-    *field::<i32>(current,h.buffer_modifiable)=1;
-    *field::<i64>(current,h.buffer_undolevels) = -1;
-    *field::<i64>(current,h.cmdpreview_textwidth)=0;
+    *field::<i32>(current,crate::options::BUFFER_MODIFIABLE)=1;
+    *field::<i64>(current,crate::options::BUFFER_UNDOLEVELS) = -1;
+    *field::<i64>(current,crate::options::CMDPREVIEW_TEXTWIDTH)=0;
     h.cmdpreview_restore_buffer(save.as_mut_ptr().cast());
-    *crate::completion::ex_getln_retired::c_reovim_cmdpreview_buffer_number()=load(buffer,h.cmdpreview_buffer_handle);
+    *crate::completion::ex_getln_retired::c_reovim_cmdpreview_buffer_number()=load(buffer,crate::options::CMDPREVIEW_BUFFER_HANDLE);
     buffer
 });
 internal!(reovim_cmdpreview_open_win, (buffer:*mut c_void) -> *mut c_void, h, {
     let w=&*h.windows;
     let saved = *w.current_win;
-    if crate::value::window::reovim_win_split(*h.cmdpreview_height as i32,w.split_bottom,h.windows)==0 { return ptr::null_mut(); }
+    if crate::value::window::reovim_win_split(*h.cmdpreview_height as i32,crate::value::window::SPLIT_BOTTOM,h.windows)==0 { return ptr::null_mut(); }
     let preview = *w.current_win;
     let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
     let mut tried=core::mem::MaybeUninit::<[usize;16]>::uninit();
     h.command_try_enter(tried.as_mut_ptr().cast());
-    let result=crate::value::window::reovim_do_buffer_ext(h.cmdpreview_goto_buffer,h.cmdpreview_first_buffer,1,load(buffer,h.cmdpreview_buffer_handle),0,h.windows);
+    let result=crate::value::window::reovim_do_buffer_ext(crate::options::CMDPREVIEW_GOTO_BUFFER,crate::options::CMDPREVIEW_FIRST_BUFFER,1,load(buffer,crate::options::CMDPREVIEW_BUFFER_HANDLE),0,h.windows);
     h.command_try_leave(tried.as_mut_ptr().cast(),&mut error);
     if error.kind!= -1 || result==0 { h.command_clear_error(&mut error);return ptr::null_mut(); }
     let current = *w.current_win;
-    for offset in [w.win_cursorline,w.win_cursorcolumn,w.win_spell,h.cmdpreview_fold_enabled] { *field::<i32>(current,offset)=0; }
-    crate::value::window::reovim_win_enter_ext(saved,h.cmdpreview_enter_flags,h.windows);
+    for offset in [w.win_cursorline,w.win_cursorcolumn,crate::value::window::WIN_SPELL,crate::options::CMDPREVIEW_FOLD_ENABLED] { *field::<i32>(current,offset)=0; }
+    crate::value::window::reovim_win_enter_ext(saved,crate::options::CMDPREVIEW_ENTER_FLAGS,h.windows);
     preview
 });
 internal!(reovim_cmdpreview_close_win, () -> (), h, {
@@ -3540,20 +3537,20 @@ internal!(reovim_cmdpreview_prepare, (info:*mut c_void) -> (), h, {
     let mut window = *w.first_win;
     while !window.is_null() {
         let buffer=load::<*mut c_void>(window,w.win_buffer);
-        if load::<i32>(buffer,h.cmdpreview_buffer_handle)!= *crate::completion::ex_getln_retired::c_reovim_cmdpreview_buffer_number() {
+        if load::<i32>(buffer,crate::options::CMDPREVIEW_BUFFER_HANDLE)!= *crate::completion::ex_getln_retired::c_reovim_cmdpreview_buffer_number() {
             if seen.insert(buffer as usize) {
                 let mut storage=core::mem::MaybeUninit::<[usize;128]>::uninit();let saved=storage.as_mut_ptr().cast::<c_void>();
                 *field::<*mut c_void>(saved,*layout.add(14))=buffer;
-                *field::<i32>(saved,*layout.add(15))=load(buffer,h.buffer_modifiable);
-                *field::<i64>(saved,*layout.add(16))=load(buffer,h.buffer_undolevels);
-                *field::<i32>(saved,*layout.add(17))=load(buffer,h.buffer_changed);
+                *field::<i32>(saved,*layout.add(15))=load(buffer,crate::options::BUFFER_MODIFIABLE);
+                *field::<i64>(saved,*layout.add(16))=load(buffer,crate::options::BUFFER_UNDOLEVELS);
+                *field::<i32>(saved,*layout.add(17))=load(buffer,crate::options::BUFFER_CHANGED);
                 *field::<crate::value::mbyte::Position>(saved,*layout.add(18))=load(buffer,*layout.add(8));
                 *field::<crate::value::mbyte::Position>(saved,*layout.add(19))=load(buffer,*layout.add(9));
                 *field::<i64>(saved,*layout.add(20))=load(buffer,*layout.add(10));
                 reovim_cmdpreview_save_undo(field(saved,*layout.add(21)),buffer,h);
                 preview_push(h,buffers,saved.cast(),*layout.add(5));
                 h.cmdpreview_clear_undo(buffer);
-                *field::<i64>(buffer,h.buffer_undolevels)=i32::MAX as i64;
+                *field::<i64>(buffer,crate::options::BUFFER_UNDOLEVELS)=i32::MAX as i64;
             }
             let mut storage=core::mem::MaybeUninit::<[usize;128]>::uninit();let saved=storage.as_mut_ptr().cast::<c_void>();
             *field::<*mut c_void>(saved,*layout.add(22))=window;
@@ -3574,7 +3571,7 @@ internal!(reovim_cmdpreview_prepare, (info:*mut c_void) -> (), h, {
     *h.search_highlight_option.cast_mut()=0;
     *field::<i32>(h.cmdpreview_modifiers,*layout.add(11))=0;
     *field::<i32>(h.cmdpreview_modifiers,*layout.add(12))=0;
-    *field::<i32>(h.cmdpreview_modifiers,*layout.add(13))|=h.cmdpreview_no_swap;
+    *field::<i32>(h.cmdpreview_modifiers,*layout.add(13))|=crate::options::CMDPREVIEW_NO_SWAP;
     h.undo_sync(true);
 });
 internal!(reovim_cmdpreview_restore_state, (info:*mut c_void) -> (), h, {
@@ -3584,17 +3581,17 @@ internal!(reovim_cmdpreview_restore_state, (info:*mut c_void) -> (), h, {
     for index in 0..(*buffers).size {
         let saved=(*buffers).items.add(index * *layout.add(5)).cast::<c_void>();
         let buffer=load::<*mut c_void>(saved,*layout.add(14));
-        *field::<i32>(buffer,h.buffer_changed)=load(saved,*layout.add(17));
+        *field::<i32>(buffer,crate::options::BUFFER_CHANGED)=load(saved,*layout.add(17));
         h.cmdpreview_clear_marks(buffer,crate::completion::ex_getln_retired::c_reovim_cmdpreview_namespace() as u32,0,0,i32::MAX,i32::MAX);
         let undo=field::<c_void>(saved,*layout.add(21));
         if load::<i32>(buffer,*undo_layout.add(7*3))!=load::<i32>(undo,*undo_layout.add(7*3+1)) {
             let current=load::<*mut c_void>(buffer,*undo_layout.add(3*3));
             let mut header=if current.is_null() { load(buffer,*undo_layout.add(2*3)) } else { current };
             let mut count=0;
-            while !header.is_null() { header=load(header,h.cmdpreview_undo_next);count+=1; }
+            while !header.is_null() { header=load(header,crate::options::CMDPREVIEW_UNDO_NEXT);count+=1; }
             let mut context=core::mem::MaybeUninit::<[usize;128]>::uninit();
             h.cmdpreview_prepare_buffer(context.as_mut_ptr().cast(),buffer);
-            if !load::<bool>(*w.current_buf,w.buffer_undo_synced) { h.undo_sync(true); }
+            if !load::<bool>(*w.current_buf,crate::value::window::BUFFER_UNDO_SYNCED) { h.undo_sync(true); }
             if !crate::options::retired::u_undo_and_forget(count,false) { std::process::abort(); }
             h.cmdpreview_restore_buffer(context.as_mut_ptr().cast());
         }
@@ -3604,8 +3601,8 @@ internal!(reovim_cmdpreview_restore_state, (info:*mut c_void) -> (), h, {
         *field::<crate::value::mbyte::Position>(buffer,*layout.add(9))=load(saved,*layout.add(19));
         let tick=load::<i64>(saved,*layout.add(20));
         if tick!=load::<i64>(buffer,*layout.add(10)) { crate::value::window::reovim_buf_set_changedtick(buffer,tick,h.windows); }
-        *field::<i64>(buffer,h.buffer_undolevels)=load(saved,*layout.add(16));
-        *field::<i32>(buffer,h.buffer_modifiable)=load(saved,*layout.add(15));
+        *field::<i64>(buffer,crate::options::BUFFER_UNDOLEVELS)=load(saved,*layout.add(16));
+        *field::<i32>(buffer,crate::options::BUFFER_MODIFIABLE)=load(saved,*layout.add(15));
     }
     let windows=field::<PreviewVector>(info,*layout.add(1));
     for index in 0..(*windows).size {
@@ -3640,13 +3637,13 @@ internal!(reovim_cmdpreview_may_show, (_state:*mut c_void) -> bool, h, {
     if !valid { ((*(*h.windows).values).free)(text.cast());return false; }
     let layout=crate::completion::ex_getln_retired::c_reovim_cmdpreview_dispatch_layout();
     let flags=load::<u32>(command,*layout);
-    if flags & h.cmdpreview_preview_flag==0 {
+    if flags & crate::options::CMDPREVIEW_PREVIEW_FLAG==0 {
         crate::options::retired::undo_cmdmod(field(parsed,*layout.add(3)));
         ((*(*h.windows).values).free)(text.cast());return false;
     }
     reovim_cursorcmd(h);reovim_cmdline_ui_flush(h);
     let first=field::<i32>(command,*layout.add(1));let last=field::<i32>(command,*layout.add(2));
-    if flags & h.cmdpreview_range_flag!=0 && *first>*last { ptr::swap(first,last); }
+    if flags & crate::options::CMDPREVIEW_RANGE_FLAG!=0 && *first>*last { ptr::swap(first,last); }
     let mut saved_storage=core::mem::MaybeUninit::<[usize;128]>::uninit();
     let saved=saved_storage.as_mut_ptr().cast::<c_void>();
     let mut split = **h.command_preview_option==b's';
@@ -3658,7 +3655,7 @@ internal!(reovim_cmdpreview_may_show, (_state:*mut c_void) -> bool, h, {
         buffer=reovim_cmdpreview_open_buf(h);
         if buffer.is_null() {
             let value=crate::options::OptionValue{kind:2,data:crate::options::OptionData{string:crate::options::OptionString{data:c"nosplit".as_ptr().cast_mut().cast(),size:7}}};
-            crate::options::reovim_set_option_direct(h.cmdpreview_option_index,value,0,h.no_script_id,h);
+            crate::options::reovim_set_option_direct(crate::options::CMDPREVIEW_OPTION_INDEX,value,0,h.no_script_id,h);
             split=false;
         }
     }
@@ -3696,8 +3693,8 @@ internal!(reovim_getcmdline_prompt, (first:i32,prompt:*const u8,highlight:i32,ex
     let mut storage=core::mem::MaybeUninit::<[usize;128]>::uninit();
     let saved=storage.as_mut_ptr().cast::<c_void>();
     let restore = !command_load::<*mut u8>(h,line,0).is_null();
-    if restore { ptr::copy_nonoverlapping(line.cast::<u8>(),saved.cast::<u8>(),h.cmdline_structure_size); }
-    ptr::write_bytes(line.cast::<u8>(),0,h.cmdline_structure_size);
+    if restore { ptr::copy_nonoverlapping(line.cast::<u8>(),saved.cast::<u8>(),crate::options::CMDLINE_STRUCTURE_SIZE); }
+    ptr::write_bytes(line.cast::<u8>(),0,crate::options::CMDLINE_STRUCTURE_SIZE);
     if restore { *command_field::<*mut c_void>(h,line,19)=saved; }
     let sequence=crate::completion::ex_getln_retired::c_reovim_cmdline_prompt_sequence();
     *command_field::<u32>(h,line,15) = *sequence;*sequence=(*sequence).wrapping_add(1);
@@ -3715,7 +3712,7 @@ internal!(reovim_getcmdline_prompt, (first:i32,prompt:*const u8,highlight:i32,ex
     let result=reovim_command_line_enter(first,1,0,false,h);
     let line=crate::completion::ex_getln_retired::c_reovim_cmdline_current();
     *command_field::<i32>(h,line,22)=0;
-    if restore { ptr::copy_nonoverlapping(saved.cast::<u8>(),line.cast::<u8>(),h.cmdline_structure_size); }
+    if restore { ptr::copy_nonoverlapping(saved.cast::<u8>(),line.cast::<u8>(),crate::options::CMDLINE_STRUCTURE_SIZE); }
     *h.completion_message_silent=message_silent;*h.cmdline_silent.cast_mut()=silent;
     if !command_load::<*mut u8>(h,line,0).is_null() { *(*h.windows).message_column.cast_mut()=saved_column; }
     result
@@ -3817,10 +3814,10 @@ internal!(reovim_color_expr_cmdline, (line:*const c_void,colored:*mut c_void) ->
     let mut storage=core::mem::MaybeUninit::<[usize;256]>::uninit();
     let state=storage.as_mut_ptr().cast::<c_void>();
     crate::options::retired::cmdline_expression_parser_init(state,(&mut current as *mut *mut CommandParserLine).cast(),(&mut colors as *mut CommandParserColors).cast());
-    let ast=crate::options::retired::viml_pexpr_parse(state,h.cmdline_expression_flags);
+    let ast=crate::options::retired::viml_pexpr_parse(state,crate::options::CMDLINE_EXPRESSION_FLAGS);
     crate::options::retired::viml_pexpr_free_ast(ast);
     crate::options::retired::viml_parser_destroy(state);
-    let output=field::<PreviewVector>(colored,h.cmdline_colored_vector);
+    let output=field::<PreviewVector>(colored,crate::options::CMDLINE_COLORED_VECTOR);
     (*output).capacity=colors.size;
     (*output).items=((*(*(*h.windows).values).array).realloc)((*output).items.cast(),colors.size*core::mem::size_of::<CommandColor>()).cast();
     let mut previous=0;
@@ -3860,11 +3857,11 @@ internal!(reovim_color_cmdline, (line:*mut c_void) -> bool, h, {
     use crate::value::{Value,Payload,Callback,CallbackPayload};
     let v=(*h.windows).values;
     let colored=command_field::<c_void>(h,line,17);
-    let cache=field::<*mut u8>(colored,h.cmdline_color_cache_text);
+    let cache=field::<*mut u8>(colored,crate::options::CMDLINE_COLOR_CACHE_TEXT);
     let prompt=command_load::<u32>(h,line,15);
     let text=command_load::<*mut u8>(h,line,0);
-    if load::<u32>(colored,h.cmdline_color_cache_prompt)==prompt && !(*cache).is_null() && bytes(*cache)==bytes(text) { return true; }
-    let colors=field::<PreviewVector>(colored,h.cmdline_colored_vector);
+    if load::<u32>(colored,crate::options::CMDLINE_COLOR_CACHE_PROMPT)==prompt && !(*cache).is_null() && bytes(*cache)==bytes(text) { return true; }
+    let colors=field::<PreviewVector>(colored,crate::options::CMDLINE_COLORED_VECTOR);
     (*colors).size=0;
     if text.is_null() || *text==0 { ((*v).free)((*cache).cast());*cache=ptr::null_mut();return true; }
     let mut arg=Value{kind:2,lock:0,data:Payload{string:text}};
@@ -3957,7 +3954,7 @@ internal!(reovim_color_cmdline, (line:*mut c_void) -> bool, h, {
     assert!(error.kind== -1);
     if free_callback { h.callback_free(&mut callback); }
     ((*v).free)((*cache).cast());
-    *field::<u32>(colored,h.cmdline_color_cache_prompt)=command_load(h,line,15);
+    *field::<u32>(colored,crate::options::CMDLINE_COLOR_CACHE_PROMPT)=command_load(h,line,15);
     *cache=if allocated { arg.data.string } else {
         let length=command_load::<i32>(h,line,2) as usize;
         let copied=crate::options::retired::xmalloc(length+1);
@@ -4037,9 +4034,9 @@ export!(reovim_set_one_cmd_context, (xp:*mut c_void,buffer:*const u8) -> *const 
     let mut storage=core::mem::MaybeUninit::<[usize;128]>::uninit();let ex=storage.as_mut_ptr().cast::<c_void>();
     let mut context_value=context(h,9);let mut force=false;let mut filter=false;
     h.completion_initialize(xp);
-    *field::<*const u8>(xp,h.expand_pattern)=buffer;*field::<*const u8>(xp,h.expand_line)=buffer;
-    *field::<i32>(xp,h.expand_context)=h.completion_command_context;
-    *field::<u32>(ex,h.completion_ex_argument_flags)=0;
+    *field::<*const u8>(xp,h.expand_pattern)=buffer;*field::<*const u8>(xp,crate::options::EXPAND_LINE)=buffer;
+    *field::<i32>(xp,h.expand_context)=crate::options::COMPLETION_COMMAND_CONTEXT;
+    *field::<u32>(ex,crate::options::COMPLETION_EX_ARGUMENT_FLAGS)=0;
     let mut command=buffer;
     while matches!(*command,b' ' | b'\t' | b':' | b'|') { command=command.add(1); }
     *field::<*const u8>(xp,h.expand_pattern)=command;
@@ -4054,9 +4051,9 @@ export!(reovim_set_one_cmd_context, (xp:*mut c_void,buffer:*const u8) -> *const 
     if text.is_null() { return ptr::null(); }
     *field::<i32>(xp,h.expand_context)=context(h,9);
     if *text==b'!' { force=true;text=text.add(1); }
-    let index=load::<i32>(ex,h.ex_command_index);
-    if !h.completion_is_user_command(index) { *field::<u32>(ex,h.completion_ex_argument_flags)=crate::options::retired::excmd_get_argt(index); }
-    let flags=load::<u32>(ex,h.completion_ex_argument_flags);
+    let index=load::<i32>(ex,crate::options::EX_COMMAND_INDEX);
+    if !h.completion_is_user_command(index) { *field::<u32>(ex,crate::options::COMPLETION_EX_ARGUMENT_FLAGS)=crate::options::retired::excmd_get_argt(index); }
+    let flags=load::<u32>(ex,crate::options::COMPLETION_EX_ARGUMENT_FLAGS);
     let masks=core::slice::from_raw_parts(h.completion_argument_flags,6);
     let commands=core::slice::from_raw_parts(h.completion_argument_commands,6);
     let mut argument=skipwhite(text);
@@ -4119,7 +4116,7 @@ export!(reovim_redraw_wildmenu, (xp:*mut c_void,count:i32,matches:*mut *mut u8,s
     let mut selected=selected;
     if matches.is_null() { return; }
     let w=&*h.windows;let screen=&*h.screen;
-    let buffer=crate::options::retired::xmalloc(*w.columns as usize*h.completion_max_character_bytes+1);
+    let buffer=crate::options::retired::xmalloc(*w.columns as usize*crate::options::COMPLETION_MAX_CHARACTER_BYTES+1);
     let first=h.completion_first_match();
     let mut highlight=true;
     let mut selected_start=ptr::null_mut();let mut selected_end=ptr::null_mut();let mut selected_column=0;
@@ -4198,7 +4195,7 @@ export!(reovim_redraw_wildmenu, (xp:*mut c_void,count:i32,matches:*mut *mut u8,s
         h.completion_grid_puts(0,buffer,-1,attribute);
         if !selected_start.is_null() && highlight {
             *selected_end=0;
-            let selected_attribute=((*h.completion_status).global_attribute)(h.completion_selected_highlight);
+            let selected_attribute=((*h.completion_status).global_attribute)(crate::options::COMPLETION_SELECTED_HIGHLIGHT);
             h.completion_grid_puts(selected_column,selected_start,-1,selected_attribute);
         }
         crate::grid::controller::abi::reovim_grid_grid_line_fill(cells,*w.columns,fill,attribute, (*screen.messages).grids);crate::grid::controller::abi::reovim_grid_grid_line_flush((*screen.messages).grids);
@@ -4295,7 +4292,7 @@ export!(reovim_get_scriptnames_arg, (_xp:*mut c_void,index:i32) -> *mut u8, h, {
     let id=index.wrapping_add(1);
     if id<=0 || id>(*h.completion_scripts).len { return ptr::null_mut(); }
     let script = *(*h.completion_scripts).data.cast::<*mut c_void>().add(index as usize);
-    h.completion_home_display(load(script,h.completion_script_name_offset),h.name_buffer,h.path_capacity);
+    h.completion_home_display(load(script,crate::options::COMPLETION_SCRIPT_NAME_OFFSET),h.name_buffer,crate::options::PATH_CAPACITY);
     h.name_buffer
 });
 
@@ -4312,13 +4309,13 @@ export!(reovim_set_context_by_cmdname, (command:*const u8,index:i32,xp:*mut c_vo
     if index== *h.completion_context_user_commands || index== *h.completion_context_user_commands.add(1) {
         return crate::completion::user_context::usercmd_retired::set_context_in_user_cmdarg(command,argument,flags,context_value,xp,force);
     }
-    if index<0 || index as usize>=h.completion_context_rule_count { return ptr::null(); }
+    if index<0 || index as usize>=crate::options::COMPLETION_CONTEXT_RULE_COUNT { return ptr::null(); }
     let rule = *h.completion_context_rules.add(index as usize);
     match rule.action {
         0 => {} // NONE
         1 => { *field::<i32>(xp,h.expand_context)=rule.context;*field::<*const u8>(xp,h.expand_pattern)=argument; } // SET_PATTERN
         2 => { *field::<i32>(xp,h.expand_context)=rule.context; } // CONTEXT_ONLY
-        3 => { if load::<i32>(xp,h.expand_context)==context(h,4) { *field::<i32>(xp,h.expand_context)=if *crate::options::reovim_get_findfunc(h)!=0 { h.completion_find_context } else { context(h,19) }; } } // FIND
+        3 => { if load::<i32>(xp,h.expand_context)==context(h,4) { *field::<i32>(xp,h.expand_context)=if *crate::options::reovim_get_findfunc(h)!=0 { crate::options::COMPLETION_FIND_CONTEXT } else { context(h,19) }; } } // FIND
         4 => { if load::<i32>(xp,h.expand_context)==context(h,4) { *field::<i32>(xp,h.expand_context)=context(h,20); } } // CD
         5 => return argument, // RETURN
         6 => return reovim_set_context_in_filter_cmd(xp,argument,h), // FILTER
@@ -4329,7 +4326,7 @@ export!(reovim_set_context_by_cmdname, (command:*const u8,index:i32,xp:*mut c_vo
         11 => return reovim_find_cmd_after_isearch_cmd(xp,argument,h), // ISEARCH
         12 => return crate::options::retired::set_context_in_autocmd(xp,argument.cast_mut(),rule.context!=0), // AUTOCMD
         13 => { reovim_set_context_in_set_cmd(xp,argument.cast_mut(),rule.context,h); } // SET
-        14 => { *field::<i32>(xp,h.expand_context)=if *h.wildoption_flags & h.completion_tagfile_flag!=0 { context(h,35) } else { context(h,21) };*field::<*const u8>(xp,h.expand_pattern)=argument; } // TAG
+        14 => { *field::<i32>(xp,h.expand_context)=if *h.wildoption_flags & crate::options::COMPLETION_TAGFILE_FLAG!=0 { context(h,35) } else { context(h,21) };*field::<*const u8>(xp,h.expand_pattern)=argument; } // TAG
         15 => { crate::syntax::reovim_set_context_in_syntax_cmd(xp,argument,h.completion_syntax); } // SYNTAX
         16 => { crate::options::retired::set_context_for_expression(xp,argument,index); } // EXPRESSION
         17 => return reovim_set_context_in_unlet_cmd(xp,argument,h), // UNLET
@@ -4360,9 +4357,9 @@ internal!(reovim_command_line_execute, (state:*mut c_void,key:i32) -> i32, h, {
     let search=state_field::<c_void>(h,state,8);
     let search_layout=crate::completion::ex_getln_retired::c_reovim_search_incstate_fields();
     *state_field::<i32>(h,state,3)=key;
-    if command_load::<bool>(h,crate::completion::ex_getln_retired::c_reovim_cmdline_current(),14) && load::<i32>(xp,h.expand_file_count)>0 { reovim_command_line_end_wildmenu(state,false,-1,h); }
+    if command_load::<bool>(h,crate::completion::ex_getln_retired::c_reovim_cmdline_current(),14) && load::<i32>(xp,crate::options::EXPAND_FILE_COUNT)>0 { reovim_command_line_end_wildmenu(state,false,-1,h); }
     *command_field::<bool>(h,crate::completion::ex_getln_retired::c_reovim_cmdline_current(),14)=false;
-    if key==h.command_wild_key && state_load::<bool>(h,state,22) {
+    if key==crate::options::COMMAND_WILD_KEY && state_load::<bool>(h,state,22) {
         *state_field::<bool>(h,state,22)=false;return 1;
     }
     if keys[2..5].contains(&key) {
@@ -4403,17 +4400,17 @@ internal!(reovim_command_line_execute, (state:*mut c_void,key:i32) -> i32, h, {
     if key==3 && state_load::<i32>(h,state,2)!=b'@' as i32 && (!state_load::<bool>(h,state,23) || *h.exmode_active) && *h.cmdline_global_busy==0 { *h.completion_interrupt=false; }
     let lookfor=state_load::<*mut u8>(h,state,16);
     if !lookfor.is_null() && !keys[11..19].contains(&key) && !keys[5..7].contains(&key)
-        && (load::<i32>(xp,h.expand_file_count)>0 || !matches!(key,16 | 14)) {
+        && (load::<i32>(xp,crate::options::EXPAND_FILE_COUNT)>0 || !matches!(key,16 | 14)) {
         ((*w.values).free)(lookfor.cast());*state_field::<*mut u8>(h,state,16)=ptr::null_mut();*state_field::<i32>(h,state,17)=0;
     }
-    if key!= *h.wild_character as i32 && key==keys[19] && load::<i32>(xp,h.expand_file_count)>0 { key=16;*state_field::<i32>(h,state,3)=key; }
+    if key!= *h.wild_character as i32 && key==keys[19] && load::<i32>(xp,crate::options::EXPAND_FILE_COUNT)>0 { key=16;*state_field::<i32>(h,state,3)=key; }
     if *h.wildmenu_enabled!=0 {
         key=reovim_wildmenu_translate_key(crate::completion::ex_getln_retired::c_reovim_cmdline_current(),key,xp,state_load(h,state,20),h);
         *state_field::<i32>(h,state,3)=key;
     }
     let key_is_wild=(key== *h.wild_character as i32 && *h.key_typed) || key== *h.wild_character_mapping as i32;
     let mut wild_type=0;
-    if (reovim_cmdline_pum_active(h) || *h.wildmenu_showing!=0 || state_load::<bool>(h,state,20)) && !key_is_wild && load::<i32>(xp,h.expand_file_count)>0 && matches!(key,5 | 25) {
+    if (reovim_cmdline_pum_active(h) || *h.wildmenu_showing!=0 || state_load::<bool>(h,state,20)) && !key_is_wild && load::<i32>(xp,crate::options::EXPAND_FILE_COUNT)>0 && matches!(key,5 | 25) {
         wild_type=if key==5 { 9 } else { 10 };reovim_nextwild(xp,wild_type,0x08,state_load::<i32>(h,state,2)!=b'@' as i32,h);
     }
     key=state_load(h,state,3);
@@ -4447,7 +4444,7 @@ internal!(reovim_command_line_execute, (state:*mut c_void,key:i32) -> i32, h, {
             if key==keys[21] { *state_field::<i32>(h,state,3)=10; }
         } else {
             *state_field::<bool>(h,state,18)=false;
-            if reovim_ccheck_abbr(key.wrapping_add(h.cmdline_abbreviation_offset),h)!=0 { return reovim_command_line_changed(state,h); }
+            if reovim_ccheck_abbr(key.wrapping_add(crate::options::CMDLINE_ABBREVIATION_OFFSET),h)!=0 { return reovim_command_line_changed(state,h); }
             if !*h.cmdline_silent {
                 if !crate::options::retired::cmdline_external_ui() { h.message_goto(*w.message_row,0); }
                 h.completion_ui_flush();
@@ -4456,16 +4453,16 @@ internal!(reovim_command_line_execute, (state:*mut c_void,key:i32) -> i32, h, {
         }
     }
     key=state_load(h,state,3);
-    if (key== *h.wild_character as i32 && !state_load::<bool>(h,state,18) && *h.key_typed) || key== *h.wild_character_mapping as i32 || key==h.command_wild_key || key==26 {
-        if key==h.command_wild_key { *h.cmdpreview_errors_silent+=1; }
+    if (key== *h.wild_character as i32 && !state_load::<bool>(h,state,18) && *h.key_typed) || key== *h.wild_character_mapping as i32 || key==crate::options::COMMAND_WILD_KEY || key==26 {
+        if key==crate::options::COMMAND_WILD_KEY { *h.cmdpreview_errors_silent+=1; }
         let result=reovim_command_line_wildchar_complete(state,h);
-        if state_load::<i32>(h,state,3)==h.command_wild_key { *h.cmdpreview_errors_silent-=1; }
+        if state_load::<i32>(h,state,3)==crate::options::COMMAND_WILD_KEY { *h.cmdpreview_errors_silent-=1; }
         if result==2 { return reovim_command_line_changed(state,h); }
-        if state_load::<i32>(h,state,3)==h.command_wild_key { return reovim_command_line_not_changed(state,h); }
+        if state_load::<i32>(h,state,3)==crate::options::COMMAND_WILD_KEY { return reovim_command_line_not_changed(state,h); }
     }
     *state_field::<bool>(h,state,18)=false;
     if state_load::<i32>(h,state,3)==keys[19] && *h.key_typed && reovim_nextwild(xp,3,0,state_load::<i32>(h,state,2)!=b'@' as i32,h)==1 {
-        if load::<i32>(xp,h.expand_file_count)>1 && ((!state_load::<bool>(h,state,20) && *h.cmdline_wildmode_flags.add(state_load::<i32>(h,state,21) as usize) & *h.cmdline_wildmode_values.add(2)!=0) || *h.wildmenu_enabled!=0) {
+        if load::<i32>(xp,crate::options::EXPAND_FILE_COUNT)>1 && ((!state_load::<bool>(h,state,20) && *h.cmdline_wildmode_flags.add(state_load::<i32>(h,state,21) as usize) & *h.cmdline_wildmode_values.add(2)!=0) || *h.wildmenu_enabled!=0) {
             reovim_showmatches(xp,*h.wildmenu_enabled!=0,*h.cmdline_wildmode_flags.add(state_load::<i32>(h,state,21) as usize) & *h.cmdline_wildmode_values.add(2)!=0,*h.cmdline_wildmode_flags & *h.cmdline_wildmode_values.add(4)!=0,h);
         }
         let escape=state_load::<i32>(h,state,2)!=b'@' as i32;
@@ -4495,7 +4492,7 @@ internal!(reovim_command_line_handle_key, (state:*mut c_void) -> i32, h, {
     let search=state_field::<c_void>(h,state,8);
     let key=state_load::<i32>(h,state,3);
     if !(command_load::<bool>(h,crate::completion::ex_getln_retired::c_reovim_cmdline_current(),23) && !matches!(key,27 | 3)) {
-        let rules=core::slice::from_raw_parts(h.cmdline_key_rules,h.cmdline_key_rule_count);
+        let rules=core::slice::from_raw_parts(h.cmdline_key_rules,crate::options::CMDLINE_KEY_RULE_COUNT);
         let action=rules.iter().find(|rule|rule.key==key).map_or(0,|rule|rule.action);
         let keys=core::slice::from_raw_parts(h.cmdline_execute_keys,23);
         match action {
@@ -4580,7 +4577,7 @@ internal!(reovim_command_line_handle_key, (state:*mut c_void) -> i32, h, {
                 if reovim_nextwild(xp,7,0,state_load::<i32>(h,state,2)!=b'@' as i32,h)!=0 { return reovim_command_line_changed(state,h); }
             }
             19 | 20 => {
-                if action==19 && load::<i32>(xp,h.expand_file_count)>0 {
+                if action==19 && load::<i32>(xp,crate::options::EXPAND_FILE_COUNT)>0 {
                     if reovim_nextwild(xp,if key==16 { 5 } else { 4 },0,state_load::<i32>(h,state,2)!=b'@' as i32,h)!=0 { return reovim_command_line_changed(state,h); }
                 } else if reovim_cmdline_pum_active(h) && keys[15..19].contains(&key) {
                     let mode=if key==keys[15] || key==keys[17] { 12 } else { 11 };
@@ -4614,7 +4611,7 @@ internal!(reovim_command_line_handle_key, (state:*mut c_void) -> i32, h, {
             _ => { if state_load::<i32>(h,state,3)>=0 { *h.cmdline_modifier_mask=0; } }
         }
         let key=state_load::<i32>(h,state,3);
-        if state_load::<bool>(h,state,25) && (key<0 || !crate::options::retired::vim_iswordc(key)) && (reovim_ccheck_abbr(if key>=0x100 { key.wrapping_add(h.cmdline_abbreviation_offset) } else { key },h)!=0 || key==29) { return reovim_command_line_changed(state,h); }
+        if state_load::<bool>(h,state,25) && (key<0 || !crate::options::retired::vim_iswordc(key)) && (reovim_ccheck_abbr(if key>=0x100 { key.wrapping_add(crate::options::CMDLINE_ABBREVIATION_OFFSET) } else { key },h)!=0 || key==29) { return reovim_command_line_changed(state,h); }
     }
     let key=state_load::<i32>(h,state,3);
     if key<0 || *h.cmdline_modifier_mask!=0 {
@@ -4719,9 +4716,9 @@ internal!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_line:
     let mut saved_storage=core::mem::MaybeUninit::<[usize;128]>::uninit();let saved=saved_storage.as_mut_ptr().cast::<c_void>();
     let line=crate::completion::ex_getln_retired::c_reovim_cmdline_current();let restore = !command_load::<*mut u8>(h,line,0).is_null();
     if restore {
-        assert!(clear_line);ptr::copy_nonoverlapping(line.cast::<u8>(),saved.cast::<u8>(),h.cmdline_structure_size);
-        ptr::write_bytes(line.cast::<u8>(),0,h.cmdline_structure_size);*command_field::<*mut c_void>(h,line,19)=saved;
-    } else if clear_line { ptr::write_bytes(line.cast::<u8>(),0,h.cmdline_structure_size); }
+        assert!(clear_line);ptr::copy_nonoverlapping(line.cast::<u8>(),saved.cast::<u8>(),crate::options::CMDLINE_STRUCTURE_SIZE);
+        ptr::write_bytes(line.cast::<u8>(),0,crate::options::CMDLINE_STRUCTURE_SIZE);*command_field::<*mut c_void>(h,line,19)=saved;
+    } else if clear_line { ptr::write_bytes(line.cast::<u8>(),0,crate::options::CMDLINE_STRUCTURE_SIZE); }
     if first== -1 { *state_field::<i32>(h,state,2)=0;*state_field::<bool>(h,state,23)=true; }
     let first=state_load::<i32>(h,state,2);boundary::init_line(first,indent,h,line);
     assert!(!command_load::<*mut u8>(h,crate::completion::ex_getln_retired::c_reovim_cmdline_current(),0).is_null());
@@ -4737,27 +4734,27 @@ internal!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_line:
             reovim_gotocmdline(true,h);reovim_redrawcmdprompt(h);
             let line=crate::completion::ex_getln_retired::c_reovim_cmdline_current();*command_field::<i32>(h,line,4)=command_load::<i32>(h,line,6)+i32::from(command_load::<i32>(h,line,5)!=0);
         }
-        *field::<i32>(xp,h.expand_context)=context(h,9);*field::<i32>(xp,h.expand_backslash)=0;
-        if !h.cmdline_shell_backslashes { *field::<bool>(xp,h.expand_shell)=false; }
+        *field::<i32>(xp,h.expand_context)=context(h,9);*field::<i32>(xp,crate::options::EXPAND_BACKSLASH)=0;
+        if !h.cmdline_shell_backslashes { *field::<bool>(xp,crate::options::EXPAND_SHELL)=false; }
         let line=crate::completion::ex_getln_retired::c_reovim_cmdline_current();
         if command_load::<i32>(h,line,13)!=0 {
-            *field::<i32>(xp,h.expand_context)=command_load(h,line,11);*field::<*mut u8>(xp,h.expand_pattern)=command_load(h,line,0);*field::<*const u8>(xp,h.expand_argument)=command_load(h,line,12);
+            *field::<i32>(xp,h.expand_context)=command_load(h,line,11);*field::<*mut u8>(xp,h.expand_pattern)=command_load(h,line,0);*field::<*const u8>(xp,crate::options::EXPAND_ARGUMENT)=command_load(h,line,12);
         }
-        *w.message_scroll=0;*h.state.cast_mut()=h.command_mode;
+        *w.message_scroll=0;*h.state.cast_mut()=crate::options::COMMAND_MODE;
         let constants=core::slice::from_raw_parts(h.cmdline_enter_constants,4);
         if matches!(first,47 | 63 | 64) {
             let buffer = *w.current_buf;
-            let input_mode=field::<i64>(buffer,if load::<i64>(buffer,h.buffer_search_mode)==constants[2] as i64 { h.buffer_insert_mode } else { h.buffer_search_mode });
+            let input_mode=field::<i64>(buffer,if load::<i64>(buffer,crate::options::BUFFER_SEARCH_MODE)==constants[2] as i64 { crate::options::BUFFER_INSERT_MODE } else { crate::options::BUFFER_SEARCH_MODE });
             *state_field::<*mut i64>(h,state,11)=input_mode;*state_field::<*mut c_void>(h,state,12)=buffer;
             if *input_mode==constants[3] as i64 { *h.state.cast_mut()|=0x20; }
         }
         h.set_mouse();let typechar=if first>0 { first } else { b'-' as i32 };*state_field::<i32>(h,state,7)=typechar;
         let mut name=[typechar as u8,0];let mut error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
-        if h.command_has_event(h.cmdline_enter_event) {
-            command_prompt_event(h,state,h.cmdline_enter_event,name.as_mut_ptr(),false,&mut error);
+        if h.command_has_event(crate::options::CMDLINE_ENTER_EVENT) {
+            command_prompt_event(h,state,crate::options::CMDLINE_ENTER_EVENT,name.as_mut_ptr(),false,&mut error);
             if error.kind!= -1 {
                 if !crate::value::window::eval_retired::reovim_buffer_messages_ui() { h.message_character(10); }
-                *w.message_scroll=1;h.cmdline_prompt_text(error.message,h.command_error_highlight,true);h.command_clear_error(&mut error);reovim_redrawcmd(h);
+                *w.message_scroll=1;h.cmdline_prompt_text(error.message,crate::options::COMMAND_ERROR_HIGHLIGHT,true);h.command_clear_error(&mut error);reovim_redrawcmd(h);
             }
             error=crate::decoration::ApiError{kind:-1,message:ptr::null_mut()};
         }
@@ -4766,7 +4763,7 @@ internal!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_line:
         if !*h.cmdline_silent && !*h.exmode_active {
             let mut found=false;let mut window = *w.first_win;
             while !window.is_null() {
-                if **(*h.completion_status).statusline!=0 || *load::<*const u8>(window,w.win_statusline)!=0 || **h.winbar_global!=0 || *load::<*const u8>(window,h.window_winbar)!=0 { *field::<bool>(window,w.win_redr_status)=true;found=true; }
+                if **(*h.completion_status).statusline!=0 || *load::<*const u8>(window,w.win_statusline)!=0 || **h.winbar_global!=0 || *load::<*const u8>(window,crate::options::WINDOW_WINBAR)!=0 { *field::<bool>(window,w.win_redr_status)=true;found=true; }
                 window=load(window,w.win_next);
             }
             if **h.cmdline_tabline!=0 { *h.tabline_redraw=true;found=true; }
@@ -4775,7 +4772,7 @@ internal!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_line:
         }
         *h.command_did_error=0;*h.completion_interrupt=false;crate::completion::ex_getln_retired::c_reovim_cmdline_state_enter(state);
         if !state_load::<bool>(h,state,24) { crate::completion::ex_getln_retired::c_reovim_cmdline_leave_pre(state_load(h,state,3),state_load(h,state,7)); }
-        if h.command_has_event(h.cmdline_leave_event) { command_prompt_event(h,state,h.cmdline_leave_event,name.as_mut_ptr(),true,&mut error); }
+        if h.command_has_event(crate::options::CMDLINE_LEAVE_EVENT) { command_prompt_event(h,state,crate::options::CMDLINE_LEAVE_EVENT,name.as_mut_ptr(),true,&mut error); }
         *h.cmdline_rtl.cast_mut()=false;
         if reovim_cmdline_pum_active(h) { reovim_cmdline_pum_remove(false,h); } else { h.cmdline_popup_check_clear(); }
         reovim_wildmenu_cleanup(crate::completion::ex_getln_retired::c_reovim_cmdline_current(),h);*state_field::<bool>(h,state,20)=false;*state_field::<i32>(h,state,21)=0;
@@ -4799,19 +4796,19 @@ internal!(reovim_command_line_enter, (first:i32,count:i32,indent:i32,clear_line:
         }
         if state_load::<bool>(h,state,4) && error.kind== -1 { *w.message_wait_return.cast_mut()=false; }
         let preview_option=state_load::<*mut u8>(h,state,28);
-        crate::options::reovim_set_option_direct(h.cmdpreview_option_index,crate::options::OptionValue{kind:2,data:crate::options::OptionData{string:crate::options::OptionString{data:preview_option,size:bytes(preview_option).len()}}},0,h.cmdline_no_script_id,h);
+        crate::options::reovim_set_option_direct(crate::options::CMDPREVIEW_OPTION_INDEX,crate::options::OptionValue{kind:2,data:crate::options::OptionData{string:crate::options::OptionString{data:preview_option,size:bytes(preview_option).len()}}},0,crate::options::CMDLINE_NO_SCRIPT_ID,h);
         *h.state.cast_mut()=state_load(h,state,27);
         if *h.preview_active!=previous_preview { *h.preview_active.cast_mut()=previous_preview;h.all_redraw(35); }
         h.cmdline_mode_changed();h.set_mouse();h.cmdline_text_end();
     }
     ((*v).free)(state_load::<*mut u8>(h,state,28).cast());
     let line=crate::completion::ex_getln_retired::c_reovim_cmdline_current();let colored=command_field::<c_void>(h,line,17);
-    ((*v).free)(load::<*mut u8>(colored,h.cmdline_color_cache_text).cast());((*v).free)((*field::<PreviewVector>(colored,h.cmdline_colored_vector)).items.cast());
+    ((*v).free)(load::<*mut u8>(colored,crate::options::CMDLINE_COLOR_CACHE_TEXT).cast());((*v).free)((*field::<PreviewVector>(colored,crate::options::CMDLINE_COLORED_VECTOR)).items.cast());
     let result=command_load::<*mut u8>(h,line,0);
     if crate::options::retired::cmdline_external_ui() { if *h.exmode_active && !result.is_null() { reovim_ui_ext_cmdline_block_append(0,result,h); }h.cmdline_ui_hide(state_load(h,state,18)); }
     if !*h.cmdline_silent { crate::screen::reovim_redraw_custom_title_later(h.screen);crate::screen::reovim_status_redraw_all(h.screen); }
     *level-=1;
-    let line=crate::completion::ex_getln_retired::c_reovim_cmdline_current();if restore { ptr::copy_nonoverlapping(saved.cast::<u8>(),line.cast::<u8>(),h.cmdline_structure_size); } else { *command_field::<*mut u8>(h,line,0)=ptr::null_mut(); }
+    let line=crate::completion::ex_getln_retired::c_reovim_cmdline_current();if restore { ptr::copy_nonoverlapping(saved.cast::<u8>(),line.cast::<u8>(),crate::options::CMDLINE_STRUCTURE_SIZE); } else { *command_field::<*mut u8>(h,line,0)=ptr::null_mut(); }
     ((*v).free)(state_load::<*mut u8>(h,state,1).cast());
     result
 });
@@ -4842,8 +4839,8 @@ internal!(reovim_open_cmdwin, () -> i32, h, {
     crate::value::window::eval_retired::reovim_window_set_buffer_ref(old_buffer.as_mut_ptr().cast(),*w.current_buf);let mut old_buffer=old_buffer.assume_init();
     let mut sizes=core::mem::MaybeUninit::<crate::garray::GArray>::uninit();window::reovim_win_size_save(sizes.as_mut_ptr(),h.windows);let mut sizes=sizes.assume_init();
     h.cmdwin_hide_popup(true);
-    let modifiers=crate::completion::ex_getln_retired::c_reovim_cmdpreview_state_layout();*field::<i32>(h.cmdpreview_modifiers,*modifiers.add(12))=0;*field::<i32>(h.cmdpreview_modifiers,*modifiers.add(13))|=h.cmdpreview_no_swap;
-    if window::reovim_win_split(*h.cmdwin_height as i32,w.split_bottom,h.windows)==0 {
+    let modifiers=crate::completion::ex_getln_retired::c_reovim_cmdpreview_state_layout();*field::<i32>(h.cmdpreview_modifiers,*modifiers.add(12))=0;*field::<i32>(h.cmdpreview_modifiers,*modifiers.add(13))|=crate::options::CMDPREVIEW_NO_SWAP;
+    if window::reovim_win_split(*h.cmdwin_height as i32,crate::value::window::SPLIT_BOTTOM,h.windows)==0 {
         h.completion_beep_flush();((*w.values).free)(sizes.data.cast());return keys[0];
     }
     if !h.cmdwin_valid_window(old_window) || *w.current_win==old_window || !window::reovim_bufref_valid(&mut old_buffer,h.windows) || load::<*mut c_void>(old_window,w.win_buffer)!=old_buffer.buffer {
@@ -4860,14 +4857,14 @@ internal!(reovim_open_cmdwin, () -> i32, h, {
         if window_valid && !h.cmdwin_last_window(*w.command_win) { window::reovim_win_close(*w.command_win,true,false,h.windows); }
         if new_status==1 {
             let mut buffer=buffer.assume_init();
-            if window::reovim_bufref_valid(&mut buffer,h.windows) && buffer.buffer!= *w.current_buf { window::reovim_close_buffer(ptr::null_mut(),buffer.buffer,w.wipe_action,false,false,h.windows); }
+            if window::reovim_bufref_valid(&mut buffer,h.windows) && buffer.buffer!= *w.current_buf { window::reovim_close_buffer(ptr::null_mut(),buffer.buffer,crate::value::window::WIPE_ACTION,false,false,h.windows); }
         }
         command_window_reset(h,false);h.completion_beep_flush();((*w.values).free)(sizes.data.cast());return 3;
     }
     *w.cmdwin_buffer = *w.current_buf;
     let constants=core::slice::from_raw_parts(h.cmdwin_constants,8);
     crate::options::reovim_set_option_value_give_err(constants[0],OptionValue{kind:2,data:OptionData{string:OptionString{data:c"wipe".as_ptr().cast_mut().cast(),size:4}}},2,h);
-    *field::<i32>(*w.current_buf,h.buffer_modifiable)=1;*field::<i32>(*w.current_win,h.cmdpreview_fold_enabled)=0;
+    *field::<i32>(*w.current_buf,crate::options::BUFFER_MODIFIABLE)=1;*field::<i32>(*w.current_win,crate::options::CMDPREVIEW_FOLD_ENABLED)=0;
     *field::<i32>(*w.current_win,h.rightleft_window)=i32::from(*h.cmdline_rtl);*h.cmdline_rtl.cast_mut()=false;
     *field::<i32>(*w.current_buf,h.buffer_read_lock)+=1;*w.message_wait_return.cast_mut()=false;
     let history=h.cmdline_history_type(*h.cmdline_window_type);
@@ -4878,7 +4875,7 @@ internal!(reovim_open_cmdwin, () -> i32, h, {
         }
         crate::options::reovim_set_option_value_give_err(constants[1],OptionValue{kind:2,data:OptionData{string:OptionString{data:c"vim".as_ptr().cast_mut().cast(),size:3}}},2,h);
     }
-    *field::<i32>(*w.current_buf,h.buffer_read_lock)-=1;*field::<i64>(*w.current_buf,h.cmdpreview_textwidth)=0;
+    *field::<i32>(*w.current_buf,h.buffer_read_lock)-=1;*field::<i64>(*w.current_buf,crate::options::CMDPREVIEW_TEXTWIDTH)=0;
     h.cmdline_history_initialize();
     if h.cmdline_history_length()>0 && history!= *h.cmdline_enter_constants {
         let mut index = *h.cmdline_history_index(history);
@@ -4933,7 +4930,7 @@ internal!(reovim_open_cmdwin, () -> i32, h, {
         let window = *w.current_win;let mut buffer=core::mem::MaybeUninit::<BufferRef>::uninit();crate::value::window::eval_retired::reovim_window_set_buffer_ref(buffer.as_mut_ptr().cast(),*w.current_buf);let mut buffer=buffer.assume_init();
         *w.skip_cursor_fix.cast_mut()=true;window::reovim_win_goto(old_window,h.windows);
         if h.cmdwin_valid_window(window) && window!= *w.current_win { window::reovim_win_close(window,true,false,h.windows); }
-        if window::reovim_bufref_valid(&mut buffer,h.windows) && buffer.buffer!= *w.current_buf { window::reovim_close_buffer(ptr::null_mut(),buffer.buffer,w.wipe_action,false,false,h.windows); }
+        if window::reovim_bufref_valid(&mut buffer,h.windows) && buffer.buffer!= *w.current_buf { window::reovim_close_buffer(ptr::null_mut(),buffer.buffer,crate::value::window::WIPE_ACTION,false,false,h.windows); }
         window::reovim_win_size_restore(&mut sizes,h.windows);*w.skip_cursor_fix.cast_mut()=false;
     }
     ((*w.values).free)(sizes.data.cast());*w.restart_edit=restart;*h.cmdline_rtl.cast_mut()=previous_rtl;

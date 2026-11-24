@@ -36,7 +36,7 @@ macro_rules! lifecycle {
         /// Host fields and borrowed option/window storage obey the Native contract.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg:$typ,)* host:*const LifecycleHost)->$ret {
-            unsafe { let $s=&*host; let $h=&*$s.base; $body }
+            unsafe { let $s=&*host; #[allow(unused_variables)] let $h=&*$s.base; $body }
         }
     };
 }
@@ -49,24 +49,24 @@ lifecycle!(reovim_get_opt_idx,(value:*mut c_void)->i32,s,h,{
     let _=h;
     (value.cast::<u8>().offset_from(s.table.cast())/s.stride as isize) as i32
 });
-lifecycle!(reovim_option_get_type,(index:i32)->i32,s,h,{load(reovim_get_option(index,s),h.option_type)});
+lifecycle!(reovim_option_get_type,(index:i32)->i32,s,h,{load(reovim_get_option(index,s),super::OPTION_TYPE)});
 lifecycle!(reovim_option_has_type,(index:i32,kind:i32)->bool,s,h,{let _=h;index != -1 && reovim_option_get_type(index,s)==kind});
-lifecycle!(reovim_option_scope_idx,(index:i32,scope:i32)->isize,s,h,{*field::<isize>(reovim_get_option(index,s),h.option_scope_indices).add(scope as usize)});
-lifecycle!(reovim_get_option_flags,(index:i32)->u32,s,h,{if index == -1 {0} else {load(reovim_get_option(index,s),h.option_flags)}});
-lifecycle!(reovim_get_option_sctx,(index:i32)->*mut OptionContext,s,h,{field(reovim_get_option(index,s),h.option_context)});
+lifecycle!(reovim_option_scope_idx,(index:i32,scope:i32)->isize,s,h,{*field::<isize>(reovim_get_option(index,s),super::OPTION_SCOPE_INDICES).add(scope as usize)});
+lifecycle!(reovim_get_option_flags,(index:i32)->u32,s,h,{if index == -1 {0} else {load(reovim_get_option(index,s),super::OPTION_FLAGS)}});
+lifecycle!(reovim_get_option_sctx,(index:i32)->*mut OptionContext,s,h,{field(reovim_get_option(index,s),super::OPTION_CONTEXT)});
 lifecycle!(reovim_option_is_global_local,(index:i32)->bool,s,h,{let _=s;global_local_option(h,index)});
 lifecycle!(reovim_option_was_set,(index:i32)->bool,s,h,{let _=h;debug_assert_ne!(index,-1);reovim_get_option_flags(index,s)&8!=0});
-lifecycle!(reovim_reset_option_was_set,(index:i32)->(),s,h,{*field::<u32>(reovim_get_option(index,s),h.option_flags)&=!8});
+lifecycle!(reovim_reset_option_was_set,(index:i32)->(),s,h,{*field::<u32>(reovim_get_option(index,s),super::OPTION_FLAGS)&=!8});
 lifecycle!(reovim_is_option_hidden,(index:i32)->bool,s,h,{
     if index == -1 {return false;}
     let option=reovim_get_option(index,s);
-    load::<bool>(option,h.option_immutable) && load::<*mut c_void>(option,h.option_var)==ptr::addr_of_mut!((*field::<OptionValue>(option,h.option_default)).data).cast()
+    load::<bool>(option,super::OPTION_IMMUTABLE) && load::<*mut c_void>(option,h.option_var)==ptr::addr_of_mut!((*field::<OptionValue>(option,super::OPTION_DEFAULT)).data).cast()
 });
 lifecycle!(reovim_get_option_varp_scope_from,(index:i32,flags:i32,buffer:*mut c_void,window:*mut c_void)->*mut c_void,s,h,{reovim_get_varp_scope_from(reovim_get_option(index,s),flags,buffer,window,h)});
 lifecycle!(reovim_get_varp,(option:*mut c_void)->*mut c_void,s,h,{let _=s;let w=&*h.windows;reovim_get_varp_from(option,*w.current_buf,*w.current_win,h)});
 lifecycle!(reovim_get_varp_scope,(option:*mut c_void,flags:i32)->*mut c_void,s,h,{let _=s;let w=&*h.windows;reovim_get_varp_scope_from(option,flags,*w.current_buf,*w.current_win,h)});
-lifecycle!(reovim_get_bkc_flags,(buffer:*mut c_void)->u32,s,h,{let value=load(buffer,h.buffer_backup_flags);if value!=0 {value} else {*s.backup_flags}});
-lifecycle!(reovim_get_ve_flags,(window:*mut c_void)->u32,s,h,{let value=load(window,h.window_virtual_flags);(if value!=0 {value} else {*s.virtual_flags}) & !s.virtual_mask});
+lifecycle!(reovim_get_bkc_flags,(buffer:*mut c_void)->u32,s,h,{let value=load(buffer,super::BUFFER_BACKUP_FLAGS);if value!=0 {value} else {*s.backup_flags}});
+lifecycle!(reovim_get_ve_flags,(window:*mut c_void)->u32,s,h,{let value=load(window,super::WINDOW_VIRTUAL_FLAGS);(if value!=0 {value} else {*s.virtual_flags}) & !s.virtual_mask});
 lifecycle!(reovim_get_sidescrolloff_value,(window:*mut c_void)->i64,s,h,{let _=h;let value=load(window,s.window_side_scroll);if value<0 {*s.side_scroll} else {value}});
 lifecycle!(reovim_check_redraw,(flags:u32)->(),s,h,{let _=s;let w=&*h.windows;reovim_check_redraw_for(*w.current_buf,*w.current_win,flags,h)});
 lifecycle!(reovim_redraw_titles,()->(),s,h,{let _=s;*h.need_title=true;*h.tabline_redraw=true});
@@ -86,13 +86,13 @@ lifecycle!(reovim_did_set_foldminlines,(args:*mut OptionSet)->*const u8,s,h,{let
 lifecycle!(reovim_did_set_lisp,(args:*mut OptionSet)->*const u8,s,h,{let _=s;h.buffer_chartab((*args).buffer,false);ptr::null()});
 lifecycle!(reovim_did_set_showtabline,(args:*mut OptionSet)->*const u8,s,h,{let _=(args,h);s.screen_rows();ptr::null()});
 lifecycle!(reovim_unset_option_local_value,(index:i32)->*const u8,s,h,{let _=s;debug_assert!(global_local_option(h,index));reovim_set_option_value(index,reovim_get_option_unset_value(index,h),2,h)});
-lifecycle!(reovim_alloc_options_default,()->(),s,h,{for index in 0..h.option_count {let value=field::<OptionValue>(reovim_get_option(index as i32,s),h.option_default);value.write(reovim_optval_copy(value.read(),h));}});
-lifecycle!(reovim_change_option_default,(index:i32,value:OptionValue)->(),s,h,{let slot=field::<OptionValue>(reovim_get_option(index,s),h.option_default);reovim_optval_free(slot.read(),h);slot.write(value)});
+lifecycle!(reovim_alloc_options_default,()->(),s,h,{for index in 0..super::OPTION_COUNT {let value=field::<OptionValue>(reovim_get_option(index as i32,s),super::OPTION_DEFAULT);value.write(reovim_optval_copy(value.read(),h));}});
+lifecycle!(reovim_change_option_default,(index:i32,value:OptionValue)->(),s,h,{let slot=field::<OptionValue>(reovim_get_option(index,s),super::OPTION_DEFAULT);reovim_optval_free(slot.read(),h);slot.write(value)});
 lifecycle!(reovim_set_string_default,(index:i32,value:*mut u8,allocated:bool)->(),s,h,{debug_assert_ne!(index,-1);let source=bytes(value);let len=source.len();let text=if allocated {value} else {duplicate_option_text(h,source)};reovim_change_option_default(index,OptionValue{kind:2,data:OptionData{string:OptionString{data:text,size:len}}},s)});
-lifecycle!(reovim_set_init_tablocal,()->(),s,h,{*s.command_height=(*field::<OptionValue>(reovim_get_option(s.command_height_index,s),h.option_default)).data.number});
-lifecycle!(reovim_set_iminsert_global,(buffer:*mut c_void)->(),s,h,{let _=s;*h.insert_mode_global=load(buffer,h.buffer_insert_mode)});
-lifecycle!(reovim_set_imsearch_global,(buffer:*mut c_void)->(),s,h,{let _=s;*h.search_mode_global=load(buffer,h.buffer_search_mode)});
-lifecycle!(reovim_reset_modifiable,()->(),s,h,{*field::<i32>(*(*h.windows).current_buf,h.buffer_modifiable)=0;*h.modifiable_global.cast_mut()=0;let index=crate::options::retired::find_option_len;let index=index(c"modifiable".as_ptr().cast(),10);reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}},s)});
+lifecycle!(reovim_set_init_tablocal,()->(),s,h,{*s.command_height=(*field::<OptionValue>(reovim_get_option(s.command_height_index,s),super::OPTION_DEFAULT)).data.number});
+lifecycle!(reovim_set_iminsert_global,(buffer:*mut c_void)->(),s,h,{let _=s;*h.insert_mode_global=load(buffer,super::BUFFER_INSERT_MODE)});
+lifecycle!(reovim_set_imsearch_global,(buffer:*mut c_void)->(),s,h,{let _=s;*h.search_mode_global=load(buffer,super::BUFFER_SEARCH_MODE)});
+lifecycle!(reovim_reset_modifiable,()->(),s,h,{*field::<i32>(*(*h.windows).current_buf,super::BUFFER_MODIFIABLE)=0;*h.modifiable_global.cast_mut()=0;let index=crate::options::retired::find_option_len;let index=index(c"modifiable".as_ptr().cast(),10);reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}},s)});
 lifecycle!(reovim_set_title_defaults,()->(),s,h,{let _=h;for (index,variable) in [(s.title_index,s.title),(s.icon_index,s.icon)] {if !reovim_option_was_set(index,s) {reovim_change_option_default(index,OptionValue{kind:0,data:OptionData{boolean:0}},s);*variable=0;}}});
 crate::foundations::layout!(
     reovim_option_lifecycle_layout,

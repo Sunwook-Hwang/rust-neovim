@@ -32,26 +32,26 @@ unsafe fn win_set_minimal_style(h: &WindowHost, window: *mut c_void) {
             h.win_relativenumber,
             h.win_cursorline,
             h.win_cursorcolumn,
-            h.win_spell,
+            super::WIN_SPELL,
             h.win_list,
         ] {
             *field::<i32>(window, offset) = 0;
         }
         if load::<u32>(window, h.win_fill_eob) != u32::from(b' ') {
-            append_float_option(h, field(window, h.win_fillchars), b",eob: ");
+            append_float_option(h, field(window, super::WIN_FILLCHARS), b",eob: ");
         }
-        append_float_option(h, field(window, h.win_highlights), b",EndOfBuffer:");
+        append_float_option(h, field(window, super::WIN_HIGHLIGHTS), b",EndOfBuffer:");
         h.parse_highlights(window);
-        let sign = load::<*mut u8>(window, h.win_signcolumn);
+        let sign = load::<*mut u8>(window, super::WIN_SIGNCOLUMN);
         if *sign != b'a' || CStr::from_ptr(sign.cast()).to_bytes().len() >= 8 {
-            replace_float_option(h, field(window, h.win_signcolumn), b"auto");
+            replace_float_option(h, field(window, super::WIN_SIGNCOLUMN), b"auto");
         }
         if *load::<*mut u8>(window, h.win_foldcolumn) != b'0' {
             replace_float_option(h, field(window, h.win_foldcolumn), b"0");
         }
-        let color = load::<*mut u8>(window, h.win_colorcolumn);
+        let color = load::<*mut u8>(window, super::WIN_COLORCOLUMN);
         if !color.is_null() && *color != 0 {
-            replace_float_option(h, field(window, h.win_colorcolumn), b"");
+            replace_float_option(h, field(window, super::WIN_COLORCOLUMN), b"");
         }
         let statuscol = load::<*mut u8>(window, h.win_statuscolumn);
         if !statuscol.is_null() && *statuscol != 0 {
@@ -89,35 +89,35 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
         }
         *field::<i32>(window, h.win_width) = load::<i32>(config, h.config_width).max(1);
         *field::<i32>(window, h.win_height) = load::<i32>(config, h.config_height).max(1);
-        let relative = load::<i32>(config, h.config_relative);
-        if relative == h.relative_cursor {
+        let relative = load::<i32>(config, super::CONFIG_RELATIVE);
+        if relative == super::RELATIVE_CURSOR {
             crate::cursor::viewport::reovim_validate_cursor(*h.current_win, (*h.mouse).viewport);
-            *field::<i32>(config, h.config_relative) = h.relative_window;
+            *field::<i32>(config, super::CONFIG_RELATIVE) = super::RELATIVE_WINDOW;
             *field::<f64>(config, h.config_row) +=
                 f64::from(load::<i32>(*h.current_win, h.win_wrow));
             *field::<f64>(config, h.config_col) +=
                 f64::from(load::<i32>(*h.current_win, h.win_wcol));
-            *field::<i32>(config, h.config_window) = load(*h.current_win, h.win_handle);
-        } else if relative == h.relative_mouse {
+            *field::<i32>(config, super::CONFIG_WINDOW) = load(*h.current_win, h.win_handle);
+        } else if relative == super::RELATIVE_MOUSE {
             let (mut grid, mut row, mut col) = (*h.mouse_grid, *h.mouse_row, *h.mouse_col);
             let mouse = crate::cursor::mouse::reovim_mouse_find_win_inner(&mut grid, &mut row, &mut col, h.mouse);
             if !mouse.is_null() {
-                *field::<i32>(config, h.config_relative) = h.relative_window;
+                *field::<i32>(config, super::CONFIG_RELATIVE) = super::RELATIVE_WINDOW;
                 *field::<f64>(config, h.config_row) += f64::from(row);
                 *field::<f64>(config, h.config_col) += f64::from(col);
-                *field::<i32>(config, h.config_window) = load(mouse, h.win_handle);
+                *field::<i32>(config, super::CONFIG_WINDOW) = load(mouse, h.win_handle);
             }
         }
         let destination = field::<c_void>(window, h.win_config);
         let external_changed =
-            load::<bool>(config, h.config_external) != load::<bool>(destination, h.config_external);
+            load::<bool>(config, super::CONFIG_EXTERNAL) != load::<bool>(destination, super::CONFIG_EXTERNAL);
         let old_hl = core::slice::from_raw_parts(
             field::<u8>(destination, h.config_border_hl),
-            h.config_border_hl_size,
+            super::CONFIG_BORDER_HL_SIZE,
         );
         let new_hl = core::slice::from_raw_parts(
             field::<u8>(config, h.config_border_hl),
-            h.config_border_hl_size,
+            super::CONFIG_BORDER_HL_SIZE,
         );
         let mut border_changed = load::<bool>(config, h.config_border)
             != load::<bool>(destination, h.config_border)
@@ -139,7 +139,7 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
             }
         }
         if !h.multigrid() {
-            let above = if load::<i32>(destination, h.config_zindex) < h.messages_zindex {
+            let above = if load::<i32>(destination, super::CONFIG_ZINDEX) < super::MESSAGES_ZINDEX {
                 *h.command_height as i32
             } else {
                 0
@@ -150,22 +150,22 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
                 load::<i32>(window, h.win_width).min(*h.columns - *adjust.add(1) - *adjust.add(3));
         }
         crate::value::window::frame::reovim_win_set_inner_size(window, true, h);
-        h.must_redraw(h.update_valid);
+        h.must_redraw(super::UPDATE_VALID);
         *field::<bool>(window, h.win_redr_status) = load::<i32>(window, h.win_status_height) != 0;
-        *field::<bool>(window, h.win_pos_changed) = true;
+        *field::<bool>(window, super::WIN_POS_CHANGED) = true;
         if external_changed || border_changed {
-            *field::<i32>(window, h.win_highlight_update) = 1;
+            *field::<i32>(window, super::WIN_HIGHLIGHT_UPDATE) = 1;
             (h.redraw_level)(window, h.update_invalid);
         }
         let mut row = load::<f64>(destination, h.config_row) as i32;
         let mut col = load::<f64>(destination, h.config_col) as i32;
-        if load::<i32>(destination, h.config_relative) == h.relative_window {
-            let parent = eval_retired::reovim_api_indirect_reovim_window_find_api_window(load(destination, h.config_window));
+        if load::<i32>(destination, super::CONFIG_RELATIVE) == super::RELATIVE_WINDOW {
+            let parent = eval_retired::reovim_api_indirect_reovim_window_find_api_window(load(destination, super::CONFIG_WINDOW));
             if !parent.is_null() {
                 row += load::<i32>(parent, h.win_row);
                 col += load::<i32>(parent, h.win_col);
                 h.adjust_grid(field(parent, h.win_gridview), &mut row, &mut col);
-                let pos = load::<[i32; 2]>(destination, h.config_bufpos);
+                let pos = load::<[i32; 2]>(destination, super::CONFIG_BUFPOS);
                 if pos[0] >= 0 {
                     let mut position = crate::value::mbyte::Position {
                         line: (pos[0] + 1)
@@ -184,7 +184,7 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
         *field::<i32>(window, h.win_col) = col;
         if load::<bool>(config, h.config_border) {
             *field::<bool>(window, h.win_border_redraw) = true;
-            (h.redraw_level)(window, h.update_valid);
+            (h.redraw_level)(window, super::UPDATE_VALID);
         }
     }
 }
@@ -193,11 +193,11 @@ unsafe fn float_zindex_cmp(h: &WindowHost, a: *const c_void, b: *const c_void) -
     unsafe {
         let za = load::<i32>(
             field::<c_void>(*a.cast::<*mut c_void>(), h.win_config),
-            h.config_zindex,
+            super::CONFIG_ZINDEX,
         );
         let zb = load::<i32>(
             field::<c_void>(*b.cast::<*mut c_void>(), h.win_config),
-            h.config_zindex,
+            super::CONFIG_ZINDEX,
         );
         if za == zb {
             0
@@ -242,10 +242,10 @@ unsafe fn win_check_anchored_floats(h: &WindowHost, anchor: *mut c_void) {
         let mut window = *h.last_win;
         while !window.is_null() && load::<bool>(window, h.win_floating) {
             let config = field::<c_void>(window, h.win_config);
-            if load::<i32>(config, h.config_relative) == h.relative_window
-                && load::<i32>(config, h.config_window) == handle
+            if load::<i32>(config, super::CONFIG_RELATIVE) == super::RELATIVE_WINDOW
+                && load::<i32>(config, super::CONFIG_WINDOW) == handle
             {
-                *field::<bool>(window, h.win_pos_changed) = true;
+                *field::<bool>(window, super::WIN_POS_CHANGED) = true;
             }
             window = load(window, h.win_prev);
         }
@@ -270,10 +270,10 @@ unsafe fn win_float_anchor_laststatus(h: &WindowHost) {
     unsafe {
         let mut window = first(h, *h.current_tab);
         while !window.is_null() {
-            if load::<i32>(field::<c_void>(window, h.win_config), h.config_relative)
-                == h.relative_laststatus
+            if load::<i32>(field::<c_void>(window, h.win_config), super::CONFIG_RELATIVE)
+                == super::RELATIVE_LASTSTATUS
             {
-                *field::<bool>(window, h.win_pos_changed) = true;
+                *field::<bool>(window, super::WIN_POS_CHANGED) = true;
             }
             window = load(window, h.win_next);
         }
@@ -348,7 +348,7 @@ unsafe fn handle_error_and_cleanup(
     error: *mut ApiError,
 ) -> *mut c_void {
     unsafe {
-        if (*error).kind != h.error_none {
+        if (*error).kind != super::ERROR_NONE {
             h.show_api_error(error.cast());
         }
         if !window.is_null() {
@@ -366,15 +366,15 @@ unsafe fn win_float_create_preview(h: &WindowHost, enter: bool, new_buffer: bool
         (h.init_config)(config);
         *field::<f64>(config, h.config_col) = f64::from(load::<i32>(*h.current_win, h.win_wcol));
         *field::<f64>(config, h.config_row) = f64::from(load::<i32>(*h.current_win, h.win_wrow));
-        *field::<i32>(config, h.config_relative) = h.relative_editor;
-        *field::<bool>(config, h.config_focusable) = false;
+        *field::<i32>(config, super::CONFIG_RELATIVE) = super::RELATIVE_EDITOR;
+        *field::<bool>(config, super::CONFIG_FOCUSABLE) = false;
         *field::<bool>(config, h.config_mouse) = true;
         *field::<i32>(config, h.config_anchor) = 0;
-        *field::<bool>(config, h.config_noautocmd) = true;
+        *field::<bool>(config, super::CONFIG_NOAUTOCMD) = true;
         *field::<bool>(config, h.config_hide) = true;
-        *field::<i32>(config, h.config_style) = h.minimal_style;
+        *field::<i32>(config, super::CONFIG_STYLE) = super::MINIMAL_STYLE;
         let mut error = ApiError {
-            kind: h.error_none,
+            kind: super::ERROR_NONE,
             message: ptr::null_mut(),
         };
         (h.block)(true);
@@ -394,7 +394,7 @@ unsafe fn win_float_create_preview(h: &WindowHost, enter: bool, new_buffer: bool
             *field::<i32>(buffer, h.buf_listed) = 0;
             h.preview_buffer_wipe(buffer);
             win_set_buf(h, window, buffer, &mut error);
-            if error.kind != h.error_none {
+            if error.kind != super::ERROR_NONE {
                 return handle_error_and_cleanup(h, window, &mut error);
             }
         }

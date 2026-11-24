@@ -28,7 +28,7 @@ macro_rules! string_callback {
         /// Borrowed arguments, host callbacks and option storage follow Native contracts.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg:$typ,)*host:*const StringHost)->$ret {
-            unsafe {let $s=&*host;let $h=&*$s.base;$body}
+            unsafe {let $s=&*host; #[allow(unused_variables)] let $h=&*$s.base;$body}
         }
     };
 }
@@ -41,7 +41,7 @@ string_callback!(reovim_did_set_cinoptions,(args:*mut OptionSet)->*const u8,s,h,
 string_callback!(reovim_did_set_colorcolumn,(args:*mut OptionSet)->*const u8,s,h,{let _=h;let window=(*args).window;let slot=(*args).variable.cast::<*mut u8>();s.colorcolumn(*slot,if slot==field(window,s.colorcolumn_offset) {window} else {ptr::null_mut()})});
 string_callback!(reovim_did_set_completeslash,(args:*mut OptionSet)->*const u8,s,h,{if reovim_opt_strings_flags(*s.slash_global,s.slash_values,ptr::null_mut(),false,h)!=1 || reovim_opt_strings_flags(load((*args).buffer,s.slash_offset),s.slash_values,ptr::null_mut(),false,h)!=1 {h.invalid_argument} else {ptr::null()}});
 string_callback!(reovim_did_set_diffopt,(args:*mut OptionSet)->*const u8,s,h,{let _=args;if (s.diff_changed)()==0 {h.invalid_argument} else {ptr::null()}});
-string_callback!(reovim_did_set_spellcapcheck,(args:*mut OptionSet)->*const u8,s,h,{(s.compile_cap)(load((*args).window,(*h.windows).win_syntax))});
+string_callback!(reovim_did_set_spellcapcheck,(args:*mut OptionSet)->*const u8,s,h,{(s.compile_cap)(load((*args).window,crate::value::window::WIN_SYNTAX))});
 string_callback!(reovim_did_set_iconstring,(args:*mut OptionSet)->*const u8,s,h,{reovim_did_set_titleiconstring(args,s.icon_flag,h)});
 string_callback!(reovim_did_set_titlestring,(args:*mut OptionSet)->*const u8,s,h,{reovim_did_set_titleiconstring(args,s.title_flag,h)});
 
@@ -73,8 +73,8 @@ string_callback!(reovim_expand_set_winhighlight,(args:*mut OptionExpand,count:*m
 string_callback!(reovim_expand_set_eventignore,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,s,h,{*h.expand_eiw.cast_mut()=(*args).variable.cast::<c_void>()!=s.event_global;reovim_expand_set_opt_generic(args,s.event_getter,count,matches,h)});
 string_callback!(reovim_expand_set_str_generic,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,s,h,{let _=s;let mut length=0;let values=option_values(h,(*args).index,&mut length);reovim_expand_set_opt_string(args,values,length,count,matches,h)});
 string_callback!(reovim_get_fileformat_name,(context:*mut c_void,index:i32)->*mut u8,s,h,{let _=(context,h);if index>=s.fileformat_count as i32 {ptr::null_mut()} else {(*s.fileformats.offset(index as isize)).cast_mut()}});
-string_callback!(reovim_get_fillchars_name,(context:*mut c_void,index:i32)->*mut u8,s,h,{let _=(context,s);if index<0 || index>=h.fill_char_table_count as i32 {ptr::null_mut()} else {(*h.fill_char_table.add(index as usize)).name.data}});
-string_callback!(reovim_get_listchars_name,(context:*mut c_void,index:i32)->*mut u8,s,h,{let _=(context,s);if index<0 || index>=h.list_char_table_count as i32 {ptr::null_mut()} else {(*h.list_char_table.add(index as usize)).name.data}});
+string_callback!(reovim_get_fillchars_name,(context:*mut c_void,index:i32)->*mut u8,s,h,{let _=(context,s);if index<0 || index>=super::FILL_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*h.fill_char_table.add(index as usize)).name.data}});
+string_callback!(reovim_get_listchars_name,(context:*mut c_void,index:i32)->*mut u8,s,h,{let _=(context,s);if index<0 || index>=super::LIST_CHAR_TABLE_COUNT as i32 {ptr::null_mut()} else {(*h.list_char_table.add(index as usize)).name.data}});
 crate::foundations::layout!(
     reovim_option_strings_layout,
     StringHost {

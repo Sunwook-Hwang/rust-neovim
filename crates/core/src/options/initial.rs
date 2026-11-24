@@ -96,7 +96,7 @@ initial!(reovim_set_init_default_backupskip,()->(),s,h,{
             item.clear();item.reserve(source.len()+3);item.extend_from_slice(source);
             if !trailing {item.extend_from_slice(bytes(s.separator));}
             item.push(b'*');let length=item.len();item.push(0);
-            let flags=load::<u32>(option_ptr(h,s.backup_index),h.option_flags);
+            let flags=load::<u32>(option_ptr(h,s.backup_index),super::OPTION_FLAGS);
             if reovim_find_dup_item(output.as_ptr(),item.as_ptr(),length,flags,h).is_null() {
                 output.pop();if !output.is_empty() {output.push(b',');}output.extend_from_slice(&item);
             }
@@ -110,8 +110,8 @@ initial!(reovim_set_init_default_backupskip,()->(),s,h,{
 });
 initial!(reovim_set_init_expand_env,()->(),s,h,{
     let _=s;
-    for index in 0..h.option_count as i32 {
-        let option=option_ptr(h,index);let flags=load::<u32>(option,h.option_flags);
+    for index in 0..super::OPTION_COUNT as i32 {
+        let option=option_ptr(h,index);let flags=load::<u32>(option,super::OPTION_FLAGS);
         if flags&2!=0 {continue;}
         let variable=load::<*mut c_void>(option,h.option_var);
         let text=if flags&(1<<15)!=0 && !variable.is_null() {crate::options::retired::translate(*variable.cast::<*const u8>()).cast_mut()}else{reovim_option_expand(index,ptr::null(),h)};
