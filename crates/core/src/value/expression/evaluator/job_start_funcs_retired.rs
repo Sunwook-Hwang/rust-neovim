@@ -74,42 +74,12 @@ pub static reovim_job_start_host: Host = Host {
         208, 12480, 0, 10672, 16, 144, 11160, 504, 500, 56, 32, 1848, 0,
     ],
     microsoft: cfg!(windows),
-    dict_string: tv_dict_get_string,
-    free_argv: shell_free_argv,
-    directory: os_isdir,
-    locked: text_locked,
-    locked_message: text_locked_msg,
-    terminal_running,
-    close_terminal: buf_close_terminal,
-    column_offset: win_col_off,
-    start: reovim_channel_job_start_native,
-    event: reovim_channel_create_event_native,
-    open_memory: ml_open,
-    // SAFETY: only pointee types of the pointer arguments differ.
-    stop: unsafe {
-        core::mem::transmute::<unsafe extern "C" fn(*mut c_void), unsafe extern "C" fn(*mut u8)>(
-            proc_stop,
-        )
-    },
-    increment: reovim_channel_incref_native,
-    decrement: reovim_channel_decref_native,
-    allocate_terminal: reovim_channel_terminal_alloc_native,
-    autocmd: reovim_job_autocmd,
     // EVENT_BUFFILEPRE, EVENT_BUFFILEPOST
     events: [5, 4],
-    terminal_buffer: terminal_buf,
-    full_name: vim_FullName,
-    home: reovim_job_home,
     name_buffer: &raw mut NameBuff,
     name_size: NAME_SIZE,
     io: &raw mut IObuff,
     io_size: IO_SIZE,
-    set_name: setfname,
-    set_variable: reovim_api_indirect_reovim_job_set_variable,
-    clear_error: reovim_api_api_clear_error_native,
-    open_terminal: terminal_open,
-    diagnostic: reovim_job_diagnostic,
-    assertion: reovim_job_assert,
 };
 
 funcs_retired::builtin_wrappers!(&raw const reovim_job_start_host; f_jobstart => super::reovim_job_start);

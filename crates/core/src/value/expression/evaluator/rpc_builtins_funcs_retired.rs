@@ -110,28 +110,12 @@ pub static reovim_rpc_builtin_host: Host = Host {
     evaluator: &raw const reovim_evaluator_host,
     provider: &raw const reovim_provider_host,
     allocation: &raw const reovim_allocation_host,
-    to_object: reovim_api_vim_to_object_native,
-    to_value: reovim_api_object_to_vim_native,
-    take_value: reovim_api_object_to_vim_take_luaref_native,
-    metadata: reovim_api_api_metadata_native,
-    free_object: reovim_api_api_free_object_native,
-    clear_error: reovim_api_api_clear_error_native,
-    invalid: reovim_rpc_invalid,
-    api_error: reovim_rpc_api_error,
-    event: rpc_send_event,
-    request: rpc_send_call,
-    find_channel: reovim_channel_find_native,
-    client_name: get_client_info,
-    rpc_error: reovim_rpc_error,
     internal_id: VIML_INTERNAL_CALL,
 };
 
 #[unsafe(no_mangle)]
 pub static reovim_server_builtin_host: ServerHost = ServerHost {
     rpc: &raw const reovim_rpc_builtin_host,
-    addresses: server_address_list,
-    peers: reovim_server_peers,
-    log_error: reovim_server_log_error,
 };
 
 /// `api_wrapper()`: the table entry of every API function callable from Vimscript.

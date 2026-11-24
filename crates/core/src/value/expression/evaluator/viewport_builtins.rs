@@ -6,12 +6,6 @@ pub struct Host {
     position: *const position::PositionHost,
     window: *const *mut u8,
     buffer_number_offset: usize,
-    find_window: unsafe extern "C" fn(i32, *mut *mut u8) -> *mut u8,
-    check_cursor: unsafe extern "C" fn(*mut u8),
-    columns: unsafe extern "C" fn(*mut u8, *mut Position, *mut i32, *mut i32, *mut i32),
-    highlight_id: unsafe extern "C" fn(*const u8) -> i32,
-    highlight_exists: unsafe extern "C" fn(*const u8) -> i32,
-    string: unsafe extern "C" fn(*const Value) -> *const u8,
 }
 /// # Safety
 /// Host offsets, window lookup and persistent position storage match Native layouts.
@@ -31,14 +25,14 @@ pub unsafe extern "C" fn reovim_viewport_virtcol(
         'position: {
             if (*args.add(1)).kind != UNKNOWN && (*args.add(2)).kind != UNKNOWN {
                 let mut tab = ptr::null_mut();
-                window = (h.find_window)(
+                window = funcs_retired::native::win_id2wp_tp(
                     crate::value::reovim_tv_get_number_chk(v, args.add(2), ptr::null_mut()) as i32,
                     &mut tab,
                 );
                 if window.is_null() || tab.is_null() {
                     break 'position;
                 }
-                (h.check_cursor)(window);
+                funcs_retired::native::check_cursor(window);
             }
             let buffer = *window.add(p.offsets[0]).cast::<*mut u8>();
             let mut number = *buffer.add(h.buffer_number_offset).cast::<i32>();
@@ -57,7 +51,13 @@ pub unsafe extern "C" fn reovim_viewport_virtcol(
                         (*pos).column = len;
                     }
                 }
-                (h.columns)(window, pos, &mut first, ptr::null_mut(), &mut last);
+                funcs_retired::native::getvvcol(
+                    window,
+                    pos.cast(),
+                    &mut first,
+                    ptr::null_mut(),
+                    &mut last,
+                );
                 first = first.wrapping_add(1);
                 last = last.wrapping_add(1);
             }
@@ -77,26 +77,28 @@ pub unsafe extern "C" fn reovim_viewport_virtcol(
 /// Native string conversion retains its shared buffer until highlight lookup returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viewport_highlight_id(
-    host: *const Host,
+    _host: *const Host,
     args: *const Value,
     result: *mut Value,
 ) {
     unsafe {
-        let h = &*host;
-        (*result).data.number = i64::from((h.highlight_id)((h.string)(args)));
+        (*result).data.number = i64::from(funcs_retired::native::syn_name2id(
+            funcs_retired::native::tv_get_string(args),
+        ));
     }
 }
 /// # Safety
 /// Native string conversion retains its shared buffer until highlight lookup returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_viewport_highlight_exists(
-    host: *const Host,
+    _host: *const Host,
     args: *const Value,
     result: *mut Value,
 ) {
     unsafe {
-        let h = &*host;
-        (*result).data.number = i64::from((h.highlight_exists)((h.string)(args)));
+        (*result).data.number = i64::from(funcs_retired::native::highlight_exists(
+            funcs_retired::native::tv_get_string(args),
+        ));
     }
 }
 
@@ -106,13 +108,7 @@ crate::foundations::layout!(
         evaluator,
         position,
         window,
-        buffer_number_offset,
-        find_window,
-        check_cursor,
-        columns,
-        highlight_id,
-        highlight_exists,
-        string
+        buffer_number_offset
     }
 );
 

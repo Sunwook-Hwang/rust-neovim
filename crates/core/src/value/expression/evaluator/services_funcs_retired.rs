@@ -34,8 +34,6 @@ pub static reovim_service_builtin_host: ServiceBuiltinHost = ServiceBuiltinHost 
     evaluator: &raw const reovim_evaluator_host,
     // VIM_GENERIC, VIM_ERROR, VIM_QUESTION, VIM_INFO, VIM_WARNING
     dialog_types: [0, 1, 4, 3, 2],
-    dialog: reovim_service_dialog,
-    library: os_libcall,
 };
 
 funcs_retired::builtin_wrappers!(&raw const reovim_service_builtin_host;

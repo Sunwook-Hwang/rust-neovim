@@ -1,7 +1,7 @@
 //! API/RPC builtin control keeps Native dispatch but owns argument and caller-scope lifetime.
 use super::*;
 use crate::{
-    allocation::{self, AllocationHost, Arena, Block},
+    allocation::{self, AllocationHost, Arena},
     decoration::{ApiArray, ApiError, ApiObject},
 };
 #[repr(C)]
@@ -17,20 +17,6 @@ pub struct Host {
     evaluator: *const EvaluatorHost,
     provider: *const provider::ProviderHost,
     allocation: *const AllocationHost,
-    to_object: unsafe extern "C" fn(*mut Value, *mut Arena, bool) -> ApiObject,
-    to_value: unsafe extern "C" fn(ApiObject, *mut Value, *mut ApiError),
-    take_value: unsafe extern "C" fn(*mut ApiObject, *mut Value, bool, *mut ApiError),
-    metadata: unsafe extern "C" fn() -> ApiObject,
-    free_object: unsafe extern "C" fn(ApiObject),
-    clear_error: unsafe extern "C" fn(*mut ApiError),
-    invalid: unsafe extern "C" fn(*const u8),
-    api_error: unsafe extern "C" fn(*const u8),
-    event: unsafe extern "C" fn(u64, *const u8, ApiArray) -> bool,
-    request:
-        unsafe extern "C" fn(u64, *const u8, ApiArray, *mut *mut Block, *mut ApiError) -> ApiObject,
-    find_channel: unsafe extern "C" fn(u64) -> *mut c_void,
-    client_name: unsafe extern "C" fn(*mut c_void, *const u8) -> *const u8,
-    rpc_error: unsafe extern "C" fn(*const u8, u64, *const u8, *const u8),
     internal_id: u64,
 }
 unsafe fn values(h: &Host) -> *const ValueHost {
@@ -44,7 +30,7 @@ unsafe fn string(h: &Host, value: *const Value, buffer: *mut u8) -> *const u8 {
     }
 }
 unsafe fn convert_arguments(
-    h: &Host,
+    _h: &Host,
     args: *mut Value,
     arena: *mut Arena,
     storage: *mut ApiObject,
@@ -54,7 +40,10 @@ unsafe fn convert_arguments(
         let mut count = 0;
         let mut arg = args;
         while (*arg).kind != UNKNOWN {
-            ptr::write(storage.add(count), (h.to_object)(arg, arena, reuse));
+            ptr::write(
+                storage.add(count),
+                funcs_retired::native::reovim_api_vim_to_object_native(arg, arena, reuse),
+            );
             count += 1;
             arg = arg.add(1);
         }
@@ -99,24 +88,32 @@ pub unsafe extern "C" fn reovim_rpc_api(
         };
         let mut object = (handler.call)(h.internal_id, array, &mut arena, &mut error);
         if error.kind != -1 {
-            (h.api_error)(error.message);
+            rpc_builtins_funcs_retired::reovim_rpc_api_error(error.message);
         } else {
-            (h.take_value)(&mut object, result, true, &mut error);
+            funcs_retired::native::reovim_api_object_to_vim_take_luaref_native(
+                &mut object,
+                result,
+                true,
+                &mut error,
+            );
         }
         if handler.return_allocated {
-            (h.free_object)(object);
+            funcs_retired::native::reovim_api_api_free_object_native(object);
         }
         finish(h, &mut arena);
-        (h.clear_error)(&mut error);
+        funcs_retired::native::reovim_api_api_clear_error_native(&mut error);
     }
 }
 /// # Safety
 /// Return value follows Native object_to_vim's metadata ownership contract.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_rpc_api_info(result: *mut Value, host: *const Host) {
+pub unsafe extern "C" fn reovim_rpc_api_info(result: *mut Value, _host: *const Host) {
     unsafe {
-        let h = &*host;
-        (h.to_value)((h.metadata)(), result, ptr::null_mut());
+        funcs_retired::native::reovim_api_object_to_vim_native(
+            funcs_retired::native::reovim_api_api_metadata_native(),
+            result,
+            ptr::null_mut(),
+        );
     }
 }
 /// # Safety
@@ -135,11 +132,15 @@ pub unsafe extern "C" fn reovim_rpc_notify(
             return;
         }
         if (*args).kind != NUMBER || (*args).data.number < 0 {
-            (h.invalid)(c"Channel id must be a positive integer".as_ptr().cast());
+            rpc_builtins_funcs_retired::reovim_rpc_invalid(
+                c"Channel id must be a positive integer".as_ptr().cast(),
+            );
             return;
         }
         if (*args.add(1)).kind != STRING {
-            (h.invalid)(c"Event type must be a string".as_ptr().cast());
+            rpc_builtins_funcs_retired::reovim_rpc_invalid(
+                c"Event type must be a string".as_ptr().cast(),
+            );
             return;
         }
         let mut storage = [core::mem::MaybeUninit::<ApiObject>::uninit(); 20];
@@ -157,10 +158,12 @@ pub unsafe extern "C" fn reovim_rpc_notify(
         );
         let mut buffer = [0u8; 65];
         let name = string(h, args.add(1), buffer.as_mut_ptr());
-        let ok = (h.event)((*args).data.number as u64, name, array);
+        let ok = funcs_retired::native::rpc_send_event((*args).data.number as u64, name, array);
         finish(h, &mut arena);
         if !ok {
-            (h.invalid)(c"Channel doesn't exist".as_ptr().cast());
+            rpc_builtins_funcs_retired::reovim_rpc_invalid(
+                c"Channel doesn't exist".as_ptr().cast(),
+            );
             return;
         }
         (*result).data.number = 1;
@@ -184,11 +187,15 @@ pub unsafe extern "C" fn reovim_rpc_request(
             return;
         }
         if (*args).kind != NUMBER || (*args).data.number <= 0 {
-            (h.invalid)(c"Channel id must be a positive integer".as_ptr().cast());
+            rpc_builtins_funcs_retired::reovim_rpc_invalid(
+                c"Channel id must be a positive integer".as_ptr().cast(),
+            );
             return;
         }
         if (*args.add(1)).kind != STRING {
-            (h.invalid)(c"Method name must be a string".as_ptr().cast());
+            rpc_builtins_funcs_retired::reovim_rpc_invalid(
+                c"Method name must be a string".as_ptr().cast(),
+            );
             return;
         }
         let mut storage = [core::mem::MaybeUninit::<ApiObject>::uninit(); 20];
@@ -239,7 +246,8 @@ pub unsafe extern "C" fn reovim_rpc_request(
         let mut buffer = [0u8; 65];
         let method = string(h, args.add(1), buffer.as_mut_ptr());
         let mut memory = ptr::null_mut();
-        let object = (h.request)(channel, method, array, &mut memory, &mut error);
+        let object =
+            funcs_retired::native::rpc_send_call(channel, method, array, &mut memory, &mut error);
         finish(h, &mut arena);
         if nesting != 0 {
             *p.script.cast_mut() = script.assume_init();
@@ -251,27 +259,24 @@ pub unsafe extern "C" fn reovim_rpc_request(
             userfunc::reovim_user_restore_funccal(p.user);
         }
         if error.kind != -1 {
-            let channel_ptr = (h.find_channel)(channel);
+            let channel_ptr = funcs_retired::native::reovim_channel_find_native(channel);
             let name = if channel_ptr.is_null() {
                 ptr::null()
             } else {
-                (h.client_name)(channel_ptr, c"name".as_ptr().cast())
+                funcs_retired::native::get_client_info(channel_ptr, c"name".as_ptr().cast())
             };
-            (h.rpc_error)(method, channel, name, error.message);
+            rpc_builtins_funcs_retired::reovim_rpc_error(method, channel, name, error.message);
         } else {
-            (h.to_value)(object, result, &mut error);
+            funcs_retired::native::reovim_api_object_to_vim_native(object, result, &mut error);
         }
         allocation::reovim_arena_mem_free(memory, h.allocation);
-        (h.clear_error)(&mut error);
+        funcs_retired::native::reovim_api_api_clear_error_native(&mut error);
     }
 }
 
 #[repr(C)]
 pub struct ServerHost {
     rpc: *const Host,
-    addresses: unsafe extern "C" fn(*mut usize) -> *mut *mut u8,
-    peers: unsafe extern "C" fn(ApiArray, *mut Arena, *mut ApiError) -> ApiObject,
-    log_error: unsafe extern "C" fn(*const u8),
 }
 /// # Safety
 /// Native address strings transfer to the return list; peer results are arena-owned.
@@ -286,7 +291,7 @@ pub unsafe extern "C" fn reovim_rpc_serverlist(
         let h = &*s.rpc;
         let v = values(h);
         let mut count = 0;
-        let addresses = (s.addresses)(&mut count);
+        let addresses = funcs_retired::native::server_address_list(&mut count);
         let mut arena = Arena {
             block: ptr::null_mut(),
             position: 0,
@@ -343,9 +348,10 @@ pub unsafe extern "C" fn reovim_rpc_serverlist(
                 kind: -1,
                 message: ptr::null_mut(),
             };
-            let object = (s.peers)(arguments, &mut arena, &mut error);
+            let object =
+                rpc_builtins_funcs_retired::reovim_server_peers(arguments, &mut arena, &mut error);
             if error.kind != -1 {
-                (s.log_error)(error.message);
+                rpc_builtins_funcs_retired::reovim_server_log_error(error.message);
             } else {
                 let array = object.data.array;
                 for i in 0..array.size {
@@ -384,32 +390,11 @@ crate::foundations::layout!(
         evaluator,
         provider,
         allocation,
-        to_object,
-        to_value,
-        take_value,
-        metadata,
-        free_object,
-        clear_error,
-        invalid,
-        api_error,
-        event,
-        request,
-        find_channel,
-        client_name,
-        rpc_error,
         internal_id
     }
 );
 
-crate::foundations::layout!(
-    reovim_final_layout_25,
-    ServerHost {
-        rpc,
-        addresses,
-        peers,
-        log_error
-    }
-);
+crate::foundations::layout!(reovim_final_layout_25, ServerHost { rpc });
 
 #[path = "rpc_builtins_funcs_retired.rs"]
 pub(crate) mod rpc_builtins_funcs_retired;

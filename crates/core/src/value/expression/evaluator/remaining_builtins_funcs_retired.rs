@@ -32,12 +32,8 @@ pub static reovim_remaining_builtin_host: Host = Host {
     definitions: funcs_retired::BUILTIN_FUNCTIONS,
     name_index: &raw mut reovim_remaining_name_index,
     io: &raw mut IObuff,
-    tag_next: get_tagfname,
-    tag_free: tagname_free,
     // MAXPATHL
     path_capacity: 4096,
-    menu_modes: get_menu_cmd_modes,
-    menu_get,
     // MENU_ALL_MODES
     menu_all: 127,
     emsg_off: &raw mut emsg_off,
@@ -52,13 +48,8 @@ pub static reovim_remaining_builtin_host: Host = Host {
     completeslash: ptr::null_mut(),
     #[cfg(not(windows))]
     empty_option: ptr::null_mut(),
-    expand_init: ExpandInit,
-    expand_one: ExpandOne,
-    expand_cleanup: ExpandCleanup,
     expand_fields: (&raw const reovim_remaining_expand_fields).cast(),
     expand_constants: (&raw const reovim_remaining_expand_constants).cast(),
-    eval_vars,
-    expand_filename,
     // CMD_USER, EX_NOSPC
     user_command: -1,
     nospace: 16,
@@ -70,7 +61,6 @@ pub static reovim_search_flag_host: SearchFlagHost = SearchFlagHost {
     wrapscan: &raw mut p_ws,
     // SP_START, SP_END, SP_RETCOUNT, SP_NOMOVE, SP_SUBPAT, SP_REPEAT, SP_SETPCMARK, SP_COLUMN
     masks: [0x10, 0x40, 0x04, 0x01, 0x20, 0x02, 0x08, 0x80],
-    invalid: rpc_builtins::rpc_builtins_funcs_retired::reovim_rpc_invalid,
 };
 
 /// # Safety

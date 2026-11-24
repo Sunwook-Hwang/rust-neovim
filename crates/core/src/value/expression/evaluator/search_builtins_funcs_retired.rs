@@ -53,18 +53,6 @@ pub static reovim_search_builtin_host: Host = Host {
     // offsetof(win_T, w_cursor / w_set_curswant)
     cursor: 136,
     wanted: 152,
-    clock: os_hrtime,
-    search: searchit,
-    check: check_cursor,
-    mark: setpcmark,
-    previous: decl,
-    next: incl,
-    restore_option: reovim_search_restore_option,
-    free_option: free_string_option,
-    string: tv_get_string,
-    checked_string: tv_get_string_chk,
-    invalid: rpc_builtins::rpc_builtins_funcs_retired::reovim_rpc_invalid,
-    assertion: reovim_search_assert,
 };
 
 /// # Safety

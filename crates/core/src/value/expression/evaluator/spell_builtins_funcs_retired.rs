@@ -22,11 +22,6 @@ pub static reovim_spell_builtin_host: SpellBuiltinHost = SpellBuiltinHost {
     // FORWARD, SMT_ALL
     forward: 1,
     all_words: 0,
-    parse_language: reovim_spell_language_parse_direct,
-    move_to: reovim_spell_navigation_move_direct,
-    check: reovim_spell_lookup_check_direct,
-    suggest: spell_suggest_list,
-    soundfold: reovim_spell_soundfold_direct,
 };
 
 funcs_retired::builtin_wrappers!(&raw const reovim_spell_builtin_host;

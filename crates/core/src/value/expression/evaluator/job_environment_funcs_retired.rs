@@ -75,10 +75,6 @@ pub static reovim_job_environment_host: Host = Host {
     required: (&raw const required_env_vars).cast(),
     truecolor: &raw const p_tgc,
     microsoft: cfg!(windows),
-    server: reovim_job_server,
-    getenv: os_getenv,
-    uppercase: environment_funcs_retired::reovim_environment_uppercase,
-    string: tv_get_string,
 };
 
 /// # Safety

@@ -18,21 +18,6 @@ pub struct Host {
     virtual_mode: *mut i32,
     selection: *const *const u8,
     offsets: [usize; 3],
-    dict_string: unsafe extern "C" fn(*const Dict, *const u8, bool) -> *mut u8,
-    find_buffer: unsafe extern "C" fn(i32) -> *mut u8,
-    line_length: unsafe extern "C" fn(*mut u8, i32) -> i32,
-    virtual_active: unsafe extern "C" fn(*mut u8) -> bool,
-    unadjust: unsafe extern "C" fn(*mut Pos) -> bool,
-    position_text: unsafe extern "C" fn(*const Pos) -> *mut u8,
-    reset_break: unsafe extern "C" fn() -> bool,
-    restore_break: unsafe extern "C" fn(bool),
-    columns: unsafe extern "C" fn(*mut u8, *mut Pos, *mut i32, *mut i32, *mut i32),
-    block: unsafe extern "C" fn(*mut OperatorArguments, *mut BlockDefinition, i32, bool),
-    character_block: unsafe extern "C" fn(Pos, Pos, *mut BlockDefinition, i32, bool),
-    line: unsafe extern "C" fn(i32) -> *mut u8,
-    current_line_length: unsafe extern "C" fn(i32) -> i32,
-    diagnostic: unsafe extern "C" fn(i32, i32, *const u8),
-    assertion: unsafe extern "C" fn(bool),
 }
 unsafe fn values(h: &Host) -> *const ValueHost {
     unsafe { (*(*h.evaluator).expression).value }
@@ -109,7 +94,8 @@ pub unsafe extern "C" fn reovim_region_positions(
                 c"exclusive".as_ptr().cast(),
                 i32::from(**h.selection == b'e'),
             ) != 0;
-            let text = (h.dict_string)(dict, c"type".as_ptr().cast(), false);
+            let text =
+                funcs_retired::native::tv_dict_get_string(dict, c"type".as_ptr().cast(), false);
             if !text.is_null() {
                 selection_type = text;
             }
@@ -126,41 +112,52 @@ pub unsafe extern "C" fn reovim_region_positions(
             if *tail != 0 {
                 width = super::super::text::reovim_getdigits_int(h.text, &mut tail, false, 0);
                 if width <= 0 || *tail != 0 {
-                    (h.diagnostic)(3, 0, selection_type);
+                    region_builtins_funcs_retired::reovim_region_diagnostic(3, 0, selection_type);
                     return 0;
                 }
             }
             *kind = 2;
         } else {
-            (h.diagnostic)(3, 0, selection_type);
+            region_builtins_funcs_retired::reovim_region_diagnostic(3, 0, selection_type);
             return 0;
         }
         let buffer = if number1 != 0 {
-            (h.find_buffer)(number1)
+            funcs_retired::native::buflist_findnr(number1).cast()
         } else {
             *h.buffer
         };
         if buffer.is_null() || (*buffer.add(h.offsets[0]).cast::<*mut c_void>()).is_null() {
-            (h.diagnostic)(0, 0, ptr::null());
+            region_builtins_funcs_retired::reovim_region_diagnostic(0, 0, ptr::null());
             return 0;
         }
         for position in [first, last] {
             if (*position).line < 1 || (*position).line > *buffer.add(h.offsets[1]).cast::<i32>() {
-                (h.diagnostic)(1, (*position).line, ptr::null());
+                region_builtins_funcs_retired::reovim_region_diagnostic(
+                    1,
+                    (*position).line,
+                    ptr::null(),
+                );
                 return 0;
             }
             if (*position).col == i32::MAX {
-                (*position).col = (h.line_length)(buffer, (*position).line).wrapping_add(1);
+                (*position).col =
+                    funcs_retired::native::ml_get_buf_len(buffer, (*position).line).wrapping_add(1);
             } else if (*position).col < 1
-                || (*position).col > (h.line_length)(buffer, (*position).line).wrapping_add(1)
+                || (*position).col
+                    > funcs_retired::native::ml_get_buf_len(buffer, (*position).line)
+                        .wrapping_add(1)
             {
-                (h.diagnostic)(2, (*position).col, ptr::null());
+                region_builtins_funcs_retired::reovim_region_diagnostic(
+                    2,
+                    (*position).col,
+                    ptr::null(),
+                );
                 return 0;
             }
         }
         *h.buffer = buffer;
         *(*h.window).add(h.offsets[2]).cast::<*mut u8>() = *h.buffer;
-        *h.virtual_mode = i32::from((h.virtual_active)(*h.window));
+        *h.virtual_mode = i32::from(funcs_retired::native::virtual_active((*h.window).cast()));
         (*first).col = (*first).col.wrapping_sub(1);
         (*last).col = (*last).col.wrapping_sub(1);
         if !less(*first, *last) {
@@ -168,17 +165,29 @@ pub unsafe extern "C" fn reovim_region_positions(
         }
         if *kind == 0 {
             if exclusive && !equal(*first, *last) {
-                *inclusive = !(h.unadjust)(last);
+                *inclusive = !funcs_retired::native::unadjust_for_sel_inner(last);
             }
-            if *inclusive && *h.virtual_mode == 0 && *(h.position_text)(last) == 0 {
+            if *inclusive && *h.virtual_mode == 0 && *funcs_retired::native::ml_get_pos(last) == 0 {
                 *inclusive = false;
             }
         } else if *kind == 2 {
             let (mut start1, mut end1, mut start2, mut end2) = (0, 0, 0, 0);
-            let saved = (h.reset_break)();
-            (h.columns)(*h.window, first, &mut start1, ptr::null_mut(), &mut end1);
-            (h.columns)(*h.window, last, &mut start2, ptr::null_mut(), &mut end2);
-            (h.restore_break)(saved);
+            let saved = funcs_retired::native::reset_lbr();
+            funcs_retired::native::getvvcol(
+                *h.window,
+                first,
+                &mut start1,
+                ptr::null_mut(),
+                &mut end1,
+            );
+            funcs_retired::native::getvvcol(
+                *h.window,
+                last,
+                &mut start2,
+                ptr::null_mut(),
+                &mut end2,
+            );
+            funcs_retired::native::restore_lbr(saved);
             (*operator).motion = 2;
             (*operator).inclusive = true;
             (*operator).operation = 0;
@@ -193,8 +202,10 @@ pub unsafe extern "C" fn reovim_region_positions(
                 end1.max(end2)
             };
         }
-        let length =
-            crate::grapheme::reovim_utfc_ptr2len((h.position_text)(last), (*h.mbyte).compose);
+        let length = crate::grapheme::reovim_utfc_ptr2len(
+            funcs_retired::native::ml_get_pos(last),
+            (*h.mbyte).compose,
+        );
         if length > 1 {
             (*last).col = (*last).col.wrapping_add(length - 1);
         }
@@ -234,15 +245,26 @@ pub unsafe extern "C" fn reovim_region_strings(
         let mut line = first.line;
         while line <= last.line {
             let data = if kind != 2 && (kind == 1 || (first.line < line && line < last.line)) {
-                let text = (h.line)(line);
-                let length = (h.current_line_length)(line) as usize;
+                let text = funcs_retired::native::ml_get(line);
+                let length = funcs_retired::native::ml_get_len(line) as usize;
                 duplicate(&*values(h), text, length)
             } else {
                 let mut block = core::mem::MaybeUninit::<BlockDefinition>::uninit();
                 if kind == 2 {
-                    (h.block)(operator.as_mut_ptr(), block.as_mut_ptr(), line, false);
+                    funcs_retired::native::block_prep(
+                        operator.as_mut_ptr(),
+                        block.as_mut_ptr(),
+                        line,
+                        false,
+                    );
                 } else {
-                    (h.character_block)(first, last, block.as_mut_ptr(), line, inclusive);
+                    funcs_retired::native::charwise_block_prep(
+                        first,
+                        last,
+                        block.as_mut_ptr(),
+                        line,
+                        inclusive,
+                    );
                 }
                 crate::value::builtin::reovim_builtin_block_string(
                     h.builtins,
@@ -250,7 +272,7 @@ pub unsafe extern "C" fn reovim_region_strings(
                 )
                 .data
             };
-            (h.assertion)(!data.is_null());
+            region_builtins_funcs_retired::reovim_region_assert(!data.is_null());
             crate::value::reovim_tv_list_append_allocated_string(
                 values(h),
                 (*result).data.list,
@@ -313,8 +335,8 @@ pub unsafe extern "C" fn reovim_region_ranges(
         while line_number <= last.line {
             let mut left = zero();
             let mut right = zero();
-            let line = (h.line)(line_number);
-            let line_length = (h.current_line_length)(line_number);
+            let line = funcs_retired::native::ml_get(line_number);
+            let line_length = funcs_retired::native::ml_get_len(line_number);
             if kind == 1 {
                 left.col = 1;
                 left.extra = 0;
@@ -324,9 +346,20 @@ pub unsafe extern "C" fn reovim_region_ranges(
                 let mut storage = core::mem::MaybeUninit::<BlockDefinition>::uninit();
                 let block = storage.as_mut_ptr();
                 if kind == 2 {
-                    (h.block)(operator.as_mut_ptr(), block, line_number, false);
+                    funcs_retired::native::block_prep(
+                        operator.as_mut_ptr(),
+                        block,
+                        line_number,
+                        false,
+                    );
                 } else {
-                    (h.character_block)(first, last, block, line_number, inclusive);
+                    funcs_retired::native::charwise_block_prep(
+                        first,
+                        last,
+                        block,
+                        line_number,
+                        inclusive,
+                    );
                 }
                 if *block_word(block, 5) != 0 {
                     if kind == 2 {
@@ -405,22 +438,7 @@ crate::foundations::layout!(
         window,
         virtual_mode,
         selection,
-        offsets,
-        dict_string,
-        find_buffer,
-        line_length,
-        virtual_active,
-        unadjust,
-        position_text,
-        reset_break,
-        restore_break,
-        columns,
-        block,
-        character_block,
-        line,
-        current_line_length,
-        diagnostic,
-        assertion
+        offsets
     }
 );
 

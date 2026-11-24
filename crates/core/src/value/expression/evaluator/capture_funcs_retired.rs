@@ -40,8 +40,6 @@ pub static reovim_capture_host: CaptureHost = CaptureHost {
     redirect_off: &raw mut redir_off,
     capture: &raw mut capture_ga,
     column: &raw mut msg_col,
-    command: reovim_capture_command,
-    lines: reovim_capture_lines,
 };
 
 /// # Safety

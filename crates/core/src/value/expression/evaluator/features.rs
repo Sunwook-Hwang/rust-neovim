@@ -12,19 +12,10 @@ pub struct FeatureHost {
     stdout_tty: *const bool,
     window: *const *mut c_void,
     shell_error: i32,
-    compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    compare_prefix: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
-    unsigned: unsafe extern "C" fn(*const u8, *mut *mut u8) -> u64,
-    integer: unsafe extern "C" fn(*const u8) -> i32,
-    patch: unsafe extern "C" fn(i32, i32) -> bool,
-    version: unsafe extern "C" fn(*const u8) -> bool,
-    gui: unsafe extern "C" fn() -> bool,
-    syntax: unsafe extern "C" fn(*mut c_void) -> bool,
     wsl_cache: *mut i32,
-    wsl_probe: unsafe extern "C" fn() -> bool,
 }
-unsafe fn equal(h: &FeatureHost, p: *const u8, name: &core::ffi::CStr) -> bool {
-    unsafe { (h.compare)(p, name.as_ptr().cast()) == 0 }
+unsafe fn equal(_h: &FeatureHost, p: *const u8, name: &core::ffi::CStr) -> bool {
+    unsafe { features_funcs_retired::reovim_feature_compare(p, name.as_ptr().cast()) == 0 }
 }
 /// # Safety
 /// The cache and Lua service are live native main-thread state.
@@ -33,7 +24,7 @@ pub unsafe extern "C" fn reovim_has_wsl(host: *const FeatureHost) -> bool {
     unsafe {
         let h = &*host;
         if *h.wsl_cache == -1 {
-            *h.wsl_cache = i32::from((h.wsl_probe)());
+            *h.wsl_cache = i32::from(features_funcs_retired::reovim_feature_wsl_probe());
         }
         *h.wsl_cache == 1
     }
@@ -51,29 +42,35 @@ pub unsafe extern "C" fn reovim_f_has(host: *const FeatureHost, args: *mut Value
         let name = if p.is_null() { v.empty } else { p };
         let mut known = true;
         let mut found = false;
-        if (h.compare_prefix)(name, c"patch".as_ptr().cast(), 5) == 0 {
+        if features_funcs_retired::reovim_feature_prefix(name, c"patch".as_ptr().cast(), 5) == 0 {
             if *name.add(5) == b'-'
                 && garray::string_len(name) >= 11
                 && (b'1'..=b'9').contains(&*name.add(6))
             {
                 let mut end = ptr::null_mut();
-                let major = (h.unsigned)(name.add(6), &mut end) as i32;
+                let major =
+                    features_funcs_retired::reovim_feature_unsigned(name.add(6), &mut end) as i32;
                 if *end == b'.'
                     && (*end.add(1)).is_ascii_digit()
                     && *end.add(2) == b'.'
                     && (*end.add(3)).is_ascii_digit()
                 {
-                    let minor = (h.integer)(end.add(1));
-                    found = (h.patch)(
-                        (h.integer)(end.add(3)),
+                    let minor = funcs_retired::native::atoi(end.add(1));
+                    found = funcs_retired::native::has_vim_patch(
+                        funcs_retired::native::atoi(end.add(3)),
                         major.wrapping_mul(100).wrapping_add(minor),
                     );
                 }
             } else if (*name.add(5)).is_ascii_digit() {
-                found = (h.patch)((h.integer)(name.add(5)), 0);
+                found = funcs_retired::native::has_vim_patch(
+                    funcs_retired::native::atoi(name.add(5)),
+                    0,
+                );
             }
-        } else if (h.compare_prefix)(name, c"nvim-".as_ptr().cast(), 5) == 0 {
-            found = (h.version)(name.add(5));
+        } else if features_funcs_retired::reovim_feature_prefix(name, c"nvim-".as_ptr().cast(), 5)
+            == 0
+        {
+            found = funcs_retired::native::has_nvim_version(name.add(5));
         } else if equal(h, name, c"vim_starting") {
             found = *h.starting != 0;
         } else if equal(h, name, c"ttyin") {
@@ -83,9 +80,9 @@ pub unsafe extern "C" fn reovim_f_has(host: *const FeatureHost, args: *mut Value
         } else if equal(h, name, c"multi_byte_encoding") {
             found = true;
         } else if equal(h, name, c"gui_running") {
-            found = (h.gui)();
+            found = funcs_retired::native::ui_gui_attached();
         } else if equal(h, name, c"syntax_items") {
-            found = (h.syntax)(*h.window);
+            found = funcs_retired::native::syntax_present(*h.window);
         } else if equal(h, name, c"wsl") {
             found = reovim_has_wsl(host);
         } else {
@@ -93,7 +90,7 @@ pub unsafe extern "C" fn reovim_f_has(host: *const FeatureHost, args: *mut Value
         }
         if !known {
             for i in 0..h.count {
-                if (h.compare)(name, *h.names.add(i)) == 0 {
+                if features_funcs_retired::reovim_feature_compare(name, *h.names.add(i)) == 0 {
                     known = true;
                     found = true;
                     break;
@@ -133,16 +130,7 @@ crate::foundations::layout!(
         stdout_tty,
         window,
         shell_error,
-        compare,
-        compare_prefix,
-        unsigned,
-        integer,
-        patch,
-        version,
-        gui,
-        syntax,
-        wsl_cache,
-        wsl_probe
+        wsl_cache
     }
 );
 

@@ -86,36 +86,12 @@ pub static reovim_builtin_host: BuiltinHost = BuiltinHost {
     values: &raw const reovim_value_host,
     control: &raw const reovim_value_control_host,
     invalid_argument: &raw const e_invarg,
-    server_error: reovim_builtin_server_error,
     typebuf_length: (&raw const typebuf).wrapping_add(TYPEBUF_LEN).cast(),
-    using_script,
     autocmd_busy: &raw const autocmd_busy,
-    completion_active: ins_compl_active,
-    safe_state: get_was_safe_state,
     message_scrolled: &raw const msg_scrolled,
-    last_search: last_csearch,
-    last_forward: last_csearch_forward,
-    last_until: last_csearch_until,
-    find_decl,
     // SEARCH_KEEP
     search_keep: 0x400,
-    get_tags,
-    get_mode,
     windows: cfg!(windows),
-    interrupt_process: reovim_builtin_interrupt_process,
-    #[cfg(windows)]
-    open_process: Some(reovim_builtin_open_process),
-    #[cfg(windows)]
-    break_process: Some(reovim_builtin_break_process),
-    #[cfg(windows)]
-    close_process: Some(reovim_builtin_close_process),
-    #[cfg(not(windows))]
-    open_process: None,
-    #[cfg(not(windows))]
-    break_process: None,
-    #[cfg(not(windows))]
-    close_process: None,
-    random: reovim_builtin_random,
     current_buffer: &raw mut curbuf,
     // offsetof(buf_T, b_fnum / b_u_seq_cur / b_did_filetype)
     buffer_number: 0,
@@ -126,13 +102,7 @@ pub static reovim_builtin_host: BuiltinHost = BuiltinHost {
     state: &raw const State,
     // MODE_CMDLINE
     command_mode: 8,
-    pum_visible,
-    wordcount: cursor_pos_info,
-    pum_info: pum_set_event_info,
-    swap_names: reovim_builtin_swap_names,
-    swap_info: swapfile_dict,
     current_window: &raw mut curwin,
-    find_buffer: reovim_builtin_find_buffer,
     // offsetof(buf_T, b_changelist / b_changelistlen / b_wininfo / b_ml.ml_mfp),
     // offsetof(memfile_T, mf_fname), 0
     buffer_offsets: [1584, 5584, 288, 16, 0, 0],

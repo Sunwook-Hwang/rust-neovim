@@ -11,11 +11,6 @@ unsafe impl Sync for TextBuiltinHost {}
 #[unsafe(no_mangle)]
 pub static reovim_text_builtin_host: TextBuiltinHost = TextBuiltinHost {
     evaluator: &raw const reovim_evaluator_host,
-    sha: (&raw const reovim_sha_host).cast(),
-    permissions: os_setperm,
-    shell_escape: vim_strsave_shellescape,
-    escape_keys: vim_strsave_escape_ks,
-    special: str2special_save,
 };
 
 funcs_retired::builtin_wrappers!(&raw const reovim_text_builtin_host;

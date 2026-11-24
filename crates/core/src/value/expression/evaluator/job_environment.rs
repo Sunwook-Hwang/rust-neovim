@@ -8,10 +8,6 @@ pub struct Host {
     required: *const *const u8,
     truecolor: *const i32,
     microsoft: bool,
-    server: unsafe extern "C" fn() -> *const u8,
-    getenv: unsafe extern "C" fn(*const u8) -> *mut u8,
-    uppercase: unsafe extern "C" fn(*const u8) -> *mut u8,
-    string: unsafe extern "C" fn(*const Value) -> *const u8,
 }
 unsafe fn replace(
     v: *const ValueHost,
@@ -82,7 +78,7 @@ pub unsafe extern "C" fn reovim_job_environment(
             replace(v, env, c"TERM".as_ptr().cast(), 4, term);
         }
         if address {
-            let name = (h.server)();
+            let name = job_environment_funcs_retired::reovim_job_server();
             if *name != 0 {
                 replace(v, env, c"NVIM".as_ptr().cast(), 4, name);
             }
@@ -90,13 +86,13 @@ pub unsafe extern "C" fn reovim_job_environment(
         if !custom.is_null() {
             if h.microsoft {
                 crate::value::each_dict(&*v, (*custom).value.data.dict, |_, item| {
-                    let key = (h.uppercase)(crate::value::dict_key(item));
+                    let key = crate::value::expression::evaluator::environment::environment_funcs_retired::reovim_environment_uppercase(crate::value::dict_key(item));
                     let len = crate::garray::string_len(key);
                     let old = crate::value::reovim_tv_dict_find(v, env, key, len as isize);
                     if !old.is_null() {
                         crate::value::reovim_tv_dict_item_remove(v, env, old);
                     }
-                    let text = (h.string)(ptr::addr_of!((*item).value));
+                    let text = funcs_retired::native::tv_get_string(ptr::addr_of!((*item).value));
                     crate::value::reovim_tv_dict_add_str_len(v, env, key, len, text, -1);
                     ((*v).free)(key.cast());
                     true
@@ -116,7 +112,7 @@ pub unsafe extern "C" fn reovim_job_environment(
                 let key = *keys;
                 let len = crate::garray::string_len(key);
                 if crate::value::reovim_tv_dict_find(v, env, key, len as isize).is_null() {
-                    let text = (h.getenv)(key);
+                    let text = funcs_retired::native::os_getenv(key);
                     if !text.is_null() {
                         crate::value::reovim_tv_dict_add_allocated_str(v, env, key, len, text);
                     }
@@ -136,11 +132,7 @@ crate::foundations::layout!(
         ignored,
         required,
         truecolor,
-        microsoft,
-        server,
-        getenv,
-        uppercase,
-        string
+        microsoft
     }
 );
 

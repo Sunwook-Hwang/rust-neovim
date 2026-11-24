@@ -18,30 +18,6 @@ pub struct Host {
     buffer: *const *mut c_void,
     cursor: usize,
     wanted: usize,
-    clock: unsafe extern "C" fn() -> u64,
-    search: unsafe extern "C" fn(
-        *mut u8,
-        *mut c_void,
-        *mut Position,
-        *mut Position,
-        i32,
-        *mut u8,
-        usize,
-        i32,
-        i32,
-        i32,
-        *mut Arguments,
-    ) -> i32,
-    check: unsafe extern "C" fn(*mut u8),
-    mark: unsafe extern "C" fn(),
-    previous: unsafe extern "C" fn(*mut Position) -> i32,
-    next: unsafe extern "C" fn(*mut Position) -> i32,
-    restore_option: unsafe extern "C" fn(*const u8),
-    free_option: unsafe extern "C" fn(*mut u8),
-    string: unsafe extern "C" fn(*const Value) -> *const u8,
-    checked_string: unsafe extern "C" fn(*const Value) -> *const u8,
-    invalid: unsafe extern "C" fn(*const u8),
-    assertion: unsafe extern "C" fn(bool),
 }
 unsafe extern "C" {
     fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
@@ -88,7 +64,7 @@ pub unsafe extern "C" fn reovim_search_common(
         let saved_wrap = *h.wrapscan != 0;
         let mut returned = 0;
         'search: {
-            let pattern = (h.string)(args);
+            let pattern = funcs_retired::native::tv_get_string(args);
             let direction = remaining_builtins::reovim_remaining_search_flags(
                 args.add(1),
                 output_flags,
@@ -130,9 +106,10 @@ pub unsafe extern "C" fn reovim_search_common(
                     use_skip = reovim_eval_expr_valid_arg(h.evaluator, args.add(4));
                 }
             }
-            let mut time = crate::profile::reovim_profile_setlimit(limit, h.clock);
+            let mut time =
+                crate::profile::reovim_profile_setlimit(limit, funcs_retired::native::os_hrtime);
             if flags & (REPEAT | COUNT) != 0 || (flags & NOMOVE != 0 && flags & MARK != 0) {
-                (h.invalid)((h.string)(args.add(1)));
+                crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::reovim_rpc_invalid(funcs_retired::native::tv_get_string(args.add(1)));
                 break 'search;
             }
             let saved_cursor = *cursor(h);
@@ -147,7 +124,7 @@ pub unsafe extern "C" fn reovim_search_common(
             let length = garray::string_len(pattern);
             let mut subpattern;
             loop {
-                subpattern = (h.search)(
+                subpattern = funcs_retired::native::searchit(
                     *h.window,
                     *h.buffer,
                     &mut position,
@@ -190,14 +167,14 @@ pub unsafe extern "C" fn reovim_search_common(
                     position.line
                 };
                 if flags & MARK != 0 {
-                    (h.mark)();
+                    funcs_retired::native::setpcmark();
                 }
                 *cursor(h) = position;
                 if !matched.is_null() {
                     (*matched).line = position.line;
                     (*matched).column = position.column.wrapping_add(1);
                 }
-                (h.check)(*h.window);
+                funcs_retired::native::check_cursor(*h.window);
             }
             if flags & NOMOVE != 0 {
                 *cursor(h) = saved_cursor;
@@ -233,7 +210,8 @@ pub unsafe extern "C" fn reovim_search_pair(
         let mut options = KEEP;
         let saved_option = *h.cpoptions;
         *h.cpoptions = h.empty_option;
-        let mut time = crate::profile::reovim_profile_setlimit(limit, h.clock);
+        let mut time =
+            crate::profile::reovim_profile_setlimit(limit, funcs_retired::native::os_hrtime);
         let start_len = garray::string_len(start);
         let end_len = garray::string_len(end);
         let pair_size = start_len.wrapping_add(end_len).wrapping_add(17);
@@ -274,7 +252,7 @@ pub unsafe extern "C" fn reovim_search_pair(
         let mut first = zero();
         let mut found = zero();
         let mut pattern = outer;
-        (h.assertion)(outer_len >= 0);
+        search_builtins_funcs_retired::reovim_search_assert(outer_len >= 0);
         let length = outer_len as usize;
         loop {
             let mut extra = Arguments {
@@ -284,7 +262,7 @@ pub unsafe extern "C" fn reovim_search_pair(
                 wrapped: 0,
             };
             // Native intentionally keeps the original outer length after selecting pair.
-            let n = (h.search)(
+            let n = funcs_retired::native::searchit(
                 *h.window,
                 *h.buffer,
                 &mut position,
@@ -305,9 +283,9 @@ pub unsafe extern "C" fn reovim_search_pair(
             }
             if equal(position, found) {
                 if direction == -1 {
-                    (h.previous)(&mut position);
+                    funcs_retired::native::decl(&mut position);
                 } else {
-                    (h.next)(&mut position);
+                    funcs_retired::native::incl(&mut position);
                 }
             }
             found = position;
@@ -343,7 +321,7 @@ pub unsafe extern "C" fn reovim_search_pair(
                     returned = position.line;
                 }
                 if flags & MARK != 0 {
-                    (h.mark)();
+                    funcs_retired::native::setpcmark();
                 }
                 *cursor(h) = position;
                 if flags & REPEAT == 0 {
@@ -365,9 +343,9 @@ pub unsafe extern "C" fn reovim_search_pair(
             *h.cpoptions = saved_option;
         } else {
             if **h.cpoptions == 0 {
-                (h.restore_option)(saved_option);
+                search_builtins_funcs_retired::reovim_search_restore_option(saved_option);
             }
-            (h.free_option)(saved_option);
+            funcs_retired::native::free_string_option(saved_option);
         }
         returned
     }
@@ -387,7 +365,7 @@ pub unsafe extern "C" fn reovim_search_pair_common(
         'pair: {
             let mut middle_buffer = [0u8; 65];
             let mut end_buffer = [0u8; 65];
-            let start = (h.checked_string)(args);
+            let start = funcs_retired::native::tv_get_string_chk(args);
             let middle = crate::value::reovim_tv_get_string_buf_chk(
                 values(h),
                 args.add(1),
@@ -408,7 +386,7 @@ pub unsafe extern "C" fn reovim_search_pair_common(
                 break 'pair;
             }
             if flags & (END | SUBPAT) != 0 || (flags & NOMOVE != 0 && flags & MARK != 0) {
-                (h.invalid)((h.string)(args.add(3)));
+                crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::reovim_rpc_invalid(funcs_retired::native::tv_get_string(args.add(3)));
                 break 'pair;
             }
             if flags & REPEAT != 0 {
@@ -426,7 +404,7 @@ pub unsafe extern "C" fn reovim_search_pair_common(
                         ptr::null_mut(),
                     ) as i32;
                     if stop < 0 {
-                        (h.invalid)((h.string)(args.add(5)));
+                        crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::reovim_rpc_invalid(funcs_retired::native::tv_get_string(args.add(5)));
                         break 'pair;
                     }
                     if (*args.add(6)).kind != UNKNOWN {
@@ -436,7 +414,7 @@ pub unsafe extern "C" fn reovim_search_pair_common(
                             ptr::null_mut(),
                         );
                         if limit < 0 {
-                            (h.invalid)((h.string)(args.add(6)));
+                            crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::reovim_rpc_invalid(funcs_retired::native::tv_get_string(args.add(6)));
                             break 'pair;
                         }
                     }
@@ -532,19 +510,7 @@ crate::foundations::layout!(
         window,
         buffer,
         cursor,
-        wanted,
-        clock,
-        search,
-        check,
-        mark,
-        previous,
-        next,
-        restore_option,
-        free_option,
-        string,
-        checked_string,
-        invalid,
-        assertion
+        wanted
     }
 );
 

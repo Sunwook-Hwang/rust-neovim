@@ -31,18 +31,6 @@ pub static reovim_syntax_builtin_host: SyntaxBuiltinHost = SyntaxBuiltinHost {
     ],
     // HL_CONCEAL
     conceal: 0x20000,
-    line_length: ml_get_len,
-    id: syn_get_id,
-    info: get_syntax_info,
-    sub_char: syn_get_sub_char,
-    from_char: schar_from_char,
-    decode: schar_get,
-    stack: syn_get_stack_item,
-    final_id: syn_get_final_id,
-    rgb: ui_rgb_attached,
-    color: highlight_color,
-    attribute: highlight_has_attr,
-    name: reovim_syntax_builtin_name,
 };
 
 funcs_retired::builtin_wrappers!(&raw const reovim_syntax_builtin_host;

@@ -34,17 +34,6 @@ pub static reovim_context_builtin_host: ContextBuiltinHost = ContextBuiltinHost 
     dictionary_kind: 6,
     no_error: -1,
     did_emsg: &raw mut did_emsg,
-    size: ctx_size,
-    get: ctx_get,
-    restore: ctx_restore,
-    save: ctx_save,
-    to_dict: ctx_to_dict,
-    from_dict: ctx_from_dict,
-    to_object: reovim_api_vim_to_object_native,
-    to_value: reovim_api_object_to_vim_native,
-    free_context: ctx_free,
-    clear_error: reovim_api_api_clear_error_native,
-    invalid_index: reovim_context_invalid_index,
 };
 
 funcs_retired::builtin_wrappers!(&raw const reovim_context_builtin_host;

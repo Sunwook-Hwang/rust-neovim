@@ -507,7 +507,6 @@ pub(crate) mod native {
         pub(crate) static reovim_prompt_host: prompt::PromptHost;
         pub(crate) static reovim_provider_host: provider::ProviderHost;
         pub(crate) static reovim_search_host: crate::search::patterns::SearchHost;
-        pub(crate) static reovim_sha_host: u8;
         pub(crate) fn reovim_spell_language_parse_direct(w: *mut u8) -> *mut u8;
         pub(crate) fn reovim_spell_lookup_check_direct(
             w: *mut u8,

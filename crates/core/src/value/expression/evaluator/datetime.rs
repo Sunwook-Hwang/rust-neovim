@@ -7,11 +7,6 @@ pub struct DateTimeHost {
     mbyte: *const MbyteHost,
     tm_size: usize,
     dst_offset: usize,
-    now: unsafe extern "C" fn() -> i64,
-    local: unsafe extern "C" fn(i64, *mut c_void) -> *mut c_void,
-    format: unsafe extern "C" fn(*mut u8, usize, *const u8, *const c_void) -> usize,
-    parse: unsafe extern "C" fn(*const u8, *const u8, *mut c_void) -> *mut u8,
-    epoch: unsafe extern "C" fn(*mut c_void) -> i64,
 }
 unsafe fn values(h: &DateTimeHost) -> &ValueHost {
     unsafe { &*(*(*h.evaluator).expression).value }
@@ -58,11 +53,11 @@ pub unsafe extern "C" fn reovim_f_strftime(
         let mut buffer = [0u8; 65];
         let mut format = string(h, args, buffer.as_mut_ptr());
         let seconds = if (*args.add(1)).kind == UNKNOWN {
-            (h.now)()
+            datetime_funcs_retired::reovim_datetime_now()
         } else {
             crate::value::reovim_tv_get_number_chk(v, args.add(1), ptr::null_mut())
         };
-        let local = (h.local)(seconds, tm);
+        let local = datetime_funcs_retired::reovim_datetime_local(seconds, tm);
         if local.is_null() {
             (*ret).data.string = duplicate(h, (v.translate_text)(c"(Invalid)".as_ptr().cast()));
             return;
@@ -75,7 +70,14 @@ pub unsafe extern "C" fn reovim_f_strftime(
             format = convert(h, conv.as_ptr(), format);
         }
         let mut output = [0u8; 256];
-        if format.is_null() || (h.format)(output.as_mut_ptr(), 256, format, local) == 0 {
+        if format.is_null()
+            || datetime_funcs_retired::reovim_datetime_format(
+                output.as_mut_ptr(),
+                256,
+                format,
+                local,
+            ) == 0
+        {
             output[0] = 0;
         }
         if (*conv.as_ptr()).kind != 0 {
@@ -115,10 +117,10 @@ pub unsafe extern "C" fn reovim_f_strptime(
         if (*conv.as_ptr()).kind != 0 {
             fmt = convert(h, conv.as_ptr(), fmt);
         }
-        if fmt.is_null() || (h.parse)(text, fmt, tm).is_null() {
+        if fmt.is_null() || datetime_funcs_retired::reovim_datetime_parse(text, fmt, tm).is_null() {
             (*ret).data.number = 0;
         } else {
-            let epoch = (h.epoch)(tm);
+            let epoch = datetime_funcs_retired::reovim_datetime_epoch(tm);
             (*ret).data.number = if epoch == -1 { 0 } else { epoch };
         }
         if (*conv.as_ptr()).kind != 0 {
@@ -134,12 +136,7 @@ crate::foundations::layout!(
         evaluator,
         mbyte,
         tm_size,
-        dst_offset,
-        now,
-        local,
-        format,
-        parse,
-        epoch
+        dst_offset
     }
 );
 

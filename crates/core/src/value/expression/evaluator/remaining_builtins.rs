@@ -15,33 +15,15 @@ pub struct Host {
     definitions: *const Builtin,
     name_index: *mut i32,
     io: *mut u8,
-    tag_next: unsafe extern "C" fn(*mut TagCursor, i32, *mut u8) -> i32,
-    tag_free: unsafe extern "C" fn(*mut TagCursor),
     path_capacity: usize,
-    menu_modes: unsafe extern "C" fn(*const u8, bool, *mut i32, *mut bool) -> i32,
-    menu_get: unsafe extern "C" fn(*mut u8, i32, *mut List) -> bool,
     menu_all: i32,
     emsg_off: *mut i32,
     verbose: *const i64,
     wild_ignore_case: *const i32,
     completeslash: *mut *mut u8,
     empty_option: *mut u8,
-    expand_init: unsafe extern "C" fn(*mut c_void),
-    expand_one: unsafe extern "C" fn(*mut c_void, *mut u8, *mut u8, i32, i32) -> *mut u8,
-    expand_cleanup: unsafe extern "C" fn(*mut c_void),
     expand_fields: *const usize,
     expand_constants: *const i32,
-    eval_vars: unsafe extern "C" fn(
-        *mut u8,
-        *const u8,
-        *mut usize,
-        *mut i32,
-        *mut *const u8,
-        *mut i32,
-        bool,
-    ) -> *mut u8,
-    expand_filename:
-        unsafe extern "C" fn(*mut userfunc::ExCommand, *mut *mut u8, *mut *const u8) -> i32,
     user_command: i32,
     nospace: u32,
 }
@@ -107,11 +89,11 @@ pub unsafe extern "C" fn reovim_remaining_tagfiles(result: *mut Value, host: *co
         let filename = ((*v).malloc)(h.path_capacity).cast::<u8>();
         let mut first = 1;
         let mut cursor = core::mem::MaybeUninit::<TagCursor>::uninit();
-        while (h.tag_next)(cursor.as_mut_ptr(), first, filename) == 1 {
+        while funcs_retired::native::get_tagfname(cursor.as_mut_ptr(), first, filename) == 1 {
             crate::value::reovim_tv_list_append_string(v, (*result).data.list, filename, -1);
             first = 0;
         }
-        (h.tag_free)(cursor.as_mut_ptr());
+        funcs_retired::native::tagname_free(cursor.as_mut_ptr());
         ((*v).free)(filename.cast());
     }
 }
@@ -131,11 +113,16 @@ pub unsafe extern "C" fn reovim_remaining_menu(
         let mut mode_buffer = [0u8; 65];
         if (*args.add(1)).kind == STRING {
             let text = string(h, args.add(1), mode_buffer.as_mut_ptr());
-            modes = (h.menu_modes)(text, false, ptr::null_mut(), ptr::null_mut());
+            modes = funcs_retired::native::get_menu_cmd_modes(
+                text,
+                false,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            );
         }
         let mut path_buffer = [0u8; 65];
         let path = string(h, args, path_buffer.as_mut_ptr());
-        (h.menu_get)(path.cast_mut(), modes, (*result).data.list);
+        funcs_retired::native::menu_get(path.cast_mut(), modes, (*result).data.list);
     }
 }
 /// # Safety
@@ -169,7 +156,7 @@ pub unsafe extern "C" fn reovim_remaining_expandcmd(
         if silent {
             *h.emsg_off = (*h.emsg_off).wrapping_add(1);
         }
-        if (h.expand_filename)(&mut ex, &mut command, &mut error) == 0
+        if funcs_retired::native::expand_filename(&mut ex, &mut command, &mut error) == 0
             && !silent
             && !error.is_null()
             && *error != 0
@@ -221,7 +208,7 @@ pub unsafe extern "C" fn reovim_remaining_expand(
             }
             let mut length = 0;
             let mut message = ptr::null();
-            let output = (h.eval_vars)(
+            let output = funcs_retired::native::eval_vars(
                 text.cast_mut(),
                 text,
                 &mut length,
@@ -251,13 +238,13 @@ pub unsafe extern "C" fn reovim_remaining_expand(
                 options |= flags[1];
             }
             if !error {
-                (h.expand_init)(context);
+                funcs_retired::native::ExpandInit(context);
                 *context.byte_add(*h.expand_fields).cast::<i32>() = flags[4];
                 if *h.wild_ignore_case != 0 {
                     options = options.wrapping_add(flags[2]);
                 }
                 if (*result).kind == STRING {
-                    (*result).data.string = (h.expand_one)(
+                    (*result).data.string = funcs_retired::native::ExpandOne(
                         context,
                         text.cast_mut(),
                         ptr::null_mut(),
@@ -265,7 +252,13 @@ pub unsafe extern "C" fn reovim_remaining_expand(
                         flags[5],
                     );
                 } else {
-                    (h.expand_one)(context, text.cast_mut(), ptr::null_mut(), options, flags[6]);
+                    funcs_retired::native::ExpandOne(
+                        context,
+                        text.cast_mut(),
+                        ptr::null_mut(),
+                        options,
+                        flags[6],
+                    );
                     let count = *context.byte_add(*h.expand_fields.add(1)).cast::<i32>();
                     crate::value::reovim_tv_list_alloc_ret(v, result, count as isize);
                     let mut i = 0;
@@ -281,7 +274,7 @@ pub unsafe extern "C" fn reovim_remaining_expand(
                         );
                         i += 1;
                     }
-                    (h.expand_cleanup)(context);
+                    funcs_retired::native::ExpandCleanup(context);
                 }
             } else {
                 (*result).data.string = ptr::null_mut();
@@ -332,7 +325,6 @@ pub struct SearchFlagHost {
     values: *const ValueHost,
     wrapscan: *mut i32,
     masks: [i32; 8],
-    invalid: unsafe extern "C" fn(*const u8),
 }
 /// # Safety
 /// Search flags are a Native value; optional output mask accumulates in caller storage.
@@ -377,7 +369,7 @@ pub unsafe extern "C" fn reovim_remaining_search_flags(
                         index.map_or(0, |i| h.masks[i])
                     };
                     if mask == 0 {
-                        (h.invalid)(text);
+                        crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::reovim_rpc_invalid(text);
                         direction = 0;
                     } else {
                         *flags |= mask;
@@ -401,24 +393,15 @@ crate::foundations::layout!(
         definitions,
         name_index,
         io,
-        tag_next,
-        tag_free,
         path_capacity,
-        menu_modes,
-        menu_get,
         menu_all,
         emsg_off,
         verbose,
         wild_ignore_case,
         completeslash,
         empty_option,
-        expand_init,
-        expand_one,
-        expand_cleanup,
         expand_fields,
         expand_constants,
-        eval_vars,
-        expand_filename,
         user_command,
         nospace
     }
@@ -429,8 +412,7 @@ crate::foundations::layout!(
     SearchFlagHost {
         values,
         wrapscan,
-        masks,
-        invalid
+        masks
     }
 );
 

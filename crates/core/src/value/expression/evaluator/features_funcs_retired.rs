@@ -235,16 +235,7 @@ pub static reovim_feature_host: FeatureHost = FeatureHost {
     window: &raw const curwin,
     // VV_SHELL_ERROR
     shell_error: 6,
-    compare: reovim_feature_compare,
-    compare_prefix: reovim_feature_prefix,
-    unsigned: reovim_feature_unsigned,
-    integer: atoi,
-    patch: has_vim_patch,
-    version: has_nvim_version,
-    gui: ui_gui_attached,
-    syntax: syntax_present,
     wsl_cache: &raw mut reovim_feature_wsl_cache,
-    wsl_probe: reovim_feature_wsl_probe,
 };
 
 funcs_retired::builtin_wrappers!(&raw const reovim_feature_host; f_has => super::reovim_f_has);

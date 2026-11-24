@@ -11,12 +11,6 @@ unsafe impl Sync for ScreenBuiltinHost {}
 #[unsafe(no_mangle)]
 pub static reovim_screen_builtin_host: ScreenBuiltinHost = ScreenBuiltinHost {
     evaluator: &raw const reovim_evaluator_host,
-    flush: msg_scroll_flush,
-    grid: ui_comp_get_grid_at_coord,
-    character: grid_getchar,
-    decode: schar_get,
-    current_row: ui_current_row,
-    current_column: ui_current_col,
 };
 
 funcs_retired::builtin_wrappers!(&raw const reovim_screen_builtin_host;

@@ -17,9 +17,6 @@ pub static reovim_buffer_builtin_host: BufferBuiltinHost = BufferBuiltinHost {
     compatibility: &raw mut p_cpo,
     empty: &raw mut empty_string_option,
     emsg_off: &raw mut emsg_off,
-    number: buflist_findnr,
-    pattern: buflist_findpat,
-    expand: find_buffer,
 };
 
 /// # Safety

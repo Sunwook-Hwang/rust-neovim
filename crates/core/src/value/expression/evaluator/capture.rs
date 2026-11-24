@@ -9,8 +9,6 @@ pub struct CaptureHost {
     redirect_off: *mut bool,
     capture: *mut *mut GArray,
     column: *mut i32,
-    command: unsafe extern "C" fn(*const u8),
-    lines: unsafe extern "C" fn(*mut c_void),
 }
 /// # Safety
 /// Capture state and values are native main-thread state; recursive commands preserve stack storage.
@@ -65,7 +63,11 @@ pub unsafe extern "C" fn reovim_execute_common(
         if (*input).kind != LIST {
             let mut buf = [0u8; 65];
             let command = crate::value::reovim_tv_get_string_buf_chk(v, input, buf.as_mut_ptr());
-            (h.command)(if command.is_null() { v.empty } else { command });
+            capture_funcs_retired::reovim_capture_command(if command.is_null() {
+                v.empty
+            } else {
+                command
+            });
         } else {
             let list = (*input).data.list;
             if !list.is_null() {
@@ -74,7 +76,7 @@ pub unsafe extern "C" fn reovim_execute_common(
                     list,
                     item: (*list).first,
                 };
-                (h.lines)(ptr::addr_of_mut!(cookie).cast());
+                capture_funcs_retired::reovim_capture_lines(ptr::addr_of_mut!(cookie).cast());
                 crate::value::reovim_tv_list_unref(v, list);
             }
         }
@@ -108,9 +110,7 @@ crate::foundations::layout!(
         error_no_redirect,
         redirect_off,
         capture,
-        column,
-        command,
-        lines
+        column
     },
     ListLineCookie { list, item }
 );

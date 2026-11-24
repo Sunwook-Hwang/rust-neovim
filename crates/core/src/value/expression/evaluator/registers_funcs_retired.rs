@@ -49,17 +49,9 @@ pub static reovim_register_builtin_host: RegisterHost = RegisterHost {
     flags: [2, 4],
     // kMTCharWise, kMTLineWise, kMTBlockWise, kMTUnknown
     motions: [0, 1, 2, -1],
-    contents: get_reg_contents,
-    register_type: get_reg_type,
-    format_type: format_reg_type,
-    unnamed_name: reovim_register_unnamed_name,
     executing: &raw const reg_executing,
     recording: &raw const reg_recording,
     recorded: &raw const reg_recorded,
-    write_list: write_reg_contents_lst,
-    write_string: write_reg_contents_ex,
-    select_yank: reovim_register_select_yank,
-    previous: op_reg_set_previous,
 };
 
 funcs_retired::builtin_wrappers!(&raw const reovim_register_builtin_host;

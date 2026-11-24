@@ -9,9 +9,6 @@ pub struct BufferBuiltinHost {
     compatibility: *mut *mut u8,
     empty: *mut u8,
     emsg_off: *mut i32,
-    number: unsafe extern "C" fn(i32) -> *mut c_void,
-    pattern: unsafe extern "C" fn(*const u8, *const u8, bool, bool, bool) -> i32,
-    expand: unsafe extern "C" fn(*mut Value) -> *mut c_void,
 }
 macro_rules! buffer_builtin{
  ($name:ident,$symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
@@ -24,13 +21,13 @@ macro_rules! buffer_builtin{
 }
 buffer_builtin!(tv_get_buf,reovim_tv_get_buf,(h,tv:*mut Value,current_tab:i32)->*mut c_void,{
  unsafe{
-  if (*tv).kind==NUMBER{return (h.number)((*tv).data.number as i32);}
+  if (*tv).kind==NUMBER{return funcs_retired::native::buflist_findnr((*tv).data.number as i32);}
 if (*tv).kind!=STRING{return ptr::null_mut();}
   let name=(*tv).data.string;if name.is_null() || *name==0{return *h.current;}
 if *name==b'$' && *name.add(1)==0{return *h.last;}
   let saved_magic=*h.magic;*h.magic=1;let saved_compat=*h.compatibility;*h.compatibility=h.empty;
-  let number=(h.pattern)(name,name.add(garray::string_len(name)),true,false,current_tab!=0);let mut buffer=(h.number)(number);
-  *h.magic=saved_magic;*h.compatibility=saved_compat;if buffer.is_null(){buffer=(h.expand)(tv);}buffer
+  let number=funcs_retired::native::buflist_findpat(name,name.add(garray::string_len(name)),true,false,current_tab!=0);let mut buffer=funcs_retired::native::buflist_findnr(number);
+  *h.magic=saved_magic;*h.compatibility=saved_compat;if buffer.is_null(){buffer=funcs_retired::native::find_buffer(tv);}buffer
  }
 });
 buffer_builtin!(tv_get_buf_from_arg,reovim_tv_get_buf_from_arg,(h,tv:*mut Value)->*mut c_void,{
@@ -48,10 +45,7 @@ crate::foundations::layout!(
         magic,
         compatibility,
         empty,
-        emsg_off,
-        number,
-        pattern,
-        expand
+        emsg_off
     }
 );
 

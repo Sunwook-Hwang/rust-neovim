@@ -28,35 +28,18 @@ pub static reovim_cursor_builtin_host: CursorHost = CursorHost {
     offsets: [136, 148, 152, 596, 540],
     // VALID_VIRTCOL
     virtual_valid: 4,
-    find_window: find_win_by_nr_or_id,
-    set_mark: reovim_cursor_set_mark,
     current_buffer: &raw const curbuf,
-    adjust_cursor: mb_adjust_cursor,
-    id_window: win_id2wp_tp,
-    // SAFETY: only the window pointer's pointee type differs.
-    virtual_active: unsafe {
-        core::mem::transmute::<
-            unsafe extern "C" fn(*mut c_void) -> bool,
-            unsafe extern "C" fn(*mut u8) -> bool,
-        >(virtual_active)
-    },
-    character_len: utfc_ptr2len,
     // offsetof(buf_T, b_fnum), offsetof(win_T, w_p_diff)
     buffer_number: 0,
     window_diff: 824,
     split_keep: &raw const p_spk,
     skip_top: &raw mut skip_update_topline,
-    line_or_offset: ml_find_line_or_offset,
-    tag_get: get_tagstack,
-    tag_set: set_tagstack,
     current_tab: &raw const curtab,
     first_window: &raw const firstwin,
     // offsetof(tabpage_T, tp_firstwin), offsetof(win_T, w_next)
     list_offsets: [40, 112],
     // offsetof(buf_T, b_visual_mode_eval)
     visual_mode: 1456,
-    shiftwidth: get_sw_value,
-    shiftwidth_col: get_sw_value_col,
 };
 
 /// # Safety

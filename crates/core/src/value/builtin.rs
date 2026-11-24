@@ -5,26 +5,11 @@ pub struct BuiltinHost {
     values: *const ValueHost,
     control: *const control::ControlHost,
     invalid_argument: *const u8,
-    server_error: unsafe extern "C" fn(i32),
     typebuf_length: *const i32,
-    using_script: unsafe extern "C" fn() -> i32,
     autocmd_busy: *const bool,
-    completion_active: unsafe extern "C" fn() -> bool,
-    safe_state: unsafe extern "C" fn() -> bool,
     message_scrolled: *const i32,
-    last_search: unsafe extern "C" fn() -> *const u8,
-    last_forward: unsafe extern "C" fn() -> i32,
-    last_until: unsafe extern "C" fn() -> i32,
-    find_decl: unsafe extern "C" fn(*mut u8, usize, bool, bool, i32) -> bool,
     search_keep: i32,
-    get_tags: unsafe extern "C" fn(*mut List, *mut u8, *mut u8) -> i32,
-    get_mode: unsafe extern "C" fn(*mut u8),
     windows: bool,
-    interrupt_process: unsafe extern "C" fn(i32) -> i32,
-    open_process: Option<unsafe extern "C" fn(i32) -> *mut c_void>,
-    break_process: Option<unsafe extern "C" fn(*mut c_void) -> i32>,
-    close_process: Option<unsafe extern "C" fn(*mut c_void) -> i32>,
-    random: unsafe extern "C" fn(*mut u8, usize) -> i32,
     current_buffer: *mut *mut c_void,
     buffer_number: usize,
     buffer_sequence: usize,
@@ -33,13 +18,7 @@ pub struct BuiltinHost {
     wild_menu: *const i32,
     state: *const i32,
     command_mode: i32,
-    pum_visible: unsafe extern "C" fn() -> bool,
-    wordcount: unsafe extern "C" fn(*mut Dict),
-    pum_info: unsafe extern "C" fn(*mut Dict),
-    swap_names: unsafe extern "C" fn(*mut List),
-    swap_info: unsafe extern "C" fn(*const u8, *mut Dict),
     current_window: *mut *mut c_void,
-    find_buffer: unsafe extern "C" fn(*mut Value, bool) -> *mut c_void,
     buffer_offsets: [usize; 6],
     window_offsets: [usize; 5],
     wininfo_offsets: [usize; 2],
@@ -55,26 +34,11 @@ crate::foundations::layout!(
         values,
         control,
         invalid_argument,
-        server_error,
         typebuf_length,
-        using_script,
         autocmd_busy,
-        completion_active,
-        safe_state,
         message_scrolled,
-        last_search,
-        last_forward,
-        last_until,
-        find_decl,
         search_keep,
-        get_tags,
-        get_mode,
         windows,
-        interrupt_process,
-        open_process,
-        break_process,
-        close_process,
-        random,
         current_buffer,
         buffer_number,
         buffer_sequence,
@@ -83,13 +47,7 @@ crate::foundations::layout!(
         wild_menu,
         state,
         command_mode,
-        pum_visible,
-        wordcount,
-        pum_info,
-        swap_names,
-        swap_info,
         current_window,
-        find_buffer,
         buffer_offsets,
         window_offsets,
         wininfo_offsets,
@@ -122,6 +80,7 @@ macro_rules! builtin {
             $ret: *mut Value,
         ) {
             unsafe {
+                #[allow(unused_variables)]
                 let $h = &*host;
                 $body
             }
@@ -149,7 +108,7 @@ builtin!(reovim_builtin_serverstart, (h, args, ret), {
     let result = crate::event::server::reovim_server_start(address, sh);
     (v.free)(address.cast());
     if result != 0 {
-        (h.server_error)(result);
+        builtin_funcs_retired::reovim_builtin_server_error(result);
         return;
     }
     let mut count = 0;
@@ -213,7 +172,7 @@ builtin!(reovim_builtin_state, (h, args, ret), {
     use crate::value::expression::evaluator::lifecycle;
     if !(crate::input::buffer::reovim_stuff_empty(lifecycle::input_buffer_host())
         && *h.typebuf_length == 0
-        && (h.using_script)() == 0)
+        && crate::value::expression::evaluator::funcs_retired::native::using_script() == 0)
     {
         state_char(h, array, include, b'm');
     }
@@ -223,10 +182,10 @@ builtin!(reovim_builtin_state, (h, args, ret), {
     if *h.autocmd_busy {
         state_char(h, array, include, b'x');
     }
-    if (h.completion_active)() {
+    if crate::value::expression::evaluator::funcs_retired::native::ins_compl_active() {
         state_char(h, array, include, b'a');
     }
-    if !(h.safe_state)() {
+    if !crate::value::expression::evaluator::funcs_retired::native::get_was_safe_state() {
         state_char(h, array, include, b'S');
     }
     let mut index = 0;
@@ -249,7 +208,7 @@ builtin!(reovim_builtin_getcharsearch, (h, _args, ret), {
         dict,
         c"char".as_ptr().cast(),
         4,
-        (h.last_search)(),
+        crate::value::expression::evaluator::funcs_retired::native::last_csearch(),
         -1,
     );
     reovim_tv_dict_add_nr(
@@ -257,14 +216,16 @@ builtin!(reovim_builtin_getcharsearch, (h, _args, ret), {
         dict,
         c"forward".as_ptr().cast(),
         7,
-        i64::from((h.last_forward)()),
+        i64::from(
+            crate::value::expression::evaluator::funcs_retired::native::last_csearch_forward(),
+        ),
     );
     reovim_tv_dict_add_nr(
         h.values,
         dict,
         c"until".as_ptr().cast(),
         5,
-        i64::from((h.last_until)()),
+        i64::from(crate::value::expression::evaluator::funcs_retired::native::last_csearch_until()),
     );
 });
 builtin!(reovim_builtin_searchdecl, (h, args, ret), {
@@ -280,13 +241,15 @@ builtin!(reovim_builtin_searchdecl, (h, args, ret), {
         }
     }
     if !error && !name.is_null() {
-        (*ret).data.number = i64::from(!(h.find_decl)(
-            name.cast_mut(),
-            garray::string_len(name),
-            local != 0,
-            block != 0,
-            h.search_keep,
-        ));
+        (*ret).data.number = i64::from(
+            !crate::value::expression::evaluator::funcs_retired::native::find_decl(
+                name.cast_mut(),
+                garray::string_len(name),
+                local != 0,
+                block != 0,
+                h.search_keep,
+            ),
+        );
     }
 });
 builtin!(reovim_builtin_taglist, (h, args, ret), {
@@ -301,11 +264,15 @@ builtin!(reovim_builtin_taglist, (h, args, ret), {
         ptr::null()
     };
     let list = reovim_tv_list_alloc_ret(h.values, ret, -1);
-    (h.get_tags)(list, pattern.cast_mut(), filename.cast_mut());
+    crate::value::expression::evaluator::funcs_retired::native::get_tags(
+        list,
+        pattern.cast_mut(),
+        filename.cast_mut(),
+    );
 });
 builtin!(reovim_builtin_mode, (h, args, ret), {
     let mut buffer = [0u8; 4];
-    (h.get_mode)(buffer.as_mut_ptr());
+    crate::value::expression::evaluator::funcs_retired::native::get_mode(buffer.as_mut_ptr());
     let nonzero = match (*args).kind {
         NUMBER => (*args).data.number != 0,
         STRING => {
@@ -328,26 +295,29 @@ builtin!(reovim_builtin_debugbreak, (h, args, ret), {
         return;
     }
     if h.windows {
-        // The Native MSWIN initializer supplies all three process services.
-        let process = h.open_process.unwrap_unchecked()(pid);
-        if process.is_null() {
-            return;
+        #[cfg(windows)]
+        {
+            let process = builtin_funcs_retired::reovim_builtin_open_process(pid);
+            if process.is_null() {
+                return;
+            }
+            builtin_funcs_retired::reovim_builtin_break_process(process);
+            builtin_funcs_retired::reovim_builtin_close_process(process);
+            (*ret).data.number = 1;
         }
-        h.break_process.unwrap_unchecked()(process);
-        h.close_process.unwrap_unchecked()(process);
-        (*ret).data.number = 1;
     } else {
-        (h.interrupt_process)(pid);
+        builtin_funcs_retired::reovim_builtin_interrupt_process(pid);
     }
 });
 /// # Safety
 /// Output points to one writable Native seed word.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_builtin_init_srand(host: *const BuiltinHost, output: *mut u32) {
+pub unsafe extern "C" fn reovim_builtin_init_srand(_host: *const BuiltinHost, output: *mut u32) {
     unsafe {
-        let h = &*host;
         let mut bytes = core::mem::MaybeUninit::<u32>::uninit();
-        if (h.random)(bytes.as_mut_ptr().cast(), size_of::<u32>()) == 0 {
+        if builtin_funcs_retired::reovim_builtin_random(bytes.as_mut_ptr().cast(), size_of::<u32>())
+            == 0
+        {
             *output = bytes.assume_init();
         } else {
             *output = crate::os_time::reovim_os_hrtime() as u32
@@ -376,7 +346,7 @@ builtin!(reovim_builtin_getfontname, (_h, _args, ret), {
     (*ret).data.string = ptr::null_mut();
 });
 builtin!(reovim_builtin_pumvisible, (h, _args, ret), {
-    if (h.pum_visible)() {
+    if crate::value::expression::evaluator::funcs_retired::native::pum_visible() {
         (*ret).data.number = 1;
     }
 });
@@ -392,19 +362,24 @@ builtin!(reovim_builtin_wildmenumode, (h, _args, ret), {
 });
 builtin!(reovim_builtin_wordcount, (h, _args, ret), {
     reovim_tv_dict_alloc_ret(h.values, ret);
-    (h.wordcount)((*ret).data.dict);
+    crate::value::expression::evaluator::funcs_retired::native::cursor_pos_info((*ret).data.dict);
 });
 builtin!(reovim_builtin_pum_getpos, (h, _args, ret), {
     reovim_tv_dict_alloc_ret(h.values, ret);
-    (h.pum_info)((*ret).data.dict);
+    crate::value::expression::evaluator::funcs_retired::native::pum_set_event_info(
+        (*ret).data.dict,
+    );
 });
 builtin!(reovim_builtin_swapfilelist, (h, _args, ret), {
     let list = reovim_tv_list_alloc_ret(h.values, ret, -1);
-    (h.swap_names)(list);
+    builtin_funcs_retired::reovim_builtin_swap_names(list);
 });
 builtin!(reovim_builtin_swapinfo, (h, args, ret), {
     reovim_tv_dict_alloc_ret(h.values, ret);
-    (h.swap_info)(string(h, args), (*ret).data.dict);
+    crate::value::expression::evaluator::funcs_retired::native::swapfile_dict(
+        string(h, args),
+        (*ret).data.dict,
+    );
 });
 
 unsafe fn int_at(object: *const c_void, offset: usize) -> i32 {
@@ -466,7 +441,7 @@ builtin!(reovim_builtin_getmarklist, (h, args, ret), {
         crate::value::marks::reovim_get_global_marks(list, lifecycle::mark_host());
         return;
     }
-    let buffer = (h.find_buffer)(args, false);
+    let buffer = builtin_funcs_retired::reovim_builtin_find_buffer(args, false);
     if buffer.is_null() {
         return;
     }
@@ -504,7 +479,7 @@ builtin!(reovim_builtin_getchangelist, (h, args, ret), {
     } else {
         *h.ignored = reovim_tv_get_number_chk(h.values, args, ptr::null_mut()) as i32;
         *h.emsg_off += 1;
-        let buffer = (h.find_buffer)(args, false);
+        let buffer = builtin_funcs_retired::reovim_builtin_find_buffer(args, false);
         *h.emsg_off -= 1;
         buffer
     };
@@ -550,7 +525,7 @@ builtin!(reovim_builtin_getchangelist, (h, args, ret), {
 });
 builtin!(reovim_builtin_swapname, (h, args, ret), {
     (*ret).kind = STRING;
-    let buffer = (h.find_buffer)(args, false);
+    let buffer = builtin_funcs_retired::reovim_builtin_find_buffer(args, false);
     let file = if buffer.is_null() {
         ptr::null_mut()
     } else {

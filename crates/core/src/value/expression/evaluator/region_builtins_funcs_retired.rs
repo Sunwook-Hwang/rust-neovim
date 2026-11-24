@@ -53,33 +53,6 @@ pub static reovim_region_builtin_host: Host = Host {
     selection: &raw const p_sel,
     // offsetof(buf_T, b_ml.ml_mfp / b_ml.ml_line_count), offsetof(win_T, w_buffer)
     offsets: [16, 8, 8],
-    dict_string: tv_dict_get_string,
-    // SAFETY: only pointee types of the pointer arguments differ.
-    find_buffer: unsafe {
-        core::mem::transmute::<
-            unsafe extern "C" fn(i32) -> *mut c_void,
-            unsafe extern "C" fn(i32) -> *mut u8,
-        >(buflist_findnr)
-    },
-    line_length: ml_get_buf_len,
-    // SAFETY: only the window pointer's pointee type differs.
-    virtual_active: unsafe {
-        core::mem::transmute::<
-            unsafe extern "C" fn(*mut c_void) -> bool,
-            unsafe extern "C" fn(*mut u8) -> bool,
-        >(virtual_active)
-    },
-    unadjust: unadjust_for_sel_inner,
-    position_text: ml_get_pos,
-    reset_break: reset_lbr,
-    restore_break: restore_lbr,
-    columns: getvvcol,
-    block: block_prep,
-    character_block: charwise_block_prep,
-    line: ml_get,
-    current_line_length: ml_get_len,
-    diagnostic: reovim_region_diagnostic,
-    assertion: reovim_region_assert,
 };
 
 funcs_retired::builtin_wrappers!(@last &raw const reovim_region_builtin_host;

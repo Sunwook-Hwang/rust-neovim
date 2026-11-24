@@ -47,15 +47,6 @@ pub static reovim_evaluator_input_host: InputBuiltinHost = InputBuiltinHost {
     scroll: &raw mut msg_scroll,
     command_row: &raw const cmdline_row,
     mouse_row: &raw const mouse_row,
-    kind: msg_ext_set_kind,
-    start: msg_start,
-    clear: msg_clr_eos,
-    puts: msg_puts,
-    putchar: msg_putchar,
-    has_messages: reovim_evaluator_input_messages,
-    prompt: prompt_for_input,
-    verbose_message: verb_msg,
-    feed: reovim_api_indirect_reovim_evaluator_input_feed,
 };
 
 funcs_retired::builtin_wrappers!(&raw const reovim_evaluator_input_host;

@@ -54,11 +54,6 @@ pub static reovim_datetime_host: DateTimeHost = DateTimeHost {
     mbyte: &raw const reovim_mbyte_host,
     tm_size: TM_SIZE,
     dst_offset: TM_ISDST,
-    now: reovim_datetime_now,
-    local: reovim_datetime_local,
-    format: reovim_datetime_format,
-    parse: reovim_datetime_parse,
-    epoch: reovim_datetime_epoch,
 };
 
 /// `"strftime({format}[, {time}])"` function.

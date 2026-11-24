@@ -38,32 +38,15 @@ unsafe impl Sync for EnvironmentHost {}
 pub static reovim_environment_host: EnvironmentHost = EnvironmentHost {
     evaluator: &raw const reovim_evaluator_host,
     microsoft: cfg!(windows),
-    full_size: os_get_fullenv_size,
-    copy_full: os_copy_fullenv,
-    free_full: os_free_fullenv,
-    uppercase: reovim_environment_uppercase,
-    unset: vim_unsetenv_ext,
-    set: vim_setenv_ext,
-    xdg: reovim_environment_xdg,
-    home: reovim_environment_home,
     // kXDGConfigHome, kXDGDataHome, kXDGCacheHome, kXDGStateHome, kXDGRuntimeDir,
     // kXDGConfigDirs, kXDGDataDirs
     xdg_types: [0, 1, 2, 3, 4, 5, 6],
-    app: reovim_environment_app,
     // ENV_SEPCHAR
     separator: if cfg!(windows) {
         b';' as i8
     } else {
         b':' as i8
     },
-    iterate: vim_env_iter,
-    concatenate: concat_fnames_realloc,
-    hostname: os_get_hostname,
-    pid: os_get_pid,
-    now: reovim_environment_time,
-    profile_start,
-    profile_end,
-    profile_message: profile_msg,
 };
 
 funcs_retired::builtin_wrappers!(&raw const reovim_environment_host;

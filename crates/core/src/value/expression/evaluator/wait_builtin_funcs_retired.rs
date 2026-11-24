@@ -40,21 +40,8 @@ pub static reovim_wait_builtin_host: Host = Host {
     // sizeof(TimeWatcher), offsetof(TimeWatcher, events)
     watcher_size: 192,
     watcher_events: 176,
-    initialize: time_watcher_init,
-    start: time_watcher_start,
-    stop: time_watcher_stop,
-    close: time_watcher_close,
-    due: reovim_wait_timer_due,
-    closed: reovim_wait_timer_closed,
-    queue_empty: multiqueue_empty,
-    queue_process: multiqueue_process_events,
-    poll: loop_poll_events,
-    clock: os_hrtime,
-    flush: ui_flush,
-    get_character: vgetc,
     called_emsg: &raw const called_emsg,
     got_int: &raw mut got_int,
-    invalid: reovim_wait_invalid,
 };
 
 funcs_retired::builtin_wrappers!(@last &raw const reovim_wait_builtin_host;

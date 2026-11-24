@@ -4,11 +4,6 @@ use crate::codec::sha256;
 #[repr(C)]
 pub struct TextBuiltinHost {
     evaluator: *const EvaluatorHost,
-    sha: *const c_void,
-    permissions: unsafe extern "C" fn(*const u8, i32) -> i32,
-    shell_escape: unsafe extern "C" fn(*const u8, bool, bool) -> *mut u8,
-    escape_keys: unsafe extern "C" fn(*mut u8) -> *mut u8,
-    special: unsafe extern "C" fn(*const u8, bool, bool) -> *mut u8,
 }
 unsafe fn values(h: &TextBuiltinHost) -> &ValueHost {
     unsafe { &*(*(*h.evaluator).expression).value }
@@ -62,7 +57,7 @@ text_builtin!(f_setfperm, reovim_f_setfperm, {
             }
             mask <<= 1;
         }
-        (*ret).data.number = i64::from((h.permissions)(name, bits) == 1);
+        (*ret).data.number = i64::from(funcs_retired::native::os_setperm(name, bits) == 1);
     }
 });
 text_builtin!(f_sha256, reovim_f_sha256, {
@@ -96,8 +91,11 @@ text_builtin!(f_shellescape, reovim_f_shellescape, {
         let expr = (*h.evaluator).expression;
         let special = crate::value::expression::reovim_non_zero_arg(expr, args.add(1));
         let mut buffer = [0u8; 65];
-        (*ret).data.string =
-            (h.shell_escape)(string(h, args, buffer.as_mut_ptr()), special, special);
+        (*ret).data.string = funcs_retired::native::vim_strsave_shellescape(
+            string(h, args, buffer.as_mut_ptr()),
+            special,
+            special,
+        );
         (*ret).kind = STRING;
     }
 });
@@ -113,22 +111,12 @@ text_builtin!(f_keytrans, reovim_f_keytrans, {
         {
             return;
         }
-        let escaped = (h.escape_keys)((*args).data.string);
-        (*ret).data.string = (h.special)(escaped, true, true);
+        let escaped = funcs_retired::native::vim_strsave_escape_ks((*args).data.string);
+        (*ret).data.string = funcs_retired::native::str2special_save(escaped, true, true);
         (values(h).free)(escaped.cast());
     }
 });
-crate::foundations::layout!(
-    reovim_text_builtin_layout,
-    TextBuiltinHost {
-        evaluator,
-        sha,
-        permissions,
-        shell_escape,
-        escape_keys,
-        special
-    }
-);
+crate::foundations::layout!(reovim_text_builtin_layout, TextBuiltinHost { evaluator });
 
 text_builtin!(f_gettext, reovim_f_gettext, {
     |h: &TextBuiltinHost, args: *mut Value, ret: *mut Value| unsafe {
