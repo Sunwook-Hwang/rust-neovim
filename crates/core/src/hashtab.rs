@@ -26,7 +26,6 @@ pub struct HashTable {
 /// # Safety
 /// `table` must point to writable, aligned storage for one C `hashtab_T`.
 /// Any previously owned allocations must have been released by the caller.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_init(table: *mut HashTable) {
     // SAFETY: the caller provides writable storage; zero is valid for all fields.
     unsafe {
@@ -42,7 +41,6 @@ pub unsafe extern "C" fn reovim_hash_init(table: *mut HashTable) {
 /// `table` must be writable and initialized. `item` must be its NULL/tombstone
 /// slot, and `key` a live NUL-terminated key with the given hash. After this
 /// call, C must run `hash_may_resize` before another lookup.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_add_item(
     table: *mut HashTable,
     item: *mut HashItem,
@@ -67,7 +65,6 @@ pub unsafe extern "C" fn reovim_hash_add_item(
 /// `table` must be writable and initialized with `item` as a live slot.
 /// `removed` must be its tombstone. C must run `hash_may_resize` afterwards;
 /// key/value ownership and cleanup remain the caller's responsibility.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_remove(
     table: *mut HashTable,
     item: *mut HashItem,
@@ -85,7 +82,6 @@ pub unsafe extern "C" fn reovim_hash_remove(
 ///
 /// # Safety
 /// `table` must point to a writable, initialized C hash table.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_lock(table: *mut HashTable) {
     // SAFETY: the caller guarantees writable initialized storage.
     unsafe { (*table).locked = (*table).locked.wrapping_add(1) }
@@ -95,7 +91,6 @@ pub unsafe extern "C" fn reovim_hash_lock(table: *mut HashTable) {
 ///
 /// # Safety
 /// `table` must point to a writable initialized table with a matching lock call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_unlock(table: *mut HashTable) {
     // SAFETY: the caller guarantees a balanced lock and writable storage.
     unsafe { (*table).locked -= 1 }
@@ -112,7 +107,6 @@ use crate::ffi::libc_ext::strncmp;
 /// must be the table's non-NULL tombstone address. `key` and `len` must obey
 /// Neovim's `hash_lookup` string contract; `hash` must be its precomputed hash.
 /// The returned pointer is valid only until the C-owned table changes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_lookup(
     array: *mut HashItem,
     mask: usize,
@@ -195,7 +189,6 @@ unsafe fn key_hash_len(key: *const u8) -> (usize, usize) {
 /// # Safety
 /// The table arguments must satisfy `reovim_hash_lookup`'s contract, and `key`
 /// must point to a readable NUL-terminated string.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_find(
     array: *mut HashItem,
     mask: usize,
@@ -214,7 +207,6 @@ pub unsafe extern "C" fn reovim_hash_find(
 /// # Safety
 /// All arguments must satisfy `reovim_hash_lookup`'s contract and `key` must
 /// point to at least `len` readable bytes (no terminator is required).
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_find_len(
     array: *mut HashItem,
     mask: usize,

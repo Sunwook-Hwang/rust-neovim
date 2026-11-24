@@ -737,7 +737,6 @@ pub unsafe extern "C-unwind" fn c_match_file_pat(
         reovim_file_pattern_host.matches(pattern, prog.cast(), fname, sfname, tail, allow_dirs)
     }
 }
-#[unsafe(export_name = "modname")]
 pub unsafe extern "C" fn c_modname(fname: *const u8, ext: *const u8, prepend_dot: bool) -> *mut u8 {
     unsafe { names::modname(fname, ext, prepend_dot) }
 }
@@ -835,7 +834,6 @@ pub unsafe extern "C-unwind" fn c_readdir_core(
         1
     }
 }
-#[unsafe(export_name = "readfile")]
 pub unsafe extern "C-unwind" fn c_readfile(
     fname: *mut u8,
     sfname: *mut u8,

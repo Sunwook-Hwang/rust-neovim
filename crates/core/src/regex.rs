@@ -3605,7 +3605,6 @@ pub unsafe extern "C" fn reovim_A_is_valid(c: i32, host: *const ArabicHost) -> b
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_arabic_shape(
     c: i32,
     c1p: *mut i32,
@@ -4011,21 +4010,18 @@ pub static REOVIM_ARABIC_HOST: SyncArabicHost = SyncArabicHost(ArabicHost(0));
 
 /// # Safety
 /// Retains Neovim's `arabic_maycombine` C entry point contract.
-#[unsafe(export_name = "arabic_maycombine")]
 pub unsafe extern "C" fn entry_arabic_maycombine(two: i32) -> bool {
     crate::grapheme::reovim_arabic_maycombine(two, unsafe { reovim_arabic_enabled() })
 }
 
 /// # Safety
 /// Retains Neovim's `arabic_combine` C entry point contract.
-#[unsafe(export_name = "arabic_combine")]
 pub unsafe extern "C" fn entry_arabic_combine(one: i32, two: i32) -> bool {
     crate::grapheme::reovim_arabic_combine(one, two, unsafe { reovim_arabic_enabled() })
 }
 
 /// # Safety
 /// Retains Neovim's `arabic_shape` C entry point contract.
-#[unsafe(export_name = "arabic_shape")]
 pub unsafe extern "C" fn entry_arabic_shape(
     c: i32,
     c1p: *mut i32,
@@ -4048,7 +4044,6 @@ pub unsafe extern "C" fn reovim_tabstop_set(
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_tabstop_at(
     col: i32,
     ts: i64,
@@ -4061,7 +4056,6 @@ pub unsafe extern "C" fn reovim_tabstop_at(
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_tabstop_start(
     col: i32,
     ts: i32,
@@ -4073,7 +4067,6 @@ pub unsafe extern "C" fn reovim_tabstop_start(
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_tabstop_fromto(
     start_col: i32,
     end_col: i32,
@@ -4088,7 +4081,6 @@ pub unsafe extern "C" fn reovim_tabstop_fromto(
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_tabstop_eq(
     ts1: *const i32,
     ts2: *const i32,
@@ -4099,7 +4091,6 @@ pub unsafe extern "C" fn reovim_tabstop_eq(
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_tabstop_copy(
     oldts: *const i32,
     host: *const IndentHost,
@@ -4109,14 +4100,12 @@ pub unsafe extern "C" fn reovim_tabstop_copy(
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_tabstop_count(ts: *mut i32, host: *const IndentHost) -> i32 {
     unsafe { tabstop_count(&*host, ts) }
 }
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_tabstop_first(ts: *mut i32, host: *const IndentHost) -> i32 {
     unsafe { tabstop_first(&*host, ts) }
 }
