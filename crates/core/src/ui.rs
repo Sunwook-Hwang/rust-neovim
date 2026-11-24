@@ -9,6 +9,18 @@ unsafe extern "C" {
 }
 const EXT_COUNT: usize = 10;
 const GLOBAL_COUNT: usize = 5;
+/// `MAX_UI_COUNT` (`ui.c`).
+pub(crate) const MAX_UI_COUNT: usize = 16;
+/// `MAXPATHL` (`os_defs.h`).
+const MAXPATHL: usize = 4096;
+/// `kOptRdbFlagLine`, `kOptRdbFlagFlush`, `kOptBoFlagAll` (`option_vars.h`).
+const OPT_RDB_FLAG_LINE: u32 = 16;
+const OPT_RDB_FLAG_FLUSH: u32 = 32;
+const OPT_BO_FLAG_ALL: u32 = 1;
+/// `offsetof(tabpage_T, tp_ch_used)`, `offsetof(win_T, w_p_rl)`, `offsetof(win_T, w_grid_alloc)`.
+const TAB_CMDHEIGHT_OFFSET: usize = 72;
+const WIN_RIGHTLEFT_OFFSET: usize = 1008;
+const WIN_ALLOCATED_GRID_OFFSET: usize = 10320;
 #[repr(C)]
 pub struct RemoteUi {
     pub rgb: bool,
@@ -60,12 +72,8 @@ pub struct UiHost {
     pub updating_screen: *const bool,
     pub lazyredraw: *mut i32,
     pub exiting: *const bool,
-    pub tab_cmdheight: usize,
-    pub win_rightleft: usize,
     pub default_grid: *const c_void,
-    pub win_allocated_grid: usize,
     pub options: unsafe extern "C" fn(ApiString, ApiObject),
-    pub path_size: usize,
     pub callback_count: *mut u32,
     pub callback_keys: *mut *mut u32,
     pub callback_values: *mut *mut *mut EventCallback,
@@ -79,13 +87,10 @@ pub struct UiHost {
     pub guicursor: *const *mut u8,
     pub write_delay: *const i64,
     pub redraw_debug: *const u32,
-    pub debug_line: u32,
-    pub debug_flush: u32,
     pub called_beep: *mut bool,
     pub silent_errors: *const i32,
     pub assert_fails: *const bool,
     pub bell_flags: *const u32,
-    pub bell_all: u32,
     pub visual_bell: *const i32,
     pub debug: *const *mut u8,
     pub beep_count: *mut i32,
@@ -95,7 +100,6 @@ pub struct UiHost {
     pub busy: *mut i32,
     pub pending_colors: *mut bool,
     pub colors: [*const i32; 5],
-    pub max_clients: usize,
 }
 unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
     unsafe { p.cast::<u8>().add(offset).cast::<T>().read() }
@@ -219,7 +223,7 @@ unsafe fn refresh(h: &UiHost) {
                 let w = &*h.windows;
                 let mut tab = *w.first_tab;
                 while !tab.is_null() {
-                    *field::<i64>(tab, h.tab_cmdheight) = i64::from(had_messages);
+                    *field::<i64>(tab, TAB_CMDHEIGHT_OFFSET) = i64::from(had_messages);
                     tab = load(tab, w.tab_next);
                 }
             }
@@ -447,7 +451,7 @@ pub unsafe extern "C" fn reovim_ui_cursor_is_behind_floatwin(host: *const UiHost
             + load::<i32>(window, w.win_wrow);
         let col = load::<i32>(window, w.win_col)
             + load::<i32>(window, w.win_col_offset)
-            + if load::<i32>(window, h.win_rightleft) != 0 {
+            + if load::<i32>(window, WIN_RIGHTLEFT_OFFSET) != 0 {
                 load::<i32>(window, w.win_view_width) - load::<i32>(window, w.win_wcol) - 1
             } else {
                 load::<i32>(window, w.win_wcol)
@@ -455,7 +459,8 @@ pub unsafe extern "C" fn reovim_ui_cursor_is_behind_floatwin(host: *const UiHost
         let grid =
             crate::compositor::reovim_ui_comp_get_grid_at_coord(row, col, (*h.messages).compositor)
                 .cast();
-        grid != field::<c_void>(window, h.win_allocated_grid) && grid != h.default_grid.cast_mut()
+        grid != field::<c_void>(window, WIN_ALLOCATED_GRID_OFFSET)
+            && grid != h.default_grid.cast_mut()
     }
 }
 /// # Safety
@@ -480,7 +485,7 @@ pub unsafe extern "C" fn reovim_ui_attach_impl(
         crate::storage::buffer::reovim_buffer_reset_title(
             (*(*(*h.messages).options).completion_status).storage_buffer,
         );
-        let mut cwd = vec![0u8; h.path_size];
+        let mut cwd = vec![0u8; MAXPATHL];
         let mut length = cwd.len();
         if uv_cwd(cwd.as_mut_ptr(), &mut length) == 0 {
             retired::ui_call_chdir(ApiString {
@@ -798,7 +803,7 @@ pub unsafe extern "C" fn reovim_ui_line(
             (*grid).chars.add(offset),
             (*grid).attributes.add(offset),
         );
-        if *h.write_delay != 0 && (*h.redraw_debug & h.debug_line) != 0 {
+        if *h.write_delay != 0 && (*h.redraw_debug & OPT_RDB_FLAG_LINE) != 0 {
             retired::reovim_ui_cursor_event((*grid).handle, row, clear.min((*grid).cols - 1));
             retired::ui_call_flush();
             crate::os_time::reovim_os_sleep((*h.write_delay).unsigned_abs());
@@ -873,7 +878,7 @@ pub unsafe extern "C" fn reovim_ui_flush(host: *const UiHost) {
             *h.pending_mouse = i32::from(*h.has_mouse);
         }
         retired::ui_call_flush();
-        if *h.write_delay != 0 && (*h.redraw_debug & h.debug_flush) != 0 {
+        if *h.write_delay != 0 && (*h.redraw_debug & OPT_RDB_FLAG_FLUSH) != 0 {
             crate::os_time::reovim_os_sleep((*h.write_delay).unsigned_abs());
         }
     }
@@ -989,7 +994,7 @@ pub unsafe extern "C" fn reovim_vim_beep(value: u32, host: *const UiHost) {
         if *h.silent_errors != 0 || *h.assert_fails {
             return;
         }
-        if (*h.bell_flags & (value | h.bell_all)) == 0 {
+        if (*h.bell_flags & (value | OPT_BO_FLAG_ALL)) == 0 {
             if *h.beep_start == 0
                 || crate::os_time::reovim_os_hrtime().wrapping_sub(*h.beep_start) > 500_000_000
             {
@@ -1141,12 +1146,8 @@ pub unsafe extern "C" fn reovim_render_layout_uihost(out: *mut usize, capacity: 
         core::mem::offset_of!(UiHost, updating_screen),
         core::mem::offset_of!(UiHost, lazyredraw),
         core::mem::offset_of!(UiHost, exiting),
-        core::mem::offset_of!(UiHost, tab_cmdheight),
-        core::mem::offset_of!(UiHost, win_rightleft),
         core::mem::offset_of!(UiHost, default_grid),
-        core::mem::offset_of!(UiHost, win_allocated_grid),
         core::mem::offset_of!(UiHost, options),
-        core::mem::offset_of!(UiHost, path_size),
         core::mem::offset_of!(UiHost, callback_count),
         core::mem::offset_of!(UiHost, callback_keys),
         core::mem::offset_of!(UiHost, callback_values),
@@ -1160,13 +1161,10 @@ pub unsafe extern "C" fn reovim_render_layout_uihost(out: *mut usize, capacity: 
         core::mem::offset_of!(UiHost, guicursor),
         core::mem::offset_of!(UiHost, write_delay),
         core::mem::offset_of!(UiHost, redraw_debug),
-        core::mem::offset_of!(UiHost, debug_line),
-        core::mem::offset_of!(UiHost, debug_flush),
         core::mem::offset_of!(UiHost, called_beep),
         core::mem::offset_of!(UiHost, silent_errors),
         core::mem::offset_of!(UiHost, assert_fails),
         core::mem::offset_of!(UiHost, bell_flags),
-        core::mem::offset_of!(UiHost, bell_all),
         core::mem::offset_of!(UiHost, visual_bell),
         core::mem::offset_of!(UiHost, debug),
         core::mem::offset_of!(UiHost, beep_count),
@@ -1176,7 +1174,6 @@ pub unsafe extern "C" fn reovim_render_layout_uihost(out: *mut usize, capacity: 
         core::mem::offset_of!(UiHost, busy),
         core::mem::offset_of!(UiHost, pending_colors),
         core::mem::offset_of!(UiHost, colors),
-        core::mem::offset_of!(UiHost, max_clients),
     ];
     if capacity >= values.len() {
         unsafe {
@@ -1218,7 +1215,7 @@ macro_rules! core_export {
 core_export!(reovim_do_autocmd_uienter_all,()->(),h,{let mut i=0;while i<*h.count {retired::do_autocmd_uienter((*client(h,i)).channel,true);i+=1;}});
 core_export!(reovim_free_ui_event_callback,(callback:*mut EventCallback)->(),h,{crate::lua::converter::executor::reovim_lua_free_ref((*callback).reference, h.lua_runtime);crate::allocation::reovim_xfree(callback.cast(), (*h.messages).allocation);});
 core_export!(reovim_ui_active,()->usize,h,{*h.count});
-core_export!(reovim_ui_can_attach_more,()->bool,h,{*h.count<h.max_clients});
+core_export!(reovim_ui_can_attach_more,()->bool,h,{*h.count<MAX_UI_COUNT});
 core_export!(reovim_ui_has,(extension:i32)->bool,h,{*h.extensions.add(extension as usize)});
 
 pub(crate) unsafe fn has(extension: i32) -> bool {

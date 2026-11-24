@@ -5,7 +5,7 @@
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
 use super::{
-    Arena, EXT_COUNT, EventCallback, RemoteUi, ScreenGridPrefix, UiHost,
+    Arena, EXT_COUNT, EventCallback, MAX_UI_COUNT, RemoteUi, ScreenGridPrefix, UiHost,
     reovim_do_autocmd_uienter_all, reovim_ui_active, reovim_ui_add_cb, reovim_ui_array,
     reovim_ui_attach_impl, reovim_ui_busy_start, reovim_ui_busy_stop, reovim_ui_call_event,
     reovim_ui_can_attach_more, reovim_ui_check_cursor_grid, reovim_ui_check_mouse,
@@ -26,20 +26,9 @@ use crate::message::Host as MessageHost;
 use crate::value::window::WindowHost;
 use core::{ffi::c_void, ptr};
 
-const MAX_UI_COUNT: usize = 16;
 /// `SHAPE_IDX_N` (`cursor_shape.h`), `DEFAULT_GRID_HANDLE` (`grid.h`).
 const SHAPE_IDX_N: i32 = 0;
 const DEFAULT_GRID_HANDLE: i32 = 1;
-/// `MAXPATHL` (`os_defs.h`).
-const MAXPATHL: usize = 4096;
-/// `kOptRdbFlagLine`, `kOptRdbFlagFlush`, `kOptBoFlagAll` (`option_vars.h`).
-const OPT_RDB_FLAG_LINE: u32 = 16;
-const OPT_RDB_FLAG_FLUSH: u32 = 32;
-const OPT_BO_FLAG_ALL: u32 = 1;
-/// `offsetof(tabpage_T, tp_ch_used)`, `offsetof(win_T, w_p_rl)`, `offsetof(win_T, w_grid_alloc)`.
-const TAB_CMDHEIGHT_OFFSET: usize = 72;
-const WIN_RIGHTLEFT_OFFSET: usize = 1008;
-const WIN_ALLOCATED_GRID_OFFSET: usize = 10320;
 /// `LOGLVL_DBG`, `LOGLVL_ERR` (`log.h`).
 const LOGLVL_DBG: i32 = 1;
 const LOGLVL_ERR: i32 = 4;
@@ -431,12 +420,8 @@ pub static reovim_ui_host: UiHost = UiHost {
     updating_screen: &raw const updating_screen,
     lazyredraw: &raw mut p_lz,
     exiting: &raw const exiting,
-    tab_cmdheight: TAB_CMDHEIGHT_OFFSET,
-    win_rightleft: WIN_RIGHTLEFT_OFFSET,
     default_grid: (&raw const default_grid).cast(),
-    win_allocated_grid: WIN_ALLOCATED_GRID_OFFSET,
     options: ui_call_option_set,
-    path_size: MAXPATHL,
     callback_count: unsafe { &raw mut ui_event_cbs.set.hash.keys },
     callback_keys: unsafe { (&raw mut ui_event_cbs.set.keys).cast() },
     callback_values: unsafe { (&raw mut ui_event_cbs.values).cast() },
@@ -450,13 +435,10 @@ pub static reovim_ui_host: UiHost = UiHost {
     guicursor: &raw const p_guicursor,
     write_delay: &raw const p_wd,
     redraw_debug: &raw const rdb_flags,
-    debug_line: OPT_RDB_FLAG_LINE,
-    debug_flush: OPT_RDB_FLAG_FLUSH,
     called_beep: &raw mut called_vim_beep,
     silent_errors: &raw const emsg_silent,
     assert_fails: &raw const in_assert_fails,
     bell_flags: &raw const bo_flags,
-    bell_all: OPT_BO_FLAG_ALL,
     visual_bell: &raw const p_vb,
     debug: &raw const p_debug,
     beep_count: &raw mut reovim_beep_count,
@@ -472,7 +454,6 @@ pub static reovim_ui_host: UiHost = UiHost {
         &raw const cterm_normal_fg_color,
         &raw const cterm_normal_bg_color,
     ],
-    max_clients: MAX_UI_COUNT,
 };
 
 // 36 public C entry points retired from `ui.c`.
