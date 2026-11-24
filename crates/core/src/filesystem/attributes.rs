@@ -1,15 +1,12 @@
 //! File ACL placeholders and two-pass extended attribute copying.
 use core::{ffi::c_void, ptr};
 
-#[unsafe(export_name = "os_get_acl")]
 pub(crate) extern "C" fn reovim_os_get_acl(_path: *const u8) -> *mut c_void {
     ptr::null_mut()
 }
 
-#[unsafe(export_name = "os_set_acl")]
 pub(crate) extern "C" fn reovim_os_set_acl(_path: *const u8, _acl: *mut c_void) {}
 
-#[unsafe(export_name = "os_free_acl")]
 pub(crate) extern "C" fn reovim_os_free_acl(_acl: *mut c_void) {}
 
 #[cfg(target_os = "linux")]

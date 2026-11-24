@@ -208,7 +208,6 @@ pub(crate) unsafe extern "C" fn reovim_fileio_write_eintr(
     }
 }
 
-#[unsafe(export_name = "os_open")]
 pub(crate) unsafe extern "C" fn reovim_os_open(path: *const u8, flags: i32, mode: i32) -> i32 {
     unsafe {
         if path.is_null() {
@@ -217,11 +216,9 @@ pub(crate) unsafe extern "C" fn reovim_os_open(path: *const u8, flags: i32, mode
         with_request(|req| uv_fs_open(ptr::null_mut(), req, path, flags, mode, None))
     }
 }
-#[unsafe(export_name = "os_close")]
 pub(crate) unsafe extern "C" fn reovim_os_close(fd: i32) -> i32 {
     unsafe { with_request(|req| uv_fs_close(ptr::null_mut(), req, fd, None)) }
 }
-#[unsafe(export_name = "os_fopen")]
 pub(crate) unsafe extern "C" fn reovim_os_fopen(path: *const u8, flags: *const u8) -> *mut c_void {
     unsafe {
         let f = &reovim_fs_io;

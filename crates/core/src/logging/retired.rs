@@ -190,7 +190,6 @@ pub(super) unsafe fn log_text(
 
 /// # Safety
 /// Called once during editor startup.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn log_init() {
     unsafe {
         records::reovim_log_init(
@@ -202,12 +201,10 @@ pub unsafe extern "C" fn log_init() {
     }
 }
 
-#[unsafe(no_mangle)]
 pub extern "C" fn log_lock() {
     records::reovim_log_lock();
 }
 
-#[unsafe(no_mangle)]
 pub extern "C" fn log_unlock() {
     records::reovim_log_unlock();
 }

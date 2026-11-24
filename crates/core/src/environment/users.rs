@@ -264,7 +264,6 @@ pub unsafe extern "C" fn entry_os_get_usernames(users: *mut GArray) -> i32 {
 
 /// # Safety
 /// Retains Neovim's `os_get_username` C entry point contract.
-#[unsafe(export_name = "os_get_username")]
 pub unsafe extern "C" fn entry_os_get_username(s: *mut u8, len: usize) -> i32 {
     unsafe { reovim_os_get_username(s, len) }
 }
@@ -293,14 +292,12 @@ pub unsafe extern "C" fn entry_free_users() {
 
 /// # Safety
 /// Retains Neovim's `get_users` C entry point contract.
-#[unsafe(export_name = "get_users")]
 pub unsafe extern "C" fn entry_get_users(_xp: *mut c_void, idx: i32) -> *mut u8 {
     unsafe { reovim_get_users(idx) }
 }
 
 /// # Safety
 /// Retains Neovim's `match_user` C entry point contract.
-#[unsafe(export_name = "match_user")]
 pub unsafe extern "C" fn entry_match_user(name: *const u8) -> i32 {
     unsafe { reovim_match_user(name) }
 }

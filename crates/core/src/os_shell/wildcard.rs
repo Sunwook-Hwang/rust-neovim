@@ -437,7 +437,6 @@ unsafe extern "C" fn reovim_os_expand_wildcards(
 
 /// # Safety
 /// Retains Neovim's `os_expand_wildcards` C entry point contract.
-#[unsafe(export_name = "os_expand_wildcards")]
 pub unsafe extern "C" fn entry_os_expand_wildcards(
     num_pat: i32,
     pat: *mut *mut u8,

@@ -269,28 +269,24 @@ pub unsafe extern "C" fn entry_os_realtime() -> i64 {
 
 /// # Safety
 /// Retains Neovim's `os_now` C entry point contract.
-#[unsafe(export_name = "os_now")]
 pub unsafe extern "C" fn entry_os_now() -> u64 {
     unsafe { reovim_os_now() }
 }
 
 /// # Safety
 /// Retains Neovim's `os_delay` C entry point contract.
-#[unsafe(export_name = "os_delay")]
 pub unsafe extern "C" fn entry_os_delay(ms: u64, ignoreinput: bool) {
     unsafe { reovim_os_delay(ms, ignoreinput) }
 }
 
 /// # Safety
 /// Retains Neovim's `os_sleep` C entry point contract.
-#[unsafe(export_name = "os_sleep")]
 pub unsafe extern "C" fn entry_os_sleep(ms: u64) {
     unsafe { reovim_os_sleep(ms) }
 }
 
 /// # Safety
 /// Retains Neovim's `os_localtime_r` C entry point contract.
-#[unsafe(export_name = "os_localtime_r")]
 pub unsafe extern "C" fn entry_os_localtime_r(
     clock: *const TimeT,
     result: *mut c_void,
@@ -303,14 +299,12 @@ pub unsafe extern "C" fn entry_os_localtime_r(
 
 /// # Safety
 /// Retains Neovim's `os_localtime` C entry point contract.
-#[unsafe(export_name = "os_localtime")]
 pub unsafe extern "C" fn entry_os_localtime(result: *mut c_void) -> *mut c_void {
     unsafe { reovim_os_localtime(result) }
 }
 
 /// # Safety
 /// Retains Neovim's `os_ctime_r` C entry point contract.
-#[unsafe(export_name = "os_ctime_r")]
 pub unsafe extern "C" fn entry_os_ctime_r(
     clock: *const TimeT,
     result: *mut u8,
@@ -355,7 +349,6 @@ pub unsafe extern "C" fn entry_os_ctime(
 
 /// # Safety
 /// Retains Neovim's `os_strptime` C entry point contract.
-#[unsafe(export_name = "os_strptime")]
 pub unsafe extern "C" fn entry_os_strptime(
     str_: *const u8,
     format: *const u8,
@@ -366,7 +359,6 @@ pub unsafe extern "C" fn entry_os_strptime(
 
 /// # Safety
 /// Retains Neovim's `os_time` C entry point contract.
-#[unsafe(export_name = "os_time")]
 pub unsafe extern "C" fn entry_os_time() -> u64 {
     unsafe { reovim_os_time() }
 }

@@ -605,7 +605,6 @@ pub unsafe extern "C" fn qf_stack_get_bufnr() -> i32 {
 ///
 /// # Safety
 /// Runs on the editor thread.
-#[unsafe(export_name = "qf_view_result")]
 pub unsafe extern "C-unwind" fn qf_view_result(split: bool) {
     unsafe { navigation::reovim_qf_view(split) }
 }
@@ -628,7 +627,6 @@ pub unsafe extern "C" fn set_errorlist(
 ///
 /// # Safety
 /// Runs during Vimscript garbage collection.
-#[unsafe(export_name = "set_ref_in_quickfix")]
 pub unsafe extern "C" fn set_ref_in_quickfix(copy_id: i32) -> bool {
     unsafe { lifecycle::reovim_qf_mark(copy_id) }
 }

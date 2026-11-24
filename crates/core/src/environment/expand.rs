@@ -158,7 +158,6 @@ unsafe fn substitute(src: &[u8], dst: *mut u8, room: usize, esc: bool) -> Option
     }
 }
 
-#[unsafe(export_name = "expand_env_esc")]
 pub(crate) unsafe extern "C" fn reovim_expand_env_esc(
     source: *const u8,
     dst: *mut u8,
@@ -242,7 +241,6 @@ pub(super) unsafe fn reovim_expand_env_save(src: *const u8, capacity: i32) -> *m
 
 const MAXPATHL: i32 = 4096;
 
-#[unsafe(export_name = "expand_env_save_opt")]
 pub unsafe extern "C" fn expand_env_save_opt_c(src: *const u8, one: bool) -> *mut u8 {
     unsafe { reovim_expand_env_save_opt(src, one, MAXPATHL) }
 }

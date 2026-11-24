@@ -100,7 +100,6 @@ pub(crate) unsafe extern "C" fn reovim_os_getenv(name: *const u8) -> *mut u8 {
     }
 }
 
-#[unsafe(export_name = "os_getenv_buf")]
 pub(crate) unsafe extern "C" fn reovim_os_getenv_buf(
     name: *const u8,
     buf: *mut u8,
@@ -227,7 +226,6 @@ pub(crate) unsafe extern "C" fn reovim_os_setenv(
     }
 }
 
-#[unsafe(export_name = "vim_unsetenv_ext")]
 pub(crate) unsafe extern "C" fn reovim_vim_unsetenv_ext(name: *const u8) {
     unsafe {
         reovim_os_unsetenv(name);
@@ -239,7 +237,6 @@ pub(crate) unsafe extern "C" fn reovim_vim_unsetenv_ext(name: *const u8) {
     }
 }
 
-#[unsafe(export_name = "vim_setenv_ext")]
 pub(crate) unsafe extern "C" fn reovim_vim_setenv_ext(name: *const u8, value: *const u8) {
     unsafe {
         reovim_os_setenv(name, value, 1);

@@ -281,7 +281,6 @@ export!(reovim_qf_adjacent,adjacent,(l:*mut List,number:i32,p:*mut Position,n:i3
 export!(reovim_qf_nth_file_or_entry,nth_valid,(l:*mut List,n:usize,files:bool)->usize);
 /// # Safety
 /// Output has room for capacity elements and is writable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_qf_adjacent_layout(out: *mut usize, capacity: usize) -> usize {
     let a = [
         core::mem::size_of::<Position>(),

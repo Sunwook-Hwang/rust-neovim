@@ -255,7 +255,6 @@ pub struct HashHost {
 
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_clear(table: *mut HashTable, host: *const HashHost) {
     unsafe {
         let h = &*host;
@@ -266,7 +265,6 @@ pub unsafe extern "C" fn reovim_hash_clear(table: *mut HashTable, host: *const H
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_clear_all(
     table: *mut HashTable,
     offset: u32,
@@ -289,7 +287,6 @@ pub unsafe extern "C" fn reovim_hash_clear_all(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_may_resize(
     table: *mut HashTable,
     minimum: usize,
@@ -385,7 +382,6 @@ pub unsafe extern "C" fn reovim_hash_may_resize(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_add_item_full(
     table: *mut HashTable,
     item: *mut HashItem,
@@ -401,7 +397,6 @@ pub unsafe extern "C" fn reovim_hash_add_item_full(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_remove_full(
     table: *mut HashTable,
     item: *mut HashItem,
@@ -415,7 +410,6 @@ pub unsafe extern "C" fn reovim_hash_remove_full(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_unlock_full(table: *mut HashTable, host: *const HashHost) {
     unsafe {
         let h = &*host;
@@ -425,7 +419,6 @@ pub unsafe extern "C" fn reovim_hash_unlock_full(table: *mut HashTable, host: *c
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_add(
     table: *mut HashTable,
     key: *mut u8,
@@ -446,7 +439,6 @@ pub unsafe extern "C" fn reovim_hash_add(
 
 /// # Safety
 /// Native table storage, key bytes and optional exclusive debug counters are valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_lookup_host(
     array: *mut HashItem,
     mask: usize,
@@ -466,7 +458,6 @@ pub unsafe extern "C" fn reovim_hash_lookup_host(
 }
 /// # Safety
 /// The optional debug state contains exclusive initialized counters and output service.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_debug_results(host: *const HashHost) {
     unsafe {
         let d = (*host).debug;
@@ -489,7 +480,6 @@ pub(crate) unsafe fn debug_results() {
 }
 /// # Safety
 /// Host is the native hash host with its stable tombstone address.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_key_removed(host: *const HashHost) -> *const u8 {
     unsafe { (*host).removed }
 }

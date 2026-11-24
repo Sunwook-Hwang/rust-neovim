@@ -172,7 +172,6 @@ unsafe extern "C" fn do_intro_line(row: i32, mesg: *const u8, colon: bool, is_lo
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn has_nvim_version(version_str: *const c_char) -> bool {
     unsafe {
         super::reovim_has_nvim_version(
@@ -194,7 +193,6 @@ pub extern "C" fn highest_patch() -> c_int {
     super::reovim_highest_patch()
 }
 
-#[unsafe(no_mangle)]
 pub extern "C" fn has_vim_patch(n: c_int, major_minor_version: c_int) -> bool {
     super::reovim_has_vim_patch(n, major_minor_version)
 }
@@ -207,7 +205,6 @@ pub unsafe extern "C-unwind" fn ex_version(eap: *mut c_void) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn list_in_columns(
     items: *const *const u8,
     size: c_int,
@@ -218,7 +215,6 @@ pub unsafe extern "C-unwind" fn list_in_columns(
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn list_lua_version() {
     unsafe {
         let mut result: ApiObject = core::mem::zeroed();
@@ -230,7 +226,6 @@ pub unsafe extern "C-unwind" fn list_lua_version() {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn list_version() {
     unsafe {
         let info = VersionInfo {
@@ -248,7 +243,6 @@ pub unsafe extern "C-unwind" fn list_version() {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn may_show_intro() -> bool {
     unsafe {
         let buf = *(&raw const globals_retired::curbuf).cast::<*mut c_void>();
@@ -269,7 +263,6 @@ pub unsafe extern "C" fn may_show_intro() -> bool {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn intro_message(colon: bool) {
     unsafe {
         let p_ls = *(&raw const globals_retired::p_ls).cast::<i64>();

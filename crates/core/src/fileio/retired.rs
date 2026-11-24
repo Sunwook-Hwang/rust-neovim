@@ -641,7 +641,6 @@ unsafe fn stat_mtime(info: *const Stat) -> (i64, i64) {
     }
 }
 
-#[unsafe(export_name = "add_quoted_fname")]
 pub unsafe extern "C-unwind" fn c_add_quoted_fname(
     ret_buf: *mut u8,
     buf_len: usize,
@@ -654,7 +653,6 @@ pub unsafe extern "C-unwind" fn c_add_quoted_fname(
 pub unsafe extern "C-unwind" fn c_buf_check_timestamp(buf: *mut c_void) -> i32 {
     unsafe { timestamps::buffer(buf) }
 }
-#[unsafe(export_name = "buf_reload")]
 pub unsafe extern "C-unwind" fn c_buf_reload(
     buf: *mut c_void,
     orig_mode: i32,
@@ -662,7 +660,6 @@ pub unsafe extern "C-unwind" fn c_buf_reload(
 ) {
     unsafe { reload::reload(buf, orig_mode, reload_options) }
 }
-#[unsafe(export_name = "buf_store_file_info")]
 pub unsafe extern "C" fn c_buf_store_file_info(buf: *mut c_void, file_info: *const Stat) {
     unsafe {
         let (sec, nsec) = stat_mtime(file_info);
@@ -685,11 +682,9 @@ pub unsafe extern "C" fn c_buf_store_file_info(buf: *mut c_void, file_info: *con
 pub unsafe extern "C-unwind" fn c_check_timestamps(focus: i32) -> i32 {
     unsafe { timestamps::check(focus) }
 }
-#[unsafe(export_name = "delete_recursive")]
 pub unsafe extern "C-unwind" fn c_delete_recursive(name: *const u8) -> i32 {
     unsafe { remove_recursive(name) }
 }
-#[unsafe(export_name = "file_pat_to_reg_pat")]
 pub unsafe extern "C-unwind" fn c_file_pat_to_reg_pat(
     pat: *const u8,
     pat_end: *const u8,
@@ -698,11 +693,9 @@ pub unsafe extern "C-unwind" fn c_file_pat_to_reg_pat(
 ) -> *mut u8 {
     unsafe { reovim_file_pattern_host.translate(pat, pat_end, allow_dirs, no_bslash) }
 }
-#[unsafe(export_name = "filemess")]
 pub unsafe extern "C-unwind" fn c_filemess(buf: *mut c_void, name: *const u8, s: *const u8) {
     unsafe { messages::message(buf, name, s) }
 }
-#[unsafe(export_name = "get2c")]
 pub unsafe extern "C" fn c_get2c(fd: *mut c_void) -> i32 {
     unsafe { stdio::reovim_fileio_read_number(fd, 2) as i32 }
 }
@@ -710,15 +703,12 @@ pub unsafe extern "C" fn c_get2c(fd: *mut c_void) -> i32 {
 pub unsafe extern "C" fn c_get3c(fd: *mut c_void) -> i32 {
     unsafe { stdio::reovim_fileio_read_number(fd, 3) as i32 }
 }
-#[unsafe(export_name = "get4c")]
 pub unsafe extern "C" fn c_get4c(fd: *mut c_void) -> i32 {
     unsafe { stdio::reovim_fileio_read_number(fd, 4) as i32 }
 }
-#[unsafe(export_name = "get8ctime")]
 pub unsafe extern "C" fn c_get8ctime(fd: *mut c_void) -> i64 {
     unsafe { stdio::reovim_fileio_read_number(fd, 8) }
 }
-#[unsafe(export_name = "get_fio_flags")]
 pub unsafe extern "C" fn c_get_fio_flags(name: *const u8) -> i32 {
     unsafe { encoding::reovim_fileio_encoding_flags(name, &reovim_mbyte_host) }
 }
@@ -753,19 +743,15 @@ pub unsafe extern "C-unwind" fn c_match_file_pat(
 pub unsafe extern "C" fn c_modname(fname: *const u8, ext: *const u8, prepend_dot: bool) -> *mut u8 {
     unsafe { names::modname(fname, ext, prepend_dot) }
 }
-#[unsafe(export_name = "msg_add_fileformat")]
 pub unsafe extern "C-unwind" fn c_msg_add_fileformat(eol_type: i32) -> bool {
     unsafe { messages::format(eol_type) }
 }
-#[unsafe(export_name = "msg_add_lines")]
 pub unsafe extern "C-unwind" fn c_msg_add_lines(insert_space: i32, lnum: i32, nchars: i64) {
     unsafe { messages::count(insert_space, lnum, nchars) }
 }
-#[unsafe(export_name = "need_conversion")]
 pub unsafe extern "C" fn c_need_conversion(fenc: *const u8) -> bool {
     unsafe { encoding::reovim_fileio_need_conversion(fenc, &reovim_mbyte_host) }
 }
-#[unsafe(export_name = "prep_exarg")]
 pub unsafe extern "C" fn c_prep_exarg(eap: *mut Exarg, buf: *const c_void) {
     unsafe {
         let fenc = *buf
@@ -793,7 +779,6 @@ pub unsafe extern "C" fn c_put_bytes(fd: *mut c_void, number: u64, len: usize) -
 pub unsafe extern "C" fn c_put_time(fd: *mut c_void, time_: i64) -> i32 {
     unsafe { stdio::reovim_fileio_put_time(fd, time_, &reovim_allocation_host) }
 }
-#[unsafe(export_name = "read_eintr")]
 pub unsafe extern "C" fn c_read_eintr(fd: i32, buf: *mut c_void, bufsize: usize) -> isize {
     unsafe { reovim_fileio_read_eintr(fd, buf.cast(), bufsize, errno_ptr(), EINTR) }
 }
@@ -801,7 +786,6 @@ pub unsafe extern "C" fn c_read_eintr(fd: i32, buf: *mut c_void, bufsize: usize)
 pub unsafe extern "C" fn c_read_string(fd: *mut c_void, cnt: usize) -> *mut u8 {
     unsafe { stdio::reovim_fileio_read_string(fd, cnt, &reovim_allocation_host) }
 }
-#[unsafe(export_name = "readdir_core")]
 pub unsafe extern "C-unwind" fn c_readdir_core(
     gap: *mut GArray,
     path: *const u8,
@@ -892,7 +876,6 @@ pub unsafe extern "C-unwind" fn c_set_forced_fenc(eap: *mut Exarg) {
         )
     }
 }
-#[unsafe(export_name = "set_rw_fname")]
 pub unsafe extern "C-unwind" fn c_set_rw_fname(fname: *const u8, sfname: *const u8) -> i32 {
     unsafe { READ_HOST.set_name(fname.cast_mut(), sfname.cast_mut()) }
 }
@@ -910,7 +893,6 @@ pub unsafe extern "C-unwind" fn c_shorten_fnames(force: i32) {
         names::shorten_all(force, dirname.as_mut_ptr());
     }
 }
-#[unsafe(export_name = "time_differs")]
 pub unsafe extern "C" fn c_time_differs(file_info: *const Stat, mtime: i64, mtime_ns: i64) -> bool {
     unsafe {
         let (sec, nsec) = stat_mtime(file_info);
@@ -921,7 +903,6 @@ pub unsafe extern "C" fn c_time_differs(file_info: *const Stat, mtime: i64, mtim
         super::reovim_fileio_time_differs(sec, nsec, mtime, mtime_ns, SLOP)
     }
 }
-#[unsafe(export_name = "vim_copyfile")]
 pub unsafe extern "C" fn c_vim_copyfile(from: *const u8, to: *const u8) -> i32 {
     unsafe {
         #[cfg(unix)]
@@ -948,7 +929,6 @@ pub unsafe extern "C" fn c_vim_copyfile(from: *const u8, to: *const u8) -> i32 {
         i32::from(copied)
     }
 }
-#[unsafe(export_name = "vim_deltempdir")]
 pub unsafe extern "C-unwind" fn c_vim_deltempdir() {
     unsafe {
         let dir = VIM_TEMPDIR;
@@ -966,7 +946,6 @@ pub unsafe extern "C-unwind" fn c_vim_deltempdir() {
         VIM_TEMPDIR = ptr::null_mut();
     }
 }
-#[unsafe(export_name = "vim_fgets")]
 pub unsafe extern "C" fn c_vim_fgets(buf: *mut u8, size: i32, fp: *mut c_void) -> bool {
     unsafe { stdio::reovim_fileio_fgets(buf, size, fp, errno_ptr().cast_mut(), EINTR) }
 }
@@ -974,7 +953,6 @@ pub unsafe extern "C" fn c_vim_fgets(buf: *mut u8, size: i32, fp: *mut c_void) -
 pub unsafe extern "C-unwind" fn c_vim_gettempdir() -> *mut u8 {
     unsafe { crate::filesystem::tempdir::get() }
 }
-#[unsafe(export_name = "vim_rename")]
 pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
     unsafe {
         let paths = &reovim_native_path_host;
@@ -1037,7 +1015,6 @@ pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
 pub unsafe extern "C-unwind" fn c_vim_tempname() -> *mut u8 {
     unsafe { crate::filesystem::tempdir::tempname() }
 }
-#[unsafe(export_name = "write_eintr")]
 pub unsafe extern "C" fn c_write_eintr(fd: i32, buf: *const c_void, bufsize: usize) -> isize {
     unsafe {
         crate::filesystem::descriptors::reovim_fileio_write_eintr(

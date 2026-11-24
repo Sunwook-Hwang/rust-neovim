@@ -875,7 +875,6 @@ pub unsafe extern "C-unwind" fn c_aborting() -> bool {
 ///
 /// # Safety
 /// Runs on the editor thread.
-#[unsafe(export_name = "update_force_abort")]
 pub unsafe extern "C-unwind" fn c_update_force_abort() {
     unsafe { reovim_update_force_abort(&raw const reovim_ex_exception_host) }
 }
@@ -884,7 +883,6 @@ pub unsafe extern "C-unwind" fn c_update_force_abort() {
 ///
 /// # Safety
 /// Runs on the editor thread.
-#[unsafe(export_name = "should_abort")]
 pub unsafe extern "C-unwind" fn c_should_abort(retcode: i32) -> bool {
     unsafe { reovim_should_abort(retcode, &raw const reovim_ex_exception_host) }
 }
@@ -893,7 +891,6 @@ pub unsafe extern "C-unwind" fn c_should_abort(retcode: i32) -> bool {
 ///
 /// # Safety
 /// Runs on the editor thread.
-#[unsafe(export_name = "aborted_in_try")]
 pub unsafe extern "C-unwind" fn c_aborted_in_try() -> bool {
     unsafe { reovim_aborted_in_try(&raw const reovim_ex_exception_host) }
 }
@@ -902,7 +899,6 @@ pub unsafe extern "C-unwind" fn c_aborted_in_try() -> bool {
 ///
 /// # Safety
 /// `mesg` is NUL-terminated and `ignore` is writable.
-#[unsafe(export_name = "cause_errthrow")]
 pub unsafe extern "C-unwind" fn c_cause_errthrow(
     mesg: *const u8,
     multiline: bool,
@@ -926,7 +922,6 @@ pub unsafe extern "C-unwind" fn c_cause_errthrow(
 ///
 /// # Safety
 /// Runs on the editor thread with a valid `msg_list`.
-#[unsafe(export_name = "free_global_msglist")]
 pub unsafe extern "C-unwind" fn c_free_global_msglist() {
     unsafe { reovim_free_global_msglist(&raw const reovim_ex_exception_host) }
 }
@@ -935,7 +930,6 @@ pub unsafe extern "C-unwind" fn c_free_global_msglist() {
 ///
 /// # Safety
 /// Arguments follow the C `do_errthrow` contract.
-#[unsafe(export_name = "do_errthrow")]
 pub unsafe extern "C-unwind" fn c_do_errthrow(cstack: *mut c_void, cmdname: *mut u8) {
     unsafe { reovim_do_errthrow(cstack, cmdname, &raw const reovim_ex_lifecycle_host) }
 }
@@ -944,7 +938,6 @@ pub unsafe extern "C-unwind" fn c_do_errthrow(cstack: *mut c_void, cmdname: *mut
 ///
 /// # Safety
 /// `cstack` is a valid conditional stack.
-#[unsafe(export_name = "do_intthrow")]
 pub unsafe extern "C-unwind" fn c_do_intthrow(cstack: *mut c_void) -> bool {
     unsafe { reovim_do_intthrow(cstack, &raw const reovim_ex_lifecycle_host) }
 }
@@ -953,7 +946,6 @@ pub unsafe extern "C-unwind" fn c_do_intthrow(cstack: *mut c_void) -> bool {
 ///
 /// # Safety
 /// Arguments follow the C `get_exception_string` contract.
-#[unsafe(export_name = "get_exception_string")]
 pub unsafe extern "C-unwind" fn c_get_exception_string(
     value: *mut c_void,
     kind: i32,
@@ -975,7 +967,6 @@ pub unsafe extern "C-unwind" fn c_get_exception_string(
 ///
 /// # Safety
 /// Runs on the editor thread.
-#[unsafe(export_name = "discard_current_exception")]
 pub unsafe extern "C-unwind" fn c_discard_current_exception() {
     unsafe { reovim_discard_current_exception(&raw const reovim_ex_lifecycle_host) }
 }
@@ -984,7 +975,6 @@ pub unsafe extern "C-unwind" fn c_discard_current_exception() {
 ///
 /// # Safety
 /// `estate` is writable.
-#[unsafe(export_name = "exception_state_save")]
 pub unsafe extern "C-unwind" fn c_exception_state_save(estate: *mut ExceptionState) {
     unsafe { reovim_exception_state_save(estate, &raw const reovim_ex_exception_host) }
 }
@@ -993,7 +983,6 @@ pub unsafe extern "C-unwind" fn c_exception_state_save(estate: *mut ExceptionSta
 ///
 /// # Safety
 /// `estate` was initialized by `exception_state_save`.
-#[unsafe(export_name = "exception_state_restore")]
 pub unsafe extern "C-unwind" fn c_exception_state_restore(estate: *mut ExceptionState) {
     unsafe { reovim_exception_state_restore(estate, &raw const reovim_ex_exception_host) }
 }
@@ -1002,7 +991,6 @@ pub unsafe extern "C-unwind" fn c_exception_state_restore(estate: *mut Exception
 ///
 /// # Safety
 /// Runs on the editor thread.
-#[unsafe(export_name = "exception_state_clear")]
 pub unsafe extern "C-unwind" fn c_exception_state_clear() {
     unsafe { reovim_exception_state_clear(&raw const reovim_ex_exception_host) }
 }
@@ -1011,7 +999,6 @@ pub unsafe extern "C-unwind" fn c_exception_state_clear() {
 ///
 /// # Safety
 /// Arguments follow the C `report_make_pending` contract.
-#[unsafe(export_name = "report_make_pending")]
 pub unsafe extern "C-unwind" fn c_report_make_pending(pending: i32, value: *mut c_void) {
     unsafe { reovim_report_make_pending(pending, value, &raw const reovim_ex_pending_host) }
 }
@@ -1101,7 +1088,6 @@ pub unsafe extern "C-unwind" fn c_ex_throw(eap: *mut c_void) {
 ///
 /// # Safety
 /// `cstack` is a valid conditional stack.
-#[unsafe(export_name = "do_throw")]
 pub unsafe extern "C-unwind" fn c_do_throw(cstack: *mut ConditionalStack) {
     unsafe { reovim_do_throw(cstack, &raw const reovim_ex_cleanup_host) }
 }
@@ -1164,7 +1150,6 @@ pub unsafe extern "C-unwind" fn c_leave_cleanup(csp: *mut Cleanup) {
 ///
 /// # Safety
 /// `cstack` is a valid conditional stack.
-#[unsafe(export_name = "cleanup_conditionals")]
 pub unsafe extern "C-unwind" fn c_cleanup_conditionals(
     cstack: *mut ConditionalStack,
     searched_cond: i32,
@@ -1184,7 +1169,6 @@ pub unsafe extern "C-unwind" fn c_cleanup_conditionals(
 ///
 /// # Safety
 /// `cstack` and `cond_level` follow the C `rewind_conditionals` contract.
-#[unsafe(export_name = "rewind_conditionals")]
 pub unsafe extern "C-unwind" fn c_rewind_conditionals(
     cstack: *mut c_void,
     idx: i32,
@@ -1215,7 +1199,6 @@ pub unsafe extern "C-unwind" fn c_ex_endfunction(eap: *mut c_void) {
 ///
 /// # Safety
 /// `p` is a NUL-terminated command string.
-#[unsafe(export_name = "has_loop_cmd")]
 pub unsafe extern "C-unwind" fn c_has_loop_cmd(p: *mut u8) -> bool {
     unsafe { reovim_has_loop_cmd(p, &raw const reovim_ex_exception_host) }
 }

@@ -196,7 +196,6 @@ unsafe fn key_equal(a: *const u8, b: *const u8, size: usize, kind: u32) -> bool 
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mh_realloc(
     hash: *mut MapHash,
     minimum: u32,
@@ -222,7 +221,6 @@ pub unsafe extern "C" fn reovim_mh_realloc(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mh_clear(hash: *mut MapHash, host: *const ArrayHost) {
     unsafe {
         let h = &*host;
@@ -237,7 +235,6 @@ pub unsafe extern "C" fn reovim_mh_clear(hash: *mut MapHash, host: *const ArrayH
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mh_find_bucket(
     set: *mut Set,
     key: *const u8,
@@ -343,7 +340,6 @@ unsafe fn get_u32(set: *const Set, key: u32) -> u32 {
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mh_get(
     set: *mut Set,
     key: *const u8,
@@ -372,7 +368,6 @@ pub unsafe extern "C" fn reovim_mh_get(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mh_rehash(
     set: *mut Set,
     size: usize,
@@ -402,7 +397,6 @@ pub unsafe extern "C" fn reovim_mh_rehash(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mh_put(
     set: *mut Set,
     key: *const u8,
@@ -456,7 +450,6 @@ pub unsafe extern "C" fn reovim_mh_put(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mh_delete(
     set: *mut Set,
     key: *mut u8,
@@ -505,7 +498,6 @@ unsafe fn delete_inner(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_map_ref(
     map: *mut Map,
     key: *const u8,
@@ -529,7 +521,6 @@ pub unsafe extern "C" fn reovim_map_ref(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_map_put_ref(
     map: *mut Map,
     key: *const u8,
@@ -577,7 +568,6 @@ pub unsafe extern "C" fn reovim_map_put_ref(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_map_del(
     map: *mut Map,
     key: *mut u8,
@@ -641,7 +631,6 @@ pub(crate) unsafe fn map_delete(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_hash_map_bytes(
     bytes: *const u8,
     size: usize,
@@ -655,7 +644,6 @@ pub unsafe extern "C" fn reovim_hash_map_bytes(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_map_equal_bytes(
     left: *const u8,
     right: *const u8,
@@ -725,7 +713,6 @@ unsafe fn reovim_mh_find_bucket_glyph(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mh_get_glyph(
     set: *mut Set,
     key: ApiString,
@@ -773,7 +760,6 @@ unsafe fn reovim_mh_rehash_glyph(set: *mut Set, host: *const ArrayHost) {
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mh_put_glyph(
     set: *mut Set,
     key: ApiString,
@@ -816,7 +802,6 @@ pub unsafe extern "C" fn reovim_mh_put_glyph(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_pmap_del2(map: *mut Map, key: *const u8, host: *const ArrayHost) {
     unsafe {
         let h = &*host;
@@ -840,7 +825,6 @@ pub unsafe extern "C" fn reovim_pmap_del2(map: *mut Map, key: *const u8, host: *
 
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_set_put(
     set: *mut Set,
     key: *const u8,
@@ -861,7 +845,6 @@ pub unsafe extern "C" fn reovim_set_put(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_set_has(
     set: *mut Set,
     key: *const u8,
@@ -896,7 +879,6 @@ pub(crate) unsafe fn pmap_get_int(map: *mut Map, key: i32) -> *mut c_void {
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_map_get(
     map: *mut Map,
     key: *const u8,
@@ -918,7 +900,6 @@ pub unsafe extern "C" fn reovim_map_get(
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_set_destroy(set: *mut Set, host: *const ArrayHost) {
     unsafe {
         let h = &*host;
@@ -929,7 +910,6 @@ pub unsafe extern "C" fn reovim_set_destroy(set: *mut Set, host: *const ArrayHos
 }
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_map_destroy(map: *mut Map, host: *const ArrayHost) {
     unsafe {
         let h = &*host;
@@ -956,7 +936,6 @@ crate::foundations::layout!(
 
 /// # Safety
 /// `set` has the Native uint32/int key layout and remains live for this lookup.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mh_get_u32(set: *const Set, key: u32) -> u32 {
     unsafe {
         if (*set).hash.buckets == 0 {
@@ -969,7 +948,6 @@ pub unsafe extern "C" fn reovim_mh_get_u32(set: *const Set, key: u32) -> u32 {
 
 /// # Safety
 /// Retains Neovim's `mh_find_bucket_glyph` C entry point contract.
-#[unsafe(export_name = "mh_find_bucket_glyph")]
 pub unsafe extern "C" fn entry_mh_find_bucket_glyph(
     set: *mut Set,
     key: ApiString,
@@ -980,21 +958,18 @@ pub unsafe extern "C" fn entry_mh_find_bucket_glyph(
 
 /// # Safety
 /// Retains Neovim's `mh_get_glyph` C entry point contract.
-#[unsafe(export_name = "mh_get_glyph")]
 pub unsafe extern "C" fn entry_mh_get_glyph(set: *mut Set, key: ApiString) -> u32 {
     unsafe { reovim_mh_get_glyph(set, key, &raw const reovim_array_host) }
 }
 
 /// # Safety
 /// Retains Neovim's `mh_rehash_glyph` C entry point contract.
-#[unsafe(export_name = "mh_rehash_glyph")]
 pub unsafe extern "C" fn entry_mh_rehash_glyph(set: *mut Set) {
     unsafe { reovim_mh_rehash_glyph(set, &raw const reovim_array_host) }
 }
 
 /// # Safety
 /// Retains Neovim's `mh_put_glyph` C entry point contract.
-#[unsafe(export_name = "mh_put_glyph")]
 pub unsafe extern "C" fn entry_mh_put_glyph(
     set: *mut Set,
     key: ApiString,

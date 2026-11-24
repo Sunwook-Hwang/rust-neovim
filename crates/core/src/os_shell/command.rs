@@ -251,7 +251,6 @@ pub unsafe extern "C" fn entry_call_shell(
 
 /// # Safety
 /// Retains Neovim's `get_cmd_output` C entry point contract.
-#[unsafe(export_name = "get_cmd_output")]
 pub unsafe extern "C" fn entry_get_cmd_output(
     cmd: *mut u8,
     infile: *mut u8,

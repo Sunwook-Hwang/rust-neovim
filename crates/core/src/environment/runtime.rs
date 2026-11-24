@@ -46,7 +46,6 @@ unsafe fn reovim_remove_tail(path: *mut u8, end: *mut u8, dir: *const u8) -> *mu
     }
 }
 
-#[unsafe(export_name = "vim_get_prefix_from_exepath")]
 pub(crate) unsafe extern "C" fn reovim_vim_get_prefix_from_exepath(out: *mut u8) {
     unsafe {
         reovim_text_strlcpy(
@@ -98,7 +97,6 @@ unsafe fn installed_path(runtime: bool) -> *mut u8 {
     }
 }
 
-#[unsafe(export_name = "vim_getenv")]
 pub(crate) unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
     unsafe {
         debug_assert_ne!(

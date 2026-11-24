@@ -132,13 +132,11 @@ pub static reovim_storage_buffer_host: StorageBufferHost = StorageBufferHost(Hos
 
 // Entry points on `reovim_storage_buffer_host`.
 
-#[unsafe(export_name = "get_highest_fnum")]
 pub extern "C" fn get_highest_fnum() -> i32 {
     unsafe { reovim_buffer_highest_number(storage()) }
 }
 /// # Safety
 /// Pinned C contract of `set_bufref`.
-#[unsafe(export_name = "set_bufref")]
 pub unsafe extern "C" fn set_bufref(reference: *mut Reference, buffer: *mut c_void) {
     unsafe { reovim_buffer_reference(reference, buffer, storage()) }
 }
@@ -156,7 +154,6 @@ pub unsafe extern "C" fn do_buffer(
 }
 /// # Safety
 /// Pinned C contract of `no_write_message`.
-#[unsafe(export_name = "no_write_message")]
 pub unsafe extern "C-unwind" fn no_write_message() {
     unsafe { reovim_buffer_current_no_write(storage()) }
 }
@@ -168,19 +165,16 @@ pub unsafe extern "C-unwind" fn no_write_message_nobang(buffer: *mut c_void) {
 }
 /// # Safety
 /// Pinned C contract of `buflist_findlnum`.
-#[unsafe(export_name = "buflist_findlnum")]
 pub unsafe extern "C" fn buflist_findlnum(buffer: *mut c_void) -> i32 {
     unsafe { reovim_buffer_find_line(buffer, storage()) }
 }
 /// # Safety
 /// Pinned C contract of `buflist_altfpos`.
-#[unsafe(export_name = "buflist_altfpos")]
 pub unsafe extern "C" fn buflist_altfpos(win: *mut c_void) {
     unsafe { reovim_buffer_alt_position(win, storage()) }
 }
 /// # Safety
 /// Pinned C contract of `otherfile`.
-#[unsafe(export_name = "otherfile")]
 pub unsafe extern "C" fn otherfile(name: *mut u8) -> bool {
     unsafe { reovim_buffer_otherfile(name, storage()) }
 }
@@ -195,7 +189,6 @@ pub unsafe extern "C" fn resettitle() {
 /// # Safety
 /// Pinned C contract of `free_titles`.
 #[cfg(feature = "exitfree")]
-#[unsafe(export_name = "free_titles")]
 pub unsafe extern "C" fn free_titles() {
     unsafe { super::buffer::reovim_buffer_free_titles(storage()) }
 }
@@ -231,7 +224,6 @@ pub unsafe extern "C" fn buf_inc_changedtick(buffer: *mut c_void) {
 }
 /// # Safety
 /// Pinned C contract of `buf_ensure_loaded`.
-#[unsafe(export_name = "buf_ensure_loaded")]
 pub unsafe extern "C" fn buf_ensure_loaded(buffer: *mut c_void) -> bool {
     unsafe { frame::reovim_buf_ensure_loaded(buffer, window_host()) }
 }
@@ -243,7 +235,6 @@ pub unsafe extern "C" fn open_buffer(stdin: bool, args: *mut c_void, flags: i32)
 }
 /// # Safety
 /// Pinned C contract of `bufref_valid`.
-#[unsafe(export_name = "bufref_valid")]
 pub unsafe extern "C" fn bufref_valid(reference: *mut BufferRef) -> bool {
     unsafe { frame::reovim_bufref_valid(reference, window_host()) }
 }
@@ -260,7 +251,6 @@ pub unsafe extern "C" fn buf_close_terminal(buffer: *mut c_void) {
 }
 /// # Safety
 /// Pinned C contract of `close_buffer`.
-#[unsafe(export_name = "close_buffer")]
 pub unsafe extern "C" fn close_buffer(
     window: *mut c_void,
     buffer: *mut c_void,
@@ -286,7 +276,6 @@ pub unsafe extern "C" fn buf_clear_file(buffer: *mut c_void) {
 }
 /// # Safety
 /// Pinned C contract of `buf_freeall`.
-#[unsafe(export_name = "buf_freeall")]
 pub unsafe extern "C" fn buf_freeall(buffer: *mut c_void, flags: i32) {
     unsafe { frame::reovim_buf_freeall(buffer, flags, window_host()) }
 }
@@ -342,13 +331,11 @@ pub unsafe extern "C" fn buflist_new(
 }
 /// # Safety
 /// Pinned C contract of `buflist_getfile`.
-#[unsafe(export_name = "buflist_getfile")]
 pub unsafe extern "C" fn buflist_getfile(number: i32, line: i32, options: i32, force: i32) -> i32 {
     unsafe { frame::reovim_buflist_getfile(number, line, options, force, window_host()) }
 }
 /// # Safety
 /// Pinned C contract of `buflist_findname_exp`.
-#[unsafe(export_name = "buflist_findname_exp")]
 pub unsafe extern "C" fn buflist_findname_exp(filename: *mut u8) -> *mut c_void {
     unsafe { frame::reovim_buflist_findname_exp(filename, window_host()) }
 }
@@ -359,7 +346,6 @@ pub unsafe extern "C" fn buflist_findname(filename: *mut u8) -> *mut c_void {
 }
 /// # Safety
 /// Pinned C contract of `buflist_findpat`.
-#[unsafe(export_name = "buflist_findpat")]
 pub unsafe extern "C" fn buflist_findpat(
     pattern: *const u8,
     pattern_end: *const u8,
@@ -423,7 +409,6 @@ pub unsafe extern "C" fn setaltfname(full: *mut u8, short: *mut u8, line: i32) -
 }
 /// # Safety
 /// Pinned C contract of `buflist_add`.
-#[unsafe(export_name = "buflist_add")]
 pub unsafe extern "C" fn buflist_add(filename: *mut u8, flags: i32) -> i32 {
     unsafe { frame::reovim_buflist_add(filename, flags, window_host()) }
 }
@@ -431,7 +416,6 @@ pub unsafe extern "C" fn buflist_add(filename: *mut u8, flags: i32) -> i32 {
 #[cfg(windows)]
 /// # Safety
 /// Pinned C contract of `buflist_slash_adjust`.
-#[unsafe(export_name = "buflist_slash_adjust")]
 pub unsafe extern "C" fn buflist_slash_adjust() {
     unsafe { frame::reovim_buflist_slash_adjust(window_host()) }
 }
@@ -443,7 +427,6 @@ pub unsafe extern "C" fn fileinfo(full: i32, short_help: i32, dont_truncate: boo
 }
 /// # Safety
 /// Pinned C contract of `col_print`.
-#[unsafe(export_name = "col_print")]
 pub unsafe extern "C" fn col_print(
     buffer: *mut u8,
     capacity: usize,
@@ -481,7 +464,6 @@ pub unsafe extern "C" fn do_modelines(flags: i32) {
 }
 /// # Safety
 /// Pinned C contract of `bt_nofilename`.
-#[unsafe(export_name = "bt_nofilename")]
 pub unsafe extern "C" fn bt_nofilename(buffer: *mut c_void) -> bool {
     unsafe { frame::reovim_bt_nofilename(buffer, window_host()) }
 }
@@ -498,13 +480,11 @@ pub unsafe extern "C" fn bt_dontwrite_msg(buffer: *mut c_void) -> bool {
 }
 /// # Safety
 /// Pinned C contract of `buf_hide`.
-#[unsafe(export_name = "buf_hide")]
 pub unsafe extern "C" fn buf_hide(buffer: *mut c_void) -> bool {
     unsafe { frame::reovim_buf_hide(buffer, window_host()) }
 }
 /// # Safety
 /// Pinned C contract of `buf_spname`.
-#[unsafe(export_name = "buf_spname")]
 pub unsafe extern "C" fn buf_spname(buffer: *mut c_void) -> *mut u8 {
     unsafe { frame::reovim_buf_spname(buffer, window_host()) }
 }

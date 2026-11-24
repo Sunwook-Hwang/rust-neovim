@@ -451,11 +451,9 @@ pub(crate) mod retired {
     pub unsafe extern "C" fn alist_clear(al: *mut ArgList) {
         unsafe { reovim_arglist_clear(al, state_host()) }
     }
-    #[unsafe(export_name = "alist_init")]
     pub unsafe extern "C" fn alist_init(al: *mut ArgList) {
         unsafe { reovim_arglist_init(al, state_host()) }
     }
-    #[unsafe(export_name = "alist_unlink")]
     pub unsafe extern "C" fn alist_unlink(al: *mut ArgList) {
         unsafe { reovim_arglist_unlink(al, state_host()) }
     }
@@ -463,7 +461,6 @@ pub(crate) mod retired {
     pub unsafe extern "C" fn alist_new() {
         unsafe { reovim_arglist_new(state_host()) }
     }
-    #[unsafe(export_name = "alist_add")]
     pub unsafe extern "C" fn alist_add(al: *mut ArgList, fname: *mut u8, set_fnum: i32) {
         unsafe { reovim_arglist_add(al, fname, set_fnum, state_host()) }
     }
@@ -488,7 +485,6 @@ pub(crate) mod retired {
             )
         }
     }
-    #[unsafe(export_name = "alist_name")]
     pub unsafe extern "C" fn alist_name(aep: *const Entry) -> *mut u8 {
         unsafe { reovim_arglist_name(aep, state_host()) }
     }
@@ -510,7 +506,6 @@ pub(crate) mod retired {
     pub unsafe extern "C" fn editing_arg_idx(win: *mut c_void) -> bool {
         unsafe { index::reovim_arglist_editing_index(win, state_host()) }
     }
-    #[unsafe(export_name = "check_arg_idx")]
     pub unsafe extern "C" fn check_arg_idx(win: *mut c_void) {
         unsafe { index::reovim_arglist_check_index(win, state_host()) }
     }

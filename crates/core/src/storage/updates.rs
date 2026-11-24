@@ -638,7 +638,6 @@ pub static reovim_storage_update_host: UpdateHost = UpdateHost {
 const H: *const UpdateHost = &raw const reovim_storage_update_host;
 /// # Safety
 /// Same contract as the retired buffer_updates.c entry points below.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn buf_updates_register(
     b: *mut c_void,
     channel: u64,
@@ -659,13 +658,11 @@ pub unsafe extern "C-unwind" fn buf_updates_send_end(b: *mut c_void, channel: u6
 }
 /// # Safety
 /// b is a live buffer.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn buf_updates_unregister(b: *mut c_void, channel: u64) {
     unsafe { reovim_update_unregister(b, channel, H) }
 }
 /// # Safety
 /// b is a live buffer.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn buf_free_callbacks(b: *mut c_void) {
     unsafe { reovim_update_free(b, H) }
 }

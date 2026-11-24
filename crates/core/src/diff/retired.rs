@@ -302,7 +302,6 @@ pub(super) fn diff_command_host() -> &'static Commands {
     &COMMANDS
 }
 
-#[unsafe(export_name = "diff_buf_adjust")]
 pub unsafe extern "C" fn diff_buf_adjust(win: *mut c_void) {
     unsafe {
         if !super::reovim_diff_buf_adjust(win, diff_tabs()) {
@@ -352,7 +351,6 @@ pub unsafe extern "C" fn ex_diffoff(eap: *mut Exarg) {
     unsafe { windows::reovim_ex_diffoff((*eap).forceit != 0) }
 }
 
-#[unsafe(export_name = "diff_clear")]
 pub unsafe extern "C" fn diff_clear(tp: *mut c_void) {
     unsafe {
         let first = field::<*mut Block>(tp, diff_tabs().first);
@@ -388,12 +386,10 @@ pub extern "C" fn diffopt_horizontal() -> bool {
     unsafe { options::reovim_diffopt_horizontal(DIFF_FLAGS) }
 }
 
-#[unsafe(export_name = "diffopt_hiddenoff")]
 pub extern "C" fn diffopt_hiddenoff() -> bool {
     unsafe { options::reovim_diffopt_hiddenoff(DIFF_FLAGS) }
 }
 
-#[unsafe(export_name = "diffopt_closeoff")]
 pub extern "C" fn diffopt_closeoff() -> bool {
     unsafe { options::reovim_diffopt_closeoff(DIFF_FLAGS) }
 }

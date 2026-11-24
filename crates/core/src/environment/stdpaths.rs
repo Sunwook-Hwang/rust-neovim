@@ -338,14 +338,12 @@ pub unsafe extern "C" fn entry_appname_is_valid() -> bool {
 
 /// # Safety
 /// Retains Neovim's `stdpaths_get_xdg_var` C entry point contract.
-#[unsafe(export_name = "stdpaths_get_xdg_var")]
 pub unsafe extern "C" fn entry_stdpaths_get_xdg_var(idx: i32) -> *mut u8 {
     unsafe { reovim_stdpaths_get_xdg_var(idx as usize) }
 }
 
 /// # Safety
 /// Retains Neovim's `get_xdg_home` C entry point contract.
-#[unsafe(export_name = "get_xdg_home")]
 pub unsafe extern "C" fn entry_get_xdg_home(idx: i32) -> *mut u8 {
     unsafe { reovim_get_xdg_home(idx as usize) }
 }

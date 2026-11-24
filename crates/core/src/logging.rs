@@ -147,7 +147,6 @@ fn pathsep() -> u8 {
 
 /// # Safety
 /// A non-null `path` points to a NUL-terminated path.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_log_try_create(path: *const c_char) -> bool {
     if path.is_null() || unsafe { *path } == 0 {
         return false;
@@ -163,7 +162,6 @@ pub unsafe extern "C" fn reovim_log_try_create(path: *const c_char) -> bool {
 /// # Safety
 /// `path` holds `capacity` writable bytes, and the warning callback accepts the
 /// live failed-directory allocation and libuv error code for this call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_log_path_init(
     path: *mut c_char,
     capacity: usize,
@@ -217,7 +215,6 @@ pub unsafe extern "C" fn reovim_log_path_init(
 
 /// # Safety
 /// The callback reports the native `errno` on the process's standard error stream.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_open_log_file(
     path: *const c_char,
     stderr: *mut c_void,
@@ -236,7 +233,6 @@ pub unsafe extern "C" fn reovim_open_log_file(
 /// # Safety
 /// All streams and the libuv loop belong to this editor. The supplied operations
 /// are Neovim's recursive log lock, stream opener and libuv's handle printer.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_log_uv_handles(
     event_loop: *mut c_void,
     stdout: *mut c_void,

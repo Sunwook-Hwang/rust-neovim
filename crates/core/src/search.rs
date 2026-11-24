@@ -49,7 +49,6 @@ fn count_matches(
 /// # Safety
 /// `state` must be uniquely writable. All callbacks must be valid for `context`
 /// throughout the call and must not unwind or retain the output pointers.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_search_count(
     state: *mut SearchCount,
     maxcount: c_int,

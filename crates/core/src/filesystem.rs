@@ -141,11 +141,9 @@ unsafe fn fileinfo(query: Query, out: *mut Stat) -> bool {
     }
 }
 
-#[unsafe(export_name = "os_fileinfo")]
 pub(crate) unsafe extern "C" fn reovim_os_fileinfo(path: *const u8, out: *mut Stat) -> bool {
     unsafe { fileinfo(Query::Path(path), out) }
 }
-#[unsafe(export_name = "os_fileinfo_link")]
 pub(crate) unsafe extern "C" fn reovim_os_fileinfo_link(path: *const u8, out: *mut Stat) -> bool {
     unsafe { fileinfo(Query::Link(path), out) }
 }
@@ -154,7 +152,6 @@ pub(crate) unsafe extern "C" fn reovim_os_fileinfo_fd(fd: i32, out: *mut Stat) -
     unsafe { fileinfo(Query::Fd(fd), out) }
 }
 
-#[unsafe(export_name = "os_fileinfo_id_equal")]
 pub(crate) unsafe extern "C" fn reovim_os_fileinfo_id_equal(
     a: *const Stat,
     b: *const Stat,
@@ -165,24 +162,19 @@ pub(crate) unsafe extern "C" fn reovim_os_fileinfo_id_equal(
 unsafe extern "C" fn reovim_os_fileinfo_id(info: *const Stat, id: *mut FileId) {
     unsafe { id.write((*info).id()) }
 }
-#[unsafe(export_name = "os_fileinfo_inode")]
 pub(crate) unsafe extern "C" fn reovim_os_fileinfo_inode(info: *const Stat) -> u64 {
     unsafe { (*info).inode }
 }
-#[unsafe(export_name = "os_fileinfo_size")]
 pub(crate) unsafe extern "C" fn reovim_os_fileinfo_size(info: *const Stat) -> u64 {
     unsafe { (*info).size }
 }
-#[unsafe(export_name = "os_fileinfo_hardlinks")]
 pub(crate) unsafe extern "C" fn reovim_os_fileinfo_hardlinks(info: *const Stat) -> u64 {
     unsafe { (*info).links }
 }
-#[unsafe(export_name = "os_fileinfo_blocksize")]
 pub(crate) unsafe extern "C" fn reovim_os_fileinfo_blocksize(info: *const Stat) -> u64 {
     unsafe { (*info).block_size }
 }
 
-#[unsafe(export_name = "os_fileid")]
 pub(crate) unsafe extern "C" fn reovim_os_fileid(path: *const u8, id: *mut FileId) -> bool {
     unsafe {
         if let Ok(info) = metadata(Query::Path(path)) {
@@ -229,7 +221,6 @@ unsafe extern "C" fn reovim_os_isrealdir(path: *const u8) -> bool {
             .is_ok_and(|s| s.mode & reovim_fs_modes.type_mask == reovim_fs_modes.directory)
     }
 }
-#[unsafe(export_name = "os_file_owned")]
 unsafe extern "C" fn reovim_os_file_owned(_path: *const u8) -> bool {
     #[cfg(unix)]
     unsafe {
@@ -248,11 +239,9 @@ unsafe fn accessible(path: *const u8, mode: i32) -> bool {
     unsafe { with_request(|req| uv_fs_access(ptr::null_mut(), req, path, mode, None)) == 0 }
 }
 
-#[unsafe(export_name = "os_file_is_readable")]
 pub(crate) unsafe extern "C" fn reovim_os_file_is_readable(path: *const u8) -> bool {
     unsafe { accessible(path, reovim_fs_modes.read_mode) }
 }
-#[unsafe(export_name = "os_file_is_writable")]
 pub(crate) unsafe extern "C" fn reovim_os_file_is_writable(path: *const u8) -> i32 {
     unsafe {
         if !accessible(path, reovim_fs_modes.write_mode) {

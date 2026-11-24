@@ -601,7 +601,6 @@ export!(reovim_spell_language_option,option,()->*const u8);
 export!(reovim_spell_language_compile,compile,(s:*mut c_void)->*const u8);
 /// # Safety
 /// Native's immutable production language host and live window follow the parse contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_spell_language_parse_direct(w: *mut c_void) -> *mut u8 {
     unsafe { parse(w) }
 }

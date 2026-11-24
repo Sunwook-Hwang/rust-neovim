@@ -147,12 +147,10 @@ unsafe fn copy_name(entry: *const u8, skip: usize) -> *mut u8 {
     }
 }
 
-#[unsafe(export_name = "os_get_fullenv_size")]
 pub(crate) unsafe extern "C" fn reovim_os_get_fullenv_size() -> usize {
     unsafe { native::entries().count() }
 }
 
-#[unsafe(export_name = "os_copy_fullenv")]
 pub(crate) unsafe extern "C" fn reovim_os_copy_fullenv(env: *mut *mut u8, size: usize) {
     unsafe {
         for (i, entry) in native::entries().take(size).enumerate() {
@@ -181,7 +179,6 @@ pub(crate) unsafe extern "C" fn reovim_os_free_fullenv(env: *mut *mut u8) {
     }
 }
 
-#[unsafe(export_name = "os_getenvname_at_index")]
 unsafe extern "C" fn reovim_os_getenvname_at_index(index: usize) -> *mut u8 {
     unsafe {
         let mut entries = native::entries();
@@ -204,7 +201,6 @@ unsafe fn reovim_get_env_name(buf: *mut u8, size: usize, index: i32) -> *mut u8 
     }
 }
 
-#[unsafe(export_name = "get_env_name")]
 pub unsafe extern "C" fn get_env_name(xp: *mut c_void, index: i32) -> *mut u8 {
     unsafe {
         let host = &crate::syntax::reovim_syntax_host;
@@ -213,7 +209,6 @@ pub unsafe extern "C" fn get_env_name(xp: *mut c_void, index: i32) -> *mut u8 {
     }
 }
 
-#[unsafe(export_name = "vim_env_iter")]
 pub(crate) unsafe extern "C" fn reovim_vim_env_iter(
     delim: c_char,
     value: *const u8,

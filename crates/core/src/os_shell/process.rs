@@ -274,7 +274,6 @@ unsafe extern "C" fn reovim_os_system(
 
 /// # Safety
 /// Retains Neovim's `os_system` C entry point contract.
-#[unsafe(export_name = "os_system")]
 pub unsafe extern "C" fn entry_os_system(
     argv: *mut *mut u8,
     input: *const u8,

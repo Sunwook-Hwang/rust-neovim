@@ -51,7 +51,6 @@ unsafe fn windows_hostname(dst: *mut u8, capacity: usize, wide: *mut u16, wide_s
     }
 }
 
-#[unsafe(export_name = "os_get_hostname")]
 pub unsafe extern "C" fn os_get_hostname(dst: *mut u8, capacity: usize) {
     unsafe {
         #[cfg(unix)]
