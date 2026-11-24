@@ -9,7 +9,6 @@ use super::{
 };
 use crate::{
     allocation::{xfree, xstrdup},
-    api::helpers::reovim_api_helpers_host,
     command::{ranges::Exarg, services::reovim_do_cmdline_cmd},
     options::reovim_copy_option_part,
     profile::{StartupHost, reovim_startup_message},
@@ -62,8 +61,11 @@ unsafe extern "C" fn reovim_load_pack_plugin(opt: bool, fname: *mut u8) -> i32 {
         source_files(dir, b"/plugin/**/*");
         let mut expr = *b"g:did_load_filetypes\0";
         if opt
-            && reovim_eval_to_number(reovim_api_helpers_host.evaluator, expr.as_mut_ptr(), false)
-                > 0
+            && reovim_eval_to_number(
+                crate::api::helpers::helpers_hf::evaluator(),
+                expr.as_mut_ptr(),
+                false,
+            ) > 0
         {
             reovim_do_cmdline_cmd(
                 c"augroup filetypedetect".as_ptr().cast(),

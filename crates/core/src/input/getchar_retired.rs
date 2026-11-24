@@ -26,9 +26,6 @@ use crate::command::ex_docmd_retired::reovim_ex_display_host;
 use crate::cursor::mouse::retired::reovim_mouse_host;
 use crate::foundations::cmdhist_retired::reovim_input_host;
 use crate::foundations::state_retired::reovim_state_host;
-use crate::input::edit::retired::reovim_insert_ui_host;
-use crate::input::mapping::retired::reovim_mapping_host;
-use crate::input::os::retired::reovim_os_input_host;
 use crate::keycodes::retired::reovim_key_host;
 use crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST as reovim_storage_lifecycle_host;
 use crate::{
@@ -150,7 +147,7 @@ static mut reovim_recording_state: RecordingState = EMPTY_RECORDING;
 static mut reovim_script_count: i32 = 0;
 static mut reovim_last_get_recorded: usize = 0;
 static mut reovim_showcmd_state: RecordingState = EMPTY_RECORDING;
-static mut reovim_reader_previous_normal_key: i32 = 0;
+pub(crate) static mut reovim_reader_previous_normal_key: i32 = 0;
 
 #[inline]
 const fn kv_roundup32(mut x: usize) -> usize {
@@ -208,201 +205,449 @@ pub(super) unsafe extern "C" fn reovim_buffer_reset_on_key() {
 
 pub(super) unsafe extern "C" fn reovim_script_stdin_error(name: *const u8, error: i32) {
     unsafe {
-        let fmt = ((*reovim_input_buffer_host.prompt).translate)(s(
-            c"Cannot open for reading: \"%s\": %s\n",
-        ));
+        let fmt =
+            crate::input::prompt::prompt_hf::translate(s(c"Cannot open for reading: \"%s\": %s\n"));
         fprintf(stderr, fmt, name, uv_strerror(error));
     }
 }
 
 // SAFETY: host tables are immutable and their pointers name process-lifetime objects.
 unsafe impl Sync for BufferHost {}
-unsafe impl Sync for MappingReaderHost {}
-unsafe impl Sync for ReaderHost {}
 
 #[unsafe(no_mangle)]
-pub static reovim_input_buffer_host: BufferHost = BufferHost {
-    mouse: (&raw const reovim_mouse_host).cast::<MouseHost>(),
-    prompt: &raw const crate::input::prompt::retired::reovim_prompt_input_host,
-    input: &raw const reovim_input_host,
-    state: &raw const reovim_state_host,
-    keys: &raw const reovim_key_host,
-    redo: &raw mut redobuff,
-    old_redo: &raw mut old_redobuff,
-    recorded: &raw mut recordbuff,
-    read_one: &raw mut readbuf1,
-    read_two: &raw mut readbuf2,
-    blocked_redo: &raw mut block_redo,
-    last_recorded: &raw mut last_recorded_len,
-    restart_edit: ((&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>())
-        .cast_const(),
-    redo_block: &raw mut reovim_redo_block,
-    redo_pointer: &raw mut reovim_redo_pointer,
-    command_silent: (&raw mut crate::startup::globals_retired::cmd_silent).cast::<bool>(),
-    visual: (&raw mut crate::startup::globals_retired::VIsual).cast::<Position>(),
-    current_window: ((&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>())
-        .cast_const(),
-    visual_active: (&raw mut crate::startup::globals_retired::VIsual_active).cast::<bool>(),
-    visual_select: (&raw mut crate::startup::globals_retired::VIsual_select).cast::<bool>(),
-    visual_reselect: (&raw mut crate::startup::globals_retired::VIsual_reselect).cast::<i32>(),
-    redo_visual_busy: (&raw mut crate::startup::globals_retired::redo_VIsual_busy).cast::<bool>(),
-    type_buffer: (&raw mut crate::startup::globals_retired::typebuf).cast::<TypeBuffer>(),
-    initial_bytes: (&raw mut typebuf_init).cast(),
-    initial_noremap: (&raw mut noremapbuf_init).cast(),
-    filled: (&raw mut crate::startup::globals_retired::typebuf_was_filled).cast::<bool>(),
-    key_noremap: (&raw mut KeyNoremap).cast_const(),
-    key_typed: (&raw const crate::startup::globals_retired::KeyTyped).cast::<bool>(),
-    on_key_ignore: &raw mut on_key_ignore_len,
-    noflush_character: &raw mut typeahead_char,
-    old_character: &raw mut old_char,
-    old_modifiers: &raw mut old_mod_mask,
-    old_stuffed: (&raw mut old_KeyStuffed).cast_const(),
-    current_script: (&raw mut curscript).cast_const(),
-    saved_typebuffers: (&raw mut saved_typebuf).cast(),
-    complex_error: s(c"E74: Command too complex"),
-    recording_state: &raw mut reovim_recording_state,
-    recording_register: (&raw const crate::startup::globals_retired::reg_recording).cast::<i32>(),
-    debug_message: (&raw mut crate::startup::globals_retired::debug_did_msg).cast::<bool>(),
-    mapping_tick: (&raw mut crate::startup::globals_retired::maptick).cast::<i32>(),
-    arrow_used: (&raw const crate::startup::globals_retired::arrow_used).cast::<bool>(),
-    script_count: &raw mut reovim_script_count,
-    script_output: (&raw const crate::startup::globals_retired::scriptout).cast::<*mut c_void>(),
-    update_count: (&raw const crate::startup::globals_retired::p_uc).cast::<i64>(),
-    fsync: (&raw const crate::startup::globals_retired::p_fs).cast::<i32>(),
-    executing_register: (&raw mut crate::startup::globals_retired::reg_executing).cast::<i32>(),
-    pending_register_end: (&raw mut crate::startup::globals_retired::pending_end_reg_executing)
-        .cast::<bool>(),
-    collect_allowed: ((&raw mut crate::startup::globals_retired::may_garbage_collect)
-        .cast::<bool>())
-    .cast_const(),
-    disable_available: (&raw const crate::startup::globals_retired::test_disable_char_avail)
-        .cast::<bool>(),
-    no_mapping: (&raw mut crate::startup::globals_retired::no_mapping).cast::<i32>(),
-    old_mouse_grid: &raw mut old_mouse_grid,
-    old_mouse_row: &raw mut old_mouse_row,
-    old_mouse_column: &raw mut old_mouse_col,
-    mouse_grid: (&raw const crate::startup::globals_retired::mouse_grid).cast::<i32>(),
-    mouse_row: (&raw const crate::startup::globals_retired::mouse_row).cast::<i32>(),
-    mouse_column: (&raw const crate::startup::globals_retired::mouse_col).cast::<i32>(),
-    modifiers: (&raw const crate::startup::globals_retired::mod_mask).cast::<i32>(),
-    key_stuffed: (&raw const crate::startup::globals_retired::KeyStuffed).cast::<i32>(),
-    ignored_keys: [-13821, -22777, -22776, -25853],
-    reader: &raw const reovim_reader_host,
-    completion: &raw const reovim_complete_host,
-    ignore_script: (&raw const crate::startup::globals_retired::ignore_script).cast::<bool>(),
-    script_files: (&raw mut scriptin).cast(),
-    name_buffer: (&raw mut crate::startup::globals_retired::NameBuff).cast::<u8>(),
-    nesting_error: s(c"E22: Scripts nested too deep"),
-    message_scroll: (&raw mut crate::startup::globals_retired::msg_scroll).cast::<i32>(),
-    command_keys: [-26877, -21245],
-    command_errors: [
-        s(c"E1255: <Cmd> mapping must end with <CR>"),
-        s(c"E1136: <Cmd> mapping must end with <CR> before second <Cmd>"),
-    ],
-    no_reduce: (&raw mut no_reduce_keys).cast_const(),
-    original_character: (&raw mut crate::startup::globals_retired::vgetc_char).cast::<i32>(),
-    original_modifiers: (&raw mut crate::startup::globals_retired::vgetc_mod_mask).cast::<i32>(),
-    show_commands: (&raw const crate::startup::globals_retired::p_sc).cast::<i32>(),
-    message_silent: (&raw const crate::startup::globals_retired::msg_silent).cast::<i32>(),
-    show_command_state: &raw mut reovim_showcmd_state,
-    internal_call_mask: 9223372036854775808,
-    paste_keys: [-21328, -17744, -22783],
-    repeat_lua: (&raw mut crate::startup::globals_retired::repeat_luaref).cast::<i32>(),
-    input_error_flags: [
-        (&raw mut crate::startup::globals_retired::did_outofmem_msg).cast::<bool>(),
-        (&raw mut crate::startup::globals_retired::did_swapwrite_msg).cast::<bool>(),
-    ],
-    want_collect: (&raw const crate::startup::globals_retired::want_garbage_collect).cast::<bool>(),
-    last_get_recorded: &raw mut reovim_last_get_recorded,
-    allow_keys: (&raw mut crate::startup::globals_retired::allow_keys).cast::<i32>(),
-    modifier_flags: [8, 2, 4],
-    key_aliases: [
-        [-13899, b'+' as i32],
-        [-14155, b'-' as i32],
-        [-14411, b'/' as i32],
-        [-14667, b'*' as i32],
-        [-16715, 13],
-        [-16971, b'.' as i32],
-        [-19787, b',' as i32],
-        [-20043, b'=' as i32],
-        [-17227, b'0' as i32],
-        [-17483, b'1' as i32],
-        [-17739, b'2' as i32],
-        [-17995, b'3' as i32],
-        [-18251, b'4' as i32],
-        [-18507, b'5' as i32],
-        [-18763, b'6' as i32],
-        [-19019, b'7' as i32],
-        [-19275, b'8' as i32],
-        [-19531, b'9' as i32],
-        [-30027, -30059],
-        [-16893, -30059],
-        [-25675, -25707],
-        [-17149, -25707],
-        [-27723, -27755],
-        [-17405, -27755],
-        [-29259, -29291],
-        [-17661, -29291],
-    ],
-    home_keys: [-16381, -16637, -12835, -22525, -26731],
-    end_keys: [-15869, -16125, -14122, -22781, -14144],
-    on_key_size: unsafe { &raw mut on_key_buf.size },
-    on_key_bytes: unsafe { &raw mut on_key_buf.items },
-    called_error: (&raw const crate::startup::globals_retired::called_emsg).cast::<i32>(),
-    message_position: [
-        ((&raw mut crate::startup::globals_retired::msg_row).cast::<i32>()).cast_const(),
-        (&raw const crate::startup::globals_retired::msg_col).cast::<i32>(),
-    ],
-    mouse_variables: [51, 52, 53, 54],
-    window_mouse_offsets: [112, 0],
-    storage_lifecycle: (&raw const reovim_storage_lifecycle_host).cast::<StorageLifecycleHost>(),
-    display_owner: &raw const reovim_ex_display_host,
-    open_error_format: s(c"E484: Can't open file %s: %s"),
-    invalid_number_format: s(c"E475: Invalid argument: %s"),
-    invalid_cursor_format: s(c"E475: Invalid value for argument %s: %s"),
-};
+pub static reovim_input_buffer_host: BufferHost = BufferHost(0);
+
+#[allow(unused_unsafe, dead_code)]
+pub(crate) mod buffer_hf {
+    use super::*;
+    #[inline(always)]
+    pub(crate) fn mouse() -> *const crate::cursor::mouse::Host {
+        (&raw const reovim_mouse_host).cast::<MouseHost>()
+    }
+    #[inline(always)]
+    pub(crate) fn prompt() -> *const crate::input::prompt::PromptHost {
+        &raw const crate::input::prompt::retired::reovim_prompt_input_host
+    }
+    #[inline(always)]
+    pub(crate) fn input() -> *const crate::input::InputHost {
+        &raw const reovim_input_host
+    }
+    #[inline(always)]
+    pub(crate) fn state() -> *const crate::input::state::StateHost {
+        &raw const reovim_state_host
+    }
+    #[inline(always)]
+    pub(crate) fn keys() -> *const crate::keycodes::KeyHost {
+        &raw const reovim_key_host
+    }
+    #[inline(always)]
+    pub(crate) fn redo() -> *mut Buffer {
+        &raw mut redobuff
+    }
+    #[inline(always)]
+    pub(crate) fn old_redo() -> *mut Buffer {
+        &raw mut old_redobuff
+    }
+    #[inline(always)]
+    pub(crate) fn recorded() -> *mut Buffer {
+        &raw mut recordbuff
+    }
+    #[inline(always)]
+    pub(crate) fn read_one() -> *mut Buffer {
+        &raw mut readbuf1
+    }
+    #[inline(always)]
+    pub(crate) fn read_two() -> *mut Buffer {
+        &raw mut readbuf2
+    }
+    #[inline(always)]
+    pub(crate) fn blocked_redo() -> *mut bool {
+        &raw mut block_redo
+    }
+    #[inline(always)]
+    pub(crate) fn last_recorded() -> *mut usize {
+        &raw mut last_recorded_len
+    }
+    #[inline(always)]
+    pub(crate) fn restart_edit() -> *const i32 {
+        ((&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>()).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn redo_block() -> *mut *mut Block {
+        &raw mut reovim_redo_block
+    }
+    #[inline(always)]
+    pub(crate) fn redo_pointer() -> *mut *mut u8 {
+        &raw mut reovim_redo_pointer
+    }
+    #[inline(always)]
+    pub(crate) fn command_silent() -> *mut bool {
+        (&raw mut crate::startup::globals_retired::cmd_silent).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn visual() -> *mut Position {
+        (&raw mut crate::startup::globals_retired::VIsual).cast::<Position>()
+    }
+    #[inline(always)]
+    pub(crate) fn current_window() -> *const *mut c_void {
+        ((&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>()).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_active() -> *mut bool {
+        (&raw mut crate::startup::globals_retired::VIsual_active).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_select() -> *mut bool {
+        (&raw mut crate::startup::globals_retired::VIsual_select).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_reselect() -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::VIsual_reselect).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn redo_visual_busy() -> *mut bool {
+        (&raw mut crate::startup::globals_retired::redo_VIsual_busy).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn type_buffer() -> *mut TypeBuffer {
+        (&raw mut crate::startup::globals_retired::typebuf).cast::<TypeBuffer>()
+    }
+    #[inline(always)]
+    pub(crate) fn initial_bytes() -> *mut u8 {
+        (&raw mut typebuf_init).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn initial_noremap() -> *mut u8 {
+        (&raw mut noremapbuf_init).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn filled() -> *mut bool {
+        (&raw mut crate::startup::globals_retired::typebuf_was_filled).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn key_noremap() -> *const i32 {
+        (&raw mut KeyNoremap).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn key_typed() -> *const bool {
+        (&raw const crate::startup::globals_retired::KeyTyped).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn on_key_ignore() -> *mut usize {
+        &raw mut on_key_ignore_len
+    }
+    #[inline(always)]
+    pub(crate) fn noflush_character() -> *mut i32 {
+        &raw mut typeahead_char
+    }
+    #[inline(always)]
+    pub(crate) fn old_character() -> *mut i32 {
+        &raw mut old_char
+    }
+    #[inline(always)]
+    pub(crate) fn old_modifiers() -> *mut i32 {
+        &raw mut old_mod_mask
+    }
+    #[inline(always)]
+    pub(crate) fn old_stuffed() -> *const i32 {
+        (&raw mut old_KeyStuffed).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn current_script() -> *const i32 {
+        (&raw mut curscript).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn saved_typebuffers() -> *mut TypeBuffer {
+        (&raw mut saved_typebuf).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn complex_error() -> *const u8 {
+        s(c"E74: Command too complex")
+    }
+    #[inline(always)]
+    pub(crate) fn recording_state() -> *mut RecordingState {
+        &raw mut reovim_recording_state
+    }
+    #[inline(always)]
+    pub(crate) fn recording_register() -> *const i32 {
+        (&raw const crate::startup::globals_retired::reg_recording).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn debug_message() -> *mut bool {
+        (&raw mut crate::startup::globals_retired::debug_did_msg).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn mapping_tick() -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::maptick).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn arrow_used() -> *const bool {
+        (&raw const crate::startup::globals_retired::arrow_used).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn script_count() -> *mut i32 {
+        &raw mut reovim_script_count
+    }
+    #[inline(always)]
+    pub(crate) fn script_output() -> *const *mut c_void {
+        (&raw const crate::startup::globals_retired::scriptout).cast::<*mut c_void>()
+    }
+    #[inline(always)]
+    pub(crate) fn update_count() -> *const i64 {
+        (&raw const crate::startup::globals_retired::p_uc).cast::<i64>()
+    }
+    #[inline(always)]
+    pub(crate) fn fsync() -> *const i32 {
+        (&raw const crate::startup::globals_retired::p_fs).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn executing_register() -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::reg_executing).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn pending_register_end() -> *mut bool {
+        (&raw mut crate::startup::globals_retired::pending_end_reg_executing).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn collect_allowed() -> *const bool {
+        ((&raw mut crate::startup::globals_retired::may_garbage_collect).cast::<bool>())
+            .cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn disable_available() -> *const bool {
+        (&raw const crate::startup::globals_retired::test_disable_char_avail).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn no_mapping() -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::no_mapping).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn old_mouse_grid() -> *mut i32 {
+        &raw mut super::old_mouse_grid
+    }
+    #[inline(always)]
+    pub(crate) fn old_mouse_row() -> *mut i32 {
+        &raw mut super::old_mouse_row
+    }
+    #[inline(always)]
+    pub(crate) fn old_mouse_column() -> *mut i32 {
+        &raw mut old_mouse_col
+    }
+    #[inline(always)]
+    pub(crate) fn mouse_grid() -> *const i32 {
+        (&raw const crate::startup::globals_retired::mouse_grid).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn mouse_row() -> *const i32 {
+        (&raw const crate::startup::globals_retired::mouse_row).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn mouse_column() -> *const i32 {
+        (&raw const crate::startup::globals_retired::mouse_col).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn modifiers() -> *const i32 {
+        (&raw const crate::startup::globals_retired::mod_mask).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn key_stuffed() -> *const i32 {
+        (&raw const crate::startup::globals_retired::KeyStuffed).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn ignored_keys() -> [i32; 4] {
+        [-13821, -22777, -22776, -25853]
+    }
+    #[inline(always)]
+    pub(crate) fn reader() -> *const crate::input::reader::ReaderHost {
+        &raw const reovim_reader_host
+    }
+    #[inline(always)]
+    pub(crate) fn completion() -> *const crate::input::complete::CompleteHost {
+        &raw const reovim_complete_host
+    }
+    #[inline(always)]
+    pub(crate) fn ignore_script() -> *const bool {
+        (&raw const crate::startup::globals_retired::ignore_script).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn script_files() -> *mut c_void {
+        (&raw mut scriptin).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn name_buffer() -> *mut u8 {
+        (&raw mut crate::startup::globals_retired::NameBuff).cast::<u8>()
+    }
+    #[inline(always)]
+    pub(crate) fn nesting_error() -> *const u8 {
+        s(c"E22: Scripts nested too deep")
+    }
+    #[inline(always)]
+    pub(crate) fn message_scroll() -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::msg_scroll).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn command_keys() -> [i32; 2] {
+        [-26877, -21245]
+    }
+    #[inline(always)]
+    pub(crate) fn command_errors() -> [*const u8; 2] {
+        [
+            s(c"E1255: <Cmd> mapping must end with <CR>"),
+            s(c"E1136: <Cmd> mapping must end with <CR> before second <Cmd>"),
+        ]
+    }
+    #[inline(always)]
+    pub(crate) fn no_reduce() -> *const i32 {
+        (&raw mut no_reduce_keys).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn original_character() -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::vgetc_char).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn original_modifiers() -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::vgetc_mod_mask).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn show_commands() -> *const i32 {
+        (&raw const crate::startup::globals_retired::p_sc).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn message_silent() -> *const i32 {
+        (&raw const crate::startup::globals_retired::msg_silent).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn show_command_state() -> *mut RecordingState {
+        &raw mut reovim_showcmd_state
+    }
+    #[inline(always)]
+    pub(crate) fn internal_call_mask() -> u64 {
+        9223372036854775808
+    }
+    #[inline(always)]
+    pub(crate) fn paste_keys() -> [i32; 3] {
+        [-21328, -17744, -22783]
+    }
+    #[inline(always)]
+    pub(crate) fn repeat_lua() -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::repeat_luaref).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn input_error_flags() -> [*mut bool; 2] {
+        [
+            (&raw mut crate::startup::globals_retired::did_outofmem_msg).cast::<bool>(),
+            (&raw mut crate::startup::globals_retired::did_swapwrite_msg).cast::<bool>(),
+        ]
+    }
+    #[inline(always)]
+    pub(crate) fn want_collect() -> *const bool {
+        (&raw const crate::startup::globals_retired::want_garbage_collect).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn last_get_recorded() -> *mut usize {
+        &raw mut reovim_last_get_recorded
+    }
+    #[inline(always)]
+    pub(crate) fn allow_keys() -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::allow_keys).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn modifier_flags() -> [i32; 3] {
+        [8, 2, 4]
+    }
+    #[inline(always)]
+    pub(crate) fn key_aliases() -> [[i32; 2]; 26] {
+        [
+            [-13899, b'+' as i32],
+            [-14155, b'-' as i32],
+            [-14411, b'/' as i32],
+            [-14667, b'*' as i32],
+            [-16715, 13],
+            [-16971, b'.' as i32],
+            [-19787, b',' as i32],
+            [-20043, b'=' as i32],
+            [-17227, b'0' as i32],
+            [-17483, b'1' as i32],
+            [-17739, b'2' as i32],
+            [-17995, b'3' as i32],
+            [-18251, b'4' as i32],
+            [-18507, b'5' as i32],
+            [-18763, b'6' as i32],
+            [-19019, b'7' as i32],
+            [-19275, b'8' as i32],
+            [-19531, b'9' as i32],
+            [-30027, -30059],
+            [-16893, -30059],
+            [-25675, -25707],
+            [-17149, -25707],
+            [-27723, -27755],
+            [-17405, -27755],
+            [-29259, -29291],
+            [-17661, -29291],
+        ]
+    }
+    #[inline(always)]
+    pub(crate) fn home_keys() -> [i32; 5] {
+        [-16381, -16637, -12835, -22525, -26731]
+    }
+    #[inline(always)]
+    pub(crate) fn end_keys() -> [i32; 5] {
+        [-15869, -16125, -14122, -22781, -14144]
+    }
+    #[inline(always)]
+    pub(crate) fn on_key_size() -> *mut usize {
+        unsafe { &raw mut on_key_buf.size }
+    }
+    #[inline(always)]
+    pub(crate) fn on_key_bytes() -> *mut *mut u8 {
+        unsafe { &raw mut on_key_buf.items }
+    }
+    #[inline(always)]
+    pub(crate) fn called_error() -> *const i32 {
+        (&raw const crate::startup::globals_retired::called_emsg).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn message_position() -> [*const i32; 2] {
+        [
+            ((&raw mut crate::startup::globals_retired::msg_row).cast::<i32>()).cast_const(),
+            (&raw const crate::startup::globals_retired::msg_col).cast::<i32>(),
+        ]
+    }
+    #[inline(always)]
+    pub(crate) fn mouse_variables() -> [i32; 4] {
+        [51, 52, 53, 54]
+    }
+    #[inline(always)]
+    pub(crate) fn window_mouse_offsets() -> [usize; 2] {
+        [112, 0]
+    }
+    #[inline(always)]
+    pub(crate) fn storage_lifecycle() -> *const crate::storage::memline::lifecycle::LifecycleHost {
+        (&raw const reovim_storage_lifecycle_host).cast::<StorageLifecycleHost>()
+    }
+    #[inline(always)]
+    pub(crate) fn display_owner() -> *const crate::command::display::DisplayHost {
+        &raw const reovim_ex_display_host
+    }
+    #[inline(always)]
+    pub(crate) fn open_error_format() -> *const u8 {
+        s(c"E484: Can't open file %s: %s")
+    }
+    #[inline(always)]
+    pub(crate) fn invalid_number_format() -> *const u8 {
+        s(c"E475: Invalid argument: %s")
+    }
+    #[inline(always)]
+    pub(crate) fn invalid_cursor_format() -> *const u8 {
+        s(c"E475: Invalid value for argument %s: %s")
+    }
+}
 
 #[unsafe(no_mangle)]
-pub static reovim_mapping_reader_host: MappingReaderHost = MappingReaderHost {
-    buffers: &raw const reovim_input_buffer_host,
-    mappings: &raw const reovim_mapping_host,
-    no_zero_mapping: (&raw const crate::startup::globals_retired::no_zero_mapping).cast::<i32>(),
-    paste: (&raw const crate::startup::globals_retired::p_paste).cast::<i32>(),
-    language_remap: (&raw const crate::startup::globals_retired::p_lrm).cast::<i32>(),
-    busy: (&raw mut crate::startup::globals_retired::vgetc_busy).cast::<i32>(),
-    maximum_depth: (&raw const crate::startup::globals_retired::p_mmd).cast::<i64>(),
-    collect: (&raw mut crate::startup::globals_retired::may_garbage_collect).cast::<bool>(),
-    did_error: (&raw const crate::startup::globals_retired::did_emsg).cast::<i32>(),
-    message_didout: (&raw mut crate::startup::globals_retired::msg_didout).cast::<bool>(),
-    message_row: (&raw mut crate::startup::globals_retired::msg_row).cast::<i32>(),
-    command_row: (&raw const crate::startup::globals_retired::cmdline_row).cast::<i32>(),
-    error_silent: (&raw const crate::startup::globals_retired::emsg_silent).cast::<i32>(),
-    recursive_error_text: s(c"E223: Recursive mapping"),
-};
+pub static reovim_mapping_reader_host: MappingReaderHost = MappingReaderHost(0);
 
 #[unsafe(no_mangle)]
-pub static reovim_reader_host: ReaderHost = ReaderHost {
-    mapping: &raw const reovim_mapping_reader_host,
-    os: &raw const reovim_os_input_host,
-    insert_ui: &raw const reovim_insert_ui_host,
-    normal_busy: (&raw const crate::startup::globals_retired::ex_normal_busy).cast::<i32>(),
-    was_empty: (&raw mut crate::startup::globals_retired::typebuf_was_empty).cast::<bool>(),
-    autoindent: (&raw const crate::startup::globals_retired::did_ai).cast::<bool>(),
-    mode_displayed: (&raw const crate::startup::globals_retired::mode_displayed).cast::<bool>(),
-    timeout: (&raw const crate::startup::globals_retired::p_timeout).cast::<i32>(),
-    terminal_timeout: (&raw const crate::startup::globals_retired::p_ttimeout).cast::<i32>(),
-    timeout_length: (&raw const crate::startup::globals_retired::p_tm).cast::<i64>(),
-    terminal_timeout_length: (&raw const crate::startup::globals_retired::p_ttm).cast::<i64>(),
-    command_window: (&raw const crate::startup::globals_retired::cmdwin_type).cast::<i32>(),
-    previous_normal_key: &raw mut reovim_reader_previous_normal_key,
-    pending_exmode: (&raw const crate::startup::globals_retired::pending_exmode_active)
-        .cast::<bool>(),
-    exmode: (&raw mut crate::startup::globals_retired::exmode_active).cast::<bool>(),
-    lazy_redraw: (&raw const crate::startup::globals_retired::p_lz).cast::<i32>(),
-    command_star: (&raw const crate::startup::globals_retired::cmdline_star).cast::<i32>(),
-    show_mode: (&raw const crate::startup::globals_retired::p_smd).cast::<i32>(),
-    redraw_command: (&raw mut crate::startup::globals_retired::redraw_cmdline).cast::<bool>(),
-};
+pub static reovim_reader_host: ReaderHost = ReaderHost(0);
 
 const HOST: *const BufferHost = &raw const reovim_input_buffer_host;
 const MAP_HOST: *const MappingReaderHost = &raw const reovim_mapping_reader_host;

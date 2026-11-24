@@ -78,54 +78,162 @@ pub(super) unsafe extern "C" fn reovim_mapping_source_line() -> i32 {
     }
 }
 
-// SAFETY: the tables are immutable; their pointers name process-lifetime objects.
-unsafe impl Sync for MappingHost {}
-
 #[unsafe(no_mangle)]
-pub static reovim_mapping_host: MappingHost = MappingHost {
-    input: &raw const crate::foundations::cmdhist_retired::reovim_input_host,
-    arrays: &raw const crate::foundations::garray_retired::reovim_array_host,
-    options: (&raw const crate::options::retired::REOVIM_OPTION_HOST).cast(),
-    keys: &raw const crate::keycodes::retired::reovim_key_host,
-    compatibility: (&raw const globals::p_cpo).cast(),
-    current_script: (&raw const globals::current_sctx).cast(),
-    mapped_control_c: (&raw mut globals::mapped_ctrl_c).cast(),
-    expansion_modes: &raw mut expand_mapmodes,
-    expansion_abbreviation: &raw mut expand_isabbrev,
-    expansion_local: &raw mut expand_buffer,
-    no_abbreviation: (&raw mut globals::no_abbr).cast(),
-    message_column: (&raw const globals::msg_col).cast(),
-    message_silent: (&raw const globals::msg_silent).cast(),
-    verbose: (&raw const globals::p_verbose).cast(),
-    global_maps: (&raw mut maphash).cast(),
-    global_abbreviation: &raw mut first_abbr,
-    current_buffer: (&raw const globals::curbuf).cast(),
-    language_array: &raw mut langmap_mapga,
-    language_characters: (&raw mut globals::langmap_mapchar).cast(),
-    language_option: (&raw const globals::p_langmap).cast(),
-    arabic_shape: (&raw const globals::p_arshape).cast(),
-    terminal_bidi: (&raw const globals::p_tbidi).cast(),
-    grapheme_break: utf8proc_grapheme_break_stateful,
-    invalid_argument: (&raw const globals::e_invarg).cast(),
-    no_mapping: [E_NOMAP, E_NOABBR],
-    expression_host: (&raw const reovim_expression_host).cast(),
-    missing_entries: E_MAPSET_ENTRIES_MISSING,
-    buffers: &raw const crate::input::buffer::retired::reovim_input_buffer_host,
-    expression_lock: (&raw mut globals::expr_map_lock).cast(),
-    message_row: (&raw mut globals::msg_row).cast(),
-    api_exists_errors: [
-        E_MAPPING_EXISTS,
-        E_ABBREVIATION_EXISTS,
-        E_GLOBAL_MAPPING_EXISTS,
-        E_GLOBAL_ABBREVIATION_EXISTS,
-    ],
-    callback_present: 1 << KEYMAP_CALLBACK,
-    description_present: 1 << KEYMAP_DESC,
-    evaluation_messages: (&raw const reovim_message_host).cast(),
-    dictionary_number_buffer:
-        (&raw mut crate::value::typval_retired::reovim_dictionary_number_buffer).cast(),
-    illegal_mode_format: E_ILLEGAL_MAP_MODE,
-};
+pub static reovim_mapping_host: MappingHost = MappingHost(0);
+
+impl MappingHost {
+    #[inline(always)]
+    pub(crate) fn input(&self) -> *const crate::input::InputHost {
+        &raw const crate::foundations::cmdhist_retired::reovim_input_host
+    }
+    #[inline(always)]
+    pub(crate) fn arrays(&self) -> *const crate::garray::ArrayHost {
+        &raw const crate::foundations::garray_retired::reovim_array_host
+    }
+    #[inline(always)]
+    pub(crate) fn options(&self) -> *const crate::options::OptionHost {
+        (&raw const crate::options::retired::REOVIM_OPTION_HOST).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn keys(&self) -> *const crate::keycodes::KeyHost {
+        &raw const crate::keycodes::retired::reovim_key_host
+    }
+    #[inline(always)]
+    pub(crate) fn compatibility(&self) -> *const *mut u8 {
+        (&raw const globals::p_cpo).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn current_script(&self) -> *const super::MappingScriptContext {
+        (&raw const globals::current_sctx).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn mapped_control_c(&self) -> *mut i32 {
+        (&raw mut globals::mapped_ctrl_c).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn expansion_modes(&self) -> *mut i32 {
+        &raw mut expand_mapmodes
+    }
+    #[inline(always)]
+    pub(crate) fn expansion_abbreviation(&self) -> *mut bool {
+        &raw mut expand_isabbrev
+    }
+    #[inline(always)]
+    pub(crate) fn expansion_local(&self) -> *mut bool {
+        &raw mut expand_buffer
+    }
+    #[inline(always)]
+    pub(crate) fn no_abbreviation(&self) -> *mut bool {
+        (&raw mut globals::no_abbr).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn message_column(&self) -> *const i32 {
+        (&raw const globals::msg_col).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn message_silent(&self) -> *const i32 {
+        (&raw const globals::msg_silent).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn verbose(&self) -> *const i64 {
+        (&raw const globals::p_verbose).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn global_maps(&self) -> *mut *mut MapBlock {
+        (&raw mut maphash).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn global_abbreviation(&self) -> *mut *mut MapBlock {
+        &raw mut first_abbr
+    }
+    #[inline(always)]
+    pub(crate) fn current_buffer(&self) -> *const *mut c_void {
+        (&raw const globals::curbuf).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn language_array(&self) -> *mut GArray {
+        &raw mut langmap_mapga
+    }
+    #[inline(always)]
+    pub(crate) fn language_characters(&self) -> *mut u8 {
+        (&raw mut globals::langmap_mapchar).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn language_option(&self) -> *const *mut u8 {
+        (&raw const globals::p_langmap).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn arabic_shape(&self) -> *const i32 {
+        (&raw const globals::p_arshape).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn terminal_bidi(&self) -> *const i32 {
+        (&raw const globals::p_tbidi).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn grapheme_break(&self) -> crate::grapheme::Break {
+        utf8proc_grapheme_break_stateful
+    }
+    #[inline(always)]
+    pub(crate) fn invalid_argument(&self) -> *const u8 {
+        (&raw const globals::e_invarg).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn no_mapping(&self) -> [*const u8; 2] {
+        [E_NOMAP, E_NOABBR]
+    }
+    #[inline(always)]
+    pub(crate) fn expression_host(&self) -> *const crate::value::expression::ExpressionHost {
+        (&raw const reovim_expression_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn missing_entries(&self) -> *const u8 {
+        E_MAPSET_ENTRIES_MISSING
+    }
+    #[inline(always)]
+    pub(crate) fn buffers(&self) -> *const crate::input::buffer::BufferHost {
+        &raw const crate::input::buffer::retired::reovim_input_buffer_host
+    }
+    #[inline(always)]
+    pub(crate) fn expression_lock(&self) -> *mut i32 {
+        (&raw mut globals::expr_map_lock).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn message_row(&self) -> *mut i32 {
+        (&raw mut globals::msg_row).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn api_exists_errors(&self) -> [*const u8; 4] {
+        [
+            E_MAPPING_EXISTS,
+            E_ABBREVIATION_EXISTS,
+            E_GLOBAL_MAPPING_EXISTS,
+            E_GLOBAL_ABBREVIATION_EXISTS,
+        ]
+    }
+    #[inline(always)]
+    pub(crate) fn callback_present(&self) -> u64 {
+        1 << KEYMAP_CALLBACK
+    }
+    #[inline(always)]
+    pub(crate) fn description_present(&self) -> u64 {
+        1 << KEYMAP_DESC
+    }
+    #[inline(always)]
+    pub(crate) fn evaluation_messages(
+        &self,
+    ) -> *const crate::value::expression::evaluator::message::MessageHost {
+        (&raw const reovim_message_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn dictionary_number_buffer(&self) -> *mut u8 {
+        (&raw mut crate::value::typval_retired::reovim_dictionary_number_buffer).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn illegal_mode_format(&self) -> *const u8 {
+        E_ILLEGAL_MAP_MODE
+    }
+}
 
 // C entry points of the retired file; each calls the Rust kernel with the table above.
 macro_rules! entry {

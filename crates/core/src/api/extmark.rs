@@ -224,7 +224,7 @@ unsafe fn push<T>(v: &mut NativeVec<T>, item: T) {
             v.items = allocation::reovim_xrealloc(
                 v.items.cast(),
                 v.capacity * mem::size_of::<T>(),
-                crate::api::helpers::reovim_api_helpers_host.allocation,
+                crate::api::helpers::helpers_hf::allocation(),
             )
             .cast();
         }
@@ -246,7 +246,7 @@ unsafe fn free_all() {
                 .add(i);
             allocation::reovim_xfree(
                 name.data.cast(),
-                crate::api::helpers::reovim_api_helpers_host.allocation,
+                crate::api::helpers::helpers_hf::allocation(),
             );
         }
         maps::reovim_map_destroy(
@@ -532,8 +532,8 @@ unsafe fn get_index(
                     return true;
                 }
                 if id == -1 {
-                    *row = a.max_line as i32;
-                    *col = a.max_column as i32;
+                    *row = crate::api::helpers::helpers_hf::max_line() as i32;
+                    *col = crate::api::helpers::helpers_hf::max_column() as i32;
                     return true;
                 }
                 if id < 0 {
@@ -575,11 +575,15 @@ unsafe fn get_index(
                 }
                 let r = (*p.items).data.integer;
                 let c = (*p.items.add(1)).data.integer;
-                *row = if r >= 0 { r as i32 } else { a.max_line as i32 };
+                *row = if r >= 0 {
+                    r as i32
+                } else {
+                    crate::api::helpers::helpers_hf::max_line() as i32
+                };
                 *col = if c >= 0 {
                     c as i32
                 } else {
-                    a.max_column as i32
+                    crate::api::helpers::helpers_hf::max_column() as i32
                 };
                 true
             }
@@ -714,7 +718,7 @@ unsafe fn get_many(
         }
         allocation::reovim_xfree(
             marks.items.cast(),
-            crate::api::helpers::reovim_api_helpers_host.allocation,
+            crate::api::helpers::helpers_hf::allocation(),
         );
         out
     }
@@ -748,7 +752,7 @@ unsafe fn clear(buf: i32, ns: i64, start: i64, mut end: i64, err: *mut Error) {
             return;
         }
         let a = &crate::api::helpers::reovim_api_helpers_host;
-        if start < 0 || start >= a.max_line {
+        if start < 0 || start >= crate::api::helpers::helpers_hf::max_line() {
             helpers::invalid(
                 a,
                 err,
@@ -759,8 +763,8 @@ unsafe fn clear(buf: i32, ns: i64, start: i64, mut end: i64, err: *mut Error) {
             );
             return;
         }
-        if end < 0 || end > a.max_line {
-            end = a.max_line;
+        if end < 0 || end > crate::api::helpers::helpers_hf::max_line() {
+            end = crate::api::helpers::helpers_hf::max_line();
         }
         marks::extmark_clear(
             b,
@@ -768,7 +772,7 @@ unsafe fn clear(buf: i32, ns: i64, start: i64, mut end: i64, err: *mut Error) {
             start as i32,
             0,
             end as i32 - 1,
-            a.max_column as i32,
+            crate::api::helpers::helpers_hf::max_column() as i32,
             &crate::extmark::native::REOVIM_EXTMARK_HOST.0,
         );
     }
@@ -825,7 +829,7 @@ unsafe fn parse_text(chunks: Array, err: *mut Error, width: *mut i32) -> NativeV
                     out.items = allocation::reovim_xrealloc(
                         out.items.cast(),
                         out.capacity * mem::size_of::<VirtChunk>(),
-                        crate::api::helpers::reovim_api_helpers_host.allocation,
+                        crate::api::helpers::helpers_hf::allocation(),
                     )
                     .cast();
                 }
@@ -1214,12 +1218,12 @@ unsafe fn set_mark(
             let mut col2 = -1;
             if has(SET_END_COL) {
                 let v = o.end_col;
-                if v < -1 || v > a.max_column {
+                if v < -1 || v > crate::api::helpers::helpers_hf::max_column() {
                     range(err, c"end_col");
                     return Err(());
                 }
                 col2 = if v == -1 {
-                    a.max_column as i32
+                    crate::api::helpers::helpers_hf::max_column() as i32
                 } else {
                     v as i32
                 };
@@ -1497,9 +1501,13 @@ unsafe fn set_mark(
                 line = count;
             } else if line < count {
                 len = if o.ephemeral {
-                    a.max_column as i32
+                    crate::api::helpers::helpers_hf::max_column() as i32
                 } else {
-                    crate::storage::memline::reovim_ml_get_length(b, line as i32 + 1, a.storage)
+                    crate::storage::memline::reovim_ml_get_length(
+                        b,
+                        line as i32 + 1,
+                        crate::api::helpers::helpers_hf::storage(),
+                    )
                 };
             }
             if col == -1 {
@@ -1517,9 +1525,13 @@ unsafe fn set_mark(
             if col2 >= 0 {
                 if line2 >= 0 && (line2 as i64) < count {
                     len = if o.ephemeral {
-                        a.max_column as i32
+                        crate::api::helpers::helpers_hf::max_column() as i32
                     } else {
-                        crate::storage::memline::reovim_ml_get_length(b, line2 + 1, a.storage)
+                        crate::storage::memline::reovim_ml_get_length(
+                            b,
+                            line2 + 1,
+                            crate::api::helpers::helpers_hf::storage(),
+                        )
                     };
                 } else if line2 as i64 == count {
                     len = 0;
@@ -1775,7 +1787,10 @@ unsafe fn set_mark(
                     (&raw const reovim_decoration_host).cast::<crate::decoration::DecorationHost>(),
                 );
                 if !url.is_null() {
-                    allocation::reovim_xfree(url.cast(), a.allocation);
+                    allocation::reovim_xfree(
+                        url.cast(),
+                        crate::api::helpers::helpers_hf::allocation(),
+                    );
                 }
                 0
             }

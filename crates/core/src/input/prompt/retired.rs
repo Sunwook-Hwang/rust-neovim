@@ -4,7 +4,6 @@
 //! initializer (checked by `tests/input_retired_input_verify.py`).
 #![allow(non_upper_case_globals, dead_code)]
 use super::{PromptHost, reovim_ask_yesno, reovim_get_keystroke, reovim_prompt_for_input};
-use crate::startup::globals_retired as globals;
 use core::ffi::c_void;
 
 /// The `static` `reovim_input_translation` of the retired file. `_()` does not translate
@@ -26,18 +25,8 @@ pub static reovim_input_native_callbacks: [NativeCallback; 1] =
 // SAFETY: the table is immutable; its pointers name process-lifetime objects.
 unsafe impl Sync for PromptHost {}
 
-// The prompt kernels read `utf8len_tab` as `crate::utf8::lead_length`, `msg_scrolled`,
-// `keep_msg` and `keep_msg_hl_id` through the message host (`buffers->input->messages`),
-// and `HLF_R`, `EXPAND_NOTHING` and the `K_*` keys as Rust constants, so the table no
-// longer carries those fields.
 #[unsafe(no_mangle)]
-pub static reovim_prompt_input_host: PromptHost = PromptHost {
-    buffers: &raw const crate::input::buffer::retired::reovim_input_buffer_host,
-    os: &raw const crate::input::os::retired::reovim_os_input_host,
-    no_wait: (&raw mut globals::no_wait_return).cast(),
-    command_row: (&raw mut globals::cmdline_row).cast(),
-    translate: reovim_input_native_translation,
-};
+pub static reovim_prompt_input_host: PromptHost = PromptHost(0);
 
 /// `ask_yesno()` of the retired file.
 ///

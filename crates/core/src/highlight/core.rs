@@ -349,7 +349,7 @@ pub unsafe fn get_attr_entry(mut value: Entry, h: &Host) -> i32 {
                     {
                         let messages = &*(*(*h.groups).groups).messages;
                         crate::message::reovim_emsg(
-                            ((*messages.prompt_input).translate)(h.too_many_text),
+                            (crate::input::prompt::prompt_hf::translate)(h.too_many_text),
                             messages,
                         );
                     };

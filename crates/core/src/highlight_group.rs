@@ -84,7 +84,8 @@ unsafe fn group_error(kind: i32, h: &GroupHost) {
         if kind == 1 {
             crate::message::reovim_msg_source(messages.warning_highlight, messages);
         }
-        let text = ((*messages.prompt_input).translate)(*h.error_texts().add(kind as usize));
+        let text =
+            (crate::input::prompt::prompt_hf::translate)(*h.error_texts().add(kind as usize));
         crate::message::reovim_emsg(text, messages);
     }
 }
@@ -96,7 +97,10 @@ unsafe fn command_error(kind: i32, text: *const u8, h: &GroupHost) {
         let messages = &*h.messages;
         let format = *h.command_error_texts().add(kind as usize);
         if matches!(kind, 3 | 5 | 10 | 11) {
-            crate::message::reovim_emsg(((*messages.prompt_input).translate)(format), messages);
+            crate::message::reovim_emsg(
+                (crate::input::prompt::prompt_hf::translate)(format),
+                messages,
+            );
         } else {
             crate::message::typed_error(format, text, false, messages);
         }

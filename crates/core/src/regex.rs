@@ -90,14 +90,14 @@ impl RegexHost {
     #[inline]
     pub(crate) unsafe fn message(&self, msg: *const u8) {
         unsafe {
-            let translated = ((*reovim_message_core_host.prompt_input).translate)(msg);
+            let translated = (crate::input::prompt::prompt_hf::translate)(msg);
             crate::message::reovim_emsg(translated, &raw const reovim_message_core_host);
         }
     }
     #[inline]
     pub(crate) unsafe fn message_arg(&self, msg: *const u8, arg: *const u8) {
         unsafe {
-            let translated = ((*reovim_message_core_host.prompt_input).translate)(msg);
+            let translated = (crate::input::prompt::prompt_hf::translate)(msg);
             snprintf(
                 reovim_message_core_host.error_buffer,
                 reovim_message_core_host.io_capacity,
@@ -111,7 +111,7 @@ impl RegexHost {
     pub(crate) unsafe fn switch_message(&self, pat: *const u8) {
         unsafe {
             crate::message::reovim_verbose_enter(&raw const reovim_message_core_host);
-            let msg = ((*reovim_message_core_host.prompt_input).translate)(
+            let msg = (crate::input::prompt::prompt_hf::translate)(
                 c"Switching to backtracking RE engine for pattern: "
                     .as_ptr()
                     .cast(),
@@ -124,7 +124,7 @@ impl RegexHost {
     #[inline]
     pub(crate) unsafe fn internal_message(&self, msg: *const u8) {
         unsafe {
-            let translated = ((*reovim_message_core_host.prompt_input).translate)(msg);
+            let translated = (crate::input::prompt::prompt_hf::translate)(msg);
             crate::message::reovim_iemsg(translated, &raw const reovim_message_core_host);
         }
     }

@@ -33,7 +33,7 @@ callback!(reovim_api_direct_remote_ui_disconnect,(id:u64,error:*mut Error,error_
 callback!(reovim_api_direct_remote_ui_event,(remote:*mut ui::RemoteUi,name:*mut u8,args:Array)->(),{ui::reovim_api_ui_event(&crate::api::ui::reovim_api_ui_host,remote,name,args)});
 callback!(reovim_api_direct_nvim_create_buf,(listed:bool,scratch:bool,error:*mut Error)->i32,{vim::reovim_api_vim_create_buf(&crate::api::vim::reovim_api_vim_host,listed,scratch,error)});
 callback!(reovim_api_direct_nvim_buf_set_lines,(id:u64,buf:i32,start:i64,end:i64,strict:bool,lines:Array,arena:*mut Arena,error:*mut Error)->(),{buffer::reovim_api_buffer_set_lines(id,buf,start,end,strict,lines,arena,error)});
-callback!(reovim_api_indirect_reovim_ctx_execute,(command:String,error:*mut Error)->String,{vimscript::reovim_api_vimscript_exec_impl(helpers::reovim_api_helpers_host.internal_vim,command,&vimscript::ExecOptions{output:true},error)});
+callback!(reovim_api_indirect_reovim_ctx_execute,(command:String,error:*mut Error)->String,{vimscript::reovim_api_vimscript_exec_impl(crate::api::helpers::helpers_hf::internal_vim(),command,&vimscript::ExecOptions{output:true},error)});
 callback!(reovim_api_indirect_reovim_provider_bool,(ret:Object,default_true:bool,error:*mut Error)->bool,{helpers::reovim_api_api_object_to_bool(&helpers::reovim_api_helpers_host,ret,c"provider %s retval".as_ptr().cast(),default_true,error)});
 callback!(reovim_api_indirect_reovim_parser_list_object,(tv:*mut Value,out:*mut core::ffi::c_void)->(),{out.cast::<Object>().write(converter::reovim_api_vim_to_object(&helpers::reovim_api_helpers_host,tv,core::ptr::null_mut(),false))});
 callback!(reovim_api_indirect_reovim_parser_string_object,(text:*const u8,out:*mut core::ffi::c_void)->(),{out.cast::<Object>().write(Object{kind:4,data:ApiData{string:helpers::reovim_api_cstr_to_string(&helpers::reovim_api_helpers_host,text)}})});
@@ -51,7 +51,7 @@ callback!(reovim_api_indirect_reovim_window_find_for_float,(handle:i32,error:*mu
 callback!(reovim_api_indirect_reovim_window_find_preview_buffer,(handle:i32,error:*mut Error)->*mut core::ffi::c_void,{helpers::reovim_api_find_buffer_by_handle(&helpers::reovim_api_helpers_host,handle,error)});
 callback!(reovim_api_indirect_reovim_mapping_find_buffer,(handle:i32,error:*mut Error)->*mut core::ffi::c_void,{helpers::reovim_api_find_buffer_by_handle(&helpers::reovim_api_helpers_host,handle,error)});
 callback!(reovim_api_indirect_reovim_window_create_preview_buffer,(error:*mut Error)->i32,{vim::reovim_api_vim_create_buf(&crate::api::vim::reovim_api_vim_host,false,true,error)});
-callback!(reovim_api_indirect_reovim_lua_context,()->ScriptContext,{helpers::reovim_api_api_set_sctx(&helpers::reovim_api_helpers_host,helpers::reovim_api_helpers_host.internal_lua)});
+callback!(reovim_api_indirect_reovim_lua_context,()->ScriptContext,{helpers::reovim_api_api_set_sctx(&helpers::reovim_api_helpers_host,crate::api::helpers::helpers_hf::internal_lua())});
 callback!(reovim_api_indirect_reovim_lua_find_scope,(kind:i32,handle:i32,error:*mut Error)->*mut core::ffi::c_void,{match kind{0=>helpers::reovim_api_find_buffer_by_handle(&helpers::reovim_api_helpers_host,handle,error),1=>helpers::reovim_api_find_window_by_handle(&helpers::reovim_api_helpers_host,handle,error),_=>helpers::reovim_api_find_tab_by_handle(&helpers::reovim_api_helpers_host,handle,error)}});
 callback!(reovim_api_indirect_reovim_mapping_dict_to_value,(dict:Dict,result:*mut Value)->(),{let mut object=Object{kind:6,data:ApiData{dict}};converter::reovim_api_object_to_vim_take_luaref(&helpers::reovim_api_helpers_host,&mut object,result,true,core::ptr::null_mut())});
 callback!(reovim_api_indirect_reovim_option_arena_dict,(arena:*mut Arena,size:usize)->Dict,{helpers::reovim_api_arena_dict(&helpers::reovim_api_helpers_host,arena,size)});
@@ -67,7 +67,7 @@ macro_rules! formatted_error {($error:expr,$kind:expr,$format:expr $(,$arg:expr)
  let length=snprintf(core::ptr::null_mut(),0,format $(,$arg)*);
  assert!(length>=0);
  let size=(length as usize+1).min(1024*1024);
- (*error).message=crate::allocation::reovim_xmalloc(size,helpers::reovim_api_helpers_host.allocation).cast();
+ (*error).message=crate::allocation::reovim_xmalloc(size,crate::api::helpers::helpers_hf::allocation()).cast();
  snprintf((*error).message,size,format $(,$arg)*);
  (*error).kind=kind;
 }};}
@@ -95,7 +95,7 @@ callback!(reovim_api_indirect_reovim_option_invalid_option_name,(error:*mut Erro
 callback!(reovim_api_indirect_reovim_ui_invalid_grid,(error:*mut Error,handle:i64)->(),{helpers::reovim_api_api_err_invalid(&helpers::reovim_api_helpers_host,error,c"window handle".as_ptr().cast(),core::ptr::null(),handle,false)});
 callback!(reovim_api_indirect_reovim_ui_client_request_error,(error:*mut Error)->(),{helpers::set_error(&helpers::reovim_api_helpers_host,error,1,b"'redraw' cannot be sent as a request")});
 
-callback!(reovim_api_indirect_reovim_buffer_paste,(text:String,arena:*mut Arena,error:*mut Error)->(),{let _=vim::reovim_api_vim_paste(&crate::api::vim::reovim_api_vim_host,helpers::reovim_api_helpers_host.internal_lua,text,false,-1,arena,error);});
+callback!(reovim_api_indirect_reovim_buffer_paste,(text:String,arena:*mut Arena,error:*mut Error)->(),{let _=vim::reovim_api_vim_paste(&crate::api::vim::reovim_api_vim_host,crate::api::helpers::helpers_hf::internal_lua(),text,false,-1,arena,error);});
 callback!(reovim_api_indirect_reovim_hl_remote_define,(remote:*mut core::ffi::c_void,id:i64,rgb:crate::highlight::HlAttrs,cterm:crate::highlight::HlAttrs,info:Array)->(),{ui::reovim_api_ui_attr_define(&crate::api::ui::reovim_api_ui_host,remote.cast(),id,rgb,cterm,info)});
 callback!(reovim_api_indirect_reovim_message_multiline,(text:*const u8,highlight:i32,check:bool,history:bool,clear:*mut bool)->(),{let borrowed=String{data:text.cast_mut(),size:core::ffi::CStr::from_ptr(text.cast()).to_bytes().len()};crate::message::reovim_msg_multiline(borrowed,highlight,check,history,clear,crate::api::vim::reovim_api_vim_host.messages)});
 callback!(reovim_api_indirect_reovim_message_echo,(chunks:Array,id:*const u8,status:*const u8)->(),{

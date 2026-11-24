@@ -259,15 +259,15 @@ pub(super) unsafe fn nv_zg_zw(h: &NormalHost, cap: *mut Command, mut key: i32) -
         let undo = key == i32::from(b'u');
         if undo {
             let b = &*(*h.input_state).buffers;
-            *b.no_mapping += 1;
-            *b.allow_keys += 1;
+            *crate::input::buffer::buffer_hf::no_mapping() += 1;
+            *crate::input::buffer::buffer_hf::allow_keys() += 1;
             key = crate::input::reader::language(
                 buffer::reovim_plain_vgetc(b),
                 true,
-                &*(*b.reader).mapping,
+                &*crate::input::reader::rh_hf::mapping(),
             );
-            *b.no_mapping -= 1;
-            *b.allow_keys -= 1;
+            *crate::input::buffer::buffer_hf::no_mapping() -= 1;
+            *crate::input::buffer::buffer_hf::allow_keys() -= 1;
             showcmd::add_to_showcmd(h, key);
             if !matches!(u8::try_from(key), Ok(b'g' | b'G' | b'w' | b'W')) {
                 clearopbeep(h, oa.cast());

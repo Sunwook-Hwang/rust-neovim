@@ -139,16 +139,16 @@ unsafe fn highlight(
         if buf.is_null() {
             return 0;
         }
-        if line < 0 || line >= helper().max_line {
+        if line < 0 || line >= crate::api::helpers::helpers_hf::max_line() {
             invalid(e, c"line number", c"out of range".as_ptr().cast(), 0, false);
             return 0;
         }
-        if start < 0 || start > helper().max_column {
+        if start < 0 || start > crate::api::helpers::helpers_hf::max_column() {
             invalid(e, c"column", c"out of range".as_ptr().cast(), 0, false);
             return 0;
         }
-        if end < 0 || end > helper().max_column {
-            end = helper().max_column;
+        if end < 0 || end > crate::api::helpers::helpers_hf::max_column() {
+            end = crate::api::helpers::helpers_hf::max_column();
         }
         let namespace = src2ns(&mut ns);
         if line >= fields::<i32>(buf, crate::api::helpers::BUFFER_LINES) as i64 {
@@ -163,7 +163,7 @@ unsafe fn highlight(
             vim::reovim_api_vim_host.highlights,
         );
         let mut end_line = line as i32;
-        if end == helper().max_column {
+        if end == crate::api::helpers::helpers_hf::max_column() {
             end = 0;
             end_line += 1;
         }
@@ -207,7 +207,7 @@ unsafe fn virtual_text(
         if buf.is_null() {
             return 0;
         }
-        if line < 0 || line >= helper().max_line {
+        if line < 0 || line >= crate::api::helpers::helpers_hf::max_line() {
             fail(e, b"Line number outside range");
             return 0;
         }
@@ -232,8 +232,12 @@ unsafe fn virtual_text(
             (*existing).width = width;
             return source;
         }
-        let vt = allocation::reovim_xcalloc(1, mem::size_of::<VirtText>(), helper().allocation)
-            .cast::<VirtText>();
+        let vt = allocation::reovim_xcalloc(
+            1,
+            mem::size_of::<VirtText>(),
+            crate::api::helpers::helpers_hf::allocation(),
+        )
+        .cast::<VirtText>();
         (*vt).data.text = text;
         (*vt).width = width;
         let decor = decoration::InlineDecoration {
@@ -400,7 +404,7 @@ unsafe fn vars(
                 }
                 fields::<*mut VimDict>(p, crate::value::window::TAB_VARS)
             }
-            _ => (*helper().evaluator).global_dict,
+            _ => (*crate::api::helpers::helpers_hf::evaluator()).global_dict,
         };
         helpers::reovim_api_dict_set_var(
             vim::reovim_api_vim_host.helpers,
@@ -447,8 +451,8 @@ unsafe fn option_info(name: String, a: *mut Arena, e: *mut Error) -> Dict {
                 size: name.size,
             },
             1,
-            *helper().current_buffer,
-            *helper().current_window,
+            *crate::api::helpers::helpers_hf::current_buffer(),
+            *crate::api::helpers::helpers_hf::current_window(),
             a.cast(),
             e,
             options(),
@@ -530,7 +534,7 @@ unsafe fn set_option(
         };
         let context = helpers::reovim_api_api_set_sctx(vim::reovim_api_vim_host.helpers, id);
         options::reovim_set_option_value_for(name.data, idx, value_, flags, scope, to, e, o);
-        *helper().script = context;
+        *crate::api::helpers::helpers_hf::script() = context;
     }
 }
 unsafe fn global_get_option(name: String, e: *mut Error) -> Object {
@@ -671,7 +675,12 @@ unsafe fn noop(_id: u64, _event: String) {}
 unsafe fn resize(v: *mut NativeVec<u8>, n: usize) {
     unsafe {
         (*v).capacity = n;
-        (*v).items = allocation::reovim_xrealloc((*v).items.cast(), n, helper().allocation).cast();
+        (*v).items = allocation::reovim_xrealloc(
+            (*v).items.cast(),
+            n,
+            crate::api::helpers::helpers_hf::allocation(),
+        )
+        .cast();
     }
 }
 unsafe fn push(v: *mut NativeVec<u8>, c: u8) {

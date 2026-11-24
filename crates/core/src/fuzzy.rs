@@ -854,7 +854,7 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
         let c = &*h.completion();
         let mut current = *position;
         let mut looped = false;
-        let whole = *c.mode == 3;
+        let whole = *c.mode() == 3;
         let line_count = || {
             ptr::read_unaligned(
                 buffer
@@ -863,7 +863,7 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
                     .cast::<i32>(),
             )
         };
-        let end = if buffer == *c.current_buffer {
+        let end = if buffer == *c.current_buffer() {
             *start
         } else {
             crate::value::mbyte::Position {
@@ -916,7 +916,7 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
             if direction == 1 {
                 current.line += 1;
                 if current.line > line_count() {
-                    if *c.wrap_scan != 0 {
+                    if *c.wrap_scan() != 0 {
                         current.line = 1;
                         looped = true;
                     } else {
@@ -926,7 +926,7 @@ pub unsafe extern "C" fn reovim_search_for_fuzzy_match(
             } else {
                 current.line -= 1;
                 if current.line < 1 {
-                    if *c.wrap_scan != 0 {
+                    if *c.wrap_scan() != 0 {
                         current.line = line_count();
                         looped = true;
                     } else {

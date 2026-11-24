@@ -218,7 +218,7 @@ unsafe fn push_replaced_line(state: *mut c_void, s: *const u8, len: usize, first
             let p = allocation::reovim_xmemdupz(
                 s.cast(),
                 len,
-                crate::api::helpers::reovim_api_helpers_host.allocation,
+                crate::api::helpers::helpers_hf::allocation(),
             )
             .cast::<u8>();
             let prefix = helpers::bytes(p).len();
@@ -228,10 +228,7 @@ unsafe fn push_replaced_line(state: *mut c_void, s: *const u8, len: usize, first
         };
         lua_pushlstring(state, tmp, len);
         if len > 4096 {
-            allocation::reovim_xfree(
-                tmp.cast(),
-                crate::api::helpers::reovim_api_helpers_host.allocation,
-            );
+            allocation::reovim_xfree(tmp.cast(), crate::api::helpers::helpers_hf::allocation());
         }
     }
 }
@@ -459,7 +456,7 @@ unsafe fn get_text(
             b,
             sr,
             sc,
-            crate::api::helpers::reovim_api_helpers_host.max_column - 1,
+            crate::api::helpers::helpers_hf::max_column() - 1,
             e,
         );
         if (*e).kind != -1 {
@@ -613,7 +610,7 @@ unsafe fn copy_line(arena: *mut Arena, text: String) -> *mut u8 {
             arena,
             text.data.cast(),
             text.size,
-            crate::api::helpers::reovim_api_helpers_host.allocation,
+            crate::api::helpers::helpers_hf::allocation(),
         )
         .cast::<u8>();
         crate::text::reovim_text_memsub(p, 0, b'\n' as _, text.size);
@@ -649,7 +646,7 @@ unsafe fn mutate_after_undo<const COUNT_BYTES: bool>(
         let mut bytes = 0isize;
         for i in 0..replace {
             let n = start + i as i64;
-            if n >= crate::api::helpers::reovim_api_helpers_host.max_line {
+            if n >= crate::api::helpers::helpers_hf::max_line() {
                 invalid(e, b"Index out of bounds");
                 return None;
             }
@@ -672,7 +669,7 @@ unsafe fn mutate_after_undo<const COUNT_BYTES: bool>(
         }
         for i in replace..new_len {
             let n = start + i as i64 - 1;
-            if n >= crate::api::helpers::reovim_api_helpers_host.max_line {
+            if n >= crate::api::helpers::helpers_hf::max_line() {
                 invalid(e, b"Index out of bounds");
                 return None;
             }
@@ -752,7 +749,7 @@ unsafe fn set_lines(
                 arena,
                 n * mem::size_of::<*mut u8>(),
                 true,
-                crate::api::helpers::reovim_api_helpers_host.allocation,
+                crate::api::helpers::helpers_hf::allocation(),
             )
             .cast::<*mut u8>()
         };
@@ -783,7 +780,7 @@ unsafe fn set_lines(
                     start as i32,
                     end as i32 - 1,
                     if end > start {
-                        crate::api::helpers::reovim_api_helpers_host.max_line as i32
+                        crate::api::helpers::helpers_hf::max_line() as i32
                     } else {
                         0
                     },
@@ -927,7 +924,7 @@ unsafe fn set_text(
             arena,
             text.cast(),
             sc as usize,
-            crate::api::helpers::reovim_api_helpers_host.allocation,
+            crate::api::helpers::helpers_hf::allocation(),
         )
         .cast::<u8>();
         let text = memline::reovim_ml_get_buf(
@@ -949,7 +946,7 @@ unsafe fn set_text(
             arena,
             text.add(ec as usize).cast(),
             (elen as i64 - ec) as usize,
-            crate::api::helpers::reovim_api_helpers_host.allocation,
+            crate::api::helpers::helpers_hf::allocation(),
         )
         .cast::<u8>();
         if sr > er || (sr == er && sc > ec) {
@@ -988,7 +985,7 @@ unsafe fn set_text(
         let first = allocation::reovim_arena_allocz(
             arena,
             firstlen,
-            crate::api::helpers::reovim_api_helpers_host.allocation,
+            crate::api::helpers::helpers_hf::allocation(),
         );
         if sc > 0 {
             ptr::copy_nonoverlapping(start, first, sc as usize);
@@ -1010,7 +1007,7 @@ unsafe fn set_text(
             last = allocation::reovim_arena_allocz(
                 arena,
                 last_item.size + tail,
-                crate::api::helpers::reovim_api_helpers_host.allocation,
+                crate::api::helpers::helpers_hf::allocation(),
             );
             if last_item.size > 0 {
                 ptr::copy_nonoverlapping(last_item.data, last, last_item.size);
@@ -1028,7 +1025,7 @@ unsafe fn set_text(
             arena,
             n * mem::size_of::<*mut u8>(),
             true,
-            crate::api::helpers::reovim_api_helpers_host.allocation,
+            crate::api::helpers::helpers_hf::allocation(),
         )
         .cast::<*mut u8>();
         *lines = first;
@@ -1064,7 +1061,7 @@ unsafe fn set_text(
                 b,
                 sr as i32,
                 er as i32 - 1,
-                crate::api::helpers::reovim_api_helpers_host.max_line as i32,
+                crate::api::helpers::helpers_hf::max_line() as i32,
                 extra,
                 true,
                 1i32,

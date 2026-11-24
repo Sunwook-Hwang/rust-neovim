@@ -1,3 +1,4 @@
+#![allow(unused_variables)]
 //! API ownership, keysets, error state and borrowed editor handles.
 pub(crate) const BUFFER_LINES: usize = 8;
 pub(crate) const BUFFER_HANDLE: usize = 0;
@@ -73,41 +74,147 @@ const SID_LUA: i32 = -8;
 const SID_API_CLIENT: i32 = -9;
 
 #[repr(C)]
-pub struct Host {
-    pub allocation: *const AllocationHost,
-    pub values: *const ValueHost,
-    pub evaluator: *const EvaluatorHost,
-    pub decode: *const DecodeHost,
-    pub user: *const UserFunctionHost,
-    pub unpacker: *const unpacker::Host,
-    pub storage: *const crate::storage::memline::Host,
-    pub lua: *const crate::lua::converter::executor::RuntimeHost,
-    pub groups: *const crate::highlight_group::boundary::BoundaryHost,
-    pub exceptions: *const crate::ex_eval::lifecycle::LifecycleHost,
-    pub marks: *const crate::value::marks::MarkHost,
-    pub current_buffer: *mut *mut c_void,
-    pub current_window: *mut *mut c_void,
-    pub current_tab: *mut *mut c_void,
-    pub max_line: i64,
-    pub max_column: i64,
-    pub buffer_handles: *mut Map,
-    pub window_handles: *mut Map,
-    pub tabpage_handles: *mut Map,
-    pub exception: *mut *mut c_void,
-    pub messages: *mut *mut *mut c_void,
-    pub interrupted: *mut bool,
-    pub throwing: *mut bool,
-    pub rethrow: *mut bool,
-    pub emsg: *mut i32,
-    pub force_abort: *mut bool,
-    pub try_level: *mut i32,
-    pub script: *mut ScriptContext,
-    pub internal_vim: u64,
-    pub internal_lua: u64,
-    pub packed: *const u8,
-    pub metadata: *mut Object,
-    pub metadata_memory: *mut *mut c_void,
-    pub scratch: *mut u8,
+pub struct Host(pub u8);
+#[allow(unused)]
+pub(crate) mod helpers_hf {
+    use super::*;
+    #[inline(always)]
+    pub(crate) fn allocation() -> *const AllocationHost {
+        &raw const crate::foundations::memory_retired::reovim_allocation_host
+    }
+    #[inline(always)]
+    pub(crate) fn values() -> *const ValueHost {
+        &raw const crate::value::typval_retired::reovim_value_host
+    }
+    #[inline(always)]
+    pub(crate) fn evaluator() -> *const EvaluatorHost {
+        &raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host
+    }
+    #[inline(always)]
+    pub(crate) fn decode() -> *const DecodeHost {
+        &raw const crate::value::decode::json::retired::reovim_decode_host
+    }
+    #[inline(always)]
+    pub(crate) fn user() -> *const UserFunctionHost {
+        &raw const crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host
+    }
+    #[inline(always)]
+    pub(crate) fn unpacker() -> *const unpacker::Host {
+        &raw const crate::event::unpacker_retired::reovim_unpacker_host
+    }
+    #[inline(always)]
+    pub(crate) fn storage() -> *const crate::storage::memline::Host {
+        (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST)
+            .cast::<crate::storage::memline::Host>()
+    }
+    #[inline(always)]
+    pub(crate) fn lua() -> *const crate::lua::converter::executor::RuntimeHost {
+        &raw const reovim_lua_runtime_host
+    }
+    #[inline(always)]
+    pub(crate) fn groups() -> *const crate::highlight_group::boundary::BoundaryHost {
+        &raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host
+    }
+    #[inline(always)]
+    pub(crate) fn exceptions() -> *const crate::ex_eval::lifecycle::LifecycleHost {
+        &raw const crate::ex_eval::retired::reovim_ex_lifecycle_host
+    }
+    #[inline(always)]
+    pub(crate) fn marks() -> *const crate::value::marks::MarkHost {
+        &raw const crate::value::marks::retired::reovim_mark_host
+    }
+    #[inline(always)]
+    pub(crate) fn current_buffer() -> *mut *mut c_void {
+        (&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>()
+    }
+    #[inline(always)]
+    pub(crate) fn current_window() -> *mut *mut c_void {
+        (&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>()
+    }
+    #[inline(always)]
+    pub(crate) fn current_tab() -> *mut *mut c_void {
+        (&raw mut crate::startup::globals_retired::curtab).cast::<*mut c_void>()
+    }
+    #[inline(always)]
+    pub(crate) fn max_line() -> i64 {
+        i32::MAX as i64
+    }
+    #[inline(always)]
+    pub(crate) fn max_column() -> i64 {
+        i32::MAX as i64
+    }
+    #[inline(always)]
+    pub(crate) fn buffer_handles() -> *mut Map {
+        (&raw mut crate::startup::globals_retired::buffer_handles).cast::<Map>()
+    }
+    #[inline(always)]
+    pub(crate) fn window_handles() -> *mut Map {
+        (&raw mut crate::startup::globals_retired::window_handles).cast::<Map>()
+    }
+    #[inline(always)]
+    pub(crate) fn tabpage_handles() -> *mut Map {
+        (&raw mut crate::startup::globals_retired::tabpage_handles).cast::<Map>()
+    }
+    #[inline(always)]
+    pub(crate) fn exception() -> *mut *mut c_void {
+        (&raw mut crate::startup::globals_retired::current_exception).cast::<*mut c_void>()
+    }
+    #[inline(always)]
+    pub(crate) fn messages() -> *mut *mut *mut c_void {
+        (&raw mut crate::startup::globals_retired::msg_list).cast::<*mut *mut c_void>()
+    }
+    #[inline(always)]
+    pub(crate) fn interrupted() -> *mut bool {
+        (&raw mut crate::startup::globals_retired::got_int).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn throwing() -> *mut bool {
+        (&raw mut crate::startup::globals_retired::did_throw).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn rethrow() -> *mut bool {
+        (&raw mut crate::startup::globals_retired::need_rethrow).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn emsg() -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn force_abort() -> *mut bool {
+        (&raw mut crate::startup::globals_retired::force_abort).cast::<bool>()
+    }
+    #[inline(always)]
+    pub(crate) fn try_level() -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::trylevel).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn script() -> *mut ScriptContext {
+        (&raw mut crate::startup::globals_retired::current_sctx).cast::<ScriptContext>()
+    }
+    #[inline(always)]
+    pub(crate) fn internal_vim() -> u64 {
+        1 << 63
+    }
+    #[inline(always)]
+    pub(crate) fn internal_lua() -> u64 {
+        (1 << 63) + 1
+    }
+    #[inline(always)]
+    pub(crate) fn packed() -> *const u8 {
+        PACKED_API_METADATA.as_ptr()
+    }
+    #[inline(always)]
+    pub(crate) fn metadata() -> *mut Object {
+        &raw mut API_METADATA
+    }
+    #[inline(always)]
+    pub(crate) fn metadata_memory() -> *mut *mut c_void {
+        &raw mut API_METADATA_MEMORY
+    }
+    #[inline(always)]
+    pub(crate) fn scratch() -> *mut u8 {
+        (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>()
+    }
 }
 
 pub(crate) fn nil() -> Object {
@@ -169,7 +276,8 @@ pub(crate) unsafe fn set_error(h: &Host, err: *mut Error, kind: i32, message: &[
         }
         let n = message.len().min(1024 * 1024 - 1);
         (*err).message =
-            allocation::reovim_xmemdupz(message.as_ptr().cast(), n, h.allocation).cast();
+            allocation::reovim_xmemdupz(message.as_ptr().cast(), n, helpers_hf::allocation())
+                .cast();
         (*err).kind = kind;
     }
 }
@@ -316,9 +424,15 @@ unsafe fn check_strings(
                 label.extend_from_slice(b"' item");
                 const { assert!(IOSIZE > 0) };
                 let n = label.len().min(IOSIZE - 1);
-                ptr::copy_nonoverlapping(label.as_ptr(), h.scratch, n);
-                *h.scratch.add(n) = 0;
-                expected(h, err, h.scratch, typename(4), typename(item.kind));
+                ptr::copy_nonoverlapping(label.as_ptr(), helpers_hf::scratch(), n);
+                *helpers_hf::scratch().add(n) = 0;
+                expected(
+                    h,
+                    err,
+                    helpers_hf::scratch(),
+                    typename(4),
+                    typename(item.kind),
+                );
                 return false;
             }
             let s = item.data.string;
@@ -352,7 +466,7 @@ pub(crate) unsafe fn arena_array(h: &Host, arena: *mut Arena, n: usize) -> Array
                 arena,
                 n * mem::size_of::<Object>(),
                 true,
-                h.allocation,
+                helpers_hf::allocation(),
             )
             .cast(),
         }
@@ -367,7 +481,7 @@ pub(crate) unsafe fn arena_dict(h: &Host, arena: *mut Arena, n: usize) -> Dict {
                 arena,
                 n * mem::size_of::<Pair>(),
                 true,
-                h.allocation,
+                helpers_hf::allocation(),
             )
             .cast(),
         }
@@ -378,7 +492,7 @@ pub(crate) unsafe fn arena_string(h: &Host, arena: *mut Arena, s: String) -> Str
         if s.size == 0 {
             String {
                 data: if arena.is_null() {
-                    allocation::reovim_xstrdup(c"".as_ptr().cast(), h.allocation)
+                    allocation::reovim_xstrdup(c"".as_ptr().cast(), helpers_hf::allocation())
                 } else {
                     c"".as_ptr().cast_mut().cast()
                 },
@@ -386,8 +500,13 @@ pub(crate) unsafe fn arena_string(h: &Host, arena: *mut Arena, s: String) -> Str
             }
         } else {
             String {
-                data: allocation::reovim_arena_memdupz(arena, s.data.cast(), s.size, h.allocation)
-                    .cast(),
+                data: allocation::reovim_arena_memdupz(
+                    arena,
+                    s.data.cast(),
+                    s.size,
+                    helpers_hf::allocation(),
+                )
+                .cast(),
                 size: s.size,
             }
         }
@@ -399,8 +518,13 @@ pub(crate) unsafe fn copy_string(h: &Host, s: String, arena: *mut Arena) -> Stri
             empty_string()
         } else {
             String {
-                data: allocation::reovim_arena_memdupz(arena, s.data.cast(), s.size, h.allocation)
-                    .cast(),
+                data: allocation::reovim_arena_memdupz(
+                    arena,
+                    s.data.cast(),
+                    s.size,
+                    helpers_hf::allocation(),
+                )
+                .cast(),
                 size: s.size,
             }
         }
@@ -409,7 +533,7 @@ pub(crate) unsafe fn copy_string(h: &Host, s: String, arena: *mut Arena) -> Stri
 unsafe fn cbuf(h: &Host, p: *const u8, n: usize) -> String {
     unsafe {
         String {
-            data: allocation::reovim_xmemdupz(p.cast(), n, h.allocation).cast(),
+            data: allocation::reovim_xmemdupz(p.cast(), n, helpers_hf::allocation()).cast(),
             size: n,
         }
     }
@@ -444,7 +568,7 @@ pub(crate) unsafe fn borrowed(p: *const u8) -> String {
     }
 }
 unsafe fn string_cstr(h: &Host, s: String) -> *mut u8 {
-    unsafe { allocation::reovim_xstrndup(s.data, s.size, h.allocation) }
+    unsafe { allocation::reovim_xstrndup(s.data, s.size, helpers_hf::allocation()) }
 }
 unsafe fn cstrn(h: &Host, p: *const u8, n: usize) -> String {
     unsafe { cbuf(h, p, bounded(p, n).len()) }
@@ -477,7 +601,7 @@ unsafe fn take_builder(h: &Host, arena: *mut Arena, b: *mut Builder) -> Array {
             ptr::copy_nonoverlapping((*b).array.items, result.items, result.size);
         }
         if (*b).array.items != ptr::addr_of_mut!((*b).initial).cast() {
-            allocation::reovim_xfree((*b).array.items.cast(), h.allocation);
+            allocation::reovim_xfree((*b).array.items.cast(), helpers_hf::allocation());
         }
         result
     }
@@ -578,12 +702,14 @@ unsafe fn text(
     err: *mut Error,
 ) -> String {
     unsafe {
-        if lnum >= h.max_line {
+        if lnum >= helpers_hf::max_line() {
             set_error(h, err, 1, b"Invalid 'line index': out of range");
             return empty_string();
         }
-        let p = crate::storage::memline::reovim_ml_get_buf(buf, lnum as i32, h.storage);
-        let n = crate::storage::memline::reovim_ml_get_length(buf, lnum as i32, h.storage) as i64;
+        let p = crate::storage::memline::reovim_ml_get_buf(buf, lnum as i32, helpers_hf::storage());
+        let n =
+            crate::storage::memline::reovim_ml_get_length(buf, lnum as i32, helpers_hf::storage())
+                as i64;
         if start < 0 {
             start = n + start + 1;
         }
@@ -610,10 +736,13 @@ unsafe fn text(
 pub(crate) unsafe fn free_object(h: &Host, o: Object) {
     unsafe {
         match o.kind {
-            4 => allocation::reovim_xfree(o.data.string.data.cast(), h.allocation),
+            4 => allocation::reovim_xfree(o.data.string.data.cast(), helpers_hf::allocation()),
             5 => free_array(h, o.data.array),
             6 => free_dict(h, o.data.dict),
-            7 => crate::lua::converter::executor::reovim_lua_free_ref(o.data.lua_ref, h.lua),
+            7 => crate::lua::converter::executor::reovim_lua_free_ref(
+                o.data.lua_ref,
+                helpers_hf::lua(),
+            ),
             0..=3 | 8..=10 => {}
             _ => std::process::abort(),
         }
@@ -624,23 +753,23 @@ unsafe fn free_array(h: &Host, a: Array) {
         for i in 0..a.size {
             free_object(h, *a.items.add(i));
         }
-        allocation::reovim_xfree(a.items.cast(), h.allocation);
+        allocation::reovim_xfree(a.items.cast(), helpers_hf::allocation());
     }
 }
 unsafe fn free_dict(h: &Host, d: Dict) {
     unsafe {
         for i in 0..d.size {
             let p = *d.items.add(i);
-            allocation::reovim_xfree(p.key.data.cast(), h.allocation);
+            allocation::reovim_xfree(p.key.data.cast(), helpers_hf::allocation());
             free_object(h, p.value);
         }
-        allocation::reovim_xfree(d.items.cast(), h.allocation);
+        allocation::reovim_xfree(d.items.cast(), helpers_hf::allocation());
     }
 }
 unsafe fn clear_error(h: &Host, e: *mut Error) {
     unsafe {
         if (*e).kind != -1 {
-            allocation::reovim_xfree((*e).message.cast(), h.allocation);
+            allocation::reovim_xfree((*e).message.cast(), helpers_hf::allocation());
             (*e).message = ptr::null_mut();
             (*e).kind = -1;
         }
@@ -672,7 +801,7 @@ pub(crate) unsafe fn copy_object(h: &Host, o: Object, arena: *mut Arena) -> Obje
                 data: ApiData {
                     lua_ref: crate::lua::converter::executor::reovim_lua_copy_ref(
                         o.data.lua_ref,
-                        h.lua,
+                        helpers_hf::lua(),
                     ),
                 },
             },
@@ -712,7 +841,10 @@ unsafe fn copy_dict(h: &Host, d: Dict, arena: *mut Arena) -> Dict {
 unsafe fn luarefs_object(h: &Host, o: Object) {
     unsafe {
         match o.kind {
-            7 => crate::lua::converter::executor::reovim_lua_free_ref(o.data.lua_ref, h.lua),
+            7 => crate::lua::converter::executor::reovim_lua_free_ref(
+                o.data.lua_ref,
+                helpers_hf::lua(),
+            ),
             5 => luarefs_array(h, o.data.array),
             6 => luarefs_dict(h, o.data.dict),
             _ => {}
@@ -763,7 +895,7 @@ unsafe fn hl_id(h: &Host, o: Object, what: *const u8, err: *mut Error) -> i32 {
                     crate::highlight_group::reovim_syn_check_group(
                         s.data,
                         s.size,
-                        (*h.groups).groups,
+                        (*helpers_hf::groups()).groups,
                     )
                 }
             }
@@ -772,7 +904,7 @@ unsafe fn hl_id(h: &Host, o: Object, what: *const u8, err: *mut Error) -> i32 {
                 if id >= 1
                     && id
                         <= crate::highlight_group::boundary::reovim_group_highlight_num_groups(
-                            h.groups,
+                            helpers_hf::groups(),
                         )
                 {
                     id
@@ -979,7 +1111,7 @@ unsafe fn luarefs_key(h: &Host, v: *mut c_void, table: *const Key) {
                 0 => luarefs_object(h, p.cast::<Object>().read()),
                 7 => crate::lua::converter::executor::reovim_lua_free_ref(
                     p.cast::<i32>().read(),
-                    h.lua,
+                    helpers_hf::lua(),
                 ),
                 6 => luarefs_dict(h, p.cast::<Dict>().read()),
                 _ => {}
@@ -992,52 +1124,54 @@ unsafe fn try_enter(h: &Host, s: *mut TryState) {
         ptr::write(
             s,
             TryState {
-                exception: *h.exception,
+                exception: *helpers_hf::exception(),
                 private_messages: ptr::null_mut(),
-                messages: *h.messages,
-                interrupted: i32::from(*h.interrupted),
-                throwing: *h.throwing,
-                rethrow: i32::from(*h.rethrow),
-                emsg: *h.emsg,
+                messages: *helpers_hf::messages(),
+                interrupted: i32::from(*helpers_hf::interrupted()),
+                throwing: *helpers_hf::throwing(),
+                rethrow: i32::from(*helpers_hf::rethrow()),
+                emsg: *helpers_hf::emsg(),
             },
         );
-        *h.messages = ptr::addr_of_mut!((*s).private_messages);
-        *h.exception = ptr::null_mut();
-        *h.interrupted = false;
-        *h.throwing = false;
-        *h.rethrow = false;
-        *h.emsg = 0;
-        *h.try_level += 1;
+        *helpers_hf::messages() = ptr::addr_of_mut!((*s).private_messages);
+        *helpers_hf::exception() = ptr::null_mut();
+        *helpers_hf::interrupted() = false;
+        *helpers_hf::throwing() = false;
+        *helpers_hf::rethrow() = false;
+        *helpers_hf::emsg() = 0;
+        *helpers_hf::try_level() += 1;
     }
 }
 unsafe fn try_leave(h: &Host, s: *const TryState, err: *mut Error) {
     unsafe {
-        assert!(*h.try_level > 0);
-        *h.try_level -= 1;
-        *h.emsg = 0;
-        *h.force_abort = false;
-        if *h.interrupted {
-            if *h.throwing {
-                crate::ex_eval::lifecycle::reovim_discard_current_exception(h.exceptions);
+        assert!(*helpers_hf::try_level() > 0);
+        *helpers_hf::try_level() -= 1;
+        *helpers_hf::emsg() = 0;
+        *helpers_hf::force_abort() = false;
+        if *helpers_hf::interrupted() {
+            if *helpers_hf::throwing() {
+                crate::ex_eval::lifecycle::reovim_discard_current_exception(
+                    helpers_hf::exceptions(),
+                );
             }
             set_error(h, err, 0, b"Keyboard interrupt");
-            *h.interrupted = false;
-        } else if !(*h.messages).is_null() && !(*(*h.messages)).is_null() {
+            *helpers_hf::interrupted() = false;
+        } else if !(*helpers_hf::messages()).is_null() && !(*(*helpers_hf::messages())).is_null() {
             let mut release = false;
             let p = crate::ex_eval::lifecycle::reovim_get_exception_string(
-                *(*h.messages),
+                *(*helpers_hf::messages()),
                 1,
                 ptr::null(),
                 &mut release,
-                h.exceptions,
+                helpers_hf::exceptions(),
             );
             set_error(h, err, 0, bytes(p));
-            crate::ex_eval::reovim_free_global_msglist((*h.exceptions).primitive());
+            crate::ex_eval::reovim_free_global_msglist((*helpers_hf::exceptions()).primitive());
             if release {
-                allocation::reovim_xfree(p.cast(), h.allocation);
+                allocation::reovim_xfree(p.cast(), helpers_hf::allocation());
             }
-        } else if *h.throwing || *h.rethrow {
-            let exception = *h.exception;
+        } else if *helpers_hf::throwing() || *helpers_hf::rethrow() {
+            let exception = *helpers_hf::exception();
             let name = exception
                 .byte_add(EXCEPT_THROW_NAME)
                 .cast::<*const u8>()
@@ -1055,31 +1189,43 @@ unsafe fn try_leave(h: &Host, s: *const TryState, err: *mut Error) {
             }
             out.extend_from_slice(bytes(value));
             set_error(h, err, 0, &out);
-            crate::ex_eval::lifecycle::reovim_discard_current_exception(h.exceptions);
+            crate::ex_eval::lifecycle::reovim_discard_current_exception(helpers_hf::exceptions());
         }
-        *h.messages = (*s).messages;
-        *h.exception = (*s).exception;
-        *h.interrupted = (*s).interrupted != 0;
-        *h.throwing = (*s).throwing;
-        *h.rethrow = (*s).rethrow != 0;
-        *h.emsg = (*s).emsg;
+        *helpers_hf::messages() = (*s).messages;
+        *helpers_hf::exception() = (*s).exception;
+        *helpers_hf::interrupted() = (*s).interrupted != 0;
+        *helpers_hf::throwing() = (*s).throwing;
+        *helpers_hf::rethrow() = (*s).rethrow != 0;
+        *helpers_hf::emsg() = (*s).emsg;
     }
 }
 impl Host {
     pub(crate) unsafe fn find_buffer(&self, handle: i32) -> *mut c_void {
-        unsafe { maps::pmap_get_int(self.buffer_handles, handle) }
+        unsafe { maps::pmap_get_int(helpers_hf::buffer_handles(), handle) }
     }
     pub(crate) unsafe fn find_window(&self, handle: i32) -> *mut c_void {
-        unsafe { maps::pmap_get_int(self.window_handles, handle) }
+        unsafe { maps::pmap_get_int(helpers_hf::window_handles(), handle) }
     }
 }
 
 unsafe fn handle(h: &Host, id: i32, kind: i32, err: *mut Error) -> *mut c_void {
     unsafe {
         let (current, handles, name) = match kind {
-            0 => (h.current_buffer, h.buffer_handles, c"buffer id"),
-            1 => (h.current_window, h.window_handles, c"window id"),
-            _ => (h.current_tab, h.tabpage_handles, c"tabpage id"),
+            0 => (
+                helpers_hf::current_buffer(),
+                helpers_hf::buffer_handles(),
+                c"buffer id",
+            ),
+            1 => (
+                helpers_hf::current_window(),
+                helpers_hf::window_handles(),
+                c"window id",
+            ),
+            _ => (
+                helpers_hf::current_tab(),
+                helpers_hf::tabpage_handles(),
+                c"tabpage id",
+            ),
         };
         if id == 0 {
             return *current;
@@ -1099,7 +1245,7 @@ unsafe fn dict_get(
     err: *mut Error,
 ) -> Object {
     unsafe {
-        let item = value::reovim_tv_dict_find(h.values, d, key.data, key.size as isize);
+        let item = value::reovim_tv_dict_find(helpers_hf::values(), d, key.data, key.size as isize);
         if item.is_null() {
             let mut out = b"Key not found: ".to_vec();
             out.extend_from_slice(bytes(key.data));
@@ -1117,7 +1263,7 @@ unsafe fn writable(
     err: *mut Error,
 ) -> *mut DictItem {
     unsafe {
-        let item = value::reovim_tv_dict_find(h.values, d, key.data, key.size as isize);
+        let item = value::reovim_tv_dict_find(helpers_hf::values(), d, key.data, key.size as isize);
         let mut prefix = None;
         if !item.is_null() {
             let flags = (*item).flags;
@@ -1168,7 +1314,7 @@ unsafe fn dict_set(
                 set_error(h, err, 1, &out);
             } else {
                 if watched {
-                    ((*h.values).notify)(
+                    ((*helpers_hf::values()).notify)(
                         d,
                         key.data,
                         ptr::null_mut(),
@@ -1183,7 +1329,7 @@ unsafe fn dict_set(
                         false,
                     );
                 }
-                value::reovim_tv_dict_item_remove(h.values, d, item);
+                value::reovim_tv_dict_item_remove(helpers_hf::values(), d, item);
             }
         } else {
             let mut o = o;
@@ -1199,8 +1345,9 @@ unsafe fn dict_set(
                 data: Payload { number: 0 },
             };
             if item.is_null() {
-                item = value::reovim_tv_dict_item_alloc_len(h.values, key.data, key.size);
-                value::reovim_tv_dict_add(h.values, d, item);
+                item =
+                    value::reovim_tv_dict_item_alloc_len(helpers_hf::values(), key.data, key.size);
+                value::reovim_tv_dict_add(helpers_hf::values(), d, item);
             } else {
                 if retval {
                     ret = super::converter::vim_to_object(
@@ -1211,9 +1358,9 @@ unsafe fn dict_set(
                     );
                 }
                 let mut type_error = false;
-                if d == (*h.evaluator).vim_dict
+                if d == (*helpers_hf::evaluator()).vim_dict
                     && !evaluator::reovim_before_set_vvar(
-                        h.evaluator,
+                        helpers_hf::evaluator(),
                         key.data,
                         item,
                         &mut tv,
@@ -1222,7 +1369,7 @@ unsafe fn dict_set(
                         &mut type_error,
                     )
                 {
-                    ((*h.values).clear)(&mut tv);
+                    ((*helpers_hf::values()).clear)(&mut tv);
                     if type_error {
                         let mut out = b"Setting v:".to_vec();
                         out.extend_from_slice(bytes(key.data));
@@ -1232,23 +1379,27 @@ unsafe fn dict_set(
                     return ret;
                 }
                 if watched {
-                    value::reovim_tv_copy(h.values, ptr::addr_of!((*item).value), &mut old);
+                    value::reovim_tv_copy(
+                        helpers_hf::values(),
+                        ptr::addr_of!((*item).value),
+                        &mut old,
+                    );
                 }
-                ((*h.values).clear)(ptr::addr_of_mut!((*item).value));
+                ((*helpers_hf::values()).clear)(ptr::addr_of_mut!((*item).value));
             }
-            value::reovim_tv_copy(h.values, &tv, ptr::addr_of_mut!((*item).value));
+            value::reovim_tv_copy(helpers_hf::values(), &tv, ptr::addr_of_mut!((*item).value));
             if watched {
-                ((*h.values).notify)(d, key.data, &mut tv, &mut old);
-                ((*h.values).clear)(&mut old);
+                ((*helpers_hf::values()).notify)(d, key.data, &mut tv, &mut old);
+                ((*helpers_hf::values()).clear)(&mut old);
             }
-            ((*h.values).clear)(&mut tv);
+            ((*helpers_hf::values()).clear)(&mut tv);
         }
         ret
     }
 }
 unsafe fn metadata(h: &Host) -> Object {
     unsafe {
-        if (*h.metadata).kind == 0 {
+        if (*helpers_hf::metadata()).kind == 0 {
             let mut arena = Arena {
                 block: ptr::null_mut(),
                 position: 0,
@@ -1258,27 +1409,28 @@ unsafe fn metadata(h: &Host) -> Object {
                 kind: -1,
                 message: ptr::null_mut(),
             };
-            *h.metadata = unpacker::reovim_unpack(
-                h.packed,
+            *helpers_hf::metadata() = unpacker::reovim_unpack(
+                helpers_hf::packed(),
                 PACKED_API_METADATA.len(),
                 &mut arena,
                 &mut err,
-                h.unpacker,
+                helpers_hf::unpacker(),
             );
-            if err.kind != -1 || (*h.metadata).kind != 6 {
+            if err.kind != -1 || (*helpers_hf::metadata()).kind != 6 {
                 std::process::abort();
             }
-            *h.metadata_memory = allocation::reovim_arena_finish(&mut arena, h.allocation).cast();
+            *helpers_hf::metadata_memory() =
+                allocation::reovim_arena_finish(&mut arena, helpers_hf::allocation()).cast();
         }
-        *h.metadata
+        *helpers_hf::metadata()
     }
 }
 unsafe fn free_message(h: &Host, m: &mut Message) {
     unsafe {
         for i in 0..m.size {
-            allocation::reovim_xfree((*m.items.add(i)).text.data.cast(), h.allocation);
+            allocation::reovim_xfree((*m.items.add(i)).text.data.cast(), helpers_hf::allocation());
         }
-        allocation::reovim_xfree(m.items.cast(), h.allocation);
+        allocation::reovim_xfree(m.items.cast(), helpers_hf::allocation());
         m.size = 0;
         m.capacity = 0;
         m.items = ptr::null_mut();
@@ -1332,7 +1484,7 @@ unsafe fn parse_message(h: &Host, chunks: Array, is_err: bool, err: *mut Error) 
                 out.items = allocation::reovim_xrealloc(
                     out.items.cast(),
                     out.capacity * mem::size_of::<Chunk>(),
-                    h.allocation,
+                    helpers_hf::allocation(),
                 )
                 .cast();
             }
@@ -1352,13 +1504,13 @@ unsafe fn mark(
 ) -> bool {
     unsafe {
         if buf.is_null() {
-            buf = *h.current_buffer;
+            buf = *helpers_hf::current_buffer();
         }
         let deleting = line == 0;
         if deleting {
             col = 0;
         } else {
-            if col > h.max_column {
+            if col > helpers_hf::max_column() {
                 invalid(
                     h,
                     err,
@@ -1393,7 +1545,7 @@ unsafe fn mark(
             &mut position,
             buf.byte_add(B_HANDLE).cast::<i32>().read(),
             ptr::null_mut(),
-            h.marks,
+            helpers_hf::marks(),
         ) != 0;
         if !ok {
             let mut out = if deleting {
@@ -1412,14 +1564,14 @@ unsafe fn stl(h: &Host, win: *mut c_void, bar: bool, id: i32) -> *const u8 {
         if win.is_null() {
             c"TabLineFill".as_ptr().cast()
         } else if bar {
-            if win == *h.current_window {
+            if win == *helpers_hf::current_window() {
                 c"WinBar".as_ptr().cast()
             } else {
                 c"WinBarNC".as_ptr().cast()
             }
         } else if id > 0 {
-            crate::highlight_group::boundary::reovim_group_syn_id2name(id, h.groups)
-        } else if win == *h.current_window {
+            crate::highlight_group::boundary::reovim_group_syn_id2name(id, helpers_hf::groups())
+        } else if win == *helpers_hf::current_window() {
             c"StatusLine".as_ptr().cast()
         } else {
             c"StatusLineNC".as_ptr().cast()
@@ -1428,16 +1580,16 @@ unsafe fn stl(h: &Host, win: *mut c_void, bar: bool, id: i32) -> *const u8 {
 }
 unsafe fn sctx(h: &Host, id: u64) -> ScriptContext {
     unsafe {
-        let old = *h.script;
-        if id != h.internal_vim {
-            (*h.script).line = 0;
-            if id == h.internal_lua {
-                if !script_is_lua((*h.script).id) {
-                    (*h.script).id = SID_LUA;
+        let old = *helpers_hf::script();
+        if id != helpers_hf::internal_vim() {
+            (*helpers_hf::script()).line = 0;
+            if id == helpers_hf::internal_lua() {
+                if !script_is_lua((*helpers_hf::script()).id) {
+                    (*helpers_hf::script()).id = SID_LUA;
                 }
             } else {
-                (*h.script).id = SID_API_CLIENT;
-                (*h.script).channel = id;
+                (*helpers_hf::script()).id = SID_API_CLIENT;
+                (*helpers_hf::script()).channel = id;
             }
         }
         old
@@ -1455,7 +1607,7 @@ unsafe fn set_formatted_error(
         let n = vsnprintf(ptr::null_mut(), 0, fmt, args.clone());
         assert!(n >= 0);
         let size = (n as usize + 1).min(1024 * 1024);
-        (*err).message = allocation::reovim_xmalloc(size, h.allocation).cast();
+        (*err).message = allocation::reovim_xmalloc(size, helpers_hf::allocation()).cast();
         vsnprintf((*err).message, size, fmt, args);
         (*err).kind = kind;
     }
@@ -1576,7 +1728,7 @@ handles!(reovim_api_find_tab_by_handle, 2);
 /// String owns a canonical Native heap allocation or NULL.
 pub unsafe extern "C" fn reovim_api_api_free_string(h: *const Host, s: String) {
     unsafe {
-        allocation::reovim_xfree(s.data.cast(), (*h).allocation);
+        allocation::reovim_xfree(s.data.cast(), helpers_hf::allocation());
     }
 }
 
@@ -1644,49 +1796,9 @@ static mut API_METADATA_MEMORY: *mut c_void = ptr::null_mut();
 unsafe extern "C" {
     fn vsnprintf(out: *mut u8, size: usize, format: *const u8, args: VaList<'_>) -> i32;
 }
-unsafe impl Sync for Host {}
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
-pub static reovim_api_helpers_host: Host = Host {
-    allocation: &raw const crate::foundations::memory_retired::reovim_allocation_host,
-    values: &raw const crate::value::typval_retired::reovim_value_host,
-    evaluator: &raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host,
-    decode: &raw const crate::value::decode::json::retired::reovim_decode_host,
-    user:
-        &raw const crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host,
-    unpacker: &raw const crate::event::unpacker_retired::reovim_unpacker_host,
-    storage: (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST).cast(),
-    lua: &raw const reovim_lua_runtime_host,
-    groups: &raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host,
-    exceptions: &raw const crate::ex_eval::retired::reovim_ex_lifecycle_host,
-    marks: &raw const crate::value::marks::retired::reovim_mark_host,
-    current_buffer: (&raw mut crate::startup::globals_retired::curbuf).cast(),
-    current_window: (&raw mut crate::startup::globals_retired::curwin).cast(),
-    current_tab: (&raw mut crate::startup::globals_retired::curtab).cast(),
-    // offsetof(buf_T, b_ml.ml_line_count), offsetof(buf_T, handle)
-    // MAXLNUM, MAXCOL
-    max_line: i32::MAX as i64,
-    max_column: i32::MAX as i64,
-    buffer_handles: (&raw mut crate::startup::globals_retired::buffer_handles).cast(),
-    window_handles: (&raw mut crate::startup::globals_retired::window_handles).cast(),
-    tabpage_handles: (&raw mut crate::startup::globals_retired::tabpage_handles).cast(),
-    exception: (&raw mut crate::startup::globals_retired::current_exception).cast(),
-    messages: (&raw mut crate::startup::globals_retired::msg_list).cast(),
-    interrupted: (&raw mut crate::startup::globals_retired::got_int).cast(),
-    throwing: (&raw mut crate::startup::globals_retired::did_throw).cast(),
-    rethrow: (&raw mut crate::startup::globals_retired::need_rethrow).cast(),
-    emsg: (&raw mut crate::startup::globals_retired::did_emsg).cast(),
-    force_abort: (&raw mut crate::startup::globals_retired::force_abort).cast(),
-    try_level: (&raw mut crate::startup::globals_retired::trylevel).cast(),
-    script: (&raw mut crate::startup::globals_retired::current_sctx).cast(),
-    // VIML_INTERNAL_CALL (INTERNAL_CALL_MASK), LUA_INTERNAL_CALL
-    internal_vim: 1 << 63,
-    internal_lua: (1 << 63) + 1,
-    packed: PACKED_API_METADATA.as_ptr(),
-    metadata: &raw mut API_METADATA,
-    metadata_memory: &raw mut API_METADATA_MEMORY,
-    scratch: (&raw mut crate::startup::globals_retired::IObuff).cast(),
-};
+pub static reovim_api_helpers_host: Host = Host(0);
 macro_rules! entry{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Retains Neovim's `api/private/helpers.c` C entry point contract.
@@ -1772,7 +1884,7 @@ pub unsafe extern "C" fn entry_ga_take_string(g: *mut GArray) -> String {
 /// Retains Neovim's `api_free_string` C entry point contract.
 #[unsafe(export_name = "api_free_string")]
 pub unsafe extern "C" fn entry_api_free_string(s: String) {
-    unsafe { allocation::reovim_xfree(s.data.cast(), reovim_api_helpers_host.allocation) }
+    unsafe { allocation::reovim_xfree(s.data.cast(), helpers_hf::allocation()) }
 }
 /// # Safety
 /// Retains Neovim's `api_typename` C entry point contract.

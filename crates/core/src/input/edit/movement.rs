@@ -62,7 +62,7 @@ pub(crate) unsafe fn beep(flags: u32) {
 }
 
 unsafe fn window() -> *mut u8 {
-    unsafe { *(*crate::input::edit::retired::reovim_edit_host.buffers).current_window as *mut u8 }
+    unsafe { *crate::input::buffer::buffer_hf::current_window() as *mut u8 }
 }
 unsafe fn wraps(byte: u8) -> bool {
     unsafe {
@@ -109,7 +109,10 @@ movement!(reovim_ins_left, (), _h, {
     {
         arrow::reovim_start_arrow_with_change(&mut saved, end_change, a);
         if !end_change {
-            super::super::buffer::reovim_AppendCharToRedobuff(LEFT_KEY, e.buffers);
+            super::super::buffer::reovim_AppendCharToRedobuff(
+                LEFT_KEY,
+                crate::input::edit::edit_hf::buffers(),
+            );
         }
         if *(&raw const crate::input::edit::retired::revins_scol).cast::<i32>() != -1
             && (*cursor(e)).col
@@ -146,7 +149,7 @@ movement!(reovim_ins_s_left, (), _h, {
         if !end_change {
             super::super::buffer::reovim_AppendCharToRedobuff(
                 crate::input::edit::lifecycle::SELECTION_KEYS[6],
-                e.buffers,
+                crate::input::edit::edit_hf::buffers(),
             );
         }
         back_word(1, false, false);
@@ -166,7 +169,10 @@ movement!(reovim_ins_right, (), _h, {
     {
         arrow::reovim_start_arrow_with_change(cursor(e), end_change, a);
         if !end_change {
-            super::super::buffer::reovim_AppendCharToRedobuff(RIGHT_KEY, e.buffers);
+            super::super::buffer::reovim_AppendCharToRedobuff(
+                RIGHT_KEY,
+                crate::input::edit::edit_hf::buffers(),
+            );
         }
         *window().add(SET_WANT_OFFSET).cast::<bool>() = true;
         if super::lifecycle::virtual_active(window().cast()) {
@@ -176,7 +182,7 @@ movement!(reovim_ins_right, (), _h, {
         } else {
             (*cursor(e)).col += crate::grapheme::reovim_utfc_ptr2len(
                 super::lifecycle::cursor_text(),
-                (*e.mbyte).compose,
+                (*crate::input::edit::edit_hf::mbyte()).compose,
             );
         }
         *(&raw mut crate::input::edit::retired::revins_legal).cast::<i32>() += 1;
@@ -213,7 +219,7 @@ movement!(reovim_ins_s_right, (), _h, {
         if !end_change {
             super::super::buffer::reovim_AppendCharToRedobuff(
                 crate::input::edit::lifecycle::SELECTION_KEYS[7],
-                e.buffers,
+                crate::input::edit::edit_hf::buffers(),
             );
         }
         forward_word(1, false, false);
@@ -258,7 +264,7 @@ unsafe fn vertical(start_column: bool, up: bool) {
                 redraw(window().cast(), REDRAW_VALID);
             }
             arrow::reovim_start_arrow(&mut saved, a);
-            *e.cindent = true;
+            *crate::input::edit::edit_hf::cindent() = true;
         } else {
             beep(BEEP_FLAGS);
         }
@@ -273,7 +279,7 @@ unsafe fn page(up: bool) {
         super::ui::reovim_undisplay_dollar(
             (&raw const crate::input::edit::retired::reovim_insert_ui_host),
         );
-        if *(*e.buffers).modifiers & 4 != 0 {
+        if *crate::input::buffer::buffer_hf::modifiers() & 4 != 0 {
             if !(*(*(&raw const crate::startup::globals_retired::first_tabpage)
                 .cast::<*mut core::ffi::c_void>())
             .cast::<u8>()
@@ -289,7 +295,7 @@ unsafe fn page(up: bool) {
         let mut saved = *cursor(e);
         if scroll_page(if up { -1 } else { 1 }, 1, false) == 1 {
             arrow::reovim_start_arrow(&mut saved, a);
-            *e.cindent = true;
+            *crate::input::edit::edit_hf::cindent() = true;
         } else {
             beep(BEEP_FLAGS);
         }

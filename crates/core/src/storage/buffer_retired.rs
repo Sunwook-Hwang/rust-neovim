@@ -59,7 +59,7 @@ pub unsafe extern "C" fn reovim_buffer_register(buffer: *mut c_void, number: i32
     unsafe {
         let empty: *mut c_void = ptr::null_mut();
         let slot = crate::maps::reovim_map_put_ref(
-            crate::api::helpers::reovim_api_helpers_host.buffer_handles,
+            crate::api::helpers::helpers_hf::buffer_handles(),
             (&raw const number).cast(),
             size_of::<i32>(),
             0, // REOVIM_KIND_int

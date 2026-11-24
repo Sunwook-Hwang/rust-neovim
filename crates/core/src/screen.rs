@@ -418,21 +418,21 @@ unsafe fn conceal_cursor(h: &ScreenHost, window: *mut c_void) -> bool {
         if *chars == 0 {
             return false;
         }
-        let mode = if crate::input::state::reovim_get_real_state(
-            crate::input::digraph::retired::reovim_input_buffer_host.state,
-        ) & 2
-            != 0
-        {
-            b'v'
-        } else if *h.state & 0x10 != 0 {
-            b'i'
-        } else if *h.state & 1 != 0 {
-            b'n'
-        } else if *h.state & 8 != 0 {
-            b'c'
-        } else {
-            return false;
-        };
+        let mode =
+            if crate::input::state::reovim_get_real_state(crate::input::buffer::buffer_hf::state())
+                & 2
+                != 0
+            {
+                b'v'
+            } else if *h.state & 0x10 != 0 {
+                b'i'
+            } else if *h.state & 1 != 0 {
+                b'n'
+            } else if *h.state & 8 != 0 {
+                b'c'
+            } else {
+                return false;
+            };
         core::ffi::CStr::from_ptr(chars.cast())
             .to_bytes()
             .contains(&mode)
@@ -902,7 +902,7 @@ unsafe fn recording_mode(h: &ScreenHost, highlight: i32) {
             return;
         }
         crate::message::reovim_msg_puts_hl(
-            ((*(*h.messages).prompt_input).translate)(c"recording".as_ptr().cast()),
+            (crate::input::prompt::prompt_hf::translate)(c"recording".as_ptr().cast()),
             highlight,
             false,
             h.messages,
@@ -936,13 +936,13 @@ screen_export!(reovim_start_search_hl, () -> (), h, {
 screen_export!(reovim_recording_mode, (highlight: i32) -> (), h, { recording_mode(h, highlight); });
 screen_export!(reovim_clearmode, () -> (), h, { clear_mode(h); });
 screen_export!(reovim_skip_showmode, () -> bool, h, {
-    if *GLOBAL_BUSY != 0 || *MESSAGE_SILENT != 0 || !reovim_redrawing(h.lazyredraw,h.do_redraw,h) || (crate::input::buffer::reovim_char_avail((*(*h.messages).prompt_input).buffers) && !*KEY_TYPED) {
+    if *GLOBAL_BUSY != 0 || *MESSAGE_SILENT != 0 || !reovim_redrawing(h.lazyredraw,h.do_redraw,h) || (crate::input::buffer::reovim_char_avail(crate::input::prompt::prompt_hf::buffers()) && !*KEY_TYPED) {
         *REDRAW_MODE = true; return true;
     }
     false
 });
 screen_export!(reovim_unshowmode, (force: bool) -> (), h, {
-    if !reovim_redrawing(h.lazyredraw,h.do_redraw,h) || (!force && crate::input::buffer::reovim_char_avail((*(*h.messages).prompt_input).buffers) && !*KEY_TYPED) { *h.redraw_cmdline = true; }
+    if !reovim_redrawing(h.lazyredraw,h.do_redraw,h) || (!force && crate::input::buffer::reovim_char_avail(crate::input::prompt::prompt_hf::buffers()) && !*KEY_TYPED) { *h.redraw_cmdline = true; }
     else { clear_mode(h); }
 });
 screen_export!(reovim_setcursor_mayforce, (win: *mut c_void, force: bool) -> (), h, {
@@ -1273,7 +1273,7 @@ pub struct CursorPosition {
 }
 screen_export!(reovim_show_cursor_info_later, (force: bool) -> (), h, {
     let w = &*h.windows;
-    let state = crate::input::state::reovim_get_real_state(crate::input::digraph::retired::reovim_input_buffer_host.state);
+    let state = crate::input::state::reovim_get_real_state(crate::input::buffer::buffer_hf::state());
     let win = *w.current_win;
     let position = load::<CursorPosition>(win, w.win_cursor);
     let empty = (*h.state & 0x10) == 0 && *crate::storage::memline::reovim_ml_get_buf(load(win, crate::value::window::WIN_BUFFER), position.line, (*(*h.status).storage_buffer()).memline()) == 0;
@@ -1316,7 +1316,7 @@ screen_export!(reovim_show_cursor_info_later, (force: bool) -> (), h, {
 unsafe fn translated_mode_text(h: &ScreenHost, text: &core::ffi::CStr) {
     unsafe {
         crate::message::reovim_msg_puts_hl(
-            ((*(*h.messages).prompt_input).translate)(text.as_ptr().cast()),
+            (crate::input::prompt::prompt_hf::translate)(text.as_ptr().cast()),
             MODE_HIGHLIGHT,
             false,
             h.messages,
@@ -3074,7 +3074,9 @@ pub unsafe extern "C" fn reovim_redrawing(
         let h = &*host;
         *h.redrawing_disabled == 0
             && !(*lazy != 0
-                && crate::input::buffer::reovim_char_avail((*(*h.messages).prompt_input).buffers)
+                && crate::input::buffer::reovim_char_avail(
+                    crate::input::prompt::prompt_hf::buffers(),
+                )
                 && !*KEY_TYPED
                 && !*redraw)
     }

@@ -12,7 +12,6 @@ use super::{
     EditHost, arrow, controller, dispatch, escape, lifecycle, machine, motion, movement, redraw,
     text, ui,
 };
-use crate::startup::globals_retired as globals;
 use crate::{decoration::ApiString, host_tables, value::mbyte::Position};
 use core::{ffi::c_void, ptr};
 
@@ -21,27 +20,28 @@ pub(crate) static mut compl_busy: bool = false;
 pub(crate) static mut Insstart_textlen: i32 = 0;
 pub(crate) static mut Insstart_blank_vcol: i32 = 0;
 pub(crate) static mut update_Insstart_orig: bool = true;
-static mut last_insert: ApiString = ApiString {
+pub(super) static mut last_insert: ApiString = ApiString {
     data: ptr::null_mut(),
     size: 0,
 };
-static mut last_insert_skip: i32 = 0;
+pub(super) static mut last_insert_skip: i32 = 0;
 pub(crate) static mut new_insert_skip: i32 = 0;
 pub(crate) static mut did_restart_edit: i32 = 0;
-static mut can_cindent: bool = false;
+pub(super) static mut can_cindent: bool = false;
 pub(crate) static mut revins_on: bool = false;
 pub(crate) static mut revins_chars: i32 = 0;
 pub(crate) static mut revins_legal: i32 = 0;
 pub(crate) static mut revins_scol: i32 = 0;
-static mut ins_need_undo: bool = false;
+pub(super) static mut ins_need_undo: bool = false;
 /// `TriState dont_sync_undo = kFalse`.
 pub(crate) static mut dont_sync_undo: i32 = 0;
 pub(crate) static mut o_lnum: i32 = 0;
-static mut replace_stack: crate::storage::updates::Vector<u8> = crate::storage::updates::Vector {
-    size: 0,
-    capacity: 0,
-    items: ptr::null_mut(),
-};
+pub(super) static mut replace_stack: crate::storage::updates::Vector<u8> =
+    crate::storage::updates::Vector {
+        size: 0,
+        capacity: 0,
+        items: ptr::null_mut(),
+    };
 pub(crate) static mut pc_status: i32 = 0;
 pub(crate) static mut pc_schar: u32 = 0;
 pub(crate) static mut pc_attr: i32 = 0;
@@ -124,7 +124,7 @@ fn message_core() -> *const crate::message::Host {
 
 // Globals another host already exposes; the collapsed host fields above read these.
 pub(super) unsafe fn arrow_used() -> *mut bool {
-    unsafe { (*host_tables::input_buffer()).arrow_used.cast_mut() }
+    crate::input::buffer::buffer_hf::arrow_used().cast_mut()
 }
 pub(super) unsafe fn no_abbr() -> *const bool {
     unsafe { (*host_tables::option()).cmdline_no_abbreviation }
@@ -139,19 +139,19 @@ pub(super) unsafe fn p_sol() -> *const i32 {
     unsafe { (*host_tables::window()).start_of_line }
 }
 pub(super) unsafe fn did_cursorhold() -> *mut bool {
-    unsafe { (*host_tables::os_input()).hold_triggered }
+    crate::input::os::os_hf::hold_triggered()
 }
 pub(super) unsafe fn test_disable_char_avail() -> *const bool {
-    unsafe { (*host_tables::input_buffer()).disable_available }
+    crate::input::buffer::buffer_hf::disable_available()
 }
 pub(super) unsafe fn reg_recording() -> *const i32 {
-    unsafe { (*host_tables::input_buffer()).recording_register }
+    crate::input::buffer::buffer_hf::recording_register()
 }
 pub(super) unsafe fn p_ch() -> *const i64 {
     unsafe { (*host_tables::window()).command_height }
 }
 pub(super) unsafe fn mapping_reader() -> *const crate::input::reader::MappingReaderHost {
-    unsafe { (*(*host_tables::input_buffer()).reader).mapping }
+    crate::input::reader::rh_hf::mapping()
 }
 pub(super) unsafe fn force_restart_edit() -> *mut bool {
     crate::command::ex_docmd_retired::reovim_normal_command_host.force_restart
@@ -175,24 +175,8 @@ pub(super) unsafe fn p_sta() -> *const i32 {
     unsafe { (*host_tables::normal_mode()).smarttab }
 }
 
-// SAFETY: the tables are immutable; their pointers name process-lifetime objects.
-unsafe impl Sync for EditHost {}
-
 #[unsafe(no_mangle)]
-pub static reovim_edit_host: EditHost = EditHost {
-    buffers: (&raw const crate::input::buffer::retired::reovim_input_buffer_host).cast(),
-    mbyte: (&raw const crate::value::mbyte::retired::reovim_mbyte_host).cast(),
-    byte_lengths: ptr::null(), // utf8len_tab, read through crate::utf8::lead_length
-    allocation: (&raw const crate::foundations::memory_retired::reovim_allocation_host).cast(),
-    stack: (&raw mut replace_stack).cast(),
-    offset: (&raw const globals::replace_offset).cast(),
-    last: (&raw mut last_insert).cast(),
-    skip: (&raw mut last_insert_skip).cast(),
-    cindent: (&raw mut can_cindent).cast(),
-    need_undo: (&raw const ins_need_undo).cast(),
-    changes: (&raw const crate::storage::change::retired::reovim_storage_change_host).cast(),
-    keycodes: [128, 254, 88],
-};
+pub static reovim_edit_host: EditHost = 0;
 #[unsafe(no_mangle)]
 pub static reovim_insert_arrow_host: arrow::ArrowHost = 0;
 #[unsafe(no_mangle)]

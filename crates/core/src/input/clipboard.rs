@@ -38,10 +38,13 @@ const MOTION_CHAR: i32 = 0;
 const MOTION_LINE: i32 = 1;
 const MOTION_BLOCK: i32 = 2;
 
-unsafe extern "C" {
-    fn redirecting() -> i32;
-    #[allow(clashing_extern_declarations)]
-    fn msg(s: *const u8, hl_id: i32) -> bool;
+#[inline]
+unsafe fn redirecting() -> i32 {
+    unsafe { crate::message::reovim_redirecting(crate::ui::retired::message_core_host()) }
+}
+#[inline]
+unsafe fn msg(s: *const u8, hl_id: i32) -> bool {
+    unsafe { crate::message::reovim_msg(s, hl_id, crate::ui::retired::message_core_host()) }
 }
 
 unsafe fn clipboard_available() -> bool {
@@ -150,8 +153,8 @@ pub(crate) unsafe fn reovim_clipboard_get(
     quiet: bool,
 ) -> bool {
     unsafe {
-        let r = &reovim_register_host;
-        let v = r.values;
+        let _r = &reovim_register_host;
+        let v = register::reg_hf::values();
         let reg = reovim_clipboard_adjust(&mut name, quiet, false);
         if reg.is_null() {
             return false;
@@ -221,7 +224,7 @@ pub(crate) unsafe fn reovim_clipboard_get(
                 };
                 let len = CStr::from_ptr(text.cast()).to_bytes().len();
                 *(*reg).lines.add(index) = ApiString {
-                    data: (*r.input).save_string(text, len),
+                    data: (*register::reg_hf::input()).save_string(text, len),
                     size: len,
                 };
                 index += 1;
@@ -229,7 +232,8 @@ pub(crate) unsafe fn reovim_clipboard_get(
             }
             if (*reg).count > 0 && (*(*reg).lines.add((*reg).count - 1)).size == 0 {
                 if (*reg).motion != MOTION_CHAR {
-                    (*r.input).free((*(*reg).lines.add((*reg).count - 1)).data.cast());
+                    (*register::reg_hf::input())
+                        .free((*(*reg).lines.add((*reg).count - 1)).data.cast());
                     (*reg).count -= 1;
                     if (*reg).motion == MOTION_UNKNOWN {
                         (*reg).motion = MOTION_LINE;
@@ -244,9 +248,9 @@ pub(crate) unsafe fn reovim_clipboard_get(
         if !success {
             if !(*reg).lines.is_null() {
                 for index in 0..(*reg).count {
-                    (*r.input).free((*(*reg).lines.add(index)).data.cast());
+                    (*register::reg_hf::input()).free((*(*reg).lines.add(index)).data.cast());
                 }
-                (*r.input).free((*reg).lines.cast());
+                (*register::reg_hf::input()).free((*reg).lines.cast());
             }
             (*reg).lines = ptr::null_mut();
             (*reg).count = 0;
@@ -267,7 +271,7 @@ pub(crate) unsafe fn reovim_clipboard_set(mut name: i32, reg: *mut YankRegister)
         if reovim_clipboard_adjust(&mut name, false, true).is_null() {
             return;
         }
-        let v = reovim_register_host.values;
+        let v = register::reg_hf::values();
         let lines = value::reovim_tv_list_alloc(
             v,
             (*reg).count as isize + isize::from((*reg).motion != MOTION_CHAR),

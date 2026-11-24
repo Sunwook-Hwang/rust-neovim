@@ -5,8 +5,8 @@ unsafe fn show_secure_command(command: *const u8) {
     unsafe {
         let m = (*(*(&raw const crate::input::mapping::retired::reovim_mapping_host)
             .cast::<crate::input::mapping::MappingHost>())
-        .input)
-            .messages;
+        .input())
+        .messages;
         crate::message::reovim_msg_outtrans(command, 0, false, m);
         crate::message::reovim_msg_putchar(b'\n' as i32, m);
     }
@@ -30,14 +30,14 @@ pub unsafe extern "C" fn reovim_mapping_add(
             rhs,
             CStr::from_ptr(rhs.cast()).to_bytes().len(),
             -2,
-            *h.compatibility,
+            *h.compatibility(),
             &mut args,
             h,
         );
         args.buffer = buffer;
-        reovim_buf_do_map(2, &mut args, mode, false, *h.current_buffer, h);
-        (*h.input).free(args.rhs.cast());
-        (*h.input).free(args.original_rhs.cast());
+        reovim_buf_do_map(2, &mut args, mode, false, *h.current_buffer(), h);
+        (*h.input()).free(args.rhs.cast());
+        (*h.input()).free(args.original_rhs.cast());
     }
 }
 /// # Safety
@@ -53,11 +53,11 @@ pub unsafe extern "C" fn reovim_mapping_clear(
         let h = &*host;
         let local = CStr::from_ptr(argument.cast()).to_bytes() == b"<buffer>";
         if !local && *argument != 0 {
-            (crate::value::typval_retired::reovim_value_message)(h.invalid_argument);
+            (crate::value::typval_retired::reovim_value_message)(h.invalid_argument());
             return;
         }
         let mode = reovim_get_map_mode(&mut command, force, h);
-        reovim_map_clear_mode(*h.current_buffer, mode, local, abbreviation != 0, h);
+        reovim_map_clear_mode(*h.current_buffer(), mode, local, abbreviation != 0, h);
     }
 }
 /// # Safety
@@ -77,7 +77,7 @@ pub unsafe extern "C" fn reovim_mapping_ex(command: *mut c_void, kind: i32, _hos
                 .cast::<*mut u8>();
             let argument = *command
                 .cast::<u8>()
-                .add((*h.input).ex_argument)
+                .add((*h.input()).ex_argument)
                 .cast::<*mut u8>();
             let force = if kind == 1 {
                 1

@@ -860,7 +860,7 @@ function!(invoke_all_defer,reovim_user_invoke_all_defer,(h)->(),{
 });
 
 pub(crate) unsafe fn invoke_all_defer_native() {
-    unsafe { reovim_user_invoke_all_defer(crate::api::helpers::reovim_api_helpers_host.user) }
+    unsafe { reovim_user_invoke_all_defer(crate::api::helpers::helpers_hf::user()) }
 }
 function!(call_user_func_check,reovim_user_call_user_func_check,(h,fp:*mut Function,count:i32,args:*mut Value,result:*mut Value,execution:*mut FuncExec,selfdict:*mut Dict)->i32,{
     unsafe {

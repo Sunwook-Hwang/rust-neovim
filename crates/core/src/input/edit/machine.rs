@@ -60,7 +60,7 @@ pub unsafe extern "C" fn reovim_insert_execute(
         let l = &crate::input::edit::retired::reovim_insert_lifecycle_host;
         let a = &crate::input::edit::retired::reovim_insert_arrow_host;
         let e = &crate::input::edit::retired::reovim_edit_host;
-        let b = &*e.buffers;
+        let b = &*crate::input::edit::edit_hf::buffers();
         let completion = (&raw const crate::input::complete::retired::reovim_complete_host)
             .cast::<crate::input::complete::CompleteHost>();
         if *(&raw const crate::startup::globals_retired::stop_insert_mode).cast::<bool>() {
@@ -112,10 +112,15 @@ pub unsafe extern "C" fn reovim_insert_execute(
                                 crate::utf8::reovim_utf_ptr2char(p),
                                 completion,
                             );
-                            p = p.add(crate::grapheme::reovim_utfc_ptr2len(p, (*e.mbyte).compose)
-                                as usize);
+                            p = p.add(crate::grapheme::reovim_utfc_ptr2len(
+                                p,
+                                (*crate::input::edit::edit_hf::mbyte()).compose,
+                            ) as usize);
                         }
-                        crate::allocation::reovim_xfree(text.cast(), e.allocation);
+                        crate::allocation::reovim_xfree(
+                            text.cast(),
+                            crate::input::edit::edit_hf::allocation(),
+                        );
                     } else {
                         complete::reovim_ins_compl_addleader((*s).character, completion);
                     }
@@ -154,11 +159,11 @@ pub unsafe extern "C" fn reovim_insert_execute(
                 false,
                 (&raw const crate::input::edit::retired::reovim_insert_redraw_host),
             );
-            *b.no_mapping += 1;
-            *b.allow_keys += 1;
+            *crate::input::buffer::buffer_hf::no_mapping() += 1;
+            *crate::input::buffer::buffer_hf::allow_keys() += 1;
             (*s).character = buffer::reovim_plain_vgetc(b);
-            *b.no_mapping -= 1;
-            *b.allow_keys -= 1;
+            *crate::input::buffer::buffer_hf::no_mapping() -= 1;
+            *crate::input::buffer::buffer_hf::allow_keys() -= 1;
             if !matches!((*s).character, 14 | 7 | 15) {
                 buffer::reovim_vungetc((*s).character, b);
                 (*s).character = 28;
@@ -201,14 +206,14 @@ pub unsafe extern "C" fn reovim_insert_execute(
                 crate::input::edit::controller::expression_indent();
                 return 1;
             }
-            if *e.cindent
+            if *crate::input::edit::edit_hf::cindent()
                 && crate::input::edit::controller::indent_key((*s).character, 42, (*s).line_white)
                 && super::arrow::reovim_stop_arrow(a) == 1
             {
                 crate::input::edit::controller::expression_indent();
             }
         }
-        if *(*b.current_window)
+        if *(*crate::input::buffer::buffer_hf::current_window())
             .cast::<u8>()
             .add(crate::input::edit::ui::RIGHTLEFT)
             .cast::<i32>()
@@ -259,7 +264,7 @@ pub unsafe extern "C" fn reovim_insert_check(
             .cast::<crate::input::edit::text::InsertTextHost>();
         let c = &crate::input::edit::retired::reovim_insert_controller_host;
         let e = &crate::input::edit::retired::reovim_edit_host;
-        let b = &*e.buffers;
+        let b = &*crate::input::edit::edit_hf::buffers();
         if *(&raw mut crate::input::edit::retired::revins_legal).cast::<i32>() == 0 {
             *(&raw const crate::input::edit::retired::revins_scol)
                 .cast::<i32>()
@@ -298,7 +303,7 @@ pub unsafe extern "C" fn reovim_insert_check(
             return 0;
         }
         if !*super::retired::arrow_used() {
-            *(*b.current_window)
+            *(*crate::input::buffer::buffer_hf::current_window())
                 .cast::<u8>()
                 .add(crate::input::edit::movement::SET_WANT_OFFSET)
                 .cast::<bool>() = true;
@@ -329,34 +334,34 @@ pub unsafe extern "C" fn reovim_insert_check(
             (*s).pending_command = 0;
         }
         if *super::buffer(e).add(MODIFIED_OFFSET).cast::<bool>()
-            && *(*b.current_window)
+            && *(*crate::input::buffer::buffer_hf::current_window())
                 .cast::<u8>()
                 .add(WRAP_OFFSET)
                 .cast::<i32>()
                 != 0
-            && *(*b.current_window)
+            && *(*crate::input::buffer::buffer_hf::current_window())
                 .cast::<u8>()
                 .add(SMOOTH_OFFSET)
                 .cast::<i32>()
                 == 0
             && !(*s).did_backspace
-            && *(*b.current_window)
+            && *(*crate::input::buffer::buffer_hf::current_window())
                 .cast::<u8>()
                 .add(crate::input::edit::movement::TOP_LINE_OFFSET)
                 .cast::<i32>()
                 == (*s).old_top_line
-            && *(*b.current_window)
+            && *(*crate::input::buffer::buffer_hf::current_window())
                 .cast::<u8>()
                 .add(crate::input::edit::movement::TOP_FILL_OFFSET)
                 .cast::<i32>()
                 == (*s).old_top_fill
             && (*s).count <= 1
         {
-            (*s).minimum_column = *(*b.current_window)
+            (*s).minimum_column = *(*crate::input::buffer::buffer_hf::current_window())
                 .cast::<u8>()
                 .add(crate::input::edit::ui::COLUMN)
                 .cast::<i32>();
-            validate_column(*b.current_window);
+            validate_column(*crate::input::buffer::buffer_hf::current_window());
             let indent = &*((&raw const crate::value::indent::retired::reovim_indent_edit_host)
                 .cast::<crate::value::indent::IndentEditHost>());
             let column = super::ui::reovim_get_nolist_virtcol(
@@ -374,63 +379,66 @@ pub unsafe extern "C" fn reovim_insert_check(
                 false,
                 indent.tabstops,
             );
-            if *(*b.current_window)
+            if *(*crate::input::buffer::buffer_hf::current_window())
                 .cast::<u8>()
                 .add(crate::input::edit::ui::COLUMN)
                 .cast::<i32>()
                 < (*s).minimum_column - tab
                 && i64::from(
-                    *(*b.current_window)
+                    *(*crate::input::buffer::buffer_hf::current_window())
                         .cast::<u8>()
                         .add(crate::input::edit::ui::ROW)
                         .cast::<i32>(),
                 ) == i64::from(
-                    *(*b.current_window)
+                    *(*crate::input::buffer::buffer_hf::current_window())
                         .cast::<u8>()
                         .add(HEIGHT_OFFSET)
                         .cast::<i32>()
                         - 1,
                 ) - crate::options::reovim_get_scrolloff_value(
-                    *b.current_window,
+                    *crate::input::buffer::buffer_hf::current_window(),
                     (*((&raw const crate::storage::change::retired::reovim_storage_change_host)
                         .cast::<crate::storage::change::ChangeHost>()))
                     .options(),
                 )
                 && ((*super::cursor(e)).line
-                    != *(*b.current_window)
+                    != *(*crate::input::buffer::buffer_hf::current_window())
                         .cast::<u8>()
                         .add(crate::input::edit::movement::TOP_LINE_OFFSET)
                         .cast::<i32>()
-                    || *(*b.current_window)
+                    || *(*crate::input::buffer::buffer_hf::current_window())
                         .cast::<u8>()
                         .add(crate::input::edit::movement::TOP_FILL_OFFSET)
                         .cast::<i32>()
                         > 0)
             {
-                if *(*b.current_window)
+                if *(*crate::input::buffer::buffer_hf::current_window())
                     .cast::<u8>()
                     .add(crate::input::edit::movement::TOP_FILL_OFFSET)
                     .cast::<i32>()
                     > 0
                 {
-                    *(*b.current_window)
+                    *(*crate::input::buffer::buffer_hf::current_window())
                         .cast::<u8>()
                         .add(crate::input::edit::movement::TOP_FILL_OFFSET)
                         .cast::<i32>() -= 1;
                 } else if super::motion::fold(
-                    *b.current_window,
-                    *(*b.current_window)
+                    *crate::input::buffer::buffer_hf::current_window(),
+                    *(*crate::input::buffer::buffer_hf::current_window())
                         .cast::<u8>()
                         .add(crate::input::edit::movement::TOP_LINE_OFFSET)
                         .cast::<i32>(),
                     core::ptr::null_mut(),
                     core::ptr::addr_of_mut!((*s).old_top_line),
                 ) {
-                    set_top(*b.current_window, (*s).old_top_line + 1);
+                    set_top(
+                        *crate::input::buffer::buffer_hf::current_window(),
+                        (*s).old_top_line + 1,
+                    );
                 } else {
                     set_top(
-                        *b.current_window,
-                        *(*b.current_window)
+                        *crate::input::buffer::buffer_hf::current_window(),
+                        *(*crate::input::buffer::buffer_hf::current_window())
                             .cast::<u8>()
                             .add(crate::input::edit::movement::TOP_LINE_OFFSET)
                             .cast::<i32>()
@@ -440,17 +448,19 @@ pub unsafe extern "C" fn reovim_insert_check(
             }
         }
         if (*s).count <= 1 {
-            crate::input::edit::ui::update_top(*b.current_window);
+            crate::input::edit::ui::update_top(*crate::input::buffer::buffer_hf::current_window());
         }
         (*s).did_backspace = false;
         if (*s).count <= 1 {
-            crate::input::edit::ui::validate_cursor(*b.current_window);
+            crate::input::edit::ui::validate_cursor(
+                *crate::input::buffer::buffer_hf::current_window(),
+            );
         }
         super::redraw::reovim_ins_redraw(
             true,
             (&raw const crate::input::edit::retired::reovim_insert_redraw_host),
         );
-        if *(*b.current_window)
+        if *(*crate::input::buffer::buffer_hf::current_window())
             .cast::<u8>()
             .add(SCROLLBIND_OFFSET)
             .cast::<i32>()
@@ -458,7 +468,7 @@ pub unsafe extern "C" fn reovim_insert_check(
         {
             scrollbind(true);
         }
-        if *(*b.current_window)
+        if *(*crate::input::buffer::buffer_hf::current_window())
             .cast::<u8>()
             .add(CURSORBIND_OFFSET)
             .cast::<i32>()
@@ -469,11 +479,11 @@ pub unsafe extern "C" fn reovim_insert_check(
         if (*s).count <= 1 {
             crate::input::edit::redraw::cursor_want();
         }
-        (*s).old_top_line = *(*b.current_window)
+        (*s).old_top_line = *(*crate::input::buffer::buffer_hf::current_window())
             .cast::<u8>()
             .add(crate::input::edit::movement::TOP_LINE_OFFSET)
             .cast::<i32>();
-        (*s).old_top_fill = *(*b.current_window)
+        (*s).old_top_fill = *(*crate::input::buffer::buffer_hf::current_window())
             .cast::<u8>()
             .add(crate::input::edit::movement::TOP_FILL_OFFSET)
             .cast::<i32>();
@@ -533,8 +543,7 @@ unsafe fn expression_locked() -> bool {
 #[inline]
 unsafe fn error(which: i32) {
     unsafe {
-        let e = &crate::input::edit::retired::reovim_edit_host;
-        (*e.buffers).error(
+        (*crate::input::edit::edit_hf::buffers()).error(
             ([
                 (&raw const crate::startup::globals_retired::e_sandbox).cast::<u8>(),
                 (&raw const crate::startup::globals_retired::e_textlock).cast::<u8>(),

@@ -288,7 +288,7 @@ unsafe fn suggest_intern(su: *mut SugInfo, interactive: bool) {
         // using a command, not for spellsuggest().
         input_os::reovim_os_breakcheck(&raw const reovim_os_input_host);
         if interactive && *got_int_ptr() {
-            input_buffer::reovim_plain_vgetc(reovim_os_input_host.buffers);
+            input_buffer::reovim_plain_vgetc(crate::input::os::os_hf::buffers());
             *got_int_ptr() = false;
         }
 

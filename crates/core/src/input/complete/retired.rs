@@ -246,19 +246,30 @@ static mut reovim_completion_next_state: NextState = NextState {
 };
 static mut reovim_completion_next_state_cleared: bool = false;
 
-// SAFETY: host table is immutable and its pointers name process-lifetime objects.
-unsafe impl Sync for CompleteHost {}
-
 #[unsafe(no_mangle)]
-pub static reovim_complete_host: CompleteHost = CompleteHost {
-    mode: (&raw mut ctrl_x_mode).cast_const(),
-    current_buffer: (&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
-    ignore_case: (&raw const crate::startup::globals_retired::p_ic).cast::<i32>(),
-    buffers: &raw const reovim_input_buffer_host,
-    wrap_scan: (&raw mut crate::startup::globals_retired::p_ws).cast::<i32>(),
-};
+pub static reovim_complete_host: CompleteHost = CompleteHost(0);
 
 impl CompleteHost {
+    #[inline(always)]
+    pub(crate) fn mode(&self) -> *const i32 {
+        (&raw mut ctrl_x_mode).cast_const()
+    }
+    #[inline(always)]
+    pub(crate) fn current_buffer(&self) -> *const *mut c_void {
+        (&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>()
+    }
+    #[inline(always)]
+    pub(crate) fn ignore_case(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::p_ic).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn buffers(&self) -> *const crate::input::buffer::BufferHost {
+        &raw const reovim_input_buffer_host
+    }
+    #[inline(always)]
+    pub(crate) fn wrap_scan(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::p_ws).cast::<i32>()
+    }
     #[inline(always)]
     pub(crate) fn input(&self) -> *const InputHost {
         &raw const reovim_input_host

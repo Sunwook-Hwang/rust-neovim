@@ -5,7 +5,7 @@ unsafe fn read_composing(h: &NormalHost, s: *mut NormalState) {
     unsafe {
         let m = &*h.messages;
         let b = &*(*h.input_state).buffers;
-        *b.no_mapping -= 1;
+        *crate::input::buffer::buffer_hf::no_mapping() -= 1;
         let mut state = 0;
         let mut previous = (*s).ca.next;
         loop {
@@ -46,7 +46,7 @@ unsafe fn read_composing(h: &NormalHost, s: *mut NormalState) {
             previous = (*s).c;
         }
         (*s).ca.composing[(*s).ca.composing_length as usize] = 0;
-        *b.no_mapping += 1;
+        *crate::input::buffer::buffer_hf::no_mapping() += 1;
         *h.no_undo_sync += 1;
         buffer::reovim_gotchars_ignore(b);
         *h.no_undo_sync -= 1;
@@ -56,10 +56,10 @@ unsafe fn read_composing(h: &NormalHost, s: *mut NormalState) {
 unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
     unsafe {
         let b = &*(*h.input_state).buffers;
-        let reader = &*b.reader;
+        let _reader = &*crate::input::buffer::buffer_hf::reader();
         let m = &*h.messages;
-        *b.no_mapping += 1;
-        *b.allow_keys += 1;
+        *crate::input::buffer::buffer_hf::no_mapping() += 1;
+        *crate::input::buffer::buffer_hf::allow_keys() += 1;
         *h.did_cursorhold = true;
         let g = (*s).ca.character == i32::from(b'g');
         let mut replace = (*s).ca.character == i32::from(b'r');
@@ -69,7 +69,7 @@ unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
             (*s).ca.next = crate::input::reader::language(
                 buffer::reovim_plain_vgetc(b),
                 true,
-                &*reader.mapping,
+                &*crate::input::reader::rh_hf::mapping(),
             );
             (*s).need_flushbuf |= showcmd::add_to_showcmd(h, (*s).ca.next);
             if matches!(u8::try_from((*s).ca.next), Ok(b'r' | b'\'' | b'`' | 28)) {
@@ -88,14 +88,14 @@ unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
             }
             let mapped = lang && load::<i64>(*h.current_buf, 7840_usize) == 1;
             if mapped {
-                *b.no_mapping -= 1;
-                *b.allow_keys -= 1;
+                *crate::input::buffer::buffer_hf::no_mapping() -= 1;
+                *crate::input::buffer::buffer_hf::allow_keys() -= 1;
                 *h.state = if replace { 0x120 } else { 0x20 };
             }
             *key = buffer::reovim_plain_vgetc(b);
             if mapped {
-                *b.no_mapping += 1;
-                *b.allow_keys += 1;
+                *crate::input::buffer::buffer_hf::no_mapping() += 1;
+                *crate::input::buffer::buffer_hf::allow_keys() += 1;
             }
             *h.state = 0x1001;
             (*s).need_flushbuf |= showcmd::add_to_showcmd(h, *key);
@@ -114,7 +114,11 @@ unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
                         }
                     }
                 }
-                *key = crate::input::reader::language(*key, !lang, &*reader.mapping);
+                *key = crate::input::reader::language(
+                    *key,
+                    !lang,
+                    &*crate::input::reader::rh_hf::mapping(),
+                );
             }
             if g && (*s).ca.next == 28 && matches!((*s).ca.extra, 7 | 14) {
                 (*s).ca.character = 28;
@@ -124,10 +128,10 @@ unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
                 (*(*s).ca.operator).operation =
                     crate::value::operators::reovim_get_op_type(*key, 0, h.ops);
             } else if *key == 28 {
-                let mut wait = if *reader.terminal_timeout_length >= 0 {
-                    *reader.terminal_timeout_length
+                let mut wait = if *crate::input::reader::rh_hf::terminal_timeout_length() >= 0 {
+                    *crate::input::reader::rh_hf::terminal_timeout_length()
                 } else {
-                    *reader.timeout_length
+                    *crate::input::reader::rh_hf::timeout_length()
                 } as i32;
                 loop {
                     (*s).c = buffer::reovim_vpeekc(b);
@@ -156,8 +160,8 @@ unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
                 read_composing(h, s);
             }
         }
-        *b.no_mapping -= 1;
-        *b.allow_keys -= 1;
+        *crate::input::buffer::buffer_hf::no_mapping() -= 1;
+        *crate::input::buffer::buffer_hf::allow_keys() -= 1;
     }
 }
 export!(reovim_normal_get_additional_char,normal_get_additional_char,(s:*mut NormalState)->());
@@ -262,7 +266,7 @@ export!(reovim_normal_finish_command,normal_finish_command,(s:*mut NormalState)-
 unsafe fn dispatch_command(h: &NormalHost, s: *mut NormalState) -> bool {
     unsafe {
         let m = &*h.messages;
-        let b = &*(*h.input_state).buffers;
+        let _b = &*(*h.input_state).buffers;
         let oa = (&raw mut (*s).oa).cast();
         if (*s).idx < 0 {
             clearopbeep(h, oa);
@@ -277,8 +281,8 @@ unsafe fn dispatch_command(h: &NormalHost, s: *mut NormalState) -> bool {
             return false;
         }
         if load::<i32>(*h.current_win, crate::screen::WIN_RIGHTLEFT) != 0
-            && *b.key_typed
-            && *b.key_stuffed == 0
+            && *crate::input::buffer::buffer_hf::key_typed()
+            && *crate::input::buffer::buffer_hf::key_stuffed() == 0
             && (*h.commands.add((*s).idx as usize)).flags & 0x80 != 0
         {
             normal_invert_horizontal(h, s);
@@ -333,7 +337,7 @@ pub(super) unsafe fn normal_execute(h: &NormalHost, state: *mut VimState, key: i
         (*s).c = crate::input::reader::language(
             key,
             crate::input::state::reovim_get_real_state(h.input_state) != 0x40,
-            &*(*b.reader).mapping,
+            &*crate::input::reader::rh_hf::mapping(),
         );
         if *h.restart_edit == 0 {
             (*s).old_mapped_len = 0;
@@ -352,12 +356,12 @@ pub(super) unsafe fn normal_execute(h: &NormalHost, state: *mut VimState, key: i
                 || (*s).c == h.keypad_enter as i32)
         {
             let len = buffer::reovim_ins_char_typebuf(
-                *b.original_character,
-                *b.original_modifiers,
+                *crate::input::buffer::buffer_hf::original_character(),
+                *crate::input::buffer::buffer_hf::original_modifiers(),
                 true,
                 b,
             );
-            if *b.key_typed {
+            if *crate::input::buffer::buffer_hf::key_typed() {
                 buffer::reovim_ungetchars(len, b);
             }
             (*s).c = i32::from(if *h.restart_edit != 0 { b'd' } else { b'c' });

@@ -76,10 +76,7 @@ pub(crate) unsafe fn grid_flush() {
 }
 
 unsafe fn window() -> *mut u8 {
-    unsafe {
-        let e = &crate::input::edit::retired::reovim_edit_host;
-        *(*e.buffers).current_window as *mut u8
-    }
+    unsafe { *crate::input::buffer::buffer_hf::current_window() as *mut u8 }
 }
 macro_rules! ui {
  ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
@@ -111,7 +108,7 @@ ui!(reovim_edit_unputchar,()->(),_h,{
 ui!(reovim_display_dollar,(column:i32)->(),h,{
  let a=&crate::input::edit::retired::reovim_insert_arrow_host;let e=&crate::input::edit::retired::reovim_edit_host;let column=column.max(0);
  if !crate::input::edit::text::redrawing(){return;}let saved=(*cursor(e)).col;(*cursor(e)).col=column;
- let line=super::arrow::current_line(a);(*cursor(e)).col-=crate::value::mbyte::reovim_utf_head_off(line,line.add(column as usize),e.mbyte);
+ let line=super::arrow::current_line(a);(*cursor(e)).col-=crate::value::mbyte::reovim_utf_head_off(line,line.add(column as usize),crate::input::edit::edit_hf::mbyte());
  columns(window().cast(),0);if *window().add(COLUMN).cast::<i32>()<*window().add(WIDTH).cast::<i32>(){reovim_edit_putchar(36,false,h);*(&raw mut crate::startup::globals_retired::dollar_vcol).cast::<i32>()= *window().add(VIRTUAL_COLUMN).cast::<i32>();}(*cursor(e)).col=saved;
 });
 ui!(reovim_undisplay_dollar,()->(),_h,{

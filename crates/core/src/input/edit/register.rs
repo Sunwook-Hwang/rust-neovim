@@ -13,7 +13,7 @@ pub(crate) unsafe fn end_visual() {
 pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
-        let b = &*e.buffers;
+        let b = &*crate::input::edit::edit_hf::buffers();
         let mut redraw = false;
         let mut literal = 0;
         let visual = *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>();
@@ -31,8 +31,8 @@ pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
             );
             crate::input::edit::text::show_character(18);
         }
-        *b.no_mapping += 1;
-        *b.allow_keys += 1;
+        *crate::input::buffer::buffer_hf::no_mapping() += 1;
+        *crate::input::buffer::buffer_hf::allow_keys() += 1;
         let mut name = crate::input::reader::language(
             buffer::reovim_plain_vgetc(b),
             true,
@@ -47,8 +47,8 @@ pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
                 &*super::retired::mapping_reader(),
             );
         }
-        *b.no_mapping -= 1;
-        *b.allow_keys -= 1;
+        *crate::input::buffer::buffer_hf::no_mapping() -= 1;
+        *crate::input::buffer::buffer_hf::allow_keys() -= 1;
         *(&raw mut crate::startup::globals_retired::no_u_sync).cast::<i32>() += 1;
         if name == 61 {
             let saved = *cursor(e);
@@ -58,7 +58,9 @@ pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
                     .cast::<crate::input::register::RegisterHost>(),
             );
             *cursor(e) = saved;
-            crate::input::edit::text::check_cursor(*b.current_window);
+            crate::input::edit::text::check_cursor(
+                *crate::input::buffer::buffer_hf::current_window(),
+            );
         }
         if name == 0
             || !register::reovim_valid_yank_reg(
@@ -87,9 +89,7 @@ pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
                     -1,
                     1,
                     if literal == 16 { 3 } else { 2 },
-                    (*(&raw const crate::input::register::retired::reovim_register_host)
-                        .cast::<crate::input::register::RegisterHost>())
-                    .put_host,
+                    crate::input::register::reg_hf::put_host(),
                 );
             } else if (*source).count > 1 && matches!(name,42|43|48..=57|65..=90|97..=122) {
                 buffer::reovim_AppendCharToRedobuff(18, b);
@@ -100,9 +100,7 @@ pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
                     -1,
                     1,
                     2,
-                    (*(&raw const crate::input::register::retired::reovim_register_host)
-                        .cast::<crate::input::register::RegisterHost>())
-                    .put_host,
+                    crate::input::register::reg_hf::put_host(),
                 );
             } else if register::reovim_insert_reg(
                 name,
@@ -121,7 +119,7 @@ pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
         }
         *(&raw mut crate::startup::globals_retired::no_u_sync).cast::<i32>() -= 1;
         if *(&raw mut crate::startup::globals_retired::u_sync_once).cast::<i32>() == 1 {
-            *e.need_undo.cast_mut() = true;
+            *crate::input::edit::edit_hf::need_undo().cast_mut() = true;
         }
         *(&raw mut crate::startup::globals_retired::u_sync_once).cast::<i32>() = 0;
         if redraw || buffer::reovim_stuff_empty(b) {

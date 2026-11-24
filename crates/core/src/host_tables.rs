@@ -162,7 +162,7 @@ pub(crate) unsafe fn compositor() -> *const crate::compositor::CompositorHost {
 }
 
 pub(crate) unsafe fn decode() -> *const crate::value::decode::DecodeHost {
-    unsafe { (*api_helpers()).decode }
+    crate::api::helpers::helpers_hf::decode()
 }
 
 pub(crate) unsafe fn ex_exception() -> *const crate::ex_eval::ExceptionHost {
@@ -223,7 +223,7 @@ pub(crate) unsafe fn screen() -> *const crate::screen::ScreenHost {
 }
 
 pub(crate) unsafe fn state() -> *const crate::input::state::StateHost {
-    unsafe { (*input_buffer()).state }
+    crate::input::buffer::buffer_hf::state()
 }
 
 pub(crate) unsafe fn syntax() -> *const crate::syntax::SyntaxHost {
@@ -232,7 +232,7 @@ pub(crate) unsafe fn syntax() -> *const crate::syntax::SyntaxHost {
 
 pub(crate) unsafe fn user_function()
 -> *const crate::value::expression::evaluator::userfunc::UserFunctionHost {
-    unsafe { (*api_helpers()).user }
+    crate::api::helpers::helpers_hf::user()
 }
 
 pub(crate) unsafe fn viewport() -> *const crate::cursor::viewport::Host {

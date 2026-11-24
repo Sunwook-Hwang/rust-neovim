@@ -629,7 +629,7 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
             }
             let n = command.len();
             command.push(0);
-            crate::input::reovim_init_history((*(*h.input_state).buffers).input);
+            crate::input::reovim_init_history(crate::input::buffer::buffer_hf::input());
             search.history(command.as_mut_ptr(), n);
             normal_search(
                 h,

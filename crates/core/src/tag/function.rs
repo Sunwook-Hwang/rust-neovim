@@ -16,7 +16,7 @@ unsafe fn invalid() {
     unsafe {
         let message = &raw const super::retired::reovim_message_core_host;
         crate::message::reovim_emsg(
-            ((*(*message).prompt_input).translate)(
+            (crate::input::prompt::prompt_hf::translate)(
                 c"E987: Invalid return value from tagfunc".as_ptr().cast(),
             ),
             message,

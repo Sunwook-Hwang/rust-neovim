@@ -31,7 +31,11 @@ pub(crate) unsafe fn cells(character: i32) -> i32 {
 #[inline]
 pub(crate) unsafe fn put_command(character: i8, shift: bool) {
     unsafe {
-        crate::completion::reovim_putcmdline(character, shift, retired::reovim_mapping_host.options)
+        crate::completion::reovim_putcmdline(
+            character,
+            shift,
+            retired::reovim_mapping_host.options(),
+        )
     }
 }
 #[inline]
@@ -89,7 +93,7 @@ pub(crate) unsafe fn string_buffer_checked(value: *const Value, buffer: *mut u8)
 pub(crate) unsafe fn optional_bool(args: *const Value, index: i32) -> i32 {
     unsafe {
         crate::value::expression::reovim_tv_check_for_opt_bool_arg(
-            retired::reovim_mapping_host.expression_host,
+            retired::reovim_mapping_host.expression_host(),
             args,
             index,
         )
@@ -446,7 +450,7 @@ export!(reovim_listdigraphs,(use_headers:bool)->(),h,{
             print(&temporary,if use_headers { &mut previous } else { ptr::null_mut() });
         }
         entry = entry.add(1);
-        super::os::reovim_fast_breakcheck((*retired::reovim_input_buffer_host.reader).os);
+        super::os::reovim_fast_breakcheck(super::reader::rh_hf::os());
     }
     let mut entry = retired::user_digraphs.data.cast::<Digraph>();
     let mut index = 0;
@@ -454,7 +458,7 @@ export!(reovim_listdigraphs,(use_headers:bool)->(),h,{
         if previous >= 0 && use_headers { header(retired::reovim_digraph_translate(c"Custom".as_ptr().cast::<u8>())); }
         previous = -1;
         print(entry,ptr::null_mut());
-        super::os::reovim_fast_breakcheck((*retired::reovim_input_buffer_host.reader).os);
+        super::os::reovim_fast_breakcheck(super::reader::rh_hf::os());
         entry = entry.add(1);
         index += 1;
     }

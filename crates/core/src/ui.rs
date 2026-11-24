@@ -1039,7 +1039,7 @@ pub unsafe extern "C" fn reovim_vim_beep(value: u32, host: *const UiHost) {
             {
                 let message = &*h.messages;
                 crate::message::reovim_msg_source(message.warning_highlight, h.messages);
-                let text = ((*message.prompt_input).translate)(c"Beep!".as_ptr().cast());
+                let text = (crate::input::prompt::prompt_hf::translate)(c"Beep!".as_ptr().cast());
                 crate::message::reovim_msg(text, message.warning_highlight, h.messages);
             };
         }

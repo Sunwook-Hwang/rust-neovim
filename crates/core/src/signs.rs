@@ -1205,7 +1205,7 @@ unsafe fn report_sign_error(code: i32, text: *const u8, h: &Host) {
         let m = &*(*h.screen()).messages;
         let format = *h.error_texts().add(code as usize);
         if matches!(code, 2 | 4..=8 | 13) {
-            crate::message::reovim_emsg(((*m.prompt_input).translate)(format), m);
+            crate::message::reovim_emsg((crate::input::prompt::prompt_hf::translate)(format), m);
         } else {
             crate::message::typed_error(format, text, false, m);
         }
@@ -1250,8 +1250,9 @@ unsafe fn show_message(
 ) {
     unsafe {
         let m = &*(*h.screen()).messages;
-        let translated =
-            |index: usize| ((*m.prompt_input).translate)(*h.message_formats().add(index));
+        let translated = |index: usize| {
+            (crate::input::prompt::prompt_hf::translate)(*h.message_formats().add(index))
+        };
         match code {
             0 => crate::message::reovim_msg_puts_title(translated(0), m),
             1 => crate::message::reovim_msg_putchar(10, m),

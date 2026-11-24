@@ -71,10 +71,8 @@ pub(super) fn curwin_ptr() -> *mut *mut c_void {
 pub(super) fn emsg_skip_ptr() -> *mut i32 {
     (&raw mut crate::startup::globals_retired::emsg_skip).cast()
 }
-// Only its address is taken (`source_getter_identity`); spelled like the other declarations.
-unsafe extern "C-unwind" {
-    pub(super) fn getsourceline(c: i32, cookie: *mut c_void, indent: i32, concat: bool) -> *mut u8;
-}
+// Only its address is taken (`source_getter_identity`).
+pub(super) use crate::runtime::retired::c_getsourceline as getsourceline;
 
 /// `K_BS` (`TERMCAP2KEY('k', 'b')`).
 pub(super) const K_BS: i32 = -25195;

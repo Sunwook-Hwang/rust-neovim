@@ -1,3 +1,4 @@
+#![allow(unused_variables, clippy::only_used_in_recursion)]
 //! Object conversion extends the existing Rust iterative typval walker.
 use super::helpers::{self, Host};
 use crate::decoration::{
@@ -44,15 +45,18 @@ unsafe fn grow(h: &Host, a: *mut Array, inline: *mut Object) {
             (*a).capacity * 2
         };
         if (*a).items == inline {
-            let p = allocation::reovim_xmalloc(capacity * mem::size_of::<Object>(), h.allocation)
-                .cast::<Object>();
+            let p = allocation::reovim_xmalloc(
+                capacity * mem::size_of::<Object>(),
+                crate::api::helpers::helpers_hf::allocation(),
+            )
+            .cast::<Object>();
             ptr::copy_nonoverlapping((*a).items, p, (*a).size);
             (*a).items = p;
         } else {
             (*a).items = allocation::reovim_xrealloc(
                 (*a).items.cast(),
                 capacity * mem::size_of::<Object>(),
-                h.allocation,
+                crate::api::helpers::helpers_hf::allocation(),
             )
             .cast();
         }
@@ -288,7 +292,10 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
                 let function = if event.bytes.is_null() {
                     ptr::null_mut()
                 } else {
-                    userfunc::reovim_user_find_func(h.user, event.bytes)
+                    userfunc::reovim_user_find_func(
+                        crate::api::helpers::helpers_hf::user(),
+                        event.bytes,
+                    )
                 };
                 if !function.is_null() && (*function).flags & 0x800 != 0 {
                     push(
@@ -300,7 +307,7 @@ pub(crate) unsafe fn output(context: *mut c_void, event: &encoding::Event) -> bo
                             data: ApiData {
                                 lua_ref: crate::lua::converter::executor::reovim_lua_copy_ref(
                                     (*function).lua_ref,
-                                    h.lua,
+                                    crate::api::helpers::helpers_hf::lua(),
                                 ),
                             },
                         },
@@ -453,7 +460,9 @@ pub(crate) unsafe fn vim_to_object(
 ) -> Object {
     unsafe {
         if direct_leaf(tv) {
-            crate::value::expression::evaluator::reovim_get_copyID(h.evaluator);
+            crate::value::expression::evaluator::reovim_get_copyID(
+                crate::api::helpers::helpers_hf::evaluator(),
+            );
             return leaf_object(h, tv, arena, reuse);
         }
         container_to_object(h, tv, arena, reuse)
@@ -480,13 +489,19 @@ unsafe fn container_to_object(h: &Host, tv: *mut Value, arena: *mut Arena, reuse
             host: h,
             inline,
         };
-        let result =
-            encoding::encode_api_objects(h.evaluator, ptr::addr_of_mut!(context).cast(), tv);
+        let result = encoding::encode_api_objects(
+            crate::api::helpers::helpers_hf::evaluator(),
+            ptr::addr_of_mut!(context).cast(),
+            tv,
+        );
         assert_eq!(result, 1);
         assert_eq!((*e).stack.size, 1);
         let o = *(*e).stack.items;
         if (*e).stack.items != inline {
-            allocation::reovim_xfree((*e).stack.items.cast(), h.allocation);
+            allocation::reovim_xfree(
+                (*e).stack.items.cast(),
+                crate::api::helpers::helpers_hf::allocation(),
+            );
         }
         o
     }
@@ -526,15 +541,28 @@ pub(crate) unsafe fn object_to_vim(
             }
             4 => {
                 let s = (*obj).data.string;
-                *tv = value::decode::reovim_decode_string(h.decode, s.data, s.size, false, false);
+                *tv = value::decode::reovim_decode_string(
+                    crate::api::helpers::helpers_hf::decode(),
+                    s.data,
+                    s.size,
+                    false,
+                    false,
+                );
             }
             5 => {
                 let a = (*obj).data.array;
-                let list = value::reovim_tv_list_alloc(h.values, a.size as isize);
+                let list = value::reovim_tv_list_alloc(
+                    crate::api::helpers::helpers_hf::values(),
+                    a.size as isize,
+                );
                 for i in 0..a.size {
                     let mut item = mem::MaybeUninit::<Value>::uninit();
                     object_to_vim(h, a.items.add(i), item.as_mut_ptr(), take, _err);
-                    value::reovim_tv_list_append_owned_tv(h.values, list, item.assume_init());
+                    value::reovim_tv_list_append_owned_tv(
+                        crate::api::helpers::helpers_hf::values(),
+                        list,
+                        item.assume_init(),
+                    );
                 }
                 (*list).refs += 1;
                 (*tv).kind = 4;
@@ -542,12 +570,12 @@ pub(crate) unsafe fn object_to_vim(
             }
             6 => {
                 let d = (*obj).data.dict;
-                let dict = value::reovim_tv_dict_alloc(h.values);
+                let dict = value::reovim_tv_dict_alloc(crate::api::helpers::helpers_hf::values());
                 for i in 0..d.size {
                     let p = d.items.add(i);
                     let key = (*p).key;
                     let item = value::reovim_tv_dict_item_alloc_len(
-                        h.values,
+                        crate::api::helpers::helpers_hf::values(),
                         key.data,
                         helpers::bytes(key.data).len(),
                     );
@@ -558,7 +586,11 @@ pub(crate) unsafe fn object_to_vim(
                         take,
                         _err,
                     );
-                    value::reovim_tv_dict_add(h.values, dict, item);
+                    value::reovim_tv_dict_add(
+                        crate::api::helpers::helpers_hf::values(),
+                        dict,
+                        item,
+                    );
                 }
                 (*dict).refs += 1;
                 (*tv).kind = 5;
@@ -570,12 +602,21 @@ pub(crate) unsafe fn object_to_vim(
                     (*obj).data.lua_ref = -2;
                     reference
                 } else {
-                    crate::lua::converter::executor::reovim_lua_copy_ref((*obj).data.lua_ref, h.lua)
+                    crate::lua::converter::executor::reovim_lua_copy_ref(
+                        (*obj).data.lua_ref,
+                        crate::api::helpers::helpers_hf::lua(),
+                    )
                 };
-                let name = userfunc::reovim_user_register_luafunc(h.user, reference);
+                let name = userfunc::reovim_user_register_luafunc(
+                    crate::api::helpers::helpers_hf::user(),
+                    reference,
+                );
                 (*tv).kind = 3;
                 (*tv).data = Payload {
-                    string: allocation::reovim_xstrdup(name, h.allocation),
+                    string: allocation::reovim_xstrdup(
+                        name,
+                        crate::api::helpers::helpers_hf::allocation(),
+                    ),
                 };
             }
             _ => {}

@@ -7,7 +7,7 @@ const PRIORITY_MASK: usize = 7;
 const COMMAND_SIZE: i32 = 1024;
 #[inline]
 pub(super) unsafe fn translate(text: *const u8) -> *const u8 {
-    unsafe { ((*super::retired::reovim_message_core_host.prompt_input).translate)(text) }
+    crate::input::prompt::prompt_hf::translate(text)
 }
 unsafe fn format(mode: i32, index: i32, match_nr: i32, name: *const u8, line: i32, marker: i32) {
     unsafe {
@@ -280,7 +280,7 @@ pub(crate) unsafe fn reovim_tag_print_matches(
             if *m.column != 0 && (!*(*m.ui).extensions.add(4) || i < count - 1) {
                 crate::message::reovim_msg_putchar(10, message);
             }
-            crate::input::os::reovim_os_breakcheck((*m.prompt_input).os);
+            crate::input::os::reovim_os_breakcheck(crate::input::prompt::prompt_hf::os());
             i += 1;
         }
         if *m.interrupt {

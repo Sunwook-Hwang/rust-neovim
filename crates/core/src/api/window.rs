@@ -179,7 +179,7 @@ unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
             range(e, c"cursor line");
             return;
         }
-        if col < 0 || col > crate::api::helpers::reovim_api_helpers_host.max_column {
+        if col < 0 || col > crate::api::helpers::helpers_hf::max_column() {
             range(e, c"cursor column");
             return;
         }
@@ -627,7 +627,7 @@ unsafe fn text_height(id: i32, opts: *const HeightOptions, a: *mut Arena, e: *mu
                 return r;
             }
             sc = o.start_vcol;
-            if sc < 0 || sc > crate::api::helpers::reovim_api_helpers_host.max_column {
+            if sc < 0 || sc > crate::api::helpers::helpers_hf::max_column() {
                 range(e, c"start_vcol");
                 return r;
             }
@@ -638,7 +638,7 @@ unsafe fn text_height(id: i32, opts: *const HeightOptions, a: *mut Arena, e: *mu
                 return r;
             }
             ec = o.end_vcol;
-            if ec < 0 || ec > crate::api::helpers::reovim_api_helpers_host.max_column {
+            if ec < 0 || ec > crate::api::helpers::helpers_hf::max_column() {
                 range(e, c"end_vcol");
                 return r;
             }

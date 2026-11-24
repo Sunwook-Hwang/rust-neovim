@@ -10,7 +10,6 @@ use super::{
     controller::{self, ControllerHost},
     put::{self, PutHost},
 };
-use crate::startup::globals_retired as globals;
 use crate::{decoration::ApiString, input::buffer::OperatorArguments};
 use core::{ffi::c_void, ptr};
 
@@ -37,7 +36,7 @@ pub(crate) const BUF_VISUAL_START: usize = 1424;
 pub(crate) const BUF_VISUAL_END: usize = 1436;
 /// `offsetof(oparg_T, regname)`
 /// `EVENT_RECORDINGENTER`, `EVENT_RECORDINGLEAVE`, `EVENT_TEXTYANKPOST`
-const RECORDING_EVENTS: [i32; 3] = [92, 93, 128];
+pub(super) const RECORDING_EVENTS: [i32; 3] = [92, 93, 128];
 /// `HLF_8`
 pub(crate) const HLF_8: i32 = 1;
 
@@ -72,15 +71,15 @@ const EMPTY: YankRegister = YankRegister {
 
 // File-scope state of the retired file.
 /// `static yankreg_T y_regs[NUM_REGISTERS]`
-static mut y_regs: [YankRegister; NUM_REGISTERS] = [EMPTY; NUM_REGISTERS];
+pub(super) static mut y_regs: [YankRegister; NUM_REGISTERS] = [EMPTY; NUM_REGISTERS];
 /// Last written yank register.
-static mut y_previous: *mut YankRegister = ptr::null_mut();
+pub(super) static mut y_previous: *mut YankRegister = ptr::null_mut();
 /// Last expression line, for repeating.
-static mut expr_line: *mut u8 = ptr::null_mut();
-static mut execreg_lastc: i32 = 0;
-static mut reovim_recording_name: i32 = 0;
-static mut reovim_empty_register: YankRegister = EMPTY;
-static mut reovim_register_expression_depth: i32 = 0;
+pub(super) static mut expr_line: *mut u8 = ptr::null_mut();
+pub(super) static mut execreg_lastc: i32 = 0;
+pub(super) static mut reovim_recording_name: i32 = 0;
+pub(super) static mut reovim_empty_register: YankRegister = EMPTY;
+pub(super) static mut reovim_register_expression_depth: i32 = 0;
 pub(crate) static mut reovim_yank_recursive: bool = false;
 
 /// `NGETTEXT(one, many, count)` without libintl (`HAVE_WORKING_LIBINTL` is unset).
@@ -94,50 +93,9 @@ pub(super) unsafe extern "C" fn reovim_register_plural(
 
 // SAFETY: the tables are immutable after initialization; the pointers they hold refer to
 // process-lifetime C/Rust objects that Neovim only touches from the main thread.
-unsafe impl Sync for RegisterHost {}
 
 #[unsafe(no_mangle)]
-pub static reovim_register_host: RegisterHost = RegisterHost {
-    input: &raw const crate::foundations::cmdhist_retired::reovim_input_host,
-    registers: (&raw mut y_regs).cast(),
-    previous: &raw mut y_previous,
-    empty: &raw mut reovim_empty_register,
-    expression: &raw mut expr_line,
-    expression_depth: &raw mut reovim_register_expression_depth,
-    clipboard: (&raw const crate::input::clipboard::reovim_clipboard_host).cast(),
-    current_window: (&raw const globals::curwin).cast(),
-    values: &raw const crate::value::typval_retired::reovim_value_host,
-    arrays: &raw const crate::foundations::garray_retired::reovim_array_host,
-    buffers: &raw const crate::input::buffer::retired::reovim_input_buffer_host,
-    restart_edit: (&raw mut globals::restart_edit).cast(),
-    options: (&raw const crate::options::retired::REOVIM_OPTION_HOST).cast(),
-    last_executed: &raw mut execreg_lastc,
-    last_command: (&raw const globals::last_cmdline).cast(),
-    new_command: (&raw mut globals::new_last_cmdline).cast(),
-    visual_active: (&raw const globals::VIsual_active).cast(),
-    executing: (&raw mut globals::reg_executing).cast(),
-    pending_execution_end: (&raw mut globals::pending_end_reg_executing).cast(),
-    recording: (&raw mut globals::reg_recording).cast(),
-    recorded: (&raw mut globals::reg_recorded).cast(),
-    recording_name: &raw mut reovim_recording_name,
-    command_height: (&raw const globals::p_ch).cast(),
-    recording_events: RECORDING_EVENTS,
-    current_buffer: (&raw const globals::curbuf).cast(),
-    put_host: &raw const reovim_register_put_host,
-    controller: &raw const reovim_register_controller_host,
-    search_owner: &raw const crate::search::patterns::retired::reovim_search_host,
-    missing_buffer_format: (&raw const globals::e_nobufnr).cast(),
-    multiline_error_text:
-        c"E883: Search pattern and expression register may not contain two or more lines"
-            .as_ptr()
-            .cast(),
-    execution_error_texts: [
-        c"E748: No previously used register".as_ptr().cast(),
-        (&raw const globals::e_nolastcmd).cast(),
-        (&raw const globals::e_noinstext).cast(),
-        (&raw const globals::e_noprevre).cast(),
-    ],
-};
+pub static reovim_register_host: RegisterHost = RegisterHost(0);
 
 #[unsafe(no_mangle)]
 pub static reovim_register_controller_host: ControllerHost = 0;

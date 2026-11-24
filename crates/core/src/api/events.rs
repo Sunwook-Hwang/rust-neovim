@@ -61,7 +61,7 @@ pub unsafe extern "C-unwind" fn nvim_ui_term_event(
         }
         let response = value.data.string;
         crate::value::expression::evaluator::reovim_set_vim_var_string(
-            helpers.evaluator,
+            crate::api::helpers::helpers_hf::evaluator(),
             VV_TERMRESPONSE,
             response.data,
             response.size as isize,

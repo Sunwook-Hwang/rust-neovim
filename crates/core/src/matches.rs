@@ -1033,7 +1033,7 @@ unsafe fn report_match_error(code: i32, value: i64, text: *const u8, h: &Host) {
             let text = if code == 15 {
                 format
             } else {
-                ((*messages.prompt_input).translate)(format)
+                (crate::input::prompt::prompt_hf::translate)(format)
             };
             crate::message::reovim_emsg(text, messages);
         } else if matches!(code, 2 | 12) {

@@ -345,7 +345,7 @@ unsafe fn set(id: u64, name: String, value: Object, o: *const Options, e: *mut E
             e,
             options(),
         );
-        *(*api().helpers).script = saved;
+        *crate::api::helpers::helpers_hf::script() = saved;
     }
 }
 unsafe fn all(a: *mut Arena, _e: *mut Error) -> Dict {

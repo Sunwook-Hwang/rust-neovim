@@ -69,11 +69,8 @@ unsafe fn api_luarefs_free_keydict(value: *mut c_void, table: *mut Key) {
 #[inline(always)]
 unsafe fn arena_finish(arena: *mut Arena) -> *mut c_void {
     unsafe {
-        crate::allocation::reovim_arena_finish(
-            arena,
-            crate::api::helpers::reovim_api_helpers_host.allocation,
-        )
-        .cast()
+        crate::allocation::reovim_arena_finish(arena, crate::api::helpers::helpers_hf::allocation())
+            .cast()
     }
 }
 
@@ -82,7 +79,7 @@ unsafe fn arena_mem_free(mem: *mut c_void) {
     unsafe {
         crate::allocation::reovim_arena_mem_free(
             mem.cast(),
-            crate::api::helpers::reovim_api_helpers_host.allocation,
+            crate::api::helpers::helpers_hf::allocation(),
         )
     }
 }

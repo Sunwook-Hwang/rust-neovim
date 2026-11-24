@@ -89,15 +89,15 @@ unsafe fn end(s: &helpers::TryState, e: *mut Error) {
     unsafe { helpers::reovim_api_try_leave((&raw const helpers::reovim_api_helpers_host), s, e) }
 }
 unsafe fn clear(v: *mut Value) {
-    unsafe { ((*helper().values).clear)(v) }
+    unsafe { ((*crate::api::helpers::helpers_hf::values()).clear)(v) }
 }
 unsafe fn reset(depth: *mut i32) {
     unsafe {
         if *depth == 0 {
-            *helper().force_abort = false;
+            *crate::api::helpers::helpers_hf::force_abort() = false;
             *(&raw mut crate::startup::globals_retired::suppress_errthrow).cast::<bool>() = false;
-            *helper().throwing = false;
-            *helper().emsg = 0;
+            *crate::api::helpers::helpers_hf::throwing() = false;
+            *crate::api::helpers::helpers_hf::emsg() = 0;
         }
         *depth += 1;
     }
@@ -138,7 +138,7 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
             *(&raw mut crate::startup::globals_retired::redir_off).cast::<bool>() = redirect;
             *(&raw mut crate::startup::globals_retired::msg_col).cast::<i32>() = column;
         }
-        *helper().script = context;
+        *crate::api::helpers::helpers_hf::script() = context;
         end(&state, e);
         if (*e).kind == -1 && output && local.len > 1 {
             let mut size = local.len as usize;
@@ -171,8 +171,11 @@ unsafe fn exec(id: u64, src: String, o: *const ExecOptions, e: *mut Error) -> Di
             items: ptr::null_mut(),
         };
         if (*e).kind == -1 && (*o).output {
-            d.items =
-                allocation::reovim_xmalloc(mem::size_of::<Pair>(), helper().allocation).cast();
+            d.items = allocation::reovim_xmalloc(
+                mem::size_of::<Pair>(),
+                crate::api::helpers::helpers_hf::allocation(),
+            )
+            .cast();
             d.capacity = 1;
             // This result is heap-owned and api_free_dict frees its keys too.
             // AST arena dictionaries below deliberately use borrowed static keys.
@@ -204,14 +207,14 @@ unsafe fn eval(expr: String, a: *mut Arena, e: *mut Error) -> Object {
         let mut s = mem::zeroed();
         begin(&mut s);
         let ok = evaluator::reovim_eval0(
-            helper().evaluator,
+            crate::api::helpers::helpers_hf::evaluator(),
             expr.data,
             &mut value,
             ptr::null_mut(),
             (&raw mut crate::startup::globals_retired::EVALARG_EVALUATE).cast::<EvalArg>(),
         );
         evaluator::reovim_clear_evalarg(
-            helper().evaluator,
+            crate::api::helpers::helpers_hf::evaluator(),
             (&raw mut crate::startup::globals_retired::EVALARG_EVALUATE).cast::<EvalArg>(),
             ptr::null_mut(),
         );
@@ -267,7 +270,7 @@ unsafe fn call(
         let mut s = mem::zeroed();
         begin(&mut s);
         evaluator::userfunc::reovim_user_call_func(
-            helper().user,
+            crate::api::helpers::helpers_hf::user(),
             name.data,
             name.size as i32,
             &mut value,
@@ -307,14 +310,14 @@ unsafe fn call_dict(
                 let mut s = mem::zeroed();
                 begin(&mut s);
                 let ok = evaluator::reovim_eval0(
-                    helper().evaluator,
+                    crate::api::helpers::helpers_hf::evaluator(),
                     input.data.string.data,
                     &mut value,
                     ptr::null_mut(),
                     (&raw mut crate::startup::globals_retired::EVALARG_EVALUATE).cast::<EvalArg>(),
                 );
                 evaluator::reovim_clear_evalarg(
-                    helper().evaluator,
+                    crate::api::helpers::helpers_hf::evaluator(),
                     (&raw mut crate::startup::globals_retired::EVALARG_EVALUATE).cast::<EvalArg>(),
                     ptr::null_mut(),
                 );
@@ -349,7 +352,7 @@ unsafe fn call_dict(
             }
             if !name.data.is_null() && name.size > 0 && input.kind != 6 {
                 let item = value::reovim_tv_dict_find(
-                    helper().values,
+                    crate::api::helpers::helpers_hf::values(),
                     selfdict,
                     name.data,
                     name.size as isize,
@@ -580,7 +583,10 @@ unsafe fn parse(
                     26 | 27 => {
                         let s = (*node).data.string;
                         put(d, c"svalue", copied(a, s.value, s.size));
-                        allocation::reovim_xfree(s.value.cast(), helper().allocation);
+                        allocation::reovim_xfree(
+                            s.value.cast(),
+                            crate::api::helpers::helpers_hf::allocation(),
+                        );
                     }
                     36 => {
                         let v = (*node).data.option;
@@ -667,7 +673,10 @@ unsafe fn parse(
                     _ => {}
                 }
                 assert!(d.size == d.capacity);
-                allocation::reovim_xfree(node.cast(), helper().allocation);
+                allocation::reovim_xfree(
+                    node.cast(),
+                    crate::api::helpers::helpers_hf::allocation(),
+                );
                 *cur.node = ptr::null_mut();
             }
         }

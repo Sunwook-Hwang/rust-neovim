@@ -280,7 +280,7 @@ unsafe fn parse_bordertext(text: Object, kind: i32, c: *mut Config, e: *mut Erro
                 *present = false;
                 return;
             }
-            let ah = crate::api::helpers::reovim_api_helpers_host.allocation;
+            let ah = crate::api::helpers::helpers_hf::allocation();
             let items =
                 allocation::reovim_xmalloc(mem::size_of::<VirtChunk>(), ah).cast::<VirtChunk>();
             let copy = allocation::reovim_xmemdupz(s.data.cast(), helpers::bytes(s.data).len(), ah)

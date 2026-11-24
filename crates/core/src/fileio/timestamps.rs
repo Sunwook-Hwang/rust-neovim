@@ -67,7 +67,7 @@ pub(super) unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
         let read = retired::read_host();
         let w = read.windows();
         let m = &*read.messages();
-        let input = (*m.prompt_input).buffers;
+        let input = crate::input::prompt::prompt_hf::buffers();
         if !reovim_stuff_empty(input)
             || *m.global_busy != 0
             || reovim_typebuf_typed(input) == 0

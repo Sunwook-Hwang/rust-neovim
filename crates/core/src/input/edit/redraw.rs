@@ -78,7 +78,7 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, _host: *const RedrawHost
     unsafe {
         let c = &crate::input::edit::retired::reovim_insert_controller_host;
         let e = &crate::input::edit::retired::reovim_edit_host;
-        let b = &*e.buffers;
+        let b = &*crate::input::edit::edit_hf::buffers();
         let complete = &*(&raw const crate::input::complete::retired::reovim_complete_host)
             .cast::<crate::input::complete::CompleteHost>();
         if crate::input::buffer::reovim_char_avail(b) {
@@ -91,13 +91,13 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, _host: *const RedrawHost
             && crate::input::edit::text::has_event(EVENTS[0])
             && (*(&raw mut crate::startup::globals_retired::last_cursormoved_win)
                 .cast::<*mut core::ffi::c_void>()
-                != *b.current_window
+                != *crate::input::buffer::buffer_hf::current_window()
                 || last.line != position.line
                 || last.col != position.col
                 || last.extra != position.extra)
             && !complete.popup_visible()
         {
-            if syntax(*b.current_window)
+            if syntax(*crate::input::buffer::buffer_hf::current_window())
                 && *((&raw const crate::startup::globals_retired::must_redraw).cast::<i32>()) != 0
             {
                 screen();
@@ -105,7 +105,8 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, _host: *const RedrawHost
             cursor_want();
             super::controller::reovim_ins_apply_autocmds(EVENTS[0], c);
             *(&raw mut crate::startup::globals_retired::last_cursormoved_win)
-                .cast::<*mut core::ffi::c_void>() = *b.current_window;
+                .cast::<*mut core::ffi::c_void>() =
+                *crate::input::buffer::buffer_hf::current_window();
             *(&raw mut crate::startup::globals_retired::last_cursormoved)
                 .cast::<crate::value::mbyte::Position>() = *cursor(e);
         }
@@ -173,7 +174,7 @@ pub unsafe extern "C" fn reovim_ins_redraw(ready: bool, _host: *const RedrawHost
                         .cast::<crate::input::complete::CompleteHost>(),
                 )
                 && !complete.popup_visible(),
-            b.state,
+            crate::input::buffer::buffer_hf::state(),
         );
         clear_popup();
         cursor_info(false);

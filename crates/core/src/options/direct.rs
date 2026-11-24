@@ -1342,11 +1342,7 @@ impl OptionHost {
     }
     #[inline]
     pub(crate) unsafe fn completion_beep_flush(&self) {
-        unsafe {
-            crate::input::reader::reovim_beep_flush(
-                (*crate::input::digraph::retired::reovim_input_buffer_host.reader).mapping,
-            )
-        }
+        unsafe { crate::input::reader::reovim_beep_flush(crate::input::reader::rh_hf::mapping()) }
     }
     #[inline]
     pub(crate) unsafe fn completion_mappings(
@@ -1448,7 +1444,7 @@ impl OptionHost {
         unsafe {
             crate::input::state::reovim_may_trigger_safestate(
                 safe,
-                crate::input::digraph::retired::reovim_input_buffer_host.state,
+                crate::input::buffer::buffer_hf::state(),
             )
         }
     }
@@ -1456,7 +1452,7 @@ impl OptionHost {
     pub(crate) unsafe fn cmdline_handle_event(&self) {
         unsafe {
             crate::input::state::reovim_state_handle_k_event(
-                crate::input::digraph::retired::reovim_input_buffer_host.state,
+                crate::input::buffer::buffer_hf::state(),
             )
         }
     }
@@ -1464,7 +1460,7 @@ impl OptionHost {
     pub(crate) unsafe fn cmdline_mode_changed(&self) {
         unsafe {
             crate::input::state::reovim_may_trigger_modechanged(
-                crate::input::digraph::retired::reovim_input_buffer_host.state,
+                crate::input::buffer::buffer_hf::state(),
             )
         }
     }

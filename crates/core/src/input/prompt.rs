@@ -1,25 +1,41 @@
 //! Prompt and immediate-keystroke controllers compose Rust input and command-line kernels.
-use super::{
-    buffer::{self, BufferHost},
-    os::{self, OsHost},
-};
+use super::{buffer, os};
 use crate::allocation::{self};
 use crate::ffi::libc_ext::{atoi, snprintf};
 use core::{ffi::c_void, ptr};
 pub(crate) mod retired;
 #[repr(C)]
-pub struct PromptHost {
-    pub buffers: *const BufferHost,
-    pub os: *const OsHost,
-    pub no_wait: *mut i32,
-    pub command_row: *mut i32,
-    pub translate: unsafe extern "C" fn(*const u8) -> *const u8,
+pub struct PromptHost(pub u8);
+
+pub(crate) mod prompt_hf {
+    use super::super::{buffer::BufferHost, os::OsHost};
+    use crate::startup::globals_retired as globals;
+    #[inline(always)]
+    pub(crate) fn buffers() -> *const BufferHost {
+        &raw const crate::input::buffer::retired::reovim_input_buffer_host
+    }
+    #[inline(always)]
+    pub(crate) fn os() -> *const OsHost {
+        &raw const crate::input::os::retired::reovim_os_input_host
+    }
+    #[inline(always)]
+    pub(crate) fn no_wait() -> *mut i32 {
+        (&raw mut globals::no_wait_return).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn command_row() -> *mut i32 {
+        (&raw mut globals::cmdline_row).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn translate(text: *const u8) -> *const u8 {
+        text
+    }
 }
 impl PromptHost {
     #[inline]
     pub(crate) unsafe fn set_mouse(&self) {
         unsafe {
-            let m = (*(*self.buffers).input).messages;
+            let m = (*crate::input::buffer::buffer_hf::input()).messages;
             crate::ui::reovim_ui_cursor_shape((*m).ui);
             crate::ui::reovim_ui_check_mouse((*m).ui)
         }
@@ -28,28 +44,28 @@ impl PromptHost {
     #[inline]
     pub(crate) unsafe fn flush(&self) {
         unsafe {
-            let m = (*(*self.buffers).input).messages;
+            let m = (*crate::input::buffer::buffer_hf::input()).messages;
             crate::ui::reovim_ui_flush((*m).ui)
         }
     }
     #[inline]
     pub(crate) unsafe fn external_messages(&self) -> bool {
         unsafe {
-            let m = (*(*self.buffers).input).messages;
+            let m = (*crate::input::buffer::buffer_hf::input()).messages;
             crate::ui::reovim_ui_has(4, (*m).ui)
         }
     }
     #[inline]
     pub(crate) unsafe fn put_character(&self, character: i32) {
         unsafe {
-            let m = (*(*self.buffers).input).messages;
+            let m = (*crate::input::buffer::buffer_hf::input()).messages;
             crate::message::reovim_msg_putchar(character, m)
         }
     }
     #[inline]
     pub(crate) unsafe fn keep(&self, text: *const u8, highlight: i32) {
         unsafe {
-            let m = (*(*self.buffers).input).messages;
+            let m = (*crate::input::buffer::buffer_hf::input()).messages;
             crate::message::reovim_set_keep_msg(text, highlight, m)
         }
     }
@@ -71,12 +87,11 @@ const K_ZERO: i32 = -22783;
 pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8, host: *const PromptHost) -> i32 {
     unsafe {
         let h = &*host;
-        let b = &*h.buffers;
-        let input = &*b.input;
-        let mode = (*b.state).mode.cast_mut();
+        let input = &*crate::input::buffer::buffer_hf::input();
+        let mode = (*crate::input::buffer::buffer_hf::state()).mode.cast_mut();
         let saved = *mode;
-        *h.no_wait += 1;
-        let format = (h.translate)(c"%s (y/n)?".as_ptr().cast());
+        *prompt_hf::no_wait() += 1;
+        let format = prompt_hf::translate(c"%s (y/n)?".as_ptr().cast());
         snprintf(input.io_buffer, input.io_capacity, format, question);
         let prompt = allocation::reovim_xstrdup(
             input.io_buffer,
@@ -94,8 +109,8 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8, host: *const Prom
             }
         }
         *(&raw mut crate::startup::globals_retired::need_wait_return).cast::<bool>() =
-            *(*(*(*h.buffers).input).messages).scrolled != 0;
-        *h.no_wait -= 1;
+            *(*(*crate::input::buffer::buffer_hf::input()).messages).scrolled != 0;
+        *prompt_hf::no_wait() -= 1;
         *mode = saved;
         h.set_mouse();
         allocation::reovim_xfree(
@@ -111,8 +126,8 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8, host: *const Prom
 pub unsafe extern "C" fn reovim_get_keystroke(events: *mut c_void, host: *const PromptHost) -> i32 {
     unsafe {
         let h = &*host;
-        let b = &*h.buffers;
-        let modifiers = b.modifiers.cast_mut();
+        let b = &*prompt_hf::buffers();
+        let modifiers = crate::input::buffer::buffer_hf::modifiers().cast_mut();
         let saved = *(&raw mut crate::startup::globals_retired::mapped_ctrl_c).cast::<i32>();
         *modifiers = 0;
         *(&raw mut crate::startup::globals_retired::mapped_ctrl_c).cast::<i32>() = 0;
@@ -146,7 +161,7 @@ pub unsafe extern "C" fn reovim_get_keystroke(events: *mut c_void, host: *const 
                 if length == 0 { -1 } else { 100 },
                 0,
                 events,
-                h.os,
+                prompt_hf::os(),
             );
             if count > 0 {
                 count = buffer::reovim_fix_input_buffer(bytes.add(length as usize), count, b);
@@ -170,8 +185,10 @@ pub unsafe extern "C" fn reovim_get_keystroke(events: *mut c_void, host: *const 
                 };
                 if second == 252
                     || key == K_IGNORE
-                    || (crate::cursor::mouse::reovim_is_mouse_key(key, b.mouse)
-                        && key != K_LEFTMOUSE)
+                    || (crate::cursor::mouse::reovim_is_mouse_key(
+                        key,
+                        crate::input::buffer::buffer_hf::mouse(),
+                    ) && key != K_LEFTMOUSE)
                 {
                     if second == 252 {
                         *modifiers = third as i32;
@@ -214,9 +231,8 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        let b = &*h.buffers;
         let mut result = if one_key { 27 } else { 0 };
-        let messages = (*b.input).messages;
+        let messages = (*crate::input::buffer::buffer_hf::input()).messages;
         let saved = if (*(*messages).kept).is_null() {
             ptr::null_mut()
         } else {
@@ -227,7 +243,7 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             )
         };
         if prompt.is_null() {
-            prompt = (h.translate)(if mouse_used.is_null() {
+            prompt = prompt_hf::translate(if mouse_used.is_null() {
                 c"Type number and <Enter> (q or empty cancels): "
                     .as_ptr()
                     .cast()
@@ -238,10 +254,11 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             })
             .cast_mut();
         }
-        *h.command_row = *(&raw const crate::startup::globals_retired::msg_row).cast::<i32>();
+        *prompt_hf::command_row() =
+            *(&raw const crate::startup::globals_retired::msg_row).cast::<i32>();
         h.flush();
-        *b.no_mapping += 1;
-        *b.allow_keys += 1;
+        *crate::input::buffer::buffer_hf::no_mapping() += 1;
+        *crate::input::buffer::buffer_hf::allow_keys() += 1;
         let response = crate::completion::reovim_getcmdline_prompt(
             -1,
             prompt,
@@ -254,8 +271,8 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             (&raw const crate::options::retired::REOVIM_OPTION_HOST)
                 .cast::<crate::options::OptionHost>(),
         );
-        *b.allow_keys -= 1;
-        *b.no_mapping -= 1;
+        *crate::input::buffer::buffer_hf::allow_keys() -= 1;
+        *crate::input::buffer::buffer_hf::no_mapping() -= 1;
         if !response.is_null() {
             result = if one_key {
                 *response.cast::<i8>() as i32

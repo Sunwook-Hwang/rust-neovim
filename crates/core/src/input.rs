@@ -131,7 +131,7 @@ impl InputHost {
     pub(crate) unsafe fn message(&self, text: *const u8, highlight: i32) -> bool {
         unsafe {
             crate::message::reovim_msg(
-                ((*(*self.messages).prompt_input).translate)(text),
+                (crate::input::prompt::prompt_hf::translate)(text),
                 highlight,
                 self.messages,
             )

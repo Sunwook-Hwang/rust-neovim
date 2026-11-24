@@ -54,9 +54,7 @@ pub(crate) unsafe fn character_prepare(
 pub(crate) unsafe fn has_event() -> bool {
     unsafe {
         crate::autocmd::dispatch::reovim_autocmd_has_event(
-            (*(&raw const crate::input::register::retired::reovim_register_host)
-                .cast::<crate::input::register::RegisterHost>())
-            .recording_events[2],
+            super::reg_hf::recording_events()[2],
             crate::host_tables::autocmd_dispatch(),
         )
     }
@@ -69,15 +67,11 @@ pub(crate) unsafe fn operation_character(optype: i32) -> i32 {
 pub(crate) unsafe fn autocommands() {
     unsafe {
         crate::autocmd::dispatch::reovim_autocmd_apply(
-            (*(&raw const crate::input::register::retired::reovim_register_host)
-                .cast::<crate::input::register::RegisterHost>())
-            .recording_events[2],
+            super::reg_hf::recording_events()[2],
             ptr::null_mut(),
             ptr::null_mut(),
             false,
-            *(*(&raw const crate::input::register::retired::reovim_register_host)
-                .cast::<crate::input::register::RegisterHost>())
-            .current_buffer,
+            *super::reg_hf::current_buffer(),
             crate::host_tables::autocmd_dispatch(),
         );
     }
@@ -85,27 +79,21 @@ pub(crate) unsafe fn autocommands() {
 #[inline]
 pub(crate) unsafe fn update_screen() -> i32 {
     unsafe {
-        let m = (*(*(&raw const crate::input::register::retired::reovim_register_host)
-            .cast::<crate::input::register::RegisterHost>())
-        .input)
-            .messages;
+        let m = (*super::reg_hf::input()).messages;
         crate::screen::reovim_update_screen((*m).screen)
     }
 }
 #[inline]
 pub(crate) unsafe fn yank_message(lines: usize, motion: i32, name: i32) {
     unsafe {
-        let m = (*(*(&raw const crate::input::register::retired::reovim_register_host)
-            .cast::<crate::input::register::RegisterHost>())
-        .input)
-            .messages;
+        let m = (*super::reg_hf::input()).messages;
         let mut suffix = [0u8; 100];
         if name != 0 {
             let mut args = [number_value(i64::from(name)), end_value()];
             format(
                 suffix.as_mut_ptr(),
                 suffix.len(),
-                ((*(*m).prompt_input).translate)(c" into \"%c".as_ptr().cast()),
+                (crate::input::prompt::prompt_hf::translate)(c" into \"%c".as_ptr().cast()),
                 args.as_mut_ptr(),
                 m,
             );
@@ -128,22 +116,16 @@ pub(crate) unsafe fn yank_message(lines: usize, motion: i32, name: i32) {
 #[inline]
 pub(crate) unsafe fn message_kind(text: *const u8) {
     unsafe {
-        let m = (*(*(&raw const crate::input::register::retired::reovim_register_host)
-            .cast::<crate::input::register::RegisterHost>())
-        .input)
-            .messages;
+        let m = (*super::reg_hf::input()).messages;
         crate::message::reovim_msg_ext_set_kind(text, m)
     }
 }
 #[inline]
 pub(crate) unsafe fn title() {
     unsafe {
-        let m = (*(*(&raw const crate::input::register::retired::reovim_register_host)
-            .cast::<crate::input::register::RegisterHost>())
-        .input)
-            .messages;
+        let m = (*super::reg_hf::input()).messages;
         crate::message::reovim_msg_puts_title(
-            ((*(*m).prompt_input).translate)(c"\nType Name Content".as_ptr().cast()),
+            (crate::input::prompt::prompt_hf::translate)(c"\nType Name Content".as_ptr().cast()),
             m,
         )
     }
@@ -151,61 +133,42 @@ pub(crate) unsafe fn title() {
 #[inline]
 pub(crate) unsafe fn put_character(code: i32) {
     unsafe {
-        let m = (*(*(&raw const crate::input::register::retired::reovim_register_host)
-            .cast::<crate::input::register::RegisterHost>())
-        .input)
-            .messages;
+        let m = (*super::reg_hf::input()).messages;
         crate::message::reovim_msg_putchar(code, m)
     }
 }
 #[inline]
 pub(crate) unsafe fn put_string(text: *const u8) {
     unsafe {
-        let m = (*(*(&raw const crate::input::register::retired::reovim_register_host)
-            .cast::<crate::input::register::RegisterHost>())
-        .input)
-            .messages;
+        let m = (*super::reg_hf::input()).messages;
         crate::message::reovim_msg_puts(text, m)
     }
 }
 #[inline]
 pub(crate) unsafe fn put_highlight(text: *const u8, highlight: i32, history: bool) {
     unsafe {
-        let m = (*(*(&raw const crate::input::register::retired::reovim_register_host)
-            .cast::<crate::input::register::RegisterHost>())
-        .input)
-            .messages;
+        let m = (*super::reg_hf::input()).messages;
         crate::message::reovim_msg_puts_hl(text, highlight, history, m)
     }
 }
 #[inline]
 pub(crate) unsafe fn filter(text: *const u8) -> bool {
     unsafe {
-        let m = (*(*(&raw const crate::input::register::retired::reovim_register_host)
-            .cast::<crate::input::register::RegisterHost>())
-        .input)
-            .messages;
+        let m = (*super::reg_hf::input()).messages;
         crate::message::reovim_message_filtered(text, m)
     }
 }
 #[inline]
 pub(crate) unsafe fn alternate_name(name: *mut *mut u8) -> bool {
     unsafe {
-        let m = (*(*(&raw const crate::input::register::retired::reovim_register_host)
-            .cast::<crate::input::register::RegisterHost>())
-        .input)
-            .messages;
+        let m = (*super::reg_hf::input()).messages;
         let mut line = 0;
         crate::value::window::reovim_buflist_name_nr(0, name, &mut line, (*(*m).screen).windows)
             != 0
     }
 }
 unsafe fn buf() -> *mut u8 {
-    unsafe {
-        *(*(&raw const crate::input::register::retired::reovim_register_host)
-            .cast::<crate::input::register::RegisterHost>())
-        .current_buffer as *mut u8
-    }
+    unsafe { *super::reg_hf::current_buffer() as *mut u8 }
 }
 unsafe fn op_start() -> *mut Position {
     unsafe {
@@ -298,7 +261,7 @@ pub unsafe extern "C" fn reovim_op_yank_reg(
     unsafe {
         let r = &*(&raw const crate::input::register::retired::reovim_register_host)
             .cast::<crate::input::register::RegisterHost>();
-        let alloc = &*r.input;
+        let alloc = &*super::reg_hf::input();
         let mut temporary: YankRegister = core::mem::zeroed();
         let reg = if append && !(*target).lines.is_null() {
             ptr::addr_of_mut!(temporary)
@@ -332,7 +295,7 @@ pub unsafe extern "C" fn reovim_op_yank_reg(
         (*reg).timestamp = (alloc.time)();
         if motion == 2 {
             (*reg).width = (*o).end_column - (*o).start_column;
-            if *(*r.current_window as *mut u8)
+            if *(*super::reg_hf::current_window() as *mut u8)
                 .add(crate::input::register::retired::WIN_CURSWANT)
                 .cast::<i32>()
                 == i32::MAX
@@ -435,7 +398,7 @@ pub unsafe extern "C" fn reovim_op_yank_reg(
             if reported
                 > *(&raw const crate::startup::globals_retired::p_report).cast::<i64>() as usize
             {
-                update_top(*r.current_window);
+                update_top(*super::reg_hf::current_window());
                 if *(&raw const crate::startup::globals_retired::must_redraw).cast::<i32>() != 0 {
                     update_screen();
                 }
@@ -474,9 +437,7 @@ pub unsafe extern "C" fn reovim_do_autocmd_textyankpost(
             return;
         }
         *(&raw mut crate::input::register::retired::reovim_yank_recursive).cast::<bool>() = true;
-        let v = (*(&raw const crate::input::register::retired::reovim_register_host)
-            .cast::<crate::input::register::RegisterHost>())
-        .values;
+        let v = super::reg_hf::values();
         let mut saved = MaybeUninit::<value::expression::evaluator::parser::SavedEvent>::uninit();
         let dict = value::expression::evaluator::parser::reovim_get_v_event(
             (&raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host)
@@ -554,7 +515,7 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, _host: *const Contro
     unsafe {
         let r = &*(&raw const crate::input::register::retired::reovim_register_host)
             .cast::<crate::input::register::RegisterHost>();
-        let input = &*r.input;
+        let input = &*super::reg_hf::input();
         let mut argument = *(ex.cast::<u8>().add(input.ex_argument).cast::<*mut u8>());
         if !argument.is_null() && *argument == 0 {
             argument = ptr::null_mut();
@@ -575,19 +536,19 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, _host: *const Contro
                 0 => b'c',
                 _ => b'b',
             };
-            let mut reg = if index == -1 && !(*r.previous).is_null() {
-                *r.previous
+            let mut reg = if index == -1 && !(*super::reg_hf::previous()).is_null() {
+                *super::reg_hf::previous()
             } else {
-                r.registers.add(index.max(0) as usize)
+                super::reg_hf::registers().add(index.max(0) as usize)
             };
             super::super::clipboard::reovim_clipboard_get(name, &mut reg, true);
             if name
                 == value::mbyte::reovim_mb_tolower(
                     *(&raw const crate::startup::globals_retired::redir_reg).cast::<i32>(),
-                    (*r.options).mbyte,
+                    (*super::reg_hf::options()).mbyte,
                 )
                 || (*(&raw const crate::startup::globals_retired::redir_reg).cast::<i32>() == 34
-                    && reg == *r.previous)
+                    && reg == *super::reg_hf::previous())
             {
                 continue;
             }
@@ -622,7 +583,7 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, _host: *const Contro
                             }
                             let length = crate::grapheme::reovim_utfc_ptr2len(
                                 text,
-                                (*(*r.options).mbyte).compose,
+                                (*(*super::reg_hf::options()).mbyte).compose,
                             );
                             r.outtrans(text, length, 0, false);
                             text = text.add(length as usize);
@@ -636,7 +597,7 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, _host: *const Contro
                         );
                     }
                 }
-                super::super::os::reovim_os_breakcheck((*(*r.buffers).reader).os);
+                super::super::os::reovim_os_breakcheck(crate::input::reader::rh_hf::os());
             }
         }
         let insert = super::super::edit::reovim_get_last_insert(
@@ -645,7 +606,12 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, _host: *const Contro
         for index in 0..3 {
             let (name, text, skip, prefix) = match index {
                 0 => (b'.', insert.data, true, c"\n  c  \".   ".as_ptr()),
-                1 => (b':', *r.last_command, false, c"\n  c  \":   ".as_ptr()),
+                1 => (
+                    b':',
+                    *super::reg_hf::last_command(),
+                    false,
+                    c"\n  c  \":   ".as_ptr(),
+                ),
                 _ => (
                     b'%',
                     *buf().add(super::FILENAME_OFFSET).cast::<*mut u8>(),
@@ -679,7 +645,7 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, _host: *const Contro
             put_string(c"\n  c  \"/   ".as_ptr().cast());
             super::reovim_dis_msg(super::retired::last_search_pat(), false, r);
         }
-        let expression = *r.expression;
+        let expression = *super::reg_hf::expression();
         if !expression.is_null()
             && (argument.is_null() || contains(argument, b'='))
             && !*input.interrupted
@@ -695,11 +661,7 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, _host: *const Contro
 #[inline]
 pub(crate) unsafe fn update_top(a0: *mut c_void) {
     unsafe {
-        let v = (*(*(*(&raw const crate::input::register::retired::reovim_register_host)
-            .cast::<crate::input::register::RegisterHost>())
-        .buffers)
-            .mouse)
-            .viewport;
+        let v = (*crate::input::buffer::buffer_hf::mouse()).viewport;
         crate::cursor::viewport::scroll::reovim_update_topline(a0, (*v).scroll)
     }
 }

@@ -104,7 +104,7 @@ impl StateHost {
     #[inline]
     pub(crate) unsafe fn virtual_flags(&self, window: *mut c_void) -> u32 {
         unsafe {
-            let m = (*(*self.buffers).input).messages;
+            let m = (*crate::input::buffer::buffer_hf::input()).messages;
             crate::options::lifecycle::reovim_get_ve_flags(window, (*(*m).options).table)
         }
     }
@@ -114,11 +114,16 @@ impl StateHost {
             let Some(log) = self.log_key_name else {
                 return;
             };
-            let b = &*self.buffers;
+            let _b = &*self.buffers;
             let name = if key == self.event_key {
                 c"K_EVENT".as_ptr().cast()
             } else {
-                crate::keycodes::reovim_get_special_key_name(key, *b.modifiers, b.keys).cast_const()
+                crate::keycodes::reovim_get_special_key_name(
+                    key,
+                    *crate::input::buffer::buffer_hf::modifiers(),
+                    crate::input::buffer::buffer_hf::keys(),
+                )
+                .cast_const()
             };
             log(name)
         }
@@ -127,28 +132,28 @@ impl StateHost {
     #[inline]
     pub(crate) unsafe fn flush(&self) {
         unsafe {
-            let m = (*(*self.buffers).input).messages;
+            let m = (*crate::input::buffer::buffer_hf::input()).messages;
             crate::ui::reovim_ui_flush((*m).ui)
         }
     }
     #[inline]
     pub(crate) unsafe fn update_screen(&self) -> i32 {
         unsafe {
-            let m = (*(*self.buffers).input).messages;
+            let m = (*crate::input::buffer::buffer_hf::input()).messages;
             crate::screen::reovim_update_screen((*m).screen)
         }
     }
     #[inline]
     pub(crate) unsafe fn set_cursor(&self) {
         unsafe {
-            let m = (*(*self.buffers).input).messages;
+            let m = (*crate::input::buffer::buffer_hf::input()).messages;
             crate::screen::reovim_setcursor((*m).screen)
         }
     }
     #[inline]
     pub(crate) unsafe fn command_one_key(&self) -> bool {
         unsafe {
-            let m = (*(*self.buffers).input).messages;
+            let m = (*crate::input::buffer::buffer_hf::input()).messages;
             {
                 let line = crate::completion::boundary::reovim_get_cmdline_info(
                     (*(*(*m).screen).popup).command,
@@ -163,7 +168,7 @@ impl StateHost {
     #[inline]
     pub(crate) unsafe fn command_overstrike(&self) -> bool {
         unsafe {
-            let m = (*(*self.buffers).input).messages;
+            let m = (*crate::input::buffer::buffer_hf::input()).messages;
             crate::completion::boundary::reovim_cmdline_overstrike((*(*(*m).screen).popup).command)
         }
     }
@@ -196,8 +201,8 @@ export!(reovim_state_enter,(state:*mut VimState)->(),h,{
                     h.set_cursor();
                 }
                 h.flush();
-                super::os::reovim_input_get(ptr::null_mut(),0,-1,*h.typeahead_change,*h.events,(*(*h.buffers).reader).os);
-                if super::os::reovim_input_available((*(*h.buffers).reader).os)==0 && !h.queue_empty(*h.events) { break h.event_key; }
+                super::os::reovim_input_get(ptr::null_mut(),0,-1,*h.typeahead_change,*h.events,super::reader::rh_hf::os());
+                if super::os::reovim_input_available(super::reader::rh_hf::os())==0 && !h.queue_empty(*h.events) { break h.event_key; }
             };
             if key == h.event_key { super::buffer::reovim_check_end_reg_executing(true,h.buffers);super::buffer::reovim_may_sync_undo(h.buffers); }
             h.log_key(key);
@@ -212,8 +217,8 @@ export!(reovim_state_handle_k_event,()->(),h,{
         let mut event = h.queue_get(*h.events);
         if let Some(handler)=event.handler { handler(event.arguments.as_mut_ptr()); }
         if h.queue_empty(*h.events) { return; }
-        super::os::reovim_os_breakcheck((*(*h.buffers).reader).os);
-        if super::os::reovim_input_available((*(*h.buffers).reader).os)!=0 || *h.interrupted { return; }
+        super::os::reovim_os_breakcheck(super::reader::rh_hf::os());
+        if super::os::reovim_input_available(super::reader::rh_hf::os())!=0 || *h.interrupted { return; }
     }
 });
 export!(reovim_virtual_active,(window:*mut c_void)->bool,h,{
@@ -257,10 +262,12 @@ unsafe fn mode_string(buffer: *mut u8, h: &StateHost) {
             } else {
                 push(if *h.mode & 0x100 != 0 { b'R' } else { b'i' });
             }
-            if super::complete::tail::reovim_ins_compl_active((*h.buffers).completion) {
+            if super::complete::tail::reovim_ins_compl_active(
+                crate::input::buffer::buffer_hf::completion(),
+            ) {
                 push(b'c');
             } else if super::complete::tail::reovim_ctrl_x_mode_not_defined_yet(
-                (*h.buffers).completion,
+                crate::input::buffer::buffer_hf::completion(),
             ) {
                 push(b'x');
             }
@@ -331,7 +338,7 @@ unsafe fn safe_now(h: &StateHost) -> bool {
     unsafe {
         super::buffer::reovim_stuff_empty(h.buffers)
             && *h.typeahead_length == 0
-            && super::reader::reovim_using_script((*(*h.buffers).reader).mapping) == 0
+            && super::reader::reovim_using_script(super::reader::rh_hf::mapping()) == 0
             && *h.global_busy == 0
             && !*h.debug_mode
     }

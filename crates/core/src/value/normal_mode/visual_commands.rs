@@ -209,7 +209,7 @@ pub(super) unsafe fn nv_put_opt(h: &NormalHost, cap: *mut Command, fix_indent: b
         let oa = (*cap).operator;
         let m = &*h.messages;
         let reg = &*m.registers;
-        let put = &*reg.put_host;
+        let put = &*crate::input::register::reg_hf::put_host();
         let ops = &*h.ops;
         let fold_offset =
             (*(*crate::fold::retired::reovim_fold_query_host.control()).tree()).enabled();

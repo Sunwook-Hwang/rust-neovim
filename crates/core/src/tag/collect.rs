@@ -16,7 +16,7 @@ unsafe fn format_error(m: *const crate::message::Host, kind: i32, filename: *mut
         } else {
             c"E432: Tags file not sorted: %s".as_ptr().cast()
         };
-        let fmt = ((*(*m).prompt_input).translate)(raw);
+        let fmt = (crate::input::prompt::prompt_hf::translate)(raw);
         let arg = if filename.is_null() {
             c"[NULL]".as_ptr().cast()
         } else {
@@ -43,7 +43,8 @@ unsafe fn position_error(m: *const crate::message::Host, offset: i64) {
         }
         #[cfg(not(all(unix, target_pointer_width = "64", not(target_os = "macos"))))]
         {
-            let fmt = ((*(*m).prompt_input).translate)(c"Before byte %lld".as_ptr().cast());
+            let fmt =
+                (crate::input::prompt::prompt_hf::translate)(c"Before byte %lld".as_ptr().cast());
             snprintf(
                 (*m).error_buffer,
                 (*m).io_capacity,
@@ -57,7 +58,8 @@ unsafe fn position_error(m: *const crate::message::Host, offset: i64) {
 unsafe fn searching(m: *const crate::message::Host, filename: *mut u8) {
     unsafe {
         crate::message::reovim_verbose_enter(m);
-        let fmt = ((*(*m).prompt_input).translate)(c"Searching tags file %s".as_ptr().cast());
+        let fmt =
+            (crate::input::prompt::prompt_hf::translate)(c"Searching tags file %s".as_ptr().cast());
         let arg = if filename.is_null() {
             c"[NULL]".as_ptr().cast()
         } else {
@@ -199,9 +201,9 @@ unsafe fn all(s: *mut State, a: *mut MatchArgs, buffer_file: *mut u8, frame: *mu
         let mut hash = 0;
         loop {
             if (*s).state == 2 || (*s).state == 3 {
-                crate::input::os::reovim_line_breakcheck((*(*message).prompt_input).os);
+                crate::input::os::reovim_line_breakcheck(crate::input::prompt::prompt_hf::os());
             } else {
-                crate::input::os::reovim_fast_breakcheck((*(*message).prompt_input).os);
+                crate::input::os::reovim_fast_breakcheck(crate::input::prompt::prompt_hf::os());
             }
             if (*s).flags & 64 != 0 {
                 crate::input::complete::reovim_ins_compl_check_keys(30, false, completion);

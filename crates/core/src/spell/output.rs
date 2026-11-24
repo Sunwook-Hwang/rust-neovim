@@ -181,7 +181,7 @@ unsafe fn word(
                 && complete::reovim_ins_compl_add_infercase(
                     p,
                     text::length(p) as i32,
-                    *reovim_complete_host.ignore_case != 0,
+                    *reovim_complete_host.ignore_case() != 0,
                     ptr::null_mut(),
                     *direction,
                     false,

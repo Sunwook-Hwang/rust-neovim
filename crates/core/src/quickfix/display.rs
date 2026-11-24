@@ -208,7 +208,7 @@ unsafe fn list(e: *mut Exarg) {
             if ((*item).valid != 0 || all) && first <= i && i <= last {
                 list_entry(item, i, i == (*l).index);
             }
-            crate::input::os::reovim_os_breakcheck((*(*messages()).prompt_input).os);
+            crate::input::os::reovim_os_breakcheck(crate::input::prompt::prompt_hf::os());
             item = (*item).next;
             i += 1;
         }

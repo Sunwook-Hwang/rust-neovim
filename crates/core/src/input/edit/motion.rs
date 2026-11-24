@@ -76,7 +76,7 @@ pub(crate) unsafe fn conceal_line(window: *mut c_void, row: i32, check_cursor: b
 }
 
 unsafe fn window() -> *mut u8 {
-    unsafe { *(*crate::input::edit::retired::reovim_edit_host.buffers).current_window as *mut u8 }
+    unsafe { *crate::input::buffer::buffer_hf::current_window() as *mut u8 }
 }
 unsafe fn position(win: *mut c_void) -> *mut Position {
     unsafe {
@@ -117,7 +117,7 @@ motion!(reovim_oneright,()->i32,_h,{
  }
  // Resolve the window and viewport once: the per-step stores below would otherwise force the host chains to be reloaded.
  let win=window();let v=super::viewport(e);
- let p=super::lifecycle::cursor_text();if *p==0{return 0;}let length=crate::grapheme::reovim_utfc_ptr2len(p,(*e.mbyte).compose);
+ let p=super::lifecycle::cursor_text();if *p==0{return 0;}let length=crate::grapheme::reovim_utfc_ptr2len(p,(*crate::input::edit::edit_hf::mbyte()).compose);
  if *p.add(length as usize)==0&&virtual_flags(win.cast())&ONEMORE==0{return 0;}
  (*cursor(e)).col+=length;*win.add(crate::input::edit::movement::SET_WANT_OFFSET).cast::<bool>()=true;crate::cursor::viewport::reovim_adjust_skipcol(v);1
 });
@@ -135,11 +135,11 @@ motion!(reovim_oneleft,()->i32,_h,{
  *window().add(crate::input::edit::movement::SET_WANT_OFFSET).cast::<bool>()=true;(*cursor(e)).col-=1;if (*cursor(e)).col>0||(*cursor(e)).extra>1{super::lifecycle::adjust_cursor();}crate::cursor::viewport::reovim_adjust_skipcol(v);1
 });
 motion!(reovim_cursor_up_inner,(win:*mut c_void,count:i32,skip_conceal:bool)->(),_h,{
- let e=&crate::input::edit::retired::reovim_edit_host;let mut n=count;let mut line=(*position(win)).line;
+ let mut n=count;let mut line=(*position(win)).line;
  if n>=line{line=1;}else if concealed(win){
   fold(win,line,&mut line,ptr::null_mut());
   loop{let old=n;n-=1;if old==0{break;}line-=1;if line<=1{break;}n+=i32::from(skip_conceal&&conceal_line(win,line-1,true));
-   if n>0||!(*(*(*e.buffers).state).mode&16!=0||*(&raw const crate::startup::globals_retired::fdo_flags).cast::<u32>()&ALL_FOLDS!=0){fold(win,line,&mut line,ptr::null_mut());}
+   if n>0||!(*(*crate::input::buffer::buffer_hf::state()).mode&16!=0||*(&raw const crate::startup::globals_retired::fdo_flags).cast::<u32>()&ALL_FOLDS!=0){fold(win,line,&mut line,ptr::null_mut());}
   }line=line.max(1);
  }else{line-=n;}(*position(win)).line=line;
 });

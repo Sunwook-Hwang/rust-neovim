@@ -1261,7 +1261,7 @@ unsafe fn show_menu(
             (*h.grid).zindex = h.popup_zindex[1];
             redraw(h, config);
             crate::screen::reovim_setcursor_mayforce(*w.current_win, true, h.screen);
-            let key = crate::input::buffer::reovim_vgetc((*h.completion).buffers);
+            let key = crate::input::buffer::reovim_vgetc((*h.completion).buffers());
             if key == 27 || key == 3 || (*state).array.is_null() {
                 break;
             }
@@ -1284,7 +1284,7 @@ unsafe fn show_menu(
                     }
                 }
             } else if key == h.keys[4] {
-                crate::input::buffer::reovim_vungetc(key, (*h.completion).buffers);
+                crate::input::buffer::reovim_vungetc(key, (*h.completion).buffers());
                 break;
             } else if key == h.keys[5] || key == h.keys[6] || key == h.keys[7] {
                 select_mouse(h);

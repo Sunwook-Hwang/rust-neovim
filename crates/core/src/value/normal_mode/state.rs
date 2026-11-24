@@ -292,20 +292,20 @@ unsafe fn count_key(h: &NormalHost, s: *mut NormalState, between_digits: bool) {
     unsafe {
         let b = &*(*h.input_state).buffers;
         if (*s).ctrl_w {
-            *b.no_mapping += 1;
-            *b.allow_keys += 1;
+            *crate::input::buffer::buffer_hf::no_mapping() += 1;
+            *crate::input::buffer::buffer_hf::allow_keys() += 1;
         }
         if between_digits {
             *h.no_zero_mapping += 1;
         }
         let c = buffer::reovim_plain_vgetc(b);
-        (*s).c = crate::input::reader::language(c, true, &*(*b.reader).mapping);
+        (*s).c = crate::input::reader::language(c, true, &*crate::input::reader::rh_hf::mapping());
         if between_digits {
             *h.no_zero_mapping -= 1;
         }
         if (*s).ctrl_w {
-            *b.no_mapping -= 1;
-            *b.allow_keys -= 1;
+            *crate::input::buffer::buffer_hf::no_mapping() -= 1;
+            *crate::input::buffer::buffer_hf::allow_keys() -= 1;
         }
         (*s).need_flushbuf |= showcmd::add_to_showcmd(h, (*s).c);
     }

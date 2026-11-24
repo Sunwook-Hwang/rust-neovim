@@ -4,9 +4,9 @@ use super::characters::{self, OFF_B_P_SPL, OFF_W_P_SPELL};
 use super::language;
 use super::navigation;
 use super::retired::{
-    curwin_ptr, reovim_mbyte_host, reovim_normal_mode_host, reovim_os_input_host,
-    reovim_spell_navigation_host, reovim_spell_sugcommand_message, reovim_storage_change_host,
-    reovim_storage_undo_host, repl_from, repl_to, spell_suggest_timeout, sps_flags, sps_limit,
+    curwin_ptr, reovim_mbyte_host, reovim_normal_mode_host, reovim_spell_navigation_host,
+    reovim_spell_sugcommand_message, reovim_storage_change_host, reovim_storage_undo_host,
+    repl_from, repl_to, spell_suggest_timeout, sps_flags, sps_limit,
 };
 use super::suggest_drive;
 use super::suggest_list::{self, SugInfo, Suggest};
@@ -51,7 +51,7 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
     unsafe {
         let normal = &reovim_normal_mode_host;
         let msg = &*normal.messages;
-        let prompt_host = &*msg.prompt_input;
+
         let flags = sps_flags;
         // When 'rightleft' is set the list is drawn right-left.
         let rl = *(*curwin_ptr())
@@ -139,7 +139,9 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
             msg.prompt_input,
         );
         if mouse_used {
-            selected = count + 1 - (*prompt_host.command_row - *(*prompt_host.buffers).mouse_row);
+            selected = count + 1
+                - (*crate::input::prompt::prompt_hf::command_row()
+                    - *crate::input::buffer::buffer_hf::mouse_row());
         }
         *msg.lines_left = *msg.rows;
         *msg.scroll = msg_scroll_save;
@@ -318,7 +320,7 @@ unsafe fn suggest(count: i32) {
                 ptr::copy_nonoverlapping(tail.as_ptr(), p.add(col + word.len()), tail.len() + 1);
 
                 // For redo we use a change-word command.
-                let buffers = reovim_os_input_host.buffers;
+                let buffers = crate::input::os::os_hf::buffers();
                 input_buffer::reovim_ResetRedobuff(buffers);
                 input_buffer::reovim_AppendToRedobuff(c"ciw".as_ptr().cast(), buffers);
                 input_buffer::reovim_AppendToRedobuffLit(

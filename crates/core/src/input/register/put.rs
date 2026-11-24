@@ -61,7 +61,7 @@ pub(crate) unsafe fn splice(
     op: i32,
 ) {
     unsafe {
-        let m = (*register().input).messages;
+        let m = (*super::reg_hf::input()).messages;
         let _ = m;
         crate::extmark::extmark_splice(
             buffer,
@@ -82,7 +82,7 @@ pub(crate) unsafe fn splice(
 #[inline]
 pub(crate) unsafe fn get_indent() -> i32 {
     unsafe {
-        let m = (*register().input).messages;
+        let m = (*super::reg_hf::input()).messages;
         let _ = m;
         let h = &*((&raw const crate::value::indent::retired::reovim_indent_edit_host)
             .cast::<crate::value::indent::IndentEditHost>());
@@ -99,7 +99,7 @@ pub(crate) unsafe fn get_indent() -> i32 {
 #[inline]
 pub(crate) unsafe fn empty_register(name: i32) {
     unsafe {
-        let m = (*register().input).messages;
+        let m = (*super::reg_hf::input()).messages;
         let text = if name == 0 {
             c"\"".as_ptr().cast()
         } else {
@@ -116,9 +116,9 @@ pub(crate) unsafe fn empty_register(name: i32) {
 #[inline]
 pub(crate) unsafe fn too_long() {
     unsafe {
-        let m = (*register().input).messages;
+        let m = (*super::reg_hf::input()).messages;
         crate::message::reovim_emsg(
-            ((*(*m).prompt_input).translate)(
+            (crate::input::prompt::prompt_hf::translate)(
                 (&raw const crate::startup::globals_retired::e_resulting_text_too_long)
                     .cast::<u8>(),
             ),
@@ -129,7 +129,7 @@ pub(crate) unsafe fn too_long() {
 #[inline]
 pub(crate) unsafe fn more_lines(count: i32) {
     unsafe {
-        let m = (*register().input).messages;
+        let m = (*super::reg_hf::input()).messages;
         crate::message::reovim_msgmore(count, m)
     }
 }
@@ -140,10 +140,10 @@ unsafe fn register() -> &'static RegisterHost {
     }
 }
 unsafe fn buffer() -> *mut c_void {
-    unsafe { *register().current_buffer }
+    unsafe { *super::reg_hf::current_buffer() }
 }
 unsafe fn window() -> *mut c_void {
-    unsafe { *register().current_window }
+    unsafe { *super::reg_hf::current_window() }
 }
 unsafe fn cursor() -> *mut Position {
     unsafe {
@@ -209,10 +209,10 @@ unsafe fn duplicate(p: *const u8, n: usize) -> *mut u8 {
     unsafe { super::duplicate(register(), p, n) }
 }
 unsafe fn free(p: *mut u8) {
-    unsafe { (*register().input).free(p.cast()) }
+    unsafe { (*super::reg_hf::input()).free(p.cast()) }
 }
 unsafe fn allocate(n: usize) -> *mut u8 {
-    unsafe { (*register().input).allocate(n).cast() }
+    unsafe { (*super::reg_hf::input()).allocate(n).cast() }
 }
 unsafe fn cluster(_h: &PutHost, p: *const u8) -> i32 {
     unsafe {
@@ -329,7 +329,7 @@ pub unsafe extern "C" fn reovim_do_put(
     unsafe {
         let h = &*host;
         let r = register();
-        let b = &*r.buffers;
+        let b = &*super::reg_hf::buffers();
         let changes = &crate::storage::change::retired::reovim_storage_change_host;
         let insert = &*(&raw const crate::input::edit::retired::reovim_insert_text_host)
             .cast::<crate::input::edit::text::InsertTextHost>();
@@ -349,7 +349,9 @@ pub unsafe extern "C" fn reovim_do_put(
         *start() = *cursor();
         *end() = *cursor();
         if name == 46 && reg.is_null() {
-            let command = if *b.visual_active && *(*b.state).visual_mode != 86 {
+            let command = if *crate::input::buffer::buffer_hf::visual_active()
+                && *(*crate::input::buffer::buffer_hf::state()).visual_mode != 86
+            {
                 99
             } else if flags & 8 != 0 {
                 105
@@ -762,7 +764,7 @@ pub unsafe extern "C" fn reovim_do_put(
                     let starting = number;
                     let mut last = 0;
                     let mut head_offset = 0;
-                    if *b.visual_active {
+                    if *crate::input::buffer::buffer_hf::visual_active() {
                         last = visual_boundary(crate::input::register::retired::BUF_VISUAL_END)
                             .line
                             .max(
@@ -804,7 +806,8 @@ pub unsafe extern "C" fn reovim_do_put(
                                     i32::MAX
                                 };
                             }
-                            if *b.visual_active && col > old_length {
+                            if *crate::input::buffer::buffer_hf::visual_active() && col > old_length
+                            {
                                 number += 1;
                                 if number <= last {
                                     continue;
@@ -828,17 +831,17 @@ pub unsafe extern "C" fn reovim_do_put(
                             }
                             change::views::reovim_change_bytes(number, col, changes.views());
                             splice_columns(h, number - 1, col, 0, total as i32);
-                            if *b.visual_active {
+                            if *crate::input::buffer::buffer_hf::visual_active() {
                                 number += 1;
                             }
-                            if !*b.visual_active || number > last {
+                            if !*crate::input::buffer::buffer_hf::visual_active() || number > last {
                                 break;
                             }
                         }
                     }
                     *end() = *cursor();
                     (*end()).col -= head_offset;
-                    if total != 0 && (*r.restart_edit != 0 || flags & 2 != 0) {
+                    if total != 0 && (*super::reg_hf::restart_edit() != 0 || flags & 2 != 0) {
                         (*cursor()).col += 1;
                     } else {
                         (*cursor()).col -= head_offset;
@@ -1056,7 +1059,7 @@ pub unsafe extern "C" fn reovim_do_put(
             free(array.cast());
         }
         if !is_terminal() {
-            *b.visual_active = false;
+            *crate::input::buffer::buffer_hf::visual_active() = false;
         }
         adjust_eol();
     }
@@ -1066,33 +1069,21 @@ pub(crate) unsafe fn virtual_position(a0: *mut c_void, a1: *mut Position, a2: i3
     unsafe {
         let mut scratch =
             core::mem::MaybeUninit::<crate::input::edit::text::CharacterSizeContext>::uninit();
-        let v = (*(*(*(&raw const crate::input::register::retired::reovim_register_host)
-            .cast::<crate::input::register::RegisterHost>())
-        .buffers)
-            .mouse)
-            .viewport;
+        let v = (*crate::input::buffer::buffer_hf::mouse()).viewport;
         crate::cursor::reovim_getvpos(a0, a1, a2, scratch.as_mut_ptr().cast(), (*v).cursor)
     }
 }
 #[inline]
 pub(crate) unsafe fn before_cursor(a0: *mut c_void) {
     unsafe {
-        let v = (*(*(*(&raw const crate::input::register::retired::reovim_register_host)
-            .cast::<crate::input::register::RegisterHost>())
-        .buffers)
-            .mouse)
-            .viewport;
+        let v = (*crate::input::buffer::buffer_hf::mouse()).viewport;
         crate::cursor::viewport::reovim_changed_cline_bef_curs(a0, v)
     }
 }
 #[inline]
 pub(crate) unsafe fn invalidate_bottom(a0: *mut c_void) {
     unsafe {
-        let v = (*(*(*(&raw const crate::input::register::retired::reovim_register_host)
-            .cast::<crate::input::register::RegisterHost>())
-        .buffers)
-            .mouse)
-            .viewport;
+        let v = (*crate::input::buffer::buffer_hf::mouse()).viewport;
         crate::cursor::viewport::reovim_invalidate_botline_win(a0, v)
     }
 }

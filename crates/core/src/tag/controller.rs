@@ -72,12 +72,13 @@ unsafe fn formatted(m: *const crate::message::Host, code: i32, name: *const u8) 
             } else {
                 c"E429: File \"%s\" does not exist".as_ptr().cast()
             };
-            let fmt = ((*(*m).prompt_input).translate)(raw);
+            let fmt = (crate::input::prompt::prompt_hf::translate)(raw);
             snprintf((*m).error_buffer, (*m).io_capacity, fmt, arg);
             crate::message::reovim_semsg(m);
         } else {
-            let fmt =
-                ((*(*m).prompt_input).translate)(c"File \"%s\" does not exist".as_ptr().cast());
+            let fmt = (crate::input::prompt::prompt_hf::translate)(
+                c"File \"%s\" does not exist".as_ptr().cast(),
+            );
             snprintf((*m).io_buffer, (*m).io_capacity, fmt, arg);
             crate::message::reovim_smsg(0, m);
         }

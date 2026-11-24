@@ -227,9 +227,9 @@ unsafe fn put(d: &mut Dict, key: &CStr, value: Object) {
 unsafe fn position(ui: *const RemoteUi) -> usize {
     unsafe { (*ui).packer.cursor.offset_from((*ui).packer.start) as usize }
 }
-unsafe fn destroy(h: &Host, ui: *mut RemoteUi) {
+unsafe fn destroy(_h: &Host, ui: *mut RemoteUi) {
     unsafe {
-        let a = (*h.helpers).allocation;
+        let a = crate::api::helpers::helpers_hf::allocation();
         allocation::reovim_xfree((*ui).packer.start.cast(), a);
         allocation::reovim_xfree((*ui).term_name.cast(), a);
         (*ui).term_name = ptr::null_mut();
@@ -246,9 +246,10 @@ unsafe fn finish_event(_h: &Host, ui: *mut RemoteUi) {
         }
     }
 }
-unsafe fn alloc(h: &Host, ui: *mut RemoteUi) {
+unsafe fn alloc(_h: &Host, ui: *mut RemoteUi) {
     unsafe {
-        let block = allocation::reovim_alloc_block((*h.helpers).allocation).cast::<u8>();
+        let block = allocation::reovim_alloc_block(crate::api::helpers::helpers_hf::allocation())
+            .cast::<u8>();
         (*ui).packer.start = block;
         (*ui).packer.cursor = block;
         (*ui).packer.end = block.add(UI_BUF_SIZE);
@@ -258,7 +259,7 @@ unsafe fn alloc(h: &Host, ui: *mut RemoteUi) {
 /// # Safety
 /// Block is transferred by the canonical stream and belongs to the Native allocation owner.
 pub unsafe extern "C" fn reovim_api_ui_release_block(block: *mut c_void) {
-    unsafe { allocation::reovim_free_block(block, helpers::reovim_api_helpers_host.allocation) }
+    unsafe { allocation::reovim_free_block(block, crate::api::helpers::helpers_hf::allocation()) }
 }
 unsafe fn flush_buffer(h: &Host, ui: *mut RemoteUi, incomplete: bool) {
     unsafe {
@@ -897,8 +898,12 @@ unsafe fn event(h: &Host, ui: *mut RemoteUi, name: *mut u8, args: Array) {
             push(h, ui, actual_name, args);
         }
         if translated {
-            let memory = allocation::reovim_arena_finish(a, (*h.helpers).allocation);
-            allocation::reovim_arena_mem_free(memory, (*h.helpers).allocation);
+            let memory =
+                allocation::reovim_arena_finish(a, crate::api::helpers::helpers_hf::allocation());
+            allocation::reovim_arena_mem_free(
+                memory,
+                crate::api::helpers::helpers_hf::allocation(),
+            );
         }
     }
 }
@@ -1185,8 +1190,12 @@ unsafe fn attach(
             helpers::set_error(&*h.helpers, e, 1, b"Expected width > 0 and height > 0");
             return;
         }
-        let ui = allocation::reovim_xcalloc(1, mem::size_of::<RemoteUi>(), (*h.helpers).allocation)
-            .cast::<RemoteUi>();
+        let ui = allocation::reovim_xcalloc(
+            1,
+            mem::size_of::<RemoteUi>(),
+            crate::api::helpers::helpers_hf::allocation(),
+        )
+        .cast::<RemoteUi>();
         (*ui).channel = id;
         (*ui).width = width as i32;
         (*ui).height = height as i32;
@@ -1197,7 +1206,7 @@ unsafe fn attach(
             let item = *options.items.add(i);
             set_option(h, ui, true, item.key, item.value, e);
             if (*e).kind != -1 {
-                allocation::reovim_xfree(ui.cast(), (*h.helpers).allocation);
+                allocation::reovim_xfree(ui.cast(), crate::api::helpers::helpers_hf::allocation());
                 return;
             }
         }

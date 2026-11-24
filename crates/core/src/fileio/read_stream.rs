@@ -603,7 +603,7 @@ impl<'a> Stream<'a> {
                     }
                     s.error = matches!(result, ScanResult::Stop);
                     b.linerest = b.cursor.offset_from(b.start);
-                    reovim_os_breakcheck((*m.prompt_input).os);
+                    reovim_os_breakcheck(crate::input::prompt::prompt_hf::os());
                 }
                 break;
             }

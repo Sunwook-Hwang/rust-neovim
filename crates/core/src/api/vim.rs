@@ -267,23 +267,24 @@ unsafe fn invalid_integer(h: &Host, err: *mut Error, name: &'static CStr, n: i64
 }
 unsafe fn get_var(h: &Host, name: String, arena: *mut Arena, err: *mut Error) -> Object {
     unsafe {
-        let helpers = &*h.helpers;
         let mut item = value::reovim_tv_dict_find(
-            helpers.values,
-            (*(*h.helpers).evaluator).global_dict,
+            crate::api::helpers::helpers_hf::values(),
+            (*crate::api::helpers::helpers_hf::evaluator()).global_dict,
             name.data,
             name.size as isize,
         );
         if item.is_null() {
             let found = script_autoload(name.data, name.size, false)
-                && !crate::ex_eval::reovim_aborting((*(*h.helpers).exceptions).primitive());
+                && !crate::ex_eval::reovim_aborting(
+                    (*crate::api::helpers::helpers_hf::exceptions()).primitive(),
+                );
             if !found {
                 return missing_var(h, name, err);
             }
             // Autoload can replace the dictionary and its entries. Never retain a pre-callback slot.
             item = value::reovim_tv_dict_find(
-                helpers.values,
-                (*(*h.helpers).evaluator).global_dict,
+                crate::api::helpers::helpers_hf::values(),
+                (*crate::api::helpers::helpers_hf::evaluator()).global_dict,
                 name.data,
                 name.size as isize,
             );
@@ -315,7 +316,7 @@ unsafe fn set_var(h: &Host, name: String, o: Object, err: *mut Error) {
     unsafe {
         helpers::reovim_api_dict_set_var(
             h.helpers,
-            (*(*h.helpers).evaluator).global_dict,
+            (*crate::api::helpers::helpers_hf::evaluator()).global_dict,
             name,
             o,
             false,
@@ -329,7 +330,7 @@ unsafe fn del_var(h: &Host, name: String, err: *mut Error) {
     unsafe {
         helpers::reovim_api_dict_set_var(
             h.helpers,
-            (*(*h.helpers).evaluator).global_dict,
+            (*crate::api::helpers::helpers_hf::evaluator()).global_dict,
             name,
             helpers::nil(),
             true,
@@ -343,7 +344,7 @@ unsafe fn get_vvar(h: &Host, name: String, arena: *mut Arena, err: *mut Error) -
     unsafe {
         helpers::reovim_api_dict_get_value(
             h.helpers,
-            (*(*h.helpers).evaluator).vim_dict,
+            (*crate::api::helpers::helpers_hf::evaluator()).vim_dict,
             name,
             arena,
             err,
@@ -354,7 +355,7 @@ unsafe fn set_vvar(h: &Host, name: String, o: Object, err: *mut Error) {
     unsafe {
         helpers::reovim_api_dict_set_var(
             h.helpers,
-            (*(*h.helpers).evaluator).vim_dict,
+            (*crate::api::helpers::helpers_hf::evaluator()).vim_dict,
             name,
             o,
             false,
@@ -528,7 +529,7 @@ unsafe fn get_context(
 unsafe fn load_context(h: &Host, d: Dict, err: *mut Error) -> Object {
     unsafe {
         let mut ctx: Context = mem::zeroed();
-        let emsg = (*h.helpers).emsg;
+        let emsg = crate::api::helpers::helpers_hf::emsg();
         let saved = *emsg;
         *emsg = 0;
         context::ctx_from_dict(d, &mut ctx, err);
@@ -543,9 +544,13 @@ unsafe fn load_context(h: &Host, d: Dict, err: *mut Error) -> Object {
 unsafe fn get_mode(h: &Host, arena: *mut Arena) -> Dict {
     unsafe {
         let mut out = helpers::reovim_api_arena_dict(h.helpers, arena, 2);
-        let text =
-            allocation::reovim_arena_alloc(arena, MODE_CAPACITY, false, (*h.helpers).allocation)
-                .cast::<u8>();
+        let text = allocation::reovim_arena_alloc(
+            arena,
+            MODE_CAPACITY,
+            false,
+            crate::api::helpers::helpers_hf::allocation(),
+        )
+        .cast::<u8>();
         state::reovim_get_mode(text, h.state);
         let blocking = os::reovim_input_blocking(h.input);
         put(&mut out, c"mode", string(cstring(text)));
@@ -768,7 +773,10 @@ unsafe fn proc_children(h: &Host, pid: i64, arena: *mut Arena, err: *mut Error) 
                 append(&mut out, integer(*processes.add(i) as i64));
             }
         }
-        allocation::reovim_xfree(processes.cast(), (*h.helpers).allocation);
+        allocation::reovim_xfree(
+            processes.cast(),
+            crate::api::helpers::helpers_hf::allocation(),
+        );
         out
     }
 }
@@ -919,7 +927,7 @@ unsafe fn set_highlight(
         if (*err).kind == -1 {
             let saved = helpers::reovim_api_api_set_sctx(h.helpers, id);
             hlcore::namespace::ns_hl_def(ns as i32, hl, attrs, link, opts, &*h.highlight_core);
-            *(*h.helpers).script = saved;
+            *crate::api::helpers::helpers_hf::script() = saved;
         }
     }
 }
@@ -994,21 +1002,24 @@ unsafe fn feedkeys(h: &Host, keys: String, mode: String, escape: bool) {
                 if insert {
                     0
                 } else {
-                    (*(*h.buffers).type_buffer).length
+                    (*crate::input::buffer::buffer_hf::type_buffer()).length
                 },
                 !typed,
                 false,
                 h.buffers,
             );
             if *h.input_busy != 0 {
-                *(*h.buffers).filled = true;
+                *crate::input::buffer::buffer_hf::filled() = true;
             }
         }
         if escape {
-            allocation::reovim_xfree(escaped.cast(), (*h.helpers).allocation);
+            allocation::reovim_xfree(
+                escaped.cast(),
+                crate::api::helpers::helpers_hf::allocation(),
+            );
         }
         if execute {
-            let scroll = (*h.buffers).message_scroll;
+            let scroll = crate::input::buffer::buffer_hf::message_scroll();
             let saved = *scroll;
             *scroll = 0;
             if !dangerous {
@@ -1315,7 +1326,7 @@ unsafe fn runtime_callback(
                 b.array.items = if b.array.items == inline {
                     let items = allocation::reovim_xmalloc(
                         capacity * mem::size_of::<Object>(),
-                        (*helpers).allocation,
+                        crate::api::helpers::helpers_hf::allocation(),
                     )
                     .cast();
                     ptr::copy_nonoverlapping(inline, items, b.array.size);
@@ -1324,7 +1335,7 @@ unsafe fn runtime_callback(
                     allocation::reovim_xrealloc(
                         b.array.items.cast(),
                         capacity * mem::size_of::<Object>(),
-                        (*helpers).allocation,
+                        crate::api::helpers::helpers_hf::allocation(),
                     )
                     .cast()
                 };
@@ -1535,8 +1546,13 @@ unsafe fn inspect_cell(
         }
         out = helpers::reovim_api_arena_array(h.helpers, arena, 3);
         let off = *(*g).line_offset.add(row as usize) + col as usize;
-        let text = allocation::reovim_arena_alloc(arena, MAX_SCHAR, false, (*h.helpers).allocation)
-            .cast::<u8>();
+        let text = allocation::reovim_arena_alloc(
+            arena,
+            MAX_SCHAR,
+            false,
+            crate::api::helpers::helpers_hf::allocation(),
+        )
+        .cast::<u8>();
         crate::grid::controller::abi::reovim_grid_schar_get(text, *(*g).chars.add(off), h.grids);
         append(&mut out, string(cstring(text)));
         let attr = *(*g).attrs.add(off);
@@ -1575,14 +1591,14 @@ unsafe fn invalidate_glyphs(h: &Host) {
         *(*h.screen).must_redraw = CLEAR_REDRAW;
     }
 }
-unsafe fn unpack(h: &Host, text: String, arena: *mut Arena, err: *mut Error) -> Object {
+unsafe fn unpack(_h: &Host, text: String, arena: *mut Arena, err: *mut Error) -> Object {
     unsafe {
         crate::event::unpacker::reovim_unpack(
             text.data,
             text.size,
             arena,
             err,
-            (*h.helpers).unpacker,
+            crate::api::helpers::helpers_hf::unpacker(),
         )
     }
 }
@@ -1638,7 +1654,10 @@ unsafe fn get_mark(
         };
         let (row, col) = if filename.is_null() || pos.line <= 0 {
             if allocated {
-                allocation::reovim_xfree(filename.cast(), (*h.helpers).allocation);
+                allocation::reovim_xfree(
+                    filename.cast(),
+                    crate::api::helpers::helpers_hf::allocation(),
+                );
                 allocated = false;
             }
             filename = c"".as_ptr().cast_mut().cast();
@@ -1660,7 +1679,10 @@ unsafe fn get_mark(
             )),
         );
         if allocated {
-            allocation::reovim_xfree(filename.cast(), (*h.helpers).allocation);
+            allocation::reovim_xfree(
+                filename.cast(),
+                crate::api::helpers::helpers_hf::allocation(),
+            );
         }
         out
     }
@@ -1767,7 +1789,7 @@ unsafe fn put_text(
             arena,
             lines.size * mem::size_of::<String>(),
             true,
-            (*h.helpers).allocation,
+            crate::api::helpers::helpers_hf::allocation(),
         )
         .cast();
         reg.count = lines.size;
@@ -1791,7 +1813,7 @@ unsafe fn put_text(
         let mut saved = mem::zeroed();
         helpers::reovim_api_try_enter(h.helpers, &mut saved);
         let visual = *(*h.windows).visual_active;
-        let silent = (*(*(*h.registers).input).messages).silent;
+        let silent = (*(*crate::input::register::reg_hf::input()).messages).silent;
         *silent += 1;
         register::put::reovim_do_put(
             0,
@@ -1799,7 +1821,7 @@ unsafe fn put_text(
             if after { 1 } else { -1 },
             1,
             if follow { PUT_END } else { 0 },
-            (*h.registers).put_host,
+            crate::input::register::reg_hf::put_host(),
         );
         *silent -= 1;
         *(*h.windows).visual_active = visual;
@@ -2626,9 +2648,13 @@ unsafe fn eval_statusline(
             read(win, crate::value::window::WIN_WIDTH)
         };
         let mut out = helpers::reovim_api_arena_dict(h.helpers, arena, 3);
-        let buffer =
-            allocation::reovim_arena_alloc(arena, MAX_PATH_SCRATCH, false, (*h.helpers).allocation)
-                .cast::<u8>();
+        let buffer = allocation::reovim_arena_alloc(
+            arena,
+            MAX_PATH_SCRATCH,
+            false,
+            crate::api::helpers::helpers_hf::allocation(),
+        )
+        .cast::<u8>();
         let mut records = ptr::null_mut();
         let mut n = 0;
         let cursorbind = win
@@ -2689,18 +2715,22 @@ unsafe fn eval_statusline(
                 } else if r.user_highlight < 0 {
                     crate::highlight_group::boundary::reovim_group_syn_id2name(
                         -r.user_highlight,
-                        (*h.helpers).groups,
+                        crate::api::helpers::helpers_hf::groups(),
                     )
                 } else {
                     let mut name = format!("User{}", r.user_highlight).into_bytes();
                     name.push(0);
-                    allocation::reovim_arena_strdup(arena, name.as_ptr(), (*h.helpers).allocation)
-                        .cast_const()
+                    allocation::reovim_arena_strdup(
+                        arena,
+                        name.as_ptr(),
+                        crate::api::helpers::helpers_hf::allocation(),
+                    )
+                    .cast_const()
                 };
                 let combine = if r.item == b's' as i32 {
                     crate::highlight_group::boundary::reovim_group_syn_id2name(
                         scl_id,
-                        (*h.helpers).groups,
+                        crate::api::helpers::helpers_hf::groups(),
                     )
                 } else if r.item == b'C' as i32 {
                     group

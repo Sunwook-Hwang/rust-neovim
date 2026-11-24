@@ -1402,7 +1402,7 @@ unsafe fn show_one_mark(
         if !crate::message::reovim_message_filtered(name, &raw const reovim_message_core_host) {
             if !*h.did_title {
                 crate::message::reovim_msg_puts_title(
-                    ((*reovim_message_core_host.prompt_input).translate)(
+                    (crate::input::prompt::prompt_hf::translate)(
                         c"\nmark line  col file/text".as_ptr().cast(),
                     ),
                     &raw const reovim_message_core_host,
@@ -1659,7 +1659,7 @@ unsafe fn ex_jumps(h: &MarkHost, _eap: *mut c_void) {
             &raw const reovim_message_core_host,
         );
         crate::message::reovim_msg_puts_title(
-            ((*reovim_message_core_host.prompt_input).translate)(
+            (crate::input::prompt::prompt_hf::translate)(
                 c"\n jump line  col file/text".as_ptr().cast(),
             ),
             &raw const reovim_message_core_host,
@@ -1727,7 +1727,7 @@ unsafe fn ex_changes(h: &MarkHost, _eap: *mut c_void) {
             &raw const reovim_message_core_host,
         );
         crate::message::reovim_msg_puts_title(
-            ((*reovim_message_core_host.prompt_input).translate)(
+            (crate::input::prompt::prompt_hf::translate)(
                 c"\nchange line  col text".as_ptr().cast(),
             ),
             &raw const reovim_message_core_host,

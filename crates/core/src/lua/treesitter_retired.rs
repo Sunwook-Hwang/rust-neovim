@@ -34,12 +34,7 @@ use core::{
 pub(super) use crate::allocation::xstrdup;
 pub(super) use crate::ffi::libuv::{uv_dlclose, uv_dlerror, uv_dlopen, uv_dlsym};
 pub(super) use crate::foundations::memory_retired::{xcalloc, xfree, xmalloc, xrealloc};
-
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(super) fn ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
-    pub(super) fn ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32;
-}
+pub(super) use crate::storage::memline::native::{ml_get_buf, ml_get_buf_len};
 
 /// Verified `buf_T` field offsets.
 pub(super) const BUF_ML_LINE_COUNT: usize = 8;

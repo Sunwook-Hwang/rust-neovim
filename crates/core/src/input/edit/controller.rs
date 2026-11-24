@@ -202,7 +202,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key_post(
 ) {
     unsafe {
         let h = &*host;
-        let e = &crate::input::edit::retired::reovim_edit_host;
+
         if (*state).character != EVENT_KEY
             && complete::tail::reovim_ctrl_x_mode_normal(
                 (&raw const crate::input::complete::retired::reovim_complete_host)
@@ -215,7 +215,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key_post(
             (&raw const crate::input::complete::retired::reovim_complete_host)
                 .cast::<crate::input::complete::CompleteHost>(),
         ) && !complete::tail::reovim_ins_compl_win_active(
-            *(*e.buffers).current_window,
+            *crate::input::buffer::buffer_hf::current_window(),
             (&raw const crate::input::complete::retired::reovim_complete_host)
                 .cast::<crate::input::complete::CompleteHost>(),
         ) {
@@ -227,7 +227,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key_post(
         if *super::retired::arrow_used() {
             (*state).inserted_space = 0;
         }
-        if *e.cindent
+        if *crate::input::edit::edit_hf::cindent()
             && indent_on()
             && complete::tail::reovim_ctrl_x_mode_normal(
                 (&raw const crate::input::complete::retired::reovim_complete_host)
@@ -280,7 +280,7 @@ pub unsafe extern "C" fn reovim_ins_ctrl_hat(_host: *const ControllerHost) {
             (&raw const crate::input::mapping::retired::reovim_mapping_host)
                 .cast::<crate::input::mapping::MappingHost>(),
         ) {
-            let mode = (*(*e.buffers).state).mode.cast_mut();
+            let mode = (*crate::input::buffer::buffer_hf::state()).mode.cast_mut();
             if *mode & 32 != 0 {
                 *super::buffer(e).add(INPUT_MODE_OFFSET).cast::<i64>() = 0;
                 *mode &= !32;
@@ -319,7 +319,7 @@ pub unsafe extern "C" fn reovim_ins_ctrl_(_host: *const ControllerHost) {
         *(&raw mut crate::startup::globals_retired::p_ri).cast::<i32>() =
             i32::from(*(&raw mut crate::startup::globals_retired::p_ri).cast::<i32>() == 0);
         *((&raw const crate::input::edit::retired::revins_on).cast::<bool>()).cast_mut() =
-            *(*(*e.buffers).state).mode == 16
+            *(*crate::input::buffer::buffer_hf::state()).mode == 16
                 && *(&raw mut crate::startup::globals_retired::p_ri).cast::<i32>() != 0;
         if *((&raw const crate::input::edit::retired::revins_on).cast::<bool>()) {
             *(&raw const crate::input::edit::retired::revins_scol)
@@ -343,8 +343,8 @@ pub unsafe extern "C" fn reovim_ins_ctrl_(_host: *const ControllerHost) {
 pub unsafe extern "C" fn reovim_ins_insert(replace_state: i32, host: *const ControllerHost) {
     unsafe {
         let h = &*host;
-        let e = &crate::input::edit::retired::reovim_edit_host;
-        let mode = (*(*e.buffers).state).mode.cast_mut();
+
+        let mode = (*crate::input::buffer::buffer_hf::state()).mode.cast_mut();
         let name = if *mode & 0x100 != 0 {
             c"i"
         } else if replace_state == 0x310 {
@@ -360,9 +360,12 @@ pub unsafe extern "C" fn reovim_ins_insert(replace_state: i32, host: *const Cont
             replace_state
         }) | (*mode & 32);
         super::super::state::reovim_may_trigger_modechanged(
-            (*crate::input::edit::retired::reovim_edit_host.buffers).state,
+            crate::input::buffer::buffer_hf::state(),
         );
-        super::super::buffer::reovim_AppendCharToRedobuff(INSERT_KEY, e.buffers);
+        super::super::buffer::reovim_AppendCharToRedobuff(
+            INSERT_KEY,
+            crate::input::edit::edit_hf::buffers(),
+        );
         show_mode();
         cursor_shape();
     }
@@ -382,7 +385,7 @@ pub unsafe extern "C" fn reovim_ins_del(_host: *const ControllerHost) {
                 crate::input::edit::movement::beep(BACKSPACE_BEEP);
             } else {
                 (*super::cursor(e)).col = column;
-                if *(*(*e.buffers).state).mode & 0x200 != 0
+                if *(*crate::input::buffer::buffer_hf::state()).mode & 0x200 != 0
                     && *(&raw mut crate::startup::globals_retired::orig_line_count).cast::<i32>()
                         > *super::buffer(e)
                             .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
@@ -401,7 +404,10 @@ pub unsafe extern "C" fn reovim_ins_del(_host: *const ControllerHost) {
         *(&raw mut crate::startup::globals_retired::did_si).cast::<bool>() = false;
         *(&raw mut crate::startup::globals_retired::can_si).cast::<bool>() = false;
         *(&raw mut crate::startup::globals_retired::can_si_back).cast::<bool>() = false;
-        super::super::buffer::reovim_AppendCharToRedobuff(DELETE_KEY, e.buffers);
+        super::super::buffer::reovim_AppendCharToRedobuff(
+            DELETE_KEY,
+            crate::input::edit::edit_hf::buffers(),
+        );
     }
 }
 
@@ -410,13 +416,13 @@ pub unsafe extern "C" fn reovim_ins_del(_host: *const ControllerHost) {
 pub unsafe extern "C" fn reovim_ins_ctrl_g(_host: *const ControllerHost) {
     unsafe {
         let e = &crate::input::edit::retired::reovim_edit_host;
-        let b = &*e.buffers;
+        let b = &*crate::input::edit::edit_hf::buffers();
         set_cursor();
-        *b.no_mapping += 1;
-        *b.allow_keys += 1;
+        *crate::input::buffer::buffer_hf::no_mapping() += 1;
+        *crate::input::buffer::buffer_hf::allow_keys() += 1;
         let character = super::super::buffer::reovim_plain_vgetc(b);
-        *b.no_mapping -= 1;
-        *b.allow_keys -= 1;
+        *crate::input::buffer::buffer_hf::no_mapping() -= 1;
+        *crate::input::buffer::buffer_hf::allow_keys() -= 1;
         if character == UP_KEY || matches!(character, 11 | 107) {
             super::movement::reovim_ins_up(
                 true,
@@ -435,7 +441,7 @@ pub unsafe extern "C" fn reovim_ins_ctrl_g(_host: *const ControllerHost) {
                         (&raw const crate::storage::undo::retired::reovim_storage_undo_host)
                             .cast::<crate::storage::undo::UndoHost>(),
                     );
-                    *e.need_undo.cast_mut() = true;
+                    *crate::input::edit::edit_hf::need_undo().cast_mut() = true;
                     *(&raw mut crate::input::edit::retired::update_Insstart_orig).cast::<bool>() =
                         false;
                     *((&raw mut crate::startup::globals_retired::Insstart)

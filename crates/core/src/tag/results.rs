@@ -10,7 +10,9 @@ use core::{ffi::c_void, mem::MaybeUninit, ptr};
 unsafe fn duplicate(m: *const Host, field: *const u8) {
     unsafe {
         crate::message::reovim_verbose_enter(m);
-        let fmt = ((*(*m).prompt_input).translate)(c"Duplicate field name: %s".as_ptr().cast());
+        let fmt = (crate::input::prompt::prompt_hf::translate)(
+            c"Duplicate field name: %s".as_ptr().cast(),
+        );
         let arg = if field.is_null() {
             c"[NULL]".as_ptr().cast()
         } else {

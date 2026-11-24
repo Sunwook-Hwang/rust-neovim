@@ -477,7 +477,7 @@ unsafe fn create(
                 reference,
                 force,
             );
-            *helper().script = saved;
+            *crate::api::helpers::helpers_hf::script() = saved;
             if status != 1 {
                 fail(e, 0, b"Failed to create user command");
             }
@@ -568,9 +568,13 @@ unsafe fn parse(
         let mut out = mem::zeroed::<CommandOptions>();
         let mut ea = mem::zeroed::<Exarg>();
         let mut info = mem::zeroed::<ParseInfo>();
-        let mut cmdline =
-            allocation::reovim_arena_memdupz(a, input.data.cast(), input.size, helper().allocation)
-                .cast::<u8>();
+        let mut cmdline = allocation::reovim_arena_memdupz(
+            a,
+            input.data.cast(),
+            input.size,
+            crate::api::helpers::helpers_hf::allocation(),
+        )
+        .cast::<u8>();
         let mut error = ptr::null();
         if !parser::reovim_parse_cmdline(
             &mut cmdline,
@@ -611,8 +615,13 @@ unsafe fn parse(
             }
         } else {
             let (mut end, mut len, mut done) = (0, 0, false);
-            let mut buf = allocation::reovim_arena_alloc(a, length + 1, false, helper().allocation)
-                .cast::<u8>();
+            let mut buf = allocation::reovim_arena_alloc(
+                a,
+                length + 1,
+                false,
+                crate::api::helpers::helpers_hf::allocation(),
+            )
+            .cast::<u8>();
             args = helpers::arena_array(
                 helper(),
                 a,
@@ -920,7 +929,7 @@ unsafe fn build(line: *mut *mut u8, ea: *mut Exarg, info: *const ParseInfo, args
             text.push(b' ');
             text.push(e.regname as u8);
         }
-        let alloc = helper().allocation;
+        let alloc = crate::api::helpers::helpers_hf::allocation();
         e.argc = args.size;
         e.arglens = if args.size > 0 {
             allocation::reovim_xcalloc(args.size, mem::size_of::<usize>(), alloc).cast()
@@ -1054,7 +1063,7 @@ unsafe fn execute(
         let range = &*d.range;
         let lookup = &*range.lookup();
         let masks = &usercmd_retired::ATTRIBUTE_MASKS;
-        let alloc = helper().allocation;
+        let alloc = crate::api::helpers::helpers_hf::allocation();
         let present = |i: usize| cmd.present & CMD_BITS[i] != 0;
         'command: {
             if !present(0) {
@@ -1504,7 +1513,7 @@ unsafe fn execute(
                 false,
                 p.dispatch,
             );
-            *helper().script = context;
+            *crate::api::helpers::helpers_hf::script() = context;
             if opts.output {
                 *messages.capture.cast_mut() = old_capture;
                 *messages.silent = old_silent;
@@ -1550,16 +1559,6 @@ unsafe extern "C" {
 use crate::command::ex_docmd_retired::reovim_command_parser_host;
 use crate::completion::user_context::usercmd_retired;
 use crate::ex_eval::retired::reovim_ex_exception_host;
-// Same signature as the other crate declarations (`clashing_extern_declarations`).
-unsafe extern "C-unwind" {
-    fn apply_autocmds(
-        event: i32,
-        name: *const core::ffi::c_char,
-        io: *const core::ffi::c_char,
-        force: bool,
-        buf: *mut c_void,
-    ) -> bool;
-}
 macro_rules! entry{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Retains Neovim's `api/command.c` C entry point contract.
@@ -1638,7 +1637,15 @@ unsafe fn apply_autocmds_cast(
     force: bool,
     buf: *mut c_void,
 ) -> bool {
-    unsafe { apply_autocmds(event, fname.cast(), fname_io.cast(), force, buf) }
+    unsafe {
+        crate::autocmd::retired::apply_autocmds(
+            event,
+            fname.cast_mut(),
+            fname_io.cast_mut(),
+            force,
+            buf,
+        )
+    }
 }
 
 #[cfg(test)]

@@ -78,15 +78,15 @@ pub(super) unsafe fn nv_z_get_count(h: &NormalHost, cap: *mut Command, key: *mut
         let mut count = *key - i32::from(b'0');
         let b = &*(*h.input_state).buffers;
         loop {
-            *b.no_mapping += 1;
-            *b.allow_keys += 1;
+            *crate::input::buffer::buffer_hf::no_mapping() += 1;
+            *crate::input::buffer::buffer_hf::allow_keys() += 1;
             let c = crate::input::reader::language(
                 buffer::reovim_plain_vgetc(b),
                 true,
-                &*(*b.reader).mapping,
+                &*crate::input::reader::rh_hf::mapping(),
             );
-            *b.no_mapping -= 1;
-            *b.allow_keys -= 1;
+            *crate::input::buffer::buffer_hf::no_mapping() -= 1;
+            *crate::input::buffer::buffer_hf::allow_keys() -= 1;
             showcmd::add_to_showcmd(h, c);
             if c == *h.keys.add(K_DEL) || c == *h.keys.add(K_KDEL) {
                 count /= 10;

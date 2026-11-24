@@ -448,7 +448,7 @@ unsafe fn group_create(channel: u64, name: String, o: *const GroupOptions, e: *m
                 aucmd_del_for_event_and_group(event, id);
             }
         }
-        *helper().script = old;
+        *crate::api::helpers::helpers_hf::script() = old;
         id as i64
     }
 }
@@ -570,7 +570,7 @@ unsafe fn create(
                         command,
                         &mut callback,
                     );
-                    *helper().script = old;
+                    *crate::api::helpers::helpers_hf::script() = old;
                     if result == 0 {
                         fail(e, b"Failed to set autocmd");
                         break 'create;
@@ -579,7 +579,10 @@ unsafe fn create(
             }
         }
         if !command.is_null() {
-            crate::allocation::reovim_xfree(command.cast(), helper().allocation);
+            crate::allocation::reovim_xfree(
+                command.cast(),
+                crate::api::helpers::helpers_hf::allocation(),
+            );
         } else {
             expression::reovim_callback_free((&raw const crate::value::expression::evaluator::retired::hosts::reovim_expression_host).cast(), &mut callback);
         }
@@ -653,7 +656,7 @@ unsafe fn execute(ev: Object, o: *mut ExecOptions, a: *mut Arena, e: *mut Error)
         let has = |n: usize| o.present & EXEC_BITS[n] != 0;
         let has_buf = has(0) || has(1);
         let buf = if has(1) { o.buf } else { o.buffer };
-        let mut b = *helper().current_buffer;
+        let mut b = *crate::api::helpers::helpers_hf::current_buffer();
         if has(0) && has(1) {
             conflict(e, c"buf", c"buffer");
             return;
