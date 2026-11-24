@@ -1,16 +1,13 @@
 //! Lua spelling result assembly preserves the temporary Native window option.
 use super::*;
+use crate::ffi::luajit::{luaL_argerror, luaL_error, luaL_register};
 use crate::spell::{
     characters::{OFF_B_P_SPL, OFF_W_P_SPELL, OFF_W_S},
     retired::{HLF_SPB, HLF_SPC, HLF_SPL, HLF_SPR, curwin},
 };
 
 const HLF_COUNT: i32 = 76;
-unsafe extern "C-unwind" {
-    fn luaL_error(state: *mut State, message: *const u8, ...) -> i32;
-    fn luaL_argerror(state: *mut State, index: i32, message: *const u8) -> i32;
-    fn luaL_register(state: *mut State, name: *const u8, functions: *const c_void);
-}
+
 /// # Safety
 /// Native window option and syntax offsets are audited; Lua stack owns its strings.
 pub unsafe extern "C-unwind" fn reovim_lua_spell_check(state: *mut State) -> i32 {

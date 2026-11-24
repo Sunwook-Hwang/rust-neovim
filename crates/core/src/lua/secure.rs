@@ -1,5 +1,6 @@
 //! Secure-file and trust-command Lua dispatch with exact stack restoration.
 use super::*;
+use crate::ffi::luajit::{lua_getfield, lua_settable};
 use crate::value::expression::evaluator::userfunc::ExCommand;
 use core::ffi::CStr;
 
@@ -9,8 +10,6 @@ const TRUST_ERROR: *const u8 = c"E5570: Cannot update trust file: %s".as_ptr().c
 unsafe extern "C-unwind" {
     static reovim_value_host: value::ValueHost;
     static reovim_lua_runtime_host: executor::RuntimeHost;
-    fn lua_getfield(state: *mut State, index: i32, key: *const u8);
-    fn lua_settable(state: *mut State, index: i32);
 }
 unsafe fn secure_function(state: *mut State, name: *const u8) {
     unsafe {

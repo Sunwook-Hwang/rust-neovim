@@ -23,6 +23,10 @@ use super::{
         entry_nlua_push_string as nlua_push_String,
     },
 };
+use crate::ffi::luajit::{
+    lua_concat, lua_createtable, lua_error, lua_gettop, lua_pushcclosure, lua_pushstring,
+    lua_setfield, luaL_error, luaL_where,
+};
 use crate::{
     allocation::Arena,
     api::{
@@ -50,23 +54,6 @@ const LUA_INTERNAL_CALL: u64 = (1u64 << 63) + 1;
 unsafe extern "C" {
     static mut active_lstate: *mut State;
     static textlock: i32;
-}
-
-#[allow(clashing_extern_declarations, dead_code)]
-unsafe extern "C-unwind" {
-    fn lua_gettop(state: *mut State) -> i32;
-    fn lua_createtable(state: *mut State, narr: i32, nrec: i32);
-    fn lua_pushcclosure(
-        state: *mut State,
-        f: unsafe extern "C-unwind" fn(*mut State) -> i32,
-        n: i32,
-    );
-    fn lua_setfield(state: *mut State, idx: i32, k: *const u8);
-    fn lua_pushstring(state: *mut State, s: *const u8);
-    fn lua_concat(state: *mut State, n: i32);
-    fn lua_error(state: *mut State) -> i32;
-    fn luaL_where(state: *mut State, lvl: i32);
-    fn luaL_error(state: *mut State, fmt: *const u8, ...) -> i32;
 }
 
 #[inline(always)]

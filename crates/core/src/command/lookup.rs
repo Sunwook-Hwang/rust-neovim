@@ -61,7 +61,6 @@ unsafe fn prefix(a: *const u8, b: *const u8, n: usize) -> bool {
 }
 /// # Safety
 /// Native command tables, IDs and parser fields must follow the original function contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
     e: *mut c_void,
     full: *mut i32,
@@ -159,7 +158,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
 }
 /// # Safety
 /// Native command tables, IDs and parser fields must follow the original function contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_exists(
     name: *const u8,
     e: *mut c_void,
@@ -293,7 +291,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_after_range(
 }
 /// # Safety
 /// Native command tables, IDs and parser fields must follow the original function contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_fullcommand(
     arguments: *mut Value,
     result: *mut Value,

@@ -189,7 +189,6 @@ pub unsafe extern "C" fn reovim_cmd_window_address(arg: *const u8, e: *mut Exarg
 }
 /// # Safety
 /// Exarg and command table are valid; callbacks retain Native reentry semantics.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_set_address(
     e: *mut Exarg,
     p: *mut u8,
@@ -218,7 +217,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_set_address(
 }
 /// # Safety
 /// Live Native window, buffer, tab and quickfix state are valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_default_range(e: *mut Exarg, host: *const RangeHost) -> i32 {
     unsafe {
         let h = &*host;
@@ -237,7 +235,6 @@ pub unsafe extern "C" fn reovim_cmd_default_range(e: *mut Exarg, host: *const Ra
 }
 /// # Safety
 /// Exarg and Native address-domain storage obey the original DFLALL contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_all_range(e: *mut Exarg, host: *const RangeHost) {
     unsafe {
         let h = &*host;
@@ -286,7 +283,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_all_range(e: *mut Exarg, host: *const
 }
 /// # Safety
 /// Inputs satisfy Native linenr arithmetic preconditions; current buffer is live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_set_count(
     e: *mut Exarg,
     count: i32,
@@ -409,7 +405,6 @@ pub unsafe extern "C" fn reovim_cmd_correct_range(e: *mut Exarg) {
 }
 /// # Safety
 /// Exarg and Native address-domain globals/callbacks retain original lifetime contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_cmd_invalid_range(
     e: *mut Exarg,
     host: *const RangeHost,

@@ -1,11 +1,8 @@
 //! Lua binary codec argument and Native allocation ownership control.
 use super::*;
 use crate::codec::{self, CodecHost};
-unsafe extern "C-unwind" {
-    fn luaL_error(state: *mut State, message: *const u8, ...) -> i32;
-    fn luaL_argerror(state: *mut State, index: i32, message: *const u8) -> i32;
-    fn luaL_register(state: *mut State, name: *const u8, functions: *const c_void);
-}
+use crate::ffi::luajit::{luaL_argerror, luaL_error, luaL_register};
+
 unsafe fn source(state: *mut State, length: *mut usize) -> *const u8 {
     unsafe {
         if lua_gettop(state) < 1 {

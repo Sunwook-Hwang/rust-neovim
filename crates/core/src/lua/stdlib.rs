@@ -1,5 +1,6 @@
 //! Lua standard-library string, regular-expression and scoped-value control.
 use super::*;
+use crate::ffi::luajit::luaL_where;
 use crate::value::{Dict, DictItem};
 use core::ffi::c_void;
 #[path = "stdlib_retired.rs"]
@@ -254,9 +255,7 @@ use crate::ffi::luajit::{
     lua_setfield, luaL_argerror, luaL_checkinteger, luaL_checklstring, luaL_checkudata, luaL_error,
     luaL_newmetatable, luaL_register,
 };
-unsafe extern "C-unwind" {
-    fn luaL_where(state: *mut State, level: i32);
-}
+
 macro_rules! stdlib {
  ($name:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
  /// # Safety

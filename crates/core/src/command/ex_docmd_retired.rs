@@ -1996,53 +1996,19 @@ use crate::command::settings::reovim_set_no_hlsearch;
 use crate::command::ui::reovim_ex_tabs;
 use crate::ex_eval::reovim_modifier_len;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    fn reovim_cmd_getline_equal(
-        fgetline: Option<Getter>,
-        cookie: *mut c_void,
-        func: Option<Getter>,
-        h: *const LineHost,
-    ) -> bool;
-    fn reovim_cmd_getline_cookie(
-        fgetline: Option<Getter>,
-        cookie: *mut c_void,
-        h: *const LineHost,
-    ) -> *mut c_void;
-    fn reovim_cmd_set_address(eap: *mut Exarg, p: *mut u8, h: *const RangeHost);
-    fn reovim_cmd_default_range(eap: *mut Exarg, h: *const RangeHost) -> i32;
-    fn reovim_cmd_all_range(eap: *mut Exarg, h: *const RangeHost);
-    fn reovim_cmd_set_count(eap: *mut Exarg, count: i32, validate: bool, h: *const RangeHost);
-    fn reovim_parse_cmdline(
-        cmdline: *mut *mut u8,
-        eap: *mut Exarg,
-        cmdinfo: *mut c_void,
-        errormsg: *mut *const u8,
-        h: *const ParserHost,
-    ) -> bool;
-    fn reovim_cmd_find_ex_command(eap: *mut Exarg, full: *mut i32, h: *const LookupHost)
-    -> *mut u8;
-    fn reovim_cmd_exists(name: *const u8, ea: *mut Exarg, h: *const LookupHost) -> i32;
-    fn reovim_cmd_fullcommand(
-        argvars: *mut Value,
-        rettv: *mut Value,
-        ea: *mut Exarg,
-        h: *const LookupHost,
-    );
-    fn reovim_cmd_invalid_range(eap: *mut Exarg, h: *const RangeHost) -> *mut u8;
-    fn reovim_cmd_get_bad_opt(p: *const u8, eap: *mut Exarg, h: *const ArgumentHost) -> i32;
-    fn reovim_cmd_getargopt(eap: *mut Exarg, h: *const ArgumentHost) -> i32;
-    fn reovim_ends_excmd(c: i32) -> i32;
-    fn reovim_save_current_state(sst: *mut c_void, h: *const NormalCommandHost) -> bool;
-    fn reovim_restore_current_state(sst: *mut c_void, h: *const NormalCommandHost);
-    fn reovim_cmd_dialog_message(
-        buff: *mut u8,
-        format: *mut u8,
-        fname: *mut u8,
-        h: *const RedirectionHost,
-    );
-    fn reovim_verify_command(cmd: *mut u8, h: *const ParserHost);
-}
+use crate::command::arguments::{reovim_cmd_get_bad_opt, reovim_cmd_getargopt};
+use crate::command::lines::{reovim_cmd_getline_cookie, reovim_cmd_getline_equal};
+use crate::command::lookup::{
+    reovim_cmd_exists, reovim_cmd_find_ex_command, reovim_cmd_fullcommand,
+};
+use crate::command::normal::{reovim_restore_current_state, reovim_save_current_state};
+use crate::command::parser::{reovim_parse_cmdline, reovim_verify_command};
+use crate::command::ranges::{
+    reovim_cmd_all_range, reovim_cmd_default_range, reovim_cmd_invalid_range,
+    reovim_cmd_set_address, reovim_cmd_set_count,
+};
+use crate::command::redirection::reovim_cmd_dialog_message;
+use crate::completion::user::reovim_ends_excmd;
 
 // ---------------------------------------------------------------------------
 // Exported C entry points (79 global functions + static-referenced helpers)
@@ -2100,13 +2066,26 @@ pub unsafe extern "C-unwind" fn getline_equal(
     cookie: *mut c_void,
     func: Option<Getter>,
 ) -> bool {
-    unsafe { reovim_cmd_getline_equal(fgetline, cookie, func, &raw const reovim_ex_line_host) }
+    unsafe {
+        reovim_cmd_getline_equal(
+            core::mem::transmute::<Option<Getter>, *const c_void>(fgetline),
+            cookie,
+            core::mem::transmute::<Option<Getter>, *const c_void>(func),
+            &raw const reovim_ex_line_host,
+        )
+    }
 }
 pub unsafe extern "C-unwind" fn getline_cookie(
     fgetline: Option<Getter>,
     cookie: *mut c_void,
 ) -> *mut c_void {
-    unsafe { reovim_cmd_getline_cookie(fgetline, cookie, &raw const reovim_ex_line_host) }
+    unsafe {
+        reovim_cmd_getline_cookie(
+            core::mem::transmute::<Option<Getter>, *const c_void>(fgetline),
+            cookie,
+            &raw const reovim_ex_line_host,
+        )
+    }
 }
 pub unsafe extern "C-unwind" fn set_cmd_addr_type(eap: *mut Exarg, p: *mut u8) {
     unsafe { reovim_cmd_set_address(eap, p, &raw const reovim_ex_range_host) }
@@ -2136,7 +2115,7 @@ pub unsafe extern "C-unwind" fn parse_cmdline(
         reovim_parse_cmdline(
             cmdline,
             eap,
-            cmdinfo,
+            cmdinfo.cast(),
             errormsg,
             &raw const reovim_command_parser_host,
         )
@@ -2187,7 +2166,7 @@ pub unsafe extern "C-unwind" fn checkforcmd(pp: *mut *mut u8, cmd: *const u8, le
     unsafe { reovim_cmd_checkforcmd(pp, cmd, len) }
 }
 pub unsafe extern "C-unwind" fn find_ex_command(eap: *mut Exarg, full: *mut i32) -> *mut u8 {
-    unsafe { reovim_cmd_find_ex_command(eap, full, &raw const reovim_ex_lookup_host) }
+    unsafe { reovim_cmd_find_ex_command(eap.cast(), full, &raw const reovim_ex_lookup_host) }
 }
 pub unsafe extern "C-unwind" fn modifier_len(cmd: *const u8) -> i32 {
     unsafe { reovim_modifier_len(cmd) }
@@ -2278,10 +2257,10 @@ pub unsafe extern "C-unwind" fn skip_cmd_arg(p: *mut u8, rembs: bool) -> *mut u8
     unsafe { reovim_cmd_skip_arg(p, rembs, &raw const reovim_ex_argument_host) }
 }
 pub unsafe extern "C-unwind" fn get_bad_opt(p: *const u8, eap: *mut Exarg) -> i32 {
-    unsafe { reovim_cmd_get_bad_opt(p, eap, &raw const reovim_ex_argument_host) }
+    unsafe { reovim_cmd_get_bad_opt(p, eap.cast(), &raw const reovim_ex_argument_host) }
 }
 pub unsafe extern "C-unwind" fn getargopt(eap: *mut Exarg) -> i32 {
-    unsafe { reovim_cmd_getargopt(eap, &raw const reovim_ex_argument_host) }
+    unsafe { reovim_cmd_getargopt(eap.cast(), &raw const reovim_ex_argument_host) }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn expand_argopt(
@@ -2304,7 +2283,7 @@ pub unsafe extern "C-unwind" fn expand_argopt(
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn ends_excmd(c: i32) -> i32 {
-    unsafe { reovim_ends_excmd(c) }
+    reovim_ends_excmd(c)
 }
 pub unsafe extern "C-unwind" fn find_nextcmd(p: *const u8) -> *mut u8 {
     unsafe { reovim_cmd_find_nextcmd(p) }
@@ -2387,10 +2366,10 @@ pub unsafe extern "C-unwind" fn update_topline_cursor() {
     unsafe { reovim_update_topline_cursor(&raw const reovim_ex_display_host) }
 }
 pub unsafe extern "C-unwind" fn save_current_state(sst: *mut c_void) -> bool {
-    unsafe { reovim_save_current_state(sst, &raw const reovim_normal_command_host) }
+    unsafe { reovim_save_current_state(sst.cast(), &raw const reovim_normal_command_host) }
 }
 pub unsafe extern "C-unwind" fn restore_current_state(sst: *mut c_void) {
-    unsafe { reovim_restore_current_state(sst, &raw const reovim_normal_command_host) }
+    unsafe { reovim_restore_current_state(sst.cast(), &raw const reovim_normal_command_host) }
 }
 pub unsafe extern "C-unwind" fn expr_map_locked() -> bool {
     unsafe { reovim_cmd_expression_locked(&raw const reovim_quit_host) }

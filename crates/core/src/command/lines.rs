@@ -40,7 +40,6 @@ unsafe fn source_line(h: &LineHost) -> *mut i32 {
 }
 /// # Safety
 /// Getter identities and nested cookies follow Native get_loop_line contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_getline_cookie(
     mut getter: *const c_void,
     mut cookie: *mut c_void,
@@ -57,7 +56,6 @@ pub unsafe extern "C" fn reovim_cmd_getline_cookie(
 }
 /// # Safety
 /// Getter identities and nested cookies follow Native get_loop_line contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_getline_equal(
     mut getter: *const c_void,
     mut cookie: *mut c_void,

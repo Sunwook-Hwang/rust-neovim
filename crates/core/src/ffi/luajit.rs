@@ -60,4 +60,26 @@ unsafe extern "C-unwind" {
     ) -> Option<unsafe extern "C-unwind" fn(*mut State) -> i32>;
     pub(crate) fn lua_tointeger(state: *mut State, index: i32) -> isize;
     pub(crate) fn lua_touserdata(state: *mut State, index: i32) -> *mut c_void;
+    pub(crate) fn lua_gettop(state: *mut State) -> i32;
+    pub(crate) fn lua_settop(state: *mut State, index: i32);
+    pub(crate) fn lua_checkstack(state: *mut State, extra: i32) -> i32;
+    pub(crate) fn lua_pushnil(state: *mut State);
+    pub(crate) fn lua_next(state: *mut State, index: i32) -> i32;
+    pub(crate) fn lua_type(state: *mut State, index: i32) -> i32;
+    pub(crate) fn lua_tolstring(state: *mut State, index: i32, length: *mut usize) -> *const u8;
+    pub(crate) fn lua_tonumber(state: *mut State, index: i32) -> f64;
+    pub(crate) fn lua_toboolean(state: *mut State, index: i32) -> i32;
+    pub(crate) fn lua_rawgeti(state: *mut State, index: i32, key: i32);
+    pub(crate) fn lua_getmetatable(state: *mut State, index: i32) -> i32;
+    pub(crate) fn lua_rawequal(state: *mut State, left: i32, right: i32) -> i32;
+    pub(crate) fn lua_pushboolean(state: *mut State, value: i32);
+    pub(crate) fn lua_pushnumber(state: *mut State, value: f64);
+    pub(crate) fn lua_pushinteger(state: *mut State, value: isize);
+    pub(crate) fn lua_pushstring(state: *mut State, value: *const u8);
+    pub(crate) fn lua_pushlstring(state: *mut State, text: *const u8, length: usize);
+    pub(crate) fn lua_createtable(state: *mut State, array: i32, record: i32);
+    pub(crate) fn lua_rawset(state: *mut State, index: i32);
+    pub(crate) fn lua_rawseti(state: *mut State, index: i32, key: i32);
+    pub(crate) fn lua_pushvalue(state: *mut State, index: i32);
+    pub(crate) fn lua_settable(state: *mut State, index: i32);
 }

@@ -268,7 +268,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_parse_register(
 }
 /// # Safety
 /// Input is terminated and command fields use Native offsets.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_get_bad_opt(
     p: *const u8,
     e: *mut c_void,
@@ -319,7 +318,6 @@ pub unsafe extern "C" fn reovim_cmd_get_argopt_name(_context: *mut c_void, index
 }
 /// # Safety
 /// Command is mutable through NUL and option callbacks follow getargopt's Native contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_getargopt(e: *mut c_void, host: *const ArgumentHost) -> i32 {
     unsafe {
         let h = &*host;

@@ -95,7 +95,6 @@ unsafe fn win(h: &NormalCommandHost) -> *mut c_void {
 }
 /// # Safety
 /// Saved storage is uninitialized but aligned; active fields are filled before typeahead service reads them.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_save_current_state(
     saved: *mut SavedState,
     host: *const NormalCommandHost,
@@ -118,7 +117,6 @@ pub unsafe extern "C" fn reovim_save_current_state(
 }
 /// # Safety
 /// Saved storage came from the matching Native/Rust save and retains owned typeahead buffers.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_restore_current_state(
     saved: *mut SavedState,
     host: *const NormalCommandHost,

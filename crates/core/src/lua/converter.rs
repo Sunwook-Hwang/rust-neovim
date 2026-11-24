@@ -2,6 +2,12 @@
 use super::stack::Stack;
 use crate::allocation::{self, AllocationHost, Arena};
 use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
+use crate::ffi::luajit::{
+    lua_checkstack, lua_createtable, lua_getmetatable, lua_gettop, lua_next, lua_pushboolean,
+    lua_pushinteger, lua_pushlstring, lua_pushnil, lua_pushnumber, lua_pushstring, lua_pushvalue,
+    lua_rawequal, lua_rawgeti, lua_rawset, lua_rawseti, lua_setmetatable, lua_settop,
+    lua_toboolean, lua_tolstring, lua_tonumber, lua_type,
+};
 use crate::value::decode::{self, DecodeHost};
 use crate::value::expression::evaluator::userfunc::{self, UserFunctionHost};
 use crate::value::{self, Payload, Value};
@@ -36,31 +42,6 @@ const TABLE: i32 = 5;
 const FLOAT_OBJECT: i32 = 3;
 const ARRAY_OBJECT: i32 = 5;
 const DICT_OBJECT: i32 = 6;
-
-unsafe extern "C-unwind" {
-    fn lua_gettop(state: *mut State) -> i32;
-    fn lua_settop(state: *mut State, index: i32);
-    fn lua_checkstack(state: *mut State, extra: i32) -> i32;
-    fn lua_pushnil(state: *mut State);
-    fn lua_next(state: *mut State, index: i32) -> i32;
-    fn lua_type(state: *mut State, index: i32) -> i32;
-    fn lua_tolstring(state: *mut State, index: i32, length: *mut usize) -> *const u8;
-    fn lua_tonumber(state: *mut State, index: i32) -> f64;
-    fn lua_toboolean(state: *mut State, index: i32) -> i32;
-    fn lua_rawgeti(state: *mut State, index: i32, key: i32);
-    fn lua_getmetatable(state: *mut State, index: i32) -> i32;
-    fn lua_rawequal(state: *mut State, left: i32, right: i32) -> i32;
-    fn lua_pushboolean(state: *mut State, value: i32);
-    fn lua_pushnumber(state: *mut State, value: f64);
-    fn lua_pushinteger(state: *mut State, value: isize);
-    fn lua_pushstring(state: *mut State, value: *const u8);
-    fn lua_pushlstring(state: *mut State, text: *const u8, length: usize);
-    fn lua_createtable(state: *mut State, array: i32, record: i32);
-    fn lua_rawset(state: *mut State, index: i32);
-    fn lua_rawseti(state: *mut State, index: i32, key: i32);
-    fn lua_setmetatable(state: *mut State, index: i32) -> i32;
-    fn lua_pushvalue(state: *mut State, index: i32);
-}
 
 #[repr(C)]
 #[derive(Clone, Copy)]

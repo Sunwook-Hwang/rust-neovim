@@ -180,7 +180,6 @@ pub unsafe extern "C-unwind" fn reovim_cmd_mkdir(
 }
 /// # Safety
 /// Output has DIALOG_MSG_SIZE bytes; format/name are Native terminated strings.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmd_dialog_message(
     output: *mut u8,
     format: *const u8,

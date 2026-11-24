@@ -1,6 +1,10 @@
 //! Lua diff option selection and hunk emission retain the external diff engine.
 use super::*;
 use crate::diff::engine::{Configuration, Emit, Parameters, xdl_diff};
+use crate::ffi::luajit::{
+    lua_concat, lua_error, lua_isnumber, lua_objlen, lua_pcall, luaL_argerror, luaL_error,
+    luaL_where,
+};
 use crate::linematch::File;
 use core::ffi::{CStr, c_long};
 #[repr(C)]
@@ -40,18 +44,10 @@ struct Write {
     chunk: usize,
 }
 unsafe extern "C-unwind" {
-    fn luaL_error(state: *mut State, message: *const u8, ...) -> i32;
-    fn luaL_argerror(state: *mut State, index: i32, message: *const u8) -> i32;
-    fn lua_objlen(state: *mut State, index: i32) -> usize;
-    fn lua_isnumber(state: *mut State, index: i32) -> i32;
-    fn lua_pcall(state: *mut State, arguments: i32, results: i32, error: i32) -> i32;
-    fn luaL_where(state: *mut State, level: i32);
-    fn lua_concat(state: *mut State, count: i32);
-    fn lua_error(state: *mut State) -> i32;
+
     fn luaL_buffinit(state: *mut State, buffer: *mut Buffer);
     fn luaL_prepbuffer(buffer: *mut Buffer) -> *mut u8;
     fn luaL_pushresult(buffer: *mut Buffer);
-
 }
 /// # Safety
 /// Lua stack contains the output array; coordinates follow the Native diff contract.

@@ -482,7 +482,6 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
 }
 /// # Safety
 /// Writable command storage, output structs and host globals obey the Native parse_cmdline contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
     cmdline: *mut *mut u8,
     e: *mut Exarg,
@@ -911,7 +910,6 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
 
 /// # Safety
 /// Command is NUL terminated; message callbacks follow Native display ordering.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_verify_command(cmd: *const u8, host: *const ParserHost) {
     unsafe {
         if core::ffi::CStr::from_ptr(cmd.cast()).to_bytes() != b"smile" {
