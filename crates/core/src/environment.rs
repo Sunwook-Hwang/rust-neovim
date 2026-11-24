@@ -9,7 +9,7 @@ pub(crate) mod locale;
 pub(crate) use locale::reovim_free_locales;
 mod runtime;
 pub(crate) mod stdpaths;
-mod users;
+pub(crate) mod users;
 #[cfg(windows)]
 pub(crate) use access::reovim_restore_env_var;
 pub(crate) use access::{reovim_env_init, reovim_os_env_exists, reovim_os_unsetenv};

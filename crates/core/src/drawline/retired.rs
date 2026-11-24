@@ -39,29 +39,11 @@ unsafe extern "C" {
 
     fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
     fn xrealloc(pointer: *mut c_void, size: usize) -> *mut c_void;
-    pub(super) fn diff_check_with_linestatus(
-        window: *mut c_void,
-        line: i32,
-        status: *mut i32,
-    ) -> i32;
-    pub(super) fn diff_find_change(
-        window: *mut c_void,
-        line: i32,
-        diffline: *mut super::winline::DiffLine,
-    ) -> bool;
-    pub(super) fn diff_change_parse(
-        diffline: *mut super::winline::DiffLine,
-        change: *mut super::winline::DiffChange,
-        start: *mut i32,
-        end: *mut i32,
-    ) -> bool;
-    pub(super) fn terminal_get_line_attributes(
-        terminal: *mut c_void,
-        window: *mut c_void,
-        line: i32,
-        attributes: *mut i32,
-    );
 }
+pub(super) use crate::diff::retired::{
+    diff_change_parse, diff_check_with_linestatus, diff_find_change,
+};
+pub(super) use crate::terminal::retired::c_terminal_get_line_attributes as terminal_get_line_attributes;
 
 /// `typedef struct { NS ns_id; uint64_t mark_id; int win_row; int win_col; } WinExtmark;`
 #[repr(C)]

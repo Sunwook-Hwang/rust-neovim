@@ -17,7 +17,7 @@ pub(crate) mod pack;
 mod script_info;
 mod scripts;
 pub(crate) use scripts::reovim_free_scriptnames;
-mod retired;
+pub(crate) mod retired;
 mod search;
 mod source;
 use crate::{

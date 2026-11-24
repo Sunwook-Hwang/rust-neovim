@@ -62,7 +62,7 @@ pub(super) unsafe fn reovim_diff_update_line(line: i32) {
 }
 
 #[repr(C)]
-pub(super) struct Change {
+pub(crate) struct Change {
     pub start: [i32; SLOTS],
     pub end: [i32; SLOTS],
     pub start_line: [i32; SLOTS],
@@ -70,7 +70,7 @@ pub(super) struct Change {
 }
 
 #[repr(C)]
-pub(super) struct DiffLine {
+pub(crate) struct DiffLine {
     pub changes: *mut Change,
     pub count: i32,
     pub slot: i32,

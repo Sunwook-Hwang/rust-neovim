@@ -8,7 +8,7 @@ mod diagnostics;
 mod early;
 mod entry;
 pub(crate) mod globals_retired;
-mod main_retired;
+pub(crate) mod main_retired;
 mod params;
 mod remote;
 mod scan;

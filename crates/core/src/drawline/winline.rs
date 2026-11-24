@@ -1161,12 +1161,12 @@ pub(super) unsafe fn reovim_winline_diff_prepare(
         (*line).filler_lines = retired::diff_check_with_linestatus(w, (*line).line, &mut status);
         if status < 0 {
             if status == -1 {
-                if retired::diff_find_change(w, (*line).line, changes) {
+                if retired::diff_find_change(w, (*line).line, changes.cast()) {
                     (*line).diff_highlight = DIFF_FLAGS[0];
                 } else if (*changes).count > 0 {
                     let added = retired::diff_change_parse(
-                        changes,
-                        (*changes).changes,
+                        &*changes.cast(),
+                        &*(*changes).changes.cast(),
                         &mut (*out).start,
                         &mut (*out).end,
                     );
@@ -1353,8 +1353,8 @@ pub(super) unsafe fn kernel_priority(
             let mut added = false;
             if (*changes).count > 0 && (*diff).index >= 0 && (*diff).index < (*changes).count {
                 added = retired::diff_change_parse(
-                    changes,
-                    (*changes).changes.add((*diff).index as usize),
+                    &*changes.cast(),
+                    &*(*changes).changes.add((*diff).index as usize).cast(),
                     &mut (*diff).start,
                     &mut (*diff).end,
                 );

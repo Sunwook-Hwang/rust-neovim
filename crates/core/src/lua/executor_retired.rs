@@ -7,7 +7,6 @@
 //! by `tests/lua_retired_executor_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::*;
-use crate::allocation::Block;
 use crate::cursor::CursorHost;
 use crate::garray::{ArrayHost, GArray};
 use crate::lua::converter::stdlib::StdlibHost;
@@ -52,58 +51,22 @@ unsafe extern "C-unwind" {
     #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
     static stderr: *mut c_void;
 
-    pub(super) fn check_secure() -> bool;
-    pub(super) fn ui_remove_cb(namespace: u32, checkerr: bool);
-    pub(super) fn os_getenv_noalloc(name: *const u8) -> *mut u8;
     pub(super) fn multiqueue_empty(queue: *mut c_void) -> bool;
     pub(super) fn multiqueue_process_events(queue: *mut c_void);
-    pub(super) fn os_hrtime() -> u64;
-    pub(super) fn ui_flush();
-    pub(super) fn vgetc() -> i32;
     pub(super) fn time_push(rel: *mut u64, start: *mut u64);
-    pub(super) fn cmd_source_buffer(command: *const c_void, lua: bool);
-    pub(super) fn script_get(command: *mut c_void, length: *mut usize) -> *mut u8;
-    pub(super) fn rpc_send_call(
-        channel: u64,
-        method: *const u8,
-        args: ApiArray,
-        result_mem: *mut *mut Block,
-        error: *mut ApiError,
-    ) -> ApiObject;
-    pub(super) fn rpc_send_event(channel: u64, name: *const u8, args: ApiArray) -> bool;
     pub(super) fn special_to_buf(key: i32, modifiers: i32, escape_ks: bool, dst: *mut u8) -> u32;
     pub(super) fn vim_unescape_ks(text: *mut u8);
-    pub(super) fn find_internal_func(name: *const u8) -> *const c_void;
     pub(super) fn nlua_add_api_functions(state: *mut State);
     pub(super) fn nlua_init_types(state: *mut State);
-    pub(super) fn nlua_treesitter_init(state: *mut State);
-    pub(super) fn nlua_treesitter_free();
     pub(super) fn luaopen_luv(state: *mut State) -> i32;
-    pub(super) fn os_env_exists(name: *const u8, nonempty: bool) -> bool;
-    pub(super) fn os_exit(status: i32) -> !;
-    pub(super) fn script_is_lua(id: i32) -> bool;
     pub(super) fn fix_fname(name: *const u8) -> *mut u8;
-    pub(super) fn find_script_by_name(name: *mut u8) -> i32;
-    pub(super) fn new_script_item(name: *mut u8, id: *mut i32) -> *mut c_void;
-    pub(super) fn ui_add_cb(namespace: u32, callback: i32, extensions: *mut bool);
     pub(super) fn u_save(top: i32, bottom: i32) -> i32;
     pub(super) fn ml_get_buf(buffer: *mut c_void, line: i32) -> *mut u8;
     pub(super) fn ml_get_buf_len(buffer: *mut c_void, line: i32) -> i32;
     pub(super) fn ml_replace(line: i32, text: *mut u8, copy: bool) -> i32;
     pub(super) fn redraw_curbuf_later(kind: i32);
-    pub(super) fn ui_ext_cmdline_block_leave();
     pub(super) fn msg_putchar(c: i32);
-    pub(super) fn uc_split_args_iter(
-        arg: *const u8,
-        length: usize,
-        end: *mut usize,
-        buffer: *mut u8,
-        word_length: *mut usize,
-    ) -> bool;
-    pub(super) fn cmdpreview_get_ns() -> i32;
-    pub(super) fn cmdpreview_get_bufnr() -> i32;
 
-    fn preserve_exit(message: *const u8) -> !;
     fn lua_close(state: *mut State);
     fn pthread_exit(value: *mut c_void) -> !;
     fn multiqueue_put_event(queue: *mut c_void, event: Event);
@@ -124,11 +87,6 @@ unsafe extern "C-unwind" {
     ) -> ApiObject;
     fn time_msg(message: *const u8, start: *const u64);
     fn emsg(text: *const u8) -> bool;
-    fn get_user_input(args: *const Value, result: *mut Value, dialog: bool, secret: bool);
-    fn ui_has(extension: i32) -> bool;
-    fn ui_ext_cmdline_block_append(indent: usize, line: *const u8);
-    fn uc_mods(buffer: *mut u8, modifiers: *const c_void, quote: bool) -> usize;
-    fn home_replace_save(buffer: *mut c_void, path: *const u8) -> *mut u8;
     fn fputs(text: *const u8, stream: *mut c_void) -> i32;
     fn luv_set_loop(state: *mut State, uv_loop: *mut c_void);
     fn luv_set_callback(state: *mut State, pcall: CfPcall);
@@ -153,6 +111,37 @@ unsafe extern "C" {
     fn semsg_multiline(kind: *const u8, format: *const u8, ...) -> bool;
     fn arena_printf(arena: *mut Arena, format: *const u8, ...) -> ApiString;
 }
+
+pub(super) use crate::command::ex_cmds_retired::retired_check_secure as check_secure;
+pub(super) use crate::completion::ex_getln_retired::{
+    c_cmdpreview_get_bufnr as cmdpreview_get_bufnr, c_cmdpreview_get_ns as cmdpreview_get_ns,
+    c_script_get as script_get, c_ui_ext_cmdline_block_leave as ui_ext_cmdline_block_leave,
+};
+use crate::completion::ex_getln_retired::{
+    c_get_user_input as get_user_input,
+    c_ui_ext_cmdline_block_append as ui_ext_cmdline_block_append,
+};
+use crate::completion::user_context::usercmd_retired::uc_mods;
+pub(super) use crate::completion::user_context::usercmd_retired::uc_split_args_iter;
+pub(super) use crate::environment::access::{
+    reovim_os_env_exists as os_env_exists, reovim_os_getenv_noalloc as os_getenv_noalloc,
+};
+use crate::environment::home::home_replace_save_c as home_replace_save;
+pub(super) use crate::event::rpc_channel::retired::{rpc_send_call, rpc_send_event};
+pub(super) use crate::input::buffer::retired::vgetc;
+pub(super) use crate::lua::converter::treesitter::retired::{
+    nlua_treesitter_free, nlua_treesitter_init,
+};
+pub(super) use crate::os_time::entry_os_hrtime as os_hrtime;
+pub(super) use crate::runtime::retired::{
+    c_cmd_source_buffer as cmd_source_buffer, c_find_script_by_name as find_script_by_name,
+    c_new_script_item as new_script_item, c_script_is_lua as script_is_lua,
+};
+pub(super) use crate::startup::main_retired::os_exit;
+use crate::startup::main_retired::preserve_exit;
+use crate::ui::retired::ui_has;
+pub(super) use crate::ui::retired::{ui_add_cb, ui_flush, ui_remove_cb};
+pub(super) use crate::value::expression::evaluator::funcs_retired::find_internal_func;
 
 type CfPcall = unsafe extern "C-unwind" fn(*mut State, i32, i32, i32) -> i32;
 type CfCpcall = unsafe extern "C-unwind" fn(
@@ -652,7 +641,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_translate(text: *const u8) -> 
     text
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_out_of_memory() {
-    unsafe { preserve_exit(s(E_OUTOFMEM)) }
+    unsafe { preserve_exit(s(E_OUTOFMEM).cast()) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_thread_out_of_memory(state: *mut State) {
     unsafe {

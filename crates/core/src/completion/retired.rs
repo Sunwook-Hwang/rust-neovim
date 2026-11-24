@@ -37,32 +37,30 @@ unsafe extern "C" {
     /// `pum_want` (popupmenu.h): `{ bool active; int item; bool insert; bool finish; }`.
     static mut pum_want: PumWant;
     static mut search_first_line: i32;
-    fn get_command_name(xp: *mut c_void, idx: i32) -> *mut u8;
     fn get_history_arg(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_user_commands(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_user_cmd_addr_type(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_user_cmd_flags(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_user_cmd_nargs(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_user_cmd_complete(xp: *mut c_void, idx: i32) -> *mut u8;
     fn get_user_var_name(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_function_name(xp: *mut c_void, idx: i32) -> *mut u8;
     fn get_user_func_name(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_expr_name(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_menu_name(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_menu_names(xp: *mut c_void, idx: i32) -> *mut u8;
     fn get_syntax_name(xp: *mut c_void, idx: i32) -> *mut u8;
     fn get_syntime_arg(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_highlight_name(xp: *mut c_void, idx: i32) -> *mut u8;
     fn expand_get_event_name(xp: *mut c_void, idx: i32) -> *mut u8;
     fn expand_get_augroup_name(xp: *mut c_void, idx: i32) -> *mut u8;
     fn get_sign_name(xp: *mut c_void, idx: i32) -> *mut u8;
     fn get_profile_name(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_lang_arg(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_locales(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_env_name(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_users(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_arglist_name(xp: *mut c_void, idx: i32) -> *mut u8;
 }
+
+use crate::arglist::retired::get_arglist_name;
+use crate::command::ex_docmd_retired::get_command_name;
+use crate::completion::user_context::usercmd_retired::{
+    get_user_cmd_addr_type, get_user_cmd_complete, get_user_cmd_flags, get_user_cmd_nargs,
+    get_user_commands,
+};
+use crate::environment::get_env_name;
+use crate::environment::locale::{get_lang_arg, get_locales};
+use crate::environment::users::entry_get_users as get_users;
+use crate::highlight_group::retired::get_highlight_name;
+use crate::menu::retired::{get_menu_name, get_menu_names};
+use crate::value::expression::evaluator::funcs_retired::get_expr_name;
+use crate::value::expression::evaluator::remaining_builtins::remaining_builtins_funcs_retired::get_function_name;
 
 #[repr(C)]
 struct PumWant {
@@ -210,7 +208,18 @@ const fn generic(
 
 /// The `entries` table of `reovim_completion_generics`, in its order.
 static GENERICS: [GenericCompletion; 33] = [
-    generic(EXPAND_COMMANDS, get_command_name, false, true),
+    generic(
+        EXPAND_COMMANDS,
+        // SAFETY: same address and arguments; only the unwind ABI differs.
+        unsafe {
+            core::mem::transmute::<
+                unsafe extern "C-unwind" fn(*mut c_void, i32) -> *mut u8,
+                OptionGetter,
+            >(get_command_name)
+        },
+        false,
+        true,
+    ),
     generic(EXPAND_FILETYPECMD, get_filetypecmd_arg, true, true),
     generic(EXPAND_MAPCLEAR, get_mapclear_arg, true, true),
     generic(EXPAND_MESSAGES, get_messages_arg, true, true),

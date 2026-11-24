@@ -17,13 +17,13 @@ use crate::value::window::{
 use core::{ffi::c_void, ptr};
 
 #[repr(C)]
-struct Entry {
+pub(crate) struct Entry {
     name: *mut u8,
     number: i32,
 }
 
 #[repr(C)]
-struct ArgList {
+pub(crate) struct ArgList {
     entries: GArray,
     refs: i32,
     id: i32,
@@ -262,7 +262,7 @@ unsafe extern "C" fn reovim_arglist_get_name(index: i32, h: &Host) -> *mut u8 {
     }
 }
 
-mod retired {
+pub(crate) mod retired {
     use super::*;
     use crate::autocmd::context::ContextHost;
     use crate::command::{

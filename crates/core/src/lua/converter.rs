@@ -25,7 +25,7 @@ mod spell;
 #[path = "stdlib.rs"]
 pub mod stdlib;
 #[path = "treesitter.rs"]
-mod treesitter;
+pub(crate) mod treesitter;
 #[path = "xdiff.rs"]
 mod xdiff;
 const NIL: i32 = 0;
