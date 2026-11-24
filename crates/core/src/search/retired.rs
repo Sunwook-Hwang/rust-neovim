@@ -7,6 +7,8 @@ use super::state::StateHost;
 use super::*;
 use crate::cursor::retired::entry_check_cursor as dn_check_cursor;
 use crate::startup::globals_retired as globals;
+use crate::value::Value;
+use crate::value::expression::evaluator::funcs_retired::Data;
 use crate::value::mbyte::Position;
 // passb-adapter:check_cursor
 #[inline]
@@ -725,12 +727,7 @@ state_entry!("search_was_last_used", entry_search_was_last_used, reovim_search_u
 
 /// # Safety
 /// Retains the C entry point of the retired `search.c`; same contract as the C function.
-#[unsafe(export_name = "f_searchcount")]
-pub unsafe extern "C" fn entry_f_searchcount(
-    argvars: *mut crate::value::Value,
-    rettv: *mut crate::value::Value,
-    _fptr: *const c_void,
-) {
+pub unsafe extern "C" fn f_searchcount(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { super::reovim_f_searchcount(argvars, rettv, &raw const reovim_search_host) }
 }
 

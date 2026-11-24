@@ -20,6 +20,7 @@ pub(super) use crate::foundations::garray_retired::reovim_array_host;
 use crate::garray::GArray;
 use crate::popupmenu::retired::pum_show_popupmenu as dn_pum_show_popupmenu;
 use crate::startup::globals_retired;
+use crate::value::expression::evaluator::funcs_retired::Data;
 use crate::value::{List, Value};
 // passb-adapter:pum_show_popupmenu
 #[inline]
@@ -481,8 +482,7 @@ pub unsafe extern "C" fn ex_menutranslate(eap: *const c_void) {
 ///
 /// # Safety
 /// Arguments follow the C builtin-function contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_menu_info(argvars: *mut Value, rettv: *mut Value, _fptr: *mut c_void) {
+pub unsafe extern "C" fn f_menu_info(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { reovim_f_menu_info(argvars, rettv) }
 }
 

@@ -2,6 +2,7 @@
 //! their static callbacks, `api_wrapper()` and the RPC/server
 //! builtin table wrappers.
 #![allow(non_upper_case_globals, dead_code)]
+use super::funcs_retired::Data;
 pub(super) use super::*;
 pub(super) use crate::decoration::ApiString;
 pub(super) use crate::message::FormatArg;
@@ -100,8 +101,7 @@ pub unsafe extern "C" fn reovim_server_log_error(text: *const u8) {
 ///
 /// # Safety
 /// `fptr.api_handler` is the entry's `method_handlers[]` element.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn api_wrapper(args: *mut Value, ret: *mut Value, fptr: funcs_retired::Data) {
+pub unsafe extern "C" fn api_wrapper(args: *mut Value, ret: *mut Value, fptr: Data) {
     unsafe { super::reovim_rpc_api(args, ret, fptr.api_handler.cast()) }
 }
 
@@ -109,8 +109,7 @@ pub unsafe extern "C" fn api_wrapper(args: *mut Value, ret: *mut Value, fptr: fu
 ///
 /// # Safety
 /// As every builtin.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_api_info(_: *mut Value, ret: *mut Value, _: funcs_retired::Data) {
+pub unsafe extern "C" fn f_api_info(_: *mut Value, ret: *mut Value, _: Data) {
     unsafe { super::reovim_rpc_api_info(ret) }
 }
 
@@ -118,8 +117,7 @@ pub unsafe extern "C" fn f_api_info(_: *mut Value, ret: *mut Value, _: funcs_ret
 ///
 /// # Safety
 /// As every builtin.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_windowsversion(_: *mut Value, ret: *mut Value, _: funcs_retired::Data) {
+pub unsafe extern "C" fn f_windowsversion(_: *mut Value, ret: *mut Value, _: Data) {
     unsafe { super::reovim_rpc_windowsversion(ret, (&raw const windowsVersion).cast()) }
 }
 

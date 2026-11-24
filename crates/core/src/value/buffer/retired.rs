@@ -4,6 +4,7 @@
 //! target (checked by `tests/evalrpc_retired_deprecated_buffer_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{BufferHost, ChangeContext};
+use crate::value::expression::evaluator::funcs_retired::Data;
 use crate::value::{List, Value};
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 
@@ -316,14 +317,17 @@ builtin!(
 
 /// # Safety
 /// Retains `f_deletebufline()`, which kept a `cob_T` on its stack for the Rust kernel.
-#[unsafe(export_name = "f_deletebufline")]
-pub unsafe extern "C" fn entry_f_deletebufline(
-    args: *mut Value,
-    ret: *mut Value,
-    data: *mut c_void,
-) {
+pub unsafe extern "C" fn f_deletebufline(args: *mut Value, ret: *mut Value, data: Data) {
     let mut context = MaybeUninit::<ChangeContext>::uninit();
-    unsafe { super::f_deletebufline(&*HOST, args, ret, data, context.as_mut_ptr().cast()) }
+    unsafe {
+        super::f_deletebufline(
+            &*HOST,
+            args,
+            ret,
+            data.null.cast_mut(),
+            context.as_mut_ptr().cast(),
+        )
+    }
 }
 /// # Safety
 /// Retains `find_buffer()`; same contract as the C function.

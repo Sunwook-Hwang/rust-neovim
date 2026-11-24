@@ -16,6 +16,7 @@ use super::{
     reovim_op_on_lines, reovim_op_shift, reovim_op_tilde, reovim_reset_lbr, reovim_restore_lbr,
     reovim_set_ref_in_opfunc, reovim_shift_line, reovim_skip_comment, reovim_swapchar,
 };
+use crate::options::OptionSet;
 use crate::value::{Callback, CallbackPayload, mbyte::Position};
 use core::{
     ffi::{CStr, c_void},
@@ -3135,9 +3136,8 @@ pub unsafe extern "C-unwind" fn cursor_pos_info(dict: *mut c_void) {
 
 /// # Safety
 /// Arguments satisfy the C `ops.c` contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn did_set_operatorfunc(args: *mut c_void) -> *const u8 {
-    unsafe { reovim_did_set_operatorfunc(args, &raw const reovim_ops_host) }
+pub unsafe extern "C" fn did_set_operatorfunc(args: *mut OptionSet) -> *const u8 {
+    unsafe { reovim_did_set_operatorfunc(args.cast(), &raw const reovim_ops_host) }
 }
 
 /// # Safety

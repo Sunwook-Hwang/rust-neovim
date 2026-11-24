@@ -2,6 +2,7 @@
 //! `get_function_name()` and the expansion/tag/menu builtin table
 //! wrappers.
 #![allow(non_upper_case_globals, dead_code)]
+use super::funcs_retired::Data;
 use super::*;
 
 use crate::value::expression::evaluator::funcs_retired::native::*;
@@ -35,8 +36,7 @@ pub unsafe extern "C" fn get_function_name(xp: *mut c_void, idx: i32) -> *mut u8
 ///
 /// # Safety
 /// As every builtin.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_expand(args: *mut Value, ret: *mut Value, _: funcs_retired::Data) {
+pub unsafe extern "C" fn f_expand(args: *mut Value, ret: *mut Value, _: Data) {
     let mut context = ExpandStorage::uninit();
     unsafe {
         super::reovim_remaining_expand(
@@ -52,8 +52,7 @@ pub unsafe extern "C" fn f_expand(args: *mut Value, ret: *mut Value, _: funcs_re
 ///
 /// # Safety
 /// As every builtin.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_tagfiles(_: *mut Value, ret: *mut Value, _: funcs_retired::Data) {
+pub unsafe extern "C" fn f_tagfiles(_: *mut Value, ret: *mut Value, _: Data) {
     unsafe { super::reovim_remaining_tagfiles(ret, &reovim_remaining_builtin_host) }
 }
 

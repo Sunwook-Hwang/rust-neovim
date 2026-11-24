@@ -12,6 +12,7 @@ use super::{
     update::{self, Update},
     windows::{self, SavedOptions},
 };
+use crate::value::expression::evaluator::funcs_retired::Data;
 use crate::{
     command::ranges::Exarg,
     cursor::viewport,
@@ -483,21 +484,12 @@ pub unsafe extern "C" fn diff_redraw(dofold: bool) {
     unsafe { status::reovim_diff_redraw(dofold) }
 }
 
-#[unsafe(export_name = "f_diff_filler")]
-pub unsafe extern "C" fn f_diff_filler(
-    argvars: *const Value,
-    rettv: *mut Value,
-    _fptr: *mut c_void,
-) {
+pub unsafe extern "C" fn f_diff_filler(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { functions::reovim_f_diff_filler(argvars, rettv) }
 }
 
-#[unsafe(export_name = "f_diff_hlID")]
-pub unsafe extern "C" fn f_diff_hl_id(
-    argvars: *const Value,
-    rettv: *mut Value,
-    _fptr: *mut c_void,
-) {
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn f_diff_hlID(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     static HIGHLIGHTS: Highlights = Highlights {
         added: HLF_ADD,
         changed: HLF_CHD,

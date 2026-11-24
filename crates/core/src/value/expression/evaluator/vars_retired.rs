@@ -2,6 +2,7 @@
 //! globals, `reovim_evaluator_host`, `reovim_variable_host`, `reovim_var_runtime_host`,
 //! and static callbacks now live here.
 #![allow(non_upper_case_globals, non_snake_case, dead_code)]
+use super::funcs_retired::Data;
 use super::*;
 use crate::decoration::{ApiArray, ApiString};
 use crate::hashtab::HashHost;
@@ -1148,61 +1149,41 @@ eval_entry!(internal "var_redir_str", entry_var_redir_str, super::super::parser:
 eval_entry!(internal "var_redir_stop", entry_var_redir_stop, super::super::parser::reovim_var_redir_stop, () -> ());
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_gettabvar(argvars: *mut Value, rettv: *mut Value, _fptr: *const c_void) {
+pub unsafe extern "C" fn f_gettabvar(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { super::super::reovim_f_gettabvar(&raw const reovim_evaluator_host, argvars, rettv) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_gettabwinvar(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+pub unsafe extern "C" fn f_gettabwinvar(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { super::reovim_vars_gettabwinvar(argvars, rettv, &raw const reovim_var_runtime_host) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_getwinvar(argvars: *mut Value, rettv: *mut Value, _fptr: *const c_void) {
+pub unsafe extern "C" fn f_getwinvar(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { super::reovim_vars_getwinvar(argvars, rettv, &raw const reovim_var_runtime_host) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_getbufvar(argvars: *mut Value, rettv: *mut Value, _fptr: *const c_void) {
+pub unsafe extern "C" fn f_getbufvar(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { super::reovim_vars_getbufvar(argvars, rettv, &raw const reovim_var_runtime_host) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_settabvar(argvars: *mut Value, rettv: *mut Value, _fptr: *const c_void) {
+pub unsafe extern "C" fn f_settabvar(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { super::super::reovim_f_settabvar(&raw const reovim_evaluator_host, argvars, rettv) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_settabwinvar(
-    argvars: *mut Value,
-    _rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+pub unsafe extern "C" fn f_settabwinvar(argvars: *mut Value, _rettv: *mut Value, _fptr: Data) {
     unsafe { super::reovim_vars_settabwinvar(argvars, &raw const reovim_var_runtime_host) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_setwinvar(
-    argvars: *mut Value,
-    _rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+pub unsafe extern "C" fn f_setwinvar(argvars: *mut Value, _rettv: *mut Value, _fptr: Data) {
     unsafe { super::reovim_vars_setwinvar(argvars, &raw const reovim_var_runtime_host) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_setbufvar(argvars: *mut Value, rettv: *mut Value, _fptr: *const c_void) {
+pub unsafe extern "C" fn f_setbufvar(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { super::super::reovim_f_setbufvar(&raw const reovim_evaluator_host, argvars, rettv) }
 }

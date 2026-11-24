@@ -5,6 +5,8 @@
 //! `tests/text_retired_cindent_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::*;
+use crate::value::Value;
+use crate::value::expression::evaluator::funcs_retired::Data;
 
 pub(super) use crate::cursor::plines::retired::entry_getvcol as getvcol;
 pub(super) use crate::cursor::retired::{
@@ -261,11 +263,6 @@ pub unsafe extern "C-unwind" fn native_do_c_expr_indent() {
 /// # Safety
 /// The C contract of the `cindent()` builtin; `fptr` is the pointer-sized
 /// `EvalFuncData` union.
-#[unsafe(export_name = "f_cindent")]
-pub unsafe extern "C-unwind" fn native_f_cindent(
-    argvars: *mut c_void,
-    rettv: *mut c_void,
-    fptr: *mut c_void,
-) {
-    unsafe { reovim_f_cindent(argvars, rettv, fptr) }
+pub unsafe extern "C" fn f_cindent(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
+    unsafe { reovim_f_cindent(argvars.cast(), rettv.cast(), fptr.null.cast_mut()) }
 }

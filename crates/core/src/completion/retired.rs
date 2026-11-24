@@ -35,6 +35,7 @@ use crate::menu::retired::{get_menu_name, get_menu_names};
 use crate::options::{OptionGetter, OptionHost};
 use crate::regex::Match;
 use crate::startup::globals_retired;
+use crate::value::expression::evaluator::funcs_retired::Data;
 use crate::value::expression::evaluator::funcs_retired::get_expr_name;
 use crate::value::expression::evaluator::remaining_builtins::remaining_builtins_funcs_retired::get_function_name;
 use crate::value::{Value, mbyte::Position};
@@ -442,33 +443,18 @@ pub unsafe extern "C" fn wildmenu_cleanup(cclp: *mut c_void) {
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
-#[unsafe(export_name = "f_getcompletion")]
-pub unsafe extern "C" fn f_getcompletion(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    fptr: *mut c_void,
-) {
-    unsafe { reovim_f_getcompletion(argvars, rettv, fptr, option_host()) }
+pub unsafe extern "C" fn f_getcompletion(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
+    unsafe { reovim_f_getcompletion(argvars, rettv, fptr.null.cast_mut(), option_host()) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
-#[unsafe(export_name = "f_getcompletiontype")]
-pub unsafe extern "C" fn f_getcompletiontype(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    fptr: *mut c_void,
-) {
-    unsafe { reovim_f_getcompletiontype(argvars, rettv, fptr, option_host()) }
+pub unsafe extern "C" fn f_getcompletiontype(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
+    unsafe { reovim_f_getcompletiontype(argvars, rettv, fptr.null.cast_mut(), option_host()) }
 }
 /// # Safety
 /// See `cmdline_fuzzy_complete`.
-#[unsafe(export_name = "f_cmdcomplete_info")]
-pub unsafe extern "C" fn f_cmdcomplete_info(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    fptr: *mut c_void,
-) {
-    unsafe { reovim_f_cmdcomplete_info(argvars, rettv, fptr, option_host()) }
+pub unsafe extern "C" fn f_cmdcomplete_info(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
+    unsafe { reovim_f_cmdcomplete_info(argvars, rettv, fptr.null.cast_mut(), option_host()) }
 }
 
 /// Retired `tests/completion_prefix_bench.c`: the production `:filetype` and `:breakadd`

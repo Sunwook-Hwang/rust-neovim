@@ -1,6 +1,7 @@
 //! Retired `eval/funcs.c` (REOVIM_RUST_CORE): `reovim_datetime_host`, its static callbacks,
 //! and the `strftime()`/`strptime()` table wrappers.
 #![allow(non_upper_case_globals, dead_code)]
+use super::funcs_retired::Data;
 pub(super) use super::*;
 
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
@@ -44,8 +45,7 @@ pub unsafe extern "C" fn reovim_datetime_epoch(tm: *mut c_void) -> i64 {
 ///
 /// # Safety
 /// As every builtin.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_strftime(args: *mut Value, ret: *mut Value, _: funcs_retired::Data) {
+pub unsafe extern "C" fn f_strftime(args: *mut Value, ret: *mut Value, _: Data) {
     let mut tm = Tm::uninit();
     unsafe { super::reovim_f_strftime(args, ret, tm.as_mut_ptr().cast()) }
 }
@@ -54,8 +54,7 @@ pub unsafe extern "C" fn f_strftime(args: *mut Value, ret: *mut Value, _: funcs_
 ///
 /// # Safety
 /// As every builtin.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn f_strptime(args: *mut Value, ret: *mut Value, _: funcs_retired::Data) {
+pub unsafe extern "C" fn f_strptime(args: *mut Value, ret: *mut Value, _: Data) {
     let mut tm = Tm::uninit();
     unsafe { super::reovim_f_strptime(args, ret, tm.as_mut_ptr().cast()) }
 }
