@@ -201,7 +201,17 @@ fn escape_rust_cstr(s: &str) -> String {
 }
 
 /// Renders `OUT_DIR/ex_cmds_defs.rs` from a parsed `ExCmdsTable`.
+#[allow(dead_code)]
 pub fn render_ex_cmds_rs(table: &ExCmdsTable) -> String {
+    render_ex_cmds_rs_with_resolver(table, &super::symbol_resolver::DirectSymbolIndex::empty())
+}
+
+/// Renders `OUT_DIR/ex_cmds_defs.rs`, emitting direct `use crate::...;` imports
+/// for every command/preview handler found in `resolver` instead of `extern "C-unwind"`.
+pub fn render_ex_cmds_rs_with_resolver(
+    table: &ExCmdsTable,
+    resolver: &super::symbol_resolver::DirectSymbolIndex,
+) -> String {
     let command_count = table.entries.len();
     let mut funcs = BTreeSet::new();
     let mut pfuncs = BTreeSet::new();
@@ -212,19 +222,39 @@ pub fn render_ex_cmds_rs(table: &ExCmdsTable) -> String {
         }
     }
 
-    let mut code = String::new();
-    code.push_str("#[allow(clashing_extern_declarations)]\nunsafe extern \"C-unwind\" {\n");
+    let mut direct_uses = BTreeSet::new();
+    let mut extern_funcs = Vec::new();
+    let mut extern_pfuncs = Vec::new();
     for f in &funcs {
-        writeln!(code, "    fn {f}(eap: *mut core::ffi::c_void);").unwrap();
+        if let Some(sym) = resolver.resolve_any_fn(f) {
+            direct_uses.insert(sym.use_stmt(f));
+        } else {
+            extern_funcs.push(*f);
+        }
     }
     for pf in &pfuncs {
-        writeln!(
-            code,
-            "    fn {pf}(eap: *mut core::ffi::c_void, ns: i32, bufnr: i32) -> i32;"
-        )
-        .unwrap();
+        if let Some(sym) = resolver.resolve_any_fn(pf) {
+            direct_uses.insert(sym.use_stmt(pf));
+        } else {
+            extern_pfuncs.push(*pf);
+        }
     }
-    code.push_str("}\n");
+
+    let mut code = super::symbol_resolver::render_sorted_uses(&direct_uses);
+    if !extern_funcs.is_empty() || !extern_pfuncs.is_empty() {
+        code.push_str("#[allow(clashing_extern_declarations)]\nunsafe extern \"C-unwind\" {\n");
+        for f in &extern_funcs {
+            writeln!(code, "    fn {f}(eap: *mut core::ffi::c_void);").unwrap();
+        }
+        for pf in &extern_pfuncs {
+            writeln!(
+                code,
+                "    fn {pf}(eap: *mut core::ffi::c_void, ns: i32, bufnr: i32) -> i32;"
+            )
+            .unwrap();
+        }
+        code.push_str("}\n");
+    }
     writeln!(code, "pub const COMMAND_COUNT: i32 = {command_count};").unwrap();
     writeln!(
         code,

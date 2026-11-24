@@ -454,10 +454,25 @@ fn render_opt_val(val: &LuaValue, names: &OptionNames) -> String {
 
 /// Generates `OUT_DIR/options_table.rs` directly from `upstream/neovim/src/nvim/options.lua`
 /// and the native C headers in `native_dir`.
+#[allow(dead_code)]
 pub fn generate_options_table_from_lua(
     options_lua_src: &str,
     native_dir: &Path,
     plat: TargetPlatform,
+) -> (String, Vec<PathBuf>) {
+    generate_options_table_from_lua_with_resolver(
+        options_lua_src,
+        native_dir,
+        plat,
+        &super::symbol_resolver::DirectSymbolIndex::empty(),
+    )
+}
+
+pub fn generate_options_table_from_lua_with_resolver(
+    options_lua_src: &str,
+    native_dir: &Path,
+    plat: TargetPlatform,
+    resolver: &super::symbol_resolver::DirectSymbolIndex,
 ) -> (String, Vec<PathBuf>) {
     let (names, watched) = OptionNames::load_native(native_dir, plat);
 
@@ -701,30 +716,79 @@ pub fn generate_options_table_from_lua(
         entries.push(entry);
     }
 
-    (render_options_rs(entries, &variables, &functions), watched)
+    (
+        render_options_rs_with_resolver(entries, &variables, &functions, resolver),
+        watched,
+    )
 }
 
+#[allow(dead_code)]
 pub fn render_options_rs(
     entries: Vec<BTreeMap<String, String>>,
     variables: &BTreeSet<String>,
     functions: &BTreeMap<String, bool>,
 ) -> String {
-    let mut code = String::from("#[allow(clashing_extern_declarations)]\nunsafe extern \"C\" {\n");
+    render_options_rs_with_resolver(
+        entries,
+        variables,
+        functions,
+        &super::symbol_resolver::DirectSymbolIndex::empty(),
+    )
+}
+
+pub fn render_options_rs_with_resolver(
+    entries: Vec<BTreeMap<String, String>>,
+    variables: &BTreeSet<String>,
+    functions: &BTreeMap<String, bool>,
+    resolver: &super::symbol_resolver::DirectSymbolIndex,
+) -> String {
+    let mut direct_uses = BTreeSet::new();
+    let mut extern_vars = Vec::new();
     for name in variables {
-        writeln!(code, "    static mut {name}: u8;").unwrap();
-    }
-    for (name, did_set) in functions {
-        if *did_set {
-            writeln!(code, "    fn {name}(args: *mut OptionSet) -> *const u8;").unwrap();
+        if let Some(u) = resolver.resolve_mut_static(name) {
+            direct_uses.insert(u);
         } else {
-            writeln!(
-                code,
-                "    fn {name}(args: *mut c_void, count: *mut i32, matches: *mut *mut *mut u8) -> i32;"
-            )
-            .unwrap();
+            extern_vars.push(name.as_str());
         }
     }
-    code.push_str("}\n");
+    let mut extern_fns = Vec::new();
+    for (name, did_set) in functions {
+        let matched = if *did_set {
+            resolver.resolve_fn_with_sig(name, "C", &["*mut OptionSet"], "*const u8")
+        } else {
+            resolver.resolve_fn_with_sig(
+                name,
+                "C",
+                &["*mut c_void", "*mut i32", "*mut *mut *mut u8"],
+                "i32",
+            )
+        };
+        if let Some(sym) = matched {
+            direct_uses.insert(sym.use_stmt(name));
+        } else {
+            extern_fns.push((name.as_str(), *did_set));
+        }
+    }
+
+    let mut code = super::symbol_resolver::render_sorted_uses(&direct_uses);
+    if !extern_vars.is_empty() || !extern_fns.is_empty() {
+        code.push_str("#[allow(clashing_extern_declarations)]\nunsafe extern \"C\" {\n");
+        for name in &extern_vars {
+            writeln!(code, "    static mut {name}: u8;").unwrap();
+        }
+        for (name, did_set) in &extern_fns {
+            if *did_set {
+                writeln!(code, "    fn {name}(args: *mut OptionSet) -> *const u8;").unwrap();
+            } else {
+                writeln!(
+                    code,
+                    "    fn {name}(args: *mut c_void, count: *mut i32, matches: *mut *mut *mut u8) -> i32;"
+                )
+                .unwrap();
+            }
+        }
+        code.push_str("}\n");
+    }
     writeln!(
         code,
         "#[allow(clippy::manual_c_str_literals)]\npub(super) static mut OPTIONS: [VimOption; {}] = [",

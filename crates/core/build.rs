@@ -47,6 +47,7 @@ fn main() {
         "build_codegen/lua_modules.rs",
         "build_codegen/lua_value.rs",
         "build_codegen/options.rs",
+        "build_codegen/symbol_resolver.rs",
     ] {
         println!("cargo:rerun-if-changed={sub}");
     }
@@ -63,6 +64,9 @@ fn main() {
         println!("cargo:rerun-if-env-changed={var}");
     }
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    let src_dir =
+        PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR")).join("src");
+    let resolver = build_codegen::symbol_resolver::DirectSymbolIndex::scan(&src_dir);
     let api_dir = upstream_neovim_dir().join("src/nvim/api");
     let api_model = if api_dir.is_dir() {
         let model = build_codegen::api_dispatch::load_api_dispatch_from_upstream(&api_dir);
@@ -76,12 +80,12 @@ fn main() {
 
     api_metadata(&out_dir, api_model.as_ref());
     lua_modules(&out_dir);
-    options_table(&out_dir);
-    ex_cmds_defs(&out_dir);
+    options_table(&out_dir, &resolver);
+    ex_cmds_defs(&out_dir, &resolver);
     api_keysets(&out_dir, api_model.as_ref());
     api_dispatch_wrappers(&out_dir, api_model.as_ref());
     lua_api_bindings(&out_dir, api_model.as_ref());
-    eval_funcs(&out_dir, api_model.as_ref());
+    eval_funcs(&out_dir, api_model.as_ref(), &resolver);
 }
 
 fn read_env_file(var: &str) -> Option<String> {
@@ -175,14 +179,14 @@ fn lua_modules(out_dir: &Path) {
 // 1. Ex command definitions (`ex_cmds.lua` -> `ex_cmds_defs.rs`)
 // ---------------------------------------------------------------------------
 
-fn ex_cmds_defs(out_dir: &Path) {
+fn ex_cmds_defs(out_dir: &Path, resolver: &build_codegen::symbol_resolver::DirectSymbolIndex) {
     let ex_cmds_lua = upstream_neovim_dir().join("src/nvim/ex_cmds.lua");
     if ex_cmds_lua.is_file() {
         println!("cargo:rerun-if-changed={}", ex_cmds_lua.display());
         let src = fs::read_to_string(&ex_cmds_lua)
             .unwrap_or_else(|e| panic!("read {}: {e}", ex_cmds_lua.display()));
         let table = build_codegen::ex_cmds::parse_ex_cmds_lua(&src);
-        let code = build_codegen::ex_cmds::render_ex_cmds_rs(&table);
+        let code = build_codegen::ex_cmds::render_ex_cmds_rs_with_resolver(&table, resolver);
         fs::write(out_dir.join("ex_cmds_defs.rs"), code).expect("write ex_cmds_defs.rs");
         return;
     }
@@ -308,7 +312,7 @@ pub static CMDIDXS2: [[u8; 26]; 26] = [[0; 26]; 26];\n";
         cmdidxs1,
         cmdidxs2,
     };
-    let code = build_codegen::ex_cmds::render_ex_cmds_rs(&table);
+    let code = build_codegen::ex_cmds::render_ex_cmds_rs_with_resolver(&table, resolver);
     fs::write(out_dir.join("ex_cmds_defs.rs"), code).expect("write ex_cmds_defs.rs");
 }
 
@@ -1558,10 +1562,10 @@ fn extract_between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
 ///
 /// Generates directly from `upstream/neovim/src/nvim/options.lua` in pure Rust (replacing
 /// `gen_options.lua`), with fallback to `REOVIM_OPTIONS` when `upstream/neovim` is absent.
-fn options_table(out_dir: &Path) {
+fn options_table(out_dir: &Path, resolver: &build_codegen::symbol_resolver::DirectSymbolIndex) {
     use build_codegen::options::{
-        Conditionals, OptionNames, TargetPlatform, generate_options_table_from_lua,
-        render_options_rs, rust_cstr,
+        Conditionals, OptionNames, TargetPlatform, generate_options_table_from_lua_with_resolver,
+        render_options_rs_with_resolver, rust_cstr,
     };
 
     let target = out_dir.join("options_table.rs");
@@ -1572,7 +1576,8 @@ fn options_table(out_dir: &Path) {
         println!("cargo:rerun-if-changed={}", options_lua.display());
         let src = fs::read_to_string(&options_lua)
             .unwrap_or_else(|e| panic!("read {}: {e}", options_lua.display()));
-        let (code, watched) = generate_options_table_from_lua(&src, &native, plat);
+        let (code, watched) =
+            generate_options_table_from_lua_with_resolver(&src, &native, plat, resolver);
         for file in watched {
             println!("cargo:rerun-if-changed={}", file.display());
         }
@@ -1729,7 +1734,7 @@ fn options_table(out_dir: &Path) {
             "duplicate options[] field {field}"
         );
     }
-    let code = render_options_rs(entries, &variables, &functions);
+    let code = render_options_rs_with_resolver(entries, &variables, &functions, resolver);
     fs::write(target, code).expect("write options_table.rs");
 }
 
@@ -1737,7 +1742,11 @@ fn options_table(out_dir: &Path) {
 /// generated (hash) order ending with the NULL sentinel, the extern declarations of every
 /// function and `float_func` it names, and the `REOVIM_RUST_CORE` lookup data
 /// `POSITIONS` (`reovim_builtin_positions[]`) and `RANGES` (`reovim_builtin_ranges[][256][2]`).
-fn eval_funcs(out_dir: &Path, api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>) {
+fn eval_funcs(
+    out_dir: &Path,
+    api_model: Option<&build_codegen::api_dispatch::ApiDispatchModel>,
+    resolver: &build_codegen::symbol_resolver::DirectSymbolIndex,
+) {
     let eval_lua = upstream_neovim_dir().join("src/nvim/eval.lua");
     if eval_lua.is_file()
         && let Some(model) = api_model
@@ -1746,7 +1755,7 @@ fn eval_funcs(out_dir: &Path, api_model: Option<&build_codegen::api_dispatch::Ap
         let src = fs::read_to_string(&eval_lua)
             .unwrap_or_else(|e| panic!("read {}: {e}", eval_lua.display()));
         let table = build_codegen::eval_funcs::build_eval_funcs_table(&src, &model.functions);
-        let code = build_codegen::eval_funcs::render_eval_funcs_rs(&table);
+        let code = build_codegen::eval_funcs::render_eval_funcs_rs_with_resolver(&table, resolver);
         fs::write(out_dir.join("eval_funcs.rs"), code).expect("write eval_funcs.rs");
         return;
     }

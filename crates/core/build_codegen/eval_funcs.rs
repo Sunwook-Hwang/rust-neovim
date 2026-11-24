@@ -172,24 +172,50 @@ pub fn build_eval_funcs_table(eval_lua_src: &str, api_functions: &[ApiFunction])
     }
 }
 
+#[allow(dead_code)]
 pub fn render_eval_funcs_rs(table: &EvalFuncsTable) -> String {
-    let mut code = String::new();
-    code.push_str("#[allow(clashing_extern_declarations)]\nunsafe extern \"C\" {\n");
+    render_eval_funcs_rs_with_resolver(table, &super::symbol_resolver::DirectSymbolIndex::empty())
+}
+
+pub fn render_eval_funcs_rs_with_resolver(
+    table: &EvalFuncsTable,
+    resolver: &super::symbol_resolver::DirectSymbolIndex,
+) -> String {
+    let mut direct_uses = BTreeSet::new();
+    let mut extern_fns = Vec::new();
+    let mut extern_floats = Vec::new();
     let mut declared = BTreeSet::new();
     for entry in &table.entries {
         if declared.insert(entry.function.clone()) {
-            writeln!(
-                code,
-                "    fn {}(args: *mut Value, ret: *mut Value, data: Data);",
-                entry.function
-            )
-            .unwrap();
+            if let Some(sym) = resolver.resolve_fn_with_sig(
+                &entry.function,
+                "C",
+                &["*mut Value", "*mut Value", "Data"],
+                "()",
+            ) {
+                direct_uses.insert(sym.use_stmt(&entry.function));
+            } else {
+                extern_fns.push(entry.function.as_str());
+            }
         }
         if let EvalFuncData::Float(f) = &entry.data
             && declared.insert(f.clone())
         {
-            writeln!(code, "    fn {f}(x: f64) -> f64;").unwrap();
+            extern_floats.push(f.as_str());
         }
+    }
+
+    let mut code = super::symbol_resolver::render_sorted_uses(&direct_uses);
+    code.push_str("#[allow(clashing_extern_declarations)]\nunsafe extern \"C\" {\n");
+    for f in &extern_fns {
+        writeln!(
+            code,
+            "    fn {f}(args: *mut Value, ret: *mut Value, data: Data);"
+        )
+        .unwrap();
+    }
+    for f in &extern_floats {
+        writeln!(code, "    fn {f}(x: f64) -> f64;").unwrap();
     }
     code.push_str("    static method_handlers: [RequestHandler; 0];\n}\n");
     writeln!(
