@@ -4038,7 +4038,6 @@ pub unsafe extern "C" fn entry_arabic_shape(
 /// # Safety
 /// Pointers and host state follow the original C function contract.
 #[allow(non_snake_case)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_tabstop_set(
     var: *mut u8,
     array: *mut *mut i32,
@@ -5862,7 +5861,6 @@ pub unsafe extern "C" fn entry_unref_extmatch(em: *mut ExtMatch) {
 }
 /// # Safety
 /// Retains Neovim's C `regtilde` entry point contract.
-#[unsafe(export_name = "regtilde")]
 pub unsafe extern "C" fn entry_regtilde(source: *mut u8, magic: i32, preview: bool) -> *mut u8 {
     unsafe { regtilde(&reovim_regex_host, source, magic, preview) }
 }
@@ -5924,7 +5922,6 @@ pub unsafe extern "C" fn entry_vim_regcomp_had_eol() -> i32 {
 }
 /// # Safety
 /// Retains Neovim's C `vim_regcomp` entry point contract.
-#[unsafe(export_name = "vim_regcomp")]
 pub unsafe extern "C" fn entry_vim_regcomp(expr_arg: *const u8, re_flags: i32) -> *mut Prog {
     unsafe { vim_regcomp(&reovim_regex_host, expr_arg, re_flags) }
 }

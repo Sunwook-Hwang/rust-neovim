@@ -2862,11 +2862,9 @@ pub unsafe extern "C-unwind" fn ex_submagic_preview(eap: *mut Exarg, ns: i32, bu
 pub unsafe extern "C-unwind" fn do_exmode() {
     unsafe { reovim_do_exmode() }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn do_cmdline_cmd(cmd: *const u8) -> i32 {
     unsafe { reovim_do_cmdline_cmd(cmd, &raw const reovim_ex_service_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn do_cmdline(
     cmdline: *mut u8,
     fgetline: Option<Getter>,
@@ -2996,7 +2994,6 @@ pub unsafe extern "C-unwind" fn excmd_get_cmdidx(cmd: *const u8, len: usize) -> 
 pub unsafe extern "C-unwind" fn excmd_get_argt(idx: i32) -> u32 {
     unsafe { reovim_cmd_get_argt(idx, &raw const reovim_ex_lookup_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn skip_range(cmd: *const u8, ctx: *mut i32) -> *mut u8 {
     unsafe { reovim_ex_range(cmd, ctx, EXPAND_NOTHING) }
 }
@@ -3109,7 +3106,6 @@ pub unsafe extern "C-unwind" fn expand_findfunc(
 pub unsafe extern "C-unwind" fn did_set_findfunc(args: *mut c_void) -> *const u8 {
     unsafe { reovim_set_findfunc(args) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn free_findfunc_option() {
     unsafe { reovim_free_findfunc() }
 }
@@ -3189,15 +3185,12 @@ pub unsafe extern "C-unwind" fn expand_sfile(arg: *mut u8) -> *mut u8 {
 pub unsafe extern "C-unwind" fn dialog_msg(buff: *mut u8, format: *mut u8, fname: *mut u8) {
     unsafe { reovim_cmd_dialog_message(buff, format, fname) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn filetype_plugin_enable() {
     unsafe { reovim_filetype_plugin_enable(&raw const reovim_ex_setting_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn filetype_maybe_enable() {
     unsafe { reovim_filetype_maybe_enable(&raw const reovim_ex_setting_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn set_no_hlsearch(flag: bool) {
     unsafe { reovim_set_no_hlsearch(flag, &raw const reovim_ex_setting_host) }
 }

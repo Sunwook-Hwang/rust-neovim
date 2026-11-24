@@ -1146,7 +1146,6 @@ pub unsafe extern "C" fn retired_set_swapcommand(command: *mut u8, newlnum: i32)
 
 /// # Safety
 /// Arguments follow the C contract of `do_ecmd`.
-#[unsafe(export_name = "do_ecmd")]
 pub unsafe extern "C-unwind" fn retired_do_ecmd(
     fnum: i32,
     ffname: *mut u8,

@@ -244,7 +244,6 @@ unsafe fn with_url(p: *const u8) -> i32 {
 }
 /// # Safety
 /// p is a terminated pathname.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_with_url(p: *const u8) -> i32 {
     // SAFETY: with_url uses terminated scans.
     unsafe { with_url(p) }

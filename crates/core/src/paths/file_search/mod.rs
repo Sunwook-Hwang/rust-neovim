@@ -433,12 +433,11 @@ pub unsafe extern "C-unwind" fn vim_findfile_init(
     }
 }
 
-#[unsafe(export_name = "vim_findfile_stopdir")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn vim_findfile_stopdir(buf: *mut u8) -> *mut u8 {
     unsafe { state::reovim_file_search_split_stopdir(buf) }
 }
 
-#[unsafe(export_name = "vim_findfile_cleanup")]
 pub unsafe extern "C" fn vim_findfile_cleanup(ctx: *mut Context) {
     unsafe { state::reovim_file_search_cleanup(ctx, &STATE_HOST) }
 }
@@ -447,7 +446,6 @@ pub unsafe extern "C-unwind" fn vim_findfile(search_ctx_arg: *mut Context) -> *m
     unsafe { iterate::reovim_file_search_next(search_ctx_arg, PLATFORM_FLAGS, &WALK_HOST) }
 }
 
-#[unsafe(export_name = "find_file_in_path")]
 pub unsafe extern "C-unwind" fn find_file_in_path(
     ptr: *mut u8,
     len: usize,
@@ -494,7 +492,6 @@ pub unsafe extern "C-unwind" fn find_directory_in_path(
     }
 }
 
-#[unsafe(export_name = "find_file_in_path_option")]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C-unwind" fn find_file_in_path_option(
     ptr: *mut u8,
@@ -526,7 +523,6 @@ pub unsafe extern "C-unwind" fn find_file_in_path_option(
     }
 }
 
-#[unsafe(export_name = "grab_file_name")]
 pub unsafe extern "C-unwind" fn grab_file_name(count: i32, file_lnum: *mut i32) -> *mut u8 {
     unsafe { cursor::reovim_file_search_grab(count, file_lnum, PLATFORM_FLAGS, &CURSOR_HOST) }
 }
@@ -589,7 +585,6 @@ pub unsafe extern "C-unwind" fn find_file_name_in_path(
     }
 }
 
-#[unsafe(export_name = "do_autocmd_dirchanged")]
 pub unsafe extern "C-unwind" fn do_autocmd_dirchanged(
     new_dir: *mut u8,
     scope: i32,
@@ -599,7 +594,6 @@ pub unsafe extern "C-unwind" fn do_autocmd_dirchanged(
     unsafe { cd::reovim_file_search_cd_event(new_dir, scope, cause, pre, &CD_HOST) }
 }
 
-#[unsafe(export_name = "vim_chdirfile")]
 pub unsafe extern "C-unwind" fn vim_chdirfile(fname: *const u8, cause: i32) -> i32 {
     unsafe { cd::reovim_file_search_cd_file(fname, cause, PLATFORM_FLAGS, &CD_HOST) }
 }

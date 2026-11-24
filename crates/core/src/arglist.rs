@@ -492,7 +492,6 @@ pub(crate) mod retired {
     ) -> i32 {
         unsafe { edit::reovim_arglist_expand(str_, fcountp, fnamesp, wig, state_host()) }
     }
-    #[unsafe(export_name = "set_arglist")]
     pub unsafe extern "C-unwind" fn set_arglist(str_: *mut u8) {
         unsafe { edit::reovim_arglist_replace(str_, state_host()) }
     }
@@ -506,7 +505,6 @@ pub(crate) mod retired {
     pub unsafe extern "C" fn ex_argdedupe(_eap: *mut Exarg) {
         unsafe { index::reovim_arglist_dedupe(state_host()) }
     }
-    #[unsafe(export_name = "do_argfile")]
     pub unsafe extern "C-unwind" fn do_argfile(eap: *mut Exarg, argn: i32) {
         unsafe { commands::reovim_arglist_argfile(eap, argn, command_host()) }
     }
