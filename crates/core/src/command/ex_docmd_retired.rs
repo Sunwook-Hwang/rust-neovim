@@ -629,21 +629,10 @@ unsafe extern "C" {
     fn line_breakcheck();
     fn set_option_direct(opt_idx: i32, value: OptVal, opt_flags: i32, set_sid: i32);
     fn tv_get_string(varp: *const Value) -> *const u8;
-    fn vim_snprintf(str: *mut u8, str_m: usize, fmt: *const u8, ...) -> i32;
-    fn logmsg(
-        log_level: i32,
-        context: *const u8,
-        func_name: *const u8,
-        line_num: i32,
-        eol: bool,
-        fmt: *const u8,
-        ...
-    ) -> bool;
     fn shorten_fnames(force: i32);
     fn ml_recover(checkext: bool);
     fn emsg(s: *const u8) -> bool;
     fn iemsg(s: *const u8);
-    fn semsg(fmt: *const u8, ...) -> bool;
     #[cfg(windows)]
     fn os_swap_to_hidden_console();
 }
@@ -755,7 +744,6 @@ unsafe extern "C-unwind" {
         options: i32,
         mode: i32,
     ) -> *mut u8;
-    fn semsg_multiline(kind: *const u8, fmt: *const u8, ...) -> bool;
     fn emsg_multiline(s: *const u8, kind: *const u8, hl_id: i32, multiline: bool) -> bool;
     fn skip_expr(arg: *mut *mut u8, evalcookie: *mut c_void) -> i32;
     fn callback_call(
@@ -933,7 +921,12 @@ unsafe extern "C-unwind" fn reovim_lifecycle_confirm_more(n: i32) -> i32 {
         } else {
             s(c"%d more files to edit.  Quit anyway?")
         };
-        vim_snprintf(text.as_mut_ptr(), DIALOG_MSG_SIZE, fmt, n);
+        crate::message::format_to_buf(
+            text.as_mut_ptr(),
+            DIALOG_MSG_SIZE,
+            fmt,
+            &[crate::message::FormatArg::Signed(i64::from(n))],
+        );
         vim_dialog_yesno(VIM_QUESTION, ptr::null(), text.as_ptr(), 1)
     }
 }
@@ -994,14 +987,13 @@ unsafe extern "C" fn reovim_ui_command_console() {
 
 unsafe extern "C" fn reovim_ui_command_log(channel: u64) {
     unsafe {
-        logmsg(
+        crate::logging::log_fmt_raw(
             1, // INFO_LOG_LEVEL
             ptr::null(),
             s(c"reovim_ui_command_log"),
             -1,
             true,
-            s(c"detach current_ui=%lld"),
-            channel as i64,
+            format_args!("detach current_ui={}", channel as i64),
         );
     }
 }
@@ -1084,16 +1076,23 @@ unsafe extern "C-unwind" fn reovim_ui_command_error(kind: i32, message: *const u
                 )));
             }
             3 => {
-                semsg(
+                crate::message::semsg_fmt(
                     reovim_text_gettext(s(c"E5009: Invalid $VIMRUNTIME: %s")),
-                    message,
+                    &[crate::message::FormatArg::Str(message)],
                 );
             }
             4 => {
                 emsg(reovim_text_gettext(s(c"E5009: Invalid 'runtimepath'")));
             }
             5 => {
-                semsg_multiline(s(c"emsg"), message);
+                crate::message::semsg_multiline_bytes(
+                    s(c"emsg"),
+                    if message.is_null() {
+                        b""
+                    } else {
+                        core::ffi::CStr::from_ptr(message.cast()).to_bytes()
+                    },
+                );
             }
             _ => {
                 emsg_multiline(message, s(c"lua_error"), HLF_E, true);

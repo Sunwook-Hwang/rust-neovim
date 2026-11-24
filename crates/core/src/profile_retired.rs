@@ -28,7 +28,6 @@ unsafe extern "C" {
     pub(crate) fn ex_breakadd(eap: *mut ExCommand);
     fn set_vim_var_nr(index: i32, value: i64);
     fn emsg(text: *const u8) -> bool;
-    fn semsg(format: *const u8, ...) -> bool;
     // `_()`: the removed static `reovim_profile_translate` was `return _(message);`,
     // which is exactly this remaining C helper.
     pub(crate) fn reovim_text_gettext(message: *const u8) -> *const u8;
@@ -116,7 +115,10 @@ pub(crate) unsafe extern "C" fn reovim_profile_stderr() -> *mut c_void {
 }
 pub(crate) unsafe extern "C" fn reovim_profile_not_open(name: *const u8) {
     unsafe {
-        semsg(reovim_text_gettext(&raw const e_notopen), name);
+        crate::message::semsg_fmt(
+            reovim_text_gettext(&raw const e_notopen),
+            &[crate::message::FormatArg::Str(name)],
+        );
     }
 }
 pub(crate) unsafe extern "C" fn reovim_profile_set_flag(value: i64) {

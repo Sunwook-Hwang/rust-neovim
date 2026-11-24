@@ -54,16 +54,6 @@ unsafe extern "C" {
     fn reovim_api_direct_remote_ui_disconnect(channel_id: u64, err: *mut Error, reset: bool);
     fn ui_client_attach_to_restarted_server();
     fn uv_strerror(err: i32) -> *const u8;
-    fn logmsg(
-        level: i32,
-        context: *const u8,
-        func: *const u8,
-        line: i32,
-        eol: bool,
-        fmt: *const u8,
-        ...
-    ) -> bool;
-    fn semsg(fmt: *const u8, ...) -> bool;
 }
 
 /// Verified `Loop`, `Channel`, and `RemoteUI` field offsets and libuv error code.
@@ -99,21 +89,24 @@ unsafe extern "C" fn reovim_rpc_log_read(_id: u64, _count: usize, _stream: *mut 
 
 unsafe extern "C" fn reovim_rpc_log_error(level: i32, message: *const u8) {
     unsafe {
-        logmsg(
+        let msg = crate::logging::cstr_lossy(message);
+        crate::logging::log_fmt(
             level,
             ptr::null(),
-            c"reovim_rpc_log_error".as_ptr().cast(),
+            c"reovim_rpc_log_error",
             51,
             true,
-            c"RPC: %s".as_ptr().cast(),
-            message,
+            format_args!("RPC: {msg}"),
         );
     }
 }
 
 unsafe extern "C" fn reovim_rpc_paste_error(message: *const u8) {
     unsafe {
-        semsg(c"paste: %s".as_ptr().cast(), message);
+        crate::message::semsg_fmt(
+            c"paste: %s".as_ptr().cast(),
+            &[crate::message::FormatArg::Str(message)],
+        );
     }
 }
 

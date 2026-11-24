@@ -220,13 +220,11 @@ unsafe extern "C" {
 
     fn normal_enter(cmdwin: bool, noexmode: bool);
 
-    fn semsg(fmt: *const c_char, ...) -> bool;
     fn set_option_direct(opt_idx: c_int, value: OptVal, opt_flags: c_int, set_sid: c_int);
     fn set_option_value_give_err(opt_idx: c_int, value: OptVal, opt_flags: c_int);
     fn set_options_bin(oldval: c_int, newval: c_int, opt_flags: c_int);
     pub(super) fn reset_modifiable();
     fn uv_strerror(err: c_int) -> *const c_char;
-    fn vim_snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> c_int;
     fn alist_name(entry: *mut u8) -> *mut c_char;
     fn alist_add(al: *mut c_void, fname: *mut c_char, set_fnum: c_int);
     pub(super) fn get_global_lstate() -> *mut c_void;
@@ -284,7 +282,13 @@ pub(super) unsafe fn startup_config_dirs() -> *mut c_char {
 
 pub(super) unsafe fn startup_conflict(lua: *const c_char, vim: *const c_char) {
     unsafe {
-        semsg(ERR_CONFLICTING_CONFIGS.as_ptr(), lua, vim);
+        crate::message::semsg_fmt(
+            ERR_CONFLICTING_CONFIGS.as_ptr().cast(),
+            &[
+                crate::message::FormatArg::Str(lua.cast()),
+                crate::message::FormatArg::Str(vim.cast()),
+            ],
+        );
     }
 }
 
@@ -301,7 +305,10 @@ pub(super) unsafe fn startup_same_vimrc(path: *mut c_char) -> bool {
 
 pub(super) unsafe fn startup_unreadable(vimrc: *const c_char) {
     unsafe {
-        semsg(ERR_CANNOT_READ.as_ptr(), vimrc);
+        crate::message::semsg_fmt(
+            ERR_CANNOT_READ.as_ptr().cast(),
+            &[crate::message::FormatArg::Str(vimrc.cast())],
+        );
     }
 }
 
@@ -407,9 +414,11 @@ pub(super) unsafe fn scan_api_info() {
         let data = crate::api::helpers::entry_api_metadata_raw();
         let written = crate::filesystem::descriptors::os_write(1, data.data, data.size, false);
         if written < 0 {
-            semsg(
-                c"E5420: Failed to write to file: %s".as_ptr(),
-                uv_strerror(written as c_int),
+            crate::message::semsg_fmt(
+                c"E5420: Failed to write to file: %s".as_ptr().cast(),
+                &[crate::message::FormatArg::Str(
+                    uv_strerror(written as c_int).cast(),
+                )],
             );
         }
     }
@@ -418,12 +427,16 @@ pub(super) unsafe fn scan_api_info() {
 pub(super) unsafe fn scan_error(kind: c_int, opt: *const c_char, arg: *const c_char) -> ! {
     unsafe {
         if kind == 6 {
-            vim_snprintf(
+            crate::message::format_to_buf(
                 (&raw mut globals_retired::IObuff).cast(),
                 IOSIZE,
-                c"Attempt to open script file again: \"%s %s\"\n".as_ptr(),
-                opt,
-                arg,
+                c"Attempt to open script file again: \"%s %s\"\n"
+                    .as_ptr()
+                    .cast(),
+                &[
+                    crate::message::FormatArg::Str(opt.cast()),
+                    crate::message::FormatArg::Str(arg.cast()),
+                ],
             );
             fprintf(
                 c_stderr(),

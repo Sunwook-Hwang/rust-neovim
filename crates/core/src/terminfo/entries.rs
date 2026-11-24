@@ -58,7 +58,6 @@ pub(super) struct Database {
 
 unsafe extern "C" {
     static reovim_text_host: TextHost;
-    fn kv_do_printf(builder: *mut Builder, format: Text, ...) -> i32;
 }
 
 pub(crate) fn family(term: &[u8], name: &[u8]) -> bool {
@@ -225,62 +224,68 @@ pub(crate) unsafe extern "C" fn terminfo_info_msg(
     };
     let out = &raw mut data;
     unsafe {
-        kv_do_printf(
-            out,
-            c"&term: %s\nusing %s\n\n".as_ptr(),
-            termname,
-            if from_db {
-                c"terminfo database"
-            } else {
-                c"builtin terminfo"
-            }
-            .as_ptr(),
+        let out_b = out.cast::<crate::format::output::Builder>();
+        let cstr = |p: Text| crate::logging::cstr_lossy(p.cast());
+        let source = if from_db {
+            "terminfo database"
+        } else {
+            "builtin terminfo"
+        };
+        crate::format::output::kv_push_fmt(
+            out_b,
+            format_args!("&term: {}\nusing {source}\n\n", cstr(termname)),
         );
-        kv_do_printf(out, c"Boolean capabilities:\n  back_color_erase: %s\n  truecolor ('Tc' or 'RGB'): %s\n  extended underline ('Su'): %s\n\n".as_ptr(), fmt(ti.bce), fmt(ti.rgb), fmt(ti.underline));
+        crate::format::output::kv_push_fmt(
+            out_b,
+            format_args!(
+                "Boolean capabilities:\n  back_color_erase: {}\n  truecolor ('Tc' or 'RGB'): {}\n  extended underline ('Su'): {}\n\n",
+                cstr(fmt(ti.bce)),
+                cstr(fmt(ti.rgb)),
+                cstr(fmt(ti.underline)),
+            ),
+        );
         // The upstream diagnostic displays the column count on both of the last two lines.
-        kv_do_printf(out, c"Numeric capabilities: (-1 for unknown)\n  lines: %d\n  columns: %d\n  max_colors: %d\n\nString capabilities:\n".as_ptr(), ti.lines, ti.columns, ti.columns);
+        crate::format::output::kv_push_fmt(
+            out_b,
+            format_args!(
+                "Numeric capabilities: (-1 for unknown)\n  lines: {}\n  columns: {}\n  max_colors: {}\n\nString capabilities:\n",
+                ti.lines, ti.columns, ti.columns,
+            ),
+        );
         let translate = |s: Text| {
             reovim_kv_transstr(&raw const reovim_text_host, out.cast(), s.cast(), false);
         };
         for (i, &cap) in ti.caps.iter().enumerate() {
             if !cap.is_null() {
-                kv_do_printf(
-                    out,
-                    c"  %-31s = ".as_ptr(),
-                    super::retired::reovim_ti_cap_names[i].0,
+                crate::format::output::kv_push_fmt(
+                    out_b,
+                    format_args!(
+                        "  {:<31} = ",
+                        cstr(super::retired::reovim_ti_cap_names[i].0)
+                    ),
                 );
                 translate(cap);
-                kv_do_printf(out, c"\n".as_ptr());
+                crate::format::output::kv_push_bytes(out_b, b"\n");
             }
         }
         for (i, &[key, shift]) in ti.keys.iter().enumerate().skip(1) {
             if !key.is_null() {
-                kv_do_printf(
-                    out,
-                    c"  key_%-27s = ".as_ptr(),
-                    super::retired::reovim_ti_key_names[i].0,
-                );
+                let kname = cstr(super::retired::reovim_ti_key_names[i].0);
+                crate::format::output::kv_push_fmt(out_b, format_args!("  key_{kname:<27} = "));
                 translate(key);
                 if !shift.is_null() {
-                    kv_do_printf(
-                        out,
-                        c", key_s%s = ".as_ptr(),
-                        super::retired::reovim_ti_key_names[i].0,
-                    );
+                    crate::format::output::kv_push_fmt(out_b, format_args!(", key_s{kname} = "));
                     translate(shift);
                 }
-                kv_do_printf(out, c"\n".as_ptr());
+                crate::format::output::kv_push_bytes(out_b, b"\n");
             }
         }
         for (i, &key) in ti.fkeys.iter().enumerate().skip(1) {
             if !key.is_null() {
-                kv_do_printf(
-                    out,
-                    c"  key_%-27s = ".as_ptr(),
-                    super::retired::reovim_ti_fkey_names[i].0,
-                );
+                let fname = cstr(super::retired::reovim_ti_fkey_names[i].0);
+                crate::format::output::kv_push_fmt(out_b, format_args!("  key_{fname:<27} = "));
                 translate(key);
-                kv_do_printf(out, c"\n".as_ptr());
+                crate::format::output::kv_push_bytes(out_b, b"\n");
             }
         }
     }

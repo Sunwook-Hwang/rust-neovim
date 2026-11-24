@@ -85,15 +85,6 @@ unsafe extern "C" {
     ) -> i32;
     fn uv_tcp_getsockname(handle: *mut c_void, name: *mut c_void, namelen: *mut c_int) -> i32;
     fn snprintf(s: *mut c_char, n: usize, fmt: *const c_char, ...) -> c_int;
-    fn logmsg(
-        level: i32,
-        context: *const u8,
-        func: *const u8,
-        line: i32,
-        eol: bool,
-        fmt: *const u8,
-        ...
-    ) -> bool;
 }
 
 const LOGLVL_WRN: i32 = 3;
@@ -143,13 +134,13 @@ unsafe extern "C" fn reovim_libuv_log_failure(_proc: *mut c_void, _status: i32) 
 
 unsafe extern "C" fn reovim_event_loop_report_hang(uv: *mut c_void) {
     unsafe {
-        logmsg(
+        crate::logging::log_cstr(
             LOGLVL_ERR,
             ptr::null(),
-            c"reovim_event_loop_report_hang".as_ptr().cast(),
+            c"reovim_event_loop_report_hang",
             336,
             true,
-            c"uv_loop_close() hang?".as_ptr().cast(),
+            c"uv_loop_close() hang?",
         );
         log_uv_handles(uv);
     }
@@ -159,17 +150,13 @@ unsafe extern "C" fn reovim_stream_log_closing(_stream: *mut c_void) {}
 
 unsafe extern "C" fn reovim_stream_log_unwritten(stream: *mut c_void, size: usize) {
     unsafe {
-        logmsg(
+        crate::logging::log_fmt(
             LOGLVL_WRN,
             ptr::null(),
-            c"reovim_stream_log_unwritten".as_ptr().cast(),
+            c"reovim_stream_log_unwritten",
             354,
             true,
-            c"closed Stream (%p) with %zu unwritten bytes"
-                .as_ptr()
-                .cast(),
-            stream,
-            size,
+            format_args!("closed Stream ({stream:p}) with {size} unwritten bytes"),
         );
     }
 }
@@ -347,53 +334,48 @@ unsafe extern "C" fn reovim_socket_translate(text: *const u8) -> *const u8 {
 
 unsafe extern "C" fn reovim_socket_log(event: i32, address: *const u8, result: i32) {
     unsafe {
+        let addr = crate::logging::cstr_lossy(address);
         match event {
             0 => {
-                logmsg(
+                crate::logging::log_fmt(
                     LOGLVL_ERR,
                     ptr::null(),
-                    c"reovim_socket_log".as_ptr().cast(),
+                    c"reovim_socket_log",
                     429,
                     true,
-                    c"Invalid port: %s".as_ptr().cast(),
-                    address,
+                    format_args!("Invalid port: {addr}"),
                 );
             }
             1 => {
-                logmsg(
+                crate::logging::log_fmt(
                     LOGLVL_ERR,
                     ptr::null(),
-                    c"reovim_socket_log".as_ptr().cast(),
+                    c"reovim_socket_log",
                     429,
                     true,
-                    c"Host lookup failed: %s".as_ptr().cast(),
-                    address,
+                    format_args!("Host lookup failed: {addr}"),
                 );
             }
             2 => {}
             3 => {
-                logmsg(
+                let err = crate::logging::cstr_lossy(uv_strerror(result));
+                crate::logging::log_fmt(
                     LOGLVL_WRN,
                     ptr::null(),
-                    c"reovim_socket_log".as_ptr().cast(),
+                    c"reovim_socket_log",
                     429,
                     true,
-                    c"Failed to remove stale socket %s: %s".as_ptr().cast(),
-                    address,
-                    uv_strerror(result),
+                    format_args!("Failed to remove stale socket {addr}: {err}"),
                 );
             }
             4 => {
-                logmsg(
+                crate::logging::log_fmt(
                     LOGLVL_ERR,
                     ptr::null(),
-                    c"reovim_socket_log".as_ptr().cast(),
+                    c"reovim_socket_log",
                     429,
                     true,
-                    c"Socket already in use by another Nvim instance: %s"
-                        .as_ptr()
-                        .cast(),
-                    address,
+                    format_args!("Socket already in use by another Nvim instance: {addr}"),
                 );
             }
             _ => {}
@@ -440,79 +422,85 @@ unsafe extern "C" fn reovim_server_log(kind: i32, text: *const u8, status: i32) 
     unsafe {
         match kind {
             0 => {
-                logmsg(
+                crate::logging::log_cstr(
                     LOGLVL_WRN,
                     ptr::null(),
-                    c"reovim_server_log".as_ptr().cast(),
+                    c"reovim_server_log",
                     441,
                     true,
-                    c"Empty or NULL address".as_ptr().cast(),
+                    c"Empty or NULL address",
                 );
             }
             1 => {
-                logmsg(
+                let text_s = crate::logging::cstr_lossy(text);
+                crate::logging::log_fmt(
                     LOGLVL_ERR,
                     ptr::null(),
-                    c"reovim_server_log".as_ptr().cast(),
+                    c"reovim_server_log",
                     441,
                     true,
-                    c"Already listening on %s".as_ptr().cast(),
-                    text,
+                    format_args!("Already listening on {text_s}"),
                 );
             }
             2 => {
-                logmsg(
+                let err = crate::logging::cstr_lossy(uv_strerror(status));
+                let text_s = crate::logging::cstr_lossy(text);
+                crate::logging::log_fmt(
                     LOGLVL_WRN,
                     ptr::null(),
-                    c"reovim_server_log".as_ptr().cast(),
+                    c"reovim_server_log",
                     441,
                     true,
-                    c"Failed to start server: %s: %s".as_ptr().cast(),
-                    uv_strerror(status),
-                    text,
+                    format_args!("Failed to start server: {err}: {text_s}"),
                 );
             }
             3 => {
-                logmsg(
+                let err = crate::logging::cstr_lossy(uv_strerror(status));
+                crate::logging::log_fmt(
                     LOGLVL_ERR,
                     ptr::null(),
-                    c"reovim_server_log".as_ptr().cast(),
+                    c"reovim_server_log",
                     441,
                     true,
-                    c"Failed to accept connection: %s".as_ptr().cast(),
-                    uv_strerror(status),
+                    format_args!("Failed to accept connection: {err}"),
                 );
             }
             4 => {
-                logmsg(
+                let bytes = if text.is_null() {
+                    b"(null)".as_slice()
+                } else {
+                    let b = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+                    &b[..b.len().min(40)]
+                };
+                let trunc = String::from_utf8_lossy(bytes);
+                crate::logging::log_fmt(
                     LOGLVL_ERR,
                     ptr::null(),
-                    c"reovim_server_log".as_ptr().cast(),
+                    c"reovim_server_log",
                     441,
                     true,
-                    c"truncated server address: %.40s...".as_ptr().cast(),
-                    text,
+                    format_args!("truncated server address: {trunc}..."),
                 );
             }
             5 => {
-                logmsg(
+                crate::logging::log_cstr(
                     LOGLVL_ERR,
                     ptr::null(),
-                    c"reovim_server_log".as_ptr().cast(),
+                    c"reovim_server_log",
                     441,
                     true,
-                    c"test log message".as_ptr().cast(),
+                    c"test log message",
                 );
             }
             6 => {
-                logmsg(
+                let text_s = crate::logging::cstr_lossy(text);
+                crate::logging::log_fmt(
                     LOGLVL_WRN,
                     ptr::null(),
-                    c"reovim_server_log".as_ptr().cast(),
+                    c"reovim_server_log",
                     441,
                     true,
-                    c"Not listening on %s".as_ptr().cast(),
-                    text,
+                    format_args!("Not listening on {text_s}"),
                 );
             }
             _ => {}

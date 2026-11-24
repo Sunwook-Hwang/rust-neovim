@@ -10,7 +10,6 @@ unsafe extern "C" {
 
     fn snprintf(buf: *mut u8, size: usize, fmt: *const u8, ...) -> i32;
     fn msg(s: *const u8, hl_id: i32) -> bool;
-    fn semsg(fmt: *const u8, ...) -> bool;
     fn msg_outtrans(text: *const u8, hl_id: i32, hist: bool) -> i32;
 }
 
@@ -113,7 +112,10 @@ unsafe extern "C" fn reovim_mark_ui_error(n: i32, arg: *const u8) {
                 msg(c"No marks set".as_ptr().cast(), 0);
             }
             1 => {
-                semsg(c"E283: No marks matching \"%s\"".as_ptr().cast(), arg);
+                crate::message::semsg_fmt(
+                    c"E283: No marks matching \"%s\"".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str(arg)],
+                );
             }
             2 => {
                 crate::message::emsg(c"E474: Invalid argument".as_ptr().cast());
@@ -122,7 +124,10 @@ unsafe extern "C" fn reovim_mark_ui_error(n: i32, arg: *const u8) {
                 crate::message::emsg(c"E471: Argument required".as_ptr().cast());
             }
             _ => {
-                semsg(c"E475: Invalid argument: %s".as_ptr().cast(), arg);
+                crate::message::semsg_fmt(
+                    c"E475: Invalid argument: %s".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str(arg)],
+                );
             }
         }
     }

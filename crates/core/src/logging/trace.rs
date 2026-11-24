@@ -12,11 +12,11 @@ unsafe extern "C" {
 
 #[repr(C)]
 pub struct Trace {
-    out: *mut c_void,
-    err: *mut c_void,
-    capture: unsafe extern "C" fn(*mut *mut c_void, i32) -> i32,
-    header: unsafe extern "C" fn(*mut c_void, *const c_char, i32),
-    chunk_size: usize,
+    pub(super) out: *mut c_void,
+    pub(super) err: *mut c_void,
+    pub(super) capture: unsafe extern "C" fn(*mut *mut c_void, i32) -> i32,
+    pub(super) header: unsafe extern "C" fn(*mut c_void, *const c_char, i32),
+    pub(super) chunk_size: usize,
 }
 
 /// # Safety

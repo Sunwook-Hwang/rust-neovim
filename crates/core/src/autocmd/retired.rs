@@ -202,8 +202,7 @@ unsafe extern "C" {
     fn strncasecmp(left: *const u8, right: *const u8, length: usize) -> i32;
     fn strcasecmp(left: *const u8, right: *const u8) -> i32;
     fn emsg(text: *const u8) -> bool;
-    fn semsg(format: *const u8, ...) -> bool;
-    fn smsg(highlight: i32, format: *const u8, ...) -> i32;
+    // semsg/smsg moved to crate::message::{semsg_fmt, smsg_fmt}
     fn give_warning(text: *const core::ffi::c_char, highlight: bool, history: bool);
     fn msg_start();
     fn msg_puts(text: *const u8);
@@ -481,7 +480,10 @@ pub(super) unsafe extern "C-unwind" fn reovim_autocmd_compare_case(
 /// `semsg(_(e_duparg2), pattern)`.
 pub(super) unsafe extern "C-unwind" fn reovim_autocmd_duplicate_error(pattern: *const u8) {
     unsafe {
-        semsg(c"E983: Duplicate argument: %s".as_ptr().cast(), pattern);
+        crate::message::semsg_fmt(
+            c"E983: Duplicate argument: %s".as_ptr().cast(),
+            &[crate::message::FormatArg::Str(pattern)],
+        );
     }
 }
 /// `STRICMP(a, b)`: `strcasecmp`.
@@ -497,9 +499,13 @@ pub(super) unsafe extern "C-unwind" fn reovim_autocmd_deleted_text() -> *const u
 }
 pub(super) unsafe extern "C-unwind" fn reovim_autocmd_group_message(kind: i32, name: *const u8) {
     unsafe {
+        use crate::message::{FormatArg, semsg_fmt};
         match kind {
             0 => {
-                semsg(c"E367: No such group: \"%s\"".as_ptr().cast(), name);
+                semsg_fmt(
+                    c"E367: No such group: \"%s\"".as_ptr().cast(),
+                    &[FormatArg::Str(name)],
+                );
             }
             1 => {
                 emsg(c"E936: Cannot delete the current group".as_ptr().cast());
@@ -512,13 +518,22 @@ pub(super) unsafe extern "C-unwind" fn reovim_autocmd_group_message(kind: i32, n
                 true,
             ),
             3 => {
-                semsg(c"E215: Illegal character after *: %s".as_ptr().cast(), name);
+                semsg_fmt(
+                    c"E215: Illegal character after *: %s".as_ptr().cast(),
+                    &[FormatArg::Str(name)],
+                );
             }
             4 => {
-                semsg(c"E216: No such event: %s".as_ptr().cast(), name);
+                semsg_fmt(
+                    c"E216: No such event: %s".as_ptr().cast(),
+                    &[FormatArg::Str(name)],
+                );
             }
             5 => {
-                semsg(c"E216: No such group or event: %s".as_ptr().cast(), name);
+                semsg_fmt(
+                    c"E216: No such group or event: %s".as_ptr().cast(),
+                    &[FormatArg::Str(name)],
+                );
             }
             _ => {}
         }
@@ -526,9 +541,9 @@ pub(super) unsafe extern "C-unwind" fn reovim_autocmd_group_message(kind: i32, n
 }
 pub(super) unsafe extern "C-unwind" fn reovim_autocmd_invalid_buffer(number: i32) {
     unsafe {
-        semsg(
+        crate::message::semsg_fmt(
             c"E680: <buffer=%d>: invalid buffer number ".as_ptr().cast(),
-            number,
+            &[crate::message::FormatArg::Signed(i64::from(number))],
         );
     }
 }
@@ -537,11 +552,13 @@ pub(super) unsafe extern "C-unwind" fn reovim_autocmd_verbose_message(
     number: i32,
 ) {
     unsafe {
-        smsg(
+        crate::message::smsg_fmt(
             0,
             c"auto-removing autocommand: %s <buffer=%d>".as_ptr().cast(),
-            event,
-            number,
+            &[
+                crate::message::FormatArg::Str(event),
+                crate::message::FormatArg::Signed(i64::from(number)),
+            ],
         );
     }
 }
@@ -582,12 +599,20 @@ pub(super) unsafe extern "C-unwind" fn reovim_autocmd_execution_verbose(
         match kind {
             0 => verbose_enter(),
             1 => {
-                smsg(0, c"Executing %s".as_ptr().cast(), text);
+                crate::message::smsg_fmt(
+                    0,
+                    c"Executing %s".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str(text)],
+                );
             }
             2 => verbose_leave(),
             3 => verbose_enter_scroll(),
             4 => {
-                smsg(0, c"autocommand %s".as_ptr().cast(), text);
+                crate::message::smsg_fmt(
+                    0,
+                    c"autocommand %s".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str(text)],
+                );
                 msg_puts(c"\n".as_ptr().cast());
             }
             5 => verbose_leave_scroll(),
@@ -619,7 +644,11 @@ pub(super) unsafe extern "C-unwind" fn reovim_autocmd_dispatch_message(kind: i32
                     .cast(),
             );
         } else {
-            smsg(0, c"No matching autocommands: %s".as_ptr().cast(), text);
+            crate::message::smsg_fmt(
+                0,
+                c"No matching autocommands: %s".as_ptr().cast(),
+                &[crate::message::FormatArg::Str(text)],
+            );
         }
     }
 }

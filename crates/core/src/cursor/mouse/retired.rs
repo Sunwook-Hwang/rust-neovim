@@ -10,7 +10,7 @@ use crate::{
     input::buffer::OperatorArguments,
     value::{Value, mbyte::Position},
 };
-use core::ffi::{c_char, c_void};
+use core::ffi::c_void;
 
 // Declarations mirror the C prototypes; other modules spell some of the same symbols with
 // other pointee types.
@@ -48,7 +48,6 @@ unsafe extern "C" {
     fn clearopbeep(oap: *mut OperatorArguments);
     fn clearop(oap: *mut OperatorArguments);
     fn prep_redo(regname: i32, num: i32, cmd1: i32, cmd2: i32, cmd3: i32, cmd4: i32, cmd5: i32);
-    fn siemsg(format: *const c_char, ...);
 }
 
 // File-scope state of the retired file.
@@ -86,7 +85,8 @@ const B_CHARTAB: usize = 5592;
 
 // `static` C callbacks of the retired file, ported one to one.
 unsafe extern "C" fn reovim_mouse_invalid_direction(dir: i32) {
-    unsafe { siemsg(c"Invalid ins_mousescroll() argument: %d".as_ptr(), dir) }
+    let msg = format!("Invalid ins_mousescroll() argument: {dir}");
+    unsafe { crate::message::siemsg_bytes(msg.as_bytes()) }
 }
 unsafe extern "C" fn reovim_mouse_fold(pos: Position, open: bool) {
     unsafe {

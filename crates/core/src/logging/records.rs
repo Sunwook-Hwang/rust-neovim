@@ -51,22 +51,22 @@ unsafe extern "C" {
 
 #[repr(C)]
 pub struct Record {
-    level: i32,
-    context: *const u8,
-    function: *const u8,
-    line: i32,
-    newline: bool,
-    format: *const u8,
-    args: *mut c_void,
+    pub(super) level: i32,
+    pub(super) context: *const u8,
+    pub(super) function: *const u8,
+    pub(super) line: i32,
+    pub(super) newline: bool,
+    pub(super) format: *const u8,
+    pub(super) args: *mut c_void,
 }
 #[repr(C)]
 pub struct Streams {
-    out: *mut c_void,
-    err: *mut c_void,
-    open: unsafe extern "C" fn() -> *mut c_void,
-    emit: unsafe extern "C" fn(*mut c_void, *const Record) -> bool,
-    payload: unsafe extern "C" fn(*mut c_void, *const Record) -> i32,
-    recursive: unsafe extern "C" fn(*const u8, i32),
+    pub(super) out: *mut c_void,
+    pub(super) err: *mut c_void,
+    pub(super) open: unsafe extern "C" fn() -> *mut c_void,
+    pub(super) emit: unsafe extern "C" fn(*mut c_void, *const Record) -> bool,
+    pub(super) payload: unsafe extern "C" fn(*mut c_void, *const Record) -> i32,
+    pub(super) recursive: unsafe extern "C" fn(*const u8, i32),
 }
 
 /// # Safety
@@ -168,11 +168,11 @@ unsafe fn instance_name(
 
 #[repr(C)]
 pub struct Output {
-    ui: bool,
-    scratch: *mut u8,
-    capacity: usize,
-    time: unsafe extern "C" fn(*mut u8, usize, *mut i32) -> bool,
-    identity: Identity,
+    pub(super) ui: bool,
+    pub(super) scratch: *mut u8,
+    pub(super) capacity: usize,
+    pub(super) time: unsafe extern "C" fn(*mut u8, usize, *mut i32) -> bool,
+    pub(super) identity: Identity,
 }
 
 /// # Safety

@@ -37,9 +37,6 @@ pub(super) struct Attrs {
     pub(super) set_a_foreground: i32,
     pub(super) set_a_background: i32,
 }
-unsafe extern "C" {
-    fn kv_do_printf(builder: *mut Builder, fmt: *const core::ffi::c_char, ...) -> i32;
-}
 pub(crate) unsafe extern "C" fn reovim_tui_add_url(url: *const u8) -> i32 {
     unsafe {
         if url.is_null() {
@@ -249,11 +246,13 @@ pub(super) unsafe extern "C" fn reovim_tui_update_attrs(tui: Tui, id: i32) {
                     .add(a.url as usize);
                 let buf = tui.byte_add(h.urlbuf).cast::<Builder>();
                 (*buf).size = 0;
-                kv_do_printf(
-                    buf,
-                    c"\x1b]8;id=%u;%s\x1b\\".as_ptr(),
-                    0xe1ea0000u32.wrapping_add(a.url as u32),
-                    url,
+                let url_s = crate::logging::cstr_lossy(url);
+                crate::format::output::kv_push_fmt(
+                    buf.cast(),
+                    format_args!(
+                        "\x1b]8;id={};{url_s}\x1b\\",
+                        0xe1ea0000u32.wrapping_add(a.url as u32)
+                    ),
                 );
                 output::reovim_tui_out(tui, (*buf).items, (*buf).size);
             } else {

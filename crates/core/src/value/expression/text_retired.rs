@@ -36,7 +36,7 @@ unsafe extern "C" {
     fn get_cursor_line_ptr() -> *mut u8;
     fn xmalloc(size: usize) -> *mut u8;
     fn utf8proc_grapheme_break_stateful(c1: i32, c2: i32, state: *mut i32) -> bool;
-    fn semsg(fmt: *const u8, ...) -> bool;
+    // semsg moved to crate::message::semsg_fmt
     #[cfg(target_os = "macos")]
     fn __error() -> *mut i32;
     #[cfg(target_os = "linux")]
@@ -167,49 +167,58 @@ pub(super) unsafe extern "C" fn text_format_error(
     two: *const u8,
 ) {
     unsafe {
+        use crate::message::{FormatArg, semsg_fmt};
         let gt =
             |s: &'static core::ffi::CStr| crate::os_shell::reovim_text_gettext(s.as_ptr().cast());
         match kind {
             0 => {
-                semsg(gt(c"E1505: Invalid format specifier: %s"), one);
+                semsg_fmt(
+                    gt(c"E1505: Invalid format specifier: %s"),
+                    &[FormatArg::Str(one)],
+                );
             }
             1 => {
-                semsg(
+                semsg_fmt(
                     gt(c"E1502: Positional argument %d used as field width reused as different type: %s/%s"),
-                    arg,
-                    one,
-                    two,
+                    &[
+                        FormatArg::Signed(i64::from(arg)),
+                        FormatArg::Str(one),
+                        FormatArg::Str(two),
+                    ],
                 );
             }
             2 => {
-                semsg(
+                semsg_fmt(
                     gt(c"E1504: Positional argument %d type used inconsistently: %s/%s"),
-                    arg,
-                    one,
-                    two,
+                    &[
+                        FormatArg::Signed(i64::from(arg)),
+                        FormatArg::Str(one),
+                        FormatArg::Str(two),
+                    ],
                 );
             }
             3 => {
-                semsg(gt(c"E1510: Value too large: %.*s"), arg, one);
+                semsg_fmt(
+                    gt(c"E1510: Value too large: %.*s"),
+                    &[FormatArg::Signed(i64::from(arg)), FormatArg::Str(one)],
+                );
             }
             4 => {
-                semsg(
+                semsg_fmt(
                     gt(c"E1500: Cannot mix positional and non-positional arguments: %s"),
-                    one,
+                    &[FormatArg::Str(one)],
                 );
             }
             5 => {
-                semsg(
+                semsg_fmt(
                     gt(c"E1501: format argument %d unused in $-style format: %s"),
-                    arg,
-                    one,
+                    &[FormatArg::Signed(i64::from(arg)), FormatArg::Str(one)],
                 );
             }
             6 => {
-                semsg(
+                semsg_fmt(
                     gt(c"E1503: Positional argument %d out of bounds: %s"),
-                    arg,
-                    one,
+                    &[FormatArg::Signed(i64::from(arg)), FormatArg::Str(one)],
                 );
             }
             _ => {}

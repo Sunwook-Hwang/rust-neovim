@@ -55,16 +55,6 @@ unsafe extern "C" {
     pub(crate) fn terminal_alloc(buf: *mut c_void, opts: TerminalOptions) -> *mut c_void;
     pub(crate) fn terminal_buf(term: *mut c_void) -> i32;
     fn encode_tv2json(tv: *mut Value, opts: *mut c_void) -> *mut u8;
-    fn semsg(fmt: *const u8, ...) -> bool;
-    fn logmsg(
-        level: i32,
-        context: *const u8,
-        func: *const u8,
-        line: i32,
-        eol: bool,
-        fmt: *const u8,
-        ...
-    ) -> bool;
 }
 
 const LOGLVL_ERR: i32 = 4;
@@ -128,25 +118,29 @@ pub(super) unsafe extern "C" fn reovim_channel_pty_init(
 
 pub(super) unsafe extern "C" fn reovim_channel_error(kind: i32, name: *const u8, number: u64) {
     unsafe {
+        use crate::message::{FormatArg, semsg_fmt};
         match kind {
             0 => {
-                semsg(
+                semsg_fmt(
                     (&raw const globals_retired::e_invarg2).cast(),
-                    c"terminal/pty job cannot be detached".as_ptr(),
+                    &[FormatArg::Str(
+                        c"terminal/pty job cannot be detached".as_ptr().cast(),
+                    )],
                 );
             }
             1 => {
-                semsg(
+                semsg_fmt(
                     (&raw const globals_retired::e_jobspawn).cast(),
-                    uv_strerror(number as i32),
-                    name,
+                    &[
+                        FormatArg::Str(uv_strerror(number as i32)),
+                        FormatArg::Str(name),
+                    ],
                 );
             }
             2 => {
-                semsg(
+                semsg_fmt(
                     (&raw const globals_retired::e_streamkey).cast(),
-                    name,
-                    number,
+                    &[FormatArg::Str(name), FormatArg::Unsigned(number)],
                 );
             }
             _ => std::process::abort(),
@@ -157,14 +151,14 @@ pub(super) unsafe extern "C" fn reovim_channel_error(kind: i32, name: *const u8,
 pub(super) unsafe extern "C" fn reovim_channel_log(kind: i32, error: i32) {
     if kind == 0 {
         unsafe {
-            logmsg(
+            let err_s = crate::logging::cstr_lossy(uv_strerror(error));
+            crate::logging::log_fmt(
                 LOGLVL_ERR,
                 ptr::null(),
-                c"reovim_channel_log".as_ptr().cast(),
+                c"reovim_channel_log",
                 123,
                 true,
-                c"Failed to accept connection: %s".as_ptr().cast(),
-                uv_strerror(error),
+                format_args!("Failed to accept connection: {err_s}"),
             );
         }
     }

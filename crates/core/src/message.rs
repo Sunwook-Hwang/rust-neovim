@@ -1,4 +1,5 @@
 //! Message history and scrollback borrow Native state and allocator ownership.
+mod retired;
 use crate::{allocation::AllocationHost, decoration::ApiString};
 use core::{ffi::c_void, ptr};
 #[repr(C)]
@@ -39,8 +40,8 @@ pub struct SourceFrame {
     pub kind: i32,
     pub info: *mut c_void,
 }
+use retired::reovim_message_core_host;
 unsafe extern "C" {
-    static reovim_message_core_host: Host;
     fn snprintf(output: *mut u8, capacity: usize, format: *const u8, ...) -> i32;
 }
 #[repr(C)]
@@ -4555,7 +4556,6 @@ pub(crate) unsafe fn smsg_fmt(highlight: i32, format: *const u8, args: &[FormatA
     }
 }
 
-#[allow(dead_code)]
 pub(crate) unsafe fn semsg_multiline_bytes(kind: *const u8, text: &[u8]) -> bool {
     unsafe {
         let h = &reovim_message_core_host;
@@ -4564,6 +4564,21 @@ pub(crate) unsafe fn semsg_multiline_bytes(kind: *const u8, text: &[u8]) -> bool
         }
         let dst = core::slice::from_raw_parts_mut(h.multiline_buffer, h.multiline_capacity);
         copy_fixed_message(dst, text);
+        error(h.multiline_buffer, kind, h.error_highlight, true, h)
+    }
+}
+
+pub(crate) unsafe fn semsg_multiline_fmt(
+    kind: *const u8,
+    format: *const u8,
+    args: &[FormatArg],
+) -> bool {
+    unsafe {
+        let h = &reovim_message_core_host;
+        if error_not_now(h) {
+            return true;
+        }
+        format_values(h.multiline_buffer, h.multiline_capacity, format, args, h);
         error(h.multiline_buffer, kind, h.error_highlight, true, h)
     }
 }

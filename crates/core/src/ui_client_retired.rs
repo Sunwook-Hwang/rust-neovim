@@ -101,15 +101,6 @@ unsafe extern "C" {
     fn multiqueue_empty(self_: *mut c_void) -> bool;
     fn multiqueue_process_events(self_: *mut c_void);
     fn loop_poll_events(loop_: *mut c_void, ms: i64) -> bool;
-    fn logmsg(
-        log_level: i32,
-        context: *const u8,
-        func_name: *const u8,
-        line_num: i32,
-        eol: bool,
-        fmt: *const u8,
-        ...
-    ) -> bool;
     pub(super) fn os_exit(r: i32) -> !;
     fn KeyDict_highlight_get_field(str_: *const u8, len: usize) -> *mut c_void;
     fn api_dict_to_keydict(
@@ -371,65 +362,65 @@ pub(super) unsafe fn reovim_ui_client_log(
     channel: u64,
 ) {
     unsafe {
-        let func = c"reovim_ui_client_log".as_ptr().cast();
+        let func = c"reovim_ui_client_log";
         match kind {
             0 => {
-                logmsg(
+                let text_s = crate::logging::cstr_lossy(text);
+                crate::logging::log_fmt(
                     LOGLVL_ERR,
                     ptr::null(),
                     func,
                     0,
                     true,
-                    c"Error handling ui event '%s'".as_ptr().cast(),
-                    text,
+                    format_args!("Error handling ui event '{text_s}'"),
                 );
             }
             1 => {
-                logmsg(
+                let text_s = crate::logging::cstr_lossy(text);
+                let err_s = crate::logging::cstr_lossy(err);
+                crate::logging::log_fmt(
                     LOGLVL_ERR,
                     ptr::null(),
                     func,
                     0,
                     true,
-                    c"Cannot connect to server %s: %s".as_ptr().cast(),
-                    text,
-                    err,
+                    format_args!("Cannot connect to server {text_s}: {err_s}"),
                 );
             }
             2 => {
-                logmsg(
+                let text_s = crate::logging::cstr_lossy(text);
+                let err_s = crate::logging::cstr_lossy(err);
+                crate::logging::log_fmt(
                     LOGLVL_ERR,
                     ptr::null(),
                     func,
                     0,
                     true,
-                    c"cannot connect to server %s: %s".as_ptr().cast(),
-                    text,
-                    err,
+                    format_args!("cannot connect to server {text_s}: {err_s}"),
                 );
             }
             3 | 4 => {
                 let _ = (text, channel);
             }
             5 => {
-                logmsg(
+                crate::logging::log_cstr(
                     LOGLVL_ERR,
                     ptr::null(),
                     func,
                     0,
                     true,
-                    c"test log message".as_ptr().cast(),
+                    c"test log message",
                 );
             }
             6 => {
-                logmsg(
+                let text_s = crate::logging::cstr_lossy(text);
+                crate::logging::log_fmt(
                     LOGLVL_ERR,
                     ptr::null(),
                     func,
                     0,
                     true,
-                    c"Error handling UI event '%s'".as_ptr().cast(),
-                    text,
+                    format_args!("Error handling UI event '{text_s}'"),
                 );
             }
             _ => {}
@@ -683,14 +674,7 @@ pub unsafe extern "C" fn ui_client_event_error_exit(args: ApiArray) {
 #[inline]
 unsafe fn log_event_error(func: &core::ffi::CStr, msg: &core::ffi::CStr) {
     unsafe {
-        logmsg(
-            LOGLVL_ERR,
-            ptr::null(),
-            func.as_ptr().cast(),
-            0,
-            true,
-            msg.as_ptr().cast(),
-        );
+        crate::logging::log_cstr(LOGLVL_ERR, ptr::null(), func, 0, true, msg);
     }
 }
 

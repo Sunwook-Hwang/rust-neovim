@@ -46,15 +46,6 @@ unsafe extern "C" {
     ) -> *mut *mut c_void;
     fn map_del_int_ptr_t(map: *mut Map, key: i32, key_alloc: *mut i32) -> *mut c_void;
     fn api_set_error(err: *mut c_void, err_type: i32, fmt: *const u8, ...);
-    fn logmsg(
-        level: i32,
-        context: *const u8,
-        func_name: *const u8,
-        line_num: i32,
-        eol: bool,
-        fmt: *const u8,
-        ...
-    ) -> bool;
 }
 
 // File-scope state of retired `window.c`.
@@ -80,46 +71,33 @@ unsafe extern "C" fn reovim_window_frame_trace(
         let func = c"reovim_window_frame_trace";
         unsafe {
             if phase == 1 {
-                logmsg(
-                    LOGLVL_DBG,
-                    ptr::null(),
-                    func.as_ptr().cast(),
-                    line!() as i32,
-                    true,
-                    c"children".as_ptr().cast(),
-                );
+                crate::logging::log_cstr(LOGLVL_DBG, ptr::null(), func, line!(), true, c"children");
             } else if phase == 2 {
-                logmsg(
+                crate::logging::log_cstr(
                     LOGLVL_DBG,
                     ptr::null(),
-                    func.as_ptr().cast(),
-                    line!() as i32,
+                    func,
+                    line!(),
                     true,
-                    c"END of children".as_ptr().cast(),
+                    c"END of children",
                 );
             } else {
                 let kind = if layout == FR_LEAF {
-                    c"LEAF"
+                    "LEAF"
                 } else if layout == FR_ROW {
-                    c"ROW"
+                    "ROW"
                 } else {
-                    c"COL"
+                    "COL"
                 };
-                logmsg(
+                crate::logging::log_fmt(
                     LOGLVL_DBG,
                     ptr::null(),
-                    func.as_ptr().cast(),
-                    line!() as i32,
+                    func,
+                    line!(),
                     true,
-                    c"layout %s, wi: %d, he: %d, wwi: %d, whe: %d, id: %d"
-                        .as_ptr()
-                        .cast(),
-                    kind.as_ptr(),
-                    width,
-                    height,
-                    win_width,
-                    win_height,
-                    id,
+                    format_args!(
+                        "layout {kind}, wi: {width}, he: {height}, wwi: {win_width}, whe: {win_height}, id: {id}"
+                    ),
                 );
             }
         }

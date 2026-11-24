@@ -12,24 +12,13 @@ use crate::{
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr;
 mod records;
+mod retired;
 mod retired_prep;
 mod trace;
 
 unsafe extern "C" {
     fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;
     fn fclose(stream: *mut c_void) -> c_int;
-    // Irreducible C bridge until src/nvim/log.c exports a non-static host struct
-    // (its stream/output callbacks are file-static and entered_free_all_mem is
-    // gated on EXITFREE). Always invoked with the fixed format literal "%s".
-    fn logmsg(
-        level: i32,
-        context: *const u8,
-        function: *const u8,
-        line: i32,
-        eol: bool,
-        fmt: *const u8,
-        ...
-    ) -> bool;
 }
 
 struct StackLogWriter {
@@ -105,14 +94,13 @@ pub(crate) unsafe fn log_cstr(
     text: &CStr,
 ) -> bool {
     unsafe {
-        logmsg(
+        retired::log_text(
             level,
             context,
             function.as_ptr().cast(),
             line as i32,
             eol,
-            c"%s".as_ptr().cast(),
-            text.as_ptr(),
+            text.as_ptr().cast(),
         )
     }
 }
@@ -125,21 +113,31 @@ pub(crate) unsafe fn log_fmt(
     eol: bool,
     args: core::fmt::Arguments<'_>,
 ) -> bool {
-    use core::fmt::Write as _;
-    let mut writer = StackLogWriter::new();
-    let _ = writer.write_fmt(args);
-    let ptr = writer.as_nul_terminated();
     unsafe {
-        logmsg(
+        log_fmt_raw(
             level,
             context,
             function.as_ptr().cast(),
             line as i32,
             eol,
-            c"%s".as_ptr().cast(),
-            ptr,
+            args,
         )
     }
+}
+
+pub(crate) unsafe fn log_fmt_raw(
+    level: i32,
+    context: *const u8,
+    function: *const u8,
+    line: i32,
+    eol: bool,
+    args: core::fmt::Arguments<'_>,
+) -> bool {
+    use core::fmt::Write as _;
+    let mut writer = StackLogWriter::new();
+    let _ = writer.write_fmt(args);
+    let ptr = writer.as_nul_terminated();
+    unsafe { retired::log_text(level, context, function, line, eol, ptr) }
 }
 
 #[inline]

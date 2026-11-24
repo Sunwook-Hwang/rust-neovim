@@ -156,9 +156,7 @@ unsafe extern "C" {
     pub(crate) fn script_is_lua(id: i32) -> bool;
 
     // Functions the ported callbacks call.
-    fn semsg(format: *const u8, ...) -> bool;
     fn emsg(text: *const u8) -> bool;
-    fn smsg(highlight: i32, format: *const u8, ...) -> i32;
     fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
     fn verb_msg(text: *const u8) -> i32;
     fn var_check_fixed(flags: i32, name: *const u8, length: usize) -> bool;
@@ -263,7 +261,7 @@ unsafe fn read<T: Copy>(base: *const c_void, offset: usize) -> T {
 // --- reovim_expression_host -------------------------------------------------------------
 pub(crate) unsafe extern "C" fn reovim_expression_argument_error(fmt: *const u8, n: i32) {
     unsafe {
-        semsg(fmt, n);
+        crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Signed(i64::from(n))]);
     }
 }
 pub(crate) unsafe extern "C" fn reovim_expression_prefix_error(
@@ -272,7 +270,13 @@ pub(crate) unsafe extern "C" fn reovim_expression_prefix_error(
     s: *const u8,
 ) {
     unsafe {
-        semsg(fmt, n, s);
+        crate::message::semsg_fmt(
+            fmt,
+            &[
+                crate::message::FormatArg::Signed(i64::from(n)),
+                crate::message::FormatArg::Str(s),
+            ],
+        );
     }
 }
 pub(crate) unsafe extern "C" fn reovim_expression_line_count(buf: *const c_void) -> i64 {
@@ -330,10 +334,7 @@ pub(crate) unsafe extern "C" fn reovim_expression_restore_var(
 /// `static inline void reovim_header_float_error(void)` (typval.h).
 unsafe extern "C" fn reovim_header_float_error() {
     unsafe {
-        semsg(
-            c"%s".as_ptr().cast(),
-            c"E808: Number or Float required".as_ptr(),
-        );
+        crate::message::semsg_bytes(b"E808: Number or Float required");
     }
 }
 /// `static inline bool tv_get_float_chk(const typval_T *tv, float_T *ret_f)` (typval.h).
@@ -434,15 +435,16 @@ pub static reovim_continuation_host: Shared<[P; 4]> = Shared([
 // --- reovim_lvalue_host -----------------------------------------------------------------
 pub(crate) unsafe extern "C" fn reovim_lvalue_diagnostic(code: i32, name: *const u8, length: i32) {
     unsafe {
+        use crate::message::{FormatArg, semsg_fmt};
         match code {
-            0 => _ = semsg(&raw const e_illvar, name),
-            1 => _ = semsg(&raw const e_dictkey, name),
+            0 => _ = semsg_fmt(&raw const e_illvar, &[FormatArg::Str(name)]),
+            1 => _ = semsg_fmt(&raw const e_dictkey, &[FormatArg::Str(name)]),
             2 => {
-                _ = semsg(
+                _ = semsg_fmt(
                     c"E1203: Dot can only be used on a dictionary: %s"
                         .as_ptr()
                         .cast(),
-                    name,
+                    &[FormatArg::Str(name)],
                 )
             }
             3 => {
@@ -457,17 +459,16 @@ pub(crate) unsafe extern "C" fn reovim_lvalue_diagnostic(code: i32, name: *const
             6 => _ = emsg(c"E719: Cannot slice a Dictionary".as_ptr().cast()),
             7 => _ = emsg(c"E709: [:] requires a List or Blob value".as_ptr().cast()),
             8 => _ = emsg(c"E111: Missing ']'".as_ptr().cast()),
-            9 => _ = semsg(&raw const e_trailing_arg, name),
-            10 => _ = semsg(&raw const e_invarg2, name),
+            9 => _ = semsg_fmt(&raw const e_trailing_arg, &[FormatArg::Str(name)]),
+            10 => _ = semsg_fmt(&raw const e_invarg2, &[FormatArg::Str(name)]),
             11 => {
-                _ = semsg(
+                _ = semsg_fmt(
                     c"E121: Undefined variable: %.*s".as_ptr().cast(),
-                    length,
-                    name,
+                    &[FormatArg::Signed(i64::from(length)), FormatArg::Str(name)],
                 )
             }
-            12 => _ = semsg(&raw const e_illvar, name),
-            13 => _ = semsg(&raw const e_letwrong, name),
+            12 => _ = semsg_fmt(&raw const e_illvar, &[FormatArg::Str(name)]),
+            13 => _ = semsg_fmt(&raw const e_letwrong, &[FormatArg::Str(name)]),
             14 => _ = emsg(&raw const e_cannot_mod),
             15 => _ = emsg(c"E996: Cannot lock a range".as_ptr().cast()),
             16 => _ = emsg(c"E996: Cannot lock a list or dict".as_ptr().cast()),
@@ -477,7 +478,10 @@ pub(crate) unsafe extern "C" fn reovim_lvalue_diagnostic(code: i32, name: *const
 }
 pub(crate) unsafe extern "C" fn reovim_lvalue_invalid_blob(value: i64) {
     unsafe {
-        semsg(&raw const e_invalid_value_for_blob_nr, value);
+        crate::message::semsg_fmt(
+            &raw const e_invalid_value_for_blob_nr,
+            &[crate::message::FormatArg::Signed(value)],
+        );
     }
 }
 
@@ -688,13 +692,17 @@ pub(crate) unsafe extern "C" fn reovim_system_lines(buffer: *mut c_void) -> i32 
 }
 pub(crate) unsafe extern "C" fn reovim_system_missing_buffer(number: i64) {
     unsafe {
-        semsg(&raw const e_nobufnr, number);
+        crate::message::semsg_fmt(
+            &raw const e_nobufnr,
+            &[crate::message::FormatArg::Signed(number)],
+        );
     }
 }
 pub(crate) unsafe extern "C" fn reovim_system_diagnostic(code: i32, text: *const u8) {
     unsafe {
+        use crate::message::{FormatArg, semsg_fmt};
         match code {
-            0 => _ = semsg(&raw const e_invarg2, text),
+            0 => _ = semsg_fmt(&raw const e_invarg2, &[FormatArg::Str(text)]),
             1 => _ = emsg(&raw const e_invarg),
             3 => _ = emsg(&raw const e_invchanjob),
             4 => _ = emsg(&raw const e_invchan),
@@ -706,7 +714,13 @@ pub(crate) unsafe extern "C" fn reovim_system_diagnostic(code: i32, text: *const
                     c"'%s' is not executable".as_ptr().cast(),
                     text,
                 );
-                semsg(&raw const e_invargNval, c"cmd".as_ptr(), buf.as_ptr());
+                semsg_fmt(
+                    &raw const e_invargNval,
+                    &[
+                        FormatArg::Str(c"cmd".as_ptr().cast()),
+                        FormatArg::Str(buf.as_ptr()),
+                    ],
+                );
             }
         }
     }
@@ -714,7 +728,11 @@ pub(crate) unsafe extern "C" fn reovim_system_diagnostic(code: i32, text: *const
 pub(crate) unsafe extern "C" fn reovim_system_verbose_message(text: *const u8) {
     unsafe {
         verbose_enter_scroll();
-        smsg(0, c"Executing command: \"%s\"".as_ptr().cast(), text);
+        crate::message::smsg_fmt(
+            0,
+            c"Executing command: \"%s\"".as_ptr().cast(),
+            &[crate::message::FormatArg::Str(text)],
+        );
         msg_puts(c"\n\n".as_ptr().cast());
         verbose_leave_scroll();
     }
@@ -768,38 +786,40 @@ pub(crate) unsafe extern "C" fn reovim_provider_diagnostic(
     function: *const u8,
 ) {
     unsafe {
+        use crate::message::{FormatArg, semsg_fmt};
         match code {
             0 => {
-                _ = semsg(
+                _ = semsg_fmt(
                     &raw const e_fast_api_disabled,
-                    c"Vimscript function".as_ptr(),
+                    &[FormatArg::Str(c"Vimscript function".as_ptr().cast())],
                 )
             }
             1 => {
-                _ = semsg(
+                _ = semsg_fmt(
                     c"provider: %s: missing required variable g:loaded_%s_provider"
                         .as_ptr()
                         .cast(),
-                    name,
-                    name,
+                    &[FormatArg::Str(name), FormatArg::Str(name)],
                 )
             }
             2 => {
-                _ = semsg(
+                _ = semsg_fmt(
                     c"provider: %s: g:loaded_%s_provider=2 but %s is not defined"
                         .as_ptr()
                         .cast(),
-                    name,
-                    name,
-                    function,
+                    &[
+                        FormatArg::Str(name),
+                        FormatArg::Str(name),
+                        FormatArg::Str(function),
+                    ],
                 )
             }
             3 => {
-                _ = semsg(
+                _ = semsg_fmt(
                     c"E319: No \"%s\" provider found. Run \":checkhealth vim.provider\""
                         .as_ptr()
                         .cast(),
-                    name,
+                    &[FormatArg::Str(name)],
                 )
             }
             _ => {}

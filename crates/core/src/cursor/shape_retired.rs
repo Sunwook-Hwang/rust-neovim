@@ -23,16 +23,6 @@ unsafe extern "C" {
     static reovim_ui_host: u8;
     static reovim_decoration_host: u8;
     static reovim_option_host: u8;
-
-    fn logmsg(
-        level: i32,
-        context: *const u8,
-        function: *const u8,
-        line: i32,
-        eol: bool,
-        fmt: *const u8,
-        ...
-    ) -> bool;
 }
 
 /// One `shape_table` row: `{ full_name, 0, 0, 0, blinkwait, blinkon, blinkoff, 0, 0, name, used_for }`.
@@ -88,15 +78,14 @@ pub static mut shape_table: [Entry; 18] = [
 /// `static void reovim_shape_unknown_mode(const char *mode) { WLOG("Unknown mode %s", mode); }`
 unsafe extern "C" fn unknown_mode(mode: *const u8) {
     unsafe {
-        // WLOG: logmsg(LOGLVL_WRN, NULL, __func__, __LINE__, true, ...)
-        logmsg(
+        let mode_s = crate::logging::cstr_lossy(mode);
+        crate::logging::log_fmt(
             3,
             ptr::null(),
-            c"reovim_shape_unknown_mode".as_ptr().cast(),
+            c"reovim_shape_unknown_mode",
             420,
             true,
-            c"Unknown mode %s".as_ptr().cast(),
-            mode,
+            format_args!("Unknown mode {mode_s}"),
         );
     }
 }

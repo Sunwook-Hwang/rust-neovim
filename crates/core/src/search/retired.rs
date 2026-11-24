@@ -14,11 +14,9 @@ unsafe extern "C" {
     fn msg_puts(s: *const u8);
     fn msg_home_replace(fname: *const u8);
     fn msg_outtrans(text: *const u8, hl_id: i32, hist: bool) -> i32;
-    fn vim_snprintf(str: *mut u8, str_m: usize, fmt: *const u8, ...) -> i32;
     fn msg_trunc(s: *const u8, force: bool, hl_id: i32) -> *const u8;
     fn verbose_enter();
     fn verbose_leave();
-    fn smsg(hl_id: i32, fmt: *const u8, ...) -> bool;
     fn msg(s: *const u8, hl_id: i32) -> bool;
     fn msg_end() -> bool;
     fn check_cursor(wp: *mut c_void);
@@ -255,17 +253,21 @@ unsafe extern "C" fn reovim_path_ui(kind: i32, text: *mut u8) {
             10 => {
                 *(&raw mut globals::msg_hist_off).cast::<bool>() = true;
                 let buf = (&raw mut globals::IObuff).cast::<u8>();
-                vim_snprintf(
+                crate::message::format_to_buf(
                     buf,
                     IOSIZE,
                     c"Scanning included file: %s".as_ptr().cast(),
-                    text,
+                    &[crate::message::FormatArg::Str(text)],
                 );
                 msg_trunc(buf, true, HLF_R);
             }
             11 => {
                 verbose_enter();
-                smsg(0, c"Searching included file %s".as_ptr().cast(), text);
+                crate::message::smsg_fmt(
+                    0,
+                    c"Searching included file %s".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str(text)],
+                );
                 verbose_leave();
             }
             12 => {

@@ -107,9 +107,6 @@ unsafe extern "C" {
     pub(super) fn exit(status: i32) -> !;
     fn fprintf(stream: *mut c_void, format: *const u8, ...) -> i32;
     fn snprintf(output: *mut u8, size: usize, format: *const u8, ...) -> i32;
-    fn vim_snprintf(output: *mut u8, size: usize, format: *const u8, ...) -> i32;
-    fn semsg_multiline(kind: *const u8, format: *const u8, ...) -> bool;
-    fn arena_printf(arena: *mut Arena, format: *const u8, ...) -> ApiString;
 }
 
 pub(super) use crate::command::ex_cmds_retired::retired_check_secure as check_secure;
@@ -631,7 +628,14 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_runtime_message(
             fprintf(stderr, message, length as i32, text);
             fprintf(stderr, s(c"\n"));
         } else {
-            semsg_multiline(s(c"lua_error"), message, length as i32, text);
+            crate::message::semsg_multiline_fmt(
+                s(c"lua_error"),
+                message,
+                &[
+                    crate::message::FormatArg::Signed(length as i64),
+                    crate::message::FormatArg::Str(text),
+                ],
+            );
         }
     }
 }
@@ -749,14 +753,13 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_format_print_error(
     text: *const u8,
 ) -> usize {
     unsafe {
-        vim_snprintf(
-            buffer,
-            capacity,
-            s(c"E5114: Converting print argument #%i: %.*s"),
-            index,
-            length as i32,
-            text,
-        ) as usize
+        let slice = if text.is_null() || length == 0 {
+            ""
+        } else {
+            &String::from_utf8_lossy(core::slice::from_raw_parts(text, length))
+        };
+        let msg = format!("E5114: Converting print argument #{index}: {slice}");
+        crate::message::copy_bytes_to_buf(buffer, capacity, msg.as_bytes())
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_require_message(
@@ -765,7 +768,12 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_require_message(
 ) {
     unsafe {
         let buffer = (&raw mut IObuff).cast::<u8>();
-        vim_snprintf(buffer, IOSIZE, s(c"require('%s')"), name);
+        crate::message::format_to_buf(
+            buffer,
+            IOSIZE,
+            s(c"require('%s')"),
+            &[crate::message::FormatArg::Str(name)],
+        );
         time_msg(buffer, start);
     }
 }
@@ -780,7 +788,12 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_format_print_expression(
     expression: *const u8,
 ) {
     unsafe {
-        vim_snprintf(buffer, size, s(c"vim._print(true, %s)"), expression);
+        crate::message::format_to_buf(
+            buffer,
+            size,
+            s(c"vim._print(true, %s)"),
+            &[crate::message::FormatArg::Str(expression)],
+        );
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_format_function_name(
@@ -789,7 +802,12 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_format_function_name(
     name: *const u8,
 ) {
     unsafe {
-        vim_snprintf(buffer, capacity, s(c"Vimscript function \"%s\""), name);
+        crate::message::format_to_buf(
+            buffer,
+            capacity,
+            s(c"Vimscript function \"%s\""),
+            &[crate::message::FormatArg::Str(name)],
+        );
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_cursor_line() -> i32 {
@@ -832,7 +850,11 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_warn_ref_leaks(count: i32) {
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_plain_error(format: *const u8, text: *const u8) {
     unsafe {
-        semsg_multiline(s(c"lua_error"), format, text);
+        crate::message::semsg_multiline_fmt(
+            s(c"lua_error"),
+            format,
+            &[crate::message::FormatArg::Str(text)],
+        );
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_home_path(path: *const u8) -> *mut u8 {
@@ -842,7 +864,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_plain_function_ref(
     arena: *mut Arena,
     ref_: i32,
 ) -> *mut u8 {
-    unsafe { arena_printf(arena, s(c"<Lua %d>"), ref_).data }
+    unsafe { crate::format::output::arena_push_fmt(arena, format_args!("<Lua {ref_}>")).data }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_source_function_ref(
     arena: *mut Arena,
@@ -850,7 +872,11 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_source_function_ref(
     source: *const u8,
     line: i32,
 ) -> *mut u8 {
-    unsafe { arena_printf(arena, s(c"<Lua %d: %s:%d>"), ref_, source, line).data }
+    unsafe {
+        let src = crate::logging::cstr_lossy(source);
+        crate::format::output::arena_push_fmt(arena, format_args!("<Lua {ref_}: {src}:{line}>"))
+            .data
+    }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_undo_failure() {
     unsafe {

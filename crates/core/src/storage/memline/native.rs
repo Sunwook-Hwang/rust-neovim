@@ -209,7 +209,6 @@ unsafe extern "C" {
     fn os_get_uname(uid: u32, out: *mut u8, len: usize) -> i32;
     fn readlink(path: *const u8, out: *mut u8, len: usize) -> isize;
     fn uv_strerror(err: i32) -> *const u8;
-    fn kv_do_printf(builder: *mut StringBuilder, fmt: *const c_char, ...) -> i32;
 }
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
@@ -649,24 +648,32 @@ pub(super) unsafe extern "C-unwind" fn report_append(
     text: *const u8,
     number: i32,
 ) {
-    let msg = out.cast::<StringBuilder>();
+    let msg = out.cast::<crate::format::output::Builder>();
     let fixed = |s: &core::ffi::CStr| unsafe {
-        kv_do_printf(msg, s.as_ptr());
+        crate::format::output::kv_push_bytes(msg, s.to_bytes());
+    };
+    let push_cstr = |p: *const u8| unsafe {
+        if !p.is_null() {
+            crate::format::output::kv_push_bytes(
+                msg,
+                core::ffi::CStr::from_ptr(p.cast()).to_bytes(),
+            );
+        }
     };
     unsafe {
         match kind {
-            3 => {
-                kv_do_printf(msg, c"%s".as_ptr(), text);
-            }
+            3 => push_cstr(text),
             16 => {
-                kv_do_printf(msg, c"%d".as_ptr(), number);
+                crate::format::output::kv_push_fmt(msg, format_args!("{number}"));
             }
             21 => fixed(c"\n"),
             23 => {
-                kv_do_printf(msg, c"%s\"\n".as_ptr(), text);
+                push_cstr(text);
+                fixed(c"\"\n");
             }
             0 => {
-                kv_do_printf(msg, c"%s%s".as_ptr(), c"          owned by: ".as_ptr(), text);
+                fixed(c"          owned by: ");
+                push_cstr(text);
             }
             1 => fixed(c"   dated: "),
             2 => fixed(c"             dated: "),
@@ -751,11 +758,16 @@ pub(super) unsafe extern "C-unwind" fn selection_message(kind: i32) {
     }
 }
 pub(super) unsafe extern "C-unwind" fn dialog_tail(out: *mut c_void, name: *const u8) {
-    let msg = out.cast::<StringBuilder>();
+    let msg = out.cast::<crate::format::output::Builder>();
     unsafe {
-        kv_do_printf(msg, c"Swap file \"".as_ptr());
-        kv_do_printf(msg, c"%s".as_ptr(), name);
-        kv_do_printf(msg, c"\" already exists!".as_ptr());
+        crate::format::output::kv_push_bytes(msg, b"Swap file \"");
+        if !name.is_null() {
+            crate::format::output::kv_push_bytes(
+                msg,
+                core::ffi::CStr::from_ptr(name.cast()).to_bytes(),
+            );
+        }
+        crate::format::output::kv_push_bytes(msg, b"\" already exists!");
     }
 }
 pub(super) unsafe extern "C-unwind" fn swap_dialog(message: *const u8, running: bool) -> i32 {

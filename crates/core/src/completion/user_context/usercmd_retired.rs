@@ -91,11 +91,6 @@ unsafe extern "C" {
         format: *const u8,
         ...
     ) -> i32;
-    pub(in crate::completion) fn arena_printf(
-        arena: *mut c_void,
-        format: *const u8,
-        ...
-    ) -> ApiString;
     pub(in crate::completion) fn strncasecmp(a: *const u8, b: *const u8, n: usize) -> i32;
     pub(in crate::completion) fn utf8proc_grapheme_break_stateful(
         a: i32,
@@ -526,7 +521,7 @@ unsafe extern "C" fn reovim_usercmd_native_metadata_number(
     arena: *mut c_void,
     number: i64,
 ) -> ApiString {
-    unsafe { arena_printf(arena, s(c"%lld"), number as core::ffi::c_longlong) }
+    unsafe { crate::format::output::arena_push_fmt(arena.cast(), format_args!("{number}")) }
 }
 
 pub(in crate::completion) unsafe extern "C-unwind" fn reovim_usercmd_native_listing_title() {

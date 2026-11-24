@@ -14,8 +14,6 @@ unsafe extern "C" {
     static hash_removed: u8;
 
     fn api_free_luaref(ref_id: i32);
-    fn semsg(fmt: *const u8, ...) -> bool;
-    fn vim_snprintf(str: *mut u8, str_m: usize, fmt: *const u8, ...) -> i32;
     fn eexe_mod_op(tv1: *mut Value, tv2: *const Value, op: *const u8) -> i32;
     fn hash_add(ht: *mut HashTable, key: *mut u8) -> i32;
     fn hash_remove(ht: *mut HashTable, hi: *mut HashItem);
@@ -157,13 +155,13 @@ unsafe extern "C" fn reovim_value_message(s: *const u8) {
 
 unsafe extern "C" fn reovim_value_number_error(fmt: *const u8, n: i64) {
     unsafe {
-        semsg(fmt, n);
+        crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Signed(n)]);
     }
 }
 
 unsafe extern "C" fn reovim_value_string_error(fmt: *const u8, s: *const u8) {
     unsafe {
-        semsg(fmt, s);
+        crate::message::semsg_fmt(fmt, &[crate::message::FormatArg::Str(s)]);
     }
 }
 
@@ -185,7 +183,12 @@ unsafe extern "C" fn reovim_value_string(tv: *const Value, buf: *mut u8, check: 
 
 unsafe extern "C" fn reovim_value_format_float(buf: *mut u8, n: f64) {
     unsafe {
-        vim_snprintf(buf, NUMBUFLEN, c"%g".as_ptr().cast(), n);
+        crate::message::format_to_buf(
+            buf,
+            NUMBUFLEN,
+            c"%g".as_ptr().cast(),
+            &[crate::message::FormatArg::Float(n)],
+        );
     }
 }
 
@@ -227,9 +230,9 @@ unsafe extern "C" fn reovim_value_check_arg(args: *mut Value, idx: i32, kind: i3
 
 unsafe extern "C" fn reovim_value_invalid_blob(n: i32) {
     unsafe {
-        semsg(
+        crate::message::semsg_fmt(
             c"E1239: Invalid value for blob: 0x%llX".as_ptr().cast(),
-            i64::from(n),
+            &[crate::message::FormatArg::Signed(i64::from(n))],
         );
     }
 }

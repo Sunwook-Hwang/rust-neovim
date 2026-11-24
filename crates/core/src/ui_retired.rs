@@ -106,15 +106,6 @@ unsafe extern "C" {
         key_alloc: *mut *mut u32,
     ) -> *mut *mut c_void;
     fn map_del_uint32_t_ptr_t(map: *mut Map, key: u32, key_alloc: *mut u32) -> *mut c_void;
-    fn logmsg(
-        level: i32,
-        context: *const u8,
-        func_name: *const u8,
-        line_num: i32,
-        eol: bool,
-        fmt: *const u8,
-        ...
-    ) -> bool;
 
     // `ui_comp_*` entry points called by the 5 composited `ui_call_*` dispatchers.
     fn ui_comp_grid_cursor_goto(grid: i64, row: i64, col: i64);
@@ -340,15 +331,14 @@ pub(super) unsafe fn reovim_ui_raw_line(
 pub(super) unsafe fn reovim_ui_log_repeated(name: *const u8, count: usize) {
     if cfg!(debug_assertions) {
         unsafe {
-            logmsg(
+            let name_s = crate::logging::cstr_lossy(name);
+            crate::logging::log_fmt_raw(
                 LOGLVL_DBG,
                 c"UI: ".as_ptr().cast(),
                 ptr::null(),
                 -1,
                 true,
-                c"%s (+%zu times...)".as_ptr().cast(),
-                name,
-                count,
+                format_args!("{name_s} (+{count} times...)"),
             );
         }
     }
@@ -356,32 +346,30 @@ pub(super) unsafe fn reovim_ui_log_repeated(name: *const u8, count: usize) {
 pub(super) unsafe fn reovim_ui_log_single(name: *const u8) {
     if cfg!(debug_assertions) {
         unsafe {
-            logmsg(
+            let name_s = crate::logging::cstr_lossy(name);
+            crate::logging::log_fmt_raw(
                 LOGLVL_DBG,
                 c"UI: ".as_ptr().cast(),
                 ptr::null(),
                 -1,
                 true,
-                c"%s".as_ptr().cast(),
-                name,
+                format_args!("{name_s}"),
             );
         }
     }
 }
 pub(super) unsafe fn reovim_ui_callback_log(name: *const u8, ns: *const u8, msg: *const u8) {
     unsafe {
-        logmsg(
+        let name_s = crate::logging::cstr_lossy(name);
+        let ns_s = crate::logging::cstr_lossy(ns);
+        let msg_s = crate::logging::cstr_lossy(msg);
+        crate::logging::log_fmt(
             LOGLVL_ERR,
             ptr::null(),
-            c"reovim_ui_callback_log".as_ptr().cast(),
-            line!() as i32,
+            c"reovim_ui_callback_log",
+            line!(),
             true,
-            c"Error in \"%s\" UI event handler (ns=%s):\n%s"
-                .as_ptr()
-                .cast(),
-            name,
-            ns,
-            msg,
+            format_args!("Error in \"{name_s}\" UI event handler (ns={ns_s}):\n{msg_s}"),
         );
     }
 }

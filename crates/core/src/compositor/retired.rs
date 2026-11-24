@@ -33,15 +33,6 @@ unsafe extern "C" {
     static rdb_flags: u32;
     static p_wd: i64;
     static hl_attr_active: *const i32;
-    fn logmsg(
-        level: i32,
-        context: *const u8,
-        func_name: *const u8,
-        line_num: i32,
-        eol: bool,
-        fmt: *const u8,
-        ...
-    ) -> bool;
 }
 use crate::allocation::xrealloc;
 use crate::ui::retired::{
@@ -115,21 +106,15 @@ unsafe extern "C" fn reovim_compositor_separator_highlight() -> i32 {
 unsafe extern "C" fn reovim_compositor_invalid_position(row: bool, value: i64, grid: i64) {
     if cfg!(debug_assertions) {
         let func = c"reovim_compositor_invalid_position";
-        let fmt = if row {
-            c"compositor: invalid row %lld on grid %lld"
-        } else {
-            c"compositor: invalid last column %lld on grid %lld"
-        };
+        let kind = if row { "row" } else { "last column" };
         unsafe {
-            logmsg(
+            crate::logging::log_fmt(
                 1, // LOGLVL_DBG
                 ptr::null(),
-                func.as_ptr().cast(),
-                line!() as i32,
+                func,
+                line!(),
                 true,
-                fmt.as_ptr().cast(),
-                value,
-                grid,
+                format_args!("compositor: invalid {kind} {value} on grid {grid}"),
             );
         }
     }

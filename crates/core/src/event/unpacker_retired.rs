@@ -16,7 +16,7 @@ use crate::decoration::{
 };
 use crate::grid::controller::Host as GridHost;
 use crate::value::decode::msgpack::{Node as DecodeNode, Parser as DecodeParser};
-use core::ffi::{c_int, c_void};
+use core::ffi::c_void;
 use core::mem::transmute;
 
 unsafe extern "C" {
@@ -56,7 +56,6 @@ unsafe extern "C" {
         error: *mut Error,
     ) -> Object;
     pub(super) fn ui_client_event_grid_line(args: Array);
-    fn arena_printf(arena: *mut c_void, format: *const u8, ...) -> String;
 }
 
 pub(super) unsafe fn parser_init(parser: *mut Parser, capacity: u32) {
@@ -101,23 +100,24 @@ pub unsafe extern "C" fn reovim_unpacker_key_error(
     key: *const u8,
     size: usize,
 ) -> *mut u8 {
-    const FORMATS: [&core::ffi::CStr; 5] = [
-        c"has %.*s key value which is not a boolean",
-        c"has %.*s key value which is not an integer",
-        c"has %.*s key value which is not a binary",
-        c"has %.*s key with non-array value",
-        c"has %.*s array with non-binary value",
-    ];
     assert!((0..5).contains(&kind));
-    unsafe {
-        arena_printf(
-            core::ptr::null_mut(),
-            FORMATS[kind as usize].as_ptr().cast(),
-            size as c_int,
-            key,
-        )
-        .data
-    }
+    let key_bytes = if key.is_null() || size == 0 {
+        &b""[..]
+    } else {
+        unsafe { core::slice::from_raw_parts(key, size) }
+    };
+    let suffix = match kind {
+        0 => b" key value which is not a boolean".as_slice(),
+        1 => b" key value which is not an integer".as_slice(),
+        2 => b" key value which is not a binary".as_slice(),
+        3 => b" key with non-array value".as_slice(),
+        _ => b" array with non-binary value".as_slice(),
+    };
+    let mut out = Vec::with_capacity(4 + key_bytes.len() + suffix.len());
+    out.extend_from_slice(b"has ");
+    out.extend_from_slice(key_bytes);
+    out.extend_from_slice(suffix);
+    unsafe { crate::format::output::arena_push_bytes(core::ptr::null_mut(), &out).data }
 }
 
 // SAFETY: the table is immutable; its pointers name process-lifetime Native objects.

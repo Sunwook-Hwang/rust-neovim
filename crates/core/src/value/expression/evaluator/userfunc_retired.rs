@@ -28,7 +28,6 @@ unsafe extern "C" {
     pub(super) fn estack_push_ufunc(ufunc: *mut Function, lnum: i32);
     pub(super) fn verbose_enter_scroll();
     pub(super) fn verbose_leave_scroll();
-    fn smsg(hl_id: i32, fmt: *const u8, ...) -> bool;
     pub(super) fn trunc_string(s: *const u8, buf: *mut u8, room_in: i32, buflen: i32);
 }
 
@@ -168,21 +167,34 @@ pub(super) unsafe extern "C" fn reovim_userfunc_print_message(
 ) {
     unsafe {
         let name = reovim_userfunc_source_name();
+        use crate::message::{FormatArg, smsg_fmt};
         match code {
             0 => {
-                smsg(0, c"calling %s".as_ptr().cast(), name);
+                smsg_fmt(0, c"calling %s".as_ptr().cast(), &[FormatArg::Str(name)]);
             }
             1 => {
-                smsg(0, c"%s aborted".as_ptr().cast(), name);
+                smsg_fmt(0, c"%s aborted".as_ptr().cast(), &[FormatArg::Str(name)]);
             }
             2 => {
-                smsg(0, c"%s returning #%lld".as_ptr().cast(), name, number);
+                smsg_fmt(
+                    0,
+                    c"%s returning #%lld".as_ptr().cast(),
+                    &[FormatArg::Str(name), FormatArg::Signed(number)],
+                );
             }
             3 => {
-                smsg(0, c"%s returning %s".as_ptr().cast(), name, text);
+                smsg_fmt(
+                    0,
+                    c"%s returning %s".as_ptr().cast(),
+                    &[FormatArg::Str(name), FormatArg::Str(text)],
+                );
             }
             4 => {
-                smsg(0, c"continuing in %s".as_ptr().cast(), name);
+                smsg_fmt(
+                    0,
+                    c"continuing in %s".as_ptr().cast(),
+                    &[FormatArg::Str(name)],
+                );
             }
             _ => {}
         }
