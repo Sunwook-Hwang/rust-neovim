@@ -10,11 +10,7 @@ use crate::{
     text::halve_with,
     value::expression::text::reovim_rem_backslash,
 };
-use core::{
-    ffi::{CStr, c_void},
-    mem::size_of,
-    ptr, slice,
-};
+use core::{ffi::CStr, mem::size_of, ptr, slice};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const DIR: i32 = 0x01;
@@ -28,9 +24,7 @@ const SPECIAL: &[u8] = b"\t \"&'$;<>()\\|\n";
 const VIMGLOB: &[u8] = b"vimglob() { while [ $# -ge 1 ]; do echo \"$1\"; shift; done }; vimglob >";
 const GLOBSTAR: &[u8] = b"[[ ${BASH_VERSINFO[0]} -ge 4 ]] && shopt -s globstar; ";
 
-unsafe extern "C" {
-    fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;
-}
+use crate::ffi::libc_ext::fopen;
 
 #[cfg(unix)]
 unsafe extern "C" fn ascii_alpha(c: i32) -> i32 {

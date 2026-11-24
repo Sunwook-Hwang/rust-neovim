@@ -759,11 +759,9 @@ unsafe fn tab_get_win(id: i32, e: *mut Error) -> i32 {
     }
 }
 pub(super) use crate::command::ex_docmd_retired::reovim_editing_host;
+use crate::ffi::libc_ext::abort;
 pub(super) use crate::screen::retired::reovim_screen_host;
 pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
-unsafe extern "C" {
-    fn abort() -> !;
-}
 unsafe fn tab_set_win(id: i32, wid: i32, e: *mut Error) {
     unsafe {
         let t = tab(id, e);

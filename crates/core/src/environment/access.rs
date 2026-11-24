@@ -31,14 +31,12 @@ const UV_EINVAL: i32 = -4071;
 const LOGLVL_ERR: i32 = 4;
 const MAXPATHL: usize = 4096;
 
-unsafe extern "C" {
-    fn uv_os_getenv(name: *const u8, buf: *mut u8, size: *mut usize) -> i32;
-    fn uv_os_setenv(name: *const u8, value: *const u8) -> i32;
-    fn uv_os_unsetenv(name: *const u8) -> i32;
-    fn uv_err_name(status: i32) -> *const u8;
-    #[cfg(windows)]
-    fn _putenv_s(name: *const u8, value: *const u8) -> i32;
-}
+#[cfg(windows)]
+use crate::ffi::libc_ext::_putenv_s;
+use crate::ffi::libuv::uv_err_name;
+use crate::ffi::libuv::uv_os_getenv;
+use crate::ffi::libuv::uv_os_setenv;
+use crate::ffi::libuv::uv_os_unsetenv;
 
 unsafe fn log_failure(caller: &CStr, operation: &CStr, name: *const u8, status: i32, line: u32) {
     unsafe {

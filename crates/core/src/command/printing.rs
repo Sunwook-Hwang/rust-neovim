@@ -212,9 +212,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_align(e: *mut Exarg, host: *con
                 (*e).cmdidx = id(h, 0);
             }
         }
-        unsafe extern "C" {
-            fn atoi(p: *const u8) -> i32;
-        }
+        use crate::ffi::libc_ext::atoi;
         let mut width = atoi((*e).arg);
         let saved = *position(h);
         let mut indent = 0;
@@ -529,9 +527,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_z(e: *mut Exarg, host: *const P
                 crate::message::emsg(c"E144: Non-numeric argument to :z".as_ptr().cast());
                 return;
             }
-            unsafe extern "C" {
-                fn atol(p: *const u8) -> core::ffi::c_long;
-            }
+            use crate::ffi::libc_ext::atol;
             size = atol(p) as i64;
             let cap = 2 * super::ranges::lines(&*h.range);
             if size > i64::from(cap) || size < 0 {

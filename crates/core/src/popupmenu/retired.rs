@@ -13,15 +13,7 @@ use crate::{
 };
 use core::{ffi::c_void, mem};
 
-unsafe extern "C" {
-    fn utf8proc_decompose_char(
-        code: i32,
-        dst: *mut i32,
-        len: isize,
-        options: i32,
-        boundclass: *mut i32,
-    ) -> isize;
-}
+use crate::ffi::utf8proc::utf8proc_decompose_char;
 
 /// `static ReovimPumState reovim_pum_state;` (zero-initialized).
 static mut PUM_STATE: PumState = unsafe { mem::zeroed() };

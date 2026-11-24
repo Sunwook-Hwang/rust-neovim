@@ -47,13 +47,7 @@ pub unsafe extern "C" fn reovim_find_ucmd(
         let mut array = registry.local();
         loop {
             let global = array == registry.global;
-            unsafe extern "C" {
-                fn strncmp(
-                    left: *const core::ffi::c_char,
-                    right: *const core::ffi::c_char,
-                    length: usize,
-                ) -> i32;
-            }
+            use crate::ffi::libc_ext::strncmp;
             let mut j = 0;
             if plain && (*array).len >= 16 {
                 let commands = core::slice::from_raw_parts(

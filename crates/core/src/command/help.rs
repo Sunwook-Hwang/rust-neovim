@@ -5,6 +5,7 @@ use super::{
     ranges::{Exarg, RangeHost},
     services::ServiceHost,
 };
+use crate::ffi::libc_ext::fprintf;
 use crate::{
     allocation::{AllocationHost, reovim_xfree, reovim_xmalloc, reovim_xstrdup},
     decoration::ApiError,
@@ -14,9 +15,6 @@ use crate::{
     },
 };
 use core::{ffi::c_void, mem, ptr};
-unsafe extern "C" {
-    fn fprintf(file: *mut c_void, format: *const u8, ...) -> i32;
-}
 #[repr(C)]
 pub struct HelpHost {
     pub range: *const RangeHost,
@@ -240,9 +238,7 @@ pub unsafe extern "C" fn reovim_help_heuristic(
 /// Each sort item points to a tag followed by a second terminated heuristic string.
 pub unsafe extern "C" fn reovim_help_compare(a: *const c_void, b: *const c_void) -> i32 {
     unsafe {
-        unsafe extern "C" {
-            fn strcmp(a: *const u8, b: *const u8) -> i32;
-        }
+        use crate::ffi::libc_ext::strcmp;
         let a = *a.cast::<*const u8>();
         let b = *b.cast::<*const u8>();
         let result = strcmp(a.add(string_len(a) + 1), b.add(string_len(b) + 1));

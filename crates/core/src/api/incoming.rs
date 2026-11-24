@@ -60,9 +60,7 @@ callback!(reovim_api_indirect_reovim_metadata_string,(arena:*mut Arena,text:Stri
 callback!(reovim_api_indirect_reovim_ui_namespace_name,(ns:u32)->*const u8,{extmark::reovim_api_describe_ns_native(ns as i32,c"(UNKNOWN PLUGIN)".as_ptr().cast())});
 
 // Fixed-signature error adapters retain libc printf precision and the Native 1MiB cap.
-unsafe extern "C" {
-    fn snprintf(output: *mut u8, size: usize, format: *const u8, ...) -> i32;
-}
+use crate::ffi::libc_ext::snprintf;
 macro_rules! formatted_error {($error:expr,$kind:expr,$format:expr $(,$arg:expr)* $(,)?)=>{{
  let error=$error;let kind=$kind;let format=$format;
  assert_ne!(kind,-1);

@@ -8,12 +8,10 @@ use crate::{
     paths::path_tail,
     version::retired::list_version,
 };
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::{c_char, c_void};
 use core::ptr;
 
-unsafe extern "C" {
-    fn fprintf(file: *mut c_void, format: *const u8, ...) -> c_int;
-}
+use crate::ffi::libc_ext::fprintf;
 
 unsafe extern "C-unwind" {
     fn lua_getfield(state: *mut c_void, index: i32, key: *const u8);

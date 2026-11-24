@@ -175,9 +175,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_checkhealth(e: *mut Exarg, host: *cons
         if runtime.is_null() {
             (h.error)(2, ptr::null());
         } else {
-            unsafe extern "C" {
-                fn strstr(s: *const u8, needle: *const u8) -> *mut u8;
-            }
+            use crate::ffi::libc_ext::strstr;
             (h.error)(
                 if !strstr(*h.runtimepath, runtime).is_null() {
                     3

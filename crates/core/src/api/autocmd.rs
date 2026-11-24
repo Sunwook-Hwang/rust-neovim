@@ -893,9 +893,7 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
                         continue;
                     }
                     if count > 0 {
-                        unsafe extern "C" {
-                            fn strcmp(left: *const u8, right: *const u8) -> i32;
-                        }
+                        use crate::ffi::libc_ext::strcmp;
                         let matched = filters[..count]
                             .iter()
                             .any(|&pat| strcmp(ap.pattern, pat) == 0);

@@ -115,9 +115,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg, host: *const Redi
                         if *arg == b'>' {
                             arg = arg.add(1);
                         }
-                        unsafe extern "C" {
-                            fn isupper(c: i32) -> i32;
-                        }
+                        use crate::ffi::libc_ext::isupper;
                         if *arg == 0 && isupper(*h.register) == 0 {
                             (h.write_register)(*h.register, c"".as_ptr().cast(), 0, 0);
                         }

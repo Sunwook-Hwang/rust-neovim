@@ -51,10 +51,8 @@ pub struct RegistryHost {
     ) -> *mut u8,
     pub error: unsafe extern "C" fn(i32, *const u8),
 }
-unsafe extern "C" {
-    fn strcmp(a: *const u8, b: *const u8) -> i32;
-    fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
-}
+use crate::ffi::libc_ext::strcmp;
+use crate::ffi::libc_ext::strncmp;
 unsafe fn ordered_comparison(name: *const u8, length: usize, candidate: *const u8) -> i32 {
     unsafe {
         let comparison = strncmp(name.cast(), candidate.cast(), length);

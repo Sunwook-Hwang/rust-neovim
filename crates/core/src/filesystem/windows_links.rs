@@ -6,9 +6,7 @@ use core::{
     ptr,
 };
 
-unsafe extern "C" {
-    fn isalpha(value: i32) -> i32;
-}
+use crate::ffi::libc_ext::isalpha;
 
 #[repr(C)]
 struct Guid {

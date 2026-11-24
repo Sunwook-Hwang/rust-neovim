@@ -1,5 +1,5 @@
 //! Filesystem changes, recursive directory creation, enumeration and canonicalization.
-use super::{Callback, reovim_os_isdir, uv_fs_req_cleanup, with_request};
+use super::{reovim_os_isdir, uv_fs_req_cleanup, with_request};
 use crate::allocation::{xfree, xmalloc, xmemdupz};
 use crate::paths::{full_name_save, is_pathsep, native_paths, path_tail_with_sep};
 use crate::text::{length, reovim_text_strlcpy};
@@ -11,7 +11,7 @@ pub(crate) type Owner = u32;
 pub(crate) type Owner = u8;
 
 #[repr(C)]
-pub(super) struct Dirent {
+pub(crate) struct Dirent {
     name: *const u8,
     kind: i32,
 }
@@ -23,80 +23,26 @@ const PATHSEP: u8 = b'\\';
 #[cfg(not(windows))]
 const PATHSEP: u8 = b'/';
 
-unsafe extern "C" {
-    fn uv_req_size(kind: i32) -> usize;
-    fn uv_cwd(buf: *mut u8, size: *mut usize) -> i32;
-    fn uv_exepath(buf: *mut u8, size: *mut usize) -> i32;
-    fn uv_strerror(status: i32) -> *const u8;
-    fn uv_fs_copyfile(
-        l: *mut c_void,
-        req: *mut c_void,
-        from: *const u8,
-        to: *const u8,
-        flags: i32,
-        cb: Callback,
-    ) -> i32;
-    fn uv_fs_fsync(l: *mut c_void, req: *mut c_void, fd: i32, cb: Callback) -> i32;
-    fn uv_fs_chmod(
-        l: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        mode: i32,
-        cb: Callback,
-    ) -> i32;
-    fn uv_fs_chown(
-        l: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        uid: Owner,
-        gid: Owner,
-        cb: Callback,
-    ) -> i32;
-    fn uv_fs_fchown(
-        l: *mut c_void,
-        req: *mut c_void,
-        fd: i32,
-        uid: Owner,
-        gid: Owner,
-        cb: Callback,
-    ) -> i32;
-    fn uv_fs_utime(
-        l: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        atime: f64,
-        mtime: f64,
-        cb: Callback,
-    ) -> i32;
-    fn uv_fs_rename(
-        l: *mut c_void,
-        req: *mut c_void,
-        from: *const u8,
-        to: *const u8,
-        cb: Callback,
-    ) -> i32;
-    fn uv_fs_mkdir(
-        l: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        mode: i32,
-        cb: Callback,
-    ) -> i32;
-    fn uv_fs_mkdtemp(l: *mut c_void, req: *mut c_void, template: *const u8, cb: Callback) -> i32;
-    fn uv_fs_rmdir(l: *mut c_void, req: *mut c_void, path: *const u8, cb: Callback) -> i32;
-    fn uv_fs_scandir(
-        l: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        flags: i32,
-        cb: Callback,
-    ) -> i32;
-    fn uv_fs_scandir_next(req: *mut c_void, ent: *mut Dirent) -> i32;
-    fn uv_fs_unlink(l: *mut c_void, req: *mut c_void, path: *const u8, cb: Callback) -> i32;
-    fn uv_fs_realpath(l: *mut c_void, req: *mut c_void, path: *const u8, cb: Callback) -> i32;
-    fn uv_fs_get_ptr(req: *const c_void) -> *mut c_void;
-    fn uv_fs_get_path(req: *const c_void) -> *const u8;
-}
+use crate::ffi::libuv::uv_cwd;
+use crate::ffi::libuv::uv_exepath;
+use crate::ffi::libuv::uv_fs_chmod;
+use crate::ffi::libuv::uv_fs_chown;
+use crate::ffi::libuv::uv_fs_copyfile;
+use crate::ffi::libuv::uv_fs_fchown;
+use crate::ffi::libuv::uv_fs_fsync;
+use crate::ffi::libuv::uv_fs_get_path;
+use crate::ffi::libuv::uv_fs_get_ptr;
+use crate::ffi::libuv::uv_fs_mkdir;
+use crate::ffi::libuv::uv_fs_mkdtemp;
+use crate::ffi::libuv::uv_fs_realpath;
+use crate::ffi::libuv::uv_fs_rename;
+use crate::ffi::libuv::uv_fs_rmdir;
+use crate::ffi::libuv::uv_fs_scandir;
+use crate::ffi::libuv::uv_fs_scandir_next;
+use crate::ffi::libuv::uv_fs_unlink;
+use crate::ffi::libuv::uv_fs_utime;
+use crate::ffi::libuv::uv_req_size;
+use crate::ffi::libuv::uv_strerror;
 
 #[unsafe(export_name = "os_dirname")]
 pub(crate) unsafe extern "C" fn reovim_os_dirname(buf: *mut u8, capacity: usize) -> i32 {

@@ -16,10 +16,8 @@ use crate::utf8::reovim_utf_ptr2char;
 use crate::value::mbyte::{reovim_mb_strcmp_ic, reovim_mb_toupper};
 use core::slice;
 
-unsafe extern "C" {
-    fn strcmp(a: *const u8, b: *const u8) -> i32;
-    fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, len: usize) -> i32;
-}
+use crate::ffi::libc_ext::strcmp;
+use crate::ffi::libc_ext::strncmp;
 
 const K_OPT_FILEIGNORECASE: i32 = 96;
 

@@ -6,6 +6,7 @@ use core::ffi::{c_char, c_int, c_long, c_void};
 unsafe extern "C" {
     pub(crate) fn abort() -> !;
     pub(crate) fn atoi(s: *const u8) -> i32;
+    pub(crate) fn atol(s: *const u8) -> c_long;
     pub(crate) fn calloc(count: usize, size: usize) -> *mut c_void;
     pub(crate) fn fclose(file: *mut c_void) -> i32;
     pub(crate) fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;
@@ -27,9 +28,12 @@ unsafe extern "C" {
     pub(crate) fn iconv_close(cd: *mut c_void) -> i32;
     pub(crate) fn iconv_open(tocode: *const u8, fromcode: *const u8) -> *mut c_void;
     pub(crate) fn isalnum(c: i32) -> i32;
+    pub(crate) fn isalpha(c: i32) -> i32;
+    pub(crate) fn isupper(c: i32) -> i32;
     #[cfg(unix)]
     pub(crate) fn kill(pid: i32, signal: i32) -> i32;
     pub(crate) fn malloc(size: usize) -> *mut c_void;
+    pub(crate) fn memchr(data: *const c_void, byte: i32, length: usize) -> *mut c_void;
     #[cfg(unix)]
     pub(crate) fn nl_langinfo(item: i32) -> *const u8;
     pub(crate) fn qsort(
@@ -65,4 +69,6 @@ unsafe extern "C" {
     pub(crate) fn __errno_location() -> *mut i32;
     #[cfg(windows)]
     pub(crate) fn _errno() -> *mut i32;
+    #[cfg(windows)]
+    pub(crate) fn _putenv_s(name: *const u8, value: *const u8) -> i32;
 }

@@ -20,18 +20,10 @@ const END_SPACE: i32 = 32;
 // Checked against utf8proc.h by the native adapter.
 const CASEFOLD: i32 = 1 << 10;
 
-unsafe extern "C" {
-    fn utf8proc_decompose_char(
-        code: i32,
-        dst: *mut i32,
-        len: isize,
-        options: i32,
-        boundclass: *mut i32,
-    ) -> isize;
-    fn utf8proc_grapheme_break_stateful(a: i32, b: i32, state: *mut i32) -> bool;
-    fn tolower(c: i32) -> i32;
-    fn strcmp(a: *const u8, b: *const u8) -> i32;
-}
+use crate::ffi::libc_ext::strcmp;
+use crate::ffi::libc_ext::tolower;
+use crate::ffi::utf8proc::utf8proc_decompose_char;
+use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
 
 pub(super) unsafe fn cluster(p: *const u8) -> i32 {
     unsafe {

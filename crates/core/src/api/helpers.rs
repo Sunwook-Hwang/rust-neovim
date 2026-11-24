@@ -139,9 +139,7 @@ pub(crate) fn empty_dict() -> Dict {
 pub(crate) unsafe fn bytes<'a>(p: *const u8) -> &'a [u8] {
     unsafe { CStr::from_ptr(p.cast()).to_bytes() }
 }
-unsafe extern "C" {
-    fn memchr(data: *const c_void, byte: i32, length: usize) -> *mut c_void;
-}
+use crate::ffi::libc_ext::memchr;
 unsafe fn bounded<'a>(p: *const u8, n: usize) -> &'a [u8] {
     unsafe {
         if n == 0 {

@@ -19,9 +19,7 @@ pub(crate) use crate::event::lifecycle::leave::getout;
 use core::ffi::{c_char, c_int};
 use core::slice;
 
-unsafe extern "C" {
-    fn atoi(text: *const u8) -> c_int;
-}
+use crate::ffi::libc_ext::atoi;
 
 // Preserve the C runtime's behavior for numbers outside the range of an int.
 unsafe fn get_number_arg(text: *const c_char, index: *mut c_int, default: c_int) -> c_int {

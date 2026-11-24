@@ -10,11 +10,9 @@ use super::{
 use crate::{decoration::ApiArray, startup::globals_retired};
 use core::{ffi::c_void, ptr};
 
-unsafe extern "C" {
-    fn isalpha(value: i32) -> i32;
-    fn atoi(text: *const u8) -> i32;
-    fn toupper(c: i32) -> i32;
-}
+use crate::ffi::libc_ext::atoi;
+use crate::ffi::libc_ext::isalpha;
+use crate::ffi::libc_ext::toupper;
 
 // File-scope state of the retired file.
 /// `static bool did_show_ext_ruler = false;`

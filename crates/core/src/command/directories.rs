@@ -146,9 +146,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_post_chdir(
                 *slot(h, false, 2) = value;
             }
             _ => {
-                unsafe extern "C" {
-                    fn abort() -> !;
-                }
+                use crate::ffi::libc_ext::abort;
                 abort();
             }
         }

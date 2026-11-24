@@ -25,9 +25,7 @@ struct Request {
     silent: bool,
     forward: bool,
 }
-unsafe extern "C" {
-    fn uv_strerror(status: i32) -> *const u8;
-}
+use crate::ffi::libuv::uv_strerror;
 type Reader = unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut c_void, bool) -> usize;
 unsafe extern "C" fn collect(
     _: *mut c_void,

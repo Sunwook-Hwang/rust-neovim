@@ -75,9 +75,7 @@ struct PathFile {
     line: i32,
     matched: bool,
 }
-unsafe extern "C" {
-    fn fclose(file: *mut c_void) -> i32;
-}
+use crate::ffi::libc_ext::fclose;
 unsafe fn buffer_string(h: &PathHost, offset: usize) -> *mut u8 {
     unsafe {
         ptr::read(

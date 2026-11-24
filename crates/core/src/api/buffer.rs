@@ -3,6 +3,7 @@
 use super::helpers;
 use crate::autocmd::retired::{aucmd_prepbuf, aucmd_restbuf};
 use crate::command::ex_cmds_retired::reovim_write_host;
+use crate::ffi::libc_ext::strchr;
 use crate::input::mapping::retired::reovim_mapping_host;
 use crate::storage::change::retired::reovim_storage_view_host;
 use crate::storage::memline::native::REOVIM_MEMLINE_HOST as reovim_memline_host;
@@ -32,9 +33,6 @@ use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
-unsafe extern "C" {
-    fn strchr(text: *const u8, byte: i32) -> *mut u8;
-}
 #[repr(C)]
 pub struct AttachOptions {
     pub present: u64,

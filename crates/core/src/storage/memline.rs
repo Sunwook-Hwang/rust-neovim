@@ -246,9 +246,7 @@ pub unsafe extern "C" fn reovim_ml_deleted_len(
             }
             len = prefix;
         } else if len >= 0 {
-            unsafe extern "C" {
-                fn strnlen(text: *const core::ffi::c_char, bound: usize) -> usize;
-            }
+            use crate::ffi::libc_ext::strnlen;
             len = strnlen(text.cast(), len as usize) as isize;
         } else if len == -1 {
             len = string_len(text) as isize;

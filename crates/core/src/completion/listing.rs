@@ -3,9 +3,7 @@ use super::registry::Command;
 use super::user::reovim_get_command_complete;
 use super::user_context::usercmd_retired as retired;
 use super::*;
-unsafe extern "C" {
-    fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
-}
+use crate::ffi::libc_ext::strncmp;
 unsafe fn write_number(output: *mut u8, _capacity: usize, value: i64, count: bool) -> usize {
     let mut buffer = [0u8; 20];
     let mut end = buffer.len();

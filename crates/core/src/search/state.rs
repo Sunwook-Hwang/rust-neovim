@@ -1,9 +1,7 @@
 //! Pattern slots and incremental highlights retain their canonical Native storage.
 use super::{Pattern, SearchHost};
+use crate::ffi::libc_ext::strnlen;
 use core::{ffi::c_void, ptr};
-unsafe extern "C" {
-    fn strnlen(text: *const core::ffi::c_char, limit: usize) -> usize;
-}
 #[repr(C)]
 pub struct StateHost {
     pub search: *const SearchHost,

@@ -3,18 +3,13 @@ use super::{
     ranges::{Exarg, RangeHost, read, reovim_cmd_current_tab},
     services::reovim_ex_errmsg,
 };
+use crate::ffi::libc_ext::atol;
 use crate::{
     message::{FormatArg, emsg, semsg_fmt, smsg_bytes},
     text::reovim_text_skipwhite,
     value::expression::text::{reovim_getdigits, reovim_getdigits_int},
 };
-use core::{
-    ffi::{c_long, c_void},
-    ptr,
-};
-unsafe extern "C" {
-    fn atol(s: *const u8) -> c_long;
-}
+use core::{ffi::c_void, ptr};
 #[repr(C)]
 pub struct NavigationHost {
     pub range: *const RangeHost,

@@ -17,9 +17,7 @@ pub(super) struct Hunk {
     new_count: i32,
 }
 
-unsafe extern "C" {
-    pub(super) fn fclose(file: *mut c_void) -> i32;
-}
+pub(super) use crate::ffi::libc_ext::fclose;
 
 // The cursor points into the NUL-terminated line returned by vim_fgets.
 struct Header(*mut u8);

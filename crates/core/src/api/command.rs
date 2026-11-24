@@ -160,9 +160,7 @@ unsafe fn delete_buffer(id: i32, name: String, e: *mut Error) {
             }
             b.byte_add(r.buffer_commands).cast::<GArray>()
         };
-        unsafe extern "C" {
-            fn strcmp(left: *const u8, right: *const u8) -> i32;
-        }
+        use crate::ffi::libc_ext::strcmp;
         if (*array).len > 0 {
             let commands =
                 core::slice::from_raw_parts((*array).data.cast::<Command>(), (*array).len as usize);
@@ -1022,9 +1020,7 @@ pub struct FilterOptions {
     pub pattern: String,
     pub force: bool,
 }
-unsafe extern "C" {
-    fn strtol(s: *const u8, end: *mut *mut u8, base: i32) -> i64;
-}
+use crate::ffi::libc_ext::strtol;
 unsafe fn reject_modifier(e: *mut Error, valid: bool, kind: &[u8], name: *const u8) -> bool {
     unsafe {
         if valid {

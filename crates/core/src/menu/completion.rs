@@ -167,9 +167,7 @@ pub(crate) unsafe fn reovim_get_menu_completion(
             };
             if !names_only && !(*menu).children.is_null() {
                 let buffer = ptr::addr_of_mut!((*cursor).buffer).cast::<u8>();
-                unsafe extern "C" {
-                    fn strnlen(text: *const core::ffi::c_char, max: usize) -> usize;
-                }
+                use crate::ffi::libc_ext::strnlen;
                 let end = strnlen(text.cast(), 255);
                 ptr::copy_nonoverlapping(text, buffer, end);
                 *buffer.add(end) = 1;

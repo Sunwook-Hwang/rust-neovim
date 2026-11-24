@@ -61,9 +61,7 @@ pub struct Host {
     pub decoration: *const crate::decoration::DecorationHost,
     pub ui: *const crate::ui::UiHost,
 }
-unsafe extern "C" {
-    fn abort() -> !;
-}
+use crate::ffi::libc_ext::abort;
 #[inline]
 fn schar_high(sc: u32) -> bool {
     sc.to_ne_bytes()[0] == 255

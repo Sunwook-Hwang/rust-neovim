@@ -15,9 +15,7 @@ pub struct ExecutionHost {
     pub lua: unsafe extern "C-unwind" fn(*mut Command, *mut c_void, bool) -> i32,
     pub execute: unsafe extern "C-unwind" fn(*mut u8, *mut c_void, i32),
 }
-unsafe extern "C" {
-    fn strchr(p: *const u8, c: i32) -> *mut u8;
-}
+use crate::ffi::libc_ext::strchr;
 unsafe fn find(mut p: *mut u8, target: u8) -> *mut u8 {
     unsafe {
         for _ in 0..8 {

@@ -10,12 +10,10 @@ use crate::{
     event::socket::socket_address_tcp_host_end,
     lua::converter::executor::nlua_exec,
 };
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{CStr, c_char};
 use core::{ptr, slice};
 
-unsafe extern "C" {
-    fn fprintf(stream: *mut c_void, format: *const u8, ...) -> i32;
-}
+use crate::ffi::libc_ext::fprintf;
 
 unsafe fn server_connect(address: *mut c_char, errmsg: *mut *const c_char) -> u64 {
     unsafe {

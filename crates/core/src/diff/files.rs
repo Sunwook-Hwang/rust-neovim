@@ -51,9 +51,7 @@ pub(super) struct Files {
     pub error: unsafe extern "C" fn(i32),
 }
 
-unsafe extern "C" {
-    fn fwrite(data: *const c_void, size: usize, n: usize, file: *mut c_void) -> usize;
-}
+use crate::ffi::libc_ext::fwrite;
 
 pub(super) unsafe extern "C" fn reovim_diff_write(
     buf: *mut c_void,

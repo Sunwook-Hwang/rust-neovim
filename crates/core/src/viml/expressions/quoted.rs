@@ -1,8 +1,6 @@
 //! Quoted strings own Native allocations and preserve byte offsets in highlighting.
 use super::*;
-unsafe extern "C" {
-    fn memchr(data: *const core::ffi::c_void, byte: i32, length: usize) -> *mut core::ffi::c_void;
-}
+use crate::ffi::libc_ext::memchr;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct Comparison {

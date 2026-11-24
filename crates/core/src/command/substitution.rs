@@ -227,9 +227,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sub_delimiter(
     _host: *const SubstitutionHost,
 ) -> i32 {
     unsafe {
-        unsafe extern "C" {
-            fn isalpha(c: i32) -> i32;
-        }
+        use crate::ffi::libc_ext::isalpha;
         if isalpha(c) != 0 {
             crate::message::emsg(
                 c"E146: Regular expressions can't be delimited by letters"

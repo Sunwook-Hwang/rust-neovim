@@ -1,9 +1,7 @@
 //! Diagnostic strings preserve Native formatting and static-buffer lifetime.
 use super::{quoted::*, *};
+use crate::ffi::libc_ext::snprintf;
 use core::ffi::CStr;
-unsafe extern "C" {
-    fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
-}
 static mut CHARACTER: [u8; 13] = [0; 13];
 static mut REPRESENTATION: [u8; 1024] = [0; 1024];
 const TOKEN_NAMES: [&CStr; 27] = [
@@ -183,9 +181,7 @@ unsafe fn finish(buffer: *mut u8, length: usize, result_size: *mut usize) {
         }
     }
 }
-unsafe extern "C" {
-    fn fprintf(file: *mut c_void, format: *const u8, ...) -> i32;
-}
+use crate::ffi::libc_ext::fprintf;
 /// # Safety
 /// Link, prefix, stream and node-name host table are live and initialized.
 #[allow(dead_code)]

@@ -19,9 +19,7 @@ pub struct TextState {
     pub line: i32,
     pub entered: bool,
 }
-unsafe extern "C" {
-    fn snprintf(buf: *mut u8, size: usize, format: *const u8, ...) -> i32;
-}
+use crate::ffi::libc_ext::snprintf;
 unsafe fn white(p: *mut u8) -> *mut u8 {
     unsafe { crate::text::reovim_text_skipwhite(p) }
 }
