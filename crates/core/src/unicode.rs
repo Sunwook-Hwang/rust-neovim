@@ -89,7 +89,6 @@ const CLASSES: &[(u32, u32, i32)] = &[
     (0x2f800, 0x2fa1f, 0x4e00),
 ];
 
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_utf_printable(c: i32) -> bool {
     printable(c)
 }
@@ -105,7 +104,6 @@ fn printable(c: i32) -> bool {
 
 /// # Safety
 /// chartab has 256 readable bytes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_isprint(c: i32, chartab: *const u8) -> bool {
     // SAFETY: the caller supplies the readable tables required by the helper.
     unsafe { isprint(c, chartab) }
@@ -125,7 +123,6 @@ unsafe fn isprint(c: i32, chartab: *const u8) -> bool {
 
 /// # Safety
 /// table is null or contains count nonoverlapping sorted intervals; nonnull count > 0.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cw_value(c: i32, table: *const CellInterval, count: usize) -> i32 {
     // SAFETY: the caller supplies the readable tables required by the helper.
     unsafe { cw_value(c, table, count) }
@@ -188,7 +185,6 @@ pub(crate) unsafe fn cells_info<const SELECTOR: bool>(
 
 /// # Safety
 /// options' pointers are readable; property returns host charwidth/ambiguous/emoji flags.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utf_char2cells(
     c: i32,
     options: *const WidthOptions,
@@ -200,7 +196,6 @@ pub unsafe extern "C" fn reovim_utf_char2cells(
 
 /// # Safety
 /// chartab has four readable u64 keyword bitsets. property obeys the above contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utf_class(c: i32, chartab: *const u64, property: Property) -> i32 {
     // SAFETY: Latin1 values are bounded before chartab access.
     unsafe {
@@ -228,7 +223,6 @@ pub unsafe extern "C" fn reovim_utf_class(c: i32, chartab: *const u64, property:
 /// # Safety
 /// p is readable through its first decoding boundary and any 3-byte selector probe,
 /// exactly as required by C's utf_ambiguous_width. property obeys the host contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utf_ambiguous(p: *const u8, property: Property) -> bool {
     // SAFETY: caller supplies C's readable decoding/selector boundary.
     unsafe {
@@ -253,7 +247,6 @@ pub unsafe extern "C" fn reovim_utf_ambiguous(p: *const u8, property: Property) 
 /// # Safety
 /// buf has room for the encoded length (1..=6 bytes). Signed/legacy inputs
 /// retain C's byte results.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utf_char2bytes(c: i32, buf: *mut u8) -> i32 {
     // SAFETY: caller supplies the encoded character's writable bytes.
     unsafe {
@@ -322,7 +315,6 @@ pub(crate) unsafe fn decoded_cells(
 /// # Safety
 /// p is terminated through the first character and optional selector. o's tables
 /// are readable; property implements the host Unicode property contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_unicode_ptr2cells(
     p: *const u8,
     o: *const WidthOptions,
@@ -341,7 +333,6 @@ pub unsafe extern "C" fn reovim_unicode_ptr2cells(
 /// # Safety
 /// p meets C's utf_ptr2cells_len contract (decoding can exceed size). o's tables
 /// are readable; property obeys the host contract. size <= 0 reads no bytes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_unicode_ptr2cells_len(
     p: *const u8,
     size: i32,
@@ -407,7 +398,6 @@ unsafe fn bounded_cells(
 
 /// # Safety
 /// chartab has four readable keyword bitsets; property obeys Unicode host rules.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_isword(c: i32, chartab: *const u64, property: Property) -> bool {
     // SAFETY: table accesses are restricted to positive Latin1 values.
     unsafe {
@@ -422,7 +412,6 @@ pub unsafe extern "C" fn reovim_isword(c: i32, chartab: *const u64, property: Pr
 /// # Safety
 /// p is terminated through its first decoding boundary; chartab and property
 /// obey reovim_isword's contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_mb_class(
     p: *const u8,
     chartab: *const u64,
@@ -449,7 +438,6 @@ pub unsafe extern "C" fn reovim_mb_class(
 /// p is NUL-terminated and readable through C's optional selector probes. When
 /// bounded, size limits traversal even when larger than i32::MAX.
 /// Options/property/breaks obey the host contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_string_cells(
     p: *const u8,
     size: usize,

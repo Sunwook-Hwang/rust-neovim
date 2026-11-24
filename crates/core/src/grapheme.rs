@@ -89,7 +89,6 @@ pub(crate) unsafe fn cluster_from_length_with<const BOUNDED: bool>(
 /// in `c_int`. `compose` must implement the host's composing predicate, may
 /// read only within the provided terminated string, and must not unwind or
 /// retain the state pointer. Legacy 5/6-byte encodings are intentionally kept.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utfc_ptr2len(p: *const u8, compose: Compose) -> c_int {
     // SAFETY: the caller provides a terminated string and valid callback.
     unsafe { cluster_length::<false>(p, usize::MAX, compose) }
@@ -101,7 +100,6 @@ pub unsafe extern "C" fn reovim_utfc_ptr2len(p: *const u8, compose: Compose) -> 
 /// For positive size, `p` must point to `size` readable bytes or a shorter
 /// NUL-terminated string. The callback must obey the same contract as above.
 /// Each non-ASCII next character is checked for truncation before the callback.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_utfc_ptr2len_len(
     p: *const u8,
     size: c_int,
@@ -122,12 +120,10 @@ fn maycombine(two: i32, arabic: bool) -> bool {
     arabic && matches!(two, 0x0622 | 0x0623 | 0x0625 | 0x0627)
 }
 
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_arabic_maycombine(two: i32, arabic: bool) -> bool {
     maycombine(two, arabic)
 }
 
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_arabic_combine(one: i32, two: i32, arabic: bool) -> bool {
     one == 0x0644 && maycombine(two, arabic)
 }
@@ -146,7 +142,6 @@ pub(crate) unsafe fn composes(
 
 /// # Safety
 /// breaks implements utf8proc with a nullable state pointer and does not retain it.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_iscomposing(
     first: i32,
     second: i32,
@@ -161,7 +156,6 @@ pub unsafe extern "C" fn reovim_iscomposing(
 /// # Safety
 /// first/second are terminated through their first decoding boundary; breaks and
 /// state obey reovim_iscomposing's contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_composinglike(
     first: *const u8,
     second: *const u8,
@@ -218,7 +212,6 @@ pub(crate) unsafe fn decoded_cluster<const BOUNDED: bool>(
 /// # Safety
 /// For bounded traversal, p has size readable bytes or an earlier NUL; unbounded
 /// traversal requires a NUL-terminated cluster. breaks obeys the host rules.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cluster_len(
     p: *const u8,
     size: i32,
