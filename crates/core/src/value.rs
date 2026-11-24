@@ -355,12 +355,12 @@ unsafe fn clone_new(host: &ValueHost, from: *const Value, to: &mut core::mem::Ma
         }
     }
 }
-kernel!(watch_add, reovim_tv_list_watch_add, (host: *const ValueHost, l: *mut List, w: *mut Watch) -> (), {
+kernel_abi!(watch_add, reovim_tv_list_watch_add, (host: *const ValueHost, l: *mut List, w: *mut Watch) -> (), {
     let _ = host;
     // SAFETY: the caller supplies a detached watcher and live list.
     unsafe { (*w).next = (*l).watch; (*l).watch = w; }
 });
-kernel!(watch_remove, reovim_tv_list_watch_remove, (host: *const ValueHost, l: *mut List, target: *mut Watch) -> (), {
+kernel_abi!(watch_remove, reovim_tv_list_watch_remove, (host: *const ValueHost, l: *mut List, target: *mut Watch) -> (), {
     let _ = host;
     // SAFETY: raw links preserve the original loop's removal and not-found behavior.
     unsafe {
@@ -372,7 +372,7 @@ kernel!(watch_remove, reovim_tv_list_watch_remove, (host: *const ValueHost, l: *
         }
     }
 });
-kernel!(watch_fix, reovim_tv_list_watch_fix, (host: *const ValueHost, l: *mut List, item: *const ListItem) -> (), {
+kernel_abi!(watch_fix, reovim_tv_list_watch_fix, (host: *const ValueHost, l: *mut List, item: *const ListItem) -> (), {
     let _ = host;
     // SAFETY: watchers refer to live list items; only matching cursors advance.
     unsafe {
@@ -472,7 +472,7 @@ unsafe fn unlink_list_range(l: *mut List, start: *mut ListItem, end: *mut ListIt
         (*l).idx_item = ptr::null_mut();
     }
 }
-kernel!(list_drop, reovim_tv_list_drop_items, (host: *const ValueHost, l: *mut List, start: *mut ListItem, end: *mut ListItem) -> (), {
+kernel_abi!(list_drop, reovim_tv_list_drop_items, (host: *const ValueHost, l: *mut List, start: *mut ListItem, end: *mut ListItem) -> (), {
     // SAFETY: inclusive contiguous range belongs to l; watcher updates precede unlinking.
     unsafe {
         let mut item = start;
@@ -508,7 +508,7 @@ kernel!(list_remove_items, reovim_tv_list_remove_items, (host: *const ValueHost,
         }
     }
 });
-kernel!(list_move, reovim_tv_list_move_items, (host: *const ValueHost, l: *mut List, start: *mut ListItem, end: *mut ListItem, target: *mut List, count: i32) -> (), {
+kernel_abi!(list_move, reovim_tv_list_move_items, (host: *const ValueHost, l: *mut List, start: *mut ListItem, end: *mut ListItem, target: *mut List, count: i32) -> (), {
     // SAFETY: range ownership transfers after watcher notification, preserving node identities.
     unsafe {
         if (*l).watch.is_null() {
@@ -523,7 +523,7 @@ kernel!(list_move, reovim_tv_list_move_items, (host: *const ValueHost, l: *mut L
         (*target).last = end; (*target).len += count;
     }
 });
-kernel!(list_append, reovim_tv_list_append, (host: *const ValueHost, l: *mut List, item: *mut ListItem) -> (), {
+kernel_abi!(list_append, reovim_tv_list_append, (host: *const ValueHost, l: *mut List, item: *mut ListItem) -> (), {
     let _ = host;
     // SAFETY: detached node becomes the new tail; the cached index remains valid.
     unsafe {
@@ -532,7 +532,7 @@ kernel!(list_append, reovim_tv_list_append, (host: *const ValueHost, l: *mut Lis
         (*l).last = item; (*l).len += 1; (*item).next = ptr::null_mut();
     }
 });
-kernel!(list_insert, reovim_tv_list_insert, (host: *const ValueHost, l: *mut List, ni: *mut ListItem, item: *mut ListItem) -> (), {
+kernel_abi!(list_insert, reovim_tv_list_insert, (host: *const ValueHost, l: *mut List, ni: *mut ListItem, item: *mut ListItem) -> (), {
     // SAFETY: inserts a detached node before item, or appends for NULL.
     unsafe {
         if item.is_null() { list_append(host, l, ni); }
@@ -564,7 +564,7 @@ kernel_abi!(list_find, reovim_tv_list_find, (host: *const ValueHost, l: *mut Lis
         item
     }
 });
-kernel!(list_find_index, reovim_tv_list_find_index, (host: *const ValueHost, l: *mut List, idx: *mut i32) -> *mut ListItem, {
+kernel_abi!(list_find_index, reovim_tv_list_find_index, (host: *const ValueHost, l: *mut List, idx: *mut i32) -> *mut ListItem, {
     // SAFETY: idx is writable; too-negative lower bounds normalize to the first item.
     unsafe {
         let item = list_find(host, l, *idx);
