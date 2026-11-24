@@ -732,66 +732,11 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
     }
 }
 
-/// # Safety
-/// The native va_list context, selected indexes and type pointers are initialized.
-pub unsafe extern "C" fn reovim_format_select(
-    _context: *mut c_void,
-    types: *mut *const u8,
-    index: *mut i32,
-    current: *mut i32,
-    format: *const u8,
-    _host: *const FormatHost,
-) {
-    unsafe {
-        let mut arguments = Arguments {
-            types,
-            index: *index,
-            current: *current,
-            format,
-            values: ptr::null_mut(),
-        };
-        arguments.select();
-        *index = arguments.index;
-        *current = arguments.current;
-    }
-}
-
 #[repr(C)]
 pub struct Builder {
     pub size: usize,
     pub capacity: usize,
     pub items: *mut u8,
-}
-/// # Safety
-/// Builder, format and native va_list context are valid and exclusively mutable.
-pub unsafe extern "C" fn reovim_kv_do_printf(
-    _builder: *mut Builder,
-    _format: *const u8,
-    _context: *mut c_void,
-    _host: *const FormatHost,
-) -> i32 {
-    -1
-}
-/// # Safety
-/// Arena and native argument context obey their ownership and va_list contracts.
-pub unsafe extern "C" fn reovim_arena_printf(
-    arena: *mut crate::allocation::Arena,
-    _format: *const u8,
-    _context: *mut c_void,
-    _host: *const FormatHost,
-) -> crate::decoration::ApiString {
-    unsafe {
-        if !arena.is_null() && (*arena).block.is_null() {
-            crate::allocation::reovim_arena_alloc_block(
-                arena,
-                strings_retired::format_allocation_host(),
-            );
-        }
-        crate::decoration::ApiString {
-            data: ptr::null_mut(),
-            size: 0,
-        }
-    }
 }
 
 pub(crate) unsafe fn kv_push_bytes(builder: *mut Builder, bytes: &[u8]) -> i32 {
@@ -836,7 +781,7 @@ pub(crate) unsafe fn arena_push_bytes(
             arena,
             len + 1,
             false,
-            &raw const crate::foundations::memory_retired::reovim_allocation_host,
+            strings_retired::format_allocation_host(),
         )
         .cast::<u8>();
         if len > 0 {
@@ -857,63 +802,3 @@ pub(crate) unsafe fn arena_push_fmt(
     let text = std::fmt::format(args);
     unsafe { arena_push_bytes(arena, text.as_bytes()) }
 }
-/// # Safety
-/// Buffer has a terminated prefix and obeys the same formatting contracts.
-pub unsafe extern "C" fn reovim_snprintf_add(
-    buffer: *mut u8,
-    capacity: usize,
-    format: *const u8,
-    context: *mut c_void,
-    host: *const FormatHost,
-) -> i32 {
-    unsafe {
-        let length = CStr::from_ptr(buffer.cast()).count_bytes();
-        reovim_vsnprintf_typval(
-            buffer.add(length),
-            capacity.saturating_sub(length),
-            format,
-            context,
-            ptr::null_mut(),
-            host,
-        )
-    }
-}
-/// # Safety
-/// Output has capacity bytes, and the Native va_list context is initialized.
-pub unsafe extern "C" fn reovim_snprintf_safelen(
-    buffer: *mut u8,
-    capacity: usize,
-    format: *const u8,
-    context: *mut c_void,
-    host: *const FormatHost,
-) -> usize {
-    unsafe {
-        if capacity == 0 {
-            return 0;
-        }
-        let printed =
-            reovim_vsnprintf_typval(buffer, capacity, format, context, ptr::null_mut(), host);
-        if printed < 0 {
-            *buffer = 0;
-            0
-        } else {
-            (printed as usize).min(capacity - 1)
-        }
-    }
-}
-
-crate::foundations::layout!(
-    reovim_foundations_format_output_layout,
-    Argument {
-        signed,
-        unsigned,
-        float,
-        pointer
-    },
-    FormatHost {},
-    Builder {
-        size,
-        capacity,
-        items
-    }
-);

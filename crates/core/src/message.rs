@@ -442,7 +442,7 @@ macro_rules! export {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
  /// # Safety
  /// Native message storage and allocator lifetimes obey the original message contract.
- #[unsafe(no_mangle)] pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*host:*const Host)->$ret {unsafe {let $h=&*host;$body}}
+ pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*host:*const Host)->$ret {unsafe {let $h=&*host;$body}}
  };
 }
 export!(reovim_hl_msg_free,(message:Highlighted)->(),h,{free_highlighted(message,h)});
@@ -3237,6 +3237,24 @@ unsafe fn prefix(text: *const u8, wanted: &[u8]) -> bool {
         true
     }
 }
+unsafe fn parse_nonneg_i32(cursor: &mut *mut u8) -> i32 {
+    unsafe {
+        let mut p = *cursor;
+        let mut val: i32 = 0;
+        let mut overflow = false;
+        while (*p).is_ascii_digit() {
+            let d = i32::from(*p - b'0');
+            if let Some(next) = val.checked_mul(10).and_then(|v| v.checked_add(d)) {
+                val = next;
+            } else {
+                overflow = true;
+            }
+            p = p.add(1);
+        }
+        *cursor = p;
+        if overflow { i32::MAX } else { val }
+    }
+}
 unsafe fn policy(h: &Host) -> i32 {
     unsafe {
         let mut flags = 0;
@@ -3250,21 +3268,11 @@ unsafe fn policy(h: &Host) -> i32 {
                 flags |= retired::POLICY_FLAGS[0];
             } else if prefix(text, b"wait:") && (*text.add(5)).is_ascii_digit() {
                 text = text.add(5);
-                wait = crate::value::expression::text::reovim_getdigits_int(
-                    h.text,
-                    &mut text,
-                    false,
-                    i32::MAX,
-                );
+                wait = parse_nonneg_i32(&mut text);
                 flags |= retired::POLICY_FLAGS[1];
             } else if prefix(text, b"history:") && (*text.add(8)).is_ascii_digit() {
                 text = text.add(8);
-                history = crate::value::expression::text::reovim_getdigits_int(
-                    h.text,
-                    &mut text,
-                    false,
-                    i32::MAX,
-                );
+                history = parse_nonneg_i32(&mut text);
                 flags |= retired::POLICY_FLAGS[2];
             } else if prefix(text, b"progress:") {
                 text = text.add(9);
@@ -4662,5 +4670,480 @@ mod tests {
         let n = format_into_stack_buf(&mut small, format_args!("0123456789"));
         assert_eq!(n, 7);
         assert_eq!(&small, b"0123456\0");
+    }
+
+    unsafe extern "C" fn test_malloc(size: usize) -> *mut c_void {
+        unsafe { crate::ffi::libc_ext::malloc(size.max(1)) }
+    }
+
+    unsafe extern "C" fn test_calloc(count: usize, size: usize) -> *mut c_void {
+        unsafe { crate::ffi::libc_ext::calloc(count.max(1), size.max(1)) }
+    }
+
+    unsafe extern "C" fn test_realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
+        unsafe { crate::ffi::libc_ext::realloc(ptr, size.max(1)) }
+    }
+
+    unsafe extern "C" fn test_free(ptr: *mut c_void) {
+        unsafe { crate::ffi::libc_ext::free(ptr) }
+    }
+
+    unsafe extern "C" fn test_breaks(_a: i32, _b: i32, _state: *mut i32) -> bool {
+        true
+    }
+
+    unsafe extern "C" fn test_boundclass(_c: i32) -> i32 {
+        4
+    }
+
+    unsafe extern "C" fn test_release_scrollback(_all: bool) {}
+    unsafe extern "C" fn test_release_memfiles() -> bool {
+        false
+    }
+    unsafe extern "C" fn test_exit(_msg: *const u8) {}
+    unsafe extern "C" fn test_report(_size: usize) {}
+    unsafe extern "C-unwind" fn test_check_timestamps(_focus: i32) -> i32 {
+        0
+    }
+    unsafe extern "C" fn test_ui_options(
+        _name: crate::decoration::ApiString,
+        _value: crate::decoration::ApiObject,
+    ) {
+    }
+    unsafe extern "C" fn test_compose(_a: *const u8, _b: *const u8, _out: *mut i32) -> bool {
+        false
+    }
+    unsafe extern "C" fn test_iscomposing(_c: i32) -> bool {
+        false
+    }
+
+    unsafe fn test_alloc_host() -> AllocationHost {
+        let mut uninit = core::mem::MaybeUninit::<AllocationHost>::zeroed();
+        let p = uninit.as_mut_ptr();
+        unsafe {
+            (*p).malloc = test_malloc;
+            (*p).calloc = test_calloc;
+            (*p).realloc = test_realloc;
+            (*p).free = test_free;
+            (*p).release_scrollback = test_release_scrollback;
+            (*p).release_memfiles = test_release_memfiles;
+            (*p).exit = test_exit;
+            (*p).report = test_report;
+            uninit.assume_init()
+        }
+    }
+
+    unsafe fn test_host() -> Host {
+        let mut uninit = core::mem::MaybeUninit::<Host>::zeroed();
+        let p = uninit.as_mut_ptr();
+        unsafe {
+            (*p).breaks = test_breaks;
+            (*p).check_timestamps = test_check_timestamps;
+            uninit.assume_init()
+        }
+    }
+
+    unsafe fn test_ui_host(extensions: *mut bool) -> crate::ui::UiHost {
+        let mut uninit = core::mem::MaybeUninit::<crate::ui::UiHost>::zeroed();
+        let p = uninit.as_mut_ptr();
+        unsafe {
+            (*p).extensions = extensions;
+            (*p).options = test_ui_options;
+            uninit.assume_init()
+        }
+    }
+
+    unsafe fn test_mbyte_host() -> crate::value::mbyte::MbyteHost {
+        let mut uninit = core::mem::MaybeUninit::<crate::value::mbyte::MbyteHost>::zeroed();
+        let p = uninit.as_mut_ptr();
+        unsafe {
+            (*p).compose = test_compose;
+            (*p).boundclass = test_boundclass;
+            (*p).iscomposing = test_iscomposing;
+            uninit.assume_init()
+        }
+    }
+
+    #[test]
+    fn test_message_history_add_cap_temp_and_silent() {
+        unsafe {
+            let alloc = test_alloc_host();
+            let mut first: *mut History = ptr::null_mut();
+            let mut last: *mut History = ptr::null_mut();
+            let mut temp: *mut History = ptr::null_mut();
+            let mut length: i32 = 0;
+            let mut maximum: i32 = 3;
+            let mut clear_temp = true;
+            let mut history_off = false;
+            let mut silent: i32 = 0;
+            let mut kind: *const u8 = c"test".as_ptr().cast();
+            let mut append = false;
+            let mut history_added = false;
+
+            let mut host = test_host();
+            host.allocation = &raw const alloc;
+            host.first = &raw mut first;
+            host.last = &raw mut last;
+            host.temporary = &raw mut temp;
+            host.length = &raw mut length;
+            host.maximum = &raw mut maximum;
+            host.clear_temporary = &raw mut clear_temp;
+            host.history_off = &raw mut history_off;
+            host.silent = &raw mut silent;
+            host.kind = &raw mut kind;
+            host.append = &raw mut append;
+            host.history_added = &raw mut history_added;
+
+            // Empty and newline-only entries are ignored; leading/trailing '\n' stripped.
+            for text in [
+                c"",
+                c"\n",
+                c"\n\nalpha\n\n",
+                c"한글🙂",
+                c"line\nother",
+                c"last",
+            ] {
+                add_history(text.as_ptr().cast(), -1, 1, &host);
+            }
+            // Maximum is 3: "alpha" was evicted, leaving 3 entries.
+            assert_eq!(length, 3);
+            let mut collected = Vec::new();
+            let mut cur = first;
+            while !cur.is_null() {
+                if !(*cur).next.is_null() {
+                    assert_eq!((*(*cur).next).previous, cur);
+                }
+                let item = &*(*cur).message.items;
+                let s = core::slice::from_raw_parts(item.text.data, item.text.size);
+                collected.push(core::str::from_utf8(s).unwrap().to_string());
+                cur = (*cur).next;
+            }
+            assert_eq!(collected, vec!["한글🙂", "line\nother", "last"]);
+
+            // Silent and history_off suppress recording.
+            *host.silent = 1;
+            add_history(c"suppressed".as_ptr().cast(), -1, 0, &host);
+            assert_eq!(length, 3);
+            *host.silent = 0;
+            *host.history_off = true;
+            add_history(c"off".as_ptr().cast(), -1, 0, &host);
+            assert_eq!(length, 3);
+            *host.history_off = false;
+
+            // Temporary entries are cleared by clear_temporary while permanent remain.
+            let data = crate::allocation::reovim_xmemdupz(
+                c"temporary".as_ptr().cast(),
+                9,
+                &raw const alloc,
+            )
+            .cast();
+            let items =
+                (alloc.realloc)(ptr::null_mut(), core::mem::size_of::<Chunk>()).cast::<Chunk>();
+            items.write(Chunk {
+                text: ApiString { data, size: 9 },
+                highlight: 2,
+            });
+            add_highlighted(
+                Highlighted {
+                    size: 1,
+                    capacity: 1,
+                    items,
+                },
+                true,
+                &host,
+            );
+            assert_eq!(length, 3);
+            clear_temporary(&host);
+            assert_eq!(length, 3);
+            clear_history(0, &host);
+            assert_eq!(length, 0);
+            assert!(first.is_null());
+            assert!(last.is_null());
+        }
+    }
+
+    #[test]
+    fn test_message_scrollback_store_cmdline_and_clear() {
+        unsafe {
+            let alloc = test_alloc_host();
+            let mut scroll_last: *mut Scroll = ptr::null_mut();
+            let mut scroll_clear: i32 = 0;
+            let mut host = test_host();
+            host.allocation = &raw const alloc;
+            host.scroll_last = &raw mut scroll_last;
+            host.scroll_clear = &raw mut scroll_clear;
+
+            let text = b"first\n\xed\x95\x9c\xea\xb8\x80\xf0\x9f\x99\x82\nlast";
+            let mut start = text.as_ptr();
+            let mut col = 7;
+            store_scroll(
+                &raw mut start,
+                text.as_ptr().add(6),
+                2,
+                &raw mut col,
+                1,
+                &host,
+            );
+            assert_eq!(col, 0);
+            col = 3;
+            store_scroll(
+                &raw mut start,
+                text.as_ptr().add(text.len()),
+                4,
+                &raw mut col,
+                0,
+                &host,
+            );
+            assert!(!scroll_last.is_null());
+            assert_eq!((*scroll_last).eol, 0);
+            assert_eq!((*scroll_last).highlight, 4);
+
+            // start_scroll marks previous line complete and sets scroll_clear = 2.
+            start_scroll(&host);
+            assert_eq!(scroll_clear, 2);
+            assert_eq!((*scroll_last).eol, 1);
+
+            // Unfinished cmdline chunk gets discarded on restart_scroll.
+            let draft = b"draft";
+            let mut dstart = draft.as_ptr();
+            col = 1;
+            store_scroll(
+                &raw mut dstart,
+                draft.as_ptr().add(draft.len()),
+                5,
+                &raw mut col,
+                0,
+                &host,
+            );
+            restart_scroll(&host);
+            assert_eq!((*scroll_last).highlight, 4);
+
+            // scroll_clear == 3 (sb_text_end_cmdline) strips leading '\n' on next store.
+            scroll_clear = 3;
+            let next = b"\nnew";
+            let mut nstart = next.as_ptr();
+            col = 8;
+            store_scroll(
+                &raw mut nstart,
+                next.as_ptr().add(next.len()),
+                3,
+                &raw mut col,
+                1,
+                &host,
+            );
+            assert_eq!(scroll_clear, 0);
+            let stored = core::ffi::CStr::from_ptr(ptr::addr_of!((*scroll_last).text).cast());
+            assert_eq!(stored.to_bytes(), b"new");
+
+            clear_scroll(true, &host);
+            assert!(scroll_last.is_null());
+        }
+    }
+
+    #[test]
+    fn test_message_policy_messagesopt_changed() {
+        unsafe {
+            let alloc = test_alloc_host();
+            let mut first: *mut History = ptr::null_mut();
+            let mut last: *mut History = ptr::null_mut();
+            let mut temp: *mut History = ptr::null_mut();
+            let mut length: i32 = 0;
+            let mut maximum: i32 = 41;
+            let mut flags: i32 = 19;
+            let mut wait: i32 = 67;
+            let mut target: i32 = 5;
+            let mut opt_ptr: *mut u8 = ptr::null_mut();
+
+            let mut host = test_host();
+            host.allocation = &raw const alloc;
+            host.first = &raw mut first;
+            host.last = &raw mut last;
+            host.temporary = &raw mut temp;
+            host.length = &raw mut length;
+            host.maximum = &raw mut maximum;
+            host.message_flags = &raw mut flags;
+            host.message_wait = &raw mut wait;
+            host.progress_target = &raw mut target;
+            host.messages_option = &raw const opt_ptr;
+
+            // Invalid options from tests/message_contract.py must return 0 and preserve state.
+            for invalid in [
+                c"",
+                c"hit-enter",
+                c"history:0",
+                c"history:500",
+                c"wait:100",
+                c"progress:c",
+                c"unknown",
+                c"history:-1",
+                c"history:99999999999999999999999999999",
+                c"wait:",
+                c"progress:x",
+                c"history:1,",
+            ] {
+                maximum = 41;
+                flags = 19;
+                wait = 67;
+                target = 5;
+                ptr::write(&raw mut opt_ptr, invalid.as_ptr().cast_mut().cast());
+                assert_eq!(policy(&host), 0, "expected invalid: {invalid:?}");
+                assert_eq!((maximum, flags, wait, target), (41, 19, 67, 5));
+            }
+
+            // Empty comma-separated segments are skipped by Neovim's parser.
+            ptr::write(
+                &raw mut opt_ptr,
+                c"history:1,,hit-enter".as_ptr().cast_mut().cast(),
+            );
+            assert_eq!(policy(&host), 1);
+            assert_eq!(maximum, 1);
+            assert_eq!(flags, retired::POLICY_FLAGS[0] | retired::POLICY_FLAGS[2]);
+
+            // Valid options update all policy fields.
+            ptr::write(
+                &raw mut opt_ptr,
+                c"hit-enter,history:3,progress:c".as_ptr().cast_mut().cast(),
+            );
+            assert_eq!(policy(&host), 1);
+            assert_eq!(maximum, 3);
+            assert_eq!(wait, 0);
+            assert_eq!(target, 1);
+            assert_eq!(
+                flags,
+                retired::POLICY_FLAGS[0] | retired::POLICY_FLAGS[2] | retired::POLICY_FLAGS[3]
+            );
+
+            ptr::write(
+                &raw mut opt_ptr,
+                c"wait:100,history:50".as_ptr().cast_mut().cast(),
+            );
+            assert_eq!(policy(&host), 1);
+            assert_eq!(maximum, 50);
+            assert_eq!(wait, 100);
+            assert_eq!(target, 0);
+            assert_eq!(flags, retired::POLICY_FLAGS[1] | retired::POLICY_FLAGS[2]);
+        }
+    }
+
+    #[test]
+    fn test_message_dialog_alloc_hotkeys_and_text() {
+        unsafe {
+            let alloc = test_alloc_host();
+            let mut ui_exts = [false; 8];
+            let ui_host = test_ui_host(ui_exts.as_mut_ptr());
+            let mut confirm_text: *mut u8 = ptr::null_mut();
+            let mut confirm_buttons: *mut u8 = ptr::null_mut();
+
+            let mut host = test_host();
+            host.allocation = &raw const alloc;
+            host.ui = &raw const ui_host;
+            host.confirm_text = &raw mut confirm_text;
+            host.confirm_buttons = &raw mut confirm_buttons;
+
+            let cases: [(&core::ffi::CStr, &[bool]); 6] = [
+                (c"Yes\nNo", &[false, false]),
+                (c"&Yes\n&No", &[true, true]),
+                (c"예\n아니오", &[false, false]),
+                (c"&예\n&아니오", &[true, true]),
+                (c"A&&B\nCancel", &[true, false]),
+                (c"A\nB\nC\nD", &[false, false, false, false]),
+            ];
+            for (buttons, expected_flags) in cases {
+                let mut has_hotkey = [false; 30];
+                let hotkeys_buf = dialog_alloc(
+                    c"message".as_ptr().cast(),
+                    buttons.as_ptr().cast(),
+                    has_hotkey.as_mut_ptr(),
+                    &host,
+                );
+                assert!(!hotkeys_buf.is_null());
+                assert!(!confirm_buttons.is_null());
+                let text_out = core::ffi::CStr::from_ptr(confirm_text.cast())
+                    .to_str()
+                    .unwrap();
+                assert_eq!(text_out, "\nmessage\n");
+                assert_eq!(&has_hotkey[..expected_flags.len()], expected_flags);
+
+                (alloc.free)(hotkeys_buf.cast());
+                (alloc.free)(confirm_text.cast());
+                (alloc.free)(confirm_buttons.cast());
+                confirm_text = ptr::null_mut();
+                confirm_buttons = ptr::null_mut();
+            }
+
+            // With ext_messages enabled (ui.extensions[4] == true), no surrounding newlines.
+            *(*host.ui).extensions.add(4) = true;
+            let mut has_hotkey = [false; 30];
+            let hotkeys_buf = dialog_alloc(
+                c"한글🙂\nother".as_ptr().cast(),
+                c"&Yes\n&No".as_ptr().cast(),
+                has_hotkey.as_mut_ptr(),
+                &host,
+            );
+            let text_out = core::ffi::CStr::from_ptr(confirm_text.cast())
+                .to_str()
+                .unwrap();
+            assert_eq!(text_out, "한글🙂\nother");
+            (alloc.free)(hotkeys_buf.cast());
+            (alloc.free)(confirm_text.cast());
+            (alloc.free)(confirm_buttons.cast());
+        }
+    }
+
+    #[test]
+    fn test_message_trunc_string_ascii_multibyte_and_alias() {
+        unsafe {
+            let mut chartab = [1u8; 256];
+            chartab[b'\t' as usize] = 2;
+            let mut text_host: crate::value::expression::text::TextHost = core::mem::zeroed();
+            text_host.chartab = chartab.as_mut_ptr();
+            let mbyte_host = test_mbyte_host();
+            let arabic: i32 = 0;
+            let bidi: i32 = 0;
+            let display_flags: u32 = 0;
+
+            let mut host = test_host();
+            host.text = &raw const text_host;
+            host.mbyte = &raw const mbyte_host;
+            host.breaks = test_breaks;
+            host.arabic = &raw const arabic;
+            host.bidi = &raw const bidi;
+            host.display_flags = &raw const display_flags;
+
+            // Empty string
+            let mut out = [0x5Au8; 64];
+            truncate(c"".as_ptr().cast(), out.as_mut_ptr(), 10, 64, &host);
+            assert_eq!(out[0], 0);
+
+            // Short string fits without ellipsis
+            truncate(c"abcdef".as_ptr().cast(), out.as_mut_ptr(), 20, 64, &host);
+            assert_eq!(
+                core::ffi::CStr::from_ptr(out.as_ptr().cast()).to_bytes(),
+                b"abcdef"
+            );
+
+            // Long ASCII truncated with middle "..."
+            let long = c"012345678901234567890123456789";
+            truncate(long.as_ptr().cast(), out.as_mut_ptr(), 11, 64, &host);
+            assert_eq!(
+                core::ffi::CStr::from_ptr(out.as_ptr().cast()).to_bytes(),
+                b"0123...6789"
+            );
+
+            // In-place aliasing (text == output) matches out-of-place result
+            let mut aliased = [0u8; 64];
+            aliased[..long.to_bytes_with_nul().len()].copy_from_slice(long.to_bytes_with_nul());
+            let ptr_in = aliased.as_ptr();
+            truncate(ptr_in, aliased.as_mut_ptr(), 11, 64, &host);
+            assert_eq!(
+                core::ffi::CStr::from_ptr(aliased.as_ptr().cast()).to_bytes(),
+                b"0123...6789"
+            );
+
+            // Small capacity never overflows and always NUL-terminates
+            let mut tiny = [0x5Au8; 4];
+            truncate(long.as_ptr().cast(), tiny.as_mut_ptr(), 11, 4, &host);
+            assert_eq!(tiny[3], 0);
+        }
     }
 }
