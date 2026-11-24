@@ -152,7 +152,8 @@ unsafe fn ft_buffer(
         }
         let w = windows();
         let a = api();
-        let buffers = &raw const reovim_storage_buffer_host;
+        let buffers = (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host)
+            .cast::<buffer::Host>();
         let b = window::reovim_buflist_new(
             ptr::null_mut(),
             ptr::null_mut(),
@@ -226,7 +227,12 @@ unsafe fn wipe(b: *mut c_void) {
         let a = api();
         (w.block)(true);
         let mut reference = mem::zeroed::<buffer::Reference>();
-        buffer::reovim_buffer_reference(&mut reference, b, &raw const reovim_storage_buffer_host);
+        buffer::reovim_buffer_reference(
+            &mut reference,
+            b,
+            (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host)
+                .cast::<buffer::Host>(),
+        );
         window::reovim_close_windows(b, false, a.windows);
         if window::reovim_bufref_valid((&mut reference as *mut buffer::Reference).cast(), a.windows)
             && b != *w.current_buf
@@ -374,9 +380,6 @@ unsafe fn info(name: String, o: *const Options, a: *mut Arena, e: *mut Error) ->
     }
 }
 // `api/options.c` is not compiled under REOVIM_RUST_CORE: its API entry points live here.
-unsafe extern "C" {
-    static reovim_storage_buffer_host: buffer::Host;
-}
 use crate::autocmd::retired::do_filetype_autocmd;
 /// Stack scratch with the size and alignment of C `aco_save_T`.
 #[repr(C, align(8))]

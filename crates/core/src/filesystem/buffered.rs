@@ -8,8 +8,6 @@ use super::descriptors::{
 use super::operations::reovim_os_fsync;
 use super::reovim_fs_modes;
 use crate::allocation::{reovim_alloc_block, reovim_free_block};
-use crate::command::write_commands::WriteHost;
-use crate::storage::memfile::Host as MemfileHost;
 use core::ptr;
 
 const READ: i32 = 1;
@@ -59,10 +57,6 @@ pub struct Descriptor {
 }
 
 unsafe extern "C" {
-    static reovim_write_host: WriteHost;
-    static reovim_memfile_host: MemfileHost;
-    static mut stdin_fd: i32;
-    static mut g_stats: [i64; 2];
     #[cfg(any(
         target_os = "macos",
         target_os = "ios",
@@ -128,7 +122,7 @@ unsafe extern "C" fn reovim_file_open(
 ) -> i32 {
     unsafe {
         let io = &reovim_fs_io;
-        let mf = &reovim_memfile_host;
+        let mf = &crate::storage::memfile::reovim_memfile_host;
         let o_excl = mf.flags[1];
         let o_nofollow = mf.flags[4];
         let has_nofollow = o_nofollow != 0;
@@ -151,7 +145,8 @@ unsafe extern "C" fn reovim_file_open(
         debug_assert!(flags & READ == 0 || flags & WRITING == 0);
         if flags & MKDIR != 0 {
             debug_assert!(flags & CREATE_ONLY == 0 || !has_nofollow);
-            let status = (reovim_write_host.mkdir)(path.cast_mut(), 0o755);
+            let status =
+                (crate::command::ex_cmds_retired::reovim_write_host.mkdir)(path.cast_mut(), 0o755);
             if status < 0 {
                 return status;
             }
@@ -256,7 +251,10 @@ unsafe extern "C" fn reovim_file_fsync(file: &mut Descriptor, errno: *mut i32) -
         if flush != 0 {
             return flush;
         }
-        let status = reovim_os_fsync(file.fd, (&raw mut g_stats).cast::<i64>());
+        let status = reovim_os_fsync(
+            file.fd,
+            (&raw mut crate::startup::globals_retired::g_stats).cast::<i64>(),
+        );
         if status == reovim_fs_modes.invalid || status == UV_EROFS || status == UV_ENOTSUP {
             0
         } else {
@@ -523,7 +521,14 @@ pub unsafe extern "C" fn entry_file_open_fd(ret_fp: *mut Descriptor, fd: i32, fl
 /// Retains Neovim's `file_open_stdin` C entry point contract.
 #[unsafe(export_name = "file_open_stdin")]
 pub unsafe extern "C" fn entry_file_open_stdin(fp: *mut Descriptor) -> i32 {
-    unsafe { reovim_file_open_stdin(fp, stdin_fd, STDIN_FILENO, errno_ptr()) }
+    unsafe {
+        reovim_file_open_stdin(
+            fp,
+            *(&raw const crate::startup::globals_retired::stdin_fd).cast::<i32>(),
+            STDIN_FILENO,
+            errno_ptr(),
+        )
+    }
 }
 
 /// # Safety

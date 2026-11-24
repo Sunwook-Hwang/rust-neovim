@@ -1,7 +1,7 @@
 //! Initialize or reuse a downward/upward search and encode recursive depth limits.
 use super::{
     ApiString, Context, FullName_save, PATHSEPSTR, STATE_HOST, fs_full_name, fs_init_error,
-    isalpha, p_cpo, state::*, strtol,
+    isalpha, state::*, strtol,
 };
 use crate::allocation::{reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xrealloc};
 use crate::api::helpers::reovim_api_cstr_as_string;
@@ -146,7 +146,12 @@ unsafe fn prepare(
         }
         if *path == b'.'
             && (*path.add(1) == 0 || separator((*path.add(1)).into(), flags, false))
-            && ((*ctx).tag == 0 || reovim_text_strchr(p_cpo, i32::from(b'd')).is_null())
+            && ((*ctx).tag == 0
+                || reovim_text_strchr(
+                    *(&raw const crate::startup::globals_retired::p_cpo).cast::<*mut u8>(),
+                    i32::from(b'd'),
+                )
+                .is_null())
             && !related.is_null()
         {
             let n = reovim_path_tail(related, flags, isalpha).offset_from(related) as usize;

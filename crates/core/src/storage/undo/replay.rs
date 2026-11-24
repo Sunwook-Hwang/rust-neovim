@@ -70,9 +70,11 @@ pub unsafe fn undo_command(mut count: i32, redo: bool) {
             reovim_undo_sync(true, u);
             count = 1;
         }
-        let vi = CStr::from_ptr(retired::p_cpo.cast())
-            .to_bytes()
-            .contains(&b'u');
+        let vi = CStr::from_ptr(
+            (*(&raw const crate::startup::globals_retired::p_cpo).cast::<*mut u8>()).cast(),
+        )
+        .to_bytes()
+        .contains(&b'u');
         if redo {
             if !vi {
                 *flag = false;

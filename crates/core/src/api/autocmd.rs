@@ -699,7 +699,11 @@ unsafe fn execute(ev: Object, o: *mut ExecOptions, a: *mut Arena, e: *mut Error)
             }
         }
         if did && modeline {
-            crate::value::window::reovim_do_modelines(0, (&raw const reovim_window_host));
+            crate::value::window::reovim_do_modelines(
+                0,
+                (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+                    .cast::<crate::value::window::WindowHost>(),
+            );
         }
     }
 }
@@ -978,7 +982,6 @@ unsafe fn get(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Array {
 static mut NEXT_AUTOCMD_ID: i64 = 1;
 unsafe extern "C" {
     static reovim_expression_host: ExpressionHost;
-    static reovim_window_host: crate::value::window::WindowHost;
 }
 use crate::autocmd::retired::{
     apply_autocmds_group, au_get_autocmds_for_event, aucmd_del_for_event_and_group,

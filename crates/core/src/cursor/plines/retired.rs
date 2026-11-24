@@ -4,18 +4,13 @@
 //! `tests/display_retired_plines_move_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::*;
+use crate::startup::globals_retired;
 
 // Declarations mirror the C prototypes; other modules spell some of the same symbols
 // with other pointee types or a different unwind marker.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_cursor_host: u8;
-    static reovim_window_host: u8;
-    static reovim_decoration_host: u8;
-    static reovim_text_host: u8;
-    static breakat_flags: [bool; 256];
     fn get_showbreak_value(window: *mut c_void) -> *mut u8;
-    fn virtual_active(window: *mut c_void) -> bool;
 }
 use crate::diff::retired::{diff_check_fill, diffopt_filler};
 use crate::value::expression::text::retired::entry_vim_isprintc as vim_isprintc;
@@ -57,20 +52,20 @@ pub static reovim_plines_native_callbacks: [Callback; 1] =
 unsafe impl Sync for Host {}
 #[unsafe(no_mangle)]
 pub static reovim_plines_host: Host = Host {
-    cursor: (&raw const reovim_cursor_host).cast(),
-    windows: (&raw const reovim_window_host).cast(),
-    decorations: (&raw const reovim_decoration_host).cast(),
-    text: (&raw const reovim_text_host).cast(),
+    cursor: (&raw const crate::cursor::retired::reovim_cursor_host).cast(),
+    windows: (&raw const crate::value::window::reovim_window_host).cast(),
+    decorations: (&raw const crate::decoration_retired::reovim_decoration_host).cast(),
+    text: (&raw const crate::value::expression::text::retired::reovim_text_host).cast(),
     width_options: reovim_width_options,
     property: reovim_unicode_property,
     showbreak: get_showbreak_value,
     breakindent: get_breakindent_win,
-    virtual_active,
+    virtual_active: crate::foundations::state_retired::entry_virtual_active,
     printable: vim_isprintc,
     diff_filler: diffopt_filler,
     diff_fill: diff_check_fill,
     fold: reovim_plines_native_fold,
-    breakat: (&raw const breakat_flags).cast(),
+    breakat: (&raw const globals_retired::breakat_flags).cast(),
     win_list: W_P_LIST,
     win_tab1: W_P_LCS_TAB1,
     win_eol: W_P_LCS_EOL,

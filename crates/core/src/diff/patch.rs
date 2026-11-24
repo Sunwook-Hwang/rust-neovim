@@ -27,19 +27,13 @@ use core::{
     ptr,
 };
 
-unsafe extern "C" {
-    static p_pex: *const u8;
-    static reovim_var_runtime_host: vars::VarRuntimeHost;
-    static reovim_write_host: write_commands::WriteHost;
-    static reovim_autocmd_group_host: groups::GroupHost;
-}
 #[cfg(unix)]
 unsafe extern "C" {
     fn shorten_fnames(force: i32);
 }
 
 pub(crate) unsafe fn var_runtime_host() -> *const vars::VarRuntimeHost {
-    &raw const reovim_var_runtime_host
+    &raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host
 }
 
 struct TempFile(*mut u8);
@@ -93,11 +87,16 @@ unsafe fn apply(e: *mut Exarg, orig: *const u8, new: *mut u8) {
             reovim_vim_strsave_shellescape(&raw const reovim_text_host, patch, true, true);
         #[cfg(unix)]
         let directory = enter_tempdir();
-        if *p_pex != 0 {
+        if **(&raw const crate::startup::globals_retired::p_pex).cast::<*const u8>() != 0 {
             // The argument may have changed during directory handling.
             #[cfg(unix)]
             let patch = if full.is_null() { (*e).arg } else { full };
-            vars::reovim_vars_patch(orig, patch, new, &raw const reovim_var_runtime_host);
+            vars::reovim_vars_patch(
+                orig,
+                patch,
+                new,
+                &raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host,
+            );
         } else {
             let mut command = [
                 b"patch -o ".as_slice(),
@@ -167,10 +166,13 @@ pub(super) unsafe fn reovim_ex_diffpatch(e: *mut Exarg) {
             && let Some(mut name) = name
         {
             (*e).arg = name.as_mut_ptr();
-            write_commands::reovim_ex_file(e, &raw const reovim_write_host);
+            write_commands::reovim_ex_file(
+                e,
+                &raw const crate::command::ex_cmds_retired::reovim_write_host,
+            );
             if groups::reovim_autocmd_group_exists(
                 c"filetypedetect".as_ptr().cast(),
-                &raw const reovim_autocmd_group_host,
+                &raw const crate::autocmd::retired::reovim_autocmd_group_host,
             ) {
                 services::reovim_do_cmdline_cmd(
                     c":doau filetypedetect BufRead".as_ptr().cast(),

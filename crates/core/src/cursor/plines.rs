@@ -27,9 +27,6 @@ pub struct Host {
     pub buf_vartabs: usize,
 }
 const FILTER: [u32; crate::marktree::META_COUNT] = [u32::MAX, 0, 0, 0, 0];
-unsafe extern "C" {
-    static reovim_fold_query_host: crate::fold::QueryHost;
-}
 // The production `fold` callback is a C relay (`hasFoldingWin`) to this Rust owner.
 // Line heights are computed for every window line, so they call it directly.
 unsafe fn has_fold(w: *mut c_void, n: i32, first: *mut i32, last: *mut i32, cache: bool) -> bool {
@@ -41,7 +38,7 @@ unsafe fn has_fold(w: *mut c_void, n: i32, first: *mut i32, last: *mut i32, cach
             last,
             cache,
             ptr::null_mut(),
-            &raw const reovim_fold_query_host,
+            &raw const crate::fold::retired::reovim_fold_query_host,
         )
     }
 }

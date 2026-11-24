@@ -3,8 +3,8 @@ use super::expand::reovim_path_expand_in;
 #[cfg(unix)]
 use super::retired::os_expand_wildcards;
 use super::retired::{
-    entry_path_fnamencmp, expand_env_save_opt, got_int, path_buffer_file, path_local_option,
-    reovim_allocation_host, reovim_array_host, reovim_option_host,
+    entry_path_fnamencmp, expand_env_save_opt, path_buffer_file, path_local_option,
+    reovim_allocation_host, reovim_array_host,
 };
 use super::tree::reovim_path_expand;
 use super::unique::reovim_path_uniquefy;
@@ -26,10 +26,10 @@ const K_OPT_CDPATH: i32 = 33;
 #[inline]
 unsafe fn option_str(opt_idx: i32) -> *mut u8 {
     unsafe {
-        let opt = (reovim_option_host.option)(opt_idx);
+        let opt = ((*crate::host_tables::option()).option)(opt_idx);
         let varp = *(opt
             .cast::<u8>()
-            .add(reovim_option_host.option_var)
+            .add((*crate::host_tables::option()).option_var)
             .cast::<*const *mut u8>());
         *varp
     }
@@ -110,7 +110,9 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_generate(
         let mut ga = ga.assume_init();
         let mut expanded_in_path = false;
         for i in 0..count {
-            if (&raw const got_int).read_volatile() {
+            if ((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
+                .read_volatile()
+            {
                 break;
             }
             let slot = patterns.add(i as usize);

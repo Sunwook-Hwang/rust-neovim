@@ -9,7 +9,7 @@ use crate::{
     allocation::{self, Arena},
     completion::{
         attributes, metadata,
-        registry::{self, Command, RegistryHost},
+        registry::{self, Command},
         user,
     },
     decoration::{
@@ -1546,14 +1546,15 @@ unsafe fn execute(
 // `api/command.c` is not compiled under REOVIM_RUST_CORE: its Host table and API entry
 // points live here.
 unsafe extern "C" {
-    static reovim_registry_host: RegistryHost;
-    static reovim_command_parser_host: parser::ParserHost;
-    static reovim_modifier_host: crate::completion::modifiers::ModifierHost;
-    static reovim_ex_exception_host: crate::ex_eval::ExceptionHost;
-    fn KeyDict_cmd_magic_get_field(name: *const u8, len: usize) -> *mut helpers::Key;
-    fn KeyDict_cmd_mods_get_field(name: *const u8, len: usize) -> *mut helpers::Key;
-    fn KeyDict_cmd_mods_filter_get_field(name: *const u8, len: usize) -> *mut helpers::Key;
+    fn KeyDict_cmd_magic_get_field(key: *const u8, len: usize) -> *mut helpers::Key;
+    fn KeyDict_cmd_mods_filter_get_field(key: *const u8, len: usize) -> *mut helpers::Key;
+    fn KeyDict_cmd_mods_get_field(key: *const u8, len: usize) -> *mut helpers::Key;
 }
+use crate::command::ex_docmd_retired::reovim_command_parser_host;
+use crate::completion::user_context::usercmd_retired::{
+    reovim_modifier_host, reovim_registry_host,
+};
+use crate::ex_eval::retired::reovim_ex_exception_host;
 // Same signature as the other crate declarations (`clashing_extern_declarations`).
 unsafe extern "C-unwind" {
     fn apply_autocmds(

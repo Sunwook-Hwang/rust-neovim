@@ -4,7 +4,7 @@
 //! named now live here. Every scalar host field is the value of the original C initializer
 //! and every pointer names the same object or function (checked by
 //! `tests/misc2_retired_help_verify.py`).
-#![allow(non_upper_case_globals, non_snake_case)]
+#![allow(unused_imports, non_upper_case_globals, non_snake_case)]
 use super::{
     HelpHost, reovim_ex_help, reovim_ex_helpclose, reovim_ex_helptags, reovim_help_cleanup,
     reovim_help_find_tags, reovim_help_heuristic, reovim_help_language,
@@ -24,12 +24,20 @@ use core::{
 };
 
 // C functions and globals still needed by `reovim_help_host` or direct retired helpers.
+use crate::command::ex_docmd_retired::reovim_ex_navigation_host;
+use crate::command::ex_docmd_retired::reovim_ex_range_host;
+use crate::command::ex_docmd_retired::reovim_ex_service_host;
+use crate::completion::retired::ExpandInit;
+use crate::completion::retired::ExpandOne;
+pub(crate) use crate::fileio::stdio::vim_fgets;
+pub(crate) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
+pub(crate) use crate::input::os::retired::line_breakcheck;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     pub(crate) fn FreeWild(count: i32, files: *mut *mut u8);
     pub(crate) fn strcmp(a: *const u8, b: *const u8) -> i32;
     pub(crate) fn strcasecmp(a: *const u8, b: *const u8) -> i32;
-    pub(crate) fn os_fopen(path: *const u8, mode: *const u8) -> *mut c_void;
     pub(crate) fn fclose(file: *mut c_void) -> i32;
     pub(crate) fn add_pathsep(path: *mut u8) -> bool;
     pub(super) fn path_full_compare(
@@ -38,12 +46,7 @@ unsafe extern "C" {
         checkname: bool,
         expandenv: bool,
     ) -> i32;
-    pub(crate) fn vim_fgets(buf: *mut u8, size: i32, file: *mut c_void) -> bool;
-    pub(crate) fn line_breakcheck();
     fn set_option_direct(option: i32, value: OptVal, flags: i32, sid: i32);
-    fn ExpandInit(xp: *mut c_void);
-    fn ExpandOne(xp: *mut c_void, text: *mut u8, orig: *mut u8, options: i32, mode: i32)
-    -> *mut u8;
     fn nlua_exec(
         script: ApiString,
         name: *const u8,
@@ -52,23 +55,7 @@ unsafe extern "C" {
         arena: *mut c_void,
         err: *mut ApiError,
     ) -> ApiObject;
-    static reovim_ex_range_host: RangeHost;
-    static reovim_ex_navigation_host: NavigationHost;
-    static reovim_ex_service_host: ServiceHost;
     static reovim_array_host: ArrayHost;
-    static mut IObuff: u8;
-    static mut NameBuff: u8;
-    static p_hlg: *mut u8;
-    static p_rtp: *mut u8;
-    static p_hf: *mut u8;
-    static mut KeyTyped: bool;
-    static mut restart_edit: i32;
-    /// `cmdmod_T`; the table names `cmod_flags`, `cmod_split` and `cmod_tab`.
-    static cmdmod: u8;
-    static p_sb: i32;
-    static Columns: i32;
-    static p_hh: i64;
-    static got_int: bool;
 }
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
@@ -304,22 +291,28 @@ pub static reovim_help_host: HelpHost = HelpHost {
     array: &raw const reovim_array_host,
     offsets: (&raw const reovim_help_offsets).cast(),
     ids: (&raw const reovim_help_ids).cast(),
-    io: &raw mut IObuff,
+    io: (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
     io_size: IOSIZE,
-    name: &raw mut NameBuff,
+    name: (&raw mut crate::startup::globals_retired::NameBuff).cast::<u8>(),
     path_size: MAXPATHL,
-    language: &raw const p_hlg,
-    runtime: &raw const p_rtp,
-    helpfile: &raw const p_hf,
-    key_typed: &raw mut KeyTyped,
-    restart: &raw mut restart_edit,
-    modifier_tab: (&raw const cmdmod).wrapping_byte_add(CMOD_TAB).cast(),
-    modifier_split: (&raw const cmdmod).wrapping_byte_add(CMOD_SPLIT).cast(),
-    modifier_flags: (&raw const cmdmod).wrapping_byte_add(CMOD_FLAGS).cast(),
-    split_below: &raw const p_sb,
-    columns: &raw const Columns,
-    height: &raw const p_hh,
-    interrupted: &raw const got_int,
+    language: (&raw const crate::startup::globals_retired::p_hlg).cast::<*mut u8>(),
+    runtime: (&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>(),
+    helpfile: (&raw const crate::startup::globals_retired::p_hf).cast::<*mut u8>(),
+    key_typed: (&raw mut crate::startup::globals_retired::KeyTyped).cast::<bool>(),
+    restart: (&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>(),
+    modifier_tab: ((&raw const crate::startup::globals_retired::cmdmod).cast::<u8>())
+        .wrapping_byte_add(CMOD_TAB)
+        .cast(),
+    modifier_split: ((&raw const crate::startup::globals_retired::cmdmod).cast::<u8>())
+        .wrapping_byte_add(CMOD_SPLIT)
+        .cast(),
+    modifier_flags: ((&raw const crate::startup::globals_retired::cmdmod).cast::<u8>())
+        .wrapping_byte_add(CMOD_FLAGS)
+        .cast(),
+    split_below: (&raw const crate::startup::globals_retired::p_sb).cast::<i32>(),
+    columns: (&raw const crate::startup::globals_retired::Columns).cast::<i32>(),
+    height: (&raw const crate::startup::globals_retired::p_hh).cast::<i64>(),
+    interrupted: (&raw const crate::startup::globals_retired::got_int).cast::<bool>(),
 };
 
 // C entry points of the retired file; each calls the Rust kernel with the table above.

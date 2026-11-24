@@ -10,24 +10,12 @@ use crate::decoration::{
     SignHighlight, SignTextAttrs, VirtChunk, VirtLine, VirtText,
 };
 use crate::decoration_lifecycle::{self as lifecycle, Host as LifecycleHost};
+use crate::startup::globals_retired;
 use core::{ffi::c_void, mem, ptr};
 
 unsafe extern "C" {
-    static reovim_allocation_host: u8;
     static reovim_array_host: crate::garray::ArrayHost;
-    static reovim_window_host: u8;
-    static reovim_decor_provider_host: u8;
-    static reovim_highlight_group_boundary_host: u8;
     static reovim_grid_host: u8;
-    static reovim_screen_host: u8;
-    static reovim_marktree_host: u8;
-    static reovim_sign_host: u8;
-    static reovim_extmark_host: u8;
-    static hl_mode_str: u8;
-    static virt_text_pos_str: u8;
-    static mut decor_state: DecorState;
-    static mut decor_items: NativeVec<SignHighlight>;
-    static mut namespace_localscope: u8;
 }
 use crate::fold::retired::{entry_hasAnyFolding as hasAnyFolding, entry_hasFolding as hasFolding};
 
@@ -84,7 +72,7 @@ unsafe extern "C" fn any_folding(window: *mut c_void) -> bool {
     unsafe { hasAnyFolding(window) != 0 }
 }
 unsafe extern "C" fn reserve_sign() -> *mut SignHighlight {
-    unsafe { push_slot(&raw mut decor_items) }
+    unsafe { push_slot((&raw mut globals_retired::decor_items).cast()) }
 }
 unsafe extern "C" fn sign_meta(buffer: *mut c_void) -> u32 {
     unsafe { meta(buffer, K_MT_META_SIGN_TEXT) }
@@ -112,7 +100,8 @@ unsafe extern "C" fn visible_namespace(namespace: u32, window: *mut c_void) -> b
                 &raw const reovim_array_host,
             )
         };
-        !has(&raw mut namespace_localscope) || has(window.cast::<u8>().add(WIN_NS_SET))
+        !has((&raw mut globals_retired::namespace_localscope).cast())
+            || has(window.cast::<u8>().add(WIN_NS_SET))
     }
 }
 unsafe extern "C" fn has_folding(window: *mut c_void, line: i32) -> bool {
@@ -193,10 +182,11 @@ unsafe impl Sync for LifecycleHost {}
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_decoration_lifecycle_host: LifecycleHost = LifecycleHost {
-    allocation: (&raw const reovim_allocation_host).cast(),
+    allocation: (&raw const crate::foundations::memory_retired::reovim_allocation_host).cast(),
     decoration: &raw const reovim_decoration_host,
-    state: &raw mut decor_state,
-    groups: (&raw const reovim_highlight_group_boundary_host).cast(),
+    state: (&raw mut globals_retired::decor_state).cast(),
+    groups: (&raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host)
+        .cast(),
     any_folding,
 };
 
@@ -204,15 +194,18 @@ pub static reovim_decoration_lifecycle_host: LifecycleHost = LifecycleHost {
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_decoration_host: DecorationHost = DecorationHost {
-    items: &raw mut decor_items,
+    items: (&raw mut globals_retired::decor_items).cast(),
     freelist: &raw mut decor_freelist,
     pending_virtual: &raw mut to_free_virt,
     pending_sign: &raw mut to_free_sh,
-    // SAFETY: only the field addresses are taken; nothing is read.
-    running: unsafe { &raw const decor_state.running_provider },
-    state_window: unsafe { &raw mut decor_state.window },
+    running: (&raw const globals_retired::decor_state)
+        .wrapping_byte_add(mem::offset_of!(DecorState, running_provider))
+        .cast(),
+    state_window: (&raw mut globals_retired::decor_state)
+        .wrapping_byte_add(mem::offset_of!(DecorState, window))
+        .cast(),
     reserve_sign,
-    windows: (&raw const reovim_window_host).cast(),
+    windows: (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
     sign_add_id: &raw mut SIGN_ADD_ID,
     win_min_sign_width: 676,
     win_nrwidth_width: 10920,
@@ -229,7 +222,7 @@ pub static reovim_decoration_host: DecorationHost = DecorationHost {
     reserve_index,
     visible_namespace,
     meta_total,
-    provider_host: (&raw const reovim_decor_provider_host).cast(),
+    provider_host: (&raw const crate::decoration_provider::REOVIM_DECOR_PROVIDER_HOST.0).cast(),
     has_folding,
     splice_lines,
     put_dict,
@@ -247,15 +240,16 @@ pub static reovim_decoration_host: DecorationHost = DecorationHost {
             unsafe extern "C" fn(*mut c_void, usize) -> ApiArray,
         >(crate::api::incoming::reovim_api_direct_arena_array)
     },
-    highlight_modes: (&raw const hl_mode_str).cast(),
-    virtual_positions: (&raw const virt_text_pos_str).cast(),
-    groups: (&raw const reovim_highlight_group_boundary_host).cast(),
+    highlight_modes: (&raw const globals_retired::hl_mode_str).cast(),
+    virtual_positions: (&raw const globals_retired::virt_text_pos_str).cast(),
+    groups: (&raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host)
+        .cast(),
     grids: (&raw const reovim_grid_host).cast(),
-    screen: (&raw const reovim_screen_host).cast(),
-    marktree: (&raw const reovim_marktree_host).cast(),
+    screen: (&raw const crate::screen::retired::reovim_screen_host).cast(),
+    marktree: (&raw const crate::marktree::retired::REOVIM_MARKTREE_HOST).cast(),
     lifecycle: &raw const reovim_decoration_lifecycle_host,
-    signs: (&raw const reovim_sign_host).cast(),
-    extmarks: (&raw const reovim_extmark_host).cast(),
+    signs: (&raw const crate::signs::retired::reovim_sign_host).cast(),
+    extmarks: (&raw const crate::extmark::native::REOVIM_EXTMARK_HOST.0).cast(),
 };
 
 const HOST: *const DecorationHost = &raw const reovim_decoration_host;

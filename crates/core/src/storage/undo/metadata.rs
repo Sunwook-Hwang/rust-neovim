@@ -45,7 +45,7 @@ pub unsafe fn file_name(filename: *const u8, reading: bool) -> *mut u8 {
             filename
         };
         let directory = allocation::reovim_xmalloc(cap + 1, a).cast::<u8>();
-        let mut parts = retired::p_udir;
+        let mut parts = *(&raw const crate::startup::globals_retired::p_udir).cast::<*mut u8>();
         let mut munged: *mut u8 = ptr::null_mut();
         let mut result = ptr::null_mut();
         while *parts != 0 {

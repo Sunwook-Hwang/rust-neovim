@@ -2,20 +2,16 @@
 use crate::{
     allocation::xrealloc,
     decoration::NativeVec,
-    event::{stream, stream_host},
+    event::stream,
     format::output::reovim_vsnprintf_typval,
     message::{Host as MessageHost, reovim_msg_schedule_semsg},
     storage::memline,
-    ui::{UiHost, reovim_ui_flush},
+    ui::reovim_ui_flush,
     value::{Payload, Value, window},
 };
 use core::{ffi::c_void, ptr};
 
 unsafe extern "C" {
-    static reovim_window_host: window::WindowHost;
-    static reovim_memline_host: memline::Host;
-    static reovim_ui_host: UiHost;
-    static reovim_stream_host: stream_host::Host;
     static reovim_message_core_host: MessageHost;
     fn uv_err_name(status: i32) -> *const u8;
 }
@@ -47,7 +43,8 @@ pub(super) unsafe extern "C" fn reovim_system_data_cb(
 }
 pub(super) unsafe extern "C" fn reovim_read_input(out: *mut NativeVec<u8>) {
     unsafe {
-        let win = &reovim_window_host;
+        let win = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+            .cast::<window::WindowHost>();
         let buf = *win.current_buf;
         window::reovim_read_buffer_into(
             buf,
@@ -64,9 +61,9 @@ pub(super) unsafe extern "C" fn reovim_read_input(out: *mut NativeVec<u8>) {
 }
 unsafe fn cursor() -> *mut i32 {
     unsafe {
-        (*reovim_window_host.current_win)
-            .byte_add(reovim_window_host.win_cursor)
-            .cast()
+        let win = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+            .cast::<window::WindowHost>();
+        (*win.current_win).byte_add(win.win_cursor).cast()
     }
 }
 unsafe fn append(data: *mut u8, len: i32) {
@@ -74,7 +71,13 @@ unsafe fn append(data: *mut u8, len: i32) {
         let lnum = cursor();
         let before = *lnum;
         *lnum = before + 1;
-        memline::reovim_ml_append_current(before, data, len, 0, &raw const reovim_memline_host);
+        memline::reovim_ml_append_current(
+            before,
+            data,
+            len,
+            0,
+            &raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST.0,
+        );
     }
 }
 pub(super) unsafe extern "C" fn reovim_write_output(
@@ -86,7 +89,8 @@ pub(super) unsafe extern "C" fn reovim_write_output(
         if data.is_null() {
             return 0;
         }
-        let win = &reovim_window_host;
+        let win = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+            .cast::<window::WindowHost>();
         let current = win.current_buf;
         let mut start = 0;
         let mut at = 0;
@@ -123,7 +127,7 @@ pub(super) unsafe extern "C" fn reovim_write_output(
                 .cast::<i32>()
                 .write(lnum);
         }
-        reovim_ui_flush(&raw const reovim_ui_host);
+        reovim_ui_flush(&raw const crate::ui::retired::reovim_ui_host);
         start
     }
 }
@@ -159,6 +163,9 @@ pub(super) unsafe extern "C" fn reovim_shell_write_cb(
             );
             reovim_msg_schedule_semsg(msg);
         }
-        stream::reovim_event_stream_stream_may_close(stream, &raw const reovim_stream_host);
+        stream::reovim_event_stream_stream_may_close(
+            stream,
+            &raw const crate::event::libuv_proc::retired::reovim_stream_host,
+        );
     }
 }

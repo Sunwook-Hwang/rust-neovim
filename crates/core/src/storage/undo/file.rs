@@ -37,7 +37,7 @@ pub(crate) unsafe fn reovim_undo_write_file(
             name.cast_mut()
         };
         if filename.is_null() {
-            if retired::p_verbose > 0 {
+            if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 0 {
                 message(0, filename, true);
             }
             return;
@@ -58,7 +58,11 @@ pub(crate) unsafe fn reovim_undo_write_file(
                 if name.is_null() || !force {
                     let fd = retired::os_open(filename, retired::READ_FLAGS, 0);
                     if fd < 0 {
-                        if !name.is_null() || retired::p_verbose > 0 {
+                        if !name.is_null()
+                            || *(&raw const crate::startup::globals_retired::p_verbose)
+                                .cast::<i64>()
+                                > 0
+                        {
                             message(1, filename, name.is_null());
                         }
                         break 'write;
@@ -68,7 +72,11 @@ pub(crate) unsafe fn reovim_undo_write_file(
                         retired::reovim_undo_native_descriptor_read(fd, magic.as_mut_ptr(), 9);
                     retired::close(fd);
                     if len < 9 || magic != *b"Vim\x9fUnDo\xe5" {
-                        if !name.is_null() || retired::p_verbose > 0 {
+                        if !name.is_null()
+                            || *(&raw const crate::startup::globals_retired::p_verbose)
+                                .cast::<i64>()
+                                > 0
+                        {
                             message(2, filename, name.is_null());
                         }
                         break 'write;
@@ -77,7 +85,7 @@ pub(crate) unsafe fn reovim_undo_write_file(
                 retired::os_remove(filename);
             }
             if *field::<i32>(b, u.count) == 0 && (*field::<*mut u8>(b, u.saved_line)).is_null() {
-                if retired::p_verbose > 0 {
+                if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 0 {
                     message(3, filename, false);
                 }
                 break 'write;
@@ -88,7 +96,7 @@ pub(crate) unsafe fn reovim_undo_write_file(
                 break 'write;
             }
             retired::os_setperm(filename, perm);
-            if retired::p_verbose > 0 {
+            if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 0 {
                 message(5, filename, true);
             }
             retired::reovim_undo_native_file_group(
@@ -148,7 +156,7 @@ pub(crate) unsafe fn reovim_undo_write_file(
                 if (if sync >= 0 {
                     sync != 0
                 } else {
-                    retired::p_fs != 0
+                    *(&raw const crate::startup::globals_retired::p_fs).cast::<i32>() != 0
                 }) && retired::fflush(fp) == 0
                     && retired::os_fsync(fd) != 0
                 {
@@ -184,13 +192,13 @@ pub(crate) unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, origi
             return;
         }
         if name.is_null() && !retired::reovim_undo_native_owner_matches(original, filename) {
-            if retired::p_verbose > 0 {
+            if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 0 {
                 message(7, filename, true);
             }
             // Preserve the Native early return, including its allocated-name ownership.
             return;
         }
-        if retired::p_verbose > 0 {
+        if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 0 {
             message(8, filename, true);
         }
         let fp = retired::os_fopen(filename, c"r".as_ptr().cast());
@@ -200,7 +208,9 @@ pub(crate) unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, origi
         let mut accepted = false;
         'read: {
             if fp.is_null() {
-                if !name.is_null() || retired::p_verbose > 0 {
+                if !name.is_null()
+                    || *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 0
+                {
                     message(9, filename, false);
                 }
                 break 'read;
@@ -229,7 +239,9 @@ pub(crate) unsafe fn reovim_undo_read_file(name: *mut u8, hash: *const u8, origi
             if core::slice::from_raw_parts(hash, 32) != digest
                 || count != (*state(current(u), u)).count
             {
-                if retired::p_verbose > 0 || !name.is_null() {
+                if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 0
+                    || !name.is_null()
+                {
                     message(12, filename, name.is_null());
                 }
                 break 'read;

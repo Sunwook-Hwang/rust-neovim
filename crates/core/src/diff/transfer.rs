@@ -14,16 +14,9 @@ use crate::{
     value::marks,
 };
 use core::ptr;
-unsafe extern "C" {
-    static reovim_memline_host: memline::Host;
-    static reovim_storage_buffer_host: buffer::Host;
-    static reovim_storage_undo_host: undo::UndoHost;
-    static reovim_storage_view_host: views::ViewHost;
-    static reovim_mark_host: marks::MarkHost;
-}
 
 pub(crate) unsafe fn storage_buffer_host() -> *const buffer::Host {
-    &raw const reovim_storage_buffer_host
+    (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast()
 }
 
 struct Region {
@@ -69,9 +62,11 @@ impl Region {
     unsafe fn replace_lines(&self, block: *mut Block, from: usize, tabs: &DiffTabs) -> i32 {
         unsafe {
             let w = tabs.windows();
-            let h = &raw const reovim_memline_host;
-            let mut empty =
-                buffer::reovim_buffer_empty(*w.current_buf, &raw const reovim_storage_buffer_host);
+            let h = &raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST.0;
+            let mut empty = buffer::reovim_buffer_empty(
+                *w.current_buf,
+                (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast(),
+            );
             let mut added = 0;
             for _ in 0..self.delete {
                 empty = load::<i32>(*w.current_buf, w.buf_lines) == 1;
@@ -111,7 +106,7 @@ impl Region {
                     i32::MAX,
                     added,
                     0,
-                    &raw const reovim_mark_host,
+                    &raw const crate::value::marks::retired::reovim_mark_host,
                 );
                 let cursor = field::<i32>(*w.current_win, w.win_cursor);
                 if *cursor >= self.first {
@@ -138,7 +133,7 @@ impl Region {
                 end,
                 added,
                 true,
-                &raw const reovim_storage_view_host,
+                &raw const crate::storage::change::retired::reovim_storage_view_host,
             );
         }
     }
@@ -180,7 +175,7 @@ pub(super) unsafe extern "C" fn reovim_diffgetput(
                 && undo::reovim_undo_save_current(
                     target.0 - 1,
                     target.0 + target.1,
-                    &raw const reovim_storage_undo_host,
+                    &raw const crate::storage::undo::retired::reovim_storage_undo_host,
                 ) != 0
             {
                 let range = (addr_count > 0).then_some((start + offset, end + offset));

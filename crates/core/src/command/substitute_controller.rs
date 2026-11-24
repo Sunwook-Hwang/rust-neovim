@@ -72,10 +72,9 @@ static mut PREVIEW_HIGHLIGHT: i32 = 0;
 
 use super::ex_cmds_retired::{
     changed_window_setting, coladvance, do_check_cursorbind, get_search_pat, getcmdline_prompt,
-    getvcol, gotocmdline, hasAnyFolding, highlight_match, mark_adjust, need_wait_return, no_u_sync,
-    p_ch, p_cwh, p_icm, p_lz, prompt_for_input, re_multiline, reovim_dispatch_host,
-    reovim_ex_display_host, reovim_ex_range_host, reovim_filename_host, reovim_normal_command_host,
-    reovim_regex_host, scrolldown_clamp, scrollup_clamp, search_match_endcol, search_match_lines,
+    getvcol, gotocmdline, hasAnyFolding, mark_adjust, prompt_for_input, re_multiline,
+    reovim_dispatch_host, reovim_ex_display_host, reovim_ex_range_host, reovim_filename_host,
+    reovim_normal_command_host, reovim_regex_host, scrolldown_clamp, scrollup_clamp,
     search_regcomp, set_option_direct, vim_regfree,
 };
 unsafe fn disable_preview() {
@@ -423,7 +422,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
             && timed_out == 0
             && !reovim_aborting(ex)
             && (namespace <= 0
-                || preview_needed as i64 <= p_cwh
+                || preview_needed as i64
+                    <= (*(&raw const crate::startup::globals_retired::p_cwh).cast::<i64>())
                 || line <= *field::<i32>(*r.window, 1))
         {
             let mut nmatch = reovim_vim_regexec_multi(
@@ -522,7 +522,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 .to_bytes()
                                 .contains(&(IDS[7] as u8))
                             {
-                                no_u_sync += 1;
+                                (*(&raw mut crate::startup::globals_retired::no_u_sync)
+                                    .cast::<i32>()) += 1;
                             }
                             while FLAGS.do_ask {
                                 if *d.exmode {
@@ -593,12 +594,15 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 } else {
                                     let mut original_line: *mut u8 = ptr::null_mut();
                                     let mut length_change = 0;
-                                    let lazy = p_lz != 0;
+                                    let lazy = (*(&raw mut crate::startup::globals_retired::p_lz)
+                                        .cast::<i32>())
+                                        != 0;
                                     let fold = *field::<i32>(*r.window, 5);
                                     *field::<i32>(*r.window, 5) = 0;
                                     let disabled = *display.disabled;
                                     *display.disabled = 0;
-                                    p_lz = 0;
+                                    (*(&raw mut crate::startup::globals_retired::p_lz)
+                                        .cast::<i32>()) = 0;
                                     if !new_text.is_null() {
                                         original_line = reovim_xstrnsave(
                                             crate::storage::memline::reovim_ml_get(line, ml),
@@ -627,12 +631,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                             ml,
                                         );
                                     }
-                                    search_match_lines = (*m).end[0].line - (*m).start[0].line;
-                                    search_match_endcol = (*m).end[0].col + length_change;
-                                    if search_match_lines == 0 && search_match_endcol == 0 {
-                                        search_match_endcol = 1;
+                                    (*(&raw mut crate::startup::globals_retired::search_match_lines).cast::<i32>()) = (*m).end[0].line - (*m).start[0].line;
+                                    (*(&raw mut crate::startup::globals_retired::search_match_endcol).cast::<i32>()) = (*m).end[0].col + length_change;
+                                    if (*(&raw mut crate::startup::globals_retired::search_match_lines).cast::<i32>()) == 0 && (*(&raw mut crate::startup::globals_retired::search_match_endcol).cast::<i32>()) == 0 {
+                                        (*(&raw mut crate::startup::globals_retired::search_match_endcol).cast::<i32>()) = 1;
                                     }
-                                    highlight_match = true;
+                                    (*(&raw mut crate::startup::globals_retired::highlight_match).cast::<bool>()) = true;
                                     (display.topline)(*r.window);
                                     (*crate::host_tables::screen()).validate_cursor(*r.window);
                                     crate::screen::redraw_later(*r.window, IDS[8]);
@@ -652,11 +656,12 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                     crate::message::copy_fixed_message(io_dst, &prompt_buf);
                                     let prompt = reovim_xstrdup(f.io, alloc);
                                     typed = prompt_for_input(prompt, HLF_R, true, ptr::null_mut());
-                                    highlight_match = false;
+                                    (*(&raw mut crate::startup::globals_retired::highlight_match).cast::<bool>()) = false;
                                     reovim_xfree(prompt.cast(), alloc);
                                     *n.did_out = false;
                                     gotocmdline(true);
-                                    p_lz = lazy as i32;
+                                    (*(&raw mut crate::startup::globals_retired::p_lz)
+                                        .cast::<i32>()) = lazy as i32;
                                     *display.disabled = disabled;
                                     if !original_line.is_null() {
                                         crate::storage::memline::reovim_ml_replace_current(
@@ -667,7 +672,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                         );
                                     }
                                 }
-                                need_wait_return = false;
+                                (*(&raw mut crate::startup::globals_retired::need_wait_return)
+                                    .cast::<bool>()) = false;
                                 match typed {
                                     113 | 27 | 3 => {
                                         quit = true;
@@ -694,7 +700,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 .to_bytes()
                                 .contains(&(IDS[7] as u8))
                             {
-                                no_u_sync -= 1;
+                                (*(&raw mut crate::startup::globals_retired::no_u_sync)
+                                    .cast::<i32>()) -= 1;
                             }
                             if typed == 110 {
                                 if nmatch > 1 {
@@ -1103,7 +1110,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 if namespace <= 0
                     && !reovim_sub_message(FLAGS.do_count, printing_ptr)
                     && FLAGS.do_ask
-                    && p_ch > 0
+                    && (*(&raw const crate::startup::globals_retired::p_ch).cast::<i64>()) > 0
                 {
                     crate::message::reovim_msg(c"".as_ptr().cast(), 0, msg_host);
                 }
@@ -1123,7 +1130,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
             if *(*ex).interrupted {
                 sub_error(7, ptr::null(), 0);
             } else if got_match {
-                if p_ch > 0 && !*(*crate::host_tables::ui()).extensions.add(4) {
+                if (*(&raw const crate::startup::globals_retired::p_ch).cast::<i64>()) > 0
+                    && !*(*crate::host_tables::ui()).extensions.add(4)
+                {
                     crate::message::reovim_msg(c"".as_ptr().cast(), 0, msg_host);
                 }
             } else if FLAGS.do_error {
@@ -1146,7 +1155,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 )
             {
                 disable_preview();
-            } else if *p_icm != 0 && !pat.is_null() {
+            } else if *(*(&raw const crate::startup::globals_retired::p_icm).cast::<*mut u8>()) != 0
+                && !pat.is_null()
+            {
                 if PREVIEW_HIGHLIGHT == 0 {
                     PREVIEW_HIGHLIGHT = crate::highlight_group::reovim_syn_check_group(
                         c"Substitute".as_ptr().cast(),

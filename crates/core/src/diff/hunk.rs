@@ -1,9 +1,10 @@
 //! Read ed and unified diff headers, or take hunks directly from xdiff output.
+pub(super) use crate::value::expression::text::retired::reovim_text_host;
 use crate::{
     fileio::vim_fgets,
     filesystem::{operations::reovim_os_remove as os_remove, reovim_os_fopen as os_fopen},
     garray::GArray,
-    value::expression::text::{TextHost, reovim_getdigits_int},
+    value::expression::text::reovim_getdigits_int,
 };
 use core::ffi::c_void;
 
@@ -17,7 +18,6 @@ pub(super) struct Hunk {
 }
 
 unsafe extern "C" {
-    pub(super) static reovim_text_host: TextHost;
     pub(super) fn fclose(file: *mut c_void) -> i32;
 }
 

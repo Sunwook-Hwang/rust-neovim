@@ -30,7 +30,6 @@ use core::{
 };
 
 unsafe extern "C" {
-    static reovim_syntax_host: crate::syntax::SyntaxHost;
     fn strchr(s: *const u8, c: i32) -> *mut u8;
 }
 
@@ -216,8 +215,9 @@ unsafe fn reovim_get_env_name(buf: *mut u8, size: usize, index: i32) -> *mut u8 
 #[unsafe(export_name = "get_env_name")]
 pub unsafe extern "C" fn get_env_name(xp: *mut c_void, index: i32) -> *mut u8 {
     unsafe {
-        let buf = xp.cast::<u8>().add(reovim_syntax_host.xp_buf);
-        reovim_get_env_name(buf, reovim_syntax_host.xp_buf_len, index)
+        let host = &crate::syntax::reovim_syntax_host;
+        let buf = xp.cast::<u8>().add(host.xp_buf);
+        reovim_get_env_name(buf, host.xp_buf_len, index)
     }
 }
 

@@ -159,7 +159,7 @@ pub(crate) unsafe fn reovim_menu_get_recursive(menu: *const Menu, modes: i32) ->
 /// Path, result list and menu tree obey the original menu_get contract.
 pub(crate) unsafe fn reovim_menu_get(path: *mut u8, modes: i32, list: *mut List) -> bool {
     unsafe {
-        let mut menu = retired::root_menu;
+        let mut menu = *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
         if *path != 0 {
             menu = reovim_find_menu(menu, path, modes);
             if menu.is_null() {
@@ -284,7 +284,7 @@ pub(crate) unsafe fn reovim_f_menu_info(arguments: *const Value, result: *mut Va
             ptr::null_mut(),
             ptr::null_mut(),
         );
-        let mut menu = retired::root_menu;
+        let mut menu = *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
         let allocation = &raw const retired::reovim_allocation_host;
         let saved = reovim_xstrdup(name, allocation);
         let mut component = saved;

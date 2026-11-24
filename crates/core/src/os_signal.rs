@@ -1,5 +1,5 @@
 //! Editor signal watchers, autocommands and ordered swap preservation.
-use crate::command::{buffer_commands::reovim_cmd_autowrite_all, write_commands::WriteHost};
+use crate::command::buffer_commands::reovim_cmd_autowrite_all;
 use crate::event::{
     lifecycle::leave::reovim_preserve_exit,
     runtime::native_host,
@@ -10,7 +10,7 @@ use crate::event::{
         reovim_event_signal_signal_watcher_stop as stop,
     },
 };
-use crate::value::expression::evaluator::vars::{VarRuntimeHost, reovim_vars_set_number};
+use crate::value::expression::evaluator::vars::reovim_vars_set_number;
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -65,13 +65,6 @@ const NAMES: [&CStr; 9] = [
 static REJECT_DEADLY: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C" {
-    static reovim_var_runtime_host: VarRuntimeHost;
-    static reovim_write_host: WriteHost;
-    static mut main_loop: c_void;
-    static mut curbuf: *mut c_void;
-    static mut v_dying: i32;
-    static mut p_awa: i32;
-    static mut IObuff: [u8; IOSIZE];
     fn snprintf(buf: *mut u8, cap: usize, fmt: *const u8, ...) -> i32;
     #[cfg(not(windows))]
     fn sigemptyset(set: *mut c_void) -> i32;
@@ -127,7 +120,7 @@ pub(crate) unsafe fn reovim_signal_init() {
         for (i, &num) in SIGNAL_NUMBERS.iter().enumerate() {
             if num >= 0 || i <= TSTP {
                 init(
-                    &raw mut main_loop,
+                    (&raw mut crate::startup::globals_retired::main_loop).cast(),
                     watcher_ptr(i),
                     ptr::null_mut(),
                     native_host(),
@@ -218,8 +211,12 @@ fn signal_name(signum: i32) -> &'static CStr {
 
 unsafe fn deadly_signal(signum: i32) -> ! {
     unsafe {
-        reovim_vars_set_number(VV_DYING, 1, &raw const reovim_var_runtime_host);
-        v_dying = 1;
+        reovim_vars_set_number(
+            VV_DYING,
+            1,
+            &raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host,
+        );
+        *(&raw mut crate::startup::globals_retired::v_dying).cast::<i32>() = 1;
         let name = signal_name(signum);
         crate::logging::log_fmt(
             2,
@@ -229,15 +226,18 @@ unsafe fn deadly_signal(signum: i32) -> ! {
             true,
             format_args!("got signal {signum} ({})", name.to_string_lossy()),
         );
-        let io_buf = (&raw mut IObuff).cast::<u8>();
+        let io_buf = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
         snprintf(
             io_buf,
             IOSIZE,
             c"Nvim: Caught deadly signal '%s'\n".as_ptr().cast(),
             name.as_ptr(),
         );
-        if p_awa != 0 && signum != SIGNAL_NUMBERS[INT] && signum != SIGNAL_NUMBERS[TERM] {
-            reovim_cmd_autowrite_all(reovim_write_host.buffers);
+        if *(&raw const crate::startup::globals_retired::p_awa).cast::<i32>() != 0
+            && signum != SIGNAL_NUMBERS[INT]
+            && signum != SIGNAL_NUMBERS[TERM]
+        {
+            reovim_cmd_autowrite_all(crate::command::ex_cmds_retired::reovim_write_host.buffers);
         }
         reovim_preserve_exit(io_buf.cast())
     }
@@ -253,8 +253,10 @@ unsafe extern "C" fn on_signal(_watcher: *mut c_void, signum: i32, _data: *mut c
             }
             Some(PIPE) => {}
             Some(TSTP) => {
-                if p_awa != 0 {
-                    reovim_cmd_autowrite_all(reovim_write_host.buffers);
+                if *(&raw const crate::startup::globals_retired::p_awa).cast::<i32>() != 0 {
+                    reovim_cmd_autowrite_all(
+                        crate::command::ex_cmds_retired::reovim_write_host.buffers,
+                    );
                 }
             }
             Some(k @ (HUP | INT | TERM | QUIT)) => {
@@ -268,6 +270,8 @@ unsafe extern "C" fn on_signal(_watcher: *mut c_void, signum: i32, _data: *mut c
                 }
             }
             Some(k @ (USR1 | WINCH)) => {
+                let curbuf =
+                    *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>();
                 let fname = curbuf.byte_add(BUF_FNAME_OFFSET).cast::<*const u8>().read();
                 crate::autocmd::apply_autocmds(
                     EVENT_SIGNAL,

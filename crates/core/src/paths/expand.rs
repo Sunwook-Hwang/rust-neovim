@@ -3,9 +3,8 @@ use super::absolute;
 use super::compare::reovim_path_match_suffix;
 use super::resolve::reovim_path_save_full_name;
 use super::retired::{
-    MAXPATHL, PATHSEP_STR, emsg_off, globpath, got_int, isalpha, os_can_exe, os_dirname,
-    reovim_allocation_host, reovim_array_host, reovim_file_pattern_host, reovim_filename_host,
-    reovim_native_path_host, reovim_option_host,
+    MAXPATHL, PATHSEP_STR, globpath, isalpha, os_can_exe, os_dirname, reovim_allocation_host,
+    reovim_array_host, reovim_file_pattern_host, reovim_filename_host, reovim_native_path_host,
 };
 use super::search::reovim_path_expand_option;
 use crate::allocation::{reovim_xfree, reovim_xmalloc};
@@ -27,10 +26,10 @@ const K_OPT_SUFFIXES: i32 = 295;
 #[inline]
 unsafe fn option_str(opt_idx: i32) -> *mut u8 {
     unsafe {
-        let opt = (reovim_option_host.option)(opt_idx);
+        let opt = ((*crate::host_tables::option()).option)(opt_idx);
         let varp = *(opt
             .cast::<u8>()
-            .add(reovim_option_host.option_var)
+            .add((*crate::host_tables::option()).option_var)
             .cast::<*const *mut u8>());
         *varp
     }
@@ -80,7 +79,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_expand_in(
             file,
             platform,
             isalpha,
-            &raw const reovim_option_host,
+            crate::host_tables::option(),
             arrays,
         );
         reovim_xfree(cwd.cast(), alloc);
@@ -135,7 +134,10 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_expand_wildcards(
             }
             reovim_xfree(scratch.cast(), alloc);
         }
-        if *num_files > 1 && !(&raw const got_int).read_volatile() {
+        if *num_files > 1
+            && !((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
+                .read_volatile()
+        {
             let mut primary = 0;
             let su = suffixes();
             for i in 0..*num_files as usize {
@@ -173,7 +175,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_expand_eval(
         if filename || *p == b'<' {
             let mut used = 0;
             let mut ignored = ptr::null();
-            emsg_off += 1;
+            (*(&raw mut crate::startup::globals_retired::emsg_off).cast::<i32>()) += 1;
             evaluated = reovim_eval_filename(
                 p,
                 p,
@@ -184,7 +186,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_expand_eval(
                 true,
                 &raw const reovim_filename_host,
             );
-            emsg_off -= 1;
+            (*(&raw mut crate::startup::globals_retired::emsg_off).cast::<i32>()) -= 1;
             if !evaluated.is_null() {
                 star = equals(p.add(used), b"*");
                 p = reovim_concat_str(

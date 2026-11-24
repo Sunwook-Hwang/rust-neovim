@@ -24,7 +24,6 @@ const PATHSEP: u8 = b'\\';
 const PATHSEP: u8 = b'/';
 
 unsafe extern "C" {
-    static mut g_stats: [i64; 2];
     fn uv_req_size(kind: i32) -> usize;
     fn uv_cwd(buf: *mut u8, size: *mut usize) -> i32;
     fn uv_exepath(buf: *mut u8, size: *mut usize) -> i32;
@@ -128,7 +127,12 @@ pub(crate) unsafe fn reovim_os_fsync(fd: i32, calls: *mut i64) -> i32 {
 }
 #[unsafe(export_name = "os_fsync")]
 pub unsafe extern "C" fn os_fsync(fd: i32) -> i32 {
-    unsafe { reovim_os_fsync(fd, (&raw mut g_stats).cast()) }
+    unsafe {
+        reovim_os_fsync(
+            fd,
+            (&raw mut crate::startup::globals_retired::g_stats).cast(),
+        )
+    }
 }
 #[unsafe(export_name = "os_setperm")]
 pub(crate) unsafe extern "C" fn reovim_os_setperm(path: *const u8, mode: i32) -> i32 {

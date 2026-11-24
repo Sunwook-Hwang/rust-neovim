@@ -62,7 +62,6 @@ callback!(reovim_api_indirect_reovim_ui_namespace_name,(ns:u32)->*const u8,{extm
 // Fixed-signature error adapters retain libc printf precision and the Native 1MiB cap.
 unsafe extern "C" {
     fn snprintf(output: *mut u8, size: usize, format: *const u8, ...) -> i32;
-    pub(super) static e_cmdwin: u8;
 }
 macro_rules! formatted_error {($error:expr,$kind:expr,$format:expr $(,$arg:expr)* $(,)?)=>{{
  let error=$error;let kind=$kind;let format=$format;
@@ -79,7 +78,7 @@ callback!(reovim_api_indirect_reovim_lua_conversion_error,(error:*mut Error,kind
 callback!(reovim_api_indirect_reovim_rpc_error,(error:*mut Error,kind:i32,text:*const u8)->(),{helpers::set_error(&helpers::reovim_api_helpers_host,error,kind,helpers::bytes(text))});
 callback!(reovim_api_indirect_reovim_unpacker_error,(error:*mut Error,kind:i32,text:*const u8)->(),{helpers::set_error(&helpers::reovim_api_helpers_host,error,kind,helpers::bytes(text))});
 callback!(reovim_api_indirect_reovim_option_api_error,(error:*mut Error,text:*const u8)->(),{helpers::set_error(&helpers::reovim_api_helpers_host,error,0,helpers::bytes(text))});
-callback!(reovim_api_indirect_reovim_window_float_error,(error:*mut Error,last:bool)->(),{let text=if last{c"Cannot change last window into float".as_ptr().cast()}else{core::ptr::addr_of!(e_cmdwin)};helpers::set_error(&helpers::reovim_api_helpers_host,error,0,helpers::bytes(text))});
+callback!(reovim_api_indirect_reovim_window_float_error,(error:*mut Error,last:bool)->(),{let text=if last{c"Cannot change last window into float".as_ptr().cast()}else{(&raw const crate::startup::globals_retired::e_cmdwin).cast::<u8>()};helpers::set_error(&helpers::reovim_api_helpers_host,error,0,helpers::bytes(text))});
 callback!(reovim_api_indirect_reovim_window_switch_error,(error:*mut Error,handle:i32)->(),{formatted_error!(error,0,c"Failed to switch to window %d".as_ptr().cast(),handle)});
 callback!(reovim_api_indirect_reovim_highlight_id_error,(error:*mut Error)->(),{helpers::set_error(&helpers::reovim_api_helpers_host,error,1,b"Highlight id out of bounds")});
 callback!(reovim_api_indirect_reovim_hl_invalid_attribute,(error:*mut Error,id:i64)->(),{formatted_error!(error,0,c"Invalid attribute id: %lld".as_ptr().cast(),id)});

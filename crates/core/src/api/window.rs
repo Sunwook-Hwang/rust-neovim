@@ -120,7 +120,10 @@ unsafe fn set_buf(id: i32, bid: i32, e: *mut Error) {
         }
         let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
         if p == *w.command_win || p == *w.cmdwin_old_win || b == *w.cmdwin_buffer {
-            error(e, helpers::bytes(&raw const e_cmdwin));
+            error(
+                e,
+                helpers::bytes((&raw const crate::startup::globals_retired::e_cmdwin).cast()),
+            );
             return;
         }
         window::reovim_win_set_buf(
@@ -519,7 +522,7 @@ unsafe fn call(id: i32, fun: i32, e: *mut Error, scratch: *mut c_void) -> Object
                 2,
                 ptr::null_mut(),
                 e,
-                (&raw const reovim_lua_runtime_host).cast(),
+                crate::host_tables::lua_runtime().cast(),
             );
         }
         window::reovim_win_execute_after(
@@ -755,13 +758,11 @@ unsafe fn tab_get_win(id: i32, e: *mut Error) -> i32 {
         abort()
     }
 }
+pub(super) use crate::command::ex_docmd_retired::reovim_editing_host;
+pub(super) use crate::screen::retired::reovim_screen_host;
+pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 unsafe extern "C" {
     fn abort() -> !;
-    pub(super) static reovim_window_host: u8;
-    static reovim_lua_runtime_host: u8;
-    pub(super) static reovim_screen_host: u8;
-    pub(super) static reovim_editing_host: u8;
-    pub(super) static e_cmdwin: u8;
 }
 unsafe fn tab_set_win(id: i32, wid: i32, e: *mut Error) {
     unsafe {
@@ -830,7 +831,10 @@ unsafe fn open_tab(bid: i32, enter: bool, opts: *const TabOptions, e: *mut Error
         }
         let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
         if (*w.cmdwin_type != 0 && enter) || b == *w.cmdwin_buffer {
-            error(e, helpers::bytes(&raw const e_cmdwin));
+            error(
+                e,
+                helpers::bytes((&raw const crate::startup::globals_retired::e_cmdwin).cast()),
+            );
             return 0;
         }
         let after = if (*opts).present & (1u64 << 1) != 0 {

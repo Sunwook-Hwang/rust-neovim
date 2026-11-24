@@ -29,11 +29,6 @@ const VIMGLOB: &[u8] = b"vimglob() { while [ $# -ge 1 ]; do echo \"$1\"; shift; 
 const GLOBSTAR: &[u8] = b"[[ ${BASH_VERSINFO[0]} -ge 4 ]] && shopt -s globstar; ";
 
 unsafe extern "C" {
-    static e_wildexpand: u8;
-    static mut sandbox: i32;
-    static mut secure: i32;
-    static mut cmdline_row: i32;
-    static Rows: i32;
     fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;
 }
 
@@ -106,6 +101,7 @@ unsafe fn style(pats: &[*mut u8]) -> Style {
                 return Style::Backtick;
             }
         }
+        let p_sh = *(&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>();
         let shell = bytes(p_sh);
         let tail = bytes(path_tail(p_sh));
         if shell.ends_with(b"csh") {
@@ -151,7 +147,7 @@ unsafe fn command(pats: &[*mut u8], style: Style, name: &[u8], flags: i32) -> (V
                 {
                     let msg = &reovim_message_core_host;
                     bytes(crate::paths::reovim_path_invocation(
-                        p_sh,
+                        *(&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>(),
                         ptr::null_mut(),
                         1,
                         ascii_alpha,
@@ -215,9 +211,16 @@ unsafe fn wild_error(command_failed: bool, flags: i32) {
             let h = &reovim_message_core_host;
             if command_failed {
                 message::reovim_msg_putchar(10, h);
-                cmdline_row = Rows - 1;
+                *(&raw mut crate::startup::globals_retired::cmdline_row).cast::<i32>() =
+                    *(&raw const crate::startup::globals_retired::Rows).cast::<i32>() - 1;
             }
-            message::reovim_msg(reovim_text_gettext(&raw const e_wildexpand), 0, h);
+            message::reovim_msg(
+                reovim_text_gettext(
+                    (&raw const crate::startup::globals_retired::e_wildexpand).cast(),
+                ),
+                0,
+                h,
+            );
             message::reovim_msg_start(h);
         }
     }
@@ -249,7 +252,9 @@ unsafe fn read_output(name: *mut u8) -> Result<Vec<u8>, ReadError> {
         reovim_os_remove(name);
         if read != len {
             crate::message::semsg_fmt(
-                reovim_text_gettext(&raw const e_cant_read_file_str),
+                reovim_text_gettext(
+                    (&raw const crate::startup::globals_retired::e_cant_read_file_str).cast(),
+                ),
                 &[crate::message::FormatArg::Str(name)],
             );
             return Err(ReadError::Read);
@@ -375,14 +380,18 @@ unsafe extern "C" fn reovim_os_expand_wildcards(
             return 1;
         }
         let pats = patterns(count, list);
-        if (sandbox != 0 || (secure != 0 && pats.iter().any(|&p| bytes(p).contains(&b'`'))))
+        if (*(&raw const crate::startup::globals_retired::sandbox).cast::<i32>() != 0
+            || (*(&raw const crate::startup::globals_retired::secure).cast::<i32>() != 0
+                && pats.iter().any(|&p| bytes(p).contains(&b'`'))))
             && check_secure()
         {
             return 0;
         }
         let name = vim_tempname();
         if name.is_null() {
-            crate::message::emsg(reovim_text_gettext(&raw const e_notmp));
+            crate::message::emsg(reovim_text_gettext(
+                (&raw const crate::startup::globals_retired::e_notmp).cast(),
+            ));
             return 0;
         }
         let style = style(pats);

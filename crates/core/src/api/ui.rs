@@ -90,23 +90,10 @@ unsafe impl Sync for Host {}
 /// Retired `api/ui.c` file-scope `static PMap(uint64_t) connected_uis = MAP_INIT;`.
 static mut CONNECTED_UIS: crate::maps::Map = unsafe { mem::zeroed() };
 unsafe extern "C" {
-    static reovim_ui_host: UiHost;
     static reovim_packer_host: packer::Host;
-    static reovim_rpc_channel_host: rpc_channel::Host;
     static reovim_highlight_core_host: highlight::Host;
     static reovim_grid_host: grid::Host;
     static reovim_array_host: crate::garray::ArrayHost;
-    static reovim_channel_host: crate::event::channel::Host;
-    static mut Columns: i32;
-    static mut p_bg: *mut u8;
-    static mut current_ui: u64;
-    static mut t_colors: i32;
-    static mut starting: i32;
-    static mut stdin_fd: i32;
-    static mut stdin_isatty: bool;
-    static mut stdout_isatty: bool;
-    static ui_ext_names: [*const u8; 10];
-    static mut main_loop: c_void;
     fn strcmp(left: *const u8, right: *const u8) -> i32;
 }
 use crate::autocmd::retired::do_autocmd_focusgained;
@@ -123,13 +110,13 @@ const CHAN_STDIO: u64 = 1;
 #[allow(non_upper_case_globals)]
 pub static reovim_api_ui_host: Host = Host {
     helpers: &raw const crate::api::helpers::reovim_api_helpers_host,
-    ui: &raw const reovim_ui_host,
+    ui: &raw const crate::ui::retired::reovim_ui_host,
     packer: &raw const reovim_packer_host,
-    rpc: &raw const reovim_rpc_channel_host,
+    rpc: &raw const crate::event::rpc_channel::retired::reovim_rpc_channel_host,
     highlights: &raw const reovim_highlight_core_host,
     grids: &raw const reovim_grid_host,
-    columns: &raw const Columns,
-    background: &raw const p_bg,
+    columns: (&raw const crate::startup::globals_retired::Columns).cast(),
+    background: (&raw const crate::startup::globals_retired::p_bg).cast(),
     buffer_size: UI_BUF_SIZE,
     event_size: EVENT_BUF_SIZE,
     schar_size: MAX_SCHAR_SIZE,
@@ -137,17 +124,17 @@ pub static reovim_api_ui_host: Host = Host {
     property: reovim_unicode_property,
     connected: &raw mut CONNECTED_UIS,
     arrays: &raw const reovim_array_host,
-    channels: &raw const reovim_channel_host,
-    current: &raw mut current_ui,
-    colors: &raw mut t_colors,
-    starting: &raw const starting,
-    stdin_fd: &raw mut stdin_fd,
-    stdin_tty: &raw mut stdin_isatty,
-    stdout_tty: &raw mut stdout_isatty,
+    channels: &raw const crate::event::channel::retired::reovim_channel_host,
+    current: (&raw mut crate::startup::globals_retired::current_ui).cast(),
+    colors: (&raw mut crate::startup::globals_retired::t_colors).cast(),
+    starting: (&raw const crate::startup::globals_retired::starting).cast(),
+    stdin_fd: (&raw mut crate::startup::globals_retired::stdin_fd).cast(),
+    stdin_tty: (&raw mut crate::startup::globals_retired::stdin_isatty).cast(),
+    stdout_tty: (&raw mut crate::startup::globals_retired::stdout_isatty).cast(),
     no_screen: NO_SCREEN,
     stdio: CHAN_STDIO,
-    extension_names: (&raw const ui_ext_names).cast(),
-    loop_: &raw mut main_loop,
+    extension_names: (&raw const crate::startup::globals_retired::ui_ext_names).cast(),
+    loop_: (&raw mut crate::startup::globals_retired::main_loop).cast(),
     suspend_resume: unsafe {
         mem::transmute::<unsafe extern "C" fn(bool), unsafe extern "C-unwind" fn(bool)>(
             may_trigger_vim_suspend_resume,

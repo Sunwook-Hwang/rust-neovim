@@ -9,6 +9,12 @@ use crate::api::incoming;
 use crate::decoration::{
     self, ApiArray, ApiError, ApiObject, DecorState, Provider, ProviderHost, ProviderVec,
 };
+pub(crate) use crate::decoration_retired::{
+    reovim_decoration_host, reovim_decoration_lifecycle_host,
+};
+pub(crate) use crate::marktree::retired::REOVIM_MARKTREE_HOST as reovim_marktree_host;
+use crate::startup::globals_retired;
+pub(crate) use crate::startup::globals_retired::curbuf_splice_pending;
 use core::ffi::c_void;
 
 #[repr(transparent)]
@@ -21,18 +27,9 @@ unsafe impl<T> Sync for SyncWrap<T> {}
 // `reovim_decor_provider_host` and (via `pub(crate)`) `reovim_extmark_host` in
 // `crate::extmark::native`.
 unsafe extern "C" {
-    pub(crate) static reovim_allocation_host: crate::allocation::AllocationHost;
     pub(crate) static reovim_message_core_host: crate::message::Host;
-    pub(crate) static reovim_decoration_host: u8;
     static reovim_highlight_core_host: u8;
-    pub(crate) static reovim_marktree_host: u8;
-    pub(crate) static reovim_decoration_lifecycle_host: u8;
     pub(crate) static mut curbuf: *mut c_void;
-    pub(crate) static mut curbuf_splice_pending: u8;
-    static mut textlock: i32;
-    static display_tick: u64;
-    static mut decor_state: DecorState;
-    static mut ns_hl_active: i32;
 }
 
 // The C initializer named these `C-unwind` Rust callbacks through `extern` declarations with the
@@ -92,13 +89,21 @@ unsafe extern "C" fn reovim_provider_reserve(index: usize) -> *mut Provider {
 #[unsafe(export_name = "reovim_decor_provider_host")]
 pub static REOVIM_DECOR_PROVIDER_HOST: SyncWrap<ProviderHost> = SyncWrap(ProviderHost {
     providers: &raw mut DECOR_PROVIDERS,
-    textlock: &raw mut textlock,
-    display_tick: &raw const display_tick,
-    running: unsafe { &raw mut decor_state.running_provider },
-    current_end: unsafe { &raw const decor_state.current_end },
-    future_begin: unsafe { &raw const decor_state.future_begin },
-    ranges_size: unsafe { &raw const decor_state.indices.size },
-    active_namespace: &raw mut ns_hl_active,
+    textlock: (&raw mut globals_retired::textlock).cast(),
+    display_tick: (&raw const globals_retired::display_tick).cast(),
+    running: (&raw mut globals_retired::decor_state)
+        .wrapping_byte_add(core::mem::offset_of!(DecorState, running_provider))
+        .cast(),
+    current_end: (&raw const globals_retired::decor_state)
+        .wrapping_byte_add(core::mem::offset_of!(DecorState, current_end))
+        .cast(),
+    future_begin: (&raw const globals_retired::decor_state)
+        .wrapping_byte_add(core::mem::offset_of!(DecorState, future_begin))
+        .cast(),
+    ranges_size: (&raw const globals_retired::decor_state)
+        .wrapping_byte_add(core::mem::offset_of!(DecorState, indices.size))
+        .cast(),
+    active_namespace: (&raw mut globals_retired::ns_hl_active).cast(),
     // LUA_NOREF
     no_ref: -2,
     // offsetof(win_T, handle / w_buffer / w_topline / w_botline)

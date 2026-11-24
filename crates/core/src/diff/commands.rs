@@ -29,17 +29,9 @@ pub(super) struct Commands {
     pub(super) operator_beep: u32,
     pub(super) error: unsafe extern "C" fn(i32, *const u8),
 }
-unsafe extern "C" {
-    static reovim_ui_host: ui::UiHost;
-    static reovim_storage_buffer_host: buffer::Host;
-    static reovim_autocmd_context_host: context::ContextHost;
-    static reovim_storage_notify_host: notify::NotifyHost;
-    static reovim_storage_undo_host: undo::UndoHost;
-    static KeyTyped: bool;
-}
 
 pub(crate) unsafe fn autocmd_context_host() -> *const context::ContextHost {
-    &raw const reovim_autocmd_context_host
+    &raw const crate::autocmd::retired::reovim_autocmd_context_host
 }
 
 unsafe fn select_other(e: &Exarg, tabs: &DiffTabs) -> Option<usize> {
@@ -181,7 +173,7 @@ pub(super) unsafe fn reovim_ex_diffgetput(e: *mut Exarg) {
             context::reovim_autocmd_prepare(
                 save.as_mut_ptr(),
                 target,
-                &raw const reovim_autocmd_context_host,
+                &raw const crate::autocmd::retired::reovim_autocmd_context_host,
             );
         }
         let (from, to) = if (*e).cmdidx == commands.get {
@@ -190,7 +182,11 @@ pub(super) unsafe fn reovim_ex_diffgetput(e: *mut Exarg) {
             (current, other)
         };
         if load::<i32>(*w.current_buf, w.buffer_changed_flag) == 0 {
-            notify::reovim_change_warning(*w.current_buf, 0, &raw const reovim_storage_notify_host);
+            notify::reovim_change_warning(
+                *w.current_buf,
+                0,
+                &raw const crate::storage::change::retired::reovim_storage_notify_host,
+            );
             if tabs.slot(*w.current_tab, *w.current_buf) != Some(to) {
                 (commands.error)(787, ptr::null());
                 finish(tabs);
@@ -206,12 +202,15 @@ pub(super) unsafe fn reovim_ex_diffgetput(e: *mut Exarg) {
             (*e).line2,
         );
         if (*e).cmdidx != commands.get {
-            if KeyTyped {
-                undo::reovim_undo_sync(false, &raw const reovim_storage_undo_host);
+            if *(&raw const crate::startup::globals_retired::KeyTyped).cast::<bool>() {
+                undo::reovim_undo_sync(
+                    false,
+                    &raw const crate::storage::undo::retired::reovim_storage_undo_host,
+                );
             }
             context::reovim_autocmd_restore(
                 save.as_mut_ptr(),
-                &raw const reovim_autocmd_context_host,
+                &raw const crate::autocmd::retired::reovim_autocmd_context_host,
             );
         }
         finish(tabs);
@@ -222,8 +221,15 @@ pub(super) unsafe fn reovim_nv_diffgetput(put: bool, count: usize) {
     unsafe {
         let w = diff_tabs().windows();
         let h = diff_command_host();
-        if buffer::reovim_buffer_type(*w.current_buf, 4, &raw const reovim_storage_buffer_host) {
-            ui::reovim_vim_beep(h.operator_beep, &raw const reovim_ui_host);
+        if buffer::reovim_buffer_type(
+            *w.current_buf,
+            4,
+            (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast(),
+        ) {
+            ui::reovim_vim_beep(
+                h.operator_beep,
+                &raw const crate::ui::retired::reovim_ui_host,
+            );
             return;
         }
         let mut arg = if count == 0 {

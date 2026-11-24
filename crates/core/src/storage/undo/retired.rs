@@ -9,32 +9,10 @@ use core::ffi::c_char;
 
 // Declarations mirror the C prototypes; other modules spell the same symbols with
 // u8/i8 pointees or a different unwind marker.
+pub(super) use crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST as reovim_storage_lifecycle_host;
+pub(super) use crate::value::typval_retired::reovim_value_host;
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_memline_host: u8;
-    static reovim_storage_buffer_host: u8;
-    static reovim_storage_change_host: u8;
-    static reovim_window_host: u8;
-    static reovim_allocation_host: u8;
-    pub(super) static reovim_storage_lifecycle_host: u8;
-    pub(super) static reovim_value_host: u8;
-    pub(super) static reovim_array_host: u8;
-    static p_ul: i64;
-    static no_u_sync: i32;
-    static sandbox: i32;
-    static textlock: i32;
-    pub(super) static p_cpo: *mut u8;
-    pub(super) static fdo_flags: u32;
-    pub(super) static KeyTyped: bool;
-    pub(super) static global_busy: i32;
-    pub(super) static mut IObuff: u8;
-    pub(super) static p_udir: *mut u8;
-    pub(super) static p_verbose: i64;
-    pub(super) static p_fs: i32;
-    static e_modifiable: c_char;
-    static e_sandbox: c_char;
-    static e_textlock: c_char;
-    fn expr_map_locked() -> bool;
     pub(super) fn fwrite(p: *const c_void, size: usize, n: usize, f: *mut c_void) -> usize;
     pub(super) fn fread(p: *mut c_void, size: usize, n: usize, f: *mut c_void) -> usize;
     pub(super) fn getc(f: *mut c_void) -> i32;
@@ -196,13 +174,13 @@ unsafe extern "C-unwind" fn reovim_undo_native_error(id: i32) {
     unsafe {
         match id {
             0 => {
-                emsg(&raw const e_modifiable);
+                emsg((&raw const crate::startup::globals_retired::e_modifiable).cast());
             }
             1 => {
-                emsg(&raw const e_sandbox);
+                emsg((&raw const crate::startup::globals_retired::e_sandbox).cast());
             }
             2 => {
-                emsg(&raw const e_textlock);
+                emsg((&raw const crate::startup::globals_retired::e_textlock).cast());
             }
             3 => iemsg(s(c"E439: Undo list corrupt")),
             4 => iemsg(s(c"E440: Undo line missing")),
@@ -594,11 +572,11 @@ unsafe impl Sync for SaveHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_storage_undo_host: UndoHost = UndoHost {
-    memline: (&raw const reovim_memline_host).cast(),
-    buffer: (&raw const reovim_storage_buffer_host).cast(),
-    change: (&raw const reovim_storage_change_host).cast(),
-    window: (&raw const reovim_window_host).cast(),
-    allocation: (&raw const reovim_allocation_host).cast(),
+    memline: (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST).cast(),
+    buffer: (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast(),
+    change: (&raw const crate::storage::change::retired::reovim_storage_change_host).cast(),
+    window: (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
+    allocation: (&raw const crate::foundations::memory_retired::reovim_allocation_host).cast(),
     oldest: B_U_OLDHEAD,
     newest: B_U_NEWHEAD,
     current: B_U_CURHEAD,
@@ -616,12 +594,16 @@ pub static reovim_storage_undo_host: UndoHost = UndoHost {
     // `U_DEBUG` is off: no magic fields.
     entry_magic: usize::MAX,
     header_magic: usize::MAX,
-    global_level: &raw const p_ul,
+    global_level: (&raw const crate::startup::globals_retired::p_ul).cast(),
     no_local: NO_LOCAL_UNDOLEVEL,
-    no_sync: &raw const no_u_sync,
-    sandbox: &raw const sandbox,
-    textlock: &raw const textlock,
-    locked: expr_map_locked,
+    no_sync: (&raw const crate::startup::globals_retired::no_u_sync).cast(),
+    sandbox: (&raw const crate::startup::globals_retired::sandbox).cast(),
+    textlock: (&raw const crate::startup::globals_retired::textlock).cast(),
+    locked: unsafe {
+        core::mem::transmute::<unsafe extern "C-unwind" fn() -> bool, unsafe extern "C" fn() -> bool>(
+            crate::command::ex_docmd_retired::expr_map_locked,
+        )
+    },
     error: reovim_undo_native_error,
     save: &raw const reovim_storage_undo_save_host,
     beep: beep_flush,

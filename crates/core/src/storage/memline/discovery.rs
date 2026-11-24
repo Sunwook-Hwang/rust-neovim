@@ -136,9 +136,9 @@ pub(crate) unsafe fn reovim_storage_swap_exists(buffer: *mut c_void, name: *mut 
     unsafe {
         native::set_vim_var_string(47i32, name, -1);
         native::set_vim_var_string(48i32, ptr::null(), -1);
-        native::allbuf_lock += 1;
+        *(&raw mut crate::startup::globals_retired::allbuf_lock).cast::<i32>() += 1;
         native::swap_event(*field::<*mut u8>(buffer, native::BUF_FNAME));
-        native::allbuf_lock -= 1;
+        *(&raw mut crate::startup::globals_retired::allbuf_lock).cast::<i32>() -= 1;
         native::set_vim_var_string(47i32, ptr::null(), -1);
         match *native::get_vim_var_str(48i32) {
             b'o' => 1,
@@ -253,12 +253,13 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
         } else {
             filename
         };
-        native::msg_ext_skip_flush = true;
+        *(&raw mut crate::startup::globals_retired::msg_ext_skip_flush).cast::<bool>() = true;
         if listing {
             native::recovery_start();
         }
-        let directory = allocation::reovim_xmalloc(string_len(native::p_dir) + 1, a).cast::<u8>();
-        let mut parts = native::p_dir;
+        let p_dir = *(&raw const crate::startup::globals_retired::p_dir).cast::<*mut u8>();
+        let directory = allocation::reovim_xmalloc(string_len(p_dir) + 1, a).cast::<u8>();
+        let mut parts = p_dir;
         let mut total = 0;
         while *parts != 0 {
             let length =
@@ -376,7 +377,7 @@ pub(crate) unsafe fn reovim_storage_find_recovery(
                 native::FreeWild(found, files);
             }
         }
-        native::msg_ext_skip_flush = false;
+        *(&raw mut crate::startup::globals_retired::msg_ext_skip_flush).cast::<bool>() = false;
         allocation::reovim_xfree(directory.cast(), a);
         allocation::reovim_xfree(temp.cast(), a);
         total

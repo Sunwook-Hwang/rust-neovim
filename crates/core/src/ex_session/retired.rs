@@ -1,6 +1,6 @@
 //! Retired `ex_session.c` (REOVIM_RUST_CORE): its 4 C entry points, 6 host tables,
 //! `did_lcd` state, offset/command/default arrays, and static C callbacks now live here.
-#![allow(non_upper_case_globals, non_snake_case)]
+#![allow(unused_imports, non_upper_case_globals, non_snake_case)]
 
 use super::{
     SessionHost,
@@ -18,64 +18,79 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 
+use crate::foundations::memory_retired::reovim_allocation_host;
+use crate::value::typval_retired::reovim_value_host;
+#[inline]
+unsafe fn home_replace_save(buf: *mut c_void, src: *const u8) -> *mut u8 {
+    unsafe { crate::environment::home::home_replace_save_c(buf.cast_const().cast(), src) }
+}
+use crate::value::mbyte::retired::utfc_ptr2len;
+#[inline]
+unsafe fn alist_name(aep: *mut c_void) -> *mut u8 {
+    unsafe { crate::arglist::retired::alist_name(aep.cast_const().cast()) }
+}
+use crate::message::emsg;
+use crate::runtime::commands::do_source;
+#[inline]
+unsafe extern "C" fn get_globvar_dict() -> *const Dict {
+    unsafe {
+        (crate::value::expression::evaluator::vars::get_globvar_dict())
+            .cast_const()
+            .cast()
+    }
+}
+#[inline]
+unsafe fn buflist_findnr(nr: i32) -> *const c_void {
+    unsafe {
+        (crate::storage::buffer_retired::buflist_findnr(nr))
+            .cast_const()
+            .cast()
+    }
+}
+use crate::command::ex_docmd_retired::vim_mkdir_emsg;
+use crate::filesystem::reovim_os_isdir as os_isdir;
+use crate::value::window::retired::tabpage_index;
+#[inline]
+unsafe fn open_exfile(fname: *mut u8, forceit: i32, mode: *const u8) -> *mut c_void {
+    unsafe { crate::command::ex_docmd_retired::open_exfile(fname, forceit, mode.cast_mut().cast()) }
+}
+use crate::filesystem::operations::reovim_os_dirname as os_dirname;
+#[inline]
+unsafe fn vim_chdirfile(fname: *mut u8, trigger_autocmd: i32) -> i32 {
+    unsafe { crate::paths::file_search::vim_chdirfile(fname.cast_const().cast(), trigger_autocmd) }
+}
+#[inline]
+unsafe fn apply_autocmds(
+    event: i32,
+    fname: *mut u8,
+    fname_io: *mut u8,
+    force: bool,
+    buf: *mut c_void,
+) -> bool {
+    unsafe {
+        crate::autocmd::apply_autocmds(
+            event,
+            fname.cast_const().cast(),
+            fname_io.cast_const().cast(),
+            force,
+            buf,
+        )
+    }
+}
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_allocation_host: AllocationHost;
-    static reovim_option_host: OptionHost;
-    static reovim_value_host: ValueHost;
-
-    static ssop_flags: u32;
-    static vop_flags: u32;
-    static topframe: *const c_void;
-    static Rows: i32;
-    static Columns: i32;
-    static p_acd: i32;
-    static mut curbuf: *mut c_void;
-    static mut curwin: *mut c_void;
-    static p_vdir: *const u8;
+    static reovim_option_host: crate::options::OptionHost;
     static hash_removed: u8;
-    static global_alist: u8;
-    static firstbuf: *const c_void;
-    static first_tabpage: *const c_void;
-    static curtab: *const c_void;
-    static firstwin: *mut c_void;
-    static globaldir: *const u8;
-    static p_stal: i64;
-    static p_wh: i64;
-    static p_wiw: i64;
-    static p_shm: *const u8;
-    static p_hls: i32;
-    static no_hlsearch: bool;
-
-    fn home_replace_save(buf: *mut c_void, src: *const u8) -> *mut u8;
-    fn utfc_ptr2len(p: *const u8) -> i32;
-    fn alist_name(aep: *mut c_void) -> *mut u8;
     fn vim_FullName(fname: *const u8, buf: *mut u8, len: usize, force: bool) -> i32;
     fn add_pathsep(p: *mut u8) -> bool;
-    fn do_source(fname: *mut u8, check_other: bool, is_vimrc: i32, ret_sid: *mut i32) -> i32;
-    fn emsg(s: *const u8) -> bool;
-    fn get_globvar_dict() -> *const Dict;
-    fn buflist_findnr(nr: i32) -> *const c_void;
     fn makemap(fd: *mut c_void, buf: *mut c_void) -> i32;
     fn makeset(fd: *mut c_void, opt_flags: i32, local_only: bool) -> i32;
     fn makefoldset(fd: *mut c_void) -> i32;
     fn put_folds(fd: *mut c_void, wp: *mut c_void) -> i32;
-    fn tabpage_index(ftp: *mut c_void) -> i32;
-    fn os_isdir(name: *const u8) -> bool;
-    fn vim_mkdir_emsg(name: *const u8, prot: i32) -> i32;
-    fn open_exfile(fname: *mut u8, forceit: i32, mode: *const u8) -> *mut c_void;
-    fn os_dirname(buf: *mut u8, len: usize) -> i32;
-    fn vim_chdirfile(fname: *mut u8, trigger_autocmd: i32) -> i32;
     fn shorten_fnames(force: bool);
     fn fclose(stream: *mut c_void) -> i32;
     fn set_vim_var_string(idx: i32, val: *const u8, len: isize);
-    fn apply_autocmds(
-        event: i32,
-        fname: *mut u8,
-        fname_io: *mut u8,
-        force: bool,
-        buf: *mut c_void,
-    ) -> bool;
 }
 
 /// `DOSO_NONE`
@@ -239,10 +254,11 @@ unsafe impl Sync for WriteHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_session_host: SessionHost = SessionHost {
-    flags: &raw const ssop_flags,
-    topframe: (&raw const topframe).cast(),
-    rows: &raw const Rows,
-    columns: &raw const Columns,
+    flags: (&raw const crate::startup::globals_retired::ssop_flags).cast::<u32>(),
+    topframe: ((&raw const crate::startup::globals_retired::topframe).cast::<*const c_void>())
+        .cast(),
+    rows: (&raw const crate::startup::globals_retired::Rows).cast::<i32>(),
+    columns: (&raw const crate::startup::globals_retired::Columns).cast::<i32>(),
     offsets: (&raw const reovim_session_offsets).cast(),
 };
 
@@ -250,11 +266,13 @@ pub static reovim_session_host: SessionHost = SessionHost {
 pub static reovim_session_path_host: PathHost = PathHost {
     allocation: &raw const reovim_allocation_host,
     options: &raw const reovim_option_host,
-    flags: &raw const ssop_flags,
-    autochdir: &raw const p_acd,
+    flags: (&raw const crate::startup::globals_retired::ssop_flags).cast::<u32>(),
+    autochdir: (&raw const crate::startup::globals_retired::p_acd).cast::<i32>(),
     did_lcd: &raw const did_lcd,
-    current_buffer: (&raw const curbuf).cast(),
-    view_directory: (&raw const p_vdir).cast(),
+    current_buffer: ((&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>())
+        .cast(),
+    view_directory: ((&raw const crate::startup::globals_retired::p_vdir).cast::<*const u8>())
+        .cast(),
     offsets: (&raw const reovim_session_path_offsets).cast(),
     home: reovim_session_home,
     cluster: utfc_ptr2len,
@@ -277,10 +295,11 @@ pub static reovim_session_globals_host: GlobalsHost = GlobalsHost {
 pub static reovim_session_view_host: ViewHost = ViewHost {
     session: &raw const reovim_session_host,
     paths: &raw const reovim_session_path_host,
-    view_flags: &raw const vop_flags,
-    global_arguments: (&raw const global_alist).cast(),
-    current_window: &raw mut curwin,
-    current_buffer: &raw mut curbuf,
+    view_flags: (&raw const crate::startup::globals_retired::vop_flags).cast::<u32>(),
+    global_arguments: ((&raw const crate::startup::globals_retired::global_alist).cast::<u8>())
+        .cast(),
+    current_window: (&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>(),
+    current_buffer: (&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
     did_lcd: &raw mut did_lcd,
     offsets: (&raw const reovim_view_offsets).cast(),
     find_buffer: reovim_view_find_buffer,
@@ -294,15 +313,21 @@ pub static reovim_session_view_host: ViewHost = ViewHost {
 pub static reovim_session_opens_host: OpensHost = OpensHost {
     views: &raw const reovim_session_view_host,
     globals: &raw const reovim_session_globals_host,
-    first_buffer: (&raw const firstbuf).cast(),
-    first_tab: (&raw const first_tabpage).cast(),
-    current_tab: (&raw const curtab).cast(),
-    first_window: &raw const firstwin,
-    global_directory: (&raw const globaldir).cast(),
-    show_tabline: &raw const p_stal,
-    window_height: &raw const p_wh,
-    window_width: &raw const p_wiw,
-    short_messages: (&raw const p_shm).cast(),
+    first_buffer: ((&raw const crate::startup::globals_retired::firstbuf).cast::<*const c_void>())
+        .cast(),
+    first_tab: ((&raw const crate::startup::globals_retired::first_tabpage)
+        .cast::<*const c_void>())
+    .cast(),
+    current_tab: ((&raw const crate::startup::globals_retired::curtab).cast::<*const c_void>())
+        .cast(),
+    first_window: (&raw const crate::startup::globals_retired::firstwin).cast::<*mut c_void>(),
+    global_directory: ((&raw const crate::startup::globals_retired::globaldir).cast::<*const u8>())
+        .cast(),
+    show_tabline: (&raw const crate::startup::globals_retired::p_stal).cast::<i64>(),
+    window_height: (&raw const crate::startup::globals_retired::p_wh).cast::<i64>(),
+    window_width: (&raw const crate::startup::globals_retired::p_wiw).cast::<i64>(),
+    short_messages: ((&raw const crate::startup::globals_retired::p_shm).cast::<*const u8>())
+        .cast(),
     offsets: (&raw const reovim_opens_offsets).cast(),
     tab_index: reovim_session_tab_index,
 };
@@ -313,8 +338,8 @@ pub static reovim_session_write_host: WriteHost = WriteHost {
     argument_offsets: (&raw const reovim_write_offsets).cast(),
     commands: (&raw const reovim_write_commands).cast(),
     defaults: (&raw const reovim_write_defaults).cast(),
-    highlight_search: &raw const p_hls,
-    no_highlight_search: &raw const no_hlsearch,
+    highlight_search: (&raw const crate::startup::globals_retired::p_hls).cast::<i32>(),
+    no_highlight_search: (&raw const crate::startup::globals_retired::no_hlsearch).cast::<bool>(),
     is_directory: os_isdir,
     mkdir: reovim_write_mkdir,
     open: reovim_write_open,

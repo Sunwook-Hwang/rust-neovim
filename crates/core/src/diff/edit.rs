@@ -7,11 +7,6 @@ use super::{
 use crate::options::{field, load};
 use core::{ffi::c_void, ptr};
 
-unsafe extern "C" {
-    static mut need_diff_redraw: bool;
-    static mut diff_need_scrollbind: bool;
-}
-
 struct Edit {
     first: i32,
     last: i32,
@@ -188,8 +183,8 @@ unsafe fn diff_mark_adjust_tp(tab: *mut c_void, slot: usize, mut edit: Edit, h: 
             }
         }
         if tab == *h.windows().current_tab {
-            need_diff_redraw = true;
-            diff_need_scrollbind = true;
+            *(&raw mut crate::startup::globals_retired::need_diff_redraw).cast::<bool>() = true;
+            *(&raw mut crate::startup::globals_retired::diff_need_scrollbind).cast::<bool>() = true;
         }
     }
 }

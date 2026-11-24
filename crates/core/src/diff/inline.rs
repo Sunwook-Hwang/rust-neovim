@@ -2,7 +2,6 @@
 use super::{
     Block, Buffers, SLOTS, active_slots,
     compare::{copy_line, reovim_diff_equal_char, reovim_mbyte_host},
-    engine::reovim_memline_host,
     reovim_diff_check_sanity,
     retired::diff_tabs,
     status::{Change, DiffLine},
@@ -111,7 +110,7 @@ unsafe fn diff_find_change_simple(
             let peer = reovim_ml_get_buf(
                 buffers[i],
                 block.line[i] + offset,
-                &raw const reovim_memline_host,
+                &raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST.0,
             );
             compare_ends(text, peer, flags, first, last);
         }

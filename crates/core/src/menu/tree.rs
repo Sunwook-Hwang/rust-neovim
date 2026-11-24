@@ -195,7 +195,7 @@ pub(crate) unsafe fn reovim_menu_getbyname(path: *const u8) -> *mut Menu {
     unsafe {
         let allocation = &raw const retired::reovim_allocation_host;
         let saved = reovim_xstrdup(path, allocation);
-        let mut menu = retired::root_menu;
+        let mut menu = *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
         let mut name = saved;
         let mut gave_error = false;
         while *name != 0 {
@@ -232,7 +232,7 @@ pub(crate) unsafe fn reovim_menu_getbyname(path: *const u8) -> *mut Menu {
 pub(crate) unsafe fn reovim_menu_find(path: *const u8) -> *mut Menu {
     unsafe {
         let allocation = &raw const retired::reovim_allocation_host;
-        let mut menu = retired::root_menu;
+        let mut menu = *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
         let saved = reovim_xstrdup(path, allocation);
         let mut name = saved;
         let mut path_error = false;

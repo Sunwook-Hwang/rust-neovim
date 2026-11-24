@@ -6,10 +6,7 @@ use super::{
 };
 use crate::{
     allocation::{xfree, xmalloc},
-    command::{
-        substitution::reovim_filter_command,
-        write_commands::{WriteHost, reovim_write_secure},
-    },
+    command::{substitution::reovim_filter_command, write_commands::reovim_write_secure},
     decoration::NativeVec,
     fileio::temp_host,
     filesystem::{operations::reovim_os_remove, reovim_os_fopen},
@@ -43,26 +40,14 @@ pub(super) const READBIN: &CStr = c"rb";
 unsafe extern "C" {
     pub(super) static reovim_message_core_host: Host;
     static reovim_profile_host: ProfileHost;
-    static reovim_write_host: WriteHost;
-    static mut State: i32;
-    static mut emsg_silent: i32;
-    static mut p_verbose: i64;
-    pub(super) static mut p_sh: *mut u8;
-    static mut do_profiling: i32;
-    static mut no_check_timestamps: i32;
-    pub(super) static e_notmp: u8;
-    static e_shellempty: u8;
-    static e_cannot_read_from_str_2: u8;
-    pub(super) static e_cant_read_file_str: u8;
     pub(crate) fn reovim_text_gettext(message: *const u8) -> *const u8;
-    fn tag_freematch();
     pub(super) fn fseek(f: *mut c_void, offset: c_long, whence: i32) -> i32;
     pub(super) fn ftell(f: *mut c_void) -> c_long;
     pub(super) fn fread(out: *mut c_void, size: usize, num: usize, f: *mut c_void) -> usize;
     pub(super) fn fclose(f: *mut c_void) -> i32;
 }
 pub(super) unsafe fn check_secure() -> bool {
-    unsafe { reovim_write_secure(&raw const reovim_write_host) }
+    unsafe { reovim_write_secure(&raw const crate::command::ex_cmds_retired::reovim_write_host) }
 }
 pub(super) unsafe fn vim_tempname() -> *mut u8 {
     unsafe { (*temp_host()).tempname() }
@@ -75,14 +60,14 @@ pub(super) unsafe fn free(p: *mut u8) {
 unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *mut u8) -> i32 {
     unsafe {
         let msg = &reovim_message_core_host;
-        let previous = State;
+        let previous = *(&raw const crate::startup::globals_retired::State).cast::<i32>();
         let mut input: NativeVec<u8> = mem::zeroed();
         let mut output = ptr::null_mut();
         let mut dest = ptr::null_mut();
         let mut forward = flags & (SHELL_OPT_HIDE_MESS | SHELL_OPT_EXPAND) == 0;
         reovim_signal_reject_deadly();
         if forward {
-            State = MODE_EXTERNCMD;
+            *(&raw mut crate::startup::globals_retired::State).cast::<i32>() = MODE_EXTERNCMD;
             if flags & SHELL_OPT_WRITE != 0 {
                 reovim_read_input(&mut input);
             }
@@ -94,6 +79,7 @@ unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *mut 
             }
         }
         let mut nread = 0;
+        let emsg_silent = *(&raw const crate::startup::globals_retired::emsg_silent).cast::<i32>();
         let code = reovim_do_os_system(
             reovim_shell_build_argv(cmd, extra),
             input.items,
@@ -108,7 +94,10 @@ unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *mut 
             reovim_write_output(output, nread, true);
             free(output);
         }
-        if emsg_silent == 0 && code != 0 && flags & SHELL_OPT_SILENT == 0 {
+        if *(&raw const crate::startup::globals_retired::emsg_silent).cast::<i32>() == 0
+            && code != 0
+            && flags & SHELL_OPT_SILENT == 0
+        {
             message::reovim_msg_ext_set_kind(c"shell_ret".as_ptr().cast(), msg);
             if !ui::reovim_ui_has(UI_MESSAGES, msg.ui) {
                 message::reovim_msg_putchar(10, msg);
@@ -116,7 +105,7 @@ unsafe extern "C" fn reovim_os_call_shell(cmd: *mut u8, flags: i32, extra: *mut 
             message::reovim_msg_puts(reovim_text_gettext(c"shell returned ".as_ptr().cast()), msg);
             message::reovim_msg_outnum(code, msg);
         }
-        State = previous;
+        *(&raw mut crate::startup::globals_retired::State).cast::<i32>() = previous;
         reovim_signal_accept_deadly();
         code
     }
@@ -128,7 +117,8 @@ pub(crate) unsafe fn message_host() -> *const Host {
 pub(crate) unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extra: *mut u8) -> i32 {
     unsafe {
         let msg = &reovim_message_core_host;
-        if p_verbose > 3 {
+        let p_sh = *(&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>();
+        if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 3 {
             message::reovim_verbose_enter(msg);
             message::smsg_fmt(
                 0,
@@ -143,18 +133,20 @@ pub(crate) unsafe extern "C" fn reovim_call_shell(cmd: *mut u8, flags: i32, extr
             message::reovim_verbose_leave(msg);
         }
         let mut time = 0;
-        if do_profiling == PROF_YES {
+        if *(&raw const crate::startup::globals_retired::do_profiling).cast::<i32>() == PROF_YES {
             reovim_profile_child_enter(&mut time, &raw const reovim_profile_host);
         }
         let code = if *p_sh == 0 {
-            message::emsg(reovim_text_gettext(&raw const e_shellempty));
+            message::emsg(reovim_text_gettext(
+                (&raw const crate::startup::globals_retired::e_shellempty).cast(),
+            ));
             -1
         } else {
-            tag_freematch();
+            crate::tag::retired::tag_freematch();
             reovim_os_call_shell(cmd, flags, extra)
         };
         reovim_vars_set_number(VV_SHELL_ERROR, i64::from(code), msg.vars);
-        if do_profiling == PROF_YES {
+        if *(&raw const crate::startup::globals_retired::do_profiling).cast::<i32>() == PROF_YES {
             reovim_profile_child_exit(&mut time, &raw const reovim_profile_host);
         }
         code
@@ -170,7 +162,9 @@ unsafe fn read_temp(path: *mut u8, ret_len: *mut usize) -> *mut u8 {
         };
         if len == -1 || fseek(f, 0, SEEK_SET) == -1 {
             message::semsg_fmt(
-                reovim_text_gettext(&raw const e_cannot_read_from_str_2),
+                reovim_text_gettext(
+                    (&raw const crate::startup::globals_retired::e_cannot_read_from_str_2).cast(),
+                ),
                 &[message::FormatArg::Str(path)],
             );
             if !f.is_null() {
@@ -185,7 +179,9 @@ unsafe fn read_temp(path: *mut u8, ret_len: *mut usize) -> *mut u8 {
         reovim_os_remove(path);
         if n != len {
             message::semsg_fmt(
-                reovim_text_gettext(&raw const e_cant_read_file_str),
+                reovim_text_gettext(
+                    (&raw const crate::startup::globals_retired::e_cant_read_file_str).cast(),
+                ),
                 &[message::FormatArg::Str(path)],
             );
             free(out);
@@ -216,17 +212,19 @@ pub(crate) unsafe extern "C" fn reovim_get_cmd_output(
         }
         let temp = vim_tempname();
         if temp.is_null() {
-            message::emsg(reovim_text_gettext(&raw const e_notmp));
+            message::emsg(reovim_text_gettext(
+                (&raw const crate::startup::globals_retired::e_notmp).cast(),
+            ));
             return ptr::null_mut();
         }
         let command = reovim_filter_command(cmd, input, temp, false, substitution_host());
-        no_check_timestamps += 1;
+        *(&raw mut crate::startup::globals_retired::no_check_timestamps).cast::<i32>() += 1;
         reovim_call_shell(
             command,
             SHELL_OPT_DO_OUT | SHELL_OPT_EXPAND | flags,
             ptr::null_mut(),
         );
-        no_check_timestamps -= 1;
+        *(&raw mut crate::startup::globals_retired::no_check_timestamps).cast::<i32>() -= 1;
         free(command);
         let output = read_temp(temp, ret_len);
         free(temp);

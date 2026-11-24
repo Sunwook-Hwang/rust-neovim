@@ -1698,33 +1698,9 @@ static mut API_METADATA: Object = Object {
 };
 static mut API_METADATA_MEMORY: *mut c_void = ptr::null_mut();
 unsafe extern "C" {
-    static reovim_allocation_host: AllocationHost;
-    static reovim_value_host: ValueHost;
-    static reovim_evaluator_host: EvaluatorHost;
     static reovim_decode_host: DecodeHost;
-    static reovim_user_function_host: UserFunctionHost;
     static reovim_unpacker_host: unpacker::Host;
-    static reovim_memline_host: crate::storage::memline::Host;
     static reovim_lua_runtime_host: crate::lua::converter::executor::RuntimeHost;
-    static reovim_highlight_group_boundary_host: crate::highlight_group::boundary::BoundaryHost;
-    static reovim_ex_lifecycle_host: crate::ex_eval::lifecycle::LifecycleHost;
-    static reovim_mark_host: crate::value::marks::MarkHost;
-    static mut curbuf: *mut c_void;
-    static mut curwin: *mut c_void;
-    static mut curtab: *mut c_void;
-    static mut buffer_handles: Map;
-    static mut window_handles: Map;
-    static mut tabpage_handles: Map;
-    static mut current_exception: *mut c_void;
-    static mut msg_list: *mut *mut c_void;
-    static mut got_int: bool;
-    static mut did_throw: bool;
-    static mut need_rethrow: bool;
-    static mut did_emsg: i32;
-    static mut force_abort: bool;
-    static mut trylevel: i32;
-    static mut current_sctx: ScriptContext;
-    static mut IObuff: [u8; IOSIZE];
     fn script_is_lua(sid: i32) -> bool;
     fn vsnprintf(out: *mut u8, size: usize, format: *const u8, args: VaList<'_>) -> i32;
 }
@@ -1741,44 +1717,45 @@ unsafe impl Sync for Host {}
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_api_helpers_host: Host = Host {
-    allocation: &raw const reovim_allocation_host,
-    values: &raw const reovim_value_host,
-    evaluator: &raw const reovim_evaluator_host,
+    allocation: &raw const crate::foundations::memory_retired::reovim_allocation_host,
+    values: &raw const crate::value::typval_retired::reovim_value_host,
+    evaluator: &raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host,
     decode: &raw const reovim_decode_host,
-    user: &raw const reovim_user_function_host,
+    user:
+        &raw const crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host,
     unpacker: &raw const reovim_unpacker_host,
-    storage: &raw const reovim_memline_host,
+    storage: (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST).cast(),
     lua: &raw const reovim_lua_runtime_host,
-    groups: &raw const reovim_highlight_group_boundary_host,
-    exceptions: &raw const reovim_ex_lifecycle_host,
-    marks: &raw const reovim_mark_host,
-    current_buffer: &raw mut curbuf,
-    current_window: &raw mut curwin,
-    current_tab: &raw mut curtab,
+    groups: &raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host,
+    exceptions: &raw const crate::ex_eval::retired::reovim_ex_lifecycle_host,
+    marks: &raw const crate::value::marks::retired::reovim_mark_host,
+    current_buffer: (&raw mut crate::startup::globals_retired::curbuf).cast(),
+    current_window: (&raw mut crate::startup::globals_retired::curwin).cast(),
+    current_tab: (&raw mut crate::startup::globals_retired::curtab).cast(),
     // offsetof(buf_T, b_ml.ml_line_count), offsetof(buf_T, handle)
     buffer_lines: 8,
     buffer_handle: 0,
     // MAXLNUM, MAXCOL
     max_line: i32::MAX as i64,
     max_column: i32::MAX as i64,
-    buffer_handles: &raw mut buffer_handles,
-    window_handles: &raw mut window_handles,
-    tabpage_handles: &raw mut tabpage_handles,
+    buffer_handles: (&raw mut crate::startup::globals_retired::buffer_handles).cast(),
+    window_handles: (&raw mut crate::startup::globals_retired::window_handles).cast(),
+    tabpage_handles: (&raw mut crate::startup::globals_retired::tabpage_handles).cast(),
     // HLF_E
     error_highlight: 6,
-    exception: &raw mut current_exception,
-    messages: &raw mut msg_list,
-    interrupted: &raw mut got_int,
-    throwing: &raw mut did_throw,
-    rethrow: &raw mut need_rethrow,
-    emsg: &raw mut did_emsg,
-    force_abort: &raw mut force_abort,
-    try_level: &raw mut trylevel,
+    exception: (&raw mut crate::startup::globals_retired::current_exception).cast(),
+    messages: (&raw mut crate::startup::globals_retired::msg_list).cast(),
+    interrupted: (&raw mut crate::startup::globals_retired::got_int).cast(),
+    throwing: (&raw mut crate::startup::globals_retired::did_throw).cast(),
+    rethrow: (&raw mut crate::startup::globals_retired::need_rethrow).cast(),
+    emsg: (&raw mut crate::startup::globals_retired::did_emsg).cast(),
+    force_abort: (&raw mut crate::startup::globals_retired::force_abort).cast(),
+    try_level: (&raw mut crate::startup::globals_retired::trylevel).cast(),
     // offsetof(except_T, throw_name), offsetof(except_T, throw_lnum), offsetof(except_T, value)
     exception_name: 24,
     exception_line: 32,
     exception_value: 8,
-    script: &raw mut current_sctx,
+    script: (&raw mut crate::startup::globals_retired::current_sctx).cast(),
     // VIML_INTERNAL_CALL (INTERNAL_CALL_MASK), LUA_INTERNAL_CALL
     internal_vim: 1 << 63,
     internal_lua: (1 << 63) + 1,
@@ -1791,7 +1768,7 @@ pub static reovim_api_helpers_host: Host = Host {
     metadata: &raw mut API_METADATA,
     metadata_memory: &raw mut API_METADATA_MEMORY,
     format: format_va_list,
-    scratch: (&raw mut IObuff).cast(),
+    scratch: (&raw mut crate::startup::globals_retired::IObuff).cast(),
     scratch_size: IOSIZE,
 };
 macro_rules! entry{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{

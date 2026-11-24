@@ -5,6 +5,9 @@ use super::{
     reovim_diff_check_sanity, reovim_diff_linematch, reovim_diff_set_topline,
     reovim_get_max_diff_length, reovim_run_linematch_algorithm, update::reovim_ex_diffupdate,
 };
+pub(super) use crate::fold::retired::{
+    reovim_fold_host, reovim_fold_mutation_host, reovim_fold_query_host,
+};
 use crate::{
     cursor::viewport,
     decoration::reovim_decor_conceal_line,
@@ -14,13 +17,6 @@ use crate::{
     value::window::reovim_buf_valid,
 };
 use core::{ffi::c_void, ptr};
-
-unsafe extern "C" {
-    pub(super) static reovim_fold_mutation_host: fold::MutationHost;
-    pub(super) static reovim_fold_query_host: fold::QueryHost;
-    pub(super) static reovim_fold_host: fold::Host;
-    static mut need_diff_redraw: bool;
-}
 
 unsafe fn find_block(mut block: *mut Block, slot: usize, line: i32) -> *mut Block {
     unsafe {
@@ -232,7 +228,7 @@ pub(crate) unsafe extern "C" fn reovim_diff_redraw(folds: bool) {
         let windows = tabs.windows();
         let mut other = ptr::null_mut();
         let (mut max_current, mut max_other) = (false, false);
-        need_diff_redraw = false;
+        *(&raw mut crate::startup::globals_retired::need_diff_redraw).cast::<bool>() = false;
         let mut win = *windows.first_win;
         while !win.is_null() {
             if load::<i32>(win, windows.win_diff) != 0

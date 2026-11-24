@@ -6,7 +6,8 @@
 use super::{text::TextState, *};
 use crate::{
     decoration::{NativeVec, VirtChunk},
-    value::{Value, expression::evaluator::parser::ScriptContext},
+    startup::globals_retired,
+    value::Value,
 };
 use core::ffi::c_char;
 
@@ -46,32 +47,16 @@ use crate::value::marks::retired::entry_setpcmark as setpcmark;
 pub(super) use crate::value::mbyte::retired::{mb_adjust_cursor, utfc_ptr2len};
 pub(super) use crate::value::operators::retired::skip_comment;
 
+pub(super) use crate::decoration_retired::reovim_decoration_host;
+pub(super) use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
+pub(super) use crate::value::expression::text::retired::reovim_text_host;
+
 // C globals, and functions other modules declare with the plain C ABI; the host fields
 // take those function addresses as `C-unwind` pointers (see `unwind`).
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     static reovim_array_host: u8;
-    pub(super) static reovim_evaluator_host: u8;
-    pub(super) static reovim_decoration_host: u8;
-    pub(super) static reovim_text_host: u8;
     pub(super) static reovim_expression_host: u8;
-    pub(super) static mut current_sctx: ScriptContext;
-    pub(super) static mut did_emsg: i32;
-    pub(super) static mut emsg_off: i32;
-    pub(super) static VIsual_active: bool;
-    pub(super) static mut VIsual: Position;
-    pub(super) static p_sel: *const u8;
-    pub(super) static mut curbuf: *mut c_void;
-    pub(super) static mut KeyTyped: bool;
-    pub(super) static diff_context: i32;
-    static disable_fold_update: i32;
-    static need_diff_redraw: bool;
-    static mut got_int: bool;
-    static firstwin: *mut c_void;
-    static curwin: *mut c_void;
-    static p_fcl: *const u8;
-    static State: i32;
-    static e_modifiable: c_char;
 }
 /// The same function address typed as a `C-unwind` host field (identical call ABI).
 macro_rules! unwind {($f:expr,fn($($a:ty),*)$(->$r:ty)?)=>{
@@ -172,7 +157,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_fold_native_set_number(index: i32,
 }
 pub(super) unsafe extern "C-unwind" fn reovim_fold_native_marker_error() {
     unsafe {
-        emsg((&raw const e_modifiable).cast());
+        emsg((&raw const globals_retired::e_modifiable).cast());
     }
 }
 unsafe extern "C-unwind" fn reovim_fold_native_manual_error(create: bool) {
@@ -244,9 +229,9 @@ pub static reovim_fold_finish_host: u8 = 0;
 #[unsafe(no_mangle)]
 pub static reovim_fold_mutation_host: MutationHost = MutationHost {
     query: &raw const reovim_fold_query_host,
-    disabled: &raw const disable_fold_update,
-    diff_redraw: &raw const need_diff_redraw,
-    interrupted: &raw mut got_int,
+    disabled: (&raw const globals_retired::disable_fold_update).cast(),
+    diff_redraw: (&raw const globals_retired::need_diff_redraw).cast(),
+    interrupted: (&raw mut globals_retired::got_int).cast(),
     create_markers: boundary::reovim_fold_native_create_markers,
     parse_markers: boundary::reovim_fold_native_parse_markers,
     delete_markers: boundary::reovim_fold_native_delete_markers,
@@ -264,7 +249,7 @@ pub static reovim_fold_mutation_host: MutationHost = MutationHost {
 #[unsafe(no_mangle)]
 pub static reovim_fold_query_host: QueryHost = QueryHost {
     control: &raw const reovim_fold_control_host,
-    first_window: &raw const firstwin,
+    first_window: (&raw const globals_retired::firstwin).cast(),
     lines: W_LINES,
     lines_valid: W_LINES_VALID,
     line_count: B_ML_LINE_COUNT,
@@ -277,8 +262,8 @@ pub static reovim_fold_query_host: QueryHost = QueryHost {
 #[unsafe(no_mangle)]
 pub static reovim_fold_control_host: ControlHost = ControlHost {
     tree: &raw const reovim_fold_host,
-    current: &raw const curwin,
-    foldclose: &raw const p_fcl,
+    current: (&raw const globals_retired::curwin).cast(),
+    foldclose: (&raw const globals_retired::p_fcl).cast(),
     invalid_top: &raw const invalid_top,
     invalid_bottom: &raw const invalid_bot,
     previous_line: &raw const prev_lnum,
@@ -295,7 +280,7 @@ pub static reovim_fold_control_host: ControlHost = ControlHost {
 pub static reovim_fold_host: Host = Host {
     arrays: (&raw const reovim_array_host).cast(),
     changed: &raw mut fold_changed,
-    state: &raw const State,
+    state: (&raw const globals_retired::State).cast(),
     insert_mode: MODE_INSERT,
     folds: W_FOLDS,
     manual: W_FOLD_MANUAL,

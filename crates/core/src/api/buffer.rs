@@ -2,7 +2,14 @@
 #![allow(clippy::too_many_arguments)]
 use super::helpers;
 use crate::autocmd::retired::{aucmd_prepbuf, aucmd_restbuf};
+use crate::command::ex_cmds_retired::reovim_write_host;
+use crate::input::mapping::retired::reovim_mapping_host;
+use crate::storage::change::retired::reovim_storage_view_host;
+use crate::storage::memline::native::REOVIM_MEMLINE_HOST as reovim_memline_host;
+use crate::storage::undo::retired::reovim_storage_undo_host;
+use crate::value::marks::retired::reovim_mark_host;
 use crate::value::operators::retired::get_region_bytecount;
+use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 use crate::{
     allocation::{self, Arena},
     command::write_commands,
@@ -27,15 +34,6 @@ use core::{
 };
 unsafe extern "C" {
     fn strchr(text: *const u8, byte: i32) -> *mut u8;
-    static reovim_window_host: u8;
-    static reovim_memline_host: u8;
-    static reovim_storage_undo_host: u8;
-    static reovim_storage_view_host: u8;
-    static reovim_mark_host: u8;
-    static reovim_mapping_host: u8;
-    static reovim_lua_runtime_host: u8;
-    static reovim_write_host: u8;
-    static VIsual_mode: i32;
 }
 #[repr(C)]
 pub struct AttachOptions {
@@ -1093,7 +1091,10 @@ unsafe fn set_text(
                 (&raw const reovim_mark_host).cast::<crate::value::marks::MarkHost>(),
             );
             let cur = (*(*w.mouse).viewport).cursor;
-            if *(*cur).visual_active && b == *w.current_buf && VIsual_mode != 22 {
+            if *(*cur).visual_active
+                && b == *w.current_buf
+                && *(&raw const crate::startup::globals_retired::VIsual_mode).cast::<i32>() != 22
+            {
                 fix_position(
                     b,
                     (*cur).visual,
@@ -1562,7 +1563,7 @@ unsafe fn call(id: i32, fun: i32, e: *mut Error, scratch: *mut c_void) -> Object
             2,
             ptr::null_mut(),
             e,
-            (&raw const reovim_lua_runtime_host).cast(),
+            crate::host_tables::lua_runtime().cast(),
         );
         aucmd_restbuf(scratch.cast());
         helpers::reovim_api_try_leave(
@@ -1722,7 +1723,6 @@ unsafe fn legacy_del(id: i32, index: i64, arena: *mut Arena, e: *mut Error) {
 export!(reovim_api_buffer_legacy_get_line,legacy_get,(id:i32,index:i64,arena:*mut Arena,e:*mut Error)->String);
 export!(reovim_api_buffer_legacy_set_line,legacy_set,(id:i32,index:i64,line:String,arena:*mut Arena,e:*mut Error)->());
 export!(reovim_api_buffer_legacy_del_line,legacy_del,(id:i32,index:i64,arena:*mut Arena,e:*mut Error)->());
-unsafe extern "C" {}
 /// # Safety
 /// Actual Native update service buffers, arrays, Lua state and arena must be live.
 #[unsafe(no_mangle)]

@@ -7,6 +7,7 @@ use super::{FuzzyHost, Item, StringMatch};
 use crate::{
     codec::REOVIM_BINARY_CODEC_HOST,
     garray::GArray,
+    startup::globals_retired,
     value::{Callback, Value, mbyte::Position},
 };
 use core::ffi::c_void;
@@ -30,14 +31,7 @@ unsafe extern "C" {
         size: usize,
         compare: unsafe extern "C" fn(*const c_void, *const c_void) -> i32,
     );
-    static reovim_value_host: crate::value::ValueHost;
-    static reovim_complete_host: crate::input::complete::CompleteHost;
     static reovim_array_host: crate::garray::ArrayHost;
-    static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
-    static e_listarg: u8;
-    static e_invarg2: u8;
-    static e_invargNval: u8;
-    static e_invargval: u8;
 }
 use crate::value::expression::text::retired::entry_vim_iswordc as vim_iswordc;
 use crate::value::mbyte::retired::{mb_islower, mb_isupper, reovim_unicode_property};
@@ -67,13 +61,22 @@ unsafe extern "C" fn reovim_fuzzy_native_error(kind: i32, name: *const u8, value
     use crate::message::{FormatArg, semsg_fmt};
     unsafe {
         match kind {
-            0 => semsg_fmt(&raw const e_listarg, &[FormatArg::Str(name)]),
-            1 => semsg_fmt(&raw const e_invarg2, &[FormatArg::Str(name)]),
+            0 => semsg_fmt(
+                (&raw const globals_retired::e_listarg).cast(),
+                &[FormatArg::Str(name)],
+            ),
+            1 => semsg_fmt(
+                (&raw const globals_retired::e_invarg2).cast(),
+                &[FormatArg::Str(name)],
+            ),
             2 => semsg_fmt(
-                &raw const e_invargNval,
+                (&raw const globals_retired::e_invargNval).cast(),
                 &[FormatArg::Str(name), FormatArg::Str(value)],
             ),
-            _ => semsg_fmt(&raw const e_invargval, &[FormatArg::Str(name)]),
+            _ => semsg_fmt(
+                (&raw const globals_retired::e_invargval).cast(),
+                &[FormatArg::Str(name)],
+            ),
         };
     }
 }
@@ -125,8 +128,8 @@ unsafe impl Sync for FuzzyHost {}
 #[unsafe(no_mangle)]
 pub static reovim_fuzzy_host: FuzzyHost = FuzzyHost {
     dictionary_string: tv_dict_get_string,
-    values: &raw const reovim_value_host,
-    completion: &raw const reovim_complete_host,
+    values: (&raw const crate::value::typval_retired::reovim_value_host).cast(),
+    completion: (&raw const crate::input::complete::retired::reovim_complete_host).cast(),
     callback_call,
     callback_free,
     dictionary_argument: tv_check_for_nonnull_dict_arg,
@@ -134,7 +137,7 @@ pub static reovim_fuzzy_host: FuzzyHost = FuzzyHost {
     sort_items: reovim_fuzzy_native_sort_items,
     codecs: &REOVIM_BINARY_CODEC_HOST,
     arrays: &raw const reovim_array_host,
-    mbyte: &raw const reovim_mbyte_host,
+    mbyte: (&raw const crate::value::mbyte::retired::reovim_mbyte_host).cast(),
     word: vim_iswordc,
     upper: mb_isupper,
     lower: mb_islower,

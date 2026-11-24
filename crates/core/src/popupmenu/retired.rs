@@ -6,51 +6,14 @@
 use super::{Host, State as PumState, Want};
 use crate::{
     compositor::Grid,
-    decoration::{ApiArray, ApiObject, ApiString},
+    decoration::{ApiArray, ApiString},
     input::complete::PopupItem,
     menu::ownership::Menu,
+    startup::globals_retired,
 };
 use core::{ffi::c_void, mem};
 
 unsafe extern "C" {
-    static reovim_mouse_host: u8;
-    static reovim_complete_host: u8;
-    static reovim_command_boundary_host: u8;
-    static reovim_fuzzy_host: u8;
-    static reovim_menu_execution_host: u8;
-    static reovim_grid_host: u8;
-    static reovim_ui_host: u8;
-    static reovim_compositor_host: u8;
-    static reovim_screen_host: u8;
-    static reovim_storage_buffer_host: u8;
-    static reovim_file_edit_host: u8;
-    static reovim_printing_host: u8;
-
-    static mut pum_want: u8;
-    static mut pum_grid: u8;
-    static Rows: u8;
-    static mouse_grid: u8;
-    static mouse_row: u8;
-    static mouse_col: u8;
-    static p_ph: u8;
-    static p_pw: u8;
-    static p_pmw: u8;
-    static State: u8;
-    static cmdline_row: u8;
-    static Columns: u8;
-    static opt_winborder_values: u8;
-    static cia_flags: u8;
-    static mut must_redraw_pum: u8;
-    static cmdline_win: u8;
-    static mut textlock: u8;
-    static mut no_u_sync: u8;
-    static VIsual_select: u8;
-    static finish_op: u8;
-    static p_mousemev: u8;
-    static mut g_do_tagpreview: u8;
-    static p_pvh: u8;
-    static p_pb: u8;
-
     fn utf8proc_decompose_char(
         code: i32,
         dst: *mut i32,
@@ -58,28 +21,6 @@ unsafe extern "C" {
         options: i32,
         boundclass: *mut i32,
     ) -> isize;
-    fn xmalloc(size: usize) -> *mut c_void;
-    fn ui_call_win_float_pos(
-        grid: i64,
-        win: i64,
-        anchor: ApiString,
-        anchor_grid: i64,
-        anchor_row: f64,
-        anchor_col: f64,
-        mouse_enabled: bool,
-        zindex: i64,
-        compindex: i64,
-        screen_row: i64,
-        screen_col: i64,
-    );
-    fn ui_call_popupmenu_hide();
-    fn ui_call_win_close(grid: i64);
-    fn ui_call_grid_destroy(grid: i64);
-    fn ui_call_popupmenu_show(items: ApiArray, selected: i64, row: i64, col: i64, grid: i64);
-    fn ui_call_popupmenu_select(selected: i64);
-    fn ui_call_option_set(name: ApiString, value: ApiObject);
-    fn block_autocmds();
-    fn unblock_autocmds();
 }
 
 /// `static ReovimPumState reovim_pum_state;` (zero-initialized).
@@ -91,14 +32,14 @@ unsafe impl Sync for Host {}
 /// `reovim_pum_host` of the retired `popupmenu.c`.
 #[unsafe(no_mangle)]
 pub static reovim_pum_host: Host = Host {
-    mouse: (&raw const reovim_mouse_host).cast(),
+    mouse: (&raw const crate::cursor::mouse::retired::reovim_mouse_host).cast(),
     state: &raw mut PUM_STATE,
-    menu_execution: (&raw const reovim_menu_execution_host).cast(),
+    menu_execution: (&raw const crate::menu::retired::reovim_menu_execution_host).cast(),
     // sizeof(exarg_T)
     exarg_size: EXARG_SIZE,
-    completion: (&raw const reovim_complete_host).cast(),
-    command: (&raw const reovim_command_boundary_host).cast(),
-    fuzzy: (&raw const reovim_fuzzy_host).cast(),
+    completion: (&raw const crate::input::complete::retired::reovim_complete_host).cast(),
+    command: (&raw const crate::completion::ex_getln_retired::reovim_command_boundary_host).cast(),
+    fuzzy: (&raw const crate::fuzzy::retired::reovim_fuzzy_host).cast(),
     // HLF_PSI, HLF_PNI, HLF_PMSI, HLF_PMNI
     text_highlights: [42, 41, 44, 43],
     // kOptCotFlagFuzzy
@@ -106,41 +47,47 @@ pub static reovim_pum_host: Host = Host {
     // UTF8PROC_CASEFOLD
     case_fold: 1 << 10,
     decompose: utf8proc_decompose_char,
-    want: (&raw mut pum_want).cast::<Want>(),
-    grid: (&raw mut pum_grid).cast::<Grid>(),
-    grids: (&raw const reovim_grid_host).cast(),
-    ui: (&raw const reovim_ui_host).cast(),
-    compositor: (&raw const reovim_compositor_host).cast(),
-    rows: (&raw const Rows).cast(),
-    mouse_grid: (&raw const mouse_grid).cast(),
-    mouse_row: (&raw const mouse_row).cast(),
-    mouse_col: (&raw const mouse_col).cast(),
-    float_position: ui_call_win_float_pos,
-    maximum_height: (&raw const p_ph).cast(),
-    minimum_width: (&raw const p_pw).cast(),
-    maximum_width: (&raw const p_pmw).cast(),
-    mode: (&raw const State).cast(),
+    want: (&raw mut globals_retired::pum_want).cast::<Want>(),
+    grid: (&raw mut globals_retired::pum_grid).cast::<Grid>(),
+    grids: (&raw const crate::grid::retired::reovim_grid_host).cast(),
+    ui: (&raw const crate::ui::retired::reovim_ui_host).cast(),
+    compositor: (&raw const crate::compositor::retired::reovim_compositor_host).cast(),
+    rows: (&raw const globals_retired::Rows).cast(),
+    mouse_grid: (&raw const globals_retired::mouse_grid).cast(),
+    mouse_row: (&raw const globals_retired::mouse_row).cast(),
+    mouse_col: (&raw const globals_retired::mouse_col).cast(),
+    // SAFETY: same symbol as C `ui_call_win_float_pos` (`Window` is `i32`, passed as `i64` here).
+    float_position: unsafe {
+        mem::transmute::<
+            unsafe extern "C" fn(i64, i32, ApiString, i64, f64, f64, bool, i64, i64, i64, i64),
+            unsafe extern "C" fn(i64, i64, ApiString, i64, f64, f64, bool, i64, i64, i64, i64),
+        >(crate::ui::retired::ui_call_win_float_pos)
+    },
+    maximum_height: (&raw const globals_retired::p_ph).cast(),
+    minimum_width: (&raw const globals_retired::p_pw).cast(),
+    maximum_width: (&raw const globals_retired::p_pmw).cast(),
+    mode: (&raw const globals_retired::State).cast(),
     // MODE_CMDLINE
     command_mode: 8,
-    command_row: (&raw const cmdline_row).cast(),
-    columns: (&raw const Columns).cast(),
+    command_row: (&raw const globals_retired::cmdline_row).cast(),
+    columns: (&raw const globals_retired::Columns).cast(),
     // offsetof(win_T, w_cline_row), offsetof(win_T, w_cline_height)
     window_cline: [592, 584],
-    border_names: (&raw const opt_winborder_values).cast(),
-    alignment: (&raw const cia_flags).cast(),
-    redraw: (&raw mut must_redraw_pum).cast(),
-    popup_hide: ui_call_popupmenu_hide,
-    close_grid: ui_call_win_close,
-    destroy_grid: ui_call_grid_destroy,
-    screen: (&raw const reovim_screen_host).cast(),
-    command_window: (&raw const cmdline_win).cast(),
-    popup_show: ui_call_popupmenu_show,
-    popup_select: ui_call_popupmenu_select,
+    border_names: (&raw const globals_retired::opt_winborder_values).cast(),
+    alignment: (&raw const globals_retired::cia_flags).cast(),
+    redraw: (&raw mut globals_retired::must_redraw_pum).cast(),
+    popup_hide: crate::ui::retired::ui_call_popupmenu_hide,
+    close_grid: crate::ui::retired::ui_call_win_close,
+    destroy_grid: crate::ui::retired::ui_call_grid_destroy,
+    screen: (&raw const crate::screen::retired::reovim_screen_host).cast(),
+    command_window: (&raw const globals_retired::cmdline_win).cast(),
+    popup_show: crate::ui::retired::ui_call_popupmenu_show,
+    popup_select: crate::ui::retired::ui_call_popupmenu_select,
     // kZIndexPopupMenu, kZIndexCmdlinePopupMenu
     popup_zindex: [100, 250],
     // offsetof(buf_T, b_p_ma), offsetof(buf_T, handle)
     preview_buffer: [10584, 0],
-    textlock: (&raw mut textlock).cast(),
+    textlock: (&raw mut globals_retired::textlock).cast(),
     // offsetof(buf_T, b_p_ts), offsetof(buf_T, b_p_vts_array),
     // offsetof(win_T, w_p_lcs_chars) + offsetof(lcs_chars_T, tab1)
     preview_width_offsets: [10696, 10784, 220],
@@ -175,29 +122,29 @@ pub static reovim_pum_host: Host = Host {
             crate::api::incoming::reovim_api_direct_api_free_array,
         )
     },
-    block_autocmds,
-    unblock_autocmds,
-    no_undo_sync: (&raw mut no_u_sync).cast(),
+    block_autocmds: crate::autocmd::retired::block_autocmds,
+    unblock_autocmds: crate::autocmd::retired::unblock_autocmds,
+    no_undo_sync: (&raw mut globals_retired::no_u_sync).cast(),
     // offsetof(win_T, w_p_wfb)
     window_fixed_buffer: 984,
     // UPD_NOT_VALID
     redraw_not_valid: 40,
-    visual_select: (&raw const VIsual_select).cast(),
-    finish_operator: (&raw const finish_op).cast(),
-    mouse_events: (&raw const p_mousemev).cast(),
-    option_event: ui_call_option_set,
+    visual_select: (&raw const globals_retired::VIsual_select).cast(),
+    finish_operator: (&raw const globals_retired::finish_op).cast(),
+    mouse_events: (&raw const globals_retired::p_mousemev).cast(),
+    option_event: crate::ui::retired::ui_call_option_set,
     // K_UP, K_MOUSEUP, K_DOWN, K_MOUSEDOWN, K_RIGHTMOUSE, K_LEFTDRAG, K_RIGHTDRAG,
     // K_MOUSEMOVE, K_LEFTMOUSE, K_LEFTMOUSE_NM, K_RIGHTRELEASE
     keys: [
         -30059, -19709, -25707, -19453, -13053, -11773, -13309, -25853, -11517, -17917, -13565,
     ],
-    storage_buffer: (&raw const reovim_storage_buffer_host).cast(),
-    file_edit: (&raw const reovim_file_edit_host).cast(),
+    storage_buffer: (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast(),
+    file_edit: (&raw const crate::command::ex_cmds_retired::reovim_file_edit_host).cast(),
     // kOptCotFlagPreview, kOptCotFlagPopup
     preview_flags: [8, 16],
-    tag_preview: (&raw mut g_do_tagpreview).cast(),
-    preview_height: (&raw const p_pvh).cast(),
-    printing: (&raw const reovim_printing_host).cast(),
+    tag_preview: (&raw mut globals_retired::g_do_tagpreview).cast(),
+    preview_height: (&raw const globals_retired::p_pvh).cast(),
+    printing: (&raw const crate::command::ex_cmds_retired::reovim_printing_host).cast(),
     // kOptSwapfile, kOptBuflisted, kOptBuftype, kOptBufhidden, kOptDiff
     scratch_options: [297, 28, 29, 27, 70],
     // OPT_LOCAL
@@ -211,10 +158,12 @@ pub static reovim_pum_host: Host = Host {
     // offsetof(WinConfig, shadow), offsetof(WinConfig, border_attr)
     border_shadow: 65,
     border_attributes: 356,
-    popup_blend: (&raw const p_pb).cast(),
+    popup_blend: (&raw const globals_retired::p_pb).cast(),
     // SAFETY: `(char *(*)(size_t))xmalloc`, the cast of the original initializer.
     text_alloc: unsafe {
-        mem::transmute::<unsafe extern "C" fn(usize) -> *mut c_void, crate::text::Alloc>(xmalloc)
+        mem::transmute::<unsafe extern "C" fn(usize) -> *mut c_void, crate::text::Alloc>(
+            crate::foundations::memory_retired::xmalloc,
+        )
     },
 };
 

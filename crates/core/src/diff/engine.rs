@@ -35,13 +35,11 @@ unsafe extern "C-unwind" {
 use crate::allocation::reovim_xmalloc;
 use crate::garray::GArray;
 use crate::options::field;
-use crate::storage::memline::{self, reovim_ml_get_buf, reovim_ml_get_length};
+use crate::storage::memline::{
+    self, native::REOVIM_MEMLINE_HOST, reovim_ml_get_buf, reovim_ml_get_length,
+};
 use crate::text_unicode::reovim_text_charlen;
 use core::{ffi::CStr, ptr};
-
-unsafe extern "C" {
-    pub(super) static reovim_memline_host: memline::Host;
-}
 
 unsafe fn folded_line(source: &[u8], destination: &mut [u8]) {
     let mut i = 0;
@@ -88,7 +86,7 @@ pub(super) unsafe extern "C" fn reovim_diff_write_buffer(
     ignore_case: bool,
 ) -> bool {
     unsafe {
-        let host = &reovim_memline_host;
+        let host = &REOVIM_MEMLINE_HOST.0;
         let lines = field::<memline::Lines>(buffer, host.lines_offset);
         let end = if end < 0 { (*lines).count } else { end };
         out.write(File {

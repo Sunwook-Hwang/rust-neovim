@@ -77,7 +77,6 @@ pub(super) static reovim_fs_io: IoConstants = IoConstants {
 const STDIN_FILENO: i32 = 0;
 
 unsafe extern "C" {
-    static mut stdin_fd: i32;
     fn uv_fs_open(
         l: *mut c_void,
         req: *mut c_void,
@@ -318,7 +317,13 @@ pub(super) unsafe fn reovim_os_open_stdin_fd(saved: i32, stdin_: i32, errno: *mu
 
 #[unsafe(export_name = "os_open_stdin_fd")]
 pub unsafe extern "C" fn os_open_stdin_fd() -> i32 {
-    unsafe { reovim_os_open_stdin_fd(stdin_fd, STDIN_FILENO, errno_ptr()) }
+    unsafe {
+        reovim_os_open_stdin_fd(
+            *(&raw const crate::startup::globals_retired::stdin_fd).cast::<i32>(),
+            STDIN_FILENO,
+            errno_ptr(),
+        )
+    }
 }
 
 pub(crate) unsafe fn reovim_os_set_cloexec(

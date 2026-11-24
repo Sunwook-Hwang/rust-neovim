@@ -11,29 +11,16 @@ use super::{
 };
 use ::core::ffi::c_void;
 
-use crate::api::{helpers, incoming, ui};
+use crate::{
+    api::{helpers, incoming, ui},
+    startup::globals_retired,
+};
 
 // C globals and host tables the original initializers named, and the generated C
 // functions the static callbacks called; other modules spell some of them with other
 // pointee types.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_allocation_host: u8;
-    static reovim_array_host: u8;
-    static reovim_highlight_group_boundary_host: u8;
-    static reovim_decor_provider_host: u8;
-    static mut highlight_attr: i32;
-    static mut highlight_attr_last: i32;
-    static mut hl_attr_active: *mut i32;
-    static hlf_names: *const u8;
-    static ns_hl_fast: i32;
-    static mut ns_hl_win: i32;
-    static ns_hl_global: i32;
-    static mut ns_hl_active: i32;
-    static mut need_highlight_changed: bool;
-    static mut curwin: *mut c_void;
-    static p_pb: i64;
-    static mut must_redraw_pum: bool;
     fn KeyDict_highlight_get_field(text: *const u8, len: usize) -> *mut helpers::Key;
     fn KeyDict_highlight_cterm_get_field(text: *const u8, len: usize) -> *mut helpers::Key;
 }
@@ -166,10 +153,11 @@ pub static reovim_highlight_dictionary_host: dictionary::Host = dictionary::Host
 };
 #[unsafe(no_mangle)]
 pub static reovim_highlight_core_host: Host = Host {
-    allocation: (&raw const reovim_allocation_host).cast(),
-    arrays: (&raw const reovim_array_host).cast(),
-    groups: (&raw const reovim_highlight_group_boundary_host).cast(),
-    providers: (&raw const reovim_decor_provider_host).cast(),
+    allocation: (&raw const crate::foundations::memory_retired::reovim_allocation_host).cast(),
+    arrays: (&raw const crate::profile_retired::reovim_array_host).cast(),
+    groups: (&raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host)
+        .cast(),
+    providers: (&raw const crate::decoration_provider::REOVIM_DECOR_PROVIDER_HOST).cast(),
     dictionary: &raw const reovim_highlight_dictionary_host,
     entries: &raw mut attr_entries,
     combine: &raw mut combine_attr_entries,
@@ -181,21 +169,21 @@ pub static reovim_highlight_core_host: Host = Host {
     active: &raw mut hlstate_active,
     recursive: &raw mut reovim_attribute_recursive,
     namespace_recursive: &raw mut reovim_namespace_recursive,
-    attributes: &raw mut highlight_attr,
-    last_attributes: &raw mut highlight_attr_last,
-    active_attributes: &raw mut hl_attr_active,
-    names: &raw const hlf_names,
+    attributes: (&raw mut globals_retired::highlight_attr).cast(),
+    last_attributes: (&raw mut globals_retired::highlight_attr_last).cast(),
+    active_attributes: (&raw mut globals_retired::hl_attr_active).cast(),
+    names: (&raw const globals_retired::hlf_names).cast(),
     count: HLF_COUNT,
     max_entries: MAX_TYPENR,
     constants: [HLF_INACTIVE, HLF_NFLOAT, HLF_PNI, HLF_PST, HLF_BORDER, 0],
-    ns_fast: &raw const ns_hl_fast,
-    ns_win: &raw mut ns_hl_win,
-    ns_global: &raw const ns_hl_global,
-    ns_active: &raw mut ns_hl_active,
-    need_changed: &raw mut need_highlight_changed,
-    current_window: &raw mut curwin,
-    popup_blend: &raw const p_pb,
-    redraw_popup: &raw mut must_redraw_pum,
+    ns_fast: (&raw const globals_retired::ns_hl_fast).cast(),
+    ns_win: (&raw mut globals_retired::ns_hl_win).cast(),
+    ns_global: (&raw const globals_retired::ns_hl_global).cast(),
+    ns_active: (&raw mut globals_retired::ns_hl_active).cast(),
+    need_changed: (&raw mut globals_retired::need_highlight_changed).cast(),
+    current_window: (&raw mut globals_retired::curwin).cast(),
+    popup_blend: (&raw const globals_retired::p_pb).cast(),
+    redraw_popup: (&raw mut globals_retired::must_redraw_pum).cast(),
     window_offsets: WINDOW_OFFSETS,
     define: reovim_hl_define,
     remote_define: hl_remote_define,

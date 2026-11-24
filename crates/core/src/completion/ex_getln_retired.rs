@@ -28,6 +28,7 @@ use crate::{
     decoration::{ApiArray, ApiString},
     host_tables::option,
     options::{OptionHost, OptionSet},
+    startup::globals_retired,
     value::{Callback, Value, mbyte::Position},
 };
 use core::{ffi::c_void, mem, ptr};
@@ -35,22 +36,11 @@ use core::{ffi::c_void, mem, ptr};
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     static reovim_option_host: OptionHost;
-    static e_textlock: u8;
-    static e_cmdwin: u8;
-    static mut cmdline_was_last_drawn: bool;
-    static cmdline_win: *mut c_void;
-
-    fn getcmdkeycmd(c: i32, cookie: *mut c_void, indent: i32, do_concat: bool) -> *mut u8;
-    fn parse_command_modifiers(
-        eap: *mut c_void,
-        errormsg: *mut *const u8,
-        cmdmodp: *mut c_void,
-        skip_only: bool,
-    ) -> i32;
-    fn parse_cmd_address(eap: *mut c_void, errormsg: *mut *const u8, silent: bool) -> i32;
 }
 use crate::autocmd::retired::apply_autocmds;
 use crate::command::commandline::do_cmdline;
+use crate::command::ex_docmd_retired::{parse_cmd_address, parse_command_modifiers};
+use crate::input::buffer::retired::getcmdkeycmd;
 use crate::input::state::state_enter;
 use crate::ui::retired::{
     ui_call_cmdline_block_hide, ui_call_cmdline_hide, ui_call_cmdline_special_char, ui_has,
@@ -143,9 +133,9 @@ pub static reovim_command_boundary_host: BoundaryHost = BoundaryHost {
     prompt_sequence: &raw const LAST_PROMPT_ID,
     preview_buffer: &raw const CMDPREVIEW_BUFNR,
     preview_namespace: &raw const CMDPREVIEW_NS,
-    lock_error: &raw const e_textlock,
-    window_lock_error: &raw const e_cmdwin,
-    was_drawn: &raw mut cmdline_was_last_drawn,
+    lock_error: (&raw const globals_retired::e_textlock).cast(),
+    window_lock_error: (&raw const globals_retired::e_cmdwin).cast(),
+    was_drawn: (&raw mut globals_retired::cmdline_was_last_drawn).cast(),
     hide: ui_call_cmdline_hide,
     block_hide: ui_call_cmdline_block_hide,
     // SAFETY: same C ABI signature; only the unwind flavour differs.
@@ -161,7 +151,7 @@ pub static reovim_command_boundary_host: BoundaryHost = BoundaryHost {
         >(apply_autocmds)
     },
     popup_ui: reovim_command_popup_ui,
-    command_window: &raw const cmdline_win,
+    command_window: (&raw const globals_retired::cmdline_win).cast(),
     wildmenu_popup: K_OPT_WOP_FLAG_PUM,
     expansion_size: EXPAND_SIZE,
 };
@@ -678,7 +668,7 @@ pub unsafe extern "C" fn c_reovim_search_parse_modifiers(
     modifiers: *mut c_void,
     skip: bool,
 ) -> i32 {
-    unsafe { parse_command_modifiers(command, error, modifiers, skip) }
+    unsafe { parse_command_modifiers(command.cast(), error, modifiers.cast(), skip) }
 }
 
 /// # Safety
@@ -689,7 +679,7 @@ pub unsafe extern "C" fn c_reovim_search_parse_address(
     error: *mut *const u8,
     silent: bool,
 ) -> i32 {
-    unsafe { parse_cmd_address(command, error, silent) }
+    unsafe { parse_cmd_address(command.cast(), error, silent) }
 }
 
 /// # Safety

@@ -84,16 +84,12 @@ pub struct ProviderOptions {
     pub present: u64,
     pub refs: [i32; 9],
 }
-unsafe extern "C" {
-    pub(super) static reovim_decoration_host: u8;
-    pub(super) static reovim_decoration_lifecycle_host: u8;
-    static reovim_array_host: u8;
-    static reovim_text_host: u8;
-    static reovim_window_host: u8;
-    static mut namespace_ids: u8;
-    static mut namespace_localscope: u8;
-    static mut next_namespace_id: i32;
-}
+pub(super) use crate::decoration_retired::{
+    reovim_decoration_host, reovim_decoration_lifecycle_host,
+};
+use crate::startup::globals_retired::{namespace_ids, namespace_localscope};
+use crate::value::expression::text::retired::reovim_text_host;
+use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 const ONE_HL_NAME: usize = 1;
 const MANY_LIMIT: usize = 0;
 const MANY_HL_NAME: usize = 2;
@@ -163,7 +159,12 @@ unsafe fn put(d: &mut Dict, name: &CStr, o: Object) {
     }
 }
 unsafe fn valid(ns: u32) -> bool {
-    unsafe { ns >= 1 && ns < next_namespace_id as u32 }
+    unsafe {
+        ns >= 1
+            && ns
+                < *(&raw const crate::startup::globals_retired::next_namespace_id).cast::<i32>()
+                    as u32
+    }
 }
 unsafe fn validate_namespace(ns: i64, err: *mut Error) -> bool {
     unsafe {
@@ -189,7 +190,7 @@ unsafe fn has(set: *mut Set, key: u32) -> bool {
             ptr::addr_of!(key).cast(),
             4,
             0,
-            (&raw const reovim_array_host).cast::<crate::garray::ArrayHost>(),
+            crate::garray::array_host(),
         )
     }
 }
@@ -201,7 +202,7 @@ unsafe fn insert(set: *mut Set, key: u32) {
             4,
             0,
             ptr::null_mut(),
-            (&raw const reovim_array_host).cast::<crate::garray::ArrayHost>(),
+            crate::garray::array_host(),
         );
     }
 }
@@ -212,7 +213,7 @@ unsafe fn delete(set: *mut Set, mut key: u32) {
             ptr::addr_of_mut!(key).cast(),
             4,
             0,
-            (&raw const reovim_array_host).cast::<crate::garray::ArrayHost>(),
+            crate::garray::array_host(),
         );
     }
 }
@@ -250,11 +251,11 @@ unsafe fn free_all() {
         }
         maps::reovim_map_destroy(
             (&raw mut namespace_ids).cast::<crate::maps::Map>(),
-            (&raw const reovim_array_host).cast::<crate::garray::ArrayHost>(),
+            crate::garray::array_host(),
         );
         maps::reovim_set_destroy(
             (&raw mut namespace_localscope).cast::<crate::maps::Set>(),
-            (&raw const reovim_array_host).cast::<crate::garray::ArrayHost>(),
+            crate::garray::array_host(),
         );
     }
 }
@@ -267,13 +268,14 @@ unsafe fn create_namespace(name: String) -> i64 {
             3,
             4,
             ptr::null_mut(),
-            (&raw const reovim_array_host).cast::<crate::garray::ArrayHost>(),
+            crate::garray::array_host(),
         );
         if !found.is_null() && *found.cast::<i32>() > 0 {
             return *found.cast::<i32>() as i64;
         }
-        let id = next_namespace_id;
-        next_namespace_id = id.wrapping_add(1);
+        let id = *(&raw const crate::startup::globals_retired::next_namespace_id).cast::<i32>();
+        *(&raw mut crate::startup::globals_retired::next_namespace_id).cast::<i32>() =
+            id.wrapping_add(1);
         if name.size > 0 {
             let key = helpers::copy_string(
                 &crate::api::helpers::reovim_api_helpers_host,
@@ -289,7 +291,7 @@ unsafe fn create_namespace(name: String) -> i64 {
                 ptr::addr_of!(id).cast(),
                 ptr::null_mut(),
                 ptr::null_mut(),
-                (&raw const reovim_array_host).cast::<crate::garray::ArrayHost>(),
+                crate::garray::array_host(),
             );
         }
         id as i64
@@ -971,7 +973,7 @@ unsafe fn buffer_has_namespace(win: *mut c_void, ns: u32) -> bool {
             0,
             4,
             ptr::null_mut(),
-            (&raw const reovim_array_host).cast::<crate::garray::ArrayHost>(),
+            crate::garray::array_host(),
         )
         .is_null()
     }
@@ -1003,10 +1005,7 @@ unsafe fn ns_set(ns: i64, opts: *const NamespaceOptions, err: *mut Error) {
                     err,
                 );
                 if win.is_null() {
-                    maps::reovim_set_destroy(
-                        &mut windows,
-                        (&raw const reovim_array_host).cast::<crate::garray::ArrayHost>(),
-                    );
+                    maps::reovim_set_destroy(&mut windows, crate::garray::array_host());
                     return;
                 }
                 maps::reovim_set_put(
@@ -1015,7 +1014,7 @@ unsafe fn ns_set(ns: i64, opts: *const NamespaceOptions, err: *mut Error) {
                     mem::size_of::<*mut c_void>(),
                     1,
                     ptr::null_mut(),
-                    (&raw const reovim_array_host).cast::<crate::garray::ArrayHost>(),
+                    crate::garray::array_host(),
                 );
             }
             each_window(|win| {
@@ -1024,7 +1023,7 @@ unsafe fn ns_set(ns: i64, opts: *const NamespaceOptions, err: *mut Error) {
                     ptr::addr_of!(win).cast(),
                     mem::size_of::<*mut c_void>(),
                     1,
-                    (&raw const reovim_array_host).cast::<crate::garray::ArrayHost>(),
+                    crate::garray::array_host(),
                 );
                 let set = field::<Set>(win, 48usize);
                 let present = has(set, ns);
@@ -1041,10 +1040,7 @@ unsafe fn ns_set(ns: i64, opts: *const NamespaceOptions, err: *mut Error) {
                     }
                 }
             });
-            maps::reovim_set_destroy(
-                &mut windows,
-                (&raw const reovim_array_host).cast::<crate::garray::ArrayHost>(),
-            );
+            maps::reovim_set_destroy(&mut windows, crate::garray::array_host());
         }
         let present = has(
             (&raw mut namespace_localscope).cast::<crate::maps::Set>(),

@@ -9,9 +9,10 @@ use super::{
     options::reovim_diff_internal,
     reovim_diff_clear,
 };
+pub(super) use crate::autocmd::retired::reovim_autocmd_dispatch_host;
 use crate::{
     allocation::xfree,
-    autocmd::dispatch::{DispatchHost, reovim_autocmd_apply},
+    autocmd::dispatch::reovim_autocmd_apply,
     filesystem::tempdir::tempname as vim_tempname,
     garray::ga_init,
     options::{field, load},
@@ -30,7 +31,6 @@ pub(super) struct Update {
 }
 
 unsafe extern "C" {
-    pub(super) static reovim_autocmd_dispatch_host: DispatchHost;
     fn buf_check_timestamp(buf: *mut c_void) -> i32;
 }
 

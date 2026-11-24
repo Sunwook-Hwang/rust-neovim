@@ -11,15 +11,15 @@ use crate::{
     options::{field, load},
     value::{
         Value,
-        control::{ControlHost, reovim_value_number},
+        control::reovim_value_number,
         expression::{ExpressionHost, reovim_tv_get_lnum},
+        typval_retired::reovim_value_control_host,
     },
 };
 use core::{ffi::c_void, ptr};
 
 unsafe extern "C" {
     static reovim_expression_host: ExpressionHost;
-    static reovim_value_control_host: ControlHost;
 }
 
 #[repr(C)]

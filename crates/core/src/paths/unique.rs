@@ -2,9 +2,8 @@
 use super::compare::reovim_path_fnamencmp;
 use super::directory::reovim_path_directory_end;
 use super::retired::{
-    MAXPATHL, PATHSEP_STR, got_int, isalpha, os_dirname, path_breakcheck, reovim_allocation_host,
-    reovim_array_host, reovim_file_pattern_host, reovim_option_host,
-    utf8proc_grapheme_break_stateful,
+    MAXPATHL, PATHSEP_STR, isalpha, os_dirname, path_breakcheck, reovim_allocation_host,
+    reovim_array_host, reovim_file_pattern_host, utf8proc_grapheme_break_stateful,
 };
 use super::search::{
     reovim_path_cutoff, reovim_path_expand_option, reovim_path_previous_separator,
@@ -31,7 +30,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_uniquefy(
     cmp: Compare,
 ) {
     unsafe {
-        let options = &reovim_option_host;
+        let options = &(*crate::host_tables::option());
         let mb = &*options.mbyte;
         let alloc = &raw const reovim_allocation_host;
         let arrays = &raw const reovim_array_host;
@@ -73,7 +72,9 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_uniquefy(
         let current = reovim_xcalloc(count, size_of::<*mut u8>(), alloc).cast::<*mut u8>();
         let mut sort = false;
         for i in 0..count {
-            if (&raw const got_int).read_volatile() {
+            if ((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
+                .read_volatile()
+            {
                 break;
             }
             let path = *names.add(i);
@@ -135,7 +136,9 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_uniquefy(
 
         // A previous shortening can change whether a later basename is unique.
         for i in 0..count {
-            if (&raw const got_int).read_volatile() {
+            if ((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
+                .read_volatile()
+            {
                 break;
             }
             let path = *current.add(i);

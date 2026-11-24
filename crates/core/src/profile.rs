@@ -117,9 +117,8 @@ pub unsafe extern "C" fn reovim_profile_msg(time: u64, buffer: *mut u8, size: us
 }
 
 use crate::profile_retired::{
-    current_sctx, func_tbl_get, get_current_funccal, hash_removed, os_hrtime, profile_fname,
-    reovim_array_host, reovim_profile_source_line, reovim_profile_wait_time, script_items, xcalloc,
-    xfree,
+    func_tbl_get, get_current_funccal, hash_removed, os_hrtime, profile_fname, reovim_array_host,
+    reovim_profile_source_line, reovim_profile_wait_time, script_items, xcalloc, xfree,
 };
 use crate::value::expression::evaluator::userfunc::{Call, Function};
 use core::{ffi::c_void, mem::size_of};
@@ -305,7 +304,9 @@ struct ScriptLine {
 }
 unsafe fn script() -> *mut Script {
     unsafe {
-        let id = current_sctx.id;
+        let id = (*(&raw const crate::startup::globals_retired::current_sctx)
+            .cast::<crate::value::expression::evaluator::parser::ScriptContext>())
+        .id;
         if id <= 0 || id > script_items.len {
             core::ptr::null_mut()
         } else {
@@ -458,7 +459,9 @@ pub unsafe extern "C" fn reovim_profile_script_line_end(_host: *const ProfileHos
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_script_force(_host: *const ProfileHost) -> bool {
     unsafe {
-        let id = current_sctx.id;
+        let id = (*(&raw const crate::startup::globals_retired::current_sctx)
+            .cast::<crate::value::expression::evaluator::parser::ScriptContext>())
+        .id;
         if id > 0 {
             (**script_items.data.cast::<*mut Script>().add(id as usize - 1)).force
         } else {

@@ -1801,9 +1801,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_find_offset(
 }
 
 // Position iteration shares the same cached-line controller as text mutation.
-unsafe extern "C" {
-    static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
-}
+use crate::value::mbyte::retired::reovim_mbyte_host;
 /// # Safety
 /// Position references a live current-buffer line and valid byte column.
 #[unsafe(no_mangle)]

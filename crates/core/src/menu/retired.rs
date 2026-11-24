@@ -9,19 +9,16 @@ use super::completion::{
     CompletionCursor, reovim_get_menu_completion, reovim_set_context_in_menu_cmd,
 };
 use super::execution::{
-    Position, reovim_ex_emenu, reovim_execute_menu, reovim_get_menu_mode_flag,
-    reovim_show_popupmenu,
+    reovim_ex_emenu, reovim_execute_menu, reovim_get_menu_mode_flag, reovim_show_popupmenu,
 };
 use super::metadata::{reovim_f_menu_info, reovim_menu_get};
 use super::ownership::Menu;
 use super::registry::reovim_ex_menu;
 use super::translation::ex_menutranslate_impl;
 use super::tree::reovim_menu_find;
-use crate::allocation::AllocationHost;
 use crate::garray::{ArrayHost, GArray};
-use crate::keycodes::KeyHost;
-use crate::value::expression::text::TextHost;
-use crate::value::{List, Value, ValueHost};
+use crate::startup::globals_retired;
+use crate::value::{List, Value};
 use core::{
     ffi::{CStr, c_void},
     mem::{align_of, size_of},
@@ -32,8 +29,6 @@ use core::{
 // pointee types or the other unwind ABI.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    pub(super) fn emsg(text: *const u8) -> bool;
-    pub(super) fn msg_putchar(c: i32);
     pub(super) fn msg_puts(text: *const u8);
     pub(super) fn msg_outnum(n: i32);
     pub(super) fn msg_puts_title(text: *const u8);
@@ -52,42 +47,22 @@ unsafe extern "C-unwind" {
     pub(super) fn exec_normal_cmd(cmd: *mut u8, remap: i32, silent: bool);
 }
 pub(super) use crate::autocmd::retired::apply_autocmds;
+pub(super) use crate::cursor::retired::reovim_cursor_host;
+pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
 pub(super) use crate::input::buffer::retired::ins_typebuf;
+pub(super) use crate::keycodes::retired::reovim_key_host;
+pub(super) use crate::message::{emsg, msg_putchar};
 pub(super) use crate::ui::retired::ui_call_update_menu;
 pub(super) use crate::value::expression::evaluator::vars::retired::entry_del_menutrans_vars as del_menutrans_vars;
+pub(super) use crate::value::expression::text::retired::reovim_text_host;
 pub(super) use crate::value::mbyte::retired::utfc_ptr2len;
-pub(super) use crate::value::typval_retired::entry_tv_get_string_chk as tv_get_string_chk;
+pub(super) use crate::value::typval_retired::{
+    entry_tv_get_string_chk as tv_get_string_chk, reovim_value_host,
+};
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(super) static reovim_allocation_host: AllocationHost;
     pub(super) static reovim_array_host: ArrayHost;
-    pub(super) static reovim_value_host: ValueHost;
-    pub(super) static reovim_text_host: TextHost;
-    pub(super) static reovim_key_host: KeyHost;
-    pub(super) static reovim_cursor_host: crate::cursor::CursorHost;
-    pub(super) static mut root_menu: *mut Menu;
-    pub(super) static sys_menu: bool;
-    pub(super) static got_int: bool;
-    pub(super) static State: i32;
-    pub(super) static restart_edit: i32;
-    /// `sctx_T`; the table names `&current_sctx.sc_sid`, which is at offset 0.
-    pub(super) static current_sctx: u8;
-    pub(super) static mut VIsual_mode: i32;
     pub(crate) static mut VIsual_active: bool;
-    pub(super) static VIsual_select: bool;
-    pub(super) static mut VIsual_reselect: i32;
-    pub(super) static mut VIsual: Position;
-    pub(super) static finish_op: bool;
-    pub(super) static mut ex_normal_busy: i32;
-    pub(super) static p_sel: *const u8;
-    pub(super) static p_cpo: *const u8;
-    pub(super) static curbuf: *mut c_void;
-    pub(super) static curwin: *mut c_void;
-    pub(super) static e_menu_only_exists_in_another_mode: u8;
-    pub(super) static e_cannot_change_menus_while_listing: u8;
-    pub(super) static e_invarg: u8;
-    pub(super) static e_invarg2: u8;
-    pub(super) static e_trailing_arg: u8;
 }
 
 /// `HLF_D` and `HLF_8` (highlight_defs.h).
@@ -174,7 +149,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_menu_native_tree_error(
                 emsg(s(c"E327: Part of menu-item path is not sub-menu"));
             }
             1 => {
-                emsg(&raw const e_menu_only_exists_in_another_mode);
+                emsg((&raw const globals_retired::e_menu_only_exists_in_another_mode).cast());
             }
             2 => {
                 crate::message::semsg_fmt(
@@ -198,7 +173,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_menu_native_tree_error(
                 emsg(s(c"E337: Menu not found - check menu names"));
             }
             7 => {
-                emsg(&raw const e_cannot_change_menus_while_listing);
+                emsg((&raw const globals_retired::e_cannot_change_menus_while_listing).cast());
             }
             _ => {}
         }
@@ -206,7 +181,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_menu_native_tree_error(
 }
 pub(super) unsafe extern "C-unwind" fn reovim_menu_native_translation_error() {
     unsafe {
-        emsg(&raw const e_invarg);
+        emsg((&raw const globals_retired::e_invarg).cast());
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_menu_native_display_title() {
@@ -227,7 +202,13 @@ pub(super) unsafe extern "C-unwind" fn reovim_menu_native_display_mapping(text: 
 }
 pub(super) unsafe extern "C-unwind" fn reovim_menu_native_popup_autocmd(mode: *mut u8) {
     unsafe {
-        apply_autocmds(EVENT_MENUPOPUP, mode, ptr::null_mut(), false, curbuf);
+        apply_autocmds(
+            EVENT_MENUPOPUP,
+            mode,
+            ptr::null_mut(),
+            false,
+            *(&raw const globals_retired::curbuf).cast::<*mut c_void>(),
+        );
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_menu_native_execution_error(
@@ -242,7 +223,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_menu_native_execution_error(
             );
         } else {
             crate::message::semsg_fmt(
-                &raw const e_invarg2,
+                (&raw const globals_retired::e_invarg2).cast(),
                 &[crate::message::FormatArg::Str(argument)],
             );
         }
@@ -271,13 +252,13 @@ pub(super) unsafe extern "C-unwind" fn reovim_menu_native_registry_error(
             }
             5 => {
                 crate::message::semsg_fmt(
-                    &raw const e_invarg2,
+                    (&raw const globals_retired::e_invarg2).cast(),
                     &[crate::message::FormatArg::Str(argument)],
                 );
             }
             6 => {
                 crate::message::semsg_fmt(
-                    &raw const e_trailing_arg,
+                    (&raw const globals_retired::e_trailing_arg).cast(),
                     &[crate::message::FormatArg::Str(argument)],
                 );
             }
@@ -432,7 +413,14 @@ pub unsafe extern "C" fn menu_is_separator(name: *const u8) -> bool {
 /// Reads editor globals on the editor thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn get_menu_mode_flag() -> i32 {
-    unsafe { reovim_get_menu_mode_flag(State, VIsual_active, VIsual_select, finish_op) }
+    unsafe {
+        reovim_get_menu_mode_flag(
+            *(&raw const globals_retired::State).cast::<i32>(),
+            *(&raw const globals_retired::VIsual_active).cast::<bool>(),
+            *(&raw const globals_retired::VIsual_select).cast::<bool>(),
+            *(&raw const globals_retired::finish_op).cast::<bool>(),
+        )
+    }
 }
 /// `void show_popupmenu(void)`
 ///
@@ -440,7 +428,14 @@ pub unsafe extern "C" fn get_menu_mode_flag() -> i32 {
 /// Runs on the editor thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn show_popupmenu() {
-    unsafe { reovim_show_popupmenu(State, VIsual_active, VIsual_select, finish_op) }
+    unsafe {
+        reovim_show_popupmenu(
+            *(&raw const globals_retired::State).cast::<i32>(),
+            *(&raw const globals_retired::VIsual_active).cast::<bool>(),
+            *(&raw const globals_retired::VIsual_select).cast::<bool>(),
+            *(&raw const globals_retired::finish_op).cast::<bool>(),
+        )
+    }
 }
 /// `void execute_menu(const exarg_T *eap, vimmenu_T *menu, int mode_idx)`
 ///

@@ -13,7 +13,7 @@ pub(crate) unsafe fn reovim_show_menus_recursive(mut menu: *mut Menu, modes: i32
         }
         if !menu.is_null() {
             retired::msg_putchar(i32::from(b'\n'));
-            if retired::got_int {
+            if *(&raw const crate::startup::globals_retired::got_int).cast::<bool>() {
                 return;
             }
             for _ in 0..depth {
@@ -35,7 +35,7 @@ pub(crate) unsafe fn reovim_show_menus_recursive(mut menu: *mut Menu, modes: i32
                 let bit = remaining.trailing_zeros() as usize;
                 next = bit + 1;
                 retired::msg_putchar(i32::from(b'\n'));
-                if retired::got_int {
+                if *(&raw const crate::startup::globals_retired::got_int).cast::<bool>() {
                     return;
                 }
                 for _ in 0..depth + 2 {
@@ -70,12 +70,14 @@ pub(crate) unsafe fn reovim_show_menus_recursive(mut menu: *mut Menu, modes: i32
             }
         } else {
             if menu.is_null() {
-                menu = retired::root_menu;
+                menu = *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
                 depth -= 1;
             } else {
                 menu = (*menu).children;
             }
-            while !menu.is_null() && !retired::got_int {
+            while !menu.is_null()
+                && !*(&raw const crate::startup::globals_retired::got_int).cast::<bool>()
+            {
                 if !super::reovim_menu_is_hidden((*menu).displayed) {
                     reovim_show_menus_recursive(menu, modes, depth + 1);
                 }
@@ -90,7 +92,11 @@ pub(crate) unsafe fn reovim_show_menus(path: *mut u8, modes: i32) -> i32 {
     unsafe {
         let mut menu = ptr::null_mut();
         if *path != 0 {
-            menu = reovim_find_menu(retired::root_menu, path, modes);
+            menu = reovim_find_menu(
+                *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>(),
+                path,
+                modes,
+            );
             if menu.is_null() {
                 return 0;
             }

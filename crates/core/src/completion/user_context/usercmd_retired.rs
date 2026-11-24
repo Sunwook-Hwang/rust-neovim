@@ -4,7 +4,6 @@
 //! scalar host field is the value of the original C initializer and every pointer names
 //! the same object or function (checked by `tests/misc2_retired_usercmd_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
-use crate::allocation::AllocationHost;
 use crate::command::lines::Getter;
 use crate::completion::attributes::{
     AddressName, AttributeHost, reovim_parse_addr_type_arg, reovim_parse_compl_arg,
@@ -37,11 +36,10 @@ pub(in crate::completion) use crate::input::mapping::retired::set_context_in_map
 pub(in crate::completion) use crate::input::os::retired::line_breakcheck;
 pub(in crate::completion) use crate::keycodes::retired::entry_replace_termcodes as replace_termcodes;
 pub(in crate::completion) use crate::menu::retired::set_context_in_menu_cmd;
+pub(in crate::completion) use crate::message::{emsg, msg_putchar};
+use crate::startup::globals_retired;
 use crate::value::expression::evaluator::parser::ScriptContext;
-use crate::value::expression::text::TextHost;
 pub(in crate::completion) use crate::value::mbyte::retired::utfc_ptr2len;
-use crate::value::window::WindowHost;
-use crate::value::window::control::ControlHost;
 use core::{
     ffi::{CStr, c_void},
     mem::size_of,
@@ -56,7 +54,6 @@ unsafe extern "C-unwind" {
     pub(in crate::completion) fn msg_ext_set_kind(kind: *const u8);
     pub(in crate::completion) fn message_filtered(text: *const u8) -> bool;
     pub(in crate::completion) fn msg_puts_title(text: *const u8);
-    pub(in crate::completion) fn msg_putchar(c: i32);
     pub(in crate::completion) fn msg_puts(text: *const u8);
     pub(in crate::completion) fn msg_outtrans(text: *const u8, hl_id: i32, hist: bool) -> i32;
     pub(in crate::completion) fn msg_puts_hl(text: *const u8, hl_id: i32, hist: bool);
@@ -84,7 +81,6 @@ unsafe extern "C-unwind" {
 }
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(in crate::completion) fn emsg(text: *const u8) -> bool;
     pub(in crate::completion) fn snprintf(
         output: *mut u8,
         size: usize,
@@ -105,22 +101,7 @@ unsafe extern "C" {
         arena: *mut c_void,
         text: ApiString,
     ) -> ApiString;
-    pub(in crate::completion) static reovim_window_host: WindowHost;
-    pub(in crate::completion) static reovim_window_control_host: ControlHost;
-    pub(in crate::completion) static reovim_text_host: TextHost;
     pub(in crate::completion) static reovim_array_host: ArrayHost;
-    pub(in crate::completion) static reovim_allocation_host: AllocationHost;
-    pub(in crate::completion) static mut curbuf: *mut c_void;
-    pub(in crate::completion) static mut current_sctx: ScriptContext;
-    pub(in crate::completion) static p_cpo: *const u8;
-    pub(in crate::completion) static p_arshape: i32;
-    pub(in crate::completion) static p_tbidi: i32;
-    pub(in crate::completion) static p_verbose: i64;
-    pub(in crate::completion) static got_int: bool;
-    pub(in crate::completion) static Columns: i32;
-    pub(in crate::completion) static mut IObuff: [u8; IOSIZE];
-    /// `cmdmod_T`; only its address is used here.
-    pub(in crate::completion) static mut cmdmod: u8;
     pub(in crate::completion) static exestack: GArray;
 }
 
@@ -406,7 +387,10 @@ unsafe extern "C" fn reovim_usercmd_native_attribute_error(kind: i32, text: *con
 
 /// `static bool reovim_expansion_arabic(void) { return p_arshape && !p_tbidi; }`
 unsafe extern "C" fn reovim_usercmd_native_expansion_arabic() -> bool {
-    unsafe { p_arshape != 0 && p_tbidi == 0 }
+    unsafe {
+        *(&raw const globals_retired::p_arshape).cast::<i32>() != 0
+            && *(&raw const globals_retired::p_tbidi).cast::<i32>() == 0
+    }
 }
 
 /// `static int reovim_registry_sourcing(void) { return SOURCING_LNUM; }`
@@ -615,7 +599,7 @@ unsafe impl Sync for ExecutionHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_user_command_host: UserHost = UserHost {
-    windows: &raw const reovim_window_host,
+    windows: (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
     completions: (&raw const command_complete).cast(),
     completion_count: COMPLETION_COUNT,
     lua: EXPAND_USER_LUA,
@@ -626,7 +610,7 @@ pub static reovim_user_command_host: UserHost = UserHost {
 
 #[unsafe(no_mangle)]
 pub static reovim_modifier_host: ModifierHost = ModifierHost {
-    window_owner: &raw const reovim_window_host,
+    window_owner: (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
     flags: [
         CMOD_BROWSE,
         CMOD_CONFIRM,
@@ -649,7 +633,7 @@ pub static reovim_modifier_host: ModifierHost = ModifierHost {
 #[unsafe(no_mangle)]
 pub static reovim_attribute_host: AttributeHost = AttributeHost {
     user: &raw const reovim_user_command_host,
-    text: &raw const reovim_text_host,
+    text: &raw const crate::value::expression::text::retired::reovim_text_host,
     addresses: (&raw const addr_type_complete).cast(),
     address_count: 8,
     masks: [
@@ -692,14 +676,14 @@ pub static reovim_expansion_host: ExpansionHost = ExpansionHost {
 
 #[unsafe(no_mangle)]
 pub static reovim_registry_host: RegistryHost = RegistryHost {
-    window_control: &raw const reovim_window_control_host,
+    window_control: &raw const crate::value::window::retired::reovim_window_control_host,
     global: &raw mut ucmds,
-    current_buffer: &raw mut curbuf,
+    current_buffer: (&raw mut globals_retired::curbuf).cast(),
     buffer_commands: BUF_UCMDS,
     array: &raw const reovim_array_host,
-    allocation: &raw const reovim_allocation_host,
+    allocation: &raw const crate::foundations::memory_retired::reovim_allocation_host,
     attributes: &raw const reovim_attribute_host,
-    context: &raw mut current_sctx,
+    context: (&raw mut globals_retired::current_sctx).cast(),
     sourcing_line: reovim_usercmd_native_registry_sourcing,
     set_context: nlua_set_sctx,
     lua_free: api_free_luaref,
@@ -708,7 +692,7 @@ pub static reovim_registry_host: RegistryHost = RegistryHost {
     user: CMD_USER,
     user_buffer: CMD_USER_BUF,
     command_size: CMD_SIZE,
-    cpo: &raw const p_cpo,
+    cpo: (&raw const globals_retired::p_cpo).cast(),
     termcodes: replace_termcodes,
     error: reovim_usercmd_native_registry_error,
 };
@@ -773,7 +757,7 @@ pub static reovim_execution_host: ExecutionHost = ExecutionHost {
         EA_FORCEIT,
         EA_ARGT,
     ],
-    modifiers: (&raw mut cmdmod).cast(),
+    modifiers: (&raw mut globals_retired::cmdmod).cast(),
     modifier_offsets: [CMOD_FLAGS_AT, CMOD_SPLIT_AT, CMOD_TAB_AT, CMOD_VERBOSE_AT],
     special: [K_SPECIAL, KS_SPECIAL, KE_FILLER],
     command_flags: DOCMD_FLAGS,

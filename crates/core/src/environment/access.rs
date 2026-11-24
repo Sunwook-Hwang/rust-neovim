@@ -32,10 +32,6 @@ const LOGLVL_ERR: i32 = 4;
 const MAXPATHL: usize = 4096;
 
 unsafe extern "C" {
-    static mut NameBuff: [u8; MAXPATHL];
-    pub(super) static mut didset_vim: bool;
-    pub(super) static mut didset_vimruntime: bool;
-    static mut nvim_testing: bool;
     fn uv_os_getenv(name: *const u8, buf: *mut u8, size: *mut usize) -> i32;
     fn uv_os_setenv(name: *const u8, value: *const u8) -> i32;
     fn uv_os_unsetenv(name: *const u8) -> i32;
@@ -141,7 +137,13 @@ unsafe extern "C" fn reovim_os_getenv_buf(
 
 #[unsafe(export_name = "os_getenv_noalloc")]
 pub(crate) unsafe extern "C" fn reovim_os_getenv_noalloc(name: *const u8) -> *mut u8 {
-    unsafe { reovim_os_getenv_buf(name, (&raw mut NameBuff).cast(), MAXPATHL) }
+    unsafe {
+        reovim_os_getenv_buf(
+            name,
+            (&raw mut crate::startup::globals_retired::NameBuff).cast(),
+            MAXPATHL,
+        )
+    }
 }
 
 #[unsafe(export_name = "os_env_exists")]
@@ -166,7 +168,10 @@ pub(crate) unsafe extern "C" fn reovim_os_env_exists(name: *const u8, nonempty: 
 
 #[unsafe(export_name = "env_init")]
 pub(crate) unsafe extern "C" fn reovim_env_init() {
-    unsafe { nvim_testing = reovim_os_env_exists(c"NVIM_TEST".as_ptr().cast(), false) };
+    unsafe {
+        *(&raw mut crate::startup::globals_retired::nvim_testing).cast::<bool>() =
+            reovim_os_env_exists(c"NVIM_TEST".as_ptr().cast(), false)
+    };
 }
 
 #[unsafe(export_name = "os_unsetenv")]
@@ -229,9 +234,9 @@ unsafe extern "C" fn reovim_vim_unsetenv_ext(name: *const u8) {
     unsafe {
         reovim_os_unsetenv(name);
         if striequal(name, c"VIM".as_ptr().cast()) {
-            didset_vim = false;
+            *(&raw mut crate::startup::globals_retired::didset_vim).cast::<bool>() = false;
         } else if striequal(name, c"VIMRUNTIME".as_ptr().cast()) {
-            didset_vimruntime = false;
+            *(&raw mut crate::startup::globals_retired::didset_vimruntime).cast::<bool>() = false;
         }
     }
 }
@@ -242,10 +247,14 @@ unsafe extern "C" fn reovim_vim_setenv_ext(name: *const u8, value: *const u8) {
         reovim_os_setenv(name, value, 1);
         if striequal(name, c"HOME".as_ptr().cast()) {
             super::home::reovim_init_homedir();
-        } else if didset_vim && striequal(name, c"VIM".as_ptr().cast()) {
-            didset_vim = false;
-        } else if didset_vimruntime && striequal(name, c"VIMRUNTIME".as_ptr().cast()) {
-            didset_vimruntime = false;
+        } else if *(&raw const crate::startup::globals_retired::didset_vim).cast::<bool>()
+            && striequal(name, c"VIM".as_ptr().cast())
+        {
+            *(&raw mut crate::startup::globals_retired::didset_vim).cast::<bool>() = false;
+        } else if *(&raw const crate::startup::globals_retired::didset_vimruntime).cast::<bool>()
+            && striequal(name, c"VIMRUNTIME".as_ptr().cast())
+        {
+            *(&raw mut crate::startup::globals_retired::didset_vimruntime).cast::<bool>() = false;
         }
     }
 }

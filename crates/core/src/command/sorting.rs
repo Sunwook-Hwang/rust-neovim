@@ -52,9 +52,7 @@ static mut SORT_RX: bool = false;
 static mut SORT_FLT: bool = false;
 static mut SORT_ABORT: bool = false;
 
-use super::ex_cmds_retired::{
-    fast_breakcheck, last_search_pat, mark_adjust, p_ic, strtod, vim_regfree,
-};
+use super::ex_cmds_retired::{fast_breakcheck, last_search_pat, mark_adjust, strtod, vim_regfree};
 unsafe fn allocation() -> *const crate::allocation::AllocationHost {
     unsafe { (*(*(*reovim_printing_host.range).lookup).arguments).allocation }
 }
@@ -292,7 +290,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_sort(e: *mut Exarg) {
                                 break 'sort;
                             }
                             arg = end;
-                            ptr::addr_of_mut!((*regexp).ic).write(p_ic != 0);
+                            ptr::addr_of_mut!((*regexp).ic).write(
+                                (*(&raw const crate::startup::globals_retired::p_ic).cast::<i32>())
+                                    != 0,
+                            );
                         } else {
                             sort_error(1, arg);
                             break 'sort;
@@ -536,7 +537,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_uniq(e: *mut Exarg) {
                                 break 'uniq;
                             }
                             arg = end;
-                            ptr::addr_of_mut!((*regexp).ic).write(p_ic != 0);
+                            ptr::addr_of_mut!((*regexp).ic).write(
+                                (*(&raw const crate::startup::globals_retired::p_ic).cast::<i32>())
+                                    != 0,
+                            );
                         } else {
                             sort_error(1, arg);
                             break 'uniq;

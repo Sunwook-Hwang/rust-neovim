@@ -42,13 +42,7 @@ unsafe extern "C" {
     static reovim_message_core_host: MessageHost;
     #[cfg(windows)]
     static reovim_option_host: OptionHost;
-    #[cfg(windows)]
-    static mut os_buf: [u8; MAXPATHL];
     fn uv_chdir(path: *const u8) -> i32;
-    fn ui_call_chdir(path: ApiString);
-    static mut p_verbose: i64;
-    #[cfg(windows)]
-    static p_sh: *mut u8;
     #[cfg(windows)]
     fn uv_guess_handle(fd: i32) -> i32;
     #[cfg(windows)]
@@ -103,7 +97,7 @@ pub(crate) unsafe fn reovim_os_chdir(path: *const u8, verbosity: i64) -> i32 {
         }
         let result = uv_chdir(path);
         if result == 0 {
-            ui_call_chdir(ApiString {
+            crate::ui::retired::ui_call_chdir(ApiString {
                 data: path.cast_mut(),
                 size: length(path),
             });
@@ -114,12 +108,22 @@ pub(crate) unsafe fn reovim_os_chdir(path: *const u8, verbosity: i64) -> i32 {
 
 #[unsafe(export_name = "os_chdir")]
 pub unsafe extern "C" fn os_chdir(path: *const u8) -> i32 {
-    unsafe { reovim_os_chdir(path, p_verbose) }
+    unsafe {
+        reovim_os_chdir(
+            path,
+            *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>(),
+        )
+    }
 }
 
 #[cfg(unix)]
 pub(crate) unsafe fn chdir(path: *const u8) -> i32 {
-    unsafe { reovim_os_chdir(path, p_verbose) }
+    unsafe {
+        reovim_os_chdir(
+            path,
+            *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>(),
+        )
+    }
 }
 
 #[unsafe(export_name = "os_nodetype")]
@@ -193,17 +197,22 @@ unsafe fn reovim_is_executable(name: *const u8, absolute: *mut *mut u8) -> bool 
 #[cfg(windows)]
 unsafe fn shell_contains(token: &[u8]) -> bool {
     unsafe {
-        CStr::from_ptr(crate::paths::path_tail(p_sh).cast())
-            .to_bytes()
-            .windows(token.len())
-            .any(|s| s == token)
+        CStr::from_ptr(
+            crate::paths::path_tail(
+                *(&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>(),
+            )
+            .cast(),
+        )
+        .to_bytes()
+        .windows(token.len())
+        .any(|s| s == token)
     }
 }
 
 #[cfg(windows)]
 pub(crate) unsafe fn reovim_is_executable_ext(name: *const u8, absolute: *mut *mut u8) -> bool {
     unsafe {
-        let scratch = (&raw mut os_buf).cast::<u8>();
+        let scratch = (&raw mut crate::startup::globals_retired::os_buf).cast::<u8>();
         let scratch_size = MAXPATHL;
         let separators = c";".as_ptr().cast::<u8>();
         let unix_shell =

@@ -1,8 +1,9 @@
+#![allow(unused_parens)]
 //! Startup report timing, buffer ownership and cleanup remain on the editor thread.
 use super::*;
 use crate::profile_retired::{
-    IOFBF, e_notopen, g_prev_time, g_start_time, os_hrtime, reovim_profile_stderr,
-    reovim_text_gettext, startuptime_buf, time_fd, xfree, xmalloc,
+    IOFBF, g_prev_time, g_start_time, os_hrtime, reovim_profile_stderr, reovim_text_gettext,
+    startuptime_buf, xfree, xmalloc,
 };
 
 #[repr(transparent)]
@@ -58,19 +59,45 @@ pub unsafe extern "C" fn reovim_startup_message(
     _host: *const StartupHost,
 ) {
     unsafe {
-        if time_fd.is_null() {
+        if (*(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>())
+            .is_null()
+        {
             return;
         }
         let now = os_hrtime();
-        reovim_startup_difference(g_start_time, now, time_fd);
+        reovim_startup_difference(
+            g_start_time,
+            now,
+            *(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>(),
+        );
         if !start.is_null() {
-            fprintf(time_fd, c"  ".as_ptr().cast());
-            reovim_startup_difference(*start, now, time_fd);
+            fprintf(
+                (*(&raw mut crate::startup::globals_retired::time_fd)
+                    .cast::<*mut core::ffi::c_void>()),
+                c"  ".as_ptr().cast(),
+            );
+            reovim_startup_difference(
+                *start,
+                now,
+                (*(&raw mut crate::startup::globals_retired::time_fd)
+                    .cast::<*mut core::ffi::c_void>()),
+            );
         }
-        fprintf(time_fd, c"  ".as_ptr().cast());
-        reovim_startup_difference(g_prev_time, now, time_fd);
+        fprintf(
+            *(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>(),
+            c"  ".as_ptr().cast(),
+        );
+        reovim_startup_difference(
+            g_prev_time,
+            now,
+            *(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>(),
+        );
         g_prev_time = now;
-        fprintf(time_fd, c": %s\n".as_ptr().cast(), message);
+        fprintf(
+            *(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>(),
+            c": %s\n".as_ptr().cast(),
+            message,
+        );
     }
 }
 /// # Safety
@@ -78,21 +105,26 @@ pub unsafe extern "C" fn reovim_startup_message(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_startup_start(message: *const u8, host: *const StartupHost) {
     unsafe {
-        if time_fd.is_null() {
+        if (*(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>())
+            .is_null()
+        {
             return;
         }
         let now = os_hrtime();
         g_start_time = now;
         g_prev_time = now;
-        fprintf(time_fd, c"\ntimes in msec\n".as_ptr().cast());
         fprintf(
-            time_fd,
+            *(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>(),
+            c"\ntimes in msec\n".as_ptr().cast(),
+        );
+        fprintf(
+            *(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>(),
             c" clock   self+sourced   self:  sourced script\n"
                 .as_ptr()
                 .cast(),
         );
         fprintf(
-            time_fd,
+            *(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>(),
             c" clock   elapsed:              other lines\n\n"
                 .as_ptr()
                 .cast(),
@@ -109,22 +141,36 @@ pub unsafe extern "C" fn reovim_startup_init(
     _host: *const StartupHost,
 ) {
     unsafe {
-        time_fd = fopen(path, c"a".as_ptr().cast());
-        if time_fd.is_null() {
+        *(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>() =
+            fopen(path, c"a".as_ptr().cast());
+        if (*(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>())
+            .is_null()
+        {
             fprintf(
                 reovim_profile_stderr(),
-                reovim_text_gettext(&raw const e_notopen),
+                reovim_text_gettext(
+                    (&raw const crate::startup::globals_retired::e_notopen).cast::<u8>(),
+                ),
                 path,
             );
             return;
         }
         startuptime_buf = xmalloc(8193).cast();
-        let result = setvbuf(time_fd, startuptime_buf, IOFBF, 8193);
+        let result = setvbuf(
+            *(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>(),
+            startuptime_buf,
+            IOFBF,
+            8193,
+        );
         if result != 0 {
             xfree(startuptime_buf.cast());
             startuptime_buf = core::ptr::null_mut();
-            fclose(time_fd);
-            time_fd = core::ptr::null_mut();
+            fclose(
+                (*(&raw mut crate::startup::globals_retired::time_fd)
+                    .cast::<*mut core::ffi::c_void>()),
+            );
+            (*(&raw mut crate::startup::globals_retired::time_fd)
+                .cast::<*mut core::ffi::c_void>()) = core::ptr::null_mut();
             fprintf(
                 reovim_profile_stderr(),
                 c"time_init: setvbuf failed: %d %s".as_ptr().cast(),
@@ -134,7 +180,7 @@ pub unsafe extern "C" fn reovim_startup_init(
             return;
         }
         fprintf(
-            time_fd,
+            *(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>(),
             c"--- Startup times for process: %s ---\n".as_ptr().cast(),
             process,
         );
@@ -145,7 +191,9 @@ pub unsafe extern "C" fn reovim_startup_init(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_startup_finish(host: *const StartupHost) {
     unsafe {
-        if time_fd.is_null() {
+        if (*(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>())
+            .is_null()
+        {
             return;
         }
         debug_assert!(!startuptime_buf.is_null());
@@ -154,8 +202,11 @@ pub unsafe extern "C" fn reovim_startup_finish(host: *const StartupHost) {
             core::ptr::null(),
             host,
         );
-        fclose(time_fd);
-        time_fd = core::ptr::null_mut();
+        fclose(
+            *(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>(),
+        );
+        *(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>() =
+            core::ptr::null_mut();
         xfree(startuptime_buf.cast());
         startuptime_buf = core::ptr::null_mut();
     }

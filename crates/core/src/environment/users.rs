@@ -65,8 +65,6 @@ unsafe extern "C" {
     fn getpwuid(uid: u32) -> *mut Passwd;
     #[cfg(unix)]
     fn getuid() -> u32;
-    #[cfg(windows)]
-    fn utf16_to_utf8(name: *const u16, len: i32, result: *mut *mut u8) -> i32;
 }
 
 static mut USERS: GArray = GArray {

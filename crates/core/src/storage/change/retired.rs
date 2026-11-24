@@ -14,57 +14,7 @@ use core::{ffi::c_void, mem, ptr};
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     pub(super) static mut reovim_option_host: u8;
-    pub(super) static mut reovim_memline_host: u8;
-    pub(super) static mut reovim_storage_lifecycle_host: u8;
-    pub(super) static mut reovim_storage_buffer_host: u8;
-    pub(super) static mut reovim_window_host: u8;
-    pub(super) static mut reovim_mbyte_host: u8;
-    pub(super) static mut reovim_allocation_host: u8;
-    pub(super) static mut reovim_storage_undo_host: u8;
-    pub(super) static mut reovim_storage_update_host: u8;
-    pub(super) static mut reovim_mark_host: u8;
-    pub(super) static mut reovim_indent_edit_host: u8;
-    pub(super) static mut curbuf: *mut c_void;
-    pub(super) static mut redraw_tabline: u8;
-    pub(super) static mut need_maketitle: u8;
-    pub(super) static mut curbuf_splice_pending: u8;
-    pub(super) static mut p_deco: u8;
-    pub(super) static mut restart_edit: u8;
-    pub(super) static mut State: u8;
-    pub(super) static mut p_sm: u8;
-    pub(super) static mut p_ri: u8;
-    pub(super) static mut msg_silent: u8;
-    pub(super) static mut p_cpo: u8;
-    pub(super) static mut autocmd_busy: u8;
-    pub(super) static mut Rows: u8;
-    pub(super) static mut msg_row: u8;
-    pub(super) static mut msg_col: u8;
-    pub(super) static mut redraw_cmdline: u8;
-    pub(super) static mut msg_scroll: u8;
-    pub(super) static mut silent_mode: u8;
-    pub(super) static mut emsg_silent: u8;
-    pub(super) static mut in_assert_fails: u8;
-    pub(super) static mut highlight_match: u8;
-    pub(super) static mut redraw_not_allowed: u8;
-    pub(super) static mut search_hl_has_cursor_lnum: u8;
-    pub(super) static mut last_cursormoved_win: u8;
-    pub(super) static mut last_cursormoved: u8;
-    pub(super) static mut orig_line_count: u8;
-    pub(super) static mut vr_lines_changed: u8;
-    pub(super) static mut Insstart: u8;
-    pub(super) static mut did_ai: u8;
-    pub(super) static mut did_si: u8;
-    pub(super) static mut can_si: u8;
-    pub(super) static mut can_si_back: u8;
-    pub(super) static mut ai_col: u8;
-    pub(super) static mut end_comment_pending: u8;
-    pub(super) static mut inhibit_delete_count: u8;
-    /// `cmdmod_T`; `cmod_flags` is its first member.
-    pub(super) static mut cmdmod: u8;
-    pub(super) static mut p_paste: u8;
-    pub(super) static mut p_sr: u8;
 
-    pub(super) fn coladvance_force(column: i32) -> i32;
     pub(super) fn get_ve_flags(window: *mut c_void) -> u32;
     pub(super) fn msg_start();
     pub(super) fn msg_clr_eos();
@@ -72,6 +22,28 @@ unsafe extern "C" {
     pub(super) fn msg_delay(ms: u64, ignore_input: bool);
     pub(super) fn get_lisp_indent() -> i32;
 }
+
+pub(super) use crate::cursor::retired::entry_coladvance_force as coladvance_force;
+pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
+pub(super) use crate::startup::globals_retired::{
+    Insstart, Rows, State, ai_col, autocmd_busy, can_si, can_si_back, cmdmod, curbuf,
+    curbuf_splice_pending, did_ai, did_si, emsg_silent, end_comment_pending, highlight_match,
+    in_assert_fails, inhibit_delete_count, last_cursormoved, last_cursormoved_win, msg_col,
+    msg_row, msg_scroll, msg_silent, need_maketitle, orig_line_count, p_cpo, p_deco, p_paste, p_ri,
+    p_sm, p_sr, redraw_cmdline, redraw_not_allowed, redraw_tabline, restart_edit,
+    search_hl_has_cursor_lnum, silent_mode, vr_lines_changed,
+};
+pub(super) use crate::storage::buffer_retired::reovim_storage_buffer_host;
+pub(super) use crate::storage::memline::native::{
+    REOVIM_MEMLINE_HOST as reovim_memline_host,
+    REOVIM_STORAGE_LIFECYCLE_HOST as reovim_storage_lifecycle_host,
+};
+pub(super) use crate::storage::undo::retired::reovim_storage_undo_host;
+pub(super) use crate::storage::updates::reovim_storage_update_host;
+pub(super) use crate::value::indent::retired::reovim_indent_edit_host;
+pub(super) use crate::value::marks::retired::reovim_mark_host;
+pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
+pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 
 unsafe extern "C-unwind" {
     pub(super) fn wait_return(redraw: i32);
@@ -403,10 +375,10 @@ entry!("changed_lines_invalidate_buf",changed_lines_invalidate_buf,(buf:*mut c_v
 entry!("changed_bytes",changed_bytes,(lnum:i32,col:i32),views::reovim_change_bytes(lnum,col,VIEW));
 entry!("inserted_bytes",inserted_bytes,(lnum:i32,start_col:i32,old_col:i32,new_col:i32),super::reovim_change_inserted(lnum,start_col,old_col,new_col,CHANGE));
 entry!("appended_lines_buf",appended_lines_buf,(buf:*mut c_void,lnum:i32,count:i32),super::reovim_change_appended(buf,lnum,count,CHANGE));
-entry!("appended_lines",appended_lines,(lnum:i32,count:i32),super::reovim_change_appended(curbuf,lnum,count,CHANGE));
+entry!("appended_lines",appended_lines,(lnum:i32,count:i32),super::reovim_change_appended(*(&raw const curbuf).cast::<*mut c_void>(),lnum,count,CHANGE));
 entry!("appended_lines_mark",appended_lines_mark,(lnum:i32,count:i32),super::reovim_change_line_marks(lnum,count,false,CHANGE));
 entry!("deleted_lines_buf",deleted_lines_buf,(buf:*mut c_void,lnum:i32,count:i32),super::reovim_change_deleted(buf,lnum,count,CHANGE));
-entry!("deleted_lines",deleted_lines,(lnum:i32,count:i32),super::reovim_change_deleted(curbuf,lnum,count,CHANGE));
+entry!("deleted_lines",deleted_lines,(lnum:i32,count:i32),super::reovim_change_deleted(*(&raw const curbuf).cast::<*mut c_void>(),lnum,count,CHANGE));
 entry!("deleted_lines_mark",deleted_lines_mark,(lnum:i32,count:i32),super::reovim_change_line_marks(lnum,count,true,CHANGE));
 entry!("changed_lines_redraw_buf",changed_lines_redraw_buf,(buf:*mut c_void,lnum:i32,lnume:i32,xtra:i32),views::reovim_change_redraw_range(buf,lnum,lnume,xtra,VIEW));
 entry!("changed_lines",changed_lines,(buf:*mut c_void,lnum:i32,col:i32,lnume:i32,xtra:i32,do_buf_event:bool),views::reovim_change_lines(buf,lnum,col,lnume,xtra,do_buf_event,VIEW));

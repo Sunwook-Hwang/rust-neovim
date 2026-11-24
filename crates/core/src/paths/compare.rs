@@ -3,8 +3,7 @@ use super::resolve::reovim_path_full_name;
 #[cfg(windows)]
 use super::retired::_getdrive;
 use super::retired::{
-    UTF8PROC_CASEFOLD, isalpha, reovim_option_host, utf8proc_decompose_char,
-    utf8proc_grapheme_break_stateful,
+    UTF8PROC_CASEFOLD, isalpha, utf8proc_decompose_char, utf8proc_grapheme_break_stateful,
 };
 use super::{
     BACKSLASH, WINDOWS, reovim_path_after_separator, reovim_path_tail_sep, separator, tail,
@@ -27,10 +26,10 @@ const K_OPT_FILEIGNORECASE: i32 = 96;
 #[inline]
 pub(super) unsafe fn ignore_case() -> bool {
     unsafe {
-        let opt = (reovim_option_host.option)(K_OPT_FILEIGNORECASE);
+        let opt = ((*crate::host_tables::option()).option)(K_OPT_FILEIGNORECASE);
         let varp = *(opt
             .cast::<u8>()
-            .add(reovim_option_host.option_var)
+            .add((*crate::host_tables::option()).option_var)
             .cast::<*const i32>());
         *varp != 0
     }
@@ -43,7 +42,7 @@ pub(super) unsafe extern "C" fn reovim_path_compare(
     flags: u32,
 ) -> i32 {
     unsafe {
-        let mb = &*reovim_option_host.mbyte;
+        let mb = &*(*crate::host_tables::option()).mbyte;
         let arabic = *mb.arabic != 0 && *mb.bidi == 0;
         let cluster =
             |p| reovim_cluster_len(p, 0, false, utf8proc_grapheme_break_stateful, arabic) as usize;
@@ -156,7 +155,7 @@ pub(super) unsafe extern "C" fn reovim_path_match_suffix(
                 suffix.as_mut_ptr(),
                 suffix.len(),
                 c".,".as_ptr().cast_mut().cast(),
-                &raw const reovim_option_host,
+                crate::host_tables::option(),
             );
             if n == 0 {
                 if reovim_text_strchr(tail(name, flags, isalpha), 46).is_null() {
@@ -215,7 +214,7 @@ pub(super) unsafe extern "C" fn reovim_path_fnamencmp(
                 strncmp(a.cast(), b.cast(), len)
             };
         }
-        let mb = &*reovim_option_host.mbyte;
+        let mb = &*(*crate::host_tables::option()).mbyte;
         let arabic = *mb.arabic != 0 && *mb.bidi == 0;
         let cluster =
             |p| reovim_cluster_len(p, 0, false, utf8proc_grapheme_break_stateful, arabic) as usize;

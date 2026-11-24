@@ -3,28 +3,35 @@
 #![allow(non_upper_case_globals)]
 use super::identity::FileId;
 use super::*;
-use crate::allocation::AllocationHost;
 use crate::fileio::patterns::PatternHost;
 use crate::garray::{ArrayHost, GArray};
-use crate::options::OptionHost;
 use core::ffi::c_void;
+
+pub(super) use crate::command::ex_docmd_retired::reovim_filename_host;
+pub(super) use crate::filesystem::executable::reovim_os_can_exe as os_can_exe;
+pub(super) use crate::filesystem::operations::reovim_os_dirname as os_dirname;
+pub(super) use crate::filesystem::operations::reovim_os_realpath as os_realpath;
+pub(super) use crate::filesystem::reovim_os_isdir as os_isdir;
+pub(super) use crate::filesystem::reovim_os_path_exists as os_path_exists;
+pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
+pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
+#[inline]
+pub(super) unsafe extern "C" fn os_fileid(path: *const u8, id: *mut FileId) -> bool {
+    unsafe { crate::filesystem::reovim_os_fileid(path, id.cast()) }
+}
+use crate::environment::access::reovim_os_getenv as os_getenv;
+pub(super) use crate::filesystem::operations::os_scandir_next;
+pub(super) use crate::filesystem::reovim_os_file_is_readable as os_file_is_readable;
+use crate::input::os::retired::os_breakcheck;
+#[inline]
+pub(super) unsafe fn expand_env(src: *mut u8, dst: *mut u8, dstlen: i32) -> usize {
+    unsafe { crate::environment::expand::reovim_expand_env(src.cast_const().cast(), dst, dstlen) }
+}
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(super) static reovim_allocation_host: AllocationHost;
-    pub(super) static reovim_option_host: OptionHost;
     pub(super) static reovim_array_host: ArrayHost;
-    pub(super) static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
-    pub(super) static reovim_filename_host: crate::command::filename::FilenameHost;
     pub(super) static reovim_file_pattern_host: PatternHost;
-    static curbuf: *mut u8;
-    static p_arshape: i32;
-    static p_tbidi: i32;
-    pub(super) static mut emsg_off: i32;
-    pub(super) static mut emsg_silent: i32;
-    pub(super) static got_int: bool;
-    static mut NameBuff: [u8; 4096];
-
     pub(super) fn isalpha(c: i32) -> i32;
     fn qsort(
         base: *mut c_void,
@@ -40,20 +47,9 @@ unsafe extern "C" {
         options: i32,
         last_boundclass: *mut i32,
     ) -> isize;
-    pub(super) fn os_dirname(buf: *mut u8, len: usize) -> i32;
-    pub(super) fn os_realpath(name: *const u8, buf: *mut u8, len: usize) -> *mut u8;
-    pub(super) fn os_path_exists(path: *const u8) -> bool;
     fn os_fileinfo_id(info: *const crate::filesystem::Stat, id: *mut FileId);
-    pub(super) fn os_isdir(name: *const u8) -> bool;
-    pub(super) fn os_can_exe(name: *const u8, abspath: *mut *mut u8, force: bool) -> bool;
-    pub(super) fn os_fileid(path: *const u8, id: *mut FileId) -> bool;
     pub(super) fn os_scandir(dir: *mut c_void, path: *const u8) -> bool;
-    pub(super) fn os_scandir_next(dir: *mut c_void) -> *const u8;
     pub(super) fn os_closedir(dir: *mut c_void);
-    pub(super) fn os_file_is_readable(name: *const u8) -> bool;
-    fn os_getenv(name: *const u8) -> *mut u8;
-    fn os_breakcheck();
-    pub(super) fn expand_env(src: *mut u8, dst: *mut u8, dstlen: i32) -> usize;
     #[cfg(windows)]
     pub(super) fn _getdrive() -> i32;
 }
@@ -152,11 +148,19 @@ pub(super) unsafe extern "C" fn path_sort(names: *mut *mut u8, count: usize) {
 }
 
 pub(super) unsafe extern "C" fn path_local_option() -> *mut u8 {
-    unsafe { *(curbuf.add(BUF_B_P_PATH).cast::<*mut u8>()) }
+    unsafe {
+        *((*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>())
+            .add(BUF_B_P_PATH)
+            .cast::<*mut u8>())
+    }
 }
 
 pub(super) unsafe extern "C" fn path_buffer_file() -> *const u8 {
-    unsafe { *(curbuf.add(BUF_B_FFNAME).cast::<*const u8>()) }
+    unsafe {
+        *((*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>())
+            .add(BUF_B_FFNAME)
+            .cast::<*const u8>())
+    }
 }
 
 // SAFETY: this host table holds only immutable platform metadata.
@@ -220,7 +224,7 @@ reovim_path_invocation(
     PLATFORM,
     isalpha,
     utf8proc_grapheme_break_stateful,
-    p_arshape != 0 && p_tbidi == 0,
+    (*(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>()) != 0 && (*(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>()) == 0,
 ));
 entry!("path_next_component", entry_path_next_component, (fname: *const u8) -> *const u8,
     reovim_path_next(fname, PLATFORM));
@@ -243,7 +247,7 @@ reovim_path_shorten_dir(
     PLATFORM,
     isalpha,
     utf8proc_grapheme_break_stateful,
-    p_arshape != 0 && p_tbidi == 0,
+    (*(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>()) != 0 && (*(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>()) == 0,
 ));
 entry!("shorten_dir", entry_shorten_dir, (s: *mut u8) -> (),
 reovim_path_shorten_dir(
@@ -252,7 +256,7 @@ reovim_path_shorten_dir(
     PLATFORM,
     isalpha,
     utf8proc_grapheme_break_stateful,
-    p_arshape != 0 && p_tbidi == 0,
+    (*(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>()) != 0 && (*(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>()) == 0,
 ));
 entry!("dir_of_file_exists", entry_dir_of_file_exists, (fname: *mut u8) -> bool,
     directory::reovim_path_directory_exists(fname, PLATFORM, isalpha, os_isdir));
@@ -282,7 +286,7 @@ directory::reovim_path_directory_end(
     fname,
     PLATFORM,
     utf8proc_grapheme_break_stateful,
-    p_arshape != 0 && p_tbidi == 0,
+    (*(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>()) != 0 && (*(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>()) == 0,
 ));
 entry_unwind!("gen_expand_wildcards", entry_gen_expand_wildcards,
     (num_pat: i32, pat: *mut *mut u8, num_file: *mut i32, file: *mut *mut *mut u8, flags: i32) -> i32,
@@ -345,10 +349,10 @@ entry_unwind!("expand_wildcards", entry_expand_wildcards,
     (num_pat: i32, pat: *mut *mut u8, num_files: *mut i32, files: *mut *mut *mut u8, flags: i32) -> i32,
     expand::reovim_path_expand_wildcards(num_pat, pat, num_files, files, flags, PLATFORM));
 entry!("match_suffix", entry_match_suffix, (fname: *mut u8) -> bool, {
-    let opt = (reovim_option_host.option)(K_OPT_SUFFIXES);
+    let opt = ((*crate::host_tables::option()).option)(K_OPT_SUFFIXES);
     let su = **(opt
         .cast::<u8>()
-        .add(reovim_option_host.option_var)
+        .add((*crate::host_tables::option()).option_var)
         .cast::<*const *mut u8>());
     compare::reovim_path_match_suffix(fname, su, PLATFORM)
 });
@@ -366,7 +370,7 @@ expand::reovim_path_guess_executable(
     argv0,
     buf,
     bufsize,
-    (&raw mut NameBuff).cast(),
+    ((&raw mut crate::startup::globals_retired::NameBuff).cast::<[u8; 4096]>()).cast(),
     MAXPATHL,
     ENV_SEPCHAR,
     PLATFORM,

@@ -38,14 +38,10 @@ pub(super) struct SavedOptions {
     pub(super) split_command: i32,
     pub(super) tab_modifier: *mut i32,
 }
+pub(super) use crate::command::ex_docmd_retired::reovim_ex_service_host;
+
 unsafe extern "C" {
-    pub(super) static reovim_ex_service_host: services::ServiceHost;
     static reovim_option_string_host: strings::StringHost;
-    static reovim_window_control_host: window::control::ControlHost;
-    static reovim_editing_host: editing::EditingHost;
-    static reovim_storage_buffer_host: buffer::Host;
-    static diff_foldcolumn: i32;
-    static p_sbo: *const i8;
 }
 
 pub(super) unsafe fn option_string_host() -> *const strings::StringHost {
@@ -64,7 +60,13 @@ unsafe fn release(text: *mut u8) {
 
 unsafe fn horizontal_scroll(enable: bool) {
     unsafe {
-        if CStr::from_ptr(p_sbo.cast()).to_bytes().contains(&b'h') != enable {
+        if CStr::from_ptr(
+            (*(&raw const crate::startup::globals_retired::p_sbo).cast::<*const i8>()).cast(),
+        )
+        .to_bytes()
+        .contains(&b'h')
+            != enable
+        {
             let command = if enable {
                 c"set sbo+=hor"
             } else {
@@ -179,6 +181,8 @@ pub(super) unsafe fn reovim_diff_win_options(win: *mut c_void, add_buffer: bool)
         }
         let column = field::<*mut u8>(win, w.win_foldcolumn);
         release(*column);
+        let diff_foldcolumn =
+            *(&raw const crate::startup::globals_retired::diff_foldcolumn).cast::<i32>();
         debug_assert!((0..=9).contains(&diff_foldcolumn));
         *column = copy_text([b'0' + diff_foldcolumn as u8, 0].as_ptr());
         *field::<i32>(win, folds.enabled) = 1;
@@ -295,7 +299,7 @@ pub(super) unsafe fn reovim_ex_diffsplit(e: *mut Exarg) {
         buffer::reovim_buffer_reference(
             reference.as_mut_ptr(),
             *w.current_buf,
-            &raw const reovim_storage_buffer_host,
+            (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast(),
         );
         viewport::reovim_validate_cursor(old, tabs.view);
         window::reovim_set_fraction(*w.current_win, w);
@@ -304,12 +308,19 @@ pub(super) unsafe fn reovim_ex_diffsplit(e: *mut Exarg) {
         }
         (*e).cmdidx = diff_window_host().split_command;
         *field::<i32>(*w.current_win, w.win_diff) = 1;
-        editing::reovim_do_exedit(e, old, &raw const reovim_editing_host);
+        editing::reovim_do_exedit(
+            e,
+            old,
+            &raw const crate::command::ex_docmd_retired::reovim_editing_host,
+        );
         if *w.current_win == old {
             return;
         }
         reovim_diff_win_options(*w.current_win, true);
-        if window::control::reovim_win_valid(old, &raw const reovim_window_control_host) {
+        if window::control::reovim_win_valid(
+            old,
+            &raw const crate::value::window::retired::reovim_window_control_host,
+        ) {
             reovim_diff_win_options(old, true);
             if window::reovim_bufref_valid(reference.as_mut_ptr().cast(), w) {
                 let line = load::<i32>(old, w.win_cursor);
@@ -333,10 +344,17 @@ pub(super) unsafe fn open_patch(e: *mut Exarg, old: *mut c_void, path: *mut u8) 
         }
         (*e).cmdidx = diff_window_host().split_command;
         (*e).arg = path;
-        editing::reovim_do_exedit(e, old, &raw const reovim_editing_host);
+        editing::reovim_do_exedit(
+            e,
+            old,
+            &raw const crate::command::ex_docmd_retired::reovim_editing_host,
+        );
         let w = diff_tabs().windows();
         if *w.current_win == old
-            || !window::control::reovim_win_valid(old, &raw const reovim_window_control_host)
+            || !window::control::reovim_win_valid(
+                old,
+                &raw const crate::value::window::retired::reovim_window_control_host,
+            )
         {
             return false;
         }

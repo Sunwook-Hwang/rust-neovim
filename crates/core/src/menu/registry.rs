@@ -44,7 +44,7 @@ pub(crate) unsafe fn reovim_add_menu_path(
         let mut priority = 0;
         let mut old_modes = 0;
         let path_copy = reovim_xstrdup(path, allocation);
-        let root = &raw mut retired::root_menu;
+        let root = (&raw mut crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
         let mut link = root;
         let mut name = path_copy;
         let mut failed = false;
@@ -70,14 +70,14 @@ pub(crate) unsafe fn reovim_add_menu_path(
             while !menu.is_null() {
                 if equal(name, menu) || equal(displayed, menu) {
                     if *next_name == 0 && !(*menu).children.is_null() {
-                        if !retired::sys_menu {
+                        if !*(&raw const crate::startup::globals_retired::sys_menu).cast::<bool>() {
                             retired::reovim_menu_native_registry_error(1, ptr::null());
                         }
                         failed = true;
                         break;
                     }
                     if *next_name != 0 && (*menu).children.is_null() {
-                        if !retired::sys_menu {
+                        if !*(&raw const crate::startup::globals_retired::sys_menu).cast::<bool>() {
                             retired::reovim_menu_native_registry_error(2, ptr::null());
                         }
                         failed = true;
@@ -161,7 +161,7 @@ pub(crate) unsafe fn reovim_add_menu_path(
             return 0;
         }
         let all = modes & 17 == 17;
-        if retired::sys_menu {
+        if *(&raw const crate::startup::globals_retired::sys_menu).cast::<bool>() {
             modes &= !old_modes;
         }
         if !menu.is_null() && modes != 0 {
@@ -323,7 +323,7 @@ pub(crate) unsafe fn reovim_ex_menu(
             retired::reovim_menu_native_registry_error(6, mapping);
             return;
         }
-        let root = &raw mut retired::root_menu;
+        let root = (&raw mut crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
         if enable != -1 {
             if crate::options::bytes(path) == b"*" {
                 path = c"".as_ptr().cast_mut().cast();
@@ -370,7 +370,7 @@ pub(crate) unsafe fn reovim_ex_menu(
                     0,
                     2,
                     ptr::null_mut(),
-                    retired::p_cpo,
+                    *(&raw const crate::startup::globals_retired::p_cpo).cast::<*const u8>(),
                     &raw const retired::reovim_key_host,
                 );
             }

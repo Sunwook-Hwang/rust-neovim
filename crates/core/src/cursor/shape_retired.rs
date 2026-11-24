@@ -9,21 +9,8 @@ use super::shape::{
     reovim_parse_shape_opt,
 };
 use crate::decoration::ApiArray;
+use crate::startup::globals_retired;
 use core::{ffi::c_void, ptr};
-
-unsafe extern "C" {
-    static p_guicursor: *mut u8;
-    static State: i32;
-    static finish_op: bool;
-    static VIsual_active: bool;
-    static p_sel: *const u8;
-    static reovim_text_host: u8;
-    static reovim_highlight_group_boundary_host: u8;
-    static reovim_command_boundary_host: u8;
-    static reovim_ui_host: u8;
-    static reovim_decoration_host: u8;
-    static reovim_option_host: u8;
-}
 
 /// One `shape_table` row: `{ full_name, 0, 0, 0, blinkwait, blinkon, blinkoff, 0, 0, name, used_for }`.
 const fn row(
@@ -97,17 +84,21 @@ unsafe impl Sync for Host {}
 #[unsafe(no_mangle)]
 pub static reovim_cursor_shape_host: Host = Host {
     table: (&raw mut shape_table).cast(),
-    option: &raw const p_guicursor,
-    state: &raw const State,
-    finish_operator: &raw const finish_op,
-    visual: &raw const VIsual_active,
-    selection: (&raw const p_sel).cast(),
-    text: (&raw const reovim_text_host).cast(),
-    groups: (&raw const reovim_highlight_group_boundary_host).cast(),
-    commandline: (&raw const reovim_command_boundary_host).cast(),
-    ui: (&raw const reovim_ui_host).cast(),
-    decorations: (&raw const reovim_decoration_host).cast(),
-    options: (&raw const reovim_option_host).cast(),
+    option: (&raw const globals_retired::p_guicursor).cast(),
+    state: (&raw const globals_retired::State).cast(),
+    finish_operator: (&raw const globals_retired::finish_op).cast(),
+    visual: (&raw const globals_retired::VIsual_active).cast(),
+    selection: (&raw const globals_retired::p_sel).cast(),
+    text: (&raw const crate::value::expression::text::retired::reovim_text_host).cast(),
+    groups: (&raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host)
+        .cast(),
+    commandline: (&raw const crate::completion::ex_getln_retired::reovim_command_boundary_host)
+        .cast(),
+    ui: (&raw const crate::ui::retired::reovim_ui_host).cast(),
+    decorations: (&raw const crate::decoration_retired::reovim_decoration_host).cast(),
+    options:
+        (&raw const crate::value::expression::evaluator::funcs_retired::native::reovim_option_host)
+            .cast(),
     unknown_mode,
 };
 

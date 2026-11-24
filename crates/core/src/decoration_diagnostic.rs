@@ -5,7 +5,7 @@ use core::ffi::CStr;
 /// Provider namespace and name/message are live Native NUL-terminated strings.
 pub unsafe fn report(namespace: i32, name: *const u8, message: *const u8) {
     unsafe {
-        let allocation = &raw const crate::decoration_provider::reovim_allocation_host;
+        let allocation = &raw const crate::foundations::memory_retired::reovim_allocation_host;
         let ns = crate::api::extmark::reovim_api_describe_ns_native(
             namespace,
             c"(UNKNOWN PLUGIN)".as_ptr().cast(),

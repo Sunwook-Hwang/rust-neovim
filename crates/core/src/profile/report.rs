@@ -1,8 +1,8 @@
 //! Profile reports traverse Native script/function objects without C control loops.
 use super::*;
 use crate::profile_retired::{
-    IOSIZE, IObuff, do_profiling, ex_breakadd, expand_env_save_opt, func_tbl_get, get_scriptname,
-    hash_removed, message_buffer, os_fopen, os_hrtime, profile_fname, reovim_profile_error,
+    IOSIZE, ex_breakadd, expand_env_save_opt, func_tbl_get, get_scriptname, hash_removed,
+    message_buffer, os_fopen, os_hrtime, profile_fname, reovim_profile_error,
     reovim_profile_not_open, reovim_profile_set_flag, reovim_profile_wait_time, script_items,
     vim_fgets, xfree, xmalloc,
 };
@@ -193,7 +193,7 @@ pub unsafe extern "C" fn reovim_profile_report_functions(file: *mut c_void) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_report_scripts(file: *mut c_void) {
     unsafe {
-        let io = &raw mut IObuff;
+        let io = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
         let mut id = 1i32;
         while id <= script_items.len {
             let si = *script_items.data.cast::<*mut Script>().add(id as usize - 1);
@@ -290,10 +290,10 @@ pub unsafe extern "C" fn reovim_profile_command(command: *mut ExCommand, pause: 
         if length == 5 && core::slice::from_raw_parts(arg, 5) == b"start" && *tail != 0 {
             xfree(profile_fname.cast());
             profile_fname = expand_env_save_opt(tail, true);
-            do_profiling = 1;
+            (*(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>()) = 1;
             reovim_profile_wait_time = 0;
             reovim_profile_set_flag(1);
-        } else if do_profiling == 0 {
+        } else if (*(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>()) == 0 {
             reovim_profile_error(
                 c"E750: First use \":profile start {fname}\""
                     .as_ptr()
@@ -303,22 +303,26 @@ pub unsafe extern "C" fn reovim_profile_command(command: *mut ExCommand, pause: 
             match CStr::from_ptr(arg.cast()).to_bytes() {
                 b"stop" => {
                     reovim_profile_dump();
-                    do_profiling = 0;
+                    (*(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>()) = 0;
                     reovim_profile_set_flag(0);
                     reovim_profile_reset();
                 }
                 b"pause" => {
-                    if do_profiling == 1 {
+                    if (*(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>())
+                        == 1
+                    {
                         *pause = os_hrtime();
                     }
-                    do_profiling = 2;
+                    (*(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>()) = 2;
                 }
                 b"continue" => {
-                    if do_profiling == 2 {
+                    if (*(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>())
+                        == 2
+                    {
                         *pause = os_hrtime().wrapping_sub(*pause);
                         reovim_profile_wait_time = reovim_profile_wait_time.wrapping_add(*pause);
                     }
-                    do_profiling = 1;
+                    (*(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>()) = 1;
                 }
                 b"dump" => reovim_profile_dump(),
                 _ => ex_breakadd(command),

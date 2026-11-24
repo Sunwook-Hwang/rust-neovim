@@ -1,6 +1,6 @@
 //! Retired `ex_eval.c` (REOVIM_RUST_CORE): its 34 C entry points, 6 host tables,
 //! `cause_abort` state, offset/id arrays, and static C callbacks now live here.
-#![allow(non_upper_case_globals, non_snake_case)]
+#![allow(unused_imports, non_upper_case_globals, non_snake_case)]
 
 use super::{
     ExceptionHost, ExceptionState, Message,
@@ -35,43 +35,31 @@ use crate::{
 };
 use core::{ffi::c_void, mem::size_of};
 
+use crate::command::ex_docmd_retired::handle_did_throw;
+use crate::foundations::memory_retired::reovim_allocation_host;
+use crate::message::emsg;
+use crate::regex::entry_skip_regexp_err as skip_regexp_err;
+use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
+use crate::value::typval_retired::reovim_value_control_host;
+use crate::value::typval_retired::reovim_value_host;
+#[inline]
+unsafe fn vim_regcomp(expr: *mut u8, re_flags: i32) -> *mut c_void {
+    unsafe { (crate::regex::entry_vim_regcomp(expr.cast_const().cast(), re_flags)).cast() }
+}
+#[inline]
+unsafe fn vim_regexec_nl(rmp: *mut RegMatch, line: *mut u8, col: i32) -> bool {
+    unsafe { crate::regex::entry_vim_regexec_nl(rmp.cast(), line.cast_const().cast(), col) }
+}
+#[inline]
+unsafe fn vim_regfree(prog: *mut c_void) {
+    unsafe { crate::regex::entry_vim_regfree(prog.cast()) }
+}
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_allocation_host: AllocationHost;
-    static reovim_value_host: ValueHost;
-    static reovim_evaluator_host: EvaluatorHost;
     static reovim_iteration_host: IterationHost;
-    static reovim_value_control_host: ControlHost;
-
-    static mut current_exception: *mut c_void;
-    static mut did_throw: bool;
-    static mut need_rethrow: bool;
-    static mut trylevel: i32;
-    static mut did_emsg: i32;
-    static mut force_abort: bool;
-    static got_int: bool;
-    static emsg_silent: i32;
-    static mut msg_list: *mut *mut Message;
-    static mut caught_stack: *mut Exception;
-    static p_verbose: i64;
-    static debug_break_level: i32;
-    static mut msg_silent: i32;
-    static mut no_wait_return: i32;
-    static mut msg_scroll: i32;
-    static mut cmdline_row: i32;
-    static msg_row: i32;
     static p_vfile: *const u8;
-    static mut IObuff: u8;
-    static mut suppress_errthrow: bool;
-    static mut did_endif: bool;
-    static mut p_cpo: *mut u8;
-    static mut empty_string_option: u8;
-    static mut emsg_off: i32;
     static exestack: GArray;
-    /// Compared by pointer identity against `mesg` in `cause_errthrow`.
-    static e_interr: u8;
-
-    fn handle_did_throw();
     fn free_for_info(fi: *mut c_void);
     fn estack_sfile(which: i32) -> *mut u8;
     fn stacktrace_create() -> *mut c_void;
@@ -82,13 +70,8 @@ unsafe extern "C" {
     fn verbose_enter();
     fn verbose_leave();
     fn internal_error(where_: *const u8);
-    fn emsg(s: *const u8) -> bool;
     fn get_return_cmd(rettv: *mut c_void) -> *mut u8;
     fn dbg_check_skipped(eap: *mut c_void) -> bool;
-    fn skip_regexp_err(startp: *mut u8, delim: i32, magic: i32) -> *mut u8;
-    fn vim_regcomp(expr: *mut u8, re_flags: i32) -> *mut c_void;
-    fn vim_regexec_nl(rmp: *mut RegMatch, line: *mut u8, col: i32) -> bool;
-    fn vim_regfree(prog: *mut c_void);
     fn do_return(eap: *mut c_void, reanimate: bool, is_cmd: bool, rettv: *mut c_void);
     fn do_finish(eap: *mut c_void, reanimate: bool);
 }
@@ -288,7 +271,7 @@ unsafe extern "C" fn reovim_exception_interrupt_throws() -> bool {
 }
 
 unsafe extern "C" fn reovim_pending_interrupt() -> *const u8 {
-    &raw const e_interr
+    (&raw const crate::startup::globals_retired::e_interr).cast::<u8>()
 }
 
 unsafe extern "C" fn reovim_pending_errors_throw() -> bool {
@@ -426,16 +409,16 @@ unsafe impl Sync for TryHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_ex_exception_host: ExceptionHost = ExceptionHost {
-    current: &raw mut current_exception,
-    thrown: &raw mut did_throw,
-    rethrow: &raw mut need_rethrow,
-    try_level: &raw mut trylevel,
-    errors: &raw mut did_emsg,
-    force_abort: &raw mut force_abort,
+    current: (&raw mut crate::startup::globals_retired::current_exception).cast::<*mut c_void>(),
+    thrown: (&raw mut crate::startup::globals_retired::did_throw).cast::<bool>(),
+    rethrow: (&raw mut crate::startup::globals_retired::need_rethrow).cast::<bool>(),
+    try_level: (&raw mut crate::startup::globals_retired::trylevel).cast::<i32>(),
+    errors: (&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>(),
+    force_abort: (&raw mut crate::startup::globals_retired::force_abort).cast::<bool>(),
     cause_abort: &raw mut cause_abort,
-    interrupted: &raw const got_int,
-    silent: &raw const emsg_silent,
-    messages: &raw mut msg_list,
+    interrupted: (&raw const crate::startup::globals_retired::got_int).cast::<bool>(),
+    silent: (&raw const crate::startup::globals_retired::emsg_silent).cast::<i32>(),
+    messages: (&raw mut crate::startup::globals_retired::msg_list).cast::<*mut *mut Message>(),
     allocation: &raw const reovim_allocation_host,
     values: &raw const reovim_value_host,
     handle_throw: reovim_exception_handle_throw,
@@ -447,18 +430,18 @@ pub static reovim_ex_exception_host: ExceptionHost = ExceptionHost {
 #[unsafe(no_mangle)]
 pub static reovim_ex_lifecycle_host: LifecycleHost = LifecycleHost {
     primitive: &raw const reovim_ex_exception_host,
-    caught: &raw mut caught_stack,
-    verbose: &raw const p_verbose,
-    debug: &raw const debug_break_level,
-    silent: &raw mut msg_silent,
-    no_wait: &raw mut no_wait_return,
-    scroll: &raw mut msg_scroll,
-    command_row: &raw mut cmdline_row,
-    message_row: &raw const msg_row,
+    caught: (&raw mut crate::startup::globals_retired::caught_stack).cast::<*mut Exception>(),
+    verbose: (&raw const crate::startup::globals_retired::p_verbose).cast::<i64>(),
+    debug: (&raw const crate::startup::globals_retired::debug_break_level).cast::<i32>(),
+    silent: (&raw mut crate::startup::globals_retired::msg_silent).cast::<i32>(),
+    no_wait: (&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>(),
+    scroll: (&raw mut crate::startup::globals_retired::msg_scroll).cast::<i32>(),
+    command_row: (&raw mut crate::startup::globals_retired::cmdline_row).cast::<i32>(),
+    message_row: (&raw const crate::startup::globals_retired::msg_row).cast::<i32>(),
     verbose_file: &raw const p_vfile,
-    io: &raw mut IObuff,
+    io: (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
     io_size: IOSIZE,
-    suppress: &raw mut suppress_errthrow,
+    suppress: (&raw mut crate::startup::globals_retired::suppress_errthrow).cast::<bool>(),
     source_name: reovim_exception_source,
     source_line: reovim_exception_source_line,
     stacktrace: reovim_exception_trace,
@@ -510,7 +493,7 @@ pub static reovim_ex_command_host: CommandHost = CommandHost {
     value_clear: crate::value::control::clear::reovim_value_clear_full,
     offsets: (&raw const reovim_ex_command_offsets).cast(),
     ids: (&raw const reovim_ex_command_ids).cast(),
-    did_endif: &raw mut did_endif,
+    did_endif: (&raw mut crate::startup::globals_retired::did_endif).cast::<bool>(),
     debug: reovim_ex_command_debug,
     text: reovim_ex_command_text,
     ends: crate::completion::user::reovim_ends_excmd,
@@ -522,9 +505,9 @@ pub static reovim_ex_command_host: CommandHost = CommandHost {
 pub static reovim_ex_try_host: TryHost = TryHost {
     commands: &raw const reovim_ex_command_host,
     next_offset: EXARG_NEXTCMD_OFFSET,
-    cpoptions: &raw mut p_cpo,
-    empty_option: &raw mut empty_string_option,
-    errors_off: &raw mut emsg_off,
+    cpoptions: (&raw mut crate::startup::globals_retired::p_cpo).cast::<*mut u8>(),
+    empty_option: (&raw mut crate::startup::globals_retired::empty_string_option).cast::<u8>(),
+    errors_off: (&raw mut crate::startup::globals_retired::emsg_off).cast::<i32>(),
     next_command: crate::command::arguments::reovim_cmd_find_nextcmd,
     skip_pattern: reovim_ex_try_skip_pattern,
     compile: reovim_ex_try_compile,

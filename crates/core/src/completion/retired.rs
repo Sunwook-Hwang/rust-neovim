@@ -12,6 +12,11 @@ use super::boundary::{
     reovim_cmdline_compl_pattern, reovim_cmdline_pum_cleanup, reovim_get_mapclear_arg,
     reovim_get_messages_arg, reovim_get_retab_arg,
 };
+use super::ex_getln_retired::reovim_command_boundary_host;
+use super::user_context::usercmd_retired::{
+    get_user_cmd_addr_type, get_user_cmd_complete, get_user_cmd_flags, get_user_cmd_nargs,
+    get_user_commands,
+};
 use super::{
     CompletionRuntime, GenericCompletion, PopupItem, reovim_ExpandCleanup, reovim_ExpandGeneric,
     reovim_ExpandOne, reovim_addstar, reovim_cmdline_fuzzy_complete, reovim_cmdline_pum_active,
@@ -22,9 +27,16 @@ use super::{
     reovim_set_cmd_context, reovim_set_expand_context, reovim_showmatches, reovim_wildmenu_cleanup,
     reovim_wildmenu_process_key, reovim_wildmenu_translate_key,
 };
+use crate::environment::get_env_name;
+use crate::environment::locale::{get_lang_arg, get_locales};
 use crate::garray::GArray;
+use crate::highlight_group::retired::get_highlight_name;
+use crate::menu::retired::{get_menu_name, get_menu_names};
 use crate::options::{OptionGetter, OptionHost};
 use crate::regex::Match;
+use crate::startup::globals_retired;
+use crate::value::expression::evaluator::funcs_retired::get_expr_name;
+use crate::value::expression::evaluator::remaining_builtins::remaining_builtins_funcs_retired::get_function_name;
 use crate::value::{Value, mbyte::Position};
 use core::{ffi::c_void, ptr};
 
@@ -33,10 +45,6 @@ use core::{ffi::c_void, ptr};
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     static reovim_option_host: OptionHost;
-    static reovim_command_boundary_host: BoundaryHost;
-    /// `pum_want` (popupmenu.h): `{ bool active; int item; bool insert; bool finish; }`.
-    static mut pum_want: PumWant;
-    static mut search_first_line: i32;
     fn get_history_arg(xp: *mut c_void, idx: i32) -> *mut u8;
     fn get_user_var_name(xp: *mut c_void, idx: i32) -> *mut u8;
     fn get_user_func_name(xp: *mut c_void, idx: i32) -> *mut u8;
@@ -50,17 +58,7 @@ unsafe extern "C" {
 
 use crate::arglist::retired::get_arglist_name;
 use crate::command::ex_docmd_retired::get_command_name;
-use crate::completion::user_context::usercmd_retired::{
-    get_user_cmd_addr_type, get_user_cmd_complete, get_user_cmd_flags, get_user_cmd_nargs,
-    get_user_commands,
-};
-use crate::environment::get_env_name;
-use crate::environment::locale::{get_lang_arg, get_locales};
 use crate::environment::users::entry_get_users as get_users;
-use crate::highlight_group::retired::get_highlight_name;
-use crate::menu::retired::{get_menu_name, get_menu_names};
-use crate::value::expression::evaluator::funcs_retired::get_expr_name;
-use crate::value::expression::evaluator::remaining_builtins::remaining_builtins_funcs_retired::get_function_name;
 
 #[repr(C)]
 struct PumWant {
@@ -112,9 +110,13 @@ static RUNTIME: Runtime = Runtime(CompletionRuntime {
     column: &raw mut compl_startcol,
     show_tail: &raw mut cmd_showtail,
     may_expand: &raw mut may_expand_pattern,
-    want_active: unsafe { &raw const pum_want.active },
-    want_item: unsafe { &raw const pum_want.item },
-    search_first: &raw mut search_first_line,
+    want_active: (&raw const globals_retired::pum_want)
+        .wrapping_byte_add(core::mem::offset_of!(PumWant, active))
+        .cast(),
+    want_item: (&raw const globals_retired::pum_want)
+        .wrapping_byte_add(core::mem::offset_of!(PumWant, item))
+        .cast(),
+    search_first: (&raw mut globals_retired::search_first_line).cast(),
 });
 
 // `static` getters of the retired file, which forwarded to the Rust ports with the host

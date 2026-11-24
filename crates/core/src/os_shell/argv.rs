@@ -9,12 +9,6 @@ use core::{
     ptr,
 };
 
-unsafe extern "C" {
-    static mut p_sh: *mut u8;
-    static mut p_shcf: *mut u8;
-    static mut p_sxq: *mut u8;
-    static mut p_sxe: *mut u8;
-}
 unsafe extern "C" fn alloc(size: usize) -> *mut u8 {
     unsafe { xmalloc(size).cast() }
 }
@@ -49,6 +43,8 @@ unsafe extern "C" fn reovim_tokenize(mut p: *const u8, out: *mut *mut u8) -> usi
 }
 unsafe extern "C" fn reovim_shell_xescape_xquote(cmd: *const u8) -> *mut u8 {
     unsafe {
+        let p_sxq = *(&raw const crate::startup::globals_retired::p_sxq).cast::<*mut u8>();
+        let p_sxe = *(&raw const crate::startup::globals_retired::p_sxe).cast::<*mut u8>();
         let quote = CStr::from_ptr(p_sxq.cast()).to_bytes();
         if quote.is_empty() {
             return xstrdup(cmd);
@@ -80,6 +76,8 @@ pub(super) unsafe extern "C" fn reovim_shell_build_argv(
     extra: *const u8,
 ) -> *mut *mut u8 {
     unsafe {
+        let p_sh = *(&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>();
+        let p_shcf = *(&raw const crate::startup::globals_retired::p_shcf).cast::<*mut u8>();
         let mut argc = reovim_tokenize(p_sh, ptr::null_mut());
         if !cmd.is_null() {
             argc += reovim_tokenize(p_shcf, ptr::null_mut());

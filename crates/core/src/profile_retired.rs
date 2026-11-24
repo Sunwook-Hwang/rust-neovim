@@ -13,21 +13,25 @@ use crate::value::expression::evaluator::{
 use core::{ffi::c_void, ptr};
 
 // C functions and globals the profile owners and entry points call directly.
+pub(crate) use crate::allocation::xcalloc;
+pub(crate) use crate::allocation::xfree;
+pub(crate) use crate::allocation::xmalloc;
+pub(crate) use crate::fileio::stdio::vim_fgets;
+pub(crate) use crate::filesystem::descriptors::reovim_os_fopen as os_fopen;
+pub(crate) use crate::os_time::entry_os_hrtime as os_hrtime;
+#[inline]
+pub(crate) unsafe fn expand_env_save_opt(source: *mut u8, one: bool) -> *mut u8 {
+    unsafe { crate::environment::expand::expand_env_save_opt_c(source.cast_const().cast(), one) }
+}
+use crate::message::emsg;
+use crate::value::expression::evaluator::vars::set_vim_var_nr;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(crate) fn os_hrtime() -> u64;
-    pub(crate) fn xcalloc(count: usize, size: usize) -> *mut c_void;
-    pub(crate) fn xmalloc(size: usize) -> *mut c_void;
-    pub(crate) fn xfree(pointer: *mut c_void);
     pub(crate) fn get_current_funccal() -> *mut Call;
     pub(crate) fn func_tbl_get() -> *mut HashTable;
     pub(crate) fn get_scriptname(context: ScriptContext, should_free: *mut bool) -> *mut u8;
-    pub(crate) fn os_fopen(path: *const u8, mode: *const u8) -> *mut c_void;
-    pub(crate) fn vim_fgets(buffer: *mut u8, size: i32, file: *mut c_void) -> bool;
-    pub(crate) fn expand_env_save_opt(source: *mut u8, one: bool) -> *mut u8;
     pub(crate) fn ex_breakadd(eap: *mut ExCommand);
-    fn set_vim_var_nr(index: i32, value: i64);
-    fn emsg(text: *const u8) -> bool;
     // `_()`: the removed static `reovim_profile_translate` was `return _(message);`,
     // which is exactly this remaining C helper.
     pub(crate) fn reovim_text_gettext(message: *const u8) -> *const u8;
@@ -35,13 +39,8 @@ unsafe extern "C" {
     static stderr: *mut c_void;
     static mut exestack: GArray;
     pub(crate) static mut script_items: GArray;
-    pub(crate) static current_sctx: ScriptContext;
     pub(crate) static reovim_array_host: crate::garray::ArrayHost;
-    pub(crate) static mut time_fd: *mut c_void;
     pub(crate) static hash_removed: u8;
-    pub(crate) static mut IObuff: u8;
-    pub(crate) static mut do_profiling: i32;
-    pub(crate) static e_notopen: u8;
     // Rust owners in the private `profile::report` module, reached by their C names.
     fn reovim_profile_dump();
     fn reovim_profile_command(eap: *mut c_void, pause: *mut u64);
@@ -116,7 +115,9 @@ pub(crate) unsafe extern "C" fn reovim_profile_stderr() -> *mut c_void {
 pub(crate) unsafe extern "C" fn reovim_profile_not_open(name: *const u8) {
     unsafe {
         crate::message::semsg_fmt(
-            reovim_text_gettext(&raw const e_notopen),
+            reovim_text_gettext(
+                (&raw const crate::startup::globals_retired::e_notopen).cast::<u8>(),
+            ),
             &[crate::message::FormatArg::Str(name)],
         );
     }

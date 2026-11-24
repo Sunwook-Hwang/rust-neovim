@@ -8,27 +8,14 @@ use super::{
     Host,
     scroll::{self, LineOffset, ScrollHost},
 };
-use crate::{cursor::plines, value::mbyte::Position};
+use crate::{cursor::plines, startup::globals_retired, value::mbyte::Position};
 use core::{ffi::c_void, ptr};
 
 // Declarations mirror the C prototypes; other modules spell some of the same symbols
 // with other pointee types or a different unwind marker.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_window_host: u8;
-    static reovim_cursor_host: u8;
-    static reovim_screen_host: u8;
-    static reovim_option_host: u8;
-    static reovim_insert_motion_host: u8;
     static reovim_option_lifecycle_host: u8;
-    static reovim_expression_host: u8;
-    static reovim_mouse_host: u8;
-    static p_sj: i64;
-    static p_ss: i64;
-    static mut dollar_vcol: i32;
-    static mouse_dragging: i32;
-    static mut VIsual_select: bool;
-    static e_invalid_line_number_nr: u8;
     fn nv_screengo(
         operator: *mut c_void,
         direction: i32,
@@ -124,12 +111,14 @@ unsafe impl Sync for Host {}
 unsafe impl Sync for ScrollHost {}
 #[unsafe(no_mangle)]
 pub static reovim_viewport_host: Host = Host {
-    windows: (&raw const reovim_window_host).cast(),
-    cursor: (&raw const reovim_cursor_host).cast(),
+    windows: (&raw const crate::value::window::reovim_window_host).cast(),
+    cursor: (&raw const crate::cursor::retired::reovim_cursor_host).cast(),
     text: &raw const plines::retired::reovim_plines_host,
-    screen: (&raw const reovim_screen_host).cast(),
-    options: (&raw const reovim_option_host).cast(),
-    scrolljump: &raw const p_sj,
+    screen: (&raw const crate::screen::retired::reovim_screen_host).cast(),
+    options:
+        (&raw const crate::value::expression::evaluator::funcs_retired::native::reovim_option_host)
+            .cast(),
+    scrolljump: (&raw const globals_retired::p_sj).cast(),
     scroll: &raw const reovim_scroll_host,
     win_number: W_P_NU,
     win_relative_number: W_P_RNU,
@@ -160,17 +149,17 @@ pub static reovim_viewport_host: Host = Host {
 #[unsafe(no_mangle)]
 pub static reovim_scroll_host: ScrollHost = ScrollHost {
     viewport: &raw const reovim_viewport_host,
-    motion: (&raw const reovim_insert_motion_host).cast(),
+    motion: (&raw const crate::input::edit::retired::reovim_insert_motion_host).cast(),
     win_botfill: W_BOTFILL,
-    dollar_column: &raw mut dollar_vcol,
-    side_scroll: &raw const p_ss,
+    dollar_column: (&raw mut globals_retired::dollar_vcol).cast(),
+    side_scroll: (&raw const globals_retired::p_ss).cast(),
     options: (&raw const reovim_option_lifecycle_host).cast(),
     normal_screen_move: reovim_scroll_native_screen_move,
     normal_home: nv_g_home_m_cmd,
-    expression: (&raw const reovim_expression_host).cast(),
-    mouse: (&raw const reovim_mouse_host).cast(),
-    invalid_line_error: &raw const e_invalid_line_number_nr,
-    mouse_dragging: &raw const mouse_dragging,
+    expression: (&raw const crate::input::edit::reovim_expression_host).cast(),
+    mouse: (&raw const crate::cursor::mouse::retired::reovim_mouse_host).cast(),
+    invalid_line_error: (&raw const globals_retired::e_invalid_line_number_nr).cast(),
+    mouse_dragging: (&raw const globals_retired::mouse_dragging).cast(),
     fold_adjust: unsafe {
         core::mem::transmute::<
             unsafe extern "C-unwind" fn(*mut c_void),
@@ -179,7 +168,7 @@ pub static reovim_scroll_host: ScrollHost = ScrollHost {
     },
     cursorbind_previous_window: &raw mut reovim_cursorbind_previous_window,
     cursorbind_previous_position: &raw mut reovim_cursorbind_previous_position,
-    visual_select: &raw mut VIsual_select,
+    visual_select: (&raw mut globals_retired::VIsual_select).cast(),
     diff_line: diff_get_corresponding_line,
 };
 

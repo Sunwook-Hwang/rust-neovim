@@ -9,8 +9,8 @@ use super::controller::{Host, View, abi};
 use crate::{
     compositor::Grid,
     decoration::ApiString,
-    garray::ArrayHost,
     maps::{MapHash, Set},
+    startup::globals_retired,
 };
 use core::{
     ffi::{c_char, c_void},
@@ -21,27 +21,7 @@ use core::{
 // other pointee types.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_array_host: ArrayHost;
-    static reovim_allocation_host: crate::allocation::AllocationHost;
-    static reovim_option_host: crate::options::OptionHost;
-    static reovim_regex_host: crate::regex::RegexHost;
     static reovim_highlight_core_host: crate::highlight::core::Host;
-    static reovim_window_host: crate::value::window::WindowHost;
-    static reovim_decoration_host: crate::decoration::DecorationHost;
-    static reovim_ui_host: crate::ui::UiHost;
-    static mut linebuf_char: *mut u32;
-    static mut linebuf_attr: *mut i32;
-    static mut linebuf_vcol: *mut i32;
-    static mut linebuf_scratch: *mut c_void;
-    static full_screen: bool;
-    static rdb_flags: u32;
-    static exmode_active: bool;
-    static mut default_grid: Grid;
-    static p_arshape: i32;
-    static p_tbidi: i32;
-    static resizing_screen: bool;
-    static mut msg_grid: Grid;
-    static mut hl_attr_active: *mut i32;
     fn utf8proc_grapheme_break(c1: i32, c2: i32) -> bool;
 }
 use crate::ui::retired::{ui_call_grid_resize, ui_call_grid_scroll};
@@ -107,7 +87,7 @@ unsafe extern "C" fn reovim_grid_glyph_insert(buf: *const u8, len: usize) -> u32
             &raw mut glyph_cache,
             key,
             &mut status,
-            &raw const reovim_array_host,
+            &raw const crate::profile_retired::reovim_array_host,
         )
     }
 }
@@ -121,10 +101,20 @@ unsafe extern "C" fn reovim_grid_glyph_count() -> usize {
     unsafe { glyph_cache.hash.keys as usize }
 }
 unsafe extern "C" fn reovim_grid_glyph_destroy() {
-    unsafe { crate::maps::reovim_set_destroy(&raw mut glyph_cache, &raw const reovim_array_host) }
+    unsafe {
+        crate::maps::reovim_set_destroy(
+            &raw mut glyph_cache,
+            &raw const crate::profile_retired::reovim_array_host,
+        )
+    }
 }
 unsafe extern "C" fn reovim_grid_glyph_clear() {
-    unsafe { crate::maps::reovim_mh_clear(&raw mut glyph_cache.hash, &raw const reovim_array_host) }
+    unsafe {
+        crate::maps::reovim_mh_clear(
+            &raw mut glyph_cache.hash,
+            &raw const crate::profile_retired::reovim_array_host,
+        )
+    }
 }
 
 #[repr(transparent)]
@@ -148,10 +138,10 @@ unsafe impl Sync for Host {}
 #[unsafe(no_mangle)]
 pub static reovim_grid_host: Host = Host {
     size: &raw mut linebuf_size,
-    chars: &raw mut linebuf_char,
-    attrs: &raw mut linebuf_attr,
-    vcols: &raw mut linebuf_vcol,
-    scratch: &raw mut linebuf_scratch,
+    chars: (&raw mut globals_retired::linebuf_char).cast(),
+    attrs: (&raw mut globals_retired::linebuf_attr).cast(),
+    vcols: (&raw mut globals_retired::linebuf_vcol).cast(),
+    scratch: (&raw mut globals_retired::linebuf_scratch).cast(),
     grid: &raw mut grid_line_grid,
     row: &raw mut grid_line_row,
     col: &raw mut grid_line_coloff,
@@ -162,41 +152,42 @@ pub static reovim_grid_host: Host = Host {
     bg: &raw mut grid_line_bg_attr,
     clear_attr: &raw mut grid_line_clear_attr,
     flags: &raw mut grid_line_flags,
-    full_screen: &raw const full_screen,
-    debug: &raw const rdb_flags,
+    full_screen: (&raw const globals_retired::full_screen).cast(),
+    debug: (&raw const globals_retired::rdb_flags).cast(),
     invalid: RDB_INVALID,
     nodelta: RDB_NODELTA,
-    exmode: &raw const exmode_active,
+    exmode: (&raw const globals_retired::exmode_active).cast(),
     rightleft: SLF_RIGHTLEFT,
     wrap: SLF_WRAP,
     inc_vcol: SLF_INC_VCOL,
-    default: &raw mut default_grid,
-    allocation: &raw const reovim_allocation_host,
+    default: (&raw mut globals_retired::default_grid).cast(),
+    allocation: &raw const crate::foundations::memory_retired::reovim_allocation_host,
     glyph_insert: reovim_grid_glyph_insert,
     glyph_at: reovim_grid_glyph_at,
     glyph_count: reovim_grid_glyph_count,
     glyph_clear: reovim_grid_glyph_clear,
     scroll: ui_call_grid_scroll,
-    arabic: &raw const p_arshape,
-    bidi: &raw const p_tbidi,
-    options: &raw const reovim_option_host,
-    regex: &raw const reovim_regex_host,
+    arabic: (&raw const globals_retired::p_arshape).cast(),
+    bidi: (&raw const globals_retired::p_tbidi).cast(),
+    options:
+        &raw const crate::value::expression::evaluator::funcs_retired::native::reovim_option_host,
+    regex: &raw const crate::regex::reovim_regex_host,
     arabic_host: &raw const crate::regex::REOVIM_ARABIC_HOST.0,
     first_break: utf8proc_grapheme_break,
     last_handle: &raw mut reovim_grid_last_handle,
     highlight: &raw const reovim_highlight_core_host,
-    windows: &raw const reovim_window_host,
+    windows: &raw const crate::value::window::reovim_window_host,
     win_offsets: WIN_OFFSETS,
     config_offsets: CONFIG_OFFSETS,
     line_size: LINE_SIZE,
-    resizing: &raw const resizing_screen,
+    resizing: (&raw const globals_retired::resizing_screen).cast(),
     resize: ui_call_grid_resize,
-    message_grid: &raw mut msg_grid,
+    message_grid: (&raw mut globals_retired::msg_grid).cast(),
     glyph_destroy: reovim_grid_glyph_destroy,
-    default_hl: &raw mut hl_attr_active,
+    default_hl: (&raw mut globals_retired::hl_attr_active).cast(),
     border_hl: BORDER_HL,
-    decoration: &raw const reovim_decoration_host,
-    ui: &raw const reovim_ui_host,
+    decoration: &raw const crate::decoration_retired::reovim_decoration_host,
+    ui: &raw const crate::ui::retired::reovim_ui_host,
 };
 
 const H: *const Host = &raw const reovim_grid_host;

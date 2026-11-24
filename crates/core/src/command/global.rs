@@ -15,8 +15,8 @@ use core::{mem, ptr};
 const IDS: [i32; 7] = [2, 1, 0, 2, 32, 64, 133];
 
 use super::ex_cmds_retired::{
-    msg_scroll, p_rdt, quit_more, reovim_dispatch_host, reovim_ex_range_host, reovim_filename_host,
-    search_regcomp, tv_get_string, vim_regfree,
+    reovim_dispatch_host, reovim_ex_range_host, reovim_filename_host, search_regcomp,
+    tv_get_string, vim_regfree,
 };
 unsafe fn global_error(kind: i32) {
     unsafe {
@@ -193,7 +193,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
             return;
         }
         crate::message::reovim_msg_start(msg_host);
-        msg_scroll = 1;
+        *(&raw mut crate::startup::globals_retired::msg_scroll).cast::<i32>() = 1;
         let mut item = (*list).first;
         while !item.is_null() {
             if *print.interrupted {
@@ -218,7 +218,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
         }
         *print.interrupted.cast_mut() = false;
         if (*dispatch.modifiers).flags & IDS[5] != 0 {
-            quit_more = false;
+            *(&raw mut crate::startup::globals_retired::quit_more).cast::<bool>() = false;
             number = crate::input::prompt::reovim_prompt_for_input(
                 ptr::null_mut(),
                 0,
@@ -267,7 +267,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_substitute_preview_entry(
             let saved = (*e).arg;
             let result = reovim_do_sub(
                 e,
-                crate::profile::reovim_profile_setlimit(p_rdt, crate::os_time::reovim_os_hrtime),
+                crate::profile::reovim_profile_setlimit(
+                    *(&raw const crate::startup::globals_retired::p_rdt).cast::<i64>(),
+                    crate::os_time::reovim_os_hrtime,
+                ),
                 namespace,
                 buffer,
             );

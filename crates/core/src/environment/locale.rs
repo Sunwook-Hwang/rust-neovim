@@ -8,11 +8,8 @@ use crate::text::{
     reovim_text_skiptowhite, reovim_text_skipwhite, reovim_text_strlcat, reovim_text_strlcpy,
 };
 use crate::value::{
-    expression::evaluator::{
-        EvaluatorHost, reovim_set_vim_var_string,
-        vars::{VarRuntimeHost, reovim_vars_get_string},
-    },
-    window::{WindowHost, reovim_maketitle},
+    expression::evaluator::{reovim_set_vim_var_string, vars::reovim_vars_get_string},
+    window::reovim_maketitle,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -107,10 +104,6 @@ const MAXPATHL: usize = 4096;
 const LOCALE_PRIMARY_MASK: u32 = 51;
 
 unsafe extern "C" {
-    static mut time_fd: *mut c_void;
-    static reovim_evaluator_host: EvaluatorHost;
-    static reovim_var_runtime_host: VarRuntimeHost;
-    static reovim_window_host: WindowHost;
     fn setlocale(category: i32, locale: *const u8) -> *mut u8;
     fn set_helplang_default(name: *const u8);
     fn time_msg(mesg: *const u8, start: *const c_void);
@@ -171,7 +164,8 @@ unsafe fn get_mess_env() -> *mut u8 {
 #[unsafe(export_name = "set_lang_var")]
 pub unsafe extern "C" fn set_lang_var() {
     unsafe {
-        let eval = &raw const reovim_evaluator_host;
+        let eval =
+            &raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
         reovim_set_vim_var_string(eval, VV_CTYPE, get_locale_val(LC_CTYPE), -1);
         reovim_set_vim_var_string(eval, VV_LANG, get_mess_env(), -1);
         reovim_set_vim_var_string(eval, VV_LC_TIME, get_locale_val(LC_TIME), -1);
@@ -198,7 +192,10 @@ pub unsafe extern "C" fn init_locale() {
         let start = path.as_mut_ptr();
         reovim_text_strlcpy(
             start,
-            reovim_vars_get_string(VV_PROGPATH, &raw const reovim_var_runtime_host),
+            reovim_vars_get_string(
+                VV_PROGPATH,
+                &raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host,
+            ),
             MAXPATHL,
         );
         *path_tail_with_sep(start) = 0;
@@ -208,7 +205,8 @@ pub unsafe extern "C" fn init_locale() {
             c"share/locale".as_ptr().cast(),
             MAXPATHL - tail.offset_from(start) as usize,
         );
-        if !time_fd.is_null() {
+        if !(*(&raw const crate::startup::globals_retired::time_fd).cast::<*mut c_void>()).is_null()
+        {
             time_msg(c"locale set".as_ptr().cast(), ptr::null());
         }
     }
@@ -305,7 +303,9 @@ pub unsafe extern "C" fn ex_language(eap: *mut *mut u8) {
             }
         }
         set_lang_var();
-        reovim_maketitle(&raw const reovim_window_host);
+        reovim_maketitle(
+            (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
+        );
     }
 }
 

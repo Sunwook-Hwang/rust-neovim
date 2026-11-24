@@ -2,18 +2,28 @@
 //! `reovim_viml_reader_host` table now live here. Every pointer field names the same
 //! object or function as the original C initializer (checked by
 //! `tests/evalrpc_retired_viml_verify.py`).
-#![allow(non_upper_case_globals)]
+#![allow(unused_imports, non_upper_case_globals)]
 use super::{Host, Line, State};
 use crate::value::mbyte::MbyteHost;
 use core::ffi::c_void;
 
 // One block for both retired files: the C objects their host initializers named.
+#[inline]
+unsafe extern "C" fn xmalloc(size: usize) -> *mut c_void {
+    unsafe { crate::allocation::xmalloc(size) }
+}
+#[inline]
+unsafe extern "C" fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void {
+    unsafe { crate::allocation::xrealloc(ptr, size) }
+}
+#[inline]
+unsafe extern "C" fn xfree(ptr: *mut c_void) {
+    unsafe { crate::allocation::xfree(ptr) }
+}
+pub(super) use crate::keycodes::retired::reovim_key_host;
+use crate::value::mbyte::retired::reovim_mbyte_host;
+
 unsafe extern "C" {
-    fn xmalloc(size: usize) -> *mut c_void;
-    fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void;
-    fn xfree(ptr: *mut c_void);
-    static reovim_mbyte_host: MbyteHost;
-    pub(super) static reovim_key_host: crate::keycodes::KeyHost;
     // `_()`: the removed static `reovim_viml_translate` was `return _(text);`, which is
     // exactly this remaining C helper.
     pub(super) fn reovim_text_gettext(message: *const u8) -> *const u8;

@@ -1,5 +1,5 @@
 //! Direct C entry points and lazily-initialized host structs for retired `diff.c`.
-#![allow(private_interfaces)]
+#![allow(unused_imports, private_interfaces)]
 use super::{
     Block, Buffers, DiffTabs, SLOTS,
     anchors::{self, Anchors},
@@ -77,15 +77,8 @@ unsafe impl Send for Commands {}
 unsafe impl Sync for Commands {}
 
 unsafe extern "C" {
-    static reovim_viewport_host: viewport::Host;
-    static reovim_window_host: WindowHost;
     static reovim_normal_mode_host: NormalHost;
     static reovim_option_host: OptionHost;
-    static reovim_memfile_host: memfile::Host;
-    static mut cmdmod: [i32; 3];
-    static mut need_diff_redraw: bool;
-    static mut diff_context: i32;
-    static mut diff_foldcolumn: i32;
 }
 
 unsafe extern "C" fn diff_file_error(code: i32) {
@@ -211,7 +204,7 @@ pub(crate) unsafe fn diff_tabs() -> &'static DiffTabs {
         let buffers = invalid - SLOTS * size_of::<*mut c_void>();
         let first = buffers - size_of::<*mut c_void>();
         DiffTabs {
-            view: &raw const reovim_viewport_host,
+            view: &raw const crate::cursor::viewport::retired::reovim_viewport_host,
             buffers,
             invalid,
             update,
@@ -230,7 +223,7 @@ unsafe fn diff_files() -> &'static Files {
             tabs: diff_tabs(),
             format: reovim_option_host.buffer_format,
             mem_flags: reovim_normal_mode_host.buf_ml_flags,
-            modifiers: (&raw mut cmdmod).cast(),
+            modifiers: (&raw mut crate::startup::globals_retired::cmdmod).cast(),
             expr,
             redirect,
             ascii_diff: &raw mut DIFF_A_WORKS,
@@ -242,7 +235,9 @@ unsafe fn diff_files() -> &'static Files {
 
 unsafe fn diff_anchors() -> &'static Anchors {
     ANCHORS.get_or_init(|| unsafe {
-        let curbuf = *reovim_window_host.current_buf as usize;
+        let curbuf = *(*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+            .cast::<WindowHost>())
+        .current_buf as usize;
         let dia_ptr = option_variable(&reovim_option_host, K_OPT_DIFFANCHORS, OPT_LOCAL) as usize;
         let global = option_variable(&reovim_option_host, K_OPT_DIFFANCHORS, OPT_GLOBAL).cast();
         Anchors {
@@ -261,7 +256,7 @@ pub(super) unsafe fn diff_update_host() -> &'static Update {
             anchors: diff_anchors(),
             busy: &raw mut DIFF_BUSY,
             pending: &raw mut DIFF_NEED_UPDATE,
-            memfile: reovim_memfile_host.buffer_memfile,
+            memfile: crate::storage::memfile::reovim_memfile_host.buffer_memfile,
             updated_event: EVENT_DIFFUPDATED,
         }
     })
@@ -269,7 +264,8 @@ pub(super) unsafe fn diff_update_host() -> &'static Update {
 
 pub(super) unsafe fn diff_window_host() -> &'static SavedOptions {
     WINDOW.get_or_init(|| unsafe {
-        let w = &reovim_window_host;
+        let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+            .cast::<WindowHost>();
         let ptr_sz = size_of::<*mut c_void>();
         let int_sz = size_of::<i32>();
         let opt_int_sz = size_of::<i64>();
@@ -293,7 +289,9 @@ pub(super) unsafe fn diff_window_host() -> &'static SavedOptions {
             lock: reovim_option_host.buffer_read_lock,
             diff_option: K_OPT_DIFF,
             split_command: CMD_SPLIT,
-            tab_modifier: (&raw mut cmdmod).cast::<i32>().add(2),
+            tab_modifier: (&raw mut crate::startup::globals_retired::cmdmod)
+                .cast::<i32>()
+                .add(2),
         }
     })
 }
@@ -304,7 +302,14 @@ pub(super) fn diff_command_host() -> &'static Commands {
 
 #[unsafe(export_name = "diff_buf_delete")]
 pub unsafe extern "C" fn diff_buf_delete(buf: *mut c_void) {
-    unsafe { super::reovim_diff_buf_delete(buf, diff_tabs(), &raw mut need_diff_redraw, UPD_VALID) }
+    unsafe {
+        super::reovim_diff_buf_delete(
+            buf,
+            diff_tabs(),
+            (&raw mut crate::startup::globals_retired::need_diff_redraw).cast(),
+            UPD_VALID,
+        )
+    }
 }
 
 #[unsafe(export_name = "diff_buf_adjust")]
@@ -414,8 +419,8 @@ pub unsafe extern "C" fn diffopt_changed() -> i32 {
         i32::from(options::reovim_diffopt_changed(
             dip,
             diff_tabs(),
-            &raw mut diff_context,
-            &raw mut diff_foldcolumn,
+            (&raw mut crate::startup::globals_retired::diff_context).cast(),
+            (&raw mut crate::startup::globals_retired::diff_foldcolumn).cast(),
             &raw mut LINEMATCH_LINES,
             &raw mut DIFF_ALGORITHM,
         ))
@@ -499,7 +504,14 @@ pub unsafe extern "C" fn diff_find_change(
 
 #[unsafe(export_name = "diff_infold")]
 pub unsafe extern "C" fn diff_infold(wp: *mut c_void, lnum: i32) -> bool {
-    unsafe { super::reovim_diff_infold(wp, lnum, &raw const diff_context, diff_tabs()) }
+    unsafe {
+        super::reovim_diff_infold(
+            wp,
+            lnum,
+            (&raw const crate::startup::globals_retired::diff_context).cast(),
+            diff_tabs(),
+        )
+    }
 }
 
 #[unsafe(export_name = "nv_diffgetput")]

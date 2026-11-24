@@ -841,11 +841,6 @@ crate::foundations::layout!(
 // `REOVIM_RUST_CORE` has no libintl (`_()` is the identity), so messages are the C literals.
 unsafe extern "C" {
     static reovim_array_host: ArrayHost;
-    static reovim_allocation_host: AllocationHost;
-    static mut got_int: bool;
-    static mut did_swapwrite_msg: bool;
-    static main_loop: u8;
-    static mut firstbuf: *mut c_void;
     #[cfg(not(windows))]
     fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
     #[cfg(windows)]
@@ -945,12 +940,15 @@ unsafe impl Sync for Host {}
 #[allow(non_upper_case_globals)]
 pub static reovim_memfile_host: Host = Host {
     arrays: &raw const reovim_array_host,
-    allocation: &raw const reovim_allocation_host,
-    interrupt: &raw mut got_int,
-    write_error: &raw mut did_swapwrite_msg,
+    allocation: &raw const crate::foundations::memory_retired::reovim_allocation_host,
+    interrupt: (&raw mut crate::startup::globals_retired::got_int).cast(),
+    write_error: (&raw mut crate::startup::globals_retired::did_swapwrite_msg).cast(),
     // &main_loop.recursive: offsetof(Loop, recursive) == 1920.
-    recursive: (&raw const main_loop).wrapping_add(1920).cast(),
-    first_buffer: &raw mut firstbuf,
+    recursive: (&raw const crate::startup::globals_retired::main_loop)
+        .cast::<u8>()
+        .wrapping_add(1920)
+        .cast(),
+    first_buffer: (&raw mut crate::startup::globals_retired::firstbuf).cast(),
     // offsetof(buf_T, b_next / b_ml.ml_mfp / b_ml.ml_line_count / b_may_swap).
     buffer_next: 120,
     buffer_memfile: 16,

@@ -47,7 +47,12 @@ unsafe fn text_host() -> *const TextHost {
     (&raw const retired::reovim_text_host).cast()
 }
 unsafe fn line(lnum: i32) -> *mut u8 {
-    unsafe { retired::ml_get_buf(retired::curbuf, lnum) }
+    unsafe {
+        retired::ml_get_buf(
+            *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            lnum,
+        )
+    }
 }
 unsafe fn free(p: *mut u8) {
     unsafe {
@@ -57,7 +62,10 @@ unsafe fn free(p: *mut u8) {
 unsafe fn cleanup(base: *mut u8) {
     unsafe {
         let w = window();
-        let cms = white(*field::<*mut u8>(retired::curbuf, retired::B_P_CMS));
+        let cms = white(*field::<*mut u8>(
+            *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+            retired::B_P_CMS,
+        ));
         let mut start_len = garray::string_len(cms);
         while start_len > 0 && iswhite(*cms.add(start_len - 1)) {
             start_len -= 1;
@@ -151,7 +159,7 @@ pub(super) unsafe fn get_text(
     unsafe {
         let mut result = ptr::null_mut();
         let state = &raw mut retired::reovim_fold_text_state;
-        let saved_error = retired::did_emsg;
+        let saved_error = *(&raw const crate::startup::globals_retired::did_emsg).cast::<i32>();
         if (*state).window.is_null()
             || (*state).window != w
             || (*state).line > first
@@ -160,7 +168,7 @@ pub(super) unsafe fn get_text(
             (*state).error = false;
         }
         if !(*state).error {
-            retired::did_emsg = 0;
+            *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() = 0;
         }
         if **field::<*const u8>(w, retired::W_P_FDT) != 0 {
             let mut dashes = [b'-'; 22];
@@ -178,11 +186,16 @@ pub(super) unsafe fn get_text(
             if !(*state).error {
                 let current = (*query().control).current.cast_mut();
                 let saved_window = *current;
-                let saved_context = retired::current_sctx;
+                let saved_context = *(&raw const crate::startup::globals_retired::current_sctx)
+                    .cast::<crate::value::expression::evaluator::parser::ScriptContext>(
+                );
                 *current = w;
-                retired::curbuf = *field(w, tree().buffer);
-                retired::current_sctx = *field(w, retired::W_P_SCRIPT_CTX_FOLDTEXT);
-                retired::emsg_off += 1;
+                *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>() =
+                    *field(w, tree().buffer);
+                *(&raw mut crate::startup::globals_retired::current_sctx)
+                    .cast::<crate::value::expression::evaluator::parser::ScriptContext>() =
+                    *field(w, retired::W_P_SCRIPT_CTX_FOLDTEXT);
+                *(&raw mut crate::startup::globals_retired::emsg_off).cast::<i32>() += 1;
                 let mut object = ApiObject {
                     kind: 0,
                     data: ApiData { integer: 0 },
@@ -211,13 +224,18 @@ pub(super) unsafe fn get_text(
                     };
                 }
                 helpers::reovim_api_api_free_object_native(object);
-                retired::emsg_off -= 1;
-                if result.is_null() || retired::did_emsg != 0 {
+                *(&raw mut crate::startup::globals_retired::emsg_off).cast::<i32>() -= 1;
+                if result.is_null()
+                    || *(&raw const crate::startup::globals_retired::did_emsg).cast::<i32>() != 0
+                {
                     (*state).error = true;
                 }
                 *current = saved_window;
-                retired::curbuf = *field(*current, tree().buffer);
-                retired::current_sctx = saved_context;
+                *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>() =
+                    *field(*current, tree().buffer);
+                *(&raw mut crate::startup::globals_retired::current_sctx)
+                    .cast::<crate::value::expression::evaluator::parser::ScriptContext>() =
+                    saved_context;
             }
             (*state).line = first;
             (*state).window = w;
@@ -227,8 +245,10 @@ pub(super) unsafe fn get_text(
                 ptr::null(),
                 -1,
             );
-            if retired::did_emsg == 0 && saved_error != 0 {
-                retired::did_emsg = saved_error;
+            if *(&raw const crate::startup::globals_retired::did_emsg).cast::<i32>() == 0
+                && saved_error != 0
+            {
+                *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() = saved_error;
             }
             if !result.is_null() {
                 let mut p = result;
@@ -279,7 +299,13 @@ pub(super) unsafe fn builtin(result: *mut Value) {
         let first = retired::reovim_fold_native_text_number(retired::VV_FOLDSTART) as i32;
         let last = retired::reovim_fold_native_text_number(retired::VV_FOLDEND) as i32;
         let dashes = retired::reovim_fold_native_text_string(retired::VV_FOLDDASHES);
-        if first > 0 && last <= *field::<i32>(retired::curbuf, query().line_count) {
+        if first > 0
+            && last
+                <= *field::<i32>(
+                    *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+                    query().line_count,
+                )
+        {
             let mut n = first;
             while n < last {
                 if *white(line(n)) != 0 {

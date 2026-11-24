@@ -1,10 +1,9 @@
 //! Recursive directory scans for wildcard path components.
 use super::compare::reovim_path_fnamencmp;
 use super::retired::{
-    DirectoryStorage, MAXPATHL, emsg_silent, got_int, os_closedir, os_file_is_readable,
-    os_path_exists, os_scandir, os_scandir_next, path_breakcheck, path_link_exists, path_sort,
-    reovim_allocation_host, reovim_file_pattern_host, reovim_option_host,
-    utf8proc_grapheme_break_stateful,
+    DirectoryStorage, MAXPATHL, os_closedir, os_file_is_readable, os_path_exists, os_scandir,
+    os_scandir_next, path_breakcheck, path_link_exists, path_sort, reovim_allocation_host,
+    reovim_file_pattern_host, utf8proc_grapheme_break_stateful,
 };
 use super::wildcard::reovim_path_add_file;
 use super::{UNIX, WINDOWS, reovim_path_wild, separator};
@@ -70,7 +69,7 @@ impl Expansion {
     ) -> (usize, usize, *const u8) {
         unsafe {
             let text = &raw const crate::value::expression::text::retired::reovim_text_host;
-            let mb = &*reovim_option_host.mbyte;
+            let mb = &*(*crate::host_tables::option()).mbyte;
             let mut index = 0;
             let mut start = 0;
             let mut wild = false;
@@ -123,11 +122,13 @@ impl Expansion {
         unsafe {
             let alloc = &raw const reovim_allocation_host;
             let text = &raw const crate::value::expression::text::retired::reovim_text_host;
-            let options = &reovim_option_host;
+            let options = &(*crate::host_tables::option());
             let before = (*self.gap).len;
             if STAR_DEPTH.load(Relaxed) > 0 && self.flags & NOBREAK == 0 {
                 path_breakcheck();
-                if (&raw const got_int).read_volatile() {
+                if ((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
+                    .read_volatile()
+                {
                     return 0;
                 }
             }
@@ -152,13 +153,13 @@ impl Expansion {
                 || self.flags & ICASE != 0
                 || super::compare::ignore_case();
             let silent = i32::from(self.flags & (NOERROR | NOTWILD) != 0);
-            emsg_silent += silent;
+            (*(&raw mut crate::startup::globals_retired::emsg_silent).cast::<i32>()) += silent;
             m.prog = reovim_vim_regcomp(
                 pat,
                 1 | if self.flags & NOBREAK != 0 { 16 } else { 0 },
                 options.regex,
             );
-            emsg_silent -= silent;
+            (*(&raw mut crate::startup::globals_retired::emsg_silent).cast::<i32>()) -= silent;
             reovim_xfree(pat.cast(), alloc);
             if m.prog.is_null() && self.flags & NOTWILD == 0 {
                 reovim_xfree(buf.cast(), alloc);
@@ -180,7 +181,9 @@ impl Expansion {
                 let dir = reovim_xmalloc(core::mem::size_of::<DirectoryStorage>(), alloc);
                 if os_scandir(dir, dirpath) {
                     scandir_next_with_dots(ptr::null_mut());
-                    while !(&raw const got_int).read_volatile() {
+                    while !((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
+                        .read_volatile()
+                    {
                         let name = scandir_next_with_dots(dir);
                         if name.is_null() {
                             break;
@@ -242,7 +245,10 @@ impl Expansion {
             reovim_xfree(buf.cast(), alloc);
             options.completion_free_regex(m.prog);
             let count = ((*self.gap).len - before) as usize;
-            if count > 0 && !(&raw const got_int).read_volatile() {
+            if count > 0
+                && !((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
+                    .read_volatile()
+            {
                 path_sort(
                     (*self.gap).data.cast::<*mut u8>().add(before as usize),
                     count,

@@ -4,27 +4,16 @@
 //! `tests/display_retired_cursor_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{CursorHost, plines};
-use crate::{input::edit::text::CharacterSizeContext, value::mbyte::Position};
+use crate::{
+    input::edit::text::CharacterSizeContext, startup::globals_retired, value::mbyte::Position,
+};
 use core::{
     ffi::{c_char, c_void},
     mem::MaybeUninit,
 };
 
 unsafe extern "C" {
-    static reovim_value_host: u8;
-    static reovim_memline_host: u8;
-    static reovim_plines_host: u8;
-    static reovim_mbyte_host: u8;
-    static mut curwin: *mut c_void;
-    static mut curbuf: *mut c_void;
-    static State: i32;
-    static restart_edit: i32;
-    static VIsual_active: bool;
-    static p_sel: *const u8;
-    static mut VIsual: Position;
-
     fn get_ve_flags(window: *mut c_void) -> u32;
-    fn virtual_active(window: *mut c_void) -> bool;
     fn utf8proc_grapheme_break_stateful(a: i32, b: i32, state: *mut i32) -> bool;
     fn get_sidescrolloff_value(window: *mut c_void) -> i64;
 }
@@ -54,17 +43,17 @@ unsafe impl Sync for CursorHost {}
 /// `reovim_cursor_host` of the retired `cursor.c`.
 #[unsafe(no_mangle)]
 pub static reovim_cursor_host: CursorHost = CursorHost {
-    values: (&raw const reovim_value_host).cast(),
-    memline: (&raw const reovim_memline_host).cast(),
-    plines: (&raw const reovim_plines_host).cast::<plines::Host>(),
-    mbyte: (&raw const reovim_mbyte_host).cast(),
-    current_win: &raw mut curwin,
-    current_buf: &raw mut curbuf,
-    state: &raw const State,
-    restart: &raw const restart_edit,
-    visual_active: &raw const VIsual_active,
-    selection: (&raw const p_sel).cast(),
-    visual: &raw mut VIsual,
+    values: (&raw const crate::value::typval_retired::reovim_value_host).cast(),
+    memline: (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST).cast(),
+    plines: &raw const plines::retired::reovim_plines_host,
+    mbyte: (&raw const crate::value::mbyte::retired::reovim_mbyte_host).cast(),
+    current_win: (&raw mut globals_retired::curwin).cast(),
+    current_buf: (&raw mut globals_retired::curbuf).cast(),
+    state: (&raw const globals_retired::State).cast(),
+    restart: (&raw const globals_retired::restart_edit).cast(),
+    visual_active: (&raw const globals_retired::VIsual_active).cast(),
+    selection: (&raw const globals_retired::p_sel).cast(),
+    visual: (&raw mut globals_retired::VIsual).cast(),
     // offsetof(win_T, w_cursor / w_buffer / w_valid / w_virtcol / w_curswant /
     // w_set_curswant / w_view_width / w_p_wrap / w_leftcol), offsetof(buf_T, b_ml.ml_line_count)
     win_cursor: 136,
@@ -78,7 +67,7 @@ pub static reovim_cursor_host: CursorHost = CursorHost {
     win_leftcol: 384,
     buf_lines: 8,
     ve_flags: get_ve_flags,
-    virtual_active,
+    virtual_active: crate::foundations::state_retired::entry_virtual_active,
     breaks: utf8proc_grapheme_break_stateful,
     // `ml_replace` is exported from Rust as "C-unwind"; same function, C host field type.
     replace: unsafe {

@@ -277,7 +277,7 @@ unsafe fn hl_id(id: i64, rgb: bool, a: *mut Arena, e: *mut Error) -> Dict {
         };
         if highlight_group::boundary::reovim_group_syn_get_final_id(
             id as i32,
-            (&raw const reovim_highlight_group_boundary_host),
+            (&raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host),
         ) == 0
         {
             invalid(e, c"highlight id", ptr::null(), id, false);
@@ -285,7 +285,7 @@ unsafe fn hl_id(id: i64, rgb: bool, a: *mut Arena, e: *mut Error) -> Dict {
         }
         let attr = highlight_group::boundary::reovim_group_syn_id2attr(
             id as i32,
-            (&raw const reovim_highlight_group_boundary_host),
+            (&raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host),
         );
         crate::highlight::core::abi::reovim_hlcore_hl_get_attr_by_id(
             attr as i64,
@@ -706,7 +706,7 @@ unsafe fn write_char(v: *mut NativeVec<u8>, c: u8, error: bool) {
                 crate::message::reovim_msg((*v).items, 0, vim::reovim_api_vim_host.messages);
             }
             if *(*vim::reovim_api_vim_host.messages).silent == 0 {
-                msg_didout = true;
+                *(&raw mut crate::startup::globals_retired::msg_didout).cast::<bool>() = true;
             }
             (*v).size = 0;
             // Reload after the message callback; reentrant writes may have grown the vector.
@@ -790,10 +790,6 @@ static mut ERRORS: NativeVec<u8> = NativeVec {
 };
 /// `MT_FLAG_DECOR_HL` (`marktree.h`: `((uint16_t)1) << 8`).
 const MT_FLAG_DECOR_HL: u16 = 1 << 8;
-unsafe extern "C" {
-    static reovim_highlight_group_boundary_host: highlight_group::boundary::BoundaryHost;
-    static mut msg_didout: bool;
-}
 // Retired `api/deprecated.c` entry points: exact C names and ABI, calling the Rust kernels
 // directly with the Rust-owned Host table.
 macro_rules! entry{($rust:ident=$symbol:literal,$f:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{

@@ -1135,8 +1135,14 @@ unsafe fn can_move(win: *mut c_void, tp: *mut c_void, e: *mut Error) -> bool {
             .cast::<crate::command::editing::EditingHost>())
         .normal)
             .lifecycle;
-        if textlock != 0 || crate::command::lifecycle::reovim_cmd_expression_locked(lifecycle) {
-            fail(e, 0, helpers::bytes(&raw const e_textlock));
+        if *(&raw const crate::startup::globals_retired::textlock).cast::<i32>() != 0
+            || crate::command::lifecycle::reovim_cmd_expression_locked(lifecycle)
+        {
+            fail(
+                e,
+                0,
+                helpers::bytes((&raw const crate::startup::globals_retired::e_textlock).cast()),
+            );
             return false;
         }
         if (w.aucmd)(win) {
@@ -1147,7 +1153,7 @@ unsafe fn can_move(win: *mut c_void, tp: *mut c_void, e: *mut Error) -> bool {
             fail(
                 e,
                 0,
-                helpers::bytes(&raw const crate::api::window::e_cmdwin),
+                helpers::bytes((&raw const crate::startup::globals_retired::e_cmdwin).cast()),
             );
             return false;
         }
@@ -1228,7 +1234,7 @@ unsafe fn open_window(bid: i32, enter: bool, o: *const Options, e: *mut Error) -
             fail(
                 e,
                 0,
-                helpers::bytes(&raw const crate::api::window::e_cmdwin),
+                helpers::bytes((&raw const crate::startup::globals_retired::e_cmdwin).cast()),
             );
             return 0;
         }
@@ -1381,13 +1387,14 @@ unsafe fn open_window_inner(
             return 0;
         }
         if c.cmdline_offset < i32::MAX {
-            cmdline_win = win;
+            *(&raw mut crate::startup::globals_retired::cmdline_win).cast::<*mut c_void>() = win;
         }
         let mut reference = mem::MaybeUninit::<window::BufferRef>::uninit();
         crate::storage::buffer::reovim_buffer_reference(
             reference.as_mut_ptr().cast(),
             b,
-            (&raw const reovim_storage_buffer_host).cast::<crate::storage::buffer::Host>(),
+            (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host)
+                .cast::<crate::storage::buffer::Host>(),
         );
         if !c.noautocmd {
             let mut switched = mem::zeroed();
@@ -1497,9 +1504,13 @@ unsafe fn set_config(id: i32, o: *const Options, e: *mut Error) {
             minimal_style(win)
         }
         if c.cmdline_offset < i32::MAX {
-            cmdline_win = win;
-        } else if win == cmdline_win && c.cmdline_offset == i32::MAX {
-            cmdline_win = ptr::null_mut();
+            *(&raw mut crate::startup::globals_retired::cmdline_win).cast::<*mut c_void>() = win;
+        } else if win
+            == *(&raw const crate::startup::globals_retired::cmdline_win).cast::<*mut c_void>()
+            && c.cmdline_offset == i32::MAX
+        {
+            *(&raw mut crate::startup::globals_retired::cmdline_win).cast::<*mut c_void>() =
+                ptr::null_mut();
         }
     }
 }
@@ -1627,7 +1638,7 @@ unsafe fn config_float(win: *mut c_void, o: &Options, c: &Config, e: *mut Error)
             }
             compositor::reovim_ui_comp_remove_grid(
                 field(win, w.win_grid),
-                (&raw const reovim_compositor_host).cast::<crate::compositor::CompositorHost>(),
+                crate::host_tables::compositor(),
             );
             crate::screen::reovim_redraw_later(
                 win,
@@ -1962,12 +1973,7 @@ export!(reovim_api_win_config_winborder,parse_winborder,(c:*mut Config,value:*mu
 
 // Retired `api/win_config.c`: the host table and the C entry points now live here.
 unsafe extern "C" {
-    static reovim_storage_buffer_host: u8;
     pub(crate) static reovim_grid_host: u8;
-    static reovim_compositor_host: u8;
-    static mut cmdline_win: *mut c_void;
-    static textlock: i32;
-    static e_textlock: u8;
 }
 // SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
 /// `reovim_api_win_config_host` from the retired `api/win_config.c`; every scalar is the

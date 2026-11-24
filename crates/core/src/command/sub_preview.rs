@@ -42,8 +42,7 @@ const OPT_SHORTMESS: i32 = 267;
 const SID_NONE: i32 = -6;
 
 use super::ex_cmds_retired::{
-    buf_ensure_loaded, p_icm, p_shm, reovim_ex_operation_host, reovim_ex_range_host,
-    set_option_direct,
+    buf_ensure_loaded, reovim_ex_operation_host, reovim_ex_range_host, set_option_direct,
 };
 unsafe fn set_shortmess(text: *const u8) {
     unsafe {
@@ -96,7 +95,10 @@ pub(crate) unsafe extern "C-unwind" fn reovim_show_sub(
         let ops = &reovim_ex_operation_host;
         let decoration = &raw const reovim_decoration_host;
         let alloc = (*(*r.lookup).arguments).allocation;
-        let saved = reovim_xstrdup(p_shm, alloc);
+        let saved = reovim_xstrdup(
+            *(&raw const crate::startup::globals_retired::p_shm).cast::<*mut u8>(),
+            alloc,
+        );
         let original = *r.buffer;
         let results = &(*preview_lines).results;
         set_shortmess(c"F".as_ptr().cast());
@@ -110,7 +112,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_show_sub(
             }
         }
         (*crate::host_tables::screen()).update_topline(*r.window);
-        let preview = *p_icm == b's' && ((*e).line1 != old.line || (*e).line2 != old.line);
+        let preview = **(&raw const crate::startup::globals_retired::p_icm).cast::<*mut u8>()
+            == b's'
+            && ((*e).line1 != old.line || (*e).line2 != old.line);
         let mut column_width = 0;
         let buffer = if preview {
             let buffer = crate::value::window::frame::direct::buflist_findnr(preview_number);

@@ -49,7 +49,8 @@ unsafe fn expr_level(info: *mut FoldLine) {
         let previous = *control.current;
         let current = control.current.cast_mut();
         *current = (*info).window;
-        retired::curbuf = *field((*info).window, tree.buffer);
+        *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>() =
+            *field((*info).window, tree.buffer);
         retired::reovim_fold_native_set_number(retired::VV_LNUM, i64::from(line));
         (*info).start = 0;
         (*info).previous_end = (*info).end;
@@ -57,10 +58,10 @@ unsafe fn expr_level(info: *mut FoldLine) {
         if line <= 1 {
             (*info).level = 0;
         }
-        let key = retired::KeyTyped;
+        let key = *(&raw const crate::startup::globals_retired::KeyTyped).cast::<bool>();
         let mut character = 0;
         let number = retired::eval_foldexpr((*info).window, &mut character);
-        retired::KeyTyped = key;
+        *(&raw mut crate::startup::globals_retired::KeyTyped).cast::<bool>() = key;
         match character as u8 {
             b'a' => {
                 if (*info).level >= 0 {
@@ -101,12 +102,18 @@ unsafe fn expr_level(info: *mut FoldLine) {
                 (*info).level = 0;
                 (*info).next_level = 0;
             }
-            if line == *field::<i32>(retired::curbuf, query.line_count) {
+            if line
+                == *field::<i32>(
+                    *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
+                    query.line_count,
+                )
+            {
                 (*info).next_level = 0;
             }
         }
         *current = previous;
-        retired::curbuf = *field(*current, tree.buffer);
+        *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>() =
+            *field(*current, tree.buffer);
     }
 }
 unsafe fn syntax_level(info: *mut FoldLine) {
@@ -482,12 +489,14 @@ unsafe fn update(window: *mut c_void, mut top: i32, mut bottom: i32) {
             small_maybe(field(window, tree.folds));
         }
         if method(tree, window, 0, b'd') {
-            top = if top > retired::diff_context {
-                top - retired::diff_context
+            let diff_context =
+                *(&raw const crate::startup::globals_retired::diff_context).cast::<i32>();
+            top = if top > diff_context {
+                top - diff_context
             } else {
                 1
             };
-            bottom += retired::diff_context;
+            bottom += diff_context;
         }
         top = top.min(*field::<i32>(
             *field::<*mut c_void>(window, tree.buffer),

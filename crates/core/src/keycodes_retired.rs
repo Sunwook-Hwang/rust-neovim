@@ -3,12 +3,18 @@
 #![allow(non_upper_case_globals)]
 use super::*;
 
+use crate::value::mbyte::retired::utf_composinglike;
+#[inline]
+unsafe extern "C" fn xmalloc(size: usize) -> *mut c_void {
+    unsafe { crate::allocation::xmalloc(size) }
+}
+#[inline]
+unsafe extern "C" fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void {
+    unsafe { crate::allocation::xrealloc(ptr, size) }
+}
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static current_sctx: i32;
-    fn utf_composinglike(p1: *const u8, p2: *const u8, c: *mut i32) -> bool;
-    fn xmalloc(size: usize) -> *mut c_void;
-    fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void;
     fn get_var_value(name: *const u8) -> *mut u8;
     fn transchar(c: i32) -> *const u8;
     fn vim_isprintc(c: i32) -> bool;
@@ -1389,7 +1395,7 @@ pub static reovim_key_host: KeyHost = KeyHost {
     malloc: xmalloc,
     realloc: xrealloc,
     variable: get_var_value,
-    sid: &raw const current_sctx,
+    sid: (&raw const crate::startup::globals_retired::current_sctx).cast::<i32>(),
     message: key_message,
 };
 

@@ -14,26 +14,9 @@ use super::{
     reovim_ui_comp_raw_line, reovim_ui_comp_remove_grid, reovim_ui_comp_set_grid,
     reovim_ui_comp_set_screen_valid, reovim_ui_comp_should_draw, reovim_ui_comp_syn_init,
 };
-use crate::{decoration::ApiString, ui::RemoteUi};
+use crate::{decoration::ApiString, startup::globals_retired, ui::RemoteUi};
 use core::ptr;
 
-// Declarations mirror the C prototypes; other modules spell some of the same symbols with
-// other pointee types.
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_window_host: crate::value::window::WindowHost;
-    static reovim_ui_host: crate::ui::UiHost;
-    static reovim_highlight_group_boundary_host: crate::highlight_group::boundary::BoundaryHost;
-    static reovim_highlight_group_host: crate::highlight_group::GroupHost;
-    static reovim_grid_host: crate::grid::controller::Host;
-    static mut default_grid: Grid;
-    static mut msg_grid: Grid;
-    static Rows: i32;
-    static Columns: i32;
-    static rdb_flags: u32;
-    static p_wd: i64;
-    static hl_attr_active: *const i32;
-}
 use crate::allocation::xrealloc;
 use crate::ui::retired::{
     ui_call_flush, ui_composed_call_grid_cursor_goto, ui_composed_call_grid_resize,
@@ -101,7 +84,7 @@ unsafe extern "C" fn reovim_compositor_reserve(count: usize) {
 }
 unsafe extern "C" fn reovim_compositor_separator_highlight() -> i32 {
     // HL_ATTR(HLF_MSGSEP)
-    unsafe { *hl_attr_active.add(HLF_MSGSEP) }
+    unsafe { *(*(&raw const globals_retired::hl_attr_active).cast::<*const i32>()).add(HLF_MSGSEP) }
 }
 unsafe extern "C" fn reovim_compositor_invalid_position(row: bool, value: i64, grid: i64) {
     if cfg!(debug_assertions) {
@@ -156,11 +139,11 @@ unsafe impl Sync for CompositorHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_compositor_host: CompositorHost = CompositorHost {
-    windows: &raw const reovim_window_host,
+    windows: &raw const crate::value::window::reovim_window_host,
     layers: &raw mut layers,
     current: &raw mut curgrid,
-    default_grid: &raw mut default_grid,
-    message_grid: &raw mut msg_grid,
+    default_grid: (&raw mut globals_retired::default_grid).cast(),
+    message_grid: (&raw mut globals_retired::msg_grid).cast(),
     composed_uis: &raw mut composed_uis,
     screen_valid: &raw mut valid_screen,
     message_row: &raw mut msg_current_row,
@@ -170,12 +153,12 @@ pub static reovim_compositor_host: CompositorHost = CompositorHost {
     buffer_size: &raw mut bufsize,
     chars: &raw mut linebuf,
     attrs: &raw mut attrbuf,
-    rows: &raw const Rows,
-    columns: &raw const Columns,
-    debug_flags: &raw const rdb_flags,
+    rows: (&raw const globals_retired::Rows).cast(),
+    columns: (&raw const globals_retired::Columns).cast(),
+    debug_flags: (&raw const globals_retired::rdb_flags).cast(),
     debug_compositor: RDB_COMPOSITOR,
     debug_invalid: RDB_INVALID,
-    write_delay: &raw const p_wd,
+    write_delay: (&raw const globals_retired::p_wd).cast(),
     debug_normal: &raw const dbghl_normal,
     debug_clear: &raw const dbghl_clear,
     debug_composed: &raw const dbghl_composed,
@@ -193,9 +176,9 @@ pub static reovim_compositor_host: CompositorHost = CompositorHost {
     invalid_position: reovim_compositor_invalid_position,
     check_size: reovim_compositor_check_size,
     resized: reovim_compositor_resized,
-    ui: &raw const reovim_ui_host,
-    groups: &raw const reovim_highlight_group_boundary_host,
-    grids: &raw const reovim_grid_host,
+    ui: &raw const crate::ui::retired::reovim_ui_host,
+    groups: &raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host,
+    grids: &raw const crate::grid::retired::reovim_grid_host,
 };
 
 const H: *const CompositorHost = &raw const reovim_compositor_host;
@@ -210,7 +193,7 @@ entry!("ui_comp_init",entry_ui_comp_init,()->(),reovim_ui_comp_init(H));
 // `#ifdef EXITFREE` in C; exported unconditionally (unused unless the C side defines EXITFREE).
 entry!("ui_comp_free_all_mem",entry_ui_comp_free_all_mem,()->(),reovim_ui_comp_free_all_mem(H));
 entry!("ui_comp_syn_init",entry_ui_comp_syn_init,()->(),
-    reovim_ui_comp_syn_init(&raw const reovim_highlight_group_host,H));
+    reovim_ui_comp_syn_init(&raw const crate::highlight_group::retired::reovim_highlight_group_host,H));
 entry!("ui_comp_attach",entry_ui_comp_attach,(ui:*mut RemoteUi)->(),reovim_ui_comp_attach(ui,H));
 entry!("ui_comp_detach",entry_ui_comp_detach,(ui:*mut RemoteUi)->(),reovim_ui_comp_detach(ui,H));
 entry!("ui_comp_should_draw",entry_ui_comp_should_draw,()->bool,reovim_ui_comp_should_draw(H));

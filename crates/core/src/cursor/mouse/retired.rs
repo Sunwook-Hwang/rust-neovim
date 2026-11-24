@@ -8,6 +8,7 @@
 use super::{Host, click, control, jump};
 use crate::{
     input::buffer::OperatorArguments,
+    startup::globals_retired,
     value::{Value, mbyte::Position},
 };
 use core::ffi::c_void;
@@ -16,33 +17,6 @@ use core::ffi::c_void;
 // other pointee types.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_viewport_host: crate::cursor::viewport::Host;
-    static reovim_window_control_host: crate::value::window::control::ControlHost;
-    static reovim_ex_navigation_host: crate::command::navigation::NavigationHost;
-    static reovim_register_host: crate::input::register::RegisterHost;
-    static reovim_evaluator_host: crate::value::expression::evaluator::EvaluatorHost;
-    static reovim_value_control_host: crate::value::control::ControlHost;
-    static reovim_provider_host: crate::value::expression::evaluator::provider::ProviderHost;
-    static reovim_search_host: crate::search::patterns::SearchHost;
-    static reovim_storage_buffer_host: crate::storage::buffer::Host;
-    static msg_grid_pos: i32;
-    static mut pum_grid: crate::compositor::Grid;
-    static p_mousem: *mut u8;
-    static mouse_grid: i32;
-    static mouse_row: i32;
-    static mouse_col: i32;
-    static mut mouse_past_bottom: bool;
-    static mut mouse_past_eol: bool;
-    static mouse_dragging: i32;
-    static p_smd: i32;
-    static mut redraw_cmdline: bool;
-    static mod_mask: i32;
-    static State: i32;
-    static p_mousescroll_vert: i64;
-    static p_mousescroll_hor: i64;
-    static tab_page_click_defs: *mut crate::statusline::ClickDefinition;
-    static mut where_paste_started: Position;
-    static finish_op: bool;
     fn may_start_select(c: i32);
     fn nv_scroll_line(cap: *mut control::Command);
     fn clearopbeep(oap: *mut OperatorArguments);
@@ -117,63 +91,64 @@ unsafe impl Sync for click::Host {}
 
 #[unsafe(no_mangle)]
 pub static reovim_mouse_host: Host = Host {
-    viewport: &raw const reovim_viewport_host,
+    viewport: &raw const crate::cursor::viewport::retired::reovim_viewport_host,
     buffer_chartab: B_CHARTAB,
-    message_grid_row: &raw const msg_grid_pos,
-    popup_grid: &raw mut pum_grid,
+    message_grid_row: (&raw const globals_retired::msg_grid_pos).cast(),
+    popup_grid: (&raw mut globals_retired::pum_grid).cast(),
     keys: &raw const reovim_mouse_keys,
-    model: &raw const p_mousem,
+    model: (&raw const globals_retired::p_mousem).cast(),
     original_topline: &raw mut orig_topline,
     original_topfill: &raw mut orig_topfill,
     drag_window: &raw mut dragwin,
-    grid: &raw const mouse_grid,
-    row: &raw const mouse_row,
-    col: &raw const mouse_col,
+    grid: (&raw const globals_retired::mouse_grid).cast(),
+    row: (&raw const globals_retired::mouse_row).cast(),
+    col: (&raw const globals_retired::mouse_col).cast(),
 };
 
 #[unsafe(no_mangle)]
 pub static reovim_mouse_jump_host: jump::Host = jump::Host {
     mouse: &raw const reovim_mouse_host,
     state: &raw mut reovim_mouse_jump_state,
-    window_control: &raw const reovim_window_control_host,
-    past_bottom: &raw mut mouse_past_bottom,
-    past_eol: &raw mut mouse_past_eol,
-    dragging: &raw const mouse_dragging,
-    showmode: &raw const p_smd,
-    redraw_commandline: &raw mut redraw_cmdline,
+    window_control: &raw const crate::value::window::retired::reovim_window_control_host,
+    past_bottom: (&raw mut globals_retired::mouse_past_bottom).cast(),
+    past_eol: (&raw mut globals_retired::mouse_past_eol).cast(),
+    dragging: (&raw const globals_retired::mouse_dragging).cast(),
+    showmode: (&raw const globals_retired::p_smd).cast(),
+    redraw_commandline: (&raw mut globals_retired::redraw_cmdline).cast(),
     start_select: may_start_select,
 };
 
 #[unsafe(no_mangle)]
 pub static reovim_mouse_control_host: control::Host = control::Host {
     mouse: &raw const reovim_mouse_host,
-    modifiers: &raw const mod_mask,
-    state: &raw const State,
-    vertical: &raw const p_mousescroll_vert,
-    horizontal: &raw const p_mousescroll_hor,
+    modifiers: (&raw const globals_retired::mod_mask).cast(),
+    state: (&raw const globals_retired::State).cast(),
+    vertical: (&raw const globals_retired::p_mousescroll_vert).cast(),
+    horizontal: (&raw const globals_retired::p_mousescroll_hor).cast(),
     scroll_line: nv_scroll_line,
     arrow: &raw const crate::input::edit::retired::reovim_insert_arrow_host,
     invalid_direction: reovim_mouse_invalid_direction,
-    navigation: &raw const reovim_ex_navigation_host,
-    tab_clicks: &raw const tab_page_click_defs,
+    navigation: &raw const crate::command::ex_docmd_retired::reovim_ex_navigation_host,
+    tab_clicks: (&raw const globals_retired::tab_page_click_defs).cast(),
 };
 
 #[unsafe(no_mangle)]
 pub static reovim_mouse_click_host: click::Host = click::Host {
     control: &raw const reovim_mouse_control_host,
     jump: &raw const reovim_mouse_jump_host,
-    registers: &raw const reovim_register_host,
-    evaluator: &raw const reovim_evaluator_host,
-    values: &raw const reovim_value_control_host,
-    provider: &raw const reovim_provider_host,
+    registers: &raw const crate::input::register::retired::reovim_register_host,
+    evaluator: &raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host,
+    values: &raw const crate::value::typval_retired::reovim_value_control_host,
+    provider:
+        &raw const crate::value::expression::evaluator::funcs_retired::native::reovim_provider_host,
     menu: (&raw const crate::menu::retired::reovim_menu_popup_host).cast(),
-    search: &raw const reovim_search_host,
-    buffer_types: &raw const reovim_storage_buffer_host,
+    search: &raw const crate::search::patterns::retired::reovim_search_host,
+    buffer_types: (&raw const crate::storage::buffer_retired::reovim_storage_buffer_host).cast(),
     got_click: &raw mut got_click,
     in_tab_line: &raw mut reovim_click_in_tab_line,
     original_cursor: &raw mut reovim_click_original_cursor,
-    paste_start: &raw mut where_paste_started,
-    finish_operator: &raw const finish_op,
+    paste_start: (&raw mut globals_retired::where_paste_started).cast(),
+    finish_operator: (&raw const globals_retired::finish_op).cast(),
     clear_operator: clearopbeep,
     clear_pending: clearop,
     fold: reovim_mouse_fold,

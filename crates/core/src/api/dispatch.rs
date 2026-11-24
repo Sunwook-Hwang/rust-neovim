@@ -12,9 +12,6 @@ pub struct Host {
     pub ranges: *const [[u16; 2]; 128],
     pub lengths: usize,
 }
-unsafe extern "C" {
-    static reovim_api_dispatch_host: Host;
-}
 unsafe fn lookup(h: &Host, name: *const u8, n: usize, err: *mut Error) -> Handler {
     unsafe {
         if n > 0 && n < h.lengths {
@@ -70,7 +67,14 @@ pub unsafe extern "C" fn reovim_api_dispatch_native(
     n: usize,
     err: *mut Error,
 ) -> Handler {
-    unsafe { lookup(&reovim_api_dispatch_host, name, n, err) }
+    unsafe {
+        lookup(
+            &super::dispatch_retired::reovim_api_dispatch_host,
+            name,
+            n,
+            err,
+        )
+    }
 }
 crate::foundations::layout!(
     reovim_api_dispatch_layout,

@@ -262,13 +262,12 @@ unsafe extern "C" fn reovim_arglist_get_name(index: i32, h: &Host) -> *mut u8 {
     }
 }
 
+#[allow(unused_imports)]
 pub(crate) mod retired {
     use super::*;
-    use crate::autocmd::context::ContextHost;
     use crate::command::{
         buffer_commands::BufferCommandHost, file_edit::FileEditHost, ranges::Exarg,
     };
-    use crate::storage::buffer::Host as BufferHost;
     use crate::value::{Value, normal_mode::NormalHost, window::control::ControlHost};
     use std::sync::OnceLock;
 
@@ -286,28 +285,27 @@ pub(crate) mod retired {
     unsafe impl Send for all::AllCfg {}
     unsafe impl Sync for all::AllCfg {}
 
+    use crate::autocmd::retired::reovim_autocmd_context_host;
+    use crate::command::ex_cmds_retired::reovim_buffer_command_host;
+    use crate::command::ex_cmds_retired::reovim_file_edit_host;
+    use crate::foundations::memory_retired::reovim_allocation_host;
+    use crate::input::os::retired::reovim_os_input_host;
+    use crate::paths::retired::reovim_native_path_host;
+    use crate::storage::buffer_retired::reovim_storage_buffer_host;
+    use crate::value::window::retired::reovim_window_control_host;
+    #[inline]
+    unsafe extern "C" fn list_in_columns(items: *mut *mut u8, size: i32, current: i32) {
+        unsafe {
+            crate::version::retired::list_in_columns(items.cast_const().cast(), size, current)
+        }
+    }
+
     unsafe extern "C" {
-        static reovim_allocation_host: AllocationHost;
         static reovim_array_host: ArrayHost;
-        static reovim_window_host: WindowHost;
-        static reovim_window_control_host: ControlHost;
-        static reovim_os_input_host: OsHost;
-        static reovim_native_path_host: crate::paths::NativePathHost;
-        static reovim_option_host: crate::options::OptionHost;
         static reovim_file_pattern_host: crate::fileio::patterns::PatternHost;
-        static reovim_file_edit_host: FileEditHost;
-        static reovim_buffer_command_host: BufferCommandHost;
-        static reovim_autocmd_context_host: ContextHost;
-        static reovim_normal_mode_host: NormalHost;
-        static reovim_storage_buffer_host: BufferHost;
-        static mut global_alist: ArgList;
-        static mut max_alist_id: i32;
-        static mut arg_had_last: bool;
-        static got_int: bool;
         fn path_full_compare(s1: *mut u8, s2: *mut u8, checkname: bool, expandenv: bool) -> i32;
         #[cfg(windows)]
         fn slash_adjust(p: *mut u8);
-        fn list_in_columns(items: *mut *mut u8, size: i32, current: i32);
     }
 
     unsafe extern "C" fn lock_error() {
@@ -365,12 +363,12 @@ pub(crate) mod retired {
             Host {
                 allocation: &raw const reovim_allocation_host,
                 arrays: &raw const reovim_array_host,
-                windows: &raw const reovim_window_host,
-                global: &raw mut global_alist,
-                max_id: &raw mut max_alist_id,
+                windows: crate::host_tables::window(),
+                global: (&raw mut crate::startup::globals_retired::global_alist).cast::<ArgList>(),
+                max_id: (&raw mut crate::startup::globals_retired::max_alist_id).cast::<i32>(),
                 locked: &raw mut ARGLIST_LOCKED,
-                had_last: &raw mut arg_had_last,
-                interrupted: &raw const got_int,
+                had_last: (&raw mut crate::startup::globals_retired::arg_had_last).cast::<bool>(),
+                interrupted: (&raw const crate::startup::globals_retired::got_int).cast::<bool>(),
                 lock_error,
                 input: &raw const reovim_os_input_host,
                 #[cfg(windows)]
@@ -378,8 +376,9 @@ pub(crate) mod retired {
                 #[cfg(not(windows))]
                 adjust_slashes: None,
                 paths: &raw const reovim_native_path_host,
-                win_index_invalid: reovim_window_host.win_arg_index + core::mem::size_of::<i32>(),
-                options: &raw const reovim_option_host,
+                win_index_invalid: (*crate::host_tables::window()).win_arg_index
+                    + core::mem::size_of::<i32>(),
+                options: crate::host_tables::option(),
                 pattern: &raw const reovim_file_pattern_host,
                 no_match,
                 full_compare: path_full_compare,
@@ -398,7 +397,7 @@ pub(crate) mod retired {
                 global: CMD_ARGGLOBAL,
                 argdo: CMD_ARGDO,
                 snext: CMD_SNEXT,
-                memline_flags: reovim_normal_mode_host.buf_ml_flags,
+                memline_flags: (*crate::host_tables::normal_mode()).buf_ml_flags,
                 error: command_error,
                 columns: list_in_columns,
             }
@@ -411,8 +410,8 @@ pub(crate) mod retired {
                 commands: command_host(),
                 control: &raw const reovim_window_control_host,
                 autocmd: &raw const reovim_autocmd_context_host,
-                normal: &raw const reovim_normal_mode_host,
-                buffers: &raw const reovim_storage_buffer_host,
+                normal: crate::host_tables::normal_mode(),
+                buffers: (&raw const reovim_storage_buffer_host).cast(),
                 drop_command: CMD_DROP,
                 command_error: all_error,
             }
@@ -565,12 +564,13 @@ pub(crate) mod retired {
     #[unsafe(export_name = "alist_expand")]
     pub unsafe extern "C-unwind" fn alist_expand(fnum_list: *const i32, fnum_len: i32) {
         unsafe {
-            let p_su = crate::options::option_variable(&reovim_option_host, 295, 0x01).cast();
+            let p_su =
+                crate::options::option_variable(&(*crate::host_tables::option()), 295, 0x01).cast();
             platform::reovim_arglist_expand_startup(
                 fnum_list,
                 fnum_len,
                 p_su,
-                reovim_option_host.empty,
+                (*crate::host_tables::option()).empty,
                 state_host(),
             )
         }

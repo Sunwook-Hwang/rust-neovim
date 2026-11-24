@@ -35,7 +35,7 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
         let mut used = ptr::null_mut();
         let mut block: *mut Block = ptr::null_mut();
         let mut serious = true;
-        native::recoverymode = true;
+        *(&raw mut crate::startup::globals_retired::recoverymode).cast::<bool>() = true;
         let called_main = (*lines(*m.current, m)).file.is_null();
         'recover: {
             let mut name = *field::<*mut u8>(*m.current, native::BUF_FNAME);
@@ -171,7 +171,7 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
                 }
             }
             native::recovery_kind(1);
-            native::msg_ext_skip_flush = true;
+            *(&raw mut crate::startup::globals_retired::msg_ext_skip_flush).cast::<bool>() = true;
             (l.home_replace)(
                 ptr::null(),
                 (*file).name,
@@ -197,7 +197,7 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
                 );
             }
             native::recovery_message(9, (&raw mut native::NameBuff).cast::<u8>(), ptr::null_mut());
-            native::msg_ext_skip_flush = false;
+            *(&raw mut crate::startup::globals_retired::msg_ext_skip_flush).cast::<bool>() = false;
             let mut original = lifecycle::FileStat::default();
             let mut swap = lifecycle::FileStat::default();
             let full = *field::<*mut u8>(*m.current, l.full_name);
@@ -257,7 +257,7 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
             let mut cannot_open = (*field::<*mut u8>(*m.current, l.full_name)).is_null();
             serious = false;
             loop {
-                if native::got_int {
+                if *(&raw const crate::startup::globals_retired::got_int).cast::<bool>() {
                     break;
                 }
                 if !block.is_null() {
@@ -447,9 +447,11 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
             }
             *field::<i32>(*m.current, l.flags) |= 1i32;
             native::check_cursor(*(*l.window).current_win);
-            native::msg_ext_skip_flush = !native::got_int;
-            native::recoverymode = false;
-            if native::got_int {
+            let got_int = *(&raw const crate::startup::globals_retired::got_int).cast::<bool>();
+            *(&raw mut crate::startup::globals_retired::msg_ext_skip_flush).cast::<bool>() =
+                !got_int;
+            *(&raw mut crate::startup::globals_retired::recoverymode).cast::<bool>() = false;
+            if got_int {
                 native::recovery_message(14, ptr::null(), ptr::null_mut());
             } else if errors != 0 {
                 *l.no_wait += 1;
@@ -480,13 +482,14 @@ pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
                 if !native::recovery_external() {
                     native::recovery_message(21, ptr::null(), ptr::null_mut());
                 }
-                native::cmdline_row = native::msg_row;
+                *(&raw mut crate::startup::globals_retired::cmdline_row).cast::<i32>() =
+                    *(&raw const crate::startup::globals_retired::msg_row).cast::<i32>();
             }
             native::recovery_redraw();
         }
-        native::msg_ext_skip_flush = false;
+        *(&raw mut crate::startup::globals_retired::msg_ext_skip_flush).cast::<bool>() = false;
         allocation::reovim_xfree(used.cast(), a);
-        native::recoverymode = false;
+        *(&raw mut crate::startup::globals_retired::recoverymode).cast::<bool>() = false;
         if !file.is_null() {
             if !block.is_null() {
                 memfile::reovim_mf_put(file, block, false, false, m.memfile);

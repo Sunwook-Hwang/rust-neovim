@@ -10,16 +10,19 @@ unsafe fn visual() {
         let q = &retired::reovim_fold_query_host;
         let c = &*q.control;
         let w = *c.current;
-        if !retired::VIsual_active || reovim_fold_any(w, c.tree) == 0 {
+        if !*(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>()
+            || reovim_fold_any(w, c.tree) == 0
+        {
             return;
         }
         let cursor = field::<Position>(w, retired::W_CURSOR);
-        let a = retired::VIsual;
+        let visual = (&raw mut crate::startup::globals_retired::VIsual).cast::<Position>();
+        let a = *visual;
         let b = *cursor;
         let (start, end) = if (a.line, a.col, a.extra) <= (b.line, b.col, b.extra) {
-            (&raw mut retired::VIsual, cursor)
+            (visual, cursor)
         } else {
-            (cursor, &raw mut retired::VIsual)
+            (cursor, visual)
         };
         if has_fold(
             q,
@@ -44,7 +47,9 @@ unsafe fn visual() {
             return;
         }
         (*end).col = retired::ml_get_len((*end).line);
-        if (*end).col > 0 && *retired::p_sel == b'o' {
+        if (*end).col > 0
+            && **(&raw const crate::startup::globals_retired::p_sel).cast::<*const u8>() == b'o'
+        {
             (*end).col -= 1;
         }
         retired::mb_adjust_cursor();

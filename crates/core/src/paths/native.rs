@@ -5,8 +5,7 @@ use super::generate::reovim_path_generate;
 #[cfg(not(test))]
 use super::retired::isalpha;
 use super::retired::{
-    MAXPATHL, PATHSEP_STR, os_dirname, reovim_allocation_host, reovim_option_host,
-    utf8proc_grapheme_break_stateful,
+    MAXPATHL, PATHSEP_STR, os_dirname, reovim_allocation_host, utf8proc_grapheme_break_stateful,
 };
 use super::wildcard::reovim_path_free_wild;
 
@@ -112,7 +111,7 @@ impl NativePathHost {
     }
     pub(crate) unsafe fn shorten_dir(&self, path: *mut u8, trim: i32) {
         unsafe {
-            let mb = &*reovim_option_host.mbyte;
+            let mb = &*(*crate::host_tables::option()).mbyte;
             super::reovim_path_shorten_dir(
                 path,
                 trim,
@@ -231,7 +230,7 @@ impl NativePathHost {
     }
     pub(crate) unsafe fn character_len(&self, path: *const u8) -> usize {
         unsafe {
-            let mb = &*reovim_option_host.mbyte;
+            let mb = &*(*crate::host_tables::option()).mbyte;
             crate::grapheme::reovim_cluster_len(
                 path,
                 0,

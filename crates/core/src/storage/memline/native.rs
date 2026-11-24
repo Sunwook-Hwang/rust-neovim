@@ -1,3 +1,4 @@
+#![allow(unused_imports)]
 //! `memline.c` is not compiled under REOVIM_RUST_CORE: its C entry points, the six memline and
 //! swap-file Host tables, their callbacks and the file-scope state live here.
 //!
@@ -106,71 +107,14 @@ struct OptVal {
 // functions with differently spelled pointee types or without the unwind marker.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static mut curbuf: *mut c_void;
-    static inhibit_delete_count: i32;
-    static mut cmdmod: i32;
-    static p_uc: i64;
-    pub(super) static mut p_dir: *mut u8;
-    pub(super) static mut p_shm: *mut u8;
-    pub(super) static p_verbose: i64;
-    static mut msg_silent: i32;
-    static mut no_wait_return: i32;
-    static mut need_wait_return: bool;
-    static mut did_check_timestamps: bool;
-    static mut need_check_timestamps: bool;
-    static Versions: [*mut u8; 0];
-    pub(super) static mut allbuf_lock: i32;
-    pub(super) static mut msg_ext_skip_flush: bool;
-    pub(super) static mut recoverymode: bool;
-    pub(super) static mut swap_exists_action: i32;
-    pub(super) static mut got_int: bool;
-    pub(super) static mut NameBuff: [u8; 4096];
-    pub(super) static msg_row: i32;
-    pub(super) static mut cmdline_row: i32;
-    static no_lines_msg: [c_char; 0];
-
-    static reovim_memfile_host: MemfileHost;
-    static reovim_allocation_host: AllocationHost;
-    static reovim_window_host: WindowHost;
-    static reovim_storage_undo_host: UndoHost;
-    pub(super) static reovim_value_host: ValueHost;
-    pub(super) static reovim_storage_change_host: ChangeHost;
-
     fn get_fileformat(buf: *mut c_void) -> i32;
-    pub(crate) fn same_directory(a: *mut u8, b: *mut u8) -> bool;
     pub(crate) fn os_get_username(out: *mut u8, len: usize) -> i32;
-    pub(crate) fn os_get_hostname(out: *mut u8, len: usize);
-    pub(crate) fn os_get_pid() -> i64;
-    pub(crate) fn home_replace(
-        buf: *const c_void,
-        src: *const u8,
-        dst: *mut u8,
-        len: usize,
-        one: bool,
-    ) -> usize;
     pub(crate) fn vim_tempname() -> *mut u8;
-    pub(crate) fn path_fnamecmp(a: *const u8, b: *const u8) -> i32;
     pub(crate) fn vim_rename(from: *const u8, to: *const u8) -> i32;
-    pub(crate) fn spell_delete_wordlist();
     pub(crate) fn vim_deltempdir();
-    pub(crate) fn setpcmark();
-    pub(crate) fn coladvance(window: *mut c_void, column: i32) -> i32;
-    pub(crate) fn mb_adjust_cursor();
-    pub(crate) fn fix_fname(name: *const u8) -> *mut u8;
-    pub(crate) fn vim_ispathsep(c: i32) -> bool;
-    pub(crate) fn path_tail(name: *const u8) -> *mut u8;
-    pub(crate) fn concat_fnames(a: *const u8, b: *const u8, separator: bool) -> *mut u8;
-    pub(crate) fn vim_FullName(name: *const u8, out: *mut u8, len: usize, force: bool) -> i32;
     pub(crate) fn uv_uptime(uptime: *mut f64) -> i32;
-    pub(crate) fn os_time() -> u64;
-    pub(crate) fn os_proc_running(pid: i32) -> bool;
-    fn os_path_exists(path: *const u8) -> bool;
     pub(crate) fn strcasecmp(left: *const u8, right: *const u8) -> i32;
-    pub(super) fn path_is_absolute(path: *const u8) -> bool;
     pub(super) fn modname(name: *const u8, extension: *const u8, prepend_dot: bool) -> *mut u8;
-    pub(super) fn set_vim_var_string(index: i32, value: *const u8, len: isize);
-    pub(super) fn get_vim_var_str(index: i32) -> *const u8;
-    pub(super) fn os_open(path: *const u8, flags: i32, mode: i32) -> i32;
     pub(super) fn read_eintr(fd: i32, buffer: *mut c_void, len: usize) -> isize;
     pub(super) fn close(fd: i32) -> i32;
     pub(super) fn copy_option_part(
@@ -179,36 +123,55 @@ unsafe extern "C" {
         size: usize,
         seps: *const u8,
     ) -> usize;
-    pub(super) fn expand_wildcards(
-        count: i32,
-        patterns: *mut *mut u8,
-        found: *mut i32,
-        files: *mut *mut *mut u8,
-        flags: i32,
-    ) -> i32;
-    pub(super) fn FreeWild(count: i32, files: *mut *mut u8);
-    pub(super) fn path_full_compare(
-        a: *mut u8,
-        b: *mut u8,
-        check_name: bool,
-        expand_env: bool,
-    ) -> i32;
-    pub(super) fn ui_flush();
-    pub(super) fn os_ctime_r(clock: *const i64, out: *mut u8, len: usize, newline: bool)
-    -> *mut u8;
-    pub(super) fn os_isdir(path: *const u8) -> bool;
     pub(super) fn msg_reset_scroll();
-    pub(super) fn os_remove(path: *const u8) -> i32;
-    pub(super) fn line_breakcheck();
-    pub(super) fn check_cursor(window: *mut c_void);
 
-    fn os_fileinfo(path: *const u8, info: *mut FileInfo) -> bool;
     fn os_fileinfo_size(info: *const FileInfo) -> u64;
     fn os_fileinfo_inode(info: *const FileInfo) -> u64;
-    fn os_fileinfo_link(path: *const u8, info: *mut FileInfo) -> bool;
     fn os_get_uname(uid: u32, out: *mut u8, len: usize) -> i32;
     fn readlink(path: *const u8, out: *mut u8, len: usize) -> isize;
     fn uv_strerror(err: i32) -> *const u8;
+}
+pub(super) use crate::cursor::retired::entry_check_cursor as check_cursor;
+pub(crate) use crate::cursor::retired::entry_coladvance as coladvance;
+pub(crate) use crate::environment::home::home_replace_c as home_replace;
+pub(crate) use crate::environment::identity::{os_get_hostname, reovim_os_get_pid as os_get_pid};
+pub(super) use crate::filesystem::descriptors::reovim_os_open as os_open;
+pub(super) use crate::filesystem::operations::reovim_os_remove as os_remove;
+pub(super) use crate::filesystem::reovim_os_isdir as os_isdir;
+use crate::filesystem::{
+    reovim_os_fileinfo as os_fileinfo, reovim_os_fileinfo_link as os_fileinfo_link,
+    reovim_os_path_exists as os_path_exists,
+};
+pub(super) use crate::input::os::retired::line_breakcheck;
+pub(crate) use crate::os_proc::os_proc_running;
+pub(crate) use crate::os_time::entry_os_time as os_time;
+pub(crate) use crate::paths::retired::{
+    entry_concat_fnames as concat_fnames, entry_fix_fname as fix_fname,
+    entry_path_fnamecmp as path_fnamecmp, entry_path_tail as path_tail,
+    entry_same_directory as same_directory, entry_vim_full_name as vim_FullName,
+    entry_vim_ispathsep as vim_ispathsep,
+};
+pub(super) use crate::paths::retired::{
+    entry_expand_wildcards as expand_wildcards, entry_free_wild as FreeWild,
+    entry_path_full_compare as path_full_compare, entry_path_is_absolute as path_is_absolute,
+};
+pub(crate) use crate::spell::retired::entry_spell_delete_wordlist as spell_delete_wordlist;
+pub(super) use crate::startup::globals_retired::NameBuff;
+pub(super) use crate::storage::change::retired::reovim_storage_change_host;
+pub(super) use crate::ui::retired::ui_flush;
+pub(super) use crate::value::expression::evaluator::vars::retired::{
+    entry_get_vim_var_str as get_vim_var_str, entry_set_vim_var_string as set_vim_var_string,
+};
+pub(crate) use crate::value::marks::retired::entry_setpcmark as setpcmark;
+pub(crate) use crate::value::mbyte::retired::mb_adjust_cursor;
+pub(super) use crate::value::typval_retired::reovim_value_host;
+pub(super) unsafe fn os_ctime_r(
+    clock: *const i64,
+    out: *mut u8,
+    len: usize,
+    newline: bool,
+) -> *mut u8 {
+    unsafe { crate::os_time::entry_os_ctime_r(clock.cast(), out, len, newline) }
 }
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
@@ -374,7 +337,10 @@ unsafe extern "C-unwind" fn ml_error(kind: i32, buf: *mut c_void, number: i64) {
             }
             7 => iemsg(c"E317: Pointer block id wrong 3".as_ptr()),
             8 => iemsg(c"E318: Updated too many blocks?".as_ptr()),
-            9 => set_keep_msg((&raw const no_lines_msg).cast(), 0),
+            9 => set_keep_msg(
+                (&raw const crate::startup::globals_retired::no_lines_msg).cast(),
+                0,
+            ),
             10 => iemsg(c"E317: Pointer block id wrong 4".as_ptr()),
             _ => {}
         }
@@ -386,9 +352,9 @@ unsafe extern "C-unwind" fn ml_open_buffer() -> i32 {
 
 #[unsafe(export_name = "reovim_memline_host")]
 pub static REOVIM_MEMLINE_HOST: SyncWrap<Host> = SyncWrap(Host {
-    memfile: &raw const reovim_memfile_host,
-    allocation: &raw const reovim_allocation_host,
-    current: &raw mut curbuf,
+    memfile: &raw const crate::storage::memfile::reovim_memfile_host,
+    allocation: &raw const crate::foundations::memory_retired::reovim_allocation_host,
+    current: (&raw mut crate::startup::globals_retired::curbuf).cast(),
     // offsetof(buf_T, b_ml), b_prev_line_count, flush_count, deleted_bytes, deleted_bytes2,
     // deleted_codepoints, deleted_codeunits, update_need_codepoints, update_callbacks.size
     lines_offset: 8,
@@ -400,7 +366,7 @@ pub static REOVIM_MEMLINE_HOST: SyncWrap<Host> = SyncWrap(Host {
     deleted_units: 12736,
     need_points: 12704,
     callbacks_size: 12680,
-    inhibit: &raw const inhibit_delete_count,
+    inhibit: (&raw const crate::startup::globals_retired::inhibit_delete_count).cast(),
     recursive: &raw mut RECURSIVE,
     questions: (&raw mut QUESTIONS).cast(),
     flushing: &raw mut FLUSHING,
@@ -431,7 +397,7 @@ pub(crate) unsafe extern "C-unwind" fn find_swap_name(
 pub(crate) unsafe extern "C" fn storage_stat(name: *const u8, out: *mut FileStat) -> bool {
     unsafe {
         let mut info = MaybeUninit::<FileInfo>::uninit();
-        if !os_fileinfo(name, info.as_mut_ptr()) {
+        if !os_fileinfo(name, info.as_mut_ptr().cast()) {
             return false;
         }
         let info = info.as_ptr();
@@ -489,12 +455,12 @@ pub(crate) unsafe extern "C-unwind" fn storage_error(id: i32, buf: *mut c_void) 
 #[unsafe(export_name = "reovim_storage_lifecycle_host")]
 pub static REOVIM_STORAGE_LIFECYCLE_HOST: SyncWrap<LifecycleHost> = SyncWrap(LifecycleHost {
     lines: &raw const REOVIM_MEMLINE_HOST.0,
-    window: &raw const reovim_window_host,
-    undo: &raw const reovim_storage_undo_host,
+    window: (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
+    undo: &raw const crate::storage::undo::retired::reovim_storage_undo_host,
     // &cmdmod.cmod_flags (offsetof(cmdmod_T, cmod_flags) == 0)
-    command_flags: &raw const cmdmod,
-    update_count: &raw const p_uc,
-    directory: &raw mut p_dir,
+    command_flags: (&raw const crate::startup::globals_retired::cmdmod).cast(),
+    update_count: (&raw const crate::startup::globals_retired::p_uc).cast(),
+    directory: (&raw mut crate::startup::globals_retired::p_dir).cast(),
     // offsetof(buf_T, b_spell), b_p_swf, b_may_swap, b_p_ro, b_changed, b_flags, b_ffname,
     // b_p_fenc, b_mtime, b_mtime_ns, b_mtime_read, b_mtime_read_ns, b_orig_size, b_orig_mode
     spell: 11171,
@@ -511,13 +477,13 @@ pub static REOVIM_STORAGE_LIFECYCLE_HOST: SyncWrap<LifecycleHost> = SyncWrap(Lif
     read_ns: 352,
     original_size: 360,
     original_mode: 368,
-    silent: &raw mut msg_silent,
-    no_wait: &raw mut no_wait_return,
-    need_wait: &raw mut need_wait_return,
-    did_check: &raw mut did_check_timestamps,
-    need_check: &raw mut need_check_timestamps,
+    silent: (&raw mut crate::startup::globals_retired::msg_silent).cast(),
+    no_wait: (&raw mut crate::startup::globals_retired::no_wait_return).cast(),
+    need_wait: (&raw mut crate::startup::globals_retired::need_wait_return).cast(),
+    did_check: (&raw mut crate::startup::globals_retired::did_check_timestamps).cast(),
+    need_check: (&raw mut crate::startup::globals_retired::need_check_timestamps).cast(),
     // &Versions[0]
-    version: (&raw const Versions).cast(),
+    version: (&raw const crate::version::retired::Versions).cast(),
     // O_RDONLY
     readonly_flag: 0,
     // MAXPATHL
@@ -631,7 +597,7 @@ pub(super) unsafe extern "C" fn report_stat(
 ) -> bool {
     unsafe {
         let mut info = MaybeUninit::<FileInfo>::uninit();
-        if !os_fileinfo(name, info.as_mut_ptr()) {
+        if !os_fileinfo(name, info.as_mut_ptr().cast()) {
             return false;
         }
         *stamp = (*info.as_ptr()).mtime_seconds;
@@ -717,7 +683,7 @@ pub(super) unsafe extern "C-unwind" fn attention_error() {
 
 pub(super) unsafe extern "C" fn link_exists(name: *const u8) -> bool {
     let mut info = MaybeUninit::<FileInfo>::uninit();
-    unsafe { os_fileinfo_link(name, info.as_mut_ptr()) }
+    unsafe { os_fileinfo_link(name, info.as_mut_ptr().cast()) }
 }
 pub(super) unsafe extern "C" fn has_swap_event(name: *mut u8, buffer: *mut c_void) -> bool {
     unsafe { has_autocmd(EVENT_SWAPEXISTS, name, buffer) }

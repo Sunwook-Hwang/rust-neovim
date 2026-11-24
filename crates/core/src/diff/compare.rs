@@ -1,16 +1,14 @@
 //! Compare buffer lines and trim common edges from a diff block.
-use super::{
-    Block, Buffers, DiffTabs, active_slots, engine::reovim_memline_host, reovim_diff_check_sanity,
-};
+use super::{Block, Buffers, DiffTabs, active_slots, reovim_diff_check_sanity};
+pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
 use crate::{
     allocation::{xfree, xstrdup},
     grapheme::reovim_cluster_len,
     options::field,
-    storage::memline::reovim_ml_get_buf,
+    storage::memline::{native::REOVIM_MEMLINE_HOST, reovim_ml_get_buf},
     text::reovim_text_skipwhite,
     text_unicode::{reovim_text_fold, reovim_text_utf_compare},
     utf8::reovim_utf_ptr2char,
-    value::mbyte::MbyteHost,
 };
 use core::{ffi::c_void, slice};
 
@@ -23,7 +21,6 @@ const END_SPACE: i32 = 32;
 const CASEFOLD: i32 = 1 << 10;
 
 unsafe extern "C" {
-    pub(super) static reovim_mbyte_host: MbyteHost;
     fn utf8proc_decompose_char(
         code: i32,
         dst: *mut i32,
@@ -126,7 +123,7 @@ pub(super) unsafe fn copy_line(buffer: *mut c_void, line: i32) -> *mut u8 {
         xstrdup(reovim_ml_get_buf(
             buffer,
             line,
-            &raw const reovim_memline_host,
+            &raw const REOVIM_MEMLINE_HOST.0,
         ))
     }
 }
@@ -134,7 +131,7 @@ unsafe fn matches_line(text: *const u8, buffer: *mut c_void, line: i32, flags: i
     unsafe {
         reovim_diff_cmp(
             text,
-            reovim_ml_get_buf(buffer, line, &raw const reovim_memline_host),
+            reovim_ml_get_buf(buffer, line, &raw const REOVIM_MEMLINE_HOST.0),
             flags,
         ) == 0
     }

@@ -27,11 +27,6 @@ struct Request {
 }
 unsafe extern "C" {
     fn uv_strerror(status: i32) -> *const u8;
-    static reovim_wstream_host: wstream::Host;
-    static mut msg_no_more: bool;
-    static mut lines_left: i32;
-    static mut no_wait_return: i32;
-    static mut got_int: bool;
 }
 type Reader = unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut c_void, bool) -> usize;
 unsafe extern "C" fn collect(
@@ -72,7 +67,7 @@ unsafe fn start_streams(
     unsafe {
         let h = proc_host::native_host();
         let input = proc.byte_add(h.input);
-        let w = &reovim_wstream_host;
+        let w = &crate::event::libuv_proc::retired::reovim_wstream_host;
         if has_input {
             wstream::reovim_event_wstream_wstream_init(input, 0, w);
         }
@@ -119,19 +114,21 @@ unsafe fn wait(proc: *mut c_void, r: &Request, buf: &mut NativeVec<u8>) -> i32 {
         if r.forward {
             msg::reovim_msg_sb_eol(m);
             msg::reovim_msg_start(m);
-            msg_no_more = true;
-            lines_left = -1;
+            *(&raw mut crate::startup::globals_retired::msg_no_more).cast::<bool>() = true;
+            *(&raw mut crate::startup::globals_retired::lines_left).cast::<i32>() = -1;
         }
         let code =
             child::reovim_event_proc_proc_wait(proc, -1, ptr::null_mut(), proc_host::native_host());
-        if !got_int && display::reovim_out_data_decide_throttle(0) {
+        if !*(&raw const crate::startup::globals_retired::got_int).cast::<bool>()
+            && display::reovim_out_data_decide_throttle(0)
+        {
             display::reovim_out_data_ring(ptr::null(), usize::MAX);
         }
         if r.forward {
-            no_wait_return += 1;
+            *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() += 1;
             msg::reovim_msg_end(m);
-            no_wait_return -= 1;
-            msg_no_more = false;
+            *(&raw mut crate::startup::globals_retired::no_wait_return).cast::<i32>() -= 1;
+            *(&raw mut crate::startup::globals_retired::msg_no_more).cast::<bool>() = false;
         }
         ui::reovim_ui_busy_stop(m.ui);
         if !r.output.is_null() {

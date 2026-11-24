@@ -95,7 +95,7 @@ unsafe fn reset(depth: *mut i32) {
     unsafe {
         if *depth == 0 {
             *helper().force_abort = false;
-            suppress_errthrow = false;
+            *(&raw mut crate::startup::globals_retired::suppress_errthrow).cast::<bool>() = false;
             *helper().throwing = false;
             *helper().emsg = 0;
         }
@@ -105,7 +105,12 @@ unsafe fn reset(depth: *mut i32) {
 unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) -> String {
     unsafe {
         let output = (*o).output;
-        let (silent, redirect, capture, column) = (msg_silent, redir_off, capture_ga, msg_col);
+        let (silent, redirect, capture, column) = (
+            *(&raw const crate::startup::globals_retired::msg_silent).cast::<i32>(),
+            *(&raw const crate::startup::globals_retired::redir_off).cast::<bool>(),
+            *(&raw const crate::startup::globals_retired::capture_ga).cast::<*mut GArray>(),
+            *(&raw const crate::startup::globals_retired::msg_col).cast::<i32>(),
+        );
         let mut local = GArray {
             len: 0,
             maxlen: 0,
@@ -114,23 +119,24 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
             data: ptr::null_mut(),
         };
         if output {
-            capture_ga = &mut local;
+            *(&raw mut crate::startup::globals_retired::capture_ga).cast::<*mut GArray>() =
+                &mut local;
         }
         let mut state = mem::zeroed();
         begin(&mut state);
         if output {
-            msg_silent += 1;
-            redir_off = false;
-            msg_col = 0;
+            *(&raw mut crate::startup::globals_retired::msg_silent).cast::<i32>() += 1;
+            *(&raw mut crate::startup::globals_retired::redir_off).cast::<bool>() = false;
+            *(&raw mut crate::startup::globals_retired::msg_col).cast::<i32>() = 0;
         }
         let context =
             helpers::reovim_api_api_set_sctx((&raw const helpers::reovim_api_helpers_host), id);
         source_text(src.data, c"nvim_exec2()".as_ptr().cast_mut().cast());
         if output {
-            capture_ga = capture;
-            msg_silent = silent;
-            redir_off = redirect;
-            msg_col = column;
+            *(&raw mut crate::startup::globals_retired::capture_ga).cast::<*mut GArray>() = capture;
+            *(&raw mut crate::startup::globals_retired::msg_silent).cast::<i32>() = silent;
+            *(&raw mut crate::startup::globals_retired::redir_off).cast::<bool>() = redirect;
+            *(&raw mut crate::startup::globals_retired::msg_col).cast::<i32>() = column;
         }
         *helper().script = context;
         end(&state, e);
@@ -147,7 +153,7 @@ unsafe fn exec_impl(id: u64, src: String, o: *const ExecOptions, e: *mut Error) 
             }
         } else {
             if output {
-                garray::reovim_ga_clear((&raw const reovim_array_host), &mut local);
+                garray::reovim_ga_clear(crate::garray::array_host(), &mut local);
             }
             String {
                 data: ptr::null_mut(),
@@ -202,11 +208,11 @@ unsafe fn eval(expr: String, a: *mut Arena, e: *mut Error) -> Object {
             expr.data,
             &mut value,
             ptr::null_mut(),
-            &raw mut EVALARG_EVALUATE,
+            (&raw mut crate::startup::globals_retired::EVALARG_EVALUATE).cast::<EvalArg>(),
         );
         evaluator::reovim_clear_evalarg(
             helper().evaluator,
-            &raw mut EVALARG_EVALUATE,
+            (&raw mut crate::startup::globals_retired::EVALARG_EVALUATE).cast::<EvalArg>(),
             ptr::null_mut(),
         );
         end(&s, e);
@@ -305,11 +311,11 @@ unsafe fn call_dict(
                     input.data.string.data,
                     &mut value,
                     ptr::null_mut(),
-                    &raw mut EVALARG_EVALUATE,
+                    (&raw mut crate::startup::globals_retired::EVALARG_EVALUATE).cast::<EvalArg>(),
                 );
                 evaluator::reovim_clear_evalarg(
                     helper().evaluator,
-                    &raw mut EVALARG_EVALUATE,
+                    (&raw mut crate::startup::globals_retired::EVALARG_EVALUATE).cast::<EvalArg>(),
                     ptr::null_mut(),
                 );
                 end(&s, e);
@@ -492,7 +498,10 @@ unsafe fn parse(
             }
             put(&mut ret, c"highlight", array(output));
         }
-        viml::destroy(colors.as_mut_ptr(), &reovim_viml_reader_host);
+        viml::destroy(
+            colors.as_mut_ptr(),
+            &*(&raw const crate::viml::retired::reovim_viml_reader_host).cast::<viml::Host>(),
+        );
         let mut stack = MaybeUninit::<viml::Vector<Convert, 16>>::uninit();
         viml::initialize(stack.as_mut_ptr());
         let stack = stack.as_mut_ptr();
@@ -503,7 +512,7 @@ unsafe fn parse(
                 node: ptr::addr_of_mut!(tree.root),
                 output: &mut output,
             },
-            &reovim_viml_reader_host,
+            &*(&raw const crate::viml::retired::reovim_viml_reader_host).cast::<viml::Host>(),
         );
         while (*stack).size != 0 {
             let cur = *(*stack).items.add((*stack).size - 1);
@@ -538,7 +547,8 @@ unsafe fn parse(
                         node: ptr::addr_of_mut!((*node).children),
                         output: children.items,
                     },
-                    &reovim_viml_reader_host,
+                    &*(&raw const crate::viml::retired::reovim_viml_reader_host)
+                        .cast::<viml::Host>(),
                 );
             } else if !(*node).next.is_null() {
                 viml::push(
@@ -547,7 +557,8 @@ unsafe fn parse(
                         node: ptr::addr_of_mut!((*node).next),
                         output: cur.output.add(1),
                     },
-                    &reovim_viml_reader_host,
+                    &*(&raw const crate::viml::retired::reovim_viml_reader_host)
+                        .cast::<viml::Host>(),
                 );
             } else {
                 (*stack).size -= 1;
@@ -644,11 +655,17 @@ unsafe fn parse(
                 *cur.node = ptr::null_mut();
             }
         }
-        viml::destroy(stack, &reovim_viml_reader_host);
+        viml::destroy(
+            stack,
+            &*(&raw const crate::viml::retired::reovim_viml_reader_host).cast::<viml::Host>(),
+        );
         put(&mut ret, c"ast", output);
         assert!(ret.size == ret.capacity);
         ast::reovim_viml_free_ast(tree);
-        viml::reovim_viml_destroy(state.as_mut_ptr(), (&raw const reovim_viml_reader_host));
+        viml::reovim_viml_destroy(
+            state.as_mut_ptr(),
+            (&raw const crate::viml::retired::reovim_viml_reader_host).cast::<viml::Host>(),
+        );
         ret
     }
 }
@@ -667,21 +684,12 @@ export!(reovim_api_vimscript_call_dict,call_dict,(input:Object,name:String,args:
 export!(reovim_api_vimscript_parse,parse,(expr:String,flags:String,highlight:bool,a:*mut Arena,e:*mut Error)->Dict);
 
 // The api/vimscript.c host table now lives here; api/deprecated.c takes its address only.
+use crate::command::ex_docmd_retired::reovim_ex_service_host;
 unsafe extern "C" {
-    static reovim_ex_service_host: crate::command::services::ServiceHost;
-    static reovim_array_host: garray::ArrayHost;
-    static reovim_viml_reader_host: viml::Host;
-    static reovim_window_host: value::window::WindowHost;
     static east_node_type_tab: *const u8;
     static eltkn_cmp_type_tab: *const u8;
     static ccs_tab: *const u8;
     static expr_asgn_type_tab: *const u8;
-    static mut capture_ga: *mut GArray;
-    static mut msg_silent: i32;
-    static mut redir_off: bool;
-    static mut msg_col: i32;
-    static mut suppress_errthrow: bool;
-    static mut EVALARG_EVALUATE: EvalArg;
 }
 static mut EVAL_DEPTH: i32 = 0;
 static mut CALL_DEPTH: i32 = 0;
@@ -693,7 +701,8 @@ unsafe extern "C-unwind" fn source_text(source: *mut u8, name: *mut u8) {
 unsafe extern "C" fn cursor_line() -> i32 {
     // curwin->w_cursor.lnum (pos_T starts with lnum).
     unsafe {
-        let w = &reovim_window_host;
+        let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
+            .cast::<value::window::WindowHost>();
         (*w.current_win).byte_add(w.win_cursor).cast::<i32>().read()
     }
 }

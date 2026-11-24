@@ -2726,44 +2726,14 @@ export!(reovim_api_vim_find_runtime_cb,native_runtime_callback,(n:i32,names:*mut
 // The api/vim.c host table now lives here; remaining C users (api/autocmd.c,
 // api/command.c, api/options.c, api/deprecated.c) take its address only.
 unsafe extern "C" {
-    static reovim_channel_host: channel::Host;
-    static reovim_os_input_host: os::OsHost;
-    static reovim_state_host: state::StateHost;
     static reovim_lua_runtime_host: executor::RuntimeHost;
-    static reovim_highlight_group_host: GroupHost;
-    static reovim_key_host: KeyHost;
-    static reovim_mapping_host: mapping::MappingHost;
-    static reovim_input_buffer_host: buffer::BufferHost;
     static reovim_highlight_core_host: hlcore::Host;
-    static reovim_screen_host: ScreenHost;
-    static reovim_normal_command_host: NormalCommandHost;
     static reovim_grid_host: crate::grid::controller::Host;
-    static reovim_directory_host: crate::command::directories::DirectoryHost;
-    static reovim_ui_host: crate::ui::UiHost;
     static reovim_pum_host: crate::popupmenu::Host;
-    static reovim_mark_host: value::marks::MarkHost;
-    static reovim_register_host: register::RegisterHost;
     static reovim_message_core_host: crate::message::Host;
-    static reovim_storage_lifecycle_host: crate::storage::memline::lifecycle::LifecycleHost;
-    static reovim_window_host: WindowHost;
-    static kCtxAll: i32;
-    static g_stats: Stats;
-    static arena_alloc_count: usize;
-    static tslua_query_parse_count: u64;
-    static e_invchan: u8;
-    static e_cmdwin: u8;
-    static mut p_cpo: *mut u8;
-    static vgetc_busy: i32;
-    static mut ex_normal_busy: i32;
-    static mut no_wait_return: i32;
-    static mut textlock: i32;
-    static cmdpreview: bool;
-    static cmdwin_buf: *mut c_void;
     fn script_autoload(name: *const u8, len: usize, reload: bool) -> bool;
     fn xmalloc(size: usize) -> *mut c_void;
     fn do_source(path: *mut u8, check_other: bool, is_vimrc: i32, sid: *mut i32) -> i32;
-    fn terminal_set_streamed_paste(term: *mut c_void, streamed: bool);
-    fn terminal_open(term: *mut *mut c_void, opts: *mut c_void);
 }
 use crate::fold::retired::entry_fold_info as fold_info;
 use crate::os_proc::os_proc_children;
@@ -2808,31 +2778,31 @@ unsafe impl Sync for Host {}
 #[allow(non_upper_case_globals)]
 pub static reovim_api_vim_host: Host = Host {
     helpers: &raw const helpers::reovim_api_helpers_host,
-    windows: &raw const reovim_window_host,
-    channels: &raw const reovim_channel_host,
-    input: &raw const reovim_os_input_host,
-    state: &raw const reovim_state_host,
+    windows: (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
+    channels: &raw const crate::event::channel::retired::reovim_channel_host,
+    input: &raw const crate::input::os::retired::reovim_os_input_host,
+    state: &raw const crate::foundations::state_retired::reovim_state_host,
     lua: &raw const reovim_lua_runtime_host,
     buffer_handle: 0,
     autoload: script_autoload,
     context_types_bit: 2,
-    context_all: &raw const kCtxAll,
+    context_all: &raw const crate::value::context::kCtxAll,
     mode_capacity: 4,
-    stats: &raw const g_stats,
-    arena_alloc_count: &raw const arena_alloc_count,
-    query_parse_count: &raw const tslua_query_parse_count,
-    highlights: &raw const reovim_highlight_group_host,
+    stats: (&raw const crate::startup::globals_retired::g_stats).cast(),
+    arena_alloc_count: (&raw const crate::startup::globals_retired::arena_alloc_count).cast(),
+    query_parse_count: (&raw const crate::startup::globals_retired::tslua_query_parse_count).cast(),
+    highlights: &raw const crate::highlight_group::retired::reovim_highlight_group_host,
     internal_call_mask: 1 << 63,
-    invalid_channel: &raw const e_invchan,
+    invalid_channel: (&raw const crate::startup::globals_retired::e_invchan).cast(),
     process_children: os_proc_children,
     process_info,
     windows_platform: cfg!(windows),
     process_fallback_log,
-    keys: &raw const reovim_key_host,
-    mapping: &raw const reovim_mapping_host,
-    buffers: &raw const reovim_input_buffer_host,
+    keys: &raw const crate::keycodes::retired::reovim_key_host,
+    mapping: &raw const crate::input::mapping::retired::reovim_mapping_host,
+    buffers: &raw const crate::input::buffer::retired::reovim_input_buffer_host,
     highlight_core: &raw const reovim_highlight_core_host,
-    screen: &raw const reovim_screen_host,
+    screen: &raw const crate::screen::retired::reovim_screen_host,
     ns_win_bit: 2,
     hl_update_bit: 8192,
     hl_url_bit: 32,
@@ -2840,15 +2810,15 @@ pub static reovim_api_vim_host: Host = Host {
     mouse_codes: [44, 47, 50, 75, 89, 92, 100, 76, 78, 77, 45, 46],
     term_flags: [1, 2, 4],
     remap: [0, -1],
-    compatibility: &raw const p_cpo,
-    input_busy: &raw const vgetc_busy,
-    normal_busy: &raw mut ex_normal_busy,
+    compatibility: (&raw const crate::startup::globals_retired::p_cpo).cast(),
+    input_busy: (&raw const crate::startup::globals_retired::vgetc_busy).cast(),
+    normal_busy: (&raw mut crate::startup::globals_retired::ex_normal_busy).cast(),
     suspend_resume: unsafe {
         mem::transmute::<unsafe extern "C" fn(bool), unsafe extern "C-unwind" fn(bool)>(
             crate::api::ui::may_trigger_vim_suspend_resume,
         )
     },
-    normal: &raw const reovim_normal_command_host,
+    normal: &raw const crate::command::ex_docmd_retired::reovim_normal_command_host,
     key_special: [128, 254, 88],
     // SAFETY: xmalloc returns a fresh allocation; the pointee type is irrelevant.
     key_allocate: unsafe {
@@ -2868,28 +2838,28 @@ pub static reovim_api_vim_host: Host = Host {
     source_none: 0,
     max_path: MAX_PATH_SCRATCH,
     cd_global: 2,
-    directory: &raw const reovim_directory_host,
-    ui: &raw const reovim_ui_host,
+    directory: &raw const crate::command::ex_docmd_retired::reovim_directory_host,
+    ui: &raw const crate::ui::retired::reovim_ui_host,
     popup: &raw const reovim_pum_host,
     allocated_grid: 10320,
     max_schar: 32,
     screenshot: ui_call_screenshot,
     clear_redraw: 50,
-    marks: &raw const reovim_mark_host,
+    marks: &raw const crate::value::marks::retired::reovim_mark_host,
     paste_cancelled: &raw mut PASTE_CANCELLED,
     buffer_terminal: 12480,
-    streamed_paste: terminal_set_streamed_paste,
-    registers: &raw const reovim_register_host,
+    streamed_paste: crate::terminal::retired::c_terminal_set_streamed_paste,
+    registers: &raw const crate::input::register::retired::reovim_register_host,
     put_end: 2,
     messages: &raw const reovim_message_core_host,
-    no_wait_return: &raw mut no_wait_return,
-    textlock: &raw mut textlock,
+    no_wait_return: (&raw mut crate::startup::globals_retired::no_wait_return).cast(),
+    textlock: (&raw mut crate::startup::globals_retired::textlock).cast(),
     redraw_bits: [4, 2, 32, 16, 8],
     valid_redraw: 10,
-    command_preview: &raw const cmdpreview,
+    command_preview: (&raw const crate::startup::globals_retired::cmdpreview).cast(),
     complete_info_bit: 2,
     complete_popup_flag: 16,
-    storage: &raw const reovim_storage_lifecycle_host,
+    storage: (&raw const crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST).cast(),
     new_buffer_flags: [16, 8, 2],
     copy_buffer_flags: 5,
     changedticks: [248, 256, 264],
@@ -2900,12 +2870,12 @@ pub static reovim_api_vim_host: Host = Host {
     local_option: 2,
     buffer_option_scope: 2,
     new_buffer_events: [9, 0],
-    command_buffer: &raw const cmdwin_buf,
-    command_window_error: &raw const e_cmdwin,
+    command_buffer: (&raw const crate::startup::globals_retired::cmdwin_buf).cast(),
+    command_window_error: (&raw const crate::startup::globals_retired::e_cmdwin).cast(),
     terminal_bits: [2, 4],
     internal_stream_kind: 4,
     terminal_callbacks: &raw const TERMINAL_CALLBACKS.0,
-    terminal_open,
+    terminal_open: crate::terminal::retired::c_terminal_open,
     statusline_bits: [4, 128, 8],
     statusline_groups: [16, 35, 15, 13, 14, 12],
     fold_info: unsafe {

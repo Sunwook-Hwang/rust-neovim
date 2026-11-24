@@ -19,10 +19,9 @@ const OFFSETS: [usize; 8] = [40, 8, 640, 7704, 7728, 40, 10108, 7840];
 const IDS: [i32; 14] = [0, 1, 2048, 1, 1, 43, 0, 16, 1, 32, 8, 1, 6, 2];
 
 use super::ex_cmds_retired::{
-    IObuff, check_cursor_lnum, disable_fold_update, foldMoveRange, get_cursor_pos_ptr,
-    get_digraph_for_char, get_fileformat, get_indent_lnum, lines_left, mark_adjust_nofold,
-    need_wait_return, reovim_normal_command_host, transchar_nonprint, utf_iscomposing_first,
-    vim_isprintc,
+    check_cursor_lnum, foldMoveRange, get_cursor_pos_ptr, get_digraph_for_char, get_fileformat,
+    get_indent_lnum, mark_adjust_nofold, reovim_normal_command_host, transchar_nonprint,
+    utf_iscomposing_first, vim_isprintc,
 };
 unsafe fn field<T>(p: *mut c_void, i: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(OFFSETS[i]).cast() }
@@ -123,7 +122,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
         }
         let mut last_line = lines(r);
         mark_adjust_nofold(first, last, last_line - last, 0, IDS[0]);
-        disable_fold_update += 1;
+        (*(&raw mut crate::startup::globals_retired::disable_fold_update).cast::<i32>()) += 1;
         crate::storage::change::views::changed_lines(
             *r.buffer,
             last_line - count + 1,
@@ -132,7 +131,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
             count,
             false,
         );
-        disable_fold_update -= 1;
+        (*(&raw mut crate::startup::globals_retired::disable_fold_update).cast::<i32>()) -= 1;
         let mut line_offset = 0;
         let mut byte_offset = 0;
         if dest >= last {
@@ -163,7 +162,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
             0,
             IDS[0],
         );
-        disable_fold_update += 1;
+        (*(&raw mut crate::startup::globals_retired::disable_fold_update).cast::<i32>()) += 1;
         crate::storage::change::views::changed_lines(
             *r.buffer,
             last_line - count + 1,
@@ -172,7 +171,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut
             -extra,
             false,
         );
-        disable_fold_update -= 1;
+        (*(&raw mut crate::startup::globals_retired::disable_fold_update).cast::<i32>()) -= 1;
         crate::storage::updates::buf_updates_send_changes(*r.buffer, dest + 1, i64::from(count), 0);
         if crate::storage::undo::reovim_undo_save_current(
             first + extra - 1,
@@ -271,7 +270,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
         }
         loop {
             *n.scroll = 1;
-            need_wait_return = false;
+            (*(&raw mut crate::startup::globals_retired::need_wait_return).cast::<bool>()) = false;
             if *field::<i32>(*r.buffer, 6) != 0 {
                 if append_indent >= 0 {
                     indent = append_indent;
@@ -326,7 +325,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
                 *n.state = saved;
                 text
             };
-            lines_left = *p.rows - 1;
+            (*(&raw mut crate::startup::globals_retired::lines_left).cast::<i32>()) = *p.rows - 1;
             if text.is_null() {
                 break;
             }
@@ -398,7 +397,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
         (*cursor(&*p.operations)).line = line;
         check_cursor_lnum(*r.window);
         ((*p.operations).begin)(IDS[12]);
-        need_wait_return = false;
+        (*(&raw mut crate::startup::globals_retired::need_wait_return).cast::<bool>()) = false;
         *(*p.operations).no_reprint = true;
     }
 }
@@ -409,7 +408,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ascii() {
     unsafe {
         let p = &reovim_printing_host;
         let r = &*p.range;
-        let io = &raw mut IObuff;
+        let io = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
         let msg_host = (*crate::host_tables::ui()).messages;
         let data = get_cursor_pos_ptr();
         let len = crate::grapheme::utfc_ptr2len(data) as usize;

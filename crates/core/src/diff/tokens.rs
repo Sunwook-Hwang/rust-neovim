@@ -2,7 +2,7 @@
 use super::{
     Block, Buffers, SLOTS, active_slots,
     compare::{cluster, fold},
-    engine::{reovim_diff_file_internal, reovim_memline_host},
+    engine::reovim_diff_file_internal,
     hunk::{self, Hunk},
     reovim_clear_diffblock, reovim_diff_clear,
     retired::diff_tabs,
@@ -205,7 +205,7 @@ unsafe fn refine_words(
                         let line = reovim_ml_get_buf(
                             buffers[slot],
                             start_line + a.line,
-                            &raw const reovim_memline_host,
+                            &raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST.0,
                         );
                         let text = line.add(pos as usize);
                         let only_separators = *text != 0
@@ -300,8 +300,11 @@ pub(super) unsafe fn diff_find_change_inline_diff(block: *mut Block) {
             let bytes = if i == slot { &mut original } else { &mut peer };
             bytes.clear();
             for off in 0..(*block).count[i] {
-                let line =
-                    reovim_ml_get_buf(buf, (*block).line[i] + off, &raw const reovim_memline_host);
+                let line = reovim_ml_get_buf(
+                    buf,
+                    (*block).line[i] + off,
+                    &raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST.0,
+                );
                 tokenize(line, off, table, flags, bytes, map);
             }
             if i != slot {

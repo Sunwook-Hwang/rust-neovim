@@ -29,10 +29,17 @@ pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
     unsafe {
         let u = &retired::reovim_storage_undo_host;
         let w = &*u.window;
-        if retired::fdo_flags & retired::FDO_FLAG_UNDO != 0 && retired::KeyTyped {
+        if *(&raw const crate::startup::globals_retired::fdo_flags).cast::<u32>()
+            & retired::FDO_FLAG_UNDO
+            != 0
+            && *(&raw const crate::startup::globals_retired::KeyTyped).cast::<bool>()
+        {
             retired::foldOpenCursor();
         }
-        if quiet || retired::global_busy != 0 || !retired::messaging() {
+        if quiet
+            || *(&raw const crate::startup::globals_retired::global_busy).cast::<i32>() != 0
+            || !retired::messaging()
+        {
             return;
         }
         if (*state(current(u), u)).flags & 1 != 0 {
@@ -96,8 +103,8 @@ pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
 pub unsafe fn undo_list() {
     unsafe {
         let u = &retired::reovim_storage_undo_host;
-        let array: *const ArrayHost = (&raw const retired::reovim_array_host).cast();
-        let io_buffer: *mut u8 = &raw mut retired::IObuff;
+        let array: *const ArrayHost = crate::garray::array_host();
+        let io_buffer: *mut u8 = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
         let io_capacity = retired::IOSIZE;
         let mut changes = 1;
         retired::lastmark = retired::lastmark.wrapping_add(1);

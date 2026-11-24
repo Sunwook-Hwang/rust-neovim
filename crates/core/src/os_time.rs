@@ -1,6 +1,6 @@
 //! Editor clocks, event-aware delays, and calendar conversions.
 use crate::event::{loop_state::reovim_event_loop_loop_poll_events, runtime};
-use crate::input::os::{OsHost, reovim_os_input_ready};
+use crate::input::os::reovim_os_input_ready;
 use crate::text::{reovim_text_strlcat, reovim_text_strlcpy};
 #[cfg(unix)]
 use core::ffi::CStr;
@@ -24,9 +24,6 @@ struct Timespec {
 }
 
 unsafe extern "C" {
-    static mut main_loop: c_void;
-    static mut got_int: bool;
-    static reovim_os_input_host: OsHost;
     fn uv_hrtime() -> u64;
     fn uv_now(loop_state: *const c_void) -> u64;
     fn uv_sleep(ms: u32);
@@ -106,21 +103,26 @@ unsafe extern "C" fn reovim_os_realtime() -> i64 {
 
 unsafe extern "C" fn reovim_os_now() -> u64 {
     unsafe {
-        let uv_loop = (&raw mut main_loop).byte_add(runtime::native_host().loop_uv);
+        let uv_loop = (&raw mut crate::startup::globals_retired::main_loop)
+            .cast::<c_void>()
+            .byte_add(runtime::native_host().loop_uv);
         uv_now(uv_loop)
     }
 }
 
 pub(crate) unsafe extern "C" fn reovim_os_delay(ms: u64, ignore_input: bool) {
     unsafe {
-        let event_loop = &raw mut main_loop;
+        let event_loop = (&raw mut crate::startup::globals_retired::main_loop).cast::<c_void>();
         let mut remaining = ms.min(i32::MAX as u64) as i64;
         let mut before = if remaining > 0 { reovim_os_hrtime() } else { 0 };
         loop {
             let interrupted = if ignore_input {
-                got_int
+                *(&raw const crate::startup::globals_retired::got_int).cast::<bool>()
             } else {
-                reovim_os_input_ready(ptr::null_mut(), &raw const reovim_os_input_host)
+                reovim_os_input_ready(
+                    ptr::null_mut(),
+                    &raw const crate::input::os::retired::reovim_os_input_host,
+                )
             };
             if interrupted {
                 break;
