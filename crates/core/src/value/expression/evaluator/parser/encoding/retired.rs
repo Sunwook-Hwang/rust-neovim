@@ -203,13 +203,11 @@ pub unsafe extern "C" fn retired_encode_tv2string(tv: *mut Value, length: *mut u
 }
 /// # Safety
 /// `encode_tv2echo()` contract.
-#[unsafe(export_name = "encode_tv2echo")]
 pub unsafe extern "C" fn retired_encode_tv2echo(tv: *mut Value, length: *mut usize) -> *mut u8 {
     unsafe { reovim_encode_tv2echo(evaluator(), tv, length) }
 }
 /// # Safety
 /// `encode_tv2json()` contract.
-#[unsafe(export_name = "encode_tv2json")]
 pub unsafe extern "C" fn retired_encode_tv2json(tv: *mut Value, length: *mut usize) -> *mut u8 {
     unsafe { reovim_encode_tv2json(evaluator(), tv, length) }
 }
@@ -229,7 +227,6 @@ pub unsafe extern "C" fn retired_encode_vim_to_echo(
 }
 /// # Safety
 /// `encode_vim_to_msgpack()` contract: `packer` is a live packer buffer.
-#[unsafe(export_name = "encode_vim_to_msgpack")]
 pub unsafe extern "C" fn retired_encode_vim_to_msgpack(
     packer: *mut PackerBuffer,
     tv: *mut Value,

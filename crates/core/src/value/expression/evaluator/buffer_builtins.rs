@@ -7,7 +7,6 @@ macro_rules! buffer_builtin{
   unsafe fn $name($h:&BufferBuiltinHost,$($arg:$ty),*)->$ret{$body}
   /// # Safety
   /// Host state is native main-thread state and the value obeys its active type.
-  #[unsafe(no_mangle)]
   pub unsafe extern "C" fn $symbol(host:*const BufferBuiltinHost,$($arg:$ty),*)->$ret{unsafe{$name(&*host,$($arg),*)}}
  };
 }

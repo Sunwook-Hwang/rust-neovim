@@ -20,7 +20,6 @@ macro_rules! input_builtin{
   unsafe fn $name($($arg:$ty),*)->$ret{$body}
   /// # Safety
   /// Native input state and values follow the builtin and typeahead contracts.
-  #[unsafe(no_mangle)]
   pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }

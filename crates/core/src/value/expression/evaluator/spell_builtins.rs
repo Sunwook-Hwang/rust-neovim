@@ -14,7 +14,6 @@ macro_rules! spell_builtin{
   unsafe fn $name($($arg:$ty),*)->$ret{$body}
   /// # Safety
   /// Current window spell state, values and suggestion allocations obey native contracts.
-  #[unsafe(no_mangle)]
   pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }

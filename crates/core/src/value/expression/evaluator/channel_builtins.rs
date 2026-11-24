@@ -13,7 +13,6 @@ macro_rules! channel_builtin{
   unsafe fn $name($($arg:$ty),*)->$ret{$body}
   /// # Safety
   /// Native channel services, offsets and transferred input/callback values follow builtin contracts.
-  #[unsafe(no_mangle)]
   pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }

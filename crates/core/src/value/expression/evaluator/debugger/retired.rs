@@ -3,7 +3,7 @@
 //!
 //! The ported message callbacks keep C's `_()` calls as identity: the build has no
 //! working libintl (`ENABLE_LIBINTL=OFF`, so `_(x)` is `(char *)(x)`).
-#![allow(non_upper_case_globals)]
+#![allow(non_upper_case_globals, dead_code)]
 use super::{
     Entry, ExCommand, reovim_debug_add, reovim_debug_breakpoint, reovim_debug_check_breakpoint,
     reovim_debug_check_skipped, reovim_debug_command, reovim_debug_delete,
@@ -428,16 +428,23 @@ pub unsafe extern "C" fn reovim_debugger_native_redraw(kind: i32) {
     unsafe { redraw_all_later(kind) }
 }
 
-macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `debugger.c`; same contract as the C function.
- #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-}}
+macro_rules! entry {
+    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        /// # Safety
+        /// Retains the C entry point of the retired `debugger.c`; same contract as the C function.
+        #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+    };
+    (internal $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+        /// # Safety
+        /// Internal Rust entry point of the retired `debugger.c`.
+        pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
+    };
+}
 entry!("do_debug",entry_do_debug,(cmd:*mut u8)->(),reovim_debug_loop(cmd));
 entry!("ex_debug",entry_ex_debug,(eap:*mut ExCommand)->(),reovim_debug_command(eap));
-entry!("dbg_check_breakpoint",entry_dbg_check_breakpoint,(eap:*mut ExCommand)->(),
+entry!(internal "dbg_check_breakpoint",entry_dbg_check_breakpoint,(eap:*mut ExCommand)->(),
     reovim_debug_check_breakpoint(eap));
-entry!("dbg_check_skipped",entry_dbg_check_skipped,(eap:*mut ExCommand)->bool,
+entry!(internal "dbg_check_skipped",entry_dbg_check_skipped,(eap:*mut ExCommand)->bool,
     reovim_debug_check_skipped(eap));
 entry!("ex_breakadd",entry_ex_breakadd,(eap:*mut ExCommand)->(),reovim_debug_add(eap));
 entry!("ex_debuggreedy",entry_ex_debuggreedy,(eap:*mut ExCommand)->(),reovim_debug_greedy(eap));
@@ -445,7 +452,7 @@ entry!("ex_breakdel",entry_ex_breakdel,(eap:*mut ExCommand)->(),reovim_debug_del
 entry!("ex_breaklist",entry_ex_breaklist,(_eap:*mut ExCommand)->(),reovim_debug_list());
 entry!("dbg_find_breakpoint",entry_dbg_find_breakpoint,(file:bool,fname:*mut u8,after:i32)->i32,
     reovim_debug_find_breakpoint(file,fname,after));
-entry!("has_profiling",entry_has_profiling,(file:bool,fname:*mut u8,fp:*mut bool)->bool,
+entry!(internal "has_profiling",entry_has_profiling,(file:bool,fname:*mut u8,fp:*mut bool)->bool,
     reovim_debug_has_profiling(file,fname,fp));
-entry!("dbg_breakpoint",entry_dbg_breakpoint,(name:*mut u8,lnum:i32)->(),
+entry!(internal "dbg_breakpoint",entry_dbg_breakpoint,(name:*mut u8,lnum:i32)->(),
     reovim_debug_breakpoint(name,lnum));

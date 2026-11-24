@@ -18,7 +18,6 @@ macro_rules! system {
   unsafe fn $name($($arg:$ty),*)->$ret{$body}
   /// # Safety
   /// Native storage, platform services and ownership obey pinned system contracts.
-  #[unsafe(no_mangle)]
   pub unsafe extern "C" fn $symbol(_host:*const SystemHost,$($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }

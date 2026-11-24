@@ -2692,7 +2692,6 @@ macro_rules! parser_export {
         /// # Safety
         /// C-owned storage and arguments obey the original function's contract.
         #[allow(clippy::too_many_arguments)]
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $export(host: *const EvaluatorHost, $($arg:$ty),*) -> $ret {
             // SAFETY: tables are immutable; callbacks retain no Rust references to mutable C state.
             unsafe {

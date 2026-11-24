@@ -16,7 +16,6 @@ macro_rules! cursor{
   unsafe fn $name($h:&CursorHost,$($arg:$ty),*)->$ret{$body}
   /// # Safety
   /// Native window layouts, values and mutable cursor state obey builtin contracts.
-  #[unsafe(no_mangle)]
   pub unsafe extern "C" fn $symbol(host:*const CursorHost,$($arg:$ty),*)->$ret{unsafe{$name(&*host,$($arg),*)}}
  };
 }

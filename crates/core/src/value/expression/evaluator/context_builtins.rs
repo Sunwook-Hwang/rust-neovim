@@ -24,7 +24,6 @@ macro_rules! context_builtin{
   unsafe fn $name($($arg:$ty),*)->$ret{$body}
   /// # Safety
   /// Native context storage, API objects and arena allocations satisfy the builtin contracts.
-  #[unsafe(no_mangle)]
   pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }

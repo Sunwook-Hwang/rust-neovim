@@ -1,4 +1,5 @@
 //! Syntax builtin dispatch and result traversal use native syntax lookup primitives.
+#![allow(non_snake_case)]
 #[allow(unused_imports)]
 use self::syntax_builtins_funcs_retired::*;
 use super::*;
@@ -16,7 +17,6 @@ macro_rules! syntax_builtin{
   unsafe fn $name($($arg:$ty),*)->$ret{$body}
   /// # Safety
   /// Native syntax state, option offsets and builtin values remain live across callbacks.
-  #[unsafe(no_mangle)]
   pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }

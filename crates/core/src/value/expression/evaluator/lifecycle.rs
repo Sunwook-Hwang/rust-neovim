@@ -115,7 +115,6 @@ macro_rules! lifecycle {
   unsafe fn $name($($arg:$ty),*)->$ret{$body}
   /// # Safety
   /// Native evaluator arguments and build-specific cleanup services are valid.
-  #[unsafe(no_mangle)]
   pub unsafe extern "C" fn $symbol(_host:*const c_void,$($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }

@@ -25,7 +25,6 @@ macro_rules! provider {
   unsafe fn $name($($arg:$ty),*)->$ret{$body}
   /// # Safety
   /// Host fields, caller scope and values obey native provider main-thread contracts.
-  #[unsafe(no_mangle)]
   pub unsafe extern "C" fn $symbol(_host:*const ProviderHost,$($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }

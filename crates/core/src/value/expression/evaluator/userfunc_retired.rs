@@ -1,7 +1,7 @@
 //! Retired `eval/userfunc.c` (REOVIM_RUST_CORE): its C entry points, file-scope
 //! function tables/stacks, `reovim_user_host`, `reovim_user_function_host`, and
 //! static callbacks now live here.
-#![allow(non_upper_case_globals, non_snake_case)]
+#![allow(non_upper_case_globals, non_snake_case, dead_code)]
 use super::*;
 use crate::hashtab::HashHost;
 use crate::startup::globals_retired;
@@ -525,6 +525,14 @@ macro_rules! uf_entry {
             unsafe { super::$target(&raw const reovim_user_function_host $(, $arg)*) }
         }
     };
+    (internal $c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Internal Rust entry point of the retired `eval/userfunc.c`.
+        #[allow(clippy::too_many_arguments)]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            unsafe { super::$target(&raw const reovim_user_function_host $(, $arg)*) }
+        }
+    };
 }
 
 macro_rules! ev_entry {
@@ -537,74 +545,82 @@ macro_rules! ev_entry {
             unsafe { $target(&raw const super::super::vars::retired::reovim_evaluator_host $(, $arg)*) }
         }
     };
+    (internal $c:literal, $name:ident, $target:path, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Internal Rust entry point of the retired `eval/userfunc.c`.
+        #[allow(clippy::too_many_arguments)]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            unsafe { $target(&raw const super::super::vars::retired::reovim_evaluator_host $(, $arg)*) }
+        }
+    };
 }
 
-uf_entry!("func_init", entry_func_init, reovim_user_func_init, () -> ());
-uf_entry!("func_tbl_get", entry_func_tbl_get, reovim_user_func_tbl_get, () -> *mut HashTable);
-uf_entry!("get_lambda_tv", entry_get_lambda_tv, reovim_user_get_lambda_tv, (cursor:*mut *mut u8, result:*mut Value, context:*mut EvalArg) -> i32);
-ev_entry!("deref_func_name", entry_deref_func_name, super::super::parser::reovim_deref_func_name, (name: *const u8, length: *mut i32, partial: *mut *mut Partial, no_autoload: bool, found: *mut bool) -> *mut u8);
-uf_entry!("emsg_funcname", entry_emsg_funcname, reovim_user_emsg_funcname, (message:*const u8, key:*const u8) -> ());
-ev_entry!("get_func_tv", entry_get_func_tv, super::super::parser::reovim_get_func_tv, (name: *const u8, length: i32, ret: *mut Value, arg: *mut *mut u8, context: *mut EvalArg, call: *mut FuncExec) -> i32);
-ev_entry!("get_func_arity", entry_get_func_arity, super::super::parser::reovim_get_func_arity, (name: *const u8, required: *mut i32, optional: *mut i32, varargs: *mut bool) -> i32);
-uf_entry!("find_func", entry_find_func, reovim_user_find_func, (key:*const u8) -> *mut Function);
-uf_entry!("create_funccal", entry_create_funccal, reovim_user_create_funccal, (fp:*mut Function, result:*mut Value) -> *mut Call);
-uf_entry!("remove_funccal", entry_remove_funccal, reovim_user_remove_funccal, () -> ());
-uf_entry!("call_user_func", entry_call_user_func, reovim_user_call_user_func, (fp:*mut Function, count:i32, args:*mut Value, result:*mut Value, firstline:i32, lastline:i32, selfdict:*mut Dict) -> ());
-uf_entry!("save_funccal", entry_save_funccal, reovim_user_save_funccal, (entry:*mut SavedCall) -> ());
-uf_entry!("restore_funccal", entry_restore_funccal, reovim_user_restore_funccal, () -> ());
-uf_entry!("get_current_funccal", entry_get_current_funccal, reovim_user_get_current_funccal, () -> *mut Call);
-uf_entry!("set_current_funccal", entry_set_current_funccal, reovim_user_set_current_funccal, (fc:*mut Call) -> ());
-uf_entry!("free_all_functions", entry_free_all_functions, reovim_user_free_all_functions, () -> ());
-ev_entry!("func_call", entry_func_call, super::super::parser::reovim_func_call, (name: *mut u8, args: *const Value, partial: *mut Partial, dict: *mut Dict, ret: *mut Value) -> i32);
-uf_entry!("callback_call_retnr", entry_callback_call_retnr, reovim_user_callback_call_retnr, (callback:*mut Callback, count:i32, args:*mut Value) -> i64);
-uf_entry!("call_func", entry_call_func, reovim_user_call_func, (key:*const u8, length:i32, result:*mut Value, input_count:i32, input:*mut Value, execution:*mut FuncExec) -> i32);
-uf_entry!("call_simple_luafunc", entry_call_simple_luafunc, reovim_user_call_simple_luafunc, (key:*const u8, length:usize, result:*mut Value) -> i32);
-uf_entry!("call_simple_func", entry_call_simple_func, reovim_user_call_simple_func, (key:*const u8, length:usize, result:*mut Value) -> i32);
-uf_entry!("printable_func_name", entry_printable_func_name, reovim_user_printable_func_name, (fp:*mut Function) -> *mut u8);
-uf_entry!("trans_function_name", entry_trans_function_name, reovim_user_trans_function_name, (cursor:*mut *mut u8, skip:bool, flags:i32, dict:*mut FunctionDict, partial:*mut *mut Partial) -> *mut u8);
-uf_entry!("get_scriptlocal_funcname", entry_get_scriptlocal_funcname, reovim_user_get_scriptlocal_funcname, (key:*mut u8) -> *mut u8);
-uf_entry!("save_function_name", entry_save_function_name, reovim_user_save_function_name, (cursor:*mut *mut u8, skip:bool, flags:i32, dict:*mut FunctionDict) -> *mut u8);
+uf_entry!(internal "func_init", entry_func_init, reovim_user_func_init, () -> ());
+uf_entry!(internal "func_tbl_get", entry_func_tbl_get, reovim_user_func_tbl_get, () -> *mut HashTable);
+uf_entry!(internal "get_lambda_tv", entry_get_lambda_tv, reovim_user_get_lambda_tv, (cursor:*mut *mut u8, result:*mut Value, context:*mut EvalArg) -> i32);
+ev_entry!(internal "deref_func_name", entry_deref_func_name, super::super::parser::reovim_deref_func_name, (name: *const u8, length: *mut i32, partial: *mut *mut Partial, no_autoload: bool, found: *mut bool) -> *mut u8);
+uf_entry!(internal "emsg_funcname", entry_emsg_funcname, reovim_user_emsg_funcname, (message:*const u8, key:*const u8) -> ());
+ev_entry!(internal "get_func_tv", entry_get_func_tv, super::super::parser::reovim_get_func_tv, (name: *const u8, length: i32, ret: *mut Value, arg: *mut *mut u8, context: *mut EvalArg, call: *mut FuncExec) -> i32);
+ev_entry!(internal "get_func_arity", entry_get_func_arity, super::super::parser::reovim_get_func_arity, (name: *const u8, required: *mut i32, optional: *mut i32, varargs: *mut bool) -> i32);
+uf_entry!(internal "find_func", entry_find_func, reovim_user_find_func, (key:*const u8) -> *mut Function);
+uf_entry!(internal "create_funccal", entry_create_funccal, reovim_user_create_funccal, (fp:*mut Function, result:*mut Value) -> *mut Call);
+uf_entry!(internal "remove_funccal", entry_remove_funccal, reovim_user_remove_funccal, () -> ());
+uf_entry!(internal "call_user_func", entry_call_user_func, reovim_user_call_user_func, (fp:*mut Function, count:i32, args:*mut Value, result:*mut Value, firstline:i32, lastline:i32, selfdict:*mut Dict) -> ());
+uf_entry!(internal "save_funccal", entry_save_funccal, reovim_user_save_funccal, (entry:*mut SavedCall) -> ());
+uf_entry!(internal "restore_funccal", entry_restore_funccal, reovim_user_restore_funccal, () -> ());
+uf_entry!(internal "get_current_funccal", entry_get_current_funccal, reovim_user_get_current_funccal, () -> *mut Call);
+uf_entry!(internal "set_current_funccal", entry_set_current_funccal, reovim_user_set_current_funccal, (fc:*mut Call) -> ());
+uf_entry!(internal "free_all_functions", entry_free_all_functions, reovim_user_free_all_functions, () -> ());
+ev_entry!(internal "func_call", entry_func_call, super::super::parser::reovim_func_call, (name: *mut u8, args: *const Value, partial: *mut Partial, dict: *mut Dict, ret: *mut Value) -> i32);
+uf_entry!(internal "callback_call_retnr", entry_callback_call_retnr, reovim_user_callback_call_retnr, (callback:*mut Callback, count:i32, args:*mut Value) -> i64);
+uf_entry!(internal "call_func", entry_call_func, reovim_user_call_func, (key:*const u8, length:i32, result:*mut Value, input_count:i32, input:*mut Value, execution:*mut FuncExec) -> i32);
+uf_entry!(internal "call_simple_luafunc", entry_call_simple_luafunc, reovim_user_call_simple_luafunc, (key:*const u8, length:usize, result:*mut Value) -> i32);
+uf_entry!(internal "call_simple_func", entry_call_simple_func, reovim_user_call_simple_func, (key:*const u8, length:usize, result:*mut Value) -> i32);
+uf_entry!(internal "printable_func_name", entry_printable_func_name, reovim_user_printable_func_name, (fp:*mut Function) -> *mut u8);
+uf_entry!(internal "trans_function_name", entry_trans_function_name, reovim_user_trans_function_name, (cursor:*mut *mut u8, skip:bool, flags:i32, dict:*mut FunctionDict, partial:*mut *mut Partial) -> *mut u8);
+uf_entry!(internal "get_scriptlocal_funcname", entry_get_scriptlocal_funcname, reovim_user_get_scriptlocal_funcname, (key:*mut u8) -> *mut u8);
+uf_entry!(internal "save_function_name", entry_save_function_name, reovim_user_save_function_name, (cursor:*mut *mut u8, skip:bool, flags:i32, dict:*mut FunctionDict) -> *mut u8);
 uf_entry!("ex_function", entry_ex_function, reovim_user_ex_function, (command:*mut ExCommand) -> ());
-ev_entry!("eval_fname_script", entry_eval_fname_script, super::super::parser::reovim_eval_fname_script, (name: *const u8) -> i32);
-uf_entry!("translated_function_exists", entry_translated_function_exists, reovim_user_translated_function_exists, (key:*const u8) -> bool);
-uf_entry!("function_exists", entry_function_exists, reovim_user_function_exists, (key:*const u8, no_deref:bool) -> bool);
-uf_entry!("get_user_func_name", entry_get_user_func_name, reovim_user_get_user_func_name, (context:*mut core::ffi::c_void, index:i32) -> *mut u8);
+ev_entry!(internal "eval_fname_script", entry_eval_fname_script, super::super::parser::reovim_eval_fname_script, (name: *const u8) -> i32);
+uf_entry!(internal "translated_function_exists", entry_translated_function_exists, reovim_user_translated_function_exists, (key:*const u8) -> bool);
+uf_entry!(internal "function_exists", entry_function_exists, reovim_user_function_exists, (key:*const u8, no_deref:bool) -> bool);
+uf_entry!(internal "get_user_func_name", entry_get_user_func_name, reovim_user_get_user_func_name, (context:*mut core::ffi::c_void, index:i32) -> *mut u8);
 uf_entry!("ex_delfunction", entry_ex_delfunction, reovim_user_ex_delfunction, (command:*mut ExCommand) -> ());
-uf_entry!("func_unref", entry_func_unref, reovim_user_func_unref, (key:*mut u8) -> ());
-uf_entry!("func_ptr_unref", entry_func_ptr_unref, reovim_user_func_ptr_unref, (fp:*mut Function) -> ());
+uf_entry!(internal "func_unref", entry_func_unref, reovim_user_func_unref, (key:*mut u8) -> ());
+uf_entry!(internal "func_ptr_unref", entry_func_ptr_unref, reovim_user_func_ptr_unref, (fp:*mut Function) -> ());
 uf_entry!("func_ref", entry_func_ref, reovim_user_func_ref, (key:*mut u8) -> ());
-uf_entry!("func_ptr_ref", entry_func_ptr_ref, reovim_user_func_ptr_ref, (fp:*mut Function) -> ());
+uf_entry!(internal "func_ptr_ref", entry_func_ptr_ref, reovim_user_func_ptr_ref, (fp:*mut Function) -> ());
 uf_entry!("ex_return", entry_ex_return, reovim_user_ex_return, (command:*mut ExCommand) -> ());
-uf_entry!("can_add_defer", entry_can_add_defer, reovim_user_can_add_defer, () -> bool);
-uf_entry!("add_defer", entry_add_defer, reovim_user_add_defer, (key:*mut u8, count:i32, args:*mut Value) -> ());
-uf_entry!("invoke_all_defer", entry_invoke_all_defer, reovim_user_invoke_all_defer, () -> ());
+uf_entry!(internal "can_add_defer", entry_can_add_defer, reovim_user_can_add_defer, () -> bool);
+uf_entry!(internal "add_defer", entry_add_defer, reovim_user_add_defer, (key:*mut u8, count:i32, args:*mut Value) -> ());
+uf_entry!(internal "invoke_all_defer", entry_invoke_all_defer, reovim_user_invoke_all_defer, () -> ());
 uf_entry!("ex_call", entry_ex_call, reovim_user_ex_call, (command:*mut ExCommand) -> ());
-uf_entry!("do_return", entry_do_return, reovim_user_do_return, (command:*mut core::ffi::c_void, reanimate:bool, is_cmd:bool, value:*mut core::ffi::c_void) -> bool);
-uf_entry!("get_return_cmd", entry_get_return_cmd, reovim_user_get_return_cmd, (value:*mut core::ffi::c_void) -> *mut u8);
-uf_entry!("get_func_line", entry_get_func_line, reovim_user_get_func_line, (c:i32, cookie:*mut core::ffi::c_void, indent:i32, do_concat:bool) -> *mut u8);
-uf_entry!("func_has_ended", entry_func_has_ended, reovim_user_func_has_ended, (cookie:*mut core::ffi::c_void) -> i32);
-uf_entry!("func_has_abort", entry_func_has_abort, reovim_user_func_has_abort, (cookie:*mut core::ffi::c_void) -> i32);
-uf_entry!("make_partial", entry_make_partial, reovim_user_make_partial, (selfdict:*mut Dict, result:*mut Value) -> ());
+uf_entry!(internal "do_return", entry_do_return, reovim_user_do_return, (command:*mut core::ffi::c_void, reanimate:bool, is_cmd:bool, value:*mut core::ffi::c_void) -> bool);
+uf_entry!(internal "get_return_cmd", entry_get_return_cmd, reovim_user_get_return_cmd, (value:*mut core::ffi::c_void) -> *mut u8);
+uf_entry!(internal "get_func_line", entry_get_func_line, reovim_user_get_func_line, (c:i32, cookie:*mut core::ffi::c_void, indent:i32, do_concat:bool) -> *mut u8);
+uf_entry!(internal "func_has_ended", entry_func_has_ended, reovim_user_func_has_ended, (cookie:*mut core::ffi::c_void) -> i32);
+uf_entry!(internal "func_has_abort", entry_func_has_abort, reovim_user_func_has_abort, (cookie:*mut core::ffi::c_void) -> i32);
+uf_entry!(internal "make_partial", entry_make_partial, reovim_user_make_partial, (selfdict:*mut Dict, result:*mut Value) -> ());
 uf_entry!("func_name", entry_func_name, reovim_user_func_name, (cookie:*mut core::ffi::c_void) -> *mut u8);
 uf_entry!("func_breakpoint", entry_func_breakpoint, reovim_user_func_breakpoint, (cookie:*mut core::ffi::c_void) -> *mut i32);
-uf_entry!("func_dbg_tick", entry_func_dbg_tick, reovim_user_func_dbg_tick, (cookie:*mut core::ffi::c_void) -> *mut i32);
+uf_entry!(internal "func_dbg_tick", entry_func_dbg_tick, reovim_user_func_dbg_tick, (cookie:*mut core::ffi::c_void) -> *mut i32);
 uf_entry!("func_level", entry_func_level, reovim_user_func_level, (cookie:*mut core::ffi::c_void) -> i32);
-uf_entry!("current_func_returned", entry_current_func_returned, reovim_user_current_func_returned, () -> i32);
-uf_entry!("free_unref_funccal", entry_free_unref_funccal, reovim_user_free_unref_funccal, (id:i32, testing:i32) -> bool);
-uf_entry!("get_funccal", entry_get_funccal, reovim_user_get_funccal, () -> *mut Call);
-uf_entry!("get_funccal_local_dict", entry_get_funccal_local_dict, reovim_user_get_funccal_local_dict, () -> *mut Dict);
-uf_entry!("get_funccal_local_ht", entry_get_funccal_local_ht, reovim_user_get_funccal_local_ht, () -> *mut HashTable);
-uf_entry!("get_funccal_local_var", entry_get_funccal_local_var, reovim_user_get_funccal_local_var, () -> *mut DictItem);
-uf_entry!("get_funccal_args_dict", entry_get_funccal_args_dict, reovim_user_get_funccal_args_dict, () -> *mut Dict);
-uf_entry!("get_funccal_args_ht", entry_get_funccal_args_ht, reovim_user_get_funccal_args_ht, () -> *mut HashTable);
-uf_entry!("get_funccal_args_var", entry_get_funccal_args_var, reovim_user_get_funccal_args_var, () -> *mut DictItem);
-uf_entry!("list_func_vars", entry_list_func_vars, reovim_user_list_func_vars, (first:*mut i32) -> ());
-uf_entry!("get_current_funccal_dict", entry_get_current_funccal_dict, reovim_user_get_current_funccal_dict, (table:*mut HashTable) -> *mut Dict);
-uf_entry!("find_hi_in_scoped_ht", entry_find_hi_in_scoped_ht, reovim_user_find_hi_in_scoped_ht, (key:*const u8, out:*mut *mut HashTable) -> *mut HashItem);
-uf_entry!("find_var_in_scoped_ht", entry_find_var_in_scoped_ht, reovim_user_find_var_in_scoped_ht, (key:*const u8, length:usize, no_autoload:i32) -> *mut DictItem);
-uf_entry!("set_ref_in_previous_funccal", entry_set_ref_in_previous_funccal, reovim_user_set_ref_in_previous_funccal, (id:i32) -> bool);
-uf_entry!("set_ref_in_call_stack", entry_set_ref_in_call_stack, reovim_user_set_ref_in_call_stack, (id:i32) -> bool);
-uf_entry!("set_ref_in_functions", entry_set_ref_in_functions, reovim_user_set_ref_in_functions, (id:i32) -> bool);
-uf_entry!("set_ref_in_func_args", entry_set_ref_in_func_args, reovim_user_set_ref_in_func_args, (id:i32) -> bool);
-uf_entry!("set_ref_in_func", entry_set_ref_in_func, reovim_user_set_ref_in_func, (key:*mut u8, fp:*mut Function, id:i32) -> bool);
-uf_entry!("register_luafunc", entry_register_luafunc, reovim_user_register_luafunc, (lua:i32) -> *mut u8);
+uf_entry!(internal "current_func_returned", entry_current_func_returned, reovim_user_current_func_returned, () -> i32);
+uf_entry!(internal "free_unref_funccal", entry_free_unref_funccal, reovim_user_free_unref_funccal, (id:i32, testing:i32) -> bool);
+uf_entry!(internal "get_funccal", entry_get_funccal, reovim_user_get_funccal, () -> *mut Call);
+uf_entry!(internal "get_funccal_local_dict", entry_get_funccal_local_dict, reovim_user_get_funccal_local_dict, () -> *mut Dict);
+uf_entry!(internal "get_funccal_local_ht", entry_get_funccal_local_ht, reovim_user_get_funccal_local_ht, () -> *mut HashTable);
+uf_entry!(internal "get_funccal_local_var", entry_get_funccal_local_var, reovim_user_get_funccal_local_var, () -> *mut DictItem);
+uf_entry!(internal "get_funccal_args_dict", entry_get_funccal_args_dict, reovim_user_get_funccal_args_dict, () -> *mut Dict);
+uf_entry!(internal "get_funccal_args_ht", entry_get_funccal_args_ht, reovim_user_get_funccal_args_ht, () -> *mut HashTable);
+uf_entry!(internal "get_funccal_args_var", entry_get_funccal_args_var, reovim_user_get_funccal_args_var, () -> *mut DictItem);
+uf_entry!(internal "list_func_vars", entry_list_func_vars, reovim_user_list_func_vars, (first:*mut i32) -> ());
+uf_entry!(internal "get_current_funccal_dict", entry_get_current_funccal_dict, reovim_user_get_current_funccal_dict, (table:*mut HashTable) -> *mut Dict);
+uf_entry!(internal "find_hi_in_scoped_ht", entry_find_hi_in_scoped_ht, reovim_user_find_hi_in_scoped_ht, (key:*const u8, out:*mut *mut HashTable) -> *mut HashItem);
+uf_entry!(internal "find_var_in_scoped_ht", entry_find_var_in_scoped_ht, reovim_user_find_var_in_scoped_ht, (key:*const u8, length:usize, no_autoload:i32) -> *mut DictItem);
+uf_entry!(internal "set_ref_in_previous_funccal", entry_set_ref_in_previous_funccal, reovim_user_set_ref_in_previous_funccal, (id:i32) -> bool);
+uf_entry!(internal "set_ref_in_call_stack", entry_set_ref_in_call_stack, reovim_user_set_ref_in_call_stack, (id:i32) -> bool);
+uf_entry!(internal "set_ref_in_functions", entry_set_ref_in_functions, reovim_user_set_ref_in_functions, (id:i32) -> bool);
+uf_entry!(internal "set_ref_in_func_args", entry_set_ref_in_func_args, reovim_user_set_ref_in_func_args, (id:i32) -> bool);
+uf_entry!(internal "set_ref_in_func", entry_set_ref_in_func, reovim_user_set_ref_in_func, (key:*mut u8, fp:*mut Function, id:i32) -> bool);
+uf_entry!(internal "register_luafunc", entry_register_luafunc, reovim_user_register_luafunc, (lua:i32) -> *mut u8);

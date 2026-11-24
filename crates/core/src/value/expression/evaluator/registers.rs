@@ -15,7 +15,6 @@ macro_rules! register{
   unsafe fn $name($($arg:$ty),*)->$ret{$body}
   /// # Safety
   /// Native register services and values obey builtin and allocation ownership contracts.
-  #[unsafe(no_mangle)]
   pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }

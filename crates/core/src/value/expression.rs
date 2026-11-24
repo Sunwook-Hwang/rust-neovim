@@ -51,7 +51,6 @@ macro_rules! expression {
         unsafe fn $name($host: &ExpressionFrame<'_>, $($arg: $ty),*) -> $ret $body
         /// # Safety
         /// host is immutable, non-NULL, and all arguments satisfy the existing C contract.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $export($host: *const ExpressionHost, $($arg: $ty),*) -> $ret {
             // SAFETY: host services are separate from mutable argument/container storage.
             unsafe {

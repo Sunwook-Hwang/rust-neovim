@@ -10,7 +10,6 @@ macro_rules! message {
   unsafe fn $name($($arg:$ty),*)->$ret{$body}
   /// # Safety
   /// Main-thread command storage and message services obey pinned evaluator contracts.
-  #[unsafe(no_mangle)]
   pub unsafe extern "C" fn $symbol(_host:*const MessageHost,$($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }

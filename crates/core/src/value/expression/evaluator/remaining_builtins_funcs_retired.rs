@@ -1,7 +1,7 @@
 //! Retired `eval/funcs.c` (REOVIM_RUST_CORE): `reovim_remaining_builtin_host`,
 //! `get_function_name()` and the expansion/tag/menu builtin table
 //! wrappers.
-#![allow(non_upper_case_globals)]
+#![allow(non_upper_case_globals, dead_code)]
 use super::*;
 
 use crate::value::expression::evaluator::funcs_retired::native::*;

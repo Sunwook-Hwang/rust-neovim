@@ -52,7 +52,7 @@ macro_rules! variable{($name:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$b
 macro_rules! variable_abi{($name:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Native variable indices, pointers and host layouts are valid for the pinned evaluator.
- #[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const VarRuntimeHost)->$ret{unsafe{let $h=&*host;$body}}
+pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const VarRuntimeHost)->$ret{unsafe{let $h=&*host;$body}}
 };}
 unsafe fn set_var_const(
     h: &VarRuntimeHost,

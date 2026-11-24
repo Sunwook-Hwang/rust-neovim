@@ -85,7 +85,6 @@ macro_rules! evaluation {
         /// # Safety
         /// Borrowed tables and arguments satisfy the original C function contract.
         #[allow(non_snake_case)]
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $export($host: *const EvaluatorHost, $($arg: $ty),*) -> $ret {
             // SAFETY: tables are immutable and disjoint from all mutable argument values.
             unsafe {

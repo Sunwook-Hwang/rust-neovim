@@ -17,7 +17,6 @@ macro_rules! text_builtin {
         }
         /// # Safety
         /// Values and host allocations follow the native builtin ownership contract.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $symbol(args: *mut Value, ret: *mut Value) {
             unsafe { $name(args, ret) }
         }

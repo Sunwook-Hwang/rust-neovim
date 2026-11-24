@@ -28,7 +28,6 @@ pub unsafe extern "C" fn reovim_capture_lines(cookie: *mut c_void) {
 
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn execute_common(args: *mut Value, ret: *mut Value, arg_off: i32) {
     unsafe { super::reovim_execute_common(args, ret, arg_off) }
 }

@@ -1,7 +1,7 @@
 //! Retired `charset.c`: under REOVIM_RUST_CORE the C file no longer compiles.
 //! Its C entry points, static tables (`g_chartab`, `chartab_initialized`, `transchar_charbuf`),
 //! and `reovim_text_host` live here.
-#![allow(non_upper_case_globals)]
+#![allow(non_upper_case_globals, dead_code)]
 use super::*;
 
 #[inline]
@@ -248,7 +248,6 @@ const HOST: *const TextHost = &raw const reovim_text_host;
 
 /// # Safety
 /// Returns a pointer to the global 256-byte character table owned by `charset.c`.
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_chartab() -> *const u8 {
     (&raw const G_CHARTAB).cast()
 }
@@ -263,30 +262,38 @@ macro_rules! entry {
             unsafe { $body }
         }
     };
+    (internal $c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
+        /// # Safety
+        /// Internal Rust entry point of the retired `charset.c`.
+        #[allow(unused_unsafe)]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            unsafe { $body }
+        }
+    };
 }
 
-entry!("init_chartab", entry_init_chartab, () -> i32,
+entry!(internal "init_chartab", entry_init_chartab, () -> i32,
     reovim_buf_init_chartab(HOST, (*curbuf()).cast(), true));
-entry!("buf_init_chartab", entry_buf_init_chartab, (buf: *mut c_void, global: bool) -> i32,
+entry!(internal "buf_init_chartab", entry_buf_init_chartab, (buf: *mut c_void, global: bool) -> i32,
     reovim_buf_init_chartab(HOST, buf, global));
-entry!("check_isopt", entry_check_isopt, (var: *mut u8) -> i32,
+entry!(internal "check_isopt", entry_check_isopt, (var: *mut u8) -> i32,
     reovim_parse_isopt(HOST, var, ptr::null_mut(), true));
-entry!("trans_characters", entry_trans_characters, (buf: *mut u8, bufsize: i32) -> (),
+entry!(internal "trans_characters", entry_trans_characters, (buf: *mut u8, bufsize: i32) -> (),
     reovim_trans_characters(HOST, buf, bufsize));
-entry!("transstr_len", entry_transstr_len, (s: *const u8, untab: bool) -> usize,
+entry!(internal "transstr_len", entry_transstr_len, (s: *const u8, untab: bool) -> usize,
     reovim_transstr_len(HOST, s, untab));
-entry!("transstr_buf", entry_transstr_buf,
+entry!(internal "transstr_buf", entry_transstr_buf,
     (s: *const u8, slen: isize, buf: *mut u8, buflen: usize, untab: bool) -> usize,
     reovim_transstr_buf(HOST, s, slen, buf, buflen, untab));
-entry!("transstr", entry_transstr, (s: *const u8, untab: bool) -> *mut u8,
+entry!(internal "transstr", entry_transstr, (s: *const u8, untab: bool) -> *mut u8,
     reovim_transstr(HOST, s, untab));
-entry!("kv_transstr", entry_kv_transstr,
+entry!(internal "kv_transstr", entry_kv_transstr,
     (builder: *mut StringBuilder, s: *const u8, untab: bool) -> usize,
     reovim_kv_transstr(HOST, builder, s, untab));
-entry!("str_foldcase", entry_str_foldcase,
+entry!(internal "str_foldcase", entry_str_foldcase,
     (s: *mut u8, orglen: i32, buf: *mut u8, buflen: i32) -> *mut u8,
     reovim_str_foldcase(HOST, s, orglen, buf, buflen));
-entry!("transchar", entry_transchar, (c: i32) -> *mut u8, {
+entry!(internal "transchar", entry_transchar, (c: i32) -> *mut u8, {
     let decoded = if c < 0 { (c.wrapping_neg() >> 8) & 0xff } else { c };
     crate::text::reovim_text_translate(
         c,
@@ -308,9 +315,9 @@ entry!("transchar_buf", entry_transchar_buf, (buf: *const c_void, c: i32) -> *mu
         ((*dy_flags()) & K_OPT_DY_FLAG_UHEX) != 0,
     )
 });
-entry!("transchar_byte", entry_transchar_byte, (c: i32) -> *mut u8,
+entry!(internal "transchar_byte", entry_transchar_byte, (c: i32) -> *mut u8,
     reovim_transchar_byte_buf(HOST, (*curbuf()).cast(), c));
-entry!("transchar_byte_buf", entry_transchar_byte_buf, (buf: *const c_void, c: i32) -> *mut u8,
+entry!(internal "transchar_byte_buf", entry_transchar_byte_buf, (buf: *const c_void, c: i32) -> *mut u8,
     reovim_transchar_byte_buf(HOST, buf, c));
 entry!("transchar_nonprint", entry_transchar_nonprint,
 (buf: *const c_void, charbuf: *mut u8, c: i32) -> (),
@@ -324,13 +331,13 @@ entry!("transchar_hex", entry_transchar_hex, (buf: *mut u8, c: i32) -> usize,
     crate::text::reovim_text_hexchar(buf, c));
 entry!("rl_mirror_ascii", entry_rl_mirror_ascii, (s: *mut u8, end: *mut u8) -> (),
     crate::text::reovim_text_reverse(s, end));
-entry!("byte2cells", entry_byte2cells, (b: i32) -> i32,
+entry!(internal "byte2cells", entry_byte2cells, (b: i32) -> i32,
     crate::text::reovim_text_byte_cells(b, (&raw const G_CHARTAB).cast()));
 entry!("char2cells", entry_char2cells, (c: i32) -> i32,
     reovim_char2cells(HOST, c));
 entry!("ptr2cells", entry_ptr2cells, (p: *const u8) -> i32,
     reovim_ptr2cells(HOST, p));
-entry!("vim_strsize", entry_vim_strsize, (s: *const u8) -> i32, {
+entry!(internal "vim_strsize", entry_vim_strsize, (s: *const u8) -> i32, {
     let options = crate::value::mbyte::retired::reovim_width_options();
     crate::text::reovim_text_screen_size(
         s,
@@ -354,7 +361,7 @@ entry!("vim_strnsize", entry_vim_strnsize, (s: *const u8, len: i32) -> i32, {
 });
 entry!("vim_isIDc", entry_vim_is_idc, (c: i32) -> bool,
     crate::text::reovim_text_chartab(c, (&raw const G_CHARTAB).cast(), CT_ID_CHAR, false));
-entry!("vim_iswordc", entry_vim_iswordc, (c: i32) -> bool,
+entry!(internal "vim_iswordc", entry_vim_iswordc, (c: i32) -> bool,
 crate::unicode::reovim_isword(
     c,
     (*curbuf()).add(BUF_B_CHARTAB).cast(),
@@ -366,21 +373,21 @@ entry!("vim_iswordc_tab", entry_vim_iswordc_tab, (c: i32, chartab: *const u64) -
     }
     crate::unicode::reovim_isword(c, chartab, crate::value::mbyte::retired::reovim_unicode_property)
 });
-entry!("vim_iswordc_buf", entry_vim_iswordc_buf, (c: i32, buf: *mut c_void) -> bool,
+entry!(internal "vim_iswordc_buf", entry_vim_iswordc_buf, (c: i32, buf: *mut c_void) -> bool,
 crate::unicode::reovim_isword(
     c,
     buf.cast::<u8>().add(BUF_B_CHARTAB).cast(),
     crate::value::mbyte::retired::reovim_unicode_property,
 ));
-entry!("vim_iswordp", entry_vim_iswordp, (p: *const u8) -> bool,
+entry!(internal "vim_iswordp", entry_vim_iswordp, (p: *const u8) -> bool,
     reovim_vim_iswordp_buf(HOST, p, (*curbuf()).cast()));
-entry!("vim_iswordp_buf", entry_vim_iswordp_buf, (p: *const u8, buf: *mut c_void) -> bool,
+entry!(internal "vim_iswordp_buf", entry_vim_iswordp_buf, (p: *const u8, buf: *mut c_void) -> bool,
     reovim_vim_iswordp_buf(HOST, p, buf));
 entry!("vim_isfilec", entry_vim_isfilec, (c: i32) -> bool,
     crate::text::reovim_text_chartab(c, (&raw const G_CHARTAB).cast(), CT_FNAME_CHAR, true));
 entry!("vim_is_fname_char", entry_vim_is_fname_char, (c: i32) -> bool,
     crate::text::reovim_text_fname(c, (&raw const G_CHARTAB).cast()));
-entry!("vim_isfilec_or_wc", entry_vim_isfilec_or_wc, (c: i32) -> bool,
+entry!(internal "vim_isfilec_or_wc", entry_vim_isfilec_or_wc, (c: i32) -> bool,
     reovim_vim_isfilec_or_wc(HOST, c));
 entry!("vim_isprintc", entry_vim_isprintc, (c: i32) -> bool, {
     if c < 0x100 {
@@ -388,24 +395,24 @@ entry!("vim_isprintc", entry_vim_isprintc, (c: i32) -> bool, {
     }
     crate::unicode::reovim_isprint(c, (&raw const G_CHARTAB).cast())
 });
-entry!("getwhitecols_curline", entry_getwhitecols_curline, () -> isize,
+entry!(internal "getwhitecols_curline", entry_getwhitecols_curline, () -> isize,
     crate::text::reovim_text_white_columns(get_cursor_line_ptr()));
-entry!("getwhitecols", entry_getwhitecols, (p: *const u8) -> isize,
+entry!(internal "getwhitecols", entry_getwhitecols, (p: *const u8) -> isize,
     crate::text::reovim_text_white_columns(p));
 entry!("skiptowhite_esc", entry_skiptowhite_esc, (p: *const u8) -> *mut u8,
     crate::text::reovim_text_skip_escaped(p));
-entry!("skip_to_newline", entry_skip_to_newline, (p: *const u8) -> *mut u8,
+entry!(internal "skip_to_newline", entry_skip_to_newline, (p: *const u8) -> *mut u8,
     crate::text::reovim_text_to_newline(p));
-entry!("try_getdigits", entry_try_getdigits, (pp: *mut *mut u8, nr: *mut i64) -> bool,
+entry!(internal "try_getdigits", entry_try_getdigits, (pp: *mut *mut u8, nr: *mut i64) -> bool,
     reovim_try_getdigits(HOST, pp, nr));
-entry!("getdigits", entry_getdigits, (pp: *mut *mut u8, strict: bool, def: i64) -> i64,
+entry!(internal "getdigits", entry_getdigits, (pp: *mut *mut u8, strict: bool, def: i64) -> i64,
     reovim_getdigits(HOST, pp, strict, def));
-entry!("getdigits_int", entry_getdigits_int, (pp: *mut *mut u8, strict: bool, def: i32) -> i32,
+entry!(internal "getdigits_int", entry_getdigits_int, (pp: *mut *mut u8, strict: bool, def: i32) -> i32,
     reovim_getdigits_int(HOST, pp, strict, def));
-entry!("getdigits_long", entry_getdigits_long,
+entry!(internal "getdigits_long", entry_getdigits_long,
     (pp: *mut *mut u8, strict: bool, def: core::ffi::c_long) -> core::ffi::c_long,
     reovim_getdigits_long(HOST, pp, strict, def));
-entry!("getdigits_int32", entry_getdigits_int32, (pp: *mut *mut u8, strict: bool, def: i32) -> i32,
+entry!(internal "getdigits_int32", entry_getdigits_int32, (pp: *mut *mut u8, strict: bool, def: i32) -> i32,
     reovim_getdigits_int32(HOST, pp, strict, def));
 entry!("vim_isblankline", entry_vim_isblankline, (lbuf: *mut u8) -> bool,
     crate::text::reovim_text_blank(lbuf));

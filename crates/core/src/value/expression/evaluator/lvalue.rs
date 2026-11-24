@@ -9,7 +9,6 @@ macro_rules! lvalue {
         unsafe fn $name($($arg:$ty),*)->$ret {$body}
         /// # Safety
         /// Native arguments and host services satisfy the pinned lvalue contract.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $symbol(_host:*const LValueHost,$($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
     };
 }

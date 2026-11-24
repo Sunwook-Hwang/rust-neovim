@@ -18,7 +18,6 @@ macro_rules! iteration {
   unsafe fn $name($($arg:$ty),*)->$ret{$body}
   /// # Safety
   /// Host services and arguments obey the pinned native loop contract.
-  #[unsafe(no_mangle)]
   pub unsafe extern "C" fn $symbol(_host:*const IterationHost,$($arg:$ty),*)->$ret {unsafe{$name($($arg),*)}}
  };
 }

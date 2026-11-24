@@ -1,7 +1,7 @@
 //! Retired `eval/funcs.c` (REOVIM_RUST_CORE): `reovim_rpc_builtin_host`,
 //! their static callbacks, `api_wrapper()` and the RPC/server
 //! builtin table wrappers.
-#![allow(non_upper_case_globals)]
+#![allow(non_upper_case_globals, dead_code)]
 pub(super) use super::*;
 pub(super) use crate::decoration::ApiString;
 pub(super) use crate::message::FormatArg;
@@ -26,7 +26,6 @@ pub unsafe extern "C" fn reovim_rpc_api_error(text: *const u8) {
     }
 }
 /// Reports the error of an `rpcrequest()` of `method` on `channel` (client `name`).
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_rpc_error(
     method: *const u8,
     channel: u64,

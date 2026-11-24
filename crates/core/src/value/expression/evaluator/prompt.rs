@@ -26,7 +26,6 @@ macro_rules! prompt {
   unsafe fn $name($($arg:$ty),*)->$ret{$body}
   /// # Safety
   /// Host offsets and services obey the pinned main-thread prompt contract.
-  #[unsafe(no_mangle)]
   pub unsafe extern "C" fn $symbol(_host:*const PromptHost,$($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }

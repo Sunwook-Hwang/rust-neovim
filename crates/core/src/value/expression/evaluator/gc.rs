@@ -32,7 +32,6 @@ macro_rules! marking {
   unsafe fn $name($($arg:$ty),*)->$ret{$body}
   /// # Safety
   /// Host services and C-owned GC stacks satisfy the pinned marking contract.
-  #[unsafe(no_mangle)]
   pub unsafe extern "C" fn $symbol(_host:*const GcHost,$($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }

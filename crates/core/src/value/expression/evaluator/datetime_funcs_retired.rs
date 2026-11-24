@@ -1,6 +1,6 @@
 //! Retired `eval/funcs.c` (REOVIM_RUST_CORE): `reovim_datetime_host`, its static callbacks,
 //! and the `strftime()`/`strptime()` table wrappers.
-#![allow(non_upper_case_globals)]
+#![allow(non_upper_case_globals, dead_code)]
 pub(super) use super::*;
 
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;

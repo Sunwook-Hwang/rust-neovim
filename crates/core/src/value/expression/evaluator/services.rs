@@ -6,7 +6,6 @@ macro_rules! service {
   unsafe fn $name($($arg:$ty),*)->$ret{$body}
   /// # Safety
   /// Native values and platform services follow pinned builtin argument contracts.
-  #[unsafe(no_mangle)]
   pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }

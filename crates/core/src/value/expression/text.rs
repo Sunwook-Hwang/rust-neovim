@@ -1817,7 +1817,6 @@ macro_rules! text_export {
     ($name:ident, $export:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Arguments obey the original C buffer, value and allocator contracts.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $export(host: *const TextHost, $($arg: $ty),*) -> $ret {
             // SAFETY: immutable service tables outlive the call; mutable storage stays raw.
             unsafe {

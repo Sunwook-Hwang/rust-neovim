@@ -856,7 +856,6 @@ pub(crate) unsafe extern "C" fn get_list_line(
 
 /// # Safety
 /// As the C function: `name` is NUL terminated.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn find_internal_func(name: *const u8) -> *const Def {
     let positions = table::positions();
     unsafe {

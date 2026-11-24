@@ -1,4 +1,5 @@
 //! Script debugger state and backtrace control retain Native message ordering.
+#![allow(dead_code)]
 use super::*;
 use crate::garray::GArray;
 use userfunc::ExCommand;

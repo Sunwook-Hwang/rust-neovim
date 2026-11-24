@@ -1,7 +1,7 @@
 //! Retired `eval/vars.c` (REOVIM_RUST_CORE): its C entry points, exported
 //! globals, `reovim_evaluator_host`, `reovim_variable_host`, `reovim_var_runtime_host`,
 //! and static callbacks now live here.
-#![allow(non_upper_case_globals, non_snake_case)]
+#![allow(non_upper_case_globals, non_snake_case, dead_code)]
 use super::*;
 use crate::decoration::{ApiArray, ApiString};
 use crate::hashtab::HashHost;
@@ -631,7 +631,6 @@ impl parser::VariableHost {
 
 unsafe impl Sync for RetiredVariableTable {}
 
-#[unsafe(no_mangle)]
 pub static reovim_evaluator_host: EvaluatorHost = EvaluatorHost(0);
 
 impl EvaluatorHost {
@@ -872,7 +871,6 @@ pub static reovim_variable_host: RetiredVariableTable = RetiredVariableTable {
     prefix_capacity: &raw mut varnamebuflen,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_var_runtime_host: VarRuntimeHost = VarRuntimeHost(0);
 
 impl VarRuntimeHost {
@@ -1024,6 +1022,14 @@ macro_rules! var_entry {
             unsafe { super::$target($($arg,)* &raw const reovim_var_runtime_host) }
         }
     };
+    (internal $c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Internal Rust entry point of the retired `eval/vars.c`.
+        #[allow(clippy::too_many_arguments)]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            unsafe { super::$target($($arg,)* &raw const reovim_var_runtime_host) }
+        }
+    };
 }
 
 macro_rules! eval_entry {
@@ -1032,6 +1038,14 @@ macro_rules! eval_entry {
         /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
         #[allow(clippy::too_many_arguments)]
         #[unsafe(export_name = $c)]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            unsafe { $target(&raw const reovim_evaluator_host $(, $arg)*) }
+        }
+    };
+    (internal $c:literal, $name:ident, $target:path, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Internal Rust entry point of the retired `eval/vars.c`.
+        #[allow(clippy::too_many_arguments)]
         pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
             unsafe { $target(&raw const reovim_evaluator_host $(, $arg)*) }
         }
@@ -1047,98 +1061,101 @@ macro_rules! gc_entry {
             unsafe { super::super::gc::$target(reovim_gc_host() $(, $arg)*) }
         }
     };
+    (internal $c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Internal Rust entry point of the retired `eval/vars.c`.
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
+            unsafe { super::super::gc::$target(reovim_gc_host() $(, $arg)*) }
+        }
+    };
 }
 
-var_entry!("evalvars_init", entry_evalvars_init, reovim_vars_init, () -> ());
-var_entry!("evalvars_clear", entry_evalvars_clear, reovim_vars_clear_all, () -> ());
-gc_entry!("garbage_collect_globvars", entry_garbage_collect_globvars, reovim_gc_globals, (id:i32) -> i32);
-gc_entry!("garbage_collect_vimvars", entry_garbage_collect_vimvars, reovim_gc_vimvars, (id:i32) -> bool);
-gc_entry!("garbage_collect_scriptvars", entry_garbage_collect_scriptvars, reovim_gc_scripts, (id:i32) -> bool);
-var_entry!("set_internal_string_var", entry_set_internal_string_var, reovim_vars_internal_string, (name: *const u8, value: *mut u8) -> ());
-var_entry!("eval_charconvert", entry_eval_charconvert, reovim_vars_charconvert, (from:*const u8, to:*const u8, input:*const u8, output:*const u8) -> i32);
-var_entry!("eval_diff", entry_eval_diff, reovim_vars_diff, (input:*const u8, other:*const u8, output:*const u8) -> ());
-var_entry!("eval_patch", entry_eval_patch, reovim_vars_patch, (input:*const u8, other:*const u8, output:*const u8) -> ());
-var_entry!("eval_spell_expr", entry_eval_spell_expr, reovim_vars_spell_expr, (word:*const u8, expression:*mut u8) -> *mut List);
-var_entry!("get_spellword", entry_get_spellword, reovim_vars_spellword, (list:*mut List, word:*mut *const u8) -> i32);
-eval_entry!("prepare_vimvar", entry_prepare_vimvar, super::super::reovim_prepare_vimvar, (index: i32, saved: *mut Value) -> ());
-eval_entry!("restore_vimvar", entry_restore_vimvar, super::super::reovim_restore_vimvar, (index: i32, saved: *const Value) -> ());
-eval_entry!("eval_one_expr_in_str", entry_eval_one_expr_in_str, super::super::parser::reovim_eval_one_expr_in_str, (source: *mut u8, array: *mut GArray, evaluate: bool) -> *mut u8);
-var_entry!("heredoc_get", entry_heredoc_get, reovim_vars_heredoc, (command:*mut userfunc::ExCommand, cmd:*mut u8, script:bool) -> *mut List);
+var_entry!(internal "evalvars_init", entry_evalvars_init, reovim_vars_init, () -> ());
+var_entry!(internal "evalvars_clear", entry_evalvars_clear, reovim_vars_clear_all, () -> ());
+gc_entry!(internal "garbage_collect_globvars", entry_garbage_collect_globvars, reovim_gc_globals, (id:i32) -> i32);
+gc_entry!(internal "garbage_collect_vimvars", entry_garbage_collect_vimvars, reovim_gc_vimvars, (id:i32) -> bool);
+gc_entry!(internal "garbage_collect_scriptvars", entry_garbage_collect_scriptvars, reovim_gc_scripts, (id:i32) -> bool);
+var_entry!(internal "set_internal_string_var", entry_set_internal_string_var, reovim_vars_internal_string, (name: *const u8, value: *mut u8) -> ());
+var_entry!(internal "eval_charconvert", entry_eval_charconvert, reovim_vars_charconvert, (from:*const u8, to:*const u8, input:*const u8, output:*const u8) -> i32);
+var_entry!(internal "eval_diff", entry_eval_diff, reovim_vars_diff, (input:*const u8, other:*const u8, output:*const u8) -> ());
+var_entry!(internal "eval_patch", entry_eval_patch, reovim_vars_patch, (input:*const u8, other:*const u8, output:*const u8) -> ());
+var_entry!(internal "eval_spell_expr", entry_eval_spell_expr, reovim_vars_spell_expr, (word:*const u8, expression:*mut u8) -> *mut List);
+var_entry!(internal "get_spellword", entry_get_spellword, reovim_vars_spellword, (list:*mut List, word:*mut *const u8) -> i32);
+eval_entry!(internal "prepare_vimvar", entry_prepare_vimvar, super::super::reovim_prepare_vimvar, (index: i32, saved: *mut Value) -> ());
+eval_entry!(internal "restore_vimvar", entry_restore_vimvar, super::super::reovim_restore_vimvar, (index: i32, saved: *const Value) -> ());
+eval_entry!(internal "eval_one_expr_in_str", entry_eval_one_expr_in_str, super::super::parser::reovim_eval_one_expr_in_str, (source: *mut u8, array: *mut GArray, evaluate: bool) -> *mut u8);
+var_entry!(internal "heredoc_get", entry_heredoc_get, reovim_vars_heredoc, (command:*mut userfunc::ExCommand, cmd:*mut u8, script:bool) -> *mut List);
 var_entry!("ex_let", entry_ex_let, reovim_vars_ex_let, (command:*mut userfunc::ExCommand) -> ());
-var_entry!("ex_let_vars", entry_ex_let_vars, reovim_vars_let_vars, (start:*mut u8, input:*mut Value, copy:i32, semicolon:i32, count:i32, constant:i32, op:*const u8) -> i32);
-eval_entry!("skip_var_list", entry_skip_var_list, super::super::reovim_skip_var_list, (arg: *const u8, count: *mut i32, semicolon: *mut i32, silent: bool) -> *const u8);
-var_entry!("list_hashtable_vars", entry_list_hashtable_vars, reovim_vars_list_table, (table:*mut HashTable, prefix:*const u8, empty:i32, first:*mut i32) -> ());
+var_entry!(internal "ex_let_vars", entry_ex_let_vars, reovim_vars_let_vars, (start:*mut u8, input:*mut Value, copy:i32, semicolon:i32, count:i32, constant:i32, op:*const u8) -> i32);
+eval_entry!(internal "skip_var_list", entry_skip_var_list, super::super::reovim_skip_var_list, (arg: *const u8, count: *mut i32, semicolon: *mut i32, silent: bool) -> *const u8);
+var_entry!(internal "list_hashtable_vars", entry_list_hashtable_vars, reovim_vars_list_table, (table:*mut HashTable, prefix:*const u8, empty:i32, first:*mut i32) -> ());
 var_entry!("ex_unlet", entry_ex_unlet, reovim_vars_ex_unlet, (command:*mut userfunc::ExCommand) -> ());
 var_entry!("ex_lockvar", entry_ex_lockvar, reovim_vars_ex_lock, (command:*mut userfunc::ExCommand) -> ());
-eval_entry!("do_unlet", entry_do_unlet, super::super::parser::reovim_do_unlet, (name: *const u8, len: usize, force: bool) -> i32);
-var_entry!("del_menutrans_vars", entry_del_menutrans_vars, reovim_vars_delete_menutrans, () -> ());
-var_entry!("get_globvar_dict", entry_get_globvar_dict, reovim_vars_get_global_dict, () -> *mut Dict);
-var_entry!("get_globvar_ht", entry_get_globvar_ht, reovim_vars_get_global_table, () -> *mut HashTable);
-var_entry!("get_vimvar_dict", entry_get_vimvar_dict, reovim_vars_get_vim_dict, () -> *mut Dict);
-var_entry!("set_vim_var_tv", entry_set_vim_var_tv, reovim_vars_set_value, (index:i32, input:*mut Value) -> ());
-var_entry!("get_vim_var_name", entry_get_vim_var_name, reovim_vars_get_name, (index:i32) -> *mut u8);
-var_entry!("get_vim_var_tv", entry_get_vim_var_tv, reovim_vars_get_value, (index:i32) -> *mut Value);
-var_entry!("get_vim_var_nr", entry_get_vim_var_nr, reovim_vars_get_number, (index:i32) -> i64);
-var_entry!("get_vim_var_list", entry_get_vim_var_list, reovim_vars_get_list, (index:i32) -> *mut List);
-var_entry!("get_vim_var_dict", entry_get_vim_var_dict, reovim_vars_get_dict, (index:i32) -> *mut Dict);
+eval_entry!(internal "do_unlet", entry_do_unlet, super::super::parser::reovim_do_unlet, (name: *const u8, len: usize, force: bool) -> i32);
+var_entry!(internal "del_menutrans_vars", entry_del_menutrans_vars, reovim_vars_delete_menutrans, () -> ());
+var_entry!(internal "get_globvar_dict", entry_get_globvar_dict, reovim_vars_get_global_dict, () -> *mut Dict);
+var_entry!(internal "get_globvar_ht", entry_get_globvar_ht, reovim_vars_get_global_table, () -> *mut HashTable);
+var_entry!(internal "get_vimvar_dict", entry_get_vimvar_dict, reovim_vars_get_vim_dict, () -> *mut Dict);
+var_entry!(internal "set_vim_var_tv", entry_set_vim_var_tv, reovim_vars_set_value, (index:i32, input:*mut Value) -> ());
+var_entry!(internal "get_vim_var_name", entry_get_vim_var_name, reovim_vars_get_name, (index:i32) -> *mut u8);
+var_entry!(internal "get_vim_var_tv", entry_get_vim_var_tv, reovim_vars_get_value, (index:i32) -> *mut Value);
+var_entry!(internal "get_vim_var_nr", entry_get_vim_var_nr, reovim_vars_get_number, (index:i32) -> i64);
+var_entry!(internal "get_vim_var_list", entry_get_vim_var_list, reovim_vars_get_list, (index:i32) -> *mut List);
+var_entry!(internal "get_vim_var_dict", entry_get_vim_var_dict, reovim_vars_get_dict, (index:i32) -> *mut Dict);
 var_entry!("get_vim_var_str", entry_get_vim_var_str, reovim_vars_get_string, (index:i32) -> *mut u8);
-var_entry!("get_vim_var_partial", entry_get_vim_var_partial, reovim_vars_get_partial, (index:i32) -> *mut Partial);
-eval_entry!("cat_prefix_varname", entry_cat_prefix_varname, super::super::parser::reovim_cat_prefix_varname, (prefix: i32, name: *const u8) -> *mut u8);
-var_entry!("get_user_var_name", entry_get_user_var_name, reovim_vars_complete, (expand:*const c_void, index:i32) -> *mut u8);
-var_entry!("set_vim_var_type", entry_set_vim_var_type, reovim_vars_set_type, (index:i32, kind:i32) -> ());
-var_entry!("set_vim_var_nr", entry_set_vim_var_nr, reovim_vars_set_number, (index:i32, value:i64) -> ());
-var_entry!("set_vim_var_bool", entry_set_vim_var_bool, reovim_vars_set_bool, (index:i32, value:i32) -> ());
-var_entry!("set_vim_var_special", entry_set_vim_var_special, reovim_vars_set_special, (index:i32, value:i32) -> ());
-var_entry!("set_vim_var_char", entry_set_vim_var_char, reovim_vars_set_char, (character:i32) -> ());
+var_entry!(internal "get_vim_var_partial", entry_get_vim_var_partial, reovim_vars_get_partial, (index:i32) -> *mut Partial);
+eval_entry!(internal "cat_prefix_varname", entry_cat_prefix_varname, super::super::parser::reovim_cat_prefix_varname, (prefix: i32, name: *const u8) -> *mut u8);
+var_entry!(internal "get_user_var_name", entry_get_user_var_name, reovim_vars_complete, (expand:*const c_void, index:i32) -> *mut u8);
+var_entry!(internal "set_vim_var_type", entry_set_vim_var_type, reovim_vars_set_type, (index:i32, kind:i32) -> ());
+var_entry!(internal "set_vim_var_nr", entry_set_vim_var_nr, reovim_vars_set_number, (index:i32, value:i64) -> ());
+var_entry!(internal "set_vim_var_bool", entry_set_vim_var_bool, reovim_vars_set_bool, (index:i32, value:i32) -> ());
+var_entry!(internal "set_vim_var_special", entry_set_vim_var_special, reovim_vars_set_special, (index:i32, value:i32) -> ());
+var_entry!(internal "set_vim_var_char", entry_set_vim_var_char, reovim_vars_set_char, (character:i32) -> ());
 eval_entry!("set_vim_var_string", entry_set_vim_var_string, super::super::reovim_set_vim_var_string, (index: i32, string: *const u8, len: isize) -> ());
-eval_entry!("set_vim_var_list", entry_set_vim_var_list, super::super::reovim_set_vim_var_list, (index: i32, list: *mut List) -> ());
-eval_entry!("set_vim_var_dict", entry_set_vim_var_dict, super::super::reovim_set_vim_var_dict, (index: i32, dict: *mut Dict) -> ());
-var_entry!("set_vim_var_partial", entry_set_vim_var_partial, reovim_vars_set_partial, (index:i32, value:*mut Partial) -> ());
-eval_entry!("set_reg_var", entry_set_reg_var, super::super::parser::reovim_set_reg_var, (register: i32) -> ());
-eval_entry!("v_exception", entry_v_exception, super::super::parser::reovim_v_exception, (old: *mut u8) -> *mut u8);
-var_entry!("set_cmdarg", entry_set_cmdarg, reovim_vars_cmdarg, (command:*mut userfunc::ExCommand, oldarg:*mut u8) -> *mut u8);
-eval_entry!("v_throwpoint", entry_v_throwpoint, super::super::parser::reovim_v_throwpoint, (old: *mut u8) -> *mut u8);
-eval_entry!("set_vcount", entry_set_vcount, super::super::parser::reovim_set_vcount, (count: i64, count1: i64, previous: bool) -> ());
-eval_entry!("eval_variable", entry_eval_variable, super::super::reovim_eval_variable, (name: *const u8, len: i32, ret: *mut Value, item_out: *mut *mut DictItem, verbose: bool, no_autoload: bool) -> i32);
-var_entry!("check_vars", entry_check_vars, reovim_vars_check, (name:*const u8, length:usize) -> ());
-eval_entry!("find_var", entry_find_var, super::super::reovim_find_var, (name: *const u8, len: usize, table_out: *mut *mut HashTable, no_autoload: i32) -> *mut DictItem);
-eval_entry!("find_var_in_ht", entry_find_var_in_ht, super::super::reovim_find_var_in_ht, (table: *mut HashTable, scope: i32, name: *const u8, len: usize, no_autoload: i32) -> *mut DictItem);
-var_entry!("find_var_ht", entry_find_var_ht, reovim_vars_find_table, (name:*const u8, length:usize, key:*mut *const u8) -> *mut HashTable);
-var_entry!("get_var_value", entry_get_var_value, reovim_vars_get_var_value, (name:*const u8) -> *mut u8);
-var_entry!("new_script_vars", entry_new_script_vars, reovim_vars_new_script, (index:i32) -> ());
-eval_entry!("init_var_dict", entry_init_var_dict, super::super::reovim_init_var_dict, (dict: *mut Dict, item: *mut DictItem, scope: i32) -> ());
-var_entry!("unref_var_dict", entry_unref_var_dict, reovim_vars_unref_dict, (dict:*mut Dict) -> ());
-var_entry!("vars_clear", entry_vars_clear, reovim_vars_clear, (table:*mut HashTable) -> ());
-eval_entry!("vars_clear_ext", entry_vars_clear_ext, super::super::reovim_vars_clear_ext, (table: *mut HashTable, free_value: bool) -> ());
-eval_entry!("before_set_vvar", entry_before_set_vvar, super::super::reovim_before_set_vvar, (name: *const u8, item: *mut DictItem, tv: *mut Value, copy: bool, watched: bool, type_error: *mut bool) -> bool);
-var_entry!("set_var", entry_set_var, reovim_vars_set, (name:*const u8, length:usize, input:*mut Value, copy:bool) -> ());
-var_entry!("set_var_const", entry_set_var_const, reovim_vars_set_const, (name:*const u8, length:usize, input:*mut Value, copy:bool, is_const:bool) -> ());
-eval_entry!("var_check_ro", entry_var_check_ro, super::super::reovim_var_check_ro, (flags: i32, name: *const u8, len: usize) -> bool);
-eval_entry!("var_check_lock", entry_var_check_lock, super::super::reovim_var_check_lock, (flags: i32, name: *const u8, len: usize) -> bool);
-eval_entry!("var_check_fixed", entry_var_check_fixed, super::super::reovim_var_check_fixed, (flags: i32, name: *const u8, len: usize) -> bool);
-eval_entry!("var_wrong_func_name", entry_var_wrong_func_name, super::super::reovim_var_wrong_func_name, (name: *const u8, new_var: bool) -> bool);
-eval_entry!("valid_varname", entry_valid_varname, super::super::reovim_valid_varname, (name: *const u8) -> bool);
-eval_entry!("optval_as_tv", entry_optval_as_tv, super::super::reovim_optval_as_tv, (value: OptionValue, numeric_bool: bool) -> Value);
-var_entry!("reset_v_option_vars", entry_reset_v_option_vars, reovim_vars_reset_options, () -> ());
-var_entry!("assert_error", entry_assert_error, reovim_vars_assert_error, (array:*const GArray) -> ());
-eval_entry!("var_exists", entry_var_exists, super::super::parser::reovim_var_exists, (source: *const u8) -> bool);
-eval_entry!("var_redir_start", entry_var_redir_start, super::super::parser::reovim_var_redir_start, (name: *mut u8, append_value: bool) -> i32);
-eval_entry!("var_redir_str", entry_var_redir_str, super::super::parser::reovim_var_redir_str, (source: *const u8, length: i32) -> ());
-eval_entry!("var_redir_stop", entry_var_redir_stop, super::super::parser::reovim_var_redir_stop, () -> ());
+eval_entry!(internal "set_vim_var_list", entry_set_vim_var_list, super::super::reovim_set_vim_var_list, (index: i32, list: *mut List) -> ());
+eval_entry!(internal "set_vim_var_dict", entry_set_vim_var_dict, super::super::reovim_set_vim_var_dict, (index: i32, dict: *mut Dict) -> ());
+var_entry!(internal "set_vim_var_partial", entry_set_vim_var_partial, reovim_vars_set_partial, (index:i32, value:*mut Partial) -> ());
+eval_entry!(internal "set_reg_var", entry_set_reg_var, super::super::parser::reovim_set_reg_var, (register: i32) -> ());
+eval_entry!(internal "v_exception", entry_v_exception, super::super::parser::reovim_v_exception, (old: *mut u8) -> *mut u8);
+var_entry!(internal "set_cmdarg", entry_set_cmdarg, reovim_vars_cmdarg, (command:*mut userfunc::ExCommand, oldarg:*mut u8) -> *mut u8);
+eval_entry!(internal "v_throwpoint", entry_v_throwpoint, super::super::parser::reovim_v_throwpoint, (old: *mut u8) -> *mut u8);
+eval_entry!(internal "set_vcount", entry_set_vcount, super::super::parser::reovim_set_vcount, (count: i64, count1: i64, previous: bool) -> ());
+eval_entry!(internal "eval_variable", entry_eval_variable, super::super::reovim_eval_variable, (name: *const u8, len: i32, ret: *mut Value, item_out: *mut *mut DictItem, verbose: bool, no_autoload: bool) -> i32);
+var_entry!(internal "check_vars", entry_check_vars, reovim_vars_check, (name:*const u8, length:usize) -> ());
+eval_entry!(internal "find_var", entry_find_var, super::super::reovim_find_var, (name: *const u8, len: usize, table_out: *mut *mut HashTable, no_autoload: i32) -> *mut DictItem);
+eval_entry!(internal "find_var_in_ht", entry_find_var_in_ht, super::super::reovim_find_var_in_ht, (table: *mut HashTable, scope: i32, name: *const u8, len: usize, no_autoload: i32) -> *mut DictItem);
+var_entry!(internal "find_var_ht", entry_find_var_ht, reovim_vars_find_table, (name:*const u8, length:usize, key:*mut *const u8) -> *mut HashTable);
+var_entry!(internal "get_var_value", entry_get_var_value, reovim_vars_get_var_value, (name:*const u8) -> *mut u8);
+var_entry!(internal "new_script_vars", entry_new_script_vars, reovim_vars_new_script, (index:i32) -> ());
+eval_entry!(internal "init_var_dict", entry_init_var_dict, super::super::reovim_init_var_dict, (dict: *mut Dict, item: *mut DictItem, scope: i32) -> ());
+var_entry!(internal "unref_var_dict", entry_unref_var_dict, reovim_vars_unref_dict, (dict:*mut Dict) -> ());
+var_entry!(internal "vars_clear", entry_vars_clear, reovim_vars_clear, (table:*mut HashTable) -> ());
+eval_entry!(internal "vars_clear_ext", entry_vars_clear_ext, super::super::reovim_vars_clear_ext, (table: *mut HashTable, free_value: bool) -> ());
+eval_entry!(internal "before_set_vvar", entry_before_set_vvar, super::super::reovim_before_set_vvar, (name: *const u8, item: *mut DictItem, tv: *mut Value, copy: bool, watched: bool, type_error: *mut bool) -> bool);
+var_entry!(internal "set_var", entry_set_var, reovim_vars_set, (name:*const u8, length:usize, input:*mut Value, copy:bool) -> ());
+var_entry!(internal "set_var_const", entry_set_var_const, reovim_vars_set_const, (name:*const u8, length:usize, input:*mut Value, copy:bool, is_const:bool) -> ());
+eval_entry!(internal "var_check_ro", entry_var_check_ro, super::super::reovim_var_check_ro, (flags: i32, name: *const u8, len: usize) -> bool);
+eval_entry!(internal "var_check_lock", entry_var_check_lock, super::super::reovim_var_check_lock, (flags: i32, name: *const u8, len: usize) -> bool);
+eval_entry!(internal "var_check_fixed", entry_var_check_fixed, super::super::reovim_var_check_fixed, (flags: i32, name: *const u8, len: usize) -> bool);
+eval_entry!(internal "var_wrong_func_name", entry_var_wrong_func_name, super::super::reovim_var_wrong_func_name, (name: *const u8, new_var: bool) -> bool);
+eval_entry!(internal "valid_varname", entry_valid_varname, super::super::reovim_valid_varname, (name: *const u8) -> bool);
+eval_entry!(internal "optval_as_tv", entry_optval_as_tv, super::super::reovim_optval_as_tv, (value: OptionValue, numeric_bool: bool) -> Value);
+var_entry!(internal "reset_v_option_vars", entry_reset_v_option_vars, reovim_vars_reset_options, () -> ());
+var_entry!(internal "assert_error", entry_assert_error, reovim_vars_assert_error, (array:*const GArray) -> ());
+eval_entry!(internal "var_exists", entry_var_exists, super::super::parser::reovim_var_exists, (source: *const u8) -> bool);
+eval_entry!(internal "var_redir_start", entry_var_redir_start, super::super::parser::reovim_var_redir_start, (name: *mut u8, append_value: bool) -> i32);
+eval_entry!(internal "var_redir_str", entry_var_redir_str, super::super::parser::reovim_var_redir_str, (source: *const u8, length: i32) -> ());
+eval_entry!(internal "var_redir_stop", entry_var_redir_stop, super::super::parser::reovim_var_redir_stop, () -> ());
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-#[unsafe(export_name = "f_gettabvar")]
-pub unsafe extern "C" fn entry_f_gettabvar(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn f_gettabvar(argvars: *mut Value, rettv: *mut Value, _fptr: *const c_void) {
     unsafe { super::super::reovim_f_gettabvar(&raw const reovim_evaluator_host, argvars, rettv) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-#[unsafe(export_name = "f_gettabwinvar")]
-pub unsafe extern "C" fn entry_f_gettabwinvar(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn f_gettabwinvar(
     argvars: *mut Value,
     rettv: *mut Value,
     _fptr: *const c_void,
@@ -1147,38 +1164,26 @@ pub unsafe extern "C" fn entry_f_gettabwinvar(
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-#[unsafe(export_name = "f_getwinvar")]
-pub unsafe extern "C" fn entry_f_getwinvar(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn f_getwinvar(argvars: *mut Value, rettv: *mut Value, _fptr: *const c_void) {
     unsafe { super::reovim_vars_getwinvar(argvars, rettv, &raw const reovim_var_runtime_host) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-#[unsafe(export_name = "f_getbufvar")]
-pub unsafe extern "C" fn entry_f_getbufvar(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn f_getbufvar(argvars: *mut Value, rettv: *mut Value, _fptr: *const c_void) {
     unsafe { super::reovim_vars_getbufvar(argvars, rettv, &raw const reovim_var_runtime_host) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-#[unsafe(export_name = "f_settabvar")]
-pub unsafe extern "C" fn entry_f_settabvar(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn f_settabvar(argvars: *mut Value, rettv: *mut Value, _fptr: *const c_void) {
     unsafe { super::super::reovim_f_settabvar(&raw const reovim_evaluator_host, argvars, rettv) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-#[unsafe(export_name = "f_settabwinvar")]
-pub unsafe extern "C" fn entry_f_settabwinvar(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn f_settabwinvar(
     argvars: *mut Value,
     _rettv: *mut Value,
     _fptr: *const c_void,
@@ -1187,8 +1192,8 @@ pub unsafe extern "C" fn entry_f_settabwinvar(
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-#[unsafe(export_name = "f_setwinvar")]
-pub unsafe extern "C" fn entry_f_setwinvar(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn f_setwinvar(
     argvars: *mut Value,
     _rettv: *mut Value,
     _fptr: *const c_void,
@@ -1197,11 +1202,7 @@ pub unsafe extern "C" fn entry_f_setwinvar(
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/vars.c`; same contract as the C function.
-#[unsafe(export_name = "f_setbufvar")]
-pub unsafe extern "C" fn entry_f_setbufvar(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn f_setbufvar(argvars: *mut Value, rettv: *mut Value, _fptr: *const c_void) {
     unsafe { super::super::reovim_f_setbufvar(&raw const reovim_evaluator_host, argvars, rettv) }
 }

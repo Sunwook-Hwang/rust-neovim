@@ -43,21 +43,18 @@ impl BufferBuiltinHost {
 
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tv_get_buf(tv: *mut Value, curtab_only: i32) -> *mut c_void {
     unsafe { super::reovim_tv_get_buf(&reovim_buffer_builtin_host, tv, curtab_only) }
 }
 
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tv_get_buf_from_arg(tv: *mut Value) -> *mut c_void {
     unsafe { super::reovim_tv_get_buf_from_arg(&reovim_buffer_builtin_host, tv) }
 }
 
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn get_buf_arg(arg: *mut Value) -> *mut c_void {
     unsafe { super::reovim_get_buf_arg(&reovim_buffer_builtin_host, arg) }
 }

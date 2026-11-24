@@ -33,7 +33,6 @@ macro_rules! timer {
   unsafe fn $name($($arg:$ty),*)->$ret{$body}
   /// # Safety
   /// Host layouts and callbacks obey native main-thread timer lifetime contracts.
-  #[unsafe(no_mangle)]
   pub unsafe extern "C" fn $symbol(_host:*const TimerHost,$($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
  };
 }
