@@ -117,10 +117,6 @@ unsafe extern "C" {
     fn free_tagfunc_option();
     #[cfg(feature = "exitfree")]
     fn free_findfunc_option();
-    #[cfg(unix)]
-    fn strncasecmp(a: *const u8, b: *const u8, n: usize) -> i32;
-    #[cfg(windows)]
-    fn _strnicmp(a: *const u8, b: *const u8, n: usize) -> i32;
 }
 
 #[inline]
@@ -191,9 +187,9 @@ pub static reovim_option_lifecycle_host: lifecycle::LifecycleHost = lifecycle::L
 
 /// `STRNICMP`: `strncasecmp` on Unix, `_strnicmp` on Windows.
 #[cfg(windows)]
-use _strnicmp as prefix_compare;
+use crate::ffi::libc_ext::_strnicmp as prefix_compare;
 #[cfg(unix)]
-use strncasecmp as prefix_compare;
+use crate::ffi::libc_ext::strncasecmp as prefix_compare;
 
 #[unsafe(no_mangle)]
 pub static reovim_option_initial_host: initial::InitialHost = initial::InitialHost {

@@ -600,9 +600,11 @@ unsafe fn get_framelayout(h: &WindowHost, fr: *mut c_void, l: *mut List, outer: 
     }
 }
 export!(reovim_get_framelayout,get_framelayout,(fr:*mut c_void,l:*mut List,outer:bool)->());
+#[cfg(unix)]
+use crate::ffi::libc_ext::{getgid, getuid};
+use crate::ffi::libc_ext::{qsort, strtol};
+pub(super) use crate::ffi::libuv::uv_strerror;
 unsafe extern "C" {
-    fn strtol(p: *const u8, end: *mut *mut u8, base: i32) -> core::ffi::c_long;
-    pub(super) fn uv_strerror(status: i32) -> *const u8;
     pub(crate) static reovim_window_host: WindowHost;
     pub(super) static reovim_option_host: crate::options::OptionHost;
     pub(super) static reovim_option_string_host: crate::options::strings::StringHost;
@@ -639,16 +641,6 @@ unsafe extern "C" {
     pub(super) static reovim_mapping_host: crate::input::mapping::MappingHost;
     pub(super) static reovim_write_host: crate::command::write_commands::WriteHost;
     pub(super) static reovim_file_pattern_host: crate::fileio::patterns::PatternHost;
-    #[cfg(unix)]
-    fn getuid() -> u32;
-    #[cfg(unix)]
-    fn getgid() -> u32;
-    fn qsort(
-        base: *mut c_void,
-        nel: usize,
-        width: usize,
-        compar: unsafe extern "C" fn(*const c_void, *const c_void) -> i32,
-    );
 }
 unsafe fn get_winnr(h: &WindowHost, tp: *mut c_void, arg: *mut Value) -> i32 {
     unsafe {

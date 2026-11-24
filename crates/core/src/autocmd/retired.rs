@@ -14,6 +14,7 @@ use super::{
     registration::{self, ActiveCommand},
     registry, triggers,
 };
+use crate::ffi::libc_ext::{strcasecmp, strncasecmp};
 use crate::{
     api::{autocmd::Commands, win_config::Config},
     decoration::{ApiError, ApiObject, ApiString},
@@ -55,8 +56,6 @@ unsafe extern "C" {
     pub(super) fn verbose_leave();
     fn verbose_enter_scroll();
     fn verbose_leave_scroll();
-    fn strncasecmp(left: *const u8, right: *const u8, length: usize) -> i32;
-    fn strcasecmp(left: *const u8, right: *const u8) -> i32;
     fn emsg(text: *const u8) -> bool;
     // semsg/smsg moved to crate::message::{semsg_fmt, smsg_fmt}
     fn give_warning(text: *const core::ffi::c_char, highlight: bool, history: bool);

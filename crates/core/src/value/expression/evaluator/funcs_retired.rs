@@ -158,7 +158,11 @@ pub(crate) mod native {
     pub(crate) use crate::event::watchers::time_watcher_start;
     pub(crate) use crate::event::watchers::time_watcher_stop;
     pub(crate) use crate::ffi::libc_ext::atoi;
+    pub(crate) use crate::ffi::libc_ext::{mktime, strftime, strtoul, time};
     pub(crate) use crate::ffi::libuv::uv_strerror;
+    pub(crate) use crate::ffi::libuv::{uv_kill, uv_random};
+    #[cfg(windows)]
+    pub(crate) use crate::ffi::win32::{CloseHandle, DebugBreakProcess, OpenProcess};
     pub(crate) use crate::foundations::memory_retired::reovim_allocation_host;
     pub(crate) use crate::foundations::state_retired::entry_get_mode as get_mode;
     pub(crate) use crate::foundations::state_retired::entry_get_was_safe_state as get_was_safe_state;
@@ -642,12 +646,6 @@ pub(crate) mod native {
         pub(crate) static wild_menu_showing: i32;
         pub(crate) fn find_buffer(avar: *mut Value) -> *mut c_void;
         pub(crate) static reovim_option_host: crate::options::OptionHost;
-        #[cfg(windows)]
-        pub(crate) fn CloseHandle(handle: *mut c_void) -> i32;
-        #[cfg(windows)]
-        pub(crate) fn DebugBreakProcess(process: *mut c_void) -> i32;
-        #[cfg(windows)]
-        pub(crate) fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
         pub(crate) fn do_dialog(
             kind: i32,
             title: *const u8,
@@ -679,7 +677,6 @@ pub(crate) mod native {
         ) -> usize;
         pub(crate) fn loop_on_put(queue: *mut c_void, data: *mut c_void);
         pub(crate) fn loop_poll_events(lp: *mut c_void, ms: i64) -> bool;
-        pub(crate) fn mktime(tm: *mut c_void) -> i64;
         pub(crate) fn msg_clr_eos();
         pub(crate) fn msg_ext_set_kind(kind: *const u8);
         pub(crate) fn msg_puts(s: *const u8);
@@ -729,13 +726,6 @@ pub(crate) mod native {
             replace_spaces: bool,
             replace_lt: bool,
         ) -> *mut u8;
-        pub(crate) fn strftime(
-            buf: *mut u8,
-            size: usize,
-            format: *const u8,
-            tm: *const c_void,
-        ) -> usize;
-        pub(crate) fn strtoul(s: *const u8, end: *mut *mut u8, base: i32) -> core::ffi::c_ulong;
         pub(crate) fn syn_get_id(
             wp: *mut u8,
             lnum: i32,
@@ -750,17 +740,7 @@ pub(crate) mod native {
         pub(crate) fn terminal_buf(term: *const u8) -> i32;
         pub(crate) fn terminal_open(termpp: *mut *mut u8, buf: *mut u8);
         pub(crate) fn terminal_running(term: *const u8) -> bool;
-        pub(crate) fn time(tloc: *mut i64) -> i64;
         pub(crate) fn unadjust_for_sel_inner(pp: *mut crate::value::mbyte::Position) -> bool;
-        pub(crate) fn uv_kill(pid: i32, signum: i32) -> i32;
-        pub(crate) fn uv_random(
-            loop_: *mut c_void,
-            req: *mut c_void,
-            buf: *mut c_void,
-            buflen: usize,
-            flags: u32,
-            cb: *mut c_void,
-        ) -> i32;
         pub(crate) fn verb_msg(s: *const u8) -> i32;
         pub(crate) fn vim_env_iter(
             delim: i8,

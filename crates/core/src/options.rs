@@ -1,19 +1,12 @@
 //! Option parsing borrows native strings, tables and option storage.
 use crate::completion::PopupItem;
+#[cfg(unix)]
+use crate::ffi::libc_ext::getuid;
+use crate::ffi::libc_ext::{fprintf, fputs, snprintf, strncmp};
 use core::ffi::{CStr, c_void};
 use core::ptr;
 
 unsafe extern "C" {
-    fn strncmp(
-        left: *const core::ffi::c_char,
-        right: *const core::ffi::c_char,
-        size: usize,
-    ) -> core::ffi::c_int;
-    fn snprintf(s: *mut u8, n: usize, format: *const u8, ...) -> i32;
-    fn fprintf(stream: *mut c_void, format: *const u8, ...) -> i32;
-    fn fputs(s: *const u8, stream: *mut c_void) -> i32;
-    #[cfg(unix)]
-    fn getuid() -> u32;
     static reovim_allocation_host: crate::allocation::AllocationHost;
     static reovim_autocmd_context_host: crate::autocmd::context::ContextHost;
     static reovim_autocmd_dispatch_host: crate::autocmd::dispatch::DispatchHost;
@@ -1722,10 +1715,7 @@ export!(reovim_option_expand, (index:i32, value:*const u8) -> *mut u8, h, {
     if load::<u32>(option, OPTION_FLAGS) & 1 == 0
         || (load::<bool>(option, OPTION_IMMUTABLE) && variable == ptr::addr_of_mut!((*default).data).cast()) { return ptr::null_mut(); }
     let value = if value.is_null() { *variable.cast::<*const u8>() } else { value };
-    unsafe extern "C" {
-        fn strnlen(text: *const core::ffi::c_char, maximum: usize) -> usize;
-        fn strcmp(left: *const u8, right: *const u8) -> i32;
-    }
+    use crate::ffi::libc_ext::{strcmp, strnlen};
     if value.is_null() || strnlen(value.cast(), PATH_CAPACITY.saturating_add(1)) > PATH_CAPACITY {
         return ptr::null_mut();
     }
@@ -2137,9 +2127,7 @@ export!(reovim_expand_set_opt_string, (args:*mut OptionExpand, values:*const *co
     let mut entry = values;
     while !(*entry).is_null() {
         let value = *entry;
-        unsafe extern "C" {
-            fn strcmp(left: *const u8, right: *const u8) -> i32;
-        }
+        use crate::ffi::libc_ext::strcmp;
         if *value != 0 && !(include && *original != 0 && strcmp(value, original) == 0)
             && h.regex_execute(regex,value,0) != 0 {
             *output.add(length) = duplicate_option_text(h,bytes(value));

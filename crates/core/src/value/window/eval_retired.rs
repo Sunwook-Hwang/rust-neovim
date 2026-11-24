@@ -5,6 +5,11 @@
 
 use super::{List, SwitchWin, Value, WindowHost};
 use crate::decoration::ApiString;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use crate::ffi::libc_ext::__errno_location;
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+use crate::ffi::libc_ext::__error;
+use crate::ffi::libc_ext::{iconv, iconv_close, time};
 use crate::garray::ArrayHost;
 use crate::maps::{Map, Set, reovim_set_destroy};
 use crate::quickfix::retired::{copy_loclist_stack, qf_free_all};
@@ -1024,14 +1029,6 @@ unsafe extern "C" {
     fn home_replace_save(buf: *mut c_void, src: *const u8) -> *mut u8;
     fn mark_view_make(wp: *const c_void, pos: Pos) -> MarkView;
     fn didset_window_options(wp: *mut c_void, valid_cursor: bool);
-    fn iconv(
-        cd: *mut c_void,
-        inbuf: *mut *const u8,
-        inbytesleft: *mut usize,
-        outbuf: *mut *mut u8,
-        outbytesleft: *mut usize,
-    ) -> usize;
-    fn iconv_close(cd: *mut c_void) -> i32;
     fn terminal_close(termpp: *mut *mut c_void, status: i32);
     fn vim_chdirfile(fname: *mut u8, cause: i32) -> i32;
     #[cfg(windows)]
@@ -1071,7 +1068,6 @@ unsafe extern "C" {
     fn buf_check_timestamp(buf: *mut c_void) -> i32;
     fn keymap_init() -> *mut u8;
     fn parse_spelllang(wp: *mut c_void) -> *mut u8;
-    fn time(tloc: *mut i64) -> i64;
     fn ml_recover(checkext: bool);
     fn prep_exarg(eap: *mut c_void, buf: *const c_void);
     fn ml_open(buf: *mut c_void) -> i32;
@@ -1086,10 +1082,6 @@ unsafe extern "C" {
     fn add_quoted_fname(ret_buf: *mut u8, buf_len: usize, buf: *const c_void, fname: *const u8);
     fn msg_add_lines(insert_space: i32, lnum: i32, nchars: i64);
     fn buf_store_file_info(buf: *mut c_void, file_info: *mut c_void);
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
-    fn __error() -> *mut i32;
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    fn __errno_location() -> *mut i32;
     fn beep_flush();
     pub(crate) fn diffopt_closeoff() -> bool;
     pub(crate) fn diffopt_hiddenoff() -> bool;

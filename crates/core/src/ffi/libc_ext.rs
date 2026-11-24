@@ -1,6 +1,6 @@
 //! Centralized `libc`, POSIX, and `iconv` external C bindings.
 
-use core::ffi::{c_char, c_int, c_long, c_void};
+use core::ffi::{c_char, c_int, c_long, c_ulong, c_void};
 
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C" {
@@ -39,6 +39,7 @@ unsafe extern "C" {
     pub(crate) fn kill(pid: i32, signal: i32) -> i32;
     pub(crate) fn malloc(size: usize) -> *mut c_void;
     pub(crate) fn memchr(data: *const c_void, byte: i32, length: usize) -> *mut c_void;
+    pub(crate) fn mktime(tm: *mut c_void) -> i64;
     #[cfg(unix)]
     pub(crate) fn nl_langinfo(item: i32) -> *const u8;
     pub(crate) fn qsort(
@@ -53,15 +54,25 @@ unsafe extern "C" {
     pub(crate) static stderr: *mut c_void;
     pub(crate) fn snprintf(output: *mut u8, capacity: usize, format: *const u8, ...) -> i32;
     pub(crate) fn sscanf(input: *const u8, fmt: *const u8, ...) -> i32;
+    pub(crate) fn strcasecmp(a: *const u8, b: *const u8) -> i32;
     pub(crate) fn strchr(s: *const u8, c: i32) -> *mut u8;
     pub(crate) fn strcmp(a: *const u8, b: *const u8) -> i32;
+    pub(crate) fn strftime(
+        buf: *mut u8,
+        size: usize,
+        format: *const u8,
+        tm: *const c_void,
+    ) -> usize;
+    pub(crate) fn strncasecmp(a: *const u8, b: *const u8, n: usize) -> i32;
     pub(crate) fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
     pub(crate) fn strncpy(destination: *mut u8, source: *const u8, n: usize) -> *mut u8;
     pub(crate) fn strnlen(s: *const c_char, limit: usize) -> usize;
     pub(crate) fn strstr(text: *const u8, needle: *const u8) -> *mut u8;
     pub(crate) fn strtol(text: *const u8, end: *mut *mut u8, base: i32) -> c_long;
+    pub(crate) fn strtoul(s: *const u8, end: *mut *mut u8, base: i32) -> c_ulong;
     #[cfg(unix)]
     pub(crate) fn tcgetattr(fd: i32, termios_p: *mut c_void) -> i32;
+    pub(crate) fn time(tloc: *mut i64) -> i64;
     pub(crate) fn tolower(c: i32) -> i32;
     pub(crate) fn toupper(c: i32) -> i32;
     pub(crate) fn towlower(c: u32) -> u32;
@@ -74,10 +85,16 @@ unsafe extern "C" {
     pub(crate) fn __error() -> *mut i32;
     #[cfg(target_os = "linux")]
     pub(crate) fn __errno_location() -> *mut i32;
+    #[cfg(any(target_os = "ios", target_os = "freebsd"))]
+    pub(crate) fn __error() -> *mut i32;
+    #[cfg(target_os = "android")]
+    pub(crate) fn __errno_location() -> *mut i32;
     #[cfg(windows)]
     pub(crate) fn _errno() -> *mut i32;
     #[cfg(windows)]
     pub(crate) fn _putenv_s(name: *const u8, value: *const u8) -> i32;
+    #[cfg(windows)]
+    pub(crate) fn _strnicmp(a: *const u8, b: *const u8, n: usize) -> i32;
 }
 
 // `pthread_exit` force-unwinds the calling thread, so it keeps the `C-unwind` ABI its callers

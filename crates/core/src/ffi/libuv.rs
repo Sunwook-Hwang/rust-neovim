@@ -137,11 +137,20 @@ unsafe extern "C" {
         mtime: f64,
         callback: FsCallback,
     ) -> i32;
+    pub(crate) fn uv_kill(pid: i32, signum: i32) -> i32;
     pub(crate) fn uv_os_getenv(name: *const u8, buf: *mut u8, size: *mut usize) -> i32;
     pub(crate) fn uv_os_setenv(name: *const u8, value: *const u8) -> i32;
     pub(crate) fn uv_os_unsetenv(name: *const u8) -> i32;
     pub(crate) fn uv_pipe_init(loop_: *mut c_void, pipe: *mut c_void, ipc: i32) -> i32;
     pub(crate) fn uv_pipe_open(pipe: *mut c_void, fd: i32) -> i32;
+    pub(crate) fn uv_random(
+        loop_: *mut c_void,
+        req: *mut c_void,
+        buf: *mut c_void,
+        buflen: usize,
+        flags: u32,
+        cb: *mut c_void,
+    ) -> i32;
     pub(crate) fn uv_req_size(kind: i32) -> usize;
     pub(crate) fn uv_run(loop_: *mut c_void, mode: i32) -> i32;
     pub(crate) fn uv_sleep(ms: u32);

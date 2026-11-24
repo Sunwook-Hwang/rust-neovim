@@ -12,6 +12,7 @@ use super::*;
 use crate::completion::{CommandContextRule, CommandKeyRule};
 use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
 use crate::decoration_provider::SyncWrap;
+pub(crate) use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
 use crate::message::FormatArg::{self, Signed, Str};
 use crate::message::{semsg_fmt, smsg_fmt};
 
@@ -328,7 +329,6 @@ unsafe extern "C" {
         a6: i64,
     );
     pub(crate) fn undo_cmdmod(a0: *mut c_void);
-    pub(crate) fn utf8proc_grapheme_break_stateful(a0: i32, a1: i32, a2: *mut i32) -> bool;
     pub(crate) fn vim_getenv(a0: *const u8) -> *mut u8;
     pub(crate) fn vim_isprintc(a0: i32) -> bool;
     pub(crate) fn vim_iswordc(a0: i32) -> bool;
