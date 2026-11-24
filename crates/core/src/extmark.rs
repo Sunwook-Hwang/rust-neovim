@@ -1059,3 +1059,26 @@ pub unsafe fn extmark_move_region(
         }
     }
 }
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    use core::mem::{align_of, offset_of, size_of};
+
+    #[test]
+    fn extmark_struct_invariants() {
+        assert_eq!(offset_of!(Splice, start_row), 0);
+        assert!(size_of::<Splice>() >= 6 * size_of::<i32>() + 3 * size_of::<isize>());
+        assert_eq!(offset_of!(Move, start_row), 0);
+        assert!(size_of::<Move>() >= 6 * size_of::<i32>() + 3 * size_of::<isize>());
+        assert_eq!(offset_of!(SavePos, mark), 0);
+        assert!(size_of::<UndoData>() >= size_of::<Splice>());
+        assert!(size_of::<UndoData>() >= size_of::<Move>());
+        assert!(size_of::<UndoData>() >= size_of::<SavePos>());
+        assert_eq!(offset_of!(UndoObject, kind), 0);
+        assert!(offset_of!(UndoObject, data) >= size_of::<i32>());
+        assert_eq!(align_of::<UndoObject>(), align_of::<UndoData>());
+        assert_eq!(size_of::<NativeVec<UndoObject>>(), 3 * size_of::<usize>());
+        assert_eq!(size_of::<NativeVec<Pair>>(), 3 * size_of::<usize>());
+    }
+}

@@ -23,7 +23,6 @@ pub struct PathHost {
     pub word_end: unsafe extern "C" fn(*mut u8) -> *mut u8,
     pub interrupted: unsafe extern "C" fn() -> bool,
 }
-pub(super) const LAYOUT: &[usize] = &[];
 struct PathFile {
     file: *mut c_void,
     name: *mut u8,

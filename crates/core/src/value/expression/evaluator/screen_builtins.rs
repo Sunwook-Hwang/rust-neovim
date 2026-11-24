@@ -49,32 +49,6 @@ screen_builtin!(f_screenstring,reovim_f_screenstring,(h,args:*mut Value,ret:*mut
 });
 screen_builtin!(f_screencol,reovim_f_screencol,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;(*ret).data.number=i64::from(funcs_retired::native::ui_current_col()+1)}});
 screen_builtin!(f_screenrow,reovim_f_screenrow,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;(*ret).data.number=i64::from(funcs_retired::native::ui_current_row()+1)}});
-crate::foundations::layout!(
-    reovim_screen_builtin_layout,
-    ScreenBuiltinHost { evaluator },
-    Grid {
-        handle,
-        chars,
-        attrs,
-        vcols,
-        line_offset,
-        dirty_col,
-        rows,
-        cols,
-        valid,
-        throttled,
-        blending,
-        mouse_enabled,
-        zindex,
-        comp_row,
-        comp_col,
-        comp_width,
-        comp_height,
-        comp_index,
-        comp_disabled,
-        pending_comp_index_update
-    }
-);
 
 #[path = "screen_builtins_funcs_retired.rs"]
 pub(crate) mod screen_builtins_funcs_retired;

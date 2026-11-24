@@ -138,26 +138,6 @@ lvalue!(clear_lval,reovim_lvalue_clear,(lp:*mut LValue)->(),{
     unsafe{let v=values();(v.free)((*lp).expanded.cast());(v.free)((*lp).key.cast());}
 });
 
-crate::foundations::layout!(
-    reovim_lvalue_layout,
-    LValue {
-        name,
-        len,
-        expanded,
-        tv,
-        item,
-        list,
-        range,
-        empty_end,
-        first,
-        last,
-        dict,
-        dict_item,
-        key,
-        blob
-    }
-);
-
 lvalue!(set_var_lval,reovim_lvalue_set,(lp:*mut LValue,end:*mut u8,result:*mut Value,copy:bool,constant:bool,op:*const u8)->(),{
     unsafe {
         let ev = crate::host_tables::evaluator();

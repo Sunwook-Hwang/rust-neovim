@@ -510,61 +510,6 @@ unsafe fn find_mps_values(
 }
 export!(reovim_find_mps_values,find_mps_values,(init:*mut i32,find:*mut i32,backwards:*mut bool,switchit:bool) -> ());
 
-/// # Safety
-/// Output is writable for capacity usize values, or is null for a size query.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_search_layout(out: *mut usize, capacity: usize) -> usize {
-    const DATA: &[usize] = &[
-        core::mem::size_of::<Offset>(),
-        core::mem::align_of::<Offset>(),
-        core::mem::offset_of!(Offset, dir),
-        core::mem::offset_of!(Offset, line),
-        core::mem::offset_of!(Offset, end),
-        core::mem::offset_of!(Offset, amount),
-        core::mem::size_of::<Pattern>(),
-        core::mem::align_of::<Pattern>(),
-        core::mem::offset_of!(Pattern, pattern),
-        core::mem::offset_of!(Pattern, len),
-        core::mem::offset_of!(Pattern, magic),
-        core::mem::offset_of!(Pattern, no_scs),
-        core::mem::offset_of!(Pattern, timestamp),
-        core::mem::offset_of!(Pattern, offset),
-        core::mem::offset_of!(Pattern, additional),
-        core::mem::size_of::<SearchStat>(),
-        core::mem::align_of::<SearchStat>(),
-        core::mem::offset_of!(SearchStat, current),
-        core::mem::offset_of!(SearchStat, count),
-        core::mem::offset_of!(SearchStat, exact),
-        core::mem::offset_of!(SearchStat, incomplete),
-        core::mem::offset_of!(SearchStat, last_maxcount),
-        core::mem::size_of::<SearchStatCache>(),
-        core::mem::align_of::<SearchStatCache>(),
-        core::mem::offset_of!(SearchStatCache, last),
-        core::mem::offset_of!(SearchStatCache, stat),
-        core::mem::offset_of!(SearchStatCache, changedtick),
-        core::mem::offset_of!(SearchStatCache, pattern),
-        core::mem::offset_of!(SearchStatCache, pattern_len),
-        core::mem::offset_of!(SearchStatCache, buffer),
-        core::mem::size_of::<SearchArgs>(),
-        core::mem::align_of::<SearchArgs>(),
-        core::mem::offset_of!(SearchArgs, stop_line),
-        core::mem::offset_of!(SearchArgs, time),
-        core::mem::offset_of!(SearchArgs, timed_out),
-        core::mem::offset_of!(SearchArgs, wrapped),
-    ];
-    let total = DATA.len() + path::LAYOUT.len();
-    if !out.is_null() && capacity >= total {
-        unsafe {
-            ptr::copy_nonoverlapping(DATA.as_ptr(), out, DATA.len());
-            ptr::copy_nonoverlapping(
-                path::LAYOUT.as_ptr(),
-                out.add(DATA.len()),
-                path::LAYOUT.len(),
-            );
-        }
-    }
-    total
-}
 #[allow(clippy::too_many_arguments)]
 unsafe fn search_regcomp(
     h: &SearchHost,

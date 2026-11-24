@@ -98,24 +98,6 @@ if (*args).kind!=STRING{(values().message)((values().translate_text)(c"E474: Inv
   *ret=eval_call_provider(key,c"eval".as_ptr().cast_mut().cast(),list,false);
  }
 });
-crate::foundations::layout!(
-    reovim_provider_layout,
-    StackEntry {
-        line,
-        name,
-        kind,
-        info
-    },
-    CallerScope {
-        script,
-        entry,
-        filename,
-        pattern,
-        full,
-        buffer,
-        call
-    }
-);
 provider!(f_py3eval,reovim_f_py3eval,(args:*mut Value,ret:*mut Value)->(),{unsafe{script_host_eval(c"python3".as_ptr().cast_mut().cast(),args,ret)}});
 provider!(f_perleval,reovim_f_perleval,(args:*mut Value,ret:*mut Value)->(),{unsafe{script_host_eval(c"perl".as_ptr().cast_mut().cast(),args,ret)}});
 provider!(f_rubyeval,reovim_f_rubyeval,(args:*mut Value,ret:*mut Value)->(),{unsafe{script_host_eval(c"ruby".as_ptr().cast_mut().cast(),args,ret)}});

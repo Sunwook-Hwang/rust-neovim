@@ -2216,57 +2216,6 @@ unsafe fn get_raw_global_mark(h: &MarkHost, name: i8) -> ExtendedMark {
 }
 export!(reovim_get_raw_global_mark,get_raw_global_mark,(name:i8) -> ExtendedMark);
 
-/// # Safety
-/// Output is writable for capacity usize values, or null for a size query.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_mark_layout(out: *mut usize, capacity: usize) -> usize {
-    const DATA: &[usize] = &[
-        core::mem::size_of::<View>(),
-        core::mem::align_of::<View>(),
-        core::mem::offset_of!(View, top_offset),
-        core::mem::offset_of!(View, skipcol),
-        core::mem::size_of::<Mark>(),
-        core::mem::align_of::<Mark>(),
-        core::mem::offset_of!(Mark, position),
-        core::mem::offset_of!(Mark, number),
-        core::mem::offset_of!(Mark, timestamp),
-        core::mem::offset_of!(Mark, view),
-        core::mem::offset_of!(Mark, additional),
-        core::mem::size_of::<ExtendedMark>(),
-        core::mem::align_of::<ExtendedMark>(),
-        core::mem::offset_of!(ExtendedMark, mark),
-        core::mem::offset_of!(ExtendedMark, name),
-        core::mem::size_of::<ApiString>(),
-        core::mem::align_of::<ApiString>(),
-        core::mem::offset_of!(ApiString, data),
-        core::mem::offset_of!(ApiString, size),
-        core::mem::size_of::<ApiDict>(),
-        core::mem::align_of::<ApiDict>(),
-        core::mem::offset_of!(ApiDict, size),
-        core::mem::offset_of!(ApiDict, capacity),
-        core::mem::offset_of!(ApiDict, items),
-        core::mem::size_of::<ObjectData>(),
-        core::mem::align_of::<ObjectData>(),
-        core::mem::offset_of!(ObjectData, integer),
-        core::mem::offset_of!(ObjectData, string),
-        core::mem::offset_of!(ObjectData, dict),
-        core::mem::size_of::<Object>(),
-        core::mem::align_of::<Object>(),
-        core::mem::offset_of!(Object, kind),
-        core::mem::offset_of!(Object, data),
-        core::mem::size_of::<Pair>(),
-        core::mem::align_of::<Pair>(),
-        core::mem::offset_of!(Pair, key),
-        core::mem::offset_of!(Pair, value),
-    ];
-    if !out.is_null() && capacity >= DATA.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(DATA.as_ptr(), out, DATA.len());
-        }
-    }
-    DATA.len()
-}
-
 impl MarkHost {
     #[inline]
     pub(crate) unsafe fn topline(&self, a0: *mut c_void, a1: i32) {

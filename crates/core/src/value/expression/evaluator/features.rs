@@ -115,22 +115,6 @@ pub unsafe extern "C" fn reovim_f_has(host: *const FeatureHost, args: *mut Value
         (*ret).data.number = i64::from(found);
     }
 }
-crate::foundations::layout!(
-    reovim_feature_layout,
-    FeatureHost {
-        evaluator,
-        provider,
-        names,
-        count,
-        unix,
-        starting,
-        stdin_tty,
-        stdout_tty,
-        window,
-        shell_error,
-        wsl_cache
-    }
-);
 
 #[path = "features_funcs_retired.rs"]
 pub(crate) mod features_funcs_retired;

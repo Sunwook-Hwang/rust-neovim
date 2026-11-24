@@ -119,11 +119,6 @@ marking!(set_ref_in_item,reovim_gc_item,(tv:*mut Value,id:i32,hash:*mut *mut Has
   _=>false,
  }}
 });
-crate::foundations::layout!(
-    reovim_gc_layout,
-    HashStack { table, previous },
-    ListStack { list, previous }
-);
 
 marking!(free_unref_items,reovim_gc_free_unref,(id:i32)->i32,{
  unsafe{

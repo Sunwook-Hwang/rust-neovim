@@ -92,27 +92,6 @@ channel_builtin!(f_stdioopen,reovim_f_stdioopen,(h,args:*mut Value,ret:*mut Valu
 if !crate::value::reovim_tv_dict_get_callback(v,opts,c"on_print".as_ptr().cast(),8,h.print_callback){return;}reader.buffered=crate::value::reovim_tv_dict_get_number_def(v,opts,c"stdin_buffered".as_ptr().cast(),0)!=0;if reader.buffered && reader.callback.kind==0{reader.dict=opts;}let mut error=ptr::null();let id=funcs_retired::native::reovim_channel_from_stdio_native(rpc,reader,&mut error);if id==0{(v.string_error)(c"E905: Couldn't open stdio channel: %s".as_ptr().cast(),error);}(*ret).data.number=id as i64;(*ret).kind=NUMBER;
  }
 });
-crate::foundations::layout!(
-    reovim_channel_builtin_layout,
-    ChannelBuiltinHost {
-        evaluator,
-        system,
-        unix,
-        offsets,
-        parts,
-        pty_type,
-        print_callback
-    },
-    CallbackReader {
-        callback,
-        dict,
-        buffer,
-        eof,
-        buffered,
-        forward_error,
-        kind
-    }
-);
 
 #[repr(C)]
 pub struct JobWaitHost {

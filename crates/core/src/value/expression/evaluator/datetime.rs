@@ -128,15 +128,6 @@ pub unsafe extern "C" fn reovim_f_strptime(
         (v.free)(enc.cast());
     }
 }
-crate::foundations::layout!(
-    reovim_datetime_layout,
-    DateTimeHost {
-        evaluator,
-        mbyte,
-        tm_size,
-        dst_offset
-    }
-);
 
 #[path = "datetime_funcs_retired.rs"]
 pub(crate) mod datetime_funcs_retired;

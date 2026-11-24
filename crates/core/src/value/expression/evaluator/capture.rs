@@ -99,19 +99,6 @@ pub unsafe extern "C" fn reovim_f_execute(
 ) {
     unsafe { reovim_execute_common(host, args, ret, 0) }
 }
-crate::foundations::layout!(
-    reovim_capture_layout,
-    CaptureHost {
-        evaluator,
-        message_silent,
-        error_silent,
-        error_no_redirect,
-        redirect_off,
-        capture,
-        column
-    },
-    ListLineCookie { list, item }
-);
 
 #[path = "capture_funcs_retired.rs"]
 pub(crate) mod capture_funcs_retired;

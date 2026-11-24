@@ -80,16 +80,3 @@ iteration!(free_for_info,reovim_iteration_free,(state:*mut c_void)->(),{
   else{(v.free)((*fi).string.cast());}(v.free)(fi.cast());
  }
 });
-crate::foundations::layout!(
-    reovim_iteration_layout,
-    ForInfo {
-        semicolon,
-        count,
-        watch,
-        list,
-        blob_index,
-        blob,
-        string,
-        byte_index
-    }
-);

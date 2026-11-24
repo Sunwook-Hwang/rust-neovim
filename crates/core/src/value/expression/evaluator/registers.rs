@@ -87,19 +87,6 @@ if text==buf.as_ptr(){*next_allocated=duplicate(h,text);*output= *next_allocated
   if point!=0{registers_funcs_retired::reovim_register_select_yank(i32::from(point));}(*ret).data.number=0;if set_unnamed{funcs_retired::native::op_reg_set_previous(name);}
  }
 });
-crate::foundations::layout!(
-    reovim_register_builtin_layout,
-    RegisterHost {
-        evaluator,
-        text,
-        vim_register,
-        flags,
-        motions,
-        executing,
-        recording,
-        recorded
-    }
-);
 
 #[path = "registers_funcs_retired.rs"]
 pub(crate) mod registers_funcs_retired;

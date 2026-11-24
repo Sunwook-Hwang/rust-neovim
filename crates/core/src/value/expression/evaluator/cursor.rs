@@ -63,26 +63,6 @@ cursor!(f_getcursorcharpos,reovim_f_getcursorcharpos,(h,args:*mut Value,ret:*mut
 cursor!(f_getpos,reovim_f_getpos,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{getpos_both(h,args,ret,false,false)}});
 cursor!(f_setcharpos,reovim_f_setcharpos,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{set_position(h,args,ret,true)}});
 cursor!(f_setpos,reovim_f_setpos,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{set_position(h,args,ret,false)}});
-crate::foundations::layout!(
-    reovim_cursor_builtin_layout,
-    CursorHost {
-        viewport,
-        evaluator,
-        position,
-        current,
-        offsets,
-        virtual_valid,
-        current_buffer,
-        buffer_number,
-        window_diff,
-        split_keep,
-        skip_top,
-        current_tab,
-        first_window,
-        list_offsets,
-        visual_mode
-    }
-);
 
 cursor!(set_cursorpos,reovim_set_cursorpos,(h,args:*mut Value,ret:*mut Value,charcol:bool)->(),{
  unsafe{

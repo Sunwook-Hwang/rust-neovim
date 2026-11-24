@@ -1876,26 +1876,6 @@ text_internal!(getdigits_int, reovim_getdigits_int, (cursor: *mut *mut u8, stric
 text_internal!(getdigits_int32, reovim_getdigits_int32, (cursor: *mut *mut u8, strict: bool, default: i32) -> i32);
 text_internal!(rem_backslash, reovim_rem_backslash, (p: *const u8) -> bool);
 
-/// # Safety
-/// out has capacity writable size_t slots when capacity is sufficient.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_text_layout(out: *mut usize, capacity: usize) -> usize {
-    const LAYOUT: &[usize] = &[
-        size_of::<StringBuilder>(),
-        core::mem::align_of::<StringBuilder>(),
-        offset_of!(StringBuilder, size),
-        offset_of!(StringBuilder, capacity),
-        offset_of!(StringBuilder, items),
-    ];
-    if capacity >= LAYOUT.len() {
-        // SAFETY: output capacity is checked before copying the complete layout.
-        unsafe {
-            ptr::copy_nonoverlapping(LAYOUT.as_ptr(), out, LAYOUT.len());
-        }
-    }
-    LAYOUT.len()
-}
-
 unsafe fn format_unsigned(
     e: &TextFrame<'_>,
     start: *const u8,

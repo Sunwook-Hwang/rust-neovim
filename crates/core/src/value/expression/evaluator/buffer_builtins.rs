@@ -36,18 +36,6 @@ buffer_builtin!(tv_get_buf_from_arg,reovim_tv_get_buf_from_arg,(h,tv:*mut Value)
 buffer_builtin!(get_buf_arg,reovim_get_buf_arg,(h,tv:*mut Value)->*mut c_void,{
  unsafe{*h.emsg_off+=1;let buffer=tv_get_buf(h,tv,0);*h.emsg_off-=1;if buffer.is_null(){let v=&*(*(*h.evaluator).expression).value;let mut numbuf=[0u8;65];let text=crate::value::reovim_tv_get_string_buf_chk(v,tv,numbuf.as_mut_ptr());(v.string_error)(c"E158: Invalid buffer name: %s".as_ptr().cast(),if text.is_null(){v.empty}else{text});}buffer}
 });
-crate::foundations::layout!(
-    reovim_buffer_builtin_layout,
-    BufferBuiltinHost {
-        evaluator,
-        current,
-        last,
-        magic,
-        compatibility,
-        empty,
-        emsg_off
-    }
-);
 
 #[path = "buffer_builtins_funcs_retired.rs"]
 pub(crate) mod buffer_builtins_funcs_retired;

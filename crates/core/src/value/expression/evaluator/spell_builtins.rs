@@ -50,19 +50,6 @@ if *language(h)==0{(v.message)(c"E756: Spell checking is not possible".as_ptr().
   if call{funcs_retired::native::spell_suggest_list(&mut ga,text,max,capital,false);}crate::value::reovim_tv_list_alloc_ret(v,ret,ga.len as isize);for i in 0..ga.len{crate::value::reovim_tv_list_append_allocated_string(v,(*ret).data.list,*ga.data.cast::<*mut u8>().add(i as usize));}garray::reovim_ga_clear(v.array,&mut ga);*spell_option(h)=saved;
  }
 });
-crate::foundations::layout!(
-    reovim_spell_builtin_layout,
-    SpellBuiltinHost {
-        cursor_owner,
-        evaluator,
-        window,
-        buffer,
-        offsets,
-        attributes,
-        forward,
-        all_words
-    }
-);
 
 impl SpellBuiltinHost {
     #[inline]

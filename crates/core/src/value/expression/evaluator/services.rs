@@ -36,13 +36,6 @@ if output_kind==NUMBER{(*ret).data.number=i64::from(number);}
 });
 service!(f_libcall,reovim_f_libcall,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{libcall_common(h,args,ret,STRING)}});
 service!(f_libcallnr,reovim_f_libcallnr,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{libcall_common(h,args,ret,NUMBER)}});
-crate::foundations::layout!(
-    reovim_service_builtin_layout,
-    ServiceBuiltinHost {
-        evaluator,
-        dialog_types
-    }
-);
 
 #[path = "services_funcs_retired.rs"]
 pub(crate) mod services_funcs_retired;

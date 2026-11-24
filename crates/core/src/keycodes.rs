@@ -631,34 +631,3 @@ export!(reovim_get_special_key_name, get_special_key_name, (c: i32, mods: i32) -
 export!(reovim_find_special_key, find_special_key, (src: *mut *const u8, len: usize, mods: *mut i32, flags: i32, did: *mut bool) -> i32);
 export!(reovim_trans_special, trans_special, (src: *mut *const u8, len: usize, dst: *mut u8, flags: i32, escape: bool, did: *mut bool) -> u32);
 export!(reovim_replace_termcodes, replace_termcodes, (src: *const u8, len: usize, buf: *mut *mut u8, sid: i32, flags: i32, did: *mut bool, cpo: *const u8) -> *mut u8);
-
-/// # Safety
-/// out has capacity writable size_t entries when capacity covers the returned count.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_keycodes_layout(out: *mut usize, capacity: usize) -> usize {
-    const DATA: &[usize] = &[
-        core::mem::size_of::<Modifier>(),
-        core::mem::align_of::<Modifier>(),
-        core::mem::offset_of!(Modifier, mask),
-        core::mem::offset_of!(Modifier, flag),
-        core::mem::offset_of!(Modifier, name),
-        core::mem::size_of::<Name>(),
-        core::mem::align_of::<Name>(),
-        core::mem::offset_of!(Name, key),
-        core::mem::offset_of!(Name, alt),
-        core::mem::offset_of!(Name, data),
-        core::mem::offset_of!(Name, len),
-        core::mem::size_of::<Mouse>(),
-        core::mem::align_of::<Mouse>(),
-        core::mem::offset_of!(Mouse, code),
-        core::mem::offset_of!(Mouse, button),
-        core::mem::offset_of!(Mouse, click),
-        core::mem::offset_of!(Mouse, drag),
-    ];
-    if capacity >= DATA.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(DATA.as_ptr(), out, DATA.len());
-        }
-    }
-    DATA.len()
-}

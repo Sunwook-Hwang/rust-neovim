@@ -58,24 +58,6 @@ input_builtin!(f_feedkeys,reovim_f_feedkeys,(h,args:*mut Value,ret:*mut Value)->
 input_builtin!(f_fnameescape,reovim_f_fnameescape,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{let mut buf=[0u8;65];(*ret).data.string=crate::completion::reovim_vim_strsave_fnameescape(string(h,args,buf.as_mut_ptr()),0,h.options);(*ret).kind=STRING;}
 });
-crate::foundations::layout!(
-    reovim_input_builtin_layout,
-    InputBuiltinHost {
-        evaluator,
-        options,
-        buffer,
-        saved,
-        secret,
-        stars,
-        verbose,
-        row,
-        rows,
-        lines_left,
-        scroll,
-        command_row,
-        mouse_row
-    }
-);
 
 #[path = "input_builtins_funcs_retired.rs"]
 pub(crate) mod input_builtins_funcs_retired;

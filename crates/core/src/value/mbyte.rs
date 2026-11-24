@@ -971,58 +971,6 @@ unsafe fn f_setcellwidths(h: &MbyteHost, args: *mut Value, _ret: *mut Value, _da
 export!(reovim_f_getcellwidths, f_getcellwidths, (args: *mut Value, ret: *mut Value, data: *mut c_void) -> ());
 export!(reovim_f_setcellwidths, f_setcellwidths, (args: *mut Value, ret: *mut Value, data: *mut c_void) -> ());
 
-/// # Safety
-/// out has capacity writable size_t entries when capacity covers the returned count.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_mbyte_layout(out: *mut usize, capacity: usize) -> usize {
-    const DATA: &[usize] = &[
-        core::mem::size_of::<Encoding>(),
-        core::mem::align_of::<Encoding>(),
-        core::mem::offset_of!(Encoding, name),
-        core::mem::offset_of!(Encoding, props),
-        core::mem::offset_of!(Encoding, codepage),
-        core::mem::size_of::<Alias>(),
-        core::mem::align_of::<Alias>(),
-        core::mem::offset_of!(Alias, name),
-        core::mem::offset_of!(Alias, canonical),
-        core::mem::size_of::<Interval>(),
-        core::mem::align_of::<Interval>(),
-        core::mem::offset_of!(Interval, first),
-        core::mem::offset_of!(Interval, last),
-        core::mem::size_of::<Position>(),
-        core::mem::align_of::<Position>(),
-        core::mem::offset_of!(Position, line),
-        core::mem::offset_of!(Position, col),
-        core::mem::offset_of!(Position, extra),
-        core::mem::size_of::<Conversion>(),
-        core::mem::align_of::<Conversion>(),
-        core::mem::offset_of!(Conversion, kind),
-        core::mem::offset_of!(Conversion, factor),
-        core::mem::offset_of!(Conversion, fd),
-        core::mem::offset_of!(Conversion, fail),
-        core::mem::size_of::<MbyteHost>(),
-        core::mem::align_of::<MbyteHost>(),
-        core::mem::offset_of!(MbyteHost, viewport),
-        core::mem::offset_of!(MbyteHost, cmp_flags),
-        core::mem::offset_of!(MbyteHost, compose),
-        core::mem::offset_of!(MbyteHost, boundclass),
-        core::mem::offset_of!(MbyteHost, arabic),
-        core::mem::offset_of!(MbyteHost, bidi),
-        core::mem::offset_of!(MbyteHost, io),
-        core::mem::offset_of!(MbyteHost, io_size),
-        core::mem::offset_of!(MbyteHost, utf8_lengths_zero),
-        core::mem::offset_of!(MbyteHost, iscomposing),
-        core::mem::offset_of!(MbyteHost, current_buf),
-        core::mem::offset_of!(MbyteHost, internal_encoding),
-    ];
-    if capacity >= DATA.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(DATA.as_ptr(), out, DATA.len());
-        }
-    }
-    DATA.len()
-}
-
 unsafe fn encoding_name(h: &MbyteHost, index: i32) -> *mut u8 {
     unsafe {
         if index >= h.encodings_len() as i32 {

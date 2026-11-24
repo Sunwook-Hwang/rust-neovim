@@ -318,7 +318,6 @@ unsafe fn clear_scalar(tv: *mut Value) -> bool {
 }
 /// # Safety
 /// tv is NULL or a live exclusively accessible C typval_T.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_value_clear_scalar(tv: *mut Value) -> bool {
     // SAFETY: false requests the unchanged C traversal for containers and function references.
     unsafe { clear_scalar(tv) }
@@ -1815,158 +1814,6 @@ kernel!(value_bool, reovim_tv2bool, (host: *const ValueHost, tv: *const Value) -
     }
 });
 
-/// # Safety
-/// When capacity suffices, out is writable for the returned number of usize entries.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_value_layout(out: *mut usize, capacity: usize) -> usize {
-    const LAYOUT: &[usize] = &[
-        size_of::<GArray>(),
-        core::mem::align_of::<GArray>(),
-        offset_of!(GArray, len),
-        offset_of!(GArray, maxlen),
-        offset_of!(GArray, itemsize),
-        offset_of!(GArray, growsize),
-        offset_of!(GArray, data),
-        size_of::<ArrayHost>(),
-        core::mem::align_of::<ArrayHost>(),
-        offset_of!(ArrayHost, alloc),
-        offset_of!(ArrayHost, realloc),
-        offset_of!(ArrayHost, free),
-        offset_of!(ArrayHost, sort),
-        offset_of!(ArrayHost, compare),
-        offset_of!(ArrayHost, warn),
-        size_of::<Value>(),
-        core::mem::align_of::<Value>(),
-        offset_of!(Value, kind),
-        offset_of!(Value, lock),
-        offset_of!(Value, data),
-        size_of::<Payload>(),
-        core::mem::align_of::<Payload>(),
-        offset_of!(Payload, number),
-        offset_of!(Payload, float),
-        offset_of!(Payload, small),
-        offset_of!(Payload, string),
-        offset_of!(Payload, list),
-        offset_of!(Payload, dict),
-        offset_of!(Payload, blob),
-        offset_of!(Payload, pointer),
-        size_of::<ListItem>(),
-        core::mem::align_of::<ListItem>(),
-        offset_of!(ListItem, next),
-        offset_of!(ListItem, prev),
-        offset_of!(ListItem, value),
-        size_of::<Watch>(),
-        core::mem::align_of::<Watch>(),
-        offset_of!(Watch, item),
-        offset_of!(Watch, next),
-        size_of::<List>(),
-        core::mem::align_of::<List>(),
-        offset_of!(List, first),
-        offset_of!(List, last),
-        offset_of!(List, watch),
-        offset_of!(List, idx_item),
-        offset_of!(List, copy_list),
-        offset_of!(List, used_next),
-        offset_of!(List, used_prev),
-        offset_of!(List, refs),
-        offset_of!(List, len),
-        offset_of!(List, idx),
-        offset_of!(List, copy_id),
-        offset_of!(List, lock),
-        offset_of!(List, lua_ref),
-        size_of::<StaticList10>(),
-        core::mem::align_of::<StaticList10>(),
-        offset_of!(StaticList10, list),
-        offset_of!(StaticList10, items),
-        size_of::<Queue>(),
-        core::mem::align_of::<Queue>(),
-        offset_of!(Queue, next),
-        offset_of!(Queue, prev),
-        size_of::<Dict>(),
-        core::mem::align_of::<Dict>(),
-        offset_of!(Dict, lock),
-        offset_of!(Dict, scope),
-        offset_of!(Dict, refs),
-        offset_of!(Dict, copy_id),
-        offset_of!(Dict, table),
-        offset_of!(Dict, copy_dict),
-        offset_of!(Dict, used_next),
-        offset_of!(Dict, used_prev),
-        offset_of!(Dict, watchers),
-        offset_of!(Dict, lua_ref),
-        size_of::<DictItem>(),
-        core::mem::align_of::<DictItem>(),
-        offset_of!(DictItem, value),
-        offset_of!(DictItem, flags),
-        offset_of!(DictItem, key),
-        size_of::<Blob>(),
-        core::mem::align_of::<Blob>(),
-        offset_of!(Blob, array),
-        offset_of!(Blob, refs),
-        offset_of!(Blob, lock),
-        size_of::<Callback>(),
-        core::mem::align_of::<Callback>(),
-        offset_of!(Callback, data),
-        offset_of!(Callback, kind),
-        size_of::<ValueHost>(),
-        core::mem::align_of::<ValueHost>(),
-        offset_of!(ValueHost, array),
-        offset_of!(ValueHost, malloc),
-        offset_of!(ValueHost, calloc),
-        offset_of!(ValueHost, free),
-        offset_of!(ValueHost, clear),
-        offset_of!(ValueHost, func_ref),
-        offset_of!(ValueHost, func_unref),
-        offset_of!(ValueHost, partial_unref),
-        offset_of!(ValueHost, clear_lua),
-        offset_of!(ValueHost, message),
-        offset_of!(ValueHost, number_error),
-        offset_of!(ValueHost, string_error),
-        offset_of!(ValueHost, string),
-        offset_of!(ValueHost, format_float),
-        offset_of!(ValueHost, num_errors),
-        offset_of!(ValueHost, str_errors),
-        offset_of!(ValueHost, intern_error),
-        offset_of!(ValueHost, list_index_error),
-        offset_of!(ValueHost, lock),
-        offset_of!(ValueHost, mod_op),
-        offset_of!(ValueHost, breakcheck),
-        offset_of!(ValueHost, hash_add),
-        offset_of!(ValueHost, hash_remove),
-        offset_of!(ValueHost, hash_unlock),
-        offset_of!(ValueHost, hash_clear),
-        offset_of!(ValueHost, notify),
-        offset_of!(ValueHost, readonly),
-        offset_of!(ValueHost, translate_text),
-        offset_of!(ValueHost, check_arg),
-        offset_of!(ValueHost, empty),
-        offset_of!(ValueHost, gc_list),
-        offset_of!(ValueHost, gc_dict),
-        offset_of!(ValueHost, in_free),
-        offset_of!(ValueHost, got_int),
-        offset_of!(ValueHost, removed),
-        offset_of!(ValueHost, lua_noref),
-        offset_of!(ValueHost, cstring),
-        offset_of!(ValueHost, translate),
-        UNKNOWN as usize,
-        NUMBER as usize,
-        STRING as usize,
-        FUNC as usize,
-        LIST as usize,
-        DICT as usize,
-        FLOAT as usize,
-        BOOL as usize,
-        SPECIAL as usize,
-        PARTIAL as usize,
-        BLOB as usize,
-    ];
-    if capacity >= LAYOUT.len() {
-        // SAFETY: the caller reserves at least LAYOUT.len() disjoint entries.
-        unsafe { ptr::copy_nonoverlapping(LAYOUT.as_ptr(), out, LAYOUT.len()) };
-    }
-    LAYOUT.len()
-}
-
 pub mod expression;
 
 pub mod mbyte;
@@ -2041,4 +1888,73 @@ pub(crate) unsafe fn tv_list_append_list(l: *mut List, inner: *mut List) {
 
 pub(crate) unsafe fn tv_list_append_string(l: *mut List, s: *const u8, len: isize) {
     unsafe { reovim_tv_list_append_string(crate::host_tables::value(), l, s, len) }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    use core::mem::{offset_of, size_of};
+
+    #[test]
+    fn value_struct_invariants() {
+        assert_eq!(offset_of!(Value, kind), 0);
+        assert!(offset_of!(Value, data) >= size_of::<i32>());
+        assert!(size_of::<Value>() >= size_of::<Payload>());
+        assert_eq!(offset_of!(ListItem, next), 0);
+        assert_eq!(offset_of!(DictItem, value), 0);
+        assert_eq!(offset_of!(Blob, array), 0);
+        assert_eq!(offset_of!(Callback, data), 0);
+    }
+
+    #[test]
+    fn scalar_clearing_preserves_locks_and_fallback_values() {
+        assert!(unsafe { reovim_value_clear_scalar(ptr::null_mut()) });
+        for kind in UNKNOWN..=BLOB {
+            for lock in 0i32..3i32 {
+                for fill in [0x00u8, 0x5au8, 0xffu8] {
+                    let mut v = core::mem::MaybeUninit::<Value>::uninit();
+                    unsafe {
+                        ptr::write_bytes(v.as_mut_ptr().cast::<u8>(), fill, size_of::<Value>());
+                        let mut tv = v.assume_init();
+                        tv.kind = kind;
+                        tv.lock = lock;
+                        if matches!(kind, STRING | LIST | DICT | BLOB) {
+                            tv.data.string = ptr::null_mut();
+                        }
+                        let supported = !matches!(kind, FUNC | PARTIAL);
+                        assert_eq!(reovim_value_clear_scalar(&raw mut tv), supported);
+                        if supported {
+                            match kind {
+                                UNKNOWN => {}
+                                NUMBER => {
+                                    assert_eq!(tv.kind, NUMBER);
+                                    assert_eq!(tv.lock, 0);
+                                    assert_eq!(tv.data.number, 0);
+                                }
+                                FLOAT => {
+                                    assert_eq!(tv.kind, FLOAT);
+                                    assert_eq!(tv.lock, 0);
+                                    assert_eq!(tv.data.float, 0.0);
+                                }
+                                BOOL => {
+                                    assert_eq!(tv.kind, BOOL);
+                                    assert_eq!(tv.lock, 0);
+                                    assert_eq!(tv.data.small, 0);
+                                }
+                                SPECIAL => {
+                                    assert_eq!(tv.kind, SPECIAL);
+                                    assert_eq!(tv.lock, 0);
+                                    assert_eq!(tv.data.small, 0);
+                                }
+                                STRING | LIST | DICT | BLOB => {
+                                    assert_eq!(tv.lock, 0);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

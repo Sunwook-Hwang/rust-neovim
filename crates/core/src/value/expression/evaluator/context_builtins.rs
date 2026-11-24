@@ -55,32 +55,6 @@ context_builtin!(f_ctxset,reovim_f_ctxset,(h,args:*mut Value,ret:*mut Value)->()
  }
 });
 context_builtin!(f_ctxsize,reovim_f_ctxsize,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;(*ret).kind=NUMBER;(*ret).data.number=funcs_retired::native::ctx_size() as i64;}});
-crate::foundations::layout!(
-    reovim_context_builtin_layout,
-    ContextBuiltinHost {
-        evaluator,
-        allocator,
-        all,
-        flags,
-        dictionary_kind,
-        no_error,
-        did_emsg
-    },
-    Context {
-        regs,
-        jumps,
-        bufs,
-        gvars,
-        funcs
-    },
-    Arena {
-        block,
-        position,
-        size
-    },
-    ApiError { kind, message },
-    ApiObject { kind, data }
-);
 
 #[path = "context_builtins_funcs_retired.rs"]
 pub(crate) mod context_builtins_funcs_retired;

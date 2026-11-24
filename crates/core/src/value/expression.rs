@@ -1741,49 +1741,6 @@ expression!(f_reduce, reovim_f_reduce, (e: *const ExpressionHost, args: *mut Val
     }
 });
 
-/// # Safety
-/// out has capacity writable usize entries when capacity covers the layout.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_expression_layout(out: *mut usize, capacity: usize) -> usize {
-    const LAYOUT: &[usize] = &[
-        size_of::<Partial>(),
-        core::mem::align_of::<Partial>(),
-        offset_of!(Partial, refs),
-        offset_of!(Partial, copy_id),
-        offset_of!(Partial, name),
-        offset_of!(Partial, func),
-        offset_of!(Partial, auto),
-        offset_of!(Partial, argc),
-        offset_of!(Partial, argv),
-        offset_of!(Partial, dict),
-        size_of::<DictWatcher>(),
-        core::mem::align_of::<DictWatcher>(),
-        offset_of!(DictWatcher, callback),
-        offset_of!(DictWatcher, pattern),
-        offset_of!(DictWatcher, len),
-        offset_of!(DictWatcher, node),
-        offset_of!(DictWatcher, busy),
-        offset_of!(DictWatcher, needs_free),
-        size_of::<Join>(),
-        core::mem::align_of::<Join>(),
-        offset_of!(Join, string),
-        offset_of!(Join, len),
-        offset_of!(Join, tofree),
-        size_of::<CallbackPayload>(),
-        core::mem::align_of::<CallbackPayload>(),
-        offset_of!(CallbackPayload, pointer),
-        offset_of!(CallbackPayload, pointer),
-        offset_of!(CallbackPayload, lua_ref),
-    ];
-    if capacity >= LAYOUT.len() {
-        // SAFETY: caller provides a writable buffer of capacity entries.
-        unsafe {
-            ptr::copy_nonoverlapping(LAYOUT.as_ptr(), out, LAYOUT.len());
-        }
-    }
-    LAYOUT.len()
-}
-
 expression!(f_extend, reovim_f_extend, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {unsafe {extend(e,args,ret,c"extend() argument".as_ptr().cast_mut().cast(),false);}});
 
 expression!(f_extendnew, reovim_f_extendnew, (e: *const ExpressionHost, args: *mut Value, ret: *mut Value) -> (), {unsafe {extend(e,args,ret,c"extendnew() argument".as_ptr().cast_mut().cast(),true);}});

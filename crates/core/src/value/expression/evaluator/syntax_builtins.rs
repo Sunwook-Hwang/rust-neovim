@@ -67,17 +67,6 @@ if ch!=0{funcs_retired::native::schar_get(text.as_mut_ptr(),ch);}}
 syntax_builtin!(f_synstack,reovim_f_synstack,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{let v=values(h);(*ret).kind=LIST;(*ret).data.list=ptr::null_mut();let(line,col)=location(h,args);if in_lines(h,line) && col>=0 && col<=funcs_retired::native::ml_get_len(line){crate::value::reovim_tv_list_alloc_ret(v,ret,-3);funcs_retired::native::syn_get_id(*h.window,line,col,0,ptr::null_mut(),1);let mut i=0;loop{let id=funcs_retired::native::syn_get_stack_item(i);i+=1;if id<0{break;}crate::value::reovim_tv_list_append_number(v,(*ret).data.list,i64::from(id));}}}
 });
-crate::foundations::layout!(
-    reovim_syntax_builtin_layout,
-    SyntaxBuiltinHost {
-        evaluator,
-        window,
-        buffer,
-        offsets,
-        attributes,
-        conceal
-    }
-);
 
 #[path = "syntax_builtins_funcs_retired.rs"]
 pub(crate) mod syntax_builtins_funcs_retired;

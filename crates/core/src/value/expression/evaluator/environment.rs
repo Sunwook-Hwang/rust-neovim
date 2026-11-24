@@ -69,15 +69,6 @@ environment!(f_hostname,reovim_f_hostname,(h,args:*mut Value,ret:*mut Value)->()
 });
 environment!(f_getpid,reovim_f_getpid,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;(*ret).data.number=funcs_retired::native::os_get_pid();}});
 environment!(f_localtime,reovim_f_localtime,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;(*ret).data.number=environment_funcs_retired::reovim_environment_time();}});
-crate::foundations::layout!(
-    reovim_environment_layout,
-    EnvironmentHost {
-        evaluator,
-        microsoft,
-        xdg_types,
-        separator
-    }
-);
 
 environment!(list2proftime,reovim_list2proftime,(h,arg:*mut Value,time:*mut u64)->i32,{
  unsafe{if (*arg).kind!=LIST{return 0;}let list=(*arg).data.list;if list.is_null() || (*list).len!=2{return 0;}let mut error=false;let high=crate::value::reovim_tv_list_find_nr(values(h),list,0,&mut error) as i32;let low=crate::value::reovim_tv_list_find_nr(values(h),list,1,&mut error) as i32;if error{return 0;}

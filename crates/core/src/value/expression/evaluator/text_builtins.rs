@@ -116,7 +116,6 @@ text_builtin!(f_keytrans, reovim_f_keytrans, {
         (values(h).free)(escaped.cast());
     }
 });
-crate::foundations::layout!(reovim_text_builtin_layout, TextBuiltinHost { evaluator });
 
 text_builtin!(f_gettext, reovim_f_gettext, {
     |h: &TextBuiltinHost, args: *mut Value, ret: *mut Value| unsafe {
