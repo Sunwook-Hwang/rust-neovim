@@ -97,7 +97,6 @@ unsafe fn override_ui(h: &UiHost) -> bool {
 }
 /// # Safety
 /// Host references live native UI clients and termguicolors configuration.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_rgb_attached(host: *const UiHost) -> bool {
     unsafe {
         let h = &*host;
@@ -115,7 +114,6 @@ pub unsafe extern "C" fn reovim_ui_rgb_attached(host: *const UiHost) -> bool {
 }
 /// # Safety
 /// Host references live native UI clients.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_gui_attached(host: *const UiHost) -> bool {
     unsafe {
         let h = &*host;
@@ -130,7 +128,6 @@ pub unsafe extern "C" fn reovim_ui_gui_attached(host: *const UiHost) -> bool {
 }
 /// # Safety
 /// Host references live native UI clients.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_override(host: *const UiHost) -> bool {
     unsafe { override_ui(&*host) }
 }
@@ -215,7 +212,6 @@ unsafe fn refresh(h: &UiHost) {
 }
 /// # Safety
 /// Host points to native UI negotiation, option and screen state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_refresh(host: *const UiHost) {
     unsafe {
         refresh(&*host);
@@ -223,7 +219,6 @@ pub unsafe extern "C" fn reovim_ui_refresh(host: *const UiHost) {
 }
 /// # Safety
 /// Host points to native UI clients.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_pum_get_height(host: *const UiHost) -> i32 {
     unsafe {
         let h = &*host;
@@ -243,7 +238,6 @@ pub unsafe extern "C" fn reovim_ui_pum_get_height(host: *const UiHost) -> i32 {
 }
 /// # Safety
 /// Output pointers are writable; host points to native UI popup positions.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_pum_get_pos(
     width: *mut f64,
     height: *mut f64,
@@ -286,7 +280,6 @@ unsafe fn set_extension(h: &UiHost, ui: *mut RemoteUi, extension: usize, active:
 }
 /// # Safety
 /// UI is native-owned and extension is a valid UIExtension value.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_set_ext_option(
     ui: *mut RemoteUi,
     extension: i32,
@@ -394,7 +387,6 @@ pub unsafe extern "C" fn reovim_ui_check_mouse(_host: *const UiHost) {
 }
 /// # Safety
 /// Host points to native cursor mode state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_cursor_shape_no_check_conceal(host: *const UiHost) {
     unsafe {
         let h = &*host;
@@ -410,7 +402,6 @@ pub unsafe extern "C" fn reovim_ui_cursor_shape_no_check_conceal(host: *const Ui
 }
 /// # Safety
 /// Host points to native current window geometry and compositor grids.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_cursor_is_behind_floatwin(host: *const UiHost) -> bool {
     unsafe {
         let h = &*host;
@@ -444,7 +435,6 @@ pub unsafe extern "C" fn reovim_ui_cursor_is_behind_floatwin(host: *const UiHost
 }
 /// # Safety
 /// UI and host point to native clients; channel identifies that native UI.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_attach_impl(
     ui: *mut RemoteUi,
     channel: u64,
@@ -496,7 +486,6 @@ pub unsafe extern "C" fn reovim_ui_attach_impl(
 }
 /// # Safety
 /// UI is an attached native client; host points to native client and compositor state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_detach_impl(
     ui: *mut RemoteUi,
     channel: u64,
@@ -608,7 +597,6 @@ unsafe fn remove_callback(h: &UiHost, namespace: u32, check_error: bool) {
 }
 /// # Safety
 /// Host references the native callback map and capability storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_cb_update_ext(host: *const UiHost) {
     unsafe {
         update_callback_extensions(&*host);
@@ -616,7 +604,6 @@ pub unsafe extern "C" fn reovim_ui_cb_update_ext(host: *const UiHost) {
 }
 /// # Safety
 /// Extensions references five booleans; reference ownership transfers to the native map.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_add_cb(
     namespace: u32,
     reference: i32,
@@ -651,7 +638,6 @@ pub unsafe extern "C" fn reovim_ui_add_cb(
 }
 /// # Safety
 /// Host references the live native callback map and UI state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_remove_cb(
     namespace: u32,
     check_error: bool,
@@ -758,7 +744,6 @@ pub struct ScreenGridPrefix {
 }
 /// # Safety
 /// Grid storage and native event services remain live during the line emission.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_line(
     grid: *mut ScreenGridPrefix,
     row: i32,
@@ -801,7 +786,6 @@ pub unsafe extern "C" fn reovim_ui_line(
 }
 /// # Safety
 /// Host references native UI state, windows and synchronous event services.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_flush(host: *const UiHost) {
     unsafe {
         let h = &*host;
@@ -926,7 +910,6 @@ unsafe fn put_info(dict: &mut ApiDict, key: *const u8, value: ApiObject) {
 }
 /// # Safety
 /// Arena is native-owned and outlives the returned UI dictionaries.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_array(arena: *mut Arena, host: *const UiHost) -> ApiArray {
     unsafe {
         let h = &*host;
@@ -1013,7 +996,6 @@ pub unsafe extern "C" fn reovim_ui_array(arena: *mut Arena, host: *const UiHost)
 
 /// # Safety
 /// Host references native beep state, options and event services.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_vim_beep(value: u32, host: *const UiHost) {
     unsafe {
         let h = &*host;
@@ -1063,7 +1045,6 @@ pub unsafe extern "C" fn reovim_vim_beep(value: u32, host: *const UiHost) {
 
 /// # Safety
 /// Host references live native windows; error follows the native API ownership contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_grid_resize(
     handle: i32,
     width: i32,
@@ -1107,7 +1088,6 @@ pub unsafe extern "C" fn reovim_ui_grid_resize(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_log(name: *const u8, host: *const UiHost) {
     unsafe {
         let h = &*host;
@@ -1134,7 +1114,6 @@ pub unsafe extern "C" fn reovim_ui_log(name: *const u8, host: *const UiHost) {
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_free_all_mem(host: *const UiHost) {
     unsafe {
         let h = &*host;
@@ -1241,7 +1220,6 @@ core_export!(reovim_ui_schedule_refresh,()->(),h,{retired::reovim_ui_enqueue_ref
 core_export!(reovim_ui_attach_error,(namespace:u32,name:*const u8,text:*const u8)->(),h,{let ns=crate::api::incoming::reovim_api_indirect_reovim_ui_namespace_name(namespace);retired::reovim_ui_callback_log(name,ns,text);let mut args=[crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:name.cast_mut()}},crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:ns.cast_mut()}},crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:text.cast_mut()}},crate::value::Value{kind:0,lock:0,data:crate::value::Payload{number:0}}];crate::message::schedule_typed(c"Error in \"%s\" UI event handler (ns=%s):\n%s".as_ptr().cast(),args.as_mut_ptr(),true,&*h.messages);});
 /// # Safety
 /// Event argv[0] contains the live host enqueued by the matching scheduler.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_refresh_callback(args: *mut *mut c_void) {
     unsafe {
         reovim_ui_refresh((*args).cast());

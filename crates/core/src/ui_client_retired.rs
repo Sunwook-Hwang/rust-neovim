@@ -5,13 +5,13 @@
 //! `ui_client_event_*` handlers (22 generated + 6 manual).
 
 use super::{
-    GridLine, Handler, Host, reovim_handle_ui_client_redraw, reovim_ui_client_attach,
-    reovim_ui_client_attach_to_restarted_server, reovim_ui_client_detach,
-    reovim_ui_client_dict2hlattrs, reovim_ui_client_event_connect,
-    reovim_ui_client_event_error_exit, reovim_ui_client_event_grid_line,
-    reovim_ui_client_event_grid_resize, reovim_ui_client_event_raw_line,
-    reovim_ui_client_event_restart, reovim_ui_client_get_redraw_handler, reovim_ui_client_run,
-    reovim_ui_client_set_size, reovim_ui_client_start_server, reovim_ui_client_stop,
+    GridLine, Handler, Host, reovim_handle_ui_client_redraw,
+    reovim_ui_client_attach_to_restarted_server, reovim_ui_client_dict2hlattrs,
+    reovim_ui_client_event_connect, reovim_ui_client_event_error_exit,
+    reovim_ui_client_event_grid_line, reovim_ui_client_event_grid_resize,
+    reovim_ui_client_event_raw_line, reovim_ui_client_event_restart,
+    reovim_ui_client_get_redraw_handler, reovim_ui_client_run, reovim_ui_client_start_server,
+    reovim_ui_client_stop,
 };
 use crate::{
     allocation::{AllocationHost, Arena},
@@ -527,7 +527,6 @@ pub unsafe extern "C" fn ui_client_handler_hash(s: *const u8, len: usize) -> i32
 
 // Core C entry points (10).
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_start_server(
     exepath: *const u8,
     argc: usize,
@@ -536,21 +535,6 @@ pub unsafe extern "C" fn ui_client_start_server(
     unsafe { reovim_ui_client_start_server(exepath, argc, argv, &raw const reovim_ui_client_host) }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_client_attach(width: i32, height: i32, term: *const u8, rgb: bool) {
-    unsafe {
-        reovim_ui_client_attach(width, height, term, rgb, &raw const reovim_ui_client_host);
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_client_detach() {
-    unsafe {
-        reovim_ui_client_detach(&raw const reovim_ui_client_host);
-    }
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_run() -> ! {
     unsafe { reovim_ui_client_run(&raw const reovim_ui_client_host) }
 }
@@ -559,13 +543,6 @@ pub unsafe extern "C" fn ui_client_run() -> ! {
 pub unsafe extern "C" fn ui_client_stop() {
     unsafe {
         reovim_ui_client_stop(&raw const reovim_ui_client_host);
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_client_set_size(width: i32, height: i32) {
-    unsafe {
-        reovim_ui_client_set_size(width, height, &raw const reovim_ui_client_host);
     }
 }
 
@@ -607,7 +584,6 @@ pub unsafe extern "C" fn ui_client_attach_to_restarted_server() {
 
 // Manual `ui_client_event_*` handlers (6).
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_grid_resize(args: ApiArray) {
     unsafe {
         reovim_ui_client_event_grid_resize(args, &raw const reovim_ui_client_host);
@@ -628,21 +604,18 @@ pub unsafe extern "C" fn ui_client_event_raw_line(g: *mut GridLine) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_connect(args: ApiArray) {
     unsafe {
         reovim_ui_client_event_connect(args, &raw const reovim_ui_client_host);
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_restart(args: ApiArray) {
     unsafe {
         reovim_ui_client_event_restart(args, &raw const reovim_ui_client_host);
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_error_exit(args: ApiArray) {
     unsafe {
         reovim_ui_client_event_error_exit(args, &raw const reovim_ui_client_host);
@@ -658,7 +631,6 @@ unsafe fn log_event_error(func: &core::ffi::CStr, msg: &core::ffi::CStr) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_mode_info_set(args: ApiArray) {
     unsafe {
         if args.size < 2
@@ -679,42 +651,36 @@ pub unsafe extern "C" fn ui_client_event_mode_info_set(args: ApiArray) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_update_menu(_args: ApiArray) {
     unsafe {
         tui_update_menu(tui);
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_busy_start(_args: ApiArray) {
     unsafe {
         tui_busy_start(tui);
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_busy_stop(_args: ApiArray) {
     unsafe {
         tui_busy_stop(tui);
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_mouse_on(_args: ApiArray) {
     unsafe {
         tui_mouse_on(tui);
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_mouse_off(_args: ApiArray) {
     unsafe {
         tui_mouse_off(tui);
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_mode_change(args: ApiArray) {
     unsafe {
         if args.size < 2
@@ -735,35 +701,30 @@ pub unsafe extern "C" fn ui_client_event_mode_change(args: ApiArray) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_bell(_args: ApiArray) {
     unsafe {
         tui_bell(tui);
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_visual_bell(_args: ApiArray) {
     unsafe {
         tui_visual_bell(tui);
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_flush(_args: ApiArray) {
     unsafe {
         tui_flush(tui);
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_suspend(_args: ApiArray) {
     unsafe {
         tui_suspend(tui);
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_set_title(args: ApiArray) {
     unsafe {
         if args.size < 1 || (*args.items).kind != K_OBJECT_TYPE_STRING {
@@ -777,7 +738,6 @@ pub unsafe extern "C" fn ui_client_event_set_title(args: ApiArray) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_set_icon(args: ApiArray) {
     unsafe {
         if args.size < 1 || (*args.items).kind != K_OBJECT_TYPE_STRING {
@@ -791,7 +751,6 @@ pub unsafe extern "C" fn ui_client_event_set_icon(args: ApiArray) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_screenshot(args: ApiArray) {
     unsafe {
         if args.size < 1 || (*args.items).kind != K_OBJECT_TYPE_STRING {
@@ -805,7 +764,6 @@ pub unsafe extern "C" fn ui_client_event_screenshot(args: ApiArray) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_option_set(args: ApiArray) {
     unsafe {
         if args.size < 2 || (*args.items).kind != K_OBJECT_TYPE_STRING {
@@ -819,7 +777,6 @@ pub unsafe extern "C" fn ui_client_event_option_set(args: ApiArray) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_chdir(args: ApiArray) {
     unsafe {
         if args.size < 1 || (*args.items).kind != K_OBJECT_TYPE_STRING {
@@ -830,7 +787,6 @@ pub unsafe extern "C" fn ui_client_event_chdir(args: ApiArray) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_ui_send(args: ApiArray) {
     unsafe {
         if args.size < 1 || (*args.items).kind != K_OBJECT_TYPE_STRING {
@@ -844,7 +800,6 @@ pub unsafe extern "C" fn ui_client_event_ui_send(args: ApiArray) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_default_colors_set(args: ApiArray) {
     unsafe {
         if args.size < 5 || (0..5).any(|i| (*args.items.add(i)).kind != K_OBJECT_TYPE_INTEGER) {
@@ -865,7 +820,6 @@ pub unsafe extern "C" fn ui_client_event_default_colors_set(args: ApiArray) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_hl_attr_define(args: ApiArray) {
     unsafe {
         if args.size < 4
@@ -896,7 +850,6 @@ pub unsafe extern "C" fn ui_client_event_hl_attr_define(args: ApiArray) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_grid_clear(args: ApiArray) {
     unsafe {
         if args.size < 1 || (*args.items).kind != K_OBJECT_TYPE_INTEGER {
@@ -910,7 +863,6 @@ pub unsafe extern "C" fn ui_client_event_grid_clear(args: ApiArray) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_grid_cursor_goto(args: ApiArray) {
     unsafe {
         if args.size < 3 || (0..3).any(|i| (*args.items.add(i)).kind != K_OBJECT_TYPE_INTEGER) {
@@ -929,7 +881,6 @@ pub unsafe extern "C" fn ui_client_event_grid_cursor_goto(args: ApiArray) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_grid_scroll(args: ApiArray) {
     unsafe {
         if args.size < 7 || (0..7).any(|i| (*args.items.add(i)).kind != K_OBJECT_TYPE_INTEGER) {

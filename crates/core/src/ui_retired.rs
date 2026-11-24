@@ -5,20 +5,17 @@
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
 use super::{
-    Arena, EXT_COUNT, EventCallback, MAX_UI_COUNT, RemoteUi, ScreenGridPrefix, UiHost,
-    reovim_do_autocmd_uienter_all, reovim_ui_active, reovim_ui_add_cb, reovim_ui_array,
-    reovim_ui_attach_impl, reovim_ui_busy_start, reovim_ui_busy_stop, reovim_ui_call_event,
-    reovim_ui_can_attach_more, reovim_ui_check_cursor_grid, reovim_ui_check_mouse,
+    EXT_COUNT, EventCallback, MAX_UI_COUNT, RemoteUi, UiHost, reovim_do_autocmd_uienter_all,
+    reovim_ui_active, reovim_ui_add_cb, reovim_ui_busy_start, reovim_ui_busy_stop,
+    reovim_ui_call_event, reovim_ui_can_attach_more, reovim_ui_check_cursor_grid,
     reovim_ui_current_col, reovim_ui_current_row, reovim_ui_cursor_goto, reovim_ui_cursor_shape,
-    reovim_ui_cursor_shape_no_check_conceal, reovim_ui_default_colors_set, reovim_ui_detach_impl,
-    reovim_ui_flush, reovim_ui_grid_cursor_goto, reovim_ui_grid_resize, reovim_ui_gui_attached,
-    reovim_ui_has, reovim_ui_init, reovim_ui_line, reovim_ui_log, reovim_ui_mode_info_set,
-    reovim_ui_mouse_has, reovim_ui_override, reovim_ui_pum_get_height, reovim_ui_pum_get_pos,
-    reovim_ui_refresh, reovim_ui_remove_cb, reovim_ui_rgb_attached, reovim_ui_schedule_refresh,
-    reovim_ui_set_ext_option, reovim_vim_beep,
+    reovim_ui_default_colors_set, reovim_ui_flush, reovim_ui_grid_cursor_goto,
+    reovim_ui_gui_attached, reovim_ui_has, reovim_ui_log, reovim_ui_mode_info_set,
+    reovim_ui_override, reovim_ui_refresh, reovim_ui_remove_cb, reovim_ui_rgb_attached,
+    reovim_vim_beep,
 };
 use crate::cursor::shape::Host as CursorShapeHost;
-use crate::decoration::{ApiArray, ApiData, ApiError, ApiObject, ApiString};
+use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
 use crate::highlight::HlAttrs;
 use crate::lua::converter::executor::RuntimeHost as LuaRuntimeHost;
 use crate::maps::{Map, MapHash, Set};
@@ -195,7 +192,6 @@ unsafe extern "C" {
     fn remote_ui_set_title(ui: *mut RemoteUi, title: ApiString);
     fn remote_ui_stop(ui: *mut RemoteUi);
     fn remote_ui_suspend(ui: *mut RemoteUi);
-    fn remote_ui_ui_send(ui: *mut RemoteUi, content: ApiString);
     fn remote_ui_update_menu(ui: *mut RemoteUi);
     fn remote_ui_visual_bell(ui: *mut RemoteUi);
     fn remote_ui_win_viewport(
@@ -416,10 +412,6 @@ pub static reovim_ui_host: UiHost = UiHost {
 
 // 36 public C entry points retired from `ui.c`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_init() {
-    unsafe { reovim_ui_init(&raw const reovim_ui_host) }
-}
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_rgb_attached() -> bool {
     unsafe { reovim_ui_rgb_attached(&raw const reovim_ui_host) }
 }
@@ -438,23 +430,6 @@ pub unsafe extern "C" fn ui_active() -> usize {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_refresh() {
     unsafe { reovim_ui_refresh(&raw const reovim_ui_host) }
-}
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_pum_get_height() -> i32 {
-    unsafe { reovim_ui_pum_get_height(&raw const reovim_ui_host) }
-}
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_pum_get_pos(
-    pwidth: *mut f64,
-    pheight: *mut f64,
-    prow: *mut f64,
-    pcol: *mut f64,
-) -> bool {
-    unsafe { reovim_ui_pum_get_pos(pwidth, pheight, prow, pcol, &raw const reovim_ui_host) }
-}
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_schedule_refresh() {
-    unsafe { reovim_ui_schedule_refresh(&raw const reovim_ui_host) }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_default_colors_set() {
@@ -479,43 +454,6 @@ pub unsafe extern "C" fn do_autocmd_uienter_all() {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_can_attach_more() -> bool {
     unsafe { reovim_ui_can_attach_more(&raw const reovim_ui_host) }
-}
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_attach_impl(ui: *mut RemoteUi, chanid: u64) {
-    unsafe { reovim_ui_attach_impl(ui, chanid, &raw const reovim_ui_host) }
-}
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_detach_impl(ui: *mut RemoteUi, chanid: u64) {
-    unsafe { reovim_ui_detach_impl(ui, chanid, &raw const reovim_ui_host) }
-}
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_set_ext_option(ui: *mut RemoteUi, ext: i32, active: bool) {
-    unsafe { reovim_ui_set_ext_option(ui, ext, active, &raw const reovim_ui_host) }
-}
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_line(
-    grid: *mut ScreenGridPrefix,
-    row: i32,
-    invalid_row: bool,
-    startcol: i32,
-    endcol: i32,
-    clearcol: i32,
-    clearattr: i32,
-    wrap: bool,
-) {
-    unsafe {
-        reovim_ui_line(
-            grid,
-            row,
-            invalid_row,
-            startcol,
-            endcol,
-            clearcol,
-            clearattr,
-            wrap,
-            &raw const reovim_ui_host,
-        )
-    }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_cursor_goto(new_row: i32, new_col: i32) {
@@ -546,37 +484,12 @@ pub unsafe extern "C" fn ui_flush() {
     unsafe { reovim_ui_flush(&raw const reovim_ui_host) }
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_check_mouse() {
-    unsafe { reovim_ui_check_mouse(&raw const reovim_ui_host) }
-}
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_mouse_has(mode: i32) -> bool {
-    unsafe { reovim_ui_mouse_has(mode, &raw const reovim_ui_host) }
-}
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_cursor_shape_no_check_conceal() {
-    unsafe { reovim_ui_cursor_shape_no_check_conceal(&raw const reovim_ui_host) }
-}
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_cursor_shape() {
     unsafe { reovim_ui_cursor_shape(&raw const reovim_ui_host) }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_has(ext: i32) -> bool {
     unsafe { reovim_ui_has(ext, &raw const reovim_ui_host) }
-}
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_array(arena: *mut Arena) -> ApiArray {
-    unsafe { reovim_ui_array(arena, &raw const reovim_ui_host) }
-}
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_grid_resize(
-    grid_handle: i32,
-    width: i32,
-    height: i32,
-    err: *mut ApiError,
-) {
-    unsafe { reovim_ui_grid_resize(grid_handle, width, height, err, &raw const reovim_ui_host) }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_event(name: *mut u8, args: ApiArray) {
@@ -611,7 +524,6 @@ pub unsafe extern "C" fn ui_call_mode_info_set(enabled: bool, cursor_styles: Api
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_update_menu() {
     unsafe {
         let mut any_call = false;
@@ -706,7 +618,6 @@ pub unsafe extern "C" fn ui_call_mouse_off() {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_mode_change(mode: ApiString, mode_idx: i64) {
     unsafe {
         let mut any_call = false;
@@ -808,7 +719,6 @@ pub unsafe extern "C" fn ui_call_restart(listen_addr: ApiString) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_suspend() {
     unsafe {
         let mut any_call = false;
@@ -846,7 +756,6 @@ pub unsafe extern "C" fn ui_call_set_title(title: ApiString) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_set_icon(icon: ApiString) {
     unsafe {
         let mut any_call = false;
@@ -865,7 +774,6 @@ pub unsafe extern "C" fn ui_call_set_icon(icon: ApiString) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_screenshot(path: ApiString) {
     unsafe {
         let mut any_call = false;
@@ -942,283 +850,6 @@ pub unsafe extern "C" fn ui_call_stop() {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_call_ui_send(content: ApiString) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_ui_send(ui, content);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"ui_send".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_call_update_fg(fg: i64) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 2,
-            data: ApiData { integer: fg },
-        }];
-        ui_call_event(
-            c"update_fg".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_call_update_bg(bg: i64) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 2,
-            data: ApiData { integer: bg },
-        }];
-        ui_call_event(
-            c"update_bg".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_call_update_sp(sp: i64) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 2,
-            data: ApiData { integer: sp },
-        }];
-        ui_call_event(
-            c"update_sp".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_call_resize(width: i64, height: i64) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 2] = [
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: width },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: height },
-            },
-        ];
-        ui_call_event(
-            c"resize".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 2,
-                capacity: 2,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_call_clear() {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        ui_call_event(
-            c"clear".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
-        );
-        ENTERED = false;
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_call_eol_clear() {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        ui_call_event(
-            c"eol_clear".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
-        );
-        ENTERED = false;
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_call_cursor_goto(row: i64, col: i64) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 2] = [
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: row },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: col },
-            },
-        ];
-        ui_call_event(
-            c"cursor_goto".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 2,
-                capacity: 2,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_call_put(str: ApiString) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 4,
-            data: ApiData { string: str },
-        }];
-        ui_call_event(
-            c"put".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_call_set_scroll_region(top: i64, bot: i64, left: i64, right: i64) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 4] = [
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: top },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: bot },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: left },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: right },
-            },
-        ];
-        ui_call_event(
-            c"set_scroll_region".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 4,
-                capacity: 4,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_call_scroll(count: i64) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 2,
-            data: ApiData { integer: count },
-        }];
-        ui_call_event(
-            c"scroll".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_default_colors_set(
     rgb_fg: i64,
     rgb_bg: i64,
@@ -1246,7 +877,6 @@ pub unsafe extern "C" fn ui_call_default_colors_set(
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_hl_attr_define(
     id: i64,
     rgb_attrs: HlAttrs,
@@ -1270,7 +900,6 @@ pub unsafe extern "C" fn ui_call_hl_attr_define(
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_hl_group_set(name: ApiString, id: i64) {
     unsafe {
         let mut any_call = false;
@@ -1347,7 +976,6 @@ pub unsafe extern "C" fn ui_call_grid_clear(grid: i64) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_grid_cursor_goto(grid: i64, row: i64, col: i64) {
     unsafe {
         ui_comp_grid_cursor_goto(grid, row, col);
@@ -1389,54 +1017,6 @@ pub unsafe extern "C" fn ui_composed_call_grid_cursor_goto(grid: i64, row: i64, 
                 &raw const reovim_ui_host,
             );
         }
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_call_grid_line(
-    grid: i64,
-    row: i64,
-    col_start: i64,
-    data: ApiArray,
-    wrap: bool,
-) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 5] = [
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: grid },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: row },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: col_start },
-            },
-            ApiObject {
-                kind: 5,
-                data: ApiData { array: data },
-            },
-            ApiObject {
-                kind: 1,
-                data: ApiData { boolean: wrap },
-            },
-        ];
-        ui_call_event(
-            c"grid_line".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 5,
-                capacity: 5,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
     }
 }
 
@@ -1519,7 +1099,6 @@ pub unsafe extern "C" fn ui_call_grid_destroy(grid: i64) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_raw_line(
     grid: i64,
     row: i64,
@@ -1584,7 +1163,6 @@ pub unsafe extern "C" fn ui_composed_call_raw_line(
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_win_pos(
     grid: i64,
     win: i32,
@@ -1731,7 +1309,6 @@ pub unsafe extern "C" fn ui_call_win_float_pos(
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_win_external_pos(grid: i64, win: i32) {
     static mut ENTERED: bool = false;
     unsafe {
@@ -1838,33 +1415,6 @@ pub unsafe extern "C" fn ui_call_msg_set_pos(
     }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_composed_call_msg_set_pos(
-    grid: i64,
-    row: i64,
-    scrolled: bool,
-    sep_char: ApiString,
-    zindex: i64,
-    compindex: i64,
-) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if (*ui).composed {
-                remote_ui_msg_set_pos(ui, grid, row, scrolled, sep_char, zindex, compindex);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"msg_set_pos".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_win_viewport(
     grid: i64,
     win: i32,
@@ -1902,7 +1452,6 @@ pub unsafe extern "C" fn ui_call_win_viewport(
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_win_viewport_margins(
     grid: i64,
     win: i32,
@@ -2183,7 +1732,6 @@ pub unsafe extern "C" fn ui_call_cmdline_show(
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_cmdline_pos(pos: i64, level: i64) {
     static mut ENTERED: bool = false;
     unsafe {
@@ -2213,7 +1761,6 @@ pub unsafe extern "C" fn ui_call_cmdline_pos(pos: i64, level: i64) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_cmdline_special_char(c: ApiString, shift: bool, level: i64) {
     static mut ENTERED: bool = false;
     unsafe {
@@ -2335,74 +1882,6 @@ pub unsafe extern "C" fn ui_call_cmdline_block_hide() {
         ENTERED = true;
         ui_call_event(
             c"cmdline_block_hide".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
-        );
-        ENTERED = false;
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_call_wildmenu_show(items: ApiArray) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 5,
-            data: ApiData { array: items },
-        }];
-        ui_call_event(
-            c"wildmenu_show".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_call_wildmenu_select(selected: i64) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 2,
-            data: ApiData { integer: selected },
-        }];
-        ui_call_event(
-            c"wildmenu_select".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ui_call_wildmenu_hide() {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        ui_call_event(
-            c"wildmenu_hide".as_ptr().cast_mut().cast(),
             ApiArray {
                 size: 0,
                 capacity: 0,
@@ -2592,7 +2071,6 @@ pub unsafe extern "C" fn ui_call_msg_history_show(entries: ApiArray, prev_cmd: b
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_error_exit(status: i64) {
     unsafe {
         let mut any_call = false;
