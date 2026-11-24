@@ -6,6 +6,8 @@ mod config;
 mod diagnostics;
 mod early;
 mod entry;
+mod globals_retired;
+mod main_retired;
 mod params;
 mod remote;
 mod scan;
