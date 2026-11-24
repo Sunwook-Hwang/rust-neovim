@@ -72,9 +72,7 @@ unsafe fn list(s: *mut State) -> i32 {
             return 2;
         }
         let text = (*p).value.data.string;
-        unsafe extern "C" {
-            fn strnlen(text: *const core::ffi::c_char, max: usize) -> usize;
-        }
+        use crate::ffi::libc_ext::strnlen;
         select(
             s,
             strnlen(

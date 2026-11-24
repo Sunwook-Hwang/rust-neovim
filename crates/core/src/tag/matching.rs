@@ -5,16 +5,8 @@ use super::{
 };
 use core::{mem, ptr};
 const FOLD_FLAGS: i32 = 1024;
-unsafe extern "C" {
-    fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
-    fn utf8proc_decompose_char(
-        codepoint: i32,
-        dst: *mut i32,
-        bufsize: isize,
-        options: i32,
-        last_boundclass: *mut i32,
-    ) -> isize;
-}
+use crate::ffi::libc_ext::strncmp;
+use crate::ffi::utf8proc::utf8proc_decompose_char;
 #[inline]
 unsafe fn literal(a: *const u8, b: *const u8, n: usize) -> i32 {
     unsafe { strncmp(a.cast(), b.cast(), n) }

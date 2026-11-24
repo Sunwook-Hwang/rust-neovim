@@ -5,15 +5,13 @@ use crate::{
     options::{reovim_default_fileformat, reovim_set_fileformat},
     storage::memline::reovim_ml_append_current,
 };
-use core::{ffi::c_void, slice};
+use core::slice;
 
 pub(super) const UNIX: i32 = 0;
 pub(super) const DOS: i32 = 1;
 pub(super) const MAC: i32 = 2;
 pub(super) const UNKNOWN: i32 = -1;
-unsafe extern "C" {
-    fn memchr(data: *const c_void, byte: i32, len: usize) -> *mut c_void;
-}
+use crate::ffi::libc_ext::memchr;
 
 /// The enabled formats are counts while guessing, and boolean options thereafter.
 #[repr(C)]

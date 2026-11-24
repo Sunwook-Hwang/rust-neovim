@@ -1,5 +1,7 @@
 //! File, buffer and expression intake preserves autocommand and list lifetimes.
 use super::{List, Stack, command, control, jump, properties, render, retired, window_state};
+use crate::ffi::libc_ext::atoi;
+use crate::ffi::libc_ext::snprintf;
 use crate::{
     autocmd::dispatch,
     command::{lookup, ranges::Exarg},
@@ -9,10 +11,6 @@ use crate::{
     value::{self, Value, window},
 };
 use core::{ffi::c_void, ptr};
-unsafe extern "C" {
-    fn atoi(s: *const u8) -> i32;
-    fn snprintf(out: *mut u8, size: usize, format: *const u8, ...) -> i32;
-}
 const IDS: [i32; 18] = [
     65, 68, 51, 233, 236, 218, 55, 69, 49, 221, 237, 217, 64, 70, 50, 232, 238, 216,
 ];

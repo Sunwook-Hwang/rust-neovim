@@ -80,7 +80,7 @@ impl PatternHost {
                     b'\\' => {
                         let next = *p.add(1);
                         if next != 0 {
-                            let w = &*super::retired::reovim_option_host.windows;
+                            let w = &*super::retired::REOVIM_OPTION_HOST.0.windows;
                             let is_dir = windows
                                 && no_backslash == 0
                                 && next != b'+'
@@ -166,7 +166,7 @@ impl PatternHost {
         dirs: i32,
     ) -> bool {
         unsafe {
-            let options = &super::retired::reovim_option_host;
+            let options = &super::retired::REOVIM_OPTION_HOST.0;
             let regex = options.regex;
             let mut m: Match = core::mem::zeroed();
             m.ic = *options.file_ignore_case != 0;
@@ -207,7 +207,7 @@ impl PatternHost {
                     scratch,
                     cap,
                     c",".as_ptr().cast_mut().cast(),
-                    &raw const super::retired::reovim_option_host,
+                    &raw const super::retired::REOVIM_OPTION_HOST.0,
                 );
                 let mut dirs = 0;
                 let pat = self.translate(scratch, ptr::null(), &mut dirs, 0);

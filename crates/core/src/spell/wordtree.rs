@@ -48,9 +48,7 @@ pub struct Node {
     // In SPELL_PRINTTREE builds C uses this otherwise unused tail padding.
     pub(super) number: i32,
 }
-unsafe extern "C" {
-    fn strcmp(a: *const u8, b: *const u8) -> i32;
-}
+use crate::ffi::libc_ext::strcmp;
 unsafe fn strlen(s: *const u8) -> usize {
     unsafe { core::ffi::CStr::from_ptr(s.cast()).count_bytes() }
 }

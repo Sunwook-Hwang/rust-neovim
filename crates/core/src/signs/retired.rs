@@ -13,36 +13,30 @@ use crate::{
 };
 use core::{ffi::c_void, mem, ptr};
 
-unsafe extern "C" {
-    pub(super) static reovim_allocation_host: u8;
-    pub(super) static reovim_array_host: u8;
-    pub(super) static mut namespace_ids: Map;
-    pub(super) static mut decor_items: u8;
-    pub(super) static reovim_highlight_group_boundary_host: u8;
-    pub(super) static reovim_screen_host: u8;
-    pub(super) static reovim_option_host: u8;
-    pub(super) static reovim_regex_host: u8;
-    pub(super) static reovim_value_host: u8;
-    pub(super) static reovim_extmark_host: u8;
-    pub(super) static firstbuf: *mut c_void;
-    pub(super) static reovim_expression_host: u8;
-    pub(super) static reovim_buffer_builtin_host: u8;
-    pub(super) static reovim_window_host: u8;
-    pub(super) static reovim_cursor_host: u8;
-    pub(super) static reovim_insert_motion_host: u8;
-    pub(super) static reovim_ex_service_host: u8;
-    pub(super) static reovim_text_host: u8;
+pub(super) use crate::command::ex_docmd_retired::reovim_ex_service_host;
+pub(super) use crate::cursor::retired::reovim_cursor_host;
+pub(super) use crate::extmark::native::REOVIM_EXTMARK_HOST as reovim_extmark_host;
+pub(super) use crate::ffi::utf8proc::utf8proc_grapheme_break;
+pub(super) use crate::foundations::garray_retired::reovim_array_host;
+pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
+pub(super) use crate::highlight_group::retired::reovim_highlight_group_boundary_host;
+pub(super) use crate::input::edit::retired::reovim_insert_motion_host;
+pub(super) use crate::options::retired::REOVIM_OPTION_HOST as reovim_option_host;
+pub(super) use crate::regex::reovim_regex_host;
+pub(super) use crate::screen::retired::reovim_screen_host;
+pub(super) use crate::startup::globals_retired::{
+    decor_items, e_argreq, e_dictreq, e_invalid_buffer_name_str, e_invarg, e_invarg2, e_listreq,
+    e_trailing_arg, firstbuf, namespace_ids,
+};
+pub(super) use crate::value::expression::evaluator::buffer_builtins::buffer_builtins_funcs_retired::reovim_buffer_builtin_host;
+pub(super) use crate::value::expression::evaluator::retired::hosts::reovim_expression_host;
+pub(super) use crate::value::expression::text::retired::reovim_text_host;
+pub(super) use crate::value::typval_retired::reovim_value_host;
+pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 
-    pub(super) static e_dictreq: u8;
-    pub(super) static e_invarg: u8;
-    pub(super) static e_listreq: u8;
-    pub(super) static e_argreq: u8;
-    pub(super) static e_invarg2: u8;
-    pub(super) static e_trailing_arg: u8;
-    pub(super) static e_invalid_buffer_name_str: u8;
-
-    pub(super) fn utf8proc_grapheme_break(a: i32, b: i32) -> bool;
-    pub(super) fn foldOpenCursor();
+#[allow(non_snake_case)]
+pub(super) unsafe extern "C" fn foldOpenCursor() {
+    unsafe { crate::fold::retired::entry_foldOpenCursor() }
 }
 
 // File-scope state of the retired file.
@@ -67,18 +61,18 @@ unsafe impl<const N: usize> Sync for Texts<N> {}
 pub(super) static ERROR_TEXTS: Texts<14> = Texts([
     c"E239: Invalid sign text: %s".as_ptr().cast(),
     c"E155: Unknown sign: %s".as_ptr().cast(),
-    &raw const e_dictreq,
+    (&raw const e_dictreq).cast(),
     c"E885: Not possible to change sign %s".as_ptr().cast(),
-    &raw const e_invarg,
-    &raw const e_listreq,
+    (&raw const e_invarg).cast(),
+    (&raw const e_listreq).cast(),
     c"E934: Cannot jump to a buffer that does not have a name"
         .as_ptr()
         .cast(),
     c"E159: Missing sign number".as_ptr().cast(),
-    &raw const e_argreq,
-    &raw const e_invarg2,
-    &raw const e_trailing_arg,
-    &raw const e_invalid_buffer_name_str,
+    (&raw const e_argreq).cast(),
+    (&raw const e_invarg2).cast(),
+    (&raw const e_trailing_arg).cast(),
+    (&raw const e_invalid_buffer_name_str).cast(),
     c"E160: Unknown sign command: %s".as_ptr().cast(),
     c"E156: Missing sign name".as_ptr().cast(),
 ]);

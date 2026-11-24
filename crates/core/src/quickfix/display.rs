@@ -1,5 +1,6 @@
 //! List and jump messages preserve filtering, scratch lifetime and scroll order.
 use super::{Entry, Stack, command, render, retired};
+use crate::ffi::libc_ext::snprintf;
 use crate::{
     command::ranges::Exarg,
     garray::{self, GArray},
@@ -7,9 +8,6 @@ use crate::{
     value::window,
 };
 use core::{ffi::c_void, ptr};
-unsafe extern "C" {
-    fn snprintf(out: *mut u8, size: usize, format: *const u8, ...) -> i32;
-}
 const FALLBACK: [i32; 3] = [5, 12, 58];
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }

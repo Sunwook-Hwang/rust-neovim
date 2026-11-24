@@ -4,9 +4,7 @@ use core::{ffi::c_void, mem, ptr};
 const BUFFER_TAGS: usize = 10856;
 pub(super) const BUFFER_FILENAME: usize = 160;
 const RUNTIME_FLAGS: i32 = 1;
-unsafe extern "C" {
-    fn strcmp(a: *const u8, b: *const u8) -> i32;
-}
+use crate::ffi::libc_ext::strcmp;
 unsafe extern "C" fn found_cb(
     count: i32,
     names: *mut *mut u8,

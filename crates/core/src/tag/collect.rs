@@ -3,11 +3,9 @@ use super::{
     Pointers,
     stream::{MatchArgs, SearchInfo, State},
 };
+use crate::ffi::libc_ext::fclose;
+use crate::ffi::libc_ext::snprintf;
 use core::{ffi::c_void, mem, ptr};
-unsafe extern "C" {
-    fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
-    fn fclose(stream: *mut c_void) -> i32;
-}
 unsafe fn format_error(m: *const crate::message::Host, kind: i32, filename: *mut u8) {
     unsafe {
         if crate::message::reovim_emsg_not_now(m) != 0 {

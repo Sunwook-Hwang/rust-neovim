@@ -28,7 +28,7 @@ pub struct StdlibHost(pub(super) u8);
 impl StdlibHost {
     #[inline(always)]
     pub(crate) fn window_owner(&self) -> *const crate::value::window::WindowHost {
-        &raw const retired::reovim_window_host
+        (&raw const retired::reovim_window_host).cast()
     }
     #[inline(always)]
     pub(crate) fn converter(&self) -> *const ConverterHost {
@@ -36,7 +36,7 @@ impl StdlibHost {
     }
     #[inline(always)]
     pub(crate) fn expression(&self) -> *const crate::value::expression::ExpressionHost {
-        &raw const retired::reovim_expression_host
+        (&raw const retired::reovim_expression_host).cast()
     }
     #[inline(always)]
     pub(crate) fn global_dict(&self) -> unsafe extern "C-unwind" fn() -> *mut Dict {
@@ -116,7 +116,7 @@ impl StdlibHost {
     }
     #[inline(always)]
     pub(crate) fn current_buffer(&self) -> *mut *mut c_void {
-        &raw mut retired::curbuf
+        (&raw mut retired::curbuf).cast()
     }
     #[inline(always)]
     pub(crate) fn line(&self) -> unsafe extern "C-unwind" fn(*mut c_void, i32) -> *mut u8 {
@@ -144,7 +144,7 @@ impl StdlibHost {
     }
     #[inline(always)]
     pub(crate) fn minimum_log_level(&self) -> *mut i32 {
-        &raw mut retired::g_min_log_level
+        (&raw mut retired::g_min_log_level).cast()
     }
     #[inline(always)]
     pub(crate) fn modifier_flags(&self) -> [i32; 11] {
@@ -249,27 +249,13 @@ impl StdlibHost {
         retired::reovim_lua_std_push_vformat
     }
 }
+use crate::ffi::luajit::{
+    lua_concat, lua_error, lua_getfield, lua_newuserdata, lua_pcall, lua_pushcclosure,
+    lua_setfield, luaL_argerror, luaL_checkinteger, luaL_checklstring, luaL_checkudata, luaL_error,
+    luaL_newmetatable, luaL_register,
+};
 unsafe extern "C-unwind" {
-    fn luaL_checklstring(state: *mut State, index: i32, length: *mut usize) -> *const u8;
-    fn luaL_checkinteger(state: *mut State, index: i32) -> isize;
-    fn luaL_checkudata(state: *mut State, index: i32, name: *const u8) -> *mut c_void;
-    fn luaL_error(state: *mut State, message: *const u8, ...) -> i32;
-    fn lua_error(state: *mut State) -> i32;
-    fn luaL_argerror(state: *mut State, index: i32, message: *const u8) -> i32;
-    fn lua_newuserdata(state: *mut State, size: usize) -> *mut c_void;
     fn luaL_where(state: *mut State, level: i32);
-    fn lua_concat(state: *mut State, count: i32);
-    fn lua_getfield(state: *mut State, index: i32, key: *const u8);
-    fn lua_setfield(state: *mut State, index: i32, key: *const u8);
-    fn lua_pushcclosure(
-        state: *mut State,
-        function: unsafe extern "C-unwind" fn(*mut State) -> i32,
-        upvalues: i32,
-    );
-    fn lua_pcall(state: *mut State, args: i32, results: i32, handler: i32) -> i32;
-    fn luaL_newmetatable(state: *mut State, key: *const u8) -> i32;
-    fn luaL_register(state: *mut State, name: *const u8, functions: *const c_void);
-
 }
 macro_rules! stdlib {
  ($name:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{

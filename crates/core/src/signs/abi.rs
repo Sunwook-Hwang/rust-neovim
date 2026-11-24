@@ -2,7 +2,6 @@
 use super::*;
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_undefine_multiple(
     l: *mut List,
     retlist: *mut List,
@@ -12,7 +11,6 @@ pub unsafe extern "C" fn reovim_sign_sign_undefine_multiple(
 }
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_define_multiple(
     l: *mut List,
     retlist: *mut List,
@@ -22,7 +20,6 @@ pub unsafe extern "C" fn reovim_sign_sign_define_multiple(
 }
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_define_from_dict(
     name: *mut u8,
     dict: *mut Dict,
@@ -32,19 +29,16 @@ pub unsafe extern "C" fn reovim_sign_sign_define_from_dict(
 }
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_get_nth_sign_name(idx: i32, host: *const Host) -> *mut u8 {
     unsafe { get_nth_sign_name(idx, &*host) }
 }
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_free_signs(host: *const Host) {
     unsafe { free_signs(&*host) }
 }
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_get_info_dict(
     sp: *mut Definition,
     host: *const Host,
@@ -53,7 +47,6 @@ pub unsafe extern "C" fn reovim_sign_sign_get_info_dict(
 }
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_undefine_by_name(
     name: *const u8,
     host: *const Host,
@@ -62,7 +55,6 @@ pub unsafe extern "C" fn reovim_sign_sign_undefine_by_name(
 }
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_define_by_name(
     name: *mut u8,
     icon: *mut u8,
@@ -78,7 +70,6 @@ pub unsafe extern "C" fn reovim_sign_sign_define_by_name(
 }
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_init_sign_text(
     sp: *mut Definition,
     sign_text: *mut u32,
@@ -89,7 +80,6 @@ pub unsafe extern "C" fn reovim_sign_init_sign_text(
 }
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_describe_sign_text(
     buf: *mut u8,
     sign_text: *mut u32,
@@ -99,7 +89,6 @@ pub unsafe extern "C" fn reovim_sign_describe_sign_text(
 }
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_cmd_idx(
     begin_cmd: *mut u8,
     end_cmd: *mut u8,
@@ -109,13 +98,11 @@ pub unsafe extern "C" fn reovim_sign_sign_cmd_idx(
 }
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_buf_has_signs(buf: *mut c_void, host: *const Host) -> bool {
     unsafe { buf_has_signs(buf, &*host) }
 }
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_get_name(
     sh: *mut SignHighlight,
     host: *const Host,
@@ -124,14 +111,12 @@ pub unsafe extern "C" fn reovim_sign_sign_get_name(
 }
 /// # Safety
 /// Arguments retain the corresponding Native sign controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_group_get_ns(group: *const u8, host: *const Host) -> i64 {
     unsafe { group_get_ns(group, &*host) }
 }
 
 /// # Safety
 /// Arguments and host retain Native buffer/sign ownership and iterator validity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_unplace(
     buf: *mut c_void,
     id: i32,
@@ -144,7 +129,6 @@ pub unsafe extern "C" fn reovim_sign_sign_unplace(
 
 /// # Safety
 /// Arguments and host retain Native buffer/sign ownership and iterator validity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_unplace_inner(
     buf: *mut c_void,
     id: i32,
@@ -157,7 +141,6 @@ pub unsafe extern "C" fn reovim_sign_sign_unplace_inner(
 
 /// # Safety
 /// Arguments and host retain Native buffer/sign ownership and iterator validity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_place(
     id: *mut u32,
     group: *mut u8,
@@ -172,7 +155,6 @@ pub unsafe extern "C" fn reovim_sign_sign_place(
 
 /// # Safety
 /// Arguments and host retain Native buffer/sign ownership and iterator validity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_buf_delete_signs(
     buf: *mut c_void,
     group: *mut u8,
@@ -185,7 +167,6 @@ pub unsafe extern "C" fn reovim_sign_buf_delete_signs(
 
 /// # Safety
 /// Arguments and host retain Native buffer/sign ownership and iterator validity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_row_cmp(
     p1: *const c_void,
     p2: *const c_void,
@@ -196,7 +177,6 @@ pub unsafe extern "C" fn reovim_sign_sign_row_cmp(
 
 /// # Safety
 /// Arguments and host retain Native buffer/sign ownership and iterator validity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_buf_findsign(
     buf: *mut c_void,
     id: i32,
@@ -208,7 +188,6 @@ pub unsafe extern "C" fn reovim_sign_buf_findsign(
 
 /// # Safety
 /// Arguments and host retain Native buffer/sign ownership and iterator validity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_buf_mod_sign(
     buf: *mut c_void,
     id: *mut u32,
@@ -222,7 +201,6 @@ pub unsafe extern "C" fn reovim_sign_buf_mod_sign(
 
 /// # Safety
 /// Arguments and host retain Native buffer/sign ownership and iterator validity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_buf_set_sign(
     buf: *mut c_void,
     id: *mut u32,
@@ -237,7 +215,6 @@ pub unsafe extern "C" fn reovim_sign_buf_set_sign(
 
 /// # Safety
 /// Arguments and host retain Native buffer/sign ownership and iterator validity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_get_nth_sign_group_name(
     idx: i32,
     host: *const Host,
@@ -247,7 +224,6 @@ pub unsafe extern "C" fn reovim_sign_get_nth_sign_group_name(
 
 /// # Safety
 /// Arguments and host retain Native buffer/sign ownership and iterator validity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_get_placed(
     buf: *mut c_void,
     lnum: i32,
@@ -261,7 +237,6 @@ pub unsafe extern "C" fn reovim_sign_sign_get_placed(
 
 /// # Safety
 /// Arguments and host retain Native buffer/sign ownership and iterator validity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_get_placed_in_buf(
     buf: *mut c_void,
     lnum: i32,
@@ -275,7 +250,6 @@ pub unsafe extern "C" fn reovim_sign_sign_get_placed_in_buf(
 
 /// # Safety
 /// Arguments and host retain Native buffer/sign ownership and iterator validity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_get_buffer_signs(
     buf: *mut c_void,
     host: *const Host,
@@ -285,7 +259,6 @@ pub unsafe extern "C" fn reovim_sign_get_buffer_signs(
 
 /// # Safety
 /// Arguments and host retain Native buffer/sign ownership and iterator validity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_get_placed_info_dict(
     mark: crate::marktree::Key,
     host: *const Host,
@@ -297,7 +270,6 @@ use crate::{command::ranges::Exarg, value::Value};
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_f_sign_unplacelist(
     argvars: *mut Value,
     rettv: *mut Value,
@@ -308,7 +280,6 @@ pub unsafe extern "C" fn reovim_sign_f_sign_unplacelist(
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_f_sign_unplace(
     argvars: *mut Value,
     rettv: *mut Value,
@@ -319,7 +290,6 @@ pub unsafe extern "C" fn reovim_sign_f_sign_unplace(
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_unplace_from_dict(
     group_tv: *mut Value,
     dict: *mut Dict,
@@ -330,7 +300,6 @@ pub unsafe extern "C" fn reovim_sign_sign_unplace_from_dict(
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_f_sign_undefine(
     argvars: *mut Value,
     rettv: *mut Value,
@@ -341,7 +310,6 @@ pub unsafe extern "C" fn reovim_sign_f_sign_undefine(
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_f_sign_placelist(
     argvars: *mut Value,
     rettv: *mut Value,
@@ -352,7 +320,6 @@ pub unsafe extern "C" fn reovim_sign_f_sign_placelist(
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_f_sign_place(
     argvars: *mut Value,
     rettv: *mut Value,
@@ -363,7 +330,6 @@ pub unsafe extern "C" fn reovim_sign_f_sign_place(
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_place_from_dict(
     id_tv: *mut Value,
     group_tv: *mut Value,
@@ -377,7 +343,6 @@ pub unsafe extern "C" fn reovim_sign_sign_place_from_dict(
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_f_sign_jump(
     argvars: *mut Value,
     rettv: *mut Value,
@@ -388,7 +353,6 @@ pub unsafe extern "C" fn reovim_sign_f_sign_jump(
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_f_sign_getplaced(
     argvars: *mut Value,
     rettv: *mut Value,
@@ -399,7 +363,6 @@ pub unsafe extern "C" fn reovim_sign_f_sign_getplaced(
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_f_sign_getdefined(
     argvars: *mut Value,
     rettv: *mut Value,
@@ -410,7 +373,6 @@ pub unsafe extern "C" fn reovim_sign_f_sign_getdefined(
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_f_sign_define(
     argvars: *mut Value,
     rettv: *mut Value,
@@ -421,7 +383,6 @@ pub unsafe extern "C" fn reovim_sign_f_sign_define(
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_set_context_in_sign_cmd(
     xp: *mut c_void,
     arg: *mut u8,
@@ -432,7 +393,6 @@ pub unsafe extern "C" fn reovim_sign_set_context_in_sign_cmd(
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_get_sign_name(
     xp: *mut c_void,
     idx: i32,
@@ -443,14 +403,12 @@ pub unsafe extern "C" fn reovim_sign_get_sign_name(
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_ex_sign(eap: *mut Exarg, host: *const Host) {
     unsafe { commands::ex_sign(eap, &*host) }
 }
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_parse_sign_cmd_args(
     cmd: i32,
     arg: *mut u8,
@@ -467,7 +425,6 @@ pub unsafe extern "C" fn reovim_sign_parse_sign_cmd_args(
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_jump_cmd(
     buf: *mut c_void,
     lnum: i32,
@@ -481,7 +438,6 @@ pub unsafe extern "C" fn reovim_sign_sign_jump_cmd(
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_unplace_cmd(
     buf: *mut c_void,
     lnum: i32,
@@ -495,7 +451,6 @@ pub unsafe extern "C" fn reovim_sign_sign_unplace_cmd(
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_place_cmd(
     buf: *mut c_void,
     lnum: i32,
@@ -510,7 +465,6 @@ pub unsafe extern "C" fn reovim_sign_sign_place_cmd(
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_define_cmd(
     name: *mut u8,
     cmdline: *mut u8,
@@ -521,7 +475,6 @@ pub unsafe extern "C" fn reovim_sign_sign_define_cmd(
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_jump(
     id: i32,
     group: *mut u8,
@@ -533,21 +486,18 @@ pub unsafe extern "C" fn reovim_sign_sign_jump(
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_list_by_name(name: *mut u8, host: *const Host) {
     unsafe { commands::sign_list_by_name(name, &*host) }
 }
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_list_defined(sp: *mut Definition, host: *const Host) {
     unsafe { commands::sign_list_defined(sp, &*host) }
 }
 
 /// # Safety
 /// Arguments and host retain Native sign command/value ownership and reentrancy.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_sign_sign_list_placed(
     rbuf: *mut c_void,
     group: *mut u8,

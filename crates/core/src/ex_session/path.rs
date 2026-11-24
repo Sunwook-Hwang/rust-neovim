@@ -23,7 +23,7 @@ impl PathHost {
     }
     #[inline(always)]
     pub(crate) fn options(&self) -> *const OptionHost {
-        &raw const super::retired::reovim_option_host
+        &raw const super::retired::REOVIM_OPTION_HOST.0
     }
     #[inline(always)]
     pub(crate) fn flags(&self) -> *const u32 {
@@ -80,8 +80,8 @@ impl PathHost {
         super::retired::reovim_session_path_error
     }
 }
+use crate::ffi::libc_ext::fprintf;
 unsafe extern "C" {
-    fn fprintf(file: *mut c_void, format: *const u8, ...) -> i32;
     fn fputs(text: *const u8, file: *mut c_void) -> i32;
 }
 unsafe fn buffer_name(buffer: *const c_void, index: usize, h: &PathHost) -> *mut u8 {

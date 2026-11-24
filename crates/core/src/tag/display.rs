@@ -288,10 +288,8 @@ pub(crate) unsafe fn reovim_tag_print_matches(
         }
     }
 }
-unsafe extern "C" {
-    fn atoi(p: *const u8) -> i32;
-    fn snprintf(output: *mut u8, capacity: usize, format: *const u8, ...) -> i32;
-}
+use crate::ffi::libc_ext::atoi;
+use crate::ffi::libc_ext::snprintf;
 pub(crate) unsafe fn reovim_tag_location_list(
     tag: *const u8,
     count: i32,

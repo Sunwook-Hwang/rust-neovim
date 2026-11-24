@@ -12,62 +12,105 @@ pub(super) use crate::api::incoming::{
     reovim_api_indirect_reovim_lua_find_scope, reovim_api_indirect_reovim_std_try_enter,
     reovim_api_indirect_reovim_std_try_leave,
 };
-use crate::maps::{Map, pmap_get_int};
+use crate::maps::pmap_get_int;
 pub(super) use core::ffi::VaList;
 
-// C functions and globals the table and the callbacks name.
+pub(super) use super::super::base64::entry_luaopen_base64 as luaopen_base64;
+pub(super) use super::super::spell::entry_luaopen_spell as luaopen_spell;
+pub(super) use super::super::xdiff::entry_nlua_xdl_diff as nlua_xdl_diff;
+pub(super) use crate::ex_eval::retired::c_aborting as aborting;
+pub(super) use crate::startup::globals_retired::{
+    buffer_handles, cmdmod, curbuf, g_min_log_level, window_handles,
+};
+pub(super) use crate::value::expression::evaluator::retired::hosts::reovim_expression_host;
+pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
+pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
+
+pub(super) unsafe extern "C-unwind" fn get_globvar_dict() -> *mut Dict {
+    unsafe { crate::value::expression::evaluator::vars::get_globvar_dict() }
+}
+pub(super) unsafe extern "C-unwind" fn get_vimvar_dict() -> *mut Dict {
+    unsafe { crate::value::expression::evaluator::vars::retired::entry_get_vimvar_dict() }
+}
+pub(super) unsafe extern "C-unwind" fn before_set_vvar(
+    name: *const u8,
+    item: *mut DictItem,
+    value: *mut Value,
+    copy: bool,
+    watched: bool,
+    type_error: *mut bool,
+) -> bool {
+    unsafe {
+        crate::value::expression::evaluator::vars::retired::entry_before_set_vvar(
+            name, item, value, copy, watched, type_error,
+        )
+    }
+}
+pub(super) unsafe extern "C-unwind" fn script_autoload(
+    name: *const u8,
+    length: usize,
+    reload: bool,
+) -> bool {
+    unsafe { crate::runtime::retired::c_script_autoload(name, length, reload) }
+}
+pub(super) unsafe extern "C-unwind" fn vim_regexec(
+    regmatch: *mut Match,
+    line: *mut u8,
+    column: i32,
+) -> bool {
+    unsafe { crate::regex::entry_vim_regexec(regmatch.cast(), line.cast_const(), column) }
+}
+pub(super) unsafe extern "C-unwind" fn vim_regfree(program: *mut c_void) {
+    unsafe { crate::regex::entry_vim_regfree(program.cast()) }
+}
+pub(super) unsafe extern "C-unwind" fn vim_regcomp(pattern: *const u8, flags: i32) -> *mut c_void {
+    unsafe { crate::regex::entry_vim_regcomp(pattern, flags).cast() }
+}
+pub(super) unsafe extern "C-unwind" fn ml_get_buf(buffer: *mut c_void, line: i32) -> *mut u8 {
+    unsafe { crate::storage::memline::native::ml_get_buf(buffer, line) }
+}
+pub(super) unsafe extern "C-unwind" fn ml_get_buf_len(buffer: *mut c_void, line: i32) -> i32 {
+    unsafe { crate::storage::memline::native::ml_get_buf_len(buffer, line) }
+}
+#[allow(non_snake_case)]
+pub(super) unsafe extern "C-unwind" fn foldUpdate(window: *mut c_void, top: i32, bottom: i32) {
+    unsafe { crate::fold::retired::entry_foldUpdate(window, top, bottom) }
+}
+pub(super) unsafe extern "C-unwind" fn apply_cmdmod(modifiers: *mut c_void) {
+    unsafe { crate::command::ex_docmd_retired::apply_cmdmod(modifiers.cast()) }
+}
+pub(super) unsafe extern "C-unwind" fn undo_cmdmod(modifiers: *mut c_void) {
+    unsafe { crate::command::ex_docmd_retired::undo_cmdmod(modifiers.cast()) }
+}
+pub(super) unsafe extern "C-unwind" fn win_execute_before(
+    saved: *mut c_void,
+    window: *mut c_void,
+    tab: *mut c_void,
+) -> bool {
+    unsafe { crate::value::window::eval_retired::win_execute_before(saved, window, tab) }
+}
+pub(super) unsafe extern "C-unwind" fn win_execute_after(saved: *mut c_void) {
+    unsafe { crate::value::window::eval_retired::win_execute_after(saved) }
+}
+pub(super) unsafe extern "C-unwind" fn aucmd_prepbuf(saved: *mut c_void, buffer: *mut c_void) {
+    unsafe { crate::autocmd::context::aucmd_prepbuf(saved.cast(), buffer) }
+}
+pub(super) unsafe extern "C-unwind" fn aucmd_restbuf(saved: *mut c_void) {
+    unsafe { crate::autocmd::context::aucmd_restbuf(saved.cast()) }
+}
+
+// External C / LuaJIT / vendored library functions.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    pub(super) fn get_globvar_dict() -> *mut Dict;
-    pub(super) fn get_vimvar_dict() -> *mut Dict;
-    pub(super) fn before_set_vvar(
-        name: *const u8,
-        item: *mut DictItem,
-        value: *mut Value,
-        copy: bool,
-        watched: bool,
-        type_error: *mut bool,
-    ) -> bool;
-    pub(super) fn script_autoload(name: *const u8, length: usize, reload: bool) -> bool;
-    pub(super) fn aborting() -> bool;
     pub(super) fn strcasecmp(left: *const u8, right: *const u8) -> i32;
-    pub(super) fn vim_regexec(regmatch: *mut Match, line: *mut u8, column: i32) -> bool;
-    pub(super) fn vim_regfree(program: *mut c_void);
-    pub(super) fn vim_regcomp(pattern: *const u8, flags: i32) -> *mut c_void;
-    pub(super) fn ml_get_buf(buffer: *mut c_void, line: i32) -> *mut u8;
-    pub(super) fn ml_get_buf_len(buffer: *mut c_void, line: i32) -> i32;
-    pub(super) fn foldUpdate(window: *mut c_void, top: i32, bottom: i32);
-    pub(super) fn apply_cmdmod(modifiers: *mut c_void);
-    pub(super) fn undo_cmdmod(modifiers: *mut c_void);
-    pub(super) fn win_execute_before(
-        saved: *mut c_void,
-        window: *mut c_void,
-        tab: *mut c_void,
-    ) -> bool;
-    pub(super) fn win_execute_after(saved: *mut c_void);
-    pub(super) fn aucmd_prepbuf(saved: *mut c_void, buffer: *mut c_void);
-    pub(super) fn aucmd_restbuf(saved: *mut c_void);
-    pub(super) fn luaopen_spell(state: *mut State) -> i32;
-    pub(super) fn luaopen_base64(state: *mut State) -> i32;
     pub(super) fn luaopen_mpack(state: *mut State) -> i32;
     pub(super) fn luaopen_lpeg(state: *mut State) -> i32;
-    pub(super) fn nlua_xdl_diff(state: *mut State) -> i32;
     pub(super) fn lua_cjson_new(state: *mut State) -> i32;
     pub(super) fn lua_pushvfstring(
         state: *mut State,
         format: *const u8,
         args: VaList<'_>,
     ) -> *const u8;
-    pub(super) fn nlua_push_errstr(state: *mut State, format: *const u8, ...);
-    pub(super) static reovim_window_host: crate::value::window::WindowHost;
-    pub(super) static reovim_expression_host: crate::value::expression::ExpressionHost;
-    pub(super) static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
-    pub(super) static mut curbuf: *mut c_void;
-    /// `cmdmod_T cmdmod` (globals.h).
-    pub(super) static mut cmdmod: u8;
-    pub(super) static mut g_min_log_level: i32;
-    pub(super) static mut buffer_handles: Map;
-    pub(super) static mut window_handles: Map;
 }
 
 /// `CMOD_SANDBOX`, `CMOD_SILENT`, `CMOD_ERRSILENT`, `CMOD_UNSILENT`, `CMOD_NOAUTOCMD`,
@@ -89,17 +132,17 @@ pub(super) const HOST: *const StdlibHost = &raw const reovim_lua_stdlib_host;
 // `apply_cmdmod`, `undo_cmdmod`, `win_execute_before`/`after`, `aucmd_prepbuf`/`restbuf`)
 // are replaced by that function in the table.
 pub(super) unsafe extern "C-unwind" fn reovim_lua_std_buffer(handle: i32) -> *mut c_void {
-    unsafe { pmap_get_int(&raw mut buffer_handles, handle) }
+    unsafe { pmap_get_int((&raw mut buffer_handles).cast(), handle) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_std_window(handle: i32) -> *mut c_void {
-    unsafe { pmap_get_int(&raw mut window_handles, handle) }
+    unsafe { pmap_get_int((&raw mut window_handles).cast(), handle) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_std_push_error(
     state: *mut State,
     format: *const u8,
     text: *const u8,
 ) {
-    unsafe { nlua_push_errstr(state, format, text) }
+    unsafe { entry_nlua_push_errstr(state, format, text) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_std_regcomp(
     text: *const u8,
@@ -170,7 +213,7 @@ entry!("nlua_getvar", entry_nlua_getvar, reovim_lua_std_getvar);
 
 /// # Safety
 /// Retains the original `lua/stdlib.c` entry point contract.
-#[unsafe(export_name = "nlua_state_add_stdlib")]
+#[allow(dead_code)]
 pub unsafe extern "C-unwind" fn entry_nlua_state_add_stdlib(state: *mut State, is_thread: bool) {
     unsafe { reovim_lua_std_add_stdlib(state, is_thread, HOST) }
 }
@@ -180,7 +223,6 @@ pub unsafe extern "C-unwind" fn entry_nlua_state_add_stdlib(state: *mut State, i
 ///
 /// # Safety
 /// Retains the original `lua/stdlib.c` entry point contract.
-#[unsafe(export_name = "nlua_push_errstr")]
 pub unsafe extern "C" fn entry_nlua_push_errstr(
     state: *mut State,
     format: *const u8,
@@ -225,11 +267,12 @@ unsafe impl Sync for StdlibHost {}
 #[unsafe(no_mangle)]
 pub static reovim_lua_stdlib_host: StdlibHost = StdlibHost(0);
 
+#[allow(dead_code)]
 #[repr(transparent)]
 pub struct Address(*const ());
 unsafe impl Sync for Address {}
 /// The ported `static` callbacks and Lua C functions, in the order the verify test expects.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub static reovim_lua_stdlib_native_callbacks: [Address; 16] = [
     Address(reovim_lua_std_buffer as *const ()),
     Address(reovim_lua_std_window as *const ()),

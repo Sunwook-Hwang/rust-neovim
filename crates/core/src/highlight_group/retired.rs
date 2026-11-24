@@ -28,14 +28,13 @@ use crate::{
     decoration::{ApiDict, ApiError, ApiString},
     decoration_provider::{REOVIM_DECOR_PROVIDER_HOST, reovim_message_core_host},
     garray::{ArrayHost, GArray},
-    highlight::{HlAttrs, core::Host as HighlightCoreHost},
+    highlight::HlAttrs,
     maps::{Map, MapHash, Set},
     runtime::retired::{c_source_runtime_vim_lua, exestack},
     startup::globals_retired,
     ui::{Arena as UiArena, retired::ui_call_hl_group_set},
     value::{
-        expression::evaluator::{message::MessageHost, parser::ScriptContext},
-        window::eval_retired::REOVIM_WINDOW_HOST,
+        expression::evaluator::parser::ScriptContext, window::eval_retired::REOVIM_WINDOW_HOST,
     },
 };
 use core::{
@@ -46,15 +45,15 @@ use core::{
 
 pub(super) use crate::os_time::entry_os_delay as os_delay;
 
+use crate::ffi::libc_ext::{atoi, strtol};
+use crate::foundations::garray_retired::reovim_array_host;
+use crate::highlight::core::retired::reovim_highlight_core_host;
+use crate::value::expression::evaluator::retired::hosts::reovim_message_host;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_message_host: MessageHost;
-    static reovim_array_host: ArrayHost;
-    static reovim_highlight_core_host: HighlightCoreHost;
     fn strcasecmp(left: *const u8, right: *const u8) -> i32;
     fn strncasecmp(left: *const u8, right: *const u8, count: usize) -> i32;
-    fn atoi(arg: *const u8) -> i32;
-    fn strtol(arg: *const u8, endptr: *mut *mut u8, base: i32) -> c_long;
 }
 
 // Verified offsets and constants (from C build headers).
@@ -119,14 +118,12 @@ const fn s(text: &CStr) -> *const u8 {
 
 // Exported global data previously owned by `highlight_group.c`.
 
-#[unsafe(no_mangle)]
 pub static mut highlight_arena: Arena = Arena {
     block: ptr::null_mut(),
     position: 0,
     size: 0,
 };
 
-#[unsafe(no_mangle)]
 pub static mut highlight_unames: Map = Map {
     set: Set {
         hash: MapHash {
@@ -143,7 +140,6 @@ pub static mut highlight_unames: Map = Map {
     values: ptr::null_mut(),
 };
 
-#[unsafe(no_mangle)]
 pub static highlight_init_cmdline: [SyncConstPtr; 141] = [
     SyncConstPtr(s(
         c"NvimInternalError ctermfg=Red ctermbg=Red guifg=Red guibg=Red",
@@ -394,7 +390,6 @@ pub static highlight_init_cmdline: [SyncConstPtr; 141] = [
     SyncConstPtr(ptr::null()),
 ];
 
-#[unsafe(no_mangle)]
 pub static mut color_name_table: [ColorName; 708] = [
     ColorName {
         name: s(c"AliceBlue"),
@@ -4196,7 +4191,6 @@ pub unsafe extern "C" fn highlight_link_id(id: i32) -> i32 {
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn syn_init_cmdline_highlight(reset: bool, init: bool) {
     unsafe {
         reovim_group_syn_init_cmdline_highlight(
@@ -4223,7 +4217,6 @@ pub unsafe extern "C" fn load_colors(name: *mut u8) -> i32 {
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn set_hl_group(id: i32, attrs: HlAttrs, dict: *const u8, link_id: i32) {
     unsafe {
         reovim_set_hl_group(
@@ -4245,14 +4238,12 @@ pub unsafe extern "C" fn do_highlight(line: *const u8, forceit: bool, init: bool
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn restore_cterm_colors() {
     unsafe { reovim_restore_cterm_colors(&raw const reovim_highlight_group_host) };
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ns_get_hl_defs(
     ns_id: i32,
     opts: *const u8,
@@ -4286,7 +4277,6 @@ pub unsafe extern "C" fn highlight_color(id: i32, what: *const u8, modec: i32) -
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn syn_list_header(
     did_header: bool,
     outlen: i32,
@@ -4313,7 +4303,6 @@ pub unsafe extern "C" fn syn_name2id(name: *const u8) -> i32 {
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn syn_name2id_len(name: *const u8, len: usize) -> i32 {
     unsafe { reovim_syn_name2id_len(name, len, &raw const reovim_highlight_group_host) }
 }
@@ -4355,7 +4344,6 @@ pub unsafe extern "C" fn syn_id2attr(hl_id: i32) -> i32 {
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn syn_ns_id2attr(ns_id: i32, hl_id: i32, optional: *mut bool) -> i32 {
     unsafe {
         reovim_syn_ns_id2attr(
@@ -4376,28 +4364,24 @@ pub unsafe extern "C" fn syn_get_final_id(hl_id: i32) -> i32 {
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn syn_ns_get_final_id(ns_id: *mut i32, hl_idp: *mut i32) -> bool {
     unsafe { reovim_syn_ns_get_final_id(ns_id, hl_idp, &raw const reovim_highlight_group_host) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn highlight_attr_set_all() {
     unsafe { reovim_highlight_attr_set_all(&raw const reovim_highlight_group_host) };
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn highlight_changed() {
     unsafe { reovim_highlight_changed(&raw const reovim_highlight_group_host) };
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn set_context_in_highlight_cmd(xp: *mut u8, arg: *const u8) {
     unsafe {
         reovim_set_context_in_highlight_cmd(xp, arg, &raw const reovim_highlight_group_host);
@@ -4433,14 +4417,12 @@ pub unsafe extern "C" fn get_highlight_name_ext(
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn name_to_color(name: *const u8, idx: *mut i32) -> i32 {
     unsafe { reovim_name_to_color(name, idx, &raw const reovim_highlight_group_host) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn coloridx_to_name(idx: i32, val: i32, hexbuf: *mut u8) -> *const u8 {
     unsafe { reovim_coloridx_to_name(idx, val, hexbuf, &raw const reovim_highlight_group_host) }
 }

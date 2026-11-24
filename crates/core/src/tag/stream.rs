@@ -56,8 +56,8 @@ pub struct State {
 pub(super) const BUFFER_NAME: usize = 176;
 const MAX_PATH: usize = 4096;
 const LINE_SIZE: i32 = 512;
+use crate::ffi::libc_ext::strncmp;
 unsafe extern "C" {
-    fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
     #[cfg(unix)]
     fn fseeko(stream: *mut c_void, offset: i64, origin: i32) -> i32;
     #[cfg(unix)]

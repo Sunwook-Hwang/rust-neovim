@@ -23,10 +23,7 @@ use crate::{
     text, text_unicode,
     value::{expression::text as value_text, window},
 };
-use core::{
-    ffi::{c_char, c_void},
-    mem, ptr,
-};
+use core::{ffi::c_void, mem, ptr};
 
 pub(super) const OFF_W_BUFFER: usize = 8;
 const OFF_B_LOCKED: usize = 144;
@@ -57,10 +54,8 @@ pub(crate) unsafe fn host() -> *const ExternalHosts {
     &raw const EXTERNAL_HOSTS
 }
 
-unsafe extern "C" {
-    fn strcmp(a: *const u8, b: *const u8) -> i32;
-    fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> i32;
-}
+use crate::ffi::libc_ext::strcmp;
+use crate::ffi::libc_ext::strncmp;
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
 }

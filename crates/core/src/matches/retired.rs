@@ -8,46 +8,28 @@ use super::{
     Host, Search, builtins, clear_matches, get_prevcol_hl_flag, get_search_match_hl,
     init_search_hl, prepare_search_hl, prepare_search_hl_line, update_search_hl,
 };
+pub(super) use crate::command::ex_docmd_retired::{reovim_ex_service_host, reovim_ex_setting_host};
+use crate::fold::retired::entry_hasFolding as hasFolding;
+pub(super) use crate::foundations::memory_retired::reovim_allocation_host;
+pub(super) use crate::highlight::core::retired::reovim_highlight_core_host;
+pub(super) use crate::highlight_group::retired::reovim_highlight_group_boundary_host;
+pub(super) use crate::regex::reovim_regex_host;
+pub(super) use crate::screen::retired::reovim_screen_host;
+pub(super) use crate::startup::globals_retired::{
+    called_emsg, curwin, e_dictreq, e_invalwindow, e_invarg2, e_invcmd, e_listarg, e_listreq,
+    e_trailing_arg, got_int, p_cpo, p_rdt, search_first_line, search_hl_has_cursor_lnum,
+    search_last_line,
+};
+pub(super) use crate::storage::memline::native::REOVIM_MEMLINE_HOST as reovim_memline_host;
+pub(super) use crate::value::expression::evaluator::cursor::cursor_funcs_retired::reovim_cursor_builtin_host;
+pub(super) use crate::value::typval_retired::reovim_value_host;
+pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 use crate::{command::ranges::Exarg, value::Value};
-use core::ffi::{c_char, c_void};
+use core::ffi::c_void;
 
-// C globals and host tables the original initializer named; other modules spell some of
-// them with other pointee types.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(super) static reovim_allocation_host: u8;
-    pub(super) static reovim_regex_host: u8;
-    pub(super) static reovim_highlight_group_boundary_host: u8;
-    pub(super) static reovim_highlight_core_host: u8;
-    pub(super) static reovim_memline_host: u8;
-    pub(super) static reovim_screen_host: u8;
-    pub(super) static reovim_ex_setting_host: u8;
-    pub(super) static reovim_value_host: u8;
-    pub(super) static reovim_window_host: u8;
-    pub(super) static reovim_cursor_builtin_host: u8;
-    pub(super) static reovim_ex_service_host: u8;
-    pub(super) static mut curwin: *mut c_void;
-    pub(super) static called_emsg: i32;
-    pub(super) static mut got_int: bool;
-    pub(super) static p_rdt: i64;
-    pub(super) static search_first_line: i32;
-    pub(super) static search_last_line: i32;
-    pub(super) static mut search_hl_has_cursor_lnum: i32;
-    pub(super) static p_cpo: *const u8;
-    pub(super) static e_invarg2: c_char;
-    pub(super) static e_dictreq: c_char;
-    pub(super) static e_invalwindow: c_char;
-    pub(super) static e_listreq: c_char;
-    pub(super) static e_listarg: c_char;
-    pub(super) static e_invcmd: c_char;
-    pub(super) static e_trailing_arg: c_char;
     pub(super) fn uv_hrtime() -> u64;
-    pub(super) fn hasFolding(
-        window: *mut c_void,
-        line: i32,
-        first: *mut i32,
-        last: *mut i32,
-    ) -> bool;
 }
 
 /// `NUMBUFLEN` (vim_defs.h).
@@ -100,7 +82,7 @@ pub static reovim_match_error_texts: Texts = Texts([
     )
     .as_ptr(),
     prid64!("E801: ID already taken: ", "").as_ptr(),
-    &raw const e_invarg2 as *const u8,
+    (&raw const e_invarg2).cast(),
     c"E5030: Empty list at position %d".as_ptr().cast(),
     c"E5031: List or number required at position %d"
         .as_ptr()
@@ -111,19 +93,19 @@ pub static reovim_match_error_texts: Texts = Texts([
     )
     .as_ptr(),
     prid64!("E803: ID not found: ", "").as_ptr(),
-    &raw const e_dictreq as *const u8,
-    &raw const e_invalwindow as *const u8,
-    &raw const e_listreq as *const u8,
+    (&raw const e_dictreq).cast(),
+    (&raw const e_invalwindow).cast(),
+    (&raw const e_listreq).cast(),
     c"E474: List item %d is either not a dictionary or an empty one"
         .as_ptr()
         .cast(),
     c"E474: List item %d is missing one of the required keys"
         .as_ptr()
         .cast(),
-    &raw const e_listarg as *const u8,
+    (&raw const e_listarg).cast(),
     c"E798: ID is reserved for \":match\": %d".as_ptr().cast(),
     c"E798: ID is reserved for \"match\": %d".as_ptr().cast(),
-    &raw const e_invcmd as *const u8,
+    (&raw const e_invcmd).cast(),
 ]);
 
 /// The static C callback `reovim_match_folding`, ported.

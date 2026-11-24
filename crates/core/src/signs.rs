@@ -61,7 +61,7 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) fn namespaces(&self) -> *mut Map {
-        &raw mut retired::namespace_ids
+        (&raw mut retired::namespace_ids).cast()
     }
     #[inline(always)]
     pub(crate) fn items(&self) -> *mut NativeVec<SignHighlight> {
@@ -113,7 +113,7 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) fn first_buffer(&self) -> *const *mut c_void {
-        &raw const retired::firstbuf
+        (&raw const retired::firstbuf).cast()
     }
     #[inline(always)]
     pub(crate) fn describe_namespace(&self) -> unsafe extern "C" fn(i32, *const u8) -> *const u8 {
@@ -1136,9 +1136,7 @@ unsafe fn get_nth_sign_group_name(index: i32, h: &Host) -> *mut u8 {
         }
     }
 }
-unsafe extern "C" {
-    fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
-}
+use crate::ffi::libc_ext::snprintf;
 unsafe fn sign_jump(id: i32, group: *const u8, buffer: *mut c_void, h: &Host) -> i32 {
     unsafe {
         let line = buf_findsign(buffer, id, group, h);

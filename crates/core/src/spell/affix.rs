@@ -159,9 +159,9 @@ pub(super) const OFF_SI_SYLLABLE: usize = 696;
 pub(super) const OFF_SI_PREFCOND: usize = 704;
 pub(super) const OFF_SI_NEWPREFID: usize = 728;
 pub(super) const OFF_SI_NEWCOMPID: usize = 732;
+use crate::ffi::libc_ext::atoi;
+use crate::ffi::libc_ext::strcmp;
 unsafe extern "C" {
-    fn strcmp(a: *const u8, b: *const u8) -> i32;
-    fn atoi(s: *const u8) -> i32;
     fn isdigit(c: i32) -> i32;
 }
 pub(super) unsafe fn strlen(s: *const u8) -> usize {

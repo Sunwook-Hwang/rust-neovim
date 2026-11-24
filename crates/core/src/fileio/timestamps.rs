@@ -1,5 +1,6 @@
 //! Buffer timestamp checks, FileChangedShell handling and reload decisions.
 use super::{reload, reovim_fileio_store_metadata, reovim_fileio_time_differs, retired};
+use crate::ffi::libc_ext::snprintf;
 use crate::{
     allocation::{reovim_xfree, reovim_xmalloc},
     autocmd::dispatch::reovim_autocmd_apply,
@@ -28,9 +29,6 @@ use core::{
     mem::MaybeUninit,
     ptr,
 };
-unsafe extern "C" {
-    fn snprintf(dst: *mut u8, n: usize, fmt: *const u8, ...) -> i32;
-}
 static mut BUSY: bool = false;
 #[derive(Copy, Clone, PartialEq)]
 enum Reload {

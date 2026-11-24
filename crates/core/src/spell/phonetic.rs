@@ -70,9 +70,7 @@ unsafe fn sofo(p: *mut Slang, input: *const u8, res: *mut u8) {
         *res.add(ri) = 0;
     }
 }
-unsafe extern "C" {
-    fn strstr(a: *const u8, b: *const u8) -> *mut u8;
-}
+use crate::ffi::libc_ext::strstr;
 // Both rule searches compare the same two leading scalars before the remaining tail.
 #[inline]
 unsafe fn lead_matches(word: *const i32, lead: *const i32, len: usize) -> bool {

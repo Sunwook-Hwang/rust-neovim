@@ -9,6 +9,8 @@ use super::{
         utf8proc_grapheme_break_stateful,
     },
 };
+use crate::ffi::libc_ext::fclose;
+use crate::ffi::libc_ext::strstr;
 use crate::{
     allocation,
     garray::{self, GArray},
@@ -21,9 +23,7 @@ unsafe extern "C" {
     fn fread(p: *mut c_void, size: usize, n: usize, fd: *mut c_void) -> usize;
     fn feof(fd: *mut c_void) -> i32;
     fn ferror(fd: *mut c_void) -> i32;
-    fn fclose(fd: *mut c_void) -> i32;
     fn strerror(code: i32) -> *mut u8;
-    fn strstr(p: *const u8, needle: *const u8) -> *mut u8;
 }
 const TRUNC: i32 = -1;
 const FORM: i32 = -2;

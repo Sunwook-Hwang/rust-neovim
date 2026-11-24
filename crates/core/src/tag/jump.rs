@@ -27,9 +27,7 @@ unsafe fn search(dir: i32, p: *mut u8, len: usize, flags: i32) -> i32 {
         )
     }
 }
-unsafe extern "C" {
-    fn snprintf(out: *mut u8, size: usize, format: *const u8, ...) -> i32;
-}
+use crate::ffi::libc_ext::snprintf;
 /// # Safety
 /// Packed match bytes and canonical live globals obey Native ownership and recursive callback lifetimes.
 pub(crate) unsafe fn reovim_tag_jump(

@@ -18,7 +18,6 @@ pub(super) use crate::storage::{
 use crate::{
     arglist::retired::get_arglist_exp,
     command::ranges::Exarg,
-    decoration::ApiString,
     environment::home::home_replace_c,
     fileio::retired::c_buf_reload as buf_reload,
     garray::{GArray, string_len},
@@ -58,12 +57,6 @@ use core::{
     ptr,
 };
 
-#[repr(C)]
-struct OptVal {
-    kind: i32,
-    data: ApiString,
-}
-
 pub(super) use crate::autocmd::retired::reovim_autocmd_dispatch_host;
 pub(super) use crate::command::ex_cmds_retired::reovim_printing_host;
 pub(super) use crate::command::ex_docmd_retired::reovim_ex_service_host;
@@ -85,7 +78,7 @@ pub(super) fn storage_buffer_host() -> *const BufferHost {
 }
 #[inline]
 pub(super) fn option_host() -> &'static OptionHost {
-    unsafe { &reovim_option_host }
+    &crate::options::retired::REOVIM_OPTION_HOST.0
 }
 #[inline]
 pub(super) fn hash_host() -> &'static HashHost {
@@ -197,23 +190,14 @@ unsafe fn home_replace(
     unsafe { home_replace_c(buf.cast_const(), src, dst, len, one) }
 }
 
+pub(super) use crate::ffi::utf8proc::{utf8proc_decompose_char, utf8proc_grapheme_break_stateful};
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_option_host: OptionHost;
     static reovim_hash_host: HashHost;
     pub(super) static reovim_normal_mode_host: NormalHost;
     pub(crate) static mut curwin: *mut c_void;
     pub(super) static hash_removed: u8;
-    fn set_option_value_give_err(index: i32, value: OptVal, flags: i32);
-    // External utf8proc / libc callbacks.
-    pub(super) fn utf8proc_grapheme_break_stateful(c1: i32, c2: i32, state: *mut i32) -> bool;
-    pub(super) fn utf8proc_decompose_char(
-        codepoint: i32,
-        dst: *mut i32,
-        bufsize: isize,
-        options: i32,
-        last_boundclass: *mut i32,
-    ) -> isize;
     fn strerror(errnum: c_int) -> *const c_char;
 }
 
@@ -296,7 +280,6 @@ pub static mut spelltab: Table = Table {
 #[unsafe(no_mangle)]
 pub static mut did_set_spelltab: bool = false;
 
-#[unsafe(no_mangle)]
 pub static mut e_format: *const u8 = c"E759: Format error in spell file".as_ptr().cast();
 
 #[unsafe(no_mangle)]
@@ -680,14 +663,21 @@ pub(super) unsafe extern "C-unwind" fn reovim_spell_wordlist_reload(buf: *mut c_
 
 pub(super) unsafe extern "C-unwind" fn reovim_spell_wordlist_set(name: *const u8) {
     unsafe {
-        let val = OptVal {
+        let val = crate::options::OptionValue {
             kind: OPT_VAL_STRING,
-            data: ApiString {
-                data: name.cast_mut(),
-                size: string_len(name),
+            data: crate::options::OptionData {
+                string: crate::options::OptionString {
+                    data: name.cast_mut(),
+                    size: string_len(name),
+                },
             },
         };
-        set_option_value_give_err(OPT_SPELLFILE, val, OPT_LOCAL);
+        crate::options::reovim_set_option_value_give_err(
+            OPT_SPELLFILE,
+            val,
+            OPT_LOCAL,
+            option_host() as *const _,
+        );
     }
 }
 
@@ -945,14 +935,12 @@ pub unsafe extern "C" fn entry_slang_free(lp: *mut Slang) {
 
 /// # Safety
 /// Matches C `slang_clear` ABI contract.
-#[unsafe(export_name = "slang_clear")]
 pub unsafe extern "C" fn entry_slang_clear(lp: *mut Slang) {
     unsafe { dictionary::reovim_spell_dictionary_clear(lp) }
 }
 
 /// # Safety
 /// Matches C `slang_clear_sug` ABI contract.
-#[unsafe(export_name = "slang_clear_sug")]
 pub unsafe extern "C" fn entry_slang_clear_sug(lp: *mut Slang) {
     unsafe { dictionary::reovim_spell_dictionary_suggestion_clear(lp) }
 }
@@ -999,7 +987,6 @@ pub unsafe extern "C" fn entry_captype(word: *const u8, end: *const u8) -> i32 {
 
 /// # Safety
 /// Matches C `spell_delete_wordlist` ABI contract.
-#[unsafe(export_name = "spell_delete_wordlist")]
 pub unsafe extern "C" fn entry_spell_delete_wordlist() {
     unsafe { dictionary::reovim_spell_dictionary_wordlist_delete() }
 }
@@ -1027,7 +1014,6 @@ pub unsafe extern "C" fn entry_open_spellbuf() -> *mut c_void {
 
 /// # Safety
 /// Matches C `close_spellbuf` ABI contract.
-#[unsafe(export_name = "close_spellbuf")]
 pub unsafe extern "C" fn entry_close_spellbuf(buf: *mut c_void) {
     unsafe { dictionary::reovim_spell_dictionary_close(buf) }
 }
@@ -1259,14 +1245,12 @@ pub unsafe extern "C-unwind" fn entry_spell_load_file(
 
 /// # Safety
 /// Matches C `suggest_load_files` ABI contract.
-#[unsafe(export_name = "suggest_load_files")]
 pub unsafe extern "C-unwind" fn entry_suggest_load_files() {
     unsafe { sugload::reovim_spell_sugload_files() }
 }
 
 /// # Safety
 /// Matches C `spell_check_msm` ABI contract.
-#[unsafe(export_name = "spell_check_msm")]
 pub unsafe extern "C" fn entry_spell_check_msm() -> i32 {
     unsafe { commands::reovim_spell_command_check_msm() }
 }
@@ -1287,7 +1271,6 @@ pub unsafe extern "C-unwind" fn entry_ex_spell(eap: *mut c_void) {
 
 /// # Safety
 /// Matches C `spell_add_word` ABI contract.
-#[unsafe(export_name = "spell_add_word")]
 pub unsafe extern "C-unwind" fn entry_spell_add_word(
     word: *mut u8,
     len: i32,

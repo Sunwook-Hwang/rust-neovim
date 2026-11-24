@@ -55,17 +55,12 @@ pub(super) const OFF_SI_ADD: usize = 100;
 pub(super) const OFF_SI_MEMTOT: usize = 136;
 pub(super) const OFF_SI_SUGTIME: usize = 592;
 
+use crate::ffi::libc_ext::fclose;
+use crate::ffi::libc_ext::fwrite;
+use crate::ffi::libc_ext::qsort;
 unsafe extern "C" {
     fn fputc(c: i32, fd: *mut c_void) -> i32;
-    fn fwrite(p: *const c_void, size: usize, count: usize, fd: *mut c_void) -> usize;
-    fn fclose(fd: *mut c_void) -> i32;
     fn time(out: *mut i64) -> i64;
-    fn qsort(
-        base: *mut c_void,
-        count: usize,
-        size: usize,
-        compare: unsafe extern "C" fn(*const c_void, *const c_void) -> i32,
-    );
 }
 /// Write the low `len` bytes of `nr`, most significant byte first.
 pub(super) unsafe fn put_bytes(fd: *mut c_void, nr: u64, len: usize) {

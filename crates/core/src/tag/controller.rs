@@ -42,10 +42,8 @@ const ERRORS: [&CStr; 8] = [
     c"E427: There is only one matching tag",
     c"E428: Cannot go beyond last matching tag",
 ];
-unsafe extern "C" {
-    fn strcmp(a: *const u8, b: *const u8) -> i32;
-    fn snprintf(out: *mut u8, size: usize, format: *const u8, ...) -> i32;
-}
+use crate::ffi::libc_ext::snprintf;
+use crate::ffi::libc_ext::strcmp;
 #[inline]
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }

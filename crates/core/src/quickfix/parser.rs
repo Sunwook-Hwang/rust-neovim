@@ -379,18 +379,14 @@ pub unsafe extern "C" fn reovim_qf_efm_part_length(input: *const u8) -> i32 {
 export!(reovim_qf_efm_parse,parse,(input:*mut u8)->*mut Format);
 export!(reovim_qf_fields_alloc,allocate_fields,(fields:*mut Fields)->());
 export!(reovim_qf_fields_free,free_fields,(fields:*mut Fields)->());
-unsafe extern "C" {
-    fn atol(input: *const u8) -> core::ffi::c_long;
-}
+use crate::ffi::libc_ext::atol;
 unsafe fn copy_message(input: *const u8, len: usize, f: *mut Fields) -> i32 {
     unsafe {
         if len >= (*f).message_capacity {
             (*f).message = crate::allocation::xrealloc((*f).message.cast(), len + 1).cast();
             (*f).message_capacity = len + 1;
         }
-        unsafe extern "C" {
-            fn strnlen(text: *const core::ffi::c_char, bound: usize) -> usize;
-        }
+        use crate::ffi::libc_ext::strnlen;
         let copied = strnlen(input.cast(), len);
         let out = (*f).message;
         ptr::copy_nonoverlapping(input, out, copied);

@@ -8,7 +8,6 @@ use super::{
 };
 use crate::{
     command::ranges::Exarg,
-    decoration::ApiString,
     extmark::native::extmark_splice,
     filesystem::reovim_os_fileinfo_link,
     garray::GArray,
@@ -85,7 +84,7 @@ pub(super) fn storage_buffer_host() -> *const buffer::Host {
 }
 #[inline]
 pub(super) fn option_host() -> &'static OptionHost {
-    unsafe { &reovim_option_host }
+    &crate::options::retired::REOVIM_OPTION_HOST.0
 }
 #[inline]
 pub(super) fn memline_host() -> &'static memline::Host {
@@ -97,7 +96,10 @@ pub(super) fn window_host() -> &'static WindowHost {
 }
 #[inline]
 pub(super) fn expression_host() -> &'static ExpressionHost {
-    unsafe { &reovim_expression_host }
+    unsafe {
+        &*(&raw const crate::value::expression::evaluator::retired::hosts::reovim_expression_host)
+            .cast::<ExpressionHost>()
+    }
 }
 
 macro_rules! global_ptr {
@@ -135,24 +137,26 @@ pub(super) fn dict_number_buffer_ptr() -> *mut u8 {
     (&raw mut dict_num_buf).cast()
 }
 
+#[cfg(target_os = "linux")]
+use crate::ffi::libc_ext::__errno_location;
+#[cfg(target_os = "macos")]
+use crate::ffi::libc_ext::__error;
+pub(super) use crate::ffi::libc_ext::fclose;
+pub(super) use crate::value::expression::evaluator::retired::hosts::reovim_expression_host;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(super) static reovim_expression_host: ExpressionHost;
-    static reovim_option_host: OptionHost;
-    fn set_option_value_give_err(index: i32, value: OptVal, flags: i32);
-    #[cfg(target_os = "macos")]
-    fn __error() -> *mut i32;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     fn __errno_location() -> *mut i32;
     pub(super) fn fgets(buf: *mut u8, size: i32, file: *mut c_void) -> *mut u8;
-    pub(super) fn fclose(file: *mut c_void) -> i32;
     pub(super) fn fdopen(fd: i32, mode: *const u8) -> *mut c_void;
     pub(super) fn ferror(file: *mut c_void) -> i32;
 }
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    pub(super) fn eval_expr(arg: *mut u8, eap: *mut Exarg) -> *mut Value;
+pub(super) unsafe fn eval_expr(arg: *mut u8, eap: *mut Exarg) -> *mut Value {
+    unsafe {
+        crate::value::expression::evaluator::retired::eval_expr(arg.cast(), eap.cast()).cast()
+    }
 }
 
 pub(super) const IOSIZE: usize = 1025;
@@ -162,13 +166,7 @@ const K_OPT_FILETYPE: i32 = 97;
 const EVENT_BUFREADPOST: i32 = 13;
 const EVENT_BUFWINENTER: i32 = 16;
 const K_EXTMARK_NO_UNDO: i32 = 2;
-
-#[repr(C)]
-struct OptVal {
-    kind: i32,
-    data: ApiString,
-}
-const _: () = assert!(size_of::<OptVal>() == 24);
+const _: () = assert!(size_of::<crate::options::OptionValue>() == 24);
 
 // File-scope state owned by the retired `quickfix.c`.
 pub(super) static mut ql_info_actual: MaybeUninit<Stack> = MaybeUninit::zeroed();
@@ -210,16 +208,19 @@ pub(super) unsafe fn reovim_qf_input_errno() -> *mut i32 {
 
 pub(super) unsafe fn reovim_qf_buffer_filetype() {
     unsafe {
-        set_option_value_give_err(
+        crate::options::reovim_set_option_value_give_err(
             K_OPT_FILETYPE,
-            OptVal {
+            crate::options::OptionValue {
                 kind: OPT_VAL_STRING,
-                data: ApiString {
-                    data: c"qf".as_ptr().cast::<u8>().cast_mut(),
-                    size: 2,
+                data: crate::options::OptionData {
+                    string: crate::options::OptionString {
+                        data: c"qf".as_ptr().cast::<u8>().cast_mut(),
+                        size: 2,
+                    },
                 },
             },
             OPT_LOCAL,
+            option_host() as *const _,
         )
     }
 }
@@ -571,7 +572,6 @@ pub unsafe extern "C" fn qf_init(
 ///
 /// # Safety
 /// Runs once during editor startup.
-#[unsafe(export_name = "qf_init_stack")]
 pub unsafe extern "C" fn qf_init_stack() {
     unsafe {
         super::reovim_qf_init_stack(
@@ -619,7 +619,6 @@ pub unsafe extern "C" fn qf_mark_adjust(
 ///
 /// # Safety
 /// Runs on the editor thread after `qf_init_stack`.
-#[unsafe(export_name = "qf_resize_stack")]
 pub unsafe extern "C" fn qf_resize_stack(n: i32) {
     unsafe { super::reovim_qf_resize_global(n, &raw const reovim_quickfix_host) }
 }

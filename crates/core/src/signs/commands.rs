@@ -1,12 +1,10 @@
 //! Ex sign parsing/completion and list traversals retain the original mutation order.
 use super::*;
+use crate::ffi::libc_ext::atoi;
 use crate::{
     command::ranges::Exarg,
     text::{reovim_text_skiptowhite as end_word, reovim_text_skipwhite as white},
 };
-unsafe extern "C" {
-    fn atoi(text: *const u8) -> i32;
-}
 unsafe fn starts(text: *const u8, word: &[u8]) -> bool {
     unsafe { word.iter().enumerate().all(|(i, b)| *text.add(i) == *b) }
 }

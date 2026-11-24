@@ -11,7 +11,7 @@ impl GlobalsHost {
     }
     #[inline(always)]
     pub(crate) fn options(&self) -> *const OptionHost {
-        &raw const super::retired::reovim_option_host
+        &raw const super::retired::REOVIM_OPTION_HOST.0
     }
     #[inline(always)]
     pub(crate) fn removed(&self) -> *const u8 {
@@ -22,9 +22,7 @@ impl GlobalsHost {
         super::retired::get_globvar_dict
     }
 }
-unsafe extern "C" {
-    fn fprintf(file: *mut c_void, format: *const u8, ...) -> i32;
-}
+use crate::ffi::libc_ext::fprintf;
 /// # Safety
 /// Native dictionary layout, tombstone and services are valid. The FILE writer
 /// must obey the original dictionary traversal's mutation and lifetime contract.

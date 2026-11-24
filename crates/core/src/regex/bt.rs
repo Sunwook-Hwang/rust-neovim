@@ -324,7 +324,7 @@ macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Parser fields and bytecode allocation follow the pinned editor contract.
-        #[unsafe(no_mangle)]
+        #[allow(dead_code)]
         pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const RegexHost) -> $ret {
             unsafe { $kernel(&*host,$($arg),*) }
         }

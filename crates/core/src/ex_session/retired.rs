@@ -77,19 +77,18 @@ pub(super) unsafe fn apply_autocmds(
     }
 }
 
+pub(super) use crate::ffi::libc_ext::fclose;
+use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
+use crate::fold::retired::entry_put_folds as put_folds;
+use crate::input::mapping::retired::makemap;
+pub(super) use crate::options::retired::REOVIM_OPTION_HOST;
+use crate::paths::retired::entry_vim_full_name as vim_FullName;
+use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string as set_vim_var_string;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(super) static reovim_option_host: crate::options::OptionHost;
     pub(super) static hash_removed: u8;
-    pub(super) fn vim_FullName(fname: *const u8, buf: *mut u8, len: usize, force: bool) -> i32;
     pub(super) fn add_pathsep(p: *mut u8) -> bool;
-    pub(super) fn makemap(fd: *mut c_void, buf: *mut c_void) -> i32;
-    pub(super) fn makeset(fd: *mut c_void, opt_flags: i32, local_only: bool) -> i32;
-    pub(super) fn makefoldset(fd: *mut c_void) -> i32;
-    pub(super) fn put_folds(fd: *mut c_void, wp: *mut c_void) -> i32;
-    pub(super) fn shorten_fnames(force: bool);
-    pub(super) fn fclose(stream: *mut c_void) -> i32;
-    pub(super) fn set_vim_var_string(idx: i32, val: *const u8, len: isize);
 }
 
 /// `DOSO_NONE`
@@ -184,11 +183,18 @@ pub(super) unsafe extern "C-unwind" fn reovim_view_options(
     flags: i32,
     local: bool,
 ) -> i32 {
-    unsafe { makeset(file, flags, local) }
+    unsafe {
+        crate::options::reovim_makeset(
+            file,
+            flags,
+            i32::from(local),
+            &raw const REOVIM_OPTION_HOST.0,
+        )
+    }
 }
 
 pub(super) unsafe extern "C-unwind" fn reovim_view_fold_options(file: *mut c_void) -> i32 {
-    unsafe { makefoldset(file) }
+    unsafe { crate::options::reovim_makefoldset(file, &raw const REOVIM_OPTION_HOST.0) }
 }
 
 pub(super) unsafe extern "C-unwind" fn reovim_view_folds(
@@ -222,7 +228,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_write_file_directory(name: *const 
 }
 
 pub(super) unsafe extern "C-unwind" fn reovim_write_shorten() {
-    unsafe { shorten_fnames(true) }
+    unsafe { shorten_fnames(1) }
 }
 
 pub(super) unsafe extern "C-unwind" fn reovim_write_error(kind: i32) {
@@ -284,19 +290,14 @@ pub(crate) unsafe fn columns() -> i32 {
     unsafe { *(&raw const crate::startup::globals_retired::Columns).cast::<i32>() }
 }
 
-#[unsafe(no_mangle)]
 pub static reovim_session_path_host: PathHost = PathHost(0);
 
-#[unsafe(no_mangle)]
 pub static reovim_session_globals_host: GlobalsHost = GlobalsHost(0);
 
-#[unsafe(no_mangle)]
 pub static reovim_session_view_host: ViewHost = ViewHost(0);
 
-#[unsafe(no_mangle)]
 pub static reovim_session_opens_host: OpensHost = OpensHost(0);
 
-#[unsafe(no_mangle)]
 pub static reovim_session_write_host: WriteHost = WriteHost(0);
 
 // C entry points of the retired `ex_session.c`.

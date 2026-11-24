@@ -16,17 +16,15 @@ pub struct DebugHost {
     pub stderr: unsafe extern "C" fn() -> *mut c_void,
     pub error: unsafe extern "C" fn(*const c_char),
 }
-unsafe extern "C" {
-    fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;
-    fn fclose(file: *mut c_void) -> i32;
-    fn fprintf(file: *mut c_void, format: *const u8, ...) -> i32;
-    fn snprintf(out: *mut u8, size: usize, format: *const u8, ...) -> i32;
-}
+use crate::ffi::libc_ext::fclose;
+use crate::ffi::libc_ext::fopen;
+use crate::ffi::libc_ext::fprintf;
+use crate::ffi::libc_ext::snprintf;
 macro_rules! export {
  ($symbol:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Native host, executor, FILE and mutable diagnostic inputs obey their original lifetimes.
- #[unsafe(no_mangle)] pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const DebugHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+ pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const DebugHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
  };
 }
 unsafe fn set_code(h: &DebugHost, mut character: i32) {

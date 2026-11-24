@@ -1,10 +1,8 @@
 //! Ex navigation and history preserve range, message and buffer-update ordering.
 use super::{Stack, adjacent, buffer, command, jump, properties, retired};
+use crate::ffi::libc_ext::snprintf;
 use crate::{command::ranges::Exarg, garray::string_len, message, value::mbyte::Position};
 use core::{ffi::c_void, ptr};
-unsafe extern "C" {
-    fn snprintf(out: *mut u8, size: usize, format: *const u8, ...) -> i32;
-}
 const IDS: [i32; 32] = [
     91, 257, 59, 243, 104, 261, 67, 235, 62, 228, 66, 234, 101, 259, 44, 211, 86, 252, 102, 260,
     45, 212, 48, 57, 56, 52, 214, 223, 222, 219, 85, 251,

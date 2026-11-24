@@ -50,11 +50,12 @@ pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
 pub(super) use crate::value::typval_retired::reovim_value_host;
 pub(super) use crate::value::window::retired::reovim_window_control_host;
 
+use crate::options::retired::REOVIM_OPTION_HOST;
+use crate::value::expression::evaluator::retired::hosts::reovim_expression_host;
+
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_option_host: OptionHost;
     static reovim_hash_host: HashHost;
-    static reovim_expression_host: ExpressionHost;
 }
 
 #[inline]
@@ -98,7 +99,7 @@ pub(super) unsafe fn vim_findfile_init(
 
 #[inline]
 pub(super) fn option_host() -> &'static OptionHost {
-    unsafe { &reovim_option_host }
+    &REOVIM_OPTION_HOST.0
 }
 #[inline]
 pub(super) fn hash_host() -> &'static HashHost {
@@ -110,7 +111,7 @@ pub(super) fn window_host() -> &'static WindowHost {
 }
 #[inline]
 pub(super) fn expression_host() -> &'static ExpressionHost {
-    unsafe { &reovim_expression_host }
+    unsafe { &*(&raw const reovim_expression_host).cast::<ExpressionHost>() }
 }
 
 macro_rules! global_ptr {

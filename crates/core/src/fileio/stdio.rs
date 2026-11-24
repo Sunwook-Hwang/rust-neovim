@@ -2,30 +2,27 @@
 use crate::allocation::{AllocationHost, reovim_time_to_bytes, reovim_xfree, reovim_xmallocz};
 use core::{ffi::c_void, ptr};
 
+#[cfg(target_os = "linux")]
+use crate::ffi::libc_ext::__errno_location;
+#[cfg(target_os = "macos")]
+use crate::ffi::libc_ext::__error;
+#[cfg(windows)]
+use crate::ffi::libc_ext::_errno;
+use crate::ffi::libc_ext::fwrite;
+#[cfg(test)]
+use crate::ffi::libc_ext::{fclose, fopen};
 unsafe extern "C" {
     fn fgetc(stream: *mut c_void) -> i32;
     fn fputc(byte: i32, stream: *mut c_void) -> i32;
-    fn fwrite(data: *const c_void, size: usize, count: usize, stream: *mut c_void) -> usize;
     fn fgets(buf: *mut u8, size: i32, stream: *mut c_void) -> *mut u8;
     fn ferror(stream: *mut c_void) -> i32;
     fn feof(stream: *mut c_void) -> i32;
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "dragonfly"
-    ))]
+    #[cfg(any(target_os = "ios", target_os = "freebsd", target_os = "dragonfly"))]
     fn __error() -> *mut i32;
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(target_os = "android")]
     fn __errno_location() -> *mut i32;
-    #[cfg(windows)]
-    fn _errno() -> *mut i32;
-    #[cfg(test)]
-    fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;
     #[cfg(test)]
     fn rewind(stream: *mut c_void);
-    #[cfg(test)]
-    fn fclose(stream: *mut c_void) -> i32;
 }
 
 const EINTR: i32 = 4;

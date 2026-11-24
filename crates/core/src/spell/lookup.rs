@@ -13,10 +13,7 @@ use crate::{
     text, text_unicode, utf8,
     value::mbyte,
 };
-use core::{
-    ffi::{c_char, c_void},
-    mem, ptr,
-};
+use core::{ffi::c_void, mem, ptr};
 
 pub(super) const OFF_B_P_SPO_FLAGS: usize = 1120;
 pub(super) const OFF_B_CAP_PROG: usize = 1088;
@@ -75,9 +72,7 @@ unsafe fn word(p: *const u8, w: *mut c_void) -> bool {
 unsafe fn word_nmw(p: *const u8, w: *mut c_void) -> bool {
     unsafe { characters::reovim_spell_isword_nmw(p, w) }
 }
-unsafe extern "C" {
-    fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> i32;
-}
+use crate::ffi::libc_ext::strncmp;
 unsafe fn equal(a: *const u8, b: *const u8, n: i32) -> bool {
     unsafe { strncmp(a.cast(), b.cast(), n as usize) == 0 }
 }

@@ -21,7 +21,6 @@ use crate::{
     foundations::memory_retired::reovim_allocation_host,
     garray::{ArrayHost, GArray, reovim_ga_grow, reovim_ga_init},
     message::{FormatArg, emsg, semsg_fmt, smsg_fmt},
-    options::OptionHost,
     paths::{NativePathHost, retired::reovim_native_path_host},
     screen::{ScreenHost, retired::reovim_screen_host},
     startup::globals_retired,
@@ -197,11 +196,18 @@ pub(super) unsafe fn cmdmod() -> i32 {
     unsafe { *(&raw const globals_retired::cmdmod).cast::<i32>() }
 }
 
+#[cfg(target_os = "linux")]
+use crate::ffi::libc_ext::__errno_location;
+#[cfg(target_os = "macos")]
+use crate::ffi::libc_ext::__error;
+#[cfg(windows)]
+use crate::ffi::libc_ext::_errno;
+use crate::ffi::libuv::uv_strerror;
+use crate::foundations::garray_retired::reovim_array_host;
+pub(super) use crate::options::retired::REOVIM_OPTION_HOST;
+
 unsafe extern "C" {
-    pub(super) static reovim_option_host: OptionHost;
-    static reovim_array_host: ArrayHost;
     fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
-    fn uv_strerror(err: i32) -> *const u8;
     #[cfg(unix)]
     fn dup(fd: i32) -> i32;
     #[cfg(unix)]
@@ -218,12 +224,6 @@ unsafe extern "C" {
     fn readlink(path: *const u8, buf: *mut u8, bufsiz: usize) -> isize;
     #[cfg(unix)]
     fn symlink(target: *const u8, linkpath: *const u8) -> i32;
-    #[cfg(target_os = "macos")]
-    fn __error() -> *mut i32;
-    #[cfg(target_os = "linux")]
-    fn __errno_location() -> *mut i32;
-    #[cfg(windows)]
-    fn _errno() -> *mut i32;
 }
 
 unsafe fn errno_ptr() -> *const i32 {
@@ -624,7 +624,7 @@ pub(super) unsafe fn orig_mode_offset() -> usize {
 }
 
 pub(super) unsafe fn ro_locked_offset() -> usize {
-    unsafe { reovim_option_host.buffer_read_lock }
+    REOVIM_OPTION_HOST.0.buffer_read_lock
 }
 
 pub(super) fn no_check_timestamps_ptr() -> *const i32 {
@@ -861,10 +861,10 @@ pub unsafe extern "C" fn c_need_conversion(fenc: *const u8) -> bool {
 pub unsafe extern "C" fn c_prep_exarg(eap: *mut Exarg, buf: *const c_void) {
     unsafe {
         let fenc = *buf
-            .byte_add(reovim_option_host.buffer_encoding)
+            .byte_add(REOVIM_OPTION_HOST.0.buffer_encoding)
             .cast::<*const u8>();
         let ff_ptr = *buf
-            .byte_add(reovim_option_host.buffer_format)
+            .byte_add(REOVIM_OPTION_HOST.0.buffer_format)
             .cast::<*const u8>();
         let ff = if ff_ptr.is_null() { 0 } else { *ff_ptr };
         let bad_char = *buf
@@ -968,7 +968,7 @@ pub unsafe extern "C-unwind" fn c_readfile(
 }
 #[unsafe(export_name = "set_file_options")]
 pub unsafe extern "C-unwind" fn c_set_file_options(set_options: bool, eap: *mut Exarg) {
-    unsafe { encoding::reovim_fileio_set_options(set_options, eap, &reovim_option_host) }
+    unsafe { encoding::reovim_fileio_set_options(set_options, eap, &REOVIM_OPTION_HOST.0) }
 }
 #[unsafe(export_name = "set_forced_fenc")]
 pub unsafe extern "C-unwind" fn c_set_forced_fenc(eap: *mut Exarg) {
@@ -976,7 +976,7 @@ pub unsafe extern "C-unwind" fn c_set_forced_fenc(eap: *mut Exarg) {
         encoding::reovim_fileio_set_encoding(
             eap,
             K_OPT_FILEENCODING,
-            &reovim_option_host,
+            &REOVIM_OPTION_HOST.0,
             &reovim_allocation_host,
         )
     }

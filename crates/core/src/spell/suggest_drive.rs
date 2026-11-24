@@ -37,15 +37,8 @@ const SCORE_FILE: i32 = 30;
 const SCORE_MAXINIT: i32 = 350;
 const SCORE_SFMAX: [i32; 3] = [200, 300, 400];
 
-unsafe extern "C" {
-    fn fclose(fd: *mut c_void) -> i32;
-    pub(super) fn qsort(
-        base: *mut c_void,
-        nmemb: usize,
-        size: usize,
-        compar: unsafe extern "C" fn(*const c_void, *const c_void) -> i32,
-    );
-}
+use crate::ffi::libc_ext::fclose;
+pub(super) use crate::ffi::libc_ext::qsort;
 unsafe fn bytes<'a>(s: *const u8) -> &'a [u8] {
     unsafe { CStr::from_ptr(s.cast()).to_bytes() }
 }

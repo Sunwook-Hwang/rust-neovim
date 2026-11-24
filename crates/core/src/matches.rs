@@ -103,7 +103,7 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) fn current_window(&self) -> *mut *mut c_void {
-        &raw mut retired::curwin
+        (&raw mut retired::curwin).cast()
     }
     #[inline(always)]
     pub(crate) fn offsets(&self) -> [usize; 10] {
@@ -122,31 +122,31 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) fn called_error(&self) -> *const i32 {
-        &raw const retired::called_emsg
+        (&raw const retired::called_emsg).cast()
     }
     #[inline(always)]
     pub(crate) fn interrupted(&self) -> *mut bool {
-        &raw mut retired::got_int
+        (&raw mut retired::got_int).cast()
     }
     #[inline(always)]
     pub(crate) fn redraw_time(&self) -> *const i64 {
-        &raw const retired::p_rdt
+        (&raw const retired::p_rdt).cast()
     }
     #[inline(always)]
     pub(crate) fn first_line(&self) -> *const i32 {
-        &raw const retired::search_first_line
+        (&raw const retired::search_first_line).cast()
     }
     #[inline(always)]
     pub(crate) fn last_line(&self) -> *const i32 {
-        &raw const retired::search_last_line
+        (&raw const retired::search_last_line).cast()
     }
     #[inline(always)]
     pub(crate) fn cursor_line(&self) -> *mut i32 {
-        &raw mut retired::search_hl_has_cursor_lnum
+        (&raw mut retired::search_hl_has_cursor_lnum).cast()
     }
     #[inline(always)]
     pub(crate) fn compatibility(&self) -> *const *const u8 {
-        &raw const retired::p_cpo
+        (&raw const retired::p_cpo).cast()
     }
     #[inline(always)]
     pub(crate) fn clock(&self) -> unsafe extern "C" fn() -> u64 {
@@ -180,7 +180,7 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) fn trailing_error(&self) -> *const u8 {
-        &raw const retired::e_trailing_arg as *const u8
+        (&raw const retired::e_trailing_arg).cast()
     }
 }
 unsafe fn field<T>(w: *mut c_void, n: usize, h: &Host) -> *mut T {

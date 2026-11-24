@@ -858,7 +858,7 @@ pub(super) unsafe fn nfa_regmatch(
 }
 /// # Safety
 /// The borrowed executor state and graph satisfy the original NFA contracts.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub unsafe extern "C" fn reovim_nfa_regmatch(
     prog: *mut NfaProg,
     start: *mut State,

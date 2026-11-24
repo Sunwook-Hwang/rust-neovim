@@ -98,7 +98,7 @@ impl Host {
     }
     #[inline(always)]
     pub(crate) fn expression(&self) -> *const ExpressionHost {
-        &raw const retired::reovim_expression_host
+        (&raw const retired::reovim_expression_host).cast()
     }
     #[inline(always)]
     pub(crate) fn actual(&self) -> *mut Stack {

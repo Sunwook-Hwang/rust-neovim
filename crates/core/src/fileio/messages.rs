@@ -1,5 +1,6 @@
 //! File read/write progress and localized file summary text.
 use super::retired::{file_message_translation, msg_listdo_overwrite, reovim_message_core_host};
+use crate::ffi::libc_ext::snprintf;
 use crate::{
     environment::reovim_home_replace,
     message::{
@@ -10,9 +11,6 @@ use crate::{
     text::{length, reovim_text_strlcat},
 };
 use core::ffi::c_void;
-unsafe extern "C" {
-    fn snprintf(dst: *mut u8, len: usize, format: *const u8, ...) -> i32;
-}
 
 pub(super) unsafe fn quoted(dst: *mut u8, cap: usize, buffer: *mut c_void, name: *const u8) {
     unsafe {

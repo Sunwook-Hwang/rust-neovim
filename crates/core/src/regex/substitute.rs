@@ -502,8 +502,7 @@ macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety
         /// Replacement, destination and borrowed host state follow the pinned C contract.
-        #[allow(clippy::too_many_arguments)]
-        #[unsafe(no_mangle)]
+        #[allow(clippy::too_many_arguments, dead_code)]
         pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const RegexHost) -> $ret {
             unsafe { $kernel(&*host,$($arg),*) }
         }

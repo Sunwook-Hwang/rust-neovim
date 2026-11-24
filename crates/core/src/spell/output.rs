@@ -26,17 +26,12 @@ use crate::{
     text, text_unicode,
     value::mbyte::Position,
 };
-use core::{
-    ffi::{c_char, c_void},
-    ptr,
-};
+use core::{ffi::c_void, ptr};
 
 const OFF_W_CURSOR: usize = 136;
 
-unsafe extern "C" {
-    fn strcmp(a: *const u8, b: *const u8) -> i32;
-    fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> i32;
-}
+use crate::ffi::libc_ext::strcmp;
+use crate::ffi::libc_ext::strncmp;
 const KEEP: i32 = 1;
 const COUNT: i32 = 2;
 const ICASE: i32 = 4;

@@ -266,9 +266,7 @@ pub(super) unsafe fn encoding() -> *mut u8 {
     }
 }
 unsafe fn byte_in_string(p: *mut u8, n: i32) -> bool {
-    unsafe extern "C" {
-        fn strchr(text: *const u8, byte: i32) -> *mut u8;
-    }
+    use crate::ffi::libc_ext::strchr;
     unsafe {
         let first = *p;
         first != 0

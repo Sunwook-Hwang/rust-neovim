@@ -26,13 +26,13 @@ const M_ADDED: i32 = 8;
 
 #[repr(transparent)]
 pub struct WordListHost(pub(super) u8);
+use crate::ffi::libc_ext::fclose;
+use crate::ffi::libc_ext::fwrite;
+use crate::ffi::libc_ext::strncmp;
 unsafe extern "C" {
     fn ftell(fd: *mut c_void) -> core::ffi::c_long;
     fn fseek(fd: *mut c_void, offset: core::ffi::c_long, whence: i32) -> i32;
     fn fputc(c: i32, fd: *mut c_void) -> i32;
-    fn fwrite(p: *const c_void, size: usize, count: usize, fd: *mut c_void) -> usize;
-    fn fclose(fd: *mut c_void) -> i32;
-    fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
 }
 /// Initialize 'spellfile' for the current buffer from the first 'spelllang' name.
 unsafe fn init_spellfile() {

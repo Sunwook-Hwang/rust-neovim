@@ -12,9 +12,7 @@ use crate::{
 };
 use core::ptr;
 
-unsafe extern "C" {
-    fn snprintf(dst: *mut u8, len: usize, format: *const u8, ...) -> i32;
-}
+use crate::ffi::libc_ext::snprintf;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn report(

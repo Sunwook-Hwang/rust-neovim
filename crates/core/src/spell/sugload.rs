@@ -13,9 +13,9 @@ const M_NEWER: i32 = 3;
 const M_MISMATCH: i32 = 4;
 const M_READ_ERROR: i32 = 5;
 
+use crate::ffi::libc_ext::fclose;
 unsafe extern "C" {
     fn getc(fd: *mut c_void) -> i32;
-    fn fclose(fd: *mut c_void) -> i32;
     fn strrchr(s: *const u8, c: i32) -> *mut u8;
 }
 /// Read one .sug file into `slang`; returns the message kind of the failure, if any.

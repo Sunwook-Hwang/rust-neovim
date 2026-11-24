@@ -188,12 +188,10 @@ macro_rules! export {
 
 #[inline]
 unsafe fn empty_option(h: &SyntaxHost) -> *mut u8 {
-    unsafe {
-        if h.empty_option().is_null() {
-            reovim_option_host.empty
-        } else {
-            h.empty_option()
-        }
+    if h.empty_option().is_null() {
+        REOVIM_OPTION_HOST.0.empty
+    } else {
+        h.empty_option()
     }
 }
 #[inline]
@@ -2464,25 +2462,12 @@ unsafe fn syn_compare_stub(_h: &SyntaxHost, a: *const c_void, b: *const c_void) 
     }
 }
 export!(reovim_syn_compare_stub,syn_compare_stub,(a:*const c_void,b:*const c_void)->i32);
+use crate::ffi::libc_ext::{qsort, snprintf, strcmp};
+use crate::ffi::utf8proc::{utf8proc_decompose_char, utf8proc_grapheme_break_stateful};
+use crate::foundations::garray_retired::reovim_array_host;
+use crate::options::retired::REOVIM_OPTION_HOST;
+
 unsafe extern "C" {
-    fn strcmp(left: *const u8, right: *const u8) -> i32;
-    fn snprintf(output: *mut u8, size: usize, format: *const u8, ...) -> i32;
-    fn qsort(
-        base: *mut c_void,
-        count: usize,
-        size: usize,
-        compare: unsafe extern "C" fn(*const c_void, *const c_void) -> i32,
-    );
-    fn utf8proc_decompose_char(
-        code: i32,
-        dst: *mut i32,
-        len: isize,
-        options: i32,
-        boundclass: *mut i32,
-    ) -> isize;
-    fn utf8proc_grapheme_break_stateful(a: i32, b: i32, state: *mut i32) -> bool;
-    static reovim_array_host: crate::garray::ArrayHost;
-    static reovim_option_host: crate::options::OptionHost;
     static hash_removed: u8;
 }
 use crate::autocmd::retired::reovim_autocmd_dispatch_host;
@@ -6283,7 +6268,7 @@ impl SyntaxHost {
     }
     #[inline]
     unsafe fn clear_option(&self, pp: *mut *mut u8) {
-        unsafe { crate::options::reovim_clear_string_option(pp, &raw const reovim_option_host) }
+        unsafe { crate::options::reovim_clear_string_option(pp, &raw const REOVIM_OPTION_HOST.0) }
     }
     #[inline]
     unsafe fn strdup_up(&self, s: *const u8) -> *mut u8 {

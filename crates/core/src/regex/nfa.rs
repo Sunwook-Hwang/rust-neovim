@@ -843,7 +843,7 @@ export!(reovim_nfa_regtry, nfa_regtry, (prog: *mut NfaProg, col: i32, time: *mut
 export!(reovim_recursive_regmatch, recursive_regmatch, (state: *mut State, pim: *mut Pim, prog: *mut NfaProg, submatch: *mut Subs, m: *mut Subs, ids: *mut *mut i32, ids_len: *mut i32) -> i32);
 /// # Safety
 /// The state graph remains valid throughout traversal.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub unsafe extern "C" fn reovim_match_follows(
     state: *const State,
     depth: i32,
@@ -946,7 +946,7 @@ unsafe fn failure_chance(state: *mut State, depth: i32) -> i32 {
 }
 /// # Safety
 /// The state graph obeys the original compiler's traversal contract.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub unsafe extern "C" fn reovim_nfa_max_width(
     state: *mut State,
     depth: i32,
@@ -956,7 +956,7 @@ pub unsafe extern "C" fn reovim_nfa_max_width(
 }
 /// # Safety
 /// The state graph obeys the original executor's traversal contract.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub unsafe extern "C" fn reovim_failure_chance(
     state: *mut State,
     depth: i32,
@@ -1159,7 +1159,7 @@ export!(reovim_nfa_regbranch, nfa_regbranch, () -> i32);
 export!(reovim_nfa_reg, nfa_reg, (paren: i32) -> i32);
 /// # Safety
 /// prog owns a valid state array and graph for the pinned NFA compiler.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub unsafe extern "C" fn reovim_nfa_postprocess(prog: *mut NfaProg, _host: *const RegexHost) {
     unsafe { nfa_postprocess(prog) }
 }

@@ -1,5 +1,6 @@
 //! Make/external grep command construction and cleanup retain Native ownership.
 use super::{command, intake, jump, properties, render, retired, window_state};
+use crate::ffi::libc_ext::snprintf;
 use crate::{
     autocmd::dispatch,
     command::{buffer_commands, ranges::Exarg, shell_controller, substitution},
@@ -8,9 +9,6 @@ use crate::{
     value::ValueHost,
 };
 use core::{ffi::c_void, ptr};
-unsafe extern "C" {
-    fn snprintf(out: *mut u8, size: usize, format: *const u8, ...) -> i32;
-}
 const IDS: [i32; 6] = [274, 248, 172, 239, 173, 240];
 const LOCAL_GREP: usize = 10808;
 const LOCAL_GREPFORMAT: usize = 10800;

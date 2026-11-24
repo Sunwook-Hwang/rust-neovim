@@ -1,14 +1,12 @@
 //! Tag results become completion strings or dictionaries under one Rust owner.
 use super::Pointers;
+use crate::ffi::libc_ext::snprintf;
+use crate::ffi::libc_ext::strncmp;
 use crate::{
     message::Host,
     value::{self, Dict, List},
 };
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
-unsafe extern "C" {
-    fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
-    fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
-}
 unsafe fn duplicate(m: *const Host, field: *const u8) {
     unsafe {
         crate::message::reovim_verbose_enter(m);

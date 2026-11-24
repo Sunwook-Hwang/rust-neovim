@@ -63,8 +63,8 @@ impl OpensHost {
         super::retired::reovim_session_tab_index
     }
 }
+use crate::ffi::libc_ext::fprintf;
 unsafe extern "C" {
-    fn fprintf(file: *mut c_void, format: *const u8, ...) -> i32;
     fn fputs(text: *const u8, file: *mut c_void) -> i32;
 }
 unsafe fn load<T: Copy>(object: *const c_void, index: usize, h: &OpensHost) -> T {

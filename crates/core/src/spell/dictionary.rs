@@ -255,10 +255,7 @@ unsafe fn init_syllables(p: *mut Slang) -> i32 {
         1
     }
 }
-unsafe extern "C" {
-    #[link_name = "strncmp"]
-    fn native_strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
-}
+use crate::ffi::libc_ext::strncmp as native_strncmp;
 unsafe fn strncmp(a: *const u8, b: *const u8, n: usize) -> i32 {
     unsafe { native_strncmp(a.cast(), b.cast(), n) }
 }
