@@ -497,7 +497,6 @@ pub(crate) unsafe fn file_try_read_buffered(file: *mut core::ffi::c_void, size: 
 
 /// # Safety
 /// Retains Neovim's `file_open` C entry point contract.
-#[unsafe(export_name = "file_open")]
 pub unsafe extern "C" fn entry_file_open(
     ret_fp: *mut Descriptor,
     fname: *const u8,
@@ -509,7 +508,7 @@ pub unsafe extern "C" fn entry_file_open(
 
 /// # Safety
 /// Retains Neovim's `file_open_fd` C entry point contract.
-#[unsafe(export_name = "file_open_fd")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_file_open_fd(ret_fp: *mut Descriptor, fd: i32, flags: i32) -> i32 {
     unsafe { reovim_file_open_fd(ret_fp, fd, flags) }
 }
@@ -529,7 +528,7 @@ pub unsafe extern "C" fn entry_file_open_stdin(fp: *mut Descriptor) -> i32 {
 
 /// # Safety
 /// Retains Neovim's `file_open_buffer` C entry point contract.
-#[unsafe(export_name = "file_open_buffer")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_file_open_buffer(
     ret_fp: *mut Descriptor,
     data: *mut u8,
@@ -546,7 +545,7 @@ pub unsafe extern "C" fn entry_file_close(fp: *mut Descriptor, do_fsync: bool) -
 
 /// # Safety
 /// Retains Neovim's `file_fsync` C entry point contract.
-#[unsafe(export_name = "file_fsync")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_file_fsync(fp: *mut Descriptor) -> i32 {
     unsafe { reovim_file_fsync(&mut *fp, errno_ptr()) }
 }
@@ -569,7 +568,7 @@ pub unsafe extern "C" fn entry_file_read(
 
 /// # Safety
 /// Retains Neovim's `file_try_read_buffered` C entry point contract.
-#[unsafe(export_name = "file_try_read_buffered")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_file_try_read_buffered(fp: *mut Descriptor, size: usize) -> *mut u8 {
     unsafe { reovim_file_try_read_buffered(&mut *fp, size) }
 }

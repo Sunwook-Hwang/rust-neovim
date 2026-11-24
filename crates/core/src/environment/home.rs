@@ -96,7 +96,6 @@ unsafe fn windows_home(mut home: *mut u8) -> *mut u8 {
     }
 }
 
-#[unsafe(export_name = "init_homedir")]
 pub(super) unsafe extern "C" fn reovim_init_homedir() {
     unsafe {
         xfree(reovim_env_homedir.cast());
@@ -124,7 +123,7 @@ pub(super) unsafe extern "C" fn reovim_init_homedir() {
     }
 }
 
-#[unsafe(export_name = "os_homedir")]
+#[allow(dead_code)]
 unsafe extern "C" fn reovim_os_homedir() -> *const u8 {
     unsafe {
         if reovim_env_homedir.is_null() {
@@ -240,7 +239,6 @@ unsafe fn buf_is_help(buf: *const c_void) -> bool {
     }
 }
 
-#[unsafe(export_name = "home_replace")]
 pub unsafe extern "C" fn home_replace_c(
     buf: *const c_void,
     src: *const u8,
@@ -251,7 +249,6 @@ pub unsafe extern "C" fn home_replace_c(
     unsafe { reovim_home_replace(buf_is_help(buf), src, dst, capacity, one) }
 }
 
-#[unsafe(export_name = "home_replace_save")]
 pub unsafe extern "C" fn home_replace_save_c(buf: *const c_void, src: *const u8) -> *mut u8 {
     unsafe { reovim_home_replace_save(buf_is_help(buf), src) }
 }

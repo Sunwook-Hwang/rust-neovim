@@ -265,7 +265,7 @@ unsafe fn reovim_os_dup(fd: i32, errno: *mut i32) -> i32 {
     }
 }
 
-#[unsafe(export_name = "os_dup")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn os_dup(fd: i32) -> i32 {
     unsafe { reovim_os_dup(fd, errno_ptr()) }
 }
@@ -391,7 +391,7 @@ pub(super) unsafe fn reovim_os_read(
     }
 }
 
-#[unsafe(export_name = "os_read")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn os_read(
     fd: i32,
     eof: *mut bool,
@@ -491,7 +491,7 @@ pub(super) unsafe fn reovim_os_readv(
 }
 
 #[cfg(unix)]
-#[unsafe(export_name = "os_readv")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn os_readv(
     fd: i32,
     eof: *mut bool,

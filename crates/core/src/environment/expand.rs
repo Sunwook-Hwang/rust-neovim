@@ -218,7 +218,6 @@ pub(crate) unsafe extern "C" fn reovim_expand_env_esc(
     }
 }
 
-#[unsafe(export_name = "expand_env")]
 pub(crate) unsafe extern "C" fn reovim_expand_env(
     src: *const u8,
     dst: *mut u8,
@@ -245,7 +244,6 @@ pub unsafe extern "C" fn expand_env_save_opt_c(src: *const u8, one: bool) -> *mu
     unsafe { reovim_expand_env_save_opt(src, one, MAXPATHL) }
 }
 
-#[unsafe(export_name = "expand_env_save")]
 pub unsafe extern "C" fn expand_env_save_c(src: *const u8) -> *mut u8 {
     unsafe { reovim_expand_env_save(src, MAXPATHL) }
 }

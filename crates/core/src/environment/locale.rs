@@ -162,7 +162,6 @@ unsafe fn get_mess_env() -> *mut u8 {
 
 /// # Safety
 /// Updates `v:ctype`, `v:lang`, `v:lc_time`, and `v:collate` per Neovim's `set_lang_var`.
-#[unsafe(export_name = "set_lang_var")]
 pub unsafe extern "C" fn set_lang_var() {
     unsafe {
         let eval =
@@ -184,7 +183,6 @@ unsafe fn numeric_c() {
 
 /// # Safety
 /// Initializes process locale per Neovim's `init_locale`.
-#[unsafe(export_name = "init_locale")]
 pub unsafe extern "C" fn init_locale() {
     unsafe {
         setlocale(LC_ALL, c"".as_ptr().cast());
@@ -238,7 +236,6 @@ unsafe fn prefix_eq_ignore_ascii(left: *const u8, right: *const u8, len: usize) 
 
 /// # Safety
 /// `eap` points to a valid `exarg_T` whose first field is `char *arg`.
-#[unsafe(export_name = "ex_language")]
 pub unsafe extern "C" fn ex_language(eap: *mut *mut u8) {
     unsafe {
         let arg = *eap;
@@ -355,6 +352,7 @@ unsafe fn init_locales() {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) unsafe fn reovim_free_locales() {
     unsafe {
         if AVAILABLE.is_null() {
@@ -371,7 +369,7 @@ pub(crate) unsafe fn reovim_free_locales() {
 
 /// # Safety
 /// Frees cached locale strings during editor shutdown per Neovim's `free_locales`.
-#[unsafe(export_name = "free_locales")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn free_locales() {
     unsafe { reovim_free_locales() }
 }

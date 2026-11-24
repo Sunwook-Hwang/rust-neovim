@@ -15,6 +15,7 @@ const RUNTIME_DIRNAME: &CStr = c"runtime";
 #[cfg(windows)]
 const ENV_SEPCHAR: u8 = b';';
 #[cfg(not(windows))]
+#[allow(dead_code)]
 const ENV_SEPCHAR: u8 = b':';
 
 unsafe fn reovim_vim_runtime_dir(dir: *const u8) -> *mut u8 {
@@ -158,7 +159,7 @@ pub(crate) unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
     }
 }
 
-#[unsafe(export_name = "os_setenv_append_path")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn os_setenv_append_path(name: *const u8) -> bool {
     unsafe {
         let scratch = (&raw mut crate::startup::globals_retired::os_buf).cast::<u8>();

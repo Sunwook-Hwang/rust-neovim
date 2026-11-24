@@ -225,7 +225,7 @@ pub(crate) unsafe extern "C" fn reovim_vim_env_iter(
     }
 }
 
-#[unsafe(export_name = "vim_env_iter_rev")]
+#[allow(dead_code)]
 unsafe extern "C" fn reovim_vim_env_iter_rev(
     delim: c_char,
     value: *const u8,

@@ -147,7 +147,6 @@ pub(crate) unsafe extern "C" fn reovim_os_fileinfo(path: *const u8, out: *mut St
 pub(crate) unsafe extern "C" fn reovim_os_fileinfo_link(path: *const u8, out: *mut Stat) -> bool {
     unsafe { fileinfo(Query::Link(path), out) }
 }
-#[unsafe(export_name = "os_fileinfo_fd")]
 pub(crate) unsafe extern "C" fn reovim_os_fileinfo_fd(fd: i32, out: *mut Stat) -> bool {
     unsafe { fileinfo(Query::Fd(fd), out) }
 }
@@ -158,7 +157,7 @@ pub(crate) unsafe extern "C" fn reovim_os_fileinfo_id_equal(
 ) -> bool {
     unsafe { (*a).id() == (*b).id() }
 }
-#[unsafe(export_name = "os_fileinfo_id")]
+#[allow(dead_code)]
 unsafe extern "C" fn reovim_os_fileinfo_id(info: *const Stat, id: *mut FileId) {
     unsafe { id.write((*info).id()) }
 }
@@ -185,11 +184,11 @@ pub(crate) unsafe extern "C" fn reovim_os_fileid(path: *const u8, id: *mut FileI
         }
     }
 }
-#[unsafe(export_name = "os_fileid_equal")]
+#[allow(dead_code)]
 unsafe extern "C" fn reovim_os_fileid_equal(a: *const FileId, b: *const FileId) -> bool {
     unsafe { *a == *b }
 }
-#[unsafe(export_name = "os_fileid_equal_fileinfo")]
+#[allow(dead_code)]
 unsafe extern "C" fn reovim_os_fileid_equal_fileinfo(id: *const FileId, info: *const Stat) -> bool {
     unsafe { *id == (*info).id() }
 }
@@ -207,14 +206,13 @@ pub(crate) unsafe fn has_nonempty_file(path: *const u8) -> bool {
     unsafe { metadata(Query::Path(path)).is_ok_and(|stat| stat.size != 0) }
 }
 
-#[unsafe(export_name = "os_isdir")]
 pub(crate) unsafe extern "C" fn reovim_os_isdir(path: *const u8) -> bool {
     unsafe {
         metadata(Query::Path(path))
             .is_ok_and(|s| s.mode & reovim_fs_modes.type_mask == reovim_fs_modes.directory)
     }
 }
-#[unsafe(export_name = "os_isrealdir")]
+#[allow(dead_code)]
 unsafe extern "C" fn reovim_os_isrealdir(path: *const u8) -> bool {
     unsafe {
         metadata(Query::Link(path))

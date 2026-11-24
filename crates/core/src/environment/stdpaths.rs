@@ -10,6 +10,7 @@ use core::{ffi::CStr, ptr, slice};
 
 const CONFIG: usize = 0;
 const DATA: usize = 1;
+#[allow(dead_code)]
 const CACHE: usize = 2;
 const STATE: usize = 3;
 const RUNTIME: usize = 4;
@@ -255,6 +256,7 @@ unsafe fn user_subpath(index: usize, name: *const u8) -> *mut u8 {
     unsafe { concat_fnames_realloc(reovim_get_xdg_home(index), name) }
 }
 
+#[allow(dead_code)]
 unsafe extern "C" fn reovim_stdpaths_user_cache_subpath(name: *const u8) -> *mut u8 {
     unsafe { user_subpath(CACHE, name) }
 }
@@ -263,6 +265,7 @@ unsafe extern "C" fn reovim_stdpaths_user_conf_subpath(name: *const u8) -> *mut 
     unsafe { user_subpath(CONFIG, name) }
 }
 
+#[allow(dead_code)]
 unsafe extern "C" fn reovim_stdpaths_user_data_subpath(name: *const u8) -> *mut u8 {
     unsafe { user_subpath(DATA, name) }
 }
@@ -324,14 +327,13 @@ pub(crate) unsafe fn stdpaths_user_state_subpath(
 
 /// # Safety
 /// Retains Neovim's `get_appname` C entry point contract.
-#[unsafe(export_name = "get_appname")]
 pub unsafe extern "C" fn entry_get_appname(namelike: bool) -> *const u8 {
     unsafe { reovim_get_appname(namelike) }
 }
 
 /// # Safety
 /// Retains Neovim's `appname_is_valid` C entry point contract.
-#[unsafe(export_name = "appname_is_valid")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_appname_is_valid() -> bool {
     unsafe { reovim_appname_is_valid() }
 }
@@ -350,28 +352,27 @@ pub unsafe extern "C" fn entry_get_xdg_home(idx: i32) -> *mut u8 {
 
 /// # Safety
 /// Retains Neovim's `stdpaths_user_cache_subpath` C entry point contract.
-#[unsafe(export_name = "stdpaths_user_cache_subpath")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_stdpaths_user_cache_subpath(fname: *const u8) -> *mut u8 {
     unsafe { reovim_stdpaths_user_cache_subpath(fname) }
 }
 
 /// # Safety
 /// Retains Neovim's `stdpaths_user_conf_subpath` C entry point contract.
-#[unsafe(export_name = "stdpaths_user_conf_subpath")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_stdpaths_user_conf_subpath(fname: *const u8) -> *mut u8 {
     unsafe { reovim_stdpaths_user_conf_subpath(fname) }
 }
 
 /// # Safety
 /// Retains Neovim's `stdpaths_user_data_subpath` C entry point contract.
-#[unsafe(export_name = "stdpaths_user_data_subpath")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_stdpaths_user_data_subpath(fname: *const u8) -> *mut u8 {
     unsafe { reovim_stdpaths_user_data_subpath(fname) }
 }
 
 /// # Safety
 /// Retains Neovim's `stdpaths_user_state_subpath` C entry point contract.
-#[unsafe(export_name = "stdpaths_user_state_subpath")]
 pub unsafe extern "C" fn entry_stdpaths_user_state_subpath(
     fname: *const u8,
     trailing_pathseps: usize,

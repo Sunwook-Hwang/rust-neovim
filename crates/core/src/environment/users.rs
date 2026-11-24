@@ -221,6 +221,7 @@ unsafe extern "C" fn reovim_init_users() {
     }
 }
 
+#[allow(dead_code)]
 unsafe extern "C" fn reovim_free_users() {
     unsafe { ga_clear_strings(&raw mut USERS) };
 }
@@ -257,7 +258,7 @@ unsafe extern "C" fn reovim_match_user(name: *const u8) -> i32 {
 
 /// # Safety
 /// Retains Neovim's `os_get_usernames` C entry point contract.
-#[unsafe(export_name = "os_get_usernames")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_os_get_usernames(users: *mut GArray) -> i32 {
     unsafe { reovim_os_get_usernames(users) }
 }
@@ -270,7 +271,6 @@ pub unsafe extern "C" fn entry_os_get_username(s: *mut u8, len: usize) -> i32 {
 
 /// # Safety
 /// Retains Neovim's `os_get_uname` C entry point contract.
-#[unsafe(export_name = "os_get_uname")]
 #[allow(clippy::useless_conversion)]
 pub unsafe extern "C" fn entry_os_get_uname(uid: UvUid, s: *mut u8, len: usize) -> i32 {
     unsafe { reovim_os_get_uname(u32::from(uid), s, len) }
@@ -278,14 +278,14 @@ pub unsafe extern "C" fn entry_os_get_uname(uid: UvUid, s: *mut u8, len: usize) 
 
 /// # Safety
 /// Retains Neovim's `os_get_userdir` C entry point contract.
-#[unsafe(export_name = "os_get_userdir")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_os_get_userdir(name: *const u8) -> *mut u8 {
     unsafe { reovim_os_get_userdir(name) }
 }
 
 /// # Safety
 /// Retains Neovim's `free_users` C entry point contract.
-#[unsafe(export_name = "free_users")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_free_users() {
     unsafe { reovim_free_users() }
 }
