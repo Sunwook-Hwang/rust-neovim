@@ -12,10 +12,7 @@ use crate::{
     input::os::{OsHost, reovim_os_isatty},
     terminfo::entries::{self, Entry},
 };
-use core::{
-    ffi::{CStr, c_long},
-    ptr,
-};
+use core::{ffi::CStr, ptr};
 #[repr(C)]
 pub(super) struct Startup {
     pub(super) bufpos: usize,
@@ -66,16 +63,15 @@ pub(super) struct Startup {
     pub(super) stdout_fd: i32,
     pub(super) intr: i32,
 }
+#[cfg(not(windows))]
+use crate::ffi::libuv::uv_tty_set_mode;
+use crate::ffi::{
+    libc_ext::strtol,
+    libuv::{uv_pipe_init, uv_pipe_open, uv_strerror, uv_tty_init},
+};
 unsafe extern "C" {
     static reovim_os_input_host: OsHost;
     static mut t_colors: i32;
-    fn strtol(text: *const u8, end: *mut *mut u8, base: i32) -> c_long;
-    fn uv_tty_init(loop_: Tui, tty: Tui, fd: i32, readable: i32) -> i32;
-    #[cfg(not(windows))]
-    fn uv_tty_set_mode(tty: Tui, mode: i32) -> i32;
-    fn uv_pipe_init(loop_: Tui, pipe: Tui, ipc: i32) -> i32;
-    fn uv_pipe_open(pipe: Tui, fd: i32) -> i32;
-    fn uv_strerror(code: i32) -> *const u8;
 }
 struct Env(*mut u8);
 impl Env {

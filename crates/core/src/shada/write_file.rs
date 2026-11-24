@@ -32,12 +32,8 @@ enum Error {
     Write,
     Retained,
 }
-unsafe extern "C" {
-    #[cfg(unix)]
-    fn getuid() -> u32;
-    #[cfg(unix)]
-    fn getgid() -> u32;
-}
+#[cfg(unix)]
+use crate::ffi::libc_ext::{getgid, getuid};
 fn message(e: Error) -> *const c_char {
     unsafe { retired::write_message(e as i32) }
 }

@@ -1,0 +1,68 @@
+//! Centralized `libc`, POSIX, and `iconv` external C bindings.
+
+use core::ffi::{c_char, c_int, c_long, c_void};
+
+#[allow(clashing_extern_declarations, dead_code)]
+unsafe extern "C" {
+    pub(crate) fn abort() -> !;
+    pub(crate) fn atoi(s: *const u8) -> i32;
+    pub(crate) fn calloc(count: usize, size: usize) -> *mut c_void;
+    pub(crate) fn fclose(file: *mut c_void) -> i32;
+    pub(crate) fn fopen(path: *const u8, mode: *const u8) -> *mut c_void;
+    pub(crate) fn fprintf(file: *mut c_void, fmt: *const u8, ...) -> i32;
+    pub(crate) fn free(ptr: *mut c_void);
+    pub(crate) fn fwrite(buf: *const c_void, size: usize, count: usize, file: *mut c_void)
+    -> usize;
+    #[cfg(unix)]
+    pub(crate) fn getgid() -> u32;
+    #[cfg(unix)]
+    pub(crate) fn getuid() -> u32;
+    pub(crate) fn iconv(
+        cd: *mut c_void,
+        inbuf: *mut *const u8,
+        inbytesleft: *mut usize,
+        outbuf: *mut *mut u8,
+        outbytesleft: *mut usize,
+    ) -> usize;
+    pub(crate) fn iconv_close(cd: *mut c_void) -> i32;
+    pub(crate) fn iconv_open(tocode: *const u8, fromcode: *const u8) -> *mut c_void;
+    pub(crate) fn isalnum(c: i32) -> i32;
+    #[cfg(unix)]
+    pub(crate) fn kill(pid: i32, signal: i32) -> i32;
+    pub(crate) fn malloc(size: usize) -> *mut c_void;
+    #[cfg(unix)]
+    pub(crate) fn nl_langinfo(item: i32) -> *const u8;
+    pub(crate) fn qsort(
+        base: *mut c_void,
+        length: usize,
+        size: usize,
+        compare: unsafe extern "C" fn(*const c_void, *const c_void) -> i32,
+    );
+    pub(crate) fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void;
+    pub(crate) fn setlocale(category: i32, locale: *const u8) -> *const u8;
+    pub(crate) fn snprintf(output: *mut u8, capacity: usize, format: *const u8, ...) -> i32;
+    pub(crate) fn sscanf(input: *const u8, fmt: *const u8, ...) -> i32;
+    pub(crate) fn strchr(s: *const u8, c: i32) -> *mut u8;
+    pub(crate) fn strcmp(a: *const u8, b: *const u8) -> i32;
+    pub(crate) fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
+    pub(crate) fn strncpy(destination: *mut u8, source: *const u8, n: usize) -> *mut u8;
+    pub(crate) fn strnlen(s: *const c_char, limit: usize) -> usize;
+    pub(crate) fn strstr(text: *const u8, needle: *const u8) -> *mut u8;
+    pub(crate) fn strtol(text: *const u8, end: *mut *mut u8, base: i32) -> c_long;
+    #[cfg(unix)]
+    pub(crate) fn tcgetattr(fd: i32, termios_p: *mut c_void) -> i32;
+    pub(crate) fn tolower(c: i32) -> i32;
+    pub(crate) fn toupper(c: i32) -> i32;
+    pub(crate) fn towlower(c: u32) -> u32;
+    pub(crate) fn towupper(c: u32) -> u32;
+    #[cfg(windows)]
+    pub(crate) fn wcslen(s: *const u16) -> usize;
+    #[cfg(target_vendor = "apple")]
+    pub(crate) fn _NSGetEnviron() -> *mut *mut *mut u8;
+    #[cfg(target_os = "macos")]
+    pub(crate) fn __error() -> *mut i32;
+    #[cfg(target_os = "linux")]
+    pub(crate) fn __errno_location() -> *mut i32;
+    #[cfg(windows)]
+    pub(crate) fn _errno() -> *mut i32;
+}

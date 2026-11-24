@@ -176,7 +176,7 @@ impl VTermStringFragment {
 }
 
 #[repr(C)]
-pub(super) union VTermValue {
+pub(crate) union VTermValue {
     number: i32,
     string: VTermStringFragment,
 }

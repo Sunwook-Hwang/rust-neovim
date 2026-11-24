@@ -4,11 +4,7 @@ use core::{
     ptr,
 };
 // C string primitives preserve terminated/bounded reads, including page boundaries.
-unsafe extern "C" {
-    fn strcmp(a: *const u8, b: *const u8) -> i32;
-    fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
-    fn strncpy(destination: *mut u8, source: *const u8, n: usize) -> *mut u8;
-}
+use crate::ffi::libc_ext::{strcmp, strncmp, strncpy};
 
 #[repr(C)]
 pub struct Block {
@@ -52,12 +48,7 @@ static TEST_FREE_CALLS: core::sync::atomic::AtomicUsize = core::sync::atomic::At
 unsafe fn test_host() -> *const AllocationHost {
     use core::sync::atomic::Ordering;
 
-    unsafe extern "C" {
-        fn malloc(size: usize) -> *mut c_void;
-        fn calloc(count: usize, size: usize) -> *mut c_void;
-        fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void;
-        fn free(ptr: *mut c_void);
-    }
+    use crate::ffi::libc_ext::{calloc, free, malloc, realloc};
 
     unsafe extern "C" fn test_free(p: *mut c_void) {
         TEST_FREE_CALLS.fetch_add(1, Ordering::SeqCst);

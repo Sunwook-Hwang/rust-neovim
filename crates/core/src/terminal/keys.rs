@@ -172,6 +172,9 @@ pub(super) struct Mouse {
     pub(super) scroll_right: i32,
     pub(super) invalidate: unsafe extern "C" fn(Terminal, i32, i32),
 }
+use crate::ffi::vterm::{
+    vterm_keyboard_key, vterm_keyboard_unichar, vterm_mouse_button, vterm_mouse_move,
+};
 unsafe extern "C" {
     static mut curwin: Terminal;
     static mut mouse_grid: i32;
@@ -180,10 +183,6 @@ unsafe extern "C" {
     static mut vgetc_char: i32;
     static mut vgetc_mod_mask: i32;
     static mut KeyTyped: bool;
-    fn vterm_mouse_move(vt: Terminal, row: i32, col: i32, modifiers: i32);
-    fn vterm_mouse_button(vt: Terminal, button: i32, pressed: bool, modifiers: i32);
-    fn vterm_keyboard_unichar(vt: Terminal, c: u32, modifiers: i32);
-    fn vterm_keyboard_key(vt: Terminal, key: i32, modifiers: i32);
 }
 pub(super) unsafe extern "C" fn reovim_terminal_send_key(term: Terminal, mut c: i32) {
     unsafe {

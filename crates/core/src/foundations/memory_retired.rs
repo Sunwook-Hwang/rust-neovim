@@ -18,12 +18,9 @@ use core::{ffi::c_void, ptr};
 
 // Declarations mirror the C prototypes; other modules spell some of the same symbols with
 // other pointee types.
+use crate::ffi::libc_ext::{calloc, free, malloc, realloc};
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    fn malloc(size: usize) -> *mut c_void;
-    fn calloc(count: usize, size: usize) -> *mut c_void;
-    fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void;
-    fn free(ptr: *mut c_void);
     fn clear_sb_text(all: bool);
     fn mf_release_all() -> bool;
     fn preserve_exit(errmsg: *const u8);

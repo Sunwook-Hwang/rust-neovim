@@ -62,14 +62,14 @@ pub(super) struct Life {
     pub(super) stop: i32,
     pub(super) start: unsafe extern "C" fn(Tui),
 }
+#[cfg(unix)]
+use crate::ffi::libc_ext::kill;
+use crate::ffi::libuv::uv_tty_reset_mode;
 unsafe extern "C" {
     static reovim_rpc_channel_host: rpc_channel::Host;
     static reovim_ui_client_host: UiClientHost;
     fn tinput_init(input: Tui, loop_: Tui, ti: Tui);
     fn stream_set_blocking(fd: i32, blocking: bool) -> i32;
-    fn uv_tty_reset_mode() -> i32;
-    #[cfg(unix)]
-    fn kill(pid: i32, signal: i32) -> i32;
 }
 pub(crate) unsafe extern "C" fn reovim_tui_start(
     tui_p: *mut Tui,

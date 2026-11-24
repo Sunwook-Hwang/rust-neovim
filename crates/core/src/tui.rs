@@ -5,7 +5,7 @@ mod life;
 mod output;
 mod profile;
 mod render;
-mod retired;
+pub(crate) mod retired;
 mod startup;
 mod style;
 
@@ -39,22 +39,13 @@ pub(super) struct Modes {
     pub(super) flush: unsafe extern "C" fn(Tui),
     pub(super) set_if_empty: unsafe extern "C" fn(Tui, i32, *const u8),
 }
+#[cfg(unix)]
+use crate::ffi::libc_ext::tcgetattr;
+use crate::ffi::libuv::{uv_run, uv_strerror, uv_write};
 unsafe extern "C" {
     static nvim_testing: bool;
     static p_ttimeout: i32;
     static p_ttm: i64;
-    #[allow(clashing_extern_declarations)]
-    fn uv_write(
-        req: *mut c_void,
-        handle: *mut c_void,
-        bufs: *const retired::UvBuf,
-        nbufs: u32,
-        cb: *const c_void,
-    ) -> i32;
-    fn uv_run(loop_: *mut c_void, mode: i32) -> i32;
-    fn uv_strerror(err: i32) -> *const u8;
-    #[cfg(unix)]
-    fn tcgetattr(fd: i32, termios_p: *mut c_void) -> i32;
 }
 unsafe fn out(tui: Tui, bytes: &[u8]) {
     unsafe {

@@ -31,6 +31,7 @@ use core::{
     ptr,
 };
 
+pub(super) use crate::ffi::libuv::{uv_dlclose, uv_dlerror, uv_dlopen, uv_dlsym};
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     pub(super) fn ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8;
@@ -40,10 +41,6 @@ unsafe extern "C" {
     pub(super) fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void;
     pub(super) fn xfree(ptr: *mut c_void);
     pub(super) fn xstrdup(s: *const u8) -> *mut u8;
-    pub(super) fn uv_dlopen(filename: *const u8, lib: *mut c_void) -> i32;
-    pub(super) fn uv_dlsym(lib: *mut c_void, name: *const u8, ptr: *mut *mut c_void) -> i32;
-    pub(super) fn uv_dlerror(lib: *const c_void) -> *const u8;
-    pub(super) fn uv_dlclose(lib: *mut c_void);
     static mut IObuff: u8;
     static mut tslua_query_parse_count: u64;
 }

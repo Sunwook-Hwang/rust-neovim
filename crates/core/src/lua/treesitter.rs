@@ -15,123 +15,35 @@ pub struct Point {
     row: u32,
     column: u32,
 }
-unsafe extern "C-unwind" {
-    fn luaL_checkudata(state: *mut State, index: i32, name: *const u8) -> *mut c_void;
-    fn lua_newuserdata(state: *mut State, size: usize) -> *mut c_void;
-    fn lua_getfield(state: *mut State, index: i32, name: *const u8);
-    fn lua_setfield(state: *mut State, index: i32, name: *const u8);
-    fn lua_getfenv(state: *mut State, index: i32);
-    fn lua_setfenv(state: *mut State, index: i32) -> i32;
-    fn lua_concat(state: *mut State, count: i32);
-    fn lua_tointeger(state: *mut State, index: i32) -> isize;
-    fn lua_objlen(state: *mut State, index: i32) -> usize;
-    fn lua_touserdata(state: *mut State, index: i32) -> *mut c_void;
-    fn lua_pushcclosure(
-        state: *mut State,
-        callback: unsafe extern "C-unwind" fn(*mut State) -> i32,
-        upvalues: i32,
-    );
-    fn luaL_checklstring(state: *mut State, index: i32, length: *mut usize) -> *const u8;
-    fn luaL_checkinteger(state: *mut State, index: i32) -> isize;
-    fn luaL_checknumber(state: *mut State, index: i32) -> f64;
-    fn luaL_error(state: *mut State, message: *const u8, ...) -> i32;
-    fn luaL_argerror(state: *mut State, index: i32, message: *const u8) -> i32;
-    fn lua_error(state: *mut State) -> i32;
-    fn luaL_ref(state: *mut State, index: i32) -> i32;
-    fn luaL_unref(state: *mut State, index: i32, reference: i32);
-    fn lua_pcall(state: *mut State, args: i32, results: i32, error: i32) -> i32;
-    fn ts_parser_parse_string(
-        parser: *mut c_void,
-        old_tree: *const c_void,
-        text: *const u8,
-        length: u32,
-    ) -> *mut c_void;
-    fn ts_parser_parse(parser: *mut c_void, old_tree: *const c_void, input: Input) -> *mut c_void;
-    fn ts_parser_parse_with_options(
-        parser: *mut c_void,
-        old_tree: *const c_void,
-        input: Input,
-        options: ParseOptions,
-    ) -> *mut c_void;
-}
-unsafe extern "C" {
-    fn ts_node_is_null(node: Node) -> bool;
-    fn ts_node_type(node: Node) -> *const u8;
-    fn ts_node_eq(left: Node, right: Node) -> bool;
-    fn ts_node_start_point(node: Node) -> Point;
-    fn ts_node_end_point(node: Node) -> Point;
-    fn ts_node_start_byte(node: Node) -> u32;
-    fn ts_node_end_byte(node: Node) -> u32;
-    fn ts_node_child_count(node: Node) -> u32;
-    fn ts_node_named_child_count(node: Node) -> u32;
-    fn ts_node_symbol(node: Node) -> u16;
-    fn ts_node_is_named(node: Node) -> bool;
-    fn ts_node_is_missing(node: Node) -> bool;
-    fn ts_node_is_extra(node: Node) -> bool;
-    fn ts_node_has_changes(node: Node) -> bool;
-    fn ts_node_has_error(node: Node) -> bool;
-    fn ts_node_string(node: Node) -> *mut u8;
-    fn ts_node_child(node: Node, index: u32) -> Node;
-    fn ts_node_named_child(node: Node, index: u32) -> Node;
-    fn ts_node_parent(node: Node) -> Node;
-    fn ts_node_next_sibling(node: Node) -> Node;
-    fn ts_node_prev_sibling(node: Node) -> Node;
-    fn ts_node_next_named_sibling(node: Node) -> Node;
-    fn ts_node_prev_named_sibling(node: Node) -> Node;
-    fn ts_node_descendant_for_point_range(node: Node, start: Point, end: Point) -> Node;
-    fn ts_node_named_descendant_for_point_range(node: Node, start: Point, end: Point) -> Node;
-    fn ts_node_child_with_descendant(node: Node, descendant: Node) -> Node;
-    fn ts_node_field_name_for_child(node: Node, index: u32) -> *const u8;
-    fn ts_tree_root_node(tree: *const c_void) -> Node;
-    fn ts_tree_copy(tree: *const c_void) -> *mut c_void;
-    fn ts_tree_edit(tree: *mut c_void, edit: *const Edit);
-    fn ts_tree_delete(tree: *mut c_void);
-    fn ts_tree_included_ranges(tree: *const c_void, length: *mut u32) -> *mut Range;
-    fn ts_tree_get_changed_ranges(
-        old_tree: *const c_void,
-        new_tree: *const c_void,
-        length: *mut u32,
-    ) -> *mut Range;
-    fn ts_parser_reset(parser: *mut c_void);
-    fn ts_parser_included_ranges(parser: *const c_void, length: *mut u32) -> *const Range;
-    fn ts_parser_set_included_ranges(
-        parser: *mut c_void,
-        ranges: *const Range,
-        length: u32,
-    ) -> bool;
-    fn ts_parser_logger(parser: *const c_void) -> Logger;
-    fn ts_parser_set_logger(parser: *mut c_void, logger: Logger);
-    fn ts_parser_delete(parser: *mut c_void);
-    fn ts_parser_language(parser: *const c_void) -> *const c_void;
-    fn ts_query_delete(query: *mut c_void);
-    fn ts_query_disable_capture(query: *mut c_void, name: *const u8, length: u32);
-    fn ts_query_disable_pattern(query: *mut c_void, index: u32);
-    fn ts_query_pattern_count(query: *const c_void) -> u32;
-    fn ts_query_capture_count(query: *const c_void) -> u32;
-    fn ts_query_predicates_for_pattern(
-        query: *const c_void,
-        index: u32,
-        length: *mut u32,
-    ) -> *const PredicateStep;
-    fn ts_query_string_value_for_id(query: *const c_void, id: u32, length: *mut u32) -> *const u8;
-    fn ts_query_capture_name_for_id(query: *const c_void, id: u32, length: *mut u32) -> *const u8;
-    fn ts_query_cursor_new() -> *mut c_void;
-    fn ts_query_cursor_delete(cursor: *mut c_void);
-    fn ts_query_cursor_remove_match(cursor: *mut c_void, id: u32);
-    fn ts_query_cursor_next_capture(
-        cursor: *mut c_void,
-        matched: *mut QueryMatch,
-        index: *mut u32,
-    ) -> bool;
-    fn ts_query_cursor_next_match(cursor: *mut c_void, matched: *mut QueryMatch) -> bool;
-    fn ts_query_cursor_set_point_range(cursor: *mut c_void, start: Point, end: Point) -> bool;
-    fn ts_query_cursor_set_max_start_depth(cursor: *mut c_void, depth: u32);
-    fn ts_query_cursor_set_match_limit(cursor: *mut c_void, limit: u32);
-    fn ts_query_cursor_exec(cursor: *mut c_void, query: *const c_void, node: Node);
-    fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
-    fn isalnum(character: i32) -> i32;
-    fn abort() -> !;
-}
+use crate::ffi::{
+    libc_ext::{abort, isalnum, snprintf},
+    luajit::{
+        lua_concat, lua_error, lua_getfenv, lua_getfield, lua_newuserdata, lua_objlen, lua_pcall,
+        lua_pushcclosure, lua_setfenv, lua_setfield, lua_tointeger, lua_touserdata, luaL_argerror,
+        luaL_checkinteger, luaL_checklstring, luaL_checknumber, luaL_checkudata, luaL_error,
+        luaL_ref, luaL_unref,
+    },
+    treesitter::{
+        ts_node_child, ts_node_child_count, ts_node_child_with_descendant,
+        ts_node_descendant_for_point_range, ts_node_end_byte, ts_node_end_point, ts_node_eq,
+        ts_node_field_name_for_child, ts_node_has_changes, ts_node_has_error, ts_node_is_extra,
+        ts_node_is_missing, ts_node_is_named, ts_node_is_null, ts_node_named_child,
+        ts_node_named_child_count, ts_node_named_descendant_for_point_range,
+        ts_node_next_named_sibling, ts_node_next_sibling, ts_node_parent,
+        ts_node_prev_named_sibling, ts_node_prev_sibling, ts_node_start_byte, ts_node_start_point,
+        ts_node_string, ts_node_symbol, ts_node_type, ts_parser_delete, ts_parser_included_ranges,
+        ts_parser_language, ts_parser_logger, ts_parser_parse, ts_parser_parse_string,
+        ts_parser_parse_with_options, ts_parser_reset, ts_parser_set_included_ranges,
+        ts_parser_set_logger, ts_query_capture_count, ts_query_capture_name_for_id,
+        ts_query_cursor_delete, ts_query_cursor_exec, ts_query_cursor_new,
+        ts_query_cursor_next_capture, ts_query_cursor_next_match, ts_query_cursor_remove_match,
+        ts_query_cursor_set_match_limit, ts_query_cursor_set_max_start_depth,
+        ts_query_cursor_set_point_range, ts_query_delete, ts_query_disable_capture,
+        ts_query_disable_pattern, ts_query_pattern_count, ts_query_predicates_for_pattern,
+        ts_query_string_value_for_id, ts_tree_copy, ts_tree_delete, ts_tree_edit,
+        ts_tree_get_changed_ranges, ts_tree_included_ranges, ts_tree_root_node,
+    },
+};
 /// # Safety
 /// Lua stack slot is node userdata with the original treesitter_node metatable.
 pub unsafe extern "C-unwind" fn reovim_ts_node_check(state: *mut State, index: i32) -> Node {
@@ -506,7 +418,7 @@ pub struct Range {
     end_byte: u32,
 }
 #[repr(C)]
-struct Edit {
+pub(crate) struct Edit {
     start_byte: u32,
     old_end_byte: u32,
     new_end_byte: u32,
@@ -1018,7 +930,7 @@ pub unsafe extern "C-unwind" fn reovim_ts_push_querymatch(
 }
 
 #[repr(C)]
-struct PredicateStep {
+pub(crate) struct PredicateStep {
     kind: i32,
     value: u32,
 }
@@ -1151,7 +1063,7 @@ pub unsafe extern "C" fn reovim_ts_parser_progress(
 }
 
 #[repr(C)]
-struct Input {
+pub(crate) struct Input {
     payload: *mut c_void,
     read: unsafe extern "C" fn(*mut c_void, u32, Point, *mut u32) -> *const u8,
     encoding: i32,
@@ -1164,7 +1076,7 @@ pub(super) struct ParseState {
     error: bool,
 }
 #[repr(C)]
-struct ParseOptions {
+pub(crate) struct ParseOptions {
     payload: *mut c_void,
     progress: unsafe extern "C" fn(*mut ParseState) -> bool,
 }
@@ -1407,7 +1319,7 @@ pub unsafe extern "C" fn reovim_ts_query_error_string(
 }
 
 #[path = "treesitter_language.rs"]
-mod language;
+pub(crate) mod language;
 
 #[path = "treesitter_runtime.rs"]
 mod runtime;

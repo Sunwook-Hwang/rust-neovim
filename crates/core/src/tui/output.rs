@@ -26,10 +26,7 @@ pub(super) struct Output {
     pub(super) fg: i32,
     pub(super) bg: i32,
 }
-unsafe extern "C" {
-    fn fwrite(buf: *const core::ffi::c_void, size: usize, count: usize, file: Tui) -> usize;
-    fn uv_sleep(ms: u32);
-}
+use crate::ffi::{libc_ext::fwrite, libuv::uv_sleep};
 
 pub(super) unsafe fn cap(tui: Tui, what: i32) -> *mut *const u8 {
     unsafe {

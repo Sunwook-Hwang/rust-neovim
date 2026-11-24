@@ -102,30 +102,13 @@ pub(super) static reovim_fs_modes: Modes = Modes {
     directory: 0o040000,
 };
 
-type Callback = Option<unsafe extern "C" fn(*mut c_void)>;
+type Callback = crate::ffi::libuv::FsCallback;
 
-unsafe extern "C" {
-    fn uv_fs_stat(loop_: *mut c_void, req: *mut c_void, path: *const u8, callback: Callback)
-    -> i32;
-    fn uv_fs_lstat(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        callback: Callback,
-    ) -> i32;
-    fn uv_fs_fstat(loop_: *mut c_void, req: *mut c_void, fd: i32, callback: Callback) -> i32;
-    fn uv_fs_access(
-        loop_: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        mode: i32,
-        callback: Callback,
-    ) -> i32;
-    fn uv_fs_get_statbuf(req: *mut c_void) -> *mut Stat;
-    fn uv_fs_req_cleanup(req: *mut c_void);
-    #[cfg(unix)]
-    fn getuid() -> u32;
-}
+#[cfg(unix)]
+use crate::ffi::libc_ext::getuid;
+use crate::ffi::libuv::{
+    uv_fs_access, uv_fs_fstat, uv_fs_get_statbuf, uv_fs_lstat, uv_fs_req_cleanup, uv_fs_stat,
+};
 
 enum Query {
     Path(*const u8),

@@ -40,6 +40,24 @@ use core::{
     ptr,
 };
 
+#[cfg(target_os = "linux")]
+use crate::ffi::libc_ext::__errno_location;
+#[cfg(target_os = "macos")]
+use crate::ffi::libc_ext::__error;
+#[cfg(windows)]
+use crate::ffi::libc_ext::_errno;
+#[cfg(unix)]
+use crate::ffi::libc_ext::nl_langinfo;
+use crate::ffi::{
+    libc_ext::{
+        iconv, iconv_close, iconv_open, isalnum, setlocale, strcmp, tolower, toupper, towlower,
+        towupper,
+    },
+    utf8proc::{
+        utf8proc_decompose_char, utf8proc_get_property, utf8proc_grapheme_break,
+        utf8proc_grapheme_break_stateful, utf8proc_tolower, utf8proc_toupper,
+    },
+};
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     static reovim_value_host: ValueHost;
@@ -70,45 +88,6 @@ unsafe extern "C" {
     pub(crate) fn get_ve_flags(window: *mut c_void) -> u32;
     pub(crate) fn virtual_active(window: *mut c_void) -> bool;
     pub(crate) fn mark_mb_adjustpos(buffer: *mut c_void, position: *mut Position);
-
-    fn utf8proc_get_property(c: i32) -> *const u8;
-    fn utf8proc_toupper(c: i32) -> i32;
-    fn utf8proc_tolower(c: i32) -> i32;
-    fn utf8proc_grapheme_break(c1: i32, c2: i32) -> bool;
-    fn utf8proc_grapheme_break_stateful(c1: i32, c2: i32, state: *mut i32) -> bool;
-    fn utf8proc_decompose_char(
-        codepoint: i32,
-        dst: *mut i32,
-        bufsize: isize,
-        options: i32,
-        last_boundclass: *mut i32,
-    ) -> isize;
-
-    fn strcmp(s1: *const u8, s2: *const u8) -> i32;
-    fn toupper(c: i32) -> i32;
-    fn tolower(c: i32) -> i32;
-    fn towupper(c: u32) -> u32;
-    fn towlower(c: u32) -> u32;
-    fn isalnum(c: i32) -> i32;
-    fn setlocale(category: i32, locale: *const u8) -> *const u8;
-    #[cfg(unix)]
-    fn nl_langinfo(item: i32) -> *const u8;
-    fn iconv_open(tocode: *const u8, fromcode: *const u8) -> *mut c_void;
-    fn iconv_close(cd: *mut c_void) -> i32;
-    fn iconv(
-        cd: *mut c_void,
-        inbuf: *mut *const u8,
-        inbytesleft: *mut usize,
-        outbuf: *mut *mut u8,
-        outbytesleft: *mut usize,
-    ) -> usize;
-
-    #[cfg(target_os = "macos")]
-    fn __error() -> *mut i32;
-    #[cfg(target_os = "linux")]
-    fn __errno_location() -> *mut i32;
-    #[cfg(windows)]
-    fn _errno() -> *mut i32;
 }
 
 const WIN_W_BUFFER: usize = 8;

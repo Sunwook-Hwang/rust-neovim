@@ -3,9 +3,9 @@
 pub mod retired;
 
 use super::*;
+use crate::ffi::utf8proc::utf8proc_category;
 use crate::{grapheme, unicode, utf8};
 unsafe extern "C" {
-    fn utf8proc_category(c: i32) -> i32;
     static reovim_text_host: crate::value::expression::text::TextHost;
 }
 #[inline]

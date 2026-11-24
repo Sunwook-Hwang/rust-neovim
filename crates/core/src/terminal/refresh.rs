@@ -71,12 +71,12 @@ pub(super) struct Refresh {
     pub(super) hor: i32,
     pub(super) ver: i32,
 }
+use crate::ffi::vterm::vterm_set_size;
 unsafe extern "C" {
     static mut first_tabpage: Terminal;
     static mut curtab: Terminal;
     static mut firstwin: Terminal;
     static mut curwin: Terminal;
-    fn vterm_set_size(vt: Terminal, height: i32, width: i32);
     fn coladvance(win: Terminal, col: i32) -> i32;
 }
 unsafe fn windows(mut action: impl FnMut(Terminal)) {

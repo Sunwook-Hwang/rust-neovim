@@ -14,6 +14,7 @@ mod diff;
 mod environment;
 pub mod event;
 pub mod extmark;
+pub(crate) mod ffi;
 mod fileio;
 mod filesystem;
 pub mod fold;

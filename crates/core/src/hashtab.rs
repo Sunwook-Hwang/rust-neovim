@@ -1,6 +1,6 @@
 //! Neovim dictionary lookup using the existing C-owned array and tombstone.
 
-use std::ffi::{c_char, c_int};
+use std::ffi::c_int;
 
 /// C layout of `hashitem_T` from Neovim's `hashtab_defs.h`.
 #[repr(C)]
@@ -101,9 +101,7 @@ pub unsafe extern "C" fn reovim_hash_unlock(table: *mut HashTable) {
     unsafe { (*table).locked -= 1 }
 }
 
-unsafe extern "C" {
-    fn strncmp(left: *const c_char, right: *const c_char, len: usize) -> c_int;
-}
+use crate::ffi::libc_ext::strncmp;
 
 /// Find a key or the upstream-selected slot for inserting it.
 ///

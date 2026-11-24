@@ -51,16 +51,14 @@ pub(super) struct Style {
     pub(super) unix_platform: bool,
 }
 static ENABLED: AtomicBool = AtomicBool::new(false);
+use crate::ffi::{
+    libc_ext::{fclose, fopen, fprintf},
+    libuv::{uv_chdir, uv_strerror, uv_tty_set_mode},
+};
 unsafe extern "C" {
     static reovim_cursor_shape_host: crate::cursor::shape::Host;
     static stdin_isatty: bool;
     static ui_client_channel_id: u64;
-    fn uv_tty_set_mode(tty: Tui, mode: i32) -> i32;
-    fn uv_strerror(status: i32) -> *const u8;
-    fn uv_chdir(path: *const u8) -> i32;
-    fn fopen(path: *const u8, mode: *const u8) -> Tui;
-    fn fclose(file: Tui) -> i32;
-    fn fprintf(file: Tui, fmt: *const u8, ...) -> i32;
 }
 unsafe fn tui_cursor_decode_shape(name: *const u8) -> i32 {
     unsafe {

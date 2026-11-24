@@ -4,9 +4,7 @@ use super::*;
 struct Library {
     bytes: [u8; 256],
 }
-unsafe extern "C" {
-    fn ts_language_abi_version(language: *const c_void) -> u32;
-}
+use crate::ffi::treesitter::ts_language_abi_version;
 unsafe fn checked_string(state: *mut State, index: i32) -> *const u8 {
     unsafe { luaL_checklstring(state, index, ptr::null_mut()) }
 }
@@ -163,23 +161,16 @@ pub unsafe extern "C-unwind" fn reovim_ts_language_version(state: *mut State, ve
 }
 
 #[repr(C)]
-struct Metadata {
+pub(crate) struct Metadata {
     major: u8,
     minor: u8,
     patch: u8,
 }
-unsafe extern "C" {
-    fn ts_language_symbol_count(language: *const c_void) -> u32;
-    fn ts_language_symbol_type(language: *const c_void, symbol: u16) -> i32;
-    fn ts_language_symbol_name(language: *const c_void, symbol: u16) -> *const u8;
-    fn ts_language_field_count(language: *const c_void) -> u32;
-    fn ts_language_field_name_for_id(language: *const c_void, id: u16) -> *const u8;
-    fn ts_language_is_wasm(language: *const c_void) -> bool;
-    fn ts_language_metadata(language: *const c_void) -> *const Metadata;
-    fn ts_language_state_count(language: *const c_void) -> u32;
-    fn ts_language_supertypes(language: *const c_void, length: *mut u32) -> *const u16;
-    fn ts_language_subtypes(language: *const c_void, symbol: u16, length: *mut u32) -> *const u16;
-}
+use crate::ffi::treesitter::{
+    ts_language_field_count, ts_language_field_name_for_id, ts_language_is_wasm,
+    ts_language_metadata, ts_language_state_count, ts_language_subtypes, ts_language_supertypes,
+    ts_language_symbol_count, ts_language_symbol_name, ts_language_symbol_type,
+};
 /// # Safety
 /// Language metadata and symbol arrays obey the Tree-sitter API lifetime contract.
 pub unsafe extern "C-unwind" fn reovim_ts_inspect_language(state: *mut State) -> i32 {

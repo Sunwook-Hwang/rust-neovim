@@ -39,6 +39,7 @@ pub(super) struct Replacement {
     pub timestamp: u64,
     pub extra: Native,
 }
+use crate::ffi::libc_ext::qsort;
 unsafe extern "C" {
     static mut first_tabpage: Native;
     static mut curtab: Native;
@@ -53,12 +54,6 @@ unsafe extern "C" {
     fn get_search_pattern(p: *mut Pattern);
     fn get_substitute_pattern(p: *mut Pattern);
     fn sub_get_replacement(r: *mut Replacement);
-    fn qsort(
-        base: Native,
-        length: usize,
-        size: usize,
-        compare: unsafe extern "C" fn(*const c_void, *const c_void) -> i32,
-    );
 }
 struct Options {
     limit: usize,

@@ -29,9 +29,7 @@ use core::{
     ptr,
 };
 
-unsafe extern "C" {
-    fn strchr(s: *const u8, c: i32) -> *mut u8;
-}
+use crate::ffi::libc_ext::strchr;
 
 #[cfg(unix)]
 mod native {
@@ -39,16 +37,12 @@ mod native {
     use crate::allocation::xstrdup;
 
     pub(super) unsafe fn entries() -> impl Iterator<Item = *const u8> {
-        #[cfg(target_vendor = "apple")]
-        unsafe extern "C" {
-            fn _NSGetEnviron() -> *mut *mut *mut u8;
-        }
         #[cfg(not(target_vendor = "apple"))]
         unsafe extern "C" {
             static mut environ: *mut *mut u8;
         }
         #[cfg(target_vendor = "apple")]
-        let mut next = unsafe { *_NSGetEnviron() };
+        let mut next = unsafe { *crate::ffi::libc_ext::_NSGetEnviron() };
         #[cfg(not(target_vendor = "apple"))]
         let mut next = unsafe { environ };
         core::iter::from_fn(move || unsafe {
@@ -81,9 +75,7 @@ mod native {
         fn FreeEnvironmentStringsW(block: *mut u16) -> i32;
     }
 
-    unsafe extern "C" {
-        fn wcslen(s: *const u16) -> usize;
-    }
+    use crate::ffi::libc_ext::wcslen;
 
     pub(super) struct Entries {
         block: *mut u16,

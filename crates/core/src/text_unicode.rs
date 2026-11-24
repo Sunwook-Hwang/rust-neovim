@@ -4,10 +4,10 @@ use crate::render::decode_bounded;
 use crate::utf8::{byte_length, decode_with_length, lead_length, reovim_utf_ptr2char};
 use std::ptr;
 
-unsafe extern "C" {
-    // Borrow the platform's optimized, page-safe byte search for ASCII needles.
-    fn strchr(p: *const u8, c: i32) -> *mut u8;
-}
+// Borrow the platform's optimized, page-safe byte search for ASCII needles.
+use crate::ffi::libc_ext::{strchr, strnlen, strstr};
+#[cfg(windows)]
+use crate::ffi::utf8proc::utf8proc_decompose_char;
 
 #[inline(always)]
 unsafe fn copy_cluster(src: *const u8, dst: *mut u8, n: usize) {
@@ -134,9 +134,6 @@ pub unsafe extern "C" fn reovim_text_clusters(
         }
         let (mut offset, mut count) = (0usize, 0i32);
         if (!bounded || limit >= 8) && (0..8).all(|i| (1..128).contains(&*p.add(i))) {
-            unsafe extern "C" {
-                fn strnlen(s: *const core::ffi::c_char, limit: usize) -> usize;
-            }
             let len = if bounded {
                 strnlen(p.cast(), limit as usize)
             } else {
@@ -811,9 +808,6 @@ pub unsafe fn reovim_text_strchr(p: *const u8, c: i32) -> *mut u8 {
         if c < 128 {
             return strchr(p, c);
         }
-        unsafe extern "C" {
-            fn strstr(text: *const u8, needle: *const u8) -> *mut u8;
-        }
         let mut needle = [0u8; 7];
         crate::unicode::reovim_utf_char2bytes(c, needle.as_mut_ptr());
         strstr(p, needle.as_ptr())
@@ -1057,14 +1051,6 @@ pub unsafe extern "C" fn entry_vim_memcpy_up(dst: *mut u8, src: *const u8, n: us
 
 unsafe extern "C" {
     static reovim_message_core_host: crate::message::Host;
-    #[cfg(windows)]
-    fn utf8proc_decompose_char(
-        codepoint: i32,
-        dst: *mut i32,
-        bufsize: isize,
-        options: i32,
-        boundclass: *mut i32,
-    ) -> isize;
 }
 
 unsafe extern "C" fn escape_alloc(size: usize) -> *mut u8 {

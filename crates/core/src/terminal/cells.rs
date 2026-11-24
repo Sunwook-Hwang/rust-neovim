@@ -16,13 +16,13 @@ use crate::{
 use core::mem::{self, MaybeUninit};
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Color {
+pub(crate) struct Color {
     tag: u8,
     channels: [MaybeUninit<u8>; 3],
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub(super) struct Cell {
+pub(crate) struct Cell {
     glyph: u32,
     width: i8,
     attrs: MaybeUninit<u32>,
@@ -42,7 +42,7 @@ struct Row {
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Pos {
+pub(crate) struct Pos {
     row: i32,
     col: i32,
 }
@@ -72,10 +72,7 @@ pub(super) struct Cells {
     pub(super) attrs: unsafe extern "C" fn(*const MaybeUninit<u32>) -> u32,
     pub(super) highlight: [i32; 13],
 }
-unsafe extern "C" {
-    fn vterm_screen_get_cell(screen: Terminal, pos: Pos, out: *mut Cell) -> i32;
-    fn vterm_state_convert_color_to_rgb(state: Terminal, col: *mut Color);
-}
+use crate::ffi::vterm::{vterm_screen_get_cell, vterm_state_convert_color_to_rgb};
 unsafe fn rows(term: Terminal) -> *mut *mut Row {
     unsafe { read(term, retired::cells().rows) }
 }

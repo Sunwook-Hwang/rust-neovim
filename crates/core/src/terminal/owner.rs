@@ -72,33 +72,16 @@ pub(super) struct Owner {
     pub(super) group: i32,
     pub(super) set_prop: unsafe extern "C" fn(Terminal, i32, i32),
 }
+use crate::ffi::vterm::{
+    vterm_free, vterm_new, vterm_obtain_screen, vterm_output_set_callback,
+    vterm_screen_enable_altscreen, vterm_screen_enable_reflow, vterm_screen_reset,
+    vterm_screen_set_callbacks, vterm_screen_set_damage_merge,
+    vterm_screen_set_unrecognised_fallbacks, vterm_set_utf8, vterm_state_set_palette_color,
+    vterm_state_set_selection_callbacks,
+};
 unsafe extern "C" {
     static mut curwin: Terminal;
     static mut firstwin: Terminal;
-    fn vterm_new(rows: i32, cols: i32) -> Terminal;
-    fn vterm_set_utf8(vt: Terminal, on: i32);
-    fn vterm_obtain_screen(vt: Terminal) -> Terminal;
-    fn vterm_screen_enable_altscreen(scr: Terminal, on: i32);
-    fn vterm_screen_enable_reflow(scr: Terminal, on: bool);
-    fn vterm_screen_set_callbacks(scr: Terminal, callbacks: Terminal, user: Terminal);
-    fn vterm_screen_set_unrecognised_fallbacks(scr: Terminal, callbacks: Terminal, user: Terminal);
-    fn vterm_screen_set_damage_merge(scr: Terminal, kind: i32);
-    fn vterm_screen_reset(scr: Terminal, hard: i32);
-    fn vterm_output_set_callback(
-        vt: Terminal,
-        cb: unsafe extern "C" fn(*const u8, usize, Terminal),
-        user: Terminal,
-    );
-    fn vterm_state_set_selection_callbacks(
-        state: Terminal,
-        cb: Terminal,
-        user: Terminal,
-        buf: *mut u8,
-        len: usize,
-    );
-
-    fn vterm_state_set_palette_color(state: Terminal, index: i32, col: *const [u8; 4]);
-    fn vterm_free(vt: Terminal);
 }
 pub(super) unsafe extern "C" fn reovim_terminal_alloc(
     buf: Terminal,

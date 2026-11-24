@@ -82,6 +82,7 @@ enum Status {
     Malformed,
 }
 
+use crate::ffi::{libc_ext::atoi, libuv::uv_strerror};
 unsafe extern "C" {
     static mut p_shada: *mut u8;
     static mut p_shadafile: *mut u8;
@@ -89,10 +90,8 @@ unsafe extern "C" {
     static mut p_fs: i32;
     static mut curbuf: Native;
     static mut NameBuff: u8;
-    fn atoi(p: *const u8) -> i32;
     fn concat_fnames_realloc(left: *mut u8, right: *const u8, sep: bool) -> *mut u8;
     fn mb_strnicmp(s1: *const u8, s2: *const u8, n: usize) -> i32;
-    fn uv_strerror(err: i32) -> *const u8;
     pub(crate) fn verbose_enter();
     pub(crate) fn verbose_leave();
     static reovim_mark_host: crate::value::marks::MarkHost;

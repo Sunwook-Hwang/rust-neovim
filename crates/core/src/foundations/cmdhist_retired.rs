@@ -20,6 +20,7 @@ const IOSIZE: usize = 1024 + 1;
 // HIST_COUNT
 const HIST_COUNT: usize = 5;
 
+use crate::ffi::libc_ext::snprintf;
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     static p_hi: i64;
@@ -35,7 +36,6 @@ unsafe extern "C" {
 
     fn os_time() -> u64;
     fn vim_regfree(prog: *mut Prog);
-    fn snprintf(output: *mut u8, capacity: usize, format: *const u8, ...) -> i32;
 }
 
 /// `static histentry_T *(history[HIST_COUNT])` of the retired `cmdhist.c`.

@@ -15,10 +15,7 @@ pub(super) struct Device {
     pub(super) default_columns: i32,
     pub(super) debug: bool,
 }
-unsafe extern "C" {
-    fn uv_tty_get_winsize(handle: Tui, width: *mut i32, height: *mut i32) -> i32;
-    fn sscanf(input: *const u8, fmt: *const u8, ...) -> i32;
-}
+use crate::ffi::{libc_ext::sscanf, libuv::uv_tty_get_winsize};
 unsafe fn dimension(name: &CStr) -> Option<i32> {
     unsafe {
         let text = crate::environment::reovim_os_getenv_noalloc(name.as_ptr().cast());

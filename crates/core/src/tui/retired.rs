@@ -224,14 +224,14 @@ unsafe impl Sync for TInputLayout {}
 
 #[repr(C)]
 #[cfg(unix)]
-pub(super) struct UvBuf {
+pub(crate) struct UvBuf {
     base: *mut u8,
     len: usize,
 }
 
 #[repr(C)]
 #[cfg(windows)]
-pub(super) struct UvBuf {
+pub(crate) struct UvBuf {
     len: u32,
     base: *mut u8,
 }

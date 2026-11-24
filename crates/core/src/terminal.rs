@@ -1,5 +1,5 @@
 //! Move bytes between the emulator, terminal buffer and channel.
-mod cells;
+pub(crate) mod cells;
 mod keys;
 mod mode;
 pub(crate) use mode::reovim_terminal_enter;
@@ -47,32 +47,22 @@ pub(super) struct Transport {
     pub(super) refresh: unsafe extern "C" fn(Terminal),
     pub(super) bell: u32,
 }
+use crate::ffi::vterm::{
+    vterm_get_size, vterm_input_write, vterm_keyboard_end_paste, vterm_keyboard_start_paste,
+    vterm_obtain_state, vterm_screen_flush_damage, vterm_state_focus_in, vterm_state_focus_out,
+    vterm_state_set_penattr, vterm_state_set_termprop,
+};
 unsafe extern "C" {
     static mut curbuf: *mut c_void;
     static mut tpf_flags: u32;
     static mut State: i32;
     static mut exiting: bool;
     static mut p_bg: *mut u8;
-    fn vterm_input_write(vt: Terminal, bytes: *const u8, len: usize) -> usize;
-    fn vterm_screen_flush_damage(screen: Terminal);
-    fn vterm_get_size(vt: Terminal, rows: *mut i32, cols: *mut i32);
-    fn vterm_keyboard_start_paste(vt: Terminal);
-    fn vterm_keyboard_end_paste(vt: Terminal);
-    fn vterm_obtain_state(vt: Terminal) -> Terminal;
-    fn vterm_state_focus_in(state: Terminal);
-    fn vterm_state_focus_out(state: Terminal);
     static reovim_option_host: crate::options::OptionHost;
     static mut main_loop: [u64; 1];
     static mut shape_table: [crate::cursor::shape::Entry; 18];
     #[cfg(feature = "exitfree")]
     static entered_free_all_mem: bool;
-    fn vterm_state_set_penattr(
-        state: Terminal,
-        attr: i32,
-        kind: i32,
-        val: *mut retired::VTermValue,
-    );
-    fn vterm_state_set_termprop(state: Terminal, prop: i32, val: *mut retired::VTermValue);
     fn getcmdkeycmd(c: i32, cookie: *mut c_void, indent: i32, do_concat: bool) -> *mut u8;
 }
 use crate::autocmd::{block_autocmds, unblock_autocmds};

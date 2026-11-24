@@ -10,28 +10,10 @@ pub struct Registration {
     pub(super) name: *const u8,
     pub(super) callback: unsafe extern "C-unwind" fn(*mut State) -> i32,
 }
-unsafe extern "C" {
-    fn ts_parser_new() -> *mut c_void;
-    fn ts_parser_set_language(parser: *mut c_void, language: *const c_void) -> bool;
-    fn ts_query_new(
-        language: *const c_void,
-        source: *const u8,
-        length: u32,
-        offset: *mut u32,
-        kind: *mut i32,
-    ) -> *mut c_void;
-    fn ts_set_allocator(
-        malloc: unsafe extern "C" fn(usize) -> *mut c_void,
-        calloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
-        realloc: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void,
-        free: unsafe extern "C" fn(*mut c_void),
-    );
-}
-unsafe extern "C-unwind" {
-    fn luaL_newmetatable(state: *mut State, name: *const u8) -> i32;
-    fn luaL_register(state: *mut State, name: *const u8, functions: *const c_void);
-    fn lua_isstring(state: *mut State, index: i32) -> i32;
-}
+use crate::ffi::{
+    luajit::{lua_isstring, luaL_newmetatable, luaL_register},
+    treesitter::{ts_parser_new, ts_parser_set_language, ts_query_new, ts_set_allocator},
+};
 /// # Safety
 /// Host WASM store and Lua state have the Native lifetime; no Rust Drop spans Lua errors.
 pub unsafe extern "C-unwind" fn reovim_ts_load_wasm(
