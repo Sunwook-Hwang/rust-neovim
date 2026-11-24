@@ -1,82 +1,68 @@
 //! Insert movements share Rust undo boundaries while retaining window motion services.
 use super::{Position, arrow, buffer, cursor};
 use core::ffi::c_void;
-#[repr(C)]
-pub struct MovementHost {
-    pub horizontal_fold: u32,
-    pub beep_flags: u32,
-    pub next_tab_offset: usize,
-    pub want_offset: usize,
-    pub set_want_offset: usize,
-    pub top_line_offset: usize,
-    pub top_fill_offset: usize,
-    pub max_column: i32,
-    pub control_home: i32,
-    pub control_end: i32,
-    pub left_key: i32,
-    pub right_key: i32,
-    pub redraw_valid: i32,
-    pub motion: *const super::motion::MotionHost,
+/// Every former `MovementHost` field is a constant or a direct reference now; the type stays as an
+/// address token because exports and other hosts still pass `&MovementHost` pointers.
+pub type MovementHost = u8;
+/// `UPD_VALID`.
+pub(crate) const REDRAW_VALID: i32 = 10;
+/// `K_RIGHT`.
+pub(crate) const RIGHT_KEY: i32 = -29291;
+/// `K_LEFT`.
+pub(crate) const LEFT_KEY: i32 = -27755;
+/// `K_C_END`.
+pub(crate) const CONTROL_END: i32 = -22781;
+/// `K_C_HOME`.
+pub(crate) const CONTROL_HOME: i32 = -22525;
+/// `MAXCOL`.
+pub(crate) const MAX_COLUMN: i32 = 2147483647;
+/// `offsetof(win_T,w_topfill)`.
+pub(crate) const TOP_FILL_OFFSET: usize = 372;
+/// `offsetof(win_T,w_topline)`.
+pub(crate) const TOP_LINE_OFFSET: usize = 364;
+/// `offsetof(win_T,w_set_curswant)`.
+pub(crate) const SET_WANT_OFFSET: usize = 152;
+/// `offsetof(win_T,w_curswant)`.
+pub(crate) const WANT_OFFSET: usize = 148;
+/// `offsetof(tabpage_T,tp_next)`.
+pub(crate) const NEXT_TAB_OFFSET: usize = 8;
+/// `kOptBoFlagCursor`.
+pub(crate) const BEEP_FLAGS: u32 = 4;
+/// `kOptFdoFlagHor`.
+pub(crate) const HORIZONTAL_FOLD: u32 = 4;
+#[inline]
+pub(crate) unsafe fn back_word(count: i32, bigword: bool, stop: bool) -> i32 {
+    unsafe { crate::value::textobject_retired::bck_word(count, bigword, stop) }
 }
-impl MovementHost {
-    #[inline]
-    pub(crate) unsafe fn back_word(&self, count: i32, bigword: bool, stop: bool) -> i32 {
-        unsafe { crate::value::textobject_retired::bck_word(count, bigword, stop) }
-    }
-    #[inline]
-    pub(crate) unsafe fn forward_word(&self, count: i32, bigword: bool, eol: bool) -> i32 {
-        unsafe { crate::value::textobject_retired::fwd_word(count, bigword, eol) }
-    }
-    #[inline]
-    pub(crate) unsafe fn tab(&self, count: i32) {
-        unsafe {
-            let m = super::messages(
-                &*(*(*(&raw const crate::input::edit::retired::reovim_insert_lifecycle_host)
-                    .cast::<crate::input::edit::lifecycle::LifecycleHost>())
-                .arrow)
-                    .edit,
-            );
-            crate::value::window::reovim_goto_tabpage(count, (*(*m).screen).windows)
-        }
+#[inline]
+pub(crate) unsafe fn forward_word(count: i32, bigword: bool, eol: bool) -> i32 {
+    unsafe { crate::value::textobject_retired::fwd_word(count, bigword, eol) }
+}
+#[inline]
+pub(crate) unsafe fn tab(count: i32) {
+    unsafe {
+        let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
+        crate::value::window::reovim_goto_tabpage(count, (*(*m).screen).windows)
     }
 }
 
-impl MovementHost {
-    #[inline]
-    pub(crate) unsafe fn redraw(&self, window: *mut c_void, kind: i32) {
-        unsafe {
-            let m = super::messages(
-                &*(*(*(&raw const crate::input::edit::retired::reovim_insert_lifecycle_host)
-                    .cast::<crate::input::edit::lifecycle::LifecycleHost>())
-                .arrow)
-                    .edit,
-            );
-            crate::screen::reovim_redraw_later(window, kind, (*m).screen)
-        }
+#[inline]
+pub(crate) unsafe fn redraw(window: *mut c_void, kind: i32) {
+    unsafe {
+        let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
+        crate::screen::reovim_redraw_later(window, kind, (*m).screen)
     }
-    #[inline]
-    pub(crate) unsafe fn beep(&self, flags: u32) {
-        unsafe {
-            let m = super::messages(
-                &*(*(*(&raw const crate::input::edit::retired::reovim_insert_lifecycle_host)
-                    .cast::<crate::input::edit::lifecycle::LifecycleHost>())
-                .arrow)
-                    .edit,
-            );
-            crate::ui::reovim_vim_beep(flags, (*m).ui)
-        }
+}
+#[inline]
+pub(crate) unsafe fn beep(flags: u32) {
+    unsafe {
+        let m = super::messages(&crate::input::edit::retired::reovim_edit_host);
+        crate::ui::reovim_vim_beep(flags, (*m).ui)
     }
 }
 
 unsafe fn window() -> *mut u8 {
-    unsafe {
-        *(*(*(*(*(&raw const crate::input::edit::retired::reovim_insert_lifecycle_host)
-            .cast::<crate::input::edit::lifecycle::LifecycleHost>())
-        .arrow)
-            .edit)
-            .buffers)
-            .current_window as *mut u8
-    }
+    unsafe { *(*crate::input::edit::retired::reovim_edit_host.buffers).current_window as *mut u8 }
 }
 unsafe fn wraps(byte: u8) -> bool {
     unsafe {
@@ -90,18 +76,17 @@ unsafe fn wraps(byte: u8) -> bool {
         false
     }
 }
-unsafe fn prepare(h: &MovementHost) {
+unsafe fn prepare() {
     unsafe {
-        let l = &*(&raw const crate::input::edit::retired::reovim_insert_lifecycle_host)
-            .cast::<crate::input::edit::lifecycle::LifecycleHost>();
-        if *(&raw const crate::startup::globals_retired::fdo_flags).cast::<u32>()
-            & h.horizontal_fold
+        if *(&raw const crate::startup::globals_retired::fdo_flags).cast::<u32>() & HORIZONTAL_FOLD
             != 0
             && *(&raw const crate::startup::globals_retired::KeyTyped).cast::<bool>()
         {
-            (*l.arrow).open_fold();
+            crate::input::edit::arrow::open_fold();
         }
-        super::ui::reovim_undisplay_dollar(l.ui);
+        super::ui::reovim_undisplay_dollar(
+            (&raw const crate::input::edit::retired::reovim_insert_ui_host),
+        );
     }
 }
 macro_rules! movement {
@@ -112,18 +97,19 @@ macro_rules! movement {
  pub unsafe extern "C" fn $name($($arg:$typ,)*host:*const MovementHost){unsafe{let $h=&*host;$body}}
  };
 }
-movement!(reovim_ins_left, (), h, {
-    let l = &*(&raw const crate::input::edit::retired::reovim_insert_lifecycle_host)
-        .cast::<crate::input::edit::lifecycle::LifecycleHost>();
-    let a = &*l.arrow;
-    let e = &*a.edit;
+movement!(reovim_ins_left, (), _h, {
+    let a = &crate::input::edit::retired::reovim_insert_arrow_host;
+    let e = &crate::input::edit::retired::reovim_edit_host;
     let end_change = *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() == 0;
-    prepare(h);
+    prepare();
     let mut saved = *cursor(e);
-    if super::motion::reovim_oneleft(h.motion) == 1 {
+    if super::motion::reovim_oneleft(
+        (&raw const crate::input::edit::retired::reovim_insert_motion_host),
+    ) == 1
+    {
         arrow::reovim_start_arrow_with_change(&mut saved, end_change, a);
         if !end_change {
-            super::super::buffer::reovim_AppendCharToRedobuff(h.left_key, e.buffers);
+            super::super::buffer::reovim_AppendCharToRedobuff(LEFT_KEY, e.buffers);
         }
         if *(&raw const crate::input::edit::retired::revins_scol).cast::<i32>() != -1
             && (*cursor(e)).col
@@ -135,58 +121,61 @@ movement!(reovim_ins_left, (), h, {
     } else if wraps(b'[') && (*cursor(e)).line > 1 {
         arrow::reovim_start_arrow(&mut saved, a);
         (*cursor(e)).line -= 1;
-        l.advance(window().cast(), h.max_column);
-        *window().add(h.set_want_offset).cast::<bool>() = true;
+        crate::input::edit::lifecycle::advance(window().cast(), MAX_COLUMN);
+        *window().add(SET_WANT_OFFSET).cast::<bool>() = true;
     } else {
-        h.beep(h.beep_flags);
+        beep(BEEP_FLAGS);
     }
     *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() = 0;
 });
-movement!(reovim_ins_home,(character:i32),h,{
- let l=&*(&raw const crate::input::edit::retired::reovim_insert_lifecycle_host).cast::<crate::input::edit::lifecycle::LifecycleHost>();let a=&*l.arrow;let e=&*a.edit;prepare(h);let mut saved= *cursor(e);
- if character==h.control_home{(*cursor(e)).line=1;}(*cursor(e)).col=0;(*cursor(e)).extra=0;*window().add(h.want_offset).cast::<i32>()=0;arrow::reovim_start_arrow(&mut saved,a);
+movement!(reovim_ins_home,(character:i32),_h,{
+ let a=&crate::input::edit::retired::reovim_insert_arrow_host;let e=&crate::input::edit::retired::reovim_edit_host;prepare();let mut saved= *cursor(e);
+ if character==CONTROL_HOME{(*cursor(e)).line=1;}(*cursor(e)).col=0;(*cursor(e)).extra=0;*window().add(WANT_OFFSET).cast::<i32>()=0;arrow::reovim_start_arrow(&mut saved,a);
 });
-movement!(reovim_ins_end,(character:i32),h,{
- let l=&*(&raw const crate::input::edit::retired::reovim_insert_lifecycle_host).cast::<crate::input::edit::lifecycle::LifecycleHost>();let a=&*l.arrow;let e=&*a.edit;prepare(h);let mut saved= *cursor(e);
- if character==h.control_end{(*cursor(e)).line= *buffer(e).add(a.line_count_offset).cast::<i32>();}l.advance(window().cast(),h.max_column);*window().add(h.want_offset).cast::<i32>()=h.max_column;arrow::reovim_start_arrow(&mut saved,a);
+movement!(reovim_ins_end,(character:i32),_h,{
+ let a=&crate::input::edit::retired::reovim_insert_arrow_host;let e=&crate::input::edit::retired::reovim_edit_host;prepare();let mut saved= *cursor(e);
+ if character==CONTROL_END{(*cursor(e)).line= *buffer(e).add(crate::input::edit::arrow::LINE_COUNT_OFFSET).cast::<i32>();}crate::input::edit::lifecycle::advance(window().cast(),MAX_COLUMN);*window().add(WANT_OFFSET).cast::<i32>()=MAX_COLUMN;arrow::reovim_start_arrow(&mut saved,a);
 });
-movement!(reovim_ins_s_left, (), h, {
-    let l = &*(&raw const crate::input::edit::retired::reovim_insert_lifecycle_host)
-        .cast::<crate::input::edit::lifecycle::LifecycleHost>();
-    let a = &*l.arrow;
-    let e = &*a.edit;
+movement!(reovim_ins_s_left, (), _h, {
+    let a = &crate::input::edit::retired::reovim_insert_arrow_host;
+    let e = &crate::input::edit::retired::reovim_edit_host;
     let end_change = *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() == 0;
-    prepare(h);
+    prepare();
     if (*cursor(e)).line > 1 || (*cursor(e)).col > 0 {
         arrow::reovim_start_arrow_with_change(cursor(e), end_change, a);
         if !end_change {
-            super::super::buffer::reovim_AppendCharToRedobuff(l.selection_keys[6], e.buffers);
+            super::super::buffer::reovim_AppendCharToRedobuff(
+                crate::input::edit::lifecycle::SELECTION_KEYS[6],
+                e.buffers,
+            );
         }
-        h.back_word(1, false, false);
-        *window().add(h.set_want_offset).cast::<bool>() = true;
+        back_word(1, false, false);
+        *window().add(SET_WANT_OFFSET).cast::<bool>() = true;
     } else {
-        h.beep(h.beep_flags);
+        beep(BEEP_FLAGS);
     }
     *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() = 0;
 });
-movement!(reovim_ins_right, (), h, {
-    let l = &*(&raw const crate::input::edit::retired::reovim_insert_lifecycle_host)
-        .cast::<crate::input::edit::lifecycle::LifecycleHost>();
-    let a = &*l.arrow;
-    let e = &*a.edit;
+movement!(reovim_ins_right, (), _h, {
+    let a = &crate::input::edit::retired::reovim_insert_arrow_host;
+    let e = &crate::input::edit::retired::reovim_edit_host;
     let end_change = *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() == 0;
-    prepare(h);
-    if l.character() != 0 || super::lifecycle::virtual_active(l, window().cast()) {
+    prepare();
+    if crate::input::edit::lifecycle::cursor_character() != 0
+        || super::lifecycle::virtual_active(window().cast())
+    {
         arrow::reovim_start_arrow_with_change(cursor(e), end_change, a);
         if !end_change {
-            super::super::buffer::reovim_AppendCharToRedobuff(h.right_key, e.buffers);
+            super::super::buffer::reovim_AppendCharToRedobuff(RIGHT_KEY, e.buffers);
         }
-        *window().add(h.set_want_offset).cast::<bool>() = true;
-        if super::lifecycle::virtual_active(l, window().cast()) {
-            super::motion::reovim_oneright(h.motion);
+        *window().add(SET_WANT_OFFSET).cast::<bool>() = true;
+        if super::lifecycle::virtual_active(window().cast()) {
+            super::motion::reovim_oneright(
+                (&raw const crate::input::edit::retired::reovim_insert_motion_host),
+            );
         } else {
             (*cursor(e)).col += crate::grapheme::reovim_utfc_ptr2len(
-                super::lifecycle::cursor_text(l),
+                super::lifecycle::cursor_text(),
                 (*e.mbyte).compose,
             );
         }
@@ -194,138 +183,148 @@ movement!(reovim_ins_right, (), h, {
         if *(&raw mut crate::input::edit::retired::revins_chars).cast::<i32>() != 0 {
             *(&raw mut crate::input::edit::retired::revins_chars).cast::<i32>() -= 1;
         }
-    } else if wraps(b']') && (*cursor(e)).line < *buffer(e).add(a.line_count_offset).cast::<i32>() {
+    } else if wraps(b']')
+        && (*cursor(e)).line
+            < *buffer(e)
+                .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
+                .cast::<i32>()
+    {
         arrow::reovim_start_arrow(cursor(e), a);
-        *window().add(h.set_want_offset).cast::<bool>() = true;
+        *window().add(SET_WANT_OFFSET).cast::<bool>() = true;
         (*cursor(e)).line += 1;
         (*cursor(e)).col = 0;
     } else {
-        h.beep(h.beep_flags);
+        beep(BEEP_FLAGS);
     }
     *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() = 0;
 });
-movement!(reovim_ins_s_right, (), h, {
-    let l = &*(&raw const crate::input::edit::retired::reovim_insert_lifecycle_host)
-        .cast::<crate::input::edit::lifecycle::LifecycleHost>();
-    let a = &*l.arrow;
-    let e = &*a.edit;
+movement!(reovim_ins_s_right, (), _h, {
+    let a = &crate::input::edit::retired::reovim_insert_arrow_host;
+    let e = &crate::input::edit::retired::reovim_edit_host;
     let end_change = *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() == 0;
-    prepare(h);
-    if (*cursor(e)).line < *buffer(e).add(a.line_count_offset).cast::<i32>() || l.character() != 0 {
+    prepare();
+    if (*cursor(e)).line
+        < *buffer(e)
+            .add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
+            .cast::<i32>()
+        || crate::input::edit::lifecycle::cursor_character() != 0
+    {
         arrow::reovim_start_arrow_with_change(cursor(e), end_change, a);
         if !end_change {
-            super::super::buffer::reovim_AppendCharToRedobuff(l.selection_keys[7], e.buffers);
+            super::super::buffer::reovim_AppendCharToRedobuff(
+                crate::input::edit::lifecycle::SELECTION_KEYS[7],
+                e.buffers,
+            );
         }
-        h.forward_word(1, false, false);
-        *window().add(h.set_want_offset).cast::<bool>() = true;
+        forward_word(1, false, false);
+        *window().add(SET_WANT_OFFSET).cast::<bool>() = true;
     } else {
-        h.beep(h.beep_flags);
+        beep(BEEP_FLAGS);
     }
     *(&raw mut crate::input::edit::retired::dont_sync_undo).cast::<i32>() = 0;
 });
-unsafe fn vertical(h: &MovementHost, start_column: bool, up: bool) {
+unsafe fn vertical(start_column: bool, up: bool) {
     unsafe {
-        let l = &*(&raw const crate::input::edit::retired::reovim_insert_lifecycle_host)
-            .cast::<crate::input::edit::lifecycle::LifecycleHost>();
-        let a = &*l.arrow;
-        let e = &*a.edit;
-        let top = *window().add(h.top_line_offset).cast::<i32>();
-        let fill = *window().add(h.top_fill_offset).cast::<i32>();
-        super::ui::reovim_undisplay_dollar(l.ui);
+        let a = &crate::input::edit::retired::reovim_insert_arrow_host;
+        let e = &crate::input::edit::retired::reovim_edit_host;
+        let top = *window().add(TOP_LINE_OFFSET).cast::<i32>();
+        let fill = *window().add(TOP_FILL_OFFSET).cast::<i32>();
+        super::ui::reovim_undisplay_dollar(
+            (&raw const crate::input::edit::retired::reovim_insert_ui_host),
+        );
         let mut saved = *cursor(e);
         if (if up {
             super::motion::reovim_cursor_up
         } else {
             super::motion::reovim_cursor_down
-        })(1, true, h.motion)
-            == 1
+        })(
+            1,
+            true,
+            (&raw const crate::input::edit::retired::reovim_insert_motion_host),
+        ) == 1
         {
             if start_column {
-                l.advance(window().cast(), h.start_column(a.start));
+                crate::input::edit::lifecycle::advance(
+                    window().cast(),
+                    crate::input::edit::movement::start_column(
+                        (&raw mut crate::startup::globals_retired::Insstart)
+                            .cast::<crate::value::mbyte::Position>(),
+                    ),
+                );
             }
-            if top != *window().add(h.top_line_offset).cast::<i32>()
-                || fill != *window().add(h.top_fill_offset).cast::<i32>()
+            if top != *window().add(TOP_LINE_OFFSET).cast::<i32>()
+                || fill != *window().add(TOP_FILL_OFFSET).cast::<i32>()
             {
-                h.redraw(window().cast(), h.redraw_valid);
+                redraw(window().cast(), REDRAW_VALID);
             }
             arrow::reovim_start_arrow(&mut saved, a);
             *e.cindent = true;
         } else {
-            h.beep(h.beep_flags);
+            beep(BEEP_FLAGS);
         }
     }
 }
-movement!(reovim_ins_up,(start_column:bool),h,{vertical(h,start_column,true);});
-movement!(reovim_ins_down,(start_column:bool),h,{vertical(h,start_column,false);});
-unsafe fn page(h: &MovementHost, up: bool) {
+movement!(reovim_ins_up,(start_column:bool), _h, {vertical(start_column,true);});
+movement!(reovim_ins_down,(start_column:bool), _h, {vertical(start_column,false);});
+unsafe fn page(up: bool) {
     unsafe {
-        let l = &*(&raw const crate::input::edit::retired::reovim_insert_lifecycle_host)
-            .cast::<crate::input::edit::lifecycle::LifecycleHost>();
-        let a = &*l.arrow;
-        let e = &*a.edit;
-        super::ui::reovim_undisplay_dollar(l.ui);
+        let a = &crate::input::edit::retired::reovim_insert_arrow_host;
+        let e = &crate::input::edit::retired::reovim_edit_host;
+        super::ui::reovim_undisplay_dollar(
+            (&raw const crate::input::edit::retired::reovim_insert_ui_host),
+        );
         if *(*e.buffers).modifiers & 4 != 0 {
             if !(*(*(&raw const crate::startup::globals_retired::first_tabpage)
                 .cast::<*mut core::ffi::c_void>())
             .cast::<u8>()
-            .add(h.next_tab_offset)
+            .add(NEXT_TAB_OFFSET)
             .cast::<*mut c_void>())
             .is_null()
             {
                 arrow::reovim_start_arrow(cursor(e), a);
-                h.tab(if up { -1 } else { 0 });
+                tab(if up { -1 } else { 0 });
             }
             return;
         }
         let mut saved = *cursor(e);
-        if h.page(if up { -1 } else { 1 }, 1, false) == 1 {
+        if scroll_page(if up { -1 } else { 1 }, 1, false) == 1 {
             arrow::reovim_start_arrow(&mut saved, a);
             *e.cindent = true;
         } else {
-            h.beep(h.beep_flags);
+            beep(BEEP_FLAGS);
         }
     }
 }
-movement!(reovim_ins_pageup, (), h, {
-    page(h, true);
+movement!(reovim_ins_pageup, (), _h, {
+    page(true);
 });
-movement!(reovim_ins_pagedown, (), h, {
-    page(h, false);
+movement!(reovim_ins_pagedown, (), _h, {
+    page(false);
 });
 
-impl MovementHost {
-    #[inline]
-    pub(crate) unsafe fn start_column(&self, a0: *mut Position) -> i32 {
-        unsafe {
-            let e = &*(*(*(&raw const crate::input::edit::retired::reovim_insert_lifecycle_host)
-                .cast::<crate::input::edit::lifecycle::LifecycleHost>())
-            .arrow)
-                .edit;
-            let v = super::viewport(e);
-            crate::cursor::plines::reovim_getvcol_nolist(a0, (*v).text)
-        }
+#[inline]
+pub(crate) unsafe fn start_column(a0: *mut Position) -> i32 {
+    unsafe {
+        let e = &crate::input::edit::retired::reovim_edit_host;
+        let v = super::viewport(e);
+        crate::cursor::plines::reovim_getvcol_nolist(a0, (*v).text)
     }
-    #[inline]
-    pub(crate) unsafe fn page(&self, a0: i32, a1: i32, a2: bool) -> i32 {
-        unsafe {
-            let e = &*(*(*(&raw const crate::input::edit::retired::reovim_insert_lifecycle_host)
-                .cast::<crate::input::edit::lifecycle::LifecycleHost>())
-            .arrow)
-                .edit;
-            let v = super::viewport(e);
-            let mut op =
-                core::mem::MaybeUninit::<crate::input::buffer::OperatorArguments>::zeroed();
-            let mut cmd =
-                core::mem::MaybeUninit::<crate::cursor::mouse::control::Command>::zeroed();
-            (*cmd.as_mut_ptr()).operator = op.as_mut_ptr();
-            crate::cursor::viewport::scroll::reovim_pagescroll(
-                a0,
-                a1,
-                a2,
-                op.as_mut_ptr().cast(),
-                cmd.as_mut_ptr().cast(),
-                (*v).scroll,
-            )
-        }
+}
+#[inline]
+pub(crate) unsafe fn scroll_page(a0: i32, a1: i32, a2: bool) -> i32 {
+    unsafe {
+        let e = &crate::input::edit::retired::reovim_edit_host;
+        let v = super::viewport(e);
+        let mut op = core::mem::MaybeUninit::<crate::input::buffer::OperatorArguments>::zeroed();
+        let mut cmd = core::mem::MaybeUninit::<crate::cursor::mouse::control::Command>::zeroed();
+        (*cmd.as_mut_ptr()).operator = op.as_mut_ptr();
+        crate::cursor::viewport::scroll::reovim_pagescroll(
+            a0,
+            a1,
+            a2,
+            op.as_mut_ptr().cast(),
+            cmd.as_mut_ptr().cast(),
+            (*v).scroll,
+        )
     }
 }

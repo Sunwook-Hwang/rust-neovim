@@ -18,13 +18,9 @@ use crate::{
 };
 use core::{ffi::c_void, ptr};
 
-// Declarations mirror the C prototypes; other modules spell some of the same symbols with
-// other pointee types.
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_expression_host: crate::value::expression::ExpressionHost;
-    static reovim_message_host: crate::value::expression::evaluator::message::MessageHost;
-}
+use crate::value::expression::evaluator::retired::hosts::{
+    reovim_expression_host, reovim_message_host,
+};
 
 /// `offsetof(buf_T, …)`, `offsetof(expand_T, …)` and `offsetof(ufunc_T, …)` of the
 /// original initializer.
@@ -136,7 +132,7 @@ pub static reovim_mapping_host: MappingHost = MappingHost {
     buffer_handle: B_HANDLE,
     invalid_argument: (&raw const globals::e_invarg).cast(),
     no_mapping: [E_NOMAP, E_NOABBR],
-    expression_host: &raw const reovim_expression_host,
+    expression_host: (&raw const reovim_expression_host).cast(),
     function_flags: UF_FLAGS,
     function_lua: UF_LUAREF,
     missing_entries: E_MAPSET_ENTRIES_MISSING,
@@ -151,7 +147,7 @@ pub static reovim_mapping_host: MappingHost = MappingHost {
     ],
     callback_present: 1 << KEYMAP_CALLBACK,
     description_present: 1 << KEYMAP_DESC,
-    evaluation_messages: &raw const reovim_message_host,
+    evaluation_messages: (&raw const reovim_message_host).cast(),
     dictionary_number_buffer:
         (&raw mut crate::value::typval_retired::reovim_dictionary_number_buffer).cast(),
     illegal_mode_format: E_ILLEGAL_MAP_MODE,

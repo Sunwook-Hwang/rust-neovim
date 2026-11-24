@@ -2,15 +2,12 @@
 //! (`extra_buf`, `extra_buf_size`, the margin cache), and its native helper callbacks.
 #![allow(non_upper_case_globals)]
 use super::MarginCache;
+use crate::allocation::xrealloc;
 use crate::ffi::libc_ext::snprintf;
 use crate::screen::{FoldInfo, SpellVars};
 use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    fn xrealloc(pointer: *mut c_void, size: usize) -> *mut c_void;
-}
 /// `linebuf_char`, `linebuf_attr` and `linebuf_vcol` (grid.h), read at every use.
 pub(super) unsafe fn linebuf_char() -> *mut u32 {
     unsafe { *(&raw const globals::linebuf_char).cast() }

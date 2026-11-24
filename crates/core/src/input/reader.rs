@@ -526,23 +526,20 @@ unsafe fn window(h: &ReaderHost) -> *mut u8 {
     unsafe { *(*(*h.mapping).buffers).current_window as *mut u8 }
 }
 unsafe fn column(h: &ReaderHost) -> *mut i32 {
-    unsafe { window(h).add((*h.insert_ui).column).cast() }
+    unsafe { window(h).add(crate::input::edit::ui::COLUMN).cast() }
 }
 unsafe fn row(h: &ReaderHost) -> *mut i32 {
-    unsafe { window(h).add((*h.insert_ui).row).cast() }
+    unsafe { window(h).add(crate::input::edit::ui::ROW).cast() }
 }
 
 // Keep viewport/CharsizeArg primitives with their window owner, but own the
 // temporary escape-position traversal and cursor restoration in Rust.
 unsafe fn escape_position(h: &ReaderHost) -> (i32, i32) {
     unsafe {
-        let ui = &*h.insert_ui;
-        let text = &*ui.text;
-        let lifecycle = &*(*text.controller).lifecycle;
-        let arrow = &*lifecycle.arrow;
-        let edit = &*arrow.edit;
+        let arrow = &crate::input::edit::retired::reovim_insert_arrow_host;
+        let edit = &crate::input::edit::retired::reovim_edit_host;
         let b = &*edit.buffers;
-        ui.validate_cursor(*b.current_window);
+        crate::input::edit::ui::validate_cursor(*b.current_window);
         let old_column = *column(h);
         let old_row = *row(h);
         let cursor = (*b.current_window as *mut u8)
@@ -561,7 +558,10 @@ unsafe fn escape_position(h: &ReaderHost) -> (i32, i32) {
                     let end = line.add((*cursor).col as usize);
                     let mut context: super::edit::text::CharacterSizeContext = core::mem::zeroed();
                     let raw = ptr::addr_of_mut!(context).cast();
-                    let sizes = &*(*text.indent).cursor;
+                    let sizes =
+                        &*(*((&raw const crate::value::indent::retired::reovim_indent_edit_host)
+                            .cast::<crate::value::indent::IndentEditHost>()))
+                        .cursor;
                     let typ = sizes.init_size(raw, *b.current_window, (*cursor).line, line);
                     let mut info = crate::render::char_info(line);
                     let mut virtual_column = 0;
@@ -630,8 +630,6 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
         let state = &*b.state;
         let os = &*h.os;
         let ui = &*h.insert_ui;
-        let text = &*ui.text;
-        let screen = &*text.redraw;
         if *mapping.busy > 0 && *h.normal_busy == 0 {
             return 0;
         }
@@ -794,10 +792,12 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                     if (*state.mode & 16 != 0 || *h.lazy_redraw != 0)
                         && *state.mode & 8 == 0
                         && advance
-                        && *screen.needed != 0
+                        && *((&raw const crate::startup::globals_retired::must_redraw)
+                            .cast::<i32>())
+                            != 0
                         && !*state.wait_return
                     {
-                        screen.screen();
+                        crate::input::edit::redraw::screen();
                         b.set_cursor();
                     }
                     let mut show_index = 0;
@@ -806,7 +806,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                         if (*state.mode & 17 != 0 || *state.mode == 32) && *state.mode != 0x2001 {
                             let tail = (*t).bytes.add(((*t).offset + (*t).length - 1) as usize);
                             if *state.mode & 16 != 0
-                                && crate::value::expression::text::reovim_ptr2cells(text.text, tail)
+                                && crate::value::expression::text::reovim_ptr2cells((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>(), tail)
                                     == 1
                             {
                                 super::edit::ui::reovim_edit_putchar(*tail as i32, false, ui);
@@ -831,7 +831,7 @@ pub unsafe extern "C" fn reovim_vgetorpeek(advance: bool, host: *const ReaderHos
                         }
                         if *state.mode & 8 != 0 && h.command_active() && *h.command_star == 0 {
                             let tail = (*t).bytes.add(((*t).offset + (*t).length - 1) as usize);
-                            if crate::value::expression::text::reovim_ptr2cells(text.text, tail)
+                            if crate::value::expression::text::reovim_ptr2cells((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>(), tail)
                                 == 1
                                 && *tail < 128
                             {

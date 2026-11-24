@@ -777,7 +777,9 @@ pub unsafe extern "C" fn reovim_ins_mouse(c: i32, host: *const Host) {
         let arrow = &*control.arrow;
         let j = &*h.jump;
         let old = *wh.current_win;
-        crate::input::edit::ui::reovim_undisplay_dollar((*arrow.lifecycle).ui);
+        crate::input::edit::ui::reovim_undisplay_dollar(
+            &raw const crate::input::edit::retired::reovim_insert_ui_host,
+        );
         let mut pos = *position(v, *wh.current_win);
         if reovim_do_mouse(ptr::null_mut(), c, -1, 1, false, h) {
             let new = *wh.current_win;
@@ -804,7 +806,10 @@ pub unsafe extern "C" fn reovim_ins_mouse(c: i32, host: *const Host) {
                 *wh.current_win = new;
                 *wh.current_buf = buffer(v, new);
             }
-            crate::input::edit::reovim_set_can_cindent(true, arrow.edit);
+            crate::input::edit::reovim_set_can_cindent(
+                true,
+                &raw const crate::input::edit::retired::reovim_edit_host,
+            );
         }
         crate::screen::reovim_redraw_statuslines(v.screen);
     }

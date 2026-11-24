@@ -42,19 +42,14 @@ pub struct RemoteUi {
 #[repr(C)]
 pub struct UiHost {
     pub shape: *const crate::cursor::shape::Host,
-    pub log_seen: *mut usize,
-    pub last_log_event: *mut *const u8,
-    pub entered_cleanup: *const bool,
     pub clients: *mut *mut RemoteUi,
     pub count: *mut usize,
     pub extensions: *mut bool,
+    // Kept: the `message.rs` unit-test fixture installs its own callback here, and
+    // `options/direct.rs` calls through it.
     pub options: unsafe extern "C" fn(ApiString, ApiObject),
-    pub callback_count: *mut u32,
-    pub callback_keys: *mut *mut u32,
-    pub callback_values: *mut *mut *mut EventCallback,
     pub lua_runtime: *const crate::lua::converter::executor::RuntimeHost,
     pub messages: *const crate::message::Host,
-    pub colors: [*const i32; 5],
 }
 unsafe fn load<T: Copy>(p: *mut c_void, offset: usize) -> T {
     unsafe { p.cast::<u8>().add(offset).cast::<T>().read() }
@@ -98,7 +93,7 @@ unsafe fn override_ui(h: &UiHost) -> bool {
 pub unsafe extern "C" fn reovim_ui_rgb_attached(host: *const UiHost) -> bool {
     unsafe {
         let h = &*host;
-        if *(&raw const crate::ui::retired::p_tgc).cast::<i32>() != 0 {
+        if *(&raw const crate::startup::globals_retired::p_tgc).cast::<i32>() != 0 {
             return true;
         }
         for i in 0..*h.count {
@@ -131,7 +126,7 @@ pub unsafe extern "C" fn reovim_ui_override(host: *const UiHost) -> bool {
 }
 unsafe fn refresh(h: &UiHost) {
     unsafe {
-        if *(&raw const crate::ui::retired::ui_client_channel_id).cast::<u64>() != 0 {
+        if *(&raw const crate::startup::globals_retired::ui_client_channel_id).cast::<u64>() != 0 {
             std::process::abort();
         }
         let mut width = i32::MAX;
@@ -158,7 +153,7 @@ unsafe fn refresh(h: &UiHost) {
             if i < GLOBAL_COUNT {
                 retired::ui_call_option_set(
                     string(
-                        *(&raw const crate::ui::retired::ui_ext_names)
+                        *(&raw const crate::startup::globals_retired::ui_ext_names)
                             .cast::<*const u8>()
                             .add(i),
                     ),
@@ -167,7 +162,7 @@ unsafe fn refresh(h: &UiHost) {
             }
         }
         if had_messages != *h.extensions.add(4) {
-            if *(&raw const crate::ui::retired::ui_refresh_cmdheight).cast::<bool>() {
+            if *(&raw const crate::startup::globals_retired::ui_refresh_cmdheight).cast::<bool>() {
                 crate::options::reovim_set_option_value(
                     (*(*(*h.messages).options).table).command_height_index,
                     crate::options::OptionValue {
@@ -179,7 +174,7 @@ unsafe fn refresh(h: &UiHost) {
                     0,
                     (*h.messages).options,
                 );
-                let w = &*(&raw const crate::ui::retired::reovim_window_host)
+                let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
                     .cast::<crate::value::window::WindowHost>();
                 let mut tab = *w.first_tab;
                 while !tab.is_null() {
@@ -193,15 +188,15 @@ unsafe fn refresh(h: &UiHost) {
         if *h.count == 0 {
             return;
         }
-        if *(&raw const crate::ui::retired::updating_screen).cast::<bool>() {
+        if *(&raw const crate::startup::globals_retired::updating_screen).cast::<bool>() {
             reovim_ui_schedule_refresh(h);
             return;
         }
-        default_colors(h);
-        let saved = *(&raw mut crate::ui::retired::p_lz).cast::<i32>();
-        *(&raw mut crate::ui::retired::p_lz).cast::<i32>() = 0;
+        default_colors();
+        let saved = *(&raw mut crate::startup::globals_retired::p_lz).cast::<i32>();
+        *(&raw mut crate::startup::globals_retired::p_lz).cast::<i32>() = 0;
         crate::screen::reovim_screen_resize(width, height, (*h.messages).screen);
-        *(&raw mut crate::ui::retired::p_lz).cast::<i32>() = saved;
+        *(&raw mut crate::startup::globals_retired::p_lz).cast::<i32>() = saved;
         reovim_ui_mode_info_set(h);
         *(&raw mut crate::ui::retired::pending_mode_update).cast::<bool>() = true;
         reovim_ui_cursor_shape(h);
@@ -265,14 +260,14 @@ unsafe fn set_extension(h: &UiHost, ui: *mut RemoteUi, extension: usize, active:
             refresh(h);
             return;
         }
-        let name = *(&raw const crate::ui::retired::ui_ext_names)
+        let name = *(&raw const crate::startup::globals_retired::ui_ext_names)
             .cast::<*const u8>()
             .add(extension);
         if *name != b'_' || active {
-            retired::remote_ui_option_set(ui, string(name), boolean(active));
+            retired::remote_ui_option_set(ui.cast(), string(name), boolean(active));
         }
         if extension == 8 {
-            default_colors(h);
+            default_colors();
         }
     }
 }
@@ -290,7 +285,6 @@ pub unsafe extern "C" fn reovim_ui_set_ext_option(
 }
 /// # Safety
 /// Host points to native cursor state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_grid_cursor_goto(
     grid: i32,
     row: i32,
@@ -312,7 +306,7 @@ pub unsafe extern "C" fn reovim_ui_grid_cursor_goto(
 }
 unsafe fn mouse_has(mode: i32) -> bool {
     unsafe {
-        let mut cursor = *(&raw const crate::ui::retired::p_mouse).cast::<*mut u8>();
+        let mut cursor = *(&raw const crate::startup::globals_retired::p_mouse).cast::<*mut u8>();
         while *cursor != 0 {
             match *cursor {
                 b'a' => {
@@ -327,10 +321,10 @@ unsafe fn mouse_has(mode: i32) -> bool {
                 b'h' => {
                     if mode != b'r' as i32
                         && load::<bool>(
-                            *(*(&raw const crate::ui::retired::reovim_window_host)
+                            *(*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
                                 .cast::<crate::value::window::WindowHost>())
                             .current_buf,
-                            (*(&raw const crate::ui::retired::reovim_window_host)
+                            (*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
                                 .cast::<crate::value::window::WindowHost>())
                             .buffer_help,
                         )
@@ -351,21 +345,19 @@ unsafe fn mouse_has(mode: i32) -> bool {
 }
 /// # Safety
 /// Host references native mouse configuration and current buffer.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_mouse_has(mode: i32, _host: *const UiHost) -> bool {
     unsafe { mouse_has(mode) }
 }
 /// # Safety
 /// Host references native mouse configuration and mode state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ui_check_mouse(_host: *const UiHost) {
     unsafe {
         *(&raw mut crate::ui::retired::has_mouse).cast::<bool>() = false;
-        if **(&raw const crate::ui::retired::p_mouse).cast::<*mut u8>() == 0 {
+        if **(&raw const crate::startup::globals_retired::p_mouse).cast::<*mut u8>() == 0 {
             return;
         }
-        let state = *(&raw const crate::ui::retired::State).cast::<i32>();
-        let mode = if *(&raw const crate::ui::retired::VIsual_active).cast::<bool>() {
+        let state = *(&raw const crate::startup::globals_retired::State).cast::<i32>();
+        let mode = if *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>() {
             b'v'
         } else if matches!(state, 0x2001 | 0x3000 | 0x4000) {
             b'r'
@@ -388,7 +380,7 @@ pub unsafe extern "C" fn reovim_ui_check_mouse(_host: *const UiHost) {
 pub unsafe extern "C" fn reovim_ui_cursor_shape_no_check_conceal(host: *const UiHost) {
     unsafe {
         let h = &*host;
-        if !*(&raw const crate::ui::retired::full_screen).cast::<bool>() {
+        if !*(&raw const crate::startup::globals_retired::full_screen).cast::<bool>() {
             return;
         }
         let mode = h.mode_idx();
@@ -403,12 +395,12 @@ pub unsafe extern "C" fn reovim_ui_cursor_shape_no_check_conceal(host: *const Ui
 pub unsafe extern "C" fn reovim_ui_cursor_is_behind_floatwin(host: *const UiHost) -> bool {
     unsafe {
         let h = &*host;
-        if *(&raw const crate::ui::retired::State).cast::<i32>() & 8 != 0
+        if *(&raw const crate::startup::globals_retired::State).cast::<i32>() & 8 != 0
             || !crate::compositor::reovim_ui_comp_should_draw((*h.messages).compositor)
         {
             return false;
         }
-        let w = &*(&raw const crate::ui::retired::reovim_window_host)
+        let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
             .cast::<crate::value::window::WindowHost>();
         let window = *w.current_win;
         let row = load::<i32>(window, w.win_row)
@@ -426,7 +418,7 @@ pub unsafe extern "C" fn reovim_ui_cursor_is_behind_floatwin(host: *const UiHost
                 .cast();
         grid != field::<c_void>(window, WIN_ALLOCATED_GRID_OFFSET)
             && grid
-                != (&raw const crate::ui::retired::default_grid)
+                != (&raw const crate::startup::globals_retired::default_grid)
                     .cast::<core::ffi::c_void>()
                     .cast_mut()
     }
@@ -445,7 +437,8 @@ pub unsafe extern "C" fn reovim_ui_attach_impl(
         }
         if !(*ui).extensions[6]
             && !(*ui).extensions[9]
-            && *(&raw const crate::ui::retired::ui_client_channel_id).cast::<u64>() == 0
+            && *(&raw const crate::startup::globals_retired::ui_client_channel_id).cast::<u64>()
+                == 0
         {
             crate::compositor::reovim_ui_comp_attach(ui, (*h.messages).compositor);
         }
@@ -509,7 +502,7 @@ pub unsafe extern "C" fn reovim_ui_detach_impl(
             index += 1;
         }
         *h.count -= 1;
-        if *h.count != 0 && !*(&raw const crate::ui::retired::exiting).cast::<bool>() {
+        if *h.count != 0 && !*(&raw const crate::startup::globals_retired::exiting).cast::<bool>() {
             reovim_ui_schedule_refresh(h);
         }
         if !(*ui).extensions[6] && !(*ui).extensions[9] {
@@ -546,7 +539,7 @@ unsafe fn invoke_event(
         )
     }
 }
-unsafe fn update_callback_extensions(h: &UiHost) {
+unsafe fn update_callback_extensions() {
     unsafe {
         // Match the native dense-map iteration; callbacks can replace its storage.
         let extensions = (&raw const crate::ui::retired::ui_cb_ext)
@@ -555,8 +548,10 @@ unsafe fn update_callback_extensions(h: &UiHost) {
         extensions.write_bytes(0, EXT_COUNT);
         for ext in 0..GLOBAL_COUNT {
             let mut i = 0;
-            while i < *h.callback_count as usize {
-                let callback = *(*h.callback_values).add(i);
+            while i < crate::ui::retired::ui_event_cbs.set.hash.keys as usize {
+                let callback = *(*((&raw mut crate::ui::retired::ui_event_cbs.values)
+                    .cast::<*mut *mut EventCallback>()))
+                .add(i);
                 if (*callback).extensions[ext] {
                     *extensions.add(ext) = true;
                     break;
@@ -586,7 +581,7 @@ unsafe fn remove_callback(h: &UiHost, namespace: u32, check_error: bool) {
         }
         retired::reovim_ui_callback_delete(namespace);
         free_callback(h, callback);
-        update_callback_extensions(h);
+        update_callback_extensions();
         refresh(h);
         if check_error {
             excessive_errors(namespace, h);
@@ -595,9 +590,9 @@ unsafe fn remove_callback(h: &UiHost, namespace: u32, check_error: bool) {
 }
 /// # Safety
 /// Host references the native callback map and capability storage.
-pub unsafe extern "C" fn reovim_ui_cb_update_ext(host: *const UiHost) {
+pub unsafe extern "C" fn reovim_ui_cb_update_ext(_host: *const UiHost) {
     unsafe {
-        update_callback_extensions(&*host);
+        update_callback_extensions();
     }
 }
 /// # Safety
@@ -630,7 +625,7 @@ pub unsafe extern "C" fn reovim_ui_add_cb(
             free_callback(h, *slot);
         }
         *slot = callback;
-        update_callback_extensions(h);
+        update_callback_extensions();
         refresh(h);
     }
 }
@@ -676,23 +671,29 @@ pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray, hos
             ]
             .contains(&category);
         }
-        let expression_lock = *(&raw mut crate::ui::retired::expr_map_lock).cast::<i32>();
-        let text_lock = *(&raw mut crate::ui::retired::textlock).cast::<i32>();
-        *(&raw mut crate::ui::retired::expr_map_lock).cast::<i32>() = 0;
-        *(&raw mut crate::ui::retired::textlock).cast::<i32>() = 0;
+        let expression_lock =
+            *(&raw mut crate::startup::globals_retired::expr_map_lock).cast::<i32>();
+        let text_lock = *(&raw mut crate::startup::globals_retired::textlock).cast::<i32>();
+        *(&raw mut crate::startup::globals_retired::expr_map_lock).cast::<i32>() = 0;
+        *(&raw mut crate::startup::globals_retired::textlock).cast::<i32>() = 0;
         let mut handled = false;
         let mut i = 0;
-        while i < *h.callback_count as usize {
+        while i < crate::ui::retired::ui_event_cbs.set.hash.keys as usize {
             // Reload dense-map keys and values after each potentially reentrant Lua call.
-            let namespace = *(*h.callback_keys).add(i);
-            *(&raw mut crate::ui::retired::ui_event_ns_id).cast::<u32>() = namespace;
-            let reference = (**(*h.callback_values).add(i)).reference;
+            let namespace = *(*((&raw mut crate::ui::retired::ui_event_cbs.set.keys)
+                .cast::<*mut u32>()))
+            .add(i);
+            *(&raw mut crate::startup::globals_retired::ui_event_ns_id).cast::<u32>() = namespace;
+            let reference = (**(*((&raw mut crate::ui::retired::ui_event_cbs.values)
+                .cast::<*mut *mut EventCallback>()))
+            .add(i))
+            .reference;
             let mut error = ApiError {
                 kind: -1,
                 message: core::ptr::null_mut(),
             };
             let result = invoke_event(fast, reference, name, args, &mut error, h);
-            *(&raw mut crate::ui::retired::ui_event_ns_id).cast::<u32>() = 0;
+            *(&raw mut crate::startup::globals_retired::ui_event_ns_id).cast::<u32>() = 0;
             handled |= result.kind == 1 && result.data.boolean;
             if error.kind != -1 {
                 reovim_ui_attach_error(namespace, name, error.message, h);
@@ -701,8 +702,8 @@ pub unsafe extern "C" fn reovim_ui_call_event(name: *mut u8, args: ApiArray, hos
             crate::decoration::clear_api_error(&mut error, (*h.messages).allocation);
             i += 1;
         }
-        *(&raw mut crate::ui::retired::expr_map_lock).cast::<i32>() = expression_lock;
-        *(&raw mut crate::ui::retired::textlock).cast::<i32>() = text_lock;
+        *(&raw mut crate::startup::globals_retired::expr_map_lock).cast::<i32>() = expression_lock;
+        *(&raw mut crate::startup::globals_retired::textlock).cast::<i32>() = text_lock;
         if !handled {
             let mut i = 0;
             let mut any = false;
@@ -751,13 +752,12 @@ pub unsafe extern "C" fn reovim_ui_line(
     clear: i32,
     attribute: i32,
     wrap: bool,
-    host: *const UiHost,
+    _host: *const UiHost,
 ) {
     unsafe {
-        let h = &*host;
         debug_assert!(row >= 0 && row < (*grid).rows);
         let flags = i32::from(wrap) | if start == 0 && invalid_row { 2 } else { 0 };
-        may_set_colors(h);
+        may_set_colors();
         let offset = (*(*grid).line_offsets.add(row as usize)).wrapping_add(start as usize);
         retired::reovim_ui_raw_line(
             (*grid).handle,
@@ -770,13 +770,15 @@ pub unsafe extern "C" fn reovim_ui_line(
             (*grid).chars.add(offset),
             (*grid).attributes.add(offset),
         );
-        if *(&raw const crate::ui::retired::p_wd).cast::<i64>() != 0
-            && (*(&raw const crate::ui::retired::rdb_flags).cast::<u32>() & OPT_RDB_FLAG_LINE) != 0
+        if *(&raw const crate::startup::globals_retired::p_wd).cast::<i64>() != 0
+            && (*(&raw const crate::startup::globals_retired::rdb_flags).cast::<u32>()
+                & OPT_RDB_FLAG_LINE)
+                != 0
         {
             retired::reovim_ui_cursor_event((*grid).handle, row, clear.min((*grid).cols - 1));
             retired::ui_call_flush();
             crate::os_time::reovim_os_sleep(
-                (*(&raw const crate::ui::retired::p_wd).cast::<i64>()).unsigned_abs(),
+                (*(&raw const crate::startup::globals_retired::p_wd).cast::<i64>()).unsigned_abs(),
             );
             *(&raw mut crate::ui::retired::pending_cursor_update).cast::<bool>() = true;
         }
@@ -788,16 +790,16 @@ pub unsafe extern "C" fn reovim_ui_flush(host: *const UiHost) {
     unsafe {
         let h = &*host;
         debug_assert_eq!(
-            *(&raw const crate::ui::retired::ui_client_channel_id).cast::<u64>(),
+            *(&raw const crate::startup::globals_retired::ui_client_channel_id).cast::<u64>(),
             0
         );
         if *h.count == 0 {
             return;
         }
-        let w = &*(&raw const crate::ui::retired::reovim_window_host)
+        let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
             .cast::<crate::value::window::WindowHost>();
         let win = *w.current_win;
-        if (*(&raw const crate::ui::retired::State).cast::<i32>() & 8) == 0
+        if (*(&raw const crate::startup::globals_retired::State).cast::<i32>() & 8) == 0
             && load::<bool>(win, w.win_floating)
             && load::<bool>(win, w.win_hide)
         {
@@ -811,11 +813,11 @@ pub unsafe extern "C" fn reovim_ui_flush(host: *const UiHost) {
         }
         crate::value::window::reovim_win_ui_flush(
             false,
-            (&raw const crate::ui::retired::reovim_window_host)
+            (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
                 .cast::<crate::value::window::WindowHost>(),
         );
-        if *(&raw mut crate::ui::retired::textlock).cast::<i32>() == 0
-            && *(&raw mut crate::ui::retired::expr_map_lock).cast::<i32>() == 0
+        if *(&raw mut crate::startup::globals_retired::textlock).cast::<i32>() == 0
+            && *(&raw mut crate::startup::globals_retired::expr_map_lock).cast::<i32>() == 0
         {
             crate::completion::reovim_cmdline_ui_flush((*h.messages).options);
             crate::message::reovim_msg_ext_ui_flush(h.messages);
@@ -830,7 +832,7 @@ pub unsafe extern "C" fn reovim_ui_flush(host: *const UiHost) {
             *(&raw mut crate::ui::retired::pending_cursor_update).cast::<bool>() = false;
             crate::value::window::reovim_win_ui_flush(
                 false,
-                (&raw const crate::ui::retired::reovim_window_host)
+                (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
                     .cast::<crate::value::window::WindowHost>(),
             );
         }
@@ -842,7 +844,7 @@ pub unsafe extern "C" fn reovim_ui_flush(host: *const UiHost) {
             };
             let style = h.mode_styles(&mut arena);
             retired::ui_call_mode_info_set(
-                **(&raw const crate::ui::retired::p_guicursor).cast::<*mut u8>() != 0,
+                **(&raw const crate::startup::globals_retired::p_guicursor).cast::<*mut u8>() != 0,
                 style,
             );
             let memory = crate::allocation::reovim_arena_finish(
@@ -855,7 +857,7 @@ pub unsafe extern "C" fn reovim_ui_flush(host: *const UiHost) {
         let obscured = reovim_ui_cursor_is_behind_floatwin(host);
         if (obscured != *(&raw mut crate::ui::retired::reovim_flush_cursor_obscured).cast::<bool>()
             || *(&raw mut crate::ui::retired::pending_mode_update).cast::<bool>())
-            && *(&raw const crate::ui::retired::starting).cast::<i32>() == 0
+            && *(&raw const crate::startup::globals_retired::starting).cast::<i32>() == 0
         {
             let index = if obscured {
                 3
@@ -881,11 +883,13 @@ pub unsafe extern "C" fn reovim_ui_flush(host: *const UiHost) {
                 i32::from(*(&raw mut crate::ui::retired::has_mouse).cast::<bool>());
         }
         retired::ui_call_flush();
-        if *(&raw const crate::ui::retired::p_wd).cast::<i64>() != 0
-            && (*(&raw const crate::ui::retired::rdb_flags).cast::<u32>() & OPT_RDB_FLAG_FLUSH) != 0
+        if *(&raw const crate::startup::globals_retired::p_wd).cast::<i64>() != 0
+            && (*(&raw const crate::startup::globals_retired::rdb_flags).cast::<u32>()
+                & OPT_RDB_FLAG_FLUSH)
+                != 0
         {
             crate::os_time::reovim_os_sleep(
-                (*(&raw const crate::ui::retired::p_wd).cast::<i64>()).unsigned_abs(),
+                (*(&raw const crate::startup::globals_retired::p_wd).cast::<i64>()).unsigned_abs(),
             );
         }
     }
@@ -969,7 +973,7 @@ pub unsafe extern "C" fn reovim_ui_array(arena: *mut Arena, host: *const UiHost)
                 boolean((*ui).stdout_tty),
             );
             for j in 0..EXT_COUNT {
-                let key = *(&raw const crate::ui::retired::ui_ext_names)
+                let key = *(&raw const crate::startup::globals_retired::ui_ext_names)
                     .cast::<*const u8>()
                     .add(j);
                 if *key != b'_' || (*ui).extensions[j] {
@@ -997,13 +1001,14 @@ pub unsafe extern "C" fn reovim_ui_array(arena: *mut Arena, host: *const UiHost)
 pub unsafe extern "C" fn reovim_vim_beep(value: u32, host: *const UiHost) {
     unsafe {
         let h = &*host;
-        *(&raw mut crate::ui::retired::called_vim_beep).cast::<bool>() = true;
-        if *(&raw const crate::ui::retired::emsg_silent).cast::<i32>() != 0
-            || *(&raw const crate::ui::retired::in_assert_fails).cast::<bool>()
+        *(&raw mut crate::startup::globals_retired::called_vim_beep).cast::<bool>() = true;
+        if *(&raw const crate::startup::globals_retired::emsg_silent).cast::<i32>() != 0
+            || *(&raw const crate::startup::globals_retired::in_assert_fails).cast::<bool>()
         {
             return;
         }
-        if (*(&raw const crate::ui::retired::bo_flags).cast::<u32>() & (value | OPT_BO_FLAG_ALL))
+        if (*(&raw const crate::startup::globals_retired::bo_flags).cast::<u32>()
+            & (value | OPT_BO_FLAG_ALL))
             == 0
         {
             if *(&raw mut crate::ui::retired::reovim_beep_start).cast::<u64>() == 0
@@ -1018,7 +1023,7 @@ pub unsafe extern "C" fn reovim_vim_beep(value: u32, host: *const UiHost) {
             *(&raw mut crate::ui::retired::reovim_beep_count).cast::<i32>() =
                 (*(&raw mut crate::ui::retired::reovim_beep_count).cast::<i32>()).wrapping_add(1);
             if *(&raw mut crate::ui::retired::reovim_beep_count).cast::<i32>() <= 3 {
-                if *(&raw const crate::ui::retired::p_vb).cast::<i32>() != 0 {
+                if *(&raw const crate::startup::globals_retired::p_vb).cast::<i32>() != 0 {
                     retired::ui_call_visual_bell();
                 } else {
                     retired::ui_call_bell();
@@ -1026,7 +1031,7 @@ pub unsafe extern "C" fn reovim_vim_beep(value: u32, host: *const UiHost) {
             }
         }
         if core::ffi::CStr::from_ptr(
-            (*(&raw const crate::ui::retired::p_debug).cast::<*mut u8>()).cast(),
+            (*(&raw const crate::startup::globals_retired::p_debug).cast::<*mut u8>()).cast(),
         )
         .to_bytes()
         .contains(&b'e')
@@ -1056,7 +1061,7 @@ pub unsafe extern "C" fn reovim_ui_grid_resize(
             crate::screen::reovim_screen_resize(width, height, (*h.messages).screen);
             return;
         }
-        let w = &*(&raw const crate::ui::retired::reovim_window_host)
+        let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
             .cast::<crate::value::window::WindowHost>();
         let mut win = *w.first_win;
         while !win.is_null() {
@@ -1086,26 +1091,34 @@ pub unsafe extern "C" fn reovim_ui_grid_resize(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-pub unsafe extern "C" fn reovim_ui_log(name: *const u8, host: *const UiHost) {
+pub unsafe extern "C" fn reovim_ui_log(name: *const u8, _host: *const UiHost) {
     unsafe {
-        let h = &*host;
-        // Native release builds omit ui_log and leave both debug state fields
+        // Native release builds omit ui_log and leave both debug state pointers
         // null. Direct Rust event dispatch must preserve that disabled state.
-        if h.log_seen.is_null() || h.last_log_event.is_null() {
-            return;
-        }
-        if !h.entered_cleanup.is_null() && *h.entered_cleanup {
-            return;
-        }
-        if *h.last_log_event == name {
-            *h.log_seen += 1;
+        let seen: *mut usize = if cfg!(debug_assertions) {
+            &raw mut retired::uilog_seen
         } else {
-            if *h.log_seen > 0 {
-                retired::reovim_ui_log_repeated(*h.last_log_event, *h.log_seen);
+            core::ptr::null_mut()
+        };
+        let last: *mut *const u8 = if cfg!(debug_assertions) {
+            &raw mut retired::uilog_last_event
+        } else {
+            core::ptr::null_mut()
+        };
+        if seen.is_null() || last.is_null() {
+            return;
+        }
+        // `entered_cleanup` (`&entered_free_all_mem`, EXITFREE only) was NULL in the retired
+        // table, so its early return never fired and is gone with the field.
+        if *last == name {
+            *seen += 1;
+        } else {
+            if *seen > 0 {
+                retired::reovim_ui_log_repeated(*last, *seen);
             }
             retired::reovim_ui_log_single(name);
-            *h.log_seen = 0;
-            *h.last_log_event = name;
+            *seen = 0;
+            *last = name;
         }
     }
 }
@@ -1116,8 +1129,10 @@ pub unsafe extern "C" fn reovim_ui_free_all_mem(host: *const UiHost) {
     unsafe {
         let h = &*host;
         let mut index = 0;
-        while index < *h.callback_count as usize {
-            let callback = *(*h.callback_values).add(index);
+        while index < crate::ui::retired::ui_event_cbs.set.hash.keys as usize {
+            let callback = *(*((&raw mut crate::ui::retired::ui_event_cbs.values)
+                .cast::<*mut *mut EventCallback>()))
+            .add(index);
             free_callback(h, callback);
             index += 1;
         }
@@ -1134,19 +1149,12 @@ pub unsafe extern "C" fn reovim_render_layout_uihost(out: *mut usize, capacity: 
         core::mem::size_of::<UiHost>(),
         core::mem::align_of::<UiHost>(),
         core::mem::offset_of!(UiHost, shape),
-        core::mem::offset_of!(UiHost, log_seen),
-        core::mem::offset_of!(UiHost, last_log_event),
-        core::mem::offset_of!(UiHost, entered_cleanup),
         core::mem::offset_of!(UiHost, clients),
         core::mem::offset_of!(UiHost, count),
         core::mem::offset_of!(UiHost, extensions),
         core::mem::offset_of!(UiHost, options),
-        core::mem::offset_of!(UiHost, callback_count),
-        core::mem::offset_of!(UiHost, callback_keys),
-        core::mem::offset_of!(UiHost, callback_values),
         core::mem::offset_of!(UiHost, lua_runtime),
         core::mem::offset_of!(UiHost, messages),
-        core::mem::offset_of!(UiHost, colors),
     ];
     if capacity >= values.len() {
         unsafe {
@@ -1156,25 +1164,75 @@ pub unsafe extern "C" fn reovim_render_layout_uihost(out: *mut usize, capacity: 
     values.len()
 }
 
-unsafe fn may_set_colors(h: &UiHost) {
+unsafe fn may_set_colors() {
     unsafe {
         if *(&raw mut crate::ui::retired::pending_default_colors).cast::<bool>() {
             *(&raw mut crate::ui::retired::pending_default_colors).cast::<bool>() = false;
             retired::ui_call_default_colors_set(
-                i64::from(*h.colors[0]),
-                i64::from(*h.colors[1]),
-                i64::from(*h.colors[2]),
-                i64::from(*h.colors[3]),
-                i64::from(*h.colors[4]),
+                i64::from(
+                    *([
+                        (&raw const crate::startup::globals_retired::normal_fg).cast::<i32>(),
+                        (&raw const crate::startup::globals_retired::normal_bg).cast::<i32>(),
+                        (&raw const crate::startup::globals_retired::normal_sp).cast::<i32>(),
+                        (&raw const crate::startup::globals_retired::cterm_normal_fg_color)
+                            .cast::<i32>(),
+                        (&raw const crate::startup::globals_retired::cterm_normal_bg_color)
+                            .cast::<i32>(),
+                    ])[0],
+                ),
+                i64::from(
+                    *([
+                        (&raw const crate::startup::globals_retired::normal_fg).cast::<i32>(),
+                        (&raw const crate::startup::globals_retired::normal_bg).cast::<i32>(),
+                        (&raw const crate::startup::globals_retired::normal_sp).cast::<i32>(),
+                        (&raw const crate::startup::globals_retired::cterm_normal_fg_color)
+                            .cast::<i32>(),
+                        (&raw const crate::startup::globals_retired::cterm_normal_bg_color)
+                            .cast::<i32>(),
+                    ])[1],
+                ),
+                i64::from(
+                    *([
+                        (&raw const crate::startup::globals_retired::normal_fg).cast::<i32>(),
+                        (&raw const crate::startup::globals_retired::normal_bg).cast::<i32>(),
+                        (&raw const crate::startup::globals_retired::normal_sp).cast::<i32>(),
+                        (&raw const crate::startup::globals_retired::cterm_normal_fg_color)
+                            .cast::<i32>(),
+                        (&raw const crate::startup::globals_retired::cterm_normal_bg_color)
+                            .cast::<i32>(),
+                    ])[2],
+                ),
+                i64::from(
+                    *([
+                        (&raw const crate::startup::globals_retired::normal_fg).cast::<i32>(),
+                        (&raw const crate::startup::globals_retired::normal_bg).cast::<i32>(),
+                        (&raw const crate::startup::globals_retired::normal_sp).cast::<i32>(),
+                        (&raw const crate::startup::globals_retired::cterm_normal_fg_color)
+                            .cast::<i32>(),
+                        (&raw const crate::startup::globals_retired::cterm_normal_bg_color)
+                            .cast::<i32>(),
+                    ])[3],
+                ),
+                i64::from(
+                    *([
+                        (&raw const crate::startup::globals_retired::normal_fg).cast::<i32>(),
+                        (&raw const crate::startup::globals_retired::normal_bg).cast::<i32>(),
+                        (&raw const crate::startup::globals_retired::normal_sp).cast::<i32>(),
+                        (&raw const crate::startup::globals_retired::cterm_normal_fg_color)
+                            .cast::<i32>(),
+                        (&raw const crate::startup::globals_retired::cterm_normal_bg_color)
+                            .cast::<i32>(),
+                    ])[4],
+                ),
             );
         }
     }
 }
-unsafe fn default_colors(h: &UiHost) {
+unsafe fn default_colors() {
     unsafe {
         *(&raw mut crate::ui::retired::pending_default_colors).cast::<bool>() = true;
-        if *(&raw const crate::ui::retired::starting).cast::<i32>() == 0 {
-            may_set_colors(h);
+        if *(&raw const crate::startup::globals_retired::starting).cast::<i32>() == 0 {
+            may_set_colors();
         }
     }
 }
@@ -1209,10 +1267,10 @@ core_export!(reovim_ui_cursor_goto,(row:i32,col:i32)->(),h,{reovim_ui_grid_curso
 core_export!(reovim_ui_cursor_shape,()->(),h,{reovim_ui_cursor_shape_no_check_conceal(h);crate::screen::reovim_conceal_check_cursor_line((*h.messages).screen);});
 core_export!(reovim_ui_busy_start,()->(),_h,{let before=*(&raw mut crate::ui::retired::busy).cast::<i32>();*(&raw mut crate::ui::retired::busy).cast::<i32>()+=1;if before==0 {retired::ui_call_busy_start();}});
 core_export!(reovim_ui_busy_stop,()->(),_h,{*(&raw mut crate::ui::retired::busy).cast::<i32>()-=1;if *(&raw mut crate::ui::retired::busy).cast::<i32>()==0 {retired::ui_call_busy_stop();}});
-core_export!(reovim_ui_default_colors_set,()->(),h,{default_colors(h)});
-core_export!(reovim_ui_may_set_default_colors,()->(),h,{may_set_colors(h)});
+core_export!(reovim_ui_default_colors_set,()->(),_h,{default_colors()});
+core_export!(reovim_ui_may_set_default_colors,()->(),_h,{may_set_colors()});
 core_export!(reovim_ui_mode_info_set,()->(),_h,{*(&raw mut crate::ui::retired::pending_mode_info_update).cast::<bool>()=true;});
-core_export!(reovim_ui_init,()->(),h,{let message=&*h.messages;(*((&raw const crate::ui::retired::default_grid).cast::<core::ffi::c_void>().cast_mut().cast::<crate::compositor::Grid>())).handle=1;(*message.view).target=(&raw const crate::ui::retired::default_grid).cast::<core::ffi::c_void>().cast_mut().cast();crate::compositor::reovim_ui_comp_init(message.compositor);});
+core_export!(reovim_ui_init,()->(),h,{let message=&*h.messages;(*((&raw const crate::startup::globals_retired::default_grid).cast::<core::ffi::c_void>().cast_mut().cast::<crate::compositor::Grid>())).handle=1;(*message.view).target=(&raw const crate::startup::globals_retired::default_grid).cast::<core::ffi::c_void>().cast_mut().cast();crate::compositor::reovim_ui_comp_init(message.compositor);});
 core_export!(reovim_ui_refresh_event,(args:*mut *mut c_void)->(),h,{let _=args;reovim_ui_refresh(h);});
 core_export!(reovim_ui_schedule_refresh,()->(),h,{retired::reovim_ui_enqueue_refresh(reovim_ui_refresh_callback,(h as *const UiHost).cast_mut().cast());});
 core_export!(reovim_ui_attach_error,(namespace:u32,name:*const u8,text:*const u8)->(),h,{let ns=crate::api::incoming::reovim_api_indirect_reovim_ui_namespace_name(namespace);retired::reovim_ui_callback_log(name,ns,text);let mut args=[crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:name.cast_mut()}},crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:ns.cast_mut()}},crate::value::Value{kind:2,lock:0,data:crate::value::Payload{string:text.cast_mut()}},crate::value::Value{kind:0,lock:0,data:crate::value::Payload{number:0}}];crate::message::schedule_typed(c"Error in \"%s\" UI event handler (ns=%s):\n%s".as_ptr().cast(),args.as_mut_ptr(),true,&*h.messages);});

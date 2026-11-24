@@ -2,45 +2,35 @@
 use super::cursor;
 use crate::input::{buffer, register};
 use core::ptr;
-#[repr(C)]
-pub struct RegisterInsertHost {
-    pub beep_flags: u32,
-}
-impl RegisterInsertHost {
-    #[inline]
-    pub(crate) unsafe fn end_visual(&self) {
-        unsafe {
-            crate::value::normal_mode::reovim_end_visual_mode(crate::host_tables::normal_mode())
-        }
-    }
+/// `kOptBoFlagRegister`.
+pub(crate) const BEEP_FLAGS: u32 = 32768;
+#[inline]
+pub(crate) unsafe fn end_visual() {
+    unsafe { crate::value::normal_mode::reovim_end_visual_mode(crate::host_tables::normal_mode()) }
 }
 /// # Safety
 /// Insert/register state and callbacks obey Native ownership, undo and reentry ordering.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_ins_reg(host: *const RegisterInsertHost) {
+pub unsafe extern "C" fn reovim_ins_reg(_host: *const core::ffi::c_void) {
     unsafe {
-        let h = &*host;
-        let t = &*(&raw const crate::input::edit::retired::reovim_insert_text_host)
-            .cast::<crate::input::edit::text::InsertTextHost>();
-        let c = &*t.controller;
-        let l = &*c.lifecycle;
-        let a = &*l.arrow;
-        let e = &*a.edit;
+        let e = &crate::input::edit::retired::reovim_edit_host;
         let b = &*e.buffers;
-        let m = &*c.movement;
         let mut redraw = false;
         let mut literal = 0;
         let visual = *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>();
         *(&raw mut crate::input::edit::retired::pc_status).cast::<i32>() = 0;
-        if t.redrawing() && !buffer::reovim_char_avail(b) {
-            super::redraw::reovim_ins_redraw(false, t.redraw);
+        if crate::input::edit::text::redrawing() && !buffer::reovim_char_avail(b) {
+            super::redraw::reovim_ins_redraw(
+                false,
+                (&raw const crate::input::edit::retired::reovim_insert_redraw_host),
+            );
             super::ui::reovim_edit_putchar(
                 34,
                 true,
                 (&raw const crate::input::edit::retired::reovim_insert_ui_host)
                     .cast::<crate::input::edit::ui::InsertUiHost>(),
             );
-            t.show_character(18);
+            crate::input::edit::text::show_character(18);
         }
         *b.no_mapping += 1;
         *b.allow_keys += 1;
@@ -51,7 +41,7 @@ pub unsafe extern "C" fn reovim_ins_reg(host: *const RegisterInsertHost) {
         );
         if matches!(name, 18 | 15 | 16) {
             literal = name;
-            t.show_character(literal);
+            crate::input::edit::text::show_character(literal);
             name = crate::input::reader::language(
                 buffer::reovim_plain_vgetc(b),
                 true,
@@ -69,7 +59,7 @@ pub unsafe extern "C" fn reovim_ins_reg(host: *const RegisterInsertHost) {
                     .cast::<crate::input::register::RegisterHost>(),
             );
             *cursor(e) = saved;
-            t.check_cursor(*b.current_window);
+            crate::input::edit::text::check_cursor(*b.current_window);
         }
         if name == 0
             || !register::reovim_valid_yank_reg(
@@ -79,7 +69,7 @@ pub unsafe extern "C" fn reovim_ins_reg(host: *const RegisterInsertHost) {
                     .cast::<crate::input::register::RegisterHost>(),
             )
         {
-            m.beep(h.beep_flags);
+            crate::input::edit::movement::beep(BEEP_FLAGS);
             redraw = true;
         } else {
             let source = register::reovim_get_yank_register(
@@ -123,7 +113,7 @@ pub unsafe extern "C" fn reovim_ins_reg(host: *const RegisterInsertHost) {
                     .cast::<crate::input::register::RegisterHost>(),
             ) == 0
             {
-                m.beep(h.beep_flags);
+                crate::input::edit::movement::beep(BEEP_FLAGS);
                 redraw = true;
             } else if *(&raw const crate::startup::globals_retired::stop_insert_mode).cast::<bool>()
             {
@@ -141,9 +131,9 @@ pub unsafe extern "C" fn reovim_ins_reg(host: *const RegisterInsertHost) {
                     .cast::<crate::input::edit::ui::InsertUiHost>(),
             );
         }
-        t.clear_show();
+        crate::input::edit::text::clear_show();
         if !visual && *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>() {
-            h.end_visual();
+            end_visual();
         }
     }
 }

@@ -21,50 +21,37 @@ use crate::value::expression::evaluator::parser::ScriptContext;
 use crate::value::expression::evaluator::userfunc::ExCommand;
 use core::mem::size_of;
 
-// C functions and globals the table and the ported helpers name. Other modules declare some
-// of them with other pointee types or the other unwind ABI.
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    pub(super) fn multiqueue_empty(queue: *mut c_void) -> bool;
-    pub(super) fn multiqueue_process_events(queue: *mut c_void);
-    pub(super) fn time_push(rel: *mut u64, start: *mut u64);
-    pub(super) fn special_to_buf(key: i32, modifiers: i32, escape_ks: bool, dst: *mut u8) -> u32;
-    pub(super) fn vim_unescape_ks(text: *mut u8);
-    pub(super) fn nlua_add_api_functions(state: *mut State);
-    pub(super) fn nlua_init_types(state: *mut State);
-    pub(super) fn fix_fname(name: *const u8) -> *mut u8;
-    pub(super) fn u_save(top: i32, bottom: i32) -> i32;
-    pub(super) fn ml_get_buf(buffer: *mut c_void, line: i32) -> *mut u8;
-    pub(super) fn ml_get_buf_len(buffer: *mut c_void, line: i32) -> i32;
-    pub(super) fn ml_replace(line: i32, text: *mut u8, copy: bool) -> i32;
-    pub(super) fn redraw_curbuf_later(kind: i32);
-    pub(super) fn msg_putchar(c: i32);
-
-    fn multiqueue_put_event(queue: *mut c_void, event: Event);
-    fn loop_schedule_deferred(event_loop: *mut c_void, event: Event);
-    fn time_watcher_init(event_loop: *mut c_void, timer: *mut c_void, data: *mut c_void);
-    fn time_watcher_start(timer: *mut c_void, callback: TimeCallback, timeout: u64, repeat: u64);
-    pub(super) fn time_watcher_stop(timer: *mut c_void);
-    fn time_watcher_close(timer: *mut c_void, callback: TimeCallback);
-    fn loop_poll_events(event_loop: *mut c_void, ms: i64) -> bool;
-    fn msg_multihl(
-        id: ApiObject,
-        message: PrintMessage,
-        kind: *const u8,
-        history: bool,
-        err: bool,
-        data: *mut c_void,
-        clear: *mut bool,
-    ) -> ApiObject;
-    fn time_msg(message: *const u8, start: *const u64);
-    fn emsg(text: *const u8) -> bool;
-}
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    // Declared with the plain C ABI, as elsewhere in the crate; the table stores them as the
-    // `C-unwind` pointers its fields name (same machine ABI).
-    pub(super) fn time_pop(start: u64);
-}
+pub(super) use crate::event::multiqueue::{
+    entry_multiqueue_empty as multiqueue_empty,
+    entry_multiqueue_process_events as multiqueue_process_events,
+};
+pub(super) use crate::event::watchers::entry_time_watcher_stop as time_watcher_stop;
+use crate::event::{
+    loop_state::{
+        entry_loop_poll_events as loop_poll_events,
+        entry_loop_schedule_deferred as loop_schedule_deferred,
+    },
+    multiqueue::entry_multiqueue_put_event as multiqueue_put_event,
+    watchers::{
+        entry_time_watcher_close as time_watcher_close,
+        entry_time_watcher_init as time_watcher_init,
+        entry_time_watcher_start as time_watcher_start,
+    },
+};
+pub(super) use crate::keycodes::retired::{
+    entry_special_to_buf as special_to_buf, entry_vim_unescape_ks as vim_unescape_ks,
+};
+pub(super) use crate::lua::converter::{
+    api_wrappers_retired::nlua_add_api_functions,
+    converter_retired::entry_nlua_init_types as nlua_init_types,
+};
+pub(super) use crate::message::{emsg, msg_putchar};
+pub(super) use crate::paths::retired::entry_fix_fname as fix_fname;
+use crate::profile_retired::time_msg;
+pub(super) use crate::profile_retired::{time_pop, time_push};
+pub(super) use crate::screen::retired::redraw_curbuf_later;
+pub(super) use crate::storage::memline::native::{ml_get_buf, ml_get_buf_len, ml_replace};
+pub(super) use crate::storage::undo::retired::entry_u_save as u_save;
 
 pub(super) use crate::command::ex_cmds_retired::retired_check_secure as check_secure;
 pub(super) use crate::completion::ex_getln_retired::{
@@ -108,53 +95,53 @@ pub struct Event {
 }
 
 // Values of the original C expressions (the test checks each one against C).
-const IOSIZE: usize = 1025;
+pub(crate) const IOSIZE: usize = 1025;
 /// `LUA_ERRMEM`, `LUVF_CALLBACK_NOEXIT`.
-const LUA_ERRMEM: i32 = 4;
-const LUVF_CALLBACK_NOEXIT: i32 = 1;
+pub(crate) const LUA_ERRMEM: i32 = 4;
+pub(crate) const LUVF_CALLBACK_NOEXIT: i32 = 1;
 /// `FCERR_NONE`, `FCERR_OTHER`.
-const FCERR_NONE: i32 = 5;
-const FCERR_OTHER: i32 = 6;
+pub(crate) const FCERR_NONE: i32 = 5;
+pub(crate) const FCERR_OTHER: i32 = 6;
 /// `offsetof(Loop, uv / events / fast_events / closing)`.
 const LOOP_UV: usize = 0;
-const LOOP_EVENTS: usize = 1072;
-const LOOP_FAST_EVENTS: usize = 1088;
-const LOOP_CLOSING: usize = 1924;
+pub(super) const LOOP_EVENTS: usize = 1072;
+pub(super) const LOOP_FAST_EVENTS: usize = 1088;
+pub(super) const LOOP_CLOSING: usize = 1924;
 /// `sizeof(TimeWatcher)`, `offsetof(TimeWatcher, events)`.
-const TIME_WATCHER_SIZE: usize = 192;
-const TIME_WATCHER_EVENTS: usize = 176;
-const CMD_equal: i32 = 552;
+pub(crate) const TIME_WATCHER_SIZE: usize = 192;
+pub(crate) const TIME_WATCHER_EVENTS: usize = 176;
+pub(crate) const CMD_equal: i32 = 552;
 /// `offsetof(expand_T, xp_luaref / xp_pattern / xp_line / xp_col)`.
-const XP_LUAREF: usize = 40;
-const XP_PATTERN: usize = 0;
-const XP_LINE: usize = 112;
-const XP_COL: usize = 84;
+pub(crate) const XP_LUAREF: usize = 40;
+pub(crate) const XP_PATTERN: usize = 0;
+pub(crate) const XP_LINE: usize = 112;
+pub(crate) const XP_COL: usize = 84;
 /// `offsetof(EvalFuncDef, fast)`.
-const EVAL_FUNC_FAST: usize = 11;
+pub(crate) const EVAL_FUNC_FAST: usize = 11;
 /// `offsetof(win_T, w_cursor.lnum)`.
 const WIN_CURSOR_LNUM: usize = 136;
 /// `sizeof(lua_Debug)` and `offsetof(lua_Debug, what / source / currentline / linedefined)`.
-const LUA_DEBUG_SIZE: usize = 120;
-const LUA_DEBUG_WHAT: usize = 24;
-const LUA_DEBUG_SOURCE: usize = 32;
-const LUA_DEBUG_LINE: usize = 40;
-const LUA_DEBUG_DEFINED: usize = 48;
+pub(crate) const LUA_DEBUG_SIZE: usize = 120;
+pub(crate) const LUA_DEBUG_WHAT: usize = 24;
+pub(crate) const LUA_DEBUG_SOURCE: usize = 32;
+pub(crate) const LUA_DEBUG_LINE: usize = 40;
+pub(crate) const LUA_DEBUG_DEFINED: usize = 48;
 /// `offsetof(scriptitem_T, sn_lua)`, `offsetof(buf_T, b_ml.ml_line_count)`.
-const SCRIPT_LUA: usize = 16;
-const BUFFER_LINE_COUNT: usize = 8;
-const UPD_NOT_VALID: i32 = 40;
+pub(crate) const SCRIPT_LUA: usize = 16;
+pub(crate) const BUFFER_LINE_COUNT: usize = 8;
+pub(crate) const UPD_NOT_VALID: i32 = 40;
 /// `offsetof(ucmd_T, uc_name / uc_argt / uc_def / uc_preview_luaref / uc_luaref)`.
-const UCMD_OFFSETS: [usize; 5] = [0, 8, 24, 76, 80];
+pub(crate) const UCMD_OFFSETS: [usize; 5] = [0, 8, 24, 76, 80];
 /// `EX_NOSPC`, `EX_NEEDARG`, `EX_EXTRA`.
-const ARGUMENT_FLAGS: [u32; 3] = [16, 128, 4];
+pub(crate) const ARGUMENT_FLAGS: [u32; 3] = [16, 128, 4];
 /// `offsetof(cmdmod_T, cmod_flags / cmod_split / cmod_tab / cmod_verbose)`.
-const CMDMOD_OFFSETS: [usize; 4] = [0, 4, 8, 204];
+pub(crate) const CMDMOD_OFFSETS: [usize; 4] = [0, 4, 8, 204];
 /// `WSP_ABOVE, WSP_BELOW, WSP_TOP, WSP_BOT, WSP_VERT, WSP_HOR`.
-const SPLIT_FLAGS: [i32; 6] = [128, 64, 8, 16, 2, 4];
+pub(crate) const SPLIT_FLAGS: [i32; 6] = [128, 64, 8, 16, 2, 4];
 /// `CMOD_SILENT, CMOD_ERRSILENT, CMOD_UNSILENT, CMOD_SANDBOX, CMOD_NOAUTOCMD, CMOD_BROWSE,
 /// CMOD_CONFIRM, CMOD_HIDE, CMOD_KEEPALT, CMOD_KEEPJUMPS, CMOD_KEEPMARKS, CMOD_KEEPPATTERNS,
 /// CMOD_LOCKMARKS, CMOD_NOSWAPFILE`.
-const MODIFIER_FLAGS: [i32; 14] = [
+pub(crate) const MODIFIER_FLAGS: [i32; 14] = [
     2, 4, 8, 1, 16, 64, 128, 32, 256, 1024, 512, 4096, 2048, 8192,
 ];
 /// `kUICmdline`.
@@ -162,7 +149,6 @@ const UI_CMDLINE: i32 = 0;
 /// `LUA_REFNIL`.
 const LUA_REFNIL: i32 = -1;
 
-const _: () = assert!(size_of::<RuntimeHost>() == 400);
 const _: () = assert!(size_of::<RefState>() == 12);
 const _: () = assert!(size_of::<Event>() == 88);
 const _: () = assert!(size_of::<PrintMessage>() == 24);
@@ -171,7 +157,7 @@ const _: () = assert!(size_of::<GArray>() == 24);
 
 /// `e_outofmem` and `e_fast_api_disabled` (errors.h): Rust copies of the message text.
 const E_OUTOFMEM: &core::ffi::CStr = c"E41: Out of memory!";
-const E_FAST_API_DISABLED: &core::ffi::CStr =
+pub(super) const E_FAST_API_DISABLED: &core::ffi::CStr =
     c"E5560: %s must not be called in a fast event context";
 
 const fn s(text: &core::ffi::CStr) -> *const u8 {
@@ -180,7 +166,7 @@ const fn s(text: &core::ffi::CStr) -> *const u8 {
 fn host() -> *const RuntimeHost {
     &raw const reovim_lua_runtime_host
 }
-fn main_loop_at(offset: usize) -> *mut c_void {
+pub(super) fn main_loop_at(offset: usize) -> *mut c_void {
     (&raw mut globals::main_loop)
         .cast::<u8>()
         .wrapping_add(offset)
@@ -213,6 +199,10 @@ struct Modules<const N: usize>([Module; N]);
 // SAFETY: the table and the blobs it points to are never written.
 unsafe impl<const N: usize> Sync for Modules<N> {}
 include!(concat!(env!("OUT_DIR"), "/lua_modules.rs"));
+/// The builtin module table the kernels index.
+pub(super) fn builtin_modules() -> &'static [Module] {
+    &BUILTIN_MODULES.0
+}
 
 // Exported entry points (executor.c's non-static functions).
 
@@ -616,12 +606,16 @@ unsafe fn queue(
     let mut argv = [ptr::null_mut(); 10];
     argv[0] = a;
     argv[1] = b;
-    let event = Event { handler, argv };
+    // SAFETY: same `repr(C)` layout; the queue calls the `C-unwind` handler through the `C` ABI
+    // pointer type it stores, as it did when this file declared the C prototypes.
+    let event = unsafe {
+        core::mem::transmute::<Event, crate::event::multiqueue::Event>(Event { handler, argv })
+    };
     unsafe {
         if deferred {
             loop_schedule_deferred(main_loop_at(0), event);
         } else {
-            multiqueue_put_event(*main_loop_at(LOOP_EVENTS).cast::<*mut c_void>(), event);
+            multiqueue_put_event(*main_loop_at(LOOP_EVENTS).cast(), event);
         }
     }
 }
@@ -672,10 +666,27 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_timer_init(timer: *mut c_void)
     unsafe { time_watcher_init(main_loop_at(0), timer, ptr::null_mut()) }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_timer_start(timer: *mut c_void, interval: u64) {
-    unsafe { time_watcher_start(timer, dummy_timer_due_cb, interval, interval) }
+    unsafe {
+        time_watcher_start(
+            timer,
+            core::mem::transmute::<TimeCallback, crate::event::watchers::TimeCallback>(
+                dummy_timer_due_cb,
+            ),
+            interval,
+            interval,
+        )
+    }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_timer_close_service(timer: *mut c_void) {
-    unsafe { time_watcher_close(timer, dummy_timer_close_cb) }
+    unsafe {
+        time_watcher_close(
+            timer,
+            Some(core::mem::transmute::<
+                TimeCallback,
+                crate::event::watchers::TimeCallback,
+            >(dummy_timer_close_cb)),
+        )
+    }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_poll_events(timeout: i64) -> bool {
     unsafe { loop_poll_events(main_loop_at(0), timeout) }
@@ -687,14 +698,15 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_display_print(
     unsafe {
         // `NIL` message id: `(Object){ .type = kObjectTypeNil }`.
         let nil: ApiObject = core::mem::zeroed();
-        msg_multihl(
+        crate::message::reovim_msg_multihl(
             nil,
-            ptr::read(message),
+            ptr::read(message.cast()),
             s(c"lua_print"),
             true,
             false,
             ptr::null_mut(),
             clear,
+            crate::ui::retired::message_core_host(),
         );
     }
 }
@@ -960,55 +972,6 @@ pub static reovim_lua_native_constants: [usize; 6] = [
 ];
 
 // SAFETY: the table is never written; its pointers name statics and code.
-unsafe impl Sync for RuntimeHost {}
 
 #[unsafe(no_mangle)]
-pub static reovim_lua_runtime_host: RuntimeHost = RuntimeHost {
-    ref_size: size_of::<RefState>(),
-    io_size: IOSIZE,
-    memory_error: LUA_ERRMEM,
-    callback_noexit: LUVF_CALLBACK_NOEXIT,
-    closing: (&raw const globals::main_loop)
-        .cast::<u8>()
-        .wrapping_add(LOOP_CLOSING)
-        .cast(),
-    callable_ok: FCERR_NONE,
-    callable_error: FCERR_OTHER,
-    modules: (&raw const BUILTIN_MODULES).cast(),
-    module_count: BUILTIN_MODULES.0.len(),
-    fast_error: s(E_FAST_API_DISABLED),
-    timer_size: TIME_WATCHER_SIZE,
-    timer_events_offset: TIME_WATCHER_EVENTS,
-    events: (&raw const globals::main_loop)
-        .cast::<u8>()
-        .wrapping_add(LOOP_EVENTS)
-        .cast(),
-    fast_events: (&raw const globals::main_loop)
-        .cast::<u8>()
-        .wrapping_add(LOOP_FAST_EVENTS)
-        .cast(),
-    equal_command: CMD_equal,
-    expansion_ref: XP_LUAREF,
-    expansion_pattern: XP_PATTERN,
-    expansion_line: XP_LINE,
-    expansion_column: XP_COL,
-    fast_function_offset: EVAL_FUNC_FAST,
-    windows: cfg!(windows),
-    // `NLUA_TRACK_REFS` (AddressSanitizer builds only) is unset.
-    track_refs: ptr::null_mut(),
-    // `EXITFREE` is unset.
-    exit_free: false,
-    debug_size: LUA_DEBUG_SIZE,
-    debug_what: LUA_DEBUG_WHAT,
-    debug_source: LUA_DEBUG_SOURCE,
-    debug_line: LUA_DEBUG_LINE,
-    script_lua_flag: SCRIPT_LUA,
-    debug_defined: LUA_DEBUG_DEFINED,
-    buffer_line_count: BUFFER_LINE_COUNT,
-    redraw_code: UPD_NOT_VALID,
-    user_command_offsets: UCMD_OFFSETS,
-    argument_flags: ARGUMENT_FLAGS,
-    modifier_offsets: CMDMOD_OFFSETS,
-    split_flags: SPLIT_FLAGS,
-    modifier_flags: MODIFIER_FLAGS,
-};
+pub static reovim_lua_runtime_host: RuntimeHost = 0;

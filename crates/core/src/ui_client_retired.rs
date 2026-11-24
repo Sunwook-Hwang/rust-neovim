@@ -17,13 +17,9 @@ use crate::ffi::libc_ext::close;
 #[cfg(not(windows))]
 use crate::ffi::libc_ext::dup;
 use crate::{
-    allocation::{AllocationHost, Arena},
-    decoration::{ApiArray, ApiDict, ApiError, ApiObject, ApiString},
-    highlight::{
-        HlAttrs,
-        core::{Host as HighlightHost, dictionary::KeyHighlight},
-    },
-    profile::StartupHost,
+    allocation::Arena,
+    decoration::{ApiArray, ApiDict, ApiError, ApiObject},
+    highlight::core::dictionary::KeyHighlight,
 };
 use core::{ffi::c_void, ptr};
 
@@ -43,118 +39,43 @@ const CALLBACK_READER_FWD_ERR_OFFSET: usize = 50;
 const LOGLVL_ERR: i32 = 4;
 const HIGHLIGHT_URL_KEY_MASK: u64 = 0x20;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct CallbackReaderRaw([u8; 64]);
+// The `CallbackReader` layout the retired C initializer wrote by byte offset.
+const _: () = assert!(
+    core::mem::offset_of!(CallbackReader, forward_error) == CALLBACK_READER_FWD_ERR_OFFSET
+        && size_of::<CallbackReader>() == 64
+        && size_of::<Callback>() == 16
+);
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct CallbackRaw([u8; 16]);
+pub(crate) use crate::foundations::memory_retired::reovim_allocation_host;
+pub(crate) use crate::highlight::core::retired::reovim_highlight_core_host;
+pub(crate) use crate::profile_retired::reovim_startup_host;
+use crate::startup::globals_retired::main_loop;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Event {
-    handler: unsafe extern "C" fn(*mut *mut c_void),
-    argv: [*mut c_void; 10],
-}
-
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    pub(crate) static reovim_allocation_host: AllocationHost;
-    pub(crate) static reovim_highlight_core_host: HighlightHost;
-    pub(crate) static reovim_startup_host: StartupHost;
-
-    pub(crate) static mut ui_client_channel_id: u64;
-    pub(crate) static mut ui_client_attached: bool;
-    pub(crate) static mut ui_client_forward_stdin: bool;
-    pub(crate) static t_colors: i32;
-    pub(crate) static stdin_isatty: bool;
-    pub(crate) static stdout_isatty: bool;
-    pub(crate) static stderr_isatty: bool;
-    pub(crate) static mut grid_line_buf_size: usize;
-    pub(crate) static mut grid_line_buf_char: *mut u32;
-    pub(crate) static mut grid_line_buf_attr: *mut i32;
-    static mut ui_client_exit_status: i32;
-    static mut ui_client_error_exit: i32;
-    static mut main_loop: c_void;
-
-    fn channel_job_start(
-        argv: *mut *mut u8,
-        exepath: *const u8,
-        on_stdout: CallbackReaderRaw,
-        on_stderr: CallbackReaderRaw,
-        on_exit: CallbackRaw,
-        pty: bool,
-        rpc: bool,
-        overlapped: bool,
-        detach: bool,
-        stdin_mode: i32,
-        cwd: *const u8,
-        pty_width: u16,
-        pty_height: u16,
-        env: *mut c_void,
-        status_out: *mut i64,
-    ) -> *mut c_void;
-    #[cfg(windows)]
-    fn os_open_conin_fd();
-    fn multiqueue_put_event(self_: *mut c_void, event: Event);
-    fn multiqueue_empty(self_: *mut c_void) -> bool;
-    fn multiqueue_process_events(self_: *mut c_void);
-    fn loop_poll_events(loop_: *mut c_void, ms: i64) -> bool;
-    pub(super) fn os_exit(r: i32) -> !;
-    fn KeyDict_highlight_get_field(str_: *const u8, len: usize) -> *mut c_void;
-    fn api_dict_to_keydict(
-        retval: *mut c_void,
-        hashy: unsafe extern "C" fn(*const u8, usize) -> *mut c_void,
-        dict: ApiDict,
-        err: *mut ApiError,
-    ) -> bool;
-
-    fn tui_mode_info_set(tui: *mut c_void, guicursor_enabled: bool, args: ApiArray);
-    fn tui_update_menu(tui: *mut c_void);
-    fn tui_busy_start(tui: *mut c_void);
-    fn tui_busy_stop(tui: *mut c_void);
-    fn tui_mouse_on(tui: *mut c_void);
-    fn tui_mouse_off(tui: *mut c_void);
-    fn tui_mode_change(tui: *mut c_void, mode: ApiString, mode_idx: i64);
-    fn tui_bell(tui: *mut c_void);
-    fn tui_visual_bell(tui: *mut c_void);
-    fn tui_flush(tui: *mut c_void);
-    fn tui_suspend(tui: *mut c_void);
-    fn tui_set_title(tui: *mut c_void, title: ApiString);
-    fn tui_set_icon(tui: *mut c_void, icon: ApiString);
-    fn tui_screenshot(tui: *mut c_void, path: ApiString);
-    fn tui_option_set(tui: *mut c_void, name: ApiString, value: ApiObject);
-    fn tui_chdir(tui: *mut c_void, path: ApiString);
-    fn tui_ui_send(tui: *mut c_void, content: ApiString);
-    fn tui_default_colors_set(
-        tui: *mut c_void,
-        rgb_fg: i64,
-        rgb_bg: i64,
-        rgb_sp: i64,
-        cterm_fg: i64,
-        cterm_bg: i64,
-    );
-    fn tui_hl_attr_define(
-        tui: *mut c_void,
-        id: i64,
-        attrs: HlAttrs,
-        cterm_attrs: HlAttrs,
-        info: ApiArray,
-    );
-    fn tui_grid_clear(tui: *mut c_void, g: i64);
-    fn tui_grid_cursor_goto(tui: *mut c_void, grid: i64, row: i64, col: i64);
-    fn tui_grid_scroll(
-        tui: *mut c_void,
-        g: i64,
-        startrow: i64,
-        endrow: i64,
-        startcol: i64,
-        endcol: i64,
-        rows: i64,
-        cols: i64,
-    );
-}
+use crate::api::dispatch_retired::KeyDict_highlight_get_field;
+use crate::api::helpers::entry_api_dict_to_keydict as api_dict_to_keydict;
+use crate::event::channel::retired::channel_job_start;
+use crate::event::loop_state::entry_loop_poll_events as loop_poll_events;
+use crate::event::multiqueue::{
+    Event, entry_multiqueue_empty as multiqueue_empty,
+    entry_multiqueue_process_events as multiqueue_process_events,
+    entry_multiqueue_put_event as multiqueue_put_event,
+};
+#[cfg(windows)]
+use crate::os_win_console::reovim_os_open_conin_fd as os_open_conin_fd;
+pub(super) use crate::startup::main_retired::os_exit;
+use crate::tui::retired::{
+    c_tui_bell as tui_bell, c_tui_busy_start as tui_busy_start, c_tui_busy_stop as tui_busy_stop,
+    c_tui_chdir as tui_chdir, c_tui_default_colors_set as tui_default_colors_set,
+    c_tui_flush as tui_flush, c_tui_grid_clear as tui_grid_clear,
+    c_tui_grid_cursor_goto as tui_grid_cursor_goto, c_tui_grid_scroll as tui_grid_scroll,
+    c_tui_hl_attr_define as tui_hl_attr_define, c_tui_mode_change as tui_mode_change,
+    c_tui_mode_info_set as tui_mode_info_set, c_tui_mouse_off as tui_mouse_off,
+    c_tui_mouse_on as tui_mouse_on, c_tui_option_set as tui_option_set,
+    c_tui_screenshot as tui_screenshot, c_tui_set_icon as tui_set_icon,
+    c_tui_set_title as tui_set_title, c_tui_suspend as tui_suspend, c_tui_ui_send as tui_ui_send,
+    c_tui_update_menu as tui_update_menu, c_tui_visual_bell as tui_visual_bell,
+};
+use crate::value::{Callback, expression::evaluator::CallbackReader};
 
 // File-scope state of retired `ui_client.c`.
 pub(crate) static mut tui: *mut c_void = ptr::null_mut();
@@ -170,11 +91,11 @@ pub(crate) static mut restart_args: ApiArray = ApiArray {
 pub(crate) static mut restart_pending: bool = false;
 
 #[repr(transparent)]
-struct EventHandlers([Handler; 27]);
+pub(crate) struct EventHandlers(pub(crate) [Handler; 27]);
 // SAFETY: points only to static string literals and function pointers.
 unsafe impl Sync for EventHandlers {}
 
-static EVENT_HANDLERS: EventHandlers = EventHandlers([
+pub(crate) static EVENT_HANDLERS: EventHandlers = EventHandlers([
     Handler {
         name: c"bell".as_ptr().cast(),
         function: Some(ui_client_event_bell),
@@ -287,10 +208,10 @@ static EVENT_HANDLERS: EventHandlers = EventHandlers([
 
 pub(super) unsafe fn reovim_ui_client_start_job(args: *mut *mut u8, exepath: *const u8) -> u64 {
     unsafe {
-        let on_out = CallbackReaderRaw([0; 64]);
-        let mut on_err = CallbackReaderRaw([0; 64]);
-        on_err.0[CALLBACK_READER_FWD_ERR_OFFSET] = 1;
-        let on_exit = CallbackRaw([0; 16]);
+        let on_out = core::mem::zeroed::<CallbackReader>();
+        let mut on_err = core::mem::zeroed::<CallbackReader>();
+        on_err.forward_error = true;
+        let on_exit = core::mem::zeroed::<Callback>();
         let mut exit_status: i64 = 0;
         let channel = channel_job_start(
             args,
@@ -346,9 +267,9 @@ pub(super) unsafe fn reovim_ui_client_enqueue_connect(
             .add(LOOP_FAST_EVENTS_OFFSET)
             .cast::<*mut c_void>();
         multiqueue_put_event(
-            fast_events,
+            fast_events.cast(),
             Event {
-                handler: callback,
+                handler: Some(callback),
                 argv,
             },
         );
@@ -449,20 +370,16 @@ pub(super) unsafe fn reovim_ui_client_process_events() {
             .cast::<u8>()
             .add(LOOP_EVENTS_OFFSET)
             .cast::<*mut c_void>();
-        if !events.is_null() && !multiqueue_empty(events) {
-            multiqueue_process_events(events);
+        if !events.is_null() && !multiqueue_empty(events.cast()) {
+            multiqueue_process_events(events.cast());
         } else {
-            loop_poll_events(&raw mut main_loop, -1);
+            loop_poll_events((&raw mut main_loop).cast(), -1);
         }
     }
 }
 
 #[unsafe(no_mangle)]
-pub static reovim_ui_client_host: Host = Host {
-    exit_status: &raw mut ui_client_exit_status,
-    error_exit: &raw mut ui_client_error_exit,
-    handlers: EVENT_HANDLERS.0.as_ptr(),
-};
+pub static reovim_ui_client_host: Host = 0;
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_handler_hash(s: *const u8, len: usize) -> i32 {

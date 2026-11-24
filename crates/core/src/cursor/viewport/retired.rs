@@ -23,7 +23,7 @@ unsafe extern "C" {
 }
 pub(super) use crate::diff::retired::diff_get_corresponding_line;
 pub(super) use crate::fold::retired::entry_foldAdjustCursor as foldAdjustCursor;
-use crate::input::edit::retired::reovim_option_lifecycle_host;
+use crate::options::option_retired::reovim_option_lifecycle_host;
 
 // `win_T` field offsets of the original initializers still exposed on `Host` / `ScrollHost`.
 const W_BOTFILL: usize = 380;

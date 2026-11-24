@@ -3,7 +3,7 @@ pub mod mouse;
 pub mod plines;
 pub(crate) mod retired;
 pub mod shape;
-mod shape_retired;
+pub(crate) mod shape_retired;
 pub mod viewport;
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};

@@ -205,8 +205,10 @@ unsafe extern "C" fn reovim_tui_terminfo_stop(tui: Tui) {
         let h = super::retired::life_host();
         let uv = runtime::native_host();
         let a = allocation::host();
-        let exit_status = &mut *reovim_ui_client_host.exit_status;
-        let error_exit = *reovim_ui_client_host.error_exit;
+        let exit_status =
+            &mut *(&raw mut crate::startup::globals_retired::ui_client_exit_status).cast::<i32>();
+        let error_exit =
+            *(&raw const crate::startup::globals_retired::ui_client_error_exit).cast::<i32>();
         if *exit_status == 0 && error_exit > 0 {
             *exit_status = error_exit;
         }

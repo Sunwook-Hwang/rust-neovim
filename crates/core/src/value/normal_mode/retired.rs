@@ -294,22 +294,9 @@ unsafe extern "C-unwind" fn nv_event(cap: *mut c_void) {
 
 type LineGetter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
 
-// C declarations of this module and of `callbacks`.
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    fn bt_prompt(buf: *mut c_void) -> bool;
-    fn bt_quickfix(buf: *mut c_void) -> bool;
-    fn fileinfo(fullname: i32, shorthelp: i32, dont_truncate: bool);
-    fn buflist_getfile(n: i32, lnum: i32, options: i32, forceit: i32) -> i32;
-    fn emsg(s: *const c_char) -> bool;
-    fn msg(s: *const c_char, hl_id: i32) -> bool;
-    fn messaging() -> bool;
-    fn shortmess(x: i32) -> bool;
-    // A C object the host table names; only its address is taken.
-    static mut reovim_message_core_host: u8;
-    pub(super) fn buf_hide(a0: *mut c_void) -> bool;
-    pub(super) fn prompt_invoke_callback();
-}
+pub(super) use crate::storage::buffer_retired::buf_hide;
+use crate::storage::buffer_retired::{bt_prompt, bt_quickfix, buflist_getfile, fileinfo};
+pub(super) use crate::value::expression::evaluator::retired::prompt_invoke_callback;
 
 // Rust definitions of the C symbols this module calls (formerly `extern` declarations).
 use crate::command::ex_cmds_retired::retired_do_ascii as do_ascii;
@@ -1748,7 +1735,7 @@ pub static reovim_normal_mode_host: NormalHost = NormalHost {
     end_visual_mode: entry_end_visual_mode,
     input_state: (&raw const crate::foundations::state_retired::reovim_state_host).cast(),
     folds: (&raw const crate::fold::retired::reovim_fold_finish_host).cast(),
-    messages: (&raw const reovim_message_core_host).cast(),
+    messages: crate::ui::retired::message_core_host().cast(),
     command_line: (&raw const crate::completion::ex_getln_retired::reovim_command_boundary_host)
         .cast(),
     opcount: (&raw mut globals::opcount).cast(),

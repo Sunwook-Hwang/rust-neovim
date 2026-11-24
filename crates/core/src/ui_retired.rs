@@ -14,13 +14,10 @@ use super::{
     reovim_ui_override, reovim_ui_refresh, reovim_ui_remove_cb, reovim_ui_rgb_attached,
     reovim_vim_beep,
 };
-use crate::cursor::shape::Host as CursorShapeHost;
 use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
 use crate::highlight::HlAttrs;
-use crate::lua::converter::executor::RuntimeHost as LuaRuntimeHost;
 use crate::maps::{Map, MapHash, Set};
 use crate::message::Host as MessageHost;
-use crate::value::window::WindowHost;
 use core::{ffi::c_void, ptr};
 
 /// `SHAPE_IDX_N` (`cursor_shape.h`), `DEFAULT_GRID_HANDLE` (`grid.h`).
@@ -30,191 +27,47 @@ const DEFAULT_GRID_HANDLE: i32 = 1;
 const LOGLVL_DBG: i32 = 1;
 const LOGLVL_ERR: i32 = 4;
 
-/// `Event` (`event/defs.h`, verified via cc probe: size 88, align 8).
-#[repr(C)]
-struct NativeEvent {
-    handler: unsafe extern "C" fn(*mut *mut c_void),
-    argv: [*mut c_void; 10],
-}
-
-const _: () = assert!(size_of::<NativeEvent>() == 88 && align_of::<NativeEvent>() == 8);
-
-#[allow(clashing_extern_declarations)]
+// `reovim_message_core_host` is private to `message.rs`; only its address is taken.
 unsafe extern "C" {
-    static reovim_cursor_shape_host: CursorShapeHost;
-    static reovim_lua_runtime_host: LuaRuntimeHost;
-    pub(crate) static reovim_window_host: WindowHost;
     static reovim_message_core_host: MessageHost;
-
-    pub(crate) static ui_ext_names: [*const u8; EXT_COUNT];
-    pub(crate) static p_tgc: i32;
-    pub(crate) static ui_client_channel_id: u64;
-    pub(crate) static State: i32;
-    pub(crate) static VIsual_active: bool;
-    pub(crate) static p_mouse: *mut u8;
-    pub(crate) static full_screen: bool;
-    pub(crate) static ui_refresh_cmdheight: bool;
-    pub(crate) static updating_screen: bool;
-    pub(crate) static mut p_lz: i32;
-    pub(crate) static exiting: bool;
-    pub(crate) static default_grid: u8;
-    pub(crate) static mut ui_event_ns_id: u32;
-    pub(crate) static mut textlock: i32;
-    pub(crate) static mut expr_map_lock: i32;
-    pub(crate) static starting: i32;
-    pub(crate) static p_guicursor: *mut u8;
-    pub(crate) static p_wd: i64;
-    pub(crate) static rdb_flags: u32;
-    static normal_fg: i32;
-    static normal_bg: i32;
-    static normal_sp: i32;
-    static cterm_normal_fg_color: i32;
-    static cterm_normal_bg_color: i32;
-    pub(crate) static mut called_vim_beep: bool;
-    pub(crate) static emsg_silent: i32;
-    pub(crate) static in_assert_fails: bool;
-    pub(crate) static bo_flags: u32;
-    pub(crate) static p_vb: i32;
-    pub(crate) static p_debug: *mut u8;
-    static mut resize_events: *mut c_void;
-
-    pub(super) fn do_autocmd_uienter(chanid: u64, attached: bool);
-    fn multiqueue_put_event(queue: *mut c_void, event: NativeEvent);
-    fn map_put_ref_uint32_t_ptr_t(
-        map: *mut Map,
-        key: u32,
-        key_alloc: *mut *mut u32,
-        new_item: *mut bool,
-    ) -> *mut *mut c_void;
-    fn map_ref_uint32_t_ptr_t(
-        map: *mut Map,
-        key: u32,
-        key_alloc: *mut *mut u32,
-    ) -> *mut *mut c_void;
-    fn map_del_uint32_t_ptr_t(map: *mut Map, key: u32, key_alloc: *mut u32) -> *mut c_void;
-
-    // `ui_comp_*` entry points called by the 5 composited `ui_call_*` dispatchers.
-    fn ui_comp_grid_cursor_goto(grid: i64, row: i64, col: i64);
-    fn ui_comp_grid_resize(grid: i64, width: i64, height: i64);
-    fn ui_comp_grid_scroll(
-        grid: i64,
-        top: i64,
-        bot: i64,
-        left: i64,
-        right: i64,
-        rows: i64,
-        cols: i64,
-    );
-    fn ui_comp_msg_set_pos(
-        grid: i64,
-        row: i64,
-        scrolled: bool,
-        sep_char: ApiString,
-        zindex: i64,
-        compindex: i64,
-    );
-    fn ui_comp_raw_line(
-        grid: i64,
-        row: i64,
-        startcol: i64,
-        endcol: i64,
-        clearcol: i64,
-        clearattr: i64,
-        flags: i32,
-        chunk: *const u32,
-        attrs: *const i32,
-    );
-
-    // `remote_ui_*` entry points called by `UI_CALL`.
-    fn remote_ui_bell(ui: *mut RemoteUi);
-    fn remote_ui_busy_start(ui: *mut RemoteUi);
-    fn remote_ui_busy_stop(ui: *mut RemoteUi);
-    fn remote_ui_chdir(ui: *mut RemoteUi, path: ApiString);
-    fn remote_ui_default_colors_set(
-        ui: *mut RemoteUi,
-        rgb_fg: i64,
-        rgb_bg: i64,
-        rgb_sp: i64,
-        cterm_fg: i64,
-        cterm_bg: i64,
-    );
-    fn remote_ui_error_exit(ui: *mut RemoteUi, status: i64);
-    fn remote_ui_flush(ui: *mut RemoteUi);
-    fn remote_ui_grid_clear(ui: *mut RemoteUi, grid: i64);
-    fn remote_ui_grid_cursor_goto(ui: *mut RemoteUi, grid: i64, row: i64, col: i64);
-    fn remote_ui_grid_resize(ui: *mut RemoteUi, grid: i64, width: i64, height: i64);
-    fn remote_ui_grid_scroll(
-        ui: *mut RemoteUi,
-        grid: i64,
-        top: i64,
-        bot: i64,
-        left: i64,
-        right: i64,
-        rows: i64,
-        cols: i64,
-    );
-    fn remote_ui_hl_attr_define(
-        ui: *mut RemoteUi,
-        id: i64,
-        rgb_attrs: HlAttrs,
-        cterm_attrs: HlAttrs,
-        info: ApiArray,
-    );
-    fn remote_ui_hl_group_set(ui: *mut RemoteUi, name: ApiString, id: i64);
-    fn remote_ui_mode_change(ui: *mut RemoteUi, mode: ApiString, mode_idx: i64);
-    fn remote_ui_mode_info_set(ui: *mut RemoteUi, enabled: bool, cursor_styles: ApiArray);
-    fn remote_ui_mouse_off(ui: *mut RemoteUi);
-    fn remote_ui_mouse_on(ui: *mut RemoteUi);
-    fn remote_ui_msg_set_pos(
-        ui: *mut RemoteUi,
-        grid: i64,
-        row: i64,
-        scrolled: bool,
-        sep_char: ApiString,
-        zindex: i64,
-        compindex: i64,
-    );
-    pub(super) fn remote_ui_option_set(ui: *mut RemoteUi, name: ApiString, value: ApiObject);
-    fn remote_ui_raw_line(
-        ui: *mut RemoteUi,
-        grid: i64,
-        row: i64,
-        startcol: i64,
-        endcol: i64,
-        clearcol: i64,
-        clearattr: i64,
-        flags: i32,
-        chunk: *const u32,
-        attrs: *const i32,
-    );
-    fn remote_ui_screenshot(ui: *mut RemoteUi, path: ApiString);
-    fn remote_ui_set_icon(ui: *mut RemoteUi, icon: ApiString);
-    fn remote_ui_set_title(ui: *mut RemoteUi, title: ApiString);
-    fn remote_ui_stop(ui: *mut RemoteUi);
-    fn remote_ui_suspend(ui: *mut RemoteUi);
-    fn remote_ui_update_menu(ui: *mut RemoteUi);
-    fn remote_ui_visual_bell(ui: *mut RemoteUi);
-    fn remote_ui_win_viewport(
-        ui: *mut RemoteUi,
-        grid: i64,
-        win: i32,
-        topline: i64,
-        botline: i64,
-        curline: i64,
-        curcol: i64,
-        line_count: i64,
-        scroll_delta: i64,
-    );
-    fn remote_ui_win_viewport_margins(
-        ui: *mut RemoteUi,
-        grid: i64,
-        win: i32,
-        top: i64,
-        bottom: i64,
-        left: i64,
-        right: i64,
-    );
 }
+
+/// The address of `message.rs`'s private `reovim_message_core_host`, for the kernels in scope
+/// that call `message.rs` kernels directly instead of through their C entry points.
+pub(crate) const fn message_core_host() -> *const MessageHost {
+    &raw const reovim_message_core_host
+}
+
+pub(super) use crate::autocmd::retired::do_autocmd_uienter;
+use crate::cursor::shape_retired::reovim_cursor_shape_host;
+use crate::event::multiqueue::{Event, entry_multiqueue_put_event as multiqueue_put_event};
+use crate::foundations::map_retired::u32_key::v_ptr::{
+    map_del as map_del_uint32_t_ptr_t, map_put_ref as map_put_ref_uint32_t_ptr_t,
+    map_ref as map_ref_uint32_t_ptr_t,
+};
+use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
+use crate::startup::globals_retired::resize_events;
+
+// `ui_comp_*` entry points called by the 5 composited `ui_call_*` dispatchers.
+use crate::compositor::retired::{
+    entry_ui_comp_grid_cursor_goto as ui_comp_grid_cursor_goto,
+    entry_ui_comp_grid_resize as ui_comp_grid_resize,
+    entry_ui_comp_grid_scroll as ui_comp_grid_scroll,
+    entry_ui_comp_msg_set_pos as ui_comp_msg_set_pos, entry_ui_comp_raw_line as ui_comp_raw_line,
+};
+
+// `remote_ui_*` entry points called by `UI_CALL`.
+pub(super) use crate::api::ui::remote_ui_option_set;
+use crate::api::ui::{
+    remote_ui_bell, remote_ui_busy_start, remote_ui_busy_stop, remote_ui_chdir,
+    remote_ui_default_colors_set, remote_ui_error_exit, remote_ui_flush, remote_ui_grid_clear,
+    remote_ui_grid_cursor_goto, remote_ui_grid_resize, remote_ui_grid_scroll,
+    remote_ui_hl_attr_define, remote_ui_hl_group_set, remote_ui_mode_change,
+    remote_ui_mode_info_set, remote_ui_mouse_off, remote_ui_mouse_on, remote_ui_msg_set_pos,
+    remote_ui_raw_line, remote_ui_screenshot, remote_ui_set_icon, remote_ui_set_title,
+    remote_ui_stop, remote_ui_suspend, remote_ui_update_menu, remote_ui_visual_bell,
+    remote_ui_win_viewport, remote_ui_win_viewport_margins,
+};
 
 // File-scope state of retired `ui.c`.
 static mut uis: [*mut RemoteUi; MAX_UI_COUNT] = [ptr::null_mut(); MAX_UI_COUNT];
@@ -228,7 +81,7 @@ pub(crate) static mut busy: i32 = 0;
 pub(crate) static mut pending_mode_info_update: bool = false;
 pub(crate) static mut pending_mode_update: bool = false;
 pub(crate) static mut cursor_grid_handle: i32 = DEFAULT_GRID_HANDLE;
-static mut ui_event_cbs: Map = Map {
+pub(crate) static mut ui_event_cbs: Map = Map {
     set: Set {
         hash: MapHash {
             buckets: 0,
@@ -244,8 +97,7 @@ static mut ui_event_cbs: Map = Map {
     values: ptr::null_mut(),
 };
 /// Internalized UI capabilities (`bool ui_cb_ext[kUIExtCount]`, non-static in C).
-#[unsafe(no_mangle)]
-pub static mut ui_cb_ext: [bool; EXT_COUNT] = [false; EXT_COUNT];
+pub(crate) static mut ui_cb_ext: [bool; EXT_COUNT] = [false; EXT_COUNT];
 
 pub(crate) static mut has_mouse: bool = false;
 pub(crate) static mut pending_has_mouse: i32 = -1;
@@ -255,9 +107,9 @@ pub(crate) static mut reovim_flush_cursor_obscured: bool = false;
 pub(crate) static mut reovim_beep_count: i32 = 0;
 pub(crate) static mut reovim_beep_start: u64 = 0;
 #[allow(dead_code)]
-static mut uilog_seen: usize = 0;
+pub(crate) static mut uilog_seen: usize = 0;
 #[allow(dead_code)]
-static mut uilog_last_event: *const u8 = ptr::null();
+pub(crate) static mut uilog_last_event: *const u8 = ptr::null();
 
 // Static C callbacks of retired `ui.c`.
 pub(super) unsafe fn reovim_ui_callback_put(ns: u32) -> *mut *mut EventCallback {
@@ -366,9 +218,9 @@ pub(super) unsafe fn reovim_ui_enqueue_refresh(
         let mut argv = [ptr::null_mut(); 10];
         argv[0] = context;
         multiqueue_put_event(
-            resize_events,
-            NativeEvent {
-                handler: callback,
+            *(&raw const resize_events).cast::<*mut crate::event::multiqueue::Queue>(),
+            Event {
+                handler: Some(callback),
                 argv,
             },
         );
@@ -381,33 +233,12 @@ unsafe impl Sync for UiHost {}
 #[unsafe(no_mangle)]
 pub static reovim_ui_host: UiHost = UiHost {
     shape: &raw const reovim_cursor_shape_host,
-    log_seen: if cfg!(debug_assertions) {
-        &raw mut uilog_seen
-    } else {
-        ptr::null_mut()
-    },
-    last_log_event: if cfg!(debug_assertions) {
-        &raw mut uilog_last_event
-    } else {
-        ptr::null_mut()
-    },
-    entered_cleanup: ptr::null(),
     clients: (&raw mut uis).cast(),
     count: &raw mut ui_count,
     extensions: (&raw mut ui_ext).cast(),
     options: ui_call_option_set,
-    callback_count: unsafe { &raw mut ui_event_cbs.set.hash.keys },
-    callback_keys: unsafe { (&raw mut ui_event_cbs.set.keys).cast() },
-    callback_values: unsafe { (&raw mut ui_event_cbs.values).cast() },
     lua_runtime: &raw const reovim_lua_runtime_host,
     messages: &raw const reovim_message_core_host,
-    colors: [
-        &raw const normal_fg,
-        &raw const normal_bg,
-        &raw const normal_sp,
-        &raw const cterm_normal_fg_color,
-        &raw const cterm_normal_bg_color,
-    ],
 };
 
 // 36 public C entry points retired from `ui.c`.
@@ -513,7 +344,7 @@ pub unsafe extern "C" fn ui_call_mode_info_set(enabled: bool, cursor_styles: Api
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_mode_info_set(ui, enabled, cursor_styles);
+                remote_ui_mode_info_set(ui.cast(), enabled, cursor_styles);
                 any_call = true;
             }
             i += 1;
@@ -531,7 +362,7 @@ pub unsafe extern "C" fn ui_call_update_menu() {
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_update_menu(ui);
+                remote_ui_update_menu(ui.cast());
                 any_call = true;
             }
             i += 1;
@@ -550,7 +381,7 @@ pub unsafe extern "C" fn ui_call_busy_start() {
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_busy_start(ui);
+                remote_ui_busy_start(ui.cast());
                 any_call = true;
             }
             i += 1;
@@ -569,7 +400,7 @@ pub unsafe extern "C" fn ui_call_busy_stop() {
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_busy_stop(ui);
+                remote_ui_busy_stop(ui.cast());
                 any_call = true;
             }
             i += 1;
@@ -588,7 +419,7 @@ pub unsafe extern "C" fn ui_call_mouse_on() {
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_mouse_on(ui);
+                remote_ui_mouse_on(ui.cast());
                 any_call = true;
             }
             i += 1;
@@ -607,7 +438,7 @@ pub unsafe extern "C" fn ui_call_mouse_off() {
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_mouse_off(ui);
+                remote_ui_mouse_off(ui.cast());
                 any_call = true;
             }
             i += 1;
@@ -625,7 +456,7 @@ pub unsafe extern "C" fn ui_call_mode_change(mode: ApiString, mode_idx: i64) {
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_mode_change(ui, mode, mode_idx);
+                remote_ui_mode_change(ui.cast(), mode, mode_idx);
                 any_call = true;
             }
             i += 1;
@@ -644,7 +475,7 @@ pub unsafe extern "C" fn ui_call_bell() {
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_bell(ui);
+                remote_ui_bell(ui.cast());
                 any_call = true;
             }
             i += 1;
@@ -663,7 +494,7 @@ pub unsafe extern "C" fn ui_call_visual_bell() {
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_visual_bell(ui);
+                remote_ui_visual_bell(ui.cast());
                 any_call = true;
             }
             i += 1;
@@ -682,7 +513,7 @@ pub unsafe extern "C" fn ui_call_flush() {
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_flush(ui);
+                remote_ui_flush(ui.cast());
                 any_call = true;
             }
             i += 1;
@@ -726,7 +557,7 @@ pub unsafe extern "C" fn ui_call_suspend() {
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_suspend(ui);
+                remote_ui_suspend(ui.cast());
                 any_call = true;
             }
             i += 1;
@@ -745,7 +576,7 @@ pub unsafe extern "C" fn ui_call_set_title(title: ApiString) {
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_set_title(ui, title);
+                remote_ui_set_title(ui.cast(), title);
                 any_call = true;
             }
             i += 1;
@@ -763,7 +594,7 @@ pub unsafe extern "C" fn ui_call_set_icon(icon: ApiString) {
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_set_icon(ui, icon);
+                remote_ui_set_icon(ui.cast(), icon);
                 any_call = true;
             }
             i += 1;
@@ -781,7 +612,7 @@ pub unsafe extern "C" fn ui_call_screenshot(path: ApiString) {
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_screenshot(ui, path);
+                remote_ui_screenshot(ui.cast(), path);
                 any_call = true;
             }
             i += 1;
@@ -800,7 +631,7 @@ pub unsafe extern "C" fn ui_call_option_set(name: ApiString, value: ApiObject) {
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_option_set(ui, name, value);
+                remote_ui_option_set(ui.cast(), name, value);
                 any_call = true;
             }
             i += 1;
@@ -819,7 +650,7 @@ pub unsafe extern "C" fn ui_call_chdir(path: ApiString) {
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_chdir(ui, path);
+                remote_ui_chdir(ui.cast(), path);
                 any_call = true;
             }
             i += 1;
@@ -830,7 +661,6 @@ pub unsafe extern "C" fn ui_call_chdir(path: ApiString) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_stop() {
     unsafe {
         let mut any_call = false;
@@ -838,7 +668,7 @@ pub unsafe extern "C" fn ui_call_stop() {
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_stop(ui);
+                remote_ui_stop(ui.cast());
                 any_call = true;
             }
             i += 1;
@@ -863,7 +693,7 @@ pub unsafe extern "C" fn ui_call_default_colors_set(
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_default_colors_set(ui, rgb_fg, rgb_bg, rgb_sp, cterm_fg, cterm_bg);
+                remote_ui_default_colors_set(ui.cast(), rgb_fg, rgb_bg, rgb_sp, cterm_fg, cterm_bg);
                 any_call = true;
             }
             i += 1;
@@ -889,7 +719,7 @@ pub unsafe extern "C" fn ui_call_hl_attr_define(
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_hl_attr_define(ui, id, rgb_attrs, cterm_attrs, info);
+                remote_ui_hl_attr_define(ui.cast(), id, rgb_attrs, cterm_attrs, info);
                 any_call = true;
             }
             i += 1;
@@ -907,7 +737,7 @@ pub unsafe extern "C" fn ui_call_hl_group_set(name: ApiString, id: i64) {
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_hl_group_set(ui, name, id);
+                remote_ui_hl_group_set(ui.cast(), name, id);
                 any_call = true;
             }
             i += 1;
@@ -927,7 +757,7 @@ pub unsafe extern "C" fn ui_call_grid_resize(grid: i64, width: i64, height: i64)
         while i < ui_count {
             let ui = uis[i];
             if !(*ui).composed {
-                remote_ui_grid_resize(ui, grid, width, height);
+                remote_ui_grid_resize(ui.cast(), grid, width, height);
                 any_call = true;
             }
             i += 1;
@@ -946,7 +776,7 @@ pub unsafe extern "C" fn ui_composed_call_grid_resize(grid: i64, width: i64, hei
         while i < ui_count {
             let ui = uis[i];
             if (*ui).composed {
-                remote_ui_grid_resize(ui, grid, width, height);
+                remote_ui_grid_resize(ui.cast(), grid, width, height);
                 any_call = true;
             }
             i += 1;
@@ -965,7 +795,7 @@ pub unsafe extern "C" fn ui_call_grid_clear(grid: i64) {
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_grid_clear(ui, grid);
+                remote_ui_grid_clear(ui.cast(), grid);
                 any_call = true;
             }
             i += 1;
@@ -984,7 +814,7 @@ pub unsafe extern "C" fn ui_call_grid_cursor_goto(grid: i64, row: i64, col: i64)
         while i < ui_count {
             let ui = uis[i];
             if !(*ui).composed {
-                remote_ui_grid_cursor_goto(ui, grid, row, col);
+                remote_ui_grid_cursor_goto(ui.cast(), grid, row, col);
                 any_call = true;
             }
             i += 1;
@@ -1006,7 +836,7 @@ pub unsafe extern "C" fn ui_composed_call_grid_cursor_goto(grid: i64, row: i64, 
         while i < ui_count {
             let ui = uis[i];
             if (*ui).composed {
-                remote_ui_grid_cursor_goto(ui, grid, row, col);
+                remote_ui_grid_cursor_goto(ui.cast(), grid, row, col);
                 any_call = true;
             }
             i += 1;
@@ -1037,7 +867,7 @@ pub unsafe extern "C" fn ui_call_grid_scroll(
         while i < ui_count {
             let ui = uis[i];
             if !(*ui).composed {
-                remote_ui_grid_scroll(ui, grid, top, bot, left, right, rows, cols);
+                remote_ui_grid_scroll(ui.cast(), grid, top, bot, left, right, rows, cols);
                 any_call = true;
             }
             i += 1;
@@ -1064,7 +894,7 @@ pub unsafe extern "C" fn ui_composed_call_grid_scroll(
         while i < ui_count {
             let ui = uis[i];
             if (*ui).composed {
-                remote_ui_grid_scroll(ui, grid, top, bot, left, right, rows, cols);
+                remote_ui_grid_scroll(ui.cast(), grid, top, bot, left, right, rows, cols);
                 any_call = true;
             }
             i += 1;
@@ -1120,7 +950,16 @@ pub unsafe extern "C" fn ui_call_raw_line(
             let ui = uis[i];
             if !(*ui).composed {
                 remote_ui_raw_line(
-                    ui, grid, row, startcol, endcol, clearcol, clearattr, flags, chunk, attrs,
+                    ui.cast(),
+                    grid,
+                    row,
+                    startcol,
+                    endcol,
+                    clearcol,
+                    clearattr,
+                    flags,
+                    chunk,
+                    attrs,
                 );
                 any_call = true;
             }
@@ -1151,7 +990,16 @@ pub unsafe extern "C" fn ui_composed_call_raw_line(
             let ui = uis[i];
             if (*ui).composed {
                 remote_ui_raw_line(
-                    ui, grid, row, startcol, endcol, clearcol, clearattr, flags, chunk, attrs,
+                    ui.cast(),
+                    grid,
+                    row,
+                    startcol,
+                    endcol,
+                    clearcol,
+                    clearattr,
+                    flags,
+                    chunk,
+                    attrs,
                 );
                 any_call = true;
             }
@@ -1388,7 +1236,6 @@ pub unsafe extern "C" fn ui_call_win_close(grid: i64) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_msg_set_pos(
     grid: i64,
     row: i64,
@@ -1404,7 +1251,7 @@ pub unsafe extern "C" fn ui_call_msg_set_pos(
         while i < ui_count {
             let ui = uis[i];
             if !(*ui).composed {
-                remote_ui_msg_set_pos(ui, grid, row, scrolled, sep_char, zindex, compindex);
+                remote_ui_msg_set_pos(ui.cast(), grid, row, scrolled, sep_char, zindex, compindex);
                 any_call = true;
             }
             i += 1;
@@ -1432,7 +1279,7 @@ pub unsafe extern "C" fn ui_call_win_viewport(
             let ui = uis[i];
             if true {
                 remote_ui_win_viewport(
-                    ui,
+                    ui.cast(),
                     grid,
                     win,
                     topline,
@@ -1466,7 +1313,7 @@ pub unsafe extern "C" fn ui_call_win_viewport_margins(
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_win_viewport_margins(ui, grid, win, top, bottom, left, right);
+                remote_ui_win_viewport_margins(ui.cast(), grid, win, top, bottom, left, right);
                 any_call = true;
             }
             i += 1;
@@ -1892,7 +1739,6 @@ pub unsafe extern "C" fn ui_call_cmdline_block_hide() {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_msg_show(
     kind: ApiString,
     content: ApiArray,
@@ -1993,7 +1839,6 @@ pub unsafe extern "C" fn ui_call_msg_showcmd(content: ApiArray) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_msg_showmode(content: ApiArray) {
     static mut ENTERED: bool = false;
     unsafe {
@@ -2041,7 +1886,6 @@ pub unsafe extern "C" fn ui_call_msg_ruler(content: ApiArray) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_msg_history_show(entries: ApiArray, prev_cmd: bool) {
     static mut ENTERED: bool = false;
     unsafe {
@@ -2078,7 +1922,7 @@ pub unsafe extern "C" fn ui_call_error_exit(status: i64) {
         while i < ui_count {
             let ui = uis[i];
             if true {
-                remote_ui_error_exit(ui, status);
+                remote_ui_error_exit(ui.cast(), status);
                 any_call = true;
             }
             i += 1;

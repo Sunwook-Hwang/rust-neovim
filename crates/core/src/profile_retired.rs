@@ -126,7 +126,7 @@ pub(crate) unsafe extern "C" fn reovim_profile_error(message: *const u8) {
 pub(crate) static reovim_profile_host: u8 = 0;
 
 #[unsafe(no_mangle)]
-static reovim_startup_host: u8 = 0;
+pub(crate) static reovim_startup_host: u8 = 0;
 
 #[allow(dead_code)]
 #[repr(transparent)]

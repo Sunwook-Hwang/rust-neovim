@@ -4364,7 +4364,7 @@ pub mod startup;
 mod direct;
 
 mod consts;
-mod option_retired;
+pub(crate) mod option_retired;
 pub(crate) mod retired;
 pub(crate) use consts::*;
 mod refs;

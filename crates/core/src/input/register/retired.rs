@@ -23,27 +23,27 @@ const NUM_REGISTERS: usize = 39;
 /// `offsetof(win_T, w_alt_fnum)`
 const WIN_ALT_FNUM: usize = 768;
 /// `offsetof(win_T, w_curswant)`
-const WIN_CURSWANT: usize = 148;
+pub(crate) const WIN_CURSWANT: usize = 148;
 /// `offsetof(buf_T, b_fnum)`
 const BUF_FNUM: usize = 0;
 /// `offsetof(buf_T, b_fname)`
 const BUF_FNAME: usize = 176;
 /// `offsetof(buf_T, b_op_start)`
-const BUF_OP_START: usize = 7704;
+pub(crate) const BUF_OP_START: usize = 7704;
 /// `offsetof(buf_T, b_op_end)`
-const BUF_OP_END: usize = 7728;
+pub(crate) const BUF_OP_END: usize = 7728;
 /// `offsetof(buf_T, terminal)`
-const BUF_TERMINAL: usize = 12480;
+pub(crate) const BUF_TERMINAL: usize = 12480;
 /// `offsetof(buf_T, b_visual.vi_start)`
-const BUF_VISUAL_START: usize = 1424;
+pub(crate) const BUF_VISUAL_START: usize = 1424;
 /// `offsetof(buf_T, b_visual.vi_end)`
-const BUF_VISUAL_END: usize = 1436;
+pub(crate) const BUF_VISUAL_END: usize = 1436;
 /// `offsetof(oparg_T, regname)`
 const OPARG_REGNAME: usize = 4;
 /// `EVENT_RECORDINGENTER`, `EVENT_RECORDINGLEAVE`, `EVENT_TEXTYANKPOST`
 const RECORDING_EVENTS: [i32; 3] = [92, 93, 128];
 /// `HLF_8`
-const HLF_8: i32 = 1;
+pub(crate) const HLF_8: i32 = 1;
 
 #[cfg(target_os = "macos")]
 macro_rules! prid64 {
@@ -57,6 +57,13 @@ macro_rules! prid64 {
         "ld"
     };
 }
+/// The four `"%" PRId64` yank messages of `op_yank_reg` (`register.c`).
+pub(crate) const YANK_FORMATS: [*const u8; 4] = [
+    concat!("block of %", prid64!(), " line yanked%s\0").as_ptr(),
+    concat!("block of %", prid64!(), " lines yanked%s\0").as_ptr(),
+    concat!("%", prid64!(), " line yanked%s\0").as_ptr(),
+    concat!("%", prid64!(), " lines yanked%s\0").as_ptr(),
+];
 
 const EMPTY: YankRegister = YankRegister {
     lines: ptr::null_mut(),
@@ -92,8 +99,6 @@ pub(super) unsafe extern "C" fn reovim_register_plural(
 // SAFETY: the tables are immutable after initialization; the pointers they hold refer to
 // process-lifetime C/Rust objects that Neovim only touches from the main thread.
 unsafe impl Sync for RegisterHost {}
-unsafe impl Sync for ControllerHost {}
-unsafe impl Sync for PutHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_register_host: RegisterHost = RegisterHost {
@@ -143,27 +148,10 @@ pub static reovim_register_host: RegisterHost = RegisterHost {
 };
 
 #[unsafe(no_mangle)]
-pub static reovim_register_controller_host: ControllerHost = ControllerHost {
-    memline: (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST).cast(),
-    operation_start: BUF_OP_START,
-    operation_end: BUF_OP_END,
-    cursor_want: WIN_CURSWANT,
-    highlight: HLF_8,
-    yank_formats: [
-        concat!("block of %", prid64!(), " line yanked%s\0").as_ptr(),
-        concat!("block of %", prid64!(), " lines yanked%s\0").as_ptr(),
-        concat!("%", prid64!(), " line yanked%s\0").as_ptr(),
-        concat!("%", prid64!(), " lines yanked%s\0").as_ptr(),
-    ],
-};
+pub static reovim_register_controller_host: ControllerHost = 0;
 
 #[unsafe(no_mangle)]
-pub static reovim_register_put_host: PutHost = PutHost {
-    changes: &raw const crate::storage::change::retired::reovim_storage_change_host,
-    terminal: BUF_TERMINAL,
-    visual_start: BUF_VISUAL_START,
-    visual_end: BUF_VISUAL_END,
-};
+pub static reovim_register_put_host: PutHost = 0;
 
 const HOST: *const RegisterHost = &raw const reovim_register_host;
 const CONTROLLER: *const ControllerHost = &raw const reovim_register_controller_host;

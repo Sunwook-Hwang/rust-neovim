@@ -319,7 +319,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn modifiable() -> bo
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn emsg_modifiable() {
     unsafe {
-        emsg((&raw const globals::e_modifiable).cast());
+        crate::message::emsg((&raw const globals::e_modifiable).cast());
     }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn coladvance_viscol() {
@@ -347,11 +347,11 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn jumplist(count: i3
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn changelist_error(count1: i32) {
     unsafe {
         if *at::<i32>(curbuf(), B_CHANGELISTLEN) == 0 {
-            emsg(text(E_CHANGELIST_IS_EMPTY));
+            crate::message::emsg(text(E_CHANGELIST_IS_EMPTY).cast());
         } else if count1 < 0 {
-            emsg(c"E662: At start of changelist".as_ptr());
+            crate::message::emsg(c"E662: At start of changelist".as_ptr().cast());
         } else {
-            emsg(c"E663: At end of changelist".as_ptr());
+            crate::message::emsg(c"E663: At end of changelist".as_ptr().cast());
         }
     }
 }
@@ -473,7 +473,7 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn exec_register(regn
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn emsg_cmdwin_open() {
     unsafe {
-        emsg(text(E_CMDLINE_WINDOW_ALREADY_OPEN));
+        crate::message::emsg(text(E_CMDLINE_WINDOW_ALREADY_OPEN).cast());
     }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn record(c: i32) -> bool {
@@ -575,12 +575,19 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn lines_changed(
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn exit_hint() {
     unsafe {
         if anyBufIsChanged() {
-            msg(
-                c"Type  :qa!  and press <Enter> to abandon all changes and exit Nvim".as_ptr(),
+            crate::message::reovim_msg(
+                c"Type  :qa!  and press <Enter> to abandon all changes and exit Nvim"
+                    .as_ptr()
+                    .cast(),
                 0,
+                crate::ui::retired::message_core_host(),
             );
         } else {
-            msg(c"Type  :qa  and press <Enter> to exit Nvim".as_ptr(), 0);
+            crate::message::reovim_msg(
+                c"Type  :qa  and press <Enter> to exit Nvim".as_ptr().cast(),
+                0,
+                crate::ui::retired::message_core_host(),
+            );
         }
     }
 }
@@ -731,9 +738,9 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn showcmd_message(co
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ident_missing(string: bool) {
     unsafe {
         if string {
-            emsg(c"E348: No string under cursor".as_ptr());
+            crate::message::emsg(c"E348: No string under cursor".as_ptr().cast());
         } else {
-            emsg((&raw const globals::e_noident).cast());
+            crate::message::emsg((&raw const globals::e_noident).cast());
         }
     }
 }
@@ -754,9 +761,9 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn comment_leader(
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn show_search_count() -> bool {
     unsafe {
-        messaging()
+        crate::message::reovim_messaging(crate::ui::retired::message_core_host())
             && *(&raw const globals::msg_silent).cast::<i32>() == 0
-            && !shortmess(SHM_SEARCHCOUNT)
+            && !crate::options::reovim_shortmess(SHM_SEARCHCOUNT, crate::host_tables::option())
     }
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn keyword_terminal_map() {
@@ -789,6 +796,10 @@ pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn undo_timeline(step
 }
 pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn fold_erase_error() {
     unsafe {
-        emsg(c"E352: Cannot erase folds with current 'foldmethod'".as_ptr());
+        crate::message::emsg(
+            c"E352: Cannot erase folds with current 'foldmethod'"
+                .as_ptr()
+                .cast(),
+        );
     }
 }

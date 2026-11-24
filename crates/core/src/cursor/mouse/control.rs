@@ -147,7 +147,9 @@ pub unsafe extern "C" fn reovim_ins_mousescroll(dir: i32, host: *const Host) {
             if crate::popupmenu::reovim_pum_visible((*v.screen).popup) {
                 return;
             }
-            crate::input::edit::ui::reovim_undisplay_dollar((*(*h.arrow).lifecycle).ui);
+            crate::input::edit::ui::reovim_undisplay_dollar(
+                &raw const crate::input::edit::retired::reovim_insert_ui_host,
+            );
         }
         let original = *position(v, *wh.current_win);
         scroll(h, &mut cap);
@@ -156,7 +158,10 @@ pub unsafe extern "C" fn reovim_ins_mousescroll(dir: i32, host: *const Host) {
         if now.line != original.line || now.col != original.col || now.extra != original.extra {
             let mut original = original;
             crate::input::edit::arrow::reovim_start_arrow(&mut original, h.arrow);
-            crate::input::edit::reovim_set_can_cindent(true, (*h.arrow).edit);
+            crate::input::edit::reovim_set_can_cindent(
+                true,
+                &raw const crate::input::edit::retired::reovim_edit_host,
+            );
         }
     }
 }

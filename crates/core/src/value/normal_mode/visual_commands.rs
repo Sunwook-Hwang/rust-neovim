@@ -313,16 +313,15 @@ pub(super) unsafe fn nv_put_opt(h: &NormalHost, cap: *mut Command, fix_indent: b
                 (ops.inc)(end);
             }
         }
-        let mem = (*(&raw const crate::input::register::retired::reovim_register_controller_host)
-            .cast::<crate::input::register::controller::ControllerHost>())
-        .memline;
+        let mem = (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST)
+            .cast::<crate::storage::memline::Host>();
         if empty && *crate::storage::memline::reovim_ml_get(line_count(h), mem) == 0 {
             crate::storage::memline::reovim_ml_delete_current(line_count(h), 1, mem);
             crate::storage::change::reovim_change_deleted(
                 *h.current_buf,
                 line_count(h) + 1,
                 1,
-                put.changes,
+                (&raw const crate::storage::change::retired::reovim_storage_change_host),
             );
             if (*cursor(h)).line > line_count(h) {
                 (*cursor(h)).line = line_count(h);

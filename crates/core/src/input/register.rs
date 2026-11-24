@@ -299,13 +299,18 @@ impl RegisterHost {
             crate::storage::memline::reovim_ml_get_buf(
                 buffer,
                 (*position).line,
-                (*self.controller).memline,
+                (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST)
+                    .cast::<crate::storage::memline::Host>(),
             )
         }
     }
     #[inline]
     pub(crate) unsafe fn save_cursor(&self) -> i32 {
-        unsafe { crate::storage::undo::reovim_undo_save_cursor((*(*self.put_host).changes).undo) }
+        unsafe {
+            crate::storage::undo::reovim_undo_save_cursor(
+                crate::storage::change::retired::reovim_storage_change_host.undo,
+            )
+        }
     }
     #[inline]
     pub(crate) unsafe fn delete_characters(&self, count: i32, fix: i32) -> i32 {
@@ -313,7 +318,7 @@ impl RegisterHost {
             crate::storage::change::reovim_change_delete_characters(
                 count,
                 fix,
-                (*self.put_host).changes,
+                (&raw const crate::storage::change::retired::reovim_storage_change_host),
             )
         }
     }
@@ -803,7 +808,7 @@ export!(reovim_do_execreg,(name:i32,colon:i32,add_newline:i32,silent:i32)->i32,h
         let result=reovim_put_in_typebuf(text,true,true,silent,h);(*h.input).free(escaped.cast());return result;
     }
     if name==61 || name==46 {
-        let text=if name==61 {reovim_get_expr_line(h)} else {super::edit::reovim_get_last_insert_save((*(*(*(*(*(*(*h.buffers).reader).insert_ui).text).controller).lifecycle).arrow).edit)};
+        let text=if name==61 {reovim_get_expr_line(h)} else {super::edit::reovim_get_last_insert_save(&raw const crate::input::edit::retired::reovim_edit_host)};
         if text.is_null() {if name==46 {h.execution_error(2);}return 0;}
         let result=reovim_put_in_typebuf(text,name==61,colon!=0,silent,h);(*h.input).free(text.cast());return result;
     }
@@ -863,7 +868,7 @@ export!(reovim_get_spec_reg,(name:i32,output:*mut *mut u8,allocated:*mut bool,er
         61=>{*output=reovim_get_expr_line(h);*allocated=true;}
         58=>{if (*h.last_command).is_null() && error {h.execution_error(1);}*output= *h.last_command;}
         47=>{if retired::last_search_pat().is_null() && error {h.execution_error(3);}*output=retired::last_search_pat();}
-        46=>{*output=super::edit::reovim_get_last_insert_save((*(*(*(*(*(*(*h.buffers).reader).insert_ui).text).controller).lifecycle).arrow).edit);*allocated=true;if (*output).is_null() && error {h.execution_error(2);}}
+        46=>{*output=super::edit::reovim_get_last_insert_save(&raw const crate::input::edit::retired::reovim_edit_host);*allocated=true;if (*output).is_null() && error {h.execution_error(2);}}
         6|16=>{
             if !error {return false;}
             *output=retired::file_name_at_cursor(1|4|if name==16 {2} else {0},1,ptr::null_mut());*allocated=true;
@@ -897,7 +902,7 @@ export!(reovim_insert_reg,(name:i32,register:*mut YankRegister,literal:bool)->i3
     let literal=literal || matches!(name,42|43|48..=57|65..=90|97..=122);
     super::os::reovim_os_breakcheck((*(*h.buffers).reader).os);if *(*h.input).interrupted {return 0;}
     if name!=0 && !reovim_valid_yank_reg(name,false,h) {return 0;}
-    if name==46 {return super::edit::text::reovim_stuff_inserted(0,1,1,(*(*(*h.buffers).reader).insert_ui).text);}
+    if name==46 {return super::edit::text::reovim_stuff_inserted(0,1,1,(&raw const crate::input::edit::retired::reovim_insert_text_host));}
     let mut text=ptr::null_mut();let mut allocated=false;
     if reovim_get_spec_reg(name,&mut text,&mut allocated,true,h) {
         if text.is_null() {return 0;}
@@ -914,7 +919,7 @@ export!(reovim_insert_reg,(name:i32,register:*mut YankRegister,literal:bool)->i3
                 if h.save_cursor()==0 {return 0;}
                 h.delete_characters(h.character_count((*(*register).lines).data),1);
                 let position= *(*h.current_window).cast::<u8>().add((*h.buffers).window_cursor).cast::<crate::value::mbyte::Position>();
-                if super::edit::motion::reovim_oneright((*(*(*(*(*(*h.buffers).reader).insert_ui).text).controller).movement).motion)==0 {direction=1;}
+                if super::edit::motion::reovim_oneright(&raw const crate::input::edit::retired::reovim_insert_motion_host)==0 {direction=1;}
                 *(*h.current_window).cast::<u8>().add((*h.buffers).window_cursor).cast::<crate::value::mbyte::Position>()=position;
             }
             super::buffer::reovim_AppendCharToRedobuff(18,h.buffers);
