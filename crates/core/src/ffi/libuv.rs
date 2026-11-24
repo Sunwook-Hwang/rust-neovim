@@ -307,4 +307,14 @@ unsafe extern "C" {
     pub(crate) fn uv_get_total_memory() -> u64;
     pub(crate) fn uv_timer_get_due_in(timer: *mut c_void) -> u64;
     pub(crate) fn uv_handle_get_data(handle: *mut c_void) -> *mut c_void;
+    #[cfg(windows)]
+    pub(crate) fn uv_tty_set_vterm_state(state: i32);
+    #[cfg(windows)]
+    pub(crate) fn uv_thread_create(
+        thread: *mut *mut c_void,
+        run: unsafe extern "C" fn(*mut c_void),
+        arg: *mut c_void,
+    ) -> i32;
+    #[cfg(windows)]
+    pub(crate) fn uv_thread_detach(thread: *mut *mut c_void) -> i32;
 }

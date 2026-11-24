@@ -53,12 +53,8 @@ unsafe extern "system" {
 }
 use crate::ffi::libc_ext::snprintf;
 
-unsafe extern "C" {
-    fn _open_osfhandle(handle: isize, flags: i32) -> i32;
-    fn _get_osfhandle(fd: i32) -> isize;
-    fn _close(fd: i32) -> i32;
-    fn uv_tty_set_vterm_state(state: i32);
-}
+use crate::ffi::libc_ext::{_close, _get_osfhandle, _open_osfhandle};
+use crate::ffi::libuv::uv_tty_set_vterm_state;
 unsafe fn device(name: &CStr) -> Handle {
     unsafe {
         // GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING

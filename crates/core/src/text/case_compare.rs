@@ -1,10 +1,5 @@
 // Neovim's STRICMP and STRNICMP use the platform C runtime.
-unsafe extern "C" {
-    #[cfg_attr(windows, link_name = "_stricmp")]
-    pub(crate) fn strcasecmp(left: *const u8, right: *const u8) -> i32;
-    #[cfg_attr(windows, link_name = "_strnicmp")]
-    pub(crate) fn strncasecmp(left: *const u8, right: *const u8, length: usize) -> i32;
-}
+pub(crate) use crate::ffi::libc_ext::{strcasecmp, strncasecmp};
 
 #[cfg(test)]
 mod tests {

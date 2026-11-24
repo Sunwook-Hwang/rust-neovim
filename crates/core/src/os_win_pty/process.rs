@@ -35,15 +35,7 @@ pub(super) struct Layout {
 }
 use super::retired::reovim_win_pty;
 
-unsafe extern "C" {
-    fn uv_translate_sys_error(code: i32) -> i32;
-    fn uv_pipe_connect(
-        req: Handle,
-        pipe: Handle,
-        name: *const u8,
-        cb: unsafe extern "C" fn(Handle, i32),
-    );
-}
+use crate::ffi::libuv::{uv_pipe_connect, uv_translate_sys_error};
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetLastError() -> u32;

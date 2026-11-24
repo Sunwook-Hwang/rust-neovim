@@ -3,11 +3,7 @@ use crate::os_win_conpty::reovim_os_conpty_free;
 use core::{ffi::c_void, ptr};
 
 type Handle = *mut c_void;
-unsafe extern "C" {
-    fn uv_thread_create(thread: *mut Handle, run: unsafe extern "C" fn(Handle), arg: Handle)
-    -> i32;
-    fn uv_thread_detach(thread: *mut Handle) -> i32;
-}
+use crate::ffi::libuv::{uv_thread_create, uv_thread_detach};
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn WaitForSingleObject(handle: Handle, timeout: u32) -> u32;

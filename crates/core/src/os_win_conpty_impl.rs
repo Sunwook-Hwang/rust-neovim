@@ -48,9 +48,7 @@ use super::retired::{
     pClosePseudoConsole, pCreatePseudoConsole, pResizePseudoConsole, reovim_conpty_layout,
 };
 
-unsafe extern "C" {
-    fn uv_translate_sys_error(code: i32) -> i32;
-}
+use crate::ffi::libuv::uv_translate_sys_error;
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn CloseHandle(h: Handle) -> i32;

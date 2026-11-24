@@ -226,6 +226,8 @@ unsafe extern "C" {
     #[cfg(windows)]
     pub(crate) fn _write(fd: i32, buf: *const u8, len: u32) -> i32;
     #[cfg(windows)]
+    pub(crate) fn _open_osfhandle(handle: isize, flags: i32) -> i32;
+    #[cfg(windows)]
     pub(crate) fn _get_osfhandle(fd: i32) -> isize;
     #[cfg(windows)]
     pub(crate) fn _close(fd: i32) -> i32;
