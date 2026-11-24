@@ -7,7 +7,6 @@ macro_rules! startup {
     ($name:ident,($($arg:ident:$typ:ty),*),$h:ident,$body:block)=>{
         /// # Safety
         /// Native host storage and services obey the original startup/teardown contracts.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg:$typ,)*) {
             unsafe {let $h=&super::retired::REOVIM_OPTION_HOST.0;$body}
         }

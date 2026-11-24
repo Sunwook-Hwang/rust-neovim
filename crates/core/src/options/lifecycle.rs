@@ -31,7 +31,6 @@ macro_rules! lifecycle {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $h:ident, $body:block) => {
         /// # Safety
         /// Host fields and borrowed option/window storage obey the Native contract.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg:$typ,)*)->$ret {
             unsafe { #[allow(unused_variables)] let $h=&super::retired::REOVIM_OPTION_HOST.0; $body }
         }

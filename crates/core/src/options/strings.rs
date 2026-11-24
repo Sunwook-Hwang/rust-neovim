@@ -17,7 +17,6 @@ macro_rules! string_callback {
     ($name:ident, ($($arg:ident:$typ:ty),*) -> $ret:ty, $h:ident,$body:block) => {
         /// # Safety
         /// Borrowed arguments, host callbacks and option storage follow Native contracts.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name($($arg:$typ,)*)->$ret {
             unsafe {#[allow(unused_variables)] let $h=&super::retired::REOVIM_OPTION_HOST.0;$body}
         }

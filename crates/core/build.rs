@@ -36,6 +36,10 @@ fn upstream_neovim_dir() -> PathBuf {
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    // The symbol resolver scans `src/` to decide whether a generated table
+    // `use`s a callback or declares it `extern "C"`. Rerun on any source change
+    // so a dropped `no_mangle` never meets a stale table (#506 -> #510).
+    println!("cargo:rerun-if-changed=src");
     for sub in [
         "build_codegen/mod.rs",
         "build_codegen/api_dispatch.rs",
