@@ -1,6 +1,6 @@
 //! Window view serialization retains live Native window and option state.
 use super::{
-    SessionHost, field,
+    field,
     path::{
         PathHost, reovim_ses_arglist, reovim_ses_escape_fname, reovim_ses_fname,
         reovim_ses_get_fname, reovim_ses_put_fname,
@@ -14,7 +14,6 @@ const TAGGY_SIZE: usize = 64;
 
 #[repr(C)]
 pub struct ViewHost {
-    pub session: *const SessionHost,
     pub paths: *const PathHost,
     pub view_flags: *const u32,
     pub global_arguments: *const c_void,
@@ -38,16 +37,15 @@ pub(super) unsafe fn read<T: Copy>(object: *const c_void, index: usize, h: &View
 pub(super) unsafe fn address(object: *const c_void, index: usize, h: &ViewHost) -> *const u8 {
     unsafe { object.cast::<u8>().add(*h.offsets.add(index)) }
 }
-pub(super) unsafe fn buffer(window: *const c_void, h: &ViewHost) -> *const c_void {
-    unsafe { field(window, 8, &*h.session) }
+pub(super) unsafe fn buffer(window: *const c_void, _h: &ViewHost) -> *const c_void {
+    unsafe { field(window, 8) }
 }
-unsafe fn editable_buffer(buffer: *const c_void, h: &ViewHost) -> bool {
+unsafe fn editable_buffer(buffer: *const c_void, _h: &ViewHost) -> bool {
     unsafe {
-        let s = &*h.session;
-        if !field::<*const c_void>(buffer, 15, s).is_null() {
+        if !field::<*const c_void>(buffer, 15).is_null() {
             return true;
         }
-        let kind = field::<*const u8>(buffer, 17, s);
+        let kind = field::<*const u8>(buffer, 17);
         !((*kind == b'n' && *kind.add(2) == b'f') || matches!(*kind, b'a' | b'p'))
     }
 }
@@ -66,10 +64,10 @@ pub unsafe extern "C-unwind" fn reovim_put_view(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        let s = &*h.session;
+        let ssop_ptr = super::retired::ssop_flags_ptr();
         let paths = &*h.paths;
         let mut did_next = false;
-        let mut do_cursor = flags == s.flags || *flags & 16384 != 0;
+        let mut do_cursor = flags == ssop_ptr || *flags & 16384 != 0;
         let arguments = read::<*const c_void>(window, 0, h);
         if arguments == h.global_arguments {
             if reovim_put_line(file, c"argglobal".as_ptr().cast()) == 0 {
@@ -92,7 +90,7 @@ pub unsafe extern "C-unwind" fn reovim_put_view(
         let argument_index = read::<i32>(window, 4, h);
         if argument_index != current_argument
             && argument_index < (*address(read(window, 0, h), 1, h).cast::<GArray>()).len
-            && flags == s.flags
+            && flags == ssop_ptr
         {
             if fprintf(
                 file,
@@ -110,7 +108,7 @@ pub unsafe extern "C-unwind" fn reovim_put_view(
                 flags,
                 h.paths,
             );
-            if field::<bool>(buffer(window, h), 16, s) {
+            if field::<bool>(buffer(window, h), 16) {
                 let mut tag = c"".as_ptr().cast::<u8>();
                 let index = read::<i32>(window, 6, h);
                 if index > 0 && index <= read::<i32>(window, 7, h) {
@@ -152,12 +150,13 @@ pub unsafe extern "C-unwind" fn reovim_put_view(
         }
         if read::<i32>(window, 11, h) != 0 {
             let alternate = (h.find_buffer)(read(window, 11, h));
-            if flags == s.flags
+            if flags == ssop_ptr
                 && !alternate.is_null()
-                && !field::<*const u8>(alternate, 14, s).is_null()
-                && *field::<*const u8>(alternate, 14, s) != 0
+                && !field::<*const u8>(alternate, 14).is_null()
+                && *field::<*const u8>(alternate, 14) != 0
                 && read::<i32>(alternate, 12, h) != 0
-                && !(*field::<*const u8>(alternate, 17, s) == b't' && *s.flags & 65536 == 0)
+                && !(*field::<*const u8>(alternate, 17) == b't'
+                    && super::retired::ssop_flags() & 65536 == 0)
                 && (fputs(c"balt ".as_ptr().cast(), file) < 0
                     || reovim_ses_fname(file, alternate, flags, true, h.paths) == 0)
             {
@@ -189,8 +188,8 @@ pub unsafe extern "C-unwind" fn reovim_put_view(
         }
         if *flags & 8192 != 0
             && !read::<*const u8>(buffer(window, h), 10, h).is_null()
-            && (*field::<*const u8>(buffer(window, h), 17, s) == 0
-                || field::<bool>(buffer(window, h), 16, s))
+            && (*field::<*const u8>(buffer(window, h), 17) == 0
+                || field::<bool>(buffer(window, h), 16))
             && (h.folds)(file, window) == 0
         {
             return 0;
@@ -231,12 +230,12 @@ pub unsafe extern "C-unwind" fn reovim_put_view(
                 }
             } else if read::<i32>(window, 17, h) == 0
                 && read::<i32>(window, 18, h) > 0
-                && field::<i32>(window, 6, s) > 0
+                && field::<i32>(window, 6) > 0
             {
-                let column = field::<i32>(window, 1, s);
-                let width = field::<i32>(window, 6, s);
-                if fprintf(file,c"let s:c = %lld - ((%lld * winwidth(0) + %lld) / %lld)\nif s:c > 0\n  exe 'normal! ' . s:c . '|zs' . %lld . '|'\nelse\n".as_ptr().cast(),i64::from(column)+1,i64::from(column-read::<i32>(window,18,h)),i64::from(width/2),i64::from(width),i64::from(column)+1)<0 || reovim_put_view_curpos(file,window,c"  ".as_ptr().cast(),h.session)==0 || reovim_put_line(file,c"endif".as_ptr().cast())==0 {return 0;}
-            } else if reovim_put_view_curpos(file, window, c"".as_ptr().cast(), h.session) == 0 {
+                let column = field::<i32>(window, 1);
+                let width = field::<i32>(window, 6);
+                if fprintf(file,c"let s:c = %lld - ((%lld * winwidth(0) + %lld) / %lld)\nif s:c > 0\n  exe 'normal! ' . s:c . '|zs' . %lld . '|'\nelse\n".as_ptr().cast(),i64::from(column)+1,i64::from(column-read::<i32>(window,18,h)),i64::from(width/2),i64::from(width),i64::from(column)+1)<0 || reovim_put_view_curpos(file,window,c"  ".as_ptr().cast())==0 || reovim_put_line(file,c"endif".as_ptr().cast())==0 {return 0;}
+            } else if reovim_put_view_curpos(file, window, c"".as_ptr().cast()) == 0 {
                 return 0;
             }
         }
@@ -257,7 +256,6 @@ pub unsafe extern "C-unwind" fn reovim_put_view(
 crate::foundations::layout!(
     reovim_session_view_host_layout,
     ViewHost {
-        session,
         paths,
         view_flags,
         global_arguments,

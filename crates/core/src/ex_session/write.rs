@@ -47,7 +47,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void, host: *con
         let h = &*host;
         let o = &*h.opens;
         let v = &*o.views;
-        let s = &*v.session;
         let paths = &*v.paths;
         let view = *h.commands;
         let session = *h.commands.add(1);
@@ -90,7 +89,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void, host: *con
             let flags = if command() == view {
                 v.view_flags
             } else {
-                s.flags
+                super::retired::ssop_flags_ptr()
             };
             if command() == vimrc {
                 reovim_put_line(file, c"version 6.0".as_ptr().cast());
@@ -118,12 +117,12 @@ pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void, host: *con
                     {
                         *directory = 0;
                     }
-                    if *directory != 0 && *s.flags & 2048 != 0 {
+                    if *directory != 0 && super::retired::ssop_flags() & 2048 != 0 {
                         if (h.file_directory)(filename) == 1 {
                             (h.shorten_names)();
                         }
                     } else if *directory != 0
-                        && *s.flags & 4096 != 0
+                        && super::retired::ssop_flags() & 4096 != 0
                         && !(*o.global_directory).is_null()
                         && (h.chdir)(*o.global_directory) == 0
                     {
@@ -131,8 +130,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_mkrc(argument: *mut c_void, host: *con
                     }
                     failed |= reovim_makeopens(file, directory, h.opens) == 0;
                     if *directory != 0
-                        && (*s.flags & 2048 != 0
-                            || *s.flags & 4096 != 0 && !(*o.global_directory).is_null())
+                        && (super::retired::ssop_flags() & 2048 != 0
+                            || super::retired::ssop_flags() & 4096 != 0
+                                && !(*o.global_directory).is_null())
                     {
                         if (h.chdir)(directory) != 0 {
                             (h.error)(0);

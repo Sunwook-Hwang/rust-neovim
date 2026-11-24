@@ -70,16 +70,16 @@ unsafe extern "C" {
         exit: Walk,
     ) -> i32;
 }
-unsafe fn allocate_zero_end(h: &DecodeHost, size: usize) -> *mut u8 {
+unsafe fn allocate_zero_end(_h: &DecodeHost, size: usize) -> *mut u8 {
     unsafe {
-        let bytes = ((&*h.values).malloc)(size + 1).cast::<u8>();
+        let bytes = (value_host().malloc)(size + 1).cast::<u8>();
         *bytes.add(size) = 0;
         bytes
     }
 }
 unsafe fn enter(h: &DecodeHost, node: *mut Node, root: *mut Value) {
     unsafe {
-        let v = &*h.values;
+        let v = value_host();
         let candidate = node.sub(1);
         let parent = if (*candidate).position == usize::MAX {
             ptr::null_mut()
@@ -178,9 +178,9 @@ unsafe fn enter(h: &DecodeHost, node: *mut Node, root: *mut Value) {
         }
     }
 }
-unsafe fn free_error(h: &DecodeHost, parser: *mut Parser) {
+unsafe fn free_error(_h: &DecodeHost, parser: *mut Parser) {
     unsafe {
-        let v = &*h.values;
+        let v = value_host();
         for i in 0..(*parser).size as usize {
             let node = ptr::addr_of_mut!((*parser).items).cast::<Node>().add(i);
             if matches!((*node).token.kind, 8..=11) {
@@ -192,7 +192,7 @@ unsafe fn free_error(h: &DecodeHost, parser: *mut Parser) {
 }
 unsafe fn exit(h: &DecodeHost, node: *mut Node) {
     unsafe {
-        let v = &*h.values;
+        let v = value_host();
         let result = (*node).data[0].pointer.cast::<Value>();
         let token = (*node).token;
         match token.kind {
@@ -223,7 +223,7 @@ unsafe fn exit(h: &DecodeHost, node: *mut Node) {
                     },
                 );
                 expression::evaluator::parser::reovim_encode_list_write(
-                    h.evaluator,
+                    crate::host_tables::evaluator(),
                     bytes.cast(),
                     (*node).data[1].pointer.cast(),
                     token.length as usize,
@@ -396,7 +396,7 @@ pub unsafe extern "C" fn reovim_mpack_unpack(
         let status = parse(h, parser, data, size);
         if status != 0 {
             free_error(h, parser);
-            ((&*h.values).clear)(result);
+            (value_host().clear)(result);
         }
         status
     }

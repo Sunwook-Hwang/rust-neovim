@@ -147,7 +147,7 @@ unsafe fn special_dict(
     copy_id: i32,
 ) -> Option<bool> {
     unsafe {
-        let values = &*(*h.decode).values;
+        let values = value::decode::value_host();
         let type_item = value::reovim_tv_dict_find(values, input, c"_TYPE".as_ptr().cast(), 5);
         if type_item.is_null() || (*type_item).value.kind != 4 {
             return None;
@@ -157,7 +157,8 @@ unsafe fn special_dict(
             return None;
         }
         let mut kind = 0;
-        while kind < 8 && (*type_item).value.data.list.cast_const() != *(*h.decode).types.add(kind)
+        while kind < 8
+            && (*type_item).value.data.list.cast_const() != value::decode::msgpack_type_list(kind)
         {
             kind += 1;
         }
@@ -331,7 +332,7 @@ unsafe fn encode(state: *mut State, h: &ConverterHost, input: Value) -> bool {
         let copy_id = evaluator::reovim_get_copyID(h.evaluator);
         let mut frames = Stack::<Frame>::new();
         let mut okay = one(state, h, &mut frames, input, copy_id);
-        let values = &*(*h.decode).values;
+        let values = value::decode::value_host();
         while okay && frames.len() != 0 {
             let index = frames.len() - 1;
             let mut frame = frames.item(index);

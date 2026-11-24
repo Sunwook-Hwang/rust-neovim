@@ -1,23 +1,21 @@
 //! Vim position conversion shares Rust list and Unicode traversal.
+use super::retired::hosts;
 use super::*;
-#[repr(C)]
-pub struct PositionHost {
-    evaluator: *const EvaluatorHost,
-    result: *mut Position,
-    current_window: *const *mut u8,
-    visual_active: *const bool,
-    visual: *const Position,
-    pub(super) offsets: [usize; 5],
-    mark_number: usize,
-}
-unsafe fn characters(h: &PositionHost, buffer: *mut u8, line: i32) -> i32 {
+pub type PositionHost = u8;
+/// `offsetof(win_T, w_buffer)`, `w_cursor`, `w_topline`, `w_botline`;
+/// `offsetof(buf_T, b_ml.ml_line_count)`
+pub(super) const OFFSETS: [usize; 5] = [8, 136, 364, 608, 8];
+/// `offsetof(fmark_T, fnum)`
+const MARK_NUMBER: usize = 12;
+
+unsafe fn characters(buffer: *mut u8, line: i32) -> i32 {
     unsafe {
-        let e = &*(*h.evaluator).expression;
+        let e = &*(*crate::host_tables::evaluator()).expression;
         crate::text_unicode::reovim_text_clusters(
             crate::storage::memline::native::ml_get_buf(buffer.cast(), line),
             0,
             false,
-            crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,
+            hosts::utf8proc_grapheme_break_stateful,
             *e.arabic != 0 && *e.termbidi == 0,
         )
     }
@@ -26,7 +24,7 @@ unsafe fn characters(h: &PositionHost, buffer: *mut u8, line: i32) -> i32 {
 /// Native window/mark layouts and persistent position storage obey var2fpos.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_var2fpos(
-    host: *const PositionHost,
+    _host: *const PositionHost,
     tv: *const Value,
     dollar: bool,
     number: *mut i32,
@@ -34,10 +32,10 @@ pub unsafe extern "C" fn reovim_var2fpos(
     window: *mut u8,
 ) -> *mut Position {
     unsafe {
-        let h = &*host;
-        let v = &*(*(*h.evaluator).expression).value;
-        let pos = h.result;
-        let buffer = *window.add(h.offsets[0]).cast::<*mut u8>();
+        let ev = crate::host_tables::evaluator();
+        let v = &*(*(*ev).expression).value;
+        let pos = (&raw mut hosts::reovim_position_result).cast::<Position>();
+        let buffer = *window.add(OFFSETS[0]).cast::<*mut u8>();
         if (*tv).kind == LIST {
             let list = (*tv).data.list;
             if list.is_null() {
@@ -45,7 +43,7 @@ pub unsafe extern "C" fn reovim_var2fpos(
             }
             let mut error = false;
             (*pos).line = crate::value::reovim_tv_list_find_nr(v, list, 0, &mut error) as i32;
-            if error || (*pos).line <= 0 || (*pos).line > *buffer.add(h.offsets[4]).cast::<i32>() {
+            if error || (*pos).line <= 0 || (*pos).line > *buffer.add(OFFSETS[4]).cast::<i32>() {
                 return ptr::null_mut();
             }
             (*pos).column = crate::value::reovim_tv_list_find_nr(v, list, 1, &mut error) as i32;
@@ -53,7 +51,7 @@ pub unsafe extern "C" fn reovim_var2fpos(
                 return ptr::null_mut();
             }
             let length = if charcol {
-                characters(h, buffer, (*pos).line)
+                characters(buffer, (*pos).line)
             } else {
                 crate::storage::memline::native::ml_get_buf_len(buffer.cast(), (*pos).line)
             };
@@ -81,13 +79,13 @@ pub unsafe extern "C" fn reovim_var2fpos(
             return ptr::null_mut();
         }
         (*pos).line = 0;
-        let cursor = window.add(h.offsets[1]).cast::<Position>();
+        let cursor = window.add(OFFSETS[1]).cast::<Position>();
         if *name == b'.' {
             ptr::copy(cursor, pos, 1);
         } else if *name == b'v' && *name.add(1) == 0 {
             ptr::copy(
-                if *h.visual_active && window == *h.current_window {
-                    h.visual
+                if hosts::visual_active() && window == hosts::curwin().cast::<u8>() {
+                    (&raw const hosts::VIsual).cast::<Position>()
                 } else {
                     cursor
                 },
@@ -96,20 +94,19 @@ pub unsafe extern "C" fn reovim_var2fpos(
             );
         } else if *name == b'\'' {
             let markname = i32::from(*name.add(1));
-            let mark =
-                super::retired::hosts::reovim_position_mark(buffer.cast(), window.cast(), markname);
+            let mark = hosts::reovim_position_mark(buffer.cast(), window.cast(), markname);
             if mark.is_null() || (*mark.cast::<Position>()).line <= 0 {
                 return ptr::null_mut();
             }
             ptr::copy(mark.cast::<Position>(), pos, 1);
             if (markname as u8).is_ascii_uppercase() || (markname as u8).is_ascii_digit() {
-                *number = *mark.add(h.mark_number).cast::<i32>();
+                *number = *mark.add(MARK_NUMBER).cast::<i32>();
             }
         }
         if (*pos).line != 0 {
             if charcol {
                 (*pos).column = parser::reovim_buf_byteidx_to_charidx(
-                    h.evaluator,
+                    ev,
                     buffer.cast(),
                     (*pos).line,
                     (*pos).column,
@@ -119,26 +116,26 @@ pub unsafe extern "C" fn reovim_var2fpos(
         }
         (*pos).added = 0;
         if *name == b'w' && dollar {
-            h.check_cursor(window.cast());
+            check_cursor(window.cast());
             (*pos).column = 0;
             if *name.add(1) == b'0' {
-                h.update_top(window.cast());
-                (*pos).line = (*window.add(h.offsets[2]).cast::<i32>()).max(1);
+                update_top(window.cast());
+                (*pos).line = (*window.add(OFFSETS[2]).cast::<i32>()).max(1);
                 return pos;
             } else if *name.add(1) == b'$' {
-                h.validate_bottom(window.cast());
-                let bottom = *window.add(h.offsets[3]).cast::<i32>();
+                validate_bottom(window.cast());
+                let bottom = *window.add(OFFSETS[3]).cast::<i32>();
                 (*pos).line = if bottom > 0 { bottom - 1 } else { 0 };
                 return pos;
             }
         } else if *name == b'$' {
             if dollar {
-                (*pos).line = *buffer.add(h.offsets[4]).cast::<i32>();
+                (*pos).line = *buffer.add(OFFSETS[4]).cast::<i32>();
                 (*pos).column = 0;
             } else {
                 (*pos).line = (*cursor).line;
                 (*pos).column = if charcol {
-                    characters(h, buffer, (*cursor).line)
+                    characters(buffer, (*cursor).line)
                 } else {
                     crate::storage::memline::native::ml_get_buf_len(buffer.cast(), (*cursor).line)
                 };
@@ -148,45 +145,31 @@ pub unsafe extern "C" fn reovim_var2fpos(
         ptr::null_mut()
     }
 }
-crate::foundations::layout!(
-    reovim_position_layout,
-    PositionHost {
-        evaluator,
-        result,
-        current_window,
-        visual_active,
-        visual,
-        offsets,
-        mark_number
-    }
-);
 
-impl PositionHost {
-    #[inline]
-    pub(crate) unsafe fn check_cursor(&self, a0: *mut c_void) {
-        unsafe {
-            crate::cursor::viewport::reovim_check_cursor_moved(
-                a0,
-                (*(*(*self.evaluator).window_owner).mouse).viewport,
-            )
-        }
+#[inline]
+unsafe fn check_cursor(a0: *mut c_void) {
+    unsafe {
+        crate::cursor::viewport::reovim_check_cursor_moved(
+            a0,
+            (*(*(*crate::host_tables::evaluator()).window_owner).mouse).viewport,
+        )
     }
-    #[inline]
-    pub(crate) unsafe fn update_top(&self, a0: *mut c_void) {
-        unsafe {
-            crate::cursor::viewport::scroll::reovim_update_topline(
-                a0,
-                (*(*(*(*self.evaluator).window_owner).mouse).viewport).scroll,
-            )
-        }
+}
+#[inline]
+unsafe fn update_top(a0: *mut c_void) {
+    unsafe {
+        crate::cursor::viewport::scroll::reovim_update_topline(
+            a0,
+            (*(*(*(*crate::host_tables::evaluator()).window_owner).mouse).viewport).scroll,
+        )
     }
-    #[inline]
-    pub(crate) unsafe fn validate_bottom(&self, a0: *mut c_void) {
-        unsafe {
-            crate::cursor::viewport::reovim_validate_botline_win(
-                a0,
-                (*(*(*self.evaluator).window_owner).mouse).viewport,
-            )
-        }
+}
+#[inline]
+unsafe fn validate_bottom(a0: *mut c_void) {
+    unsafe {
+        crate::cursor::viewport::reovim_validate_botline_win(
+            a0,
+            (*(*(*crate::host_tables::evaluator()).window_owner).mouse).viewport,
+        )
     }
 }

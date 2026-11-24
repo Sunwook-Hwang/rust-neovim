@@ -5,28 +5,32 @@ pub(crate) const MP_INTEGER: i32 = 2;
 pub(crate) const MP_MAP: i32 = 6;
 pub(crate) const MP_EXT: i32 = 7;
 
-#[repr(C)]
-pub struct DecodeHost {
-    pub(crate) values: *const ValueHost,
-    pub(crate) types: *const *const List,
-    expression: *const expression::ExpressionHost,
-    evaluator: *const expression::evaluator::EvaluatorHost,
+pub type DecodeHost = u8;
+
+#[inline]
+pub(crate) unsafe fn value_host() -> &'static ValueHost {
+    unsafe { &*crate::host_tables::value() }
 }
+
+#[inline]
+pub(crate) unsafe fn msgpack_type_list(kind: usize) -> *const List {
+    unsafe { json::retired::eval_msgpack_type_lists[kind] }
+}
+
 /// # Safety
 /// Output, input value and msgpack type data follow Native decoder ownership.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decode_special(
-    host: *const DecodeHost,
+    _host: *const DecodeHost,
     output: *mut Value,
     kind: i32,
     value: Value,
 ) {
     unsafe {
-        let h = &*host;
-        let v = &*h.values;
+        let v = value_host();
         let dict = reovim_tv_dict_alloc(v);
         let type_item = reovim_tv_dict_item_alloc_len(v, c"_TYPE".as_ptr().cast(), 5);
-        let list = *h.types.add(kind as usize);
+        let list = json::retired::eval_msgpack_type_lists[kind as usize];
         (*type_item).value = Value {
             kind: LIST,
             lock: 0,
@@ -56,11 +60,10 @@ pub unsafe extern "C" fn reovim_decode_map(
     length: isize,
 ) -> *mut List {
     unsafe {
-        let h = &*host;
-        let list = reovim_tv_list_alloc(&*h.values, length);
+        let list = reovim_tv_list_alloc(value_host(), length);
         (*list).refs += 1;
         reovim_decode_special(
-            h,
+            host,
             output,
             MP_MAP,
             Value {
@@ -76,15 +79,14 @@ pub unsafe extern "C" fn reovim_decode_map(
 /// Source is readable for length bytes; ownership is transferred when allocated.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_decode_string(
-    host: *const DecodeHost,
+    _host: *const DecodeHost,
     text: *const u8,
     length: usize,
     force_blob: bool,
     allocated: bool,
 ) -> Value {
     unsafe {
-        let h = &*host;
-        let v = &*h.values;
+        let v = value_host();
         let blob = force_blob
             || (!text.is_null() && core::slice::from_raw_parts(text, length).contains(&0));
         if blob {
@@ -119,15 +121,6 @@ pub unsafe extern "C" fn reovim_decode_string(
         }
     }
 }
-crate::foundations::layout!(
-    reovim_decode_layout,
-    DecodeHost {
-        values,
-        types,
-        expression,
-        evaluator
-    }
-);
 
 #[path = "decode/json.rs"]
 pub mod json;

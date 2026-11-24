@@ -8,14 +8,10 @@ use super::super::msgpack::{
     Parser, reovim_mpack_error_free, reovim_mpack_parse, reovim_mpack_unpack,
 };
 use super::*;
-use crate::value::expression::{ExpressionHost, evaluator::EvaluatorHost};
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_value_host: ValueHost;
-    static reovim_expression_host: ExpressionHost;
-    static reovim_evaluator_host: EvaluatorHost;
-    static eval_msgpack_type_lists: [*const List; 8];
+    pub(crate) static eval_msgpack_type_lists: [*const List; 8];
     pub(crate) fn xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void;
 }
 
@@ -77,15 +73,8 @@ pub static reovim_decode_native_callbacks: RetiredDecodeCallbacks = RetiredDecod
     conversion_error: reovim_json_conversion_error,
 };
 
-// SAFETY: the table is immutable; it only names C/Rust objects and functions.
-unsafe impl Sync for DecodeHost {}
 #[unsafe(no_mangle)]
-pub static reovim_decode_host: DecodeHost = DecodeHost {
-    values: &raw const reovim_value_host,
-    types: (&raw const eval_msgpack_type_lists).cast(),
-    expression: &raw const reovim_expression_host,
-    evaluator: &raw const reovim_evaluator_host,
-};
+pub static reovim_decode_host: DecodeHost = 0;
 
 /// # Safety
 /// `decode_create_map_special_dict()` contract: `output` is writable.

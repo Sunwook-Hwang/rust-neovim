@@ -179,10 +179,9 @@ pub unsafe extern "C" fn reovim_rpc_request(
 ) {
     unsafe {
         let h = &*host;
-        let p = &*h.provider;
         (*result).kind = NUMBER;
         (*result).data.number = 0;
-        let nesting = *p.nesting;
+        let nesting = *super::retired::hosts::provider_call_nesting_ptr();
         if (*h.evaluator).secure() {
             return;
         }
@@ -217,26 +216,32 @@ pub unsafe extern "C" fn reovim_rpc_request(
         let mut full = false;
         let mut buffer_number = 0;
         let mut entry = core::mem::MaybeUninit::<userfunc::SavedCall>::uninit();
+        let user = (&raw const super::retired::hosts::reovim_user_function_host)
+            .cast::<userfunc::UserFunctionHost>();
+        let scope =
+            (&raw mut super::retired::hosts::provider_caller_scope).cast::<provider::CallerScope>();
+        let current_script =
+            (&raw mut super::retired::hosts::current_sctx).cast::<parser::ScriptContext>();
+        let stack = (&raw mut super::retired::hosts::exestack).cast::<GArray>();
         if nesting != 0 {
-            script.write(*p.script);
-            filename = *p.filename;
-            pattern = *p.pattern;
-            full = *p.full;
-            buffer_number = *p.buffer;
-            userfunc::reovim_user_save_funccal(p.user, entry.as_mut_ptr());
-            *p.script.cast_mut() = (*p.scope).script;
-            let stack = p.stack.cast_mut();
+            script.write(*current_script);
+            filename = *super::retired::hosts::autocmd_fname_ptr();
+            pattern = *super::retired::hosts::autocmd_match_ptr();
+            full = *super::retired::hosts::autocmd_fname_full_ptr();
+            buffer_number = *super::retired::hosts::autocmd_bufnr_ptr();
+            userfunc::reovim_user_save_funccal(user, entry.as_mut_ptr());
+            *current_script = (*scope).script;
             garray::reovim_ga_grow((*values(h)).array, stack, 1);
             *(*stack)
                 .data
                 .cast::<provider::StackEntry>()
-                .add((*stack).len as usize) = (*p.scope).entry;
+                .add((*stack).len as usize) = (*scope).entry;
             (*stack).len += 1;
-            *p.filename.cast_mut() = (*p.scope).filename;
-            *p.pattern.cast_mut() = (*p.scope).pattern;
-            *p.full.cast_mut() = (*p.scope).full;
-            *p.buffer.cast_mut() = (*p.scope).buffer;
-            userfunc::reovim_user_set_current_funccal(p.user, (*p.scope).call.cast());
+            *super::retired::hosts::autocmd_fname_ptr() = (*scope).filename;
+            *super::retired::hosts::autocmd_match_ptr() = (*scope).pattern;
+            *super::retired::hosts::autocmd_fname_full_ptr() = (*scope).full;
+            *super::retired::hosts::autocmd_bufnr_ptr() = (*scope).buffer;
+            userfunc::reovim_user_set_current_funccal(user, (*scope).call.cast());
         }
         let mut error = ApiError {
             kind: -1,
@@ -250,13 +255,13 @@ pub unsafe extern "C" fn reovim_rpc_request(
             funcs_retired::native::rpc_send_call(channel, method, array, &mut memory, &mut error);
         finish(h, &mut arena);
         if nesting != 0 {
-            *p.script.cast_mut() = script.assume_init();
-            (*p.stack.cast_mut()).len -= 1;
-            *p.filename.cast_mut() = filename;
-            *p.pattern.cast_mut() = pattern;
-            *p.full.cast_mut() = full;
-            *p.buffer.cast_mut() = buffer_number;
-            userfunc::reovim_user_restore_funccal(p.user);
+            *current_script = script.assume_init();
+            (*stack).len -= 1;
+            *super::retired::hosts::autocmd_fname_ptr() = filename;
+            *super::retired::hosts::autocmd_match_ptr() = pattern;
+            *super::retired::hosts::autocmd_fname_full_ptr() = full;
+            *super::retired::hosts::autocmd_bufnr_ptr() = buffer_number;
+            userfunc::reovim_user_restore_funccal(user);
         }
         if error.kind != -1 {
             let channel_ptr = funcs_retired::native::reovim_channel_find_native(channel);

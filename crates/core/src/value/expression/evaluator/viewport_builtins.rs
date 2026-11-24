@@ -17,7 +17,6 @@ pub unsafe extern "C" fn reovim_viewport_virtcol(
 ) {
     unsafe {
         let h = &*host;
-        let p = &*h.position;
         let v = (*(*h.evaluator).expression).value;
         let mut first: i32 = 0;
         let mut last: i32 = 0;
@@ -34,12 +33,12 @@ pub unsafe extern "C" fn reovim_viewport_virtcol(
                 }
                 funcs_retired::native::check_cursor(window);
             }
-            let buffer = *window.add(p.offsets[0]).cast::<*mut u8>();
+            let buffer = *window.add(position::OFFSETS[0]).cast::<*mut u8>();
             let mut number = *buffer.add(h.buffer_number_offset).cast::<i32>();
             let pos =
                 position::reovim_var2fpos(h.position, args, false, &mut number, false, window);
             if !pos.is_null()
-                && (*pos).line <= *buffer.add(p.offsets[4]).cast::<i32>()
+                && (*pos).line <= *buffer.add(position::OFFSETS[4]).cast::<i32>()
                 && number == *buffer.add(h.buffer_number_offset).cast::<i32>()
             {
                 if (*pos).column < 0 {

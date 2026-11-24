@@ -32,7 +32,7 @@ unsafe fn find(h: &ChannelBuiltinHost, id: u64) -> *mut u8 {
     unsafe {
         let empty = ptr::null_mut::<u8>();
         let slot = crate::maps::reovim_map_get(
-            (*h.system).channels,
+            (&raw mut super::retired::hosts::channels).cast(),
             ptr::addr_of!(id).cast(),
             8,
             1,

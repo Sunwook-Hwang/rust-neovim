@@ -5208,8 +5208,8 @@ impl EvaluatorHost {
                 b't' => *(*self.current_tab)
                     .byte_add((*self.window_owner).tab_vars)
                     .cast::<*mut Dict>(),
-                b'a' => userfunc::reovim_user_get_funccal_args_dict((*self.gc).user),
-                b'l' => userfunc::reovim_user_get_funccal_local_dict((*self.gc).user),
+                b'a' => userfunc::reovim_user_get_funccal_args_dict(gc::user_host()),
+                b'l' => userfunc::reovim_user_get_funccal_local_dict(gc::user_host()),
                 _ => std::process::abort(),
             }
         }
@@ -5218,7 +5218,7 @@ impl EvaluatorHost {
         unsafe {
             match a0 as u8 {
                 b'b' => (*self.current_buffer)
-                    .byte_add((*(*self.gc).root).buffer_offsets[1])
+                    .byte_add(gc::BUFFER_OFFSETS[1])
                     .cast::<DictItem>(),
                 b'w' => (*self.current_window)
                     .byte_add((*self.window_owner).win_winvar)
@@ -5228,8 +5228,8 @@ impl EvaluatorHost {
                     .cast::<DictItem>(),
                 b'g' => (*lifecycle::var_runtime_host()).global_scope,
                 b'v' => (*lifecycle::var_runtime_host()).vim_scope,
-                b'a' => userfunc::reovim_user_get_funccal_args_var((*self.gc).user),
-                b'l' => userfunc::reovim_user_get_funccal_local_var((*self.gc).user),
+                b'a' => userfunc::reovim_user_get_funccal_args_var(gc::user_host()),
+                b'l' => userfunc::reovim_user_get_funccal_local_var(gc::user_host()),
                 b's' => (self.script_dict)(*self.script_id)
                     .byte_sub(offset_of!(vars::ScriptVars, dict))
                     .byte_add(offset_of!(vars::ScriptVars, item))
@@ -5239,7 +5239,7 @@ impl EvaluatorHost {
         }
     }
     pub(crate) unsafe fn scoped_var(&self, a0: *const u8, a1: usize, a2: i32) -> *mut DictItem {
-        unsafe { userfunc::reovim_user_find_var_in_scoped_ht((*self.gc).user, a0, a1, a2) }
+        unsafe { userfunc::reovim_user_find_var_in_scoped_ht(gc::user_host(), a0, a1, a2) }
     }
     pub(crate) unsafe fn variable_slot(&self, a0: i32) -> *mut DictItem {
         unsafe {
@@ -5248,7 +5248,7 @@ impl EvaluatorHost {
         }
     }
     pub(crate) unsafe fn function_exists(&self, a0: *const u8, a1: bool) -> bool {
-        unsafe { userfunc::reovim_user_function_exists((*self.gc).user, a0, a1) }
+        unsafe { userfunc::reovim_user_function_exists(gc::user_host(), a0, a1) }
     }
     pub(crate) unsafe fn command_fill(&self, a0: *mut c_void, a1: *mut EvalArg) {
         unsafe {
@@ -5286,10 +5286,10 @@ impl EvaluatorHost {
         unsafe { crate::environment::reovim_vim_getenv(a0) }
     }
     pub(crate) unsafe fn simple_lua(&self, a0: *const u8, a1: usize, a2: *mut Value) -> i32 {
-        unsafe { userfunc::reovim_user_call_simple_luafunc((*self.gc).user, a0, a1, a2) }
+        unsafe { userfunc::reovim_user_call_simple_luafunc(gc::user_host(), a0, a1, a2) }
     }
     pub(crate) unsafe fn simple_func(&self, a0: *const u8, a1: usize, a2: *mut Value) -> i32 {
-        unsafe { userfunc::reovim_user_call_simple_func((*self.gc).user, a0, a1, a2) }
+        unsafe { userfunc::reovim_user_call_simple_func(gc::user_host(), a0, a1, a2) }
     }
     pub(crate) unsafe fn call_func(
         &self,
@@ -5300,7 +5300,7 @@ impl EvaluatorHost {
         a4: *mut Value,
         a5: *mut FuncExec,
     ) -> i32 {
-        unsafe { userfunc::reovim_user_call_func((*self.gc).user, a0, a1, a2, a3, a4, a5) }
+        unsafe { userfunc::reovim_user_call_func(gc::user_host(), a0, a1, a2, a3, a4, a5) }
     }
     pub(crate) unsafe fn regex_compile(&self, a0: *const u8, a1: i32) -> *mut c_void {
         unsafe { crate::regex::reovim_vim_regcomp(a0, a1, lifecycle::regex_host()).cast() }
@@ -5331,7 +5331,7 @@ impl EvaluatorHost {
         }
     }
     pub(crate) unsafe fn function_unref(&self, a0: *mut c_void) {
-        unsafe { userfunc::reovim_user_func_ptr_unref((*self.gc).user, a0.cast()) }
+        unsafe { userfunc::reovim_user_func_ptr_unref(gc::user_host(), a0.cast()) }
     }
     pub(crate) unsafe fn interp_expr(&self, a0: *mut u8, a1: *mut GArray, a2: bool) -> *mut u8 {
         unsafe { parser::reovim_eval_one_expr_in_str(self, a0, a1, a2) }
@@ -5357,7 +5357,7 @@ impl EvaluatorHost {
         unsafe { a0 == self.lua_partial() }
     }
     pub(crate) unsafe fn scriptlocal_name(&self, a0: *const u8) -> *mut u8 {
-        unsafe { userfunc::reovim_user_get_scriptlocal_funcname((*self.gc).user, a0.cast_mut()) }
+        unsafe { userfunc::reovim_user_get_scriptlocal_funcname(gc::user_host(), a0.cast_mut()) }
     }
     pub(crate) unsafe fn format_values(
         &self,
@@ -5390,12 +5390,12 @@ impl EvaluatorHost {
         unsafe { crate::environment::reovim_os_env_exists(a0, a1) }
     }
     pub(crate) unsafe fn function_error(&self, a0: *const u8, a1: *const u8) {
-        unsafe { userfunc::reovim_user_emsg_funcname((*self.gc).user, a0, a1) }
+        unsafe { userfunc::reovim_user_emsg_funcname(gc::user_host(), a0, a1) }
     }
     pub(crate) unsafe fn translate_function(&self, a0: *mut *mut u8, a1: bool, a2: i32) -> *mut u8 {
         unsafe {
             userfunc::reovim_user_trans_function_name(
-                (*self.gc).user,
+                gc::user_host(),
                 a0,
                 a1,
                 a2,
@@ -5516,9 +5516,7 @@ impl EvaluatorHost {
     pub(crate) unsafe fn target_item(&self, a0: i32, a1: *mut c_void) -> *mut DictItem {
         unsafe {
             match a0 as u8 {
-                b'b' => a1
-                    .byte_add((*(*self.gc).root).buffer_offsets[1])
-                    .cast::<DictItem>(),
+                b'b' => a1.byte_add(gc::BUFFER_OFFSETS[1]).cast::<DictItem>(),
                 b'w' => a1
                     .byte_add((*self.window_owner).win_winvar)
                     .cast::<DictItem>(),
@@ -5604,23 +5602,23 @@ impl EvaluatorHost {
     }
     pub(crate) unsafe fn printable_function(&self, a0: *const c_void) -> *const u8 {
         unsafe {
-            userfunc::reovim_user_printable_func_name((*self.gc).user, a0.cast_mut().cast())
+            userfunc::reovim_user_printable_func_name(gc::user_host(), a0.cast_mut().cast())
                 .cast_const()
         }
     }
     pub(crate) unsafe fn save_function(&self, a0: *mut *mut u8, a1: bool, a2: i32) -> *mut u8 {
         unsafe {
-            userfunc::reovim_user_save_function_name((*self.gc).user, a0, a1, a2, ptr::null_mut())
+            userfunc::reovim_user_save_function_name(gc::user_host(), a0, a1, a2, ptr::null_mut())
         }
     }
     pub(crate) unsafe fn find_function(&self, a0: *const u8) -> *mut c_void {
-        unsafe { userfunc::reovim_user_find_func((*self.gc).user, a0).cast() }
+        unsafe { userfunc::reovim_user_find_func(gc::user_host(), a0).cast() }
     }
     pub(crate) unsafe fn translated_exists(&self, a0: *const u8) -> bool {
-        unsafe { userfunc::reovim_user_translated_function_exists((*self.gc).user, a0) }
+        unsafe { userfunc::reovim_user_translated_function_exists(gc::user_host(), a0) }
     }
     pub(crate) unsafe fn function_ref(&self, a0: *mut c_void) {
-        unsafe { userfunc::reovim_user_func_ptr_ref((*self.gc).user, a0.cast()) }
+        unsafe { userfunc::reovim_user_func_ptr_ref(gc::user_host(), a0.cast()) }
     }
     pub(crate) unsafe fn get_buffer_line(&self, a0: *mut c_void, a1: i32) -> *const u8 {
         unsafe { crate::storage::memline::reovim_ml_get_buf(a0, a1, lifecycle::memline_host()) }

@@ -423,7 +423,7 @@ stdlib!(reovim_lua_std_getvar,(h,state:*mut State)->i32,{
     let dict = scope(state, h);
     let mut len = 0;
     let name = luaL_checklstring(state, 3, &mut len);
-    let v = &*(*(*h.converter).decode).values;
+    let v = crate::value::decode::value_host();
     let mut item = value::reovim_tv_dict_find(v, dict, name, len as isize);
     if item.is_null() && dict == (h.global_dict)() {
         if !(h.autoload)(name, len, false) || (h.aborting)() {
@@ -443,7 +443,7 @@ stdlib!(reovim_lua_std_setvar,(h,state:*mut State)->i32,{
     let key = luaL_checklstring(state, 3, &mut len);
     let del = lua_gettop(state) < 4 || lua_type(state, 4) == NIL;
     let c = &*h.converter;
-    let v = &*(*c.decode).values;
+    let v = crate::value::decode::value_host();
     let mut error = ApiError {
         kind: c.no_error,
         message: ptr::null_mut(),

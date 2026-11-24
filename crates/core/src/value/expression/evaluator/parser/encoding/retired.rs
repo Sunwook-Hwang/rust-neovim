@@ -11,7 +11,7 @@ use super::*;
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     static reovim_evaluator_host: EvaluatorHost;
-    static eval_msgpack_type_lists: [*const List; 8];
+    pub(crate) static eval_msgpack_type_lists: [*const List; 8];
     static mut IObuff: [u8; IOSIZE];
 }
 
@@ -33,8 +33,8 @@ pub static encode_bool_var_names: VarNames<2> =
 #[unsafe(no_mangle)]
 pub static encode_special_var_names: VarNames<1> = VarNames([c"v:null".as_ptr().cast()]);
 
-/// `static bool did_echo_string_emsg` of encode.c, reached through `reovim_codec_host`.
-static mut did_echo_string_emsg: bool = false;
+/// `static bool did_echo_string_emsg` of encode.c.
+pub(crate) static mut did_echo_string_emsg: bool = false;
 
 /// `encode_vim_to_<name>()` as `reovim_encode_entry.c.h` generated it.
 unsafe fn walk(
@@ -44,13 +44,17 @@ unsafe fn walk(
     tv: *mut Value,
     name: *const u8,
 ) -> i32 {
-    let host = WalkHost {
-        evaluator: &raw const reovim_evaluator_host,
-        specials,
-        types: (&raw const eval_msgpack_type_lists).cast(),
-        format,
-    };
-    unsafe { reovim_encode_walk(&host, output, tv, name) }
+    unsafe {
+        encode_walk(
+            &raw const reovim_evaluator_host,
+            specials,
+            (&raw const eval_msgpack_type_lists).cast(),
+            format,
+            output,
+            tv,
+            name,
+        )
+    }
 }
 
 // `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
@@ -148,13 +152,8 @@ pub static reovim_codec_native_callbacks: RetiredCodecCallbacks = RetiredCodecCa
     echo_error: &raw mut did_echo_string_emsg,
 };
 
-// SAFETY: the table is immutable; it only names C/Rust objects and functions.
-unsafe impl Sync for CodecHost {}
 #[unsafe(no_mangle)]
-pub static reovim_codec_host: CodecHost = CodecHost {
-    echo_error: &raw mut did_echo_string_emsg,
-    types: (&raw const eval_msgpack_type_lists).cast(),
-};
+pub static reovim_codec_host: CodecHost = 0;
 
 fn evaluator() -> *const EvaluatorHost {
     &raw const reovim_evaluator_host

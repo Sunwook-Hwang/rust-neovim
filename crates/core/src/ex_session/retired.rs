@@ -3,7 +3,6 @@
 #![allow(unused_imports, non_upper_case_globals, non_snake_case)]
 
 use super::{
-    SessionHost,
     globals::GlobalsHost,
     opens::OpensHost,
     path::{PathHost, reovim_ex_loadview},
@@ -111,10 +110,6 @@ static mut did_lcd: i32 = 0;
 struct ConstPtr(*const u8);
 // SAFETY: pointers refer to immutable process-lifetime C string literals.
 unsafe impl Sync for ConstPtr {}
-
-static reovim_session_offsets: [usize; 18] = [
-    148, 596, 112, 420, 448, 432, 444, 10417, 8, 0, 48, 32, 56, 12, 176, 12480, 11170, 10152,
-];
 
 static reovim_session_path_offsets: [usize; 2] = [168, 160];
 
@@ -245,22 +240,36 @@ unsafe extern "C-unwind" fn reovim_write_post(buffer: *mut c_void) {
 }
 
 // SAFETY: host tables are immutable and their pointers name process-lifetime objects.
-unsafe impl Sync for SessionHost {}
 unsafe impl Sync for PathHost {}
 unsafe impl Sync for GlobalsHost {}
 unsafe impl Sync for ViewHost {}
 unsafe impl Sync for OpensHost {}
 unsafe impl Sync for WriteHost {}
 
-#[unsafe(no_mangle)]
-pub static reovim_session_host: SessionHost = SessionHost {
-    flags: (&raw const crate::startup::globals_retired::ssop_flags).cast::<u32>(),
-    topframe: ((&raw const crate::startup::globals_retired::topframe).cast::<*const c_void>())
-        .cast(),
-    rows: (&raw const crate::startup::globals_retired::Rows).cast::<i32>(),
-    columns: (&raw const crate::startup::globals_retired::Columns).cast::<i32>(),
-    offsets: (&raw const reovim_session_offsets).cast(),
-};
+#[inline]
+pub(crate) const fn ssop_flags_ptr() -> *const u32 {
+    (&raw const crate::startup::globals_retired::ssop_flags).cast::<u32>()
+}
+
+#[inline]
+pub(crate) unsafe fn ssop_flags() -> u32 {
+    unsafe { *ssop_flags_ptr() }
+}
+
+#[inline]
+pub(crate) unsafe fn topframe() -> *const c_void {
+    unsafe { *(&raw const crate::startup::globals_retired::topframe).cast::<*const c_void>() }
+}
+
+#[inline]
+pub(crate) unsafe fn rows() -> i32 {
+    unsafe { *(&raw const crate::startup::globals_retired::Rows).cast::<i32>() }
+}
+
+#[inline]
+pub(crate) unsafe fn columns() -> i32 {
+    unsafe { *(&raw const crate::startup::globals_retired::Columns).cast::<i32>() }
+}
 
 #[unsafe(no_mangle)]
 pub static reovim_session_path_host: PathHost = PathHost {
@@ -293,7 +302,6 @@ pub static reovim_session_globals_host: GlobalsHost = GlobalsHost {
 
 #[unsafe(no_mangle)]
 pub static reovim_session_view_host: ViewHost = ViewHost {
-    session: &raw const reovim_session_host,
     paths: &raw const reovim_session_path_host,
     view_flags: (&raw const crate::startup::globals_retired::vop_flags).cast::<u32>(),
     global_arguments: ((&raw const crate::startup::globals_retired::global_alist).cast::<u8>())

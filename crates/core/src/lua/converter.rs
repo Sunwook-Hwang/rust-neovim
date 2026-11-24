@@ -983,7 +983,7 @@ impl ValueItem {
 }
 unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost) -> bool {
     unsafe {
-        let v = &*(*host.decode).values;
+        let v = crate::value::decode::value_host();
         let mut success = true;
         let initial = lua_gettop(state);
         let mut stack = Stack::new();

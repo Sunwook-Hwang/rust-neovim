@@ -70,7 +70,7 @@ unsafe fn pop_value(
     colon: *mut bool,
 ) -> i32 {
     unsafe {
-        let v = &*h.values;
+        let v = value_host();
         if (*containers).size == 0 {
             (*stack).push(h, object);
             return 1;
@@ -199,7 +199,7 @@ pub unsafe extern "C" fn reovim_decode_positive(
 ) {
     unsafe {
         let h = &*host;
-        let v = &*h.values;
+        let v = value_host();
         if number <= i64::MAX as u64 {
             *output = Value {
                 kind: NUMBER,
@@ -324,7 +324,7 @@ unsafe fn parse_number(
             let expected = p.offset_from(start) as usize;
             if !frac.is_null() || !exp.is_null() {
                 let consumed = expression::reovim_string2float(
-                    h.expression,
+                    (*crate::host_tables::evaluator()).expression,
                     start,
                     ptr::addr_of_mut!(value.data.float),
                 );
@@ -579,7 +579,7 @@ unsafe fn parse_string(
                 status = 0;
                 break 'parse;
             }
-            let text = ((&*h.values).malloc)(size + 1).cast::<u8>();
+            let text = (value_host().malloc)(size + 1).cast::<u8>();
             let mut output = text;
             let mut pending = 0;
             let mut t = start;
@@ -715,7 +715,7 @@ unsafe fn skip_json_whitespace(mut p: *const u8, end: *const u8) -> *const u8 {
 }
 unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: *mut Value) -> i32 {
     unsafe {
-        let v = &*h.values;
+        let v = value_host();
         let end = buffer.add(length);
         let mut p = skip_json_whitespace(buffer, end);
         if p == end {
@@ -1080,4 +1080,4 @@ pub unsafe extern "C" fn reovim_json_decode(
 }
 
 #[path = "json/retired.rs"]
-mod retired;
+pub(super) mod retired;
