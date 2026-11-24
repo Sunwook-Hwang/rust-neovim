@@ -131,14 +131,12 @@ pub static node_maxchildren: [u8; 39] = [
 
 /// # Safety
 /// The AST was returned by `viml_pexpr_parse` and is not used afterwards.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn viml_pexpr_free_ast(ast: Ast) {
     unsafe { reovim_viml_free_ast(ast) }
 }
 
 /// # Safety
 /// Parser state is initialized; the returned AST is freed with `viml_pexpr_free_ast`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn viml_pexpr_parse(pstate: *mut State, flags: i32) -> Ast {
     unsafe { reovim_viml_parse(pstate, flags) }
 }

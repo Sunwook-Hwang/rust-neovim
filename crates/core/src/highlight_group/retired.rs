@@ -4160,21 +4160,18 @@ impl GroupHost {
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn highlight_num_groups() -> i32 {
     unsafe { reovim_group_highlight_num_groups() }
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn highlight_group_name(id: i32) -> *mut u8 {
     unsafe { reovim_group_highlight_group_name(id) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn highlight_link_id(id: i32) -> i32 {
     unsafe { reovim_group_highlight_link_id(id) }
 }
@@ -4216,7 +4213,6 @@ pub unsafe extern "C" fn set_hl_group(id: i32, attrs: HlAttrs, dict: *const u8, 
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn do_highlight(line: *const u8, forceit: bool, init: bool) {
     unsafe { reovim_do_highlight(line, forceit, init, &raw const reovim_highlight_group_host) };
 }
@@ -4279,7 +4275,6 @@ pub unsafe extern "C" fn syn_list_header(
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn syn_name2id(name: *const u8) -> i32 {
     unsafe { reovim_group_syn_name2id(name) }
 }
@@ -4292,7 +4287,6 @@ pub unsafe extern "C" fn syn_name2id_len(name: *const u8, len: usize) -> i32 {
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn syn_name2attr(name: *const u8) -> i32 {
     unsafe { reovim_group_syn_name2attr(name) }
 }
@@ -4306,14 +4300,12 @@ pub unsafe extern "C" fn highlight_exists(name: *const u8) -> i32 {
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn syn_id2name(id: i32) -> *mut u8 {
     unsafe { reovim_group_syn_id2name(id) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn syn_check_group(name: *const u8, len: usize) -> i32 {
     unsafe { reovim_syn_check_group(name, len, &raw const reovim_highlight_group_host) }
 }
@@ -4339,7 +4331,6 @@ pub unsafe extern "C" fn syn_ns_id2attr(ns_id: i32, hl_id: i32, optional: *mut b
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn syn_get_final_id(hl_id: i32) -> i32 {
     unsafe { reovim_group_syn_get_final_id(hl_id) }
 }
@@ -4407,7 +4398,6 @@ pub unsafe extern "C" fn coloridx_to_name(idx: i32, val: i32, hexbuf: *mut u8) -
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn name_to_ctermcolor(name: *const u8) -> i32 {
     unsafe { reovim_name_to_ctermcolor(name, &raw const reovim_highlight_group_host) }
 }

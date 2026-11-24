@@ -28,7 +28,6 @@ pub unsafe extern "C" fn parser_simple_get_line(cookie: *mut c_void, ret_pline: 
 
 /// # Safety
 /// Parser state was initialized by `viml_parser_init` and is not used afterwards.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn viml_parser_destroy(pstate: *mut State) {
     unsafe { super::reovim_viml_destroy(pstate) }
 }

@@ -381,7 +381,6 @@ pub(super) unsafe fn reovim_ui_client_process_events() {
 #[unsafe(no_mangle)]
 pub static reovim_ui_client_host: Host = 0;
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_handler_hash(s: *const u8, len: usize) -> i32 {
     unsafe {
         let low: i32 = match len {
@@ -456,14 +455,12 @@ pub unsafe extern "C" fn ui_client_run() -> ! {
     unsafe { reovim_ui_client_run(&raw const reovim_ui_client_host) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_stop() {
     unsafe {
         reovim_ui_client_stop(&raw const reovim_ui_client_host);
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_get_redraw_handler(
     name: *const u8,
     name_len: usize,
@@ -474,7 +471,6 @@ pub unsafe extern "C" fn ui_client_get_redraw_handler(
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn handle_ui_client_redraw(
     channel_id: u64,
     args: ApiArray,
@@ -492,7 +488,6 @@ pub unsafe extern "C" fn handle_ui_client_redraw(
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_attach_to_restarted_server() {
     unsafe {
         reovim_ui_client_attach_to_restarted_server(&raw const reovim_ui_client_host);
@@ -507,14 +502,12 @@ pub unsafe extern "C" fn ui_client_event_grid_resize(args: ApiArray) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_grid_line(args: ApiArray) {
     unsafe {
         reovim_ui_client_event_grid_line(args, &raw const reovim_ui_client_host);
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_client_event_raw_line(g: *mut GridLine) {
     unsafe {
         reovim_ui_client_event_raw_line(g, &raw const reovim_ui_client_host);

@@ -313,19 +313,15 @@ pub unsafe extern "C" fn ui_refresh() {
 pub unsafe extern "C" fn ui_default_colors_set() {
     unsafe { reovim_ui_default_colors_set(&raw const reovim_ui_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_busy_start() {
     unsafe { reovim_ui_busy_start(&raw const reovim_ui_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_busy_stop() {
     unsafe { reovim_ui_busy_stop(&raw const reovim_ui_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn vim_beep(val: u32) {
     unsafe { reovim_vim_beep(val, &raw const reovim_ui_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn do_autocmd_uienter_all() {
     unsafe { reovim_do_autocmd_uienter_all(&raw const reovim_ui_host) }
 }
@@ -341,7 +337,6 @@ pub unsafe extern "C" fn ui_grid_cursor_goto(grid_handle: i32, new_row: i32, new
 pub unsafe extern "C" fn ui_check_cursor_grid(grid_handle: i32) {
     unsafe { reovim_ui_check_cursor_grid(grid_handle, &raw const reovim_ui_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_mode_info_set() {
     unsafe { reovim_ui_mode_info_set(&raw const reovim_ui_host) }
 }
@@ -351,11 +346,9 @@ pub unsafe extern "C" fn ui_current_row() -> i32 {
 pub unsafe extern "C" fn ui_current_col() -> i32 {
     unsafe { reovim_ui_current_col(&raw const reovim_ui_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_flush() {
     unsafe { reovim_ui_flush(&raw const reovim_ui_host) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_cursor_shape() {
     unsafe { reovim_ui_cursor_shape(&raw const reovim_ui_host) }
 }
@@ -553,7 +546,6 @@ pub unsafe extern "C" fn ui_call_flush() {
     }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ui_call_restart(listen_addr: ApiString) {
     static mut ENTERED: bool = false;
     unsafe {

@@ -19,7 +19,6 @@ pub struct HlAttrs {
     pub url: i32,
 }
 
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_hl_combine_ae(low: i32, high: i32) -> i32 {
     let underline = if high & UNDERLINE != 0 { high } else { low } & UNDERLINE;
     (low & !UNDERLINE) | (high & !UNDERLINE) | underline
