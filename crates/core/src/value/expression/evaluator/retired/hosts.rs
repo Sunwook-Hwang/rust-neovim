@@ -251,7 +251,6 @@ const IOSIZE: usize = 1025;
 const K_OBJECT_TYPE_STRING: i32 = 4;
 
 /// Offsets and sizes the ported callbacks hard-code, in this order, for the test.
-#[unsafe(no_mangle)]
 pub static reovim_eval_native_layout: [usize; 9] = [
     B_ML_LINE_COUNT,
     W_FOLDEXPR_CONTEXT,
@@ -435,7 +434,6 @@ pub(crate) unsafe extern "C" fn reovim_parser_empty_object(out: *mut c_void) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub static reovim_parser_host: u8 = 0;
 
 #[unsafe(no_mangle)]
@@ -625,7 +623,6 @@ pub(crate) unsafe extern "C" fn reovim_timer_due_cb(watcher: *mut c_void, data: 
     unsafe { super::timer_due_cb(watcher, data) }
 }
 
-#[unsafe(no_mangle)]
 pub static reovim_timer_host: u8 = 0;
 
 // --- reovim_prompt_host -----------------------------------------------------------------
@@ -701,7 +698,6 @@ pub(crate) unsafe extern "C" fn proc_is_stopped(process: *mut c_void) -> bool {
     }
 }
 
-#[unsafe(no_mangle)]
 pub static reovim_system_host: u8 = 0;
 
 // --- reovim_provider_host ---------------------------------------------------------------
@@ -752,11 +748,9 @@ pub(crate) unsafe extern "C" fn reovim_provider_diagnostic(
     }
 }
 
-#[unsafe(no_mangle)]
 pub static reovim_provider_host: u8 = 0;
 
 // --- reovim_lifecycle_host --------------------------------------------------------------
-#[unsafe(no_mangle)]
 pub static reovim_lifecycle_host: u8 = 0;
 
 // --- reovim_position_host ---------------------------------------------------------------
@@ -768,11 +762,9 @@ pub(crate) unsafe extern "C" fn reovim_position_mark(
     unsafe { mark_get(buffer, window, ptr::null_mut(), K_MARK_ALL, name).cast() }
 }
 
-#[unsafe(no_mangle)]
 pub static reovim_position_host: u8 = 0;
 
 // --- reovim_expression_completion_host --------------------------------------------------
-#[unsafe(no_mangle)]
 pub static reovim_expression_completion_host: u8 = 0;
 
 // --- reovim_message_host ----------------------------------------------------------------

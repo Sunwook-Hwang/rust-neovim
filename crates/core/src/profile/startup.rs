@@ -15,7 +15,6 @@ unsafe extern "C" {
 }
 /// # Safety
 /// Relative/start outputs and Native global previous timer are live and writable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_startup_push(
     relative: *mut u64,
     start: *mut u64,
@@ -30,7 +29,6 @@ pub unsafe extern "C" fn reovim_startup_push(
 }
 /// # Safety
 /// Previous timer is the Native editor-thread startup counter.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_startup_pop(time: u64, previous: *mut u64) {
     unsafe {
         *previous = (*previous).wrapping_sub(time);
@@ -38,7 +36,6 @@ pub unsafe extern "C" fn reovim_startup_pop(time: u64, previous: *mut u64) {
 }
 /// # Safety
 /// File is the open Native startup stream.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_startup_difference(then: u64, now: u64, file: *mut c_void) {
     unsafe {
         fprintf(
@@ -50,7 +47,6 @@ pub unsafe extern "C" fn reovim_startup_difference(then: u64, now: u64, file: *m
 }
 /// # Safety
 /// Message and optional start timer are readable Native storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_startup_message(
     message: *const u8,
     start: *const u64,
@@ -100,7 +96,6 @@ pub unsafe extern "C" fn reovim_startup_message(
 }
 /// # Safety
 /// Native startup stream, timer pointers and message follow the report contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_startup_start(message: *const u8, host: *const StartupHost) {
     unsafe {
         if (*(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>())
@@ -132,7 +127,6 @@ pub unsafe extern "C" fn reovim_startup_start(message: *const u8, host: *const S
 }
 /// # Safety
 /// Path/process are borrowed C strings and the Native allocation services are valid.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_startup_init(
     path: *const u8,
     process: *const u8,
@@ -186,7 +180,6 @@ pub unsafe extern "C" fn reovim_startup_init(
 }
 /// # Safety
 /// Stream and buffered allocation are the ones installed by Native startup_init.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_startup_finish(host: *const StartupHost) {
     unsafe {
         if (*(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut core::ffi::c_void>())

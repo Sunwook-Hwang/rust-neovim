@@ -16,7 +16,6 @@ unsafe impl<const N: usize> Sync for Names<N> {}
 
 /// `pty_ignored_env_vars`: variables a PTY job does not inherit (NULL terminated).
 #[cfg(not(windows))]
-#[unsafe(no_mangle)]
 pub static pty_ignored_env_vars: Names<8> = Names([
     c"COLUMNS".as_ptr().cast(),
     c"LINES".as_ptr().cast(),
@@ -29,7 +28,6 @@ pub static pty_ignored_env_vars: Names<8> = Names([
     ptr::null(),
 ]);
 #[cfg(windows)]
-#[unsafe(no_mangle)]
 pub static pty_ignored_env_vars: Names<4> = Names([
     c"COLORTERM".as_ptr().cast(),
     c"VIM".as_ptr().cast(),
@@ -39,10 +37,8 @@ pub static pty_ignored_env_vars: Names<4> = Names([
 
 /// `required_env_vars`: Windows' essential variables (NULL terminated).
 #[cfg(not(windows))]
-#[unsafe(no_mangle)]
 pub static required_env_vars: Names<1> = Names([ptr::null()]);
 #[cfg(windows)]
-#[unsafe(no_mangle)]
 pub static required_env_vars: Names<12> = Names([
     c"HOMEDRIVE".as_ptr().cast(),
     c"HOMEPATH".as_ptr().cast(),
@@ -59,7 +55,6 @@ pub static required_env_vars: Names<12> = Names([
 ]);
 
 /// `get_vim_var_str(VV_SEND_SERVER)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_job_server() -> *const u8 {
     unsafe { get_vim_var_str(VV_SEND_SERVER) }
 }
@@ -67,7 +62,6 @@ pub unsafe extern "C" fn reovim_job_server() -> *const u8 {
 // SAFETY: the host only names immutable tables, C globals and C services.
 unsafe impl Sync for Host {}
 
-#[unsafe(no_mangle)]
 pub static reovim_job_environment_host: Host = Host {
     evaluator: &raw const reovim_evaluator_host,
     environment: &raw const environment_funcs_retired::reovim_environment_host,

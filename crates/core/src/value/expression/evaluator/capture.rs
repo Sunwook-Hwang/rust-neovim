@@ -12,7 +12,6 @@ pub struct CaptureHost {
 }
 /// # Safety
 /// Capture state and values are native main-thread state; recursive commands preserve stack storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_execute_common(
     host: *const CaptureHost,
     args: *mut Value,
@@ -93,7 +92,6 @@ pub unsafe extern "C" fn reovim_execute_common(
 }
 /// # Safety
 /// Native builtin arguments follow execute_common contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_f_execute(
     host: *const CaptureHost,
     args: *mut Value,

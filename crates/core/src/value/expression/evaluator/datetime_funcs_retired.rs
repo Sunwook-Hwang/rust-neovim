@@ -11,17 +11,14 @@ const TM_ISDST: usize = 32;
 type Tm = core::mem::MaybeUninit<[u64; TM_SIZE / 8]>;
 
 /// `time(NULL)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_datetime_now() -> i64 {
     unsafe { time(ptr::null_mut()) }
 }
 /// `os_localtime_r(&value, storage)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_datetime_local(value: i64, storage: *mut c_void) -> *mut c_void {
     unsafe { os_localtime_r(&value, storage) }
 }
 /// `strftime(buf, size, fmt, tm)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_datetime_format(
     buf: *mut u8,
     size: usize,
@@ -31,7 +28,6 @@ pub unsafe extern "C" fn reovim_datetime_format(
     unsafe { strftime(buf, size, fmt, tm) }
 }
 /// `os_strptime(text, fmt, tm)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_datetime_parse(
     text: *const u8,
     fmt: *const u8,
@@ -40,7 +36,6 @@ pub unsafe extern "C" fn reovim_datetime_parse(
     unsafe { os_strptime(text, fmt, tm) }
 }
 /// `mktime(tm)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_datetime_epoch(tm: *mut c_void) -> i64 {
     unsafe { mktime(tm) }
 }
@@ -48,7 +43,6 @@ pub unsafe extern "C" fn reovim_datetime_epoch(tm: *mut c_void) -> i64 {
 // SAFETY: the host only names immutable tables and C services.
 unsafe impl Sync for DateTimeHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_datetime_host: DateTimeHost = DateTimeHost {
     evaluator: &raw const reovim_evaluator_host,
     mbyte: &raw const reovim_mbyte_host,

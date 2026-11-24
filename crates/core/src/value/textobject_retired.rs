@@ -129,7 +129,6 @@ pub(crate) unsafe extern "C-unwind" fn reovim_textobject_native_searchpair(
     }
 }
 
-#[unsafe(no_mangle)]
 pub static reovim_textobject_host: u8 = 0;
 
 // C entry points of the retired file; each calls the Rust kernel with the table above.

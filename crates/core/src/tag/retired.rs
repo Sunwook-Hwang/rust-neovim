@@ -218,7 +218,6 @@ pub unsafe extern "C-unwind" fn did_set_tagfunc(args: *mut OptionSet) -> *const 
 ///
 /// # Safety
 /// Runs on the editor thread during garbage collection.
-#[unsafe(export_name = "set_ref_in_tagfunc")]
 pub unsafe extern "C" fn set_ref_in_tagfunc(copy_id: i32) -> bool {
     unsafe { reovim_tag_option_reference(copy_id) }
 }
@@ -227,7 +226,6 @@ pub unsafe extern "C" fn set_ref_in_tagfunc(copy_id: i32) -> bool {
 ///
 /// # Safety
 /// `buf` is a live buffer pointer.
-#[unsafe(export_name = "set_buflocal_tfu_callback")]
 pub unsafe extern "C" fn set_buflocal_tfu_callback(buf: *mut c_void) {
     unsafe { reovim_tag_option_local(buf) }
 }
@@ -236,7 +234,6 @@ pub unsafe extern "C" fn set_buflocal_tfu_callback(buf: *mut c_void) {
 ///
 /// # Safety
 /// `tag` is a NUL-terminated tag string and editor state is live.
-#[unsafe(export_name = "do_tag")]
 pub unsafe extern "C-unwind" fn do_tag(
     tag: *mut u8,
     kind: i32,
@@ -261,7 +258,6 @@ pub unsafe extern "C-unwind" fn do_tag(
 ///
 /// # Safety
 /// Runs on the editor thread.
-#[unsafe(export_name = "tag_freematch")]
 pub unsafe extern "C" fn tag_freematch() {
     unsafe { reovim_tag_free_match() }
 }
@@ -270,7 +266,6 @@ pub unsafe extern "C" fn tag_freematch() {
 ///
 /// # Safety
 /// Runs on the editor thread.
-#[unsafe(export_name = "do_tags")]
 pub unsafe extern "C-unwind" fn do_tags(_eap: *mut c_void) {
     unsafe { reovim_tag_show_stack() }
 }
@@ -306,7 +301,6 @@ pub unsafe extern "C-unwind" fn find_tags(
 ///
 /// # Safety
 /// `tnp` and `buf` follow the C `get_tagfname` contract.
-#[unsafe(export_name = "get_tagfname")]
 pub unsafe extern "C-unwind" fn get_tagfname(tnp: *mut NameState, first: i32, buf: *mut u8) -> i32 {
     unsafe { reovim_tag_next_filename(tnp, first, buf) }
 }
@@ -315,7 +309,6 @@ pub unsafe extern "C-unwind" fn get_tagfname(tnp: *mut NameState, first: i32, bu
 ///
 /// # Safety
 /// `tnp` is a live `tagname_T`.
-#[unsafe(export_name = "tagname_free")]
 pub unsafe extern "C" fn tagname_free(tnp: *mut NameState) {
     unsafe { reovim_tag_free_name(tnp) }
 }
@@ -348,7 +341,6 @@ pub unsafe extern "C-unwind" fn expand_tags(
 ///
 /// # Safety
 /// Arguments follow the C `get_tags` contract.
-#[unsafe(export_name = "get_tags")]
 pub unsafe extern "C-unwind" fn get_tags(list: *mut List, pat: *mut u8, buf_fname: *mut u8) -> i32 {
     let mut frame = MaybeUninit::<Expand>::uninit();
     unsafe { reovim_tag_get_results(list, pat, buf_fname, frame.as_mut_ptr().cast()) }
@@ -358,7 +350,6 @@ pub unsafe extern "C-unwind" fn get_tags(list: *mut List, pat: *mut u8, buf_fnam
 ///
 /// # Safety
 /// `wp` and `retdict` are live pointers.
-#[unsafe(export_name = "get_tagstack")]
 pub unsafe extern "C" fn get_tagstack(wp: *mut c_void, retdict: *mut Dict) {
     unsafe { reovim_tag_stack_get(wp, retdict) }
 }
@@ -367,7 +358,6 @@ pub unsafe extern "C" fn get_tagstack(wp: *mut c_void, retdict: *mut Dict) {
 ///
 /// # Safety
 /// `wp` and `d` are live pointers.
-#[unsafe(export_name = "set_tagstack")]
 pub unsafe extern "C-unwind" fn set_tagstack(wp: *mut c_void, d: *const Dict, action: i32) -> i32 {
     unsafe { reovim_tag_stack_set(wp, d, action) }
 }

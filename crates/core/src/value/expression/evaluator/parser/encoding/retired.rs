@@ -140,7 +140,6 @@ pub struct RetiredCodecCallbacks {
 }
 // SAFETY: immutable table of function pointers and one flag address.
 unsafe impl Sync for RetiredCodecCallbacks {}
-#[unsafe(no_mangle)]
 pub static reovim_codec_native_callbacks: RetiredCodecCallbacks = RetiredCodecCallbacks {
     msgpack_string: reovim_codec_msgpack_string,
     json_error: reovim_codec_json_error,
@@ -149,7 +148,6 @@ pub static reovim_codec_native_callbacks: RetiredCodecCallbacks = RetiredCodecCa
     echo_error: &raw mut did_echo_string_emsg,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_codec_host: CodecHost = 0;
 
 fn evaluator() -> *const EvaluatorHost {
@@ -167,7 +165,6 @@ pub unsafe extern "C" fn retired_encode_blob_write(
 }
 /// # Safety
 /// `encode_list_write()` contract: `data` is a live list, `buffer` readable for `length`.
-#[unsafe(export_name = "encode_list_write")]
 pub unsafe extern "C" fn retired_encode_list_write(
     data: *mut c_void,
     buffer: *const u8,
@@ -223,7 +220,6 @@ pub unsafe extern "C" fn retired_encode_init_lrstate(list: *const List) -> ListR
 }
 /// # Safety
 /// `encode_vim_to_echo()` contract: `array` is a live growable array.
-#[unsafe(export_name = "encode_vim_to_echo")]
 pub unsafe extern "C" fn retired_encode_vim_to_echo(
     array: *mut GArray,
     tv: *mut Value,

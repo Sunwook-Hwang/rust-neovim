@@ -32,11 +32,9 @@ macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$b
 }}
 
 /// `bool *eval_lavars_used = NULL;`
-#[unsafe(no_mangle)]
 pub static mut eval_lavars_used: *mut bool = core::ptr::null_mut();
 
 /// `int reovim_callback_depth = 0;` (named by `reovim_evaluator_host`).
-#[unsafe(no_mangle)]
 pub static mut reovim_callback_depth: i32 = 0;
 
 /// `void eval_clear(void)` (`#ifdef EXITFREE`).
@@ -44,7 +42,6 @@ pub static mut reovim_callback_depth: i32 = 0;
 /// # Safety
 /// Same contract as the C function.
 #[cfg(feature = "exitfree")]
-#[unsafe(export_name = "eval_clear")]
 pub unsafe extern "C-unwind" fn eval_clear() {
     unsafe {
         crate::value::expression::evaluator::lifecycle::reovim_lifecycle_clear(host!(
@@ -57,7 +54,7 @@ pub unsafe extern "C-unwind" fn eval_clear() {
 ///
 /// # Safety
 /// Same contract as the C function.
-#[unsafe(export_name = "eval_foldtext")]
+#[allow(dead_code)]
 pub unsafe extern "C-unwind" fn eval_foldtext(wp: *mut c_void) -> crate::decoration::ApiObject {
     let mut output = core::mem::MaybeUninit::<crate::decoration::ApiObject>::uninit();
     unsafe {

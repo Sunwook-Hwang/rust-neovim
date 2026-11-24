@@ -94,7 +94,7 @@ unsafe extern "C" {
 const MAXPATHL: usize = 4096;
 /// Offsets the ported callbacks read, for the layout test: `offsetof(buf_T, b_ffname)`,
 /// `offsetof(win_T, w_cursor)` (`lnum` first), `sizeof(estack_T)`, `offsetof(estack_T, es_lnum)`.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub static reovim_debugger_native_offsets: [usize; 4] = [160, 136, 32, 0];
 const BUFFER_FULLNAME: usize = 160;
 const WINDOW_CURSOR: usize = 136;
@@ -141,7 +141,6 @@ pub unsafe extern "C" fn reovim_debugger_native_stack_name() -> *mut u8 {
     unsafe { estack_sfile(0) }
 }
 /// `reovim_debug_source_line`: `SOURCING_LNUM`, the `es_lnum` of the last `exestack` entry.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_debugger_native_source_line() -> i32 {
     unsafe {
         let stack = &raw const exestack;
@@ -245,7 +244,6 @@ pub unsafe extern "C" fn reovim_debugger_native_message(
     }
 }
 /// `reovim_debug_file_name`: `curbuf->b_ffname`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_debugger_native_file_name() -> *mut u8 {
     unsafe {
         *(&raw const curbuf)
@@ -255,7 +253,6 @@ pub unsafe extern "C" fn reovim_debugger_native_file_name() -> *mut u8 {
     }
 }
 /// `reovim_debug_cursor_line`: `curwin->w_cursor.lnum`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_debugger_native_cursor_line() -> i32 {
     unsafe { *(&raw const curwin).read().add(WINDOW_CURSOR).cast::<i32>() }
 }

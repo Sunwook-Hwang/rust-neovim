@@ -4,13 +4,11 @@ use crate::command::ranges::Exarg;
 use crate::value::Value;
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_ex_match(eap: *mut Exarg, host: *const Host) {
     unsafe { builtins::ex_match(eap, &*host) }
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_f_matchdelete(
     argvars: *mut Value,
     rettv: *mut Value,
@@ -20,7 +18,6 @@ pub unsafe extern "C" fn reovim_match_f_matchdelete(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_f_matcharg(
     argvars: *mut Value,
     rettv: *mut Value,
@@ -30,7 +27,6 @@ pub unsafe extern "C" fn reovim_match_f_matcharg(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_f_matchaddpos(
     argvars: *mut Value,
     rettv: *mut Value,
@@ -40,7 +36,6 @@ pub unsafe extern "C" fn reovim_match_f_matchaddpos(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_f_matchadd(
     argvars: *mut Value,
     rettv: *mut Value,
@@ -50,7 +45,6 @@ pub unsafe extern "C" fn reovim_match_f_matchadd(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_f_setmatches(
     argvars: *mut Value,
     rettv: *mut Value,
@@ -60,7 +54,6 @@ pub unsafe extern "C" fn reovim_match_f_setmatches(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_f_getmatches(
     argvars: *mut Value,
     rettv: *mut Value,
@@ -70,7 +63,6 @@ pub unsafe extern "C" fn reovim_match_f_getmatches(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_f_clearmatches(
     argvars: *mut Value,
     rettv: *mut Value,
@@ -80,7 +72,6 @@ pub unsafe extern "C" fn reovim_match_f_clearmatches(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_matchadd_dict_arg(
     tv: *mut Value,
     conceal_char: *mut *const u8,
@@ -91,7 +82,6 @@ pub unsafe extern "C" fn reovim_match_matchadd_dict_arg(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_get_search_match_hl(
     wp: *mut c_void,
     search_hl: *mut Search,
@@ -103,7 +93,6 @@ pub unsafe extern "C" fn reovim_match_get_search_match_hl(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_get_prevcol_hl_flag(
     wp: *mut c_void,
     search_hl: *mut Search,
@@ -114,7 +103,6 @@ pub unsafe extern "C" fn reovim_match_get_prevcol_hl_flag(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_update_search_hl(
     wp: *mut c_void,
     lnum: i32,
@@ -146,7 +134,6 @@ pub unsafe extern "C" fn reovim_match_update_search_hl(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_prepare_search_hl_line(
     wp: *mut c_void,
     lnum: i32,
@@ -172,7 +159,6 @@ pub unsafe extern "C" fn reovim_match_prepare_search_hl_line(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_check_cur_search_hl(
     wp: *mut c_void,
     shl: *mut Search,
@@ -182,7 +168,6 @@ pub unsafe extern "C" fn reovim_match_check_cur_search_hl(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_prepare_search_hl(
     wp: *mut c_void,
     search_hl: *mut Search,
@@ -193,7 +178,6 @@ pub unsafe extern "C" fn reovim_match_prepare_search_hl(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_next_search_hl(
     win: *mut c_void,
     search_hl: *mut Search,
@@ -207,7 +191,6 @@ pub unsafe extern "C" fn reovim_match_next_search_hl(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_next_search_hl_pos(
     shl: *mut Search,
     lnum: i32,
@@ -219,7 +202,6 @@ pub unsafe extern "C" fn reovim_match_next_search_hl_pos(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_init_search_hl(
     wp: *mut c_void,
     search_hl: *mut Search,
@@ -229,7 +211,6 @@ pub unsafe extern "C" fn reovim_match_init_search_hl(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_get_match(
     wp: *mut c_void,
     id: i32,
@@ -239,13 +220,11 @@ pub unsafe extern "C" fn reovim_match_get_match(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_clear_matches(wp: *mut c_void, host: *const Host) {
     unsafe { clear_matches(wp, &*host) }
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_match_delete(
     wp: *mut c_void,
     id: i32,
@@ -256,7 +235,6 @@ pub unsafe extern "C" fn reovim_match_match_delete(
 }
 /// # Safety
 /// Arguments and host obey the corresponding Native match controller contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_match_match_add(
     wp: *mut c_void,
     grp: *const u8,

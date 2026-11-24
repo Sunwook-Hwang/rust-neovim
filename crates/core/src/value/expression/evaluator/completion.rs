@@ -31,7 +31,6 @@ unsafe fn special(mut p: *mut u8) -> *mut u8 {
 }
 /// # Safety
 /// Expansion offsets and terminated mutable source obey native completion rules.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_expression_context(
     _host: *const c_void,
     xp: *mut c_void,

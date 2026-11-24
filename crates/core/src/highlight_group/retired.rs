@@ -4159,7 +4159,6 @@ impl GroupHost {
     }
 }
 
-#[unsafe(no_mangle)]
 pub static reovim_highlight_group_boundary_host: BoundaryHost = BoundaryHost {
     groups: &raw const reovim_highlight_group_host,
 };
@@ -4203,7 +4202,6 @@ pub unsafe extern "C" fn syn_init_cmdline_highlight(reset: bool, init: bool) {
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn init_highlight(both: bool, reset: bool) {
     unsafe { reovim_init_highlight(both, reset, &raw const reovim_highlight_group_host) };
 }
@@ -4263,14 +4261,12 @@ pub unsafe extern "C" fn ns_get_hl_defs(
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn highlight_has_attr(id: i32, flag: i32, modec: i32) -> *const u8 {
     unsafe { reovim_highlight_has_attr(id, flag, modec, &raw const reovim_highlight_group_host) }
 }
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn highlight_color(id: i32, what: *const u8, modec: i32) -> *const u8 {
     unsafe { reovim_highlight_color(id, what, modec, &raw const reovim_highlight_group_host) }
 }
@@ -4337,7 +4333,6 @@ pub unsafe extern "C" fn syn_check_group(name: *const u8, len: usize) -> i32 {
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn syn_id2attr(hl_id: i32) -> i32 {
     unsafe { reovim_group_syn_id2attr(hl_id, &raw const reovim_highlight_group_boundary_host) }
 }
@@ -4390,7 +4385,6 @@ pub unsafe extern "C" fn set_context_in_highlight_cmd(xp: *mut u8, arg: *const u
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn get_highlight_name(xp: *mut c_void, idx: i32) -> *mut u8 {
     unsafe {
         reovim_group_get_highlight_name(xp, idx, &raw const reovim_highlight_group_boundary_host)
@@ -4399,7 +4393,6 @@ pub unsafe extern "C" fn get_highlight_name(xp: *mut c_void, idx: i32) -> *mut u
 
 /// # Safety
 /// Arguments satisfy the C `highlight_group.c` contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn get_highlight_name_ext(
     xp: *mut c_void,
     idx: i32,

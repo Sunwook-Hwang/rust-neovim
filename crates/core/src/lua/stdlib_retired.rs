@@ -238,7 +238,6 @@ pub struct Reg {
     function: Option<unsafe extern "C-unwind" fn(*mut State) -> i32>,
 }
 unsafe impl Sync for Reg {}
-#[unsafe(no_mangle)]
 pub static reovim_lua_stdlib_regex_meta: [Reg; 5] = [
     Reg {
         name: c"__gc".as_ptr().cast(),
@@ -264,7 +263,6 @@ pub static reovim_lua_stdlib_regex_meta: [Reg; 5] = [
 
 unsafe impl Sync for StdlibHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_lua_stdlib_host: StdlibHost = StdlibHost(0);
 
 #[allow(dead_code)]
@@ -293,7 +291,7 @@ pub static reovim_lua_stdlib_native_callbacks: [Address; 16] = [
 ];
 /// The constants the ported callbacks use: `RE_AUTO|RE_MAGIC|RE_STRICT|RE_NOBREAK`, the
 /// `TryState` storage size and alignment.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub static reovim_lua_stdlib_native_constants: [usize; 3] = [
     REGCOMP_FLAGS as usize,
     size_of::<TryStorage>(),

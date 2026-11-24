@@ -277,7 +277,6 @@ pub(super) unsafe fn reovim_qf_make_exists(name: *const u8) -> bool {
 // SAFETY: `reovim_quickfix_host` is immutable and its pointers name process-lifetime objects.
 unsafe impl Sync for Host {}
 
-#[unsafe(no_mangle)]
 pub static reovim_quickfix_host: Host = Host(0);
 
 // All 40 non-static C entry points of the retired `quickfix.c`.
@@ -286,7 +285,6 @@ pub static reovim_quickfix_host: Host = Host(0);
 ///
 /// # Safety
 /// `eap` and `tv` obey the Neovim C contract.
-#[unsafe(export_name = "cexpr_core")]
 pub unsafe extern "C-unwind" fn cexpr_core(eap: *const Exarg, tv: *mut Value) -> i32 {
     unsafe { intake::reovim_qf_intake_expr_core(eap, tv) }
 }
@@ -295,7 +293,6 @@ pub unsafe extern "C-unwind" fn cexpr_core(eap: *const Exarg, tv: *mut Value) ->
 ///
 /// # Safety
 /// `from` and `to` are live windows.
-#[unsafe(export_name = "copy_loclist_stack")]
 pub unsafe extern "C" fn copy_loclist_stack(from: *mut c_void, to: *mut c_void) {
     unsafe { control::reovim_qf_copy_stack(from, to) }
 }
@@ -313,7 +310,6 @@ pub unsafe extern "C" fn did_set_quickfixtextfunc(args: *mut c_void) -> *const u
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "ex_cbelow")]
 pub unsafe extern "C-unwind" fn ex_cbelow(eap: *mut Exarg) {
     unsafe { navigation::reovim_qf_nearby(eap) }
 }
@@ -322,7 +318,6 @@ pub unsafe extern "C-unwind" fn ex_cbelow(eap: *mut Exarg) {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "ex_cbottom")]
 pub unsafe extern "C" fn ex_cbottom(eap: *mut Exarg) {
     unsafe { command::reovim_qf_command_bottom(eap) }
 }
@@ -331,7 +326,6 @@ pub unsafe extern "C" fn ex_cbottom(eap: *mut Exarg) {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "ex_cbuffer")]
 pub unsafe extern "C-unwind" fn ex_cbuffer(eap: *mut Exarg) {
     unsafe { intake::reovim_qf_intake_buffer(eap) }
 }
@@ -340,7 +334,6 @@ pub unsafe extern "C-unwind" fn ex_cbuffer(eap: *mut Exarg) {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "ex_cc")]
 pub unsafe extern "C-unwind" fn ex_cc(eap: *mut Exarg) {
     unsafe { navigation::reovim_qf_select(eap) }
 }
@@ -349,7 +342,6 @@ pub unsafe extern "C-unwind" fn ex_cc(eap: *mut Exarg) {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "ex_cclose")]
 pub unsafe extern "C" fn ex_cclose(eap: *mut Exarg) {
     unsafe { command::reovim_qf_command_close(eap) }
 }
@@ -358,7 +350,6 @@ pub unsafe extern "C" fn ex_cclose(eap: *mut Exarg) {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "ex_cexpr")]
 pub unsafe extern "C-unwind" fn ex_cexpr(eap: *mut Exarg) {
     unsafe { intake::reovim_qf_intake_expr(eap) }
 }
@@ -367,7 +358,6 @@ pub unsafe extern "C-unwind" fn ex_cexpr(eap: *mut Exarg) {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "ex_cfile")]
 pub unsafe extern "C-unwind" fn ex_cfile(eap: *mut Exarg) {
     unsafe { intake::reovim_qf_intake_file(eap) }
 }
@@ -376,7 +366,6 @@ pub unsafe extern "C-unwind" fn ex_cfile(eap: *mut Exarg) {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "ex_cnext")]
 pub unsafe extern "C-unwind" fn ex_cnext(eap: *mut Exarg) {
     unsafe { navigation::reovim_qf_next(eap) }
 }
@@ -385,7 +374,6 @@ pub unsafe extern "C-unwind" fn ex_cnext(eap: *mut Exarg) {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "ex_copen")]
 pub unsafe extern "C-unwind" fn ex_copen(eap: *mut Exarg) {
     unsafe { open::reovim_qf_open(eap) }
 }
@@ -394,7 +382,6 @@ pub unsafe extern "C-unwind" fn ex_copen(eap: *mut Exarg) {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "ex_cwindow")]
 pub unsafe extern "C" fn ex_cwindow(eap: *mut Exarg) {
     unsafe { command::reovim_qf_command_window(eap) }
 }
@@ -403,7 +390,6 @@ pub unsafe extern "C" fn ex_cwindow(eap: *mut Exarg) {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "ex_helpgrep")]
 pub unsafe extern "C-unwind" fn ex_helpgrep(eap: *mut Exarg) {
     unsafe { help::reovim_qf_help(eap) }
 }
@@ -412,7 +398,6 @@ pub unsafe extern "C-unwind" fn ex_helpgrep(eap: *mut Exarg) {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "ex_make")]
 pub unsafe extern "C-unwind" fn ex_make(eap: *mut Exarg) {
     unsafe { make::reovim_qf_make(eap) }
 }
@@ -421,7 +406,6 @@ pub unsafe extern "C-unwind" fn ex_make(eap: *mut Exarg) {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "ex_vimgrep")]
 pub unsafe extern "C-unwind" fn ex_vimgrep(eap: *mut Exarg) {
     unsafe { vimgrep::reovim_qf_vimgrep(eap) }
 }
@@ -466,7 +450,6 @@ pub unsafe extern "C" fn f_setqflist(argvars: *mut Value, rettv: *mut Value, _fp
 ///
 /// # Safety
 /// Runs on the editor thread.
-#[unsafe(export_name = "grep_internal")]
 pub unsafe extern "C-unwind" fn grep_internal(cmdidx: i32) -> i32 {
     unsafe { make::reovim_qf_make_internal(cmdidx) }
 }
@@ -475,7 +458,6 @@ pub unsafe extern "C-unwind" fn grep_internal(cmdidx: i32) -> i32 {
 ///
 /// # Safety
 /// `wp` is a live window.
-#[unsafe(export_name = "ll_resize_stack")]
 pub unsafe extern "C" fn ll_resize_stack(wp: *mut c_void, n: i32) {
     unsafe { window_state::reovim_qf_resize_location(wp, n) }
 }
@@ -484,7 +466,6 @@ pub unsafe extern "C" fn ll_resize_stack(wp: *mut c_void, n: i32) {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "qf_age")]
 pub unsafe extern "C-unwind" fn qf_age(eap: *mut Exarg) {
     unsafe { navigation::reovim_qf_age(eap) }
 }
@@ -493,7 +474,6 @@ pub unsafe extern "C-unwind" fn qf_age(eap: *mut Exarg) {
 ///
 /// # Safety
 /// `wp` is a live window or null.
-#[unsafe(export_name = "qf_current_entry")]
 pub unsafe extern "C" fn qf_current_entry(wp: *mut c_void) -> i32 {
     unsafe { window_state::reovim_qf_current(wp) }
 }
@@ -502,7 +482,6 @@ pub unsafe extern "C" fn qf_current_entry(wp: *mut c_void) -> i32 {
 ///
 /// # Safety
 /// `wp` is a live window or null.
-#[unsafe(export_name = "qf_free_all")]
 pub unsafe extern "C" fn qf_free_all(wp: *mut c_void) {
     unsafe { super::reovim_qf_free_all(wp, &raw const reovim_quickfix_host) }
 }
@@ -511,7 +490,6 @@ pub unsafe extern "C" fn qf_free_all(wp: *mut c_void) {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "qf_get_cur_idx")]
 pub unsafe extern "C" fn qf_get_cur_idx(eap: *mut Exarg) -> usize {
     unsafe { command::reovim_qf_command_index(eap) }
 }
@@ -520,7 +498,6 @@ pub unsafe extern "C" fn qf_get_cur_idx(eap: *mut Exarg) -> usize {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "qf_get_cur_valid_idx")]
 pub unsafe extern "C" fn qf_get_cur_valid_idx(eap: *mut Exarg) -> i32 {
     unsafe { command::reovim_qf_command_valid_index(eap) }
 }
@@ -529,7 +506,6 @@ pub unsafe extern "C" fn qf_get_cur_valid_idx(eap: *mut Exarg) -> i32 {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "qf_get_size")]
 pub unsafe extern "C" fn qf_get_size(eap: *mut Exarg) -> usize {
     unsafe { command::reovim_qf_command_size(eap) }
 }
@@ -538,7 +514,6 @@ pub unsafe extern "C" fn qf_get_size(eap: *mut Exarg) -> usize {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "qf_get_valid_size")]
 pub unsafe extern "C" fn qf_get_valid_size(eap: *mut Exarg) -> usize {
     unsafe { command::reovim_qf_command_valid_size(eap) }
 }
@@ -547,7 +522,6 @@ pub unsafe extern "C" fn qf_get_valid_size(eap: *mut Exarg) -> usize {
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "qf_history")]
 pub unsafe extern "C-unwind" fn qf_history(eap: *mut Exarg) {
     unsafe { navigation::reovim_qf_history(eap) }
 }
@@ -556,7 +530,6 @@ pub unsafe extern "C-unwind" fn qf_history(eap: *mut Exarg) {
 ///
 /// # Safety
 /// Arguments obey the Neovim C contract.
-#[unsafe(export_name = "qf_init")]
 pub unsafe extern "C" fn qf_init(
     wp: *mut c_void,
     efile: *const u8,
@@ -585,7 +558,6 @@ pub unsafe extern "C" fn qf_init_stack() {
 ///
 /// # Safety
 /// `qi` is a live quickfix stack or null.
-#[unsafe(export_name = "qf_jump")]
 pub unsafe extern "C-unwind" fn qf_jump(qi: *mut Stack, dir: i32, errornr: i32, forceit: i32) {
     unsafe { jump::reovim_qf_jump(qi, dir, errornr, forceit) }
 }
@@ -594,7 +566,6 @@ pub unsafe extern "C-unwind" fn qf_jump(qi: *mut Stack, dir: i32, errornr: i32, 
 ///
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "qf_list")]
 pub unsafe extern "C-unwind" fn qf_list(eap: *mut Exarg) {
     unsafe { display::reovim_qf_display_list(eap) }
 }
@@ -603,7 +574,6 @@ pub unsafe extern "C-unwind" fn qf_list(eap: *mut Exarg) {
 ///
 /// # Safety
 /// `buf` and `wp` obey the Neovim mark-adjust contract.
-#[unsafe(export_name = "qf_mark_adjust")]
 pub unsafe extern "C" fn qf_mark_adjust(
     buf: *mut c_void,
     wp: *mut c_void,
@@ -627,7 +597,6 @@ pub unsafe extern "C" fn qf_resize_stack(n: i32) {
 ///
 /// # Safety
 /// Runs on the editor thread after `qf_init_stack`.
-#[unsafe(export_name = "qf_stack_get_bufnr")]
 pub unsafe extern "C" fn qf_stack_get_bufnr() -> i32 {
     unsafe { super::reovim_qf_stack_buffer(&raw const reovim_quickfix_host) }
 }
@@ -645,7 +614,6 @@ pub unsafe extern "C-unwind" fn qf_view_result(split: bool) {
 ///
 /// # Safety
 /// Arguments obey the Neovim C contract.
-#[unsafe(export_name = "set_errorlist")]
 pub unsafe extern "C" fn set_errorlist(
     wp: *mut c_void,
     list: *mut Values,

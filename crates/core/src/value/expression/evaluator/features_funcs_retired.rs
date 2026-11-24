@@ -153,15 +153,12 @@ const FEATURES: &[&CStr] = &[
 ];
 
 const FEATURE_COUNT: usize = FEATURES.len();
-#[unsafe(no_mangle)]
 pub static reovim_feature_names: Names<FEATURE_COUNT> = Names(pointers(FEATURES));
 
 /// `kNone` until the first `has("wsl")`.
-#[unsafe(no_mangle)]
 pub static mut reovim_feature_wsl_cache: i32 = -1;
 
 /// Whether the kernel release names Microsoft (WSL).
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_feature_wsl_probe() -> bool {
     const CODE: &CStr = c"return vim.uv.os_uname()['release']:lower():match('microsoft')";
     unsafe {
@@ -190,7 +187,6 @@ pub unsafe extern "C" fn reovim_feature_wsl_probe() -> bool {
     }
 }
 /// `STRICMP(a, b)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_feature_compare(a: *const u8, b: *const u8) -> i32 {
     #[cfg(not(windows))]
     unsafe {
@@ -202,7 +198,6 @@ pub unsafe extern "C" fn reovim_feature_compare(a: *const u8, b: *const u8) -> i
     }
 }
 /// `STRNICMP(a, b, n)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_feature_prefix(a: *const u8, b: *const u8, n: usize) -> i32 {
     #[cfg(not(windows))]
     unsafe {
@@ -214,7 +209,6 @@ pub unsafe extern "C" fn reovim_feature_prefix(a: *const u8, b: *const u8, n: us
     }
 }
 /// `strtoul(p, end, 10)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_feature_unsigned(p: *const u8, end: *mut *mut u8) -> u64 {
     unsafe { strtoul(p, end, 10) as u64 }
 }
@@ -222,7 +216,6 @@ pub unsafe extern "C" fn reovim_feature_unsigned(p: *const u8, end: *mut *mut u8
 // SAFETY: the host only names immutable tables, C globals and C services.
 unsafe impl Sync for FeatureHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_feature_host: FeatureHost = FeatureHost {
     evaluator: &raw const reovim_evaluator_host,
     provider: &raw const reovim_provider_host,

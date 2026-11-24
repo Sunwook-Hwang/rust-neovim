@@ -6,7 +6,6 @@ use super::*;
 use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `setmark_pos(name, position, number, NULL)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cursor_set_mark(
     name: i32,
     position: *mut Position,
@@ -18,7 +17,6 @@ pub unsafe extern "C" fn reovim_cursor_set_mark(
 // SAFETY: the host only names immutable tables, C globals and C services.
 unsafe impl Sync for CursorHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_cursor_builtin_host: CursorHost = CursorHost {
     viewport: &raw const reovim_viewport_host,
     evaluator: &raw const reovim_evaluator_host,

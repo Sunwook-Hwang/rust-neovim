@@ -91,7 +91,6 @@ pub(super) static MESSAGE_FORMATS: Texts<7> = Texts([
 unsafe impl Sync for Host {}
 
 /// `reovim_sign_host` of the retired `sign.c`.
-#[unsafe(no_mangle)]
 pub static reovim_sign_host: Host = Host(0);
 
 pub(super) const HOST: &Host = &reovim_sign_host;

@@ -185,7 +185,6 @@ pub unsafe extern "C" fn reovim_search_common(
 }
 /// # Safety
 /// Patterns are live NUL-terminated strings; skip may change window and option state.
-#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn reovim_search_pair(
     start: *const u8,

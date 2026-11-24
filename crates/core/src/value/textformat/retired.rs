@@ -119,7 +119,6 @@ pub(super) const VV_LNUM: i32 = 9;
 pub(super) const VV_COUNT: i32 = 0;
 pub(super) const VV_CHAR: i32 = 50;
 /// The constants above, in this order, for the retirement test.
-#[unsafe(no_mangle)]
 pub static reovim_textformat_native_constants: [i64; 11] = [
     FORWARD as i64,
     INDENT_SET as i64,

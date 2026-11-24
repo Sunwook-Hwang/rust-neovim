@@ -7,7 +7,6 @@ use crate::message::FormatArg;
 use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// Reports an invalid `getregion()` argument.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_region_diagnostic(kind: i32, number: i32, text: *const u8) {
     unsafe {
         match kind {
@@ -33,7 +32,6 @@ pub unsafe extern "C" fn reovim_region_diagnostic(kind: i32, number: i32, text: 
     }
 }
 /// `assert(condition)`.
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_region_assert(condition: bool) {
     debug_assert!(condition);
 }
@@ -41,7 +39,6 @@ pub extern "C" fn reovim_region_assert(condition: bool) {
 // SAFETY: the host only names immutable tables, C globals and C services.
 unsafe impl Sync for Host {}
 
-#[unsafe(no_mangle)]
 pub static reovim_region_builtin_host: Host = Host {
     evaluator: &raw const reovim_evaluator_host,
     builtins: &raw const reovim_builtin_host,

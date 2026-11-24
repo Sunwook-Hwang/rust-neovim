@@ -13,14 +13,12 @@ use crate::value::expression::evaluator::funcs_retired::native::*;
 const VIML_INTERNAL_CALL: u64 = 1 << 63;
 
 /// `semsg(_(e_invarg2), text)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_rpc_invalid(text: *const u8) {
     unsafe {
         crate::message::semsg_fmt((&raw const e_invarg2).cast(), &[FormatArg::Str(text)]);
     }
 }
 /// `semsg_multiline("emsg", e_api_error, text)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_rpc_api_error(text: *const u8) {
     unsafe {
         let format = CStr::from_ptr((&raw const e_api_error).cast());
@@ -61,7 +59,6 @@ pub unsafe extern "C" fn reovim_rpc_error(
     }
 }
 /// The peers `vim._core.server` lists.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_server_peers(
     args: ApiArray,
     arena: *mut Arena,
@@ -83,7 +80,6 @@ pub unsafe extern "C" fn reovim_server_peers(
     }
 }
 /// `ELOG("vim._core.serverlist failed: %s", text)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_server_log_error(text: *const u8) {
     unsafe {
         crate::logging::log_fmt(
@@ -105,7 +101,6 @@ pub unsafe extern "C" fn reovim_server_log_error(text: *const u8) {
 unsafe impl Sync for Host {}
 unsafe impl Sync for ServerHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_rpc_builtin_host: Host = Host {
     evaluator: &raw const reovim_evaluator_host,
     provider: &raw const reovim_provider_host,
@@ -113,7 +108,6 @@ pub static reovim_rpc_builtin_host: Host = Host {
     internal_id: VIML_INTERNAL_CALL,
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_server_builtin_host: ServerHost = ServerHost {
     rpc: &raw const reovim_rpc_builtin_host,
 };

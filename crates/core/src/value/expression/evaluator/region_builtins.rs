@@ -38,7 +38,6 @@ fn equal(a: Pos, b: Pos) -> bool {
 /// # Safety
 /// Positions and operator scratch are Native records. Only the initialized operator
 /// fields are accessed; other Native scratch fields need not contain valid Rust values.
-#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn reovim_region_positions(
     args: *mut Value,

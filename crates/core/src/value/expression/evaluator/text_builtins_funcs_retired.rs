@@ -8,7 +8,6 @@ use crate::value::expression::evaluator::funcs_retired::native::*;
 // SAFETY: the host only names immutable tables and C services.
 unsafe impl Sync for TextBuiltinHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_text_builtin_host: TextBuiltinHost = TextBuiltinHost {
     evaluator: &raw const reovim_evaluator_host,
 };

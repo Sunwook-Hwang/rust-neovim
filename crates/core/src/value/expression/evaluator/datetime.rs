@@ -39,7 +39,6 @@ unsafe fn convert(h: &DateTimeHost, c: *const Conversion, p: *mut u8) -> *mut u8
 }
 /// # Safety
 /// tm points to native aligned stack storage of tm_size bytes; values follow builtin ABI.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_f_strftime(
     host: *const DateTimeHost,
     args: *mut Value,
@@ -95,7 +94,6 @@ pub unsafe extern "C" fn reovim_f_strftime(
 }
 /// # Safety
 /// tm points to native aligned stack storage of tm_size bytes; values follow builtin ABI.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_f_strptime(
     host: *const DateTimeHost,
     args: *mut Value,

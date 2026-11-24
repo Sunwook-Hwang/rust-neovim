@@ -19,7 +19,6 @@ unsafe fn equal(_h: &FeatureHost, p: *const u8, name: &core::ffi::CStr) -> bool 
 }
 /// # Safety
 /// The cache and Lua service are live native main-thread state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_has_wsl(host: *const FeatureHost) -> bool {
     unsafe {
         let h = &*host;
@@ -31,7 +30,6 @@ pub unsafe extern "C" fn reovim_has_wsl(host: *const FeatureHost) -> bool {
 }
 /// # Safety
 /// Native feature data, values and provider services follow the has() builtin contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_f_has(host: *const FeatureHost, args: *mut Value, ret: *mut Value) {
     unsafe {
         let h = &*host;

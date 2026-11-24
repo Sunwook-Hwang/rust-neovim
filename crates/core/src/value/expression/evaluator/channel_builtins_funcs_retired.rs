@@ -12,7 +12,6 @@ pub(crate) const PROC_STATUS: usize = 28;
 pub(crate) const PROC_STOPPED_TIME: usize = 40;
 
 /// `proc_is_stopped()` (event/proc.h): the process exited or was asked to stop.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_jobwait_stopped(proc: *mut c_void) -> bool {
     unsafe {
         let proc = proc.cast::<u8>();
@@ -21,12 +20,10 @@ pub unsafe extern "C" fn reovim_jobwait_stopped(proc: *mut c_void) -> bool {
     }
 }
 /// `multiqueue_new(loop_on_put, &main_loop)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_jobwait_queue() -> *mut c_void {
     unsafe { multiqueue_new(loop_on_put, (&raw mut main_loop).cast()) }
 }
 /// `emsg(_(e_invarg))`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_jobwait_invalid() {
     unsafe {
         crate::message::emsg(&raw const e_invarg);
@@ -37,7 +34,6 @@ pub unsafe extern "C" fn reovim_jobwait_invalid() {
 unsafe impl Sync for ChannelBuiltinHost {}
 unsafe impl Sync for JobWaitHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_channel_builtin_host: ChannelBuiltinHost = ChannelBuiltinHost {
     evaluator: &raw const reovim_evaluator_host,
     system: &raw const reovim_system_host,
@@ -52,7 +48,6 @@ pub static reovim_channel_builtin_host: ChannelBuiltinHost = ChannelBuiltinHost 
     print_callback: (&raw mut on_print).cast(),
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_jobwait_host: JobWaitHost = JobWaitHost {
     evaluator: &raw const reovim_evaluator_host,
     // offsetof(Channel, streamtype / stream.proc / stream.proc.status / events)

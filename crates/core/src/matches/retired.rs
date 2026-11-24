@@ -74,7 +74,6 @@ macro_rules! prid64 {
 pub struct Texts([*const u8; 16]);
 // SAFETY: immutable pointers to static strings.
 unsafe impl Sync for Texts {}
-#[unsafe(no_mangle)]
 pub static reovim_match_error_texts: Texts = Texts([
     prid64!(
         "E799: Invalid ID: ",
@@ -117,13 +116,11 @@ pub(super) unsafe extern "C" fn reovim_match_folding(win: *mut c_void, line: i32
 pub struct Callback(*const ());
 // SAFETY: immutable code address.
 unsafe impl Sync for Callback {}
-#[unsafe(no_mangle)]
 pub static reovim_match_native_callbacks: [Callback; 1] =
     [Callback(reovim_match_folding as *const ())];
 
 // SAFETY: the table is immutable; its pointers name process-lifetime C globals and code.
 unsafe impl Sync for Host {}
-#[unsafe(no_mangle)]
 pub static reovim_match_host: Host = Host {
     settings: (&raw const reovim_ex_setting_host).cast(),
     clock: uv_hrtime,

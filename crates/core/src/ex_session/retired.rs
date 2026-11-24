@@ -331,7 +331,6 @@ pub unsafe extern "C-unwind" fn c_ex_mkrc(eap: *mut c_void) {
 ///
 /// # Safety
 /// `fd` is a live writable `FILE` stream.
-#[unsafe(export_name = "put_eol")]
 pub unsafe extern "C" fn c_put_eol(fd: *mut c_void) -> i32 {
     unsafe { reovim_put_eol(fd) }
 }
@@ -340,7 +339,6 @@ pub unsafe extern "C" fn c_put_eol(fd: *mut c_void) -> i32 {
 ///
 /// # Safety
 /// `fd` is a live writable `FILE` stream and `s` is NUL-terminated.
-#[unsafe(export_name = "put_line")]
 pub unsafe extern "C" fn c_put_line(fd: *mut c_void, s: *mut u8) -> i32 {
     unsafe { reovim_put_line(fd, s) }
 }

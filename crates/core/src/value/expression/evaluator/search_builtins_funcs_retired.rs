@@ -12,7 +12,6 @@ pub(crate) const K_OPT_CPOPTIONS: i32 = 61;
 pub(crate) const K_OPT_VAL_TYPE_STRING: i32 = 2;
 
 /// `set_option_value_give_err(kOptCpoptions, CSTR_AS_OPTVAL(value), 0)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_search_restore_option(value: *const u8) {
     unsafe {
         let size = if value.is_null() {
@@ -33,7 +32,6 @@ pub unsafe extern "C" fn reovim_search_restore_option(value: *const u8) {
     }
 }
 /// `assert(condition)`.
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_search_assert(condition: bool) {
     debug_assert!(condition);
 }
@@ -41,7 +39,6 @@ pub extern "C" fn reovim_search_assert(condition: bool) {
 // SAFETY: the host only names immutable tables, C globals and C services.
 unsafe impl Sync for Host {}
 
-#[unsafe(no_mangle)]
 pub static reovim_search_builtin_host: Host = Host {
     evaluator: &raw const reovim_evaluator_host,
     flags: &raw const remaining_builtins::remaining_builtins_funcs_retired::reovim_search_flag_host,

@@ -7,7 +7,6 @@ use crate::message::FormatArg;
 use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `semsg(_(e_invargNval), "index", "out of bounds")`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_context_invalid_index() {
     unsafe {
         crate::message::semsg_fmt(
@@ -23,7 +22,6 @@ pub unsafe extern "C" fn reovim_context_invalid_index() {
 // SAFETY: the host only names immutable tables, C globals and C services.
 unsafe impl Sync for ContextBuiltinHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_context_builtin_host: ContextBuiltinHost = ContextBuiltinHost {
     evaluator: &raw const reovim_evaluator_host,
     allocator: &raw const reovim_allocation_host,

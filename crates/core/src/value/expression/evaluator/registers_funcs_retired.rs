@@ -24,12 +24,10 @@ fn register_name(num: i32) -> i32 {
 }
 
 /// `get_register_name(get_unname_register())`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_register_unnamed_name() -> i32 {
     register_name(unsafe { get_unname_register() })
 }
 /// `get_yank_register(name, YREG_YANK)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_register_select_yank(name: i32) {
     unsafe {
         get_yank_register(name, YREG_YANK);
@@ -39,7 +37,6 @@ pub unsafe extern "C" fn reovim_register_select_yank(name: i32) {
 // SAFETY: the host only names immutable tables, C globals and C services.
 unsafe impl Sync for RegisterHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_register_builtin_host: RegisterHost = RegisterHost {
     evaluator: &raw const reovim_evaluator_host,
     text: &raw const reovim_text_host,

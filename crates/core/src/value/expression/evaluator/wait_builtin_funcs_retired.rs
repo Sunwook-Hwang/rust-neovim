@@ -11,17 +11,14 @@ const LOOP_EVENTS: usize = 1072;
 const LOOP_CLOSING: usize = 1924;
 
 /// `dummy_timer_due_cb()`: the `wait()` timer tick.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_wait_timer_due(watcher: *mut c_void, _data: *mut c_void) {
     unsafe { super::reovim_wait_due(watcher, &reovim_wait_builtin_host) }
 }
 /// `dummy_timer_close_cb()`: frees the closed `wait()` timer.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_wait_timer_closed(watcher: *mut c_void, _data: *mut c_void) {
     unsafe { super::reovim_wait_closed(watcher, &reovim_wait_builtin_host) }
 }
 /// `semsg(_(e_invargval), argument)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_wait_invalid(argument: *const u8) {
     unsafe {
         crate::message::semsg_fmt((&raw const e_invargval).cast(), &[FormatArg::Str(argument)]);
@@ -31,7 +28,6 @@ pub unsafe extern "C" fn reovim_wait_invalid(argument: *const u8) {
 // SAFETY: the host only names immutable tables, C globals and C services.
 unsafe impl Sync for Host {}
 
-#[unsafe(no_mangle)]
 pub static reovim_wait_builtin_host: Host = Host {
     evaluator: &raw const reovim_evaluator_host,
     loop_pointer: (&raw mut main_loop).cast(),

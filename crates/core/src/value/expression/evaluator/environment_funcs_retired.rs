@@ -6,27 +6,22 @@ use super::*;
 use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `strcase_save(key, true)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_environment_uppercase(key: *const u8) -> *mut u8 {
     unsafe { strcase_save(key, true) }
 }
 /// `stdpaths_get_xdg_var(type)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_environment_xdg(kind: i32) -> *mut u8 {
     unsafe { stdpaths_get_xdg_var(kind) }
 }
 /// `get_xdg_home(type)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_environment_home(kind: i32) -> *mut u8 {
     unsafe { get_xdg_home(kind) }
 }
 /// `get_appname(trailing)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_environment_app(trailing: bool) -> *const u8 {
     unsafe { get_appname(trailing) }
 }
 /// `time(NULL)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_environment_time() -> i64 {
     unsafe { time(ptr::null_mut()) }
 }
@@ -34,7 +29,6 @@ pub unsafe extern "C" fn reovim_environment_time() -> i64 {
 // SAFETY: the host only names immutable tables and C services.
 unsafe impl Sync for EnvironmentHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_environment_host: EnvironmentHost = EnvironmentHost {
     evaluator: &raw const reovim_evaluator_host,
     microsoft: cfg!(windows),

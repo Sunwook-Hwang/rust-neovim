@@ -797,7 +797,6 @@ pub(crate) unsafe fn window_spelllang(window: *mut c_void) -> *const u8 {
 pub static reovim_spell_navigation_host: NavigationHost = NavigationHost(0);
 
 /// Referenced by `normal.c` (`normal_mode` retired).
-#[unsafe(no_mangle)]
 pub static reovim_spell_wordlist_host: WordListHost = WordListHost(0);
 
 // ============================================================================
@@ -819,7 +818,6 @@ pub unsafe extern "C-unwind" fn entry_spell_check(
 
 /// # Safety
 /// Matches C `match_checkcompoundpattern` ABI contract.
-#[unsafe(export_name = "match_checkcompoundpattern")]
 pub unsafe extern "C" fn entry_match_checkcompoundpattern(
     ptr: *mut u8,
     wlen: i32,
@@ -830,7 +828,6 @@ pub unsafe extern "C" fn entry_match_checkcompoundpattern(
 
 /// # Safety
 /// Matches C `can_compound` ABI contract.
-#[unsafe(export_name = "can_compound")]
 pub unsafe extern "C" fn entry_can_compound(
     slang: *mut Slang,
     word: *const u8,
@@ -841,14 +838,12 @@ pub unsafe extern "C" fn entry_can_compound(
 
 /// # Safety
 /// Matches C `match_compoundrule` ABI contract.
-#[unsafe(export_name = "match_compoundrule")]
 pub unsafe extern "C" fn entry_match_compoundrule(slang: *mut Slang, compflags: *const u8) -> bool {
     unsafe { dictionary::reovim_spell_dictionary_compound_rule(slang, compflags) }
 }
 
 /// # Safety
 /// Matches C `valid_word_prefix` ABI contract.
-#[unsafe(export_name = "valid_word_prefix")]
 pub unsafe extern "C" fn entry_valid_word_prefix(
     totprefcnt: i32,
     arridx: i32,
@@ -864,28 +859,24 @@ pub unsafe extern "C" fn entry_valid_word_prefix(
 
 /// # Safety
 /// Matches C `spell_valid_case` ABI contract.
-#[unsafe(export_name = "spell_valid_case")]
 pub unsafe extern "C" fn entry_spell_valid_case(wordflags: i32, treeflags: i32) -> bool {
     unsafe { characters::reovim_spell_valid_case(wordflags, treeflags) }
 }
 
 /// # Safety
 /// Matches C `spell_check_window` ABI contract.
-#[unsafe(export_name = "spell_check_window")]
 pub unsafe extern "C" fn entry_spell_check_window(wp: *mut c_void) -> bool {
     unsafe { characters::reovim_spell_check_window(wp) }
 }
 
 /// # Safety
 /// Matches C `no_spell_checking` ABI contract.
-#[unsafe(export_name = "no_spell_checking")]
 pub unsafe extern "C-unwind" fn entry_no_spell_checking(wp: *mut c_void) -> bool {
     unsafe { characters::reovim_spell_no_check(wp) }
 }
 
 /// # Safety
 /// Matches C `spell_move_to` ABI contract.
-#[unsafe(export_name = "spell_move_to")]
 pub unsafe extern "C-unwind" fn entry_spell_move_to(
     wp: *mut c_void,
     dir: i32,
@@ -907,14 +898,12 @@ pub unsafe extern "C-unwind" fn entry_spell_move_to(
 
 /// # Safety
 /// Matches C `spell_cat_line` ABI contract.
-#[unsafe(export_name = "spell_cat_line")]
 pub unsafe extern "C" fn entry_spell_cat_line(buf: *mut u8, line: *mut u8, maxlen: i32) {
     unsafe { characters::reovim_spell_cat_line(buf, line, maxlen) }
 }
 
 /// # Safety
 /// Matches C `spell_enc` ABI contract.
-#[unsafe(export_name = "spell_enc")]
 pub unsafe extern "C" fn entry_spell_enc() -> *mut u8 {
     unsafe { characters::reovim_spell_encoding() }
 }
@@ -959,14 +948,12 @@ pub unsafe extern "C" fn entry_count_common_word(
 
 /// # Safety
 /// Matches C `byte_in_str` ABI contract.
-#[unsafe(export_name = "byte_in_str")]
 pub unsafe extern "C" fn entry_byte_in_str(text: *mut u8, n: i32) -> bool {
     unsafe { characters::reovim_spell_byte_in(text, n) }
 }
 
 /// # Safety
 /// Matches C `init_syl_tab` ABI contract.
-#[unsafe(export_name = "init_syl_tab")]
 pub unsafe extern "C" fn entry_init_syl_tab(slang: *mut Slang) -> i32 {
     unsafe { dictionary::reovim_spell_dictionary_syllable_init(slang) }
 }
@@ -980,7 +967,6 @@ pub unsafe extern "C-unwind" fn entry_parse_spelllang(wp: *mut c_void) -> *mut u
 
 /// # Safety
 /// Matches C `captype` ABI contract.
-#[unsafe(export_name = "captype")]
 pub unsafe extern "C" fn entry_captype(word: *const u8, end: *const u8) -> i32 {
     unsafe { characters::reovim_spell_caps(word, end) }
 }
@@ -1000,7 +986,6 @@ pub unsafe extern "C" fn entry_spell_free_all() {
 
 /// # Safety
 /// Matches C `spell_reload` ABI contract.
-#[unsafe(export_name = "spell_reload")]
 pub unsafe extern "C-unwind" fn entry_spell_reload() {
     unsafe { dictionary::reovim_spell_dictionary_reload() }
 }
@@ -1020,7 +1005,6 @@ pub unsafe extern "C" fn entry_close_spellbuf(buf: *mut c_void) {
 
 /// # Safety
 /// Matches C `clear_spell_chartab` ABI contract.
-#[unsafe(export_name = "clear_spell_chartab")]
 pub unsafe extern "C" fn entry_clear_spell_chartab(sp: *mut Table) {
     unsafe { characters::reovim_spell_table_clear(sp) }
 }
@@ -1034,14 +1018,12 @@ pub unsafe extern "C" fn entry_init_spell_chartab() {
 
 /// # Safety
 /// Matches C `spell_iswordp` ABI contract.
-#[unsafe(export_name = "spell_iswordp")]
 pub unsafe extern "C" fn entry_spell_iswordp(p: *const u8, wp: *const c_void) -> bool {
     unsafe { characters::reovim_spell_isword(p, wp) }
 }
 
 /// # Safety
 /// Matches C `spell_iswordp_nmw` ABI contract.
-#[unsafe(export_name = "spell_iswordp_nmw")]
 pub unsafe extern "C" fn entry_spell_iswordp_nmw(p: *const u8, wp: *mut c_void) -> bool {
     unsafe { characters::reovim_spell_isword_nmw(p, wp) }
 }
@@ -1061,7 +1043,6 @@ pub unsafe extern "C" fn entry_spell_casefold(
 
 /// # Safety
 /// Matches C `check_need_cap` ABI contract.
-#[unsafe(export_name = "check_need_cap")]
 pub unsafe extern "C-unwind" fn entry_check_need_cap(wp: *mut c_void, lnum: i32, col: i32) -> bool {
     unsafe {
         navigation::reovim_spell_navigation_cap(
@@ -1075,49 +1056,42 @@ pub unsafe extern "C-unwind" fn entry_check_need_cap(wp: *mut c_void, lnum: i32,
 
 /// # Safety
 /// Matches C `ex_spellrepall` ABI contract.
-#[unsafe(export_name = "ex_spellrepall")]
 pub unsafe extern "C-unwind" fn entry_ex_spellrepall(eap: *mut Exarg) {
     unsafe { output::reovim_spell_output_replace(eap) }
 }
 
 /// # Safety
 /// Matches C `onecap_copy` ABI contract.
-#[unsafe(export_name = "onecap_copy")]
 pub unsafe extern "C" fn entry_onecap_copy(word: *const u8, wcopy: *mut u8, upper: bool) {
     unsafe { characters::reovim_spell_onecap(word, wcopy, upper) }
 }
 
 /// # Safety
 /// Matches C `allcap_copy` ABI contract.
-#[unsafe(export_name = "allcap_copy")]
 pub unsafe extern "C" fn entry_allcap_copy(word: *const u8, wcopy: *mut u8) {
     unsafe { characters::reovim_spell_allcap(word, wcopy) }
 }
 
 /// # Safety
 /// Matches C `nofold_len` ABI contract.
-#[unsafe(export_name = "nofold_len")]
 pub unsafe extern "C" fn entry_nofold_len(fword: *mut u8, flen: i32, word: *mut u8) -> i32 {
     unsafe { characters::reovim_spell_nofold_length(fword, flen, word) }
 }
 
 /// # Safety
 /// Matches C `make_case_word` ABI contract.
-#[unsafe(export_name = "make_case_word")]
 pub unsafe extern "C" fn entry_make_case_word(fword: *mut u8, cword: *mut u8, flags: i32) {
     unsafe { characters::reovim_spell_make_case(fword, cword, flags) }
 }
 
 /// # Safety
 /// Matches C `eval_soundfold` ABI contract.
-#[unsafe(export_name = "eval_soundfold")]
 pub unsafe extern "C" fn entry_eval_soundfold(word: *const u8) -> *mut u8 {
     unsafe { phonetic::reovim_spell_phonetic_eval(word) }
 }
 
 /// # Safety
 /// Matches C `spell_soundfold` ABI contract.
-#[unsafe(export_name = "spell_soundfold")]
 pub unsafe extern "C" fn entry_spell_soundfold(
     slang: *mut Slang,
     inword: *mut u8,
@@ -1129,21 +1103,18 @@ pub unsafe extern "C" fn entry_spell_soundfold(
 
 /// # Safety
 /// Matches C `ex_spellinfo` ABI contract.
-#[unsafe(export_name = "ex_spellinfo")]
 pub unsafe extern "C-unwind" fn entry_ex_spellinfo(eap: *mut Exarg) {
     unsafe { output::reovim_spell_output_info(eap) }
 }
 
 /// # Safety
 /// Matches C `ex_spelldump` ABI contract.
-#[unsafe(export_name = "ex_spelldump")]
 pub unsafe extern "C-unwind" fn entry_ex_spelldump(eap: *mut Exarg) {
     unsafe { output::reovim_spell_output_ex_dump(eap) }
 }
 
 /// # Safety
 /// Matches C `spell_dump_compl` ABI contract.
-#[unsafe(export_name = "spell_dump_compl")]
 pub unsafe extern "C-unwind" fn entry_spell_dump_compl(
     pat: *mut u8,
     ic: i32,
@@ -1162,7 +1133,6 @@ pub unsafe extern "C" fn entry_spell_to_word_end(start: *mut u8, win: *mut c_voi
 
 /// # Safety
 /// Matches C `spell_word_start` ABI contract.
-#[unsafe(export_name = "spell_word_start")]
 pub unsafe extern "C-unwind" fn entry_spell_word_start(startcol: i32) -> i32 {
     unsafe {
         navigation::reovim_spell_navigation_word_start(
@@ -1174,7 +1144,6 @@ pub unsafe extern "C-unwind" fn entry_spell_word_start(startcol: i32) -> i32 {
 
 /// # Safety
 /// Matches C `spell_expand_check_cap` ABI contract.
-#[unsafe(export_name = "spell_expand_check_cap")]
 pub unsafe extern "C-unwind" fn entry_spell_expand_check_cap(col: i32) {
     unsafe {
         navigation::reovim_spell_navigation_expand_cap(col, &raw const reovim_spell_navigation_host)
@@ -1183,7 +1152,6 @@ pub unsafe extern "C-unwind" fn entry_spell_expand_check_cap(col: i32) {
 
 /// # Safety
 /// Matches C `expand_spelling` ABI contract.
-#[unsafe(export_name = "expand_spelling")]
 pub unsafe extern "C-unwind" fn entry_expand_spelling(
     lnum: i32,
     pat: *mut u8,
@@ -1201,28 +1169,24 @@ pub unsafe extern "C-unwind" fn entry_expand_spelling(
 
 /// # Safety
 /// Matches C `valid_spelllang` ABI contract.
-#[unsafe(export_name = "valid_spelllang")]
 pub unsafe extern "C" fn entry_valid_spelllang(val: *const u8) -> bool {
     unsafe { characters::reovim_spell_valid_language(val) }
 }
 
 /// # Safety
 /// Matches C `valid_spellfile` ABI contract.
-#[unsafe(export_name = "valid_spellfile")]
 pub unsafe extern "C" fn entry_valid_spellfile(val: *const u8) -> bool {
     unsafe { characters::reovim_spell_valid_file(val) }
 }
 
 /// # Safety
 /// Matches C `did_set_spell_option` ABI contract.
-#[unsafe(export_name = "did_set_spell_option")]
 pub unsafe extern "C-unwind" fn entry_did_set_spell_option() -> *const u8 {
     unsafe { language::reovim_spell_language_option() }
 }
 
 /// # Safety
 /// Matches C `compile_cap_prog` ABI contract.
-#[unsafe(export_name = "compile_cap_prog")]
 pub unsafe extern "C-unwind" fn entry_compile_cap_prog(synblock: *mut c_void) -> *const u8 {
     unsafe { language::reovim_spell_language_compile(synblock) }
 }
@@ -1233,7 +1197,6 @@ pub unsafe extern "C-unwind" fn entry_compile_cap_prog(synblock: *mut c_void) ->
 
 /// # Safety
 /// Matches C `spell_load_file` ABI contract.
-#[unsafe(export_name = "spell_load_file")]
 pub unsafe extern "C-unwind" fn entry_spell_load_file(
     fname: *mut u8,
     lang: *mut u8,
@@ -1296,21 +1259,18 @@ pub unsafe extern "C-unwind" fn entry_spell_add_word(
 
 /// # Safety
 /// Matches C `spell_check_sps` ABI contract.
-#[unsafe(export_name = "spell_check_sps")]
 pub unsafe extern "C" fn entry_spell_check_sps() -> i32 {
     unsafe { suggest_drive::reovim_spell_sugdrive_check_sps() }
 }
 
 /// # Safety
 /// Matches C `spell_suggest` ABI contract.
-#[unsafe(export_name = "spell_suggest")]
 pub unsafe extern "C-unwind" fn entry_spell_suggest(count: i32) {
     unsafe { suggest_command::reovim_spell_sugcommand(count) }
 }
 
 /// # Safety
 /// Matches C `spell_suggest_list` ABI contract.
-#[unsafe(export_name = "spell_suggest_list")]
 pub unsafe extern "C-unwind" fn entry_spell_suggest_list(
     gap: *mut GArray,
     word: *mut u8,

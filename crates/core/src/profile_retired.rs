@@ -128,11 +128,12 @@ pub(crate) static reovim_profile_host: u8 = 0;
 #[unsafe(no_mangle)]
 static reovim_startup_host: u8 = 0;
 
+#[allow(dead_code)]
 #[repr(transparent)]
 pub struct Address(*const ());
 unsafe impl Sync for Address {}
 /// The ported `static` callbacks, in the order the verify test expects.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub static reovim_profile_native_callbacks: [Address; 5] = [
     Address(reovim_profile_source_line as *const ()),
     Address(reovim_profile_stderr as *const ()),
@@ -141,7 +142,7 @@ pub static reovim_profile_native_callbacks: [Address; 5] = [
     Address(reovim_profile_error as *const ()),
 ];
 /// The file-scope state, in the order the verify test expects.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub static reovim_profile_native_state: [Address; 9] = [
     Address((&raw const message_buffer).cast()),
     Address((&raw const startuptime_buf).cast()),
@@ -154,7 +155,7 @@ pub static reovim_profile_native_state: [Address; 9] = [
     Address((&raw const reovim_profile_input_wait_time).cast()),
 ];
 /// The constants the callbacks and entry points use, in the order the verify test expects.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub static reovim_profile_native_constants: [usize; 11] = [
     ESTACK_SIZE,
     ESTACK_LNUM,

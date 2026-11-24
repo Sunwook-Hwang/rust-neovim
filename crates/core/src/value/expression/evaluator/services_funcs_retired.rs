@@ -6,7 +6,6 @@ use super::*;
 use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `do_dialog(kind, NULL, message, buttons, default_button, NULL, false)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_service_dialog(
     kind: i32,
     message: *const u8,
@@ -29,7 +28,6 @@ pub unsafe extern "C" fn reovim_service_dialog(
 // SAFETY: the host only names immutable tables and C services.
 unsafe impl Sync for ServiceBuiltinHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_service_builtin_host: ServiceBuiltinHost = ServiceBuiltinHost {
     evaluator: &raw const reovim_evaluator_host,
     // VIM_GENERIC, VIM_ERROR, VIM_QUESTION, VIM_INFO, VIM_WARNING

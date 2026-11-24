@@ -12,24 +12,20 @@ const NAME_SIZE: usize = 4096;
 const IO_SIZE: usize = 1025;
 
 /// `apply_autocmds(event, NULL, NULL, false, buf)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_job_autocmd(event: i32, buf: *mut u8) {
     unsafe {
         apply_autocmds(event, ptr::null_mut(), ptr::null_mut(), false, buf);
     }
 }
 /// `home_replace(NULL, name, dest, size, true)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_job_home(name: *const u8, dest: *mut u8, size: usize) -> usize {
     unsafe { home_replace(ptr::null(), name, dest, size, true) }
 }
 /// `assert(condition)`.
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_job_assert(condition: bool) {
     debug_assert!(condition);
 }
 /// Reports an invalid `jobstart()` request.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_job_diagnostic(kind: i32, text: *const u8, number: i32) {
     unsafe {
         match kind {
@@ -60,7 +56,6 @@ pub unsafe extern "C" fn reovim_job_diagnostic(kind: i32, text: *const u8, numbe
 // SAFETY: the host only names immutable tables, C globals and C services.
 unsafe impl Sync for Host {}
 
-#[unsafe(no_mangle)]
 pub static reovim_job_start_host: Host = Host {
     evaluator: &raw const reovim_evaluator_host,
     system: &raw const reovim_system_host,

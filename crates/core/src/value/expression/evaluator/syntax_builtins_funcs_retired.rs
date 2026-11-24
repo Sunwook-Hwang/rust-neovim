@@ -6,7 +6,6 @@ use super::*;
 use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `get_highlight_name_ext(NULL, id, false)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_syntax_builtin_name(id: i32) -> *const u8 {
     unsafe { get_highlight_name_ext(ptr::null_mut(), id, false) }
 }
@@ -14,7 +13,6 @@ pub unsafe extern "C" fn reovim_syntax_builtin_name(id: i32) -> *const u8 {
 // SAFETY: the host only names immutable tables, C globals and C services.
 unsafe impl Sync for SyntaxBuiltinHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_syntax_builtin_host: SyntaxBuiltinHost = SyntaxBuiltinHost {
     evaluator: &raw const reovim_evaluator_host,
     window: (&raw const curwin).cast(),

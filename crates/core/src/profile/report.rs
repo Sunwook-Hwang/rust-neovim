@@ -15,7 +15,6 @@ unsafe fn message(time: u64) -> *const u8 {
 }
 /// # Safety
 /// File and Native timing pointers are live for report emission.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_report_line(
     file: *mut c_void,
     count: i32,
@@ -43,7 +42,6 @@ pub unsafe extern "C" fn reovim_profile_report_line(
 }
 /// # Safety
 /// Sort table contains length valid Native function pointers.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_report_sorted(
     file: *mut c_void,
     table: *const *mut Function,
@@ -82,7 +80,6 @@ pub unsafe extern "C" fn reovim_profile_report_sorted(
 }
 /// # Safety
 /// Hash table and function arrays are the Native profiling objects for this thread.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_report_functions(file: *mut c_void) {
     unsafe {
         let table = func_tbl_get();
@@ -181,7 +178,6 @@ pub unsafe extern "C" fn reovim_profile_report_functions(file: *mut c_void) {
 }
 /// # Safety
 /// Script line arrays and the shared Native I/O buffer remain valid while reporting.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_report_scripts(file: *mut c_void) {
     unsafe {
         let io = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
@@ -253,7 +249,6 @@ pub unsafe extern "C" fn reovim_profile_report_scripts(file: *mut c_void) {
 }
 /// # Safety
 /// Native filename and report callbacks preserve the profile stream ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_dump() {
     unsafe {
         if profile_fname.is_null() {
@@ -271,7 +266,6 @@ pub unsafe extern "C" fn reovim_profile_dump() {
 }
 /// # Safety
 /// Command and pause timer follow Native Ex and profiling-state layouts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_command(command: *mut ExCommand, pause: *mut u64) {
     unsafe {
         let arg = (*command).arg;

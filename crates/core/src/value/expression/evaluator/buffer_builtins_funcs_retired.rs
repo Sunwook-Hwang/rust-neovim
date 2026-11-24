@@ -8,7 +8,6 @@ use crate::value::expression::evaluator::funcs_retired::native::*;
 // SAFETY: the host only names immutable tables, C globals and C services.
 unsafe impl Sync for BufferBuiltinHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_buffer_builtin_host: BufferBuiltinHost = BufferBuiltinHost {
     evaluator: &raw const reovim_evaluator_host,
     current: (&raw const curbuf).cast(),

@@ -129,7 +129,7 @@ const TEMP_CANDIDATES: [*const u8; 5] = [
     c"".as_ptr().cast(),
 ];
 
-#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
 pub static mut vim_tempdir_dp: *mut c_void = ptr::null_mut();
 
 static mut VIM_TEMPDIR: *mut u8 = ptr::null_mut();
@@ -797,7 +797,7 @@ pub unsafe extern "C-unwind" fn c_filemess(buf: *mut c_void, name: *const u8, s:
 pub unsafe extern "C" fn c_get2c(fd: *mut c_void) -> i32 {
     unsafe { stdio::reovim_fileio_read_number(fd, 2) as i32 }
 }
-#[unsafe(export_name = "get3c")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn c_get3c(fd: *mut c_void) -> i32 {
     unsafe { stdio::reovim_fileio_read_number(fd, 3) as i32 }
 }
@@ -813,11 +813,11 @@ pub unsafe extern "C" fn c_get8ctime(fd: *mut c_void) -> i64 {
 pub unsafe extern "C" fn c_get_fio_flags(name: *const u8) -> i32 {
     unsafe { encoding::reovim_fileio_encoding_flags(name, &reovim_mbyte_host) }
 }
-#[unsafe(export_name = "is_dev_fd_file")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn c_is_dev_fd_file(fname: *const u8) -> bool {
     unsafe { names::reovim_fileio_is_dev_fd(fname) }
 }
-#[unsafe(export_name = "match_file_list")]
+#[allow(dead_code)]
 pub unsafe extern "C-unwind" fn c_match_file_list(
     list: *mut u8,
     sfname: *mut u8,
@@ -828,7 +828,6 @@ pub unsafe extern "C-unwind" fn c_match_file_list(
         reovim_file_pattern_host.matches_list(list, sfname, ffname, buf.as_mut_ptr(), buf.len())
     }
 }
-#[unsafe(export_name = "match_file_pat")]
 pub unsafe extern "C-unwind" fn c_match_file_pat(
     pattern: *mut u8,
     prog: *mut *mut c_void,
@@ -874,11 +873,11 @@ pub unsafe extern "C" fn c_prep_exarg(eap: *mut Exarg, buf: *const c_void) {
         encoding::reovim_fileio_prep_exarg(eap, fenc, ff, bad_char, bin, &reovim_allocation_host);
     }
 }
-#[unsafe(export_name = "put_bytes")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn c_put_bytes(fd: *mut c_void, number: u64, len: usize) -> bool {
     unsafe { stdio::reovim_fileio_put_bytes(fd, number, len) }
 }
-#[unsafe(export_name = "put_time")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn c_put_time(fd: *mut c_void, time_: i64) -> i32 {
     unsafe { stdio::reovim_fileio_put_time(fd, time_, &reovim_allocation_host) }
 }
@@ -985,7 +984,6 @@ pub unsafe extern "C-unwind" fn c_set_forced_fenc(eap: *mut Exarg) {
 pub unsafe extern "C-unwind" fn c_set_rw_fname(fname: *const u8, sfname: *const u8) -> i32 {
     unsafe { READ_HOST.set_name(fname.cast_mut(), sfname.cast_mut()) }
 }
-#[unsafe(export_name = "shorten_buf_fname")]
 pub unsafe extern "C-unwind" fn c_shorten_buf_fname(
     buf: *mut c_void,
     dirname: *mut u8,
@@ -1060,7 +1058,7 @@ pub unsafe extern "C-unwind" fn c_vim_deltempdir() {
 pub unsafe extern "C" fn c_vim_fgets(buf: *mut u8, size: i32, fp: *mut c_void) -> bool {
     unsafe { stdio::reovim_fileio_fgets(buf, size, fp, errno_ptr().cast_mut(), EINTR) }
 }
-#[unsafe(export_name = "vim_gettempdir")]
+#[allow(dead_code)]
 pub unsafe extern "C-unwind" fn c_vim_gettempdir() -> *mut u8 {
     unsafe { temp_host().get() }
 }

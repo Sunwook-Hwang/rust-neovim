@@ -19,7 +19,7 @@ pub struct ContextVec {
     capacity: usize,
     items: *mut Context,
 }
-#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
 pub static mut kCtxAll: i32 = 63;
 
 static mut CTX_STACK: ContextVec = ContextVec {
@@ -236,7 +236,6 @@ unsafe fn array_string(array: ApiArray, error: *mut ApiError) -> ApiString {
 }
 /// # Safety
 /// Direct C entry point for `ctx_free_all`.
-#[unsafe(export_name = "ctx_free_all")]
 pub unsafe extern "C" fn ctx_free_all() {
     unsafe {
         let stack = &raw mut CTX_STACK;
@@ -249,14 +248,12 @@ pub unsafe extern "C" fn ctx_free_all() {
 
 /// # Safety
 /// Direct C entry point for `ctx_size`.
-#[unsafe(export_name = "ctx_size")]
 pub unsafe extern "C" fn ctx_size() -> usize {
     unsafe { CTX_STACK.size }
 }
 
 /// # Safety
 /// Direct C entry point for `ctx_get`.
-#[unsafe(export_name = "ctx_get")]
 pub unsafe extern "C" fn ctx_get(index: usize) -> *mut Context {
     unsafe {
         let stack = &raw mut CTX_STACK;
@@ -270,14 +267,12 @@ pub unsafe extern "C" fn ctx_get(index: usize) -> *mut Context {
 
 /// # Safety
 /// Direct C entry point for `ctx_free`.
-#[unsafe(export_name = "ctx_free")]
 pub unsafe extern "C" fn ctx_free(ctx: *mut Context) {
     unsafe { free(ctx) }
 }
 
 /// # Safety
 /// Direct C entry point for `ctx_save`.
-#[unsafe(export_name = "ctx_save")]
 pub unsafe extern "C" fn ctx_save(ctx: *mut Context, flags: i32) {
     unsafe {
         let ctx = if ctx.is_null() {
@@ -325,7 +320,6 @@ pub unsafe extern "C" fn ctx_save(ctx: *mut Context, flags: i32) {
 
 /// # Safety
 /// Direct C entry point for `ctx_restore`.
-#[unsafe(export_name = "ctx_restore")]
 pub unsafe extern "C" fn ctx_restore(ctx: *mut Context, flags: i32) -> bool {
     unsafe {
         let stack = &raw mut CTX_STACK;
@@ -375,7 +369,6 @@ pub unsafe extern "C" fn ctx_restore(ctx: *mut Context, flags: i32) -> bool {
 
 /// # Safety
 /// Direct C entry point for `ctx_to_dict`.
-#[unsafe(export_name = "ctx_to_dict")]
 pub unsafe extern "C" fn ctx_to_dict(ctx: *mut Context, arena: *mut Arena) -> ApiDict {
     unsafe {
         let items = allocation::reovim_arena_alloc(
@@ -433,7 +426,6 @@ pub unsafe extern "C" fn ctx_to_dict(ctx: *mut Context, arena: *mut Arena) -> Ap
 
 /// # Safety
 /// Direct C entry point for `ctx_from_dict`.
-#[unsafe(export_name = "ctx_from_dict")]
 pub unsafe extern "C" fn ctx_from_dict(
     dict: ApiDict,
     ctx: *mut Context,

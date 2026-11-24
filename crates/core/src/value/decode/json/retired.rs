@@ -64,7 +64,6 @@ pub struct RetiredDecodeCallbacks {
     sized_error: unsafe extern "C" fn(*const u8, i32, *const u8),
     conversion_error: unsafe extern "C" fn(bool, i32, *const u8, usize, usize),
 }
-#[unsafe(no_mangle)]
 pub static reovim_decode_native_callbacks: RetiredDecodeCallbacks = RetiredDecodeCallbacks {
     sized_error: reovim_json_sized_error,
     conversion_error: reovim_json_conversion_error,
@@ -83,7 +82,6 @@ pub unsafe extern "C" fn retired_decode_create_map_special_dict(
 }
 /// # Safety
 /// `decode_string()` contract: `text` is readable for `length` bytes.
-#[unsafe(export_name = "decode_string")]
 pub unsafe extern "C" fn retired_decode_string(
     text: *const u8,
     length: usize,
@@ -94,7 +92,6 @@ pub unsafe extern "C" fn retired_decode_string(
 }
 /// # Safety
 /// `json_decode_string()` contract: `buffer` is readable for `length` bytes.
-#[unsafe(export_name = "json_decode_string")]
 pub unsafe extern "C" fn retired_json_decode_string(
     buffer: *const u8,
     length: usize,

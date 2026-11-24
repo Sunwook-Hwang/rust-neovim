@@ -2,19 +2,16 @@
 type Clock = unsafe extern "C" fn() -> u64;
 /// # Safety
 /// Native pointers and clock callbacks are valid for the editor-thread call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_start(clock: Clock) -> u64 {
     unsafe { clock() }
 }
 /// # Safety
 /// Native pointers and clock callbacks are valid for the editor-thread call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_end(time: u64, clock: Clock) -> u64 {
     unsafe { clock().wrapping_sub(time) }
 }
 /// # Safety
 /// Native pointers and clock callbacks are valid for the editor-thread call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_setlimit(milliseconds: i64, clock: Clock) -> u64 {
     if milliseconds <= 0 {
         return 0;
@@ -24,15 +21,12 @@ pub unsafe extern "C" fn reovim_profile_setlimit(milliseconds: i64, clock: Clock
 }
 /// # Safety
 /// Native pointers and clock callbacks are valid for the editor-thread call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_passed_limit(time: u64, clock: Clock) -> bool {
     time != 0 && unsafe { reovim_profile_cmp(clock(), time) < 0 }
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_profile_zero() -> u64 {
     0
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_profile_divide(time: u64, count: i32) -> u64 {
     if count <= 0 {
         0
@@ -40,15 +34,12 @@ pub extern "C" fn reovim_profile_divide(time: u64, count: i32) -> u64 {
         (time as f64 / count as f64).round() as u64
     }
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_profile_add(left: u64, right: u64) -> u64 {
     left.wrapping_add(right)
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_profile_sub(left: u64, right: u64) -> u64 {
     left.wrapping_sub(right)
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_profile_self(own: u64, total: u64, children: u64) -> u64 {
     if total <= children {
         own
@@ -58,13 +49,11 @@ pub extern "C" fn reovim_profile_self(own: u64, total: u64, children: u64) -> u6
 }
 /// # Safety
 /// Native pointers and clock callbacks are valid for the editor-thread call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_get_wait(wait: *const u64) -> u64 {
     unsafe { *wait }
 }
 /// # Safety
 /// Native pointers and clock callbacks are valid for the editor-thread call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_set_wait(time: u64, wait: *mut u64) {
     unsafe {
         *wait = time;
@@ -72,15 +61,12 @@ pub unsafe extern "C" fn reovim_profile_set_wait(time: u64, wait: *mut u64) {
 }
 /// # Safety
 /// Native pointers and clock callbacks are valid for the editor-thread call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_sub_wait(time: u64, total: u64, wait: *const u64) -> u64 {
     unsafe { total.wrapping_sub((*wait).wrapping_sub(time)) }
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_profile_equal(left: u64, right: u64) -> bool {
     left == right
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_profile_signed(time: u64) -> i64 {
     if time <= i64::MAX as u64 {
         time as i64
@@ -88,7 +74,6 @@ pub extern "C" fn reovim_profile_signed(time: u64) -> i64 {
         -((u64::MAX - time) as i64)
     }
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_profile_cmp(left: u64, right: u64) -> i32 {
     if left == right {
         0
@@ -101,7 +86,6 @@ pub extern "C" fn reovim_profile_cmp(left: u64, right: u64) -> i32 {
 use crate::ffi::libc_ext::snprintf;
 /// # Safety
 /// Native pointers and clock callbacks are valid for the editor-thread call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_msg(time: u64, buffer: *mut u8, size: usize) -> *const u8 {
     unsafe {
         snprintf(
@@ -124,7 +108,6 @@ use core::{ffi::c_void, mem::size_of};
 pub struct ProfileHost(u8);
 /// # Safety
 /// Function and Native allocator share the audited user-function layout.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_function_init(
     function: *mut Function,
     _host: *const ProfileHost,
@@ -157,7 +140,6 @@ pub unsafe extern "C" fn reovim_profile_function_init(
 }
 /// # Safety
 /// Callback state borrows a valid Native function frame on the editor thread.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_function_line_start(
     cookie: *mut c_void,
     _host: *const ProfileHost,
@@ -184,7 +166,6 @@ pub unsafe extern "C" fn reovim_profile_function_line_start(
 }
 /// # Safety
 /// Cookie points to the Native function frame whose line is executing.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_function_line_exec(cookie: *mut c_void) {
     unsafe {
         let fp = &mut *(*cookie.cast::<Call>()).function;
@@ -195,7 +176,6 @@ pub unsafe extern "C" fn reovim_profile_function_line_exec(cookie: *mut c_void) 
 }
 /// # Safety
 /// Profiling arrays cover the current nonnegative line index.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_function_line_end(
     cookie: *mut c_void,
     _host: *const ProfileHost,
@@ -222,7 +202,6 @@ pub unsafe extern "C" fn reovim_profile_function_line_end(
 /// Both inputs are Native qsort pointers to valid function pointers.
 /// # Safety
 /// Native pointers and clock callbacks are valid for the editor-thread call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_total_compare(
     left: *const c_void,
     right: *const c_void,
@@ -238,7 +217,6 @@ pub unsafe extern "C" fn reovim_profile_total_compare(
 /// Both inputs are Native qsort pointers to valid function pointers.
 /// # Safety
 /// Native pointers and clock callbacks are valid for the editor-thread call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_self_compare(
     left: *const c_void,
     right: *const c_void,
@@ -254,7 +232,6 @@ pub unsafe extern "C" fn reovim_profile_self_compare(
 /// The borrowed editor wait counter and clock remain valid for the call.
 /// # Safety
 /// Native pointers and clock callbacks are valid for the editor-thread call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_input_start(wait: *mut u64, clock: Clock) {
     unsafe {
         *wait = clock();
@@ -264,7 +241,6 @@ pub unsafe extern "C" fn reovim_profile_input_start(wait: *mut u64, clock: Clock
 /// Wait counters represent the paired input-start call on the editor thread.
 /// # Safety
 /// Native pointers and clock callbacks are valid for the editor-thread call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_input_end(input: *mut u64, total: *mut u64, clock: Clock) {
     unsafe {
         *input = clock().wrapping_sub(*input);
@@ -314,7 +290,6 @@ unsafe fn script() -> *mut Script {
 }
 /// # Safety
 /// Script points to the Native scriptitem_T with a valid grow-array host.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_script_init(item: *mut c_void, _host: *const ProfileHost) {
     unsafe {
         let si = &mut *item.cast::<Script>();
@@ -334,7 +309,6 @@ pub unsafe extern "C" fn reovim_profile_script_init(item: *mut c_void, _host: *c
 }
 /// # Safety
 /// Current script storage and output timer are valid on the editor thread.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_script_save(time: *mut u64, _host: *const ProfileHost) {
     unsafe {
         let si = script();
@@ -350,7 +324,6 @@ pub unsafe extern "C" fn reovim_profile_script_save(time: *mut u64, _host: *cons
 }
 /// # Safety
 /// Timer corresponds to script_save; script scope may have changed as in Native.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_script_restore(
     time: *const u64,
     _host: *const ProfileHost,
@@ -376,7 +349,6 @@ pub unsafe extern "C" fn reovim_profile_script_restore(
 }
 /// # Safety
 /// Native script arrays, source-line service and allocator follow the host layout.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_script_line_start(_host: *const ProfileHost) {
     unsafe {
         let item = script();
@@ -414,7 +386,6 @@ pub unsafe extern "C" fn reovim_profile_script_line_start(_host: *const ProfileH
 }
 /// # Safety
 /// Current script is borrowed from the Native script table.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_script_line_exec(_host: *const ProfileHost) {
     unsafe {
         let item = script();
@@ -425,7 +396,6 @@ pub unsafe extern "C" fn reovim_profile_script_line_exec(_host: *const ProfileHo
 }
 /// # Safety
 /// The current line index and ScriptLine allocation follow the Native guards.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_script_line_end(_host: *const ProfileHost) {
     unsafe {
         let item = script();
@@ -454,7 +424,6 @@ pub unsafe extern "C" fn reovim_profile_script_line_end(_host: *const ProfileHos
 }
 /// # Safety
 /// Native current script ID, if positive, indexes initialized script storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_script_force(_host: *const ProfileHost) -> bool {
     unsafe {
         let id = (*(&raw const crate::startup::globals_retired::current_sctx)
@@ -469,7 +438,6 @@ pub unsafe extern "C" fn reovim_profile_script_force(_host: *const ProfileHost) 
 }
 /// # Safety
 /// Timer points to writable storage; current-call callback returns the Native frame.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_child_enter(time: *mut u64, host: *const ProfileHost) {
     unsafe {
         let call = get_current_funccal();
@@ -481,7 +449,6 @@ pub unsafe extern "C" fn reovim_profile_child_enter(time: *mut u64, host: *const
 }
 /// # Safety
 /// Timer is the paired child-enter timer on the Native editor thread.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_child_exit(time: *mut u64, host: *const ProfileHost) {
     unsafe {
         let call = get_current_funccal();
@@ -508,7 +475,6 @@ pub(crate) use startup::{StartupHost, reovim_startup_finish, reovim_startup_mess
 
 /// # Safety
 /// Native script/function tables and profile filename ownership match the host ABI.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_reset() {
     unsafe {
         let mut id = 1i32;
@@ -572,7 +538,6 @@ pub unsafe extern "C" fn reovim_profile_reset() {
 }
 /// # Safety
 /// Command-name table and mode use the Native profile completion storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_completion_name(
     index: i32,
     mode: i32,
@@ -588,7 +553,6 @@ pub unsafe extern "C" fn reovim_profile_completion_name(
 }
 /// # Safety
 /// Expansion offsets and enum values correspond to the Native expand_T layout.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_completion_context(
     expansion: *mut c_void,
     arg: *const u8,

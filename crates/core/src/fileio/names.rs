@@ -26,7 +26,7 @@ pub(super) unsafe extern "C" fn reovim_fileio_is_dev_fd(name: *const u8) -> bool
             })
     }
 }
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub(crate) unsafe extern "C" fn reovim_fileio_forward_slash(mut name: *mut u8) {
     unsafe {
         if reovim_path_with_url(name) != 0 {

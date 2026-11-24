@@ -22,7 +22,6 @@ unsafe fn characters(buffer: *mut u8, line: i32) -> i32 {
 }
 /// # Safety
 /// Native window/mark layouts and persistent position storage obey var2fpos.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_var2fpos(
     _host: *const PositionHost,
     tv: *const Value,

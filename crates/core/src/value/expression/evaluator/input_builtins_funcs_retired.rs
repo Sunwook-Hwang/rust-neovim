@@ -6,7 +6,6 @@ use super::*;
 use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `ga_userinput`: the `inputsave()` stack of `tasave_T` items.
-#[unsafe(no_mangle)]
 pub static mut ga_userinput: GArray = GArray {
     len: 0,
     maxlen: 0,
@@ -15,7 +14,6 @@ pub static mut ga_userinput: GArray = GArray {
     data: ptr::null_mut(),
 };
 /// `inputsecret_flag`: set while `inputsecret()` reads.
-#[unsafe(no_mangle)]
 pub static mut inputsecret_flag: bool = false;
 
 /// `kUIMessages`.
@@ -24,7 +22,6 @@ pub(crate) const K_UI_MESSAGES: i32 = 4;
 pub(crate) const TASAVE_SIZE: i32 = 192;
 
 /// `ui_has(kUIMessages)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_evaluator_input_messages() -> bool {
     unsafe { ui_has(K_UI_MESSAGES) }
 }
@@ -32,7 +29,6 @@ pub unsafe extern "C" fn reovim_evaluator_input_messages() -> bool {
 // SAFETY: the host only names immutable tables, C globals and C services.
 unsafe impl Sync for InputBuiltinHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_evaluator_input_host: InputBuiltinHost = InputBuiltinHost {
     evaluator: &raw const reovim_evaluator_host,
     options: &raw const reovim_option_host,

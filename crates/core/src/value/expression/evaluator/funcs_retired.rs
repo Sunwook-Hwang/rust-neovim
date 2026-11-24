@@ -100,7 +100,6 @@ pub(crate) const K_OBJECT_TYPE_BOOLEAN: i32 = 1;
 
 /// The constants the ported `eval/funcs.c` callbacks and wrappers use, in the order the
 /// verification test names them.
-#[unsafe(no_mangle)]
 pub static reovim_funcs_native_constants: [i64; 18] = [
     K_RET_OBJECT as i64,
     K_RET_NIL_BOOL as i64,
@@ -888,7 +887,6 @@ pub unsafe extern "C" fn call_internal_method(
 
 /// # Safety
 /// As the C function: `xp` is the live completion context.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn get_expr_name(xp: *mut c_void, idx: i32) -> *mut u8 {
     unsafe { reovim_get_expr_name(&raw const reovim_evaluator_host, xp, idx) }
 }
@@ -897,7 +895,6 @@ pub unsafe extern "C" fn get_expr_name(xp: *mut c_void, idx: i32) -> *mut u8 {
 ///
 /// # Safety
 /// `fptr.float_func` is the entry's math function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn float_op_wrapper(args: *mut Value, ret: *mut Value, fptr: Data) {
     unsafe {
         crate::value::expression::reovim_float_op_wrapper(
@@ -913,7 +910,6 @@ pub unsafe extern "C" fn float_op_wrapper(args: *mut Value, ret: *mut Value, fpt
 ///
 /// # Safety
 /// As every builtin.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn f_setcharsearch(args: *mut Value, _: *mut Value, _: Data) {
     unsafe { crate::search::patterns::reovim_f_setcharsearch(args, &raw const reovim_search_host) }
 }

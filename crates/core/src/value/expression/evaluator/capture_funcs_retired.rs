@@ -9,14 +9,12 @@ use crate::value::expression::evaluator::funcs_retired::native::*;
 pub(crate) const LIST_FLAGS: i32 = 0x02 | 0x01 | 0x04 | 0x08;
 
 /// `do_cmdline_cmd(command)`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_capture_command(command: *const u8) {
     unsafe {
         do_cmdline_cmd(command.cast());
     }
 }
 /// Runs the lines of the List `cookie` walks as Ex commands.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_capture_lines(cookie: *mut c_void) {
     unsafe {
         do_cmdline(
@@ -31,7 +29,6 @@ pub unsafe extern "C" fn reovim_capture_lines(cookie: *mut c_void) {
 // SAFETY: the host only names immutable tables, C globals and C services.
 unsafe impl Sync for CaptureHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_capture_host: CaptureHost = CaptureHost {
     evaluator: &raw const reovim_evaluator_host,
     message_silent: (&raw mut msg_silent).cast(),
