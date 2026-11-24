@@ -19,7 +19,7 @@ pub(crate) use retired::{c_modname, c_vim_rename};
 pub(crate) mod stdio;
 mod timestamps;
 
-pub(crate) use read::{lifecycle_host, temp_host};
+pub(crate) use read::lifecycle_host;
 pub(crate) use stdio::vim_fgets;
 
 extern "C" fn reovim_fileio_time_differs(

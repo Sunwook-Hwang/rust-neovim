@@ -5,7 +5,7 @@ use super::{reovim_fs_modes, reovim_os_getperm};
 use crate::allocation::{xfree, xstrdup};
 use crate::decoration::ApiString;
 use crate::environment::reovim_os_getenv;
-use crate::message::{Host as MessageHost, reovim_verbose_enter, reovim_verbose_leave};
+use crate::message::{reovim_verbose_enter, reovim_verbose_leave};
 #[cfg(windows)]
 use crate::options::{OptionHost, reovim_copy_option_part};
 use crate::paths::native_paths;
@@ -38,17 +38,14 @@ const ENV_SEP: u8 = b';';
 #[cfg(not(windows))]
 const ENV_SEP: u8 = b':';
 
+use crate::decoration_provider::reovim_message_core_host;
+#[cfg(windows)]
+use crate::ffi::libc_ext::_close;
 use crate::ffi::libuv::uv_chdir;
-
-unsafe extern "C" {
-    static reovim_message_core_host: MessageHost;
-    #[cfg(windows)]
-    static reovim_option_host: OptionHost;
-    #[cfg(windows)]
-    fn uv_guess_handle(fd: i32) -> i32;
-    #[cfg(windows)]
-    fn _close(fd: i32) -> i32;
-}
+#[cfg(windows)]
+use crate::ffi::libuv::uv_guess_handle;
+#[cfg(windows)]
+use crate::options::retired::REOVIM_OPTION_HOST;
 
 unsafe fn save_abs_path(name: *const u8) -> *mut u8 {
     unsafe {
@@ -243,7 +240,7 @@ pub(crate) unsafe fn reovim_is_executable_ext(name: *const u8, absolute: *mut *m
                 scratch.add(used),
                 scratch_size - used,
                 separators.cast_mut(),
-                &raw const reovim_option_host,
+                &raw const REOVIM_OPTION_HOST.0,
             );
             if n != 0 {
                 let matches = suffix

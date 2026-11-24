@@ -12,7 +12,7 @@ use crate::{
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr;
 mod records;
-mod retired;
+pub(crate) mod retired;
 mod retired_prep;
 mod trace;
 

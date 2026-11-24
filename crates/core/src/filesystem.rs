@@ -2,7 +2,6 @@
 pub(crate) mod attributes;
 pub(crate) mod buffered;
 pub(crate) mod descriptors;
-mod directory;
 #[cfg(unix)]
 pub(crate) use descriptors::reovim_os_set_cloexec;
 #[cfg(windows)]
@@ -70,7 +69,7 @@ impl Stat {
         (self.times[1][0] as i64, self.times[1][1] as i64)
     }
 
-    fn id(&self) -> FileId {
+    pub(crate) fn id(&self) -> FileId {
         FileId {
             inode: self.inode,
             device: self.device,
@@ -100,8 +99,6 @@ pub(super) static reovim_fs_modes: Modes = Modes {
     type_mask: 0o170000,
     directory: 0o040000,
 };
-
-type Callback = crate::ffi::libuv::FsCallback;
 
 #[cfg(unix)]
 use crate::ffi::libc_ext::getuid;

@@ -4,7 +4,7 @@
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
 use super::entries::{Builtin, CAPS, Database, Entry, FKEYS, KEYS, Text};
-use core::{ffi::c_void, ptr};
+use core::ptr;
 
 /// Wrapper for raw C string pointers in immutable static tables.
 #[repr(transparent)]
@@ -23,18 +23,11 @@ unsafe impl Sync for Entry {}
 unsafe impl Sync for Builtin {}
 unsafe impl Sync for Database {}
 
-unsafe extern "C" {
-    fn unibi_from_term(term: Text) -> *mut c_void;
-    fn unibi_destroy(ut: *mut c_void);
-    fn unibi_get_bool(ut: *const c_void, v: i32) -> i32;
-    fn unibi_get_num(ut: *const c_void, v: i32) -> i32;
-    fn unibi_get_str(ut: *const c_void, v: i32) -> Text;
-    fn unibi_count_ext_bool(ut: *const c_void) -> usize;
-    fn unibi_get_ext_bool_name(ut: *const c_void, i: usize) -> Text;
-    fn unibi_count_ext_str(ut: *const c_void) -> usize;
-    fn unibi_get_ext_str_name(ut: *const c_void, i: usize) -> Text;
-    fn unibi_get_ext_str(ut: *const c_void, i: usize) -> Text;
-}
+use crate::ffi::unibilium::{
+    unibi_count_ext_bool, unibi_count_ext_str, unibi_destroy, unibi_from_term, unibi_get_bool,
+    unibi_get_ext_bool_name, unibi_get_ext_str, unibi_get_ext_str_name, unibi_get_num,
+    unibi_get_str,
+};
 
 static ANSI_TERMINFO: Entry = Entry {
     bce: false,
@@ -2326,7 +2319,6 @@ static VTPCON_TERMINFO: Entry = Entry {
     ],
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_ti_builtins: [Builtin; 16] = [
     Builtin {
         name: c"ansi".as_ptr(),
@@ -2394,7 +2386,6 @@ pub static reovim_ti_builtins: [Builtin; 16] = [
     },
 ];
 
-#[unsafe(no_mangle)]
 pub static reovim_ti_cap_names: [SyncText; CAPS] = [
     SyncText(c"carriage_return".as_ptr()),
     SyncText(c"change_scroll_region".as_ptr()),
@@ -2447,7 +2438,6 @@ pub static reovim_ti_cap_names: [SyncText; CAPS] = [
     SyncText(c"set_underline_style (Smulx)".as_ptr()),
 ];
 
-#[unsafe(no_mangle)]
 pub static reovim_ti_key_names: [SyncText; KEYS] = [
     SyncText(c"backspace".as_ptr()),
     SyncText(c"beg".as_ptr()),
@@ -2467,7 +2457,6 @@ pub static reovim_ti_key_names: [SyncText; KEYS] = [
     SyncText(c"right".as_ptr()),
 ];
 
-#[unsafe(no_mangle)]
 pub static reovim_ti_fkey_names: [SyncText; FKEYS] = [
     SyncText(c"f1".as_ptr()),
     SyncText(c"f2".as_ptr()),
@@ -2591,5 +2580,4 @@ static UNIBI: Database = Database {
     ],
 };
 
-#[unsafe(no_mangle)]
 pub static reovim_ti_database: DatabasePtr = DatabasePtr(&raw const UNIBI);

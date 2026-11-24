@@ -28,14 +28,12 @@ pub(crate) mod entries;
 mod retired;
 
 use core::{
-    ffi::{CStr, c_int, c_long, c_ulong},
+    ffi::{CStr, c_long, c_ulong},
     ptr,
     slice::Iter,
 };
 
-unsafe extern "C" {
-    fn snprintf(out: *mut u8, size: usize, fmt: *const u8, ...) -> c_int;
-}
+use crate::ffi::libc_ext::snprintf;
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]

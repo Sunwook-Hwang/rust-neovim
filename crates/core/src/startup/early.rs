@@ -33,16 +33,13 @@ use crate::{
         window::frame::direct::win_alloc_first,
     },
 };
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::{c_char, c_int};
 
-unsafe extern "C" {
-    fn eval_init();
-    fn init_normal_cmds();
-    fn alist_init(list: *mut c_void);
-    fn set_init_1(clean: bool);
-    fn log_init();
-    fn alist_name(entry: *mut u8) -> *mut c_char;
-}
+use crate::arglist::retired::{alist_init, alist_name};
+use crate::logging::retired::log_init;
+use crate::options::option_retired::c_set_init_1 as set_init_1;
+use crate::value::expression::evaluator::retired::eval_init;
+use crate::value::normal_mode::retired::entry_init_normal_cmds as init_normal_cmds;
 
 pub(super) unsafe fn early_init(clean: bool, argv0: *const c_char) {
     unsafe {
@@ -101,7 +98,7 @@ unsafe fn init_path(exename: *const c_char) {
 pub(super) unsafe fn get_fname() -> *mut c_char {
     unsafe {
         let args = (&raw const globals_retired::global_alist).cast::<GArray>();
-        alist_name((*args).data)
+        alist_name((*args).data.cast()).cast()
     }
 }
 
@@ -112,7 +109,8 @@ pub(super) unsafe fn set_argf_var() {
         let list = tv_list_alloc(-3);
         let mut i = 0;
         while i < (*args).len {
-            let name = alist_name((*args).data.add(i as usize * host::AENTRY_SIZE));
+            let name = alist_name((*args).data.add(i as usize * host::AENTRY_SIZE).cast())
+                .cast::<c_char>();
             if !name.is_null() {
                 entry_vim_full_name(name.cast(), namebuf.cast(), host::MAXPATHL, false);
                 tv_list_append_string(list, namebuf.cast(), -1);

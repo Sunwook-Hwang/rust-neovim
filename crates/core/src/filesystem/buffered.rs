@@ -56,26 +56,19 @@ pub struct Descriptor {
     bytes_read: u64,
 }
 
+#[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
+use crate::ffi::libc_ext::__errno;
 #[cfg(target_os = "linux")]
 use crate::ffi::libc_ext::__errno_location;
-#[cfg(target_os = "macos")]
-use crate::ffi::libc_ext::__error;
-#[cfg(windows)]
-use crate::ffi::libc_ext::_errno;
-
 #[cfg(any(
+    target_os = "macos",
     target_os = "ios",
     target_os = "freebsd",
     target_os = "dragonfly",
-    target_os = "openbsd",
-    target_os = "netbsd",
 ))]
-unsafe extern "C" {
-    #[cfg(any(target_os = "ios", target_os = "freebsd", target_os = "dragonfly"))]
-    fn __error() -> *mut i32;
-    #[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
-    fn __errno() -> *mut i32;
-}
+use crate::ffi::libc_ext::__error;
+#[cfg(windows)]
+use crate::ffi::libc_ext::_errno;
 
 unsafe fn errno_ptr() -> *mut i32 {
     #[cfg(any(

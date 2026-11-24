@@ -32,29 +32,11 @@ use crate::value::{
     typval_retired::reovim_value_host,
 };
 
-unsafe extern "C" {
-    static reovim_array_host: crate::garray::ArrayHost;
-    static reovim_option_host: crate::options::OptionHost;
-    fn snprintf(s: *mut u8, n: usize, format: *const u8, ...) -> i32;
-    fn strchr(s: *const u8, c: i32) -> *mut u8;
-    fn strstr(s: *const u8, needle: *const u8) -> *mut u8;
-    fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, n: usize) -> i32;
-    fn strnlen(s: *const core::ffi::c_char, n: usize) -> usize;
-    fn strtol(s: *const u8, end: *mut *mut u8, base: core::ffi::c_int) -> core::ffi::c_long;
-    fn atoi(s: *const u8) -> i32;
-    pub(crate) fn utf8proc_grapheme_break_stateful(
-        codepoint1: i32,
-        codepoint2: i32,
-        state: *mut i32,
-    ) -> bool;
-    fn utf8proc_decompose_char(
-        codepoint: i32,
-        dst: *mut i32,
-        bufsize: isize,
-        options: i32,
-        last_boundclass: *mut i32,
-    ) -> isize;
-}
+use crate::ffi::libc_ext::{atoi, snprintf, strchr, strncmp, strnlen, strstr, strtol};
+use crate::ffi::utf8proc::utf8proc_decompose_char;
+pub(crate) use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
+use crate::foundations::garray_retired::reovim_array_host;
+use crate::options::retired::REOVIM_OPTION_HOST;
 
 impl RegexHost {
     #[inline(always)]
@@ -5182,7 +5164,7 @@ pub(crate) unsafe fn option_engine_ptr(h: &RegexHost) -> *mut i64 {
             let opt = crate::options::retired::get_option(idx);
             CACHED = *opt
                 .cast::<u8>()
-                .add(reovim_option_host.option_var)
+                .add(REOVIM_OPTION_HOST.0.option_var)
                 .cast::<*mut i64>();
         }
         CACHED
@@ -5201,7 +5183,7 @@ pub(crate) unsafe fn maxmem_value(h: &RegexHost) -> i64 {
             let opt = crate::options::retired::get_option(idx);
             CACHED = *opt
                 .cast::<u8>()
-                .add(reovim_option_host.option_var)
+                .add(REOVIM_OPTION_HOST.0.option_var)
                 .cast::<*const i64>();
         }
         *CACHED

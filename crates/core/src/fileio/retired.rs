@@ -16,10 +16,9 @@ use crate::{
         },
         reovim_fileio_read_eintr, reovim_os_fileinfo, reovim_os_fileinfo_id_equal,
         reovim_os_fileinfo_link,
-        tempdir::TempHost,
     },
     foundations::memory_retired::reovim_allocation_host,
-    garray::{ArrayHost, GArray, reovim_ga_grow, reovim_ga_init},
+    garray::{GArray, reovim_ga_grow, reovim_ga_init},
     message::{FormatArg, emsg, semsg_fmt, smsg_fmt},
     paths::{NativePathHost, retired::reovim_native_path_host},
     screen::{ScreenHost, retired::reovim_screen_host},
@@ -40,15 +39,14 @@ use core::{
 };
 
 #[cfg(target_os = "macos")]
-pub(super) const MAXPATHL: usize = 1024;
+pub(crate) const MAXPATHL: usize = 1024;
 #[cfg(all(unix, not(target_os = "macos")))]
-pub(super) const MAXPATHL: usize = 4096;
+pub(crate) const MAXPATHL: usize = 4096;
 #[cfg(windows)]
-pub(super) const MAXPATHL: usize = 1024;
+pub(crate) const MAXPATHL: usize = 1024;
 
 pub(super) const BASENAMELEN: usize = 250;
-const TEMP_FILE_PATH_MAXLEN: usize = 256;
-const NAMEBUFF_SIZE: usize = 4096;
+pub(crate) const TEMP_FILE_PATH_MAXLEN: usize = 256;
 pub(super) const BF_NOTEDITED: i32 = 8;
 pub(super) const UPD_NOT_VALID: i32 = 40;
 pub(super) const K_OPT_FILEENCODING: i32 = 92;
@@ -58,7 +56,6 @@ pub(super) const MODE_NORMAL_BUSY: i32 = 4097;
 pub(super) const K_UI_MESSAGES: i32 = 4;
 pub(super) const VIM_WARNING: i32 = 2;
 const UV_FS_COPYFILE_EXCL: i32 = 1;
-const UV_EOF: i32 = -4095;
 
 #[cfg(unix)]
 pub(super) const O_RDONLY: i32 = 0;
@@ -114,14 +111,14 @@ const EVENT_FILTERREADPRE: i32 = 63;
 const EVENT_STDINREADPRE: i32 = 108;
 
 #[cfg(unix)]
-const TEMP_CANDIDATES: [*const u8; 4] = [
+pub(crate) const TEMP_CANDIDATES: [*const u8; 4] = [
     c"$TMPDIR".as_ptr().cast(),
     c"/tmp".as_ptr().cast(),
     c".".as_ptr().cast(),
     c"~".as_ptr().cast(),
 ];
 #[cfg(windows)]
-const TEMP_CANDIDATES: [*const u8; 5] = [
+pub(crate) const TEMP_CANDIDATES: [*const u8; 5] = [
     c"$TMPDIR".as_ptr().cast(),
     c"$TMP".as_ptr().cast(),
     c"$TEMP".as_ptr().cast(),
@@ -132,39 +129,8 @@ const TEMP_CANDIDATES: [*const u8; 5] = [
 #[allow(non_upper_case_globals)]
 pub static mut vim_tempdir_dp: *mut c_void = ptr::null_mut();
 
-static mut VIM_TEMPDIR: *mut u8 = ptr::null_mut();
+pub(crate) static mut VIM_TEMPDIR: *mut u8 = ptr::null_mut();
 static mut ALREADY_WARNED: bool = false;
-
-#[repr(C)]
-struct DirectoryHostInit {
-    arrays: *const ArrayHost,
-    allocation: *const AllocationHost,
-    name_buffer: *mut u8,
-    capacity: usize,
-    eof: i32,
-    not_open: unsafe extern "C-unwind" fn(*const u8),
-}
-unsafe impl Sync for DirectoryHostInit {}
-
-#[repr(C)]
-pub(super) struct TempHostInit {
-    paths: *const NativePathHost,
-    directories: *const DirectoryHostInit,
-    allocation: *const AllocationHost,
-    value: *mut *mut u8,
-    dir_stream: *mut *mut c_void,
-    candidates: *const *const u8,
-    count: usize,
-    maxpath: usize,
-    capacity: usize,
-    check_permissions: bool,
-    open: Option<unsafe extern "C" fn(*const u8) -> *mut c_void>,
-    lock: Option<unsafe extern "C" fn(*mut c_void)>,
-    close: Option<unsafe extern "C" fn(*mut c_void) -> i32>,
-    mask: unsafe extern "C" fn(u32) -> u32,
-    log: unsafe extern "C-unwind" fn(i32, *const u8, *const u8, i32),
-}
-unsafe impl Sync for TempHostInit {}
 
 #[repr(C)]
 struct Request {
@@ -206,25 +172,9 @@ use crate::ffi::libuv::uv_strerror;
 use crate::foundations::garray_retired::reovim_array_host;
 pub(super) use crate::options::retired::REOVIM_OPTION_HOST;
 
-unsafe extern "C" {
-    fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
-    #[cfg(unix)]
-    fn dup(fd: i32) -> i32;
-    #[cfg(unix)]
-    fn umask(mask: u16) -> u16;
-    #[cfg(unix)]
-    fn opendir(path: *const u8) -> *mut c_void;
-    #[cfg(unix)]
-    fn dirfd(dirp: *mut c_void) -> i32;
-    #[cfg(unix)]
-    fn flock(fd: i32, op: i32) -> i32;
-    #[cfg(unix)]
-    fn closedir(dirp: *mut c_void) -> i32;
-    #[cfg(unix)]
-    fn readlink(path: *const u8, buf: *mut u8, bufsiz: usize) -> isize;
-    #[cfg(unix)]
-    fn symlink(target: *const u8, linkpath: *const u8) -> i32;
-}
+use crate::ffi::libc_ext::lseek;
+#[cfg(unix)]
+use crate::ffi::libc_ext::{closedir, dirfd, dup, flock, readlink, symlink, umask};
 
 unsafe fn errno_ptr() -> *const i32 {
     #[cfg(target_os = "macos")]
@@ -413,7 +363,7 @@ unsafe extern "C-unwind" fn directory_error(path: *const u8) {
     }
 }
 
-unsafe extern "C" fn temp_mask(mask: u32) -> u32 {
+pub(crate) unsafe fn temp_mask(mask: u32) -> u32 {
     #[cfg(unix)]
     unsafe {
         u32::from(umask(mask as u16))
@@ -426,7 +376,7 @@ unsafe extern "C" fn temp_mask(mask: u32) -> u32 {
 }
 
 #[cfg(unix)]
-unsafe extern "C" fn temp_lock(stream: *mut c_void) {
+pub(crate) unsafe fn temp_lock(stream: *mut c_void) {
     unsafe {
         const LOCK_SH: i32 = 1;
         flock(dirfd(stream), LOCK_SH);
@@ -437,7 +387,7 @@ const LOGLVL_DBG: i32 = 1;
 const LOGLVL_WRN: i32 = 3;
 const LOGLVL_ERR: i32 = 4;
 
-unsafe extern "C-unwind" fn temp_log(message: i32, path: *const u8, user: *const u8, number: i32) {
+pub(crate) unsafe fn temp_log(message: i32, path: *const u8, user: *const u8, number: i32) {
     unsafe {
         let p = if path.is_null() {
             ""
@@ -542,42 +492,6 @@ pub static reovim_file_pattern_host: PatternHost = PatternHost(0);
 unsafe impl Sync for PatternHost {}
 unsafe impl Send for ReadHost {}
 unsafe impl Sync for ReadHost {}
-
-static DIRECTORY_HOST: DirectoryHostInit = DirectoryHostInit {
-    arrays: &raw const reovim_array_host,
-    allocation: &raw const reovim_allocation_host,
-    name_buffer: (&raw mut globals_retired::NameBuff).cast(),
-    capacity: NAMEBUFF_SIZE,
-    eof: UV_EOF,
-    not_open: directory_error,
-};
-
-pub(super) static TEMP_HOST: TempHostInit = TempHostInit {
-    paths: &raw const reovim_native_path_host,
-    directories: (&raw const DIRECTORY_HOST).cast(),
-    allocation: &raw const reovim_allocation_host,
-    value: &raw mut VIM_TEMPDIR,
-    dir_stream: &raw mut vim_tempdir_dp,
-    candidates: TEMP_CANDIDATES.as_ptr(),
-    count: TEMP_CANDIDATES.len(),
-    maxpath: MAXPATHL,
-    capacity: TEMP_FILE_PATH_MAXLEN,
-    check_permissions: cfg!(unix),
-    #[cfg(unix)]
-    open: Some(opendir),
-    #[cfg(not(unix))]
-    open: None,
-    #[cfg(unix)]
-    lock: Some(temp_lock),
-    #[cfg(not(unix))]
-    lock: None,
-    #[cfg(unix)]
-    close: Some(closedir),
-    #[cfg(not(unix))]
-    close: None,
-    mask: temp_mask,
-    log: temp_log,
-};
 
 pub(super) unsafe fn windows() -> &'static crate::value::window::WindowHost {
     unsafe { &reovim_window_host }
@@ -717,10 +631,6 @@ unsafe fn remove_recursive(name: *const u8) -> i32 {
         }
         ret
     }
-}
-
-fn temp_host() -> &'static TempHost {
-    unsafe { &*(&raw const TEMP_HOST).cast::<TempHost>() }
 }
 
 unsafe fn stat_mtime(info: *const Stat) -> (i64, i64) {
@@ -1060,7 +970,7 @@ pub unsafe extern "C" fn c_vim_fgets(buf: *mut u8, size: i32, fp: *mut c_void) -
 }
 #[allow(dead_code)]
 pub unsafe extern "C-unwind" fn c_vim_gettempdir() -> *mut u8 {
-    unsafe { temp_host().get() }
+    unsafe { crate::filesystem::tempdir::get() }
 }
 #[unsafe(export_name = "vim_rename")]
 pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
@@ -1123,7 +1033,7 @@ pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
 }
 #[unsafe(export_name = "vim_tempname")]
 pub unsafe extern "C-unwind" fn c_vim_tempname() -> *mut u8 {
-    unsafe { temp_host().tempname() }
+    unsafe { crate::filesystem::tempdir::tempname() }
 }
 #[unsafe(export_name = "write_eintr")]
 pub unsafe extern "C" fn c_write_eintr(fd: i32, buf: *const c_void, bufsize: usize) -> isize {

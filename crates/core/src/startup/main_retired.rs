@@ -118,25 +118,8 @@ pub(super) unsafe fn argv0() -> *const c_char {
     unsafe { argv0_storage }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct NvimString {
-    data: *mut c_char,
-    size: usize,
-}
-
-#[repr(C)]
-union OptValData {
-    boolean: bool,
-    number: i64,
-    string: NvimString,
-}
-
-#[repr(C)]
-struct OptVal {
-    kind: c_int,
-    data: OptValData,
-}
+type OptVal = crate::options::OptionValue;
+use crate::options::{OptionData as OptValData, OptionString as NvimString};
 
 const _: () = assert!(core::mem::size_of::<CallbackReader>() == 64);
 
@@ -147,40 +130,14 @@ unsafe fn callback_reader_init() -> CallbackReader {
     unsafe { core::mem::transmute(bytes) }
 }
 
-#[cfg(target_os = "macos")]
-unsafe extern "C" {
-    static mut __stdoutp: *mut c_void;
-    static mut __stderrp: *mut c_void;
-}
-
-#[cfg(not(target_os = "macos"))]
-unsafe extern "C" {
-    static mut stdout: *mut c_void;
-    static mut stderr: *mut c_void;
-}
-
 #[inline]
 pub(super) unsafe fn c_stdout() -> *mut c_void {
-    #[cfg(target_os = "macos")]
-    unsafe {
-        __stdoutp
-    }
-    #[cfg(not(target_os = "macos"))]
-    unsafe {
-        stdout
-    }
+    unsafe { stdout }
 }
 
 #[inline]
 pub(super) unsafe fn c_stderr() -> *mut c_void {
-    #[cfg(target_os = "macos")]
-    unsafe {
-        __stderrp
-    }
-    #[cfg(not(target_os = "macos"))]
-    unsafe {
-        stderr
-    }
+    unsafe { stderr }
 }
 
 pub(super) use crate::diff::retired::diffopt_horizontal;
@@ -212,32 +169,35 @@ pub(super) unsafe fn path_fix_case(name: *mut c_char) {
 
 use crate::input::buffer::retired::stuffcharReadbuff;
 
-unsafe extern "C" {
-    fn fputs(s: *const c_char, stream: *mut c_void) -> c_int;
-    fn fprintf(stream: *mut c_void, fmt: *const c_char, ...) -> c_int;
-    fn setbuf(stream: *mut c_void, buf: *mut c_char);
-    fn strcasecmp(a: *const c_char, b: *const c_char) -> c_int;
-    fn strncasecmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
-    fn tcdrain(fd: c_int) -> c_int;
-    fn normal_enter(cmdwin: bool, noexmode: bool);
-    fn set_option_direct(opt_idx: c_int, value: OptVal, opt_flags: c_int, set_sid: c_int);
-    fn set_option_value_give_err(opt_idx: c_int, value: OptVal, opt_flags: c_int);
-    fn set_options_bin(oldval: c_int, newval: c_int, opt_flags: c_int);
-    pub(super) fn reset_modifiable();
-    fn uv_strerror(err: c_int) -> *const c_char;
-    fn alist_name(entry: *mut u8) -> *mut c_char;
-    fn alist_add(al: *mut c_void, fname: *mut c_char, set_fnum: c_int);
-    pub(super) fn get_global_lstate() -> *mut c_void;
-    fn redraw_all_later(kind: c_int);
-    fn set_bufref(bufref: *mut c_void, buf: *mut c_void);
-    fn bufref_valid(bufref: *mut c_void) -> bool;
+use crate::arglist::retired::{alist_add, alist_name};
+#[cfg(unix)]
+use crate::ffi::libc_ext::tcdrain;
+use crate::ffi::libc_ext::{fprintf, fputs, setbuf, stderr, stdout, strcasecmp, strncasecmp};
+use crate::ffi::libuv::uv_strerror;
+pub(super) use crate::options::option_retired::c_reset_modifiable as reset_modifiable;
+use crate::options::option_retired::{
+    c_set_option_direct as set_option_direct,
+    c_set_option_value_give_err as set_option_value_give_err, c_set_options_bin as set_options_bin,
+};
+use crate::screen::retired::redraw_all_later;
+use crate::storage::buffer_retired::{bufref_valid, set_bufref};
+#[cfg(all(feature = "nvim-main", not(test)))]
+use crate::value::normal_mode::retired::entry_normal_enter as normal_enter;
+
+pub(super) unsafe fn get_global_lstate() -> *mut c_void {
+    unsafe {
+        crate::lua::converter::executor::reovim_lua_get_global(crate::host_tables::lua_runtime())
+            .cast()
+    }
 }
 
 #[inline]
 unsafe fn optval_bool(value: bool) -> OptVal {
     OptVal {
         kind: OPT_VAL_BOOLEAN,
-        data: OptValData { boolean: value },
+        data: OptValData {
+            boolean: i32::from(value),
+        },
     }
 }
 
@@ -272,7 +232,7 @@ pub(super) unsafe fn startup_time_msg(message: *const c_char) {
 }
 
 pub(super) unsafe fn startup_stricmp(left: *const c_char, right: *const c_char) -> c_int {
-    unsafe { strcasecmp(left, right) }
+    unsafe { strcasecmp(left.cast(), right.cast()) }
 }
 
 pub(super) unsafe fn startup_config_dirs() -> *mut c_char {
@@ -371,7 +331,7 @@ unsafe extern "C" fn reovim_exit_drain_output() {
 }
 
 pub(super) unsafe fn scan_compare(s: *const c_char, name: *const c_char, size: usize) -> c_int {
-    unsafe { strncasecmp(s, name, size) }
+    unsafe { strncasecmp(s.cast(), name.cast(), size) }
 }
 
 pub(super) unsafe fn scan_set_bool(option: c_int, value: bool) {
@@ -439,7 +399,7 @@ pub(super) unsafe fn scan_error(kind: c_int, opt: *const c_char, arg: *const c_c
             );
             fprintf(
                 c_stderr(),
-                c"%s".as_ptr(),
+                c"%s".as_ptr().cast(),
                 (&raw const globals_retired::IObuff).cast::<c_char>(),
             );
             os_exit(2);
@@ -470,7 +430,7 @@ pub(super) unsafe fn scan_first_argument() -> *const c_char {
                 .cast::<u8>()
                 .add(16)
                 .cast::<*mut u8>());
-            alist_name(data)
+            alist_name(data.cast()).cast()
         } else {
             ptr::null()
         }
@@ -479,7 +439,11 @@ pub(super) unsafe fn scan_first_argument() -> *const c_char {
 
 pub(super) unsafe fn scan_add_argument(name: *mut c_char, flag: c_int) {
     unsafe {
-        alist_add((&raw mut globals_retired::global_alist).cast(), name, flag);
+        alist_add(
+            (&raw mut globals_retired::global_alist).cast(),
+            name.cast(),
+            flag,
+        );
     }
 }
 
@@ -490,7 +454,7 @@ pub(super) unsafe fn scan_swapcommand(command: *const c_char, len: isize) {
 }
 
 pub(super) unsafe fn entry_equal_arg(a: *const c_char, b: *const c_char) -> bool {
-    unsafe { strcasecmp(a, b) == 0 }
+    unsafe { strcasecmp(a.cast(), b.cast()) == 0 }
 }
 
 pub(super) unsafe fn entry_missing_lua_arg(arg: *mut c_char) {
@@ -501,7 +465,7 @@ pub(super) unsafe fn entry_missing_lua_arg(arg: *mut c_char) {
 
 pub(super) unsafe fn entry_stderr_text(message: *const c_char) {
     unsafe {
-        fputs(message, c_stderr());
+        fputs(message.cast(), c_stderr());
     }
 }
 
@@ -586,8 +550,11 @@ pub(super) unsafe fn entry_open_script_output(path: *mut c_char, append: bool) -
 
 pub(super) unsafe fn entry_script_output_error(path: *mut c_char) {
     unsafe {
-        fprintf(c_stderr(), c"Cannot open for script output: \"".as_ptr());
-        fprintf(c_stderr(), c"%s\"\n".as_ptr(), path);
+        fprintf(
+            c_stderr(),
+            c"Cannot open for script output: \"".as_ptr().cast(),
+        );
+        fprintf(c_stderr(), c"%s\"\n".as_ptr().cast(), path);
     }
 }
 
@@ -928,6 +895,6 @@ pub unsafe extern "C" fn reovim_exit_restore_title() {
 
 pub unsafe extern "C" fn reovim_exit_stderr(message: *const c_char) {
     unsafe {
-        fputs(message, c_stderr());
+        fputs(message.cast(), c_stderr());
     }
 }

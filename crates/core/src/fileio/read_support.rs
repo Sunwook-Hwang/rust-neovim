@@ -1,4 +1,8 @@
 //! Buffer renaming, character conversion fallback and line preservation during reads.
+#[cfg(windows)]
+use crate::ffi::libc_ext::_close as close;
+#[cfg(not(windows))]
+use crate::ffi::libc_ext::close;
 use crate::storage::memline::reovim_ml_get_length;
 use crate::{
     allocation::{reovim_xfree, reovim_xmemdupz},
@@ -7,7 +11,7 @@ use crate::{
         groups::reovim_autocmd_group_exists,
     },
     ex_eval::{ExceptionHost, reovim_aborting},
-    filesystem::{operations::reovim_os_remove, reovim_os_open, tempdir::TempHost},
+    filesystem::{operations::reovim_os_remove, reovim_os_open},
     message::{Host as MessageHost, reovim_msg},
     options::field,
     storage::memline::{
@@ -19,10 +23,6 @@ use crate::{
     },
 };
 use core::{ffi::c_void, ptr};
-unsafe extern "C" {
-    #[cfg_attr(windows, link_name = "_close")]
-    fn close(fd: i32) -> i32;
-}
 
 #[repr(transparent)]
 pub(crate) struct ReadHost(pub(super) u8);
@@ -42,10 +42,6 @@ impl ReadHost {
     #[inline(always)]
     pub(crate) fn lines(&self) -> *const Lines {
         &raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST.0
-    }
-    #[inline(always)]
-    pub(super) fn temp(&self) -> *const TempHost {
-        (&raw const super::retired::TEMP_HOST).cast()
     }
     #[inline(always)]
     pub(super) const fn events(&self) -> [i32; 4] {
@@ -74,7 +70,7 @@ impl ReadHost {
     ) -> *mut u8 {
         unsafe {
             let m = &*self.messages();
-            let mut temp = (*self.temp()).tempname();
+            let mut temp = crate::filesystem::tempdir::tempname();
             let error = if temp.is_null() {
                 Some(0)
             } else {

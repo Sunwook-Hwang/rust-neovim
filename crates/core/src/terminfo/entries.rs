@@ -3,7 +3,7 @@ use crate::{
     allocation::{Arena, reovim_arena_strdup},
     decoration::ApiString,
     format::output::Builder,
-    value::expression::text::{TextHost, reovim_kv_transstr},
+    value::expression::text::reovim_kv_transstr,
 };
 use core::{
     ffi::{CStr, c_char, c_void},
@@ -56,9 +56,7 @@ pub(super) struct Database {
     pub(super) ext_names: [Text; CAPS - STANDARD],
 }
 
-unsafe extern "C" {
-    static reovim_text_host: TextHost;
-}
+use crate::value::expression::text::retired::reovim_text_host;
 
 pub(crate) fn family(term: &[u8], name: &[u8]) -> bool {
     matches!(term.strip_prefix(name), Some([] | [b'-' | b'.', ..]))

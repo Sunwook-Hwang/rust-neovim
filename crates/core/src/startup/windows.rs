@@ -22,9 +22,7 @@ use core::ptr;
 
 use crate::ffi::libc_ext::snprintf;
 
-unsafe extern "C" {
-    fn alist_name(entry: *mut u8) -> *mut c_char;
-}
+use crate::arglist::retired::alist_name;
 
 // Native offsets describe the active C build. Read fields again after calls
 // that may have run an autocommand or switched the active tab/window/buffer.
@@ -217,7 +215,8 @@ pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
                 *field::<i32>(curwin, host::WIN_W_ARG_IDX) = arg;
                 *(&raw mut globals_retired::swap_exists_did_quit).cast::<bool>() = false;
                 let name = if arg < (*args).len {
-                    alist_name((*args).data.add(arg as usize * host::AENTRY_SIZE))
+                    alist_name((*args).data.add(arg as usize * host::AENTRY_SIZE).cast())
+                        .cast::<c_char>()
                 } else {
                     ptr::null_mut()
                 };

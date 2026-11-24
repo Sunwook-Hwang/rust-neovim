@@ -8,16 +8,12 @@ use crate::{
     paths::path_tail,
     version::retired::list_version,
 };
-use core::ffi::{c_char, c_void};
+use core::ffi::c_char;
 use core::ptr;
 
 use crate::ffi::libc_ext::fprintf;
 
-unsafe extern "C-unwind" {
-    fn lua_getfield(state: *mut c_void, index: i32, key: *const u8);
-    fn lua_pushstring(state: *mut c_void, value: *const u8);
-    fn lua_tolstring(state: *mut c_void, index: i32, length: *mut usize) -> *const u8;
-}
+use crate::ffi::luajit::{lua_getfield, lua_pushstring, lua_tolstring};
 
 pub(super) unsafe fn print_mainerr(msg: *const c_char, arg: *const c_char, detail: *const c_char) {
     unsafe {
@@ -54,11 +50,11 @@ pub(super) unsafe fn version() {
 
 pub(super) unsafe fn do_exrc_initialization() {
     unsafe {
-        let state = host::get_global_lstate();
+        let state = host::get_global_lstate().cast::<crate::lua::converter::State>();
         debug_assert!(!state.is_null());
         lua_getfield(state, host::LUA_GLOBALSINDEX, c"require".as_ptr().cast());
         lua_pushstring(state, c"vim._core.exrc".as_ptr().cast());
-        if nlua_pcall(state.cast(), 1, 0) != 0 {
+        if nlua_pcall(state, 1, 0) != 0 {
             fprintf(
                 host::c_stderr(),
                 c"%s\n".as_ptr().cast(),

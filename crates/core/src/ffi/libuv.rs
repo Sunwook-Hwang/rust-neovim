@@ -284,4 +284,14 @@ unsafe extern "C" {
         cb: unsafe extern "C" fn(*mut c_void, *mut c_void),
         arg: *mut c_void,
     );
+    pub(crate) fn uv_fs_open(
+        l: *mut c_void,
+        req: *mut c_void,
+        path: *const u8,
+        flags: i32,
+        mode: i32,
+        cb: FsCallback,
+    ) -> i32;
+    pub(crate) fn uv_fs_close(l: *mut c_void, req: *mut c_void, fd: i32, cb: FsCallback) -> i32;
+    pub(crate) fn uv_translate_sys_error(error: i32) -> i32;
 }

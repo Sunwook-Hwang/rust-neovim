@@ -51,31 +51,13 @@ pub(super) unsafe fn eval_to_string(arg: *mut u8, convert: bool, use_sandbox: bo
     }
 }
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    fn os_fileinfo_id(info: *const crate::filesystem::Stat, id: *mut FileId);
-    #[cfg(windows)]
-    pub(super) fn _getdrive() -> i32;
-}
+#[cfg(windows)]
+pub(super) use crate::ffi::libc_ext::_getdrive;
 
 pub(super) use crate::completion::retired::globpath;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    pub(super) fn os_expand_wildcards(
-        num_pat: i32,
-        pat: *mut *mut u8,
-        num_file: *mut i32,
-        file: *mut *mut *mut u8,
-        flags: i32,
-    ) -> i32;
-    pub(super) fn get_cmd_output(
-        cmd: *mut u8,
-        infile: *mut u8,
-        flags: i32,
-        ret_len: *mut usize,
-    ) -> *mut u8;
-}
+pub(super) use crate::os_shell::command::entry_get_cmd_output as get_cmd_output;
+pub(super) use crate::os_shell::wildcard::entry_os_expand_wildcards as os_expand_wildcards;
 
 #[repr(C, align(8))]
 pub(super) struct DirectoryStorage([u8; 456]);
@@ -120,7 +102,7 @@ pub(super) unsafe extern "C" fn path_link_id(name: *const u8, id: *mut FileId) -
         if !crate::filesystem::reovim_os_fileinfo_link(name, &mut info) {
             return false;
         }
-        os_fileinfo_id(&info, id);
+        id.cast::<crate::filesystem::FileId>().write(info.id());
         true
     }
 }

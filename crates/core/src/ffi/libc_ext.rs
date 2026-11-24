@@ -176,6 +176,64 @@ unsafe extern "C" {
         mode: *const c_char,
         stream: *mut c_void,
     ) -> *mut c_void;
+    #[cfg_attr(target_os = "macos", link_name = "__stdoutp")]
+    pub(crate) static stdout: *mut c_void;
+    pub(crate) fn setbuf(stream: *mut c_void, buf: *mut c_char);
+    #[cfg(unix)]
+    pub(crate) fn tcdrain(fd: c_int) -> c_int;
+    #[cfg(target_os = "linux")]
+    pub(crate) fn listxattr(path: *const u8, list: *mut u8, size: usize) -> isize;
+    #[cfg(target_os = "linux")]
+    pub(crate) fn getxattr(path: *const u8, name: *const u8, value: *mut u8, size: usize) -> isize;
+    #[cfg(target_os = "linux")]
+    pub(crate) fn setxattr(
+        path: *const u8,
+        name: *const u8,
+        value: *const u8,
+        size: usize,
+        flags: i32,
+    ) -> i32;
+    #[cfg(target_os = "dragonfly")]
+    pub(crate) fn __error() -> *mut i32;
+    #[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
+    pub(crate) fn __errno() -> *mut i32;
+    #[cfg(windows)]
+    #[link_name = "_dup"]
+    pub(crate) fn dup(fd: i32) -> i32;
+    #[cfg(unix)]
+    pub(crate) fn read(fd: i32, buf: *mut c_void, len: usize) -> isize;
+    #[cfg(unix)]
+    pub(crate) fn write(fd: i32, buf: *const c_void, len: usize) -> isize;
+    #[cfg(unix)]
+    pub(crate) fn readv(fd: i32, iov: *mut crate::filesystem::descriptors::Iovec, n: i32) -> isize;
+    #[cfg(windows)]
+    pub(crate) fn _read(fd: i32, buf: *mut u8, len: u32) -> i32;
+    #[cfg(windows)]
+    pub(crate) fn _write(fd: i32, buf: *const u8, len: u32) -> i32;
+    #[cfg(windows)]
+    pub(crate) fn _get_osfhandle(fd: i32) -> isize;
+    #[cfg(windows)]
+    pub(crate) fn _close(fd: i32) -> i32;
+    #[cfg(windows)]
+    pub(crate) fn _getdrive() -> i32;
+    pub(crate) fn fgetc(stream: *mut c_void) -> i32;
+    pub(crate) fn fputc(byte: i32, stream: *mut c_void) -> i32;
+    pub(crate) fn fgets(buf: *mut u8, size: i32, stream: *mut c_void) -> *mut u8;
+    pub(crate) fn ferror(stream: *mut c_void) -> i32;
+    pub(crate) fn feof(stream: *mut c_void) -> i32;
+    pub(crate) fn rewind(stream: *mut c_void);
+    #[cfg(unix)]
+    pub(crate) fn umask(mask: u16) -> u16;
+    #[cfg(unix)]
+    pub(crate) fn opendir(path: *const u8) -> *mut c_void;
+    #[cfg(unix)]
+    pub(crate) fn dirfd(dirp: *mut c_void) -> i32;
+    #[cfg(unix)]
+    pub(crate) fn flock(fd: i32, op: i32) -> i32;
+    #[cfg(unix)]
+    pub(crate) fn closedir(dirp: *mut c_void) -> i32;
+    #[cfg(unix)]
+    pub(crate) fn symlink(target: *const u8, linkpath: *const u8) -> i32;
 }
 
 // `pthread_exit` force-unwinds the calling thread, so it keeps the `C-unwind` ABI its callers

@@ -128,17 +128,24 @@ unsafe extern "C-unwind" fn fs_eval_to_string_safe(
     unsafe { eval_to_string_safe(arg.cast(), use_sandbox, keep_script_version).cast() }
 }
 
+#[cfg(windows)]
 unsafe extern "C" {
-    #[cfg(windows)]
     static psepc: core::ffi::c_char;
-    #[cfg(windows)]
     static psepcN: core::ffi::c_char;
-    fn has_event(event: i32) -> bool;
-    fn was_set_insecurely(win: *mut core::ffi::c_void, opt_idx: i32, opt_flags: i32) -> i32;
 }
 
-unsafe extern "C-unwind" {
-    fn get_visual_text(cap: *mut core::ffi::c_void, pp: *mut *mut u8, lenp: *mut usize) -> bool;
+use crate::options::option_retired::c_was_set_insecurely as was_set_insecurely;
+
+unsafe extern "C" fn has_event(event: i32) -> bool {
+    unsafe { crate::input::edit::text::has_event(event) }
+}
+
+unsafe extern "C-unwind" fn get_visual_text(
+    cap: *mut core::ffi::c_void,
+    pp: *mut *mut u8,
+    lenp: *mut usize,
+) -> bool {
+    unsafe { crate::value::normal_mode::retired::entry_get_visual_text(cap, pp.cast(), lenp) }
 }
 
 unsafe extern "C" fn fs_full_name(fname: *const u8, buf: *mut u8, len: usize, force: bool) -> i32 {

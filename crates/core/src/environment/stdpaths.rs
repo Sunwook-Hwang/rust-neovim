@@ -3,7 +3,7 @@ use super::{access, expand};
 #[cfg(not(windows))]
 use crate::allocation::xstrdup;
 use crate::allocation::{xfree, xmemdupz, xrealloc};
-use crate::fileio::temp_host;
+use crate::filesystem::tempdir;
 use crate::paths::native_paths;
 use crate::text::{length, reovim_text_memsub, reovim_text_strlcpy};
 use core::{ffi::CStr, ptr, slice};
@@ -205,7 +205,7 @@ pub(crate) unsafe extern "C" fn reovim_stdpaths_get_xdg_var(index: usize) -> *mu
                 value =
                     expand::reovim_expand_env_save(fallback.as_ptr().cast(), NAME_BUFF_SIZE as i32);
             } else if index == RUNTIME {
-                let mut temp = (*temp_host()).get();
+                let mut temp = tempdir::get();
                 if temp.is_null() {
                     temp = c"/tmp/".as_ptr().cast_mut().cast();
                 }

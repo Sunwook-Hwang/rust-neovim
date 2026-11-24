@@ -35,12 +35,9 @@ use core::ptr;
 type Argv = *mut *mut c_char;
 type Window = *mut c_void;
 
-unsafe extern "C" {
-    fn set_argv_var(argv: Argv, argc: i32);
-    fn set_init_2(headless: bool);
-    fn set_init_3();
-    fn shorten_fnames(force: i32);
-}
+use crate::fileio::retired::c_shorten_fnames as shorten_fnames;
+use crate::options::option_retired::{c_set_init_2 as set_init_2, c_set_init_3 as set_init_3};
+use crate::value::expression::evaluator::retired::set_argv_var;
 
 const EDIT_STDIN: i32 = 2;
 const EDIT_QF: i32 = 4;
@@ -69,7 +66,7 @@ unsafe fn initialize(argc: i32, argv: Argv, params: *mut Params) {
         }
         host::event_init();
         host::early_init(params);
-        set_argv_var(argv, argc);
+        set_argv_var(argv.cast(), argc);
         super::check_and_set_isatty();
         scan::command_line_scan(params);
         early::set_argf_var();

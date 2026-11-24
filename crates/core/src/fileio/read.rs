@@ -6,6 +6,10 @@ use super::{
     read_support::ReadHost,
     retired::{self, read_host},
 };
+#[cfg(windows)]
+pub(super) use crate::ffi::libc_ext::_close as close;
+#[cfg(not(windows))]
+pub(super) use crate::ffi::libc_ext::close;
 pub(super) use crate::storage::change::retired::reovim_storage_change_host;
 use crate::{
     autocmd::dispatch::reovim_autocmd_apply_exarg,
@@ -34,18 +38,11 @@ use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-unsafe extern "C" {
-    #[cfg_attr(windows, link_name = "_close")]
-    pub(super) fn close(fd: i32) -> i32;
-}
 
 pub(crate) unsafe fn lifecycle_host() -> *const LifecycleHost {
     &raw const REOVIM_STORAGE_LIFECYCLE_HOST.0
 }
 
-pub(crate) unsafe fn temp_host() -> *const crate::filesystem::tempdir::TempHost {
-    read_host().temp()
-}
 pub(super) use crate::shada::reovim_check_marks_read as check_marks_read;
 pub(super) struct Reader {
     pub(super) i: Input,

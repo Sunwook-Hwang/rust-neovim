@@ -22,9 +22,7 @@ pub struct ArrayHost {
 }
 
 #[cfg(not(test))]
-unsafe extern "C" {
-    static reovim_array_host: ArrayHost;
-}
+use crate::foundations::garray_retired::reovim_array_host;
 
 #[cfg(test)]
 mod test_host {

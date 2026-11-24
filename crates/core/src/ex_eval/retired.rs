@@ -84,15 +84,9 @@ unsafe fn set_vim_var_list(idx: i32, val: *mut c_void) {
     }
 }
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static p_vfile: *const u8;
-    fn msg_puts(s: *const u8);
-    fn verbose_enter();
-    fn verbose_leave();
-    fn internal_error(where_: *const u8);
-    fn dbg_check_skipped(eap: *mut c_void) -> bool;
-}
+use crate::decoration_provider::reovim_message_core_host;
+use crate::options::option_retired::p_vfile;
+use crate::value::expression::evaluator::debugger::retired::entry_dbg_check_skipped;
 
 /// `IOSIZE`
 const IOSIZE: usize = 1025;
@@ -259,19 +253,19 @@ unsafe extern "C-unwind" fn reovim_exception_emit(format: *const u8, value: *con
 }
 
 unsafe extern "C-unwind" fn reovim_exception_puts(s: *const u8) {
-    unsafe { msg_puts(s) }
+    unsafe { crate::message::reovim_msg_puts(s, &raw const reovim_message_core_host) }
 }
 
 unsafe extern "C-unwind" fn reovim_exception_verbose_enter() {
-    unsafe { verbose_enter() }
+    unsafe { crate::message::reovim_verbose_enter(&raw const reovim_message_core_host) }
 }
 
 unsafe extern "C-unwind" fn reovim_exception_verbose_leave() {
-    unsafe { verbose_leave() }
+    unsafe { crate::message::reovim_verbose_leave(&raw const reovim_message_core_host) }
 }
 
 unsafe extern "C-unwind" fn reovim_exception_internal_error(where_: *const u8) {
-    unsafe { internal_error(where_) }
+    unsafe { crate::message::reovim_internal_error(where_, &raw const reovim_message_core_host) }
 }
 
 unsafe extern "C-unwind" fn reovim_exception_error(message: *const u8) {
@@ -317,7 +311,7 @@ unsafe extern "C" fn reovim_pending_format(
 }
 
 unsafe extern "C-unwind" fn reovim_ex_command_debug(eap: *mut c_void) -> bool {
-    unsafe { dbg_check_skipped(eap) }
+    unsafe { entry_dbg_check_skipped(eap.cast()) }
 }
 
 unsafe extern "C" fn reovim_ex_command_text(kind: i32) -> *const u8 {
@@ -569,7 +563,7 @@ impl LifecycleHost {
     }
     #[inline(always)]
     pub(crate) fn verbose_file(&self) -> *const *const u8 {
-        &raw const p_vfile
+        (&raw const p_vfile).cast()
     }
     #[inline(always)]
     pub(crate) fn io(&self) -> *mut u8 {

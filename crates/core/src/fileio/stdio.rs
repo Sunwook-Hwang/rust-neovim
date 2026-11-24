@@ -4,26 +4,20 @@ use core::{ffi::c_void, ptr};
 
 #[cfg(target_os = "linux")]
 use crate::ffi::libc_ext::__errno_location;
+#[cfg(target_os = "android")]
+use crate::ffi::libc_ext::__errno_location;
 #[cfg(target_os = "macos")]
+use crate::ffi::libc_ext::__error;
+#[cfg(any(target_os = "ios", target_os = "freebsd", target_os = "dragonfly"))]
 use crate::ffi::libc_ext::__error;
 #[cfg(windows)]
 use crate::ffi::libc_ext::_errno;
 use crate::ffi::libc_ext::fwrite;
 #[cfg(test)]
+use crate::ffi::libc_ext::rewind;
+#[cfg(test)]
 use crate::ffi::libc_ext::{fclose, fopen};
-unsafe extern "C" {
-    fn fgetc(stream: *mut c_void) -> i32;
-    fn fputc(byte: i32, stream: *mut c_void) -> i32;
-    fn fgets(buf: *mut u8, size: i32, stream: *mut c_void) -> *mut u8;
-    fn ferror(stream: *mut c_void) -> i32;
-    fn feof(stream: *mut c_void) -> i32;
-    #[cfg(any(target_os = "ios", target_os = "freebsd", target_os = "dragonfly"))]
-    fn __error() -> *mut i32;
-    #[cfg(target_os = "android")]
-    fn __errno_location() -> *mut i32;
-    #[cfg(test)]
-    fn rewind(stream: *mut c_void);
-}
+use crate::ffi::libc_ext::{feof, ferror, fgetc, fgets, fputc};
 
 const EINTR: i32 = 4;
 

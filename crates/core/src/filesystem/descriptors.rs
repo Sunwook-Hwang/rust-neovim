@@ -1,5 +1,5 @@
 //! File descriptors and synchronous stream reads and writes.
-use super::{Callback, reovim_fs_modes, with_request};
+use super::{reovim_fs_modes, with_request};
 use core::{
     ffi::{CStr, c_void},
     ptr,
@@ -76,52 +76,23 @@ pub(super) static reovim_fs_io: IoConstants = IoConstants {
 
 const STDIN_FILENO: i32 = 0;
 
+#[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
+use crate::ffi::libc_ext::__errno;
 #[cfg(target_os = "linux")]
 use crate::ffi::libc_ext::__errno_location;
-#[cfg(target_os = "macos")]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "dragonfly",
+))]
 use crate::ffi::libc_ext::__error;
 #[cfg(windows)]
-use crate::ffi::libc_ext::_errno;
-#[cfg(not(windows))]
-use crate::ffi::libc_ext::dup;
-
-unsafe extern "C" {
-    fn uv_fs_open(
-        l: *mut c_void,
-        req: *mut c_void,
-        path: *const u8,
-        flags: i32,
-        mode: i32,
-        cb: Callback,
-    ) -> i32;
-    fn uv_fs_close(l: *mut c_void, req: *mut c_void, fd: i32, cb: Callback) -> i32;
-    fn uv_translate_sys_error(error: i32) -> i32;
-    #[cfg(windows)]
-    #[link_name = "_dup"]
-    fn dup(fd: i32) -> i32;
-    #[cfg_attr(windows, link_name = "_fdopen")]
-    fn fdopen(fd: i32, flags: *const u8) -> *mut c_void;
-    #[cfg(unix)]
-    fn read(fd: i32, buf: *mut c_void, len: usize) -> isize;
-    #[cfg(unix)]
-    fn write(fd: i32, buf: *const c_void, len: usize) -> isize;
-    #[cfg(unix)]
-    fn fcntl(fd: i32, op: i32, ...) -> i32;
-    #[cfg(unix)]
-    fn strerror(code: i32) -> *mut u8;
-    #[cfg(unix)]
-    fn readv(fd: i32, iov: *mut Iovec, n: i32) -> isize;
-    #[cfg(windows)]
-    fn _read(fd: i32, buf: *mut u8, len: u32) -> i32;
-    #[cfg(windows)]
-    fn _write(fd: i32, buf: *const u8, len: u32) -> i32;
-    #[cfg(windows)]
-    fn _get_osfhandle(fd: i32) -> isize;
-    #[cfg(any(target_os = "ios", target_os = "freebsd", target_os = "dragonfly"))]
-    fn __error() -> *mut i32;
-    #[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
-    fn __errno() -> *mut i32;
-}
+use crate::ffi::libc_ext::{_errno, _get_osfhandle, _read, _write};
+use crate::ffi::libc_ext::{dup, fdopen};
+#[cfg(unix)]
+use crate::ffi::libc_ext::{fcntl, read, readv, strerror, write};
+use crate::ffi::libuv::{uv_fs_close, uv_fs_open, uv_translate_sys_error};
 
 #[cfg(windows)]
 #[link(name = "kernel32")]

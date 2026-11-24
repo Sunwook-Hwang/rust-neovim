@@ -8,7 +8,6 @@ use crate::{
     allocation::{xfree, xmalloc},
     command::{substitution::reovim_filter_command, write_commands::reovim_write_secure},
     decoration::NativeVec,
-    fileio::temp_host,
     filesystem::{operations::reovim_os_remove, reovim_os_fopen},
     message::{self, Host},
     os_signal::{reovim_signal_accept_deadly, reovim_signal_reject_deadly},
@@ -44,7 +43,7 @@ pub(super) unsafe fn check_secure() -> bool {
     unsafe { reovim_write_secure(&raw const crate::command::ex_cmds_retired::reovim_write_host) }
 }
 pub(super) unsafe fn vim_tempname() -> *mut u8 {
-    unsafe { (*temp_host()).tempname() }
+    unsafe { crate::filesystem::tempdir::tempname() }
 }
 pub(super) unsafe fn free(p: *mut u8) {
     unsafe {
