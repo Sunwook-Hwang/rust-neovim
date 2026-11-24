@@ -483,7 +483,7 @@ pub(crate) unsafe fn temp_log(message: i32, path: *const u8, user: *const u8, nu
     }
 }
 
-#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
 pub static reovim_file_pattern_host: PatternHost = PatternHost(0);
 
 unsafe impl Sync for PatternHost {}
@@ -649,7 +649,6 @@ pub unsafe extern "C-unwind" fn c_add_quoted_fname(
 ) {
     unsafe { messages::quoted(ret_buf, buf_len, buf.cast_mut(), fname) }
 }
-#[unsafe(export_name = "buf_check_timestamp")]
 pub unsafe extern "C-unwind" fn c_buf_check_timestamp(buf: *mut c_void) -> i32 {
     unsafe { timestamps::buffer(buf) }
 }
@@ -678,7 +677,6 @@ pub unsafe extern "C" fn c_buf_store_file_info(buf: *mut c_void, file_info: *con
         );
     }
 }
-#[unsafe(export_name = "check_timestamps")]
 pub unsafe extern "C-unwind" fn c_check_timestamps(focus: i32) -> i32 {
     unsafe { timestamps::check(focus) }
 }
@@ -782,7 +780,7 @@ pub unsafe extern "C" fn c_put_time(fd: *mut c_void, time_: i64) -> i32 {
 pub unsafe extern "C" fn c_read_eintr(fd: i32, buf: *mut c_void, bufsize: usize) -> isize {
     unsafe { reovim_fileio_read_eintr(fd, buf.cast(), bufsize, errno_ptr(), EINTR) }
 }
-#[unsafe(export_name = "read_string")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn c_read_string(fd: *mut c_void, cnt: usize) -> *mut u8 {
     unsafe { stdio::reovim_fileio_read_string(fd, cnt, &reovim_allocation_host) }
 }
@@ -861,11 +859,9 @@ pub unsafe extern "C-unwind" fn c_readfile(
         )
     }
 }
-#[unsafe(export_name = "set_file_options")]
 pub unsafe extern "C-unwind" fn c_set_file_options(set_options: bool, eap: *mut Exarg) {
     unsafe { encoding::reovim_fileio_set_options(set_options, eap, &REOVIM_OPTION_HOST.0) }
 }
-#[unsafe(export_name = "set_forced_fenc")]
 pub unsafe extern "C-unwind" fn c_set_forced_fenc(eap: *mut Exarg) {
     unsafe {
         encoding::reovim_fileio_set_encoding(
@@ -886,7 +882,6 @@ pub unsafe extern "C-unwind" fn c_shorten_buf_fname(
 ) {
     unsafe { names::shorten(buf, dirname, force) }
 }
-#[unsafe(export_name = "shorten_fnames")]
 pub unsafe extern "C-unwind" fn c_shorten_fnames(force: i32) {
     unsafe {
         let mut dirname = vec![0u8; MAXPATHL];
@@ -1011,7 +1006,6 @@ pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
         0
     }
 }
-#[unsafe(export_name = "vim_tempname")]
 pub unsafe extern "C-unwind" fn c_vim_tempname() -> *mut u8 {
     unsafe { crate::filesystem::tempdir::tempname() }
 }
@@ -1026,7 +1020,6 @@ pub unsafe extern "C" fn c_write_eintr(fd: i32, buf: *const c_void, bufsize: usi
         )
     }
 }
-#[unsafe(export_name = "write_lnum_adjust")]
 pub unsafe extern "C" fn c_write_lnum_adjust(offset: i32) {
     unsafe {
         let curbuf = *reovim_window_host.current_buf();

@@ -59,6 +59,7 @@ pub(super) unsafe extern "C" fn reovim_fileio_read_number(stream: *mut c_void, w
     }
 }
 
+#[allow(dead_code)]
 pub(super) unsafe extern "C" fn reovim_fileio_read_string(
     stream: *mut c_void,
     len: usize,

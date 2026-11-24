@@ -200,6 +200,7 @@ unsafe extern "C" fn reovim_os_ctime_r(
     }
 }
 
+#[allow(dead_code)]
 unsafe extern "C" fn reovim_os_ctime(
     out: *mut u8,
     capacity: usize,
@@ -316,7 +317,7 @@ pub unsafe extern "C" fn entry_os_ctime_r(
 
 /// # Safety
 /// Retains Neovim's `os_ctime` C entry point contract.
-#[unsafe(export_name = "os_ctime")]
+#[allow(dead_code)]
 pub unsafe extern "C" fn entry_os_ctime(
     result: *mut u8,
     result_len: usize,

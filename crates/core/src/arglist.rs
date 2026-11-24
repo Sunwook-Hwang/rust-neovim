@@ -440,7 +440,7 @@ pub(crate) mod retired {
         })
     }
 
-    #[unsafe(export_name = "alist_clear")]
+    #[allow(dead_code)]
     pub unsafe extern "C" fn alist_clear(al: *mut ArgList) {
         unsafe { reovim_arglist_clear(al, state_host()) }
     }
@@ -450,7 +450,7 @@ pub(crate) mod retired {
     pub unsafe extern "C" fn alist_unlink(al: *mut ArgList) {
         unsafe { reovim_arglist_unlink(al, state_host()) }
     }
-    #[unsafe(export_name = "alist_new")]
+    #[allow(dead_code)]
     pub unsafe extern "C" fn alist_new() {
         unsafe { reovim_arglist_new(state_host()) }
     }

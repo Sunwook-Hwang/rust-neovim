@@ -35,11 +35,9 @@ fn separator(c: i32, flags: u32, no_colon: bool) -> bool {
             && ((c == 58 && (!no_colon || flags & BACKSLASH == 0))
                 || (c == 92 && flags & BACKSLASH != 0)))
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_path_separator(c: i32, flags: u32, no_colon: bool) -> bool {
     separator(c, flags, no_colon)
 }
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_path_list_separator(c: i32, flags: u32) -> bool {
     c == if flags & UNIX != 0 { 58 } else { 59 }
 }
@@ -109,28 +107,24 @@ unsafe fn tail(p: *const u8, flags: u32, alpha: Alpha) -> *const u8 {
 }
 /// # Safety
 /// p is readable through NUL; alpha is the host's unsigned-byte isalpha predicate.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_head(p: *const u8, flags: u32, alpha: Alpha) -> bool {
     // SAFETY: caller supplies the original terminated pathname.
     unsafe { head(p, flags, alpha) }
 }
 /// # Safety
 /// p is terminated; alpha has the same contract as reovim_path_head.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_past_head(p: *const u8, flags: u32, alpha: Alpha) -> *mut u8 {
     // SAFETY: the result aliases the original pathname.
     unsafe { past_head(p, flags, alpha).cast_mut() }
 }
 /// # Safety
 /// p is null or terminated; alpha has the same host predicate contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_tail(p: *const u8, flags: u32, alpha: Alpha) -> *mut u8 {
     // SAFETY: the result aliases the pathname or a static empty string.
     unsafe { tail(p, flags, alpha).cast_mut() }
 }
 /// # Safety
 /// p is terminated and nonnull; alpha has the same predicate contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_tail_sep(p: *mut u8, flags: u32, alpha: Alpha) -> *mut u8 {
     // SAFETY: backward separator reads cannot cross the pathname head.
     unsafe {
@@ -144,7 +138,6 @@ pub unsafe extern "C" fn reovim_path_tail_sep(p: *mut u8, flags: u32, alpha: Alp
 }
 /// # Safety
 /// p is terminated; len is null or writable and disjoint from p.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_invocation(
     p: *const u8,
     len: *mut usize,
@@ -175,7 +168,6 @@ pub unsafe extern "C" fn reovim_path_invocation(
 }
 /// # Safety
 /// p is a terminated pathname.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_next(p: *const u8, flags: u32) -> *const u8 {
     // SAFETY: ASCII separators cannot be swallowed by cluster traversal.
     unsafe {
@@ -209,7 +201,6 @@ unsafe fn drive(p: *const u8, len: usize) -> bool {
 }
 /// # Safety
 /// p has len readable bytes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_drive(p: *const u8, len: usize) -> bool {
     // SAFETY: drive performs bounded probes.
     unsafe { drive(p, len) }
@@ -229,7 +220,6 @@ unsafe fn url(p: *const u8) -> i32 {
 }
 /// # Safety
 /// p is terminated through the URL prefix probe.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_url(p: *const u8) -> i32 {
     // SAFETY: caller supplies the prefix boundary.
     unsafe { url(p) }
@@ -276,21 +266,18 @@ unsafe fn absolute(p: *const u8, flags: u32) -> bool {
 }
 /// # Safety
 /// p is a terminated pathname.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_absolute(p: *const u8, flags: u32) -> bool {
     // SAFETY: only original absolute-prefix positions are read.
     unsafe { absolute(p, flags) }
 }
 /// # Safety
 /// p is a terminated pathname.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_abs_name(p: *const u8, flags: u32) -> bool {
     // SAFETY: both predicates stop at the pathname NUL.
     unsafe { with_url(p) != 0 || absolute(p, flags) }
 }
 /// # Safety
 /// p is a terminated pathname. mode selects full wildcard, expansion or environment scan.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_wild(p: *const u8, flags: u32, mode: i32) -> bool {
     // SAFETY: escaped-byte probes require a non-NUL following byte.
     unsafe {
@@ -320,7 +307,6 @@ pub unsafe extern "C" fn reovim_path_wild(p: *const u8, flags: u32, mode: i32) -
 }
 /// # Safety
 /// p and special are terminated byte strings; notfound is the original EW_NOTFOUND flag.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_special_wild(
     p: *const u8,
     special: *const u8,
@@ -354,7 +340,6 @@ pub unsafe extern "C" fn reovim_path_special_wild(
 }
 /// # Safety
 /// base..p lies in one pathname allocation, and p is readable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_after_separator(
     base: *const u8,
     p: *const u8,
@@ -367,7 +352,6 @@ pub unsafe extern "C" fn reovim_path_after_separator(
 }
 /// # Safety
 /// p is writable and terminated; trim>=1. Unicode callback accepts C's cluster codes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_shorten_dir(
     p: *mut u8,
     trim: i32,
@@ -413,7 +397,6 @@ pub unsafe extern "C" fn reovim_path_shorten_dir(
 /// # Safety
 /// path has capacity max and a NUL; extra and pathsep are terminated and do not
 /// overlap path, matching the original xstrlcpy contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_append(
     path: *mut u8,
     extra: *const u8,
@@ -453,7 +436,6 @@ pub unsafe extern "C" fn reovim_path_append(
 /// # Safety
 /// full is null or terminated, dir is terminated; compare is path_fnamencmp and
 /// does not mutate inputs. Returned pointer aliases full.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_path_shorten(
     full: *mut u8,
     dir: *mut u8,
@@ -563,6 +545,128 @@ mod tests {
                 CStr::from_ptr(win_host.tail_with_sep(win_sep_buf.as_mut_ptr()).cast()),
                 c"\\file"
             );
+        }
+    }
+
+    #[test]
+    fn path_abi_parity_all_platforms() {
+        unsafe extern "C" fn cmp_prefix(a: *const u8, b: *const u8, n: usize) -> i32 {
+            let sa = unsafe { core::slice::from_raw_parts(a, n) };
+            let sb = unsafe { core::slice::from_raw_parts(b, n) };
+            match sa.cmp(sb) {
+                core::cmp::Ordering::Less => -1,
+                core::cmp::Ordering::Equal => 0,
+                core::cmp::Ordering::Greater => 1,
+            }
+        }
+
+        unsafe {
+            assert_eq!(
+                CStr::from_ptr(reovim_path_tail(ptr::null(), UNIX, ascii_alpha).cast()),
+                c""
+            );
+            assert!(
+                reovim_path_shorten(
+                    ptr::null_mut(),
+                    c"/".as_ptr().cast::<u8>().cast_mut(),
+                    UNIX,
+                    ascii_alpha,
+                    cmp_prefix
+                )
+                .is_null()
+            );
+
+            for flags in [UNIX, 0, BACKSLASH, WINDOWS | BACKSLASH] {
+                let is_win = (flags & WINDOWS) != 0;
+                let has_bs = (flags & BACKSLASH) != 0;
+                let is_unix = (flags & UNIX) != 0;
+
+                // Separator & list-separator contracts across [-100, 512).
+                for c in -100..512 {
+                    let sep = reovim_path_separator(c, flags, false);
+                    let sep_nc = reovim_path_separator(c, flags, true);
+                    let list_sep = reovim_path_list_separator(c, flags);
+                    if c == i32::from(b'/') {
+                        assert!(sep && sep_nc);
+                    } else if c == i32::from(b'\\') {
+                        assert_eq!(sep, has_bs);
+                        assert_eq!(sep_nc, has_bs);
+                    } else if c == i32::from(b':') {
+                        assert_eq!(sep, !is_unix);
+                        assert_eq!(sep_nc, !is_unix && !has_bs);
+                        assert_eq!(list_sep, is_unix);
+                    } else if c == i32::from(b';') {
+                        assert_eq!(list_sep, !is_unix);
+                    } else {
+                        assert!(!sep && !sep_nc && !list_sep);
+                    }
+                }
+
+                // Drive letter, URL, absolute, wildcards, append, shorten, after_pathsep.
+                assert!(reovim_path_drive(c"C:\\abc".as_ptr().cast(), 6));
+                assert!(!reovim_path_drive(c"/abc".as_ptr().cast(), 4));
+                assert!(reovim_path_url(c"://abc/path".as_ptr().cast()) != 0);
+                assert!(reovim_path_with_url(c"http://abc/path".as_ptr().cast()) != 0);
+                assert_eq!(reovim_path_url(c"/plain/path".as_ptr().cast()), 0);
+                assert!(reovim_path_absolute(c"/abs/path".as_ptr().cast(), flags));
+                assert!(reovim_path_abs_name(c"/abs/path".as_ptr().cast(), flags));
+                assert_eq!(
+                    reovim_path_head(c"C:\\abc".as_ptr().cast(), flags, ascii_alpha),
+                    is_win
+                );
+                assert!(reovim_path_wild(c"a*b".as_ptr().cast(), flags, 0));
+                assert!(reovim_path_wild(c"a$HOME".as_ptr().cast(), flags, 2));
+                assert!(reovim_path_special_wild(
+                    c"{x}".as_ptr().cast(),
+                    c"{`'".as_ptr().cast(),
+                    true
+                ));
+                assert!(reovim_path_special_wild(
+                    c"a`b".as_ptr().cast(),
+                    c"{`'".as_ptr().cast(),
+                    false
+                ));
+
+                // append_path + path_shorten_fname roundtrip.
+                let mut buf = [0u8; 64];
+                let base = b"/dir\0";
+                buf[..base.len()].copy_from_slice(base);
+                let ok = reovim_path_append(
+                    buf.as_mut_ptr(),
+                    c"leaf".as_ptr().cast(),
+                    buf.len(),
+                    flags,
+                    c"/".as_ptr().cast(),
+                );
+                assert_eq!(ok, 1);
+                assert_eq!(CStr::from_ptr(buf.as_ptr().cast()), c"/dir/leaf");
+                let shortened = reovim_path_shorten(
+                    buf.as_mut_ptr(),
+                    c"/dir".as_ptr().cast::<u8>().cast_mut(),
+                    flags,
+                    ascii_alpha,
+                    cmp_prefix,
+                );
+                assert_eq!(CStr::from_ptr(shortened.cast()), c"leaf");
+
+                // after_pathsep & path_next_component on representative paths.
+                let sample = b"a/b/c\0";
+                assert_eq!(
+                    reovim_path_after_separator(sample.as_ptr(), sample.as_ptr().add(2), flags),
+                    1
+                );
+                assert_eq!(
+                    CStr::from_ptr(reovim_path_next(sample.as_ptr(), flags).cast()),
+                    c"b/c"
+                );
+                assert_eq!(
+                    CStr::from_ptr(
+                        reovim_path_past_head(c"/dir/file".as_ptr().cast(), flags, ascii_alpha)
+                            .cast()
+                    ),
+                    c"dir/file"
+                );
+            }
         }
     }
 }

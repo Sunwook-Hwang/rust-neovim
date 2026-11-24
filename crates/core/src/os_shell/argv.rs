@@ -144,7 +144,6 @@ pub unsafe extern "C" fn entry_shell_build_argv(
 
 /// # Safety
 /// Retains Neovim's `shell_free_argv` C entry point contract.
-#[unsafe(export_name = "shell_free_argv")]
 pub unsafe extern "C" fn entry_shell_free_argv(argv: *mut *mut u8) {
     unsafe { reovim_shell_free_argv(argv) }
 }

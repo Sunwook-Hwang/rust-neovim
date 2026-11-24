@@ -427,7 +427,6 @@ pub static reovim_ex_lifecycle_host: LifecycleHost = LifecycleHost(0);
 
 pub static reovim_ex_pending_host: PendingHost = PendingHost(0);
 
-#[unsafe(no_mangle)]
 pub static reovim_ex_cleanup_host: CleanupHost = CleanupHost(0);
 
 pub static reovim_ex_command_host: CommandHost = CommandHost(0);
@@ -1109,7 +1108,6 @@ pub unsafe extern "C-unwind" fn c_ex_endtry(eap: *mut c_void) {
 ///
 /// # Safety
 /// `csp` is writable cleanup storage.
-#[unsafe(export_name = "enter_cleanup")]
 pub unsafe extern "C-unwind" fn c_enter_cleanup(csp: *mut Cleanup) {
     unsafe { reovim_enter_cleanup(csp, &raw const reovim_ex_cleanup_host) }
 }
@@ -1118,7 +1116,6 @@ pub unsafe extern "C-unwind" fn c_enter_cleanup(csp: *mut Cleanup) {
 ///
 /// # Safety
 /// `csp` was initialized by `enter_cleanup`.
-#[unsafe(export_name = "leave_cleanup")]
 pub unsafe extern "C-unwind" fn c_leave_cleanup(csp: *mut Cleanup) {
     unsafe { reovim_leave_cleanup(csp, &raw const reovim_ex_cleanup_host) }
 }
