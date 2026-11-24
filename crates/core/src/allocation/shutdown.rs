@@ -44,25 +44,47 @@ use crate::{
         block_autocmds,
         retired::{autocmd_free_all_mem, free_all_autocmds},
     },
-    command::ex_docmd_retired::{do_cmdline_cmd, free_cd_dir},
+    command::{
+        ex_cmds_retired::{free_prev_shellcmd, retired_sub_set_replacement},
+        ex_docmd_retired::{do_cmdline_cmd, free_cd_dir},
+        substitution::Replacement,
+    },
     completion::user_context::usercmd_retired::ex_comclear,
     compositor::retired::entry_ui_comp_free_all_mem as ui_comp_free_all_mem,
-    decoration_provider::decor_free_all_mem,
+    decoration_provider::{decor_free_all_mem, reovim_message_core_host},
     diff::retired::diff_clear,
     drawline::retired::drawline_free_all_mem,
-    environment::users::entry_free_users as free_users,
-    event::rpc_channel::retired::rpc_free_all_mem,
+    environment::{home::free_homedir, users::entry_free_users as free_users},
+    event::{channel::retired::channel_free_all_mem, rpc_channel::retired::rpc_free_all_mem},
     foundations::memory_retired::exitfree::entered_free_all_mem,
     grid::retired::entry_grid_free_all_mem as grid_free_all_mem,
     highlight::core::retired::entry_clear_hl_tables as clear_hl_tables,
+    highlight_group::{
+        boundary::reovim_group_free_highlight, retired::reovim_highlight_group_boundary_host,
+    },
     input::{
-        buffer::retired::ResetRedobuff,
+        buffer::{
+            reovim_close_all_scripts,
+            retired::{ResetRedobuff, reovim_input_buffer_host},
+        },
+        complete::{retired::reovim_complete_host, tail::reovim_free_insexpand_stuff},
         edit::retired::entry_free_last_insert as free_last_insert,
         init_history,
         mapping::retired::map_clear_mode,
         register::retired::{
             entry_clear_registers as clear_registers, entry_set_expr_line as set_expr_line,
         },
+    },
+    lua::converter::executor::retired::nlua_free_all_mem,
+    message::{
+        reovim_clear_sb_text, reovim_msg_hist_clear, reovim_reset_last_sourcing,
+        reovim_set_keep_msg,
+    },
+    options::option_retired::c_free_all_options as free_all_options,
+    paths::file_search::free_findfile,
+    quickfix::{
+        command::reovim_qf_command_busy as check_quickfix_busy,
+        dummy::reovim_qf_dummy_free_all as free_quickfix,
     },
     regex::entry_free_regexp_stuff as free_regexp_stuff,
     search::patterns::retired::entry_free_search_patterns as free_search_patterns,
@@ -73,6 +95,9 @@ use crate::{
         buffer_retired::{bufref_valid, close_buffer, free_titles, set_bufref},
         updates::buf_free_callbacks,
     },
+    tag::resources::reovim_tag_free_all as free_tag_stuff,
+    ui::{reovim_ui_free_all_mem, retired::reovim_ui_host},
+    ui_client::{reovim_ui_client_free_all_mem, retired::reovim_ui_client_host},
     value::{
         context::ctx_free_all, expression::evaluator::retired::eval_clear,
         marks::retired::entry_free_all_marks as free_all_marks,
@@ -81,27 +106,69 @@ use crate::{
 };
 
 #[cfg(feature = "exitfree")]
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    fn channel_free_all_mem();
-    fn clear_sb_text(all: bool);
-    fn free_all_options();
-    fn free_findfile();
-    fn free_homedir();
-    fn free_old_sub();
-    fn free_insexpand_stuff();
-    fn free_prev_shellcmd();
-    fn free_tag_stuff();
-    fn free_quickfix();
-    fn close_all_scripts();
-    fn free_highlight();
-    fn msg_hist_clear(keep: i32);
-    fn nlua_free_all_mem();
-    fn reset_last_sourcing();
-    fn set_keep_msg(s: *const u8, hl_id: i32);
-    fn check_quickfix_busy();
-    fn ui_client_free_all_mem();
-    fn ui_free_all_mem();
+#[inline]
+unsafe fn clear_sb_text(all: bool) {
+    unsafe { reovim_clear_sb_text(all, &raw const reovim_message_core_host) }
+}
+
+#[cfg(feature = "exitfree")]
+#[inline]
+unsafe fn msg_hist_clear(keep: i32) {
+    unsafe { reovim_msg_hist_clear(keep, &raw const reovim_message_core_host) }
+}
+
+#[cfg(feature = "exitfree")]
+#[inline]
+unsafe fn reset_last_sourcing() {
+    unsafe { reovim_reset_last_sourcing(&raw const reovim_message_core_host) }
+}
+
+#[cfg(feature = "exitfree")]
+#[inline]
+unsafe fn set_keep_msg(s: *const u8, hl_id: i32) {
+    unsafe { reovim_set_keep_msg(s, hl_id, &raw const reovim_message_core_host) }
+}
+
+#[cfg(feature = "exitfree")]
+#[inline]
+unsafe fn free_old_sub() {
+    unsafe {
+        retired_sub_set_replacement(Replacement {
+            sub: ptr::null_mut(),
+            timestamp: 0,
+            additional_data: ptr::null_mut(),
+        });
+    }
+}
+
+#[cfg(feature = "exitfree")]
+#[inline]
+unsafe fn free_insexpand_stuff() {
+    unsafe { reovim_free_insexpand_stuff(&raw const reovim_complete_host) }
+}
+
+#[cfg(feature = "exitfree")]
+#[inline]
+unsafe fn close_all_scripts() {
+    unsafe { reovim_close_all_scripts(&raw const reovim_input_buffer_host) }
+}
+
+#[cfg(feature = "exitfree")]
+#[inline]
+unsafe fn free_highlight() {
+    unsafe { reovim_group_free_highlight(&raw const reovim_highlight_group_boundary_host) }
+}
+
+#[cfg(feature = "exitfree")]
+#[inline]
+unsafe fn ui_client_free_all_mem() {
+    unsafe { reovim_ui_client_free_all_mem(&raw const reovim_ui_client_host) }
+}
+
+#[cfg(feature = "exitfree")]
+#[inline]
+unsafe fn ui_free_all_mem() {
+    unsafe { reovim_ui_free_all_mem(&raw const reovim_ui_host) }
 }
 
 /// # Safety

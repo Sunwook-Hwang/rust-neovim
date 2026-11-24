@@ -21,8 +21,13 @@ use core::ptr;
 use crate::ffi::libc_ext::{calloc, free, malloc, realloc};
 #[cfg(not(test))]
 #[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    fn clear_sb_text(all: bool);
+unsafe extern "C-unwind" fn clear_sb_text(all: bool) {
+    unsafe {
+        crate::message::reovim_clear_sb_text(
+            all,
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        )
+    }
 }
 
 #[cfg(not(test))]

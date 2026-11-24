@@ -19,16 +19,7 @@ static mut HOMEDIR_BUF: [u8; MAXPATHL] = [0; MAXPATHL];
 
 use crate::ffi::libuv::{uv_os_homedir, uv_strerror};
 
-unsafe extern "C" {
-    fn modify_fname(
-        src: *const u8,
-        tilde: bool,
-        used: *mut usize,
-        name: *mut *mut u8,
-        buf: *mut *mut u8,
-        len: *mut usize,
-    ) -> i32;
-}
+use crate::value::fs::retired::entry_modify_fname as modify_fname;
 
 unsafe fn os_uv_homedir() -> *mut u8 {
     unsafe {
@@ -281,4 +272,9 @@ pub(crate) unsafe fn home_replace_save(help: bool, src: *const u8) -> *mut u8 {
 
 pub(crate) unsafe fn init_homedir() {
     unsafe { reovim_init_homedir() }
+}
+
+#[cfg(feature = "exitfree")]
+pub(crate) unsafe fn free_homedir() {
+    unsafe { xfree(reovim_env_homedir.cast()) }
 }

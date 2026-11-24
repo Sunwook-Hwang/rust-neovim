@@ -13,8 +13,13 @@ use super::packer::{
 use crate::decoration::{ApiArray as Array, ApiObject as Object, ApiString as String};
 use crate::foundations::memory_retired::reovim_allocation_host;
 
-unsafe extern "C-unwind" {
-    fn api_free_luaref(reference: i32);
+unsafe extern "C-unwind" fn api_free_luaref(reference: i32) {
+    unsafe {
+        crate::lua::converter::executor::reovim_lua_free_ref(
+            reference,
+            crate::host_tables::lua_runtime(),
+        );
+    }
 }
 
 /// `LUA_NOREF` (lauxlib.h).

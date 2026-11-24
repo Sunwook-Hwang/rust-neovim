@@ -82,22 +82,45 @@ pub(crate) use crate::ffi::libc_ext::strcmp;
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
     pub(crate) fn strcasecmp(a: *const u8, b: *const u8) -> i32;
-    fn set_option_direct(option: i32, value: OptVal, flags: i32, sid: i32);
 }
+
+#[inline]
+unsafe fn set_option_direct(option: i32, value: OptVal, flags: i32, sid: i32) {
+    const _: () = assert!(
+        size_of::<OptVal>() == size_of::<crate::options::OptionValue>()
+            && align_of::<OptVal>() == align_of::<crate::options::OptionValue>()
+    );
+    // SAFETY: `OptVal` and `OptionValue` share the C `OptVal` layout (`{ i32, ApiString }`).
+    let value: crate::options::OptionValue = unsafe { core::mem::transmute(value) };
+    unsafe { crate::options::option_retired::c_set_option_direct(option, value, flags, sid) }
+}
+
 pub(super) use crate::tag::retired::do_tag;
 pub(super) use crate::tag::retired::find_tags;
 pub(crate) use crate::value::window::retired::win_split;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    pub(super) fn do_in_path(
-        path: *mut u8,
-        prefix: *const u8,
-        name: *const u8,
-        flags: i32,
-        callback: unsafe extern "C-unwind" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool,
-        cookie: *mut c_void,
-    ) -> i32;
+#[inline]
+pub(super) unsafe fn do_in_path(
+    path: *mut u8,
+    prefix: *const u8,
+    name: *const u8,
+    flags: i32,
+    callback: unsafe extern "C-unwind" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool,
+    cookie: *mut c_void,
+) -> i32 {
+    // SAFETY: Neovim's `do_in_path` C ABI callback accepts `extern "C-unwind"` function pointers.
+    let callback: unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool =
+        unsafe { core::mem::transmute(callback) };
+    unsafe {
+        crate::runtime::retired::c_do_in_path(
+            path.cast_const(),
+            prefix,
+            name.cast_mut(),
+            flags,
+            callback,
+            cookie,
+        )
+    }
 }
 
 /// `kOptValTypeString` (option_defs.h).

@@ -11,9 +11,13 @@ use super::*;
 pub(super) use crate::highlight_group::retired::syn_check_group;
 
 // C functions and globals the table and the callbacks name.
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    pub(super) fn internal_error(name: *const u8);
+pub(super) unsafe fn internal_error(name: *const u8) {
+    unsafe {
+        crate::message::reovim_internal_error(
+            name,
+            &raw const crate::decoration_provider::reovim_message_core_host,
+        )
+    }
 }
 use crate::text::strings_retired::reovim_text_gettext;
 

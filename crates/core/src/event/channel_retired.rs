@@ -105,10 +105,7 @@ pub(super) unsafe extern "C" fn reovim_channel_pty_init(
     }
     #[cfg(windows)]
     unsafe {
-        unsafe extern "C" {
-            fn reovim_pty_proc_init(out: *mut c_void, loop_: *mut c_void, data: *mut c_void);
-        }
-        reovim_pty_proc_init(out, loop_, data);
+        crate::os_win_pty::process::reovim_pty_proc_init(out, loop_, data);
     }
 }
 

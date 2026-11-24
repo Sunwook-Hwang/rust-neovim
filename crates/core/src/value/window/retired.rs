@@ -28,7 +28,6 @@ const FR_ROW: i32 = 1;
 /// `LOGLVL_DBG` (`log.h`).
 const LOGLVL_DBG: i32 = 1;
 
-use crate::api::helpers::entry_api_set_error as api_set_error;
 use crate::startup::globals_retired::e_cmdwin;
 use crate::startup::globals_retired::e_not_allowed_to_change_window_layout_in_this_autocmd;
 use crate::startup::globals_retired::tabpage_handles;
@@ -191,7 +190,12 @@ pub unsafe extern "C" fn reovim_window_layout_error(p: *mut c_void, kind: i32) {
                 .cast(),
             _ => (&raw const e_cmdwin).cast(),
         };
-        api_set_error(p.cast(), ERROR_TYPE_EXCEPTION, c"%s".as_ptr().cast(), text);
+        crate::api::helpers::entry_api_set_error(
+            p.cast(),
+            ERROR_TYPE_EXCEPTION,
+            c"%s".as_ptr().cast(),
+            text,
+        );
     }
 }
 #[unsafe(no_mangle)]

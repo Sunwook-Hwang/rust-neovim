@@ -63,7 +63,7 @@ unsafe extern "system" {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_pty_proc_init(p: Handle, loop_: Handle, data: Handle) {
+pub(crate) unsafe extern "C" fn reovim_pty_proc_init(p: Handle, loop_: Handle, data: Handle) {
     unsafe {
         let l = &reovim_win_pty;
         let ph = proc_host::native_host();

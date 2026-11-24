@@ -107,9 +107,10 @@ const LOCALE_PRIMARY_MASK: u32 = 51;
 use crate::ffi::libc_ext::LocaleRefGetPartString;
 use crate::ffi::libc_ext::setlocale;
 
-unsafe extern "C" {
-    fn set_helplang_default(name: *const u8);
-    fn time_msg(mesg: *const u8, start: *const c_void);
+use crate::options::option_retired::c_set_helplang_default as set_helplang_default;
+
+unsafe fn time_msg(mesg: *const u8, start: *const c_void) {
+    unsafe { crate::profile_retired::time_msg(mesg, start.cast()) }
 }
 
 unsafe fn get_locale_val(category: i32) -> *mut u8 {

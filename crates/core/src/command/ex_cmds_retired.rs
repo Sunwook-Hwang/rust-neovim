@@ -363,112 +363,131 @@ pub(super) unsafe fn re_multiline(prog: *const crate::regex::Prog) -> i32 {
 }
 pub(super) use crate::completion::ex_getln_retired::c_gotocmdline as gotocmdline;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    // C functions referenced by the host tables and static callbacks.
-    pub(super) fn get_vim_var_str(index: i32) -> *mut u8;
-    pub(super) fn save_re_pat(idx: i32, pat: *mut u8, patlen: usize, magic: i32);
-    pub(super) fn add_to_history(
-        histype: i32,
-        new_entry: *const u8,
-        len: usize,
-        in_map: bool,
-        sep: i32,
+pub(super) use crate::autocmd::retired::augroup_exists;
+pub(super) use crate::cursor::retired::entry_coladvance as coladvance;
+pub(super) use crate::foundations::cmdhist_retired::entry_add_to_history as add_to_history;
+pub(super) use crate::input::digraph::retired::get_digraph_for_char;
+pub(super) use crate::os_shell::argv::entry_shell_build_argv as shell_build_argv;
+#[cfg(any(target_os = "macos", windows))]
+use crate::paths::retired::entry_path_fix_case as path_fix_case;
+pub(super) use crate::search::patterns::retired::entry_get_search_pat as get_search_pat;
+pub(super) use crate::search::patterns::retired::entry_last_search_pat as last_search_pat;
+pub(super) use crate::search::patterns::retired::entry_save_re_pat as save_re_pat;
+pub(super) use crate::storage::buffer_retired::bt_help;
+pub(super) use crate::storage::memline::native::makeswapname;
+pub(super) use crate::value::expression::evaluator::vars::retired::entry_get_vim_var_str as get_vim_var_str;
+pub(super) use crate::value::expression::evaluator::vars::retired::entry_set_vim_var_string as set_vim_var_string;
+pub(super) use crate::value::typval_retired::entry_tv_get_string as tv_get_string;
+
+#[inline]
+pub(super) unsafe fn set_option_direct(
+    option: i32,
+    value: super::sub_preview::OptVal,
+    flags: i32,
+    sid: i32,
+) {
+    const _: () = assert!(
+        core::mem::size_of::<super::sub_preview::OptVal>()
+            == core::mem::size_of::<crate::options::OptionValue>()
+            && core::mem::align_of::<super::sub_preview::OptVal>()
+                == core::mem::align_of::<crate::options::OptionValue>()
     );
-    pub(super) fn makeswapname(
-        fname: *mut u8,
-        ffname: *mut u8,
-        buf: *mut c_void,
-        dir_name: *mut u8,
-    ) -> *mut u8;
-    pub(super) fn augroup_exists(name: *const u8) -> bool;
-    pub(super) fn shell_build_argv(cmd: *const u8, extra_args: *const u8) -> *mut *mut u8;
-    #[cfg(any(target_os = "macos", windows))]
-    fn path_fix_case(name: *mut u8);
-    pub(super) fn bt_help(buf: *const c_void) -> bool;
-    pub(super) fn set_vim_var_string(nr: i32, val: *const u8, len: isize);
-    pub(super) fn tv_get_string(varp: *const crate::value::Value) -> *const u8;
-    pub(super) fn get_digraph_for_char(val: i32) -> *mut u8;
-    pub(super) fn last_search_pat() -> *mut u8;
-    pub(super) fn strtod(p: *const u8, end: *mut *mut u8) -> f64;
-    pub(super) fn set_option_direct(
-        option: i32,
-        value: super::sub_preview::OptVal,
-        flags: i32,
-        sid: i32,
-    );
-    pub(super) fn coladvance(wp: *mut c_void, wcol: i32) -> i32;
-    pub(super) fn get_search_pat() -> *mut u8;
+    // SAFETY: `OptVal` and `OptionValue` share the C `OptVal` layout (`{ i32, ApiString }`).
+    let value: crate::options::OptionValue = unsafe { core::mem::transmute(value) };
+    unsafe { crate::options::option_retired::c_set_option_direct(option, value, flags, sid) }
 }
 
+#[allow(clashing_extern_declarations)]
+unsafe extern "C" {
+    pub(super) fn strtod(p: *const u8, end: *mut *mut u8) -> f64;
+}
+
+pub(super) use crate::arglist::retired::do_argfile;
+pub(super) use crate::arglist::retired::ex_all;
+pub(super) use crate::arglist::retired::ex_rewind;
+pub(super) use crate::arglist::retired::set_arglist;
+use crate::autocmd::retired::apply_autocmds_retval;
+pub(super) use crate::autocmd::retired::do_doautocmd;
 pub(super) use crate::completion::ex_getln_retired::c_curbuf_locked as curbuf_locked;
+pub(super) use crate::input::digraph::retired::keymap_init;
+pub(super) use crate::input::prompt::retired::prompt_for_input;
 pub(super) use crate::quickfix::retired::ex_cc;
 pub(super) use crate::quickfix::retired::ex_cnext;
+pub(super) use crate::search::patterns::retired::entry_search_regcomp as search_regcomp;
 pub(super) use crate::spell::retired::entry_parse_spelllang as parse_spelllang;
 pub(super) use crate::storage::buffer_retired::buf_ensure_loaded;
 pub(super) use crate::storage::buffer_retired::buf_freeall;
 pub(super) use crate::storage::buffer_retired::buf_name_changed;
 pub(super) use crate::storage::buffer_retired::close_buffer;
+pub(super) use crate::storage::buffer_retired::fileinfo as fileinfo_unwind;
 pub(super) use crate::storage::buffer_retired::no_write_message;
 pub(super) use crate::storage::buffer_retired::no_write_message_buf;
 pub(super) use crate::storage::buffer_retired::setaltfname;
 pub(super) use crate::value::window::retired::check_can_set_curbuf_forceit;
 
-#[allow(clashing_extern_declarations)]
-unsafe extern "C-unwind" {
-    pub(super) fn search_regcomp(
-        pat: *mut u8,
-        patlen: usize,
-        used_pat: *mut *mut u8,
-        pat_save: i32,
-        pat_use: i32,
-        options: i32,
-        regmatch: *mut crate::regex::MultiMatch,
-    ) -> i32;
-    pub(super) fn getcmdline_prompt(
-        firstc: i32,
-        prompt: *mut u8,
-        hl_id: i32,
-        xp_context: i32,
-        xp_arg: *mut u8,
-        highlight_callback: super::substitute_controller::Callback,
-        one_key: bool,
-        mouse_used: *mut bool,
-    ) -> *mut u8;
-    pub(super) fn do_doautocmd(arg: *mut u8, do_msg: bool, did_something: *mut bool) -> i32;
-    fn apply_autocmds_retval(
-        event: i32,
-        fname: *mut u8,
-        fname_io: *mut u8,
-        force: bool,
-        buf: *mut c_void,
-        retval: *mut i32,
-    ) -> bool;
-    #[link_name = "fileinfo"]
-    pub(super) fn fileinfo_unwind(fullname: i32, shorthelp: i32, forceit: bool);
-    pub(super) fn keymap_init() -> *mut u8;
-    pub(super) fn buf_write(
-        buf: *mut c_void,
-        fname: *mut u8,
-        sfname: *mut u8,
-        start: i32,
-        end: i32,
-        eap: *mut Exarg,
-        append: bool,
-        forceit: bool,
-        reset_changed: bool,
-        filtering: bool,
-    ) -> i32;
-    pub(super) fn do_argfile(eap: *mut Exarg, argn: i32);
-    pub(super) fn set_arglist(str: *mut u8);
-    pub(super) fn ex_all(eap: *mut Exarg);
-    pub(super) fn ex_rewind(eap: *mut Exarg);
-    pub(super) fn prompt_for_input(
-        prompt: *mut u8,
-        hl_id: i32,
-        cancel_on_ctrl_c: bool,
-        mouse_used: *mut bool,
-    ) -> i32;
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn getcmdline_prompt(
+    firstc: i32,
+    prompt: *mut u8,
+    hl_id: i32,
+    xp_context: i32,
+    xp_arg: *mut u8,
+    highlight_callback: super::substitute_controller::Callback,
+    one_key: bool,
+    mouse_used: *mut bool,
+) -> *mut u8 {
+    const _: () = assert!(
+        core::mem::size_of::<super::substitute_controller::Callback>()
+            == core::mem::size_of::<crate::value::Callback>()
+            && core::mem::align_of::<super::substitute_controller::Callback>()
+                == core::mem::align_of::<crate::value::Callback>()
+    );
+    // SAFETY: both `Callback` types match Neovim's `Callback` C struct layout.
+    let highlight_callback: crate::value::Callback =
+        unsafe { core::mem::transmute(highlight_callback) };
+    unsafe {
+        crate::completion::ex_getln_retired::c_getcmdline_prompt(
+            firstc,
+            prompt.cast_const(),
+            hl_id,
+            xp_context,
+            xp_arg.cast_const(),
+            highlight_callback,
+            one_key,
+            mouse_used,
+        )
+    }
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn buf_write(
+    buf: *mut c_void,
+    fname: *mut u8,
+    sfname: *mut u8,
+    start: i32,
+    end: i32,
+    eap: *mut Exarg,
+    append: bool,
+    forceit: bool,
+    reset_changed: bool,
+    filtering: bool,
+) -> i32 {
+    unsafe {
+        crate::value::window::frame::buf_write_entry(
+            buf,
+            fname,
+            sfname,
+            start,
+            end,
+            eap.cast(),
+            append,
+            forceit,
+            reset_changed,
+            filtering,
+        )
+    }
 }
 
 // ============================================================================
@@ -478,6 +497,10 @@ unsafe extern "C-unwind" {
 pub(super) static mut sort_lc: bool = false;
 pub(super) static mut sort_ic: bool = false;
 static mut prevcmd: *mut u8 = ptr::null_mut();
+#[cfg(feature = "exitfree")]
+pub(crate) unsafe fn free_prev_shellcmd() {
+    unsafe { crate::allocation::xfree(prevcmd.cast()) }
+}
 static mut global_need_msg_kind: bool = false;
 pub(super) static mut append_indent: i32 = 0;
 static mut old_sub: Replacement = Replacement {

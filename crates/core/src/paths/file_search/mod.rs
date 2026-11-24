@@ -99,6 +99,17 @@ static mut FF_EXPAND_BUFFER: ApiString = ApiString {
     size: 0,
 };
 
+#[cfg(feature = "exitfree")]
+pub(crate) unsafe fn free_findfile() {
+    unsafe {
+        crate::allocation::xfree(FF_EXPAND_BUFFER.data.cast());
+        FF_EXPAND_BUFFER = ApiString {
+            data: core::ptr::null_mut(),
+            size: 0,
+        };
+    }
+}
+
 use crate::autocmd::apply_autocmds;
 use crate::cursor::retired::entry_get_cursor_line_ptr as get_cursor_line_ptr;
 use crate::ffi::libc_ext::{isalpha, strtol};
