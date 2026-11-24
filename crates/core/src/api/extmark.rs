@@ -1208,7 +1208,7 @@ unsafe fn set_mark(
                 alias = true;
             }
             let strict = !has(SET_STRICT) || o.strict;
-            let count = *field::<i32>(b, a.buffer_lines) as i64;
+            let count = *field::<i32>(b, crate::api::helpers::BUFFER_LINES) as i64;
             if has(SET_END_ROW) || alias {
                 let val = o.end_row;
                 if val < 0 || (val > count && strict) {

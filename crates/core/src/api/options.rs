@@ -194,9 +194,14 @@ unsafe fn ft_buffer(
                 options(),
             );
         }
-        debug_assert!(*field::<i32>(*field::<*mut c_void>(b, w.buffer_memfile), a.memfile_fd) < 0);
-        *field::<i32>(b, a.swap_file) = 0;
-        *field::<i32>(b, a.modeline) = 0;
+        debug_assert!(
+            *field::<i32>(
+                *field::<*mut c_void>(b, w.buffer_memfile),
+                super::vim::MEMFILE_FD
+            ) < 0
+        );
+        *field::<i32>(b, super::vim::SWAP_FILE) = 0;
+        *field::<i32>(b, super::vim::MODELINE) = 0;
         *field::<*mut u8>(b, w.buffer_filetype) =
             allocation::reovim_xstrdup(ft, (*buffers).allocation);
         if !(w.has_event)(EVENT_FILETYPE) {

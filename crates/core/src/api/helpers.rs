@@ -1,4 +1,6 @@
 //! API ownership, keysets, error state and borrowed editor handles.
+pub(crate) const BUFFER_LINES: usize = 8;
+pub(crate) const BUFFER_HANDLE: usize = 0;
 use crate::{
     allocation::{self, AllocationHost, Arena},
     decoration::{
@@ -84,8 +86,6 @@ pub struct Host {
     pub current_buffer: *mut *mut c_void,
     pub current_window: *mut *mut c_void,
     pub current_tab: *mut *mut c_void,
-    pub buffer_lines: usize,
-    pub buffer_handle: usize,
     pub max_line: i64,
     pub max_column: i64,
     pub buffer_handles: *mut Map,
@@ -102,7 +102,6 @@ pub struct Host {
     pub script: *mut ScriptContext,
     pub internal_vim: u64,
     pub internal_lua: u64,
-    pub script_is_lua: unsafe extern "C" fn(i32) -> bool,
     pub packed: *const u8,
     pub metadata: *mut Object,
     pub metadata_memory: *mut *mut c_void,
@@ -1431,7 +1430,7 @@ unsafe fn sctx(h: &Host, id: u64) -> ScriptContext {
         if id != h.internal_vim {
             (*h.script).line = 0;
             if id == h.internal_lua {
-                if !(h.script_is_lua)((*h.script).id) {
+                if !script_is_lua((*h.script).id) {
                     (*h.script).id = SID_LUA;
                 }
             } else {
@@ -1669,8 +1668,6 @@ pub static reovim_api_helpers_host: Host = Host {
     current_window: (&raw mut crate::startup::globals_retired::curwin).cast(),
     current_tab: (&raw mut crate::startup::globals_retired::curtab).cast(),
     // offsetof(buf_T, b_ml.ml_line_count), offsetof(buf_T, handle)
-    buffer_lines: 8,
-    buffer_handle: 0,
     // MAXLNUM, MAXCOL
     max_line: i32::MAX as i64,
     max_column: i32::MAX as i64,
@@ -1689,7 +1686,6 @@ pub static reovim_api_helpers_host: Host = Host {
     // VIML_INTERNAL_CALL (INTERNAL_CALL_MASK), LUA_INTERNAL_CALL
     internal_vim: 1 << 63,
     internal_lua: (1 << 63) + 1,
-    script_is_lua,
     packed: PACKED_API_METADATA.as_ptr(),
     metadata: &raw mut API_METADATA,
     metadata_memory: &raw mut API_METADATA_MEMORY,

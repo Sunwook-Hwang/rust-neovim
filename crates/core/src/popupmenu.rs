@@ -54,19 +54,6 @@ pub struct Host {
     pub mouse_grid: *const i32,
     pub mouse_row: *const i32,
     pub mouse_col: *const i32,
-    pub float_position: unsafe extern "C" fn(
-        i64,
-        i64,
-        crate::decoration::ApiString,
-        i64,
-        f64,
-        f64,
-        bool,
-        i64,
-        i64,
-        i64,
-        i64,
-    ),
     pub maximum_height: *const i64,
     pub minimum_width: *const i64,
     pub maximum_width: *const i64,
@@ -78,38 +65,20 @@ pub struct Host {
     pub border_names: *const *const u8,
     pub alignment: *const u32,
     pub redraw: *mut bool,
-    pub popup_hide: unsafe extern "C" fn(),
     pub close_grid: unsafe extern "C" fn(i64),
     pub destroy_grid: unsafe extern "C" fn(i64),
 
     pub screen: *const crate::screen::ScreenHost,
     pub command_window: *const *mut c_void,
 
-    pub popup_show: unsafe extern "C" fn(crate::decoration::ApiArray, i64, i64, i64, i64),
-    pub popup_select: unsafe extern "C" fn(i64),
     pub popup_zindex: [i32; 2],
     pub preview_buffer: [usize; 2],
     pub textlock: *mut i32,
     pub preview_width_offsets: [usize; 3],
-    pub buffer_set_lines: unsafe extern "C" fn(
-        u64,
-        i32,
-        i64,
-        i64,
-        bool,
-        crate::decoration::ApiArray,
-        *mut crate::ui::Arena,
-        *mut crate::decoration::ApiError,
-    ),
-    pub free_array: unsafe extern "C" fn(crate::decoration::ApiArray),
-    pub block_autocmds: unsafe extern "C" fn(),
-    pub unblock_autocmds: unsafe extern "C" fn(),
     pub no_undo_sync: *mut i32,
     pub visual_select: *const bool,
     pub finish_operator: *const bool,
     pub mouse_events: *const i32,
-    pub option_event:
-        unsafe extern "C" fn(crate::decoration::ApiString, crate::decoration::ApiObject),
     pub keys: [i32; 11],
     pub storage_buffer: *const crate::storage::buffer::Host,
     pub file_edit: *const crate::command::file_edit::FileEditHost,
@@ -564,12 +533,12 @@ unsafe fn check_clear(h: &Host) {
         let s = h.state;
         if !(*s).visible && (*s).drawn {
             if (*s).external {
-                (h.popup_hide)();
+                crate::ui::retired::ui_call_popupmenu_hide();
             } else {
                 crate::compositor::reovim_ui_comp_remove_grid(h.grid, h.compositor);
                 if *(*h.ui).extensions.add(6) {
-                    (h.close_grid)((*h.grid).handle as i64);
-                    (h.destroy_grid)((*h.grid).handle as i64);
+                    crate::ui::retired::ui_call_win_close((*h.grid).handle as i64);
+                    crate::ui::retired::ui_call_grid_destroy((*h.grid).handle as i64);
                 }
                 crate::grid::controller::abi::reovim_grid_grid_free(h.grid, h.grids);
             }
@@ -732,7 +701,7 @@ unsafe fn ui_flush(h: &Host) {
         {
             let anchor = if (*s).above { c"SW" } else { c"NW" };
             let offset = if (*s).above { -(*s).height } else { 0 };
-            (h.float_position)(
+            pum_float_position(
                 (*grid).handle as i64,
                 -1,
                 crate::decoration::ApiString {
@@ -868,7 +837,7 @@ unsafe fn show_external(
             });
         }
         items.size = size as usize;
-        (h.popup_show)(
+        crate::ui::retired::ui_call_popupmenu_show(
             items,
             selected as i64,
             row as i64,
@@ -976,7 +945,7 @@ unsafe fn display(
                         col - (*state).window_col_offset,
                     );
                 } else {
-                    (h.popup_select)(selected as i64);
+                    crate::ui::retired::ui_call_popupmenu_select(selected as i64);
                     return;
                 }
             }
@@ -1134,7 +1103,7 @@ unsafe fn preview_text(
         };
         let saved_lock = *h.textlock;
         *h.textlock = 0;
-        (h.buffer_set_lines)(
+        pum_buffer_set_lines(
             0,
             load(buffer, h.preview_buffer[1]),
             0,
@@ -1151,7 +1120,7 @@ unsafe fn preview_text(
         }
         let memory = options.cmdline_arena_finish(&mut arena);
         options.cmdline_arena_free(memory);
-        (h.free_array)(replacement);
+        crate::api::incoming::reovim_api_direct_api_free_array(replacement);
         modifiable.write(0);
     }
 }
@@ -1163,7 +1132,7 @@ unsafe fn set_info(h: &Host, selected: i32, info: *mut u8, scratch: *mut c_void)
             return ptr::null_mut();
         }
         let w = &*(*h.grids).windows;
-        (h.block_autocmds)();
+        crate::autocmd::retired::block_autocmds();
         *w.redrawing_disabled += 1;
         *h.no_undo_sync += 1;
         let mut window = crate::value::window::reovim_win_float_find_preview(w);
@@ -1193,14 +1162,14 @@ unsafe fn set_info(h: &Host, selected: i32, info: *mut u8, scratch: *mut c_void)
         if !adjust_info(h, window, width, scratch) {
             window = ptr::null_mut();
         }
-        (h.unblock_autocmds)();
+        crate::autocmd::retired::unblock_autocmds();
         window
     }
 }
-unsafe fn mouse_event_option(h: &Host, enabled: bool) {
+unsafe fn mouse_event_option(_h: &Host, enabled: bool) {
     use crate::decoration::{ApiData, ApiObject, ApiString};
     unsafe {
-        (h.option_event)(
+        crate::ui::retired::ui_call_option_set(
             ApiString {
                 data: c"mousemoveevent".as_ptr().cast_mut().cast(),
                 size: 14,
@@ -1439,7 +1408,7 @@ unsafe fn set_selected(h: &Host, selected: i32, repeat: i32, scratch: *mut c_voi
                 let saved_window = *w.current_win;
                 let saved_tab = *w.current_tab;
                 if floating {
-                    (h.block_autocmds)();
+                    crate::autocmd::retired::block_autocmds();
                 }
                 *h.tag_preview = 3;
                 if *h.preview_height > 0 && *h.preview_height < *h.tag_preview as i64 {
@@ -1623,7 +1592,7 @@ unsafe fn set_selected(h: &Host, selected: i32, repeat: i32, scratch: *mut c_voi
                     }
                 }
                 if floating {
-                    (h.unblock_autocmds)();
+                    crate::autocmd::retired::unblock_autocmds();
                 }
             }
         }
@@ -1835,7 +1804,7 @@ unsafe fn redraw(h: &Host, config: *mut c_void) {
         if *(*h.ui).extensions.add(6) {
             let offset = if (*s).above { -(*s).height } else { 0 };
             let anchor = if (*s).above { c"SW" } else { c"NW" };
-            (h.float_position)(
+            pum_float_position(
                 (*h.grid).handle as i64,
                 -1,
                 crate::decoration::ApiString {
@@ -2298,3 +2267,60 @@ impl Host {
 }
 
 pub(crate) mod retired;
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn pum_float_position(
+    grid: i64,
+    win: i64,
+    anchor: crate::decoration::ApiString,
+    anchor_grid: i64,
+    anchor_row: f64,
+    anchor_col: f64,
+    mouse_enabled: bool,
+    zindex: i64,
+    compindex: i64,
+    screen_row: i64,
+    screen_col: i64,
+) {
+    unsafe {
+        crate::ui::retired::ui_call_win_float_pos(
+            grid,
+            win as i32,
+            anchor,
+            anchor_grid,
+            anchor_row,
+            anchor_col,
+            mouse_enabled,
+            zindex,
+            compindex,
+            screen_row,
+            screen_col,
+        );
+    }
+}
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn pum_buffer_set_lines(
+    channel: u64,
+    buffer: i32,
+    start: i64,
+    end: i64,
+    strict: bool,
+    replacement: crate::decoration::ApiArray,
+    arena: *mut crate::ui::Arena,
+    err: *mut crate::decoration::ApiError,
+) {
+    unsafe {
+        crate::api::incoming::reovim_api_direct_nvim_buf_set_lines(
+            channel,
+            buffer,
+            start,
+            end,
+            strict,
+            replacement,
+            arena.cast(),
+            err,
+        );
+    }
+}

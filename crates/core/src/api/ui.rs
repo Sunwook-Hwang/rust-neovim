@@ -62,10 +62,6 @@ pub struct Host {
     pub grids: *const grid::Host,
     pub columns: *const i32,
     pub background: *const *mut u8,
-    pub buffer_size: usize,
-    pub event_size: usize,
-    pub schar_size: usize,
-    pub free_block: unsafe extern "C" fn(*mut c_void),
     pub property: crate::unicode::Property,
     pub connected: *mut crate::maps::Map,
     pub arrays: *const crate::garray::ArrayHost,
@@ -80,8 +76,6 @@ pub struct Host {
     pub stdio: u64,
     pub extension_names: *const *const u8,
     pub loop_: *mut c_void,
-    pub suspend_resume: unsafe extern "C-unwind" fn(bool),
-    pub focus: unsafe extern "C-unwind" fn(bool),
 }
 /// `Sync` wrapper for the immutable exported Host table.
 // SAFETY: The table is immutable after link time;its pointers name process-global Native state
@@ -118,10 +112,6 @@ pub static reovim_api_ui_host: Host = Host {
     grids: &raw const reovim_grid_host,
     columns: (&raw const crate::startup::globals_retired::Columns).cast(),
     background: (&raw const crate::startup::globals_retired::p_bg).cast(),
-    buffer_size: UI_BUF_SIZE,
-    event_size: EVENT_BUF_SIZE,
-    schar_size: MAX_SCHAR_SIZE,
-    free_block: reovim_api_ui_release_block,
     property: reovim_unicode_property,
     connected: &raw mut CONNECTED_UIS,
     arrays: &raw const reovim_array_host,
@@ -136,16 +126,6 @@ pub static reovim_api_ui_host: Host = Host {
     stdio: CHAN_STDIO,
     extension_names: (&raw const crate::startup::globals_retired::ui_ext_names).cast(),
     loop_: (&raw mut crate::startup::globals_retired::main_loop).cast(),
-    suspend_resume: unsafe {
-        mem::transmute::<unsafe extern "C" fn(bool), unsafe extern "C-unwind" fn(bool)>(
-            may_trigger_vim_suspend_resume,
-        )
-    },
-    focus: unsafe {
-        mem::transmute::<unsafe extern "C" fn(bool), unsafe extern "C-unwind" fn(bool)>(
-            do_autocmd_focusgained,
-        )
-    },
 };
 #[inline]
 unsafe fn byte(buf: *mut *mut u8, n: u8) {
@@ -276,7 +256,7 @@ unsafe fn alloc(h: &Host, ui: *mut RemoteUi) {
         let block = allocation::reovim_alloc_block((*h.helpers).allocation).cast::<u8>();
         (*ui).packer.start = block;
         (*ui).packer.cursor = block;
-        (*ui).packer.end = block.add(h.buffer_size);
+        (*ui).packer.end = block.add(UI_BUF_SIZE);
     }
 }
 // Deferred stream callback has no context argument; use the canonical Native allocation owner.
@@ -305,7 +285,7 @@ unsafe fn flush_buffer(h: &Host, ui: *mut RemoteUi, incomplete: bool) {
             (*ui).packer.start.cast(),
             size,
             1,
-            Some(h.free_block),
+            Some(reovim_api_ui_release_block),
             (*h.rpc).wstream,
         );
         rpc_channel::reovim_rpc_channel_rpc_write_raw((*ui).channel, buffer, h.rpc);
@@ -318,7 +298,7 @@ unsafe fn flush_buffer(h: &Host, ui: *mut RemoteUi, incomplete: bool) {
 unsafe fn prepare(h: &Host, ui: *mut RemoteUi, name: *const u8) {
     unsafe {
         if !(*ui).packer.start.is_null()
-            && (position(ui) > h.buffer_size - h.event_size || (*ui).pending_cells >= 500)
+            && (position(ui) > UI_BUF_SIZE - EVENT_BUF_SIZE || (*ui).pending_cells >= 500)
         {
             flush_buffer(h, ui, false);
         }
@@ -679,7 +659,7 @@ unsafe fn raw_line(
     attrs: *const i32,
 ) {
     unsafe {
-        debug_assert!(h.schar_size - 1 < 32);
+        const { assert!(MAX_SCHAR_SIZE - 1 < 32) };
         if (*ui).extensions[5] {
             prepare(h, ui, c"grid_line".as_ptr().cast());
             let buf = ptr::addr_of_mut!((*ui).packer.cursor);
@@ -699,7 +679,7 @@ unsafe fn raw_line(
                     || *attrs.add(i) != *attrs.add(i + 1)
                     || *chunk.add(i) != *chunk.add(i + 1)
                 {
-                    if h.buffer_size - position(ui) < 2 * (1 + 2 + h.schar_size + 5 + 5) + 1
+                    if UI_BUF_SIZE - position(ui) < 2 * (1 + 2 + MAX_SCHAR_SIZE + 5 + 5) + 1
                         || (*ui).pending_cells >= 500
                     {
                         if was_space {
@@ -1263,7 +1243,7 @@ unsafe fn attach(
                 .cast::<rpc_channel::State>())
             .ui = ui.cast();
         }
-        (h.suspend_resume)(false);
+        may_trigger_vim_suspend_resume(false);
     }
 }
 unsafe fn legacy_attach(
@@ -1303,9 +1283,9 @@ unsafe fn focus(h: &Host, id: u64, gained: bool, e: *mut crate::decoration::ApiE
         }
         if gained {
             *h.current = id;
-            (h.suspend_resume)(false);
+            may_trigger_vim_suspend_resume(false);
         }
-        (h.focus)(gained);
+        do_autocmd_focusgained(gained);
     }
 }
 unsafe fn detach(h: &Host, id: u64, e: *mut crate::decoration::ApiError) {
@@ -1558,100 +1538,3 @@ event!(remote_ui_msg_set_pos,c"msg_set_pos",(grid:i64=>integer(grid),row:i64=>in
 event!(remote_ui_win_viewport,c"win_viewport",(grid:i64=>integer(grid),win:i32=>window_object(win),topline:i64=>integer(topline),botline:i64=>integer(botline),curline:i64=>integer(curline),curcol:i64=>integer(curcol),line_count:i64=>integer(line_count),scroll_delta:i64=>integer(scroll_delta)));
 event!(remote_ui_win_viewport_margins,c"win_viewport_margins",(grid:i64=>integer(grid),win:i32=>window_object(win),top:i64=>integer(top),bottom:i64=>integer(bottom),left:i64=>integer(left),right:i64=>integer(right)));
 event!(remote_ui_error_exit,c"error_exit",(status:i64=>integer(status)));
-
-/// # Safety
-/// `out` has capacity entries;NULL is allowed only for zero capacity.
-pub unsafe extern "C" fn reovim_api_ui_layout(out: *mut usize, capacity: usize) -> usize {
-    let values = [
-        mem::size_of::<RemoteUi>(),
-        mem::align_of::<RemoteUi>(),
-        mem::offset_of!(RemoteUi, rgb),
-        mem::offset_of!(RemoteUi, override_capabilities),
-        mem::offset_of!(RemoteUi, composed),
-        mem::offset_of!(RemoteUi, extensions),
-        mem::offset_of!(RemoteUi, width),
-        mem::offset_of!(RemoteUi, height),
-        mem::offset_of!(RemoteUi, popup_lines),
-        mem::offset_of!(RemoteUi, popup_position),
-        mem::offset_of!(RemoteUi, popup_row),
-        mem::offset_of!(RemoteUi, popup_col),
-        mem::offset_of!(RemoteUi, popup_height),
-        mem::offset_of!(RemoteUi, popup_width),
-        mem::offset_of!(RemoteUi, term_name),
-        mem::offset_of!(RemoteUi, term_background),
-        mem::offset_of!(RemoteUi, term_colors),
-        mem::offset_of!(RemoteUi, stdin_tty),
-        mem::offset_of!(RemoteUi, stdout_tty),
-        mem::offset_of!(RemoteUi, channel),
-        mem::offset_of!(RemoteUi, packer),
-        mem::offset_of!(RemoteUi, current_event),
-        mem::offset_of!(RemoteUi, events_pos),
-        mem::offset_of!(RemoteUi, calls_pos),
-        mem::offset_of!(RemoteUi, events),
-        mem::offset_of!(RemoteUi, calls),
-        mem::offset_of!(RemoteUi, flushed_events),
-        mem::offset_of!(RemoteUi, incomplete_event),
-        mem::offset_of!(RemoteUi, pending_cells),
-        mem::offset_of!(RemoteUi, highlight),
-        mem::offset_of!(RemoteUi, cursor_row),
-        mem::offset_of!(RemoteUi, cursor_col),
-        mem::offset_of!(RemoteUi, client_row),
-        mem::offset_of!(RemoteUi, client_col),
-        mem::offset_of!(RemoteUi, wildmenu_active),
-        mem::size_of::<Host>(),
-        mem::align_of::<Host>(),
-        mem::offset_of!(Host, helpers),
-        mem::offset_of!(Host, ui),
-        mem::offset_of!(Host, packer),
-        mem::offset_of!(Host, rpc),
-        mem::offset_of!(Host, highlights),
-        mem::offset_of!(Host, grids),
-        mem::offset_of!(Host, columns),
-        mem::offset_of!(Host, background),
-        mem::offset_of!(Host, buffer_size),
-        mem::offset_of!(Host, event_size),
-        mem::offset_of!(Host, schar_size),
-        mem::offset_of!(Host, free_block),
-        mem::offset_of!(Host, property),
-        mem::offset_of!(Host, connected),
-        mem::offset_of!(Host, arrays),
-        mem::offset_of!(Host, channels),
-        mem::offset_of!(Host, current),
-        mem::offset_of!(Host, colors),
-        mem::offset_of!(Host, starting),
-        mem::offset_of!(Host, stdin_fd),
-        mem::offset_of!(Host, stdin_tty),
-        mem::offset_of!(Host, stdout_tty),
-        mem::offset_of!(Host, no_screen),
-        mem::offset_of!(Host, stdio),
-        mem::offset_of!(Host, extension_names),
-        mem::offset_of!(Host, loop_),
-        mem::offset_of!(Host, suspend_resume),
-        mem::offset_of!(Host, focus),
-        mem::size_of::<packer::Buffer>(),
-        mem::align_of::<packer::Buffer>(),
-        mem::offset_of!(packer::Buffer, start),
-        mem::offset_of!(packer::Buffer, cursor),
-        mem::offset_of!(packer::Buffer, end),
-        mem::offset_of!(packer::Buffer, data),
-        mem::offset_of!(packer::Buffer, integer),
-        mem::offset_of!(packer::Buffer, flush),
-        mem::size_of::<HlAttrs>(),
-        mem::align_of::<HlAttrs>(),
-        mem::offset_of!(HlAttrs, rgb_ae_attr),
-        mem::offset_of!(HlAttrs, cterm_ae_attr),
-        mem::offset_of!(HlAttrs, rgb_fg_color),
-        mem::offset_of!(HlAttrs, rgb_bg_color),
-        mem::offset_of!(HlAttrs, rgb_sp_color),
-        mem::offset_of!(HlAttrs, cterm_fg_color),
-        mem::offset_of!(HlAttrs, cterm_bg_color),
-        mem::offset_of!(HlAttrs, hl_blend),
-        mem::offset_of!(HlAttrs, url),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
-}

@@ -1,5 +1,7 @@
 //! Editor APIs compose canonical owners; callbacks retain Native ordering and lifetimes.
 #![allow(clippy::too_many_arguments)]
+pub(crate) const SWAP_FILE: usize = 10672;
+pub(crate) const MODELINE: usize = 10576;
 use super::{
     converter,
     helpers::{self, Host as HelpersHost},
@@ -122,7 +124,7 @@ const COMPLETE_POPUP_FLAG: u32 = 16;
 const COPY_BUFFER_FLAGS: i32 = 5;
 const BUF_SWAP_FILE: usize = 10672;
 const BUF_MODELINE: usize = 10576;
-const MEMFILE_FD: usize = 16;
+pub(crate) const MEMFILE_FD: usize = 16;
 const LOCAL_OPTION: i32 = 2;
 const BUFFER_OPTION_SCOPE: i32 = 2;
 const INTERNAL_STREAM_KIND: i32 = 4;
@@ -135,7 +137,6 @@ pub struct Host {
     pub input: *const os::OsHost,
     pub state: *const state::StateHost,
     pub lua: *const executor::RuntimeHost,
-    pub autoload: unsafe extern "C" fn(*const u8, usize, bool) -> bool,
     pub context_types_bit: u64,
     pub context_all: *const i32,
     pub stats: *const Stats,
@@ -144,9 +145,7 @@ pub struct Host {
     pub highlights: *const GroupHost,
     pub internal_call_mask: u64,
     pub invalid_channel: *const u8,
-    pub process_info: unsafe extern "C" fn(i32, *mut Arena) -> Dict,
     pub windows_platform: bool,
-    pub process_fallback_log: unsafe extern "C" fn(),
     pub keys: *const KeyHost,
     pub mapping: *const mapping::MappingHost,
     pub buffers: *const buffer::BufferHost,
@@ -161,21 +160,17 @@ pub struct Host {
     pub compatibility: *const *mut u8,
     pub input_busy: *const i32,
     pub normal_busy: *mut i32,
-    pub suspend_resume: unsafe extern "C-unwind" fn(bool),
     pub normal: *const NormalCommandHost,
     pub key_special: [i32; 3],
     pub key_allocate: crate::text::Alloc,
     pub grids: *const crate::grid::controller::Host,
     pub runtime_flags: [i32; 2],
-    pub source: unsafe extern "C" fn(*const u8, bool, i32, *mut i32) -> i32,
     pub directory: *const crate::command::directories::DirectoryHost,
     // Temporary cross-API services close when api/buffer.c is ported in this same goal.
     pub ui: *const crate::ui::UiHost,
     pub popup: *const crate::popupmenu::Host,
-    pub screenshot: unsafe extern "C" fn(String),
     pub marks: *const value::marks::MarkHost,
     pub paste_cancelled: *mut bool,
-    pub streamed_paste: unsafe extern "C" fn(*mut c_void, bool),
     pub registers: *const register::RegisterHost,
     pub messages: *const crate::message::Host,
     pub no_wait_return: *mut i32,
@@ -186,19 +181,14 @@ pub struct Host {
     pub storage: *const crate::storage::memline::lifecycle::LifecycleHost,
     pub new_buffer_flags: [i32; 3],
     pub changedticks: [usize; 3],
-    pub swap_file: usize,
-    pub modeline: usize,
-    pub memfile_fd: usize,
     pub scratch_option_ids: [i32; 2],
     pub new_buffer_events: [i32; 2],
     pub command_buffer: *const *mut c_void,
     pub command_window_error: *const u8,
     pub terminal_bits: [u64; 2],
     pub terminal_callbacks: *const channel::TerminalOptions,
-    pub terminal_open: unsafe extern "C" fn(*mut *mut c_void, *mut c_void),
     pub statusline_bits: [u64; 3],
     pub statusline_groups: [i32; 6],
-    pub fold_info: unsafe extern "C" fn(*mut c_void, i32) -> crate::screen::FoldInfo,
 }
 unsafe fn read<T: Copy>(p: *mut c_void, offset: usize) -> T {
     unsafe { p.byte_add(offset).cast::<T>().read() }
@@ -281,7 +271,7 @@ unsafe fn get_var(h: &Host, name: String, arena: *mut Arena, err: *mut Error) ->
             name.size as isize,
         );
         if item.is_null() {
-            let found = (h.autoload)(name.data, name.size, false)
+            let found = script_autoload(name.data, name.size, false)
                 && !crate::ex_eval::reovim_aborting((*(*h.helpers).exceptions).primitive);
             if !found {
                 return missing_var(h, name, err);
@@ -744,7 +734,7 @@ unsafe fn proc_children(h: &Host, pid: i64, arena: *mut Arena, err: *mut Error) 
         let mut n = 0;
         let rv = os_proc_children(pid as i32, &mut processes, &mut n);
         if rv == 2 {
-            (h.process_fallback_log)();
+            process_fallback_log();
             let mut arg = integer(pid);
             let args = Array {
                 size: 1,
@@ -785,7 +775,7 @@ unsafe fn proc_info(h: &Host, pid: i64, arena: *mut Arena, err: *mut Error) -> O
             return helpers::nil();
         }
         if h.windows_platform {
-            let d = (h.process_info)(pid as i32, arena);
+            let d = process_info(pid as i32, arena);
             return if d.size == 0 {
                 helpers::nil()
             } else {
@@ -1029,7 +1019,7 @@ unsafe fn feedkeys(h: &Host, keys: String, mode: String, escape: bool) {
 }
 unsafe fn input(h: &Host, id: u64, keys: String) -> i64 {
     unsafe {
-        (h.suspend_resume)(false);
+        crate::api::ui::may_trigger_vim_suspend_resume(false);
         os::reovim_input_enqueue(id, keys, h.input) as i64
     }
 }
@@ -1044,7 +1034,7 @@ unsafe fn input_mouse(
     err: *mut Error,
 ) {
     unsafe {
-        (h.suspend_resume)(false);
+        crate::api::ui::may_trigger_vim_suspend_resume(false);
         if button.data.is_null() || action.data.is_null() {
             validation(h, err, b"invalid button or action");
             return;
@@ -1437,7 +1427,7 @@ unsafe fn runtime_named(
             crate::runtime::named::reovim_runtime_get_named((*opts).is_lua, patterns, all, arena);
         if (*opts).do_source {
             for i in 0..out.size {
-                (h.source)(
+                do_source_const(
                     (*out.items.add(i)).data.string.data,
                     false,
                     SOURCE_NONE,
@@ -1569,9 +1559,9 @@ unsafe fn inspect_cell(
         out
     }
 }
-unsafe fn screenshot(h: &Host, path: String) {
+unsafe fn screenshot(_h: &Host, path: String) {
     unsafe {
-        (h.screenshot)(path);
+        ui_call_screenshot(path);
     }
 }
 unsafe fn invalidate_glyphs(h: &Host) {
@@ -1688,7 +1678,7 @@ unsafe fn paste(
             *h.paste_cancelled = false;
             let term = read::<*mut c_void>(*(*h.windows).current_buf, BUF_TERMINAL);
             if !term.is_null() {
-                (h.streamed_paste)(term, true);
+                crate::terminal::retired::c_terminal_set_streamed_paste(term, true);
             }
         } else if *h.paste_cancelled {
             let result = !*h.paste_cancelled;
@@ -1725,7 +1715,7 @@ unsafe fn paste(
         // vim.paste can change or wipe the current buffer; reread its terminal after the callback.
         let term = read::<*mut c_void>(*(*h.windows).current_buf, BUF_TERMINAL);
         if (phase == -1 || phase == 3 || *h.paste_cancelled) && !term.is_null() {
-            (h.streamed_paste)(term, false);
+            crate::terminal::retired::c_terminal_set_streamed_paste(term, false);
         }
         if !*h.paste_cancelled && (phase == -1 || phase == 1) {
             buffer::reovim_paste_store(id, 0, helpers::empty_string(), crlf, h.buffers);
@@ -2408,7 +2398,7 @@ unsafe fn open_terminal(h: &Host, id: i32, opts: *mut TerminalOptions, err: *mut
         channel::reovim_channel_channel_incref(ch, h.channels);
         let terminal_slot = ch.byte_add(c.term).cast::<*mut c_void>();
         *terminal_slot = channel::retired::terminal_alloc(b, options);
-        (h.terminal_open)(terminal_slot, b);
+        crate::terminal::retired::c_terminal_open(terminal_slot, b);
         if !(*terminal_slot).is_null() {
             (w.terminal_size)(*terminal_slot);
         }
@@ -2558,7 +2548,7 @@ unsafe fn eval_statusline(
                 (*h.screen).decorations,
             );
             column.signs = signs.as_mut_ptr();
-            column.fold = (h.fold_info)(win, line);
+            column.fold = fold_info_screen(win, line);
             let mut fold = mem::zeroed();
             screen::reovim_win_update_cursorline(win, &mut fold, h.screen);
             column.sign_cursorline =
@@ -2790,7 +2780,6 @@ pub static reovim_api_vim_host: Host = Host {
     input: &raw const crate::input::os::retired::reovim_os_input_host,
     state: &raw const crate::foundations::state_retired::reovim_state_host,
     lua: &raw const reovim_lua_runtime_host,
-    autoload: script_autoload,
     context_types_bit: 2,
     context_all: &raw const crate::value::context::kCtxAll,
     stats: (&raw const crate::startup::globals_retired::g_stats).cast(),
@@ -2799,9 +2788,7 @@ pub static reovim_api_vim_host: Host = Host {
     highlights: &raw const crate::highlight_group::retired::reovim_highlight_group_host,
     internal_call_mask: 1 << 63,
     invalid_channel: (&raw const crate::startup::globals_retired::e_invchan).cast(),
-    process_info,
     windows_platform: cfg!(windows),
-    process_fallback_log,
     keys: &raw const crate::keycodes::retired::reovim_key_host,
     mapping: &raw const crate::input::mapping::retired::reovim_mapping_host,
     buffers: &raw const crate::input::buffer::retired::reovim_input_buffer_host,
@@ -2816,11 +2803,6 @@ pub static reovim_api_vim_host: Host = Host {
     compatibility: (&raw const crate::startup::globals_retired::p_cpo).cast(),
     input_busy: (&raw const crate::startup::globals_retired::vgetc_busy).cast(),
     normal_busy: (&raw mut crate::startup::globals_retired::ex_normal_busy).cast(),
-    suspend_resume: unsafe {
-        mem::transmute::<unsafe extern "C" fn(bool), unsafe extern "C-unwind" fn(bool)>(
-            crate::api::ui::may_trigger_vim_suspend_resume,
-        )
-    },
     normal: &raw const crate::command::ex_docmd_retired::reovim_normal_command_host,
     key_special: [128, 254, 88],
     // SAFETY: xmalloc returns a fresh allocation; the pointee type is irrelevant.
@@ -2830,19 +2812,11 @@ pub static reovim_api_vim_host: Host = Host {
     grids: &raw const reovim_grid_host,
     runtime_flags: [512, 1],
     // SAFETY: do_source never writes through its path argument.
-    source: unsafe {
-        mem::transmute::<
-            unsafe extern "C" fn(*mut u8, bool, i32, *mut i32) -> i32,
-            unsafe extern "C" fn(*const u8, bool, i32, *mut i32) -> i32,
-        >(do_source)
-    },
     directory: &raw const crate::command::ex_docmd_retired::reovim_directory_host,
     ui: &raw const crate::ui::retired::reovim_ui_host,
     popup: &raw const reovim_pum_host,
-    screenshot: ui_call_screenshot,
     marks: &raw const crate::value::marks::retired::reovim_mark_host,
     paste_cancelled: &raw mut PASTE_CANCELLED,
-    streamed_paste: crate::terminal::retired::c_terminal_set_streamed_paste,
     registers: &raw const crate::input::register::retired::reovim_register_host,
     messages: &raw const reovim_message_core_host,
     no_wait_return: (&raw mut crate::startup::globals_retired::no_wait_return).cast(),
@@ -2853,26 +2827,14 @@ pub static reovim_api_vim_host: Host = Host {
     storage: (&raw const crate::storage::memline::native::REOVIM_STORAGE_LIFECYCLE_HOST).cast(),
     new_buffer_flags: [16, 8, 2],
     changedticks: [248, 256, 264],
-    swap_file: 10672,
-    modeline: 10576,
-    memfile_fd: 16,
     scratch_option_ids: [27, 29],
     new_buffer_events: [9, 0],
     command_buffer: (&raw const crate::startup::globals_retired::cmdwin_buf).cast(),
     command_window_error: (&raw const crate::startup::globals_retired::e_cmdwin).cast(),
     terminal_bits: [2, 4],
     terminal_callbacks: &raw const TERMINAL_CALLBACKS.0,
-    terminal_open: crate::terminal::retired::c_terminal_open,
     statusline_bits: [4, 128, 8],
     statusline_groups: [16, 35, 15, 13, 14, 12],
-    fold_info: unsafe {
-        mem::transmute::<
-            unsafe extern "C-unwind" fn(*mut c_void, i32) -> crate::fold::FoldInfo,
-            unsafe extern "C" fn(*mut c_void, i32) -> crate::screen::FoldInfo,
-        >(
-            fold_info as unsafe extern "C-unwind" fn(*mut c_void, i32) -> crate::fold::FoldInfo
-        )
-    },
 };
 /// C `MAXPATHL` stack scratch for `nvim_set_current_dir` (asserted by the retirement test).
 const MAX_PATH_SCRATCH: usize = 4096;
@@ -3012,152 +2974,11 @@ native_callback!(reovim_api_vim_term_resize_native,term_resize,(width:u16,height
 native_callback!(reovim_api_vim_term_resume_native,term_resume,(ch:*mut c_void));
 native_callback!(reovim_api_vim_term_close_native,term_close,(ch:*mut c_void));
 
-/// # Safety
-/// `out` must hold `capacity` values; it may be null at zero capacity.
-pub unsafe extern "C" fn reovim_api_vim_layout(out: *mut usize, capacity: usize) -> usize {
-    let values = [
-        mem::size_of::<ContextOptions>(),
-        mem::align_of::<ContextOptions>(),
-        mem::offset_of!(ContextOptions, present),
-        mem::offset_of!(ContextOptions, types),
-        mem::size_of::<NamespaceOptions>(),
-        mem::align_of::<NamespaceOptions>(),
-        mem::offset_of!(NamespaceOptions, present),
-        mem::offset_of!(NamespaceOptions, win),
-        mem::size_of::<RuntimeOptions>(),
-        mem::align_of::<RuntimeOptions>(),
-        mem::offset_of!(RuntimeOptions, is_lua),
-        mem::offset_of!(RuntimeOptions, do_source),
-        mem::size_of::<EchoOptions>(),
-        mem::align_of::<EchoOptions>(),
-        mem::offset_of!(EchoOptions, present),
-        mem::offset_of!(EchoOptions, err),
-        mem::offset_of!(EchoOptions, verbose),
-        mem::offset_of!(EchoOptions, truncate),
-        mem::offset_of!(EchoOptions, kind),
-        mem::offset_of!(EchoOptions, id),
-        mem::offset_of!(EchoOptions, title),
-        mem::offset_of!(EchoOptions, status),
-        mem::offset_of!(EchoOptions, percent),
-        mem::offset_of!(EchoOptions, source),
-        mem::offset_of!(EchoOptions, data),
-        mem::size_of::<RedrawOptions>(),
-        mem::align_of::<RedrawOptions>(),
-        mem::offset_of!(RedrawOptions, present),
-        mem::offset_of!(RedrawOptions, flush),
-        mem::offset_of!(RedrawOptions, cursor),
-        mem::offset_of!(RedrawOptions, valid),
-        mem::offset_of!(RedrawOptions, statuscolumn),
-        mem::offset_of!(RedrawOptions, statusline),
-        mem::offset_of!(RedrawOptions, tabline),
-        mem::offset_of!(RedrawOptions, winbar),
-        mem::offset_of!(RedrawOptions, range),
-        mem::offset_of!(RedrawOptions, win),
-        mem::offset_of!(RedrawOptions, buf),
-        mem::size_of::<CompleteOptions>(),
-        mem::align_of::<CompleteOptions>(),
-        mem::offset_of!(CompleteOptions, present),
-        mem::offset_of!(CompleteOptions, info),
-        mem::size_of::<TerminalOptions>(),
-        mem::align_of::<TerminalOptions>(),
-        mem::offset_of!(TerminalOptions, present),
-        mem::offset_of!(TerminalOptions, on_input),
-        mem::offset_of!(TerminalOptions, force_crlf),
-        mem::size_of::<StatuslineOptions>(),
-        mem::align_of::<StatuslineOptions>(),
-        mem::offset_of!(StatuslineOptions, present),
-        mem::offset_of!(StatuslineOptions, win),
-        mem::offset_of!(StatuslineOptions, max_width),
-        mem::offset_of!(StatuslineOptions, fillchar),
-        mem::offset_of!(StatuslineOptions, highlights),
-        mem::offset_of!(StatuslineOptions, winbar),
-        mem::offset_of!(StatuslineOptions, tabline),
-        mem::offset_of!(StatuslineOptions, statuscol_line),
-        mem::size_of::<Stats>(),
-        mem::align_of::<Stats>(),
-        mem::offset_of!(Stats, fsync),
-        mem::offset_of!(Stats, redraw),
-        mem::offset_of!(Stats, log_skip),
-        mem::size_of::<RuntimeCookie>(),
-        mem::align_of::<RuntimeCookie>(),
-        mem::offset_of!(RuntimeCookie, builder),
-        mem::offset_of!(RuntimeCookie, arena),
-        mem::size_of::<Host>(),
-        mem::align_of::<Host>(),
-        mem::offset_of!(Host, helpers),
-        mem::offset_of!(Host, windows),
-        mem::offset_of!(Host, channels),
-        mem::offset_of!(Host, input),
-        mem::offset_of!(Host, state),
-        mem::offset_of!(Host, lua),
-        mem::offset_of!(Host, autoload),
-        mem::offset_of!(Host, context_types_bit),
-        mem::offset_of!(Host, context_all),
-        mem::offset_of!(Host, stats),
-        mem::offset_of!(Host, arena_alloc_count),
-        mem::offset_of!(Host, query_parse_count),
-        mem::offset_of!(Host, highlights),
-        mem::offset_of!(Host, internal_call_mask),
-        mem::offset_of!(Host, invalid_channel),
-        mem::offset_of!(Host, process_info),
-        mem::offset_of!(Host, windows_platform),
-        mem::offset_of!(Host, process_fallback_log),
-        mem::offset_of!(Host, keys),
-        mem::offset_of!(Host, mapping),
-        mem::offset_of!(Host, buffers),
-        mem::offset_of!(Host, highlight_core),
-        mem::offset_of!(Host, screen),
-        mem::offset_of!(Host, ns_win_bit),
-        mem::offset_of!(Host, hl_update_bit),
-        mem::offset_of!(Host, hl_url_bit),
-        mem::offset_of!(Host, mouse_codes),
-        mem::offset_of!(Host, term_flags),
-        mem::offset_of!(Host, remap),
-        mem::offset_of!(Host, compatibility),
-        mem::offset_of!(Host, input_busy),
-        mem::offset_of!(Host, normal_busy),
-        mem::offset_of!(Host, suspend_resume),
-        mem::offset_of!(Host, normal),
-        mem::offset_of!(Host, key_special),
-        mem::offset_of!(Host, key_allocate),
-        mem::offset_of!(Host, grids),
-        mem::offset_of!(Host, runtime_flags),
-        mem::offset_of!(Host, source),
-        mem::offset_of!(Host, directory),
-        mem::offset_of!(Host, ui),
-        mem::offset_of!(Host, popup),
-        mem::offset_of!(Host, screenshot),
-        mem::offset_of!(Host, marks),
-        mem::offset_of!(Host, paste_cancelled),
-        mem::offset_of!(Host, streamed_paste),
-        mem::offset_of!(Host, registers),
-        mem::offset_of!(Host, messages),
-        mem::offset_of!(Host, no_wait_return),
-        mem::offset_of!(Host, textlock),
-        mem::offset_of!(Host, redraw_bits),
-        mem::offset_of!(Host, command_preview),
-        mem::offset_of!(Host, complete_info_bit),
-        mem::offset_of!(Host, storage),
-        mem::offset_of!(Host, new_buffer_flags),
-        mem::offset_of!(Host, changedticks),
-        mem::offset_of!(Host, swap_file),
-        mem::offset_of!(Host, modeline),
-        mem::offset_of!(Host, memfile_fd),
-        mem::offset_of!(Host, scratch_option_ids),
-        mem::offset_of!(Host, new_buffer_events),
-        mem::offset_of!(Host, command_buffer),
-        mem::offset_of!(Host, command_window_error),
-        mem::offset_of!(Host, terminal_bits),
-        mem::offset_of!(Host, terminal_callbacks),
-        mem::offset_of!(Host, terminal_open),
-        mem::offset_of!(Host, statusline_bits),
-        mem::offset_of!(Host, statusline_groups),
-        mem::offset_of!(Host, fold_info),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
+#[inline(always)]
+unsafe fn do_source_const(path: *const u8, check: bool, is_vimrc: i32, ret_sid: *mut i32) -> i32 {
+    unsafe { do_source(path.cast_mut(), check, is_vimrc, ret_sid) }
+}
+#[inline(always)]
+unsafe fn fold_info_screen(wp: *mut c_void, lnum: i32) -> crate::screen::FoldInfo {
+    unsafe { mem::transmute::<crate::fold::FoldInfo, crate::screen::FoldInfo>(fold_info(wp, lnum)) }
 }

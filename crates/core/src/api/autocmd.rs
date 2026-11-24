@@ -278,7 +278,11 @@ unsafe fn local_pattern(a: *mut Arena, buf: i32, e: *mut Error) -> Object {
         if (*e).kind != -1 {
             return helpers::nil();
         }
-        let id = ptr::read(b.cast::<u8>().add(helper().buffer_handle).cast::<i32>());
+        let id = ptr::read(
+            b.cast::<u8>()
+                .add(crate::api::helpers::BUFFER_HANDLE)
+                .cast::<i32>(),
+        );
         let mut number = [0u8; 11];
         let mut n = id.unsigned_abs();
         let mut begin = number.len();

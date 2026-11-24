@@ -119,8 +119,11 @@ pub unsafe fn ns_get_hl(ns: *mut i32, id: i32, link: bool, nodefault: bool, h: &
             if ret.kind == 6 {
                 fallback = false;
                 let mut dict: dictionary::KeyHighlight = mem::zeroed();
-                if (h.convert_definition)(ptr::addr_of_mut!(dict).cast(), ret.data.dict, &mut error)
-                {
+                if crate::highlight::core::retired::reovim_hl_convert_definition(
+                    ptr::addr_of_mut!(dict).cast(),
+                    ret.data.dict,
+                    &mut error,
+                ) {
                     attrs = dictionary::dict2hlattrs(
                         &mut dict,
                         true,

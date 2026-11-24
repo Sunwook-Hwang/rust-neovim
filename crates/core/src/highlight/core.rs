@@ -75,11 +75,6 @@ pub struct Host {
     pub popup_blend: *const i64,
     pub redraw_popup: *mut bool,
     pub window_offsets: [usize; 13],
-    pub define: unsafe extern "C" fn(i32, HlAttrs, HlAttrs, ApiArray),
-    pub remote_define: unsafe extern "C" fn(*mut c_void, i64, HlAttrs, HlAttrs, ApiArray),
-    pub remote_group: unsafe extern "C" fn(*mut c_void, ApiString, i64),
-    pub invalid_attribute: unsafe extern "C" fn(*mut ApiError, i64),
-    pub convert_definition: unsafe extern "C" fn(*mut c_void, ApiDict, *mut ApiError) -> bool,
     pub too_many_text: *const u8,
 }
 pub fn empty_attrs() -> HlAttrs {
@@ -378,7 +373,12 @@ pub unsafe fn get_attr_entry(mut value: Entry, h: &Host) -> i32 {
                 size: 0,
             };
             let inspect = hl_inspect(index as i32, &mut arena, h);
-            (h.define)(index as i32, value.attr, value.attr, inspect);
+            crate::highlight::core::retired::reovim_hl_define(
+                index as i32,
+                value.attr,
+                value.attr,
+                inspect,
+            );
             let memory = allocation::reovim_arena_finish(&mut arena, h.allocation);
             allocation::reovim_arena_mem_free(memory, h.allocation);
             return index as i32;
@@ -398,14 +398,24 @@ pub unsafe fn ui_send_all_hls(ui: *mut c_void, h: &Host) {
             };
             let inspect = hl_inspect(index as i32, &mut arena, h);
             let attrs = read_entry(h, index as i32).attr;
-            (h.remote_define)(ui, index as i64, attrs, attrs, inspect);
+            crate::highlight::core::retired::hl_remote_define(
+                ui,
+                index as i64,
+                attrs,
+                attrs,
+                inspect,
+            );
             let memory = allocation::reovim_arena_finish(&mut arena, h.allocation);
             allocation::reovim_arena_mem_free(memory, h.allocation);
             index += 1;
         }
         for i in 0..h.count as usize {
             let object = string(*h.names.add(i));
-            (h.remote_group)(ui, object.data.string, *h.attributes.add(i) as i64);
+            crate::highlight::core::retired::reovim_hl_remote_group(
+                ui,
+                object.data.string,
+                *h.attributes.add(i) as i64,
+            );
         }
     }
 }
@@ -458,7 +468,7 @@ pub unsafe fn hl_get_attr_by_id(
             return empty_dict();
         }
         if id < 0 || id >= (*h.entries).hash.keys as i64 {
-            (h.invalid_attribute)(error, id);
+            crate::highlight::core::retired::hl_invalid_attribute(error, id);
             return empty_dict();
         }
         let mut dict = alloc_dict(arena, 24, h);

@@ -106,7 +106,7 @@ unsafe fn number(id: i32, e: *mut Error) -> i64 {
         if b.is_null() {
             0
         } else {
-            i64::from(fields::<i32>(b, helper().buffer_handle))
+            i64::from(fields::<i32>(b, crate::api::helpers::BUFFER_HANDLE))
         }
     }
 }
@@ -154,7 +154,7 @@ unsafe fn highlight(
             end = helper().max_column;
         }
         let namespace = src2ns(&mut ns);
-        if line >= fields::<i32>(buf, helper().buffer_lines) as i64 {
+        if line >= fields::<i32>(buf, crate::api::helpers::BUFFER_LINES) as i64 {
             return ns;
         }
         if name.size == 0 {

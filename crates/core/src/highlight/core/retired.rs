@@ -91,13 +91,18 @@ unsafe extern "C" fn reovim_hl_cterm_definition(
         )
     }
 }
-unsafe extern "C" fn reovim_hl_define(id: i32, rgb: HlAttrs, cterm: HlAttrs, info: ApiArray) {
+pub(super) unsafe extern "C" fn reovim_hl_define(
+    id: i32,
+    rgb: HlAttrs,
+    cterm: HlAttrs,
+    info: ApiArray,
+) {
     unsafe { ui_call_hl_attr_define(i64::from(id), rgb, cterm, info) }
 }
-unsafe extern "C" fn reovim_hl_remote_group(ui: *mut c_void, name: ApiString, id: i64) {
+pub(super) unsafe extern "C" fn reovim_hl_remote_group(ui: *mut c_void, name: ApiString, id: i64) {
     unsafe { ui::remote_ui_hl_group_set(ui.cast(), name, id) }
 }
-unsafe extern "C" fn reovim_hl_convert_definition(
+pub(super) unsafe extern "C" fn reovim_hl_convert_definition(
     dict: *mut c_void,
     values: ApiDict,
     err: *mut ApiError,
@@ -112,10 +117,10 @@ unsafe extern "C" fn hl_dictionary_error(
 ) {
     unsafe { incoming::reovim_api_indirect_reovim_hl_dictionary_error(err, code, key, text) }
 }
-unsafe extern "C" fn hl_invalid_attribute(err: *mut ApiError, id: i64) {
+pub(super) unsafe extern "C" fn hl_invalid_attribute(err: *mut ApiError, id: i64) {
     unsafe { incoming::reovim_api_indirect_reovim_hl_invalid_attribute(err, id) }
 }
-unsafe extern "C" fn hl_remote_define(
+pub(super) unsafe extern "C" fn hl_remote_define(
     ui: *mut c_void,
     id: i64,
     rgb: HlAttrs,
@@ -168,11 +173,6 @@ pub static reovim_highlight_core_host: Host = Host {
     popup_blend: (&raw const globals_retired::p_pb).cast(),
     redraw_popup: (&raw mut globals_retired::must_redraw_pum).cast(),
     window_offsets: WINDOW_OFFSETS,
-    define: reovim_hl_define,
-    remote_define: hl_remote_define,
-    remote_group: reovim_hl_remote_group,
-    invalid_attribute: hl_invalid_attribute,
-    convert_definition: reovim_hl_convert_definition,
     too_many_text: c"E424: Too many different highlighting attributes in use"
         .as_ptr()
         .cast(),

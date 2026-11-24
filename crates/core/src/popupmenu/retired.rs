@@ -5,11 +5,7 @@
 #![allow(non_upper_case_globals)]
 use super::{Host, State as PumState, Want};
 use crate::{
-    compositor::Grid,
-    decoration::{ApiArray, ApiString},
-    input::complete::PopupItem,
-    menu::ownership::Menu,
-    startup::globals_retired,
+    compositor::Grid, input::complete::PopupItem, menu::ownership::Menu, startup::globals_retired,
 };
 use core::{ffi::c_void, mem};
 
@@ -43,12 +39,6 @@ pub static reovim_pum_host: Host = Host {
     mouse_row: (&raw const globals_retired::mouse_row).cast(),
     mouse_col: (&raw const globals_retired::mouse_col).cast(),
     // SAFETY: same symbol as C `ui_call_win_float_pos` (`Window` is `i32`, passed as `i64` here).
-    float_position: unsafe {
-        mem::transmute::<
-            unsafe extern "C" fn(i64, i32, ApiString, i64, f64, f64, bool, i64, i64, i64, i64),
-            unsafe extern "C" fn(i64, i64, ApiString, i64, f64, f64, bool, i64, i64, i64, i64),
-        >(crate::ui::retired::ui_call_win_float_pos)
-    },
     maximum_height: (&raw const globals_retired::p_ph).cast(),
     minimum_width: (&raw const globals_retired::p_pw).cast(),
     maximum_width: (&raw const globals_retired::p_pmw).cast(),
@@ -60,13 +50,10 @@ pub static reovim_pum_host: Host = Host {
     border_names: (&raw const globals_retired::opt_winborder_values).cast(),
     alignment: (&raw const globals_retired::cia_flags).cast(),
     redraw: (&raw mut globals_retired::must_redraw_pum).cast(),
-    popup_hide: crate::ui::retired::ui_call_popupmenu_hide,
     close_grid: crate::ui::retired::ui_call_win_close,
     destroy_grid: crate::ui::retired::ui_call_grid_destroy,
     screen: (&raw const crate::screen::retired::reovim_screen_host).cast(),
     command_window: (&raw const globals_retired::cmdline_win).cast(),
-    popup_show: crate::ui::retired::ui_call_popupmenu_show,
-    popup_select: crate::ui::retired::ui_call_popupmenu_select,
     // kZIndexPopupMenu, kZIndexCmdlinePopupMenu
     popup_zindex: [100, 250],
     // offsetof(buf_T, b_p_ma), offsetof(buf_T, handle)
@@ -77,42 +64,10 @@ pub static reovim_pum_host: Host = Host {
     preview_width_offsets: [10696, 10784, 220],
     // SAFETY (both): the Rust callbacks have the field's C ABI argument and return types;
     // only the unwind flavour differs.
-    buffer_set_lines: unsafe {
-        mem::transmute::<
-            unsafe extern "C-unwind" fn(
-                u64,
-                i32,
-                i64,
-                i64,
-                bool,
-                ApiArray,
-                *mut crate::allocation::Arena,
-                *mut crate::decoration::ApiError,
-            ),
-            unsafe extern "C" fn(
-                u64,
-                i32,
-                i64,
-                i64,
-                bool,
-                ApiArray,
-                *mut crate::ui::Arena,
-                *mut crate::decoration::ApiError,
-            ),
-        >(crate::api::incoming::reovim_api_direct_nvim_buf_set_lines)
-    },
-    free_array: unsafe {
-        mem::transmute::<unsafe extern "C-unwind" fn(ApiArray), unsafe extern "C" fn(ApiArray)>(
-            crate::api::incoming::reovim_api_direct_api_free_array,
-        )
-    },
-    block_autocmds: crate::autocmd::retired::block_autocmds,
-    unblock_autocmds: crate::autocmd::retired::unblock_autocmds,
     no_undo_sync: (&raw mut globals_retired::no_u_sync).cast(),
     visual_select: (&raw const globals_retired::VIsual_select).cast(),
     finish_operator: (&raw const globals_retired::finish_op).cast(),
     mouse_events: (&raw const globals_retired::p_mousemev).cast(),
-    option_event: crate::ui::retired::ui_call_option_set,
     // K_UP, K_MOUSEUP, K_DOWN, K_MOUSEDOWN, K_RIGHTMOUSE, K_LEFTDRAG, K_RIGHTDRAG,
     // K_MOUSEMOVE, K_LEFTMOUSE, K_LEFTMOUSE_NM, K_RIGHTRELEASE
     keys: [
