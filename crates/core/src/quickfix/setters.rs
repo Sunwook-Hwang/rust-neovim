@@ -44,7 +44,7 @@ unsafe fn callback(l: *mut List, di: *mut DictItem) -> i32 {
         if retired::check_secure() {
             return 0;
         }
-        expression::reovim_callback_free(owner().expression, &raw mut (*l).callback);
+        expression::reovim_callback_free(owner().expression(), &raw mut (*l).callback);
         let mut cb = MaybeUninit::<Callback>::uninit();
         if expression::evaluator::reovim_callback_from_typval(
             &raw const retired::reovim_evaluator_host,

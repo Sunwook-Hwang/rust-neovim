@@ -44,7 +44,7 @@ pub(crate) unsafe fn lifecycle_host() -> *const LifecycleHost {
 }
 
 pub(crate) unsafe fn temp_host() -> *const crate::filesystem::tempdir::TempHost {
-    read_host().temp
+    read_host().temp()
 }
 pub(super) use crate::shada::reovim_check_marks_read as check_marks_read;
 pub(super) struct Reader {
@@ -85,7 +85,7 @@ impl Reader {
                 false,
                 buf,
                 self.i.cmd.cast(),
-                self.read_host().dispatch,
+                self.read_host().dispatch(),
             )
         }
     }
@@ -111,7 +111,7 @@ impl Reader {
     unsafe fn read_formats(&self) -> Formats {
         unsafe {
             let f = CStr::from_ptr(
-                (*(*self.read_host().messages).options)
+                (*(*self.read_host().messages()).options)
                     .fileformats
                     .read()
                     .cast(),
@@ -128,7 +128,7 @@ impl Reader {
         unsafe {
             let read = read_host();
             let w = read.windows();
-            let m = &*read.messages;
+            let m = &*read.messages();
             let o = &*m.options;
             let b = *w.current_buf;
             *read.autocmd_did_filetype(b) = false;
@@ -177,7 +177,7 @@ impl Reader {
                     self.event(1, self.short, ptr::null_mut())
                 };
                 if intercepted {
-                    let ok = !reovim_aborting(read.exceptions);
+                    let ok = !reovim_aborting(read.exceptions());
                     if ok && self.i.newfile() {
                         *field::<i32>(*w.current_buf, w.buffer_flags) &=
                             !super::retired::BF_NOTEDITED;
@@ -312,7 +312,7 @@ impl Reader {
                 }
                 self.event(2, self.short, *w.current_buf);
                 reovim_change_save_format(*w.current_buf, &raw const reovim_storage_change_host);
-                return Err(i32::from(!reovim_aborting(read.exceptions)));
+                return Err(i32::from(!reovim_aborting(read.exceptions())));
             }
             if check_ro && file_ro || *field::<bool>(b, w.buffer_help) {
                 *field::<i32>(b, w.buffer_readonly) = 1;
@@ -389,7 +389,7 @@ impl Reader {
                 if *m.scrolled == n {
                     *m.scroll = saved;
                 }
-                if reovim_aborting(read.exceptions) {
+                if reovim_aborting(read.exceptions()) {
                     *w.no_wait_return -= 1;
                     *m.scroll = self.saved_scroll;
                     *field::<i32>(*w.current_buf, w.buffer_readonly) = 1;
@@ -463,7 +463,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_fileio_read(
             i,
             short,
             silent,
-            saved_scroll: *(*read_host().messages).scroll,
+            saved_scroll: *(*read_host().messages()).scroll,
             kind: 0,
             was_empty: false,
         };

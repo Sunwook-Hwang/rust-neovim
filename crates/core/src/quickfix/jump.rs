@@ -311,7 +311,7 @@ unsafe fn jump_new(mut s: *mut Stack, direction: i32, number: i32, force: i32, n
         let old_flags = *retired::swb_flags_ptr();
         let key = *retired::key_typed_ptr();
         if s.is_null() {
-            s = *owner.global;
+            s = *owner.global();
             assert!(!s.is_null());
         }
         if super::reovim_qf_stack_empty(s) || super::reovim_qf_list_empty(current(s)) {

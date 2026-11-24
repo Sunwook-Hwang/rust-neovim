@@ -97,7 +97,7 @@ unsafe fn initialize(m: *mut MultiMatch, s: *mut u8) {
             }
         }
         (*m).prog =
-            regex::reovim_vim_regcomp(pattern, FLAGS[5], retired::reovim_regex_boundary_host.regex);
+            regex::reovim_vim_regcomp(pattern, FLAGS[5], &raw const regex::reovim_regex_host);
         (*m).ic = *retired::p_ic_ptr();
         (*m).maxcol = 0;
     }
@@ -172,7 +172,7 @@ unsafe fn matches(
                     col,
                     ptr::null_mut(),
                     ptr::null_mut(),
-                    retired::reovim_regex_boundary_host.regex,
+                    &raw const regex::reovim_regex_host,
                 ) > 0
                 {
                     let text =

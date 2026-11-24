@@ -27,7 +27,6 @@ use crate::{
     autocmd::apply_autocmds,
     decoration::{ApiDict, ApiError, ApiString},
     decoration_provider::{REOVIM_DECOR_PROVIDER_HOST, reovim_message_core_host},
-    foundations::memory_retired::reovim_allocation_host,
     garray::{ArrayHost, GArray},
     highlight::{HlAttrs, core::Host as HighlightCoreHost},
     maps::{Map, MapHash, Set},
@@ -4168,10 +4167,6 @@ impl GroupHost {
 #[unsafe(no_mangle)]
 pub static reovim_highlight_group_boundary_host: BoundaryHost = BoundaryHost {
     groups: &raw const reovim_highlight_group_host,
-    allocation: &raw const reovim_allocation_host,
-    names: &raw mut highlight_unames,
-    arena: &raw mut highlight_arena,
-    initial_commandline: highlight_init_cmdline.as_ptr().cast(),
 };
 
 // All 31 non-static C entry points of `highlight_group.c`.

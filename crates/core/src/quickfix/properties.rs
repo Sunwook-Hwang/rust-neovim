@@ -32,7 +32,7 @@ unsafe fn stack(w: *const c_void) -> *mut Stack {
     unsafe {
         let owner = &retired::reovim_quickfix_host;
         if w.is_null() {
-            *owner.global
+            *owner.global()
         } else {
             *w.cast::<u8>()
                 .add(if ll_window(w) {
@@ -466,7 +466,7 @@ unsafe fn callback(l: *mut List, out: *mut Dict) -> i32 {
 unsafe fn properties(w: *mut c_void, what: *mut Dict, out: *mut Dict) -> i32 {
     unsafe {
         let owner = &retired::reovim_quickfix_host;
-        let mut s = *owner.global;
+        let mut s = *owner.global();
         assert!(!s.is_null());
         let di = find(what, b"lines\0");
         if !di.is_null() {

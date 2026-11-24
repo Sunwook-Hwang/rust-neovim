@@ -54,7 +54,7 @@ unsafe fn file(list: *mut List, name: *mut u8, m: *mut Match) {
                 help.io,
                 0,
                 false,
-                retired::reovim_regex_boundary_host.regex,
+                &raw const crate::regex::reovim_regex_host,
             ) {
                 let mut n = string_len(help.io);
                 // Native compares plain char; retain the platform's signedness for high bytes.
@@ -149,7 +149,7 @@ unsafe fn execute(e: *mut Exarg) {
     unsafe {
         let w = retired::window_host();
         let owner = &retired::reovim_quickfix_host;
-        let mut s = *owner.global;
+        let mut s = *owner.global();
         assert!(!s.is_null());
         let name: *mut u8 = if (*e).cmdidx == IDS[0] {
             c"helpgrep".as_ptr().cast_mut().cast()
@@ -184,7 +184,7 @@ unsafe fn execute(e: *mut Exarg) {
         m.prog = regex::reovim_vim_regcomp(
             (*e).arg,
             FLAGS[1],
-            retired::reovim_regex_boundary_host.regex,
+            &raw const crate::regex::reovim_regex_host,
         );
         let updated = !m.prog.is_null();
         if updated {

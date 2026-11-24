@@ -7,21 +7,61 @@ use super::{
     view::{ViewHost, address, buffer, read, reovim_put_view},
 };
 use core::ffi::c_void;
-#[repr(C)]
-pub struct OpensHost {
-    pub views: *const ViewHost,
-    pub globals: *const GlobalsHost,
-    pub first_buffer: *const *const c_void,
-    pub first_tab: *const *const c_void,
-    pub current_tab: *const *const c_void,
-    pub first_window: *const *mut c_void,
-    pub global_directory: *const *const u8,
-    pub show_tabline: *const i64,
-    pub window_height: *const i64,
-    pub window_width: *const i64,
-    pub short_messages: *const *const u8,
-    pub offsets: *const usize,
-    pub tab_index: unsafe extern "C" fn(*const c_void) -> i32,
+#[repr(transparent)]
+pub struct OpensHost(pub(crate) u8);
+impl OpensHost {
+    #[inline(always)]
+    pub(crate) fn views(&self) -> *const ViewHost {
+        &raw const super::retired::reovim_session_view_host
+    }
+    #[inline(always)]
+    pub(crate) fn globals(&self) -> *const GlobalsHost {
+        &raw const super::retired::reovim_session_globals_host
+    }
+    #[inline(always)]
+    pub(crate) fn first_buffer(&self) -> *const *const c_void {
+        ((&raw const crate::startup::globals_retired::firstbuf).cast::<*const c_void>()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn first_tab(&self) -> *const *const c_void {
+        ((&raw const crate::startup::globals_retired::first_tabpage).cast::<*const c_void>()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn current_tab(&self) -> *const *const c_void {
+        ((&raw const crate::startup::globals_retired::curtab).cast::<*const c_void>()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn first_window(&self) -> *const *mut c_void {
+        (&raw const crate::startup::globals_retired::firstwin).cast::<*mut c_void>()
+    }
+    #[inline(always)]
+    pub(crate) fn global_directory(&self) -> *const *const u8 {
+        ((&raw const crate::startup::globals_retired::globaldir).cast::<*const u8>()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn show_tabline(&self) -> *const i64 {
+        (&raw const crate::startup::globals_retired::p_stal).cast::<i64>()
+    }
+    #[inline(always)]
+    pub(crate) fn window_height(&self) -> *const i64 {
+        (&raw const crate::startup::globals_retired::p_wh).cast::<i64>()
+    }
+    #[inline(always)]
+    pub(crate) fn window_width(&self) -> *const i64 {
+        (&raw const crate::startup::globals_retired::p_wiw).cast::<i64>()
+    }
+    #[inline(always)]
+    pub(crate) fn short_messages(&self) -> *const *const u8 {
+        ((&raw const crate::startup::globals_retired::p_shm).cast::<*const u8>()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn offsets(&self) -> *const usize {
+        (&raw const super::retired::reovim_opens_offsets).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn tab_index(&self) -> unsafe extern "C" fn(*const c_void) -> i32 {
+        super::retired::reovim_session_tab_index
+    }
 }
 unsafe extern "C" {
     fn fprintf(file: *mut c_void, format: *const u8, ...) -> i32;
@@ -31,7 +71,7 @@ unsafe fn load<T: Copy>(object: *const c_void, index: usize, h: &OpensHost) -> T
     unsafe {
         object
             .cast::<u8>()
-            .add(*h.offsets.add(index))
+            .add(*h.offsets().add(index))
             .cast::<T>()
             .read()
     }
@@ -40,7 +80,7 @@ unsafe fn load<T: Copy>(object: *const c_void, index: usize, h: &OpensHost) -> T
 // so the same Native buffer/name/type fields need not be traversed twice.
 unsafe fn edit_candidate(window: *const c_void, h: &OpensHost) -> bool {
     unsafe {
-        let v = &*h.views;
+        let v = &*h.views();
         if field::<bool>(window, 7) {
             return false;
         }
@@ -74,9 +114,9 @@ pub unsafe extern "C-unwind" fn reovim_makeopens(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        let v = &*h.views;
+        let v = &*h.views();
         let ssop_ptr = super::retired::ssop_flags_ptr();
-        let paths = &*v.paths;
+        let paths = &*v.paths();
         let only_windows = super::retired::ssop_flags() & 1 == 0;
         let mut restore_size = true;
         let mut edited = core::ptr::null_mut();
@@ -92,7 +132,7 @@ pub unsafe extern "C-unwind" fn reovim_makeopens(
         line!(c"let v:this_session=expand(\"<sfile>:p\")");
         line!(c"doautoall SessionLoadPre");
         if super::retired::ssop_flags() & 256 != 0
-            && reovim_store_session_globals(file, h.globals) == 0
+            && reovim_store_session_globals(file, h.globals()) == 0
         {
             return 0;
         }
@@ -103,15 +143,15 @@ pub unsafe extern "C-unwind" fn reovim_makeopens(
         if super::retired::ssop_flags() & 2048 != 0 {
             line!(c"exe \"cd \" . escape(expand(\"<sfile>:p:h\"), ' ')");
         } else if super::retired::ssop_flags() & 4096 != 0 {
-            let name = (paths.home)(if (*h.global_directory).is_null() {
+            let name = (paths.home())(if (*h.global_directory()).is_null() {
                 directory
             } else {
-                *h.global_directory
+                *h.global_directory()
             });
-            let escaped = reovim_ses_escape_fname(name, ssop_ptr, v.paths);
+            let escaped = reovim_ses_escape_fname(name, ssop_ptr, v.paths());
             let failed = fprintf(file, c"cd %s\n".as_ptr().cast(), escaped) < 0;
-            ((*paths.allocation).free)(escaped.cast());
-            ((*paths.allocation).free)(name.cast());
+            ((*paths.allocation()).free)(escaped.cast());
+            ((*paths.allocation()).free)(name.cast());
             if failed {
                 return 0;
             }
@@ -121,7 +161,7 @@ pub unsafe extern "C-unwind" fn reovim_makeopens(
             line!(c"let s:shortmess_save = &shortmess");
         }
         line!(c"set shortmess+=aoO");
-        let mut buf = *h.first_buffer;
+        let mut buf = *h.first_buffer();
         while !buf.is_null() {
             if !(only_windows && load::<i32>(buf, 1, h) == 0)
                 && !(field::<bool>(buf, 16) && super::retired::ssop_flags() & 64 == 0)
@@ -136,7 +176,7 @@ pub unsafe extern "C-unwind" fn reovim_makeopens(
                     i64::from(load::<i32>(*load::<*const *const c_void>(buf, 3, h), 4, h))
                 };
                 if fprintf(file, c"badd +%lld ".as_ptr().cast(), line) < 0
-                    || reovim_ses_fname(file, buf, ssop_ptr, true, v.paths) == 0
+                    || reovim_ses_fname(file, buf, ssop_ptr, true, v.paths()) == 0
                 {
                     return 0;
                 }
@@ -146,10 +186,10 @@ pub unsafe extern "C-unwind" fn reovim_makeopens(
         if reovim_ses_arglist(
             file,
             c"argglobal".as_ptr().cast(),
-            address(v.global_arguments, 1, v).cast(),
+            address(v.global_arguments(), 1, v).cast(),
             super::retired::ssop_flags() & 4096 == 0,
             ssop_ptr,
-            v.paths,
+            v.paths(),
         ) == 0
         {
             return 0;
@@ -165,43 +205,43 @@ pub unsafe extern "C-unwind" fn reovim_makeopens(
             return 0;
         }
         let mut restore_tabline = false;
-        if *h.show_tabline == 1 && !load::<*const c_void>(*h.first_tab, 5, h).is_null() {
+        if *h.show_tabline() == 1 && !load::<*const c_void>(*h.first_tab(), 5, h).is_null() {
             line!(c"set stal=2");
             restore_tabline = true;
         }
         if super::retired::ssop_flags() & 32768 != 0 {
-            let mut tab = *h.first_tab;
+            let mut tab = *h.first_tab();
             while !tab.is_null() {
                 if !load::<*const c_void>(tab, 5, h).is_null() {
                     line!(c"tabnew +setlocal\\ bufhidden=wipe");
                 }
                 tab = load(tab, 5, h);
             }
-            if !load::<*const c_void>(*h.first_tab, 5, h).is_null() {
+            if !load::<*const c_void>(*h.first_tab(), 5, h).is_null() {
                 line!(c"tabrewind");
             }
         }
         let mut restore_dimensions = false;
-        let mut tab = *h.first_tab;
+        let mut tab = *h.first_tab();
         while !tab.is_null() {
             let mut need_next = false;
             let mut current_number = 1;
             let first;
             let top;
             if super::retired::ssop_flags() & 32768 != 0 {
-                if tab == *h.current_tab {
-                    first = *h.first_window;
+                if tab == *h.current_tab() {
+                    first = *h.first_window();
                     top = super::retired::topframe();
                 } else {
                     first = load(tab, 6, h);
                     top = load(tab, 7, h);
                 }
-                if tab != *h.first_tab {
+                if tab != *h.first_tab() {
                     need_next = true;
                 }
             } else {
-                tab = *h.current_tab;
-                first = *h.first_window;
+                tab = *h.current_tab();
+                first = *h.first_window();
                 top = super::retired::topframe();
             }
             let mut window = first;
@@ -212,7 +252,7 @@ pub unsafe extern "C-unwind" fn reovim_makeopens(
                     }
                     need_next = false;
                     if fputs(c"edit ".as_ptr().cast(), file) < 0
-                        || reovim_ses_fname(file, buffer(window, v), ssop_ptr, true, v.paths) == 0
+                        || reovim_ses_fname(file, buffer(window, v), ssop_ptr, true, v.paths()) == 0
                     {
                         return 0;
                     }
@@ -244,7 +284,7 @@ pub unsafe extern "C-unwind" fn reovim_makeopens(
                 } else if !field::<bool>(window, 7) {
                     restore_size = false;
                 }
-                if *v.current_window == window {
+                if *v.current_window() == window {
                     current_number = number;
                 }
                 window = field(window, 2);
@@ -271,12 +311,12 @@ pub unsafe extern "C-unwind" fn reovim_makeopens(
             }
             if super::retired::ssop_flags() & 4096 != 0 && !read::<*const u8>(tab, 2, v).is_null() {
                 if fputs(c"tcd ".as_ptr().cast(), file) < 0
-                    || reovim_ses_put_fname(file, read(tab, 2, v), ssop_ptr, v.paths) == 0
+                    || reovim_ses_put_fname(file, read(tab, 2, v), ssop_ptr, v.paths()) == 0
                     || reovim_put_eol(file) == 0
                 {
                     return 0;
                 }
-                *v.did_lcd = 1;
+                *v.did_lcd() = 1;
             }
             window = first;
             while !window.is_null() {
@@ -288,7 +328,7 @@ pub unsafe extern "C-unwind" fn reovim_makeopens(
                         window != edited,
                         ssop_ptr,
                         current_argument,
-                        h.views,
+                        h.views(),
                     ) == 0
                     {
                         return 0;
@@ -318,7 +358,7 @@ pub unsafe extern "C-unwind" fn reovim_makeopens(
             && fprintf(
                 file,
                 c"tabnext %d\n".as_ptr().cast(),
-                (h.tab_index)(*h.current_tab),
+                (h.tab_index())(*h.current_tab()),
             ) < 0
         {
             return 0;
@@ -330,8 +370,8 @@ pub unsafe extern "C-unwind" fn reovim_makeopens(
         if fprintf(
             file,
             c"set winheight=%lld winwidth=%lld\n".as_ptr().cast(),
-            *h.window_height,
-            *h.window_width,
+            *h.window_height(),
+            *h.window_width(),
         ) < 0
         {
             return 0;
@@ -340,7 +380,7 @@ pub unsafe extern "C-unwind" fn reovim_makeopens(
             if fprintf(
                 file,
                 c"set shortmess=%s\n".as_ptr().cast(),
-                *h.short_messages,
+                *h.short_messages(),
             ) < 0
             {
                 return 0;
@@ -356,21 +396,3 @@ pub unsafe extern "C-unwind" fn reovim_makeopens(
         1
     }
 }
-crate::foundations::layout!(
-    reovim_session_opens_host_layout,
-    OpensHost {
-        views,
-        globals,
-        first_buffer,
-        first_tab,
-        current_tab,
-        first_window,
-        global_directory,
-        show_tabline,
-        window_height,
-        window_width,
-        short_messages,
-        offsets,
-        tab_index
-    }
-);

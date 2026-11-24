@@ -5,8 +5,8 @@ use super::{
     models::{FromTo, SalItem, Slang},
     retired::{
         did_set_spelltab, first_lang, hash_host, p_arshape_ptr, p_tbidi_ptr, p_verbose_ptr,
-        reovim_allocation_host, reovim_regex_boundary_host, reovim_spell_file_reading,
-        reovim_value_host, spelltab, utf8proc_grapheme_break_stateful,
+        reovim_allocation_host, reovim_spell_file_reading, reovim_value_host, spelltab,
+        utf8proc_grapheme_break_stateful,
     },
 };
 use crate::{
@@ -252,7 +252,7 @@ unsafe fn prefcond(fd: *mut c_void, p: *mut Slang) -> i32 {
                 }
                 b[z as usize + 1] = 0;
                 *(*p).sl_prefprog.add(i as usize) =
-                    regex::reovim_vim_regcomp(b.as_ptr(), 3, reovim_regex_boundary_host.regex);
+                    regex::reovim_vim_regcomp(b.as_ptr(), 3, &raw const regex::reovim_regex_host);
             }
         }
         0
@@ -682,7 +682,7 @@ unsafe fn compound(fd: *mut c_void, p: *mut Slang, len: i32) -> i32 {
         if !cr.is_null() {
             *cr = 0;
         }
-        (*p).sl_compprog = regex::reovim_vim_regcomp(pat, 7, reovim_regex_boundary_host.regex);
+        (*p).sl_compprog = regex::reovim_vim_regcomp(pat, 7, &raw const regex::reovim_regex_host);
         free(pat);
         if (*p).sl_compprog.is_null() { FORM } else { 0 }
     }

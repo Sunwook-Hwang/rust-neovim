@@ -7,20 +7,20 @@
 //! the same object or function (checked by `tests/render_retired_lua_profile_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::*;
-use crate::api::incoming::{
+pub(super) use crate::api::incoming::{
     reovim_api_direct_api_clear_error, reovim_api_direct_dict_check_writable,
     reovim_api_indirect_reovim_lua_find_scope, reovim_api_indirect_reovim_std_try_enter,
     reovim_api_indirect_reovim_std_try_leave,
 };
 use crate::maps::{Map, pmap_get_int};
-use core::ffi::VaList;
+pub(super) use core::ffi::VaList;
 
 // C functions and globals the table and the callbacks name.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    fn get_globvar_dict() -> *mut Dict;
-    fn get_vimvar_dict() -> *mut Dict;
-    fn before_set_vvar(
+    pub(super) fn get_globvar_dict() -> *mut Dict;
+    pub(super) fn get_vimvar_dict() -> *mut Dict;
+    pub(super) fn before_set_vvar(
         name: *const u8,
         item: *mut DictItem,
         value: *mut Value,
@@ -28,72 +28,80 @@ unsafe extern "C-unwind" {
         watched: bool,
         type_error: *mut bool,
     ) -> bool;
-    fn script_autoload(name: *const u8, length: usize, reload: bool) -> bool;
-    fn aborting() -> bool;
-    fn strcasecmp(left: *const u8, right: *const u8) -> i32;
-    fn vim_regexec(regmatch: *mut Match, line: *mut u8, column: i32) -> bool;
-    fn vim_regfree(program: *mut c_void);
-    fn vim_regcomp(pattern: *const u8, flags: i32) -> *mut c_void;
-    fn ml_get_buf(buffer: *mut c_void, line: i32) -> *mut u8;
-    fn ml_get_buf_len(buffer: *mut c_void, line: i32) -> i32;
-    fn foldUpdate(window: *mut c_void, top: i32, bottom: i32);
-    fn apply_cmdmod(modifiers: *mut c_void);
-    fn undo_cmdmod(modifiers: *mut c_void);
-    fn win_execute_before(saved: *mut c_void, window: *mut c_void, tab: *mut c_void) -> bool;
-    fn win_execute_after(saved: *mut c_void);
-    fn aucmd_prepbuf(saved: *mut c_void, buffer: *mut c_void);
-    fn aucmd_restbuf(saved: *mut c_void);
-    fn luaopen_spell(state: *mut State) -> i32;
-    fn luaopen_base64(state: *mut State) -> i32;
-    fn luaopen_mpack(state: *mut State) -> i32;
-    fn luaopen_lpeg(state: *mut State) -> i32;
-    fn nlua_xdl_diff(state: *mut State) -> i32;
-    fn lua_cjson_new(state: *mut State) -> i32;
-    fn lua_pushvfstring(state: *mut State, format: *const u8, args: VaList<'_>) -> *const u8;
-    fn nlua_push_errstr(state: *mut State, format: *const u8, ...);
-    static reovim_window_host: crate::value::window::WindowHost;
-    static reovim_expression_host: crate::value::expression::ExpressionHost;
-    static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
-    static mut curbuf: *mut c_void;
+    pub(super) fn script_autoload(name: *const u8, length: usize, reload: bool) -> bool;
+    pub(super) fn aborting() -> bool;
+    pub(super) fn strcasecmp(left: *const u8, right: *const u8) -> i32;
+    pub(super) fn vim_regexec(regmatch: *mut Match, line: *mut u8, column: i32) -> bool;
+    pub(super) fn vim_regfree(program: *mut c_void);
+    pub(super) fn vim_regcomp(pattern: *const u8, flags: i32) -> *mut c_void;
+    pub(super) fn ml_get_buf(buffer: *mut c_void, line: i32) -> *mut u8;
+    pub(super) fn ml_get_buf_len(buffer: *mut c_void, line: i32) -> i32;
+    pub(super) fn foldUpdate(window: *mut c_void, top: i32, bottom: i32);
+    pub(super) fn apply_cmdmod(modifiers: *mut c_void);
+    pub(super) fn undo_cmdmod(modifiers: *mut c_void);
+    pub(super) fn win_execute_before(
+        saved: *mut c_void,
+        window: *mut c_void,
+        tab: *mut c_void,
+    ) -> bool;
+    pub(super) fn win_execute_after(saved: *mut c_void);
+    pub(super) fn aucmd_prepbuf(saved: *mut c_void, buffer: *mut c_void);
+    pub(super) fn aucmd_restbuf(saved: *mut c_void);
+    pub(super) fn luaopen_spell(state: *mut State) -> i32;
+    pub(super) fn luaopen_base64(state: *mut State) -> i32;
+    pub(super) fn luaopen_mpack(state: *mut State) -> i32;
+    pub(super) fn luaopen_lpeg(state: *mut State) -> i32;
+    pub(super) fn nlua_xdl_diff(state: *mut State) -> i32;
+    pub(super) fn lua_cjson_new(state: *mut State) -> i32;
+    pub(super) fn lua_pushvfstring(
+        state: *mut State,
+        format: *const u8,
+        args: VaList<'_>,
+    ) -> *const u8;
+    pub(super) fn nlua_push_errstr(state: *mut State, format: *const u8, ...);
+    pub(super) static reovim_window_host: crate::value::window::WindowHost;
+    pub(super) static reovim_expression_host: crate::value::expression::ExpressionHost;
+    pub(super) static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
+    pub(super) static mut curbuf: *mut c_void;
     /// `cmdmod_T cmdmod` (globals.h).
-    static mut cmdmod: u8;
-    static mut g_min_log_level: i32;
-    static mut buffer_handles: Map;
-    static mut window_handles: Map;
+    pub(super) static mut cmdmod: u8;
+    pub(super) static mut g_min_log_level: i32;
+    pub(super) static mut buffer_handles: Map;
+    pub(super) static mut window_handles: Map;
 }
 
 /// `CMOD_SANDBOX`, `CMOD_SILENT`, `CMOD_ERRSILENT`, `CMOD_UNSILENT`, `CMOD_NOAUTOCMD`,
 /// `CMOD_HIDE`, `CMOD_KEEPALT`, `CMOD_KEEPMARKS`, `CMOD_KEEPJUMPS`, `CMOD_LOCKMARKS`,
 /// `CMOD_KEEPPATTERNS` (ex_cmds_defs.h).
-const MODIFIER_FLAGS: [i32; 11] = [
+pub(super) const MODIFIER_FLAGS: [i32; 11] = [
     0x0001, 0x0002, 0x0004, 0x0008, 0x0010, 0x0020, 0x0100, 0x0200, 0x0400, 0x0800, 0x1000,
 ];
 /// `RE_AUTO | RE_MAGIC | RE_STRICT | RE_NOBREAK` (regexp.h).
-const REGCOMP_FLAGS: i32 = 8 | 1 | 4 | 16;
+pub(super) const REGCOMP_FLAGS: i32 = 8 | 1 | 4 | 16;
 /// `TryState` storage for `TRY_WRAP` (`sizeof(TryState)` is 40, alignment 8).
 #[repr(C, align(16))]
 struct TryStorage([u8; 512]);
 
-const HOST: *const StdlibHost = &raw const reovim_lua_stdlib_host;
+pub(super) const HOST: *const StdlibHost = &raw const reovim_lua_stdlib_host;
 
 // `static` C callbacks of the retired file, ported one to one. The callbacks that only
 // forwarded to one function of the same signature (`STRICMP`, which is `strcasecmp` here,
 // `apply_cmdmod`, `undo_cmdmod`, `win_execute_before`/`after`, `aucmd_prepbuf`/`restbuf`)
 // are replaced by that function in the table.
-unsafe extern "C-unwind" fn reovim_lua_std_buffer(handle: i32) -> *mut c_void {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_std_buffer(handle: i32) -> *mut c_void {
     unsafe { pmap_get_int(&raw mut buffer_handles, handle) }
 }
-unsafe extern "C-unwind" fn reovim_lua_std_window(handle: i32) -> *mut c_void {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_std_window(handle: i32) -> *mut c_void {
     unsafe { pmap_get_int(&raw mut window_handles, handle) }
 }
-unsafe extern "C-unwind" fn reovim_lua_std_push_error(
+pub(super) unsafe extern "C-unwind" fn reovim_lua_std_push_error(
     state: *mut State,
     format: *const u8,
     text: *const u8,
 ) {
     unsafe { nlua_push_errstr(state, format, text) }
 }
-unsafe extern "C-unwind" fn reovim_lua_std_regcomp(
+pub(super) unsafe extern "C-unwind" fn reovim_lua_std_regcomp(
     text: *const u8,
     error: *mut ApiError,
 ) -> *mut c_void {
@@ -105,7 +113,7 @@ unsafe extern "C-unwind" fn reovim_lua_std_regcomp(
         result
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_std_push_vformat(
+pub(super) unsafe extern "C-unwind" fn reovim_lua_std_push_vformat(
     state: *mut State,
     format: *const u8,
     args: *mut c_void,
@@ -118,7 +126,7 @@ unsafe extern "C-unwind" fn reovim_lua_std_push_vformat(
 // `static` Lua C functions of the retired file; each forwards to its Rust owner.
 macro_rules! lua_function {
     ($port:ident, $target:ident) => {
-        unsafe extern "C-unwind" fn $port(state: *mut State) -> i32 {
+        pub(super) unsafe extern "C-unwind" fn $port(state: *mut State) -> i32 {
             unsafe { $target(state, HOST) }
         }
     };
@@ -215,69 +223,7 @@ pub static reovim_lua_stdlib_regex_meta: [Reg; 5] = [
 unsafe impl Sync for StdlibHost {}
 
 #[unsafe(no_mangle)]
-pub static reovim_lua_stdlib_host: StdlibHost = StdlibHost {
-    window_owner: &raw const reovim_window_host,
-    converter: &raw const super::super::converter_retired::reovim_lua_converter_host,
-    expression: &raw const reovim_expression_host,
-    global_dict: get_globvar_dict,
-    vim_dict: get_vimvar_dict,
-    find_scope: reovim_api_indirect_reovim_lua_find_scope,
-    push_error: reovim_lua_std_push_error,
-    clear_error: reovim_api_direct_api_clear_error,
-    writable: reovim_api_direct_dict_check_writable,
-    before_vvar: before_set_vvar,
-    autoload: script_autoload,
-    aborting,
-    string_compare: strcasecmp,
-    regexec: vim_regexec,
-    regfree: vim_regfree,
-    regcomp: reovim_lua_std_regcomp,
-    buffer: reovim_lua_std_buffer,
-    current_buffer: &raw mut curbuf,
-    line: ml_get_buf,
-    line_length: ml_get_buf_len,
-    window: reovim_lua_std_window,
-    fold: foldUpdate,
-    mbyte: &raw const reovim_mbyte_host,
-    command_modifiers: (&raw mut cmdmod).cast(),
-    minimum_log_level: &raw mut g_min_log_level,
-    modifier_flags: MODIFIER_FLAGS,
-    apply_modifiers: apply_cmdmod,
-    undo_modifiers: undo_cmdmod,
-    try_enter: reovim_api_indirect_reovim_std_try_enter,
-    try_leave: reovim_api_indirect_reovim_std_try_leave,
-    window_before: win_execute_before,
-    window_after: win_execute_after,
-    buffer_before: aucmd_prepbuf,
-    buffer_after: aucmd_restbuf,
-    internal_functions: [
-        entry_nlua_getvar,
-        entry_nlua_setvar,
-        nlua_foldupdate,
-        nlua_with,
-    ],
-    public_functions: [
-        nlua_stricmp,
-        entry_nlua_str_utfindex,
-        entry_nlua_str_byteindex,
-        nlua_str_utf_pos,
-        nlua_str_utf_start,
-        nlua_str_utf_end,
-        entry_nlua_regex,
-        nlua_iconv,
-    ],
-    regex_meta: (&raw const reovim_lua_stdlib_regex_meta).cast(),
-    open_spell: luaopen_spell,
-    open_base64: luaopen_base64,
-    open_mpack: luaopen_mpack,
-    open_lpeg: luaopen_lpeg,
-    diff: nlua_xdl_diff,
-    new_json: lua_cjson_new,
-    // NVIM_VENDOR_BIT is not defined (LuaJIT ships `bit`).
-    open_bit: None,
-    vendor_bit: false,
-    push_vformat: reovim_lua_std_push_vformat,
-};
+pub static reovim_lua_stdlib_host: StdlibHost = StdlibHost(0);
 
 #[repr(transparent)]
 pub struct Address(*const ());

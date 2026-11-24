@@ -1,19 +1,16 @@
 //! Translate filename wildcards and match the full, short or tail name.
 use crate::{
-    allocation::{AllocationHost, reovim_xfree, reovim_xmalloc, reovim_xstrdup},
-    options::{OptionHost, reovim_copy_option_part},
-    paths::NativePathHost,
+    allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup},
+    foundations::memory_retired::reovim_allocation_host,
+    options::reovim_copy_option_part,
+    paths::retired::reovim_native_path_host,
     regex::{Match, Prog, reovim_vim_regcomp, reovim_vim_regexec_string},
     text::{length, reovim_text_chartab},
 };
 use core::{ptr, slice};
 
-#[repr(C)]
-pub(crate) struct PatternHost {
-    pub(super) paths: *const NativePathHost,
-    pub(super) options: *const OptionHost,
-    pub(super) allocation: *const AllocationHost,
-}
+#[repr(transparent)]
+pub(crate) struct PatternHost(pub(super) u8);
 
 impl PatternHost {
     pub(crate) unsafe extern "C-unwind" fn translate(
@@ -27,14 +24,15 @@ impl PatternHost {
             if !dirs.is_null() {
                 *dirs = 0;
             }
-            let paths = &*self.paths;
+            let paths = &reovim_native_path_host;
+            let alloc = &raw const reovim_allocation_host;
             let end = if limit.is_null() {
                 p.add(length(p))
             } else {
                 limit
             };
             if p == end {
-                return reovim_xstrdup(c"^$".as_ptr().cast(), self.allocation);
+                return reovim_xstrdup(c"^$".as_ptr().cast(), alloc);
             }
             let windows = paths.backslash_filenames();
             let bytes = slice::from_raw_parts(p, end.offset_from(p) as usize);
@@ -47,7 +45,7 @@ impl PatternHost {
                     _ => 1,
                 })
                 .sum::<usize>();
-            let out = reovim_xmalloc(cap, self.allocation).cast::<u8>();
+            let out = reovim_xmalloc(cap, alloc).cast::<u8>();
             let mut dst = out;
             let mut append = |s: &[u8]| {
                 ptr::copy_nonoverlapping(s.as_ptr(), dst, s.len());
@@ -82,7 +80,7 @@ impl PatternHost {
                     b'\\' => {
                         let next = *p.add(1);
                         if next != 0 {
-                            let w = &*(*self.options).windows;
+                            let w = &*super::retired::reovim_option_host.windows;
                             let is_dir = windows
                                 && no_backslash == 0
                                 && next != b'+'
@@ -152,7 +150,7 @@ impl PatternHost {
             append(&[0]);
             if nested != 0 {
                 super::retired::pattern_brace_error(nested < 0);
-                reovim_xfree(out.cast(), self.allocation);
+                reovim_xfree(out.cast(), alloc);
                 return ptr::null_mut();
             }
             out
@@ -168,7 +166,7 @@ impl PatternHost {
         dirs: i32,
     ) -> bool {
         unsafe {
-            let options = &*self.options;
+            let options = &super::retired::reovim_option_host;
             let regex = options.regex;
             let mut m: Match = core::mem::zeroed();
             m.ic = *options.file_ignore_case != 0;
@@ -202,14 +200,14 @@ impl PatternHost {
         cap: usize,
     ) -> bool {
         unsafe {
-            let tail = (*self.paths).tail(short);
+            let tail = reovim_native_path_host.tail(short);
             while *list != 0 {
                 reovim_copy_option_part(
                     &mut list,
                     scratch,
                     cap,
                     c",".as_ptr().cast_mut().cast(),
-                    self.options,
+                    &raw const super::retired::reovim_option_host,
                 );
                 let mut dirs = 0;
                 let pat = self.translate(scratch, ptr::null(), &mut dirs, 0);
@@ -217,7 +215,7 @@ impl PatternHost {
                     break;
                 }
                 let ok = self.matches(pat, ptr::null_mut(), full, short, tail, i32::from(dirs));
-                reovim_xfree(pat.cast(), self.allocation);
+                reovim_xfree(pat.cast(), &raw const reovim_allocation_host);
                 if ok {
                     return true;
                 }

@@ -1,10 +1,8 @@
 //! Session window selection, frame traversal and output on Native FILE storage.
 use core::ffi::c_void;
-
 pub(crate) const SESSION_OFFSETS: [usize; 18] = [
     148, 596, 112, 420, 448, 432, 444, 10417, 8, 0, 48, 32, 56, 12, 176, 12480, 11170, 10152,
 ];
-
 unsafe extern "C" {
     fn fprintf(file: *mut c_void, format: *const u8, ...) -> i32;
     fn putc(character: i32, file: *mut c_void) -> i32;
@@ -209,7 +207,6 @@ pub unsafe extern "C" fn reovim_ses_win_rec(file: *mut c_void, frame: *const c_v
         1
     }
 }
-
 pub mod path;
 
 pub mod globals;

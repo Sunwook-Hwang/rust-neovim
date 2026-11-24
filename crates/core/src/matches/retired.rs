@@ -15,53 +15,58 @@ use core::ffi::{c_char, c_void};
 // them with other pointee types.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_allocation_host: u8;
-    static reovim_regex_host: u8;
-    static reovim_highlight_group_boundary_host: u8;
-    static reovim_highlight_core_host: u8;
-    static reovim_memline_host: u8;
-    static reovim_screen_host: u8;
-    static reovim_ex_setting_host: u8;
-    static reovim_value_host: u8;
-    static reovim_window_host: u8;
-    static reovim_cursor_builtin_host: u8;
-    static reovim_ex_service_host: u8;
-    static mut curwin: *mut c_void;
-    static called_emsg: i32;
-    static mut got_int: bool;
-    static p_rdt: i64;
-    static search_first_line: i32;
-    static search_last_line: i32;
-    static mut search_hl_has_cursor_lnum: i32;
-    static p_cpo: *const u8;
-    static e_invarg2: c_char;
-    static e_dictreq: c_char;
-    static e_invalwindow: c_char;
-    static e_listreq: c_char;
-    static e_listarg: c_char;
-    static e_invcmd: c_char;
-    static e_trailing_arg: c_char;
-    fn uv_hrtime() -> u64;
-    fn hasFolding(window: *mut c_void, line: i32, first: *mut i32, last: *mut i32) -> bool;
+    pub(super) static reovim_allocation_host: u8;
+    pub(super) static reovim_regex_host: u8;
+    pub(super) static reovim_highlight_group_boundary_host: u8;
+    pub(super) static reovim_highlight_core_host: u8;
+    pub(super) static reovim_memline_host: u8;
+    pub(super) static reovim_screen_host: u8;
+    pub(super) static reovim_ex_setting_host: u8;
+    pub(super) static reovim_value_host: u8;
+    pub(super) static reovim_window_host: u8;
+    pub(super) static reovim_cursor_builtin_host: u8;
+    pub(super) static reovim_ex_service_host: u8;
+    pub(super) static mut curwin: *mut c_void;
+    pub(super) static called_emsg: i32;
+    pub(super) static mut got_int: bool;
+    pub(super) static p_rdt: i64;
+    pub(super) static search_first_line: i32;
+    pub(super) static search_last_line: i32;
+    pub(super) static mut search_hl_has_cursor_lnum: i32;
+    pub(super) static p_cpo: *const u8;
+    pub(super) static e_invarg2: c_char;
+    pub(super) static e_dictreq: c_char;
+    pub(super) static e_invalwindow: c_char;
+    pub(super) static e_listreq: c_char;
+    pub(super) static e_listarg: c_char;
+    pub(super) static e_invcmd: c_char;
+    pub(super) static e_trailing_arg: c_char;
+    pub(super) fn uv_hrtime() -> u64;
+    pub(super) fn hasFolding(
+        window: *mut c_void,
+        line: i32,
+        first: *mut i32,
+        last: *mut i32,
+    ) -> bool;
 }
 
 /// `NUMBUFLEN` (vim_defs.h).
-const NUMBUFLEN: usize = 65;
+pub(super) const NUMBUFLEN: usize = 65;
 // `win_T` field offsets of the original initializer, in `offsets[]` order.
-const W_MATCH_HEAD: usize = 9000;
-const W_NEXT_MATCH_ID: usize = 9008;
-const W_BUFFER: usize = 8;
-const W_CURSOR: usize = 136;
-const W_TOPLINE: usize = 364;
-const W_NS_HL_ATTR: usize = 40;
-const W_P_LIST: usize = 948;
-const W_P_WRAP: usize = 1108;
-const W_SKIPCOL: usize = 388;
-const W_LEFTCOL: usize = 384;
+pub(super) const W_MATCH_HEAD: usize = 9000;
+pub(super) const W_NEXT_MATCH_ID: usize = 9008;
+pub(super) const W_BUFFER: usize = 8;
+pub(super) const W_CURSOR: usize = 136;
+pub(super) const W_TOPLINE: usize = 364;
+pub(super) const W_NS_HL_ATTR: usize = 40;
+pub(super) const W_P_LIST: usize = 948;
+pub(super) const W_P_WRAP: usize = 1108;
+pub(super) const W_SKIPCOL: usize = 388;
+pub(super) const W_LEFTCOL: usize = 384;
 
 // File-scope state of the retired C file.
 /// `reovim_match_conceal_scratch`: the `NUMBUFLEN` buffer for the conceal character.
-static mut conceal_scratch: [u8; NUMBUFLEN] = [0; NUMBUFLEN];
+pub(super) static mut conceal_scratch: [u8; NUMBUFLEN] = [0; NUMBUFLEN];
 
 /// A NUL-terminated `$a PRId64 $b` for the target C library.
 #[cfg(all(
@@ -122,7 +127,7 @@ pub static reovim_match_error_texts: Texts = Texts([
 ]);
 
 /// The static C callback `reovim_match_folding`, ported.
-unsafe extern "C" fn reovim_match_folding(win: *mut c_void, line: i32) -> bool {
+pub(super) unsafe extern "C" fn reovim_match_folding(win: *mut c_void, line: i32) -> bool {
     unsafe { hasFolding(win, line, core::ptr::null_mut(), core::ptr::null_mut()) }
 }
 /// The ported static callback, for `tests/misc_retired_match_verify.py`.
@@ -138,46 +143,12 @@ pub static reovim_match_native_callbacks: [Callback; 1] =
 unsafe impl Sync for Host {}
 #[unsafe(no_mangle)]
 pub static reovim_match_host: Host = Host {
-    allocation: (&raw const reovim_allocation_host).cast(),
-    regex: (&raw const reovim_regex_host).cast(),
-    groups: (&raw const reovim_highlight_group_boundary_host).cast(),
-    highlight: (&raw const reovim_highlight_core_host).cast(),
-    memline: (&raw const reovim_memline_host).cast(),
-    screen: (&raw const reovim_screen_host).cast(),
     settings: (&raw const reovim_ex_setting_host).cast(),
-    values: (&raw const reovim_value_host).cast(),
-    current_window: &raw mut curwin,
-    offsets: [
-        W_MATCH_HEAD,
-        W_NEXT_MATCH_ID,
-        W_BUFFER,
-        W_CURSOR,
-        W_TOPLINE,
-        W_NS_HL_ATTR,
-        W_P_LIST,
-        W_P_WRAP,
-        W_SKIPCOL,
-        W_LEFTCOL,
-    ],
-    called_error: &raw const called_emsg,
-    interrupted: &raw mut got_int,
-    redraw_time: &raw const p_rdt,
-    first_line: &raw const search_first_line,
-    last_line: &raw const search_last_line,
-    cursor_line: &raw mut search_hl_has_cursor_lnum,
-    compatibility: &raw const p_cpo,
     clock: uv_hrtime,
-    folding: reovim_match_folding,
-    error_texts: (&raw const reovim_match_error_texts).cast(),
-    windows: (&raw const reovim_window_host).cast(),
-    evaluator_cursor: (&raw const reovim_cursor_builtin_host).cast(),
-    services: (&raw const reovim_ex_service_host).cast(),
-    conceal_scratch: (&raw mut conceal_scratch).cast(),
-    trailing_error: &raw const e_trailing_arg as *const u8,
 };
 
 // C entry points of the retired file.
-const HOST: &Host = &reovim_match_host;
+pub(super) const HOST: &Host = &reovim_match_host;
 macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
  /// # Safety
  /// Retains the C entry point of the retired `match.c`; same contract as the C function.

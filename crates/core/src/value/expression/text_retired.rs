@@ -60,20 +60,20 @@ const CT_ID_CHAR: u32 = 0x20;
 const CT_FNAME_CHAR: u32 = 0x40;
 
 #[cfg(target_os = "macos")]
-const ERANGE_VAL: i32 = 34;
+pub(super) const ERANGE_VAL: i32 = 34;
 #[cfg(not(target_os = "macos"))]
-const ERANGE_VAL: i32 = 34;
+pub(super) const ERANGE_VAL: i32 = 34;
 
 static mut G_CHARTAB: [u8; 256] = [0; 256];
 static mut CHARTAB_INITIALIZED: bool = false;
 static mut TRANSCHAR_CHARBUF: [u8; 11] = [0; 11];
 
 #[repr(transparent)]
-struct TypeNamePtr(*const u8);
+pub(super) struct TypeNamePtr(*const u8);
 // SAFETY: pointers refer to static NUL-terminated byte literals.
 unsafe impl Sync for TypeNamePtr {}
 
-static TYPE_NAMES: [TypeNamePtr; 14] = [
+pub(super) static TYPE_NAMES: [TypeNamePtr; 14] = [
     TypeNamePtr(c"unknown".as_ptr().cast()),
     TypeNamePtr(c"int".as_ptr().cast()),
     TypeNamePtr(c"long int".as_ptr().cast()),
@@ -247,9 +247,6 @@ pub static reovim_text_host: TextHost = TextHost {
     chartab: (&raw mut G_CHARTAB).cast(),
     initialized: &raw mut CHARTAB_INITIALIZED,
     translate_buf: (&raw mut TRANSCHAR_CHARBUF).cast(),
-    range_error: ERANGE_VAL,
-    type_names: (&raw const TYPE_NAMES).cast(),
-    filename_backslash: cfg!(windows),
 };
 
 const HOST: *const TextHost = &raw const reovim_text_host;

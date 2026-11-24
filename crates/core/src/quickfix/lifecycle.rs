@@ -70,7 +70,7 @@ unsafe fn set_errors(
 ) -> i32 {
     unsafe {
         let s = if w.is_null() {
-            *owner().global
+            *owner().global()
         } else {
             location(w)
         };
@@ -166,7 +166,7 @@ unsafe fn mark_context(s: *mut Stack, id: i32) -> bool {
 unsafe fn mark(id: i32) -> bool {
     unsafe {
         let o = owner();
-        let s = *o.global;
+        let s = *o.global();
         assert!(!s.is_null());
         if mark_context(s, id)
             || mark_users(s, id)

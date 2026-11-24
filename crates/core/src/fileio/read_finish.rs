@@ -33,7 +33,7 @@ impl Reader {
         unsafe {
             let read = self.read_host();
             let w = read.windows();
-            let m = &*read.messages;
+            let m = &*read.messages();
             let i = &self.i;
             if s.remaining == 0 {
                 s.error = false;
@@ -61,7 +61,7 @@ impl Reader {
                     s.start,
                     len as i32,
                     i32::from(i.newfile()),
-                    read.lines,
+                    read.lines(),
                 ) == 0
                 {
                     s.error = true;
@@ -118,7 +118,7 @@ impl Reader {
                     reovim_ml_delete_current(
                         *field::<i32>(*w.current_buf, w.buf_lines),
                         0,
-                        read.lines,
+                        read.lines(),
                     );
                     before -= 1;
                 }
@@ -218,7 +218,7 @@ impl Reader {
                             *field::<*mut u8>(b, w.buf_fname),
                             true,
                             b,
-                            read.dispatch,
+                            read.dispatch(),
                         );
                     }
                 } else {
@@ -227,7 +227,7 @@ impl Reader {
                 if *m.scrolled == n {
                     *m.scroll = saved;
                 }
-                if reovim_aborting(read.exceptions) {
+                if reovim_aborting(read.exceptions()) {
                     return 0;
                 }
             }

@@ -42,7 +42,7 @@ pub(super) unsafe fn sign_list_defined(sp: *const Definition, h: &Host) {
                     ptr::null_mut(),
                     id - 1,
                     false,
-                    (*h.groups).groups,
+                    (*h.groups()).groups,
                 );
                 message(
                     10,
@@ -71,13 +71,13 @@ pub(super) unsafe fn sign_list_placed(requested: *mut c_void, group: *const u8, 
     unsafe {
         use crate::marktree::iterator::*;
         let mut buffer = if requested.is_null() {
-            *h.first_buffer
+            *h.first_buffer()
         } else {
             requested
         };
         let ns = group_get_ns(group, h);
         message(0, ptr::null(), h);
-        while !buffer.is_null() && !*(*h.screen).interrupted {
+        while !buffer.is_null() && !*(*h.screen()).interrupted {
             if buf_has_signs(buffer, h) {
                 message(1, ptr::null(), h);
                 let name = *buffer
@@ -87,7 +87,7 @@ pub(super) unsafe fn sign_list_placed(requested: *mut c_void, group: *const u8, 
                 message(2, name, h);
             }
             if ns >= 0 {
-                let mut signs = Scratch::new(h.allocation);
+                let mut signs = Scratch::new(h.allocation());
                 let mut itr = mem::zeroed();
                 let t = tree(buffer, h);
                 marktree_itr_get(t, 0, 0, &mut itr);
@@ -109,7 +109,7 @@ pub(super) unsafe fn sign_list_placed(requested: *mut c_void, group: *const u8, 
                     for (i, mark) in signs.as_slice().iter().enumerate() {
                         let sign = crate::decoration::reovim_decor_find_sign(
                             mark_decor(*mark),
-                            (*h.extmarks).decoration,
+                            (*h.extmarks()).decoration,
                         );
                         let name = if (*sign).sign_name.is_null() {
                             ptr::null()
@@ -119,7 +119,7 @@ pub(super) unsafe fn sign_list_placed(requested: *mut c_void, group: *const u8, 
                         let group = if mark.namespace == 0 {
                             ptr::null()
                         } else {
-                            (h.describe_namespace)(mark.namespace as i32, c"".as_ptr().cast())
+                            (h.describe_namespace())(mark.namespace as i32, c"".as_ptr().cast())
                         };
                         show_message(
                             3,
@@ -224,15 +224,15 @@ pub(super) unsafe fn sign_unplace_cmd(
             return;
         }
         if id == -1 {
-            let w = *(*h.windows).current_win;
+            let w = *(*h.windows()).current_win;
             line = (*w
                 .cast::<u8>()
-                .add((*h.windows).win_cursor)
+                .add((*h.windows()).win_cursor)
                 .cast::<value::mbyte::Position>())
             .line;
             buffer = *w
                 .cast::<u8>()
-                .add((*h.windows).win_buffer)
+                .add((*h.windows()).win_buffer)
                 .cast::<*mut c_void>();
         }
         if sign_unplace(buffer, id.max(0), group, line, h) == 0 && line > 0 {
@@ -276,7 +276,7 @@ pub(super) unsafe fn parse_sign_cmd_args(
         let mut filename = ptr::null_mut();
         let mut has_line = false;
         if (*arg).is_ascii_digit() {
-            *id = value::expression::text::reovim_getdigits_int(h.text, &mut arg, true, 0);
+            *id = value::expression::text::reovim_getdigits_int(h.text(), &mut arg, true, 0);
             if !matches!(*arg, b' ' | b'\t' | 0) {
                 *id = -1;
                 arg = original;
@@ -324,13 +324,13 @@ pub(super) unsafe fn parse_sign_cmd_args(
             } else if starts(arg, b"file=") {
                 arg = arg.add(5);
                 filename = arg;
-                *buffer = value::window::reovim_buflist_findname_exp(arg, h.windows);
+                *buffer = value::window::reovim_buflist_findname_exp(arg, h.windows());
                 break;
             } else if starts(arg, b"buffer=") {
                 arg = arg.add(7);
                 filename = arg;
-                let nr = value::expression::text::reovim_getdigits_int(h.text, &mut arg, true, 0);
-                *buffer = value::window::reovim_buflist_findnr(nr, h.windows);
+                let nr = value::expression::text::reovim_getdigits_int(h.text(), &mut arg, true, 0);
+                *buffer = value::window::reovim_buflist_findnr(nr, h.windows());
                 if *white(arg) != 0 {
                     report_sign_error(10, arg, h);
                 }
@@ -346,10 +346,10 @@ pub(super) unsafe fn parse_sign_cmd_args(
             return 0;
         }
         if filename.is_null() && ((cmd == 3 && has_line) || cmd == 5) {
-            let w = *(*h.windows).current_win;
+            let w = *(*h.windows()).current_win;
             *buffer = *w
                 .cast::<u8>()
-                .add((*h.windows).win_buffer)
+                .add((*h.windows()).win_buffer)
                 .cast::<*mut c_void>();
         }
         1
@@ -368,8 +368,11 @@ pub(super) unsafe fn ex_sign(ex: *mut Exarg, h: &Host) {
         if index <= 2 {
             if index == 2 && *arg == 0 {
                 let mut i = 0;
-                while i < (*h.names).set.hash.keys {
-                    let sp = *(*h.names).values.cast::<*mut Definition>().add(i as usize);
+                while i < (*h.names()).set.hash.keys {
+                    let sp = *(*h.names())
+                        .values
+                        .cast::<*mut Definition>()
+                        .add(i as usize);
                     sign_list_defined(sp, h);
                     i += 1;
                 }
@@ -424,7 +427,7 @@ pub(super) unsafe fn ex_sign(ex: *mut Exarg, h: &Host) {
 }
 pub(super) unsafe fn get_sign_name(_expand: *mut c_void, index: i32, h: &Host) -> *mut u8 {
     unsafe {
-        let table: &[&CStr] = match *h.expand_state {
+        let table: &[&CStr] = match *h.expand_state() {
             0 => &[
                 c"define",
                 c"undefine",
@@ -464,13 +467,13 @@ pub(super) unsafe fn get_sign_name(_expand: *mut c_void, index: i32, h: &Host) -
 }
 pub(super) unsafe fn set_context_in_sign_cmd(expand: *mut c_void, arg: *mut u8, h: &Host) {
     unsafe {
-        let context = expand.cast::<u8>().add(h.expand_offsets[0]).cast::<i32>();
+        let context = expand.cast::<u8>().add(h.expand_offsets()[0]).cast::<i32>();
         let pattern = expand
             .cast::<u8>()
-            .add(h.expand_offsets[1])
+            .add(h.expand_offsets()[1])
             .cast::<*mut u8>();
-        *context = h.expand_contexts[0];
-        *h.expand_state = 0;
+        *context = h.expand_contexts()[0];
+        *h.expand_state() = 0;
         *pattern = arg;
         let end = end_word(arg);
         if *end == 0 {
@@ -495,11 +498,11 @@ pub(super) unsafe fn set_context_in_sign_cmd(expand: *mut c_void, arg: *mut u8, 
         if *equal == 0 {
             *pattern = last;
             match cmd {
-                0 => *h.expand_state = 1,
-                3 => *h.expand_state = if (*begin).is_ascii_digit() { 2 } else { 3 },
-                1 | 2 => *h.expand_state = 5,
-                4 | 5 => *h.expand_state = 4,
-                _ => *context = h.expand_contexts[1],
+                0 => *h.expand_state() = 1,
+                3 => *h.expand_state() = if (*begin).is_ascii_digit() { 2 } else { 3 },
+                1 | 2 => *h.expand_state() = 5,
+                4 | 5 => *h.expand_state() = 4,
+                _ => *context = h.expand_contexts()[1],
             }
         } else {
             *pattern = equal.add(1);
@@ -510,34 +513,34 @@ pub(super) unsafe fn set_context_in_sign_cmd(expand: *mut c_void, arg: *mut u8, 
                         || starts(last, b"culhl")
                         || starts(last, b"numhl")
                     {
-                        h.expand_contexts[2]
+                        h.expand_contexts()[2]
                     } else if starts(last, b"icon") {
-                        h.expand_contexts[3]
+                        h.expand_contexts()[3]
                     } else {
-                        h.expand_contexts[1]
+                        h.expand_contexts()[1]
                     }
                 }
                 3 => {
                     if starts(last, b"name") {
-                        *h.expand_state = 5;
+                        *h.expand_state() = 5;
                     } else if starts(last, b"group") {
-                        *h.expand_state = 6;
+                        *h.expand_state() = 6;
                     } else if starts(last, b"file") {
-                        *context = h.expand_contexts[4];
+                        *context = h.expand_contexts()[4];
                     } else {
-                        *context = h.expand_contexts[1];
+                        *context = h.expand_contexts()[1];
                     }
                 }
                 4 | 5 => {
                     if starts(last, b"group") {
-                        *h.expand_state = 6;
+                        *h.expand_state() = 6;
                     } else if starts(last, b"file") {
-                        *context = h.expand_contexts[4];
+                        *context = h.expand_contexts()[4];
                     } else {
-                        *context = h.expand_contexts[1];
+                        *context = h.expand_contexts()[1];
                     }
                 }
-                _ => *context = h.expand_contexts[1],
+                _ => *context = h.expand_contexts()[1],
             }
         }
     }

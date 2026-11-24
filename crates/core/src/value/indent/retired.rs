@@ -8,7 +8,7 @@ use crate::{
     input::edit::text::CharacterSizeContext,
     regex::{IndentHost, Match, Prog},
     value::{
-        Value, ValueHost,
+        Value,
         expression::{evaluator::parser::ScriptContext, text::TextHost},
         indent_options as options,
         mbyte::Position,
@@ -24,34 +24,34 @@ use core::{
 // modules declare some of the same symbols with other pointee types or unwind markers.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_value_host: u8;
-    static reovim_text_host: u8;
-    static reovim_cursor_host: u8;
-    static mut current_sctx: ScriptContext;
-    static mut sandbox: i32;
-    static mut textlock: i32;
-    static mut trylevel: i32;
-    static mut old_indent: i32;
-    static mut ai_col: i32;
-    static mut did_throw: bool;
-    static mut did_si: bool;
-    static mut can_si: bool;
-    static mut can_si_back: bool;
-    static p_debug: *mut u8;
-    static mut saved_cursor: Position;
-    static mut got_int: bool;
-    static p_report: i64;
+    pub(super) static reovim_value_host: u8;
+    pub(super) static reovim_text_host: u8;
+    pub(super) static reovim_cursor_host: u8;
+    pub(super) static mut current_sctx: ScriptContext;
+    pub(super) static mut sandbox: i32;
+    pub(super) static mut textlock: i32;
+    pub(super) static mut trylevel: i32;
+    pub(super) static mut old_indent: i32;
+    pub(super) static mut ai_col: i32;
+    pub(super) static mut did_throw: bool;
+    pub(super) static mut did_si: bool;
+    pub(super) static mut can_si: bool;
+    pub(super) static mut can_si_back: bool;
+    pub(super) static p_debug: *mut u8;
+    pub(super) static mut saved_cursor: Position;
+    pub(super) static mut got_int: bool;
+    pub(super) static p_report: i64;
     /// `cmdmod.cmod_flags` is the first field of `cmdmod_T`.
-    static cmdmod: i32;
-    static mut Insstart: Position;
-    static mut curbuf_splice_pending: i32;
-    static mut curbuf: *mut c_void;
-    static mut curwin: *mut c_void;
-    static mut State: i32;
-    static dy_flags: u32;
-    static p_paste: i32;
-    static mut did_ai: bool;
-    static p_lispwords: *mut u8;
+    pub(super) static cmdmod: i32;
+    pub(super) static mut Insstart: Position;
+    pub(super) static mut curbuf_splice_pending: i32;
+    pub(super) static mut curbuf: *mut c_void;
+    pub(super) static mut curwin: *mut c_void;
+    pub(super) static mut State: i32;
+    pub(super) static dy_flags: u32;
+    pub(super) static p_paste: i32;
+    pub(super) static mut did_ai: bool;
+    pub(super) static p_lispwords: *mut u8;
     static mut IObuff: [u8; IOSIZE];
     static e_modifiable: c_char;
     static e_interr: c_char;
@@ -205,7 +205,7 @@ struct OptVal {
 }
 
 // File-scope state of the retired C file.
-static mut reovim_break_cache: BreakCache = unsafe { core::mem::zeroed() };
+pub(super) static mut reovim_break_cache: BreakCache = unsafe { core::mem::zeroed() };
 
 unsafe fn buffer_field<T>(offset: usize) -> *mut T {
     unsafe { curbuf.cast::<u8>().add(offset).cast() }
@@ -488,41 +488,15 @@ pub static reovim_indent_host: IndentHost = IndentHost {
 
 #[unsafe(no_mangle)]
 pub static reovim_indent_edit_host: IndentEditHost = IndentEditHost {
-    values: (&raw const reovim_value_host).cast::<ValueHost>(),
     text: (&raw const reovim_text_host).cast::<TextHost>(),
     cursor: (&raw const reovim_cursor_host).cast(),
-    current_buf: &raw mut curbuf,
-    current_win: &raw mut curwin,
-    state: &raw mut State,
-    display: &raw const dy_flags,
-    cache: &raw mut reovim_break_cache,
-    paste: &raw const p_paste,
-    did_ai: &raw mut did_ai,
-    lispwords: &raw const p_lispwords,
     buf_lines: B_ML_LINE_COUNT,
     buf_ts: B_P_TS,
     buf_vts: B_P_VTS_ARRAY,
     buf_lisp: B_P_LISP,
     buf_ai: B_P_AI,
     buf_preserveindent: B_P_PI,
-    script_context: &raw mut current_sctx,
-    sandbox: &raw mut sandbox,
-    textlock: &raw mut textlock,
-    trylevel: &raw mut trylevel,
-    old_indent: &raw mut old_indent,
-    ai_col: &raw mut ai_col,
-    did_throw: &raw mut did_throw,
-    did_si: &raw mut did_si,
-    can_si: &raw mut can_si,
-    can_si_back: &raw mut can_si_back,
-    debug: &raw const p_debug,
     findmatch: native_edit_findmatch,
-    saved_cursor: &raw mut saved_cursor,
-    got_int: &raw const got_int,
-    report: &raw const p_report,
-    cmd_flags: &raw const cmdmod,
-    insstart: &raw mut Insstart,
-    splice_pending: &raw mut curbuf_splice_pending,
     tabstops: &raw const reovim_indent_host,
 };
 

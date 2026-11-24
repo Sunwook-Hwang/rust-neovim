@@ -50,7 +50,7 @@ unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
 unsafe fn stack(e: *const Exarg, print: bool) -> *mut Stack {
     unsafe {
         let o = owner();
-        let mut s = *o.global;
+        let mut s = *o.global();
         assert!(!s.is_null());
         if lookup::reovim_cmd_is_loclist((*e).cmdidx, &raw const retired::reovim_ex_lookup_host) {
             let w = *retired::window_host().current_win;
@@ -74,7 +74,7 @@ unsafe fn stack(e: *const Exarg, print: bool) -> *mut Stack {
 }
 unsafe fn allocate(e: *const Exarg, w: *mut *mut c_void) -> *mut Stack {
     unsafe {
-        let mut s = *owner().global;
+        let mut s = *owner().global();
         if lookup::reovim_cmd_is_loclist((*e).cmdidx, &raw const retired::reovim_ex_lookup_host) {
             let wh = retired::window_host();
             s = lifecycle::reovim_qf_location(*wh.current_win);
@@ -274,10 +274,10 @@ unsafe fn set_quick(args: *mut Value, ret: *mut Value) {
 unsafe fn busy() {
     unsafe {
         let o = owner();
-        if *o.busy != 0 {
-            let n = i64::from(*o.busy);
+        if *o.busy() != 0 {
+            let n = i64::from(*o.busy());
             crate::message::semsg_bytes(format!("quickfix_busy not zero on exit: {n}").as_bytes());
-            if o.abort_on_internal {
+            if o.abort_on_internal() {
                 std::process::abort();
             }
         }
@@ -308,7 +308,7 @@ unsafe fn initialize(
 ) -> i32 {
     unsafe {
         let s = if w.is_null() {
-            *owner().global
+            *owner().global()
         } else {
             lifecycle::reovim_qf_location(w)
         };

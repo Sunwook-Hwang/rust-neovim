@@ -200,7 +200,8 @@ pub(super) unsafe fn hash_find(
 unsafe fn regcomp(expr: *const u8, strict: bool) -> *mut c_void {
     unsafe {
         let flags = 1 + 2 + if strict { 4 } else { 0 };
-        crate::regex::reovim_vim_regcomp(expr, flags, reovim_regex_boundary_host.regex).cast()
+        crate::regex::reovim_vim_regcomp(expr, flags, &raw const crate::regex::reovim_regex_host)
+            .cast()
     }
 }
 unsafe fn regfree(prog: *mut c_void) {

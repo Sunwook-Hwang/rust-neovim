@@ -322,7 +322,7 @@ unsafe fn parse(mut input: *mut u8) -> *mut Format {
             (*f).program = crate::regex::reovim_vim_regcomp(
                 buffer,
                 COMPILE_FLAGS,
-                retired::reovim_regex_boundary_host.regex,
+                &raw const crate::regex::reovim_regex_host,
             );
             if (*f).program.is_null() {
                 free_formats(&mut first);

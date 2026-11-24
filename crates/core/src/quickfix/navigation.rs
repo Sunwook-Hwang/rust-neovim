@@ -244,7 +244,7 @@ unsafe fn view(split: bool) {
     unsafe {
         let w = retired::window_host();
         let owner = &retired::reovim_quickfix_host;
-        let mut s = *owner.global;
+        let mut s = *owner.global();
         assert!(!s.is_null());
         if properties::ll_window(*w.current_win) {
             s = *field(*w.current_win, crate::quickfix::OFF_WIN_LL_REF);

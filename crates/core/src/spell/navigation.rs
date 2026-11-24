@@ -31,10 +31,8 @@ const OFF_W_CURSOR: usize = 136;
 const OFF_B_ML_LINE_COUNT: usize = 8;
 const OFF_B_P_SPO_FLAGS: usize = 1120;
 
-#[repr(C)]
-pub struct NavigationHost {
-    pub(super) _unused: u8,
-}
+#[repr(transparent)]
+pub struct NavigationHost(pub(super) u8);
 unsafe fn field<T>(p: *mut c_void, off: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(off).cast() }
 }

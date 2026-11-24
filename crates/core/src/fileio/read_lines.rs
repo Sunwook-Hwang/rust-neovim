@@ -31,7 +31,7 @@ impl Formats {
         h: &ReadHost,
     ) -> i32 {
         unsafe {
-            let options = (*h.messages).options;
+            let options = (*h.messages()).options;
             let bytes = slice::from_raw_parts(data, size);
             let mut format = UNKNOWN;
             if self.dos != 0 || self.unix != 0 {
@@ -134,7 +134,7 @@ impl LineBlock {
                     {
                         self.format = UNIX;
                         if input.set_options {
-                            reovim_set_fileformat(UNIX, 2, (*h.messages).options);
+                            reovim_set_fileformat(UNIX, 2, (*h.messages()).options);
                         }
                         return ScanResult::Retry;
                     }
@@ -146,7 +146,7 @@ impl LineBlock {
                 self.start,
                 len,
                 i32::from(input.new_file),
-                h.lines,
+                h.lines(),
             ) == 0
             {
                 return ScanResult::Stop;

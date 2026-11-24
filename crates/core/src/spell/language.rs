@@ -598,7 +598,7 @@ unsafe fn compile(syn: *mut c_void) -> *const u8 {
                 c"^".as_ptr().cast(),
                 pattern,
             );
-            *slot = regex::reovim_vim_regcomp(joined, 1, reovim_regex_boundary_host.regex);
+            *slot = regex::reovim_vim_regcomp(joined, 1, &raw const regex::reovim_regex_host);
             (reovim_value_host.free)(joined.cast());
             if (*slot).is_null() {
                 *slot = old;

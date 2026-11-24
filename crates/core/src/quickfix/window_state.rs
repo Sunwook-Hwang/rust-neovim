@@ -69,7 +69,7 @@ unsafe fn find_buffer(s: *mut Stack) -> *mut c_void {
 unsafe fn current(w: *mut c_void) -> i32 {
     unsafe {
         let owner = &retired::reovim_quickfix_host;
-        let mut s = *owner.global;
+        let mut s = *owner.global();
         assert!(!s.is_null());
         if properties::ll_window(w) {
             s = *field(w, crate::quickfix::OFF_WIN_LL_REF)
@@ -80,7 +80,7 @@ unsafe fn current(w: *mut c_void) -> i32 {
 unsafe fn valid(w: *mut c_void, id: u32) -> bool {
     unsafe {
         let owner = &retired::reovim_quickfix_host;
-        let mut s = *owner.global;
+        let mut s = *owner.global();
         if !w.is_null() {
             let windows = retired::window_host();
             if !window::reovim_tabpage_win_valid(*windows.current_tab, w, windows) {
@@ -111,7 +111,7 @@ unsafe fn adjust(
 ) -> bool {
     unsafe {
         let o = &retired::reovim_quickfix_host;
-        let mut s = *o.global;
+        let mut s = *o.global();
         assert!(!s.is_null());
         let flag = if w.is_null() { 1 } else { 2 };
         if *field::<i32>(b, BUFFER_ENTRY) & flag == 0 {

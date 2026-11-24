@@ -68,7 +68,7 @@ pub(super) unsafe extern "C-unwind" fn check(focus: i32) -> i32 {
         }
         let read = retired::read_host();
         let w = read.windows();
-        let m = &*read.messages;
+        let m = &*read.messages();
         let input = (*m.prompt_input).buffers;
         if !reovim_stuff_empty(input)
             || *m.global_busy != 0
@@ -115,7 +115,7 @@ unsafe fn warning(b: *mut c_void, id: i32, help: Option<i32>, can_reload: bool) 
     unsafe {
         let read = retired::read_host();
         let w = read.windows();
-        let m = &*read.messages;
+        let m = &*read.messages();
         let name = reovim_home_replace_save(
             *field::<bool>(b, w.buffer_help),
             *field::<*mut u8>(b, w.buf_fname),
@@ -191,7 +191,7 @@ pub(super) unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
     unsafe {
         let read = retired::read_host();
         let w = read.windows();
-        let m = &*read.messages;
+        let m = &*read.messages();
         let orig_size_off = w.read_mtime_ns + 8;
         let orig_mode_off = retired::orig_mode_offset();
         let old_size = *field::<u64>(b, orig_size_off);
@@ -293,7 +293,7 @@ pub(super) unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                         event_name,
                         false,
                         b,
-                        read.dispatch,
+                        read.dispatch(),
                     );
                     *retired::allbuf_lock_ptr() -= 1;
                     BUSY = false;
@@ -360,7 +360,7 @@ pub(super) unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                 name,
                 false,
                 b,
-                read.dispatch,
+                read.dispatch(),
             );
         }
         result

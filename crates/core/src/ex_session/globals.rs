@@ -2,12 +2,25 @@
 use crate::options::OptionHost;
 use crate::value::{Dict, DictItem, ValueHost, reovim_tv_get_string_buf_chk};
 use core::{ffi::c_void, mem::offset_of, ptr};
-#[repr(C)]
-pub struct GlobalsHost {
-    pub values: *const ValueHost,
-    pub options: *const OptionHost,
-    pub removed: *const u8,
-    pub variables: unsafe extern "C" fn() -> *const Dict,
+#[repr(transparent)]
+pub struct GlobalsHost(pub(crate) u8);
+impl GlobalsHost {
+    #[inline(always)]
+    pub(crate) fn values(&self) -> *const ValueHost {
+        &raw const super::retired::reovim_value_host
+    }
+    #[inline(always)]
+    pub(crate) fn options(&self) -> *const OptionHost {
+        &raw const super::retired::reovim_option_host
+    }
+    #[inline(always)]
+    pub(crate) fn removed(&self) -> *const u8 {
+        &raw const super::retired::hash_removed
+    }
+    #[inline(always)]
+    pub(crate) fn variables(&self) -> unsafe extern "C" fn() -> *const Dict {
+        super::retired::get_globvar_dict
+    }
 }
 unsafe extern "C" {
     fn fprintf(file: *mut c_void, format: *const u8, ...) -> i32;
@@ -21,13 +34,13 @@ pub unsafe extern "C-unwind" fn reovim_store_session_globals(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        let dictionary = (h.variables)();
+        let dictionary = (h.variables())();
         let table = ptr::addr_of!((*dictionary).table);
         let mut remaining = (*table).used;
         let mut slot = (*table).array;
         while remaining != 0 {
             let key = (*slot).key;
-            if !key.is_null() && key != h.removed {
+            if !key.is_null() && key != h.removed() {
                 remaining -= 1;
                 // Flexible key storage can be smaller than sizeof(DictItem).
                 let item = key.sub(offset_of!(DictItem, key)).cast::<DictItem>();
@@ -37,9 +50,9 @@ pub unsafe extern "C-unwind" fn reovim_store_session_globals(
                     && crate::value::expression::evaluator::parser::classify_variable(key) == 2
                 {
                     let mut number = [0u8; 65];
-                    let text = reovim_tv_get_string_buf_chk(h.values, value, number.as_mut_ptr());
+                    let text = reovim_tv_get_string_buf_chk(h.values(), value, number.as_mut_ptr());
                     let escaped = crate::completion::escape_text(
-                        &*h.options,
+                        &*h.options(),
                         text,
                         c"\\\"\n\r".as_ptr().cast(),
                     );
@@ -66,7 +79,7 @@ pub unsafe extern "C-unwind" fn reovim_store_session_globals(
                         closing,
                     ) < 0
                         || super::reovim_put_eol(file) == 0;
-                    ((*h.values).free)(escaped.cast());
+                    ((*h.values()).free)(escaped.cast());
                     if failed {
                         return 0;
                     }
@@ -91,12 +104,3 @@ pub unsafe extern "C-unwind" fn reovim_store_session_globals(
         1
     }
 }
-crate::foundations::layout!(
-    reovim_session_globals_host_layout,
-    GlobalsHost {
-        values,
-        options,
-        removed,
-        variables
-    }
-);

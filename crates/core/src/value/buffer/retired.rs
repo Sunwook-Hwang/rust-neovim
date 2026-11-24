@@ -4,29 +4,29 @@
 //! target (checked by `tests/evalrpc_retired_deprecated_buffer_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{BufferHost, ChangeContext};
-use crate::value::{List, Value, ValueHost};
+use crate::value::{List, Value};
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 
 // C globals, and C functions the host fields name or the ported callbacks call. Other
 // modules declare some of the same symbols with other pointee types or unwind markers.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_value_host: u8;
-    static reovim_cursor_host: u8;
-    static reovim_evaluator_host: u8;
-    static reovim_expression_host: u8;
-    static mut curbuf: *mut c_void;
-    static mut firstbuf: *mut c_void;
-    static mut curwin: *mut c_void;
-    static mut curtab: *mut c_void;
-    static mut first_tabpage: *mut c_void;
-    static mut cmdwin_buf: *mut c_void;
-    static mut firstwin: *mut c_void;
-    static mut VIsual_active: bool;
-    static mut swap_exists_action: i32;
-    static mut emsg_off: i32;
-    static mut did_emsg: i32;
-    static mut u_sync_once: i32;
+    pub(super) static reovim_value_host: u8;
+    pub(super) static reovim_cursor_host: u8;
+    pub(super) static reovim_evaluator_host: u8;
+    pub(super) static reovim_expression_host: u8;
+    pub(super) static mut curbuf: *mut c_void;
+    pub(super) static mut firstbuf: *mut c_void;
+    pub(super) static mut curwin: *mut c_void;
+    pub(super) static mut curtab: *mut c_void;
+    pub(super) static mut first_tabpage: *mut c_void;
+    pub(super) static mut cmdwin_buf: *mut c_void;
+    pub(super) static mut firstwin: *mut c_void;
+    pub(super) static mut VIsual_active: bool;
+    pub(super) static mut swap_exists_action: i32;
+    pub(super) static mut emsg_off: i32;
+    pub(super) static mut did_emsg: i32;
+    pub(super) static mut u_sync_once: i32;
 
     pub(super) fn check_secure() -> bool;
     pub(super) fn u_savesub(line: i32) -> i32;
@@ -85,7 +85,7 @@ const EXTMARK_NO_UNDO: i32 = 2;
 /// `changedtick_di.di_tv.vval.v_number`, read by the inline `buf_get_changedtick()`.
 const B_CHANGEDTICK: usize = 224;
 /// `sizeof(cob_T)`; `ChangeContext` is the stack scratch the C `f_deletebufline` kept.
-const COB_SIZE: usize = 72;
+pub(super) const COB_SIZE: usize = 72;
 const _: () = assert!(size_of::<ChangeContext>() >= COB_SIZE && align_of::<ChangeContext>() >= 8);
 
 // Static C callbacks of the retired file, ported.
@@ -271,57 +271,7 @@ pub static reovim_buffer_native_callbacks: [NativeCallback; 35] = [
 // SAFETY: the table is immutable; its pointers name process-lifetime objects.
 unsafe impl Sync for BufferHost {}
 #[unsafe(no_mangle)]
-pub static reovim_buffer_host: BufferHost = BufferHost {
-    values: (&raw const reovim_value_host).cast::<ValueHost>(),
-    current_buf: &raw mut curbuf,
-    first_buf: &raw mut firstbuf,
-    current_win: &raw mut curwin,
-    current_tab: &raw mut curtab,
-    first_tab: &raw mut first_tabpage,
-    command_buf: &raw mut cmdwin_buf,
-    visual_active: &raw mut VIsual_active,
-    swap_action: &raw mut swap_exists_action,
-    emsg_off: &raw mut emsg_off,
-    did_emsg: &raw mut did_emsg,
-    buf_next: 120,
-    buf_name: 176,
-    buf_fullname: 160,
-    buf_number: 0,
-    buf_loaded: 16,
-    buf_lines: 8,
-    buf_listed: 10172,
-    buf_changed: 208,
-    buf_nwindows: 136,
-    buf_vars: 11160,
-    buf_last_used: 376,
-    buf_wininfo_len: 288,
-    buf_wininfo_data: 304,
-    wininfo_window: 0,
-    win_buffer: 8,
-    win_next: 112,
-    win_handle: 0,
-    win_cursor_line: 136,
-    tab_next: 8,
-    tab_firstwin: 40,
-    first_win: &raw mut firstwin,
-    cob_window: 0,
-    cob_aco: 8,
-    cob_using: 64,
-    cob_visual: 68,
-    ref_buffer: 0,
-    cob_size: COB_SIZE,
-    cursor: (&raw const reovim_cursor_host).cast(),
-    sync_once: &raw mut u_sync_once,
-    evaluator: (&raw const reovim_evaluator_host).cast(),
-    expression: (&raw const reovim_expression_host).cast(),
-    prompt_new_line: 11216,
-    prompt_line: 11224,
-    prompt_callback: 11184,
-    prompt_interrupt: 11200,
-    prompt_text: 11176,
-    prompt_column: 11228,
-    win_cursor_column: 140,
-};
+pub static reovim_buffer_host: BufferHost = BufferHost { buf_vars: 11160 };
 
 // C entry points of the retired file.
 const HOST: *const BufferHost = &raw const reovim_buffer_host;

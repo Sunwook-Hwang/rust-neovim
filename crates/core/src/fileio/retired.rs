@@ -6,9 +6,7 @@ use super::{
 pub(super) use crate::decoration_provider::reovim_message_core_host;
 use crate::{
     allocation::{AllocationHost, reovim_xfree, reovim_xstrdup},
-    autocmd::retired::reovim_autocmd_dispatch_host,
     command::ranges::Exarg,
-    ex_eval::retired::reovim_ex_exception_host,
     filesystem::{
         Stat,
         operations::{
@@ -98,14 +96,14 @@ const S_IFCHR: u64 = 0o020000;
 const S_IFDIR: u64 = 0o040000;
 const S_IFLNK: u64 = 0o120000;
 
-const EVENT_BUFADD: i32 = 0;
-const EVENT_BUFDELETE: i32 = 2;
-const EVENT_BUFNEW: i32 = 9;
+pub(super) const EVENT_BUFADD: i32 = 0;
+pub(super) const EVENT_BUFDELETE: i32 = 2;
+pub(super) const EVENT_BUFNEW: i32 = 9;
 const EVENT_BUFNEWFILE: i32 = 10;
 const EVENT_BUFREADCMD: i32 = 12;
 const EVENT_BUFREADPOST: i32 = 13;
 const EVENT_BUFREADPRE: i32 = 14;
-const EVENT_BUFWIPEOUT: i32 = 18;
+pub(super) const EVENT_BUFWIPEOUT: i32 = 18;
 pub(super) const EVENT_FILECHANGEDSHELL: i32 = 52;
 pub(super) const EVENT_FILECHANGEDSHELLPOST: i32 = 53;
 const EVENT_FILEREADCMD: i32 = 55;
@@ -150,7 +148,7 @@ struct DirectoryHostInit {
 unsafe impl Sync for DirectoryHostInit {}
 
 #[repr(C)]
-struct TempHostInit {
+pub(super) struct TempHostInit {
     paths: *const NativePathHost,
     directories: *const DirectoryHostInit,
     allocation: *const AllocationHost,
@@ -200,7 +198,7 @@ pub(super) unsafe fn cmdmod() -> i32 {
 }
 
 unsafe extern "C" {
-    static reovim_option_host: OptionHost;
+    pub(super) static reovim_option_host: OptionHost;
     static reovim_array_host: ArrayHost;
     fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
     fn uv_strerror(err: i32) -> *const u8;
@@ -539,11 +537,7 @@ unsafe extern "C-unwind" fn temp_log(message: i32, path: *const u8, user: *const
 }
 
 #[unsafe(no_mangle)]
-pub static reovim_file_pattern_host: PatternHost = PatternHost {
-    paths: &raw const reovim_native_path_host,
-    options: &raw const reovim_option_host,
-    allocation: &raw const reovim_allocation_host,
-};
+pub static reovim_file_pattern_host: PatternHost = PatternHost(0);
 
 unsafe impl Sync for PatternHost {}
 unsafe impl Send for ReadHost {}
@@ -558,7 +552,7 @@ static DIRECTORY_HOST: DirectoryHostInit = DirectoryHostInit {
     not_open: directory_error,
 };
 
-static TEMP_HOST: TempHostInit = TempHostInit {
+pub(super) static TEMP_HOST: TempHostInit = TempHostInit {
     paths: &raw const reovim_native_path_host,
     directories: (&raw const DIRECTORY_HOST).cast(),
     allocation: &raw const reovim_allocation_host,
@@ -657,19 +651,7 @@ pub(super) fn autoread_ptr() -> *const i32 {
     (&raw const globals_retired::p_ar).cast()
 }
 
-static READ_HOST: ReadHost = ReadHost {
-    messages: &raw const reovim_message_core_host,
-    dispatch: &raw const reovim_autocmd_dispatch_host,
-    exceptions: &raw const reovim_ex_exception_host,
-    lines: &raw const REOVIM_MEMLINE_HOST.0,
-    temp: (&raw const TEMP_HOST).cast(),
-    events: [
-        EVENT_BUFDELETE,
-        EVENT_BUFWIPEOUT,
-        EVENT_BUFNEW,
-        EVENT_BUFADD,
-    ],
-};
+static READ_HOST: ReadHost = ReadHost(0);
 
 pub(super) const INPUT_EVENTS: [i32; 11] = [
     EVENT_BUFREADCMD,

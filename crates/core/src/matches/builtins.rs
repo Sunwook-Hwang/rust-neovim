@@ -5,21 +5,21 @@ use crate::{
     value::{Dict, Value},
 };
 unsafe fn number(tv: *const Value, h: &Host) -> i32 {
-    unsafe { value::reovim_tv_get_number_chk(h.values, tv, ptr::null_mut()) as i32 }
+    unsafe { value::reovim_tv_get_number_chk(h.values(), tv, ptr::null_mut()) as i32 }
 }
 unsafe fn string(tv: *const Value, buf: *mut u8, h: &Host) -> *const u8 {
     unsafe {
-        let s = value::reovim_tv_get_string_buf_chk(h.values, tv, buf);
-        if s.is_null() { (*h.values).empty } else { s }
+        let s = value::reovim_tv_get_string_buf_chk(h.values(), tv, buf);
+        if s.is_null() { (*h.values()).empty } else { s }
     }
 }
 unsafe fn dictionary_item(dict: *const Dict, key: *const u8, h: &Host) -> *mut value::DictItem {
-    unsafe { value::reovim_tv_dict_find(h.values, dict, key, -1) }
+    unsafe { value::reovim_tv_dict_find(h.values(), dict, key, -1) }
 }
 unsafe fn put_text(dict: *mut Dict, key: &core::ffi::CStr, text: *const u8, h: &Host) {
     unsafe {
         value::reovim_tv_dict_add_str_len(
-            h.values,
+            h.values(),
             dict,
             key.as_ptr().cast(),
             key.count_bytes(),
@@ -63,14 +63,16 @@ pub unsafe fn matchadd_dict_arg(
         let dict = (*tv).data.dict;
         let item = dictionary_item(dict, c"conceal".as_ptr().cast(), h);
         if !item.is_null() {
-            *conceal = string(ptr::addr_of!((*item).value), h.conceal_scratch, h)
+            *conceal = string(ptr::addr_of!((*item).value), h.conceal_scratch(), h)
         }
         let item = dictionary_item(dict, c"window".as_ptr().cast(), h);
         if item.is_null() {
             return 1;
         }
-        *window =
-            value::window::reovim_find_win_by_nr_or_id(ptr::addr_of_mut!((*item).value), h.windows);
+        *window = value::window::reovim_find_win_by_nr_or_id(
+            ptr::addr_of_mut!((*item).value),
+            h.windows(),
+        );
         if (*window).is_null() {
             report_match_error(8, 0, ptr::null(), h);
             0
@@ -84,7 +86,7 @@ pub unsafe fn matchadd_dict_arg(
 pub unsafe fn f_clearmatches(args: *mut Value, _ret: *mut Value, h: &Host) {
     unsafe {
         let w: *mut c_void = value::expression::evaluator::cursor::reovim_get_optional_window(
-            h.evaluator_cursor,
+            h.evaluator_cursor(),
             args,
             0,
         )
@@ -99,33 +101,34 @@ pub unsafe fn f_clearmatches(args: *mut Value, _ret: *mut Value, h: &Host) {
 pub unsafe fn f_getmatches(args: *mut Value, ret: *mut Value, h: &Host) {
     unsafe {
         let w: *mut c_void = value::expression::evaluator::cursor::reovim_get_optional_window(
-            h.evaluator_cursor,
+            h.evaluator_cursor(),
             args,
             0,
         )
         .cast();
-        value::reovim_tv_list_alloc_ret(h.values, ret, -3);
+        value::reovim_tv_list_alloc_ret(h.values(), ret, -3);
         if w.is_null() {
             return;
         }
         let mut item = head(w, h);
         while !item.is_null() {
-            let dict = value::reovim_tv_dict_alloc(h.values);
+            let dict = value::reovim_tv_dict_alloc(h.values());
             if (*item).regexp.prog.is_null() {
                 for i in 0..(*item).count {
                     let p = *(*item).positions.add(i as usize);
                     if p.line == 0 {
                         break;
                     }
-                    let list = value::reovim_tv_list_alloc(h.values, if p.col > 0 { 3 } else { 1 });
-                    value::reovim_tv_list_append_number(h.values, list, p.line as i64);
+                    let list =
+                        value::reovim_tv_list_alloc(h.values(), if p.col > 0 { 3 } else { 1 });
+                    value::reovim_tv_list_append_number(h.values(), list, p.line as i64);
                     if p.col > 0 {
-                        value::reovim_tv_list_append_number(h.values, list, p.col as i64);
-                        value::reovim_tv_list_append_number(h.values, list, p.len as i64)
+                        value::reovim_tv_list_append_number(h.values(), list, p.col as i64);
+                        value::reovim_tv_list_append_number(h.values(), list, p.len as i64)
                     }
                     let mut key = [0u8; 30];
                     let len = position_key(i + 1, &mut key);
-                    value::reovim_tv_dict_add_list(h.values, dict, key.as_ptr(), len, list);
+                    value::reovim_tv_dict_add_list(h.values(), dict, key.as_ptr(), len, list);
                 }
             } else {
                 put_text(dict, c"pattern", (*item).pattern, h)
@@ -133,18 +136,18 @@ pub unsafe fn f_getmatches(args: *mut Value, ret: *mut Value, h: &Host) {
             put_text(
                 dict,
                 c"group",
-                boundary::reovim_group_syn_id2name((*item).group, h.groups),
+                boundary::reovim_group_syn_id2name((*item).group, h.groups()),
                 h,
             );
             value::reovim_tv_dict_add_nr(
-                h.values,
+                h.values(),
                 dict,
                 c"priority".as_ptr().cast(),
                 8,
                 (*item).priority as i64,
             );
             value::reovim_tv_dict_add_nr(
-                h.values,
+                h.values(),
                 dict,
                 c"id".as_ptr().cast(),
                 2,
@@ -156,7 +159,7 @@ pub unsafe fn f_getmatches(args: *mut Value, ret: *mut Value, h: &Host) {
                 buf[len as usize] = 0;
                 put_text(dict, c"conceal", buf.as_ptr(), h)
             }
-            value::reovim_tv_list_append_dict(h.values, (*ret).data.list, dict);
+            value::reovim_tv_list_append_dict(h.values(), (*ret).data.list, dict);
             item = (*item).next;
         }
     }
@@ -166,7 +169,7 @@ pub unsafe fn f_getmatches(args: *mut Value, ret: *mut Value, h: &Host) {
 pub unsafe fn f_setmatches(args: *mut Value, ret: *mut Value, h: &Host) {
     unsafe {
         let window: *mut c_void = value::expression::evaluator::cursor::reovim_get_optional_window(
-            h.evaluator_cursor,
+            h.evaluator_cursor(),
             args,
             1,
         )
@@ -219,7 +222,7 @@ pub unsafe fn f_setmatches(args: *mut Value, ret: *mut Value, h: &Host) {
             let mut i = 0;
             if pattern.is_null() {
                 if positions.is_null() {
-                    positions = value::reovim_tv_list_alloc(h.values, 9)
+                    positions = value::reovim_tv_list_alloc(h.values(), 9)
                 }
                 i = 1;
                 while i < 9 {
@@ -233,7 +236,7 @@ pub unsafe fn f_setmatches(args: *mut Value, ret: *mut Value, h: &Host) {
                         return;
                     }
                     value::reovim_tv_list_append_tv(
-                        h.values,
+                        h.values(),
                         positions,
                         ptr::addr_of!((*pos).value),
                     );
@@ -243,29 +246,30 @@ pub unsafe fn f_setmatches(args: *mut Value, ret: *mut Value, h: &Host) {
             }
             let mut group_buf = [0u8; 65];
             let group = value::reovim_tv_dict_get_string_buf(
-                h.values,
+                h.values(),
                 dict,
                 c"group".as_ptr().cast(),
                 group_buf.as_mut_ptr(),
             );
             let priority = value::reovim_tv_dict_get_number_def(
-                h.values,
+                h.values(),
                 dict,
                 c"priority".as_ptr().cast(),
                 0,
             ) as i32;
-            let id = value::reovim_tv_dict_get_number_def(h.values, dict, c"id".as_ptr().cast(), 0)
-                as i32;
+            let id =
+                value::reovim_tv_dict_get_number_def(h.values(), dict, c"id".as_ptr().cast(), 0)
+                    as i32;
             let conceal_item = dictionary_item(dict, c"conceal".as_ptr().cast(), h);
             let conceal = if conceal_item.is_null() {
                 ptr::null()
             } else {
-                string(ptr::addr_of!((*conceal_item).value), h.conceal_scratch, h)
+                string(ptr::addr_of!((*conceal_item).value), h.conceal_scratch(), h)
             };
             if i == 0 {
                 let mut pattern_buf = [0u8; 65];
                 let text = value::reovim_tv_dict_get_string_buf(
-                    h.values,
+                    h.values(),
                     dict,
                     c"pattern".as_ptr().cast(),
                     pattern_buf.as_mut_ptr(),
@@ -297,7 +301,7 @@ pub unsafe fn f_setmatches(args: *mut Value, ret: *mut Value, h: &Host) {
                 {
                     failed = true
                 }
-                value::reovim_tv_list_unref(h.values, positions);
+                value::reovim_tv_list_unref(h.values(), positions);
                 positions = ptr::null_mut()
             }
             li = (*li).next;
@@ -313,19 +317,19 @@ pub unsafe fn f_matchadd(args: *mut Value, ret: *mut Value, h: &Host) {
     unsafe {
         let mut group_buf = [0u8; 65];
         let mut pattern_buf = [0u8; 65];
-        let name = value::reovim_tv_get_string_buf_chk(h.values, args, group_buf.as_mut_ptr());
+        let name = value::reovim_tv_get_string_buf_chk(h.values(), args, group_buf.as_mut_ptr());
         let pattern =
-            value::reovim_tv_get_string_buf_chk(h.values, args.add(1), pattern_buf.as_mut_ptr());
+            value::reovim_tv_get_string_buf_chk(h.values(), args.add(1), pattern_buf.as_mut_ptr());
         (*ret).data.number = -1;
         if name.is_null() || pattern.is_null() {
             return;
         }
         let (mut priority, mut id, mut error, mut conceal, mut window) =
-            (10, -1, false, ptr::null(), *h.current_window);
+            (10, -1, false, ptr::null(), *h.current_window());
         if (*args.add(2)).kind != 0 {
-            priority = value::reovim_tv_get_number_chk(h.values, args.add(2), &mut error) as i32;
+            priority = value::reovim_tv_get_number_chk(h.values(), args.add(2), &mut error) as i32;
             if (*args.add(3)).kind != 0 {
-                id = value::reovim_tv_get_number_chk(h.values, args.add(3), &mut error) as i32;
+                id = value::reovim_tv_get_number_chk(h.values(), args.add(3), &mut error) as i32;
                 if (*args.add(4)).kind != 0
                     && matchadd_dict_arg(args.add(4), &mut conceal, &mut window, h) == 0
                 {
@@ -358,7 +362,7 @@ pub unsafe fn f_matchaddpos(args: *mut Value, ret: *mut Value, h: &Host) {
     unsafe {
         (*ret).data.number = -1;
         let mut buf = [0u8; 65];
-        let name = value::reovim_tv_get_string_buf_chk(h.values, args, buf.as_mut_ptr());
+        let name = value::reovim_tv_get_string_buf_chk(h.values(), args, buf.as_mut_ptr());
         if name.is_null() {
             return;
         }
@@ -371,11 +375,11 @@ pub unsafe fn f_matchaddpos(args: *mut Value, ret: *mut Value, h: &Host) {
             return;
         }
         let (mut priority, mut id, mut error, mut conceal, mut window) =
-            (10, -1, false, ptr::null(), *h.current_window);
+            (10, -1, false, ptr::null(), *h.current_window());
         if (*args.add(2)).kind != 0 {
-            priority = value::reovim_tv_get_number_chk(h.values, args.add(2), &mut error) as i32;
+            priority = value::reovim_tv_get_number_chk(h.values(), args.add(2), &mut error) as i32;
             if (*args.add(3)).kind != 0 {
-                id = value::reovim_tv_get_number_chk(h.values, args.add(3), &mut error) as i32;
+                id = value::reovim_tv_get_number_chk(h.values(), args.add(3), &mut error) as i32;
                 if (*args.add(4)).kind != 0
                     && matchadd_dict_arg(args.add(4), &mut conceal, &mut window, h) == 0
                 {
@@ -408,21 +412,21 @@ pub unsafe fn f_matcharg(args: *mut Value, ret: *mut Value, h: &Host) {
     unsafe {
         let id = number(args, h);
         let valid = (1..=3).contains(&id);
-        value::reovim_tv_list_alloc_ret(h.values, ret, if valid { 2 } else { 0 });
+        value::reovim_tv_list_alloc_ret(h.values(), ret, if valid { 2 } else { 0 });
         if valid {
-            let item = get_match(*h.current_window, id, h);
+            let item = get_match(*h.current_window(), id, h);
             let list = (*ret).data.list;
             if !item.is_null() {
                 value::reovim_tv_list_append_string(
-                    h.values,
+                    h.values(),
                     list,
-                    boundary::reovim_group_syn_id2name((*item).group, h.groups),
+                    boundary::reovim_group_syn_id2name((*item).group, h.groups()),
                     -1,
                 );
-                value::reovim_tv_list_append_string(h.values, list, (*item).pattern, -1)
+                value::reovim_tv_list_append_string(h.values(), list, (*item).pattern, -1)
             } else {
-                value::reovim_tv_list_append_string(h.values, list, ptr::null(), 0);
-                value::reovim_tv_list_append_string(h.values, list, ptr::null(), 0)
+                value::reovim_tv_list_append_string(h.values(), list, ptr::null(), 0);
+                value::reovim_tv_list_append_string(h.values(), list, ptr::null(), 0)
             }
         }
     }
@@ -432,7 +436,7 @@ pub unsafe fn f_matcharg(args: *mut Value, ret: *mut Value, h: &Host) {
 pub unsafe fn f_matchdelete(args: *mut Value, ret: *mut Value, h: &Host) {
     unsafe {
         let window: *mut c_void = value::expression::evaluator::cursor::reovim_get_optional_window(
-            h.evaluator_cursor,
+            h.evaluator_cursor(),
             args,
             1,
         )
@@ -454,7 +458,7 @@ pub unsafe fn ex_match(e: *mut Exarg, h: &Host) {
         }
         let id = (*e).line2;
         if (*e).skip == 0 {
-            match_delete(*h.current_window, id, false, h);
+            match_delete(*h.current_window(), id, false, h);
         }
         let arg = (*e).arg;
         let ends = |c: u8| crate::completion::user::reovim_ends_excmd(c as i8 as i32) != 0;
@@ -483,13 +487,13 @@ pub unsafe fn ex_match(e: *mut Exarg, h: &Host) {
                     allocation::reovim_xmemdupz(
                         arg.cast(),
                         split.offset_from(arg) as usize,
-                        h.allocation,
+                        h.allocation(),
                     )
                     .cast()
                 };
                 let p = crate::text::reovim_text_skipwhite(split);
                 if *p == 0 {
-                    allocation::reovim_xfree(group.cast(), h.allocation);
+                    allocation::reovim_xfree(group.cast(), h.allocation());
                     report_match_error(2, 0, arg, h);
                     return;
                 }
@@ -500,27 +504,27 @@ pub unsafe fn ex_match(e: *mut Exarg, h: &Host) {
                     ptr::null_mut(),
                     ptr::null_mut(),
                     ptr::null_mut(),
-                    h.regex,
+                    h.regex(),
                 );
                 if (*e).skip == 0 {
                     if *end != 0 && !ends(*crate::text::reovim_text_skipwhite(end.add(1))) {
-                        allocation::reovim_xfree(group.cast(), h.allocation);
+                        allocation::reovim_xfree(group.cast(), h.allocation());
                         (*e).errmsg = crate::command::services::reovim_ex_errmsg(
-                            h.trailing_error,
+                            h.trailing_error(),
                             end,
-                            h.services,
+                            h.services(),
                         );
                         return;
                     }
                     if *end != *p {
-                        allocation::reovim_xfree(group.cast(), h.allocation);
+                        allocation::reovim_xfree(group.cast(), h.allocation());
                         report_match_error(2, 0, p, h);
                         return;
                     }
                     let delimiter = *end;
                     *end = 0;
                     match_add(
-                        *h.current_window,
+                        *h.current_window(),
                         group,
                         p.add(1),
                         10,
@@ -529,7 +533,7 @@ pub unsafe fn ex_match(e: *mut Exarg, h: &Host) {
                         ptr::null(),
                         h,
                     );
-                    allocation::reovim_xfree(group.cast(), h.allocation);
+                    allocation::reovim_xfree(group.cast(), h.allocation());
                     *end = delimiter;
                 }
             }

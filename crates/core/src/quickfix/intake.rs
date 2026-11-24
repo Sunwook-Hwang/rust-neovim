@@ -107,7 +107,7 @@ unsafe fn file(e: *mut Exarg) {
     unsafe {
         let w = retired::window_host();
         let owner = &retired::reovim_quickfix_host;
-        let mut s = *owner.global;
+        let mut s = *owner.global();
         assert!(!s.is_null());
         if !pre((*e).cmdidx, 0, false) {
             return;

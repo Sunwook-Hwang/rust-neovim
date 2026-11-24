@@ -34,7 +34,7 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
     unsafe {
         let read = retired::read_host();
         let w = read.windows();
-        let m = &*read.messages;
+        let m = &*read.messages();
         let o = &*m.options;
         let current = w.current_buf;
         let win = w.current_win;
@@ -120,7 +120,7 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                 reovim_shortmess(b'F'.into(), o),
             ) != 1
             {
-                if !crate::ex_eval::reovim_aborting(read.exceptions) {
+                if !crate::ex_eval::reovim_aborting(read.exceptions()) {
                     retired::reload_error(1, *field::<*mut u8>(buf, w.buf_fname));
                 }
                 if backup_valid() && buf == *current {
@@ -128,7 +128,7 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
                         if memline::reovim_ml_delete_current(
                             *field::<i32>(buf, w.buf_lines),
                             0,
-                            read.lines,
+                            read.lines(),
                         ) == 0
                         {
                             break;

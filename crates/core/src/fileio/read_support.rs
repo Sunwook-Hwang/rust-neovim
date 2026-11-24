@@ -24,23 +24,47 @@ unsafe extern "C" {
     fn close(fd: i32) -> i32;
 }
 
-#[repr(C)]
-pub(crate) struct ReadHost {
-    pub(crate) messages: *const MessageHost,
-    pub(crate) dispatch: *const DispatchHost,
-    pub(crate) exceptions: *const ExceptionHost,
-    pub(crate) lines: *const Lines,
-    pub(super) temp: *const TempHost,
-    pub(super) events: [i32; 4],
+#[repr(transparent)]
+pub(crate) struct ReadHost(pub(super) u8);
+impl ReadHost {
+    #[inline(always)]
+    pub(crate) fn messages(&self) -> *const MessageHost {
+        &raw const crate::decoration_provider::reovim_message_core_host
+    }
+    #[inline(always)]
+    pub(crate) fn dispatch(&self) -> *const DispatchHost {
+        &raw const crate::autocmd::retired::reovim_autocmd_dispatch_host
+    }
+    #[inline(always)]
+    pub(crate) fn exceptions(&self) -> *const ExceptionHost {
+        &raw const crate::ex_eval::retired::reovim_ex_exception_host
+    }
+    #[inline(always)]
+    pub(crate) fn lines(&self) -> *const Lines {
+        &raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST.0
+    }
+    #[inline(always)]
+    pub(super) fn temp(&self) -> *const TempHost {
+        (&raw const super::retired::TEMP_HOST).cast()
+    }
+    #[inline(always)]
+    pub(super) const fn events(&self) -> [i32; 4] {
+        [
+            super::retired::EVENT_BUFDELETE,
+            super::retired::EVENT_BUFWIPEOUT,
+            super::retired::EVENT_BUFNEW,
+            super::retired::EVENT_BUFADD,
+        ]
+    }
 }
 
 impl ReadHost {
     pub(super) unsafe fn autocmd_did_filetype(&self, buffer: *mut c_void) -> *mut bool {
         // The autocommand engine records FileType execution separately from b_did_filetype.
-        unsafe { field(buffer, (*(*self.dispatch).engine).buffer[3]) }
+        unsafe { field(buffer, (*(*self.dispatch()).engine).buffer[3]) }
     }
     pub(crate) unsafe fn windows(&self) -> &WindowHost {
-        unsafe { &*(*(*self.messages).options).windows }
+        unsafe { &*(*(*self.messages()).options).windows }
     }
     pub(super) unsafe extern "C-unwind" fn convert(
         &self,
@@ -49,8 +73,8 @@ impl ReadHost {
         fd: *mut i32,
     ) -> *mut u8 {
         unsafe {
-            let m = &*self.messages;
-            let mut temp = (*self.temp).tempname();
+            let m = &*self.messages();
+            let mut temp = (*self.temp()).tempname();
             let error = if temp.is_null() {
                 Some(0)
             } else {
@@ -88,14 +112,14 @@ impl ReadHost {
                     ptr::null_mut(),
                     false,
                     *w.current_buf,
-                    self.dispatch,
+                    self.dispatch(),
                 );
             };
             if *field::<i32>(orig, w.buf_listed) != 0 {
-                apply(self.events[0]);
+                apply(self.events()[0]);
             }
-            apply(self.events[1]);
-            if reovim_aborting(self.exceptions) {
+            apply(self.events()[1]);
+            if reovim_aborting(self.exceptions()) {
                 return 0;
             }
             if *w.current_buf != orig {
@@ -105,18 +129,18 @@ impl ReadHost {
             if reovim_setfname(*w.current_buf, name, short, false, w) != 0 {
                 *field::<i32>(*w.current_buf, w.buffer_flags) |= super::retired::BF_NOTEDITED;
             }
-            apply(self.events[2]);
+            apply(self.events()[2]);
             if *field::<i32>(*w.current_buf, w.buf_listed) != 0 {
-                apply(self.events[3]);
+                apply(self.events()[3]);
             }
-            if reovim_aborting(self.exceptions) {
+            if reovim_aborting(self.exceptions()) {
                 return 0;
             }
             if **field::<*mut u8>(*w.current_buf, w.buffer_filetype) == 0 {
                 if reovim_autocmd_group_exists(c"filetypedetect".as_ptr().cast(), ptr::null()) {
                     // Group parsing can temporarily terminate the input.
                     let mut args = *b"filetypedetect BufRead\0";
-                    reovim_autocmd_do(args.as_mut_ptr(), false, ptr::null_mut(), self.dispatch);
+                    reovim_autocmd_do(args.as_mut_ptr(), false, ptr::null_mut(), self.dispatch());
                 }
                 reovim_do_modelines(0, w);
             }
@@ -136,12 +160,12 @@ impl ReadHost {
             let mut ok = 1;
             while n <= *field::<i32>(from, w.buf_lines) {
                 let copy = reovim_xmemdupz(
-                    reovim_ml_get_buf(from, n, self.lines).cast(),
-                    reovim_ml_get_length(from, n, self.lines) as usize,
-                    (*self.messages).allocation,
+                    reovim_ml_get_buf(from, n, self.lines()).cast(),
+                    reovim_ml_get_length(from, n, self.lines()) as usize,
+                    (*self.messages()).allocation,
                 );
-                ok = reovim_ml_append_current(n - 1, copy.cast(), 0, 0, self.lines);
-                reovim_xfree(copy.cast(), (*self.messages).allocation);
+                ok = reovim_ml_append_current(n - 1, copy.cast(), 0, 0, self.lines());
+                reovim_xfree(copy.cast(), (*self.messages()).allocation);
                 if ok == 0 {
                     break;
                 }
@@ -151,7 +175,7 @@ impl ReadHost {
                 *w.current_buf = from;
                 let mut n = *field::<i32>(from, w.buf_lines);
                 while n > 0 {
-                    if reovim_ml_delete_current(n, 0, self.lines) == 0 {
+                    if reovim_ml_delete_current(n, 0, self.lines()) == 0 {
                         ok = 0;
                         break;
                     }

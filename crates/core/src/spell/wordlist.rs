@@ -24,10 +24,8 @@ const M_SEEK: i32 = 6;
 const M_NOTOPEN: i32 = 7;
 const M_ADDED: i32 = 8;
 
-#[repr(C)]
-pub struct WordListHost {
-    pub(super) _unused: u8,
-}
+#[repr(transparent)]
+pub struct WordListHost(pub(super) u8);
 unsafe extern "C" {
     fn ftell(fd: *mut c_void) -> core::ffi::c_long;
     fn fseek(fd: *mut c_void, offset: core::ffi::c_long, whence: i32) -> i32;

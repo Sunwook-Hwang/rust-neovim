@@ -5801,10 +5801,7 @@ pub static reovim_regex_host: RegexHost = RegexHost {
 /// Retired `regexp.c` boundary host table (`reovim_regex_boundary_host`).
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
-pub static reovim_regex_boundary_host: boundaries::BoundaryHost = boundaries::BoundaryHost {
-    regex: &raw const reovim_regex_host,
-    cpo: (&raw const globals_retired::p_cpo).cast(),
-};
+pub static reovim_regex_boundary_host: boundaries::BoundaryHost = boundaries::BoundaryHost(0);
 
 /// # Safety
 /// Retains Neovim's C `re_multiline` entry point contract.

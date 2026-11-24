@@ -14,23 +14,71 @@ const PATH_FLAGS: u32 = 2 | 4;
 #[cfg(not(any(unix, windows)))]
 const PATH_FLAGS: u32 = 0;
 
-#[repr(C)]
-pub struct PathHost {
-    pub allocation: *const AllocationHost,
-    pub options: *const OptionHost,
-    pub flags: *const u32,
-    pub autochdir: *const i32,
-    pub did_lcd: *const i32,
-    pub current_buffer: *const *const c_void,
-    pub view_directory: *const *const u8,
-    pub offsets: *const usize,
-    pub home: unsafe extern "C-unwind" fn(*const u8) -> *mut u8,
-    pub cluster: unsafe extern "C" fn(*const u8) -> i32,
-    pub entry_name: unsafe extern "C" fn(*mut c_void) -> *mut u8,
-    pub full_name: unsafe extern "C-unwind" fn(*const u8, *mut u8, usize, bool) -> i32,
-    pub add_separator: unsafe extern "C" fn(*mut u8) -> bool,
-    pub source: unsafe extern "C-unwind" fn(*const u8) -> i32,
-    pub error: unsafe extern "C-unwind" fn(i32, *const u8),
+#[repr(transparent)]
+pub struct PathHost(pub(crate) u8);
+impl PathHost {
+    #[inline(always)]
+    pub(crate) fn allocation(&self) -> *const AllocationHost {
+        &raw const super::retired::reovim_allocation_host
+    }
+    #[inline(always)]
+    pub(crate) fn options(&self) -> *const OptionHost {
+        &raw const super::retired::reovim_option_host
+    }
+    #[inline(always)]
+    pub(crate) fn flags(&self) -> *const u32 {
+        (&raw const crate::startup::globals_retired::ssop_flags).cast::<u32>()
+    }
+    #[inline(always)]
+    pub(crate) fn autochdir(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::p_acd).cast::<i32>()
+    }
+    #[inline(always)]
+    pub(crate) fn did_lcd(&self) -> *const i32 {
+        &raw const super::retired::did_lcd
+    }
+    #[inline(always)]
+    pub(crate) fn current_buffer(&self) -> *const *const c_void {
+        ((&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn view_directory(&self) -> *const *const u8 {
+        ((&raw const crate::startup::globals_retired::p_vdir).cast::<*const u8>()).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn offsets(&self) -> *const usize {
+        (&raw const super::retired::reovim_session_path_offsets).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn home(&self) -> unsafe extern "C-unwind" fn(*const u8) -> *mut u8 {
+        super::retired::reovim_session_home
+    }
+    #[inline(always)]
+    pub(crate) fn cluster(&self) -> unsafe extern "C" fn(*const u8) -> i32 {
+        super::retired::utfc_ptr2len
+    }
+    #[inline(always)]
+    pub(crate) fn entry_name(&self) -> unsafe extern "C" fn(*mut c_void) -> *mut u8 {
+        super::retired::reovim_session_entry
+    }
+    #[inline(always)]
+    pub(crate) fn full_name(
+        &self,
+    ) -> unsafe extern "C-unwind" fn(*const u8, *mut u8, usize, bool) -> i32 {
+        super::retired::reovim_session_full_name
+    }
+    #[inline(always)]
+    pub(crate) fn add_separator(&self) -> unsafe extern "C" fn(*mut u8) -> bool {
+        super::retired::add_pathsep
+    }
+    #[inline(always)]
+    pub(crate) fn source(&self) -> unsafe extern "C-unwind" fn(*const u8) -> i32 {
+        super::retired::reovim_session_source
+    }
+    #[inline(always)]
+    pub(crate) fn error(&self) -> unsafe extern "C-unwind" fn(i32, *const u8) {
+        super::retired::reovim_session_path_error
+    }
 }
 unsafe extern "C" {
     fn fprintf(file: *mut c_void, format: *const u8, ...) -> i32;
@@ -40,7 +88,7 @@ unsafe fn buffer_name(buffer: *const c_void, index: usize, h: &PathHost) -> *mut
     unsafe {
         buffer
             .cast::<u8>()
-            .add(*h.offsets.add(index))
+            .add(*h.offsets().add(index))
             .cast::<*mut u8>()
             .read()
     }
@@ -56,10 +104,10 @@ pub unsafe extern "C-unwind" fn reovim_ses_get_fname(
         let h = &*host;
         let short = buffer_name(buffer, 0, h);
         if !short.is_null()
-            && flags == h.flags
-            && *h.flags & (4096 | 2048) != 0
-            && *h.autochdir == 0
-            && *h.did_lcd == 0
+            && flags == h.flags()
+            && *h.flags() & (4096 | 2048) != 0
+            && *h.autochdir() == 0
+            && *h.did_lcd() == 0
         {
             short
         } else {
@@ -76,7 +124,7 @@ pub unsafe extern "C-unwind" fn reovim_ses_escape_fname(
 ) -> *mut u8 {
     unsafe {
         let h = &*host;
-        let home = (h.home)(name);
+        let home = (h.home())(name);
         let mut p = home;
         while *p != 0 {
             if *p == b'\\' {
@@ -86,12 +134,12 @@ pub unsafe extern "C-unwind" fn reovim_ses_escape_fname(
             let length = if *p < 0x80 && *p.add(1) < 0x80 {
                 1
             } else {
-                (h.cluster)(p) as usize
+                (h.cluster())(p) as usize
             };
             p = p.add(length);
         }
-        let escaped = crate::completion::reovim_vim_strsave_fnameescape(home, 0, h.options);
-        ((*h.allocation).free)(home.cast());
+        let escaped = crate::completion::reovim_vim_strsave_fnameescape(home, 0, h.options());
+        ((*h.allocation()).free)(home.cast());
         escaped
     }
 }
@@ -107,7 +155,7 @@ pub unsafe extern "C-unwind" fn reovim_ses_put_fname(
         let h = &*host;
         let escaped = reovim_ses_escape_fname(name, flags, host);
         let result = i32::from(fputs(escaped, file) >= 0);
-        ((*h.allocation).free)(escaped.cast());
+        ((*h.allocation()).free)(escaped.cast());
         result
     }
 }
@@ -156,21 +204,21 @@ pub unsafe extern "C-unwind" fn reovim_ses_arglist(
         let mut index = 0;
         while index < (*array).len {
             let entry = (*array).data.add(index as usize * AENTRY_SIZE).cast();
-            let mut name = (h.entry_name)(entry);
+            let mut name = (h.entry_name())(entry);
             if !name.is_null() {
                 if full {
-                    buffer = reovim_xmalloc(MAXPATHL, h.allocation).cast();
-                    (h.full_name)(name, buffer, MAXPATHL, false);
+                    buffer = reovim_xmalloc(MAXPATHL, h.allocation()).cast();
+                    (h.full_name())(name, buffer, MAXPATHL, false);
                     name = buffer;
                 }
                 let escaped = reovim_ses_escape_fname(name, flags, host);
                 if fprintf(file, c"$argadd %s\n".as_ptr().cast(), escaped) < 0 {
-                    ((*h.allocation).free)(escaped.cast());
-                    ((*h.allocation).free)(buffer.cast());
+                    ((*h.allocation()).free)(escaped.cast());
+                    ((*h.allocation()).free)(buffer.cast());
                     return 0;
                 }
-                ((*h.allocation).free)(escaped.cast());
-                ((*h.allocation).free)(buffer.cast());
+                ((*h.allocation()).free)(escaped.cast());
+                ((*h.allocation()).free)(buffer.cast());
             }
             index += 1;
         }
@@ -219,12 +267,12 @@ pub unsafe extern "C-unwind" fn reovim_get_view_file(
 ) -> *mut u8 {
     unsafe {
         let h = &*host;
-        let full = buffer_name(*h.current_buffer, 1, h);
+        let full = buffer_name(*h.current_buffer(), 1, h);
         if full.is_null() {
-            (h.error)(0, ptr::null());
+            (h.error())(0, ptr::null());
             return ptr::null_mut();
         }
-        let home = (h.home)(full);
+        let home = (h.home())(full);
         let name = bytes(home);
         let flags = PATH_FLAGS;
         let unix = flags & 1 != 0;
@@ -241,10 +289,10 @@ pub unsafe extern "C-unwind" fn reovim_get_view_file(
                 .count()
         };
         let name_length = name.len();
-        let dir_length = bytes(*h.view_directory).len();
+        let dir_length = bytes(*h.view_directory()).len();
         let result =
-            reovim_xmalloc(name_length + extra + dir_length + 9, h.allocation).cast::<u8>();
-        ptr::copy_nonoverlapping(*h.view_directory, result, dir_length + 1);
+            reovim_xmalloc(name_length + extra + dir_length + 9, h.allocation()).cast::<u8>();
+        ptr::copy_nonoverlapping(*h.view_directory(), result, dir_length + 1);
         // add_pathsep reports success both when adding and when already present.
         // Its only possible mutation is one separator plus NUL; retain MAXPATHL
         // failure behavior and reuse the directory copy length after the call.
@@ -254,7 +302,7 @@ pub unsafe extern "C-unwind" fn reovim_get_view_file(
                 result.add(dir_length),
                 PATH_FLAGS,
             ) == 0;
-        let added = (h.add_separator)(result) && needs_separator;
+        let added = (h.add_separator())(result) && needs_separator;
         let mut output = result.add(dir_length + usize::from(added));
         output = if unix {
             encode_view_name::<true>(name, output, flags)
@@ -264,7 +312,7 @@ pub unsafe extern "C-unwind" fn reovim_get_view_file(
         *output = b'=';
         *output.add(1) = character;
         ptr::copy_nonoverlapping(c".vim".as_ptr().cast::<u8>(), output.add(2), 5);
-        ((*h.allocation).free)(home.cast());
+        ((*h.allocation()).free)(home.cast());
         result
     }
 }
@@ -277,29 +325,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_loadview(character: u8, host: *const P
         if name.is_null() {
             return;
         }
-        if (h.source)(name) == 0 {
-            (h.error)(1, name);
+        if (h.source())(name) == 0 {
+            (h.error())(1, name);
         }
-        ((*h.allocation).free)(name.cast());
+        ((*h.allocation()).free)(name.cast());
     }
 }
-crate::foundations::layout!(
-    reovim_session_path_host_layout,
-    PathHost {
-        allocation,
-        options,
-        flags,
-        autochdir,
-        did_lcd,
-        current_buffer,
-        view_directory,
-        offsets,
-        home,
-        cluster,
-        entry_name,
-        full_name,
-        add_separator,
-        source,
-        error
-    }
-);

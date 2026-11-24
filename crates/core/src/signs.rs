@@ -44,38 +44,131 @@ pub(super) const BUFFER_NAME: usize = 176;
 /// `HLF_D`
 const DISPLAY_HIGHLIGHT: i32 = 5;
 
-#[repr(C)]
-pub struct Host {
-    pub allocation: *const AllocationHost,
-    pub arrays: *const ArrayHost,
-    pub names: *mut Map,
-    pub namespaces: *mut Map,
-    pub items: *mut NativeVec<SignHighlight>,
-    pub groups: *const BoundaryHost,
-    pub screen: *const ScreenHost,
-    pub options: *const OptionHost,
-    pub regex: *const RegexHost,
-    pub values: *const ValueHost,
-    pub first_break: unsafe extern "C" fn(i32, i32) -> bool,
-    pub error_texts: *const *const u8,
-    pub number_scratch: *mut u8,
-    pub extmarks: *const crate::extmark::Host,
-    pub namespace_ids: *mut NativeVec<i64>,
-    pub create_namespace: unsafe extern "C" fn(ApiString) -> i64,
-    pub first_buffer: *const *mut c_void,
-    pub describe_namespace: unsafe extern "C" fn(i32, *const u8) -> *const u8,
-    pub expression: *const value::expression::ExpressionHost,
-    pub builtin_buffers: *const value::expression::evaluator::buffer_builtins::BufferBuiltinHost,
-    pub windows: *const value::window::WindowHost,
-    pub cursor: *const crate::cursor::CursorHost,
-    pub motion: *const crate::input::edit::motion::MotionHost,
-    pub services: *const crate::command::services::ServiceHost,
-    pub fold_open: unsafe extern "C" fn(),
-    pub text: *const value::expression::text::TextHost,
-    pub expand_state: *mut i32,
-    pub expand_offsets: [usize; 2],
-    pub expand_contexts: [i32; 5],
-    pub message_formats: *const *const u8,
+#[repr(transparent)]
+pub struct Host(pub(super) u8);
+impl Host {
+    #[inline(always)]
+    pub(crate) fn allocation(&self) -> *const AllocationHost {
+        (&raw const retired::reovim_allocation_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn arrays(&self) -> *const ArrayHost {
+        (&raw const retired::reovim_array_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn names(&self) -> *mut Map {
+        &raw mut retired::SIGN_MAP
+    }
+    #[inline(always)]
+    pub(crate) fn namespaces(&self) -> *mut Map {
+        &raw mut retired::namespace_ids
+    }
+    #[inline(always)]
+    pub(crate) fn items(&self) -> *mut NativeVec<SignHighlight> {
+        (&raw mut retired::decor_items).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn groups(&self) -> *const BoundaryHost {
+        (&raw const retired::reovim_highlight_group_boundary_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn screen(&self) -> *const ScreenHost {
+        (&raw const retired::reovim_screen_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn options(&self) -> *const OptionHost {
+        (&raw const retired::reovim_option_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn regex(&self) -> *const RegexHost {
+        (&raw const retired::reovim_regex_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn values(&self) -> *const ValueHost {
+        (&raw const retired::reovim_value_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn first_break(&self) -> unsafe extern "C" fn(i32, i32) -> bool {
+        retired::utf8proc_grapheme_break
+    }
+    #[inline(always)]
+    pub(crate) fn error_texts(&self) -> *const *const u8 {
+        (&raw const retired::ERROR_TEXTS).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn number_scratch(&self) -> *mut u8 {
+        (&raw mut retired::NUMBER_SCRATCH).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn extmarks(&self) -> *const crate::extmark::Host {
+        (&raw const retired::reovim_extmark_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn namespace_ids(&self) -> *mut NativeVec<i64> {
+        &raw mut retired::SIGN_NS
+    }
+    #[inline(always)]
+    pub(crate) fn create_namespace(&self) -> unsafe extern "C" fn(ApiString) -> i64 {
+        crate::api::extmark::reovim_api_create_namespace_native
+    }
+    #[inline(always)]
+    pub(crate) fn first_buffer(&self) -> *const *mut c_void {
+        &raw const retired::firstbuf
+    }
+    #[inline(always)]
+    pub(crate) fn describe_namespace(&self) -> unsafe extern "C" fn(i32, *const u8) -> *const u8 {
+        crate::api::extmark::reovim_api_describe_ns_native
+    }
+    #[inline(always)]
+    pub(crate) fn expression(&self) -> *const value::expression::ExpressionHost {
+        (&raw const retired::reovim_expression_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn builtin_buffers(
+        &self,
+    ) -> *const value::expression::evaluator::buffer_builtins::BufferBuiltinHost {
+        (&raw const retired::reovim_buffer_builtin_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn windows(&self) -> *const value::window::WindowHost {
+        (&raw const retired::reovim_window_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cursor(&self) -> *const crate::cursor::CursorHost {
+        (&raw const retired::reovim_cursor_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn motion(&self) -> *const crate::input::edit::motion::MotionHost {
+        (&raw const retired::reovim_insert_motion_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn services(&self) -> *const crate::command::services::ServiceHost {
+        (&raw const retired::reovim_ex_service_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn fold_open(&self) -> unsafe extern "C" fn() {
+        retired::foldOpenCursor
+    }
+    #[inline(always)]
+    pub(crate) fn text(&self) -> *const value::expression::text::TextHost {
+        (&raw const retired::reovim_text_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn expand_state(&self) -> *mut i32 {
+        &raw mut retired::EXPAND_WHAT
+    }
+    #[inline(always)]
+    pub(crate) fn expand_offsets(&self) -> [usize; 2] {
+        [8, 0]
+    }
+    #[inline(always)]
+    pub(crate) fn expand_contexts(&self) -> [i32; 5] {
+        [34, 0, 13, 2, 9]
+    }
+    #[inline(always)]
+    pub(crate) fn message_formats(&self) -> *const *const u8 {
+        (&raw const retired::MESSAGE_FORMATS).cast()
+    }
 }
 struct Scratch<T> {
     data: NativeVec<T>,
@@ -138,13 +231,13 @@ unsafe fn lookup(name: *const u8, h: &Host) -> *mut Definition {
     unsafe {
         let empty: *mut Definition = ptr::null_mut();
         *maps::reovim_map_get(
-            h.names,
+            h.names(),
             ptr::addr_of!(name).cast(),
             mem::size_of::<*const u8>(),
             2,
             mem::size_of::<*mut Definition>(),
             ptr::addr_of!(empty).cast(),
-            h.arrays,
+            h.arrays(),
         )
         .cast::<*mut Definition>()
     }
@@ -163,13 +256,13 @@ unsafe fn group_get_ns(group: *const u8, h: &Host) -> i64 {
         };
         let empty = 0i32;
         let ns = *maps::reovim_map_get(
-            h.namespaces,
+            h.namespaces(),
             ptr::addr_of!(key).cast(),
             mem::size_of::<ApiString>(),
             3,
             4,
             ptr::addr_of!(empty).cast(),
-            h.arrays,
+            h.arrays(),
         )
         .cast::<i32>();
         if ns == 0 { -1 } else { i64::from(ns) }
@@ -223,7 +316,7 @@ unsafe fn describe_sign_text(buffer: *mut u8, text: *const u32, h: &Host) -> usi
             let len = crate::grid::controller::abi::reovim_grid_schar_get(
                 buffer.add(position),
                 *text.add(i),
-                (*(*h.screen).messages).grids,
+                (*(*h.screen()).messages).grids,
             );
             if len == 0 {
                 break;
@@ -249,9 +342,9 @@ unsafe fn init_sign_text(
             }
             s = s.add(1);
         }
-        let r = &*h.regex;
+        let r = &*h.regex();
         let arabic = *r.arabic_shape != 0 && *r.terminal_bidi == 0;
-        let o = &*h.options;
+        let o = &*h.options();
         let mut cells = 0i32;
         s = text;
         while s < end {
@@ -261,13 +354,13 @@ unsafe fn init_sign_text(
                 s,
                 &mut length,
                 &mut code,
-                |c| !(h.first_break)(32, c),
+                |c| !(h.first_break())(32, c),
                 |a, b, state| crate::grapheme::composes(a, b, state, r.grapheme_break, arabic),
                 |p, len| {
                     crate::grid::controller::abi::reovim_grid_schar_from_buf(
                         p,
                         len,
-                        (*(*h.screen).messages).grids,
+                        (*(*h.screen()).messages).grids,
                     )
                 },
             );
@@ -313,7 +406,7 @@ unsafe fn sign_define_by_name(
         let mut new = false;
         let initial: *mut Definition = ptr::null_mut();
         let slot = maps::reovim_map_put_ref(
-            h.names,
+            h.names(),
             ptr::addr_of!(name).cast(),
             mem::size_of::<*const u8>(),
             2,
@@ -321,22 +414,22 @@ unsafe fn sign_define_by_name(
             ptr::addr_of!(initial).cast(),
             &mut key,
             &mut new,
-            h.arrays,
+            h.arrays(),
         )
         .cast::<*mut Definition>();
         if new {
-            let owned = allocation::reovim_xstrdup(name, h.allocation);
+            let owned = allocation::reovim_xstrdup(name, h.allocation());
             *key.cast::<*mut u8>() = owned;
             *slot =
-                allocation::reovim_xcalloc(1, mem::size_of::<Definition>(), h.allocation).cast();
+                allocation::reovim_xcalloc(1, mem::size_of::<Definition>(), h.allocation()).cast();
             (**slot).name = owned;
         }
         let sp = *slot;
         if !icon.is_null() {
-            ((*h.allocation).free)((*sp).icon.cast());
-            (*sp).icon = allocation::reovim_xstrdup(icon, h.allocation);
+            ((*h.allocation()).free)((*sp).icon.cast());
+            (*sp).icon = allocation::reovim_xstrdup(icon, h.allocation());
             crate::text::halve_with((*sp).icon, |p| {
-                value::expression::text::reovim_rem_backslash(h.text, p)
+                value::expression::text::reovim_rem_backslash(h.text(), p)
             });
         }
         if !text.is_null() && init_sign_text(sp, ptr::addr_of_mut!((*sp).text).cast(), text, h) == 0
@@ -357,7 +450,7 @@ unsafe fn sign_define_by_name(
                     highlight_group::reovim_syn_check_group(
                         arg,
                         garray::string_len(arg),
-                        (*h.groups).groups,
+                        (*h.groups()).groups,
                     )
                 };
             }
@@ -365,8 +458,8 @@ unsafe fn sign_define_by_name(
         if !new {
             let mut redrawn = false;
             let mut i = 0;
-            while i < (*h.items).size {
-                let sh = (*h.items).items.add(i);
+            while i < (*h.items()).size {
+                let sh = (*h.items()).items.add(i);
                 if !(*sh).sign_name.is_null()
                     && CStr::from_ptr((*sh).sign_name.cast()) == CStr::from_ptr(name.cast())
                 {
@@ -376,13 +469,13 @@ unsafe fn sign_define_by_name(
                     (*sh).number_highlight = (*sp).number;
                     (*sh).cursorline_highlight = (*sp).cursorline;
                     if !redrawn {
-                        let windows = &*(*h.screen).windows;
+                        let windows = &*(*h.screen()).windows;
                         let mut w = *windows.first_win;
                         while !w.is_null() {
                             let buffer =
                                 *w.cast::<u8>().add(windows.win_buffer).cast::<*mut c_void>();
                             if buf_has_signs(buffer, h) {
-                                screen::reovim_redraw_buf_later(buffer, REDRAW_INVALID, h.screen);
+                                screen::reovim_redraw_buf_later(buffer, REDRAW_INVALID, h.screen());
                             }
                             w = *w.cast::<u8>().add(windows.win_next).cast::<*mut c_void>();
                         }
@@ -400,30 +493,30 @@ unsafe fn sign_undefine_by_name(name: *const u8, h: &Host) -> i32 {
         let mut key = name;
         let mut sp: *mut Definition = ptr::null_mut();
         maps::reovim_map_del(
-            h.names,
+            h.names(),
             ptr::addr_of_mut!(key).cast(),
             mem::size_of::<*const u8>(),
             2,
             mem::size_of::<*mut Definition>(),
             ptr::addr_of_mut!(sp).cast(),
             ptr::null_mut(),
-            h.arrays,
+            h.arrays(),
         );
         if sp.is_null() {
             report_sign_error(1, name, h);
             return 0;
         }
-        ((*h.allocation).free)((*sp).name.cast());
-        ((*h.allocation).free)((*sp).icon.cast());
-        ((*h.allocation).free)(sp.cast());
+        ((*h.allocation()).free)((*sp).name.cast());
+        ((*h.allocation()).free)((*sp).icon.cast());
+        ((*h.allocation()).free)(sp.cast());
         1
     }
 }
 unsafe fn free_signs(h: &Host) {
     unsafe {
-        let count = (*h.names).set.hash.keys as usize;
-        let names = (*h.names).set.keys.cast::<*const u8>();
-        let mut saved = Scratch::new(h.allocation);
+        let count = (*h.names()).set.hash.keys as usize;
+        let names = (*h.names()).set.keys.cast::<*const u8>();
+        let mut saved = Scratch::new(h.allocation());
         for i in 0..count {
             saved.push(*names.add(i));
         }
@@ -434,17 +527,17 @@ unsafe fn free_signs(h: &Host) {
 }
 unsafe fn get_nth_sign_name(index: i32, h: &Host) -> *mut u8 {
     unsafe {
-        if index < 0 || index as u32 >= (*h.names).set.hash.keys {
+        if index < 0 || index as u32 >= (*h.names()).set.hash.keys {
             ptr::null_mut()
         } else {
-            *(*h.names).set.keys.cast::<*mut u8>().add(index as usize)
+            *(*h.names()).set.keys.cast::<*mut u8>().add(index as usize)
         }
     }
 }
 unsafe fn put_text(dict: *mut Dict, key: &CStr, text: *const u8, h: &Host) {
     unsafe {
         value::reovim_tv_dict_add_str_len(
-            h.values,
+            h.values(),
             dict,
             key.as_ptr().cast(),
             key.count_bytes(),
@@ -455,7 +548,7 @@ unsafe fn put_text(dict: *mut Dict, key: &CStr, text: *const u8, h: &Host) {
 }
 unsafe fn sign_get_info_dict(sp: *const Definition, h: &Host) -> *mut Dict {
     unsafe {
-        let dict = value::reovim_tv_dict_alloc(h.values);
+        let dict = value::reovim_tv_dict_alloc(h.values());
         put_text(dict, c"name", (*sp).name, h);
         if !(*sp).icon.is_null() {
             put_text(dict, c"icon", (*sp).icon, h);
@@ -467,7 +560,7 @@ unsafe fn sign_get_info_dict(sp: *const Definition, h: &Host) -> *mut Dict {
         }
         if (*sp).priority > 0 {
             value::reovim_tv_dict_add_nr(
-                h.values,
+                h.values(),
                 dict,
                 c"priority".as_ptr().cast(),
                 8,
@@ -485,7 +578,7 @@ unsafe fn sign_get_info_dict(sp: *const Definition, h: &Host) -> *mut Dict {
                     ptr::null_mut(),
                     id - 1,
                     false,
-                    (*h.groups).groups,
+                    (*h.groups()).groups,
                 );
                 put_text(
                     dict,
@@ -506,11 +599,11 @@ unsafe fn sign_define_from_dict(mut name: *mut u8, dict: *const Dict, h: &Host) 
     unsafe {
         let get = |key: &CStr| {
             value::reovim_tv_dict_get_string(
-                h.values,
+                h.values(),
                 dict,
                 key.as_ptr().cast(),
                 false,
-                h.number_scratch,
+                h.number_scratch(),
             )
         };
         if name.is_null() {
@@ -529,7 +622,7 @@ unsafe fn sign_define_from_dict(mut name: *mut u8, dict: *const Dict, h: &Host) 
                 attrs[i] = get(key);
             }
             priority = value::reovim_tv_dict_get_number_def(
-                h.values,
+                h.values(),
                 dict,
                 c"priority".as_ptr().cast(),
                 -1,
@@ -555,7 +648,7 @@ unsafe fn sign_define_multiple(list: *const List, out: *mut List, h: &Host) {
                 report_sign_error(2, ptr::null(), h);
                 -1
             };
-            value::reovim_tv_list_append_number(h.values, out, result as i64);
+            value::reovim_tv_list_append_number(h.values(), out, result as i64);
             node = (*node).next;
         }
     }
@@ -569,16 +662,16 @@ unsafe fn sign_undefine_multiple(list: *const List, out: *mut List, h: &Host) {
         };
         while !node.is_null() {
             let name = value::reovim_tv_get_string_buf_chk(
-                h.values,
+                h.values(),
                 ptr::addr_of!((*node).value),
-                h.number_scratch,
+                h.number_scratch(),
             );
             let result = if !name.is_null() && sign_undefine_by_name(name, h) == 1 {
                 0
             } else {
                 -1
             };
-            value::reovim_tv_list_append_number(h.values, out, result);
+            value::reovim_tv_list_append_number(h.values(), out, result);
             node = (*node).next;
         }
     }
@@ -610,14 +703,14 @@ unsafe fn buf_set_sign(
 ) {
     unsafe {
         let create = || {
-            (h.create_namespace)(ApiString {
+            (h.create_namespace())(ApiString {
                 data: group.cast_mut(),
                 size: garray::string_len(group),
             })
         };
         if !group.is_null() && group_get_ns(group, h) < 0 {
             let ns = create();
-            let v = h.namespace_ids;
+            let v = h.namespace_ids();
             if (*v).size == (*v).capacity {
                 (*v).capacity = if (*v).capacity == 0 {
                     8
@@ -627,7 +720,7 @@ unsafe fn buf_set_sign(
                 (*v).items = allocation::reovim_xrealloc(
                     (*v).items.cast(),
                     (*v).capacity * mem::size_of::<i64>(),
-                    h.allocation,
+                    h.allocation(),
                 )
                 .cast();
             }
@@ -640,7 +733,7 @@ unsafe fn buf_set_sign(
             priority: priority as u16,
             highlight: (*sp).highlight,
             text: (*sp).text,
-            sign_name: allocation::reovim_xstrdup((*sp).name, h.allocation),
+            sign_name: allocation::reovim_xstrdup((*sp).name, h.allocation()),
             sign_add_id: 0,
             number_highlight: (*sp).number,
             line_highlight: (*sp).line,
@@ -648,7 +741,7 @@ unsafe fn buf_set_sign(
             next: u32::MAX,
             url: ptr::null(),
         };
-        let em = &*h.extmarks;
+        let em = &*h.extmarks();
         let index = crate::decoration::reovim_decor_put_sh(sign, em.decoration);
         let decor = crate::decoration::InlineDecoration {
             ext: true,
@@ -698,7 +791,7 @@ unsafe fn buf_mod_sign(
         if ns < 0 || (!group.is_null() && ns == 0) {
             return 0;
         }
-        let em = &*h.extmarks;
+        let em = &*h.extmarks();
         let mark = crate::marktree::iterator::marktree_lookup_ns(
             tree(buffer, h),
             ns as u32,
@@ -725,7 +818,7 @@ unsafe fn buf_findsign(buffer: *mut c_void, id: i32, group: *const u8, h: &Host)
             id as u32,
             false,
             ptr::null_mut(),
-            &*(*h.extmarks).tree,
+            &*(*h.extmarks()).tree,
         )
         .pos
         .row + 1
@@ -738,7 +831,7 @@ unsafe fn sign_row_cmp(first: *const c_void, second: *const c_void, h: &Host) ->
         if a.pos.row != b.pos.row {
             return if a.pos.row > b.pos.row { 1 } else { -1 };
         }
-        let decoration = (*h.extmarks).decoration;
+        let decoration = (*h.extmarks()).decoration;
         let sa = crate::decoration::reovim_decor_find_sign(mark_decor(a), decoration);
         let sb = crate::decoration::reovim_decor_find_sign(mark_decor(b), decoration);
         assert!(!sa.is_null() && !sb.is_null());
@@ -775,7 +868,7 @@ unsafe fn buf_delete_signs(
             }
         };
         let t = tree(buffer, h);
-        let em = &*h.extmarks;
+        let em = &*h.extmarks();
         if atline > 0 {
             if !marktree_itr_get_overlap(t, row, 0, &mut itr) {
                 return 0;
@@ -873,7 +966,8 @@ unsafe fn sign_unplace_inner(
             }
         } else {
             let ns = group_get_ns(group, h);
-            if ns < 0 || !crate::extmark::extmark_del_id(buffer, ns as u32, id as u32, &*h.extmarks)
+            if ns < 0
+                || !crate::extmark::extmark_del_id(buffer, ns as u32, id as u32, &*h.extmarks())
             {
                 return 0;
             }
@@ -893,7 +987,7 @@ unsafe fn sign_unplace(
             return sign_unplace_inner(buffer, id, group, atline, h);
         }
         let mut result = 1;
-        let mut current = *h.first_buffer;
+        let mut current = *h.first_buffer();
         while !current.is_null() {
             if sign_unplace_inner(current, id, group, atline, h) == 0 {
                 result = 0;
@@ -905,12 +999,12 @@ unsafe fn sign_unplace(
 }
 unsafe fn sign_get_placed_info_dict(mark: crate::marktree::Key, h: &Host) -> *mut Dict {
     unsafe {
-        let dict = value::reovim_tv_dict_alloc(h.values);
+        let dict = value::reovim_tv_dict_alloc(h.values());
         let sign =
-            crate::decoration::reovim_decor_find_sign(mark_decor(mark), (*h.extmarks).decoration);
+            crate::decoration::reovim_decor_find_sign(mark_decor(mark), (*h.extmarks()).decoration);
         put_text(dict, c"name", sign_get_name(sign, h), h);
         value::reovim_tv_dict_add_nr(
-            h.values,
+            h.values(),
             dict,
             c"id".as_ptr().cast(),
             2,
@@ -919,18 +1013,18 @@ unsafe fn sign_get_placed_info_dict(mark: crate::marktree::Key, h: &Host) -> *mu
         put_text(
             dict,
             c"group",
-            (h.describe_namespace)(mark.namespace as i32, c"".as_ptr().cast()),
+            (h.describe_namespace())(mark.namespace as i32, c"".as_ptr().cast()),
             h,
         );
         value::reovim_tv_dict_add_nr(
-            h.values,
+            h.values(),
             dict,
             c"lnum".as_ptr().cast(),
             4,
             (mark.pos.row + 1) as i64,
         );
         value::reovim_tv_dict_add_nr(
-            h.values,
+            h.values(),
             dict,
             c"priority".as_ptr().cast(),
             8,
@@ -942,7 +1036,7 @@ unsafe fn sign_get_placed_info_dict(mark: crate::marktree::Key, h: &Host) -> *mu
 unsafe fn get_buffer_signs(buffer: *mut c_void, h: &Host) -> *mut List {
     unsafe {
         use crate::marktree::iterator::*;
-        let list = value::reovim_tv_list_alloc(h.values, -3);
+        let list = value::reovim_tv_list_alloc(h.values(), -3);
         let mut itr = mem::zeroed();
         let t = tree(buffer, h);
         marktree_itr_get(t, 0, 0, &mut itr);
@@ -950,7 +1044,7 @@ unsafe fn get_buffer_signs(buffer: *mut c_void, h: &Host) -> *mut List {
             let mark = marktree_itr_current(&itr);
             if mark.flags & crate::marktree::END == 0 && is_sign(mark) {
                 value::reovim_tv_list_append_dict(
-                    h.values,
+                    h.values(),
                     list,
                     sign_get_placed_info_dict(mark, h),
                 );
@@ -970,19 +1064,19 @@ unsafe fn sign_get_placed_in_buf(
 ) {
     unsafe {
         use crate::marktree::iterator::*;
-        let dict = value::reovim_tv_dict_alloc(h.values);
-        value::reovim_tv_list_append_dict(h.values, out, dict);
+        let dict = value::reovim_tv_dict_alloc(h.values());
+        value::reovim_tv_list_append_dict(h.values(), out, dict);
         let nr = *buffer.cast::<u8>().add(BUFFER_NUMBER).cast::<i32>();
-        value::reovim_tv_dict_add_nr(h.values, dict, c"bufnr".as_ptr().cast(), 5, nr as i64);
-        let list = value::reovim_tv_list_alloc(h.values, -3);
-        value::reovim_tv_dict_add_list(h.values, dict, c"signs".as_ptr().cast(), 5, list);
+        value::reovim_tv_dict_add_nr(h.values(), dict, c"bufnr".as_ptr().cast(), 5, nr as i64);
+        let list = value::reovim_tv_list_alloc(h.values(), -3);
+        value::reovim_tv_dict_add_list(h.values(), dict, c"signs".as_ptr().cast(), 5, list);
         let ns = group_get_ns(group, h);
         if !buf_has_signs(buffer, h) || ns < 0 {
             return;
         }
         let t = tree(buffer, h);
         let mut itr = mem::zeroed();
-        let mut signs = Scratch::new(h.allocation);
+        let mut signs = Scratch::new(h.allocation());
         marktree_itr_get(t, if line != 0 { line - 1 } else { 0 }, 0, &mut itr);
         while !itr.node.is_null() {
             let mark = marktree_itr_current(&itr);
@@ -1003,7 +1097,7 @@ unsafe fn sign_get_placed_in_buf(
             sign_row_cmp(ptr::from_ref(a).cast(), ptr::from_ref(b).cast(), h).cmp(&0)
         });
         for &mark in signs.as_slice() {
-            value::reovim_tv_list_append_dict(h.values, list, sign_get_placed_info_dict(mark, h));
+            value::reovim_tv_list_append_dict(h.values(), list, sign_get_placed_info_dict(mark, h));
         }
     }
 }
@@ -1019,7 +1113,7 @@ unsafe fn sign_get_placed(
         if !buffer.is_null() {
             sign_get_placed_in_buf(buffer, line, id, group, out, h);
         } else {
-            let mut b = *h.first_buffer;
+            let mut b = *h.first_buffer();
             while !b.is_null() {
                 if buf_has_signs(b, h) {
                     sign_get_placed_in_buf(b, 0, id, group, out, h);
@@ -1031,9 +1125,9 @@ unsafe fn sign_get_placed(
 }
 unsafe fn get_nth_sign_group_name(index: i32, h: &Host) -> *mut u8 {
     unsafe {
-        if index < (*h.namespace_ids).size as i32 {
-            (h.describe_namespace)(
-                *(*h.namespace_ids).items.offset(index as isize) as i32,
+        if index < (*h.namespace_ids()).size as i32 {
+            (h.describe_namespace())(
+                *(*h.namespace_ids()).items.offset(index as isize) as i32,
                 c"".as_ptr().cast(),
             )
             .cast_mut()
@@ -1052,15 +1146,15 @@ unsafe fn sign_jump(id: i32, group: *const u8, buffer: *mut c_void, h: &Host) ->
             report_invalid_id(id, h);
             return -1;
         }
-        if !value::window::reovim_buf_jump_open_win(buffer, h.windows).is_null() {
-            let window = *(*h.windows).current_win;
+        if !value::window::reovim_buf_jump_open_win(buffer, h.windows()).is_null() {
+            let window = *(*h.windows()).current_win;
             (*window
                 .cast::<u8>()
-                .add((*h.windows).win_cursor)
+                .add((*h.windows()).win_cursor)
                 .cast::<value::mbyte::Position>())
             .line = line;
-            crate::cursor::reovim_check_cursor_lnum(window, h.cursor);
-            crate::input::edit::motion::reovim_beginline(1, h.motion);
+            crate::cursor::reovim_check_cursor_lnum(window, h.cursor());
+            crate::input::edit::motion::reovim_beginline(1, h.motion());
         } else {
             let name = *buffer.cast::<u8>().add(BUFFER_NAME).cast::<*const u8>();
             if name.is_null() {
@@ -1068,12 +1162,12 @@ unsafe fn sign_jump(id: i32, group: *const u8, buffer: *mut c_void, h: &Host) ->
                 return -1;
             }
             let len = garray::string_len(name) + 24;
-            let cmd = allocation::reovim_xmallocz(len, h.allocation).cast::<u8>();
+            let cmd = allocation::reovim_xmallocz(len, h.allocation()).cast::<u8>();
             snprintf(cmd, len, c"e +%lld %s".as_ptr().cast(), line as i64, name);
-            crate::command::services::reovim_do_cmdline_cmd(cmd, h.services);
-            ((*h.allocation).free)(cmd.cast());
+            crate::command::services::reovim_do_cmdline_cmd(cmd, h.services());
+            ((*h.allocation()).free)(cmd.cast());
         }
-        (h.fold_open)();
+        (h.fold_open())();
         line
     }
 }
@@ -1105,8 +1199,8 @@ const MESSAGE_END: value::Value = value::Value {
 };
 unsafe fn report_sign_error(code: i32, text: *const u8, h: &Host) {
     unsafe {
-        let m = &*(*h.screen).messages;
-        let format = *h.error_texts.add(code as usize);
+        let m = &*(*h.screen()).messages;
+        let format = *h.error_texts().add(code as usize);
         if matches!(code, 2 | 4..=8 | 13) {
             crate::message::reovim_emsg(((*m.prompt_input).translate)(format), m);
         } else {
@@ -1117,10 +1211,10 @@ unsafe fn report_sign_error(code: i32, text: *const u8, h: &Host) {
 unsafe fn report_invalid_id(id: i32, h: &Host) {
     unsafe {
         crate::message::typed_error_value(
-            *h.message_formats.add(6),
+            *h.message_formats().add(6),
             message_number(id as i64),
             false,
-            &*(*h.screen).messages,
+            &*(*h.screen()).messages,
         );
     }
 }
@@ -1152,9 +1246,9 @@ unsafe fn show_message(
     h: &Host,
 ) {
     unsafe {
-        let m = &*(*h.screen).messages;
+        let m = &*(*h.screen()).messages;
         let translated =
-            |index: usize| ((*m.prompt_input).translate)(*h.message_formats.add(index));
+            |index: usize| ((*m.prompt_input).translate)(*h.message_formats().add(index));
         match code {
             0 => crate::message::reovim_msg_puts_title(translated(0), m),
             1 => crate::message::reovim_msg_putchar(10, m),

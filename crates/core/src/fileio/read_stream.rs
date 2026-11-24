@@ -103,7 +103,7 @@ impl<'a> Stream<'a> {
     pub(super) unsafe fn new(input: &'a mut Input) -> Self {
         unsafe {
             let read = read_host();
-            let messages = &*read.messages;
+            let messages = &*read.messages();
             let w = read.windows();
             let o = &*messages.options;
             let current = *w.current_buf;
@@ -167,7 +167,7 @@ impl<'a> Stream<'a> {
     unsafe fn prepare(&mut self) -> Action {
         unsafe {
             let h = read_host();
-            let m = &*h.messages;
+            let m = &*h.messages();
             let w = h.windows();
             let o = &*m.options;
             let s = &mut self.state;
@@ -181,7 +181,7 @@ impl<'a> Stream<'a> {
                     return Action::Stop;
                 }
                 while s.line > i.from {
-                    reovim_ml_delete_current(s.line, 0, h.lines);
+                    reovim_ml_delete_current(s.line, 0, h.lines());
                     s.line -= 1;
                 }
                 self.rewind = false;
@@ -288,8 +288,8 @@ impl<'a> Stream<'a> {
             let b = &mut self.block;
             let mut total = 0;
             loop {
-                let src = reovim_ml_get(self.buffer_line, h.lines).add(self.buffer_col as usize);
-                let n = (reovim_ml_length(self.buffer_line, h.lines) - self.buffer_col) as usize;
+                let src = reovim_ml_get(self.buffer_line, h.lines()).add(self.buffer_col as usize);
+                let n = (reovim_ml_length(self.buffer_line, h.lines()) - self.buffer_col) as usize;
                 let room = b.size as usize - total;
                 let take = n.min(room);
                 for offset in 0..take {
@@ -318,7 +318,7 @@ impl<'a> Stream<'a> {
     unsafe fn refill(&mut self, can_retry: bool) -> Action {
         unsafe {
             let h = read_host();
-            let m = &*h.messages;
+            let m = &*h.messages();
             let w = h.windows();
             let b = &mut self.block;
             if !self.reuse {
@@ -495,7 +495,7 @@ impl<'a> Stream<'a> {
     pub(super) unsafe fn run(mut self) -> Output {
         unsafe {
             let read = read_host();
-            let m = &*read.messages;
+            let m = &*read.messages();
             let w = read.windows();
             'retry: loop {
                 match self.prepare() {

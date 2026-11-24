@@ -137,7 +137,7 @@ pub(super) fn dict_number_buffer_ptr() -> *mut u8 {
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_expression_host: ExpressionHost;
+    pub(super) static reovim_expression_host: ExpressionHost;
     static reovim_option_host: OptionHost;
     fn set_option_value_give_err(index: i32, value: OptVal, flags: i32);
     #[cfg(target_os = "macos")]
@@ -171,11 +171,11 @@ struct OptVal {
 const _: () = assert!(size_of::<OptVal>() == 24);
 
 // File-scope state owned by the retired `quickfix.c`.
-static mut ql_info_actual: MaybeUninit<Stack> = MaybeUninit::zeroed();
-static mut ql_info: *mut Stack = ptr::null_mut();
-static mut last_qf_id: u32 = 0;
-static mut quickfix_busy: i32 = 0;
-static mut qf_delq_head: *mut Delete = ptr::null_mut();
+pub(super) static mut ql_info_actual: MaybeUninit<Stack> = MaybeUninit::zeroed();
+pub(super) static mut ql_info: *mut Stack = ptr::null_mut();
+pub(super) static mut last_qf_id: u32 = 0;
+pub(super) static mut quickfix_busy: i32 = 0;
+pub(super) static mut qf_delq_head: *mut Delete = ptr::null_mut();
 pub(super) static mut fmt_start: *mut Format = ptr::null_mut();
 pub(super) static mut qf_last_bufname: *mut u8 = ptr::null_mut();
 pub(super) static mut qf_last_bufref: MaybeUninit<buffer::Reference> = MaybeUninit::zeroed();
@@ -277,16 +277,7 @@ pub(super) unsafe fn reovim_qf_make_exists(name: *const u8) -> bool {
 unsafe impl Sync for Host {}
 
 #[unsafe(no_mangle)]
-pub static reovim_quickfix_host: Host = Host {
-    values: &raw const reovim_value_host,
-    expression: &raw const reovim_expression_host,
-    actual: (&raw mut ql_info_actual).cast(),
-    global: &raw mut ql_info,
-    last_id: &raw mut last_qf_id,
-    busy: &raw mut quickfix_busy,
-    delete_queue: &raw mut qf_delq_head,
-    abort_on_internal: false,
-};
+pub static reovim_quickfix_host: Host = Host(0);
 
 // All 40 non-static C entry points of the retired `quickfix.c`.
 

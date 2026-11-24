@@ -26,9 +26,6 @@ pub struct TextHost {
     pub(crate) chartab: *mut u8,
     pub(crate) initialized: *mut bool,
     pub(crate) translate_buf: *mut u8,
-    range_error: i32,
-    type_names: *const *const u8,
-    filename_backslash: bool,
 }
 struct TextFrame<'a> {
     host: &'a TextHost,
@@ -196,7 +193,7 @@ text!(tv_float, (e, args: *const Value, index: *mut i32) -> f64, {
 text!(format_typename, (e, spec: *const u8) -> *mut u8, {
     unsafe {
         let kind = crate::format::reovim_text_format_type(spec);
-        retired::text_gettext(*e.type_names.offset((kind + 1) as isize))
+        retired::text_gettext(*retired::TYPE_NAMES.as_ptr().cast::<*const u8>().offset((kind + 1) as isize))
     }
 });
 text!(adjust_types, (e, types: *mut *mut *const u8, arg: i32, count: *mut i32, spec: *const u8) -> i32, {
@@ -1751,7 +1748,7 @@ text!(try_getdigits, (e, cursor: *mut *mut u8, number: *mut i64) -> bool, {
         }
         *cursor = p;
         if overflow {
-            *errno = e.range_error;
+            *errno = retired::ERANGE_VAL;
             *number = if negative { i64::MIN } else { i64::MAX };
             return false;
         }
@@ -1799,7 +1796,7 @@ text!(rem_backslash, (e, p: *const u8) -> bool, {
     unsafe {
         *p == b'\\'
             && *p.add(1) != 0
-            && (!e.filename_backslash
+            && (!cfg!(windows)
                 || (*p.add(1) < 128
                     && (*p.add(1) == b' '
                         || (!matches!(*p.add(1), b'*' | b'?')

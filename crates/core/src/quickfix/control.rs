@@ -189,7 +189,7 @@ unsafe fn copy_entries(from: *const List, to: *mut List) -> i32 {
 unsafe fn copy_list(from: *mut List, to: *mut List) -> i32 {
     unsafe {
         let owner = &retired::reovim_quickfix_host;
-        let values = &*owner.values;
+        let values = &*owner.values();
         (*to).kind = (*from).kind;
         (*to).none_valid = (*from).none_valid;
         (*to).has_user = (*from).has_user;
@@ -205,12 +205,12 @@ unsafe fn copy_list(from: *mut List, to: *mut List) -> i32 {
         };
         if !(*from).context.is_null() {
             (*to).context = (values.calloc)(1, core::mem::size_of::<Value>()).cast();
-            value::reovim_tv_copy(owner.values, (*from).context, (*to).context);
+            value::reovim_tv_copy(owner.values(), (*from).context, (*to).context);
         } else {
             (*to).context = ptr::null_mut();
         }
         expression::reovim_callback_copy(
-            owner.expression,
+            owner.expression(),
             &raw mut (*to).callback,
             &raw mut (*from).callback,
         );
@@ -218,8 +218,8 @@ unsafe fn copy_list(from: *mut List, to: *mut List) -> i32 {
             return 0;
         }
         (*to).index = (*from).index;
-        *owner.last_id = (*owner.last_id).wrapping_add(1);
-        (*to).id = *owner.last_id;
+        *owner.last_id() = (*owner.last_id()).wrapping_add(1);
+        (*to).id = *owner.last_id();
         (*to).changed = 0;
         if (*to).none_valid {
             (*to).current = (*to).first;

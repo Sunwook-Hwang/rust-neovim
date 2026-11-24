@@ -804,11 +804,11 @@ pub(crate) unsafe fn window_spelllang(window: *mut c_void) -> *const u8 {
 
 /// Referenced by `normal.c` (`normal_mode` retired).
 #[unsafe(no_mangle)]
-pub static reovim_spell_navigation_host: NavigationHost = NavigationHost { _unused: 0 };
+pub static reovim_spell_navigation_host: NavigationHost = NavigationHost(0);
 
 /// Referenced by `normal.c` (`normal_mode` retired).
 #[unsafe(no_mangle)]
-pub static reovim_spell_wordlist_host: WordListHost = WordListHost { _unused: 0 };
+pub static reovim_spell_wordlist_host: WordListHost = WordListHost(0);
 
 // ============================================================================
 // Exported C entry points from spell.c (49 functions)

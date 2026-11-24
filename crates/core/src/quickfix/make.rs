@@ -205,7 +205,7 @@ unsafe fn run(e: *mut Exarg) {
             command::reovim_qf_command_title(*(*e).cmdlinep),
             encoding,
         );
-        let mut s = *owner.global;
+        let mut s = *owner.global();
         assert!(!s.is_null());
         if !win.is_null() {
             s = *field(
