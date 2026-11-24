@@ -26,7 +26,7 @@ export!(reovim_search_free_pattern,(pat:*mut Pattern)->(),_h,s,{super::free_patt
 export!(reovim_search_free_patterns,()->(),_h,s,{
     for i in 0..2 {super::free_pattern(s,s.patterns().add(i));}
     ptr::write_bytes(s.patterns(),0,2);
-    ((*s.values()).free)((*s.pattern()).cast());
+    crate::allocation::xfree((*s.pattern()).cast());
     *s.pattern()=ptr::null_mut();*s.pattern_len()=0;
 });
 export!(reovim_search_save_incremental,()->(),h,s,{*h.saved_endcol()= *s.match_endcol();*h.saved_lines()= *s.match_lines();});

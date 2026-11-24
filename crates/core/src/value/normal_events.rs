@@ -21,7 +21,7 @@ pub struct NormalEvents {
 impl NormalEvents {
     unsafe fn watching(&self, event: i32) -> bool {
         unsafe {
-            !*(*self.normal).finish_op && dispatch::reovim_autocmd_has_event(event, self.dispatch)
+            !*(*self.normal).finish_op() && dispatch::reovim_autocmd_has_event(event, self.dispatch)
         }
     }
 
@@ -32,7 +32,7 @@ impl NormalEvents {
                 ptr::null_mut(),
                 ptr::null_mut(),
                 false,
-                *(*self.normal).current_buf,
+                *(*self.normal).current_buf(),
                 self.dispatch,
             );
         }
@@ -44,7 +44,7 @@ impl NormalEvents {
                 return;
             }
             let normal = &*self.normal;
-            let win = *normal.current_win;
+            let win = *normal.current_win();
             let cursor = *win.byte_add(136_usize).cast::<Position>();
             let last = *self.last_cursor;
             if win != *self.last_window
@@ -52,7 +52,7 @@ impl NormalEvents {
             {
                 self.notify(self.cursor_moved);
                 // The handler can switch windows or move the cursor again.
-                let win = *normal.current_win;
+                let win = *normal.current_win();
                 *self.last_window = win;
                 *self.last_cursor = *win.byte_add(136_usize).cast();
             }
@@ -65,12 +65,12 @@ impl NormalEvents {
                 return;
             }
             let normal = &*self.normal;
-            let buf = *normal.current_buf;
+            let buf = *normal.current_buf();
             if *buf.byte_add(self.last_tick).cast::<i64>()
                 != *buf.byte_add(self.changedtick).cast::<i64>()
             {
                 self.notify(self.text_changed);
-                let buf = *normal.current_buf;
+                let buf = *normal.current_buf();
                 *buf.byte_add(self.last_tick).cast::<i64>() =
                     *buf.byte_add(self.changedtick).cast::<i64>();
             }
@@ -80,7 +80,7 @@ impl NormalEvents {
     unsafe fn buffer_modified(&self) {
         unsafe {
             if self.watching(self.modified_set) {
-                let current = (*self.normal).current_buf;
+                let current = (*self.normal).current_buf();
                 if *(*current).byte_add(self.modified_pending).cast::<bool>() {
                     self.notify(self.modified_set);
                     *(*current).byte_add(self.modified_pending).cast::<bool>() = false;
@@ -99,7 +99,7 @@ pub unsafe extern "C-unwind" fn reovim_normal_check_change_events(host: *const N
         let h = &*host;
         h.cursor_moved();
         h.text_changed();
-        if !*(*h.normal).finish_op {
+        if !*(*h.normal).finish_op() {
             window::reovim_may_trigger_win_scrolled_resized(h.windows);
         }
         h.buffer_modified();

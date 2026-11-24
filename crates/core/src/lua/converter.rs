@@ -1151,7 +1151,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                                 (*current.value).data.float = props.value;
                             }
                             NIL => {
-                                (crate::value::typval_retired::reovim_value_message)((v.translate_text)(c"E5100: Cannot convert given Lua table: table should contain either only integer keys or only string keys".as_ptr().cast()));
+                                (crate::value::typval_retired::reovim_value_message)(crate::value::typval_retired::reovim_value_translate(c"E5100: Cannot convert given Lua table: table should contain either only integer keys or only string keys".as_ptr().cast()));
                                 success = false;
                             }
                             _ => std::process::abort(),
@@ -1162,7 +1162,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                     let reference = executor::retired::nlua_ref_global(state, -1);
                     let name = userfunc::reovim_user_register_luafunc(user_host(), reference);
                     let size = crate::garray::string_len(name) + 1;
-                    let copy = (v.malloc)(size).cast::<u8>();
+                    let copy = crate::allocation::xmalloc(size).cast::<u8>();
                     ptr::copy_nonoverlapping(name, copy, size);
                     (*current.value).kind = 3;
                     (*current.value).data.string = copy;
@@ -1178,16 +1178,20 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
                         (*current.value).kind = 8;
                         (*current.value).data.small = SPECIAL_NULL;
                     } else {
-                        (crate::value::typval_retired::reovim_value_message)((v.translate_text)(
-                            c"E5101: Cannot convert given Lua type".as_ptr().cast(),
-                        ));
+                        (crate::value::typval_retired::reovim_value_message)(
+                            crate::value::typval_retired::reovim_value_translate(
+                                c"E5101: Cannot convert given Lua type".as_ptr().cast(),
+                            ),
+                        );
                         success = false;
                     }
                 }
                 _ => {
-                    (crate::value::typval_retired::reovim_value_message)((v.translate_text)(
-                        c"E5101: Cannot convert given Lua type".as_ptr().cast(),
-                    ));
+                    (crate::value::typval_retired::reovim_value_message)(
+                        crate::value::typval_retired::reovim_value_translate(
+                            c"E5101: Cannot convert given Lua type".as_ptr().cast(),
+                        ),
+                    );
                     success = false;
                 }
             }
@@ -1197,7 +1201,7 @@ unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost)
         }
         stack.destroy(allocator_host());
         if !success {
-            (v.clear)(output);
+            crate::value::typval_retired::entry_tv_clear(output);
             *output = Value {
                 kind: 1,
                 lock: 0,

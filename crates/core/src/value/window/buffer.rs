@@ -27,7 +27,7 @@ unsafe fn curbuf_reusable(h: &WindowHost) -> bool {
     unsafe {
         let buffer = *h.current_buf;
         !buffer.is_null()
-            && load::<*mut c_void>(buffer, h.buffer_full_name).is_null()
+            && load::<*mut c_void>(buffer, crate::value::window::BUFFER_FULL_NAME).is_null()
             && load::<i32>(buffer, crate::value::window::BUF_WINDOWS) <= 1
             && load::<*mut c_void>(buffer, crate::value::window::BUF_TERMINAL).is_null()
             && (load::<*mut c_void>(buffer, crate::value::window::BUFFER_MEMFILE).is_null() || h.buffer_empty(buffer))
@@ -57,7 +57,7 @@ unsafe fn buflist_nr2name(h: &WindowHost, number: i32, full: i32, help: i32) -> 
             load(
                 buffer,
                 if full != 0 {
-                    h.buffer_full_name
+                    crate::value::window::BUFFER_FULL_NAME
                 } else {
                     crate::value::window::BUF_FNAME
                 },
@@ -237,7 +237,7 @@ unsafe fn buflist_setfpos(
             }
             info
         } else {
-            let info = ((*h.values).malloc)(super::INFO_SIZE);
+            let info = crate::allocation::xmalloc(super::INFO_SIZE);
             ptr::write_bytes(info.cast::<u8>(), 0, super::INFO_SIZE);
             *field::<*mut c_void>(info, super::INFO_WINDOW) = window;
             if line == 0 {
@@ -434,13 +434,13 @@ unsafe fn value_change(h: &WindowHost, text: *mut u8, last: *mut *mut u8) -> boo
                 && !old.is_null()
                 && CStr::from_ptr(text.cast()).to_bytes() != CStr::from_ptr(old.cast()).to_bytes())
         {
-            ((*h.values).free)(old.cast());
+            crate::allocation::xfree(old.cast());
             if text.is_null() {
                 *last = ptr::null_mut();
                 h.reset_title();
             } else {
                 let bytes = CStr::from_ptr(text.cast()).to_bytes_with_nul();
-                let copy = ((*h.values).malloc)(bytes.len()).cast::<u8>();
+                let copy = crate::allocation::xmalloc(bytes.len()).cast::<u8>();
                 ptr::copy_nonoverlapping(bytes.as_ptr(), copy, bytes.len());
                 *last = copy;
                 return true;
@@ -483,7 +483,7 @@ unsafe fn otherfile_buf(
     mut valid: bool,
 ) -> bool {
     unsafe {
-        let full = load::<*mut u8>(buffer, h.buffer_full_name);
+        let full = load::<*mut u8>(buffer, crate::value::window::BUFFER_FULL_NAME);
         if filename.is_null() || *filename == 0 || full.is_null() {
             return true;
         }
@@ -543,7 +543,7 @@ unsafe fn buflist_findname_exp(h: &WindowHost, filename: *mut u8) -> *mut c_void
             return ptr::null_mut();
         }
         let buffer = buflist_findname(h, full);
-        ((*h.values).free)(full.cast());
+        crate::allocation::xfree(full.cast());
         buffer
     }
 }
@@ -564,7 +564,7 @@ unsafe fn buflist_slash_adjust(h: &WindowHost) {
     unsafe {
         let mut buffer = *h.first_buffer;
         while !buffer.is_null() {
-            for offset in [h.buffer_full_name, crate::value::window::BUF_SFNAME] {
+            for offset in [crate::value::window::BUFFER_FULL_NAME, crate::value::window::BUF_SFNAME] {
                 let name = load::<*mut u8>(buffer, offset);
                 if !name.is_null() {
                     h.slash_adjust(name);
@@ -594,7 +594,7 @@ unsafe fn can_unload_buffer(h: &WindowHost, buffer: *mut c_void) -> bool {
         if !can_unload {
             let mut name = load::<*mut u8>(buffer, crate::value::window::BUF_FNAME);
             if name.is_null() {
-                name = load(buffer, h.buffer_full_name);
+                name = load(buffer, crate::value::window::BUFFER_FULL_NAME);
             }
             h.buffer_in_use_error(name);
         }
@@ -678,7 +678,7 @@ export!(reovim_buf_ensure_loaded,buf_ensure_loaded,(buffer:*mut c_void)->bool);
 unsafe fn do_autochdir(h: &WindowHost) {
     unsafe {
         if *super::AUTO_CHDIR_OPTION != 0 && *super::STARTING == 0 {
-            let name = load::<*mut u8>(*h.current_buf, h.buffer_full_name);
+            let name = load::<*mut u8>(*h.current_buf, crate::value::window::BUFFER_FULL_NAME);
             if !name.is_null() && eval_retired::reovim_buffer_chdir_file(name) == 1 {
                 *super::LAST_CHDIR_REASON = c"autochdir".as_ptr().cast_mut().cast();
                 eval_retired::reovim_window_shorten_names();
@@ -737,20 +737,20 @@ unsafe fn buf_set_name(h: &WindowHost, number: i32, name: *mut u8) {
             return;
         }
         let short = load::<*mut u8>(buffer, crate::value::window::BUF_SFNAME);
-        let full = load::<*mut u8>(buffer, h.buffer_full_name);
+        let full = load::<*mut u8>(buffer, crate::value::window::BUFFER_FULL_NAME);
         if short != full {
-            ((*h.values).free)(short.cast());
+            crate::allocation::xfree(short.cast());
         }
-        ((*h.values).free)(full.cast());
+        crate::allocation::xfree(full.cast());
         let bytes = CStr::from_ptr(name.cast()).to_bytes_with_nul();
-        let copy = ((*h.values).malloc)(bytes.len()).cast::<u8>();
+        let copy = crate::allocation::xmalloc(bytes.len()).cast::<u8>();
         ptr::copy_nonoverlapping(bytes.as_ptr(), copy, bytes.len());
-        *field::<*mut u8>(buffer, h.buffer_full_name) = copy;
+        *field::<*mut u8>(buffer, crate::value::window::BUFFER_FULL_NAME) = copy;
         *field::<*mut u8>(buffer, crate::value::window::BUF_SFNAME) = ptr::null_mut();
         fname_expand(
             h,
             buffer,
-            field(buffer, h.buffer_full_name),
+            field(buffer, crate::value::window::BUFFER_FULL_NAME),
             field(buffer, crate::value::window::BUF_SFNAME),
         );
         *field::<*mut u8>(buffer, crate::value::window::BUF_FNAME) = load(buffer, crate::value::window::BUF_SFNAME);
@@ -865,14 +865,14 @@ unsafe fn free_buf_options(h: &WindowHost, buffer: *mut c_void, free_file: bool)
         clear_buffer_string(h, buffer, super::CLEANUP_B_P_ISK);
         clear_buffer_string(h, buffer, super::CLEANUP_B_P_VSTS);
         let slot = field::<*mut c_void>(buffer, super::CLEANUP_B_P_VSTS_NOPASTE);
-        ((*h.values).free)(*slot);
+        crate::allocation::xfree(*slot);
         *slot = ptr::null_mut();
         let slot = field::<*mut c_void>(buffer, super::CLEANUP_B_P_VSTS_ARRAY);
-        ((*h.values).free)(*slot);
+        crate::allocation::xfree(*slot);
         *slot = ptr::null_mut();
         clear_buffer_string(h, buffer, super::CLEANUP_B_P_VTS);
         let slot = field::<*mut c_void>(buffer, super::CLEANUP_B_P_VTS_ARRAY);
-        ((*h.values).free)(*slot);
+        crate::allocation::xfree(*slot);
         *slot = ptr::null_mut();
         clear_buffer_string(h, buffer, super::CLEANUP_B_P_KEYMAP);
         h.clear_keymap(field::<u8>(buffer, super::CLEANUP_B_KMAP_GA).cast());
@@ -961,7 +961,7 @@ unsafe fn free_buffer_stuff(h: &WindowHost, buffer: *mut c_void, flags: i32) {
         h.clear_buffer_mappings(buffer, false);
         h.clear_buffer_mappings(buffer, true);
         let encoding = field::<*mut c_void>(buffer, crate::value::window::BUFFER_START_ENCODING);
-        ((*h.values).free)(*encoding);
+        crate::allocation::xfree(*encoding);
         *encoding = ptr::null_mut();
         h.free_buffer_callbacks(buffer);
     }
@@ -995,7 +995,7 @@ unsafe fn read_buffer(h: &WindowHost, stdin: bool, args: *mut c_void, flags: i32
             if stdin {
                 ptr::null_mut()
             } else {
-                load(*h.current_buf, h.buffer_full_name)
+                load(*h.current_buf, crate::value::window::BUFFER_FULL_NAME)
             },
             if stdin {
                 ptr::null_mut()
@@ -1139,7 +1139,7 @@ unsafe fn chk_modeline(h: &WindowHost, line_number: i32, flags: i32) -> i32 {
             }
         }
         let length = line_len - start;
-        let copy = ((*h.values).malloc)(length + 1).cast::<u8>();
+        let copy = crate::allocation::xmalloc(length + 1).cast::<u8>();
         ptr::copy_nonoverlapping(line.add(start), copy, length);
         *copy.add(length) = 0;
         // No memline reference survives option callbacks; only this owned copy does.
@@ -1200,7 +1200,7 @@ unsafe fn chk_modeline(h: &WindowHost, line_number: i32, flags: i32) -> i32 {
             };
         }
         h.modeline_pop(depth);
-        ((*h.values).free)(copy.cast());
+        crate::allocation::xfree(copy.cast());
         status
     }
 }
@@ -1292,7 +1292,7 @@ unsafe fn fname_match(
         if !load::<*mut c_void>(regex, super::MATCH_PROGRAM).is_null() {
             let home = eval_retired::reovim_buffer_replace_home(ptr::null_mut(), name);
             let matches = h.regex_execute(regex, home);
-            ((*h.values).free)(home.cast());
+            crate::allocation::xfree(home.cast());
             if matches {
                 return name;
             }
@@ -1310,7 +1310,7 @@ unsafe fn buflist_match(
     unsafe {
         let mut name = fname_match(h, regex, load(buffer, crate::value::window::BUF_SFNAME), ignore_case);
         if name.is_null() && !load::<*mut c_void>(regex, super::MATCH_PROGRAM).is_null() {
-            name = fname_match(h, regex, load(buffer, h.buffer_full_name), ignore_case);
+            name = fname_match(h, regex, load(buffer, crate::value::window::BUFFER_FULL_NAME), ignore_case);
         }
         name
     }
@@ -1361,7 +1361,7 @@ unsafe fn buflist_findpat(
                     let mut buffer = *super::LAST_BUFFER;
                     while !buffer.is_null() {
                         if load::<*mut c_void>(regex, super::MATCH_PROGRAM).is_null() {
-                            ((*h.values).free)(converted.cast());
+                            crate::allocation::xfree(converted.cast());
                             return -1;
                         }
                         if load::<i32>(buffer, crate::value::window::BUF_LISTED) == listed
@@ -1399,7 +1399,7 @@ unsafe fn buflist_findpat(
                 }
                 listed = 0;
             }
-            ((*h.values).free)(converted.cast());
+            crate::allocation::xfree(converted.cast());
         }
         if found < 0 {
             h.pattern_error(found, pattern);
@@ -1591,7 +1591,7 @@ unsafe fn free_buffer(h: &WindowHost, buffer: *mut c_void) {
             super::BUFFER_PROMPT_TEXT,
             crate::value::window::BUFFER_INFOS_ITEMS,
         ] {
-            ((*h.values).free)(load(buffer, offset));
+            crate::allocation::xfree(load(buffer, offset));
         }
         *field::<*mut c_void>(buffer, crate::value::window::BUFFER_INFOS_ITEMS) = ptr::null_mut();
         *field::<usize>(buffer, crate::value::window::BUFFER_INFOS_SIZE) = 0;
@@ -1616,7 +1616,7 @@ unsafe fn free_buffer(h: &WindowHost, buffer: *mut c_void) {
         ] {
             for index in 0..count {
                 let mark = field::<u8>(buffer, offset).add(index * super::FMARK_SIZE).cast();
-                ((*h.values).free)(load(mark, super::FMARK_ADDITIONAL));
+                crate::allocation::xfree(load(mark, super::FMARK_ADDITIONAL));
             }
         }
         if *h.autocmd_busy {
@@ -1633,7 +1633,7 @@ unsafe fn free_buffer(h: &WindowHost, buffer: *mut c_void) {
             *field::<*mut c_void>(buffer, crate::value::window::BUFFER_NEXT) = *super::PENDING_FREE_BUFFER;
             *super::PENDING_FREE_BUFFER = buffer;
         } else {
-            ((*h.values).free)(buffer);
+            crate::allocation::xfree(buffer);
             if *h.current_buf == buffer {
                 *h.current_buf = ptr::null_mut();
             }
@@ -1726,13 +1726,13 @@ unsafe fn setfname(
         let mut valid = false;
         if full.is_null() || *full == 0 {
             let previous_short = load::<*mut u8>(buffer, crate::value::window::BUF_SFNAME);
-            let previous_full = load::<*mut u8>(buffer, h.buffer_full_name);
+            let previous_full = load::<*mut u8>(buffer, crate::value::window::BUFFER_FULL_NAME);
             if previous_short != previous_full {
-                ((*h.values).free)(previous_short.cast());
+                crate::allocation::xfree(previous_short.cast());
             }
             *field::<*mut u8>(buffer, crate::value::window::BUF_SFNAME) = ptr::null_mut();
-            ((*h.values).free)(previous_full.cast());
-            *field::<*mut u8>(buffer, h.buffer_full_name) = ptr::null_mut();
+            crate::allocation::xfree(previous_full.cast());
+            *field::<*mut u8>(buffer, crate::value::window::BUFFER_FULL_NAME) = ptr::null_mut();
         } else {
             fname_expand(h, buffer, &mut full, &mut short);
             if full.is_null() {
@@ -1761,22 +1761,22 @@ unsafe fn setfname(
                     if message {
                         h.duplicate_buffer_name_error();
                     }
-                    ((*h.values).free)(full.cast());
+                    crate::allocation::xfree(full.cast());
                     return 0;
                 }
                 close_buffer(h, ptr::null_mut(), other, super::WIPE_ACTION, false, false);
             }
             let bytes = CStr::from_ptr(short.cast()).to_bytes_with_nul();
-            let copied = ((*h.values).malloc)(bytes.len()).cast::<u8>();
+            let copied = crate::allocation::xmalloc(bytes.len()).cast::<u8>();
             ptr::copy_nonoverlapping(bytes.as_ptr(), copied, bytes.len());
             eval_retired::reovim_buffer_fix_filename_case(copied);
             let previous_short = load::<*mut u8>(buffer, crate::value::window::BUF_SFNAME);
-            let previous_full = load::<*mut u8>(buffer, h.buffer_full_name);
+            let previous_full = load::<*mut u8>(buffer, crate::value::window::BUFFER_FULL_NAME);
             if previous_short != previous_full {
-                ((*h.values).free)(previous_short.cast());
+                crate::allocation::xfree(previous_short.cast());
             }
-            ((*h.values).free)(previous_full.cast());
-            *field::<*mut u8>(buffer, h.buffer_full_name) = full;
+            crate::allocation::xfree(previous_full.cast());
+            *field::<*mut u8>(buffer, crate::value::window::BUFFER_FULL_NAME) = full;
             *field::<*mut u8>(buffer, crate::value::window::BUF_SFNAME) = copied;
         }
         *field::<*mut u8>(buffer, crate::value::window::BUF_FNAME) = load(buffer, crate::value::window::BUF_SFNAME);
@@ -2106,7 +2106,7 @@ unsafe fn buf_contents_changed(h: &WindowHost, buffer: *mut c_void) -> bool {
         let mut different = true;
         if eval_retired::reovim_buffer_open_memline(*h.current_buf) == 1
             && h.read_comparison_file(
-                load(buffer, h.buffer_full_name),
+                load(buffer, crate::value::window::BUFFER_FULL_NAME),
                 load(buffer, crate::value::window::BUF_FNAME),
                 args,
             ) == 1
@@ -2127,7 +2127,7 @@ unsafe fn buf_contents_changed(h: &WindowHost, buffer: *mut c_void) -> bool {
                 line += 1;
             }
         }
-        ((*h.values).free)(load(args, super::EX_COMMAND_NAME));
+        crate::allocation::xfree(load(args, super::EX_COMMAND_NAME));
         crate::value::window::eval_retired::reovim_buffer_restore_buffer(context);
         if *h.current_buf != new_buffer {
             wipe_buffer(h, new_buffer, false);
@@ -2250,7 +2250,7 @@ unsafe fn open_buffer(h: &WindowHost, stdin: bool, args: *mut c_void, mut flags:
         let old_width = load::<i64>(*h.current_buf, super::BUF_TEXTWIDTH);
         let silent = h.fileinfo_silent();
         if *h.readonly_mode
-            && !load::<*mut u8>(*h.current_buf, h.buffer_full_name).is_null()
+            && !load::<*mut u8>(*h.current_buf, crate::value::window::BUFFER_FULL_NAME).is_null()
             && load::<i32>(*h.current_buf, crate::value::window::BUFFER_FLAGS) & super::BUFFER_NEVERLOADED_FLAG != 0
         {
             *field::<i32>(*h.current_buf, crate::value::window::BUFFER_READONLY) = 1;
@@ -2291,18 +2291,18 @@ unsafe fn open_buffer(h: &WindowHost, stdin: bool, args: *mut c_void, mut flags:
             flags |= crate::value::window::BUFFER_READ_NOFILE;
         }
         let mut fifo = false;
-        if !load::<*mut u8>(*h.current_buf, h.buffer_full_name).is_null() {
+        if !load::<*mut u8>(*h.current_buf, crate::value::window::BUFFER_FULL_NAME).is_null() {
             #[cfg(unix)]
             let saved_binary = load::<i32>(*h.current_buf, crate::value::window::BUFFER_BINARY);
             #[cfg(unix)]
             {
-                fifo = h.buffer_is_fifo(load(*h.current_buf, h.buffer_full_name));
+                fifo = h.buffer_is_fifo(load(*h.current_buf, crate::value::window::BUFFER_FULL_NAME));
                 if fifo {
                     *field::<i32>(*h.current_buf, crate::value::window::BUFFER_BINARY) = 1;
                 }
             }
             status = h.read_open_file(
-                load(*h.current_buf, h.buffer_full_name),
+                load(*h.current_buf, crate::value::window::BUFFER_FULL_NAME),
                 load(*h.current_buf, crate::value::window::BUF_FNAME),
                 args,
                 flags | super::BUFFER_READ_NEW | if fifo { super::BUFFER_READ_FIFO } else { 0 },
@@ -2410,7 +2410,7 @@ unsafe fn buflist_new(
         if !full.is_null() && flags & (crate::value::window::DUMMY_BUFFER_CREATION_FLAG | super::NEW_BUFFER_FLAG) == 0 {
             let buffer = buflist_findname_file_id(h, full, id.as_mut_ptr().cast(), valid);
             if !buffer.is_null() {
-                ((*h.values).free)(full.cast());
+                crate::allocation::xfree(full.cast());
                 if line != 0 {
                     buflist_setfpos(
                         h,
@@ -2458,7 +2458,7 @@ unsafe fn buflist_new(
             trigger_undo_ftplugin(h, buffer, *h.current_win);
             buf_freeall(h, buffer, 3);
             if h.script_aborting() {
-                ((*h.values).free)(full.cast());
+                crate::allocation::xfree(full.cast());
                 return ptr::null_mut();
             }
             if !bufref_valid(h, &mut reference) {
@@ -2466,7 +2466,7 @@ unsafe fn buflist_new(
             }
         }
         if buffer != *h.current_buf || (*h.current_buf).is_null() {
-            buffer = ((*h.values).calloc)(1, super::BUFFER_OBJECT_SIZE);
+            buffer = crate::allocation::xcalloc(1, super::BUFFER_OBJECT_SIZE);
             let variables = reovim_tv_dict_alloc(h.values);
             *field::<*mut Dict>(buffer, crate::value::window::BUFFER_VARS) = variables;
             h.init_vars(
@@ -2476,14 +2476,14 @@ unsafe fn buflist_new(
             h.init_changedtick(buffer);
         }
         if !full.is_null() {
-            *field::<*mut u8>(buffer, h.buffer_full_name) = full;
+            *field::<*mut u8>(buffer, crate::value::window::BUFFER_FULL_NAME) = full;
             let bytes = CStr::from_ptr(short.cast()).to_bytes_with_nul();
-            let copied = ((*h.values).malloc)(bytes.len()).cast::<u8>();
+            let copied = crate::allocation::xmalloc(bytes.len()).cast::<u8>();
             ptr::copy_nonoverlapping(bytes.as_ptr(), copied, bytes.len());
             *field::<*mut u8>(buffer, crate::value::window::BUF_SFNAME) = copied;
         }
         clear_wininfo(h, buffer);
-        let info = ((*h.values).calloc)(1, super::INFO_SIZE);
+        let info = crate::allocation::xcalloc(1, super::INFO_SIZE);
         eval_retired::reovim_buffer_history_push(buffer);
         *load::<*mut *mut c_void>(buffer, crate::value::window::BUFFER_INFOS_ITEMS) = info;
         if buffer == *h.current_buf {
@@ -2550,7 +2550,7 @@ unsafe fn buflist_new(
                 super::BUFFER_UPDATE_CALLBACKS_CAPACITY,
             ),
         ] {
-            ((*h.values).free)(load(buffer, items));
+            crate::allocation::xfree(load(buffer, items));
             *field::<*mut c_void>(buffer, items) = ptr::null_mut();
             *field::<usize>(buffer, size) = 0;
             *field::<usize>(buffer, capacity) = 0;
@@ -2706,7 +2706,7 @@ unsafe fn close_buffer(
         if load::<i32>(buffer, crate::value::window::BUF_WINDOWS) > 0 || !unload {
             return true;
         }
-        if load::<*mut u8>(buffer, h.buffer_full_name).is_null() {
+        if load::<*mut u8>(buffer, crate::value::window::BUFFER_FULL_NAME).is_null() {
             delete = true;
         }
         let was_current_buffer = buffer == *h.current_buf;
@@ -2754,13 +2754,13 @@ unsafe fn close_buffer(
                 tab = load(tab, crate::value::window::TAB_NEXT);
             }
             let short = load::<*mut u8>(buffer, crate::value::window::BUF_SFNAME);
-            let full = load::<*mut u8>(buffer, h.buffer_full_name);
+            let full = load::<*mut u8>(buffer, crate::value::window::BUFFER_FULL_NAME);
             if short != full {
-                ((*h.values).free)(short.cast());
+                crate::allocation::xfree(short.cast());
             }
             *field::<*mut u8>(buffer, crate::value::window::BUF_SFNAME) = ptr::null_mut();
-            ((*h.values).free)(full.cast());
-            *field::<*mut u8>(buffer, h.buffer_full_name) = ptr::null_mut();
+            crate::allocation::xfree(full.cast());
+            *field::<*mut u8>(buffer, crate::value::window::BUFFER_FULL_NAME) = ptr::null_mut();
             let previous = load::<*mut c_void>(buffer, super::BUFFER_PREV);
             let next = load::<*mut c_void>(buffer, crate::value::window::BUFFER_NEXT);
             if previous.is_null() {
@@ -2856,7 +2856,7 @@ unsafe fn maketitle(h: &WindowHost) {
             } else {
                 let mut name = buf_spname(h, *h.current_buf);
                 if name.is_null() {
-                    name = h.title_path_tail(load(*h.current_buf, h.buffer_full_name));
+                    name = h.title_path_tail(load(*h.current_buf, crate::value::window::BUFFER_FULL_NAME));
                 }
                 let length = CStr::from_ptr(name.cast()).to_bytes().len();
                 if length > 100 {
@@ -3091,7 +3091,7 @@ unsafe fn fileinfo_append(output: *mut u8, capacity: usize, bytes: &[u8]) -> usi
 }
 unsafe fn fileinfo(h: &WindowHost, full: i32, short_help: i32, dont_truncate: bool) {
     unsafe {
-        let output = ((*h.values).malloc)(1025).cast::<u8>();
+        let output = crate::allocation::xmalloc(1025).cast::<u8>();
         let mut length = 0;
         if full > 1 {
             length += fileinfo_append(output, 1025, b"buf ");
@@ -3112,7 +3112,7 @@ unsafe fn fileinfo(h: &WindowHost, full: i32, short_help: i32, dont_truncate: bo
             let name = if full == 0 && !load::<*mut u8>(*h.current_buf, crate::value::window::BUF_FNAME).is_null() {
                 load(*h.current_buf, crate::value::window::BUF_FNAME)
             } else {
-                load(*h.current_buf, h.buffer_full_name)
+                load(*h.current_buf, crate::value::window::BUFFER_FULL_NAME)
             };
             h.buffer_home_replace(
                 if short_help != 0 {
@@ -3132,7 +3132,7 @@ unsafe fn fileinfo(h: &WindowHost, full: i32, short_help: i32, dont_truncate: bo
             if h.shortmessage_modified() {
                 c" [+]".as_ptr().cast()
             } else {
-                ((*h.values).translate_text)(c" [Modified]".as_ptr().cast())
+                crate::value::typval_retired::reovim_value_translate(c" [Modified]".as_ptr().cast())
             }
         } else {
             c" ".as_ptr().cast()
@@ -3150,7 +3150,7 @@ unsafe fn fileinfo(h: &WindowHost, full: i32, short_help: i32, dont_truncate: bo
             if load::<i32>(*h.current_buf, crate::value::window::BUFFER_FLAGS) & flag != 0
                 && (flag == super::READ_ERROR_FLAG || !dont_write)
             {
-                let text = ((*h.values).translate_text)(text.as_ptr().cast());
+                let text = crate::value::typval_retired::reovim_value_translate(text.as_ptr().cast());
                 length += fileinfo_append(
                     output.add(length),
                     1025 - length,
@@ -3159,7 +3159,7 @@ unsafe fn fileinfo(h: &WindowHost, full: i32, short_help: i32, dont_truncate: bo
             }
         }
         if load::<i32>(*h.current_buf, crate::value::window::BUFFER_READONLY) != 0 {
-            let text = ((*h.values).translate_text)(
+            let text = crate::value::typval_retired::reovim_value_translate(
                 if h.shortmessage_readonly() {
                     c"[RO]"
                 } else {
@@ -3181,7 +3181,7 @@ unsafe fn fileinfo(h: &WindowHost, full: i32, short_help: i32, dont_truncate: bo
             length += fileinfo_append(output.add(length), 1025 - length, b" ");
         }
         if load::<i32>(*h.current_buf, crate::value::window::BUFFER_MLFLAGS) & crate::value::window::EMPTY_ML_FLAG != 0 {
-            let text = ((*h.values).translate_text)(c"--No lines in buffer--".as_ptr().cast());
+            let text = crate::value::typval_retired::reovim_value_translate(c"--No lines in buffer--".as_ptr().cast());
             length += fileinfo_append(
                 output.add(length),
                 1025 - length,
@@ -3224,7 +3224,7 @@ unsafe fn fileinfo(h: &WindowHost, full: i32, short_help: i32, dont_truncate: bo
                 h.fileinfo_keep_message(message);
             }
         }
-        ((*h.values).free)(output.cast());
+        crate::allocation::xfree(output.cast());
     }
 }
 export!(reovim_fileinfo,fileinfo,(full:i32,short_help:i32,dont_truncate:bool)->());
@@ -3803,7 +3803,7 @@ unsafe fn ExpandBufnames(
         if !fuzzy {
             converted = if *pattern == b'^' && *pattern.add(1) != 0 {
                 let bytes = CStr::from_ptr(pattern.add(1).cast()).to_bytes_with_nul();
-                let copy = ((*h.values).malloc)(bytes.len()).cast::<u8>();
+                let copy = crate::allocation::xmalloc(bytes.len()).cast::<u8>();
                 ptr::copy_nonoverlapping(bytes.as_ptr(), copy, bytes.len());
                 owned_pattern = true;
                 copy
@@ -3833,7 +3833,7 @@ unsafe fn ExpandBufnames(
                 if !fuzzy {
                     if load::<*mut c_void>(regex, super::MATCH_PROGRAM).is_null() {
                         if owned_pattern {
-                            ((*h.values).free)(converted.cast());
+                            crate::allocation::xfree(converted.cast());
                         }
                         return 0;
                     }
@@ -3846,9 +3846,9 @@ unsafe fn ExpandBufnames(
                     }
                     if name.is_null() {
                         score =
-                            h.completion_fuzzy_match(load(buffer, h.buffer_full_name), pattern);
+                            h.completion_fuzzy_match(load(buffer, crate::value::window::BUFFER_FULL_NAME), pattern);
                         if score != super::COMPLETION_FUZZY_NONE {
-                            name = load(buffer, h.buffer_full_name);
+                            name = load(buffer, crate::value::window::BUFFER_FULL_NAME);
                         }
                     }
                 }
@@ -3865,7 +3865,7 @@ unsafe fn ExpandBufnames(
                     eval_retired::reovim_buffer_replace_home(buffer, name)
                 } else {
                     let bytes = CStr::from_ptr(name.cast()).to_bytes_with_nul();
-                    let copy = ((*h.values).malloc)(bytes.len()).cast::<u8>();
+                    let copy = crate::allocation::xmalloc(bytes.len()).cast::<u8>();
                     ptr::copy_nonoverlapping(bytes.as_ptr(), copy, bytes.len());
                     copy
                 };
@@ -3895,16 +3895,16 @@ unsafe fn ExpandBufnames(
             }
             if round == 1 {
                 if !fuzzy {
-                    *files = ((*h.values).malloc)(count as usize * core::mem::size_of::<*mut u8>())
+                    *files = crate::allocation::xmalloc(count as usize * core::mem::size_of::<*mut u8>())
                         .cast();
                     if options & super::COMPLETION_LAST_USED != 0 {
-                        completions = ((*h.values).malloc)(
+                        completions = crate::allocation::xmalloc(
                             count as usize * core::mem::size_of::<BufferCompletion>(),
                         )
                         .cast();
                     }
                 } else {
-                    fuzzy_completions = ((*h.values).malloc)(
+                    fuzzy_completions = crate::allocation::xmalloc(
                         count as usize * core::mem::size_of::<FuzzyBufferCompletion>(),
                     )
                     .cast();
@@ -3914,7 +3914,7 @@ unsafe fn ExpandBufnames(
         if !fuzzy {
             h.free_regex(load(regex, super::MATCH_PROGRAM));
             if owned_pattern {
-                ((*h.values).free)(converted.cast());
+                crate::allocation::xfree(converted.cast());
             }
             if !completions.is_null() {
                 if count > 1 {
@@ -3930,7 +3930,7 @@ unsafe fn ExpandBufnames(
                         *(*files).add(index) = (*completions.add(index)).name;
                     }
                 }
-                ((*h.values).free)(completions.cast());
+                crate::allocation::xfree(completions.cast());
             }
         } else {
             h.completion_fuzzy_strings(fuzzy_completions.cast(), files, count);

@@ -12,14 +12,14 @@ const WINDOW_HISTORY: usize = 1000;
 unsafe fn duplicate(p: *const u8) -> *mut u8 {
     unsafe {
         let n = crate::text::length(p) + 1;
-        let out = (retired::reovim_value_host.malloc)(n).cast();
+        let out = crate::allocation::xmalloc(n).cast();
         ptr::copy_nonoverlapping(p, out, n);
         out
     }
 }
 unsafe fn free(p: *mut u8) {
     unsafe {
-        (retired::reovim_value_host.free)(p.cast());
+        crate::allocation::xfree(p.cast());
     }
 }
 unsafe fn equal(mut a: *const u8, mut b: *const u8) -> bool {
@@ -189,7 +189,7 @@ unsafe fn copy_entries(from: *const List, to: *mut List) -> i32 {
 unsafe fn copy_list(from: *mut List, to: *mut List) -> i32 {
     unsafe {
         let owner = &retired::reovim_quickfix_host;
-        let values = &*owner.values();
+        let _values = &*owner.values();
         (*to).kind = (*from).kind;
         (*to).none_valid = (*from).none_valid;
         (*to).has_user = (*from).has_user;
@@ -204,7 +204,7 @@ unsafe fn copy_list(from: *mut List, to: *mut List) -> i32 {
             duplicate((*from).title)
         };
         if !(*from).context.is_null() {
-            (*to).context = (values.calloc)(1, core::mem::size_of::<Value>()).cast();
+            (*to).context = crate::allocation::xcalloc(1, core::mem::size_of::<Value>()).cast();
             value::reovim_tv_copy(owner.values(), (*from).context, (*to).context);
         } else {
             (*to).context = ptr::null_mut();

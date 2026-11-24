@@ -426,7 +426,7 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                                         cells = cells.wrapping_add(cell);
                                         cursor = cursor.add(crate::grapheme::reovim_utfc_ptr2len(
                                             cursor,
-                                            (*strings_retired::format_mbyte_host()).compose,
+                                            crate::value::mbyte::retired::utf_composinglike,
                                         )
                                             as usize);
                                     }
@@ -707,7 +707,7 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                 if left && width > length + zeros {
                     output.padding(b' ', width - length - zeros);
                 }
-                ((*strings_retired::format_value_host()).free)(owned.cast());
+                crate::allocation::xfree(owned.cast());
             }
             true
         })();
@@ -727,7 +727,7 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                 strings_retired::format_error(1, 0, format);
             }
         }
-        ((*strings_retired::format_value_host()).free)(types.cast());
+        crate::allocation::xfree(types.cast());
         output.length as i32
     }
 }

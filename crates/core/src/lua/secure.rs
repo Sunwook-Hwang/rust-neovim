@@ -4,7 +4,6 @@ use super::*;
 use crate::ffi::luajit::{lua_getfield, lua_settable};
 use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
 use crate::value::expression::evaluator::userfunc::ExCommand;
-use crate::value::typval_retired::reovim_value_host;
 use core::ffi::CStr;
 
 const INVALID_ARG: *const u8 = c"E475: Invalid argument: %s".as_ptr().cast();
@@ -39,7 +38,7 @@ pub unsafe extern "C-unwind" fn reovim_lua_read_secure(path: *const u8) -> *mut 
         let contents = lua_tolstring(state, -1, &mut length);
         let mut buffer = ptr::null_mut();
         if !contents.is_null() {
-            buffer = (reovim_value_host.calloc)(length + 1, 1).cast::<u8>();
+            buffer = crate::allocation::xcalloc(length + 1, 1).cast::<u8>();
             ptr::copy_nonoverlapping(contents, buffer, length + 1);
         }
         lua_settop(state, top);
@@ -122,11 +121,11 @@ pub unsafe extern "C-unwind" fn reovim_lua_ex_trust(command: *mut ExCommand) {
         } else {
             // Only the error service requires a terminated token. Valid actions
             // are selected from the borrowed command span without allocating.
-            let first = (reovim_value_host.malloc)(length + 1).cast::<u8>();
+            let first = crate::allocation::xmalloc(length + 1).cast::<u8>();
             ptr::copy_nonoverlapping(start, first, length);
             *first.add(length) = 0;
             crate::message::semsg_fmt(INVALID_ARG, &[crate::message::FormatArg::Str(first)]);
-            (reovim_value_host.free)(first.cast());
+            crate::allocation::xfree(first.cast());
         }
     }
 }

@@ -1645,7 +1645,6 @@ struct Events {
 }
 // SAFETY: immutable; the pointers name process-lifetime objects.
 unsafe impl Sync for Events {}
-unsafe impl Sync for NormalHost {}
 /// `normal_events` of normal.c.
 static NORMAL_EVENTS: Events = Events {
     normal: HOST,
@@ -1663,76 +1662,270 @@ static NORMAL_EVENTS: Events = Events {
 
 /// Fixed scalars are the C initializer values; pointers name the same C objects.
 #[unsafe(no_mangle)]
-pub static reovim_normal_mode_host: NormalHost = NormalHost {
-    motion_force: (&raw mut globals::motion_force).cast(),
-    visual_active: (&raw mut globals::VIsual_active).cast(),
-    visual_reselect: (&raw mut globals::VIsual_reselect).cast(),
-    visual_select: (&raw mut globals::VIsual_select).cast(),
-    current_oap: (&raw mut CURRENT_OAP).cast(),
-    finish_op: (&raw mut globals::finish_op).cast(),
-    visual_mode_orig: (&raw mut VISUAL_MODE_ORIG).cast(),
-    visual_mode: (&raw mut globals::VIsual_mode).cast(),
-    current_buf: (&raw mut globals::curbuf).cast(),
-    keys: (&raw const KEYS).cast(),
-    mod_mask: (&raw mut globals::mod_mask).cast(),
-    got_int: (&raw mut globals::got_int).cast(),
-    restart_visual_select: (&raw mut globals::restart_VIsual_select).cast(),
-    fdo_ids: (&raw const FDO_IDS).cast(),
-    cmdwin_type: (&raw const globals::cmdwin_type).cast(),
-    cmdwin_result: (&raw mut globals::cmdwin_result).cast(),
-    restart_edit: (&raw mut globals::restart_edit).cast(),
-    arrow_used: (&raw const globals::arrow_used).cast(),
-    ins_at_eol: (&raw mut globals::ins_at_eol).cast(),
-    visual_select_reg: (&raw mut globals::VIsual_select_reg).cast(),
-    reg_executing: (&raw const globals::reg_executing).cast(),
-    may_garbage_collect: (&raw mut globals::may_garbage_collect).cast(),
-    state: (&raw mut globals::State).cast(),
-    redraw_mode: (&raw mut globals::redraw_mode).cast(),
-    mode_displayed: (&raw const globals::mode_displayed).cast(),
-    clear_cmdline: (&raw mut globals::clear_cmdline).cast(),
-    current_win: (&raw mut globals::curwin).cast(),
-    visual: (&raw mut globals::VIsual).cast(),
-    selection: (&raw const globals::p_sel).cast(),
-    visual_select_exclu_adj: (&raw mut globals::VIsual_select_exclu_adj).cast(),
-    input_state: (&raw const crate::foundations::state_retired::reovim_state_host).cast(),
-    folds: (&raw const crate::fold::retired::reovim_fold_finish_host).cast(),
-    messages: crate::ui::retired::message_core_host().cast(),
-    command_line: (&raw const crate::completion::ex_getln_retired::reovim_command_boundary_host)
-        .cast(),
-    opcount: (&raw mut globals::opcount).cast(),
-    commands: (&raw const NV_CMDS).cast(),
-    command_index: (&raw const NV_CMD_IDX).cast(),
-    max_linear: (&raw const NV_MAX_LINEAR).cast(),
-    reg_recording: (&raw const globals::reg_recording).cast(),
-    start_selection_keys: (&raw const globals::km_startsel).cast(),
-    stop_selection_keys: (&raw const globals::km_stopsel).cast(),
-    did_timestamps: (&raw mut globals::did_check_timestamps).cast(),
-    exmode: (&raw mut globals::exmode_active).cast(),
-    foldopen_flags: (&raw const globals::fdo_flags).cast(),
-    showcmd: (&raw mut globals::showcmd_buf).cast(),
-    saved_showcmd: (&raw mut OLD_SHOWCMD_BUF).cast(),
-    showcmd_visual: (&raw mut SHOWCMD_VISUAL).cast(),
-    showcmd_clear: (&raw mut SHOWCMD_IS_CLEAR).cast(),
-    showbreak: (&raw mut globals::p_sbr).cast(),
-    empty_option: (&raw mut globals::empty_string_option).cast(),
-    showcmd_ignored: (&raw const SHOWCMD_IGNORED).cast(),
-    ex_normal_busy: (&raw const globals::ex_normal_busy).cast(),
-    no_zero_mapping: (&raw mut globals::no_zero_mapping).cast(),
-    scroll_options: (&raw const globals::p_sbo).cast(),
-    did_syncbind: (&raw mut globals::did_syncbind).cast(),
-    ops: (&raw const crate::value::operators::retired::reovim_ops_host).cast(),
-    objects: (&raw const crate::value::textobject_retired::reovim_textobject_host).cast(),
-    smarttab: (&raw const globals::p_sta).cast(),
-    keywordprg: (&raw const globals::p_kp).cast(),
-    tag_at_cursor: (&raw mut globals::g_tag_at_cursor).cast(),
-    spell_navigation: (&raw const crate::spell::retired::reovim_spell_navigation_host).cast(),
-    word_list: (&raw const crate::spell::retired::reovim_spell_wordlist_host).cast(),
-    path_search: (&raw const crate::search::patterns::retired::reovim_search_path_host).cast(),
-    mouse_click: (&raw const crate::cursor::mouse::retired::reovim_mouse_click_host).cast(),
-    change_events: (&raw const NORMAL_EVENTS).cast(),
-    did_cursorhold: (&raw mut globals::did_cursorhold).cast(),
-    no_undo_sync: (&raw mut globals::no_u_sync).cast(),
-};
+pub static reovim_normal_mode_host: NormalHost = NormalHost(0);
+
+impl NormalHost {
+    #[inline(always)]
+    pub(crate) fn motion_force(&self) -> *mut i32 {
+        (&raw mut globals::motion_force).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_active(&self) -> *mut bool {
+        (&raw mut globals::VIsual_active).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_reselect(&self) -> *mut i32 {
+        (&raw mut globals::VIsual_reselect).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_select(&self) -> *mut bool {
+        (&raw mut globals::VIsual_select).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn current_oap(&self) -> *mut *mut c_void {
+        (&raw mut CURRENT_OAP).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn finish_op(&self) -> *mut bool {
+        (&raw mut globals::finish_op).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_mode_orig(&self) -> *mut i32 {
+        (&raw mut VISUAL_MODE_ORIG).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_mode(&self) -> *mut i32 {
+        (&raw mut globals::VIsual_mode).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn current_buf(&self) -> *mut *mut c_void {
+        (&raw mut globals::curbuf).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn keys(&self) -> *const i32 {
+        (&raw const KEYS).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn mod_mask(&self) -> *mut i32 {
+        (&raw mut globals::mod_mask).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn got_int(&self) -> *mut bool {
+        (&raw mut globals::got_int).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn restart_visual_select(&self) -> *mut i32 {
+        (&raw mut globals::restart_VIsual_select).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn fdo_ids(&self) -> *const i32 {
+        (&raw const FDO_IDS).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdwin_type(&self) -> *const i32 {
+        (&raw const globals::cmdwin_type).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn cmdwin_result(&self) -> *mut i32 {
+        (&raw mut globals::cmdwin_result).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn restart_edit(&self) -> *mut i32 {
+        (&raw mut globals::restart_edit).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn arrow_used(&self) -> *const bool {
+        (&raw const globals::arrow_used).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn ins_at_eol(&self) -> *mut bool {
+        (&raw mut globals::ins_at_eol).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_select_reg(&self) -> *mut i32 {
+        (&raw mut globals::VIsual_select_reg).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn reg_executing(&self) -> *const i32 {
+        (&raw const globals::reg_executing).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn may_garbage_collect(&self) -> *mut bool {
+        (&raw mut globals::may_garbage_collect).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn state(&self) -> *mut i32 {
+        (&raw mut globals::State).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn redraw_mode(&self) -> *mut bool {
+        (&raw mut globals::redraw_mode).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn mode_displayed(&self) -> *const bool {
+        (&raw const globals::mode_displayed).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn clear_cmdline(&self) -> *mut bool {
+        (&raw mut globals::clear_cmdline).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn current_win(&self) -> *mut *mut c_void {
+        (&raw mut globals::curwin).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual(&self) -> *mut Pos {
+        (&raw mut globals::VIsual).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn selection(&self) -> *const *const u8 {
+        (&raw const globals::p_sel).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn visual_select_exclu_adj(&self) -> *mut bool {
+        (&raw mut globals::VIsual_select_exclu_adj).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn input_state(&self) -> *const crate::input::state::StateHost {
+        (&raw const crate::foundations::state_retired::reovim_state_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn messages(&self) -> *const crate::message::Host {
+        crate::ui::retired::message_core_host().cast()
+    }
+    #[inline(always)]
+    pub(crate) fn command_line(&self) -> *const crate::completion::boundary::BoundaryHost {
+        (&raw const crate::completion::ex_getln_retired::reovim_command_boundary_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn opcount(&self) -> *mut i32 {
+        (&raw mut globals::opcount).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn commands(&self) -> *const super::command_index::NormalCommand {
+        (&raw const NV_CMDS).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn command_index(&self) -> *const i16 {
+        (&raw const NV_CMD_IDX).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn max_linear(&self) -> *const i32 {
+        (&raw const NV_MAX_LINEAR).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn reg_recording(&self) -> *const i32 {
+        (&raw const globals::reg_recording).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn start_selection_keys(&self) -> *const bool {
+        (&raw const globals::km_startsel).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn stop_selection_keys(&self) -> *const bool {
+        (&raw const globals::km_stopsel).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn did_timestamps(&self) -> *mut bool {
+        (&raw mut globals::did_check_timestamps).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn exmode(&self) -> *mut bool {
+        (&raw mut globals::exmode_active).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn foldopen_flags(&self) -> *const u32 {
+        (&raw const globals::fdo_flags).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn showcmd(&self) -> *mut u8 {
+        (&raw mut globals::showcmd_buf).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn saved_showcmd(&self) -> *mut u8 {
+        (&raw mut OLD_SHOWCMD_BUF).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn showcmd_visual(&self) -> *mut bool {
+        (&raw mut SHOWCMD_VISUAL).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn showcmd_clear(&self) -> *mut bool {
+        (&raw mut SHOWCMD_IS_CLEAR).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn showbreak(&self) -> *mut *mut u8 {
+        (&raw mut globals::p_sbr).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn empty_option(&self) -> *mut u8 {
+        (&raw mut globals::empty_string_option).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn showcmd_ignored(&self) -> *const i32 {
+        (&raw const SHOWCMD_IGNORED).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn ex_normal_busy(&self) -> *const i32 {
+        (&raw const globals::ex_normal_busy).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn no_zero_mapping(&self) -> *mut i32 {
+        (&raw mut globals::no_zero_mapping).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn scroll_options(&self) -> *const *const c_char {
+        (&raw const globals::p_sbo).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn did_syncbind(&self) -> *mut bool {
+        (&raw mut globals::did_syncbind).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn ops(&self) -> *const crate::value::operators::OpsHost {
+        (&raw const crate::value::operators::retired::reovim_ops_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn smarttab(&self) -> *const i32 {
+        (&raw const globals::p_sta).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn keywordprg(&self) -> *const *const u8 {
+        (&raw const globals::p_kp).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn tag_at_cursor(&self) -> *mut bool {
+        (&raw mut globals::g_tag_at_cursor).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn spell_navigation(&self) -> *const crate::spell::navigation::NavigationHost {
+        (&raw const crate::spell::retired::reovim_spell_navigation_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn word_list(&self) -> *const crate::spell::wordlist::WordListHost {
+        (&raw const crate::spell::retired::reovim_spell_wordlist_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn path_search(&self) -> *const crate::search::patterns::PathHost {
+        (&raw const crate::search::patterns::retired::reovim_search_path_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn mouse_click(&self) -> *const crate::cursor::mouse::click::Host {
+        (&raw const crate::cursor::mouse::retired::reovim_mouse_click_host).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn change_events(&self) -> *const crate::value::normal_events::NormalEvents {
+        (&raw const NORMAL_EVENTS).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn did_cursorhold(&self) -> *mut bool {
+        (&raw mut globals::did_cursorhold).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn no_undo_sync(&self) -> *mut i32 {
+        (&raw mut globals::no_u_sync).cast()
+    }
+}
 
 /// A callback address; immutable and process-lifetime.
 #[repr(transparent)]

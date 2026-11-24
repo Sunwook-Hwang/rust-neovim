@@ -409,7 +409,7 @@ unsafe fn option_text(args: *mut OptionSet) -> *mut u8 {
 pub(crate) unsafe fn free_option(h: &OptionHost, value: *mut u8) {
     unsafe {
         if value != h.empty {
-            ((*(*h.windows).values).free)(value.cast());
+            crate::allocation::xfree(value.cast());
         }
     }
 }
@@ -881,7 +881,7 @@ unsafe fn set_variable_tabstops(
         let value = option_text(args);
         let slot = field::<*mut i32>((*args).buffer, offset);
         if *value == 0 || (*value == b'0' && *value.add(1) == 0) {
-            ((*(*h.windows).values).free)((*slot).cast());
+            crate::allocation::xfree((*slot).cast());
             *slot = ptr::null_mut();
             return ptr::null();
         }
@@ -898,7 +898,7 @@ unsafe fn set_variable_tabstops(
         if !crate::regex::reovim_tabstop_set(value, slot, INDENT) {
             return h.invalid_argument;
         }
-        ((*(*h.windows).values).free)(old.cast());
+        crate::allocation::xfree(old.cast());
         if fold && h.fold_indent((*args).window) {
             h.fold_update((*args).window);
         }
@@ -946,9 +946,9 @@ pub struct OptionValue {
     pub kind: i32,
     pub data: OptionData,
 }
-unsafe fn duplicate_option_text(h: &OptionHost, text: &[u8]) -> *mut u8 {
+unsafe fn duplicate_option_text(_h: &OptionHost, text: &[u8]) -> *mut u8 {
     unsafe {
-        let value = ((*(*h.windows).values).malloc)(text.len() + 1).cast::<u8>();
+        let value = crate::allocation::xmalloc(text.len() + 1).cast::<u8>();
         ptr::copy_nonoverlapping(text.as_ptr(), value, text.len());
         *value.add(text.len()) = 0;
         value
@@ -956,7 +956,7 @@ unsafe fn duplicate_option_text(h: &OptionHost, text: &[u8]) -> *mut u8 {
 }
 export!(reovim_optval_free, (value:OptionValue) -> (), h, {
     if value.kind==2 && value.data.string.data!=h.empty {
-        ((*(*h.windows).values).free)(value.data.string.data.cast());
+        crate::allocation::xfree(value.data.string.data.cast());
     }
 });
 export!(reovim_optval_copy, (value:OptionValue) -> OptionValue, h, {
@@ -1067,13 +1067,13 @@ export!(reovim_optval_to_cstr, (value:OptionValue) -> *mut u8, h, {
         -1=>duplicate_option_text(h,b""),
         0=>duplicate_option_text(h,if value.data.boolean!=0 {b"true"}else{b"false"}),
         1=>{
-            let buffer=((*(*h.windows).values).malloc)(65).cast::<u8>();
+            let buffer=crate::allocation::xmalloc(65).cast::<u8>();
             h.format_number(buffer,65,value.data.number);
             buffer
         }
         2=>{
             let capacity=value.data.string.size+3;
-            let buffer=((*(*h.windows).values).malloc)(capacity).cast::<u8>();
+            let buffer=crate::allocation::xmalloc(capacity).cast::<u8>();
             h.format_quoted(buffer,capacity,value.data.string.data);
             buffer
         }
@@ -1511,7 +1511,7 @@ export!(reovim_set_chars_option, (window:*mut c_void, value:*const u8, what:i32,
                 (*LIST_CHAR_STATE).leadtab3 = 0;
                 for (index, length) in lengths.iter().copied().enumerate() {
                     let array = if length == 0 { ptr::null_mut() } else {
-                        let array = ((*(*h.windows).values).malloc)((length + 1) * size_of::<u32>()).cast::<u32>();
+                        let array = crate::allocation::xmalloc((length + 1) * size_of::<u32>()).cast::<u32>();
                         *array.add(length) = 0;
                         array
                     };
@@ -1592,7 +1592,7 @@ export!(reovim_set_chars_option, (window:*mut c_void, value:*const u8, what:i32,
     if apply {
         if list {
             let target = field::<ListChars>(window, WINDOW_LIST_CHAR_STATE);
-            let free = (*(*h.windows).values).free;
+            let free = crate::allocation::xfree;
             free((*target).multispace.cast());
             free((*target).leadmultispace.cast());
             target.write(*LIST_CHAR_STATE);
@@ -1703,7 +1703,7 @@ unsafe fn move_option_string(destination: *mut u8, source: *const u8) {
 export!(reovim_stropt_copy_value, (original:*const u8, argument:*mut *mut u8, operation:i32, _flags:u32) -> *mut u8, h, {
     let mut source = *argument;
     let capacity = bytes(source).len() + 1 + if operation != 0 { bytes(original).len() + 1 } else { 0 };
-    let result = ((*(*h.windows).values).malloc)(capacity).cast::<u8>();
+    let result = crate::allocation::xmalloc(capacity).cast::<u8>();
     let mut destination = result;
     while !matches!(*source, 0 | b' ' | b'\t') {
         if *source == b'\\' && *source.add(1) != 0 { source = source.add(1); }
@@ -1737,10 +1737,10 @@ export!(reovim_option_expand, (index:i32, value:*const u8) -> *mut u8, h, {
 export!(reovim_stropt_expand_envvar, (index:i32, original:*const u8, value:*mut u8, operation:i32) -> *mut u8, h, {
     let expanded = reovim_option_expand(index, value, h);
     if expanded.is_null() { return value; }
-    ((*(*h.windows).values).free)(value.cast());
+    crate::allocation::xfree(value.cast());
     let mut capacity = (bytes(expanded).len() as u32).wrapping_add(1);
     if operation != 0 { capacity = capacity.wrapping_add(bytes(original).len() as u32).wrapping_add(1); }
-    let result = ((*(*h.windows).values).malloc)(capacity as usize).cast::<u8>();
+    let result = crate::allocation::xmalloc(capacity as usize).cast::<u8>();
     move_option_string(result, expanded);
     result
 });
@@ -1862,7 +1862,7 @@ export!(reovim_stropt_handle_keymatch, (original:*const u8, value:*mut u8, opera
         item = item.add(separator + 1);
         remaining = &remaining[separator + 1..];
     }
-    ((*(*h.windows).values).free)(input.cast());
+    crate::allocation::xfree(input.cast());
     true
 });
 
@@ -2017,7 +2017,7 @@ export!(reovim_did_set_encoding, (args:*mut OptionSet) -> *const u8, h, {
         h.memline_flags(buffer);
     }
     let canonical = h.canon_encoding(*variable);
-    ((*(*h.windows).values).free)((*variable).cast());
+    crate::allocation::xfree((*variable).cast());
     *variable = canonical;
     if variable == ENCODING {
         if bytes(*ENCODING) != b"utf-8" { return h.unsupported_option; }
@@ -2128,7 +2128,7 @@ export!(reovim_expand_set_opt_string, (args:*mut OptionExpand, values:*const *co
     let regex = (*args).regex;
     let include = (*args).include_original;
     let original = (*args).value;
-    let output = ((*(*h.windows).values).malloc)((count+1)*size_of::<*mut u8>()).cast::<*mut u8>();
+    let output = crate::allocation::xmalloc((count+1)*size_of::<*mut u8>()).cast::<*mut u8>();
     *matches = output;
     let mut length = 0;
     if include && *original != 0 { *output.add(length) = duplicate_option_text(h,bytes(original)); length += 1; }
@@ -2143,7 +2143,7 @@ export!(reovim_expand_set_opt_string, (args:*mut OptionExpand, values:*const *co
         }
         entry = entry.add(1);
     }
-    if length == 0 { ((*(*h.windows).values).free)(output.cast()); *matches = ptr::null_mut(); return 0; }
+    if length == 0 { crate::allocation::xfree(output.cast()); *matches = ptr::null_mut(); return 0; }
     *matches_count = length as i32;
     1
 });
@@ -2169,7 +2169,7 @@ export!(reovim_expand_set_opt_listflag, (args:*mut OptionExpand, flags:*mut u8, 
     let command = bytes(command);
     let original_flags = if append || include { bytes(original) } else { &[] };
     let count = flags.len();
-    let output = ((*(*h.windows).values).malloc)((count+1)*size_of::<*mut u8>()).cast::<*mut u8>();
+    let output = crate::allocation::xmalloc((count+1)*size_of::<*mut u8>()).cast::<*mut u8>();
     *matches = output;
     let mut length = 0;
     if include { *output.add(length) = duplicate_option_text(h,original_flags); length += 1; }
@@ -2181,7 +2181,7 @@ export!(reovim_expand_set_opt_listflag, (args:*mut OptionExpand, flags:*mut u8, 
             length += 1;
         }
     }
-    if length == 0 { ((*(*h.windows).values).free)(output.cast()); *matches = ptr::null_mut(); return 0; }
+    if length == 0 { crate::allocation::xfree(output.cast()); *matches = ptr::null_mut(); return 0; }
     *matches_count = length as i32;
     1
 });
@@ -2222,7 +2222,7 @@ export!(reovim_did_set_statustabline_rulerformat, (args:*mut OptionSet, ruler:bo
     let mut value = *variable;
     let statusline = (*args).index == STATUSLINE_INDEX;
     if statusline && ((*args).flags & 1 != 0 || (*args).flags & 2 == 0) && *value == 0 {
-        ((*(*h.windows).values).free)((*variable).cast());
+        crate::allocation::xfree((*variable).cast());
         let default = reovim_get_option_default((*args).index,(*args).flags,h);
         *variable = duplicate_option_text(h,bytes(default.data.string.data));
         value = *variable;
@@ -2444,11 +2444,11 @@ export!(reovim_didset_options2, () -> (), h, {
     h.check_wildmode();
     let buffer = *w.current_buf;
     let soft = field::<*mut i32>(buffer,BUFFER_SOFT_TABSTOPS);
-    ((*w.values).free)((*soft).cast());
+    crate::allocation::xfree((*soft).cast());
     crate::regex::reovim_tabstop_set(load(buffer,BUFFER_SOFT_TABSTOP_TEXT),soft,INDENT);
     let buffer = *w.current_buf;
     let hard = field::<*mut i32>(buffer,BUFFER_TABSTOPS);
-    ((*w.values).free)((*hard).cast());
+    crate::allocation::xfree((*hard).cast());
     crate::regex::reovim_tabstop_set(load(buffer,BUFFER_TABSTOP_TEXT),hard,INDENT);
 });
 
@@ -2723,7 +2723,7 @@ export!(reovim_validate_option_value, (index:i32, new:*mut OptionValue, flags:i3
         let representation = reovim_optval_to_cstr(*new,h);
         let option = option_ptr(h,index);
         h.format_type_error(error,IO_CAPACITY,load(option,OPTION_NAME),load(option,OPTION_TYPE),(*new).kind,representation);
-        ((*(*h.windows).values).free)(representation.cast());
+        crate::allocation::xfree(representation.cast());
         return error;
     } else if (*new).kind == 1 { return reovim_validate_num_option(index,ptr::addr_of_mut!((*new).data.number),error,capacity,h); }
     ptr::null()
@@ -2951,9 +2951,9 @@ export!(reovim_vimrc_found, (filename:*mut u8, environment:*mut u8) -> (), h, {
         let name = crate::paths::retired::entry_full_name_save(filename,false);
         if !name.is_null() {
             h.set_environment(environment,name,1);
-            ((*(*h.windows).values).free)(name.cast());
+            crate::allocation::xfree(name.cast());
         }
-    } else { ((*(*h.windows).values).free)(value.cast()); }
+    } else { crate::allocation::xfree(value.cast()); }
 });
 export!(reovim_did_set_xhistory, (args:*mut OptionSet) -> *const u8, h, {
     let variable = (*args).variable.cast::<i64>();
@@ -2970,7 +2970,7 @@ export!(reovim_option_set_callback_func, (value:*mut u8, callback:*mut crate::va
         if tv.is_null() { return 0; }
         tv
     } else {
-        let tv = ((*w.values).calloc)(1,size_of::<crate::value::Value>()).cast::<crate::value::Value>();
+        let tv = crate::allocation::xcalloc(1,size_of::<crate::value::Value>()).cast::<crate::value::Value>();
         (*tv).kind = 2;
         (*tv).data.string = duplicate_option_text(h,bytes(value));
         tv
@@ -3228,7 +3228,7 @@ export!(reovim_option_value2string, (option:*mut c_void, flags:i32) -> (), h, {
 });
 export!(reovim_ExpandOldSetting, (count:*mut i32, matches:*mut *mut *mut u8) -> i32, h, {
     *count = 0;
-    *matches = ((*(*h.windows).values).malloc)(size_of::<*mut u8>()).cast();
+    *matches = crate::allocation::xmalloc(size_of::<*mut u8>()).cast();
     let state = &*crate::options::retired::reovim_option_completion_state();
     if *state.index == -1 { *state.index = crate::options::retired::find_option_len(state.name,bytes(state.name).len()); }
     let value = if *state.index != -1 {
@@ -3251,7 +3251,7 @@ export!(reovim_ExpandStringSetting, (context:*mut c_void, regex:*mut c_void, cou
     let value = reovim_escape_option_str_cmdline(h.name_buffer,h);
     args.value = value;
     let result = callback(&mut args,count,matches);
-    ((*(*h.windows).values).free)(value.cast());
+    crate::allocation::xfree(value.cast());
     result
 });
 export!(reovim_ExpandSettingSubtract, (context:*mut c_void, regex:*mut c_void, count:*mut i32, matches:*mut *mut *mut u8) -> i32, h, {
@@ -3280,7 +3280,7 @@ export!(reovim_ExpandSettingSubtract, (context:*mut c_void, regex:*mut c_void, c
             }
             if next.is_null() { break; }
         }
-        ((*(*h.windows).values).free)(copy.cast());
+        crate::allocation::xfree(copy.cast());
         *matches = output.data.cast();
         *count = output.len;
         return 1;
@@ -3289,7 +3289,7 @@ export!(reovim_ExpandSettingSubtract, (context:*mut c_void, regex:*mut c_void, c
         if *load::<*const u8>(context,crate::options::EXPAND_PATTERN) != 0 { return 0; }
         let length = bytes(value).len();
         if length == 0 { return 0; }
-        let output = ((*(*h.windows).values).malloc)((length+1)*size_of::<*mut u8>()).cast::<*mut u8>();
+        let output = crate::allocation::xmalloc((length+1)*size_of::<*mut u8>()).cast::<*mut u8>();
         *matches = output;
         *output = duplicate_option_text(h,core::slice::from_raw_parts(value,length));
         let mut written = 1;
@@ -3384,7 +3384,7 @@ export!(reovim_set_tty_option, (name:*const u8,value:*mut u8) -> bool, h, {
         b"ttytype" => crate::options::retired::reovim_option_terminal_name(1),
         _ => return false,
     };
-    if !(*slot).is_null() { ((*(*h.windows).values).free)((*slot).cast()); }
+    if !(*slot).is_null() { crate::allocation::xfree((*slot).cast()); }
     *slot = value;
     true
 });
@@ -3457,7 +3457,7 @@ export!(reovim_did_set_paste, (_args:*mut OptionSet) -> *const u8, h, {
     let fields = core::slice::from_raw_parts(crate::options::retired::reovim_dependent_option_fields(1),5);
     let state = core::ptr::addr_of_mut!(PASTE_STATE).cast::<i32>();
     let w = &*h.windows;
-    let free = (*w.values).free;
+    let free = crate::allocation::xfree;
     if **globals.last().unwrap() != 0 {
         if *state == 0 {
             let mut buffer = *w.first_buffer;
@@ -3811,12 +3811,12 @@ export!(reovim_put_set, (stream:*mut c_void,command:*mut u8,index:i32,variable:*
                             reovim_copy_option_part(&mut next,part,size,c",".as_ptr().cast_mut().cast(),h);
                             valid = h.option_write_escaped(stream,part,2) != 0 && h.option_write_eol(stream) != 0;
                         }
-                        ((*(*h.windows).values).free)(buffer.cast());
-                        ((*(*h.windows).values).free)(part.cast());
+                        crate::allocation::xfree(buffer.cast());
+                        crate::allocation::xfree(part.cast());
                         return i32::from(valid);
                     }
                     let valid = h.option_write_escaped(stream,buffer,2) != 0;
-                    ((*(*h.windows).values).free)(buffer.cast());
+                    crate::allocation::xfree(buffer.cast());
                     if !valid { return 0; }
                 } else if h.option_write_escaped(stream,text,2) == 0 { return 0; }
             }

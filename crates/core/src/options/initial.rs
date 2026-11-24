@@ -73,24 +73,24 @@ initial!(reovim_set_init_default_shell,()->(),s,h,{
     if !shell.is_null() {
         let source=bytes(shell);
         if source.contains(&b' ') {
-            let text=((*(*h.windows).values).malloc)(source.len()+3).cast::<u8>();
+            let text=crate::allocation::xmalloc(source.len()+3).cast::<u8>();
             *text=b'"';ptr::copy_nonoverlapping(source.as_ptr(),text.add(1),source.len());*text.add(source.len()+1)=b'"';*text.add(source.len()+2)=0;
             lifecycle::reovim_set_string_default(SHELL_INDEX,text,true,h.table);
         }else {lifecycle::reovim_set_string_default(SHELL_INDEX,shell,false,h.table);}
-        ((*(*h.windows).values).free)(shell.cast());
+        crate::allocation::xfree(shell.cast());
     }
 });
 initial!(reovim_set_init_default_cdpath,()->(),s,h,{
     let value=crate::options::retired::vim_getenv(c"CDPATH".as_ptr().cast());
     if value.is_null() {return;}
-    let source=bytes(value);let text=((*(*h.windows).values).malloc)(source.len()*2+2).cast::<u8>();*text=b',';let mut length=1;
+    let source=bytes(value);let text=crate::allocation::xmalloc(source.len()*2+2).cast::<u8>();*text=b',';let mut length=1;
     for &character in source {
         if crate::paths::reovim_path_list_separator(character as i32,PATH_FLAGS) {*text.add(length)=b',';length+=1;}
         else {if matches!(character,b' '|b',') {*text.add(length)=b'\\';length+=1;}*text.add(length)=character;length+=1;}
     }
     *text.add(length)=0;
     lifecycle::reovim_change_option_default(CDPATH_INDEX,OptionValue{kind:2,data:OptionData{string:OptionString{data:text,size:length}}},h.table);
-    ((*(*h.windows).values).free)(value.cast());
+    crate::allocation::xfree(value.cast());
 });
 initial!(reovim_set_init_default_backupskip,()->(),s,h,{
     let mut output=vec![0u8];let mut item=Vec::new();
@@ -108,7 +108,7 @@ initial!(reovim_set_init_default_backupskip,()->(),s,h,{
                 output.pop();if !output.is_empty() {output.push(b',');}output.extend_from_slice(&item);
             }
         }
-        if !temporary {((*(*h.windows).values).free)(value.cast());}
+        if !temporary {crate::allocation::xfree(value.cast());}
     }
     drop(item);
     if output.len()>1 {

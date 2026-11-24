@@ -175,7 +175,7 @@ unsafe extern "C" fn fs_buffer_name() -> *mut u8 {
         let win = &crate::value::window::reovim_window_host;
         *(*win.current_buf)
             .cast::<u8>()
-            .add(win.buffer_full_name)
+            .add(crate::value::window::BUFFER_FULL_NAME)
             .cast::<*mut u8>()
     }
 }

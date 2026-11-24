@@ -812,7 +812,7 @@ unsafe fn callback_call(ch: Channel, r: *mut Reader, h: &Host) {
         argv[2].kind = 2;
         let mut ret = value();
         evaluator::reovim_callback_call(h.evaluator, callback, 3, argv.as_mut_ptr(), &mut ret);
-        ((*h.values).clear)(&mut ret);
+        crate::value::typval_retired::entry_tv_clear(&mut ret);
         if !r.is_null() {
             value::reovim_tv_list_unref(h.values, argv[1].data.list);
         }

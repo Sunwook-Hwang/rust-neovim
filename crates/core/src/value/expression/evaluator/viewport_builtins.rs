@@ -9,7 +9,7 @@ const BUFFER_NUMBER_OFFSET: usize = 0;
 /// Host offsets, window lookup and persistent position storage match Native layouts.
 pub unsafe extern "C" fn reovim_viewport_virtcol(args: *const Value, result: *mut Value) {
     unsafe {
-        let v = (*vars::retired::reovim_evaluator_host.expression).value;
+        let v = (&raw const crate::value::typval_retired::reovim_value_host);
         let mut first: i32 = 0;
         let mut last: i32 = 0;
         let mut window = *WINDOW;

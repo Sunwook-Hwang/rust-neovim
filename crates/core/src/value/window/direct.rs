@@ -1578,7 +1578,7 @@ impl WindowHost {
     }
     #[inline]
     pub(crate) unsafe fn real_state(&self) -> i32 {
-        unsafe { crate::input::state::reovim_get_real_state((*normal_host()).input_state) }
+        unsafe { crate::input::state::reovim_get_real_state((*normal_host()).input_state()) }
     }
     #[inline]
     pub(crate) unsafe fn read_key(&self) -> i32 {
@@ -1793,7 +1793,7 @@ impl WindowHost {
                 MAXLNUM,
                 false,
                 false,
-                (*normal_host()).path_search,
+                (*normal_host()).path_search(),
             )
         }
     }
@@ -1851,7 +1851,7 @@ impl WindowHost {
             let e = p.cast::<ApiError>();
             if !(*e).message.is_null() {
                 crate::message::emsg((*e).message);
-                ((*self.values).free)((*e).message.cast());
+                crate::allocation::xfree((*e).message.cast());
                 (*e).message = ptr::null_mut();
             }
             (*e).kind = super::ERROR_NONE;

@@ -28,8 +28,8 @@ macro_rules! cursor{
   pub unsafe extern "C" fn $symbol(host:*const CursorHost,$($arg:$ty),*)->$ret{unsafe{$name(&*host,$($arg),*)}}
  };
 }
-unsafe fn values(h: &CursorHost) -> &ValueHost {
-    unsafe { &*(*(*h.evaluator).expression).value }
+unsafe fn values(_h: &CursorHost) -> &ValueHost {
+    &crate::value::typval_retired::reovim_value_host
 }
 unsafe fn field<T>(h: &CursorHost, w: *mut u8, i: usize) -> *mut T {
     unsafe { w.add(h.offsets[i]).cast() }
@@ -143,7 +143,7 @@ cursor!(f_tabpagebuflist,reovim_f_tabpagebuflist,(h,args:*mut Value,ret:*mut Val
  }
 });
 cursor!(f_visualmode,reovim_f_visualmode,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let v=values(h);let mode=*(*h.current_buffer).cast::<u8>().add(h.visual_mode).cast::<i32>();let buf=[mode as u8,0];(*ret).kind=STRING;let size=garray::string_len(buf.as_ptr())+1;let text=(v.malloc)(size).cast::<u8>();ptr::copy_nonoverlapping(buf.as_ptr(),text,size);(*ret).data.string=text;if crate::value::expression::reovim_non_zero_arg((*h.evaluator).expression,args){*(*h.current_buffer).cast::<u8>().add(h.visual_mode).cast::<i32>()=0;}}
+ unsafe{let _v=values(h);let mode=*(*h.current_buffer).cast::<u8>().add(h.visual_mode).cast::<i32>();let buf=[mode as u8,0];(*ret).kind=STRING;let size=garray::string_len(buf.as_ptr())+1;let text=crate::allocation::xmalloc(size).cast::<u8>();ptr::copy_nonoverlapping(buf.as_ptr(),text,size);(*ret).data.string=text;if crate::value::expression::reovim_non_zero_arg((*h.evaluator).expression,args){*(*h.current_buffer).cast::<u8>().add(h.visual_mode).cast::<i32>()=0;}}
 });
 cursor!(f_shiftwidth,reovim_f_shiftwidth,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{(*ret).data.number=0;if (*args).kind!=UNKNOWN{let col=crate::value::reovim_tv_get_number_chk(values(h),args,ptr::null_mut()) as i32;if col<0{return;}(*ret).data.number=i64::from(funcs_retired::native::get_sw_value_col(*h.current_buffer,col,false));return;}(*ret).data.number=i64::from(funcs_retired::native::get_sw_value(*h.current_buffer));}

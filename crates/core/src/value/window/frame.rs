@@ -459,7 +459,7 @@ unsafe fn clear_clicks(h: &WindowHost, wp: *mut c_void, bar: bool) {
         let items = load::<*mut c_void>(wp, off);
         let count = load::<usize>(wp, len);
         h.clear_click(items, count);
-        ((*h.values).free)(items);
+        crate::allocation::xfree(items);
         *field::<usize>(wp, len) = 0;
         *field::<*mut c_void>(wp, off) = ptr::null_mut();
     }
@@ -720,7 +720,7 @@ unsafe fn frame_flatten(h: &WindowHost, fr: *mut c_void) {
         if load::<*mut c_void>(*h.topframe, crate::value::window::FRAME_CHILD) == fr {
             *field::<*mut c_void>(*h.topframe, crate::value::window::FRAME_CHILD) = parent
         }
-        ((*h.values).free)(fr);
+        crate::allocation::xfree(fr);
         let grand = load::<*mut c_void>(parent, crate::value::window::FRAME_PARENT);
         if !grand.is_null()
             && load::<u8>(grand, crate::value::window::FRAME_LAYOUT)
@@ -752,7 +752,7 @@ unsafe fn frame_flatten(h: &WindowHost, fr: *mut c_void) {
             if load::<*mut c_void>(*h.topframe, crate::value::window::FRAME_CHILD) == parent {
                 *field::<*mut c_void>(*h.topframe, crate::value::window::FRAME_CHILD) = grand
             }
-            ((*h.values).free)(parent);
+            crate::allocation::xfree(parent);
         }
     }
 }
@@ -2453,9 +2453,9 @@ unsafe fn free_tabpage(h: &WindowHost, tab: *mut c_void) {
         if tab == *h.lastused_tab {
             *h.lastused_tab = ptr::null_mut();
         }
-        ((*h.values).free)(load(tab, crate::value::window::TAB_LOCALDIR));
-        ((*h.values).free)(load(tab, super::TAB_PREVDIR));
-        ((*h.values).free)(tab);
+        crate::allocation::xfree(load(tab, crate::value::window::TAB_LOCALDIR));
+        crate::allocation::xfree(load(tab, super::TAB_PREVDIR));
+        crate::allocation::xfree(tab);
     }
 }
 export!(reovim_free_tabpage,free_tabpage,(tab:*mut c_void)->());
@@ -2493,7 +2493,7 @@ unsafe fn win_free_mem(
         if !load::<bool>(window, crate::value::window::WIN_FLOATING) {
             let frame = load::<*mut c_void>(window, crate::value::window::WIN_FRAME);
             alternate = winframe_remove(h, window, direction, tab, ptr::null_mut());
-            ((*h.values).free)(frame);
+            crate::allocation::xfree(frame);
         } else {
             *direction = i32::from(b'h');
             alternate = crate::value::window::frame::reovim_win_float_find_altwin(window, tab, h);
@@ -2515,7 +2515,7 @@ unsafe fn free_wininfo(h: &WindowHost, info: *mut c_void, buffer: *mut c_void) {
             h.clear_options(field::<u8>(info, super::INFO_OPTIONS).cast());
             h.delete_folds(buffer, field::<u8>(info, super::INFO_FOLDS).cast());
         }
-        ((*h.values).free)(info);
+        crate::allocation::xfree(info);
     }
 }
 export!(reovim_free_wininfo,free_wininfo,(info:*mut c_void,buffer:*mut c_void)->());
@@ -2600,12 +2600,12 @@ unsafe fn check_colorcolumn(h: &WindowHost, setting: *const u8, window: *mut c_v
             return ptr::null();
         }
         let destination = field::<*mut i32>(window, super::WIN_COLORCOLUMNS);
-        ((*h.values).free)((*destination).cast());
+        crate::allocation::xfree((*destination).cast());
         if count == 0 {
             *destination = ptr::null_mut();
         } else {
             let output =
-                ((*h.values).malloc)((count + 1) * core::mem::size_of::<i32>()).cast::<i32>();
+                crate::allocation::xmalloc((count + 1) * core::mem::size_of::<i32>()).cast::<i32>();
             *destination = output;
             columns[..count].sort_unstable();
             let mut used = 0;
@@ -3797,7 +3797,7 @@ unsafe fn win_fix_current_dir(h: &WindowHost) {
             if h.chdir(*super::GLOBAL_DIR) == 0 && *h.acd == 0 && differs {
                 eval_retired::reovim_window_dirchanged(*super::GLOBAL_DIR, 2, false);
             }
-            ((*h.values).free)((*super::GLOBAL_DIR).cast());
+            crate::allocation::xfree((*super::GLOBAL_DIR).cast());
             *super::GLOBAL_DIR = ptr::null_mut();
             *super::LAST_CHDIR_REASON = ptr::null_mut();
             eval_retired::reovim_window_shorten_names();
@@ -3911,7 +3911,7 @@ export!(reovim_clear_float_config,clear_float_config,(config:*mut c_void,free_fi
 unsafe fn alloc_tabpage(h: &WindowHost) -> *mut c_void {
     static mut LAST_HANDLE: i32 = 0;
     unsafe {
-        let tab = ((*h.values).calloc)(1, super::TAB_SIZE);
+        let tab = crate::allocation::xcalloc(1, super::TAB_SIZE);
         LAST_HANDLE = LAST_HANDLE.wrapping_add(1);
         *field::<i32>(tab, crate::value::window::TAB_HANDLE) = LAST_HANDLE;
         retired::reovim_window_register_tab(tab);
@@ -3929,7 +3929,7 @@ unsafe fn alloc_tabpage(h: &WindowHost) -> *mut c_void {
 export!(reovim_alloc_tabpage,alloc_tabpage,()->*mut c_void);
 unsafe fn win_alloc(h: &WindowHost, after: *mut c_void, hidden: bool) -> *mut c_void {
     unsafe {
-        let window = ((*h.values).calloc)(1, super::WIN_SIZE);
+        let window = crate::allocation::xcalloc(1, super::WIN_SIZE);
         let id = retired::reovim_window_last_win_id();
         *id = id.read().wrapping_add(1);
         *field::<i32>(window, crate::value::window::WIN_HANDLE) = *id;
@@ -3985,9 +3985,9 @@ unsafe fn win_alloc(h: &WindowHost, after: *mut c_void, hidden: bool) -> *mut c_
     }
 }
 export!(reovim_win_alloc,win_alloc,(after:*mut c_void,hidden:bool)->*mut c_void);
-unsafe fn new_frame(h: &WindowHost, window: *mut c_void) {
+unsafe fn new_frame(_h: &WindowHost, window: *mut c_void) {
     unsafe {
-        let frame = ((*h.values).calloc)(1, super::FRAME_SIZE);
+        let frame = crate::allocation::xcalloc(1, super::FRAME_SIZE);
         *field::<*mut c_void>(window, crate::value::window::WIN_FRAME) = frame;
         *field::<u8>(frame, crate::value::window::FRAME_LAYOUT) = 0;
         *field::<*mut c_void>(frame, crate::value::window::FRAME_WIN) = window;
@@ -4050,7 +4050,7 @@ unsafe fn win_free(h: &WindowHost, window: *mut c_void, tab: *mut c_void) {
             h.clear_options(field::<u8>(window, offset).cast());
         }
         for offset in [super::WIN_MULTISPACE, super::WIN_LEADMULTISPACE] {
-            ((*h.values).free)(load(window, offset));
+            crate::allocation::xfree(load(window, offset));
         }
         let variables = load::<*mut Dict>(window, crate::value::window::WIN_VARS);
         h.vars_clear(ptr::addr_of_mut!((*variables).table));
@@ -4066,7 +4066,7 @@ unsafe fn win_free(h: &WindowHost, window: *mut c_void, tab: *mut c_void) {
             }
             page = load(page, crate::value::window::TAB_NEXT);
         }
-        ((*h.values).free)(load(window, crate::value::window::WIN_LINES));
+        crate::allocation::xfree(load(window, crate::value::window::WIN_LINES));
         for index in 0..load::<i32>(window, super::WIN_TAGSTACK_LEN) {
             eval_retired::reovim_window_clear_tag_entry(
                 field::<u8>(window, super::WIN_TAGSTACK)
@@ -4075,7 +4075,7 @@ unsafe fn win_free(h: &WindowHost, window: *mut c_void, tab: *mut c_void) {
             );
         }
         for offset in [crate::value::window::WIN_LOCALDIR, super::WIN_PREVDIR] {
-            ((*h.values).free)(load(window, offset));
+            crate::allocation::xfree(load(window, offset));
         }
         for (items, size) in [
             (
@@ -4093,7 +4093,7 @@ unsafe fn win_free(h: &WindowHost, window: *mut c_void, tab: *mut c_void) {
         ] {
             let pointer = load::<*mut c_void>(window, items);
             h.clear_click(pointer, load(window, size));
-            ((*h.values).free)(pointer);
+            crate::allocation::xfree(pointer);
         }
         let mut buffer = *h.first_buffer;
         while !buffer.is_null() {
@@ -4146,7 +4146,7 @@ unsafe fn win_free(h: &WindowHost, window: *mut c_void, tab: *mut c_void) {
         h.clear_matches(window);
         h.free_jumps(window);
         eval_retired::reovim_window_free_quickfix(window);
-        ((*h.values).free)(load(window, super::WIN_COLORCOLUMNS));
+        crate::allocation::xfree(load(window, super::WIN_COLORCOLUMNS));
         win_free_grid(h, window, false);
         if win_valid_any_tab(h, window) {
             win_remove(h, window, tab);
@@ -4156,7 +4156,7 @@ unsafe fn win_free(h: &WindowHost, window: *mut c_void, tab: *mut c_void) {
                 *super::PENDING_FREE_WIN;
             *super::PENDING_FREE_WIN = window;
         } else {
-            ((*h.values).free)(window);
+            crate::allocation::xfree(window);
         }
         crate::value::window::eval_retired::reovim_window_block(false);
     }
@@ -4294,7 +4294,7 @@ unsafe fn win_new_tabpage(
         let tab = alloc_tabpage(h);
         if enter {
             if leave_tabpage(h, *h.current_buf, true) == 0 {
-                ((*h.values).free)(tab.cast());
+                crate::allocation::xfree(tab.cast());
                 return ptr::null_mut();
             }
         } else {
@@ -5551,7 +5551,7 @@ unsafe fn win_new_float(
             };
             let mut direction = 0;
             winframe_remove(h, window, &mut direction, tab, ptr::null_mut());
-            ((*h.values).free)(load(window, crate::value::window::WIN_FRAME));
+            crate::allocation::xfree(load(window, crate::value::window::WIN_FRAME));
             *field::<*mut c_void>(window, crate::value::window::WIN_FRAME) = ptr::null_mut();
             win_remove(h, window, tab);
             if owner == *h.current_tab {
@@ -5861,7 +5861,7 @@ unsafe fn win_split_ins(
         }
         let parent = load::<*mut c_void>(current_frame, crate::value::window::FRAME_PARENT);
         if parent.is_null() || load::<u8>(parent, crate::value::window::FRAME_LAYOUT) != layout {
-            let branch = ((*h.values).calloc)(1, super::FRAME_SIZE).cast::<c_void>();
+            let branch = crate::allocation::xcalloc(1, super::FRAME_SIZE).cast::<c_void>();
             ptr::copy_nonoverlapping(current_frame.cast::<u8>(), branch.cast(), super::FRAME_SIZE);
             *field::<u8>(current_frame, crate::value::window::FRAME_LAYOUT) = layout;
             *field::<*mut c_void>(branch, crate::value::window::FRAME_PARENT) = current_frame;
@@ -6136,7 +6136,7 @@ unsafe fn window_goto_file(h: &WindowHost, command: i32, count: i32) {
             crate::cursor::reovim_check_cursor_lnum(*h.current_win, (*(*h.mouse).viewport).cursor);
             h.begin_start_line();
         }
-        ((*h.values).free)(filename.cast());
+        crate::allocation::xfree(filename.cast());
     }
 }
 unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32) {
@@ -6465,11 +6465,11 @@ unsafe fn do_window(h: &WindowHost, command: i32, mut count: i32, mut extra: i32
                 if len == 0 {
                     return;
                 }
-                let copy = ((*h.values).malloc)(len + 1).cast::<u8>();
+                let copy = crate::allocation::xmalloc(len + 1).cast::<u8>();
                 ptr::copy_nonoverlapping(identifier, copy, len);
                 *copy.add(len) = 0;
                 h.find_path_pattern(copy, len, count == 0, command == 105, count_one);
-                ((*h.values).free)(copy.cast());
+                crate::allocation::xfree(copy.cast());
                 *field::<i32>(*h.current_win, crate::value::window::WIN_SET_CURSWANT) = 1;
             }
             13 => {

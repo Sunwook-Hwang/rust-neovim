@@ -130,7 +130,7 @@ pub(super) unsafe extern "C" fn reovim_path_simplify(
 ) -> usize {
     unsafe {
         let mb = &reovim_mbyte_host;
-        let arabic = *mb.arabic != 0 && *mb.bidi == 0;
+        let arabic = crate::value::mbyte::MbyteHost::arabic_shaping();
         let sep = |i| separator(i32::from(*name.add(i)), flags, false);
         let skip_separators = |mut i| {
             while sep(i) {

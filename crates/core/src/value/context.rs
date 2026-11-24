@@ -228,7 +228,7 @@ unsafe fn array_string(array: ApiArray, error: *mut ApiError) -> ApiString {
                     .cast(),
             );
         }
-        (reovim_value_host.clear)(&mut value);
+        crate::value::typval_retired::entry_tv_clear(&mut value);
         output
     }
 }

@@ -109,7 +109,7 @@ unsafe fn display(name: *mut u8) {
         let p = message::reovim_msg_strtrunc(name, 1, msg);
         message::reovim_msg_outtrans(if p.is_null() { name } else { p }, 0, false, msg);
         if !p.is_null() {
-            (retired::reovim_value_host.free)(p.cast());
+            crate::allocation::xfree(p.cast());
         }
         message::reovim_msg_clr_eos(msg);
         *(*msg).did_out = false;
@@ -306,10 +306,10 @@ unsafe fn jump_match(
 unsafe fn arguments(e: *mut Exarg, a: *mut Arguments) -> i32 {
     unsafe {
         ptr::write_bytes(a, 0, 1);
-        let v = &retired::reovim_value_host;
+        let _v = &retired::reovim_value_host;
         let title = command::reovim_qf_command_title(*(*e).cmdlinep);
         let n = string_len(title) + 1;
-        (*a).title = (v.malloc)(n).cast();
+        (*a).title = crate::allocation::xmalloc(n).cast();
         ptr::copy_nonoverlapping(title, (*a).title, n);
         (*a).maximum = if (*e).addr_count > 0 {
             (*e).line2
@@ -354,12 +354,12 @@ unsafe fn files(
 ) -> i32 {
     unsafe {
         let w = retired::window_host();
-        let v = &retired::reovim_value_host;
+        let _v = &retired::reovim_value_host;
         let d = &retired::reovim_directory_host;
         let mut id = (*super::reovim_qf_current_list(s)).id;
         let mut duplicate = false;
-        let start = (v.malloc)(d.capacity).cast();
-        let now = (v.malloc)(d.capacity).cast();
+        let start = crate::allocation::xmalloc(d.capacity).cast();
+        let now = crate::allocation::xmalloc(d.capacity).cast();
         (d.dirname)(start, d.capacity);
         let mut seconds = 0i64;
         let mut status = 1;
@@ -430,7 +430,7 @@ unsafe fn files(
                         *field::<i32>(b, crate::value::window::BUFFER_FLAGS) &= !dummy::FLAGS[0];
                         if b == *first && (*target).is_null() && !dummy::equal(start, now) {
                             let n = string_len(now) + 1;
-                            *target = (v.malloc)(n).cast();
+                            *target = crate::allocation::xmalloc(n).cast();
                             ptr::copy_nonoverlapping(now, *target, n);
                         }
                         let mut saved = mem::MaybeUninit::<AutoCommandSave>::uninit();
@@ -450,8 +450,8 @@ unsafe fn files(
                 }
             }
         }
-        (v.free)(now.cast());
-        (v.free)(start.cast());
+        crate::allocation::xfree(now.cast());
+        crate::allocation::xfree(start.cast());
         status
     }
 }
@@ -525,8 +525,8 @@ unsafe fn execute(e: *mut Exarg) {
                 }
             }
         }
-        (retired::reovim_value_host.free)(a.title.cast());
-        (retired::reovim_value_host.free)(target.cast());
+        crate::allocation::xfree(a.title.cast());
+        crate::allocation::xfree(target.cast());
         regex::boundaries::reovim_regex_free_program(
             a.matched.prog,
             &raw const retired::reovim_regex_boundary_host,

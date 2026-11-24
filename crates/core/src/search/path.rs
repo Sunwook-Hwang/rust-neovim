@@ -68,14 +68,14 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
         let h = &*host;
         let s = &*h.search();
         let r = &*s.regex();
-        let values = &*s.values();
-        let file_line = (values.malloc)(LINE_SIZE).cast::<u8>();
+        let _values = &*s.values();
+        let file_line = crate::allocation::xmalloc(LINE_SIZE).cast::<u8>();
         let mut matched: Match = core::mem::zeroed();
         let mut include: Match = core::mem::zeroed();
         let mut define: Match = core::mem::zeroed();
         'compile: {
             if kind != 3 && kind != 2 && !crate::input::complete::retired::compl_status_sol() {
-                let pat = (values.malloc)(len + 5).cast::<u8>();
+                let pat = crate::allocation::xmalloc(len + 5).cast::<u8>();
                 let mut n = 0;
                 if whole {
                     *pat = b'\\';
@@ -96,7 +96,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 *pat.add(n) = 0;
                 matched.ic = ignorecase_opt(s, pat, *s.ignorecase(), *s.smartcase()) != 0;
                 matched.prog = reovim_vim_regcomp(pat, i32::from(s.magic_set()), s.regex());
-                (values.free)(pat.cast());
+                crate::allocation::xfree(pat.cast());
                 if matched.prog.is_null() {
                     break 'compile;
                 }
@@ -173,7 +173,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                                         previous_name = ptr::null_mut();
                                     }
                                 }
-                                (values.free)(new_name.cast());
+                                crate::allocation::xfree(new_name.cast());
                                 new_name = ptr::null_mut();
                                 seen = true;
                                 break;
@@ -253,7 +253,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                     if !new_name.is_null() {
                         let file = super::retired::reovim_path_open(new_name);
                         if file.is_null() {
-                            (values.free)(new_name.cast());
+                            crate::allocation::xfree(new_name.cast());
                         } else {
                             active.push(PathFile {
                                 file,
@@ -561,7 +561,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                             || *start == 0
                             || *start.add(crate::grapheme::reovim_utfc_ptr2len(
                                 start,
-                                (*s.mbyte()).compose,
+                                crate::value::mbyte::retired::utf_composinglike,
                             ) as usize)
                                 == 0
                         {
@@ -611,10 +611,10 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
             }
             for file in active {
                 fclose(file.file);
-                (values.free)(file.name.cast());
+                crate::allocation::xfree(file.name.cast());
             }
             for file in visited {
-                (values.free)(file.name.cast());
+                crate::allocation::xfree(file.name.cast());
             }
             if kind == 3 {
                 if !shown {
@@ -637,7 +637,7 @@ pub unsafe extern "C" fn reovim_find_pattern_in_path(
                 super::retired::reovim_path_ui(17, ptr::null_mut());
             }
         }
-        (values.free)(file_line.cast());
+        crate::allocation::xfree(file_line.cast());
         crate::regex::entry_vim_regfree(matched.prog);
         crate::regex::entry_vim_regfree(include.prog);
         crate::regex::entry_vim_regfree(define.prog);
@@ -648,7 +648,7 @@ impl PathHost {
     #[inline]
     pub(crate) unsafe fn split_window(&self) -> bool {
         unsafe {
-            let v = &*(*(*self.search()).mbyte()).viewport;
+            let v = &crate::cursor::viewport::retired::reovim_viewport_host;
             crate::value::window::reovim_win_split(0, 0, v.windows) != 0
         }
     }
@@ -656,7 +656,7 @@ impl PathHost {
     pub(crate) unsafe fn valid_window(&self, a0: *mut c_void) -> bool {
         unsafe {
             crate::value::window::control::valid_window(
-                &*(*(*(*self.search()).mbyte()).viewport).windows,
+                &*crate::cursor::viewport::retired::reovim_viewport_host.windows,
                 a0,
             )
         }
@@ -664,7 +664,7 @@ impl PathHost {
     #[inline]
     pub(crate) unsafe fn enter_window(&self, a0: *mut c_void) {
         unsafe {
-            let v = &*(*(*self.search()).mbyte()).viewport;
+            let v = &crate::cursor::viewport::retired::reovim_viewport_host;
             crate::value::window::reovim_win_enter_ext(a0, 1 | 8 | 16, v.windows)
         }
     }

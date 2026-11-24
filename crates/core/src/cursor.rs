@@ -129,7 +129,7 @@ unsafe fn coladvance2(
                     crate::render::reovim_utfc_next_direct(
                         ci,
                         h.breaks,
-                        *(*h.mbyte).arabic != 0 && *(*h.mbyte).bidi == 0,
+                        crate::value::mbyte::MbyteHost::arabic_shaping(),
                     )
                 };
             }
@@ -144,11 +144,11 @@ unsafe fn coladvance2(
                 && wcol >= 0
                 && ((col != wcol && col != wcol + 1) || csize > 1)
             {
-                let values = &*h.values;
+                let _values = &*h.values;
                 if *line.add(idx as usize) == 0 {
                     let correct = wcol - col;
                     let size = (idx as usize) + (correct as usize);
-                    let newline = (values.calloc)(size + 1, 1).cast::<u8>();
+                    let newline = crate::allocation::xcalloc(size + 1, 1).cast::<u8>();
                     ptr::copy_nonoverlapping(line, newline, idx as usize);
                     ptr::write_bytes(newline.add(idx as usize), b' ', correct as usize);
                     (h.replace)((*pos).line, newline, false);
@@ -161,7 +161,7 @@ unsafe fn coladvance2(
                         return 0;
                     }
                     let size = (linelen - 1) as usize + csize as usize;
-                    let newline = (values.calloc)(size + 1, 1).cast::<u8>();
+                    let newline = crate::allocation::xcalloc(size + 1, 1).cast::<u8>();
                     ptr::copy_nonoverlapping(line, newline, idx as usize);
                     ptr::write_bytes(newline.add(idx as usize), b' ', csize as usize);
                     ptr::copy_nonoverlapping(

@@ -124,7 +124,7 @@ macro_rules! lifecycle {
  };
 }
 unsafe fn values() -> &'static ValueHost {
-    unsafe { &*(*(*evaluator_host()).expression).value }
+    &crate::value::typval_retired::reovim_value_host
 }
 fn user_host() -> *const userfunc::UserFunctionHost {
     (&raw const super::retired::hosts::reovim_user_function_host).cast()

@@ -57,7 +57,8 @@ impl TextFrame<'_> {
                 usize::MAX,
                 first,
                 crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,
-                *self.expression.arabic != 0 && *self.expression.termbidi == 0,
+                *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0
+                    && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0,
             );
             (len, first.1)
         }
@@ -84,7 +85,7 @@ text!(concat_str, (e, a: *const u8, b: *const u8) -> *mut u8, {
     unsafe {
         let n = garray::string_len(a);
         let m = garray::string_len(b);
-        let out = (e.values().malloc)(n + m + 1).cast::<u8>();
+        let out = crate::allocation::xmalloc(n + m + 1).cast::<u8>();
         ptr::copy_nonoverlapping(a, out, n);
         ptr::copy_nonoverlapping(b, out.add(n), m + 1);
         out
@@ -93,7 +94,7 @@ text!(concat_str, (e, a: *const u8, b: *const u8) -> *mut u8, {
 text!(strcase_save, (e, source: *const u8, upper: bool) -> *mut u8, {
     unsafe {
         let mut capacity = garray::string_len(source);
-        let mut out = (e.values().malloc)(capacity + 1).cast::<u8>();
+        let mut out = crate::allocation::xmalloc(capacity + 1).cast::<u8>();
         let mut p = source;
         let mut used = 0;
         while *p != 0 {
@@ -197,7 +198,7 @@ text!(adjust_types, (e, types: *mut *mut *const u8, arg: i32, count: *mut i32, s
         if (*types).is_null() || *count < arg {
             let n = arg as usize * size_of::<*const u8>();
             let new = if (*types).is_null() {
-                (e.values().calloc)(arg as usize, size_of::<*const u8>())
+                crate::allocation::xcalloc(arg as usize, size_of::<*const u8>())
             } else {
                 crate::value::expression::evaluator::retired::hosts::xrealloc((*types).cast(), n)
             }
@@ -264,7 +265,7 @@ text!(strrep, (e, source: *const u8, needle: *const u8, replacement: *const u8) 
         }
         let source_len = garray::string_len(source);
         let len = source_len.wrapping_add(count.wrapping_mul(m.wrapping_sub(n)));
-        let out = (e.values().malloc)(len + 1).cast::<u8>();
+        let out = crate::allocation::xmalloc(len + 1).cast::<u8>();
         let mut d = out;
         p = source;
         loop {
@@ -1060,7 +1061,7 @@ text!(f_tr, (e, args: *mut Value, ret: *mut Value) -> (), {
             for i in (0..from_len).rev() {
                 mapping[*from.add(i) as usize] = *to.add(i);
             }
-            let result = (e.values().malloc)(source_len + 1).cast::<u8>();
+            let result = crate::allocation::xmalloc(source_len + 1).cast::<u8>();
             for i in 0..source_len {
                 *result.add(i) = mapping[*source.add(i) as usize];
             }
@@ -1242,7 +1243,7 @@ text!(vim_strsave_shellescape, (e, source: *const u8, special: bool, newline: bo
             }
             p = p.add(e.step(p, true));
         }
-        let out = (e.values().malloc)(len).cast::<u8>();
+        let out = crate::allocation::xmalloc(len).cast::<u8>();
         let mut d = out;
         *d = if windows { b'"' } else { b'\'' };
         d = d.add(1);
@@ -1560,7 +1561,7 @@ text!(transstr_buf, (e, source: *const u8, limit: isize, buffer: *mut u8, capaci
 text!(transstr, (e, source: *const u8, untab: bool) -> *mut u8, {
     unsafe {
         let capacity = transstr_len(e, source, untab) + 1;
-        let out = (e.values().malloc)(capacity).cast();
+        let out = crate::allocation::xmalloc(capacity).cast();
         transstr_buf(e, source, -1, out, capacity, untab);
         out
     }
@@ -1928,7 +1929,7 @@ if *p==b'$' {retired::text_format_error(0,0,format,ptr::null());return false;}}
                 if !values.is_null() && (*values.add(index as usize)).kind==UNKNOWN {retired::text_format_error(6,index+1,format,ptr::null());return false;}
             }true
         };
-        if parse() {1} else {(e.values().free)((*types).cast());*types=ptr::null_mut();*count=0;0}
+        if parse() {1} else {crate::allocation::xfree((*types).cast());*types=ptr::null_mut();*count=0;0}
     }
 });
 text_export!(parse_fmt_types,reovim_parse_fmt_types,(types:*mut *mut *const u8,count:*mut i32,format:*const u8,values:*mut Value)->i32);

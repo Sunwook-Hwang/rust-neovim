@@ -19,7 +19,7 @@ pub(super) unsafe extern "C" fn reovim_fileio_encoding_flags(
 ) -> i32 {
     unsafe {
         if *name == 0 {
-            name = *mb.internal_encoding;
+            name = *(&raw const crate::startup::globals_retired::p_enc).cast::<*mut u8>();
         }
         let props = reovim_enc_canon_props(name, mb);
         if props & 0x04 == 0 {
@@ -43,7 +43,7 @@ pub(super) unsafe extern "C" fn reovim_fileio_need_conversion(
     mb: &MbyteHost,
 ) -> bool {
     unsafe {
-        let enc = *mb.internal_encoding;
+        let enc = *(&raw const crate::startup::globals_retired::p_enc).cast::<*mut u8>();
         if *name == 0 || CStr::from_ptr(name.cast()) == CStr::from_ptr(enc.cast()) {
             return false;
         }

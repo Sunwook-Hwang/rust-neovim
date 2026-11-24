@@ -610,7 +610,7 @@ pub(super) unsafe fn reovim_winline_viewport(
                     crate::render::reovim_utfc_next_direct(
                         ci,
                         cursor.breaks,
-                        *(*cursor.mbyte).arabic != 0 && *(*cursor.mbyte).bidi == 0,
+                        crate::value::mbyte::MbyteHost::arabic_shaping(),
                     )
                 };
                 if *field::<i32>(w, crate::value::window::WIN_LIST) != 0 {
@@ -1032,7 +1032,7 @@ unsafe fn cluster(p: *const u8, length: *mut i32, first: *mut i32) -> u32 {
             return super::ascii_cell(byte);
         }
         let c = &*cursor_host();
-        let arabic = *(*c.mbyte).arabic != 0 && *(*c.mbyte).bidi == 0;
+        let arabic = crate::value::mbyte::MbyteHost::arabic_shaping();
         crate::render::decode_cluster(
             p,
             length,

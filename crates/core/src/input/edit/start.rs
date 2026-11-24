@@ -248,7 +248,7 @@ pub unsafe extern "C" fn reovim_insert_enter(
                     } else {
                         (*s).index = crate::grapheme::reovim_utfc_ptr2len(
                             p,
-                            (*crate::input::edit::edit_hf::mbyte()).compose,
+                            crate::value::mbyte::retired::utf_composinglike,
                         );
                         if *p.add((*s).index as usize) == 0 {
                             (*cursor(e)).col += (*s).index;

@@ -30,7 +30,7 @@ const SEARCH_START: i32 = 0x100;
 const SEARCH_END: i32 = 0x40;
 const SEARCH_COLUMN: i32 = 0x1000;
 unsafe fn values() -> *const ValueHost {
-    unsafe { (*vars::retired::reovim_evaluator_host.expression).value }
+    &raw const crate::value::typval_retired::reovim_value_host
 }
 unsafe fn cursor() -> *mut Position {
     unsafe { (*WINDOW).add(CURSOR).cast() }
@@ -197,7 +197,7 @@ pub unsafe extern "C" fn reovim_search_pair(
     limit: i64,
 ) -> i32 {
     unsafe {
-        let v = values();
+        let _v = values();
         let mut returned = 0i32;
         let mut nesting = 1i32;
         let mut options = KEEP;
@@ -212,8 +212,8 @@ pub unsafe extern "C" fn reovim_search_pair(
             .wrapping_add(garray::string_len(middle))
             .wrapping_add(end_len)
             .wrapping_add(25);
-        let pair = ((*v).malloc)(pair_size).cast::<u8>();
-        let outer = ((*v).malloc)(outer_size).cast::<u8>();
+        let pair = crate::allocation::xmalloc(pair_size).cast::<u8>();
+        let outer = crate::allocation::xmalloc(outer_size).cast::<u8>();
         let pair_len = snprintf(
             pair,
             pair_size,
@@ -335,8 +335,8 @@ pub unsafe extern "C" fn reovim_search_pair(
         if flags & NOMOVE != 0 || returned == 0 {
             *cursor() = saved_cursor;
         }
-        ((*v).free)(pair.cast());
-        ((*v).free)(outer.cast());
+        crate::allocation::xfree(pair.cast());
+        crate::allocation::xfree(outer.cast());
         if *CPOPTIONS == EMPTY_OPTION {
             *CPOPTIONS = saved_option;
         } else {

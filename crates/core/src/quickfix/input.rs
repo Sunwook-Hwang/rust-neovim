@@ -27,7 +27,7 @@ unsafe fn grow(s: *mut State, n: usize) -> *mut u8 {
     unsafe {
         (*s).length = if n > MAX_LINE { MAX_LINE - 1 } else { n };
         if (*s).growing.is_null() {
-            (*s).growing = (retired::reovim_value_host.malloc)((*s).length + 1).cast();
+            (*s).growing = crate::allocation::xmalloc((*s).length + 1).cast();
             (*s).capacity = (*s).length;
         } else if (*s).length > (*s).capacity {
             (*s).growing = crate::allocation::xrealloc((*s).growing.cast(), (*s).length + 1).cast();
@@ -141,7 +141,7 @@ unsafe fn file(s: *mut State) -> i32 {
         if (*s).length == retired::IOSIZE - 1 && *io.add((*s).length - 1) != b'\n' {
             if (*s).growing.is_null() {
                 (*s).capacity = 2 * (retired::IOSIZE - 1);
-                (*s).growing = (retired::reovim_value_host.malloc)((*s).capacity).cast();
+                (*s).growing = crate::allocation::xmalloc((*s).capacity).cast();
             }
             ptr::copy_nonoverlapping(io, (*s).growing, retired::IOSIZE - 1);
             let mut n = (*s).length;
@@ -203,9 +203,9 @@ unsafe fn file(s: *mut State) -> i32 {
             if !p.is_null() {
                 if (*s).length < retired::IOSIZE {
                     crate::text::reovim_text_strlcpy((*s).line, p, (*s).length + 1);
-                    (retired::reovim_value_host.free)(p.cast());
+                    crate::allocation::xfree(p.cast());
                 } else {
-                    (retired::reovim_value_host.free)((*s).growing.cast());
+                    crate::allocation::xfree((*s).growing.cast());
                     (*s).line = p;
                     (*s).growing = p;
                     (*s).capacity = (*s).length.min(MAX_LINE);
@@ -255,7 +255,7 @@ unsafe fn setup(
                 &raw mut (*s).conversion,
                 enc,
                 true,
-                *retired::reovim_mbyte_host.internal_encoding,
+                *(&raw const crate::startup::globals_retired::p_enc).cast::<*mut u8>(),
                 true,
                 &raw const retired::reovim_mbyte_host,
             );
@@ -298,7 +298,7 @@ unsafe fn cleanup(s: *mut State) {
         if !(*s).file.is_null() {
             retired::fclose((*s).file);
         }
-        (retired::reovim_value_host.free)((*s).growing.cast());
+        crate::allocation::xfree((*s).growing.cast());
         if (*s).conversion.kind != 0 {
             crate::value::mbyte::reovim_convert_setup_ext(
                 &raw mut (*s).conversion,

@@ -142,7 +142,7 @@ pub(crate) fn window() -> *const crate::value::window::WindowHost {
 
 // Nested host table pointers resolved through existing root tables.
 pub(crate) unsafe fn command_boundary() -> *const crate::completion::boundary::BoundaryHost {
-    unsafe { (*window_control()).commandline }
+    &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host
 }
 
 pub(crate) unsafe fn commandline() -> *const crate::command::commandline::CommandlineHost {
@@ -190,11 +190,11 @@ pub(crate) unsafe fn mouse() -> *const crate::cursor::mouse::Host {
 }
 
 pub(crate) unsafe fn mouse_control() -> *const crate::cursor::mouse::control::Host {
-    unsafe { (*(*normal_mode()).mouse_click).control }
+    unsafe { (*(*normal_mode()).mouse_click()).control }
 }
 
 pub(crate) unsafe fn ops() -> *const crate::value::operators::OpsHost {
-    unsafe { (*normal_mode()).ops }
+    unsafe { (*normal_mode()).ops() }
 }
 
 pub(crate) unsafe fn option_lifecycle() -> *const crate::options::lifecycle::LifecycleHost {
@@ -203,7 +203,7 @@ pub(crate) unsafe fn option_lifecycle() -> *const crate::options::lifecycle::Lif
 
 pub(crate) unsafe fn provider() -> *const crate::value::expression::evaluator::provider::ProviderHost
 {
-    unsafe { (*(*normal_mode()).mouse_click).provider }
+    unsafe { (*(*normal_mode()).mouse_click()).provider }
 }
 
 pub(crate) unsafe fn register() -> *const crate::input::register::RegisterHost {

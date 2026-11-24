@@ -139,13 +139,13 @@ pub(super) unsafe fn try_shorten_fname(path: *mut u8) -> *mut u8 {
         result
     }
 }
-unsafe fn clear_directory(h: &Host, slot: *mut *mut Directory) {
+unsafe fn clear_directory(_h: &Host, slot: *mut *mut Directory) {
     unsafe {
         while !(*slot).is_null() {
             let d = *slot;
             *slot = (*d).next;
-            ((*h.values()).free)((*d).name.cast());
-            ((*h.values()).free)(d.cast());
+            crate::allocation::xfree((*d).name.cast());
+            crate::allocation::xfree(d.cast());
         }
     }
 }
@@ -157,13 +157,13 @@ unsafe fn free_items(h: &Host, list: *mut List) {
             let next = (*e).next;
             if !stop {
                 let v = &*h.values();
-                (v.free)((*e).filename.cast());
-                (v.free)((*e).module.cast());
-                (v.free)((*e).text.cast());
-                (v.free)((*e).pattern.cast());
+                crate::allocation::xfree((*e).filename.cast());
+                crate::allocation::xfree((*e).module.cast());
+                crate::allocation::xfree((*e).text.cast());
+                crate::allocation::xfree((*e).pattern.cast());
                 value::clear_value(v, &raw mut (*e).user);
                 stop = e == next;
-                (v.free)(e.cast());
+                crate::allocation::xfree(e.cast());
                 if stop {
                     (*list).count = 1;
                 } else {
@@ -189,7 +189,7 @@ unsafe fn free_items(h: &Host, list: *mut List) {
 unsafe fn free_list(h: &Host, list: *mut List) {
     unsafe {
         free_items(h, list);
-        ((*h.values()).free)((*list).title.cast());
+        crate::allocation::xfree((*list).title.cast());
         (*list).title = ptr::null_mut();
         value::reovim_tv_free(h.values(), (*list).context);
         (*list).context = ptr::null_mut();
@@ -213,19 +213,19 @@ unsafe fn free_stack_items(h: &Host, stack: *mut Stack) {
 unsafe fn free_stack(h: &Host, stack: *mut Stack) {
     unsafe {
         free_stack_items(h, stack);
-        ((*h.values()).free)((*stack).lists.cast());
-        ((*h.values()).free)(stack.cast());
+        crate::allocation::xfree((*stack).lists.cast());
+        crate::allocation::xfree(stack.cast());
     }
 }
-unsafe fn title(h: &Host, list: *mut List, text: *const u8) {
+unsafe fn title(_h: &Host, list: *mut List, text: *const u8) {
     unsafe {
-        ((*h.values()).free)((*list).title.cast());
+        crate::allocation::xfree((*list).title.cast());
         (*list).title = ptr::null_mut();
         if text.is_null() {
             return;
         }
         let len = crate::text::length(text) + 1;
-        let p = ((*h.values()).malloc)(len + 1).cast::<u8>();
+        let p = crate::allocation::xmalloc(len + 1).cast::<u8>();
         *p.add(len) = 0;
         (*list).title = p;
         // The length includes the source terminator; keep the extra allocated NUL.
@@ -273,15 +273,15 @@ unsafe fn new_list(h: &Host, stack: *mut Stack, text: *const u8) {
         (*list).has_user = false;
     }
 }
-unsafe fn alloc_lists(h: &Host, n: i32) -> *mut List {
-    unsafe { ((*h.values()).calloc)(n as usize, size_of::<List>()).cast() }
+unsafe fn alloc_lists(_h: &Host, n: i32) -> *mut List {
+    unsafe { crate::allocation::xcalloc(n as usize, size_of::<List>()).cast() }
 }
 unsafe fn alloc_stack(h: &Host, kind: i32, n: i32) -> *mut Stack {
     unsafe {
         let stack = if kind == 0 {
             h.actual()
         } else {
-            let p = ((*h.values()).calloc)(1, size_of::<Stack>()).cast::<Stack>();
+            let p = crate::allocation::xcalloc(1, size_of::<Stack>()).cast::<Stack>();
             (*p).refs += 1;
             p
         };
@@ -319,7 +319,7 @@ unsafe fn resize(h: &Host, stack: *mut Stack, n: i32) {
 }
 unsafe fn queue_delete(h: &Host, stack: *mut Stack) {
     unsafe {
-        let p = ((*h.values()).malloc)(size_of::<Delete>()).cast::<Delete>();
+        let p = crate::allocation::xmalloc(size_of::<Delete>()).cast::<Delete>();
         (*p).stack = stack;
         (*p).next = *h.delete_queue();
         *h.delete_queue() = p;
@@ -351,7 +351,7 @@ unsafe fn decrement_busy(h: &Host) {
                 let p = *h.delete_queue();
                 *h.delete_queue() = (*p).next;
                 free_location(h, &raw mut (*p).stack);
-                ((*h.values()).free)(p.cast());
+                crate::allocation::xfree(p.cast());
             }
         }
         if h.abort_on_internal() && *h.busy() < 0 {

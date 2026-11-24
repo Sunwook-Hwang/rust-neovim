@@ -836,7 +836,7 @@ export!(reovim_draw_tabline, () -> (), h, {
                 let mut name = h.name_buffer().cast_const();
                 while length > room {
                     length -= character_cells(name, h);
-                    name = name.add(crate::grapheme::reovim_utfc_ptr2len(name, (*(*h.messages()).mbyte).compose) as usize);
+                    name = name.add(crate::grapheme::reovim_utfc_ptr2len(name, crate::value::mbyte::retired::utf_composinglike) as usize);
                 }
                 length = length.min(*s.columns - column - 1);
                 crate::grid::controller::abi::reovim_grid_grid_line_puts(column, name, -1, attr, (*h.messages()).grids);
@@ -947,7 +947,7 @@ export!(reovim_redraw_ruler, () -> (), h, {
         while buffer[byte] != 0 {
             cells += cluster_cells(buffer.as_ptr().add(byte), h);
             if column + cells > width { buffer[byte] = 0; break; }
-            byte += crate::grapheme::reovim_utfc_ptr2len(buffer.as_ptr().add(byte), (*(*h.messages()).mbyte).compose) as usize;
+            byte += crate::grapheme::reovim_utfc_ptr2len(buffer.as_ptr().add(byte), crate::value::mbyte::retired::utf_composinglike) as usize;
         }
         crate::grid::controller::abi::reovim_grid_grid_line_start((h.message_view()).cast(), *s.rows - 1, (*s.messages).grids);
         *h.ruler_column_drawn() = offset + column;
@@ -1026,7 +1026,7 @@ pub unsafe extern "C" fn reovim_stl_postprocess(
                     }
                     truncation = truncation.add(crate::grapheme::reovim_utfc_ptr2len(
                         truncation,
-                        (*(*h.messages()).mbyte).compose,
+                        crate::value::mbyte::retired::utf_composinglike,
                     ) as usize);
                 }
                 for index in start..*count + start {
@@ -1055,7 +1055,7 @@ pub unsafe extern "C" fn reovim_stl_postprocess(
                     width -= character_cells(truncation.add(removed), h);
                     removed += crate::grapheme::reovim_utfc_ptr2len(
                         truncation.add(removed),
-                        (*(*h.messages()).mbyte).compose,
+                        crate::value::mbyte::retired::utf_composinglike,
                     ) as usize;
                 }
                 let truncation_end = truncation.add(removed);
@@ -1259,7 +1259,7 @@ pub unsafe extern "C" fn reovim_stl_close_group(
                 length -= character_cells(begin.add(removed), h) as isize;
                 removed += crate::grapheme::reovim_utfc_ptr2len(
                     begin.add(removed),
-                    (*(*h.messages()).mbyte).compose,
+                    crate::value::mbyte::retired::utf_composinglike,
                 ) as usize;
             }
             *begin = b'<';
@@ -1521,7 +1521,7 @@ pub unsafe extern "C" fn reovim_stl_output_item(
                     width -= character_cells(text, h);
                     text = text.add(crate::grapheme::reovim_utfc_ptr2len(
                         text,
-                        (*(*h.messages()).mbyte).compose,
+                        crate::value::mbyte::retired::utf_composinglike,
                     ) as usize);
                 }
                 if *output >= output_end {

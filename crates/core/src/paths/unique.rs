@@ -78,7 +78,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_uniquefy(
                 break;
             }
             let path = *names.add(i);
-            let arabic = *mb.arabic != 0 && *mb.bidi == 0;
+            let arabic = crate::value::mbyte::MbyteHost::arabic_shaping();
             let dir_len =
                 reovim_path_directory_end(path, platform, utf8proc_grapheme_break_stateful, arabic)
                     .offset_from(path) as usize;

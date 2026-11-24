@@ -127,9 +127,9 @@ unsafe fn swap_message(name: *const u8) -> usize {
 }
 unsafe fn duplicate(text: *const u8) -> *mut u8 {
     unsafe {
-        let v = &super::retired::reovim_value_host;
+        let _v = &super::retired::reovim_value_host;
         let n = crate::text::length(text) + 1;
-        let p = (v.malloc)(n).cast();
+        let p = crate::allocation::xmalloc(n).cast();
         ptr::copy_nonoverlapping(text, p, n);
         p
     }
@@ -149,7 +149,7 @@ pub(crate) unsafe fn reovim_tag_control(
         let wp = super::retired::window_host() as *const _;
         let message = &raw const super::retired::reovim_message_core_host;
         let options = (*message).options;
-        let values = &super::retired::reovim_value_host;
+        let _values = &super::retired::reovim_value_host;
         let marks = &raw const super::retired::reovim_mark_host;
         let cache = &raw mut CACHE;
         let preview = &raw mut super::retired::ptag_entry;
@@ -187,7 +187,7 @@ pub(crate) unsafe fn reovim_tag_control(
         }
         let previous_count = (*cache).count;
         if super::retired::nofile_fname != (*options).empty {
-            (values.free)(super::retired::nofile_fname.cast());
+            crate::allocation::xfree(super::retired::nofile_fname.cast());
         }
         super::retired::nofile_fname = ptr::null_mut();
         (*saved).position = Position {
@@ -295,7 +295,7 @@ pub(crate) unsafe fn reovim_tag_control(
                             (*saved).position.col;
                         *field::<bool>(*w.current_win, crate::value::window::WIN_SET_CURSWANT) =
                             true;
-                        if *(*marks).jump_flags & VIEW_FLAG != 0 {
+                        if *(*marks).jump_flags() & VIEW_FLAG != 0 {
                             crate::value::marks::reovim_mark_view_restore(saved, marks);
                         }
                         crate::cursor::reovim_check_cursor(
@@ -403,7 +403,7 @@ pub(crate) unsafe fn reovim_tag_control(
                 let mut name;
                 if use_stack {
                     name = duplicate((*entries.add(index as usize)).name);
-                    (values.free)(owned.cast());
+                    crate::allocation::xfree(owned.cast());
                     owned = name;
                 } else if *w.tag_preview != 0 {
                     name = (*preview).name;
@@ -414,7 +414,7 @@ pub(crate) unsafe fn reovim_tag_control(
                     || strcmp(super::retired::tagmatchname, name) != 0;
                 if new_tag || (current >= (*cache).count && (*cache).maximum != i32::MAX) || other {
                     if other {
-                        (values.free)(super::retired::tagmatchname.cast());
+                        crate::allocation::xfree(super::retired::tagmatchname.cast());
                         super::retired::tagmatchname = duplicate(name);
                     }
                     if matches!(kind, 7 | 9 | 11) {
@@ -550,10 +550,10 @@ pub(crate) unsafe fn reovim_tag_control(
                             && super::parse_match(*(*cache).matches.add(current as usize), t) == 1
                             && !(*t).user_data.is_null()
                         {
-                            (values.free)((*e).user.cast());
+                            crate::allocation::xfree((*e).user.cast());
                             (*e).user = ptr::null_mut();
                             let n = (*t).user_data_end.offset_from((*t).user_data) as usize;
-                            let p = (values.malloc)(n + 1).cast::<u8>();
+                            let p = crate::allocation::xmalloc(n + 1).cast::<u8>();
                             ptr::copy_nonoverlapping((*t).user_data, p, n);
                             *p.add(n) = 0;
                             (*e).user = p;
@@ -639,6 +639,6 @@ pub(crate) unsafe fn reovim_tag_control(
         }
         *w.postponed_split = 0;
         *w.tag_preview = 0;
-        (values.free)(owned.cast());
+        crate::allocation::xfree(owned.cast());
     }
 }

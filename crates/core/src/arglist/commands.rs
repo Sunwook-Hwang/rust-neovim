@@ -225,7 +225,8 @@ pub(super) unsafe fn reovim_arglist_argedit(e: *mut Exarg, c: &CommandHost) {
         reovim_maketitle(w);
         if *index(h) == 0
             && load::<i32>(*w.current_buf, c.memline_flags()) & 1 != 0
-            && (load::<*mut u8>(*w.current_buf, w.buffer_full_name).is_null() || reusable)
+            && (load::<*mut u8>(*w.current_buf, crate::value::window::BUFFER_FULL_NAME).is_null()
+                || reusable)
         {
             target = 0;
         }

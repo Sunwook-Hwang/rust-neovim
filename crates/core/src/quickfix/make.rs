@@ -6,15 +6,11 @@ use crate::{
     command::{buffer_commands, ranges::Exarg, shell_controller, substitution},
     garray::string_len,
     message,
-    value::ValueHost,
 };
 use core::{ffi::c_void, ptr};
 const IDS: [i32; 6] = [274, 248, 172, 239, 173, 240];
 const LOCAL_GREP: usize = 10808;
 const LOCAL_GREPFORMAT: usize = 10800;
-unsafe fn values() -> &'static ValueHost {
-    &retired::reovim_value_host
-}
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
 }
@@ -37,7 +33,7 @@ unsafe fn full_command(command: *const u8, file: *const u8) -> *mut u8 {
         if **retired::p_sp_ptr() != 0 {
             len += string_len(*retired::p_sp_ptr()) + string_len(file) + 3;
         }
-        let out = (values().malloc)(len).cast();
+        let out = crate::allocation::xmalloc(len).cast();
         snprintf(
             out,
             len,
@@ -83,7 +79,7 @@ unsafe fn errorfile() -> *mut u8 {
         }
         if *marker == 0 {
             let len = string_len(*retired::p_mef_ptr()) + 1;
-            let p = (values().malloc)(len).cast();
+            let p = crate::allocation::xmalloc(len).cast();
             ptr::copy_nonoverlapping(*retired::p_mef_ptr(), p, len);
             return p;
         }
@@ -94,7 +90,7 @@ unsafe fn errorfile() -> *mut u8 {
             } else {
                 retired::reovim_qf_make_offset = retired::reovim_qf_make_offset.wrapping_add(19);
             }
-            let p = (values().malloc)(string_len(*retired::p_mef_ptr()) + 30).cast::<u8>();
+            let p = crate::allocation::xmalloc(string_len(*retired::p_mef_ptr()) + 30).cast::<u8>();
             ptr::copy_nonoverlapping(
                 *retired::p_mef_ptr(),
                 p,
@@ -114,7 +110,7 @@ unsafe fn errorfile() -> *mut u8 {
             if !retired::reovim_qf_make_exists(p) {
                 return p;
             }
-            (values().free)(p.cast());
+            crate::allocation::xfree(p.cast());
         }
     }
 }
@@ -230,8 +226,8 @@ unsafe fn run(e: *mut Exarg) {
         }
         super::reovim_qf_decrement_busy(owner);
         crate::command::ex_cmds_retired::os_remove(file);
-        (values().free)(file.cast());
-        (values().free)(cmd.cast());
+        crate::allocation::xfree(file.cast());
+        crate::allocation::xfree(cmd.cast());
     }
 }
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{

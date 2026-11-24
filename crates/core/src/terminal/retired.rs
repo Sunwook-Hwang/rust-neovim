@@ -607,7 +607,7 @@ pub(super) fn owner() -> &'static Owner {
             buf_flags: crate::value::window::BUFFER_MLFLAGS,
             buf_lines: crate::value::window::BUF_LINES,
             locked: crate::value::window::BUFFER_LOCKED,
-            ffname: reovim_window_host.buffer_full_name,
+            ffname: crate::value::window::BUFFER_FULL_NAME,
             old_height: offset_of!(TermData, old_height),
             sb: offset_of!(TermData, sb_buffer),
             current_rows: offset_of!(TermData, sb_current),

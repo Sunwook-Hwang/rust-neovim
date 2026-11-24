@@ -52,7 +52,7 @@ unsafe fn find_ident_at_pos(
     flags: i32,
 ) -> usize {
     unsafe {
-        let messages = &*h.messages;
+        let messages = &*h.messages();
         let screen = &*messages.screen;
         let buffer = load(win, crate::value::window::WIN_BUFFER);
         let line = crate::storage::memline::reovim_ml_get_buf(
@@ -61,7 +61,7 @@ unsafe fn find_ident_at_pos(
             (*(*screen.status).storage_buffer()).memline(),
         );
         // 'iskeyword' always comes from the current buffer, even for another window.
-        let chartab = field::<u64>(*h.current_buf, 5592_usize);
+        let chartab = field::<u64>(*h.current_buf(), 5592_usize);
         let class = |p| {
             crate::unicode::reovim_mb_class(
                 p,
@@ -170,7 +170,7 @@ pub(super) unsafe fn find_ident_under_cursor(
         let current = *cursor(h);
         let len = find_ident_at_pos(
             h,
-            *h.current_win,
+            *h.current_win(),
             current.line,
             current.col,
             text,
@@ -243,7 +243,7 @@ unsafe fn find_decl(
     mut flags: i32,
 ) -> bool {
     unsafe {
-        let search = &*(*(*h.messages).options).completion_search;
+        let search = &*(*(*h.messages()).options).completion_search;
         // Preserve the spelling before moving the cursor, which can replace the cached line.
         let word_chars = crate::value::normal_mode::retired::vim_iswordp(word);
         let mut pattern = Vec::with_capacity(len + 7);
@@ -286,8 +286,8 @@ unsafe fn find_decl(
         let mut candidate = None;
         let found = loop {
             let matched = crate::search::patterns::reovim_searchit(
-                *h.current_win,
-                *h.current_buf,
+                *h.current_win(),
+                *h.current_buf(),
                 cursor(h),
                 ptr::null_mut(),
                 FORWARD,
@@ -379,14 +379,14 @@ pub(super) unsafe fn nv_gd(h: &NormalHost, oa: *mut OperatorArguments, next: i32
             clearopbeep(h, oa.cast());
             return;
         }
-        if crate::value::normal_mode::retired::callbacks::fdo_has(*h.fdo_ids.add(1))
+        if crate::value::normal_mode::retired::callbacks::fdo_has(*h.fdo_ids().add(1))
             && crate::value::normal_mode::retired::callbacks::key_typed()
             && (*oa).operation == OP_NOP
         {
             crate::value::normal_mode::retired::foldOpenCursor();
         }
         if crate::value::normal_mode::retired::callbacks::show_search_count() {
-            *h.clear_cmdline = true;
+            *h.clear_cmdline() = true;
         }
     }
 }
@@ -462,7 +462,7 @@ unsafe fn nv_k_getcmd(
         let Some(skip) = keyword_prefix(h, (*cap).count, &program, help, ex, &bytes, &mut prefix)
         else {
             *word = (*word).wrapping_add(n);
-            crate::allocation::reovim_xfree(buf.cast(), (*h.messages).allocation);
+            crate::allocation::reovim_xfree(buf.cast(), (*h.messages()).allocation);
             return 0;
         };
         // nv_ident reserves twice the selected byte count plus the program and numeric prefix.
@@ -488,7 +488,7 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
         let mut p = ptr::null_mut();
         let mut len = 0;
         if keyword || matches!(key, 93 | 29) {
-            if *h.visual_active && !visual_commands::get_visual_text(h, cap, &mut p, &mut len) {
+            if *h.visual_active() && !visual_commands::get_visual_text(h, cap, &mut p, &mut len) {
                 return;
             }
             if checkclearopq(h, (*cap).operator.cast()) {
@@ -509,10 +509,10 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
                 return;
             }
         }
-        let m = &*h.messages;
+        let m = &*h.messages();
         let search = &*(*m.options).completion_search;
-        let local: *const u8 = load(*h.current_buf, 10536_usize);
-        let kp = CStr::from_ptr(if *local == 0 { *h.keywordprg } else { local }.cast())
+        let local: *const u8 = load(*h.current_buf(), 10536_usize);
+        let kp = CStr::from_ptr(if *local == 0 { *h.keywordprg() } else { local }.cast())
             .to_bytes()
             .to_vec();
         let bang = kp == b":help!";
@@ -551,7 +551,7 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
             skip = offset;
         } else if key == i32::from(b']') {
             command.extend_from_slice(b"tselect ");
-        } else if load::<bool>(*h.current_buf, crate::value::window::BUFFER_HELP) {
+        } else if load::<bool>(*h.current_buf(), crate::value::window::BUFFER_HELP) {
             command.extend_from_slice(b"help! ");
         } else if g {
             command.extend_from_slice(b"tjump ");
@@ -587,8 +587,11 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
                 }
             } else if keyword {
                 b"\\|\"\n*?["
-            } else if CStr::from_ptr(load(*h.current_buf, crate::value::window::BUFFER_FILETYPE))
-                .to_bytes()
+            } else if CStr::from_ptr(load(
+                *h.current_buf(),
+                crate::value::window::BUFFER_FILETYPE,
+            ))
+            .to_bytes()
                 == b"help"
             {
                 b""
@@ -642,11 +645,11 @@ pub(super) unsafe fn nv_ident(h: &NormalHost, cap: *mut Command) {
             );
         } else {
             command.push(0);
-            *h.tag_at_cursor = true;
+            *h.tag_at_cursor() = true;
             crate::value::normal_mode::retired::do_cmdline_cmd(command.as_ptr());
-            *h.tag_at_cursor = false;
+            *h.tag_at_cursor() = false;
             if keyword && !ex && !help {
-                *h.restart_edit = i32::from(b'i');
+                *h.restart_edit() = i32::from(b'i');
                 crate::value::normal_mode::retired::callbacks::keyword_terminal_map();
             }
         }

@@ -114,7 +114,7 @@ pub unsafe extern "C" fn reovim_insert_execute(
                             );
                             p = p.add(crate::grapheme::reovim_utfc_ptr2len(
                                 p,
-                                (*crate::input::edit::edit_hf::mbyte()).compose,
+                                crate::value::mbyte::retired::utf_composinglike,
                             ) as usize);
                         }
                         crate::allocation::reovim_xfree(
@@ -362,8 +362,6 @@ pub unsafe extern "C" fn reovim_insert_check(
                 .add(crate::input::edit::ui::COLUMN)
                 .cast::<i32>();
             validate_column(*crate::input::buffer::buffer_hf::current_window());
-            let indent = &*((&raw const crate::value::indent::retired::reovim_indent_edit_host)
-                .cast::<crate::value::indent::IndentEditHost>());
             let column = super::ui::reovim_get_nolist_virtcol(
                 (&raw const crate::input::edit::retired::reovim_insert_ui_host)
                     .cast::<crate::input::edit::ui::InsertUiHost>(),
@@ -377,7 +375,7 @@ pub unsafe extern "C" fn reovim_insert_check(
                     .add(crate::value::indent::retired::B_P_VTS_ARRAY)
                     .cast::<*mut i32>(),
                 false,
-                indent.tabstops,
+                &raw const crate::value::indent::retired::reovim_indent_host,
             );
             if *(*crate::input::buffer::buffer_hf::current_window())
                 .cast::<u8>()
@@ -505,9 +503,7 @@ pub unsafe extern "C" fn reovim_insert_check(
                 && (*super::cursor(e)).col > 0
             {
                 (*s).character = crate::cursor::reovim_char_before_cursor(
-                    (*((&raw const crate::value::indent::retired::reovim_indent_edit_host)
-                        .cast::<crate::value::indent::IndentEditHost>()))
-                    .cursor,
+                    &raw const crate::cursor::retired::reovim_cursor_host,
                 );
                 if crate::unicode::reovim_isprint(
                     (*s).character,

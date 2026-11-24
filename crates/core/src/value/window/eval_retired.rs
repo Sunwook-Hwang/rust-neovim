@@ -442,7 +442,11 @@ pub(crate) unsafe extern "C" fn reovim_buffer_history_push(b: *mut c_void) {
 pub(crate) unsafe extern "C" fn reovim_buffer_history_view(i: *mut c_void, w: *mut c_void) {
     unsafe {
         let mark: *mut c_void = at(i, super::INFO_MARK);
-        *at::<MarkView>(mark, FMARK_VIEW) = mark_view_make(w, *mark.cast::<Pos>());
+        let view = crate::value::marks::retired::entry_mark_view_make(
+            w,
+            *mark.cast::<crate::value::mbyte::Position>(),
+        );
+        *at::<crate::value::marks::View>(mark, FMARK_VIEW) = view;
     }
 }
 pub(crate) unsafe extern "C" fn reovim_buffer_didset_options(w: *mut c_void, valid: bool) {
@@ -996,14 +1000,27 @@ use crate::value::marks::retired::reovim_mark_host;
 use crate::value::typval_retired::reovim_value_host;
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    fn msg_grid_validate();
-    fn cstr_as_string(text: *const u8) -> ApiString;
-    fn langmap_adjust_mb(c: i32) -> i32;
-    fn mark_view_make(wp: *const c_void, pos: Pos) -> MarkView;
     fn map_del_int_ptr_t(map: *mut Map, key: i32, key_alloc: *mut i32) -> *mut c_void;
-    fn keymap_init() -> *mut u8;
-    pub(crate) fn msg_puts(_: *const u8);
-    pub(crate) fn msg_start();
+}
+unsafe fn msg_grid_validate() {
+    unsafe {
+        crate::message::reovim_msg_grid_validate(crate::ui::retired::message_core_host().cast())
+    }
+}
+unsafe fn cstr_as_string(text: *const u8) -> ApiString {
+    let s = unsafe { crate::api::helpers::reovim_api_cstr_as_string(text) };
+    ApiString {
+        data: s.data,
+        size: s.size,
+    }
+}
+use crate::input::digraph::reovim_keymap_init as keymap_init;
+use crate::input::mapping::retired::langmap_adjust_mb;
+pub(crate) unsafe fn msg_puts(text: *const u8) {
+    unsafe { crate::message::reovim_msg_puts(text, crate::ui::retired::message_core_host().cast()) }
+}
+pub(crate) unsafe fn msg_start() {
+    unsafe { crate::message::reovim_msg_start(crate::ui::retired::message_core_host().cast()) }
 }
 unsafe extern "C" fn redraw_later(a0: *mut c_void, a1: i32) {
     unsafe { crate::screen::retired::redraw_later(a0, a1) }
@@ -1315,7 +1332,6 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     postponed_split: (&raw mut postponed_split).cast(),
     mouse_row: (&raw const mouse_row).cast(),
     mouse_col: (&raw const mouse_col).cast(),
-    buffer_full_name: 160, // offsetof(buf_T,b_ffname)
     start_of_line: (&raw const p_sol).cast(),
     readonly_mode: (&raw const readonlymode).cast(),
     text_host: (&raw const reovim_text_host).cast(),

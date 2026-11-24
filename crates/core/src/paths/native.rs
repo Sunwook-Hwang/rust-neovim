@@ -133,14 +133,14 @@ impl NativePathHost {
     }
     pub(crate) unsafe fn shorten_dir(&self, path: *mut u8, trim: i32) {
         unsafe {
-            let mb = &*(*crate::host_tables::option()).mbyte;
+            let _mb = &*(*crate::host_tables::option()).mbyte;
             super::reovim_path_shorten_dir(
                 path,
                 trim,
                 self.platform(),
                 self.alpha(),
                 utf8proc_grapheme_break_stateful,
-                *mb.arabic != 0 && *mb.bidi == 0,
+                crate::value::mbyte::MbyteHost::arabic_shaping(),
             );
         }
     }
@@ -248,13 +248,13 @@ impl NativePathHost {
     }
     pub(crate) unsafe fn character_len(&self, path: *const u8) -> usize {
         unsafe {
-            let mb = &*(*crate::host_tables::option()).mbyte;
+            let _mb = &*(*crate::host_tables::option()).mbyte;
             crate::grapheme::reovim_cluster_len(
                 path,
                 0,
                 false,
                 utf8proc_grapheme_break_stateful,
-                *mb.arabic != 0 && *mb.bidi == 0,
+                crate::value::mbyte::MbyteHost::arabic_shaping(),
             ) as usize
         }
     }

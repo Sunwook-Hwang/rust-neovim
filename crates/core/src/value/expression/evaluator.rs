@@ -205,7 +205,7 @@ evaluation!(clear_evalarg, reovim_clear_evalarg, (e: *const EvaluatorHost, arg: 
         let line = (*arg).tofree;
         if !line.is_null() {
             if command.is_null() {
-                (e.values().free)(line.cast());
+                crate::allocation::xfree(line.cast());
             } else {
                 e.command_restore(command, line);
             }
@@ -216,8 +216,8 @@ evaluation!(clear_evalarg, reovim_clear_evalarg, (e: *const EvaluatorHost, arg: 
 evaluation!(eval0, reovim_eval0, (e: *const EvaluatorHost, arg: *mut u8, ret: *mut Value, command: *mut c_void, context: *mut EvalArg) -> i32, {
     // SAFETY: recursive kernels advance the borrowed source; errors retain original command boundaries.
     unsafe {
-        let before = *e.expression.did_emsg;
-        let called = *e.expression.called_emsg;
+        let before = *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>();
+        let called = *(&raw const crate::startup::globals_retired::called_emsg).cast::<i32>();
         let mut p = whitespace(arg);
         let result = eval1(e, &mut p, ret, context);
         let trailing = result != 0 && !e.ends_command(i32::from(*p));
@@ -226,8 +226,8 @@ evaluation!(eval0, reovim_eval0, (e: *const EvaluatorHost, arg: *mut u8, ret: *m
                 clear_value(e.values(), ret);
             }
             if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting()
-                && *e.expression.did_emsg == before
-                && *e.expression.called_emsg == called
+                && *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() == before
+                && *(&raw const crate::startup::globals_retired::called_emsg).cast::<i32>() == called
             {
                 (crate::value::typval_retired::reovim_value_string_error)(
                     if trailing { e.trailing_arg } else { e.invexpr },
@@ -803,10 +803,10 @@ evaluation!(eval_env_var, reovim_eval_env_var, (e: *const EvaluatorHost, arg: *m
             *name.add(len as usize) = 0;
             let mut string = e.getenv(name);
             if string.is_null() || *string == 0 {
-                (e.values().free)(string.cast());
+                crate::allocation::xfree(string.cast());
                 string = crate::value::expression::evaluator::vars::retired::reovim_evaluator_expand_env(name.sub(1));
                 if !string.is_null() && *string == b'$' {
-                    (e.values().free)(string.cast());
+                    crate::allocation::xfree(string.cast());
                     string = ptr::null_mut();
                 }
             }
@@ -865,7 +865,7 @@ evaluation!(eval_number, reovim_eval_number, (e: *const EvaluatorHost, arg: *mut
                                 .cast(),
                         );
                         garray::reovim_ga_clear(e.values().array, ptr::addr_of_mut!((*blob).array));
-                        (e.values().free)(blob.cast());
+                        crate::allocation::xfree(blob.cast());
                     }
                     return 0;
                 }
@@ -1019,8 +1019,8 @@ evaluation!(eval1_emsg, reovim_eval1_emsg, (e: *const EvaluatorHost, arg: *mut *
     // SAFETY: context owns temporary source lines; diagnostics are emitted only when none were raised.
     unsafe {
         let start = *arg;
-        let before = *e.expression.did_emsg;
-        let called = *e.expression.called_emsg;
+        let before = *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>();
+        let called = *(&raw const crate::startup::globals_retired::called_emsg).cast::<i32>();
         let mut context = EvalArg::parsing();
         fill_evalarg_from_eap(
             e,
@@ -1031,8 +1031,8 @@ evaluation!(eval1_emsg, reovim_eval1_emsg, (e: *const EvaluatorHost, arg: *mut *
         let result = eval1(e, arg, ret, &mut context);
         if result == 0
             && !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting()
-            && *e.expression.did_emsg == before
-            && *e.expression.called_emsg == called
+            && *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() == before
+            && *(&raw const crate::startup::globals_retired::called_emsg).cast::<i32>() == called
         {
             (crate::value::typval_retired::reovim_value_string_error)(e.invexpr, start);
         }
@@ -1547,15 +1547,15 @@ evaluation!(partial_free, reovim_partial_free, (e: *const EvaluatorHost, partial
         for i in 0..(*partial).argc {
             clear_value(e.values(), (*partial).argv.add(i as usize));
         }
-        (e.values().free)((*partial).argv.cast());
+        crate::allocation::xfree((*partial).argv.cast());
         dict_unref(e.values(), (*partial).dict);
         if !(*partial).name.is_null() {
             (crate::value::typval_retired::reovim_value_func_unref)((*partial).name);
-            (e.values().free)((*partial).name.cast());
+            crate::allocation::xfree((*partial).name.cast());
         } else {
             e.function_unref((*partial).func);
         }
-        (e.values().free)(partial.cast());
+        crate::allocation::xfree(partial.cast());
     }
 });
 evaluation!(partial_unref, reovim_partial_unref, (e: *const EvaluatorHost, partial: *mut Partial) -> (), {
@@ -1942,13 +1942,13 @@ evaluation!(valid_varname, reovim_valid_varname, (e: *const EvaluatorHost, name:
     }
 });
 #[inline]
-unsafe fn variable_error(e: &EvaluatorFrame<'_>, message: *const u8, name: *const u8, len: usize) {
+unsafe fn variable_error(_e: &EvaluatorFrame<'_>, message: *const u8, name: *const u8, len: usize) {
     // SAFETY: original sentinels distinguish translated labels from raw names.
     unsafe {
         let mut name = name;
         let mut len = len;
         if len == crate::value::TV_TRANSLATE {
-            name = (e.values().translate_text)(name);
+            name = crate::value::typval_retired::reovim_value_translate(name);
             len = garray::string_len(name);
         } else if len == crate::value::TV_CSTRING {
             len = garray::string_len(name);
@@ -2069,7 +2069,7 @@ evaluation!(vars_clear_ext, reovim_vars_clear_ext, (e: *const EvaluatorHost, tab
                     clear_value(e.values(), ptr::addr_of_mut!((*item).value));
                 }
                 if (*item).flags & 16 != 0 {
-                    (e.values().free)(item.cast());
+                    crate::allocation::xfree(item.cast());
                 }
             }
             slot = slot.add(1);
@@ -2183,7 +2183,7 @@ evaluation!(before_set_vvar, reovim_before_set_vvar, (e: *const EvaluatorHost, n
                 copy_temporary(e.values(), target, &mut old);
             }
             if (*target).kind == STRING {
-                (e.values().free)((*target).data.string.cast());
+                crate::allocation::xfree((*target).data.string.cast());
                 (*target).data.string = ptr::null_mut();
                 if copy || (*tv).kind != STRING {
                     let mut buf = [0u8; 65];
@@ -2406,7 +2406,7 @@ evaluation!(make_expanded_name, reovim_make_expanded_name, (e: *const EvaluatorH
             }
             *dest = 0;
         }
-        (e.values().free)(temp.cast());
+        crate::allocation::xfree(temp.cast());
         *end = saved;
         *expr_start = b'{';
         *expr_end = b'}';
@@ -2422,7 +2422,7 @@ evaluation!(make_expanded_name, reovim_make_expanded_name, (e: *const EvaluatorH
                     finish.cast_mut(),
                     p.cast_mut(),
                 );
-                (e.values().free)(result.cast());
+                crate::allocation::xfree(result.cast());
                 result = next;
             }
         }
@@ -2880,7 +2880,7 @@ evaluation!(f_escape, reovim_f_escape, (e: *const EvaluatorHost, args: *mut Valu
             false,
             evaluator_escape_remove,
             crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,
-            *e.expression.arabic != 0 && *e.expression.termbidi == 0,
+            *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0 && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0,
             crate::value::expression::evaluator::retired::hosts::xmalloc,
         );
         (*ret).kind = STRING;
@@ -2914,17 +2914,17 @@ evaluation!(f_printf, reovim_f_printf, (e: *const EvaluatorHost, args: *mut Valu
     unsafe {
         (*ret).kind = STRING;
         (*ret).data.string = ptr::null_mut();
-        let saved = *e.expression.did_emsg;
-        *e.expression.did_emsg = 0;
+        let saved = *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>();
+        *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() = 0;
         let mut buf = [0u8; 65];
         let fmt = unchecked_string(e, args, buf.as_mut_ptr());
         let len = e.format_values(ptr::null_mut(), 0, fmt, args.add(1));
-        if *e.expression.did_emsg == 0 {
+        if *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() == 0 {
             let out = crate::value::expression::evaluator::retired::hosts::xmalloc(len as usize + 1);
             (*ret).data.string = out;
             e.format_values(out, len as usize + 1, fmt, args.add(1));
         }
-        *e.expression.did_emsg |= saved;
+        *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() |= saved;
     }
 });
 evaluation!(f_str2float, reovim_f_str2float, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
@@ -3028,7 +3028,7 @@ evaluation!(f_exists, reovim_f_exists, (e: *const EvaluatorHost, args: *mut Valu
                 } else {
                     let expanded = crate::value::expression::evaluator::vars::retired::reovim_evaluator_expand_env(p);
                     let exists = !expanded.is_null() && *expanded != b'$';
-                    (e.values().free)(expanded.cast());
+                    crate::allocation::xfree(expanded.cast());
                     i32::from(exists)
                 }
             }
@@ -3190,7 +3190,7 @@ evaluation!(f_call, reovim_f_call, (e: *const EvaluatorHost, args: *mut Value, r
         if owned {
             (crate::value::typval_retired::reovim_value_func_unref)(name);
         }
-        (e.values().free)(free.cast());
+        crate::allocation::xfree(free.cast());
     }
 });
 evaluation!(f_luaeval, reovim_f_luaeval, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
@@ -3628,7 +3628,7 @@ unsafe fn set_scoped_variable(e: &EvaluatorFrame<'_>, scope: u8, name: *const u8
         *full.add(1) = b':';
         ptr::copy_nonoverlapping(name, full.add(2), len + 1);
         e.set_var(full, len + 2, tv, true);
-        (e.values().free)(full.cast());
+        crate::allocation::xfree(full.cast());
     }
 }
 evaluation!(f_setbufvar, reovim_f_setbufvar, (e: *const EvaluatorHost, args: *mut Value, _ret: *mut Value) -> (), {
@@ -3862,7 +3862,7 @@ evaluation!(f_json_decode, reovim_f_json_decode, (e: *const EvaluatorHost, args:
             (*ret).data.number = 0;
         }
         debug_assert_ne!((*ret).kind, UNKNOWN);
-        (e.values().free)(free.cast());
+        crate::allocation::xfree(free.cast());
     }
 });
 #[repr(C)]
@@ -3882,7 +3882,7 @@ evaluation!(f_msgpackdump, reovim_f_msgpackdump, (e: *const EvaluatorHost, args:
             return;
         }
         let mut packer = e.packer_init();
-        let msg = (e.values().translate_text)(c"msgpackdump() argument, index %i".as_ptr().cast());
+        let msg = crate::value::typval_retired::reovim_value_translate(c"msgpackdump() argument, index %i".as_ptr().cast());
         let mut buf = [0u8; b"msgpackdump() argument, index \0".len() * 4 + 65];
         let mut index = 0i32;
         let mut item = first((*args).data.list);
@@ -3911,7 +3911,7 @@ evaluation!(f_msgpackdump, reovim_f_msgpackdump, (e: *const EvaluatorHost, args:
         } else {
             let list = list_alloc_ret(e.values(), ret, -3);
             crate::value::expression::evaluator::retired::hosts::encode_list_write(list.cast(), data, len);
-            (e.values().free)(data.cast());
+            crate::allocation::xfree(data.cast());
         }
     }
 });
@@ -4327,9 +4327,9 @@ evaluation!(common_function, reovim_common_function, (e: *const EvaluatorHost, a
                 }
             }
             if !valid {
-                (e.values().free)(owned.cast());
+                crate::allocation::xfree(owned.cast());
             } else if dict_index > 0 || arg_index > 0 || !arg_partial.is_null() || funcref {
-                let partial = (e.values().calloc)(1, size_of::<Partial>()).cast::<Partial>();
+                let partial = crate::allocation::xcalloc(1, size_of::<Partial>()).cast::<Partial>();
                 if arg_index > 0 || (!arg_partial.is_null() && (*arg_partial).argc > 0) {
                     let old = if arg_partial.is_null() {
                         0
@@ -4339,7 +4339,7 @@ evaluation!(common_function, reovim_common_function, (e: *const EvaluatorHost, a
                     let len = list_len(list);
                     (*partial).argc = old.wrapping_add(len);
                     (*partial).argv =
-                        (e.values().malloc)(size_of::<Value>() * (*partial).argc as usize).cast();
+                        crate::allocation::xmalloc(size_of::<Value>() * (*partial).argc as usize).cast();
                     let mut index = 0;
                     while index < old {
                         copy_temporary(
@@ -4376,11 +4376,11 @@ evaluation!(common_function, reovim_common_function, (e: *const EvaluatorHost, a
                 if !arg_partial.is_null() && !(*arg_partial).func.is_null() {
                     (*partial).func = (*arg_partial).func;
                     e.function_ref((*partial).func);
-                    (e.values().free)(owned.cast());
+                    crate::allocation::xfree(owned.cast());
                 } else if funcref {
                     (*partial).func = e.find_function(translated);
                     e.function_ref((*partial).func);
-                    (e.values().free)(owned.cast());
+                    crate::allocation::xfree(owned.cast());
                 } else {
                     (*partial).name = owned;
                     (crate::value::typval_retired::reovim_value_func_ref)(owned);
@@ -4393,7 +4393,7 @@ evaluation!(common_function, reovim_common_function, (e: *const EvaluatorHost, a
                 (crate::value::typval_retired::reovim_value_func_ref)(owned);
             }
         }
-        (e.values().free)(translated.cast());
+        crate::allocation::xfree(translated.cast());
     }
 });
 evaluation!(f_split, reovim_f_split, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
@@ -4610,10 +4610,10 @@ evaluation!(f_matchbufline, reovim_f_matchbufline, (e: *const EvaluatorHost, arg
         {
             return;
         }
-        let before = *e.expression.did_emsg;
+        let before = *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>();
         let buffer = crate::value::expression::evaluator::vars::retired::reovim_evaluator_value_buffer(args, false);
         if buffer.is_null() {
-            if *e.expression.did_emsg == before {
+            if *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() == before {
                 let mut buf = [0u8; 65];
                 (crate::value::typval_retired::reovim_value_string_error)(
                     e.invalid_buffer_name,
@@ -4628,9 +4628,9 @@ evaluation!(f_matchbufline, reovim_f_matchbufline, (e: *const EvaluatorHost, arg
         }
         let mut buf = [0u8; 65];
         let pattern = unchecked_string(e, args.add(1), buf.as_mut_ptr());
-        let before = *e.expression.did_emsg;
+        let before = *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>();
         let mut start = tv_get_lnum_buf(&e.expression, args.add(2), buffer);
-        if *e.expression.did_emsg > before {
+        if *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() > before {
             return;
         }
         if start < 1 {
@@ -4638,7 +4638,7 @@ evaluation!(f_matchbufline, reovim_f_matchbufline, (e: *const EvaluatorHost, arg
             return;
         }
         let mut end = tv_get_lnum_buf(&e.expression, args.add(3), buffer);
-        if *e.expression.did_emsg > before {
+        if *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() > before {
             return;
         }
         if end < 1 || end < start {
@@ -4771,7 +4771,7 @@ evaluation!(find_some_match, reovim_find_some_match, (e: *const EvaluatorHost, a
                         matched = false;
                         break;
                     }
-                    (e.values().free)(free.cast());
+                    crate::allocation::xfree(free.cast());
                     free = parser::encode_tv2echo(e,
                         ptr::addr_of_mut!((*item).value),
                         ptr::null_mut(),
@@ -4813,7 +4813,7 @@ evaluation!(find_some_match, reovim_find_some_match, (e: *const EvaluatorHost, a
                         let second = (*first).next;
                         let third = (*second).next;
                         let fourth = (*third).next;
-                        (e.values().free)((*first).value.data.string.cast());
+                        crate::allocation::xfree((*first).value.data.string.cast());
                         let begin = (*regp).start[0];
                         let end = (*regp).end[0];
                         (*first).value.data.string =
@@ -4873,7 +4873,7 @@ evaluation!(find_some_match, reovim_find_some_match, (e: *const EvaluatorHost, a
             let output = (*ret).data.list;
             list_item_remove(e.values(), output, (*first(output)).next);
         }
-        (e.values().free)(free.cast());
+        crate::allocation::xfree(free.cast());
         *e.cpoptions = saved;
     }
 });
@@ -5136,7 +5136,7 @@ impl EvaluatorHost {
     }
     pub(crate) unsafe fn two_string_error(&self, a0: *const u8, a1: *const u8, a2: *const u8) {
         unsafe {
-            let fmt = ((*(*self.expression).value).translate_text)(a0);
+            let fmt = crate::value::typval_retired::reovim_value_translate(a0);
             crate::message::semsg_fmt(
                 fmt,
                 &[

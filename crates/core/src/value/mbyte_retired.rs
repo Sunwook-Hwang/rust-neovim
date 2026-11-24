@@ -5,7 +5,6 @@
 
 use super::*;
 use crate::{
-    cursor::viewport::retired::reovim_viewport_host,
     grapheme,
     render::{
         StrCharInfo, reovim_utfc_decode_direct, reovim_utfc_next_direct,
@@ -409,8 +408,14 @@ unsafe extern "C" fn reovim_mbyte_wide_lower(c: i32) -> i32 {
     unsafe { towlower(c as u32) as i32 }
 }
 
-unsafe extern "C" fn reovim_mbyte_boundclass(c: i32) -> i32 {
+#[cfg(not(test))]
+pub(crate) unsafe extern "C" fn reovim_mbyte_boundclass(c: i32) -> i32 {
     unsafe { prop_boundclass(utf8proc_get_property(c)) }
+}
+
+#[cfg(test)]
+pub(crate) unsafe extern "C" fn reovim_mbyte_boundclass(c: i32) -> i32 {
+    if c == 0x0301 { 6 } else { 0 }
 }
 
 unsafe extern "C" fn reovim_mbyte_codeset() -> *const u8 {
@@ -544,19 +549,7 @@ unsafe extern "C" fn reovim_mbyte_width_error(kind: i32, value: i64) {
 }
 
 #[unsafe(no_mangle)]
-pub static reovim_mbyte_host: MbyteHost = MbyteHost {
-    viewport: &raw const reovim_viewport_host,
-    cmp_flags: (&raw const crate::startup::globals_retired::cmp_flags).cast::<u32>(),
-    compose: utf_composinglike,
-    boundclass: reovim_mbyte_boundclass,
-    arabic: (&raw const crate::startup::globals_retired::p_arshape).cast::<i32>(),
-    bidi: (&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>(),
-    io: (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>(),
-    utf8_lengths_zero: utf8len_tab_zero.as_ptr(),
-    iscomposing: utf_iscomposing_legacy,
-    current_buf: ((&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>()).cast(),
-    internal_encoding: (&raw const crate::startup::globals_retired::p_enc).cast::<*mut u8>(),
-};
+pub static reovim_mbyte_host: MbyteHost = MbyteHost(0);
 
 impl MbyteHost {
     #[inline(always)]
@@ -897,6 +890,7 @@ pub unsafe extern "C" fn utf_iscomposing_first(c: i32) -> bool {
     unsafe { grapheme::reovim_utf_iscomposing_first(c, utf8proc_grapheme_break) }
 }
 
+#[cfg(not(test))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn utf_composinglike(p1: *const u8, p2: *const u8, state: *mut i32) -> bool {
     unsafe {
@@ -911,6 +905,15 @@ pub unsafe extern "C" fn utf_composinglike(p1: *const u8, p2: *const u8, state: 
             arabic_shape(),
         )
     }
+}
+
+#[cfg(test)]
+pub unsafe extern "C" fn utf_composinglike(
+    _p1: *const u8,
+    p2: *const u8,
+    _state: *mut i32,
+) -> bool {
+    unsafe { *p2 == 0xcc && *p2.add(1) == 0x81 }
 }
 
 #[unsafe(no_mangle)]

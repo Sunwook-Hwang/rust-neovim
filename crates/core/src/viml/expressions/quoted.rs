@@ -313,7 +313,7 @@ pub(crate) unsafe fn reovim_viml_quoted_string(
                             unrecognized = true;
                             let cluster = crate::grapheme::reovim_utfc_ptr2len(
                                 source.add(position),
-                                (*reader.mbyte).compose,
+                                crate::value::mbyte::retired::utf_composinglike,
                             ) as usize;
                             append(
                                 &mut output,
@@ -331,7 +331,7 @@ pub(crate) unsafe fn reovim_viml_quoted_string(
                         unrecognized = true;
                         let cluster = crate::grapheme::reovim_utfc_ptr2len(
                             source.add(position),
-                            (*reader.mbyte).compose,
+                            crate::value::mbyte::retired::utf_composinglike,
                         ) as usize;
                         append(
                             &mut output,

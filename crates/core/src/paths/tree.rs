@@ -98,7 +98,7 @@ impl Expansion {
                     0,
                     false,
                     utf8proc_grapheme_break_stateful,
-                    *mb.arabic != 0 && *mb.bidi == 0,
+                    crate::value::mbyte::MbyteHost::arabic_shaping(),
                 ) as usize;
                 ptr::copy_nonoverlapping(p, buf.add(index), n);
                 index += n;

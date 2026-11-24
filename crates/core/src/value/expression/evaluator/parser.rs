@@ -20,11 +20,11 @@ pub struct SavedCall {
 pub type ParserHost = u8;
 const RECURSION_LIMIT: i32 = if cfg!(target_env = "msvc") { 300 } else { 1000 };
 const INVALID_OPTION: i32 = -1;
-unsafe fn dict_key_error(e: &EvaluatorFrame<'_>, len: isize, key: *const u8) {
+unsafe fn dict_key_error(_e: &EvaluatorFrame<'_>, len: isize, key: *const u8) {
     unsafe {
         if len > 0 {
             crate::message::semsg_fmt(
-                (e.values().translate_text)(
+                crate::value::typval_retired::reovim_value_translate(
                     c"E716: Key not present in Dictionary: \"%.*s\""
                         .as_ptr()
                         .cast(),
@@ -158,7 +158,7 @@ parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, wa
                     1
                 }
             };
-            (e.values().free)(alias.cast());
+            crate::allocation::xfree(alias.cast());
         }
         *arg = whitespace(*arg);
         if result == 1 {
@@ -193,7 +193,7 @@ parser!(eval_func, (e, arg: *mut *mut u8, context: *mut EvalArg, name: *mut u8, 
             ..FuncExec::evaluated()
         };
         let mut result = get_func_tv(e, owned, len, ret, arg, context, &mut call);
-        (e.values().free)(owned.cast());
+        crate::allocation::xfree(owned.cast());
         if (*ret).kind == UNKNOWN && !evaluate && **arg == b'(' {
             (*ret).data.string = e.values().empty.cast_mut();
             (*ret).kind = FUNC;
@@ -312,7 +312,7 @@ parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, int
         }
         (*ret).kind = STRING;
         let capacity = (p.offset_from(source) as u32).wrapping_add(extra) as i32;
-        let out = (e.values().malloc)(capacity as usize).cast::<u8>();
+        let out = crate::allocation::xmalloc(capacity as usize).cast::<u8>();
         (*ret).data.string = out;
         let mut d = out;
         p = source.add(off);
@@ -936,7 +936,7 @@ parser!(restore_v_event, (e, event: *mut Dict, saved: *mut SavedEvent) -> (), {
 });
 parser!(eval_expr_ext, (e, source: *mut u8, command: *mut c_void, simple: bool) -> *mut Value, {
     unsafe {
-        let tv = (e.values().malloc)(size_of::<Value>()).cast();
+        let tv = crate::allocation::xmalloc(size_of::<Value>()).cast();
         let mut context = EvalArg::parsing();
         fill_evalarg_from_eap(
             e,
@@ -952,7 +952,7 @@ parser!(eval_expr_ext, (e, source: *mut u8, command: *mut c_void, simple: bool) 
             result = eval0(e, source, tv, command, &mut context);
         }
         let out = if result == 0 {
-            (e.values().free)(tv.cast());
+            crate::allocation::xfree(tv.cast());
             ptr::null_mut()
         } else {
             tv
@@ -1122,7 +1122,7 @@ parser!(eval_one_expr_in_str, (e, source: *mut u8, array: *mut GArray, evaluate:
                 return ptr::null_mut();
             }
             append(e, array, result, garray::string_len(result));
-            (e.values().free)(result.cast());
+            crate::allocation::xfree(result.cast());
         }
         end.add(1)
     }
@@ -1212,11 +1212,11 @@ parser!(ex_let_env, (e, source: *mut u8, tv: *const Value, constant: bool, endch
             if !previous.is_null() {
                 let a = garray::string_len(previous);
                 let b = garray::string_len(s);
-                owned = (e.values().malloc)(a + b + 1).cast::<u8>();
+                owned = crate::allocation::xmalloc(a + b + 1).cast::<u8>();
                 ptr::copy_nonoverlapping(previous, owned, a);
                 ptr::copy_nonoverlapping(s, owned.add(a), b + 1);
                 s = owned;
-                (e.values().free)(previous.cast());
+                crate::allocation::xfree(previous.cast());
             }
         }
         let out = if s.is_null() {
@@ -1226,7 +1226,7 @@ parser!(ex_let_env, (e, source: *mut u8, tv: *const Value, constant: bool, endch
             arg.cast_mut()
         };
         *end = saved;
-        (e.values().free)(owned.cast());
+        crate::allocation::xfree(owned.cast());
         out
     }
 });
@@ -1267,11 +1267,11 @@ parser!(ex_let_register, (e, source: *mut u8, tv: *const Value, constant: bool, 
             if !previous.is_null() {
                 let a = garray::string_len(previous);
                 let b = garray::string_len(s);
-                owned = (e.values().malloc)(a + b + 1).cast::<u8>();
+                owned = crate::allocation::xmalloc(a + b + 1).cast::<u8>();
                 ptr::copy_nonoverlapping(previous, owned, a);
                 ptr::copy_nonoverlapping(s, owned.add(a), b + 1);
                 s = owned;
-                (e.values().free)(previous.cast());
+                crate::allocation::xfree(previous.cast());
             }
         }
         let out = if s.is_null() {
@@ -1280,7 +1280,7 @@ parser!(ex_let_register, (e, source: *mut u8, tv: *const Value, constant: bool, 
             crate::input::register::reovim_write_reg_contents(register, s, garray::string_len(s) as isize, 0, (*lifecycle::message_host()).registers);
             arg.add(1)
         };
-        (e.values().free)(owned.cast());
+        crate::allocation::xfree(owned.cast());
         out
     }
 });
@@ -1347,7 +1347,7 @@ parser!(do_unlet_var, (e, value: *mut LValue, name_end: *mut u8, command: *mut c
             if watched {
                 tv_dict_watcher_notify(&e.expression, dict, key, ptr::null_mut(), old.as_mut_ptr());
                 clear_value(e.values(), old.as_mut_ptr());
-                (e.values().free)(key.cast());
+                crate::allocation::xfree(key.cast());
             }
         }
         1
@@ -1497,7 +1497,7 @@ parser!(var_exists, (e, source: *const u8) -> bool, {
         if *arg != 0 {
             result = false;
         }
-        (e.values().free)(owned.cast());
+        crate::allocation::xfree(owned.cast());
         result
     }
 });
@@ -1509,7 +1509,7 @@ parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
         }
         let h = variables(e);
         *h.redir_name = duplicate(e.values(), name, garray::string_len(name));
-        *h.redir_value = (e.values().calloc)(1, size_of::<LValue>()).cast();
+        *h.redir_value = crate::allocation::xcalloc(1, size_of::<LValue>()).cast();
         ptr::write(
             h.redir_array,
             GArray {
@@ -1533,8 +1533,8 @@ parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
             var_redir_stop(e);
             return 0;
         }
-        let before = *e.expression.called_emsg;
-        *e.expression.did_emsg = 0;
+        let before = *e.expression.called_emsg();
+        *e.expression.did_emsg() = 0;
         let mut tv = Value {
             kind: STRING,
             lock: 0,
@@ -1556,7 +1556,7 @@ parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
             },
         );
         lvalue::reovim_lvalue_clear((*lifecycle::var_runtime_host()).lvalue, *h.redir_value);
-        if *e.expression.called_emsg > before {
+        if *e.expression.called_emsg() > before {
             *h.redir_end = ptr::null_mut();
             var_redir_stop(e);
             return 0;
@@ -1605,12 +1605,12 @@ parser!(var_redir_stop, (e) -> (), {
                 }
                 lvalue::reovim_lvalue_clear((*lifecycle::var_runtime_host()).lvalue, *h.redir_value);
             }
-            (e.values().free)((*h.redir_array).data.cast());
+            crate::allocation::xfree((*h.redir_array).data.cast());
             (*h.redir_array).data = ptr::null_mut();
-            (e.values().free)((*h.redir_value).cast());
+            crate::allocation::xfree((*h.redir_value).cast());
             *h.redir_value = ptr::null_mut();
         }
-        (e.values().free)((*h.redir_name).cast());
+        crate::allocation::xfree((*h.redir_name).cast());
         *h.redir_name = ptr::null_mut();
     }
 });
@@ -1620,9 +1620,9 @@ parser!(cat_prefix_varname, (e, prefix: i32, name: *const u8) -> *mut u8, {
         let n = garray::string_len(name);
         let len = n + 3;
         if len > *h.prefix_capacity {
-            (e.values().free)((*h.prefix_buffer).cast());
+            crate::allocation::xfree((*h.prefix_buffer).cast());
             *h.prefix_capacity = len + 10;
-            *h.prefix_buffer = (e.values().malloc)(len + 10).cast();
+            *h.prefix_buffer = crate::allocation::xmalloc(len + 10).cast();
         }
         let out = *h.prefix_buffer;
         *out = prefix as u8;
@@ -1708,7 +1708,7 @@ parser!(fname_trans_sid, (e, name: *const u8, buffer: *mut u8, owned: *mut *mut 
             ptr::copy_nonoverlapping(suffix, buffer.add(used), len - used + 1);
             buffer
         } else {
-            let out = (e.values().malloc)(len + 1).cast::<u8>();
+            let out = crate::allocation::xmalloc(len + 1).cast::<u8>();
             *owned = out;
             let prefix_len = garray::string_len(buffer);
             ptr::copy_nonoverlapping(buffer, out, prefix_len);
@@ -1736,7 +1736,7 @@ parser!(get_func_arity, (e, name: *const u8, required: *mut i32, optional: *mut 
             } else {
                 ptr::null_mut()
             };
-            (e.values().free)(owned.cast());
+            crate::allocation::xfree(owned.cast());
             if function.is_null() {
                 return 0;
             }
@@ -2175,7 +2175,7 @@ parser!(encode_vim_list_to_buf, (e, list:*const List, len_out:*mut usize, buffer
             return true;
         }
         let mut state = encode_init_lrstate(e, list);
-        let out = (e.values().malloc)(len).cast();
+        let out = crate::allocation::xmalloc(len).cast();
         let mut read = 0;
         if encode_read_from_list(e, &mut state, out, len, &mut read) != 1 {
             std::process::abort();
@@ -2426,7 +2426,7 @@ parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8
                     };
                     let key = encode_tv2string(e, &mut tv, ptr::null_mut());
                     let path = encoding::retired::reovim_codec_path(0, 0, key);
-                    (e.values().free)(key.cast());
+                    crate::allocation::xfree(key.cast());
                     path
                 }
                 1 | 2 => {
@@ -2454,14 +2454,14 @@ parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8
                         let mut tv = ptr::read(ptr::addr_of!((*first).value));
                         let key = encode_tv2echo(e, &mut tv, ptr::null_mut());
                         let path = encoding::retired::reovim_codec_path(2, idx, key);
-                        (e.values().free)(key.cast());
+                        crate::allocation::xfree(key.cast());
                         path
                     }
                 }
                 3 => match v.data.partial.stage {
                     0 => std::process::abort(),
-                    1 => (e.values().translate_text)(c"partial".as_ptr().cast()),
-                    _ => (e.values().translate_text)(c"partial self dictionary".as_ptr().cast()),
+                    1 => crate::value::typval_retired::reovim_value_translate(c"partial".as_ptr().cast()),
+                    _ => crate::value::typval_retired::reovim_value_translate(c"partial self dictionary".as_ptr().cast()),
                 },
                 4 => {
                     let args = v.data.arguments;
@@ -2477,9 +2477,9 @@ parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8
         append(e, &mut array, c"".as_ptr().cast(), 1);
         e.two_string_error(
             message,
-            (e.values().translate_text)(object),
+            crate::value::typval_retired::reovim_value_translate(object),
             if size == 0 {
-                (e.values().translate_text)(c"itself".as_ptr().cast())
+                crate::value::typval_retired::reovim_value_translate(c"itself".as_ptr().cast())
             } else {
                 array.data
             },
@@ -2679,7 +2679,7 @@ parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replac
             (array.data, array.len as usize)
         };
         // xstrnsave pads after the first embedded NUL; the caller can still request the logical length.
-        let out = (e.values().malloc)(len + 1).cast::<u8>();
+        let out = crate::allocation::xmalloc(len + 1).cast::<u8>();
         let prefix = garray::string_len(copy).min(len);
         ptr::copy_nonoverlapping(copy, out, prefix);
         ptr::write_bytes(out.add(prefix), 0, len + 1 - prefix);
@@ -2825,7 +2825,7 @@ parser!(eval_method,(e,arg:*mut *mut u8,ret:*mut Value,context:*mut EvalArg,verb
     else{result=eval_func(e,arg,context,name,len,ret,i32::from(evaluate),&mut base);}
    }
   }
-  if evaluate{clear_value(e.values(),&mut base);}(e.values().free)(owned.cast());if !alias.is_null(){(e.values().free)(alias.cast());}result
+  if evaluate{clear_value(e.values(),&mut base);}crate::allocation::xfree(owned.cast());if !alias.is_null(){crate::allocation::xfree(alias.cast());}result
  }
 });
 parser_export!(eval_method,reovim_eval_method,(arg:*mut *mut u8,ret:*mut Value,context:*mut EvalArg,verbose:bool)->i32);
@@ -2838,13 +2838,13 @@ parser_export!(f_slice,reovim_f_slice,(args:*mut Value,ret:*mut Value)->());
 /// # Safety
 /// Native blob and input slice remain live for this append operation.
 pub unsafe extern "C" fn reovim_encode_blob_write(
-    host: *const EvaluatorHost,
+    _host: *const EvaluatorHost,
     data: *mut c_void,
     buffer: *const u8,
     length: usize,
 ) -> i32 {
     unsafe {
-        let value = &*(*(*host).expression).value;
+        let value = &crate::value::typval_retired::reovim_value_host;
         crate::garray::reovim_ga_concat_len(
             value.array,
             ptr::addr_of_mut!((*data.cast::<Blob>()).array),

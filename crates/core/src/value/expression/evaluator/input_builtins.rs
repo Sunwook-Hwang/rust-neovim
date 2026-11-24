@@ -25,7 +25,7 @@ macro_rules! input_builtin{
  };
 }
 unsafe fn values() -> &'static ValueHost {
-    unsafe { &*(*vars::retired::reovim_evaluator_host.expression).value }
+    &crate::value::typval_retired::reovim_value_host
 }
 unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
     unsafe {
@@ -48,7 +48,7 @@ input_builtin!(f_inputsave,reovim_f_inputsave,(h,args:*mut Value,ret:*mut Value)
  unsafe{let _=(args,ret);let p=garray::reovim_ga_append_via_ptr(values().array,SAVED,core::mem::size_of::<SavedTypeahead>()).cast::<SavedTypeahead>();buffer::reovim_save_typeahead(p,BUFFER);}
 });
 input_builtin!(f_inputrestore,reovim_f_inputrestore,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let _=args;if (*SAVED).len!=0{(*SAVED).len-=1;buffer::reovim_restore_typeahead((*SAVED).data.cast::<SavedTypeahead>().offset((*SAVED).len as isize),BUFFER);}else if *VERBOSE>1{funcs_retired::native::verb_msg((values().translate_text)(c"called inputrestore() more often than inputsave()".as_ptr().cast()));(*ret).data.number=1;}}
+ unsafe{let _=args;if (*SAVED).len!=0{(*SAVED).len-=1;buffer::reovim_restore_typeahead((*SAVED).data.cast::<SavedTypeahead>().offset((*SAVED).len as isize),BUFFER);}else if *VERBOSE>1{funcs_retired::native::verb_msg(crate::value::typval_retired::reovim_value_translate(c"called inputrestore() more often than inputsave()".as_ptr().cast()));(*ret).data.number=1;}}
 });
 input_builtin!(f_feedkeys,reovim_f_feedkeys,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{let _=ret;if vars::retired::reovim_evaluator_host.secure(){return;}let mut keybuf=[0u8;65];let mut flagbuf=[0u8;65];let keys=string(args,keybuf.as_mut_ptr());let flags=if (*args.add(1)).kind!=UNKNOWN{string(args.add(1),flagbuf.as_mut_ptr())}else{ptr::null()};funcs_retired::native::reovim_api_indirect_reovim_evaluator_input_feed(keys,flags);}

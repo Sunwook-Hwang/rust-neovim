@@ -718,7 +718,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
                             (*position(v, *wh.current_win)).col +=
                                 crate::grapheme::reovim_utfc_ptr2len(
                                     p,
-                                    (*(*v.cursor).mbyte).compose,
+                                    crate::value::mbyte::retired::utf_composinglike,
                                 );
                         }
                         super::word_end(m, position(v, *wh.current_win));

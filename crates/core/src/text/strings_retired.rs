@@ -34,10 +34,12 @@ pub(crate) fn format_text_host() -> *const TextHost {
     &raw const reovim_text_host
 }
 
+#[allow(dead_code)]
 pub(crate) fn format_value_host() -> *const ValueHost {
     &raw const reovim_value_host
 }
 
+#[allow(dead_code)]
 pub(crate) fn format_mbyte_host() -> *const MbyteHost {
     &raw const reovim_mbyte_host
 }

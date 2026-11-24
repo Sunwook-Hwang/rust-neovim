@@ -18,7 +18,7 @@ macro_rules! channel_builtin{
  };
 }
 unsafe fn values() -> &'static ValueHost {
-    unsafe { &*(*vars::retired::reovim_evaluator_host.expression).value }
+    &crate::value::typval_retired::reovim_value_host
 }
 unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
     unsafe {
@@ -60,9 +60,9 @@ channel_builtin!(f_chanclose,reovim_f_chanclose,(args:*mut Value,ret:*mut Value)
 if (*args).kind!=NUMBER || !matches!((*args.add(1)).kind,STRING|UNKNOWN){invalid();return;}let mut part=PARTS[0];if (*args.add(1)).kind==STRING{let mut buf=[0u8;65];let stream=string(args.add(1),buf.as_mut_ptr());let which=match std::ffi::CStr::from_ptr(stream.cast()).to_bytes(){b"stdin"=>1,b"stdout"=>2,b"stderr"=>3,b"rpc"=>4,_=>{(crate::value::typval_retired::reovim_value_string_error)(c"Invalid channel stream \"%s\"".as_ptr().cast(),stream);return;}};part=PARTS[which];}let mut error=ptr::null();(*ret).data.number=i64::from(funcs_retired::native::reovim_channel_close_native((*args).data.number as u64,part,&mut error));if (*ret).data.number==0{(crate::value::typval_retired::reovim_value_message)(error);}}
 });
 channel_builtin!(f_chansend,reovim_f_chansend,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{let v=values();if !initialize(ret){return;}
+ unsafe{let _v=values();if !initialize(ret){return;}
 if (*args).kind!=NUMBER || (*args.add(1)).kind==UNKNOWN{invalid();return;}let id=(*args).data.number as u64;let crlf=if UNIX{false}else{let channel=find(id);!channel.is_null() && !(*channel.add(OFFSETS[0]).cast::<*mut c_void>()).is_null()};let mut len=0isize;
-  let input=if (*args.add(1)).kind==BLOB{let blob=(*args.add(1)).data.blob;len=if blob.is_null(){0}else{(*blob).array.len as isize};if len>0{let p=(v.malloc)(len as usize).cast::<u8>();ptr::copy_nonoverlapping((*blob).array.data,p,len as usize);p}else{ptr::null_mut()}}else{system::reovim_system_save_string(SYSTEM,args.add(1),&mut len,false,crlf)};if input.is_null(){return;}let mut error=ptr::null();(*ret).data.number=funcs_retired::native::reovim_channel_send_native(id,input,len as usize,true,&mut error) as i64;if !error.is_null(){(crate::value::typval_retired::reovim_value_message)(error);}
+  let input=if (*args.add(1)).kind==BLOB{let blob=(*args.add(1)).data.blob;len=if blob.is_null(){0}else{(*blob).array.len as isize};if len>0{let p=crate::allocation::xmalloc(len as usize).cast::<u8>();ptr::copy_nonoverlapping((*blob).array.data,p,len as usize);p}else{ptr::null_mut()}}else{system::reovim_system_save_string(SYSTEM,args.add(1),&mut len,false,crlf)};if input.is_null(){return;}let mut error=ptr::null();(*ret).data.number=funcs_retired::native::reovim_channel_send_native(id,input,len as usize,true,&mut error) as i64;if !error.is_null(){(crate::value::typval_retired::reovim_value_message)(error);}
  }
 });
 channel_builtin!(f_jobpid,reovim_f_jobpid,(args:*mut Value,ret:*mut Value)->(),{
@@ -109,7 +109,7 @@ unsafe fn list_length(list: *const List) -> i32 {
 pub unsafe extern "C" fn reovim_jobwait(args: *mut Value, result: *mut Value) {
     unsafe {
         let evaluator = &vars::retired::reovim_evaluator_host;
-        let v = &*(*evaluator.expression).value;
+        let v = &crate::value::typval_retired::reovim_value_host;
         (*result).kind = NUMBER;
         (*result).data.number = 0;
         if (*evaluator).secure() {
@@ -121,7 +121,8 @@ pub unsafe extern "C" fn reovim_jobwait(args: *mut Value, result: *mut Value) {
         }
         let list = (*args).data.list;
         let mut capacity = list_length(list) as usize;
-        let mut jobs = (v.calloc)(capacity, core::mem::size_of::<*mut u8>()).cast::<*mut u8>();
+        let mut jobs =
+            crate::allocation::xcalloc(capacity, core::mem::size_of::<*mut u8>()).cast::<*mut u8>();
         let queue = channel_builtins_funcs_retired::reovim_jobwait_queue();
         let mut index = 0usize;
         let mut item = if list.is_null() {
@@ -134,9 +135,10 @@ pub unsafe extern "C" fn reovim_jobwait(args: *mut Value, result: *mut Value) {
                 // Native indexed its original-size allocation after reentrant list growth.
                 // Preserve defined cases while making newly appended entries safe to prepare.
                 let next = capacity.saturating_mul(2).max(index + 1);
-                let array = (v.calloc)(next, core::mem::size_of::<*mut u8>()).cast::<*mut u8>();
+                let array = crate::allocation::xcalloc(next, core::mem::size_of::<*mut u8>())
+                    .cast::<*mut u8>();
                 ptr::copy_nonoverlapping(jobs, array, capacity);
-                (v.free)(jobs.cast());
+                crate::allocation::xfree(jobs.cast());
                 jobs = array;
                 capacity = next;
             }
@@ -242,7 +244,7 @@ pub unsafe extern "C" fn reovim_jobwait(args: *mut Value, result: *mut Value) {
             i += 1;
         }
         funcs_retired::native::multiqueue_free(queue);
-        (v.free)(jobs.cast());
+        crate::allocation::xfree(jobs.cast());
         if busy {
             funcs_retired::native::ui_busy_stop();
         }

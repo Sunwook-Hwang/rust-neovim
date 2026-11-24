@@ -31,7 +31,7 @@ pub unsafe extern "C" fn reovim_job_environment(
     term: *const u8,
 ) -> *mut Dict {
     unsafe {
-        let v = (*vars::retired::reovim_evaluator_host.expression).value;
+        let v = (&raw const crate::value::typval_retired::reovim_value_host);
         let env = crate::value::reovim_tv_dict_alloc(v);
         if !clear {
             let mut temporary = Value {
@@ -88,7 +88,7 @@ pub unsafe extern "C" fn reovim_job_environment(
                     }
                     let text = funcs_retired::native::tv_get_string(ptr::addr_of!((*item).value));
                     crate::value::reovim_tv_dict_add_str_len(v, env, key, len, text, -1);
-                    ((*v).free)(key.cast());
+                    crate::allocation::xfree(key.cast());
                     true
                 });
             } else {

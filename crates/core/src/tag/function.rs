@@ -222,10 +222,10 @@ pub(crate) unsafe fn reovim_tag_function(
             let record;
             if names_only {
                 let size = crate::text::length(fields[0]) + 1;
-                record = (v.malloc)(size).cast::<u8>();
+                record = crate::allocation::xmalloc(size).cast::<u8>();
                 ptr::copy_nonoverlapping(fields[0], record, size);
             } else {
-                record = (v.malloc)(size + 2).cast::<u8>();
+                record = crate::allocation::xmalloc(size + 2).cast::<u8>();
                 *record = 3;
                 *record.add(1) = 2;
                 let mut out = copy_string(record.add(2), fields[0]);

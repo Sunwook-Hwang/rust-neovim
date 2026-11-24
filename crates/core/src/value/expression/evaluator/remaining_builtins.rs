@@ -27,8 +27,8 @@ pub struct Host {
     user_command: i32,
     nospace: u32,
 }
-unsafe fn value_host(h: &Host) -> *const ValueHost {
-    unsafe { (*(*h.evaluator).expression).value }
+unsafe fn value_host(_h: &Host) -> *const ValueHost {
+    &raw const crate::value::typval_retired::reovim_value_host
 }
 unsafe fn string(h: &Host, value: *const Value, buffer: *mut u8) -> *const u8 {
     unsafe {
@@ -84,7 +84,7 @@ pub unsafe extern "C" fn reovim_remaining_tagfiles(result: *mut Value, host: *co
         let h = &*host;
         let v = value_host(h);
         crate::value::reovim_tv_list_alloc_ret(v, result, -1);
-        let filename = ((*v).malloc)(h.path_capacity).cast::<u8>();
+        let filename = crate::allocation::xmalloc(h.path_capacity).cast::<u8>();
         let mut first = 1;
         let mut cursor = core::mem::MaybeUninit::<TagCursor>::uninit();
         while funcs_retired::native::get_tagfname(cursor.as_mut_ptr(), first, filename) == 1 {
@@ -92,7 +92,7 @@ pub unsafe extern "C" fn reovim_remaining_tagfiles(result: *mut Value, host: *co
             first = 0;
         }
         funcs_retired::native::tagname_free(cursor.as_mut_ptr());
-        ((*v).free)(filename.cast());
+        crate::allocation::xfree(filename.cast());
     }
 }
 /// # Safety
@@ -222,7 +222,7 @@ pub unsafe extern "C" fn reovim_remaining_expand(
                 if !output.is_null() {
                     crate::value::reovim_tv_list_append_string(v, (*result).data.list, output, -1);
                 }
-                ((*v).free)(output.cast());
+                crate::allocation::xfree(output.cast());
             } else {
                 (*result).data.string = output;
             }

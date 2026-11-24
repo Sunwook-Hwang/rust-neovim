@@ -28,8 +28,8 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
             clearopbeep(h, oa.cast());
             return;
         }
-        if *h.visual_active {
-            *h.got_int = false;
+        if *h.visual_active() {
+            *h.got_int() = false;
             if literal != 0 {
                 (*cap).next = match c {
                     13 => -1,
@@ -41,7 +41,7 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
             return;
         }
         let count = (*cap).count_one;
-        let m = &*h.messages;
+        let m = &*h.messages();
         let insert = &*(&raw const crate::input::edit::retired::reovim_insert_text_host)
             .cast::<crate::input::edit::text::InsertTextHost>();
         let edit = (&raw const crate::input::edit::retired::reovim_edit_host);
@@ -75,7 +75,7 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
         }
         if literal == 0
             && c == 9
-            && (load::<i32>(*h.current_buf, 10388_usize) != 0 || *h.smarttab != 0)
+            && (load::<i32>(*h.current_buf(), 10388_usize) != 0 || *h.smarttab() != 0)
         {
             crate::value::normal_mode::retired::stuffnumReadbuff(count);
             for key in [i32::from(b'R'), 9, 27] {
@@ -97,8 +97,8 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
             invoke_edit(h, cap.cast(), 1, i32::from(b'r'), 0);
         } else {
             prep_redo(h, (*oa).register, count, 0, i32::from(b'r'), 0, literal, 0);
-            *field::<Position>(*h.current_buf, 7704_usize) = *cursor(h);
-            let state = *h.state;
+            *field::<Position>(*h.current_buf(), 7704_usize) = *cursor(h);
+            let state = *h.state();
             if (*cap).composing_length > 0 {
                 crate::value::normal_mode::retired::AppendToRedobuff(
                     (&raw const (*cap).composing).cast(),
@@ -107,7 +107,7 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
                 crate::value::normal_mode::retired::AppendCharToRedobuff(c);
             }
             for _ in 0..count {
-                *h.state = 0x110; // MODE_REPLACE
+                *h.state() = 0x110; // MODE_REPLACE
                 if matches!(c, 5 | 25) {
                     let other = (*cursor(h)).line + if c == 25 { -1 } else { 1 };
                     let copied = edit::text::reovim_ins_copychar(other, insert);
@@ -128,11 +128,11 @@ pub(super) unsafe fn nv_replace(h: &NormalHost, cap: *mut Command) {
                         (&raw const crate::storage::change::retired::reovim_storage_change_host),
                     );
                 }
-                *h.state = state;
+                *h.state() = state;
             }
             (*cursor(h)).col -= 1;
             crate::value::normal_mode::retired::mb_adjust_cursor();
-            *field::<Position>(*h.current_buf, 7728_usize) = *cursor(h);
+            *field::<Position>(*h.current_buf(), 7728_usize) = *cursor(h);
             set_curswant_later(h, true);
             edit::reovim_set_last_insert(c, edit);
         }

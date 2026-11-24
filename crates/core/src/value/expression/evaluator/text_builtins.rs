@@ -2,7 +2,7 @@
 use super::*;
 use crate::codec::sha256;
 unsafe fn values() -> &'static ValueHost {
-    unsafe { &*(*vars::retired::reovim_evaluator_host.expression).value }
+    &crate::value::typval_retired::reovim_value_host
 }
 unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
     unsafe {
@@ -57,7 +57,7 @@ text_builtin!(f_setfperm, reovim_f_setfperm, {
 });
 text_builtin!(f_sha256, reovim_f_sha256, {
     |args: *mut Value, ret: *mut Value| unsafe {
-        let v = values();
+        let _v = values();
         (*ret).kind = STRING;
         (*ret).data.string = ptr::null_mut();
         let mut buffer = [0u8; 65];
@@ -76,7 +76,7 @@ text_builtin!(f_sha256, reovim_f_sha256, {
             (data, garray::string_len(data))
         };
         let hash = sha256::reovim_sha256_bytes(data, len, ptr::null(), 0);
-        let output = (v.malloc)(65).cast::<u8>();
+        let output = crate::allocation::xmalloc(65).cast::<u8>();
         ptr::copy_nonoverlapping(hash, output, 65);
         (*ret).data.string = output;
     }
@@ -108,7 +108,7 @@ text_builtin!(f_keytrans, reovim_f_keytrans, {
         }
         let escaped = funcs_retired::native::vim_strsave_escape_ks((*args).data.string);
         (*ret).data.string = funcs_retired::native::str2special_save(escaped, true, true);
-        (values().free)(escaped.cast());
+        crate::allocation::xfree(escaped.cast());
     }
 });
 
@@ -122,11 +122,11 @@ text_builtin!(f_gettext, reovim_f_gettext, {
         {
             return;
         }
-        let v = values();
+        let _v = values();
         (*ret).kind = STRING;
-        let text = (v.translate_text)((*args).data.string);
+        let text = crate::value::typval_retired::reovim_value_translate((*args).data.string);
         let size = garray::string_len(text) + 1;
-        let output = (v.malloc)(size).cast::<u8>();
+        let output = crate::allocation::xmalloc(size).cast::<u8>();
         ptr::copy_nonoverlapping(text, output, size);
         (*ret).data.string = output;
     }

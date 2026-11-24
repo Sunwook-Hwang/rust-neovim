@@ -142,7 +142,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_arglist_edit(
         let mut escaped = true;
         if action == ADD && *text == 0 {
             let w = &*h.windows;
-            if load::<*mut u8>(*w.current_buf, w.buffer_full_name).is_null() {
+            if load::<*mut u8>(*w.current_buf, crate::value::window::BUFFER_FULL_NAME).is_null() {
                 return 0;
             }
             text = load(*w.current_buf, crate::value::window::BUF_FNAME);

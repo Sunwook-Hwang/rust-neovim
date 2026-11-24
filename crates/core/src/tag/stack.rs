@@ -60,10 +60,10 @@ unsafe fn index(w: *mut c_void) -> *mut i32 {
 }
 pub(crate) unsafe fn reovim_tag_stack_free(item: *mut Entry) {
     unsafe {
-        let v = &super::retired::reovim_value_host;
-        (v.free)((*item).name.cast());
+        let _v = &super::retired::reovim_value_host;
+        crate::allocation::xfree((*item).name.cast());
         (*item).name = ptr::null_mut();
-        (v.free)((*item).user.cast());
+        crate::allocation::xfree((*item).user.cast());
         (*item).user = ptr::null_mut();
     }
 }

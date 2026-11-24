@@ -161,9 +161,7 @@ unsafe fn autocomplete(s: *mut InsertState, after_delete: bool) {
                     return;
                 }
                 (*s).character = crate::cursor::reovim_char_before_cursor(
-                    (*((&raw const crate::value::indent::retired::reovim_indent_edit_host)
-                        .cast::<crate::value::indent::IndentEditHost>()))
-                    .cursor,
+                    &raw const crate::cursor::retired::reovim_cursor_host,
                 );
             }
             if crate::unicode::reovim_isprint(
@@ -215,7 +213,7 @@ unsafe fn normal(s: *mut InsertState) {
                         }
                         p = p.add(crate::grapheme::reovim_utfc_ptr2len(
                             p,
-                            (*crate::input::edit::edit_hf::mbyte()).compose,
+                            crate::value::mbyte::retired::utf_composinglike,
                         ) as usize);
                     }
                     buffer::reovim_AppendToRedobuffLit(text, -1, b);

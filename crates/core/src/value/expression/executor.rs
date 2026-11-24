@@ -122,7 +122,7 @@ unsafe fn tv_op_string(
         let lhs = if lhs.is_null() { values(e).empty } else { lhs };
         let n1 = garray::string_len(lhs);
         let n2 = garray::string_len(rhs);
-        let dest = (values(e).malloc)(n1.wrapping_add(n2).wrapping_add(1)).cast::<u8>();
+        let dest = crate::allocation::xmalloc(n1.wrapping_add(n2).wrapping_add(1)).cast::<u8>();
         ptr::copy_nonoverlapping(lhs, dest, n1);
         ptr::copy_nonoverlapping(rhs, dest.add(n1), n2 + 1);
         clear_value(values(e), a);

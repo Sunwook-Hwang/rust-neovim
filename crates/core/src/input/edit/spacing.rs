@@ -31,8 +31,6 @@ unsafe fn option(offset: usize) -> i64 {
 }
 pub(super) unsafe fn shift() -> i32 {
     unsafe {
-        let i = &*((&raw const crate::value::indent::retired::reovim_indent_edit_host)
-            .cast::<crate::value::indent::IndentEditHost>());
         let value = option(SHIFT);
         if value != 0 {
             value as i32
@@ -42,7 +40,7 @@ pub(super) unsafe fn shift() -> i32 {
                 option(crate::value::indent::retired::B_P_TS),
                 variable(crate::value::indent::retired::B_P_VTS_ARRAY),
                 false,
-                i.tabstops,
+                &raw const crate::value::indent::retired::reovim_indent_host,
             )
         }
     }
@@ -98,7 +96,7 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
                     || (count(crate::value::indent::retired::B_P_VTS_ARRAY) == 1
                         && crate::regex::reovim_tabstop_first(
                             variable(crate::value::indent::retired::B_P_VTS_ARRAY),
-                            indent.tabstops,
+                            &raw const crate::value::indent::retired::reovim_indent_host,
                         ) != shift())
                     || (count(crate::value::indent::retired::B_P_VTS_ARRAY) == 0
                         && option(crate::value::indent::retired::B_P_TS) != i64::from(shift()))))
@@ -261,7 +259,7 @@ pub unsafe extern "C" fn reovim_ins_tab(_host: *const core::ffi::c_void) -> bool
             let tab = c"\t".as_ptr().cast_mut().cast();
             let mut context: CharacterSizeContext = core::mem::zeroed();
             let raw = ptr::addr_of_mut!(context).cast();
-            let ch = &*indent.cursor;
+            let ch = &crate::cursor::retired::reovim_cursor_host;
             let mut typ = ch.init_size(
                 raw,
                 *crate::input::buffer::buffer_hf::current_window(),

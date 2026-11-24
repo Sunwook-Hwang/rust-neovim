@@ -110,7 +110,7 @@ pub(crate) unsafe extern "C-unwind" fn reload(buf: *mut c_void, mode: i32, optio
             *field::<i32>(*current, crate::value::window::BUFFER_FLAGS) |= 2; // BF_CHECK_RO
             *field::<bool>(*current, retired::keep_filetype_offset()) = true;
             if super::read::reovim_fileio_read(
-                *field::<*mut u8>(buf, w.buffer_full_name),
+                *field::<*mut u8>(buf, crate::value::window::BUFFER_FULL_NAME),
                 *field::<*mut u8>(buf, crate::value::window::BUF_FNAME),
                 0,
                 0,

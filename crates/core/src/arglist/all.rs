@@ -88,7 +88,7 @@ unsafe fn mark_window(
 ) -> i32 {
     unsafe {
         let w = &*h.windows;
-        let name = load::<*mut u8>(b, w.buffer_full_name);
+        let name = load::<*mut u8>(b, crate::value::window::BUFFER_FULL_NAME);
         if name.is_null()
             || (!s.keep_tabs
                 && (load::<i32>(b, crate::value::window::BUF_WINDOWS) > 1
@@ -246,7 +246,7 @@ unsafe extern "C-unwind" fn reovim_arglist_open_windows(s: &mut State, count: i3
         let tab_drop_empty = s.keep_tabs
             && reovim_buffer_empty(buf, a.buffers)
             && load::<i32>(buf, crate::value::window::BUF_WINDOWS) == 1
-            && load::<*mut u8>(buf, w.buffer_full_name).is_null()
+            && load::<*mut u8>(buf, crate::value::window::BUFFER_FULL_NAME).is_null()
             && load::<i32>(buf, crate::value::window::BUFFER_CHANGED_FLAG) == 0;
         if tab_drop_empty {
             s.use_firstwin = true;

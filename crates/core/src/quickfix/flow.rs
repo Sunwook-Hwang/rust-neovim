@@ -15,20 +15,20 @@ const PATH_FLAGS: u32 = 1;
 unsafe fn duplicate(p: *const u8) -> *mut u8 {
     unsafe {
         let n = crate::text::length(p) + 1;
-        let out = (retired::reovim_value_host.malloc)(n).cast();
+        let out = crate::allocation::xmalloc(n).cast();
         ptr::copy_nonoverlapping(p, out, n);
         out
     }
 }
 unsafe fn free(p: *mut u8) {
     unsafe {
-        (retired::reovim_value_host.free)(p.cast());
+        crate::allocation::xfree(p.cast());
     }
 }
 unsafe fn push(name: *mut u8, slot: *mut *mut Directory, file: bool) -> *mut u8 {
     unsafe {
-        let mut node = (retired::reovim_value_host.malloc)(core::mem::size_of::<Directory>())
-            .cast::<Directory>();
+        let mut node =
+            crate::allocation::xmalloc(core::mem::size_of::<Directory>()).cast::<Directory>();
         (*node).next = *slot;
         *slot = node;
         if crate::paths::reovim_path_abs_name(name, PATH_FLAGS) || (**slot).next.is_null() || file {
@@ -374,7 +374,7 @@ unsafe fn add(
 ) -> i32 {
     unsafe {
         let windows = retired::window_host() as *const _;
-        let e = (retired::reovim_value_host.malloc)(core::mem::size_of::<Entry>()).cast::<Entry>();
+        let e = crate::allocation::xmalloc(core::mem::size_of::<Entry>()).cast::<Entry>();
         let b;
         if number != 0 {
             b = window::reovim_buflist_findnr(number, windows);
@@ -394,7 +394,7 @@ unsafe fn add(
         (*e).filename = ptr::null_mut();
         if !b.is_null() {
             let bname = *b
-                .add(retired::window_host().buffer_full_name)
+                .add(crate::value::window::BUFFER_FULL_NAME)
                 .cast::<*mut u8>();
             if !bname.is_null()
                 && !full.is_null()

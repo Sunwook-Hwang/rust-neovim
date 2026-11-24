@@ -5,12 +5,8 @@ use crate::value::mbyte::Position;
 use core::ffi::c_void;
 use core::ptr;
 
-#[repr(C)]
-pub struct OpsHost {
-    pub resel_visual_mode: *mut i32,
-    pub resel_visual_vcol: *mut i32,
-    pub resel_visual_line_count: *mut i32,
-}
+#[repr(transparent)]
+pub struct OpsHost(pub u8);
 macro_rules! export {
     ($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*) -> $ret:ty) => {
         /// # Safety

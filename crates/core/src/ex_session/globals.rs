@@ -52,7 +52,7 @@ pub unsafe extern "C-unwind" fn reovim_store_session_globals(file: *mut c_void) 
                         closing,
                     ) < 0
                         || super::reovim_put_eol(file) == 0;
-                    ((*values).free)(escaped.cast());
+                    crate::allocation::xfree(escaped.cast());
                     if failed {
                         return 0;
                     }

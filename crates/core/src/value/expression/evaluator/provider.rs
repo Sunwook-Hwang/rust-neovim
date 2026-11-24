@@ -30,7 +30,7 @@ macro_rules! provider {
  };
 }
 unsafe fn values() -> &'static ValueHost {
-    unsafe { &*(*(*crate::host_tables::evaluator()).expression).value }
+    &crate::value::typval_retired::reovim_value_host
 }
 fn user_host() -> *const userfunc::UserFunctionHost {
     (&raw const super::retired::hosts::reovim_user_function_host).cast()
@@ -87,13 +87,13 @@ provider!(eval_call_provider,reovim_provider_call,(key:*mut u8,method:*mut u8,ar
   let line=(*ev).cursor_line();let mut execution=FuncExec{firstline:line,lastline:line,..FuncExec::evaluated()};
   userfunc::reovim_user_call_func(user_host(),buffer.as_ptr(),len,&mut ret,2,args.as_mut_ptr(),&mut execution);
   crate::value::reovim_tv_list_unref(values(),arguments);userfunc::reovim_user_restore_funccal(user_host());*scope=saved;*hosts::provider_call_nesting_ptr()-=1;assert!(*hosts::provider_call_nesting_ptr()>=0);
-  if discard{(values().clear)(&mut ret);}ret
+  if discard{crate::value::typval_retired::entry_tv_clear(&mut ret);}ret
  }
 });
 provider!(script_host_eval,reovim_provider_eval,(key:*mut u8,args:*mut Value,ret:*mut Value)->(),{
  unsafe{
   if (*crate::host_tables::evaluator()).secure(){return;}
-if (*args).kind!=STRING{(crate::value::typval_retired::reovim_value_message)((values().translate_text)(c"E474: Invalid argument".as_ptr().cast()));return;}
+if (*args).kind!=STRING{(crate::value::typval_retired::reovim_value_message)(crate::value::typval_retired::reovim_value_translate(c"E474: Invalid argument".as_ptr().cast()));return;}
   let list=crate::value::reovim_tv_list_alloc(values(),1);crate::value::reovim_tv_list_append_string(values(),list,(*args).data.string,-1);
   *ret=eval_call_provider(key,c"eval".as_ptr().cast_mut().cast(),list,false);
  }

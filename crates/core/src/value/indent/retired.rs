@@ -7,7 +7,7 @@ use super::{BreakCache, IndentEditHost};
 use crate::{
     input::edit::text::CharacterSizeContext,
     regex::IndentHost,
-    value::{Value, expression::text::TextHost, indent_options as options, mbyte::Position},
+    value::{Value, indent_options as options, mbyte::Position},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -16,9 +16,7 @@ use core::{
 };
 
 pub(super) use crate::command::ex_docmd_retired::handle_did_throw;
-use crate::cursor::retired::{
-    entry_get_cursor_line_ptr as get_cursor_line_ptr, reovim_cursor_host,
-};
+use crate::cursor::retired::entry_get_cursor_line_ptr as get_cursor_line_ptr;
 use crate::extmark::native::extmark_splice_cols;
 use crate::ffi::libc_ext::strtol;
 use crate::input::edit::retired::entry_get_nolist_virtcol as get_nolist_virtcol;
@@ -53,9 +51,7 @@ pub(super) use crate::value::cindent::retired::{
 };
 use crate::value::expression::evaluator::vars::set_vim_var_nr;
 pub(super) use crate::value::expression::text::retired::entry_byte2cells as byte2cells;
-use crate::value::expression::text::retired::{
-    entry_getwhitecols_curline as getwhitecols_curline, reovim_text_host,
-};
+use crate::value::expression::text::retired::entry_getwhitecols_curline as getwhitecols_curline;
 use crate::value::operators::retired::shift_line;
 use crate::value::textformat::retired::entry_has_format_option as has_format_option;
 use crate::value::typval_retired::entry_tv_get_lnum as tv_get_lnum;
@@ -420,7 +416,6 @@ pub static reovim_indent_native_callbacks: [Callback; 33] = [
 // Host tables of the retired file.
 // SAFETY: the tables are immutable; their pointers name process-lifetime objects.
 unsafe impl Sync for IndentHost {}
-unsafe impl Sync for IndentEditHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_indent_host: IndentHost = IndentHost {
@@ -430,11 +425,7 @@ pub static reovim_indent_host: IndentHost = IndentHost {
 };
 
 #[unsafe(no_mangle)]
-pub static reovim_indent_edit_host: IndentEditHost = IndentEditHost {
-    text: (&raw const reovim_text_host).cast::<TextHost>(),
-    cursor: (&raw const reovim_cursor_host).cast(),
-    tabstops: &raw const reovim_indent_host,
-};
+pub static reovim_indent_edit_host: IndentEditHost = 0;
 
 // C entry points of the retired file.
 const TABSTOPS: *const IndentHost = &raw const reovim_indent_host;
@@ -467,6 +458,9 @@ entry!("tabstop_fromto",entry_tabstop_fromto,(start:i32,end:i32,ts:i32,vts:*cons
 entry!("tabstop_copy",entry_tabstop_copy,(old:*const i32)->*mut i32,crate::regex::reovim_tabstop_copy(old,TABSTOPS));
 entry!("tabstop_count",entry_tabstop_count,(ts:*mut i32)->i32,crate::regex::reovim_tabstop_count(ts,TABSTOPS));
 entry!("tabstop_first",entry_tabstop_first,(ts:*mut i32)->i32,crate::regex::reovim_tabstop_first(ts,TABSTOPS));
+pub(super) unsafe fn tabstop_eq(ts1: *const i32, ts2: *const i32) -> bool {
+    unsafe { crate::regex::reovim_tabstop_eq(ts1, ts2, TABSTOPS) }
+}
 entry!("get_sw_value",entry_get_sw_value,(b:Buffer)->i32,options::get_sw_value(b));
 entry!("get_sw_value_indent",entry_get_sw_value_indent,(b:Buffer,left:bool)->i32,
     options::get_sw_value_indent(b,left));

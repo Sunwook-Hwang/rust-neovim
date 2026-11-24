@@ -4,7 +4,7 @@ use crate::cursor::{mouse::control::Command, plines, viewport as vp};
 use crate::input::{buffer::OperatorArguments, edit::motion};
 
 pub(super) unsafe fn viewport(h: &NormalHost) -> &vp::Host {
-    unsafe { &*(*(*(*(*h.messages).screen).windows).mouse).viewport }
+    unsafe { &*(*(*(*(*h.messages()).screen).windows).mouse).viewport }
 }
 
 // Column just after the last displayed row, allowing for different margins on continuations.
@@ -25,7 +25,7 @@ pub(super) unsafe fn nv_screengo(
 ) -> bool {
     unsafe {
         let v = viewport(h);
-        let w = *h.current_win;
+        let w = *h.current_win();
         let pos = cursor(h);
         let want = field::<i32>(w, 148_usize);
         let virt = field::<i32>(w, (*v.cursor).win_virtcol);
@@ -110,7 +110,7 @@ pub(super) unsafe fn nv_screengo(
                 && col < *want
                 && *want <= first
                 && code > 255
-                && !crate::unicode::reovim_isprint(code, (*(*h.messages).text).chartab)
+                && !crate::unicode::reovim_isprint(code, (*(*h.messages()).text).chartab)
             {
                 crate::value::normal_mode::retired::callbacks::one_right();
             }
@@ -136,7 +136,7 @@ export!(reovim_nv_screengo,nv_screengo,(oa:*mut OperatorArguments,dir:i32,dist:i
 pub(super) unsafe fn nv_g_home_m_cmd(h: &NormalHost, cap: *mut Command) {
     unsafe {
         let v = viewport(h);
-        let w = *h.current_win;
+        let w = *h.current_win();
         let oa = (*cap).operator;
         (*oa).motion = 0;
         (*oa).inclusive = false;
@@ -198,7 +198,7 @@ export!(reovim_nv_g_home_m_cmd,nv_g_home_m_cmd,(cap:*mut Command)->());
 pub(super) unsafe fn nv_g_dollar_cmd(h: &NormalHost, cap: *mut Command) {
     unsafe {
         let v = viewport(h);
-        let w = *h.current_win;
+        let w = *h.current_win();
         let oa = (*cap).operator;
         (*oa).motion = 0;
         (*oa).inclusive = true;
@@ -258,7 +258,7 @@ export!(reovim_nv_g_dollar_cmd,nv_g_dollar_cmd,(cap:*mut Command)->());
 unsafe fn nv_scroll(h: &NormalHost, cap: *mut Command) {
     unsafe {
         let v = viewport(h);
-        let w = *h.current_win;
+        let w = *h.current_win();
         let oa = (*cap).operator;
         (*oa).motion = 1;
         crate::value::normal_mode::retired::setpcmark();

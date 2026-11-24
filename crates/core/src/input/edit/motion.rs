@@ -117,7 +117,7 @@ motion!(reovim_oneright,()->i32,_h,{
  }
  // Resolve the window and viewport once: the per-step stores below would otherwise force the host chains to be reloaded.
  let win=window();let v=super::viewport(e);
- let p=super::lifecycle::cursor_text();if *p==0{return 0;}let length=crate::grapheme::reovim_utfc_ptr2len(p,(*crate::input::edit::edit_hf::mbyte()).compose);
+ let p=super::lifecycle::cursor_text();if *p==0{return 0;}let length=crate::grapheme::reovim_utfc_ptr2len(p,crate::value::mbyte::retired::utf_composinglike);
  if *p.add(length as usize)==0&&virtual_flags(win.cast())&ONEMORE==0{return 0;}
  (*cursor(e)).col+=length;*win.add(crate::input::edit::movement::SET_WANT_OFFSET).cast::<bool>()=true;crate::cursor::viewport::reovim_adjust_skipcol(v);1
 });

@@ -3,15 +3,14 @@ use super::*;
 #[repr(C)]
 pub struct ControlHost {
     pub windows: *const WindowHost,
-    pub commandline: *const crate::completion::boundary::BoundaryHost,
 }
 macro_rules! control {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block) => {
  /// # Safety
  /// Window/frame pointers, shared globals and callback order obey the pinned Native contract.
  #[unsafe(no_mangle)]
- pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const ControlHost)->$ret {
-  unsafe {let control=&*host;#[allow(unused_variables)] let $h=&*control.windows;$body}
+ pub unsafe extern "C" fn $name($($arg:$ty,)*_host:*const ControlHost)->$ret {
+  unsafe {#[allow(unused_variables)] let $h=&eval_retired::REOVIM_WINDOW_HOST.0;$body}
  }
  };
 }
@@ -68,12 +67,12 @@ control!(reovim_only_one_window,()->bool,h,{
 /// # Safety
 /// Host references live command-line state and windows.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_prevwin_curwin(host: *const ControlHost) -> *mut c_void {
+pub unsafe extern "C" fn reovim_prevwin_curwin(_host: *const ControlHost) -> *mut c_void {
     unsafe {
-        let c = &*host;
-        let h = &*c.windows;
-        if crate::completion::boundary::reovim_is_in_cmdwin(c.commandline)
-            && !(*h.prev_win).is_null()
+        let h = &eval_retired::REOVIM_WINDOW_HOST.0;
+        if crate::completion::boundary::reovim_is_in_cmdwin(
+            &raw const crate::completion::ex_getln_retired::reovim_command_boundary_host,
+        ) && !(*h.prev_win).is_null()
         {
             *h.prev_win
         } else {
@@ -151,8 +150,6 @@ pub unsafe extern "C" fn reovim_window_control_layout(out: *mut usize, capacity:
     const DATA: &[usize] = &[
         core::mem::size_of::<ControlHost>(),
         core::mem::align_of::<ControlHost>(),
-        core::mem::offset_of!(ControlHost, windows),
-        core::mem::offset_of!(ControlHost, commandline),
     ];
     if !out.is_null() && capacity >= DATA.len() {
         unsafe {

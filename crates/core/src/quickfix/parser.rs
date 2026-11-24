@@ -248,7 +248,7 @@ unsafe fn compile_pattern(base: *const u8, len: i32, info: *mut Format, mut out:
 }
 unsafe fn free_formats(slot: *mut *mut Format) {
     unsafe {
-        let v = &retired::reovim_value_host;
+        let _v = &retired::reovim_value_host;
         while !(*slot).is_null() {
             let f = *slot;
             *slot = (*f).next;
@@ -256,7 +256,7 @@ unsafe fn free_formats(slot: *mut *mut Format) {
                 (*f).program,
                 &raw const retired::reovim_regex_boundary_host,
             );
-            (v.free)(f.cast());
+            crate::allocation::xfree(f.cast());
         }
         retired::fmt_start = ptr::null_mut();
     }
@@ -302,12 +302,12 @@ unsafe fn part_length(mut input: *const u8) -> i32 {
 }
 unsafe fn parse(mut input: *mut u8) -> *mut Format {
     unsafe {
-        let v = &retired::reovim_value_host;
-        let buffer = (v.malloc)(buffer_size(input)).cast::<u8>();
+        let _v = &retired::reovim_value_host;
+        let buffer = crate::allocation::xmalloc(buffer_size(input)).cast::<u8>();
         let mut first: *mut Format = ptr::null_mut();
         let mut last: *mut Format = ptr::null_mut();
         while *input != 0 {
-            let f = (v.calloc)(1, size_of::<Format>()).cast::<Format>();
+            let f = crate::allocation::xcalloc(1, size_of::<Format>()).cast::<Format>();
             if first.is_null() {
                 first = f;
             } else {
@@ -337,27 +337,27 @@ unsafe fn parse(mut input: *mut u8) -> *mut Format {
         if last.is_null() {
             parser_error(378, 0);
         }
-        (v.free)(buffer.cast());
+        crate::allocation::xfree(buffer.cast());
         first
     }
 }
 unsafe fn allocate_fields(f: *mut Fields) {
     unsafe {
-        let v = &retired::reovim_value_host;
-        (*f).filename = (v.malloc)(COMMAND_SIZE + 1).cast();
-        (*f).module = (v.malloc)(COMMAND_SIZE + 1).cast();
+        let _v = &retired::reovim_value_host;
+        (*f).filename = crate::allocation::xmalloc(COMMAND_SIZE + 1).cast();
+        (*f).module = crate::allocation::xmalloc(COMMAND_SIZE + 1).cast();
         (*f).message_capacity = COMMAND_SIZE + 1;
-        (*f).message = (v.malloc)((*f).message_capacity).cast();
-        (*f).pattern = (v.malloc)(COMMAND_SIZE + 1).cast();
+        (*f).message = crate::allocation::xmalloc((*f).message_capacity).cast();
+        (*f).pattern = crate::allocation::xmalloc(COMMAND_SIZE + 1).cast();
     }
 }
 unsafe fn free_fields(f: *mut Fields) {
     unsafe {
-        let v = &retired::reovim_value_host;
-        (v.free)((*f).filename.cast());
-        (v.free)((*f).module.cast());
-        (v.free)((*f).message.cast());
-        (v.free)((*f).pattern.cast());
+        let _v = &retired::reovim_value_host;
+        crate::allocation::xfree((*f).filename.cast());
+        crate::allocation::xfree((*f).module.cast());
+        crate::allocation::xfree((*f).message.cast());
+        crate::allocation::xfree((*f).pattern.cast());
     }
 }
 macro_rules! export {($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{

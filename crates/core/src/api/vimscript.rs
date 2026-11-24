@@ -89,7 +89,7 @@ unsafe fn end(s: &helpers::TryState, e: *mut Error) {
     unsafe { helpers::reovim_api_try_leave((&raw const helpers::reovim_api_helpers_host), s, e) }
 }
 unsafe fn clear(v: *mut Value) {
-    unsafe { ((*crate::api::helpers::helpers_hf::values()).clear)(v) }
+    unsafe { crate::value::typval_retired::entry_tv_clear(v) }
 }
 unsafe fn reset(depth: *mut i32) {
     unsafe {

@@ -4697,10 +4697,6 @@ mod tests {
         true
     }
 
-    unsafe extern "C" fn test_boundclass(_c: i32) -> i32 {
-        4
-    }
-
     unsafe extern "C-unwind" fn test_release_scrollback(_all: bool) {}
     unsafe extern "C-unwind" fn test_release_memfiles() -> bool {
         false
@@ -4714,12 +4710,6 @@ mod tests {
         _name: crate::decoration::ApiString,
         _value: crate::decoration::ApiObject,
     ) {
-    }
-    unsafe extern "C" fn test_compose(_a: *const u8, _b: *const u8, _out: *mut i32) -> bool {
-        false
-    }
-    unsafe extern "C" fn test_iscomposing(_c: i32) -> bool {
-        false
     }
 
     unsafe fn test_alloc_host() -> AllocationHost {
@@ -4759,14 +4749,7 @@ mod tests {
     }
 
     unsafe fn test_mbyte_host() -> crate::value::mbyte::MbyteHost {
-        let mut uninit = core::mem::MaybeUninit::<crate::value::mbyte::MbyteHost>::zeroed();
-        let p = uninit.as_mut_ptr();
-        unsafe {
-            (*p).compose = test_compose;
-            (*p).boundclass = test_boundclass;
-            (*p).iscomposing = test_iscomposing;
-            uninit.assume_init()
-        }
+        crate::value::mbyte::MbyteHost(0)
     }
 
     #[test]

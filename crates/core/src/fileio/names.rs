@@ -55,7 +55,7 @@ pub(super) unsafe extern "C-unwind" fn shorten(buf: *mut c_void, dir: *mut u8, f
         {
             return;
         }
-        let full = *field::<*mut u8>(buf, w.buffer_full_name);
+        let full = *field::<*mut u8>(buf, crate::value::window::BUFFER_FULL_NAME);
         if *short != full {
             reovim_xfree((*short).cast(), alloc);
             *short = ptr::null_mut();

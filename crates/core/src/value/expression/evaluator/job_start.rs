@@ -17,7 +17,7 @@ const IO: *mut u8 = (&raw mut IObuff).cast();
 const HOST_IO_SIZE: usize = IO_SIZE;
 use crate::ffi::libc_ext::snprintf;
 unsafe fn values() -> *const ValueHost {
-    unsafe { (*vars::retired::reovim_evaluator_host.expression).value }
+    &raw const crate::value::typval_retired::reovim_value_host
 }
 unsafe fn option(dict: *const Dict, key: *const u8) -> i64 {
     unsafe { crate::value::reovim_tv_dict_get_number_def(values(), dict, key, 0) }

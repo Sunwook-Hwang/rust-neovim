@@ -261,10 +261,8 @@ pub static reovim_buffer_native_callbacks: [NativeCallback; 35] = [
     NativeCallback(native_clear_undo as *const ()),
 ];
 
-// SAFETY: the table is immutable; its pointers name process-lifetime objects.
-unsafe impl Sync for BufferHost {}
 #[unsafe(no_mangle)]
-pub static reovim_buffer_host: BufferHost = BufferHost { buf_vars: 11160 };
+pub static reovim_buffer_host: BufferHost = 0;
 
 // C entry points of the retired file.
 const HOST: *const BufferHost = &raw const reovim_buffer_host;

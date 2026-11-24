@@ -6,7 +6,7 @@ pub(super) unsafe fn nv_colon(h: &NormalHost, cap: *mut Command) {
     unsafe {
         let key = (*cap).character == 4294940419_usize as i32;
         let lua = (*cap).character == 4294940675_usize as i32;
-        if *h.visual_active && !key && !lua {
+        if *h.visual_active() && !key && !lua {
             nv_operator(h, cap.cast());
             return;
         }
@@ -21,7 +21,7 @@ pub(super) unsafe fn nv_colon(h: &NormalHost, cap: *mut Command) {
                 crate::value::normal_mode::retired::stuffnumReadbuff((*cap).count - 1);
             }
         }
-        let m = &*h.messages;
+        let m = &*h.messages();
         if crate::value::normal_mode::retired::callbacks::key_typed() {
             crate::message::reovim_msg_ext_set_trigger(c"typed_cmd".as_ptr().cast(), m);
             crate::completion::reovim_compute_cmdrow(m.options);
@@ -88,7 +88,7 @@ pub(super) unsafe fn nv_z_get_count(h: &NormalHost, cap: *mut Command, key: *mut
             *crate::input::buffer::buffer_hf::no_mapping() -= 1;
             *crate::input::buffer::buffer_hf::allow_keys() -= 1;
             showcmd::add_to_showcmd(h, c);
-            if c == *h.keys.add(K_DEL) || c == *h.keys.add(K_KDEL) {
+            if c == *h.keys().add(K_DEL) || c == *h.keys().add(K_KDEL) {
                 count /= 10;
             } else if (48..=57).contains(&c) {
                 if crate::text::reovim_number_append(&mut count, c - 48) == 0 {
@@ -96,12 +96,12 @@ pub(super) unsafe fn nv_z_get_count(h: &NormalHost, cap: *mut Command, key: *mut
                     break;
                 }
             } else if c == 13 {
-                let win = &*(*(*h.messages).screen).windows;
-                crate::value::window::reovim_win_setheight_win(count, *h.current_win, win);
+                let win = &*(*(*h.messages()).screen).windows;
+                crate::value::window::reovim_win_setheight_win(count, *h.current_win(), win);
                 break;
             } else if matches!(c, 104 | 108)
-                || c == *h.keys.add(K_LEFT)
-                || c == *h.keys.add(K_RIGHT)
+                || c == *h.keys().add(K_LEFT)
+                || c == *h.keys().add(K_RIGHT)
             {
                 if count != 0 {
                     (*cap).count_one = count.wrapping_mul((*cap).count_one);
@@ -125,7 +125,7 @@ pub(super) unsafe fn nv_gotofile(h: &NormalHost, cap: *mut Command) {
         if state::check_text_or_curbuf_locked(h, oa.cast()) {
             return;
         }
-        let m = &*h.messages;
+        let m = &*h.messages();
         let screen = &*m.screen;
         let windows = &*screen.windows;
         if !crate::value::window::reovim_check_can_set_curbuf_disabled(windows) {
@@ -138,10 +138,10 @@ pub(super) unsafe fn nv_gotofile(h: &NormalHost, cap: *mut Command) {
             return;
         }
         if (*m.options).buffer_is_changed()
-            && load::<i32>(*h.current_buf, 136_usize) <= 1
-            && !crate::value::normal_mode::retired::buf_hide(*h.current_buf)
+            && load::<i32>(*h.current_buf(), 136_usize) <= 1
+            && !crate::value::normal_mode::retired::buf_hide(*h.current_buf())
         {
-            crate::value::window::eval_retired::reovim_buffer_autowrite(*h.current_buf);
+            crate::value::window::eval_retired::reovim_buffer_autowrite(*h.current_buf());
         }
         crate::value::normal_mode::retired::setpcmark();
         let result = crate::command::file_edit::reovim_do_ecmd(
@@ -150,8 +150,10 @@ pub(super) unsafe fn nv_gotofile(h: &NormalHost, cap: *mut Command) {
             ptr::null_mut(),
             ptr::null_mut(),
             -1,
-            i32::from(crate::value::normal_mode::retired::buf_hide(*h.current_buf)),
-            *h.current_win,
+            i32::from(crate::value::normal_mode::retired::buf_hide(
+                *h.current_buf(),
+            )),
+            *h.current_win(),
             (*screen.popup).file_edit,
         );
         if result == 1 && (*cap).next == i32::from(b'F') && line >= 0 {

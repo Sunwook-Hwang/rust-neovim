@@ -115,7 +115,7 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                             duplicate(h, text, garray::string_len(text))
                         };
                     }
-                    ((*h.values()).clear)(&mut ret);
+                    crate::value::typval_retired::entry_tv_clear(&mut ret);
                 } else {
                     *slot = crate::regex::reovim_regex_sub_evaluate(source.add(2));
                 }

@@ -15,7 +15,7 @@ macro_rules! message {
  };
 }
 unsafe fn values() -> &'static ValueHost {
-    unsafe { &*(*(*crate::host_tables::evaluator()).expression).value }
+    &crate::value::typval_retired::reovim_value_host
 }
 message!(ex_echo,reovim_message_echo,(command:*mut ExCommand)->(),{
  unsafe{
@@ -28,9 +28,9 @@ message!(ex_echo,reovim_message_echo,(command:*mut ExCommand)->(),{
    if (*command).skip==0{
     if start{start=false;hosts::msg_ext_set_append((*command).index==COMMANDS[1]);hosts::msg_ext_set_kind(c"echo".as_ptr().cast());if (*command).index==COMMANDS[0]{if !hosts::msg_didout(){hosts::msg_sb_eol();}hosts::msg_start();}}
     else if (*command).index==COMMANDS[0]{hosts::msg_puts_hl(c" ".as_ptr().cast(),hosts::echo_hl_id,false);}
-    let text=parser::reovim_encode_tv2echo(ev,ret.as_mut_ptr(),ptr::null_mut());crate::api::incoming::reovim_api_indirect_reovim_message_multiline(text.cast(),hosts::echo_hl_id,true,false,&mut clear);(v.free)(text.cast());
+    let text=parser::reovim_encode_tv2echo(ev,ret.as_mut_ptr(),ptr::null_mut());crate::api::incoming::reovim_api_indirect_reovim_message_multiline(text.cast(),hosts::echo_hl_id,true,false,&mut clear);crate::allocation::xfree(text.cast());
    }
-   (v.clear)(ret.as_mut_ptr());arg=crate::text::reovim_text_skipwhite(arg);
+   crate::value::typval_retired::entry_tv_clear(ret.as_mut_ptr());arg=crate::text::reovim_text_skipwhite(arg);
   }
   (*command).next=e.next_command(arg);reovim_clear_evalarg(ev,&mut context,command.cast());hosts::msg_ext_set_append(false);
   if (*command).skip!=0{*e.emsg_skip-=1;}else{if hosts::reovim_message_has_messages() && matches!(*(*command).arg,0|b'|'|b'\n'){hosts::reovim_message_empty();}else if clear{hosts::msg_clr_eos();}
@@ -49,9 +49,9 @@ message!(ex_execute,reovim_message_execute,(command:*mut ExCommand)->(),{
     else if (*ret.as_ptr()).kind==STRING{parser::reovim_encode_tv2echo(ev,ret.as_mut_ptr(),ptr::null_mut())}
     else{parser::reovim_encode_tv2string(ev,ret.as_mut_ptr(),ptr::null_mut())};
     let len=garray::string_len(text);crate::garray::reovim_ga_grow(v.array,&mut array,len as i32+2);
-    if array.len!=0{*array.data.add(array.len as usize)=b' ';array.len+=1;}ptr::copy_nonoverlapping(text,array.data.add(array.len as usize),len+1);if (*command).index!=COMMANDS[2]{(v.free)(text.cast_mut().cast());}array.len+=len as i32;
+    if array.len!=0{*array.data.add(array.len as usize)=b' ';array.len+=1;}ptr::copy_nonoverlapping(text,array.data.add(array.len as usize),len+1);if (*command).index!=COMMANDS[2]{crate::allocation::xfree(text.cast_mut().cast());}array.len+=len as i32;
    }
-   (v.clear)(ret.as_mut_ptr());arg=crate::text::reovim_text_skipwhite(arg);
+   crate::value::typval_retired::entry_tv_clear(ret.as_mut_ptr());arg=crate::text::reovim_text_skipwhite(arg);
   }
   if result!=0 && !array.data.is_null(){
    if (*command).index==COMMANDS[3]{hosts::msg_ext_set_kind(c"echomsg".as_ptr().cast());hosts::msg(array.data,hosts::echo_hl_id);}
@@ -66,9 +66,9 @@ message!(get_echo_hl_id,reovim_message_highlight_id,()->i32,{unsafe{hosts::echo_
 message!(last_set_msg,reovim_message_last_set,(context:parser::ScriptContext)->(),{
  unsafe{
   if context.id==0{return;}let mut free=false;let text=hosts::get_scriptname(context,&mut free);*hosts::msg_ext_skip_verbose_ptr()=true;hosts::verbose_enter();
-  hosts::msg_puts((values().translate_text)(c"\n\tLast set from ".as_ptr().cast()));hosts::msg_puts(text);
-  if context.line>0{hosts::msg_puts((values().translate_text)(c" line ".as_ptr().cast()));hosts::msg_outnum(context.line);}
-  else if hosts::script_is_lua(context.id){hosts::msg_puts((values().translate_text)(c" (run Nvim with -V1 for more details)".as_ptr().cast()));}
-  if free{(values().free)(text.cast());}hosts::verbose_leave();
+  hosts::msg_puts(crate::value::typval_retired::reovim_value_translate(c"\n\tLast set from ".as_ptr().cast()));hosts::msg_puts(text);
+  if context.line>0{hosts::msg_puts(crate::value::typval_retired::reovim_value_translate(c" line ".as_ptr().cast()));hosts::msg_outnum(context.line);}
+  else if hosts::script_is_lua(context.id){hosts::msg_puts(crate::value::typval_retired::reovim_value_translate(c" (run Nvim with -V1 for more details)".as_ptr().cast()));}
+  if free{crate::allocation::xfree(text.cast());}hosts::verbose_leave();
  }
 });

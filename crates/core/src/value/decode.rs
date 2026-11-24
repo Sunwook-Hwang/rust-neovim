@@ -105,7 +105,7 @@ pub unsafe extern "C" fn reovim_decode_string(
             let data = if text.is_null() || allocated {
                 text.cast_mut()
             } else {
-                let p = (v.malloc)(length + 1).cast::<u8>();
+                let p = crate::allocation::xmalloc(length + 1).cast::<u8>();
                 ptr::copy_nonoverlapping(text, p, length);
                 *p.add(length) = 0;
                 p

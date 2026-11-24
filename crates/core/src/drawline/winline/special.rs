@@ -74,7 +74,7 @@ pub(super) unsafe fn kernel_special(
                     0,
                     false,
                     cursor.breaks,
-                    *(*cursor.mbyte).arabic != 0 && *(*cursor.mbyte).bidi == 0,
+                    crate::value::mbyte::MbyteHost::arabic_shaping(),
                 );
             }
             let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);

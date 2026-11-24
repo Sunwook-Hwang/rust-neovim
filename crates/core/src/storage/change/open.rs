@@ -374,9 +374,8 @@ unsafe fn comment(
                         p = p.add(1);
                     } else if (*p).is_ascii_digit() || *p == b'-' {
                         offset = crate::value::expression::text::reovim_getdigits_int(
-                            (*(&raw const super::retired::reovim_indent_edit_host)
-                                .cast::<crate::value::indent::IndentEditHost>())
-                            .text,
+                            (&raw const crate::value::expression::text::retired::reovim_text_host)
+                                .cast(),
                             &mut p,
                             true,
                             0,

@@ -10,13 +10,14 @@ const MARK_NUMBER: usize = 12;
 
 unsafe fn characters(buffer: *mut u8, line: i32) -> i32 {
     unsafe {
-        let e = &*(*crate::host_tables::evaluator()).expression;
+        let _e = &*(*crate::host_tables::evaluator()).expression;
         crate::text_unicode::reovim_text_clusters(
             crate::storage::memline::native::ml_get_buf(buffer.cast(), line),
             0,
             false,
             hosts::utf8proc_grapheme_break_stateful,
-            *e.arabic != 0 && *e.termbidi == 0,
+            *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0
+                && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0,
         )
     }
 }
@@ -32,7 +33,7 @@ pub unsafe extern "C" fn reovim_var2fpos(
 ) -> *mut Position {
     unsafe {
         let ev = crate::host_tables::evaluator();
-        let v = &*(*(*ev).expression).value;
+        let v = &crate::value::typval_retired::reovim_value_host;
         let pos = (&raw mut hosts::reovim_position_result).cast::<Position>();
         let buffer = *window.add(OFFSETS[0]).cast::<*mut u8>();
         if (*tv).kind == LIST {

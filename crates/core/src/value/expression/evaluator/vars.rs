@@ -79,6 +79,7 @@ pub(crate) mod retired;
 macro_rules! variable{($name:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Native variable indices, pointers and host layouts are valid for the pinned evaluator.
+ #[allow(unused_variables)]
  pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const VarRuntimeHost)->$ret{unsafe{let $h=&*host;$body}}
 };}
 macro_rules! variable_abi{($name:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
@@ -167,7 +168,7 @@ unsafe fn set_var_const(
             if watched {
                 reovim_tv_copy(v, ptr::addr_of!((*item).value), &mut old);
             }
-            (v.clear)(ptr::addr_of_mut!((*item).value));
+            crate::value::typval_retired::entry_tv_clear(ptr::addr_of_mut!((*item).value));
         } else {
             if table == ptr::addr_of_mut!((*e.vim_dict).table)
                 || table == userfunc::reovim_user_get_funccal_args_ht(h.user)
@@ -178,11 +179,11 @@ unsafe fn set_var_const(
             if !valid_varname(e, key) {
                 return;
             }
-            item = (v.malloc)(offset_of!(DictItem, key) + key_length + 1).cast();
+            item = crate::allocation::xmalloc(offset_of!(DictItem, key) + key_length + 1).cast();
             let destination = ptr::addr_of_mut!((*item).key).cast::<u8>();
             ptr::copy_nonoverlapping(key, destination, key_length + 1);
             if crate::hashtab::reovim_hash_add(table, destination, h.hash) == 0 {
-                (v.free)(item.cast());
+                crate::allocation::xfree(item.cast());
                 return;
             }
             (*item).flags = 16 | if is_const { 8 } else { 0 };
@@ -202,7 +203,7 @@ unsafe fn set_var_const(
                 ptr::addr_of_mut!((*item).value),
                 &mut old,
             );
-            (v.clear)(&mut old);
+            crate::value::typval_retired::entry_tv_clear(&mut old);
         }
         if is_const {
             crate::value::typval_retired::entry_tv_item_lock(
@@ -257,8 +258,8 @@ variable!(reovim_vars_get_partial,(h,index:i32)->*mut Partial,{
 });
 variable!(reovim_vars_set_value,(h,index:i32,input:*mut Value)->(),{
     let output = slot(h, index);
-    let v = &*(*(*h.evaluator).expression).value;
-    (v.clear)(output);
+    let v = &crate::value::typval_retired::reovim_value_host;
+    crate::value::typval_retired::entry_tv_clear(output);
     reovim_tv_copy(v, input, output);
 });
 variable!(reovim_vars_set_type,(h,index:i32,kind:i32)->(),{
@@ -266,18 +267,18 @@ variable!(reovim_vars_set_type,(h,index:i32,kind:i32)->(),{
 });
 variable!(reovim_vars_set_number,(h,index:i32,value:i64)->(),{
     let output = slot(h, index);
-    ((&*(*(*h.evaluator).expression).value).clear)(output);
+    crate::value::typval_retired::entry_tv_clear(output);
     (*output).data.number = value;
 });
 variable!(reovim_vars_set_bool,(h,index:i32,value:i32)->(),{
     let output = slot(h, index);
-    ((&*(*(*h.evaluator).expression).value).clear)(output);
+    crate::value::typval_retired::entry_tv_clear(output);
     (*output).kind = BOOL;
     (*output).data.small = value;
 });
 variable!(reovim_vars_set_special,(h,index:i32,value:i32)->(),{
     let output = slot(h, index);
-    ((&*(*(*h.evaluator).expression).value).clear)(output);
+    crate::value::typval_retired::entry_tv_clear(output);
     (*output).kind = SPECIAL;
     (*output).data.small = value;
 });
@@ -340,7 +341,7 @@ variable!(reovim_vars_clear,(h,table:*mut HashTable)->(),{
 });
 variable!(reovim_vars_unref_dict,(h,dict:*mut Dict)->(),{
     (*dict).refs = (*dict).refs.wrapping_sub(i32::MAX / 2 - 1);
-    reovim_tv_dict_unref((*(*h.evaluator).expression).value, dict);
+    reovim_tv_dict_unref((&raw const crate::value::typval_retired::reovim_value_host), dict);
 });
 variable!(reovim_vars_delete,(h,table:*mut HashTable,item:*mut HashItem)->(),{
     let value = (*item)
@@ -349,9 +350,9 @@ variable!(reovim_vars_delete,(h,table:*mut HashTable,item:*mut HashItem)->(),{
         .cast_mut()
         .cast::<DictItem>();
     crate::hashtab::reovim_hash_remove_full(table, item, h.hash);
-    let v = &*(*(*h.evaluator).expression).value;
-    (v.clear)(ptr::addr_of_mut!((*value).value));
-    (v.free)(value.cast());
+    let _v = &crate::value::typval_retired::reovim_value_host;
+    crate::value::typval_retired::entry_tv_clear(ptr::addr_of_mut!((*value).value));
+    crate::allocation::xfree(value.cast());
 });
 variable!(reovim_vars_check,(h,name:*const u8,length:usize)->(),{
     if (*h.locals_used).is_null() {
@@ -368,7 +369,7 @@ variable!(reovim_vars_check,(h,name:*const u8,length:usize)->(),{
     }
 });
 variable!(reovim_vars_spellword,(h,list:*mut List,word:*mut *const u8)->i32,{
-    let v = &*(*(*h.evaluator).expression).value;
+    let v = &crate::value::typval_retired::reovim_value_host;
     if list.is_null() || (*list).len != 2 {
         (crate::value::typval_retired::reovim_value_message)(
             c"E5700: Expression from 'spellsuggest' must yield lists with exactly two values"
@@ -387,14 +388,14 @@ variable!(reovim_vars_spellword,(h,list:*mut List,word:*mut *const u8)->i32,{
 unsafe fn number(h: &VarRuntimeHost, index: i32, value: i64) {
     unsafe {
         let output = slot(h, index);
-        let v = &*(*(*h.evaluator).expression).value;
-        (v.clear)(output);
+        let _v = &crate::value::typval_retired::reovim_value_host;
+        crate::value::typval_retired::entry_tv_clear(output);
         (*output).data.number = value;
     }
 }
 variable!(reovim_vars_init,(h)->(),{
     let e = &*h.evaluator;
-    let v = &*(*e.expression).value;
+    let v = &crate::value::typval_retired::reovim_value_host;
     reovim_init_var_dict(h.evaluator, e.global_dict, h.global_scope, 2);
     reovim_init_var_dict(h.evaluator, e.vim_dict, h.vim_scope, 1);
     (*e.vim_dict).lock = 2;
@@ -466,7 +467,7 @@ variable!(reovim_vars_init,(h)->(),{
         }
         let seed = &*h.seeds.add(index);
         let output = slot(h, seed.index);
-        (v.clear)(output);
+        crate::value::typval_retired::entry_tv_clear(output);
         if seed.kind == NUMBER {
             (*output).data.number = seed.value;
         } else {
@@ -484,8 +485,8 @@ variable!(reovim_vars_init,(h)->(),{
         *indices.add(11),
         i64::from((*h.screen_column).wrapping_sub(1)),
     );
-    let partial = (v.calloc)(1, core::mem::size_of::<Partial>()).cast::<Partial>();
-    let name = (v.malloc)(1).cast::<u8>();
+    let partial = crate::allocation::xcalloc(1, core::mem::size_of::<Partial>()).cast::<Partial>();
+    let name = crate::allocation::xmalloc(1).cast::<u8>();
     *name = 0;
     (*partial).name = name;
     (*partial).refs = 1;
@@ -505,11 +506,11 @@ variable!(reovim_vars_init,(h)->(),{
 });
 variable!(reovim_vars_clear_all,(h)->(),{
     let e = &*h.evaluator;
-    let v = &*(*e.expression).value;
+    let v = &crate::value::typval_retired::reovim_value_host;
     for index in 0..107_usize {
         let value = slot(h, index as i32);
         if (*value).kind == STRING {
-            (v.free)((*value).data.string.cast());
+            crate::allocation::xfree((*value).data.string.cast());
             (*value).data.string = ptr::null_mut();
         } else if (*value).kind == LIST {
             reovim_tv_list_unref(v, (*value).data.list);
@@ -537,9 +538,9 @@ unsafe fn append_bytes(output: *mut u8, length: &mut usize, bytes: &[u8]) {
 variable!(reovim_vars_cmdarg,(h,command:*mut userfunc::ExCommand,oldarg:*mut u8)->*mut u8,{
     let value = slot(h, 22_i32);
     let old = (*value).data.string;
-    let v = &*(*(*h.evaluator).expression).value;
+    let _v = &crate::value::typval_retired::reovim_value_host;
     if command.is_null() {
-        (v.free)(old.cast());
+        crate::allocation::xfree(old.cast());
         (*value).data.string = oldarg;
         return ptr::null_mut();
     }
@@ -573,7 +574,7 @@ variable!(reovim_vars_cmdarg,(h,command:*mut userfunc::ExCommand,oldarg:*mut u8)
             }
             + if bad != 0 { 11 } else { 0 }
             + if mkdir { 4 } else { 0 };
-    let output = (v.malloc)(capacity).cast::<u8>();
+    let output = crate::allocation::xmalloc(capacity).cast::<u8>();
     let mut length = 0;
     match binary {
         1 => append_bytes(output, &mut length, b" ++bin"),
@@ -661,7 +662,7 @@ unsafe fn let_one(
             }
             _ => {}
         }
-        let _v = &*(*(*h.evaluator).expression).value;
+        let _v = &crate::value::typval_retired::reovim_value_host;
         if *arg != b'{'
             && !crate::value::expression::reovim_eval_isnamec1(
                 (*h.evaluator).expression,
@@ -696,7 +697,7 @@ variable!(reovim_vars_let_vars,(h,start:*mut u8,input:*mut Value,copy:i32,semico
     if *start != b'[' {
         return i32::from(!let_one(h, start, input, copy != 0, constant != 0, op, op).is_null());
     }
-    let v = &*(*(*h.evaluator).expression).value;
+    let v = &crate::value::typval_retired::reovim_value_host;
     if (*input).kind != LIST {
         (crate::value::typval_retired::reovim_value_message)(c"E714: List required".as_ptr().cast());
         return 0;
@@ -753,7 +754,7 @@ variable!(reovim_vars_let_vars,(h,start:*mut u8,input:*mut Value,copy:i32,semico
                 c"]".as_ptr().cast(),
                 op,
             );
-            (v.clear)(&mut tail);
+            crate::value::typval_retired::entry_tv_clear(&mut tail);
             if arg.is_null() {
                 return 0;
             }
@@ -803,7 +804,7 @@ unsafe fn unletlock(
 ) {
     unsafe {
         let e = &*h.evaluator;
-        let _v = &*(*e.expression).value;
+        let _v = &crate::value::typval_retired::reovim_value_host;
         let mut arg = start;
         let mut error = false;
         let mut local = core::mem::MaybeUninit::<LValue>::uninit();
@@ -882,7 +883,7 @@ variable!(reovim_vars_unletlock,(h,command:*mut userfunc::ExCommand,start:*mut u
 
 variable!(reovim_vars_ex_let,(h,command:*mut userfunc::ExCommand)->(),{
     let e = &*h.evaluator;
-    let v = &*(*e.expression).value;
+    let _v = &crate::value::typval_retired::reovim_value_host;
     let constant = (*command).index == crate::value::expression::evaluator::vars::retired::CMD_CONST;
     let mut arg = (*command).arg;
     let mut count = 0;
@@ -930,7 +931,7 @@ variable!(reovim_vars_ex_let,(h,command:*mut userfunc::ExCommand)->(),{
                     h,
                 );
             }
-            (v.clear)(&mut value);
+            crate::value::typval_retired::entry_tv_clear(&mut value);
         }
         return;
     }
@@ -980,7 +981,7 @@ variable!(reovim_vars_ex_let,(h,command:*mut userfunc::ExCommand)->(),{
         );
     }
     if result != 0 {
-        (v.clear)(&mut value);
+        crate::value::typval_retired::entry_tv_clear(&mut value);
     }
 });
 
@@ -1051,14 +1052,14 @@ unsafe fn list_item(h: &VarRuntimeHost, item: *mut DictItem, prefix: *const u8, 
             },
             first,
         );
-        ((&*(*(*h.evaluator).expression).value).free)(text.cast());
+        crate::allocation::xfree(text.cast());
     }
 }
 variable!(reovim_vars_list_item,(h,item:*mut DictItem,prefix:*const u8,first:*mut i32)->(),{
     list_item(h, item, prefix, first)
 });
 variable!(reovim_vars_list_table,(h,table:*mut HashTable,prefix:*const u8,empty:i32,first:*mut i32)->(),{
-    let v = &*(*(*h.evaluator).expression).value;
+    let v = &crate::value::typval_retired::reovim_value_host;
     let mut remaining = (*table).used as i32;
     let mut slot = (*table).array;
     while remaining > 0 && !*v.got_int {
@@ -1129,7 +1130,7 @@ unsafe fn heredoc(
 ) -> *mut List {
     unsafe {
         let e = &*h.evaluator;
-        let v = &*(*e.expression).value;
+        let v = &crate::value::typval_retired::reovim_value_host;
         let mut marker_indent = 0usize;
         let mut text_indent_len = 0isize;
         let mut text_indent = ptr::null_mut::<u8>();
@@ -1216,7 +1217,7 @@ unsafe fn heredoc(
                     line_arg = next.add(1);
                 }
             } else {
-                (v.free)(line.cast());
+                crate::allocation::xfree(line.cast());
                 line = ((*command).getline.unwrap())(0, (*command).cookie, 0, false);
                 if line.is_null() {
                     if !script {
@@ -1251,7 +1252,7 @@ unsafe fn heredoc(
                     p = p.add(1);
                 }
                 text_indent_len = p.offset_from(line);
-                text_indent = (v.malloc)(text_indent_len as usize + 1).cast();
+                text_indent = crate::allocation::xmalloc(text_indent_len as usize + 1).cast();
                 ptr::copy_nonoverlapping(line, text_indent, text_indent_len as usize);
                 *text_indent.add(text_indent_len as usize) = 0;
             }
@@ -1276,9 +1277,9 @@ unsafe fn heredoc(
         if inline {
             (*command).next = line_arg;
         } else {
-            (v.free)(line.cast());
+            crate::allocation::xfree(line.cast());
         }
-        (v.free)(text_indent.cast());
+        crate::allocation::xfree(text_indent.cast());
         if failed {
             reovim_tv_list_free(v, list);
             ptr::null_mut()
@@ -1299,7 +1300,7 @@ unsafe fn list_arguments(
 ) -> *const u8 {
     unsafe {
         let e = &*h.evaluator;
-        let v = &*(*e.expression).value;
+        let v = &crate::value::typval_retired::reovim_value_host;
         let mut error = false;
         while !e.ends_command(i32::from(*arg)) && !*v.got_int {
             if error || (*command).skip != 0 {
@@ -1391,13 +1392,13 @@ unsafe fn list_arguments(
                                     },
                                     first,
                                 );
-                                (v.free)(text.cast());
+                                crate::allocation::xfree(text.cast());
                             }
-                            (v.clear)(vp);
+                            crate::value::typval_retired::entry_tv_clear(vp);
                         }
                     }
                 }
-                (v.free)(owned.cast());
+                crate::allocation::xfree(owned.cast());
             }
             arg = whitespace(arg.cast_mut());
         }
@@ -1418,7 +1419,7 @@ unsafe fn let_option(
 ) -> *mut u8 {
     unsafe {
         let e = &*h.evaluator;
-        let v = &*(*e.expression).value;
+        let _v = &crate::value::typval_retired::reovim_value_host;
         if constant {
             (crate::value::typval_retired::reovim_value_message)(
                 c"E996: Cannot lock an option".as_ptr().cast(),
@@ -1526,7 +1527,7 @@ unsafe fn let_option(
                     if !a.is_null() && !b.is_null() {
                         let alen = garray::string_len(a);
                         let blen = garray::string_len(b);
-                        let combined = (v.malloc)(alen + blen + 1).cast::<u8>();
+                        let combined = crate::allocation::xmalloc(alen + blen + 1).cast::<u8>();
                         ptr::copy_nonoverlapping(a, combined, alen);
                         ptr::copy_nonoverlapping(b, combined.add(alen), blen + 1);
                         let old = new;
@@ -1612,9 +1613,9 @@ unsafe fn file_expression(
             true,
         );
         if !result.is_null() {
-            let v = &*(*(*h.evaluator).expression).value;
-            (v.clear)(result);
-            (v.free)(result.cast());
+            let _v = &crate::value::typval_retired::reovim_value_host;
+            crate::value::typval_retired::entry_tv_clear(result);
+            crate::allocation::xfree(result.cast());
         }
         for index in indices {
             reovim_set_vim_var_string(h.evaluator, *h.expr_indices.add(index), ptr::null(), -1);
@@ -1630,7 +1631,7 @@ variable!(reovim_vars_patch,(h,input:*const u8,other:*const u8,output:*const u8)
 });
 variable!(reovim_vars_spell_expr,(h,word:*const u8,expression:*mut u8)->*mut List,{
     let e = &*h.evaluator;
-    let v = &*(*e.expression).value;
+    let _v = &crate::value::typval_retired::reovim_value_host;
     let mut cursor = whitespace(expression);
     let saved = ptr::read(h.script_context);
     let index = *h.expr_indices.add(6);
@@ -1654,7 +1655,7 @@ variable!(reovim_vars_spell_expr,(h,word:*const u8,expression:*mut u8)->*mut Lis
     let mut list = ptr::null_mut();
     if status == 1 {
         if (*result.as_ptr()).kind != LIST {
-            (v.clear)(result.as_mut_ptr());
+            crate::value::typval_retired::entry_tv_clear(result.as_mut_ptr());
         } else {
             list = (*result.as_ptr()).data.list;
         }
@@ -1662,7 +1663,7 @@ variable!(reovim_vars_spell_expr,(h,word:*const u8,expression:*mut u8)->*mut Lis
     if *h.verbose == 0 {
         *e.emsg_off -= 1;
     }
-    (v.clear)(slot(h, index));
+    crate::value::typval_retired::entry_tv_clear(slot(h, index));
     reovim_restore_vimvar(h.evaluator, index, old.as_ptr());
     ptr::write(h.script_context, saved);
     list
@@ -1713,8 +1714,8 @@ variable!(reovim_vars_complete,(h,expand:*const c_void,index:i32)->*mut u8,{
             (*h.vimvars.add(index)).name,
         );
     }
-    let v = &*(*(*h.evaluator).expression).value;
-    (v.free)((*h.prefix_buffer).cast());
+    let _v = &crate::value::typval_retired::reovim_value_host;
+    crate::allocation::xfree((*h.prefix_buffer).cast());
     *h.prefix_buffer = ptr::null_mut();
     *h.prefix_capacity = 0;
     ptr::null_mut()
@@ -1738,8 +1739,8 @@ variable!(reovim_vars_delete_menutrans,(h)->(),{
 });
 
 variable_abi!(reovim_vars_new_script,(h,index:i32)->(),{
-    let v = &*(*(*h.evaluator).expression).value;
-    let script = (v.calloc)(1, core::mem::size_of::<ScriptVars>()).cast::<ScriptVars>();
+    let _v = &crate::value::typval_retired::reovim_value_host;
+    let script = crate::allocation::xcalloc(1, core::mem::size_of::<ScriptVars>()).cast::<ScriptVars>();
     reovim_init_var_dict(
         h.evaluator,
         ptr::addr_of_mut!((*script).dict),
@@ -1751,7 +1752,7 @@ variable_abi!(reovim_vars_new_script,(h,index:i32)->(),{
 variable!(reovim_vars_assert_error,(h,array:*const GArray)->(),{
     let index = *h.init_indices.add(5);
     let value = slot(h, index);
-    let v = &*(*(*h.evaluator).expression).value;
+    let v = &crate::value::typval_retired::reovim_value_host;
     if (*value).kind != LIST || (*value).data.list.is_null() {
         reovim_set_vim_var_list(h.evaluator, index, reovim_tv_list_alloc(v, 1));
     }
@@ -1862,7 +1863,7 @@ variable!(reovim_vars_setwinvar,(h,args:*mut Value)->(),{
 });
 variable!(reovim_vars_getbufvar,(h,args:*mut Value,result:*mut Value)->(),{
     let e = &*h.evaluator;
-    let v = &*(*e.expression).value;
+    let v = &crate::value::typval_retired::reovim_value_host;
     let mut storage = [0u8; 65];
     let name = reovim_tv_get_string_buf_chk(v, args.add(1), storage.as_mut_ptr());
     // tv_get_buf_from_arg(): rejects non-number/string arguments and resolves "%", "#", "$" and patterns.
@@ -1892,7 +1893,9 @@ impl VarRuntimeHost {
                         .cast::<u8>()
                         .add(crate::value::window::WIN_BUFFER)
                         .cast::<*mut u8>();
-                    *buffer.add((*self.buffer).buf_vars).cast::<*mut Dict>()
+                    *buffer
+                        .add(crate::value::buffer::BUF_VARS)
+                        .cast::<*mut Dict>()
                 } else {
                     *window
                         .cast::<u8>()

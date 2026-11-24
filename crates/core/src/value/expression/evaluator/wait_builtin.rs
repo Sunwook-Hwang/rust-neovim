@@ -12,13 +12,13 @@ const WATCHER_EVENTS: usize = 176;
 const CALLED_EMSG: *const i32 = (&raw const called_emsg).cast();
 const GOT_INT: *mut bool = (&raw mut got_int).cast();
 unsafe fn values() -> *const ValueHost {
-    unsafe { (*vars::retired::reovim_evaluator_host.expression).value }
+    &raw const crate::value::typval_retired::reovim_value_host
 }
 /// # Safety
 /// Watcher uses Native allocation and may outlive this call until its close callback runs.
 pub unsafe extern "C" fn reovim_wait_closed(watcher: *mut c_void) {
     unsafe {
-        ((*values()).free)(watcher);
+        crate::allocation::xfree(watcher);
     }
 }
 /// # Safety
@@ -58,7 +58,7 @@ pub unsafe extern "C" fn reovim_wait_builtin(args: *mut Value, result: *mut Valu
         } else {
             200
         };
-        let watcher = ((*v).malloc)(WATCHER_SIZE);
+        let watcher = crate::allocation::xmalloc(WATCHER_SIZE);
         funcs_retired::native::time_watcher_init(LOOP_POINTER, watcher, ptr::null_mut());
         *watcher.byte_add(WATCHER_EVENTS).cast::<*mut c_void>() = ptr::null_mut();
         funcs_retired::native::time_watcher_start(

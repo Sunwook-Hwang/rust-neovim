@@ -86,7 +86,7 @@ pub(crate) unsafe fn check_cursor(window: *mut core::ffi::c_void) {
     unsafe {
         let owner = (*((&raw const crate::value::marks::retired::reovim_mark_host)
             .cast::<crate::value::marks::MarkHost>()))
-        .cursor;
+        .cursor();
         crate::cursor::reovim_check_cursor_lnum(window, owner);
         crate::cursor::reovim_check_cursor_col(window, owner)
     }
@@ -307,13 +307,13 @@ text!(reovim_ins_copychar,(line_number:i32)->i32,_h,{
  // Character-size state is local and is unused when no column traversal occurs.
  if target>0&&*ci.ptr!=0{
  // Native init_size owns field initialization; the raw storage is never a Rust value.
- let mut context=core::mem::MaybeUninit::<CharacterSizeContext>::uninit();let raw=context.as_mut_ptr().cast();let cursor=&*(*((&raw const crate::value::indent::retired::reovim_indent_edit_host).cast::<crate::value::indent::IndentEditHost>())).cursor;
+ let mut context=core::mem::MaybeUninit::<CharacterSizeContext>::uninit();let raw=context.as_mut_ptr().cast();let cursor=&crate::cursor::retired::reovim_cursor_host;
  let typ=cursor.init_size(raw,*crate::input::buffer::buffer_hf::current_window(),line_number,line);let mut column=0;
  while column<target&&*ci.ptr!=0{
   // The fast Native path has no decoration/wrapping head for non-tab ASCII.
   // Read its live character table directly instead of a Rust -> C -> Rust round trip.
   column+=if typ&&*ci.ptr<128&&*ci.ptr!=9{i32::from(*(*((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>())).chartab.add(*ci.ptr as usize)&7)}else{cursor.char_size(typ,column,ci.ptr,ci.chr.value,raw).width};if column>target{break;}
-  let next=ci.ptr.add(ci.chr.len as usize);ci=if *next<0x80{crate::render::char_info(next)}else{crate::render::reovim_utfc_next_direct(ci,cursor.breaks,*(*cursor.mbyte).arabic!=0&&*(*cursor.mbyte).bidi==0)};
+  let next=ci.ptr.add(ci.chr.len as usize);ci=if *next<0x80{crate::render::char_info(next)}else{crate::render::reovim_utfc_next_direct(ci,cursor.breaks,crate::value::mbyte::MbyteHost::arabic_shaping())};
  }
  }
  let character=if ci.chr.value<0{*ci.ptr as i32}else{ci.chr.value};if character==0{crate::input::edit::movement::beep(COPY_BEEP);}character

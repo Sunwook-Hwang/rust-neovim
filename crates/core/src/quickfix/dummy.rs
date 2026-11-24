@@ -20,9 +20,9 @@ unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
 }
 unsafe fn restore(start: *mut u8) {
     unsafe {
-        let values = &retired::reovim_value_host;
+        let _values = &retired::reovim_value_host;
         let d = &retired::reovim_directory_host;
-        let now = (values.malloc)(d.capacity).cast();
+        let now = crate::allocation::xmalloc(d.capacity).cast();
         (d.dirname)(now, d.capacity);
         if !equal(start, now) {
             let w = retired::window_host();
@@ -33,7 +33,7 @@ unsafe fn restore(start: *mut u8) {
             )];
             directories::reovim_ex_cd(&mut e, d);
         }
-        (values.free)(now.cast());
+        crate::allocation::xfree(now.cast());
     }
 }
 pub(super) unsafe fn equal(mut a: *const u8, mut b: *const u8) -> bool {

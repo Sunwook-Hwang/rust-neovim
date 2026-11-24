@@ -19,7 +19,7 @@ macro_rules! spell_builtin{
  };
 }
 unsafe fn values() -> &'static ValueHost {
-    unsafe { &*(*vars::retired::reovim_evaluator_host.expression).value }
+    &crate::value::typval_retired::reovim_value_host
 }
 unsafe fn spell_option() -> *mut i32 {
     unsafe { (*WINDOW).add(OFFSETS[0]).cast() }

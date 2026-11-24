@@ -2788,7 +2788,7 @@ unsafe fn eval_statusline(
             if *opts.fillchar.data == 0
                 || crate::grapheme::reovim_utfc_ptr2len(
                     opts.fillchar.data,
-                    (*(*vim_hf::marks()).mbyte).compose,
+                    crate::value::mbyte::retired::utf_composinglike,
                 ) as usize
                     != opts.fillchar.size
             {

@@ -517,7 +517,11 @@ impl<'a> Stream<'a> {
                     self.block.carry_len = 0;
                     self.state.read_undo = self.input.newfile()
                         && self.input.flags & 0x20 == 0
-                        && !(*field::<*mut u8>(*w.current_buf, w.buffer_full_name)).is_null()
+                        && !(*field::<*mut u8>(
+                            *w.current_buf,
+                            crate::value::window::BUFFER_FULL_NAME,
+                        ))
+                        .is_null()
                         && *field::<i32>(*w.current_buf, crate::value::window::BUFFER_UNDOFILE)
                             != 0
                         && !self.input.filter()

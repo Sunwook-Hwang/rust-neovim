@@ -3951,7 +3951,7 @@ static ARABIC_TABLE: [AChar; 54] = [
 ];
 
 unsafe extern "C" fn reovim_arabic_enabled() -> bool {
-    unsafe { *reovim_mbyte_host.arabic != 0 && *reovim_mbyte_host.bidi == 0 }
+    crate::value::mbyte::MbyteHost::arabic_shaping()
 }
 
 #[repr(transparent)]

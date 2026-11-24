@@ -105,7 +105,7 @@ internal_boundary!(reovim_f_getcmdpos,(ret:*mut Value)->(),s,h,{let _=s;let line
 internal_boundary!(reovim_f_getcmdscreenpos,(ret:*mut Value)->(),s,h,{let _=s;let line=reovim_get_ccline_ptr(h);(*ret).data.number=if line.is_null() {0} else {command_load::<i32>(h,line,4).wrapping_add(1) as i64}});
 internal_boundary!(reovim_f_getcmdtype,(ret:*mut Value)->(),s,h,{let _=s;(*ret).kind=2;let value=crate::options::retired::xmalloc(2);*value=reovim_get_cmdline_type(h) as u8;*value.add(1)=0;(*ret).data.string=value});
 boundary!(reovim_ExpandInit,(xp:*mut c_void)->(),s,h,{ptr::write_bytes(xp.cast::<u8>(),0,ex_getln_retired::EXPAND_SIZE);*field::<i32>(xp,crate::options::EXPAND_BACKSLASH)=0;*field::<i32>(xp,crate::options::EXPAND_PREFIX)=0;*field::<i32>(xp,crate::options::EXPAND_FILE_COUNT)= -1;});
-boundary!(reovim_clear_cmdline_orig,()->(),s,h,{let _=s;let slot=crate::completion::retired::reovim_completion_original_slot();((*(*h.windows).values).free)((*slot).cast());*slot=ptr::null_mut();});
+boundary!(reovim_clear_cmdline_orig,()->(),s,h,{let _=s;let slot=crate::completion::retired::reovim_completion_original_slot();crate::allocation::xfree((*slot).cast());*slot=ptr::null_mut();});
 boundary!(reovim_cmdline_compl_pattern,()->*mut u8,s,h,{let xp=command_load::<*mut c_void>(h,ccline(),10);if xp.is_null() {ptr::null_mut()} else {load(xp,crate::options::EXPAND_ORIGINAL)}});
 boundary!(reovim_cmdline_compl_is_fuzzy,()->bool,s,h,{let xp=command_load::<*mut c_void>(h,ccline(),10);!xp.is_null()&&reovim_cmdline_fuzzy_completion_supported(xp,h)});
 boundary!(reovim_cmdline_pum_cleanup,(line:*mut c_void)->(),s,h,{let _=s;reovim_cmdline_pum_remove(false,h);reovim_wildmenu_cleanup(line,h)});

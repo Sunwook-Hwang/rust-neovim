@@ -11,13 +11,13 @@ macro_rules! service {
  };
 }
 unsafe fn values() -> &'static ValueHost {
-    unsafe { &*(*vars::retired::reovim_evaluator_host.expression).value }
+    &crate::value::typval_retired::reovim_value_host
 }
 service!(f_confirm,reovim_f_confirm,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{let v=values();let mut msgbuf=[0u8;65];let mut buttonbuf=[0u8;65];let mut typebuf=[0u8;65];let mut buttons=ptr::null();let mut default=1;let mut kind=DIALOG_TYPES[0];let mut error=false;let message=crate::value::reovim_tv_get_string_buf_chk(v,args,msgbuf.as_mut_ptr());if message.is_null(){error=true;}
   if (*args.add(1)).kind!=UNKNOWN{buttons=crate::value::reovim_tv_get_string_buf_chk(v,args.add(1),buttonbuf.as_mut_ptr());if buttons.is_null(){error=true;}
 if (*args.add(2)).kind!=UNKNOWN{default=crate::value::reovim_tv_get_number_chk(v,args.add(2),&mut error) as i32;if (*args.add(3)).kind!=UNKNOWN{let type_string=crate::value::reovim_tv_get_string_buf_chk(v,args.add(3),typebuf.as_mut_ptr());if type_string.is_null(){error=true;}else{kind=match (*type_string).to_ascii_uppercase(){b'E'=>DIALOG_TYPES[1],b'Q'=>DIALOG_TYPES[2],b'I'=>DIALOG_TYPES[3],b'W'=>DIALOG_TYPES[4],b'G'=>DIALOG_TYPES[0],_=>kind};}}}}
-  if buttons.is_null() || *buttons==0{buttons=(v.translate_text)(c"&Ok".as_ptr().cast());}
+  if buttons.is_null() || *buttons==0{buttons=crate::value::typval_retired::reovim_value_translate(c"&Ok".as_ptr().cast());}
 if !error{(*ret).data.number=i64::from(services_funcs_retired::reovim_service_dialog(kind,message,buttons,default));}
  }
 });

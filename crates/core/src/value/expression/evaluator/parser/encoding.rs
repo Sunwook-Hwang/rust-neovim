@@ -345,7 +345,7 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                     event.number = extension;
                     let ok = self.event(event);
                     // Conversion owns this buffer regardless of the output result.
-                    (self.values.free)(buffer.cast());
+                    crate::allocation::xfree(buffer.cast());
                     ok
                 }
                 5 => {
@@ -678,7 +678,7 @@ unsafe fn walk<const FORMAT: i32>(
     label: *const u8,
 ) -> i32 {
     unsafe {
-        let values = &*(*(*evaluator).expression).value;
+        let values = &crate::value::typval_retired::reovim_value_host;
         let _array = &*values.array;
         let allocation = Host { mbyte: ptr::null() };
         let mut storage = MaybeUninit::<Stack>::uninit();
@@ -750,9 +750,9 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
     }
     unsafe fn error(&self, message: &'static core::ffi::CStr) -> bool {
         unsafe {
-            (crate::value::typval_retired::reovim_value_message)((self.values.translate_text)(
-                message.as_ptr().cast(),
-            ));
+            (crate::value::typval_retired::reovim_value_message)(
+                crate::value::typval_retired::reovim_value_translate(message.as_ptr().cast()),
+            );
             false
         }
     }
@@ -937,7 +937,9 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                     10 => {
                         return conv_error(
                             &frame,
-                            (self.values.translate_text)(failed_function.as_ptr().cast()),
+                            crate::value::typval_retired::reovim_value_translate(
+                                failed_function.as_ptr().cast(),
+                            ),
                             self.stack.cast(),
                             self.label,
                         ) != 0;
@@ -947,7 +949,7 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                     23 => {
                         return conv_error(
                             &frame,
-                            (self.values.translate_text)(
+                            crate::value::typval_retired::reovim_value_translate(
                                 c"E5005: Unable to dump %s: container references itself in %s"
                                     .as_ptr()
                                     .cast(),
@@ -1075,7 +1077,9 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                     if format == 2 {
                         return conv_error(
                             &frame,
-                            (self.values.translate_text)(failed_function.as_ptr().cast()),
+                            crate::value::typval_retired::reovim_value_translate(
+                                failed_function.as_ptr().cast(),
+                            ),
                             self.stack.cast(),
                             self.label,
                         ) != 0;

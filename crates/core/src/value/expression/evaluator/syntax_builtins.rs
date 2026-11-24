@@ -21,7 +21,7 @@ macro_rules! syntax_builtin{
  };
 }
 unsafe fn values() -> &'static ValueHost {
-    unsafe { &*(*vars::retired::reovim_evaluator_host.expression).value }
+    &crate::value::typval_retired::reovim_value_host
 }
 unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
     unsafe {
@@ -53,7 +53,7 @@ syntax_builtin!(f_synIDattr,reovim_f_synIDattr,(h,args:*mut Value,ret:*mut Value
    b'b'=>{if lower(1)==b'g'{result=funcs_retired::native::highlight_color(id,what,mode);}else{flag=Some(if lower(1)==b'l'{0}else{1});}},b'c'=>flag=Some(2),b'd'=>flag=Some(3),b'o'=>flag=Some(4),b'f'=>result=funcs_retired::native::highlight_color(id,what,mode),b'i'=>flag=Some(if lower(1)==b'n'{5}else{6}),b'n'=>{if lower(1)==b'o'{flag=Some(7);}else{result=syntax_builtins_funcs_retired::reovim_syntax_builtin_name(id.wrapping_sub(1));}},b'r'=>flag=Some(5),
    b's'=>{if lower(1)==b'p'{result=funcs_retired::native::highlight_color(id,what,mode);}else if lower(1)==b't' && lower(2)==b'r'{flag=Some(8);}else{flag=Some(9);}},
    b'u'=>{if garray::string_len(what)>=9{flag=Some(if lower(5)==b'l'{10}else if lower(5)!=b'd'{11}else if lower(6)!=b'o'{12}else if lower(7)==b'u'{13}else{14});}else{result=funcs_retired::native::highlight_color(id,what,mode);}},_=>{}
-  }if let Some(flag)=flag{result=funcs_retired::native::highlight_has_attr(id,ATTRIBUTES[flag],mode);}(*ret).kind=STRING;(*ret).data.string=if result.is_null(){ptr::null_mut()}else{let size=garray::string_len(result)+1;let p=(v.malloc)(size).cast::<u8>();ptr::copy_nonoverlapping(result,p,size);p};
+  }if let Some(flag)=flag{result=funcs_retired::native::highlight_has_attr(id,ATTRIBUTES[flag],mode);}(*ret).kind=STRING;(*ret).data.string=if result.is_null(){ptr::null_mut()}else{let size=garray::string_len(result)+1;let p=crate::allocation::xmalloc(size).cast::<u8>();ptr::copy_nonoverlapping(result,p,size);p};
  }
 });
 syntax_builtin!(f_synIDtrans,reovim_f_synIDtrans,(h,args:*mut Value,ret:*mut Value)->(),{

@@ -146,7 +146,13 @@ pub(super) unsafe fn reovim_file_search_in_line(
         let state = &*h.state;
         let mb = &*state.mbyte;
         let cluster = |p| {
-            reovim_cluster_len(p, 0, false, state.breaks, *mb.arabic != 0 && *mb.bidi == 0) as usize
+            reovim_cluster_len(
+                p,
+                0,
+                false,
+                state.breaks,
+                crate::value::mbyte::MbyteHost::arabic_shaping(),
+            ) as usize
         };
         let filechar = |c: u8| reovim_text_chartab(c.into(), (*h.text).chartab, 64, true);
         let hyperlink = flags & HYP != 0;

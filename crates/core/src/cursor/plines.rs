@@ -72,7 +72,7 @@ unsafe fn next(h: &Host, ci: crate::render::StrCharInfo) -> crate::render::StrCh
         crate::render::reovim_utfc_next_direct(
             ci,
             c.breaks,
-            *(*c.mbyte).arabic != 0 && *(*c.mbyte).bidi == 0,
+            crate::value::mbyte::MbyteHost::arabic_shaping(),
         )
     }
 }
@@ -198,7 +198,7 @@ unsafe fn indent(h: &Host, ctx: *mut Context, sbr: *mut u8) -> i32 {
                     &(h.width_options)(),
                     h.property,
                     c.breaks,
-                    *(*c.mbyte).arabic != 0 && *(*c.mbyte).bidi == 0,
+                    crate::value::mbyte::MbyteHost::arabic_shaping(),
                 ) as i32;
             }
             if load::<i32>(w, W_P_BRI) != 0 {
@@ -519,7 +519,7 @@ unsafe fn linesize(
                 &width_options,
                 h.property,
                 c.breaks,
-                *(*c.mbyte).arabic != 0 && *(*c.mbyte).bidi == 0,
+                crate::value::mbyte::MbyteHost::arabic_shaping(),
             );
         }
         let text = (*ctx).line;

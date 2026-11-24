@@ -3,28 +3,10 @@ use super::*;
 pub mod evaluator;
 pub mod text;
 use crate::grapheme::reovim_cluster_len;
-#[repr(C)]
-pub struct ExpressionHost {
-    pub value: *const ValueHost,
-    pub arabic: *const i32,
-    pub termbidi: *const i32,
-    pub did_emsg: *mut i32,
-    pub called_emsg: *const i32,
-}
-// SAFETY: the table only caches process-lifetime global addresses and is never written.
-unsafe impl Sync for ExpressionHost {}
+pub type ExpressionHost = u8;
 /// Rust-side expression host: the same global slots as the exported C table, typed directly.
 #[allow(non_upper_case_globals)]
-pub(crate) static reovim_expression_host: ExpressionHost = {
-    use crate::startup::globals_retired as globals;
-    ExpressionHost {
-        value: &raw const crate::value::typval_retired::reovim_value_host,
-        arabic: (&raw const globals::p_arshape).cast(),
-        termbidi: (&raw const globals::p_tbidi).cast(),
-        did_emsg: (&raw mut globals::did_emsg).cast(),
-        called_emsg: (&raw const globals::called_emsg).cast(),
-    }
-};
+pub(crate) static reovim_expression_host: ExpressionHost = 0;
 // Cache addresses only: callbacks may replace values, but the C variable slots
 // remain at fixed addresses. Nested kernels share a frame; reentrant exports
 // receive a fresh frame and never retain a Rust reference to mutable values.
@@ -39,6 +21,14 @@ impl std::ops::Deref for ExpressionFrame<'_> {
     }
 }
 impl ExpressionFrame<'_> {
+    #[inline(always)]
+    fn did_emsg(&self) -> *mut i32 {
+        (&raw mut crate::startup::globals_retired::did_emsg).cast()
+    }
+    #[inline(always)]
+    fn called_emsg(&self) -> *const i32 {
+        (&raw const crate::startup::globals_retired::called_emsg).cast()
+    }
     #[inline]
     unsafe fn variable(&self, which: usize) -> *mut Value {
         let slot = &self.variables[which];
@@ -93,9 +83,9 @@ macro_rules! expression {
 }
 pub(crate) mod executor;
 #[inline]
-unsafe fn values(e: &ExpressionHost) -> &ValueHost {
+unsafe fn values(_e: &ExpressionHost) -> &ValueHost {
     // SAFETY: static C table is initialized and immutable throughout each call.
-    unsafe { &*e.value }
+    &crate::value::typval_retired::reovim_value_host
 }
 #[inline]
 unsafe fn argument<const MASK: u32, const BOOL_NUMBER: bool>(
@@ -229,7 +219,7 @@ expression!(value_check_lock, reovim_value_check_lock, (e: *const ExpressionHost
             (crate::value::typval_retired::reovim_value_message)(if lock == 1 { c"E741: Value is locked" } else { c"E742: Cannot change value" }.as_ptr().cast());
         } else {
             let mut name = name; let mut len = name_len;
-            if len == crate::value::TV_TRANSLATE { name = (values(e).translate_text)(name); len = garray::string_len(name); }
+            if len == crate::value::TV_TRANSLATE { name = crate::value::typval_retired::reovim_value_translate(name); len = garray::string_len(name); }
             else if len == crate::value::TV_CSTRING { len = garray::string_len(name); }
             crate::value::expression::evaluator::retired::hosts::reovim_expression_prefix_error(if lock == 1 { c"E741: Value is locked: %.*s" } else { c"E742: Cannot change value of %.*s" }.as_ptr().cast(), len as i32, name);
         }
@@ -251,8 +241,8 @@ expression!(tv_check_lock, reovim_tv_check_lock, (e: *const ExpressionHost, tv: 
 expression!(tv_get_lnum, reovim_tv_get_lnum, (e: *const ExpressionHost, tv: *const Value) -> i32, {
     // SAFETY: error counter is sampled around conversion before resolving a symbolic position.
     unsafe {
-        let before = *e.did_emsg; let mut line = value_number(values(e), tv, ptr::null_mut()) as i32;
-        if line <= 0 && before == *e.did_emsg && (*tv).kind != NUMBER {
+        let before = *e.did_emsg(); let mut line = value_number(values(e), tv, ptr::null_mut()) as i32;
+        if line <= 0 && before == *e.did_emsg() && (*tv).kind != NUMBER {
             let resolved = crate::value::expression::evaluator::retired::hosts::reovim_expression_line_position(tv); if resolved != i64::MIN { line = resolved as i32; }
         }
         line
@@ -284,7 +274,7 @@ expression!(num_modulus, reovim_num_modulus, (_e: *const ExpressionHost, a: i64,
     if b == 0 { 0 } else { a.wrapping_rem(b) }
 });
 #[inline]
-unsafe fn cluster(e: &ExpressionHost, p: *const u8) -> usize {
+unsafe fn cluster(_e: &ExpressionHost, p: *const u8) -> usize {
     // SAFETY: terminated cluster with the original borrowed break rules and current option values.
     unsafe {
         // ASCII pairs are one cluster except CRLF. A NUL needs no next-byte read.
@@ -296,7 +286,8 @@ unsafe fn cluster(e: &ExpressionHost, p: *const u8) -> usize {
             0,
             false,
             crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,
-            *e.arabic != 0 && *e.termbidi == 0,
+            *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0
+                && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0,
         ) as usize
     }
 }
@@ -428,7 +419,7 @@ expression!(eval_concat_str, reovim_eval_concat_str, (e: *const ExpressionHost, 
         if s2.is_null() { clear_value(values(e), a); clear_value(values(e), b); return 0; }
         if grow_string_tv(e, a, s2) == 1 { return 1; }
         let n1 = garray::string_len(s1); let n2 = garray::string_len(s2);
-        let dest = (values(e).malloc)(n1.wrapping_add(n2).wrapping_add(1)).cast::<u8>();
+        let dest = crate::allocation::xmalloc(n1.wrapping_add(n2).wrapping_add(1)).cast::<u8>();
         ptr::copy_nonoverlapping(s1, dest, n1); ptr::copy_nonoverlapping(s2, dest.add(n1), n2 + 1);
         clear_value(values(e), a); (*a).kind = STRING; (*a).data.string = dest; 1
     }
@@ -805,7 +796,7 @@ expression!(f_repeat, reovim_f_repeat, (e: *const ExpressionHost, args: *mut Val
                 let mut buf=[0u8;65]; let s=value_string(values(e),args,buf.as_mut_ptr()); let s=if s.is_null() { values(e).empty } else { s };
                 let slen=garray::string_len(s); if slen==0 { return; }
                 let len=slen.wrapping_mul(n as usize); if len/(n as usize)!=slen { return; }
-                let dest=(values(e).malloc)(len.wrapping_add(1)).cast::<u8>(); *dest.add(len)=0;
+                let dest=crate::allocation::xmalloc(len.wrapping_add(1)).cast::<u8>(); *dest.add(len)=0;
                 if slen < 128 && n > 3 {
                     // Seed once, then copy the already initialized prefix into disjoint
                     // output regions. No callbacks occur while the allocation is filled.
@@ -830,7 +821,7 @@ expression!(tv_list_remove, reovim_tv_list_remove, (e: *const ExpressionHost, ar
         let l=(*args).data.list; if value_check_lock(e,if l.is_null() { 2 } else { (*l).lock },message,crate::value::TV_TRANSLATE) { return; }
         let mut error=false; let idx=value_number(values(e),args.add(1),&mut error); if error { return; }
         let item=list_find(values(e),l,idx as i32); if item.is_null() { (crate::value::typval_retired::reovim_value_number_error)(values(e).list_index_error,idx); return; }
-        if (*args.add(2)).kind==UNKNOWN { list_drop(values(e),l,item,item); ptr::copy_nonoverlapping(ptr::addr_of!((*item).value),ret,1); (values(e).free)(item.cast()); return; }
+        if (*args.add(2)).kind==UNKNOWN { list_drop(values(e),l,item,item); ptr::copy_nonoverlapping(ptr::addr_of!((*item).value),ret,1); crate::allocation::xfree(item.cast()); return; }
         let end=value_number(values(e),args.add(2),&mut error); if error { return; }
         let last=list_find(values(e),l,end as i32); if last.is_null() { (crate::value::typval_retired::reovim_value_number_error)(values(e).list_index_error,end); return; }
         let mut count=0; let mut current=item;
@@ -930,7 +921,7 @@ expression!(f_reverse, reovim_f_reverse, (e: *const ExpressionHost, args: *mut V
                 }
                 blob_set_ret(ret, b);
             }
-            STRING=>{ (*ret).kind=STRING; (*ret).data.string=if (*args).data.string.is_null(){ptr::null_mut()}else{crate::text_unicode::reovim_text_reverse_clusters((*args).data.string,crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,*e.arabic != 0 && *e.termbidi == 0,crate::value::expression::evaluator::retired::hosts::xmalloc)}; },
+            STRING=>{ (*ret).kind=STRING; (*ret).data.string=if (*args).data.string.is_null(){ptr::null_mut()}else{crate::text_unicode::reovim_text_reverse_clusters((*args).data.string,crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,*(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0 && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0,crate::value::expression::evaluator::retired::hosts::xmalloc)}; },
             LIST=>{ let l=(*args).data.list; if !value_check_lock(e,if l.is_null(){2}else{(*l).lock},c"reverse() argument".as_ptr().cast(),crate::value::TV_TRANSLATE) { list_reverse(values(e),l); (*ret).kind=LIST; (*ret).data.list=l; if !l.is_null(){(*l).refs+=1;} } },
             _=>unreachable!(),
         }
@@ -979,7 +970,7 @@ expression!(callback_free, reovim_callback_free, (e: *const ExpressionHost, cb: 
     // SAFETY: release the active reference once, then clear kind and the pointer union member as in C.
     unsafe {
         match (*cb).kind {
-            1=>{ (crate::value::typval_retired::reovim_value_func_unref)((*cb).data.pointer.cast()); (values(e).free)((*cb).data.pointer); },
+            1=>{ (crate::value::typval_retired::reovim_value_func_unref)((*cb).data.pointer.cast()); crate::allocation::xfree((*cb).data.pointer); },
             2=>(crate::value::typval_retired::reovim_value_partial_unref)((*cb).data.pointer),
             3=>(crate::value::typval_retired::reovim_value_clear_lua)(ptr::addr_of_mut!((*cb).data.lua_ref)),
             _=>{},
@@ -1013,7 +1004,7 @@ expression!(callback_to_string, reovim_callback_to_string, (e: *const Expression
     // SAFETY: the platform formatter retains truncation, byte strings and NULL partial-name handling.
     unsafe {
         if (*cb).kind==3 { return crate::value::expression::evaluator::retired::hosts::nlua_funcref_str((*cb).data.lua_ref,arena); }
-        let msg=(values(e).malloc)(101).cast::<u8>(); *msg.add(100)=0;
+        let msg=crate::allocation::xmalloc(101).cast::<u8>(); *msg.add(100)=0;
         match (*cb).kind {
             1=>crate::value::expression::evaluator::retired::hosts::reovim_expression_callback_format(msg,100,c"<vim function: %s>".as_ptr().cast(),(*cb).data.pointer.cast()),
             2=>crate::value::expression::evaluator::retired::hosts::reovim_expression_callback_format(msg,100,c"<vim partial: %s>".as_ptr().cast(),(*(*cb).data.pointer.cast::<Partial>()).name),
@@ -1024,7 +1015,7 @@ expression!(callback_to_string, reovim_callback_to_string, (e: *const Expression
 expression!(tv_dict_watcher_add, reovim_tv_dict_watcher_add, (e: *const ExpressionHost, d: *mut Dict, pattern: *const u8, len: usize, cb: *const Callback) -> (), {
     // SAFETY: callback bytes transfer ownership to an allocated watcher linked at the existing queue tail.
     unsafe {
-        if d.is_null() { return; } let w=(values(e).malloc)(size_of::<DictWatcher>()).cast::<DictWatcher>();
+        if d.is_null() { return; } let w=crate::allocation::xmalloc(size_of::<DictWatcher>()).cast::<DictWatcher>();
         ptr::copy_nonoverlapping(cb,ptr::addr_of_mut!((*w).callback),1); (*w).pattern=duplicate(values(e),pattern,len); (*w).len=len; (*w).busy=false; (*w).needs_free=false;
         let head=ptr::addr_of_mut!((*d).watchers); let node=ptr::addr_of_mut!((*w).node); let tail=(*head).prev;
         (*node).prev=tail; (*node).next=head; (*tail).next=node; (*head).prev=node;
@@ -1032,7 +1023,7 @@ expression!(tv_dict_watcher_add, reovim_tv_dict_watcher_add, (e: *const Expressi
 });
 expression!(tv_dict_watcher_free, reovim_tv_dict_watcher_free, (e: *const ExpressionHost, w: *mut DictWatcher) -> (), {
     // SAFETY: detached owned watcher releases callback, pattern, then its allocation exactly once.
-    unsafe { callback_free(e,ptr::addr_of_mut!((*w).callback)); (values(e).free)((*w).pattern.cast()); (values(e).free)(w.cast()); }
+    unsafe { callback_free(e,ptr::addr_of_mut!((*w).callback)); crate::allocation::xfree((*w).pattern.cast()); crate::allocation::xfree(w.cast()); }
 });
 expression!(tv_dict_watcher_matches, reovim_tv_dict_watcher_matches, (_e: *const ExpressionHost, w: *mut DictWatcher, key: *const u8) -> bool, {
     // SAFETY: prefix comparison stops at a mismatching NUL before later key bytes are read.
@@ -1143,7 +1134,7 @@ expression!(tv_list_join, reovim_tv_list_join, (e: *const ExpressionHost, gap: *
         if list_len(l)==0 { return 1; } let mut joins=core::mem::MaybeUninit::<GArray>::uninit();
         garray::reovim_ga_init(values(e).array,joins.as_mut_ptr(),size_of::<Join>() as i32,list_len(l)); let mut joins=joins.assume_init();
         let result=list_join_inner(e,gap,l,sep,&mut joins);
-        for i in (0..joins.len as usize).rev() { (values(e).free)((*joins.data.cast::<Join>().add(i)).tofree.cast()); }
+        for i in (0..joins.len as usize).rev() { crate::allocation::xfree((*joins.data.cast::<Join>().add(i)).tofree.cast()); }
         garray::clear(values(e).array,&mut joins); result
     }
 });
@@ -1217,7 +1208,7 @@ unsafe fn filter_map_one_inner<const MODE: i32, const KNOWN_STRING: bool>(
             crate::value::expression::evaluator::retired::hosts::do_cmdline_cmd(
                 (*expr).data.string,
             );
-            result = i32::from(*e.did_emsg == 0);
+            result = i32::from(*e.did_emsg() == 0);
         } else {
             let mut args = core::mem::MaybeUninit::<[Value; 3]>::uninit();
             let argv = args.as_mut_ptr().cast::<Value>();
@@ -1312,7 +1303,7 @@ unsafe fn filter_map_list_mode<const MODE: i32>(
             {
                 break;
             }
-            if *e.did_emsg != 0 {
+            if *e.did_emsg() != 0 {
                 clear_value(values(e), newtv.as_mut_ptr());
                 break;
             }
@@ -1400,7 +1391,7 @@ unsafe fn filter_map_dict_mode<const MODE: i32>(
                 &mut remove,
             );
             clear_value(values(e), key);
-            if result == 0 || *e.did_emsg != 0 {
+            if result == 0 || *e.did_emsg() != 0 {
                 clear_value(values(e), newtv.as_mut_ptr());
                 return false;
             }
@@ -1487,7 +1478,7 @@ unsafe fn filter_map_blob_mode<const MODE: i32>(
             let mut newtv = core::mem::MaybeUninit::<Value>::uninit();
             let mut remove = false;
             if filter_map_one_mode::<MODE>(e, &mut tv, expr, newtv.as_mut_ptr(), &mut remove) == 0
-                || *e.did_emsg != 0
+                || *e.did_emsg() != 0
             {
                 break;
             }
@@ -1572,7 +1563,7 @@ unsafe fn filter_map_string_mode<const MODE: i32>(
             let mut remove = false;
             if filter_map_one_inner::<MODE, true>(e, &mut tv, expr, &mut newtv, &mut remove, len)
                 == 0
-                || *e.did_emsg != 0
+                || *e.did_emsg() != 0
             {
                 clear_value(values(e), &mut newtv);
                 clear_value(values(e), &mut tv);
@@ -1630,14 +1621,14 @@ expression!(filter_map, reovim_filter_map, (e: *const ExpressionHost, args: *mut
         if !matches!((*args).kind,BLOB|LIST|DICT|STRING) { (crate::value::typval_retired::reovim_value_string_error)(c"E1250: Argument of %s must be a List, String, Dictionary or Blob".as_ptr().cast(),name); return; }
         let expr=args.add(1); if (*expr).kind==UNKNOWN { return; }
         let mut saved_val=core::mem::MaybeUninit::<Value>::uninit(); let mut saved_key=core::mem::MaybeUninit::<Value>::uninit();
-        crate::value::expression::evaluator::retired::hosts::reovim_expression_prepare_var(1,saved_val.as_mut_ptr()); crate::value::expression::evaluator::retired::hosts::reovim_expression_prepare_var(0,saved_key.as_mut_ptr()); let saved_error=*e.did_emsg; *e.did_emsg=0;
+        crate::value::expression::evaluator::retired::hosts::reovim_expression_prepare_var(1,saved_val.as_mut_ptr()); crate::value::expression::evaluator::retired::hosts::reovim_expression_prepare_var(0,saved_key.as_mut_ptr()); let saved_error=*e.did_emsg(); *e.did_emsg()=0;
         match (*args).kind {
             DICT=>filter_map_dict(e,(*args).data.dict,mode,name,message,expr,ret),
             BLOB=>filter_map_blob(e,(*args).data.blob,mode,expr,message,ret),
             STRING=>{ let mut buf=[0u8;65]; let s=value_string(values(e),args,buf.as_mut_ptr()); filter_map_string(e,if s.is_null(){values(e).empty}else{s},mode,expr,ret); },
             LIST=>filter_map_list(e,(*args).data.list,mode,name,message,expr,ret), _=>unreachable!(),
         }
-        crate::value::expression::evaluator::retired::hosts::reovim_expression_restore_var(0,saved_key.as_mut_ptr()); crate::value::expression::evaluator::retired::hosts::reovim_expression_restore_var(1,saved_val.as_mut_ptr()); *e.did_emsg|=saved_error;
+        crate::value::expression::evaluator::retired::hosts::reovim_expression_restore_var(0,saved_key.as_mut_ptr()); crate::value::expression::evaluator::retired::hosts::reovim_expression_restore_var(1,saved_val.as_mut_ptr()); *e.did_emsg()|=saved_error;
     }
 });
 expression!(indexof_eval_expr, reovim_indexof_eval_expr, (e: *const ExpressionHost, expr: *mut Value) -> i64, {
@@ -1655,11 +1646,11 @@ expression!(indexof_blob, reovim_indexof_blob, (e: *const ExpressionHost, b: *mu
     unsafe {
         if b.is_null() { return -1; } let mut start=start; if start<0 { start=i64::from(blob_len(b)).wrapping_add(start).max(0); }
         let key=e.variable(0); let val=e.variable(1); (*key).kind=NUMBER; (*val).kind=NUMBER;
-        let before=*e.called_emsg; let mut idx=start;
+        let before=*e.called_emsg(); let mut idx=start;
         while idx<i64::from(blob_len(b)) {
             (*key).data.number=idx; (*val).data.number=i64::from(*(*b).array.data.add(idx as i32 as usize));
             if indexof_eval_expr(e,expr)!=0 { return idx; }
-            if *e.called_emsg!=before { return -1; } idx+=1;
+            if *e.called_emsg()!=before { return -1; } idx+=1;
         } -1
     }
 });
@@ -1671,12 +1662,12 @@ expression!(indexof_list, reovim_indexof_list, (e: *const ExpressionHost, l: *mu
             if n<0 || n>=list_len(l) { n = -1; }
             idx=i64::from(n); item=if n== -1 {ptr::null_mut()}else{list_find(values(e),l,n)};
         }
-        let key=e.variable(0); (*key).kind=NUMBER; let before=*e.called_emsg;
+        let key=e.variable(0); (*key).kind=NUMBER; let before=*e.called_emsg();
         while !item.is_null() {
             (*key).data.number=idx; let val=e.variable(1); copy_temporary(values(e),ptr::addr_of!((*item).value),val);
             let found=indexof_eval_expr(e,expr)!=0; clear_value(values(e),val);
             if found { return idx; }
-            if *e.called_emsg!=before { return -1; } item=(*item).next; idx=idx.wrapping_add(1);
+            if *e.called_emsg()!=before { return -1; } item=(*item).next; idx=idx.wrapping_add(1);
         } -1
     }
 });
@@ -1689,15 +1680,15 @@ expression!(f_indexof, reovim_f_indexof, (e: *const ExpressionHost, args: *mut V
         if ((*expr).kind==STRING && ((*expr).data.string.is_null() || *(*expr).data.string==0)) || ((*expr).kind==FUNC && (*expr).data.pointer.is_null()) { return; }
         let start=if (*args.add(2)).kind==DICT {dict_get_number(values(e),(*args.add(2)).data.dict,c"startidx".as_ptr().cast(),0)}else{0};
         let mut val=core::mem::MaybeUninit::<Value>::uninit(); let mut key=core::mem::MaybeUninit::<Value>::uninit();
-        crate::value::expression::evaluator::retired::hosts::reovim_expression_prepare_var(1,val.as_mut_ptr()); crate::value::expression::evaluator::retired::hosts::reovim_expression_prepare_var(0,key.as_mut_ptr()); let error=*e.did_emsg; *e.did_emsg=0;
+        crate::value::expression::evaluator::retired::hosts::reovim_expression_prepare_var(1,val.as_mut_ptr()); crate::value::expression::evaluator::retired::hosts::reovim_expression_prepare_var(0,key.as_mut_ptr()); let error=*e.did_emsg(); *e.did_emsg()=0;
         (*ret).data.number=if (*args).kind==BLOB { indexof_blob(e,(*args).data.blob,start,expr) } else { indexof_list(e,(*args).data.list,start,expr) };
-        crate::value::expression::evaluator::retired::hosts::reovim_expression_restore_var(0,key.as_mut_ptr()); crate::value::expression::evaluator::retired::hosts::reovim_expression_restore_var(1,val.as_mut_ptr()); *e.did_emsg|=error;
+        crate::value::expression::evaluator::retired::hosts::reovim_expression_restore_var(0,key.as_mut_ptr()); crate::value::expression::evaluator::retired::hosts::reovim_expression_restore_var(1,val.as_mut_ptr()); *e.did_emsg()|=error;
     }
 });
 expression!(reduce_blob, reovim_reduce_blob, (e: *const ExpressionHost, args: *mut Value, expr: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: scalar callback argument ownership and the original error-counter stopping condition are retained.
     unsafe {
-        let b=(*args).data.blob; let before=*e.called_emsg; let mut index=0;
+        let b=(*args).data.blob; let before=*e.called_emsg(); let mut index=0;
         if (*args.add(2)).kind==UNKNOWN {
             if blob_len(b)==0 { (crate::value::typval_retired::reovim_value_string_error)(c"E998: Reduce of an empty %s with no initial value".as_ptr().cast(),c"Blob".as_ptr().cast()); return; }
             let initial=Value{kind:NUMBER,lock:0,data:Payload{number:i64::from(*(*b).array.data)}}; copy_temporary(values(e),&initial,ret); index=1;
@@ -1705,14 +1696,14 @@ expression!(reduce_blob, reovim_reduce_blob, (e: *const ExpressionHost, args: *m
         while index<blob_len(b) {
             let mut argv=core::mem::MaybeUninit::<[Value;3]>::uninit(); let ap=argv.as_mut_ptr().cast::<Value>(); ptr::copy_nonoverlapping(ret,ap,1);
             ptr::write(ap.add(1),Value{kind:NUMBER,lock:0,data:Payload{number:i64::from(*(*b).array.data.add(index as usize))}});
-            if crate::value::expression::evaluator::retired::hosts::expression_evaluate(expr,true,ap,2,ret)==0 || *e.called_emsg!=before { return; } index+=1;
+            if crate::value::expression::evaluator::retired::hosts::expression_evaluate(expr,true,ap,2,ret)==0 || *e.called_emsg()!=before { return; } index+=1;
         }
     }
 });
 expression!(reduce_list, reovim_reduce_list, (e: *const ExpressionHost, args: *mut Value, expr: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: fixed list lock prevents mutation during callbacks; accumulator ownership moves through the borrowed argv frame.
     unsafe {
-        let l=(*args).data.list; let before=*e.called_emsg; let mut item=first(l);
+        let l=(*args).data.list; let before=*e.called_emsg(); let mut item=first(l);
         if (*args.add(2)).kind==UNKNOWN {
             if list_len(l)==0 { (crate::value::typval_retired::reovim_value_string_error)(c"E998: Reduce of an empty %s with no initial value".as_ptr().cast(),c"List".as_ptr().cast()); return; }
             copy_temporary(values(e),ptr::addr_of!((*item).value),ret); item=(*item).next;
@@ -1722,7 +1713,7 @@ expression!(reduce_list, reovim_reduce_list, (e: *const ExpressionHost, args: *m
             let mut argv=core::mem::MaybeUninit::<[Value;3]>::uninit(); let ap=argv.as_mut_ptr().cast::<Value>();
             ptr::copy_nonoverlapping(ret,ap,1); ptr::copy_nonoverlapping(ptr::addr_of!((*item).value),ap.add(1),1); (*ret).kind=UNKNOWN;
             let result=crate::value::expression::evaluator::retired::hosts::expression_evaluate(expr,true,ap,2,ret); clear_value(values(e),ap);
-            if result==0 || *e.called_emsg!=before { break; } item=(*item).next;
+            if result==0 || *e.called_emsg()!=before { break; } item=(*item).next;
         }
         (*l).lock=prev;
     }
@@ -1730,7 +1721,7 @@ expression!(reduce_list, reovim_reduce_list, (e: *const ExpressionHost, args: *m
 expression!(reduce_string, reovim_reduce_string, (e: *const ExpressionHost, args: *mut Value, expr: *mut Value, ret: *mut Value) -> (), {
     // SAFETY: each owned cluster and old accumulator is released after callback evaluation, preserving error exits.
     unsafe {
-        let mut buf=[0u8;65]; let p=value_string(values(e),args,buf.as_mut_ptr()); let mut p=if p.is_null(){values(e).empty}else{p}; let before=*e.called_emsg;
+        let mut buf=[0u8;65]; let p=value_string(values(e),args,buf.as_mut_ptr()); let mut p=if p.is_null(){values(e).empty}else{p}; let before=*e.called_emsg();
         if (*args.add(2)).kind==UNKNOWN {
             if *p==0 { (crate::value::typval_retired::reovim_value_string_error)(c"E998: Reduce of an empty %s with no initial value".as_ptr().cast(),c"String".as_ptr().cast()); return; }
             let len=cluster(e,p); ptr::write(ret,Value{kind:STRING,lock:0,data:Payload{string:duplicate(values(e),p,len)}}); p=p.add(len);
@@ -1739,7 +1730,7 @@ expression!(reduce_string, reovim_reduce_string, (e: *const ExpressionHost, args
             let mut argv=core::mem::MaybeUninit::<[Value;3]>::uninit(); let ap=argv.as_mut_ptr().cast::<Value>(); ptr::copy_nonoverlapping(ret,ap,1); let len=cluster(e,p);
             ptr::write(ap.add(1),Value{kind:STRING,lock:0,data:Payload{string:duplicate(values(e),p,len)}});
             let result=crate::value::expression::evaluator::retired::hosts::expression_evaluate(expr,true,ap,2,ret); clear_value(values(e),ap); clear_value(values(e),ap.add(1));
-            if result==0 || *e.called_emsg!=before { break; } p=p.add(len);
+            if result==0 || *e.called_emsg()!=before { break; } p=p.add(len);
         }
     }
 });

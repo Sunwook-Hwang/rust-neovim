@@ -669,10 +669,7 @@ unsafe fn escape_position(h: &ReaderHost) -> (i32, i32) {
                     let end = line.add((*cursor).col as usize);
                     let mut context: super::edit::text::CharacterSizeContext = core::mem::zeroed();
                     let raw = ptr::addr_of_mut!(context).cast();
-                    let sizes =
-                        &*(*((&raw const crate::value::indent::retired::reovim_indent_edit_host)
-                            .cast::<crate::value::indent::IndentEditHost>()))
-                        .cursor;
+                    let sizes = &crate::cursor::retired::reovim_cursor_host;
                     let typ = sizes.init_size(
                         raw,
                         *crate::input::buffer::buffer_hf::current_window(),
@@ -695,8 +692,7 @@ unsafe fn escape_position(h: &ReaderHost) -> (i32, i32) {
                             crate::render::reovim_utfc_next_direct(
                                 info,
                                 sizes.breaks,
-                                *(*crate::input::edit::edit_hf::mbyte()).arabic != 0
-                                    && *(*crate::input::edit::edit_hf::mbyte()).bidi == 0,
+                                crate::value::mbyte::MbyteHost::arabic_shaping(),
                             )
                         };
                     }

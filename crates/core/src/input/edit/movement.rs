@@ -182,7 +182,7 @@ movement!(reovim_ins_right, (), _h, {
         } else {
             (*cursor(e)).col += crate::grapheme::reovim_utfc_ptr2len(
                 super::lifecycle::cursor_text(),
-                (*crate::input::edit::edit_hf::mbyte()).compose,
+                crate::value::mbyte::retired::utf_composinglike,
             );
         }
         *(&raw mut crate::input::edit::retired::revins_legal).cast::<i32>() += 1;

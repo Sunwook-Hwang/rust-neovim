@@ -84,7 +84,7 @@ pub(crate) unsafe fn reovim_tag_show_stack() {
                     false,
                     message,
                 );
-                (super::retired::reovim_value_host.free)(name.cast());
+                crate::allocation::xfree(name.cast());
             }
         }
         if index == len {

@@ -200,7 +200,7 @@ pub(super) unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
             b,
             (&raw const reovim_storage_buffer_host).cast::<buffer::Host>(),
         );
-        let full = *field::<*mut u8>(b, w.buffer_full_name);
+        let full = *field::<*mut u8>(b, crate::value::window::BUFFER_FULL_NAME);
         if !(*field::<*mut c_void>(b, crate::value::window::BUF_TERMINAL)).is_null()
             || full.is_null()
             || (*field::<*mut c_void>(b, crate::value::window::BUFFER_MEMFILE)).is_null()
@@ -343,7 +343,7 @@ pub(super) unsafe extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
             reload::reload(b, old_mode, reload_kind == Reload::Detect);
             if window::reovim_bufref_valid(saved.as_mut_ptr(), w)
                 && *field::<i32>(b, crate::value::window::BUFFER_UNDOFILE) != 0
-                && !(*field::<*mut u8>(b, w.buffer_full_name)).is_null()
+                && !(*field::<*mut u8>(b, crate::value::window::BUFFER_FULL_NAME)).is_null()
             {
                 let mut hash = [0; 32];
                 reovim_undo_hash(b, hash.as_mut_ptr(), &raw const reovim_storage_undo_host);

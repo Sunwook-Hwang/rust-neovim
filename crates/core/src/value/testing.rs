@@ -150,7 +150,7 @@ pub(super) unsafe fn reovim_testing_append(
         if (*args.add(1)).kind != UNKNOWN && (*args.add(2)).kind != UNKNOWN {
             let text = retired::reovim_testing_echo(args.add(2));
             garray::reovim_ga_concat((&raw const retired::reovim_array_host), array, text);
-            (retired::reovim_value_host.free)(text.cast());
+            crate::allocation::xfree(text.cast());
         } else {
             garray::reovim_ga_concat((&raw const retired::reovim_array_host), array, command);
         }
@@ -262,7 +262,7 @@ builtin!(reovim_testing_assert_report, (h, args, ret), {
     let mut array = core::mem::MaybeUninit::<GArray>::uninit();
     reovim_testing_prepare(array.as_mut_ptr());
     let mut buffer = [0; 65];
-    let text = (retired::reovim_value_host.string)(args, buffer.as_mut_ptr(), false);
+    let text = crate::value::typval_retired::reovim_value_string(args, buffer.as_mut_ptr(), false);
     garray::reovim_ga_concat(
         (&raw const retired::reovim_array_host),
         array.as_mut_ptr(),
@@ -325,7 +325,7 @@ pub(super) unsafe fn reovim_testing_prepare(array: *mut GArray) {
         if !source.is_null() || retired::reovim_testing_line() > 0 {
             concat(array, c": ".as_ptr().cast());
         }
-        (retired::reovim_value_host.free)(source.cast());
+        crate::allocation::xfree(source.cast());
     }
 }
 /// # Safety
@@ -436,7 +436,7 @@ pub(super) unsafe fn reovim_testing_fill(
         {
             let text = retired::reovim_testing_echo(message);
             concat(array, text);
-            (retired::reovim_value_host.free)(text.cast());
+            crate::allocation::xfree(text.cast());
             concat(array, c": ".as_ptr().cast());
         }
         concat(
@@ -540,7 +540,7 @@ pub(super) unsafe fn reovim_testing_fill(
             }
             let text = retired::reovim_testing_encode(expected);
             reovim_testing_shorten(array, text);
-            (retired::reovim_value_host.free)(text.cast());
+            crate::allocation::xfree(text.cast());
         } else {
             if kind == 4 {
                 concat(array, c"'".as_ptr().cast());
@@ -563,7 +563,7 @@ pub(super) unsafe fn reovim_testing_fill(
             );
             let text = retired::reovim_testing_encode(actual);
             reovim_testing_shorten(array, text);
-            (retired::reovim_value_host.free)(text.cast());
+            crate::allocation::xfree(text.cast());
             if omitted != 0 {
                 let mut buffer = [0u8; 100];
                 let length =
@@ -685,7 +685,7 @@ pub(super) unsafe fn reovim_testing_equalfile(args: *mut Value) -> i32 {
             if (*args.add(2)).kind != UNKNOWN {
                 let message = retired::reovim_testing_echo(args.add(2));
                 concat(array, message);
-                (retired::reovim_value_host.free)(message.cast());
+                crate::allocation::xfree(message.cast());
                 concat(array, c": ".as_ptr().cast());
             }
             garray::reovim_ga_concat_len(
@@ -971,9 +971,9 @@ pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut 
         (*retired::emsg_on_display()) = false;
         retired::msg_reset_scroll();
         (*retired::lines_left()) = *retired::Rows();
-        (retired::reovim_value_host.free)((*retired::emsg_assert_fails_msg()).cast());
+        crate::allocation::xfree((*retired::emsg_assert_fails_msg()).cast());
         (*retired::emsg_assert_fails_msg()) = ptr::null_mut();
-        (retired::reovim_value_host.free)(allocated.cast());
+        crate::allocation::xfree(allocated.cast());
         retired::reovim_testing_clear_errmsg();
         if wrong != 0 {
             retired::reovim_testing_wrong_argument(wrong);

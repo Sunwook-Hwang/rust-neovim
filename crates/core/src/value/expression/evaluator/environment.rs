@@ -20,11 +20,11 @@ macro_rules! environment {
  };
 }
 unsafe fn values() -> &'static ValueHost {
-    unsafe { &*(*vars::retired::reovim_evaluator_host.expression).value }
+    &crate::value::typval_retired::reovim_value_host
 }
 unsafe fn duplicate(text: *const u8, len: usize) -> *mut u8 {
     unsafe {
-        let p = (values().malloc)(len + 1).cast::<u8>();
+        let p = crate::allocation::xmalloc(len + 1).cast::<u8>();
         ptr::copy_nonoverlapping(text, p, len);
         *p.add(len) = 0;
         p
@@ -38,11 +38,11 @@ unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
 }
 environment!(f_environ,reovim_f_environ,(args:*mut Value,ret:*mut Value)->(),{
  unsafe{
-  let _=args;let v=values();crate::value::reovim_tv_dict_alloc_ret(v,ret);let size=funcs_retired::native::os_get_fullenv_size();let env=(v.malloc)(core::mem::size_of::<*mut u8>()*(size+1)).cast::<*mut u8>();*env.add(size)=ptr::null_mut();funcs_retired::native::os_copy_fullenv(env,size);
+  let _=args;let v=values();crate::value::reovim_tv_dict_alloc_ret(v,ret);let size=funcs_retired::native::os_get_fullenv_size();let env=crate::allocation::xmalloc(core::mem::size_of::<*mut u8>()*(size+1)).cast::<*mut u8>();*env.add(size)=ptr::null_mut();funcs_retired::native::os_copy_fullenv(env,size);
   for i in (0..size).rev(){let text=*env.add(i);let mut end=text.add(usize::from(*text==b'='));while *end!=0 && *end!=b'='{end=end.add(1);}assert_eq!(*end,b'=');let len=end.offset_from(text);assert!(len>0);let value=end.add(1);let saved=*end;*end=0;
    let key=if MICROSOFT{environment_funcs_retired::reovim_environment_uppercase(text)}else{duplicate(text,len as usize)};*end=saved;
-   if !crate::value::reovim_tv_dict_find(v,(*ret).data.dict,key,len).is_null(){(v.free)(key.cast());continue;}
-   crate::value::reovim_tv_dict_add_str_len(v,(*ret).data.dict,key,len as usize,value,-1);(v.free)(key.cast());
+   if !crate::value::reovim_tv_dict_find(v,(*ret).data.dict,key,len).is_null(){crate::allocation::xfree(key.cast());continue;}
+   crate::value::reovim_tv_dict_add_str_len(v,(*ret).data.dict,key,len as usize,value,-1);crate::allocation::xfree(key.cast());
   }funcs_retired::native::os_free_fullenv(env);
  }
 });
@@ -56,7 +56,7 @@ if (*args.add(1)).kind==SPECIAL && (*args.add(1)).data.small==0{funcs_retired::n
 environment!(get_xdg_var_list,reovim_xdg_var_list,(kind:i32,ret:*mut Value)->(),{
  unsafe{let v=values();let list=crate::value::reovim_tv_list_alloc(v,-2);(*ret).kind=LIST;(*ret).data.list=list;(*list).refs+=1;let dirs=environment_funcs_retired::reovim_environment_xdg(kind);if dirs.is_null(){return;}let mut cursor=ptr::null();let app=environment_funcs_retired::reovim_environment_app(false);
   loop{let mut len=0;let mut dir=ptr::null();cursor=funcs_retired::native::vim_env_iter(SEPARATOR,dirs,cursor,&mut dir,&mut len);if !dir.is_null() && len>0{let entry=funcs_retired::native::concat_fnames_realloc(duplicate(dir,len),app,true);crate::value::reovim_tv_list_append_allocated_string(v,list,entry);}
-if cursor.is_null(){break;}}(v.free)(dirs.cast());
+if cursor.is_null(){break;}}crate::allocation::xfree(dirs.cast());
  }
 });
 environment!(f_stdpath,reovim_f_stdpath,(args:*mut Value,ret:*mut Value)->(),{

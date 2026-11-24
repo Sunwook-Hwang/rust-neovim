@@ -64,7 +64,8 @@ impl Names {
         unsafe {
             let b = *w.current_buf;
             b != self.buf
-                || (self.uses_full && self.full != *field::<*mut u8>(b, w.buffer_full_name))
+                || (self.uses_full
+                    && self.full != *field::<*mut u8>(b, crate::value::window::BUFFER_FULL_NAME))
                 || (self.uses_short
                     && self.short != *field::<*mut u8>(b, crate::value::window::BUF_FNAME))
         }
@@ -131,7 +132,7 @@ impl Reader {
             let b = *w.current_buf;
             *read.autocmd_did_filetype(b) = false;
             *field::<i32>(b, crate::value::window::BUFFER_NOEOL_LINE) = 0;
-            if (*field::<*mut u8>(b, w.buffer_full_name)).is_null()
+            if (*field::<*mut u8>(b, crate::value::window::BUFFER_FULL_NAME)).is_null()
                 && !self.i.filter()
                 && !self.i.name.is_null()
                 && CStr::from_ptr((*w.buffer_cpoptions).cast())
@@ -143,7 +144,7 @@ impl Reader {
                 return Err(0);
             }
             let b = *w.current_buf;
-            let full = *field::<*mut u8>(b, w.buffer_full_name);
+            let full = *field::<*mut u8>(b, crate::value::window::BUFFER_FULL_NAME);
             let short = *field::<*mut u8>(b, crate::value::window::BUF_FNAME);
             let names = Names {
                 buf: b,

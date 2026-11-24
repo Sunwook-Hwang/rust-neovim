@@ -216,10 +216,7 @@ unsafe fn allocate(n: usize) -> *mut u8 {
 }
 unsafe fn cluster(_h: &PutHost, p: *const u8) -> i32 {
     unsafe {
-        crate::grapheme::reovim_utfc_ptr2len(
-            p,
-            (*crate::storage::change::retired::reovim_storage_change_host.mbyte()).compose,
-        )
+        crate::grapheme::reovim_utfc_ptr2len(p, crate::value::mbyte::retired::utf_composinglike)
     }
 }
 unsafe fn head(_h: &PutHost, base: *const u8, p: *const u8) -> i32 {
@@ -284,13 +281,11 @@ unsafe fn next(info: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
         if *p < 128 {
             crate::render::char_info(p)
         } else {
-            let c = &*(*((&raw const crate::value::indent::retired::reovim_indent_edit_host)
-                .cast::<crate::value::indent::IndentEditHost>()))
-            .cursor;
+            let c = &crate::cursor::retired::reovim_cursor_host;
             crate::render::reovim_utfc_next_direct(
                 info,
                 c.breaks,
-                *(*c.mbyte).arabic != 0 && *(*c.mbyte).bidi == 0,
+                crate::value::mbyte::MbyteHost::arabic_shaping(),
             )
         }
     }
@@ -623,10 +618,7 @@ pub unsafe extern "C" fn reovim_do_put(
                     let mut context =
                         core::mem::MaybeUninit::<edit::text::CharacterSizeContext>::uninit();
                     let raw = context.as_mut_ptr().cast();
-                    let sizes =
-                        &*(*((&raw const crate::value::indent::retired::reovim_indent_edit_host)
-                            .cast::<crate::value::indent::IndentEditHost>()))
-                        .cursor;
+                    let sizes = &crate::cursor::retired::reovim_cursor_host;
                     let mut info = crate::render::char_info(old);
                     let mut virtual_col = 0;
                     if col > 0 && *info.ptr != 0 {
@@ -1033,12 +1025,7 @@ pub unsafe extern "C" fn reovim_do_put(
             more_lines(added);
             *window()
                 .cast::<u8>()
-                .add(
-                    (*(*((&raw const crate::value::indent::retired::reovim_indent_edit_host)
-                        .cast::<crate::value::indent::IndentEditHost>()))
-                    .cursor)
-                        .win_set_curswant,
-                )
+                .add(crate::cursor::retired::reovim_cursor_host.win_set_curswant)
                 .cast::<bool>() = true;
             let len = length((*cursor()).line);
             if (*cursor()).col > len {

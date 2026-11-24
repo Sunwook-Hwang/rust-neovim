@@ -101,10 +101,10 @@ unsafe fn one(
         if detach_shared(value, copy_id) {
             return true;
         }
-        let v = &*h.values();
+        let _v = &*h.values();
         match (*value).kind {
             STRING => {
-                (v.free)((*value).data.string.cast());
+                crate::allocation::xfree((*value).data.string.cast());
                 (*value).data.string = ptr::null_mut();
                 (*value).lock = 0;
             }

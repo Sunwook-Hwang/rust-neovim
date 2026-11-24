@@ -34,7 +34,7 @@ pub(crate) unsafe fn advance(window: *mut core::ffi::c_void, column: i32) -> i32
             context.as_mut_ptr().cast(),
             (*((&raw const crate::value::marks::retired::reovim_mark_host)
                 .cast::<crate::value::marks::MarkHost>()))
-            .cursor,
+            .cursor(),
         )
     }
 }
@@ -67,7 +67,7 @@ pub(crate) unsafe fn check_column(window: *mut core::ffi::c_void) {
             window,
             (*((&raw const crate::value::marks::retired::reovim_mark_host)
                 .cast::<crate::value::marks::MarkHost>()))
-            .cursor,
+            .cursor(),
         )
     }
 }
@@ -86,7 +86,7 @@ pub(crate) unsafe fn check_visual() {
         crate::cursor::reovim_check_visual_pos(
             (*((&raw const crate::value::marks::retired::reovim_mark_host)
                 .cast::<crate::value::marks::MarkHost>()))
-            .cursor,
+            .cursor(),
         )
     }
 }
@@ -468,7 +468,7 @@ pub unsafe extern "C" fn reovim_replace_do_bs(limit: i32, host: *const Lifecycle
                     // Native counts cluster bytes from the original p on each iteration.
                     index += crate::grapheme::reovim_utfc_ptr2len(
                         p,
-                        (*crate::input::edit::edit_hf::mbyte()).compose,
+                        crate::value::mbyte::retired::utf_composinglike,
                     );
                 }
                 column -= start_column;

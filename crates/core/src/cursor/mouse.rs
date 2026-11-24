@@ -39,7 +39,7 @@ unsafe fn next(h: &ViewportHost, ci: crate::render::StrCharInfo) -> crate::rende
             crate::render::reovim_utfc_next_direct(
                 ci,
                 c.breaks,
-                *(*c.mbyte).arabic != 0 && *(*c.mbyte).bidi == 0,
+                crate::value::mbyte::MbyteHost::arabic_shaping(),
             )
         }
     }
@@ -169,7 +169,7 @@ unsafe fn line_len(h: &ViewportHost, n: i32) -> i32 {
                     plines::reovim_win_chartabsize(*(*h.windows).current_win, line, col, h.text);
                 line = line.add(crate::grapheme::reovim_utfc_ptr2len(
                     line,
-                    (*(*h.cursor).mbyte).compose,
+                    crate::value::mbyte::retired::utf_composinglike,
                 ) as usize);
                 if *line == 0 {
                     break;
@@ -271,7 +271,7 @@ unsafe fn word_end(s: &Host, p: *mut Position) {
             let col = (*p).col
                 + crate::grapheme::reovim_utfc_ptr2len(
                     line.add((*p).col as usize),
-                    (*(*h.cursor).mbyte).compose,
+                    crate::value::mbyte::retired::utf_composinglike,
                 );
             if class(s, line.add(col as usize)) != category {
                 if **(*h.cursor).selection == b'e' {

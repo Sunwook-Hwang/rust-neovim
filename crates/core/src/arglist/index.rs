@@ -11,12 +11,12 @@ pub(super) unsafe fn matches_buffer(
     h: &Host,
 ) -> bool {
     unsafe {
-        let w = &*h.windows;
+        let _w = &*h.windows;
         let item = entry(list, index);
         if load::<i32>(buf, crate::value::window::BUF_NUMBER) == (*item).number {
             return true;
         }
-        let name = load::<*mut u8>(buf, w.buffer_full_name);
+        let name = load::<*mut u8>(buf, crate::value::window::BUFFER_FULL_NAME);
         !name.is_null() && (h.full_compare)(reovim_arglist_name(item, h), name, true, true) & 1 != 0
     }
 }

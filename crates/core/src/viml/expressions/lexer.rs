@@ -396,7 +396,7 @@ pub(crate) unsafe fn reovim_viml_next_token(state: *mut State, flags: i32) -> To
                     token.length = crate::grapheme::reovim_utfc_ptr2len_len(
                         line.data,
                         line.size as i32,
-                        (*crate::viml::retired::reovim_viml_reader_host.0.mbyte).compose,
+                        crate::value::mbyte::retired::utf_composinglike,
                     ) as usize;
                     invalid_token(&mut token, 20, c"E15: Unidentified character: %.*s");
                 }

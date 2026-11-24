@@ -874,8 +874,8 @@ impl CompleteHost {
         unsafe {
             let owner = (&raw const crate::value::marks::retired::reovim_mark_host)
                 .cast::<crate::value::marks::MarkHost>();
-            crate::cursor::reovim_check_cursor_lnum(window, (*owner).cursor);
-            crate::cursor::reovim_check_cursor_col(window, (*owner).cursor)
+            crate::cursor::reovim_check_cursor_lnum(window, (*owner).cursor());
+            crate::cursor::reovim_check_cursor_col(window, (*owner).cursor())
         }
     }
     #[inline]
@@ -1058,7 +1058,7 @@ export_c!(reovim_ins_compl_item_free,(entry:*mut Match)->(),h,{
     (*h.input()).free((*entry).text.data.cast());(*entry).text.data=ptr::null_mut();(*entry).text.size=0;
     if (*entry).flags & 2!=0 {(*h.input()).free((*entry).filename.cast());}
     for text in (*entry).display {(*h.input()).free(text.cast());}
-    ((*h.values()).clear)(ptr::addr_of_mut!((*entry).user_data));(*h.input()).free(entry.cast());
+    crate::value::typval_retired::entry_tv_clear(ptr::addr_of_mut!((*entry).user_data));(*h.input()).free(entry.cast());
 });
 export!(reovim_ins_compl_make_cyclic,()->i32,h,{
     let mut entry= *h.first();if entry.is_null() {return 0;}
@@ -1178,7 +1178,7 @@ export!(reovim_clear_cpt_callbacks,(callbacks:*mut *mut Callback,count:i32)->(),
 export!(reovim_copy_cpt_callbacks,(destination:*mut *mut Callback,destination_count:*mut i32,source:*mut Callback,count:i32)->(),h,{
     if count==0 {return;}
     reovim_clear_cpt_callbacks(destination,*destination_count,h);
-    *destination=((*h.values()).calloc)(count as usize,core::mem::size_of::<Callback>()).cast();
+    *destination=crate::allocation::xcalloc(count as usize,core::mem::size_of::<Callback>()).cast();
     *destination_count=count;
     for index in 0..count as usize {
         let callback=source.add(index);
@@ -1253,7 +1253,7 @@ export!(reovim_set_cpt_callbacks,(args:*mut crate::options::OptionSet)->i32,h,{
     let count=buffer.cast::<u8>().add(h.buffer_callback_count_offset()).cast::<i32>();
     reovim_clear_cpt_callbacks(callbacks,*count,h);*count=0;
     let source_count=reovim_get_cpt_sources_count(h);if source_count==0 {return 1;}
-    *callbacks=((*h.values()).calloc)(source_count as usize,core::mem::size_of::<Callback>()).cast();*count=source_count;
+    *callbacks=crate::allocation::xcalloc(source_count as usize,core::mem::size_of::<Callback>()).cast();*count=source_count;
     let mut source= *buffer.cast::<u8>().add(h.complete_option_offset()).cast::<*mut u8>();
     let mut text=[0u8;512];let mut index=0;
     while *source!=0 {
@@ -1481,7 +1481,7 @@ export!(reovim_ins_compl_add,(text:*mut u8,length:i32,filename:*mut u8,display:*
         }
     }
     reovim_ins_compl_del_pum(h);
-    let entry=((*h.values()).calloc)(1,core::mem::size_of::<Match>()).cast::<Match>();
+    let entry=crate::allocation::xcalloc(1,core::mem::size_of::<Match>()).cast::<Match>();
     (*entry).number=if flags & 1!=0 {0} else {-1};
     (*entry).text=ApiString{data:duplicate(h,text,length as usize),size:length as usize};
     let current= *h.current();
@@ -1541,12 +1541,12 @@ export!(reovim_ins_compl_add_tv,(value:*mut Value,direction:i32,fast:bool)->i32,
         empty=crate::value::reovim_tv_dict_get_number_def(h.values(),dict,c"empty".as_ptr().cast(),0)!=0;
         if !h.dictionary_string(dict,c"equal".as_ptr().cast(),false).is_null() && crate::value::reovim_tv_dict_get_number_def(h.values(),dict,c"equal".as_ptr().cast(),0)!=0 {flags|=8;}
         word
-    } else {((*h.values()).string)(value,ptr::null_mut(),true).cast_mut()};
+    } else {crate::value::typval_retired::reovim_value_string(value,ptr::null_mut(),true).cast_mut()};
     if word.is_null() || (!empty && *word==0) {
-        reovim_free_cptext(display.as_ptr(),h);((*h.values()).clear)(&mut user_data);return 0;
+        reovim_free_cptext(display.as_ptr(),h);crate::value::typval_retired::entry_tv_clear(&mut user_data);return 0;
     }
     let result=reovim_ins_compl_add(word,-1,ptr::null_mut(),display.as_ptr(),true,&mut user_data,direction,flags,allow_duplicate,highlight.as_ptr(),i32::MIN,h);
-    if result!=1 {((*h.values()).clear)(&mut user_data);}
+    if result!=1 {crate::value::typval_retired::entry_tv_clear(&mut user_data);}
     result
 });
 
@@ -1627,7 +1627,7 @@ export!(reovim_cpt_sources_clear,()->(),h,{
 });
 export!(reovim_setup_cpt_sources,()->(),h,{
     reovim_cpt_sources_clear(h);let count=reovim_get_cpt_sources_count(h);if count==0 {return;}
-    let sources=((*h.values()).calloc)(count as usize,core::mem::size_of::<Source>()).cast::<Source>();*h.sources().cast_mut()=sources.cast();
+    let sources=crate::allocation::xcalloc(count as usize,core::mem::size_of::<Source>()).cast::<Source>();*h.sources().cast_mut()=sources.cast();
     let mut source= *(*h.current_buffer()).cast::<u8>().add(h.complete_option_offset()).cast::<*mut u8>();
     let mut index=0;
     while *source!=0 {
@@ -2021,8 +2021,8 @@ export!(reovim_is_cpt_func_refresh_always,()->bool,h,{
     let sources= *h.sources() as *mut Source;for index in 0..*h.source_count() {if (*sources.add(index as usize)).refresh_always {return true;}}false
 });
 export!(reovim_find_word_start,(text:*mut u8)->*mut u8,h,{
-    let mut p=text;let m=&*(*h.options()).mbyte;
-    while *p!=0 && *p!=10 && h.word_class(p)<=1 {p=p.add(crate::grapheme::reovim_utfc_ptr2len(p,m.compose) as usize);}p
+    let mut p=text;let _m=&*(*h.options()).mbyte;
+    while *p!=0 && *p!=10 && h.word_class(p)<=1 {p=p.add(crate::grapheme::reovim_utfc_ptr2len(p,crate::value::mbyte::retired::utf_composinglike) as usize);}p
 });
 export!(reovim_find_line_end,(text:*mut u8)->*mut u8,h,{
     let _=h;let mut p=text.add(core::ffi::CStr::from_ptr(text.cast()).to_bytes().len());while p>text && matches!(*p.sub(1),10|13) {p=p.sub(1);}p
@@ -2066,7 +2066,7 @@ export!(reovim_find_common_prefix,(prefix_length:*mut usize,current_buffer_only:
                     let mut count=0i32;let mut a=first;let mut b=(*entry).text.data;
                     while count<length && *a!=0 && *b!=0 {
                         let size=crate::utf8::lead_length(*a);if size!=crate::utf8::lead_length(*b) || core::slice::from_raw_parts(a,size)!=core::slice::from_raw_parts(b,size) {break;}
-                        count+=size as i32;let compose=(*(*h.options()).mbyte).compose;a=a.add(crate::grapheme::reovim_utfc_ptr2len(a,compose) as usize);b=b.add(crate::grapheme::reovim_utfc_ptr2len(b,compose) as usize);
+                        count+=size as i32;let compose=crate::value::mbyte::retired::utf_composinglike;a=a.add(crate::grapheme::reovim_utfc_ptr2len(a,compose) as usize);b=b.add(crate::grapheme::reovim_utfc_ptr2len(b,compose) as usize);
                     }
                     length=count;if length==0 {break;}
                 }
@@ -2249,7 +2249,7 @@ export!(reovim_f_complete_check,(_arguments:*mut Value,result:*mut Value,_functi
 });
 
 export!(reovim_thesaurus_add_words_in_line,(filename:*mut u8,buffer:*mut *mut u8,direction:i32,skip:*const u8)->i32,h,{
-    let mut status=1;let mut text= *buffer;let compose=(*(*h.options()).mbyte).compose;
+    let mut status=1;let mut text= *buffer;let compose=crate::value::mbyte::retired::utf_composinglike;
     while !*h.interrupted() {
         text=reovim_find_word_start(text,h);if matches!(*text,0|10) {break;}
         let start=text;
@@ -2378,7 +2378,7 @@ export!(reovim_expand_by_function,(kind:i32,base:*mut u8,callback:*mut Callback)
     let position= *completion_cursor(h);*h.text_lock()+=1;let mut result=Value{kind:0,lock:0,data:crate::value::Payload{number:0}};
     let mut list=ptr::null_mut();let mut dictionary=ptr::null_mut();
     if crate::value::expression::evaluator::reovim_callback_call(crate::input::state::state_hf::evaluator(),callback,2,arguments.as_mut_ptr(),&mut result) {
-        match result.kind {4=>list=result.data.list,5=>dictionary=result.data.dict,_=>((*h.values()).clear)(&mut result)}
+        match result.kind {4=>list=result.data.list,5=>dictionary=result.data.dict,_=>crate::value::typval_retired::entry_tv_clear(&mut result)}
     }
     *h.text_lock()-=1;*completion_cursor(h)=position;h.check_cursor(*crate::input::buffer::buffer_hf::current_window());h.validate_cursor(*crate::input::buffer::buffer_hf::current_window());
     let cursor= *completion_cursor(h);
@@ -2493,7 +2493,7 @@ export!(reovim_get_next_dict_tsr_completion,(kind:i32,dictionary:*mut u8,flags:i
 });
 export!(reovim_ins_compl_show_filename,()->(),h,{
     let lead=crate::options::retired::translate(c"match in file".as_ptr().cast());let mut space= *h.status_column()-(*h.input()).string_width(lead)-2;if space<=0 {return;}
-    let filename=(**h.shown()).filename;let mut start=filename;let mut end=filename;let compose=(*(*h.options()).mbyte).compose;
+    let filename=(**h.shown()).filename;let mut start=filename;let mut end=filename;let compose=crate::value::mbyte::retired::utf_composinglike;
     while *end!=0 {
         space-=crate::value::expression::text::reovim_ptr2cells(h.text(),end);
         while space<0 {space+=crate::value::expression::text::reovim_ptr2cells(h.text(),start);start=start.add(crate::grapheme::reovim_utfc_ptr2len(start,compose) as usize);}
@@ -2770,7 +2770,7 @@ export!(reovim_fuzzy_longest_match,()->(),h,{
     let count= *h.best_count() as usize;if count>usize::MAX/core::mem::size_of::<*mut Match>() {return;}
     let matches=(*h.input()).allocate(count*core::mem::size_of::<*mut Match>()).cast::<*mut Match>();*h.best_matches()=matches;
     for index in 0..count {if entry.is_null() {break;}*matches.add(index)=entry;entry=(*entry).next;}
-    let mut prefix=(**matches).text.data;let mut length=(**matches).text.size as i32;let compose=(*(*h.options()).mbyte).compose;
+    let mut prefix=(**matches).text.data;let mut length=(**matches).text.size as i32;let compose=crate::value::mbyte::retired::utf_composinglike;
     for index in 1..count {
         let mut match_text=(*(*matches.add(index))).text.data;let mut text=prefix;let mut matched=0;
         while matched<length && *match_text!=0 && *text!=0 {
@@ -2787,7 +2787,7 @@ export!(reovim_fuzzy_longest_match,()->(),h,{
 });
 
 export!(reovim_get_register_completion,()->(),h,{
-    let mut direction= *h.direction();let adding= *h.continuation() & 1!=0;let compose=(*(*h.options()).mbyte).compose;
+    let mut direction= *h.direction();let adding= *h.continuation() & 1!=0;let compose=crate::value::mbyte::retired::utf_composinglike;
     for index in 0..39 {
         let name=super::register::name(index) as i32;if !super::register::reovim_valid_yank_reg(name,false,h.registers()) || name==95 {continue;}
         let register=super::register::reovim_copy_register(name,h.registers());
@@ -3020,7 +3020,7 @@ export!(reovim_get_next_filename_completion,()->(),h,{
     crate::completion::reovim_tilde_replace((*h.pattern()).data,count,matches,h.options());
     if h.backslash_paths()
         && *field::<*mut u8>(*h.current_buffer(),h.complete_slash_offset())!=0 {
-            let compose=(*(*h.options()).mbyte).compose;
+            let compose=crate::value::mbyte::retired::utf_composinglike;
             for index in 0..count {let mut p= *matches.add(index as usize);while *p!=0 {let slash= *field::<*mut u8>(*h.current_buffer(),h.complete_slash_offset());if slash==b's' && *p==b'\\' {*p=b'/';} else if slash==b'b' && *p==b'/' {*p=b'\\';}p=p.add(crate::grapheme::reovim_utfc_ptr2len(p,compose) as usize);}}
         }
     if collect {

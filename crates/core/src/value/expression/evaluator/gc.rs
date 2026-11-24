@@ -37,7 +37,7 @@ macro_rules! marking {
  };
 }
 unsafe fn values() -> &'static ValueHost {
-    unsafe { &*(*(*crate::host_tables::evaluator()).expression).value }
+    &crate::value::typval_retired::reovim_value_host
 }
 pub(super) fn user_host() -> *const userfunc::UserFunctionHost {
     (&raw const hosts::reovim_user_function_host).cast()
@@ -73,15 +73,15 @@ marking!(set_ref_in_ht,reovim_gc_hash,(table:*mut HashTable,id:i32,list:*mut *mu
    if !abort{let mut todo=(*table).used;let mut slot=(*table).array;
     while todo>0{if !(*slot).key.is_null() && (*slot).key!=v.removed{todo-=1;abort=abort || set_ref_in_item(ptr::addr_of_mut!((*crate::value::dict_slot_item(slot)).value),id,&mut hash,list);}slot=slot.add(1);}
    }
-   if hash.is_null(){break;}table=(*hash).table;let old=hash;hash=(*hash).previous;(v.free)(old.cast());
+   if hash.is_null(){break;}table=(*hash).table;let old=hash;hash=(*hash).previous;crate::allocation::xfree(old.cast());
   }abort
  }
 });
 marking!(set_ref_in_list_items,reovim_gc_list,(list:*mut List,id:i32,hash:*mut *mut HashStack)->bool,{
  unsafe{
-  let v=values();let mut stack=ptr::null_mut::<ListStack>();let mut list=list;let mut abort=false;
+  let _v=values();let mut stack=ptr::null_mut::<ListStack>();let mut list=list;let mut abort=false;
   loop{let mut item=if list.is_null(){ptr::null_mut()}else{(*list).first};while !item.is_null(){if abort{break;}abort=set_ref_in_item(ptr::addr_of_mut!((*item).value),id,hash,&mut stack);item=(*item).next;}
-   if stack.is_null(){break;}list=(*stack).list;let old=stack;stack=(*stack).previous;(v.free)(old.cast());
+   if stack.is_null(){break;}list=(*stack).list;let old=stack;stack=(*stack).previous;crate::allocation::xfree(old.cast());
   }abort
  }
 });
@@ -89,7 +89,7 @@ marking!(set_ref_in_item_dict,reovim_gc_dict,(dict:*mut Dict,id:i32,hash:*mut *m
  unsafe{
   if dict.is_null() || (*dict).copy_id==id{return false;}(*dict).copy_id=id;
   if hash.is_null(){return set_ref_in_ht(ptr::addr_of_mut!((*dict).table),id,list);}
-  let node=(values().malloc)(core::mem::size_of::<HashStack>()).cast::<HashStack>();ptr::write(node,HashStack{table:ptr::addr_of_mut!((*dict).table),previous:*hash});*hash=node;
+  let node=crate::allocation::xmalloc(core::mem::size_of::<HashStack>()).cast::<HashStack>();ptr::write(node,HashStack{table:ptr::addr_of_mut!((*dict).table),previous:*hash});*hash=node;
   let head=ptr::addr_of_mut!((*dict).watchers);let mut node=(*head).next;
   while node!=head{let watcher=node.cast::<u8>().sub(core::mem::offset_of!(DictWatcher,node)).cast::<DictWatcher>();let _=callback(ptr::addr_of_mut!((*watcher).callback),id,hash,list);node=(*node).next;}
   false
@@ -99,7 +99,7 @@ marking!(set_ref_in_item_list,reovim_gc_item_list,(value:*mut List,id:i32,hash:*
  unsafe{
   if value.is_null() || (*value).copy_id==id{return false;}(*value).copy_id=id;
   if list.is_null(){return set_ref_in_list_items(value,id,hash);}
-  let node=(values().malloc)(core::mem::size_of::<ListStack>()).cast::<ListStack>();ptr::write(node,ListStack{list:value,previous:*list});*list=node;false
+  let node=crate::allocation::xmalloc(core::mem::size_of::<ListStack>()).cast::<ListStack>();ptr::write(node,ListStack{list:value,previous:*list});*list=node;false
  }
 });
 marking!(set_ref_in_item_partial,reovim_gc_partial,(partial:*mut Partial,id:i32,hash:*mut *mut HashStack,list:*mut *mut ListStack)->bool,{

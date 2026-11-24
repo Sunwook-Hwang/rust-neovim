@@ -15,5 +15,5 @@ evaluation!(f_matchstr,reovim_f_matchstr,(e:*const EvaluatorHost,args:*mut Value
 evaluation!(f_matchstrpos,reovim_f_matchstrpos,(e:*const EvaluatorHost,args:*mut Value,ret:*mut Value)->(),{unsafe{find_some_match(e,args,ret,4);}});
 
 evaluation!(f_id,reovim_f_id,(e:*const EvaluatorHost,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let format=c"%p".as_ptr().cast();let len=e.format_values(ptr::null_mut(),0,format,args);(*ret).kind=STRING;(*ret).data.string=(e.values().malloc)(len as usize+1).cast();e.format_values((*ret).data.string,len as usize+1,format,args);}
+ unsafe{let format=c"%p".as_ptr().cast();let len=e.format_values(ptr::null_mut(),0,format,args);(*ret).kind=STRING;(*ret).data.string=crate::allocation::xmalloc(len as usize+1).cast();e.format_values((*ret).data.string,len as usize+1,format,args);}
 });

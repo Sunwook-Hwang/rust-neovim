@@ -101,18 +101,6 @@ pub(crate) unsafe extern "C" fn reovim_value_func_unref(s: *const u8) {
     unsafe { expression::evaluator::userfunc::retired::entry_func_unref(s.cast_mut()) }
 }
 
-unsafe extern "C" fn reovim_value_xmalloc(size: usize) -> *mut c_void {
-    unsafe { crate::allocation::xmalloc(size) }
-}
-
-unsafe extern "C" fn reovim_value_xcalloc(count: usize, size: usize) -> *mut c_void {
-    unsafe { crate::allocation::xcalloc(count, size) }
-}
-
-unsafe extern "C" fn reovim_value_xfree(ptr: *mut c_void) {
-    unsafe { crate::allocation::xfree(ptr) }
-}
-
 pub(crate) unsafe extern "C" fn reovim_value_partial_unref(p: *mut c_void) {
     unsafe {
         expression::evaluator::reovim_partial_unref(
@@ -149,7 +137,11 @@ pub(crate) unsafe extern "C" fn reovim_value_string_error(fmt: *const u8, s: *co
     }
 }
 
-unsafe extern "C" fn reovim_value_string(tv: *const Value, buf: *mut u8, check: bool) -> *const u8 {
+pub(crate) unsafe extern "C" fn reovim_value_string(
+    tv: *const Value,
+    buf: *mut u8,
+    check: bool,
+) -> *const u8 {
     unsafe {
         if buf.is_null() {
             if check {
@@ -192,7 +184,7 @@ pub(crate) unsafe extern "C" fn reovim_value_readonly(
     unsafe { expression::evaluator::vars::retired::entry_var_check_ro(i32::from(flags), name, len) }
 }
 
-unsafe extern "C" fn reovim_value_translate(s: *const u8) -> *const u8 {
+pub(crate) unsafe extern "C" fn reovim_value_translate(s: *const u8) -> *const u8 {
     s
 }
 
@@ -242,16 +234,10 @@ unsafe impl Sync for ControlHost {}
 #[unsafe(no_mangle)]
 pub static reovim_value_host: ValueHost = ValueHost {
     array: &raw const reovim_array_host,
-    malloc: reovim_value_xmalloc,
-    calloc: reovim_value_xcalloc,
-    free: reovim_value_xfree,
-    clear: entry_tv_clear,
-    string: reovim_value_string,
     num_errors: (&raw const NUM_ERRORS).cast(),
     str_errors: (&raw const STR_ERRORS).cast(),
     intern_error: c"E685: Internal error: %s".as_ptr().cast(),
     list_index_error: c"E684: List index out of range: %lld".as_ptr().cast(),
-    translate_text: reovim_value_translate,
     empty: c"".as_ptr().cast(),
     gc_list: &raw mut GC_FIRST_LIST,
     gc_dict: &raw mut GC_FIRST_DICT,

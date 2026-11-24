@@ -126,7 +126,7 @@ startup!(reovim_set_init_3, (), s, a, h, {
             }
         }
     }
-    ((*(*h.windows).values).free)(shell.cast());
+    crate::allocation::xfree(shell.cast());
     if (*h.windows).buffer_empty(*(*h.windows).current_buf)
         && lifecycle::reovim_option_was_set(super::FILEFORMATS_INDEX, h.table)
     {
@@ -157,7 +157,7 @@ startup!(reovim_free_all_options, (), s, a, h, {
     }
     for index in 0..3 {
         let slot = *s.clear_strings.add(index);
-        ((*(*h.windows).values).free)((*slot).cast());
+        crate::allocation::xfree((*slot).cast());
         *slot = ptr::null_mut();
     }
 });

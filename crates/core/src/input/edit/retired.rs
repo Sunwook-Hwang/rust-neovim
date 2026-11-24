@@ -63,10 +63,10 @@ pub(super) unsafe extern "C" fn reovim_insert_exit_mark() {
     unsafe {
         let h = host_tables::mark();
         let m = &*h;
-        let window = *m.current_win;
+        let window = *m.current_win();
         let cursor = *window.cast::<u8>().add(136_usize).cast::<Position>();
         let view = crate::value::marks::reovim_mark_view_make(window, cursor, h);
-        let buffer = (*m.current_buf).cast::<u8>();
+        let buffer = (*m.current_buf()).cast::<u8>();
         let mark = buffer
             .add(B_LAST_INSERT)
             .cast::<crate::value::marks::Mark>();
@@ -87,7 +87,7 @@ pub(super) unsafe extern "C" fn reovim_insert_exit_mark() {
 /// `buf_meta_total(curbuf, kMTMetaInline) > 0`.
 pub(super) unsafe extern "C" fn reovim_insert_inline_text() -> bool {
     unsafe {
-        *(*(*host_tables::mark()).current_buf)
+        *(*(*host_tables::mark()).current_buf())
             .cast::<u8>()
             .add(B_META_INLINE)
             .cast::<u32>()
@@ -133,7 +133,7 @@ pub(super) unsafe fn km_startsel() -> *const bool {
     unsafe { (*host_tables::option()).keymodel_start }
 }
 pub(super) unsafe fn ins_at_eol() -> *mut bool {
-    unsafe { (*host_tables::normal_mode()).ins_at_eol }
+    unsafe { (*host_tables::normal_mode()).ins_at_eol() }
 }
 pub(super) unsafe fn p_sol() -> *const i32 {
     unsafe { (*host_tables::window()).start_of_line }
@@ -172,7 +172,7 @@ pub(super) unsafe fn edit_submode_extra() -> *mut *mut u8 {
     crate::input::complete::retired::reovim_complete_host.extra_submode()
 }
 pub(super) unsafe fn p_sta() -> *const i32 {
-    unsafe { (*host_tables::normal_mode()).smarttab }
+    unsafe { (*host_tables::normal_mode()).smarttab() }
 }
 
 #[unsafe(no_mangle)]

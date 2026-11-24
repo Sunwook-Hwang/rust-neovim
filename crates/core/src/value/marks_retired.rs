@@ -154,30 +154,87 @@ pub(super) unsafe extern "C" fn reovim_mark_shorten(s: *mut u8, d: *const u8) ->
     unsafe { crate::paths::retired::entry_path_shorten_fname(s, d.cast_mut()) }
 }
 
-unsafe impl Sync for MarkHost {}
-
 #[unsafe(no_mangle)]
-pub static reovim_mark_host: MarkHost = MarkHost {
-    values: &raw const crate::value::typval_retired::reovim_value_host,
-    mbyte: &raw const crate::value::mbyte::retired::reovim_mbyte_host,
-    cursor: &raw const reovim_cursor_host,
-    current_buf: (&raw mut globals::curbuf).cast(),
-    current_win: (&raw mut globals::curwin).cast(),
-    current_tab: (&raw mut globals::curtab).cast(),
-    global_marks: (&raw mut globals::namedfm).cast(),
-    scratch_mark: &raw mut reovim_position_mark,
-    move_copy: &raw mut reovim_move_mark,
-    global_busy: (&raw const globals::global_busy).cast(),
-    listcmd_busy: (&raw mut globals::listcmd_busy).cast(),
-    command_flags: (&raw const globals::cmdmod).cast(),
-    jump_flags: (&raw const globals::jop_flags).cast(),
-    first_win: (&raw mut globals::firstwin).cast(),
-    first_tab: (&raw const globals::first_tabpage).cast(),
-    saved_cursor: (&raw mut globals::saved_cursor).cast(),
-    columns: (&raw const globals::Columns).cast(),
-    name_buffer: (&raw mut globals::NameBuff).cast(),
-    did_title: &raw mut reovim_mark_did_title,
-};
+pub static reovim_mark_host: MarkHost = MarkHost(0);
+
+impl MarkHost {
+    #[inline(always)]
+    pub(super) fn values(&self) -> *const ValueHost {
+        &raw const crate::value::typval_retired::reovim_value_host
+    }
+    #[inline(always)]
+    pub(crate) fn mbyte(&self) -> *const crate::value::mbyte::MbyteHost {
+        &raw const crate::value::mbyte::retired::reovim_mbyte_host
+    }
+    #[inline(always)]
+    pub(crate) fn cursor(&self) -> *const crate::cursor::CursorHost {
+        &raw const reovim_cursor_host
+    }
+    #[inline(always)]
+    pub(crate) fn current_buf(&self) -> *mut *mut c_void {
+        (&raw mut globals::curbuf).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn current_win(&self) -> *mut *mut c_void {
+        (&raw mut globals::curwin).cast()
+    }
+    #[inline(always)]
+    pub(super) fn current_tab(&self) -> *mut *mut c_void {
+        (&raw mut globals::curtab).cast()
+    }
+    #[inline(always)]
+    pub(super) fn global_marks(&self) -> *mut ExtendedMark {
+        (&raw mut globals::namedfm).cast()
+    }
+    #[inline(always)]
+    pub(super) fn scratch_mark(&self) -> *mut Mark {
+        &raw mut reovim_position_mark
+    }
+    #[inline(always)]
+    pub(super) fn move_copy(&self) -> *mut Mark {
+        &raw mut reovim_move_mark
+    }
+    #[inline(always)]
+    pub(super) fn global_busy(&self) -> *const i32 {
+        (&raw const globals::global_busy).cast()
+    }
+    #[inline(always)]
+    pub(super) fn listcmd_busy(&self) -> *mut bool {
+        (&raw mut globals::listcmd_busy).cast()
+    }
+    #[inline(always)]
+    pub(super) fn command_flags(&self) -> *const i32 {
+        (&raw const globals::cmdmod).cast()
+    }
+    #[inline(always)]
+    pub(crate) fn jump_flags(&self) -> *const u32 {
+        (&raw const globals::jop_flags).cast()
+    }
+    #[inline(always)]
+    pub(super) fn first_win(&self) -> *mut *mut c_void {
+        (&raw mut globals::firstwin).cast()
+    }
+    #[inline(always)]
+    pub(super) fn first_tab(&self) -> *const *mut c_void {
+        (&raw const globals::first_tabpage).cast()
+    }
+    #[inline(always)]
+    pub(super) fn saved_cursor(&self) -> *mut Position {
+        (&raw mut globals::saved_cursor).cast()
+    }
+    #[inline(always)]
+    pub(super) fn columns(&self) -> *const i32 {
+        (&raw const globals::Columns).cast()
+    }
+    #[inline(always)]
+    pub(super) fn name_buffer(&self) -> *mut u8 {
+        (&raw mut globals::NameBuff).cast()
+    }
+    #[inline(always)]
+    pub(super) fn did_title(&self) -> *mut bool {
+        &raw mut reovim_mark_did_title
+    }
+}
 
 macro_rules! c_entry {
     ($c:literal, $name:ident, $target:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {

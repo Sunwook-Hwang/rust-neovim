@@ -34,7 +34,7 @@ unsafe fn evaluator() -> *const EvaluatorHost {
 }
 
 unsafe fn values() -> &'static ValueHost {
-    unsafe { &*(*(*evaluator()).expression).value }
+    &crate::value::typval_retired::reovim_value_host
 }
 
 unsafe fn text_host() -> *const super::super::text::TextHost {
@@ -93,7 +93,7 @@ pub(crate) unsafe fn reovim_debug_check_backtrace() {
                 (*retired::debug_backtrace_level()) = maximum;
                 retired::reovim_debugger_native_message(1, maximum, ptr::null(), ptr::null());
             }
-            (values().free)(name.cast());
+            crate::allocation::xfree(name.cast());
         }
     }
 }
@@ -146,7 +146,7 @@ pub(crate) unsafe fn reovim_debug_show_backtrace(command: *const u8) {
                 *next = b'.';
                 current = next.add(2);
             }
-            (values().free)(name.cast());
+            crate::allocation::xfree(name.cast());
         }
         let line = retired::reovim_debugger_native_source_line();
         retired::reovim_debugger_native_message(
@@ -270,7 +270,7 @@ pub(crate) unsafe fn reovim_debug_check_skipped(command: *mut ExCommand) -> bool
 
 unsafe fn replace_value_text(slot: *mut *mut u8, value: *mut Value) {
     unsafe {
-        (values().free)((*slot).cast());
+        crate::allocation::xfree((*slot).cast());
         *slot = parser::reovim_typval_tostring(evaluator(), value, true);
     }
 }
@@ -292,7 +292,7 @@ pub(crate) unsafe fn reovim_debug_find(
         let mut name = filename;
         if !file && *filename == SNR[0] {
             let len = crate::garray::string_len(filename);
-            name = (values().malloc)(len + 3).cast();
+            name = crate::allocation::xmalloc(len + 3).cast();
             ptr::copy_nonoverlapping(c"<SNR>".as_ptr().cast::<u8>(), name, 5);
             ptr::copy_nonoverlapping(filename.add(3), name.add(5), len - 2);
         }
@@ -352,7 +352,7 @@ pub(crate) unsafe fn reovim_debug_find(
             index = index.wrapping_add(1);
         }
         if name != filename {
-            (values().free)(name.cast());
+            crate::allocation::xfree(name.cast());
         }
         line
     }
@@ -389,7 +389,7 @@ pub(crate) unsafe fn reovim_debug_has_profiling(
 unsafe fn duplicate(text: *const u8) -> *mut u8 {
     unsafe {
         let len = crate::garray::string_len(text) + 1;
-        let copy = (values().malloc)(len).cast();
+        let copy = crate::allocation::xmalloc(len).cast();
         ptr::copy_nonoverlapping(text, copy, len);
         copy
     }
@@ -477,13 +477,13 @@ pub(crate) unsafe fn reovim_debug_parse(arg: *mut u8, array: *mut GArray) -> i32
                 return 0;
             }
             text = retired::expand_env_save(first);
-            (values().free)(first.cast());
+            crate::allocation::xfree(first.cast());
             if text.is_null() {
                 return 0;
             }
             if *text != b'*' {
                 (*entry).name = retired::fix_fname(text);
-                (values().free)(text.cast());
+                crate::allocation::xfree(text.cast());
             } else {
                 (*entry).name = text;
             }
@@ -510,10 +510,10 @@ pub(crate) unsafe fn reovim_debug_add(command: *mut ExCommand) {
             let pattern = retired::reovim_debugger_native_pattern((*entry).name);
             if !pattern.is_null() {
                 (*entry).program = retired::vim_regcomp(pattern, REGEX_FLAGS);
-                (values().free)(pattern.cast());
+                crate::allocation::xfree(pattern.cast());
             }
             if pattern.is_null() || (*entry).program.is_null() {
-                (values().free)((*entry).name.cast());
+                crate::allocation::xfree((*entry).name.cast());
             } else {
                 if (*entry).line == 0 {
                     (*entry).line = 1;
@@ -578,7 +578,7 @@ pub(crate) unsafe fn reovim_debug_delete(command: *mut ExCommand) {
                     best = (*item).line;
                 }
             }
-            (values().free)((*wanted).name.cast());
+            crate::allocation::xfree((*wanted).name.cast());
         }
         if remove < 0 {
             retired::reovim_debugger_native_message(9, 0, arg, ptr::null());
@@ -586,7 +586,7 @@ pub(crate) unsafe fn reovim_debug_delete(command: *mut ExCommand) {
         }
         while (*array).len != 0 {
             let entry = (*array).data.cast::<Entry>().add(remove as usize);
-            (values().free)((*entry).name.cast());
+            crate::allocation::xfree((*entry).name.cast());
             if (*entry).kind == 3 && !(*entry).value.is_null() {
                 crate::value::reovim_tv_free(values(), (*entry).value);
             }
@@ -689,19 +689,19 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
         }
         if !retired::debug_oldval.is_null() {
             retired::reovim_debugger_native_message(14, 0, retired::debug_oldval, ptr::null());
-            (values().free)(retired::debug_oldval.cast());
+            crate::allocation::xfree(retired::debug_oldval.cast());
             retired::debug_oldval = ptr::null_mut();
         }
         if !retired::debug_newval.is_null() {
             retired::reovim_debugger_native_message(15, 0, retired::debug_newval, ptr::null());
-            (values().free)(retired::debug_newval.cast());
+            crate::allocation::xfree(retired::debug_newval.cast());
             retired::debug_newval = ptr::null_mut();
         }
         let name = retired::reovim_debugger_native_stack_name();
         if !name.is_null() {
             retired::reovim_debugger_native_message(16, 0, name, ptr::null());
         }
-        (values().free)(name.cast());
+        crate::allocation::xfree(name.cast());
         source_message(command);
         loop {
             (*retired::msg_scroll()) = 1;
@@ -716,7 +716,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
             }
             let level = *retired::debug_break_level();
             (*retired::debug_break_level()) = -1;
-            (values().free)(line.cast());
+            crate::allocation::xfree(line.cast());
             line = retired::reovim_debugger_native_prompt();
             (*retired::debug_break_level()) = level;
             if typeahead_saved {
@@ -815,7 +815,7 @@ pub(crate) unsafe fn reovim_debug_loop(command: *mut u8) {
             }
             (*retired::lines_left()) = (*retired::Rows()).wrapping_sub(1);
         }
-        (values().free)(line.cast());
+        crate::allocation::xfree(line.cast());
         (*retired::RedrawingDisabled()) = (*retired::RedrawingDisabled()).wrapping_sub(1);
         (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_sub(1);
         retired::reovim_debugger_native_redraw(UPD_NOT_VALID);

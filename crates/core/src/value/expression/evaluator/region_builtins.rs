@@ -18,7 +18,7 @@ const VIRTUAL_MODE: *mut i32 = (&raw mut virtual_op).cast();
 const SELECTION: *const *const u8 = (&raw const p_sel).cast();
 const OFFSETS: [usize; 3] = [16, 8, 8];
 unsafe fn values() -> *const ValueHost {
-    unsafe { (*vars::retired::reovim_evaluator_host.expression).value }
+    &raw const crate::value::typval_retired::reovim_value_host
 }
 fn zero() -> Pos {
     Pos {
@@ -204,7 +204,7 @@ pub unsafe extern "C" fn reovim_region_positions(
         }
         let length = crate::grapheme::reovim_utfc_ptr2len(
             funcs_retired::native::ml_get_pos(last),
-            (*MBYTE).compose,
+            crate::value::mbyte::retired::utf_composinglike,
         );
         if length > 1 {
             (*last).col = (*last).col.wrapping_add(length - 1);

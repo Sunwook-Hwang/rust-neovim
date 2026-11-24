@@ -13,7 +13,7 @@ const INTERRUPT: usize = 4;
 const APPEND_LINE: usize = 5;
 const CURSOR: usize = 6;
 unsafe fn values() -> &'static ValueHost {
-    unsafe { &*(*(*crate::host_tables::evaluator()).expression).value }
+    &crate::value::typval_retired::reovim_value_host
 }
 fn lookup_host() -> *const buffer_builtins::BufferBuiltinHost {
     (&raw const hosts::reovim_buffer_builtin_host).cast()
@@ -44,7 +44,7 @@ prompt!(prompt_get_input,reovim_prompt_input,(b:*mut u8)->*mut u8,{
   }
   let allocator=&*values().array;
   let mut capacity=used+1;
-  let mut full=(values().malloc)(capacity).cast::<u8>();
+  let mut full=crate::allocation::xmalloc(capacity).cast::<u8>();
   ptr::copy_nonoverlapping(text,full,used+1);
   // ml_get_buf storage is consumed within each iteration. Native allocation
   // services retain ownership; no line pointer survives the next line lookup.
@@ -72,10 +72,10 @@ prompt!(prompt_invoke_callback,reovim_prompt_submit,()->(),{
   let cursor=field::<i32>(curwin,CURSOR);*cursor=line+1;*cursor.add(1)=0;
   *field::<i32>(curbuf,START_LINE)=line+1;
   let cb=field::<Callback>(curbuf,CALLBACK);
-  if (*cb).kind==0{(values().free)(input.cast());}
+  if (*cb).kind==0{crate::allocation::xfree(input.cast());}
   else{
    let mut argv=[Value{kind:STRING,lock:0,data:Payload{string:input}},Value{kind:UNKNOWN,lock:0,data:Payload{number:0}}];let mut ret=core::mem::MaybeUninit::<Value>::uninit();
-   reovim_callback_call(crate::host_tables::evaluator(),cb,1,argv.as_mut_ptr(),ret.as_mut_ptr());(values().clear)(&mut argv[0]);(values().clear)(ret.as_mut_ptr());
+   reovim_callback_call(crate::host_tables::evaluator(),cb,1,argv.as_mut_ptr(),ret.as_mut_ptr());crate::value::typval_retired::entry_tv_clear(&mut argv[0]);crate::value::typval_retired::entry_tv_clear(ret.as_mut_ptr());
   }
   crate::storage::undo::retired::entry_u_clearallandblockfree(curbuf.cast());*field::<i32>(curbuf,START_LINE)= *field::<i32>(curbuf,LINES);*field::<bool>(curbuf,APPEND_LINE)=true;
  }
@@ -85,11 +85,11 @@ prompt!(invoke_prompt_interrupt,reovim_prompt_interrupt,()->bool,{
   let curbuf = hosts::curbuf().cast::<u8>();
   let cb=field::<Callback>(curbuf,INTERRUPT);if (*cb).kind==0{return false;}
   let mut argv=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}};let mut ret=core::mem::MaybeUninit::<Value>::uninit();*values().got_int.cast_mut()=false;
-  let result=reovim_callback_call(crate::host_tables::evaluator(),cb,0,&mut argv,ret.as_mut_ptr());(values().clear)(ret.as_mut_ptr());result
+  let result=reovim_callback_call(crate::host_tables::evaluator(),cb,0,&mut argv,ret.as_mut_ptr());crate::value::typval_retired::entry_tv_clear(ret.as_mut_ptr());result
  }
 });
 prompt!(f_prompt_getprompt,reovim_f_prompt_getprompt,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{let v=values();(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let b=buffer_builtins::reovim_tv_get_buf_from_arg(lookup_host(),args);if b.is_null() || !hosts::bt_prompt(b){return;}let text=crate::input::edit::retired::entry_buf_prompt_text(b.cast());let size=garray::string_len(text)+1;let copy=(v.malloc)(size).cast::<u8>();ptr::copy_nonoverlapping(text,copy,size);(*ret).data.string=copy;}
+ unsafe{let _v=values();(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let b=buffer_builtins::reovim_tv_get_buf_from_arg(lookup_host(),args);if b.is_null() || !hosts::bt_prompt(b){return;}let text=crate::input::edit::retired::entry_buf_prompt_text(b.cast());let size=garray::string_len(text)+1;let copy=crate::allocation::xmalloc(size).cast::<u8>();ptr::copy_nonoverlapping(text,copy,size);(*ret).data.string=copy;}
 });
 prompt!(f_prompt_getinput,reovim_f_prompt_getinput,(args:*mut Value,ret:*mut Value)->(),{
  unsafe{(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let b=buffer_builtins::reovim_tv_get_buf_from_arg(lookup_host(),args);if b.is_null() || !hosts::bt_prompt(b){return;}(*ret).data.string=prompt_get_input(b.cast());}

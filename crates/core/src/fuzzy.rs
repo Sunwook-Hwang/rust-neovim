@@ -101,7 +101,9 @@ unsafe fn character_at(p: *const u8) -> i32 {
 #[inline]
 unsafe fn lowercase_character(h: &FuzzyHost, character: i32) -> i32 {
     unsafe {
-        if character < 128 && *(*h.mbyte()).cmp_flags & 2 != 0 {
+        if character < 128
+            && *(&raw const crate::startup::globals_retired::cmp_flags).cast::<u32>() & 2 != 0
+        {
             if (65..=90).contains(&character) {
                 character + 32
             } else {
@@ -124,7 +126,7 @@ unsafe fn advance(h: &FuzzyHost, p: *const u8) -> *const u8 {
             0,
             false,
             h.breaks(),
-            *(*h.mbyte()).arabic != 0 && *(*h.mbyte()).bidi == 0,
+            crate::value::mbyte::MbyteHost::arabic_shaping(),
         ) as usize)
     }
 }
@@ -140,7 +142,7 @@ unsafe fn advance_decoded(h: &FuzzyHost, p: *const u8, character: i32) -> *const
             usize::MAX,
             (length, character),
             h.breaks(),
-            *(*h.mbyte()).arabic != 0 && *(*h.mbyte()).bidi == 0,
+            crate::value::mbyte::MbyteHost::arabic_shaping(),
         ))
     }
 }
@@ -199,7 +201,9 @@ pub unsafe extern "C" fn reovim_compute_bonus_codepoint(
         if matches!(character,48..=57|65..=90|97..=122)
             || crate::unicode::reovim_isword(
                 character,
-                (*(*h.mbyte()).current_buf).byte_add(BUFFER_CHARTAB).cast(),
+                (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>())
+                    .byte_add(BUFFER_CHARTAB)
+                    .cast(),
                 h.property(),
             )
         {
@@ -212,13 +216,15 @@ pub unsafe extern "C" fn reovim_compute_bonus_codepoint(
             if previous == 46 {
                 return 0.6;
             }
-            let camel_case =
-                if character < 128 && previous < 128 && *(*h.mbyte()).cmp_flags & 2 != 0 {
-                    (65..=90).contains(&character) && (97..=122).contains(&previous)
-                } else {
-                    crate::value::mbyte::reovim_mb_isupper(character, h.mbyte())
-                        && crate::value::mbyte::reovim_mb_islower(previous, h.mbyte())
-                };
+            let camel_case = if character < 128
+                && previous < 128
+                && *(&raw const crate::startup::globals_retired::cmp_flags).cast::<u32>() & 2 != 0
+            {
+                (65..=90).contains(&character) && (97..=122).contains(&previous)
+            } else {
+                crate::value::mbyte::reovim_mb_isupper(character, h.mbyte())
+                    && crate::value::mbyte::reovim_mb_islower(previous, h.mbyte())
+            };
             if camel_case {
                 return 0.7;
             }
@@ -1072,7 +1078,7 @@ pub unsafe extern "C" fn reovim_fuzzy_match_in_list(
                 });
                 count += 1;
             }
-            ((*v).clear)(&mut returned);
+            crate::value::typval_retired::entry_tv_clear(&mut returned);
             item = (*item).next;
         }
         if count != 0 {
@@ -1135,7 +1141,11 @@ pub unsafe extern "C" fn reovim_do_fuzzymatch(
         if (*arguments.add(1)).kind != 2 || (*arguments.add(1)).data.string.is_null() {
             retired::reovim_fuzzy_native_error(
                 1,
-                ((*v).string)(arguments.add(1), ptr::null_mut(), false),
+                crate::value::typval_retired::reovim_value_string(
+                    arguments.add(1),
+                    ptr::null_mut(),
+                    false,
+                ),
                 ptr::null(),
             );
             return;
@@ -1165,7 +1175,11 @@ pub unsafe extern "C" fn reovim_do_fuzzymatch(
                     retired::reovim_fuzzy_native_error(
                         2,
                         c"key".as_ptr().cast(),
-                        ((*v).string)(value, ptr::null_mut(), false),
+                        crate::value::typval_retired::reovim_value_string(
+                            value,
+                            ptr::null_mut(),
+                            false,
+                        ),
                     );
                     return;
                 }

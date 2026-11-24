@@ -479,7 +479,7 @@ unsafe fn syn_stack_free_block(h: &SyntaxHost, block: *mut SynBlock) {
             clear_syn_state(h, p);
             p = (*p).next;
         }
-        ((*h.values()).free)((*block).state_array.cast());
+        crate::allocation::xfree((*block).state_array.cast());
         (*block).state_array = ptr::null_mut();
         (*block).first = ptr::null_mut();
         (*block).state_len = 0;
@@ -655,7 +655,7 @@ unsafe fn syn_stack_alloc(h: &SyntaxHost) {
             );
         }
         let array =
-            ((*h.values()).calloc)(len as usize, mem::size_of::<SynState>()).cast::<SynState>();
+            crate::allocation::xcalloc(len as usize, mem::size_of::<SynState>()).cast::<SynState>();
         let mut count = 0usize;
         let mut source = (*(*h.runtime_state()).syn_block).first;
         if !(*(*h.runtime_state()).syn_block).state_array.is_null() {
@@ -680,7 +680,7 @@ unsafe fn syn_stack_alloc(h: &SyntaxHost) {
             (*array.add(i)).next = array.add(i + 1);
         }
         (*array.add(len as usize - 1)).next = ptr::null_mut();
-        ((*h.values()).free)((*(*h.runtime_state()).syn_block).state_array.cast());
+        crate::allocation::xfree((*(*h.runtime_state()).syn_block).state_array.cast());
         (*(*h.runtime_state()).syn_block).state_array = array;
         (*(*h.runtime_state()).syn_block).state_len = len;
     }
@@ -1976,12 +1976,12 @@ unsafe fn empty_hash(h: &SyntaxHost, item: *mut crate::hashtab::HashItem) -> boo
 unsafe fn syn_clear_pattern(h: &SyntaxHost, block: *mut SynBlock, index: i32) {
     unsafe {
         let pat = block_pattern(block, index);
-        ((*h.values()).free)((*pat).pattern.cast());
+        crate::allocation::xfree((*pat).pattern.cast());
         h.regfree((*pat).prog);
         if index == 0 || (*block_pattern(block, index - 1)).kind != 2 {
-            ((*h.values()).free)((*pat).cont_list.cast());
-            ((*h.values()).free)((*pat).next_list.cast());
-            ((*h.values()).free)((*pat).syn.cont_in_list.cast());
+            crate::allocation::xfree((*pat).cont_list.cast());
+            crate::allocation::xfree((*pat).next_list.cast());
+            crate::allocation::xfree((*pat).syn.cont_in_list.cast());
         }
     }
 }
@@ -2002,12 +2002,12 @@ unsafe fn syn_remove_pattern(h: &SyntaxHost, block: *mut SynBlock, index: i32) {
     }
 }
 export!(reovim_syn_remove_pattern,syn_remove_pattern,(block:*mut SynBlock,index:i32)->());
-unsafe fn syn_clear_cluster(h: &SyntaxHost, block: *mut SynBlock, index: i32) {
+unsafe fn syn_clear_cluster(_h: &SyntaxHost, block: *mut SynBlock, index: i32) {
     unsafe {
         let item = cluster(block, index);
-        ((*h.values()).free)((*item).name.cast());
-        ((*h.values()).free)((*item).upper.cast());
-        ((*h.values()).free)((*item).list.cast());
+        crate::allocation::xfree((*item).name.cast());
+        crate::allocation::xfree((*item).upper.cast());
+        crate::allocation::xfree((*item).list.cast());
     }
 }
 export!(reovim_syn_clear_cluster,syn_clear_cluster,(block:*mut SynBlock,index:i32)->());
@@ -2036,9 +2036,9 @@ unsafe fn syn_clear_keyword(h: &SyntaxHost, id: i32, table: *mut HashTable) {
                     } else {
                         (*previous).next = next;
                     }
-                    ((*h.values()).free)((*entry).next_list.cast());
-                    ((*h.values()).free)((*entry).syn.cont_in_list.cast());
-                    ((*h.values()).free)(entry.cast());
+                    crate::allocation::xfree((*entry).next_list.cast());
+                    crate::allocation::xfree((*entry).syn.cont_in_list.cast());
+                    crate::allocation::xfree(entry.cast());
                     entry = next;
                 } else {
                     previous = entry;
@@ -2061,9 +2061,9 @@ unsafe fn clear_keywtab(h: &SyntaxHost, table: *mut HashTable) {
                 let mut entry = keyword((*slot).key);
                 while !entry.is_null() {
                     let next = (*entry).next;
-                    ((*h.values()).free)((*entry).next_list.cast());
-                    ((*h.values()).free)((*entry).syn.cont_in_list.cast());
-                    ((*h.values()).free)(entry.cast());
+                    crate::allocation::xfree((*entry).next_list.cast());
+                    crate::allocation::xfree((*entry).syn.cont_in_list.cast());
+                    crate::allocation::xfree(entry.cast());
                     entry = next;
                 }
             }
@@ -2101,7 +2101,7 @@ unsafe fn syntax_clear(h: &SyntaxHost, block: *mut SynBlock) {
         (*block).sync_linebreaks = 0;
         h.regfree((*block).linecont_prog);
         (*block).linecont_prog = ptr::null_mut();
-        ((*h.values()).free)((*block).linecont_pattern.cast());
+        crate::allocation::xfree((*block).linecont_pattern.cast());
         (*block).linecont_pattern = ptr::null_mut();
         (*block).folditems = 0;
         h.clear_option(field(block.cast(), h.block_isk()));
@@ -2124,7 +2124,7 @@ unsafe fn syntax_sync_clear(h: &SyntaxHost) {
         (*window_block(h)).sync_linebreaks = 0;
         h.regfree((*window_block(h)).linecont_prog);
         (*window_block(h)).linecont_prog = ptr::null_mut();
-        ((*h.values()).free)((*window_block(h)).linecont_pattern.cast());
+        crate::allocation::xfree((*window_block(h)).linecont_pattern.cast());
         (*window_block(h)).linecont_pattern = ptr::null_mut();
         h.clear_option(field(window_block(h).cast(), h.block_isk()));
         syn_stack_free_all(h, window_block(h));
@@ -2153,14 +2153,14 @@ unsafe fn reset_synblock(h: &SyntaxHost, window: *mut c_void) {
             != field::<SynBlock>(load(window, h.win_buffer()), h.buf_s())
         {
             syntax_clear(h, load(window, h.win_s()));
-            ((*h.values()).free)(load::<*mut c_void>(window, h.win_s()));
+            crate::allocation::xfree(load::<*mut c_void>(window, h.win_s()));
             *field::<*mut SynBlock>(window, h.win_s()) =
                 field(load(window, h.win_buffer()), h.buf_s());
         }
     }
 }
 export!(entry "reset_synblock", entry_reset_synblock, reovim_reset_synblock, reset_synblock,(window:*mut c_void)->());
-unsafe fn copy_id_list(h: &SyntaxHost, list: *const i16) -> *mut i16 {
+unsafe fn copy_id_list(_h: &SyntaxHost, list: *const i16) -> *mut i16 {
     unsafe {
         if list.is_null() {
             return ptr::null_mut();
@@ -2169,7 +2169,7 @@ unsafe fn copy_id_list(h: &SyntaxHost, list: *const i16) -> *mut i16 {
         while *list.add(count) != 0 {
             count += 1;
         }
-        let output = ((*h.values()).malloc)((count + 1) * mem::size_of::<i16>()).cast::<i16>();
+        let output = crate::allocation::xmalloc((count + 1) * mem::size_of::<i16>()).cast::<i16>();
         ptr::copy_nonoverlapping(list, output, count + 1);
         output
     }
@@ -2194,8 +2194,8 @@ unsafe fn add_keyword(
         } else {
             (name, length)
         };
-        let entry =
-            ((*h.values()).malloc)(mem::offset_of!(Keyword, name) + text_len + 1).cast::<Keyword>();
+        let entry = crate::allocation::xmalloc(mem::offset_of!(Keyword, name) + text_len + 1)
+            .cast::<Keyword>();
         let key = ptr::addr_of_mut!((*entry).name).cast::<u8>();
         // STRCPY uses the complete native string, including its terminator.
         ptr::copy_nonoverlapping(
@@ -2740,7 +2740,7 @@ unsafe impl Sync for SyntaxHost {}
 #[allow(non_upper_case_globals)]
 pub static reovim_syntax_host: SyntaxHost = SyntaxHost(0);
 unsafe fn syn_combine_list(
-    h: &SyntaxHost,
+    _h: &SyntaxHost,
     first: *mut *mut i16,
     second: *mut *mut i16,
     operation: i32,
@@ -2751,12 +2751,12 @@ unsafe fn syn_combine_list(
         }
         if (*first).is_null() || operation == 1 {
             if operation == 1 {
-                ((*h.values()).free)((*first).cast());
+                crate::allocation::xfree((*first).cast());
             }
             if operation == 1 || operation == 2 {
                 *first = *second;
             } else {
-                ((*h.values()).free)((*second).cast());
+                crate::allocation::xfree((*second).cast());
             }
             return;
         }
@@ -2816,12 +2816,12 @@ unsafe fn syn_combine_list(
                     output = ptr::null_mut();
                     break;
                 }
-                output = ((*h.values()).malloc)((count + 1) * mem::size_of::<i16>()).cast();
+                output = crate::allocation::xmalloc((count + 1) * mem::size_of::<i16>()).cast();
                 *output.add(count) = 0;
             }
         }
-        ((*h.values()).free)((*first).cast());
-        ((*h.values()).free)((*second).cast());
+        crate::allocation::xfree((*first).cast());
+        crate::allocation::xfree((*second).cast());
         *first = output;
     }
 }
@@ -2833,7 +2833,7 @@ unsafe fn syn_incl_toplevel(h: &SyntaxHost, id: i32, flags: *mut i32) {
         }
         *flags |= 1 | 0x80000;
         if (*window_block(h)).topgroup >= 23000 {
-            let ids = ((*h.values()).malloc)(2 * mem::size_of::<i16>()).cast::<i16>();
+            let ids = crate::allocation::xmalloc(2 * mem::size_of::<i16>()).cast::<i16>();
             let index = (*window_block(h)).topgroup - 23000;
             *ids = id as i16;
             *ids.add(1) = 0;
@@ -2862,7 +2862,7 @@ unsafe fn syn_scl_name2id(h: &SyntaxHost, name: *mut u8) -> i32 {
                 break;
             }
         }
-        ((*h.values()).free)(upper.cast());
+        crate::allocation::xfree(upper.cast());
         if index < 0 { 0 } else { index + 23000 }
     }
 }
@@ -2871,7 +2871,7 @@ unsafe fn syn_scl_namen2id(h: &SyntaxHost, name: *mut u8, length: i32) -> i32 {
     unsafe {
         let owned = h.strndup(name, length as usize);
         let id = syn_scl_name2id(h, owned);
-        ((*h.values()).free)(owned.cast());
+        crate::allocation::xfree(owned.cast());
         id
     }
 }
@@ -2883,7 +2883,7 @@ unsafe fn syn_check_cluster(h: &SyntaxHost, name: *mut u8, length: i32) -> i32 {
         if id == 0 {
             syn_add_cluster(h, owned)
         } else {
-            ((*h.values()).free)(owned.cast());
+            crate::allocation::xfree(owned.cast());
             id
         }
     }
@@ -2902,7 +2902,7 @@ unsafe fn syn_add_cluster(h: &SyntaxHost, name: *mut u8) -> i32 {
         let length = (*window_block(h)).clusters.len;
         if length >= 32767 - 23000 {
             h.message(0);
-            ((*h.values()).free)(name.cast());
+            crate::allocation::xfree(name.cast());
             return 0;
         }
         garray::grow(h.array(), ptr::addr_of_mut!((*window_block(h)).clusters), 1);
@@ -3239,7 +3239,7 @@ unsafe fn syn_cmd_clear(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
                         break;
                     }
                     let entry = cluster(window_block(h), id - 23000);
-                    ((*h.values()).free)((*entry).list.cast());
+                    crate::allocation::xfree((*entry).list.cast());
                     (*entry).list = ptr::null_mut();
                 } else {
                     let id = reovim_syntax_group_id(arg, end.offset_from(arg) as usize);
@@ -3979,7 +3979,7 @@ unsafe fn ex_syntax(h: &SyntaxHost, args: *mut c_void) {
         if i == reovim_syntax_subcommand_count() {
             h.error(4, name);
         }
-        ((*h.values()).free)(name.cast());
+        crate::allocation::xfree(name.cast());
         if command_skipped(h, args) {
             *h.emsg_skip() -= 1;
         }
@@ -3990,7 +3990,7 @@ unsafe fn ex_ownsyntax(h: &SyntaxHost, args: *mut c_void) {
     unsafe {
         if window_block(h) == field::<SynBlock>(load(*h.curwin(), h.win_buffer()), h.buf_s()) {
             *field::<*mut SynBlock>(*h.curwin(), h.win_s()) =
-                ((*h.values()).calloc)(1, h.block_size()).cast();
+                crate::allocation::xcalloc(1, h.block_size()).cast();
             crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*window_block(h)).keywords));
             crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*window_block(h)).keywords_ic));
             *field::<i32>(*h.curwin(), h.win_spell()) = 0;
@@ -4017,7 +4017,7 @@ unsafe fn ex_ownsyntax(h: &SyntaxHost, args: *mut c_void) {
             h.unlet(c"b:current_syntax".as_ptr().cast(), 16, true);
         } else {
             h.set_var(c"b:current_syntax".as_ptr().cast(), old);
-            ((*h.values()).free)(old.cast());
+            crate::allocation::xfree(old.cast());
         }
     }
 }
@@ -4399,7 +4399,7 @@ unsafe fn syn_cmd_cluster(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
                         op,
                     );
                 } else {
-                    ((*h.values()).free)(list.cast());
+                    crate::allocation::xfree(list.cast());
                 }
                 found = true;
             }
@@ -4552,7 +4552,7 @@ unsafe fn get_id_list(
                 } else if !bytes.iter().any(|b| b"\\.*^$~[".contains(b)) {
                     id = reovim_syntax_check_group(p, len);
                 } else {
-                    let name = ((*h.values()).malloc)(len + 3).cast::<u8>();
+                    let name = crate::allocation::xmalloc(len + 3).cast::<u8>();
                     ptr::copy_nonoverlapping(p, name.add(1), len);
                     *name = b'^';
                     *name.add(len + 1) = b'$';
@@ -4620,7 +4620,7 @@ unsafe fn get_id_list(
             }
             if round == 1 {
                 result =
-                    ((*h.values()).malloc)((count as usize + 1) * mem::size_of::<i16>()).cast();
+                    crate::allocation::xmalloc((count as usize + 1) * mem::size_of::<i16>()).cast();
                 *result.add(count as usize) = 0;
                 total = count;
             }
@@ -4798,9 +4798,10 @@ unsafe fn syn_cmd_keyword(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
                 reovim_syntax_check_group(arg, end.offset_from(arg) as usize)
             };
             if id != 0 {
-                let buffer =
-                    ((*h.values()).malloc)(std::ffi::CStr::from_ptr(rest.cast()).count_bytes() + 1)
-                        .cast::<u8>();
+                let buffer = crate::allocation::xmalloc(
+                    std::ffi::CStr::from_ptr(rest.cast()).count_bytes() + 1,
+                )
+                .cast::<u8>();
                 let mut opt = SynOptions {
                     flags: 0,
                     keyword: true,
@@ -5067,10 +5068,11 @@ unsafe fn syn_cmd_region(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
                 rest = skipwhite(p);
             } else {
                 let link =
-                    ((*h.values()).malloc)(mem::size_of::<PatternLink>()).cast::<PatternLink>();
+                    crate::allocation::xmalloc(mem::size_of::<PatternLink>()).cast::<PatternLink>();
                 (*link).next = lists[kind];
                 lists[kind] = link;
-                (*link).pattern = ((*h.values()).calloc)(1, mem::size_of::<SynPattern>()).cast();
+                (*link).pattern =
+                    crate::allocation::xcalloc(1, mem::size_of::<SynPattern>()).cast();
                 *(*h.regex()).extmatch_flags() = if kind == 0 { 1 } else { 2 };
                 rest = get_syn_pattern(h, rest, (*link).pattern);
                 *(*h.regex()).extmatch_flags() = 0;
@@ -5755,9 +5757,9 @@ unsafe fn syn_current_attr(
 export!(reovim_syn_current_attr,syn_current_attr,(syncing:bool,displaying:bool,can_spell:*mut bool,keep_state:bool)->i32);
 
 // These command tokens have a proven byte range. The native allocator retains ownership.
-unsafe fn syntax_key(h: &SyntaxHost, source: *const u8, len: usize) -> *mut u8 {
+unsafe fn syntax_key(_h: &SyntaxHost, source: *const u8, len: usize) -> *mut u8 {
     unsafe {
-        let output = ((*h.values()).malloc)(len + 1).cast::<u8>();
+        let output = crate::allocation::xmalloc(len + 1).cast::<u8>();
         for (i, byte) in core::slice::from_raw_parts(source, len).iter().enumerate() {
             *output.add(i) = byte.to_ascii_uppercase();
         }
@@ -5979,14 +5981,12 @@ impl SyntaxHost {
     }
     #[inline]
     unsafe fn hash_host(&self) -> crate::hashtab::HashHost {
-        unsafe {
-            crate::hashtab::HashHost {
-                calloc: (*self.values()).calloc,
-                free: (*self.values()).free,
-                duplicate: hash_dup_unused,
-                removed: self.hash_removed(),
-                debug: ptr::null(),
-            }
+        crate::hashtab::HashHost {
+            calloc: crate::foundations::memory_retired::xcalloc,
+            free: crate::foundations::memory_retired::xfree,
+            duplicate: hash_dup_unused,
+            removed: self.hash_removed(),
+            debug: ptr::null(),
         }
     }
     #[inline]
@@ -6059,7 +6059,7 @@ impl SyntaxHost {
                 0,
                 false,
                 utf8proc_grapheme_break_stateful,
-                *reovim_mbyte_host.arabic != 0 && *reovim_mbyte_host.bidi == 0,
+                crate::value::mbyte::MbyteHost::arabic_shaping(),
             )
         }
     }
@@ -6192,7 +6192,7 @@ impl SyntaxHost {
     }
     #[inline]
     unsafe fn translate(&self, s: *const u8) -> *const u8 {
-        unsafe { ((*self.values()).translate_text)(s) }
+        unsafe { crate::value::typval_retired::reovim_value_translate(s) }
     }
     #[inline]
     unsafe fn list_kind(&self) {

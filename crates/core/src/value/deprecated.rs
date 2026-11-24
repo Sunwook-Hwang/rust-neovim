@@ -1,10 +1,10 @@
 //! Deprecated builtins retain Native process primitives and Rust value ownership.
 use super::*;
 mod retired;
-unsafe fn duplicate(v: &ValueHost, text: *const u8) -> *mut u8 {
+unsafe fn duplicate(_v: &ValueHost, text: *const u8) -> *mut u8 {
     unsafe {
         let len = garray::string_len(text);
-        let out = (v.malloc)(len + 1).cast::<u8>();
+        let out = crate::allocation::xmalloc(len + 1).cast::<u8>();
         ptr::copy_nonoverlapping(text, out, len + 1);
         out
     }
@@ -53,7 +53,8 @@ builtin!(rpcstart, (args, ret, _data), {
         (crate::value::typval_retired::reovim_value_message)(retired::spawn_failed());
         return;
     }
-    let argv = (v.malloc)((count as usize + 2) * size_of::<*mut u8>()).cast::<*mut u8>();
+    let argv =
+        crate::allocation::xmalloc((count as usize + 2) * size_of::<*mut u8>()).cast::<*mut u8>();
     *argv = duplicate(v, program);
     let mut index = 1;
     // Empty Native string values use the shared unchecked getter buffer.

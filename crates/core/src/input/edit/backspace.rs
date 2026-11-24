@@ -40,13 +40,11 @@ unsafe fn word(c: i32) -> bool {
 }
 unsafe fn next(ci: crate::render::StrCharInfo) -> crate::render::StrCharInfo {
     unsafe {
-        let c = &*(*((&raw const crate::value::indent::retired::reovim_indent_edit_host)
-            .cast::<crate::value::indent::IndentEditHost>()))
-        .cursor;
+        let c = &crate::cursor::retired::reovim_cursor_host;
         crate::render::reovim_utfc_next_direct(
             ci,
             c.breaks,
-            *(*c.mbyte).arabic != 0 && *(*c.mbyte).bidi == 0,
+            crate::value::mbyte::MbyteHost::arabic_shaping(),
         )
     }
 }
@@ -275,7 +273,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                         wanted,
                         spacing::soft(),
                         spacing::variable(crate::input::edit::spacing::VARIABLE_SOFT),
-                        ind.tabstops,
+                        &raw const crate::value::indent::retired::reovim_indent_host,
                     );
                 }
                 loop {
@@ -368,7 +366,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                         let mut composing = false;
                         if *(*((&raw const crate::storage::change::retired::reovim_storage_change_host).cast::<crate::storage::change::ChangeHost>())).delcombine() != 0 {
                             let p = super::lifecycle::cursor_text();
-                            composing = ((*crate::input::edit::edit_hf::mbyte()).compose)(
+                            composing = (crate::value::mbyte::retired::utf_composinglike)(
                                 p,
                                 p.add(crate::utf8::reovim_utf_ptr2len(p) as usize),
                                 ptr::null_mut(),

@@ -3,7 +3,7 @@ use super::*;
 
 unsafe fn read_composing(h: &NormalHost, s: *mut NormalState) {
     unsafe {
-        let m = &*h.messages;
+        let m = &*h.messages();
         let b = &*crate::input::state::state_hf::buffers();
         *crate::input::buffer::buffer_hf::no_mapping() -= 1;
         let mut state = 0;
@@ -15,7 +15,9 @@ unsafe fn read_composing(h: &NormalHost, s: *mut NormalState) {
             }
             if (*s).c < 256 {
                 let c = buffer::reovim_vpeekc(b);
-                if !(0..256).contains(&c) || *(*m.mbyte).utf8_lengths_zero.add(c as usize) <= 1 {
+                if !(0..256).contains(&c)
+                    || crate::value::mbyte::retired::utf8len_tab_zero[c as usize] <= 1
+                {
                     break;
                 }
             }
@@ -47,9 +49,9 @@ unsafe fn read_composing(h: &NormalHost, s: *mut NormalState) {
         }
         (*s).ca.composing[(*s).ca.composing_length as usize] = 0;
         *crate::input::buffer::buffer_hf::no_mapping() += 1;
-        *h.no_undo_sync += 1;
+        *h.no_undo_sync() += 1;
         buffer::reovim_gotchars_ignore(b);
-        *h.no_undo_sync -= 1;
+        *h.no_undo_sync() -= 1;
     }
 }
 
@@ -57,10 +59,10 @@ unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
     unsafe {
         let b = &*crate::input::state::state_hf::buffers();
         let _reader = &*crate::input::buffer::buffer_hf::reader();
-        let m = &*h.messages;
+        let m = &*h.messages();
         *crate::input::buffer::buffer_hf::no_mapping() += 1;
         *crate::input::buffer::buffer_hf::allow_keys() += 1;
-        *h.did_cursorhold = true;
+        *h.did_cursorhold() = true;
         let g = (*s).ca.character == i32::from(b'g');
         let mut replace = (*s).ca.character == i32::from(b'r');
         let mut literal = false;
@@ -80,27 +82,27 @@ unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
                 key = ptr::null_mut();
             }
         }
-        let lang = replace || (*h.commands.add((*s).idx as usize)).flags & 8 != 0;
+        let lang = replace || (*h.commands().add((*s).idx as usize)).flags & 8 != 0;
         if !key.is_null() {
             if replace {
-                *h.state = 0x110;
+                *h.state() = 0x110;
                 crate::ui::reovim_ui_cursor_shape_no_check_conceal(m.ui);
             }
-            let mapped = lang && load::<i64>(*h.current_buf, 7840_usize) == 1;
+            let mapped = lang && load::<i64>(*h.current_buf(), 7840_usize) == 1;
             if mapped {
                 *crate::input::buffer::buffer_hf::no_mapping() -= 1;
                 *crate::input::buffer::buffer_hf::allow_keys() -= 1;
-                *h.state = if replace { 0x120 } else { 0x20 };
+                *h.state() = if replace { 0x120 } else { 0x20 };
             }
             *key = buffer::reovim_plain_vgetc(b);
             if mapped {
                 *crate::input::buffer::buffer_hf::no_mapping() += 1;
                 *crate::input::buffer::buffer_hf::allow_keys() += 1;
             }
-            *h.state = 0x1001;
+            *h.state() = 0x1001;
             (*s).need_flushbuf |= showcmd::add_to_showcmd(h, *key);
             if !literal {
-                if *key == 11 && ((*h.commands.add((*s).idx as usize)).flags & 8 != 0 || g) {
+                if *key == 11 && ((*h.commands().add((*s).idx as usize)).flags & 8 != 0 || g) {
                     let w = &*(*m.screen).windows;
                     if !core::ffi::CStr::from_ptr((*w.buffer_cpoptions).cast())
                         .to_bytes()
@@ -126,7 +128,7 @@ unsafe fn normal_get_additional_char(h: &NormalHost, s: *mut NormalState) {
                 refresh_index(h, s);
             } else if (*s).ca.character == i32::from(b'g') && matches!((*s).ca.next, 110 | 78) {
                 (*(*s).ca.operator).operation =
-                    crate::value::operators::reovim_get_op_type(*key, 0, h.ops);
+                    crate::value::operators::reovim_get_op_type(*key, 0, h.ops());
             } else if *key == 28 {
                 let mut wait = if *crate::input::reader::rh_hf::terminal_timeout_length() >= 0 {
                     *crate::input::reader::rh_hf::terminal_timeout_length()
@@ -168,21 +170,22 @@ export!(reovim_normal_get_additional_char,normal_get_additional_char,(s:*mut Nor
 
 unsafe fn reset_register(h: &NormalHost) {
     unsafe {
-        let reg = crate::input::register::reovim_get_default_register_name((*h.messages).registers);
+        let reg =
+            crate::input::register::reovim_get_default_register_name((*h.messages()).registers);
         crate::value::normal_mode::retired::set_reg_var(reg);
     }
 }
 
 unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
     unsafe {
-        let m = &*h.messages;
+        let m = &*h.messages();
         let w = &*(*m.screen).windows;
         let viewport = (*w.mouse).viewport;
         let mut visual_op = false;
         if !(*s).command_finished {
-            if !*h.finish_op
+            if !*h.finish_op()
                 && (*s).oa.operation == OP_NOP
-                && ((*s).idx < 0 || (*h.commands.add((*s).idx as usize)).flags & 0x100 == 0)
+                && ((*s).idx < 0 || (*h.commands().add((*s).idx as usize)).flags & 0x100 == 0)
             {
                 clearop(h, (&raw mut (*s).oa).cast());
                 reset_register(h);
@@ -191,15 +194,15 @@ unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
                 (*s).old_mapped_len =
                     buffer::reovim_typebuf_maplen(crate::input::state::state_hf::buffers());
             }
-            if (*s).ca.character != *h.keys.add(K_IGNORE)
-                && (*s).ca.character != *h.showcmd_ignored.add(4)
+            if (*s).ca.character != *h.keys().add(K_IGNORE)
+                && (*s).ca.character != *h.showcmd_ignored().add(4)
             {
-                visual_op = *h.visual_active && !matches!((*s).oa.operation, OP_NOP | 10);
+                visual_op = *h.visual_active() && !matches!((*s).oa.operation, OP_NOP | 10);
                 crate::value::operators::reovim_do_pending_operator(
                     (&raw mut (*s).ca).cast(),
                     (*s).old_col,
                     false,
-                    h.ops,
+                    h.ops(),
                 );
             }
             if normal_need_redraw_mode_message(h, s) {
@@ -207,12 +210,12 @@ unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
             }
         }
         *m.nowait = false;
-        if *h.finish_op || visual_op {
+        if *h.finish_op() || visual_op {
             reset_register(h);
         }
-        let finished = *h.finish_op;
+        let finished = *h.finish_op();
         if (*s).oa.operation == OP_NOP {
-            *h.finish_op = false;
+            *h.finish_op() = false;
             crate::value::normal_mode::retired::may_trigger_modechanged();
         }
         if finished
@@ -229,62 +232,65 @@ unsafe fn normal_finish_command(h: &NormalHost, s: *mut NormalState) {
         }
         crate::value::marks::reovim_checkpcmark(w.marks_host);
         crate::allocation::reovim_xfree((*s).ca.search.cast(), m.allocation);
-        crate::value::mbyte::reovim_mb_check_adjust_col(*h.current_win, m.mbyte);
-        if (*s).toplevel && load::<i32>(*h.current_win, crate::value::window::WIN_SCROLLBIND) != 0 {
-            crate::cursor::viewport::reovim_validate_cursor(*h.current_win, viewport);
+        crate::value::mbyte::reovim_mb_check_adjust_col(*h.current_win(), m.mbyte);
+        if (*s).toplevel && load::<i32>(*h.current_win(), crate::value::window::WIN_SCROLLBIND) != 0
+        {
+            crate::cursor::viewport::reovim_validate_cursor(*h.current_win(), viewport);
             scrollbind::do_check_scrollbind(h, true);
         }
-        if (*s).toplevel && load::<i32>(*h.current_win, crate::value::window::WIN_CURSORBIND) != 0 {
-            crate::cursor::viewport::reovim_validate_cursor(*h.current_win, viewport);
+        if (*s).toplevel && load::<i32>(*h.current_win(), crate::value::window::WIN_CURSORBIND) != 0
+        {
+            crate::cursor::viewport::reovim_validate_cursor(*h.current_win(), viewport);
             crate::cursor::viewport::scroll::reovim_do_check_cursorbind((*viewport).scroll);
         }
-        let resume_edit = || *h.restart_edit != 0 && !*h.visual_active && (*s).old_mapped_len == 0;
+        let resume_edit =
+            || *h.restart_edit() != 0 && !*h.visual_active() && (*s).old_mapped_len == 0;
         if (*s).oa.operation == OP_NOP
-            && (resume_edit() || *h.restart_visual_select == 1)
+            && (resume_edit() || *h.restart_visual_select() == 1)
             && (*s).ca.result & CA_COMMAND_BUSY == 0
             && crate::value::normal_mode::retired::callbacks::stuff_is_empty()
             && (*s).oa.register == 0
         {
-            if *h.restart_visual_select == 1 {
-                *h.visual_select = true;
-                *h.visual_select_reg = 0;
+            if *h.restart_visual_select() == 1 {
+                *h.visual_select() = true;
+                *h.visual_select_reg() = 0;
                 crate::value::normal_mode::retired::may_trigger_modechanged();
                 crate::value::normal_mode::retired::callbacks::show_mode();
-                *h.restart_visual_select = 0;
+                *h.restart_visual_select() = 0;
             }
             if resume_edit() {
-                crate::value::normal_mode::retired::edit(*h.restart_edit, false, 1);
+                crate::value::normal_mode::retired::edit(*h.restart_edit(), false, 1);
             }
         }
-        if *h.restart_visual_select == 2 {
-            *h.restart_visual_select = 1;
+        if *h.restart_visual_select() == 2 {
+            *h.restart_visual_select() = 1;
         }
-        *h.opcount = (*s).ca.operator_count;
+        *h.opcount() = (*s).ca.operator_count;
     }
 }
 export!(reovim_normal_finish_command,normal_finish_command,(s:*mut NormalState)->());
 
 unsafe fn dispatch_command(h: &NormalHost, s: *mut NormalState) -> bool {
     unsafe {
-        let m = &*h.messages;
+        let m = &*h.messages();
         let _b = &*crate::input::state::state_hf::buffers();
         let oa = (&raw mut (*s).oa).cast();
         if (*s).idx < 0 {
             clearopbeep(h, oa);
             return false;
         }
-        if (*h.commands.add((*s).idx as usize)).flags & 0x200 != 0
+        if (*h.commands().add((*s).idx as usize)).flags & 0x200 != 0
             && check_text_or_curbuf_locked(h, oa)
         {
             return false;
         }
-        if *h.visual_active && normal_handle_special_visual_command(h, s) {
+        if *h.visual_active() && normal_handle_special_visual_command(h, s) {
             return false;
         }
-        if load::<i32>(*h.current_win, crate::screen::WIN_RIGHTLEFT) != 0
+        if load::<i32>(*h.current_win(), crate::screen::WIN_RIGHTLEFT) != 0
             && *crate::input::buffer::buffer_hf::key_typed()
             && *crate::input::buffer::buffer_hf::key_stuffed() == 0
-            && (*h.commands.add((*s).idx as usize)).flags & 0x80 != 0
+            && (*h.commands().add((*s).idx as usize)).flags & 0x80 != 0
         {
             normal_invert_horizontal(h, s);
         }
@@ -294,33 +300,33 @@ unsafe fn dispatch_command(h: &NormalHost, s: *mut NormalState) -> bool {
         if (*s).need_flushbuf {
             crate::ui::reovim_ui_flush(m.ui);
         }
-        if (*s).ca.character != *h.keys.add(K_IGNORE)
+        if (*s).ca.character != *h.keys().add(K_IGNORE)
             && (*s).ca.character != crate::input::state::EVENT_KEY
         {
-            *h.did_cursorhold = false;
+            *h.did_cursorhold() = false;
         }
-        *h.state = 1;
+        *h.state() = 1;
         if (*s).ca.next == 27 || (*s).ca.extra == 27 {
             clearop(h, oa);
             return false;
         }
-        if (*s).ca.character != *h.keys.add(K_IGNORE) {
+        if (*s).ca.character != *h.keys().add(K_IGNORE) {
             *m.did_out = false;
             *m.column = 0;
         }
         (*s).old_pos = *cursor(h);
-        if !*h.visual_active && *h.start_selection_keys {
-            let flags = (*h.commands.add((*s).idx as usize)).flags;
+        if !*h.visual_active() && *h.start_selection_keys() {
+            let flags = (*h.commands().add((*s).idx as usize)).flags;
             if flags & NV_SS != 0 {
                 start_selection(h);
                 unshift_special(h, (&raw mut (*s).ca).cast());
                 refresh_index(h, s);
-            } else if flags & NV_SSS != 0 && *h.mod_mask & MOD_MASK_SHIFT != 0 {
+            } else if flags & NV_SSS != 0 && *h.mod_mask() & MOD_MASK_SHIFT != 0 {
                 start_selection(h);
-                *h.mod_mask &= !MOD_MASK_SHIFT;
+                *h.mod_mask() &= !MOD_MASK_SHIFT;
             }
         }
-        let command = &*h.commands.add((*s).idx as usize);
+        let command = &*h.commands().add((*s).idx as usize);
         (*s).ca.argument = i32::from(command.argument);
         (command.handler)((&raw mut (*s).ca).cast());
         true
@@ -331,30 +337,30 @@ pub(super) unsafe fn normal_execute(h: &NormalHost, state: *mut VimState, key: i
     unsafe {
         let s = state.cast::<NormalState>();
         let b = &*crate::input::state::state_hf::buffers();
-        let m = &*h.messages;
+        let m = &*h.messages();
         (*s).command_finished = false;
         (*s).ctrl_w = false;
-        (*s).old_col = load(*h.current_win, 148_usize);
+        (*s).old_col = load(*h.current_win(), 148_usize);
         (*s).c = crate::input::reader::language(
             key,
-            crate::input::state::reovim_get_real_state(h.input_state) != 0x40,
+            crate::input::state::reovim_get_real_state(h.input_state()) != 0x40,
             &*crate::input::reader::rh_hf::mapping(),
         );
-        if *h.restart_edit == 0 {
+        if *h.restart_edit() == 0 {
             (*s).old_mapped_len = 0;
         } else if (*s).old_mapped_len != 0
-            || (*h.visual_active && (*s).mapped_len == 0 && buffer::reovim_typebuf_maplen(b) > 0)
+            || (*h.visual_active() && (*s).mapped_len == 0 && buffer::reovim_typebuf_maplen(b) > 0)
         {
             (*s).old_mapped_len = buffer::reovim_typebuf_maplen(b);
         }
         if (*s).c == 0 {
-            (*s).c = crate::value::normal_mode::KEY_ZERO;
+            (*s).c = crate::value::normal_mode::ZERO_KEY as i32;
         }
-        if *h.visual_active
-            && *h.visual_select
+        if *h.visual_active()
+            && *h.visual_select()
             && (crate::options::retired::vim_isprintc((*s).c)
                 || matches!((*s).c, 10 | 13)
-                || (*s).c == crate::value::normal_mode::KEY_KEYPAD_ENTER)
+                || (*s).c == crate::value::normal_mode::KEYPAD_ENTER as i32)
         {
             let len = buffer::reovim_ins_char_typebuf(
                 *crate::input::buffer::buffer_hf::original_character(),
@@ -365,7 +371,7 @@ pub(super) unsafe fn normal_execute(h: &NormalHost, state: *mut VimState, key: i
             if *crate::input::buffer::buffer_hf::key_typed() {
                 buffer::reovim_ungetchars(len, b);
             }
-            (*s).c = i32::from(if *h.restart_edit != 0 { b'd' } else { b'c' });
+            (*s).c = i32::from(if *h.restart_edit() != 0 { b'd' } else { b'c' });
             *m.nowait = true;
             (*s).old_mapped_len = 0;
         }

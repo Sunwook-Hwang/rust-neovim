@@ -42,7 +42,7 @@ unsafe fn string(_h: Fs, value: *const Value) -> *const u8 {
 unsafe fn duplicate(_h: Fs, text: *const u8) -> *mut u8 {
     unsafe {
         let size = garray::string_len(text);
-        let output = (retired::reovim_value_host.malloc)(size + 1).cast::<u8>();
+        let output = crate::allocation::xmalloc(size + 1).cast::<u8>();
         ptr::copy_nonoverlapping(text, output, size + 1);
         output
     }
@@ -56,15 +56,15 @@ filesystem!(reovim_fs_chdir,(h,args:*mut Value,result:*mut Value)->(),{
     if (*args).kind != STRING {
         return;
     }
-    let v = &retired::reovim_value_host;
-    let cwd = (v.malloc)(MAX_PATH).cast();
+    let _v = &retired::reovim_value_host;
+    let cwd = crate::allocation::xmalloc(MAX_PATH).cast();
     if h.dirname(cwd, MAX_PATH) != 0 {
         if BACKSLASH {
             h.slash_adjust(cwd);
         }
         (*result).data.string = duplicate(h, cwd);
     }
-    (v.free)(cwd.cast());
+    crate::allocation::xfree(cwd.cast());
     let mut scope = 2;
     if (*args.add(1)).kind != UNKNOWN {
         let name = string(h, args.add(1));
@@ -84,7 +84,7 @@ filesystem!(reovim_fs_chdir,(h,args:*mut Value,result:*mut Value)->(),{
         scope = 1;
     }
     if !retired::changedir_func((*args).data.string, scope) {
-        (v.free)((*result).data.string.cast());
+        crate::allocation::xfree((*result).data.string.cast());
         (*result).data.string = ptr::null_mut();
     }
 });
@@ -309,8 +309,8 @@ filesystem!(reovim_fs_getcwd,(h,args:*mut Value,result:*mut Value)->(),{
     let Some((scope, tab, window)) = directory_scope(h, args) else {
         return;
     };
-    let v = &retired::reovim_value_host;
-    let cwd = (v.malloc)(MAX_PATH).cast::<u8>();
+    let _v = &retired::reovim_value_host;
+    let cwd = crate::allocation::xmalloc(MAX_PATH).cast::<u8>();
     let mut from = ptr::null();
     if scope == 0 {
         from = h.window_local(window);
@@ -334,7 +334,7 @@ filesystem!(reovim_fs_getcwd,(h,args:*mut Value,result:*mut Value)->(),{
     if BACKSLASH {
         h.slash_adjust((*result).data.string);
     }
-    (v.free)(cwd.cast());
+    crate::allocation::xfree(cwd.cast());
 });
 filesystem!(reovim_fs_haslocaldir,(h,args:*mut Value,result:*mut Value)->(),{
     (*result).kind = NUMBER;
@@ -381,7 +381,7 @@ filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_wha
         let mut context = ptr::null_mut();
         loop {
             if (*result).kind == STRING || (*result).kind == LIST {
-                (v.free)(found.cast());
+                crate::allocation::xfree(found.cast());
             }
             found = retired::find_file_in_path_option(
                 if first {
@@ -417,7 +417,7 @@ filesystem!(reovim_fs_findfilendir,(h,args:*mut Value,result:*mut Value,find_wha
                 break;
             }
         }
-        (v.free)(file.cast());
+        crate::allocation::xfree(file.cast());
         retired::vim_findfile_cleanup(context.cast());
     }
     if (*result).kind == STRING {
@@ -668,7 +668,7 @@ filesystem!(reovim_fs_mkdir,(h,args:*mut Value,result:*mut Value)->(),{
             );
             if error != 0 {
                 retired::fs_io_error(MKDIR_FAILURE, error, failed);
-                (retired::reovim_value_host.free)(failed.cast());
+                crate::allocation::xfree(failed.cast());
                 return;
             }
             (*result).data.number = 1;
@@ -810,7 +810,7 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
         (crate::value::typval_retired::reovim_value_string_error)(
             OPEN_ERROR,
             if *name == 0 {
-                (v.translate_text)(c"<empty>".as_ptr().cast())
+                crate::value::typval_retired::reovim_value_translate(c"<empty>".as_ptr().cast())
             } else {
                 name
             },
@@ -844,7 +844,7 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
                 }
                 let text;
                 if previous_len == 0 {
-                    text = (v.malloc)(len as usize + 1).cast::<u8>();
+                    text = crate::allocation::xmalloc(len as usize + 1).cast::<u8>();
                     ptr::copy_nonoverlapping(buffer.as_ptr().offset(start), text, len as usize);
                     *text.offset(len) = 0;
                 } else {
@@ -942,7 +942,7 @@ filesystem!(reovim_fs_read_file_or_blob,(h,args:*mut Value,result:*mut Value,alw
             previous_len += fragment;
         }
     }
-    (v.free)(previous.cast());
+    crate::allocation::xfree(previous.cast());
     h.fclose(file);
 });
 filesystem!(reovim_fs_readblob,(h,args:*mut Value,result:*mut Value)->(),{
@@ -991,7 +991,7 @@ filesystem!(reovim_fs_readdir_checkitem,(h,context:*mut c_void,name:*const u8)->
         if error {
             number = -1;
         }
-        (retired::reovim_value_host.clear)(output.as_mut_ptr());
+        crate::value::typval_retired::entry_tv_clear(output.as_mut_ptr());
     }
     expression::evaluator::reovim_set_vim_var_string(e, VALUE_INDEX, ptr::null(), 0);
     expression::evaluator::reovim_restore_vimvar(e, VALUE_INDEX, saved.as_ptr());
@@ -1154,7 +1154,7 @@ filesystem!(reovim_fs_glob2regpat,(h,args:*mut Value,result:*mut Value)->(),{
 
 unsafe fn duplicate_length(_h: Fs, text: *const u8, length: usize) -> *mut u8 {
     unsafe {
-        let copy = (retired::reovim_value_host.malloc)(length + 1).cast::<u8>();
+        let copy = crate::allocation::xmalloc(length + 1).cast::<u8>();
         ptr::copy_nonoverlapping(text, copy, length);
         *copy.add(length) = 0;
         copy
@@ -1164,11 +1164,11 @@ unsafe fn previous_character(h: Fs, base: *const u8, text: *mut u8) -> *mut u8 {
     unsafe { text.sub(h.head_offset(base, text.sub(1)) as usize + 1) }
 }
 filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut usize,filename:*mut *mut u8,buffer:*mut *mut u8,length:*mut usize)->i32,{
-    let v = &retired::reovim_value_host;
+    let _v = &retired::reovim_value_host;
     let mut valid = 0;
     let mut full = false;
     let mut home = false;
-    let directory = (v.malloc)(MAX_PATH).cast::<u8>();
+    let directory = crate::allocation::xmalloc(MAX_PATH).cast::<u8>();
     loop {
         if *source.add(*used) == b':' && *source.add(*used + 1) == b'p' {
             full = true;
@@ -1183,10 +1183,10 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                 && !(tilde_file && *name.add(1) == 0)
             {
                 *filename = retired::expand_env_save(name);
-                (v.free)((*buffer).cast());
+                crate::allocation::xfree((*buffer).cast());
                 *buffer = *filename;
                 if (*filename).is_null() {
-                    (v.free)(directory.cast());
+                    crate::allocation::xfree(directory.cast());
                     return -1;
                 }
             }
@@ -1208,20 +1208,20 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                 || (WINDOWS_PATHS && (**filename == b'/' || **filename == b'\\'))
             {
                 *filename = h.full_name(*filename, *cursor != 0);
-                (v.free)((*buffer).cast());
+                crate::allocation::xfree((*buffer).cast());
                 *buffer = *filename;
                 if (*filename).is_null() {
-                    (v.free)(directory.cast());
+                    crate::allocation::xfree(directory.cast());
                     return -1;
                 }
             }
             if h.isdir(*filename) {
                 let count = garray::string_len(*filename);
-                let expanded = (v.malloc)(count + 3).cast::<u8>();
+                let expanded = crate::allocation::xmalloc(count + 3).cast::<u8>();
                 ptr::copy_nonoverlapping(*filename, expanded, count + 1);
                 ptr::write_bytes(expanded.add(count), 0, 3);
                 *filename = expanded;
-                (v.free)((*buffer).cast());
+                crate::allocation::xfree((*buffer).cast());
                 *buffer = *filename;
                 h.add_separator(*filename);
             }
@@ -1250,7 +1250,7 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                     if home {
                         let saved = duplicate(h, directory);
                         h.home_replace(ptr::null(), saved, directory, MAX_PATH, true);
-                        (v.free)(saved.cast());
+                        crate::allocation::xfree(saved.cast());
                     }
                     let count = garray::string_len(directory);
                     if h.filename_compare(path, directory, count) == 0 {
@@ -1261,7 +1261,7 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                             }
                             *filename = path;
                             if !temporary.is_null() {
-                                (v.free)((*buffer).cast());
+                                crate::allocation::xfree((*buffer).cast());
                                 *buffer = temporary;
                                 temporary = ptr::null_mut();
                             }
@@ -1272,12 +1272,12 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                     if *directory == b'~' {
                         let saved = duplicate(h, directory);
                         *filename = saved;
-                        (v.free)((*buffer).cast());
+                        crate::allocation::xfree((*buffer).cast());
                         *buffer = saved;
                         home = true;
                     }
                 }
-                (v.free)(temporary.cast());
+                crate::allocation::xfree(temporary.cast());
             }
         }
         let mut tail = h.path_tail(*filename);
@@ -1291,7 +1291,7 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
             }
             *length = tail.offset_from(*filename) as usize;
             if *length == 0 {
-                (v.free)((*buffer).cast());
+                crate::allocation::xfree((*buffer).cast());
                 let saved = duplicate(h, c".".as_ptr().cast());
                 *buffer = saved;
                 *filename = saved;
@@ -1383,13 +1383,13 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
                         );
                         *filename = output;
                         *length = output_length;
-                        (v.free)((*buffer).cast());
+                        crate::allocation::xfree((*buffer).cast());
                         *buffer = output;
                         replaced = true;
-                        (v.free)(replacement.cast());
-                        (v.free)(input.cast());
+                        crate::allocation::xfree(replacement.cast());
+                        crate::allocation::xfree(input.cast());
                     }
-                    (v.free)(pattern.cast());
+                    crate::allocation::xfree(pattern.cast());
                 }
                 if replaced {
                     continue;
@@ -1405,13 +1405,13 @@ filesystem!(reovim_fs_modify_fname,(h,source:*mut u8,tilde_file:bool,used:*mut u
             if byte != 0 {
                 *(*filename).add(*length) = byte;
             }
-            (v.free)((*buffer).cast());
+            crate::allocation::xfree((*buffer).cast());
             *buffer = escaped;
             *filename = escaped;
             *length = garray::string_len(escaped);
             *used += 2;
         }
-        (v.free)(directory.cast());
+        crate::allocation::xfree(directory.cast());
         return valid;
     }
 });
@@ -1443,14 +1443,14 @@ filesystem!(reovim_fs_fnamemodify,(h,args:*mut Value,result:*mut Value)->(),{
     } else {
         duplicate_length(h, filename, length)
     };
-    (retired::reovim_value_host.free)(allocation.cast());
+    crate::allocation::xfree(allocation.cast());
 });
 
 unsafe fn concatenate(_h: Fs, first: *const u8, second: *const u8) -> *mut u8 {
     unsafe {
         let a = garray::string_len(first);
         let b = garray::string_len(second);
-        let output = (retired::reovim_value_host.malloc)(a + b + 1).cast::<u8>();
+        let output = crate::allocation::xmalloc(a + b + 1).cast::<u8>();
         ptr::copy_nonoverlapping(first, output, a);
         ptr::copy_nonoverlapping(second, output.add(a), b + 1);
         output
@@ -1493,7 +1493,7 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
             remaining = duplicate(h, component.sub(1));
             *component.sub(1) = 0;
         }
-        let buffer = (v.malloc)(MAX_PATH + 1).cast::<u8>();
+        let buffer = crate::allocation::xmalloc(MAX_PATH + 1).cast::<u8>();
         *buffer.add(MAX_PATH) = 0;
         let mut limit = 100;
         loop {
@@ -1504,11 +1504,11 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
                 }
                 *buffer.offset(length) = 0;
                 if limit == 0 {
-                    (v.free)(path.cast());
-                    (v.free)(remaining.cast());
+                    crate::allocation::xfree(path.cast());
+                    crate::allocation::xfree(remaining.cast());
                     (crate::value::typval_retired::reovim_value_message)(c"E655: Too many symbolic links (cycle?)".as_ptr().cast());
                     (*result).data.string = ptr::null_mut();
-                    (v.free)(buffer.cast());
+                    crate::allocation::xfree(buffer.cast());
                     return;
                 }
                 limit -= 1;
@@ -1528,7 +1528,7 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
                     } else {
                         concatenate(h, component.sub(1), remaining)
                     };
-                    (v.free)(saved.cast());
+                    crate::allocation::xfree(saved.cast());
                     *component.sub(1) = 0;
                 }
                 component = h.path_tail(path);
@@ -1542,7 +1542,7 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
                     path = ((*v.array).realloc)(path.cast(), old_length + buffer_length + 1).cast();
                     ptr::copy_nonoverlapping(buffer, h.path_tail(path), buffer_length + 1);
                 } else {
-                    (v.free)(path.cast());
+                    crate::allocation::xfree(path.cast());
                     path = duplicate(h, buffer);
                 }
             }
@@ -1552,11 +1552,11 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
             component = h.next_component(remaining.add(1)).cast_mut();
             let length = component.offset_from(remaining) - isize::from(*component != 0);
             let path_length = garray::string_len(path);
-            let copy = (v.malloc)(path_length + length as usize + 1).cast::<u8>();
+            let copy = crate::allocation::xmalloc(path_length + length as usize + 1).cast::<u8>();
             ptr::copy_nonoverlapping(path, copy, path_length + 1);
             ptr::copy_nonoverlapping(remaining, copy.add(path_length), length as usize);
             *copy.add(path_length + length as usize) = 0;
-            (v.free)(path.cast());
+            crate::allocation::xfree(path.cast());
             path = copy;
             if *component != 0 {
                 ptr::copy(
@@ -1565,7 +1565,7 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
                     garray::string_len(component.sub(1)) + 1,
                 );
             } else {
-                (v.free)(remaining.cast());
+                crate::allocation::xfree(remaining.cast());
                 remaining = ptr::null_mut();
             }
         }
@@ -1579,7 +1579,7 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
                             && (*path.add(2) == 0 || h.separator(i32::from(*path.add(2)))))))
             {
                 let copy = concatenate(h, c"./".as_ptr().cast(), path);
-                (v.free)(path.cast());
+                crate::allocation::xfree(path.cast());
                 path = copy;
             } else if !relative {
                 component = path;
@@ -1598,7 +1598,7 @@ filesystem!(reovim_fs_resolve,(h,args:*mut Value,result:*mut Value)->(),{
             }
         }
         (*result).data.string = path;
-        (v.free)(buffer.cast());
+        crate::allocation::xfree(buffer.cast());
     }
     retired::simplify_filename((*result).data.string);
 });

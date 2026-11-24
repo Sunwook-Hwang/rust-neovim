@@ -250,7 +250,7 @@ unsafe fn trie_walk(
                 *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
             )
         };
-        let iscomposing = |c: i32| (reovim_mbyte_host.iscomposing)(c);
+        let iscomposing = |c: i32| crate::value::mbyte::retired::utf_iscomposing_legacy(c);
         // MB_PTR_BACK(): the start of the character before "p".
         let ptr_back = |s: *mut u8, p: *mut u8| -> *mut u8 {
             p.offset(

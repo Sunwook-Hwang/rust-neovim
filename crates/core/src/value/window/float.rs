@@ -8,7 +8,7 @@ unsafe fn append_float_option(h: &WindowHost, slot: *mut *mut u8, suffix: &[u8])
         } else {
             suffix
         };
-        let new = ((*h.values).malloc)(text.len() + tail.len() + 1).cast::<u8>();
+        let new = crate::allocation::xmalloc(text.len() + tail.len() + 1).cast::<u8>();
         ptr::copy_nonoverlapping(text.as_ptr(), new, text.len());
         ptr::copy_nonoverlapping(tail.as_ptr(), new.add(text.len()), tail.len());
         *new.add(text.len() + tail.len()) = 0;
@@ -19,7 +19,7 @@ unsafe fn append_float_option(h: &WindowHost, slot: *mut *mut u8, suffix: &[u8])
 unsafe fn replace_float_option(h: &WindowHost, slot: *mut *mut u8, text: &[u8]) {
     unsafe {
         h.free_string_option(*slot);
-        let new = ((*h.values).malloc)(text.len() + 1).cast::<u8>();
+        let new = crate::allocation::xmalloc(text.len() + 1).cast::<u8>();
         ptr::copy_nonoverlapping(text.as_ptr(), new, text.len());
         *new.add(text.len()) = 0;
         *slot = new;

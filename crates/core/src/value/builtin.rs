@@ -2,10 +2,10 @@
 use super::*;
 #[repr(transparent)]
 pub struct BuiltinHost(pub u8);
-unsafe fn duplicate(v: &ValueHost, text: *const u8) -> *mut u8 {
+unsafe fn duplicate(_v: &ValueHost, text: *const u8) -> *mut u8 {
     unsafe {
         let length = garray::string_len(text);
-        let out = (v.malloc)(length + 1).cast::<u8>();
+        let out = crate::allocation::xmalloc(length + 1).cast::<u8>();
         ptr::copy_nonoverlapping(text, out, length + 1);
         out
     }
@@ -50,7 +50,7 @@ builtin!(reovim_builtin_serverstart, (h, args, ret), {
         crate::event::server::reovim_server_address_new(ptr::null(), sh)
     };
     let result = crate::event::server::reovim_server_start(address, sh);
-    (v.free)(address.cast());
+    crate::allocation::xfree(address.cast());
     if result != 0 {
         builtin_funcs_retired::reovim_builtin_server_error(result);
         return;
@@ -59,9 +59,9 @@ builtin!(reovim_builtin_serverstart, (h, args, ret), {
     let addresses = crate::event::server::reovim_server_address_list(&mut count, sh);
     (*ret).data.string = *addresses.add(count - 1);
     for index in 0..count - 1 {
-        (v.free)((*addresses.add(index)).cast());
+        crate::allocation::xfree((*addresses.add(index)).cast());
     }
-    (v.free)(addresses.cast());
+    crate::allocation::xfree(addresses.cast());
 });
 builtin!(reovim_builtin_serverstop, (h, args, ret), {
     use crate::value::expression::evaluator::lifecycle;
@@ -500,7 +500,7 @@ pub unsafe extern "C" fn reovim_builtin_block_string(
         let length = int_at(block, h.block_offsets()[2]) as usize;
         let text = pointer_at(block, h.block_offsets()[3]).cast::<u8>();
         let size = start + end + length;
-        let data = ((*h.values()).malloc)(size + 1).cast::<u8>();
+        let data = crate::allocation::xmalloc(size + 1).cast::<u8>();
         ptr::write_bytes(data, b' ', start);
         ptr::copy(text, data.add(start), length);
         ptr::write_bytes(data.add(start + length), b' ', end);

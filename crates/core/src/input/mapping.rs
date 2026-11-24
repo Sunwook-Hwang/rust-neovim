@@ -246,7 +246,7 @@ impl MappingHost {
     ) -> *mut u8 {
         unsafe {
             crate::value::reovim_tv_dict_get_string(
-                (*self.expression_host()).value,
+                &raw const crate::value::typval_retired::reovim_value_host,
                 dictionary,
                 key,
                 save,
@@ -1459,10 +1459,10 @@ export!(reovim_mapblock_fill_dict,(entry:*const MapBlock,alternate:*const u8,buf
     put_pair(&mut dict,c"mode",api_text(mode));put_pair(&mut dict,c"abbr",api_number(i64::from(abbreviation)));put_pair(&mut dict,c"mode_bits",api_number((*entry).mode as i64));dict
 });
 export!(reovim_f_hasmapto,(arguments:*mut Value,result:*mut Value,_data:super::HistoryFunctionData)->(),h,{
-    let values=(*(*h.options()).windows).values;
-    let name=((*values).string)(arguments,ptr::null_mut(),false);let mut buffer=[0u8;65];let mut abbreviation=false;
+    let _values=(*(*h.options()).windows).values;
+    let name=crate::value::typval_retired::reovim_value_string(arguments,ptr::null_mut(),false);let mut buffer=[0u8;65];let mut abbreviation=false;
     let mode=if (*arguments.add(1)).kind==0 {c"nvo".as_ptr().cast()} else {
-        let mode=((*values).string)(arguments.add(1),buffer.as_mut_ptr(),false);
+        let mode=crate::value::typval_retired::reovim_value_string(arguments.add(1),buffer.as_mut_ptr(),false);
         if (*arguments.add(2)).kind!=0 {abbreviation=(*h.input()).value_number(arguments.add(2))!=0;}
         mode
     };
@@ -1470,10 +1470,10 @@ export!(reovim_f_hasmapto,(arguments:*mut Value,result:*mut Value,_data:super::H
 });
 export!(reovim_get_maparg,(arguments:*mut Value,result:*mut Value,exact:i32)->(),h,{
     let values=(*(*h.options()).windows).values;(*result).kind=2;(*result).data.string=ptr::null_mut();
-    let keys=((*values).string)(arguments,ptr::null_mut(),false).cast_mut();if *keys==0 {return;}
+    let keys=crate::value::typval_retired::reovim_value_string(arguments,ptr::null_mut(),false).cast_mut();if *keys==0 {return;}
     let mut buffer=[0u8;65];let mut abbreviation=false;let mut dictionary=false;
     let mode=if (*arguments.add(1)).kind!=0 {
-        let mode=((*values).string)(arguments.add(1),buffer.as_mut_ptr(),true);
+        let mode=crate::value::typval_retired::reovim_value_string(arguments.add(1),buffer.as_mut_ptr(),true);
         if (*arguments.add(2)).kind!=0 {abbreviation=(*h.input()).value_number(arguments.add(2))!=0;
             if (*arguments.add(3)).kind!=0 {dictionary=(*h.input()).value_number(arguments.add(3))!=0;}
         }
@@ -1575,7 +1575,7 @@ export!(reovim_f_mapset,(arguments:*mut Value,_result:*mut Value,_data:super::Hi
         if mode.is_null() || abbreviation<0 {(crate::value::typval_retired::reovim_value_message)(h.missing_entries());return;}
         mode.cast_const()
     } else {
-        let mode=((*values).string)(arguments,number_buffer.as_mut_ptr(),true);if mode.is_null() {return;}
+        let mode=crate::value::typval_retired::reovim_value_string(arguments,number_buffer.as_mut_ptr(),true);if mode.is_null() {return;}
         abbreviation=h.boolean(arguments.add(1)) as i32;
         if crate::value::expression::reovim_tv_check_for_dict_arg(h.expression_host(),arguments,2)==0 {return;}
         dictionary=(*arguments.add(2)).data.dict;mode

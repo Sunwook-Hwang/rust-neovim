@@ -392,7 +392,7 @@ unsafe fn defer(
 unsafe fn deferred(h: &ContextHost, argv: *mut *mut c_void) {
     unsafe {
         let ev = (*argv).cast::<Deferred>();
-        let values = (*crate::autocmd::registry::EXPRESSION).value;
+        let values = (&raw const crate::value::typval_retired::reovim_value_host);
         let mut error = ApiError {
             kind: 0,
             message: ptr::null_mut(),

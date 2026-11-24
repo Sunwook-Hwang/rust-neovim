@@ -11,7 +11,7 @@ macro_rules! screen_builtin{
  };
 }
 unsafe fn values() -> &'static ValueHost {
-    unsafe { &*(*vars::retired::reovim_evaluator_host.expression).value }
+    &crate::value::typval_retired::reovim_value_host
 }
 unsafe fn coordinates(args: *mut Value) -> (i32, i32) {
     unsafe {
@@ -40,7 +40,7 @@ screen_builtin!(f_screenchars,reovim_f_screenchars,(h,args:*mut Value,ret:*mut V
  unsafe{let v=values();let(mut row,mut col)=coordinates(args);let mut grid=ptr::null_mut();screenchar_adjust(&mut grid,&mut row,&mut col);crate::value::reovim_tv_list_alloc_ret(v,ret,-3);if !valid(grid,row,col){return;}let mut buf=[0u8;33];funcs_retired::native::schar_get(buf.as_mut_ptr(),funcs_retired::native::grid_getchar(grid,row,col,ptr::null_mut()));let mut i=0;loop{let p=buf.as_ptr().add(i);let ch=crate::utf8::reovim_utf_ptr2char(p);crate::value::reovim_tv_list_append_number(v,(*ret).data.list,i64::from(ch));i+=crate::utf8::reovim_utf_ptr2len(p) as usize;if buf[i]==0{break;}}}
 });
 screen_builtin!(f_screenstring,reovim_f_screenstring,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let v=values();(*ret).data.string=ptr::null_mut();(*ret).kind=STRING;let(mut row,mut col)=coordinates(args);let mut grid=ptr::null_mut();screenchar_adjust(&mut grid,&mut row,&mut col);if !valid(grid,row,col){return;}let mut buf=[0u8;33];funcs_retired::native::schar_get(buf.as_mut_ptr(),funcs_retired::native::grid_getchar(grid,row,col,ptr::null_mut()));let size=garray::string_len(buf.as_ptr())+1;let text=(v.malloc)(size).cast::<u8>();ptr::copy_nonoverlapping(buf.as_ptr(),text,size);(*ret).data.string=text;}
+ unsafe{let _v=values();(*ret).data.string=ptr::null_mut();(*ret).kind=STRING;let(mut row,mut col)=coordinates(args);let mut grid=ptr::null_mut();screenchar_adjust(&mut grid,&mut row,&mut col);if !valid(grid,row,col){return;}let mut buf=[0u8;33];funcs_retired::native::schar_get(buf.as_mut_ptr(),funcs_retired::native::grid_getchar(grid,row,col,ptr::null_mut()));let size=garray::string_len(buf.as_ptr())+1;let text=crate::allocation::xmalloc(size).cast::<u8>();ptr::copy_nonoverlapping(buf.as_ptr(),text,size);(*ret).data.string=text;}
 });
 screen_builtin!(f_screencol,reovim_f_screencol,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;(*ret).data.number=i64::from(funcs_retired::native::ui_current_col()+1)}});
 screen_builtin!(f_screenrow,reovim_f_screenrow,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;(*ret).data.number=i64::from(funcs_retired::native::ui_current_row()+1)}});

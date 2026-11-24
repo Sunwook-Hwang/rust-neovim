@@ -1826,7 +1826,10 @@ pub unsafe extern "C-unwind" fn reovim_ml_increment(
         if (*p).col != i32::MAX {
             let text = reovim_ml_position(p, host);
             if *text != 0 {
-                let len = crate::grapheme::reovim_utfc_ptr2len(text, reovim_mbyte_host.compose);
+                let len = crate::grapheme::reovim_utfc_ptr2len(
+                    text,
+                    crate::value::mbyte::retired::utf_composinglike,
+                );
                 (*p).col += len;
                 return if *text.add(len as usize) != 0 { 0 } else { 2 };
             }
@@ -1945,7 +1948,6 @@ mod tests {
         grapheme::reovim_utfc_ptr2len,
         value::mbyte::{MbyteHost, reovim_utf_head_off},
     };
-    use core::ptr;
 
     unsafe extern "C" fn compose_combining(
         _first: *const u8,
@@ -1956,29 +1958,8 @@ mod tests {
         unsafe { *second == 0xcc && *second.add(1) == 0x81 }
     }
 
-    unsafe extern "C" fn boundclass_stub(c: i32) -> i32 {
-        // Mark U+0301 as Extend (boundclass 6), others as Other (0).
-        if c == 0x0301 { 6 } else { 0 }
-    }
-
-    unsafe extern "C" fn false_i32(_: i32) -> bool {
-        false
-    }
-
-    fn mock_mbyte_host(arabic: &i32, bidi: &i32) -> MbyteHost {
-        MbyteHost {
-            viewport: ptr::null(),
-            cmp_flags: ptr::null(),
-            compose: compose_combining,
-            boundclass: boundclass_stub,
-            arabic,
-            bidi,
-            io: ptr::null_mut(),
-            utf8_lengths_zero: ptr::null(),
-            iscomposing: false_i32,
-            current_buf: ptr::null(),
-            internal_encoding: ptr::null(),
-        }
+    fn mock_mbyte_host(_arabic: &i32, _bidi: &i32) -> MbyteHost {
+        MbyteHost(0)
     }
 
     #[test]
@@ -2004,8 +1985,11 @@ mod tests {
         unsafe {
             // ASCII + NUL
             let ascii = b"ab\0";
-            assert_eq!(reovim_utfc_ptr2len(ascii.as_ptr(), host.compose), 1);
-            assert_eq!(reovim_utfc_ptr2len(ascii.as_ptr().add(2), host.compose), 0);
+            assert_eq!(reovim_utfc_ptr2len(ascii.as_ptr(), compose_combining), 1);
+            assert_eq!(
+                reovim_utfc_ptr2len(ascii.as_ptr().add(2), compose_combining),
+                0
+            );
             assert_eq!(
                 reovim_utf_head_off(ascii.as_ptr(), ascii.as_ptr(), &host),
                 0
@@ -2017,9 +2001,15 @@ mod tests {
 
             // 2-byte ('é' = C3 A9), 3-byte ('日' = E6 97 A5), 4-byte ('😀' = F0 9F 98 80)
             let multi = "é日😀\0".as_bytes();
-            assert_eq!(reovim_utfc_ptr2len(multi.as_ptr(), host.compose), 2);
-            assert_eq!(reovim_utfc_ptr2len(multi.as_ptr().add(2), host.compose), 3);
-            assert_eq!(reovim_utfc_ptr2len(multi.as_ptr().add(5), host.compose), 4);
+            assert_eq!(reovim_utfc_ptr2len(multi.as_ptr(), compose_combining), 2);
+            assert_eq!(
+                reovim_utfc_ptr2len(multi.as_ptr().add(2), compose_combining),
+                3
+            );
+            assert_eq!(
+                reovim_utfc_ptr2len(multi.as_ptr().add(5), compose_combining),
+                4
+            );
             assert_eq!(
                 reovim_utf_head_off(multi.as_ptr(), multi.as_ptr(), &host),
                 0
@@ -2039,7 +2029,7 @@ mod tests {
 
             // Composing cluster: 'e' + U+0301 (0x65 0xCC 0x81)
             let cluster = b"e\xcc\x81x\0";
-            assert_eq!(reovim_utfc_ptr2len(cluster.as_ptr(), host.compose), 3);
+            assert_eq!(reovim_utfc_ptr2len(cluster.as_ptr(), compose_combining), 3);
             assert_eq!(
                 reovim_utf_head_off(cluster.as_ptr(), cluster.as_ptr().add(1), &host),
                 1
@@ -2051,13 +2041,13 @@ mod tests {
 
             // Invalid lead bytes and lone continuation bytes
             let invalid = b"\xff\x80\xe2x\0";
-            assert_eq!(reovim_utfc_ptr2len(invalid.as_ptr(), host.compose), 1);
+            assert_eq!(reovim_utfc_ptr2len(invalid.as_ptr(), compose_combining), 1);
             assert_eq!(
-                reovim_utfc_ptr2len(invalid.as_ptr().add(1), host.compose),
+                reovim_utfc_ptr2len(invalid.as_ptr().add(1), compose_combining),
                 1
             );
             assert_eq!(
-                reovim_utfc_ptr2len(invalid.as_ptr().add(2), host.compose),
+                reovim_utfc_ptr2len(invalid.as_ptr().add(2), compose_combining),
                 1
             );
             assert_eq!(

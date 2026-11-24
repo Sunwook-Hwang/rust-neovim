@@ -1892,16 +1892,8 @@ unsafe extern "C-unwind" fn reovim_ops_set_indent(size: i32, changed: bool) {
     unsafe { set_indent(size, if changed { SIN_CHANGED } else { 0 }) };
 }
 
-// SAFETY: `reovim_ops_host` is immutable and its pointers name process-lifetime objects.
-unsafe impl Sync for OpsHost {}
-
 #[unsafe(no_mangle)]
-pub static reovim_ops_host: OpsHost = OpsHost {
-    resel_visual_mode: (&raw mut crate::startup::globals_retired::resel_VIsual_mode).cast::<i32>(),
-    resel_visual_vcol: (&raw mut crate::startup::globals_retired::resel_VIsual_vcol).cast::<i32>(),
-    resel_visual_line_count: (&raw mut crate::startup::globals_retired::resel_VIsual_line_count)
-        .cast::<i32>(),
-};
+pub static reovim_ops_host: OpsHost = OpsHost(0);
 
 impl OpsHost {
     #[inline(always)]
@@ -2257,15 +2249,15 @@ impl OpsHost {
         (&raw mut crate::startup::globals_retired::VIsual_reselect).cast::<i32>()
     }
     #[inline(always)]
-    pub(super) fn resel_visual_mode(&self) -> *mut i32 {
+    pub(crate) fn resel_visual_mode(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::resel_VIsual_mode).cast::<i32>()
     }
     #[inline(always)]
-    pub(super) fn resel_visual_vcol(&self) -> *mut i32 {
+    pub(crate) fn resel_visual_vcol(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::resel_VIsual_vcol).cast::<i32>()
     }
     #[inline(always)]
-    pub(super) fn resel_visual_line_count(&self) -> *mut i32 {
+    pub(crate) fn resel_visual_line_count(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::resel_VIsual_line_count).cast::<i32>()
     }
     #[inline(always)]

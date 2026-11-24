@@ -195,7 +195,7 @@ unsafe extern "C" fn reovim_file_search_wild_equal(
             return false;
         }
         let mb = &*h.mbyte;
-        let arabic = *mb.arabic != 0 && *mb.bidi == 0;
+        let arabic = crate::value::mbyte::MbyteHost::arabic_shaping();
         let (mut prev, mut older) = (0, 0);
         while *a != 0 && *b != 0 {
             let (x, y) = (reovim_utf_ptr2char(a), reovim_utf_ptr2char(b));

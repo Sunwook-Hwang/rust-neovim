@@ -22,7 +22,7 @@ static mut PREVIOUS: PreviousView = PreviousView {
 
 unsafe fn get_vtopline(h: &NormalHost, win: *mut c_void) -> i32 {
     unsafe {
-        let windows = &*(*(*h.messages).screen).windows;
+        let windows = &*(*(*h.messages()).screen).windows;
         let viewport = &*(*windows.mouse).viewport;
         plines::reovim_plines_m_win_fill(
             win,
@@ -36,24 +36,24 @@ export!(reovim_get_vtopline,get_vtopline,(win:*mut c_void) -> i32);
 
 pub(super) unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal: i32) {
     unsafe {
-        let screen = &*(*h.messages).screen;
+        let screen = &*(*h.messages()).screen;
         let windows = &*screen.windows;
         let view = &*(*windows.mouse).viewport;
         let bind_pos = crate::options::WINDOW_SCROLLBIND_POS;
-        let original = *h.current_win;
-        let original_buf = *h.current_buf;
+        let original = *h.current_win();
+        let original_buf = *h.current_buf();
         let left = load(original, crate::value::window::WIN_LEFTCOL);
         let diff = load::<i32>(original, crate::value::window::WIN_DIFF) != 0;
-        let opts = CStr::from_ptr(*h.scroll_options).to_bytes();
+        let opts = CStr::from_ptr(*h.scroll_options()).to_bytes();
         let sync_v = diff || (vertical != 0 && opts.contains(&b'v'));
         let sync_h = (vertical != 0 || horizontal != 0) && opts.contains(&b'h');
-        let select = h.visual_select.replace(false);
-        let active = h.visual_active.replace(false);
+        let select = h.visual_select().replace(false);
+        let active = h.visual_active().replace(false);
 
         let mut win = *windows.first_win;
         while !win.is_null() {
-            *h.current_win = win;
-            *h.current_buf = load(win, crate::value::window::WIN_BUFFER);
+            *h.current_win() = win;
+            *h.current_buf() = load(win, crate::value::window::WIN_BUFFER);
             if win != original && load::<i32>(win, crate::value::window::WIN_SCROLLBIND) != 0 {
                 if sync_v {
                     if diff && load::<i32>(win, crate::value::window::WIN_DIFF) != 0 {
@@ -77,10 +77,10 @@ pub(super) unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal:
                         }
                     }
                     // diff_set_topline may update diffs and run editor callbacks.
-                    let current = *h.current_win;
+                    let current = *h.current_win();
                     crate::screen::reovim_redraw_later(current, 10, screen);
                     scroll::reovim_cursor_correct(current, view.scroll);
-                    *field::<bool>(*h.current_win, 700_usize) = true;
+                    *field::<bool>(*h.current_win(), 700_usize) = true;
                 }
                 if sync_h {
                     let mut context = core::mem::MaybeUninit::<
@@ -95,10 +95,10 @@ pub(super) unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal:
             }
             win = load(win, crate::value::window::WIN_NEXT);
         }
-        *h.visual_select = select;
-        *h.visual_active = active;
-        *h.current_win = original;
-        *h.current_buf = original_buf;
+        *h.visual_select() = select;
+        *h.visual_active() = active;
+        *h.current_win() = original;
+        *h.current_buf() = original_buf;
     }
 }
 export!(reovim_check_scrollbind,check_scrollbind,(vertical:i32,horizontal:i32) -> ());
@@ -106,12 +106,12 @@ export!(reovim_check_scrollbind,check_scrollbind,(vertical:i32,horizontal:i32) -
 pub(super) unsafe fn do_check_scrollbind(h: &NormalHost, check: bool) {
     unsafe {
         let bind_pos = crate::options::WINDOW_SCROLLBIND_POS;
-        let win = *h.current_win;
+        let win = *h.current_win();
         let top = get_vtopline(h, win);
         if check && load::<i32>(win, crate::value::window::WIN_SCROLLBIND) != 0 {
             let previous = PREVIOUS;
-            if *h.did_syncbind {
-                *h.did_syncbind = false;
+            if *h.did_syncbind() {
+                *h.did_syncbind() = false;
             } else if win == previous.window {
                 let left = load::<i32>(win, crate::value::window::WIN_LEFTCOL);
                 if (load::<*mut c_void>(win, crate::value::window::WIN_BUFFER) == previous.buffer
@@ -120,12 +120,15 @@ pub(super) unsafe fn do_check_scrollbind(h: &NormalHost, check: bool) {
                 {
                     check_scrollbind(h, top - previous.top, left - previous.left);
                 }
-            } else if CStr::from_ptr(*h.scroll_options).to_bytes().contains(&b'j') {
+            } else if CStr::from_ptr(*h.scroll_options())
+                .to_bytes()
+                .contains(&b'j')
+            {
                 check_scrollbind(h, top - load::<i32>(win, bind_pos), 0);
             }
-            *field::<i32>(*h.current_win, bind_pos) = top;
+            *field::<i32>(*h.current_win(), bind_pos) = top;
         }
-        let win = *h.current_win;
+        let win = *h.current_win();
         PREVIOUS = PreviousView {
             window: win,
             buffer: load(win, crate::value::window::WIN_BUFFER),

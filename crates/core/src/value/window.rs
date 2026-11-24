@@ -59,7 +59,6 @@ pub struct WindowHost {
     pub postponed_split: *mut i32,
     pub mouse_row: *const i32,
     pub mouse_col: *const i32,
-    pub buffer_full_name: usize,
     pub start_of_line: *const i32,
     pub readonly_mode: *const bool,
     pub text_host: *const crate::value::expression::text::TextHost,
@@ -422,6 +421,7 @@ pub(super) use crate::storage::undo::retired::reovim_storage_undo_host;
 pub(super) use crate::storage::updates::reovim_storage_update_host;
 pub(super) use crate::ui::retired::reovim_ui_host;
 pub(super) use crate::value::normal_mode::retired::reovim_normal_mode_host;
+pub(crate) const BUFFER_FULL_NAME: usize = 160;
 pub(crate) use eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
 unsafe fn get_winnr(h: &WindowHost, tp: *mut c_void, arg: *mut Value) -> i32 {
     unsafe {
@@ -433,7 +433,8 @@ unsafe fn get_winnr(h: &WindowHost, tp: *mut c_void, arg: *mut Value) -> i32 {
         };
         if (*arg).kind != UNKNOWN {
             let mut buffer = [0u8; 65];
-            let text = ((*h.values).string)(arg, buffer.as_mut_ptr(), true);
+            let text =
+                crate::value::typval_retired::reovim_value_string(arg, buffer.as_mut_ptr(), true);
             if text.is_null() {
                 nr = 0
             } else {
@@ -662,7 +663,8 @@ unsafe fn f_tabpagenr(h: &WindowHost, a: *mut Value, r: *mut Value, _d: *mut c_v
             tabpage_index(h, *h.current_tab)
         } else {
             let mut buffer = [0u8; 65];
-            let text = ((*h.values).string)(a, buffer.as_mut_ptr(), true);
+            let text =
+                crate::value::typval_retired::reovim_value_string(a, buffer.as_mut_ptr(), true);
             if text.is_null() {
                 0
             } else {
@@ -1165,12 +1167,12 @@ unsafe fn win_execute_after(h: &WindowHost, args: *mut c_void) {
         restore_win_noblock(h, field(args, EXEC_SWITCH), true);
         let saved = load::<*mut u8>(args, EXEC_SFNAME);
         if load::<bool>(args, EXEC_ACD) {
-            ((*h.values).free)(saved.cast());
+            crate::allocation::xfree(saved.cast());
             h.autochdir();
         } else if load::<i32>(args, EXEC_STATUS) == 1 {
             h.chdir(field(args, EXEC_CWD));
             if !saved.is_null() {
-                ((*h.values).free)(
+                crate::allocation::xfree(
                     load::<*mut u8>(*h.current_buf, crate::value::window::BUF_SFNAME).cast(),
                 );
                 *field::<*mut u8>(*h.current_buf, crate::value::window::BUF_SFNAME) = saved;
@@ -1642,7 +1644,7 @@ unsafe fn check_can_set_curbuf_disabled(h: &WindowHost) -> bool {
 export!(reovim_check_can_set_curbuf_disabled,check_can_set_curbuf_disabled,()->bool);
 unsafe fn make_snapshot_rec(h: &WindowHost, fr: *mut c_void, out: *mut *mut c_void) {
     unsafe {
-        let copy = ((*h.values).calloc)(1, FRAME_SIZE);
+        let copy = crate::allocation::xcalloc(1, FRAME_SIZE);
         *out = copy;
         *field::<u8>(copy, crate::value::window::FRAME_LAYOUT) =
             load(fr, crate::value::window::FRAME_LAYOUT);
@@ -1666,12 +1668,13 @@ unsafe fn make_snapshot_rec(h: &WindowHost, fr: *mut c_void, out: *mut *mut c_vo
     }
 }
 export!(reovim_make_snapshot_rec,make_snapshot_rec,(fr:*mut c_void,out:*mut *mut c_void)->());
+#[allow(clippy::only_used_in_recursion)]
 unsafe fn clear_snapshot_rec(h: &WindowHost, fr: *mut c_void) {
     unsafe {
         if !fr.is_null() {
             clear_snapshot_rec(h, load(fr, crate::value::window::FRAME_NEXT));
             clear_snapshot_rec(h, load(fr, crate::value::window::FRAME_CHILD));
-            ((*h.values).free)(fr)
+            crate::allocation::xfree(fr)
         }
     }
 }

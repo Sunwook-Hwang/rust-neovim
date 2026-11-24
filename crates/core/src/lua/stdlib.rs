@@ -653,7 +653,7 @@ stdlib!(reovim_lua_std_setvar,(h,state:*mut State)->i32,{
             if dict == (h.vim_dict())()
                 && !(h.before_vvar())(key, item, &mut input, true, watched, &mut type_error)
             {
-                (v.clear)(&mut input);
+                crate::value::typval_retired::entry_tv_clear(&mut input);
                 if type_error {
                     return luaL_error(
                         state,
@@ -666,7 +666,7 @@ stdlib!(reovim_lua_std_setvar,(h,state:*mut State)->i32,{
             if watched {
                 value::reovim_tv_copy(v, ptr::addr_of!((*item).value), &mut old);
             }
-            (v.clear)(ptr::addr_of_mut!((*item).value));
+            crate::value::typval_retired::entry_tv_clear(ptr::addr_of_mut!((*item).value));
         }
         value::reovim_tv_copy(v, &input, ptr::addr_of_mut!((*item).value));
         if watched {
@@ -677,9 +677,9 @@ stdlib!(reovim_lua_std_setvar,(h,state:*mut State)->i32,{
                 &mut input,
                 &mut old,
             );
-            (v.clear)(&mut old);
+            crate::value::typval_retired::entry_tv_clear(&mut old);
         }
-        (v.clear)(&mut input);
+        crate::value::typval_retired::entry_tv_clear(&mut input);
     }
     0
 });

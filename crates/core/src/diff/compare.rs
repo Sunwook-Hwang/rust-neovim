@@ -35,7 +35,7 @@ pub(super) unsafe fn cluster(p: *const u8) -> i32 {
             0,
             false,
             utf8proc_grapheme_break_stateful,
-            *reovim_mbyte_host.arabic != 0 && *reovim_mbyte_host.bidi == 0,
+            crate::value::mbyte::MbyteHost::arabic_shaping(),
         )
     }
 }

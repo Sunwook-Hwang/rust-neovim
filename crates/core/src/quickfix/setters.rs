@@ -23,7 +23,7 @@ unsafe fn number(d: *const Dict, key: *const u8) -> i32 {
     unsafe { value::reovim_tv_dict_get_number_def(values(), d, key, 0) as i32 }
 }
 unsafe fn free(p: *mut u8) {
-    unsafe { ((*values()).free)(p.cast()) }
+    unsafe { crate::allocation::xfree(p.cast()) }
 }
 unsafe fn duplicate(p: *const u8) -> *mut u8 {
     unsafe {
@@ -31,7 +31,7 @@ unsafe fn duplicate(p: *const u8) -> *mut u8 {
             return ptr::null_mut();
         }
         let n = crate::text::length(p) + 1;
-        let q = ((*values()).malloc)(n).cast();
+        let q = crate::allocation::xmalloc(n).cast();
         ptr::copy_nonoverlapping(p, q, n);
         q
     }
@@ -74,7 +74,7 @@ unsafe fn add_dict(l: *mut List, d: *mut Dict, first: bool, valid_entry: *mut bo
         let pattern = text(d, c"pattern".as_ptr().cast(), true);
         let mut message = text(d, c"text".as_ptr().cast(), true);
         if message.is_null() {
-            message = ((*values()).calloc)(1, 1).cast()
+            message = crate::allocation::xcalloc(1, 1).cast()
         }
         let mut user: Value = core::mem::zeroed();
         value::reovim_tv_dict_get_tv(values(), d, c"user_data".as_ptr().cast(), &mut user);
@@ -355,7 +355,7 @@ unsafe fn lines(
 unsafe fn context(l: *mut List, di: *mut DictItem) -> i32 {
     unsafe {
         value::reovim_tv_free(values(), (*l).context);
-        let p = ((*values()).calloc)(1, size_of::<Value>()).cast();
+        let p = crate::allocation::xcalloc(1, size_of::<Value>()).cast();
         value::reovim_tv_copy(values(), &raw const (*di).value, p);
         (*l).context = p;
         1

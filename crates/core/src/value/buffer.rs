@@ -1,208 +1,267 @@
 //! Buffer queries and context switching borrow editor objects without copying them.
 use super::*;
 pub(crate) mod retired;
-#[repr(C)]
-pub struct BufferHost {
-    pub buf_vars: usize,
+pub const BUF_VARS: usize = 11160;
+pub type BufferHost = u8;
+trait BufferOps {
+    fn values(&self) -> *const ValueHost;
+    fn current_buf(&self) -> *mut *mut c_void;
+    fn first_buf(&self) -> *mut *mut c_void;
+    fn current_win(&self) -> *mut *mut c_void;
+    fn current_tab(&self) -> *mut *mut c_void;
+    fn first_tab(&self) -> *mut *mut c_void;
+    fn command_buf(&self) -> *mut *mut c_void;
+    fn visual_active(&self) -> *mut bool;
+    fn swap_action(&self) -> *mut i32;
+    fn emsg_off(&self) -> *mut i32;
+    fn did_emsg(&self) -> *mut i32;
+    fn buf_next(&self) -> usize;
+    fn buf_name(&self) -> usize;
+    fn buf_fullname(&self) -> usize;
+    fn buf_number(&self) -> usize;
+    fn buf_loaded(&self) -> usize;
+    fn buf_lines(&self) -> usize;
+    fn buf_listed(&self) -> usize;
+    fn buf_changed(&self) -> usize;
+    fn buf_nwindows(&self) -> usize;
+    fn buf_vars(&self) -> usize;
+    fn buf_last_used(&self) -> usize;
+    fn buf_wininfo_len(&self) -> usize;
+    fn buf_wininfo_data(&self) -> usize;
+    fn wininfo_window(&self) -> usize;
+    fn win_buffer(&self) -> usize;
+    fn win_next(&self) -> usize;
+    fn win_handle(&self) -> usize;
+    fn win_cursor_line(&self) -> usize;
+    fn tab_next(&self) -> usize;
+    fn tab_firstwin(&self) -> usize;
+    fn first_win(&self) -> *mut *mut c_void;
+    fn cob_window(&self) -> usize;
+    fn cob_aco(&self) -> usize;
+    fn cob_using(&self) -> usize;
+    fn cob_visual(&self) -> usize;
+    fn ref_buffer(&self) -> usize;
+    fn cob_size(&self) -> usize;
+    fn cursor(&self) -> *const crate::cursor::CursorHost;
+    fn sync_once(&self) -> *mut i32;
+    fn evaluator(&self) -> *const expression::evaluator::EvaluatorHost;
+    fn expression(&self) -> *const expression::ExpressionHost;
+    fn prompt_new_line(&self) -> usize;
+    fn prompt_line(&self) -> usize;
+    fn prompt_callback(&self) -> usize;
+    fn prompt_interrupt(&self) -> usize;
+    fn prompt_text(&self) -> usize;
+    fn prompt_column(&self) -> usize;
+    fn win_cursor_column(&self) -> usize;
+    unsafe fn topline(&self, a0: *mut c_void);
 }
-impl BufferHost {
+impl BufferOps for BufferHost {
     #[inline(always)]
-    pub(crate) fn values(&self) -> *const ValueHost {
+    fn values(&self) -> *const ValueHost {
         (&raw const crate::value::typval_retired::reovim_value_host).cast::<ValueHost>()
     }
     #[inline(always)]
-    pub(crate) fn current_buf(&self) -> *mut *mut c_void {
+    fn current_buf(&self) -> *mut *mut c_void {
         (&raw mut crate::startup::globals_retired::curbuf).cast()
     }
     #[inline(always)]
-    pub(crate) fn first_buf(&self) -> *mut *mut c_void {
+    fn first_buf(&self) -> *mut *mut c_void {
         (&raw mut crate::startup::globals_retired::firstbuf).cast()
     }
     #[inline(always)]
-    pub(crate) fn current_win(&self) -> *mut *mut c_void {
+    fn current_win(&self) -> *mut *mut c_void {
         (&raw mut crate::startup::globals_retired::curwin).cast()
     }
     #[inline(always)]
-    pub(crate) fn current_tab(&self) -> *mut *mut c_void {
+    fn current_tab(&self) -> *mut *mut c_void {
         (&raw mut crate::startup::globals_retired::curtab).cast()
     }
     #[inline(always)]
-    pub(crate) fn first_tab(&self) -> *mut *mut c_void {
+    fn first_tab(&self) -> *mut *mut c_void {
         (&raw mut crate::startup::globals_retired::first_tabpage).cast()
     }
     #[inline(always)]
-    pub(crate) fn command_buf(&self) -> *mut *mut c_void {
+    fn command_buf(&self) -> *mut *mut c_void {
         (&raw mut crate::startup::globals_retired::cmdwin_buf).cast()
     }
     #[inline(always)]
-    pub(crate) fn visual_active(&self) -> *mut bool {
+    fn visual_active(&self) -> *mut bool {
         (&raw mut crate::startup::globals_retired::VIsual_active).cast()
     }
     #[inline(always)]
-    pub(crate) fn swap_action(&self) -> *mut i32 {
+    fn swap_action(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::swap_exists_action).cast()
     }
     #[inline(always)]
-    pub(crate) fn emsg_off(&self) -> *mut i32 {
+    fn emsg_off(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::emsg_off).cast()
     }
     #[inline(always)]
-    pub(crate) fn did_emsg(&self) -> *mut i32 {
+    fn did_emsg(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::did_emsg).cast()
     }
     #[inline(always)]
-    pub(crate) const fn buf_next(&self) -> usize {
+    fn buf_next(&self) -> usize {
         120
     }
     #[inline(always)]
-    pub(crate) const fn buf_name(&self) -> usize {
+    fn buf_name(&self) -> usize {
         176
     }
     #[inline(always)]
-    pub(crate) const fn buf_fullname(&self) -> usize {
+    fn buf_fullname(&self) -> usize {
         160
     }
     #[inline(always)]
-    pub(crate) const fn buf_number(&self) -> usize {
+    fn buf_number(&self) -> usize {
         0
     }
     #[inline(always)]
-    pub(crate) const fn buf_loaded(&self) -> usize {
+    fn buf_loaded(&self) -> usize {
         16
     }
     #[inline(always)]
-    pub(crate) const fn buf_lines(&self) -> usize {
+    fn buf_lines(&self) -> usize {
         8
     }
     #[inline(always)]
-    pub(crate) const fn buf_listed(&self) -> usize {
+    fn buf_listed(&self) -> usize {
         10172
     }
     #[inline(always)]
-    pub(crate) const fn buf_changed(&self) -> usize {
+    fn buf_changed(&self) -> usize {
         208
     }
     #[inline(always)]
-    pub(crate) const fn buf_nwindows(&self) -> usize {
+    fn buf_nwindows(&self) -> usize {
         136
     }
     #[inline(always)]
-    pub(crate) const fn buf_vars(&self) -> usize {
-        11160
+    fn buf_vars(&self) -> usize {
+        BUF_VARS
     }
     #[inline(always)]
-    pub(crate) const fn buf_last_used(&self) -> usize {
+    fn buf_last_used(&self) -> usize {
         376
     }
     #[inline(always)]
-    pub(crate) const fn buf_wininfo_len(&self) -> usize {
+    fn buf_wininfo_len(&self) -> usize {
         288
     }
     #[inline(always)]
-    pub(crate) const fn buf_wininfo_data(&self) -> usize {
+    fn buf_wininfo_data(&self) -> usize {
         304
     }
     #[inline(always)]
-    pub(crate) const fn wininfo_window(&self) -> usize {
+    fn wininfo_window(&self) -> usize {
         0
     }
     #[inline(always)]
-    pub(crate) const fn win_buffer(&self) -> usize {
+    fn win_buffer(&self) -> usize {
         8
     }
     #[inline(always)]
-    pub(crate) const fn win_next(&self) -> usize {
+    fn win_next(&self) -> usize {
         112
     }
     #[inline(always)]
-    pub(crate) const fn win_handle(&self) -> usize {
+    fn win_handle(&self) -> usize {
         0
     }
     #[inline(always)]
-    pub(crate) const fn win_cursor_line(&self) -> usize {
+    fn win_cursor_line(&self) -> usize {
         136
     }
     #[inline(always)]
-    pub(crate) const fn tab_next(&self) -> usize {
+    fn tab_next(&self) -> usize {
         8
     }
     #[inline(always)]
-    pub(crate) const fn tab_firstwin(&self) -> usize {
+    fn tab_firstwin(&self) -> usize {
         40
     }
     #[inline(always)]
-    pub(crate) fn first_win(&self) -> *mut *mut c_void {
+    fn first_win(&self) -> *mut *mut c_void {
         (&raw mut crate::startup::globals_retired::firstwin).cast()
     }
     #[inline(always)]
-    pub(crate) const fn cob_window(&self) -> usize {
+    fn cob_window(&self) -> usize {
         0
     }
     #[inline(always)]
-    pub(crate) const fn cob_aco(&self) -> usize {
+    fn cob_aco(&self) -> usize {
         8
     }
     #[inline(always)]
-    pub(crate) const fn cob_using(&self) -> usize {
+    fn cob_using(&self) -> usize {
         64
     }
     #[inline(always)]
-    pub(crate) const fn cob_visual(&self) -> usize {
+    fn cob_visual(&self) -> usize {
         68
     }
     #[inline(always)]
-    pub(crate) const fn ref_buffer(&self) -> usize {
+    fn ref_buffer(&self) -> usize {
         0
     }
     #[inline(always)]
-    pub(crate) const fn cob_size(&self) -> usize {
+    fn cob_size(&self) -> usize {
         retired::COB_SIZE
     }
     #[inline(always)]
-    pub(crate) fn cursor(&self) -> *const crate::cursor::CursorHost {
+    fn cursor(&self) -> *const crate::cursor::CursorHost {
         (&raw const crate::cursor::retired::reovim_cursor_host).cast()
     }
     #[inline(always)]
-    pub(crate) fn sync_once(&self) -> *mut i32 {
+    fn sync_once(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::u_sync_once).cast()
     }
     #[inline(always)]
-    pub(crate) fn evaluator(&self) -> *const expression::evaluator::EvaluatorHost {
+    fn evaluator(&self) -> *const expression::evaluator::EvaluatorHost {
         (&raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host)
             .cast()
     }
     #[inline(always)]
-    pub(crate) fn expression(&self) -> *const expression::ExpressionHost {
+    fn expression(&self) -> *const expression::ExpressionHost {
         (&raw const crate::value::expression::evaluator::retired::hosts::reovim_expression_host)
             .cast()
     }
     #[inline(always)]
-    pub(crate) const fn prompt_new_line(&self) -> usize {
+    fn prompt_new_line(&self) -> usize {
         11216
     }
     #[inline(always)]
-    pub(crate) const fn prompt_line(&self) -> usize {
+    fn prompt_line(&self) -> usize {
         11224
     }
     #[inline(always)]
-    pub(crate) const fn prompt_callback(&self) -> usize {
+    fn prompt_callback(&self) -> usize {
         11184
     }
     #[inline(always)]
-    pub(crate) const fn prompt_interrupt(&self) -> usize {
+    fn prompt_interrupt(&self) -> usize {
         11200
     }
     #[inline(always)]
-    pub(crate) const fn prompt_text(&self) -> usize {
+    fn prompt_text(&self) -> usize {
         11176
     }
     #[inline(always)]
-    pub(crate) const fn prompt_column(&self) -> usize {
+    fn prompt_column(&self) -> usize {
         11228
     }
     #[inline(always)]
-    pub(crate) const fn win_cursor_column(&self) -> usize {
+    fn win_cursor_column(&self) -> usize {
         140
+    }
+    #[inline]
+    unsafe fn topline(&self, a0: *mut c_void) {
+        unsafe {
+            crate::cursor::viewport::scroll::reovim_update_topline(
+                a0,
+                crate::cursor::viewport::retired::reovim_viewport_host.scroll,
+            )
+        }
     }
 }
 macro_rules! export {
@@ -758,7 +817,7 @@ unsafe fn set_buffer_lines(
                     if item.is_null() {
                         break;
                     }
-                    ((*h.values()).free)(line.cast());
+                    crate::allocation::xfree(line.cast());
                     line = expression::evaluator::parser::reovim_typval_tostring(
                         h.evaluator(),
                         ptr::addr_of_mut!((*item).value),
@@ -806,7 +865,7 @@ unsafe fn set_buffer_lines(
                 }
                 line_number = line_number.wrapping_add(1);
             }
-            ((*h.values()).free)(line.cast());
+            crate::allocation::xfree(line.cast());
             if added > 0 {
                 retired::appended_lines_mark(append_number, added);
                 all_windows(h, |window| {
@@ -899,10 +958,11 @@ unsafe fn f_bufloaded(h: &BufferHost, args: *mut Value, result: *mut Value, _dat
     }
 }
 export!(reovim_f_bufloaded,f_bufloaded,(args:*mut Value,result:*mut Value,data:*mut c_void)->());
-unsafe fn f_bufadd(h: &BufferHost, args: *mut Value, result: *mut Value, _data: *mut c_void) {
+unsafe fn f_bufadd(_h: &BufferHost, args: *mut Value, result: *mut Value, _data: *mut c_void) {
     unsafe {
         let mut buffer = [0u8; 65];
-        let name = ((*h.values()).string)(args, buffer.as_mut_ptr(), false);
+        let name =
+            crate::value::typval_retired::reovim_value_string(args, buffer.as_mut_ptr(), false);
         (*result).data.number = i64::from(retired::native_add(
             if *name == 0 { ptr::null() } else { name },
             0,
@@ -989,11 +1049,11 @@ unsafe fn f_prompt_setinterrupt(
     unsafe { prompt_callback(h, args, h.prompt_interrupt()) }
 }
 export!(reovim_f_prompt_setinterrupt,f_prompt_setinterrupt,(args:*mut Value,result:*mut Value,data:*mut c_void)->());
-unsafe fn concatenate(h: &BufferHost, left: *const u8, right: *const u8) -> *mut u8 {
+unsafe fn concatenate(_h: &BufferHost, left: *const u8, right: *const u8) -> *mut u8 {
     unsafe {
         let a = garray::string_len(left);
         let b = garray::string_len(right);
-        let output = ((*h.values()).malloc)(a + b + 1).cast::<u8>();
+        let output = crate::allocation::xmalloc(a + b + 1).cast::<u8>();
         ptr::copy_nonoverlapping(left, output, a);
         ptr::copy_nonoverlapping(right, output.add(a), b + 1);
         output
@@ -1037,9 +1097,13 @@ unsafe fn f_prompt_appendbuf(
             };
             if !target.is_null() {
                 let mut nbuf = [0u8; 65];
-                let str_ = ((*h.values()).string)(target, nbuf.as_mut_ptr(), false);
+                let str_ = crate::value::typval_retired::reovim_value_string(
+                    target,
+                    nbuf.as_mut_ptr(),
+                    false,
+                );
                 let new = concatenate(h, text, str_);
-                ((*h.values()).clear)(target);
+                crate::value::typval_retired::entry_tv_clear(target);
                 (*target).kind = STRING;
                 (*target).data.string = new;
             }
@@ -1087,7 +1151,11 @@ unsafe fn f_prompt_appendbuf(
             };
             if !target.is_null() {
                 let mut nbuf = [0u8; 65];
-                let text = ((*h.values()).string)(target, nbuf.as_mut_ptr(), false);
+                let text = crate::value::typval_retired::reovim_value_string(
+                    target,
+                    nbuf.as_mut_ptr(),
+                    false,
+                );
                 let length = garray::string_len(text);
                 if length > 0 && *text.add(length - 1) == b'\n' {
                     *field::<bool>(buffer, h.prompt_new_line()) = true;
@@ -1112,7 +1180,11 @@ unsafe fn f_prompt_setprompt(
             return;
         }
         let mut nbuf = [0u8; 65];
-        let prompt = ((*h.values()).string)(args.add(1), nbuf.as_mut_ptr(), false);
+        let prompt = crate::value::typval_retired::reovim_value_string(
+            args.add(1),
+            nbuf.as_mut_ptr(),
+            false,
+        );
         let length = garray::string_len(prompt) as i32;
         if retired::native_prompt(buffer) && !load::<*mut c_void>(buffer, h.buf_loaded()).is_null()
         {
@@ -1150,7 +1222,7 @@ unsafe fn f_prompt_setprompt(
             } else {
                 let new_line = concatenate(h, prompt, old_line.add(old_column as usize));
                 if retired::native_replace_buf(buffer, number, new_line, false, false) == 0 {
-                    ((*h.values()).free)(new_line.cast());
+                    crate::allocation::xfree(new_line.cast());
                 }
                 retired::native_splice(buffer, number - 1, 0, old_column, length);
                 column = column.wrapping_add(length.wrapping_sub(old_column));
@@ -1164,26 +1236,14 @@ unsafe fn f_prompt_setprompt(
             retired::native_changed_lines(buffer, number, 0, number.wrapping_add(1), 0, true);
             retired::native_clear_undo(buffer);
         }
-        ((*h.values()).free)(load::<*mut c_void>(buffer, h.prompt_text()));
-        let copy = ((*h.values()).malloc)(length as usize + 1).cast::<u8>();
+        crate::allocation::xfree(load::<*mut c_void>(buffer, h.prompt_text()));
+        let copy = crate::allocation::xmalloc(length as usize + 1).cast::<u8>();
         ptr::copy_nonoverlapping(prompt, copy, length as usize + 1);
         *field::<*mut u8>(buffer, h.prompt_text()) = copy;
         *field::<i32>(buffer, h.prompt_column()) = length;
     }
 }
 export!(reovim_f_prompt_setprompt,f_prompt_setprompt,(args:*mut Value,result:*mut Value,data:*mut c_void)->());
-
-impl BufferHost {
-    #[inline]
-    pub(crate) unsafe fn topline(&self, a0: *mut c_void) {
-        unsafe {
-            crate::cursor::viewport::scroll::reovim_update_topline(
-                a0,
-                (*(*(*self.cursor()).mbyte).viewport).scroll,
-            )
-        }
-    }
-}
 
 pub(crate) unsafe fn buf_arg(arg: *mut Value) -> *mut c_void {
     unsafe { retired::native_buf_arg(arg) }

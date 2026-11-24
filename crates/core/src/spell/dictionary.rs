@@ -43,7 +43,7 @@ unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
 }
 unsafe fn free_slot<T>(p: *mut *mut T) {
     unsafe {
-        (reovim_value_host.free)((*p).cast());
+        crate::allocation::xfree((*p).cast());
         *p = ptr::null_mut();
     }
 }
@@ -74,13 +74,13 @@ unsafe fn alloc(lang: *mut u8) -> *mut Slang {
 }
 unsafe fn free_fromto(p: *mut FromTo) {
     unsafe {
-        (reovim_value_host.free)((*p).ft_from.cast());
-        (reovim_value_host.free)((*p).ft_to.cast());
+        crate::allocation::xfree((*p).ft_from.cast());
+        crate::allocation::xfree((*p).ft_to.cast());
     }
 }
 unsafe fn free_sal(p: *mut SalItem) {
     unsafe {
-        let free = reovim_value_host.free;
+        let free = crate::allocation::xfree;
         free((*p).sm_lead.cast());
         free((*p).sm_to.cast());
         free((*p).sm_lead_w.cast());
@@ -106,7 +106,7 @@ unsafe fn close_buffer(b: *mut c_void) {
             return;
         }
         lifecycle::reovim_storage_close(b, 1, storage_lifecycle_host() as *const _);
-        (reovim_value_host.free)(b);
+        crate::allocation::xfree(b);
     }
 }
 unsafe fn clear_suggestion(p: *mut Slang) {
@@ -130,7 +130,7 @@ unsafe fn clear(p: *mut Slang) {
         clear_deep(&mut (*p).sl_rep, |x| free_fromto(x));
         clear_deep(&mut (*p).sl_repsal, |x| free_fromto(x));
         if (*p).sl_sofo {
-            clear_deep::<*mut c_void, _>(&mut (*p).sl_sal, |x| (reovim_value_host.free)(*x));
+            clear_deep::<*mut c_void, _>(&mut (*p).sl_sal, |x| crate::allocation::xfree(*x));
         } else {
             clear_deep(&mut (*p).sl_sal, |x| free_sal(x));
         }
@@ -169,10 +169,10 @@ unsafe fn clear(p: *mut Slang) {
 }
 unsafe fn free(p: *mut Slang) {
     unsafe {
-        (reovim_value_host.free)((*p).sl_name.cast());
-        (reovim_value_host.free)((*p).sl_fname.cast());
+        crate::allocation::xfree((*p).sl_name.cast());
+        crate::allocation::xfree((*p).sl_fname.cast());
         clear(p);
-        (reovim_value_host.free)(p.cast());
+        crate::allocation::xfree(p.cast());
     }
 }
 unsafe fn count_word(p: *mut Slang, word: *mut u8, len: i32, count: u8) {
@@ -337,7 +337,7 @@ unsafe fn midword(p: *mut Slang, w: *mut c_void) {
                         n + len,
                         &raw const reovim_allocation_host,
                     );
-                    (reovim_value_host.free)((*slot).cast());
+                    crate::allocation::xfree((*slot).cast());
                     *slot = new;
                     ptr::copy_nonoverlapping(s, new.add(n), len);
                     *new.add(n + len) = 0;

@@ -542,7 +542,7 @@ unsafe extern "C" fn add_win_cmd_modifiers_wrap(
 
 pub(super) fn commands_host() -> &'static Commands {
     COMMANDS.get_or_init(|| Commands {
-        full_name: reovim_window_host.buffer_full_name,
+        full_name: crate::value::window::BUFFER_FULL_NAME,
         buffer_id: crate::value::window::BUF_NUMBER,
         conversion: offset_of!(SourceCookie, conv),
         io: IOBUFF,

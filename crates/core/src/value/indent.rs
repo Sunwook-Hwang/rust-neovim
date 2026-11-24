@@ -15,131 +15,206 @@ pub struct BreakCache {
     uhex: u32,
     flp: *mut u8,
 }
-#[repr(C)]
-pub struct IndentEditHost {
-    pub text: *const super::expression::text::TextHost,
-    pub cursor: *const crate::cursor::CursorHost,
-    pub tabstops: *const crate::regex::IndentHost,
+pub type IndentEditHost = u8;
+trait IndentEditOps {
+    fn values(&self) -> *const ValueHost;
+    fn text(&self) -> *const super::expression::text::TextHost;
+    fn cursor(&self) -> *const crate::cursor::CursorHost;
+    fn current_buf(&self) -> *mut *mut c_void;
+    fn current_win(&self) -> *mut *mut c_void;
+    fn state(&self) -> *mut i32;
+    fn display(&self) -> *const u32;
+    fn cache(&self) -> *mut BreakCache;
+    fn paste(&self) -> *const i32;
+    fn did_ai(&self) -> *mut bool;
+    fn lispwords(&self) -> *const *mut u8;
+    fn script_context(&self) -> *mut super::expression::evaluator::parser::ScriptContext;
+    fn sandbox(&self) -> *mut i32;
+    fn textlock(&self) -> *mut i32;
+    fn trylevel(&self) -> *mut i32;
+    fn old_indent(&self) -> *mut i32;
+    fn ai_col(&self) -> *mut i32;
+    fn did_throw(&self) -> *mut bool;
+    fn did_si(&self) -> *mut bool;
+    fn can_si(&self) -> *mut bool;
+    fn can_si_back(&self) -> *mut bool;
+    fn debug(&self) -> *const *mut u8;
+    fn saved_cursor(&self) -> *mut Position;
+    fn got_int(&self) -> *const bool;
+    fn report(&self) -> *const i64;
+    fn cmd_flags(&self) -> *const i32;
+    fn insstart(&self) -> *mut Position;
+    fn splice_pending(&self) -> *mut i32;
+    unsafe fn vcol_nolist(&self, a0: *mut Position) -> i32;
+    unsafe fn col_off(&self, a0: *mut c_void) -> i32;
+    unsafe fn col_off2(&self, a0: *mut c_void) -> i32;
+    unsafe fn chartabsize(&self, a0: *mut c_void, a1: *mut u8, a2: i32) -> i32;
+    unsafe fn vcol(&self, a0: *mut Position) -> i32;
+    unsafe fn changed_cline(&self, a0: *mut c_void);
 }
-impl IndentEditHost {
+impl IndentEditOps for IndentEditHost {
     #[inline(always)]
-    pub(crate) fn values(&self) -> *const ValueHost {
+    fn values(&self) -> *const ValueHost {
         (&raw const crate::value::typval_retired::reovim_value_host).cast::<ValueHost>()
     }
     #[inline(always)]
-    pub(crate) fn text(&self) -> *const super::expression::text::TextHost {
+    fn text(&self) -> *const super::expression::text::TextHost {
         (&raw const crate::value::expression::text::retired::reovim_text_host)
             .cast::<super::expression::text::TextHost>()
     }
     #[inline(always)]
-    pub(crate) fn cursor(&self) -> *const crate::cursor::CursorHost {
+    fn cursor(&self) -> *const crate::cursor::CursorHost {
         (&raw const crate::cursor::retired::reovim_cursor_host).cast()
     }
     #[inline(always)]
-    pub(crate) fn current_buf(&self) -> *mut *mut c_void {
+    fn current_buf(&self) -> *mut *mut c_void {
         (&raw mut crate::startup::globals_retired::curbuf).cast()
     }
     #[inline(always)]
-    pub(crate) fn current_win(&self) -> *mut *mut c_void {
+    fn current_win(&self) -> *mut *mut c_void {
         (&raw mut crate::startup::globals_retired::curwin).cast()
     }
     #[inline(always)]
-    pub(crate) fn state(&self) -> *mut i32 {
+    fn state(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::State).cast()
     }
     #[inline(always)]
-    pub(crate) fn display(&self) -> *const u32 {
+    fn display(&self) -> *const u32 {
         (&raw const crate::startup::globals_retired::dy_flags).cast()
     }
     #[inline(always)]
-    pub(crate) fn cache(&self) -> *mut BreakCache {
+    fn cache(&self) -> *mut BreakCache {
         &raw mut retired::reovim_break_cache
     }
     #[inline(always)]
-    pub(crate) fn paste(&self) -> *const i32 {
+    fn paste(&self) -> *const i32 {
         (&raw const crate::startup::globals_retired::p_paste).cast()
     }
     #[inline(always)]
-    pub(crate) fn did_ai(&self) -> *mut bool {
+    fn did_ai(&self) -> *mut bool {
         (&raw mut crate::startup::globals_retired::did_ai).cast()
     }
     #[inline(always)]
-    pub(crate) fn lispwords(&self) -> *const *mut u8 {
+    fn lispwords(&self) -> *const *mut u8 {
         (&raw const crate::startup::globals_retired::p_lispwords).cast()
     }
     #[inline(always)]
-    pub(crate) fn script_context(
-        &self,
-    ) -> *mut super::expression::evaluator::parser::ScriptContext {
+    fn script_context(&self) -> *mut super::expression::evaluator::parser::ScriptContext {
         (&raw mut crate::startup::globals_retired::current_sctx).cast()
     }
     #[inline(always)]
-    pub(crate) fn sandbox(&self) -> *mut i32 {
+    fn sandbox(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::sandbox).cast()
     }
     #[inline(always)]
-    pub(crate) fn textlock(&self) -> *mut i32 {
+    fn textlock(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::textlock).cast()
     }
     #[inline(always)]
-    pub(crate) fn trylevel(&self) -> *mut i32 {
+    fn trylevel(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::trylevel).cast()
     }
     #[inline(always)]
-    pub(crate) fn old_indent(&self) -> *mut i32 {
+    fn old_indent(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::old_indent).cast()
     }
     #[inline(always)]
-    pub(crate) fn ai_col(&self) -> *mut i32 {
+    fn ai_col(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::ai_col).cast()
     }
     #[inline(always)]
-    pub(crate) fn did_throw(&self) -> *mut bool {
+    fn did_throw(&self) -> *mut bool {
         (&raw mut crate::startup::globals_retired::did_throw).cast()
     }
     #[inline(always)]
-    pub(crate) fn did_si(&self) -> *mut bool {
+    fn did_si(&self) -> *mut bool {
         (&raw mut crate::startup::globals_retired::did_si).cast()
     }
     #[inline(always)]
-    pub(crate) fn can_si(&self) -> *mut bool {
+    fn can_si(&self) -> *mut bool {
         (&raw mut crate::startup::globals_retired::can_si).cast()
     }
     #[inline(always)]
-    pub(crate) fn can_si_back(&self) -> *mut bool {
+    fn can_si_back(&self) -> *mut bool {
         (&raw mut crate::startup::globals_retired::can_si_back).cast()
     }
     #[inline(always)]
-    pub(crate) fn debug(&self) -> *const *mut u8 {
+    fn debug(&self) -> *const *mut u8 {
         (&raw const crate::startup::globals_retired::p_debug).cast()
     }
     #[inline(always)]
-    pub(crate) fn saved_cursor(&self) -> *mut Position {
+    fn saved_cursor(&self) -> *mut Position {
         (&raw mut crate::startup::globals_retired::saved_cursor).cast()
     }
     #[inline(always)]
-    pub(crate) fn got_int(&self) -> *const bool {
+    fn got_int(&self) -> *const bool {
         (&raw const crate::startup::globals_retired::got_int).cast()
     }
     #[inline(always)]
-    pub(crate) fn report(&self) -> *const i64 {
+    fn report(&self) -> *const i64 {
         (&raw const crate::startup::globals_retired::p_report).cast()
     }
     #[inline(always)]
-    pub(crate) fn cmd_flags(&self) -> *const i32 {
+    fn cmd_flags(&self) -> *const i32 {
         (&raw const crate::startup::globals_retired::cmdmod).cast()
     }
     #[inline(always)]
-    pub(crate) fn insstart(&self) -> *mut Position {
+    fn insstart(&self) -> *mut Position {
         (&raw mut crate::startup::globals_retired::Insstart).cast()
     }
     #[inline(always)]
-    pub(crate) fn splice_pending(&self) -> *mut i32 {
+    fn splice_pending(&self) -> *mut i32 {
         (&raw mut crate::startup::globals_retired::curbuf_splice_pending).cast()
     }
-    #[inline(always)]
-    pub(crate) fn tabstops(&self) -> *const crate::regex::IndentHost {
-        &raw const retired::reovim_indent_host
+    #[inline]
+    unsafe fn vcol_nolist(&self, a0: *mut Position) -> i32 {
+        unsafe {
+            let v = (*self.cursor()).plines;
+            crate::cursor::plines::reovim_getvcol_nolist(a0, v)
+        }
+    }
+    #[inline]
+    unsafe fn col_off(&self, a0: *mut c_void) -> i32 {
+        unsafe {
+            let v = (*(*(*(*self.cursor()).plines).windows).mouse).viewport;
+            crate::cursor::viewport::reovim_win_col_off(a0, v)
+        }
+    }
+    #[inline]
+    unsafe fn col_off2(&self, a0: *mut c_void) -> i32 {
+        unsafe {
+            let v = (*(*(*(*self.cursor()).plines).windows).mouse).viewport;
+            crate::cursor::viewport::reovim_win_col_off2(a0, v)
+        }
+    }
+    #[inline]
+    unsafe fn chartabsize(&self, a0: *mut c_void, a1: *mut u8, a2: i32) -> i32 {
+        unsafe {
+            let v = (*(*(*(*self.cursor()).plines).windows).mouse).viewport;
+            crate::cursor::plines::reovim_win_chartabsize(a0, a1, a2, (*v).text)
+        }
+    }
+    #[inline]
+    unsafe fn vcol(&self, a0: *mut Position) -> i32 {
+        unsafe {
+            let mut col = 0;
+            crate::cursor::plines::reovim_getvcol(
+                *self.current_win(),
+                a0,
+                &mut col,
+                core::ptr::null_mut(),
+                core::ptr::null_mut(),
+                (*self.cursor()).plines,
+            );
+            col
+        }
+    }
+    #[inline]
+    unsafe fn changed_cline(&self, a0: *mut c_void) {
+        unsafe {
+            let v = (*(*(*(*self.cursor()).plines).windows).mouse).viewport;
+            crate::cursor::viewport::reovim_changed_cline_bef_curs(a0, v)
+        }
     }
 }
 macro_rules! export {
@@ -345,7 +420,7 @@ unsafe fn get_breakindent_win(h: &IndentEditHost, w: *mut c_void, line: *mut u8)
             || !equal((*cache).line, line)
         {
             (*cache).number = load(b, retired::B_FNUM);
-            ((*h.values()).free)((*cache).line.cast());
+            crate::allocation::xfree((*cache).line.cast());
             (*cache).line = duplicate(&*h.values(), line, garray::string_len(line));
             (*cache).ts = load(b, retired::B_P_TS);
             (*cache).vts = load(b, retired::B_P_VTS_ARRAY);
@@ -366,7 +441,7 @@ unsafe fn get_breakindent_win(h: &IndentEditHost, w: *mut c_void, line: *mut u8)
             (*cache).list = 0;
             (*cache).no_ts = no_ts;
             (*cache).uhex = *h.display() & 4;
-            ((*h.values()).free)((*cache).flp.cast());
+            crate::allocation::xfree((*cache).flp.cast());
             let flp = retired::native_edit_flp(b);
             (*cache).flp = duplicate(&*h.values(), flp, garray::string_len(flp));
             if load::<i32>(w, retired::W_BRIOPT_LIST) != 0
@@ -387,7 +462,7 @@ unsafe fn get_breakindent_win(h: &IndentEditHost, w: *mut c_void, line: *mut u8)
                                 width += h.chartabsize(w, p, width);
                                 p = p.add(crate::grapheme::reovim_utfc_ptr2len(
                                     p,
-                                    (*(*h.cursor()).mbyte).compose,
+                                    crate::value::mbyte::retired::utf_composinglike,
                                 ) as usize);
                             }
                             (*cache).indent = width;
@@ -563,7 +638,7 @@ unsafe fn get_expr_indent(h: &IndentEditHost) -> i32 {
         let expr = load::<*mut u8>(*h.current_buf(), retired::B_P_INDE);
         let copy = duplicate(&*h.values(), expr, garray::string_len(expr));
         let mut indent = retired::eval_to_number(copy, true) as i32;
-        ((*h.values()).free)(copy.cast());
+        crate::allocation::xfree(copy.cast());
         if sandbox {
             *h.sandbox() -= 1;
         }
@@ -679,7 +754,7 @@ unsafe fn copy_indent(h: &IndentEditHost, size: i32, src: *mut u8) -> bool {
             }
             if output.is_null() {
                 line_len = retired::native_edit_len(*h.current_buf(), (*cursor(h)).line) + 1;
-                line = ((*h.values()).malloc)(indent_len as usize + line_len as usize).cast();
+                line = crate::allocation::xmalloc(indent_len as usize + line_len as usize).cast();
                 output = line;
             }
         }
@@ -847,7 +922,7 @@ unsafe fn set_indent(h: &IndentEditHost, size: i32, flags: i32) -> bool {
             let capacity =
                 i64::from(original) + i64::from(size) - i64::from(done) + i64::from(line_len);
             assert!(capacity >= 0 && capacity <= i64::from(i32::MAX));
-            newline = ((*h.values()).malloc)(capacity as usize).cast::<u8>();
+            newline = crate::allocation::xmalloc(capacity as usize).cast::<u8>();
             todo = size - done;
             indent_len = original + todo;
             p = oldline;
@@ -863,7 +938,7 @@ unsafe fn set_indent(h: &IndentEditHost, size: i32, flags: i32) -> bool {
             todo = size;
             let capacity = i64::from(indent_len) + i64::from(line_len);
             assert!(capacity >= 0);
-            newline = ((*h.values()).malloc)(capacity as usize).cast::<u8>();
+            newline = crate::allocation::xmalloc(capacity as usize).cast::<u8>();
             output = newline;
         }
         if !et {
@@ -933,7 +1008,7 @@ unsafe fn set_indent(h: &IndentEditHost, size: i32, flags: i32) -> bool {
             }
             true
         } else {
-            ((*h.values()).free)(newline.cast());
+            crate::allocation::xfree(newline.cast());
             false
         };
         (*cursor(h)).col = indent_len;
@@ -954,7 +1029,7 @@ unsafe fn next_lisp_char(
             crate::render::reovim_utfc_next_direct(
                 ci,
                 host.breaks,
-                *(*host.mbyte).arabic != 0 && *(*host.mbyte).bidi == 0,
+                crate::value::mbyte::MbyteHost::arabic_shaping(),
             )
         }
     }
@@ -1278,12 +1353,12 @@ unsafe fn change_indent(
             if vcol != virtcol {
                 (*cursor(h)).col = new_col;
                 let len = (virtcol - vcol) as usize;
-                let spaces = ((*h.values()).malloc)(len + 1).cast::<u8>();
+                let spaces = crate::allocation::xmalloc(len + 1).cast::<u8>();
                 ptr::write_bytes(spaces, b' ', len);
                 *spaces.add(len) = 0;
                 new_col += len as i32;
                 retired::ins_str(spaces, len);
-                ((*h.values()).free)(spaces.cast());
+                crate::allocation::xfree(spaces.cast());
             }
             less = i32::MAX;
         }
@@ -1328,7 +1403,7 @@ unsafe fn change_indent(
             *h.splice_pending() += 1;
             retired::backspace_until_column(0);
             retired::ins_bytes(new_line);
-            ((*h.values()).free)(new_line.cast());
+            crate::allocation::xfree(new_line.cast());
             *h.splice_pending() -= 1;
             let delta = original_col - new_col;
             retired::native_edit_splice(
@@ -1363,7 +1438,7 @@ unsafe fn ex_retab(h: &IndentEditHost, ex: *mut c_void, context: *mut c_void) {
             }
         }
         let mut ts_string = p;
-        if !crate::regex::reovim_tabstop_set(p, &mut new_vts, h.tabstops()) {
+        if !retired::entry_tabstop_set(p, &mut new_vts) {
             return;
         }
         while (*p).is_ascii_digit() || *p == b',' {
@@ -1400,14 +1475,13 @@ unsafe fn ex_retab(h: &IndentEditHost, ex: *mut c_void, context: *mut c_void) {
                         let mut tabs = 0;
                         let et = load::<i32>(*h.current_buf(), retired::B_P_ET) != 0;
                         if !et {
-                            crate::regex::reovim_tabstop_fromto(
+                            retired::entry_tabstop_fromto(
                                 start_vcol as i32,
                                 vcol as i32,
                                 load::<i64>(*h.current_buf(), retired::B_P_TS) as i32,
                                 new_vts,
                                 &mut tabs,
                                 &mut spaces,
-                                h.tabstops(),
                             );
                         }
                         if et || got_tab || spaces + tabs < virtual_len {
@@ -1428,7 +1502,7 @@ unsafe fn ex_retab(h: &IndentEditHost, ex: *mut c_void, context: *mut c_void) {
                                 retired::native_text_too_long();
                                 break;
                             }
-                            new_line = ((*h.values()).malloc)(new_len as usize).cast();
+                            new_line = crate::allocation::xmalloc(new_len as usize).cast();
                             if start_col > 0 {
                                 ptr::copy_nonoverlapping(p, new_line, start_col as usize);
                             }
@@ -1481,13 +1555,13 @@ unsafe fn ex_retab(h: &IndentEditHost, ex: *mut c_void, context: *mut c_void) {
             retired::native_edit_interrupted();
         }
         let old_vts: *mut i32 = load(*h.current_buf(), retired::B_P_VTS_ARRAY);
-        let old_count = crate::regex::reovim_tabstop_count(old_vts, h.tabstops());
-        let new_count = crate::regex::reovim_tabstop_count(new_vts, h.tabstops());
+        let old_count = retired::entry_tabstop_count(old_vts);
+        let new_count = retired::entry_tabstop_count(new_vts);
         if !(old_count == 0
             && new_count == 1
             && load::<i64>(*h.current_buf(), retired::B_P_TS)
-                == i64::from(crate::regex::reovim_tabstop_first(new_vts, h.tabstops()))
-            || old_count > 0 && crate::regex::reovim_tabstop_eq(old_vts, new_vts, h.tabstops()))
+                == i64::from(retired::entry_tabstop_first(new_vts))
+            || old_count > 0 && retired::tabstop_eq(old_vts, new_vts))
         {
             retired::native_edit_redraw_invalid();
         }
@@ -1497,16 +1571,16 @@ unsafe fn ex_retab(h: &IndentEditHost, ex: *mut c_void, context: *mut c_void) {
         *field::<i32>(*h.current_win(), retired::W_P_LIST) = list;
         if !ts_string.is_null() {
             let old_vts: *mut i32 = load(*h.current_buf(), retired::B_P_VTS_ARRAY);
-            if crate::regex::reovim_tabstop_count(old_vts, h.tabstops()) > 0 || new_count > 1 {
+            if retired::entry_tabstop_count(old_vts) > 0 || new_count > 1 {
                 retired::native_edit_vartabs(ts_string);
                 *field::<*mut i32>(*h.current_buf(), retired::B_P_VTS_ARRAY) = new_vts;
-                ((*h.values()).free)(old_vts.cast());
+                crate::allocation::xfree(old_vts.cast());
             } else {
                 *field::<i64>(*h.current_buf(), retired::B_P_TS) =
-                    i64::from(crate::regex::reovim_tabstop_first(new_vts, h.tabstops()));
-                ((*h.values()).free)(new_vts.cast());
+                    i64::from(retired::entry_tabstop_first(new_vts));
+                crate::allocation::xfree(new_vts.cast());
             }
-            ((*h.values()).free)(ts_string.cast());
+            crate::allocation::xfree(ts_string.cast());
         }
         crate::cursor::reovim_coladvance(
             *h.current_win(),
@@ -1518,61 +1592,5 @@ unsafe fn ex_retab(h: &IndentEditHost, ex: *mut c_void, context: *mut c_void) {
     }
 }
 export!(reovim_ex_retab,ex_retab,(ex:*mut c_void,context:*mut c_void) -> ());
-
-impl IndentEditHost {
-    #[inline]
-    pub(crate) unsafe fn vcol_nolist(&self, a0: *mut Position) -> i32 {
-        unsafe {
-            let v = (*self.cursor()).plines;
-            crate::cursor::plines::reovim_getvcol_nolist(a0, v)
-        }
-    }
-}
-
-impl IndentEditHost {
-    #[inline]
-    pub(crate) unsafe fn col_off(&self, a0: *mut c_void) -> i32 {
-        unsafe {
-            let v = (*(*(*(*self.cursor()).plines).windows).mouse).viewport;
-            crate::cursor::viewport::reovim_win_col_off(a0, v)
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn col_off2(&self, a0: *mut c_void) -> i32 {
-        unsafe {
-            let v = (*(*(*(*self.cursor()).plines).windows).mouse).viewport;
-            crate::cursor::viewport::reovim_win_col_off2(a0, v)
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn chartabsize(&self, a0: *mut c_void, a1: *mut u8, a2: i32) -> i32 {
-        unsafe {
-            let v = (*(*(*(*self.cursor()).plines).windows).mouse).viewport;
-            crate::cursor::plines::reovim_win_chartabsize(a0, a1, a2, (*v).text)
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn vcol(&self, a0: *mut Position) -> i32 {
-        unsafe {
-            let mut col = 0;
-            crate::cursor::plines::reovim_getvcol(
-                *self.current_win(),
-                a0,
-                &mut col,
-                core::ptr::null_mut(),
-                core::ptr::null_mut(),
-                (*self.cursor()).plines,
-            );
-            col
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn changed_cline(&self, a0: *mut c_void) {
-        unsafe {
-            let v = (*(*(*(*self.cursor()).plines).windows).mouse).viewport;
-            crate::cursor::viewport::reovim_changed_cline_bef_curs(a0, v)
-        }
-    }
-}
 
 pub mod retired;

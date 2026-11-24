@@ -17,7 +17,7 @@ pub struct Handler {
 const ALLOCATION: *const AllocationHost = &raw const reovim_allocation_host;
 const INTERNAL_ID: u64 = VIML_INTERNAL_CALL;
 unsafe fn values() -> *const ValueHost {
-    unsafe { (*vars::retired::reovim_evaluator_host.expression).value }
+    &raw const crate::value::typval_retired::reovim_value_host
 }
 unsafe fn string(value: *const Value, buffer: *mut u8) -> *const u8 {
     unsafe {
@@ -327,7 +327,7 @@ pub unsafe extern "C" fn reovim_rpc_serverlist(args: *mut Value, result: *mut Va
             }
             // Native does not clear this error here; preserve its existing cleanup ownership.
         }
-        ((*v).free)(addresses.cast());
+        crate::allocation::xfree(addresses.cast());
         finish(&mut arena);
     }
 }

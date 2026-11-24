@@ -546,7 +546,7 @@ unsafe fn parse(w: *mut c_void) -> *mut u8 {
             screen::reovim_redraw_later(w, UPD_NOT_VALID, &raw const reovim_screen_host);
             ptr::null_mut()
         };
-        (reovim_value_host.free)(copy.cast());
+        crate::allocation::xfree(copy.cast());
         reovim_spell_language_recursive = false;
         result
     }
@@ -579,7 +579,7 @@ unsafe fn compile(syn: *mut c_void) -> *const u8 {
                 pattern,
             );
             *slot = regex::reovim_vim_regcomp(joined, 1, &raw const regex::reovim_regex_host);
-            (reovim_value_host.free)(joined.cast());
+            crate::allocation::xfree(joined.cast());
             if (*slot).is_null() {
                 *slot = old;
                 return c"E474: Invalid argument".as_ptr().cast();

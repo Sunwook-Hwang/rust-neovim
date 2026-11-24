@@ -16,7 +16,7 @@ unsafe fn nv_bracket_block(h: &NormalHost, cap: *mut Command, old: *const Positi
         } else {
             (*cap).next
         };
-        let search = (*(*h.messages).options).completion_search;
+        let search = (*(*h.messages()).options).completion_search;
         let find = || {
             let p = patterns::reovim_findmatchlimit(
                 oa.cast(),
@@ -146,7 +146,7 @@ unsafe fn nv_brackets(h: &NormalHost, cap: *mut Command) {
                         i32::MAX,
                         false,
                         false,
-                        h.path_search,
+                        h.path_search(),
                     );
                     set_curswant_later(h, true);
                 }
@@ -178,10 +178,10 @@ unsafe fn nv_brackets(h: &NormalHost, cap: *mut Command) {
             b'p' | b'P' => visual_commands::nv_put_opt(h, cap, true),
             b'\'' | b'`' => {
                 use crate::value::marks;
-                let marks = (*(*(*h.messages).screen).windows).marks_host;
+                let marks = (*(*(*h.messages()).screen).windows).marks_host;
                 let beginning = key == b'\'';
                 let mut mark =
-                    marks::reovim_pos_to_mark(*h.current_buf, ptr::null_mut(), *cursor(h), marks);
+                    marks::reovim_pos_to_mark(*h.current_buf(), ptr::null_mut(), *cursor(h), marks);
                 for _ in 0..count {
                     let next = marks::reovim_getnextmark(
                         &raw mut (*mark).position,
@@ -215,12 +215,12 @@ unsafe fn nv_brackets(h: &NormalHost, cap: *mut Command) {
                 };
                 for _ in 0..count {
                     if navigation::reovim_spell_navigation_move(
-                        *h.current_win,
+                        *h.current_win(),
                         direction,
                         kind,
                         false,
                         ptr::null_mut(),
-                        h.spell_navigation,
+                        h.spell_navigation(),
                     ) == 0
                     {
                         clearopbeep(h, oa.cast());
@@ -230,21 +230,21 @@ unsafe fn nv_brackets(h: &NormalHost, cap: *mut Command) {
                 }
                 if (*oa).operation == OP_NOP
                     && crate::value::normal_mode::retired::callbacks::fdo_has(
-                        *h.fdo_ids.add(FDO_SEARCH),
+                        *h.fdo_ids().add(FDO_SEARCH),
                     )
                     && crate::value::normal_mode::retired::callbacks::key_typed()
                 {
                     crate::value::normal_mode::retired::foldOpenCursor();
                 }
             }
-            _ if (super::KEY_RIGHT_RELEASE..=super::KEY_LEFT_MOUSE).contains(&code) => {
+            _ if (super::RIGHT_RELEASE as i32..=super::LEFT_MOUSE as i32).contains(&code) => {
                 crate::cursor::mouse::click::reovim_do_mouse(
                     oa,
                     code,
                     direction,
                     count,
                     true,
-                    h.mouse_click,
+                    h.mouse_click(),
                 );
             }
             _ => clearopbeep(h, oa.cast()),
@@ -279,20 +279,20 @@ pub(super) unsafe fn nv_zg_zw(h: &NormalHost, cap: *mut Command, mut key: i32) -
         }
         let mut word = ptr::null_mut();
         let mut len = 0;
-        if *h.visual_active && !visual_commands::get_visual_text(h, cap, &mut word, &mut len) {
+        if *h.visual_active() && !visual_commands::get_visual_text(h, cap, &mut word, &mut len) {
             return 0;
         }
         if word.is_null() {
             let old = *cursor(h);
-            let off = (*(*h.messages).options).completion_error_off;
+            let off = (*(*h.messages()).options).completion_error_off;
             *off += 1;
             len = navigation::reovim_spell_navigation_move(
-                *h.current_win,
+                *h.current_win(),
                 FORWARD,
                 0,
                 true,
                 ptr::null_mut(),
-                h.spell_navigation,
+                h.spell_navigation(),
             );
             *off -= 1;
             if len != 0 && (*cursor(h)).col <= old.col {
@@ -318,7 +318,7 @@ pub(super) unsafe fn nv_zg_zw(h: &NormalHost, cap: *mut Command, mut key: i32) -
             i32::from(bad),
             index,
             undo,
-            h.word_list,
+            h.word_list(),
         );
         1
     }

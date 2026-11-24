@@ -1369,7 +1369,7 @@ unsafe fn dict_set(
                         &mut type_error,
                     )
                 {
-                    ((*helpers_hf::values()).clear)(&mut tv);
+                    crate::value::typval_retired::entry_tv_clear(&mut tv);
                     if type_error {
                         let mut out = b"Setting v:".to_vec();
                         out.extend_from_slice(bytes(key.data));
@@ -1385,16 +1385,16 @@ unsafe fn dict_set(
                         &mut old,
                     );
                 }
-                ((*helpers_hf::values()).clear)(ptr::addr_of_mut!((*item).value));
+                crate::value::typval_retired::entry_tv_clear(ptr::addr_of_mut!((*item).value));
             }
             value::reovim_tv_copy(helpers_hf::values(), &tv, ptr::addr_of_mut!((*item).value));
             if watched {
                 crate::value::typval_retired::entry_tv_dict_watcher_notify(
                     d, key.data, &mut tv, &mut old,
                 );
-                ((*helpers_hf::values()).clear)(&mut old);
+                crate::value::typval_retired::entry_tv_clear(&mut old);
             }
-            ((*helpers_hf::values()).clear)(&mut tv);
+            crate::value::typval_retired::entry_tv_clear(&mut tv);
         }
         ret
     }

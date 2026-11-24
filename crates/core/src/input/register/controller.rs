@@ -592,7 +592,7 @@ pub unsafe extern "C" fn reovim_ex_display(ex: *mut c_void, _host: *const Contro
                             }
                             let length = crate::grapheme::reovim_utfc_ptr2len(
                                 text,
-                                (*(*super::reg_hf::options()).mbyte).compose,
+                                crate::value::mbyte::retired::utf_composinglike,
                             );
                             r.outtrans(text, length, 0, false);
                             text = text.add(length as usize);

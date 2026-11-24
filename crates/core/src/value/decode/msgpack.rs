@@ -61,7 +61,7 @@ use crate::ffi::mpack::{
 };
 unsafe fn allocate_zero_end(_h: &DecodeHost, size: usize) -> *mut u8 {
     unsafe {
-        let bytes = (value_host().malloc)(size + 1).cast::<u8>();
+        let bytes = crate::allocation::xmalloc(size + 1).cast::<u8>();
         *bytes.add(size) = 0;
         bytes
     }
@@ -169,11 +169,11 @@ unsafe fn enter(h: &DecodeHost, node: *mut Node, root: *mut Value) {
 }
 unsafe fn free_error(_h: &DecodeHost, parser: *mut Parser) {
     unsafe {
-        let v = value_host();
+        let _v = value_host();
         for i in 0..(*parser).size as usize {
             let node = ptr::addr_of_mut!((*parser).items).cast::<Node>().add(i);
             if matches!((*node).token.kind, 8..=11) {
-                (v.free)((*node).data[1].pointer);
+                crate::allocation::xfree((*node).data[1].pointer);
                 (*node).data[1].pointer = ptr::null_mut();
             }
         }
@@ -217,7 +217,7 @@ unsafe fn exit(h: &DecodeHost, node: *mut Node) {
                     (*node).data[1].pointer.cast(),
                     token.length as usize,
                 );
-                (v.free)((*node).data[1].pointer);
+                crate::allocation::xfree((*node).data[1].pointer);
                 (*node).data[1].pointer = ptr::null_mut();
             }
             8 => {
@@ -265,8 +265,8 @@ unsafe fn exit(h: &DecodeHost, node: *mut Node) {
                                 }
                                 slot = slot.add(1);
                             }
-                            (v.clear)(result);
-                            (v.free)(item.cast());
+                            crate::value::typval_retired::entry_tv_clear(result);
+                            crate::allocation::xfree(item.cast());
                             generic = true;
                             break;
                         }
@@ -274,7 +274,7 @@ unsafe fn exit(h: &DecodeHost, node: *mut Node) {
                     }
                     if !generic {
                         for i in 0..count {
-                            (v.free)((*items.add(i * 2)).data.string.cast());
+                            crate::allocation::xfree((*items.add(i * 2)).data.string.cast());
                         }
                     }
                 }
@@ -287,7 +287,7 @@ unsafe fn exit(h: &DecodeHost, node: *mut Node) {
                         reovim_tv_list_append_owned_tv(v, pair, *items.add(i * 2 + 1));
                     }
                 }
-                (v.free)((*node).data[1].pointer);
+                crate::allocation::xfree((*node).data[1].pointer);
                 (*node).data[1].pointer = ptr::null_mut();
             }
             _ => {}
@@ -380,7 +380,7 @@ pub unsafe extern "C" fn reovim_mpack_unpack(
         let status = parse(h, parser, data, size);
         if status != 0 {
             free_error(h, parser);
-            (value_host().clear)(result);
+            crate::value::typval_retired::entry_tv_clear(result);
         }
         status
     }

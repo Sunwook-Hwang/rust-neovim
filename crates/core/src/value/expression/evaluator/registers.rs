@@ -20,12 +20,12 @@ macro_rules! register{
  };
 }
 unsafe fn values() -> &'static ValueHost {
-    unsafe { &*(*vars::retired::reovim_evaluator_host.expression).value }
+    &crate::value::typval_retired::reovim_value_host
 }
 unsafe fn duplicate(p: *const u8) -> *mut u8 {
     unsafe {
         let size = garray::string_len(p) + 1;
-        let out = (values().malloc)(size).cast::<u8>();
+        let out = crate::allocation::xmalloc(size).cast::<u8>();
         ptr::copy_nonoverlapping(p, out, size);
         out
     }
@@ -72,10 +72,10 @@ register!(f_setreg,reovim_f_setreg,(args:*mut Value,ret:*mut Value)->(),{
    if name==b'"' as i8{option=dictionary_string(d,c"points_to".as_ptr().cast(),pointbuf.as_mut_ptr());if !option.is_null(){point=*option as i8;name=point;}}else if crate::value::reovim_tv_dict_get_number_def(v,d,c"isunnamed".as_ptr().cast(),0)!=0{point=name;}
   }else{contents=args.add(1);}
   let mut set_unnamed=false;if (*args.add(2)).kind!=UNKNOWN{if kind!=MOTIONS[3]{(crate::value::typval_retired::reovim_value_string_error)(c"E118: Too many arguments for function: %s".as_ptr().cast(),c"setreg".as_ptr().cast());return;}let mut optionbuf=[0u8;65];let mut option=crate::value::reovim_tv_get_string_buf_chk(v,args.add(2),optionbuf.as_mut_ptr()).cast_mut();if option.is_null(){return;}while *option!=0{match *option{b'a'|b'A'=>append=true,b'u'|b'"'=>set_unnamed=true,_=>{get_yank_type(&mut option,&mut kind,&mut width);}}option=option.add(1);}}
-  if !contents.is_null() && (*contents).kind==LIST{let list=(*contents).data.list;let len=if list.is_null(){0}else{(*list).len} as usize;let lines=(v.malloc)(core::mem::size_of::<*mut u8>()*((len+1)*2)).cast::<*mut u8>();let mut output=lines;let allocated=lines.add(len+2);let mut next_allocated=allocated;let mut item=if list.is_null(){ptr::null_mut()}else{(*list).first};let mut failed=false;
+  if !contents.is_null() && (*contents).kind==LIST{let list=(*contents).data.list;let len=if list.is_null(){0}else{(*list).len} as usize;let lines=crate::allocation::xmalloc(core::mem::size_of::<*mut u8>()*((len+1)*2)).cast::<*mut u8>();let mut output=lines;let allocated=lines.add(len+2);let mut next_allocated=allocated;let mut item=if list.is_null(){ptr::null_mut()}else{(*list).first};let mut failed=false;
    while !item.is_null(){let mut buf=[0u8;65];let text=crate::value::reovim_tv_get_string_buf_chk(v,ptr::addr_of!((*item).value),buf.as_mut_ptr());*output=text.cast_mut();if text.is_null(){failed=true;break;}
 if text==buf.as_ptr(){*next_allocated=duplicate(text);*output= *next_allocated;next_allocated=next_allocated.add(1);}output=output.add(1);item=(*item).next;}
-   if !failed{*output=ptr::null_mut();funcs_retired::native::write_reg_contents_lst(i32::from(name),lines,append,kind,width);}while next_allocated>allocated{next_allocated=next_allocated.sub(1);(v.free)((*next_allocated).cast());}(v.free)(lines.cast());
+   if !failed{*output=ptr::null_mut();funcs_retired::native::write_reg_contents_lst(i32::from(name),lines,append,kind,width);}while next_allocated>allocated{next_allocated=next_allocated.sub(1);crate::allocation::xfree((*next_allocated).cast());}crate::allocation::xfree(lines.cast());
   }else if !contents.is_null(){let mut buf=[0u8;65];let text=crate::value::reovim_tv_get_string_buf_chk(v,contents,buf.as_mut_ptr());if text.is_null(){return;}funcs_retired::native::write_reg_contents_ex(i32::from(name),text,garray::string_len(text) as isize,append,kind,width);}
   if point!=0{registers_funcs_retired::reovim_register_select_yank(i32::from(point));}(*ret).data.number=0;if set_unnamed{funcs_retired::native::op_reg_set_previous(name);}
  }

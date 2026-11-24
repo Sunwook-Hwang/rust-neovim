@@ -91,7 +91,7 @@ unsafe fn pop_value(
                     c"E474: Expected comma before list item: %s".as_ptr().cast(),
                     location,
                 );
-                (v.clear)(&mut object.value);
+                crate::value::typval_retired::entry_tv_clear(&mut object.value);
                 return 0;
             }
             assert!(container.special.is_null());
@@ -104,7 +104,7 @@ unsafe fn pop_value(
                         .cast(),
                     location,
                 );
-                (v.clear)(&mut object.value);
+                crate::value::typval_retired::entry_tv_clear(&mut object.value);
                 return 0;
             }
             let mut key = (*stack).pop();
@@ -112,7 +112,7 @@ unsafe fn pop_value(
                 assert!(!key.special && !key.value.data.string.is_null());
                 let text = key.value.data.string;
                 let item = reovim_tv_dict_item_alloc_len(v, text, garray::string_len(text));
-                (v.clear)(&mut key.value);
+                crate::value::typval_retired::entry_tv_clear(&mut key.value);
                 if reovim_tv_dict_add(v, container.value.data.dict, item) == 0 {
                     std::process::abort();
                 }
@@ -129,7 +129,7 @@ unsafe fn pop_value(
                     c"E474: Expected string key: %s".as_ptr().cast(),
                     *cursor,
                 );
-                (v.clear)(&mut object.value);
+                crate::value::typval_retired::entry_tv_clear(&mut object.value);
                 return 0;
             } else if !object.comma
                 && container.special.is_null()
@@ -141,7 +141,7 @@ unsafe fn pop_value(
                         .cast(),
                     location,
                 );
-                (v.clear)(&mut object.value);
+                crate::value::typval_retired::entry_tv_clear(&mut object.value);
                 return 0;
             }
             if container.special.is_null()
@@ -155,12 +155,12 @@ unsafe fn pop_value(
                     )
                     .is_null())
             {
-                (v.clear)(&mut object.value);
+                crate::value::typval_retired::entry_tv_clear(&mut object.value);
                 (*containers).pop();
                 let previous = *(*stack).items.add(container.index);
                 while (*stack).size > container.index {
                     let mut discarded = (*stack).pop();
-                    (v.clear)(&mut discarded.value);
+                    crate::value::typval_retired::entry_tv_clear(&mut discarded.value);
                 }
                 *cursor = container.start;
                 *comma = previous.comma;
@@ -579,7 +579,7 @@ unsafe fn parse_string(
                 status = 0;
                 break 'parse;
             }
-            let text = (value_host().malloc)(size + 1).cast::<u8>();
+            let text = crate::allocation::xmalloc(size + 1).cast::<u8>();
             let mut output = text;
             let mut pending = 0;
             let mut t = start;
@@ -1060,11 +1060,11 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
         if status == 0 {
             while stack.size != 0 {
                 let mut discarded = stack.pop();
-                (v.clear)(&mut discarded.value);
+                crate::value::typval_retired::entry_tv_clear(&mut discarded.value);
             }
         }
-        (v.free)(stack.items.cast());
-        (v.free)(containers.items.cast());
+        crate::allocation::xfree(stack.items.cast());
+        crate::allocation::xfree(containers.items.cast());
         status
     }
 }

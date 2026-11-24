@@ -48,7 +48,7 @@ export!(reovim_autocmd_ui,(chanid:u64,attached:bool)->(),{
     let mut saved=MaybeUninit::<SavedEvent>::uninit();
     let dict:*mut crate::value::Dict=super::retired::get_v_event(saved.as_mut_ptr().cast()).cast();
     debug_assert!(chanid<i64::MAX as u64);
-    let values=(*crate::autocmd::registry::EXPRESSION).value;
+    let values=(&raw const crate::value::typval_retired::reovim_value_host);
     value::reovim_tv_dict_add_nr(values,dict,c"chan".as_ptr().cast(),4,chanid as i64);
     value::reovim_tv_dict_set_keys_readonly(values,dict);
     apply(EVENTS[if attached{2}else{3}],current());

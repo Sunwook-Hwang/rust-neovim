@@ -50,8 +50,7 @@ unsafe fn bytes<'a>(s: *const u8) -> &'a [u8] {
 unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
     unsafe {
         let normal = &reovim_normal_mode_host;
-        let msg = &*normal.messages;
-
+        let msg = &*normal.messages();
         let flags = sps_flags;
         // When 'rightleft' is set the list is drawn right-left.
         let rl = *(*curwin_ptr())
@@ -60,13 +59,13 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
             .cast::<i32>()
             != 0;
         *msg.command_rightleft.cast_mut() = rl;
-        message::reovim_msg_start(normal.messages);
+        message::reovim_msg_start(normal.messages());
         *msg.message_row = *msg.rows - 1;
         *msg.lines_left = *msg.rows;
         // List the suggestions.
         reovim_spell_sugcommand_message(M_HEADER, sug.badlen, sug.badptr);
-        message::reovim_msg_clr_eos(normal.messages);
-        message::reovim_msg_putchar(i32::from(b'\n'), normal.messages);
+        message::reovim_msg_clr_eos(normal.messages());
+        message::reovim_msg_putchar(i32::from(b'\n'), normal.messages());
         *msg.scroll = 1;
         let count = sug.ga.len;
         let mut text = Vec::with_capacity(IOSIZE);
@@ -76,7 +75,7 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
             if let Some(from) = mirror_from {
                 text::reovim_text_reverse(text.as_mut_ptr().add(from), ptr::null_mut());
             }
-            message::reovim_msg_puts(text.as_ptr(), normal.messages);
+            message::reovim_msg_puts(text.as_ptr(), normal.messages());
             text.clear();
         };
         for i in 0..count {
@@ -120,11 +119,11 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
                 };
                 text.extend_from_slice(line.as_bytes());
                 // skip the space when mirroring
-                message::reovim_msg_advance(30, normal.messages);
+                message::reovim_msg_advance(30, normal.messages());
                 put(&mut text, rl.then_some(1));
             }
             if !ui::reovim_ui_has(4_usize as i32, msg.ui) || i < count - 1 {
-                message::reovim_msg_putchar(i32::from(b'\n'), normal.messages);
+                message::reovim_msg_putchar(i32::from(b'\n'), normal.messages());
             }
         }
         // Ask for choice.
@@ -153,7 +152,7 @@ unsafe fn choose(sug: &SugInfo, msg_scroll_save: i32) -> i32 {
 unsafe fn suggest(count: i32) {
     unsafe {
         let normal = &reovim_normal_mode_host;
-        let msg = &*normal.messages;
+        let msg = &*normal.messages();
         let cursor = || (*curwin_ptr()).cast::<u8>().add(OFF_W_CURSOR).cast::<Pos>();
         let spell_slot = || {
             (*curwin_ptr())
@@ -180,10 +179,10 @@ unsafe fn suggest(count: i32) {
                 break 'skip;
             }
 
-            if *normal.visual_active {
+            if *normal.visual_active() {
                 // Use the Visually selected text as the bad word. But reject a multi-line
                 // selection.
-                let visual = *normal.visual.cast::<Pos>();
+                let visual = *normal.visual().cast::<Pos>();
                 if (*cursor()).lnum != visual.lnum {
                     ui::reovim_vim_beep(msg.shell_bell << 1, msg.ui);
                     break 'skip;
@@ -270,7 +269,7 @@ unsafe fn suggest(count: i32) {
             );
 
             let mut selected = count;
-            message::reovim_msg_ext_set_kind(c"confirm".as_ptr().cast(), normal.messages);
+            message::reovim_msg_ext_set_kind(c"confirm".as_ptr().cast(), normal.messages());
             if sug.ga.len <= 0 {
                 reovim_spell_sugcommand_message(M_NO_SUGGESTIONS, 0, ptr::null());
             } else if count > 0 {

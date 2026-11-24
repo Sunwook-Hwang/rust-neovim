@@ -13,7 +13,7 @@ const COLUMN: *mut i32 = (&raw mut msg_col).cast();
 pub unsafe extern "C" fn reovim_execute_common(args: *mut Value, ret: *mut Value, offset: i32) {
     unsafe {
         let e = &vars::retired::reovim_evaluator_host;
-        let v = &*(*e.expression).value;
+        let v = &crate::value::typval_retired::reovim_value_host;
         let saved_message = *MESSAGE_SILENT;
         let saved_error = *ERROR_SILENT;
         let saved_no_redirect = *ERROR_NO_REDIRECT;

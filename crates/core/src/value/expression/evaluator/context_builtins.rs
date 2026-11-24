@@ -29,7 +29,7 @@ macro_rules! context_builtin{
  };
 }
 unsafe fn values() -> &'static ValueHost {
-    unsafe { &*(*vars::retired::reovim_evaluator_host.expression).value }
+    &crate::value::typval_retired::reovim_value_host
 }
 context_builtin!(f_ctxget,reovim_f_ctxget,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{let v=values();let index=if (*args).kind==NUMBER{(*args).data.number as usize}else if (*args).kind!=UNKNOWN{(crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),c"expected nothing or a Number as an argument".as_ptr().cast());return;}else{0};let ctx=funcs_retired::native::ctx_get(index);if ctx.is_null(){context_builtins_funcs_retired::reovim_context_invalid_index();return;}

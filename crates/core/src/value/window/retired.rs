@@ -28,7 +28,7 @@ const FR_ROW: i32 = 1;
 /// `LOGLVL_DBG` (`log.h`).
 const LOGLVL_DBG: i32 = 1;
 
-use crate::completion::ex_getln_retired::reovim_command_boundary_host;
+use crate::api::helpers::entry_api_set_error as api_set_error;
 use crate::startup::globals_retired::e_cmdwin;
 use crate::startup::globals_retired::e_not_allowed_to_change_window_layout_in_this_autocmd;
 use crate::startup::globals_retired::tabpage_handles;
@@ -44,7 +44,6 @@ unsafe extern "C" {
         new_item: *mut bool,
     ) -> *mut *mut c_void;
     fn map_del_int_ptr_t(map: *mut Map, key: i32, key_alloc: *mut i32) -> *mut c_void;
-    fn api_set_error(err: *mut c_void, err_type: i32, fmt: *const u8, ...);
 }
 
 // File-scope state of retired `window.c`.
@@ -103,13 +102,11 @@ pub(super) unsafe extern "C" fn reovim_window_frame_trace(
     }
 }
 
-// SAFETY: the table is immutable; its pointers name process-lifetime host tables and callbacks.
 unsafe impl Sync for ControlHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_window_control_host: ControlHost = ControlHost {
     windows: &raw const REOVIM_WINDOW_HOST.0,
-    commandline: &raw const reovim_command_boundary_host,
 };
 
 // 20 `reovim_window_*` helpers exported by `window.c` for `reovim_window_host` (in `eval/window.c`).
@@ -194,7 +191,7 @@ pub unsafe extern "C" fn reovim_window_layout_error(p: *mut c_void, kind: i32) {
                 .cast(),
             _ => (&raw const e_cmdwin).cast(),
         };
-        api_set_error(p, ERROR_TYPE_EXCEPTION, c"%s".as_ptr().cast(), text);
+        api_set_error(p.cast(), ERROR_TYPE_EXCEPTION, c"%s".as_ptr().cast(), text);
     }
 }
 #[unsafe(no_mangle)]

@@ -1410,11 +1410,11 @@ runtime!(reovim_lua_call,(h,state:*mut State)->i32,{
         if error.kind == super::ERROR_NONE {
             encode::reovim_lua_push_value(state, result.as_mut_ptr(), 0, c);
         }
-        ((*(&raw const crate::value::typval_retired::reovim_value_host).cast::<crate::value::ValueHost>()).clear)(result.as_mut_ptr());
+        crate::value::typval_retired::entry_tv_clear(result.as_mut_ptr());
     }
     while converted > 0 {
         converted -= 1;
-        ((*(&raw const crate::value::typval_retired::reovim_value_host).cast::<crate::value::ValueHost>()).clear)(args.add(converted as usize));
+        crate::value::typval_retired::entry_tv_clear(args.add(converted as usize));
     }
     if error.kind != super::ERROR_NONE {
         lua_pushstring(state, error.message);
@@ -1986,7 +1986,7 @@ runtime!(reovim_lua_debug,(h,state:*mut State)->i32,{
             || *text == 0
             || std::ffi::CStr::from_ptr(text.cast()).to_bytes() == b"cont"
         {
-            ((*(&raw const crate::value::typval_retired::reovim_value_host).cast::<crate::value::ValueHost>()).clear)(input);
+            crate::value::typval_retired::entry_tv_clear(input);
             if retired::reovim_lua_command_ui() {
                 retired::ui_ext_cmdline_block_leave();
             }
@@ -2011,7 +2011,7 @@ runtime!(reovim_lua_debug,(h,state:*mut State)->i32,{
                 h,
             );
         }
-        ((*(&raw const crate::value::typval_retired::reovim_value_host).cast::<crate::value::ValueHost>()).clear)(input);
+        crate::value::typval_retired::entry_tv_clear(input);
     }
 });
 unsafe fn modifier(index: usize) -> i32 {

@@ -327,8 +327,8 @@ unsafe fn item_compare(
                     -1
                 };
             }
-            (v.free)(owned_a.cast());
-            (v.free)(owned_b.cast());
+            crate::allocation::xfree(owned_a.cast());
+            crate::allocation::xfree(owned_b.cast());
         }
         stable_result(a, b, result, keep_zero)
     }
@@ -377,8 +377,8 @@ unsafe fn item_compare_function(
             argv.as_mut_ptr(),
             &mut execution,
         );
-        (v.clear)(&mut argv[0]);
-        (v.clear)(&mut argv[1]);
+        crate::value::typval_retired::entry_tv_clear(&mut argv[0]);
+        crate::value::typval_retired::entry_tv_clear(&mut argv[1]);
         let mut result;
         if status == 0 {
             result = h.compare_fail();
@@ -396,7 +396,7 @@ unsafe fn item_compare_function(
         if (*info).error {
             result = h.compare_fail();
         }
-        (v.clear)(&mut value);
+        crate::value::typval_retired::entry_tv_clear(&mut value);
         stable_result(a, b, result, keep_zero)
     }
 }
@@ -438,7 +438,8 @@ unsafe fn do_sort(h: &ControlHost, list: *mut List, info: *mut SortInfo) {
     unsafe {
         let v = &*h.values();
         let length = (*list).len as usize;
-        let array = (v.malloc)(length * core::mem::size_of::<SortItem>()).cast::<SortItem>();
+        let array = crate::allocation::xmalloc(length * core::mem::size_of::<SortItem>())
+            .cast::<SortItem>();
         let mut item = (*list).first;
         let mut i = 0;
         while !item.is_null() {
@@ -475,7 +476,7 @@ unsafe fn do_sort(h: &ControlHost, list: *mut List, info: *mut SortInfo) {
                 c"E702: Sort compare function failed".as_ptr().cast(),
             );
         }
-        (v.free)(array.cast());
+        crate::allocation::xfree(array.cast());
     }
 }
 unsafe fn do_uniq(h: &ControlHost, list: *mut List, info: *mut SortInfo) {
@@ -609,7 +610,7 @@ pub unsafe extern "C" fn reovim_value_clear_func_start(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        let v = &*h.values();
+        let _v = &*h.values();
         (*value).lock = 0;
         if (*value).kind == PARTIAL {
             let partial = (*value).data.pointer.cast::<Partial>();
@@ -621,7 +622,7 @@ pub unsafe extern "C" fn reovim_value_clear_func_start(
         } else {
             (crate::value::typval_retired::reovim_value_func_unref)(function);
             if function.cast_const() != h.empty_string() {
-                (v.free)(function.cast());
+                crate::allocation::xfree(function.cast());
             }
             (*value).data.string = ptr::null_mut();
         }
@@ -755,6 +756,7 @@ unsafe fn get_string(h: &ControlHost, value: *const Value, checked: bool) -> *co
 macro_rules! support{($symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
  /// # Safety
  /// Original Native support arguments and host-owned buffers remain valid for this call.
+ #[allow(unused_variables)]
  pub unsafe extern "C" fn $symbol(host:*const ControlHost,$($arg:$ty),*)->$ret{unsafe{let $h=&*host;$body}}
 };}
 support!(reovim_value_keys,(h,args:*mut Value,result:*mut Value)->(),{
@@ -860,7 +862,7 @@ support!(reovim_value_string_buffer,(h,value:*const Value,buffer:*mut u8)->*cons
     }
 });
 support!(reovim_value_list_item_alloc,(h)->*mut ListItem,{
-    ((&*h.values()).malloc)(core::mem::size_of::<ListItem>()).cast()
+    crate::allocation::xmalloc(core::mem::size_of::<ListItem>()).cast()
 });
 
 pub(crate) mod clear;

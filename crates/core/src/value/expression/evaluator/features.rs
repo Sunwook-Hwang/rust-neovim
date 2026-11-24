@@ -29,8 +29,8 @@ pub unsafe extern "C" fn reovim_has_wsl() -> bool {
 /// Native feature data, values and provider services follow the has() builtin contract.
 pub unsafe extern "C" fn reovim_f_has(args: *mut Value, ret: *mut Value) {
     unsafe {
-        let e = &*vars::retired::reovim_evaluator_host.expression;
-        let v = &*e.value;
+        let _e = &*vars::retired::reovim_evaluator_host.expression;
+        let v = &crate::value::typval_retired::reovim_value_host;
         let mut buf = [0u8; 65];
         let p = crate::value::reovim_tv_get_string_buf_chk(v, args, buf.as_mut_ptr());
         let name = if p.is_null() { v.empty } else { p };
