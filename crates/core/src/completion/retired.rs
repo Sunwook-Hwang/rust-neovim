@@ -490,3 +490,165 @@ pub unsafe extern "C" fn f_cmdcomplete_info(
 ) {
     unsafe { reovim_f_cmdcomplete_info(argvars, rettv, fptr, option_host()) }
 }
+
+/// Retired `tests/completion_prefix_bench.c`: the production `:filetype` and `:breakadd`
+/// contexts against the bounded prefix model, and the `:argdelete` LAST_ARGUMENT rule.
+/// (Calling `reovim_set_context_by_cmdname` itself would link every completion arm, which a
+/// unit-test binary without the vendored C libraries cannot.)
+#[cfg(test)]
+mod context_tests {
+    use crate::completion::{
+        reovim_set_context_in_breakadd_cmd, reovim_set_context_in_filetype_cmd,
+    };
+
+    /// `expand_T` prefix: `xp_pattern` at 0, `xp_context` at 8.
+    #[repr(C)]
+    struct Expand {
+        pattern: *const u8,
+        context: i32,
+    }
+    // EXPAND_FILETYPECMD, EXPAND_BREAKPOINT, EXPAND_NOTHING, EXPAND_FILES, EXPAND_USER_FUNC,
+    // EXPAND_EXPRESSION, and EXPAND_ARGLIST.
+    const FILETYPE: i32 = 59;
+    const BREAKPOINT: i32 = 49;
+    const NOTHING: i32 = 0;
+    const FILES: i32 = 2;
+    const USER_FUNC: i32 = 19;
+    const EXPRESSION: i32 = 20;
+    const ARGLIST: i32 = 47;
+    const CMD_ARGDELETE: usize = 9;
+    const CMD_BREAKADD: i32 = 35;
+
+    fn white(s: &[u8], mut i: usize) -> usize {
+        while matches!(s[i], b' ' | b'\t') {
+            i += 1;
+        }
+        i
+    }
+
+    /// Returns (context, pattern offset, selector) the native body produces.
+    fn expected(s: &[u8], mode: usize) -> (i32, usize, i32) {
+        let mut x = (if mode == 0 { FILETYPE } else { BREAKPOINT }, 0, 0);
+        let mut p = white(s, 0);
+        if s[p] == 0 {
+            return x;
+        }
+        let at = |p: usize, word: &[u8]| s[p..].starts_with(word);
+        if mode == 0 {
+            let mut value = 0;
+            loop {
+                if at(p, b"plugin") {
+                    value |= 1;
+                    p = white(s, p + 6);
+                } else if at(p, b"indent") {
+                    value |= 2;
+                    p = white(s, p + 6);
+                } else {
+                    break;
+                }
+            }
+            x.2 = match value {
+                3 => 3,
+                1 => 2,
+                2 => 1,
+                _ => 0,
+            };
+            x.1 = p;
+        } else if at(p, b"file ") || at(p, b"func ") {
+            let sub = p;
+            p = white(s, p + 4);
+            if s[p].is_ascii_digit() {
+                while s[p].is_ascii_digit() {
+                    p += 1;
+                }
+                if s[p] != b' ' {
+                    x.0 = NOTHING;
+                    return x;
+                }
+                p = white(s, p);
+            }
+            x.0 = if at(sub, b"file") { FILES } else { USER_FUNC };
+            x.1 = p;
+        } else if at(p, b"expr ") {
+            x.0 = EXPRESSION;
+            x.1 = white(s, p + 5);
+        }
+        x
+    }
+
+    #[test]
+    fn production_contexts_match_model() {
+        let seeds: [&[u8]; 15] = [
+            b"",
+            b"p",
+            b"pl",
+            b"plug",
+            b"plugi",
+            b"plugin",
+            b"plugin indent ",
+            b"indent plugin ",
+            b"file ",
+            b"file 12 ",
+            b"file 12x",
+            b"func ",
+            b"expr ",
+            "한글🙂é".as_bytes(),
+            b"unknown",
+        ];
+        let mut host = crate::options::inert_option_host();
+        host.expand_pattern = 0; // offsetof(expand_T,xp_pattern)
+        host.expand_context = 8; // offsetof(expand_T,xp_context)
+        host.completion_contexts = crate::options::retired::COMPLETION_CONTEXTS.as_ptr();
+        host.completion_commands = crate::options::retired::COMPLETION_COMMANDS.as_ptr();
+        host.completion_context_rules = crate::options::retired::COMPLETION_CONTEXT_RULES.as_ptr();
+        host.completion_context_user_commands =
+            crate::options::retired::COMPLETION_CONTEXT_USER_COMMANDS.as_ptr();
+        let host = &raw const host;
+        let mut checks = 0;
+        for mode in 0..2 {
+            for (seed_index, seed) in seeds.iter().enumerate() {
+                for tail in [0usize, 16, 256, 4096, 65536] {
+                    let mut input = seed.to_vec();
+                    input.resize(seed.len() + tail, b'x');
+                    input.push(0);
+                    let (context, offset, selector) = expected(&input, mode);
+                    let mut state = Expand {
+                        pattern: core::ptr::null(),
+                        context: -1,
+                    };
+                    let xp = (&raw mut state).cast();
+                    let argument = input.as_ptr();
+                    let ret = unsafe {
+                        if mode == 0 {
+                            reovim_set_context_in_filetype_cmd(xp, argument, host)
+                        } else {
+                            reovim_set_context_in_breakadd_cmd(xp, argument, CMD_BREAKADD, host)
+                        }
+                    };
+                    assert!(ret.is_null());
+                    assert_eq!(
+                        state.context, context,
+                        "mode {mode} seed {seed_index} tail {tail}"
+                    );
+                    assert_eq!(state.pattern, argument.wrapping_add(offset));
+                    let actual = unsafe { *super::reovim_completion_selector(mode as i32) };
+                    assert_eq!(actual, selector);
+                    checks += 1;
+                }
+            }
+        }
+        assert_eq!(checks, 150);
+    }
+
+    #[test]
+    fn argdelete_completes_last_argument() {
+        // CMD_argdelete dispatches LAST_ARGUMENT (21) into EXPAND_ARGLIST; user commands stay
+        // CMD_USER / CMD_USER_BUF.
+        let rule = crate::options::retired::COMPLETION_CONTEXT_RULES[CMD_ARGDELETE];
+        assert_eq!((rule.action, rule.context), (21, ARGLIST));
+        assert_eq!(
+            crate::options::retired::COMPLETION_CONTEXT_USER_COMMANDS,
+            [-1, -2]
+        );
+    }
+}

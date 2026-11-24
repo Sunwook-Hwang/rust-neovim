@@ -1076,13 +1076,13 @@ pub unsafe extern "C" fn reovim_ui_grid_resize(
         }
         if load::<bool>(win, w.win_floating) {
             if width != load::<i32>(win, w.win_width) || height != load::<i32>(win, w.win_height) {
-                *field::<i32>(win, w.win_config_width) = width.max(1);
-                *field::<i32>(win, w.win_config_height) = height.max(1);
+                *field::<i32>(win, crate::value::window::WIN_CONFIG_WIDTH) = width.max(1);
+                *field::<i32>(win, crate::value::window::WIN_CONFIG_HEIGHT) = height.max(1);
                 crate::value::window::configure_float_copy(w, win, field(win, w.win_config));
             }
         } else {
-            *field::<i32>(win, w.win_height_request) = height.max(0);
-            *field::<i32>(win, w.win_width_request) = width.max(0);
+            *field::<i32>(win, crate::value::window::WIN_HEIGHT_REQUEST) = height.max(0);
+            *field::<i32>(win, crate::value::window::WIN_WIDTH_REQUEST) = width.max(0);
             crate::value::window::reovim_win_set_inner_size(win, true, w);
         }
     }

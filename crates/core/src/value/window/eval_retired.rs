@@ -847,7 +847,7 @@ builtins! {
 use crate::cursor::mouse::retired::reovim_mouse_host;
 use crate::foundations::garray_retired::reovim_array_host;
 #[cfg(feature = "exitfree")]
-use crate::foundations::memory_retired::entered_free_all_mem;
+use crate::foundations::memory_retired::exitfree::entered_free_all_mem;
 use crate::startup::globals_retired::Columns;
 pub(crate) use crate::startup::globals_retired::IObuff;
 use crate::startup::globals_retired::KeyStuffed;
@@ -1336,8 +1336,6 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     columns: (&raw const Columns).cast(),
     cmdline_row: (&raw mut cmdline_row).cast(),
     redraw_cmdline: (&raw mut redraw_cmdline).cast(),
-    win_config_height: 10436,     // offsetof(win_T,w_config.height)
-    win_config_width: 10440,      // offsetof(win_T,w_config.width)
     win_localbar: 1088,           // offsetof(win_T,w_p_wbr)
     win_status_click: 10944,      // offsetof(win_T,w_status_click_defs)
     win_status_click_size: 10952, // offsetof(win_T,w_status_click_defs_size)
@@ -1353,14 +1351,12 @@ pub static REOVIM_WINDOW_HOST: SyncHost = SyncHost(WindowHost {
     win_foldcolumn: 832, // offsetof(win_T,w_p_fdc)
     tab_move_disallowed: (&raw const tabpage_move_disallowed).cast(),
     redraw_tabline: (&raw mut redraw_tabline).cast(),
-    win_scrollbind: 1096,    // offsetof(win_T,w_p_scb)
-    win_width_request: 512,  // offsetof(win_T,w_width_request)
-    win_height_request: 508, // offsetof(win_T,w_height_request)
-    win_lines_valid: 620,    // offsetof(win_T,w_lines_valid)
-    win_border_adj: 516,     // offsetof(win_T,w_border_adj)
-    win_col_offset: 496,     // offsetof(win_T,w_wincol_off)
-    win_scroll: 1024,        // offsetof(win_T,w_p_scr)
-    buf_terminal: 12480,     // offsetof(buf_T,terminal)
+    win_scrollbind: 1096, // offsetof(win_T,w_p_scb)
+    win_lines_valid: 620, // offsetof(win_T,w_lines_valid)
+    win_border_adj: 516,  // offsetof(win_T,w_border_adj)
+    win_col_offset: 496,  // offsetof(win_T,w_wincol_off)
+    win_scroll: 1024,     // offsetof(win_T,w_p_scr)
+    buf_terminal: 12480,  // offsetof(buf_T,terminal)
     folding: reovim_window_folding,
     terminal_size: reovim_window_terminal_size,
     skip_cursor_fix: (&raw const skip_win_fix_cursor).cast(),

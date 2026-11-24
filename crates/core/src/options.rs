@@ -983,49 +983,75 @@ export!(reovim_optval_copy, (value:OptionValue) -> OptionValue, h, {
         OptionValue{kind:2,data:OptionData{string:OptionString{data:duplicate_option_text(h,source),size:text.size}}}
     }
 });
-export!(reovim_optval_equal, (left:OptionValue,right:OptionValue) -> bool, _h, {
-    if left.kind!=right.kind { return false; }
-    match left.kind {
-        -1=>true,
-        0=>left.data.boolean==right.data.boolean,
-        1=>left.data.number==right.data.number,
-        2=>{
-            let a=left.data.string;let b=right.data.string;
-            if a.size!=b.size { return false; }
-            if a.data==b.data { return true; }
-            if a.size >= 256 {
-                // Avoid native dispatch for a mismatch or NUL at the first byte.
-                let first = *a.data;
-                if first != *b.data { return false; }
-                if first == 0 { return true; }
-                // Preserve first-NUL equality within the declared storage bound.
-                return strncmp(a.data.cast(), b.data.cast(), a.size) == 0;
-            }
-            let mut index = 0;
-            if a.size >= 32 {
-                // String storage covers the declared size. Compare bounded words, but
-                // retain strncmp's first-NUL termination even if the suffix differs.
-                while a.size - index >= 8 {
-                    let x = a.data.add(index).cast::<u64>().read_unaligned();
-                    let y = b.data.add(index).cast::<u64>().read_unaligned();
-                    if x != y { break; }
-                    if x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080 != 0 {
+/// # Safety
+/// String values borrow `size` readable bytes, as in the native `optval_equal` contract.
+pub(crate) unsafe fn reovim_optval_equal(
+    left: OptionValue,
+    right: OptionValue,
+    _host: *const OptionHost,
+) -> bool {
+    unsafe {
+        if left.kind != right.kind {
+            return false;
+        }
+        match left.kind {
+            -1 => true,
+            0 => left.data.boolean == right.data.boolean,
+            1 => left.data.number == right.data.number,
+            2 => {
+                let a = left.data.string;
+                let b = right.data.string;
+                if a.size != b.size {
+                    return false;
+                }
+                if a.data == b.data {
+                    return true;
+                }
+                if a.size >= 256 {
+                    // Avoid native dispatch for a mismatch or NUL at the first byte.
+                    let first = *a.data;
+                    if first != *b.data {
+                        return false;
+                    }
+                    if first == 0 {
                         return true;
                     }
-                    index += 8;
+                    // Preserve first-NUL equality within the declared storage bound.
+                    return strncmp(a.data.cast(), b.data.cast(), a.size) == 0;
                 }
+                let mut index = 0;
+                if a.size >= 32 {
+                    // String storage covers the declared size. Compare bounded words, but
+                    // retain strncmp's first-NUL termination even if the suffix differs.
+                    while a.size - index >= 8 {
+                        let x = a.data.add(index).cast::<u64>().read_unaligned();
+                        let y = b.data.add(index).cast::<u64>().read_unaligned();
+                        if x != y {
+                            break;
+                        }
+                        if x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080 != 0 {
+                            return true;
+                        }
+                        index += 8;
+                    }
+                }
+                while index < a.size {
+                    let x = *a.data.add(index);
+                    let y = *b.data.add(index);
+                    if x != y {
+                        return false;
+                    }
+                    if x == 0 {
+                        return true;
+                    }
+                    index += 1;
+                }
+                true
             }
-            while index < a.size {
-                let x = *a.data.add(index);let y = *b.data.add(index);
-                if x!=y { return false; }
-                if x==0 { return true; }
-                index += 1;
-            }
-            true
+            _ => core::hint::unreachable_unchecked(),
         }
-        _=>core::hint::unreachable_unchecked(),
     }
-});
+}
 export!(reovim_optval_from_varp, (index:i32,variable:*mut c_void) -> OptionValue, h, {
     if variable==field(*(*h.windows).current_buf,BUFFER_CHANGED) {
         return OptionValue{kind:0,data:OptionData{boolean:i32::from(h.buffer_is_changed())}};
@@ -3997,348 +4023,6 @@ export!(reovim_buf_copy_options, (buffer:*mut c_void,flags:i32) -> (), h, {
     if did_keyword { h.buffer_chartab(buffer,false); }
 });
 
-/// # Safety
-/// Output provides capacity usize slots; returns the required native ABI count.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_options_layout(out: *mut usize, capacity: usize) -> usize {
-    let layout = [
-        core::mem::size_of::<OptionHost>(),
-        core::mem::align_of::<OptionHost>(),
-        core::mem::offset_of!(OptionHost, windows),
-        core::mem::size_of::<*const crate::value::window::WindowHost>(),
-        core::mem::offset_of!(OptionHost, empty),
-        core::mem::size_of::<*mut u8>(),
-        core::mem::offset_of!(OptionHost, invalid_argument),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, status_keys),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, option_var),
-        core::mem::size_of::<usize>(),
-        core::mem::offset_of!(OptionHost, breakat_flags),
-        core::mem::size_of::<*mut u8>(),
-        core::mem::offset_of!(OptionHost, keymodel_start),
-        core::mem::size_of::<*mut bool>(),
-        core::mem::offset_of!(OptionHost, preview_active),
-        core::mem::size_of::<*const bool>(),
-        core::mem::offset_of!(OptionHost, highlight_initial),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, unsupported_option),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, percent_error),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, fileformats),
-        core::mem::size_of::<*mut *mut u8>(),
-        core::mem::offset_of!(OptionHost, magic_override),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, state),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, window_cursorline_flags),
-        core::mem::size_of::<usize>(),
-        core::mem::offset_of!(OptionHost, buffer_format),
-        core::mem::size_of::<usize>(),
-        core::mem::offset_of!(OptionHost, buffer_binary),
-        core::mem::size_of::<usize>(),
-        core::mem::offset_of!(OptionHost, global_scrolloff),
-        core::mem::size_of::<*const i64>(),
-        core::mem::offset_of!(OptionHost, tabline_redraw),
-        core::mem::size_of::<*mut bool>(),
-        core::mem::offset_of!(OptionHost, window_scrollbind_pos),
-        core::mem::size_of::<usize>(),
-        core::mem::offset_of!(OptionHost, modifiable_error),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, leadtab_error),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, name_buffer),
-        core::mem::size_of::<*mut u8>(),
-        core::mem::offset_of!(OptionHost, insert_mode_global),
-        core::mem::size_of::<*mut i64>(),
-        core::mem::offset_of!(OptionHost, search_mode_global),
-        core::mem::size_of::<*mut i64>(),
-        core::mem::offset_of!(OptionHost, no_script_id),
-        core::mem::size_of::<i32>(),
-        core::mem::offset_of!(OptionHost, expand_pattern),
-        core::mem::size_of::<usize>(),
-        core::mem::offset_of!(OptionHost, io_buffer),
-        core::mem::size_of::<*mut u8>(),
-        core::mem::offset_of!(OptionHost, window_border),
-        core::mem::size_of::<*mut *mut u8>(),
-        core::mem::offset_of!(OptionHost, popup_border),
-        core::mem::size_of::<*mut *mut u8>(),
-        core::mem::offset_of!(OptionHost, sandbox_error),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, foldmethod_index),
-        core::mem::size_of::<i32>(),
-        core::mem::offset_of!(OptionHost, highlight_groups),
-        core::mem::size_of::<*const crate::highlight_group::GroupHost>(),
-        core::mem::offset_of!(OptionHost, positive_error),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, height_error),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, width_error),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, scroll_error),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, keys),
-        core::mem::size_of::<*const crate::keycodes::KeyHost>(),
-        core::mem::offset_of!(OptionHost, wild_character),
-        core::mem::size_of::<*mut i64>(),
-        core::mem::offset_of!(OptionHost, wild_character_mapping),
-        core::mem::size_of::<*mut i64>(),
-        core::mem::offset_of!(OptionHost, buffer_script_contexts),
-        core::mem::size_of::<usize>(),
-        core::mem::offset_of!(OptionHost, winbar_global),
-        core::mem::size_of::<*mut *mut u8>(),
-        core::mem::offset_of!(OptionHost, secure_error),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, unknown_option_error),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, current_context),
-        core::mem::size_of::<*const OptionContext>(),
-        core::mem::offset_of!(OptionHost, arabic_shape),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, terminal_bidi),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, short_message_abbreviations),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, expand_context),
-        core::mem::size_of::<usize>(),
-        core::mem::offset_of!(OptionHost, wildoption_flags),
-        core::mem::size_of::<*const u32>(),
-        core::mem::offset_of!(OptionHost, fuzzy_blocked_contexts),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, completion_contexts),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, completion_commands),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, regex),
-        core::mem::size_of::<*const crate::regex::RegexHost>(),
-        core::mem::offset_of!(OptionHost, file_ignore_case),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, mbyte),
-        core::mem::size_of::<*const crate::value::mbyte::MbyteHost>(),
-        core::mem::offset_of!(OptionHost, rightleft_window),
-        core::mem::size_of::<usize>(),
-        core::mem::offset_of!(OptionHost, cmdline_offsets),
-        core::mem::size_of::<*const usize>(),
-        core::mem::offset_of!(OptionHost, cmdline_stars),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, cmdline_silent),
-        core::mem::size_of::<*const bool>(),
-        core::mem::offset_of!(OptionHost, cmdline_window_type),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, cmdline_window_level),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, text_lock),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, all_buffer_lock),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, buffer_read_lock),
-        core::mem::size_of::<usize>(),
-        core::mem::offset_of!(OptionHost, locked_buffer_error),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, locked_all_buffer_error),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, key_typed),
-        core::mem::size_of::<*const bool>(),
-        core::mem::offset_of!(OptionHost, exmode_active),
-        core::mem::size_of::<*const bool>(),
-        core::mem::offset_of!(OptionHost, message_lines_left),
-        core::mem::size_of::<*mut i32>(),
-        core::mem::offset_of!(OptionHost, message_no_more),
-        core::mem::size_of::<*mut bool>(),
-        core::mem::offset_of!(OptionHost, skip_redraw),
-        core::mem::size_of::<*mut bool>(),
-        core::mem::offset_of!(OptionHost, cmdline_redrawing),
-        core::mem::size_of::<*mut bool>(),
-        core::mem::offset_of!(OptionHost, cmdline_was_drawn),
-        core::mem::size_of::<*mut bool>(),
-        core::mem::offset_of!(OptionHost, unicode_width_options),
-        core::mem::size_of::<unsafe extern "C" fn() -> crate::unicode::WidthOptions>(),
-        core::mem::offset_of!(OptionHost, unicode_property),
-        core::mem::size_of::<crate::unicode::Property>(),
-        core::mem::offset_of!(OptionHost, option_completion_variables),
-        core::mem::size_of::<*const *const c_void>(),
-        core::mem::offset_of!(OptionHost, option_trailing_error),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, ex_force),
-        core::mem::size_of::<usize>(),
-        core::mem::offset_of!(OptionHost, wildmenu_enabled),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, wild_ignore_case),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, completion_too_many),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, wildmenu_showing),
-        core::mem::size_of::<*mut i32>(),
-        core::mem::offset_of!(OptionHost, wildmenu_saved_status),
-        core::mem::size_of::<*mut i32>(),
-        core::mem::offset_of!(OptionHost, wildmenu_saved_height),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, star_literal_contexts),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, screen),
-        core::mem::size_of::<*const crate::screen::ScreenHost>(),
-        core::mem::offset_of!(OptionHost, completion_syntax),
-        core::mem::size_of::<*const crate::syntax::SyntaxHost>(),
-        core::mem::offset_of!(OptionHost, completion_error_off),
-        core::mem::size_of::<*mut i32>(),
-        core::mem::offset_of!(OptionHost, completion_message_silent),
-        core::mem::size_of::<*mut i32>(),
-        core::mem::offset_of!(OptionHost, completion_ignore_case),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, completion_smart_case),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, completion_search),
-        core::mem::size_of::<*const crate::search::patterns::SearchHost>(),
-        core::mem::offset_of!(OptionHost, completion_special_contexts),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, completion_search_last),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, completion_interrupt),
-        core::mem::size_of::<*mut bool>(),
-        core::mem::offset_of!(OptionHost, cmdline_paste_mode),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, cmdline_no_abbreviation),
-        core::mem::size_of::<*const bool>(),
-        core::mem::offset_of!(OptionHost, cmdline_wildmode),
-        core::mem::size_of::<*const *mut u8>(),
-        core::mem::offset_of!(OptionHost, cmdline_wildmode_flags),
-        core::mem::size_of::<*mut u8>(),
-        core::mem::offset_of!(OptionHost, cmdline_wildmode_values),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, completion_command_ids),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, completion_ex_command),
-        core::mem::size_of::<usize>(),
-        core::mem::offset_of!(OptionHost, completion_message_didany),
-        core::mem::size_of::<*mut bool>(),
-        core::mem::offset_of!(OptionHost, search_address_offsets),
-        core::mem::size_of::<*const usize>(),
-        core::mem::offset_of!(OptionHost, search_incremental),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, search_match_lines),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, search_match_end),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, search_highlight_match),
-        core::mem::size_of::<*mut bool>(),
-        core::mem::offset_of!(OptionHost, search_highlight_option),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, search_highlight_disabled),
-        core::mem::size_of::<*const bool>(),
-        core::mem::offset_of!(OptionHost, completion_expression),
-        core::mem::size_of::<*const crate::value::expression::ExpressionHost>(),
-        core::mem::offset_of!(OptionHost, cmdline_trigger_key),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, buffer_encoding),
-        core::mem::size_of::<usize>(),
-        core::mem::offset_of!(OptionHost, command_normal_busy),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, command_typeahead_length),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, command_redirect_off),
-        core::mem::size_of::<*mut bool>(),
-        core::mem::offset_of!(OptionHost, command_quit_more),
-        core::mem::size_of::<*mut bool>(),
-        core::mem::offset_of!(OptionHost, command_did_error),
-        core::mem::size_of::<*mut i32>(),
-        core::mem::offset_of!(OptionHost, command_mouse_release_keys),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, command_preview_option),
-        core::mem::size_of::<*const *mut u8>(),
-        core::mem::offset_of!(OptionHost, command_evaluator),
-        core::mem::size_of::<*const crate::value::expression::evaluator::EvaluatorHost>(),
-        core::mem::offset_of!(OptionHost, cmdline_history_layout),
-        core::mem::size_of::<*const usize>(),
-        core::mem::offset_of!(OptionHost, cmdline_history_keys),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, cmdline_no_mapping),
-        core::mem::size_of::<*mut i32>(),
-        core::mem::offset_of!(OptionHost, cmdline_allow_keys),
-        core::mem::size_of::<*mut i32>(),
-        core::mem::offset_of!(OptionHost, cmdline_error_displayed),
-        core::mem::size_of::<*mut bool>(),
-        core::mem::offset_of!(OptionHost, cmdline_delete_keys),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, cmdpreview_height),
-        core::mem::size_of::<*const i64>(),
-        core::mem::offset_of!(OptionHost, cmdpreview_modifiers),
-        core::mem::size_of::<*mut c_void>(),
-        core::mem::offset_of!(OptionHost, cmdpreview_errors_off),
-        core::mem::size_of::<*mut i32>(),
-        core::mem::offset_of!(OptionHost, cmdpreview_errors_silent),
-        core::mem::size_of::<*mut i32>(),
-        core::mem::offset_of!(OptionHost, cmdline_color_utf8_lengths),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, completion_argument_flags),
-        core::mem::size_of::<*const u32>(),
-        core::mem::offset_of!(OptionHost, completion_argument_commands),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, completion_status),
-        core::mem::size_of::<*const crate::statusline::StatusHost>(),
-        core::mem::offset_of!(OptionHost, completion_message_grid_view),
-        core::mem::size_of::<*mut c_void>(),
-        core::mem::offset_of!(OptionHost, completion_default_grid_view),
-        core::mem::size_of::<*mut c_void>(),
-        core::mem::offset_of!(OptionHost, cmdline_register_executing),
-        core::mem::size_of::<*const bool>(),
-        core::mem::offset_of!(OptionHost, cmdline_message_didout),
-        core::mem::size_of::<*mut bool>(),
-        core::mem::offset_of!(OptionHost, cmdline_input_options_error),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, completion_scripts),
-        core::mem::size_of::<*const crate::garray::GArray>(),
-        core::mem::offset_of!(OptionHost, completion_context_rules),
-        core::mem::size_of::<*const crate::completion::CommandContextRule>(),
-        core::mem::offset_of!(OptionHost, completion_context_user_commands),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, cmdline_execute_keys),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, cmdline_key_stuffed),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, cmdline_global_busy),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, cmdline_popup_finish),
-        core::mem::size_of::<*const bool>(),
-        core::mem::offset_of!(OptionHost, cmdline_escape_option),
-        core::mem::size_of::<u8>(),
-        core::mem::offset_of!(OptionHost, cmdline_rtl),
-        core::mem::size_of::<*const bool>(),
-        core::mem::offset_of!(OptionHost, cmdline_key_rules),
-        core::mem::size_of::<*const crate::completion::CommandKeyRule>(),
-        core::mem::offset_of!(OptionHost, cmdline_modifier_mask),
-        core::mem::size_of::<*mut i32>(),
-        core::mem::offset_of!(OptionHost, cmdline_allow_reverse),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, cmdline_recursion_error),
-        core::mem::size_of::<*const u8>(),
-        core::mem::offset_of!(OptionHost, cmdline_enter_constants),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, cmdline_last_command),
-        core::mem::size_of::<*mut *mut u8>(),
-        core::mem::offset_of!(OptionHost, cmdline_tabline),
-        core::mem::size_of::<*const *mut u8>(),
-        core::mem::offset_of!(OptionHost, cmdline_shell_backslashes),
-        core::mem::size_of::<bool>(),
-        core::mem::offset_of!(OptionHost, cmdwin_height),
-        core::mem::size_of::<*const i64>(),
-        core::mem::offset_of!(OptionHost, cmdwin_constants),
-        core::mem::size_of::<*const i32>(),
-        core::mem::offset_of!(OptionHost, table),
-        core::mem::size_of::<*const lifecycle::LifecycleHost>(),
-        core::mem::size_of::<OptionValue>(),
-        core::mem::align_of::<OptionValue>(),
-        core::mem::size_of::<OptionString>(),
-        core::mem::align_of::<OptionString>(),
-    ];
-    if capacity >= layout.len() {
-        unsafe {
-            core::ptr::copy_nonoverlapping(layout.as_ptr(), out, layout.len());
-        }
-    }
-    layout.len()
-}
-
 pub mod lifecycle;
 #[inline]
 unsafe fn option_ptr(h: &OptionHost, index: i32) -> *mut c_void {
@@ -4521,4 +4205,149 @@ pub(crate) unsafe fn set_option_value(index: i32, value: OptionValue, flags: i32
 
 pub(crate) unsafe fn vimrc_found(filename: *mut u8, environment: *mut u8) {
     unsafe { reovim_vimrc_found(filename, environment, crate::host_tables::option()) }
+}
+
+/// An `OptionHost` with null tables and aborting callbacks, for kernels that read only the
+/// fields a test fills (the C harnesses installed the same `forbidden` callbacks).
+#[cfg(test)]
+pub(crate) fn inert_option_host() -> OptionHost {
+    unsafe extern "C" fn no_width() -> crate::unicode::WidthOptions {
+        unreachable!("unicode_width_options")
+    }
+    unsafe extern "C" fn no_property(_: i32) -> u32 {
+        unreachable!("unicode_property")
+    }
+    let mut host = core::mem::MaybeUninit::<OptionHost>::zeroed();
+    // Every other field is a raw pointer, integer or bool, for which zero is valid.
+    unsafe {
+        let p = host.as_mut_ptr();
+        (&raw mut (*p).unicode_width_options).write(no_width);
+        (&raw mut (*p).unicode_property).write(no_property);
+        host.assume_init()
+    }
+}
+
+/// Retired `tests/options_layout.c` (OptVal/String) and `tests/options_equal_bench.c` contracts.
+#[cfg(test)]
+mod optval_tests {
+    use super::{OptionData, OptionString, OptionValue, reovim_optval_equal};
+
+    /// The pinned `optval_equal` body of `option.c`, including `strnequal`'s first-NUL stop.
+    fn pinned_equal(a: OptionValue, b: OptionValue) -> bool {
+        unsafe {
+            if a.kind != b.kind {
+                return false;
+            }
+            match a.kind {
+                -1 => true,
+                0 => a.data.boolean == b.data.boolean,
+                1 => a.data.number == b.data.number,
+                _ => {
+                    let (x, y) = (a.data.string, b.data.string);
+                    if x.size != y.size {
+                        return false;
+                    }
+                    if x.data == y.data {
+                        return true;
+                    }
+                    for i in 0..x.size {
+                        let (l, r) = (*x.data.add(i), *y.data.add(i));
+                        if l != r {
+                            return false;
+                        }
+                        if l == 0 {
+                            return true;
+                        }
+                    }
+                    true
+                }
+            }
+        }
+    }
+
+    fn string(data: *const u8, size: usize) -> OptionValue {
+        OptionValue {
+            kind: 2,
+            data: OptionData {
+                string: OptionString {
+                    data: data.cast_mut(),
+                    size,
+                },
+            },
+        }
+    }
+
+    fn compare(a: OptionValue, b: OptionValue) {
+        let host = super::inert_option_host();
+        assert_eq!(
+            unsafe { reovim_optval_equal(a, b, &host) },
+            pinned_equal(a, b)
+        );
+    }
+
+    #[test]
+    fn native_value_layout() {
+        // sizeof/_Alignof of the native OptVal and String.
+        assert_eq!(core::mem::size_of::<OptionValue>(), 24);
+        assert_eq!(core::mem::align_of::<OptionValue>(), 8);
+        assert_eq!(core::mem::size_of::<OptionString>(), 16);
+        assert_eq!(core::mem::align_of::<OptionString>(), 8);
+    }
+
+    #[test]
+    fn scalar_values_match_pinned_body() {
+        for kind in -1..=1 {
+            for value in 0..2i64 {
+                let x = OptionValue {
+                    kind,
+                    data: OptionData { number: value },
+                };
+                let y = OptionValue {
+                    kind,
+                    data: OptionData { number: 1 - value },
+                };
+                compare(x, y);
+                compare(x, x);
+                compare(x, string(c"".as_ptr().cast(), 0));
+            }
+        }
+    }
+
+    #[test]
+    fn strings_match_pinned_body_with_early_nul() {
+        let mut a = vec![b'a'; 300];
+        let mut b = vec![b'a'; 300];
+        compare(string(core::ptr::null(), 0), string(a.as_ptr(), 0));
+        for len in 0..=160 {
+            for end in 0..=len {
+                a.fill(b'a');
+                b.fill(b'a');
+                a[end] = 0;
+                b[end] = 0;
+                for flip in 0..len {
+                    b[flip] ^= 1;
+                    compare(string(a.as_ptr(), len), string(b.as_ptr(), len));
+                    b[flip] ^= 1;
+                }
+                compare(string(a.as_ptr(), len), string(b.as_ptr(), len));
+                compare(string(a.as_ptr(), len), string(a.as_ptr(), len));
+                compare(string(a.as_ptr(), len), string(b.as_ptr(), len + 1));
+            }
+        }
+    }
+
+    #[test]
+    fn strings_stay_within_declared_size() {
+        // Exact-size allocations stand in for the guard pages: nothing past `len` exists.
+        for len in 1..=300 {
+            let mut x = vec![b'a'; len];
+            let mut y = vec![b'a'; len];
+            compare(string(x.as_ptr(), len), string(y.as_ptr(), len));
+            y[len - 1] = b'b';
+            compare(string(x.as_ptr(), len), string(y.as_ptr(), len));
+            x[0] = 0;
+            y[0] = 0;
+            compare(string(x.as_ptr(), len), string(y.as_ptr(), len));
+        }
+    }
 }

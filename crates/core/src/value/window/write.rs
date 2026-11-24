@@ -226,38 +226,6 @@ unsafe fn buf_write_bytes(h: &WindowHost, state: *mut c_void) -> i32 {
     }
 }
 
-/// # Safety
-/// `out` has room for `capacity` usize values, or is null at zero capacity.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_write_layout(out: *mut usize, capacity: usize) -> usize {
-    let values = [
-        core::mem::size_of::<WriteBuffer>(),
-        core::mem::align_of::<WriteBuffer>(),
-        core::mem::offset_of!(WriteBuffer, fd),
-        core::mem::offset_of!(WriteBuffer, buffer),
-        core::mem::offset_of!(WriteBuffer, len),
-        core::mem::offset_of!(WriteBuffer, flags),
-        core::mem::offset_of!(WriteBuffer, first),
-        core::mem::offset_of!(WriteBuffer, converted),
-        core::mem::offset_of!(WriteBuffer, capacity),
-        core::mem::offset_of!(WriteBuffer, conversion_error),
-        core::mem::offset_of!(WriteBuffer, error_line),
-        core::mem::offset_of!(WriteBuffer, start_line),
-        core::mem::offset_of!(WriteBuffer, iconv),
-        core::mem::size_of::<WriteError>(),
-        core::mem::align_of::<WriteError>(),
-        core::mem::offset_of!(WriteError, number),
-        core::mem::offset_of!(WriteError, message),
-        core::mem::offset_of!(WriteError, argument),
-        core::mem::offset_of!(WriteError, allocated),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
-}
 #[repr(C)]
 struct WriteError {
     number: *const u8,
@@ -1835,3 +1803,43 @@ unsafe fn buf_write(
     }
 }
 export!(entry "buf_write", buf_write_entry, reovim_buf_write, buf_write, (buffer:*mut c_void,filename:*mut u8,short_name:*mut u8,start:i32,end:i32,args:*mut c_void,append:bool,force:bool,reset_changed:bool,filtering:bool)->i32);
+
+/// Retired `tests/window_layout.c`: `struct bw_info` and `Error_T` of `bufwrite.c`.
+#[cfg(test)]
+mod write_layout_tests {
+    use super::{WriteBuffer, WriteError};
+    use core::mem::{align_of, offset_of, size_of};
+
+    #[test]
+    fn native_write_layouts() {
+        assert_eq!(
+            [
+                size_of::<WriteBuffer>(),
+                align_of::<WriteBuffer>(),
+                offset_of!(WriteBuffer, fd),
+                offset_of!(WriteBuffer, buffer),
+                offset_of!(WriteBuffer, len),
+                offset_of!(WriteBuffer, flags),
+                offset_of!(WriteBuffer, first),
+                offset_of!(WriteBuffer, converted),
+                offset_of!(WriteBuffer, capacity),
+                offset_of!(WriteBuffer, conversion_error),
+                offset_of!(WriteBuffer, error_line),
+                offset_of!(WriteBuffer, start_line),
+                offset_of!(WriteBuffer, iconv)
+            ],
+            [72, 8, 0, 8, 16, 20, 24, 32, 40, 48, 52, 56, 64]
+        );
+        assert_eq!(
+            [
+                size_of::<WriteError>(),
+                align_of::<WriteError>(),
+                offset_of!(WriteError, number),
+                offset_of!(WriteError, message),
+                offset_of!(WriteError, argument),
+                offset_of!(WriteError, allocated)
+            ],
+            [24, 8, 0, 8, 16, 20]
+        );
+    }
+}

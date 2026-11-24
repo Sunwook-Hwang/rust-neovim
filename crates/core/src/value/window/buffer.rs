@@ -3942,28 +3942,27 @@ unsafe fn ExpandBufnames(
 }
 export!(reovim_ExpandBufnames,ExpandBufnames,(pattern:*mut u8,count_out:*mut i32,files:*mut *mut *mut u8,options:i32)->i32);
 
-/// # Safety
-/// `out` has space for `capacity` layout values, or is null when capacity is zero.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_buffer_completion_layout(
-    out: *mut usize,
-    capacity: usize,
-) -> usize {
-    let values = [
-        core::mem::size_of::<BufferCompletion>(),
-        core::mem::align_of::<BufferCompletion>(),
-        core::mem::offset_of!(BufferCompletion, buffer),
-        core::mem::offset_of!(BufferCompletion, name),
-        core::mem::size_of::<FuzzyBufferCompletion>(),
-        core::mem::align_of::<FuzzyBufferCompletion>(),
-        core::mem::offset_of!(FuzzyBufferCompletion, index),
-        core::mem::offset_of!(FuzzyBufferCompletion, name),
-        core::mem::offset_of!(FuzzyBufferCompletion, score),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
+/// Retired `tests/window_layout.c`: `bufmatch_T` of `buffer.c` and `fuzmatch_str_T`.
+#[cfg(test)]
+mod buffer_layout_tests {
+    use super::{BufferCompletion, FuzzyBufferCompletion};
+    use core::mem::{align_of, offset_of, size_of};
+
+    #[test]
+    fn native_completion_layouts() {
+        assert_eq!(
+            [
+                size_of::<BufferCompletion>(),
+                align_of::<BufferCompletion>(),
+                offset_of!(BufferCompletion, buffer),
+                offset_of!(BufferCompletion, name),
+                size_of::<FuzzyBufferCompletion>(),
+                align_of::<FuzzyBufferCompletion>(),
+                offset_of!(FuzzyBufferCompletion, index),
+                offset_of!(FuzzyBufferCompletion, name),
+                offset_of!(FuzzyBufferCompletion, score)
+            ],
+            [16, 8, 0, 8, 24, 8, 0, 8, 16]
+        );
     }
-    values.len()
 }

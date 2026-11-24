@@ -891,12 +891,12 @@ static FUZZY_BLOCKED_CONTEXTS: [i32; FUZZY_BLOCKED_COUNT] = [
 /// EXPAND_SETTING_SUBTRACT, EXPAND_STRING_SETTING, EXPAND_OLD_SETTING, EXPAND_FUNCTIONS,
 /// EXPAND_SHELLCMDLINE, EXPAND_USER_DEFINED, EXPAND_USER_LIST, EXPAND_USER,
 /// EXPAND_TAGS_LISTFILES
-static COMPLETION_CONTEXTS: [i32; 36] = [
+pub(crate) static COMPLETION_CONTEXTS: [i32; 36] = [
     8, 60, 11, 21, 2, 33, 3, 59, 49, 0, 19, 20, 27, 39, 54, 15, 26, 50, 9, 37, 56, 6, 4, 5, 38, 36,
     55, 53, 52, 7, 18, 57, 30, 31, 41, 17,
 ];
 /// `reovim_completion_commands`: CMD_breakadd, CMD_breakdel
-static COMPLETION_COMMANDS: [i32; 2] = [35, 36];
+pub(crate) static COMPLETION_COMMANDS: [i32; 2] = [35, 36];
 /// `reovim_cmdline_offsets`: offsetof(CmdlineInfo,cmdbuff), offsetof(CmdlineInfo,cmdbufflen),
 /// offsetof(CmdlineInfo,cmdlen), offsetof(CmdlineInfo,cmdpos), offsetof(CmdlineInfo,cmdspos),
 /// offsetof(CmdlineInfo,cmdfirstc), offsetof(CmdlineInfo,cmdindent),
@@ -956,7 +956,7 @@ static COMPLETION_ARGUMENT_FLAGS: [u32; 6] = [131072, 16384, 256, 2048, 4, 8];
 /// CMD_rshift, CMD_redir
 static COMPLETION_ARGUMENT_COMMANDS: [i32; 6] = [522, 503, 360, 551, 553, 363];
 /// `reovim_completion_context_user_commands`: CMD_USER, CMD_USER_BUF
-static COMPLETION_CONTEXT_USER_COMMANDS: [i32; 2] = [-1, -2];
+pub(crate) static COMPLETION_CONTEXT_USER_COMMANDS: [i32; 2] = [-1, -2];
 /// `reovim_cmdline_execute_keys`: K_IGNORE, K_NOP, K_EVENT, K_COMMAND, K_LUA, K_RIGHT, K_LEFT,
 /// K_S_RIGHT, K_S_LEFT, K_C_RIGHT, K_C_LEFT, K_S_DOWN, K_S_UP, K_DOWN, K_UP, K_PAGEDOWN,
 /// K_PAGEUP, K_KPAGEDOWN, K_KPAGEUP, K_S_TAB, K_CMDWIN, K_KENTER, K_ZERO
@@ -1210,7 +1210,7 @@ pub(crate) static OPTION_NUMBER_RULES: [NumberRule; OPTION_COUNT] = {
     t[373] = number(1, 0, 2147483647); // kOptWritedelay
     t
 };
-static COMPLETION_CONTEXT_RULES: [CommandContextRule; COMMAND_COUNT] = {
+pub(crate) static COMPLETION_CONTEXT_RULES: [CommandContextRule; COMMAND_COUNT] = {
     let mut t = [NO_COMMAND_CONTEXT_RULE; COMMAND_COUNT];
     t[1] = context(22, 2); // CMD_abbreviate
     t[3] = context(5, 0); // CMD_aboveleft

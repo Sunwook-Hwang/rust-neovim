@@ -189,7 +189,7 @@ unsafe fn win_setheight_win(h: &WindowHost, mut height: i32, win: *mut c_void) {
         };
         height = height.max(minimum as i32 + load::<i32>(win, h.win_bar_height));
         if load::<bool>(win, h.win_floating) {
-            *field::<i32>(win, h.win_config_height) = height.max(1);
+            *field::<i32>(win, super::WIN_CONFIG_HEIGHT) = height.max(1);
             configure_float_copy(h, win, field(win, h.win_config));
             (h.redraw_level)(win, super::UPDATE_VALID)
         } else {
@@ -214,7 +214,7 @@ unsafe fn win_setwidth_win(h: &WindowHost, mut width: i32, win: *mut c_void) {
             width.max(0)
         };
         if load::<bool>(win, h.win_floating) {
-            *field::<i32>(win, h.win_config_width) = width;
+            *field::<i32>(win, super::WIN_CONFIG_WIDTH) = width;
             configure_float_copy(h, win, field(win, h.win_config));
             (h.redraw_level)(win, h.update_invalid)
         } else {
@@ -1663,12 +1663,12 @@ unsafe fn scroll_to_fraction(h: &WindowHost, window: *mut c_void, previous_heigh
 export!(reovim_scroll_to_fraction,scroll_to_fraction,(window:*mut c_void,previous_height:i32)->());
 unsafe fn win_set_inner_size(h: &WindowHost, window: *mut c_void, valid_cursor: bool) {
     unsafe {
-        let mut width = load::<i32>(window, h.win_width_request);
+        let mut width = load::<i32>(window, super::WIN_WIDTH_REQUEST);
         if width == 0 {
             width = load(window, h.win_width);
         }
         let previous_height = load::<i32>(window, h.win_view_height);
-        let mut height = load::<i32>(window, h.win_height_request);
+        let mut height = load::<i32>(window, super::WIN_HEIGHT_REQUEST);
         if height == 0 {
             height =
                 (load::<i32>(window, h.win_height) - load::<i32>(window, h.win_bar_height)).max(0);

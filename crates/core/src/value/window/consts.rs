@@ -820,3 +820,11 @@ pub(crate) const WIN_BORDER_REDRAW: usize = 701;
 pub(crate) const NO_LOCAL_UNDO: i64 = -123456;
 /// `KEYMAP_INIT`
 pub(crate) const KEYMAP_INIT_FLAG: i16 = 1;
+/// `offsetof(win_T,w_config.height)`
+pub(crate) const WIN_CONFIG_HEIGHT: usize = 10436;
+/// `offsetof(win_T,w_config.width)`
+pub(crate) const WIN_CONFIG_WIDTH: usize = 10440;
+/// `offsetof(win_T,w_width_request)`
+pub(crate) const WIN_WIDTH_REQUEST: usize = 512;
+/// `offsetof(win_T,w_height_request)`
+pub(crate) const WIN_HEIGHT_REQUEST: usize = 508;
