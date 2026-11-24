@@ -689,6 +689,8 @@ pub struct InlineDecoration {
 }
 #[repr(C)]
 pub struct DecorationHost {
+    pub arena_string: unsafe extern "C" fn(*mut c_void, *const u8) -> ApiObject,
+
     pub items: *mut NativeVec<SignHighlight>,
     pub freelist: *mut u32,
     pub pending_virtual: *mut *mut VirtText,
@@ -715,7 +717,6 @@ pub struct DecorationHost {
     pub has_folding: unsafe extern "C" fn(*mut c_void, i32) -> bool,
     pub splice_lines: unsafe extern "C" fn(*mut NativeVec<VirtLine>, NativeVec<VirtLine>),
     pub put_dict: unsafe extern "C" fn(*mut ApiDict, *const u8, ApiObject),
-    pub arena_string: unsafe extern "C" fn(*mut c_void, *const u8) -> ApiObject,
     pub text_array: unsafe extern "C" fn(NativeVec<VirtChunk>, bool, *mut c_void) -> ApiArray,
     pub arena_array: unsafe extern "C" fn(*mut c_void, usize) -> ApiArray,
     pub highlight_modes: *const *const u8,
@@ -2759,7 +2760,12 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
                 hl.text[0],
                 h.grids,
             );
-            put(h, dict, c"conceal", (h.arena_string)(arena, buf.as_ptr()));
+            put(
+                h,
+                dict,
+                c"conceal",
+                crate::decoration_retired::arena_text(arena, buf.as_ptr()),
+            );
         }
         if hl.flags & 128 != 0 {
             put(
@@ -2856,7 +2862,12 @@ pub unsafe extern "C" fn reovim_decor_to_dict_legacy(
                     sign.text.as_mut_ptr(),
                     h.signs,
                 );
-                put(h, dict, c"sign_text", (h.arena_string)(arena, buf.as_ptr()));
+                put(
+                    h,
+                    dict,
+                    c"sign_text",
+                    crate::decoration_retired::arena_text(arena, buf.as_ptr()),
+                );
             }
             if !sign.sign_name.is_null() {
                 put(h, dict, c"sign_name", string_object(sign.sign_name));
@@ -2932,47 +2943,7 @@ pub unsafe extern "C" fn reovim_render_layout_decorationhost(
     out: *mut usize,
     capacity: usize,
 ) -> usize {
-    let values = [
-        core::mem::size_of::<DecorationHost>(),
-        core::mem::align_of::<DecorationHost>(),
-        core::mem::offset_of!(DecorationHost, items),
-        core::mem::offset_of!(DecorationHost, freelist),
-        core::mem::offset_of!(DecorationHost, pending_virtual),
-        core::mem::offset_of!(DecorationHost, pending_sign),
-        core::mem::offset_of!(DecorationHost, running),
-        core::mem::offset_of!(DecorationHost, state_window),
-        core::mem::offset_of!(DecorationHost, reserve_sign),
-        core::mem::offset_of!(DecorationHost, windows),
-        core::mem::offset_of!(DecorationHost, sign_add_id),
-        core::mem::offset_of!(DecorationHost, win_min_sign_width),
-        core::mem::offset_of!(DecorationHost, buf_sign_count),
-        core::mem::offset_of!(DecorationHost, buf_sign_max),
-        core::mem::offset_of!(DecorationHost, views),
-        core::mem::offset_of!(DecorationHost, sign_meta),
-        core::mem::offset_of!(DecorationHost, buf_marktree),
-        core::mem::offset_of!(DecorationHost, win_conceallevel),
-        core::mem::offset_of!(DecorationHost, buf_sign_auto),
-        core::mem::offset_of!(DecorationHost, reserve_slot),
-        core::mem::offset_of!(DecorationHost, reserve_index),
-        core::mem::offset_of!(DecorationHost, visible_namespace),
-        core::mem::offset_of!(DecorationHost, meta_total),
-        core::mem::offset_of!(DecorationHost, provider_host),
-        core::mem::offset_of!(DecorationHost, has_folding),
-        core::mem::offset_of!(DecorationHost, splice_lines),
-        core::mem::offset_of!(DecorationHost, put_dict),
-        core::mem::offset_of!(DecorationHost, arena_string),
-        core::mem::offset_of!(DecorationHost, text_array),
-        core::mem::offset_of!(DecorationHost, arena_array),
-        core::mem::offset_of!(DecorationHost, highlight_modes),
-        core::mem::offset_of!(DecorationHost, virtual_positions),
-        core::mem::offset_of!(DecorationHost, groups),
-        core::mem::offset_of!(DecorationHost, grids),
-        core::mem::offset_of!(DecorationHost, screen),
-        core::mem::offset_of!(DecorationHost, marktree),
-        core::mem::offset_of!(DecorationHost, lifecycle),
-        core::mem::offset_of!(DecorationHost, signs),
-        core::mem::offset_of!(DecorationHost, extmarks),
-    ];
+    let values = [];
     if capacity >= values.len() {
         unsafe {
             core::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());

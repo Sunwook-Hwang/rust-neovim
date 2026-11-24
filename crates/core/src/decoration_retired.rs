@@ -144,7 +144,7 @@ unsafe extern "C" fn put_dict(dict: *mut ApiDict, key: *const u8, value: ApiObje
     }
 }
 /// `CSTR_TO_ARENA_OBJ(arena, text)`.
-unsafe extern "C" fn arena_text(arena: *mut c_void, text: *const u8) -> ApiObject {
+pub(crate) unsafe extern "C" fn arena_text(arena: *mut c_void, text: *const u8) -> ApiObject {
     unsafe {
         ApiObject {
             kind: 4,
@@ -194,6 +194,8 @@ pub static reovim_decoration_lifecycle_host: LifecycleHost = LifecycleHost {
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_decoration_host: DecorationHost = DecorationHost {
+    arena_string: arena_text,
+
     items: (&raw mut globals_retired::decor_items).cast(),
     freelist: &raw mut decor_freelist,
     pending_virtual: &raw mut to_free_virt,
@@ -223,7 +225,6 @@ pub static reovim_decoration_host: DecorationHost = DecorationHost {
     has_folding,
     splice_lines,
     put_dict,
-    arena_string: arena_text,
     // The Rust exports take `*mut Arena` where the host spells `Arena *` as `void *`.
     text_array: unsafe {
         mem::transmute::<

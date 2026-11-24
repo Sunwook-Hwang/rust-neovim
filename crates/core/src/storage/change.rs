@@ -50,16 +50,13 @@ pub struct ChangeHost {
     pub splice_pending: *const i32,
     pub delcombine: *const i32,
     pub restart: *const i32,
-    pub status: unsafe extern "C" fn(*mut c_void),
     pub splice_cols: unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32, i32, i32),
     pub mark_adjust: unsafe extern "C-unwind" fn(i32, i32, i32, i32, i32),
     pub extmark_adjust: unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32, i32, i32),
     pub compose: unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool,
     pub force_column: unsafe extern "C" fn(i32) -> i32,
     pub visual_column: unsafe extern "C" fn() -> i32,
-    pub adjust_cursor: unsafe extern "C" fn(),
     pub virtual_flags: unsafe extern "C" fn(*mut c_void) -> u32,
-    pub cursor_line: unsafe extern "C" fn(*mut c_void),
     pub undo: *const super::undo::UndoHost,
     pub invalid_count: unsafe extern "C-unwind" fn(i32),
     pub state: *const i32,
@@ -69,10 +66,8 @@ pub struct ChangeHost {
     pub cpo: *const *const u8,
     pub virtual_column:
         unsafe extern "C" fn(*mut c_void, *mut Position, *mut i32, *mut i32, *mut i32),
-    pub character_cells: unsafe extern "C" fn(*mut c_void, *mut u8, i32) -> i32,
     pub push_null: unsafe extern "C" fn(),
     pub push_replaced: unsafe extern "C" fn(*mut u8, usize),
-    pub completion_active: unsafe extern "C" fn() -> bool,
     pub match_character: unsafe extern "C-unwind" fn(i32),
 }
 unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
@@ -167,7 +162,7 @@ pub unsafe extern "C-unwind" fn reovim_change_internal(b: *mut c_void, host: *co
         *field::<i32>(b, lifecycle::B_CHANGED) = 1;
         *field::<bool>(b, B_CHANGED_INVALID) = true;
         lifecycle::reovim_storage_set_flags(b, h.lifecycle);
-        (h.status)(b);
+        self::retired::redraw_buf_status_later(b);
         *h.redraw_tab = true;
         *h.title = true;
     }
@@ -191,7 +186,7 @@ pub unsafe extern "C-unwind" fn reovim_change_unchanged(
             if format {
                 reovim_change_save_format(b, h);
             }
-            (h.status)(b);
+            self::retired::redraw_buf_status_later(b);
             *h.redraw_tab = true;
             *h.title = true;
             buffer::reovim_buffer_increment_tick(b, h.buffer);
@@ -466,7 +461,7 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_character(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        (h.adjust_cursor)();
+        self::retired::mb_adjust_cursor();
         if *memline::reovim_ml_position(cursor(h), h.memline) == 0 {
             0
         } else {
@@ -523,7 +518,7 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_lines(
             }
         }
         (*cursor(h)).col = 0;
-        (h.cursor_line)(*(*h.window).current_win);
+        self::retired::check_cursor_lnum(*(*h.window).current_win);
         reovim_change_line_marks(first, n, true, h);
     }
 }
@@ -559,9 +554,13 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
                     &mut column,
                     ptr::null_mut(),
                 );
-                let target = column + (h.character_cells)(*w.current_win, text, column);
+                let target = column + self::retired::win_chartabsize(*w.current_win, text, column);
                 while *old.add(col + old_len) != 0 && column < target {
-                    column += (h.character_cells)(*w.current_win, old.add(col + old_len), column);
+                    column += self::retired::win_chartabsize(
+                        *w.current_win,
+                        old.add(col + old_len),
+                        column,
+                    );
                     if column > target && *old.add(col + old_len) == b'\t' {
                         break;
                     }
@@ -601,7 +600,7 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
         if *h.showmatch != 0
             && *h.state & MODE_INSERT != 0
             && *h.silent == 0
-            && !(h.completion_active)()
+            && !self::retired::ins_compl_active()
         {
             (h.match_character)(crate::utf8::reovim_utf_ptr2char(text));
         }

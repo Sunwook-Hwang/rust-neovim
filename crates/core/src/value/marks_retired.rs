@@ -46,16 +46,16 @@ static mut reovim_move_mark: Mark = Mark {
     additional: ptr::null_mut(),
 };
 
-unsafe extern "C" fn reovim_mark_tag_clear(t: *mut c_void) {
+pub(super) unsafe extern "C" fn reovim_mark_tag_clear(t: *mut c_void) {
     unsafe { crate::tag::retired::tagstack_clear_entry(t.cast()) }
 }
 
-unsafe extern "C" fn reovim_mark_paragraph(d: i32) -> bool {
+pub(super) unsafe extern "C" fn reovim_mark_paragraph(d: i32) -> bool {
     let mut inclusive = false;
     unsafe { crate::value::textobject_retired::findpar(&raw mut inclusive, d, 1, 0, false) }
 }
 
-unsafe extern "C" fn reovim_mark_sentence(d: i32) -> bool {
+pub(super) unsafe extern "C" fn reovim_mark_sentence(d: i32) -> bool {
     unsafe { crate::value::textobject_retired::findsent(d, 1) != 0 }
 }
 
@@ -105,7 +105,7 @@ unsafe extern "C" fn reovim_mark_row(kind: i32, indicator: i32, distance: i32, p
     }
 }
 
-unsafe extern "C" fn reovim_mark_ui_error(n: i32, arg: *const u8) {
+pub(super) unsafe extern "C" fn reovim_mark_ui_error(n: i32, arg: *const u8) {
     unsafe {
         match n {
             0 => {
@@ -133,7 +133,7 @@ unsafe extern "C" fn reovim_mark_ui_error(n: i32, arg: *const u8) {
     }
 }
 
-unsafe extern "C" fn reovim_mark_qf(
+pub(super) unsafe extern "C" fn reovim_mark_qf(
     b: *mut c_void,
     w: *mut c_void,
     l1: i32,
@@ -148,7 +148,7 @@ unsafe extern "C" fn reovim_mark_directory(buf: *mut u8, len: usize) -> bool {
     unsafe { crate::filesystem::operations::reovim_os_dirname(buf, len) != 0 }
 }
 
-unsafe extern "C" fn reovim_mark_shorten(s: *mut u8, d: *const u8) -> *mut u8 {
+pub(super) unsafe extern "C" fn reovim_mark_shorten(s: *mut u8, d: *const u8) -> *mut u8 {
     unsafe { crate::paths::retired::entry_path_shorten_fname(s, d.cast_mut()) }
 }
 
@@ -170,42 +170,23 @@ pub static reovim_mark_host: MarkHost = MarkHost {
     command_flags: (&raw const globals::cmdmod).cast(),
     jump_flags: (&raw const globals::jop_flags).cast(),
     win_cursor: 136,
-    win_pcmark: 4160,
-    win_prevmark: 4172,
     win_jump: 4184,
     win_jump_len: 8984,
     win_jump_idx: 8988,
-    win_tag: 9016,
-    win_tag_len: 10300,
-    win_tag_idx: 10296,
     win_change_idx: 8992,
     win_next: 112,
     win_skipcol: 388,
     win_topline: 364,
-    buf_named: 384,
-    buf_last_cursor: 1464,
-    buf_last_insert: 1504,
     buf_last_change: 1544,
-    buf_prompt: 11224,
-    buf_op_start: 7704,
     buf_op_end: 7728,
-    buf_visual_start: 1424,
-    buf_visual_end: 1436,
-    buf_visual_mode: 1448,
     buf_number: 0,
     buf_handle: 0,
     buf_lines: 8,
     buf_fullname: 160,
     buf_changes: 1584,
     buf_changes_len: 5584,
-    tab_firstwin: 40,
     first_win: (&raw mut globals::firstwin).cast(),
-    tag_fnum: 20,
-    tag_size: 64,
     time: crate::os_time::entry_os_time,
-    tag_clear: reovim_mark_tag_clear,
-    paragraph: reovim_mark_paragraph,
-    sentence: reovim_mark_sentence,
     name_cmp: crate::paths::retired::entry_path_fnamecmp,
     error: reovim_mark_error,
     first_tab: (&raw const globals::first_tabpage).cast(),
@@ -215,22 +196,10 @@ pub static reovim_mark_host: MarkHost = MarkHost {
     name_capacity: MAXPATHL,
     did_title: &raw mut reovim_mark_did_title,
     win_buffer: 8,
-    win_old_cursor: 168,
-    win_old_visual: 180,
     win_topfill: 372,
-    buf_qf: 10168,
-    buf_wininfo_len: 288,
-    buf_wininfo_data: 304,
-    info_mark: 8,
     tab_next: 8,
-    tag_pos: 8,
-    ex_arg: 0,
-    ex_force: 76,
     directory: reovim_mark_directory,
-    shorten: reovim_mark_shorten,
     row: reovim_mark_row,
-    ui_error: reovim_mark_ui_error,
-    qf_adjust: reovim_mark_qf,
 };
 
 macro_rules! c_entry {

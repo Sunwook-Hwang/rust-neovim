@@ -16,7 +16,7 @@ use crate::ffi::utf8proc::utf8proc_grapheme_break_stateful;
 
 unsafe extern "C" {
     fn get_ve_flags(window: *mut c_void) -> u32;
-    fn get_sidescrolloff_value(window: *mut c_void) -> i64;
+    pub(super) fn get_sidescrolloff_value(window: *mut c_void) -> i64;
 }
 use crate::fold::retired::{entry_hasAnyFolding as hasAnyFolding, entry_hasFolding as hasFolding};
 use crate::screen::retired::redraw_later;
@@ -83,7 +83,6 @@ pub static reovim_cursor_host: CursorHost = CursorHost {
             unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32) -> bool,
         >(hasFolding)
     },
-    sidescroll: get_sidescrolloff_value,
     redraw,
 };
 

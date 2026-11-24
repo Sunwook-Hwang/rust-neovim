@@ -419,7 +419,7 @@ unsafe extern "C" fn reovim_usercmd_native_registry_error(kind: i32, name: *cons
 }
 
 /// `set_context_in_map_cmd(xp,"map",(char *)arg,force,false,false,CMD_map)`
-unsafe extern "C" fn reovim_usercmd_native_context_mapping(
+pub(super) unsafe extern "C" fn reovim_usercmd_native_context_mapping(
     xp: *mut c_void,
     arg: *const u8,
     force: bool,
@@ -720,7 +720,6 @@ pub static reovim_user_context_host: ContextHost = ContextHost {
             unsafe extern "C" fn(*mut c_void, *const u8, *const u8, bool) -> *const u8,
         >(set_context_in_menu_cmd)
     },
-    mapping: reovim_usercmd_native_context_mapping,
     cluster_length: utfc_ptr2len,
 };
 

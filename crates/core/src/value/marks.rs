@@ -84,6 +84,31 @@ pub struct Pair {
     key: ApiString,
     value: Object,
 }
+const MARKHOST_WIN_PCMARK: usize = 4160;
+const MARKHOST_WIN_PREVMARK: usize = 4172;
+const MARKHOST_WIN_TAG: usize = 9016;
+const MARKHOST_WIN_TAG_LEN: usize = 10300;
+const MARKHOST_WIN_TAG_IDX: usize = 10296;
+const MARKHOST_BUF_NAMED: usize = 384;
+const MARKHOST_BUF_LAST_CURSOR: usize = 1464;
+const MARKHOST_BUF_LAST_INSERT: usize = 1504;
+const MARKHOST_BUF_PROMPT: usize = 11224;
+const MARKHOST_BUF_OP_START: usize = 7704;
+const MARKHOST_BUF_VISUAL_START: usize = 1424;
+const MARKHOST_BUF_VISUAL_END: usize = 1436;
+const MARKHOST_BUF_VISUAL_MODE: usize = 1448;
+const MARKHOST_TAB_FIRSTWIN: usize = 40;
+const MARKHOST_TAG_FNUM: usize = 20;
+const MARKHOST_TAG_SIZE: usize = 64;
+const MARKHOST_WIN_OLD_CURSOR: usize = 168;
+const MARKHOST_WIN_OLD_VISUAL: usize = 180;
+const MARKHOST_BUF_QF: usize = 10168;
+const MARKHOST_BUF_WININFO_LEN: usize = 288;
+const MARKHOST_BUF_WININFO_DATA: usize = 304;
+const MARKHOST_INFO_MARK: usize = 8;
+const MARKHOST_TAG_POS: usize = 8;
+const MARKHOST_EX_ARG: usize = 0;
+const MARKHOST_EX_FORCE: usize = 76;
 #[repr(C)]
 pub struct MarkHost {
     pub values: *const ValueHost,
@@ -100,42 +125,23 @@ pub struct MarkHost {
     pub command_flags: *const i32,
     pub jump_flags: *const u32,
     pub win_cursor: usize,
-    pub win_pcmark: usize,
-    pub win_prevmark: usize,
     pub win_jump: usize,
     pub win_jump_len: usize,
     pub win_jump_idx: usize,
-    pub win_tag: usize,
-    pub win_tag_len: usize,
-    pub win_tag_idx: usize,
     pub win_change_idx: usize,
     pub win_next: usize,
     pub win_skipcol: usize,
     pub win_topline: usize,
-    pub buf_named: usize,
-    pub buf_last_cursor: usize,
-    pub buf_last_insert: usize,
     pub buf_last_change: usize,
-    pub buf_prompt: usize,
-    pub buf_op_start: usize,
     pub buf_op_end: usize,
-    pub buf_visual_start: usize,
-    pub buf_visual_end: usize,
-    pub buf_visual_mode: usize,
     pub buf_number: usize,
     pub buf_handle: usize,
     pub buf_lines: usize,
     pub buf_fullname: usize,
     pub buf_changes: usize,
     pub buf_changes_len: usize,
-    pub tab_firstwin: usize,
     pub first_win: *mut *mut c_void,
-    pub tag_fnum: usize,
-    pub tag_size: usize,
     pub time: unsafe extern "C" fn() -> u64,
-    pub tag_clear: unsafe extern "C" fn(*mut c_void),
-    pub paragraph: unsafe extern "C" fn(i32) -> bool,
-    pub sentence: unsafe extern "C" fn(i32) -> bool,
 
     pub name_cmp: unsafe extern "C" fn(*const u8, *const u8) -> i32,
     pub error: unsafe extern "C" fn(i32) -> *const u8,
@@ -146,22 +152,10 @@ pub struct MarkHost {
     pub name_capacity: usize,
     pub did_title: *mut bool,
     pub win_buffer: usize,
-    pub win_old_cursor: usize,
-    pub win_old_visual: usize,
     pub win_topfill: usize,
-    pub buf_qf: usize,
-    pub buf_wininfo_len: usize,
-    pub buf_wininfo_data: usize,
-    pub info_mark: usize,
     pub tab_next: usize,
-    pub tag_pos: usize,
-    pub ex_arg: usize,
-    pub ex_force: usize,
     pub directory: unsafe extern "C" fn(*mut u8, usize) -> bool,
-    pub shorten: unsafe extern "C" fn(*mut u8, *const u8) -> *mut u8,
     pub row: unsafe extern "C" fn(i32, i32, i32, *mut Position),
-    pub ui_error: unsafe extern "C" fn(i32, *const u8),
-    pub qf_adjust: unsafe extern "C" fn(*mut c_void, *mut c_void, i32, i32, i32, i32) -> bool,
 }
 const MAXCOL: i32 = 0x7fffffff;
 #[path = "marks_retired.rs"]
@@ -331,9 +325,9 @@ unsafe fn setmark_pos(h: &MarkHost, c: i32, p: *mut Position, num: i32, view: *m
         if c == i32::from(b'\'') || c == i32::from(b'`') {
             if p == field::<Position>(w, h.win_cursor) {
                 setpcmark(h);
-                *field::<Position>(w, h.win_prevmark) = load(w, h.win_pcmark);
+                *field::<Position>(w, MARKHOST_WIN_PREVMARK) = load(w, MARKHOST_WIN_PCMARK);
             } else {
-                *field::<Position>(w, h.win_pcmark) = *p;
+                *field::<Position>(w, MARKHOST_WIN_PCMARK) = *p;
             }
             return 1;
         }
@@ -343,33 +337,33 @@ unsafe fn setmark_pos(h: &MarkHost, c: i32, p: *mut Position, num: i32, view: *m
         }
         match c {
             34 => {
-                let m = field::<Mark>(b, h.buf_last_cursor);
+                let m = field::<Mark>(b, MARKHOST_BUF_LAST_CURSOR);
                 free_mark(h, *m);
                 set_mark(h, m, *p, load(b, h.buf_number), view);
             }
-            91 => *field::<Position>(b, h.buf_op_start) = *p,
+            91 => *field::<Position>(b, MARKHOST_BUF_OP_START) = *p,
             93 => *field::<Position>(b, h.buf_op_end) = *p,
             60 | 62 => {
                 *field::<Position>(
                     b,
                     if c == 60 {
-                        h.buf_visual_start
+                        MARKHOST_BUF_VISUAL_START
                     } else {
-                        h.buf_visual_end
+                        MARKHOST_BUF_VISUAL_END
                     },
                 ) = *p;
-                if load::<i32>(b, h.buf_visual_mode) == 0 {
-                    *field::<i32>(b, h.buf_visual_mode) = i32::from(b'v');
+                if load::<i32>(b, MARKHOST_BUF_VISUAL_MODE) == 0 {
+                    *field::<i32>(b, MARKHOST_BUF_VISUAL_MODE) = i32::from(b'v');
                 }
             }
             58 if is_prompt_buf(b) => {
-                let m = field::<Mark>(b, h.buf_prompt);
+                let m = field::<Mark>(b, MARKHOST_BUF_PROMPT);
                 free_mark(h, *m);
                 set_mark(h, m, *p, load(b, h.buf_number), view);
                 return 1;
             }
             97..=122 => {
-                let m = field::<Mark>(b, h.buf_named).add((c - 97) as usize);
+                let m = field::<Mark>(b, MARKHOST_BUF_NAMED).add((c - 97) as usize);
                 free_mark(h, *m);
                 set_mark(h, m, *p, num, view);
             }
@@ -412,21 +406,21 @@ export!(reovim_mark_jumplist_forget_file,mark_jumplist_forget_file,(w:*mut c_voi
 unsafe fn mark_forget_file(h: &MarkHost, w: *mut c_void, num: i32) {
     unsafe {
         mark_jumplist_forget_file(h, w, num);
-        let items = field::<u8>(w, h.win_tag);
-        let len = field::<i32>(w, h.win_tag_len);
-        let idx = field::<i32>(w, h.win_tag_idx);
+        let items = field::<u8>(w, MARKHOST_WIN_TAG);
+        let len = field::<i32>(w, MARKHOST_WIN_TAG_LEN);
+        let idx = field::<i32>(w, MARKHOST_WIN_TAG_IDX);
         for i in (0..*len).rev() {
-            let item = items.add(i as usize * h.tag_size).cast::<c_void>();
-            if load::<i32>(item, h.tag_fnum) == num {
-                (h.tag_clear)(item);
+            let item = items.add(i as usize * MARKHOST_TAG_SIZE).cast::<c_void>();
+            if load::<i32>(item, MARKHOST_TAG_FNUM) == num {
+                self::retired::reovim_mark_tag_clear(item);
                 if *idx > i {
                     *idx -= 1;
                 }
                 *len -= 1;
                 ptr::copy(
-                    items.add((i as usize + 1) * h.tag_size),
-                    items.add(i as usize * h.tag_size),
-                    (*len - i) as usize * h.tag_size,
+                    items.add((i as usize + 1) * MARKHOST_TAG_SIZE),
+                    items.add(i as usize * MARKHOST_TAG_SIZE),
+                    (*len - i) as usize * MARKHOST_TAG_SIZE,
                 );
             }
         }
@@ -439,9 +433,9 @@ unsafe fn setpcmark(h: &MarkHost) {
             return;
         }
         let w = *h.current_win;
-        *field::<Position>(w, h.win_prevmark) = load(w, h.win_pcmark);
-        *field::<Position>(w, h.win_pcmark) = load(w, h.win_cursor);
-        let p = field::<Position>(w, h.win_pcmark);
+        *field::<Position>(w, MARKHOST_WIN_PREVMARK) = load(w, MARKHOST_WIN_PCMARK);
+        *field::<Position>(w, MARKHOST_WIN_PCMARK) = load(w, h.win_cursor);
+        let p = field::<Position>(w, MARKHOST_WIN_PCMARK);
         if (*p).line == 0 {
             (*p).line = 1;
         }
@@ -477,8 +471,8 @@ export!(reovim_setpcmark,setpcmark,() -> ());
 unsafe fn checkpcmark(h: &MarkHost) {
     unsafe {
         let w = *h.current_win;
-        let prev = field::<Position>(w, h.win_prevmark);
-        let p = field::<Position>(w, h.win_pcmark);
+        let prev = field::<Position>(w, MARKHOST_WIN_PREVMARK);
+        let p = field::<Position>(w, MARKHOST_WIN_PCMARK);
         if (*prev).line != 0 && (same(*p, load(w, h.win_cursor)) || (*p).line == 0) {
             *p = *prev;
         }
@@ -630,15 +624,15 @@ unsafe fn mark_get_visual(h: &MarkHost, b: *mut c_void, name: i32) -> *mut Mark 
         if name != 60 && name != 62 {
             return ptr::null_mut();
         }
-        let start = load::<Position>(b, h.buf_visual_start);
-        let end = load::<Position>(b, h.buf_visual_end);
+        let start = load::<Position>(b, MARKHOST_BUF_VISUAL_START);
+        let end = load::<Position>(b, MARKHOST_BUF_VISUAL_END);
         let p = if ((name == 60) == less(start, end) || end.line == 0) && start.line != 0 {
             start
         } else {
             end
         };
         let m = pos_to_mark(h, b, ptr::null_mut(), p);
-        if load::<i32>(b, h.buf_visual_mode) == i32::from(b'V') {
+        if load::<i32>(b, MARKHOST_BUF_VISUAL_MODE) == i32::from(b'V') {
             (*m).position.col = if name == 60 { 0 } else { MAXCOL };
             (*m).position.extra = 0;
         }
@@ -653,8 +647,8 @@ unsafe fn mark_get_motion(h: &MarkHost, b: *mut c_void, w: *mut c_void, name: i3
         let busy = *h.listcmd_busy;
         *h.listcmd_busy = true;
         let found = match name {
-            123 | 125 => (h.paragraph)(if name == 125 { 1 } else { -1 }),
-            40 | 41 => (h.sentence)(if name == 41 { 1 } else { -1 }),
+            123 | 125 => self::retired::reovim_mark_paragraph(if name == 125 { 1 } else { -1 }),
+            40 | 41 => self::retired::reovim_mark_sentence(if name == 41 { 1 } else { -1 }),
             _ => false,
         };
         let m = if found {
@@ -671,7 +665,7 @@ export!(reovim_mark_get_motion,mark_get_motion,(b:*mut c_void,w:*mut c_void,name
 unsafe fn mark_get_local(h: &MarkHost, b: *mut c_void, w: *mut c_void, name: i32) -> *mut Mark {
     unsafe {
         let m = match name {
-            97..=122 => field::<Mark>(b, h.buf_named).add((name - 97) as usize),
+            97..=122 => field::<Mark>(b, MARKHOST_BUF_NAMED).add((name - 97) as usize),
             91 | 93 => pos_to_mark(
                 h,
                 b,
@@ -679,18 +673,23 @@ unsafe fn mark_get_local(h: &MarkHost, b: *mut c_void, w: *mut c_void, name: i32
                 load(
                     b,
                     if name == 91 {
-                        h.buf_op_start
+                        MARKHOST_BUF_OP_START
                     } else {
                         h.buf_op_end
                     },
                 ),
             ),
             60 | 62 => mark_get_visual(h, b, name),
-            39 | 96 => pos_to_mark(h, *h.current_buf, ptr::null_mut(), load(w, h.win_pcmark)),
-            34 => field(b, h.buf_last_cursor),
-            94 => field(b, h.buf_last_insert),
+            39 | 96 => pos_to_mark(
+                h,
+                *h.current_buf,
+                ptr::null_mut(),
+                load(w, MARKHOST_WIN_PCMARK),
+            ),
+            34 => field(b, MARKHOST_BUF_LAST_CURSOR),
+            94 => field(b, MARKHOST_BUF_LAST_INSERT),
             46 => field(b, h.buf_last_change),
-            58 if is_prompt_buf(b) => field(b, h.buf_prompt),
+            58 if is_prompt_buf(b) => field(b, MARKHOST_BUF_PROMPT),
             _ => mark_get_motion(h, b, w, name),
         };
         if !m.is_null() {
@@ -873,7 +872,7 @@ unsafe fn getnextmark(h: &MarkHost, start: *mut Position, dir: i32, begin: i32) 
             };
         }
         let mut result: *mut Mark = ptr::null_mut();
-        let marks = field::<Mark>(*h.current_buf, h.buf_named);
+        let marks = field::<Mark>(*h.current_buf, MARKHOST_BUF_NAMED);
         for i in 0..26 {
             let m = marks.add(i);
             if (*m).position.line > 0 {
@@ -926,13 +925,13 @@ export!(reovim_fmarks_check_names,fmarks_check_names,(b:*mut c_void) -> ());
 unsafe fn clrallmarks(h: &MarkHost, b: *mut c_void, time: u64) {
     unsafe {
         for i in 0..26 {
-            clear_mark(h, field::<Mark>(b, h.buf_named).add(i), time);
+            clear_mark(h, field::<Mark>(b, MARKHOST_BUF_NAMED).add(i), time);
         }
-        clear_mark(h, field(b, h.buf_last_cursor), time);
-        (*field::<Mark>(b, h.buf_last_cursor)).position.line = 1;
-        clear_mark(h, field(b, h.buf_last_insert), time);
+        clear_mark(h, field(b, MARKHOST_BUF_LAST_CURSOR), time);
+        (*field::<Mark>(b, MARKHOST_BUF_LAST_CURSOR)).position.line = 1;
+        clear_mark(h, field(b, MARKHOST_BUF_LAST_INSERT), time);
         clear_mark(h, field(b, h.buf_last_change), time);
-        (*field::<Position>(b, h.buf_op_start)).line = 0;
+        (*field::<Position>(b, MARKHOST_BUF_OP_START)).line = 0;
         (*field::<Position>(b, h.buf_op_end)).line = 0;
         for i in 0..load::<i32>(b, h.buf_changes_len) {
             clear_mark(h, field::<Mark>(b, h.buf_changes).add(i as usize), time);
@@ -1029,11 +1028,11 @@ unsafe fn next_buffer_mark(h: &MarkHost, b: *mut c_void, name: *mut i8) -> *cons
         let offset = match *name as u8 {
             0 => {
                 *name = b'"' as i8;
-                h.buf_last_cursor
+                MARKHOST_BUF_LAST_CURSOR
             }
             b'"' => {
                 *name = b'^' as i8;
-                h.buf_last_insert
+                MARKHOST_BUF_LAST_INSERT
             }
             b'^' => {
                 *name = b'.' as i8;
@@ -1041,12 +1040,12 @@ unsafe fn next_buffer_mark(h: &MarkHost, b: *mut c_void, name: *mut i8) -> *cons
             }
             b'.' => {
                 *name = b'a' as i8;
-                return field::<Mark>(b, h.buf_named);
+                return field::<Mark>(b, MARKHOST_BUF_NAMED);
             }
             b'z' => return ptr::null(),
             _ => {
                 *name += 1;
-                return field::<Mark>(b, h.buf_named).add((*name as u8 - b'a') as usize);
+                return field::<Mark>(b, MARKHOST_BUF_NAMED).add((*name as u8 - b'a') as usize);
             }
         };
         field(b, offset)
@@ -1064,9 +1063,17 @@ unsafe fn mark_buffer_iter(
         *name = 0;
         let mut current = if iter.is_null() {
             0
-        } else if iter == field::<Mark>(b, h.buf_last_cursor).cast_const().cast() {
+        } else if iter
+            == field::<Mark>(b, MARKHOST_BUF_LAST_CURSOR)
+                .cast_const()
+                .cast()
+        {
             b'"' as i8
-        } else if iter == field::<Mark>(b, h.buf_last_insert).cast_const().cast() {
+        } else if iter
+            == field::<Mark>(b, MARKHOST_BUF_LAST_INSERT)
+                .cast_const()
+                .cast()
+        {
             b'^' as i8
         } else if iter == field::<Mark>(b, h.buf_last_change).cast_const().cast() {
             b'.' as i8
@@ -1074,7 +1081,7 @@ unsafe fn mark_buffer_iter(
             (i32::from(b'a')
                 + iter
                     .cast::<Mark>()
-                    .offset_from(field::<Mark>(b, h.buf_named)) as i32) as i8
+                    .offset_from(field::<Mark>(b, MARKHOST_BUF_NAMED)) as i32) as i8
         };
         let mut m = next_buffer_mark(h, b, &mut current);
         while !m.is_null() && (*m).position.line == 0 {
@@ -1111,10 +1118,10 @@ export!(reovim_mark_set_global,mark_set_global,(name:i8,m:ExtendedMark,update:bo
 unsafe fn mark_set_local(h: &MarkHost, name: i8, b: *mut c_void, m: Mark, update: bool) -> bool {
     unsafe {
         let target = match name as u8 {
-            b'a'..=b'z' => field::<Mark>(b, h.buf_named).add((name as u8 - b'a') as usize),
-            b'"' => field(b, h.buf_last_cursor),
-            b'^' => field(b, h.buf_last_insert),
-            b':' => field(b, h.buf_prompt),
+            b'a'..=b'z' => field::<Mark>(b, MARKHOST_BUF_NAMED).add((name as u8 - b'a') as usize),
+            b'"' => field(b, MARKHOST_BUF_LAST_CURSOR),
+            b'^' => field(b, MARKHOST_BUF_LAST_INSERT),
+            b':' => field(b, MARKHOST_BUF_PROMPT),
             b'.' => field(b, h.buf_last_change),
             _ => return false,
         };
@@ -1229,7 +1236,7 @@ unsafe fn get_buf_local_marks(h: &MarkHost, b: *mut c_void, l: *mut List) {
                 h,
                 l,
                 name.as_ptr(),
-                &raw const (*field::<Mark>(b, h.buf_named).add(i)).position,
+                &raw const (*field::<Mark>(b, MARKHOST_BUF_NAMED).add(i)).position,
                 num,
                 ptr::null(),
             );
@@ -1238,18 +1245,18 @@ unsafe fn get_buf_local_marks(h: &MarkHost, b: *mut c_void, l: *mut List) {
             h,
             l,
             c"''".as_ptr().cast(),
-            field(*h.current_win, h.win_pcmark),
+            field(*h.current_win, MARKHOST_WIN_PCMARK),
             load(*h.current_buf, h.buf_number),
             ptr::null(),
         );
         for (key, offset) in [
-            (b'"', h.buf_last_cursor),
-            (b'[', h.buf_op_start),
+            (b'"', MARKHOST_BUF_LAST_CURSOR),
+            (b'[', MARKHOST_BUF_OP_START),
             (b']', h.buf_op_end),
-            (b'^', h.buf_last_insert),
+            (b'^', MARKHOST_BUF_LAST_INSERT),
             (b'.', h.buf_last_change),
-            (b'<', h.buf_visual_start),
-            (b'>', h.buf_visual_end),
+            (b'<', MARKHOST_BUF_VISUAL_START),
+            (b'>', MARKHOST_BUF_VISUAL_END),
         ] {
             name[1] = key;
             add_mark(h, l, name.as_ptr(), field(b, offset), num, ptr::null());
@@ -1322,7 +1329,7 @@ unsafe fn fname2fnum(h: &MarkHost, m: *mut ExtendedMark) {
         }
         let io = (*h.mbyte).io;
         (h.directory)(io, (*h.mbyte).io_size);
-        let short = (h.shorten)(h.name_buffer, io);
+        let short = self::retired::reovim_mark_shorten(h.name_buffer, io);
         let _ = crate::value::window::reovim_buflist_new(
             h.name_buffer,
             short,
@@ -1391,7 +1398,7 @@ unsafe fn show_one_mark(
             if *h.did_title {
                 *h.did_title = false;
             } else {
-                (h.ui_error)(if arg.is_null() { 0 } else { 1 }, arg);
+                self::retired::reovim_mark_ui_error(if arg.is_null() { 0 } else { 1 }, arg);
             }
             return;
         }
@@ -1435,7 +1442,7 @@ unsafe fn show_one_mark(
 export!(reovim_show_one_mark,show_one_mark,(c:i32,arg:*mut u8,p:*mut Position,name_arg:*mut u8,current:i32) -> ());
 unsafe fn ex_marks(h: &MarkHost, eap: *mut c_void) {
     unsafe {
-        let mut arg = load::<*mut u8>(eap, h.ex_arg);
+        let mut arg = load::<*mut u8>(eap, MARKHOST_EX_ARG);
         if !arg.is_null() && *arg == 0 {
             arg = ptr::null_mut();
         }
@@ -1447,7 +1454,7 @@ unsafe fn ex_marks(h: &MarkHost, eap: *mut c_void) {
             h,
             39,
             arg,
-            field(*h.current_win, h.win_pcmark),
+            field(*h.current_win, MARKHOST_WIN_PCMARK),
             ptr::null_mut(),
             1,
         );
@@ -1456,7 +1463,7 @@ unsafe fn ex_marks(h: &MarkHost, eap: *mut c_void) {
                 h,
                 i as i32 + 97,
                 arg,
-                &raw mut (*field::<Mark>(*h.current_buf, h.buf_named).add(i)).position,
+                &raw mut (*field::<Mark>(*h.current_buf, MARKHOST_BUF_NAMED).add(i)).position,
                 ptr::null_mut(),
                 1,
             );
@@ -1487,10 +1494,10 @@ unsafe fn ex_marks(h: &MarkHost, eap: *mut c_void) {
             }
         }
         for (key, off) in [
-            (34, h.buf_last_cursor),
-            (91, h.buf_op_start),
+            (34, MARKHOST_BUF_LAST_CURSOR),
+            (91, MARKHOST_BUF_OP_START),
             (93, h.buf_op_end),
-            (94, h.buf_last_insert),
+            (94, MARKHOST_BUF_LAST_INSERT),
             (46, h.buf_last_change),
         ] {
             show_one_mark(h, key, arg, field(*h.current_buf, off), ptr::null_mut(), 1);
@@ -1500,13 +1507,13 @@ unsafe fn ex_marks(h: &MarkHost, eap: *mut c_void) {
                 h,
                 58,
                 arg,
-                field(*h.current_buf, h.buf_prompt),
+                field(*h.current_buf, MARKHOST_BUF_PROMPT),
                 ptr::null_mut(),
                 1,
             );
         }
-        let start = field::<Position>(*h.current_buf, h.buf_visual_start);
-        let end = field::<Position>(*h.current_buf, h.buf_visual_end);
+        let start = field::<Position>(*h.current_buf, MARKHOST_BUF_VISUAL_START);
+        let end = field::<Position>(*h.current_buf, MARKHOST_BUF_VISUAL_END);
         let pos = if (less(*start, *end) || (*end).line == 0) && (*start).line != 0 {
             start
         } else {
@@ -1527,8 +1534,8 @@ unsafe fn ex_marks(h: &MarkHost, eap: *mut c_void) {
 export!(reovim_ex_marks,ex_marks,(eap:*mut c_void) -> ());
 unsafe fn ex_delmarks(h: &MarkHost, eap: *mut c_void) {
     unsafe {
-        let arg = load::<*mut u8>(eap, h.ex_arg);
-        let force = load::<i32>(eap, h.ex_force) != 0;
+        let arg = load::<*mut u8>(eap, MARKHOST_EX_ARG);
+        let force = load::<i32>(eap, MARKHOST_EX_FORCE) != 0;
         let mut pos = Position {
             line: 0,
             col: 0,
@@ -1536,7 +1543,7 @@ unsafe fn ex_delmarks(h: &MarkHost, eap: *mut c_void) {
         };
         if *arg == 0 && force {
             for i in 0..26 {
-                if (*field::<Mark>(*h.current_buf, h.buf_named).add(i))
+                if (*field::<Mark>(*h.current_buf, MARKHOST_BUF_NAMED).add(i))
                     .position
                     .line
                     != 0
@@ -1545,10 +1552,10 @@ unsafe fn ex_delmarks(h: &MarkHost, eap: *mut c_void) {
                 }
             }
             for (key, off) in [
-                (b'"', h.buf_last_cursor),
-                (b'^', h.buf_last_insert),
+                (b'"', MARKHOST_BUF_LAST_CURSOR),
+                (b'^', MARKHOST_BUF_LAST_INSERT),
                 (b'.', h.buf_last_change),
-                (b'[', h.buf_op_start),
+                (b'[', MARKHOST_BUF_OP_START),
                 (b']', h.buf_op_end),
             ] {
                 if (*field::<Position>(*h.current_buf, off)).line != 0 {
@@ -1559,11 +1566,11 @@ unsafe fn ex_delmarks(h: &MarkHost, eap: *mut c_void) {
             return;
         }
         if force {
-            (h.ui_error)(2, ptr::null());
+            self::retired::reovim_mark_ui_error(2, ptr::null());
             return;
         }
         if *arg == 0 {
-            (h.ui_error)(3, ptr::null());
+            self::retired::reovim_mark_ui_error(3, ptr::null());
             return;
         }
         let time = crate::os_time::reovim_os_time();
@@ -1585,7 +1592,7 @@ unsafe fn ex_delmarks(h: &MarkHost, eap: *mut c_void) {
                         to.is_ascii_uppercase()
                     }) || to < from
                     {
-                        (h.ui_error)(4, p);
+                        self::retired::reovim_mark_ui_error(4, p);
                         return;
                     }
                     p = p.add(2);
@@ -1594,8 +1601,8 @@ unsafe fn ex_delmarks(h: &MarkHost, eap: *mut c_void) {
                 }
                 for key in from..=to {
                     if lower {
-                        let m =
-                            field::<Mark>(*h.current_buf, h.buf_named).add((key - b'a') as usize);
+                        let m = field::<Mark>(*h.current_buf, MARKHOST_BUF_NAMED)
+                            .add((key - b'a') as usize);
                         if (*m).position.line != 0 {
                             do_markset_autocmd(h, key as i8, &mut pos, *h.current_buf);
                         }
@@ -1625,19 +1632,19 @@ unsafe fn ex_delmarks(h: &MarkHost, eap: *mut c_void) {
                 }
             } else {
                 let (off, full) = match c {
-                    b'"' => (h.buf_last_cursor, true),
-                    b'^' => (h.buf_last_insert, true),
+                    b'"' => (MARKHOST_BUF_LAST_CURSOR, true),
+                    b'^' => (MARKHOST_BUF_LAST_INSERT, true),
                     b'.' => (h.buf_last_change, true),
-                    b'[' => (h.buf_op_start, false),
+                    b'[' => (MARKHOST_BUF_OP_START, false),
                     b']' => (h.buf_op_end, false),
-                    b'<' => (h.buf_visual_start, false),
-                    b'>' => (h.buf_visual_end, false),
+                    b'<' => (MARKHOST_BUF_VISUAL_START, false),
+                    b'>' => (MARKHOST_BUF_VISUAL_END, false),
                     b':' | b' ' => {
                         p = p.add(1);
                         continue;
                     }
                     _ => {
-                        (h.ui_error)(4, p);
+                        self::retired::reovim_mark_ui_error(4, p);
                         return;
                     }
                 };
@@ -1814,7 +1821,7 @@ unsafe fn all_windows(h: &MarkHost, mut visit: impl FnMut(*mut c_void)) {
             let mut win = if tab == *h.current_tab {
                 *h.first_win
             } else {
-                load::<*mut c_void>(tab, h.tab_firstwin)
+                load::<*mut c_void>(tab, MARKHOST_TAB_FIRSTWIN)
             };
             while !win.is_null() {
                 visit(win);
@@ -1851,7 +1858,9 @@ unsafe fn mark_adjust_buf(
         let term = mode == 2;
         if *h.command_flags & 0x800 == 0 {
             for i in 0..26 {
-                shift.line::<false>(&raw mut (*field::<Mark>(b, h.buf_named).add(i)).position.line);
+                shift.line::<false>(
+                    &raw mut (*field::<Mark>(b, MARKHOST_BUF_NAMED).add(i)).position.line,
+                );
                 let m = h.global_marks.add(i);
                 if (*m).mark.number == num {
                     shift.line::<true>(&raw mut (*m).mark.position.line);
@@ -1863,9 +1872,11 @@ unsafe fn mark_adjust_buf(
                     shift.line::<true>(&raw mut (*m).mark.position.line);
                 }
             }
-            shift.line::<false>(&raw mut (*field::<Mark>(b, h.buf_last_insert)).position.line);
+            shift.line::<false>(
+                &raw mut (*field::<Mark>(b, MARKHOST_BUF_LAST_INSERT)).position.line,
+            );
             shift.line::<false>(&raw mut (*field::<Mark>(b, h.buf_last_change)).position.line);
-            let p = &raw mut (*field::<Mark>(b, h.buf_last_cursor)).position;
+            let p = &raw mut (*field::<Mark>(b, MARKHOST_BUF_LAST_CURSOR)).position;
             if !same(
                 *p,
                 Position {
@@ -1878,7 +1889,7 @@ unsafe fn mark_adjust_buf(
                 shift.line::<false>(&raw mut (*p).line);
             }
             if is_prompt_buf(b) {
-                shift.line::<true>(&raw mut (*field::<Mark>(b, h.buf_prompt)).position.line);
+                shift.line::<true>(&raw mut (*field::<Mark>(b, MARKHOST_BUF_PROMPT)).position.line);
             }
             for i in 0..load::<i32>(b, h.buf_changes_len) {
                 shift.line::<true>(
@@ -1887,18 +1898,18 @@ unsafe fn mark_adjust_buf(
                         .line,
                 );
             }
-            for off in [h.buf_visual_start, h.buf_visual_end] {
+            for off in [MARKHOST_BUF_VISUAL_START, MARKHOST_BUF_VISUAL_END] {
                 shift.line::<true>(&raw mut (*field::<Position>(b, off)).line);
             }
-            if !(h.qf_adjust)(b, ptr::null_mut(), first, last, amount, after) {
-                *field::<i32>(b, h.buf_qf) &= !1;
+            if !self::retired::reovim_mark_qf(b, ptr::null_mut(), first, last, amount, after) {
+                *field::<i32>(b, MARKHOST_BUF_QF) &= !1;
             }
             let mut found = false;
             all_windows(h, |w| {
-                found |= (h.qf_adjust)(b, w, first, last, amount, after);
+                found |= self::retired::reovim_mark_qf(b, w, first, last, amount, after);
             });
             if !found {
-                *field::<i32>(b, h.buf_qf) &= !2;
+                *field::<i32>(b, MARKHOST_BUF_QF) &= !2;
             }
         }
         if op != 0 {
@@ -1913,7 +1924,7 @@ unsafe fn mark_adjust_buf(
             );
         }
         if load::<*mut c_void>(*h.current_win, h.win_buffer) == b {
-            for off in [h.win_pcmark, h.win_prevmark] {
+            for off in [MARKHOST_WIN_PCMARK, MARKHOST_WIN_PREVMARK] {
                 shift.line::<false>(&raw mut (*field::<Position>(*h.current_win, off)).line);
             }
             if (*h.saved_cursor).line != 0 {
@@ -1931,17 +1942,19 @@ unsafe fn mark_adjust_buf(
             }
             if load::<*mut c_void>(w, h.win_buffer) == b {
                 if *h.command_flags & 0x800 == 0 {
-                    let tags = field::<u8>(w, h.win_tag);
-                    for i in 0..load::<i32>(w, h.win_tag_len) {
-                        let t = tags.add(i as usize * h.tag_size).cast();
-                        if load::<i32>(t, h.tag_fnum) == num {
-                            shift.line::<true>(&raw mut (*field::<Position>(t, h.tag_pos)).line);
+                    let tags = field::<u8>(w, MARKHOST_WIN_TAG);
+                    for i in 0..load::<i32>(w, MARKHOST_WIN_TAG_LEN) {
+                        let t = tags.add(i as usize * MARKHOST_TAG_SIZE).cast();
+                        if load::<i32>(t, MARKHOST_TAG_FNUM) == num {
+                            shift.line::<true>(
+                                &raw mut (*field::<Position>(t, MARKHOST_TAG_POS)).line,
+                            );
                         }
                     }
                 }
-                if load::<i32>(w, h.win_old_cursor) != 0 {
-                    shift.line::<true>(field(w, h.win_old_cursor));
-                    shift.line::<true>(field(w, h.win_old_visual));
+                if load::<i32>(w, MARKHOST_WIN_OLD_CURSOR) != 0 {
+                    shift.line::<true>(field(w, MARKHOST_WIN_OLD_CURSOR));
+                    shift.line::<true>(field(w, MARKHOST_WIN_OLD_VISUAL));
                 }
                 let cursor = field::<Position>(w, h.win_cursor);
                 if api
@@ -1988,9 +2001,9 @@ unsafe fn mark_adjust_buf(
             }
         });
         crate::diff::reovim_diff_mark_adjust(b, first, last, amount, after);
-        let items = load::<*mut *mut c_void>(b, h.buf_wininfo_data);
-        for i in 0..load::<usize>(b, h.buf_wininfo_len) {
-            let p = field::<Position>(*items.add(i), h.info_mark);
+        let items = load::<*mut *mut c_void>(b, MARKHOST_BUF_WININFO_DATA);
+        for i in 0..load::<usize>(b, MARKHOST_BUF_WININFO_LEN) {
+            let p = field::<Position>(*items.add(i), MARKHOST_INFO_MARK);
             if !term || (*p).line < load::<i32>(b, h.buf_lines) {
                 shift.cursor(p);
             }
@@ -2044,7 +2057,7 @@ unsafe fn mark_col_adjust(
             spaces,
         };
         for i in 0..26 {
-            shift.adjust(&raw mut (*field::<Mark>(b, h.buf_named).add(i)).position);
+            shift.adjust(&raw mut (*field::<Mark>(b, MARKHOST_BUF_NAMED).add(i)).position);
             let m = h.global_marks.add(i);
             if (*m).mark.number == num {
                 shift.adjust(&raw mut (*m).mark.position);
@@ -2056,19 +2069,19 @@ unsafe fn mark_col_adjust(
                 shift.adjust(&raw mut (*m).mark.position);
             }
         }
-        for off in [h.buf_last_insert, h.buf_last_change] {
+        for off in [MARKHOST_BUF_LAST_INSERT, h.buf_last_change] {
             shift.adjust(&raw mut (*field::<Mark>(b, off)).position);
         }
         if is_prompt_buf(b) {
-            shift.adjust(&raw mut (*field::<Mark>(b, h.buf_prompt)).position);
+            shift.adjust(&raw mut (*field::<Mark>(b, MARKHOST_BUF_PROMPT)).position);
         }
         for i in 0..load::<i32>(b, h.buf_changes_len) {
             shift.adjust(&raw mut (*field::<Mark>(b, h.buf_changes).add(i as usize)).position);
         }
-        for off in [h.buf_visual_start, h.buf_visual_end] {
+        for off in [MARKHOST_BUF_VISUAL_START, MARKHOST_BUF_VISUAL_END] {
             shift.adjust(field(b, off));
         }
-        for off in [h.win_pcmark, h.win_prevmark] {
+        for off in [MARKHOST_WIN_PCMARK, MARKHOST_WIN_PREVMARK] {
             shift.adjust(field(*h.current_win, off));
         }
         shift.adjust(h.saved_cursor);
@@ -2081,11 +2094,11 @@ unsafe fn mark_col_adjust(
                 }
             }
             if load::<*mut c_void>(w, h.win_buffer) == *h.current_buf {
-                let tags = field::<u8>(w, h.win_tag);
-                for i in 0..load::<i32>(w, h.win_tag_len) {
-                    let t = tags.add(i as usize * h.tag_size).cast();
-                    if load::<i32>(t, h.tag_fnum) == num {
-                        shift.adjust(field(t, h.tag_pos));
+                let tags = field::<u8>(w, MARKHOST_WIN_TAG);
+                for i in 0..load::<i32>(w, MARKHOST_WIN_TAG_LEN) {
+                    let t = tags.add(i as usize * MARKHOST_TAG_SIZE).cast();
+                    if load::<i32>(t, MARKHOST_TAG_FNUM) == num {
+                        shift.adjust(field(t, MARKHOST_TAG_POS));
                     }
                 }
                 if w != *h.current_win {
@@ -2182,7 +2195,7 @@ unsafe fn set_last_cursor(h: &MarkHost, w: *mut c_void) {
     unsafe {
         let b = load::<*mut c_void>(w, h.win_buffer);
         if !b.is_null() {
-            let m = field::<Mark>(b, h.buf_last_cursor);
+            let m = field::<Mark>(b, MARKHOST_BUF_LAST_CURSOR);
             free_mark(h, ptr::read(m));
             set_mark(
                 h,
@@ -2245,83 +2258,6 @@ pub unsafe extern "C" fn reovim_mark_layout(out: *mut usize, capacity: usize) ->
         core::mem::align_of::<Pair>(),
         core::mem::offset_of!(Pair, key),
         core::mem::offset_of!(Pair, value),
-        core::mem::size_of::<MarkHost>(),
-        core::mem::align_of::<MarkHost>(),
-        core::mem::offset_of!(MarkHost, values),
-        core::mem::offset_of!(MarkHost, mbyte),
-        core::mem::offset_of!(MarkHost, cursor),
-        core::mem::offset_of!(MarkHost, current_buf),
-        core::mem::offset_of!(MarkHost, current_win),
-        core::mem::offset_of!(MarkHost, current_tab),
-        core::mem::offset_of!(MarkHost, global_marks),
-        core::mem::offset_of!(MarkHost, scratch_mark),
-        core::mem::offset_of!(MarkHost, move_copy),
-        core::mem::offset_of!(MarkHost, global_busy),
-        core::mem::offset_of!(MarkHost, listcmd_busy),
-        core::mem::offset_of!(MarkHost, command_flags),
-        core::mem::offset_of!(MarkHost, jump_flags),
-        core::mem::offset_of!(MarkHost, win_cursor),
-        core::mem::offset_of!(MarkHost, win_pcmark),
-        core::mem::offset_of!(MarkHost, win_prevmark),
-        core::mem::offset_of!(MarkHost, win_jump),
-        core::mem::offset_of!(MarkHost, win_jump_len),
-        core::mem::offset_of!(MarkHost, win_jump_idx),
-        core::mem::offset_of!(MarkHost, win_tag),
-        core::mem::offset_of!(MarkHost, win_tag_len),
-        core::mem::offset_of!(MarkHost, win_tag_idx),
-        core::mem::offset_of!(MarkHost, win_change_idx),
-        core::mem::offset_of!(MarkHost, win_next),
-        core::mem::offset_of!(MarkHost, win_skipcol),
-        core::mem::offset_of!(MarkHost, win_topline),
-        core::mem::offset_of!(MarkHost, buf_named),
-        core::mem::offset_of!(MarkHost, buf_last_cursor),
-        core::mem::offset_of!(MarkHost, buf_last_insert),
-        core::mem::offset_of!(MarkHost, buf_last_change),
-        core::mem::offset_of!(MarkHost, buf_prompt),
-        core::mem::offset_of!(MarkHost, buf_op_start),
-        core::mem::offset_of!(MarkHost, buf_op_end),
-        core::mem::offset_of!(MarkHost, buf_visual_start),
-        core::mem::offset_of!(MarkHost, buf_visual_end),
-        core::mem::offset_of!(MarkHost, buf_visual_mode),
-        core::mem::offset_of!(MarkHost, buf_number),
-        core::mem::offset_of!(MarkHost, buf_handle),
-        core::mem::offset_of!(MarkHost, buf_lines),
-        core::mem::offset_of!(MarkHost, buf_fullname),
-        core::mem::offset_of!(MarkHost, buf_changes),
-        core::mem::offset_of!(MarkHost, buf_changes_len),
-        core::mem::offset_of!(MarkHost, tab_firstwin),
-        core::mem::offset_of!(MarkHost, first_win),
-        core::mem::offset_of!(MarkHost, tag_fnum),
-        core::mem::offset_of!(MarkHost, tag_size),
-        core::mem::offset_of!(MarkHost, time),
-        core::mem::offset_of!(MarkHost, tag_clear),
-        core::mem::offset_of!(MarkHost, paragraph),
-        core::mem::offset_of!(MarkHost, sentence),
-        core::mem::offset_of!(MarkHost, name_cmp),
-        core::mem::offset_of!(MarkHost, error),
-        core::mem::offset_of!(MarkHost, first_tab),
-        core::mem::offset_of!(MarkHost, saved_cursor),
-        core::mem::offset_of!(MarkHost, columns),
-        core::mem::offset_of!(MarkHost, name_buffer),
-        core::mem::offset_of!(MarkHost, name_capacity),
-        core::mem::offset_of!(MarkHost, did_title),
-        core::mem::offset_of!(MarkHost, win_buffer),
-        core::mem::offset_of!(MarkHost, win_old_cursor),
-        core::mem::offset_of!(MarkHost, win_old_visual),
-        core::mem::offset_of!(MarkHost, win_topfill),
-        core::mem::offset_of!(MarkHost, buf_qf),
-        core::mem::offset_of!(MarkHost, buf_wininfo_len),
-        core::mem::offset_of!(MarkHost, buf_wininfo_data),
-        core::mem::offset_of!(MarkHost, info_mark),
-        core::mem::offset_of!(MarkHost, tab_next),
-        core::mem::offset_of!(MarkHost, tag_pos),
-        core::mem::offset_of!(MarkHost, ex_arg),
-        core::mem::offset_of!(MarkHost, ex_force),
-        core::mem::offset_of!(MarkHost, directory),
-        core::mem::offset_of!(MarkHost, shorten),
-        core::mem::offset_of!(MarkHost, row),
-        core::mem::offset_of!(MarkHost, ui_error),
-        core::mem::offset_of!(MarkHost, qf_adjust),
     ];
     if !out.is_null() && capacity >= DATA.len() {
         unsafe {

@@ -1,9 +1,9 @@
 //! Readonly warning and modified-state transitions compose Rust swap and undo services.
 use super::*;
+const NOTIFYHOST_READONLY_LOCK: usize = 152;
 #[repr(C)]
 pub struct NotifyHost {
     pub change: *const ChangeHost,
-    pub readonly_lock: usize,
     pub autocmd_busy: *const bool,
     pub rows: *const i32,
     pub message_row: *mut i32,
@@ -17,8 +17,6 @@ pub struct NotifyHost {
     pub readonly_event: unsafe extern "C-unwind" fn(*mut c_void),
     pub start: unsafe extern "C" fn(),
     pub warning: unsafe extern "C-unwind" fn(),
-    pub clear: unsafe extern "C" fn(),
-    pub end: unsafe extern "C" fn() -> bool,
     pub active: unsafe extern "C" fn() -> bool,
     pub delay: unsafe extern "C" fn(u64, bool),
     pub show_mode: unsafe extern "C" fn() -> i32,
@@ -42,9 +40,9 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(
             && !*h.autocmd_busy
             && *field::<i32>(buffer, lifecycle::B_P_RO) != 0
         {
-            *field::<i32>(buffer, h.readonly_lock) += 1;
+            *field::<i32>(buffer, NOTIFYHOST_READONLY_LOCK) += 1;
             (h.readonly_event)(buffer);
-            *field::<i32>(buffer, h.readonly_lock) -= 1;
+            *field::<i32>(buffer, NOTIFYHOST_READONLY_LOCK) -= 1;
             if *field::<i32>(buffer, lifecycle::B_P_RO) == 0 {
                 return;
             }
@@ -53,8 +51,8 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(
                 *h.message_column = column;
             }
             (h.warning)();
-            (h.clear)();
-            (h.end)();
+            super::retired::msg_clr_eos();
+            super::retired::msg_end();
             if *l.silent == 0 && !*h.silent_mode && (h.active)() {
                 (h.delay)(1002, true);
             }

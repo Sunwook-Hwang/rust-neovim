@@ -993,8 +993,6 @@ pub struct MutationHost {
     pub redraw_buffer: unsafe extern "C-unwind" fn(*mut c_void, i32),
     pub cursor_column: unsafe extern "C-unwind" fn(*mut c_void),
     pub changed_lines: unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32, i32, bool),
-    pub notify_lines: unsafe extern "C-unwind" fn(*mut c_void, i32, i64, i64),
-    pub manual_error: unsafe extern "C-unwind" fn(bool),
     pub mark_cursor: unsafe extern "C-unwind" fn(),
     pub not_valid: i32,
     pub forward: i32,
@@ -1177,7 +1175,12 @@ unsafe fn delete_fold(
         if last_line > 0 {
             (h.changed_lines)(*field(window, W_BUFFER), first_line, 0, last_line, 0, false);
             let count = i64::from(last_line - first_line);
-            (h.notify_lines)(*field(window, W_BUFFER), first_line, count, count);
+            self::retired::buf_updates_send_changes(
+                *field(window, W_BUFFER),
+                first_line,
+                count,
+                count,
+            );
         }
     }
 }
@@ -1453,7 +1456,7 @@ mutation_export!(reovim_fold_move_to,(updown:bool,direction:i32,count:i32)->i32,
 mutation_export!(reovim_fold_update,(window:*mut c_void,top:i32,bottom:i32)->(),h,{update_folds(h,window,top,bottom)});
 mutation_export!(reovim_fold_update_all,(window:*mut c_void)->(),h,{*field::<bool>(window,W_FOLDINVALID)=true;(h.redraw_window)(window,h.not_valid);});
 mutation_export!(reovim_fold_update_after_insert,()->(),h,{let query=&*h.query;let control=&*query.control;let tree=&*control.tree;let window=*control.current;if method(tree,window,3,b'u')||method(tree,window,0,b's')||method(tree,window,1,b'x'){return;}reovim_fold_update_all(*control.current,h as *const MutationHost);reovim_fold_open_cursor(h.query);});
-mutation_export!(reovim_fold_manual_allowed,(create:bool)->i32,h,{let control=&*(*h.query).control;let tree=&*control.tree;let window=*control.current;if method(tree,window,3,b'u')||method(tree,window,2,b'r'){1}else{(h.manual_error)(create);0}});
+mutation_export!(reovim_fold_manual_allowed,(create:bool)->i32,h,{let control=&*(*h.query).control;let tree=&*control.tree;let window=*control.current;if method(tree,window,3,b'u')||method(tree,window,2,b'r'){1}else{self::retired::reovim_fold_native_manual_error(create);0}});
 crate::foundations::layout!(
     reovim_fold_mutation_layout,
     MutationHost {
@@ -1469,8 +1472,6 @@ crate::foundations::layout!(
         redraw_buffer,
         cursor_column,
         changed_lines,
-        notify_lines,
-        manual_error,
         mark_cursor,
         not_valid,
         forward
@@ -1653,7 +1654,7 @@ unsafe fn create_markers(window: *mut c_void, start: Position, end: Position) {
         );
         (mutation.changed_lines)(buffer, start.line, 0, end.line, 0, false);
         let count = i64::from(1 + end.line - start.line);
-        (mutation.notify_lines)(buffer, start.line, count, count);
+        self::retired::buf_updates_send_changes(buffer, start.line, count, count);
     }
 }
 unsafe fn delete_markers(window: *mut c_void, fold: *mut Fold, recursive: bool, offset: i32) {

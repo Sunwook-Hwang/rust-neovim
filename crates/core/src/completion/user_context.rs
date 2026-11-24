@@ -18,7 +18,6 @@ pub struct ContextHost {
     pub contexts: [i32; 9],
     pub file_flag: u32,
     pub menu: unsafe extern "C" fn(*mut c_void, *const u8, *const u8, bool) -> *const u8,
-    pub mapping: unsafe extern "C" fn(*mut c_void, *const u8, bool) -> *const u8,
     pub cluster_length: unsafe extern "C" fn(*const u8) -> i32,
 }
 /// # Safety
@@ -210,7 +209,9 @@ pub unsafe extern "C" fn reovim_set_context_in_user_cmdarg(
             return argument;
         }
         if context == h.contexts[8] {
-            return (h.mapping)(xp, argument, force);
+            return self::usercmd_retired::reovim_usercmd_native_context_mapping(
+                xp, argument, force,
+            );
         }
         let mut arg = argument;
         let mut p = argument;
@@ -250,7 +251,6 @@ crate::foundations::layout!(
         contexts,
         file_flag,
         menu,
-        mapping,
         cluster_length
     }
 );

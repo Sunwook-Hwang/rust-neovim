@@ -237,7 +237,6 @@ pub static reovim_storage_change_host: ChangeHost = ChangeHost {
     splice_pending: (&raw const curbuf_splice_pending).cast(),
     delcombine: (&raw const p_deco).cast(),
     restart: (&raw const restart_edit).cast(),
-    status: redraw_buf_status_later,
     splice_cols: unsafe {
         mem::transmute::<
             unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32, i32),
@@ -259,9 +258,7 @@ pub static reovim_storage_change_host: ChangeHost = ChangeHost {
     compose: utf_composinglike,
     force_column: coladvance_force,
     visual_column: getviscol,
-    adjust_cursor: mb_adjust_cursor,
     virtual_flags: get_ve_flags,
-    cursor_line: check_cursor_lnum,
     undo: (&raw const reovim_storage_undo_host).cast(),
     invalid_count,
     state: (&raw const State).cast(),
@@ -270,10 +267,8 @@ pub static reovim_storage_change_host: ChangeHost = ChangeHost {
     silent: (&raw const msg_silent).cast(),
     cpo: (&raw const p_cpo).cast(),
     virtual_column: getvcol,
-    character_cells: win_chartabsize,
     push_null: replace_push_nul,
     push_replaced: replace_push,
-    completion_active: ins_compl_active,
     match_character: unsafe {
         mem::transmute::<unsafe extern "C" fn(i32), unsafe extern "C-unwind" fn(i32)>(showmatch)
     },
@@ -283,6 +278,8 @@ pub static reovim_storage_change_host: ChangeHost = ChangeHost {
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_storage_view_host: ViewHost = ViewHost {
+    redraw: redraw_later,
+
     change: &raw const reovim_storage_change_host,
     updates: (&raw const reovim_storage_update_host).cast(),
     metadata,
@@ -292,14 +289,7 @@ pub static reovim_storage_view_host: ViewHost = ViewHost {
             unsafe extern "C" fn(*mut c_void, i32) -> i32,
         >(find_wl_entry)
     },
-    changed_above: changed_line_abv_curs_win,
-    changed_before: changed_cline_bef_curs,
-    invalidate_bottom: invalidate_botline_win,
-    approximate_bottom: approximate_botline_win,
-    common: changed_common,
     spell: spell_check_window,
-    redraw: redraw_later,
-    diff_line: diff_lnum_win,
     diff_internal,
 };
 
@@ -308,7 +298,6 @@ pub static reovim_storage_view_host: ViewHost = ViewHost {
 #[allow(non_upper_case_globals)]
 pub static reovim_storage_notify_host: NotifyHost = NotifyHost {
     change: &raw const reovim_storage_change_host,
-    readonly_lock: 152,
     autocmd_busy: (&raw const autocmd_busy).cast(),
     rows: (&raw const Rows).cast(),
     message_row: (&raw mut msg_row).cast(),
@@ -322,8 +311,6 @@ pub static reovim_storage_notify_host: NotifyHost = NotifyHost {
     readonly_event,
     start: msg_start,
     warning: readonly_warning,
-    clear: msg_clr_eos,
-    end: msg_end,
     active,
     delay: msg_delay,
     show_mode: showmode,

@@ -33,7 +33,7 @@ pub(super) use crate::storage::memline::native::{
     ml_get_buf, ml_get_buf_len, ml_get_len, ml_replace_buf,
 };
 pub(super) use crate::storage::undo::retired::entry_u_save as u_save;
-use crate::storage::updates::buf_updates_send_changes;
+pub(super) use crate::storage::updates::buf_updates_send_changes;
 pub(super) use crate::text_unicode::entry_vim_strchr as vim_strchr;
 use crate::value::expression::evaluator::vars::retired::{
     entry_get_vim_var_nr as get_vim_var_nr, entry_get_vim_var_str as get_vim_var_str,
@@ -145,7 +145,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_fold_native_marker_error() {
         emsg((&raw const globals_retired::e_modifiable).cast());
     }
 }
-unsafe extern "C-unwind" fn reovim_fold_native_manual_error(create: bool) {
+pub(super) unsafe extern "C-unwind" fn reovim_fold_native_manual_error(create: bool) {
     unsafe {
         emsg(
             if create {
@@ -225,8 +225,6 @@ pub static reovim_fold_mutation_host: MutationHost = MutationHost {
     redraw_buffer: unwind!(redraw_buf_later, fn(*mut c_void, i32)),
     cursor_column: unwind!(check_cursor_col, fn(*mut c_void)),
     changed_lines,
-    notify_lines: buf_updates_send_changes,
-    manual_error: reovim_fold_native_manual_error,
     mark_cursor: unwind!(setpcmark, fn()),
     not_valid: UPD_NOT_VALID,
     forward: FORWARD,

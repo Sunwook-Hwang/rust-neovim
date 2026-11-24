@@ -117,7 +117,7 @@ static mut reovim_search_match_position: Position = Position {
     extra: 0,
 };
 
-unsafe extern "C" fn reovim_search_redraw() {
+pub(super) unsafe extern "C" fn reovim_search_redraw() {
     unsafe {
         crate::screen::reovim_redraw_all_later(
             UPD_SOME_VALID,
@@ -126,7 +126,7 @@ unsafe extern "C" fn reovim_search_redraw() {
     }
 }
 
-unsafe extern "C" fn reovim_search_set_highlight(flag: bool) {
+pub(super) unsafe extern "C" fn reovim_search_set_highlight(flag: bool) {
     unsafe { crate::command::ex_docmd_retired::set_no_hlsearch(flag) }
 }
 
@@ -134,7 +134,7 @@ unsafe extern "C" fn reovim_search_line(b: *mut c_void, n: i32) -> *mut u8 {
     unsafe { crate::storage::memline::native::ml_get_buf(b, n) }
 }
 
-unsafe extern "C" fn reovim_search_infercase() -> bool {
+pub(super) unsafe extern "C" fn reovim_search_infercase() -> bool {
     unsafe {
         let curbuf = *(&raw const globals::curbuf).cast::<*mut c_void>();
         crate::input::complete::retired::ctrl_x_mode_not_default()
@@ -142,13 +142,13 @@ unsafe extern "C" fn reovim_search_infercase() -> bool {
     }
 }
 
-unsafe extern "C" fn reovim_search_update_screen() {
+pub(super) unsafe extern "C" fn reovim_search_update_screen() {
     unsafe {
         let _ = crate::screen::retired::update_screen();
     }
 }
 
-unsafe extern "C" fn reovim_search_redraw_inverted() {
+pub(super) unsafe extern "C" fn reovim_search_redraw_inverted() {
     unsafe {
         crate::screen::reovim_redraw_curbuf_later(
             UPD_INVERTED,
@@ -170,19 +170,19 @@ unsafe extern "C" fn reovim_search_changedtick() -> i64 {
     }
 }
 
-unsafe extern "C" fn reovim_search_in_string(line: *const u8, col: i32) -> i32 {
+pub(super) unsafe extern "C" fn reovim_search_in_string(line: *const u8, col: i32) -> i32 {
     unsafe { crate::value::cindent::retired::native_is_pos_in_string(line, col) }
 }
 
-unsafe extern "C" fn save_incsearch_state() {
+pub(super) unsafe extern "C" fn save_incsearch_state() {
     unsafe { state::reovim_search_save_incremental(&raw const reovim_search_state_host) }
 }
 
-unsafe extern "C" fn restore_incsearch_state() {
+pub(super) unsafe extern "C" fn restore_incsearch_state() {
     unsafe { state::reovim_search_restore_incremental(&raw const reovim_search_state_host) }
 }
 
-unsafe extern "C" fn set_vv_searchforward() {
+pub(super) unsafe extern "C" fn set_vv_searchforward() {
     unsafe { state::reovim_search_set_forward(&raw const reovim_search_state_host) }
 }
 
@@ -195,11 +195,11 @@ unsafe extern "C" fn reovim_search_forward_value(value: bool) {
     }
 }
 
-unsafe extern "C" fn get_line_and_copy(lnum: i32, buf: *mut u8) -> *mut u8 {
+pub(super) unsafe extern "C" fn get_line_and_copy(lnum: i32, buf: *mut u8) -> *mut u8 {
     unsafe { state::reovim_search_copy_line(lnum, buf, &raw const reovim_search_state_host) }
 }
 
-unsafe extern "C" fn reovim_path_resolve(
+pub(super) unsafe extern "C" fn reovim_path_resolve(
     text: *mut u8,
     len: usize,
     use_match: bool,
@@ -227,15 +227,15 @@ unsafe extern "C" fn reovim_path_resolve(
     }
 }
 
-unsafe extern "C" fn reovim_path_equal(a: *mut u8, b: *mut u8) -> bool {
+pub(super) unsafe extern "C" fn reovim_path_equal(a: *mut u8, b: *mut u8) -> bool {
     unsafe { (crate::paths::retired::entry_path_full_compare(a, b, true, true) & EQUAL_FILES) != 0 }
 }
 
-unsafe extern "C" fn reovim_path_open(name: *mut u8) -> *mut c_void {
+pub(super) unsafe extern "C" fn reovim_path_open(name: *mut u8) -> *mut c_void {
     unsafe { crate::filesystem::descriptors::reovim_os_fopen(name, c"r".as_ptr().cast()) }
 }
 
-unsafe extern "C" fn reovim_path_ui(kind: i32, text: *mut u8) {
+pub(super) unsafe extern "C" fn reovim_path_ui(kind: i32, text: *mut u8) {
     unsafe {
         match kind {
             0 => msg_puts_title(c"--- Included files ".as_ptr().cast()),
@@ -293,15 +293,15 @@ unsafe extern "C" fn reovim_path_ui(kind: i32, text: *mut u8) {
     }
 }
 
-unsafe extern "C" fn reovim_path_leader(line: *mut u8) -> i32 {
+pub(super) unsafe extern "C" fn reovim_path_leader(line: *mut u8) -> i32 {
     unsafe { crate::storage::change::retired::get_leader_len(line, ptr::null_mut(), false, true) }
 }
 
-unsafe extern "C" fn reovim_path_word_ptr(p: *mut u8) -> bool {
+pub(super) unsafe extern "C" fn reovim_path_word_ptr(p: *mut u8) -> bool {
     unsafe { crate::value::expression::text::retired::entry_vim_iswordp(p) }
 }
 
-unsafe extern "C" fn reovim_path_completion(
+pub(super) unsafe extern "C" fn reovim_path_completion(
     text: *mut u8,
     len: i32,
     ic: i32,
@@ -322,11 +322,11 @@ unsafe extern "C" fn reovim_path_completion(
     }
 }
 
-unsafe extern "C" fn reovim_path_keys() {
+pub(super) unsafe extern "C" fn reovim_path_keys() {
     unsafe { crate::input::complete::retired::ins_compl_check_keys(30, false) }
 }
 
-unsafe extern "C" fn reovim_path_prepare(kind: i32) {
+pub(super) unsafe extern "C" fn reovim_path_prepare(kind: i32) {
     unsafe {
         let curwin = *(&raw const globals::curwin).cast::<*mut c_void>();
         match kind {
@@ -347,7 +347,7 @@ unsafe extern "C" fn reovim_path_prepare(kind: i32) {
     }
 }
 
-unsafe extern "C" fn reovim_path_getfile(
+pub(super) unsafe extern "C" fn reovim_path_getfile(
     number: i32,
     name: *mut u8,
     line: i32,
@@ -400,12 +400,7 @@ pub static reovim_search_host: SearchHost = SearchHost {
     saved_pattern_len: &raw mut saved_mr_patternlen,
     last_char: (&raw mut lastc).cast(),
     char_bytes: (&raw mut lastc_bytes).cast(),
-    char_capacity: 33,
     char_len: &raw mut lastc_bytelen,
-    redraw: reovim_search_redraw,
-    set_highlight: reovim_search_set_highlight,
-    set_direction: set_vv_searchforward,
-    infercase: reovim_search_infercase,
     mbyte: &raw const crate::value::mbyte::retired::reovim_mbyte_host,
     current_buf: (&raw const globals::curbuf).cast(),
     line: reovim_search_line,
@@ -416,9 +411,6 @@ pub static reovim_search_host: SearchHost = SearchHost {
     smartcase: (&raw const globals::p_scs).cast(),
     emsg_off: (&raw mut globals::emsg_off).cast(),
     win_rightleft: 1008,
-    win_rlcmd: 1016,
-    buf_lisp: 10544,
-    in_string: reovim_search_in_string,
     buf_lines: 8,
     wrapscan: (&raw const globals::p_ws).cast(),
     completion_len: crate::input::complete::retired::ins_compl_len,
@@ -428,39 +420,23 @@ pub static reovim_search_host: SearchHost = SearchHost {
     last_direction: &raw mut lastcdir,
     last_until: &raw mut last_t_cmd,
     cpo: (&raw const globals::p_cpo).cast(),
-    cap_operator: 0,
-    cap_char: 16,
-    cap_length: 52,
-    cap_composing: 20,
-    cap_count: 68,
-    cap_arg: 72,
-    op_inclusive: 17,
     reverse_insert: (&raw const globals::p_ri).cast(),
     scrolloff: (&raw mut globals::p_so).cast(),
     sidescrolloff: (&raw mut globals::p_siso).cast(),
     matchtime: (&raw const globals::p_mat).cast(),
     dollar_col: (&raw mut globals::dollar_vcol).cast(),
     state: (&raw mut globals::State).cast(),
-    buf_matchpairs: 10568,
-    win_scrolloff: 1160,
-    win_sidescrolloff: 1152,
     win_topline: 364,
-    win_botline: 608,
     win_wrap: 1108,
     win_leftcol: 384,
     win_width: 504,
-    win_virtcol: 596,
     cursor_info: crate::screen::retired::show_cursor_info_later,
-    update_screen: reovim_search_update_screen,
     setcursor: crate::screen::retired::setcursor,
     fold_flags: (&raw const globals::fdo_flags).cast(),
     fold_search: 64,
     key_typed: (&raw const globals::KeyTyped).cast(),
-    redraw_inverted: reovim_search_redraw_inverted,
     showmode: reovim_search_showmode,
     max_search_count: (&raw const globals::p_msc).cast(),
-    save_incsearch: save_incsearch_state,
-    restore_incsearch: restore_incsearch_state,
     stat_cache: &raw mut reovim_search_stat_cache,
     changedtick: reovim_search_changedtick,
     message_silent: (&raw const globals::msg_silent).cast(),
@@ -474,17 +450,11 @@ pub static reovim_search_host: SearchHost = SearchHost {
     message_scrolled: (&raw const globals::msg_scrolled).cast(),
     showcmd_col: (&raw const globals::sc_col).cast(),
     match_position: &raw mut reovim_search_match_position,
-    op_motion: 8,
 };
 
 #[unsafe(no_mangle)]
 pub static reovim_search_path_host: PathHost = PathHost {
     search: &raw const reovim_search_host,
-    buf_fname: 176,
-    buf_ffname: 160,
-    buf_include: 10464,
-    buf_define: 10456,
-    buf_number: 0,
     win_set_curswant: 152,
     include_option: (&raw const globals::p_inc).cast(),
     define_option: (&raw const globals::p_def).cast(),
@@ -493,21 +463,10 @@ pub static reovim_search_path_host: PathHost = PathHost {
     io_buffer: (&raw mut globals::IObuff).cast(),
     io_size: IOSIZE,
     line_size: LSIZE,
-    copy_line: get_line_and_copy,
-    resolve_name: reovim_path_resolve,
-    equal_file: reovim_path_equal,
-    open_file: reovim_path_open,
-    ui: reovim_path_ui,
     word_char: crate::value::expression::text::retired::entry_vim_iswordc,
-    word_ptr: reovim_path_word_ptr,
-    leader_length: reovim_path_leader,
     word_start: crate::input::complete::retired::find_word_start,
     word_end: crate::input::complete::retired::find_word_end,
-    add_completion: reovim_path_completion,
-    check_keys: reovim_path_keys,
     interrupted: crate::input::complete::retired::ins_compl_interrupted,
-    prepare_window: reovim_path_prepare,
-    get_file: reovim_path_getfile,
 };
 
 macro_rules! search_entry {

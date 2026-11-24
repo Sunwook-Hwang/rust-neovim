@@ -36,7 +36,6 @@ pub struct CursorHost {
     pub adjust: unsafe extern "C" fn(*mut c_void, *mut Position),
     pub any_fold: unsafe extern "C" fn(*mut c_void) -> bool,
     pub fold: unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32) -> bool,
-    pub sidescroll: unsafe extern "C" fn(*mut c_void) -> i64,
     pub redraw: unsafe extern "C" fn(*mut c_void),
 }
 const MAXCOL: i32 = 0x7fffffff;
@@ -342,7 +341,7 @@ unsafe fn set_leftcol(h: &CursorHost, left: i32, context: *mut c_void) -> bool {
         );
         viewport::reovim_validate_virtcol(w, (*(*(*h.plines).windows).mouse).viewport);
         let mut moved = false;
-        let siso = (h.sidescroll)(w);
+        let siso = self::retired::get_sidescrolloff_value(w);
         if load::<i32>(w, h.win_virtcol) > (last - siso) as i32 {
             moved = true;
             coladvance(h, w, (last - siso) as i32, context);
@@ -409,32 +408,6 @@ pub unsafe extern "C" fn reovim_cursor_layout(out: *mut usize, capacity: usize) 
         core::mem::align_of::<CharSize>(),
         core::mem::offset_of!(CharSize, width),
         core::mem::offset_of!(CharSize, head),
-        core::mem::size_of::<CursorHost>(),
-        core::mem::align_of::<CursorHost>(),
-        core::mem::offset_of!(CursorHost, values),
-        core::mem::offset_of!(CursorHost, memline),
-        core::mem::offset_of!(CursorHost, plines),
-        core::mem::offset_of!(CursorHost, mbyte),
-        core::mem::offset_of!(CursorHost, current_win),
-        core::mem::offset_of!(CursorHost, current_buf),
-        core::mem::offset_of!(CursorHost, state),
-        core::mem::offset_of!(CursorHost, restart),
-        core::mem::offset_of!(CursorHost, visual_active),
-        core::mem::offset_of!(CursorHost, selection),
-        core::mem::offset_of!(CursorHost, visual),
-        core::mem::offset_of!(CursorHost, win_virtcol),
-        core::mem::offset_of!(CursorHost, win_set_curswant),
-        core::mem::offset_of!(CursorHost, buf_lines),
-        core::mem::offset_of!(CursorHost, ve_flags),
-        core::mem::offset_of!(CursorHost, virtual_active),
-        core::mem::offset_of!(CursorHost, breaks),
-        core::mem::offset_of!(CursorHost, replace),
-        core::mem::offset_of!(CursorHost, inserted),
-        core::mem::offset_of!(CursorHost, adjust),
-        core::mem::offset_of!(CursorHost, any_fold),
-        core::mem::offset_of!(CursorHost, fold),
-        core::mem::offset_of!(CursorHost, sidescroll),
-        core::mem::offset_of!(CursorHost, redraw),
     ];
     if !out.is_null() && capacity >= DATA.len() {
         unsafe {
