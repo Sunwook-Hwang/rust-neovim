@@ -70,7 +70,6 @@ const MAX_SCHAR_SIZE: usize = 32;
 const NO_SCREEN: i32 = 2;
 const CHAN_STDIO: u64 = 1;
 /// Retired `api/ui.c` `const ReovimApiUiHost reovim_api_ui_host`.
-#[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_api_ui_host: Host = 0;
 #[inline]

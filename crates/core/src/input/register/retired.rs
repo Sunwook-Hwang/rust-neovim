@@ -94,13 +94,10 @@ pub(super) unsafe extern "C" fn reovim_register_plural(
 // SAFETY: the tables are immutable after initialization; the pointers they hold refer to
 // process-lifetime C/Rust objects that Neovim only touches from the main thread.
 
-#[unsafe(no_mangle)]
 pub static reovim_register_host: RegisterHost = RegisterHost(0);
 
-#[unsafe(no_mangle)]
 pub static reovim_register_controller_host: ControllerHost = 0;
 
-#[unsafe(no_mangle)]
 pub static reovim_register_put_host: PutHost = 0;
 
 const HOST: *const RegisterHost = &raw const reovim_register_host;

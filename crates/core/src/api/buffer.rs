@@ -1696,7 +1696,6 @@ pub unsafe extern "C-unwind" fn reovim_api_buffer_collect_native(
 pub(crate) struct AcoSave(mem::MaybeUninit<[u8; 56]>);
 /// Scratch layout exported for `tests/api_retired_buffer_verify.py`:
 /// `aco_save_T` size/align and `win_execute_T` size/align.
-#[unsafe(export_name = "reovim_api_retired_scratch_layout")]
 pub static RETIRED_SCRATCH_LAYOUT: [usize; 4] = [
     mem::size_of::<AcoSave>(),
     mem::align_of::<AcoSave>(),

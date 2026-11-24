@@ -214,7 +214,6 @@ pub(super) unsafe extern "C" fn reovim_script_stdin_error(name: *const u8, error
 // SAFETY: host tables are immutable and their pointers name process-lifetime objects.
 unsafe impl Sync for BufferHost {}
 
-#[unsafe(no_mangle)]
 pub static reovim_input_buffer_host: BufferHost = BufferHost(0);
 
 #[allow(unused_unsafe, dead_code)]
@@ -643,10 +642,8 @@ pub(crate) mod buffer_hf {
     }
 }
 
-#[unsafe(no_mangle)]
 pub static reovim_mapping_reader_host: MappingReaderHost = MappingReaderHost(0);
 
-#[unsafe(no_mangle)]
 pub static reovim_reader_host: ReaderHost = ReaderHost(0);
 
 const HOST: *const BufferHost = &raw const reovim_input_buffer_host;
@@ -679,17 +676,14 @@ pub unsafe extern "C" fn flush_buffers(flush_typeahead: i32) {
     unsafe { reovim_flush_buffers(flush_typeahead, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn beep_flush() {
     unsafe { reovim_beep_flush(MAP_HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ResetRedobuff() {
     unsafe { reovim_ResetRedobuff(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn CancelRedo() {
     unsafe { reovim_CancelRedo(HOST) }
 }
@@ -702,17 +696,14 @@ pub unsafe extern "C" fn restoreRedobuff(save_redo: *mut SavedRedo) {
     unsafe { reovim_restoreRedobuff(save_redo, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn AppendToRedobuff(text: *const u8) {
     unsafe { reovim_AppendToRedobuff(text, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn AppendToRedobuffLit(text: *const u8, len: i32) {
     unsafe { reovim_AppendToRedobuffLit(text, len, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn AppendToRedobuffSpec(text: *const u8) {
     unsafe { reovim_AppendToRedobuffSpec(text, HOST) }
 }
@@ -721,12 +712,10 @@ pub unsafe extern "C" fn AppendCharToRedobuff(c: i32) {
     unsafe { reovim_AppendCharToRedobuff(c, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn AppendNumberToRedobuff(n: i32) {
     unsafe { reovim_AppendNumberToRedobuff(n, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn stuffReadbuff(text: *const u8) {
     unsafe { reovim_stuffReadbuff(text, HOST) }
 }
@@ -748,7 +737,6 @@ pub unsafe extern "C" fn stuffcharReadbuff(c: i32) {
     unsafe { reovim_stuffcharReadbuff(c, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn stuffnumReadbuff(n: i32) {
     unsafe { reovim_stuffnumReadbuff(n, HOST) }
 }
@@ -783,7 +771,6 @@ pub unsafe extern "C" fn ins_typebuf(
     unsafe { reovim_ins_typebuf(str_ptr, noremap, offset, nottyped, silent, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ins_char_typebuf(c: i32, modifiers: i32, on_key_ignore: bool) -> i32 {
     unsafe { reovim_ins_char_typebuf(c, modifiers, on_key_ignore, HOST) }
 }
@@ -808,7 +795,6 @@ pub unsafe extern "C" fn gotchars_ignore() {
     unsafe { reovim_gotchars_ignore(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ungetchars(len: i32) {
     unsafe { reovim_ungetchars(len, HOST) }
 }
@@ -829,7 +815,6 @@ pub unsafe extern "C" fn openscript(name: *mut u8, directly: bool) {
     unsafe { reovim_openscript(name, directly, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn open_scriptin(scriptin_name: *mut u8) -> bool {
     unsafe { reovim_open_scriptin(scriptin_name, HOST) }
 }
@@ -842,7 +827,6 @@ pub unsafe extern "C" fn before_blocking() {
     unsafe { reovim_before_blocking(HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn merge_modifiers(c_arg: i32, modifiers: *mut i32) -> i32 {
     unsafe { reovim_merge_modifiers(c_arg, modifiers, HOST) }
 }
@@ -921,7 +905,6 @@ pub unsafe extern "C" fn getcmdkeycmd(
     unsafe { reovim_getcmdkeycmd(promptc, cookie, indent, do_concat, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn map_execute_lua(may_repeat: bool, discard: bool) -> bool {
     unsafe { reovim_map_execute_lua(may_repeat, discard, HOST) }
 }
@@ -930,7 +913,6 @@ pub unsafe extern "C" fn paste_store(channel_id: u64, state: i32, str_val: ApiSt
     unsafe { reovim_paste_store(channel_id, state, str_val, crlf, HOST) }
 }
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn paste_repeat(count: i32) {
     unsafe { reovim_paste_repeat(count, HOST) }
 }

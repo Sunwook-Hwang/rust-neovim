@@ -7,7 +7,7 @@
 //! collapsed: another host the kernels reach already exposes those globals, so the tables
 //! leave them NULL and the kernels read them through the accessors below instead of adding
 //! extern statics.
-#![allow(non_upper_case_globals)]
+#![allow(dead_code, non_upper_case_globals)]
 use super::{
     EditHost, arrow, controller, dispatch, escape, lifecycle, machine, motion, movement, redraw,
     text, ui,
@@ -110,7 +110,6 @@ pub struct NativeCallback(*const ());
 // SAFETY: immutable list of function addresses.
 unsafe impl Sync for NativeCallback {}
 /// The ported static callbacks, in this order, for `tests/edit_retired_edit_verify.py`.
-#[unsafe(no_mangle)]
 pub static reovim_edit_native_callbacks: [NativeCallback; 4] = [
     NativeCallback(reovim_insert_exit_mark as *const ()),
     NativeCallback(reovim_insert_inline_text as *const ()),
@@ -173,27 +172,16 @@ pub(super) unsafe fn p_sta() -> *const i32 {
 
 #[unsafe(no_mangle)]
 pub static reovim_edit_host: EditHost = 0;
-#[unsafe(no_mangle)]
 pub static reovim_insert_arrow_host: arrow::ArrowHost = 0;
-#[unsafe(no_mangle)]
 pub static reovim_insert_lifecycle_host: lifecycle::LifecycleHost = 0;
-#[unsafe(no_mangle)]
 pub static reovim_insert_movement_host: movement::MovementHost = 0;
-#[unsafe(no_mangle)]
 pub static reovim_insert_motion_host: motion::MotionHost = 0;
-#[unsafe(no_mangle)]
 pub static reovim_insert_controller_host: controller::ControllerHost = 0;
-#[unsafe(no_mangle)]
 pub static reovim_insert_text_host: text::InsertTextHost = 0;
-#[unsafe(no_mangle)]
 pub static reovim_insert_ui_host: ui::InsertUiHost = 0;
-#[unsafe(no_mangle)]
 pub static reovim_insert_escape_host: escape::EscapeHost = 0;
-#[unsafe(no_mangle)]
 pub static reovim_insert_redraw_host: redraw::RedrawHost = 0;
-#[unsafe(no_mangle)]
 pub static reovim_insert_entry_host: machine::EntryHost = 0;
-#[unsafe(no_mangle)]
 pub static reovim_insert_dispatch_host: dispatch::DispatchHost = 0;
 
 const EDIT: *const EditHost = &raw const reovim_edit_host;

@@ -78,7 +78,6 @@ pub(super) unsafe extern "C" fn reovim_mapping_source_line() -> i32 {
     }
 }
 
-#[unsafe(no_mangle)]
 pub static reovim_mapping_host: MappingHost = MappingHost(0);
 
 impl MappingHost {

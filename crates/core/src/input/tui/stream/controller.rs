@@ -27,7 +27,6 @@ unsafe extern "C" {
 
 /// # Safety
 /// `input`, `loop_`, and `ti` point to valid Neovim TUI structures per `tinput_init`.
-#[unsafe(export_name = "tinput_init")]
 pub unsafe extern "C" fn tinput_init(input: Input, loop_: Input, ti: Input) {
     unsafe {
         let h = tinput_layout();

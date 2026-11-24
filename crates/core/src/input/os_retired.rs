@@ -1,7 +1,12 @@
 //! Retired `os/input.c`: under REOVIM_RUST_CORE the C file no longer compiles.
 //! Its C entry points, file-static state, `reovim_breakcheck_count`, and
 //! `reovim_os_input_host` live here.
-#![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
+#![allow(
+    dead_code,
+    non_upper_case_globals,
+    non_snake_case,
+    clippy::missing_safety_doc
+)]
 
 use super::{
     MouseClicks, OsHost, reovim_cursorhold_event, reovim_fast_breakcheck, reovim_input_available,
@@ -74,7 +79,6 @@ pub(super) static mut MOUSE_CLICKS: MouseClicks = MouseClicks {
 };
 pub(super) static mut EVENT_INDEX: i32 = 0;
 
-#[unsafe(no_mangle)]
 pub static mut reovim_breakcheck_count: i32 = 0;
 
 pub(super) use crate::event::lifecycle::leave::getout;
@@ -135,10 +139,8 @@ pub(super) unsafe fn reovim_os_is_terminal(descriptor: i32) -> bool {
     unsafe { uv_guess_handle(descriptor) == UV_TTY }
 }
 
-#[unsafe(no_mangle)]
 pub static reovim_os_input_host: OsHost = 0;
 
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn input_start() {
     unsafe { reovim_input_start(&raw const reovim_os_input_host) }
 }

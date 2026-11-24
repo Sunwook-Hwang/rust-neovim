@@ -217,5 +217,4 @@ entry! {
         len: i32) -> i32;
 }
 
-#[unsafe(no_mangle)]
 pub static reovim_digraph_host: u8 = 0;

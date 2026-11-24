@@ -4,7 +4,7 @@
 //! callbacks the table named now live here. Every scalar host field is the value of the
 //! original C initializer and every pointer names the same object or function (checked by
 //! `tests/render_retired_lua_profile_verify.py`).
-#![allow(non_upper_case_globals)]
+#![allow(dead_code, non_upper_case_globals)]
 use super::encode::reovim_lua_push_value;
 use super::*;
 
@@ -62,14 +62,12 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_stack_error(size: i32) {
     }
 }
 
-#[unsafe(no_mangle)]
 pub static reovim_lua_converter_host: ConverterHost = 0;
 
 #[repr(transparent)]
 pub struct Address(*const ());
 unsafe impl Sync for Address {}
 /// The ported `static` callbacks, in the order the verify test expects.
-#[unsafe(no_mangle)]
 pub static reovim_lua_converter_native_callbacks: [Address; 4] = [
     Address(reovim_lua_container_stack_error as *const ()),
     Address(reovim_lua_nil_reference as *const ()),
@@ -77,11 +75,9 @@ pub static reovim_lua_converter_native_callbacks: [Address; 4] = [
     Address(reovim_lua_stack_error as *const ()),
 ];
 /// `&typval_conv_special`.
-#[unsafe(no_mangle)]
 pub static reovim_lua_converter_native_state: [Address; 1] =
     [Address((&raw const typval_conv_special).cast())];
 /// The `nlua_ref_state_t` offsets the callbacks read: `nil_ref`, `empty_dict_ref`.
-#[unsafe(no_mangle)]
 pub static reovim_lua_converter_native_constants: [usize; 2] = [
     core::mem::offset_of!(RefState, nil_ref),
     core::mem::offset_of!(RefState, empty_dict_ref),

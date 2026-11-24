@@ -76,7 +76,7 @@ unsafe fn clipboard_provider(setting: bool, args: *mut List) -> Value {
     }
 }
 
-#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
 pub static reovim_clipboard_host: u8 = 0;
 
 #[inline]
@@ -378,7 +378,6 @@ pub unsafe extern "C-unwind" fn get_clipboard(
 
 /// # Safety
 /// Direct C entry point for `set_clipboard`.
-#[unsafe(export_name = "set_clipboard")]
 pub unsafe extern "C-unwind" fn set_clipboard(name: i32, reg: *mut YankRegister) {
     unsafe { reovim_clipboard_set(name, reg) }
 }

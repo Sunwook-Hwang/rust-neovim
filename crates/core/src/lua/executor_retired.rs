@@ -218,7 +218,6 @@ pub unsafe extern "C-unwind" fn nlua_error(state: *mut State, message: *const u8
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_pcall(state: *mut State, nargs: i32, nresults: i32) -> i32 {
     unsafe { reovim_lua_pcall(state, nargs, nresults, host()) }
 }
@@ -241,13 +240,11 @@ pub unsafe extern "C-unwind" fn nlua_get_global_ref_count() -> i32 {
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_init(argv: *mut *mut u8, argc: i32, lua_arg0: i32) {
     unsafe { reovim_lua_init(argv, argc, lua_arg0, host()) }
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_run_script(argv: *mut *mut u8, argc: i32, lua_arg0: i32) -> ! {
     unsafe { reovim_lua_run_script(argv, argc, lua_arg0, host()) }
 }
@@ -340,7 +337,6 @@ pub unsafe extern "C-unwind" fn nlua_call_user_expand_func(
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_exec_ga(array: *mut GArray, name: *const u8) {
     unsafe { reovim_lua_exec_ga(array, name, host()) }
 }
@@ -423,7 +419,6 @@ pub unsafe extern "C-unwind" fn ex_luafile(command: *mut ExCommand) {
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_exec_file(path: *const u8) -> bool {
     unsafe { reovim_lua_exec_file(path, host()) }
 }
@@ -479,7 +474,6 @@ pub unsafe extern "C-unwind" fn nlua_funcref_str(ref_: i32, arena: *mut Arena) -
 }
 /// # Safety
 /// As the C function.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn nlua_init_defaults() {
     unsafe { reovim_lua_init_defaults(host()) }
 }
@@ -858,7 +852,6 @@ pub struct Address(*const ());
 unsafe impl Sync for Address {}
 
 /// The ported `static` callbacks and Lua C functions, in the order the test names them.
-#[unsafe(no_mangle)]
 pub static reovim_lua_native_callbacks: [Address; 63] = [
     Address(reovim_lua_track_ref as *const ()),
     Address(reovim_lua_runtime_message as *const ()),
@@ -928,7 +921,6 @@ pub static reovim_lua_native_callbacks: [Address; 63] = [
 /// The file-scope objects the host table points to: `global_lstate`, `in_fast_callback`,
 /// `in_script`, `require_ref`, `expand_result_array`, `reovim_lua_key_recursive`,
 /// `main_thread`, `builtin_modules`.
-#[unsafe(no_mangle)]
 pub static reovim_lua_native_state: [Address; 8] = [
     Address((&raw const global_lstate).cast()),
     Address((&raw const in_fast_callback).cast()),
@@ -940,7 +932,6 @@ pub static reovim_lua_native_state: [Address; 8] = [
     Address((&raw const BUILTIN_MODULES).cast()),
 ];
 /// Constants the ported helpers use, in the order the test names them.
-#[unsafe(no_mangle)]
 pub static reovim_lua_native_constants: [usize; 6] = [
     LOOP_UV,
     LOOP_EVENTS,

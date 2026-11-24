@@ -3079,7 +3079,6 @@ static TERMINAL_CALLBACKS: SyncTerminalOptions = SyncTerminalOptions(channel::Te
 });
 // Integer fields mirror the C initializer expressions (offsetof/enums/keyset bits);
 // tests/api_retired_vim_verify.py checks every one against the C headers.
-#[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static reovim_api_vim_host: Host = 0;
 /// C `MAXPATHL` stack scratch for `nvim_set_current_dir` (asserted by the retirement test).

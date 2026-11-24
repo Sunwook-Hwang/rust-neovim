@@ -675,7 +675,6 @@ pub unsafe extern "C" fn reovim_api_object_to_vim_native(
 // `api/private/converter.c` is not compiled under REOVIM_RUST_CORE.
 /// # Safety
 /// Retains Neovim's `vim_to_object` C entry point contract.
-#[unsafe(export_name = "vim_to_object")]
 pub unsafe extern "C" fn entry_vim_to_object(
     tv: *mut Value,
     arena: *mut Arena,

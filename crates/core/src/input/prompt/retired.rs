@@ -18,7 +18,6 @@ pub struct NativeCallback(*const ());
 // SAFETY: function addresses are immutable.
 unsafe impl Sync for NativeCallback {}
 /// The ported static callbacks, in this order, for `tests/input_retired_input_verify.py`.
-#[unsafe(no_mangle)]
 pub static reovim_input_native_callbacks: [NativeCallback; 1] =
     [NativeCallback(reovim_input_native_translation as *const ())];
 
