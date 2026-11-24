@@ -4,6 +4,7 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::control::{ControlHost, SortCallback, SortInfo};
 use super::*;
+use crate::value::expression::evaluator::funcs_retired::Data;
 
 use crate::ffi::libc_ext::qsort;
 
@@ -458,22 +459,12 @@ val_entry!("tv_list_slice_or_index", entry_tv_list_slice_or_index, reovim_tv_lis
 expr_entry!("tv_list_join", entry_tv_list_join, reovim_tv_list_join, (gap: *mut GArray, l: *mut List, sep: *const u8) -> i32);
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "f_join")]
-pub unsafe extern "C" fn entry_f_join(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+pub unsafe extern "C" fn f_join(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { super::expression::reovim_f_join(&raw const reovim_expression_host, argvars, rettv) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "f_list2str")]
-pub unsafe extern "C" fn entry_f_list2str(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+pub unsafe extern "C" fn f_list2str(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe {
         super::expression::reovim_f_list2str(&raw const reovim_expression_host, argvars, rettv)
     }
@@ -481,24 +472,14 @@ pub unsafe extern "C" fn entry_f_list2str(
 expr_entry!("tv_list_remove", entry_tv_list_remove, reovim_tv_list_remove, (args: *mut Value, ret: *mut Value, message: *const u8) -> ());
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "f_sort")]
-pub unsafe extern "C" fn entry_f_sort(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+pub unsafe extern "C" fn f_sort(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe {
         super::control::reovim_value_sort(&raw const reovim_value_control_host, argvars, rettv)
     }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "f_uniq")]
-pub unsafe extern "C" fn entry_f_uniq(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+pub unsafe extern "C" fn f_uniq(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe {
         super::control::reovim_value_uniq(&raw const reovim_value_control_host, argvars, rettv)
     }
@@ -604,22 +585,12 @@ val_entry!("tv_blob_set_append", entry_tv_blob_set_append, reovim_tv_blob_set_ap
 val_entry!("tv_blob_remove", entry_tv_blob_remove, reovim_tv_blob_remove, (args: *mut Value, tv: *mut Value, arg_error: *const u8) -> ());
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "f_blob2list")]
-pub unsafe extern "C" fn entry_f_blob2list(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+pub unsafe extern "C" fn f_blob2list(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { super::reovim_f_blob2list(&raw const reovim_value_host, argvars, rettv) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "f_list2blob")]
-pub unsafe extern "C" fn entry_f_list2blob(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+pub unsafe extern "C" fn f_list2blob(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { super::reovim_f_list2blob(&raw const reovim_value_host, argvars, rettv) }
 }
 val_entry!("tv_list_alloc_ret", entry_tv_list_alloc_ret, reovim_tv_list_alloc_ret, (tv: *mut Value, len: isize) -> *mut List);
@@ -627,46 +598,26 @@ val_entry!("tv_dict_alloc_lock", entry_tv_dict_alloc_lock, reovim_tv_dict_alloc_
 val_entry!("tv_dict_alloc_ret", entry_tv_dict_alloc_ret, reovim_tv_dict_alloc_ret, (tv: *mut Value) -> ());
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "f_items")]
-pub unsafe extern "C" fn entry_f_items(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+pub unsafe extern "C" fn f_items(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { super::expression::reovim_f_items(&raw const reovim_expression_host, argvars, rettv) }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "f_keys")]
-pub unsafe extern "C" fn entry_f_keys(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+pub unsafe extern "C" fn f_keys(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe {
         super::control::reovim_value_keys(&raw const reovim_value_control_host, argvars, rettv)
     }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "f_values")]
-pub unsafe extern "C" fn entry_f_values(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+pub unsafe extern "C" fn f_values(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe {
         super::control::reovim_value_values(&raw const reovim_value_control_host, argvars, rettv)
     }
 }
 /// # Safety
 /// Retains the C entry point of the retired `eval/typval.c`; same contract as the C function.
-#[unsafe(export_name = "f_has_key")]
-pub unsafe extern "C" fn entry_f_has_key(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *const c_void,
-) {
+pub unsafe extern "C" fn f_has_key(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe {
         super::expression::reovim_f_has_key(&raw const reovim_expression_host, argvars, rettv)
     }

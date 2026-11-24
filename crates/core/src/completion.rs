@@ -1,4 +1,5 @@
 //! Completion context parsing and display borrow the native expansion state.
+pub mod ex_getln_retired;
 use crate::options::{OptionHost, bytes, field, load};
 use core::{ffi::c_void, ptr};
 
@@ -4939,7 +4940,6 @@ internal!(reovim_open_cmdwin, () -> i32, h, {
 });
 
 pub mod boundary;
-pub mod ex_getln_retired;
 
 pub mod user;
 

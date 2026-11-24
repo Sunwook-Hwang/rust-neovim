@@ -11,6 +11,7 @@
 use super::ApiError;
 use super::control::ControlHost;
 use crate::maps::Map;
+use crate::options::OptionSet;
 use core::{ffi::c_void, ptr};
 
 /// Opaque by-value ABI shell matching C `WinConfig` (verified via cc probe: size 480, align 8).
@@ -213,7 +214,6 @@ pub unsafe extern "C" fn check_lnums_nested(current: bool) {
         super::control::reovim_check_lnums_nested(current, &raw const reovim_window_control_host)
     }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn close_others(message: i32, force: i32) {
     unsafe { super::frame::reovim_close_others(message, force, &raw const REOVIM_WINDOW_HOST.0) }
 }
@@ -231,13 +231,15 @@ pub unsafe extern "C" fn command_height() {
 pub unsafe extern "C" fn curwin_init() {
     unsafe { super::control::reovim_curwin_init(&raw const reovim_window_control_host) }
 }
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn did_set_winminheight(args: *mut c_void) -> *const u8 {
-    unsafe { super::frame::reovim_did_set_winminheight(args, &raw const REOVIM_WINDOW_HOST.0) }
+pub unsafe extern "C" fn did_set_winminheight(args: *mut OptionSet) -> *const u8 {
+    unsafe {
+        super::frame::reovim_did_set_winminheight(args.cast(), &raw const REOVIM_WINDOW_HOST.0)
+    }
 }
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn did_set_winminwidth(args: *mut c_void) -> *const u8 {
-    unsafe { super::frame::reovim_did_set_winminwidth(args, &raw const REOVIM_WINDOW_HOST.0) }
+pub unsafe extern "C" fn did_set_winminwidth(args: *mut OptionSet) -> *const u8 {
+    unsafe {
+        super::frame::reovim_did_set_winminwidth(args.cast(), &raw const REOVIM_WINDOW_HOST.0)
+    }
 }
 pub unsafe extern "C" fn do_window(command: i32, count: i32, extra: i32) {
     unsafe {
@@ -303,11 +305,9 @@ pub unsafe extern "C" fn snapshot_windows_scroll_size() {
 pub unsafe extern "C" fn tabpage_index(target: *mut c_void) -> i32 {
     unsafe { super::reovim_tabpage_index(target, &raw const REOVIM_WINDOW_HOST.0) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tabpage_move(nr: i32) {
     unsafe { super::frame::reovim_tabpage_move(nr, &raw const REOVIM_WINDOW_HOST.0) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn trigger_tabclosedpre(tab: *mut c_void) {
     unsafe { super::frame::reovim_trigger_tabclosedpre(tab, &raw const REOVIM_WINDOW_HOST.0) }
 }
@@ -366,7 +366,6 @@ pub unsafe extern "C" fn win_drag_status_line(dragwin: *mut c_void, offset: i32)
         super::frame::reovim_win_drag_status_line(dragwin, offset, &raw const REOVIM_WINDOW_HOST.0)
     }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn win_enter(window: *mut c_void, sync: bool) {
     unsafe { super::control::reovim_win_enter(window, sync, &raw const reovim_window_control_host) }
 }
@@ -379,7 +378,6 @@ pub unsafe extern "C" fn win_find_by_handle(id: i32) -> *mut c_void {
 pub unsafe extern "C" fn win_fix_current_dir() {
     unsafe { super::frame::reovim_win_fix_current_dir(&raw const REOVIM_WINDOW_HOST.0) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn win_goto(window: *mut c_void) {
     unsafe { super::frame::reovim_win_goto(window, &raw const REOVIM_WINDOW_HOST.0) }
 }
@@ -432,7 +430,6 @@ pub unsafe extern "C" fn win_setwidth(width: i32) {
 pub unsafe extern "C" fn win_setwidth_win(width: i32, win: *mut c_void) {
     unsafe { super::frame::reovim_win_setwidth_win(width, win, &raw const REOVIM_WINDOW_HOST.0) }
 }
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn win_split(size: i32, flags: i32) -> i32 {
     unsafe { super::frame::reovim_win_split(size, flags, &raw const REOVIM_WINDOW_HOST.0) }
 }

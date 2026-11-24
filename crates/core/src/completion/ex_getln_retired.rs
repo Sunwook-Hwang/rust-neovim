@@ -24,6 +24,7 @@ use super::{
     reovim_script_get, reovim_text_locked, reovim_text_or_buf_locked, reovim_tilde_replace,
     reovim_ui_ext_cmdline_block_append, reovim_unputcmdline, reovim_vim_strsave_fnameescape,
 };
+use crate::value::expression::evaluator::funcs_retired::Data;
 use crate::{
     decoration::{ApiArray, ApiString},
     host_tables::option,
@@ -147,7 +148,6 @@ pub unsafe extern "C" fn c_cmdpreview_get_ns() -> i32 {
 
 /// # Safety
 /// Arguments follow the C contract of `getcmdline`.
-#[unsafe(export_name = "getcmdline")]
 pub unsafe extern "C" fn c_getcmdline(
     firstc: i32,
     count: i32,
@@ -166,7 +166,6 @@ pub unsafe extern "C" fn c_getcmdline(
 
 /// # Safety
 /// Arguments follow the C contract of `getcmdline_prompt`.
-#[unsafe(export_name = "getcmdline_prompt")]
 pub unsafe extern "C" fn c_getcmdline_prompt(
     firstc: i32,
     prompt: *const u8,
@@ -200,7 +199,6 @@ pub unsafe extern "C" fn c_check_opt_wim() -> i32 {
 
 /// # Safety
 /// Runs on the editor thread.
-#[unsafe(export_name = "text_locked")]
 pub unsafe extern "C" fn c_text_locked() -> bool {
     unsafe { reovim_text_locked(option()) }
 }
@@ -213,7 +211,6 @@ pub unsafe extern "C" fn c_text_locked_msg() {
 
 /// # Safety
 /// Runs on the editor thread.
-#[unsafe(export_name = "get_text_locked_msg")]
 pub unsafe extern "C" fn c_get_text_locked_msg() -> *const u8 {
     unsafe { reovim_get_text_locked_msg(&raw const reovim_command_boundary_host) }
 }
@@ -381,93 +378,56 @@ pub unsafe extern "C" fn c_get_cmdline_last_prompt_id() -> u32 {
 
 /// # Safety
 /// Arguments follow the C contract of `f_getcmdcomplpat`.
-#[unsafe(export_name = "f_getcmdcomplpat")]
-pub unsafe extern "C" fn c_f_getcmdcomplpat(
-    _argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *mut c_void,
-) {
+pub unsafe extern "C" fn f_getcmdcomplpat(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { reovim_f_getcmdcomplpat(rettv, &raw const reovim_command_boundary_host) }
 }
 
 /// # Safety
 /// Arguments follow the C contract of `f_getcmdcompltype`.
-#[unsafe(export_name = "f_getcmdcompltype")]
-pub unsafe extern "C" fn c_f_getcmdcompltype(
-    _argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *mut c_void,
-) {
+pub unsafe extern "C" fn f_getcmdcompltype(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { reovim_f_getcmdcompltype(rettv, &raw const reovim_command_boundary_host) }
 }
 
 /// # Safety
 /// Arguments follow the C contract of `f_getcmdline`.
-#[unsafe(export_name = "f_getcmdline")]
-pub unsafe extern "C" fn c_f_getcmdline(
-    _argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *mut c_void,
-) {
+pub unsafe extern "C" fn f_getcmdline(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { reovim_f_getcmdline(rettv, &raw const reovim_command_boundary_host) }
 }
 
 /// # Safety
 /// Arguments follow the C contract of `f_getcmdpos`.
-#[unsafe(export_name = "f_getcmdpos")]
-pub unsafe extern "C" fn c_f_getcmdpos(
-    _argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *mut c_void,
-) {
+pub unsafe extern "C" fn f_getcmdpos(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { reovim_f_getcmdpos(rettv, &raw const reovim_command_boundary_host) }
 }
 
 /// # Safety
 /// Arguments follow the C contract of `f_getcmdprompt`.
-#[unsafe(export_name = "f_getcmdprompt")]
-pub unsafe extern "C" fn c_f_getcmdprompt(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    fptr: *mut c_void,
-) {
-    unsafe { reovim_f_getcmdprompt(argvars, rettv, fptr, option()) }
+pub unsafe extern "C" fn f_getcmdprompt(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
+    unsafe { reovim_f_getcmdprompt(argvars, rettv, fptr.null.cast_mut(), option()) }
 }
 
 /// # Safety
 /// Arguments follow the C contract of `f_getcmdscreenpos`.
-#[unsafe(export_name = "f_getcmdscreenpos")]
-pub unsafe extern "C" fn c_f_getcmdscreenpos(
-    _argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *mut c_void,
-) {
+pub unsafe extern "C" fn f_getcmdscreenpos(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { reovim_f_getcmdscreenpos(rettv, &raw const reovim_command_boundary_host) }
 }
 
 /// # Safety
 /// Arguments follow the C contract of `f_getcmdtype`.
-#[unsafe(export_name = "f_getcmdtype")]
-pub unsafe extern "C" fn c_f_getcmdtype(
-    _argvars: *mut Value,
-    rettv: *mut Value,
-    _fptr: *mut c_void,
-) {
+pub unsafe extern "C" fn f_getcmdtype(_argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
     unsafe { reovim_f_getcmdtype(rettv, &raw const reovim_command_boundary_host) }
 }
 
 /// # Safety
 /// Arguments follow the C contract of `f_setcmdline`.
-#[unsafe(export_name = "f_setcmdline")]
-pub unsafe extern "C" fn c_f_setcmdline(argvars: *mut Value, rettv: *mut Value, fptr: *mut c_void) {
-    unsafe { reovim_f_setcmdline(argvars, rettv, fptr, option()) }
+pub unsafe extern "C" fn f_setcmdline(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
+    unsafe { reovim_f_setcmdline(argvars, rettv, fptr.null.cast_mut(), option()) }
 }
 
 /// # Safety
 /// Arguments follow the C contract of `f_setcmdpos`.
-#[unsafe(export_name = "f_setcmdpos")]
-pub unsafe extern "C" fn c_f_setcmdpos(argvars: *mut Value, rettv: *mut Value, fptr: *mut c_void) {
-    unsafe { reovim_f_setcmdpos(argvars, rettv, fptr, option()) }
+pub unsafe extern "C" fn f_setcmdpos(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
+    unsafe { reovim_f_setcmdpos(argvars, rettv, fptr.null.cast_mut(), option()) }
 }
 
 /// # Safety
@@ -494,8 +454,7 @@ pub unsafe extern "C" fn c_cmdline_init() {
 
 /// # Safety
 /// Arguments follow the C contract of `did_set_cedit`.
-#[unsafe(export_name = "did_set_cedit")]
-pub unsafe extern "C" fn c_did_set_cedit(args: *mut OptionSet) -> *const u8 {
+pub unsafe extern "C" fn did_set_cedit(args: *mut OptionSet) -> *const u8 {
     unsafe { crate::options::reovim_did_set_cedit(args, option()) }
 }
 
@@ -524,13 +483,8 @@ pub unsafe extern "C" fn c_get_user_input(
 
 /// # Safety
 /// Arguments follow the C contract of `f_wildtrigger`.
-#[unsafe(export_name = "f_wildtrigger")]
-pub unsafe extern "C" fn c_f_wildtrigger(
-    argvars: *mut Value,
-    rettv: *mut Value,
-    fptr: *mut c_void,
-) {
-    unsafe { reovim_f_wildtrigger(argvars, rettv, fptr, option()) }
+pub unsafe extern "C" fn f_wildtrigger(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
+    unsafe { reovim_f_wildtrigger(argvars, rettv, fptr.null.cast_mut(), option()) }
 }
 
 // Host helper accessors previously defined in `ex_getln.c` (referenced by `reovim_option_host`).
