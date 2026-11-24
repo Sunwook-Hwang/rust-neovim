@@ -15,20 +15,11 @@ pub struct PromptHost {
     pub os: *const OsHost,
     pub options: *const OptionHost,
     pub allocation: *const AllocationHost,
-    pub byte_lengths: *const u8,
     pub mapped_control_c: *mut i32,
     pub no_wait: *mut i32,
     pub wait_return: *mut bool,
-    pub scrolled: *const i32,
-    pub keep_message: *const *mut u8,
-    pub keep_highlight: *const i32,
     pub command_row: *mut i32,
     pub message_row: *const i32,
-    pub return_highlight: i32,
-    pub expand_nothing: i32,
-    pub ignore_key: i32,
-    pub left_mouse: i32,
-    pub zero_key: i32,
     pub translate: unsafe extern "C" fn(*const u8) -> *const u8,
 }
 impl PromptHost {
@@ -71,6 +62,17 @@ impl PromptHost {
     }
 }
 
+/// `HLF_R` (`hlf_T`).
+const HLF_R: i32 = 18;
+/// `EXPAND_NOTHING`.
+const EXPAND_NOTHING: i32 = 0;
+/// `K_IGNORE` = `TERMCAP2KEY(KS_EXTRA, KE_IGNORE)`.
+const K_IGNORE: i32 = -13821;
+/// `K_LEFTMOUSE` = `TERMCAP2KEY(KS_EXTRA, KE_LEFTMOUSE)`.
+const K_LEFTMOUSE: i32 = -11517;
+/// `K_ZERO` = `TERMCAP2KEY(KS_ZERO, KE_FILLER)`.
+const K_ZERO: i32 = -22783;
+
 unsafe extern "C" {
     fn snprintf(out: *mut u8, size: usize, format: *const u8, ...) -> i32;
     fn atoi(text: *const u8) -> i32;
@@ -91,7 +93,7 @@ pub unsafe extern "C" fn reovim_ask_yesno(question: *const u8, host: *const Prom
         let prompt = allocation::reovim_xstrdup(input.io_buffer, h.allocation);
         let mut answer = 32;
         while !matches!(answer, 121 | 110) {
-            answer = reovim_prompt_for_input(prompt, h.return_highlight, true, ptr::null_mut(), h);
+            answer = reovim_prompt_for_input(prompt, HLF_R, true, ptr::null_mut(), h);
             if matches!(answer, 3 | 27) {
                 answer = 110;
                 if !h.external_messages() {
@@ -157,13 +159,13 @@ pub unsafe extern "C" fn reovim_get_keystroke(events: *mut c_void, host: *const 
                 let third = *bytes.add(2);
                 let key = match second {
                     254 => 128,
-                    255 => h.zero_key,
+                    255 => K_ZERO,
                     _ => -(second as i32 + ((third as i32) << 8)),
                 };
                 if second == 252
-                    || key == h.ignore_key
+                    || key == K_IGNORE
                     || (crate::cursor::mouse::reovim_is_mouse_key(key, b.mouse)
-                        && key != h.left_mouse)
+                        && key != K_LEFTMOUSE)
                 {
                     if second == 252 {
                         *modifiers = third as i32;
@@ -231,7 +233,7 @@ pub unsafe extern "C" fn reovim_prompt_for_input(
             -1,
             prompt,
             highlight,
-            h.expand_nothing,
+            EXPAND_NOTHING,
             ptr::null(),
             core::mem::zeroed(),
             one_key,

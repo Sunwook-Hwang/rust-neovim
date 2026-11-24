@@ -1,14 +1,13 @@
 //! Retired `input.c` (REOVIM_RUST_CORE): its three C entry points, the
 //! `reovim_prompt_input_host` table and the `static` translation callback the table named
-//! now live here. Every scalar host field is the value of the original C initializer and
-//! every pointer names the same object or function, except four collapsed fields that are
-//! null (see the table below; checked by `tests/input_retired_input_verify.py`).
+//! now live here. Every pointer names the same object or function as the original C
+//! initializer (checked by `tests/input_retired_input_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{PromptHost, reovim_ask_yesno, reovim_get_keystroke, reovim_prompt_for_input};
 use crate::{
     allocation::AllocationHost, input::buffer::BufferHost, input::os::OsHost, options::OptionHost,
 };
-use core::{ffi::c_void, ptr};
+use core::ffi::c_void;
 
 // Declarations mirror the C globals; other modules spell some of the same symbols with
 // other pointee types.
@@ -24,17 +23,6 @@ unsafe extern "C" {
     static mut cmdline_row: i32;
     static msg_row: i32;
 }
-
-/// `HLF_R` (`hlf_T`).
-const HLF_R: i32 = 18;
-/// `EXPAND_NOTHING`.
-const EXPAND_NOTHING: i32 = 0;
-/// `K_IGNORE` = `TERMCAP2KEY(KS_EXTRA, KE_IGNORE)`.
-const K_IGNORE: i32 = -13821;
-/// `K_LEFTMOUSE` = `TERMCAP2KEY(KS_EXTRA, KE_LEFTMOUSE)`.
-const K_LEFTMOUSE: i32 = -11517;
-/// `K_ZERO` = `TERMCAP2KEY(KS_ZERO, KE_FILLER)`.
-const K_ZERO: i32 = -22783;
 
 /// The `static` `reovim_input_translation` of the retired file. `_()` does not translate
 /// in this build (`ENABLE_LIBINTL=OFF`), so it returns its argument.
@@ -55,31 +43,21 @@ pub static reovim_input_native_callbacks: [NativeCallback; 1] =
 // SAFETY: the table is immutable; its pointers name process-lifetime objects.
 unsafe impl Sync for PromptHost {}
 
-// `byte_lengths`, `scrolled`, `keep_message` and `keep_highlight` are null: the prompt
-// kernels read `utf8len_tab` as `crate::utf8::lead_length` and `msg_scrolled`, `keep_msg`
-// and `keep_msg_hl_id` through the message host they already reach (`buffers->input->
-// messages`), so this table no longer names those C globals. The fields stay for the
-// layout of `reovim_input_prompt_defs.h`, which C files still include.
+// The prompt kernels read `utf8len_tab` as `crate::utf8::lead_length`, `msg_scrolled`,
+// `keep_msg` and `keep_msg_hl_id` through the message host (`buffers->input->messages`),
+// and `HLF_R`, `EXPAND_NOTHING` and the `K_*` keys as Rust constants, so the table no
+// longer carries those fields.
 #[unsafe(no_mangle)]
 pub static reovim_prompt_input_host: PromptHost = PromptHost {
     buffers: &raw const reovim_input_buffer_host,
     os: &raw const reovim_os_input_host,
     options: &raw const reovim_option_host,
     allocation: &raw const reovim_allocation_host,
-    byte_lengths: ptr::null(),
     mapped_control_c: &raw mut mapped_ctrl_c,
     no_wait: &raw mut no_wait_return,
     wait_return: &raw mut need_wait_return,
-    scrolled: ptr::null(),
-    keep_message: ptr::null(),
-    keep_highlight: ptr::null(),
     command_row: &raw mut cmdline_row,
     message_row: &raw const msg_row,
-    return_highlight: HLF_R,
-    expand_nothing: EXPAND_NOTHING,
-    ignore_key: K_IGNORE,
-    left_mouse: K_LEFTMOUSE,
-    zero_key: K_ZERO,
     translate: reovim_input_native_translation,
 };
 

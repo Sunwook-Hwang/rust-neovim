@@ -8,23 +8,13 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::*;
 use crate::allocation::Block;
-use crate::api::incoming::{
-    reovim_api_direct_api_clear_error, reovim_api_direct_ns_initialized,
-    reovim_api_indirect_reovim_lua_argument_conversion_error,
-    reovim_api_indirect_reovim_lua_context, reovim_api_indirect_reovim_lua_invalid_channel,
-    reovim_api_indirect_reovim_lua_runtime_error, reovim_api_indirect_reovim_lua_try_enter,
-    reovim_api_indirect_reovim_lua_try_leave,
-};
 use crate::cursor::CursorHost;
-use crate::filesystem::buffered::{
-    Descriptor, entry_file_close, entry_file_open_stdin, entry_file_read,
-};
 use crate::garray::{ArrayHost, GArray};
 use crate::lua::converter::stdlib::StdlibHost;
 use crate::value::ValueHost;
 use crate::value::expression::evaluator::parser::ScriptContext;
 use crate::value::expression::evaluator::userfunc::ExCommand;
-use core::mem::{size_of, transmute};
+use core::mem::size_of;
 
 // C functions and globals the table and the ported helpers name. Other modules declare some
 // of them with other pointee types or the other unwind ABI.
@@ -62,56 +52,56 @@ unsafe extern "C-unwind" {
     #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
     static stderr: *mut c_void;
 
-    fn check_secure() -> bool;
-    fn ui_remove_cb(namespace: u32, checkerr: bool);
-    fn os_getenv_noalloc(name: *const u8) -> *mut u8;
-    fn multiqueue_empty(queue: *mut c_void) -> bool;
-    fn multiqueue_process_events(queue: *mut c_void);
-    fn os_hrtime() -> u64;
-    fn ui_flush();
-    fn vgetc() -> i32;
-    fn time_push(rel: *mut u64, start: *mut u64);
-    fn cmd_source_buffer(command: *const c_void, lua: bool);
-    fn script_get(command: *mut c_void, length: *mut usize) -> *mut u8;
-    fn rpc_send_call(
+    pub(super) fn check_secure() -> bool;
+    pub(super) fn ui_remove_cb(namespace: u32, checkerr: bool);
+    pub(super) fn os_getenv_noalloc(name: *const u8) -> *mut u8;
+    pub(super) fn multiqueue_empty(queue: *mut c_void) -> bool;
+    pub(super) fn multiqueue_process_events(queue: *mut c_void);
+    pub(super) fn os_hrtime() -> u64;
+    pub(super) fn ui_flush();
+    pub(super) fn vgetc() -> i32;
+    pub(super) fn time_push(rel: *mut u64, start: *mut u64);
+    pub(super) fn cmd_source_buffer(command: *const c_void, lua: bool);
+    pub(super) fn script_get(command: *mut c_void, length: *mut usize) -> *mut u8;
+    pub(super) fn rpc_send_call(
         channel: u64,
         method: *const u8,
         args: ApiArray,
         result_mem: *mut *mut Block,
         error: *mut ApiError,
     ) -> ApiObject;
-    fn rpc_send_event(channel: u64, name: *const u8, args: ApiArray) -> bool;
-    fn special_to_buf(key: i32, modifiers: i32, escape_ks: bool, dst: *mut u8) -> u32;
-    fn vim_unescape_ks(text: *mut u8);
-    fn find_internal_func(name: *const u8) -> *const c_void;
-    fn nlua_add_api_functions(state: *mut State);
-    fn nlua_init_types(state: *mut State);
-    fn nlua_treesitter_init(state: *mut State);
-    fn nlua_treesitter_free();
-    fn luaopen_luv(state: *mut State) -> i32;
-    fn os_env_exists(name: *const u8, nonempty: bool) -> bool;
-    fn os_exit(status: i32) -> !;
-    fn script_is_lua(id: i32) -> bool;
-    fn fix_fname(name: *const u8) -> *mut u8;
-    fn find_script_by_name(name: *mut u8) -> i32;
-    fn new_script_item(name: *mut u8, id: *mut i32) -> *mut c_void;
-    fn ui_add_cb(namespace: u32, callback: i32, extensions: *mut bool);
-    fn u_save(top: i32, bottom: i32) -> i32;
-    fn ml_get_buf(buffer: *mut c_void, line: i32) -> *mut u8;
-    fn ml_get_buf_len(buffer: *mut c_void, line: i32) -> i32;
-    fn ml_replace(line: i32, text: *mut u8, copy: bool) -> i32;
-    fn redraw_curbuf_later(kind: i32);
-    fn ui_ext_cmdline_block_leave();
-    fn msg_putchar(c: i32);
-    fn uc_split_args_iter(
+    pub(super) fn rpc_send_event(channel: u64, name: *const u8, args: ApiArray) -> bool;
+    pub(super) fn special_to_buf(key: i32, modifiers: i32, escape_ks: bool, dst: *mut u8) -> u32;
+    pub(super) fn vim_unescape_ks(text: *mut u8);
+    pub(super) fn find_internal_func(name: *const u8) -> *const c_void;
+    pub(super) fn nlua_add_api_functions(state: *mut State);
+    pub(super) fn nlua_init_types(state: *mut State);
+    pub(super) fn nlua_treesitter_init(state: *mut State);
+    pub(super) fn nlua_treesitter_free();
+    pub(super) fn luaopen_luv(state: *mut State) -> i32;
+    pub(super) fn os_env_exists(name: *const u8, nonempty: bool) -> bool;
+    pub(super) fn os_exit(status: i32) -> !;
+    pub(super) fn script_is_lua(id: i32) -> bool;
+    pub(super) fn fix_fname(name: *const u8) -> *mut u8;
+    pub(super) fn find_script_by_name(name: *mut u8) -> i32;
+    pub(super) fn new_script_item(name: *mut u8, id: *mut i32) -> *mut c_void;
+    pub(super) fn ui_add_cb(namespace: u32, callback: i32, extensions: *mut bool);
+    pub(super) fn u_save(top: i32, bottom: i32) -> i32;
+    pub(super) fn ml_get_buf(buffer: *mut c_void, line: i32) -> *mut u8;
+    pub(super) fn ml_get_buf_len(buffer: *mut c_void, line: i32) -> i32;
+    pub(super) fn ml_replace(line: i32, text: *mut u8, copy: bool) -> i32;
+    pub(super) fn redraw_curbuf_later(kind: i32);
+    pub(super) fn ui_ext_cmdline_block_leave();
+    pub(super) fn msg_putchar(c: i32);
+    pub(super) fn uc_split_args_iter(
         arg: *const u8,
         length: usize,
         end: *mut usize,
         buffer: *mut u8,
         word_length: *mut usize,
     ) -> bool;
-    fn cmdpreview_get_ns() -> i32;
-    fn cmdpreview_get_bufnr() -> i32;
+    pub(super) fn cmdpreview_get_ns() -> i32;
+    pub(super) fn cmdpreview_get_bufnr() -> i32;
 
     fn preserve_exit(message: *const u8) -> !;
     fn lua_close(state: *mut State);
@@ -120,7 +110,7 @@ unsafe extern "C-unwind" {
     fn loop_schedule_deferred(event_loop: *mut c_void, event: Event);
     fn time_watcher_init(event_loop: *mut c_void, timer: *mut c_void, data: *mut c_void);
     fn time_watcher_start(timer: *mut c_void, callback: TimeCallback, timeout: u64, repeat: u64);
-    fn time_watcher_stop(timer: *mut c_void);
+    pub(super) fn time_watcher_stop(timer: *mut c_void);
     fn time_watcher_close(timer: *mut c_void, callback: TimeCallback);
     fn loop_poll_events(event_loop: *mut c_void, ms: i64) -> bool;
     fn msg_multihl(
@@ -155,8 +145,8 @@ unsafe extern "C-unwind" {
 unsafe extern "C" {
     // Declared with the plain C ABI, as elsewhere in the crate; the table stores them as the
     // `C-unwind` pointers its fields name (same machine ABI).
-    fn time_pop(start: u64);
-    fn exit(status: i32) -> !;
+    pub(super) fn time_pop(start: u64);
+    pub(super) fn exit(status: i32) -> !;
     fn fprintf(stream: *mut c_void, format: *const u8, ...) -> i32;
     fn snprintf(output: *mut u8, size: usize, format: *const u8, ...) -> i32;
     fn vim_snprintf(output: *mut u8, size: usize, format: *const u8, ...) -> i32;
@@ -236,7 +226,7 @@ const UI_CMDLINE: i32 = 0;
 /// `LUA_REFNIL`.
 const LUA_REFNIL: i32 = -1;
 
-const _: () = assert!(size_of::<RuntimeHost>() == 1520);
+const _: () = assert!(size_of::<RuntimeHost>() == 648);
 const _: () = assert!(size_of::<RefState>() == 12);
 const _: () = assert!(size_of::<Event>() == 88);
 const _: () = assert!(size_of::<PrintMessage>() == 24);
@@ -596,7 +586,7 @@ pub unsafe extern "C-unwind" fn nlua_func_exists(name: *const u8) -> bool {
 
 macro_rules! forward {
     ($($name:ident($($arg:ident: $ty:ty),*) -> $ret:ty = $target:ident;)*) => {$(
-        unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
+        pub(super) unsafe extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
             unsafe { $target($($arg,)* host()) }
         }
     )*};
@@ -634,14 +624,14 @@ forward! {
 // The ported `static` host helpers.
 
 /// Reference tracking is compiled in only with AddressSanitizer (`NLUA_TRACK_REFS`).
-unsafe extern "C-unwind" fn reovim_lua_track_ref(
+pub(super) unsafe extern "C-unwind" fn reovim_lua_track_ref(
     _state: *mut RefState,
     _ref: i32,
     _allocate: bool,
 ) {
 }
-unsafe extern "C-unwind" fn reovim_lua_finish_ref_tracking(_refs: *mut RefState) {}
-unsafe extern "C-unwind" fn reovim_lua_runtime_message(
+pub(super) unsafe extern "C-unwind" fn reovim_lua_finish_ref_tracking(_refs: *mut RefState) {}
+pub(super) unsafe extern "C-unwind" fn reovim_lua_runtime_message(
     message: *const u8,
     length: usize,
     text: *const u8,
@@ -658,13 +648,13 @@ unsafe extern "C-unwind" fn reovim_lua_runtime_message(
 }
 /// `_(text)`: the build has no working libintl (`HAVE_WORKING_LIBINTL` unset), so `_()` is
 /// the identity.
-unsafe extern "C-unwind" fn reovim_lua_translate(text: *const u8) -> *const u8 {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_translate(text: *const u8) -> *const u8 {
     text
 }
-unsafe extern "C-unwind" fn reovim_lua_out_of_memory() {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_out_of_memory() {
     unsafe { preserve_exit(s(E_OUTOFMEM)) }
 }
-unsafe extern "C-unwind" fn reovim_lua_thread_out_of_memory(state: *mut State) {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_thread_out_of_memory(state: *mut State) {
     unsafe {
         fprintf(stderr, s(c"%s\n"), s(E_OUTOFMEM));
         lua_close(state);
@@ -689,7 +679,11 @@ unsafe fn queue(
         }
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_queue_error(text: *mut u8, kind: i32, deferred: bool) {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_queue_error(
+    text: *mut u8,
+    kind: i32,
+    deferred: bool,
+) {
     unsafe {
         queue(
             deferred,
@@ -699,7 +693,7 @@ unsafe extern "C-unwind" fn reovim_lua_queue_error(text: *mut u8, kind: i32, def
         )
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_queue_schedule(ref_: i32, namespace: u32) {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_queue_schedule(ref_: i32, namespace: u32) {
     unsafe {
         queue(
             false,
@@ -709,7 +703,11 @@ unsafe extern "C-unwind" fn reovim_lua_queue_schedule(ref_: i32, namespace: u32)
         )
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_queue_print(text: *mut u8, length: i32, thread: bool) {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_queue_print(
+    text: *mut u8,
+    length: i32,
+    thread: bool,
+) {
     unsafe {
         queue(
             thread,
@@ -719,24 +717,27 @@ unsafe extern "C-unwind" fn reovim_lua_queue_print(text: *mut u8, length: i32, t
         )
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_stderr_error(text: *const u8) {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_stderr_error(text: *const u8) {
     unsafe {
         fprintf(stderr, s(c"%s\n"), text);
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_timer_init(timer: *mut c_void) {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_timer_init(timer: *mut c_void) {
     unsafe { time_watcher_init(main_loop_at(0), timer, ptr::null_mut()) }
 }
-unsafe extern "C-unwind" fn reovim_lua_timer_start(timer: *mut c_void, interval: u64) {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_timer_start(timer: *mut c_void, interval: u64) {
     unsafe { time_watcher_start(timer, dummy_timer_due_cb, interval, interval) }
 }
-unsafe extern "C-unwind" fn reovim_lua_timer_close_service(timer: *mut c_void) {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_timer_close_service(timer: *mut c_void) {
     unsafe { time_watcher_close(timer, dummy_timer_close_cb) }
 }
-unsafe extern "C-unwind" fn reovim_lua_poll_events(timeout: i64) -> bool {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_poll_events(timeout: i64) -> bool {
     unsafe { loop_poll_events(main_loop_at(0), timeout) }
 }
-unsafe extern "C-unwind" fn reovim_lua_display_print(message: *mut PrintMessage, clear: *mut bool) {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_display_print(
+    message: *mut PrintMessage,
+    clear: *mut bool,
+) {
     unsafe {
         // `NIL` message id: `(Object){ .type = kObjectTypeNil }`.
         let nil: ApiObject = core::mem::zeroed();
@@ -751,7 +752,7 @@ unsafe extern "C-unwind" fn reovim_lua_display_print(message: *mut PrintMessage,
         );
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_format_print_error(
+pub(super) unsafe extern "C-unwind" fn reovim_lua_format_print_error(
     buffer: *mut u8,
     capacity: usize,
     index: i32,
@@ -769,19 +770,22 @@ unsafe extern "C-unwind" fn reovim_lua_format_print_error(
         ) as usize
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_require_message(name: *const u8, start: *const u64) {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_require_message(
+    name: *const u8,
+    start: *const u64,
+) {
     unsafe {
         let buffer = (&raw mut IObuff).cast::<u8>();
         vim_snprintf(buffer, IOSIZE, s(c"require('%s')"), name);
         time_msg(buffer, start);
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_argument_required() {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_argument_required() {
     unsafe {
         emsg((&raw const e_argreq).cast());
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_format_print_expression(
+pub(super) unsafe extern "C-unwind" fn reovim_lua_format_print_expression(
     buffer: *mut u8,
     size: usize,
     expression: *const u8,
@@ -790,7 +794,7 @@ unsafe extern "C-unwind" fn reovim_lua_format_print_expression(
         vim_snprintf(buffer, size, s(c"vim._print(true, %s)"), expression);
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_format_function_name(
+pub(super) unsafe extern "C-unwind" fn reovim_lua_format_function_name(
     buffer: *mut u8,
     capacity: usize,
     name: *const u8,
@@ -799,56 +803,59 @@ unsafe extern "C-unwind" fn reovim_lua_format_function_name(
         vim_snprintf(buffer, capacity, s(c"Vimscript function \"%s\""), name);
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_cursor_line() -> i32 {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_cursor_line() -> i32 {
     unsafe { *curwin.cast::<u8>().add(WIN_CURSOR_LNUM).cast::<i32>() }
 }
-unsafe extern "C-unwind" fn reovim_lua_luv_main(state: *mut State) {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_luv_main(state: *mut State) {
     unsafe {
         luv_set_loop(state, main_loop_at(LOOP_UV));
         luv_set_callback(state, nlua_fast_cfpcall);
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_luv_thread(state: *mut State) {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_luv_thread(state: *mut State) {
     unsafe {
         luv_set_callback(state, nlua_luv_thread_cb_cfpcall);
         luv_set_thread(state, nlua_luv_thread_cfpcall);
         luv_set_cthread(state, nlua_luv_thread_cfcpcall);
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_main_thread_current() -> bool {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_main_thread_current() -> bool {
     unsafe {
         let current = uv_thread_self();
         uv_thread_equal(&raw const main_thread, &current) != 0
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_set_thread_callbacks() {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_set_thread_callbacks() {
     unsafe { luv_set_thread_cb(nlua_thread_acquire_vm, nlua_common_free_all_mem) }
 }
-unsafe extern "C-unwind" fn reovim_lua_record_main_thread() {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_record_main_thread() {
     unsafe { main_thread = uv_thread_self() }
 }
-unsafe extern "C-unwind" fn reovim_lua_stderr_write(text: *const u8) {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_stderr_write(text: *const u8) {
     unsafe {
         fputs(text, stderr);
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_warn_ref_leaks(count: i32) {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_warn_ref_leaks(count: i32) {
     unsafe {
         fprintf(stderr, s(c"%d lua references were leaked!"), count);
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_plain_error(format: *const u8, text: *const u8) {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_plain_error(format: *const u8, text: *const u8) {
     unsafe {
         semsg_multiline(s(c"lua_error"), format, text);
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_home_path(path: *const u8) -> *mut u8 {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_home_path(path: *const u8) -> *mut u8 {
     unsafe { home_replace_save(ptr::null_mut(), path) }
 }
-unsafe extern "C-unwind" fn reovim_lua_plain_function_ref(arena: *mut Arena, ref_: i32) -> *mut u8 {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_plain_function_ref(
+    arena: *mut Arena,
+    ref_: i32,
+) -> *mut u8 {
     unsafe { arena_printf(arena, s(c"<Lua %d>"), ref_).data }
 }
-unsafe extern "C-unwind" fn reovim_lua_source_function_ref(
+pub(super) unsafe extern "C-unwind" fn reovim_lua_source_function_ref(
     arena: *mut Arena,
     ref_: i32,
     source: *const u8,
@@ -856,25 +863,28 @@ unsafe extern "C-unwind" fn reovim_lua_source_function_ref(
 ) -> *mut u8 {
     unsafe { arena_printf(arena, s(c"<Lua %d: %s:%d>"), ref_, source, line).data }
 }
-unsafe extern "C-unwind" fn reovim_lua_undo_failure() {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_undo_failure() {
     unsafe {
         emsg(s(c"cannot save undo information"));
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_user_input(args: *const Value, result: *mut Value) {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_user_input(
+    args: *const Value,
+    result: *mut Value,
+) {
     unsafe { get_user_input(args, result, false, false) }
 }
-unsafe extern "C-unwind" fn reovim_lua_command_ui() -> bool {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_command_ui() -> bool {
     unsafe { ui_has(UI_CMDLINE) }
 }
-unsafe extern "C-unwind" fn reovim_lua_debug_input_line(text: *const u8) {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_debug_input_line(text: *const u8) {
     unsafe {
         let buffer = (&raw mut IObuff).cast::<u8>();
         snprintf(buffer, IOSIZE, s(c"lua_debug> %s"), text);
         ui_ext_cmdline_block_append(0, buffer);
     }
 }
-unsafe extern "C-unwind" fn reovim_lua_format_modifiers(buffer: *mut u8) {
+pub(super) unsafe extern "C-unwind" fn reovim_lua_format_modifiers(buffer: *mut u8) {
     unsafe {
         uc_mods(buffer, (&raw const cmdmod).cast(), false);
     }
@@ -990,201 +1000,66 @@ pub static reovim_lua_runtime_host: RuntimeHost = RuntimeHost {
     fast: &raw mut in_fast_callback,
     script: &raw mut in_script,
     ref_size: size_of::<RefState>(),
-    track_ref: reovim_lua_track_ref,
-    message: reovim_lua_runtime_message,
-    translate: reovim_lua_translate,
-    api_error: reovim_api_indirect_reovim_lua_runtime_error,
-    secure: check_secure,
-    clear_error: reovim_api_direct_api_clear_error,
     io_buffer: (&raw mut IObuff).cast(),
     io_size: IOSIZE,
     memory_error: LUA_ERRMEM,
     callback_noexit: LUVF_CALLBACK_NOEXIT,
-    out_of_memory: reovim_lua_out_of_memory,
-    thread_out_of_memory: reovim_lua_thread_out_of_memory,
-    queue_error: reovim_lua_queue_error,
     closing: (&raw const main_loop).wrapping_add(LOOP_CLOSING).cast(),
     namespace: &raw const ui_event_ns_id,
-    queue_schedule: reovim_lua_queue_schedule,
     textlock: &raw mut textlock,
     expr_lock: &raw mut expr_map_lock,
-    remove_ui: ui_remove_cb,
     callable_ok: FCERR_NONE,
     callable_error: FCERR_OTHER,
     modules: (&raw const BUILTIN_MODULES).cast(),
     module_count: BUILTIN_MODULES.0.len(),
     disable_preload: &raw const nlua_disable_preload,
-    module_loader: nlua_module_preloader,
-    stderr_error: reovim_lua_stderr_error,
-    getenv: os_getenv_noalloc,
     interrupted: &raw mut got_int,
     fast_error: s(E_FAST_API_DISABLED),
     timer_size: TIME_WATCHER_SIZE,
     timer_events_offset: TIME_WATCHER_EVENTS,
-    timer_init: reovim_lua_timer_init,
-    timer_start: reovim_lua_timer_start,
-    // The C helpers only forwarded to these functions with the same ABI.
-    timer_stop: time_watcher_stop,
-    timer_close: reovim_lua_timer_close_service,
     events: (&raw const main_loop).wrapping_add(LOOP_EVENTS).cast(),
     fast_events: (&raw const main_loop).wrapping_add(LOOP_FAST_EVENTS).cast(),
-    queue_empty: multiqueue_empty,
-    process_events: multiqueue_process_events,
-    poll_events: reovim_lua_poll_events,
-    hrtime: os_hrtime,
-    ui_flush,
-    get_char: vgetc,
     array: &raw const reovim_array_host,
-    queue_print: reovim_lua_queue_print,
-    display_print: reovim_lua_display_print,
-    format_print_error: reovim_lua_format_print_error,
     require_ref: &raw mut require_ref,
     time_file: &raw const time_fd,
-    require_wrapper: nlua_require,
-    time_push,
-    // SAFETY (each transmute here): same signature apart from the unwind ABI marker.
-    time_pop: unsafe {
-        transmute::<unsafe extern "C" fn(u64), unsafe extern "C-unwind" fn(u64)>(time_pop)
-    },
-    require_message: reovim_lua_require_message,
-    // `file_open_stdin`, `file_read`, `file_close` (Rust `filesystem::buffered` exports).
-    stdin_open: unsafe {
-        transmute::<
-            unsafe extern "C" fn(*mut Descriptor) -> i32,
-            unsafe extern "C-unwind" fn(*mut c_void) -> i32,
-        >(entry_file_open_stdin)
-    },
-    stdin_read: unsafe {
-        transmute::<
-            unsafe extern "C" fn(*mut Descriptor, *mut u8, usize) -> isize,
-            unsafe extern "C-unwind" fn(*mut c_void, *mut u8, usize) -> isize,
-        >(entry_file_read)
-    },
-    file_close: unsafe {
-        transmute::<
-            unsafe extern "C" fn(*mut Descriptor, bool) -> i32,
-            unsafe extern "C-unwind" fn(*mut c_void, bool) -> i32,
-        >(entry_file_close)
-    },
-    source_buffer: cmd_source_buffer,
-    script_get,
-    argument_required: reovim_lua_argument_required,
-    format_print_expression: reovim_lua_format_print_expression,
     equal_command: CMD_equal,
     expansion_ref: XP_LUAREF,
     expansion_pattern: XP_PATTERN,
     expansion_line: XP_LINE,
     expansion_column: XP_COL,
     expansion_results: &raw mut expand_result_array,
-    rpc_call: rpc_send_call,
-    rpc_event: rpc_send_event,
-    invalid_channel: reovim_api_indirect_reovim_lua_invalid_channel,
     key_recursive: &raw mut reovim_lua_key_recursive,
     modifiers: &raw const mod_mask,
-    special_key: special_to_buf,
-    unescape_key: vim_unescape_ks,
     values: &raw const reovim_value_host,
-    find_function: find_internal_func,
     fast_function_offset: EVAL_FUNC_FAST,
-    format_function_name: reovim_lua_format_function_name,
-    argument_conversion_error: reovim_api_indirect_reovim_lua_argument_conversion_error,
     force_abort: &raw mut force_abort,
     suppress_errthrow: &raw mut suppress_errthrow,
     did_throw: &raw mut did_throw,
     did_emsg: &raw mut did_emsg,
     script_context: &raw mut current_sctx,
-    lua_context: reovim_api_indirect_reovim_lua_context,
-    cursor_line: reovim_lua_cursor_line,
-    try_enter: reovim_api_indirect_reovim_lua_try_enter,
-    try_leave: reovim_api_indirect_reovim_lua_try_leave,
-    state_functions: [
-        nlua_print,
-        nlua_debug,
-        reovim_lua_getenv_callback,
-        nlua_schedule,
-        nlua_in_fast_event,
-        nlua_call,
-        nlua_rpcrequest,
-        nlua_rpcnotify,
-        nlua_wait,
-        nlua_ui_attach,
-        nlua_ui_detach,
-        nlua_thr_api_nvim__get_runtime,
-        nlua_require,
-    ],
-    common_functions: [
-        nlua_is_thread,
-        nlua_nil_tostring,
-        nlua_nil_index,
-        nlua_empty_dict_tostring,
-    ],
-    add_api: nlua_add_api_functions,
-    init_types: nlua_init_types,
-    init_treesitter: nlua_treesitter_init,
-    free_treesitter: nlua_treesitter_free,
     stdlib: &raw const reovim_lua_stdlib_host,
-    open_luv: luaopen_luv,
-    luv_main: reovim_lua_luv_main,
-    luv_thread: reovim_lua_luv_thread,
     windows: cfg!(windows),
-    main_thread_current: reovim_lua_main_thread_current,
     active: &raw mut active_lstate,
-    set_thread_callbacks: reovim_lua_set_thread_callbacks,
-    record_main_thread: reovim_lua_record_main_thread,
     // `NLUA_TRACK_REFS` (AddressSanitizer builds only) is unset.
     track_refs: ptr::null_mut(),
-    environment_exists: os_env_exists,
-    stderr_write: reovim_lua_stderr_write,
-    os_exit,
-    finish_ref_tracking: reovim_lua_finish_ref_tracking,
     // `EXITFREE` is unset.
     exit_free: false,
-    script_is_lua,
     verbose: &raw const p_verbose,
     debug_size: LUA_DEBUG_SIZE,
     debug_what: LUA_DEBUG_WHAT,
     debug_source: LUA_DEBUG_SOURCE,
     debug_line: LUA_DEBUG_LINE,
-    fix_filename: fix_fname,
-    find_script: find_script_by_name,
-    new_script: new_script_item,
     script_lua_flag: SCRIPT_LUA,
-    namespace_initialized: reovim_api_direct_ns_initialized,
     widget_names: (&raw const ui_ext_names).cast(),
     refresh_cmdheight: &raw mut ui_refresh_cmdheight,
-    add_ui: ui_add_cb,
-    warn_ref_leaks: reovim_lua_warn_ref_leaks,
-    plain_lua_error: reovim_lua_plain_error,
-    exit_process: unsafe {
-        transmute::<unsafe extern "C" fn(i32) -> !, unsafe extern "C-unwind" fn(i32) -> !>(exit)
-    },
     debug_defined: LUA_DEBUG_DEFINED,
-    home_path: reovim_lua_home_path,
-    plain_function_ref: reovim_lua_plain_function_ref,
-    source_function_ref: reovim_lua_source_function_ref,
-    undo_save: u_save,
-    undo_failure: reovim_lua_undo_failure,
     current_buffer: &raw mut curbuf,
     buffer_line_count: BUFFER_LINE_COUNT,
-    buffer_line: ml_get_buf,
-    buffer_line_length: ml_get_buf_len,
-    replace_line: ml_replace,
-    inserted_bytes: crate::storage::change::retired::inserted_bytes,
-    redraw_buffer: redraw_curbuf_later,
     redraw_code: UPD_NOT_VALID,
-    user_input: reovim_lua_user_input,
-    command_ui: reovim_lua_command_ui,
-    debug_input_line: reovim_lua_debug_input_line,
-    debug_input_leave: ui_ext_cmdline_block_leave,
-    putchar: msg_putchar,
     user_command_offsets: UCMD_OFFSETS,
     argument_flags: ARGUMENT_FLAGS,
     command_modifiers: (&raw mut cmdmod).cast(),
     modifier_offsets: CMDMOD_OFFSETS,
     split_flags: SPLIT_FLAGS,
     modifier_flags: MODIFIER_FLAGS,
-    split_args: uc_split_args_iter,
-    format_modifiers: reovim_lua_format_modifiers,
-    preview_namespace: cmdpreview_get_ns,
-    preview_buffer: cmdpreview_get_bufnr,
 };
