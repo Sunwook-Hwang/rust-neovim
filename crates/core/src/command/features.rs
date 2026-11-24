@@ -22,7 +22,6 @@ pub struct FeatureHost {
     pub postponed: *mut i32,
     pub postponed_flags: *mut i32,
     pub postponed_tab: *mut i32,
-    pub autocmd: unsafe extern "C-unwind" fn(*mut Exarg, *mut u8, i32),
     pub find: unsafe extern "C-unwind" fn(
         *mut u8,
         i32,
@@ -65,7 +64,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_autocmd(e: *mut Exarg, host: *const Fe
                 .cast_mut()
                 .cast();
         } else if (*e).cmdidx == id(h, 0) {
-            (h.autocmd)(e, (*e).arg, (*e).forceit);
+            super::ex_docmd_retired::do_autocmd(e, (*e).arg, (*e).forceit);
         } else {
             super::ex_docmd_retired::do_augroup((*e).arg, (*e).forceit != 0);
         }
@@ -76,11 +75,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_autocmd(e: *mut Exarg, host: *const Fe
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_doautocmd(e: *mut Exarg, host: *const FeatureHost) {
     unsafe {
-        let h = &*host;
+        let _h = &*host;
         let mut arg = (*e).arg;
         let modeline = super::ex_docmd_retired::check_nomodeline(&raw mut arg);
         let mut did = false;
-        ((*h.settings).autocmd)(arg, false, &raw mut did);
+        crate::command::ex_docmd_retired::do_doautocmd(arg, false, &raw mut did);
         if modeline && did {
             crate::value::window::frame::direct::do_modelines(0);
         }

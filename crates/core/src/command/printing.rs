@@ -293,7 +293,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_align(e: *mut Exarg, host: *con
             true,
         );
         *position(h) = saved;
-        ((*h.operations).begin)(id(h, 6));
+        crate::command::ex_docmd_retired::beginline(id(h, 6));
     }
 }
 /// # Safety
@@ -381,7 +381,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(
     unsafe {
         let h = &*host;
         let original = buffer(h);
-        ((*h.operations).mark)();
+        crate::command::ex_docmd_retired::setpcmark();
         *h.did_out = true;
         *h.substitutions = 0;
         *h.sub_lines = 0;
@@ -400,11 +400,11 @@ pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(
                 break;
             }
             reovim_global_execute_one(cmd, line, host);
-            ((*h.operations).breakcheck)();
+            crate::command::ex_docmd_retired::os_breakcheck();
         }
         *h.busy = 0;
         if *h.need_begin != 0 {
-            ((*h.operations).begin)(id(h, 6));
+            crate::command::ex_docmd_retired::beginline(id(h, 6));
         } else {
             super::ex_cmds_retired::check_cursor(window(h));
         }
@@ -434,7 +434,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_tag_prepare_preview(
         let mut w = *(*h.range).first_window;
         while !w.is_null() {
             if field::<i32>(w, 7, h) != 0 {
-                ((*h.navigation).enter)(w, undo);
+                crate::command::ex_docmd_retired::win_enter(w, undo);
                 return false;
             }
             w = super::ranges::read(w, 5, &*h.range);
@@ -706,7 +706,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_sub_join_lines(
         let count =
             (*e).line2 - (*e).line1 + 1 + i32::from((*e).line2 < super::ranges::lines(&*h.range));
         if count > 1 {
-            ((*h.operations).join)(count as usize, false, true, false, true);
+            crate::command::ex_docmd_retired::do_join(count as usize, false, true, false, true);
             *h.substitutions = count - 1;
             *h.sub_lines = 1;
             reovim_sub_message(false, host);

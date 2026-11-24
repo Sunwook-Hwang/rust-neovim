@@ -466,7 +466,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_filter(
                         + 1;
                     (*cursor(&*p.operations)).line = (*field::<Position>(*r.buffer, 1, h)).line;
                 }
-                ((*p.operations).begin)(id(h, 12));
+                crate::command::ex_docmd_retired::beginline(id(h, 12));
                 *b.no_wait -= 1;
                 if i64::from(count) > *p.report {
                     let msg_host = (*crate::host_tables::ui()).messages;
@@ -538,7 +538,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_terminal(
         let h = &*host;
         let n = &*(*h.write).normal;
         let _f = &*n.filename;
-        let p = &*h.printing;
+        let _p = &*h.printing;
         let alloc = allocation(h);
         let mut command = [0u8; 1024];
         let mods = &*h.modifiers;
@@ -615,6 +615,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_terminal(
                 ],
             );
         }
-        ((*p.navigation).command)(command.as_ptr());
+        crate::command::ex_docmd_retired::do_cmdline_cmd(command.as_ptr());
     }
 }

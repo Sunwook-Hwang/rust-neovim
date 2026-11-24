@@ -215,7 +215,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                     .cast::<u8>()
                     .add(h.terminal_offset)
                     .cast::<*mut c_void>();
-                if !(d.modifiable)(*r.buffer)
+                if !crate::command::ex_docmd_retired::reovim_dispatch_modifiable(*r.buffer)
                     && e.argt & 0x100000 != 0
                     && !(!terminal.is_null() && (e.cmdidx == id(h, 1) || e.cmdidx == id(h, 2)))
                 {
@@ -228,7 +228,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                         break 'command;
                     }
                     if (d.text_locked)() && e.argt & 0x1000000 == 0 {
-                        error = (d.locked_message)();
+                        error = crate::command::ex_docmd_retired::reovim_dispatch_locked_message();
                         break 'command;
                     }
                 }
@@ -274,8 +274,18 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             reovim_cmd_correct_range(&mut e);
             if (e.argt & 0x40 != 0 || e.addr_count >= 2) && *d.global_busy == 0 && e.addr_type == 0
             {
-                (d.folding)(*r.window, e.line1, &mut e.line1, ptr::null_mut());
-                (d.folding)(*r.window, e.line2, ptr::null_mut(), &mut e.line2);
+                crate::command::ex_docmd_retired::hasFolding(
+                    *r.window,
+                    e.line1,
+                    &mut e.line1,
+                    ptr::null_mut(),
+                );
+                crate::command::ex_docmd_retired::hasFolding(
+                    *r.window,
+                    e.line2,
+                    ptr::null_mut(),
+                    &mut e.line2,
+                );
             }
             tail = reovim_replace_makeprg(&mut e, tail, cmdline, d.filename);
             if tail.is_null() {

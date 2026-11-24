@@ -619,7 +619,7 @@ pub unsafe extern "C" fn reovim_do_mouse(
         } else if (*modifiers & 4 != 0 || *modifiers & 0x60 == 0x20)
             && crate::storage::buffer::reovim_buffer_type(*wh.current_buf, 2, h.buffer_types)
         {
-            ((*control.navigation).command)(
+            crate::command::ex_docmd_retired::do_cmdline_cmd(
                 if load::<*mut c_void>(*wh.current_win, crate::value::window::WIN_LLIST).is_null() {
                     c".cc"
                 } else {

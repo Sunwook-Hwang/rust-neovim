@@ -23,8 +23,6 @@ pub struct DisplayHost {
     pub message_column: *mut i32,
     pub wait_return: *mut bool,
     pub exiting: *mut bool,
-    pub append: unsafe extern "C" fn(),
-    pub title: unsafe extern "C-unwind" fn(),
     pub check_cursor: unsafe extern "C" fn(*mut c_void),
 }
 unsafe fn field<T>(p: *mut c_void, i: usize, h: &DisplayHost) -> *mut T {
@@ -47,7 +45,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg, host: *cons
             if (*p).line == 0 {
                 (*p).line = 1;
             }
-            (h.append)();
+            super::ex_docmd_retired::set_cursor_for_append_to_line();
         }
         if *h.state & h.insert_mode != 0 {
             return;
@@ -104,7 +102,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg, host: *const Dis
         }
         crate::screen::update_screen();
         if *h.need_title {
-            (h.title)();
+            super::ex_docmd_retired::maketitle();
         }
         *h.disabled = disabled;
         *h.lazy = lazy;

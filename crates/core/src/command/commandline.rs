@@ -41,9 +41,6 @@ pub struct CommandlineHost {
     pub repeat: *mut *mut u8,
     pub last: *mut *mut u8,
     pub new_last: *mut *mut u8,
-    pub func_level: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub func_name: unsafe extern "C" fn(*mut c_void) -> *mut u8,
-    pub func_breakpoint: unsafe extern "C" fn(*mut c_void) -> *mut i32,
     pub find_breakpoint: unsafe extern "C" fn(bool, *const u8, i32) -> i32,
     pub breakpoint: unsafe extern "C" fn(*const u8, i32),
     pub wait_return: unsafe extern "C-unwind" fn(i32),
@@ -124,12 +121,12 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
         let real_cookie = reovim_cmd_getline_cookie(raw, cookie, n.lines);
         let equal = |wanted| reovim_cmd_getline_equal(raw, cookie, wanted, n.lines);
         let mut is_function = equal(n.function_getter);
-        if is_function && *exec.nesting == (h.func_level)(real_cookie) {
+        if is_function && *exec.nesting == super::ex_docmd_retired::func_level(real_cookie) {
             *exec.nesting += 1;
         }
         if is_function {
-            name = (h.func_name)(real_cookie);
-            breakpoint = (h.func_breakpoint)(real_cookie);
+            name = super::ex_docmd_retired::func_name(real_cookie);
+            breakpoint = super::ex_docmd_retired::func_breakpoint(real_cookie);
             debug_tick = super::ex_docmd_retired::func_dbg_tick(real_cookie);
         } else if equal(h.source_getter) {
             name = super::ex_docmd_retired::reovim_commandline_source_name();
@@ -470,7 +467,8 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
         }
         if (equal(h.source_getter)
             && *exec.nesting > crate::runtime::lines::reovim_source_level(real_cookie))
-            || (equal(n.function_getter) && *exec.nesting > (h.func_level)(real_cookie) + 1)
+            || (equal(n.function_getter)
+                && *exec.nesting > super::ex_docmd_retired::func_level(real_cookie) + 1)
         {
             if !*ex.thrown {
                 *n.check_stack = true;

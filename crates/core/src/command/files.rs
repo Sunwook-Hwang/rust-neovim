@@ -20,7 +20,6 @@ pub struct FileHost {
     pub alternate_read: u8,
     pub pressed_return: *mut bool,
     pub recover: unsafe extern "C-unwind" fn(bool),
-    pub bang: unsafe extern "C-unwind" fn(i32, *mut Exarg, bool, bool, bool),
     pub check_name: unsafe extern "C" fn() -> i32,
     pub line: unsafe extern "C" fn(i32) -> *mut u8,
 }
@@ -93,7 +92,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_read(e: *mut Exarg, host: *const FileH
         let h = &*host;
         let empty = field::<i32>(buffer(h), 0, h) & id(h, 6) != 0;
         if (*e).usefilter != 0 {
-            (h.bang)(1, e, false, false, true);
+            super::ex_docmd_retired::do_bang(1, e, false, false, true);
             return;
         }
         if super::ex_docmd_retired::u_save((*e).line2, (*e).line2 + 1) == 0 {
@@ -214,7 +213,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_swapname(_e: *mut Exarg, host: *const 
         if m.is_null() || field::<*mut u8>(m, 3, h).is_null() {
             crate::message::smsg_bytes(0, b"No swap file");
         } else {
-            ((*h.settings).message)(field(m, 3, h), 0);
+            crate::command::ex_docmd_retired::msg(field(m, 3, h), 0);
         }
     }
 }

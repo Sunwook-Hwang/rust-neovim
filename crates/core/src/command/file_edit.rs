@@ -143,8 +143,8 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ecmd(
                 }
             };
             if !other && !(*field::<*mut c_void>(*r.buffer, 24, h)).is_null() {
-                (edit.check_argument)(*r.window);
-                (display.title)();
+                crate::command::ex_docmd_retired::check_arg_idx(*r.window);
+                crate::command::ex_docmd_retired::maketitle();
                 result = 1;
                 break 'edit;
             }
@@ -430,7 +430,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ecmd(
             if !other {
                 *field::<i32>(*r.buffer, 11, h) &= !8;
             }
-            (edit.check_argument)(*r.window);
+            crate::command::ex_docmd_retired::check_arg_idx(*r.window);
             if !auto_buffer {
                 super::ex_cmds_retired::curwin_init();
                 let tab_first_off = crate::value::window::TAB_FIRST;
@@ -487,7 +487,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ecmd(
                         );
                     }
                 }
-                (edit.check_argument)(*r.window);
+                crate::command::ex_docmd_retired::check_arg_idx(*r.window);
                 let current = *cursor(&*n.operations);
                 if current.line != position.line
                     || current.col != position.col
@@ -505,7 +505,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ecmd(
                     topline = 0;
                 }
                 super::ex_cmds_retired::changed_line_abv_curs();
-                (display.title)();
+                crate::command::ex_docmd_retired::maketitle();
             }
             if *field::<i32>(*r.window, 15, h) != 0 {
                 super::ex_cmds_retired::diff_buf_add(*r.buffer);
@@ -532,13 +532,13 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_ecmd(
                         (*cursor(&*n.operations)).extra = 0;
                         *field::<i32>(*r.window, 17, h) = 1;
                     } else {
-                        ((*n.operations).begin)(id(h, 15));
+                        crate::command::ex_docmd_retired::beginline(id(h, 15));
                     }
                 } else {
                     if *edit.exmode {
                         (*cursor(&*n.operations)).line = lines(r);
                     }
-                    ((*n.operations).begin)(id(h, 16));
+                    crate::command::ex_docmd_retired::beginline(id(h, 16));
                 }
             }
             super::ex_cmds_retired::check_lnums(false);

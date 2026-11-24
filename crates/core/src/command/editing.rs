@@ -38,15 +38,11 @@ pub struct EditingHost {
     pub lines_left: *mut i32,
     pub ex_getter: Option<Getter>,
     pub error_text: unsafe extern "C" fn(i32) -> *const u8,
-    pub write: unsafe extern "C-unwind" fn(*mut Exarg) -> i32,
     pub can_set_buffer: unsafe extern "C-unwind" fn(i32) -> bool,
     pub global_busy: *const i32,
     pub pending_exmode: *mut bool,
     pub readonly: *mut bool,
     pub leave_cmdline: unsafe extern "C-unwind" fn(),
-    pub enter_cleanup: unsafe extern "C-unwind" fn(*mut crate::ex_eval::cleanup::Cleanup),
-    pub leave_cleanup: unsafe extern "C-unwind" fn(*mut crate::ex_eval::cleanup::Cleanup),
-    pub check_argument: unsafe extern "C" fn(*mut c_void),
     pub split: unsafe extern "C-unwind" fn(i32, i32) -> i32,
 }
 fn editing_error_text(kind: i32) -> *const u8 {
@@ -81,7 +77,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_exit(e: *mut Exarg, host: *const Editi
             *nav.command_window_result = id(h, 0);
             return;
         }
-        if (nav.text_locked)() {
+        if crate::command::ex_docmd_retired::text_locked() {
             super::ex_docmd_retired::text_locked_msg();
             return;
         }
@@ -90,7 +86,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_exit(e: *mut Exarg, host: *const Editi
             *b.exiting = true;
         }
         if (((*e).cmdidx == id(h, 1) || super::ex_cmds_retired::bufIsChanged(*r.buffer))
-            && (h.write)(e) == 0)
+            && super::ex_docmd_retired::do_write(e) == 0)
             || reovim_cmd_before_quit(*r.window, false, (*e).forceit != 0, l)
             || reovim_cmd_check_more(true, (*e).forceit != 0, l) == 0
             || (only_one_window() && reovim_cmd_changed_any((*e).forceit != 0, false, b))
@@ -124,7 +120,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_quit(e: *mut Exarg, host: *const Editi
             *nav.command_window_result = id(h, 0);
             return;
         }
-        if (nav.text_locked)() {
+        if crate::command::ex_docmd_retired::text_locked() {
             super::ex_docmd_retired::text_locked_msg();
             return;
         }
@@ -140,7 +136,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_quit(e: *mut Exarg, host: *const Editi
                 win = read(win, 5, r);
             }
         }
-        if (nav.buffer_locked)() || reovim_cmd_before_quit(win, false, (*e).forceit != 0, l) {
+        if crate::command::ex_docmd_retired::curbuf_locked()
+            || reovim_cmd_before_quit(win, false, (*e).forceit != 0, l)
+        {
             return;
         }
         let saved = *b.exiting;
@@ -200,12 +198,14 @@ pub unsafe extern "C-unwind" fn reovim_ex_window_close(
         let h = &*host;
         let l = &*(*h.normal).lifecycle;
         let b = &*l.buffers;
-        let nav = &*l.navigation;
+        let _nav = &*l.navigation;
         if super::ex_docmd_retired::is_aucmd_win(win) {
             emsg(editing_error_text(3));
             return;
         }
-        if !*field::<bool>(win, 1, h) && (nav.layout_locked)(id(h, 5)) {
+        if !*field::<bool>(win, 1, h)
+            && crate::command::ex_docmd_retired::window_layout_locked(id(h, 5))
+        {
             return;
         }
         let buffer = *field(win, 0, h);
@@ -401,7 +401,7 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(
         let r = &*n.range;
         let l = &*n.lifecycle;
         let b = &*l.buffers;
-        let nav = &*l.navigation;
+        let _nav = &*l.navigation;
         let display = &*h.display;
         if *h.exmode && matches_command((*e).cmdidx, h, &[11, 12]) {
             *h.exmode = false;
@@ -501,13 +501,13 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(
                     if !hide || super::ex_cmds_retired::buf_hide(*r.buffer) {
                         let mut cleanup =
                             mem::MaybeUninit::<crate::ex_eval::cleanup::Cleanup>::uninit();
-                        (h.enter_cleanup)(cleanup.as_mut_ptr());
+                        super::ex_docmd_retired::enter_cleanup(cleanup.as_mut_ptr());
                         win_close(
                             *r.window,
                             !hide && !super::ex_cmds_retired::buf_hide(*r.buffer),
                             false,
                         );
-                        (h.leave_cleanup)(cleanup.as_mut_ptr());
+                        super::ex_docmd_retired::leave_cleanup(cleanup.as_mut_ptr());
                     }
                 }
             } else if *h.readonly && *field::<i32>(*r.buffer, 2, h) == 1 {
@@ -516,18 +516,18 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(
             *h.readonly = readonly;
         } else {
             if !(*e).do_ecmd_cmd.is_null() {
-                (nav.command)((*e).do_ecmd_cmd);
+                crate::command::ex_docmd_retired::do_cmdline_cmd((*e).do_ecmd_cmd);
             }
             let invalid = *field::<i32>(*r.window, 6, h);
-            (h.check_argument)(*r.window);
+            super::ex_docmd_retired::check_arg_idx(*r.window);
             if invalid != *field::<i32>(*r.window, 6, h) {
-                (display.title)();
+                crate::command::ex_docmd_retired::maketitle();
             }
         }
         if !old.is_null()
             && *(*e).arg != 0
             && *r.window != old
-            && (nav.valid_window)(old)
+            && crate::command::ex_docmd_retired::win_valid(old)
             && *field::<*mut c_void>(old, 0, h) != *r.buffer
             && *b.modifier_flags & id(h, 29) == 0
         {
@@ -549,7 +549,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_splitview(e: *mut Exarg, host: *const 
         let r = &*n.range;
         let l = &*n.lifecycle;
         let b = &*l.buffers;
-        let nav = &*l.navigation;
+        let _nav = &*l.navigation;
         let alloc = (*(*r.lookup).arguments).allocation;
         let old = *r.window;
         let mut name = ptr::null_mut();
@@ -611,7 +611,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_splitview(e: *mut Exarg, host: *const 
                         *r.buffer,
                     );
                     if *r.window != old
-                        && (nav.valid_window)(old)
+                        && crate::command::ex_docmd_retired::win_valid(old)
                         && *field::<*mut c_void>(old, 0, h) != *r.buffer
                         && *b.modifier_flags & id(h, 29) == 0
                     {

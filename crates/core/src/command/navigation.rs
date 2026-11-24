@@ -25,27 +25,6 @@ pub struct NavigationHost {
     pub rows: *const i32,
     pub preview_height: *const i64,
     pub tag_preview: *mut i32,
-    pub goto_buffer: unsafe extern "C-unwind" fn(*mut Exarg, i32, i32, i32),
-    pub command: unsafe extern "C-unwind" fn(*const u8) -> i32,
-    pub prepare: unsafe extern "C-unwind" fn(bool) -> bool,
-    pub valid_window: unsafe extern "C" fn(*const c_void) -> bool,
-    pub validate: unsafe extern "C" fn(*mut c_void),
-    pub enter: unsafe extern "C-unwind" fn(*mut c_void, bool),
-    pub delete: unsafe extern "C-unwind" fn(i32, *mut u8, i32, i32, i32, i32) -> *mut u8,
-    pub close: unsafe extern "C-unwind" fn(i32, *mut c_void, *mut c_void),
-    pub text_locked: unsafe extern "C" fn() -> bool,
-    pub buffer_locked: unsafe extern "C" fn() -> bool,
-    pub layout_locked: unsafe extern "C" fn(i32) -> bool,
-    pub goto_window: unsafe extern "C-unwind" fn(*mut c_void),
-    pub close_others: unsafe extern "C-unwind" fn(i32, i32),
-    pub width: unsafe extern "C" fn(i32, *mut c_void),
-    pub height: unsafe extern "C" fn(i32, *mut c_void),
-    pub resize: unsafe extern "C-unwind" fn(i32, i32),
-    pub valid_tab: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub move_tab: unsafe extern "C-unwind" fn(i32),
-    pub find_tab: unsafe extern "C" fn(i32) -> *mut c_void,
-    pub closed_pre: unsafe extern "C-unwind" fn(*mut c_void),
-    pub beep: unsafe extern "C" fn(),
     pub split_view: unsafe extern "C-unwind" fn(*mut Exarg),
 }
 unsafe fn nav_error(kind: i32, arg: *const u8) -> *mut u8 {
@@ -145,26 +124,26 @@ unsafe fn current_tab(h: &NavigationHost) -> i32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_do_buffer(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
-        let h = &*host;
+        let _h = &*host;
         if *(*e).arg != 0 {
             (*e).errmsg = nav_error(3, (*e).arg);
         } else {
             if (*e).addr_count == 0 {
-                (h.goto_buffer)(e, 0, 1, 0);
+                super::ex_docmd_retired::goto_buffer(e, 0, 1, 0);
             } else {
-                (h.goto_buffer)(e, 1, 1, (*e).line2);
+                super::ex_docmd_retired::goto_buffer(e, 1, 1, (*e).line2);
             }
             if !(*e).do_ecmd_cmd.is_null() {
-                (h.command)((*e).do_ecmd_cmd);
+                super::ex_docmd_retired::do_cmdline_cmd((*e).do_ecmd_cmd);
             }
         }
     }
 }
-unsafe fn buffer(e: *mut Exarg, start: i32, direction: i32, count: i32, h: &NavigationHost) {
+unsafe fn buffer(e: *mut Exarg, start: i32, direction: i32, count: i32, _h: &NavigationHost) {
     unsafe {
-        (h.goto_buffer)(e, start, direction, count);
+        super::ex_docmd_retired::goto_buffer(e, start, direction, count);
         if !(*e).do_ecmd_cmd.is_null() {
-            (h.command)((*e).do_ecmd_cmd);
+            super::ex_docmd_retired::do_cmdline_cmd((*e).do_ecmd_cmd);
         }
     }
 }
@@ -214,7 +193,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_brewind(e: *mut Exarg, host: *const Na
 pub unsafe extern "C-unwind" fn reovim_ex_bunload(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
         let h = &*host;
-        (*e).errmsg = (h.delete)(
+        (*e).errmsg = super::ex_docmd_retired::do_bufdel(
             if (*e).cmdidx == id(h, 0) {
                 3
             } else if (*e).cmdidx == id(h, 1) {
@@ -239,10 +218,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_back_window(
     unsafe {
         let h = &*host;
         let r = range(h);
-        if *r.window != saved && (h.valid_window)(saved) {
-            (h.validate)(*r.window);
+        if *r.window != saved && super::ex_docmd_retired::win_valid(saved) {
+            super::ex_docmd_retired::validate_cursor(*r.window);
             crate::screen::redraw_later(*r.window, id(h, 17));
-            (h.enter)(saved, true);
+            super::ex_docmd_retired::win_enter(saved, true);
         }
         *h.tag_preview = 0;
     }
@@ -253,7 +232,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_prepare_preview(host: *const Navigatio
     unsafe {
         let h = &*host;
         *h.tag_preview = *h.preview_height as i32;
-        (h.prepare)(true);
+        super::ex_docmd_retired::prepare_tagpreview(true);
     }
 }
 /// # Safety
@@ -277,7 +256,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_pclose(e: *mut Exarg, host: *const Nav
         let mut p = *r.first_window;
         while !p.is_null() {
             if *field::<i32>(p, 0, h) != 0 {
-                (h.close)((*e).forceit, p, ptr::null_mut());
+                super::ex_docmd_retired::ex_win_close((*e).forceit, p, ptr::null_mut());
                 break;
             }
             p = read(p, 5, r);
@@ -292,9 +271,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_close(e: *mut Exarg, host: *const Navi
         let h = &*host;
         if *h.command_window_type != 0 {
             *h.command_window_result = 3;
-        } else if !(h.text_locked)() && !(h.buffer_locked)() {
+        } else if !super::ex_docmd_retired::text_locked()
+            && !super::ex_docmd_retired::curbuf_locked()
+        {
             let p = selected(e, h);
-            (h.close)((*e).forceit, p, ptr::null_mut());
+            super::ex_docmd_retired::ex_win_close((*e).forceit, p, ptr::null_mut());
         }
     }
 }
@@ -304,16 +285,16 @@ pub unsafe extern "C-unwind" fn reovim_ex_close(e: *mut Exarg, host: *const Navi
 pub unsafe extern "C-unwind" fn reovim_ex_only(e: *mut Exarg, host: *const NavigationHost) {
     unsafe {
         let h = &*host;
-        if (h.layout_locked)(id(h, 3)) {
+        if super::ex_docmd_retired::window_layout_locked(id(h, 3)) {
             return;
         }
         if (*e).addr_count > 0 {
             let p = window_number((*e).line2, h);
             if p != *range(h).window {
-                (h.goto_window)(p);
+                super::ex_docmd_retired::win_goto(p);
             }
         }
-        (h.close_others)(1, (*e).forceit);
+        super::ex_docmd_retired::close_others(1, (*e).forceit);
     }
 }
 /// # Safety
@@ -334,14 +315,14 @@ pub unsafe extern "C-unwind" fn reovim_ex_resize(e: *mut Exarg, host: *const Nav
             } else if n == 0 && *(*e).arg == 0 {
                 n = *h.columns;
             }
-            (h.width)(n, p);
+            super::ex_docmd_retired::win_setwidth_win(n, p);
         } else {
             if matches!(*(*e).arg, b'-' | b'+') {
                 n = n.wrapping_add(*field::<i32>(p, 3, h));
             } else if n == 0 && *(*e).arg == 0 {
                 n = *h.rows - 1;
             }
-            (h.height)(n, p);
+            super::ex_docmd_retired::win_setheight_win(n, p);
         }
     }
 }
@@ -361,7 +342,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_winsize(e: *mut Exarg, host: *const Na
         let p = arg;
         let height = reovim_getdigits_int(range(h).text, &raw mut arg, false, 10);
         if *p != 0 && *arg == 0 {
-            (h.resize)(w, height);
+            super::ex_docmd_retired::screen_resize(w, height);
         } else {
             nav_error(4, ptr::null());
         }
@@ -377,7 +358,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_hide(e: *mut Exarg, host: *const Navig
             return;
         }
         let p = selected(e, h);
-        if !*field::<bool>(p, 1, h) && (h.layout_locked)(id(h, 4)) {
+        if !*field::<bool>(p, 1, h) && super::ex_docmd_retired::window_layout_locked(id(h, 4)) {
             return;
         }
         crate::value::window::frame::direct::win_close(p, false, (*e).forceit != 0);
@@ -411,7 +392,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tab_argument(
                 if *p == b'$' && *p.add(1) == 0 {
                     number = last_tab(h);
                 } else if *p == b'#' && *p.add(1) == 0 {
-                    if (h.valid_tab)(*h.last_tab) {
+                    if super::ex_docmd_retired::valid_tabpage(*h.last_tab) {
                         number = reovim_cmd_current_tab(*h.last_tab, h.range);
                     } else {
                         (*e).errmsg = nav_error(2, (*e).arg);
@@ -479,7 +460,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabmove(e: *mut Exarg, host: *const Na
     unsafe {
         let n = reovim_ex_tab_argument(e, host);
         if (*e).errmsg.is_null() {
-            ((*host).move_tab)(n);
+            super::ex_docmd_retired::tabpage_move(n);
         }
     }
 }
@@ -531,10 +512,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_close_other_tab(
 ) {
     unsafe {
         let h = &*host;
-        if (h.layout_locked)((*range(h).lookup).count) {
+        if super::ex_docmd_retired::window_layout_locked((*range(h).lookup).count) {
             return;
         }
-        (h.closed_pre)(tab);
+        super::ex_docmd_retired::trigger_tabclosedpre(tab);
         *field::<bool>(tab, 6, h) = true;
         let mut done = 0;
         loop {
@@ -543,8 +524,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_close_other_tab(
                 break;
             }
             let p = *field::<*mut c_void>(tab, 5, h);
-            (h.close)(force, p, tab);
-            if !(h.valid_tab)(tab) {
+            super::ex_docmd_retired::ex_win_close(force, p, tab);
+            if !super::ex_docmd_retired::valid_tabpage(tab) {
                 break;
             }
             if *field::<*mut c_void>(tab, 5, h) == p {
@@ -563,20 +544,20 @@ pub unsafe extern "C-unwind" fn reovim_ex_close_tab(force: i32, host: *const Nav
     unsafe {
         let h = &*host;
         let r = range(h);
-        if (h.layout_locked)(id(h, 13)) {
+        if super::ex_docmd_retired::window_layout_locked(id(h, 13)) {
             return;
         }
-        (h.closed_pre)(*r.tab);
+        super::ex_docmd_retired::trigger_tabclosedpre(*r.tab);
         *field::<bool>(*r.tab, 6, h) = true;
         let saved = *r.tab;
         while *field::<bool>(*r.window, 1, h) {
-            (h.close)(force, *r.window, ptr::null_mut());
+            super::ex_docmd_retired::ex_win_close(force, *r.window, ptr::null_mut());
         }
         if *r.first_window != *h.last_window {
-            (h.close_others)(1, force);
+            super::ex_docmd_retired::close_others(1, force);
         }
         if *r.first_window == *h.last_window {
-            (h.close)(force, *r.window, ptr::null_mut());
+            super::ex_docmd_retired::ex_win_close(force, *r.window, ptr::null_mut());
         }
         if *r.tab == saved {
             *field::<bool>(*r.tab, 6, h) = false;
@@ -597,21 +578,23 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabclose(e: *mut Exarg, host: *const N
             nav_error(6, ptr::null());
             return;
         }
-        if (h.layout_locked)(id(h, 13)) {
+        if super::ex_docmd_retired::window_layout_locked(id(h, 13)) {
             return;
         }
         let n = reovim_ex_tab_argument(e, host);
         if !(*e).errmsg.is_null() {
             return;
         }
-        let tab = (h.find_tab)(n);
+        let tab = super::ex_docmd_retired::find_tabpage(n);
         if tab.is_null() {
-            (h.beep)();
+            super::ex_docmd_retired::beep_flush();
             return;
         }
         if tab != *range(h).tab {
             reovim_ex_close_other_tab(tab, (*e).forceit, host);
-        } else if !(h.text_locked)() && !(h.buffer_locked)() {
+        } else if !super::ex_docmd_retired::text_locked()
+            && !super::ex_docmd_retired::curbuf_locked()
+        {
             reovim_ex_close_tab((*e).forceit, host);
         }
     }
@@ -631,7 +614,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabonly(e: *mut Exarg, host: *const Na
             nav_error(5, ptr::null());
             return;
         }
-        if (h.layout_locked)(id(h, 12)) {
+        if super::ex_docmd_retired::window_layout_locked(id(h, 12)) {
             return;
         }
         let n = reovim_ex_tab_argument(e, host);
@@ -645,7 +628,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabonly(e: *mut Exarg, host: *const Na
             while !tab.is_null() {
                 if *field::<*mut c_void>(tab, 4, h) != *h.topframe {
                     reovim_ex_close_other_tab(tab, (*e).forceit, host);
-                    if (h.valid_tab)(tab) {
+                    if super::ex_docmd_retired::valid_tabpage(tab) {
                         stop = true;
                     }
                     break;

@@ -19,13 +19,8 @@ pub struct SettingHost {
     pub indent: *mut i32,
     pub files: *const *mut u8,
     pub runtime_flags: i32,
-    pub source: unsafe extern "C-unwind" fn(*mut u8, i32) -> i32,
-    pub autocmd: unsafe extern "C-unwind" fn(*mut u8, bool, *mut bool) -> i32,
     pub errors_off: *mut i32,
     pub kind: unsafe extern "C" fn(*const u8),
-    pub message: unsafe extern "C-unwind" fn(*const u8, i32) -> bool,
-    pub load_colors: unsafe extern "C-unwind" fn(*mut u8) -> i32,
-    pub highlight: unsafe extern "C-unwind" fn(*const u8, bool, bool),
     pub no_search: *mut bool,
     pub search_highlight: *const i32,
     pub ids: *const i32,
@@ -56,7 +51,7 @@ unsafe fn equals(p: *const u8, bytes: &[u8]) -> bool {
 }
 unsafe fn source(h: &SettingHost, i: usize) {
     unsafe {
-        (h.source)(*h.files.add(i), h.runtime_flags);
+        super::ex_docmd_retired::source_runtime_vim_lua(*h.files.add(i), h.runtime_flags);
     }
 }
 /// # Safety
@@ -120,7 +115,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_filetype(e: *mut Exarg, host: *const S
                 }
             }
             if *arg == b'd' {
-                (h.autocmd)(
+                super::ex_docmd_retired::do_doautocmd(
                     c"filetypedetect BufRead".as_ptr().cast_mut().cast(),
                     true,
                     ptr::null_mut(),
@@ -189,12 +184,12 @@ pub unsafe extern "C-unwind" fn reovim_ex_colorscheme(e: *mut Exarg, host: *cons
             reovim_xfree(expr.cast(), allocation(h));
             (h.kind)(c"list_cmd".as_ptr().cast());
             if !p.is_null() {
-                (h.message)(p, 0);
+                super::ex_docmd_retired::msg(p, 0);
                 reovim_xfree(p.cast(), allocation(h));
             } else {
-                (h.message)(c"default".as_ptr().cast(), 0);
+                super::ex_docmd_retired::msg(c"default".as_ptr().cast(), 0);
             }
-        } else if (h.load_colors)((*e).arg) == 0 {
+        } else if super::ex_docmd_retired::load_colors((*e).arg) == 0 {
             semsg_fmt(
                 c"E185: Cannot find color scheme '%s'".as_ptr().cast(),
                 &[FormatArg::Str((*e).arg)],
@@ -207,11 +202,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_colorscheme(e: *mut Exarg, host: *cons
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_highlight(e: *mut Exarg, host: *const SettingHost) {
     unsafe {
-        let h = &*host;
+        let _h = &*host;
         if *(*e).arg == 0 && *(*e).cmd.add(2) == b'!' {
-            (h.message)(c"Greetings, Vim user!".as_ptr().cast(), 0);
+            super::ex_docmd_retired::msg(c"Greetings, Vim user!".as_ptr().cast(), 0);
         }
-        (h.highlight)((*e).arg, (*e).forceit != 0, false);
+        super::ex_docmd_retired::do_highlight((*e).arg, (*e).forceit != 0, false);
     }
 }
 /// # Safety

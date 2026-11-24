@@ -29,7 +29,6 @@ pub struct UiCommandHost {
     pub scroll: *mut i32,
     pub message_col: *const i32,
     pub windows: bool,
-    pub active: unsafe extern "C" fn() -> usize,
     pub detach: unsafe extern "C" fn(u64, bool, *mut ApiError),
     pub kind: unsafe extern "C" fn(*const u8),
     pub home_replace: unsafe extern "C" fn(*const c_void, *const u8, *mut u8, usize, bool) -> usize,
@@ -137,7 +136,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_detach(e: *mut Exarg, host: *const UiC
 pub unsafe extern "C-unwind" fn reovim_ex_connect(e: *mut Exarg, host: *const UiCommandHost) {
     unsafe {
         let h = &*host;
-        let stop = (*e).forceit != 0 && (h.active)() == 1;
+        let stop = (*e).forceit != 0 && super::ex_docmd_retired::ui_active() == 1;
         let mut error = empty_error();
         super::ex_docmd_retired::reovim_api_direct_remote_ui_connect(
             *h.current_ui,
@@ -243,7 +242,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs(host: *const UiCommandHost) {
         (h.kind)(c"list_cmd".as_ptr().cast());
         super::ex_docmd_retired::msg_start();
         *h.scroll = 1;
-        let last = if ((*h.navigation).valid_tab)(*h.last_tab) {
+        let last = if crate::command::ex_docmd_retired::valid_tabpage(*h.last_tab) {
             *slot::<*mut c_void>(*h.last_tab, 1, h)
         } else {
             ptr::null_mut()

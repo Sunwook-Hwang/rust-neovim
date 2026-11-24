@@ -713,7 +713,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_compiler(
             }
         }
         *path.add(written) = 0;
-        if ((*h.settings).source)(path, id(h, 16)) == 0 {
+        if crate::command::ex_docmd_retired::source_runtime_vim_lua(path, id(h, 16)) == 0 {
             buffer_message(4, (*e).arg);
         }
         reovim_xfree(path.cast(), allocation(h));
@@ -935,15 +935,16 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_listdo(
 ) {
     unsafe {
         let h = &*host;
-        let nav = &*h.navigation;
+        let _nav = &*h.navigation;
         if field::<i32>(window(h), 9, h) != 0 {
             if ((*e).cmdidx == id(h, 9) || (*e).cmdidx == id(h, 11)) && (*e).forceit == 0 {
                 buffer_message(5, ptr::null());
                 return;
             }
-            if (nav.valid_window)(*h.previous_window) && field::<i32>(*h.previous_window, 9, h) == 0
+            if crate::command::ex_docmd_retired::win_valid(*h.previous_window)
+                && field::<i32>(*h.previous_window, 9, h) == 0
             {
-                (nav.goto_window)(*h.previous_window);
+                crate::command::ex_docmd_retired::win_goto(*h.previous_window);
             }
             if field::<i32>(window(h), 9, h) != 0 {
                 crate::value::window::reovim_win_split(0, 0, crate::host_tables::window());
@@ -1016,7 +1017,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_listdo(
                     );
                 }
             } else if is_quickfix(e, h) {
-                qf_size = ((*h.range).quickfix_size)(e);
+                qf_size = crate::command::ex_docmd_retired::qf_get_valid_size(e);
                 assert!((*e).line1 >= 0);
                 if qf_size == 0 || (*e).line1 as usize > qf_size {
                     b = ptr::null_mut();
@@ -1048,21 +1049,21 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_listdo(
                         break;
                     }
                 } else if (*e).cmdidx == id(h, 4) {
-                    if !(nav.valid_window)(w) {
+                    if !crate::command::ex_docmd_retired::win_valid(w) {
                         break;
                     }
                     assert!(!w.is_null());
                     execute = !field::<bool>(w, 10, h)
                         || (!field::<bool>(w, 11, h) && field::<bool>(w, 12, h));
                     if execute {
-                        (nav.goto_window)(w);
+                        crate::command::ex_docmd_retired::win_goto(w);
                         if window(h) != w {
                             break;
                         }
                     }
                     w = super::ranges::read(w, 5, &*h.range);
                 } else if (*e).cmdidx == id(h, 5) {
-                    if !(nav.valid_tab)(t) {
+                    if !crate::command::ex_docmd_retired::valid_tabpage(t) {
                         break;
                     }
                     assert!(!t.is_null());
@@ -1121,14 +1122,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_listdo(
                     if i as usize >= qf_size || i >= (*e).line2 {
                         break;
                     }
-                    let index = ((*h.range).quickfix_index)(e);
+                    let index = crate::command::ex_docmd_retired::qf_get_cur_idx(e);
                     super::ex_cmds_retired::ex_cnext(e);
-                    if ((*h.range).quickfix_index)(e) == index {
+                    if crate::command::ex_docmd_retired::qf_get_cur_idx(e) == index {
                         break;
                     }
                 }
                 if (*e).cmdidx == id(h, 4) && execute {
-                    (nav.validate)(window(h));
+                    crate::command::ex_docmd_retired::validate_cursor(window(h));
                     if field::<i32>(window(h), 15, h) != 0 {
                         crate::value::normal_mode::scrollbind::reovim_do_check_scrollbind(
                             true,

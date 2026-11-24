@@ -77,10 +77,7 @@ pub struct NormalCommandHost {
     pub profiling: *const i32,
     pub save_typeahead: unsafe extern "C" fn(*mut SavedTypeahead),
     pub restore_typeahead: unsafe extern "C" fn(*mut SavedTypeahead),
-    pub stuff_empty: unsafe extern "C" fn() -> bool,
     pub ex_getter: Option<Getter>,
-    pub normal: unsafe extern "C-unwind" fn(*mut Operator, bool),
-    pub mouse: unsafe extern "C" fn(),
     pub function_getter: *const c_void,
     pub source_getter: *const c_void,
 }
@@ -224,7 +221,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_at(e: *mut Exarg, host: *const NormalC
         let old = *h.from_register;
         *h.from_register = true;
         loop {
-            if (h.stuff_empty)() && (*h.type_buffer).length <= old_len {
+            if super::ex_docmd_retired::stuff_empty() && (*h.type_buffer).length <= old_len {
                 break;
             }
             ((*h.services).command)(ptr::null_mut(), h.ex_getter, ptr::null_mut(), id(h, 1));
@@ -244,7 +241,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal(
         let mut op = mem::MaybeUninit::<Operator>::zeroed();
         *h.finish = false;
         loop {
-            let available = !(h.stuff_empty)()
+            let available = !super::ex_docmd_retired::stuff_empty()
                 || ((typed || super::ex_docmd_retired::typebuf_typed() == 0)
                     && (*h.type_buffer).length > 0)
                 || (peek && {
@@ -255,7 +252,7 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal(
                 break;
             }
             super::ex_docmd_retired::update_topline_cursor();
-            (h.normal)(op.as_mut_ptr(), true);
+            super::ex_docmd_retired::normal_cmd(op.as_mut_ptr(), true);
         }
     }
 }
@@ -367,7 +364,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg, host: *const Nor
         super::ex_docmd_retired::update_topline_cursor();
         reovim_restore_current_state(saved.as_mut_ptr(), host);
         *h.normal_busy -= 1;
-        (h.mouse)();
+        super::ex_docmd_retired::setmouse();
         super::ex_docmd_retired::ui_cursor_shape();
         reovim_xfree(arg.cast(), (*(*(*h.range).lookup).arguments).allocation);
     }
@@ -412,7 +409,7 @@ pub unsafe extern "C" fn reovim_ex_syncbind(host: *const NormalCommandHost) {
     unsafe {
         let h = &*host;
         let old = (*cursor(&*h.operations)).line;
-        ((*h.operations).mark)();
+        crate::command::ex_docmd_retired::setpcmark();
         let mut top = 1;
         if *slot::<i32>(win(h), 1, h) != 0 {
             top = super::ex_docmd_retired::get_vtopline(win(h));

@@ -396,7 +396,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
         }
         (*cursor(&*p.operations)).line = line;
         check_cursor_lnum(*r.window);
-        ((*p.operations).begin)(IDS[12]);
+        crate::command::ex_docmd_retired::beginline(IDS[12]);
         (*(&raw mut crate::startup::globals_retired::need_wait_return).cast::<bool>()) = false;
         *(*p.operations).no_reprint = true;
     }

@@ -55,9 +55,6 @@ pub struct RangeHost {
     pub first_window: *mut *mut c_void,
     pub tab: *mut *mut c_void,
     pub first_tab: *mut *mut c_void,
-    pub quickfix_index: unsafe extern "C" fn(*mut Exarg) -> usize,
-    pub quickfix_size: unsafe extern "C" fn(*mut Exarg) -> usize,
-    pub error: unsafe extern "C-unwind" fn(i32) -> *mut u8,
     pub ids: *const i32,
 }
 const LINES: i32 = 0;
@@ -227,7 +224,7 @@ pub unsafe extern "C" fn reovim_cmd_default_range(e: *mut Exarg, host: *const Ra
             LOADED | BUFFERS => number(*h.buffer, h),
             TABS => reovim_cmd_current_tab(*h.tab, host),
             RELATIVE | UNSIGNED => 1,
-            QUICKFIX => (h.quickfix_index)(e) as i32,
+            QUICKFIX => super::ex_docmd_retired::qf_get_cur_idx(e) as i32,
             VALID => super::ex_docmd_retired::qf_get_cur_valid_idx(e),
             _ => 0,
         }
@@ -269,13 +266,13 @@ pub unsafe extern "C-unwind" fn reovim_cmd_all_range(e: *mut Exarg, host: *const
                 }
             }
             VALID => {
-                (*e).line2 = (h.quickfix_size)(e) as i32;
+                (*e).line2 = super::ex_docmd_retired::qf_get_valid_size(e) as i32;
                 if (*e).line2 == 0 {
                     (*e).line2 = 1;
                 }
             }
             NONE | UNSIGNED | QUICKFIX => {
-                (h.error)(4);
+                super::ex_docmd_retired::reovim_ex_range_error(4);
             }
             _ => {}
         }
@@ -380,7 +377,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_parse_count(
             }
             if n <= 0 && (*e).argt & 0x1000 == 0 {
                 if !error.is_null() {
-                    *error = (h.error)(3);
+                    *error = super::ex_docmd_retired::reovim_ex_range_error(3);
                 }
                 return 0;
             }
@@ -412,7 +409,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_invalid_range(
     unsafe {
         let h = &*host;
         if (*e).line1 < 0 || (*e).line2 < 0 || (*e).line1 > (*e).line2 {
-            return (h.error)(0);
+            return super::ex_docmd_retired::reovim_ex_range_error(0);
         }
         if (*e).argt & 1 != 0 {
             let invalid = match (*e).addr_type {
@@ -433,18 +430,18 @@ pub unsafe extern "C-unwind" fn reovim_cmd_invalid_range(
                     while !loaded(b, h) {
                         let next = read::<*mut c_void>(b, 0, h);
                         if next.is_null() {
-                            return (h.error)(0);
+                            return super::ex_docmd_retired::reovim_ex_range_error(0);
                         }
                         b = next;
                     }
                     if (*e).line1 < number(b, h) {
-                        return (h.error)(0);
+                        return super::ex_docmd_retired::reovim_ex_range_error(0);
                     }
                     b = *h.last_buffer;
                     while !loaded(b, h) {
                         let next = read::<*mut c_void>(b, 1, h);
                         if next.is_null() {
-                            return (h.error)(0);
+                            return super::ex_docmd_retired::reovim_ex_range_error(0);
                         }
                         b = next;
                     }
@@ -454,18 +451,21 @@ pub unsafe extern "C-unwind" fn reovim_cmd_invalid_range(
                 TABS => (*e).line2 > reovim_cmd_current_tab(ptr::null(), host),
                 QUICKFIX => {
                     if (*e).line2 <= 0 {
-                        return (h.error)(if (*e).addr_count == 0 { 1 } else { 0 });
+                        return super::ex_docmd_retired::reovim_ex_range_error(
+                            if (*e).addr_count == 0 { 1 } else { 0 },
+                        );
                     }
                     false
                 }
                 VALID => {
-                    ((*e).line2 != 1 && (*e).line2 as usize > (h.quickfix_size)(e))
+                    ((*e).line2 != 1
+                        && (*e).line2 as usize > super::ex_docmd_retired::qf_get_valid_size(e))
                         || (*e).line2 < 0
                 }
                 _ => false,
             };
             if invalid {
-                return (h.error)(0);
+                return super::ex_docmd_retired::reovim_ex_range_error(0);
             }
         }
         ptr::null_mut()
@@ -475,7 +475,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_invalid_range(
 /// Native error strings remain borrowed and valid.
 pub unsafe extern "C-unwind" fn reovim_cmd_addr_error(
     domain: i32,
-    host: *const RangeHost,
+    _host: *const RangeHost,
 ) -> *const u8 {
-    unsafe { ((*host).error)(if domain == NONE { 2 } else { 0 }) }
+    unsafe { super::ex_docmd_retired::reovim_ex_range_error(if domain == NONE { 2 } else { 0 }) }
 }

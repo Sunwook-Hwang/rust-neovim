@@ -369,7 +369,9 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
             reovim_xfree(sub.cast(), alloc);
             return 0;
         }
-        if !FLAGS.do_count && !(d.modifiable)(*r.buffer) {
+        if !FLAGS.do_count
+            && !crate::command::ex_docmd_retired::reovim_dispatch_modifiable(*r.buffer)
+        {
             sub_error(5, ptr::null(), 0);
             reovim_xfree(sub.cast(), alloc);
             return 0;
@@ -695,7 +697,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                                 }
                             }
                             *n.state = saved_state;
-                            (n.mouse)();
+                            crate::command::ex_docmd_retired::setmouse();
                             if core::ffi::CStr::from_ptr(*f.cpoptions.cast())
                                 .to_bytes()
                                 .contains(&(IDS[7] as u8))
@@ -1104,7 +1106,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                     if endcolumn {
                         coladvance(*r.window, IDS[5]);
                     } else {
-                        ((*n.operations).begin)(IDS[13]);
+                        crate::command::ex_docmd_retired::beginline(IDS[13]);
                     }
                 }
                 if namespace <= 0

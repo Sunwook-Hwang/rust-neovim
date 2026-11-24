@@ -38,7 +38,6 @@ pub struct LookupHost {
     pub functions: *const *const c_void,
     pub users: *const ContextHost,
     pub registry: *const RegistryHost,
-    pub fatal: unsafe extern "C-unwind" fn(),
     pub get_string: unsafe extern "C-unwind" fn(*const Value) -> *const u8,
     pub user_index: usize,
     pub expand_nothing: i32,
@@ -113,7 +112,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_find_ex_command(
                     *command(e, h).add(1)
                 };
                 if h.generated_count != h.count {
-                    (h.fatal)();
+                    super::ex_docmd_retired::reovim_ex_lookup_fatal();
                 }
                 let mut index = i32::from(*h.index1.add((first - b'a') as usize));
                 if second.is_ascii_lowercase() {

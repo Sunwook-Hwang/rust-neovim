@@ -7,7 +7,7 @@ use crate::{
     garray::string_len,
     message::{FormatArg, emsg, semsg_fmt},
     ui::ui_flush,
-    value::{Value, expression::evaluator::direct::set_vim_var_string},
+    value::expression::evaluator::direct::set_vim_var_string,
 };
 use core::{
     ffi::{CStr, c_void},
@@ -20,8 +20,6 @@ pub struct RestartHost {
     pub ids: *const i32,
     pub windows: bool,
     pub free_object: unsafe extern "C" fn(ApiObject),
-    pub string: unsafe extern "C" fn(*const Value) -> *const u8,
-    pub server_stop: unsafe extern "C-unwind" fn(*const u8, bool) -> bool,
     pub server_start: unsafe extern "C-unwind" fn(*const u8) -> i32,
 }
 unsafe fn restart_error(kind: i32, text: *const u8) {
@@ -158,7 +156,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
                 return;
             }
         }
-        let no_ui = (ui.active)() == 0;
+        let no_ui = crate::command::ex_docmd_retired::ui_active() == 0;
         let executable = super::ex_docmd_retired::reovim_command_restart_executable();
         let list = super::ex_docmd_retired::reovim_command_restart_argv();
         let argc = (*list).len;
@@ -168,7 +166,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
         let mut listen = ptr::null();
         let mut item = (*list).first;
         while !item.is_null() {
-            let arg = (h.string)(ptr::addr_of!((*item).value));
+            let arg = super::ex_docmd_retired::tv_get_string(ptr::addr_of!((*item).value));
             let kind = if count == 0 {
                 0
             } else {
@@ -186,7 +184,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
             }
             if kind == 2 {
                 if !(*item).next.is_null() {
-                    let next = (h.string)(ptr::addr_of!((*(*item).next).value));
+                    let next = super::ex_docmd_retired::tv_get_string(ptr::addr_of!(
+                        (*(*item).next).value
+                    ));
                     if *next != b'-' {
                         item = (*item).next;
                     }
@@ -202,7 +202,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
             if kind == 4 {
                 let next = (*item).next;
                 if !next.is_null() {
-                    let address = (h.string)(ptr::addr_of!((*next).value));
+                    let address =
+                        super::ex_docmd_retired::tv_get_string(ptr::addr_of!((*next).value));
                     if CStr::from_ptr(address.cast())
                         .to_bytes()
                         .iter()
@@ -245,7 +246,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
             }
             false
         } else {
-            !listen.is_null() && (h.server_stop)(listen, true)
+            !listen.is_null() && super::ex_docmd_retired::server_stop(listen, true)
         };
         let environment = super::ex_docmd_retired::reovim_command_restart_environment();
         super::ex_docmd_retired::tv_dict_add_str(
@@ -358,7 +359,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
                         ApiObject {
                             kind: id(h, 4),
                             data: ApiData {
-                                integer: (ui.active)() as i64,
+                                integer: crate::command::ex_docmd_retired::ui_active() as i64,
                             },
                         },
                     ];

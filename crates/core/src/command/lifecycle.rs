@@ -23,9 +23,6 @@ pub struct LifecycleHost {
     pub quit_more: *mut i32,
     pub mapping_lock: *const i32,
     pub interrupted: *const bool,
-    pub cursor_valid: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub cursor: unsafe extern "C" fn(*mut c_void, bool),
-    pub peek: unsafe extern "C-unwind" fn() -> i32,
     pub loop_: *mut c_void,
     pub events: *const *mut c_void,
     pub empty: unsafe extern "C" fn(*mut c_void) -> bool,
@@ -96,21 +93,24 @@ pub unsafe extern "C-unwind" fn reovim_cmd_before_quit(
 ) -> bool {
     unsafe {
         let h = &*host;
-        let nav = &*h.navigation;
+        let _nav = &*h.navigation;
         if *super::ex_docmd_retired::get_vim_var_str(id(h, 1)) == 0 {
             set_vim_var_string(id(h, 1), c"quit".as_ptr().cast(), 4);
         }
         apply_autocmds(id(h, 2), ptr::null(), ptr::null(), false, field(w, 4, h));
-        if !(nav.valid_window)(w) || super::ex_docmd_retired::curbuf_locked() || {
-            let b = field::<*mut c_void>(w, 4, h);
-            field::<i32>(b, 5, h) == 1 && field::<i32>(b, 6, h) > 0
-        } {
+        if !crate::command::ex_docmd_retired::win_valid(w)
+            || super::ex_docmd_retired::curbuf_locked()
+            || {
+                let b = field::<*mut c_void>(w, 4, h);
+                field::<i32>(b, 5, h) == 1 && field::<i32>(b, 6, h) > 0
+            }
+        {
             set_vim_var_string(id(h, 1), ptr::null(), -1);
             return true;
         }
         if all || (reovim_cmd_check_more(false, force, host) == 1 && only_one_window()) {
             apply_autocmds(id(h, 3), ptr::null(), ptr::null(), false, buffer(h));
-            if !(nav.valid_window)(w)
+            if !crate::command::ex_docmd_retired::win_valid(w)
                 || super::ex_docmd_retired::curbuf_locked()
                 || (field::<i32>(buffer(h), 5, h) == 1 && field::<i32>(buffer(h), 6, h) > 0)
             {
@@ -138,7 +138,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_before_quit_all(
             };
             return 0;
         }
-        if (nav.text_locked)() {
+        if crate::command::ex_docmd_retired::text_locked() {
             super::ex_docmd_retired::text_locked_msg();
             return 0;
         }
@@ -214,7 +214,7 @@ pub unsafe extern "C-unwind" fn reovim_cmd_sleep(
             }
         }
         if *h.interrupted {
-            (h.peek)();
+            super::ex_docmd_retired::vpeekc();
         }
         if hide {
             ui_busy_stop();
@@ -227,8 +227,8 @@ pub unsafe extern "C-unwind" fn reovim_cmd_sleep(
 pub unsafe extern "C-unwind" fn reovim_ex_sleep(e: *mut Exarg, host: *const LifecycleHost) {
     unsafe {
         let h = &*host;
-        if (h.cursor_valid)(window(h)) != 0 {
-            (h.cursor)(window(h), true);
+        if super::ex_docmd_retired::cursor_valid(window(h)) != 0 {
+            super::ex_docmd_retired::setcursor_mayforce(window(h), true);
         }
         let mut len = i64::from((*e).line2);
         match *(*e).arg {

@@ -510,7 +510,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_help(e: *mut Exarg, host: *const HelpH
                 }
             }
             if !target.is_null() && field::<i32>(field(target, 0, h), 3, h) > 0 {
-                ((*h.navigation).enter)(target, true);
+                crate::command::ex_docmd_retired::win_enter(target, true);
             } else {
                 let fd = retired::os_fopen(*h.helpfile, c"rb".as_ptr().cast());
                 if fd.is_null() {

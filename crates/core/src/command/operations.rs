@@ -39,14 +39,6 @@ pub struct OperationHost {
     pub interrupted: *mut bool,
     pub no_reprint: *mut bool,
     pub magic: *mut i32,
-    pub mark: unsafe extern "C" fn(),
-    pub begin: unsafe extern "C" fn(i32),
-    pub breakcheck: unsafe extern "C" fn(),
-    pub delete: unsafe extern "C-unwind" fn(*mut Operator) -> i32,
-    pub join: unsafe extern "C-unwind" fn(usize, bool, bool, bool, bool) -> i32,
-    pub beep: unsafe extern "C" fn(),
-    pub preview: unsafe extern "C-unwind" fn(*mut Exarg, i32, i32) -> i32,
-    pub undo: unsafe extern "C-unwind" fn(i32),
     pub write: unsafe extern "C-unwind" fn(*const u8, bool, *mut c_void, *mut u8),
 }
 unsafe fn operation_error(kind: i32, arg: *const u8) {
@@ -169,16 +161,16 @@ pub unsafe extern "C-unwind" fn reovim_ex_operators(e: *mut Exarg, host: *const 
         (*oa).motion_type = 1;
         *h.virtual_op = 0;
         if (*e).cmdidx != id(h, 0) {
-            (h.mark)();
+            super::ex_docmd_retired::setpcmark();
             (*cursor(h)).line = (*e).line1;
-            (h.begin)(id(h, 9));
+            super::ex_docmd_retired::beginline(id(h, 9));
         }
         if *h.visual_active {
             super::ex_docmd_retired::end_visual_mode();
         }
         if (*e).cmdidx == id(h, 1) {
             (*oa).op_type = id(h, 11);
-            (h.delete)(oa);
+            super::ex_docmd_retired::op_delete(oa);
         } else if (*e).cmdidx == id(h, 0) {
             (*oa).op_type = id(h, 12);
             super::ex_docmd_retired::op_yank(oa, true);
@@ -213,11 +205,11 @@ pub unsafe extern "C-unwind" fn reovim_ex_print(e: *mut Exarg, host: *const Oper
                     line == (*e).line1,
                 );
                 line += 1;
-                (h.breakcheck)();
+                super::ex_docmd_retired::os_breakcheck();
             }
-            (h.mark)();
+            super::ex_docmd_retired::setpcmark();
             (*cursor(h)).line = (*e).line2;
-            (h.begin)(id(h, 9));
+            super::ex_docmd_retired::beginline(id(h, 9));
         }
         *h.no_reprint = true;
     }
@@ -267,19 +259,19 @@ pub unsafe extern "C-unwind" fn reovim_ex_join(e: *mut Exarg, host: *const Opera
                 return;
             }
             if (*e).line2 == lines(&*h.range) {
-                (h.beep)();
+                super::ex_docmd_retired::beep_flush();
                 return;
             }
             (*e).line2 += 1;
         }
-        (h.join)(
+        super::ex_docmd_retired::do_join(
             (i64::from((*e).line2) - i64::from((*e).line1) + 1) as usize,
             (*e).forceit == 0,
             true,
             true,
             true,
         );
-        (h.begin)(id(h, 10));
+        super::ex_docmd_retired::beginline(id(h, 10));
         reovim_ex_may_print(e, host);
     }
 }
@@ -320,7 +312,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_copymove(e: *mut Exarg, host: *const O
             super::ex_docmd_retired::ex_copy((*e).line1, (*e).line2, n);
         }
         super::ex_docmd_retired::u_clearline(*(*h.range).buffer);
-        (h.begin)(id(h, 9));
+        super::ex_docmd_retired::beginline(id(h, 9));
         reovim_ex_may_print(e, host);
     }
 }
@@ -356,7 +348,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_submagic_preview(
         } else {
             id(h, 16)
         };
-        let result = (h.preview)(e, namespace, buffer);
+        let result = super::ex_docmd_retired::ex_substitute_preview(e, namespace, buffer);
         *h.magic = saved;
         result
     }
@@ -377,7 +369,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_mark(e: *mut Exarg, host: *const Opera
         }
         let saved = *cursor(h);
         (*cursor(h)).line = (*e).line2;
-        (h.begin)(id(h, 10));
+        super::ex_docmd_retired::beginline(id(h, 10));
         if super::ex_docmd_retired::setmark(i32::from(*(*e).arg as i8)) == 0 {
             operation_error(5, ptr::null());
         }
@@ -394,7 +386,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_undo(e: *mut Exarg, host: *const Opera
             if (*e).forceit != 0 {
                 super::ex_docmd_retired::u_undo_and_forget(1, true);
             } else {
-                (h.undo)(1);
+                super::ex_docmd_retired::u_undo(1);
             }
             return;
         }

@@ -326,14 +326,14 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
             *(*h.buffers).no_wait -= 1;
         }
         if set_mark {
-            ((*h.operations).mark)();
+            crate::command::ex_docmd_retired::setpcmark();
         }
         let result = if !other {
             if line != 0 {
                 (*cursor(&*h.operations)).line = line;
             }
             super::ex_cmds_retired::check_cursor_lnum(win(h));
-            ((*h.operations).begin)(id(h, 11));
+            crate::command::ex_docmd_retired::beginline(id(h, 11));
             id(h, 9)
         } else {
             let flags = if super::ex_cmds_retired::buf_hide(buf(h)) {

@@ -212,7 +212,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
                 );
                 crate::message::reovim_msg_clr_eos(msg_host);
                 crate::message::msg_putchar(10);
-                ((*print.operations).breakcheck)();
+                crate::command::ex_docmd_retired::os_breakcheck();
             }
             item = (*item).next;
         }
