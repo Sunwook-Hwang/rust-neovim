@@ -20,22 +20,22 @@ pub struct Options {
     pub buf: i32,
     pub filetype: String,
 }
-#[repr(C)]
-pub struct Host {
-    pub api: *const vim::Host,
-    pub buffers: *const buffer::Host,
-    pub filetype_event: i32,
-    pub filetype_autocmd: unsafe extern "C-unwind" fn(*mut c_void, bool) -> bool,
-    pub bits: [u64; 4],
+/// `EVENT_FILETYPE`
+const EVENT_FILETYPE: i32 = 58;
+/// `1 << KEYSET_OPTIDX_option__{scope,win,buf,filetype}`
+const OPTION_BITS: [u64; 4] = [1 << 3, 1 << 2, 1 << 1, 1 << 4];
+
+unsafe fn api() -> &'static vim::Host {
+    &vim::reovim_api_vim_host
 }
-unsafe fn windows(h: &Host) -> &WindowHost {
-    unsafe { &*(*h.api).windows }
+unsafe fn windows() -> &'static WindowHost {
+    unsafe { &*api().windows }
 }
-unsafe fn options(h: &Host) -> *const OptionHost {
-    unsafe { (*(*h.api).grids).options }
+unsafe fn options() -> *const OptionHost {
+    unsafe { (*api().grids).options }
 }
-unsafe fn fail(h: &Host, e: *mut Error, kind: i32, text: &[u8]) {
-    unsafe { helpers::set_error(&*(*h.api).helpers, e, kind, text) }
+unsafe fn fail(e: *mut Error, kind: i32, text: &[u8]) {
+    unsafe { helpers::set_error(&*api().helpers, e, kind, text) }
 }
 unsafe fn field<T>(p: *mut c_void, o: usize) -> *mut T {
     unsafe { p.byte_add(o).cast() }
@@ -43,12 +43,11 @@ unsafe fn field<T>(p: *mut c_void, o: usize) -> *mut T {
 unsafe fn bytes<'a>(p: *const u8) -> &'a [u8] {
     unsafe { CStr::from_ptr(p.cast()).to_bytes() }
 }
-unsafe fn has(h: &Host, o: &Options, k: usize) -> bool {
-    o.present & h.bits[k] != 0
+fn has(o: &Options, k: usize) -> bool {
+    o.present & OPTION_BITS[k] != 0
 }
 #[allow(clippy::too_many_arguments)] // Preserve the Native multi-output validator ABI.
 unsafe fn validate(
-    h: &Host,
     o: *const Options,
     name: *const u8,
     index: *mut i32,
@@ -60,13 +59,13 @@ unsafe fn validate(
 ) -> i32 {
     unsafe {
         let o = &*o;
-        if has(h, o, 0) {
+        if has(o, 0) {
             *flags = match bytes(o.scope.data) {
                 b"local" => 2,
                 b"global" => 1,
                 _ => {
                     helpers::expected(
-                        &*(*h.api).helpers,
+                        &*api().helpers,
                         e,
                         c"scope".as_ptr().cast(),
                         c"'local' or 'global'".as_ptr().cast(),
@@ -77,39 +76,34 @@ unsafe fn validate(
             };
         }
         *scope = 0;
-        if !ft.is_null() && has(h, o, 3) {
+        if !ft.is_null() && has(o, 3) {
             *ft = o.filetype.data;
         }
-        if has(h, o, 1) {
+        if has(o, 1) {
             *scope = 1;
-            *from = helpers::reovim_api_find_window_by_handle((*h.api).helpers, o.win, e);
+            *from = helpers::reovim_api_find_window_by_handle(api().helpers, o.win, e);
             if (*e).kind != -1 {
                 return 0;
             }
         }
-        if has(h, o, 2) {
-            if has(h, o, 0) && *flags == 1 {
-                fail(h, e, 1, b"cannot use both global 'scope' and 'buf'");
+        if has(o, 2) {
+            if has(o, 0) && *flags == 1 {
+                fail(e, 1, b"cannot use both global 'scope' and 'buf'");
                 return 0;
             }
             *flags = 2;
             *scope = 2;
-            *from = helpers::reovim_api_find_buffer_by_handle((*h.api).helpers, o.buf, e);
+            *from = helpers::reovim_api_find_buffer_by_handle(api().helpers, o.buf, e);
             if (*e).kind != -1 {
                 return 0;
             }
         }
-        if has(h, o, 3) && (has(h, o, 2) || has(h, o, 0) || has(h, o, 1)) {
-            fail(
-                h,
-                e,
-                1,
-                b"cannot use 'filetype' with 'scope', 'buf' or 'win'",
-            );
+        if has(o, 3) && (has(o, 2) || has(o, 0) || has(o, 1)) {
+            fail(e, 1, b"cannot use 'filetype' with 'scope', 'buf' or 'win'");
             return 0;
         }
-        if has(h, o, 1) && has(h, o, 2) {
-            fail(h, e, 1, b"cannot use both 'buf' and 'win'");
+        if has(o, 1) && has(o, 2) {
+            fail(e, 1, b"cannot use both 'buf' and 'win'");
             return 0;
         }
         let name_bytes = bytes(name);
@@ -119,9 +113,9 @@ unsafe fn validate(
             text.extend_from_slice(b"Unknown option '");
             text.extend_from_slice(name_bytes);
             text.push(b'\'');
-            fail(h, e, 1, &text);
+            fail(e, 1, &text);
         } else if (*scope == 1 || *scope == 2)
-            && !options::reovim_option_has_scope(*index, *scope, options(h))
+            && !options::reovim_option_has_scope(*index, *scope, options())
         {
             let mut text = Vec::with_capacity(54 + name_bytes.len());
             text.extend_from_slice(if *scope == 2 {
@@ -129,24 +123,23 @@ unsafe fn validate(
             } else {
                 b"'win' cannot be passed for "
             });
-            if options::reovim_option_has_scope(*index, 0, options(h)) {
+            if options::reovim_option_has_scope(*index, 0, options()) {
                 text.extend_from_slice(b"global ");
             }
-            if options::reovim_option_has_scope(*index, 2, options(h)) {
+            if options::reovim_option_has_scope(*index, 2, options()) {
                 text.extend_from_slice(b"buffer-local ");
-            } else if options::reovim_option_has_scope(*index, 1, options(h)) {
+            } else if options::reovim_option_has_scope(*index, 1, options()) {
                 text.extend_from_slice(b"window-local ");
             }
             text.extend_from_slice(b"option '");
             text.extend_from_slice(name_bytes);
             text.push(b'\'');
-            fail(h, e, 1, &text);
+            fail(e, 1, &text);
         }
         i32::from((*e).kind == -1)
     }
 }
 unsafe fn ft_buffer(
-    h: &Host,
     ft: *const u8,
     aco: *mut c_void,
     used: *mut bool,
@@ -157,30 +150,31 @@ unsafe fn ft_buffer(
         if ft.is_null() {
             return ptr::null_mut();
         }
-        let w = windows(h);
-        let api = &*h.api;
+        let w = windows();
+        let a = api();
+        let buffers = &raw const reovim_storage_buffer_host;
         let b = window::reovim_buflist_new(
             ptr::null_mut(),
             ptr::null_mut(),
             1,
             w.dummy_buffer_creation_flag,
-            api.windows,
+            a.windows,
         );
         if b.is_null() {
-            fail(h, e, 0, b"Could not create internal buffer");
+            fail(e, 0, b"Could not create internal buffer");
             return b;
         }
-        if memline::lifecycle::reovim_storage_open(b, api.storage) == 0 {
-            fail(h, e, 0, b"Could not load internal buffer");
+        if memline::lifecycle::reovim_storage_open(b, a.storage) == 0 {
+            fail(e, 0, b"Could not load internal buffer");
             return b;
         }
         let mut reference = mem::zeroed::<buffer::Reference>();
-        buffer::reovim_buffer_reference(&mut reference, b, h.buffers);
+        buffer::reovim_buffer_reference(&mut reference, b, buffers);
         (w.prep_buffer)(aco, b);
         *used = true;
         for (index, text) in [
-            (api.scratch_option_ids[0], c"hide"),
-            (api.scratch_option_ids[1], c"nofile"),
+            (a.scratch_option_ids[0], c"hide"),
+            (a.scratch_option_ids[1], c"nofile"),
         ] {
             let value = OptionValue {
                 kind: 2,
@@ -195,87 +189,76 @@ unsafe fn ft_buffer(
                 index,
                 value,
                 2,
-                (*options(h)).no_script_id,
-                options(h),
+                (*options()).no_script_id,
+                options(),
             );
         }
-        debug_assert!(
-            *field::<i32>(*field::<*mut c_void>(b, w.buffer_memfile), api.memfile_fd) < 0
-        );
-        *field::<i32>(b, api.swap_file) = 0;
-        *field::<i32>(b, api.modeline) = 0;
+        debug_assert!(*field::<i32>(*field::<*mut c_void>(b, w.buffer_memfile), a.memfile_fd) < 0);
+        *field::<i32>(b, a.swap_file) = 0;
+        *field::<i32>(b, a.modeline) = 0;
         *field::<*mut u8>(b, w.buffer_filetype) =
-            allocation::reovim_xstrdup(ft, (*h.buffers).allocation);
-        if !(w.has_event)(h.filetype_event) {
+            allocation::reovim_xstrdup(ft, (*buffers).allocation);
+        if !(w.has_event)(EVENT_FILETYPE) {
             return b;
         }
         let mut saved = mem::zeroed();
-        helpers::reovim_api_try_enter(api.helpers, &mut saved);
-        let did = (h.filetype_autocmd)(b, true);
-        helpers::reovim_api_try_leave(api.helpers, &saved, e);
+        helpers::reovim_api_try_enter(a.helpers, &mut saved);
+        let did = do_filetype_autocmd(b, true);
+        helpers::reovim_api_try_leave(a.helpers, &saved, e);
         if !window::reovim_bufref_valid(
             (&mut reference as *mut buffer::Reference).cast(),
-            api.windows,
+            a.windows,
         ) {
             if (*e).kind == -1 {
-                fail(h, e, 0, b"Internal buffer was deleted");
+                fail(e, 0, b"Internal buffer was deleted");
             }
             return ptr::null_mut();
         }
         if !did && (*e).kind == -1 {
-            fail(h, e, 0, b"Could not execute FileType autocommands");
+            fail(e, 0, b"Could not execute FileType autocommands");
         }
         b
     }
 }
-unsafe fn wipe(h: &Host, b: *mut c_void) {
+unsafe fn wipe(b: *mut c_void) {
     unsafe {
-        let w = windows(h);
+        let w = windows();
+        let a = api();
         (w.block)(true);
         let mut reference = mem::zeroed::<buffer::Reference>();
-        buffer::reovim_buffer_reference(&mut reference, b, h.buffers);
-        window::reovim_close_windows(b, false, (*h.api).windows);
-        if window::reovim_bufref_valid(
-            (&mut reference as *mut buffer::Reference).cast(),
-            (*h.api).windows,
-        ) && b != *w.current_buf
+        buffer::reovim_buffer_reference(&mut reference, b, &raw const reovim_storage_buffer_host);
+        window::reovim_close_windows(b, false, a.windows);
+        if window::reovim_bufref_valid((&mut reference as *mut buffer::Reference).cast(), a.windows)
+            && b != *w.current_buf
             && *field::<i32>(b, w.buf_windows) == 0
         {
-            window::reovim_wipe_buffer(b, false, (*h.api).windows);
+            window::reovim_wipe_buffer(b, false, a.windows);
         }
-        if window::reovim_bufref_valid(
-            (&mut reference as *mut buffer::Reference).cast(),
-            (*h.api).windows,
-        ) {
+        if window::reovim_bufref_valid((&mut reference as *mut buffer::Reference).cast(), a.windows)
+        {
             *field::<i32>(b, w.buffer_flags) &= !w.dummy_buffer_flag;
         }
         (w.block)(false);
     }
 }
-unsafe fn get(
-    h: &Host,
-    name: String,
-    o: *const Options,
-    e: *mut Error,
-    aco: *mut c_void,
-) -> Object {
+unsafe fn get(name: String, o: *const Options, e: *mut Error, aco: *mut c_void) -> Object {
     unsafe {
         let (mut index, mut flags, mut scope, mut from, mut ft) =
             (0, 0, 0, ptr::null_mut(), ptr::null());
         if validate(
-            h, o, name.data, &mut index, &mut flags, &mut scope, &mut from, &mut ft, e,
+            o, name.data, &mut index, &mut flags, &mut scope, &mut from, &mut ft, e,
         ) == 0
         {
             return helpers::nil();
         }
         let mut used = false;
-        let b = ft_buffer(h, ft, aco, &mut used, e);
+        let b = ft_buffer(ft, aco, &mut used, e);
         if (*e).kind != -1 {
             if used {
-                (windows(h).restore_buffer)(aco);
+                (windows().restore_buffer)(aco);
             }
             if !b.is_null() {
-                wipe(h, b);
+                wipe(b);
             }
             return helpers::nil();
         }
@@ -283,16 +266,16 @@ unsafe fn get(
             debug_assert!(from.is_null());
             from = b;
         }
-        let value = options::reovim_get_option_value_for(index, flags, scope, from, e, options(h));
+        let value = options::reovim_get_option_value_for(index, flags, scope, from, e, options());
         if !b.is_null() {
             if used {
-                (windows(h).restore_buffer)(aco);
+                (windows().restore_buffer)(aco);
             }
-            wipe(h, b);
+            wipe(b);
         }
         if (*e).kind == -1 && value.kind == -1 {
             helpers::reovim_api_api_err_invalid(
-                (*h.api).helpers,
+                api().helpers,
                 e,
                 c"option".as_ptr().cast(),
                 name.data,
@@ -301,18 +284,17 @@ unsafe fn get(
             );
         }
         if (*e).kind != -1 {
-            options::reovim_optval_free(value, options(h));
+            options::reovim_optval_free(value, options());
             helpers::nil()
         } else {
-            options::reovim_optval_as_object(value, options(h))
+            options::reovim_optval_as_object(value, options())
         }
     }
 }
-unsafe fn set(h: &Host, id: u64, name: String, value: Object, o: *const Options, e: *mut Error) {
+unsafe fn set(id: u64, name: String, value: Object, o: *const Options, e: *mut Error) {
     unsafe {
         let (mut index, mut flags, mut scope, mut to) = (0, 0, 0, ptr::null_mut());
         if validate(
-            h,
             o,
             name.data,
             &mut index,
@@ -325,15 +307,15 @@ unsafe fn set(h: &Host, id: u64, name: String, value: Object, o: *const Options,
         {
             return;
         }
-        if scope == 1 && flags == 0 && options::reovim_option_has_scope(index, 0, options(h)) {
+        if scope == 1 && flags == 0 && options::reovim_option_has_scope(index, 0, options()) {
             flags = 2;
         }
         let mut invalid = false;
         let original_kind = value.kind;
-        let value = options::reovim_object_as_optval(value, &mut invalid, options(h));
+        let value = options::reovim_object_as_optval(value, &mut invalid, options());
         if invalid {
             helpers::expected(
-                &*(*h.api).helpers,
+                &*api().helpers,
                 e,
                 c"value".as_ptr().cast(),
                 c"valid option type".as_ptr().cast(),
@@ -341,7 +323,7 @@ unsafe fn set(h: &Host, id: u64, name: String, value: Object, o: *const Options,
             );
             return;
         }
-        let saved = helpers::reovim_api_api_set_sctx((*h.api).helpers, id);
+        let saved = helpers::reovim_api_api_set_sctx(api().helpers, id);
         options::reovim_set_option_value_for(
             name.data,
             index,
@@ -350,19 +332,18 @@ unsafe fn set(h: &Host, id: u64, name: String, value: Object, o: *const Options,
             scope,
             to,
             e,
-            options(h),
+            options(),
         );
-        *(*(*h.api).helpers).script = saved;
+        *(*api().helpers).script = saved;
     }
 }
-unsafe fn all(h: &Host, a: *mut Arena, _e: *mut Error) -> Dict {
-    unsafe { options::reovim_get_all_vimoptions(a.cast(), options(h)) }
+unsafe fn all(a: *mut Arena, _e: *mut Error) -> Dict {
+    unsafe { options::reovim_get_all_vimoptions(a.cast(), options()) }
 }
-unsafe fn info(h: &Host, name: String, o: *const Options, a: *mut Arena, e: *mut Error) -> Dict {
+unsafe fn info(name: String, o: *const Options, a: *mut Arena, e: *mut Error) -> Dict {
     unsafe {
         let (mut index, mut flags, mut scope, mut from) = (0, 0, 0, ptr::null_mut());
         if validate(
-            h,
             o,
             name.data,
             &mut index,
@@ -375,7 +356,7 @@ unsafe fn info(h: &Host, name: String, o: *const Options, a: *mut Arena, e: *mut
         {
             return mem::zeroed();
         }
-        let w = windows(h);
+        let w = windows();
         let b = if scope == 2 { from } else { *w.current_buf };
         let win = if scope == 1 { from } else { *w.current_win };
         options::reovim_get_vimoption(
@@ -388,51 +369,58 @@ unsafe fn info(h: &Host, name: String, o: *const Options, a: *mut Arena, e: *mut
             win,
             a.cast(),
             e,
-            options(h),
+            options(),
         )
     }
 }
-macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Native option values, Host storage and callback scratch obey original lifetimes.
- #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name(h:*const Host,$($arg:$ty),*)->$ret{unsafe{$kernel(&*h,$($arg),*)}}
-}}
-export!(reovim_api_option_validate,validate,(o:*const Options,name:*const u8,index:*mut i32,flags:*mut i32,scope:*mut i32,from:*mut *mut c_void,ft:*mut *const u8,e:*mut Error)->i32);
-export!(reovim_api_option_ft_buffer,ft_buffer,(ft:*const u8,aco:*mut c_void,used:*mut bool,e:*mut Error)->*mut c_void);
-export!(reovim_api_option_wipe,wipe,(b:*mut c_void)->());
-export!(reovim_api_option_get,get,(name:String,o:*const Options,e:*mut Error,aco:*mut c_void)->Object);
-export!(reovim_api_option_set,set,(id:u64,name:String,value:Object,o:*const Options,e:*mut Error)->());
-export!(reovim_api_option_all,all,(a:*mut Arena,e:*mut Error)->Dict);
-export!(reovim_api_option_info,info,(name:String,o:*const Options,a:*mut Arena,e:*mut Error)->Dict);
-
+// `api/options.c` is not compiled under REOVIM_RUST_CORE: its API entry points live here.
+unsafe extern "C" {
+    static reovim_storage_buffer_host: buffer::Host;
+}
+use crate::autocmd::retired::do_filetype_autocmd;
+/// Stack scratch with the size and alignment of C `aco_save_T`.
+#[repr(C, align(8))]
+struct AcoSave([u8; 56]);
 /// # Safety
-/// Output holds capacity usize cells; null is valid only for a capacity query.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_api_option_layout(out: *mut usize, capacity: usize) -> usize {
-    let values = [
-        mem::size_of::<Options>(),
-        mem::align_of::<Options>(),
-        mem::offset_of!(Options, present),
-        mem::offset_of!(Options, scope),
-        mem::offset_of!(Options, win),
-        mem::offset_of!(Options, buf),
-        mem::offset_of!(Options, filetype),
-        mem::size_of::<Host>(),
-        mem::align_of::<Host>(),
-        mem::offset_of!(Host, api),
-        mem::offset_of!(Host, buffers),
-        mem::offset_of!(Host, filetype_event),
-        mem::offset_of!(Host, filetype_autocmd),
-        mem::offset_of!(Host, bits),
-        mem::size_of::<OptionValue>(),
-        mem::align_of::<OptionValue>(),
-        mem::size_of::<buffer::Reference>(),
-        mem::align_of::<buffer::Reference>(),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
+/// Retains Neovim's `nvim_get_option_value` C entry point contract.
+#[unsafe(export_name = "nvim_get_option_value")]
+pub unsafe extern "C-unwind" fn entry_nvim_get_option_value(
+    name: String,
+    o: *const Options,
+    e: *mut Error,
+) -> Object {
+    let mut aco = mem::MaybeUninit::<AcoSave>::uninit();
+    unsafe { get(name, o, e, aco.as_mut_ptr().cast()) }
+}
+/// # Safety
+/// Retains Neovim's `nvim_set_option_value` C entry point contract.
+#[unsafe(export_name = "nvim_set_option_value")]
+pub unsafe extern "C-unwind" fn entry_nvim_set_option_value(
+    id: u64,
+    name: String,
+    value: Object,
+    o: *const Options,
+    e: *mut Error,
+) {
+    unsafe { set(id, name, value, o, e) }
+}
+/// # Safety
+/// Retains Neovim's `nvim_get_all_options_info` C entry point contract.
+#[unsafe(export_name = "nvim_get_all_options_info")]
+pub unsafe extern "C-unwind" fn entry_nvim_get_all_options_info(
+    a: *mut Arena,
+    e: *mut Error,
+) -> Dict {
+    unsafe { all(a, e) }
+}
+/// # Safety
+/// Retains Neovim's `nvim_get_option_info2` C entry point contract.
+#[unsafe(export_name = "nvim_get_option_info2")]
+pub unsafe extern "C-unwind" fn entry_nvim_get_option_info2(
+    name: String,
+    o: *const Options,
+    a: *mut Arena,
+    e: *mut Error,
+) -> Dict {
+    unsafe { info(name, o, a, e) }
 }

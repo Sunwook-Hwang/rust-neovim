@@ -1,6 +1,5 @@
 //! Filename results own their copies; tag lines and Native expansion frames remain borrowed.
-use super::{Pointers, TagHost};
-use crate::{completion::boundary::BoundaryHost, garray::GArray};
+use super::Pointers;
 use core::{ffi::c_void, ptr};
 #[repr(C)]
 pub struct NameState {
@@ -10,27 +9,36 @@ pub struct NameState {
     pub help_index: i32,
     pub context: *mut c_void,
 }
-#[repr(C)]
-pub struct FileHost {
-    pub tag: *const TagHost,
-    pub command: *const BoundaryHost,
-    pub relative: *const i32,
-    pub buffer: *const *mut c_void,
-    pub buffer_help: usize,
-    pub max_path: usize,
-    pub path_flags: u32,
-    pub expansion: [i32; 3],
-    pub alpha: unsafe extern "C" fn(i32) -> i32,
-    pub simplify: unsafe extern "C" fn(*mut u8) -> usize,
-    pub compare: unsafe extern "C" fn(*mut u8, *mut u8, bool, bool) -> i32,
-    pub match_name: *mut *mut u8,
-    pub names: *mut GArray,
-    pub cleanup: unsafe extern "C" fn(*mut c_void),
+#[cfg(unix)]
+const PATH_FLAGS: u32 = 1;
+#[cfg(windows)]
+const PATH_FLAGS: u32 = 6;
+pub(super) const BUFFER_HELP: usize = 11170;
+pub(super) const MAX_PATH: usize = 4096;
+pub(super) unsafe fn adjust_slashes(path: *mut u8) {
+    unsafe {
+        if crate::paths::reovim_path_with_url(path) != 0 {
+            return;
+        }
+        let len = crate::text::length(path);
+        if *path == b'`' && len > 2 && *path.add(len - 1) == b'`' {
+            return;
+        }
+        let normal = crate::paths::native_paths().separator_byte();
+        let opposite = if normal == b'/' { b'\\' } else { b'/' };
+        let mut p = path;
+        while *p != 0 {
+            if *p == opposite {
+                *p = normal;
+            }
+            p = p.add(1);
+        }
+    }
 }
 #[inline]
-unsafe fn duplicate(h: &FileHost, text: *const u8) -> *mut u8 {
+unsafe fn duplicate(text: *const u8) -> *mut u8 {
     unsafe {
-        let r = &*(*h.tag).regex;
+        let r = &super::retired::reovim_regex_host;
         let size = crate::text::length(text) + 1;
         let result = (r.alloc)(size).cast();
         ptr::copy_nonoverlapping(text, result, size);
@@ -38,31 +46,31 @@ unsafe fn duplicate(h: &FileHost, text: *const u8) -> *mut u8 {
     }
 }
 pub(super) unsafe fn expand(
-    h: &FileHost,
     mut filename: *mut u8,
     tag_file: *mut u8,
     expand: bool,
     frame: *mut c_void,
 ) -> *mut u8 {
     unsafe {
-        let r = &*(*h.tag).regex;
+        let r = &super::retired::reovim_regex_host;
         let mut expanded = ptr::null_mut();
         if expand
-            && crate::paths::reovim_path_wild(filename, h.path_flags, 0)
+            && crate::paths::reovim_path_wild(filename, PATH_FLAGS, 0)
             && crate::text_unicode::entry_vim_strchr(filename, b'`' as i32).is_null()
         {
-            crate::completion::boundary::reovim_ExpandInit(frame, h.command);
-            let options = (*h.command).base;
+            let command = &raw const super::retired::reovim_command_boundary_host;
+            crate::completion::boundary::reovim_ExpandInit(frame, command);
+            let options = (*command).base;
             *frame
                 .cast::<u8>()
                 .add((*options).expand_context)
-                .cast::<i32>() = h.expansion[0];
+                .cast::<i32>() = 2;
             expanded = crate::completion::reovim_ExpandOne(
                 frame,
                 filename,
                 ptr::null_mut(),
-                h.expansion[1],
-                h.expansion[2],
+                65,
+                2,
                 options,
             );
             if !expanded.is_null() {
@@ -70,28 +78,31 @@ pub(super) unsafe fn expand(
             }
         }
         let result;
-        if (*h.relative != 0 || *(*h.buffer).cast::<u8>().add(h.buffer_help).cast::<bool>())
-            && !crate::paths::reovim_path_abs_name(filename, h.path_flags)
+        if (super::retired::p_tr != 0
+            || *super::retired::curbuf
+                .cast::<u8>()
+                .add(BUFFER_HELP)
+                .cast::<bool>())
+            && !crate::paths::reovim_path_abs_name(filename, PATH_FLAGS)
         {
-            let tail = crate::paths::reovim_path_tail(tag_file, h.path_flags, h.alpha);
+            let tail = crate::paths::path_tail(tag_file);
             if tail != tag_file {
-                result = (r.alloc)(h.max_path).cast::<u8>();
+                result = (r.alloc)(MAX_PATH).cast::<u8>();
                 let offset = tail.offset_from(tag_file) as usize;
                 ptr::copy_nonoverlapping(tag_file, result, offset);
-                crate::text::reovim_text_strlcpy(result.add(offset), filename, h.max_path - offset);
-                (h.simplify)(result);
+                crate::text::reovim_text_strlcpy(result.add(offset), filename, MAX_PATH - offset);
+                super::retired::simplify_filename(result);
             } else {
-                result = duplicate(h, filename);
+                result = duplicate(filename);
             }
         } else {
-            result = duplicate(h, filename);
+            result = duplicate(filename);
         }
         (r.free)(expanded.cast());
         result
     }
 }
-unsafe fn current(
-    h: &FileHost,
+pub(crate) unsafe fn reovim_tag_current_file(
     filename: *mut u8,
     end: *mut u8,
     tag_file: *mut u8,
@@ -104,71 +115,36 @@ unsafe fn current(
         }
         let saved = *end;
         *end = 0;
-        let fullname = expand(h, filename, tag_file, true, frame);
-        let result = (h.compare)(fullname, buffer_file, true, true) & 1;
-        ((*(*h.tag).regex).free)(fullname.cast());
+        let fullname = expand(filename, tag_file, true, frame);
+        let result = super::retired::path_full_compare(fullname, buffer_file, true, true) & 1;
+        (super::retired::reovim_regex_host.free)(fullname.cast());
         *end = saved;
         result
     }
 }
-unsafe fn full_name(h: &FileHost, tag: *mut Pointers, frame: *mut c_void) -> *mut u8 {
+pub(crate) unsafe fn reovim_tag_full_filename(tag: *mut Pointers, frame: *mut c_void) -> *mut u8 {
     unsafe {
         let saved = *(*tag).filename_end;
         *(*tag).filename_end = 0;
-        let result = expand(h, (*tag).filename, (*tag).tag_filename, false, frame);
+        let result = expand((*tag).filename, (*tag).tag_filename, false, frame);
         *(*tag).filename_end = saved;
         result
     }
 }
-unsafe fn free_match(h: &FileHost) {
+pub(crate) unsafe fn reovim_tag_free_match() {
     unsafe {
-        ((*(*h.tag).regex).free)((*h.match_name).cast());
-        *h.match_name = ptr::null_mut();
+        (super::retired::reovim_regex_host.free)(super::retired::tagmatchname.cast());
+        super::retired::tagmatchname = ptr::null_mut();
     }
 }
-unsafe fn free_name(h: &FileHost, name: *mut NameState) {
+pub(crate) unsafe fn reovim_tag_free_name(name: *mut NameState) {
     unsafe {
-        ((*(*h.tag).regex).free)((*name).tags.cast());
-        (h.cleanup)((*name).context);
+        (super::retired::reovim_regex_host.free)((*name).tags.cast());
+        super::retired::vim_findfile_cleanup((*name).context);
         (*name).context = ptr::null_mut();
-        crate::garray::reovim_ga_clear_strings((*(*(*h.tag).regex).values).array, h.names);
+        crate::garray::reovim_ga_clear_strings(
+            (*super::retired::reovim_regex_host.values).array,
+            &raw mut super::retired::tag_fnames,
+        );
     }
 }
-macro_rules! export{
- ($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Native filename slices,expansion frame and host state obey original allocation/callback lifetimes.
- #[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const FileHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
- };
-}
-export!(reovim_tag_expand_filename,expand,(filename:*mut u8,tag_file:*mut u8,do_expand:bool,frame:*mut c_void)->*mut u8);
-export!(reovim_tag_current_file,current,(filename:*mut u8,end:*mut u8,tag_file:*mut u8,buffer_file:*mut u8,frame:*mut c_void)->i32);
-export!(reovim_tag_full_filename,full_name,(tag:*mut Pointers,frame:*mut c_void)->*mut u8);
-export!(reovim_tag_free_match,free_match,()->());
-export!(reovim_tag_free_name,free_name,(name:*mut NameState)->());
-crate::foundations::layout!(
-    reovim_tag_file_layout,
-    NameState {
-        tags,
-        next,
-        initialized,
-        help_index,
-        context
-    },
-    FileHost {
-        tag,
-        command,
-        relative,
-        buffer,
-        buffer_help,
-        max_path,
-        path_flags,
-        expansion,
-        alpha,
-        simplify,
-        compare,
-        match_name,
-        names,
-        cleanup
-    }
-);

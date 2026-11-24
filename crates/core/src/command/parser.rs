@@ -38,23 +38,18 @@ pub struct ParserHost {
     pub message_skip: *mut i32,
     pub ex_getter: *const c_void,
     pub compile: unsafe extern "C-unwind" fn(*mut u8, i32) -> *mut Prog,
-    pub error_text: unsafe extern "C" fn(i32) -> *const u8,
     pub visual_mark: unsafe extern "C" fn(*mut c_void, i32) -> *mut c_void,
     pub mark_check: unsafe extern "C" fn(*mut c_void, *mut *const u8) -> bool,
     pub mark_line_offset: usize,
-    pub quickfix_valid_size: unsafe extern "C" fn(*mut Exarg) -> usize,
     pub check_cursor: unsafe extern "C" fn(*mut c_void),
-    pub check_column: unsafe extern "C" fn(*mut c_void),
     pub save_search: unsafe extern "C" fn(),
     pub restore_search: unsafe extern "C" fn(),
-    pub atoi: unsafe extern "C" fn(*const u8) -> i32,
     pub mark_get:
         unsafe extern "C-unwind" fn(*mut c_void, *mut c_void, *mut c_void, i32, i32) -> *mut c_void,
     pub mark_move: unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32,
     pub mark_number_offset: usize,
     pub buffer_handle_offset: usize,
     pub skip_regexp: unsafe extern "C" fn(*mut u8, i32, i32) -> *mut u8,
-    pub magic: unsafe extern "C" fn() -> bool,
     pub search_length: *mut i32,
     pub search: unsafe extern "C-unwind" fn(
         *mut c_void,
@@ -80,6 +75,30 @@ pub struct ParserHost {
         *mut c_void,
     ) -> i32,
     pub message: unsafe extern "C-unwind" fn(*const u8, i32) -> bool,
+    pub quickfix_size: unsafe extern "C" fn(*mut Exarg) -> usize,
+}
+fn parser_error_text(kind: i32) -> *const u8 {
+    match kind {
+        0 => c"E16: Invalid range".as_ptr().cast(),
+        1 => c"E464: Ambiguous use of user-defined command"
+            .as_ptr()
+            .cast(),
+        2 => c"E492: Not an editor command".as_ptr().cast(),
+        3 => c"E477: No ! allowed".as_ptr().cast(),
+        4 => c"E481: No range allowed".as_ptr().cast(),
+        5 => c"E10: \\ should be followed by /, ? or &".as_ptr().cast(),
+        _ => c"E1247: Line number out of range".as_ptr().cast(),
+    }
+}
+unsafe fn parse_c_atoi(mut p: *const u8) -> i32 {
+    unsafe {
+        let mut acc: i64 = 0;
+        while (*p).is_ascii_digit() {
+            acc = acc.wrapping_mul(10).wrapping_add(i64::from(*p - b'0'));
+            p = p.add(1);
+        }
+        acc as i32
+    }
 }
 unsafe fn id(h: &ParserHost, i: usize) -> i32 {
     unsafe { *h.ids.add(i) }
@@ -265,7 +284,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
                             (*mods).tab = reovim_cmd_current_tab(*r.tab, r) + 1;
                         } else {
                             if nr < 0 || nr > reovim_cmd_current_tab(ptr::null(), r) {
-                                *error = (h.error_text)(0);
+                                *error = parser_error_text(0);
                                 return 0;
                             }
                             (*mods).tab = nr + 1;
@@ -279,7 +298,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
                         break;
                     }
                     (*mods).verbose = if (*(*e).cmd).is_ascii_digit() {
-                        (h.atoi)((*e).cmd).wrapping_add(1)
+                        parse_c_atoi((*e).cmd).wrapping_add(1)
                     } else {
                         2
                     };
@@ -402,7 +421,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                                 }
                                 1 | 5 => {
                                     if (*e).cmdidx >= 0 {
-                                        *error = (h.error_text)(0);
+                                        *error = parser_error_text(0);
                                         break 'parse 0;
                                     }
                                     (*e).line1 = 1;
@@ -413,7 +432,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                                     };
                                 }
                                 6 | 9 | 8 => {
-                                    *error = (h.error_text)(0);
+                                    *error = parser_error_text(0);
                                     break 'parse 0;
                                 }
                                 2 => {
@@ -423,7 +442,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                                 }
                                 7 => {
                                     (*e).line1 = 1;
-                                    let size = (h.quickfix_valid_size)(e) as i32;
+                                    let size = (r.quickfix_size)(e) as i32;
                                     (*e).line2 = if size == 0 { 1 } else { size };
                                 }
                                 _ => {}
@@ -432,7 +451,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                         }
                         b'*' => {
                             if (*e).addr_type != 0 {
-                                *error = (h.error_text)(0);
+                                *error = parser_error_text(0);
                                 break 'parse 0;
                             }
                             (*e).cmd = (*e).cmd.add(1);
@@ -466,7 +485,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_address(
                         if (*e).line2 > 0 {
                             (h.check_cursor)(*r.window);
                         } else {
-                            (h.check_column)(*r.window);
+                            (*crate::host_tables::window()).check_cursor_col(*r.window);
                         }
                         check = true;
                     }
@@ -524,7 +543,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
             }
             let mut p = reovim_cmd_after_range(e.cast(), r.lookup);
             if p.is_null() {
-                *error = (h.error_text)(1);
+                *error = parser_error_text(1);
                 break 'parse false;
             }
             reovim_cmd_set_address(e, p, r);
@@ -546,7 +565,7 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
                 break 'parse true;
             }
             if (*e).cmdidx == id(h, 21) {
-                let message = (h.error_text)(2);
+                let message = parser_error_text(2);
                 let len = string_len(message).min(f.io_size - 1);
                 ptr::copy_nonoverlapping(message, f.io, len);
                 *f.io.add(len) = 0;
@@ -585,11 +604,11 @@ pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
                 }
             }
             if (*e).argt & id(h, 26) as u32 == 0 && (*e).forceit != 0 {
-                *error = (h.error_text)(3);
+                *error = parser_error_text(3);
                 break 'parse false;
             }
             if (*e).argt & id(h, 22) as u32 == 0 && (*e).addr_count > 0 {
-                *error = (h.error_text)(4);
+                *error = parser_error_text(4);
                 break 'parse false;
             }
             if (*e).argt & id(h, 27) as u32 != 0 && (*e).addr_count == 0 {
@@ -697,11 +716,12 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                             4 => read(*r.last_buffer, 3, r),
                             5 => reovim_cmd_current_tab(ptr::null(), r),
                             8 => {
-                                let size = (r.quickfix_size)(e) as i32;
+                                // every entry counts here; the range host only has the valid size
+                                let size = (h.quickfix_size)(e) as i32;
                                 if size == 0 { 1 } else { size }
                             }
                             7 => {
-                                let size = (h.quickfix_valid_size)(e) as i32;
+                                let size = (r.quickfix_size)(e) as i32;
                                 if size == 0 { 1 } else { size }
                             }
                             _ => line,
@@ -763,7 +783,11 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                         break;
                     }
                     if skip {
-                        cmd = (h.skip_regexp)(cmd, direction, i32::from((h.magic)()));
+                        cmd = (h.skip_regexp)(
+                            cmd,
+                            direction,
+                            i32::from(crate::options::magic_isset()),
+                        );
                         if i32::from(*cmd) == direction {
                             cmd = cmd.add(1);
                         }
@@ -815,7 +839,7 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                         b'&' => id(h, 35),
                         b'?' | b'/' => id(h, 36),
                         _ => {
-                            *error = (h.error_text)(5);
+                            *error = parser_error_text(5);
                             cmd = ptr::null_mut();
                             break;
                         }
@@ -879,14 +903,14 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                 } else {
                     let n = reovim_getdigits_int32(r.text, &mut cmd, false, i32::MAX);
                     if n == i32::MAX {
-                        *error = (h.error_text)(6);
+                        *error = parser_error_text(6);
                         cmd = ptr::null_mut();
                         break 'address;
                     }
                     n
                 };
                 if domain == 6 {
-                    *error = (h.error_text)(0);
+                    *error = parser_error_text(0);
                     cmd = ptr::null_mut();
                     break 'address;
                 }
@@ -905,7 +929,7 @@ pub unsafe extern "C-unwind" fn reovim_get_address(
                         line = line.wrapping_sub(delta);
                     } else {
                         if line >= 0 && delta >= i32::MAX - line {
-                            *error = (h.error_text)(6);
+                            *error = parser_error_text(6);
                             cmd = ptr::null_mut();
                             break 'address;
                         }
@@ -934,26 +958,22 @@ crate::foundations::layout!(
         message_skip,
         ex_getter,
         compile,
-        error_text,
         visual_mark,
         mark_check,
         mark_line_offset,
-        quickfix_valid_size,
         check_cursor,
-        check_column,
         save_search,
         restore_search,
-        atoi,
         mark_get,
         mark_move,
         mark_number_offset,
         buffer_handle_offset,
         skip_regexp,
-        magic,
         search_length,
         search,
         search_at,
-        message
+        message,
+        quickfix_size
     }
 );
 

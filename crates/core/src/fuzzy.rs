@@ -23,6 +23,8 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
+pub mod retired;
+
 use crate::{
     codec::CodecHost,
     garray::{ArrayHost, GArray},
@@ -407,7 +409,8 @@ unsafe fn match_rows<const POSITIONS: bool>(
 ) -> f64 {
     unsafe {
         let rows = if POSITIONS { n } else { n.min(2) };
-        let block = ((*h.codecs).allocate)(core::mem::size_of::<f64>() * m * rows * 2).cast::<f64>();
+        let block =
+            ((*h.codecs).allocate)(core::mem::size_of::<f64>() * m * rows * 2).cast::<f64>();
         let d = block;
         let scores = block.add(m * rows);
         reovim_match_row(state, 0, d, scores, d, scores, h);
@@ -466,12 +469,22 @@ pub unsafe extern "C" fn reovim_fuzzy_match(
         let mut complete = false;
         let mut matched = 0i32;
         *score = 0;
-        let saved = (h.save_string)(pattern);
-        let mut word = saved;
+        let saved = if sequence {
+            ptr::null_mut()
+        } else {
+            (h.save_string)(pattern)
+        };
+        let mut word = pattern;
         let mut p = saved;
         loop {
+            let mut word_length = 0usize;
             if sequence {
                 complete = true;
+                let mut cursor = word;
+                while *cursor != 0 {
+                    word_length += 1;
+                    cursor = advance(h, cursor);
+                }
             } else {
                 while matches!(*p, 32 | 9) {
                     p = p.add(1);
@@ -481,18 +494,13 @@ pub unsafe extern "C" fn reovim_fuzzy_match(
                 }
                 word = p;
                 while *p != 0 && !matches!(character_at(p), 32 | 9) {
+                    word_length += 1;
                     p = advance(h, p).cast_mut();
                 }
                 if *p == 0 {
                     complete = true;
                 }
                 *p = 0;
-            }
-            let mut word_length = 0usize;
-            let mut cursor = word;
-            while *cursor != 0 {
-                word_length += 1;
-                cursor = advance(h, cursor).cast_mut();
             }
             // The native loop checks capacity after writing a complete word. Reject
             // a word which would overflow the caller's position buffer first.
@@ -538,7 +546,9 @@ pub unsafe extern "C" fn reovim_fuzzy_match(
             }
             p = p.add(1);
         }
-        ((*h.codecs).free)(saved.cast());
+        if !sequence {
+            ((*h.codecs).free)(saved.cast());
+        }
         matched != 0
     }
 }
@@ -685,8 +695,6 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str_with_pos(
         if text.is_null() || pattern.is_null() {
             return ptr::null_mut();
         }
-        let output = ((*h.codecs).allocate)(core::mem::size_of::<GArray>()).cast::<GArray>();
-        crate::garray::reovim_ga_init(h.arrays, output, core::mem::size_of::<u32>() as i32, 10);
         let mut score = i32::MIN;
         let mut matches = [0u32; MAX];
         if !reovim_fuzzy_match(
@@ -699,10 +707,10 @@ pub unsafe extern "C" fn reovim_fuzzy_match_str_with_pos(
             h,
         ) || score == i32::MIN
         {
-            crate::garray::reovim_ga_clear(h.arrays, output);
-            ((*h.codecs).free)(output.cast());
             return ptr::null_mut();
         }
+        let output = ((*h.codecs).allocate)(core::mem::size_of::<GArray>()).cast::<GArray>();
+        crate::garray::reovim_ga_init(h.arrays, output, core::mem::size_of::<u32>() as i32, 10);
         let mut p = pattern;
         let mut j = 0;
         while *p != 0 && j < MAX {

@@ -22,13 +22,22 @@ pub struct MachineHost {
     pub need_timestamps: *const bool,
     pub message_scroll: *mut i32,
     pub fold_insert: u32,
-    pub timestamps: unsafe extern "C" fn(i32) -> i32,
-    pub close_folds: unsafe extern "C" fn(),
-
-
-    pub scrollbind: unsafe extern "C" fn(bool),
-
     pub dispatch: *const super::dispatch::DispatchHost,
+}
+impl MachineHost {
+    #[inline]
+    pub(crate) unsafe fn close_folds(&self) {
+        unsafe { crate::fold::retired::entry_foldCheckClose() }
+    }
+    #[inline]
+    pub(crate) unsafe fn scrollbind(&self, check: bool) {
+        unsafe {
+            crate::value::normal_mode::scrollbind::reovim_do_check_scrollbind(
+                check,
+                crate::host_tables::normal_mode(),
+            )
+        }
+    }
 }
 /// # Safety
 /// VimState is the leading field of a live Native InsertState with valid insert services.
@@ -62,7 +71,7 @@ pub unsafe extern "C" fn reovim_insert_execute(
         }
         (*s).character = key;
         if key != c.event_key {
-            *c.held = true;
+            *super::retired::did_cursorhold() = true;
         }
         if complete::tail::reovim_ins_compl_active(completion)
             && (*cursor(e)).col >= complete::tail::reovim_ins_compl_col(completion)
@@ -144,7 +153,7 @@ pub unsafe extern "C" fn reovim_insert_execute(
             } else {
                 if (*s).character == 15 {
                     super::lifecycle::reovim_ins_ctrl_o(l);
-                    *l.at_eol = false;
+                    *super::retired::ins_at_eol() = false;
                     (*s).no_move = true;
                 }
                 (*s).count = 0;
@@ -152,7 +161,7 @@ pub unsafe extern "C" fn reovim_insert_execute(
             }
         }
         if (*s).character != c.event_key {
-            (*s).character = crate::input::digraph::reovim_do_digraph((*s).character, t.digraphs);
+            (*s).character = crate::input::digraph::reovim_do_digraph((*s).character);
         }
         if matches!((*s).character, 22 | 17)
             && complete::tail::reovim_ctrl_x_mode_cmdline(completion)
@@ -166,19 +175,19 @@ pub unsafe extern "C" fn reovim_insert_execute(
             (*s).character = 22;
             return 1;
         }
-        if (c.indent_on)() && complete::tail::reovim_ctrl_x_mode_none(completion) {
+        if c.indent_on() && complete::tail::reovim_ctrl_x_mode_none(completion) {
             (*s).line_white = crate::value::indent::reovim_inindent(0, t.indent);
-            if (c.indent_key)((*s).character, 33, (*s).line_white)
+            if c.indent_key((*s).character, 33, (*s).line_white)
                 && super::arrow::reovim_stop_arrow(a) == 1
             {
-                (c.expression_indent)();
+                c.expression_indent();
                 return 1;
             }
             if *e.cindent
-                && (c.indent_key)((*s).character, 42, (*s).line_white)
+                && c.indent_key((*s).character, 42, (*s).line_white)
                 && super::arrow::reovim_stop_arrow(a) == 1
             {
-                (c.expression_indent)();
+                c.expression_indent();
             }
         }
         if *(*b.current_window)
@@ -232,7 +241,7 @@ pub unsafe extern "C" fn reovim_insert_check(
         } else {
             *m.reverse_legal = 0;
         }
-        if *a.arrow {
+        if *super::retired::arrow_used() {
             (*s).count = 0;
         }
         if *a.update_original {
@@ -252,7 +261,7 @@ pub unsafe extern "C" fn reovim_insert_check(
             (*s).count = 0;
             return 0;
         }
-        if !*a.arrow {
+        if !*super::retired::arrow_used() {
             *(*b.current_window)
                 .cast::<u8>()
                 .add(m.set_want_offset)
@@ -261,15 +270,15 @@ pub unsafe extern "C" fn reovim_insert_check(
         if buffer::reovim_stuff_empty(b) {
             *h.did_timestamps = false;
             if *h.need_timestamps {
-                (h.timestamps)(0);
+                crate::input::edit::retired::reovim_insert_timestamps(0);
             }
         }
         *h.message_scroll = 0;
         if *m.fold_flags & h.fold_insert != 0 {
-            (a.open_fold)();
+            a.open_fold();
         }
         if !buffer::reovim_char_avail(b) {
-            (h.close_folds)();
+            h.close_folds();
         }
         if crate::storage::buffer::reovim_buffer_type(
             super::buffer(e).cast(),
@@ -358,7 +367,7 @@ pub unsafe extern "C" fn reovim_insert_check(
                         .cast::<u8>()
                         .add(m.top_fill_offset)
                         .cast::<i32>() -= 1;
-                } else if ((*m.motion).fold)(
+                } else if (*m.motion).fold(
                     *b.current_window,
                     *(*b.current_window)
                         .cast::<u8>()
@@ -394,7 +403,7 @@ pub unsafe extern "C" fn reovim_insert_check(
             .cast::<i32>()
             != 0
         {
-            (h.scrollbind)(true);
+            h.scrollbind(true);
         }
         if *(*b.current_window)
             .cast::<u8>()
@@ -444,15 +453,20 @@ pub struct EntryHost {
     pub normal_busy: *const i32,
     pub force_restart: *mut bool,
     pub sandbox: *const i32,
-    pub terminal_enter: unsafe extern "C" fn() -> bool,
     pub quit: *const crate::command::lifecycle::LifecycleHost,
     pub errors: [*const u8; 2],
     pub start: *const super::start::StartHost,
 }
 impl EntryHost {
     #[inline]
+    pub(crate) unsafe fn terminal_enter(&self) -> bool {
+        unsafe { crate::terminal::reovim_terminal_enter() }
+    }
+    #[inline]
     unsafe fn expression_locked(&self) -> bool {
-        unsafe { crate::command::lifecycle::reovim_cmd_expression_locked(self.quit) }
+        unsafe {
+            crate::command::lifecycle::reovim_cmd_expression_locked(super::retired::quit_host())
+        }
     }
     #[inline]
     unsafe fn error(&self, which: i32) {
@@ -498,10 +512,10 @@ pub unsafe extern "C" fn reovim_edit(
         {
             if *h.normal_busy != 0 {
                 *l.restart_edit = 105;
-                *h.force_restart = true;
+                *super::retired::force_restart_edit() = true;
                 return false;
             }
-            return (h.terminal_enter)();
+            return h.terminal_enter();
         }
         if *h.sandbox != 0 {
             h.error(0);
@@ -550,9 +564,27 @@ pub unsafe extern "C" fn reovim_edit(
 
 impl MachineHost {
     #[inline]
-    pub(crate) unsafe fn validate_column(&self, a0: *mut core::ffi::c_void) { unsafe { let e=&*(*(*(*(*self.text).controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::reovim_validate_cursor_col(a0, v) } }
+    pub(crate) unsafe fn validate_column(&self, a0: *mut core::ffi::c_void) {
+        unsafe {
+            let e = &*(*(*(*(*self.text).controller).lifecycle).arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::viewport::reovim_validate_cursor_col(a0, v)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn set_top(&self, a0: *mut core::ffi::c_void, a1: i32) { unsafe { let e=&*(*(*(*(*self.text).controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::reovim_set_topline(a0, a1, v) } }
+    pub(crate) unsafe fn set_top(&self, a0: *mut core::ffi::c_void, a1: i32) {
+        unsafe {
+            let e = &*(*(*(*(*self.text).controller).lifecycle).arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::viewport::reovim_set_topline(a0, a1, v)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn cursorbind(&self) { unsafe { let e=&*(*(*(*(*self.text).controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::viewport::scroll::reovim_do_check_cursorbind((*v).scroll) } }
+    pub(crate) unsafe fn cursorbind(&self) {
+        unsafe {
+            let e = &*(*(*(*(*self.text).controller).lifecycle).arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::viewport::scroll::reovim_do_check_cursorbind((*v).scroll)
+        }
+    }
 }

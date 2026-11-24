@@ -1,6 +1,7 @@
 //! Menu state selection and execution preserve Native reentry/state restoration.
-use super::ownership::{Menu, StringHost};
-use super::tree::{TreeHost, reovim_menu_getbyname};
+use super::ownership::Menu;
+use super::retired;
+use super::tree::reovim_menu_getbyname;
 use core::ffi::c_void;
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -8,37 +9,6 @@ pub struct Position {
     pub line: i32,
     pub column: i32,
     pub added: i32,
-}
-#[repr(C)]
-pub struct ExecutionHost {
-    pub cursor_owner: *const crate::cursor::CursorHost,
-    pub tree: *const TreeHost,
-    pub state: *const i32,
-    pub restart: *const i32,
-    pub script: *const i32,
-    pub visual_mode: *mut i32,
-    pub visual_active: *mut bool,
-    pub visual_reselect: *mut i32,
-    pub visual: *mut Position,
-    pub busy: *mut i32,
-    pub selection: *const *const u8,
-    pub buffer: *const *mut c_void,
-    pub window: *const *mut c_void,
-    pub offsets: [usize; 7],
-    pub real_state: unsafe extern "C-unwind" fn() -> i32,
-
-    pub save: unsafe extern "C-unwind" fn(*mut c_void) -> bool,
-    pub restore: unsafe extern "C-unwind" fn(*mut c_void),
-    pub normal: unsafe extern "C-unwind" fn(*mut u8, i32, bool),
-    pub insert: unsafe extern "C-unwind" fn(*mut u8, i32, i32, bool, bool) -> i32,
-    pub error: unsafe extern "C-unwind" fn(i32, *const u8),
-}
-#[repr(C)]
-pub struct PopupHost {
-    pub strings: *const StringHost,
-    pub root: *const *mut Menu,
-    pub autocmd: unsafe extern "C-unwind" fn(*mut u8),
-    pub show: unsafe extern "C-unwind" fn(*mut Menu),
 }
 unsafe fn load<T: Copy>(object: *const c_void, offset: usize) -> T {
     unsafe { object.cast::<u8>().add(offset).cast::<T>().read() }
@@ -83,24 +53,18 @@ pub extern "C" fn reovim_get_menu_mode_flag(
 }
 /// # Safety
 /// State snapshot and live Native menu/event services follow show_popupmenu.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_show_popupmenu(
-    state: i32,
-    active: bool,
-    select: bool,
-    finish: bool,
-    host: *const PopupHost,
-) {
+pub(crate) unsafe fn reovim_show_popupmenu(state: i32, active: bool, select: bool, finish: bool) {
     unsafe {
         let mode = reovim_get_menu_mode(state, active, select, finish);
         if mode == -1 {
             return;
         }
-        let h = &*host;
-        let name = *(*h.strings).mode_chars.add(mode as usize);
+        let name = *(&raw const retired::menu_mode_chars)
+            .cast::<*const u8>()
+            .add(mode as usize);
         let mode_length = crate::options::bytes(name).len();
-        (h.autocmd)(name.cast_mut());
-        let mut menu = *h.root;
+        retired::reovim_menu_native_popup_autocmd(name.cast_mut());
+        let mut menu = retired::root_menu;
         while !menu.is_null() {
             if super::reovim_menu_is_popup((*menu).name)
                 && super::prefix(
@@ -113,7 +77,7 @@ pub unsafe extern "C-unwind" fn reovim_show_popupmenu(
             menu = (*menu).next;
         }
         if !menu.is_null() && !(*menu).children.is_null() {
-            (h.show)(menu);
+            retired::pum_show_popupmenu(menu);
         }
     }
 }
@@ -121,56 +85,69 @@ pub unsafe extern "C-unwind" fn reovim_show_popupmenu(
 /// Eap is optional Native exarg storage, menu is live, offsets and mutable globals
 /// match the Native ABI. Saved storage is a caller-owned save_state_T, and host
 /// services follow the original save/restore and callback lifetime contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_execute_menu(
+pub(crate) unsafe fn reovim_execute_menu(
     eap: *const c_void,
     menu: *mut Menu,
     mut index: i32,
     saved: *mut c_void,
-    host: *const ExecutionHost,
 ) {
     unsafe {
-        let h = &*host;
         if index < 0 {
-            if *h.state & 128 != 0 {
+            if retired::State & 128 != 0 {
                 index = 6;
-            } else if *h.state & 8 != 0 {
+            } else if retired::State & 8 != 0 {
                 index = 5;
-            } else if (h.real_state)() & 2 != 0 {
+            } else if retired::get_real_state() & 2 != 0 {
                 index = 1;
-            } else if (*h.state & 16 != 0 || *h.restart != 0) && *h.script == 0 {
+            } else if (retired::State & 16 != 0 || retired::restart_edit != 0)
+                && *(&raw const retired::current_sctx).cast::<i32>() == 0
+            {
                 index = 4;
-            } else if !eap.is_null() && load::<i32>(eap, h.offsets[0]) != 0 {
+            } else if !eap.is_null() && load::<i32>(eap, retired::EXECUTION_OFFSETS[0]) != 0 {
                 index = 1;
-                let line1 = load::<i32>(eap, h.offsets[1]);
-                let line2 = load::<i32>(eap, h.offsets[2]);
-                let visual = (*h.buffer).cast::<u8>().add(h.offsets[3]);
+                let line1 = load::<i32>(eap, retired::EXECUTION_OFFSETS[1]);
+                let line2 = load::<i32>(eap, retired::EXECUTION_OFFSETS[2]);
+                let visual = (retired::curbuf)
+                    .cast::<u8>()
+                    .add(retired::EXECUTION_OFFSETS[3]);
                 let end;
                 if load::<i32>(visual.cast(), 0) == line1 && load::<i32>(visual.cast(), 12) == line2
                 {
-                    *h.visual_mode = load(visual.cast(), 24);
+                    retired::VIsual_mode = load(visual.cast(), 24);
                     end = load::<Position>(visual.cast(), 12);
-                    store(*h.window, h.offsets[4], load::<Position>(visual.cast(), 0));
-                    store(*h.window, h.offsets[5], load::<i32>(visual.cast(), 28));
+                    store(
+                        retired::curwin,
+                        retired::EXECUTION_OFFSETS[4],
+                        load::<Position>(visual.cast(), 0),
+                    );
+                    store(
+                        retired::curwin,
+                        retired::EXECUTION_OFFSETS[5],
+                        load::<i32>(visual.cast(), 28),
+                    );
                 } else {
-                    *h.visual_mode = i32::from(b'V');
-                    store(*h.window, h.offsets[4], line1);
-                    store(*h.window, h.offsets[4] + 4, 1i32);
+                    retired::VIsual_mode = i32::from(b'V');
+                    store(retired::curwin, retired::EXECUTION_OFFSETS[4], line1);
+                    store(retired::curwin, retired::EXECUTION_OFFSETS[4] + 4, 1i32);
                     end = Position {
                         line: line2,
                         column: i32::MAX,
                         added: 0,
                     };
                 }
-                *h.visual_active = true;
-                *h.visual_reselect = 1;
-                h.check_cursor(*h.window);
-                *h.visual = load(*h.window, h.offsets[4]);
-                store(*h.window, h.offsets[4], end);
-                h.check_cursor(*h.window);
-                if **h.selection == b'e' && h.cursor_character() != 0 {
-                    let column = load::<i32>(*h.window, h.offsets[4] + 4);
-                    store(*h.window, h.offsets[4] + 4, column + 1);
+                retired::VIsual_active = true;
+                retired::VIsual_reselect = 1;
+                check_cursor(retired::curwin);
+                retired::VIsual = load(retired::curwin, retired::EXECUTION_OFFSETS[4]);
+                store(retired::curwin, retired::EXECUTION_OFFSETS[4], end);
+                check_cursor(retired::curwin);
+                if *retired::p_sel == b'e' && cursor_character() != 0 {
+                    let column = load::<i32>(retired::curwin, retired::EXECUTION_OFFSETS[4] + 4);
+                    store(
+                        retired::curwin,
+                        retired::EXECUTION_OFFSETS[4] + 4,
+                        column + 1,
+                    );
                 }
             }
         }
@@ -179,19 +156,19 @@ pub unsafe extern "C-unwind" fn reovim_execute_menu(
         }
         let bit = index as usize;
         if !(*menu).strings[bit].is_null() && (*menu).modes & (1 << bit) != 0 {
-            if eap.is_null() || *h.script != 0 {
-                *h.busy += 1;
-                if (h.save)(saved) {
-                    (h.normal)(
+            if eap.is_null() || *(&raw const retired::current_sctx).cast::<i32>() != 0 {
+                retired::ex_normal_busy += 1;
+                if retired::save_current_state(saved) {
+                    retired::exec_normal_cmd(
                         (*menu).strings[bit],
                         (*menu).noremap[bit],
                         (*menu).silent[bit],
                     );
                 }
-                (h.restore)(saved);
-                *h.busy -= 1;
+                retired::restore_current_state(saved);
+                retired::ex_normal_busy -= 1;
             } else {
-                (h.insert)(
+                retired::ins_typebuf(
                     (*menu).strings[bit],
                     (*menu).noremap[bit],
                     0,
@@ -209,21 +186,15 @@ pub unsafe extern "C-unwind" fn reovim_execute_menu(
                 6 => c"Terminal",
                 _ => c"Normal",
             };
-            (h.error)(0, mode.as_ptr().cast());
+            retired::reovim_menu_native_execution_error(0, mode.as_ptr().cast());
         }
     }
 }
 /// # Safety
 /// Eap/argument/tree/save storage obey ex_emenu and execute_menu contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_emenu(
-    eap: *const c_void,
-    saved: *mut c_void,
-    host: *const ExecutionHost,
-) {
+pub(crate) unsafe fn reovim_ex_emenu(eap: *const c_void, saved: *mut c_void) {
     unsafe {
-        let h = &*host;
-        let mut arg = load::<*mut u8>(eap, h.offsets[6]);
+        let mut arg = load::<*mut u8>(eap, retired::EXECUTION_OFFSETS[6]);
         let mut index = -1;
         if *arg != 0 && matches!(*arg.add(1), b' ' | b'\t') {
             index = match *arg {
@@ -235,7 +206,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_emenu(
                 b'c' => 5,
                 b't' => 6,
                 _ => {
-                    (h.error)(1, arg);
+                    retired::reovim_menu_native_execution_error(1, arg);
                     return;
                 }
             };
@@ -244,58 +215,18 @@ pub unsafe extern "C-unwind" fn reovim_ex_emenu(
                 arg = arg.add(1);
             }
         }
-        let menu = reovim_menu_getbyname(arg, h.tree);
+        let menu = reovim_menu_getbyname(arg);
         if !menu.is_null() {
-            reovim_execute_menu(eap, menu, index, saved, host);
+            reovim_execute_menu(eap, menu, index, saved);
         }
     }
 }
-crate::foundations::layout!(
-    reovim_menu_execution_host_layout,
-    ExecutionHost {
-        cursor_owner,
-        tree,
-        state,
-        restart,
-        script,
-        visual_mode,
-        visual_active,
-        visual_reselect,
-        visual,
-        busy,
-        selection,
-        buffer,
-        window,
-        offsets,
-        real_state,
-        save,
-        restore,
-        normal,
-        insert,
-        error
-    }
-);
-crate::foundations::layout!(
-    reovim_menu_popup_host_layout,
-    PopupHost {
-        strings,
-        root,
-        autocmd,
-        show
-    }
-);
-crate::foundations::layout!(
-    reovim_menu_position_layout,
-    Position {
-        line,
-        column,
-        added
-    }
-);
 
-impl ExecutionHost {
-    #[inline]
-    pub(crate) unsafe fn cursor_character(&self) -> i32 { unsafe { crate::cursor::reovim_gchar_cursor(self.cursor_owner) } }
-    #[inline]
-    pub(crate) unsafe fn check_cursor(&self, a0: *mut c_void) { unsafe { crate::cursor::reovim_check_cursor(a0,self.cursor_owner) } }
+#[inline]
+unsafe fn cursor_character() -> i32 {
+    unsafe { crate::cursor::reovim_gchar_cursor(&raw const retired::reovim_cursor_host) }
+}
+#[inline]
+unsafe fn check_cursor(a0: *mut c_void) {
+    unsafe { crate::cursor::reovim_check_cursor(a0, &raw const retired::reovim_cursor_host) }
 }

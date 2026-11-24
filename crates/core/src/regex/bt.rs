@@ -29,14 +29,14 @@ const HASNL: i32 = 8;
 const HASLOOKBH: i32 = 16;
 unsafe fn error(h: &RegexHost, kind: i32, magic: bool, c: i32) -> *mut u8 {
     unsafe {
-        (h.bt_error)(kind, magic, c);
+        crate::regex::reovim_regex_bt_error(kind, magic, c);
         *h.rc_did_emsg = true;
         ptr::null_mut()
     }
 }
 unsafe fn message(h: &RegexHost, text: *const u8) -> *mut u8 {
     unsafe {
-        (h.message)(text);
+        h.message(text);
         *h.rc_did_emsg = true;
         ptr::null_mut()
     }
@@ -546,7 +546,7 @@ pub(super) unsafe fn bt_regexec_both(
         let mut result = 0;
         'execute: {
             if prog.is_null() || text.is_null() {
-                (h.bt_error)(8, false, 0);
+                crate::regex::reovim_regex_bt_error(8, false, 0);
                 break 'execute;
             }
             if prog_magic_wrong(h) != 0 || ((*r).maxcol > 0 && col >= (*r).maxcol) {
@@ -587,10 +587,8 @@ pub(super) unsafe fn bt_regexec_both(
                 if start == 0
                     || start == c
                     || ((*r).ic
-                        && ((h.fold)(start) == (h.fold)(c)
-                            || (c < 255
-                                && start < 255
-                                && (h.case_lower)(start) == (h.case_lower)(c))))
+                        && (h.fold(start) == h.fold(c)
+                            || (c < 255 && start < 255 && h.case_lower(start) == h.case_lower(c))))
                 {
                     result = regtry(h, prog, col, tm, timed_out);
                 }
@@ -625,7 +623,7 @@ pub(super) unsafe fn bt_regexec_both(
                         time_count += 1;
                         if time_count == 20 {
                             time_count = 0;
-                            if (h.passed_limit)(*tm) {
+                            if crate::profile_retired::profile_passed_limit(*tm) {
                                 if !timed_out.is_null() {
                                     *timed_out = 1;
                                 }
@@ -676,8 +674,11 @@ unsafe fn repeat_any<const BULK: bool>(h: &RegexHost, maxcount: i64, with_newlin
         while count < maxcount {
             while *scan != 0 && count < maxcount {
                 if BULK && *scan < 128 && *scan.add(1) < 128 {
-                    if end.is_null() {
-                        end = scan.add(garray::string_len(scan));
+                    // Scan only one byte past the remaining count, so lazy
+                    // repeats of one item stay linear on long lines.
+                    let want = (maxcount - count) as usize;
+                    if end.is_null() || (*end != 0 && end.offset_from(scan) <= want as isize) {
+                        end = scan.add(strnlen(scan.cast(), want.saturating_add(1)));
                     }
                     let available = end.offset_from(scan) as usize;
                     let cap = available.min((maxcount - count) as usize);
@@ -807,10 +808,10 @@ unsafe fn regrepeat(h: &RegexHost, program: *mut u8, maxcount: i64) -> i32 {
                     } else {
                         let c = utf8::reovim_utf_ptr2char(scan);
                         let property = match op {
-                            23 | 24 => (h.is_ident)(c),
-                            25 | 26 => (h.word_text)(scan, (*r).buf),
-                            27 | 28 => (h.is_file)(c),
-                            _ => (h.is_print)(c),
+                            23 | 24 => h.is_ident(c),
+                            25 | 26 => h.word_text(scan, (*r).buf),
+                            27 | 28 => crate::regex::reovim_regex_is_file(c),
+                            _ => h.is_print(c),
                         };
                         property && (include_digit || !(*scan).is_ascii_digit())
                     };
@@ -874,8 +875,8 @@ unsafe fn regrepeat(h: &RegexHost, program: *mut u8, maxcount: i64) -> i32 {
             }
             5 => {
                 let c = i32::from(*operand);
-                let upper = if (*r).ic { (h.case_upper)(c) } else { c };
-                let lower = if (*r).ic { (h.case_lower)(c) } else { c };
+                let upper = if (*r).ic { h.case_upper(c) } else { c };
+                let lower = if (*r).ic { h.case_lower(c) } else { c };
                 while count < maxcount && (i32::from(*scan) == upper || i32::from(*scan) == lower) {
                     count += 1;
                     scan = scan.add(1);
@@ -885,14 +886,13 @@ unsafe fn regrepeat(h: &RegexHost, program: *mut u8, maxcount: i64) -> i32 {
                 let len = cluster(h, operand);
                 if len > 1 {
                     let folded = if (*r).ic {
-                        (h.fold)(utf8::reovim_utf_ptr2char(operand))
+                        h.fold(utf8::reovim_utf_ptr2char(operand))
                     } else {
                         0
                     };
                     while count < maxcount && cluster(h, scan) >= len {
                         let equal = (0..len).all(|i| *operand.add(i) == *scan.add(i));
-                        if !equal
-                            && (!(*r).ic || (h.fold)(utf8::reovim_utf_ptr2char(scan)) != folded)
+                        if !equal && (!(*r).ic || h.fold(utf8::reovim_utf_ptr2char(scan)) != folded)
                         {
                             break;
                         }
@@ -929,7 +929,7 @@ unsafe fn regrepeat(h: &RegexHost, program: *mut u8, maxcount: i64) -> i32 {
                 }
             }
             _ => {
-                (h.internal_message)(c"E44: Corrupted regexp program".as_ptr().cast());
+                h.internal_message(c"E44: Corrupted regexp program".as_ptr().cast());
             }
         }
         (*r).input = scan;
@@ -940,7 +940,7 @@ export!(reovim_regrepeat,regrepeat,(program:*mut u8,maxcount:i64)->i32);
 
 unsafe fn atom_error(h: &RegexHost, text: *const u8, magic: bool) -> *mut u8 {
     unsafe {
-        (h.message_arg)(
+        h.message_arg(
             text,
             if magic {
                 c"".as_ptr().cast()
@@ -1158,14 +1158,14 @@ unsafe fn collection_atom(h: &RegexHost, flags: *mut i32, c: i32, extra: i32) ->
                                     3 => byte.is_ascii_control(),
                                     4 => byte.is_ascii_digit(),
                                     5 => byte.is_ascii_graphic(),
-                                    6 => (h.is_lower)(cu) && cu != 170 && cu != 186,
-                                    7 => (h.is_print)(cu),
+                                    6 => h.is_lower(cu) && cu != 170 && cu != 186,
+                                    7 => h.is_print(cu),
                                     8 => byte.is_ascii_punctuation(),
-                                    10 => (h.is_upper)(cu),
+                                    10 => h.is_upper(cu),
                                     11 => byte.is_ascii_hexdigit(),
-                                    16 => (h.is_ident)(cu),
-                                    17 => (h.is_word)(cu),
-                                    18 => (h.is_file)(cu),
+                                    16 => h.is_ident(cu),
+                                    17 => h.is_word(cu),
+                                    18 => crate::regex::reovim_regex_is_file(cu),
                                     _ => false,
                                 };
                                 if matches {
@@ -1226,7 +1226,7 @@ unsafe fn regatom(h: &RegexHost, flagp: *mut i32) -> *mut u8 {
             let Some(index) = classchars.iter().position(|&v| i32::from(v) == code) else {
                 return message(h, c"E63: Invalid use of \\_".as_ptr().cast());
             };
-            if c == 46 - 256 && (h.iscomposing)(peekchr(h)) {
+            if c == 46 - 256 && h.iscomposing(peekchr(h)) {
                 let chr = getchr(h);
                 return literal_atom(h, flagp, chr, true);
             }
@@ -1272,7 +1272,7 @@ unsafe fn regatom(h: &RegexHost, flagp: *mut i32) -> *mut u8 {
                 if *h.one_exactly != 0 {
                     return one_error(h);
                 }
-                (h.internal_message)(c"E473: Internal error in regexp".as_ptr().cast());
+                h.internal_message(c"E473: Internal error in regexp".as_ptr().cast());
                 *h.rc_did_emsg = true;
                 ptr::null_mut()
             }
@@ -1388,7 +1388,7 @@ unsafe fn percent_atom(h: &RegexHost, flagp: *mut i32, saved_start: i32) -> *mut
             35 => {
                 let p = *h.regparse;
                 if *p == 61 && (48..=50).contains(&*p.add(1)) {
-                    (h.bt_error)(10, false, i32::from(*p.add(1)));
+                    crate::regex::reovim_regex_bt_error(10, false, i32::from(*p.add(1)));
                     return ptr::null_mut();
                 }
                 regnode(h, 203)

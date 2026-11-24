@@ -1,47 +1,29 @@
 //! Menu listing retains Native message services and interruption order.
 use super::ownership::Menu;
-use super::tree::{TreeHost, reovim_find_menu};
+use super::retired;
+use super::tree::reovim_find_menu;
 use core::ptr;
-#[repr(C)]
-pub struct DisplayHost {
-    pub tree: *const TreeHost,
-    pub interrupted: *const bool,
-    pub character: unsafe extern "C-unwind" fn(i32),
-    pub text: unsafe extern "C-unwind" fn(*const u8),
-    pub number: unsafe extern "C-unwind" fn(i32),
-    pub title: unsafe extern "C-unwind" fn(),
-    pub name: unsafe extern "C-unwind" fn(*const u8),
-    pub nop: unsafe extern "C-unwind" fn(),
-    pub mapping: unsafe extern "C-unwind" fn(*const u8),
-}
 /// # Safety
 /// Live menu graph and Native message services obey show_menus_recursive's
 /// locking, single-thread and callback lifetime contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_show_menus_recursive(
-    mut menu: *mut Menu,
-    modes: i32,
-    mut depth: i32,
-    host: *const DisplayHost,
-) {
+pub(crate) unsafe fn reovim_show_menus_recursive(mut menu: *mut Menu, modes: i32, mut depth: i32) {
     unsafe {
-        let h = &*host;
         if !menu.is_null() && (*menu).modes & modes == 0 {
             return;
         }
         if !menu.is_null() {
-            (h.character)(i32::from(b'\n'));
-            if *h.interrupted {
+            retired::msg_putchar(i32::from(b'\n'));
+            if retired::got_int {
                 return;
             }
             for _ in 0..depth {
-                (h.text)(c"  ".as_ptr().cast());
+                retired::msg_puts(c"  ".as_ptr().cast());
             }
             if (*menu).priority != 0 {
-                (h.number)((*menu).priority);
-                (h.text)(c" ".as_ptr().cast());
+                retired::msg_outnum((*menu).priority);
+                retired::msg_puts(c" ".as_ptr().cast());
             }
-            (h.name)((*menu).name);
+            retired::reovim_menu_native_display_name((*menu).name);
         }
         if !menu.is_null() && (*menu).children.is_null() {
             let mut next = 0;
@@ -52,46 +34,50 @@ pub unsafe extern "C-unwind" fn reovim_show_menus_recursive(
                 }
                 let bit = remaining.trailing_zeros() as usize;
                 next = bit + 1;
-                (h.character)(i32::from(b'\n'));
-                if *h.interrupted {
+                retired::msg_putchar(i32::from(b'\n'));
+                if retired::got_int {
                     return;
                 }
                 for _ in 0..depth + 2 {
-                    (h.text)(c"  ".as_ptr().cast());
+                    retired::msg_puts(c"  ".as_ptr().cast());
                 }
-                (h.text)(*(*(*h.tree).strings).mode_chars.add(bit));
-                (h.character)(i32::from(if (*menu).noremap[bit] == -1 {
+                retired::msg_puts(
+                    *(&raw const retired::menu_mode_chars)
+                        .cast::<*const u8>()
+                        .add(bit),
+                );
+                retired::msg_putchar(i32::from(if (*menu).noremap[bit] == -1 {
                     b'*'
                 } else if (*menu).noremap[bit] == -2 {
                     b'&'
                 } else {
                     b' '
                 }));
-                (h.character)(i32::from(if (*menu).silent[bit] { b's' } else { b' ' }));
-                (h.character)(i32::from(
+                retired::msg_putchar(i32::from(if (*menu).silent[bit] { b's' } else { b' ' }));
+                retired::msg_putchar(i32::from(
                     if (*menu).modes & (*menu).enabled & (1 << bit) == 0 {
                         b'-'
                     } else {
                         b' '
                     },
                 ));
-                (h.text)(c" ".as_ptr().cast());
+                retired::msg_puts(c" ".as_ptr().cast());
                 if *(*menu).strings[bit] == 0 {
-                    (h.nop)();
+                    retired::reovim_menu_native_display_nop();
                 } else {
-                    (h.mapping)((*menu).strings[bit]);
+                    retired::reovim_menu_native_display_mapping((*menu).strings[bit]);
                 }
             }
         } else {
             if menu.is_null() {
-                menu = *(*h.tree).root;
+                menu = retired::root_menu;
                 depth -= 1;
             } else {
                 menu = (*menu).children;
             }
-            while !menu.is_null() && !*h.interrupted {
+            while !menu.is_null() && !retired::got_int {
                 if !super::reovim_menu_is_hidden((*menu).displayed) {
-                    reovim_show_menus_recursive(menu, modes, depth + 1, host);
+                    reovim_show_menus_recursive(menu, modes, depth + 1);
                 }
                 menu = (*menu).next;
             }
@@ -100,39 +86,19 @@ pub unsafe extern "C-unwind" fn reovim_show_menus_recursive(
 }
 /// # Safety
 /// Path and Native tree/message services follow show_menus's original contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_show_menus(
-    path: *mut u8,
-    modes: i32,
-    host: *const DisplayHost,
-) -> i32 {
+pub(crate) unsafe fn reovim_show_menus(path: *mut u8, modes: i32) -> i32 {
     unsafe {
-        let h = &*host;
         let mut menu = ptr::null_mut();
         if *path != 0 {
-            menu = reovim_find_menu(*(*h.tree).root, path, modes, h.tree);
+            menu = reovim_find_menu(retired::root_menu, path, modes);
             if menu.is_null() {
                 return 0;
             }
         }
-        *(*h.tree).locked += 1;
-        (h.title)();
-        reovim_show_menus_recursive(menu, modes, 0, host);
-        *(*h.tree).locked -= 1;
+        retired::menus_locked += 1;
+        retired::reovim_menu_native_display_title();
+        reovim_show_menus_recursive(menu, modes, 0);
+        retired::menus_locked -= 1;
         1
     }
 }
-crate::foundations::layout!(
-    reovim_menu_display_host_layout,
-    DisplayHost {
-        tree,
-        interrupted,
-        character,
-        text,
-        number,
-        title,
-        name,
-        nop,
-        mapping
-    }
-);

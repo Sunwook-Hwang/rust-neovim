@@ -17,6 +17,7 @@ use ::core::{ffi::c_void, mem, ptr};
 pub mod abi;
 pub mod dictionary;
 pub mod namespace;
+mod retired;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Entry {
@@ -748,10 +749,23 @@ pub unsafe fn hl_invalidate_blends(h: &Host) {
     }
 }
 
-unsafe fn call_definition(reference: i32, args: ApiArray, error: *mut ApiError, h: &Host) -> ApiObject {
-    unsafe { crate::lua::converter::executor::reovim_lua_call_ref(reference, c"hl_def".as_ptr().cast(),
-        args, 0, core::ptr::null_mut(), error,
-        (*(*(*(*h.groups).groups).messages).ui).lua_runtime) }
+unsafe fn call_definition(
+    reference: i32,
+    args: ApiArray,
+    error: *mut ApiError,
+    h: &Host,
+) -> ApiObject {
+    unsafe {
+        crate::lua::converter::executor::reovim_lua_call_ref(
+            reference,
+            c"hl_def".as_ptr().cast(),
+            args,
+            0,
+            core::ptr::null_mut(),
+            error,
+            (*(*(*(*h.groups).groups).messages).ui).lua_runtime,
+        )
+    }
 }
 
 #[cfg(test)]

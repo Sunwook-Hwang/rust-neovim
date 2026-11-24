@@ -1,7 +1,8 @@
 //! Stream initialization and close sequencing share one Rust owner.
 use super::{
     loop_state::{read, write},
-    stream_host::{Host, native_host},
+    runtime,
+    stream_host::{self, Host, native_host},
 };
 use core::{ffi::c_void, ptr};
 type Callback = unsafe extern "C" fn(*mut c_void, *mut c_void);
@@ -21,19 +22,19 @@ pub(crate) unsafe fn init(
         let r = &*h.runtime;
         write(s, h.uvstream, uvstream);
         if fd >= 0 {
-            let kind = (h.guess)(fd);
+            let kind = stream_host::uv_guess_handle(fd);
             write(s, h.fd, fd);
             let uv = s.byte_add(h.uv);
             if kind == h.file_type {
-                (h.idle_init)(loop_.byte_add(r.loop_uv), uv);
+                stream_host::uv_idle_init(loop_.byte_add(r.loop_uv), uv);
                 write(uv, r.handle_data, s);
             } else if h.windows && kind == h.tty_type {
                 (h.tty_init)(loop_.byte_add(r.loop_uv), s, fd);
                 write(s, h.uvstream, uv);
             } else {
                 assert!(kind == h.pipe_type || kind == h.tty_type);
-                (h.pipe_init)(loop_.byte_add(r.loop_uv), uv, 0);
-                (h.pipe_open)(uv, fd);
+                stream_host::uv_pipe_init(loop_.byte_add(r.loop_uv), uv, 0);
+                stream_host::uv_pipe_open(uv, fd);
                 write(s, h.uvstream, uv);
             }
         }
@@ -65,7 +66,7 @@ pub(crate) unsafe fn may_close(s: *mut c_void, h: &Host) {
         }
         (h.log_closing)(s);
         write(s, h.closed, true);
-        if h.windows && (h.guess)(read(s, h.fd)) == h.tty_type {
+        if h.windows && stream_host::uv_guess_handle(read(s, h.fd)) == h.tty_type {
             (h.tty_restore)(s);
         }
         if read::<usize>(s, h.pending_reqs) == 0 {
@@ -75,14 +76,13 @@ pub(crate) unsafe fn may_close(s: *mut c_void, h: &Host) {
 }
 pub(crate) unsafe fn close_handle(s: *mut c_void, h: &Host) {
     unsafe {
-        let r = &*h.runtime;
         let uv = read::<*mut c_void>(s, h.uvstream);
         let handle = if uv.is_null() {
             s.byte_add(h.uv)
         } else {
-            let size = (h.queue_size)(uv);
+            let size = stream_host::uv_stream_get_write_queue_size(uv);
             if size > 0 {
-                (h.log_unwritten)(s, (h.queue_size)(uv));
+                (h.log_unwritten)(s, stream_host::uv_stream_get_write_queue_size(uv));
             }
             uv
         };
@@ -99,8 +99,8 @@ pub(crate) unsafe fn close_handle(s: *mut c_void, h: &Host) {
                 read::<usize>(s, h.pending_reqs).wrapping_sub(1),
             );
         }
-        if (r.is_closing)(handle) == 0 {
-            (r.close)(handle, Some(close_native));
+        if runtime::uv_is_closing(handle) == 0 {
+            runtime::uv_close(handle, Some(close_native));
         }
     }
 }
@@ -123,10 +123,7 @@ unsafe extern "C" fn close_native(handle: *mut c_void) {
         close_callback(handle, native_host());
     }
 }
-/// # Safety
-/// Native supplies fresh stack-local libuv loop/pipe scratch and the static host.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_event_stream_set_blocking(
+pub(crate) unsafe fn reovim_event_stream_set_blocking(
     fd: i32,
     blocking: bool,
     loop_: *mut c_void,
@@ -136,23 +133,79 @@ pub unsafe extern "C" fn reovim_event_stream_set_blocking(
     unsafe {
         let h = &*h;
         let r = &*h.runtime;
-        (r.loop_init)(loop_);
-        (h.pipe_init)(loop_, pipe, 0);
-        (h.pipe_open)(pipe, fd);
-        let result = (h.set_blocking)(pipe, i32::from(blocking));
-        (r.close)(pipe, None);
-        (r.run)(loop_, r.run_nowait);
-        (r.loop_close)(loop_);
+        runtime::uv_loop_init(loop_);
+        stream_host::uv_pipe_init(loop_, pipe, 0);
+        stream_host::uv_pipe_open(pipe, fd);
+        let result = stream_host::uv_stream_set_blocking(pipe, i32::from(blocking));
+        runtime::uv_close(pipe, None);
+        runtime::uv_run(loop_, r.run_nowait);
+        runtime::uv_loop_close(loop_);
         result
     }
 }
-macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*))=>{
- /// # Safety
- /// Native stream/loop layout, callback lifetime and static host match their declarations.
- #[unsafe(no_mangle)]
- pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host){unsafe{$kernel($($arg,)*&*h)}}
-}}
-export!(reovim_event_stream_stream_init,init,(loop_:*mut c_void,s:*mut c_void,fd:i32,uvstream:*mut c_void));
-export!(reovim_event_stream_stream_may_close,may_close,(s:*mut c_void));
-export!(reovim_event_stream_stream_close_handle,close_handle,(s:*mut c_void));
-export!(reovim_event_stream_close_cb,close_callback,(handle:*mut c_void));
+
+fn scratch_words(bytes: usize) -> usize {
+    bytes.div_ceil(core::mem::size_of::<u128>()).max(1)
+}
+
+pub(crate) unsafe fn set_blocking(fd: i32, blocking: bool) -> i32 {
+    unsafe {
+        let h = native_host();
+        let mut loop_buf = vec![0u128; scratch_words(super::stream_host::uv_loop_size())];
+        let mut pipe_buf =
+            vec![0u128; scratch_words(super::stream_host::uv_handle_size(h.pipe_type))];
+        reovim_event_stream_set_blocking(
+            fd,
+            blocking,
+            loop_buf.as_mut_ptr().cast(),
+            pipe_buf.as_mut_ptr().cast(),
+            h,
+        )
+    }
+}
+
+/// # Safety
+/// Retains Neovim's C `stream_set_blocking` entry point contract.
+#[unsafe(export_name = "stream_set_blocking")]
+pub unsafe extern "C" fn entry_stream_set_blocking(fd: i32, blocking: bool) -> i32 {
+    unsafe { set_blocking(fd, blocking) }
+}
+
+macro_rules! export {
+    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*)) => {
+        pub(crate) unsafe fn $helper($($arg: $ty,)* h: *const Host) {
+            unsafe { $kernel($($arg,)* &*h) }
+        }
+        /// # Safety
+        /// Retains Neovim's C stream entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) {
+            unsafe { $kernel($($arg,)* native_host()) }
+        }
+    };
+    (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*)) => {
+        /// # Safety
+        /// Retains Neovim's C stream entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) {
+            unsafe { $kernel($($arg,)* native_host()) }
+        }
+    };
+}
+export!(entry "stream_init", entry_stream_init, init, (loop_: *mut c_void, s: *mut c_void, fd: i32, uvstream: *mut c_void));
+export!(entry "stream_may_close", entry_stream_may_close, reovim_event_stream_stream_may_close, may_close, (s: *mut c_void));
+export!(entry "stream_close_handle", entry_stream_close_handle, close_handle, (s: *mut c_void));
+
+#[cfg(test)]
+mod tests {
+    use super::scratch_words;
+
+    #[test]
+    fn scratch_words_rounds_up_to_16_byte_alignment() {
+        assert_eq!(scratch_words(0), 1);
+        assert_eq!(scratch_words(1), 1);
+        assert_eq!(scratch_words(16), 1);
+        assert_eq!(scratch_words(17), 2);
+        assert_eq!(scratch_words(1024), 64);
+    }
+}

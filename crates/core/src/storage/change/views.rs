@@ -38,7 +38,6 @@ unsafe fn cached(w: *mut c_void, index: usize, host: &WindowHost) -> *mut Cached
 }
 /// # Safety
 /// Buffer modification region and marktree counters are initialized; metadata access preserves Native kinds.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_change_redraw_range(
     b: *mut c_void,
     line: i32,
@@ -53,7 +52,7 @@ pub unsafe extern "C" fn reovim_change_redraw_range(
         }
         if *field::<bool>(b, h.modified) {
             *field::<i32>(b, h.top) = (*field::<i32>(b, h.top)).min(line);
-            if end < *field::<i32>(b, h.bottom) {
+            if line < *field::<i32>(b, h.bottom) {
                 *field::<i32>(b, h.bottom) += extra;
                 *field::<i32>(b, h.bottom) = (*field::<i32>(b, h.bottom)).max(line);
             }
@@ -69,7 +68,6 @@ pub unsafe extern "C" fn reovim_change_redraw_range(
 }
 /// # Safety
 /// Window cache owns valid CachedLine entries; cursor/cache callbacks leave the window live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_change_invalidate_window(
     win: *mut c_void,
     line: i32,
@@ -133,7 +131,6 @@ pub unsafe extern "C" fn reovim_change_invalidate_window(
 }
 /// # Safety
 /// Native tab/window chains remain live and next links are read after each cache invalidation callback.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_change_invalidate_buffer(
     b: *mut c_void,
     line: i32,
@@ -147,7 +144,11 @@ pub unsafe extern "C" fn reovim_change_invalidate_buffer(
         let w = &*(*h.change).window;
         let mut tab = *w.first_tab;
         while !tab.is_null() {
-            let mut win = *field::<*mut c_void>(tab, w.tab_first);
+            let mut win = if tab == *w.current_tab {
+                *w.first_win
+            } else {
+                *field::<*mut c_void>(tab, w.tab_first)
+            };
             while !win.is_null() {
                 if *field::<*mut c_void>(win, w.win_buffer) == b {
                     reovim_change_invalidate_window(win, line, col, end, extra, h);
@@ -161,7 +162,7 @@ pub unsafe extern "C" fn reovim_change_invalidate_buffer(
 unsafe fn diff_redraw(line: i32, end: i32, h: &ViewHost) {
     unsafe {
         let w = &*(*h.change).window;
-        let mut win = *field::<*mut c_void>(*w.current_tab, w.tab_first);
+        let mut win = *w.first_win;
         while !win.is_null() {
             if *field::<i32>(win, w.win_diff) != 0 && win != *w.current_win {
                 (h.redraw)(win, h.valid_code);
@@ -182,7 +183,6 @@ unsafe fn diff_redraw(line: i32, end: i32, h: &ViewHost) {
 }
 /// # Safety
 /// Buffer ranges, current diff windows and callbacks obey Native notification ordering.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_lines(
     b: *mut c_void,
     line: i32,
@@ -217,7 +217,6 @@ pub unsafe extern "C-unwind" fn reovim_change_lines(
 }
 /// # Safety
 /// Current buffer/window globals remain live; each callback reentry is followed by fresh global reads.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_bytes(line: i32, col: i32, host: *const ViewHost) {
     unsafe {
         let h = &*host;
@@ -235,5 +234,26 @@ pub unsafe extern "C-unwind" fn reovim_change_bytes(line: i32, col: i32, host: *
         if *field::<i32>(*w.current_win, w.win_diff) != 0 {
             diff_redraw(line, line + 1, h);
         }
+    }
+}
+
+pub(crate) unsafe fn changed_lines(
+    b: *mut c_void,
+    line: i32,
+    col: i32,
+    end: i32,
+    extra: i32,
+    do_buf_event: bool,
+) {
+    unsafe {
+        reovim_change_lines(
+            b,
+            line,
+            col,
+            end,
+            extra,
+            do_buf_event,
+            crate::host_tables::storage_view(),
+        )
     }
 }

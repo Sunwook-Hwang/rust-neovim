@@ -12,13 +12,13 @@ unsafe fn append_float_option(h: &WindowHost, slot: *mut *mut u8, suffix: &[u8])
         ptr::copy_nonoverlapping(text.as_ptr(), new, text.len());
         ptr::copy_nonoverlapping(tail.as_ptr(), new.add(text.len()), tail.len());
         *new.add(text.len() + tail.len()) = 0;
-        (h.free_string_option)(old);
+        h.free_string_option(old);
         *slot = new;
     }
 }
 unsafe fn replace_float_option(h: &WindowHost, slot: *mut *mut u8, text: &[u8]) {
     unsafe {
-        (h.free_string_option)(*slot);
+        h.free_string_option(*slot);
         let new = ((*h.values).malloc)(text.len() + 1).cast::<u8>();
         ptr::copy_nonoverlapping(text.as_ptr(), new, text.len());
         *new.add(text.len()) = 0;
@@ -41,7 +41,7 @@ unsafe fn win_set_minimal_style(h: &WindowHost, window: *mut c_void) {
             append_float_option(h, field(window, h.win_fillchars), b",eob: ");
         }
         append_float_option(h, field(window, h.win_highlights), b",EndOfBuffer:");
-        (h.parse_highlights)(window);
+        h.parse_highlights(window);
         let sign = load::<*mut u8>(window, h.win_signcolumn);
         if *sign != b'a' || CStr::from_ptr(sign.cast()).to_bytes().len() >= 8 {
             replace_float_option(h, field(window, h.win_signcolumn), b"auto");
@@ -55,12 +55,12 @@ unsafe fn win_set_minimal_style(h: &WindowHost, window: *mut c_void) {
         }
         let statuscol = load::<*mut u8>(window, h.win_statuscolumn);
         if !statuscol.is_null() && *statuscol != 0 {
-            (h.free_string_option)(statuscol);
+            h.free_string_option(statuscol);
             *field::<*mut u8>(window, h.win_statuscolumn) = h.empty_option;
         }
         let status = load::<*mut u8>(window, h.win_statusline);
         if load::<bool>(window, h.win_floating) && !status.is_null() && *status != 0 {
-            (h.free_string_option)(status);
+            h.free_string_option(status);
             *field::<*mut u8>(window, h.win_statusline) = h.empty_option;
             if load::<i32>(window, h.win_status_height) > 0 {
                 configure_float_copy(h, window, field(window, h.win_config));
@@ -68,7 +68,7 @@ unsafe fn win_set_minimal_style(h: &WindowHost, window: *mut c_void) {
         }
     }
 }
-export!(reovim_win_set_minimal_style,win_set_minimal_style,(window:*mut c_void)->());
+export!(entry "win_set_minimal_style", entry_win_set_minimal_style, reovim_win_set_minimal_style, win_set_minimal_style, (window: *mut c_void) -> ());
 
 pub(crate) unsafe fn configure_float_copy(h: &WindowHost, window: *mut c_void, source: *mut c_void) {
     unsafe {
@@ -138,7 +138,7 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
                 *adjust.add(i) = new;
             }
         }
-        if !(h.multigrid)() {
+        if !h.multigrid() {
             let above = if load::<i32>(destination, h.config_zindex) < h.messages_zindex {
                 *h.command_height as i32
             } else {
@@ -150,7 +150,7 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
                 load::<i32>(window, h.win_width).min(*h.columns - *adjust.add(1) - *adjust.add(3));
         }
         crate::value::window::frame::reovim_win_set_inner_size(window, true, h);
-        (h.must_redraw)(h.update_valid);
+        h.must_redraw(h.update_valid);
         *field::<bool>(window, h.win_redr_status) = load::<i32>(window, h.win_status_height) != 0;
         *field::<bool>(window, h.win_pos_changed) = true;
         if external_changed || border_changed {
@@ -164,7 +164,7 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
             if !parent.is_null() {
                 row += load::<i32>(parent, h.win_row);
                 col += load::<i32>(parent, h.win_col);
-                (h.adjust_grid)(field(parent, h.win_gridview), &mut row, &mut col);
+                h.adjust_grid(field(parent, h.win_gridview), &mut row, &mut col);
                 let pos = load::<[i32; 2]>(destination, h.config_bufpos);
                 if pos[0] >= 0 {
                     let mut position = crate::value::mbyte::Position {
@@ -188,7 +188,7 @@ unsafe fn win_config_float(h: &WindowHost, window: *mut c_void, config: *mut c_v
         }
     }
 }
-export!(reovim_win_config_float,win_config_float,(window:*mut c_void,config:*mut c_void)->());
+export!(internal reovim_win_config_float, win_config_float, (window: *mut c_void, config: *mut c_void) -> ());
 unsafe fn float_zindex_cmp(h: &WindowHost, a: *const c_void, b: *const c_void) -> i32 {
     unsafe {
         let za = load::<i32>(
@@ -208,7 +208,6 @@ unsafe fn float_zindex_cmp(h: &WindowHost, a: *const c_void, b: *const c_void) -
         }
     }
 }
-export!(reovim_float_zindex_cmp,float_zindex_cmp,(a:*const c_void,b:*const c_void)->i32);
 unsafe fn win_float_remove(h: &WindowHost, bang: bool, mut count: i32) {
     unsafe {
         let mut windows = Vec::<*mut c_void>::new();
@@ -219,7 +218,7 @@ unsafe fn win_float_remove(h: &WindowHost, bang: bool, mut count: i32) {
         }
         // Keep libc qsort's tie order: WinClosed hooks can observe removal order.
         if !windows.is_empty() {
-            (h.sort_floats)(windows.as_mut_ptr(), windows.len());
+            h.sort_floats(windows.as_mut_ptr(), windows.len());
         }
         for window in windows {
             if tabpage_win_valid(h, *h.current_tab, window)
@@ -236,7 +235,7 @@ unsafe fn win_float_remove(h: &WindowHost, bang: bool, mut count: i32) {
         }
     }
 }
-export!(reovim_win_float_remove,win_float_remove,(bang:bool,count:i32)->());
+export!(entry "win_float_remove", entry_win_float_remove, win_float_remove, (bang: bool, count: i32) -> ());
 unsafe fn win_check_anchored_floats(h: &WindowHost, anchor: *mut c_void) {
     unsafe {
         let handle = load::<i32>(anchor, h.win_handle);
@@ -252,7 +251,7 @@ unsafe fn win_check_anchored_floats(h: &WindowHost, anchor: *mut c_void) {
         }
     }
 }
-export!(reovim_win_check_anchored_floats,win_check_anchored_floats,(anchor:*mut c_void)->());
+export!(entry "win_check_anchored_floats", entry_win_check_anchored_floats, reovim_win_check_anchored_floats, win_check_anchored_floats, (anchor: *mut c_void) -> ());
 unsafe fn win_float_update_statusline(h: &WindowHost) {
     unsafe {
         let mut window = *h.last_win;
@@ -266,7 +265,7 @@ unsafe fn win_float_update_statusline(h: &WindowHost) {
         }
     }
 }
-export!(reovim_win_float_update_statusline,win_float_update_statusline,()->());
+export!(entry "win_float_update_statusline", entry_win_float_update_statusline, reovim_win_float_update_statusline, win_float_update_statusline, () -> ());
 unsafe fn win_float_anchor_laststatus(h: &WindowHost) {
     unsafe {
         let mut window = first(h, *h.current_tab);
@@ -280,7 +279,7 @@ unsafe fn win_float_anchor_laststatus(h: &WindowHost) {
         }
     }
 }
-export!(reovim_win_float_anchor_laststatus,win_float_anchor_laststatus,()->());
+export!(entry "win_float_anchor_laststatus", entry_win_float_anchor_laststatus, win_float_anchor_laststatus, () -> ());
 unsafe fn win_reconfig_floats(h: &WindowHost) {
     unsafe {
         let mut window = *h.last_win;
@@ -290,11 +289,10 @@ unsafe fn win_reconfig_floats(h: &WindowHost) {
         }
     }
 }
-export!(reovim_win_reconfig_floats,win_reconfig_floats,()->());
+export!(entry "win_reconfig_floats", entry_win_reconfig_floats, win_reconfig_floats, () -> ());
 unsafe fn win_float_valid(h: &WindowHost, window: *mut c_void) -> bool {
     unsafe { tabpage_win_valid(h, *h.current_tab, window) && load::<bool>(window, h.win_floating) }
 }
-export!(reovim_win_float_valid,win_float_valid,(window:*mut c_void)->bool);
 unsafe fn win_float_find_preview(h: &WindowHost) -> *mut c_void {
     unsafe {
         let mut window = *h.last_win;
@@ -307,7 +305,7 @@ unsafe fn win_float_find_preview(h: &WindowHost) -> *mut c_void {
         ptr::null_mut()
     }
 }
-export!(reovim_win_float_find_preview,win_float_find_preview,()->*mut c_void);
+export!(entry "win_float_find_preview", entry_win_float_find_preview, reovim_win_float_find_preview, win_float_find_preview, () -> *mut c_void);
 unsafe fn win_float_find_altwin(
     h: &WindowHost,
     window: *mut c_void,
@@ -343,7 +341,7 @@ unsafe fn win_float_find_altwin(
         }
     }
 }
-export!(reovim_win_float_find_altwin,win_float_find_altwin,(window:*mut c_void,tab:*mut c_void)->*mut c_void);
+export!(internal reovim_win_float_find_altwin, win_float_find_altwin, (window: *mut c_void, tab: *mut c_void) -> *mut c_void);
 unsafe fn handle_error_and_cleanup(
     h: &WindowHost,
     window: *mut c_void,
@@ -351,7 +349,7 @@ unsafe fn handle_error_and_cleanup(
 ) -> *mut c_void {
     unsafe {
         if (*error).kind != h.error_none {
-            (h.show_api_error)(error.cast());
+            h.show_api_error(error.cast());
         }
         if !window.is_null() {
             win_remove(h, window, ptr::null_mut());
@@ -361,7 +359,6 @@ unsafe fn handle_error_and_cleanup(
         ptr::null_mut()
     }
 }
-export!(reovim_handle_error_and_cleanup,handle_error_and_cleanup,(window:*mut c_void,error:*mut ApiError)->*mut c_void);
 unsafe fn win_float_create_preview(h: &WindowHost, enter: bool, new_buffer: bool) -> *mut c_void {
     unsafe {
         let mut storage = core::mem::MaybeUninit::<[usize; 128]>::uninit();
@@ -395,7 +392,7 @@ unsafe fn win_float_create_preview(h: &WindowHost, enter: bool, new_buffer: bool
                 return handle_error_and_cleanup(h, window, &mut error);
             }
             *field::<i32>(buffer, h.buf_listed) = 0;
-            (h.preview_buffer_wipe)(buffer);
+            h.preview_buffer_wipe(buffer);
             win_set_buf(h, window, buffer, &mut error);
             if error.kind != h.error_none {
                 return handle_error_and_cleanup(h, window, &mut error);
@@ -412,7 +409,7 @@ unsafe fn win_float_create_preview(h: &WindowHost, enter: bool, new_buffer: bool
         window
     }
 }
-export!(reovim_win_float_create_preview,win_float_create_preview,(enter:bool,new_buffer:bool)->*mut c_void);
+export!(entry "win_float_create_preview", entry_win_float_create_preview, reovim_win_float_create_preview, win_float_create_preview, (enter: bool, new_buffer: bool) -> *mut c_void);
 
 unsafe fn win_border_height(h: &WindowHost, window: *mut c_void) -> i32 {
     unsafe { let border = field::<i32>(window, h.win_border_adj); *border + *border.add(2) }
@@ -420,5 +417,54 @@ unsafe fn win_border_height(h: &WindowHost, window: *mut c_void) -> i32 {
 unsafe fn win_border_width(h: &WindowHost, window: *mut c_void) -> i32 {
     unsafe { let border = field::<i32>(window, h.win_border_adj); *border.add(1) + *border.add(3) }
 }
-export!(reovim_win_border_height,win_border_height,(window:*mut c_void)->i32);
-export!(reovim_win_border_width,win_border_width,(window:*mut c_void)->i32);
+export!(entry "win_border_height", entry_win_border_height, win_border_height, (window: *mut c_void) -> i32);
+export!(entry "win_border_width", entry_win_border_width, win_border_width, (window: *mut c_void) -> i32);
+
+unsafe extern "C" fn float_zindex_cmp_native(a: *const c_void, b: *const c_void) -> i32 {
+    unsafe { float_zindex_cmp(&reovim_window_host, a, b) }
+}
+
+/// # Safety
+/// Sorts `items[..count]` using libc `qsort` to preserve tie-breaking order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_window_sort_floats(items: *mut *mut c_void, count: usize) {
+    unsafe {
+        qsort(
+            items.cast(),
+            count,
+            core::mem::size_of::<*mut c_void>(),
+            float_zindex_cmp_native,
+        );
+    }
+}
+
+export!(
+    entry_custom "win_new_float",
+    entry_win_new_float,
+    (wp: *mut c_void, last: bool, fconfig: crate::api::win_config::Config, err: *mut ApiError) -> *mut c_void,
+    {
+        let mut fconfig = fconfig;
+        win_new_float(&reovim_window_host, wp, last, (&raw mut fconfig).cast(), err)
+    }
+);
+export!(
+    entry_custom "win_config_float",
+    entry_win_config_float,
+    (wp: *mut c_void, fconfig: crate::api::win_config::Config) -> (),
+    {
+        let mut fconfig = fconfig;
+        win_config_float(&reovim_window_host, wp, (&raw mut fconfig).cast())
+    }
+);
+export!(
+    entry_custom "win_float_valid",
+    entry_win_float_valid,
+    (win: *const c_void) -> bool,
+    { win_float_valid(&reovim_window_host, win.cast_mut()) }
+);
+export!(
+    entry_custom "win_float_find_altwin",
+    entry_win_float_find_altwin,
+    (win: *const c_void, tp: *const c_void) -> *mut c_void,
+    { win_float_find_altwin(&reovim_window_host, win.cast_mut(), tp.cast_mut()) }
+);

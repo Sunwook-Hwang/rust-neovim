@@ -24,23 +24,15 @@ pub struct DisplayHost {
     pub wait_return: *mut bool,
     pub exiting: *mut bool,
     pub append: unsafe extern "C" fn(),
-    pub show_mode: unsafe extern "C-unwind" fn() -> i32,
     pub clear_mode: unsafe extern "C" fn(),
     pub validate: unsafe extern "C" fn(*mut c_void),
     pub topline: unsafe extern "C" fn(*mut c_void),
-    pub redraw_all: unsafe extern "C" fn(i32),
     pub redraw_buffer: unsafe extern "C" fn(i32),
-    pub update: unsafe extern "C-unwind" fn() -> i32,
     pub title: unsafe extern "C-unwind" fn(),
-    pub flush: unsafe extern "C-unwind" fn(),
-    pub status_all: unsafe extern "C" fn(),
     pub status_buffer: unsafe extern "C" fn(),
-    pub status_lines: unsafe extern "C-unwind" fn(),
     pub tabline: unsafe extern "C-unwind" fn(),
     pub check_cursor: unsafe extern "C" fn(*mut c_void),
     pub cursor_want: unsafe extern "C" fn(),
-    pub error: unsafe extern "C-unwind" fn(),
-    pub variable_string: unsafe extern "C" fn(i32, *const u8, isize),
 }
 unsafe fn field<T>(p: *mut c_void, i: usize, h: &DisplayHost) -> *mut T {
     unsafe { p.cast::<u8>().add(*h.offsets.add(i)).cast() }
@@ -81,7 +73,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_startinsert(e: *mut Exarg, host: *cons
             *field::<i32>(window(h), 1, h) = 0;
         }
         if *h.visual {
-            (h.show_mode)();
+            crate::screen::showmode();
         }
     }
 }
@@ -112,12 +104,12 @@ pub unsafe extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg, host: *const Dis
         (h.validate)(window(h));
         (h.topline)(window(h));
         if (*e).forceit != 0 {
-            (h.redraw_all)(id(h, 3));
+            crate::screen::reovim_redraw_all_later(id(h, 3), crate::host_tables::screen());
             *h.redraw_command = true;
         } else if *h.visual {
             (h.redraw_buffer)(id(h, 4));
         }
-        (h.update)();
+        crate::screen::update_screen();
         if *h.need_title {
             (h.title)();
         }
@@ -126,7 +118,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redraw(e: *mut Exarg, host: *const Dis
         *h.message_output = false;
         *h.message_column = 0;
         *h.wait_return = false;
-        (h.flush)();
+        crate::ui::ui_flush();
     }
 }
 /// # Safety
@@ -141,23 +133,23 @@ pub unsafe extern "C-unwind" fn reovim_ex_redrawstatus(e: *mut Exarg, host: *con
         let disabled = *h.disabled;
         let lazy = *h.lazy;
         if (*e).forceit != 0 {
-            (h.status_all)();
+            crate::screen::reovim_status_redraw_all(crate::host_tables::screen());
         } else {
             (h.status_buffer)();
         }
         *h.disabled = 0;
         *h.lazy = 0;
         if *h.state & h.command_mode != 0 {
-            (h.status_lines)();
+            crate::screen::redraw_statuslines();
         } else {
             if *h.visual {
                 (h.redraw_buffer)(id(h, 4));
             }
-            (h.update)();
+            crate::screen::update_screen();
         }
         *h.disabled = disabled;
         *h.lazy = lazy;
-        (h.flush)();
+        crate::ui::ui_flush();
     }
 }
 /// # Safety
@@ -173,7 +165,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redrawtabline(_e: *mut Exarg, host: *c
         (h.tabline)();
         *h.disabled = disabled;
         *h.lazy = lazy;
-        (h.flush)();
+        crate::ui::ui_flush();
     }
 }
 /// # Safety
@@ -186,7 +178,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_mode(e: *mut Exarg, host: *const Displ
             *h.must_redraw = id(h, 2);
             reovim_ex_redraw(e, host);
         } else {
-            (h.error)();
+            crate::message::emsg(c"E359: Screen mode setting not supported".as_ptr().cast());
         }
     }
 }
@@ -211,7 +203,7 @@ pub unsafe extern "C" fn reovim_not_exiting(saved: bool, host: *const DisplayHos
     unsafe {
         let h = &*host;
         *h.exiting = saved;
-        (h.variable_string)(id(h, 5), ptr::null(), -1);
+        crate::value::expression::evaluator::direct::set_vim_var_string(id(h, 5), ptr::null(), -1);
     }
 }
 
@@ -238,22 +230,14 @@ crate::foundations::layout!(
         wait_return,
         exiting,
         append,
-        show_mode,
         clear_mode,
         validate,
         topline,
-        redraw_all,
         redraw_buffer,
-        update,
         title,
-        flush,
-        status_all,
         status_buffer,
-        status_lines,
         tabline,
         check_cursor,
-        cursor_want,
-        error,
-        variable_string
+        cursor_want
     }
 );

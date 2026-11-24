@@ -1,0 +1,194 @@
+//! Find the byte ranges of changes on an editor line.
+use super::{
+    Block, Buffers, SLOTS, active_slots,
+    compare::{copy_line, reovim_diff_equal_char, reovim_mbyte_host},
+    engine::reovim_memline_host,
+    reovim_diff_check_sanity,
+    retired::diff_tabs,
+    status::{Change, DiffLine},
+};
+use crate::{
+    allocation::xfree,
+    options::{field, load},
+    storage::memline::reovim_ml_get_buf,
+    text::{length, reovim_text_skipwhite},
+    value::mbyte::reovim_utf_head_off,
+};
+use core::{ffi::c_void, ptr};
+
+unsafe fn head(text: *const u8, offset: i32) -> i32 {
+    unsafe {
+        offset
+            - reovim_utf_head_off(
+                text,
+                text.add(offset as usize),
+                &raw const reovim_mbyte_host,
+            )
+    }
+}
+fn space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t')
+}
+fn skip_spaces(a: u8, b: u8, flags: i32) -> bool {
+    (flags & 8 != 0 && space(a) && space(b)) || (flags & 16 != 0 && (space(a) || space(b)))
+}
+
+unsafe fn compare_ends(a: *const u8, b: *const u8, flags: i32, first: &mut i32, last: &mut i32) {
+    unsafe {
+        let (mut i, mut j) = (0, 0);
+        let mut n = 0;
+        while *a.add(i as usize) != 0 {
+            let p = a.add(i as usize);
+            let q = b.add(j as usize);
+            if skip_spaces(*p, *q, flags) {
+                i = reovim_text_skipwhite(p).offset_from(a) as i32;
+                j = reovim_text_skipwhite(q).offset_from(b) as i32;
+            } else if reovim_diff_equal_char(p, q, &mut n, flags) {
+                i += n;
+                j += n;
+            } else {
+                break;
+            }
+        }
+        i = head(a, i);
+        j = head(b, j);
+        *first = (*first).min(i);
+        if *a.add(i as usize) == 0 && *b.add(j as usize) == 0 {
+            return;
+        }
+        let (mut end_a, mut end_b) = (length(a) as i32, length(b) as i32);
+        while end_a >= *first && end_b >= j {
+            let p = a.add(end_a as usize);
+            let q = b.add(end_b as usize);
+            if skip_spaces(*p, *q, flags) {
+                while end_a >= *first && space(*a.add(end_a as usize)) {
+                    end_a -= 1;
+                }
+                while end_b >= j && space(*b.add(end_b as usize)) {
+                    end_b -= 1;
+                }
+            } else if reovim_diff_equal_char(
+                a.add(head(a, end_a) as usize),
+                b.add(head(b, end_b) as usize),
+                &mut n,
+                flags,
+            ) {
+                end_a -= n;
+                end_b -= n;
+            } else {
+                break;
+            }
+        }
+        *last = (*last).max(end_a);
+    }
+}
+
+unsafe fn diff_find_change_simple(
+    win: *mut c_void,
+    line: i32,
+    block: &Block,
+    slot: usize,
+    first: &mut i32,
+    last: &mut i32,
+) -> bool {
+    unsafe {
+        let tabs = diff_tabs();
+        let w = tabs.windows();
+        let flags = *tabs.flags;
+        let text = if flags & 0x2000 == 0 {
+            copy_line(load(win, w.win_buffer), line)
+        } else {
+            ptr::null_mut()
+        };
+        let buffers = &*field::<Buffers>(*w.current_tab, tabs.buffers);
+        let offset = line - block.line[slot];
+        let mut added = true;
+        for i in active_slots(buffers).filter(|&i| i != slot && offset < block.count[i]) {
+            added = false;
+            if text.is_null() {
+                break;
+            }
+            let peer = reovim_ml_get_buf(
+                buffers[i],
+                block.line[i] + offset,
+                &raw const reovim_memline_host,
+            );
+            compare_ends(text, peer, flags, first, last);
+        }
+        xfree(text.cast());
+        added
+    }
+}
+
+pub(super) unsafe extern "C" fn reovim_diff_find_change(
+    win: *mut c_void,
+    line: i32,
+    out: *mut DiffLine,
+    simple: *mut Change,
+) -> bool {
+    unsafe {
+        let tabs = diff_tabs();
+        let w = tabs.windows();
+        let buffers = &*field::<Buffers>(*w.current_tab, tabs.buffers);
+        let Some(slot) = super::buffer_slot(buffers, load(win, w.win_buffer)) else {
+            return false;
+        };
+        let mut block = tabs.current_head().cast_mut();
+        while !block.is_null() && line >= (*block).line[slot] + (*block).count[slot] {
+            block = (*block).next;
+        }
+        if block.is_null() || !reovim_diff_check_sanity(&*block, buffers, w.buf_lines) {
+            return false;
+        }
+        let off = line - (*block).line[slot];
+        if *tabs.flags & (0x8000 | 0x10000) == 0 {
+            let (mut first, mut last) = (i32::MAX, -1);
+            let added = diff_find_change_simple(win, line, &*block, slot, &mut first, &mut last);
+            simple.write(core::mem::zeroed());
+            (*simple).start[slot] = first;
+            (*simple).end[slot] = last + 1;
+            (*simple).start_line[slot] = off;
+            (*simple).end_line[slot] = off;
+            out.write(DiffLine {
+                changes: simple,
+                count: 1,
+                slot: slot as i32,
+                offset: off,
+            });
+            return added;
+        }
+        if !(*block).has_changes {
+            super::tokens::diff_find_change_inline_diff(block);
+        }
+        let array = &(*block).changes;
+        let mut first = ptr::null_mut();
+        let mut count = 0;
+        let mut at = 0;
+        while at < array.len {
+            let change = array.data.cast::<Change>().add(at as usize);
+            if (*change).end_line[slot] >= off {
+                if (*change).start_line[slot] > off {
+                    break;
+                }
+                if count == 0 {
+                    first = change;
+                }
+                count += 1;
+            }
+            at += 1;
+        }
+        out.write(DiffLine {
+            changes: first,
+            count,
+            slot: slot as i32,
+            offset: off,
+        });
+        let buffers = &*field::<[*mut c_void; SLOTS]>(*w.current_tab, tabs.buffers);
+        count == 1
+            && at == array.len
+            && active_slots(buffers).all(|i| {
+                i == slot
+                    || (*array.data.cast::<Change>().add(at as usize - 1)).start_line[i] == i32::MAX
+            })
+    }
+}

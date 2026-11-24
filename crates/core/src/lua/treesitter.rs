@@ -1,5 +1,6 @@
 //! Tree-sitter node userdata borrows its tree through the original Lua fenv.
 use super::*;
+use crate::allocation::{xfree, xmalloc};
 use core::{ffi::CStr, mem::size_of};
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -18,6 +19,7 @@ unsafe extern "C-unwind" {
     fn luaL_checkudata(state: *mut State, index: i32, name: *const u8) -> *mut c_void;
     fn lua_newuserdata(state: *mut State, size: usize) -> *mut c_void;
     fn lua_getfield(state: *mut State, index: i32, name: *const u8);
+    fn lua_setfield(state: *mut State, index: i32, name: *const u8);
     fn lua_getfenv(state: *mut State, index: i32);
     fn lua_setfenv(state: *mut State, index: i32) -> i32;
     fn lua_concat(state: *mut State, count: i32);
@@ -30,6 +32,27 @@ unsafe extern "C-unwind" {
         upvalues: i32,
     );
     fn luaL_checklstring(state: *mut State, index: i32, length: *mut usize) -> *const u8;
+    fn luaL_checkinteger(state: *mut State, index: i32) -> isize;
+    fn luaL_checknumber(state: *mut State, index: i32) -> f64;
+    fn luaL_error(state: *mut State, message: *const u8, ...) -> i32;
+    fn luaL_argerror(state: *mut State, index: i32, message: *const u8) -> i32;
+    fn lua_error(state: *mut State) -> i32;
+    fn luaL_ref(state: *mut State, index: i32) -> i32;
+    fn luaL_unref(state: *mut State, index: i32, reference: i32);
+    fn lua_pcall(state: *mut State, args: i32, results: i32, error: i32) -> i32;
+    fn ts_parser_parse_string(
+        parser: *mut c_void,
+        old_tree: *const c_void,
+        text: *const u8,
+        length: u32,
+    ) -> *mut c_void;
+    fn ts_parser_parse(parser: *mut c_void, old_tree: *const c_void, input: Input) -> *mut c_void;
+    fn ts_parser_parse_with_options(
+        parser: *mut c_void,
+        old_tree: *const c_void,
+        input: Input,
+        options: ParseOptions,
+    ) -> *mut c_void;
 }
 unsafe extern "C" {
     fn ts_node_is_null(node: Node) -> bool;
@@ -60,17 +83,62 @@ unsafe extern "C" {
     fn ts_node_child_with_descendant(node: Node, descendant: Node) -> Node;
     fn ts_node_field_name_for_child(node: Node, index: u32) -> *const u8;
     fn ts_tree_root_node(tree: *const c_void) -> Node;
-    fn xfree(pointer: *mut c_void);
+    fn ts_tree_copy(tree: *const c_void) -> *mut c_void;
+    fn ts_tree_edit(tree: *mut c_void, edit: *const Edit);
+    fn ts_tree_delete(tree: *mut c_void);
+    fn ts_tree_included_ranges(tree: *const c_void, length: *mut u32) -> *mut Range;
+    fn ts_tree_get_changed_ranges(
+        old_tree: *const c_void,
+        new_tree: *const c_void,
+        length: *mut u32,
+    ) -> *mut Range;
+    fn ts_parser_reset(parser: *mut c_void);
+    fn ts_parser_included_ranges(parser: *const c_void, length: *mut u32) -> *const Range;
+    fn ts_parser_set_included_ranges(
+        parser: *mut c_void,
+        ranges: *const Range,
+        length: u32,
+    ) -> bool;
+    fn ts_parser_logger(parser: *const c_void) -> Logger;
+    fn ts_parser_set_logger(parser: *mut c_void, logger: Logger);
+    fn ts_parser_delete(parser: *mut c_void);
+    fn ts_parser_language(parser: *const c_void) -> *const c_void;
+    fn ts_query_delete(query: *mut c_void);
+    fn ts_query_disable_capture(query: *mut c_void, name: *const u8, length: u32);
+    fn ts_query_disable_pattern(query: *mut c_void, index: u32);
+    fn ts_query_pattern_count(query: *const c_void) -> u32;
+    fn ts_query_capture_count(query: *const c_void) -> u32;
+    fn ts_query_predicates_for_pattern(
+        query: *const c_void,
+        index: u32,
+        length: *mut u32,
+    ) -> *const PredicateStep;
+    fn ts_query_string_value_for_id(query: *const c_void, id: u32, length: *mut u32) -> *const u8;
+    fn ts_query_capture_name_for_id(query: *const c_void, id: u32, length: *mut u32) -> *const u8;
+    fn ts_query_cursor_new() -> *mut c_void;
+    fn ts_query_cursor_delete(cursor: *mut c_void);
+    fn ts_query_cursor_remove_match(cursor: *mut c_void, id: u32);
+    fn ts_query_cursor_next_capture(
+        cursor: *mut c_void,
+        matched: *mut QueryMatch,
+        index: *mut u32,
+    ) -> bool;
+    fn ts_query_cursor_next_match(cursor: *mut c_void, matched: *mut QueryMatch) -> bool;
+    fn ts_query_cursor_set_point_range(cursor: *mut c_void, start: Point, end: Point) -> bool;
+    fn ts_query_cursor_set_max_start_depth(cursor: *mut c_void, depth: u32);
+    fn ts_query_cursor_set_match_limit(cursor: *mut c_void, limit: u32);
+    fn ts_query_cursor_exec(cursor: *mut c_void, query: *const c_void, node: Node);
+    fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
+    fn isalnum(character: i32) -> i32;
+    fn abort() -> !;
 }
 /// # Safety
 /// Lua stack slot is node userdata with the original treesitter_node metatable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_node_check(state: *mut State, index: i32) -> Node {
     unsafe { *luaL_checkudata(state, index, c"treesitter_node".as_ptr().cast()).cast::<Node>() }
 }
 /// # Safety
 /// Result is writable and state/index identify a Native node userdata slot.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_node_check_opt(
     state: *mut State,
     index: i32,
@@ -88,7 +156,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_node_check_opt(
 }
 /// # Safety
 /// The source userdata environment holds a tree reference for the borrowed node.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_push_node(state: *mut State, node: Node, index: i32) {
     unsafe {
         debug_assert!(!(-20..=0).contains(&index));
@@ -108,7 +175,6 @@ macro_rules! binding {
     ($name:ident,($state:ident),$body:block) => {
         /// # Safety
         /// Lua stack arguments follow the original Tree-sitter node binding contract.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C-unwind" fn $name($state: *mut State) -> i32 {
             unsafe { $body }
         }
@@ -448,30 +514,8 @@ struct Edit {
     old_end: Point,
     new_end: Point,
 }
-unsafe extern "C-unwind" {
-    fn luaL_checkinteger(state: *mut State, index: i32) -> isize;
-    fn luaL_checknumber(state: *mut State, index: i32) -> f64;
-    fn luaL_error(state: *mut State, message: *const u8, ...) -> i32;
-    fn luaL_argerror(state: *mut State, index: i32, message: *const u8) -> i32;
-    fn lua_error(state: *mut State) -> i32;
-}
-unsafe extern "C" {
-    fn ts_tree_copy(tree: *const c_void) -> *mut c_void;
-    fn ts_tree_edit(tree: *mut c_void, edit: *const Edit);
-    fn ts_tree_delete(tree: *mut c_void);
-    fn ts_tree_included_ranges(tree: *const c_void, length: *mut u32) -> *mut Range;
-    fn ts_parser_reset(parser: *mut c_void);
-    fn ts_parser_included_ranges(parser: *const c_void, length: *mut u32) -> *const Range;
-    fn ts_parser_set_included_ranges(
-        parser: *mut c_void,
-        ranges: *const Range,
-        length: u32,
-    ) -> bool;
-    fn xmalloc(size: usize) -> *mut c_void;
-}
 /// # Safety
 /// Tree ownership transfers to a Native Lua userdata with the original metatable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_push_tree(state: *mut State, tree: *const c_void) {
     unsafe {
         if tree.is_null() {
@@ -553,7 +597,6 @@ binding!(reovim_ts_tree_edit, (s), {
 });
 /// # Safety
 /// Ranges is readable for length records; output tables use the Native Lua layout.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_push_ranges(
     state: *mut State,
     ranges: *const Range,
@@ -600,7 +643,6 @@ binding!(reovim_ts_tree_get_ranges, (s), {
 });
 /// # Safety
 /// Stack slot must be an initialized Native parser userdata.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_parser_check(
     state: *mut State,
     index: i32,
@@ -633,7 +675,6 @@ binding!(reovim_ts_parser_get_ranges, (s), {
 });
 /// # Safety
 /// Lua numeric argument is checked before conversion is used as a range coordinate.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_check_uint32(state: *mut State, index: i32) -> u32 {
     unsafe {
         let value = luaL_checknumber(state, index);
@@ -646,7 +687,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_check_uint32(state: *mut State, index:
 }
 /// # Safety
 /// State has an active protected Lua frame to receive the range error.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_range_error(state: *mut State) {
     unsafe {
         luaL_error(
@@ -659,7 +699,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_range_error(state: *mut State) {
 }
 /// # Safety
 /// Range is writable; current Lua slot contains a range table or node userdata.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_range_from_lua(state: *mut State, range: *mut Range) {
     unsafe {
         if lua_type(state, -1) == TABLE {
@@ -752,24 +791,8 @@ struct Capture {
     node: Node,
     index: u32,
 }
-unsafe extern "C-unwind" {
-    fn luaL_ref(state: *mut State, index: i32) -> i32;
-    fn luaL_unref(state: *mut State, index: i32, reference: i32);
-    fn lua_pcall(state: *mut State, args: i32, results: i32, error: i32) -> i32;
-}
-unsafe extern "C" {
-    fn ts_parser_logger(parser: *const c_void) -> Logger;
-    fn ts_parser_set_logger(parser: *mut c_void, logger: Logger);
-    fn ts_parser_delete(parser: *mut c_void);
-    fn ts_query_delete(query: *mut c_void);
-    fn ts_query_disable_capture(query: *mut c_void, name: *const u8, length: u32);
-    fn ts_query_disable_pattern(query: *mut c_void, index: u32);
-    fn ts_query_cursor_delete(cursor: *mut c_void);
-    fn ts_query_cursor_remove_match(cursor: *mut c_void, id: u32);
-}
 /// # Safety
 /// Logger payload uses the Native options layout if a callback is installed.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_logger_gc(logger: Logger) {
     unsafe {
         if logger.callback.is_none() {
@@ -782,7 +805,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_logger_gc(logger: Logger) {
 }
 /// # Safety
 /// Parser logger owns a valid Native options payload and active Lua state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_logger_callback(
     payload: *mut c_void,
     kind: i32,
@@ -867,7 +889,6 @@ unsafe fn checked_pointer(
 }
 /// # Safety
 /// Lua slot holds query userdata with a live query pointer.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_query_check(
     state: *mut State,
     index: i32,
@@ -883,7 +904,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_query_check(
 }
 /// # Safety
 /// Lua slot holds cursor userdata with a live query cursor pointer.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_querycursor_check(
     state: *mut State,
     index: i32,
@@ -982,7 +1002,6 @@ binding!(reovim_ts_querymatch_captures, (s), {
 });
 /// # Safety
 /// Match captures borrow Native query-cursor storage and the source fenv holds its tree.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_push_querymatch(
     state: *mut State,
     matched: *const QueryMatch,
@@ -1002,27 +1021,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_push_querymatch(
 struct PredicateStep {
     kind: i32,
     value: u32,
-}
-unsafe extern "C-unwind" {
-    fn lua_setfield(state: *mut State, index: i32, name: *const u8);
-}
-unsafe extern "C" {
-    fn ts_query_cursor_next_capture(
-        cursor: *mut c_void,
-        matched: *mut QueryMatch,
-        index: *mut u32,
-    ) -> bool;
-    fn ts_query_cursor_next_match(cursor: *mut c_void, matched: *mut QueryMatch) -> bool;
-    fn ts_query_pattern_count(query: *const c_void) -> u32;
-    fn ts_query_capture_count(query: *const c_void) -> u32;
-    fn ts_query_predicates_for_pattern(
-        query: *const c_void,
-        index: u32,
-        length: *mut u32,
-    ) -> *const PredicateStep;
-    fn ts_query_string_value_for_id(query: *const c_void, id: u32, length: *mut u32) -> *const u8;
-    fn ts_query_capture_name_for_id(query: *const c_void, id: u32, length: *mut u32) -> *const u8;
-    fn abort() -> !;
 }
 binding!(reovim_ts_querycursor_next_capture, (s), {
     let c = reovim_ts_querycursor_check(s, 1);
@@ -1101,36 +1099,23 @@ binding!(reovim_ts_query_inspect, (s), {
     1
 });
 
-#[repr(C)]
-pub struct InputHost {
-    line_count: usize,
-    binary: usize,
-    fixed_eol: usize,
-    eol: usize,
-    no_eol_line: usize,
-    line: unsafe extern "C" fn(*mut c_void, i32) -> *mut u8,
-    line_length: unsafe extern "C" fn(*mut c_void, i32) -> i32,
-}
 /// # Safety
 /// Buffer and 256-byte output belong to Native; offsets are verified against buf_T.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ts_input(
     buffer: *mut c_void,
     position: Point,
     bytes_read: *mut u32,
     output: *mut u8,
-    host: *const InputHost,
 ) -> *const u8 {
     unsafe {
-        let h = &*host;
-        let count = *buffer.byte_add(h.line_count).cast::<i32>();
+        let count = *buffer.byte_add(retired::BUF_ML_LINE_COUNT).cast::<i32>();
         if position.row as i32 >= count {
             *bytes_read = 0;
             return c"".as_ptr().cast();
         }
         let number = (position.row as i32).wrapping_add(1);
-        let text = (h.line)(buffer, number);
-        let length = (h.line_length)(buffer, number) as usize;
+        let text = retired::ml_get_buf(buffer, number);
+        let length = retired::ml_get_buf_len(buffer, number) as usize;
         if position.column as usize > length {
             *bytes_read = 0;
             return c"".as_ptr().cast();
@@ -1144,10 +1129,10 @@ pub unsafe extern "C" fn reovim_ts_input(
         }
         *bytes_read = copy as u32;
         if copy < 256 {
-            let binary = *buffer.byte_add(h.binary).cast::<i32>();
-            let fixed = *buffer.byte_add(h.fixed_eol).cast::<i32>();
-            let eol = *buffer.byte_add(h.eol).cast::<i32>();
-            let no_eol = *buffer.byte_add(h.no_eol_line).cast::<i32>();
+            let binary = *buffer.byte_add(retired::BUF_P_BIN).cast::<i32>();
+            let fixed = *buffer.byte_add(retired::BUF_P_FIXEOL).cast::<i32>();
+            let eol = *buffer.byte_add(retired::BUF_P_EOL).cast::<i32>();
+            let no_eol = *buffer.byte_add(retired::BUF_NO_EOL_LNUM).cast::<i32>();
             if number != count || (binary == 0 && fixed != 0) || (number != no_eol && eol != 0) {
                 *output.add(copy) = b'\n';
                 *bytes_read += 1;
@@ -1158,7 +1143,6 @@ pub unsafe extern "C" fn reovim_ts_input(
 }
 /// # Safety
 /// Payload has the two Native parser callback u64 timing fields.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ts_parser_progress(
     payload: *const u64,
     clock: unsafe extern "C" fn() -> u64,
@@ -1174,8 +1158,8 @@ struct Input {
     decode: Option<unsafe extern "C" fn(*const u8, u32, *mut i32) -> u32>,
 }
 #[repr(C)]
-struct ParseState {
-    payload: *mut c_void,
+pub(super) struct ParseState {
+    pub(super) payload: *mut c_void,
     offset: u32,
     error: bool,
 }
@@ -1184,52 +1168,13 @@ struct ParseOptions {
     payload: *mut c_void,
     progress: unsafe extern "C" fn(*mut ParseState) -> bool,
 }
-#[repr(C)]
-pub struct ParserHost {
-    buffer: unsafe extern "C" fn(i32) -> *mut c_void,
-    read: unsafe extern "C" fn(*mut c_void, u32, Point, *mut u32) -> *const u8,
-    progress: unsafe extern "C" fn(*mut ParseState) -> bool,
-    clock: unsafe extern "C" fn() -> u64,
-}
-unsafe extern "C-unwind" {
-    fn ts_parser_parse_string(
-        parser: *mut c_void,
-        old_tree: *const c_void,
-        text: *const u8,
-        length: u32,
-    ) -> *mut c_void;
-    fn ts_parser_parse(parser: *mut c_void, old_tree: *const c_void, input: Input) -> *mut c_void;
-    fn ts_parser_parse_with_options(
-        parser: *mut c_void,
-        old_tree: *const c_void,
-        input: Input,
-        options: ParseOptions,
-    ) -> *mut c_void;
-}
-unsafe extern "C" {
-    fn ts_parser_language(parser: *const c_void) -> *const c_void;
-    fn ts_tree_get_changed_ranges(
-        old_tree: *const c_void,
-        new_tree: *const c_void,
-        length: *mut u32,
-    ) -> *mut Range;
-    fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
-    fn ts_query_cursor_new() -> *mut c_void;
-    fn ts_query_cursor_set_point_range(cursor: *mut c_void, start: Point, end: Point) -> bool;
-    fn ts_query_cursor_set_max_start_depth(cursor: *mut c_void, depth: u32);
-    fn ts_query_cursor_set_match_limit(cursor: *mut c_void, limit: u32);
-    fn ts_query_cursor_exec(cursor: *mut c_void, query: *const c_void, node: Node);
-    fn isalnum(character: i32) -> i32;
+unsafe extern "C" fn parser_progress(state: *mut ParseState) -> bool {
+    unsafe { reovim_ts_parser_progress((*state).payload.cast(), crate::os_time::reovim_os_hrtime) }
 }
 /// # Safety
 /// Lua parser/tree userdata and buffer callback use the audited Native layouts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(
-    state: *mut State,
-    host: *const ParserHost,
-) -> i32 {
+pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(state: *mut State) -> i32 {
     unsafe {
-        let h = &*host;
         let p = reovim_ts_parser_check(state, 1);
         let old_tree = if lua_type(state, 2) == NIL {
             ptr::null()
@@ -1246,7 +1191,7 @@ pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(
             }
             NUMBER => {
                 let number = lua_tointeger(state, 3) as i32;
-                let buffer = (h.buffer)(number);
+                let buffer = crate::api::helpers::reovim_api_helpers_host.find_buffer(number);
                 if buffer.is_null() {
                     let mut message = [0u8; 256];
                     snprintf(
@@ -1259,16 +1204,16 @@ pub unsafe extern "C-unwind" fn reovim_ts_parser_parse(
                 }
                 let input = Input {
                     payload: buffer,
-                    read: h.read,
+                    read: retired::input_cb,
                     encoding: 0,
                     decode: None,
                 };
                 if lua_type(state, 5) != NIL {
                     let timeout = lua_tointeger(state, 5) as u64;
-                    let mut payload = [(h.clock)(), timeout];
+                    let mut payload = [crate::os_time::reovim_os_hrtime(), timeout];
                     let options = ParseOptions {
                         payload: payload.as_mut_ptr().cast(),
-                        progress: h.progress,
+                        progress: parser_progress,
                     };
                     ts_parser_parse_with_options(p, old_tree, input, options)
                 } else {
@@ -1357,7 +1302,6 @@ binding!(reovim_ts_push_querycursor, (s), {
 });
 /// # Safety
 /// Query error discriminant comes from the Tree-sitter API.
-#[unsafe(no_mangle)]
 pub extern "C" fn reovim_ts_query_error_kind(kind: i32) -> *const u8 {
     match kind {
         1 => c"Invalid syntax:\n",
@@ -1372,7 +1316,6 @@ pub extern "C" fn reovim_ts_query_error_kind(kind: i32) -> *const u8 {
 }
 /// # Safety
 /// Source is a NUL-terminated query with a valid API error offset; output is writable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_ts_query_error_string(
     source: *const u8,
     error_offset: i32,
@@ -1469,18 +1412,8 @@ mod language;
 #[path = "treesitter_runtime.rs"]
 mod runtime;
 
-crate::foundations::layout!(
-    reovim_final_layout_2,
-    InputHost {
-        line_count,
-        binary,
-        fixed_eol,
-        eol,
-        no_eol_line,
-        line,
-        line_length
-    }
-);
+#[path = "treesitter_retired.rs"]
+pub mod retired;
 
 crate::foundations::layout!(reovim_final_layout_28, Node { context, id, tree });
 
@@ -1546,16 +1479,6 @@ crate::foundations::layout!(
 crate::foundations::layout!(reovim_final_layout_38, ParseOptions { payload, progress });
 
 crate::foundations::layout!(
-    reovim_final_layout_39,
-    ParserHost {
-        buffer,
-        read,
-        progress,
-        clock
-    }
-);
-
-crate::foundations::layout!(
     reovim_final_layout_40,
     LoggerOptions {
         reference,
@@ -1564,3 +1487,33 @@ crate::foundations::layout!(
         parse
     }
 );
+
+#[cfg(test)]
+mod parser_host_tests {
+    use super::*;
+    use core::sync::atomic::{AtomicU64, Ordering};
+
+    static CLOCK: AtomicU64 = AtomicU64::new(0);
+
+    unsafe extern "C" fn fake_clock() -> u64 {
+        CLOCK.load(Ordering::Relaxed)
+    }
+
+    #[test]
+    fn parser_progress_respects_timeout_threshold_and_wrapping() {
+        let payload = [1_000u64, 500];
+        CLOCK.store(1_499, Ordering::Relaxed);
+        assert!(!unsafe { reovim_ts_parser_progress(payload.as_ptr(), fake_clock) });
+        CLOCK.store(1_500, Ordering::Relaxed);
+        assert!(unsafe { reovim_ts_parser_progress(payload.as_ptr(), fake_clock) });
+        CLOCK.store(2_000, Ordering::Relaxed);
+        assert!(unsafe { reovim_ts_parser_progress(payload.as_ptr(), fake_clock) });
+
+        // Wrapping subtraction across u64::MAX.
+        let wrap_payload = [u64::MAX - 9, 20];
+        CLOCK.store(9, Ordering::Relaxed);
+        assert!(!unsafe { reovim_ts_parser_progress(wrap_payload.as_ptr(), fake_clock) });
+        CLOCK.store(10, Ordering::Relaxed);
+        assert!(unsafe { reovim_ts_parser_progress(wrap_payload.as_ptr(), fake_clock) });
+    }
+}

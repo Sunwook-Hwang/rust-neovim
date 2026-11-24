@@ -190,30 +190,27 @@ unsafe extern "C" {
 }
 /// # Safety
 /// Link, prefix, stream and node-name host table are live and initialized.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_viml_debug_node(
-    link: *const *const Node,
-    prefix: *const u8,
-    host: *const Host,
-) {
+#[allow(dead_code)]
+pub(crate) unsafe fn reovim_viml_debug_node(link: *const *const Node, prefix: *const u8) {
     unsafe {
-        let h = &*host;
         let node = *link;
         if node.is_null() {
             fprintf(
-                (h.debug_stream)(),
+                crate::viml::retired::stderr,
                 c"%s %p : NULL\n".as_ptr().cast(),
                 prefix,
                 link.cast::<c_void>(),
             );
         } else {
             fprintf(
-                (h.debug_stream)(),
+                crate::viml::retired::stderr,
                 c"%s %p : %p : %s : %zu:%zu:%zu\n".as_ptr().cast(),
                 prefix,
                 link.cast::<c_void>(),
                 node.cast::<c_void>(),
-                *h.node_names.add((*node).kind as usize),
+                *(&raw const crate::viml::expressions::retired::east_node_type_tab
+                    as *const *const u8)
+                    .add((*node).kind as usize),
                 (*node).start.line,
                 (*node).start.column,
                 (*node).length,
@@ -223,39 +220,30 @@ pub unsafe extern "C" fn reovim_viml_debug_node(
 }
 /// # Safety
 /// Stack contains initialized AST links; diagnostic host and text are live.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_viml_debug_stack(
+#[allow(dead_code)]
+pub(crate) unsafe fn reovim_viml_debug_stack(
     stack: *const Vector<*mut *mut Node, 16>,
     message: *const u8,
-    host: *const Host,
 ) {
     unsafe {
         fprintf(
-            ((*host).debug_stream)(),
+            crate::viml::retired::stderr,
             c"\n%sstack: %zu:\n".as_ptr().cast(),
             message,
             (*stack).size,
         );
         for index in 0..(*stack).size {
-            reovim_viml_debug_node(
-                (*(*stack).items.add(index)).cast(),
-                c"-".as_ptr().cast(),
-                host,
-            );
+            reovim_viml_debug_node((*(*stack).items.add(index)).cast(), c"-".as_ptr().cast());
         }
     }
 }
 /// # Safety
 /// Token and diagnostic host satisfy the token representation contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_viml_debug_token(
-    state: *const State,
-    token: Token,
-    host: *const Host,
-) {
+#[allow(dead_code)]
+pub(crate) unsafe fn reovim_viml_debug_token(state: *const State, token: Token) {
     unsafe {
         fprintf(
-            ((*host).debug_stream)(),
+            crate::viml::retired::stderr,
             c"\ntkn: %s\n".as_ptr().cast(),
             reovim_viml_token_string(state, token, ptr::null_mut()),
         );

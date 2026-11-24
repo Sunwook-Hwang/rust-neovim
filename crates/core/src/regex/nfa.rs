@@ -105,8 +105,8 @@ unsafe fn grow_state_threads(h: &RegexHost, l: *mut StateList, mut subs: *mut Su
     unsafe {
         let len = (*l).len * 3 / 2 + 50;
         let bytes = len as usize * size_of::<Thread>();
-        if (bytes >> 10) as i64 >= *h.maxmem {
-            (h.message)(
+        if (bytes >> 10) as i64 >= super::maxmem_value(h) {
+            h.message(
                 c"E363: Pattern uses more memory than 'maxmempattern'"
                     .as_ptr()
                     .cast(),
@@ -120,7 +120,7 @@ unsafe fn grow_state_threads(h: &RegexHost, l: *mut StateList, mut subs: *mut Su
             }
             subs = h.add_temp;
         }
-        (*l).threads = (h.realloc)((*l).threads.cast(), bytes).cast();
+        (*l).threads = crate::regex::reovim_regex_realloc((*l).threads.cast(), bytes).cast();
         (*l).len = len;
         subs
     }
@@ -473,8 +473,8 @@ unsafe fn addstate_here(
             if (*l).n + count > (*l).len {
                 let len = (*l).len * 3 / 2 + 50;
                 let bytes = len as usize * size_of::<Thread>();
-                if (bytes >> 10) as i64 >= *h.maxmem {
-                    (h.message)(
+                if (bytes >> 10) as i64 >= super::maxmem_value(h) {
+                    h.message(
                         c"E363: Pattern uses more memory than 'maxmempattern'"
                             .as_ptr()
                             .cast(),
@@ -607,8 +607,8 @@ pub(super) unsafe fn nfa_regtry(
         }
         cleanup_subexpr(h);
         if (*h.rex).single.is_null() {
-            for i in 0..subs.normal.used as usize {
-                let pos = subs.normal.positions.multi[i];
+            let used = subs.normal.used as usize;
+            for (i, pos) in subs.normal.positions.multi[..used].iter().enumerate() {
                 *(*h.rex).startpos.add(i) = Pos {
                     line: pos.start_line,
                     col: pos.start_col,
@@ -633,9 +633,10 @@ pub(super) unsafe fn nfa_regtry(
                 (*h.rex).line_number = (*(*h.rex).endpos).line;
             }
         } else {
-            for i in 0..subs.normal.used as usize {
-                *(*h.rex).startp.add(i) = subs.normal.positions.single[i].start;
-                *(*h.rex).endp.add(i) = subs.normal.positions.single[i].end;
+            let used = subs.normal.used as usize;
+            for (i, pos) in subs.normal.positions.single[..used].iter().enumerate() {
+                *(*h.rex).startp.add(i) = pos.start;
+                *(*h.rex).endp.add(i) = pos.end;
             }
             if (*(*h.rex).startp).is_null() {
                 *(*h.rex).startp = (*h.rex).line.offset(col as isize);
@@ -779,9 +780,10 @@ unsafe fn recursive_regmatch(
                 }
                 if (*h.rex).input.offset_from((*h.rex).line) as i32 >= (*state).val {
                     (*h.rex).input = (*h.rex).input.offset(-((*state).val as isize));
-                    (*h.rex).input = (*h.rex)
-                        .input
-                        .offset(-((h.head_off)((*h.rex).line, (*h.rex).input) as isize));
+                    (*h.rex).input = (*h.rex).input.offset(
+                        -(crate::regex::reovim_regex_head_off((*h.rex).line, (*h.rex).input)
+                            as isize),
+                    );
                 } else {
                     (*h.rex).input = (*h.rex).line;
                 }
@@ -1041,14 +1043,14 @@ unsafe fn nfa_regbranch(h: &RegexHost) -> i32 {
 }
 unsafe fn compile_error(h: &RegexHost, message: *const u8) -> i32 {
     unsafe {
-        (h.message)(message);
+        h.message(message);
         *h.rc_did_emsg = true;
     }
     0
 }
 unsafe fn bracket_error(h: &RegexHost, message: *const u8) -> i32 {
     unsafe {
-        (h.message_arg)(
+        h.message_arg(
             message,
             if *h.reg_magic == 4 { c"" } else { c"\\" }.as_ptr().cast(),
         );
@@ -1171,11 +1173,11 @@ unsafe fn check_char_class(h: &RegexHost, cls: i32, c: i32) -> i32 {
             NFA_CLASS_CNTRL => (1..=127).contains(&c) && (c < 32 || c == 127),
             NFA_CLASS_DIGIT => (48..=57).contains(&c),
             NFA_CLASS_GRAPH => (33..=126).contains(&c),
-            NFA_CLASS_LOWER => (h.is_lower)(c) && c != 170 && c != 186,
-            NFA_CLASS_PRINT => (h.is_print)(c),
+            NFA_CLASS_LOWER => h.is_lower(c) && c != 170 && c != 186,
+            NFA_CLASS_PRINT => h.is_print(c),
             NFA_CLASS_PUNCT => (1..128).contains(&c) && (c as u8).is_ascii_punctuation(),
             NFA_CLASS_SPACE => (9..=13).contains(&c) || c == 32,
-            NFA_CLASS_UPPER => (h.is_upper)(c),
+            NFA_CLASS_UPPER => h.is_upper(c),
             NFA_CLASS_XDIGIT => {
                 (48..=57).contains(&c) || (65..=70).contains(&c) || (97..=102).contains(&c)
             }
@@ -1183,11 +1185,11 @@ unsafe fn check_char_class(h: &RegexHost, cls: i32, c: i32) -> i32 {
             NFA_CLASS_RETURN => c == 13,
             NFA_CLASS_BACKSPACE => c == 8,
             NFA_CLASS_ESCAPE => c == 27,
-            NFA_CLASS_IDENT => (h.is_ident)(c),
-            NFA_CLASS_KEYWORD => (h.is_word)(c),
-            NFA_CLASS_FNAME => (h.is_file)(c),
+            NFA_CLASS_IDENT => h.is_ident(c),
+            NFA_CLASS_KEYWORD => h.is_word(c),
+            NFA_CLASS_FNAME => crate::regex::reovim_regex_is_file(c),
             _ => {
-                (h.class_error)(cls as i64);
+                crate::regex::reovim_regex_class_error(cls as i64);
                 return 0;
             }
         };
@@ -1309,7 +1311,7 @@ unsafe fn nfa_regpiece(h: &RegexHost) -> i32 {
                     _ => 0,
                 };
                 if code == 0 {
-                    (h.bt_error)(9, false, op);
+                    crate::regex::reovim_regex_bt_error(9, false, op);
                     return 0;
                 }
                 emit(h, code);
@@ -1330,7 +1332,7 @@ unsafe fn nfa_regpiece(h: &RegexHost) -> i32 {
                 let mut min = 0;
                 let mut max = 0;
                 if read_limits(h, &mut min, &mut max) == 0 {
-                    (h.message)(
+                    h.message(
                         c"E870: (NFA regexp) Error reading repetition limits"
                             .as_ptr()
                             .cast(),
@@ -1386,7 +1388,7 @@ unsafe fn nfa_regpiece(h: &RegexHost) -> i32 {
             _ => {}
         }
         if re_multi_type(h, peekchr(h)) != 0 {
-            (h.message)(
+            h.message(
                 c"E871: (NFA regexp) Can't have a multi follow a multi"
                     .as_ptr()
                     .cast(),
@@ -1526,7 +1528,7 @@ unsafe fn post2nfa(h: &RegexHost, postfix: *mut i32, end: *mut i32, calculate: i
                 () => {{
                     let f = st_pop(h, &mut stackp, stack);
                     if stackp < stack {
-                        (h.message)(c"E874: (NFA) Could not pop the stack!".as_ptr().cast());
+                        h.message(c"E874: (NFA) Could not pop the stack!".as_ptr().cast());
                         break 'build ptr::null_mut();
                     }
                     f
@@ -1752,7 +1754,7 @@ export!(reovim_post2nfa,post2nfa,(postfix:*mut i32,end:*mut i32,calculate:i32)->
 
 unsafe fn atom_diagnostic(h: &RegexHost, kind: i32, c: i32, set_error: bool) -> i32 {
     unsafe {
-        (h.bt_error)(kind, false, c);
+        crate::regex::reovim_regex_bt_error(kind, false, c);
         if set_error {
             *h.rc_did_emsg = true;
         }
@@ -1817,7 +1819,7 @@ unsafe fn nfa_regatom(h: &RegexHost) -> i32 {
             let Some(index) = chars.iter().position(|&v| i32::from(v) == no_Magic(h, c)) else {
                 return atom_diagnostic(h, 13, c, true);
             };
-            if c == 46 - 256 && (h.iscomposing)(peekchr(h)) {
+            if c == 46 - 256 && h.iscomposing(peekchr(h)) {
                 old = *h.regparse;
                 c = getchr(h);
                 return literal_atom(h, c, old);
@@ -1871,7 +1873,7 @@ unsafe fn nfa_regatom(h: &RegexHost) -> i32 {
             -130 => {
                 let mut p = *h.previous_sub;
                 if p.is_null() {
-                    (h.message)(
+                    h.message(
                         c"E33: No previous substitute regular expression"
                             .as_ptr()
                             .cast(),
@@ -2011,7 +2013,7 @@ unsafe fn percent_atom(h: &RegexHost, saved_start: i32) -> i32 {
                         return atom_diagnostic(h, 11, no_Magic(h, c), false);
                     }
                     if number > (i64::from(i32::MAX) - (i64::from(c) - 48)) / 10 {
-                        (h.message)(c"E951: \\% value too large".as_ptr().cast());
+                        h.message(c"E951: \\% value too large".as_ptr().cast());
                         return 0;
                     }
                     number = number * 10 + i64::from(c) - 48;
@@ -2065,7 +2067,7 @@ unsafe fn percent_atom(h: &RegexHost, saved_start: i32) -> i32 {
                         },
                     );
                     if number >= i64::from(limit) {
-                        (h.message)(c"E951: \\% value too large".as_ptr().cast());
+                        h.message(c"E951: \\% value too large".as_ptr().cast());
                         return 0;
                     }
                     emit(h, number as i32);
@@ -2211,7 +2213,7 @@ unsafe fn collection_atom(h: &RegexHost, c: i32, old: *mut u8, mut extra: i32) -
                         }
                         collated = true;
                         let p = (*h.regparse).sub(1);
-                        *h.regparse = p.sub((h.head_off)(old, p) as usize);
+                        *h.regparse = p.sub(crate::regex::reovim_regex_head_off(old, p) as usize);
                     }
                     _ => start = backslash_trans(h, i32::from(**h.regparse)),
                 }
@@ -2279,7 +2281,7 @@ unsafe fn collection_atom(h: &RegexHost, c: i32, old: *mut u8, mut extra: i32) -
             *h.regparse = (*h.regparse).add(cluster(h, *h.regparse));
         }
         let p = (*h.regparse).sub(1);
-        *h.regparse = p.sub((h.head_off)(old, p) as usize);
+        *h.regparse = p.sub(crate::regex::reovim_regex_head_off(old, p) as usize);
         if **h.regparse == 45 {
             emit(h, 45);
             emit(h, NFA_CONCAT);

@@ -176,7 +176,7 @@ pub struct Host {
 unsafe extern "C" {
     static reovim_unpacker_host: Host;
 }
-unsafe fn native_host() -> &'static Host {
+pub(crate) unsafe fn native_host() -> &'static Host {
     unsafe { &reovim_unpacker_host }
 }
 fn nil() -> Object {
@@ -1267,3 +1267,48 @@ crate::foundations::layout!(
         ext_max
     }
 );
+
+pub(crate) unsafe fn push_additional_data(ad: *mut Bytes, data: *const u8, size: usize) {
+    unsafe { reovim_unpacker_push_additional_data(ad, data, size, crate::host_tables::unpacker()) }
+}
+
+pub(crate) unsafe fn unpack_array(data: *mut *const u8, size: *mut usize) -> isize {
+    unsafe { reovim_unpack_array(data, size, crate::host_tables::unpacker()) }
+}
+
+pub(crate) unsafe fn unpack_integer(
+    data: *mut *const u8,
+    size: *mut usize,
+    result: *mut i64,
+) -> bool {
+    unsafe { reovim_unpack_integer(data, size, result, crate::host_tables::unpacker()) }
+}
+
+pub(crate) unsafe fn unpack_keydict(
+    value: *mut c_void,
+    hash: Hash,
+    ad: *mut Bytes,
+    data: *mut *const u8,
+    size: *mut usize,
+    error: *mut *mut u8,
+) -> bool {
+    unsafe {
+        reovim_unpack_keydict(
+            value,
+            hash,
+            ad,
+            data,
+            size,
+            error,
+            crate::host_tables::unpacker(),
+        )
+    }
+}
+
+pub(crate) unsafe fn unpack_skip(data: *mut *const u8, size: *mut usize) -> i32 {
+    unsafe { reovim_unpack_skip(data, size, crate::host_tables::unpacker()) }
+}
+
+pub(crate) unsafe fn unpack_string(data: *mut *const u8, size: *mut usize) -> String {
+    unsafe { reovim_unpack_string(data, size, crate::host_tables::unpacker()) }
+}

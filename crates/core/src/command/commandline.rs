@@ -47,9 +47,6 @@ pub struct CommandlineHost {
     pub func_tick: unsafe extern "C" fn(*mut c_void) -> *mut i32,
     pub source_name: unsafe extern "C" fn() -> *mut u8,
     pub source_line: unsafe extern "C" fn() -> *mut i32,
-    pub source_breakpoint: unsafe extern "C" fn(*mut c_void) -> *mut i32,
-    pub source_tick: unsafe extern "C" fn(*mut c_void) -> *mut i32,
-    pub source_level: unsafe extern "C" fn(*mut c_void) -> i32,
     pub func_abort: unsafe extern "C" fn(*mut c_void) -> i32,
     pub func_ended: unsafe extern "C" fn(*mut c_void) -> i32,
     pub func_end: unsafe extern "C" fn(*mut c_void),
@@ -63,9 +60,19 @@ pub struct CommandlineHost {
     pub block_leave: unsafe extern "C" fn(),
     pub message_start: unsafe extern "C" fn(),
     pub breakcheck: unsafe extern "C" fn(),
-    pub error_text: unsafe extern "C" fn(i32) -> *const u8,
     pub debug: unsafe extern "C-unwind" fn(*const u8),
     pub wait_return: unsafe extern "C-unwind" fn(i32),
+}
+fn commandline_error_text(kind: i32) -> *const u8 {
+    match kind {
+        0 => c"E169: Command too recursive".as_ptr().cast(),
+        1 => c"E600: Missing :endtry".as_ptr().cast(),
+        2 => c"E170: Missing :endwhile".as_ptr().cast(),
+        3 => c"E170: Missing :endfor".as_ptr().cast(),
+        4 => c"E171: Missing :endif".as_ptr().cast(),
+        5 => c"End of sourced file".as_ptr().cast(),
+        _ => c"End of function".as_ptr().cast(),
+    }
 }
 unsafe fn clear_lines(lines: *mut GArray, h: &super::lines::LineHost) {
     unsafe {
@@ -124,7 +131,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
         let saved_messages = *ex.messages;
         *ex.messages = &mut private_messages;
         if reovim_do_cmdline_start(n.services) == 0 {
-            (life.error)((h.error_text)(0));
+            (life.error)(commandline_error_text(0));
             reovim_do_errthrow(ptr::null_mut(), ptr::null(), n.exceptions);
             *ex.messages = saved_messages;
             return 0;
@@ -142,8 +149,8 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             debug_tick = (h.func_tick)(real_cookie);
         } else if equal(h.source_getter) {
             name = (h.source_name)();
-            breakpoint = (h.source_breakpoint)(real_cookie);
-            debug_tick = (h.source_tick)(real_cookie);
+            breakpoint = crate::runtime::lines::reovim_source_breakpoint(real_cookie);
+            debug_tick = crate::runtime::lines::reovim_source_dbg_tick(real_cookie);
         }
         if *h.recursive == 0 {
             *ex.force_abort = false;
@@ -183,7 +190,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
                 } else if *n.profiling == *n.ids.add(9) && equal(h.source_getter) {
                     (h.script_end)();
                 }
-                if (exec.source_finished)(getter, cookie) {
+                if crate::runtime::lines::reovim_source_finished(getter, cookie) {
                     result = 0;
                     break;
                 }
@@ -402,11 +409,12 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             if !*ex.interrupted
                 && !*ex.thrown
                 && !reovim_aborting(life.primitive)
-                && ((equal(h.source_getter) && !(exec.source_finished)(getter, cookie))
+                && ((equal(h.source_getter)
+                    && !crate::runtime::lines::reovim_source_finished(getter, cookie))
                     || (equal(n.function_getter) && (h.func_ended)(real_cookie) == 0))
             {
                 let active = stack.flags[stack.index as usize];
-                (life.error)((h.error_text)(if active & 256 != 0 {
+                (life.error)(commandline_error_text(if active & 256 != 0 {
                     1
                 } else if active & 8 != 0 {
                     2
@@ -453,7 +461,8 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
         if *ex.thrown {
             *ex.rethrow = true;
         }
-        if (equal(h.source_getter) && *exec.nesting > (h.source_level)(real_cookie))
+        if (equal(h.source_getter)
+            && *exec.nesting > crate::runtime::lines::reovim_source_level(real_cookie))
             || (equal(n.function_getter) && *exec.nesting > (h.func_level)(real_cookie) + 1)
         {
             if !*ex.thrown {
@@ -466,7 +475,11 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline(
             if (equal(h.source_getter) || equal(n.function_getter))
                 && *exec.nesting < *h.debug_level
             {
-                (h.debug)((h.error_text)(if equal(h.source_getter) { 5 } else { 6 }));
+                (h.debug)(commandline_error_text(if equal(h.source_getter) {
+                    5
+                } else {
+                    6
+                }));
             }
         }
         if flags & 0x10 != 0 {
@@ -524,9 +537,6 @@ crate::foundations::layout!(
         func_tick,
         source_name,
         source_line,
-        source_breakpoint,
-        source_tick,
-        source_level,
         func_abort,
         func_ended,
         func_end,
@@ -540,8 +550,32 @@ crate::foundations::layout!(
         block_leave,
         message_start,
         breakcheck,
-        error_text,
         debug,
         wait_return
     }
 );
+
+pub(crate) unsafe fn do_cmdline(
+    cmdline: *mut u8,
+    getter: Option<Getter>,
+    cookie: *mut c_void,
+    flags: i32,
+) -> i32 {
+    unsafe {
+        reovim_do_cmdline(
+            cmdline,
+            getter,
+            cookie,
+            flags,
+            crate::host_tables::commandline(),
+        )
+    }
+}
+
+pub(crate) unsafe fn source_getter() -> *const c_void {
+    unsafe { (*crate::host_tables::commandline()).source_getter }
+}
+
+pub(crate) unsafe fn source_getter_fn() -> Getter {
+    unsafe { mem::transmute::<*const c_void, Getter>(source_getter()) }
+}

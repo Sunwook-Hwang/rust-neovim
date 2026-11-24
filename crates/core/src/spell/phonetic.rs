@@ -1,22 +1,22 @@
 //! SAL/SOFO phonetic rules retain dictionary ordering and Native output bounds.
 use super::{
-    characters,
-    dictionary::DictionaryHost,
+    characters::{self, OFF_B_LANGP, OFF_B_P_SPL, OFF_W_P_SPELL},
     models::{Language, SalItem, Slang},
+    retired::{curwin, reovim_allocation_host},
 };
 use crate::{allocation, text, text_unicode, unicode};
 use core::{ffi::c_void, ptr};
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
 }
-unsafe fn window(h: &DictionaryHost) -> *mut c_void {
-    unsafe { *(*h.characters).window }
+unsafe fn window() -> *mut c_void {
+    unsafe { curwin }
 }
-unsafe fn class(h: &DictionaryHost, c: i32) -> i32 {
-    unsafe { characters::class(&*h.characters, c) }
+unsafe fn class(c: i32) -> i32 {
+    unsafe { characters::class(c) }
 }
-unsafe fn word_wide(h: &DictionaryHost, p: *const i32) -> bool {
-    unsafe { characters::reovim_spell_isword_wide(p, window(h), h.characters) }
+unsafe fn word_wide(p: *const i32) -> bool {
+    unsafe { characters::reovim_spell_isword_wide(p, window()) }
 }
 unsafe fn char_advance(p: &mut *const u8) -> i32 {
     unsafe {
@@ -26,14 +26,14 @@ unsafe fn char_advance(p: &mut *const u8) -> i32 {
         code
     }
 }
-unsafe fn sofo(h: &DictionaryHost, p: *mut Slang, input: *const u8, res: *mut u8) {
+unsafe fn sofo(p: *mut Slang, input: *const u8, res: *mut u8) {
     unsafe {
         let mut ri = 0;
         let mut previous = 0;
         let mut s = input;
         while *s != 0 {
             let mut c = char_advance(&mut s);
-            if class(h, c) == 0 {
+            if class(c) == 0 {
                 c = 32;
             } else if c < 256 {
                 c = (*p).sl_sal_first[c as usize];
@@ -88,7 +88,7 @@ unsafe fn lead_matches(word: *const i32, lead: *const i32, len: usize) -> bool {
         true
     }
 }
-unsafe fn sal(h: &DictionaryHost, slang: *mut Slang, input: *const u8, res: *mut u8) {
+unsafe fn sal(slang: *mut Slang, input: *const u8, res: *mut u8) {
     unsafe {
         let mut wide = [0i32; 254];
         let word = wide.as_mut_ptr();
@@ -99,7 +99,7 @@ unsafe fn sal(h: &DictionaryHost, slang: *mut Slang, input: *const u8, res: *mut
             let start = source;
             let mut c = char_advance(&mut source);
             if (*slang).sl_rem_accents {
-                if class(h, c) == 0 {
+                if class(c) == 0 {
                     if white {
                         continue;
                     }
@@ -107,7 +107,7 @@ unsafe fn sal(h: &DictionaryHost, slang: *mut Slang, input: *const u8, res: *mut
                     white = true;
                 } else {
                     white = false;
-                    if !characters::reovim_spell_isword_nmw(start, window(h), h.characters) {
+                    if !characters::reovim_spell_isword_nmw(start, window()) {
                         continue;
                     }
                 }
@@ -172,13 +172,12 @@ unsafe fn sal(h: &DictionaryHost, slang: *mut Slang, input: *const u8, res: *mut
                     }
                     let applies = *s == 0
                         || (*s == b'^'
-                            && (i == 0
-                                || !(*word.add(i - 1) == 32 || word_wide(h, word.add(i - 1))))
-                            && (*s.add(1) != b'$' || !word_wide(h, word.add(i + k0))))
+                            && (i == 0 || !(*word.add(i - 1) == 32 || word_wide(word.add(i - 1))))
+                            && (*s.add(1) != b'$' || !word_wide(word.add(i + k0))))
                         || (*s == b'$'
                             && i > 0
-                            && word_wide(h, word.add(i - 1))
-                            && !word_wide(h, word.add(i + k0)));
+                            && word_wide(word.add(i - 1))
+                            && !word_wide(word.add(i + k0)));
                     if !applies {
                         continue;
                     }
@@ -223,7 +222,7 @@ unsafe fn sal(h: &DictionaryHost, slang: *mut Slang, input: *const u8, res: *mut
                                 p0 = i32::from(*s) - 48;
                                 s = s.add(1);
                             }
-                            if (*s == 0 || (*s == b'$' && !word_wide(h, word.add(i + k0))))
+                            if (*s == 0 || (*s == b'$' && !word_wide(word.add(i + k0))))
                                 && k0 != k
                                 && p0 >= priority
                             {
@@ -316,55 +315,56 @@ unsafe fn sal(h: &DictionaryHost, slang: *mut Slang, input: *const u8, res: *mut
         *res.add(len) = 0;
     }
 }
-unsafe fn fold(h: &DictionaryHost, p: *mut Slang, input: *mut u8, folded: bool, res: *mut u8) {
+unsafe fn fold(p: *mut Slang, input: *mut u8, folded: bool, res: *mut u8) {
     unsafe {
         if (*p).sl_sofo {
-            sofo(h, p, input, res);
+            sofo(p, input, res);
         } else {
             let mut scratch = [0u8; 254];
             let word = if folded {
                 input
             } else {
                 characters::reovim_spell_casefold(
-                    window(h),
+                    window(),
                     input,
                     text::length(input) as i32,
                     scratch.as_mut_ptr(),
                     254,
-                    h.characters,
                 );
                 scratch.as_mut_ptr()
             };
-            sal(h, p, word, res);
+            sal(p, word, res);
         }
     }
 }
-unsafe fn eval(h: &DictionaryHost, word: *const u8) -> *mut u8 {
+unsafe fn eval(word: *const u8) -> *mut u8 {
     unsafe {
-        let c = &*h.characters;
-        let w = window(h);
-        let syn = characters::syntax(c, w);
-        if *field::<i32>(w, c.offsets[1]) != 0 && **field::<*const u8>(syn, c.offsets[2]) != 0 {
-            let languages = field::<crate::garray::GArray>(syn, c.offsets[3]);
+        let w = window();
+        let syn = characters::syntax(w);
+        if *field::<i32>(w, OFF_W_P_SPELL) != 0 && **field::<*const u8>(syn, OFF_B_P_SPL) != 0 {
+            let languages = field::<crate::garray::GArray>(syn, OFF_B_LANGP);
             let mut i = 0;
             while i < (*languages).len {
                 let language = (*languages).data.cast::<Language>().add(i as usize);
                 let p = (*language).lp_slang;
                 if (*p).sl_sal.len > 0 {
                     let mut sound = [0u8; 254];
-                    fold(h, p, word.cast_mut(), false, sound.as_mut_ptr());
-                    return allocation::reovim_xstrdup(sound.as_ptr(), h.allocation);
+                    fold(p, word.cast_mut(), false, sound.as_mut_ptr());
+                    return allocation::reovim_xstrdup(
+                        sound.as_ptr(),
+                        &raw const reovim_allocation_host,
+                    );
                 }
                 i += 1;
             }
         }
-        allocation::reovim_xstrdup(word, h.allocation)
+        allocation::reovim_xstrdup(word, &raw const reovim_allocation_host)
     }
 }
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Input dictionary/rule records and buffers obey the original Native spell contract.
-#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const DictionaryHost)->$r{unsafe{$inner(&*host,$($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
 };}
 export!(reovim_spell_phonetic_sofo,sofo,(p:*mut Slang,w:*const u8,r:*mut u8)->());
 export!(reovim_spell_phonetic_sal,sal,(p:*mut Slang,w:*const u8,r:*mut u8)->());

@@ -393,6 +393,34 @@ export!(reovim_multiqueue_push,push,(q:*mut Queue,event:Event)->());
 export!(reovim_multiqueue_node_data,node_data,(node:*mut Node)->*mut Item);
 export!(reovim_event_create_oneshot,create_oneshot,(event:Event,count:i32)->Event);
 export!(reovim_multiqueue_oneshot_event,oneshot_entry,(argv:*mut *mut c_void)->());
+
+unsafe extern "C" {
+    static reovim_allocation_host: AllocationHost;
+}
+
+macro_rules! c_entry {
+    ($c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Retains Neovim's `event/multiqueue.c` C entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* &raw const reovim_allocation_host) }
+        }
+    };
+}
+
+c_entry!("multiqueue_new", entry_multiqueue_new, new, (on_put: Option<unsafe extern "C" fn(*mut Queue, *mut c_void)>, data: *mut c_void) -> *mut Queue);
+c_entry!("multiqueue_new_child", entry_multiqueue_new_child, child, (parent: *mut Queue) -> *mut Queue);
+c_entry!("multiqueue_free", entry_multiqueue_free, free, (q: *mut Queue) -> ());
+c_entry!("multiqueue_get", entry_multiqueue_get, get, (q: *mut Queue) -> Event);
+c_entry!("multiqueue_put_event", entry_multiqueue_put_event, put, (q: *mut Queue, event: Event) -> ());
+c_entry!("multiqueue_move_events", entry_multiqueue_move_events, move_events, (destination: *mut Queue, source: *mut Queue) -> ());
+c_entry!("multiqueue_process_events", entry_multiqueue_process_events, process, (q: *mut Queue) -> ());
+c_entry!("multiqueue_purge_events", entry_multiqueue_purge_events, purge, (q: *mut Queue) -> ());
+c_entry!("multiqueue_empty", entry_multiqueue_empty, empty, (q: *mut Queue) -> bool);
+c_entry!("multiqueue_replace_parent", entry_multiqueue_replace_parent, replace_parent, (q: *mut Queue, parent: *mut Queue) -> ());
+c_entry!("multiqueue_size", entry_multiqueue_size, size, (q: *mut Queue) -> usize);
+c_entry!("event_create_oneshot", entry_event_create_oneshot, create_oneshot, (event: Event, count: i32) -> Event);
 crate::foundations::layout!(
     reovim_event_multiqueue_layout,
     Event { handler, argv },

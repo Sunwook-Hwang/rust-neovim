@@ -1,43 +1,25 @@
 //! Time/sequence/file undo navigation walks and rewires the borrowed undo tree.
-use super::{apply, replay::ReplayHost, *};
-#[repr(C)]
-pub struct TimeHost {
-    pub replay: *const ReplayHost,
-    pub last_mark: *mut i32,
-    pub locked: unsafe extern "C" fn() -> bool,
-    pub locked_message: unsafe extern "C-unwind" fn(),
-    pub timestamp: unsafe extern "C" fn() -> u64,
-    pub error: unsafe extern "C-unwind" fn(i32, bool),
-}
+use super::{apply, retired, *};
 unsafe fn unseen(p: *mut Header, mark: i32, no_mark: i32) -> bool {
     unsafe { !p.is_null() && (*p).walk != mark && (*p).walk != no_mark }
 }
 /// # Safety
 /// The current buffer's undo tree is well formed; warning/apply callbacks retain Native reentry semantics.
-#[unsafe(no_mangle)]
 // Native callbacks can set the interrupt flag while traversing the tree.
 #[allow(clippy::while_immutable_condition)]
-pub unsafe extern "C-unwind" fn reovim_undo_time(
-    step: i32,
-    mut seconds: bool,
-    mut file: bool,
-    absolute: bool,
-    host: *const TimeHost,
-) {
+pub unsafe fn undo_time(step: i32, mut seconds: bool, mut file: bool, absolute: bool) {
     unsafe {
-        let h = &*host;
-        let r = &*h.replay;
-        let u = &*r.undo;
+        let u = &retired::reovim_storage_undo_host;
         let s = &*u.save;
-        if (h.locked)() {
-            (h.locked_message)();
+        if retired::text_locked() {
+            retired::text_locked_msg();
             return;
         }
         if !*field::<bool>(current(u), u.synced) {
             reovim_undo_sync(true, u);
         }
-        *r.new_count = 0;
-        *r.old_count = if (*state(current(u), u)).flags & 1 != 0 {
+        retired::u_newcount = 0;
+        retired::u_oldcount = if (*state(current(u), u)).flags & 1 != 0 {
             -1
         } else {
             0
@@ -84,7 +66,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_time(
                 closest = -1;
             } else {
                 closest = if seconds {
-                    (h.timestamp)().wrapping_add(1) as i32
+                    retired::os_time().wrapping_add(1) as i32
                 } else if file {
                     (*field::<i32>(b, u.save_last)).wrapping_add(2)
                 } else {
@@ -97,14 +79,14 @@ pub unsafe extern "C-unwind" fn reovim_undo_time(
         }
         let closest_start = closest;
         let mut closest_sequence = *field::<i32>(current(u), s.sequence_current);
-        let mut mark = *h.last_mark;
+        let mut mark = retired::lastmark;
         let mut no_mark = 0;
         if target != 0 {
             for round in 1..=2 {
-                *h.last_mark = (*h.last_mark).wrapping_add(1);
-                mark = *h.last_mark;
-                *h.last_mark = (*h.last_mark).wrapping_add(1);
-                no_mark = *h.last_mark;
+                retired::lastmark = retired::lastmark.wrapping_add(1);
+                mark = retired::lastmark;
+                retired::lastmark = retired::lastmark.wrapping_add(1);
+                no_mark = retired::lastmark;
                 header = *field::<*mut Header>(current(u), u.current);
                 if header.is_null() {
                     header = *field::<*mut Header>(current(u), u.newest);
@@ -182,11 +164,11 @@ pub unsafe extern "C-unwind" fn reovim_undo_time(
                     break;
                 }
                 if absolute {
-                    (h.error)(step, false);
+                    retired::reovim_undo_native_time_error(step, false);
                     return;
                 }
                 if closest == closest_start {
-                    (r.message)(i32::from(step >= 0));
+                    retired::reovim_undo_native_replay_message(i32::from(step >= 0));
                     return;
                 }
                 target = closest_sequence;
@@ -213,7 +195,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_time(
                     break;
                 }
                 *field::<*mut Header>(current(u), u.current) = header;
-                apply::reovim_undo_apply(true, true, r.apply);
+                apply::undo_apply(true, true);
                 if target > 0 {
                     (*header).walk = no_mark;
                 }
@@ -265,7 +247,7 @@ pub unsafe extern "C-unwind" fn reovim_undo_time(
                         *field::<i32>(current(u), s.sequence_current) = target - 1;
                         break;
                     }
-                    apply::reovim_undo_apply(false, true, r.apply);
+                    apply::undo_apply(false, true);
                     if (*header).previous.pointer.is_null() {
                         *field::<*mut Header>(current(u), u.newest) = header;
                     }
@@ -276,12 +258,12 @@ pub unsafe extern "C-unwind" fn reovim_undo_time(
                     }
                     header = (*header).previous.pointer;
                     if header.is_null() || (*header).walk != mark {
-                        (h.error)(0, true);
+                        retired::reovim_undo_native_time_error(0, true);
                         break;
                     }
                 }
             }
         }
-        super::report::reovim_undo_end(did_undo, absolute, false, r.report);
+        super::report::undo_end(did_undo, absolute, false);
     }
 }

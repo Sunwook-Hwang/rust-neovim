@@ -1,9 +1,15 @@
 //! Borrowed byte-string kernels for Neovim's command parsing and text utilities.
 //! Inputs retain the pinned C contracts; no UTF-8 scalar validation is imposed.
+pub(crate) mod case_compare;
+pub(crate) mod strings_retired;
+mod strings_retired_prep;
 use std::ptr;
 
 unsafe extern "C" {
+    fn strchr(text: *const u8, byte: i32) -> *mut u8;
     fn memchr(data: *const std::ffi::c_void, byte: i32, length: usize) -> *mut std::ffi::c_void;
+    fn strcspn(text: *const u8, reject: *const u8) -> usize;
+    fn strnlen(s: *const core::ffi::c_char, limit: usize) -> usize;
 }
 
 pub type Alloc = unsafe extern "C" fn(usize) -> *mut u8;
@@ -177,9 +183,19 @@ pub unsafe extern "C" fn reovim_text_skip_escaped(p: *const u8) -> *mut u8 {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
         let mut p = p;
+        let mut literal = 0;
         while !matches!(*p, 0 | b' ' | b'\t') {
-            if matches!(*p, b'\\' | 22) && *p.add(1) != 0 {
-                p = p.add(1);
+            if matches!(*p, b'\\' | 22) {
+                if *p.add(1) != 0 {
+                    p = p.add(1);
+                }
+                literal = 0;
+            } else if literal == 8 {
+                p = p.add(strcspn(p, c" \t\\\x16".as_ptr().cast()));
+                literal = 0;
+                continue;
+            } else {
+                literal += 1;
             }
             p = p.add(1);
         }
@@ -257,7 +273,11 @@ pub unsafe extern "C" fn reovim_text_halve(p: *mut u8, remove: RemoveSlash) {
 pub(crate) unsafe fn halve_with(p: *mut u8, mut remove: impl FnMut(*const u8) -> bool) {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
-        let (mut src, mut dst) = (p, p);
+        let first = crate::text_unicode::reovim_text_strchr(p, i32::from(b'\\'));
+        if first.is_null() {
+            return;
+        }
+        let (mut src, mut dst) = (first, first);
         while *src != 0 {
             // Only backslashes can require the host's filename rule.
             if *src == b'\\' && remove(src) {
@@ -281,8 +301,20 @@ pub unsafe extern "C" fn reovim_text_halve_save(
 ) -> *mut u8 {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
-        let out = alloc(length(p) + 1);
+        let len = length(p);
+        let out = alloc(len + 1);
         let (mut src, mut dst) = (p, out);
+        if *p != b'\\' {
+            let first = memchr(p.cast(), i32::from(b'\\'), len).cast::<u8>();
+            if first.is_null() {
+                ptr::copy_nonoverlapping(p, out, len + 1);
+                return out;
+            }
+            let prefix = first.cast_const().offset_from(p) as usize;
+            ptr::copy_nonoverlapping(p, out, prefix);
+            src = first.cast_const();
+            dst = out.add(prefix);
+        }
         while *src != 0 {
             if *src == b'\\' && remove(src) {
                 src = src.add(1);
@@ -363,10 +395,8 @@ pub unsafe fn reovim_text_upper(dst: *mut u8, src: *const u8, n: usize, terminat
             }
             *dst.add(i) = 0;
         } else if n > 0 {
-            let input = std::slice::from_raw_parts(src, n);
-            let output = std::slice::from_raw_parts_mut(dst, n);
-            for (out, c) in output.iter_mut().zip(input) {
-                *out = c.to_ascii_uppercase();
+            for i in 0..n {
+                dst.add(i).write((*src.add(i)).to_ascii_uppercase());
             }
         }
     }
@@ -383,13 +413,23 @@ pub unsafe fn reovim_text_nonascii(p: *const u8, n: usize, terminated: bool) -> 
         }
         if terminated {
             let mut p = p;
-            while *p != 0 {
-                if *p >= 128 {
-                    return true;
+            for _ in 0..16 {
+                if *p == 0 || *p >= 128 {
+                    return *p >= 128;
                 }
                 p = p.add(1);
             }
-            false
+            const CHUNK: usize = 256;
+            loop {
+                let len = strnlen(p.cast(), CHUNK);
+                if crate::text_unicode::ascii_run(p, len) < len {
+                    return true;
+                }
+                if len < CHUNK {
+                    return false;
+                }
+                p = p.add(len);
+            }
         } else if n == 0 {
             false
         } else {
@@ -435,12 +475,23 @@ pub unsafe fn reovim_text_ascii_compare(a: *const u8, b: *const u8, n: usize) ->
 pub unsafe fn reovim_text_trim_end(p: *mut u8) {
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
-        let mut n = length(p);
+        let length = length(p);
+        let mut n = length;
         // The original deliberately preserves the first character and escaped blanks.
         while n > 1 && matches!(*p.add(n - 1), b' ' | b'\t') && !matches!(*p.add(n - 2), b'\\' | 22)
         {
+            if n >= 9 {
+                let tail = p.add(n - 8).cast::<u64>().read_unaligned();
+                if tail == u64::from_ne_bytes([b' '; 8]) || tail == u64::from_ne_bytes([b'\t'; 8]) {
+                    // The first blank may be escaped by the byte preceding this word.
+                    n -= 7;
+                    continue;
+                }
+            }
             n -= 1;
-            *p.add(n) = 0;
+        }
+        if n < length {
+            ptr::write_bytes(p.add(n), 0, length - n);
         }
     }
 }
@@ -520,11 +571,12 @@ pub unsafe fn reovim_text_find_nul(p: *const u8, c: std::ffi::c_char) -> *mut u8
     let c = c as u8;
     // SAFETY: caller supplies the original C memory and callback contracts.
     unsafe {
-        let mut p = p;
-        while *p != 0 && *p != c {
-            p = p.add(1);
+        let found = strchr(p, i32::from(c));
+        if found.is_null() {
+            p.add(length(p)).cast_mut()
+        } else {
+            found
         }
-        p.cast_mut()
     }
 }
 /// # Safety
@@ -538,9 +590,12 @@ pub unsafe fn reovim_text_memscan(p: *const u8, c: std::ffi::c_char, n: usize) -
         if n == 0 {
             return p.cast_mut();
         }
-        let s = std::slice::from_raw_parts(p, n);
-        p.add(s.iter().position(|b| *b == c).unwrap_or(n))
-            .cast_mut()
+        let found = memchr(p.cast(), i32::from(c), n).cast::<u8>();
+        if found.is_null() {
+            p.add(n).cast_mut()
+        } else {
+            found
+        }
     }
 }
 /// # Safety
@@ -579,18 +634,11 @@ pub unsafe fn reovim_text_memsub(p: *mut u8, c: std::ffi::c_char, x: std::ffi::c
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[inline(always)]
 pub unsafe fn reovim_text_strsub(p: *mut u8, c: std::ffi::c_char, x: std::ffi::c_char) {
-    let c = c as u8;
-    let x = x as u8;
-    // SAFETY: caller supplies the original C memory and callback contracts.
-    unsafe {
-        let mut p = p;
-        while *p != 0 {
-            if *p == c {
-                *p = x;
-            }
-            p = p.add(1);
-        }
+    if c == 0 || c == x {
+        return;
     }
+    // SAFETY: the string is writable through its original NUL.
+    unsafe { reovim_text_memsub(p, c, x, length(p)) }
 }
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
@@ -615,17 +663,11 @@ pub unsafe fn reovim_text_memcount(p: *const u8, c: std::ffi::c_char, n: usize) 
 /// boundaries, capacity and overlap rules. Host callbacks do not retain inputs.
 #[inline(always)]
 pub unsafe fn reovim_text_strcount(p: *const u8, c: std::ffi::c_char) -> usize {
-    let c = c as u8;
-    // SAFETY: caller supplies the original C memory and callback contracts.
-    unsafe {
-        let mut p = p;
-        let mut n = 0;
-        while *p != 0 {
-            n += usize::from(*p == c);
-            p = p.add(1);
-        }
-        n
+    if c == 0 {
+        return 0;
     }
+    // SAFETY: the terminated input has exactly length(p) bytes before NUL.
+    unsafe { reovim_text_memcount(p, c, length(p)) }
 }
 /// # Safety
 /// Pointers retain the corresponding pinned C function's readable/writable
@@ -638,10 +680,7 @@ pub unsafe fn reovim_text_stpncpy(dst: *mut u8, src: *const u8, n: usize) -> *mu
             return dst;
         }
         // Source may terminate before n: never construct a slice beyond that object.
-        let mut used = 0;
-        while used < n && *src.add(used) != 0 {
-            used += 1;
-        }
+        let used = strnlen(src.cast(), n);
         ptr::copy_nonoverlapping(src, dst, used);
         ptr::write_bytes(dst.add(used), 0, n - used);
         dst.add(used)
@@ -770,6 +809,22 @@ pub unsafe extern "C" fn reovim_text_screen_size(
                 crate::grapheme::decoded_cluster::<false>(q, usize::MAX, first, breaks, arabic);
         }
         width
+    }
+}
+
+pub(crate) unsafe fn vim_strsize(s: *const u8) -> i32 {
+    unsafe {
+        let m = &*crate::os_shell::message_host();
+        let o = &*m.options;
+        let width = (o.unicode_width_options)();
+        reovim_text_screen_size(
+            s,
+            i32::MAX,
+            &width,
+            o.unicode_property,
+            m.breaks,
+            *m.arabic != 0 && *m.bidi == 0,
+        )
     }
 }
 
@@ -952,6 +1007,29 @@ pub unsafe extern "C" fn reovim_text_str2nr(
     }
 }
 
+// Platform `<math.h>` values for `[FP_NORMAL, FP_SUBNORMAL, FP_ZERO, FP_NAN, FP_INFINITE]`.
+#[cfg(target_vendor = "apple")]
+const FP_KINDS: [i32; 5] = [4, 5, 3, 1, 2];
+#[cfg(target_os = "linux")]
+const FP_KINDS: [i32; 5] = [4, 3, 2, 0, 1];
+#[cfg(any(
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+))]
+const FP_KINDS: [i32; 5] = [4, 8, 16, 2, 1];
+#[cfg(target_os = "windows")]
+const FP_KINDS: [i32; 5] = [-1, -2, 0, 2, 1];
+
+/// # Safety
+/// Retains the corresponding C entry point's pointer, capacity and overlap contract.
+#[unsafe(export_name = "xfpclassify")]
+pub unsafe extern "C" fn entry_xfpclassify(d: f64) -> i32 {
+    // SAFETY: FP_KINDS holds all 5 platform FP_* classification constants.
+    unsafe { reovim_number_class(d, FP_KINDS.as_ptr()) }
+}
+
 /// # Safety
 /// Retains the corresponding C entry point's pointer, capacity and overlap contract.
 #[unsafe(export_name = "xisinf")]
@@ -1079,7 +1157,6 @@ pub unsafe extern "C" fn entry_xstrlcat(dst: *mut u8, src: *const u8, n: usize) 
 
 /// # Safety
 /// A nonnegative byte below 128 addresses the native character table.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_byte_cells(byte: i32, table: *const u8) -> i32 {
     unsafe {
         if byte >= 128 {
@@ -1091,21 +1168,13 @@ pub unsafe extern "C" fn reovim_text_byte_cells(byte: i32, table: *const u8) -> 
 }
 /// # Safety
 /// Text is readable through its first nonblank byte or NUL.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_white_columns(text: *const u8) -> isize {
     unsafe { reovim_text_skipwhite(text).offset_from(text) }
 }
 /// # Safety
 /// Text is NUL terminated.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_to_newline(text: *const u8) -> *mut u8 {
-    unsafe {
-        let mut cursor = text;
-        while !matches!(*cursor, 0 | 10) {
-            cursor = cursor.add(1);
-        }
-        cursor.cast_mut()
-    }
+    unsafe { reovim_text_find_nul(text, b'\n' as _) }
 }
 
 unsafe extern "C" {
@@ -1155,7 +1224,10 @@ pub unsafe extern "C" fn reovim_save_upper(
             std::ffi::CStr::from_ptr(text.cast()).count_bytes()
         };
         let result = crate::allocation::reovim_xmalloc(size.wrapping_add(1), host).cast();
-        reovim_text_upper(result, text, size, true);
+        reovim_text_upper(result, text, size, bounded);
+        if !bounded {
+            *result.add(size) = 0;
+        }
         result
     }
 }
@@ -1211,10 +1283,53 @@ pub unsafe extern "C" fn reovim_striequal(
     compare: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
 ) -> bool {
     unsafe {
-        if left.is_null() || right.is_null() {
-            left == right
-        } else {
-            compare(left, right, usize::MAX) == 0
+        left == right
+            || (!left.is_null() && !right.is_null() && compare(left, right, usize::MAX) == 0)
+    }
+}
+
+pub(crate) unsafe fn xstrlcpy(dst: *mut u8, src: *const u8, n: usize) -> usize {
+    unsafe { reovim_text_strlcpy(dst, src, n) }
+}
+
+/// # Safety
+/// Non-NULL pointers are NUL-terminated C strings compared case-insensitively on ASCII bytes.
+pub(crate) unsafe fn striequal(left: *const u8, right: *const u8) -> bool {
+    unsafe {
+        left == right
+            || (!left.is_null()
+                && !right.is_null()
+                && reovim_text_ascii_compare(left, right, usize::MAX) == 0)
+    }
+}
+
+#[cfg(test)]
+mod striequal_tests {
+    use super::striequal;
+    use core::ptr;
+
+    #[test]
+    fn striequal_handles_nulls_case_and_lengths() {
+        unsafe {
+            assert!(striequal(ptr::null(), ptr::null()));
+            assert!(!striequal(ptr::null(), c"HOME".as_ptr().cast()));
+            assert!(!striequal(c"HOME".as_ptr().cast(), ptr::null()));
+            assert!(striequal(
+                c"VimRuntime".as_ptr().cast(),
+                c"VIMRUNTIME".as_ptr().cast()
+            ));
+            assert!(striequal(
+                c"cmd.exe".as_ptr().cast(),
+                c"CMD.EXE".as_ptr().cast()
+            ));
+            assert!(!striequal(
+                c"VIM".as_ptr().cast(),
+                c"VIMRUNTIME".as_ptr().cast()
+            ));
+            assert!(!striequal(
+                c"LANG".as_ptr().cast(),
+                c"LC_ALL".as_ptr().cast()
+            ));
         }
     }
 }

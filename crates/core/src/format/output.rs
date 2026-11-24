@@ -541,12 +541,17 @@ pub unsafe extern "C" fn reovim_vsnprintf_typval(
                                 );
                             } else if matches!(spec, b'b' | b'B') {
                                 if unsigned != 0 {
-                                    length += digits::<2>(unsigned, false, &mut temporary[length..]);
+                                    length +=
+                                        digits::<2>(unsigned, false, &mut temporary[length..]);
                                 }
                             } else {
                                 length += match spec {
                                     b'o' => digits::<8>(unsigned, false, &mut temporary[length..]),
-                                    b'x' | b'X' => digits::<16>(unsigned, spec == b'X', &mut temporary[length..]),
+                                    b'x' | b'X' => digits::<16>(
+                                        unsigned,
+                                        spec == b'X',
+                                        &mut temporary[length..],
+                                    ),
                                     _ => digits::<10>(unsigned, false, &mut temporary[length..]),
                                 };
                             }
@@ -887,6 +892,73 @@ pub unsafe extern "C" fn reovim_arena_printf(
             size: printed as usize,
         }
     }
+}
+
+pub(crate) unsafe fn kv_push_bytes(builder: *mut Builder, bytes: &[u8]) -> i32 {
+    unsafe {
+        let len = bytes.len();
+        let remaining = (*builder).capacity.saturating_sub((*builder).size);
+        if len >= remaining {
+            let needed = (*builder).size.wrapping_add(len).wrapping_add(1);
+            if (*builder).capacity < needed {
+                let mut capacity = needed.wrapping_sub(1);
+                for shift in [1, 2, 4, 8, 16] {
+                    capacity |= capacity >> shift;
+                }
+                capacity = capacity.wrapping_add(1);
+                (*builder).capacity = capacity;
+                (*builder).items =
+                    crate::allocation::xrealloc((*builder).items.cast(), capacity).cast();
+            }
+        }
+        let dst = (*builder).items.add((*builder).size);
+        if len > 0 {
+            ptr::copy_nonoverlapping(bytes.as_ptr(), dst, len);
+        }
+        *dst.add(len) = 0;
+        (*builder).size += len;
+        len as i32
+    }
+}
+
+pub(crate) unsafe fn kv_push_fmt(builder: *mut Builder, args: core::fmt::Arguments<'_>) -> i32 {
+    let text = std::fmt::format(args);
+    unsafe { kv_push_bytes(builder, text.as_bytes()) }
+}
+
+pub(crate) unsafe fn arena_push_bytes(
+    arena: *mut crate::allocation::Arena,
+    bytes: &[u8],
+) -> crate::decoration::ApiString {
+    unsafe extern "C" {
+        static reovim_allocation_host: crate::allocation::AllocationHost;
+    }
+    unsafe {
+        let len = bytes.len();
+        let buffer = crate::allocation::reovim_arena_alloc(
+            arena,
+            len + 1,
+            false,
+            &raw const reovim_allocation_host,
+        )
+        .cast::<u8>();
+        if len > 0 {
+            ptr::copy_nonoverlapping(bytes.as_ptr(), buffer, len);
+        }
+        *buffer.add(len) = 0;
+        crate::decoration::ApiString {
+            data: buffer,
+            size: len,
+        }
+    }
+}
+
+pub(crate) unsafe fn arena_push_fmt(
+    arena: *mut crate::allocation::Arena,
+    args: core::fmt::Arguments<'_>,
+) -> crate::decoration::ApiString {
+    let text = std::fmt::format(args);
+    unsafe { arena_push_bytes(arena, text.as_bytes()) }
 }
 /// # Safety
 /// Buffer has a terminated prefix and obeys the same formatting contracts.

@@ -102,3 +102,6 @@ crate::foundations::layout!(
     ApiError { kind, message },
     ApiObject { kind, data }
 );
+
+#[path = "context_builtins_funcs_retired.rs"]
+pub(crate) mod context_builtins_funcs_retired;

@@ -26,13 +26,16 @@ pub struct MovementHost {
     pub right_key: i32,
     pub redraw_valid: i32,
     pub motion: *const super::motion::MotionHost,
-    pub back_word: unsafe extern "C" fn(i32, bool, bool) -> i32,
-    pub forward_word: unsafe extern "C" fn(i32, bool, bool) -> i32,
-
-
-
 }
 impl MovementHost {
+    #[inline]
+    pub(crate) unsafe fn back_word(&self, count: i32, bigword: bool, stop: bool) -> i32 {
+        unsafe { crate::value::textobject_retired::bck_word(count, bigword, stop) }
+    }
+    #[inline]
+    pub(crate) unsafe fn forward_word(&self, count: i32, bigword: bool, eol: bool) -> i32 {
+        unsafe { crate::value::textobject_retired::fwd_word(count, bigword, eol) }
+    }
     #[inline]
     pub(crate) unsafe fn tab(&self, count: i32) {
         unsafe {
@@ -78,7 +81,7 @@ unsafe fn prepare(h: &MovementHost) {
     unsafe {
         let l = &*h.lifecycle;
         if *h.fold_flags & h.horizontal_fold != 0 && *h.typed {
-            ((*l.arrow).open_fold)();
+            (*l.arrow).open_fold();
         }
         super::ui::reovim_undisplay_dollar(l.ui);
     }
@@ -136,7 +139,7 @@ movement!(reovim_ins_s_left, (), h, {
         if !end_change {
             super::super::buffer::reovim_AppendCharToRedobuff(l.selection_keys[6], e.buffers);
         }
-        (h.back_word)(1, false, false);
+        h.back_word(1, false, false);
         *window(h).add(h.set_want_offset).cast::<bool>() = true;
     } else {
         h.beep(h.beep_flags);
@@ -185,13 +188,12 @@ movement!(reovim_ins_s_right, (), h, {
     let e = &*a.edit;
     let end_change = *h.sync_undo == 0;
     prepare(h);
-    if (*cursor(e)).line < *buffer(e).add(a.line_count_offset).cast::<i32>() || l.character() != 0
-    {
+    if (*cursor(e)).line < *buffer(e).add(a.line_count_offset).cast::<i32>() || l.character() != 0 {
         arrow::reovim_start_arrow_with_change(cursor(e), end_change, a);
         if !end_change {
             super::super::buffer::reovim_AppendCharToRedobuff(l.selection_keys[7], e.buffers);
         }
-        (h.forward_word)(1, false, false);
+        h.forward_word(1, false, false);
         *window(h).add(h.set_want_offset).cast::<bool>() = true;
     } else {
         h.beep(h.beep_flags);
@@ -267,7 +269,31 @@ movement!(reovim_ins_pagedown, (), h, {
 
 impl MovementHost {
     #[inline]
-    pub(crate) unsafe fn start_column(&self, a0: *mut Position) -> i32 { unsafe { let e=&*(*(*self.lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::plines::reovim_getvcol_nolist(a0, (*v).text) } }
+    pub(crate) unsafe fn start_column(&self, a0: *mut Position) -> i32 {
+        unsafe {
+            let e = &*(*(*self.lifecycle).arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::plines::reovim_getvcol_nolist(a0, (*v).text)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn page(&self, a0: i32, a1: i32, a2: bool) -> i32 { unsafe { let e=&*(*(*self.lifecycle).arrow).edit; let v=super::viewport(e); let mut op=core::mem::MaybeUninit::<crate::input::buffer::OperatorArguments>::zeroed(); let mut cmd=core::mem::MaybeUninit::<crate::cursor::mouse::control::Command>::zeroed(); (*cmd.as_mut_ptr()).operator=op.as_mut_ptr(); crate::cursor::viewport::scroll::reovim_pagescroll(a0, a1, a2, op.as_mut_ptr().cast(), cmd.as_mut_ptr().cast(), (*v).scroll) } }
+    pub(crate) unsafe fn page(&self, a0: i32, a1: i32, a2: bool) -> i32 {
+        unsafe {
+            let e = &*(*(*self.lifecycle).arrow).edit;
+            let v = super::viewport(e);
+            let mut op =
+                core::mem::MaybeUninit::<crate::input::buffer::OperatorArguments>::zeroed();
+            let mut cmd =
+                core::mem::MaybeUninit::<crate::cursor::mouse::control::Command>::zeroed();
+            (*cmd.as_mut_ptr()).operator = op.as_mut_ptr();
+            crate::cursor::viewport::scroll::reovim_pagescroll(
+                a0,
+                a1,
+                a2,
+                op.as_mut_ptr().cast(),
+                cmd.as_mut_ptr().cast(),
+                (*v).scroll,
+            )
+        }
+    }
 }

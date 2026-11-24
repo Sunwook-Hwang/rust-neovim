@@ -424,8 +424,10 @@ fn plain_ascii_span(bytes: &[u8]) -> usize {
         }
         n += 8;
     }
-    while n < bytes.len() && (0x20..0x80).contains(&bytes[n])
-        && bytes[n] != b'"' && bytes[n] != b'\\'
+    while n < bytes.len()
+        && (0x20..0x80).contains(&bytes[n])
+        && bytes[n] != b'"'
+        && bytes[n] != b'\\'
     {
         n += 1;
     }
@@ -526,7 +528,14 @@ unsafe fn parse_string(
                     }
                     if byte < 0x80 {
                         // The explicit end bounds every word read; stop before escapes, quotes or UTF-8.
-                        let span = if escaped { 1 } else { plain_ascii_span(core::slice::from_raw_parts(p, end.offset_from(p) as usize)) };
+                        let span = if escaped {
+                            1
+                        } else {
+                            plain_ascii_span(core::slice::from_raw_parts(
+                                p,
+                                end.offset_from(p) as usize,
+                            ))
+                        };
                         size += span;
                         p = p.add(span);
                         continue;
@@ -575,6 +584,14 @@ unsafe fn parse_string(
                 ptr::copy_nonoverlapping(start, output, length);
                 output = output.add(length);
             } else {
+                let length = p.offset_from(start) as usize;
+                if length >= 16 && *start != b'\\' {
+                    let first = crate::text::reovim_text_memscan(start, b'\\' as _, length);
+                    let prefix = first.offset_from(start) as usize;
+                    ptr::copy_nonoverlapping(start, output, prefix);
+                    output = output.add(prefix);
+                    t = first;
+                }
                 while t < p {
                     if *t != b'\\' || *t.add(1) != b'u' {
                         flush_surrogate(&mut pending, &mut output);
@@ -599,12 +616,15 @@ unsafe fn parse_string(
                             } else if (0xdc00..=0xdfff).contains(&ch) && pending != 0 {
                                 let full = (ch - 0xdc00) + ((pending - 0xd800) << 10) + 0x10000;
                                 output = output
-                                    .add(crate::unicode::reovim_utf_char2bytes(full, output) as usize);
+                                    .add(crate::unicode::reovim_utf_char2bytes(full, output)
+                                        as usize);
                                 pending = 0;
                             } else {
                                 flush_surrogate(&mut pending, &mut output);
-                                output = output
-                                    .add(crate::unicode::reovim_utf_char2bytes(ch, output) as usize);
+                                output =
+                                    output
+                                        .add(crate::unicode::reovim_utf_char2bytes(ch, output)
+                                            as usize);
                             }
                         } else {
                             *output = match *t {
@@ -674,14 +694,24 @@ pub unsafe extern "C" fn reovim_json_string(
 unsafe fn list_len(list: *const List) -> i32 {
     unsafe { if list.is_null() { 0 } else { (*list).len } }
 }
+#[inline]
+unsafe fn skip_json_whitespace(mut p: *const u8, end: *const u8) -> *const u8 {
+    unsafe {
+        while p < end && matches!(*p, b' ' | 9 | 10 | 13) {
+            if *p == b' ' && end.offset_from(p) >= 8 && p.cast::<[u8; 8]>().read() == [b' '; 8] {
+                p = p.add(8);
+            } else {
+                p = p.add(1);
+            }
+        }
+        p
+    }
+}
 unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: *mut Value) -> i32 {
     unsafe {
         let v = &*h.values;
         let end = buffer.add(length);
-        let mut p = buffer;
-        while p < end && matches!(*p, b' ' | 9 | 10 | 13) {
-            p = p.add(1);
-        }
+        let mut p = skip_json_whitespace(buffer, end);
         if p == end {
             (v.message)(c"E474: Attempt to decode a blank string".as_ptr().cast());
             return 0;
@@ -831,7 +861,7 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
                         continue;
                     }
                     b' ' | 9 | 10 | 13 => {
-                        p = p.add(1);
+                        p = skip_json_whitespace(p, end);
                         continue;
                     }
                     b'n' | b't' | b'f' => {
@@ -996,18 +1026,16 @@ unsafe fn decode_json(h: &DecodeHost, buffer: *const u8, length: usize, result: 
                     break 'cycle;
                 }
             }
-            while p < end {
-                if !matches!(*p, b' ' | 9 | 10 | 13) {
-                    error_slice(
-                        h,
-                        c"E474: Trailing characters: %.*s".as_ptr().cast(),
-                        p,
-                        end,
-                    );
-                    status = 0;
-                    break 'decode;
-                }
-                p = p.add(1);
+            p = skip_json_whitespace(p, end);
+            if p < end {
+                error_slice(
+                    h,
+                    c"E474: Trailing characters: %.*s".as_ptr().cast(),
+                    p,
+                    end,
+                );
+                status = 0;
+                break 'decode;
             }
             if stack.size == 1 && containers.size == 0 {
                 *result = stack.pop().value;
@@ -1044,3 +1072,6 @@ pub unsafe extern "C" fn reovim_json_decode(
 ) -> i32 {
     unsafe { decode_json(&*host, buffer, length, result) }
 }
+
+#[path = "json/retired.rs"]
+mod retired;

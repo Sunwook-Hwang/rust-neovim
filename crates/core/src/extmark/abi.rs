@@ -2,7 +2,6 @@
 use super::*;
 /// # Safety
 /// Arguments obey the original Native extmark contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_em_extmark_move_region(
     buf: *mut c_void,
     start_row: i32,
@@ -36,7 +35,6 @@ pub unsafe extern "C" fn reovim_em_extmark_move_region(
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_em_extmark_splice_cols(
     buf: *mut c_void,
     start_row: i32,
@@ -50,7 +48,6 @@ pub unsafe extern "C" fn reovim_em_extmark_splice_cols(
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_em_extmark_splice_impl(
     buf: *mut c_void,
     start_row: i32,
@@ -74,7 +71,6 @@ pub unsafe extern "C" fn reovim_em_extmark_splice_impl(
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_em_extmark_splice(
     buf: *mut c_void,
     start_row: i32,
@@ -97,7 +93,6 @@ pub unsafe extern "C" fn reovim_em_extmark_splice(
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_em_extmark_adjust(
     buf: *mut c_void,
     line1: i32,
@@ -111,7 +106,6 @@ pub unsafe extern "C" fn reovim_em_extmark_adjust(
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_em_extmark_apply_undo(
     undo_info: UndoObject,
     undo: bool,
@@ -121,7 +115,6 @@ pub unsafe extern "C" fn reovim_em_extmark_apply_undo(
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_em_extmark_splice_delete(
     buf: *mut c_void,
     l_row: i32,
@@ -137,13 +130,11 @@ pub unsafe extern "C" fn reovim_em_extmark_splice_delete(
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_em_extmark_free_all(buf: *mut c_void, host: *const Host) {
     unsafe { extmark_free_all(buf, &*host) }
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_em_extmark_from_id(
     buf: *mut c_void,
     ns_id: u32,
@@ -154,7 +145,6 @@ pub unsafe extern "C" fn reovim_em_extmark_from_id(
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_em_push_mark(
     array: *mut NativeVec<Pair>,
     ns_id: u32,
@@ -166,7 +156,6 @@ pub unsafe extern "C" fn reovim_em_push_mark(
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_em_extmark_get(
     buf: *mut c_void,
     ns_id: u32,
@@ -190,13 +179,13 @@ pub unsafe extern "C" fn reovim_em_extmark_get(
             amount,
             type_filter,
             overlap,
+            false,
             &*host,
         )
     }
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_em_extmark_clear(
     buf: *mut c_void,
     ns_id: u32,
@@ -210,7 +199,6 @@ pub unsafe extern "C" fn reovim_em_extmark_clear(
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_em_extmark_del(
     buf: *mut c_void,
     itr: *mut Iter,
@@ -222,7 +210,6 @@ pub unsafe extern "C" fn reovim_em_extmark_del(
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_em_extmark_del_id(
     buf: *mut c_void,
     ns_id: u32,
@@ -233,7 +220,6 @@ pub unsafe extern "C" fn reovim_em_extmark_del_id(
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_em_extmark_setraw(
     buf: *mut c_void,
     mark: u64,
@@ -246,7 +232,6 @@ pub unsafe extern "C" fn reovim_em_extmark_setraw(
 }
 /// # Safety
 /// Arguments obey the original Native extmark contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_em_extmark_set(
     buf: *mut c_void,
     ns_id: u32,

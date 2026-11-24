@@ -1,5 +1,5 @@
 //! Position comparisons and adjacent-entry selection traverse the Rust-owned chain.
-use super::{control::ControlHost, Entry, List};
+use super::{Entry, List, retired};
 use crate::value::mbyte::Position;
 use core::ptr;
 unsafe fn after(e: *const Entry, p: *const Position, linewise: bool, inclusive: bool) -> bool {
@@ -38,11 +38,11 @@ unsafe fn before(e: *const Entry, p: *const Position, linewise: bool, inclusive:
                 })
     }
 }
-unsafe fn first_buffer(h: &ControlHost, l: *mut List, number: i32, index: *mut i32) -> *mut Entry {
+unsafe fn first_buffer(l: *mut List, number: i32, index: *mut i32) -> *mut Entry {
     unsafe {
         let mut e = (*l).first;
         let mut i = 1;
-        while !*h.interrupted && i <= (*l).count && !e.is_null() {
+        while !retired::got_int && i <= (*l).count && !e.is_null() {
             if (*e).buffer == number {
                 break;
             }
@@ -53,9 +53,9 @@ unsafe fn first_buffer(h: &ControlHost, l: *mut List, number: i32, index: *mut i
         e
     }
 }
-unsafe fn first_line(h: &ControlHost, mut e: *mut Entry, index: *mut i32) -> *mut Entry {
+unsafe fn first_line(mut e: *mut Entry, index: *mut i32) -> *mut Entry {
     unsafe {
-        while !*h.interrupted
+        while !retired::got_int
             && !(*e).previous.is_null()
             && (*e).buffer == (*(*e).previous).buffer
             && (*e).line == (*(*e).previous).line
@@ -66,9 +66,9 @@ unsafe fn first_line(h: &ControlHost, mut e: *mut Entry, index: *mut i32) -> *mu
         e
     }
 }
-unsafe fn last_line(h: &ControlHost, mut e: *mut Entry, index: *mut i32) -> *mut Entry {
+unsafe fn last_line(mut e: *mut Entry, index: *mut i32) -> *mut Entry {
     unsafe {
-        while !*h.interrupted
+        while !retired::got_int
             && !(*e).next.is_null()
             && (*e).buffer == (*(*e).next).buffer
             && (*e).line == (*(*e).next).line
@@ -80,7 +80,6 @@ unsafe fn last_line(h: &ControlHost, mut e: *mut Entry, index: *mut i32) -> *mut
     }
 }
 unsafe fn find_after(
-    _h: &ControlHost,
     number: i32,
     p: *const Position,
     linewise: bool,
@@ -107,7 +106,6 @@ unsafe fn find_after(
     }
 }
 unsafe fn find_before(
-    h: &ControlHost,
     number: i32,
     p: *const Position,
     linewise: bool,
@@ -126,13 +124,12 @@ unsafe fn find_before(
             return ptr::null_mut();
         }
         if linewise {
-            e = first_line(h, e, index)
+            e = first_line(e, index)
         }
         e
     }
 }
 unsafe fn closest(
-    h: &ControlHost,
     l: *mut List,
     number: i32,
     p: *const Position,
@@ -142,28 +139,28 @@ unsafe fn closest(
 ) -> *mut Entry {
     unsafe {
         *index = 0;
-        let e = first_buffer(h, l, number, index);
+        let e = first_buffer(l, number, index);
         if e.is_null() {
             return ptr::null_mut();
         }
         if direction == 1 {
-            find_after(h, number, p, linewise, e, index)
+            find_after(number, p, linewise, e, index)
         } else {
-            find_before(h, number, p, linewise, e, index)
+            find_before(number, p, linewise, e, index)
         }
     }
 }
-unsafe fn below(h: &ControlHost, mut e: *mut Entry, mut n: i32, linewise: bool, index: *mut i32) {
+unsafe fn below(mut e: *mut Entry, mut n: i32, linewise: bool, index: *mut i32) {
     unsafe {
         loop {
             let positive = n > 0;
             n = n.wrapping_sub(1);
-            if !positive || *h.interrupted {
+            if !positive || retired::got_int {
                 break;
             }
             let saved = *index;
             if linewise {
-                e = last_line(h, e, index)
+                e = last_line(e, index)
             }
             if (*e).next.is_null() || (*(*e).next).buffer != (*e).buffer {
                 if linewise {
@@ -176,12 +173,12 @@ unsafe fn below(h: &ControlHost, mut e: *mut Entry, mut n: i32, linewise: bool, 
         }
     }
 }
-unsafe fn above(h: &ControlHost, mut e: *mut Entry, mut n: i32, linewise: bool, index: *mut i32) {
+unsafe fn above(mut e: *mut Entry, mut n: i32, linewise: bool, index: *mut i32) {
     unsafe {
         loop {
             let positive = n > 0;
             n = n.wrapping_sub(1);
-            if !positive || *h.interrupted {
+            if !positive || retired::got_int {
                 break;
             }
             if (*e).previous.is_null() || (*(*e).previous).buffer != (*e).buffer {
@@ -190,13 +187,12 @@ unsafe fn above(h: &ControlHost, mut e: *mut Entry, mut n: i32, linewise: bool, 
             e = (*e).previous;
             *index = (*index).wrapping_sub(1);
             if linewise {
-                e = first_line(h, e, index)
+                e = first_line(e, index)
             }
         }
     }
 }
 unsafe fn adjacent(
-    h: &ControlHost,
     l: *mut List,
     number: i32,
     p: *mut Position,
@@ -206,22 +202,22 @@ unsafe fn adjacent(
 ) -> i32 {
     unsafe {
         let mut index = 0;
-        let e = closest(h, l, number, p, direction, linewise, &mut index);
+        let e = closest(l, number, p, direction, linewise, &mut index);
         if e.is_null() {
             return 0;
         }
         let n = n.wrapping_sub(1);
         if n > 0 {
             if direction == 1 {
-                below(h, e, n, linewise, &mut index)
+                below(e, n, linewise, &mut index)
             } else {
-                above(h, e, n, linewise, &mut index)
+                above(e, n, linewise, &mut index)
             }
         }
         index
     }
 }
-unsafe fn nth_valid(h: &ControlHost, l: *mut List, n: usize, files: bool) -> usize {
+unsafe fn nth_valid(l: *mut List, n: usize, files: bool) -> usize {
     unsafe {
         if !super::reovim_qf_list_valid(l) {
             return 1;
@@ -231,7 +227,7 @@ unsafe fn nth_valid(h: &ControlHost, l: *mut List, n: usize, files: bool) -> usi
         let mut valid = 0;
         let mut i = 1;
         let mut e = (*l).first;
-        while !*h.interrupted && i <= (*l).count && !e.is_null() {
+        while !retired::got_int && i <= (*l).count && !e.is_null() {
             if (*e).valid != 0 {
                 if files {
                     if (*e).buffer > 0 && (*e).buffer != previous {
@@ -248,17 +244,13 @@ unsafe fn nth_valid(h: &ControlHost, l: *mut List, n: usize, files: bool) -> usi
             i += 1;
             e = (*e).next;
         }
-        if i <= (*l).count {
-            i as usize
-        } else {
-            1
-        }
+        if i <= (*l).count { i as usize } else { 1 }
     }
 }
 macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
 /// # Safety
 /// Entries, positions, index outputs and interrupt state follow the original chain contract.
-#[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const ControlHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$inner($($arg),*)}}
 };}
 export!(reovim_qf_first_buffer,first_buffer,(l:*mut List,number:i32,index:*mut i32)->*mut Entry);
 export!(reovim_qf_first_line,first_line,(e:*mut Entry,index:*mut i32)->*mut Entry);
@@ -267,7 +259,6 @@ macro_rules! comparison {
     ($name:ident,$inner:ident,$inclusive:expr) => {
         /// # Safety
         /// Entry and position pointers refer to live initialized Native records.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name(
             e: *const Entry,
             p: *const Position,

@@ -116,30 +116,23 @@ pub unsafe extern "C" fn reovim_profile_msg(time: u64, buffer: *mut u8, size: us
     buffer
 }
 
+use crate::profile_retired::{
+    current_sctx, func_tbl_get, get_current_funccal, hash_removed, os_hrtime, profile_fname,
+    reovim_array_host, reovim_profile_source_line, reovim_profile_wait_time, script_items, xcalloc,
+    xfree,
+};
 use crate::value::expression::evaluator::userfunc::{Call, Function};
 use core::{ffi::c_void, mem::size_of};
-#[repr(C)]
-pub struct ProfileHost {
-    clock: Clock,
-    wait: *const u64,
-    source_line: unsafe extern "C" fn() -> i32,
-    calloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
-    scripts: *mut crate::garray::GArray,
-    context: *const crate::value::expression::evaluator::parser::ScriptContext,
-    arrays: *const crate::garray::ArrayHost,
-    current_call: unsafe extern "C" fn() -> *mut Call,
-}
+#[repr(transparent)]
+pub struct ProfileHost(u8);
 /// # Safety
 /// Function and Native allocator share the audited user-function layout.
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_function_init(
     function: *mut Function,
-    host: *const ProfileHost,
+    _host: *const ProfileHost,
 ) {
     unsafe {
-        let h = &*host;
         let fp = &mut *function;
         if fp.profile_initialized == 0 {
             let length = if fp.lines.len == 0 {
@@ -151,13 +144,13 @@ pub unsafe extern "C" fn reovim_profile_function_init(
             fp.time_self = 0;
             fp.time_total = 0;
             if fp.line_count.is_null() {
-                fp.line_count = (h.calloc)(length, size_of::<i32>()).cast();
+                fp.line_count = xcalloc(length, size_of::<i32>()).cast();
             }
             if fp.line_total.is_null() {
-                fp.line_total = (h.calloc)(length, size_of::<u64>()).cast();
+                fp.line_total = xcalloc(length, size_of::<u64>()).cast();
             }
             if fp.line_self.is_null() {
-                fp.line_self = (h.calloc)(length, size_of::<u64>()).cast();
+                fp.line_self = xcalloc(length, size_of::<u64>()).cast();
             }
             fp.line_index = -1;
             fp.profile_initialized = 1;
@@ -167,19 +160,16 @@ pub unsafe extern "C" fn reovim_profile_function_init(
 }
 /// # Safety
 /// Callback state borrows a valid Native function frame on the editor thread.
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_function_line_start(
     cookie: *mut c_void,
-    host: *const ProfileHost,
+    _host: *const ProfileHost,
 ) {
     unsafe {
-        let h = &*host;
         let fp = &mut *(*cookie.cast::<Call>()).function;
         // Native reads SOURCING_LNUM only after its profiling guard.
         if fp.profiling != 0 {
-            let line = (h.source_line)();
+            let line = reovim_profile_source_line();
             if line >= 1 && line <= fp.lines.len {
                 fp.line_index = line - 1;
                 while fp.line_index > 0
@@ -188,17 +178,15 @@ pub unsafe extern "C" fn reovim_profile_function_line_start(
                     fp.line_index -= 1;
                 }
                 fp.line_executed = 0;
-                fp.line_start = (h.clock)();
+                fp.line_start = os_hrtime();
                 fp.line_children = 0;
-                fp.line_wait = *h.wait;
+                fp.line_wait = reovim_profile_wait_time;
             }
         }
     }
 }
 /// # Safety
 /// Cookie points to the Native function frame whose line is executing.
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_function_line_exec(cookie: *mut c_void) {
     unsafe {
@@ -210,24 +198,21 @@ pub unsafe extern "C" fn reovim_profile_function_line_exec(cookie: *mut c_void) 
 }
 /// # Safety
 /// Profiling arrays cover the current nonnegative line index.
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_function_line_end(
     cookie: *mut c_void,
-    host: *const ProfileHost,
+    _host: *const ProfileHost,
 ) {
     unsafe {
-        let h = &*host;
         let fp = &mut *(*cookie.cast::<Call>()).function;
         if fp.profiling != 0 && fp.line_index >= 0 {
             if fp.line_executed != 0 {
                 let index = fp.line_index as usize;
                 *fp.line_count.add(index) = (*fp.line_count.add(index)).wrapping_add(1);
-                fp.line_start = (h.clock)().wrapping_sub(fp.line_start);
+                fp.line_start = os_hrtime().wrapping_sub(fp.line_start);
                 fp.line_start = fp
                     .line_start
-                    .wrapping_sub((*h.wait).wrapping_sub(fp.line_wait));
+                    .wrapping_sub(reovim_profile_wait_time.wrapping_sub(fp.line_wait));
                 *fp.line_total.add(index) = (*fp.line_total.add(index)).wrapping_add(fp.line_start);
                 *fp.line_self.add(index) =
                     reovim_profile_self(*fp.line_self.add(index), fp.line_start, fp.line_children);
@@ -318,30 +303,31 @@ struct ScriptLine {
     total: u64,
     own: u64,
 }
-unsafe fn script(host: &ProfileHost) -> *mut Script {
+unsafe fn script() -> *mut Script {
     unsafe {
-        let id = (*host.context).id;
-        if id <= 0 || id > (*host.scripts).len {
+        let id = current_sctx.id;
+        if id <= 0 || id > script_items.len {
             core::ptr::null_mut()
         } else {
-            *(*host.scripts)
-                .data
-                .cast::<*mut Script>()
-                .add(id as usize - 1)
+            *script_items.data.cast::<*mut Script>().add(id as usize - 1)
         }
     }
 }
 /// # Safety
 /// Script points to the Native scriptitem_T with a valid grow-array host.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_profile_script_init(item: *mut c_void, host: *const ProfileHost) {
+pub unsafe extern "C" fn reovim_profile_script_init(item: *mut c_void, _host: *const ProfileHost) {
     unsafe {
-        let h = &*host;
         let si = &mut *item.cast::<Script>();
         si.count = 0;
         si.total = 0;
         si.own = 0;
-        garray::reovim_ga_init(h.arrays, &mut si.lines, size_of::<ScriptLine>() as i32, 100);
+        garray::reovim_ga_init(
+            &raw const reovim_array_host,
+            &mut si.lines,
+            size_of::<ScriptLine>() as i32,
+            100,
+        );
         si.line_index = -1;
         si.profiling = true;
         si.nesting = 0;
@@ -350,27 +336,28 @@ pub unsafe extern "C" fn reovim_profile_script_init(item: *mut c_void, host: *co
 /// # Safety
 /// Current script storage and output timer are valid on the editor thread.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_profile_script_save(time: *mut u64, host: *const ProfileHost) {
+pub unsafe extern "C" fn reovim_profile_script_save(time: *mut u64, _host: *const ProfileHost) {
     unsafe {
-        let h = &*host;
-        let si = script(h);
+        let si = script();
         if !si.is_null() && (*si).profiling {
             let before = (*si).nesting;
             (*si).nesting = before.wrapping_add(1);
             if before == 0 {
-                (*si).child = (h.clock)();
+                (*si).child = os_hrtime();
             }
         }
-        *time = *h.wait;
+        *time = reovim_profile_wait_time;
     }
 }
 /// # Safety
 /// Timer corresponds to script_save; script scope may have changed as in Native.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_profile_script_restore(time: *const u64, host: *const ProfileHost) {
+pub unsafe extern "C" fn reovim_profile_script_restore(
+    time: *const u64,
+    _host: *const ProfileHost,
+) {
     unsafe {
-        let h = &*host;
-        let si = script(h);
+        let si = script();
         if si.is_null() {
             return;
         }
@@ -378,8 +365,10 @@ pub unsafe extern "C" fn reovim_profile_script_restore(time: *const u64, host: *
         if si.profiling {
             si.nesting = si.nesting.wrapping_sub(1);
             if si.nesting == 0 {
-                si.child = (h.clock)().wrapping_sub(si.child);
-                si.child = si.child.wrapping_sub((*h.wait).wrapping_sub(*time));
+                si.child = os_hrtime().wrapping_sub(si.child);
+                si.child = si
+                    .child
+                    .wrapping_sub(reovim_profile_wait_time.wrapping_sub(*time));
                 si.children = si.children.wrapping_add(si.child);
                 si.line_children = si.line_children.wrapping_add(si.child);
             }
@@ -389,18 +378,21 @@ pub unsafe extern "C" fn reovim_profile_script_restore(time: *const u64, host: *
 /// # Safety
 /// Native script arrays, source-line service and allocator follow the host layout.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_profile_script_line_start(host: *const ProfileHost) {
+pub unsafe extern "C" fn reovim_profile_script_line_start(_host: *const ProfileHost) {
     unsafe {
-        let h = &*host;
-        let item = script(h);
+        let item = script();
         if item.is_null() {
             return;
         }
         let si = &mut *item;
         if si.profiling {
-            let line = (h.source_line)();
+            let line = reovim_profile_source_line();
             if line >= 1 {
-                garray::reovim_ga_grow(h.arrays, &mut si.lines, line - si.lines.len);
+                garray::reovim_ga_grow(
+                    &raw const reovim_array_host,
+                    &mut si.lines,
+                    line - si.lines.len,
+                );
                 si.line_index = line - 1;
                 while si.lines.len <= si.line_index && si.lines.len < si.lines.maxlen {
                     let pp = &mut *si
@@ -414,9 +406,9 @@ pub unsafe extern "C" fn reovim_profile_script_line_start(host: *const ProfileHo
                     si.lines.len += 1;
                 }
                 si.line_executed = 0;
-                si.line_start = (h.clock)();
+                si.line_start = os_hrtime();
                 si.line_children = 0;
-                si.line_wait = *h.wait;
+                si.line_wait = reovim_profile_wait_time;
             }
         }
     }
@@ -424,9 +416,9 @@ pub unsafe extern "C" fn reovim_profile_script_line_start(host: *const ProfileHo
 /// # Safety
 /// Current script is borrowed from the Native script table.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_profile_script_line_exec(host: *const ProfileHost) {
+pub unsafe extern "C" fn reovim_profile_script_line_exec(_host: *const ProfileHost) {
     unsafe {
-        let item = script(&*host);
+        let item = script();
         if !item.is_null() && (*item).profiling && (*item).line_index >= 0 {
             (*item).line_executed = 1;
         }
@@ -435,10 +427,9 @@ pub unsafe extern "C" fn reovim_profile_script_line_exec(host: *const ProfileHos
 /// # Safety
 /// The current line index and ScriptLine allocation follow the Native guards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_profile_script_line_end(host: *const ProfileHost) {
+pub unsafe extern "C" fn reovim_profile_script_line_end(_host: *const ProfileHost) {
     unsafe {
-        let h = &*host;
-        let item = script(h);
+        let item = script();
         if item.is_null() {
             return;
         }
@@ -451,10 +442,10 @@ pub unsafe extern "C" fn reovim_profile_script_line_end(host: *const ProfileHost
                     .cast::<ScriptLine>()
                     .add(si.line_index as usize);
                 pp.count = pp.count.wrapping_add(1);
-                si.line_start = (h.clock)().wrapping_sub(si.line_start);
+                si.line_start = os_hrtime().wrapping_sub(si.line_start);
                 si.line_start = si
                     .line_start
-                    .wrapping_sub((*h.wait).wrapping_sub(si.line_wait));
+                    .wrapping_sub(reovim_profile_wait_time.wrapping_sub(si.line_wait));
                 pp.total = pp.total.wrapping_add(si.line_start);
                 pp.own = reovim_profile_self(pp.own, si.line_start, si.line_children);
             }
@@ -465,12 +456,11 @@ pub unsafe extern "C" fn reovim_profile_script_line_end(host: *const ProfileHost
 /// # Safety
 /// Native current script ID, if positive, indexes initialized script storage.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_profile_script_force(host: *const ProfileHost) -> bool {
+pub unsafe extern "C" fn reovim_profile_script_force(_host: *const ProfileHost) -> bool {
     unsafe {
-        let h = &*host;
-        let id = (*h.context).id;
+        let id = current_sctx.id;
         if id > 0 {
-            (**(*h.scripts).data.cast::<*mut Script>().add(id as usize - 1)).force
+            (**script_items.data.cast::<*mut Script>().add(id as usize - 1)).force
         } else {
             false
         }
@@ -481,12 +471,11 @@ pub unsafe extern "C" fn reovim_profile_script_force(host: *const ProfileHost) -
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_child_enter(time: *mut u64, host: *const ProfileHost) {
     unsafe {
-        let h = &*host;
-        let call = (h.current_call)();
+        let call = get_current_funccal();
         if !call.is_null() && (*(*call).function).profiling != 0 {
-            (*call).profile_child = (h.clock)();
+            (*call).profile_child = os_hrtime();
         }
-        reovim_profile_script_save(time, h);
+        reovim_profile_script_save(time, host);
     }
 }
 /// # Safety
@@ -494,41 +483,36 @@ pub unsafe extern "C" fn reovim_profile_child_enter(time: *mut u64, host: *const
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_profile_child_exit(time: *mut u64, host: *const ProfileHost) {
     unsafe {
-        let h = &*host;
-        let call = (h.current_call)();
+        let call = get_current_funccal();
         if !call.is_null() && (*(*call).function).profiling != 0 {
             let fc = &mut *call;
-            fc.profile_child = (h.clock)().wrapping_sub(fc.profile_child);
-            fc.profile_child = fc.profile_child.wrapping_sub((*h.wait).wrapping_sub(*time));
+            fc.profile_child = os_hrtime().wrapping_sub(fc.profile_child);
+            fc.profile_child = fc
+                .profile_child
+                .wrapping_sub(reovim_profile_wait_time.wrapping_sub(*time));
             let fp = &mut *fc.function;
             fp.time_children = fp.time_children.wrapping_add(fc.profile_child);
             fp.line_children = fp.line_children.wrapping_add(fc.profile_child);
         }
-        reovim_profile_script_restore(time, h);
+        reovim_profile_script_restore(time, host);
     }
 }
 
-mod startup;
-pub(crate) use startup::{StartupHost, reovim_startup_finish};
+pub(crate) mod startup;
 
-#[repr(C)]
-pub struct ResetHost {
-    profile: *const ProfileHost,
-    table: unsafe extern "C" fn() -> *mut crate::hashtab::HashTable,
-    removed: *const u8,
-    filename: *mut *mut u8,
-    free: unsafe extern "C" fn(*mut c_void),
+pub(crate) unsafe fn time_finish() {
+    unsafe { startup::reovim_startup_finish(crate::runtime::startup_host()) }
 }
+pub(crate) use startup::{StartupHost, reovim_startup_finish, reovim_startup_message};
+
 /// # Safety
 /// Native script/function tables and profile filename ownership match the host ABI.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_profile_reset(host: *const ResetHost) {
+pub unsafe extern "C" fn reovim_profile_reset() {
     unsafe {
-        let h = &*host;
-        let p = &*h.profile;
         let mut id = 1i32;
-        while id <= (*p.scripts).len {
-            let si = &mut **(*p.scripts).data.cast::<*mut Script>().add(id as usize - 1);
+        while id <= script_items.len {
+            let si = &mut **script_items.data.cast::<*mut Script>().add(id as usize - 1);
             if si.profiling {
                 si.profiling = false;
                 si.force = false;
@@ -539,7 +523,7 @@ pub unsafe extern "C" fn reovim_profile_reset(host: *const ResetHost) {
                 si.own = 0;
                 si.start = 0;
                 si.children = 0;
-                garray::reovim_ga_clear(p.arrays, &mut si.lines);
+                garray::reovim_ga_clear(&raw const reovim_array_host, &mut si.lines);
                 si.line_start = 0;
                 si.line_children = 0;
                 si.line_wait = 0;
@@ -548,12 +532,12 @@ pub unsafe extern "C" fn reovim_profile_reset(host: *const ResetHost) {
             }
             id += 1;
         }
-        let table = (h.table)();
+        let table = func_tbl_get();
         let mut todo = (*table).used;
         let mut item = (*table).array;
         while todo > 0 {
             let key = (*item).key;
-            if !key.is_null() && key != h.removed {
+            if !key.is_null() && key != &raw const hash_removed {
                 todo -= 1;
                 let fp = &mut *key
                     .sub(core::mem::offset_of!(Function, name))
@@ -581,8 +565,8 @@ pub unsafe extern "C" fn reovim_profile_reset(host: *const ResetHost) {
             }
             item = item.add(1);
         }
-        (h.free)((*h.filename).cast());
-        *h.filename = core::ptr::null_mut();
+        xfree(profile_fname.cast());
+        profile_fname = core::ptr::null_mut();
     }
 }
 /// # Safety
@@ -640,31 +624,6 @@ pub unsafe extern "C" fn reovim_profile_completion_context(
 mod report;
 
 crate::foundations::layout!(
-    reovim_final_layout_7,
-    ProfileHost {
-        clock,
-        wait,
-        source_line,
-        calloc,
-        scripts,
-        context,
-        arrays,
-        current_call
-    }
-);
-
-crate::foundations::layout!(
-    reovim_final_layout_8,
-    ResetHost {
-        profile,
-        table,
-        removed,
-        filename,
-        free
-    }
-);
-
-crate::foundations::layout!(
     reovim_final_layout_57,
     Script {
         variables,
@@ -689,3 +648,23 @@ crate::foundations::layout!(
 );
 
 crate::foundations::layout!(reovim_final_layout_58, ScriptLine { count, total, own });
+
+pub(crate) unsafe fn prof_child_enter(time: *mut u64) {
+    unsafe { reovim_profile_child_enter(time, crate::host_tables::profile()) }
+}
+
+pub(crate) unsafe fn prof_child_exit(time: *mut u64) {
+    unsafe { reovim_profile_child_exit(time, crate::host_tables::profile()) }
+}
+
+pub(crate) unsafe fn profile_init(item: *mut c_void) {
+    unsafe { reovim_profile_script_init(item, crate::host_tables::profile()) }
+}
+
+pub(crate) unsafe fn script_line_end() {
+    unsafe { reovim_profile_script_line_end(crate::host_tables::profile()) }
+}
+
+pub(crate) unsafe fn script_line_start() {
+    unsafe { reovim_profile_script_line_start(crate::host_tables::profile()) }
+}

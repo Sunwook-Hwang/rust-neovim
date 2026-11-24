@@ -19,6 +19,7 @@ use core::{
 pub mod abi;
 pub mod builtins;
 pub mod commands;
+pub mod retired;
 #[repr(C)]
 pub struct Definition {
     pub name: *mut u8,
@@ -214,7 +215,9 @@ unsafe fn describe_sign_text(buffer: *mut u8, text: *const u32, h: &Host) -> usi
         let mut position = 0;
         for i in 0..2 {
             let len = crate::grid::controller::abi::reovim_grid_schar_get(
-                buffer.add(position), *text.add(i), (*(*h.screen).messages).grids,
+                buffer.add(position),
+                *text.add(i),
+                (*(*h.screen).messages).grids,
             );
             if len == 0 {
                 break;
@@ -254,7 +257,13 @@ unsafe fn init_sign_text(
                 &mut code,
                 |c| !(h.first_break)(32, c),
                 |a, b, state| crate::grapheme::composes(a, b, state, r.grapheme_break, arabic),
-                |p, len| crate::grid::controller::abi::reovim_grid_schar_from_buf(p, len, (*(*h.screen).messages).grids),
+                |p, len| {
+                    crate::grid::controller::abi::reovim_grid_schar_from_buf(
+                        p,
+                        len,
+                        (*(*h.screen).messages).grids,
+                    )
+                },
             );
             let width_options = (o.unicode_width_options)();
             if !crate::unicode::reovim_isprint(code, width_options.chartab) {
@@ -1071,7 +1080,11 @@ fn message_string(text: *const u8) -> value::Value {
         kind: 2,
         lock: 0,
         data: value::Payload {
-            string: text.cast_mut(),
+            string: if text.is_null() {
+                c"[NULL]".as_ptr().cast_mut().cast()
+            } else {
+                text.cast_mut()
+            },
         },
     }
 }

@@ -100,7 +100,6 @@ unsafe fn visual(h: &ChangeHost) {
 }
 /// # Safety
 /// Buffer and saved/current options are initialized; owned saved encoding is replaced only when different.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_change_save_format(b: *mut c_void, host: *const ChangeHost) {
     unsafe {
         let h = &*host;
@@ -118,7 +117,6 @@ pub unsafe extern "C" fn reovim_change_save_format(b: *mut c_void, host: *const 
 }
 /// # Safety
 /// Never-loaded flags are checked before options; empty-buffer access may flush its cached line.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_format_differs(
     b: *mut c_void,
     ignore_empty: bool,
@@ -161,7 +159,6 @@ pub unsafe extern "C-unwind" fn reovim_change_format_differs(
 }
 /// # Safety
 /// Buffer modification/UI scheduling fields are live; header flags retain Rust swap synchronization ordering.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_internal(b: *mut c_void, host: *const ChangeHost) {
     unsafe {
         let h = &*host;
@@ -175,7 +172,6 @@ pub unsafe extern "C-unwind" fn reovim_change_internal(b: *mut c_void, host: *co
 }
 /// # Safety
 /// Buffer and format snapshots are live; changedtick callback runs after state/header/UI updates.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_unchanged(
     b: *mut c_void,
     format: bool,
@@ -204,7 +200,6 @@ pub unsafe extern "C-unwind" fn reovim_change_unchanged(
 }
 /// # Safety
 /// Current buffer and extmark notification state survive the Native change callback.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_inserted(
     line: i32,
     col: i32,
@@ -222,7 +217,6 @@ pub unsafe extern "C-unwind" fn reovim_change_inserted(
 }
 /// # Safety
 /// Buffer line ranges satisfy Native changed_lines arithmetic and ownership contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_appended(
     b: *mut c_void,
     line: i32,
@@ -236,7 +230,6 @@ pub unsafe extern "C-unwind" fn reovim_change_appended(
 }
 /// # Safety
 /// Buffer line ranges satisfy Native changed_lines arithmetic and ownership contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_deleted(
     b: *mut c_void,
     line: i32,
@@ -250,7 +243,6 @@ pub unsafe extern "C-unwind" fn reovim_change_deleted(
 }
 /// # Safety
 /// Current buffer is live through mark/extmark and line notification callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_line_marks(
     line: i32,
     count: i32,
@@ -279,7 +271,6 @@ pub unsafe extern "C-unwind" fn reovim_change_line_marks(
 }
 /// # Safety
 /// Input includes length readable bytes; insertion callbacks may throw but do not retain the stack state.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_insert_bytes(
     text: *mut u8,
     len: usize,
@@ -299,7 +290,6 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_bytes(
 }
 /// # Safety
 /// Input is a terminated string valid across the ordered character insertion callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_insert_string_bytes(
     text: *mut u8,
     host: *const ChangeHost,
@@ -310,7 +300,6 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_string_bytes(
 }
 /// # Safety
 /// Character follows Native UTF encoding rules; insertion consumes the local encoded byte array synchronously.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_insert_character(
     character: i32,
     host: *const ChangeHost,
@@ -326,7 +315,6 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_character(
 }
 /// # Safety
 /// Input span survives allocation/virtual-column expansion and the current buffer owns inserted text thereafter.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_insert_string(
     text: *mut u8,
     len: usize,
@@ -358,7 +346,6 @@ pub unsafe extern "C-unwind" fn reovim_change_insert_string(
 }
 /// # Safety
 /// Current cached line and byte count satisfy Native deletion bounds; callback reentry sees completed replacement.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
     mut count: i32,
     fix: bool,
@@ -450,7 +437,6 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
 }
 /// # Safety
 /// Current cursor points to a valid cluster or terminated end of line.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_delete_characters(
     count: i32,
     fix: i32,
@@ -472,7 +458,6 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_characters(
 }
 /// # Safety
 /// Native multibyte adjustment and current cursor state are live.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_delete_character(
     fix: bool,
     host: *const ChangeHost,
@@ -489,7 +474,6 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_character(
 }
 /// # Safety
 /// Current cursor column is valid; replacement transfers the newly allocated line to memline ownership.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_truncate(fix: i32, host: *const ChangeHost) {
     unsafe {
         let h = &*host;
@@ -511,7 +495,6 @@ pub unsafe extern "C-unwind" fn reovim_change_truncate(fix: i32, host: *const Ch
 }
 /// # Safety
 /// Undo/save and deletion callbacks retain Native buffer lifetime; cursor is corrected before marks notify Lua.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_delete_lines(
     count: i32,
     undo: bool,
@@ -545,7 +528,6 @@ pub unsafe extern "C-unwind" fn reovim_change_delete_lines(
 
 /// # Safety
 /// Insert/replace text and current window/buffer stay live; ownership transfers to memline before notifications.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
     text: *mut u8,
     char_len: usize,
@@ -636,3 +618,13 @@ pub mod notify;
 pub mod common;
 
 pub mod open;
+
+pub mod retired;
+
+pub(crate) unsafe fn appended_lines_buf(b: *mut c_void, line: i32, count: i32) {
+    unsafe { reovim_change_appended(b, line, count, crate::host_tables::storage_change()) }
+}
+
+pub(crate) unsafe fn deleted_lines_buf(b: *mut c_void, line: i32, count: i32) {
+    unsafe { reovim_change_deleted(b, line, count, crate::host_tables::storage_change()) }
+}

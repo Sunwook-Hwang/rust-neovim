@@ -1,11 +1,12 @@
 //! Fold-text evaluation boundary and filler transitions.
-use super::{Host, field};
+use super::{LIST_FOLD, field, memline_host};
 use crate::{
     decoration::{NativeVec, VirtChunk},
-    drawline::LineVars,
+    drawline::{LineVars, windows_host},
     screen::FoldInfo,
 };
 use core::{ffi::c_void, ptr};
+
 #[repr(C)]
 pub struct State {
     pub text: *mut u8,
@@ -13,12 +14,12 @@ pub struct State {
     pub owned_text: *mut u8,
     pub search: i32,
 }
+
 /// # Safety
 /// Fold scratch has 51 bytes, virtual chunks use Native ownership, and all line
 /// pointers are valid on entry. Evaluation may invalidate them; re-query after it.
-#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C-unwind" fn reovim_winline_fold(
+pub(super) unsafe fn reovim_winline_fold(
     w: *mut c_void,
     line: *mut LineVars,
     draw_folded: bool,
@@ -31,12 +32,9 @@ pub unsafe extern "C-unwind" fn reovim_winline_fold(
     eol_pending: bool,
     eol: u32,
     out: *mut State,
-    host: *const Host,
 ) {
     unsafe {
-        let h = &*host;
-        let l = &*h.lines;
-        let windows = &*l.windows;
+        let windows = &*windows_host();
         if draw_folded
             && has_foldtext
             && (*line).extra_count == 0
@@ -44,11 +42,16 @@ pub unsafe extern "C-unwind" fn reovim_winline_fold(
         {
             let offset = (*out).position.offset_from((*out).text) as i32;
             ptr::write_bytes(scratch, b' ', 51);
-            (*line).extra_pointer = (h.fold_text)(
+            (*line).extra_pointer = crate::fold::retired::entry_get_foldtext(
                 w,
                 (*line).line,
                 (*line).line + info.lines - 1,
-                info,
+                crate::fold::FoldInfo {
+                    line: info.line,
+                    level: info.level,
+                    low_level: info.low_level,
+                    lines: info.lines,
+                },
                 scratch,
                 virtual_text,
             );
@@ -64,7 +67,7 @@ pub unsafe extern "C-unwind" fn reovim_winline_fold(
             *(*line).extra_pointer.add((*line).extra_count as usize) = 0;
             let buffer = *field::<*mut c_void>(w, windows.win_buffer);
             (*out).text =
-                crate::storage::memline::reovim_ml_get_buf(buffer, (*line).line, h.memline);
+                crate::storage::memline::reovim_ml_get_buf(buffer, (*line).line, memline_host());
             (*out).position = (*out).text.offset(offset as isize);
         }
         if draw_folded
@@ -74,7 +77,7 @@ pub unsafe extern "C-unwind" fn reovim_winline_fold(
                 || (*(*out).position == 0
                     && (*field::<i32>(w, windows.win_list) == 0 || !eol_pending || eol == 0)))
         {
-            (*line).extra_cell = *field::<u32>(w, h.list_fold);
+            (*line).extra_cell = *field::<u32>(w, LIST_FOLD);
             (*line).final_cell = 0;
             (*line).extra_count = width - (*line).column;
             (*out).search = 0;

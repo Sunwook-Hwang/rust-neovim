@@ -222,7 +222,7 @@ unsafe fn handle(kind: i32, value: i32, buffer: *mut Buffer, h: &Host) {
     }
 }
 #[inline]
-unsafe fn container_header(out: *mut *mut u8, len: u32, map: bool) {
+pub(crate) unsafe fn container_header(out: *mut *mut u8, len: u32, map: bool) {
     unsafe {
         if len < 16 {
             byte(out, (if map { 0x80 } else { 0x90 }) | len as u8);
@@ -710,7 +710,10 @@ unsafe fn flush(buffer: *mut Buffer, h: &Host) {
 // buffers keep their refill ordering and are never resized by this helper.
 pub(crate) unsafe fn reserve_owned_raw(buffer: *mut Buffer, length: usize) -> bool {
     unsafe {
-        if !ptr::fn_addr_eq((*buffer).flush, flush_native as unsafe extern "C" fn(*mut Buffer)) {
+        if !ptr::fn_addr_eq(
+            (*buffer).flush,
+            flush_native as unsafe extern "C" fn(*mut Buffer),
+        ) {
             return false;
         }
         let len = (*buffer).cursor.offset_from((*buffer).start) as usize;
@@ -719,7 +722,8 @@ pub(crate) unsafe fn reserve_owned_raw(buffer: *mut Buffer, length: usize) -> bo
         while capacity < required {
             capacity *= 2;
         }
-        let start = reovim_xrealloc((*buffer).start.cast(), capacity, native_host().allocation).cast::<u8>();
+        let start = reovim_xrealloc((*buffer).start.cast(), capacity, native_host().allocation)
+            .cast::<u8>();
         (*buffer).start = start;
         (*buffer).cursor = start.add(len);
         (*buffer).end = start.add(capacity);

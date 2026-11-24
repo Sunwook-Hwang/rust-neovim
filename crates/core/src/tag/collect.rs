@@ -1,36 +1,76 @@
 //! Packed tag records and file scanning share the same Rust state owner.
 use super::{
     Pointers,
-    files::FileHost,
-    matching::MatchHost,
     stream::{MatchArgs, SearchInfo, State},
 };
 use core::{ffi::c_void, mem, ptr};
-#[repr(C)]
-pub struct CollectHost {
-    pub matching: *const MatchHost,
-    pub files: *const FileHost,
-    pub mode: *const i32,
-    pub show_full: *const i32,
-    pub interrupted: *const bool,
-    pub verbose: *const i64,
-    pub flags: [i32; 3],
-    pub slash: unsafe extern "C" fn(*mut u8),
-    pub line_break: unsafe extern "C" fn(),
-    pub fast_break: unsafe extern "C" fn(),
-    pub check_keys: unsafe extern "C" fn(i32, bool),
-    pub completion_interrupted: unsafe extern "C" fn() -> bool,
-    pub format_error: unsafe extern "C" fn(i32, *mut u8),
-    pub position_error: unsafe extern "C" fn(i64),
-    pub open: unsafe extern "C" fn(*const u8, *const u8) -> *mut c_void,
-    pub close: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub searching: unsafe extern "C" fn(*mut u8),
-}
 unsafe extern "C" {
     fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
+    fn fclose(stream: *mut c_void) -> i32;
+}
+unsafe fn format_error(m: *const crate::message::Host, kind: i32, filename: *mut u8) {
+    unsafe {
+        if crate::message::reovim_emsg_not_now(m) != 0 {
+            return;
+        }
+        let raw = if kind == 0 {
+            c"E431: Format error in tags file \"%s\"".as_ptr().cast()
+        } else {
+            c"E432: Tags file not sorted: %s".as_ptr().cast()
+        };
+        let fmt = ((*(*m).prompt_input).translate)(raw);
+        let arg = if filename.is_null() {
+            c"[NULL]".as_ptr().cast()
+        } else {
+            filename.cast_const()
+        };
+        snprintf((*m).error_buffer, (*m).io_capacity, fmt, arg);
+        crate::message::reovim_semsg(m);
+    }
+}
+unsafe fn position_error(m: *const crate::message::Host, offset: i64) {
+    unsafe {
+        if crate::message::reovim_emsg_not_now(m) != 0 {
+            return;
+        }
+        #[cfg(all(unix, target_pointer_width = "64", not(target_os = "macos")))]
+        {
+            let fmt = ((*(*m).prompt_input).translate)(c"Before byte %ld".as_ptr().cast());
+            snprintf(
+                (*m).error_buffer,
+                (*m).io_capacity,
+                fmt,
+                offset as core::ffi::c_long,
+            );
+        }
+        #[cfg(not(all(unix, target_pointer_width = "64", not(target_os = "macos"))))]
+        {
+            let fmt = ((*(*m).prompt_input).translate)(c"Before byte %lld".as_ptr().cast());
+            snprintf(
+                (*m).error_buffer,
+                (*m).io_capacity,
+                fmt,
+                offset as core::ffi::c_longlong,
+            );
+        }
+        crate::message::reovim_semsg(m);
+    }
+}
+unsafe fn searching(m: *const crate::message::Host, filename: *mut u8) {
+    unsafe {
+        crate::message::reovim_verbose_enter(m);
+        let fmt = ((*(*m).prompt_input).translate)(c"Searching tags file %s".as_ptr().cast());
+        let arg = if filename.is_null() {
+            c"[NULL]".as_ptr().cast()
+        } else {
+            filename.cast_const()
+        };
+        snprintf((*m).io_buffer, (*m).io_capacity, fmt, arg);
+        crate::message::reovim_smsg(0, m);
+        crate::message::reovim_verbose_leave(m);
+    }
 }
 unsafe fn add(
-    h: &CollectHost,
     s: *mut State,
     t: *mut Pointers,
     a: *mut MatchArgs,
@@ -39,16 +79,14 @@ unsafe fn add(
     frame: *mut c_void,
 ) {
     unsafe {
-        let mh = &*h.matching;
-        let stream = &*mh.stream;
-        let r = &*(*stream.tag).regex;
+        let r = &super::retired::reovim_regex_host;
+        let hash_host = &raw const super::retired::reovim_hash_host;
         let current = super::files::reovim_tag_current_file(
             (*t).filename,
             (*t).filename_end,
             (*s).filename,
             buffer_file,
             frame,
-            h.files,
         ) != 0;
         let static_tag = super::static_tag(t);
         let mut bucket = if static_tag {
@@ -110,35 +148,27 @@ unsafe fn add(
                 record = (r.alloc)(len + 2).cast();
                 ptr::copy_nonoverlapping((*t).name, record, len);
                 *record.add(len) = 0;
-                if *h.mode & h.flags[0] != 0 {
-                    (*s).search_pattern = *h.show_full != 0;
+                if super::retired::State & 16 != 0 {
+                    (*s).search_pattern = super::retired::p_sft != 0;
                 }
             }
         } else {
             let prefix = crate::text::length((*s).filename);
-            let len = prefix + crate::text::length((*s).line) + 3;
+            let line_len = crate::text::length((*s).line);
+            let len = prefix + line_len + 3;
             record = (r.alloc)(len + 2).cast::<u8>();
             *record = (bucket + 1) as u8;
             ptr::copy_nonoverlapping((*s).filename, record.add(1), prefix + 1);
-            if (*h.files).path_flags & 2 != 0 {
-                (h.slash)(record.add(1));
+            if crate::paths::native_paths().backslash_filenames() {
+                super::files::adjust_slashes(record.add(1));
             }
             *record.add(prefix + 1) = 2;
             let line = (*s).line;
-            ptr::copy_nonoverlapping(line, record.add(prefix + 2), crate::text::length(line) + 1);
+            ptr::copy_nonoverlapping(line, record.add(prefix + 2), line_len + 1);
         }
         if !record.is_null() {
-            let mut end = record;
-            let mut value = *end as usize;
-            if value != 0 {
-                end = end.add(1);
-                while *end != 0 {
-                    value = value.wrapping_mul(101).wrapping_add(*end as usize);
-                    end = end.add(1);
-                }
-            }
-            *hash = value;
-            let key_len = end.offset_from(record) as usize;
+            let key_len = crate::text::length(record);
+            *hash = crate::reovim_hash_hash_len(record, key_len);
             let table = ptr::addr_of_mut!((*s).tables[bucket]);
             let item = crate::hashtab::reovim_hash_lookup_host(
                 (*table).array,
@@ -146,10 +176,10 @@ unsafe fn add(
                 record,
                 key_len,
                 *hash,
-                mh.hash,
+                hash_host,
             );
-            if (*item).key.is_null() || (*item).key == (*mh.hash).removed {
-                crate::hashtab::reovim_hash_add_item_full(table, item, record, *hash, mh.hash);
+            if (*item).key.is_null() || (*item).key == (*hash_host).removed {
+                crate::hashtab::reovim_hash_add_item_full(table, item, record, *hash, hash_host);
                 let array = ptr::addr_of_mut!((*s).arrays[bucket]);
                 crate::garray::reovim_ga_grow((*r.values).array, array, 1);
                 *(*array).data.cast::<*mut u8>().add((*array).len as usize) = record;
@@ -161,39 +191,35 @@ unsafe fn add(
         }
     }
 }
-unsafe fn all(
-    h: &CollectHost,
-    s: *mut State,
-    a: *mut MatchArgs,
-    buffer_file: *mut u8,
-    frame: *mut c_void,
-) {
+unsafe fn all(s: *mut State, a: *mut MatchArgs, buffer_file: *mut u8, frame: *mut c_void) {
     unsafe {
-        let mh = &*h.matching;
-        let stream = &*mh.stream;
-        let r = &*(*stream.tag).regex;
+        let r = &super::retired::reovim_regex_host;
+        let message = &raw const super::retired::reovim_message_core_host;
+        let completion = &raw const super::retired::reovim_complete_host;
         let mut tag = mem::MaybeUninit::<Pointers>::uninit();
         let mut info: SearchInfo = mem::zeroed();
         let mut hash = 0;
         loop {
             if (*s).state == 2 || (*s).state == 3 {
-                (h.line_break)();
+                crate::input::os::reovim_line_breakcheck((*(*message).prompt_input).os);
             } else {
-                (h.fast_break)();
+                crate::input::os::reovim_fast_breakcheck((*(*message).prompt_input).os);
             }
-            if (*s).flags & h.flags[1] != 0 {
-                (h.check_keys)(30, false);
+            if (*s).flags & 64 != 0 {
+                crate::input::complete::reovim_ins_compl_check_keys(30, false, completion);
             }
-            if ptr::read_volatile(h.interrupted) || (h.completion_interrupted)() {
+            if ptr::read_volatile(&raw const super::retired::got_int)
+                || crate::input::complete::tail::reovim_ins_compl_interrupted(completion)
+            {
                 (*s).stop = true;
                 break;
             }
-            if (*s).minimum == h.flags[2] && (*s).count >= h.flags[2] {
+            if (*s).minimum == 300 && (*s).count >= 300 {
                 (*s).stop = true;
                 break;
             }
             if !(*s).search_pattern {
-                let status = super::stream::reovim_tag_next_line(s, &mut info, mh.stream);
+                let status = super::stream::reovim_tag_next_line(s, &mut info);
                 if status == 3 {
                     continue;
                 }
@@ -202,14 +228,13 @@ unsafe fn all(
                 }
             }
             if (*s).conversion.kind != 0 {
-                super::stream::reovim_tag_convert_line(s, mh.stream);
+                super::stream::reovim_tag_convert_line(s);
             }
             if (*s).state == 0
                 && !super::stream::reovim_tag_stream_start(
                     s,
                     ptr::addr_of_mut!((*a).sorted_case),
                     &mut info,
-                    mh.stream,
                 )
             {
                 continue;
@@ -219,18 +244,14 @@ unsafe fn all(
                 (r.free)((*s).line.cast());
                 (*s).line = (r.alloc)((*s).line_size as usize).cast();
                 if (*s).state == 4 || (*s).state == 1 {
-                    *stream.ignored = (stream.seek)((*s).file, info.current, 0);
+                    super::retired::vim_ignored =
+                        super::stream::seek_file((*s).file, info.current, 0);
                 }
                 info.current = 0;
                 continue;
             }
-            let result = super::matching::reovim_tag_parse_candidate(
-                s,
-                tag.as_mut_ptr(),
-                a,
-                &mut info,
-                h.matching,
-            );
+            let result =
+                super::matching::reovim_tag_parse_candidate(s, tag.as_mut_ptr(), a, &mut info);
             if result == 4 {
                 continue;
             }
@@ -238,64 +259,65 @@ unsafe fn all(
                 break;
             }
             if result == 2 {
-                (h.format_error)(0, (*s).filename);
-                let offset = (stream.tell)((*s).file);
-                (h.position_error)(offset);
+                format_error(message, 0, (*s).filename);
+                let offset = super::stream::tell_file((*s).file);
+                position_error(message, offset);
                 (*s).stop = true;
                 return;
             }
-            if super::matching::reovim_tag_match_candidate(s, tag.as_mut_ptr(), a, h.matching) {
-                add(h, s, tag.as_mut_ptr(), a, buffer_file, &mut hash, frame);
+            if super::matching::reovim_tag_match_candidate(s, tag.as_mut_ptr(), a) {
+                add(s, tag.as_mut_ptr(), a, buffer_file, &mut hash, frame);
             }
         }
     }
 }
-unsafe fn file(
-    h: &CollectHost,
+pub(crate) unsafe fn reovim_tag_in_file(
     s: *mut State,
     flags: i32,
     buffer_file: *mut u8,
     frame: *mut c_void,
 ) {
     unsafe {
-        let mh = &*h.matching;
-        let stream = &*mh.stream;
+        let message = &raw const super::retired::reovim_message_core_host;
         let mut args = mem::MaybeUninit::<MatchArgs>::uninit();
         (*s).conversion.kind = 0;
         (*s).sorted = 0;
         (*s).file = ptr::null_mut();
-        super::stream::reovim_tag_matchargs(args.as_mut_ptr(), (*s).flags, mh.stream);
-        if *(*(*h.files).buffer)
+        super::stream::reovim_tag_matchargs(args.as_mut_ptr(), (*s).flags);
+        if *super::retired::curbuf
             .cast::<u8>()
-            .add((*h.files).buffer_help)
+            .add(super::files::BUFFER_HELP)
             .cast::<bool>()
-            && !super::stream::reovim_tag_help_init(s, mh.stream)
+            && !super::stream::reovim_tag_help_init(s)
         {
             return;
         }
-        (*s).file = (h.open)((*s).filename, c"r".as_ptr().cast());
+        (*s).file = crate::filesystem::reovim_os_fopen((*s).filename, c"r".as_ptr().cast());
         if (*s).file.is_null() {
             return;
         }
-        if *h.verbose >= 5 {
-            (h.searching)((*s).filename);
+        if super::retired::p_verbose >= 5 {
+            searching(message, (*s).filename);
         }
         (*s).opened = true;
         (*s).state = 0;
-        all(h, s, args.as_mut_ptr(), buffer_file, frame);
+        all(s, args.as_mut_ptr(), buffer_file, frame);
         if !(*s).file.is_null() {
-            (h.close)((*s).file);
+            fclose((*s).file);
             (*s).file = ptr::null_mut();
         }
         if (*s).conversion.kind != 0 {
-            (stream.setup)(
-                ptr::addr_of_mut!((*s).conversion),
+            crate::value::mbyte::reovim_convert_setup_ext(
+                ptr::addr_of_mut!((*s).conversion).cast(),
                 ptr::null_mut(),
+                true,
                 ptr::null_mut(),
+                true,
+                &raw const super::retired::reovim_mbyte_host,
             );
         }
         if (*args.as_ptr()).sort_error {
-            (h.format_error)(1, (*s).filename);
+            format_error(message, 1, (*s).filename);
         }
         if (*s).count >= (*s).minimum {
             (*s).stop = true;
@@ -303,33 +325,3 @@ unsafe fn file(
         let _ = flags;
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-/// # Safety
-/// Native search state, owned records,FILE and expansion frame retain their original callback lifetimes.
-#[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const CollectHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
-};}
-export!(reovim_tag_add_match,add,(state:*mut State,tag:*mut Pointers,arguments:*mut MatchArgs,buffer_file:*mut u8,hash:*mut usize,frame:*mut c_void)->());
-export!(reovim_tag_collect_file,all,(state:*mut State,arguments:*mut MatchArgs,buffer_file:*mut u8,frame:*mut c_void)->());
-export!(reovim_tag_in_file,file,(state:*mut State,flags:i32,buffer_file:*mut u8,frame:*mut c_void)->());
-crate::foundations::layout!(
-    reovim_tag_collect_layout,
-    CollectHost {
-        matching,
-        files,
-        mode,
-        show_full,
-        interrupted,
-        verbose,
-        flags,
-        slash,
-        line_break,
-        fast_break,
-        check_keys,
-        completion_interrupted,
-        format_error,
-        position_error,
-        open,
-        close,
-        searching
-    }
-);

@@ -1,17 +1,8 @@
 //! Menu completion preserves the two independent Native iteration cursors.
-use super::ownership::{Menu, StringHost, reovim_menu_name_skip};
+use super::ownership::{Menu, reovim_menu_name_skip};
+use super::retired;
 use crate::allocation::reovim_xmemdupz;
 use core::ptr;
-#[repr(C)]
-pub struct CompletionHost {
-    pub strings: *const StringHost,
-    pub root: *mut *mut Menu,
-    pub menu: *mut *mut Menu,
-    pub modes: *mut i32,
-    pub emenu: *mut i32,
-    pub names_context: i32,
-    pub menus_context: i32,
-}
 #[repr(C)]
 pub struct CompletionCursor {
     pub menu: *mut Menu,
@@ -23,17 +14,14 @@ fn white(byte: u8) -> bool {
 }
 /// # Safety
 /// Arguments, context/pattern fields and completion state follow Native contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_set_context_in_menu_cmd(
+pub(crate) unsafe fn reovim_set_context_in_menu_cmd(
     context: *mut i32,
     pattern: *mut *mut u8,
     command: *const u8,
     mut argument: *mut u8,
     force: bool,
-    host: *const CompletionHost,
 ) -> *mut u8 {
     unsafe {
-        let h = &*host;
         *context = -2;
         let mut p = argument;
         while *p != 0 && ((*p).is_ascii_digit() || *p == b'.') {
@@ -66,19 +54,19 @@ pub unsafe extern "C-unwind" fn reovim_set_context_in_menu_cmd(
             p = p.add(1);
         }
         let names = !((*command == b't' && *command.add(1) == b'e') || *command == b'p');
-        *h.emenu = i32::from(*command == b'e');
+        retired::expand_emenu = i32::from(*command == b'e');
         if names && white(*p) {
             return ptr::null_mut();
         }
         if *p == 0 {
             let mut unmenu = false;
-            *h.modes =
+            retired::expand_modes =
                 super::reovim_get_menu_cmd_modes(command, force, ptr::null_mut(), &mut unmenu);
             if !unmenu {
-                *h.modes = 127;
+                retired::expand_modes = 127;
             }
-            let mut menu = *h.root;
-            let allocation = (*h.strings).allocation;
+            let mut menu = retired::root_menu;
+            let allocation = &raw const retired::reovim_allocation_host;
             let path = if after_dot != argument {
                 reovim_xmemdupz(
                     argument.cast(),
@@ -91,7 +79,7 @@ pub unsafe extern "C-unwind" fn reovim_set_context_in_menu_cmd(
             };
             let mut name = path;
             while !name.is_null() && *name != 0 {
-                p = reovim_menu_name_skip(name, h.strings);
+                p = reovim_menu_name_skip(name);
                 while !menu.is_null() {
                     if super::reovim_menu_name_equal(
                         name,
@@ -100,7 +88,8 @@ pub unsafe extern "C-unwind" fn reovim_set_context_in_menu_cmd(
                         (*menu).english,
                         (*menu).english_displayed,
                     ) {
-                        if (*p != 0 && (*menu).children.is_null()) || (*menu).modes & *h.modes == 0
+                        if (*p != 0 && (*menu).children.is_null())
+                            || (*menu).modes & retired::expand_modes == 0
                         {
                             ((*allocation).free)(path.cast());
                             return ptr::null_mut();
@@ -118,12 +107,12 @@ pub unsafe extern "C-unwind" fn reovim_set_context_in_menu_cmd(
             }
             ((*allocation).free)(path.cast());
             *context = if names {
-                h.names_context
+                retired::EXPAND_MENUNAMES
             } else {
-                h.menus_context
+                retired::EXPAND_MENUS
             };
             *pattern = after_dot;
-            *h.menu = menu;
+            retired::expand_menu = menu;
         } else {
             *context = 0;
         }
@@ -134,17 +123,14 @@ pub unsafe extern "C-unwind" fn reovim_set_context_in_menu_cmd(
 /// Cursor is the corresponding independent Native static; returned pointers are
 /// borrowed. The extra byte holds the terminator after a truncated name and
 /// its magic separator; the original 256-byte copy limit remains unchanged.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_get_menu_completion(
+pub(crate) unsafe fn reovim_get_menu_completion(
     index: i32,
     names_only: bool,
     cursor: *mut CompletionCursor,
-    host: *const CompletionHost,
 ) -> *mut u8 {
     unsafe {
-        let h = &*host;
         if index == 0 {
-            (*cursor).menu = *h.menu;
+            (*cursor).menu = retired::expand_menu;
             (*cursor).advance = false;
         }
         let mut menu = (*cursor).menu;
@@ -156,7 +142,7 @@ pub unsafe extern "C" fn reovim_get_menu_completion(
                     || (*menu).children.is_null()
             } else {
                 super::reovim_menu_is_hidden(displayed)
-                    || (*h.emenu != 0 && super::reovim_menu_is_separator(displayed))
+                    || (retired::expand_emenu != 0 && super::reovim_menu_is_separator(displayed))
                     || *displayed.add(crate::options::bytes(displayed).len() - 1) == b'.'
             };
             if !skip {
@@ -169,7 +155,7 @@ pub unsafe extern "C" fn reovim_get_menu_completion(
             return ptr::null_mut();
         }
         let mut text = c"".as_ptr().cast_mut().cast::<u8>();
-        if (*menu).modes & *h.modes != 0 {
+        if (*menu).modes & retired::expand_modes != 0 {
             text = if (*cursor).advance {
                 (*menu).english_displayed
             } else {
@@ -180,7 +166,11 @@ pub unsafe extern "C" fn reovim_get_menu_completion(
             };
             if !names_only && !(*menu).children.is_null() {
                 let buffer = ptr::addr_of_mut!((*cursor).buffer).cast::<u8>();
-                let end = crate::text::reovim_text_strlcpy(buffer, text, 256).min(255);
+                unsafe extern "C" {
+                    fn strnlen(text: *const core::ffi::c_char, max: usize) -> usize;
+                }
+                let end = strnlen(text.cast(), 255);
+                ptr::copy_nonoverlapping(text, buffer, end);
                 *buffer.add(end) = 1;
                 *buffer.add(end + 1) = 0;
                 text = buffer;
@@ -193,23 +183,3 @@ pub unsafe extern "C" fn reovim_get_menu_completion(
         text
     }
 }
-crate::foundations::layout!(
-    reovim_menu_completion_host_layout,
-    CompletionHost {
-        strings,
-        root,
-        menu,
-        modes,
-        emenu,
-        names_context,
-        menus_context
-    }
-);
-crate::foundations::layout!(
-    reovim_menu_completion_cursor_layout,
-    CompletionCursor {
-        menu,
-        advance,
-        buffer
-    }
-);

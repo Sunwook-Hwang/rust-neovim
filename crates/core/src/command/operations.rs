@@ -3,7 +3,10 @@ use super::{
     arguments::{reovim_cmd_find_nextcmd, reovim_cmd_get_flags},
     ranges::{Exarg, RangeHost, lines},
 };
-use crate::value::{expression::text::reovim_getdigits_int, mbyte::Position};
+use crate::{
+    message::{FormatArg, emsg, semsg_fmt, smsg_bytes},
+    value::{expression::text::reovim_getdigits_int, mbyte::Position},
+};
 use core::{ffi::c_void, ptr};
 #[repr(C)]
 pub struct Operator {
@@ -44,7 +47,6 @@ pub struct OperationHost {
     pub yank: unsafe extern "C-unwind" fn(*mut Operator, bool) -> bool,
     pub shift: unsafe extern "C-unwind" fn(*mut Operator, bool, i32),
     pub print: unsafe extern "C-unwind" fn(i32, bool, bool, bool),
-    pub column: unsafe extern "C" fn(*mut c_void),
     pub put: unsafe extern "C-unwind" fn(i32, *mut c_void, i32, i32, i32),
     pub join: unsafe extern "C-unwind" fn(usize, bool, bool, bool, bool) -> i32,
     pub beep: unsafe extern "C" fn(),
@@ -71,8 +73,69 @@ pub struct OperationHost {
     pub write: unsafe extern "C-unwind" fn(*const u8, bool, *mut c_void, *mut u8),
     pub read_undo: unsafe extern "C-unwind" fn(*mut u8, *const u8, *const u8),
     pub lua: unsafe extern "C-unwind" fn(*mut Exarg),
-    pub equal: unsafe extern "C-unwind" fn(i64),
-    pub error: unsafe extern "C-unwind" fn(i32, *const u8),
+}
+unsafe fn operation_error(kind: i32, arg: *const u8) {
+    unsafe {
+        match kind {
+            0 => {
+                emsg(c"E749: Empty buffer".as_ptr().cast());
+            }
+            1 => {
+                emsg(c"E16: Invalid range".as_ptr().cast());
+            }
+            2 => {
+                emsg(c"E471: Argument required".as_ptr().cast());
+            }
+            3 => {
+                semsg_fmt(
+                    c"E488: Trailing characters: %s".as_ptr().cast(),
+                    &[FormatArg::Str(arg)],
+                );
+            }
+            4 => {
+                semsg_fmt(
+                    c"E475: Invalid argument: %s".as_ptr().cast(),
+                    &[FormatArg::Str(arg)],
+                );
+            }
+            5 => {
+                emsg(
+                    c"E191: Argument must be a letter or forward/backward quote"
+                        .as_ptr()
+                        .cast(),
+                );
+            }
+            6 => {
+                emsg(
+                    c"E5767: Cannot use :undo! to redo or move to a different undo branch"
+                        .as_ptr()
+                        .cast(),
+                );
+            }
+            _ => {
+                emsg(arg);
+            }
+        }
+    }
+}
+fn format_i64(mut value: i64, buf: &mut [u8; 24]) -> &[u8] {
+    let neg = value < 0;
+    let mut mag = value.unsigned_abs();
+    let mut pos = buf.len();
+    loop {
+        pos -= 1;
+        buf[pos] = b'0' + (mag % 10) as u8;
+        mag /= 10;
+        if mag == 0 {
+            break;
+        }
+    }
+    if neg {
+        pos -= 1;
+        buf[pos] = b'-';
+    }
+    let _ = &mut value;
+    &buf[pos..]
 }
 unsafe fn state<T: Copy>(p: *mut c_void, i: usize, h: &OperationHost) -> T {
     unsafe { *p.cast::<u8>().add(*h.offsets.add(i)).cast::<T>() }
@@ -93,7 +156,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_equal(e: *mut Exarg, host: *const Oper
             (h.lua)(e);
         } else {
             (*e).nextcmd = reovim_cmd_find_nextcmd((*e).arg);
-            (h.equal)(i64::from((*e).line2));
+            let mut buf = [0u8; 24];
+            smsg_bytes(0, format_i64(i64::from((*e).line2), &mut buf));
         }
     }
 }
@@ -163,7 +227,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_print(e: *mut Exarg, host: *const Oper
     unsafe {
         let h = &*host;
         if state::<i32>(*(*h.range).buffer, 2, h) & id(h, 17) != 0 {
-            (h.error)(0, ptr::null());
+            operation_error(0, ptr::null());
         } else {
             let mut line = (*e).line1;
             while line <= (*e).line2 && !*h.interrupted {
@@ -190,7 +254,7 @@ unsafe fn put(e: *mut Exarg, h: &OperationHost, indent: bool) {
             (*e).forceit = 1;
         }
         (*cursor(h)).line = (*e).line2;
-        (h.column)(*(*h.range).window);
+        (*crate::host_tables::window()).check_cursor_col(*(*h.range).window);
         (h.put)(
             (*e).regname,
             ptr::null_mut(),
@@ -263,14 +327,14 @@ pub unsafe extern "C-unwind" fn reovim_ex_copymove(e: *mut Exarg, host: *const O
         );
         if (*e).arg.is_null() {
             if !error.is_null() {
-                (h.error)(7, error);
+                operation_error(7, error);
             }
             (*e).nextcmd = ptr::null_mut();
             return;
         }
         reovim_cmd_get_flags(e.cast(), (*(*h.range).lookup).arguments);
         if n == i32::MAX || n < 0 || n > lines(&*h.range) {
-            (h.error)(1, ptr::null());
+            operation_error(1, ptr::null());
             return;
         }
         if (*e).cmdidx == id(h, 6) {
@@ -330,18 +394,18 @@ pub unsafe extern "C-unwind" fn reovim_ex_mark(e: *mut Exarg, host: *const Opera
     unsafe {
         let h = &*host;
         if *(*e).arg == 0 {
-            (h.error)(2, ptr::null());
+            operation_error(2, ptr::null());
             return;
         }
         if *(*e).arg.add(1) != 0 {
-            (h.error)(3, (*e).arg);
+            operation_error(3, (*e).arg);
             return;
         }
         let saved = *cursor(h);
         (*cursor(h)).line = (*e).line2;
         (h.begin)(id(h, 10));
         if (h.set_mark)(i32::from(*(*e).arg as i8)) == 0 {
-            (h.error)(5, ptr::null());
+            operation_error(5, ptr::null());
         }
         *cursor(h) = saved;
     }
@@ -364,7 +428,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_undo(e: *mut Exarg, host: *const Opera
         if (*e).forceit != 0 {
             let buf = *(*h.range).buffer;
             if step >= state::<i32>(buf, 3, h) {
-                (h.error)(6, ptr::null());
+                operation_error(6, ptr::null());
                 return;
             }
             let current = state::<*mut c_void>(buf, 4, h);
@@ -379,7 +443,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_undo(e: *mut Exarg, host: *const Opera
                 count += 1;
             }
             if step != 0 && (p.is_null() || state::<i32>(p, 7, h) < step) {
-                (h.error)(6, ptr::null());
+                operation_error(6, ptr::null());
                 return;
             }
             (h.forget)(count, true);
@@ -427,7 +491,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_later(e: *mut Exarg, host: *const Oper
             }
         }
         if *p != 0 {
-            (h.error)(4, (*e).arg);
+            operation_error(4, (*e).arg);
         } else {
             (h.time)(
                 if (*e).cmdidx == id(h, 8) {
@@ -513,7 +577,6 @@ crate::foundations::layout!(
         yank,
         shift,
         print,
-        column,
         put,
         join,
         beep,
@@ -530,8 +593,6 @@ crate::foundations::layout!(
         hash,
         write,
         read_undo,
-        lua,
-        equal,
-        error
+        lua
     }
 );

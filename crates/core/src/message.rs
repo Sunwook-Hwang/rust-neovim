@@ -1,4 +1,5 @@
 //! Message history and scrollback borrow Native state and allocator ownership.
+mod retired;
 use crate::{allocation::AllocationHost, decoration::ApiString};
 use core::{ffi::c_void, ptr};
 #[repr(C)]
@@ -39,6 +40,7 @@ pub struct SourceFrame {
     pub kind: i32,
     pub info: *mut c_void,
 }
+use retired::reovim_message_core_host;
 unsafe extern "C" {
     fn snprintf(output: *mut u8, capacity: usize, format: *const u8, ...) -> i32;
 }
@@ -117,7 +119,7 @@ pub struct Host {
     pub free_array: unsafe extern "C" fn(crate::decoration::ApiArray),
     pub scrolled: *mut i32,
     pub command_height: *const i64,
-    pub scrolled_ignore: *const bool,
+    pub scrolled_ignore: *mut bool,
     pub wait_return: *mut bool,
     pub did_any: *mut bool,
     pub embedded: *const bool,
@@ -2722,7 +2724,11 @@ unsafe fn wait_return(redraw: i32, h: &Host) {
                 }
             } else {
                 code = 13;
-                crate::command::lifecycle::reovim_cmd_sleep(i64::from(*h.message_wait), true, h.sleep_host);
+                crate::command::lifecycle::reovim_cmd_sleep(
+                    i64::from(*h.message_wait),
+                    true,
+                    h.sleep_host,
+                );
             }
         }
         *h.redirect_off = false;
@@ -4325,5 +4331,384 @@ pub(crate) unsafe fn schedule_text(text: *const u8, multiple: bool, h: &Host) {
 
 impl Host {
     #[inline]
-    pub(crate) unsafe fn mouse_position(&self) { unsafe { let _=crate::cursor::mouse::jump::reovim_jump_to_mouse(8,core::ptr::null_mut(),0,self.jump_owner); } }
+    pub(crate) unsafe fn mouse_position(&self) {
+        unsafe {
+            let _ = crate::cursor::mouse::jump::reovim_jump_to_mouse(
+                8,
+                core::ptr::null_mut(),
+                0,
+                self.jump_owner,
+            );
+        }
+    }
+}
+
+/// Copies literal message bytes into `dst` as a NUL-terminated string,
+/// truncating to `dst.len() - 1` without interpreting any `%` format specifiers.
+pub(crate) fn copy_fixed_message(dst: &mut [u8], text: &[u8]) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let len = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+    let copied = len.min(dst.len() - 1);
+    dst[..copied].copy_from_slice(&text[..copied]);
+    dst[copied] = 0;
+    copied
+}
+
+pub(crate) enum FormatArg {
+    Str(*const u8),
+    Signed(i64),
+    Unsigned(u64),
+    Float(f64),
+}
+
+unsafe fn format_values(
+    dst: *mut u8,
+    capacity: usize,
+    format: *const u8,
+    args: &[FormatArg],
+    h: &Host,
+) -> i32 {
+    debug_assert!(args.len() < 8);
+    let mut values = [crate::value::Value {
+        kind: 0,
+        lock: 0,
+        data: crate::value::Payload { number: 0 },
+    }; 8];
+    for (slot, arg) in values.iter_mut().zip(args) {
+        *slot = match *arg {
+            FormatArg::Str(text) => crate::value::Value {
+                kind: 2,
+                lock: 0,
+                data: crate::value::Payload {
+                    string: if text.is_null() {
+                        c"[NULL]".as_ptr().cast_mut().cast()
+                    } else {
+                        text.cast_mut()
+                    },
+                },
+            },
+            FormatArg::Signed(number) => crate::value::Value {
+                kind: 1,
+                lock: 0,
+                data: crate::value::Payload { number },
+            },
+            FormatArg::Unsigned(number) => crate::value::Value {
+                kind: 1,
+                lock: 0,
+                data: crate::value::Payload {
+                    number: number as i64,
+                },
+            },
+            FormatArg::Float(number) => crate::value::Value {
+                kind: 6,
+                lock: 0,
+                data: crate::value::Payload { float: number },
+            },
+        };
+    }
+    unsafe {
+        crate::format::output::reovim_vsnprintf_typval(
+            dst,
+            capacity,
+            format,
+            ptr::null_mut(),
+            values.as_mut_ptr(),
+            h.formatter,
+        )
+    }
+}
+
+pub(crate) unsafe fn copy_bytes_to_buf(dst: *mut u8, capacity: usize, text: &[u8]) -> usize {
+    if capacity == 0 || dst.is_null() {
+        return 0;
+    }
+    let slice = unsafe { core::slice::from_raw_parts_mut(dst, capacity) };
+    copy_fixed_message(slice, text)
+}
+
+pub(crate) unsafe fn append_bytes_to_buf(dst: *mut u8, capacity: usize, text: &[u8]) -> usize {
+    if capacity == 0 || dst.is_null() {
+        return 0;
+    }
+    let len = unsafe { core::ffi::CStr::from_ptr(dst.cast()).count_bytes() };
+    let remaining = capacity.saturating_sub(len);
+    if remaining == 0 {
+        return 0;
+    }
+    let slice = unsafe { core::slice::from_raw_parts_mut(dst.add(len), remaining) };
+    copy_fixed_message(slice, text)
+}
+
+pub(crate) unsafe fn format_to_buf(
+    dst: *mut u8,
+    capacity: usize,
+    format: *const u8,
+    args: &[FormatArg],
+) -> i32 {
+    unsafe { format_values(dst, capacity, format, args, &reovim_message_core_host) }
+}
+
+pub(crate) unsafe fn format_to_buf_safelen(
+    dst: *mut u8,
+    capacity: usize,
+    format: *const u8,
+    args: &[FormatArg],
+) -> usize {
+    if capacity == 0 {
+        return 0;
+    }
+    let printed = unsafe { format_values(dst, capacity, format, args, &reovim_message_core_host) };
+    if printed < 0 {
+        unsafe { *dst = 0 };
+        0
+    } else {
+        (printed as usize).min(capacity - 1)
+    }
+}
+
+pub(crate) unsafe fn emsg(text: *const u8) -> bool {
+    unsafe { reovim_emsg(text, &raw const reovim_message_core_host) }
+}
+
+pub(crate) unsafe fn msg_putchar(code: i32) {
+    unsafe { reovim_msg_putchar(code, &raw const reovim_message_core_host) }
+}
+
+pub(crate) unsafe fn semsg_bytes(text: &[u8]) -> bool {
+    unsafe {
+        let h = &reovim_message_core_host;
+        if error_not_now(h) {
+            return true;
+        }
+        let dst = core::slice::from_raw_parts_mut(h.error_buffer, h.io_capacity);
+        copy_fixed_message(dst, text);
+        error(
+            h.error_buffer,
+            c"emsg".as_ptr().cast(),
+            h.error_highlight,
+            false,
+            h,
+        )
+    }
+}
+
+pub(crate) unsafe fn siemsg_bytes(text: &[u8]) {
+    unsafe {
+        let h = &reovim_message_core_host;
+        if error_not_now(h) {
+            return;
+        }
+        let dst = core::slice::from_raw_parts_mut(h.error_buffer, h.io_capacity);
+        copy_fixed_message(dst, text);
+        error(
+            h.error_buffer,
+            c"emsg".as_ptr().cast(),
+            h.error_highlight,
+            false,
+            h,
+        );
+        abort_formatted(h);
+    }
+}
+
+pub(crate) unsafe fn smsg_bytes(highlight: i32, text: &[u8]) -> i32 {
+    unsafe {
+        let h = &reovim_message_core_host;
+        let dst = core::slice::from_raw_parts_mut(h.io_buffer, h.io_capacity);
+        copy_fixed_message(dst, text);
+        i32::from(message(h.io_buffer, highlight, false, false, h))
+    }
+}
+
+pub(crate) unsafe fn smsg_keep_bytes(highlight: i32, text: &[u8]) -> i32 {
+    unsafe {
+        let h = &reovim_message_core_host;
+        let dst = core::slice::from_raw_parts_mut(h.io_buffer, h.io_capacity);
+        copy_fixed_message(dst, text);
+        i32::from(message(h.io_buffer, highlight, true, false, h))
+    }
+}
+
+pub(crate) unsafe fn semsg_fmt(format: *const u8, args: &[FormatArg]) -> bool {
+    unsafe {
+        let h = &reovim_message_core_host;
+        if error_not_now(h) {
+            return true;
+        }
+        format_values(h.error_buffer, h.io_capacity, format, args, h);
+        error(
+            h.error_buffer,
+            c"emsg".as_ptr().cast(),
+            h.error_highlight,
+            false,
+            h,
+        )
+    }
+}
+
+pub(crate) unsafe fn smsg_fmt(highlight: i32, format: *const u8, args: &[FormatArg]) -> i32 {
+    unsafe {
+        let h = &reovim_message_core_host;
+        format_values(h.io_buffer, h.io_capacity, format, args, h);
+        i32::from(message(h.io_buffer, highlight, false, false, h))
+    }
+}
+
+pub(crate) unsafe fn semsg_multiline_bytes(kind: *const u8, text: &[u8]) -> bool {
+    unsafe {
+        let h = &reovim_message_core_host;
+        if error_not_now(h) {
+            return true;
+        }
+        let dst = core::slice::from_raw_parts_mut(h.multiline_buffer, h.multiline_capacity);
+        copy_fixed_message(dst, text);
+        error(h.multiline_buffer, kind, h.error_highlight, true, h)
+    }
+}
+
+pub(crate) unsafe fn semsg_multiline_fmt(
+    kind: *const u8,
+    format: *const u8,
+    args: &[FormatArg],
+) -> bool {
+    unsafe {
+        let h = &reovim_message_core_host;
+        if error_not_now(h) {
+            return true;
+        }
+        format_values(h.multiline_buffer, h.multiline_capacity, format, args, h);
+        error(h.multiline_buffer, kind, h.error_highlight, true, h)
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) unsafe fn swmsg_bytes(highlight: bool, text: &[u8]) {
+    unsafe {
+        let h = &reovim_message_core_host;
+        let dst = core::slice::from_raw_parts_mut(h.io_buffer, h.io_capacity);
+        copy_fixed_message(dst, text);
+        warning(h.io_buffer, highlight, true, h);
+    }
+}
+
+pub(crate) unsafe fn msg_schedule_semsg_bytes(text: &[u8]) {
+    unsafe {
+        let h = &reovim_message_core_host;
+        let dst = core::slice::from_raw_parts_mut(h.io_buffer, h.io_capacity);
+        copy_fixed_message(dst, text);
+        schedule_error(false, h);
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) unsafe fn msg_schedule_semsg_multiline_bytes(text: &[u8]) {
+    unsafe {
+        let h = &reovim_message_core_host;
+        let dst = core::slice::from_raw_parts_mut(h.io_buffer, h.io_capacity);
+        copy_fixed_message(dst, text);
+        schedule_error(true, h);
+    }
+}
+
+/// Zero-allocation stack formatter for OOM and small fixed-buffer messages.
+/// Truncates cleanly at `N - 1` bytes, stops at any embedded NUL, and always NUL-terminates.
+pub(crate) fn format_into_stack_buf<const N: usize>(
+    buf: &mut [u8; N],
+    args: core::fmt::Arguments<'_>,
+) -> usize {
+    struct Writer<'a> {
+        buf: &'a mut [u8],
+        len: usize,
+    }
+    impl core::fmt::Write for Writer<'_> {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let max = self.buf.len().saturating_sub(1);
+            let avail = max.saturating_sub(self.len);
+            if avail == 0 {
+                return Ok(());
+            }
+            let bytes = s.as_bytes();
+            let nul = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+            let take = nul.min(avail);
+            self.buf[self.len..self.len + take].copy_from_slice(&bytes[..take]);
+            self.len += take;
+            Ok(())
+        }
+    }
+    if N == 0 {
+        return 0;
+    }
+    let mut w = Writer { buf, len: 0 };
+    let _ = core::fmt::Write::write_fmt(&mut w, args);
+    let written = w.len;
+    buf[written] = 0;
+    written
+}
+
+// Phase 5 Final-3 Retirement Readiness (`src/nvim/message.c`, 107 exported symbols):
+// - 95 non-variadic functions: 100% implemented above as `reovim_*` exports.
+// - 8 variadic functions (`smsg`, `smsg_keep`, `swmsg`, `semsg`, `semsg_multiline`,
+//   `siemsg`, `msg_schedule_semsg`, `msg_schedule_semsg_multiline`): all 8 now have
+//   non-variadic Rust equivalents (`smsg_bytes`/`smsg_fmt`, `smsg_keep_bytes`,
+//   `swmsg_bytes`, `semsg_bytes`/`semsg_fmt`, `semsg_multiline_bytes`, `siemsg_bytes`,
+//   `msg_schedule_semsg_bytes`, `msg_schedule_semsg_multiline_bytes`).
+// - 1 exported data symbol: `msg_hist_last` (move to `message/retired.rs` on C removal).
+// - 1 host table: `reovim_message_core_host` (move to `message/retired.rs` on C removal).
+// - 2 internal helpers (`reovim_semsgv`, `reovim_message_format`): drop with `message.c`.
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_message_percent_literal_not_interpreted_as_format() {
+        let mut buf = [0xAAu8; 32];
+        let written = copy_fixed_message(&mut buf, b"100% %s %n");
+        assert_eq!(written, 10);
+        assert_eq!(&buf[..=written], b"100% %s %n\0");
+
+        let mut truncated = [0xAAu8; 7];
+        let written = copy_fixed_message(&mut truncated, b"100% %s %n");
+        assert_eq!(written, 6);
+        assert_eq!(&truncated[..=written], b"100% %\0");
+
+        let mut embedded_nul = [0xAAu8; 16];
+        let written = copy_fixed_message(&mut embedded_nul, b"100% %s\0ignored");
+        assert_eq!(written, 7);
+        assert_eq!(&embedded_nul[..=written], b"100% %s\0");
+    }
+
+    #[test]
+    fn test_copy_and_append_bytes_to_buf() {
+        let mut buf = [0xAAu8; 16];
+        let n = unsafe { copy_bytes_to_buf(buf.as_mut_ptr(), buf.len(), b"hello") };
+        assert_eq!(n, 5);
+        assert_eq!(&buf[..6], b"hello\0");
+
+        let added = unsafe { append_bytes_to_buf(buf.as_mut_ptr(), buf.len(), b" world!") };
+        assert_eq!(added, 7);
+        assert_eq!(&buf[..13], b"hello world!\0");
+
+        let clipped = unsafe { append_bytes_to_buf(buf.as_mut_ptr(), buf.len(), b"12345") };
+        assert_eq!(clipped, 3);
+        assert_eq!(&buf[..16], b"hello world!123\0");
+    }
+
+    #[test]
+    fn test_format_into_stack_buf() {
+        let mut buf = [0xAAu8; 64];
+        let n = format_into_stack_buf(
+            &mut buf,
+            format_args!("E342: Out of memory!  (allocating {} bytes)", 4096u64),
+        );
+        assert_eq!(&buf[..n], b"E342: Out of memory!  (allocating 4096 bytes)");
+        assert_eq!(buf[n], 0);
+
+        let mut small = [0xAAu8; 8];
+        let n = format_into_stack_buf(&mut small, format_args!("0123456789"));
+        assert_eq!(n, 7);
+        assert_eq!(&small, b"0123456\0");
+    }
 }

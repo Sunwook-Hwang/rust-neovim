@@ -16,6 +16,13 @@ macro_rules! export {
  ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$s:ident,$body:block)=>{
  /// # Safety
  /// Host addresses and inputs obey the canonical Native slot and ownership contracts.
+ pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const StateHost)->$ret{unsafe{let $h=&*host;let $s=&*$h.search;$body}}
+ };
+}
+macro_rules! export_abi {
+ ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$s:ident,$body:block)=>{
+ /// # Safety
+ /// Host addresses and inputs obey the canonical Native slot and ownership contracts.
  #[unsafe(no_mangle)] pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const StateHost)->$ret{unsafe{let $h=&*host;let $s=&*$h.search;$body}}
  };
 }
@@ -47,7 +54,7 @@ export!(reovim_search_line_white,(line:i32)->bool,_h,s,{
     while *p==b' '||*p==b'\t' {p=p.add(1);}
     *p==0
 });
-export!(reovim_search_copy_line,(line:i32,buffer:*mut u8)->*mut u8,h,s,{
+export_abi!(reovim_search_copy_line,(line:i32,buffer:*mut u8)->*mut u8,h,s,{
     let source=(s.line)(*s.current_buf,line);
     if h.line_capacity > 0 {
         let copied = strnlen(source.cast(),h.line_capacity - 1);

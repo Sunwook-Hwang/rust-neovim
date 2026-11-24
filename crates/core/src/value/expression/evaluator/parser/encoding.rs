@@ -60,7 +60,7 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                     1 => self.packed(&[0xc0]),
                     14 => self.pack_count(0, false),
                     18 => self.pack_count(0, true),
-                    16 | 17 | 20..=22 => {},
+                    16 | 17 | 20..=22 => {}
                     _ => return self.event(Event::new(kind, value)),
                 }
                 return true;
@@ -195,7 +195,10 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                 // Leaf prefixes cannot create traversal frames. Keep the same
                 // per-value refill checks and recursion marker lifetime.
                 while !item.is_null()
-                    && matches!((*item).value.kind, NUMBER | FLOAT | BOOL | SPECIAL | STRING | BLOB)
+                    && matches!(
+                        (*item).value.kind,
+                        NUMBER | FLOAT | BOOL | SPECIAL | STRING | BLOB
+                    )
                 {
                     let next = (*item).next;
                     if !self.one(ptr::addr_of_mut!((*item).value)) {
@@ -766,7 +769,7 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
     }
     unsafe fn error(&self, message: &'static core::ffi::CStr) -> bool {
         unsafe {
-            (self.values.message)((codecs(&self.frame()).translate)(message.as_ptr().cast()));
+            (self.values.message)((self.values.translate_text)(message.as_ptr().cast()));
             false
         }
     }
@@ -951,7 +954,7 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                     10 => {
                         return conv_error(
                             &frame,
-                            (codecs(&frame).translate)(failed_function.as_ptr().cast()),
+                            (self.values.translate_text)(failed_function.as_ptr().cast()),
                             self.stack.cast(),
                             self.label,
                         ) != 0;
@@ -961,7 +964,7 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                     23 => {
                         return conv_error(
                             &frame,
-                            (codecs(&frame).translate)(
+                            (self.values.translate_text)(
                                 c"E5005: Unable to dump %s: container references itself in %s"
                                     .as_ptr()
                                     .cast(),
@@ -1086,7 +1089,7 @@ impl<const FORMAT: i32> Walker<'_, FORMAT> {
                     if format == 2 {
                         return conv_error(
                             &frame,
-                            (codecs(&frame).translate)(failed_function.as_ptr().cast()),
+                            (self.values.translate_text)(failed_function.as_ptr().cast()),
                             self.stack.cast(),
                             self.label,
                         ) != 0;
@@ -1223,3 +1226,5 @@ pub(crate) unsafe fn encode_api_objects(
         )
     }
 }
+
+mod retired;

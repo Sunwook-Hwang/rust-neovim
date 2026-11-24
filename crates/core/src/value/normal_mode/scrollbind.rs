@@ -1,0 +1,142 @@
+//! Scroll-bound windows track their relative vertical position across Normal commands.
+use super::*;
+use crate::cursor::{plines, viewport::scroll};
+use core::ffi::CStr;
+
+#[derive(Clone, Copy)]
+struct PreviousView {
+    window: *mut c_void,
+    buffer: *mut c_void,
+    top: i32,
+    left: i32,
+}
+
+// Normal and Insert commands run on the editor thread. Like the original function
+// statics, these values persist between the pre-command and post-command checks.
+static mut PREVIOUS: PreviousView = PreviousView {
+    window: ptr::null_mut(),
+    buffer: ptr::null_mut(),
+    top: 0,
+    left: 0,
+};
+
+unsafe fn get_vtopline(h: &NormalHost, win: *mut c_void) -> i32 {
+    unsafe {
+        let windows = &*(*(*h.messages).screen).windows;
+        let viewport = &*(*windows.mouse).viewport;
+        plines::reovim_plines_m_win_fill(win, 1, load(win, windows.win_topline), viewport.text)
+            - load::<i32>(win, windows.win_topfill)
+    }
+}
+export!(reovim_get_vtopline,get_vtopline,(win:*mut c_void) -> i32);
+
+pub(super) unsafe fn check_scrollbind(h: &NormalHost, vertical: i32, horizontal: i32) {
+    unsafe {
+        let screen = &*(*h.messages).screen;
+        let windows = &*screen.windows;
+        let view = &*(*windows.mouse).viewport;
+        let bind_pos = (*view.options).window_scrollbind_pos;
+        let original = *h.current_win;
+        let original_buf = *h.current_buf;
+        let left = load(original, windows.win_leftcol);
+        let diff = load::<i32>(original, windows.win_diff) != 0;
+        let opts = CStr::from_ptr(*h.scroll_options).to_bytes();
+        let sync_v = diff || (vertical != 0 && opts.contains(&b'v'));
+        let sync_h = (vertical != 0 || horizontal != 0) && opts.contains(&b'h');
+        let select = h.visual_select.replace(false);
+        let active = h.visual_active.replace(false);
+
+        let mut win = *windows.first_win;
+        while !win.is_null() {
+            *h.current_win = win;
+            *h.current_buf = load(win, windows.win_buffer);
+            if win != original && load::<i32>(win, windows.win_scrollbind) != 0 {
+                if sync_v {
+                    if diff && load::<i32>(win, windows.win_diff) != 0 {
+                        crate::value::normal_mode::retired::diff_set_topline(original, win);
+                    } else {
+                        *field::<i32>(win, bind_pos) += vertical;
+                        let current = get_vtopline(h, win);
+                        let max = current
+                            + load::<i32>(win, windows.win_topfill)
+                            + plines::reovim_plines_m_win_fill(
+                                win,
+                                load::<i32>(win, windows.win_topline) + 1,
+                                line_count(h),
+                                view.text,
+                            );
+                        let delta = load::<i32>(win, bind_pos).min(max).max(1) - current;
+                        if delta > 0 {
+                            scroll::reovim_scrollup(win, delta, false, view.scroll);
+                        } else {
+                            scroll::reovim_scrolldown(win, -delta, 0, view.scroll);
+                        }
+                    }
+                    // diff_set_topline may update diffs and run editor callbacks.
+                    let current = *h.current_win;
+                    crate::screen::reovim_redraw_later(current, 10, screen);
+                    scroll::reovim_cursor_correct(current, view.scroll);
+                    *field::<bool>(*h.current_win, h.win_redraw_status) = true;
+                }
+                if sync_h {
+                    let mut context = core::mem::MaybeUninit::<
+                        crate::input::edit::text::CharacterSizeContext,
+                    >::uninit();
+                    crate::cursor::reovim_set_leftcol(
+                        left,
+                        context.as_mut_ptr().cast(),
+                        view.cursor,
+                    );
+                }
+            }
+            win = load(win, windows.win_next);
+        }
+        *h.visual_select = select;
+        *h.visual_active = active;
+        *h.current_win = original;
+        *h.current_buf = original_buf;
+    }
+}
+export!(reovim_check_scrollbind,check_scrollbind,(vertical:i32,horizontal:i32) -> ());
+
+pub(super) unsafe fn do_check_scrollbind(h: &NormalHost, check: bool) {
+    unsafe {
+        let windows = &*(*(*h.messages).screen).windows;
+        let bind_pos = (*(*h.messages).options).window_scrollbind_pos;
+        let win = *h.current_win;
+        let top = get_vtopline(h, win);
+        if check && load::<i32>(win, windows.win_scrollbind) != 0 {
+            let previous = PREVIOUS;
+            if *h.did_syncbind {
+                *h.did_syncbind = false;
+            } else if win == previous.window {
+                let left = load::<i32>(win, windows.win_leftcol);
+                if (load::<*mut c_void>(win, windows.win_buffer) == previous.buffer
+                    || load::<i32>(win, windows.win_diff) != 0)
+                    && (top != previous.top || left != previous.left)
+                {
+                    check_scrollbind(h, top - previous.top, left - previous.left);
+                }
+            } else if CStr::from_ptr(*h.scroll_options).to_bytes().contains(&b'j') {
+                check_scrollbind(h, top - load::<i32>(win, bind_pos), 0);
+            }
+            *field::<i32>(*h.current_win, bind_pos) = top;
+        }
+        let win = *h.current_win;
+        PREVIOUS = PreviousView {
+            window: win,
+            buffer: load(win, windows.win_buffer),
+            top,
+            left: load(win, windows.win_leftcol),
+        };
+    }
+}
+export!(reovim_do_check_scrollbind,do_check_scrollbind,(check:bool) -> ());
+
+pub(crate) mod direct {
+    use super::reovim_check_scrollbind;
+
+    pub(crate) unsafe fn check_scrollbind(vertical: i32, horizontal: i32) {
+        unsafe { reovim_check_scrollbind(vertical, horizontal, crate::host_tables::normal_mode()) }
+    }
+}

@@ -9,7 +9,6 @@ pub struct BackspaceHost {
     pub spacing: *const SpacingHost,
     pub autoindent: usize,
     pub tab_character: usize,
-
 }
 fn white(c: i32) -> bool {
     matches!(c, 9 | 32)
@@ -21,14 +20,22 @@ unsafe fn class(p: *const u8, h: &BackspaceHost) -> i32 {
     unsafe {
         let t = &*(*h.spacing).text;
         let e = &*(*(*(*t.controller).lifecycle).arrow).edit;
-        crate::unicode::reovim_mb_class(p, buffer(e).add(t.keyword_offset).cast(), super::reovim_input_unicode_property)
+        crate::unicode::reovim_mb_class(
+            p,
+            buffer(e).add(t.keyword_offset).cast(),
+            super::reovim_input_unicode_property,
+        )
     }
 }
 unsafe fn word(c: i32, h: &BackspaceHost) -> bool {
     unsafe {
         let t = &*(*h.spacing).text;
         let e = &*(*(*(*t.controller).lifecycle).arrow).edit;
-        crate::unicode::reovim_isword(c, buffer(e).add(t.keyword_offset).cast(), super::reovim_input_unicode_property)
+        crate::unicode::reovim_isword(
+            c,
+            buffer(e).add(t.keyword_offset).cast(),
+            super::reovim_input_unicode_property,
+        )
     }
 }
 unsafe fn next(ci: crate::render::StrCharInfo, h: &BackspaceHost) -> crate::render::StrCharInfo {
@@ -70,7 +77,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
             || (!*l.reverse
                 && (((*cursor(e)).line == 1 && (*cursor(e)).col == 0)
                     || (!c.backspace_allowed(115)
-                        && ((*a.arrow
+                        && ((*super::retired::arrow_used()
                             && !crate::storage::buffer::reovim_buffer_type(
                                 buffer(e).cast(),
                                 4,
@@ -79,7 +86,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                             || ((*cursor(e)).line == (*a.original_start).line
                                 && (*cursor(e)).col <= (*a.original_start).col)))
                     || (!c.backspace_allowed(105)
-                        && !*a.arrow
+                        && !*super::retired::arrow_used()
                         && *a.indent_column > 0
                         && (*cursor(e)).col <= *a.indent_column)
                     || (!c.backspace_allowed(108) && (*cursor(e)).col == 0)))
@@ -165,7 +172,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                             (*cached).flags |= 2;
                         }
                     }
-                    (c.join)(2, false, false, false, false);
+                    c.join(2, false, false, false, false);
                     if temp == 0 && l.character() != 0 {
                         l.increment();
                     }
@@ -192,7 +199,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
             }
             let mut minimum = 0;
             if mode == 4
-                && (*buffer(e).add(h.autoindent).cast::<i32>() != 0 || (c.indent_on)())
+                && (*buffer(e).add(h.autoindent).cast::<i32>() != 0 || c.indent_on())
                 && !*l.reverse
             {
                 let column = (*cursor(e)).col;
@@ -204,12 +211,12 @@ pub unsafe extern "C" fn reovim_ins_bs(
                 (*cursor(e)).col = column;
             }
             if mode == 1
-                && ((*sp.smart != 0 && in_indent)
+                && ((*super::retired::p_sta() != 0 && in_indent)
                     || ((spacing::soft(sp) != 0 || spacing::count(sp, sp.variable_soft) != 0)
                         && (*cursor(e)).col > 0
                         && (*super::lifecycle::cursor_text(l).sub(1) == 9
                             || (*super::lifecycle::cursor_text(l).sub(1) == 32
-                                && (*inserted_space == 0 || *a.arrow)))))
+                                && (*inserted_space == 0 || *super::retired::arrow_used())))))
             {
                 *inserted_space = 0;
                 let tabs = *(*b.current_window)
@@ -240,7 +247,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
                     previous = current;
                 }
                 let mut wanted = if column > 0 { column - 1 } else { 0 };
-                if *sp.smart != 0 && in_indent {
+                if *super::retired::p_sta() != 0 && in_indent {
                     wanted -= wanted % spacing::shift(sp);
                 } else {
                     wanted = crate::regex::reovim_tabstop_start(
@@ -387,7 +394,7 @@ pub unsafe extern "C" fn reovim_ins_bs(
             opt = opt.add(1);
         }
         if did {
-            (a.open_fold)();
+            a.open_fold();
         }
         did
     }
@@ -395,5 +402,18 @@ pub unsafe extern "C" fn reovim_ins_bs(
 
 impl BackspaceHost {
     #[inline]
-    pub(crate) unsafe fn nowrap(&self, a0: *mut core::ffi::c_void, a1: *const u8, a2: bool, a3: i32, a4: i32) -> i32 { unsafe { let e=&*(*(*(*(*(*self.spacing).text).controller).lifecycle).arrow).edit; let v=super::viewport(e); crate::cursor::plines::reovim_charsize_nowrap(a0, a1, a2, a3, a4, (*v).text) } }
+    pub(crate) unsafe fn nowrap(
+        &self,
+        a0: *mut core::ffi::c_void,
+        a1: *const u8,
+        a2: bool,
+        a3: i32,
+        a4: i32,
+    ) -> i32 {
+        unsafe {
+            let e = &*(*(*(*(*(*self.spacing).text).controller).lifecycle).arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::plines::reovim_charsize_nowrap(a0, a1, a2, a3, a4, (*v).text)
+        }
+    }
 }

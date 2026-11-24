@@ -195,11 +195,24 @@ cursor!(f_shiftwidth,reovim_f_shiftwidth,(h,args:*mut Value,ret:*mut Value)->(),
 
 impl CursorHost {
     #[inline]
-    pub(crate) unsafe fn update_wanted(&self) { unsafe { crate::cursor::viewport::reovim_update_curswant(self.viewport) } }
+    pub(crate) unsafe fn update_wanted(&self) {
+        unsafe { crate::cursor::viewport::reovim_update_curswant(self.viewport) }
+    }
     #[inline]
-    pub(crate) unsafe fn check_cursor(&self, a0: *mut c_void) { unsafe { crate::cursor::reovim_check_cursor(a0,(*self.viewport).cursor) } }
+    pub(crate) unsafe fn check_cursor(&self, a0: *mut c_void) {
+        unsafe { crate::cursor::reovim_check_cursor(a0, (*self.viewport).cursor) }
+    }
     #[inline]
-    pub(crate) unsafe fn chartab_size(&self, a0: *mut u8, a1: *mut u8, a2: i32) -> i32 { unsafe { crate::cursor::plines::reovim_win_chartabsize(a0.cast(),a1,a2,(*self.viewport).text) } }
+    pub(crate) unsafe fn chartab_size(&self, a0: *mut u8, a1: *mut u8, a2: i32) -> i32 {
+        unsafe {
+            crate::cursor::plines::reovim_win_chartabsize(a0.cast(), a1, a2, (*self.viewport).text)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn find_tab(&self, a0: i32) -> *mut u8 { unsafe { crate::value::window::reovim_find_tabpage(a0,(*self.viewport).windows).cast() } }
+    pub(crate) unsafe fn find_tab(&self, a0: i32) -> *mut u8 {
+        unsafe { crate::value::window::reovim_find_tabpage(a0, (*self.viewport).windows).cast() }
+    }
 }
+
+#[path = "cursor_funcs_retired.rs"]
+pub(crate) mod cursor_funcs_retired;

@@ -1,8 +1,12 @@
 //! Word/prefix/compound trees share one Rust lookup state and dictionary owner.
 use super::{
-    characters,
-    dictionary::{self, DictionaryHost},
+    characters::{self, OFF_B_LANGP},
+    dictionary,
     models::Language,
+    retired::{
+        HLF_SPB, HLF_SPC, HLF_SPL, HLF_SPR, OPT_SPO_FLAG_CAMEL, p_arshape, p_tbidi,
+        reovim_mbyte_host, reovim_regex_boundary_host, utf8proc_grapheme_break_stateful,
+    },
 };
 use crate::{
     regex::{Match, boundaries},
@@ -13,6 +17,10 @@ use core::{
     ffi::{c_char, c_void},
     mem, ptr,
 };
+
+pub(super) const OFF_B_P_SPO_FLAGS: usize = 1120;
+pub(super) const OFF_B_CAP_PROG: usize = 1088;
+
 #[repr(C)]
 pub struct MatchInfo {
     pub mi_lp: *mut Language,
@@ -36,14 +44,6 @@ pub struct MatchInfo {
     pub mi_result2: i32,
     pub mi_end2: *mut u8,
 }
-#[repr(C)]
-pub struct LookupHost {
-    pub dictionary: *const DictionaryHost,
-    pub offsets: [usize; 2],
-    pub camel: u32,
-    pub attributes: [i32; 4],
-    pub format_error: unsafe extern "C-unwind" fn(),
-}
 const FOLD: i32 = 0;
 const KEEP: i32 = 1;
 const PREFIX: i32 = 2;
@@ -57,29 +57,23 @@ const BAD: i32 = 3;
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
 }
-unsafe fn chars(h: &LookupHost) -> *const characters::CharacterHost {
-    unsafe { (*h.dictionary).characters }
+unsafe fn advance(p: *mut u8) -> *mut u8 {
+    unsafe { characters::advance(p).cast_mut() }
 }
-unsafe fn advance(h: &LookupHost, p: *mut u8) -> *mut u8 {
-    unsafe { characters::advance(&*chars(h), p).cast_mut() }
-}
-unsafe fn back(h: &LookupHost, base: *mut u8, p: *mut u8) -> *mut u8 {
+unsafe fn back(base: *mut u8, p: *mut u8) -> *mut u8 {
     unsafe {
         let p = p.sub(1);
-        p.sub(mbyte::reovim_utf_head_off(base, p, (*chars(h)).mbyte) as usize)
+        p.sub(mbyte::reovim_utf_head_off(base, p, &raw const reovim_mbyte_host) as usize)
     }
 }
-unsafe fn languages(h: &LookupHost, w: *mut c_void) -> *mut crate::garray::GArray {
-    unsafe {
-        let c = &*chars(h);
-        field(characters::syntax(c, w), c.offsets[3])
-    }
+unsafe fn languages(w: *mut c_void) -> *mut crate::garray::GArray {
+    unsafe { field(characters::syntax(w), OFF_B_LANGP) }
 }
-unsafe fn word(h: &LookupHost, p: *const u8, w: *mut c_void) -> bool {
-    unsafe { characters::reovim_spell_isword(p, w, chars(h)) }
+unsafe fn word(p: *const u8, w: *mut c_void) -> bool {
+    unsafe { characters::reovim_spell_isword(p, w) }
 }
-unsafe fn word_nmw(h: &LookupHost, p: *const u8, w: *mut c_void) -> bool {
-    unsafe { characters::reovim_spell_isword_nmw(p, w, chars(h)) }
+unsafe fn word_nmw(p: *const u8, w: *mut c_void) -> bool {
+    unsafe { characters::reovim_spell_isword_nmw(p, w) }
 }
 unsafe extern "C" {
     fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> i32;
@@ -113,7 +107,7 @@ unsafe fn child(bytes: *const u8, first: i32, len: i32, code: u8) -> Option<i32>
         }
     }
 }
-unsafe fn corresponding(h: &LookupHost, folded: *mut u8, original: *mut u8, len: i32) -> *mut u8 {
+unsafe fn corresponding(folded: *mut u8, original: *mut u8, len: i32) -> *mut u8 {
     unsafe {
         if equal(folded, original, len) {
             return original.add(len as usize);
@@ -121,23 +115,23 @@ unsafe fn corresponding(h: &LookupHost, folded: *mut u8, original: *mut u8, len:
         let mut s = folded;
         let mut p = original;
         while s < folded.add(len as usize) {
-            s = advance(h, s);
-            p = advance(h, p);
+            s = advance(s);
+            p = advance(p);
         }
         p
     }
 }
-unsafe fn more(h: &LookupHost, m: *mut MatchInfo) -> i32 {
+unsafe fn more(m: *mut MatchInfo) -> i32 {
     unsafe {
         let start = (*m).mi_fend;
         loop {
-            (*m).mi_fend = advance(h, (*m).mi_fend);
-            if *(*m).mi_fend == 0 || !word(h, (*m).mi_fend, (*m).mi_win) {
+            (*m).mi_fend = advance((*m).mi_fend);
+            if *(*m).mi_fend == 0 || !word((*m).mi_fend, (*m).mi_win) {
                 break;
             }
         }
         if *(*m).mi_fend != 0 {
-            (*m).mi_fend = advance(h, (*m).mi_fend);
+            (*m).mi_fend = advance((*m).mi_fend);
         }
         let out = (*m).mi_fword.as_mut_ptr().add((*m).mi_fwordlen as usize);
         characters::reovim_spell_casefold(
@@ -146,14 +140,13 @@ unsafe fn more(h: &LookupHost, m: *mut MatchInfo) -> i32 {
             (*m).mi_fend.offset_from(start) as i32,
             out,
             254 - (*m).mi_fwordlen,
-            chars(h),
         );
         let len = text::length(out) as i32;
         (*m).mi_fwordlen += len;
         len
     }
 }
-unsafe fn prefix(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
+unsafe fn prefix(m: *mut MatchInfo, mode: i32) {
     unsafe {
         let p = (*(*m).mi_lp).lp_slang;
         let bytes = (*p).sl_pbyts;
@@ -171,7 +164,7 @@ unsafe fn prefix(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
         let mut length = 0i32;
         loop {
             if remaining == 0 && *(*m).mi_fend != 0 {
-                remaining = more(h, m);
+                remaining = more(m);
             }
             let mut count = i32::from(*bytes.add(index as usize));
             index += 1;
@@ -191,9 +184,8 @@ unsafe fn prefix(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
                     (*m).mi_fword.as_mut_ptr(),
                     (*m).mi_prefixlen,
                     (*m).mi_word,
-                    chars(h),
                 );
-                find(h, m, PREFIX);
+                find(m, PREFIX);
                 if count == 0 {
                     break;
                 }
@@ -211,7 +203,7 @@ unsafe fn prefix(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
         }
     }
 }
-unsafe fn find(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
+unsafe fn find(m: *mut MatchInfo, mode: i32) {
     unsafe {
         let p = (*(*m).mi_lp).lp_slang;
         let (input, mut remaining, bytes, indices, mut length) =
@@ -252,13 +244,13 @@ unsafe fn find(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
         let mut ends = 0usize;
         loop {
             if remaining <= 0 && *(*m).mi_fend != 0 {
-                remaining = more(h, m);
+                remaining = more(m);
             }
             let mut count = i32::from(*bytes.add(index as usize));
             index += 1;
             if *bytes.add(index as usize) == 0 {
                 if ends == 254 {
-                    (h.format_error)();
+                    crate::message::emsg(c"E759: Format error in spell file".as_ptr().cast());
                     return;
                 }
                 endings[ends] = length;
@@ -290,7 +282,7 @@ unsafe fn find(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
             if code == 32 {
                 loop {
                     if remaining <= 0 && *(*m).mi_fend != 0 {
-                        remaining = more(h, m);
+                        remaining = more(m);
                     }
                     if !matches!(*input.add(length as usize), 9 | 32) {
                         break;
@@ -304,11 +296,15 @@ unsafe fn find(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
             ends -= 1;
             index = ending_indices[ends];
             length = endings[ends];
-            if mbyte::reovim_utf_head_off(input, input.add(length as usize), (*chars(h)).mbyte) > 0
+            if mbyte::reovim_utf_head_off(
+                input,
+                input.add(length as usize),
+                &raw const reovim_mbyte_host,
+            ) > 0
             {
                 continue;
             }
-            let ends_word = if word(h, input.add(length as usize), (*m).mi_win) {
+            let ends_word = if word(input.add(length as usize), (*m).mi_win) {
                 if (*p).sl_compprog.is_null() && !(*p).sl_nobreak {
                     continue;
                 }
@@ -319,7 +315,7 @@ unsafe fn find(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
             let mut prefix_found = false;
             if mode != KEEP {
                 length =
-                    corresponding(h, input, (*m).mi_word, length).offset_from((*m).mi_word) as i32;
+                    corresponding(input, (*m).mi_word, length).offset_from((*m).mi_word) as i32;
             }
             let mut alternatives = i32::from(*bytes.add((index - 1) as usize));
             while alternatives > 0 && *bytes.add(index as usize) == 0 {
@@ -331,7 +327,7 @@ unsafe fn find(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
                     if (*m).mi_cend != (*m).mi_word.add(length as usize) {
                         (*m).mi_cend = (*m).mi_word.add(length as usize);
                         (*m).mi_capflags =
-                            characters::reovim_spell_caps((*m).mi_word, (*m).mi_cend, chars(h));
+                            characters::reovim_spell_caps((*m).mi_word, (*m).mi_cend);
                     }
                     if (*m).mi_capflags == 0x80
                         || !characters::reovim_spell_valid_case((*m).mi_capflags, flags as i32)
@@ -346,7 +342,6 @@ unsafe fn find(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
                         (*m).mi_word.add((*m).mi_cprefixlen as usize),
                         p,
                         false,
-                        h.dictionary,
                     );
                     if result == 0 {
                         continue;
@@ -366,13 +361,12 @@ unsafe fn find(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
                         continue;
                     }
                     if (*p).sl_compminlen > 0 {
-                        let c = &*chars(h);
                         let count = text_unicode::reovim_text_clusters(
                             (*m).mi_word.add((*m).mi_compoff as usize),
                             length - (*m).mi_compoff,
                             true,
-                            c.breaks,
-                            *c.arabic != 0 && *c.bidi == 0,
+                            utf8proc_grapheme_break_stateful,
+                            p_arshape != 0 && p_tbidi == 0,
                         );
                         if count < (*p).sl_compminlen {
                             continue;
@@ -397,7 +391,6 @@ unsafe fn find(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
                             (*p).sl_compallflags
                         },
                         (flags >> 24) as i32,
-                        chars(h),
                     ) {
                         continue;
                     }
@@ -405,23 +398,21 @@ unsafe fn find(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
                         input,
                         length,
                         &mut (*p).sl_comppat,
-                        h.dictionary,
                     ) {
                         continue;
                     }
                     if mode == COMPOUND {
-                        let mut original = corresponding(h, input, (*m).mi_word, (*m).mi_compoff);
+                        let mut original = corresponding(input, (*m).mi_word, (*m).mi_compoff);
                         let caps = characters::reovim_spell_caps(
                             original,
                             (*m).mi_word.add(length as usize),
-                            chars(h),
                         );
                         if caps == 0x80 || (caps == 4 && flags & 0x40 != 0) {
                             continue;
                         }
                         if caps != 4 {
-                            original = back(h, (*m).mi_word, original);
-                            if if word_nmw(h, original, (*m).mi_win) {
+                            original = back((*m).mi_word, original);
+                            if if word_nmw(original, (*m).mi_win) {
                                 caps == 2
                             } else {
                                 flags & 2 != 0 && caps != 2
@@ -443,7 +434,6 @@ unsafe fn find(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
                                     length,
                                     folded.as_mut_ptr(),
                                     254,
-                                    chars(h),
                                 );
                             } else {
                                 let len = endings[ends] as usize;
@@ -455,7 +445,6 @@ unsafe fn find(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
                             p,
                             folded.as_ptr(),
                             (*m).mi_compflags.as_ptr(),
-                            h.dictionary,
                         ) {
                             continue;
                         }
@@ -463,7 +452,6 @@ unsafe fn find(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
                         && !dictionary::reovim_spell_dictionary_compound_rule(
                             p,
                             (*m).mi_compflags.as_ptr(),
-                            h.dictionary,
                         )
                     {
                         continue;
@@ -481,19 +469,18 @@ unsafe fn find(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
                     }
                     (*m).mi_compoff = endings[ends];
                     if mode == KEEP {
-                        (*m).mi_compoff =
-                            corresponding(h, input, (*m).mi_fword.as_mut_ptr(), length)
-                                .offset_from((*m).mi_fword.as_ptr())
-                                as i32;
+                        (*m).mi_compoff = corresponding(input, (*m).mi_fword.as_mut_ptr(), length)
+                            .offset_from((*m).mi_fword.as_ptr())
+                            as i32;
                     }
                     (*m).mi_complen += 1;
                     if flags & 0x800 != 0 {
                         (*m).mi_compextra += 1;
                     }
                     let mut language_index = 0;
-                    while language_index < (*languages(h, (*m).mi_win)).len {
+                    while language_index < (*languages((*m).mi_win)).len {
                         if (*p).sl_nobreak {
-                            (*m).mi_lp = (*languages(h, (*m).mi_win))
+                            (*m).mi_lp = (*languages((*m).mi_win))
                                 .data
                                 .cast::<Language>()
                                 .add(language_index as usize);
@@ -503,10 +490,10 @@ unsafe fn find(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
                                 continue;
                             }
                         }
-                        find(h, m, COMPOUND);
+                        find(m, COMPOUND);
                         if !(*p).sl_nobreak || (*m).mi_result == BAD {
                             (*m).mi_compoff = length;
-                            find(h, m, KEEP_COMPOUND);
+                            find(m, KEEP_COMPOUND);
                         }
                         if !(*p).sl_nobreak {
                             break;
@@ -567,7 +554,6 @@ unsafe fn find(h: &LookupHost, m: *mut MatchInfo, mode: i32) {
     }
 }
 unsafe fn check(
-    h: &LookupHost,
     w: *mut c_void,
     input: *mut u8,
     attr: *mut i32,
@@ -578,15 +564,14 @@ unsafe fn check(
         if *input <= 32 {
             return 1;
         }
-        if (*languages(h, w)).len <= 0 {
+        if (*languages(w)).len <= 0 {
             return 1;
         }
-        let c = &*chars(h);
-        let syn = characters::syntax(c, w);
+        let syn = characters::syntax(w);
         let mut number = 0usize;
         let mut wrong_caps = 0usize;
         let mut count = count;
-        let camel = *field::<u32>(syn, h.offsets[0]) & h.camel != 0;
+        let camel = *field::<u32>(syn, OFF_B_P_SPO_FLAGS) & OPT_SPO_FLAG_CAMEL != 0;
         let mut is_camel = false;
         let mut state: MatchInfo = mem::zeroed();
         let m = &mut state as *mut MatchInfo;
@@ -603,21 +588,21 @@ unsafe fn check(
         }
         (*m).mi_word = input;
         (*m).mi_fend = input;
-        if word(h, (*m).mi_fend, w) {
+        if word((*m).mi_fend, w) {
             if camel {
-                (*m).mi_fend = characters::reovim_spell_camel(input, w, &mut is_camel, chars(h));
+                (*m).mi_fend = characters::reovim_spell_camel(input, w, &mut is_camel);
             } else {
                 loop {
-                    (*m).mi_fend = advance(h, (*m).mi_fend);
-                    if *(*m).mi_fend == 0 || !word(h, (*m).mi_fend, w) {
+                    (*m).mi_fend = advance((*m).mi_fend);
+                    if *(*m).mi_fend == 0 || !word((*m).mi_fend, w) {
                         break;
                     }
                 }
             }
             if !cap.is_null()
                 && *cap == 0
-                && !(*field::<*mut crate::regex::Prog>(syn, h.offsets[1])).is_null()
-                && !characters::upper(c, utf8::reovim_utf_ptr2char(input))
+                && !(*field::<*mut crate::regex::Prog>(syn, OFF_B_CAP_PROG)).is_null()
+                && !characters::upper(utf8::reovim_utf_ptr2char(input))
             {
                 wrong_caps = (*m).mi_fend.offset_from(input) as usize;
             }
@@ -630,7 +615,7 @@ unsafe fn check(
         (*m).mi_cend = ptr::null_mut();
         (*m).mi_win = w;
         if *(*m).mi_fend != 0 {
-            (*m).mi_fend = advance(h, (*m).mi_fend);
+            (*m).mi_fend = advance((*m).mi_fend);
         }
         characters::reovim_spell_casefold(
             w,
@@ -638,7 +623,6 @@ unsafe fn check(
             (*m).mi_fend.offset_from(input) as i32,
             (*m).mi_fword.as_mut_ptr(),
             255,
-            chars(h),
         );
         (*m).mi_fwordlen = text::length((*m).mi_fword.as_ptr()) as i32;
         if is_camel && (*m).mi_fwordlen > 0 {
@@ -647,16 +631,16 @@ unsafe fn check(
         (*m).mi_result = BAD;
         (*m).mi_result2 = BAD;
         let mut i = 0;
-        while i < (*languages(h, w)).len {
-            (*m).mi_lp = (*languages(h, w)).data.cast::<Language>().add(i as usize);
+        while i < (*languages(w)).len {
+            (*m).mi_lp = (*languages(w)).data.cast::<Language>().add(i as usize);
             let p = (*(*m).mi_lp).lp_slang;
             i += 1;
             if (*p).sl_fidxs.is_null() {
                 continue;
             }
-            find(h, m, FOLD);
-            find(h, m, KEEP);
-            prefix(h, m, FOLD);
+            find(m, FOLD);
+            find(m, KEEP);
+            prefix(m, FOLD);
             if (*p).sl_nobreak && (*m).mi_result == BAD && (*m).mi_result2 != BAD {
                 (*m).mi_result = (*m).mi_result2;
                 (*m).mi_end = (*m).mi_end2;
@@ -667,7 +651,6 @@ unsafe fn check(
                     input,
                     (*m).mi_end.offset_from(input) as i32,
                     1,
-                    h.dictionary,
                 );
                 count = false;
             }
@@ -677,8 +660,8 @@ unsafe fn check(
                 if (*m).mi_result == BAD || (*m).mi_result == BANNED {
                     return number;
                 }
-            } else if !word_nmw(h, input, w) {
-                let prog = field::<*mut crate::regex::Prog>(characters::syntax(c, w), h.offsets[1]);
+            } else if !word_nmw(input, w) {
+                let prog = field::<*mut crate::regex::Prog>(characters::syntax(w), OFF_B_CAP_PROG);
                 if !cap.is_null() && !(*prog).is_null() {
                     let mut matched: Match = mem::zeroed();
                     matched.prog = *prog;
@@ -687,33 +670,33 @@ unsafe fn check(
                         &mut matched,
                         input,
                         0,
-                        (*h.dictionary).regex,
+                        &raw const reovim_regex_boundary_host,
                     );
-                    *field::<*mut crate::regex::Prog>(characters::syntax(c, w), h.offsets[1]) =
+                    *field::<*mut crate::regex::Prog>(characters::syntax(w), OFF_B_CAP_PROG) =
                         matched.prog;
                     if result {
                         *cap = matched.end[0].offset_from(input) as i32;
                     }
                 }
-                return advance(h, input).offset_from(input) as usize;
+                return advance(input).offset_from(input) as usize;
             } else if (*m).mi_end == input {
-                (*m).mi_end = advance(h, (*m).mi_end);
+                (*m).mi_end = advance((*m).mi_end);
             } else if (*m).mi_result == BAD
-                && (*(*(*languages(h, w)).data.cast::<Language>()).lp_slang).sl_nobreak
+                && (*(*(*languages(w)).data.cast::<Language>()).lp_slang).sl_nobreak
             {
                 let saved = (*m).mi_result;
-                (*m).mi_lp = (*languages(h, w)).data.cast();
+                (*m).mi_lp = (*languages(w)).data.cast();
                 if !(*(*(*m).mi_lp).lp_slang).sl_fidxs.is_null() {
                     let mut p = (*m).mi_word;
                     let mut folded = (*m).mi_fword.as_mut_ptr();
                     loop {
-                        p = advance(h, p);
-                        folded = advance(h, folded);
+                        p = advance(p);
+                        folded = advance(folded);
                         if p >= (*m).mi_end {
                             break;
                         }
                         (*m).mi_compoff = folded.offset_from((*m).mi_fword.as_ptr()) as i32;
-                        find(h, m, COMPOUND);
+                        find(m, COMPOUND);
                         if (*m).mi_result != BAD {
                             (*m).mi_end = p;
                             break;
@@ -723,15 +706,15 @@ unsafe fn check(
                 }
             }
             *attr = if (*m).mi_result == BAD || (*m).mi_result == BANNED {
-                h.attributes[0]
+                HLF_SPB
             } else if (*m).mi_result == RARE {
-                h.attributes[2]
+                HLF_SPR
             } else {
-                h.attributes[3]
+                HLF_SPL
             };
         }
         if wrong_caps > 0 && ((*m).mi_result == OK || (*m).mi_result == RARE) {
-            *attr = h.attributes[1];
+            *attr = HLF_SPC;
             return wrong_caps;
         }
         (*m).mi_end.offset_from(input) as usize
@@ -740,41 +723,9 @@ unsafe fn check(
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// The Native caller supplies valid tree records,live windows and original buffer bounds.
-#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const LookupHost)->$r{unsafe{$inner(&*host,$($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
 };}
 export!(reovim_spell_lookup_check,check,(w:*mut c_void,p:*mut u8,a:*mut i32,c:*mut i32,n:bool)->usize);
 export!(reovim_spell_lookup_word,find,(m:*mut MatchInfo,n:i32)->());
 export!(reovim_spell_lookup_prefix,prefix,(m:*mut MatchInfo,n:i32)->());
 export!(reovim_spell_lookup_more,more,(m:*mut MatchInfo)->i32);
-crate::foundations::layout!(
-    reovim_spell_lookup_layout,
-    LookupHost {
-        dictionary,
-        offsets,
-        camel,
-        attributes,
-        format_error
-    },
-    MatchInfo {
-        mi_lp,
-        mi_word,
-        mi_end,
-        mi_fend,
-        mi_cend,
-        mi_fword,
-        mi_fwordlen,
-        mi_prefarridx,
-        mi_prefcnt,
-        mi_prefixlen,
-        mi_cprefixlen,
-        mi_compoff,
-        mi_compflags,
-        mi_complen,
-        mi_compextra,
-        mi_result,
-        mi_capflags,
-        mi_win,
-        mi_result2,
-        mi_end2
-    }
-);

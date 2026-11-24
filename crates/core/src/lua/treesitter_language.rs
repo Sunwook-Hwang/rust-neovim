@@ -1,22 +1,5 @@
 //! Language map ownership and dynamic-loader failure cleanup live in Rust.
 use super::*;
-#[repr(C)]
-pub struct LanguageHost {
-    contains: unsafe extern "C" fn(*const u8) -> bool,
-    lookup: unsafe extern "C" fn(*const u8) -> *mut c_void,
-    insert: unsafe extern "C" fn(*const u8, *mut c_void),
-    remove: unsafe extern "C" fn(*const u8, *mut *const u8),
-    duplicate: unsafe extern "C" fn(*const u8) -> *mut u8,
-    open: unsafe extern "C" fn(*const u8, *mut c_void) -> i32,
-    symbol: unsafe extern "C" fn(*mut c_void, *const u8, *mut *mut c_void) -> i32,
-    loader_error: unsafe extern "C" fn(*const c_void) -> *const u8,
-    close: unsafe extern "C" fn(*mut c_void),
-    error_buffer: *mut u8,
-    error_capacity: usize,
-    minimum: u32,
-    maximum: u32,
-    wasm_load: unsafe extern "C-unwind" fn(*mut State, *const u8, *const u8) -> *const c_void,
-}
 #[repr(C, align(16))]
 struct Library {
     bytes: [u8; 256],
@@ -27,39 +10,34 @@ unsafe extern "C" {
 unsafe fn checked_string(state: *mut State, index: i32) -> *const u8 {
     unsafe { luaL_checklstring(state, index, ptr::null_mut()) }
 }
-unsafe fn copy_error(h: &LanguageHost, library: *const c_void) {
+unsafe fn copy_error(library: *const c_void) {
     unsafe {
-        let source = (h.loader_error)(library);
+        let source = retired::uv_dlerror(library);
         let bytes = CStr::from_ptr(source.cast()).to_bytes();
-        let length = bytes.len().min(h.error_capacity - 1);
-        ptr::copy_nonoverlapping(source, h.error_buffer, length);
-        *h.error_buffer.add(length) = 0;
+        let length = bytes.len().min(retired::IOSIZE - 1);
+        let err_buf = retired::io_buff();
+        ptr::copy_nonoverlapping(source, err_buf, length);
+        *err_buf.add(length) = 0;
     }
 }
 /// # Safety
 /// Borrowed Lua state and Native map services preserve owned language names.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ts_has_language(
-    state: *mut State,
-    host: *const LanguageHost,
-) -> i32 {
+pub unsafe extern "C-unwind" fn reovim_ts_has_language(state: *mut State) -> i32 {
     unsafe {
         let name = checked_string(state, 1);
-        lua_pushboolean(state, i32::from(((*host).contains)(name)));
+        lua_pushboolean(state, i32::from(retired::reovim_ts_language_contains(name)));
         1
     }
 }
 /// # Safety
 /// Host map contains language pointers retained by their loaded library.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_language_check(
     state: *mut State,
     index: i32,
-    host: *const LanguageHost,
 ) -> *mut c_void {
     unsafe {
         let name = checked_string(state, index);
-        let language = ((*host).lookup)(name);
+        let language = retired::reovim_ts_language_lookup(name);
         if language.is_null() {
             luaL_error(state, c"no such language: %s".as_ptr().cast(), name);
         }
@@ -68,28 +46,25 @@ pub unsafe extern "C-unwind" fn reovim_ts_language_check(
 }
 /// # Safety
 /// Host dynamic library services accept the asserted opaque storage shape.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_language_load_object(
     state: *mut State,
     path: *const u8,
     name: *const u8,
     symbol: *const u8,
-    host: *const LanguageHost,
 ) -> *const c_void {
     unsafe {
-        let h = &*host;
         let mut library = core::mem::MaybeUninit::<Library>::uninit();
         let library = library.as_mut_ptr().cast::<c_void>();
-        if (h.open)(path, library) != 0 {
-            copy_error(h, library);
-            (h.close)(library);
+        if retired::uv_dlopen(path, library) != 0 {
+            copy_error(library);
+            retired::uv_dlclose(library);
             luaL_error(
                 state,
                 c"Failed to load parser for language '%s': uv_dlopen: %s"
                     .as_ptr()
                     .cast(),
                 name,
-                h.error_buffer,
+                retired::io_buff(),
             );
         }
         let mut symbol_buffer = [0u8; 128];
@@ -100,19 +75,19 @@ pub unsafe extern "C-unwind" fn reovim_ts_language_load_object(
             symbol,
         );
         let mut address = ptr::null_mut();
-        if (h.symbol)(library, symbol_buffer.as_ptr(), &mut address) != 0 {
-            copy_error(h, library);
-            (h.close)(library);
+        if retired::uv_dlsym(library, symbol_buffer.as_ptr(), &mut address) != 0 {
+            copy_error(library);
+            retired::uv_dlclose(library);
             luaL_error(
                 state,
                 c"Failed to load parser: uv_dlsym: %s".as_ptr().cast(),
-                h.error_buffer,
+                retired::io_buff(),
             );
         }
         let parser: unsafe extern "C" fn() -> *mut c_void = core::mem::transmute(address);
         let language = parser();
         if language.is_null() {
-            (h.close)(library);
+            retired::uv_dlclose(library);
             luaL_error(
                 state,
                 c"Failed to load parser %s: internal error".as_ptr().cast(),
@@ -124,14 +99,8 @@ pub unsafe extern "C-unwind" fn reovim_ts_language_load_object(
 }
 /// # Safety
 /// Arguments are borrowed Lua strings; installed parser stays library-owned.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ts_add_language(
-    state: *mut State,
-    wasm: bool,
-    host: *const LanguageHost,
-) -> i32 {
+pub unsafe extern "C-unwind" fn reovim_ts_add_language(state: *mut State, wasm: bool) -> i32 {
     unsafe {
-        let h = &*host;
         let path = checked_string(state, 1);
         let name = checked_string(state, 2);
         let symbol = if !wasm && lua_gettop(state) >= 3 && lua_type(state, 3) != NIL {
@@ -139,47 +108,45 @@ pub unsafe extern "C-unwind" fn reovim_ts_add_language(
         } else {
             name
         };
-        if (h.contains)(name) {
+        if retired::reovim_ts_language_contains(name) {
             lua_pushboolean(state, 1);
             return 1;
         }
         let language = if wasm {
-            (h.wasm_load)(state, path, name)
+            runtime::reovim_ts_load_wasm(state, path, name)
         } else {
-            reovim_ts_language_load_object(state, path, name, symbol, h)
+            reovim_ts_language_load_object(state, path, name, symbol)
         };
         let version = ts_language_abi_version(language);
-        if version < h.minimum || version > h.maximum {
+        if !(retired::TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION
+            ..=retired::TREE_SITTER_LANGUAGE_VERSION)
+            .contains(&version)
+        {
             return luaL_error(
                 state,
                 c"ABI version mismatch for %s: supported between %d and %d, found %d"
                     .as_ptr()
                     .cast(),
                 path,
-                h.minimum as i32,
-                h.maximum as i32,
+                retired::TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION as i32,
+                retired::TREE_SITTER_LANGUAGE_VERSION as i32,
                 version,
             );
         }
-        (h.insert)((h.duplicate)(name), language.cast_mut());
+        retired::reovim_ts_language_insert(retired::xstrdup(name), language.cast_mut());
         lua_pushboolean(state, 1);
         1
     }
 }
 /// # Safety
 /// Removal returns the owned Native map key only when the name exists.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ts_remove_language(
-    state: *mut State,
-    host: *const LanguageHost,
-) -> i32 {
+pub unsafe extern "C-unwind" fn reovim_ts_remove_language(state: *mut State) -> i32 {
     unsafe {
-        let h = &*host;
         let name = checked_string(state, 1);
-        let present = (h.contains)(name);
+        let present = retired::reovim_ts_language_contains(name);
         if present {
             let mut key = ptr::null();
-            (h.remove)(name, &mut key);
+            retired::reovim_ts_language_remove(name, &mut key);
             xfree(key.cast_mut().cast());
         }
         lua_pushboolean(state, i32::from(present));
@@ -188,7 +155,6 @@ pub unsafe extern "C-unwind" fn reovim_ts_remove_language(
 }
 /// # Safety
 /// Version is the pinned Native Tree-sitter ABI constant.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ts_language_version(state: *mut State, version: i32) -> i32 {
     unsafe {
         lua_pushnumber(state, version as f64);
@@ -216,13 +182,9 @@ unsafe extern "C" {
 }
 /// # Safety
 /// Language metadata and symbol arrays obey the Tree-sitter API lifetime contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ts_inspect_language(
-    state: *mut State,
-    host: *const LanguageHost,
-) -> i32 {
+pub unsafe extern "C-unwind" fn reovim_ts_inspect_language(state: *mut State) -> i32 {
     unsafe {
-        let language = reovim_ts_language_check(state, 1, host);
+        let language = reovim_ts_language_check(state, 1);
         lua_createtable(state, 0, 2);
         let symbols = ts_language_symbol_count(language);
         debug_assert!(symbols < i32::MAX as u32);
@@ -295,23 +257,3 @@ pub unsafe extern "C-unwind" fn reovim_ts_inspect_language(
         1
     }
 }
-
-crate::foundations::layout!(
-    reovim_final_layout_3,
-    LanguageHost {
-        contains,
-        lookup,
-        insert,
-        remove,
-        duplicate,
-        open,
-        symbol,
-        loader_error,
-        close,
-        error_buffer,
-        error_capacity,
-        minimum,
-        maximum,
-        wasm_load
-    }
-);

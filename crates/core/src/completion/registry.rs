@@ -156,8 +156,15 @@ pub unsafe extern "C" fn reovim_get_user_commands(
         index -= (*local).len;
         if index < (*h.global).len {
             let name = (*entry(h.global, index)).name;
-            for index in 0..(*local).len {
-                if strcmp(name.cast(), (*entry(local, index)).name.cast()) == 0 {
+            if (*local).len > 0 {
+                let commands = core::slice::from_raw_parts(
+                    (*local).data.cast::<Command>(),
+                    (*local).len as usize,
+                );
+                if commands
+                    .binary_search_by(|command| strcmp(command.name, name).cmp(&0))
+                    .is_ok()
+                {
                     return c"".as_ptr().cast_mut().cast();
                 }
             }
@@ -414,5 +421,12 @@ crate::foundations::layout!(
 
 impl RegistryHost {
     #[inline]
-    pub(crate) unsafe fn local(&self) -> *mut GArray { unsafe { let w=&*(*self.window_control).windows;let window=crate::value::window::control::reovim_prevwin_curwin(self.window_control);let buffer=*window.cast::<u8>().add(w.win_buffer).cast::<*mut u8>();buffer.add(self.buffer_commands).cast() } }
+    pub(crate) unsafe fn local(&self) -> *mut GArray {
+        unsafe {
+            let w = &*(*self.window_control).windows;
+            let window = crate::value::window::control::reovim_prevwin_curwin(self.window_control);
+            let buffer = *window.cast::<u8>().add(w.win_buffer).cast::<*mut u8>();
+            buffer.add(self.buffer_commands).cast()
+        }
+    }
 }

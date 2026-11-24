@@ -14,8 +14,6 @@ pub struct LifecycleHost {
     pub compatibility: *const *const u8,
     pub marks: [usize; 3],
     pub format_option_offset: usize,
-    pub auto_format: unsafe extern "C" fn(bool, bool),
-    pub check_auto_format: unsafe extern "C" fn(bool),
     pub mark_host: *const crate::value::marks::MarkHost,
     pub start_select: *const bool,
     pub selection_keys: [i32; 12],
@@ -24,15 +22,26 @@ pub struct LifecycleHost {
     pub at_eol: *mut bool,
     pub reverse: *const bool,
     pub old_indent: *mut i32,
-    pub open: *const crate::storage::change::open::OpenHost,
-    pub selection: unsafe extern "C" fn(),
+    pub open: *const core::ffi::c_void,
 
     pub ui: *const super::ui::InsertUiHost,
     pub views: *const crate::storage::change::views::ViewHost,
-
-
 }
 impl LifecycleHost {
+    #[inline]
+    pub(crate) unsafe fn auto_format(&self, trailblank: bool, prev_line: bool) {
+        unsafe { crate::value::textformat::retired::entry_auto_format(trailblank, prev_line) }
+    }
+    #[inline]
+    pub(crate) unsafe fn check_auto_format(&self, end_insert: bool) {
+        unsafe { crate::value::textformat::retired::entry_check_auto_format(end_insert) }
+    }
+    #[inline]
+    pub(crate) unsafe fn selection(&self) {
+        unsafe {
+            crate::value::normal_mode::reovim_start_selection(crate::host_tables::normal_mode())
+        }
+    }
     // Keep the large character-size scratch out of callers on nonvirtual cursor paths.
     #[inline(never)]
     pub(crate) unsafe fn advance(&self, window: *mut core::ffi::c_void, column: i32) -> i32 {
@@ -55,7 +64,7 @@ impl LifecycleHost {
         unsafe {
             crate::storage::memline::reovim_ml_position_char(
                 position,
-                (*(*self.open).change).memline,
+                crate::storage::change::retired::reovim_storage_change_host.memline,
             )
         }
     }
@@ -64,7 +73,7 @@ impl LifecycleHost {
         unsafe {
             crate::storage::memline::reovim_ml_increment(
                 cursor(&*(*self.arrow).edit),
-                (*(*self.open).change).memline,
+                crate::storage::change::retired::reovim_storage_change_host.memline,
             )
         }
     }
@@ -74,7 +83,12 @@ impl LifecycleHost {
     }
     #[inline]
     pub(crate) unsafe fn delete_character(&self, fix: bool) -> i32 {
-        unsafe { crate::storage::change::reovim_change_delete_character(fix, (*self.open).change) }
+        unsafe {
+            crate::storage::change::reovim_change_delete_character(
+                fix,
+                &raw const crate::storage::change::retired::reovim_storage_change_host,
+            )
+        }
     }
     #[inline]
     pub(crate) unsafe fn check_visual(&self) {
@@ -87,7 +101,7 @@ impl LifecycleHost {
                 count,
                 fix,
                 combine,
-                (*self.open).change,
+                &raw const crate::storage::change::retired::reovim_storage_change_host,
             )
         }
     }
@@ -121,8 +135,10 @@ pub(super) unsafe fn cursor_text(h: &LifecycleHost) -> *mut u8 {
 pub(super) unsafe fn text_length(h: &LifecycleHost) -> i32 {
     unsafe {
         let e = &*(*h.arrow).edit;
-        crate::storage::memline::reovim_ml_length((*cursor(e)).line, (*(*h.open).change).memline)
-            - (*cursor(e)).col
+        crate::storage::memline::reovim_ml_length(
+            (*cursor(e)).line,
+            crate::storage::change::retired::reovim_storage_change_host.memline,
+        ) - (*cursor(e)).col
     }
 }
 unsafe fn compatibility_indent(mut text: *const u8) -> bool {
@@ -176,7 +192,7 @@ pub unsafe extern "C" fn reovim_stop_insert(
         } else {
             crate::allocation::reovim_xfree(inserted.data.cast(), e.allocation);
         }
-        if !*a.arrow && !end.is_null() {
+        if !*super::retired::arrow_used() && !end.is_null() {
             if !*e.need_undo && h.format_option(97) {
                 let saved = *cursor(e);
                 let mut character = 120;
@@ -187,7 +203,7 @@ pub unsafe extern "C" fn reovim_stop_insert(
                         *cursor(e) = saved;
                     }
                 }
-                (h.auto_format)(true, false);
+                h.auto_format(true, false);
                 if white(character) {
                     if h.character() != 0 {
                         h.increment();
@@ -200,7 +216,7 @@ pub unsafe extern "C" fn reovim_stop_insert(
                     }
                 }
             }
-            (h.check_auto_format)(true);
+            h.check_auto_format(true);
             // Re-read the current window/buffer after each formatting or deletion service.
             if no_move == 0
                 && *h.auto_indent
@@ -285,7 +301,7 @@ pub unsafe extern "C" fn reovim_ins_start_select(
 ) -> bool {
     unsafe {
         let h = &*host;
-        if !*h.start_select {
+        if !*super::retired::km_startsel() {
             return false;
         }
         let b = &*(*(*h.arrow).edit).buffers;
@@ -294,7 +310,7 @@ pub unsafe extern "C" fn reovim_ins_start_select(
         if !shifted_navigation && !h.selection_keys[6..].contains(&character) {
             return false;
         }
-        (h.selection)();
+        h.selection();
         super::super::buffer::reovim_stuffcharReadbuff(15, b);
         if *b.modifiers != 0 {
             let bytes = [128, 252, *b.modifiers as u8, 0];
@@ -321,7 +337,7 @@ pub unsafe extern "C" fn reovim_ins_ctrl_o(host: *const LifecycleHost) {
         } else {
             73
         };
-        *h.at_eol = if virtual_active(h, *b.current_window) {
+        *super::retired::ins_at_eol() = if virtual_active(h, *b.current_window) {
             false
         } else {
             h.character() == 0
@@ -361,11 +377,10 @@ pub unsafe extern "C" fn reovim_ins_eol(character: i32, host: *const LifecycleHo
             if h.format_option(114) { 2 } else { 0 },
             *h.old_indent,
             ptr::null_mut(),
-            h.open,
         );
         *h.old_indent = 0;
         *e.cindent = true;
-        (a.open_fold)();
+        a.open_fold();
         result
     }
 }
@@ -447,9 +462,39 @@ pub unsafe extern "C" fn reovim_backspace_until_column(column: i32, host: *const
 
 impl LifecycleHost {
     #[inline]
-    pub(crate) unsafe fn visual_column(&self) -> i32 { unsafe { let e=&*(*self.arrow).edit; let v=super::viewport(e); crate::cursor::reovim_getviscol((*v).cursor) } }
+    pub(crate) unsafe fn visual_column(&self) -> i32 {
+        unsafe {
+            let e = &*(*self.arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::reovim_getviscol((*v).cursor)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn virtual_column(&self, a0: *mut core::ffi::c_void, a1: *mut Position, a2: *mut i32, a3: *mut i32, a4: *mut i32) { unsafe { let e=&*(*self.arrow).edit; let v=super::viewport(e); crate::cursor::plines::reovim_getvcol(a0, a1, a2, a3, a4, (*v).text) } }
+    pub(crate) unsafe fn virtual_column(
+        &self,
+        a0: *mut core::ffi::c_void,
+        a1: *mut Position,
+        a2: *mut i32,
+        a3: *mut i32,
+        a4: *mut i32,
+    ) {
+        unsafe {
+            let e = &*(*self.arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::plines::reovim_getvcol(a0, a1, a2, a3, a4, (*v).text)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn cell_width(&self, a0: *mut core::ffi::c_void, a1: *mut u8, a2: i32) -> i32 { unsafe { let e=&*(*self.arrow).edit; let v=super::viewport(e); crate::cursor::plines::reovim_win_chartabsize(a0, a1, a2, (*v).text) } }
+    pub(crate) unsafe fn cell_width(
+        &self,
+        a0: *mut core::ffi::c_void,
+        a1: *mut u8,
+        a2: i32,
+    ) -> i32 {
+        unsafe {
+            let e = &*(*self.arrow).edit;
+            let v = super::viewport(e);
+            crate::cursor::plines::reovim_win_chartabsize(a0, a1, a2, (*v).text)
+        }
+    }
 }

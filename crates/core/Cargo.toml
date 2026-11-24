@@ -6,3 +6,10 @@ publish = false
 
 [lib]
 crate-type = ["staticlib", "rlib"]
+
+[features]
+# `free_all_mem` of the retired memory.c; CMake enables it for EXITFREE builds.
+exitfree = []
+# C `main` entry point of the retired main.c; CMake enables it for nvim_bin builds
+# while keeping standalone C ABI test drivers free of duplicate `main` symbols.
+nvim-main = []

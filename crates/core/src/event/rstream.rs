@@ -2,7 +2,7 @@
 use super::{
     loop_state::{read, write},
     multiqueue as q,
-    rstream_host::{Host, native_host},
+    rstream_host::{self, Host, native_host},
     stream,
 };
 use crate::allocation::{reovim_alloc_block, reovim_free_block};
@@ -52,9 +52,9 @@ unsafe fn start_inner(s: *mut c_void, h: &Host) {
         let sh = &*h.stream;
         let uv = read::<*mut c_void>(s, sh.uvstream);
         if uv.is_null() {
-            (h.idle_start)(s.byte_add(sh.uv), idle_native);
+            rstream_host::uv_idle_start(s.byte_add(sh.uv), idle_native);
         } else {
-            (h.read_start)(uv, alloc_native, read_native);
+            rstream_host::uv_read_start(uv, alloc_native, read_native);
         }
     }
 }
@@ -63,9 +63,9 @@ unsafe fn stop_inner(s: *mut c_void, h: &Host) {
         let sh = &*h.stream;
         let uv = read::<*mut c_void>(s, sh.uvstream);
         if uv.is_null() {
-            (h.idle_stop)(s.byte_add(sh.uv));
+            rstream_host::uv_idle_stop(s.byte_add(sh.uv));
         } else {
-            (h.read_stop)(uv);
+            rstream_host::uv_read_stop(uv);
         }
     }
 }
@@ -137,7 +137,7 @@ unsafe fn read_callback(uv: *mut c_void, count: isize, _buf: *const c_void, h: &
                 invoke(s, true, h);
             } else {
                 (h.log_error)(s, count as i32);
-                (h.read_stop)(uv);
+                rstream_host::uv_read_stop(uv);
                 invoke(s, true, h);
             }
             return;
@@ -169,7 +169,7 @@ unsafe fn idle(handle: *mut c_void, h: &Host) {
             read(s, sh.fpos),
         );
         if result <= 0 {
-            (h.idle_stop)(s.byte_add(sh.uv));
+            rstream_host::uv_idle_stop(s.byte_add(sh.uv));
             invoke(s, true, h);
             return;
         }
@@ -275,26 +275,45 @@ unsafe extern "C" fn close_native(s: *mut c_void, data: *mut c_void) {
         close(s, data, native_host());
     }
 }
-macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Native read stream/handle/buffer layout and pending callback lifetime match the static host.
- #[unsafe(no_mangle)]
- pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret {unsafe{$kernel($($arg,)*&*h)}}
-}}
-export!(reovim_event_rstream_rstream_init_fd,init_fd,(loop_:*mut c_void,s:*mut c_void,fd:i32)->());
-export!(reovim_event_rstream_rstream_init_stream,init_stream,(s:*mut c_void,uv:*mut c_void)->());
-export!(reovim_event_rstream_rstream_init,init,(s:*mut c_void)->());
-export!(reovim_event_rstream_rstream_start_inner,start_inner,(s:*mut c_void)->());
-export!(reovim_event_rstream_rstream_stop_inner,stop_inner,(s:*mut c_void)->());
-export!(reovim_event_rstream_rstream_start,start,(s:*mut c_void,cb:Option<ReadCallback>,data:*mut c_void)->());
-export!(reovim_event_rstream_rstream_stop,stop,(s:*mut c_void)->());
-export!(reovim_event_rstream_alloc_cb,alloc,(handle:*mut c_void,suggested:usize,buf:*mut c_void)->());
-export!(reovim_event_rstream_read_cb,read_callback,(uv:*mut c_void,count:isize,buf:*const c_void)->());
-export!(reovim_event_rstream_rstream_space,space,(s:*mut c_void)->usize);
-export!(reovim_event_rstream_fread_idle_cb,idle,(handle:*mut c_void)->());
-export!(reovim_event_rstream_read_event,event,(argv:*mut *mut c_void)->());
-export!(reovim_event_rstream_rstream_available,available,(s:*mut c_void)->usize);
-export!(reovim_event_rstream_rstream_consume,consume,(s:*mut c_void,consumed:usize)->());
-export!(reovim_event_rstream_invoke_read_cb,invoke,(s:*mut c_void,eof:bool)->());
-export!(reovim_event_rstream_rstream_close_cb,close,(s:*mut c_void,data:*mut c_void)->());
-export!(reovim_event_rstream_rstream_may_close,may_close,(s:*mut c_void)->());
+macro_rules! export {
+    (shim $name:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Native read stream/handle/buffer layout and pending callback lifetime match the static host.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name($($arg: $ty,)* h: *const Host) -> $ret {
+            unsafe { $kernel($($arg,)* &*h) }
+        }
+    };
+    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        pub(crate) unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
+            unsafe { $kernel($($arg,)* &*h) }
+        }
+        /// # Safety
+        /// Retains Neovim's C read stream entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* native_host()) }
+        }
+    };
+    (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Retains Neovim's C read stream entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* native_host()) }
+        }
+    };
+}
+export!(entry "rstream_init_fd", entry_rstream_init_fd, reovim_event_rstream_rstream_init_fd, init_fd, (loop_: *mut c_void, s: *mut c_void, fd: i32) -> ());
+export!(entry "rstream_init_stream", entry_rstream_init_stream, init_stream, (s: *mut c_void, uv: *mut c_void) -> ());
+export!(entry "rstream_init", entry_rstream_init, reovim_event_rstream_rstream_init, init, (s: *mut c_void) -> ());
+export!(entry "rstream_start_inner", entry_rstream_start_inner, reovim_event_rstream_rstream_start_inner, start_inner, (s: *mut c_void) -> ());
+export!(entry "rstream_stop_inner", entry_rstream_stop_inner, reovim_event_rstream_rstream_stop_inner, stop_inner, (s: *mut c_void) -> ());
+export!(entry "rstream_start", entry_rstream_start, reovim_event_rstream_rstream_start, start, (s: *mut c_void, cb: Option<ReadCallback>, data: *mut c_void) -> ());
+export!(entry "rstream_stop", entry_rstream_stop, reovim_event_rstream_rstream_stop, stop, (s: *mut c_void) -> ());
+export!(entry "rstream_available", entry_rstream_available, reovim_event_rstream_rstream_available, available, (s: *mut c_void) -> usize);
+export!(entry "rstream_consume", entry_rstream_consume, reovim_event_rstream_rstream_consume, consume, (s: *mut c_void, consumed: usize) -> ());
+export!(entry "rstream_may_close", entry_rstream_may_close, reovim_event_rstream_rstream_may_close, may_close, (s: *mut c_void) -> ());
+export!(shim reovim_event_rstream_alloc_cb, alloc, (handle: *mut c_void, suggested: usize, buf: *mut c_void) -> ());
+export!(shim reovim_event_rstream_read_cb, read_callback, (uv: *mut c_void, count: isize, buf: *const c_void) -> ());
+export!(shim reovim_event_rstream_fread_idle_cb, idle, (handle: *mut c_void) -> ());

@@ -1,0 +1,96 @@
+//! Run startup Ex commands in their original script contexts.
+#![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
+
+use super::{main_retired as host, params::StartupParams};
+use crate::{
+    allocation::xfree,
+    command::services::do_cmdline_cmd,
+    environment::access::os_getenv,
+    runtime::{estack_pop, estack_push},
+    value::expression::evaluator::parser::ScriptContext,
+};
+use core::ffi::{c_char, c_int, c_void};
+use core::ptr;
+
+unsafe extern "C" {
+    fn qf_jump(info: *mut c_void, direction: c_int, error: c_int, force: c_int);
+}
+
+pub(super) unsafe fn execute_env(env: *const c_char) -> c_int {
+    unsafe {
+        let cmd = os_getenv(env.cast());
+        if cmd.is_null() {
+            return 0;
+        }
+        let context = (&raw mut host::current_sctx).cast::<ScriptContext>();
+        estack_push(7, env.cast_mut().cast(), 0);
+        let saved = *context;
+        (*context).id = -4;
+        (*context).sequence = 0;
+        (*context).line = 0;
+        do_cmdline_cmd(cmd);
+        estack_pop();
+        *context = saved;
+        xfree(cmd.cast());
+        1
+    }
+}
+
+pub(super) unsafe fn exe_pre_commands(params: *const StartupParams) {
+    unsafe {
+        let count = (*params).n_pre_commands;
+        if count <= 0 {
+            return;
+        }
+        let cmds = (*params).pre_commands.as_ptr();
+        let context = (&raw mut host::current_sctx).cast::<ScriptContext>();
+        *host::startup_cursor() = 0;
+        estack_push(6, c"pre-vimrc command line".as_ptr().cast_mut().cast(), 0);
+        (*context).id = -2;
+        for i in 0..count as usize {
+            do_cmdline_cmd((*cmds.add(i)).cast());
+        }
+        estack_pop();
+        (*context).id = 0;
+        host::startup_time_msg(c"--cmd commands".as_ptr());
+    }
+}
+
+pub(super) unsafe fn exe_commands(params: *const StartupParams) {
+    unsafe {
+        let cmds = (*params).commands.as_ptr();
+        let to_free = (*params).cmds_tofree.as_ptr();
+        let count = (*params).n_commands;
+        let tagname = (*params).tagname;
+        let quickfix = (*params).edit_type == host::EDIT_QF;
+        let context = (&raw mut host::current_sctx).cast::<ScriptContext>();
+        host::msg_scroll = 1;
+        let cursor = host::startup_cursor();
+        if tagname.is_null() && *cursor <= 1 {
+            *cursor = 0;
+        }
+        estack_push(6, c"command line".as_ptr().cast_mut().cast(), 0);
+        (*context).id = -3;
+        (*context).sequence = 0;
+        for i in 0..count as usize {
+            do_cmdline_cmd((*cmds.add(i)).cast());
+            if *to_free.add(i) != 0 {
+                xfree((*cmds.add(i)).cast());
+            }
+        }
+        estack_pop();
+        (*context).id = 0;
+        // A command may have switched windows or entered Ex mode.
+        let cursor = host::startup_cursor();
+        if *cursor == 0 {
+            *cursor = 1;
+        }
+        if !host::exmode_active {
+            host::msg_scroll = 0;
+        }
+        if quickfix {
+            qf_jump(ptr::null_mut(), 0, 0, 0);
+        }
+        host::startup_time_msg(c"executing command arguments".as_ptr());
+    }
+}

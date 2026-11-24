@@ -1,18 +1,21 @@
 //! Ex Normal execution, saved typeahead and debugger state on Native-owned storage.
 use super::{
     arguments::reovim_cmd_check_nextcmd,
-    filename::FilenameHost,
+    filename::{FilenameHost, filename_error_text},
     lifecycle::{LifecycleHost, reovim_cmd_expression_locked},
     lines::{Getter, LineHost, reovim_cmd_getline_cookie, reovim_cmd_getline_equal},
     operations::{OperationHost, Operator, cursor},
     ranges::{Exarg, RangeHost, read},
-    services::ServiceHost,
+    services::{ServiceHost, format_single_string},
 };
 use crate::{
     allocation::{reovim_xfree, reovim_xmalloc},
     ex_eval::lifecycle::LifecycleHost as ExceptionLifecycle,
     garray::string_len,
+    grapheme::utfc_ptr2len,
     input::buffer::{SavedTypeahead, TypeBuffer},
+    message::{FormatArg, emsg, smsg_fmt},
+    screen::redraw_later,
 };
 use core::{ffi::c_void, mem, ptr};
 #[repr(C)]
@@ -75,7 +78,6 @@ pub struct NormalCommandHost {
     pub save_typeahead: unsafe extern "C" fn(*mut SavedTypeahead),
     pub restore_typeahead: unsafe extern "C" fn(*mut SavedTypeahead),
     pub shape: unsafe extern "C" fn(),
-    pub cursor_column: unsafe extern "C" fn(*mut c_void),
     pub execute_register: unsafe extern "C-unwind" fn(i32, i32, i32, i32) -> i32,
     pub beep: unsafe extern "C" fn(),
     pub stuff_empty: unsafe extern "C" fn() -> bool,
@@ -93,12 +95,10 @@ pub struct NormalCommandHost {
     pub scrolloff: unsafe extern "C" fn(*mut c_void) -> i64,
     pub scroll_up: unsafe extern "C" fn(*mut c_void, i32, bool) -> bool,
     pub scroll_down: unsafe extern "C" fn(*mut c_void, i32, i32) -> bool,
-    pub redraw: unsafe extern "C" fn(*mut c_void, i32),
     pub correct_cursor: unsafe extern "C" fn(*mut c_void),
     pub check_mark: unsafe extern "C" fn(),
     pub verbose_enter: unsafe extern "C" fn(),
     pub verbose_leave: unsafe extern "C" fn(),
-    pub verbose_message: unsafe extern "C-unwind" fn(i32, *const u8),
     pub puts: unsafe extern "C" fn(*const u8),
     pub exception_variable: unsafe extern "C" fn(*mut u8) -> *mut u8,
     pub throwpoint_variable: unsafe extern "C" fn(*mut u8) -> *mut u8,
@@ -106,10 +106,7 @@ pub struct NormalCommandHost {
     pub source_getter: *const c_void,
     pub function_line: unsafe extern "C" fn(*mut c_void),
     pub script_line: unsafe extern "C" fn(),
-    pub estack_push: unsafe extern "C" fn(i32, *mut u8, i32) -> *mut c_void,
-    pub estack_pop: unsafe extern "C" fn(),
     pub estack_check: unsafe extern "C" fn(i32),
-    pub format_uncaught: unsafe extern "C" fn(*mut u8, usize, *const u8),
     pub multiline_error: unsafe extern "C-unwind" fn(*const u8, bool),
 }
 unsafe fn id(h: &NormalCommandHost, i: usize) -> i32 {
@@ -232,7 +229,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_at(e: *mut Exarg, host: *const NormalC
         let h = &*host;
         let old_len = (*h.type_buffer).length;
         (*cursor(&*h.operations)).line = (*e).line2;
-        (h.cursor_column)(win(h));
+        (*crate::host_tables::window()).check_cursor_col(win(h));
         let register = if *(*e).arg == 0 {
             i32::from(b'@')
         } else {
@@ -310,9 +307,8 @@ pub unsafe extern "C-unwind" fn reovim_execute_normal_command(
 pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg, host: *const NormalCommandHost) {
     unsafe {
         let h = &*host;
-        let file = &*h.filename;
         if !(*slot::<*mut c_void>(*(*h.range).buffer, 0, h)).is_null() && *h.state & id(h, 2) != 0 {
-            (file.error)(
+            emsg(
                 c"Can't re-enter normal mode from terminal mode"
                     .as_ptr()
                     .cast(),
@@ -320,17 +316,17 @@ pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg, host: *const Nor
             return;
         }
         if reovim_cmd_expression_locked(h.lifecycle) {
-            (file.error)((file.error_text)(14));
+            emsg(filename_error_text(14));
             return;
         }
         if i64::from(*h.normal_busy) >= *h.maximum_depth {
-            (file.error)((file.error_text)(15));
+            emsg(filename_error_text(15));
             return;
         }
         let mut extra = 0;
         let mut p = (*e).arg;
         while *p != 0 {
-            let mut n = (file.character_length)(p) - 1;
+            let mut n = utfc_ptr2len(p) - 1;
             while n > 0 {
                 p = p.add(1);
                 if *p == id(h, 3) as u8 {
@@ -352,7 +348,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg, host: *const Nor
             while *p != 0 {
                 *arg.add(len) = *p;
                 len += 1;
-                let mut n = (file.character_length)(p) - 1;
+                let mut n = utfc_ptr2len(p) - 1;
                 while n > 0 {
                     p = p.add(1);
                     *arg.add(len) = *p;
@@ -413,7 +409,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_wincmd(e: *mut Exarg, host: *const Nor
         let mut extra = 0;
         let p = if matches!(*(*e).arg, b'g' | 7) {
             if *(*e).arg.add(1) == 0 {
-                ((*h.filename).error)(((*h.filename).error_text)(13));
+                emsg(filename_error_text(13));
                 return;
             }
             extra = i32::from(*(*e).arg.add(1));
@@ -424,7 +420,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_wincmd(e: *mut Exarg, host: *const Nor
         (*e).nextcmd = reovim_cmd_check_nextcmd(p);
         let p = crate::text::reovim_text_skipwhite(p);
         if *p != 0 && *p != b'"' && (*e).nextcmd.is_null() {
-            ((*h.filename).error)(((*h.filename).error_text)(13));
+            emsg(filename_error_text(13));
         } else if (*e).skip == 0 {
             *h.postponed_flags = *h.modifier_split;
             *h.postponed_tab = *h.modifier_tab;
@@ -449,7 +445,7 @@ pub unsafe extern "C" fn reovim_ex_syncbind(host: *const NormalCommandHost) {
         let mut top = 1;
         if *slot::<i32>(win(h), 1, h) != 0 {
             top = (h.virtual_topline)(win(h));
-            let mut w = *slot::<*mut c_void>(*(*h.range).tab, 2, h);
+            let mut w = *(*h.range).first_window;
             while !w.is_null() {
                 let b = *slot::<*mut c_void>(w, 3, h);
                 if *slot::<i32>(w, 1, h) != 0 && !b.is_null() {
@@ -461,7 +457,7 @@ pub unsafe extern "C" fn reovim_ex_syncbind(host: *const NormalCommandHost) {
             }
             top = top.max(1);
         }
-        let mut w = *slot::<*mut c_void>(*(*h.range).tab, 2, h);
+        let mut w = *(*h.range).first_window;
         while !w.is_null() {
             if *slot::<i32>(w, 1, h) != 0 {
                 let y = top - (h.virtual_topline)(w);
@@ -471,7 +467,7 @@ pub unsafe extern "C" fn reovim_ex_syncbind(host: *const NormalCommandHost) {
                     (h.scroll_down)(w, -y, 1);
                 }
                 *slot::<i32>(w, 4, h) = top;
-                (h.redraw)(w, id(h, 8));
+                redraw_later(w, id(h, 8));
                 (h.correct_cursor)(w);
                 *slot::<bool>(w, 5, h) = true;
             }
@@ -499,7 +495,15 @@ pub unsafe extern "C-unwind" fn reovim_verbose_command(
         let life = &*h.exceptions;
         *life.no_wait += 1;
         (h.verbose_enter)();
-        (h.verbose_message)(line, cmd);
+        if line == 0 {
+            smsg_fmt(0, c"Executing: %s".as_ptr().cast(), &[FormatArg::Str(cmd)]);
+        } else {
+            smsg_fmt(
+                0,
+                c"line %llu: %s".as_ptr().cast(),
+                &[FormatArg::Unsigned(line as u64), FormatArg::Str(cmd)],
+            );
+        }
         if *life.silent == 0 {
             (h.puts)(c"\n".as_ptr().cast());
         }
@@ -618,7 +622,6 @@ crate::foundations::layout!(
         save_typeahead,
         restore_typeahead,
         shape,
-        cursor_column,
         execute_register,
         beep,
         stuff_empty,
@@ -636,12 +639,10 @@ crate::foundations::layout!(
         scrolloff,
         scroll_up,
         scroll_down,
-        redraw,
         correct_cursor,
         check_mark,
         verbose_enter,
         verbose_leave,
-        verbose_message,
         puts,
         exception_variable,
         throwpoint_variable,
@@ -649,10 +650,7 @@ crate::foundations::layout!(
         source_getter,
         function_line,
         script_line,
-        estack_push,
-        estack_pop,
         estack_check,
-        format_uncaught,
         multiline_error
     }
 );
@@ -673,7 +671,12 @@ pub unsafe extern "C-unwind" fn reovim_handle_did_throw(host: *const NormalComma
         let allocation = (*(*(*h.range).lookup).arguments).allocation;
         match (*exception).kind {
             0 => {
-                (h.format_uncaught)(file.io, file.io_size, (*exception).value);
+                format_single_string(
+                    file.io,
+                    file.io_size,
+                    c"E605: Exception not caught: %s".as_ptr().cast(),
+                    (*exception).value,
+                );
                 text = crate::allocation::reovim_xstrdup(file.io, allocation);
             }
             1 => {
@@ -682,7 +685,11 @@ pub unsafe extern "C-unwind" fn reovim_handle_did_throw(host: *const NormalComma
             }
             _ => {}
         }
-        (h.estack_push)(id(h, 22), (*exception).throw_name, (*exception).throw_line);
+        crate::runtime::reovim_estack_push(
+            id(h, 22),
+            (*exception).throw_name,
+            (*exception).throw_line,
+        );
         let stack_len = (*(*h.lines).stack).len;
         (*(*primitive.current).cast::<crate::ex_eval::lifecycle::Exception>()).throw_name =
             ptr::null_mut();
@@ -704,11 +711,11 @@ pub unsafe extern "C-unwind" fn reovim_handle_did_throw(host: *const NormalComma
                 }
             }
         } else if !text.is_null() {
-            (file.error)(text);
+            emsg(text);
             reovim_xfree(text.cast(), allocation);
         }
         reovim_xfree((file.sourcing_name)().cast_mut().cast(), allocation);
         (h.estack_check)(stack_len);
-        (h.estack_pop)();
+        crate::runtime::reovim_estack_pop();
     }
 }

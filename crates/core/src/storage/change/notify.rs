@@ -27,7 +27,6 @@ pub struct NotifyHost {
 }
 /// # Safety
 /// Buffer stays live during readonly autocommands and Native message services.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_warning(
     buffer: *mut c_void,
     column: i32,
@@ -69,7 +68,6 @@ pub unsafe extern "C-unwind" fn reovim_change_warning(
 }
 /// # Safety
 /// Buffer remains live during message and swap creation callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_modified(
     buffer: *mut c_void,
     host: *const NotifyHost,

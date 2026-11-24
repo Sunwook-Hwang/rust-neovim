@@ -114,3 +114,6 @@ crate::foundations::layout!(
         string
     }
 );
+
+#[path = "viewport_builtins_funcs_retired.rs"]
+pub(crate) mod viewport_builtins_funcs_retired;

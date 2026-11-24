@@ -19,36 +19,56 @@ pub struct WriteHost {
     pub sandbox: *const i32,
     pub new_buffer: *mut BufferReference,
     pub redraw_tabline: *mut bool,
-    pub error: unsafe extern "C-unwind" fn(i32, *const u8),
-    pub node_type: unsafe extern "C" fn(*const u8) -> i32,
     pub mkdir: unsafe extern "C" fn(*mut u8, i32) -> i32,
-    pub changed: unsafe extern "C" fn() -> bool,
-    pub no_filename: unsafe extern "C" fn(*const c_void) -> bool,
-    pub exists: unsafe extern "C" fn(*const u8) -> bool,
-    pub write: unsafe extern "C-unwind" fn(*mut Exarg) -> i32,
-    pub bang: unsafe extern "C-unwind" fn(i32, *mut Exarg, bool, bool, bool),
     pub short_message: unsafe extern "C" fn(i32) -> bool,
     pub file_info: unsafe extern "C" fn(i32, i32, bool),
-    pub autocmd: unsafe extern "C-unwind" fn(i32, *mut u8, *mut u8, bool, *mut c_void) -> bool,
-    pub aborting: unsafe extern "C" fn() -> bool,
-    pub set_name: unsafe extern "C-unwind" fn(*mut c_void, *mut u8, *mut u8, bool) -> i32,
-    pub new_named: unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32, i32) -> *mut c_void,
-    pub auto_directory: unsafe extern "C-unwind" fn(),
     pub can_set: unsafe extern "C-unwind" fn(i32) -> bool,
-    pub text_locked: unsafe extern "C-unwind" fn() -> bool,
     pub buffer_locked: unsafe extern "C-unwind" fn() -> bool,
     pub expand: unsafe extern "C" fn(*mut c_void, *mut *mut u8, *mut *mut u8),
     pub other_file: unsafe extern "C" fn(*mut u8) -> bool,
     pub check_cursor: unsafe extern "C" fn(*mut c_void),
-    pub edit: unsafe extern "C-unwind" fn(
-        i32,
-        *mut u8,
-        *mut u8,
-        *mut Exarg,
-        i32,
-        i32,
-        *mut c_void,
-    ) -> i32,
+}
+unsafe fn write_error(kind: i32, name: *const u8) {
+    unsafe {
+        match kind {
+            0 => {
+                crate::message::emsg(
+                    c"E12: Command not allowed in secure mode in current dir or tag search"
+                        .as_ptr()
+                        .cast(),
+                );
+            }
+            1 => {
+                crate::message::emsg(c"E48: Not allowed in sandbox".as_ptr().cast());
+            }
+            2 => {
+                crate::message::semsg_fmt(
+                    c"E503: \"%s\" is not a file or writable device"
+                        .as_ptr()
+                        .cast(),
+                    &[crate::message::FormatArg::Str(name)],
+                );
+            }
+            3 => {
+                crate::message::emsg(
+                    c"E142: File not written: Writing is disabled by 'write' option"
+                        .as_ptr()
+                        .cast(),
+                );
+            }
+            4 => {
+                crate::message::semsg_fmt(
+                    c"E143: Autocommands unexpectedly deleted new buffer %s"
+                        .as_ptr()
+                        .cast(),
+                    &[crate::message::FormatArg::Str(name)],
+                );
+            }
+            _ => {
+                crate::message::emsg(c"E474: Invalid argument".as_ptr().cast());
+            }
+        }
+    }
 }
 unsafe fn id(h: &WriteHost, i: usize) -> i32 {
     unsafe { *h.ids.add(i) }
@@ -67,17 +87,16 @@ unsafe fn free(p: *mut u8, h: &WriteHost) {
 }
 /// # Safety
 /// Host globals and callbacks must retain Native lifetimes across error reporting.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_write_secure(host: *const WriteHost) -> bool {
+pub(crate) unsafe extern "C-unwind" fn reovim_write_secure(host: *const WriteHost) -> bool {
     unsafe {
         let h = &*host;
         if *h.secure != 0 {
             *h.secure = 2;
-            (h.error)(0, ptr::null());
+            write_error(0, ptr::null());
             return true;
         }
         if *h.sandbox != 0 {
-            (h.error)(1, ptr::null());
+            write_error(1, ptr::null());
             return true;
         }
         false
@@ -85,15 +104,14 @@ pub unsafe extern "C-unwind" fn reovim_write_secure(host: *const WriteHost) -> b
 }
 /// # Safety
 /// Name is a terminated Native path, borrowed by the filesystem and message services.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_write_writable(
+pub(crate) unsafe extern "C-unwind" fn reovim_write_writable(
     name: *const u8,
     host: *const WriteHost,
 ) -> i32 {
     unsafe {
         let h = &*host;
-        if (h.node_type)(name) == id(h, 0) {
-            (h.error)(2, name);
+        if crate::filesystem::executable::reovim_os_nodetype(name) == id(h, 0) {
+            write_error(2, name);
             0
         } else {
             1
@@ -102,24 +120,22 @@ pub unsafe extern "C-unwind" fn reovim_write_writable(
 }
 /// # Safety
 /// Host refers to live writing options and error services.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_write_disabled(host: *const WriteHost) -> bool {
+pub(crate) unsafe extern "C-unwind" fn reovim_write_disabled(host: *const WriteHost) -> bool {
     unsafe {
         let h = &*host;
         if *(*h.buffers).write != 0 {
             return false;
         }
-        (h.error)(3, ptr::null());
+        write_error(3, ptr::null());
         true
     }
 }
 /// # Safety
 /// Name is owned by the Native allocator and consumed exactly once.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_write_deleted(name: *mut u8, host: *const WriteHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_write_deleted(name: *mut u8, host: *const WriteHost) {
     unsafe {
         let h = &*host;
-        (h.error)(
+        write_error(
             4,
             if name.is_null() {
                 c"".as_ptr().cast()
@@ -134,8 +150,7 @@ pub unsafe extern "C-unwind" fn reovim_write_deleted(name: *mut u8, host: *const
 }
 /// # Safety
 /// Exarg and name are valid for the synchronous filesystem callback.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_write_mkdir(
+pub(crate) unsafe extern "C-unwind" fn reovim_write_mkdir(
     e: *mut Exarg,
     name: *mut u8,
     host: *const WriteHost,
@@ -147,23 +162,22 @@ pub unsafe extern "C-unwind" fn reovim_write_mkdir(
 }
 /// # Safety
 /// Buffer fields are re-read after Native services that may reenter the editor.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_update(e: *mut Exarg, host: *const WriteHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_update(e: *mut Exarg, host: *const WriteHost) {
     unsafe {
         let h = &*host;
-        if (h.changed)()
-            || (!(h.no_filename)(buf(h))
+        let undo = (*crate::host_tables::storage_change()).undo;
+        if crate::storage::undo::reovim_undo_current_changed(undo)
+            || (!crate::value::window::bt_nofilename(&*crate::host_tables::window(), buf(h))
                 && !(*slot::<*mut u8>(buf(h), 0, h)).is_null()
-                && !(h.exists)(*slot::<*mut u8>(buf(h), 0, h)))
+                && !crate::filesystem::os_path_exists(*slot::<*mut u8>(buf(h), 0, h)))
         {
-            (h.write)(e);
+            super::write_controller::reovim_do_write(e, (*crate::host_tables::file_edit()).write);
         }
     }
 }
 /// # Safety
 /// Exarg is mutable and all line counts come from the live current buffer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_write(e: *mut Exarg, host: *const WriteHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_write(e: *mut Exarg, host: *const WriteHost) {
     unsafe {
         let h = &*host;
         if (*e).cmdidx == id(h, 1) {
@@ -171,16 +185,22 @@ pub unsafe extern "C-unwind" fn reovim_ex_write(e: *mut Exarg, host: *const Writ
             (*e).line2 = lines(&*h.range);
         }
         if (*e).usefilter != 0 {
-            (h.bang)(1, e, false, true, false);
+            super::shell_controller::reovim_do_bang(
+                1,
+                e,
+                false,
+                true,
+                false,
+                (*crate::quickfix::dummy::host()).shell,
+            );
         } else {
-            (h.write)(e);
+            super::write_controller::reovim_do_write(e, (*crate::host_tables::file_edit()).write);
         }
     }
 }
 /// # Safety
 /// Command has a second character, as required by the Native command table.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_wnext(e: *mut Exarg, host: *const WriteHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_wnext(e: *mut Exarg, host: *const WriteHost) {
     unsafe {
         let h = &*host;
         let index = *slot::<i32>(win(h), 4, h);
@@ -191,20 +211,24 @@ pub unsafe extern "C-unwind" fn reovim_ex_wnext(e: *mut Exarg, host: *const Writ
         };
         (*e).line1 = 1;
         (*e).line2 = lines(&*h.range);
-        if (h.write)(e) != 0 {
-            ((*h.buffers).argument_file)(e, next);
+        if super::write_controller::reovim_do_write(e, (*crate::host_tables::file_edit()).write)
+            != 0
+        {
+            super::ex_cmds_retired::do_argfile(e, next);
         }
     }
 }
 /// # Safety
 /// Name and buffer ownership follow Native setfname/autocommand reentry contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_write_rename(name: *mut u8, host: *const WriteHost) -> i32 {
+pub(crate) unsafe extern "C-unwind" fn reovim_write_rename(
+    name: *mut u8,
+    host: *const WriteHost,
+) -> i32 {
     unsafe {
         let h = &*host;
         let original = buf(h);
-        (h.autocmd)(id(h, 2), ptr::null_mut(), ptr::null_mut(), false, buf(h));
-        if original != buf(h) || (h.aborting)() {
+        crate::autocmd::apply_autocmds(id(h, 2), ptr::null(), ptr::null(), false, buf(h));
+        if original != buf(h) || crate::ex_eval::aborting() {
             return 0;
         }
         let full = *slot::<*mut u8>(buf(h), 0, h);
@@ -212,33 +236,37 @@ pub unsafe extern "C-unwind" fn reovim_write_rename(name: *mut u8, host: *const 
         let display = *slot::<*mut u8>(buf(h), 2, h);
         *slot::<*mut u8>(buf(h), 0, h) = ptr::null_mut();
         *slot::<*mut u8>(buf(h), 1, h) = ptr::null_mut();
-        if (h.set_name)(buf(h), name, ptr::null_mut(), true) == 0 {
+        if crate::value::window::frame::direct::setfname(buf(h), name, ptr::null_mut(), true) == 0 {
             *slot::<*mut u8>(buf(h), 0, h) = full;
             *slot::<*mut u8>(buf(h), 1, h) = short;
             return 0;
         }
         *slot::<i32>(buf(h), 3, h) |= id(h, 4);
         if !display.is_null() && *display != 0 {
-            let old = (h.new_named)(full, display, (*cursor(&*h.operations)).line, 0);
+            let old = crate::value::window::frame::direct::buflist_new(
+                full,
+                display,
+                (*cursor(&*h.operations)).line,
+                0,
+            );
             if !old.is_null() && *(*h.buffers).modifier_flags & id(h, 5) == 0 {
                 *slot::<i32>(win(h), 5, h) = *slot::<i32>(old, 6, h);
             }
         }
         free(full, h);
         free(short, h);
-        (h.autocmd)(id(h, 3), ptr::null_mut(), ptr::null_mut(), false, buf(h));
-        (h.auto_directory)();
+        crate::autocmd::apply_autocmds(id(h, 3), ptr::null(), ptr::null(), false, buf(h));
+        crate::value::window::frame::direct::do_autochdir();
         1
     }
 }
 /// # Safety
 /// Exarg strings and live current buffer fields retain Native command lifetimes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_ex_file(e: *mut Exarg, host: *const WriteHost) {
+pub(crate) unsafe extern "C-unwind" fn reovim_ex_file(e: *mut Exarg, host: *const WriteHost) {
     unsafe {
         let h = &*host;
         if (*e).addr_count > 0 && (*(*e).arg != 0 || (*e).line2 > 0 || (*e).addr_count > 1) {
-            (h.error)(5, ptr::null());
+            write_error(5, ptr::null());
             return;
         }
         if *(*e).arg != 0 || (*e).addr_count == 1 {
@@ -254,8 +282,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_file(e: *mut Exarg, host: *const Write
 }
 /// # Safety
 /// Expanded filenames are owned by the Native allocator and editor callbacks may replace buffer/window.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_write_getfile(
+pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
     number: i32,
     mut full: *mut u8,
     mut short: *mut u8,
@@ -266,7 +293,10 @@ pub unsafe extern "C-unwind" fn reovim_write_getfile(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        if !(h.can_set)(i32::from(force)) || (h.text_locked)() || (h.buffer_locked)() {
+        if !(h.can_set)(i32::from(force))
+            || (*crate::host_tables::window()).text_locked()
+            || (h.buffer_locked)()
+        {
             return id(h, 7);
         }
         let mut owned = ptr::null_mut();
@@ -280,19 +310,20 @@ pub unsafe extern "C-unwind" fn reovim_write_getfile(
         if other {
             *(*h.buffers).no_wait += 1;
         }
+        let undo = (*crate::host_tables::storage_change()).undo;
         if other
             && !force
             && *slot::<i32>(buf(h), 7, h) == 1
-            && !((*h.buffers).hide)(buf(h))
-            && (h.changed)()
+            && !super::ex_cmds_retired::buf_hide(buf(h))
+            && crate::storage::undo::reovim_undo_current_changed(undo)
             && reovim_cmd_autowrite(buf(h), force, h.buffers) == 0
         {
             if *(*h.buffers).confirm != 0 && *(*h.buffers).write != 0 {
                 reovim_cmd_dialog_changed(buf(h), false, h.buffers);
             }
-            if (h.changed)() {
+            if crate::storage::undo::reovim_undo_current_changed(undo) {
                 *(*h.buffers).no_wait -= 1;
-                ((*h.buffers).no_write)();
+                super::ex_cmds_retired::no_write_message();
                 free(owned, h);
                 return id(h, 8);
             }
@@ -311,12 +342,14 @@ pub unsafe extern "C-unwind" fn reovim_write_getfile(
             ((*h.operations).begin)(id(h, 11));
             id(h, 9)
         } else {
-            let flags = if ((*h.buffers).hide)(buf(h)) {
+            let flags = if super::ex_cmds_retired::buf_hide(buf(h)) {
                 id(h, 12)
             } else {
                 0
             } + if force { id(h, 13) } else { 0 };
-            if (h.edit)(number, full, short, ptr::null_mut(), line, flags, win(h)) == 1 {
+            if super::file_edit::do_ecmd(number, full, short, ptr::null_mut(), line, flags, win(h))
+                == 1
+            {
                 id(h, 10)
             } else {
                 id(h, 7)
@@ -339,27 +372,13 @@ crate::foundations::layout!(
         sandbox,
         new_buffer,
         redraw_tabline,
-        error,
-        node_type,
         mkdir,
-        changed,
-        no_filename,
-        exists,
-        write,
-        bang,
         short_message,
         file_info,
-        autocmd,
-        aborting,
-        set_name,
-        new_named,
-        auto_directory,
         can_set,
-        text_locked,
         buffer_locked,
         expand,
         other_file,
-        check_cursor,
-        edit
+        check_cursor
     }
 );

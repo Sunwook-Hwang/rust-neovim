@@ -89,7 +89,6 @@ macro_rules! command {
     ($name:ident,$e:ident,$h:ident,$body:block) => {
         /// # Safety
         /// Command fields, Native state and kernel services follow the original Ex command contract.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C-unwind" fn $name($e: *mut c_void, host: *const CommandHost) {
             unsafe {
                 let $h = &*host;

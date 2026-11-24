@@ -4,7 +4,16 @@ use super::*;
 pub struct EntryHost {
     pub mapping: *const MappingHost,
     pub secure: *mut i32,
-    pub show_secure_command: unsafe extern "C" fn(*const u8),
+}
+impl EntryHost {
+    #[inline]
+    pub(crate) unsafe fn show_secure_command(&self, command: *const u8) {
+        unsafe {
+            let m = (*(*self.mapping).input).messages;
+            crate::message::reovim_msg_outtrans(command, 0, false, m);
+            crate::message::reovim_msg_putchar(b'\n' as i32, m);
+        }
+    }
 }
 /// # Safety
 /// Strings and mapping state remain live through keycode expansion and table insertion.
@@ -96,7 +105,7 @@ pub unsafe extern "C" fn reovim_mapping_ex(
                 .cast::<u8>()
                 .add(options.completion_ex_command)
                 .cast::<*const u8>();
-            (e.show_secure_command)(text);
+            e.show_secure_command(text);
         }
         reovim_do_exmap(command, 0, h);
     }

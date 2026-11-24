@@ -1,13 +1,12 @@
 //! Input state owns only its growing line buffer and conversion descriptor.
-use super::Host;
+use super::retired;
 use crate::{
     storage::memline,
-    value::{
-        List, ListItem, Value,
-        mbyte::{Conversion, MbyteHost},
-    },
+    value::{List, ListItem, Value, mbyte::Conversion},
 };
 use core::{ffi::c_void, ptr};
+const MAX_LINE: usize = 4096;
+const EINTR: i32 = 4;
 #[repr(C)]
 pub struct State {
     pub line: *mut u8,
@@ -24,68 +23,45 @@ pub struct State {
     pub last: i32,
     pub conversion: Conversion,
 }
-#[repr(C)]
-pub struct InputHost {
-    pub ownership: *const Host,
-    pub mbyte: *const MbyteHost,
-    pub memline: *const memline::Host,
-    pub io: *mut u8,
-    pub io_size: usize,
-    pub max_line: usize,
-    pub crnl: bool,
-    pub errno: unsafe extern "C" fn() -> *mut i32,
-    pub interrupted: i32,
-    pub read: unsafe extern "C" fn(*mut u8, i32, *mut c_void) -> *mut u8,
-    pub close: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub open: unsafe extern "C" fn(*const u8, *const u8) -> *mut c_void,
-    pub stdin_fd: unsafe extern "C" fn() -> i32,
-    pub fdopen: unsafe extern "C" fn(i32, *const u8) -> *mut c_void,
-    pub open_error: unsafe extern "C" fn(*const u8),
-}
-unsafe fn grow(s: *mut State, n: usize, h: &InputHost) -> *mut u8 {
+unsafe fn grow(s: *mut State, n: usize) -> *mut u8 {
     unsafe {
-        (*s).length = if n > h.max_line { h.max_line - 1 } else { n };
+        (*s).length = if n > MAX_LINE { MAX_LINE - 1 } else { n };
         if (*s).growing.is_null() {
-            (*s).growing = ((*(*h.ownership).values).malloc)((*s).length + 1).cast();
+            (*s).growing = (retired::reovim_value_host.malloc)((*s).length + 1).cast();
             (*s).capacity = (*s).length;
         } else if (*s).length > (*s).capacity {
-            (*s).growing = ((*h.ownership).reallocate)((*s).growing.cast(), (*s).length + 1).cast();
+            (*s).growing = crate::allocation::xrealloc((*s).growing.cast(), (*s).length + 1).cast();
             (*s).capacity = (*s).length;
         }
         (*s).growing
     }
 }
-unsafe fn select(s: *mut State, n: usize, h: &InputHost) {
+unsafe fn select(s: *mut State, n: usize) {
     unsafe {
-        if n > h.io_size - 2 {
-            (*s).line = grow(s, n, h);
+        if n > retired::IOSIZE - 2 {
+            (*s).line = grow(s, n);
         } else {
-            (*s).line = h.io;
+            (*s).line = &raw mut retired::IObuff;
             (*s).length = n;
         }
     }
 }
-unsafe fn string(s: *mut State, h: &InputHost) -> i32 {
+unsafe fn string(s: *mut State) -> i32 {
     unsafe {
         let p = (*s).string;
         if *p == 0 {
             return 2;
         }
-        let mut n = 0;
-        while *p.add(n) != 0 && *p.add(n) != b'\n' {
-            n += 1;
-        }
-        if *p.add(n) == b'\n' {
-            n += 1;
-        }
-        select(s, n, h);
+        let end = crate::text::reovim_text_find_nul(p, b'\n' as _);
+        let n = end.offset_from(p) as usize + usize::from(*end != 0);
+        select(s, n);
         ptr::copy_nonoverlapping(p, (*s).line, (*s).length);
         *(*s).line.add((*s).length) = 0;
         (*s).string = p.add(n);
         1
     }
 }
-unsafe fn list(s: *mut State, h: &InputHost) -> i32 {
+unsafe fn list(s: *mut State) -> i32 {
     unsafe {
         let mut p = (*s).item;
         while !p.is_null() && ((*p).value.kind != 2 || (*p).value.data.string.is_null()) {
@@ -96,22 +72,32 @@ unsafe fn list(s: *mut State, h: &InputHost) -> i32 {
             return 2;
         }
         let text = (*p).value.data.string;
-        select(s, crate::text::length(text), h);
+        unsafe extern "C" {
+            fn strnlen(text: *const core::ffi::c_char, max: usize) -> usize;
+        }
+        select(
+            s,
+            strnlen(
+                text.cast(),
+                MAX_LINE.max(retired::IOSIZE - 2).saturating_add(1),
+            ),
+        );
         ptr::copy_nonoverlapping(text, (*s).line, (*s).length);
         *(*s).line.add((*s).length) = 0;
         (*s).item = (*p).next;
         1
     }
 }
-unsafe fn buffer(s: *mut State, h: &InputHost) -> i32 {
+unsafe fn buffer(s: *mut State) -> i32 {
     unsafe {
         if (*s).number > (*s).last {
             return 2;
         }
-        let p = memline::reovim_ml_get_buf((*s).buffer, (*s).number, h.memline);
-        let n = memline::reovim_ml_get_length((*s).buffer, (*s).number, h.memline) as usize;
+        let ml = &raw const retired::reovim_memline_host;
+        let p = memline::reovim_ml_get_buf((*s).buffer, (*s).number, ml);
+        let n = memline::reovim_ml_get_length((*s).buffer, (*s).number, ml) as usize;
         (*s).number = (*s).number.wrapping_add(1);
-        select(s, n, h);
+        select(s, n);
         let length = (*s).length;
         let destination = (*s).line;
         // Both ends stay within the known source length; no padding is read.
@@ -140,31 +126,34 @@ unsafe fn buffer(s: *mut State, h: &InputHost) -> i32 {
         1
     }
 }
-unsafe fn file(s: *mut State, h: &InputHost) -> i32 {
+unsafe fn file(s: *mut State) -> i32 {
     unsafe {
+        let io = &raw mut retired::IObuff;
         loop {
-            *(h.errno)() = 0;
-            if !(h.read)(h.io, h.io_size as i32, (*s).file).is_null() {
+            *retired::reovim_qf_input_errno() = 0;
+            if !retired::fgets(io, retired::IOSIZE as i32, (*s).file).is_null() {
                 break;
             }
-            if *(h.errno)() != h.interrupted {
+            if *retired::reovim_qf_input_errno() != EINTR {
                 return 2;
             }
         }
         let mut discard = false;
-        (*s).length = crate::text::length(h.io);
-        if (*s).length == h.io_size - 1 && *h.io.add((*s).length - 1) != b'\n' {
+        (*s).length = crate::text::length(io);
+        if (*s).length == retired::IOSIZE - 1 && *io.add((*s).length - 1) != b'\n' {
             if (*s).growing.is_null() {
-                (*s).capacity = 2 * (h.io_size - 1);
-                (*s).growing = ((*(*h.ownership).values).malloc)((*s).capacity).cast();
+                (*s).capacity = 2 * (retired::IOSIZE - 1);
+                (*s).growing = (retired::reovim_value_host.malloc)((*s).capacity).cast();
             }
-            ptr::copy_nonoverlapping(h.io, (*s).growing, h.io_size - 1);
+            ptr::copy_nonoverlapping(io, (*s).growing, retired::IOSIZE - 1);
             let mut n = (*s).length;
             *(*s).growing.add(n) = 0;
             loop {
-                *(h.errno)() = 0;
-                if (h.read)((*s).growing.add(n), ((*s).capacity - n) as i32, (*s).file).is_null() {
-                    if *(h.errno)() == h.interrupted {
+                *retired::reovim_qf_input_errno() = 0;
+                if retired::fgets((*s).growing.add(n), ((*s).capacity - n) as i32, (*s).file)
+                    .is_null()
+                {
+                    if *retired::reovim_qf_input_errno() == EINTR {
                         continue;
                     }
                     break;
@@ -174,25 +163,25 @@ unsafe fn file(s: *mut State, h: &InputHost) -> i32 {
                 if *(*s).growing.add(n - 1) == b'\n' {
                     break;
                 }
-                if (*s).capacity == h.max_line {
+                if (*s).capacity == MAX_LINE {
                     discard = true;
                     break;
                 }
-                (*s).capacity = (2 * (*s).capacity).min(h.max_line);
+                (*s).capacity = (2 * (*s).capacity).min(MAX_LINE);
                 (*s).growing =
-                    ((*h.ownership).reallocate)((*s).growing.cast(), (*s).capacity).cast();
+                    crate::allocation::xrealloc((*s).growing.cast(), (*s).capacity).cast();
             }
             if discard {
                 loop {
-                    *(h.errno)() = 0;
-                    if (h.read)(h.io, h.io_size as i32, (*s).file).is_null() {
-                        if *(h.errno)() == h.interrupted {
+                    *retired::reovim_qf_input_errno() = 0;
+                    if retired::fgets(io, retired::IOSIZE as i32, (*s).file).is_null() {
+                        if *retired::reovim_qf_input_errno() == EINTR {
                             continue;
                         }
                         break;
                     }
-                    if crate::text::length(h.io) < h.io_size - 1
-                        || *h.io.add(h.io_size - 2) == b'\n'
+                    if crate::text::length(io) < retired::IOSIZE - 1
+                        || *io.add(retired::IOSIZE - 2) == b'\n'
                     {
                         break;
                     }
@@ -201,7 +190,7 @@ unsafe fn file(s: *mut State, h: &InputHost) -> i32 {
             (*s).line = (*s).growing;
             (*s).length = n;
         } else {
-            (*s).line = h.io;
+            (*s).line = io;
         }
         if (*s).conversion.kind != 0
             && crate::text::reovim_text_nonascii((*s).line, usize::MAX, true)
@@ -211,44 +200,41 @@ unsafe fn file(s: *mut State, h: &InputHost) -> i32 {
                 (*s).line,
                 &raw mut (*s).length,
                 ptr::null_mut(),
-                h.mbyte,
+                &raw const retired::reovim_mbyte_host,
             );
             if !p.is_null() {
-                if (*s).length < h.io_size {
+                if (*s).length < retired::IOSIZE {
                     crate::text::reovim_text_strlcpy((*s).line, p, (*s).length + 1);
-                    ((*(*h.ownership).values).free)(p.cast());
+                    (retired::reovim_value_host.free)(p.cast());
                 } else {
-                    ((*(*h.ownership).values).free)((*s).growing.cast());
+                    (retired::reovim_value_host.free)((*s).growing.cast());
                     (*s).line = p;
                     (*s).growing = p;
-                    (*s).capacity = (*s).length.min(h.max_line);
+                    (*s).capacity = (*s).length.min(MAX_LINE);
                 }
             }
         }
         1
     }
 }
-unsafe fn next(s: *mut State, h: &InputHost) -> i32 {
+unsafe fn next(s: *mut State) -> i32 {
     unsafe {
         let status = if !(*s).file.is_null() {
-            file(s, h)
+            file(s)
         } else if !(*s).value.is_null() {
             match (*(*s).value).kind {
-                2 => string(s, h),
-                4 => list(s, h),
+                2 => string(s),
+                4 => list(s),
                 _ => 0,
             }
         } else {
-            buffer(s, h)
+            buffer(s)
         };
         if status != 1 {
             return status;
         }
         if (*s).length > 0 && *(*s).line.add((*s).length - 1) == b'\n' {
             *(*s).line.add((*s).length - 1) = 0;
-            if h.crnl && (*s).length > 1 && *(*s).line.add((*s).length - 2) == b'\r' {
-                *(*s).line.add((*s).length - 2) = 0;
-            }
         }
         crate::text_unicode::reovim_text_remove_bom((*s).line);
         1
@@ -263,7 +249,6 @@ unsafe fn setup(
     b: *mut c_void,
     first: i32,
     last: i32,
-    h: &InputHost,
 ) -> i32 {
     unsafe {
         (*s).conversion.kind = 0;
@@ -272,19 +257,22 @@ unsafe fn setup(
                 &raw mut (*s).conversion,
                 enc,
                 true,
-                *(*h.mbyte).internal_encoding,
+                *retired::reovim_mbyte_host.internal_encoding,
                 true,
-                h.mbyte,
+                &raw const retired::reovim_mbyte_host,
             );
         }
         if !path.is_null() {
             (*s).file = if *path == b'-' && *path.add(1) == 0 {
-                (h.fdopen)((h.stdin_fd)(), c"r".as_ptr().cast())
+                retired::fdopen(retired::os_open_stdin_fd(), c"r".as_ptr().cast())
             } else {
-                (h.open)(path, c"r".as_ptr().cast())
+                crate::filesystem::reovim_os_fopen(path, c"r".as_ptr().cast())
             };
             if (*s).file.is_null() {
-                (h.open_error)(path);
+                crate::message::semsg_fmt(
+                    c"E40: Can't open errorfile %s".as_ptr().cast(),
+                    &[crate::message::FormatArg::Str(path)],
+                );
                 return 0;
             }
         }
@@ -307,12 +295,12 @@ unsafe fn setup(
         1
     }
 }
-unsafe fn cleanup(s: *mut State, h: &InputHost) {
+unsafe fn cleanup(s: *mut State) {
     unsafe {
         if !(*s).file.is_null() {
-            (h.close)((*s).file);
+            retired::fclose((*s).file);
         }
-        ((*(*h.ownership).values).free)((*s).growing.cast());
+        (retired::reovim_value_host.free)((*s).growing.cast());
         if (*s).conversion.kind != 0 {
             crate::value::mbyte::reovim_convert_setup_ext(
                 &raw mut (*s).conversion,
@@ -320,16 +308,16 @@ unsafe fn cleanup(s: *mut State, h: &InputHost) {
                 true,
                 ptr::null_mut(),
                 true,
-                h.mbyte,
+                &raw const retired::reovim_mbyte_host,
             );
         }
     }
 }
 macro_rules! export{($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
- /// Arguments and borrowed host obey the corresponding Native input-state contract.
- #[unsafe(no_mangle)]#[allow(clippy::too_many_arguments)]
- pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const InputHost)->$ret{unsafe{$kernel($($arg,)*&*host)}}
+ /// Arguments obey the corresponding Native input-state contract.
+ #[allow(clippy::too_many_arguments)]
+ pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
 };}
 export!(reovim_qf_input_grow,grow,(s:*mut State,n:usize)->*mut u8);
 export!(reovim_qf_input_string,string,(s:*mut State)->i32);
@@ -339,48 +327,3 @@ export!(reovim_qf_input_file,file,(s:*mut State)->i32);
 export!(reovim_qf_input_next,next,(s:*mut State)->i32);
 export!(reovim_qf_input_setup,setup,(s:*mut State,enc:*mut u8,path:*const u8,v:*mut Value,b:*mut c_void,first:i32,last:i32)->i32);
 export!(reovim_qf_input_cleanup,cleanup,(s:*mut State)->());
-/// # Safety
-/// Output capacity is at least the returned count when writing is requested.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_qf_input_layout(out: *mut usize, capacity: usize) -> usize {
-    let v = [
-        core::mem::size_of::<State>(),
-        core::mem::align_of::<State>(),
-        core::mem::offset_of!(State, line),
-        core::mem::offset_of!(State, length),
-        core::mem::offset_of!(State, growing),
-        core::mem::offset_of!(State, capacity),
-        core::mem::offset_of!(State, file),
-        core::mem::offset_of!(State, value),
-        core::mem::offset_of!(State, string),
-        core::mem::offset_of!(State, list),
-        core::mem::offset_of!(State, item),
-        core::mem::offset_of!(State, buffer),
-        core::mem::offset_of!(State, number),
-        core::mem::offset_of!(State, last),
-        core::mem::offset_of!(State, conversion),
-        core::mem::size_of::<InputHost>(),
-        core::mem::align_of::<InputHost>(),
-        core::mem::offset_of!(InputHost, ownership),
-        core::mem::offset_of!(InputHost, mbyte),
-        core::mem::offset_of!(InputHost, memline),
-        core::mem::offset_of!(InputHost, io),
-        core::mem::offset_of!(InputHost, io_size),
-        core::mem::offset_of!(InputHost, max_line),
-        core::mem::offset_of!(InputHost, crnl),
-        core::mem::offset_of!(InputHost, errno),
-        core::mem::offset_of!(InputHost, interrupted),
-        core::mem::offset_of!(InputHost, read),
-        core::mem::offset_of!(InputHost, close),
-        core::mem::offset_of!(InputHost, open),
-        core::mem::offset_of!(InputHost, stdin_fd),
-        core::mem::offset_of!(InputHost, fdopen),
-        core::mem::offset_of!(InputHost, open_error),
-    ];
-    if capacity >= v.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(v.as_ptr(), out, v.len());
-        }
-    }
-    v.len()
-}

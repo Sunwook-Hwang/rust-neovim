@@ -93,7 +93,10 @@ pub unsafe fn split_node(
                 let key = (*y).keys[j];
                 if key.flags & (PAIRED | END) == PAIRED && lookup_key(key) != last_start {
                     let end = pseudo_index_for_id(
-                        tree, lookup_id(key.namespace, key.id, true), true, host,
+                        tree,
+                        lookup_id(key.namespace, key.id, true),
+                        true,
+                        host,
                     );
                     if end > position {
                         intersect_node(tree, z, lookup_id(key.namespace, key.id, false), host);
@@ -104,7 +107,10 @@ pub unsafe fn split_node(
                 let key = (*y).keys[j];
                 if key.flags & END != 0 {
                     let start = pseudo_index_for_id(
-                        tree, lookup_id(key.namespace, key.id, false), true, host,
+                        tree,
+                        lookup_id(key.namespace, key.id, false),
+                        true,
+                        host,
                     );
                     if start > 0 && start < position {
                         intersect_node(tree, y, lookup_id(key.namespace, key.id, false), host);
@@ -678,6 +684,9 @@ pub unsafe fn pivot_left(
 }
 unsafe extern "C" {
     fn abort() -> !;
+    // Typed allocation/array hosts linked by `retired::REOVIM_MARKTREE_HOST`.
+    pub(super) static reovim_allocation_host: AllocationHost;
+    pub(super) static reovim_array_host: ArrayHost;
 }
 /// # Safety
 /// Iterator selects a live key in this tree; forward deletion repairs its stack.

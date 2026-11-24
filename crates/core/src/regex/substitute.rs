@@ -10,16 +10,16 @@ unsafe fn transformed(h: &RegexHost, c: i32, once: &mut i32, all: i32) -> i32 {
             all
         };
         match mode {
-            1 => (h.case_upper)(c),
-            2 => (h.case_lower)(c),
+            1 => h.case_upper(c),
+            2 => h.case_lower(c),
             _ => c,
         }
     }
 }
-unsafe fn room(h: &RegexHost, copy: bool, offset: usize, needed: usize, capacity: i32) -> bool {
+unsafe fn room(_h: &RegexHost, copy: bool, offset: usize, needed: usize, capacity: i32) -> bool {
     unsafe {
         if copy && offset as i64 + needed as i64 > i64::from(capacity) {
-            (h.sub_error)(2);
+            crate::regex::reovim_regex_sub_error(2);
             false
         } else {
             true
@@ -37,14 +37,14 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
     unsafe {
         let copy = flags & 1 != 0;
         if source.is_null() && expr.is_null() || dest.is_null() {
-            (h.sub_error)(0);
+            crate::regex::reovim_regex_sub_error(0);
             return 0;
         }
         if prog_magic_wrong(h) != 0 {
             return 0;
         }
         if *h.sub_nesting == 4 {
-            (h.sub_error)(1);
+            crate::regex::reovim_regex_sub_error(1);
             return 0;
         }
         let nested = *h.sub_nesting as usize;
@@ -95,7 +95,7 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                     args[0].kind = 4;
                     args[0].data.list = &mut matched.list;
                     if matches!((*expr).kind, 3 | 9) {
-                        (h.sub_call)(expr, args.as_mut_ptr(), &mut ret);
+                        crate::regex::reovim_regex_sub_call(expr, args.as_mut_ptr(), &mut ret);
                     }
                     if matched.list.len > 0 {
                         clear_submatch_list(h, &mut matched);
@@ -117,7 +117,7 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                     }
                     ((*h.values).clear)(&mut ret);
                 } else {
-                    *slot = (h.sub_evaluate)(source.add(2));
+                    *slot = crate::regex::reovim_regex_sub_evaluate(source.add(2));
                 }
                 *h.sub_nesting -= 1;
                 if !(*slot).is_null() {
@@ -136,7 +136,7 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                         p = p.add(utf8::reovim_utf_ptr2len(p) as usize);
                     }
                     if slash && flags & 4 != 0 {
-                        let text = (h.escape_backslash)(*slot);
+                        let text = crate::regex::reovim_regex_escape_backslash(*slot);
                         (h.free)((*slot).cast());
                         *slot = text;
                     }
@@ -338,7 +338,7 @@ unsafe fn vim_regsub_both_inner<const BULK: bool>(
                                 }
                             } else if *s == 0 {
                                 if copy {
-                                    (h.sub_error)(3);
+                                    crate::regex::reovim_regex_sub_error(3);
                                 }
                                 return out as i32 + 1;
                             } else {

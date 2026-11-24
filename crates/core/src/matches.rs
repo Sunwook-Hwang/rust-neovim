@@ -18,6 +18,7 @@ use crate::{
 use core::{ffi::c_void, mem, ptr};
 pub mod abi;
 pub mod builtins;
+pub mod retired;
 const MAXCOL: i32 = i32::MAX;
 #[repr(C)]
 pub struct Search {
@@ -134,10 +135,10 @@ unsafe fn window_attr(w: *mut c_void, n: i32, h: &Host) -> i32 {
         .add(n as usize)
     }
 }
-unsafe fn free_program(p: *mut Prog, h: &Host) {
+unsafe fn free_program(p: *mut Prog, _h: &Host) {
     unsafe {
         if !p.is_null() {
-            ((*h.regex).free_program)(p)
+            crate::regex::entry_vim_regfree(p)
         }
     }
 }

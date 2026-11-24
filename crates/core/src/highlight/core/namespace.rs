@@ -351,7 +351,10 @@ pub unsafe fn update_window_hl(window: *mut c_void, invalid: bool, h: &Host) {
                 *field::<i32>(window, o[10]).add(i) = attr;
             }
         }
-        crate::options::lifecycle::reovim_check_blending(window, (*(*(*(*h.groups).groups).messages).options).table);
+        crate::options::lifecycle::reovim_check_blending(
+            window,
+            (*(*(*(*h.groups).groups).messages).options).table,
+        );
         let inactive = *attrs.add(h.constants[0] as usize);
         let normal_nc = if inactive == 0 {
             hl_combine_attr(

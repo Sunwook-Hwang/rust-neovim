@@ -156,3 +156,6 @@ pub mod commandline;
 pub mod file_edit;
 
 pub mod substitute_controller;
+
+pub mod ex_cmds_retired;
+pub mod ex_docmd_retired;

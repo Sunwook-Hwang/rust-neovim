@@ -1,67 +1,61 @@
 //! Help search keeps regex, option restoration and location-list ownership connected.
-use super::{List, Stack, buffer, command, flow, intake::IntakeHost, jump, open, properties};
+use super::{List, Stack, buffer, command, flow, intake, jump, open, properties, render, retired};
 use crate::{
     autocmd::dispatch,
-    command::{help::HelpHost, lookup, ranges::Exarg},
+    command::{lookup, ranges::Exarg},
     garray::string_len,
     options::{self, OptionData, OptionString, OptionValue},
-    regex::{self, Match, boundaries::BoundaryHost},
+    regex::{self, Match},
 };
 use core::{
     ffi::{c_char, c_void},
     mem, ptr,
 };
-#[repr(C)]
-pub struct HelpSearchHost {
-    pub intake: *const IntakeHost,
-    pub help: *const HelpHost,
-    pub options: *const options::OptionHost,
-    pub regex: *const BoundaryHost,
-    pub ids: [i32; 2],
-    pub flags: [i32; 2],
-    pub cpo: *mut *mut u8,
-    pub cpo_option: i32,
-    pub compare: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
-    pub no_match: unsafe extern "C" fn(*const u8),
-}
+const IDS: [i32; 2] = [178, 241];
+const FLAGS: [i32; 2] = [34, 3];
+const CPO_OPTION: i32 = 61;
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
 }
-unsafe fn opens(h: &HelpSearchHost) -> &open::OpenHost {
-    unsafe { &*(*(*h.intake).jumps).opens }
-}
-unsafe fn location(h: &HelpSearchHost, new: *mut bool) -> *mut Stack {
+unsafe fn location(new: *mut bool) -> *mut Stack {
     unsafe {
-        let o = opens(h);
-        let w = open::windows(o);
-        let p = if open::is_type(o, *field(*w.current_win, w.win_buffer), 0) {
+        let w = &retired::reovim_window_host;
+        let owner = &retired::reovim_quickfix_host;
+        let p = if open::is_type(*field(*w.current_win, w.win_buffer), 0) {
             *w.current_win
         } else {
-            open::reovim_qf_open_find_help(o)
+            open::reovim_qf_open_find_help()
         };
         let mut s: *mut Stack = if p.is_null() {
             ptr::null_mut()
         } else {
-            *field(p, open::owner(o).window_list)
+            *field(p, owner.window_list)
         };
         if s.is_null() {
-            s = super::reovim_qf_alloc_stack(1, 1, open::owner(o));
+            s = super::reovim_qf_alloc_stack(1, 1, owner);
             *new = true;
         }
         s
     }
 }
-unsafe fn file(h: &HelpSearchHost, list: *mut List, name: *mut u8, m: *mut Match) {
+unsafe fn file(list: *mut List, name: *mut u8, m: *mut Match) {
     unsafe {
-        let help = &*h.help;
-        let fd = (help.open)(name, c"r".as_ptr().cast());
+        let help = &retired::reovim_help_host;
+        let fd = crate::command::help::retired::os_fopen(name, c"r".as_ptr().cast());
         if fd.is_null() {
             return;
         }
-        let c = open::control(opens(h));
         let mut line = 1i32;
-        while !(help.gets)(help.io, help.io_size as i32, fd) && !*c.interrupted {
-            if regex::reovim_vim_regexec_string(m, help.io, 0, false, (*h.regex).regex) {
+        while !crate::command::help::retired::vim_fgets(help.io, help.io_size as i32, fd)
+            && !retired::got_int
+        {
+            if regex::reovim_vim_regexec_string(
+                m,
+                help.io,
+                0,
+                false,
+                retired::reovim_regex_boundary_host.regex,
+            ) {
                 let mut n = string_len(help.io);
                 // Native compares plain char; retain the platform's signedness for high bytes.
                 while n > 0 && (i32::from(*help.io.add(n - 1) as c_char)) <= i32::from(b' ') {
@@ -85,82 +79,81 @@ unsafe fn file(h: &HelpSearchHost, list: *mut List, name: *mut u8, m: *mut Match
                     1,
                     ptr::null_mut(),
                     1,
-                    c.flow,
                 ) == 0
                 {
-                    *c.interrupted = true;
+                    retired::got_int = true;
                     break;
                 }
             }
             line = line.wrapping_add(1);
-            (help.breakcheck)();
+            crate::command::help::retired::line_breakcheck();
         }
-        (help.close)(fd);
+        crate::command::help::retired::fclose(fd);
     }
 }
-unsafe fn directory(
-    h: &HelpSearchHost,
-    list: *mut List,
-    dir: *mut u8,
-    m: *mut Match,
-    lang: *const u8,
-) {
+unsafe fn directory(list: *mut List, dir: *mut u8, m: *mut Match, lang: *const u8) {
     unsafe {
-        let help = &*h.help;
-        (help.pathsep)(dir);
+        crate::command::help::retired::add_pathsep(dir);
         let suffix = b"doc/*.\\(txt\\|??x\\)\0";
         ptr::copy_nonoverlapping(suffix.as_ptr(), dir.add(string_len(dir)), suffix.len());
         let mut count = 0;
         let mut names = ptr::null_mut();
         let mut pattern = dir;
-        if (help.expand_wildcards)(1, &mut pattern, &mut count, &mut names, h.flags[0]) == 1
+        if crate::command::help::retired::gen_expand_wildcards(
+            1,
+            &mut pattern,
+            &mut count,
+            &mut names,
+            FLAGS[0],
+        ) == 1
             && count > 0
         {
             for i in 0..count {
-                if *open::control(opens(h)).interrupted {
+                if retired::got_int {
                     break;
                 }
                 let name = *names.add(i as usize);
                 let tail = name.add(string_len(name) - 3);
                 if !lang.is_null()
-                    && (h.compare)(lang, tail, 2) != 0
-                    && !((h.compare)(lang, c"en".as_ptr().cast(), 2) == 0
-                        && (h.compare)(c"txt".as_ptr().cast(), tail, 3) == 0)
+                    && crate::text::reovim_text_ascii_compare(lang, tail, 2) != 0
+                    && !(crate::text::reovim_text_ascii_compare(lang, c"en".as_ptr().cast(), 2)
+                        == 0
+                        && crate::text::reovim_text_ascii_compare(c"txt".as_ptr().cast(), tail, 3)
+                            == 0)
                 {
                     continue;
                 }
-                file(h, list, name, m);
+                file(list, name, m);
             }
-            (help.free_wild)(count, names);
+            crate::command::help::retired::FreeWild(count, names);
         }
     }
 }
-unsafe fn runtime(h: &HelpSearchHost, list: *mut List, m: *mut Match, lang: *const u8) {
+unsafe fn runtime(list: *mut List, m: *mut Match, lang: *const u8) {
     unsafe {
-        let help = &*h.help;
+        let help = &retired::reovim_help_host;
         let mut p = *help.runtime;
-        while *p != 0 && !*open::control(opens(h)).interrupted {
+        while *p != 0 && !retired::got_int {
             options::reovim_copy_option_part(
                 &mut p,
                 help.name,
                 help.path_size,
                 c",".as_ptr().cast_mut().cast(),
-                h.options,
+                &raw const retired::reovim_option_host,
             );
-            directory(h, list, help.name, m, lang);
+            directory(list, help.name, m, lang);
         }
     }
 }
-unsafe fn execute(h: &HelpSearchHost, e: *mut Exarg) {
+unsafe fn execute(e: *mut Exarg) {
     unsafe {
-        let o = opens(h);
-        let w = open::windows(o);
-        let owner = open::owner(o);
+        let w = &retired::reovim_window_host;
+        let owner = &retired::reovim_quickfix_host;
         let mut s = *owner.global;
         assert!(!s.is_null());
-        let name: *mut u8 = if (*e).cmdidx == h.ids[0] {
+        let name: *mut u8 = if (*e).cmdidx == IDS[0] {
             c"helpgrep".as_ptr().cast_mut().cast()
-        } else if (*e).cmdidx == h.ids[1] {
+        } else if (*e).cmdidx == IDS[1] {
             c"lhelpgrep".as_ptr().cast_mut().cast()
         } else {
             ptr::null_mut()
@@ -168,48 +161,51 @@ unsafe fn execute(h: &HelpSearchHost, e: *mut Exarg) {
         let event = |post: bool| {
             let b = *w.current_buf;
             dispatch::reovim_autocmd_apply(
-                (*h.intake).events[usize::from(post)],
+                intake::EVENTS[usize::from(post)],
                 name,
-                *field(b, (*(*(*o.commands).buffer).render).buffer_name),
+                *field(b, render::BUFFER_NAME),
                 true,
                 b,
-                (*h.intake).autocmd,
+                &raw const retired::reovim_autocmd_dispatch_host,
             )
         };
-        if !name.is_null() && event(false) && ((*(*h.intake).autocmd).aborting)() {
+        if !name.is_null() && event(false) && (retired::reovim_autocmd_dispatch_host.aborting)() {
             return;
         }
-        let saved = *h.cpo;
-        *h.cpo = (*h.options).empty;
+        let saved = retired::p_cpo;
+        retired::p_cpo = retired::reovim_option_host.empty;
         let mut new = false;
-        if lookup::reovim_cmd_is_loclist((*e).cmdidx, (*o.commands).lookup) {
-            s = location(h, &mut new);
+        if lookup::reovim_cmd_is_loclist((*e).cmdidx, &raw const retired::reovim_ex_lookup_host) {
+            s = location(&mut new);
         }
         super::reovim_qf_increment_busy(owner);
         let lang = crate::command::help::reovim_help_language((*e).arg);
         let mut m: Match = mem::zeroed();
-        m.prog = regex::reovim_vim_regcomp((*e).arg, h.flags[1], (*h.regex).regex);
+        m.prog = regex::reovim_vim_regcomp(
+            (*e).arg,
+            FLAGS[1],
+            retired::reovim_regex_boundary_host.regex,
+        );
         let updated = !m.prog.is_null();
         if updated {
-            super::reovim_qf_new_list(
-                s,
-                command::reovim_qf_command_title(*(*e).cmdlinep, o.commands),
-                owner,
-            );
+            super::reovim_qf_new_list(s, command::reovim_qf_command_title(*(*e).cmdlinep), owner);
             let list = super::reovim_qf_current_list(s);
-            runtime(h, list, &mut m, lang);
-            regex::boundaries::reovim_regex_free_program(m.prog, h.regex);
+            runtime(list, &mut m, lang);
+            regex::boundaries::reovim_regex_free_program(
+                m.prog,
+                &raw const retired::reovim_regex_boundary_host,
+            );
             (*list).none_valid = false;
             (*list).current = (*list).first;
             (*list).index = 1;
             super::reovim_qf_changed(list);
         }
-        if *h.cpo == (*h.options).empty {
-            *h.cpo = saved;
+        if retired::p_cpo == retired::reovim_option_host.empty {
+            retired::p_cpo = saved;
         } else {
-            if **h.cpo == 0 {
+            if *retired::p_cpo == 0 {
                 options::reovim_set_option_value_give_err(
-                    h.cpo_option,
+                    CPO_OPTION,
                     OptionValue {
                         kind: 2,
                         data: OptionData {
@@ -220,33 +216,33 @@ unsafe fn execute(h: &HelpSearchHost, e: *mut Exarg) {
                         },
                     },
                     0,
-                    h.options,
+                    &raw const retired::reovim_option_host,
                 );
             }
-            options::free_option(&*h.options, saved);
+            options::free_option(&retired::reovim_option_host, saved);
         }
         if updated {
-            buffer::reovim_qf_buffer_update(s, ptr::null_mut(), (*o.commands).buffer);
+            buffer::reovim_qf_buffer_update(s, ptr::null_mut());
         }
         if !name.is_null() {
             event(true);
-            if !new
-                && (*s).kind == 1
-                && properties::reovim_qf_find_file_window(s, open::control(o)).is_null()
-            {
+            if !new && (*s).kind == 1 && properties::reovim_qf_find_file_window(s).is_null() {
                 super::reovim_qf_decrement_busy(owner);
                 return;
             }
         }
         if !super::reovim_qf_list_empty(super::reovim_qf_current_list(s)) {
-            jump::reovim_qf_jump(s, 0, 0, 0, (*h.intake).jumps);
+            jump::reovim_qf_jump(s, 0, 0, 0);
         } else {
-            (h.no_match)((*e).arg);
+            crate::message::semsg_fmt(
+                c"E480: No match: %s".as_ptr().cast(),
+                &[crate::message::FormatArg::Str((*e).arg)],
+            );
         }
         super::reovim_qf_decrement_busy(owner);
-        if (*e).cmdidx == h.ids[1] {
+        if (*e).cmdidx == IDS[1] {
             let slot = field::<*mut Stack>(*w.current_win, owner.window_list);
-            if !open::is_type(o, *field(*w.current_win, w.win_buffer), 0) || *slot == s {
+            if !open::is_type(*field(*w.current_win, w.win_buffer), 0) || *slot == s {
                 if new {
                     super::reovim_qf_free_location(&mut s, owner);
                 }
@@ -259,35 +255,10 @@ unsafe fn execute(h: &HelpSearchHost, e: *mut Exarg) {
 macro_rules! export {($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
  /// Native hosts, borrowed inputs and Quickfix lifetimes follow their original contracts.
- #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*host:*const HelpSearchHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
+ pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$inner($($arg),*)}}
 };}
 export!(reovim_qf_help_location,location,(new:*mut bool)->*mut Stack);
 export!(reovim_qf_help_file,file,(list:*mut List,name:*mut u8,matched:*mut Match)->());
 export!(reovim_qf_help_directory,directory,(list:*mut List,dir:*mut u8,matched:*mut Match,lang:*const u8)->());
 export!(reovim_qf_help_runtime,runtime,(list:*mut List,matched:*mut Match,lang:*const u8)->());
 export!(reovim_qf_help,execute,(e:*mut Exarg)->());
-/// # Safety
-/// Output is writable for capacity native size_t values.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_qf_help_layout(out: *mut usize, capacity: usize) -> usize {
-    let values = [
-        mem::size_of::<HelpSearchHost>(),
-        mem::align_of::<HelpSearchHost>(),
-        mem::offset_of!(HelpSearchHost, intake),
-        mem::offset_of!(HelpSearchHost, help),
-        mem::offset_of!(HelpSearchHost, options),
-        mem::offset_of!(HelpSearchHost, regex),
-        mem::offset_of!(HelpSearchHost, ids),
-        mem::offset_of!(HelpSearchHost, flags),
-        mem::offset_of!(HelpSearchHost, cpo),
-        mem::offset_of!(HelpSearchHost, cpo_option),
-        mem::offset_of!(HelpSearchHost, compare),
-        mem::offset_of!(HelpSearchHost, no_match),
-    ];
-    unsafe {
-        if capacity >= values.len() {
-            ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
-}

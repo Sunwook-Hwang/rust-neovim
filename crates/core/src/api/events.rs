@@ -2,29 +2,53 @@
 use super::helpers;
 use crate::decoration::{ApiError as Error, ApiObject as Object, ApiString as String};
 use core::ffi::CStr;
-#[repr(C)]
-pub struct Host {
-    pub helpers: *const helpers::Host,
-    pub termresponse_index: i32,
-    pub termresponse: unsafe extern "C-unwind" fn(String),
-    pub log_error: unsafe extern "C" fn(u64, i64, String),
+
+/// `VV_TERMRESPONSE`
+const VV_TERMRESPONSE: i32 = 11;
+
+use crate::autocmd::retired::do_termresponse_autocmd;
+
+unsafe extern "C" fn log_error(channel: u64, _kind: i64, message: String) {
+    // ELOG(...) from the retired api/events.c helper (LOGLVL_ERR == 4).
+    let text: *const u8 = if message.size != 0 {
+        message.data
+    } else {
+        c"".as_ptr().cast()
+    };
+    unsafe {
+        let msg = crate::logging::cstr_lossy(text);
+        crate::logging::log_fmt(
+            4,
+            core::ptr::null(),
+            c"reovim_api_event_log",
+            92,
+            true,
+            format_args!("async error on channel {}: {}", channel as i64, msg),
+        );
+    }
 }
+
 /// # Safety
-/// Host and borrowed API strings/objects obey Native lifetime contracts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_api_events_terminal(
-    host: *const Host,
+/// Retains the Neovim `nvim_error_event` entry point contract.
+#[unsafe(export_name = "nvim_error_event")]
+pub unsafe extern "C" fn nvim_error_event(channel: u64, kind: i64, message: String) {
+    unsafe { log_error(channel, kind, message) }
+}
+
+/// # Safety
+/// Retains the Neovim `nvim_ui_term_event` entry point contract.
+#[unsafe(export_name = "nvim_ui_term_event")]
+pub unsafe extern "C-unwind" fn nvim_ui_term_event(
     _channel: u64,
     event: String,
     value: Object,
     error: *mut Error,
 ) {
     unsafe {
-        let h = &*host;
         if CStr::from_ptr(event.data.cast()).to_bytes() != b"termresponse" {
             return;
         }
-        let helpers = &*h.helpers;
+        let helpers = &helpers::reovim_api_helpers_host;
         if value.kind != 4 {
             helpers::expected(
                 helpers,
@@ -38,30 +62,10 @@ pub unsafe extern "C-unwind" fn reovim_api_events_terminal(
         let response = value.data.string;
         crate::value::expression::evaluator::reovim_set_vim_var_string(
             helpers.evaluator,
-            h.termresponse_index,
+            VV_TERMRESPONSE,
             response.data,
             response.size as isize,
         );
-        (h.termresponse)(response);
+        do_termresponse_autocmd(response);
     }
 }
-/// # Safety
-/// Host and message storage remain valid for the synchronous logging call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_api_events_error(
-    host: *const Host,
-    channel: u64,
-    kind: i64,
-    message: String,
-) {
-    unsafe { ((*host).log_error)(channel, kind, message) }
-}
-crate::foundations::layout!(
-    reovim_api_events_layout,
-    Host {
-        helpers,
-        termresponse_index,
-        termresponse,
-        log_error
-    }
-);

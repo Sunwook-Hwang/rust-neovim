@@ -38,67 +38,18 @@ pub struct SyntaxHost {
     pub curtab: *mut *mut c_void,
     pub tab_firstwin: usize,
     pub first_win: *mut *mut c_void,
-    pub line: unsafe extern "C" fn(*mut c_void, i32) -> *mut u8,
-    pub line_len: unsafe extern "C" fn(*mut c_void, i32) -> i32,
-    pub id_attr: unsafe extern "C" fn(i32) -> i32,
-    pub strcmp_ic: unsafe extern "C" fn(bool, *const u8, *const u8) -> i32,
-    pub fold_syntax: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub fold_update: unsafe extern "C" fn(*mut c_void),
     pub win_cursor: usize,
     pub got_int: *const bool,
-    pub poll: unsafe extern "C" fn(),
-    pub clock: unsafe extern "C" fn() -> u64,
-    pub slow_message: unsafe extern "C" fn(),
-    pub find_comment: unsafe extern "C" fn(i32) -> *mut c_void,
-    pub advance: unsafe extern "C" fn(*const u8) -> i32,
-    pub head_off: unsafe extern "C" fn(*const u8, *const u8) -> i32,
     pub depth: *mut i32,
     pub hash_removed: *const u8,
-    pub hash_add:
-        unsafe extern "C" fn(*mut HashTable, *mut crate::hashtab::HashItem, *const u8, usize),
-    pub hash_remove: unsafe extern "C" fn(*mut HashTable, *mut crate::hashtab::HashItem),
-    pub hash_unlock: unsafe extern "C" fn(*mut HashTable),
-    pub hash_clear: unsafe extern "C" fn(*mut HashTable),
-    pub regfree: unsafe extern "C" fn(*mut c_void),
-    pub clear_option: unsafe extern "C" fn(*mut *mut u8),
-    pub strdup_up: unsafe extern "C" fn(*const u8) -> *mut u8,
-    pub strndup: unsafe extern "C" fn(*const u8, usize) -> *mut u8,
-    pub foldcase: unsafe extern "C" fn(*mut u8, i32, *mut u8, i32) -> *mut u8,
-    pub word: unsafe extern "C" fn(*mut u8, *mut c_void) -> bool,
-    pub message: unsafe extern "C" fn(i32),
     pub last_matchgroup: *mut i32,
     pub msg_col: *const i32,
     pub columns: *const i32,
-    pub puts: unsafe extern "C" fn(*const u8),
-    pub title: unsafe extern "C" fn(*const u8),
-    pub puts_hl: unsafe extern "C" fn(*const u8, i32, bool),
-    pub putchar: unsafe extern "C" fn(i32),
-    pub outnum: unsafe extern "C" fn(i32),
-    pub advance_col: unsafe extern "C" fn(i32),
-    pub outtrans: unsafe extern "C" fn(*const u8),
-    pub translate: unsafe extern "C" fn(*const u8) -> *const u8,
-    pub group_name: unsafe extern "C" fn(i32) -> *mut u8,
-    pub group_count: unsafe extern "C" fn() -> i32,
-    pub group_link: unsafe extern "C" fn(i32) -> i32,
-    pub list_header: unsafe extern "C" fn(bool, i32, i32, bool) -> bool,
-    pub list_kind: unsafe extern "C" fn(),
-    pub error: unsafe extern "C" fn(i32, *const u8),
-    pub find_nextcmd: unsafe extern "C" fn(*const u8) -> *mut u8,
-    pub check_nextcmd: unsafe extern "C" fn(*mut u8) -> *mut u8,
-    pub redraw: unsafe extern "C" fn(*mut c_void, i32),
-    pub redraw_buffer: unsafe extern "C" fn(i32),
-    pub init_highlight: unsafe extern "C" fn(bool, bool),
-    pub group_id: unsafe extern "C" fn(*const u8, usize) -> i32,
-    pub unlet: unsafe extern "C" fn(*const u8, usize, bool) -> i32,
-    pub duplicate: unsafe extern "C" fn(*const u8) -> *mut u8,
-    pub init_chartab: unsafe extern "C" fn(*mut c_void, bool) -> bool,
-    pub keyword_query: unsafe extern "C" fn(),
     pub ex_arg: usize,
     pub ex_skip: usize,
     pub ex_nextcmd: usize,
     pub buf_isk: usize,
     pub syntax_fname: *const u8,
-    pub command: unsafe extern "C" fn(*const u8) -> i32,
     pub directory_highlight: i32,
     pub syn_cmdlinep: *mut *mut *mut u8,
     pub emsg_skip: *mut i32,
@@ -109,16 +60,6 @@ pub struct SyntaxHost {
     pub block_spf: usize,
     pub block_spl: usize,
     pub block_spo: usize,
-    pub syntax_event: unsafe extern "C" fn(*mut u8, *mut c_void),
-    pub get_var: unsafe extern "C" fn(*const u8) -> *mut u8,
-    pub set_var: unsafe extern "C" fn(*const u8, *mut u8),
-    pub format_source: unsafe extern "C" fn(*mut u8, usize, *const u8),
-    pub subcommand_count: unsafe extern "C" fn() -> usize,
-    pub subcommand_name: unsafe extern "C" fn(usize) -> *mut u8,
-    pub subcommand_call: unsafe extern "C" fn(usize, *mut c_void, i32),
-    pub profile_msg: unsafe extern "C" fn(u64) -> *const u8,
-    pub profile_divide: unsafe extern "C" fn(u64, i32) -> u64,
-    pub outtrans_len: unsafe extern "C" fn(*const u8, i32),
     pub expand_what: *mut i32,
     pub include_link: *mut i32,
     pub include_default: *mut i32,
@@ -131,30 +72,86 @@ pub struct SyntaxHost {
     pub expand_highlight: i32,
     pub expand_nothing: i32,
     pub cpo: *mut *mut u8,
-    pub digits: unsafe extern "C" fn(*mut *mut u8, bool, i32) -> i32,
     pub ex_argt: usize,
-    pub separate_nextcmd: unsafe extern "C" fn(*mut c_void),
-    pub expand_filename: unsafe extern "C" fn(*mut c_void, *mut *mut u8, *mut *const u8) -> i32,
-    pub path_absolute: unsafe extern "C" fn(*const u8) -> bool,
-    pub source: unsafe extern "C" fn(*mut u8) -> i32,
-    pub runtime: unsafe extern "C" fn(*mut u8) -> i32,
-    pub plain_error: unsafe extern "C" fn(*const u8),
-    pub check_group: unsafe extern "C" fn(*const u8, usize) -> i32,
-    pub printable: unsafe extern "C" fn(i32) -> bool,
-    pub keyword_trailing_error: unsafe extern "C" fn(*const u8, *const u8),
-    pub digits32: unsafe extern "C" fn(*mut *mut u8, bool, i32) -> i32,
     pub try_next_column: *mut bool,
     pub runtime_state: *mut SynRuntime,
 }
 macro_rules! export {
- ($symbol:ident,$kernel:ident,($($n:ident:$ty:ty),*)->$ret:ty) => {
+ (entry $c_name:literal, $entry:ident, $symbol:ident, $kernel:ident, ($($n:ident:$ty:ty),*)->$ret:ty) => {
+ /// # Safety
+ /// The caller supplies native layouts and live pointers following the original C contract.
+ pub unsafe extern "C" fn $symbol($($n:$ty,)*host:*const SyntaxHost)->$ret {
+  unsafe { $kernel(&*host,$($n),*) }
+ }
+ /// # Safety
+ /// Retains Neovim's C syntax.c entry point contract.
+ #[unsafe(export_name = $c_name)]
+ pub unsafe extern "C" fn $entry($($n:$ty),*)->$ret {
+  unsafe { $kernel(&reovim_syntax_host,$($n),*) }
+ }
+ };
+ (entry_keep $c_name:literal, $entry:ident, $symbol:ident, $kernel:ident, ($($n:ident:$ty:ty),*)->$ret:ty) => {
  /// # Safety
  /// The caller supplies native layouts and live pointers following the original C contract.
  #[unsafe(no_mangle)]
  pub unsafe extern "C" fn $symbol($($n:$ty,)*host:*const SyntaxHost)->$ret {
   unsafe { $kernel(&*host,$($n),*) }
  }
+ /// # Safety
+ /// Retains Neovim's C syntax.c entry point contract.
+ #[unsafe(export_name = $c_name)]
+ pub unsafe extern "C" fn $entry($($n:$ty),*)->$ret {
+  unsafe { $kernel(&reovim_syntax_host,$($n),*) }
+ }
  };
+ ($symbol:ident,$kernel:ident,($($n:ident:$ty:ty),*)->$ret:ty) => {
+ /// # Safety
+ /// The caller supplies native layouts and live pointers following the original C contract.
+ pub unsafe extern "C" fn $symbol($($n:$ty,)*host:*const SyntaxHost)->$ret {
+  unsafe { $kernel(&*host,$($n),*) }
+ }
+ };
+}
+
+#[inline]
+unsafe fn empty_option(h: &SyntaxHost) -> *mut u8 {
+    unsafe {
+        if h.empty_option.is_null() {
+            reovim_option_host.empty
+        } else {
+            h.empty_option
+        }
+    }
+}
+#[inline]
+unsafe fn include_link_ptr(h: &SyntaxHost) -> *mut i32 {
+    unsafe {
+        if h.include_link.is_null() {
+            reovim_highlight_group_host.include_link.cast_mut()
+        } else {
+            h.include_link
+        }
+    }
+}
+#[inline]
+unsafe fn include_default_ptr(h: &SyntaxHost) -> *mut i32 {
+    unsafe {
+        if h.include_default.is_null() {
+            reovim_highlight_group_host.include_default.cast_mut()
+        } else {
+            h.include_default
+        }
+    }
+}
+#[inline]
+unsafe fn include_none_ptr(h: &SyntaxHost) -> *mut i32 {
+    unsafe {
+        if h.include_none.is_null() {
+            reovim_highlight_group_host.include_none.cast_mut()
+        } else {
+            h.include_none
+        }
+    }
 }
 unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(offset).cast() }
@@ -320,7 +317,7 @@ unsafe fn syn_set_timeout(h: &SyntaxHost, tm: *mut u64) {
         *h.syn_tm = tm;
     }
 }
-export!(reovim_syn_set_timeout,syn_set_timeout,(tm:*mut u64)->());
+export!(entry "syn_set_timeout", entry_syn_set_timeout, reovim_syn_set_timeout, syn_set_timeout,(tm:*mut u64)->());
 unsafe fn clear_syn_state(h: &SyntaxHost, p: *mut SynState) {
     unsafe {
         let data = saved(p);
@@ -369,7 +366,7 @@ unsafe fn validate_current_state(h: &SyntaxHost) {
 export!(reovim_validate_current_state,validate_current_state,()->());
 unsafe fn save_chartab(h: &SyntaxHost, table: *mut u8) {
     unsafe {
-        if load::<*mut u8>(((*h.runtime_state).syn_block).cast(), h.block_isk) == h.empty_option {
+        if load::<*mut u8>(((*h.runtime_state).syn_block).cast(), h.block_isk) == empty_option(h) {
             return;
         }
         ptr::copy(
@@ -388,7 +385,7 @@ unsafe fn save_chartab(h: &SyntaxHost, table: *mut u8) {
 unsafe fn restore_chartab(h: &SyntaxHost, table: *mut u8) {
     unsafe {
         let block = load::<*mut SynBlock>((*h.runtime_state).syn_win, h.win_s);
-        if load::<*mut u8>(block.cast(), h.block_isk) != h.empty_option {
+        if load::<*mut u8>(block.cast(), h.block_isk) != empty_option(h) {
             ptr::copy(
                 table,
                 field::<u8>((*h.runtime_state).syn_buf, h.buf_chartab),
@@ -421,14 +418,14 @@ unsafe fn syn_stack_free_all(h: &SyntaxHost, block: *mut SynBlock) {
         syn_stack_free_block(h, block);
         let mut window = *h.first_win;
         while !window.is_null() {
-            if load::<*mut SynBlock>(window, h.win_s) == block && (h.fold_syntax)(window) {
-                (h.fold_update)(window);
+            if load::<*mut SynBlock>(window, h.win_s) == block && h.fold_syntax(window) {
+                h.fold_update(window);
             }
             window = load(window, h.win_next);
         }
     }
 }
-export!(reovim_syn_stack_free_all,syn_stack_free_all,(block:*mut SynBlock)->());
+export!(entry "syn_stack_free_all", entry_syn_stack_free_all, reovim_syn_stack_free_all, syn_stack_free_all,(block:*mut SynBlock)->());
 unsafe fn syn_stack_free_entry(h: &SyntaxHost, block: *mut SynBlock, p: *mut SynState) {
     unsafe {
         clear_syn_state(h, p);
@@ -509,7 +506,7 @@ unsafe fn syn_stack_apply_changes(h: &SyntaxHost, buffer: *mut c_void) {
         }
     }
 }
-export!(reovim_syn_stack_apply_changes,syn_stack_apply_changes,(buffer:*mut c_void)->());
+export!(entry "syn_stack_apply_changes", entry_syn_stack_apply_changes, reovim_syn_stack_apply_changes, syn_stack_apply_changes,(buffer:*mut c_void)->());
 unsafe fn syn_stack_cleanup(h: &SyntaxHost) -> bool {
     unsafe {
         if (*(*h.runtime_state).syn_block).first.is_null() {
@@ -766,7 +763,7 @@ unsafe fn syn_stack_equal(h: &SyntaxHost, state: *mut SynState) -> bool {
                 if a != b
                     && (a.is_null()
                         || b.is_null()
-                        || (h.strcmp_ic)((*pattern(h, (*si).idx)).ic != 0, a, b) != 0)
+                        || h.strcmp_ic((*pattern(h, (*si).idx)).ic != 0, a, b) != 0)
                 {
                     return false;
                 }
@@ -790,7 +787,7 @@ unsafe fn syntax_end_parsing(h: &SyntaxHost, window: *mut c_void, lnum: i32) {
         }
     }
 }
-export!(reovim_syntax_end_parsing,syntax_end_parsing,(window:*mut c_void,lnum:i32)->());
+export!(entry "syntax_end_parsing", entry_syntax_end_parsing, reovim_syntax_end_parsing, syntax_end_parsing,(window:*mut c_void,lnum:i32)->());
 unsafe fn syntax_check_changed(h: &SyntaxHost, lnum: i32) -> bool {
     unsafe {
         let mut changed = true;
@@ -810,7 +807,7 @@ unsafe fn syntax_check_changed(h: &SyntaxHost, lnum: i32) -> bool {
         changed
     }
 }
-export!(reovim_syntax_check_changed,syntax_check_changed,(lnum:i32)->bool);
+export!(entry "syntax_check_changed", entry_syntax_check_changed, reovim_syntax_check_changed, syntax_check_changed,(lnum:i32)->bool);
 unsafe fn update_si_attr(h: &SyntaxHost, index: i32) {
     unsafe {
         let si = item(h, index);
@@ -823,7 +820,7 @@ unsafe fn update_si_attr(h: &SyntaxHost, index: i32) {
         } else {
             i32::from((*pat).syn.id)
         };
-        (*si).attr = (h.id_attr)((*si).id);
+        (*si).attr = reovim_syntax_id_attr((*si).id);
         (*si).trans_id = (*si).id;
         (*si).cont_list = if (*si).flags & HL_MATCH != 0 {
             ptr::null_mut()
@@ -939,7 +936,7 @@ unsafe fn update_si_end(h: &SyntaxHost, si: *mut StateItem, startcol: i32, force
                 (*si).ends = 1;
                 (*si).match_end.line = (*h.runtime_state).current_lnum;
                 (*si).match_end.col =
-                    (h.line_len)((*h.runtime_state).syn_buf, (*h.runtime_state).current_lnum);
+                    h.line_len((*h.runtime_state).syn_buf, (*h.runtime_state).current_lnum);
             } else {
                 (*si).ends = 0;
                 (*si).match_end.line = 0;
@@ -1049,11 +1046,11 @@ unsafe fn syn_start_line(h: &SyntaxHost) {
 }
 export!(reovim_syn_start_line,syn_start_line,()->());
 unsafe fn syn_getcurline(h: &SyntaxHost) -> *mut u8 {
-    unsafe { (h.line)((*h.runtime_state).syn_buf, (*h.runtime_state).current_lnum) }
+    unsafe { h.line((*h.runtime_state).syn_buf, (*h.runtime_state).current_lnum) }
 }
 export!(reovim_syn_getcurline,syn_getcurline,()->*mut u8);
 unsafe fn syn_getcurline_len(h: &SyntaxHost) -> i32 {
-    unsafe { (h.line_len)((*h.runtime_state).syn_buf, (*h.runtime_state).current_lnum) }
+    unsafe { h.line_len((*h.runtime_state).syn_buf, (*h.runtime_state).current_lnum) }
 }
 export!(reovim_syn_getcurline_len,syn_getcurline_len,()->i32);
 unsafe fn syn_finish_line(h: &SyntaxHost, syncing: bool) -> bool {
@@ -1121,7 +1118,7 @@ unsafe fn get_syntax_attr(
         attr
     }
 }
-export!(reovim_get_syntax_attr,get_syntax_attr,(column:i32,can_spell:*mut bool,keep_state:bool)->i32);
+export!(entry_keep "get_syntax_attr", entry_get_syntax_attr, reovim_get_syntax_attr, get_syntax_attr,(column:i32,can_spell:*mut bool,keep_state:bool)->i32);
 unsafe fn did_match_already(h: &SyntaxHost, index: i32, array: *mut GArray) -> bool {
     unsafe {
         for i in (0..((*h.runtime_state).current_state).len).rev() {
@@ -1169,14 +1166,14 @@ unsafe fn syn_get_id(
         }
     }
 }
-export!(reovim_syn_get_id,syn_get_id,(window:*mut c_void,line:i32,column:i32,trans:i32,spell:*mut bool,keep:i32)->i32);
+export!(entry "syn_get_id", entry_syn_get_id, reovim_syn_get_id, syn_get_id,(window:*mut c_void,line:i32,column:i32,trans:i32,spell:*mut bool,keep:i32)->i32);
 unsafe fn get_syntax_info(h: &SyntaxHost, sequence: *mut i32) -> i32 {
     unsafe {
         *sequence = (*h.runtime_state).current_seqnr;
         (*h.runtime_state).current_flags
     }
 }
-export!(reovim_get_syntax_info,get_syntax_info,(sequence:*mut i32)->i32);
+export!(entry_keep "get_syntax_info", entry_get_syntax_info, reovim_get_syntax_info, get_syntax_info,(sequence:*mut i32)->i32);
 unsafe fn syn_get_concealed_id(h: &SyntaxHost, window: *mut c_void, line: i32, column: i32) -> i32 {
     unsafe {
         syn_get_id(h, window, line, column, 0, ptr::null_mut(), 0);
@@ -1188,7 +1185,7 @@ unsafe fn syn_get_concealed_id(h: &SyntaxHost, window: *mut c_void, line: i32, c
         }
     }
 }
-export!(reovim_syn_get_concealed_id,syn_get_concealed_id,(window:*mut c_void,line:i32,column:i32)->i32);
+export!(entry "syn_get_concealed_id", entry_syn_get_concealed_id, reovim_syn_get_concealed_id, syn_get_concealed_id,(window:*mut c_void,line:i32,column:i32)->i32);
 unsafe fn syn_get_stack_item(h: &SyntaxHost, index: i32) -> i32 {
     unsafe {
         if index >= ((*h.runtime_state).current_state).len {
@@ -1199,7 +1196,7 @@ unsafe fn syn_get_stack_item(h: &SyntaxHost, index: i32) -> i32 {
         (*item(h, index)).id
     }
 }
-export!(reovim_syn_get_stack_item,syn_get_stack_item,(index:i32)->i32);
+export!(entry "syn_get_stack_item", entry_syn_get_stack_item, reovim_syn_get_stack_item, syn_get_stack_item,(index:i32)->i32);
 unsafe fn syn_cur_foldlevel(h: &SyntaxHost) -> i32 {
     unsafe {
         let mut level = 0;
@@ -1240,7 +1237,7 @@ unsafe fn syn_get_foldlevel(h: &SyntaxHost, window: *mut c_void, line: i32) -> i
         level
     }
 }
-export!(reovim_syn_get_foldlevel,syn_get_foldlevel,(window:*mut c_void,line:i32)->i32);
+export!(entry "syn_get_foldlevel", entry_syn_get_foldlevel, reovim_syn_get_foldlevel, syn_get_foldlevel,(window:*mut c_void,line:i32)->i32);
 unsafe fn syntax_present(h: &SyntaxHost, window: *mut c_void) -> bool {
     unsafe {
         let block = load::<*mut SynBlock>(window, h.win_s);
@@ -1250,7 +1247,7 @@ unsafe fn syntax_present(h: &SyntaxHost, window: *mut c_void) -> bool {
             || (*block).keywords_ic.used > 0
     }
 }
-export!(reovim_syntax_present,syntax_present,(window:*mut c_void)->bool);
+export!(entry "syntax_present", entry_syntax_present, reovim_syntax_present, syntax_present,(window:*mut c_void)->bool);
 unsafe fn check_state_ends(h: &SyntaxHost) {
     unsafe {
         let mut si = item(h, ((*h.runtime_state).current_state).len - 1);
@@ -1395,7 +1392,7 @@ unsafe fn syn_regexec(
     unsafe {
         let mut timed_out = 0;
         let enabled = *h.syn_time_on;
-        let started = if enabled { (h.clock)() } else { 0 };
+        let started = if enabled { h.clock() } else { 0 };
         if (*m).prog.is_null() {
             return false;
         }
@@ -1411,7 +1408,7 @@ unsafe fn syn_regexec(
             h.regex,
         );
         if enabled {
-            let elapsed = (h.clock)().wrapping_sub(started);
+            let elapsed = h.clock().wrapping_sub(started);
             (*time).total = (*time).total.wrapping_add(elapsed);
             if ((*time).slowest.wrapping_sub(elapsed) as i64) < 0 {
                 (*time).slowest = elapsed;
@@ -1424,7 +1421,7 @@ unsafe fn syn_regexec(
         let block = load::<*mut SynBlock>((*h.runtime_state).syn_win, h.win_s);
         if timed_out != 0 && !(*block).slow {
             (*block).slow = true;
-            (h.slow_message)();
+            h.slow_message();
         }
         if matched > 0 {
             (*m).start[0].line += line;
@@ -1479,17 +1476,17 @@ unsafe fn syn_add_end_off(
         if (*result).line > load::<i32>((*h.runtime_state).syn_buf, h.buf_lines) {
             column = 0;
         } else if offset != 0 {
-            let base = (h.line)((*h.runtime_state).syn_buf, (*result).line);
+            let base = h.line((*h.runtime_state).syn_buf, (*result).line);
             let mut p = base.add(column as usize);
             if offset > 0 {
                 while offset > 0 && *p != 0 {
                     offset -= 1;
-                    p = p.add((h.advance)(p) as usize);
+                    p = p.add(h.advance(p) as usize);
                 }
             } else {
                 while offset < 0 && base < p {
                     offset += 1;
-                    p = p.sub((h.head_off)(base, p.sub(1)) as usize + 1);
+                    p = p.sub(h.head_off(base, p.sub(1)) as usize + 1);
                 }
             }
             column = p.offset_from(base) as i32;
@@ -1516,20 +1513,20 @@ unsafe fn syn_add_start_off(
         };
         if (*result).line > load::<i32>((*h.runtime_state).syn_buf, h.buf_lines) {
             (*result).line = load((*h.runtime_state).syn_buf, h.buf_lines);
-            column = (h.line_len)((*h.runtime_state).syn_buf, (*result).line);
+            column = h.line_len((*h.runtime_state).syn_buf, (*result).line);
         }
         if offset != 0 {
-            let base = (h.line)((*h.runtime_state).syn_buf, (*result).line);
+            let base = h.line((*h.runtime_state).syn_buf, (*result).line);
             let mut p = base.add(column as usize);
             if offset > 0 {
                 while offset != 0 && *p != 0 {
                     offset -= 1;
-                    p = p.add((h.advance)(p) as usize);
+                    p = p.add(h.advance(p) as usize);
                 }
             } else {
                 while offset != 0 && base < p {
                     offset += 1;
-                    p = p.sub((h.head_off)(base, p.sub(1)) as usize + 1);
+                    p = p.sub(h.head_off(base, p.sub(1)) as usize + 1);
                 }
             }
             column = p.offset_from(base) as i32;
@@ -1651,7 +1648,7 @@ unsafe fn syntax_start(h: &SyntaxHost, window: *mut c_void, line: i32) {
                     previous = store_current_state(h);
                 }
             }
-            (h.poll)();
+            h.poll();
             if *h.got_int {
                 (*h.runtime_state).current_lnum = line;
                 break;
@@ -1660,7 +1657,7 @@ unsafe fn syntax_start(h: &SyntaxHost, window: *mut c_void, line: i32) {
         syn_start_line(h);
     }
 }
-export!(reovim_syntax_start,syntax_start,(window:*mut c_void,line:i32)->());
+export!(entry_keep "syntax_start", entry_syntax_start, reovim_syntax_start, syntax_start,(window:*mut c_void,line:i32)->());
 unsafe fn syn_sync(
     h: &SyntaxHost,
     window: *mut c_void,
@@ -1701,9 +1698,9 @@ unsafe fn syn_sync(
             let saved_buffer = *h.curbuf;
             *h.curbuf = (*h.runtime_state).syn_buf;
             while start_line > 1 {
-                let text = (h.line)(*h.curbuf, start_line - 1);
+                let text = h.line(*h.curbuf, start_line - 1);
                 if *text == 0
-                    || *text.add((h.line_len)(*h.curbuf, start_line - 1) as usize - 1) != b'\\'
+                    || *text.add(h.line_len(*h.curbuf, start_line - 1) as usize - 1) != b'\\'
                 {
                     break;
                 }
@@ -1714,7 +1711,8 @@ unsafe fn syn_sync(
             let position = field::<[i32; 3]>(window, h.win_cursor);
             (*position)[0] = start_line;
             (*position)[1] = 0;
-            if !(h.find_comment)((*(*h.runtime_state).syn_block).sync_maxlines).is_null() {
+            if !reovim_syntax_find_comment((*(*h.runtime_state).syn_block).sync_maxlines).is_null()
+            {
                 for index in (0..(*(*h.runtime_state).syn_block).patterns.len).rev() {
                     let pat = pattern(h, index);
                     if (*pat).syn.id == (*(*h.runtime_state).syn_block).sync_id && (*pat).kind == 2
@@ -1745,7 +1743,7 @@ unsafe fn syn_sync(
                 if line <= break_line {
                     break;
                 }
-                (h.poll)();
+                h.poll();
                 if *h.got_int {
                     invalidate_current_state(h);
                     (*h.runtime_state).current_lnum = start_line;
@@ -1886,7 +1884,7 @@ unsafe fn syn_clear_pattern(h: &SyntaxHost, block: *mut SynBlock, index: i32) {
     unsafe {
         let pat = block_pattern(block, index);
         ((*h.values).free)((*pat).pattern.cast());
-        (h.regfree)((*pat).prog);
+        h.regfree((*pat).prog);
         if index == 0 || (*block_pattern(block, index - 1)).kind != 2 {
             ((*h.values).free)((*pat).cont_list.cast());
             ((*h.values).free)((*pat).next_list.cast());
@@ -1938,7 +1936,7 @@ unsafe fn syn_clear_keyword(h: &SyntaxHost, id: i32, table: *mut HashTable) {
                     let next = (*entry).next;
                     if previous.is_null() {
                         if next.is_null() {
-                            (h.hash_remove)(table, slot);
+                            h.hash_remove(table, slot);
                         } else {
                             (*slot).key = ptr::addr_of!((*next).name).cast();
                         }
@@ -1956,7 +1954,7 @@ unsafe fn syn_clear_keyword(h: &SyntaxHost, id: i32, table: *mut HashTable) {
             }
             slot = slot.add(1);
         }
-        (h.hash_unlock)(table);
+        h.hash_unlock(table);
     }
 }
 export!(reovim_syn_clear_keyword,syn_clear_keyword,(id:i32,table:*mut HashTable)->());
@@ -1978,7 +1976,7 @@ unsafe fn clear_keywtab(h: &SyntaxHost, table: *mut HashTable) {
             }
             slot = slot.add(1);
         }
-        (h.hash_clear)(table);
+        h.hash_clear(table);
         crate::hashtab::reovim_hash_init(table);
     }
 }
@@ -2008,18 +2006,18 @@ unsafe fn syntax_clear(h: &SyntaxHost, block: *mut SynBlock) {
         (*block).sync_minlines = 0;
         (*block).sync_maxlines = 0;
         (*block).sync_linebreaks = 0;
-        (h.regfree)((*block).linecont_prog);
+        h.regfree((*block).linecont_prog);
         (*block).linecont_prog = ptr::null_mut();
         ((*h.values).free)((*block).linecont_pattern.cast());
         (*block).linecont_pattern = ptr::null_mut();
         (*block).folditems = 0;
-        (h.clear_option)(field(block.cast(), h.block_isk));
+        h.clear_option(field(block.cast(), h.block_isk));
         syn_stack_free_all(h, block);
         invalidate_current_state(h);
         *h.running_syn_inc_tag = 0;
     }
 }
-export!(reovim_syntax_clear,syntax_clear,(block:*mut SynBlock)->());
+export!(entry "syntax_clear", entry_syntax_clear, reovim_syntax_clear, syntax_clear,(block:*mut SynBlock)->());
 unsafe fn syntax_sync_clear(h: &SyntaxHost) {
     unsafe {
         for i in (0..(*window_block(h)).patterns.len).rev() {
@@ -2031,11 +2029,11 @@ unsafe fn syntax_sync_clear(h: &SyntaxHost) {
         (*window_block(h)).sync_minlines = 0;
         (*window_block(h)).sync_maxlines = 0;
         (*window_block(h)).sync_linebreaks = 0;
-        (h.regfree)((*window_block(h)).linecont_prog);
+        h.regfree((*window_block(h)).linecont_prog);
         (*window_block(h)).linecont_prog = ptr::null_mut();
         ((*h.values).free)((*window_block(h)).linecont_pattern.cast());
         (*window_block(h)).linecont_pattern = ptr::null_mut();
-        (h.clear_option)(field(window_block(h).cast(), h.block_isk));
+        h.clear_option(field(window_block(h).cast(), h.block_isk));
         syn_stack_free_all(h, window_block(h));
     }
 }
@@ -2067,7 +2065,7 @@ unsafe fn reset_synblock(h: &SyntaxHost, window: *mut c_void) {
         }
     }
 }
-export!(reovim_reset_synblock,reset_synblock,(window:*mut c_void)->());
+export!(entry "reset_synblock", entry_reset_synblock, reovim_reset_synblock, reset_synblock,(window:*mut c_void)->());
 unsafe fn copy_id_list(h: &SyntaxHost, list: *const i16) -> *mut i16 {
     unsafe {
         if list.is_null() {
@@ -2097,7 +2095,7 @@ unsafe fn add_keyword(
     unsafe {
         let mut folded = mem::MaybeUninit::<[u8; 81]>::uninit();
         let (text, text_len) = if (*window_block(h)).ic != 0 {
-            let p = (h.foldcase)(name, length as i32, folded.as_mut_ptr().cast(), 81);
+            let p = h.foldcase(name, length as i32, folded.as_mut_ptr().cast(), 81);
             (p, std::ffi::CStr::from_ptr(p.cast()).count_bytes())
         } else {
             (name, length)
@@ -2137,7 +2135,7 @@ unsafe fn add_keyword(
         );
         if empty_hash(h, slot) {
             (*entry).next = ptr::null_mut();
-            (h.hash_add)(table, slot, key, hash);
+            h.hash_add(table, slot, key, hash);
         } else {
             (*entry).next = keyword((*slot).key);
             (*slot).key = key;
@@ -2232,6 +2230,17 @@ unsafe fn match_keyword(
     unsafe {
         let slot =
             crate::hashtab::reovim_hash_find((*table).array, (*table).mask, name, h.hash_removed);
+        keyword_from_slot(h, slot, si)
+    }
+}
+export!(reovim_match_keyword,match_keyword,(name:*mut u8,table:*mut HashTable,si:*mut StateItem)->*mut Keyword);
+
+unsafe fn keyword_from_slot(
+    h: &SyntaxHost,
+    slot: *mut crate::hashtab::HashItem,
+    si: *mut StateItem,
+) -> *mut Keyword {
+    unsafe {
         if !empty_hash(h, slot) {
             let mut entry = keyword((*slot).key);
             while !entry.is_null() {
@@ -2263,7 +2272,6 @@ unsafe fn match_keyword(
         ptr::null_mut()
     }
 }
-export!(reovim_match_keyword,match_keyword,(name:*mut u8,table:*mut HashTable,si:*mut StateItem)->*mut Keyword);
 // ASCII keyword classification reads the live buffer table installed by save_chartab.
 // Unicode and invalid multibyte input retain the existing host owner.
 #[inline]
@@ -2273,9 +2281,10 @@ unsafe fn syntax_word(h: &SyntaxHost, text: *const u8, buffer: *mut c_void) -> b
         if byte < 128 {
             byte != 0
                 && *field::<u64>(buffer, h.buf_chartab).add(usize::from(byte) >> 6)
-                    & (1u64 << (byte & 63)) != 0
+                    & (1u64 << (byte & 63))
+                    != 0
         } else {
-            (h.word)(text.cast_mut(), buffer)
+            h.word(text.cast_mut(), buffer)
         }
     }
 }
@@ -2299,7 +2308,7 @@ unsafe fn check_keyword_id(
             len += if *at != 0 && (*at).is_ascii() && (*at.add(1)).is_ascii() {
                 1
             } else {
-                (h.advance)(at)
+                h.advance(at)
             };
             // No syntax keyword can exceed the existing 80-byte key limit.
             if len > 80 {
@@ -2309,21 +2318,23 @@ unsafe fn check_keyword_id(
                 break;
             }
         }
-        let mut storage = mem::MaybeUninit::<[u8; 81]>::uninit();
-        let key = storage.as_mut_ptr().cast::<u8>();
-        ptr::copy_nonoverlapping(text, key, len as usize);
-        *key.add(len as usize) = 0;
+        let block = (*h.runtime_state).syn_block;
         let mut entry = ptr::null_mut();
-        if (*(*h.runtime_state).syn_block).keywords.used != 0 {
-            entry = match_keyword(
-                h,
-                key,
-                ptr::addr_of_mut!((*(*h.runtime_state).syn_block).keywords),
-                si,
+        if (*block).keywords.used != 0 {
+            let table = &(*block).keywords;
+            let slot = crate::hashtab::reovim_hash_find_len(
+                table.array,
+                table.mask,
+                text,
+                len as usize,
+                h.hash_removed,
             );
+            entry = keyword_from_slot(h, slot, si);
         }
         if entry.is_null() && (*(*h.runtime_state).syn_block).keywords_ic.used != 0 {
-            (h.foldcase)(text, len, key, 81);
+            let mut storage = mem::MaybeUninit::<[u8; 81]>::uninit();
+            let key = storage.as_mut_ptr().cast::<u8>();
+            h.foldcase(text, len, key, 81);
             entry = match_keyword(
                 h,
                 key,
@@ -2358,26 +2369,373 @@ unsafe fn syn_compare_stub(_h: &SyntaxHost, a: *const c_void, b: *const c_void) 
 }
 export!(reovim_syn_compare_stub,syn_compare_stub,(a:*const c_void,b:*const c_void)->i32);
 unsafe extern "C" {
+    fn strcmp(left: *const u8, right: *const u8) -> i32;
+    fn snprintf(output: *mut u8, size: usize, format: *const u8, ...) -> i32;
     fn qsort(
         base: *mut c_void,
         count: usize,
         size: usize,
         compare: unsafe extern "C" fn(*const c_void, *const c_void) -> i32,
     );
+    fn utf8proc_decompose_char(
+        code: i32,
+        dst: *mut i32,
+        len: isize,
+        options: i32,
+        boundclass: *mut i32,
+    ) -> isize;
+    fn utf8proc_grapheme_break_stateful(a: i32, b: i32, state: *mut i32) -> bool;
+    static reovim_memline_host: crate::storage::memline::Host;
+    static reovim_fold_host: crate::fold::Host;
+    static reovim_fold_mutation_host: crate::fold::MutationHost;
+    static reovim_os_input_host: crate::input::os::OsHost;
+    static reovim_message_core_host: crate::message::Host;
+    static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
+    static reovim_regex_boundary_host: crate::regex::boundaries::BoundaryHost;
+    static reovim_option_host: crate::options::OptionHost;
+    static reovim_text_host: crate::value::expression::text::TextHost;
+    static reovim_evaluator_host: crate::value::expression::evaluator::EvaluatorHost;
+    static reovim_ex_service_host: crate::command::services::ServiceHost;
+    static reovim_autocmd_dispatch_host: crate::autocmd::dispatch::DispatchHost;
+    static reovim_window_host: crate::value::window::WindowHost;
+    static reovim_var_runtime_host: crate::value::expression::evaluator::vars::VarRuntimeHost;
+    static reovim_array_host: crate::garray::ArrayHost;
+    static reovim_value_host: crate::value::ValueHost;
+    static reovim_regex_host: crate::regex::RegexHost;
+    static reovim_highlight_group_host: crate::highlight_group::GroupHost;
+    static reovim_highlight_group_boundary_host: crate::highlight_group::boundary::BoundaryHost;
+    static reovim_filename_host: crate::command::filename::FilenameHost;
+    static reovim_screen_host: crate::screen::ScreenHost;
+    static display_tick: u64;
+    static Rows: i32;
+    static mut curwin: *mut c_void;
+    static mut curbuf: *mut c_void;
+    static mut curtab: *mut c_void;
+    static mut firstwin: *mut c_void;
+    static got_int: bool;
+    static hash_removed: u8;
+    static msg_col: i32;
+    static Columns: i32;
+    static mut emsg_skip: i32;
+    static mut p_cpo: *mut u8;
 }
-unsafe extern "C" fn compare_ids(a: *const c_void, b: *const c_void) -> i32 {
+
+static mut SYN_TM: *mut u64 = ptr::null_mut();
+static mut CURRENT_SYN_INC_TAG: i32 = 0;
+static mut RUNNING_SYN_INC_TAG: i32 = 0;
+static mut SYN_TIME_ON: bool = false;
+static mut DID_SYNTAX_ONOFF: bool = false;
+static mut REOVIM_SYNTAX_CHANGEDTICK: i64 = 0;
+static mut REOVIM_SYNTAX_DEPTH: i32 = 0;
+static mut LAST_MATCHGROUP: i32 = 0;
+static mut SYN_CMDLINEP: *mut *mut u8 = ptr::null_mut();
+static mut EXPAND_WHAT: i32 = 0;
+static mut REOVIM_SYNTAX_TRY_NEXT_COLUMN: bool = false;
+static mut REOVIM_SYNTAX_STATE: SynRuntime = SynRuntime {
+    current_attr: 0,
+    current_id: 0,
+    current_trans_id: 0,
+    current_flags: 0,
+    current_seqnr: 0,
+    current_sub_char: 0,
+    keepend_level: -1,
+    next_seqnr: 1,
+    next_match_col: 0,
+    next_match_m_endpos: Pos { line: 0, col: 0 },
+    next_match_h_startpos: Pos { line: 0, col: 0 },
+    next_match_h_endpos: Pos { line: 0, col: 0 },
+    next_match_idx: 0,
+    next_match_flags: 0,
+    next_match_eos_pos: Pos { line: 0, col: 0 },
+    next_match_eoe_pos: Pos { line: 0, col: 0 },
+    next_match_end_idx: 0,
+    next_match_extmatch: ptr::null_mut(),
+    current_lnum: 0,
+    current_col: 0,
+    current_state_stored: false,
+    current_finished: false,
+    current_state: GArray {
+        len: 0,
+        maxlen: 0,
+        itemsize: 0,
+        growsize: 0,
+        data: ptr::null_mut(),
+    },
+    current_next_list: ptr::null_mut(),
+    current_next_flags: 0,
+    current_line_id: 0,
+    syn_win: ptr::null_mut(),
+    syn_buf: ptr::null_mut(),
+    syn_block: ptr::null_mut(),
+};
+
+static SYNTAX_SUBCOMMAND_NAMES: [&core::ffi::CStr; 19] = [
+    c"case",
+    c"clear",
+    c"cluster",
+    c"conceal",
+    c"enable",
+    c"foldlevel",
+    c"include",
+    c"iskeyword",
+    c"keyword",
+    c"list",
+    c"manual",
+    c"match",
+    c"on",
+    c"off",
+    c"region",
+    c"reset",
+    c"spell",
+    c"sync",
+    c"",
+];
+
+unsafe extern "C" fn reovim_syntax_subcommand_count() -> usize {
+    SYNTAX_SUBCOMMAND_NAMES.len()
+}
+unsafe extern "C" fn reovim_syntax_subcommand_name(i: usize) -> *mut u8 {
+    SYNTAX_SUBCOMMAND_NAMES[i].as_ptr().cast_mut().cast()
+}
+unsafe extern "C" fn reovim_syntax_subcommand_call(i: usize, args: *mut c_void, syncing: i32) {
+    let h = &reovim_syntax_host;
     unsafe {
-        let left = *a.cast::<i16>();
-        let right = *b.cast::<i16>();
-        if left > right {
-            1
-        } else if left < right {
-            -1
-        } else {
-            0
+        match i {
+            0 => syn_cmd_case(h, args, syncing),
+            1 => syn_cmd_clear(h, args, syncing),
+            2 => syn_cmd_cluster(h, args, syncing),
+            3 => syn_cmd_conceal(h, args, syncing),
+            4 => syn_cmd_on(h, args, syncing),
+            5 => syn_cmd_foldlevel(h, args, syncing),
+            6 => syn_cmd_include(h, args, syncing),
+            7 => syn_cmd_iskeyword(h, args, syncing),
+            8 => syn_cmd_keyword(h, args, syncing),
+            9 => syn_cmd_list(h, args, syncing),
+            10 => syn_cmd_manual(h, args, syncing),
+            11 => syn_cmd_match(h, args, syncing),
+            12 => syn_cmd_on(h, args, syncing),
+            13 => syn_cmd_off(h, args, syncing),
+            14 => syn_cmd_region(h, args, syncing),
+            15 => syn_cmd_reset(h, args, syncing),
+            16 => syn_cmd_spell(h, args, syncing),
+            17 => syn_cmd_sync(h, args, syncing),
+            _ => syn_cmd_list(h, args, syncing),
         }
     }
 }
+unsafe extern "C" fn reovim_syntax_id_attr(hl_id: i32) -> i32 {
+    unsafe { crate::highlight_group::boundary::syn_id2attr(hl_id) }
+}
+unsafe extern "C" fn reovim_syntax_find_comment(ind_maxcomment: i32) -> *mut c_void {
+    unsafe { crate::value::cindent::retired::native_find_start_comment(ind_maxcomment).cast() }
+}
+unsafe extern "C" fn reovim_syntax_group_name(id: i32) -> *mut u8 {
+    unsafe {
+        crate::highlight_group::boundary::reovim_group_highlight_group_name(
+            id,
+            &raw const reovim_highlight_group_boundary_host,
+        )
+    }
+}
+unsafe extern "C" fn reovim_syntax_group_count() -> i32 {
+    unsafe {
+        crate::highlight_group::boundary::reovim_group_highlight_num_groups(
+            &raw const reovim_highlight_group_boundary_host,
+        )
+    }
+}
+unsafe extern "C" fn reovim_syntax_group_link(id: i32) -> i32 {
+    unsafe {
+        crate::highlight_group::boundary::reovim_group_highlight_link_id(
+            id,
+            &raw const reovim_highlight_group_boundary_host,
+        )
+    }
+}
+unsafe extern "C" fn reovim_syntax_list_header(
+    did_header: bool,
+    outlen: i32,
+    id: i32,
+    force_newline: bool,
+) -> bool {
+    unsafe {
+        crate::highlight_group::reovim_syn_list_header(
+            did_header,
+            outlen,
+            id,
+            force_newline,
+            &raw const reovim_highlight_group_host,
+        )
+    }
+}
+unsafe extern "C" fn reovim_syntax_redraw(window: *mut c_void, kind: i32) {
+    unsafe { crate::screen::reovim_redraw_later(window, kind, &raw const reovim_screen_host) }
+}
+unsafe extern "C" fn reovim_syntax_redraw_buffer(kind: i32) {
+    unsafe { crate::screen::reovim_redraw_curbuf_later(kind, &raw const reovim_screen_host) }
+}
+unsafe extern "C" fn reovim_syntax_init_highlight(both: bool, reset: bool) {
+    unsafe { crate::highlight_group::init_highlight(both, reset) }
+}
+unsafe extern "C" fn reovim_syntax_group_id(name: *const u8, len: usize) -> i32 {
+    unsafe {
+        crate::highlight_group::reovim_syn_name2id_len(
+            name,
+            len,
+            &raw const reovim_highlight_group_host,
+        )
+    }
+}
+unsafe extern "C" fn reovim_syntax_separate_nextcmd(eap: *mut c_void) {
+    unsafe {
+        crate::command::filename::reovim_separate_nextcmd(
+            eap.cast(),
+            &raw const reovim_filename_host,
+        )
+    }
+}
+unsafe extern "C" fn reovim_syntax_expand_filename(
+    eap: *mut c_void,
+    cmdlinep: *mut *mut u8,
+    errormsgp: *mut *const u8,
+) -> i32 {
+    unsafe {
+        crate::command::filename::reovim_expand_filename(
+            eap.cast(),
+            cmdlinep,
+            errormsgp,
+            &raw const reovim_filename_host,
+        )
+    }
+}
+unsafe extern "C" fn reovim_syntax_source(name: *mut u8) -> i32 {
+    unsafe { crate::runtime::commands::do_source(name, false, 0, ptr::null_mut()) }
+}
+unsafe extern "C" fn reovim_syntax_source_cb(
+    num_fnames: i32,
+    fnames: *mut *mut u8,
+    all: bool,
+    _cookie: *mut c_void,
+) -> bool {
+    unsafe {
+        if num_fnames <= 0 {
+            return false;
+        }
+        let count = if all { num_fnames } else { 1 };
+        for i in 0..count {
+            let _ = crate::runtime::commands::do_source(
+                *fnames.add(i as usize),
+                false,
+                0,
+                ptr::null_mut(),
+            );
+        }
+        true
+    }
+}
+unsafe extern "C" fn reovim_syntax_runtime(name: *mut u8) -> i32 {
+    unsafe {
+        crate::runtime::reovim_do_in_runtimepath(name, 1, reovim_syntax_source_cb, ptr::null_mut())
+    }
+}
+unsafe extern "C" fn reovim_syntax_check_group(pp: *const u8, len: usize) -> i32 {
+    unsafe {
+        crate::highlight_group::reovim_syn_check_group(
+            pp,
+            len,
+            &raw const reovim_highlight_group_host,
+        )
+    }
+}
+unsafe extern "C" fn reovim_syntax_keyword_trailing_error(kw: *const u8, tail: *const u8) {
+    unsafe {
+        snprintf(
+            reovim_message_core_host.error_buffer,
+            reovim_message_core_host.io_capacity,
+            c"E890: Trailing char after ']': %s]%s".as_ptr().cast(),
+            kw,
+            tail,
+        );
+        crate::message::reovim_semsg(&raw const reovim_message_core_host);
+    }
+}
+
+// SAFETY: immutable host table pointing to process-lifetime Native/Rust globals.
+unsafe impl Sync for SyntaxHost {}
+
+/// Retired `syntax.c` host table (`reovim_syntax_host`).
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static reovim_syntax_host: SyntaxHost = SyntaxHost {
+    array: &raw const reovim_array_host,
+    values: &raw const reovim_value_host,
+    regex: &raw const reovim_regex_host,
+    syn_tm: &raw mut SYN_TM,
+    current_syn_inc_tag: &raw mut CURRENT_SYN_INC_TAG,
+    running_syn_inc_tag: &raw mut RUNNING_SYN_INC_TAG,
+    syn_time_on: &raw mut SYN_TIME_ON,
+    did_syntax_onoff: &raw mut DID_SYNTAX_ONOFF,
+    display_tick: &raw const display_tick,
+    rows: &raw const Rows,
+    empty_option: ptr::null_mut(),
+    changedtick: &raw mut REOVIM_SYNTAX_CHANGEDTICK,
+    block_isk: 1160,
+    block_chartab: 1128,
+    win_s: 16,
+    win_buffer: 8,
+    win_next: 112,
+    win_fdn: 912,
+    buf_chartab: 5592,
+    buf_lines: 8,
+    buf_smc: 10680,
+    buf_mod_top: 276,
+    buf_mod_bot: 280,
+    buf_mod_xlines: 284,
+    buf_s: 11264,
+    buf_changedtick: 224,
+    curwin: &raw mut curwin,
+    curbuf: &raw mut curbuf,
+    curtab: &raw mut curtab,
+    tab_firstwin: 40,
+    first_win: &raw mut firstwin,
+    win_cursor: 136,
+    got_int: &raw const got_int,
+    depth: &raw mut REOVIM_SYNTAX_DEPTH,
+    hash_removed: &raw const hash_removed,
+    last_matchgroup: &raw mut LAST_MATCHGROUP,
+    msg_col: &raw const msg_col,
+    columns: &raw const Columns,
+    ex_arg: 0,
+    ex_skip: 72,
+    ex_nextcmd: 32,
+    buf_isk: 10448,
+    syntax_fname: c"$VIMRUNTIME/syntax/%s.vim".as_ptr().cast(),
+    directory_highlight: 5,
+    syn_cmdlinep: &raw mut SYN_CMDLINEP,
+    emsg_skip: &raw mut emsg_skip,
+    ex_cmdlinep: 48,
+    block_size: 1168,
+    win_spell: 1036,
+    block_spc: 1080,
+    block_spf: 1096,
+    block_spl: 1104,
+    block_spo: 1112,
+    expand_what: &raw mut EXPAND_WHAT,
+    include_link: ptr::null_mut(),
+    include_default: ptr::null_mut(),
+    include_none: ptr::null_mut(),
+    xp_context: 8,
+    xp_pattern: 0,
+    xp_buf: 120,
+    xp_buf_len: 256,
+    expand_syntax: 12,
+    expand_highlight: 13,
+    expand_nothing: 0,
+    cpo: &raw mut p_cpo,
+    ex_argt: 68,
+    try_next_column: &raw mut REOVIM_SYNTAX_TRY_NEXT_COLUMN,
+    runtime_state: &raw mut REOVIM_SYNTAX_STATE,
+};
 unsafe fn syn_combine_list(
     h: &SyntaxHost,
     first: *mut *mut i16,
@@ -2407,18 +2765,8 @@ unsafe fn syn_combine_list(
         while *(*second).add(count_second) != 0 {
             count_second += 1;
         }
-        qsort(
-            (*first).cast(),
-            count_first,
-            mem::size_of::<i16>(),
-            compare_ids,
-        );
-        qsort(
-            (*second).cast(),
-            count_second,
-            mem::size_of::<i16>(),
-            compare_ids,
-        );
+        core::slice::from_raw_parts_mut(*first, count_first).sort_unstable();
+        core::slice::from_raw_parts_mut(*second, count_second).sort_unstable();
         let mut output: *mut i16 = ptr::null_mut();
         for round in 1..=2 {
             let mut a = *first;
@@ -2499,7 +2847,7 @@ unsafe fn syn_incl_toplevel(h: &SyntaxHost, id: i32, flags: *mut i32) {
 export!(reovim_syn_incl_toplevel,syn_incl_toplevel,(id:i32,flags:*mut i32)->());
 unsafe fn syn_scl_name2id(h: &SyntaxHost, name: *mut u8) -> i32 {
     unsafe {
-        let upper = (h.strdup_up)(name);
+        let upper = h.strdup_up(name);
         let mut index = (*window_block(h)).clusters.len;
         loop {
             index -= 1;
@@ -2507,10 +2855,7 @@ unsafe fn syn_scl_name2id(h: &SyntaxHost, name: *mut u8) -> i32 {
                 break;
             }
             let candidate = (*cluster(window_block(h), index)).upper;
-            if !candidate.is_null()
-                && std::ffi::CStr::from_ptr(upper.cast()).to_bytes()
-                    == std::ffi::CStr::from_ptr(candidate.cast()).to_bytes()
-            {
+            if !candidate.is_null() && strcmp(upper, candidate) == 0 {
                 break;
             }
         }
@@ -2521,7 +2866,7 @@ unsafe fn syn_scl_name2id(h: &SyntaxHost, name: *mut u8) -> i32 {
 export!(reovim_syn_scl_name2id,syn_scl_name2id,(name:*mut u8)->i32);
 unsafe fn syn_scl_namen2id(h: &SyntaxHost, name: *mut u8, length: i32) -> i32 {
     unsafe {
-        let owned = (h.strndup)(name, length as usize);
+        let owned = h.strndup(name, length as usize);
         let id = syn_scl_name2id(h, owned);
         ((*h.values).free)(owned.cast());
         id
@@ -2530,7 +2875,7 @@ unsafe fn syn_scl_namen2id(h: &SyntaxHost, name: *mut u8, length: i32) -> i32 {
 export!(reovim_syn_scl_namen2id,syn_scl_namen2id,(name:*mut u8,length:i32)->i32);
 unsafe fn syn_check_cluster(h: &SyntaxHost, name: *mut u8, length: i32) -> i32 {
     unsafe {
-        let owned = (h.strndup)(name, length as usize);
+        let owned = h.strndup(name, length as usize);
         let id = syn_scl_name2id(h, owned);
         if id == 0 {
             syn_add_cluster(h, owned)
@@ -2553,7 +2898,7 @@ unsafe fn syn_add_cluster(h: &SyntaxHost, name: *mut u8) -> i32 {
         }
         let length = (*window_block(h)).clusters.len;
         if length >= 32767 - 23000 {
-            (h.message)(0);
+            h.message(0);
             ((*h.values).free)(name.cast());
             return 0;
         }
@@ -2562,12 +2907,14 @@ unsafe fn syn_add_cluster(h: &SyntaxHost, name: *mut u8) -> i32 {
         (*window_block(h)).clusters.len += 1;
         ptr::write_bytes(entry, 0, 1);
         (*entry).name = name;
-        (*entry).upper = (h.strdup_up)(name);
+        (*entry).upper = h.strdup_up(name);
         (*entry).list = ptr::null_mut();
-        if (h.strcmp_ic)(true, name, c"Spell".as_ptr().cast()) == 0 {
+        // STRICMP in C: ASCII case only, not the UTF-8 folding of strcmp_ic.
+        let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
+        if bytes.eq_ignore_ascii_case(b"Spell") {
             (*window_block(h)).spell_cluster = length + 23000;
         }
-        if (h.strcmp_ic)(true, name, c"NoSpell".as_ptr().cast()) == 0 {
+        if bytes.eq_ignore_ascii_case(b"NoSpell") {
             (*window_block(h)).nospell_cluster = length + 23000;
         }
         length + 23000
@@ -2604,7 +2951,7 @@ export!(reovim_syn_clear_time,syn_clear_time,(time:*mut SynTime)->());
 unsafe fn syntime_clear(h: &SyntaxHost) {
     unsafe {
         if !syntax_present(h, *h.curwin) {
-            (h.message)(1);
+            h.message(1);
             return;
         }
         for i in 0..(*window_block(h)).patterns.len {
@@ -2649,11 +2996,11 @@ unsafe fn get_syntime_arg(_h: &SyntaxHost, _xp: *mut c_void, index: i32) -> *mut
         _ => ptr::null_mut(),
     }
 }
-export!(reovim_get_syntime_arg,get_syntime_arg,(_xp:*mut c_void,index:i32)->*mut u8);
+export!(entry "get_syntime_arg", entry_get_syntime_arg, reovim_get_syntime_arg, get_syntime_arg,(_xp:*mut c_void,index:i32)->*mut u8);
 unsafe fn syn_get_sub_char(h: &SyntaxHost) -> i32 {
     unsafe { (*h.runtime_state).current_sub_char }
 }
-export!(reovim_syn_get_sub_char,syn_get_sub_char,()->i32);
+export!(entry "syn_get_sub_char", entry_syn_get_sub_char, reovim_syn_get_sub_char, syn_get_sub_char,()->i32);
 unsafe fn skipwhite(mut p: *mut u8) -> *mut u8 {
     unsafe {
         while *p == b' ' || *p == b'\t' {
@@ -2692,23 +3039,26 @@ unsafe fn token_matches(p: *const u8, length: usize, token: &[u8]) -> bool {
 unsafe fn syn_cmd_conceal(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
     unsafe {
         let arg = command_argument(h, args);
-        command_next(h, args, (h.find_nextcmd)(arg));
+        command_next(h, args, h.find_nextcmd(arg));
         if command_skipped(h, args) {
             return;
         }
         let end = skiptowhite(arg);
         if *arg == 0 {
-            (h.puts)(if (*window_block(h)).conceal != 0 {
-                c"syntax conceal on".as_ptr().cast()
-            } else {
-                c"syntax conceal off".as_ptr().cast()
-            });
+            h.error(
+                21,
+                if (*window_block(h)).conceal != 0 {
+                    c"syntax conceal on".as_ptr().cast()
+                } else {
+                    c"syntax conceal off".as_ptr().cast()
+                },
+            );
         } else if token_matches(arg, end.offset_from(arg) as usize, b"on") {
             (*window_block(h)).conceal = 1;
         } else if token_matches(arg, end.offset_from(arg) as usize, b"off") {
             (*window_block(h)).conceal = 0;
         } else {
-            (h.error)(0, arg);
+            h.error(0, arg);
         }
     }
 }
@@ -2716,23 +3066,26 @@ export!(reovim_syn_cmd_conceal,syn_cmd_conceal,(args:*mut c_void,syncing:i32)->(
 unsafe fn syn_cmd_case(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
     unsafe {
         let arg = command_argument(h, args);
-        command_next(h, args, (h.find_nextcmd)(arg));
+        command_next(h, args, h.find_nextcmd(arg));
         if command_skipped(h, args) {
             return;
         }
         let end = skiptowhite(arg);
         if *arg == 0 {
-            (h.puts)(if (*window_block(h)).ic != 0 {
-                c"syntax case ignore".as_ptr().cast()
-            } else {
-                c"syntax case match".as_ptr().cast()
-            });
+            h.error(
+                21,
+                if (*window_block(h)).ic != 0 {
+                    c"syntax case ignore".as_ptr().cast()
+                } else {
+                    c"syntax case match".as_ptr().cast()
+                },
+            );
         } else if token_matches(arg, end.offset_from(arg) as usize, b"match") {
             (*window_block(h)).ic = 0;
         } else if token_matches(arg, end.offset_from(arg) as usize, b"ignore") {
             (*window_block(h)).ic = 1;
         } else {
-            (h.error)(0, arg);
+            h.error(0, arg);
         }
     }
 }
@@ -2740,14 +3093,14 @@ export!(reovim_syn_cmd_case,syn_cmd_case,(args:*mut c_void,syncing:i32)->());
 unsafe fn syn_cmd_foldlevel(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
     unsafe {
         let arg = command_argument(h, args);
-        command_next(h, args, (h.find_nextcmd)(arg));
+        command_next(h, args, h.find_nextcmd(arg));
         if command_skipped(h, args) {
             return;
         }
         if *arg == 0 {
             match (*window_block(h)).foldlevel {
-                0 => (h.puts)(c"syntax foldlevel start".as_ptr().cast()),
-                1 => (h.puts)(c"syntax foldlevel minimum".as_ptr().cast()),
+                0 => h.error(21, c"syntax foldlevel start".as_ptr().cast()),
+                1 => h.error(21, c"syntax foldlevel minimum".as_ptr().cast()),
                 _ => {}
             }
             return;
@@ -2758,12 +3111,12 @@ unsafe fn syn_cmd_foldlevel(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
         } else if token_matches(arg, end.offset_from(arg) as usize, b"minimum") {
             (*window_block(h)).foldlevel = 1;
         } else {
-            (h.error)(0, arg);
+            h.error(0, arg);
             return;
         }
         let rest = skipwhite(end);
         if *rest != 0 {
-            (h.error)(0, rest);
+            h.error(0, rest);
         }
     }
 }
@@ -2771,17 +3124,20 @@ export!(reovim_syn_cmd_foldlevel,syn_cmd_foldlevel,(args:*mut c_void,syncing:i32
 unsafe fn syn_cmd_spell(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
     unsafe {
         let arg = command_argument(h, args);
-        command_next(h, args, (h.find_nextcmd)(arg));
+        command_next(h, args, h.find_nextcmd(arg));
         if command_skipped(h, args) {
             return;
         }
         let end = skiptowhite(arg);
         if *arg == 0 {
-            (h.puts)(match (*window_block(h)).spell {
-                1 => c"syntax spell toplevel".as_ptr().cast(),
-                2 => c"syntax spell notoplevel".as_ptr().cast(),
-                _ => c"syntax spell default".as_ptr().cast(),
-            });
+            h.error(
+                21,
+                match (*window_block(h)).spell {
+                    1 => c"syntax spell toplevel".as_ptr().cast(),
+                    2 => c"syntax spell notoplevel".as_ptr().cast(),
+                    _ => c"syntax spell default".as_ptr().cast(),
+                },
+            );
         } else if token_matches(arg, end.offset_from(arg) as usize, b"toplevel") {
             (*window_block(h)).spell = 1;
         } else if token_matches(arg, end.offset_from(arg) as usize, b"notoplevel") {
@@ -2789,10 +3145,10 @@ unsafe fn syn_cmd_spell(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
         } else if token_matches(arg, end.offset_from(arg) as usize, b"default") {
             (*window_block(h)).spell = 0;
         } else {
-            (h.error)(0, arg);
+            h.error(0, arg);
             return;
         }
-        (h.redraw)(*h.curwin, 40);
+        reovim_syntax_redraw(*h.curwin, 40);
     }
 }
 export!(reovim_syn_cmd_spell,syn_cmd_spell,(args:*mut c_void,syncing:i32)->());
@@ -2803,13 +3159,13 @@ unsafe fn syn_cmd_iskeyword(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
         }
         let arg = skipwhite(command_argument(h, args));
         if *arg == 0 {
-            (h.puts)(c"\n".as_ptr().cast());
+            h.puts(c"\n".as_ptr().cast());
             let option = load::<*mut u8>(window_block(h).cast(), h.block_isk);
-            if option != h.empty_option {
-                (h.puts)(c"syntax iskeyword ".as_ptr().cast());
-                (h.outtrans)(option);
+            if option != empty_option(h) {
+                h.puts(c"syntax iskeyword ".as_ptr().cast());
+                h.outtrans(option);
             } else {
-                (h.keyword_query)();
+                h.keyword_query();
             }
         } else {
             // Original prefix match accepts any argument beginning with 'clear'.
@@ -2820,7 +3176,7 @@ unsafe fn syn_cmd_iskeyword(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
                     field::<u8>(window_block(h).cast(), h.block_chartab),
                     32,
                 );
-                (h.clear_option)(field(window_block(h).cast(), h.block_isk));
+                h.clear_option(field(window_block(h).cast(), h.block_isk));
             } else {
                 let mut saved = mem::MaybeUninit::<[u8; 32]>::uninit();
                 ptr::copy(
@@ -2829,8 +3185,8 @@ unsafe fn syn_cmd_iskeyword(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
                     32,
                 );
                 let option = load::<*mut u8>(*h.curbuf, h.buf_isk);
-                *field::<*mut u8>(*h.curbuf, h.buf_isk) = (h.duplicate)(arg);
-                (h.init_chartab)(*h.curbuf, false);
+                *field::<*mut u8>(*h.curbuf, h.buf_isk) = h.duplicate(arg);
+                h.init_chartab(*h.curbuf, false);
                 ptr::copy(
                     field::<u8>(*h.curbuf, h.buf_chartab),
                     field::<u8>(window_block(h).cast(), h.block_chartab),
@@ -2841,19 +3197,19 @@ unsafe fn syn_cmd_iskeyword(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
                     field::<u8>(*h.curbuf, h.buf_chartab),
                     32,
                 );
-                (h.clear_option)(field(window_block(h).cast(), h.block_isk));
+                h.clear_option(field(window_block(h).cast(), h.block_isk));
                 *field::<*mut u8>(window_block(h).cast(), h.block_isk) = load(*h.curbuf, h.buf_isk);
                 *field::<*mut u8>(*h.curbuf, h.buf_isk) = option;
             }
         }
-        (h.redraw)(*h.curwin, 40);
+        reovim_syntax_redraw(*h.curwin, 40);
     }
 }
 export!(reovim_syn_cmd_iskeyword,syn_cmd_iskeyword,(args:*mut c_void,syncing:i32)->());
 unsafe fn syn_cmd_clear(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
     unsafe {
         let mut arg = command_argument(h, args);
-        command_next(h, args, (h.find_nextcmd)(arg));
+        command_next(h, args, h.find_nextcmd(arg));
         if command_skipped(h, args) || (*window_block(h)).topgroup != 0 {
             return;
         }
@@ -2863,9 +3219,9 @@ unsafe fn syn_cmd_clear(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
             } else {
                 syntax_clear(h, window_block(h));
                 if window_block(h) == field::<SynBlock>(load(*h.curwin, h.win_buffer), h.buf_s) {
-                    (h.unlet)(c"b:current_syntax".as_ptr().cast(), 16, true);
+                    h.unlet(c"b:current_syntax".as_ptr().cast(), 16, true);
                 }
-                (h.unlet)(c"w:current_syntax".as_ptr().cast(), 16, true);
+                h.unlet(c"w:current_syntax".as_ptr().cast(), 16, true);
             }
         } else {
             while !ends_command(*arg) {
@@ -2873,16 +3229,16 @@ unsafe fn syn_cmd_clear(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
                 if *arg == b'@' {
                     let id = syn_scl_namen2id(h, arg.add(1), end.offset_from(arg) as i32 - 1);
                     if id == 0 {
-                        (h.error)(1, arg);
+                        h.error(1, arg);
                         break;
                     }
                     let entry = cluster(window_block(h), id - 23000);
                     ((*h.values).free)((*entry).list.cast());
                     (*entry).list = ptr::null_mut();
                 } else {
-                    let id = (h.group_id)(arg, end.offset_from(arg) as usize);
+                    let id = reovim_syntax_group_id(arg, end.offset_from(arg) as usize);
                     if id == 0 {
-                        (h.error)(3, arg);
+                        h.error(3, arg);
                         break;
                     }
                     syn_clear_one(h, id, syncing != 0);
@@ -2890,42 +3246,42 @@ unsafe fn syn_cmd_clear(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
                 arg = skipwhite(end);
             }
         }
-        (h.redraw_buffer)(35);
+        reovim_syntax_redraw_buffer(35);
         syn_stack_free_all(h, window_block(h));
     }
 }
 export!(reovim_syn_cmd_clear,syn_cmd_clear,(args:*mut c_void,syncing:i32)->());
 unsafe fn syn_cmd_reset(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
     unsafe {
-        command_next(h, args, (h.check_nextcmd)(command_argument(h, args)));
+        command_next(h, args, h.check_nextcmd(command_argument(h, args)));
         if !command_skipped(h, args) {
-            (h.init_highlight)(true, true);
+            reovim_syntax_init_highlight(true, true);
         }
     }
 }
 export!(reovim_syn_cmd_reset,syn_cmd_reset,(args:*mut c_void,syncing:i32)->());
 unsafe fn puts_translated(h: &SyntaxHost, text: *const u8) {
     unsafe {
-        (h.puts)((h.translate)(text));
+        h.puts(h.translate(text));
     }
 }
 unsafe fn syn_lines_msg(h: &SyntaxHost) {
     unsafe {
         if (*window_block(h)).sync_maxlines > 0 || (*window_block(h)).sync_minlines > 0 {
-            (h.puts)(c"; ".as_ptr().cast());
+            h.puts(c"; ".as_ptr().cast());
             if (*window_block(h)).sync_minlines == i32::MAX {
                 puts_translated(h, c"from the first line".as_ptr().cast());
             } else {
                 if (*window_block(h)).sync_minlines > 0 {
                     puts_translated(h, c"minimal ".as_ptr().cast());
-                    (h.outnum)((*window_block(h)).sync_minlines);
+                    h.outnum((*window_block(h)).sync_minlines);
                     if (*window_block(h)).sync_maxlines != 0 {
-                        (h.puts)(c", ".as_ptr().cast());
+                        h.puts(c", ".as_ptr().cast());
                     }
                 }
                 if (*window_block(h)).sync_maxlines > 0 {
                     puts_translated(h, c"maximal ".as_ptr().cast());
-                    (h.outnum)((*window_block(h)).sync_maxlines);
+                    h.outnum((*window_block(h)).sync_maxlines);
                 }
                 puts_translated(h, c" lines before top line".as_ptr().cast());
             }
@@ -2937,7 +3293,7 @@ unsafe fn syn_match_msg(h: &SyntaxHost) {
     unsafe {
         if (*window_block(h)).sync_linebreaks > 0 {
             puts_translated(h, c"; match ".as_ptr().cast());
-            (h.outnum)((*window_block(h)).sync_linebreaks);
+            h.outnum((*window_block(h)).sync_linebreaks);
             puts_translated(h, c" line breaks".as_ptr().cast());
         }
     }
@@ -2960,8 +3316,8 @@ unsafe fn syn_list_flags(
         for i in 0..count {
             let entry = list.add(i);
             if flags & (*entry).key != 0 {
-                (h.puts_hl)((*entry).value, hl_id, false);
-                (h.putchar)(i32::from(b' '));
+                h.puts_hl((*entry).value, hl_id, false);
+                h.putchar(i32::from(b' '));
             }
         }
     }
@@ -2969,53 +3325,53 @@ unsafe fn syn_list_flags(
 export!(reovim_syn_list_flags,syn_list_flags,(list:*mut KeyValue,count:usize,flags:i32,hl_id:i32)->());
 unsafe fn put_id_list(h: &SyntaxHost, name: *const u8, mut list: *const i16, hl_id: i32) {
     unsafe {
-        (h.puts_hl)(name, hl_id, false);
-        (h.putchar)(i32::from(b'='));
+        h.puts_hl(name, hl_id, false);
+        h.putchar(i32::from(b'='));
         while *list != 0 {
             let id = i32::from(*list);
             if (20000..21000).contains(&id) {
-                (h.puts)(if *list.add(1) != 0 {
+                h.puts(if *list.add(1) != 0 {
                     c"ALLBUT".as_ptr().cast()
                 } else {
                     c"ALL".as_ptr().cast()
                 });
             } else if (21000..22000).contains(&id) {
-                (h.puts)(c"TOP".as_ptr().cast());
+                h.puts(c"TOP".as_ptr().cast());
             } else if (22000..23000).contains(&id) {
-                (h.puts)(c"CONTAINED".as_ptr().cast());
+                h.puts(c"CONTAINED".as_ptr().cast());
             } else if id >= 23000 {
-                (h.putchar)(i32::from(b'@'));
-                (h.outtrans)((*cluster(window_block(h), id - 23000)).name);
+                h.putchar(i32::from(b'@'));
+                h.outtrans((*cluster(window_block(h), id - 23000)).name);
             } else {
-                (h.outtrans)((h.group_name)(id - 1));
+                h.outtrans(reovim_syntax_group_name(id - 1));
             }
             if *list.add(1) != 0 {
-                (h.putchar)(i32::from(b','));
+                h.putchar(i32::from(b','));
             }
             list = list.add(1);
         }
-        (h.putchar)(i32::from(b' '));
+        h.putchar(i32::from(b' '));
     }
 }
 export!(reovim_put_id_list,put_id_list,(name:*const u8,list:*const i16,hl_id:i32)->());
 unsafe fn syn_list_cluster(h: &SyntaxHost, index: i32) {
     unsafe {
         let mut end_column = 15;
-        (h.putchar)(i32::from(b'\n'));
-        (h.outtrans)((*cluster(window_block(h), index)).name);
+        h.putchar(i32::from(b'\n'));
+        h.outtrans((*cluster(window_block(h), index)).name);
         if *h.msg_col >= end_column {
             end_column = *h.msg_col + 1;
         }
         if *h.columns <= end_column {
             end_column = *h.columns - 1;
         }
-        (h.advance_col)(end_column);
+        h.advance_col(end_column);
         let list = (*cluster(window_block(h), index)).list;
         if !list.is_null() {
             put_id_list(h, c"cluster".as_ptr().cast(), list, h.directory_highlight);
         } else {
-            (h.puts_hl)(c"cluster".as_ptr().cast(), h.directory_highlight, false);
-            (h.puts)(c"=NONE".as_ptr().cast());
+            h.puts_hl(c"cluster".as_ptr().cast(), h.directory_highlight, false);
+            h.puts(c"=NONE".as_ptr().cast());
         }
     }
 }
@@ -3030,17 +3386,17 @@ unsafe fn put_pattern(
     unsafe {
         if *h.last_matchgroup != i32::from((*pat).match_id) {
             *h.last_matchgroup = i32::from((*pat).match_id);
-            (h.puts_hl)(c"matchgroup".as_ptr().cast(), hl_id, false);
-            (h.putchar)(i32::from(b'='));
-            (h.outtrans)(if *h.last_matchgroup == 0 {
+            h.puts_hl(c"matchgroup".as_ptr().cast(), hl_id, false);
+            h.putchar(i32::from(b'='));
+            h.outtrans(if *h.last_matchgroup == 0 {
                 c"NONE".as_ptr().cast_mut().cast()
             } else {
-                (h.group_name)(*h.last_matchgroup - 1)
+                reovim_syntax_group_name(*h.last_matchgroup - 1)
             });
-            (h.putchar)(i32::from(b' '));
+            h.putchar(i32::from(b' '));
         }
-        (h.puts_hl)(name, hl_id, false);
-        (h.putchar)(delimiter);
+        h.puts_hl(name, hl_id, false);
+        h.putchar(delimiter);
         let separators = b"/+=-#@\"|'^&";
         let mut index = 0;
         while std::ffi::CStr::from_ptr((*pat).pattern.cast())
@@ -3053,9 +3409,9 @@ unsafe fn put_pattern(
                 break;
             }
         }
-        (h.putchar)(i32::from(separators[index]));
-        (h.outtrans)((*pat).pattern);
-        (h.putchar)(i32::from(separators[index]));
+        h.putchar(i32::from(separators[index]));
+        h.outtrans((*pat).pattern);
+        h.putchar(i32::from(separators[index]));
         let names = [c"ms=", c"me=", c"hs=", c"he=", c"rs=", c"re=", c"lc="];
         let mut first = true;
         for (i, name) in names.iter().enumerate() {
@@ -3064,26 +3420,26 @@ unsafe fn put_pattern(
                 continue;
             }
             if !first {
-                (h.putchar)(i32::from(b','));
+                h.putchar(i32::from(b','));
             }
-            (h.puts)(name.as_ptr().cast());
+            h.puts(name.as_ptr().cast());
             let n = (*pat).offsets[i];
             if i != 6 {
-                (h.putchar)(i32::from(if i32::from((*pat).off_flags) & mask != 0 {
+                h.putchar(i32::from(if i32::from((*pat).off_flags) & mask != 0 {
                     b's'
                 } else {
                     b'e'
                 }));
                 if n > 0 {
-                    (h.putchar)(i32::from(b'+'));
+                    h.putchar(i32::from(b'+'));
                 }
             }
             if n != 0 || i == 6 {
-                (h.outnum)(n);
+                h.outnum(n);
             }
             first = false;
         }
-        (h.putchar)(i32::from(b' '));
+        h.putchar(i32::from(b' '));
     }
 }
 export!(reovim_put_pattern,put_pattern,(name:*const u8,delimiter:i32,pat:*const SynPattern,hl_id:i32)->());
@@ -3172,7 +3528,7 @@ unsafe fn find_endpos(
                     if pos.line > (*start).line {
                         break;
                     }
-                    let len = (h.line_len)((*h.runtime_state).syn_buf, (*start).line);
+                    let len = h.line_len((*h.runtime_state).syn_buf, (*start).line);
                     if pos.col <= column {
                         column += 1;
                     } else if pos.col <= (*m).end[0].col {
@@ -3266,7 +3622,7 @@ unsafe fn syn_list_keywords(
                         std::ffi::CStr::from_ptr(ptr::addr_of!((*entry).name).cast()).count_bytes()
                             as i32
                     };
-                    if (h.list_header)(did_header, outlen, id, force_newline) {
+                    if reovim_syntax_list_header(did_header, outlen, id, force_newline) {
                         previous_contained = 0;
                         previous_next = ptr::null();
                         previous_containedin = ptr::null();
@@ -3276,8 +3632,8 @@ unsafe fn syn_list_keywords(
                     }
                     did_header = true;
                     if previous_contained != (*entry).flags & 1 {
-                        (h.puts_hl)(c"contained".as_ptr().cast(), hl_id, false);
-                        (h.putchar)(32);
+                        h.puts_hl(c"contained".as_ptr().cast(), hl_id, false);
+                        h.putchar(32);
                         previous_contained = (*entry).flags & 1;
                     }
                     if (*entry).syn.cont_in_list != previous_containedin.cast_mut() {
@@ -3287,30 +3643,30 @@ unsafe fn syn_list_keywords(
                             (*entry).syn.cont_in_list,
                             hl_id,
                         );
-                        (h.putchar)(32);
+                        h.putchar(32);
                         previous_containedin = (*entry).syn.cont_in_list;
                     }
                     if (*entry).next_list != previous_next.cast_mut() {
                         put_id_list(h, c"nextgroup".as_ptr().cast(), (*entry).next_list, hl_id);
-                        (h.putchar)(32);
+                        h.putchar(32);
                         previous_next = (*entry).next_list;
                         if (*entry).flags & 0x80 != 0 {
-                            (h.puts_hl)(c"skipnl".as_ptr().cast(), hl_id, false);
-                            (h.putchar)(32);
+                            h.puts_hl(c"skipnl".as_ptr().cast(), hl_id, false);
+                            h.putchar(32);
                             previous_skipnl = (*entry).flags & 0x80;
                         }
                         if (*entry).flags & 0x100 != 0 {
-                            (h.puts_hl)(c"skipwhite".as_ptr().cast(), hl_id, false);
-                            (h.putchar)(32);
+                            h.puts_hl(c"skipwhite".as_ptr().cast(), hl_id, false);
+                            h.putchar(32);
                             previous_skipwhite = (*entry).flags & 0x100;
                         }
                         if (*entry).flags & 0x200 != 0 {
-                            (h.puts_hl)(c"skipempty".as_ptr().cast(), hl_id, false);
-                            (h.putchar)(32);
+                            h.puts_hl(c"skipempty".as_ptr().cast(), hl_id, false);
+                            h.putchar(32);
                             previous_skipempty = (*entry).flags & 0x200;
                         }
                     }
-                    (h.outtrans)(ptr::addr_of!((*entry).name).cast());
+                    h.outtrans(ptr::addr_of!((*entry).name).cast());
                 }
                 entry = (*entry).next;
             }
@@ -3347,12 +3703,12 @@ unsafe fn syn_list_one(h: &SyntaxHost, id: i32, syncing: bool, link_only: bool) 
                 index += 1;
                 continue;
             }
-            (h.list_header)(did_header, 0, id, true);
+            reovim_syntax_list_header(did_header, 0, id, true);
             did_header = true;
             *h.last_matchgroup = 0;
             if (*pat).kind == 1 {
                 put_pattern(h, c"match".as_ptr().cast(), 32, pat, hl_id);
-                (h.putchar)(32);
+                h.putchar(32);
             } else if (*pat).kind == 2 {
                 while (*block_pattern(window_block(h), index)).kind == 2 {
                     put_pattern(
@@ -3387,7 +3743,7 @@ unsafe fn syn_list_one(h: &SyntaxHost, id: i32, syncing: bool, link_only: bool) 
                     index += 1;
                 }
                 index -= 1;
-                (h.putchar)(32);
+                h.putchar(32);
             }
             let names = [
                 (0x1000, c"display"),
@@ -3403,8 +3759,8 @@ unsafe fn syn_list_one(h: &SyntaxHost, id: i32, syncing: bool, link_only: bool) 
             ];
             for (flag, name) in names {
                 if (*pat).flags & flag != 0 {
-                    (h.puts_hl)(name.as_ptr().cast(), hl_id, false);
-                    (h.putchar)(32);
+                    h.puts_hl(name.as_ptr().cast(), hl_id, false);
+                    h.putchar(32);
                 }
             }
             if !(*pat).cont_list.is_null() {
@@ -3426,13 +3782,13 @@ unsafe fn syn_list_one(h: &SyntaxHost, id: i32, syncing: bool, link_only: bool) 
                     (0x200, c"skipempty"),
                 ] {
                     if (*pat).flags & flag != 0 {
-                        (h.puts_hl)(name.as_ptr().cast(), hl_id, false);
-                        (h.putchar)(32);
+                        h.puts_hl(name.as_ptr().cast(), hl_id, false);
+                        h.putchar(32);
                     }
                 }
             }
             if (*pat).flags & HL_SYNC != 0 {
-                (h.puts_hl)(
+                h.puts_hl(
                     if (*pat).flags & 0x10 != 0 {
                         c"grouphere".as_ptr().cast()
                     } else {
@@ -3441,23 +3797,25 @@ unsafe fn syn_list_one(h: &SyntaxHost, id: i32, syncing: bool, link_only: bool) 
                     hl_id,
                     false,
                 );
-                (h.putchar)(32);
+                h.putchar(32);
                 if (*pat).sync_idx >= 0 {
-                    (h.outtrans)((h.group_name)(
+                    h.outtrans(reovim_syntax_group_name(
                         i32::from((*block_pattern(window_block(h), (*pat).sync_idx)).syn.id) - 1,
                     ));
                 } else {
-                    (h.puts)(c"NONE".as_ptr().cast());
+                    h.puts(c"NONE".as_ptr().cast());
                 }
-                (h.putchar)(32);
+                h.putchar(32);
             }
             index += 1;
         }
-        if (h.group_link)(id - 1) != 0 && (did_header || link_only) && !*h.got_int {
-            (h.list_header)(did_header, 0, id, true);
-            (h.puts_hl)(c"links to".as_ptr().cast(), hl_id, false);
-            (h.putchar)(32);
-            (h.outtrans)((h.group_name)((h.group_link)(id - 1) - 1));
+        if reovim_syntax_group_link(id - 1) != 0 && (did_header || link_only) && !*h.got_int {
+            reovim_syntax_list_header(did_header, 0, id, true);
+            h.puts_hl(c"links to".as_ptr().cast(), hl_id, false);
+            h.putchar(32);
+            h.outtrans(reovim_syntax_group_name(
+                reovim_syntax_group_link(id - 1) - 1,
+            ));
         }
     }
 }
@@ -3465,13 +3823,13 @@ export!(reovim_syn_list_one,syn_list_one,(id:i32,syncing:bool,link_only:bool)->(
 unsafe fn syn_cmd_list(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
     unsafe {
         let mut arg = command_argument(h, args);
-        command_next(h, args, (h.find_nextcmd)(arg));
+        command_next(h, args, h.find_nextcmd(arg));
         if command_skipped(h, args) {
             return;
         }
-        (h.list_kind)();
+        h.list_kind();
         if !syntax_present(h, *h.curwin) {
-            (h.message)(1);
+            h.message(1);
             return;
         }
         if syncing != 0 {
@@ -3480,9 +3838,7 @@ unsafe fn syn_cmd_list(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
                 syn_lines_msg(h);
                 syn_match_msg(h);
             } else if (*window_block(h)).sync_flags & 2 != 0 {
-                (h.title)((h.translate)(
-                    c"\n--- Syntax sync items ---".as_ptr().cast(),
-                ));
+                h.title(h.translate(c"\n--- Syntax sync items ---".as_ptr().cast()));
                 if (*window_block(h)).sync_minlines > 0
                     || (*window_block(h)).sync_maxlines > 0
                     || (*window_block(h)).sync_linebreaks > 0
@@ -3492,7 +3848,7 @@ unsafe fn syn_cmd_list(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
                     syn_match_msg(h);
                 }
                 let mut id = 1;
-                while id <= (h.group_count)() && !*h.got_int {
+                while id <= reovim_syntax_group_count() && !*h.got_int {
                     syn_list_one(h, id, true, false);
                     id += 1;
                 }
@@ -3503,17 +3859,17 @@ unsafe fn syn_cmd_list(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
                     puts_translated(h, c"syncing starts at the first line".as_ptr().cast());
                 } else {
                     puts_translated(h, c"syncing starts ".as_ptr().cast());
-                    (h.outnum)((*window_block(h)).sync_minlines);
+                    h.outnum((*window_block(h)).sync_minlines);
                     puts_translated(h, c" lines before top line".as_ptr().cast());
                 }
                 syn_match_msg(h);
             }
             return;
         }
-        (h.title)((h.translate)(c"\n--- Syntax items ---".as_ptr().cast()));
+        h.title(h.translate(c"\n--- Syntax items ---".as_ptr().cast()));
         if ends_command(*arg) {
             let mut id = 1;
-            while id <= (h.group_count)() && !*h.got_int {
+            while id <= reovim_syntax_group_count() && !*h.got_int {
                 syn_list_one(h, id, false, false);
                 id += 1;
             }
@@ -3528,14 +3884,14 @@ unsafe fn syn_cmd_list(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
                 if *arg == b'@' {
                     let id = syn_scl_namen2id(h, arg.add(1), end.offset_from(arg) as i32 - 1);
                     if id == 0 {
-                        (h.error)(2, arg);
+                        h.error(2, arg);
                     } else {
                         syn_list_cluster(h, id - 23000);
                     }
                 } else {
-                    let id = (h.group_id)(arg, end.offset_from(arg) as usize);
+                    let id = reovim_syntax_group_id(arg, end.offset_from(arg) as usize);
                     if id == 0 {
-                        (h.error)(3, arg);
+                        h.error(3, arg);
                     } else {
                         syn_list_one(h, id, false, true);
                     }
@@ -3543,20 +3899,20 @@ unsafe fn syn_cmd_list(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
                 arg = skipwhite(end);
             }
         }
-        command_next(h, args, (h.check_nextcmd)(arg));
+        command_next(h, args, h.check_nextcmd(arg));
     }
 }
 export!(reovim_syn_cmd_list,syn_cmd_list,(args:*mut c_void,syncing:i32)->());
 unsafe fn syn_cmd_onoff(h: &SyntaxHost, args: *mut c_void, name: *mut u8) {
     unsafe {
-        command_next(h, args, (h.check_nextcmd)(command_argument(h, args)));
+        command_next(h, args, h.check_nextcmd(command_argument(h, args)));
         if !command_skipped(h, args) {
             *h.did_syntax_onoff = true;
             let mut command = mem::MaybeUninit::<[u8; 100]>::uninit();
             let p = command.as_mut_ptr().cast::<u8>();
             ptr::copy_nonoverlapping(c"so ".as_ptr().cast::<u8>(), p, 4);
-            (h.format_source)(p.add(3), 97, name);
-            (h.command)(p);
+            h.format_source(p.add(3), 97, name);
+            h.command(p);
         }
     }
 }
@@ -3590,7 +3946,7 @@ unsafe fn syn_maybe_enable(h: &SyntaxHost) {
         }
     }
 }
-export!(reovim_syn_maybe_enable,syn_maybe_enable,()->());
+export!(entry "syn_maybe_enable", entry_syn_maybe_enable, reovim_syn_maybe_enable, syn_maybe_enable,()->());
 unsafe fn ex_syntax(h: &SyntaxHost, args: *mut c_void) {
     unsafe {
         let arg = command_argument(h, args);
@@ -3599,23 +3955,23 @@ unsafe fn ex_syntax(h: &SyntaxHost, args: *mut c_void) {
         while (*end).is_ascii_alphabetic() {
             end = end.add(1);
         }
-        let name = (h.strndup)(arg, end.offset_from(arg) as usize);
+        let name = h.strndup(arg, end.offset_from(arg) as usize);
         if command_skipped(h, args) {
             *h.emsg_skip += 1;
         }
         let mut i = 0;
-        while i < (h.subcommand_count)() {
+        while i < reovim_syntax_subcommand_count() {
             if std::ffi::CStr::from_ptr(name.cast()).to_bytes()
-                == std::ffi::CStr::from_ptr((h.subcommand_name)(i).cast()).to_bytes()
+                == std::ffi::CStr::from_ptr(reovim_syntax_subcommand_name(i).cast()).to_bytes()
             {
                 *field::<*mut u8>(args, h.ex_arg) = skipwhite(end);
-                (h.subcommand_call)(i, args, 0);
+                reovim_syntax_subcommand_call(i, args, 0);
                 break;
             }
             i += 1;
         }
-        if i == (h.subcommand_count)() {
-            (h.error)(4, name);
+        if i == reovim_syntax_subcommand_count() {
+            h.error(4, name);
         }
         ((*h.values).free)(name.cast());
         if command_skipped(h, args) {
@@ -3623,7 +3979,7 @@ unsafe fn ex_syntax(h: &SyntaxHost, args: *mut c_void) {
         }
     }
 }
-export!(reovim_ex_syntax,ex_syntax,(args:*mut c_void)->());
+export!(entry "ex_syntax", entry_ex_syntax, reovim_ex_syntax, ex_syntax,(args:*mut c_void)->());
 unsafe fn ex_ownsyntax(h: &SyntaxHost, args: *mut c_void) {
     unsafe {
         if window_block(h) == field::<SynBlock>(load(*h.curwin, h.win_buffer), h.buf_s) {
@@ -3639,27 +3995,27 @@ unsafe fn ex_ownsyntax(h: &SyntaxHost, args: *mut c_void) {
                 h.block_spo,
                 h.block_isk,
             ] {
-                (h.clear_option)(field(window_block(h).cast(), offset));
+                h.clear_option(field(window_block(h).cast(), offset));
             }
         }
-        let mut old = (h.get_var)(c"b:current_syntax".as_ptr().cast());
+        let mut old = h.get_var(c"b:current_syntax".as_ptr().cast());
         if !old.is_null() {
-            old = (h.duplicate)(old);
+            old = h.duplicate(old);
         }
-        (h.syntax_event)(command_argument(h, args), *h.curbuf);
-        let new = (h.get_var)(c"b:current_syntax".as_ptr().cast());
+        h.syntax_event(command_argument(h, args), *h.curbuf);
+        let new = h.get_var(c"b:current_syntax".as_ptr().cast());
         if !new.is_null() {
-            (h.set_var)(c"w:current_syntax".as_ptr().cast(), new);
+            h.set_var(c"w:current_syntax".as_ptr().cast(), new);
         }
         if old.is_null() {
-            (h.unlet)(c"b:current_syntax".as_ptr().cast(), 16, true);
+            h.unlet(c"b:current_syntax".as_ptr().cast(), 16, true);
         } else {
-            (h.set_var)(c"b:current_syntax".as_ptr().cast(), old);
+            h.set_var(c"b:current_syntax".as_ptr().cast(), old);
             ((*h.values).free)(old.cast());
         }
     }
 }
-export!(reovim_ex_ownsyntax,ex_ownsyntax,(args:*mut c_void)->());
+export!(entry "ex_ownsyntax", entry_ex_ownsyntax, reovim_ex_ownsyntax, ex_ownsyntax,(args:*mut c_void)->());
 unsafe fn ex_syntime(h: &SyntaxHost, args: *mut c_void) {
     unsafe {
         let arg = command_argument(h, args);
@@ -3668,11 +4024,11 @@ unsafe fn ex_syntime(h: &SyntaxHost, args: *mut c_void) {
             b"off" => *h.syn_time_on = false,
             b"clear" => syntime_clear(h),
             b"report" => syntime_report(h),
-            _ => (h.error)(5, arg),
+            _ => h.error(5, arg),
         }
     }
 }
-export!(reovim_ex_syntime,ex_syntime,(args:*mut c_void)->());
+export!(entry "ex_syntime", entry_ex_syntime, reovim_ex_syntime, ex_syntime,(args:*mut c_void)->());
 unsafe extern "C" fn compare_time(a: *const c_void, b: *const c_void) -> i32 {
     unsafe {
         let a = (*a.cast::<TimeEntry>()).total;
@@ -3689,7 +4045,7 @@ unsafe extern "C" fn compare_time(a: *const c_void, b: *const c_void) -> i32 {
 unsafe fn syntime_report(h: &SyntaxHost) {
     unsafe {
         if !syntax_present(h, *h.curwin) {
-            (h.message)(1);
+            h.message(1);
             return;
         }
         let mut array = mem::MaybeUninit::<GArray>::uninit();
@@ -3709,7 +4065,7 @@ unsafe fn syntime_report(h: &SyntaxHost) {
                 (*entry).matched = (*pat).time.matched;
                 total_count += (*pat).time.count;
                 (*entry).slowest = (*pat).time.slowest;
-                (*entry).average = (h.profile_divide)((*pat).time.total, (*pat).time.count);
+                (*entry).average = h.profile_divide((*pat).time.total, (*pat).time.count);
                 (*entry).id = i32::from((*pat).syn.id);
                 (*entry).pattern = (*pat).pattern;
             }
@@ -3722,47 +4078,49 @@ unsafe fn syntime_report(h: &SyntaxHost) {
                 compare_time,
             );
         }
-        (h.title)((h.translate)(
-            c"  TOTAL      COUNT  MATCH   SLOWEST     AVERAGE   NAME               PATTERN"
-                .as_ptr()
-                .cast(),
-        ));
-        (h.puts)(c"\n".as_ptr().cast());
+        h.title(
+            h.translate(
+                c"  TOTAL      COUNT  MATCH   SLOWEST     AVERAGE   NAME               PATTERN"
+                    .as_ptr()
+                    .cast(),
+            ),
+        );
+        h.puts(c"\n".as_ptr().cast());
         let mut index = 0;
         while index < (*gap).len && !*h.got_int {
             let entry = (*gap).data.cast::<TimeEntry>().add(index as usize);
-            (h.puts)((h.profile_msg)((*entry).total));
-            (h.puts)(c" ".as_ptr().cast());
-            (h.advance_col)(13);
-            (h.outnum)((*entry).count);
-            (h.puts)(c" ".as_ptr().cast());
-            (h.advance_col)(20);
-            (h.outnum)((*entry).matched);
-            (h.puts)(c" ".as_ptr().cast());
-            (h.advance_col)(26);
-            (h.puts)((h.profile_msg)((*entry).slowest));
-            (h.puts)(c" ".as_ptr().cast());
-            (h.advance_col)(38);
-            (h.puts)((h.profile_msg)((*entry).average));
-            (h.puts)(c" ".as_ptr().cast());
-            (h.advance_col)(50);
-            (h.outtrans)((h.group_name)((*entry).id - 1));
-            (h.puts)(c" ".as_ptr().cast());
-            (h.advance_col)(69);
+            h.puts(h.profile_msg((*entry).total));
+            h.puts(c" ".as_ptr().cast());
+            h.advance_col(13);
+            h.outnum((*entry).count);
+            h.puts(c" ".as_ptr().cast());
+            h.advance_col(20);
+            h.outnum((*entry).matched);
+            h.puts(c" ".as_ptr().cast());
+            h.advance_col(26);
+            h.puts(h.profile_msg((*entry).slowest));
+            h.puts(c" ".as_ptr().cast());
+            h.advance_col(38);
+            h.puts(h.profile_msg((*entry).average));
+            h.puts(c" ".as_ptr().cast());
+            h.advance_col(50);
+            h.outtrans(reovim_syntax_group_name((*entry).id - 1));
+            h.puts(c" ".as_ptr().cast());
+            h.advance_col(69);
             let length = if *h.columns < 80 { 20 } else { *h.columns - 70 };
             let length =
                 length.min(std::ffi::CStr::from_ptr((*entry).pattern.cast()).count_bytes() as i32);
-            (h.outtrans_len)((*entry).pattern, length);
-            (h.puts)(c"\n".as_ptr().cast());
+            h.outtrans_len((*entry).pattern, length);
+            h.puts(c"\n".as_ptr().cast());
             index += 1;
         }
         garray::clear(h.array, gap);
         if !*h.got_int {
-            (h.puts)(c"\n".as_ptr().cast());
-            (h.puts)((h.profile_msg)(total));
-            (h.advance_col)(13);
-            (h.outnum)(total_count);
-            (h.puts)(c"\n".as_ptr().cast());
+            h.puts(c"\n".as_ptr().cast());
+            h.puts(h.profile_msg(total));
+            h.advance_col(13);
+            h.outnum(total_count);
+            h.puts(c"\n".as_ptr().cast());
         }
     }
 }
@@ -3770,20 +4128,20 @@ export!(reovim_syntime_report,syntime_report,()->());
 
 unsafe fn reset_expand_highlight(h: &SyntaxHost) {
     unsafe {
-        *h.include_link = 0;
-        *h.include_default = 0;
-        *h.include_none = 0;
+        *include_link_ptr(h) = 0;
+        *include_default_ptr(h) = 0;
+        *include_none_ptr(h) = 0;
     }
 }
-export!(reovim_reset_expand_highlight,reset_expand_highlight,()->());
+export!(entry "reset_expand_highlight", entry_reset_expand_highlight, reovim_reset_expand_highlight, reset_expand_highlight,()->());
 unsafe fn set_context_in_echohl_cmd(h: &SyntaxHost, xp: *mut c_void, arg: *const u8) {
     unsafe {
         *field::<i32>(xp, h.xp_context) = h.expand_highlight;
         *field::<*mut u8>(xp, h.xp_pattern) = arg.cast_mut();
-        *h.include_none = 1;
+        *include_none_ptr(h) = 1;
     }
 }
-export!(reovim_set_context_in_echohl_cmd,set_context_in_echohl_cmd,(xp:*mut c_void,arg:*const u8)->());
+export!(entry "set_context_in_echohl_cmd", entry_set_context_in_echohl_cmd, reovim_set_context_in_echohl_cmd, set_context_in_echohl_cmd,(xp:*mut c_void,arg:*const u8)->());
 unsafe fn prefix_case(p: *const u8, length: usize, token: &[u8]) -> bool {
     unsafe {
         length <= token.len()
@@ -3795,8 +4153,8 @@ unsafe fn set_context_in_syntax_cmd(h: &SyntaxHost, xp: *mut c_void, arg: *const
         *field::<i32>(xp, h.xp_context) = h.expand_syntax;
         *h.expand_what = 0;
         *field::<*mut u8>(xp, h.xp_pattern) = arg.cast_mut();
-        *h.include_link = 0;
-        *h.include_default = 0;
+        *include_link_ptr(h) = 0;
+        *include_default_ptr(h) = 0;
         if *arg == 0 {
             return;
         }
@@ -3830,15 +4188,15 @@ unsafe fn set_context_in_syntax_cmd(h: &SyntaxHost, xp: *mut c_void, arg: *const
         }
     }
 }
-export!(reovim_set_context_in_syntax_cmd,set_context_in_syntax_cmd,(xp:*mut c_void,arg:*const u8)->());
+export!(entry "set_context_in_syntax_cmd", entry_set_context_in_syntax_cmd, reovim_set_context_in_syntax_cmd, set_context_in_syntax_cmd,(xp:*mut c_void,arg:*const u8)->());
 unsafe fn get_syntax_name(h: &SyntaxHost, xp: *mut c_void, index: i32) -> *mut u8 {
     unsafe {
         match *h.expand_what {
             0 => {
-                if index < 0 || index >= (h.subcommand_count)() as i32 {
+                if index < 0 || index >= reovim_syntax_subcommand_count() as i32 {
                     ptr::null_mut()
                 } else {
-                    (h.subcommand_name)(index as usize)
+                    reovim_syntax_subcommand_name(index as usize)
                 }
             }
             1 => [c"match".as_ptr(), c"ignore".as_ptr(), ptr::null()]
@@ -3895,7 +4253,7 @@ unsafe fn get_syntax_name(h: &SyntaxHost, xp: *mut c_void, index: i32) -> *mut u
         }
     }
 }
-export!(reovim_get_syntax_name,get_syntax_name,(xp:*mut c_void,index:i32)->*mut u8);
+export!(entry "get_syntax_name", entry_get_syntax_name, reovim_get_syntax_name, get_syntax_name,(xp:*mut c_void,index:i32)->*mut u8);
 unsafe fn get_syn_pattern(h: &SyntaxHost, arg: *mut u8, pat: *mut SynPattern) -> *mut u8 {
     unsafe {
         if arg.is_null() || *arg == 0 || *arg.add(1) == 0 || *arg.add(2) == 0 {
@@ -3911,12 +4269,12 @@ unsafe fn get_syn_pattern(h: &SyntaxHost, arg: *mut u8, pat: *mut SynPattern) ->
             h.regex,
         );
         if *end != *arg {
-            (h.error)(7, arg);
+            h.error(7, arg);
             return ptr::null_mut();
         }
-        (*pat).pattern = (h.strndup)(arg.add(1), end.offset_from(arg) as usize - 1);
+        (*pat).pattern = h.strndup(arg.add(1), end.offset_from(arg) as usize - 1);
         let saved = *h.cpo;
-        *h.cpo = h.empty_option;
+        *h.cpo = empty_option(h);
         (*pat).prog = crate::regex::reovim_vim_regcomp((*pat).pattern, 1, h.regex).cast();
         *h.cpo = saved;
         if (*pat).prog.is_null() {
@@ -3954,7 +4312,7 @@ unsafe fn get_syn_pattern(h: &SyntaxHost, arg: *mut u8, pat: *mut SynPattern) ->
             (*pat).off_flags |= (1 << index) as i16;
             if index == 6 {
                 end = end.add(3);
-                *offset = (h.digits)(&mut end, true, 0);
+                *offset = h.digits(&mut end, true, 0);
                 if (*pat).off_flags & 1 == 0 {
                     (*pat).off_flags |= 1;
                     (*pat).offsets[0] = *offset;
@@ -3963,10 +4321,10 @@ unsafe fn get_syn_pattern(h: &SyntaxHost, arg: *mut u8, pat: *mut SynPattern) ->
                 end = end.add(4);
                 if *end == b'+' {
                     end = end.add(1);
-                    *offset = (h.digits)(&mut end, true, 0);
+                    *offset = h.digits(&mut end, true, 0);
                 } else if *end == b'-' {
                     end = end.add(1);
-                    *offset = -(h.digits)(&mut end, true, 0);
+                    *offset = -h.digits(&mut end, true, 0);
                 }
             }
             if *end != b',' {
@@ -3975,7 +4333,7 @@ unsafe fn get_syn_pattern(h: &SyntaxHost, arg: *mut u8, pat: *mut SynPattern) ->
             end = end.add(1);
         }
         if !ends_command(*end) && *end != b' ' && *end != b'\t' {
-            (h.error)(8, arg);
+            h.error(8, arg);
             return ptr::null_mut();
         }
         skipwhite(end)
@@ -3987,7 +4345,7 @@ unsafe fn syn_cmd_cluster(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
         let arg = command_argument(h, args);
         let mut end = ptr::null_mut();
         let mut found = false;
-        command_next(h, args, (h.find_nextcmd)(arg));
+        command_next(h, args, h.find_nextcmd(arg));
         if command_skipped(h, args) {
             return;
         }
@@ -4020,7 +4378,7 @@ unsafe fn syn_cmd_cluster(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
                 };
                 let mut list = ptr::null_mut();
                 if get_id_list(h, &mut rest, len, &mut list, command_skipped(h, args)) == 0 {
-                    (h.error)(5, rest);
+                    h.error(5, rest);
                     break;
                 }
                 if id >= 0 {
@@ -4036,15 +4394,15 @@ unsafe fn syn_cmd_cluster(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
                 found = true;
             }
             if found {
-                (h.redraw_buffer)(35);
+                reovim_syntax_redraw_buffer(35);
                 syn_stack_free_all(h, window_block(h));
             }
         }
         if !found {
-            (h.plain_error)(c"E400: No cluster specified".as_ptr().cast());
+            h.plain_error(c"E400: No cluster specified".as_ptr().cast());
         }
         if rest.is_null() || !ends_command(*rest) {
-            (h.error)(5, arg);
+            h.error(5, arg);
         }
     }
 }
@@ -4053,7 +4411,7 @@ unsafe fn syn_cmd_include(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
     unsafe {
         let mut arg = command_argument(h, args);
         let mut group = 1;
-        command_next(h, args, (h.find_nextcmd)(arg));
+        command_next(h, args, h.find_nextcmd(arg));
         if command_skipped(h, args) {
             return;
         }
@@ -4062,7 +4420,7 @@ unsafe fn syn_cmd_include(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
             let mut end = ptr::null_mut();
             let rest = get_group_name(h, arg, &mut end);
             if rest.is_null() {
-                (h.plain_error)(c"E397: Filename required".as_ptr().cast());
+                h.plain_error(c"E397: Filename required".as_ptr().cast());
                 return;
             }
             group = syn_check_cluster(h, arg, end.offset_from(arg) as i32);
@@ -4072,20 +4430,20 @@ unsafe fn syn_cmd_include(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
             *field::<*mut u8>(args, h.ex_arg) = rest;
         }
         *field::<u32>(args, h.ex_argt) |= 0x008 | 0x010;
-        (h.separate_nextcmd)(args);
+        reovim_syntax_separate_nextcmd(args);
         let arg = command_argument(h, args);
-        let source = *arg == b'<' || *arg == b'$' || (h.path_absolute)(arg);
+        let source = *arg == b'<' || *arg == b'$' || h.path_absolute(arg);
         if source {
             let mut error = ptr::null();
-            if (h.expand_filename)(args, *h.syn_cmdlinep, &mut error) == 0 {
+            if reovim_syntax_expand_filename(args, *h.syn_cmdlinep, &mut error) == 0 {
                 if !error.is_null() {
-                    (h.plain_error)(error);
+                    h.plain_error(error);
                 }
                 return;
             }
         }
         if *h.running_syn_inc_tag >= 999 {
-            (h.plain_error)(c"E847: Too many syntax includes".as_ptr().cast());
+            h.plain_error(c"E847: Too many syntax includes".as_ptr().cast());
             return;
         }
         let previous_tag = *h.current_syn_inc_tag;
@@ -4094,12 +4452,12 @@ unsafe fn syn_cmd_include(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
         let previous_group = (*window_block(h)).topgroup;
         (*window_block(h)).topgroup = group;
         let status = if source {
-            (h.source)(command_argument(h, args))
+            reovim_syntax_source(command_argument(h, args))
         } else {
-            (h.runtime)(command_argument(h, args))
+            reovim_syntax_runtime(command_argument(h, args))
         };
         if status == 0 {
-            (h.error)(6, command_argument(h, args));
+            h.error(6, command_argument(h, args));
         }
         (*window_block(h)).topgroup = previous_group;
         *h.current_syn_inc_tag = previous_tag;
@@ -4133,12 +4491,12 @@ unsafe fn get_id_list(
         while round <= 2 {
             p = skipwhite((*arg).add(keylen as usize));
             if *p != b'=' {
-                (h.error)(12, *arg);
+                h.error(12, *arg);
                 break;
             }
             p = skipwhite(p.add(1));
             if ends_command(*p) {
-                (h.error)(13, *arg);
+                h.error(13, *arg);
                 break;
             }
             let mut count = 0;
@@ -4148,39 +4506,44 @@ unsafe fn get_id_list(
                     end = end.add(1);
                 }
                 let len = end.offset_from(p) as usize;
-                let name = ((*h.values).malloc)(len + 3).cast::<u8>();
-                ptr::copy_nonoverlapping(p, name.add(1), len);
-                *name.add(len + 1) = 0;
-                let bytes = std::ffi::CStr::from_ptr(name.add(1).cast()).to_bytes();
+                let bytes = core::slice::from_raw_parts(p, len);
                 let mut id;
                 if matches!(bytes, b"ALLBUT" | b"ALL" | b"TOP" | b"CONTAINED") {
                     if !(**arg).eq_ignore_ascii_case(&b'C') || count != 0 {
-                        (h.error)(
+                        h.error(
                             if !(**arg).eq_ignore_ascii_case(&b'C') {
                                 14
                             } else {
                                 15
                             },
-                            name.add(1),
+                            match bytes {
+                                b"ALLBUT" => c"ALLBUT",
+                                b"ALL" => c"ALL",
+                                b"TOP" => c"TOP",
+                                _ => c"CONTAINED",
+                            }
+                            .as_ptr()
+                            .cast(),
                         );
                         failed = true;
-                        ((*h.array).free)(name.cast());
                         break;
                     }
-                    id = match *name.add(1) {
+                    id = match bytes[0] {
                         b'A' => 20000,
                         b'T' => 21000,
                         _ => 22000,
                     } + *h.current_syn_inc_tag;
-                } else if *name.add(1) == b'@' {
+                } else if bytes.first() == Some(&b'@') {
                     id = if skip {
                         -1
                     } else {
-                        syn_check_cluster(h, name.add(2), len as i32 - 1)
+                        syn_check_cluster(h, p.add(1), len as i32 - 1)
                     };
                 } else if !bytes.iter().any(|b| b"\\.*^$~[".contains(b)) {
-                    id = (h.check_group)(name.add(1), len);
+                    id = reovim_syntax_check_group(p, len);
                 } else {
+                    let name = ((*h.values).malloc)(len + 3).cast::<u8>();
+                    ptr::copy_nonoverlapping(p, name.add(1), len);
                     *name = b'^';
                     *name.add(len + 1) = b'$';
                     *name.add(len + 2) = 0;
@@ -4194,10 +4557,10 @@ unsafe fn get_id_list(
                     }
                     (*mp).ic = true;
                     id = 0;
-                    for i in (0..(h.group_count)()).rev() {
+                    for i in (0..reovim_syntax_group_count()).rev() {
                         if crate::regex::reovim_vim_regexec_string(
                             mp,
-                            (h.group_name)(i),
+                            reovim_syntax_group_name(i),
                             0,
                             false,
                             h.regex,
@@ -4214,11 +4577,11 @@ unsafe fn get_id_list(
                             id = -1;
                         }
                     }
-                    (h.regfree)((*mp).prog.cast());
+                    h.regfree((*mp).prog.cast());
+                    ((*h.array).free)(name.cast());
                 }
-                ((*h.array).free)(name.cast());
                 if id == 0 {
-                    (h.error)(16, p);
+                    h.error(16, p);
                     failed = true;
                     break;
                 }
@@ -4331,7 +4694,7 @@ unsafe fn get_syn_options(
             match kind {
                 1..=3 => {
                     if kind == 1 && !(*opt).has_cont_list {
-                        (h.error)(9, ptr::null());
+                        h.error(9, ptr::null());
                         return ptr::null_mut();
                     }
                     let (keylen, list) = match kind {
@@ -4345,9 +4708,9 @@ unsafe fn get_syn_options(
                 }
                 11 if *arg.add(5) == b'=' => {
                     *conceal_char = crate::utf8::reovim_utf_ptr2char(arg.add(6));
-                    let advance = (h.advance)(arg.add(6));
-                    if !(h.printable)(*conceal_char) {
-                        (h.error)(10, ptr::null());
+                    let advance = h.advance(arg.add(6));
+                    if !h.printable(*conceal_char) {
+                        h.error(10, ptr::null());
                         return ptr::null_mut();
                     }
                     arg = skipwhite(arg.offset((advance + 6) as isize));
@@ -4357,9 +4720,7 @@ unsafe fn get_syn_options(
                     arg = skipwhite(arg.add(len));
                     if flags == 0x10 || flags == 0x20 {
                         if (*opt).sync_idx.is_null() {
-                            (h.plain_error)(
-                                c"E393: group[t]here not accepted here".as_ptr().cast(),
-                            );
+                            h.plain_error(c"E393: group[t]here not accepted here".as_ptr().cast());
                             return ptr::null_mut();
                         }
                         let start = arg;
@@ -4367,11 +4728,11 @@ unsafe fn get_syn_options(
                         if start == arg {
                             return ptr::null_mut();
                         }
-                        let name = (h.strndup)(start, arg.offset_from(start) as usize);
+                        let name = h.strndup(start, arg.offset_from(start) as usize);
                         if std::ffi::CStr::from_ptr(name.cast()).to_bytes() == b"NONE" {
                             *(*opt).sync_idx = -2;
                         } else {
-                            let id = (h.group_id)(
+                            let id = reovim_syntax_group_id(
                                 name,
                                 std::ffi::CStr::from_ptr(name.cast()).count_bytes(),
                             );
@@ -4389,15 +4750,15 @@ unsafe fn get_syn_options(
                                 }
                             }
                             if !found {
-                                (h.error)(11, name);
+                                h.error(11, name);
                                 ((*h.array).free)(name.cast());
                                 return ptr::null_mut();
                             }
                         }
                         ((*h.array).free)(name.cast());
                         arg = skipwhite(arg);
-                    } else if flags == HL_FOLD && (h.fold_syntax)(*h.curwin) {
-                        (h.fold_update)(*h.curwin);
+                    } else if flags == HL_FOLD && h.fold_syntax(*h.curwin) {
+                        h.fold_update(*h.curwin);
                     }
                 }
             }
@@ -4423,7 +4784,7 @@ unsafe fn syn_cmd_keyword(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
             let id = if command_skipped(h, args) {
                 -1
             } else {
-                (h.check_group)(arg, end.offset_from(arg) as usize)
+                reovim_syntax_check_group(arg, end.offset_from(arg) as usize)
             };
             if id != 0 {
                 let buffer =
@@ -4493,13 +4854,13 @@ unsafe fn syn_cmd_keyword(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
                                 break;
                             }
                             if *p.add(1) == 0 {
-                                (h.error)(17, kw);
+                                h.error(17, kw);
                                 bad = true;
                                 break;
                             }
                             if *p.add(1) == b']' {
                                 if *p.add(2) != 0 {
-                                    (h.keyword_trailing_error)(kw, p.add(2));
+                                    reovim_syntax_keyword_trailing_error(kw, p.add(2));
                                     bad = true;
                                     break;
                                 }
@@ -4507,7 +4868,7 @@ unsafe fn syn_cmd_keyword(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
                                 kwlen = 1;
                                 break;
                             }
-                            let len = (h.advance)(p.add(1)) as usize;
+                            let len = h.advance(p.add(1)) as usize;
                             ptr::copy(p.add(1), p, len);
                             p = p.add(len);
                         }
@@ -4523,11 +4884,11 @@ unsafe fn syn_cmd_keyword(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
             }
         }
         if rest.is_null() {
-            (h.error)(5, arg);
+            h.error(5, arg);
         } else {
-            command_next(h, args, (h.check_nextcmd)(rest));
+            command_next(h, args, h.check_nextcmd(rest));
         }
-        (h.redraw_buffer)(35);
+        reovim_syntax_redraw_buffer(35);
         syn_stack_free_all(h, window_block(h));
     }
 }
@@ -4561,11 +4922,11 @@ unsafe fn syn_cmd_match(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
         }
         rest = get_syn_options(h, rest, &mut opt, &mut conceal, load(args, h.ex_skip));
         if !rest.is_null() {
-            command_next(h, args, (h.check_nextcmd)(rest));
+            command_next(h, args, h.check_nextcmd(rest));
             if !ends_command(*rest) || command_skipped(h, args) {
                 rest = ptr::null_mut();
             } else {
-                let id = (h.check_group)(arg, end.offset_from(arg) as usize);
+                let id = reovim_syntax_check_group(arg, end.offset_from(arg) as usize);
                 if id != 0 {
                     syn_incl_toplevel(h, id, &mut opt.flags);
                     let a = ptr::addr_of_mut!((*window_block(h)).patterns);
@@ -4592,19 +4953,19 @@ unsafe fn syn_cmd_match(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
                     if opt.flags & HL_FOLD != 0 {
                         (*window_block(h)).folditems += 1;
                     }
-                    (h.redraw_buffer)(35);
+                    reovim_syntax_redraw_buffer(35);
                     syn_stack_free_all(h, window_block(h));
                     return;
                 }
             }
         }
-        (h.regfree)(value.prog);
+        h.regfree(value.prog);
         ((*h.array).free)(value.pattern.cast());
         ((*h.array).free)(opt.cont_list.cast());
         ((*h.array).free)(opt.cont_in_list.cast());
         ((*h.array).free)(opt.next_list.cast());
         if rest.is_null() {
-            (h.error)(5, arg);
+            h.error(5, arg);
         }
     }
 }
@@ -4665,7 +5026,7 @@ unsafe fn syn_cmd_region(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
             rest = skipwhite(key_end);
             if *rest != b'=' {
                 rest = ptr::null_mut();
-                (h.error)(18, arg);
+                h.error(18, arg);
                 break;
             }
             rest = skipwhite(rest.add(1));
@@ -4681,7 +5042,7 @@ unsafe fn syn_cmd_region(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
                 {
                     0
                 } else {
-                    (h.check_group)(rest, p.offset_from(rest) as usize)
+                    reovim_syntax_check_group(rest, p.offset_from(rest) as usize)
                 };
                 if group == 0
                     && !command_skipped(h, args)
@@ -4717,7 +5078,7 @@ unsafe fn syn_cmd_region(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
             rest = ptr::null_mut();
         }
         if !rest.is_null() {
-            command_next(h, args, (h.check_nextcmd)(rest));
+            command_next(h, args, h.check_nextcmd(rest));
             if !ends_command(*rest) || command_skipped(h, args) {
                 rest = ptr::null_mut();
             } else {
@@ -4726,7 +5087,7 @@ unsafe fn syn_cmd_region(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
                     ptr::addr_of_mut!((*window_block(h)).patterns),
                     count,
                 );
-                let id = (h.check_group)(arg, end.offset_from(arg) as usize);
+                let id = reovim_syntax_check_group(arg, end.offset_from(arg) as usize);
                 if id != 0 {
                     syn_incl_toplevel(h, id, &mut opt.flags);
                     let mut idx = (*window_block(h)).patterns.len;
@@ -4766,7 +5127,7 @@ unsafe fn syn_cmd_region(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
                             link = (*link).next;
                         }
                     }
-                    (h.redraw_buffer)(35);
+                    reovim_syntax_redraw_buffer(35);
                     syn_stack_free_all(h, window_block(h));
                     success = true;
                 }
@@ -4776,7 +5137,7 @@ unsafe fn syn_cmd_region(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
             let mut link = head;
             while !link.is_null() {
                 if !success && !(*link).pattern.is_null() {
-                    (h.regfree)((*(*link).pattern).prog);
+                    h.regfree((*(*link).pattern).prog);
                     ((*h.array).free)((*(*link).pattern).pattern.cast());
                 }
                 ((*h.array).free)((*link).pattern.cast());
@@ -4790,9 +5151,9 @@ unsafe fn syn_cmd_region(h: &SyntaxHost, args: *mut c_void, syncing: i32) {
             ((*h.array).free)(opt.cont_in_list.cast());
             ((*h.array).free)(opt.next_list.cast());
             if missing {
-                (h.error)(19, arg);
+                h.error(19, arg);
             } else if illegal || rest.is_null() {
-                (h.error)(5, arg);
+                h.error(5, arg);
             }
         }
     }
@@ -4822,11 +5183,12 @@ unsafe fn syn_cmd_sync(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
                     let end = skiptowhite(next);
                     if !command_skipped(h, args) {
                         (*window_block(h)).sync_id =
-                            (h.check_group)(next, end.offset_from(next) as usize) as i16;
+                            reovim_syntax_check_group(next, end.offset_from(next) as usize) as i16;
                     }
                     next = skipwhite(end);
                 } else if !command_skipped(h, args) {
-                    (*window_block(h)).sync_id = (h.group_id)(c"Comment".as_ptr().cast(), 7) as i16;
+                    (*window_block(h)).sync_id =
+                        reovim_syntax_group_id(c"Comment".as_ptr().cast(), 7) as i16;
                 }
             } else if bytes.starts_with(b"LINES")
                 || bytes.starts_with(b"MINLINES")
@@ -4849,7 +5211,7 @@ unsafe fn syn_cmd_sync(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
                     break;
                 }
                 let mut digits = key.add(offset);
-                let n = (h.digits32)(&mut digits, false, 0);
+                let n = h.digits32(&mut digits, false, 0);
                 if !command_skipped(h, args) {
                     if bytes[4] == b'B' {
                         (*window_block(h)).sync_linebreaks = n;
@@ -4870,7 +5232,7 @@ unsafe fn syn_cmd_sync(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
                     break;
                 }
                 if !(*window_block(h)).linecont_pattern.is_null() {
-                    (h.plain_error)(
+                    h.plain_error(
                         c"E403: syntax sync: line continuations pattern specified twice"
                             .as_ptr()
                             .cast(),
@@ -4893,10 +5255,10 @@ unsafe fn syn_cmd_sync(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
                 }
                 if !command_skipped(h, args) {
                     (*window_block(h)).linecont_pattern =
-                        (h.strndup)(next.add(1), end.offset_from(next) as usize - 1);
+                        h.strndup(next.add(1), end.offset_from(next) as usize - 1);
                     (*window_block(h)).linecont_ic = (*window_block(h)).ic;
                     let saved = *h.cpo;
-                    *h.cpo = h.empty_option;
+                    *h.cpo = empty_option(h);
                     (*window_block(h)).linecont_prog = crate::regex::reovim_vim_regcomp(
                         (*window_block(h)).linecont_pattern,
                         1,
@@ -4928,10 +5290,10 @@ unsafe fn syn_cmd_sync(h: &SyntaxHost, args: *mut c_void, _syncing: i32) {
         }
         ((*h.array).free)(key.cast());
         if illegal {
-            (h.error)(20, start);
+            h.error(20, start);
         } else if !finished {
-            command_next(h, args, (h.check_nextcmd)(start));
-            (h.redraw_buffer)(35);
+            command_next(h, args, h.check_nextcmd(start));
+            reovim_syntax_redraw_buffer(35);
             syn_stack_free_all(h, window_block(h));
         }
     }
@@ -4945,7 +5307,7 @@ unsafe fn syn_current_attr(
     keep_state: bool,
 ) -> i32 {
     unsafe {
-        let mut line = (h.line)((*h.runtime_state).syn_buf, (*h.runtime_state).current_lnum);
+        let mut line = h.line((*h.runtime_state).syn_buf, (*h.runtime_state).current_lnum);
         let col = (*h.runtime_state).current_col as usize;
         if *line.add(col) == 0 && col != 0 {
             if (*h.runtime_state).next_match_idx >= 0
@@ -5003,8 +5365,7 @@ unsafe fn syn_current_attr(
                     // Before this first lookup, only chartab copies and state reads ran.
                     // Subsequent iterations reacquire the line after regexp/callback work.
                     if !use_initial_line {
-                        line =
-                            (h.line)((*h.runtime_state).syn_buf, (*h.runtime_state).current_lnum);
+                        line = h.line((*h.runtime_state).syn_buf, (*h.runtime_state).current_lnum);
                     }
                     let at = line.add((*h.runtime_state).current_col as usize);
                     if syntax_word(h, at, (*h.runtime_state).syn_buf)
@@ -5017,7 +5378,7 @@ unsafe fn syn_current_attr(
                                     let offset = if (*previous).is_ascii() {
                                         0
                                     } else {
-                                        (h.head_off)(line, previous) as usize
+                                        h.head_off(line, previous) as usize
                                     };
                                     previous.sub(offset)
                                 },
@@ -5077,7 +5438,7 @@ unsafe fn syn_current_attr(
                                     (*cur).trans_id = (*prev).trans_id;
                                 }
                             } else {
-                                (*cur).attr = (h.id_attr)(id);
+                                (*cur).attr = reovim_syntax_id_attr(id);
                             }
                             (*cur).cont_list = ptr::null_mut();
                             (*cur).next_list = next;
@@ -5249,7 +5610,7 @@ unsafe fn syn_current_attr(
             }
             if !((*h.runtime_state).current_next_list).is_null() && !keep_next {
                 if !found {
-                    line = (h.line)((*h.runtime_state).syn_buf, (*h.runtime_state).current_lnum);
+                    line = h.line((*h.runtime_state).syn_buf, (*h.runtime_state).current_lnum);
                     if ((*h.runtime_state).current_next_flags & 0x100 != 0
                         && matches!(
                             *line.add((*h.runtime_state).current_col as usize),
@@ -5327,7 +5688,8 @@ unsafe fn syn_current_attr(
             if !syncing && !keep_state {
                 check_state_ends(h);
                 if ((*h.runtime_state).current_state).len != 0
-                    && *(h.line)((*h.runtime_state).syn_buf, (*h.runtime_state).current_lnum)
+                    && *h
+                        .line((*h.runtime_state).syn_buf, (*h.runtime_state).current_lnum)
                         .add((*h.runtime_state).current_col as usize)
                         != 0
                 {
@@ -5344,7 +5706,7 @@ unsafe fn syn_current_attr(
             };
         }
         if !((*h.runtime_state).current_next_list).is_null() {
-            line = (h.line)((*h.runtime_state).syn_buf, (*h.runtime_state).current_lnum);
+            line = h.line((*h.runtime_state).syn_buf, (*h.runtime_state).current_lnum);
             let col = (*h.runtime_state).current_col as usize;
             if *line.add(col) != 0
                 && *line.add(col + 1) == 0
@@ -5590,145 +5952,6 @@ pub unsafe extern "C" fn reovim_syntax_layout(out: *mut usize, capacity: usize) 
         mem::offset_of!(KeyValue, key),
         mem::offset_of!(KeyValue, value),
         mem::offset_of!(KeyValue, length),
-        mem::size_of::<SyntaxHost>(),
-        mem::align_of::<SyntaxHost>(),
-        mem::offset_of!(SyntaxHost, array),
-        mem::offset_of!(SyntaxHost, values),
-        mem::offset_of!(SyntaxHost, regex),
-        mem::offset_of!(SyntaxHost, syn_tm),
-        mem::offset_of!(SyntaxHost, current_syn_inc_tag),
-        mem::offset_of!(SyntaxHost, running_syn_inc_tag),
-        mem::offset_of!(SyntaxHost, syn_time_on),
-        mem::offset_of!(SyntaxHost, did_syntax_onoff),
-        mem::offset_of!(SyntaxHost, display_tick),
-        mem::offset_of!(SyntaxHost, rows),
-        mem::offset_of!(SyntaxHost, empty_option),
-        mem::offset_of!(SyntaxHost, changedtick),
-        mem::offset_of!(SyntaxHost, block_isk),
-        mem::offset_of!(SyntaxHost, block_chartab),
-        mem::offset_of!(SyntaxHost, win_s),
-        mem::offset_of!(SyntaxHost, win_buffer),
-        mem::offset_of!(SyntaxHost, win_next),
-        mem::offset_of!(SyntaxHost, win_fdn),
-        mem::offset_of!(SyntaxHost, buf_chartab),
-        mem::offset_of!(SyntaxHost, buf_lines),
-        mem::offset_of!(SyntaxHost, buf_smc),
-        mem::offset_of!(SyntaxHost, buf_mod_top),
-        mem::offset_of!(SyntaxHost, buf_mod_bot),
-        mem::offset_of!(SyntaxHost, buf_mod_xlines),
-        mem::offset_of!(SyntaxHost, buf_s),
-        mem::offset_of!(SyntaxHost, buf_changedtick),
-        mem::offset_of!(SyntaxHost, curwin),
-        mem::offset_of!(SyntaxHost, curbuf),
-        mem::offset_of!(SyntaxHost, curtab),
-        mem::offset_of!(SyntaxHost, tab_firstwin),
-        mem::offset_of!(SyntaxHost, first_win),
-        mem::offset_of!(SyntaxHost, line),
-        mem::offset_of!(SyntaxHost, line_len),
-        mem::offset_of!(SyntaxHost, id_attr),
-        mem::offset_of!(SyntaxHost, strcmp_ic),
-        mem::offset_of!(SyntaxHost, fold_syntax),
-        mem::offset_of!(SyntaxHost, fold_update),
-        mem::offset_of!(SyntaxHost, win_cursor),
-        mem::offset_of!(SyntaxHost, got_int),
-        mem::offset_of!(SyntaxHost, poll),
-        mem::offset_of!(SyntaxHost, clock),
-        mem::offset_of!(SyntaxHost, slow_message),
-        mem::offset_of!(SyntaxHost, find_comment),
-        mem::offset_of!(SyntaxHost, advance),
-        mem::offset_of!(SyntaxHost, head_off),
-        mem::offset_of!(SyntaxHost, depth),
-        mem::offset_of!(SyntaxHost, hash_removed),
-        mem::offset_of!(SyntaxHost, hash_add),
-        mem::offset_of!(SyntaxHost, hash_remove),
-        mem::offset_of!(SyntaxHost, hash_unlock),
-        mem::offset_of!(SyntaxHost, hash_clear),
-        mem::offset_of!(SyntaxHost, regfree),
-        mem::offset_of!(SyntaxHost, clear_option),
-        mem::offset_of!(SyntaxHost, strdup_up),
-        mem::offset_of!(SyntaxHost, strndup),
-        mem::offset_of!(SyntaxHost, foldcase),
-        mem::offset_of!(SyntaxHost, word),
-        mem::offset_of!(SyntaxHost, message),
-        mem::offset_of!(SyntaxHost, last_matchgroup),
-        mem::offset_of!(SyntaxHost, msg_col),
-        mem::offset_of!(SyntaxHost, columns),
-        mem::offset_of!(SyntaxHost, puts),
-        mem::offset_of!(SyntaxHost, title),
-        mem::offset_of!(SyntaxHost, puts_hl),
-        mem::offset_of!(SyntaxHost, putchar),
-        mem::offset_of!(SyntaxHost, outnum),
-        mem::offset_of!(SyntaxHost, advance_col),
-        mem::offset_of!(SyntaxHost, outtrans),
-        mem::offset_of!(SyntaxHost, translate),
-        mem::offset_of!(SyntaxHost, group_name),
-        mem::offset_of!(SyntaxHost, group_count),
-        mem::offset_of!(SyntaxHost, group_link),
-        mem::offset_of!(SyntaxHost, list_header),
-        mem::offset_of!(SyntaxHost, list_kind),
-        mem::offset_of!(SyntaxHost, error),
-        mem::offset_of!(SyntaxHost, find_nextcmd),
-        mem::offset_of!(SyntaxHost, check_nextcmd),
-        mem::offset_of!(SyntaxHost, redraw),
-        mem::offset_of!(SyntaxHost, redraw_buffer),
-        mem::offset_of!(SyntaxHost, init_highlight),
-        mem::offset_of!(SyntaxHost, group_id),
-        mem::offset_of!(SyntaxHost, unlet),
-        mem::offset_of!(SyntaxHost, duplicate),
-        mem::offset_of!(SyntaxHost, init_chartab),
-        mem::offset_of!(SyntaxHost, keyword_query),
-        mem::offset_of!(SyntaxHost, ex_arg),
-        mem::offset_of!(SyntaxHost, ex_skip),
-        mem::offset_of!(SyntaxHost, ex_nextcmd),
-        mem::offset_of!(SyntaxHost, buf_isk),
-        mem::offset_of!(SyntaxHost, syntax_fname),
-        mem::offset_of!(SyntaxHost, command),
-        mem::offset_of!(SyntaxHost, directory_highlight),
-        mem::offset_of!(SyntaxHost, syn_cmdlinep),
-        mem::offset_of!(SyntaxHost, emsg_skip),
-        mem::offset_of!(SyntaxHost, ex_cmdlinep),
-        mem::offset_of!(SyntaxHost, block_size),
-        mem::offset_of!(SyntaxHost, win_spell),
-        mem::offset_of!(SyntaxHost, block_spc),
-        mem::offset_of!(SyntaxHost, block_spf),
-        mem::offset_of!(SyntaxHost, block_spl),
-        mem::offset_of!(SyntaxHost, block_spo),
-        mem::offset_of!(SyntaxHost, syntax_event),
-        mem::offset_of!(SyntaxHost, get_var),
-        mem::offset_of!(SyntaxHost, set_var),
-        mem::offset_of!(SyntaxHost, format_source),
-        mem::offset_of!(SyntaxHost, subcommand_count),
-        mem::offset_of!(SyntaxHost, subcommand_name),
-        mem::offset_of!(SyntaxHost, subcommand_call),
-        mem::offset_of!(SyntaxHost, profile_msg),
-        mem::offset_of!(SyntaxHost, profile_divide),
-        mem::offset_of!(SyntaxHost, outtrans_len),
-        mem::offset_of!(SyntaxHost, expand_what),
-        mem::offset_of!(SyntaxHost, include_link),
-        mem::offset_of!(SyntaxHost, include_default),
-        mem::offset_of!(SyntaxHost, include_none),
-        mem::offset_of!(SyntaxHost, xp_context),
-        mem::offset_of!(SyntaxHost, xp_pattern),
-        mem::offset_of!(SyntaxHost, xp_buf),
-        mem::offset_of!(SyntaxHost, xp_buf_len),
-        mem::offset_of!(SyntaxHost, expand_syntax),
-        mem::offset_of!(SyntaxHost, expand_highlight),
-        mem::offset_of!(SyntaxHost, expand_nothing),
-        mem::offset_of!(SyntaxHost, cpo),
-        mem::offset_of!(SyntaxHost, digits),
-        mem::offset_of!(SyntaxHost, ex_argt),
-        mem::offset_of!(SyntaxHost, separate_nextcmd),
-        mem::offset_of!(SyntaxHost, expand_filename),
-        mem::offset_of!(SyntaxHost, path_absolute),
-        mem::offset_of!(SyntaxHost, source),
-        mem::offset_of!(SyntaxHost, runtime),
-        mem::offset_of!(SyntaxHost, plain_error),
-        mem::offset_of!(SyntaxHost, check_group),
-        mem::offset_of!(SyntaxHost, printable),
-        mem::offset_of!(SyntaxHost, keyword_trailing_error),
-        mem::offset_of!(SyntaxHost, digits32),
-        mem::offset_of!(SyntaxHost, try_next_column),
-        mem::offset_of!(SyntaxHost, runtime_state),
     ];
     if capacity >= values.len() {
         unsafe {
@@ -5738,3 +5961,431 @@ pub unsafe extern "C" fn reovim_syntax_layout(out: *mut usize, capacity: usize) 
     values.len()
 }
 // END_SYNTAX_LAYOUT
+
+pub(crate) mod direct {
+    use super::reovim_syn_maybe_enable;
+
+    pub(crate) unsafe fn syn_maybe_enable() {
+        unsafe { reovim_syn_maybe_enable(crate::host_tables::syntax()) }
+    }
+}
+
+unsafe extern "C" fn hash_dup_unused(_: *const u8) {}
+
+impl SyntaxHost {
+    #[inline]
+    unsafe fn hash_host(&self) -> crate::hashtab::HashHost {
+        unsafe {
+            crate::hashtab::HashHost {
+                calloc: (*self.values).calloc,
+                free: (*self.values).free,
+                duplicate: hash_dup_unused,
+                removed: self.hash_removed,
+                debug: ptr::null(),
+            }
+        }
+    }
+    #[inline]
+    unsafe fn line(&self, buf: *mut c_void, lnum: i32) -> *mut u8 {
+        unsafe {
+            crate::storage::memline::reovim_ml_get_buf(buf, lnum, &raw const reovim_memline_host)
+        }
+    }
+    #[inline]
+    unsafe fn line_len(&self, buf: *mut c_void, lnum: i32) -> i32 {
+        unsafe {
+            crate::storage::memline::reovim_ml_get_length(buf, lnum, &raw const reovim_memline_host)
+        }
+    }
+    #[inline]
+    unsafe fn strcmp_ic(&self, ic: bool, a: *const u8, b: *const u8) -> i32 {
+        unsafe {
+            crate::value::mbyte::reovim_mb_strcmp_ic(
+                ic,
+                a,
+                b,
+                1 << 10,
+                utf8proc_decompose_char,
+                strcmp,
+            )
+        }
+    }
+    #[inline]
+    unsafe fn fold_syntax(&self, win: *mut c_void) -> bool {
+        unsafe { crate::fold::reovim_fold_method_syntax(win, &raw const reovim_fold_host) }
+    }
+    #[inline]
+    unsafe fn fold_update(&self, win: *mut c_void) {
+        unsafe { crate::fold::reovim_fold_update_all(win, &raw const reovim_fold_mutation_host) }
+    }
+    #[inline]
+    unsafe fn poll(&self) {
+        unsafe { crate::input::os::reovim_line_breakcheck(&raw const reovim_os_input_host) }
+    }
+    #[inline]
+    unsafe fn clock(&self) -> u64 {
+        unsafe { crate::os_time::reovim_os_hrtime() }
+    }
+    #[inline]
+    unsafe fn slow_message(&self) {
+        unsafe {
+            let text = self.translate(
+                c"'redrawtime' exceeded, syntax highlighting disabled"
+                    .as_ptr()
+                    .cast(),
+            );
+            crate::message::reovim_msg(text, 0, &raw const reovim_message_core_host);
+        }
+    }
+    #[inline]
+    unsafe fn advance(&self, p: *const u8) -> i32 {
+        unsafe {
+            if *p == 0 {
+                return 0;
+            }
+            if *p < 0x80 && *p.add(1) < 0x80 && !(*p == b'\r' && *p.add(1) == b'\n') {
+                return 1;
+            }
+            crate::grapheme::reovim_cluster_len(
+                p,
+                0,
+                false,
+                utf8proc_grapheme_break_stateful,
+                *reovim_mbyte_host.arabic != 0 && *reovim_mbyte_host.bidi == 0,
+            )
+        }
+    }
+    #[inline]
+    unsafe fn head_off(&self, base: *const u8, p: *const u8) -> i32 {
+        unsafe { crate::value::mbyte::reovim_utf_head_off(base, p, &raw const reovim_mbyte_host) }
+    }
+    #[inline]
+    unsafe fn hash_add(
+        &self,
+        table: *mut HashTable,
+        item: *mut crate::hashtab::HashItem,
+        key: *const u8,
+        hash: usize,
+    ) {
+        unsafe {
+            let host = self.hash_host();
+            crate::hashtab::reovim_hash_add_item_full(table, item, key, hash, &host);
+        }
+    }
+    #[inline]
+    unsafe fn hash_remove(&self, table: *mut HashTable, item: *mut crate::hashtab::HashItem) {
+        unsafe {
+            let host = self.hash_host();
+            crate::hashtab::reovim_hash_remove_full(table, item, &host);
+        }
+    }
+    #[inline]
+    unsafe fn hash_unlock(&self, table: *mut HashTable) {
+        unsafe {
+            let host = self.hash_host();
+            crate::hashtab::reovim_hash_unlock_full(table, &host);
+        }
+    }
+    #[inline]
+    unsafe fn hash_clear(&self, table: *mut HashTable) {
+        unsafe {
+            let host = self.hash_host();
+            crate::hashtab::reovim_hash_clear(table, &host);
+        }
+    }
+    #[inline]
+    unsafe fn regfree(&self, prog: *mut c_void) {
+        unsafe {
+            crate::regex::boundaries::reovim_regex_free_program(
+                prog.cast(),
+                &raw const reovim_regex_boundary_host,
+            );
+        }
+    }
+    #[inline]
+    unsafe fn clear_option(&self, pp: *mut *mut u8) {
+        unsafe { crate::options::reovim_clear_string_option(pp, &raw const reovim_option_host) }
+    }
+    #[inline]
+    unsafe fn strdup_up(&self, s: *const u8) -> *mut u8 {
+        unsafe { crate::text::reovim_save_upper(s, 0, false, crate::allocation::host()) }
+    }
+    #[inline]
+    unsafe fn strndup(&self, s: *const u8, len: usize) -> *mut u8 {
+        unsafe { crate::allocation::reovim_xstrnsave(s, len, crate::allocation::host()) }
+    }
+    #[inline]
+    unsafe fn foldcase(&self, n: *mut u8, l: i32, b: *mut u8, c: i32) -> *mut u8 {
+        unsafe {
+            crate::value::expression::text::reovim_str_foldcase(
+                &raw const reovim_text_host,
+                n,
+                l,
+                b,
+                c,
+            )
+        }
+    }
+    #[inline]
+    unsafe fn word(&self, p: *mut u8, b: *mut c_void) -> bool {
+        unsafe {
+            crate::value::expression::text::reovim_vim_iswordp_buf(
+                &raw const reovim_text_host,
+                p,
+                b,
+            )
+        }
+    }
+    #[inline]
+    unsafe fn message(&self, kind: i32) {
+        unsafe {
+            if kind == 0 {
+                ((*self.values).message)(c"E848: Too many syntax clusters".as_ptr().cast());
+            } else {
+                let text =
+                    self.translate(c"No Syntax items defined for this buffer".as_ptr().cast());
+                crate::message::reovim_msg(text, 0, &raw const reovim_message_core_host);
+            }
+        }
+    }
+    #[inline]
+    unsafe fn puts(&self, s: *const u8) {
+        unsafe { crate::message::reovim_msg_puts(s, &raw const reovim_message_core_host) }
+    }
+    #[inline]
+    unsafe fn title(&self, s: *const u8) {
+        unsafe { crate::message::reovim_msg_puts_title(s, &raw const reovim_message_core_host) }
+    }
+    #[inline]
+    unsafe fn puts_hl(&self, s: *const u8, hl: i32, hist: bool) {
+        unsafe {
+            crate::message::reovim_msg_puts_hl(s, hl, hist, &raw const reovim_message_core_host)
+        }
+    }
+    #[inline]
+    unsafe fn putchar(&self, c: i32) {
+        unsafe { crate::message::reovim_msg_putchar(c, &raw const reovim_message_core_host) }
+    }
+    #[inline]
+    unsafe fn outnum(&self, n: i32) {
+        unsafe { crate::message::reovim_msg_outnum(n, &raw const reovim_message_core_host) }
+    }
+    #[inline]
+    unsafe fn advance_col(&self, col: i32) {
+        unsafe { crate::message::reovim_msg_advance(col, &raw const reovim_message_core_host) }
+    }
+    #[inline]
+    unsafe fn outtrans(&self, s: *const u8) {
+        unsafe {
+            crate::message::reovim_msg_outtrans(s, 0, false, &raw const reovim_message_core_host);
+        }
+    }
+    #[inline]
+    unsafe fn translate(&self, s: *const u8) -> *const u8 {
+        unsafe { ((*self.values).translate_text)(s) }
+    }
+    #[inline]
+    unsafe fn list_kind(&self) {
+        unsafe {
+            crate::message::reovim_msg_ext_set_kind(
+                c"list_cmd".as_ptr().cast(),
+                &raw const reovim_message_core_host,
+            );
+        }
+    }
+    #[inline]
+    unsafe fn error(&self, kind: i32, s: *const u8) {
+        unsafe {
+            let v = &*self.values;
+            match kind {
+                0 => (v.string_error)(c"E390: Illegal argument: %s".as_ptr().cast(), s),
+                1 => (v.string_error)(c"E391: No such syntax cluster: %s".as_ptr().cast(), s),
+                2 => (v.string_error)(c"E392: No such syntax cluster: %s".as_ptr().cast(), s),
+                3 => (v.string_error)(c"E28: No such highlight group name: %s".as_ptr().cast(), s),
+                4 => (v.string_error)(c"E410: Invalid :syntax subcommand: %s".as_ptr().cast(), s),
+                5 => (v.string_error)(c"E475: Invalid argument: %s".as_ptr().cast(), s),
+                6 => (v.string_error)(c"E484: Can't open file %s".as_ptr().cast(), s),
+                7 => (v.string_error)(c"E401: Pattern delimiter not found: %s".as_ptr().cast(), s),
+                8 => (v.string_error)(c"E402: Garbage after pattern: %s".as_ptr().cast(), s),
+                9 => (v.message)(c"E395: Contains argument not accepted here".as_ptr().cast()),
+                10 => (v.message)(c"E844: Invalid cchar value".as_ptr().cast()),
+                11 => (v.string_error)(c"E394: Didn't find region item for %s".as_ptr().cast(), s),
+                12 => (v.string_error)(c"E405: Missing equal sign: %s".as_ptr().cast(), s),
+                13 => (v.string_error)(c"E406: Empty argument: %s".as_ptr().cast(), s),
+                14 => (v.string_error)(c"E407: %s not allowed here".as_ptr().cast(), s),
+                15 => (v.string_error)(
+                    c"E408: %s must be first in contains list".as_ptr().cast(),
+                    s,
+                ),
+                16 => (v.string_error)(c"E409: Unknown group name: %s".as_ptr().cast(), s),
+                17 => (v.string_error)(c"E789: Missing ']': %s".as_ptr().cast(), s),
+                18 => (v.string_error)(c"E398: Missing '=': %s".as_ptr().cast(), s),
+                19 => (v.string_error)(
+                    c"E399: Not enough arguments: syntax region %s"
+                        .as_ptr()
+                        .cast(),
+                    s,
+                ),
+                20 => (v.string_error)(c"E404: Illegal arguments: %s".as_ptr().cast(), s),
+                21 => {
+                    crate::message::reovim_msg(s, 0, &raw const reovim_message_core_host);
+                }
+                _ => {}
+            }
+        }
+    }
+    #[inline]
+    unsafe fn find_nextcmd(&self, p: *const u8) -> *mut u8 {
+        unsafe { crate::command::arguments::reovim_cmd_find_nextcmd(p) }
+    }
+    #[inline]
+    unsafe fn check_nextcmd(&self, p: *mut u8) -> *mut u8 {
+        unsafe { crate::command::arguments::reovim_cmd_check_nextcmd(p) }
+    }
+    #[inline]
+    unsafe fn unlet(&self, name: *const u8, len: usize, force: bool) -> i32 {
+        unsafe {
+            crate::value::expression::evaluator::parser::reovim_do_unlet(
+                &raw const reovim_evaluator_host,
+                name,
+                len,
+                force,
+            )
+        }
+    }
+    #[inline]
+    unsafe fn duplicate(&self, s: *const u8) -> *mut u8 {
+        unsafe { crate::allocation::xstrdup(s) }
+    }
+    #[inline]
+    unsafe fn init_chartab(&self, b: *mut c_void, global: bool) -> bool {
+        unsafe {
+            crate::value::expression::text::reovim_buf_init_chartab(
+                &raw const reovim_text_host,
+                b,
+                global,
+            ) != 0
+        }
+    }
+    #[inline]
+    unsafe fn keyword_query(&self) {
+        unsafe {
+            let text = self.translate(c"syntax iskeyword not set".as_ptr().cast());
+            crate::message::reovim_msg_outtrans(
+                text,
+                0,
+                false,
+                &raw const reovim_message_core_host,
+            );
+        }
+    }
+    #[inline]
+    unsafe fn command(&self, cmd: *const u8) -> i32 {
+        unsafe {
+            crate::command::services::reovim_do_cmdline_cmd(cmd, &raw const reovim_ex_service_host)
+        }
+    }
+    #[inline]
+    unsafe fn syntax_event(&self, name: *mut u8, buffer: *mut c_void) {
+        unsafe {
+            let fname = *buffer
+                .cast::<u8>()
+                .add(reovim_window_host.buf_fname)
+                .cast::<*mut u8>();
+            crate::autocmd::dispatch::reovim_autocmd_apply(
+                110,
+                name,
+                fname,
+                true,
+                buffer,
+                &raw const reovim_autocmd_dispatch_host,
+            );
+        }
+    }
+    #[inline]
+    unsafe fn get_var(&self, name: *const u8) -> *mut u8 {
+        unsafe {
+            crate::value::expression::evaluator::vars::reovim_vars_get_var_value(
+                name,
+                &raw const reovim_var_runtime_host,
+            )
+        }
+    }
+    #[inline]
+    unsafe fn set_var(&self, name: *const u8, value: *mut u8) {
+        unsafe {
+            crate::value::expression::evaluator::vars::reovim_vars_internal_string(
+                name,
+                value,
+                &raw const reovim_var_runtime_host,
+            );
+        }
+    }
+    #[inline]
+    unsafe fn format_source(&self, p: *mut u8, size: usize, name: *const u8) {
+        unsafe {
+            snprintf(p, size, self.syntax_fname, name);
+        }
+    }
+    #[inline]
+    unsafe fn profile_msg(&self, tm: u64) -> *const u8 {
+        static mut BUF: [u8; 32] = [0; 32];
+        unsafe { crate::profile::reovim_profile_msg(tm, (&raw mut BUF).cast::<u8>(), 32) }
+    }
+    #[inline]
+    unsafe fn profile_divide(&self, tm: u64, count: i32) -> u64 {
+        crate::profile::reovim_profile_divide(tm, count)
+    }
+    #[inline]
+    unsafe fn outtrans_len(&self, s: *const u8, n: i32) {
+        unsafe {
+            crate::message::reovim_msg_outtrans_len(
+                s,
+                n,
+                0,
+                false,
+                &raw const reovim_message_core_host,
+            );
+        }
+    }
+    #[inline]
+    unsafe fn digits(&self, pp: *mut *mut u8, strict: bool, def: i32) -> i32 {
+        unsafe {
+            crate::value::expression::text::reovim_getdigits_int(
+                &raw const reovim_text_host,
+                pp,
+                strict,
+                def,
+            )
+        }
+    }
+    #[inline]
+    unsafe fn path_absolute(&self, p: *const u8) -> bool {
+        unsafe { crate::paths::native_paths().is_absolute(p) }
+    }
+    #[inline]
+    unsafe fn plain_error(&self, error: *const u8) {
+        unsafe { ((*self.values).message)(error) }
+    }
+    #[inline]
+    unsafe fn printable(&self, c: i32) -> bool {
+        unsafe {
+            if c < 0x100 {
+                c > 0 && (*reovim_text_host.chartab.add(c as usize) & 0x10) != 0
+            } else {
+                crate::unicode::reovim_isprint(c, reovim_text_host.chartab)
+            }
+        }
+    }
+    #[inline]
+    unsafe fn digits32(&self, pp: *mut *mut u8, strict: bool, def: i32) -> i32 {
+        unsafe {
+            crate::value::expression::text::reovim_getdigits_int32(
+                &raw const reovim_text_host,
+                pp,
+                strict,
+                def,
+            )
+        }
+    }
+}

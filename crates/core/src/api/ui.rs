@@ -83,9 +83,82 @@ pub struct Host {
     pub suspend_resume: unsafe extern "C-unwind" fn(bool),
     pub focus: unsafe extern "C-unwind" fn(bool),
 }
+/// `Sync` wrapper for the immutable exported Host table.
+// SAFETY: The table is immutable after link time;its pointers name process-global Native state
+// owned by the single editor thread, matching the retired C `const ReovimApiUiHost`.
+unsafe impl Sync for Host {}
+/// Retired `api/ui.c` file-scope `static PMap(uint64_t) connected_uis = MAP_INIT;`.
+static mut CONNECTED_UIS: crate::maps::Map = unsafe { mem::zeroed() };
 unsafe extern "C" {
-    static reovim_api_ui_host: Host;
+    static reovim_ui_host: UiHost;
+    static reovim_packer_host: packer::Host;
+    static reovim_rpc_channel_host: rpc_channel::Host;
+    static reovim_highlight_core_host: highlight::Host;
+    static reovim_grid_host: grid::Host;
+    static reovim_array_host: crate::garray::ArrayHost;
+    static reovim_channel_host: crate::event::channel::Host;
+    static mut Columns: i32;
+    static mut p_bg: *mut u8;
+    static mut current_ui: u64;
+    static mut t_colors: i32;
+    static mut starting: i32;
+    static mut stdin_fd: i32;
+    static mut stdin_isatty: bool;
+    static mut stdout_isatty: bool;
+    static ui_ext_names: [*const u8; 10];
+    static mut main_loop: c_void;
+    fn strcmp(left: *const u8, right: *const u8) -> i32;
 }
+use crate::autocmd::retired::do_autocmd_focusgained;
+pub(crate) use crate::autocmd::retired::may_trigger_vim_suspend_resume;
+use crate::value::mbyte::retired::reovim_unicode_property;
+// `UI_BUF_SIZE` (`ARENA_BLOCK_SIZE`), `EVENT_BUF_SIZE`, `MAX_SCHAR_SIZE`, `NO_SCREEN`, `CHAN_STDIO`.
+const UI_BUF_SIZE: usize = 4096;
+const EVENT_BUF_SIZE: usize = 256;
+const MAX_SCHAR_SIZE: usize = 32;
+const NO_SCREEN: i32 = 2;
+const CHAN_STDIO: u64 = 1;
+/// Retired `api/ui.c` `const ReovimApiUiHost reovim_api_ui_host`.
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static reovim_api_ui_host: Host = Host {
+    helpers: &raw const crate::api::helpers::reovim_api_helpers_host,
+    ui: &raw const reovim_ui_host,
+    packer: &raw const reovim_packer_host,
+    rpc: &raw const reovim_rpc_channel_host,
+    highlights: &raw const reovim_highlight_core_host,
+    grids: &raw const reovim_grid_host,
+    columns: &raw const Columns,
+    background: &raw const p_bg,
+    buffer_size: UI_BUF_SIZE,
+    event_size: EVENT_BUF_SIZE,
+    schar_size: MAX_SCHAR_SIZE,
+    free_block: reovim_api_ui_release_block,
+    property: reovim_unicode_property,
+    connected: &raw mut CONNECTED_UIS,
+    arrays: &raw const reovim_array_host,
+    channels: &raw const reovim_channel_host,
+    current: &raw mut current_ui,
+    colors: &raw mut t_colors,
+    starting: &raw const starting,
+    stdin_fd: &raw mut stdin_fd,
+    stdin_tty: &raw mut stdin_isatty,
+    stdout_tty: &raw mut stdout_isatty,
+    no_screen: NO_SCREEN,
+    stdio: CHAN_STDIO,
+    extension_names: (&raw const ui_ext_names).cast(),
+    loop_: &raw mut main_loop,
+    suspend_resume: unsafe {
+        mem::transmute::<unsafe extern "C" fn(bool), unsafe extern "C-unwind" fn(bool)>(
+            may_trigger_vim_suspend_resume,
+        )
+    },
+    focus: unsafe {
+        mem::transmute::<unsafe extern "C" fn(bool), unsafe extern "C-unwind" fn(bool)>(
+            do_autocmd_focusgained,
+        )
+    },
+};
 #[inline]
 unsafe fn byte(buf: *mut *mut u8, n: u8) {
     unsafe {
@@ -266,8 +339,7 @@ unsafe fn prepare(h: &Host, ui: *mut RemoteUi, name: *const u8) {
             alloc(h, ui);
         }
         if (*ui).current_event.is_null()
-            || ((*ui).current_event != name
-                && CStr::from_ptr((*ui).current_event.cast()) != CStr::from_ptr(name.cast()))
+            || ((*ui).current_event != name && strcmp((*ui).current_event, name) != 0)
         {
             let buf = ptr::addr_of_mut!((*ui).packer.cursor);
             if (*ui).events_pos.is_null() {
@@ -296,7 +368,7 @@ unsafe fn push(h: &Host, ui: *mut RemoteUi, name: *const u8, args: Array) {
 }
 unsafe extern "C" fn flush_callback(buffer: *mut packer::Buffer) {
     unsafe {
-        let h = &reovim_api_ui_host;
+        let h = &crate::api::ui::reovim_api_ui_host;
         let ui = (*buffer).data.cast();
         flush_buffer(h, ui, true);
         alloc(h, ui);
@@ -1397,6 +1469,103 @@ export!(reovim_api_ui_resize_grid,resize_grid,(id:u64,grid:i64,width:i64,height:
 export!(reovim_api_ui_popup_height,popup_height,(id:u64,height:i64,e:*mut crate::decoration::ApiError)->());
 export!(reovim_api_ui_popup_bounds,popup_bounds,(id:u64,width:f64,height:f64,row:f64,col:f64,e:*mut crate::decoration::ApiError)->());
 export!(reovim_api_ui_broadcast,broadcast,(id:u64,content:String,e:*mut crate::decoration::ApiError)->());
+
+// Retired `api/ui.c` entry points: exact C names and ABI, calling the Rust kernels directly
+// with the Rust-owned Host table.
+type ApiError = crate::decoration::ApiError;
+macro_rules! entry {($symbol:ident,$f:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+ /// # Safety
+ /// Retains the retired C entry point's argument, ownership and lifetime contract.
+ #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $symbol($($arg:$ty),*)->$ret{unsafe{$f(&crate::api::ui::reovim_api_ui_host,$($arg),*)}}
+};}
+entry!(remote_ui_disconnect,disconnect,(id:u64,e:*mut ApiError,error_exit:bool)->());
+// C defines this only under EXITFREE;the unconditional export is unreferenced otherwise.
+entry!(remote_ui_free_all_mem,free_all,()->());
+entry!(remote_ui_wait_for_attach,wait,()->());
+entry!(nvim_ui_attach,attach,(id:u64,width:i64,height:i64,options:Dict,e:*mut ApiError)->());
+entry!(ui_attach,legacy_attach,(id:u64,width:i64,height:i64,rgb:bool,e:*mut ApiError)->());
+entry!(nvim_ui_set_focus,focus,(id:u64,gained:bool,e:*mut ApiError)->());
+entry!(nvim_ui_detach,detach,(id:u64,e:*mut ApiError)->());
+entry!(remote_ui_connect,connect,(id:u64,address:*mut u8,e:*mut ApiError)->());
+entry!(remote_ui_stop,stop,(ui:*mut RemoteUi)->());
+entry!(nvim_ui_try_resize,resize,(id:u64,width:i64,height:i64,e:*mut ApiError)->());
+entry!(nvim_ui_set_option,option,(id:u64,name:String,value:Object,e:*mut ApiError)->());
+entry!(nvim_ui_try_resize_grid,resize_grid,(id:u64,grid:i64,width:i64,height:i64,e:*mut ApiError)->());
+entry!(nvim_ui_pum_set_height,popup_height,(id:u64,height:i64,e:*mut ApiError)->());
+entry!(nvim_ui_pum_set_bounds,popup_bounds,(id:u64,width:f64,height:f64,row:f64,col:f64,e:*mut ApiError)->());
+entry!(remote_ui_grid_clear,grid_clear,(ui:*mut RemoteUi,grid:i64)->());
+entry!(remote_ui_grid_resize,grid_resize,(ui:*mut RemoteUi,grid:i64,width:i64,height:i64)->());
+entry!(remote_ui_grid_scroll,grid_scroll,(ui:*mut RemoteUi,grid:i64,top:i64,bottom:i64,left:i64,right:i64,rows:i64,cols:i64)->());
+entry!(remote_ui_default_colors_set,colors,(ui:*mut RemoteUi,fg:i64,bg:i64,sp:i64,cterm_fg:i64,cterm_bg:i64)->());
+entry!(remote_ui_hl_attr_define,attr_define,(ui:*mut RemoteUi,id:i64,rgb:HlAttrs,cterm:HlAttrs,info:Array)->());
+entry!(remote_ui_highlight_set,highlight_set,(ui:*mut RemoteUi,id:i32)->());
+entry!(remote_ui_grid_cursor_goto,grid_cursor,(ui:*mut RemoteUi,grid:i64,row:i64,col:i64)->());
+entry!(remote_ui_cursor_goto,cursor,(ui:*mut RemoteUi,row:i64,col:i64)->());
+entry!(remote_ui_put,put_cell,(ui:*mut RemoteUi,cell:*const u8)->());
+entry!(remote_ui_raw_line,raw_line,(ui:*mut RemoteUi,grid:i64,row:i64,start:i64,end:i64,clear:i64,clear_attr:i64,flags:i32,chunk:*const u32,attrs:*const i32)->());
+entry!(remote_ui_flush,flush,(ui:*mut RemoteUi)->());
+entry!(remote_ui_ui_send,ui_send,(ui:*mut RemoteUi,content:String)->());
+entry!(remote_ui_flush_pending_data,pending,(ui:*mut RemoteUi)->());
+entry!(remote_ui_event,event,(ui:*mut RemoteUi,name:*mut u8,args:Array)->());
+entry!(nvim_ui_send,broadcast,(id:u64,content:String,e:*mut ApiError)->());
+
+// Retired `ui_events_remote.generated.h` (gen_api_ui_events.lua over api/ui_events.in.h):
+// one `push_call` per non-`remote_impl`/non-`client_impl` event, args in declaration order.
+fn boolean_object(b: bool) -> Object {
+    Object {
+        kind: 1,
+        data: ApiData { boolean: b },
+    }
+}
+fn window_object(w: i32) -> Object {
+    Object {
+        kind: 9,
+        data: ApiData {
+            integer: i64::from(w),
+        },
+    }
+}
+unsafe fn push_event(ui: *mut RemoteUi, name: &'static CStr, args: &mut [Object]) {
+    unsafe {
+        // `noargs` is the immutable `ARRAY_DICT_INIT` global.
+        let args = if args.is_empty() {
+            helpers::empty_array()
+        } else {
+            borrowed_array(args)
+        };
+        push(
+            &crate::api::ui::reovim_api_ui_host,
+            ui,
+            name.as_ptr().cast(),
+            args,
+        )
+    }
+}
+macro_rules! event {($symbol:ident,$name:literal,($($arg:ident:$ty:ty=>$obj:expr),*))=>{
+ /// # Safety
+ /// Retains the generated C remote UI event contract;`ui` is an attached Native RemoteUI.
+ #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $symbol(ui:*mut RemoteUi$(,$arg:$ty)*){unsafe{push_event(ui,$name,&mut [$($obj),*])}}
+};}
+event!(remote_ui_mode_info_set,c"mode_info_set",(enabled:bool=>boolean_object(enabled),cursor_styles:Array=>object_array(cursor_styles)));
+event!(remote_ui_update_menu, c"update_menu", ());
+event!(remote_ui_busy_start, c"busy_start", ());
+event!(remote_ui_busy_stop, c"busy_stop", ());
+event!(remote_ui_mouse_on, c"mouse_on", ());
+event!(remote_ui_mouse_off, c"mouse_off", ());
+event!(remote_ui_mode_change,c"mode_change",(mode:String=>object_string(mode),mode_idx:i64=>integer(mode_idx)));
+event!(remote_ui_bell, c"bell", ());
+event!(remote_ui_visual_bell, c"visual_bell", ());
+event!(remote_ui_suspend, c"suspend", ());
+event!(remote_ui_set_title,c"set_title",(title:String=>object_string(title)));
+event!(remote_ui_set_icon,c"set_icon",(icon:String=>object_string(icon)));
+event!(remote_ui_screenshot,c"screenshot",(path:String=>object_string(path)));
+event!(remote_ui_option_set,c"option_set",(name:String=>object_string(name),value:Object=>value));
+event!(remote_ui_chdir,c"chdir",(path:String=>object_string(path)));
+event!(remote_ui_hl_group_set,c"hl_group_set",(name:String=>object_string(name),id:i64=>integer(id)));
+event!(remote_ui_msg_set_pos,c"msg_set_pos",(grid:i64=>integer(grid),row:i64=>integer(row),scrolled:bool=>boolean_object(scrolled),sep_char:String=>object_string(sep_char),zindex:i64=>integer(zindex),compindex:i64=>integer(compindex)));
+event!(remote_ui_win_viewport,c"win_viewport",(grid:i64=>integer(grid),win:i32=>window_object(win),topline:i64=>integer(topline),botline:i64=>integer(botline),curline:i64=>integer(curline),curcol:i64=>integer(curcol),line_count:i64=>integer(line_count),scroll_delta:i64=>integer(scroll_delta)));
+event!(remote_ui_win_viewport_margins,c"win_viewport_margins",(grid:i64=>integer(grid),win:i32=>window_object(win),top:i64=>integer(top),bottom:i64=>integer(bottom),left:i64=>integer(left),right:i64=>integer(right)));
+event!(remote_ui_error_exit,c"error_exit",(status:i64=>integer(status)));
 
 /// # Safety
 /// `out` has capacity entries;NULL is allowed only for zero capacity.

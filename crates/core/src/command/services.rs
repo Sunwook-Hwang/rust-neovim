@@ -17,7 +17,52 @@ pub struct ServiceHost {
     pub preserve: unsafe extern "C-unwind" fn(*mut c_void, bool, bool),
     pub error_buffer: *mut u8,
     pub error_capacity: usize,
-    pub format: unsafe extern "C" fn(*mut u8, usize, *const u8, *const u8),
+}
+pub(super) unsafe fn format_single_string(
+    out: *mut u8,
+    capacity: usize,
+    format: *const u8,
+    arg: *const u8,
+) {
+    unsafe {
+        if capacity == 0 {
+            return;
+        }
+        let max_len = capacity - 1;
+        let mut written = 0usize;
+        let mut fmt = format;
+        let mut inserted = false;
+        while *fmt != 0 && written < max_len {
+            if *fmt == b'%' {
+                let next = *fmt.add(1);
+                if next == b'%' {
+                    *out.add(written) = b'%';
+                    written += 1;
+                    fmt = fmt.add(2);
+                    continue;
+                }
+                if next == b's' && !inserted {
+                    inserted = true;
+                    fmt = fmt.add(2);
+                    let mut s = if arg.is_null() {
+                        c"(null)".as_ptr().cast::<u8>()
+                    } else {
+                        arg
+                    };
+                    while *s != 0 && written < max_len {
+                        *out.add(written) = *s;
+                        written += 1;
+                        s = s.add(1);
+                    }
+                    continue;
+                }
+            }
+            *out.add(written) = *fmt;
+            written += 1;
+            fmt = fmt.add(1);
+        }
+        *out.add(written) = 0;
+    }
 }
 /// # Safety
 /// Depth and maximum-depth globals retain Native command nesting contracts.
@@ -54,7 +99,7 @@ pub unsafe extern "C-unwind" fn reovim_do_cmdline_cmd(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        (h.command)(command.cast_mut(), None, ptr::null_mut(), h.command_flags)
+        super::commandline::do_cmdline(command.cast_mut(), None, ptr::null_mut(), h.command_flags)
     }
 }
 /// # Safety
@@ -67,7 +112,7 @@ pub unsafe extern "C" fn reovim_ex_errmsg(
 ) -> *mut u8 {
     unsafe {
         let h = &*host;
-        (h.format)(h.error_buffer, h.error_capacity, message, arg);
+        format_single_string(h.error_buffer, h.error_capacity, message, arg);
         h.error_buffer
     }
 }
@@ -137,7 +182,10 @@ crate::foundations::layout!(
         popup,
         preserve,
         error_buffer,
-        error_capacity,
-        format
+        error_capacity
     }
 );
+
+pub(crate) unsafe fn do_cmdline_cmd(command: *const u8) -> i32 {
+    unsafe { reovim_do_cmdline_cmd(command, crate::host_tables::ex_service()) }
+}

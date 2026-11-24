@@ -1,35 +1,25 @@
 //! List initialization, copying and navigation keep live Native state boundaries.
 use super::{
-    Entry, List, Stack,
-    flow::{self, FlowHost},
+    Entry, List, Stack, flow,
     input::{self, State},
-    parser::{self, Fields, Format},
+    parser::{self, Fields},
+    retired,
 };
 use crate::value::{self, Value, expression};
 use core::{ffi::c_void, ptr};
-#[repr(C)]
-pub struct ControlHost {
-    pub flow: *const FlowHost,
-    pub formats: *mut *mut Format,
-    pub last_format: *mut *mut u8,
-    pub global_format: *const *mut u8,
-    pub buffer_format: usize,
-    pub window_history: usize,
-    pub interrupted: *mut bool,
-    pub file_error: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub error: unsafe extern "C" fn(i32),
-}
-unsafe fn duplicate(h: &ControlHost, p: *const u8) -> *mut u8 {
+const BUFFER_FORMAT: usize = 10824;
+const WINDOW_HISTORY: usize = 1000;
+unsafe fn duplicate(p: *const u8) -> *mut u8 {
     unsafe {
         let n = crate::text::length(p) + 1;
-        let out = ((*(*(*(*h.flow).parser).ownership).values).malloc)(n).cast();
+        let out = (retired::reovim_value_host.malloc)(n).cast();
         ptr::copy_nonoverlapping(p, out, n);
         out
     }
 }
-unsafe fn free(h: &ControlHost, p: *mut u8) {
+unsafe fn free(p: *mut u8) {
     unsafe {
-        ((*(*(*(*h.flow).parser).ownership).values).free)(p.cast());
+        (retired::reovim_value_host.free)(p.cast());
     }
 }
 unsafe fn equal(mut a: *const u8, mut b: *const u8) -> bool {
@@ -48,7 +38,6 @@ unsafe fn equal(mut a: *const u8, mut b: *const u8) -> bool {
 }
 #[allow(clippy::too_many_arguments)]
 unsafe fn initialize(
-    h: &ControlHost,
     stack: *mut Stack,
     mut index: i32,
     file: *const u8,
@@ -62,24 +51,20 @@ unsafe fn initialize(
     encoding: *mut u8,
 ) -> i32 {
     unsafe {
-        let f = &*h.flow;
-        let p = &*f.parser;
-        let owner = &*p.ownership;
+        let owner = &raw const retired::reovim_quickfix_host;
         let mut state: State = core::mem::zeroed();
         let mut fields: Fields = core::mem::zeroed();
         let mut old = ptr::null_mut();
         let mut result = -1;
-        free(h, *f.cache_name);
-        *f.cache_name = ptr::null_mut();
-        parser::reovim_qf_fields_alloc(&mut fields, f.parser);
-        if input::reovim_qf_input_setup(
-            &mut state, encoding, file, value, buffer, first, last, f.input,
-        ) != 0
+        free(retired::qf_last_bufname);
+        retired::qf_last_bufname = ptr::null_mut();
+        parser::reovim_qf_fields_alloc(&mut fields);
+        if input::reovim_qf_input_setup(&mut state, encoding, file, value, buffer, first, last) != 0
         {
             let list;
             let adding;
             if new || index == (*stack).count {
-                super::reovim_qf_new_list(stack, title, p.ownership);
+                super::reovim_qf_new_list(stack, title, owner);
                 index = (*stack).current;
                 list = super::reovim_qf_get_list(stack, index);
                 adding = false;
@@ -90,31 +75,32 @@ unsafe fn initialize(
                     old = (*list).last;
                 }
             }
-            let format = if format == *h.global_format && value.is_null() && !buffer.is_null() {
-                let local = *buffer.add(h.buffer_format).cast::<*mut u8>();
+            let format = if format == retired::p_efm && value.is_null() && !buffer.is_null() {
+                let local = *buffer.add(BUFFER_FORMAT).cast::<*mut u8>();
                 if *local != 0 { local } else { format }
             } else {
                 format
             };
-            if (*h.last_format).is_null() || !equal(*h.last_format, format) {
-                free(h, *h.last_format);
-                *h.last_format = ptr::null_mut();
-                parser::reovim_qf_efm_free(h.formats, f.parser);
-                *h.formats = parser::reovim_qf_efm_parse(format, f.parser);
-                if !(*h.formats).is_null() {
-                    *h.last_format = duplicate(h, format);
+            if retired::reovim_qf_last_format.is_null()
+                || !equal(retired::reovim_qf_last_format, format)
+            {
+                free(retired::reovim_qf_last_format);
+                retired::reovim_qf_last_format = ptr::null_mut();
+                parser::reovim_qf_efm_free(&raw mut retired::reovim_qf_format_cache);
+                retired::reovim_qf_format_cache = parser::reovim_qf_efm_parse(format);
+                if !retired::reovim_qf_format_cache.is_null() {
+                    retired::reovim_qf_last_format = duplicate(format);
                 }
             }
-            let mut failed = (*h.formats).is_null();
+            let mut failed = retired::reovim_qf_format_cache.is_null();
             if !failed {
-                ptr::write_volatile(h.interrupted, false);
-                while !ptr::read_volatile(h.interrupted) {
+                ptr::write_volatile(&raw mut retired::got_int, false);
+                while !ptr::read_volatile(&raw const retired::got_int) {
                     let status = flow::reovim_qf_process_line(
                         list,
-                        *h.formats,
+                        retired::reovim_qf_format_cache,
                         &mut state,
                         &mut fields,
-                        h.flow,
                     );
                     if status == 2 {
                         break;
@@ -123,10 +109,10 @@ unsafe fn initialize(
                         failed = true;
                         break;
                     }
-                    (f.breakcheck)();
+                    crate::input::os::line_breakcheck();
                 }
                 if !failed {
-                    if state.file.is_null() || (h.file_error)(state.file) == 0 {
+                    if state.file.is_null() || retired::ferror(state.file) == 0 {
                         if (*list).index == 0 {
                             (*list).current = (*list).first;
                             (*list).index = 1;
@@ -139,13 +125,13 @@ unsafe fn initialize(
                         }
                         result = (*list).count;
                     } else {
-                        (h.error)(1);
+                        crate::message::emsg(c"E47: Error while reading errorfile".as_ptr().cast());
                         failed = true;
                     }
                 }
             }
             if failed && !adding {
-                super::reovim_qf_free_list(list, p.ownership);
+                super::reovim_qf_free_list(list, owner);
                 (*stack).count = (*stack).count.wrapping_sub(1);
                 if (*stack).current > 0 {
                     (*stack).current -= 1;
@@ -153,18 +139,21 @@ unsafe fn initialize(
             }
         }
         if index == (*stack).current {
-            (owner.update)(stack, old);
+            super::buffer::reovim_qf_buffer_update_native(stack, old);
         }
-        input::reovim_qf_input_cleanup(&mut state, f.input);
-        parser::reovim_qf_fields_free(&mut fields, f.parser);
+        input::reovim_qf_input_cleanup(&mut state);
+        parser::reovim_qf_fields_free(&mut fields);
         result
     }
 }
-unsafe fn copy_entries(h: &ControlHost, from: *const List, to: *mut List) -> i32 {
+unsafe fn copy_entries(from: *const List, to: *mut List) -> i32 {
     unsafe {
         let mut i = 1;
         let mut entry = (*from).first;
-        while !ptr::read_volatile(h.interrupted) && i <= (*from).count && !entry.is_null() {
+        while !ptr::read_volatile(&raw const retired::got_int)
+            && i <= (*from).count
+            && !entry.is_null()
+        {
             if flow::reovim_qf_add_entry(
                 to,
                 ptr::null_mut(),
@@ -182,7 +171,6 @@ unsafe fn copy_entries(h: &ControlHost, from: *const List, to: *mut List) -> i32
                 0,
                 &raw mut (*entry).user,
                 (*entry).valid,
-                h.flow,
             ) == 0
             {
                 return 0;
@@ -199,9 +187,9 @@ unsafe fn copy_entries(h: &ControlHost, from: *const List, to: *mut List) -> i32
         1
     }
 }
-unsafe fn copy_list(h: &ControlHost, from: *mut List, to: *mut List) -> i32 {
+unsafe fn copy_list(from: *mut List, to: *mut List) -> i32 {
     unsafe {
-        let owner = &*(*(*h.flow).parser).ownership;
+        let owner = &retired::reovim_quickfix_host;
         let values = &*owner.values;
         (*to).kind = (*from).kind;
         (*to).none_valid = (*from).none_valid;
@@ -214,7 +202,7 @@ unsafe fn copy_list(h: &ControlHost, from: *mut List, to: *mut List) -> i32 {
         (*to).title = if (*from).title.is_null() {
             ptr::null_mut()
         } else {
-            duplicate(h, (*from).title)
+            duplicate((*from).title)
         };
         if !(*from).context.is_null() {
             (*to).context = (values.calloc)(1, core::mem::size_of::<Value>()).cast();
@@ -227,7 +215,7 @@ unsafe fn copy_list(h: &ControlHost, from: *mut List, to: *mut List) -> i32 {
             &raw mut (*to).callback,
             &raw mut (*from).callback,
         );
-        if (*from).count != 0 && copy_entries(h, from, to) == 0 {
+        if (*from).count != 0 && copy_entries(from, to) == 0 {
             return 0;
         }
         (*to).index = (*from).index;
@@ -241,41 +229,46 @@ unsafe fn copy_list(h: &ControlHost, from: *mut List, to: *mut List) -> i32 {
         1
     }
 }
-unsafe fn window_stack(h: &ControlHost, w: *mut c_void) -> *mut Stack {
+unsafe fn window_stack(w: *mut c_void) -> *mut Stack {
     unsafe {
-        let f = &*h.flow;
-        let owner = &*(*f.parser).ownership;
-        let buffer = *w.add((*f.windows).win_buffer).cast::<*mut c_void>();
+        let owner = &retired::reovim_quickfix_host;
+        let buffer = *w
+            .add(retired::reovim_window_host.win_buffer)
+            .cast::<*mut c_void>();
         let reference = *w.add(owner.window_reference).cast::<*mut Stack>();
-        if crate::storage::buffer::reovim_buffer_type(buffer, 2, f.buffer) && !reference.is_null() {
+        if crate::storage::buffer::reovim_buffer_type(
+            buffer,
+            2,
+            &raw const retired::reovim_storage_buffer_host,
+        ) && !reference.is_null()
+        {
             reference
         } else {
             *w.add(owner.window_list).cast::<*mut Stack>()
         }
     }
 }
-unsafe fn copy_stack(h: &ControlHost, from: *mut c_void, to: *mut c_void) {
+unsafe fn copy_stack(from: *mut c_void, to: *mut c_void) {
     unsafe {
-        let source = window_stack(h, from);
+        let source = window_stack(from);
         if source.is_null() {
             return;
         }
-        let owner = &*(*(*h.flow).parser).ownership;
+        let owner = &retired::reovim_quickfix_host;
         let slot = to.add(owner.window_list).cast::<*mut Stack>();
-        let from_history = *from.add(h.window_history).cast::<i64>();
-        *slot = super::reovim_qf_alloc_stack(1, from_history as i32, (*(*h.flow).parser).ownership);
-        *to.add(h.window_history).cast::<i64>() = (**slot).capacity as i64;
+        let from_history = *from.add(WINDOW_HISTORY).cast::<i64>();
+        *slot = super::reovim_qf_alloc_stack(1, from_history as i32, owner);
+        *to.add(WINDOW_HISTORY).cast::<i64>() = (**slot).capacity as i64;
         (**slot).count = (*source).count;
         let mut index = 0;
         while index < (*source).count {
             (**slot).current = index;
             if copy_list(
-                h,
                 super::reovim_qf_get_list(source, index),
                 super::reovim_qf_get_list(*slot, index),
             ) == 0
             {
-                super::reovim_qf_free_all(to, (*(*h.flow).parser).ownership);
+                super::reovim_qf_free_all(to, owner);
                 return;
             }
             index += 1;
@@ -283,11 +276,12 @@ unsafe fn copy_stack(h: &ControlHost, from: *mut c_void, to: *mut c_void) {
         (**slot).current = (*source).current;
     }
 }
-unsafe fn present(h: &ControlHost, list: *mut List, wanted: *mut Entry) -> bool {
+unsafe fn present(list: *mut List, wanted: *mut Entry) -> bool {
     unsafe {
         let mut i = 1;
         let mut e = (*list).first;
-        while !ptr::read_volatile(h.interrupted) && i <= (*list).count && !e.is_null() {
+        while !ptr::read_volatile(&raw const retired::got_int) && i <= (*list).count && !e.is_null()
+        {
             if e == wanted {
                 break;
             }
@@ -297,13 +291,7 @@ unsafe fn present(h: &ControlHost, list: *mut List, wanted: *mut Entry) -> bool 
         i <= (*list).count
     }
 }
-unsafe fn next(
-    _h: &ControlHost,
-    list: *mut List,
-    mut e: *mut Entry,
-    index: *mut i32,
-    dir: i32,
-) -> *mut Entry {
+unsafe fn next(list: *mut List, mut e: *mut Entry, index: *mut i32, dir: i32) -> *mut Entry {
     unsafe {
         let mut i = *index;
         let old = (*e).buffer;
@@ -321,13 +309,7 @@ unsafe fn next(
         e
     }
 }
-unsafe fn previous(
-    _h: &ControlHost,
-    list: *mut List,
-    mut e: *mut Entry,
-    index: *mut i32,
-    dir: i32,
-) -> *mut Entry {
+unsafe fn previous(list: *mut List, mut e: *mut Entry, index: *mut i32, dir: i32) -> *mut Entry {
     unsafe {
         let mut i = *index;
         let old = (*e).buffer;
@@ -345,13 +327,7 @@ unsafe fn previous(
         e
     }
 }
-unsafe fn nth_valid(
-    h: &ControlHost,
-    list: *mut List,
-    mut n: i32,
-    dir: i32,
-    index: *mut i32,
-) -> *mut Entry {
+unsafe fn nth_valid(list: *mut List, mut n: i32, dir: i32, index: *mut i32) -> *mut Entry {
     unsafe {
         let mut e = (*list).current;
         let mut i = (*list).index;
@@ -361,15 +337,15 @@ unsafe fn nth_valid(
             let old = e;
             let old_index = i;
             e = if dir == 1 || dir == 3 {
-                next(h, list, e, &mut i, dir)
+                next(list, e, &mut i, dir)
             } else {
-                previous(h, list, e, &mut i, dir)
+                previous(list, e, &mut i, dir)
             };
             if e.is_null() {
                 e = old;
                 i = old_index;
                 if error {
-                    (h.error)(0);
+                    crate::message::emsg(c"E553: No more items".as_ptr().cast());
                     return ptr::null_mut();
                 }
                 break;
@@ -380,10 +356,20 @@ unsafe fn nth_valid(
         e
     }
 }
-unsafe fn nth(_h: &ControlHost, list: *mut List, n: i32, index: *mut i32) -> *mut Entry {
+unsafe fn nth(list: *mut List, n: i32, index: *mut i32) -> *mut Entry {
     unsafe {
         let mut e = (*list).current;
         let mut i = (*list).index;
+        let distance = n.abs_diff(i);
+        if distance > 1 {
+            if n < i && n.abs_diff(1) < distance {
+                e = (*list).first;
+                i = 1;
+            } else if n > i && n.abs_diff((*list).count) < distance {
+                e = (*list).last;
+                i = (*list).count;
+            }
+        }
         while n < i && i > 1 && !(*e).previous.is_null() {
             i -= 1;
             e = (*e).previous;
@@ -396,14 +382,14 @@ unsafe fn nth(_h: &ControlHost, list: *mut List, n: i32, index: *mut i32) -> *mu
         e
     }
 }
-unsafe fn get(h: &ControlHost, list: *mut List, n: i32, dir: i32, index: *mut i32) -> *mut Entry {
+unsafe fn get(list: *mut List, n: i32, dir: i32, index: *mut i32) -> *mut Entry {
     unsafe {
         let mut e = (*list).current;
         let mut i = (*list).index;
         if dir != 0 {
-            e = nth_valid(h, list, n, dir, &mut i);
+            e = nth_valid(list, n, dir, &mut i);
         } else if n != 0 {
-            e = nth(h, list, n, &mut i);
+            e = nth(list, n, &mut i);
         }
         *index = i;
         e
@@ -411,9 +397,9 @@ unsafe fn get(h: &ControlHost, list: *mut List, n: i32, dir: i32, index: *mut i3
 }
 macro_rules! export{($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
  /// # Safety
- /// Borrowed Native state and arguments satisfy the original Quickfix controller contract.
- #[unsafe(no_mangle)]#[allow(clippy::too_many_arguments)]
- pub unsafe extern "C" fn $symbol($($arg:$ty,)*host:*const ControlHost)->$ret{unsafe{$kernel(&*host,$($arg,)*)}}
+ /// Arguments satisfy the original Quickfix controller contract.
+ #[allow(clippy::too_many_arguments)]
+ pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
 };}
 export!(reovim_qf_initialize,initialize,(stack:*mut Stack,index:i32,file:*const u8,buffer:*mut c_void,value:*mut Value,format:*mut u8,new:bool,first:i32,last:i32,title:*const u8,encoding:*mut u8)->i32);
 export!(reovim_qf_copy_entries,copy_entries,(from:*const List,to:*mut List)->i32);
@@ -425,28 +411,3 @@ export!(reovim_qf_previous_entry,previous,(list:*mut List,e:*mut Entry,index:*mu
 export!(reovim_qf_nth_valid,nth_valid,(list:*mut List,n:i32,dir:i32,index:*mut i32)->*mut Entry);
 export!(reovim_qf_nth_entry,nth,(list:*mut List,n:i32,index:*mut i32)->*mut Entry);
 export!(reovim_qf_get_entry,get,(list:*mut List,n:i32,dir:i32,index:*mut i32)->*mut Entry);
-
-/// # Safety
-/// Output is writable for capacity usize elements.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_qf_control_layout(out: *mut usize, capacity: usize) -> usize {
-    let v = [
-        core::mem::size_of::<ControlHost>(),
-        core::mem::align_of::<ControlHost>(),
-        core::mem::offset_of!(ControlHost, flow),
-        core::mem::offset_of!(ControlHost, formats),
-        core::mem::offset_of!(ControlHost, last_format),
-        core::mem::offset_of!(ControlHost, global_format),
-        core::mem::offset_of!(ControlHost, buffer_format),
-        core::mem::offset_of!(ControlHost, window_history),
-        core::mem::offset_of!(ControlHost, interrupted),
-        core::mem::offset_of!(ControlHost, file_error),
-        core::mem::offset_of!(ControlHost, error),
-    ];
-    if capacity >= v.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(v.as_ptr(), out, v.len());
-        }
-    }
-    v.len()
-}

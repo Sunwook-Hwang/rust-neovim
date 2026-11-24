@@ -1,6 +1,7 @@
 //! Register storage remains native-owned; selection, copying and metadata run in Rust.
 pub mod controller;
 pub mod put;
+pub mod retired;
 use super::InputHost;
 use crate::decoration::ApiString;
 use core::{
@@ -33,7 +34,7 @@ pub struct RegisterHost {
     pub empty: *mut YankRegister,
     pub expression: *mut *mut u8,
     pub expression_depth: *mut i32,
-    pub clipboard: *const super::clipboard::ClipboardHost,
+    pub clipboard: *const c_void,
     pub current_window: *const *mut c_void,
     pub alternate_number_offset: usize,
     pub buffer_number_offset: usize,
@@ -52,12 +53,9 @@ pub struct RegisterHost {
     pub recorded: *mut i32,
     pub recording_name: *mut i32,
     pub command_height: *const i64,
-    pub recording_event: unsafe extern "C" fn(bool),
+    pub recording_events: [i32; 3],
     pub current_buffer: *const *mut c_void,
     pub filename_offset: usize,
-    pub search_pattern: unsafe extern "C" fn() -> *mut u8,
-    pub cursor_filename: unsafe extern "C" fn(i32, i32, *mut i32) -> *mut u8,
-    pub cursor_identifier: unsafe extern "C" fn(*mut *mut u8, i32, *mut i32) -> usize,
     pub put_host: *const put::PutHost,
     pub operator_register_offset: usize,
     pub controller: *const controller::ControllerHost,
@@ -67,6 +65,35 @@ pub struct RegisterHost {
     pub execution_error_texts: [*const u8; 4],
 }
 impl RegisterHost {
+    #[inline]
+    pub(crate) unsafe fn recording_event(&self, entering: bool) {
+        unsafe {
+            crate::autocmd::dispatch::reovim_autocmd_apply(
+                self.recording_events[usize::from(!entering)],
+                ptr::null_mut(),
+                ptr::null_mut(),
+                false,
+                *self.current_buffer,
+                crate::host_tables::autocmd_dispatch(),
+            );
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn cursor_identifier(
+        &self,
+        text: *mut *mut u8,
+        flags: i32,
+        offset: *mut i32,
+    ) -> usize {
+        unsafe {
+            crate::value::normal_mode::ident::reovim_find_ident_under_cursor(
+                text,
+                flags,
+                offset,
+                crate::host_tables::normal_mode(),
+            )
+        }
+    }
     #[inline]
     pub(crate) unsafe fn command_line(
         &self,
@@ -445,7 +472,7 @@ export!(reovim_valid_yank_reg,(register:i32,writing:bool)->bool,_h,{
     matches!(register,48..=57|65..=90|97..=122|35|34|45|95|42|43)
         || (!writing && matches!(register,47|46|37|58|61))
 });
-export!(reovim_get_default_register_name,()->i32,h,{let mut name=0;super::clipboard::reovim_clipboard_adjust(&mut name,true,false,h.clipboard);name});
+export!(reovim_get_default_register_name,()->i32,_h,{let mut name=0;super::clipboard::reovim_clipboard_adjust(&mut name,true,false);name});
 export!(reovim_op_reg_iter,(iterator:*const c_void,registers:*const YankRegister,output_name:*mut u8,output:*mut YankRegister,unnamed:*mut bool)->*const c_void,h,{
     *output_name=0;
     let mut current=if iterator.is_null() {registers} else {iterator.cast::<YankRegister>()};
@@ -480,7 +507,7 @@ export!(reovim_update_yankreg_width,(register:*mut YankRegister)->(),h,{
 });
 export!(reovim_get_yank_register,(name:i32,mode:i32)->*mut YankRegister,h,{
     let mut result=ptr::null_mut();
-    if (mode==0 || mode==2) && super::clipboard::reovim_clipboard_get(name,&mut result,false,h.clipboard) {return result;}
+    if (mode==0 || mode==2) && super::clipboard::reovim_clipboard_get(name,&mut result,false) {return result;}
     if mode==2 && matches!(name,42|43) {return h.empty;}
     if mode!=1 && matches!(name,0|34|42|43) && !(*h.previous).is_null() {return *h.previous;}
     let index=index(name).max(0);result=h.registers.add(index as usize);
@@ -567,7 +594,7 @@ export!(reovim_init_write_reg,(name:i32,previous:*mut *mut YankRegister,append:b
     register
 });
 export!(reovim_finish_write_reg,(name:i32,register:*mut YankRegister,previous:*mut YankRegister)->(),h,{
-    super::clipboard::reovim_clipboard_set(name,register,h.clipboard);if name!=34 {*h.previous=previous;}
+    super::clipboard::reovim_clipboard_set(name,register);if name!=34 {*h.previous=previous;}
 });
 export!(reovim_str_to_reg,(register:*mut YankRegister,motion:i32,text:*const u8,length:usize,block_width:i32,list:bool)->(),h,{
     if (*register).lines.is_null() {(*register).count=0;}
@@ -807,7 +834,7 @@ export!(reovim_do_record,(character:i32)->i32,h,{
     if *h.recording==0 {
         if !matches!(character,48..=57|65..=90|97..=122|34) {return 0;}
         *h.recording=character;h.show_mode();*h.recording_name=character;
-        (h.recording_event)(true);return 1;
+        h.recording_event(true);return 1;
     }
     use crate::value::expression::evaluator::parser::{SavedEvent,reovim_get_v_event,reovim_restore_v_event};
     let evaluator=(*(*h.buffers).state).evaluator;
@@ -820,7 +847,7 @@ export!(reovim_do_record,(character:i32)->i32,h,{
     let register_name=[*h.recording_name as u8,0];
     crate::value::reovim_tv_dict_add_str_len(h.values,event,c"regname".as_ptr().cast(),7,register_name.as_ptr(),-1);
     crate::value::reovim_tv_dict_set_keys_readonly(h.values,event);
-    (h.recording_event)(false);reovim_restore_v_event(evaluator,event,&mut saved);
+    h.recording_event(false);reovim_restore_v_event(evaluator,event,&mut saved);
     *h.recorded= *h.recording;*h.recording=0;
     if *h.command_height==0 || h.ui_messages() {h.show_mode();} else {h.clear_recording_message();}
     if text.is_null() {return 0;}
@@ -835,15 +862,15 @@ export!(reovim_get_spec_reg,(name:i32,output:*mut *mut u8,allocated:*mut bool,er
         35=>*output=h.alternate_filename(error),
         61=>{*output=reovim_get_expr_line(h);*allocated=true;}
         58=>{if (*h.last_command).is_null() && error {h.execution_error(1);}*output= *h.last_command;}
-        47=>{if (h.search_pattern)().is_null() && error {h.execution_error(3);}*output=(h.search_pattern)();}
+        47=>{if retired::last_search_pat().is_null() && error {h.execution_error(3);}*output=retired::last_search_pat();}
         46=>{*output=super::edit::reovim_get_last_insert_save((*(*(*(*(*(*(*h.buffers).reader).insert_ui).text).controller).lifecycle).arrow).edit);*allocated=true;if (*output).is_null() && error {h.execution_error(2);}}
         6|16=>{
             if !error {return false;}
-            *output=(h.cursor_filename)(1|4|if name==16 {2} else {0},1,ptr::null_mut());*allocated=true;
+            *output=retired::file_name_at_cursor(1|4|if name==16 {2} else {0},1,ptr::null_mut());*allocated=true;
         }
         23|1=>{
             if !error {return false;}
-            let length=(h.cursor_identifier)(output,if name==23 {1|2} else {2},ptr::null_mut());
+            let length=h.cursor_identifier(output,if name==23 {1|2} else {2},ptr::null_mut());
             *output=if length!=0 {duplicate(h,*output,length)} else {ptr::null_mut()};*allocated=true;
         }
         12=>{if !error {return false;}*output=h.cursor_line();}
@@ -937,5 +964,34 @@ export!(reovim_op_yank,(operator:*mut c_void,message:bool)->bool,h,{
     let register=reovim_get_yank_register(name,1,h);
     controller::reovim_op_yank_reg(operator.cast(),message,register,matches!(name,65..=90),h.controller);
     let name= *operator.cast::<u8>().add(h.operator_register_offset).cast::<i32>();
-    super::clipboard::reovim_clipboard_set(name,register,h.clipboard);controller::reovim_do_autocmd_textyankpost(operator.cast(),register,h.controller);true
+    super::clipboard::reovim_clipboard_set(name,register);controller::reovim_do_autocmd_textyankpost(operator.cast(),register,h.controller);true
 });
+
+pub(crate) unsafe fn get_default_register_name() -> i32 {
+    unsafe { reovim_get_default_register_name(crate::host_tables::register()) }
+}
+
+pub(crate) unsafe fn op_global_reg_iter(
+    iterator: *const c_void,
+    name: *mut u8,
+    output: *mut YankRegister,
+    unnamed: *mut bool,
+) -> *const c_void {
+    unsafe {
+        reovim_op_global_reg_iter(
+            iterator,
+            name,
+            output,
+            unnamed,
+            crate::host_tables::register(),
+        )
+    }
+}
+
+pub(crate) unsafe fn op_reg_get(name: i8) -> *const YankRegister {
+    unsafe { reovim_op_reg_get(name, crate::host_tables::register()) }
+}
+
+pub(crate) unsafe fn op_reg_set(name: i8, value: YankRegister, unnamed: bool) -> bool {
+    unsafe { reovim_op_reg_set(name, value, unnamed, crate::host_tables::register()) }
+}

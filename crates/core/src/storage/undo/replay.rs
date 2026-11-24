@@ -1,39 +1,21 @@
 //! Undo/redo traversal keeps branch selection and forgetting in Rust.
-use super::*;
-#[repr(C)]
-pub struct ReplayHost {
-    pub undo: *const UndoHost,
-    pub cpo: *const *mut u8,
-    pub new_count: *mut i32,
-    pub old_count: *mut i32,
-    pub kind: unsafe extern "C" fn(*const u8),
-    pub message: unsafe extern "C-unwind" fn(i32),
-    pub apply: *const super::apply::ApplyHost,
-    pub report: *const super::report::ReportHost,
-}
+use super::{retired, *};
 /// # Safety
 /// Current buffer is loaded; apply/warning callbacks may change current buffer and undo links.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_undo_do(
-    count: i32,
-    quiet: bool,
-    event: bool,
-    host: *const ReplayHost,
-) {
+pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
     unsafe {
-        let h = &*host;
-        let u = &*h.undo;
+        let u = &retired::reovim_storage_undo_host;
         let s = &*u.save;
         if !reovim_undo_allowed(current(u), u) {
             return;
         }
-        *h.new_count = 0;
-        *h.old_count = if (*state(current(u), u)).flags & 1 != 0 {
+        retired::u_newcount = 0;
+        retired::u_oldcount = if (*state(current(u), u)).flags & 1 != 0 {
             -1
         } else {
             0
         };
-        (h.kind)(c"undo".as_ptr().cast());
+        retired::msg_ext_set_kind(c"undo".as_ptr().cast());
         let mut left = count;
         while left != 0 {
             left = left.wrapping_sub(1);
@@ -51,22 +33,22 @@ pub unsafe extern "C-unwind" fn reovim_undo_do(
                     *field::<*mut Header>(b, u.current) = *field::<*mut Header>(b, u.oldest);
                     (u.beep)();
                     if left == count - 1 {
-                        (h.message)(0);
+                        retired::reovim_undo_native_replay_message(0);
                         return;
                     }
                     break;
                 }
-                super::apply::reovim_undo_apply(true, event, h.apply);
+                super::apply::undo_apply(true, event);
             } else {
                 if (*field::<*mut Header>(b, u.current)).is_null() || reovim_undo_level(b, u) <= 0 {
                     (u.beep)();
                     if left == count - 1 {
-                        (h.message)(1);
+                        retired::reovim_undo_native_replay_message(1);
                         return;
                     }
                     break;
                 }
-                super::apply::reovim_undo_apply(false, event, h.apply);
+                super::apply::undo_apply(false, event);
                 let b = current(u);
                 let header = *field::<*mut Header>(b, u.current);
                 if (*header).previous.pointer.is_null() {
@@ -75,26 +57,22 @@ pub unsafe extern "C-unwind" fn reovim_undo_do(
                 *field::<*mut Header>(b, u.current) = (*header).previous.pointer;
             }
         }
-        super::report::reovim_undo_end(*s.undo_undoes, false, quiet, h.report);
+        super::report::undo_end(*s.undo_undoes, false, quiet);
     }
 }
 /// # Safety
 /// Count is a valid undo/redo request; live cpoptions string controls vi undo toggling.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_undo_command(
-    mut count: i32,
-    redo: bool,
-    host: *const ReplayHost,
-) {
+pub unsafe fn undo_command(mut count: i32, redo: bool) {
     unsafe {
-        let h = &*host;
-        let u = &*h.undo;
+        let u = &retired::reovim_storage_undo_host;
         let flag = (*u.save).undo_undoes;
         if !redo && !*field::<bool>(current(u), u.synced) {
             reovim_undo_sync(true, u);
             count = 1;
         }
-        let vi = CStr::from_ptr((*h.cpo).cast()).to_bytes().contains(&b'u');
+        let vi = CStr::from_ptr(retired::p_cpo.cast())
+            .to_bytes()
+            .contains(&b'u');
         if redo {
             if !vi {
                 *flag = false;
@@ -102,27 +80,21 @@ pub unsafe extern "C-unwind" fn reovim_undo_command(
         } else {
             *flag = if vi { !*flag } else { true };
         }
-        reovim_undo_do(count, false, true, h);
+        undo_do(count, false, true);
     }
 }
 /// # Safety
 /// Current undo tree obeys ownership links; forgotten branch is freed with Native allocation.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_undo_forget(
-    mut count: i32,
-    event: bool,
-    host: *const ReplayHost,
-) -> bool {
+pub unsafe fn undo_forget(mut count: i32, event: bool) -> bool {
     unsafe {
-        let h = &*host;
-        let u = &*h.undo;
+        let u = &retired::reovim_storage_undo_host;
         let s = &*u.save;
         if !*field::<bool>(current(u), u.synced) {
             reovim_undo_sync(true, u);
             count = 1;
         }
         *s.undo_undoes = true;
-        reovim_undo_do(count, true, event, h);
+        undo_do(count, true, event);
         let b = current(u);
         let forget = *field::<*mut Header>(b, u.current);
         if forget.is_null() {
@@ -157,17 +129,15 @@ pub unsafe extern "C-unwind" fn reovim_undo_forget(
 }
 /// # Safety
 /// Current buffer has initialized undo state; Native error reporting is allowed.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_undo_join(host: *const ReplayHost) {
+pub unsafe fn undo_join() {
     unsafe {
-        let h = &*host;
-        let u = &*h.undo;
+        let u = &retired::reovim_storage_undo_host;
         let b = current(u);
         if (*field::<*mut Header>(b, u.newest)).is_null() {
             return;
         }
         if !(*field::<*mut Header>(b, u.current)).is_null() {
-            (h.message)(2);
+            retired::reovim_undo_native_replay_message(2);
             return;
         }
         if !*field::<bool>(b, u.synced) || reovim_undo_level(b, u) < 0 {

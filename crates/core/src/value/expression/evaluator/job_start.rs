@@ -81,7 +81,7 @@ pub unsafe extern "C" fn reovim_job_start(host: *const Host, args: *mut Value, r
         let v = values(h);
         (*result).kind = NUMBER;
         (*result).data.number = 0;
-        if ((*h.evaluator).secure)() {
+        if (*h.evaluator).secure() {
             return;
         }
         let mut command = ptr::null();
@@ -367,3 +367,6 @@ crate::foundations::layout!(
         assertion
     }
 );
+
+#[path = "job_start_funcs_retired.rs"]
+pub(crate) mod job_start_funcs_retired;

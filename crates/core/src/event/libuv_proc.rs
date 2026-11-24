@@ -1,9 +1,13 @@
 //! Backend stdio/spawn and close/exit callbacks are direct Rust process paths.
+#[path = "libuv_proc_retired.rs"]
+pub(crate) mod retired;
 pub(crate) use super::libuv_proc_host::native_host;
 use super::{
-    libuv_proc_host::Host,
+    libuv_proc_host::{self, Host},
     loop_state::{read, write},
+    runtime, stream_host,
 };
+use crate::environment::reovim_os_free_fullenv;
 use core::{ffi::c_void, ptr};
 // Original stdio ABI plus immutable layout host.
 #[allow(clippy::too_many_arguments)]
@@ -19,7 +23,6 @@ unsafe fn stdio(
 ) {
     unsafe {
         let ph = &*h.proc;
-        let sh = &*(*ph.read).stream;
         let slot = p.byte_add(h.stdio).byte_add(index as usize * h.stdio_size);
         if ph.windows && create {
             let mut flags = h.create_pipe | if readable { h.readable } else { h.writable };
@@ -54,7 +57,7 @@ unsafe fn stdio(
         write(slot, h.stdio_flags, h.inherit_fd);
         write(slot, h.stdio_data, child);
         *to_close.add(index as usize) = child;
-        (sh.pipe_open)(parent, parent_fd);
+        stream_host::uv_pipe_open(parent, parent_fd);
     }
 }
 pub(crate) unsafe fn spawn(p: *mut c_void, h: &Host) -> i32 {
@@ -143,12 +146,12 @@ pub(crate) unsafe fn spawn(p: *mut c_void, h: &Host) -> i32 {
             }
         }
         let loop_ = read::<*mut c_void>(p, ph.loop_);
-        let status = (h.spawn)(loop_.byte_add(r.loop_uv), handle, options);
+        let status = libuv_proc_host::uv_spawn(loop_.byte_add(r.loop_uv), handle, options);
         if status != 0 {
             (h.log_failure)(p, status);
             let env = read::<*mut c_void>(options, h.option_env);
             if !env.is_null() {
-                (h.free_env)(env);
+                reovim_os_free_fullenv(env.cast());
             }
         } else {
             write(p, ph.pid, read::<i32>(handle, h.handle_pid));
@@ -164,8 +167,7 @@ pub(crate) unsafe fn spawn(p: *mut c_void, h: &Host) -> i32 {
 pub(crate) unsafe fn close(p: *mut c_void, h: &Host) {
     unsafe {
         let ph = &*h.proc;
-        let r = &*(*(*ph.read).stream).runtime;
-        (r.close)(p.byte_add(ph.uv_process), Some(close_native));
+        runtime::uv_close(p.byte_add(ph.uv_process), Some(close_native));
     }
 }
 unsafe fn close_callback(handle: *mut c_void, h: &Host) {
@@ -179,7 +181,7 @@ unsafe fn close_callback(handle: *mut c_void, h: &Host) {
         }
         let env = read::<*mut c_void>(p.byte_add(h.options), h.option_env);
         if !env.is_null() {
-            (h.free_env)(env);
+            reovim_os_free_fullenv(env.cast());
         }
     }
 }
@@ -203,18 +205,27 @@ unsafe fn exit_callback(handle: *mut c_void, status: i64, mut signal: i32, h: &H
         callback(p);
     }
 }
-unsafe fn init(out: *mut c_void, loop_: *mut c_void, data: *mut c_void, h: &Host) {
+pub(crate) unsafe fn init_proc_object(
+    out: *mut c_void,
+    loop_: *mut c_void,
+    data: *mut c_void,
+    size: usize,
+    kind: i32,
+    ph: &super::proc_host::Host,
+) {
     unsafe {
-        let ph = &*h.proc;
         let sh = &*(*ph.read).stream;
-        ptr::write_bytes(out.cast::<u8>(), 0, h.object_size);
-        write(out, ph.kind, ph.uv_kind);
+        ptr::write_bytes(out.cast::<u8>(), 0, size);
+        write(out, ph.kind, kind);
         write(out, ph.data, data);
         write(out, ph.loop_, loop_);
         write(out, ph.status, -1i32);
         write(out.byte_add(ph.out), sh.fd, 1i32);
         write(out.byte_add(ph.err), sh.fd, 2i32);
     }
+}
+unsafe fn init(out: *mut c_void, loop_: *mut c_void, data: *mut c_void, h: &Host) {
+    unsafe { init_proc_object(out, loop_, data, h.object_size, (*h.proc).uv_kind, &*h.proc) }
 }
 unsafe extern "C" fn close_native(handle: *mut c_void) {
     unsafe {

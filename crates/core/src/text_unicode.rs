@@ -133,6 +133,19 @@ pub unsafe extern "C" fn reovim_text_clusters(
             return 0;
         }
         let (mut offset, mut count) = (0usize, 0i32);
+        if (!bounded || limit >= 8) && (0..8).all(|i| (1..128).contains(&*p.add(i))) {
+            unsafe extern "C" {
+                fn strnlen(s: *const core::ffi::c_char, limit: usize) -> usize;
+            }
+            let len = if bounded {
+                strnlen(p.cast(), limit as usize)
+            } else {
+                crate::text::length(p)
+            };
+            // A following combining character may attach to the last ASCII base.
+            offset = ascii_run(p, len) - 1;
+            count = offset as i32;
+        }
         while *p.add(offset) != 0 && (!bounded || (offset as isize) < limit as isize) {
             let q = p.add(offset);
             let first = decode_bounded(q, usize::MAX).unwrap();
@@ -148,7 +161,7 @@ unsafe fn unit_info(p: *const u8, remaining: usize) -> (usize, usize) {
     // SAFETY: retain the bounded-length/full-decoding contract on truncated inputs.
     unsafe {
         if *p < 128 {
-            return (usize::from(*p != 0), 0);
+            return (1, 0);
         }
         if let Some((n, code)) = decode_bounded(p, remaining) {
             return (n, usize::from(code > 0xffff));
@@ -162,7 +175,7 @@ unsafe fn unit_info(p: *const u8, remaining: usize) -> (usize, usize) {
 
 #[inline]
 pub(crate) unsafe fn ascii_run(p: *const u8, len: usize) -> usize {
-    // SAFETY: the caller supplies len readable bytes without embedded NUL.
+    // SAFETY: the caller supplies len readable bytes. Zero is an ASCII byte.
     // Unaligned word reads stay inside that region, including page boundaries.
     unsafe {
         let mut n = 0;
@@ -180,8 +193,8 @@ pub(crate) unsafe fn ascii_run(p: *const u8, len: usize) -> usize {
 }
 
 /// # Safety
-/// p is readable through C's decoding boundaries; len excludes NUL (C's loop
-/// does not make progress on an embedded NUL). Outputs are writable/disjoint.
+/// p is readable through the native decoding boundaries, including embedded NULs.
+/// The output counters are writable and disjoint.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_text_utflen(
     p: *const u8,
@@ -189,7 +202,7 @@ pub unsafe extern "C" fn reovim_text_utflen(
     codepoints: *mut usize,
     codeunits: *mut usize,
 ) {
-    // SAFETY: host supplies a region without embedded NUL and writable counters.
+    // SAFETY: decoding uses the explicit byte length, including embedded NULs.
     unsafe {
         let (mut i, mut count, mut extra) = (0, 0usize, 0usize);
         if len >= 8 && ptr::read_unaligned(p.cast::<u64>()) & 0x8080_8080_8080_8080 == 0 {
@@ -358,7 +371,11 @@ pub unsafe extern "C" fn reovim_text_copy_char(
 pub unsafe extern "C" fn reovim_text_remove_bom(p: *mut u8) {
     // SAFETY: compacting copies within the input allocation, including its NUL.
     unsafe {
-        let (mut src, mut dst) = (p, p);
+        let first = if *p == 0xef { p } else { strchr(p, 0xef) };
+        if first.is_null() {
+            return;
+        }
+        let (mut src, mut dst) = (first, first);
         while *src != 0 {
             if *src == 0xef && *src.add(1) == 0xbb && *src.add(2) == 0xbf {
                 src = src.add(3);
@@ -689,8 +706,15 @@ pub unsafe extern "C" fn reovim_text_escape_keys(
 ) -> *mut u8 {
     // SAFETY: allocation and source traversal retain the original 4x capacity contract.
     unsafe {
-        let out = alloc(crate::text::length(p) * 4 + 1);
-        let (mut p, mut dst) = (p, out);
+        let length = crate::text::length(p);
+        let out = alloc(length * 4 + 1);
+        let prefix = if special as u8 >= 128 {
+            ascii_run(p, length)
+        } else {
+            0
+        };
+        ptr::copy_nonoverlapping(p, out, prefix);
+        let (mut p, mut dst) = (p.add(prefix), out.add(prefix));
         while *p != 0 {
             if i32::from(*p) == special && *p.add(1) != 0 && *p.add(2) != 0 {
                 ptr::copy_nonoverlapping(p, dst, 3);
@@ -712,7 +736,18 @@ pub unsafe extern "C" fn reovim_text_escape_keys(
 pub unsafe extern "C" fn reovim_text_unescape_keys(p: *mut u8, special: i32, ks: i32, filler: i32) {
     // SAFETY: compaction writes within the input buffer; triple probes stop on mismatch.
     unsafe {
-        let (mut src, mut dst) = (p, p);
+        if !(1..=255).contains(&special) {
+            return;
+        }
+        let first = if i32::from(*p) == special {
+            p
+        } else {
+            strchr(p, special)
+        };
+        if first.is_null() {
+            return;
+        }
+        let (mut src, mut dst) = (first, first);
         while *src != 0 {
             if i32::from(*src) == special
                 && i32::from(*src.add(1)) == ks
@@ -742,7 +777,16 @@ pub unsafe extern "C" fn reovim_text_reverse_clusters(
     unsafe {
         let n = crate::text::length(p);
         let out = alloc(n + 1);
-        let (mut offset, mut target) = (0usize, n);
+        let prefix = ascii_run(p, n);
+        let mut offset = if prefix == n {
+            n
+        } else {
+            prefix.saturating_sub(1)
+        };
+        let mut target = n - offset;
+        for i in 0..offset {
+            out.add(n - 1 - i).write(*p.add(i));
+        }
         while offset < n {
             let q = p.add(offset);
             let first = decode_bounded(q, usize::MAX).unwrap();
@@ -767,16 +811,12 @@ pub unsafe fn reovim_text_strchr(p: *const u8, c: i32) -> *mut u8 {
         if c < 128 {
             return strchr(p, c);
         }
-        let mut needle = [0u8; 6];
-        let n = crate::unicode::reovim_utf_char2bytes(c, needle.as_mut_ptr()) as usize;
-        let mut q = p;
-        while *q != 0 {
-            if starts(q, &needle[..n]) {
-                return q.cast_mut();
-            }
-            q = q.add(1);
+        unsafe extern "C" {
+            fn strstr(text: *const u8, needle: *const u8) -> *mut u8;
         }
-        ptr::null_mut()
+        let mut needle = [0u8; 7];
+        crate::unicode::reovim_utf_char2bytes(c, needle.as_mut_ptr());
+        strstr(p, needle.as_ptr())
     }
 }
 /// # Safety
@@ -789,8 +829,15 @@ pub unsafe extern "C" fn reovim_text_unquote(
 ) -> *mut u8 {
     // SAFETY: both passes use the exact byte bound and count/copy identical quote rules.
     unsafe {
-        let mut needed = 0usize;
-        let (mut i, mut quoted) = (0usize, false);
+        if n == 0 {
+            let out = alloc(1);
+            *out = 0;
+            return out;
+        }
+        let first = crate::text::reovim_text_memscan(p, b'"' as _, n);
+        let prefix = first.cast_const().offset_from(p) as usize;
+        let mut needed = prefix;
+        let (mut i, mut quoted) = (prefix, false);
         while i < n {
             let c = *p.add(i);
             if c == b'"' {
@@ -804,8 +851,9 @@ pub unsafe extern "C" fn reovim_text_unquote(
             i += 1;
         }
         let out = alloc(needed + 1);
-        let mut dst = out;
-        let (mut i, mut quoted) = (0usize, false);
+        ptr::copy_nonoverlapping(p, out, prefix);
+        let mut dst = out.add(prefix);
+        let (mut i, mut quoted) = (prefix, false);
         while i < n {
             let c = *p.add(i);
             if c == b'"' {
@@ -856,6 +904,12 @@ pub unsafe extern "C" fn reovim_text_escape(
                 mask[usize::from(c) >> 6] |= 1u64 << (c & 63);
             }
             e = e.add(1);
+        }
+        if !bsl && mask == [0; 4] {
+            let size = crate::text::length(p) + 1;
+            let result = alloc(size);
+            ptr::copy_nonoverlapping(p, result, size);
+            return result;
         }
         let escape = |q: *const u8| {
             mask[usize::from(*q) >> 6] & (1u64 << (*q & 63)) != 0
@@ -999,4 +1053,141 @@ pub unsafe extern "C" fn entry_vim_strncpy_up(dst: *mut u8, src: *const u8, n: u
 pub unsafe extern "C" fn entry_vim_memcpy_up(dst: *mut u8, src: *const u8, n: usize) {
     // SAFETY: the host supplies the original C inputs.
     unsafe { crate::text::reovim_text_upper(dst, src, n, false) }
+}
+
+unsafe extern "C" {
+    static reovim_message_core_host: crate::message::Host;
+    #[cfg(windows)]
+    fn utf8proc_decompose_char(
+        codepoint: i32,
+        dst: *mut i32,
+        bufsize: isize,
+        options: i32,
+        boundclass: *mut i32,
+    ) -> isize;
+}
+
+unsafe extern "C" fn escape_alloc(size: usize) -> *mut u8 {
+    unsafe { crate::allocation::xmalloc(size).cast() }
+}
+
+unsafe extern "C" fn escape_rem_backslash(p: *const u8) -> bool {
+    unsafe {
+        crate::value::expression::text::reovim_rem_backslash(reovim_message_core_host.text, p)
+    }
+}
+
+/// # Safety
+/// `text` and `esc_chars` are NUL-terminated; the returned allocation uses the editor allocator.
+pub(crate) unsafe fn escape_text(
+    text: *const u8,
+    esc_chars: *const u8,
+    cc: std::ffi::c_char,
+    bsl: bool,
+) -> *mut u8 {
+    unsafe {
+        let msg = &reovim_message_core_host;
+        reovim_text_escape(
+            text,
+            esc_chars,
+            cc,
+            bsl,
+            escape_rem_backslash,
+            msg.breaks,
+            *msg.arabic != 0 && *msg.bidi == 0,
+            escape_alloc,
+        )
+    }
+}
+
+#[cfg(windows)]
+pub(crate) unsafe fn mb_strnicmp(left: *const u8, right: *const u8, len: usize) -> i32 {
+    const UTF8PROC_CASEFOLD: i32 = 1 << 10;
+    unsafe {
+        reovim_text_utf_compare(
+            left,
+            right,
+            len,
+            len,
+            UTF8PROC_CASEFOLD,
+            utf8proc_decompose_char,
+        )
+    }
+}
+
+#[cfg(test)]
+mod wrapper_tests {
+    use super::{reovim_text_escape, reovim_text_utf_compare};
+    use core::ffi::CStr;
+
+    unsafe extern "C" fn no_break(_: i32, _: i32, _: *mut i32) -> bool {
+        false
+    }
+    unsafe extern "C" fn no_rem(_: *const u8) -> bool {
+        false
+    }
+    unsafe extern "C" fn box_alloc(size: usize) -> *mut u8 {
+        let layout = std::alloc::Layout::from_size_align(size.max(1), 1).unwrap();
+        unsafe { std::alloc::alloc(layout) }
+    }
+    unsafe extern "C" fn ascii_fold(
+        codepoint: i32,
+        dst: *mut i32,
+        bufsize: isize,
+        _: i32,
+        _: *mut i32,
+    ) -> isize {
+        if bufsize >= 1 {
+            let folded = if (b'A' as i32..=b'Z' as i32).contains(&codepoint) {
+                codepoint + 32
+            } else {
+                codepoint
+            };
+            unsafe { *dst = folded };
+        }
+        1
+    }
+
+    #[test]
+    fn text_escape_and_utf_compare_direct_paths() {
+        unsafe {
+            let escaped = reovim_text_escape(
+                c"a b\tc".as_ptr().cast(),
+                c" \t".as_ptr().cast(),
+                b'\\' as _,
+                false,
+                no_rem,
+                no_break,
+                false,
+                box_alloc,
+            );
+            let bytes = CStr::from_ptr(escaped.cast()).to_bytes();
+            assert_eq!(bytes, b"a\\ b\\\tc");
+            let layout = std::alloc::Layout::from_size_align(bytes.len() + 1, 1).unwrap();
+            std::alloc::dealloc(escaped, layout);
+
+            assert_eq!(
+                reovim_text_utf_compare(
+                    c".EXE".as_ptr().cast(),
+                    c".exe".as_ptr().cast(),
+                    4,
+                    4,
+                    1 << 10,
+                    ascii_fold,
+                ),
+                0
+            );
+            assert_ne!(
+                reovim_text_utf_compare(
+                    c".CMD".as_ptr().cast(),
+                    c".exe".as_ptr().cast(),
+                    4,
+                    4,
+                    1 << 10,
+                    ascii_fold,
+                ),
+                0
+            );
+        }
+    }
 }

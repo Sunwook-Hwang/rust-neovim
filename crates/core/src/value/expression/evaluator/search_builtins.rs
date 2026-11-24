@@ -547,3 +547,6 @@ crate::foundations::layout!(
         assertion
     }
 );
+
+#[path = "search_builtins_funcs_retired.rs"]
+pub(crate) mod search_builtins_funcs_retired;

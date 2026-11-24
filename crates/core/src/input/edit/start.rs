@@ -15,12 +15,21 @@ pub struct StartHost {
     pub enter_event: i32,
     pub leave_event: i32,
     pub notify: *const crate::storage::change::notify::NotifyHost,
-    pub update_folds: unsafe extern "C" fn(),
 }
 impl StartHost {
     #[inline]
+    pub(crate) unsafe fn update_folds(&self) {
+        unsafe {
+            crate::fold::reovim_fold_update_after_insert(
+                &raw const super::reovim_fold_mutation_host,
+            )
+        }
+    }
+    #[inline]
     unsafe fn warning(&self, buffer: *mut c_void, column: i32) {
-        unsafe { crate::storage::change::notify::reovim_change_warning(buffer, column, self.notify) }
+        unsafe {
+            crate::storage::change::notify::reovim_change_warning(buffer, column, self.notify)
+        }
     }
 }
 
@@ -106,7 +115,8 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
                 (*a.start).col = 0;
             }
         }
-        *a.start_width = (a.line_width)(super::arrow::current_line(a));
+        *a.start_width =
+            crate::input::edit::retired::reovim_insert_line_width(super::arrow::current_line(a));
         *t.blank_column.cast_mut() = m.max_column;
         if !*l.auto_indent {
             *a.indent_column = 0;
@@ -145,7 +155,7 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
         }
         super::super::state::reovim_may_trigger_modechanged(b.state);
         *mhost.stop.cast_mut() = false;
-        if l.character() == 9 || (esc.inline_text)() {
+        if l.character() == 9 || crate::input::edit::retired::reovim_insert_inline_text() {
             *(*b.current_window)
                 .cast::<u8>()
                 .add(esc.window_valid)
@@ -155,7 +165,7 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
             *mode |= 32;
         }
         esc.mouse();
-        (t.clear_show)();
+        t.clear_show();
         *l.reverse.cast_mut() = *mode == 16 && *c.reverse_option != 0;
         if *l.reverse {
             super::ui::reovim_undisplay_dollar(l.ui);
@@ -164,11 +174,11 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
         *m.reverse_legal = 0;
         *m.reverse_column.cast_mut() = -1;
         if *l.restart_edit != 0 && buffer::reovim_stuff_empty(b) {
-            *a.arrow = (*h.paste).line == 0;
+            *super::retired::arrow_used() = (*h.paste).line == 0;
             *l.restart_edit = 0;
             (*t.ui).validate_virtual(*b.current_window);
             (*t.redraw).cursor_want();
-            if (*l.at_eol && (*cursor(e)).line == *h.old_line)
+            if (*super::retired::ins_at_eol() && (*cursor(e)).line == *h.old_line)
                 || *(*b.current_window)
                     .cast::<u8>()
                     .add(m.want_offset)
@@ -190,16 +200,16 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
                     }
                 }
             }
-            *l.at_eol = false;
+            *super::retired::ins_at_eol() = false;
         } else {
-            *a.arrow = false;
+            *super::retired::arrow_used() = false;
         }
         *h.need_start = false;
         *e.need_undo.cast_mut() = true;
         (*h.paste).line = 0;
         *e.cindent = true;
         if *l.restarted == 0 {
-            (a.open_fold)();
+            a.open_fold();
         }
         (*s).index = 0;
         if *esc.show_mode != 0 && *h.silent == 0 {
@@ -212,7 +222,7 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
             );
         }
         c.cursor_shape();
-        crate::input::digraph::reovim_do_digraph(-1, t.digraphs);
+        crate::input::digraph::reovim_do_digraph(-1);
         let inserted = buffer::reovim_get_inserted(b);
         *a.skip = inserted.size as i32;
         if !inserted.data.is_null() {
@@ -230,15 +240,15 @@ pub unsafe extern "C" fn reovim_insert_enter(state: *mut InsertState, host: *con
                 break;
             }
         }
-        if *l.at_eol {
+        if *super::retired::ins_at_eol() {
             *h.old_line = (*cursor(e)).line;
         }
         (*t.redraw).clear_popup();
-        (h.update_folds)();
+        h.update_folds();
         if !matches!((*s).command_character, 114 | 118) && (*s).character != 3 {
             super::controller::reovim_ins_apply_autocmds(h.leave_event, c);
         }
-        *c.held = false;
+        *super::retired::did_cursorhold() = false;
         if !buffer::reovim_char_avail(b)
             && *super::buffer(e).add((*t.redraw).ticks[0]).cast::<i64>()
                 == *super::buffer(e).add(c.changed_tick_offset).cast::<i64>()

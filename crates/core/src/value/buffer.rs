@@ -1,5 +1,6 @@
 //! Buffer queries and context switching borrow editor objects without copying them.
 use super::*;
+mod retired;
 #[repr(C)]
 pub struct BufferHost {
     pub values: *const ValueHost,
@@ -40,49 +41,10 @@ pub struct BufferHost {
     pub cob_visual: usize,
     pub ref_buffer: usize,
     pub cob_size: usize,
-    pub find_nr: unsafe extern "C" fn(i32) -> *mut c_void,
-    pub find_name: unsafe extern "C" fn(*const u8) -> *mut c_void,
-    pub url: unsafe extern "C" fn(*const u8) -> bool,
-    pub nofilename: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub prep: unsafe extern "C" fn(*mut c_void, *mut c_void),
-    pub restore: unsafe extern "C" fn(*mut c_void),
-    pub buf_arg: unsafe extern "C" fn(*mut Value) -> *mut c_void,
-    pub get_buf: unsafe extern "C" fn(*mut Value, bool) -> *mut c_void,
-    pub get_arg: unsafe extern "C" fn(*mut Value) -> *mut c_void,
-    pub check_arg: unsafe extern "C" fn(*const Value) -> bool,
-    pub new_buf: unsafe extern "C" fn(*const u8) -> *mut c_void,
-    pub ensure_loaded: unsafe extern "C" fn(*mut c_void),
-    pub has_winnr: unsafe extern "C" fn(*mut c_void, *mut c_void) -> bool,
-    pub find_lnum: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub changed: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub changedtick: unsafe extern "C" fn(*mut c_void) -> i64,
-    pub has_signs: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub signs: unsafe extern "C" fn(*mut c_void) -> *mut List,
-    pub line: unsafe extern "C" fn(*mut c_void, i32) -> *const u8,
-    pub line_len: unsafe extern "C" fn(*mut c_void, i32) -> i32,
-    pub lnum_buf: unsafe extern "C" fn(*mut Value, *mut c_void) -> i32,
-    pub lnum: unsafe extern "C" fn(*mut Value) -> i32,
-    pub unblock: unsafe extern "C" fn(),
-    pub ref_valid: unsafe extern "C" fn(*mut c_void) -> bool,
     pub cursor: *const crate::cursor::CursorHost,
     pub sync_once: *mut i32,
-    pub undo_sync: unsafe extern "C" fn(bool),
-    pub undo_save: unsafe extern "C" fn(i32, i32) -> i32,
-    pub delete_line: unsafe extern "C" fn(i32),
-    pub deleted: unsafe extern "C" fn(i32, i32),
     pub evaluator: *const expression::evaluator::EvaluatorHost,
     pub expression: *const expression::ExpressionHost,
-    pub secure: unsafe extern "C" fn() -> bool,
-    pub undo_sub: unsafe extern "C" fn(i32) -> i32,
-    pub replace: unsafe extern "C" fn(i32, *const u8, bool) -> i32,
-    pub append: unsafe extern "C" fn(i32, *const u8, i32, bool) -> i32,
-    pub inserted: unsafe extern "C" fn(i32, i32, i32, i32),
-    pub appended: unsafe extern "C" fn(i32, i32),
-
-    pub add_buffer: unsafe extern "C" fn(*const u8, i32) -> i32,
-    pub prompt: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub block: unsafe extern "C" fn(),
-    pub set_ref: unsafe extern "C" fn(*mut c_void, *mut c_void),
     pub prompt_new_line: usize,
     pub prompt_line: usize,
     pub prompt_callback: usize,
@@ -90,11 +52,6 @@ pub struct BufferHost {
     pub prompt_text: usize,
     pub prompt_column: usize,
     pub win_cursor_column: usize,
-    pub prompt_string: unsafe extern "C" fn(*mut c_void) -> *const u8,
-    pub replace_buffer: unsafe extern "C" fn(*mut c_void, i32, *const u8, bool, bool) -> i32,
-    pub splice_columns: unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32),
-    pub changed_lines: unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32, bool),
-    pub clear_undo: unsafe extern "C" fn(*mut c_void),
 }
 macro_rules! export {
     ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
@@ -129,20 +86,23 @@ unsafe fn equal(mut a: *const u8, mut b: *const u8) -> bool {
 unsafe fn find_buffer(h: &BufferHost, arg: *mut Value) -> *mut c_void {
     unsafe {
         if (*arg).kind == NUMBER {
-            return (h.find_nr)((*arg).data.number as i32);
+            return retired::native_find_nr((*arg).data.number as i32);
         }
         if (*arg).kind != STRING || (*arg).data.string.is_null() {
             return ptr::null_mut();
         }
         let name = (*arg).data.string;
-        let found = (h.find_name)(name);
+        let found = retired::native_find_name(name);
         if !found.is_null() {
             return found;
         }
         let mut b = *h.first_buf;
         while !b.is_null() {
             let s: *const u8 = load(b, h.buf_name);
-            if !s.is_null() && ((h.url)(s) || (h.nofilename)(b)) && equal(s, name) {
+            if !s.is_null()
+                && (retired::native_url(s) || retired::native_nofilename(b))
+                && equal(s, name)
+            {
                 return b;
             }
             b = load(b, h.buf_next);
@@ -176,7 +136,7 @@ unsafe fn change_other_buffer_prepare(h: &BufferHost, cob: *mut c_void, b: *mut 
         find_win_for_curbuf(h);
         if load::<*mut c_void>(*h.current_win, h.win_buffer) != b {
             *h.current_buf = load(*h.current_win, h.win_buffer);
-            (h.prep)(field::<u8>(cob, h.cob_aco).cast(), b);
+            retired::native_prep(field::<u8>(cob, h.cob_aco).cast(), b);
             *field::<i32>(cob, h.cob_using) = 1;
         }
     }
@@ -185,7 +145,7 @@ export!(reovim_change_other_buffer_prepare, change_other_buffer_prepare, (cob: *
 unsafe fn change_other_buffer_restore(h: &BufferHost, cob: *mut c_void) {
     unsafe {
         if load::<i32>(cob, h.cob_using) != 0 {
-            (h.restore)(field::<u8>(cob, h.cob_aco).cast());
+            retired::native_restore(field::<u8>(cob, h.cob_aco).cast());
         } else {
             *h.current_win = load(cob, h.cob_window);
             *h.current_buf = load(*h.current_win, h.win_buffer);
@@ -196,12 +156,12 @@ unsafe fn change_other_buffer_restore(h: &BufferHost, cob: *mut c_void) {
 export!(reovim_change_other_buffer_restore, change_other_buffer_restore, (cob: *mut c_void) -> ());
 unsafe fn f_bufload(h: &BufferHost, a: *mut Value, _ret: *mut Value, _data: *mut c_void) {
     unsafe {
-        let b = (h.get_arg)(a);
+        let b = retired::native_get_arg(a);
         if !b.is_null() {
             if *h.swap_action != 4 {
                 *h.swap_action = 0;
             }
-            (h.ensure_loaded)(b);
+            retired::native_ensure_loaded(b);
         }
     }
 }
@@ -213,7 +173,7 @@ unsafe fn f_bufname(h: &BufferHost, a: *mut Value, ret: *mut Value, _data: *mut 
         let b = if (*a).kind == UNKNOWN {
             *h.current_buf
         } else {
-            (h.buf_arg)(a)
+            retired::native_buf_arg(a)
         };
         if !b.is_null() {
             let s: *const u8 = load(b, h.buf_name);
@@ -231,11 +191,11 @@ unsafe fn f_bufnr(h: &BufferHost, a: *mut Value, ret: *mut Value, _data: *mut c_
         if (*a).kind == UNKNOWN {
             b = *h.current_buf;
         } else {
-            if !(h.check_arg)(a) {
+            if !retired::native_check_arg(a) {
                 return;
             }
             *h.emsg_off += 1;
-            b = (h.get_buf)(a, false);
+            b = retired::native_get_buf(a, false);
             *h.emsg_off -= 1;
         }
         let mut error = false;
@@ -247,7 +207,7 @@ unsafe fn f_bufnr(h: &BufferHost, a: *mut Value, ret: *mut Value, _data: *mut c_
             let mut buf = [0u8; 65];
             let s = value_string(&*h.values, a, buf.as_mut_ptr());
             if !s.is_null() {
-                b = (h.new_buf)(s);
+                b = retired::native_new_buf(s);
             }
         }
         if !b.is_null() {
@@ -258,7 +218,7 @@ unsafe fn f_bufnr(h: &BufferHost, a: *mut Value, ret: *mut Value, _data: *mut c_
 export!(reovim_f_bufnr,f_bufnr,(a: *mut Value,ret: *mut Value,data: *mut c_void) -> ());
 unsafe fn buf_win_common(h: &BufferHost, a: *mut Value, ret: *mut Value, get_nr: bool) {
     unsafe {
-        let b = (h.buf_arg)(a);
+        let b = retired::native_buf_arg(a);
         (*ret).data.number = -1;
         if b.is_null() {
             return;
@@ -267,8 +227,11 @@ unsafe fn buf_win_common(h: &BufferHost, a: *mut Value, ret: *mut Value, get_nr:
         let mut w = *h.first_win;
         let mut nr = 0;
         while !w.is_null() {
-            nr += i32::from((h.has_winnr)(w, tab));
-            if load::<*mut c_void>(w, h.win_buffer) == b && (!get_nr || (h.has_winnr)(w, tab)) {
+            let eligible = !get_nr || retired::native_has_winnr(w, tab);
+            if get_nr && eligible {
+                nr += 1;
+            }
+            if eligible && load::<*mut c_void>(w, h.win_buffer) == b {
                 (*ret).data.number = i64::from(if get_nr {
                     nr
                 } else {
@@ -327,15 +290,15 @@ unsafe fn get_buffer_info_windows(
             i64::from(if b == *h.current_buf {
                 load::<i32>(*h.current_win, h.win_cursor_line)
             } else {
-                (h.find_lnum)(b)
+                retired::native_find_lnum(b)
             }),
         );
         nr(b"linecount", i64::from(load::<i32>(b, h.buf_lines)));
         let loaded = !load::<*mut c_void>(b, h.buf_loaded).is_null();
         nr(b"loaded", i64::from(loaded));
         nr(b"listed", i64::from(load::<i32>(b, h.buf_listed)));
-        nr(b"changed", i64::from((h.changed)(b)));
-        nr(b"changedtick", (h.changedtick)(b));
+        nr(b"changed", i64::from(retired::native_changed(b)));
+        nr(b"changedtick", retired::native_changedtick(b));
         nr(
             b"hidden",
             i64::from(loaded && load::<i32>(b, h.buf_nwindows) == 0),
@@ -360,8 +323,8 @@ unsafe fn get_buffer_info_windows(
             });
         }
         dict_add_list(v, d, b"windows".as_ptr(), 7, windows);
-        if (h.has_signs)(b) {
-            dict_add_list(v, d, b"signs".as_ptr(), 5, (h.signs)(b));
+        if retired::native_has_signs(b) {
+            dict_add_list(v, d, b"signs".as_ptr(), 5, retired::native_signs(b));
         }
         nr(b"lastused", load::<i64>(b, h.buf_last_used));
         d
@@ -387,7 +350,7 @@ unsafe fn f_getbufinfo(h: &BufferHost, a: *mut Value, ret: *mut Value, _data: *m
                 }
             }
         } else if (*a).kind != UNKNOWN {
-            selected = (h.buf_arg)(a);
+            selected = retired::native_buf_arg(a);
             if selected.is_null() {
                 return;
             }
@@ -453,13 +416,13 @@ unsafe fn get_buffer_lines(
             end = end.min(count);
             let l = list_alloc_ret(v, ret, (end - start + 1) as isize);
             while start <= end {
-                let s = (h.line)(b, start);
-                list_append_string(v, l, s, (h.line_len)(b, start) as isize);
+                let s = retired::native_line(b, start);
+                list_append_string(v, l, s, retired::native_line_len(b, start) as isize);
                 start += 1;
             }
         } else if start >= 1 && start <= count {
-            let s = (h.line)(b, start);
-            (*ret).data.string = duplicate(v, s, (h.line_len)(b, start) as usize);
+            let s = retired::native_line(b, start);
+            (*ret).data.string = duplicate(v, s, retired::native_line_len(b, start) as usize);
         }
     }
 }
@@ -467,15 +430,15 @@ export!(reovim_get_buffer_lines,get_buffer_lines,(b: *mut c_void,start: i32,end:
 unsafe fn getbufline(h: &BufferHost, a: *mut Value, ret: *mut Value, retlist: bool) {
     unsafe {
         let before = *h.did_emsg;
-        let b = (h.buf_arg)(a);
-        let start = (h.lnum_buf)(a.add(1), b);
+        let b = retired::native_buf_arg(a);
+        let start = retired::native_lnum_buf(a.add(1), b);
         if *h.did_emsg > before {
             return;
         }
         let end = if (*a.add(2)).kind == UNKNOWN {
             start
         } else {
-            (h.lnum_buf)(a.add(2), b)
+            retired::native_lnum_buf(a.add(2), b)
         };
         get_buffer_lines(h, b, start, end, retlist, ret);
     }
@@ -483,17 +446,21 @@ unsafe fn getbufline(h: &BufferHost, a: *mut Value, ret: *mut Value, retlist: bo
 export!(reovim_getbufline,getbufline,(a: *mut Value,ret: *mut Value,retlist: bool) -> ());
 unsafe fn f_getline(h: &BufferHost, a: *mut Value, ret: *mut Value, _data: *mut c_void) {
     unsafe {
-        let start = (h.lnum)(a);
+        let start = retired::native_lnum(a);
         let retlist = (*a.add(1)).kind != UNKNOWN;
-        let end = if retlist { (h.lnum)(a.add(1)) } else { start };
+        let end = if retlist {
+            retired::native_lnum(a.add(1))
+        } else {
+            start
+        };
         get_buffer_lines(h, *h.current_buf, start, end, retlist, ret);
     }
 }
 export!(reovim_f_getline,f_getline,(a: *mut Value,ret: *mut Value,data: *mut c_void) -> ());
 unsafe fn restore_buffer(h: &BufferHost, save: *mut c_void) {
     unsafe {
-        (h.unblock)();
-        if (h.ref_valid)(save) {
+        retired::native_unblock();
+        if retired::native_ref_valid(save) {
             *field::<i32>(*h.current_buf, h.buf_nwindows) -= 1;
             let b: *mut c_void = load(save, h.ref_buffer);
             *field::<*mut c_void>(*h.current_win, h.win_buffer) = b;
@@ -508,102 +475,7 @@ export!(reovim_restore_buffer,restore_buffer,(save: *mut c_void) -> ());
 /// Output is writable for capacity usize values, or is null for a size query.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_buffer_layout(out: *mut usize, capacity: usize) -> usize {
-    const DATA: &[usize] = &[
-        core::mem::size_of::<BufferHost>(),
-        core::mem::align_of::<BufferHost>(),
-        core::mem::offset_of!(BufferHost, values),
-        core::mem::offset_of!(BufferHost, current_buf),
-        core::mem::offset_of!(BufferHost, first_buf),
-        core::mem::offset_of!(BufferHost, current_win),
-        core::mem::offset_of!(BufferHost, current_tab),
-        core::mem::offset_of!(BufferHost, first_tab),
-        core::mem::offset_of!(BufferHost, command_buf),
-        core::mem::offset_of!(BufferHost, visual_active),
-        core::mem::offset_of!(BufferHost, swap_action),
-        core::mem::offset_of!(BufferHost, emsg_off),
-        core::mem::offset_of!(BufferHost, did_emsg),
-        core::mem::offset_of!(BufferHost, buf_next),
-        core::mem::offset_of!(BufferHost, buf_name),
-        core::mem::offset_of!(BufferHost, buf_fullname),
-        core::mem::offset_of!(BufferHost, buf_number),
-        core::mem::offset_of!(BufferHost, buf_loaded),
-        core::mem::offset_of!(BufferHost, buf_lines),
-        core::mem::offset_of!(BufferHost, buf_listed),
-        core::mem::offset_of!(BufferHost, buf_changed),
-        core::mem::offset_of!(BufferHost, buf_nwindows),
-        core::mem::offset_of!(BufferHost, buf_vars),
-        core::mem::offset_of!(BufferHost, buf_last_used),
-        core::mem::offset_of!(BufferHost, buf_wininfo_len),
-        core::mem::offset_of!(BufferHost, buf_wininfo_data),
-        core::mem::offset_of!(BufferHost, wininfo_window),
-        core::mem::offset_of!(BufferHost, win_buffer),
-        core::mem::offset_of!(BufferHost, win_next),
-        core::mem::offset_of!(BufferHost, win_handle),
-        core::mem::offset_of!(BufferHost, win_cursor_line),
-        core::mem::offset_of!(BufferHost, tab_next),
-        core::mem::offset_of!(BufferHost, tab_firstwin),
-        core::mem::offset_of!(BufferHost, first_win),
-        core::mem::offset_of!(BufferHost, cob_window),
-        core::mem::offset_of!(BufferHost, cob_aco),
-        core::mem::offset_of!(BufferHost, cob_using),
-        core::mem::offset_of!(BufferHost, cob_visual),
-        core::mem::offset_of!(BufferHost, ref_buffer),
-        core::mem::offset_of!(BufferHost, cob_size),
-        core::mem::offset_of!(BufferHost, find_nr),
-        core::mem::offset_of!(BufferHost, find_name),
-        core::mem::offset_of!(BufferHost, url),
-        core::mem::offset_of!(BufferHost, nofilename),
-        core::mem::offset_of!(BufferHost, prep),
-        core::mem::offset_of!(BufferHost, restore),
-        core::mem::offset_of!(BufferHost, buf_arg),
-        core::mem::offset_of!(BufferHost, get_buf),
-        core::mem::offset_of!(BufferHost, get_arg),
-        core::mem::offset_of!(BufferHost, check_arg),
-        core::mem::offset_of!(BufferHost, new_buf),
-        core::mem::offset_of!(BufferHost, ensure_loaded),
-        core::mem::offset_of!(BufferHost, has_winnr),
-        core::mem::offset_of!(BufferHost, find_lnum),
-        core::mem::offset_of!(BufferHost, changed),
-        core::mem::offset_of!(BufferHost, changedtick),
-        core::mem::offset_of!(BufferHost, has_signs),
-        core::mem::offset_of!(BufferHost, signs),
-        core::mem::offset_of!(BufferHost, line),
-        core::mem::offset_of!(BufferHost, line_len),
-        core::mem::offset_of!(BufferHost, lnum_buf),
-        core::mem::offset_of!(BufferHost, lnum),
-        core::mem::offset_of!(BufferHost, unblock),
-        core::mem::offset_of!(BufferHost, ref_valid),
-        core::mem::offset_of!(BufferHost, cursor),
-        core::mem::offset_of!(BufferHost, sync_once),
-        core::mem::offset_of!(BufferHost, undo_sync),
-        core::mem::offset_of!(BufferHost, undo_save),
-        core::mem::offset_of!(BufferHost, delete_line),
-        core::mem::offset_of!(BufferHost, deleted),
-        core::mem::offset_of!(BufferHost, evaluator),
-        core::mem::offset_of!(BufferHost, expression),
-        core::mem::offset_of!(BufferHost, secure),
-        core::mem::offset_of!(BufferHost, undo_sub),
-        core::mem::offset_of!(BufferHost, replace),
-        core::mem::offset_of!(BufferHost, append),
-        core::mem::offset_of!(BufferHost, inserted),
-        core::mem::offset_of!(BufferHost, appended),
-        core::mem::offset_of!(BufferHost, add_buffer),
-        core::mem::offset_of!(BufferHost, prompt),
-        core::mem::offset_of!(BufferHost, block),
-        core::mem::offset_of!(BufferHost, set_ref),
-        core::mem::offset_of!(BufferHost, prompt_new_line),
-        core::mem::offset_of!(BufferHost, prompt_line),
-        core::mem::offset_of!(BufferHost, prompt_callback),
-        core::mem::offset_of!(BufferHost, prompt_interrupt),
-        core::mem::offset_of!(BufferHost, prompt_text),
-        core::mem::offset_of!(BufferHost, prompt_column),
-        core::mem::offset_of!(BufferHost, win_cursor_column),
-        core::mem::offset_of!(BufferHost, prompt_string),
-        core::mem::offset_of!(BufferHost, replace_buffer),
-        core::mem::offset_of!(BufferHost, splice_columns),
-        core::mem::offset_of!(BufferHost, changed_lines),
-        core::mem::offset_of!(BufferHost, clear_undo),
-    ];
+    const DATA: &[usize] = &[];
     if !out.is_null() && capacity >= DATA.len() {
         unsafe {
             ptr::copy_nonoverlapping(DATA.as_ptr(), out, DATA.len());
@@ -621,16 +493,16 @@ unsafe fn f_deletebufline(
     unsafe {
         let before = *h.did_emsg;
         (*ret).data.number = 1;
-        let b = (h.get_buf)(a, false);
+        let b = retired::native_get_buf(a, false);
         if b.is_null() {
             return;
         }
-        let first = (h.lnum_buf)(a.add(1), b);
+        let first = retired::native_lnum_buf(a.add(1), b);
         if *h.did_emsg > before {
             return;
         }
         let mut last = if (*a.add(2)).kind != UNKNOWN {
-            (h.lnum_buf)(a.add(2), b)
+            retired::native_lnum_buf(a.add(2), b)
         } else {
             first
         };
@@ -649,11 +521,11 @@ unsafe fn f_deletebufline(
         let count = last - first + 1;
         if *h.sync_once == 2 {
             *h.sync_once = 1;
-            (h.undo_sync)(true);
+            retired::u_sync(true);
         }
-        if (h.undo_save)(first - 1, last + 1) != 0 {
+        if retired::u_save(first - 1, last + 1) != 0 {
             for _ in first..=last {
-                (h.delete_line)(first);
+                retired::native_delete_line(first);
             }
             all_windows(h, |w| {
                 let wb = load::<*mut c_void>(w, h.win_buffer);
@@ -670,7 +542,7 @@ unsafe fn f_deletebufline(
                 }
             });
             crate::cursor::reovim_check_cursor_col(*h.current_win, h.cursor);
-            (h.deleted)(first, count);
+            retired::deleted_lines_mark(first, count);
             (*ret).data.number = 0;
         }
         if !current {
@@ -747,22 +619,29 @@ unsafe fn set_buffer_lines(
                 }
                 if *h.sync_once == 2 {
                     *h.sync_once = 1;
-                    (h.undo_sync)(true);
+                    retired::u_sync(true);
                 }
                 if !append && line_number <= load::<i32>(*h.current_buf, h.buf_lines) {
-                    let old = (h.line)(*h.current_buf, line_number);
+                    let old = retired::native_line(*h.current_buf, line_number);
                     let old_length = garray::string_len(old) as i32;
-                    if (h.undo_sub)(line_number) != 0 && (h.replace)(line_number, line, true) != 0 {
-                        (h.inserted)(line_number, 0, old_length, garray::string_len(line) as i32);
+                    if retired::u_savesub(line_number) != 0
+                        && retired::native_replace(line_number, line, true) != 0
+                    {
+                        retired::inserted_bytes(
+                            line_number,
+                            0,
+                            old_length,
+                            garray::string_len(line) as i32,
+                        );
                         if current && line_number == load::<i32>(*h.current_win, h.win_cursor_line)
                         {
                             crate::cursor::reovim_check_cursor_col(*h.current_win, h.cursor);
                         }
                         (*result).data.number = 0;
                     }
-                } else if added > 0 || (h.undo_save)(line_number - 1, line_number) != 0 {
+                } else if added > 0 || retired::u_save(line_number - 1, line_number) != 0 {
                     added += 1;
-                    if (h.append)(line_number - 1, line, 0, false) != 0 {
+                    if retired::native_append(line_number - 1, line, 0, false) != 0 {
                         (*result).data.number = 0;
                     }
                 }
@@ -773,7 +652,7 @@ unsafe fn set_buffer_lines(
             }
             ((*h.values).free)(line.cast());
             if added > 0 {
-                (h.appended)(append_number, added);
+                retired::appended_lines_mark(append_number, added);
                 all_windows(h, |window| {
                     let wb = load::<*mut c_void>(window, h.win_buffer);
                     let cursor = field::<i32>(window, h.win_cursor_line);
@@ -797,11 +676,11 @@ export!(reovim_set_buffer_lines,set_buffer_lines,(buffer:*mut c_void,number:i32,
 unsafe fn buf_set_append_line(h: &BufferHost, args: *mut Value, result: *mut Value, append: bool) {
     unsafe {
         let before = *h.did_emsg;
-        let buffer = (h.get_buf)(args, false);
+        let buffer = retired::native_get_buf(args, false);
         if buffer.is_null() {
             (*result).data.number = 1;
         } else {
-            let number = (h.lnum_buf)(args.add(1), buffer);
+            let number = retired::native_lnum_buf(args.add(1), buffer);
             if *h.did_emsg == before {
                 set_buffer_lines(h, buffer, number, append, args.add(2), result);
             }
@@ -812,7 +691,7 @@ export!(reovim_buf_set_append_line,buf_set_append_line,(args:*mut Value,result:*
 unsafe fn f_append(h: &BufferHost, args: *mut Value, result: *mut Value, _data: *mut c_void) {
     unsafe {
         let before = *h.did_emsg;
-        let number = (h.lnum)(args);
+        let number = retired::native_lnum(args);
         if *h.did_emsg == before {
             set_buffer_lines(h, *h.current_buf, number, true, args.add(1), result);
         }
@@ -822,7 +701,7 @@ export!(reovim_f_append,f_append,(args:*mut Value,result:*mut Value,data:*mut c_
 unsafe fn f_setline(h: &BufferHost, args: *mut Value, result: *mut Value, _data: *mut c_void) {
     unsafe {
         let before = *h.did_emsg;
-        let number = (h.lnum)(args);
+        let number = retired::native_lnum(args);
         if *h.did_emsg == before {
             set_buffer_lines(h, *h.current_buf, number, false, args.add(1), result);
         }
@@ -868,7 +747,7 @@ unsafe fn f_bufadd(h: &BufferHost, args: *mut Value, result: *mut Value, _data: 
     unsafe {
         let mut buffer = [0u8; 65];
         let name = ((*h.values).string)(args, buffer.as_mut_ptr(), false);
-        (*result).data.number = i64::from((h.add_buffer)(
+        (*result).data.number = i64::from(retired::native_add(
             if *name == 0 { ptr::null() } else { name },
             0,
         ));
@@ -898,8 +777,8 @@ unsafe fn f_bufwinnr(h: &BufferHost, args: *mut Value, result: *mut Value, _data
 export!(reovim_f_bufwinnr,f_bufwinnr,(args:*mut Value,result:*mut Value,data:*mut c_void)->());
 unsafe fn switch_buffer(h: &BufferHost, save: *mut c_void, buffer: *mut c_void) {
     unsafe {
-        (h.block)();
-        (h.set_ref)(save, *h.current_buf);
+        retired::block_autocmds();
+        retired::native_set_ref(save, *h.current_buf);
         let old = field::<i32>(*h.current_buf, h.buf_nwindows);
         *old = (*old).wrapping_sub(1);
         *h.current_buf = buffer;
@@ -911,10 +790,10 @@ unsafe fn switch_buffer(h: &BufferHost, save: *mut c_void, buffer: *mut c_void) 
 export!(reovim_switch_buffer,switch_buffer,(save:*mut c_void,buffer:*mut c_void)->());
 unsafe fn prompt_callback(h: &BufferHost, args: *mut Value, offset: usize) {
     unsafe {
-        if (h.secure)() {
+        if retired::check_secure() {
             return;
         }
-        let buffer = (h.get_buf)(args, false);
+        let buffer = retired::native_get_buf(args, false);
         if buffer.is_null() {
             return;
         }
@@ -974,8 +853,8 @@ unsafe fn f_prompt_appendbuf(
         let before = *h.did_emsg;
         (*result).kind = NUMBER;
         (*result).data.number = 1;
-        let buffer = (h.buf_arg)(args);
-        if buffer.is_null() || !(h.prompt)(buffer) {
+        let buffer = retired::native_buf_arg(args);
+        if buffer.is_null() || !retired::native_prompt(buffer) {
             return;
         }
         let number = load::<i32>(buffer, h.prompt_line).wrapping_sub(1).max(0);
@@ -983,7 +862,7 @@ unsafe fn f_prompt_appendbuf(
         let mut concatenated = false;
         if !load::<bool>(buffer, h.prompt_new_line) {
             let text = if number > 0 {
-                (h.line)(buffer, number)
+                retired::native_line(buffer, number)
             } else {
                 c"".as_ptr().cast()
             };
@@ -1069,26 +948,26 @@ unsafe fn f_prompt_setprompt(
     _data: *mut c_void,
 ) {
     unsafe {
-        if (h.secure)() {
+        if retired::check_secure() {
             return;
         }
-        let buffer = (h.get_buf)(args, false);
+        let buffer = retired::native_get_buf(args, false);
         if buffer.is_null() {
             return;
         }
         let mut nbuf = [0u8; 65];
         let prompt = ((*h.values).string)(args.add(1), nbuf.as_mut_ptr(), false);
         let length = garray::string_len(prompt) as i32;
-        if (h.prompt)(buffer) && !load::<*mut c_void>(buffer, h.buf_loaded).is_null() {
+        if retired::native_prompt(buffer) && !load::<*mut c_void>(buffer, h.buf_loaded).is_null() {
             let start = field::<i32>(buffer, h.prompt_line);
             if *start < 1 || *start > load::<i32>(*h.current_buf, h.buf_lines) {
                 *start = (*start).min(load::<i32>(buffer, h.buf_lines)).max(1);
                 *field::<bool>(*h.current_buf, h.prompt_new_line) = true;
             }
             let number = *start;
-            let old_prompt = (h.prompt_string)(buffer);
-            let old_line = (h.line)(buffer, number);
-            let old_length = (h.line_len)(buffer, number);
+            let old_prompt = retired::native_prompt_string(buffer);
+            let old_line = retired::native_line(buffer, number);
+            let old_length = retired::native_line_len(buffer, number);
             let old_prompt_length = garray::string_len(old_prompt) as i32;
             let mut column = load::<i32>(*h.current_win, h.win_cursor_column);
             let old_column = load::<i32>(buffer, h.prompt_column);
@@ -1108,15 +987,15 @@ unsafe fn f_prompt_setprompt(
                 same
             };
             if !matches {
-                (h.replace_buffer)(buffer, number, prompt, true, false);
-                (h.splice_columns)(buffer, number - 1, 0, old_length, length);
+                retired::native_replace_buf(buffer, number, prompt, true, false);
+                retired::native_splice(buffer, number - 1, 0, old_length, length);
                 column = length;
             } else {
                 let new_line = concatenate(h, prompt, old_line.add(old_column as usize));
-                if (h.replace_buffer)(buffer, number, new_line, false, false) == 0 {
+                if retired::native_replace_buf(buffer, number, new_line, false, false) == 0 {
                     ((*h.values).free)(new_line.cast());
                 }
-                (h.splice_columns)(buffer, number - 1, 0, old_column, length);
+                retired::native_splice(buffer, number - 1, 0, old_column, length);
                 column = column.wrapping_add(length.wrapping_sub(old_column));
             }
             if load::<*mut c_void>(*h.current_win, h.win_buffer) == buffer
@@ -1125,8 +1004,8 @@ unsafe fn f_prompt_setprompt(
                 *field::<i32>(*h.current_win, h.win_cursor_column) = column;
                 crate::cursor::reovim_check_cursor_col(*h.current_win, h.cursor);
             }
-            (h.changed_lines)(buffer, number, 0, number.wrapping_add(1), 0, true);
-            (h.clear_undo)(buffer);
+            retired::native_changed_lines(buffer, number, 0, number.wrapping_add(1), 0, true);
+            retired::native_clear_undo(buffer);
         }
         ((*h.values).free)(load::<*mut c_void>(buffer, h.prompt_text));
         let copy = ((*h.values).malloc)(length as usize + 1).cast::<u8>();
@@ -1139,5 +1018,16 @@ export!(reovim_f_prompt_setprompt,f_prompt_setprompt,(args:*mut Value,result:*mu
 
 impl BufferHost {
     #[inline]
-    pub(crate) unsafe fn topline(&self, a0: *mut c_void) { unsafe { crate::cursor::viewport::scroll::reovim_update_topline(a0,(*(*(*self.cursor).mbyte).viewport).scroll) } }
+    pub(crate) unsafe fn topline(&self, a0: *mut c_void) {
+        unsafe {
+            crate::cursor::viewport::scroll::reovim_update_topline(
+                a0,
+                (*(*(*self.cursor).mbyte).viewport).scroll,
+            )
+        }
+    }
+}
+
+pub(crate) unsafe fn buf_arg(arg: *mut Value) -> *mut c_void {
+    unsafe { retired::native_buf_arg(arg) }
 }

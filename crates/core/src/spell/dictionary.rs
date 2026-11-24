@@ -1,49 +1,40 @@
 //! Dictionary lifetime, compound and syllable rules use canonical Rust owners.
 use super::{
-    characters::{self, CharacterHost},
+    characters::{self, OFF_B_P_SPL, OFF_B_SPELL_ISMW, OFF_B_SPELL_ISMW_MB, OFF_W_P_SPELL},
     models::*,
+    retired::{
+        BUF_SIZE, first_lang, firstbuf, firstwin, int_wordlist, p_arshape, p_tbidi,
+        reovim_allocation_host, reovim_hash_host, reovim_regex_boundary_host,
+        reovim_storage_lifecycle_host, reovim_value_host, repl_from, repl_to,
+        utf8proc_grapheme_break_stateful,
+    },
 };
 use crate::{
-    allocation::{self, AllocationHost},
+    allocation,
     garray::{self, GArray},
-    hashtab::{self, HashHost},
-    regex::boundaries::{self, BoundaryHost},
-    storage::memline::lifecycle::{self, LifecycleHost},
+    hashtab,
+    regex::boundaries,
+    storage::memline::lifecycle,
     text, text_unicode, unicode,
-    value::ValueHost,
 };
 use core::{ffi::c_void, mem, ptr};
-#[repr(C)]
-pub struct DictionaryHost {
-    pub characters: *const CharacterHost,
-    pub values: *const ValueHost,
-    pub allocation: *const AllocationHost,
-    pub hashes: *const HashHost,
-    pub regex: *const BoundaryHost,
-    pub memory: *const LifecycleHost,
-    pub buffer_size: usize,
-    pub spell_offset: usize,
-    pub swap_offset: usize,
-    pub first_language: *mut *mut Slang,
-    pub wordlist: *mut *mut u8,
-    pub replacement: [*mut *mut u8; 2],
-    pub first_buffer: *mut *mut c_void,
-    pub first_window: *mut *mut c_void,
-    pub offsets: [usize; 3],
-    pub remove: unsafe extern "C" fn(*const u8) -> i32,
-    pub parse: unsafe extern "C-unwind" fn(*mut c_void) -> *mut u8,
-    pub open_error: unsafe extern "C" fn(),
-}
+
+const OFF_B_SPELL: usize = 11171;
+const OFF_B_P_SWF: usize = 10672;
+pub(super) const OFF_B_NEXT: usize = 120;
+pub(super) const OFF_BUF_LANGP: usize = 12056;
+pub(super) const OFF_W_NEXT: usize = 112;
+
 // Reuse the first scalar only within this live cluster; never cache option state.
-unsafe fn character_length(h: &CharacterHost, p: *const u8) -> (i32, usize) {
+unsafe fn character_length(p: *const u8) -> (i32, usize) {
     unsafe {
         let decoded = crate::render::decode_bounded(p, usize::MAX).unwrap();
         let length = crate::grapheme::decoded_cluster::<false>(
             p,
             usize::MAX,
             decoded,
-            h.breaks,
-            *h.arabic != 0 && *h.bidi == 0,
+            utf8proc_grapheme_break_stateful,
+            p_arshape != 0 && p_tbidi == 0,
         );
         (decoded.1, length)
     }
@@ -51,20 +42,24 @@ unsafe fn character_length(h: &CharacterHost, p: *const u8) -> (i32, usize) {
 unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(n).cast() }
 }
-unsafe fn free_slot<T>(h: &DictionaryHost, p: *mut *mut T) {
+unsafe fn free_slot<T>(p: *mut *mut T) {
     unsafe {
-        ((*h.values).free)((*p).cast());
+        (reovim_value_host.free)((*p).cast());
         *p = ptr::null_mut();
     }
 }
-unsafe fn alloc(h: &DictionaryHost, lang: *mut u8) -> *mut Slang {
+unsafe fn alloc(lang: *mut u8) -> *mut Slang {
     unsafe {
-        let p =
-            allocation::reovim_xcalloc(1, mem::size_of::<Slang>(), h.allocation).cast::<Slang>();
+        let p = allocation::reovim_xcalloc(
+            1,
+            mem::size_of::<Slang>(),
+            &raw const reovim_allocation_host,
+        )
+        .cast::<Slang>();
         if !lang.is_null() {
-            (*p).sl_name = allocation::reovim_xstrdup(lang, h.allocation);
+            (*p).sl_name = allocation::reovim_xstrdup(lang, &raw const reovim_allocation_host);
         }
-        let array = (*h.values).array;
+        let array = reovim_value_host.array;
         garray::reovim_ga_init(array, &mut (*p).sl_rep, mem::size_of::<FromTo>() as i32, 10);
         garray::reovim_ga_init(
             array,
@@ -78,15 +73,15 @@ unsafe fn alloc(h: &DictionaryHost, lang: *mut u8) -> *mut Slang {
         p
     }
 }
-unsafe fn free_fromto(h: &DictionaryHost, p: *mut FromTo) {
+unsafe fn free_fromto(p: *mut FromTo) {
     unsafe {
-        ((*h.values).free)((*p).ft_from.cast());
-        ((*h.values).free)((*p).ft_to.cast());
+        (reovim_value_host.free)((*p).ft_from.cast());
+        (reovim_value_host.free)((*p).ft_to.cast());
     }
 }
-unsafe fn free_sal(h: &DictionaryHost, p: *mut SalItem) {
+unsafe fn free_sal(p: *mut SalItem) {
     unsafe {
-        let free = (*h.values).free;
+        let free = reovim_value_host.free;
         free((*p).sm_lead.cast());
         free((*p).sm_to.cast());
         free((*p).sm_lead_w.cast());
@@ -94,7 +89,7 @@ unsafe fn free_sal(h: &DictionaryHost, p: *mut SalItem) {
         free((*p).sm_to_w.cast());
     }
 }
-unsafe fn clear_deep<T, F: FnMut(*mut T)>(h: &DictionaryHost, g: *mut GArray, mut free: F) {
+unsafe fn clear_deep<T, F: FnMut(*mut T)>(g: *mut GArray, mut free: F) {
     unsafe {
         if !(*g).data.is_null() {
             let mut i = 0;
@@ -103,79 +98,85 @@ unsafe fn clear_deep<T, F: FnMut(*mut T)>(h: &DictionaryHost, g: *mut GArray, mu
                 i += 1;
             }
         }
-        garray::reovim_ga_clear((*h.values).array, g);
+        garray::reovim_ga_clear(reovim_value_host.array, g);
     }
 }
-unsafe fn close_buffer(h: &DictionaryHost, b: *mut c_void) {
+unsafe fn close_buffer(b: *mut c_void) {
     unsafe {
         if b.is_null() {
             return;
         }
-        lifecycle::reovim_storage_close(b, 1, h.memory);
-        ((*h.values).free)(b);
+        lifecycle::reovim_storage_close(b, 1, &raw const reovim_storage_lifecycle_host);
+        (reovim_value_host.free)(b);
     }
 }
-unsafe fn clear_suggestion(h: &DictionaryHost, p: *mut Slang) {
+unsafe fn clear_suggestion(p: *mut Slang) {
     unsafe {
-        free_slot(h, &mut (*p).sl_sbyts);
-        free_slot(h, &mut (*p).sl_sidxs);
-        close_buffer(h, (*p).sl_sugbuf);
+        free_slot(&mut (*p).sl_sbyts);
+        free_slot(&mut (*p).sl_sidxs);
+        close_buffer((*p).sl_sugbuf);
         (*p).sl_sugbuf = ptr::null_mut();
         (*p).sl_sugloaded = false;
         (*p).sl_sugtime = 0;
     }
 }
-unsafe fn clear(h: &DictionaryHost, p: *mut Slang) {
+unsafe fn clear(p: *mut Slang) {
     unsafe {
-        free_slot(h, &mut (*p).sl_fbyts);
-        free_slot(h, &mut (*p).sl_kbyts);
-        free_slot(h, &mut (*p).sl_pbyts);
-        free_slot(h, &mut (*p).sl_fidxs);
-        free_slot(h, &mut (*p).sl_kidxs);
-        free_slot(h, &mut (*p).sl_pidxs);
-        clear_deep(h, &mut (*p).sl_rep, |x| free_fromto(h, x));
-        clear_deep(h, &mut (*p).sl_repsal, |x| free_fromto(h, x));
+        free_slot(&mut (*p).sl_fbyts);
+        free_slot(&mut (*p).sl_kbyts);
+        free_slot(&mut (*p).sl_pbyts);
+        free_slot(&mut (*p).sl_fidxs);
+        free_slot(&mut (*p).sl_kidxs);
+        free_slot(&mut (*p).sl_pidxs);
+        clear_deep(&mut (*p).sl_rep, |x| free_fromto(x));
+        clear_deep(&mut (*p).sl_repsal, |x| free_fromto(x));
         if (*p).sl_sofo {
-            clear_deep::<*mut c_void, _>(h, &mut (*p).sl_sal, |x| ((*h.values).free)(*x));
+            clear_deep::<*mut c_void, _>(&mut (*p).sl_sal, |x| (reovim_value_host.free)(*x));
         } else {
-            clear_deep(h, &mut (*p).sl_sal, |x| free_sal(h, x));
+            clear_deep(&mut (*p).sl_sal, |x| free_sal(x));
         }
         let mut i = 0;
         while i < (*p).sl_prefixcnt {
-            boundaries::reovim_regex_free_program(*(*p).sl_prefprog.add(i as usize), h.regex);
+            boundaries::reovim_regex_free_program(
+                *(*p).sl_prefprog.add(i as usize),
+                &raw const reovim_regex_boundary_host,
+            );
             i += 1;
         }
         (*p).sl_prefixcnt = 0;
-        free_slot(h, &mut (*p).sl_prefprog);
-        free_slot(h, &mut (*p).sl_info);
-        free_slot(h, &mut (*p).sl_midword);
-        boundaries::reovim_regex_free_program((*p).sl_compprog, h.regex);
+        free_slot(&mut (*p).sl_prefprog);
+        free_slot(&mut (*p).sl_info);
+        free_slot(&mut (*p).sl_midword);
+        boundaries::reovim_regex_free_program(
+            (*p).sl_compprog,
+            &raw const reovim_regex_boundary_host,
+        );
         (*p).sl_compprog = ptr::null_mut();
-        free_slot(h, &mut (*p).sl_comprules);
-        free_slot(h, &mut (*p).sl_compstartflags);
-        free_slot(h, &mut (*p).sl_compallflags);
-        free_slot(h, &mut (*p).sl_syllable);
-        garray::reovim_ga_clear((*h.values).array, &mut (*p).sl_syl_items);
-        garray::reovim_ga_clear_strings((*h.values).array, &mut (*p).sl_comppat);
-        hashtab::reovim_hash_clear_all(&mut (*p).sl_wordcount, 2, h.hashes);
+        free_slot(&mut (*p).sl_comprules);
+        free_slot(&mut (*p).sl_compstartflags);
+        free_slot(&mut (*p).sl_compallflags);
+        free_slot(&mut (*p).sl_syllable);
+        garray::reovim_ga_clear(reovim_value_host.array, &mut (*p).sl_syl_items);
+        garray::reovim_ga_clear_strings(reovim_value_host.array, &mut (*p).sl_comppat);
+        hashtab::reovim_hash_clear_all(&mut (*p).sl_wordcount, 2, &raw const reovim_hash_host);
         hashtab::reovim_hash_init(&mut (*p).sl_wordcount);
-        hashtab::reovim_hash_clear_all(&mut (*p).sl_map_hash, 0, h.hashes);
-        clear_suggestion(h, p);
+        hashtab::reovim_hash_clear_all(&mut (*p).sl_map_hash, 0, &raw const reovim_hash_host);
+        clear_suggestion(p);
         (*p).sl_compmax = 254;
         (*p).sl_compminlen = 0;
         (*p).sl_compsylmax = 254;
         (*p).sl_regions[0] = 0;
     }
 }
-unsafe fn free(h: &DictionaryHost, p: *mut Slang) {
+unsafe fn free(p: *mut Slang) {
     unsafe {
-        ((*h.values).free)((*p).sl_name.cast());
-        ((*h.values).free)((*p).sl_fname.cast());
-        clear(h, p);
-        ((*h.values).free)(p.cast());
+        (reovim_value_host.free)((*p).sl_name.cast());
+        (reovim_value_host.free)((*p).sl_fname.cast());
+        clear(p);
+        (reovim_value_host.free)(p.cast());
     }
 }
-unsafe fn count_word(h: &DictionaryHost, p: *mut Slang, word: *mut u8, len: i32, count: u8) {
+unsafe fn count_word(p: *mut Slang, word: *mut u8, len: i32, count: u8) {
     unsafe {
         let mut bytes = [0; 254];
         let key = if len == -1 {
@@ -190,13 +191,27 @@ unsafe fn count_word(h: &DictionaryHost, p: *mut Slang, word: *mut u8, len: i32,
         let hash = crate::reovim_hash_hash(key);
         let size = text::length(key);
         let table = &mut (*p).sl_wordcount;
-        let item =
-            hashtab::reovim_hash_lookup_host(table.array, table.mask, key, size, hash, h.hashes);
-        if (*item).key.is_null() || (*item).key == (*h.hashes).removed {
-            let record = allocation::reovim_xmalloc(2 + size + 1, h.allocation).cast::<u8>();
+        let item = hashtab::reovim_hash_lookup_host(
+            table.array,
+            table.mask,
+            key,
+            size,
+            hash,
+            &raw const reovim_hash_host,
+        );
+        if (*item).key.is_null() || (*item).key == reovim_hash_host.removed {
+            let record =
+                allocation::reovim_xmalloc(2 + size + 1, &raw const reovim_allocation_host)
+                    .cast::<u8>();
             ptr::copy_nonoverlapping(key, record.add(2), size + 1);
             *record.cast::<u16>() = count.into();
-            hashtab::reovim_hash_add_item_full(table, item, record.add(2), hash, h.hashes);
+            hashtab::reovim_hash_add_item_full(
+                table,
+                item,
+                record.add(2),
+                hash,
+                &raw const reovim_hash_host,
+            );
         } else {
             let c = (*item).key.sub(2).cast_mut().cast::<u16>();
             *c = (*c).wrapping_add(count.into());
@@ -206,10 +221,10 @@ unsafe fn count_word(h: &DictionaryHost, p: *mut Slang, word: *mut u8, len: i32,
         }
     }
 }
-unsafe fn init_syllables(h: &DictionaryHost, p: *mut Slang) -> i32 {
+unsafe fn init_syllables(p: *mut Slang) -> i32 {
     unsafe {
         garray::reovim_ga_init(
-            (*h.values).array,
+            reovim_value_host.array,
             &mut (*p).sl_syl_items,
             mem::size_of::<Syllable>() as i32,
             4,
@@ -231,7 +246,7 @@ unsafe fn init_syllables(h: &DictionaryHost, p: *mut Slang) -> i32 {
                 return -2;
             }
             let a = &mut (*p).sl_syl_items;
-            garray::reovim_ga_grow((*h.values).array, a, 1);
+            garray::reovim_ga_grow(reovim_value_host.array, a, 1);
             let syl = a.data.cast::<Syllable>().add(a.len as usize);
             a.len += 1;
             ptr::copy_nonoverlapping(start, (*syl).sy_chars.as_mut_ptr(), len);
@@ -248,7 +263,7 @@ unsafe extern "C" {
 unsafe fn strncmp(a: *const u8, b: *const u8, n: usize) -> i32 {
     unsafe { native_strncmp(a.cast(), b.cast(), n) }
 }
-unsafe fn syllables(h: &DictionaryHost, p: *mut Slang, word: *const u8) -> i32 {
+unsafe fn syllables(p: *mut Slang, word: *const u8) -> i32 {
     unsafe {
         if (*p).sl_syllable.is_null() {
             return 0;
@@ -277,7 +292,7 @@ unsafe fn syllables(h: &DictionaryHost, p: *mut Slang, word: *const u8) -> i32 {
                 count += 1;
                 skip = false;
             } else {
-                let (c, len) = character_length(&*h.characters, s);
+                let (c, len) = character_length(s);
                 length = len as i32;
                 if text_unicode::reovim_text_strchr((*p).sl_syllable, c).is_null() {
                     skip = false;
@@ -291,35 +306,42 @@ unsafe fn syllables(h: &DictionaryHost, p: *mut Slang, word: *const u8) -> i32 {
         count
     }
 }
-unsafe fn clear_midword(h: &DictionaryHost, w: *mut c_void) {
+unsafe fn clear_midword(w: *mut c_void) {
     unsafe {
-        let c = &*h.characters;
-        let s = characters::syntax(c, w);
-        ptr::write_bytes(field::<bool>(s, c.offsets[4]), false as u8, 256);
-        free_slot::<u8>(h, field(s, c.offsets[5]));
+        let s = characters::syntax(w);
+        ptr::write_bytes(field::<bool>(s, OFF_B_SPELL_ISMW), false as u8, 256);
+        free_slot::<u8>(field(s, OFF_B_SPELL_ISMW_MB));
     }
 }
-unsafe fn midword(h: &DictionaryHost, p: *mut Slang, w: *mut c_void) {
+unsafe fn midword(p: *mut Slang, w: *mut c_void) {
     unsafe {
         if (*p).sl_midword.is_null() {
             return;
         }
-        let c = &*h.characters;
         let mut s = (*p).sl_midword;
         while *s != 0 {
-            let (code, len) = character_length(c, s);
+            let (code, len) = character_length(s);
             let end = s.add(len);
-            let syntax = characters::syntax(c, w);
+            let syntax = characters::syntax(w);
             if code < 256 && len <= 2 {
-                *field::<bool>(syntax, c.offsets[4]).add(code as usize) = true;
+                *field::<bool>(syntax, OFF_B_SPELL_ISMW).add(code as usize) = true;
             } else {
-                let slot = field::<*mut u8>(syntax, c.offsets[5]);
+                let slot = field::<*mut u8>(syntax, OFF_B_SPELL_ISMW_MB);
                 if (*slot).is_null() {
-                    *slot = allocation::reovim_xmemdupz(s.cast(), len, h.allocation).cast();
+                    *slot = allocation::reovim_xmemdupz(
+                        s.cast(),
+                        len,
+                        &raw const reovim_allocation_host,
+                    )
+                    .cast();
                 } else {
                     let n = text::length(*slot);
-                    let new = allocation::reovim_xstrnsave(*slot, n + len, h.allocation);
-                    ((*h.values).free)((*slot).cast());
+                    let new = allocation::reovim_xstrnsave(
+                        *slot,
+                        n + len,
+                        &raw const reovim_allocation_host,
+                    );
+                    (reovim_value_host.free)((*slot).cast());
                     *slot = new;
                     ptr::copy_nonoverlapping(s, new.add(n), len);
                     *new.add(n + len) = 0;
@@ -329,7 +351,7 @@ unsafe fn midword(h: &DictionaryHost, p: *mut Slang, w: *mut c_void) {
         }
     }
 }
-unsafe fn region(_h: &DictionaryHost, r: *const u8, name: *const u8) -> i32 {
+unsafe fn region(r: *const u8, name: *const u8) -> i32 {
     unsafe {
         let mut i = 0;
         loop {
@@ -343,7 +365,7 @@ unsafe fn region(_h: &DictionaryHost, r: *const u8, name: *const u8) -> i32 {
         }
     }
 }
-unsafe fn compound_pattern(_h: &DictionaryHost, p: *mut u8, length: i32, a: *mut GArray) -> bool {
+unsafe fn compound_pattern(p: *mut u8, length: i32, a: *mut GArray) -> bool {
     unsafe {
         let mut i = 0;
         while i + 1 < (*a).len {
@@ -362,12 +384,7 @@ unsafe fn compound_pattern(_h: &DictionaryHost, p: *mut u8, length: i32, a: *mut
         false
     }
 }
-unsafe fn can_compound(
-    h: &DictionaryHost,
-    p: *mut Slang,
-    word: *const u8,
-    flags: *const u8,
-) -> bool {
+unsafe fn can_compound(p: *mut Slang, word: *const u8, flags: *const u8) -> bool {
     unsafe {
         if (*p).sl_compprog.is_null() {
             return false;
@@ -385,17 +402,17 @@ unsafe fn can_compound(
             false,
             encoded.as_ptr(),
             0,
-            h.regex,
+            &raw const reovim_regex_boundary_host,
         ) {
             return false;
         }
-        if (*p).sl_compsylmax < 254 && syllables(h, p, word) > (*p).sl_compsylmax {
+        if (*p).sl_compsylmax < 254 && syllables(p, word) > (*p).sl_compsylmax {
             return (text::length(flags) as i32) < (*p).sl_compmax;
         }
         true
     }
 }
-unsafe fn compound_rule(_h: &DictionaryHost, slang: *mut Slang, flags: *const u8) -> bool {
+unsafe fn compound_rule(slang: *mut Slang, flags: *const u8) -> bool {
     unsafe {
         let mut p = (*slang).sl_comprules;
         while *p != 0 {
@@ -436,7 +453,6 @@ unsafe fn compound_rule(_h: &DictionaryHost, slang: *mut Slang, flags: *const u8
     }
 }
 unsafe fn prefix(
-    h: &DictionaryHost,
     total: i32,
     index: i32,
     flags: i32,
@@ -457,7 +473,13 @@ unsafe fn prefix(
                 .sl_prefprog
                 .add((((value as u32) >> 8) & 0xffff) as usize);
             if !(*prog).is_null() {
-                if !boundaries::reovim_regex_exec_program(prog, false, word, 0, h.regex) {
+                if !boundaries::reovim_regex_exec_program(
+                    prog,
+                    false,
+                    word,
+                    0,
+                    &raw const reovim_regex_boundary_host,
+                ) {
                     continue;
                 }
             } else if required {
@@ -468,24 +490,31 @@ unsafe fn prefix(
         0
     }
 }
-unsafe fn open_buffer(h: &DictionaryHost) -> *mut c_void {
+unsafe fn open_buffer() -> *mut c_void {
     unsafe {
-        let b = allocation::reovim_xcalloc(1, h.buffer_size, h.allocation);
-        *field::<bool>(b, h.spell_offset) = true;
-        *field::<i32>(b, h.swap_offset) = 1;
-        if lifecycle::reovim_storage_open(b, h.memory) == 0 {
-            (h.open_error)();
+        let b = allocation::reovim_xcalloc(1, BUF_SIZE, &raw const reovim_allocation_host);
+        *field::<bool>(b, OFF_B_SPELL) = true;
+        *field::<i32>(b, OFF_B_P_SWF) = 1;
+        if lifecycle::reovim_storage_open(b, &raw const reovim_storage_lifecycle_host) == 0 {
+            crate::logging::log_cstr(
+                4,
+                ptr::null(),
+                c"open_buffer",
+                line!(),
+                true,
+                c"Error opening a new memline",
+            );
         }
-        lifecycle::reovim_storage_open_file(b, h.memory);
+        lifecycle::reovim_storage_open_file(b, &raw const reovim_storage_lifecycle_host);
         b
     }
 }
-unsafe fn wordlist_filename(h: &DictionaryHost, out: *mut u8) {
+unsafe fn wordlist_filename(out: *mut u8) {
     unsafe {
         let pieces = [
-            *h.wordlist,
+            int_wordlist,
             c".".as_ptr().cast_mut().cast(),
-            characters::encoding(&*h.characters),
+            characters::encoding(),
             c".spl".as_ptr().cast_mut().cast(),
         ];
         let mut used = 0;
@@ -498,55 +527,54 @@ unsafe fn wordlist_filename(h: &DictionaryHost, out: *mut u8) {
         *out.add(used) = 0;
     }
 }
-unsafe fn delete_wordlist(h: &DictionaryHost) {
+unsafe fn delete_wordlist() {
     unsafe {
-        if (*h.wordlist).is_null() {
+        if int_wordlist.is_null() {
             return;
         }
         let mut file = [0; 4096];
-        (h.remove)(*h.wordlist);
-        wordlist_filename(h, file.as_mut_ptr());
-        (h.remove)(file.as_ptr());
-        free_slot(h, h.wordlist);
+        crate::filesystem::operations::reovim_os_remove(int_wordlist);
+        wordlist_filename(file.as_mut_ptr());
+        crate::filesystem::operations::reovim_os_remove(file.as_ptr());
+        free_slot(&raw mut int_wordlist);
     }
 }
-unsafe fn free_all(h: &DictionaryHost) {
+unsafe fn free_all() {
     unsafe {
-        let mut b = *h.first_buffer;
+        let mut b = firstbuf;
         while !b.is_null() {
-            garray::reovim_ga_clear((*h.values).array, field(b, h.offsets[1]));
-            b = *field(b, h.offsets[0]);
+            garray::reovim_ga_clear(reovim_value_host.array, field(b, OFF_BUF_LANGP));
+            b = *field(b, OFF_B_NEXT);
         }
-        while !(*h.first_language).is_null() {
-            let p = *h.first_language;
-            *h.first_language = (*p).sl_next;
-            free(h, p);
+        while !first_lang.is_null() {
+            let p = first_lang;
+            first_lang = (*p).sl_next;
+            free(p);
         }
-        delete_wordlist(h);
-        free_slot(h, h.replacement[0]);
-        free_slot(h, h.replacement[1]);
+        delete_wordlist();
+        free_slot(&raw mut repl_to);
+        free_slot(&raw mut repl_from);
     }
 }
-unsafe fn reload(h: &DictionaryHost) {
+unsafe fn reload() {
     unsafe {
-        characters::reovim_spell_table_init(h.characters);
-        free_all(h);
-        let c = &*h.characters;
-        let mut w = *h.first_window;
+        characters::reovim_spell_table_init();
+        free_all();
+        let mut w = firstwin;
         while !w.is_null() {
-            let s = characters::syntax(c, w);
-            if **field::<*const u8>(s, c.offsets[2]) != 0 && *field::<i32>(w, c.offsets[1]) != 0 {
-                (h.parse)(w);
+            let s = characters::syntax(w);
+            if **field::<*const u8>(s, OFF_B_P_SPL) != 0 && *field::<i32>(w, OFF_W_P_SPELL) != 0 {
+                super::language::reovim_spell_language_parse_direct(w);
                 break;
             }
-            w = *field(w, h.offsets[2]);
+            w = *field(w, OFF_W_NEXT);
         }
     }
 }
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Native supplies live dictionary/window records and original allocation, regex and storage contracts.
-#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const DictionaryHost)->$r{unsafe{$inner(&*host,$($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
 };}
 export!(reovim_spell_dictionary_alloc,alloc,(p:*mut u8)->*mut Slang);
 export!(reovim_spell_dictionary_free,free,(p:*mut Slang)->());
@@ -570,26 +598,3 @@ export!(reovim_spell_dictionary_wordlist_name,wordlist_filename,(b:*mut u8)->())
 export!(reovim_spell_dictionary_wordlist_delete,delete_wordlist,()->());
 export!(reovim_spell_dictionary_free_all,free_all,()->());
 export!(reovim_spell_dictionary_reload,reload,()->());
-crate::foundations::layout!(
-    reovim_spell_dictionary_layout,
-    DictionaryHost {
-        characters,
-        values,
-        allocation,
-        hashes,
-        regex,
-        memory,
-        buffer_size,
-        spell_offset,
-        swap_offset,
-        first_language,
-        wordlist,
-        replacement,
-        first_buffer,
-        first_window,
-        offsets,
-        remove,
-        parse,
-        open_error
-    }
-);

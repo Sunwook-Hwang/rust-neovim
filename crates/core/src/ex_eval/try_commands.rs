@@ -27,7 +27,6 @@ pub struct TryHost {
 }
 /// # Safety
 /// Native Ex arguments, state and regex callbacks must obey ex_catch's contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_catch(e: *mut c_void, host: *const TryHost) {
     unsafe {
         let h = &*host;
@@ -144,7 +143,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_catch(e: *mut c_void, host: *const Try
 }
 /// # Safety
 /// Command and exception state must obey ex_finally's Native ownership contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_finally(e: *mut c_void, host: *const TryHost) {
     unsafe {
         let h = &*host;
@@ -203,7 +201,6 @@ pub unsafe extern "C-unwind" fn reovim_ex_finally(e: *mut c_void, host: *const T
 }
 /// # Safety
 /// Native Ex arguments and pending values must obey ex_endtry's ownership contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_ex_endtry(e: *mut c_void, host: *const TryHost) {
     unsafe {
         let h = &*host;

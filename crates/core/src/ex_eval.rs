@@ -44,7 +44,6 @@ macro_rules! export {
     ($name:ident,($($argument:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=> {
         /// # Safety
         /// Arguments, Native slots and services follow the original Ex contract.
-        #[unsafe(no_mangle)]
         pub unsafe extern "C-unwind" fn $name($($argument:$typ,)*host:*const ExceptionHost)->$ret {
             unsafe {let $h=&*host;$body}
         }
@@ -241,3 +240,9 @@ pub mod cleanup;
 pub mod commands;
 
 pub mod try_commands;
+
+pub mod retired;
+
+pub(crate) unsafe fn aborting() -> bool {
+    unsafe { reovim_aborting(crate::host_tables::ex_exception()) }
+}

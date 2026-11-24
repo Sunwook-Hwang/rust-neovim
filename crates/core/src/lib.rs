@@ -1,15 +1,21 @@
 //! Incremental replacements for Neovim's C core. The C ABI stays unchanged.
 
 pub mod allocation;
-pub mod autocmd;
 pub mod api;
+pub mod arglist;
+pub mod autocmd;
 pub mod codec;
 pub mod command;
 pub mod completion;
 pub mod decoration_diagnostic;
 pub mod decoration_lifecycle;
-pub mod extmark;
+pub mod decoration_provider;
+mod diff;
+mod environment;
 pub mod event;
+pub mod extmark;
+mod fileio;
+mod filesystem;
 pub mod fold;
 pub mod format;
 mod foundations;
@@ -18,25 +24,44 @@ pub mod grapheme;
 pub mod grid;
 pub mod hashtab;
 pub mod highlight;
+pub(crate) mod host_tables;
 pub mod input;
 pub mod keycodes;
+pub mod linematch;
+mod logging;
 pub mod lua;
 pub mod maps;
 pub mod marktree;
 pub mod matches;
 pub mod menu;
 pub mod options;
+mod os_libcall;
+mod os_proc;
+#[cfg(unix)]
+mod os_pty;
+mod os_shell;
+mod os_signal;
+mod os_time;
+#[cfg(windows)]
+mod os_win_conpty;
+#[cfg(windows)]
+mod os_win_console;
+#[cfg(windows)]
+mod os_win_pty;
 pub mod paths;
 pub mod quickfix;
 pub mod regex;
 pub mod render;
 pub mod search;
+mod shada;
 pub mod signs;
 pub mod spell;
+mod startup;
 pub mod text;
 pub mod text_unicode;
 pub mod unicode;
 pub mod utf8;
+mod version;
 
 /// Hash a NUL-terminated Neovim dictionary key with the upstream algorithm.
 ///
@@ -71,12 +96,19 @@ pub unsafe extern "C" fn reovim_hash_hash_len(key: *const u8, len: usize) -> usi
     }
     // SAFETY: the caller guarantees len readable bytes in the same allocation.
     unsafe {
-        let mut hash = *key as usize;
-        let mut cursor = key.add(1);
-        let end = key.add(len);
-        while cursor < end {
-            hash = hash.wrapping_mul(101).wrapping_add(*cursor as usize);
-            cursor = cursor.add(1);
+        let bytes = std::slice::from_raw_parts(key, len);
+        const BASE: usize = 101;
+        let (groups, tail) = bytes.as_chunks::<4>();
+        let mut hash = 0usize;
+        for group in groups {
+            let part = usize::from(group[0]) * BASE.pow(3)
+                + usize::from(group[1]) * BASE.pow(2)
+                + usize::from(group[2]) * BASE
+                + usize::from(group[3]);
+            hash = hash.wrapping_mul(BASE.pow(4)).wrapping_add(part);
+        }
+        for &byte in tail {
+            hash = hash.wrapping_mul(BASE).wrapping_add(usize::from(byte));
         }
         hash
     }
@@ -117,9 +149,11 @@ pub mod cursor;
 pub mod syntax;
 
 pub mod decoration;
+pub mod decoration_retired;
 
 pub mod highlight_group;
 
+mod runtime;
 pub mod screen;
 
 pub mod ui;
@@ -131,6 +165,7 @@ pub mod drawline;
 pub mod statusline;
 
 pub mod profile;
+mod profile_retired;
 
 pub mod ex_session;
 
@@ -143,5 +178,9 @@ pub mod popupmenu;
 pub mod message;
 
 pub mod ui_client;
+
+mod terminal;
+mod terminfo;
+mod tui;
 
 pub mod tag;

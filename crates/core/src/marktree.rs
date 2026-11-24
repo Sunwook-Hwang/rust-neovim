@@ -38,6 +38,7 @@ pub mod abi;
 pub mod inspection;
 pub mod iterator;
 pub mod mutation;
+pub mod retired;
 use crate::{
     allocation::{self, AllocationHost},
     garray::ArrayHost,

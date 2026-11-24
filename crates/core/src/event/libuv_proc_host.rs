@@ -26,10 +26,8 @@ pub struct Host {
     pub option_env: usize,
     pub handle_pid: usize,
     pub pipe: unsafe extern "C" fn(*mut i32, i32, i32) -> i32,
-    pub spawn: unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_void) -> i32,
     pub close_fd: unsafe extern "C" fn(i32) -> i32,
     pub to_env: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-    pub free_env: unsafe extern "C" fn(*mut c_void),
     pub is_cmd: unsafe extern "C" fn(*const c_void) -> bool,
     pub log_failure: unsafe extern "C" fn(*mut c_void, i32),
     pub hide: u32,
@@ -45,6 +43,7 @@ pub struct Host {
 }
 unsafe extern "C" {
     static reovim_libuv_proc_host: Host;
+    pub(super) fn uv_spawn(loop_: *mut c_void, handle: *mut c_void, options: *const c_void) -> i32;
 }
 pub(crate) unsafe fn native_host() -> &'static Host {
     unsafe { &reovim_libuv_proc_host }
@@ -75,10 +74,8 @@ crate::foundations::layout!(
         option_env,
         handle_pid,
         pipe,
-        spawn,
         close_fd,
         to_env,
-        free_env,
         is_cmd,
         log_failure,
         hide,

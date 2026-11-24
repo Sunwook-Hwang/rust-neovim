@@ -34,56 +34,28 @@ pub struct FileEditHost {
     pub command_window: *mut *mut c_void,
     pub command_window_old: *mut *mut c_void,
     pub new_autocmd_buffer: *mut BufferReference,
-    pub atol: unsafe extern "C" fn(*const u8) -> i64,
-    pub fix_case: unsafe extern "C" fn(*mut u8),
-    pub reset_visual: unsafe extern "C-unwind" fn(),
-    pub valid_window: unsafe extern "C" fn(*const c_void) -> bool,
-    pub valid_any_window: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub valid_buffer: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub alternate_position: unsafe extern "C" fn(*mut c_void),
-    pub new_buffer: unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32, i32) -> *mut c_void,
-    pub last_position: unsafe extern "C" fn(*mut c_void) -> Position,
-    pub deleted_message: unsafe extern "C-unwind" fn(*mut u8),
-    pub copy_options: unsafe extern "C" fn(*mut c_void, i32),
-    pub undo_sync: unsafe extern "C" fn(bool),
-    pub close: unsafe extern "C-unwind" fn(*mut c_void, *mut c_void, i32, bool, bool) -> bool,
-    pub terminal_running: unsafe extern "C" fn(*const c_void) -> bool,
-    pub file_options: unsafe extern "C" fn(bool, *mut Exarg),
-    pub force_encoding: unsafe extern "C" fn(*mut Exarg),
-    pub window_options: unsafe extern "C" fn(*mut c_void),
-    pub prepare_help: unsafe extern "C" fn(),
-    pub is_help: unsafe extern "C" fn(*const c_void) -> bool,
-    pub listed: unsafe extern "C-unwind" fn(i32),
-    pub last_cursor: unsafe extern "C" fn(*mut c_void),
-    pub undo_save: unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32, bool) -> i32,
-    pub undo_unchanged: unsafe extern "C" fn(*mut c_void),
-    pub free_buffer: unsafe extern "C-unwind" fn(*mut c_void, i32),
-    pub clear_file: unsafe extern "C" fn(*mut c_void),
-    pub window_init: unsafe extern "C" fn(),
-    pub first_window: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-    pub update_folds: unsafe extern "C" fn(*mut c_void),
-    pub autochdir: unsafe extern "C-unwind" fn(),
-    pub open_buffer: unsafe extern "C-unwind" fn(bool, *mut Exarg, i32) -> i32,
-    pub swap_exists: unsafe extern "C-unwind" fn(*mut BufferReference),
-    pub autocmd_retval: unsafe extern "C-unwind" fn(i32, *mut c_void, *mut i32),
-    pub cursor_line: unsafe extern "C" fn() -> *mut u8,
-    pub changed_above: unsafe extern "C" fn(),
-    pub diff_add: unsafe extern "C" fn(*mut c_void),
-    pub diff_invalidate: unsafe extern "C" fn(*mut c_void),
-    pub spelllang: unsafe extern "C" fn(*mut c_void) -> *const u8,
-    pub parse_spell: unsafe extern "C-unwind" fn(*mut c_void) -> *mut u8,
-    pub check_line: unsafe extern "C" fn(*mut c_void),
-    pub check_column: unsafe extern "C" fn(*mut c_void),
-    pub check_lines: unsafe extern "C" fn(bool),
-    pub shortmess: unsafe extern "C" fn(i32) -> bool,
-    pub delay: unsafe extern "C-unwind" fn(bool),
-    pub message_start: unsafe extern "C" fn(),
-    pub fileinfo: unsafe extern "C-unwind" fn(i32, i32, bool),
-    pub now: unsafe extern "C" fn() -> i64,
-    pub keymap_init: unsafe extern "C-unwind" fn() -> *mut u8,
-    pub filled_lines: unsafe extern "C" fn(*mut c_void, i32, i32) -> i32,
-    pub terminal_size: unsafe extern "C" fn(*mut c_void),
-    pub error: unsafe extern "C-unwind" fn(),
+}
+unsafe fn parse_atol(mut p: *const u8) -> i64 {
+    unsafe {
+        while matches!(*p, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+            p = p.add(1);
+        }
+        let neg = if *p == b'-' {
+            p = p.add(1);
+            true
+        } else {
+            if *p == b'+' {
+                p = p.add(1);
+            }
+            false
+        };
+        let mut acc = 0i64;
+        while (*p).is_ascii_digit() {
+            acc = acc.wrapping_mul(10).wrapping_add(i64::from(*p - b'0'));
+            p = p.add(1);
+        }
+        if neg { acc.wrapping_neg() } else { acc }
+    }
 }
 unsafe fn field<T>(object: *mut c_void, index: usize, h: &FileEditHost) -> *mut T {
     unsafe { object.cast::<u8>().add(*h.offsets.add(index)).cast() }
@@ -93,8 +65,7 @@ unsafe fn id(h: &FileEditHost, index: usize) -> i32 {
 }
 /// # Safety
 /// Native buffer references are refreshed across autocmds. Offsets and signed option fields follow Native ABI; scrolloff retains the original option pointer throughout reentry.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_do_ecmd(
+pub(crate) unsafe extern "C-unwind" fn reovim_do_ecmd(
     number: i32,
     mut full: *mut u8,
     mut short: *mut u8,
@@ -107,7 +78,7 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
     unsafe {
         let h = &*host;
         let edit = &*h.editing;
-        let write = &*h.write;
+        let _write = &*h.write;
         let n = &*edit.normal;
         let r = &*n.range;
         let b = &*(*n.lifecycle).buffers;
@@ -136,7 +107,7 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
             (*e).do_ecmd_cmd
         };
         let mut old = MaybeUninit::<BufferReference>::uninit();
-        (b.set_ref)(old.as_mut_ptr(), *r.buffer);
+        super::ex_cmds_retired::set_bufref(old.as_mut_ptr(), *r.buffer);
         let mut old = old.assume_init();
         let mut reference = MaybeUninit::<BufferReference>::uninit();
         'edit: {
@@ -150,7 +121,7 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                     short = full;
                 }
                 if h.insensitive && !short.is_null() {
-                    (h.fix_case)(short);
+                    super::ex_cmds_retired::reovim_file_edit_case(short);
                 }
                 if flags & 0x30 != 0 && (full.is_null() || *full == 0) {
                     break 'edit;
@@ -164,7 +135,7 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                         full = *field(*r.buffer, 0, h);
                         short = *field(*r.buffer, 1, h);
                     }
-                    free_name = (write.fix_name)(full);
+                    free_name = super::ex_cmds_retired::fix_fname(full);
                     if !free_name.is_null() {
                         full = free_name;
                     }
@@ -189,15 +160,15 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                 )
             {
                 if number == 0 && other && !full.is_null() {
-                    (write.alternate)(full, short, new_line.max(0));
+                    super::ex_cmds_retired::setaltfname(full, short, new_line.max(0));
                 }
                 break 'edit;
             }
-            (h.reset_visual)();
-            if !old_window.is_null() && !(h.valid_window)(old_window) {
+            super::ex_cmds_retired::reset_VIsual();
+            if !old_window.is_null() && !crate::value::window::control::win_valid(old_window) {
                 old_window = ptr::null_mut();
             }
-            swap_command = (b.swap_command)(command, new_line);
+            swap_command = super::ex_cmds_retired::retired_set_swapcommand(command, new_line);
             let old_buffer;
             if other {
                 let previous_alt = *field::<i32>(*r.window, 6, h);
@@ -206,25 +177,30 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                         *field::<i32>(*r.window, 6, h) = read(*r.buffer, 3, r);
                     }
                     if !old_window.is_null() {
-                        (h.alternate_position)(old_window);
+                        super::ex_cmds_retired::buflist_altfpos(old_window);
                     }
                 }
                 let buffer = if number != 0 {
-                    (b.find_buffer)(number)
+                    super::ex_cmds_retired::buflist_findnr(number)
                 } else {
                     if flags & 0x30 != 0 {
                         let line = if command.is_null() {
                             0
                         } else {
-                            ((h.atol)(command) as i32).max(1)
+                            (parse_atol(command) as i32).max(1)
                         };
-                        let added = (h.new_buffer)(full, short, line, id(h, 1));
+                        let added = crate::value::window::frame::direct::buflist_new(
+                            full,
+                            short,
+                            line,
+                            id(h, 1),
+                        );
                         if !added.is_null() && flags & 0x20 != 0 {
                             *field::<i32>(*r.window, 6, h) = read(added, 3, r);
                         }
                         break 'edit;
                     }
-                    let buffer = (h.new_buffer)(
+                    let buffer = crate::value::window::frame::direct::buflist_new(
                         full,
                         short,
                         0,
@@ -233,7 +209,7 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                     if !old_window.is_null() {
                         old_window = *r.window;
                     }
-                    (b.set_ref)(&mut old, *r.buffer);
+                    super::ex_cmds_retired::set_bufref(&mut old, *r.buffer);
                     buffer
                 };
                 if buffer.is_null() {
@@ -245,7 +221,9 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                     {
                         *field::<i32>(winbuf, 2, h) -= 1;
                     }
-                    (h.error)();
+                    crate::message::emsg(
+                        c"E1546: Cannot switch to a closing buffer".as_ptr().cast(),
+                    );
                     break 'edit;
                 }
                 if *field::<i32>(*r.window, 6, h) == read::<i32>(buffer, 3, r) && previous_alt != 0
@@ -254,9 +232,9 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                 }
                 old_buffer = !read::<*mut c_void>(buffer, 2, r).is_null();
                 if old_buffer {
-                    (b.set_ref)(reference.as_mut_ptr(), buffer);
-                    (b.timestamp)(buffer);
-                    if !(b.valid_ref)(reference.as_mut_ptr())
+                    super::ex_cmds_retired::set_bufref(reference.as_mut_ptr(), buffer);
+                    super::ex_cmds_retired::reovim_buffer_check_timestamp(buffer);
+                    if !super::ex_cmds_retired::bufref_valid(reference.as_mut_ptr())
                         || *r.buffer != old.buffer
                         || reovim_aborting(ex)
                     {
@@ -264,7 +242,7 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                     }
                 }
                 if (old_buffer && new_line == 0) || new_line == -1 {
-                    let position = (h.last_position)(buffer);
+                    let position = super::ex_cmds_retired::reovim_file_edit_last_position(buffer);
                     new_line = position.line;
                     saved_column = position.col;
                 }
@@ -283,19 +261,19 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                     };
                     let mut saved_new = MaybeUninit::<BufferReference>::uninit();
                     ptr::copy_nonoverlapping(h.new_autocmd_buffer, saved_new.as_mut_ptr(), 1);
-                    (b.set_ref)(h.new_autocmd_buffer, buffer);
-                    ((*n.lifecycle).autocmd)(
+                    super::ex_cmds_retired::set_bufref(h.new_autocmd_buffer, buffer);
+                    crate::autocmd::apply_autocmds(
                         id(h, 4),
-                        ptr::null_mut(),
-                        ptr::null_mut(),
+                        ptr::null(),
+                        ptr::null(),
                         false,
                         *r.buffer,
                     );
                     *h.command_window_type = saved_type;
                     *h.command_window = saved_win;
                     *h.command_window_old = saved_old;
-                    if !(b.valid_ref)(h.new_autocmd_buffer) {
-                        (h.deleted_message)(name);
+                    if !super::ex_cmds_retired::bufref_valid(h.new_autocmd_buffer) {
+                        super::ex_cmds_retired::delbuf_msg(name);
                         ptr::copy_nonoverlapping(saved_new.as_ptr(), h.new_autocmd_buffer, 1);
                         break 'edit;
                     }
@@ -312,19 +290,25 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                         *field::<bool>(current_window, 7, h) = true;
                         *field::<i32>(buffer, 4, h) += 1;
                         if *r.buffer == old.buffer {
-                            (h.copy_options)(buffer, id(h, 5));
+                            super::ex_cmds_retired::buf_copy_options(buffer, id(h, 5));
                         }
-                        (h.undo_sync)(false);
+                        crate::storage::undo::reovim_undo_sync(
+                            false,
+                            (*crate::host_tables::storage_change()).undo,
+                        );
                         let terminal = *field::<*mut c_void>(*r.buffer, 24, h);
                         let action = if flags & 1 != 0
-                            || (!terminal.is_null() && (h.terminal_running)(terminal))
+                            || (!terminal.is_null()
+                                && super::ex_cmds_retired::terminal_running(terminal))
                         {
                             0
                         } else {
                             id(h, 6)
                         };
-                        let decremented = (h.close)(old_window, *r.buffer, action, false, false);
-                        if (h.valid_window)(current_window) {
+                        let decremented = super::ex_cmds_retired::close_buffer(
+                            old_window, *r.buffer, action, false, false,
+                        );
+                        if crate::value::window::control::win_valid(current_window) {
                             *field::<bool>(current_window, 7, h) = false;
                         }
                         *field::<i32>(buffer, 4, h) -= 1;
@@ -335,16 +319,16 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                             ptr::copy_nonoverlapping(saved_new.as_ptr(), h.new_autocmd_buffer, 1);
                             break 'edit;
                         }
-                        if !(b.valid_ref)(h.new_autocmd_buffer) {
-                            (h.deleted_message)(name);
+                        if !super::ex_cmds_retired::bufref_valid(h.new_autocmd_buffer) {
+                            super::ex_cmds_retired::delbuf_msg(name);
                             ptr::copy_nonoverlapping(saved_new.as_ptr(), h.new_autocmd_buffer, 1);
                             break 'edit;
                         }
                         if buffer == *r.buffer {
-                            if decremented && (h.valid_buffer)(was_buffer) {
+                            if decremented && super::ex_cmds_retired::buf_valid(was_buffer) {
                                 *field::<i32>(was_buffer, 2, h) += 1;
                             }
-                            if (h.valid_any_window)(old_window)
+                            if super::ex_cmds_retired::win_valid_any_tab(old_window)
                                 && (*field::<*mut c_void>(old_window, 5, h)).is_null()
                             {
                                 *field::<*mut c_void>(old_window, 5, h) = was_buffer;
@@ -362,11 +346,11 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                             *r.buffer = buffer;
                             *field::<i32>(buffer, 2, h) += 1;
                             if !old_buffer && !e.is_null() {
-                                (h.file_options)(true, e);
-                                (h.force_encoding)(e);
+                                super::ex_cmds_retired::set_file_options(true, e);
+                                super::ex_cmds_retired::set_forced_fenc(e);
                             }
                         }
-                        (h.window_options)(*r.buffer);
+                        super::ex_cmds_retired::get_winopts(*r.buffer);
                         got_options = true;
                     }
                     reovim_xfree(name.cast(), alloc);
@@ -385,16 +369,16 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
             redraw_inc = true;
             let buffer = *r.buffer;
             if flags & 2 != 0 || *h.keep_help {
-                (h.prepare_help)();
-            } else if !(h.is_help)(*r.buffer) {
-                (h.listed)(1);
+                super::ex_cmds_retired::prepare_help_buffer();
+            } else if !super::ex_cmds_retired::bt_help(*r.buffer) {
+                crate::value::window::frame::direct::set_buflisted(1);
             }
             if buffer != *r.buffer || reovim_aborting(ex) {
                 break 'edit;
             }
             *field::<bool>(*r.buffer, 10, h) = false;
             if !other && !old_buffer {
-                (h.last_cursor)(*r.window);
+                crate::value::marks::reovim_set_last_cursor(*r.window, crate::host_tables::mark());
                 if new_line == -1 || new_line == 0 {
                     let position = cursor(&*n.operations);
                     new_line = (*position).line;
@@ -406,30 +390,39 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                 } else {
                     reovim_xstrdup(*field(buffer, 1, h), alloc)
                 };
-                (b.set_ref)(reference.as_mut_ptr(), buffer);
+                super::ex_cmds_retired::set_bufref(reference.as_mut_ptr(), buffer);
                 if *field::<i32>(*r.buffer, 11, h) & 4 == 0
                     && (*h.undo_reload < 0 || lines(r) as i64 <= *h.undo_reload)
                 {
-                    (h.undo_sync)(false);
-                    if (h.undo_save)(*r.buffer, 0, lines(r) + 1, 0, true) == 0 {
+                    let undo = (*crate::host_tables::storage_change()).undo;
+                    crate::storage::undo::reovim_undo_sync(false, undo);
+                    if crate::storage::undo::save::reovim_undo_save_common(
+                        *r.buffer,
+                        0,
+                        lines(r) + 1,
+                        0,
+                        true,
+                        (*undo).save,
+                    ) == 0
+                    {
                         reovim_xfree(name.cast(), alloc);
                         break 'edit;
                     }
-                    (h.undo_unchanged)(*r.buffer);
-                    (h.free_buffer)(*r.buffer, id(h, 7));
+                    crate::storage::undo::reovim_undo_unchanged(*r.buffer, undo);
+                    super::ex_cmds_retired::buf_freeall(*r.buffer, id(h, 7));
                     read_flags = id(h, 8);
                 } else {
-                    (h.free_buffer)(*r.buffer, 0);
+                    super::ex_cmds_retired::buf_freeall(*r.buffer, 0);
                 }
-                if !(b.valid_ref)(reference.as_mut_ptr()) {
-                    (h.deleted_message)(name);
+                if !super::ex_cmds_retired::bufref_valid(reference.as_mut_ptr()) {
+                    super::ex_cmds_retired::delbuf_msg(name);
                     break 'edit;
                 }
                 reovim_xfree(name.cast(), alloc);
                 if buffer != *r.buffer || reovim_aborting(ex) {
                     break 'edit;
                 }
-                (h.clear_file)(*r.buffer);
+                super::ex_cmds_retired::buf_clear_file(*r.buffer);
                 (*field::<Position>(*r.buffer, 12, h)).line = 0;
                 (*field::<Position>(*r.buffer, 13, h)).line = 0;
             }
@@ -439,19 +432,24 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
             }
             (edit.check_argument)(*r.window);
             if !auto_buffer {
-                (h.window_init)();
+                super::ex_cmds_retired::curwin_init();
+                let tab_first_off = (*crate::host_tables::window()).tab_first;
                 let mut tab = *r.first_tab;
                 while !tab.is_null() {
-                    let mut window = (h.first_window)(tab);
+                    let mut window = if tab == *r.tab {
+                        *r.first_window
+                    } else {
+                        *tab.cast::<u8>().add(tab_first_off).cast::<*mut c_void>()
+                    };
                     while !window.is_null() {
                         if *field::<*mut c_void>(window, 5, h) == *r.buffer {
-                            (h.update_folds)(window);
+                            super::ex_cmds_retired::foldUpdateAll(window);
                         }
                         window = read(window, 5, r);
                     }
                     tab = read(tab, 10, r);
                 }
-                (h.autochdir)();
+                crate::value::window::frame::direct::do_autochdir();
                 let position = *cursor(&*n.operations);
                 topline = *field::<i32>(*r.window, 14, h);
                 if !old_buffer {
@@ -460,18 +458,33 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                     if flags & 0x40 != 0 {
                         read_flags |= id(h, 10);
                     }
-                    if reovim_should_abort((h.open_buffer)(false, e, read_flags), ex) {
+                    if reovim_should_abort(
+                        crate::value::window::frame::direct::open_buffer(
+                            false,
+                            e.cast(),
+                            read_flags,
+                        ),
+                        ex,
+                    ) {
                         result = 0;
                     }
                     if *h.swap_action == id(h, 11) {
                         result = 0;
                     }
-                    (h.swap_exists)(&mut old);
+                    crate::value::window::frame::direct::handle_swap_exists((&raw mut old).cast());
                 } else {
-                    (write.modelines)(id(h, 12));
-                    (h.autocmd_retval)(id(h, 13), *r.buffer, &mut result);
+                    crate::value::window::frame::direct::do_modelines(id(h, 12));
+                    super::ex_cmds_retired::reovim_file_edit_autocmd_retval(
+                        id(h, 13),
+                        *r.buffer,
+                        &mut result,
+                    );
                     if flags & 0x40 == 0 {
-                        (h.autocmd_retval)(id(h, 14), *r.buffer, &mut result);
+                        super::ex_cmds_retired::reovim_file_edit_autocmd_retval(
+                            id(h, 14),
+                            *r.buffer,
+                            &mut result,
+                        );
                     }
                 }
                 (edit.check_argument)(*r.window);
@@ -480,7 +493,7 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                     || current.col != position.col
                     || current.extra != position.extra
                 {
-                    let text = (h.cursor_line)();
+                    let text = super::ex_cmds_retired::get_cursor_line_ptr();
                     if current.line != position.line
                         || current.col != reovim_text_skipwhite(text).offset_from(text) as i32
                     {
@@ -491,16 +504,18 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                 if *field::<i32>(*r.window, 14, h) == topline {
                     topline = 0;
                 }
-                (h.changed_above)();
+                super::ex_cmds_retired::changed_line_abv_curs();
                 (display.title)();
             }
             if *field::<i32>(*r.window, 15, h) != 0 {
-                (h.diff_add)(*r.buffer);
-                (h.diff_invalidate)(*r.buffer);
+                super::ex_cmds_retired::diff_buf_add(*r.buffer);
+                super::ex_cmds_retired::diff_invalidate(*r.buffer);
             }
-            if got_options && *field::<i32>(*r.window, 16, h) != 0 && *(h.spelllang)(*r.window) != 0
+            if got_options
+                && *field::<i32>(*r.window, 16, h) != 0
+                && *crate::spell::retired::window_spelllang(*r.window) != 0
             {
-                (h.parse_spell)(*r.window);
+                super::ex_cmds_retired::parse_spelllang(*r.window);
             }
             if command.is_null() {
                 if new_column >= 0 {
@@ -510,10 +525,10 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                     (display.check_cursor)(*r.window);
                 } else if new_line > 0 {
                     (*cursor(&*n.operations)).line = new_line;
-                    (h.check_line)(*r.window);
+                    super::ex_cmds_retired::check_cursor_lnum(*r.window);
                     if saved_column >= 0 && *h.startofline == 0 {
                         (*cursor(&*n.operations)).col = saved_column;
-                        (h.check_column)(*r.window);
+                        super::ex_cmds_retired::check_cursor_col(*r.window);
                         (*cursor(&*n.operations)).extra = 0;
                         *field::<i32>(*r.window, 17, h) = 1;
                     } else {
@@ -526,10 +541,11 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                     ((*n.operations).begin)(id(h, 16));
                 }
             }
-            (h.check_lines)(false);
+            super::ex_cmds_retired::check_lnums(false);
             if old_buffer && !auto_buffer {
+                let msg_host = (*crate::host_tables::ui()).messages;
                 let saved = *n.scroll;
-                if (h.shortmess)(id(h, 17))
+                if super::ex_cmds_retired::shortmess(id(h, 17))
                     && *b.overwrite == 0
                     && !*b.exiting
                     && *(*n.exceptions).verbose == 0
@@ -537,22 +553,22 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                     *n.scroll = 0;
                 }
                 if *n.scroll == 0 {
-                    (h.delay)(false);
+                    crate::message::reovim_msg_check_for_delay(false, msg_host);
                 }
-                (h.message_start)();
+                crate::message::reovim_msg_start(msg_host);
                 *n.scroll = saved;
                 *h.message_scrolled_ignore = true;
-                if !(h.shortmess)(id(h, 18)) {
-                    (h.fileinfo)(0, 1, false);
+                if !super::ex_cmds_retired::shortmess(id(h, 18)) {
+                    super::ex_cmds_retired::fileinfo_unwind(0, 1, false);
                 }
                 *h.message_scrolled_ignore = false;
             }
-            *field::<i64>(*r.buffer, 18, h) = (h.now)();
+            *field::<i64>(*r.buffer, 18, h) = crate::os_time::reovim_os_time() as i64;
             if !command.is_null() {
                 reovim_do_cmdline(command, None, ptr::null_mut(), 1, h.commandline);
             }
             if *field::<i16>(*r.buffer, 19, h) & 1 != 0 {
-                (h.keymap_init)();
+                super::ex_cmds_retired::keymap_init();
             }
             *display.disabled -= 1;
             redraw_inc = false;
@@ -562,26 +578,31 @@ pub unsafe extern "C-unwind" fn reovim_do_ecmd(
                     *so = 999;
                 }
                 (display.topline)(*r.window);
-                *field::<i32>(*r.window, 20, h) =
-                    (h.filled_lines)(*r.window, 1, *field::<i32>(*r.window, 14, h));
+                *field::<i32>(*r.window, 20, h) = super::ex_cmds_retired::plines_m_win_fill(
+                    *r.window,
+                    1,
+                    *field::<i32>(*r.window, 14, h),
+                );
                 *so = saved;
                 (display.redraw_buffer)(id(h, 19));
             }
-            (h.autochdir)();
+            crate::value::window::frame::direct::do_autochdir();
         }
-        if (b.valid_ref)(&mut old) && !(*field::<*mut c_void>(old.buffer, 24, h)).is_null() {
-            (h.terminal_size)(*field(old.buffer, 24, h));
+        if super::ex_cmds_retired::bufref_valid(&mut old)
+            && !(*field::<*mut c_void>(old.buffer, 24, h)).is_null()
+        {
+            super::ex_cmds_retired::terminal_check_size(*field(old.buffer, 24, h));
         }
-        if (!(b.valid_ref)(&mut old) || *r.buffer != old.buffer)
+        if (!super::ex_cmds_retired::bufref_valid(&mut old) || *r.buffer != old.buffer)
             && !(*field::<*mut c_void>(*r.buffer, 24, h)).is_null()
         {
-            (h.terminal_size)(*field(*r.buffer, 24, h));
+            super::ex_cmds_retired::terminal_check_size(*field(*r.buffer, 24, h));
         }
         if redraw_inc {
             *display.disabled -= 1;
         }
         if swap_command {
-            (b.variable_string)(id(h, 20), ptr::null(), -1);
+            super::ex_cmds_retired::set_vim_var_string(id(h, 20), ptr::null(), -1);
         }
         reovim_xfree(free_name.cast(), alloc);
         result
@@ -608,56 +629,29 @@ crate::foundations::layout!(
         command_window_buffer,
         command_window,
         command_window_old,
-        new_autocmd_buffer,
-        atol,
-        fix_case,
-        reset_visual,
-        valid_window,
-        valid_any_window,
-        valid_buffer,
-        alternate_position,
-        new_buffer,
-        last_position,
-        deleted_message,
-        copy_options,
-        undo_sync,
-        close,
-        terminal_running,
-        file_options,
-        force_encoding,
-        window_options,
-        prepare_help,
-        is_help,
-        listed,
-        last_cursor,
-        undo_save,
-        undo_unchanged,
-        free_buffer,
-        clear_file,
-        window_init,
-        first_window,
-        update_folds,
-        autochdir,
-        open_buffer,
-        swap_exists,
-        autocmd_retval,
-        cursor_line,
-        changed_above,
-        diff_add,
-        diff_invalidate,
-        spelllang,
-        parse_spell,
-        check_line,
-        check_column,
-        check_lines,
-        shortmess,
-        delay,
-        message_start,
-        fileinfo,
-        now,
-        keymap_init,
-        filled_lines,
-        terminal_size,
-        error
+        new_autocmd_buffer
     }
 );
+
+pub(crate) unsafe fn do_ecmd(
+    number: i32,
+    full: *mut u8,
+    short: *mut u8,
+    e: *mut Exarg,
+    new_line: i32,
+    flags: i32,
+    old_window: *mut c_void,
+) -> i32 {
+    unsafe {
+        reovim_do_ecmd(
+            number,
+            full,
+            short,
+            e,
+            new_line,
+            flags,
+            old_window,
+            crate::host_tables::file_edit(),
+        )
+    }
+}

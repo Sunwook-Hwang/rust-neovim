@@ -1,0 +1,108 @@
+//! Startup and shutdown ordering for the editor's main event loop.
+use super::{channel, loop_state, multiqueue, proc, proc_host, runtime, server, stream};
+use crate::{
+    autocmd::commands as autocmd_commands,
+    environment::reovim_env_init,
+    input::os as os_input,
+    os_signal::{reovim_signal_init, reovim_signal_teardown},
+    storage::memline::lifecycle as memline_lifecycle,
+    terminal::{reovim_terminal_init, reovim_terminal_teardown},
+    ui,
+};
+use core::{ffi::c_void, ptr};
+
+unsafe extern "C" {
+    fn timer_teardown();
+
+    static mut exiting: bool;
+    static mut ui_client_channel_id: u64;
+    static mut ui_client_exit_status: i32;
+    static mut used_stdin: bool;
+    fn ui_client_stop();
+    fn ui_call_stop();
+}
+
+/// # Safety
+/// The three pointers refer to the native main loop, its events field and the resize queue slot.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_event_init(
+    main_loop: *mut c_void,
+    events: *const *mut c_void,
+    resize_events: *mut *mut c_void,
+) {
+    unsafe {
+        let host = runtime::native_host();
+        loop_state::reovim_event_loop_loop_init(main_loop, ptr::null_mut(), host);
+        reovim_env_init();
+        *resize_events =
+            multiqueue::reovim_multiqueue_new_child((*events).cast(), host.allocation).cast();
+        autocmd_commands::init();
+        reovim_signal_init();
+        channel::reovim_channel_channel_init(channel::native_host());
+        reovim_terminal_init();
+        ui::init();
+    }
+}
+
+/// # Safety
+/// The caller owns the main loop and passes its current event queue, possibly null during startup.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_event_teardown(
+    main_loop: *mut c_void,
+    events: *mut c_void,
+) -> bool {
+    unsafe {
+        if events.is_null() {
+            os_input::stop();
+            return true;
+        }
+        let host = runtime::native_host();
+        multiqueue::reovim_multiqueue_process_events(events.cast(), host.allocation);
+        loop_state::reovim_event_loop_loop_poll_events(main_loop, 0, host);
+        os_input::stop();
+        server::teardown_native();
+        channel::reovim_channel_channel_teardown(channel::native_host());
+        proc::reovim_event_proc_proc_teardown(main_loop, proc_host::native_host());
+        timer_teardown();
+        reovim_signal_teardown();
+        reovim_terminal_teardown();
+        loop_state::reovim_event_loop_loop_close(main_loop, true, host)
+    }
+}
+
+/// # Safety
+/// Called during process exit with valid native event and platform terminal services.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reovim_os_exit(
+    mut status: i32,
+    teardown: unsafe extern "C" fn() -> bool,
+    drain_output: unsafe extern "C" fn(),
+) -> i32 {
+    unsafe {
+        exiting = true;
+        if ui_client_channel_id != 0 {
+            ui_client_stop();
+            if status == 0 {
+                status = ui_client_exit_status;
+            }
+        } else {
+            ui::flush();
+            ui_call_stop();
+        }
+        if !teardown() && status == 0 {
+            status = 1;
+        }
+        // Teardown can dispatch queued events. Read the live channel again.
+        if ui_client_channel_id != 0 {
+            drain_output();
+        } else {
+            memline_lifecycle::close_all(true);
+        }
+        if used_stdin {
+            stream::set_blocking(0, true);
+        }
+        status
+    }
+}
+
+pub mod leave;

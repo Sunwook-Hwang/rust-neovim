@@ -1,0 +1,129 @@
+//! Resolve each diff anchor against the buffer and window that own its address.
+use super::DiffTabs;
+use crate::{
+    command::parser::{ParserHost, reovim_get_address},
+    options::{field, load},
+};
+use core::{ffi::c_void, ptr};
+
+pub(super) const MAX_ANCHORS: usize = 20;
+pub(super) const ANCHOR: i32 = 0x20000;
+
+#[repr(C)]
+pub(super) struct Anchors {
+    pub tabs: *const DiffTabs,
+    pub(super) local: usize,
+    pub(super) global: *const *mut u8,
+    pub(super) error: unsafe extern "C" fn(i32),
+}
+
+unsafe extern "C" {
+    static reovim_command_parser_host: ParserHost;
+}
+
+pub(super) unsafe extern "C" fn reovim_parse_diffanchors(
+    check_only: bool,
+    buf: *mut c_void,
+    anchors: *mut i32,
+    count: *mut i32,
+    h: &Anchors,
+) -> i32 {
+    unsafe {
+        let windows = (*h.tabs).windows();
+        let mut text = load::<*mut u8>(buf, h.local);
+        if *text == 0 {
+            text = *h.global;
+        }
+        let saved_win = *windows.current_win;
+        let saved_buf = *windows.current_buf;
+        let mut win = saved_win;
+        if !check_only {
+            win = *windows.first_win;
+            while !win.is_null()
+                && (load::<*mut c_void>(win, windows.win_buffer) != buf
+                    || load::<i32>(win, windows.win_diff) == 0)
+            {
+                win = load(win, windows.win_next);
+            }
+            if win.is_null() && *text != 0 {
+                (h.error)(0);
+                return 0;
+            }
+        }
+        let mut n = 0;
+        while n < MAX_ANCHORS && *text != 0 {
+            if *text == b',' {
+                return 0;
+            }
+            *windows.current_buf = buf;
+            *windows.current_win = win;
+            let mut error = ptr::null();
+            let line = reovim_get_address(
+                ptr::null_mut(),
+                &mut text,
+                0,
+                check_only,
+                true,
+                0,
+                1,
+                &mut error,
+                &raw const reovim_command_parser_host,
+            );
+            *windows.current_buf = saved_buf;
+            *windows.current_win = saved_win;
+            if !error.is_null() {
+                crate::message::emsg(error);
+            }
+            if text.is_null() || !matches!(*text, 0 | b',') {
+                return 0;
+            }
+            if !check_only
+                && (line == i32::MAX
+                    || line <= 0
+                    || i64::from(line) > i64::from(load::<i32>(buf, windows.buf_lines)) + 1)
+            {
+                (h.error)(1);
+                return 0;
+            }
+            if !anchors.is_null() {
+                *anchors.add(n) = line;
+            }
+            if *text == b',' {
+                text = text.add(1);
+            }
+            n += 1;
+        }
+        if *text != 0 {
+            (h.error)(2);
+            return 0;
+        }
+        if !count.is_null() {
+            *count = n as i32;
+        }
+        1
+    }
+}
+
+pub(super) unsafe fn reovim_diffanchors_changed(local: bool, h: &Anchors) -> i32 {
+    unsafe {
+        let tabs = &*h.tabs;
+        let windows = tabs.windows();
+        let result = reovim_parse_diffanchors(
+            true,
+            *windows.current_buf,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            h,
+        );
+        if result != 0 && *tabs.flags & ANCHOR != 0 {
+            let mut tab = *windows.first_tab;
+            while !tab.is_null() {
+                if !local || tabs.slot(tab, *windows.current_buf).is_some() {
+                    *field::<i32>(tab, tabs.invalid) = 1;
+                }
+                tab = load(tab, windows.tab_next);
+            }
+        }
+        result
+    }
+}

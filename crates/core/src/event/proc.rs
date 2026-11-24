@@ -2,10 +2,12 @@
 use super::{
     loop_state::{self, read, write},
     multiqueue as q,
-    proc_host::{Host, native_host},
-    stream,
+    proc_host::{self, Host, native_host},
+    runtime as event_runtime, stream, stream_host,
 };
-use crate::allocation::reovim_xrealloc;
+use crate::{
+    allocation::reovim_xrealloc, os_shell::reovim_shell_free_argv, os_time::reovim_os_hrtime,
+};
 use core::{ffi::c_void, mem, ptr};
 type Internal = unsafe extern "C" fn(*mut c_void);
 type Exit = unsafe extern "C" fn(*mut c_void, i32, *mut c_void);
@@ -30,16 +32,15 @@ unsafe fn until(
     mut done: impl FnMut() -> bool,
 ) {
     unsafe {
-        let r = runtime(h);
         let mut remaining = ms;
-        let mut before = if remaining > 0 { (r.hrtime)() } else { 0 };
+        let mut before = if remaining > 0 { reovim_os_hrtime() } else { 0 };
         while !done() {
             process(loop_, queue, remaining, h);
             if remaining == 0 {
                 break;
             }
             if remaining > 0 {
-                let now = (r.hrtime)();
+                let now = reovim_os_hrtime();
                 remaining = remaining.wrapping_sub((now.wrapping_sub(before) / 1_000_000) as i64);
                 before = now;
                 if remaining <= 0 {
@@ -84,7 +85,7 @@ unsafe fn free(p: *mut c_void, h: &Host) {
     unsafe {
         let argv = read::<*mut c_void>(p, h.argv);
         if !argv.is_null() {
-            (h.free_argv)(argv);
+            reovim_shell_free_argv(argv.cast());
             write(p, h.argv, ptr::null_mut::<c_void>());
         }
     }
@@ -134,7 +135,7 @@ unsafe fn close(p: *mut c_void, h: &Host) {
         assert!(!read::<bool>(p, h.closed));
         write(p, h.closed, true);
         if read::<bool>(p, h.detach) && kind == h.uv_kind {
-            (h.unref)(p.byte_add(h.uv_process));
+            proc_host::uv_unref(p.byte_add(h.uv_process));
         }
         if kind == h.uv_kind {
             super::libuv_proc::close(p, super::libuv_proc::native_host());
@@ -149,7 +150,7 @@ unsafe fn stop(p: *mut c_void, h: &Host) {
             return;
         }
         let r = runtime(h);
-        write(p, h.stopped_time, (r.hrtime)());
+        write(p, h.stopped_time, reovim_os_hrtime());
         let kind = read::<i32>(p, h.kind);
         if kind == h.uv_kind {
             write(p, h.exit_signal, h.term_signal as u8);
@@ -160,7 +161,7 @@ unsafe fn stop(p: *mut c_void, h: &Host) {
             (h.pty_close_master)(p);
         }
         let loop_ = read::<*mut c_void>(p, h.loop_);
-        (r.timer_start)(loop_.byte_add(r.children_kill_timer), kill_native, 2000, 0);
+        event_runtime::uv_timer_start(loop_.byte_add(r.children_kill_timer), kill_native, 2000, 0);
     }
 }
 unsafe fn kill(handle: *mut c_void, h: &Host) {
@@ -182,7 +183,12 @@ unsafe fn kill(handle: *mut c_void, h: &Host) {
                 write(p, h.exit_signal, h.term_signal as u8);
                 (h.tree_kill)(read(p, h.pid), h.term_signal);
                 write(p, h.stopped_time, u64::MAX);
-                (r.timer_start)(loop_.byte_add(r.children_kill_timer), kill_native, 2000, 0);
+                event_runtime::uv_timer_start(
+                    loop_.byte_add(r.children_kill_timer),
+                    kill_native,
+                    2000,
+                    0,
+                );
             }
         }
     }
@@ -196,7 +202,7 @@ unsafe fn spawn(p: *mut c_void, input: bool, out: bool, err: bool, h: &Host) -> 
         for (offset, enabled) in [(h.input, input), (h.out, out), (h.err, err)] {
             let s = p.byte_add(offset);
             if enabled {
-                (sh.pipe_init)(loop_.byte_add(r.loop_uv), s.byte_add(sh.uv), 0);
+                stream_host::uv_pipe_init(loop_.byte_add(r.loop_uv), s.byte_add(sh.uv), 0);
             } else {
                 write(s, sh.closed, true);
             }
@@ -212,11 +218,11 @@ unsafe fn spawn(p: *mut c_void, input: bool, out: bool, err: bool, h: &Host) -> 
         if status != 0 {
             for (offset, enabled) in [(h.input, input), (h.out, out), (h.err, err)] {
                 if enabled {
-                    (r.close)(p.byte_add(offset).byte_add(sh.uv), None);
+                    event_runtime::uv_close(p.byte_add(offset).byte_add(sh.uv), None);
                 }
             }
             if kind == h.uv_kind {
-                (r.close)(p.byte_add(h.uv_process), None);
+                event_runtime::uv_close(p.byte_add(h.uv_process), None);
             } else {
                 close(p, h);
             }
@@ -332,7 +338,7 @@ unsafe fn flush(p: *mut c_void, s: *mut c_void, h: &Host) {
         let mut maximum = usize::MAX;
         if h.windows || kind != h.pty_kind || *h.tearing_down {
             let mut size = 0i32;
-            if (h.recv_size)(s.byte_add(sh.uv), &mut size) != 0 {
+            if proc_host::uv_recv_buffer_size(s.byte_add(sh.uv), &mut size) != 0 {
                 size = rh.block_size as i32;
             }
             maximum = read::<usize>(s, rh.num_bytes).wrapping_add(size as usize);
@@ -378,7 +384,7 @@ unsafe fn exit_event(argv: *mut *mut c_void, h: &Host) {
         let timer = h.main_loop.byte_add(r.exit_delay_timer);
         if *h.exit_delay != 0 {
             write(timer, r.handle_data, *argv);
-            (r.timer_start)(timer, exit_delay_native, 0, 0);
+            event_runtime::uv_timer_start(timer, exit_delay_native, 0, 0);
             return;
         }
         if !*h.exiting {
@@ -396,13 +402,18 @@ unsafe fn exit_delay(_handle: *mut c_void, h: &Host) {
     unsafe {
         let r = runtime(h);
         let timer = h.main_loop.byte_add(r.exit_delay_timer);
-        (r.timer_stop)(timer);
+        event_runtime::uv_timer_stop(timer);
         dispatch(
             read(h.main_loop, r.loop_fast_events),
             exit_native,
             read(timer, r.handle_data),
             h,
         );
+    }
+}
+pub(crate) unsafe fn exit_on_closed_native(status: i32) {
+    unsafe {
+        exit_on_closed(status, native_host());
     }
 }
 unsafe fn exit_on_closed(status: i32, h: &Host) {
@@ -477,25 +488,48 @@ unsafe extern "C" fn stream_close_native(s: *mut c_void, data: *mut c_void) {
         on_stream_close(s, data, native_host());
     }
 }
-macro_rules! export {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Native process/loop layout and callback lifetimes obey the static host contract.
- #[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*h:*const Host)->$ret{unsafe{$kernel($($arg,)*&*h)}}
-}}
-export!(reovim_event_proc_proc_spawn,spawn,(p:*mut c_void,input:bool,out:bool,err:bool)->i32);
-export!(reovim_event_proc_proc_teardown,teardown,(loop_:*mut c_void)->());
-export!(reovim_event_proc_proc_close_streams,close_streams,(p:*mut c_void)->());
-export!(reovim_event_proc_proc_wait,wait,(p:*mut c_void,ms:i32,events:*mut q::Queue)->i32);
-export!(reovim_event_proc_proc_stop,stop,(p:*mut c_void)->());
-export!(reovim_event_proc_proc_free,free,(p:*mut c_void)->());
-export!(reovim_event_proc_children_kill_cb,kill,(handle:*mut c_void)->());
-export!(reovim_event_proc_proc_close_event,close_event,(argv:*mut *mut c_void)->());
-export!(reovim_event_proc_decref,decref,(p:*mut c_void)->());
-export!(reovim_event_proc_proc_close,close,(p:*mut c_void)->());
-export!(reovim_event_proc_flush_stream,flush,(p:*mut c_void,s:*mut c_void)->());
-export!(reovim_event_proc_proc_close_handles,close_handles,(argv:*mut *mut c_void)->());
-export!(reovim_event_proc_exit_delay_cb,exit_delay,(handle:*mut c_void)->());
-export!(reovim_event_proc_exit_event,exit_event,(argv:*mut *mut c_void)->());
-export!(reovim_event_proc_exit_on_closed_chan,exit_on_closed,(status:i32)->());
-export!(reovim_event_proc_on_proc_exit,on_exit,(p:*mut c_void)->());
-export!(reovim_event_proc_on_proc_stream_close,on_stream_close,(s:*mut c_void,data:*mut c_void)->());
+macro_rules! export {
+    (shim $name:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Native process/loop layout and callback lifetimes obey the static host contract.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name($($arg: $ty,)* h: *const Host) -> $ret {
+            unsafe { $kernel($($arg,)* &*h) }
+        }
+    };
+    (helper $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        #[allow(dead_code)]
+        pub(crate) unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
+            unsafe { $kernel($($arg,)* &*h) }
+        }
+    };
+    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        pub(crate) unsafe fn $helper($($arg: $ty,)* h: *const Host) -> $ret {
+            unsafe { $kernel($($arg,)* &*h) }
+        }
+        /// # Safety
+        /// Retains Neovim's C process entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* native_host()) }
+        }
+    };
+    (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Retains Neovim's C process entry point contract.
+        #[unsafe(export_name = $c_name)]
+        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
+            unsafe { $kernel($($arg,)* native_host()) }
+        }
+    };
+}
+export!(entry "proc_spawn", entry_proc_spawn, reovim_event_proc_proc_spawn, spawn, (p: *mut c_void, input: bool, out: bool, err: bool) -> i32);
+export!(entry "proc_teardown", entry_proc_teardown, reovim_event_proc_proc_teardown, teardown, (loop_: *mut c_void) -> ());
+export!(entry "proc_close_streams", entry_proc_close_streams, close_streams, (p: *mut c_void) -> ());
+export!(entry "proc_wait", entry_proc_wait, reovim_event_proc_proc_wait, wait, (p: *mut c_void, ms: i32, events: *mut q::Queue) -> i32);
+export!(entry "proc_stop", entry_proc_stop, reovim_event_proc_proc_stop, stop, (p: *mut c_void) -> ());
+export!(entry "proc_free", entry_proc_free, reovim_event_proc_proc_free, free, (p: *mut c_void) -> ());
+export!(entry "exit_on_closed_chan", entry_exit_on_closed_chan, exit_on_closed, (status: i32) -> ());
+export!(shim reovim_event_proc_children_kill_cb, kill, (handle: *mut c_void) -> ());
+export!(shim reovim_event_proc_decref, decref, (p: *mut c_void) -> ());
+export!(helper reovim_event_proc_on_proc_stream_close, on_stream_close, (s: *mut c_void, data: *mut c_void) -> ());

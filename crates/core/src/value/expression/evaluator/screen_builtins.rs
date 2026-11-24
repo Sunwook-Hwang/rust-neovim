@@ -88,3 +88,6 @@ crate::foundations::layout!(
         pending_comp_index_update
     }
 );
+
+#[path = "screen_builtins_funcs_retired.rs"]
+pub(crate) mod screen_builtins_funcs_retired;

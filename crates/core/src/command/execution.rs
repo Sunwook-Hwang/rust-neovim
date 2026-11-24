@@ -30,16 +30,32 @@ pub struct ExecutionHost {
     pub exiting: *const bool,
     pub terminal_offset: usize,
     pub autocmd_getter: *const c_void,
-    pub command_undefined: unsafe extern "C" fn() -> bool,
-    pub undefined: unsafe extern "C-unwind" fn(*const u8) -> i32,
     pub breakpoint: unsafe extern "C-unwind" fn(*mut Exarg),
-    pub error_text: unsafe extern "C" fn(i32) -> *const u8,
     pub ask: unsafe extern "C-unwind" fn() -> i32,
-    pub trailing_error: unsafe extern "C" fn(*const u8) -> *const u8,
-    pub source_finished: unsafe extern "C" fn(Option<Getter>, *mut c_void) -> bool,
     pub function_returned: unsafe extern "C" fn() -> i32,
     pub finish: unsafe extern "C-unwind" fn(*mut Exarg, bool),
     pub return_value: unsafe extern "C-unwind" fn(*mut Exarg, bool, bool, *mut c_void) -> bool,
+}
+fn error_text(kind: i32) -> *const u8 {
+    match kind {
+        0 => c"E464: Ambiguous use of user-defined command"
+            .as_ptr()
+            .cast(),
+        1 => c"E492: Not an editor command".as_ptr().cast(),
+        2 => c"E48: Not allowed in sandbox".as_ptr().cast(),
+        3 => c"E21: Cannot make changes, 'modifiable' is off"
+            .as_ptr()
+            .cast(),
+        4 => c"E11: Invalid in command-line window; <CR> executes, CTRL-C quits"
+            .as_ptr()
+            .cast(),
+        5 => c"E481: No range allowed".as_ptr().cast(),
+        6 => c"E477: No ! allowed".as_ptr().cast(),
+        7 => c"E493: Backwards range given".as_ptr().cast(),
+        8 => c"E474: Invalid argument".as_ptr().cast(),
+        9 => c"E494: Use w or w>>".as_ptr().cast(),
+        _ => c"E471: Argument required".as_ptr().cast(),
+    }
 }
 unsafe fn id(h: &ExecutionHost, i: usize) -> i32 {
     unsafe { *h.ids.add(i) }
@@ -139,7 +155,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 && e.cmdidx == l.count
                 && e.skip == 0
                 && (*e.cmd).is_ascii_uppercase()
-                && (h.command_undefined)()
+                && crate::autocmd::dispatch::direct::has_event(id(h, 15))
             {
                 let mut end = e.cmd;
                 while (*end).is_ascii_alphanumeric() {
@@ -148,7 +164,13 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 let name =
                     reovim_xmemdupz(e.cmd.cast(), end.offset_from(e.cmd) as usize, a.allocation)
                         .cast::<u8>();
-                let result = (h.undefined)(name);
+                let result = i32::from(crate::autocmd::apply_autocmds(
+                    id(h, 15),
+                    name,
+                    name,
+                    true,
+                    ptr::null_mut(),
+                ));
                 reovim_xfree(name.cast(), a.allocation);
                 tail = if result != 0 && !reovim_aborting(life.primitive) {
                     reovim_cmd_find_ex_command(
@@ -162,13 +184,13 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             }
             if tail.is_null() {
                 if e.skip == 0 {
-                    error = (h.error_text)(0);
+                    error = error_text(0);
                 }
                 break 'command;
             }
             if e.cmdidx == l.count {
                 if e.skip == 0 {
-                    copy_error((h.error_text)(1), f.io, f.io_size);
+                    copy_error(error_text(1), f.io, f.io_size);
                     let name = if after_modifier.is_null() {
                         *cmdline
                     } else {
@@ -191,7 +213,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             }
             if e.skip == 0 {
                 if *d.sandbox != 0 && e.argt & 0x40000 == 0 {
-                    error = (h.error_text)(2);
+                    error = error_text(2);
                     break 'command;
                 }
                 let terminal = *(*r.buffer)
@@ -202,12 +224,12 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                     && e.argt & 0x100000 != 0
                     && !(!terminal.is_null() && (e.cmdidx == id(h, 1) || e.cmdidx == id(h, 2)))
                 {
-                    error = (h.error_text)(3);
+                    error = error_text(3);
                     break 'command;
                 }
                 if e.cmdidx >= 0 {
                     if *d.command_window != 0 && e.argt & 0x80000 == 0 {
-                        error = (h.error_text)(4);
+                        error = error_text(4);
                         break 'command;
                     }
                     if (d.text_locked)() && e.argt & 0x1000000 == 0 {
@@ -225,19 +247,19 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                     break 'command;
                 }
                 if !ni && e.argt & 1 == 0 && e.addr_count > 0 {
-                    error = (h.error_text)(5);
+                    error = error_text(5);
                     break 'command;
                 }
             }
             if !ni && e.argt & 2 == 0 && e.forceit != 0 {
-                error = (h.error_text)(6);
+                error = error_text(6);
                 break 'command;
             }
             if e.skip == 0 && !ni && e.argt & 1 != 0 {
                 if *d.global_busy == 0 && e.line1 > e.line2 {
                     if *d.silent == 0 {
                         if flags & id(h, 0) != 0 || *d.exmode {
-                            error = (h.error_text)(7);
+                            error = error_text(7);
                             break 'command;
                         }
                         if (h.ask)() != b'y' as i32 {
@@ -276,7 +298,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 while *e.arg == b'+' && *e.arg.add(1) == b'+' {
                     if reovim_cmd_getargopt((&mut e as *mut Exarg).cast(), l.arguments) == 0 && !ni
                     {
-                        error = (h.error_text)(8);
+                        error = error_text(8);
                         break 'command;
                     }
                 }
@@ -285,7 +307,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 if *e.arg == b'>' {
                     e.arg = e.arg.add(1);
                     if *e.arg != b'>' {
-                        error = (h.error_text)(9);
+                        error = error_text(9);
                         break 'command;
                     }
                     e.arg = reovim_text_skipwhite(e.arg.add(1));
@@ -347,11 +369,15 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 && *e.arg != b'"'
                 && (*e.arg != b'|' || e.argt & 0x100 == 0)
             {
-                error = (h.trailing_error)(e.arg);
+                error = super::services::reovim_ex_errmsg(
+                    c"E488: Trailing characters: %s".as_ptr().cast(),
+                    e.arg,
+                    d.services,
+                );
                 break 'command;
             }
             if !ni && e.argt & 0x80 != 0 && *e.arg == 0 {
-                error = (h.error_text)(10);
+                error = error_text(10);
                 break 'command;
             }
             if reovim_skip_command(&e, h.parser) {
@@ -364,7 +390,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
             if *ex.rethrow {
                 (life.do_throw)(stack.cast());
             } else if *n.check_stack {
-                if (h.source_finished)(getter, cookie) {
+                if crate::runtime::lines::reovim_source_finished(getter, cookie) {
                     (h.finish)(&mut e, true);
                 } else if reovim_cmd_getline_equal(raw_getter, cookie, n.function_getter, n.lines)
                     && (h.function_returned)() != 0
@@ -388,7 +414,7 @@ pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
                 }
                 reovim_append_command(*e.cmdlinep, d.filename);
             }
-            (d.error)(error);
+            crate::message::emsg(error);
         }
         reovim_do_errthrow(
             stack.cast(),
@@ -421,13 +447,8 @@ crate::foundations::layout!(
         exiting,
         terminal_offset,
         autocmd_getter,
-        command_undefined,
-        undefined,
         breakpoint,
-        error_text,
         ask,
-        trailing_error,
-        source_finished,
         function_returned,
         finish,
         return_value

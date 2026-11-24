@@ -102,3 +102,6 @@ crate::foundations::layout!(
         name
     }
 );
+
+#[path = "syntax_builtins_funcs_retired.rs"]
+pub(crate) mod syntax_builtins_funcs_retired;

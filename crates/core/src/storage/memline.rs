@@ -145,12 +145,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_get_impl(
 }
 
 #[inline(never)]
-unsafe fn ml_get_impl_slow(
-    b: *mut c_void,
-    mut n: i32,
-    change: bool,
-    host: *const Host,
-) -> *mut u8 {
+unsafe fn ml_get_impl_slow(b: *mut c_void, mut n: i32, change: bool, host: *const Host) -> *mut u8 {
     unsafe {
         let h = &*host;
         let l = lines(b, h);
@@ -251,11 +246,13 @@ pub unsafe extern "C" fn reovim_ml_deleted_len(
                 prefix += 1;
             }
             len = prefix;
-        } else {
-            let maximum = string_len(text) as isize;
-            if len == -1 || len > maximum {
-                len = maximum;
+        } else if len >= 0 {
+            unsafe extern "C" {
+                fn strnlen(text: *const core::ffi::c_char, bound: usize) -> usize;
             }
+            len = strnlen(text.cast(), len as usize) as isize;
+        } else if len == -1 {
+            len = string_len(text) as isize;
         }
         let bytes = (len as usize).wrapping_add(1);
         *field::<usize>(b, h.deleted_bytes) =
@@ -1468,10 +1465,58 @@ pub unsafe extern "C-unwind" fn reovim_ml_delete_impl(
 pub unsafe extern "C-unwind" fn reovim_ml_update_chunk(
     b: *mut c_void,
     line: i32,
-    mut len: i32,
+    len: i32,
     kind: i32,
     host: *const Host,
 ) {
+    unsafe {
+        if !add_line_cached(b, line, len, kind, &*host) {
+            update_chunk(b, line, len, kind, host);
+        }
+    }
+}
+/// The common append case: a line added right after the previous one, in a chunk that
+/// neither grows the chunk array nor splits. Returns false, without changing anything,
+/// whenever the general update below has more to do.
+#[inline]
+unsafe fn add_line_cached(b: *mut c_void, line: i32, len: i32, kind: i32, h: &Host) -> bool {
+    unsafe {
+        let l = lines(b, h);
+        if kind != 1
+            || len == 0
+            || (*l).chunk_count == -1
+            || (*l).chunks.is_null()
+            || b != *h.last_buffer
+            || line != *h.last_line + 1
+            || (*l).chunk_count + 1 >= (*l).chunk_capacity
+        {
+            return false;
+        }
+        let mut current_line = *h.last_chunk_line;
+        let mut current_index = *h.last_chunk;
+        if current_index < (*l).chunk_count - 1
+            && line >= current_line + (*(*l).chunks.add(current_index as usize)).lines
+        {
+            current_line += (*(*l).chunks.add(current_index as usize)).lines;
+            current_index += 1;
+        }
+        let chunk = (*l).chunks.add(current_index as usize);
+        let added = (*chunk).lines + 1;
+        if added >= 800
+            || (added >= 400 && current_index == (*l).chunk_count - 1 && (*l).count - line <= 1)
+        {
+            return false;
+        }
+        (*chunk).bytes += len;
+        (*chunk).lines = added;
+        *h.last_line = line;
+        *h.last_chunk_line = current_line;
+        *h.last_chunk = current_index;
+        true
+    }
+}
+#[inline(never)]
+unsafe fn update_chunk(b: *mut c_void, line: i32, mut len: i32, kind: i32, host: *const Host) {
     unsafe {
         let h = &*host;
         let l = lines(b, h);
@@ -1757,8 +1802,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_find_offset(
 
 // Position iteration shares the same cached-line controller as text mutation.
 unsafe extern "C" {
-    fn utf_head_off(base: *const u8, p: *const u8) -> i32;
-    fn utfc_ptr2len(p: *const u8) -> i32;
+    static reovim_mbyte_host: crate::value::mbyte::MbyteHost;
 }
 /// # Safety
 /// Position references a live current-buffer line and valid byte column.
@@ -1894,7 +1938,7 @@ pub unsafe extern "C-unwind" fn reovim_ml_increment(
         if (*p).col != i32::MAX {
             let text = reovim_ml_position(p, host);
             if *text != 0 {
-                let len = utfc_ptr2len(text);
+                let len = crate::grapheme::reovim_utfc_ptr2len(text, reovim_mbyte_host.compose);
                 (*p).col += len;
                 return if *text.add(len as usize) != 0 { 0 } else { 2 };
             }
@@ -1949,7 +1993,11 @@ pub unsafe extern "C-unwind" fn reovim_ml_decrement(
         if (*p).col == i32::MAX || result == 1 {
             (*p).col = reovim_ml_get_length(*(*h).current, (*p).line, h);
         }
-        (*p).col -= utf_head_off(text, text.add((*p).col as usize));
+        (*p).col -= crate::value::mbyte::reovim_utf_head_off(
+            text,
+            text.add((*p).col as usize),
+            &raw const reovim_mbyte_host,
+        );
         result
     }
 }
@@ -1979,3 +2027,167 @@ pub mod report;
 pub mod selection;
 
 pub mod recovery;
+
+pub mod native;
+
+pub(crate) unsafe fn ml_append_buf(
+    b: *mut c_void,
+    n: i32,
+    text: *mut u8,
+    len: i32,
+    newfile: bool,
+) -> i32 {
+    unsafe { reovim_ml_append_buffer(b, n, text, len, newfile, crate::host_tables::memline()) }
+}
+
+pub(crate) unsafe fn ml_delete_buf(b: *mut c_void, n: i32, message: bool) -> i32 {
+    unsafe { reovim_ml_delete_buffer(b, n, message, crate::host_tables::memline()) }
+}
+
+pub(crate) unsafe fn ml_replace_buf(
+    b: *mut c_void,
+    n: i32,
+    text: *mut u8,
+    copy: bool,
+    noalloc: bool,
+) -> i32 {
+    unsafe { reovim_ml_replace_buf(b, n, text, copy, noalloc, crate::host_tables::memline()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        grapheme::reovim_utfc_ptr2len,
+        value::mbyte::{MbyteHost, reovim_utf_head_off},
+    };
+    use core::ptr;
+
+    unsafe extern "C" fn compose_combining(
+        _first: *const u8,
+        second: *const u8,
+        _state: *mut i32,
+    ) -> bool {
+        // Treat U+0301 COMBINING ACUTE ACCENT (0xCC 0x81) as composing.
+        unsafe { *second == 0xcc && *second.add(1) == 0x81 }
+    }
+
+    unsafe extern "C" fn boundclass_stub(c: i32) -> i32 {
+        // Mark U+0301 as Extend (boundclass 6), others as Other (0).
+        if c == 0x0301 { 6 } else { 0 }
+    }
+
+    unsafe extern "C" fn false_i32(_: i32) -> bool {
+        false
+    }
+
+    fn mock_mbyte_host(arabic: &i32, bidi: &i32) -> MbyteHost {
+        MbyteHost {
+            viewport: ptr::null(),
+            cmp_flags: ptr::null(),
+            compose: compose_combining,
+            boundclass: boundclass_stub,
+            arabic,
+            bidi,
+            io: ptr::null_mut(),
+            io_size: 0,
+            utf8_lengths_zero: ptr::null(),
+            iscomposing: false_i32,
+            current_buf: ptr::null(),
+            internal_encoding: ptr::null(),
+        }
+    }
+
+    #[test]
+    fn memline_has_no_utf_extern_trampolines() {
+        let src = include_str!("memline.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(
+            !src.contains("fn utf_head_off("),
+            "storage/memline.rs must call crate::value::mbyte::reovim_utf_head_off directly"
+        );
+        assert!(
+            !src.contains("fn utfc_ptr2len("),
+            "storage/memline.rs must call crate::grapheme::reovim_utfc_ptr2len directly"
+        );
+    }
+
+    #[test]
+    fn direct_utf_head_off_and_utfc_ptr2len_handle_ascii_multibyte_and_invalid() {
+        let (arabic, bidi) = (0i32, 0i32);
+        let host = mock_mbyte_host(&arabic, &bidi);
+        unsafe {
+            // ASCII + NUL
+            let ascii = b"ab\0";
+            assert_eq!(reovim_utfc_ptr2len(ascii.as_ptr(), host.compose), 1);
+            assert_eq!(reovim_utfc_ptr2len(ascii.as_ptr().add(2), host.compose), 0);
+            assert_eq!(
+                reovim_utf_head_off(ascii.as_ptr(), ascii.as_ptr(), &host),
+                0
+            );
+            assert_eq!(
+                reovim_utf_head_off(ascii.as_ptr(), ascii.as_ptr().add(1), &host),
+                0
+            );
+
+            // 2-byte ('é' = C3 A9), 3-byte ('日' = E6 97 A5), 4-byte ('😀' = F0 9F 98 80)
+            let multi = "é日😀\0".as_bytes();
+            assert_eq!(reovim_utfc_ptr2len(multi.as_ptr(), host.compose), 2);
+            assert_eq!(reovim_utfc_ptr2len(multi.as_ptr().add(2), host.compose), 3);
+            assert_eq!(reovim_utfc_ptr2len(multi.as_ptr().add(5), host.compose), 4);
+            assert_eq!(
+                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr(), &host),
+                0
+            );
+            assert_eq!(
+                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(1), &host),
+                1
+            );
+            assert_eq!(
+                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(4), &host),
+                2
+            );
+            assert_eq!(
+                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(8), &host),
+                3
+            );
+
+            // Composing cluster: 'e' + U+0301 (0x65 0xCC 0x81)
+            let cluster = b"e\xcc\x81x\0";
+            assert_eq!(reovim_utfc_ptr2len(cluster.as_ptr(), host.compose), 3);
+            assert_eq!(
+                reovim_utf_head_off(cluster.as_ptr(), cluster.as_ptr().add(1), &host),
+                1
+            );
+            assert_eq!(
+                reovim_utf_head_off(cluster.as_ptr(), cluster.as_ptr().add(2), &host),
+                2
+            );
+
+            // Invalid lead bytes and lone continuation bytes
+            let invalid = b"\xff\x80\xe2x\0";
+            assert_eq!(reovim_utfc_ptr2len(invalid.as_ptr(), host.compose), 1);
+            assert_eq!(
+                reovim_utfc_ptr2len(invalid.as_ptr().add(1), host.compose),
+                1
+            );
+            assert_eq!(
+                reovim_utfc_ptr2len(invalid.as_ptr().add(2), host.compose),
+                1
+            );
+            assert_eq!(
+                reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr(), &host),
+                0
+            );
+            assert_eq!(
+                reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr().add(1), &host),
+                0
+            );
+            assert_eq!(
+                reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr().add(2), &host),
+                0
+            );
+        }
+    }
+}

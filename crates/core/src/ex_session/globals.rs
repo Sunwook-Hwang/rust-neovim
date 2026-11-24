@@ -15,7 +15,6 @@ unsafe extern "C" {
 /// # Safety
 /// Native dictionary layout, tombstone and services are valid. The FILE writer
 /// must obey the original dictionary traversal's mutation and lifetime contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_store_session_globals(
     file: *mut c_void,
     host: *const GlobalsHost,

@@ -24,7 +24,7 @@ use crate::{
     screen::{self, ScreenHost},
     value::{
         self,
-        context::{self, Context, ContextHost},
+        context::{self, Context},
         window::{self, WindowHost},
     },
 };
@@ -109,7 +109,6 @@ pub struct Host {
     pub helpers: *const HelpersHost,
     pub windows: *const WindowHost,
     pub channels: *const channel::Host,
-    pub context: *const ContextHost,
     pub input: *const os::OsHost,
     pub state: *const state::StateHost,
     pub lua: *const executor::RuntimeHost,
@@ -143,7 +142,7 @@ pub struct Host {
     pub compatibility: *const *mut u8,
     pub input_busy: *const i32,
     pub normal_busy: *mut i32,
-    pub suspend_resume: unsafe extern "C" fn(bool),
+    pub suspend_resume: unsafe extern "C-unwind" fn(bool),
     pub normal: *const NormalCommandHost,
     pub key_special: [i32; 3],
     pub key_allocate: crate::text::Alloc,
@@ -151,17 +150,8 @@ pub struct Host {
     pub buffer_action: i32,
     pub buffer_first: i32,
     pub runtime_flags: [i32; 2],
-    pub runtime_path: unsafe extern "C" fn(
-        *const u8,
-        i32,
-        unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool,
-        *mut c_void,
-    ) -> i32,
-    pub runtime_inspect: unsafe extern "C" fn(*mut Arena) -> Array,
-    pub runtime_named: unsafe extern "C" fn(bool, Array, bool, *mut Arena) -> Array,
     pub source: unsafe extern "C" fn(*const u8, bool, i32, *mut i32) -> i32,
     pub source_none: i32,
-    pub lib_dir: unsafe extern "C" fn() -> *mut u8,
     pub max_path: usize,
     pub cd_global: i32,
     pub directory: *const crate::command::directories::DirectoryHost,
@@ -210,25 +200,25 @@ pub struct Host {
 unsafe fn read<T: Copy>(p: *mut c_void, offset: usize) -> T {
     unsafe { p.byte_add(offset).cast::<T>().read() }
 }
-fn integer(n: i64) -> Object {
+pub(crate) fn integer(n: i64) -> Object {
     Object {
         kind: 2,
         data: ApiData { integer: n },
     }
 }
-fn boolean(b: bool) -> Object {
+pub(crate) fn boolean(b: bool) -> Object {
     Object {
         kind: 1,
         data: ApiData { boolean: b },
     }
 }
-fn string(s: String) -> Object {
+pub(crate) fn string(s: String) -> Object {
     Object {
         kind: 4,
         data: ApiData { string: s },
     }
 }
-fn dictionary(d: Dict) -> Object {
+pub(crate) fn dictionary(d: Dict) -> Object {
     Object {
         kind: 6,
         data: ApiData { dict: d },
@@ -246,14 +236,14 @@ unsafe fn cstring(p: *const u8) -> String {
         }
     }
 }
-unsafe fn append(a: &mut Array, o: Object) {
+pub(crate) unsafe fn append(a: &mut Array, o: Object) {
     unsafe {
         assert!(a.size < a.capacity);
         a.items.add(a.size).write(o);
         a.size += 1;
     }
 }
-unsafe fn put(d: &mut Dict, key: &'static CStr, o: Object) {
+pub(crate) unsafe fn put(d: &mut Dict, key: &'static CStr, o: Object) {
     unsafe {
         assert!(d.size < d.capacity);
         d.items.add(d.size).write(Pair {
@@ -532,9 +522,9 @@ unsafe fn get_context(
             };
         }
         let mut ctx: Context = mem::zeroed();
-        context::reovim_ctx_save(&mut ctx, flags, h.context);
-        let out = context::reovim_ctx_to_dict(&mut ctx, arena, h.context);
-        context::reovim_ctx_free(&mut ctx, h.context);
+        context::ctx_save(&mut ctx, flags);
+        let out = context::ctx_to_dict(&mut ctx, arena);
+        context::ctx_free(&mut ctx);
         out
     }
 }
@@ -544,11 +534,11 @@ unsafe fn load_context(h: &Host, d: Dict, err: *mut Error) -> Object {
         let emsg = (*h.helpers).emsg;
         let saved = *emsg;
         *emsg = 0;
-        context::reovim_ctx_from_dict(d, &mut ctx, err, h.context);
+        context::ctx_from_dict(d, &mut ctx, err);
         if (*err).kind == -1 {
-            context::reovim_ctx_restore(&mut ctx, *h.context_all, h.context);
+            context::ctx_restore(&mut ctx, *h.context_all);
         }
-        context::reovim_ctx_free(&mut ctx, h.context);
+        context::ctx_free(&mut ctx);
         *emsg = saved;
         helpers::nil()
     }
@@ -1280,38 +1270,19 @@ unsafe fn current_line(h: &Host) -> (i32, i64) {
 unsafe fn get_current_line(h: &Host, arena: *mut Arena, err: *mut Error) -> String {
     unsafe {
         let (b, l) = current_line(h);
-        super::buffer::reovim_api_buffer_legacy_get_line(
-            ptr::addr_of!(super::buffer::reovim_api_buffer_host),
-            b,
-            l,
-            arena,
-            err,
-        )
+        super::buffer::reovim_api_buffer_legacy_get_line(b, l, arena, err)
     }
 }
 unsafe fn set_current_line(h: &Host, line: String, arena: *mut Arena, err: *mut Error) {
     unsafe {
         let (b, l) = current_line(h);
-        super::buffer::reovim_api_buffer_legacy_set_line(
-            ptr::addr_of!(super::buffer::reovim_api_buffer_host),
-            b,
-            l,
-            line,
-            arena,
-            err,
-        )
+        super::buffer::reovim_api_buffer_legacy_set_line(b, l, line, arena, err)
     }
 }
 unsafe fn del_current_line(h: &Host, arena: *mut Arena, err: *mut Error) {
     unsafe {
         let (b, l) = current_line(h);
-        super::buffer::reovim_api_buffer_legacy_del_line(
-            ptr::addr_of!(super::buffer::reovim_api_buffer_host),
-            b,
-            l,
-            arena,
-            err,
-        )
+        super::buffer::reovim_api_buffer_legacy_del_line(b, l, arena, err)
     }
 }
 #[repr(C)]
@@ -1418,9 +1389,9 @@ unsafe fn runtime_file(
         let flags = h.runtime_flags[0] | if all { h.runtime_flags[1] } else { 0 };
         let mut saved = mem::zeroed();
         helpers::reovim_api_try_enter(h.helpers, &mut saved);
-        (h.runtime_path)(
+        crate::runtime::reovim_do_in_runtimepath(
             if name.size == 0 {
-                c"".as_ptr().cast()
+                c"".as_ptr().cast_mut().cast()
             } else {
                 name.data
             },
@@ -1435,11 +1406,11 @@ unsafe fn runtime_file(
 unsafe fn runtime_paths(h: &Host, arena: *mut Arena, err: *mut Error) -> Array {
     unsafe { runtime_file(h, helpers::empty_string(), true, arena, err) }
 }
-unsafe fn runtime_inspect(h: &Host, arena: *mut Arena) -> Array {
-    unsafe { (h.runtime_inspect)(arena) }
+unsafe fn runtime_inspect(_: &Host, arena: *mut Arena) -> Array {
+    unsafe { crate::runtime::named::reovim_runtime_inspect(arena) }
 }
-unsafe fn lib_dir(h: &Host) -> String {
-    unsafe { cstring((h.lib_dir)()) }
+unsafe fn lib_dir(_: &Host) -> String {
+    unsafe { cstring(crate::runtime::reovim_get_lib_dir()) }
 }
 unsafe fn runtime_named(
     h: &Host,
@@ -1454,7 +1425,8 @@ unsafe fn runtime_named(
             validation(h, err, b"'do_source' used in fast callback");
             return helpers::empty_array();
         }
-        let out = (h.runtime_named)((*opts).is_lua, patterns, all, arena);
+        let out =
+            crate::runtime::named::reovim_runtime_get_named((*opts).is_lua, patterns, all, arena);
         if (*opts).do_source {
             for i in 0..out.size {
                 (h.source)(
@@ -1810,11 +1782,7 @@ unsafe fn put_text(
                 return;
             }
             let line = helpers::reovim_api_copy_string(h.helpers, o.data.string, arena);
-            for j in 0..o.data.string.size {
-                if *line.data.add(j) == 0 {
-                    *line.data.add(j) = b'\n';
-                }
-            }
+            crate::text::reovim_text_memsub(line.data, 0, b'\n' as _, line.size);
             reg.lines.add(i).write(line);
         }
         register::reovim_finish_yankreg_from_object(&mut reg, false, h.registers);
@@ -1862,7 +1830,7 @@ unsafe fn term_write(h: &Host, bytes: *const u8, size: usize, ch: *mut c_void) {
             Object {
                 kind: 8,
                 data: ApiData {
-                    integer: (c.terminal_buf)(read(ch, c.term)) as i64,
+                    integer: channel::retired::terminal_buf(read(ch, c.term)) as i64,
                 },
             },
             string(String {
@@ -1891,7 +1859,7 @@ unsafe fn term_write(h: &Host, bytes: *const u8, size: usize, ch: *mut c_void) {
 unsafe fn term_close(h: &Host, ch: *mut c_void) {
     unsafe {
         let c = &*h.channels;
-        (c.terminal_destroy)(ch.byte_add(c.term).cast());
+        channel::retired::terminal_destroy(ch.byte_add(c.term).cast());
         executor::reovim_lua_free_ref(read(ch, c.internal_cb), h.lua);
         ch.byte_add(c.internal_cb).cast::<i32>().write(c.no_ref);
         channel::reovim_channel_channel_decref(ch, h.channels);
@@ -2350,7 +2318,7 @@ unsafe fn create_buffer(h: &Host, listed: bool, scratch: bool, err: *mut Error) 
                 number: read(buf, w.buf_number),
                 free_count: *(w.buffer_free_count)(),
             };
-            let autocmd = (*h.channels).autocmd;
+            let autocmd = channel::retired::reovim_channel_autocmd;
             if autocmd(h.new_buffer_events[0], ptr::null(), ptr::null(), false, buf)
                 && !window::reovim_bufref_valid(&mut reference, h.windows)
             {
@@ -2373,11 +2341,7 @@ unsafe fn create_buffer(h: &Host, listed: bool, scratch: bool, err: *mut Error) 
 }
 unsafe fn open_terminal(h: &Host, id: i32, opts: *mut TerminalOptions, err: *mut Error) -> i64 {
     unsafe {
-        let b = super::buffer::reovim_api_buffer_ensure_loaded(
-            ptr::addr_of!(super::buffer::reovim_api_buffer_host),
-            id,
-            err,
-        );
+        let b = super::buffer::reovim_api_buffer_ensure_loaded(id, err);
         if b.is_null() {
             return 0;
         }
@@ -2436,7 +2400,7 @@ unsafe fn open_terminal(h: &Host, id: i32, opts: *mut TerminalOptions, err: *mut
         }
         channel::reovim_channel_channel_incref(ch, h.channels);
         let terminal_slot = ch.byte_add(c.term).cast::<*mut c_void>();
-        *terminal_slot = (c.terminal_alloc)(b, options);
+        *terminal_slot = channel::retired::terminal_alloc(b, options);
         (h.terminal_open)(terminal_slot, b);
         if !(*terminal_slot).is_null() {
             (w.terminal_size)(*terminal_slot);
@@ -2759,13 +2723,322 @@ export!(reovim_api_vim_eval_statusline,eval_statusline,(text:String,opts:*const 
 
 export!(reovim_api_vim_find_runtime_cb,native_runtime_callback,(n:i32,names:*mut *mut u8,all:bool,data:*mut c_void)->bool);
 
+// The api/vim.c host table now lives here; remaining C users (api/autocmd.c,
+// api/command.c, api/options.c, api/deprecated.c) take its address only.
 unsafe extern "C" {
-    pub static reovim_api_vim_host: Host;
+    static reovim_channel_host: channel::Host;
+    static reovim_os_input_host: os::OsHost;
+    static reovim_state_host: state::StateHost;
+    static reovim_lua_runtime_host: executor::RuntimeHost;
+    static reovim_highlight_group_host: GroupHost;
+    static reovim_key_host: KeyHost;
+    static reovim_mapping_host: mapping::MappingHost;
+    static reovim_input_buffer_host: buffer::BufferHost;
+    static reovim_highlight_core_host: hlcore::Host;
+    static reovim_screen_host: ScreenHost;
+    static reovim_normal_command_host: NormalCommandHost;
+    static reovim_grid_host: crate::grid::controller::Host;
+    static reovim_directory_host: crate::command::directories::DirectoryHost;
+    static reovim_ui_host: crate::ui::UiHost;
+    static reovim_pum_host: crate::popupmenu::Host;
+    static reovim_mark_host: value::marks::MarkHost;
+    static reovim_register_host: register::RegisterHost;
+    static reovim_message_core_host: crate::message::Host;
+    static reovim_storage_lifecycle_host: crate::storage::memline::lifecycle::LifecycleHost;
+    static reovim_window_host: WindowHost;
+    static kCtxAll: i32;
+    static g_stats: Stats;
+    static arena_alloc_count: usize;
+    static tslua_query_parse_count: u64;
+    static e_invchan: u8;
+    static e_cmdwin: u8;
+    static mut p_cpo: *mut u8;
+    static vgetc_busy: i32;
+    static mut ex_normal_busy: i32;
+    static mut no_wait_return: i32;
+    static mut textlock: i32;
+    static cmdpreview: bool;
+    static cmdwin_buf: *mut c_void;
+    fn script_autoload(name: *const u8, len: usize, reload: bool) -> bool;
+    fn xmalloc(size: usize) -> *mut c_void;
+    fn do_source(path: *mut u8, check_other: bool, is_vimrc: i32, sid: *mut i32) -> i32;
+    fn terminal_set_streamed_paste(term: *mut c_void, streamed: bool);
+    fn terminal_open(term: *mut *mut c_void, opts: *mut c_void);
 }
+use crate::fold::retired::entry_fold_info as fold_info;
+use crate::os_proc::os_proc_children;
+#[cfg(windows)]
+use crate::os_proc::os_proc_info;
+use crate::ui::retired::ui_call_screenshot;
+static mut PASTE_CANCELLED: bool = false;
+unsafe extern "C" fn process_info(pid: i32, arena: *mut Arena) -> Dict {
+    #[cfg(windows)]
+    {
+        unsafe { os_proc_info(pid, arena) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (pid, arena);
+        Dict {
+            size: 0,
+            capacity: 0,
+            items: ptr::null_mut(),
+        }
+    }
+}
+// C `DLOG` compiles to nothing outside Debug builds (no NVIM_LOG_DEBUG).
+unsafe extern "C" fn process_fallback_log() {}
+pub struct SyncTerminalOptions(pub channel::TerminalOptions);
+unsafe impl Sync for SyncTerminalOptions {}
+static TERMINAL_CALLBACKS: SyncTerminalOptions = SyncTerminalOptions(channel::TerminalOptions {
+    data: ptr::null_mut(),
+    width: 0,
+    height: 0,
+    pause: reovim_api_vim_term_pause_native,
+    write: reovim_api_vim_term_write_native,
+    resize: reovim_api_vim_term_resize_native,
+    resume: reovim_api_vim_term_resume_native,
+    close: reovim_api_vim_term_close_native,
+    force_crlf: false,
+});
+unsafe impl Sync for Host {}
+// Integer fields mirror the C initializer expressions (offsetof/enums/keyset bits);
+// tests/api_retired_vim_verify.py checks every one against the C headers.
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static reovim_api_vim_host: Host = Host {
+    helpers: &raw const helpers::reovim_api_helpers_host,
+    windows: &raw const reovim_window_host,
+    channels: &raw const reovim_channel_host,
+    input: &raw const reovim_os_input_host,
+    state: &raw const reovim_state_host,
+    lua: &raw const reovim_lua_runtime_host,
+    buffer_handle: 0,
+    autoload: script_autoload,
+    context_types_bit: 2,
+    context_all: &raw const kCtxAll,
+    mode_capacity: 4,
+    stats: &raw const g_stats,
+    arena_alloc_count: &raw const arena_alloc_count,
+    query_parse_count: &raw const tslua_query_parse_count,
+    highlights: &raw const reovim_highlight_group_host,
+    internal_call_mask: 1 << 63,
+    invalid_channel: &raw const e_invchan,
+    process_children: os_proc_children,
+    process_info,
+    windows_platform: cfg!(windows),
+    process_fallback_log,
+    keys: &raw const reovim_key_host,
+    mapping: &raw const reovim_mapping_host,
+    buffers: &raw const reovim_input_buffer_host,
+    highlight_core: &raw const reovim_highlight_core_host,
+    screen: &raw const reovim_screen_host,
+    ns_win_bit: 2,
+    hl_update_bit: 8192,
+    hl_url_bit: 32,
+    not_valid: 40,
+    mouse_codes: [44, 47, 50, 75, 89, 92, 100, 76, 78, 77, 45, 46],
+    term_flags: [1, 2, 4],
+    remap: [0, -1],
+    compatibility: &raw const p_cpo,
+    input_busy: &raw const vgetc_busy,
+    normal_busy: &raw mut ex_normal_busy,
+    suspend_resume: unsafe {
+        mem::transmute::<unsafe extern "C" fn(bool), unsafe extern "C-unwind" fn(bool)>(
+            crate::api::ui::may_trigger_vim_suspend_resume,
+        )
+    },
+    normal: &raw const reovim_normal_command_host,
+    key_special: [128, 254, 88],
+    // SAFETY: xmalloc returns a fresh allocation; the pointee type is irrelevant.
+    key_allocate: unsafe {
+        mem::transmute::<unsafe extern "C" fn(usize) -> *mut c_void, crate::text::Alloc>(xmalloc)
+    },
+    grids: &raw const reovim_grid_host,
+    buffer_action: 0,
+    buffer_first: 1,
+    runtime_flags: [512, 1],
+    // SAFETY: do_source never writes through its path argument.
+    source: unsafe {
+        mem::transmute::<
+            unsafe extern "C" fn(*mut u8, bool, i32, *mut i32) -> i32,
+            unsafe extern "C" fn(*const u8, bool, i32, *mut i32) -> i32,
+        >(do_source)
+    },
+    source_none: 0,
+    max_path: MAX_PATH_SCRATCH,
+    cd_global: 2,
+    directory: &raw const reovim_directory_host,
+    ui: &raw const reovim_ui_host,
+    popup: &raw const reovim_pum_host,
+    allocated_grid: 10320,
+    max_schar: 32,
+    screenshot: ui_call_screenshot,
+    clear_redraw: 50,
+    marks: &raw const reovim_mark_host,
+    paste_cancelled: &raw mut PASTE_CANCELLED,
+    buffer_terminal: 12480,
+    streamed_paste: terminal_set_streamed_paste,
+    registers: &raw const reovim_register_host,
+    put_end: 2,
+    messages: &raw const reovim_message_core_host,
+    no_wait_return: &raw mut no_wait_return,
+    textlock: &raw mut textlock,
+    redraw_bits: [4, 2, 32, 16, 8],
+    valid_redraw: 10,
+    command_preview: &raw const cmdpreview,
+    complete_info_bit: 2,
+    complete_popup_flag: 16,
+    storage: &raw const reovim_storage_lifecycle_host,
+    new_buffer_flags: [16, 8, 2],
+    copy_buffer_flags: 5,
+    changedticks: [248, 256, 264],
+    swap_file: 10672,
+    modeline: 10576,
+    memfile_fd: 16,
+    scratch_option_ids: [27, 29],
+    local_option: 2,
+    buffer_option_scope: 2,
+    new_buffer_events: [9, 0],
+    command_buffer: &raw const cmdwin_buf,
+    command_window_error: &raw const e_cmdwin,
+    terminal_bits: [2, 4],
+    internal_stream_kind: 4,
+    terminal_callbacks: &raw const TERMINAL_CALLBACKS.0,
+    terminal_open,
+    statusline_bits: [4, 128, 8],
+    statusline_groups: [16, 35, 15, 13, 14, 12],
+    fold_info: unsafe {
+        mem::transmute::<
+            unsafe extern "C-unwind" fn(*mut c_void, i32) -> crate::fold::FoldInfo,
+            unsafe extern "C" fn(*mut c_void, i32) -> crate::screen::FoldInfo,
+        >(
+            fold_info as unsafe extern "C-unwind" fn(*mut c_void, i32) -> crate::fold::FoldInfo
+        )
+    },
+};
+/// C `MAXPATHL` stack scratch for `nvim_set_current_dir` (asserted by the retirement test).
+const MAX_PATH_SCRATCH: usize = 4096;
+/// The canonical api/vim host table.
+#[inline]
+pub(crate) fn vim_host() -> &'static Host {
+    &reovim_api_vim_host
+}
+
+macro_rules! api_entry {($name:literal,$fn:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
+    /// # Safety
+    /// Retains the Neovim API entry point contract of the retired api/vim.c.
+    #[allow(non_snake_case)]
+    #[unsafe(export_name = $name)]
+    pub unsafe extern "C" fn $fn($($arg:$ty),*)->$ret { unsafe {$kernel(vim_host(),$($arg),*)} }
+}}
+api_entry!("nvim_get_hl_id_by_name",nvim_get_hl_id_by_name,get_highlight_id,(name:String)->i64);
+api_entry!("nvim_get_hl",nvim_get_hl,get_highlight,(ns:i64,opts:*const u8,arena:*mut Arena,err:*mut Error)->Dict);
+api_entry!("nvim_set_hl",nvim_set_hl,set_highlight,(id:u64,ns:i64,name:String,opts:*mut hlcore::dictionary::KeyHighlight,err:*mut Error)->());
+api_entry!("nvim_get_hl_ns",nvim_get_hl_ns,get_highlight_ns,(opts:*const NamespaceOptions,err:*mut Error)->i64);
+api_entry!("nvim_set_hl_ns",nvim_set_hl_ns,set_highlight_ns,(ns:i64,err:*mut Error)->());
+api_entry!("nvim_set_hl_ns_fast",nvim_set_hl_ns_fast,set_highlight_ns_fast,(ns:i64,err:*mut Error)->());
+api_entry!("nvim_feedkeys",nvim_feedkeys,feedkeys,(keys:String,mode:String,escape:bool)->());
+api_entry!("nvim_input",nvim_input,input,(id:u64,keys:String)->i64);
+api_entry!("nvim_input_mouse",nvim_input_mouse,input_mouse,(button:String,action:String,modifier:String,grid:i64,row:i64,col:i64,err:*mut Error)->());
+api_entry!("nvim_replace_termcodes",nvim_replace_termcodes,replace_termcodes,(text:String,from_part:bool,do_lt:bool,special:bool)->String);
+api_entry!("nvim_exec_lua",nvim_exec_lua,lua_exec,(code:String,args:Array,arena:*mut Arena,err:*mut Error)->Object);
+api_entry!("nvim__exec_lua_fast",nvim__exec_lua_fast,lua_exec,(code:String,args:Array,arena:*mut Arena,err:*mut Error)->Object);
+api_entry!("nvim_strwidth",nvim_strwidth,strwidth,(text:String,err:*mut Error)->i64);
+api_entry!("nvim_list_runtime_paths",nvim_list_runtime_paths,runtime_paths,(arena:*mut Arena,err:*mut Error)->Array);
+api_entry!("nvim__runtime_inspect",nvim__runtime_inspect,runtime_inspect,(arena:*mut Arena)->Array);
+api_entry!("nvim_get_runtime_file",nvim_get_runtime_file,runtime_file,(name:String,all:bool,arena:*mut Arena,err:*mut Error)->Array);
+api_entry!("nvim__get_lib_dir",nvim__get_lib_dir,lib_dir,()->String);
+api_entry!("nvim__get_runtime",nvim__get_runtime,runtime_named,(patterns:Array,all:bool,opts:*const RuntimeOptions,arena:*mut Arena,err:*mut Error)->Array);
+api_entry!("nvim_get_current_line",nvim_get_current_line,get_current_line,(arena:*mut Arena,err:*mut Error)->String);
+api_entry!("nvim_set_current_line",nvim_set_current_line,set_current_line,(line:String,arena:*mut Arena,err:*mut Error)->());
+api_entry!("nvim_del_current_line",nvim_del_current_line,del_current_line,(arena:*mut Arena,err:*mut Error)->());
+api_entry!("nvim_get_var",nvim_get_var,get_var,(name:String,arena:*mut Arena,err:*mut Error)->Object);
+api_entry!("nvim_set_var",nvim_set_var,set_var,(name:String,o:Object,err:*mut Error)->());
+api_entry!("nvim_del_var",nvim_del_var,del_var,(name:String,err:*mut Error)->());
+api_entry!("nvim_get_vvar",nvim_get_vvar,get_vvar,(name:String,arena:*mut Arena,err:*mut Error)->Object);
+api_entry!("nvim_set_vvar",nvim_set_vvar,set_vvar,(name:String,o:Object,err:*mut Error)->());
+api_entry!("nvim_echo",nvim_echo,echo,(chunks:Array,history:bool,opts:*const EchoOptions,err:*mut Error)->Object);
+api_entry!("nvim_list_bufs",nvim_list_bufs,list_buffers,(arena:*mut Arena)->Array);
+api_entry!("nvim_get_current_buf",nvim_get_current_buf,get_current_buffer,()->i32);
+api_entry!("nvim_set_current_buf",nvim_set_current_buf,set_current_buffer,(id:i32,err:*mut Error)->());
+api_entry!("nvim_list_wins",nvim_list_wins,list_windows,(arena:*mut Arena)->Array);
+api_entry!("nvim_get_current_win",nvim_get_current_win,get_current_window,()->i32);
+api_entry!("nvim_set_current_win",nvim_set_current_win,set_current_window,(id:i32,err:*mut Error)->());
+api_entry!("nvim_create_buf",nvim_create_buf,create_buffer,(listed:bool,scratch:bool,err:*mut Error)->i32);
+api_entry!("nvim_open_term",nvim_open_term,open_terminal,(id:i32,opts:*mut TerminalOptions,err:*mut Error)->i64);
+api_entry!("nvim_chan_send",nvim_chan_send,channel_send,(chan:i64,data:String,err:*mut Error)->());
+api_entry!("nvim_list_tabpages",nvim_list_tabpages,list_tabs,(arena:*mut Arena)->Array);
+api_entry!("nvim_get_current_tabpage",nvim_get_current_tabpage,get_current_tab,()->i32);
+api_entry!("nvim_set_current_tabpage",nvim_set_current_tabpage,set_current_tab,(id:i32,err:*mut Error)->());
+api_entry!("nvim_paste",nvim_paste,paste,(id:u64,data:String,crlf:bool,phase:i64,arena:*mut Arena,err:*mut Error)->bool);
+api_entry!("nvim_put",nvim_put,put_text,(lines:Array,type_:String,after:bool,follow:bool,arena:*mut Arena,err:*mut Error)->());
+api_entry!("nvim_get_color_by_name",nvim_get_color_by_name,color,(name:String)->i64);
+api_entry!("nvim_get_color_map",nvim_get_color_map,color_map,(arena:*mut Arena)->Dict);
+api_entry!("nvim_get_context",nvim_get_context,get_context,(opts:*const ContextOptions,arena:*mut Arena,err:*mut Error)->Dict);
+api_entry!("nvim_load_context",nvim_load_context,load_context,(d:Dict,err:*mut Error)->Object);
+api_entry!("nvim_get_mode",nvim_get_mode,get_mode,(arena:*mut Arena)->Dict);
+api_entry!("nvim_get_keymap",nvim_get_keymap,get_keymap,(mode:String,arena:*mut Arena)->Array);
+api_entry!("nvim_set_keymap",nvim_set_keymap,set_keymap,(id:u64,mode:String,lhs:String,rhs:String,opts:*mut mapping::KeymapOptions,err:*mut Error)->());
+api_entry!("nvim_del_keymap",nvim_del_keymap,del_keymap,(id:u64,mode:String,lhs:String,err:*mut Error)->());
+api_entry!("nvim_get_api_info",nvim_get_api_info,api_info,(id:u64,arena:*mut Arena)->Array);
+api_entry!("nvim_set_client_info",nvim_set_client_info,client_info,(id:u64,name:String,version:Dict,type_:String,methods:Dict,attributes:Dict,arena:*mut Arena,err:*mut Error)->());
+api_entry!("nvim__chan_set_detach",nvim__chan_set_detach,channel_detach,(id:u64,detach:bool,err:*mut Error)->());
+api_entry!("nvim_get_chan_info",nvim_get_chan_info,channel_info,(id:u64,chan:i64,arena:*mut Arena,err:*mut Error)->Dict);
+api_entry!("nvim_list_chans",nvim_list_chans,list_channels,(arena:*mut Arena)->Array);
+api_entry!("nvim__id",nvim__id,identity,(o:Object,arena:*mut Arena)->Object);
+api_entry!("nvim__id_array",nvim__id_array,identity_array,(a:Array,arena:*mut Arena)->Array);
+api_entry!("nvim__id_dict",nvim__id_dict,identity_dict,(d:Dict,arena:*mut Arena)->Dict);
+api_entry!("nvim__id_float",nvim__id_float,identity_float,(f:f64)->f64);
+api_entry!("nvim__stats",nvim__stats,stats,(arena:*mut Arena)->Dict);
+api_entry!("nvim_list_uis",nvim_list_uis,list_uis,(arena:*mut Arena)->Array);
+api_entry!("nvim_get_proc_children",nvim_get_proc_children,proc_children,(pid:i64,arena:*mut Arena,err:*mut Error)->Array);
+api_entry!("nvim_get_proc",nvim_get_proc,proc_info,(pid:i64,arena:*mut Arena,err:*mut Error)->Object);
+api_entry!("nvim_select_popupmenu_item",nvim_select_popupmenu_item,select_popup,(item:i64,insert:bool,finish:bool,opts:*mut c_void,err:*mut Error)->());
+api_entry!("nvim__inspect_cell",nvim__inspect_cell,inspect_cell,(grid:i64,row:i64,col:i64,arena:*mut Arena,err:*mut Error)->Array);
+api_entry!("nvim__screenshot",nvim__screenshot,screenshot,(path:String)->());
+api_entry!("nvim__invalidate_glyph_cache",nvim__invalidate_glyph_cache,invalidate_glyphs,()->());
+api_entry!("nvim__unpack",nvim__unpack,unpack,(text:String,arena:*mut Arena,err:*mut Error)->Object);
+api_entry!("nvim_del_mark",nvim_del_mark,del_mark,(name:String,err:*mut Error)->bool);
+api_entry!("nvim_get_mark",nvim_get_mark,get_mark,(name:String,opts:*mut c_void,arena:*mut Arena,err:*mut Error)->Array);
+api_entry!("nvim_eval_statusline",nvim_eval_statusline,eval_statusline,(text:String,opts:*const StatuslineOptions,arena:*mut Arena,err:*mut Error)->Dict);
+api_entry!("nvim__redraw",nvim__redraw,redraw,(opts:*mut RedrawOptions,err:*mut Error)->());
+/// # Safety
+/// Retains the Neovim API entry point contract of the retired api/vim.c.
+#[unsafe(export_name = "nvim_set_current_dir")]
+pub unsafe extern "C" fn nvim_set_current_dir(dir: String, err: *mut Error) {
+    let mut scratch = mem::MaybeUninit::<[u8; MAX_PATH_SCRATCH]>::uninit();
+    unsafe { current_dir(vim_host(), dir, scratch.as_mut_ptr().cast(), err) }
+}
+/// # Safety
+/// Retains the Neovim API entry point contract of the retired api/vim.c.
+#[allow(non_snake_case)]
+#[unsafe(export_name = "nvim__complete_set")]
+pub unsafe extern "C" fn nvim__complete_set(
+    index: i64,
+    opts: *const CompleteOptions,
+    arena: *mut Arena,
+    err: *mut Error,
+) -> Dict {
+    // Native WinConfig scratch (the C wrapper's stack `WinConfig`); the
+    // retirement test asserts sizeof/alignof(WinConfig) fit this storage.
+    let mut scratch = mem::MaybeUninit::<[usize; 128]>::uninit();
+    unsafe {
+        complete_set(
+            vim_host(),
+            index,
+            opts,
+            arena,
+            err,
+            scratch.as_mut_ptr().cast(),
+        )
+    }
+}
+
 macro_rules! native_callback {($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*))=>{
     /// # Safety
     /// Terminal retains the canonical registered API host and channel lifetime.
-    #[unsafe(no_mangle)] pub unsafe extern "C" fn $name($($arg:$ty),*) { unsafe {$kernel(&reovim_api_vim_host,$($arg),*)} }
+    #[unsafe(no_mangle)] pub unsafe extern "C" fn $name($($arg:$ty),*) { unsafe {$kernel(vim_host(),$($arg),*)} }
 }}
 native_callback!(reovim_api_vim_term_pause_native,term_pause,(pause:bool,ch:*mut c_void));
 native_callback!(reovim_api_vim_term_write_native,term_write,(bytes:*const u8,size:usize,ch:*mut c_void));
@@ -2849,7 +3122,6 @@ pub unsafe extern "C" fn reovim_api_vim_layout(out: *mut usize, capacity: usize)
         mem::offset_of!(Host, helpers),
         mem::offset_of!(Host, windows),
         mem::offset_of!(Host, channels),
-        mem::offset_of!(Host, context),
         mem::offset_of!(Host, input),
         mem::offset_of!(Host, state),
         mem::offset_of!(Host, lua),
@@ -2891,12 +3163,8 @@ pub unsafe extern "C" fn reovim_api_vim_layout(out: *mut usize, capacity: usize)
         mem::offset_of!(Host, buffer_action),
         mem::offset_of!(Host, buffer_first),
         mem::offset_of!(Host, runtime_flags),
-        mem::offset_of!(Host, runtime_path),
-        mem::offset_of!(Host, runtime_inspect),
-        mem::offset_of!(Host, runtime_named),
         mem::offset_of!(Host, source),
         mem::offset_of!(Host, source_none),
-        mem::offset_of!(Host, lib_dir),
         mem::offset_of!(Host, max_path),
         mem::offset_of!(Host, cd_global),
         mem::offset_of!(Host, directory),

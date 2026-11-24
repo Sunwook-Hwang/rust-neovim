@@ -2,17 +2,13 @@
 use super::*;
 use crate::value::expression::evaluator::userfunc::ExCommand;
 use core::ffi::CStr;
-#[repr(C)]
-pub struct SecureHost {
-    values: *const value::ValueHost,
-    runtime: *const executor::RuntimeHost,
-    translate: unsafe extern "C-unwind" fn(*const u8) -> *const u8,
-    error: unsafe extern "C-unwind" fn(*const u8, *const u8),
-    message: unsafe extern "C-unwind" fn(*const u8, *const u8),
-    invalid: *const u8,
-    trust_error: *const u8,
-}
+
+const INVALID_ARG: *const u8 = c"E475: Invalid argument: %s".as_ptr().cast();
+const TRUST_ERROR: *const u8 = c"E5570: Cannot update trust file: %s".as_ptr().cast();
+
 unsafe extern "C-unwind" {
+    static reovim_value_host: value::ValueHost;
+    static reovim_lua_runtime_host: executor::RuntimeHost;
     fn lua_getfield(state: *mut State, index: i32, key: *const u8);
     fn lua_settable(state: *mut State, index: i32);
 }
@@ -24,23 +20,19 @@ unsafe fn secure_function(state: *mut State, name: *const u8) {
     }
 }
 /// # Safety
-/// Path and host are borrowed Native storage; Lua state belongs to this thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_lua_read_secure(
-    path: *const u8,
-    host: *const SecureHost,
-) -> *mut u8 {
+/// Path is borrowed Native storage; Lua state belongs to this thread.
+pub unsafe extern "C-unwind" fn reovim_lua_read_secure(path: *const u8) -> *mut u8 {
     unsafe {
-        let h = &*host;
-        let state = executor::reovim_lua_get_global(h.runtime);
+        let runtime = &raw const reovim_lua_runtime_host;
+        let state = executor::reovim_lua_get_global(runtime);
         let top = lua_gettop(state);
         secure_function(state, c"read".as_ptr().cast());
         lua_pushstring(state, path);
-        if executor::reovim_lua_pcall(state, 1, 1, h.runtime) != 0 {
+        if executor::reovim_lua_pcall(state, 1, 1, runtime) != 0 {
             executor::reovim_lua_error(
                 state,
-                (h.translate)(c"vim.secure.read: %.*s".as_ptr().cast()),
-                h.runtime,
+                crate::os_shell::reovim_text_gettext(c"vim.secure.read: %.*s".as_ptr().cast()),
+                runtime,
             );
             lua_settop(state, top);
             return ptr::null_mut();
@@ -49,7 +41,7 @@ pub unsafe extern "C-unwind" fn reovim_lua_read_secure(
         let contents = lua_tolstring(state, -1, &mut length);
         let mut buffer = ptr::null_mut();
         if !contents.is_null() {
-            buffer = ((*h.values).calloc)(length + 1, 1).cast::<u8>();
+            buffer = (reovim_value_host.calloc)(length + 1, 1).cast::<u8>();
             ptr::copy_nonoverlapping(contents, buffer, length + 1);
         }
         lua_settop(state, top);
@@ -58,15 +50,10 @@ pub unsafe extern "C-unwind" fn reovim_lua_read_secure(
 }
 /// # Safety
 /// Action/path are borrowed C strings; Lua stack cleanup follows protected calls.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_lua_trust(
-    action: *const u8,
-    path: *const u8,
-    host: *const SecureHost,
-) -> bool {
+pub unsafe extern "C-unwind" fn reovim_lua_trust(action: *const u8, path: *const u8) -> bool {
     unsafe {
-        let h = &*host;
-        let state = executor::reovim_lua_get_global(h.runtime);
+        let runtime = &raw const reovim_lua_runtime_host;
+        let state = executor::reovim_lua_get_global(runtime);
         let top = lua_gettop(state);
         secure_function(state, c"trust".as_ptr().cast());
         lua_createtable(state, 0, 0);
@@ -81,11 +68,11 @@ pub unsafe extern "C-unwind" fn reovim_lua_trust(
             lua_pushstring(state, path);
         }
         lua_settable(state, -3);
-        if executor::reovim_lua_pcall(state, 1, 2, h.runtime) != 0 {
+        if executor::reovim_lua_pcall(state, 1, 2, runtime) != 0 {
             executor::reovim_lua_error(
                 state,
-                (h.translate)(c"vim.secure.trust: %.*s".as_ptr().cast()),
-                h.runtime,
+                crate::os_shell::reovim_text_gettext(c"vim.secure.trust: %.*s".as_ptr().cast()),
+                runtime,
             );
             lua_settop(state, top);
             return false;
@@ -101,10 +88,14 @@ pub unsafe extern "C-unwind" fn reovim_lua_trust(
                     _ => None,
                 };
                 if let Some(format) = format {
-                    (h.message)(format.as_ptr().cast(), message);
+                    crate::message::smsg_fmt(
+                        0,
+                        format.as_ptr().cast(),
+                        &[crate::message::FormatArg::Str(message)],
+                    );
                 }
             } else {
-                (h.error)(h.trust_error, message);
+                crate::message::semsg_fmt(TRUST_ERROR, &[crate::message::FormatArg::Str(message)]);
             }
         }
         lua_settop(state, top);
@@ -113,13 +104,8 @@ pub unsafe extern "C-unwind" fn reovim_lua_trust(
 }
 /// # Safety
 /// ExCommand layout and Native allocator match the command host ABI.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_lua_ex_trust(
-    command: *mut ExCommand,
-    host: *const SecureHost,
-) {
+pub unsafe extern "C-unwind" fn reovim_lua_ex_trust(command: *mut ExCommand) {
     unsafe {
-        let h = &*host;
         let start = (*command).arg;
         let end = crate::text::reovim_text_skiptowhite(start);
         let length = end.offset_from(start) as usize;
@@ -134,29 +120,29 @@ pub unsafe extern "C-unwind" fn reovim_lua_ex_trust(
             reovim_lua_trust(
                 action.as_ptr().cast(),
                 if *path == 0 { ptr::null() } else { path },
-                h,
             );
         } else {
             // Only the error service requires a terminated token. Valid actions
             // are selected from the borrowed command span without allocating.
-            let first = ((*h.values).malloc)(length + 1).cast::<u8>();
+            let first = (reovim_value_host.malloc)(length + 1).cast::<u8>();
             ptr::copy_nonoverlapping(start, first, length);
             *first.add(length) = 0;
-            (h.error)(h.invalid, first);
-            ((*h.values).free)(first.cast());
+            crate::message::semsg_fmt(INVALID_ARG, &[crate::message::FormatArg::Str(first)]);
+            (reovim_value_host.free)(first.cast());
         }
     }
 }
 
-crate::foundations::layout!(
-    reovim_final_layout_0,
-    SecureHost {
-        values,
-        runtime,
-        translate,
-        error,
-        message,
-        invalid,
-        trust_error
-    }
-);
+/// # Safety
+/// Retains Neovim's `nlua_read_secure` C entry point contract.
+#[unsafe(export_name = "nlua_read_secure")]
+pub unsafe extern "C-unwind" fn entry_nlua_read_secure(path: *const u8) -> *mut u8 {
+    unsafe { reovim_lua_read_secure(path) }
+}
+
+/// # Safety
+/// Retains Neovim's `ex_trust` C entry point contract.
+#[unsafe(export_name = "ex_trust")]
+pub unsafe extern "C-unwind" fn entry_ex_trust(eap: *mut ExCommand) {
+    unsafe { reovim_lua_ex_trust(eap) }
+}

@@ -28,6 +28,23 @@ pub struct Map {
 
 unsafe extern "C" {
     fn abort() -> !;
+    static reovim_array_host: ArrayHost;
+}
+/// Copies one key or value slot. Integer and pointer slots are copied inline instead of
+/// through an out-of-line `memmove`; the full slot is read before it is written.
+#[inline(always)]
+unsafe fn copy_slot(source: *const u8, target: *mut u8, size: usize) {
+    unsafe {
+        match size {
+            8 => target
+                .cast::<u64>()
+                .write_unaligned(source.cast::<u64>().read_unaligned()),
+            4 => target
+                .cast::<u32>()
+                .write_unaligned(source.cast::<u32>().read_unaligned()),
+            _ => ptr::copy(source, target, size),
+        }
+    }
 }
 unsafe fn hash_bytes(bytes: *const u8, size: usize) -> u32 {
     unsafe {
@@ -76,8 +93,12 @@ unsafe fn key_hash(key: *const u8, size: usize, kind: u32) -> u32 {
                 // Read each byte only after proving the preceding byte is not NUL.
                 // Four independent terms shorten the rolling-hash dependency chain.
                 let first = *text;
-                if first == 0 { return 0; }
-                if *text.add(1) == 0 { return u32::from(first); }
+                if first == 0 {
+                    return 0;
+                }
+                if *text.add(1) == 0 {
+                    return u32::from(first);
+                }
                 let mut hash = 0u32;
                 let mut cursor = text;
                 loop {
@@ -137,7 +158,9 @@ unsafe fn key_equal(a: *const u8, b: *const u8, size: usize, kind: u32) -> bool 
                 let right = ptr::read_unaligned(b.cast::<*const u8>());
                 // Borrowed keys may be queried through their exact stored pointer.
                 // This identity is checked only within the current lookup.
-                if left == right { return true; }
+                if left == right {
+                    return true;
+                }
                 // Stop at the first difference or shared NUL. Neither side
                 // needs a length scan before comparing a collision candidate.
                 let mut offset = 0;
@@ -418,7 +441,7 @@ pub unsafe extern "C" fn reovim_mh_put(
             } else {
                 *status = 1;
             }
-            ptr::copy_nonoverlapping(key, (*set).keys.add(position as usize * size), size);
+            copy_slot(key, (*set).keys.add(position as usize * size), size);
             *slot = position + 1;
             position
         } else {
@@ -465,7 +488,7 @@ unsafe fn delete_inner(
         (*set).hash.keys -= 1;
         let last = (*set).hash.keys;
         // Native callers may pass the stored key itself as the deletion query.
-        ptr::copy((*set).keys.add(position as usize * size), key, size);
+        copy_slot((*set).keys.add(position as usize * size), key, size);
         (*set).hash.size -= 1;
         if last != position {
             let source = (*set).keys.add(last as usize * size);
@@ -475,7 +498,7 @@ unsafe fn delete_inner(
                 abort();
             }
             *slot = position + 1;
-            ptr::copy_nonoverlapping(source, (*set).keys.add(position as usize * size), size);
+            copy_slot(source, (*set).keys.add(position as usize * size), size);
         }
         position
     }
@@ -537,7 +560,7 @@ pub unsafe extern "C" fn reovim_map_put_ref(
                 )
                 .cast();
             }
-            ptr::copy_nonoverlapping(
+            copy_slot(
                 initial,
                 (*map).values.add(position as usize * value_size),
                 value_size,
@@ -598,15 +621,15 @@ pub(crate) unsafe fn map_delete(
             return;
         }
         if !key_allocation.is_null() {
-            ptr::copy(key, key_allocation, key_size);
+            copy_slot(key, key_allocation, key_size);
         }
-        ptr::copy_nonoverlapping(
+        copy_slot(
             (*map).values.add(position as usize * value_size),
             result,
             value_size,
         );
         if position != (*map).set.hash.keys {
-            ptr::copy_nonoverlapping(
+            copy_slot(
                 (*map)
                     .values
                     .add((*map).set.hash.keys as usize * value_size),
@@ -645,10 +668,7 @@ pub unsafe extern "C" fn reovim_map_equal_bytes(
         key_equal(left, right, size, 4)
     }
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_mh_find_bucket_glyph(
+unsafe fn reovim_mh_find_bucket_glyph(
     set: *mut Set,
     key: ApiString,
     put: bool,
@@ -675,10 +695,14 @@ pub unsafe extern "C" fn reovim_mh_find_bucket_glyph(
                     let mut offset = 0;
                     while offset < key.size {
                         let byte = *text.add(offset);
-                        if byte == 0 || byte != *key.data.add(offset) { break; }
+                        if byte == 0 || byte != *key.data.add(offset) {
+                            break;
+                        }
                         offset += 1;
                     }
-                    if offset == key.size && *text.add(offset) == 0 { return index; }
+                    if offset == key.size && *text.add(offset) == 0 {
+                        return index;
+                    }
                 } else if CStr::from_ptr(text.cast()).count_bytes() == key.size
                     && core::slice::from_raw_parts(text, key.size)
                         == core::slice::from_raw_parts(key.data, key.size)
@@ -720,10 +744,7 @@ pub unsafe extern "C" fn reovim_mh_get_glyph(
         }
     }
 }
-/// # Safety
-/// Native storage, exclusive state and host services obey this function's ownership contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_mh_rehash_glyph(set: *mut Set, host: *const ArrayHost) {
+unsafe fn reovim_mh_rehash_glyph(set: *mut Set, host: *const ArrayHost) {
     unsafe {
         let h = &*host;
         let mut key = 0u32;
@@ -853,6 +874,26 @@ pub unsafe extern "C" fn reovim_set_has(
         reovim_mh_get(set, key, size, kind, h) != TOMBSTONE
     }
 }
+/// Pointer lookup under an `int` key, as `pmap_get(int)` does through `reovim_map_get`.
+///
+/// # Safety
+/// `map` is a live `PMap(int)`.
+// Kept out of line so handle 0 (the current buffer, window or tab page) stays inlined in callers.
+#[inline(never)]
+pub(crate) unsafe fn pmap_get_int(map: *mut Map, key: i32) -> *mut c_void {
+    unsafe {
+        let set = ptr::addr_of!((*map).set);
+        if (*set).hash.buckets == 0 {
+            return ptr::null_mut();
+        }
+        let index = get_u32(set, key as u32);
+        if index == TOMBSTONE {
+            ptr::null_mut()
+        } else {
+            *(*map).values.cast::<*mut c_void>().add(index as usize)
+        }
+    }
+}
 /// # Safety
 /// Native storage, exclusive state and host services obey this function's ownership contract.
 #[unsafe(no_mangle)]
@@ -924,4 +965,40 @@ pub unsafe extern "C" fn reovim_mh_get_u32(set: *const Set, key: u32) -> u32 {
             get_u32(set, key)
         }
     }
+}
+
+/// # Safety
+/// Retains Neovim's `mh_find_bucket_glyph` C entry point contract.
+#[unsafe(export_name = "mh_find_bucket_glyph")]
+pub unsafe extern "C" fn entry_mh_find_bucket_glyph(
+    set: *mut Set,
+    key: ApiString,
+    put: bool,
+) -> u32 {
+    unsafe { reovim_mh_find_bucket_glyph(set, key, put, &raw const reovim_array_host) }
+}
+
+/// # Safety
+/// Retains Neovim's `mh_get_glyph` C entry point contract.
+#[unsafe(export_name = "mh_get_glyph")]
+pub unsafe extern "C" fn entry_mh_get_glyph(set: *mut Set, key: ApiString) -> u32 {
+    unsafe { reovim_mh_get_glyph(set, key, &raw const reovim_array_host) }
+}
+
+/// # Safety
+/// Retains Neovim's `mh_rehash_glyph` C entry point contract.
+#[unsafe(export_name = "mh_rehash_glyph")]
+pub unsafe extern "C" fn entry_mh_rehash_glyph(set: *mut Set) {
+    unsafe { reovim_mh_rehash_glyph(set, &raw const reovim_array_host) }
+}
+
+/// # Safety
+/// Retains Neovim's `mh_put_glyph` C entry point contract.
+#[unsafe(export_name = "mh_put_glyph")]
+pub unsafe extern "C" fn entry_mh_put_glyph(
+    set: *mut Set,
+    key: ApiString,
+    status: *mut i32,
+) -> u32 {
+    unsafe { reovim_mh_put_glyph(set, key, status, &raw const reovim_array_host) }
 }

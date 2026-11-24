@@ -54,3 +54,6 @@ crate::foundations::layout!(
         expand
     }
 );
+
+#[path = "buffer_builtins_funcs_retired.rs"]
+pub(crate) mod buffer_builtins_funcs_retired;

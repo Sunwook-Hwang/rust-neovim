@@ -1,60 +1,33 @@
 //! Quickfix window creation and file-window selection preserve live editor state.
-use super::{
-    Stack, buffer,
-    command::{self, CommandHost},
-    lifecycle, properties, window_state,
-};
+use super::{Stack, buffer, command, lifecycle, properties, retired, window_state};
 use crate::{
-    command::{
-        file_edit::{FileEditHost, reovim_do_ecmd},
-        ranges::Exarg,
-    },
+    command::{file_edit::reovim_do_ecmd, ranges::Exarg},
     options::{self, OptionData, OptionString, OptionValue},
     storage::buffer::reovim_buffer_type,
-    value::{
-        mbyte::Position,
-        window::{self, WindowHost},
-    },
+    value::{mbyte::Position, window},
 };
 use core::{ffi::c_void, ptr};
-#[repr(C)]
-pub struct OpenHost {
-    pub commands: *const CommandHost,
-    pub file_edit: *const FileEditHost,
-    pub option_ids: [i32; 4],
-    pub option_local: i32,
-    pub switchbuf: *mut *mut u8,
-    pub switch_flags: *mut u32,
-    pub use_last: u32,
-}
-pub(super) unsafe fn control(h: &OpenHost) -> &super::control::ControlHost {
-    unsafe { &*(*(*(*(*(*h.commands).buffer).render).lifecycle).setters).control }
-}
-pub(super) unsafe fn windows(h: &OpenHost) -> &WindowHost {
-    unsafe { &*(*control(h).flow).windows }
-}
-pub(super) unsafe fn owner(h: &OpenHost) -> &super::Host {
-    unsafe { &*(*(*control(h).flow).parser).ownership }
-}
+const OPTION_IDS: [i32; 4] = [297, 29, 27, 109];
+const USE_LAST: u32 = 32;
 unsafe fn field<T>(p: *mut c_void, o: usize) -> *mut T {
     unsafe { p.cast::<u8>().add(o).cast() }
 }
-pub(super) unsafe fn is_type(h: &OpenHost, b: *mut c_void, t: i32) -> bool {
-    unsafe { reovim_buffer_type(b, t, (*control(h).flow).buffer) }
+pub(super) unsafe fn is_type(b: *mut c_void, t: i32) -> bool {
+    unsafe { reovim_buffer_type(b, t, &raw const retired::reovim_storage_buffer_host) }
 }
-unsafe fn reset(h: &OpenHost) {
+unsafe fn reset() {
     unsafe {
-        let w = windows(h);
+        let w = &retired::reovim_window_host;
         *field::<i32>(*w.current_win, w.win_scrollbind) = 0;
         *field::<i32>(*w.current_win, w.win_cursorbind) = 0;
     }
 }
-unsafe fn find_help(h: &OpenHost) -> *mut c_void {
+unsafe fn find_help() -> *mut c_void {
     unsafe {
-        let w = windows(h);
+        let w = &retired::reovim_window_host;
         let mut p = *w.first_win;
         while !p.is_null() {
-            if is_type(h, *field(p, w.win_buffer), 0)
+            if is_type(*field(p, w.win_buffer), 0)
                 && !*field::<bool>(p, w.win_hide)
                 && *field::<bool>(p, w.win_focusable)
             {
@@ -65,12 +38,12 @@ unsafe fn find_help(h: &OpenHost) -> *mut c_void {
         ptr::null_mut()
     }
 }
-unsafe fn find_normal(h: &OpenHost) -> *mut c_void {
+unsafe fn find_normal() -> *mut c_void {
     unsafe {
-        let w = windows(h);
+        let w = &retired::reovim_window_host;
         let mut p = *w.first_win;
         while !p.is_null() {
-            if is_type(h, *field(p, w.win_buffer), 1) {
+            if is_type(*field(p, w.win_buffer), 1) {
                 return p;
             }
             p = *field(p, w.win_next);
@@ -78,19 +51,13 @@ unsafe fn find_normal(h: &OpenHost) -> *mut c_void {
         ptr::null_mut()
     }
 }
-unsafe fn goto_quickfix(
-    h: &OpenHost,
-    s: *mut Stack,
-    resize: bool,
-    size: i32,
-    vertical: bool,
-) -> i32 {
+unsafe fn goto_quickfix(s: *mut Stack, resize: bool, size: i32, vertical: bool) -> i32 {
     unsafe {
-        let p = properties::reovim_qf_find_window(s, control(h));
+        let p = properties::reovim_qf_find_window(s);
         if p.is_null() {
             return 0;
         }
-        let w = windows(h);
+        let w = &retired::reovim_window_host;
         window::reovim_win_goto(p, w);
         if resize {
             if vertical {
@@ -110,9 +77,9 @@ unsafe fn goto_quickfix(
         1
     }
 }
-unsafe fn goto_tab_file(h: &OpenHost, number: i32) -> bool {
+unsafe fn goto_tab_file(number: i32) -> bool {
     unsafe {
-        let w = windows(h);
+        let w = &retired::reovim_window_host;
         let mut t = *w.first_tab;
         while !t.is_null() {
             let mut p = if t == *w.current_tab {
@@ -132,9 +99,9 @@ unsafe fn goto_tab_file(h: &OpenHost, number: i32) -> bool {
         false
     }
 }
-unsafe fn goto_location_file(h: &OpenHost, mut p: *mut c_void, number: i32, reference: *mut Stack) {
+unsafe fn goto_location_file(mut p: *mut c_void, number: i32, reference: *mut Stack) {
     unsafe {
-        let w = windows(h);
+        let w = &retired::reovim_window_host;
         if p.is_null() {
             let mut candidate = *w.first_win;
             while !candidate.is_null() {
@@ -147,7 +114,7 @@ unsafe fn goto_location_file(h: &OpenHost, mut p: *mut c_void, number: i32, refe
             if p.is_null() {
                 p = *w.current_win;
                 loop {
-                    if is_type(h, *field(p, w.win_buffer), 1) {
+                    if is_type(*field(p, w.win_buffer), 1) {
                         break;
                     }
                     let previous = *field::<*mut c_void>(p, w.win_prev);
@@ -163,18 +130,16 @@ unsafe fn goto_location_file(h: &OpenHost, mut p: *mut c_void, number: i32, refe
             }
         }
         window::reovim_win_goto(p, w);
-        if (*field::<*mut Stack>(p, owner(h).window_list)).is_null() && !reference.is_null() {
-            lifecycle::reovim_qf_set_location(
-                p,
-                reference,
-                (*(*(*h.commands).buffer).render).lifecycle,
-            );
+        if (*field::<*mut Stack>(p, retired::reovim_quickfix_host.window_list)).is_null()
+            && !reference.is_null()
+        {
+            lifecycle::reovim_qf_set_location(p, reference);
         }
     }
 }
-unsafe fn goto_quick_file(h: &OpenHost, number: i32) {
+unsafe fn goto_quick_file(number: i32) {
     unsafe {
-        let w = windows(h);
+        let w = &retired::reovim_window_host;
         let mut p = *w.current_win;
         let mut alternate: *mut c_void = ptr::null_mut();
         loop {
@@ -187,11 +152,12 @@ unsafe fn goto_quick_file(h: &OpenHost, number: i32) {
             } else {
                 previous
             };
-            if is_type(h, *field(p, w.win_buffer), 2)
-                && (*field::<*mut Stack>(p, owner(h).window_reference)).is_null()
+            if is_type(*field(p, w.win_buffer), 2)
+                && (*field::<*mut Stack>(p, retired::reovim_quickfix_host.window_reference))
+                    .is_null()
             {
                 let previous = *w.prev_win;
-                if *h.switch_flags & h.use_last != 0
+                if retired::swb_flags & USE_LAST != 0
                     && window::reovim_tabpage_win_valid(*w.current_tab, previous, w)
                     && *field::<i32>(previous, w.win_fixbuf) == 0
                 {
@@ -211,7 +177,7 @@ unsafe fn goto_quick_file(h: &OpenHost, number: i32) {
             if alternate.is_null()
                 && *field::<i32>(p, w.win_preview) == 0
                 && *field::<i32>(p, w.win_fixbuf) == 0
-                && is_type(h, *field(p, w.win_buffer), 1)
+                && is_type(*field(p, w.win_buffer), 1)
             {
                 alternate = p;
             }
@@ -219,27 +185,23 @@ unsafe fn goto_quick_file(h: &OpenHost, number: i32) {
         window::reovim_win_goto(p, w);
     }
 }
-unsafe fn open_file(h: &OpenHost, reference: *mut Stack) -> i32 {
+unsafe fn open_file(reference: *mut Stack) -> i32 {
     unsafe {
-        let w = windows(h);
+        let w = &retired::reovim_window_host;
         let flags = 0x80 | if reference.is_null() { 0 } else { 0x100 };
         if window::reovim_win_split(0, flags, w) == 0 {
             return 0;
         }
-        *h.switchbuf = w.empty_option;
-        *h.switch_flags = 0;
-        reset(h);
+        retired::p_swb = w.empty_option;
+        retired::swb_flags = 0;
+        reset();
         if !reference.is_null() {
-            lifecycle::reovim_qf_set_location(
-                *w.current_win,
-                reference,
-                (*(*(*h.commands).buffer).render).lifecycle,
-            );
+            lifecycle::reovim_qf_set_location(*w.current_win, reference);
         }
         1
     }
 }
-unsafe fn option(h: &OpenHost, slot: usize, text: Option<&'static [u8]>) {
+unsafe fn option(slot: usize, text: Option<&'static [u8]>) {
     unsafe {
         let value = if let Some(s) = text {
             OptionValue {
@@ -258,29 +220,32 @@ unsafe fn option(h: &OpenHost, slot: usize, text: Option<&'static [u8]>) {
             }
         };
         options::reovim_set_option_value_give_err(
-            h.option_ids[slot],
+            OPTION_IDS[slot],
             value,
-            h.option_local,
-            (*(*control(h).flow).parser).options,
+            retired::OPT_LOCAL,
+            &raw const retired::reovim_option_host,
         );
     }
 }
-unsafe fn set_options(h: &OpenHost) {
+unsafe fn set_options() {
     unsafe {
-        option(h, 0, None);
-        option(h, 1, Some(b"quickfix\0"));
-        option(h, 2, Some(b"hide\0"));
-        reset(h);
-        *field::<i32>(*windows(h).current_win, windows(h).win_diff) = 0;
-        option(h, 3, Some(b"manual\0"));
+        option(0, None);
+        option(1, Some(b"quickfix\0"));
+        option(2, Some(b"hide\0"));
+        reset();
+        *field::<i32>(
+            *retired::reovim_window_host.current_win,
+            retired::reovim_window_host.win_diff,
+        ) = 0;
+        option(3, Some(b"manual\0"));
     }
 }
-unsafe fn open_new(h: &OpenHost, s: *mut Stack, height: i32) -> i32 {
+unsafe fn open_new(s: *mut Stack, height: i32) -> i32 {
     unsafe {
-        let w = windows(h);
+        let w = &retired::reovim_window_host;
         let mut old = *w.current_win;
         let tab = *w.current_tab;
-        let b = window_state::reovim_qf_find_buffer(s, control(h));
+        let b = window_state::reovim_qf_find_buffer(s);
         let previous = *w.current_win;
         let mut flags = 0;
         if *w.split_modifiers == 0 {
@@ -293,9 +258,12 @@ unsafe fn open_new(h: &OpenHost, s: *mut Stack, height: i32) -> i32 {
         if window::reovim_win_split(height, flags, w) == 0 {
             return 0;
         }
-        reset(h);
+        reset();
         if (*s).kind == 1 {
-            *field::<*mut Stack>(*w.current_win, owner(h).window_reference) = s;
+            *field::<*mut Stack>(
+                *w.current_win,
+                retired::reovim_quickfix_host.window_reference,
+            ) = s;
             (*s).refs += 1;
         }
         if old != *w.current_win {
@@ -315,7 +283,7 @@ unsafe fn open_new(h: &OpenHost, s: *mut Stack, height: i32) -> i32 {
             1,
             flags,
             old,
-            h.file_edit,
+            &raw const retired::reovim_file_edit_host,
         ) == 0
         {
             return 0;
@@ -323,8 +291,8 @@ unsafe fn open_new(h: &OpenHost, s: *mut Stack, height: i32) -> i32 {
         if b.is_null() {
             (*s).buffer = *field::<i32>(*w.current_buf, w.buf_number);
         }
-        if !is_type(h, *w.current_buf, 2) {
-            set_options(h);
+        if !is_type(*w.current_buf, 2) {
+            set_options();
         }
         if *w.current_tab == tab && *field::<i32>(*w.current_win, w.win_width) == *w.columns {
             window::reovim_win_setheight_win(height, *w.current_win, w);
@@ -336,53 +304,46 @@ unsafe fn open_new(h: &OpenHost, s: *mut Stack, height: i32) -> i32 {
         1
     }
 }
-unsafe fn open(h: &OpenHost, e: *mut Exarg) {
+unsafe fn open(e: *mut Exarg) {
     unsafe {
-        let s = command::reovim_qf_command_stack(e, true, h.commands);
+        let s = command::reovim_qf_command_stack(e, true);
         if s.is_null() {
             return;
         }
-        super::reovim_qf_increment_busy(owner(h));
+        let owner = &raw const retired::reovim_quickfix_host;
+        super::reovim_qf_increment_busy(owner);
         let height = if (*e).addr_count != 0 { (*e).line2 } else { 10 };
-        let w = windows(h);
+        let w = &retired::reovim_window_host;
         (w.reset_visual)();
         let mut status = 0;
         if *w.tab_modifier == 0 {
-            status = goto_quickfix(
-                h,
-                s,
-                (*e).addr_count != 0,
-                height,
-                *w.split_modifiers & 2 != 0,
-            );
+            status = goto_quickfix(s, (*e).addr_count != 0, height, *w.split_modifiers & 2 != 0);
         }
-        if status == 0 && open_new(h, s, height) == 0 {
-            super::reovim_qf_decrement_busy(owner(h));
+        if status == 0 && open_new(s, height) == 0 {
+            super::reovim_qf_decrement_busy(owner);
             return;
         }
         let l = (*s).lists.add((*s).current as usize);
-        let b = (*h.commands).buffer;
-        buffer::reovim_qf_buffer_title(l, b);
+        buffer::reovim_qf_buffer_title(l);
         let line = (*l).index;
         buffer::reovim_qf_buffer_fill(
             l,
             *w.current_buf,
             ptr::null_mut(),
             *field(*w.current_win, w.win_handle),
-            b,
         );
-        super::reovim_qf_decrement_busy(owner(h));
+        super::reovim_qf_decrement_busy(owner);
         let p = field::<Position>(*w.current_win, w.win_cursor);
         (*p).line = line;
         (*p).col = 0;
         crate::cursor::reovim_check_cursor(*w.current_win, (*(*w.mouse).viewport).cursor);
-        ((*b).topline)(*w.current_win);
+        crate::cursor::viewport::scroll::update_topline(*w.current_win);
     }
 }
 macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
 /// # Safety
 /// Native windows, buffers, options and Quickfix lists obey their live-state contracts.
-#[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($a:$t,)*host:*const OpenHost)->$r{unsafe{$inner(&*host,$($a),*)}}
+pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
 };}
 export!(reovim_qf_open_find_help,find_help,()->*mut c_void);
 export!(reovim_qf_open_find_normal,find_normal,()->*mut c_void);
@@ -394,35 +355,8 @@ export!(reovim_qf_open_file,open_file,(reference:*mut Stack)->i32);
 export!(reovim_qf_open_options,set_options,()->());
 export!(reovim_qf_open_new,open_new,(s:*mut Stack,height:i32)->i32);
 export!(reovim_qf_open,open,(e:*mut Exarg)->());
-unsafe extern "C" {
-    static reovim_quickfix_open_host: OpenHost;
-}
 /// # Safety
 /// Native supplies a live Ex command and the canonical Quickfix owner.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_qf_open_native(e: *mut Exarg) {
-    unsafe { open(&reovim_quickfix_open_host, e) }
-}
-/// # Safety
-/// Output has capacity usize slots.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_qf_open_layout(out: *mut usize, capacity: usize) -> usize {
-    use core::mem::{align_of, offset_of, size_of};
-    let values = [
-        size_of::<OpenHost>(),
-        align_of::<OpenHost>(),
-        offset_of!(OpenHost, commands),
-        offset_of!(OpenHost, file_edit),
-        offset_of!(OpenHost, option_ids),
-        offset_of!(OpenHost, option_local),
-        offset_of!(OpenHost, switchbuf),
-        offset_of!(OpenHost, switch_flags),
-        offset_of!(OpenHost, use_last),
-    ];
-    if capacity >= values.len() {
-        unsafe {
-            ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-        }
-    }
-    values.len()
+    unsafe { open(e) }
 }

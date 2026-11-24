@@ -19,11 +19,13 @@ pub struct ArrowHost {
     pub no_abbreviation: *const bool,
     pub mappings: *const super::super::mapping::MappingHost,
     pub line_count_offset: usize,
-    pub line_width: unsafe extern "C" fn(*mut u8) -> i32,
     pub lifecycle: *const super::lifecycle::LifecycleHost,
-    pub open_fold: unsafe extern "C" fn(),
 }
 impl ArrowHost {
+    #[inline]
+    pub(crate) unsafe fn open_fold(&self) {
+        unsafe { crate::fold::reovim_fold_open_cursor(&raw const super::reovim_fold_query_host) }
+    }
     #[inline]
     pub(crate) unsafe fn redraw_line(&self, window: *mut c_void, line: i32) {
         unsafe {
@@ -35,7 +37,7 @@ impl ArrowHost {
 
 pub(crate) unsafe fn current_line(h: &ArrowHost) -> *mut u8 {
     unsafe {
-        let change = &*(*(*h.lifecycle).open).change;
+        let change = &crate::storage::change::retired::reovim_storage_change_host;
         crate::storage::memline::reovim_ml_get((*cursor(&*h.edit)).line, change.memline)
     }
 }
@@ -51,7 +53,7 @@ controller!(reovim_check_spell_redraw,()->(),h,{
  if *h.spell_line!=0{let line= *h.spell_line;*h.spell_line=0;h.redraw_line(*(*(*h.edit).buffers).current_window,line);}
 });
 controller!(reovim_start_arrow_common,(end:*mut Position,end_change:bool)->(),h,{
- if !*h.arrow&&end_change{input_buffer::reovim_AppendToRedobuff(c"\x1b".as_ptr().cast(),(*h.edit).buffers);super::lifecycle::reovim_stop_insert(end,0,0,h.lifecycle);*h.arrow=true;}
+ if !*super::retired::arrow_used()&&end_change{input_buffer::reovim_AppendToRedobuff(c"\x1b".as_ptr().cast(),(*h.edit).buffers);super::lifecycle::reovim_stop_insert(end,0,0,h.lifecycle);*super::retired::arrow_used()=true;}
  reovim_check_spell_redraw(h);
 });
 controller!(reovim_start_arrow,(end:*mut Position)->(),h,{reovim_start_arrow_common(end,true,h);});
@@ -60,17 +62,17 @@ controller!(reovim_start_arrow_with_change,(end:*mut Position,end_change:bool)->
 });
 controller!(reovim_stop_arrow,()->i32,h,{
  let e=&*h.edit;let b=&*e.buffers;let need=e.need_undo.cast_mut();
- if *h.arrow{
+ if *super::retired::arrow_used(){
   *h.start= *cursor(e);if (*h.start).col>(*h.original_start).col&&!*need{*h.update_original=false;}
-  *h.start_width=(h.line_width)(current_line(h));
-  if crate::storage::undo::reovim_undo_save_cursor(h.undo)==1{*h.arrow=false;*need=false;}
+  *h.start_width=crate::input::edit::retired::reovim_insert_line_width(current_line(h));
+  if crate::storage::undo::reovim_undo_save_cursor(h.undo)==1{*super::retired::arrow_used()=false;*need=false;}
   *h.indent_column=0;
   if *(*b.state).mode&0x200!=0{*h.original_lines= *buffer(e).add(h.line_count_offset).cast::<i32>();*h.changed_lines=1;}
   input_buffer::reovim_ResetRedobuff(b);input_buffer::reovim_AppendToRedobuff(c"1i".as_ptr().cast(),b);*h.skip=2;
  }else if *need&&crate::storage::undo::reovim_undo_save_cursor(h.undo)==1{*need=false;}
- (h.open_fold)();i32::from(!(*h.arrow||*need))
+ h.open_fold();i32::from(!(*super::retired::arrow_used()||*need))
 });
 controller!(reovim_echeck_abbr,(character:i32)->bool,h,{
- if *h.paste!=0||*h.no_abbreviation||*h.arrow{return false;}
+ if *h.paste!=0||*super::retired::no_abbr()||*super::retired::arrow_used(){return false;}
  let e=&*h.edit;let position=cursor(e);super::super::mapping::reovim_check_abbr(character,current_line(h),(*position).col,if (*position).line==(*h.start).line{(*h.start).col}else{0},h.mappings)
 });

@@ -120,7 +120,7 @@ pub unsafe fn object_to_color(
                     highlight_group::reovim_name_to_ctermcolor(text.data, (*h.groups).groups)
                 };
                 if color < 0 {
-                    ((*h.dictionary).error)(
+                    crate::api::incoming::reovim_api_indirect_reovim_hl_dictionary_error(
                         error,
                         0,
                         c"highlight color".as_ptr().cast(),
@@ -130,7 +130,12 @@ pub unsafe fn object_to_color(
                 color
             }
             _ => {
-                ((*h.dictionary).error)(error, 1, key, ptr::null());
+                crate::api::incoming::reovim_api_indirect_reovim_hl_dictionary_error(
+                    error,
+                    1,
+                    key,
+                    ptr::null(),
+                );
                 0
             }
         }
@@ -228,7 +233,12 @@ pub unsafe fn dict2hlattrs(
         }
         if has(d, 25, h) {
             if !(0..=100).contains(&(*d).blend) {
-                ((*h.dictionary).error)(error, 2, c"blend".as_ptr().cast(), ptr::null());
+                crate::api::incoming::reovim_api_indirect_reovim_hl_dictionary_error(
+                    error,
+                    2,
+                    c"blend".as_ptr().cast(),
+                    ptr::null(),
+                );
                 return empty;
             }
             blend = (*d).blend as i32;
@@ -240,7 +250,12 @@ pub unsafe fn dict2hlattrs(
                 } else {
                     c"link"
                 };
-                ((*h.dictionary).error)(error, 3, key.as_ptr().cast(), ptr::null());
+                crate::api::incoming::reovim_api_indirect_reovim_hl_dictionary_error(
+                    error,
+                    3,
+                    key.as_ptr().cast(),
+                    ptr::null(),
+                );
                 return empty;
             }
             if has(d, 27, h) {
@@ -347,6 +362,16 @@ pub unsafe fn hlattrs2dict(
     short: bool,
     _h: &super::Host,
 ) {
+    unsafe { write_hlattrs_dict(dict, attrs, value, rgb, short) }
+}
+
+unsafe fn write_hlattrs_dict(
+    dict: *mut ApiDict,
+    attrs: *mut ApiDict,
+    value: HlAttrs,
+    rgb: bool,
+    short: bool,
+) {
     unsafe {
         let attrs = if attrs.is_null() { dict } else { attrs };
         debug_assert!((*dict).capacity >= 24 && (*attrs).capacity >= 24);
@@ -415,6 +440,53 @@ pub unsafe fn hlattrs2dict(
                 c"blend".as_ptr().cast(),
                 integer(value.hl_blend as i64),
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hlattrs2dict_emits_expected_rgb_and_cterm_entries() {
+        unsafe {
+            let mut items = [ApiPair {
+                key: ApiString {
+                    data: ptr::null_mut(),
+                    size: 0,
+                },
+                value: ApiObject {
+                    kind: 0,
+                    data: ApiData { integer: 0 },
+                },
+            }; 24];
+            let mut dict = ApiDict {
+                size: 0,
+                capacity: 24,
+                items: items.as_mut_ptr(),
+            };
+            let mut attrs = empty_attrs();
+            attrs.rgb_ae_attr = FLAGS[1]; // bold
+            attrs.rgb_fg_color = 0x112233;
+            attrs.hl_blend = 25;
+            write_hlattrs_dict(&mut dict, ptr::null_mut(), attrs, true, true);
+            assert_eq!(dict.size, 3);
+            assert_eq!(
+                ::core::ffi::CStr::from_ptr(items[0].key.data.cast()).to_bytes(),
+                b"bold"
+            );
+            assert!(items[0].value.data.boolean);
+            assert_eq!(
+                ::core::ffi::CStr::from_ptr(items[1].key.data.cast()).to_bytes(),
+                b"fg"
+            );
+            assert_eq!(items[1].value.data.integer, 0x112233);
+            assert_eq!(
+                ::core::ffi::CStr::from_ptr(items[2].key.data.cast()).to_bytes(),
+                b"blend"
+            );
+            assert_eq!(items[2].value.data.integer, 25);
         }
     }
 }

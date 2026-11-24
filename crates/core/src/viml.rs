@@ -1,5 +1,6 @@
 //! VimL parser input and inline vectors keep Native allocation and ABI ownership.
 pub mod expressions;
+pub(crate) mod retired;
 use crate::value::mbyte::{self, Conversion, MbyteHost};
 use core::{
     ffi::c_void,

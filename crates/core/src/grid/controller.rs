@@ -151,7 +151,7 @@ unsafe fn schar_get_first_byte(sc: u32, h: &Host) -> i8 {
         }
     }
 }
-fn schar_get_ascii(sc: u32) -> i8 {
+pub(crate) fn schar_get_ascii(sc: u32) -> i8 {
     let b = sc.to_ne_bytes();
     if b[0] < 128 && b[1..] == [0, 0, 0] {
         b[0] as i8
@@ -340,7 +340,13 @@ unsafe fn grid_line_cursor_goto(col: i32, h: &Host) {
         crate::ui::reovim_ui_grid_cursor_goto((**h.grid).handle, *h.row, col, h.ui);
     }
 }
-pub(crate) unsafe fn linebuf_mirror(first: *mut i32, last: *mut i32, clear: *mut i32, width: i32, h: &Host) {
+pub(crate) unsafe fn linebuf_mirror(
+    first: *mut i32,
+    last: *mut i32,
+    clear: *mut i32,
+    width: i32,
+    h: &Host,
+) {
     unsafe {
         let f = *first;
         let l = *last;
@@ -570,9 +576,9 @@ unsafe fn grid_put_linebuf(
     h: &Host,
 ) {
     unsafe {
-        assert!(row >= 0 && row < (*g).rows);
+        debug_assert!(row >= 0 && row < (*g).rows);
         end = end.min((*g).cols);
-        if (*g).chars.is_null() || row >= (*g).rows || coloff >= (*g).cols {
+        if (*g).chars.is_null() || row < 0 || row >= (*g).rows || coloff >= (*g).cols {
             return;
         }
         let invalid = g != h.default && grid_invalid_row(g, row) && col == 0;
@@ -599,7 +605,9 @@ unsafe fn grid_put_linebuf(
             while c < end {
                 let attrs = *h.attrs;
                 let attr = *attrs.offset(c as isize);
-                let cached = if attr == 0 { bg } else {
+                let cached = if attr == 0 {
+                    bg
+                } else {
                     crate::highlight::core::cached_combination(bg, attr, &*h.highlight)
                 };
                 if cached > 0 {

@@ -67,10 +67,10 @@ environment!(f_environ,reovim_f_environ,(h,args:*mut Value,ret:*mut Value)->(),{
  }
 });
 environment!(f_getenv,reovim_f_getenv,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let mut buf=[0u8;65];let p=((*h.evaluator).getenv)(string(h,args,buf.as_mut_ptr()));if p.is_null(){(*ret).kind=SPECIAL;(*ret).data.small=0;}else{(*ret).data.string=p;(*ret).kind=STRING;}}
+ unsafe{let mut buf=[0u8;65];let p=(*h.evaluator).getenv(string(h,args,buf.as_mut_ptr()));if p.is_null(){(*ret).kind=SPECIAL;(*ret).data.small=0;}else{(*ret).data.string=p;(*ret).kind=STRING;}}
 });
 environment!(f_setenv,reovim_f_setenv,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let _=ret;let mut namebuf=[0u8;65];let mut valuebuf=[0u8;65];let name=string(h,args,namebuf.as_mut_ptr());if ((*h.evaluator).secure)(){return;}
+ unsafe{let _=ret;let mut namebuf=[0u8;65];let mut valuebuf=[0u8;65];let name=string(h,args,namebuf.as_mut_ptr());if (*h.evaluator).secure(){return;}
 if (*args.add(1)).kind==SPECIAL && (*args.add(1)).data.small==0{(h.unset)(name);}else{(h.set)(name,string(h,args.add(1),valuebuf.as_mut_ptr()));}}
 });
 environment!(get_xdg_var_list,reovim_xdg_var_list,(h,kind:i32,ret:*mut Value)->(),{
@@ -134,3 +134,6 @@ environment!(f_reltimestr,reovim_f_reltimestr,(h,args:*mut Value,ret:*mut Value)
 environment!(f_reltimefloat,reovim_f_reltimefloat,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{(*ret).kind=FLOAT;(*ret).data.float=0.0;let mut time=0;if list2proftime(h,args,&mut time)==1{(*ret).data.float=(time as i64) as f64/1_000_000_000.0;}}
 });
+
+#[path = "environment_funcs_retired.rs"]
+pub(crate) mod environment_funcs_retired;

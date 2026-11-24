@@ -1,64 +1,39 @@
 //! Modified ranges, changelist ownership and window invalidation compose directly in Rust.
-use super::*;
+use super::{retired, *};
 use crate::value::marks::{Mark, MarkHost, View};
-#[repr(C)]
-pub struct CommonHost {
-    pub notify: *const notify::NotifyHost,
-    pub marks: *const MarkHost,
-    pub keep_jumps: i32,
-    pub jump_capacity: i32,
-    pub tab_diff_update: usize,
-    pub redraw_top: usize,
-    pub cursor_folded: usize,
-    pub last_relative_line: usize,
-    pub last_cursorline: usize,
-    pub redraw_not_allowed: *const bool,
-    pub search_cursor_line: *mut i32,
-    pub last_moved_window: *const *mut c_void,
-    pub last_moved: *mut Position,
-    pub not_valid: i32,
-    pub diff_update: unsafe extern "C" fn(i32),
-    pub text_width: unsafe extern "C" fn(bool) -> i32,
-    pub check_visual: unsafe extern "C" fn(),
-    pub line_size: unsafe extern "C" fn(*mut c_void, i32) -> i32,
-    pub overlap: unsafe extern "C" fn(*mut c_void, i32) -> i32,
-    pub update_fold: unsafe extern "C" fn(*mut c_void, i32, i32),
-    pub fold: unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32) -> bool,
-    pub has_folding: unsafe extern "C" fn(*mut c_void) -> bool,
-    pub set_topline: unsafe extern "C" fn(*mut c_void, i32),
-    pub must_redraw: unsafe extern "C" fn(i32),
-}
+
+const KEEP_JUMPS: i32 = 1024;
+const JUMP_CAPACITY: i32 = 100;
+const TAB_DIFF_UPDATE: usize = 164;
+const REDRAW_TOP: usize = 692;
+const CURSOR_FOLDED: usize = 588;
+const LAST_RELATIVE_LINE: usize = 192;
+const LAST_CURSORLINE: usize = 160;
+const NOT_VALID: i32 = 40;
+
 /// # Safety
 /// Buffer and all tab windows remain live across Native folding/diff callbacks.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn reovim_change_common(
-    buffer: *mut c_void,
-    mut line: i32,
-    column: i32,
-    end: i32,
-    extra: i32,
-    host: *const CommonHost,
-) {
+pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end: i32, extra: i32) {
     unsafe {
-        let h = &*host;
-        let c = &*(*h.notify).change;
+        let notify_ptr = &raw const retired::reovim_storage_notify_host;
+        let c = &*(*notify_ptr).change;
         let w = &*c.window;
         let v = &*c.views;
-        let marks = &*h.marks;
+        let marks: &MarkHost = &*(&raw const retired::reovim_mark_host).cast();
         let l = &*c.lifecycle;
-        notify::reovim_change_modified(buffer, h.notify);
+        notify::reovim_change_modified(buffer, notify_ptr);
         let mut win = *w.first_win;
         while !win.is_null() {
             if *field::<*mut c_void>(win, w.win_buffer) == buffer
                 && *field::<i32>(win, w.win_diff) != 0
                 && (v.diff_internal)() != 0
             {
-                *field::<i32>(*w.current_tab, h.tab_diff_update) = 1;
-                (h.diff_update)(line);
+                *field::<i32>(*w.current_tab, TAB_DIFF_UPDATE) = 1;
+                retired::diff_update_line(line);
             }
             win = *field::<*mut c_void>(win, w.win_next);
         }
-        if *l.command_flags & h.keep_jumps == 0 {
+        if *l.command_flags & KEEP_JUMPS == 0 {
             let mut view = View {
                 top_offset: i32::MAX,
                 skipcol: 0,
@@ -101,7 +76,7 @@ pub unsafe extern "C-unwind" fn reovim_change_common(
                     if previous.line != line {
                         true
                     } else {
-                        let mut columns = (h.text_width)(false);
+                        let mut columns = retired::comp_textwidth(false);
                         if columns == 0 {
                             columns = 79;
                         }
@@ -110,8 +85,8 @@ pub unsafe extern "C-unwind" fn reovim_change_common(
                 };
                 if add {
                     *new_change = false;
-                    if *length == h.jump_capacity {
-                        *length = h.jump_capacity - 1;
+                    if *length == JUMP_CAPACITY {
+                        *length = JUMP_CAPACITY - 1;
                         ptr::copy(changes.add(1), changes, *length as usize);
                         let mut tab = *w.first_tab;
                         while !tab.is_null() {
@@ -158,7 +133,7 @@ pub unsafe extern "C-unwind" fn reovim_change_common(
             }
         }
         if *field::<*mut c_void>(*w.current_win, w.win_buffer) == buffer && *w.visual_active {
-            (h.check_visual)();
+            retired::check_visual_pos();
         }
         let mut tab = *w.first_tab;
         while !tab.is_null() {
@@ -170,11 +145,13 @@ pub unsafe extern "C-unwind" fn reovim_change_common(
             while !win.is_null() {
                 if *field::<*mut c_void>(win, w.win_buffer) == buffer {
                     let redraw = field::<i32>(win, w.win_redraw_type);
-                    if !*h.redraw_not_allowed && *redraw < v.valid_code {
+                    if !*(&raw const retired::redraw_not_allowed).cast::<bool>()
+                        && *redraw < v.valid_code
+                    {
                         *redraw = v.valid_code;
                     }
-                    if extra != 0 && *field::<i32>(win, h.redraw_top) != 0 {
-                        (v.redraw)(win, h.not_valid);
+                    if extra != 0 && *field::<i32>(win, REDRAW_TOP) != 0 {
+                        (v.redraw)(win, NOT_VALID);
                     }
                     let mut last = end + extra - 1;
                     let top = *field::<i32>(win, w.win_topline);
@@ -183,27 +160,28 @@ pub unsafe extern "C-unwind" fn reovim_change_common(
                         && (last < top
                             || (top >= line
                                 && top < end
-                                && (h.line_size)(win, top) <= *skip + (h.overlap)(win, -1)))
+                                && retired::linetabsize_eol(win, top)
+                                    <= *skip + retired::sms_marker_overlap(win, -1)))
                     {
                         *skip = 0;
                     }
-                    (h.update_fold)(win, line, last);
-                    let folded = (h.fold)(win, line, &mut line, ptr::null_mut());
+                    retired::foldUpdate(win, line, last);
+                    let folded = retired::fold(win, line, &mut line, ptr::null_mut());
                     if (*field::<Position>(win, w.win_cursor)).line == line {
-                        *field::<bool>(win, h.cursor_folded) = folded;
+                        *field::<bool>(win, CURSOR_FOLDED) = folded;
                     }
-                    let folded = (h.fold)(win, last, ptr::null_mut(), &mut last);
+                    let folded = retired::fold(win, last, ptr::null_mut(), &mut last);
                     if (*field::<Position>(win, w.win_cursor)).line == last {
-                        *field::<bool>(win, h.cursor_folded) = folded;
+                        *field::<bool>(win, CURSOR_FOLDED) = folded;
                     }
                     views::reovim_change_invalidate_window(win, line, column, end, extra, c.views);
-                    if (h.has_folding)(win) {
-                        (h.set_topline)(win, *field::<i32>(win, w.win_topline));
+                    if retired::has_folding(win) {
+                        retired::set_topline(win, *field::<i32>(win, w.win_topline));
                     }
                     if *field::<i32>(win, w.win_relativenumber) != 0 && extra != 0 {
-                        *field::<i32>(win, h.last_relative_line) = 0;
+                        *field::<i32>(win, LAST_RELATIVE_LINE) = 0;
                     }
-                    let cursorline = field::<i32>(win, h.last_cursorline);
+                    let cursorline = field::<i32>(win, LAST_CURSORLINE);
                     if *field::<i32>(win, w.win_cursorline) != 0 && *cursorline >= line {
                         if *cursorline < end {
                             *cursorline = 0;
@@ -212,22 +190,24 @@ pub unsafe extern "C-unwind" fn reovim_change_common(
                         }
                     }
                 }
-                if win == *w.current_win && extra != 0 && *h.search_cursor_line >= line {
-                    *h.search_cursor_line += extra;
+                let search_cursor_line =
+                    (&raw mut retired::search_hl_has_cursor_lnum).cast::<i32>();
+                if win == *w.current_win && extra != 0 && *search_cursor_line >= line {
+                    *search_cursor_line += extra;
                 }
                 win = *field::<*mut c_void>(win, w.win_next);
             }
             tab = *field::<*mut c_void>(tab, w.tab_next);
         }
-        (h.must_redraw)(v.valid_code);
+        retired::set_must_redraw(v.valid_code);
         let current = *w.current_win;
         let cursor = (*field::<Position>(current, w.win_cursor)).line;
-        if *h.last_moved_window == current
+        if *(&raw const retired::last_cursormoved_win).cast::<*mut c_void>() == current
             && *field::<*mut c_void>(current, w.win_buffer) == buffer
             && line <= cursor
             && end + extra.abs() > cursor
         {
-            (*h.last_moved).line = 0;
+            (*(&raw mut retired::last_cursormoved).cast::<Position>()).line = 0;
         }
     }
 }

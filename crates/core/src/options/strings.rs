@@ -37,7 +37,7 @@ string_callback!(reovim_check_string_option,(slot:*mut *mut u8)->(),s,h,{let _=s
 string_callback!(reovim_free_string_option,(value:*mut u8)->(),s,h,{let _=s;free_option(h,value)});
 string_callback!(reovim_valid_filetype,(value:*const u8)->bool,s,h,{let _=(s,h);valid_option_name(value,c".-_".as_ptr().cast())});
 string_callback!(reovim_did_set_bufhidden,(args:*mut OptionSet)->*const u8,s,h,{reovim_did_set_opt_flags(load((*args).buffer,s.hidden_offset),s.hidden_values,ptr::null_mut(),false,h)});
-string_callback!(reovim_did_set_cinoptions,(args:*mut OptionSet)->*const u8,s,h,{let _=s;(h.parse_cino)((*args).buffer);ptr::null()});
+string_callback!(reovim_did_set_cinoptions,(args:*mut OptionSet)->*const u8,s,h,{let _=s;h.parse_cino((*args).buffer);ptr::null()});
 string_callback!(reovim_did_set_colorcolumn,(args:*mut OptionSet)->*const u8,s,h,{let _=h;let window=(*args).window;let slot=(*args).variable.cast::<*mut u8>();s.colorcolumn(*slot,if slot==field(window,s.colorcolumn_offset) {window} else {ptr::null_mut()})});
 string_callback!(reovim_did_set_completeslash,(args:*mut OptionSet)->*const u8,s,h,{if reovim_opt_strings_flags(*s.slash_global,s.slash_values,ptr::null_mut(),false,h)!=1 || reovim_opt_strings_flags(load((*args).buffer,s.slash_offset),s.slash_values,ptr::null_mut(),false,h)!=1 {h.invalid_argument} else {ptr::null()}});
 string_callback!(reovim_did_set_diffopt,(args:*mut OptionSet)->*const u8,s,h,{let _=args;if (s.diff_changed)()==0 {h.invalid_argument} else {ptr::null()}});
@@ -71,7 +71,7 @@ string_callback!(reovim_did_set_winbar,(args:*mut OptionSet)->*const u8,s,h,{let
 string_callback!(reovim_expand_set_encoding,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,s,h,{reovim_expand_set_opt_generic(args,s.encoding_getter,count,matches,h)});
 string_callback!(reovim_expand_set_winhighlight,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,s,h,{reovim_expand_set_opt_generic(args,s.highlight_getter,count,matches,h)});
 string_callback!(reovim_expand_set_eventignore,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,s,h,{*h.expand_eiw.cast_mut()=(*args).variable.cast::<c_void>()!=s.event_global;reovim_expand_set_opt_generic(args,s.event_getter,count,matches,h)});
-string_callback!(reovim_expand_set_str_generic,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,s,h,{let _=s;let option=option_ptr(h,(*args).index);reovim_expand_set_opt_string(args,load(option,h.option_values),load(option,h.option_values_len),count,matches,h)});
+string_callback!(reovim_expand_set_str_generic,(args:*mut OptionExpand,count:*mut i32,matches:*mut *mut *mut u8)->i32,s,h,{let _=s;let mut length=0;let values=option_values(h,(*args).index,&mut length);reovim_expand_set_opt_string(args,values,length,count,matches,h)});
 string_callback!(reovim_get_fileformat_name,(context:*mut c_void,index:i32)->*mut u8,s,h,{let _=(context,h);if index>=s.fileformat_count as i32 {ptr::null_mut()} else {(*s.fileformats.offset(index as isize)).cast_mut()}});
 string_callback!(reovim_get_fillchars_name,(context:*mut c_void,index:i32)->*mut u8,s,h,{let _=(context,s);if index<0 || index>=h.fill_char_table_count as i32 {ptr::null_mut()} else {(*h.fill_char_table.add(index as usize)).name.data}});
 string_callback!(reovim_get_listchars_name,(context:*mut c_void,index:i32)->*mut u8,s,h,{let _=(context,s);if index<0 || index>=h.list_char_table_count as i32 {ptr::null_mut()} else {(*h.list_char_table.add(index as usize)).name.data}});
@@ -101,5 +101,11 @@ crate::foundations::layout!(
 
 impl StringHost {
     #[inline]
-    pub(crate) unsafe fn colorcolumn(&self, a0: *mut u8, a1: *mut c_void) -> *const u8 { unsafe { crate::value::window::reovim_check_colorcolumn(a0,a1,(*self.base).windows) } }
+    pub(crate) unsafe fn colorcolumn(&self, a0: *mut u8, a1: *mut c_void) -> *const u8 {
+        unsafe { crate::value::window::reovim_check_colorcolumn(a0, a1, (*self.base).windows) }
+    }
+}
+
+pub(crate) unsafe fn free_string_option(value: *mut u8) {
+    unsafe { reovim_free_string_option(value, crate::host_tables::option_string()) }
 }

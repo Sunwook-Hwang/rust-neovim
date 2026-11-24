@@ -2,9 +2,12 @@
 use super::{dispatch::NativeModifiers, ranges::Exarg, ui::UiCommandHost};
 use crate::{
     allocation::{reovim_xcalloc, reovim_xfree, reovim_xmemdupz, reovim_xstrdup},
+    api::helpers::api_clear_error,
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString},
     garray::string_len,
-    value::{List, Value},
+    message::{FormatArg, emsg, semsg_fmt},
+    ui::ui_flush,
+    value::{List, Value, expression::evaluator::direct::set_vim_var_string},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -42,12 +45,45 @@ pub struct RestartHost {
     ) -> ApiObject,
     pub free_arena: unsafe extern "C" fn(*mut c_void),
     pub restart_ui: unsafe extern "C-unwind" fn(ApiString),
-    pub flush_ui: unsafe extern "C-unwind" fn(),
-    pub exit_reason: unsafe extern "C" fn(*const u8),
     pub command: unsafe extern "C-unwind" fn(ApiString, *mut ApiError),
     pub stop: unsafe extern "C" fn(*mut c_void),
     pub wait: unsafe extern "C-unwind" fn(*mut c_void, i32, *mut c_void) -> i32,
-    pub error: unsafe extern "C-unwind" fn(i32, *const u8),
+}
+unsafe fn restart_error(kind: i32, text: *const u8) {
+    unsafe {
+        match kind {
+            0 => {
+                semsg_fmt(
+                    c"E5201: Restart failed: +cmd did not quit server: %s"
+                        .as_ptr()
+                        .cast(),
+                    &[FormatArg::Str(text)],
+                );
+            }
+            1 => {
+                emsg(c"cannot create a channel job".as_ptr().cast());
+            }
+            2 => {
+                emsg(
+                    c"restart failed: could not get listen address from new server"
+                        .as_ptr()
+                        .cast(),
+                );
+            }
+            3 => {
+                emsg(c"killing new nvim server failed".as_ptr().cast());
+            }
+            4 => {
+                semsg_fmt(
+                    c"couldn't resume listening on %s".as_ptr().cast(),
+                    &[FormatArg::Str(text)],
+                );
+            }
+            _ => {
+                emsg(text);
+            }
+        }
+    }
 }
 unsafe fn id(h: &RestartHost, i: usize) -> i32 {
     unsafe { *h.ids.add(i) }
@@ -120,9 +156,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
             ];
             (h.session)(array(&mut args), &mut err);
             if err.kind != -1 {
-                (h.error)(5, err.message);
+                restart_error(5, err.message);
             }
-            (ui.clear_error)(&mut err);
+            api_clear_error((&mut err as *mut ApiError).cast());
             return;
         }
         let mut reason = c"restart!".as_ptr().cast::<u8>();
@@ -143,7 +179,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
                     c"".as_ptr().cast_mut().cast()
                 };
             } else {
-                (h.error)(0, quit);
+                restart_error(0, quit);
                 return;
             }
         }
@@ -229,7 +265,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
                     listen = listen_alloc;
                 }
                 (h.free_object)(result);
-                (ui.clear_error)(&mut lua_error);
+                api_clear_error((&mut lua_error as *mut ApiError).cast());
             }
             false
         } else {
@@ -259,7 +295,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
             status.as_mut_ptr(),
         );
         if channel.is_null() {
-            (h.error)(1, ptr::null());
+            restart_error(1, ptr::null());
         } else {
             let mut arena = ptr::null_mut();
             'handoff: {
@@ -329,7 +365,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
                     break 'handoff;
                 }
                 if result.kind != id(h, 0) || result.data.string.size == 0 {
-                    (h.error)(2, ptr::null());
+                    restart_error(2, ptr::null());
                     break 'handoff;
                 }
                 let address = reovim_xmemdupz(
@@ -378,9 +414,9 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
                     arena = ptr::null_mut();
                 }
                 (h.restart_ui)(string(address));
-                (h.flush_ui)();
+                ui_flush();
                 reovim_xfree(address.cast(), alloc);
-                (h.exit_reason)(reason);
+                set_vim_var_string(id(h, 6), reason, -1);
                 let mut quit_copy = ptr::null_mut();
                 if (*ui.modifiers.cast::<NativeModifiers>()).flags & id(h, 5) != 0 {
                     let len = string_len(quit);
@@ -391,17 +427,17 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
                 }
                 (h.command)(string(quit), &mut err);
                 if err.kind != -1 {
-                    (h.error)(5, err.message);
-                    (ui.clear_error)(&mut err);
+                    restart_error(5, err.message);
+                    api_clear_error((&mut err as *mut ApiError).cast());
                 } else if !*ui.exiting {
-                    (h.error)(0, quit);
+                    restart_error(0, quit);
                 }
                 reovim_xfree(quit_copy.cast(), alloc);
             }
-            (h.exit_reason)(ptr::null());
+            set_vim_var_string(id(h, 6), ptr::null(), -1);
             if err.kind != -1 {
-                (h.error)(5, err.message);
-                (ui.clear_error)(&mut err);
+                restart_error(5, err.message);
+                api_clear_error((&mut err as *mut ApiError).cast());
             }
             (h.free_arena)(arena);
             arena = ptr::null_mut();
@@ -414,17 +450,17 @@ pub unsafe extern "C-unwind" fn reovim_ex_restart(e: *mut Exarg, host: *const Re
                     &mut arena,
                     &mut err,
                 );
-                (ui.clear_error)(&mut err);
+                api_clear_error((&mut err as *mut ApiError).cast());
                 (h.free_arena)(arena);
             }
             let process = channel.cast::<u8>().add(*h.offsets.add(1)).cast();
             (h.stop)(process);
             if (h.wait)(process, -1, ptr::null_mut()) < 0 {
-                (h.error)(3, ptr::null());
+                restart_error(3, ptr::null());
             }
         }
         if stopped && (h.server_start)(listen) != 0 {
-            (h.error)(4, listen);
+            restart_error(4, listen);
         }
         if h.windows {
             reovim_xfree(listen_alloc.cast(), alloc);
@@ -453,11 +489,8 @@ crate::foundations::layout!(
         rpc,
         free_arena,
         restart_ui,
-        flush_ui,
-        exit_reason,
         command,
         stop,
-        wait,
-        error
+        wait
     }
 );

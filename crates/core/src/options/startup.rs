@@ -85,7 +85,7 @@ startup!(reovim_set_init_2,(headless:bool),s,a,h,{
     let _=(headless,a);
     (s.runtime_log)();
     if !lifecycle::reovim_option_was_set(h.scroll_index,h.table) {reovim_set_option_default(h.scroll_index,2,h);}
-    (h.compute_columns)();
+    h.compute_columns();
     let index=*s.indices.add(8);
     if !lifecycle::reovim_option_was_set(index,h.table) {*s.window_value= *(*h.windows).rows as i64-1;}
     lifecycle::reovim_change_option_default(index,OptionValue{kind:1,data:OptionData{number: *(*h.windows).rows as i64-1}},h.table);
@@ -141,7 +141,7 @@ startup!(reovim_set_init_3, (), s, a, h, {
         }
     }
     ((*(*h.windows).values).free)(shell.cast());
-    if ((*h.windows).buffer_empty)(*(*h.windows).current_buf)
+    if (*h.windows).buffer_empty(*(*h.windows).current_buf)
         && lifecycle::reovim_option_was_set(h.fileformats_index, h.table)
     {
         reovim_set_fileformat(reovim_default_fileformat(h), 2, h);
@@ -201,5 +201,7 @@ crate::foundations::layout!(
 
 impl StartupHost {
     #[inline]
-    pub(crate) unsafe fn parse_shape(&self, a0: i32) -> *const u8 { unsafe { (*(*self.initial).base).parse_cursor_shape(a0) } }
+    pub(crate) unsafe fn parse_shape(&self, a0: i32) -> *const u8 {
+        unsafe { (*(*self.initial).base).parse_cursor_shape(a0) }
+    }
 }

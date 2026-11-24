@@ -32,9 +32,6 @@ pub struct ControllerHost {
     pub disable_fold: *mut i32,
     pub held: *mut bool,
     pub event_key: i32,
-    pub may_smart_indent: unsafe extern "C" fn() -> bool,
-    pub indent_key: unsafe extern "C" fn(i32, i32, bool) -> bool,
-    pub expression_indent: unsafe extern "C" fn(),
     pub movement: *const super::movement::MovementHost,
     pub options: *const crate::options::lifecycle::LifecycleHost,
     pub reverse_option: *mut i32,
@@ -46,14 +43,67 @@ pub struct ControllerHost {
     pub insert_key: i32,
     pub delete_key: i32,
     pub backspace_beep: u32,
-    pub join: unsafe extern "C" fn(usize, bool, bool, bool, bool) -> i32,
-    pub autocommands: unsafe extern "C" fn(i32, *mut u8, *mut u8, bool, *mut c_void) -> bool,
     pub up_key: i32,
     pub down_key: i32,
     pub control_g_beep: u32,
-    pub indent_on: unsafe extern "C" fn() -> bool,
 }
 impl ControllerHost {
+    #[inline]
+    pub(crate) unsafe fn may_smart_indent(&self) -> bool {
+        unsafe { crate::value::indent::retired::entry_may_do_si() }
+    }
+    #[inline]
+    pub(crate) unsafe fn indent_key(&self, keytyped: i32, when: i32, line_is_empty: bool) -> bool {
+        unsafe { crate::value::cindent::retired::native_in_cinkeys(keytyped, when, line_is_empty) }
+    }
+    #[inline]
+    pub(crate) unsafe fn expression_indent(&self) {
+        unsafe { crate::value::cindent::retired::native_do_c_expr_indent() }
+    }
+    #[inline]
+    pub(crate) unsafe fn join(
+        &self,
+        count: usize,
+        insert_space: bool,
+        save_undo: bool,
+        use_formatoptions: bool,
+        setmark: bool,
+    ) -> i32 {
+        unsafe {
+            crate::value::operators::reovim_do_join(
+                count,
+                insert_space,
+                save_undo,
+                use_formatoptions,
+                setmark,
+                crate::host_tables::ops(),
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn autocommands(
+        &self,
+        event: i32,
+        fname: *mut u8,
+        io: *mut u8,
+        force: bool,
+        buf: *mut c_void,
+    ) -> bool {
+        unsafe {
+            crate::autocmd::dispatch::reovim_autocmd_apply(
+                event,
+                fname,
+                io,
+                force,
+                buf,
+                crate::host_tables::autocmd_dispatch(),
+            )
+        }
+    }
+    #[inline]
+    pub(crate) unsafe fn indent_on(&self) -> bool {
+        unsafe { crate::value::cindent::retired::native_cindent_on() }
+    }
     #[inline]
     pub(crate) unsafe fn show_mode(&self) -> i32 {
         unsafe {
@@ -79,7 +129,12 @@ impl ControllerHost {
     pub(crate) unsafe fn set_variable(&self, index: i32, value: *const u8, length: isize) {
         unsafe {
             let m = super::messages(&*(*(*self.lifecycle).arrow).edit);
-            crate::value::expression::evaluator::reovim_set_vim_var_string((*m).evaluator, index, value, length)
+            crate::value::expression::evaluator::reovim_set_vim_var_string(
+                (*m).evaluator,
+                index,
+                value,
+                length,
+            )
         }
     }
     #[inline]
@@ -114,7 +169,7 @@ pub unsafe extern "C" fn reovim_insert_do_complete(
         }
         *h.disable_fold -= 1;
         *h.busy = false;
-        *(*h.lifecycle).can_smart = (h.may_smart_indent)();
+        *(*h.lifecycle).can_smart = h.may_smart_indent();
     }
 }
 /// # Safety
@@ -126,10 +181,10 @@ pub unsafe extern "C" fn reovim_insert_do_cindent(
 ) {
     unsafe {
         let h = &*host;
-        if (h.indent_key)((*state).character, 32, (*state).line_white)
+        if h.indent_key((*state).character, 32, (*state).line_white)
             && super::arrow::reovim_stop_arrow((*h.lifecycle).arrow) == 1
         {
-            (h.expression_indent)();
+            h.expression_indent();
         }
     }
 }
@@ -147,7 +202,7 @@ pub unsafe extern "C" fn reovim_insert_handle_key_post(
         if (*state).character != h.event_key
             && complete::tail::reovim_ctrl_x_mode_normal(h.completion)
         {
-            *h.held = false;
+            *super::retired::did_cursorhold() = false;
         }
         if complete::tail::reovim_ins_compl_active(h.completion)
             && !complete::tail::reovim_ins_compl_win_active(
@@ -157,11 +212,10 @@ pub unsafe extern "C" fn reovim_insert_handle_key_post(
         {
             complete::tail::reovim_ins_compl_cancel(h.completion);
         }
-        if *a.arrow {
+        if *super::retired::arrow_used() {
             (*state).inserted_space = 0;
         }
-        if *e.cindent && (h.indent_on)() && complete::tail::reovim_ctrl_x_mode_normal(h.completion)
-        {
+        if *e.cindent && h.indent_on() && complete::tail::reovim_ctrl_x_mode_normal(h.completion) {
             reovim_insert_do_cindent(state, h);
         }
     }
@@ -176,7 +230,7 @@ pub unsafe extern "C" fn reovim_ins_apply_autocmds(event: i32, host: *const Cont
         let a = &*(*h.lifecycle).arrow;
         let e = &*a.edit;
         let tick = *super::buffer(e).add(h.changed_tick_offset).cast::<i64>();
-        let result = (h.autocommands)(
+        let result = h.autocommands(
             event,
             core::ptr::null_mut(),
             core::ptr::null_mut(),
@@ -296,7 +350,7 @@ pub unsafe extern "C" fn reovim_ins_del(host: *const ControllerHost) {
         }
         if l.character() == 0 {
             let column = (*super::cursor(e)).col;
-            if !h.backspace_allowed(108) || (h.join)(2, false, true, false, false) == 0 {
+            if !h.backspace_allowed(108) || h.join(2, false, true, false, false) == 0 {
                 (*h.movement).beep(h.backspace_beep);
             } else {
                 (*super::cursor(e)).col = column;

@@ -19,9 +19,17 @@ pub struct EditHost {
     pub zero_key: i32,
     pub changes: *const crate::storage::change::ChangeHost,
     pub keycodes: [i32; 3],
-    pub show_command: unsafe extern "C" fn(i32) -> bool,
 }
 impl EditHost {
+    #[inline]
+    pub(crate) unsafe fn show_command(&self, character: i32) -> bool {
+        unsafe {
+            crate::value::normal_mode::showcmd::reovim_add_to_showcmd(
+                character,
+                crate::host_tables::normal_mode(),
+            )
+        }
+    }
     #[inline]
     pub(crate) unsafe fn insert_bytes(&self, text: *mut u8, length: usize) {
         unsafe { crate::storage::change::reovim_change_insert_bytes(text, length, self.changes) }
@@ -49,16 +57,24 @@ unsafe fn cursor(h: &EditHost) -> *mut Position {
     }
 }
 unsafe extern "C" {
-    fn reovim_input_unicode_raw_property(character: i32) -> u32;
+    pub(crate) static reovim_fold_query_host: crate::fold::QueryHost;
+    pub(crate) static reovim_fold_mutation_host: crate::fold::MutationHost;
+    pub(crate) static reovim_rstream_host: crate::event::rstream_host::Host;
+    pub(crate) static reovim_event_runtime_host: crate::event::runtime::Host;
+    pub(crate) static reovim_expression_host: crate::value::expression::ExpressionHost;
+}
+// Rust definitions of the C symbols this module calls (formerly `extern` declarations).
+use crate::value::mbyte::retired::reovim_input_unicode_raw_property;
+
+#[inline]
+pub(crate) fn pack_unicode_property(raw: u32) -> u32 {
+    (raw & 7) | (u32::from(crate::grapheme::reovim_prop_is_emojilike((raw >> 8) as i32)) << 3)
 }
 /// # Safety
 /// Native utf8proc supplies the pinned width/ambiguous/boundclass bitfield encoding.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_input_unicode_property(character: i32) -> u32 {
-    unsafe {
-        let raw = reovim_input_unicode_raw_property(character);
-        (raw & 7) | (u32::from(crate::grapheme::reovim_prop_is_emojilike((raw >> 8) as i32)) << 3)
-    }
+    unsafe { pack_unicode_property(reovim_input_unicode_raw_property(character)) }
 }
 
 pub(crate) unsafe fn messages(h: &EditHost) -> *const crate::message::Host {
@@ -91,7 +107,7 @@ export!(reovim_redo_literal,(character:i32)->(),h,{if (48..=57).contains(&charac
 export!(reovim_get_literal,(no_simplify:bool)->i32,h,{let b=&*h.buffers;let state=&*b.state;let interrupted=state.interrupted.cast_mut();if *interrupted{return 3;}*b.no_mapping+=1;let mut cc=0i32;let mut count=0;let mut hex=false;let mut octal=false;let mut unicode=0;let mut nc;
 loop{nc=super::buffer::reovim_plain_vgetc(b);if !no_simplify{nc=super::buffer::reovim_merge_modifiers(nc,b.modifiers.cast_mut(),b);}
 if *b.modifiers&!2!=0{break;}
-if *state.mode&8==0&&(!(0..=255).contains(&nc)||*h.byte_lengths.add(nc as usize)==1){(h.show_command)(nc);}
+if *state.mode&8==0&&(!(0..=255).contains(&nc)||crate::utf8::lead_length(nc as u8)==1){h.show_command(nc);}
 if matches!(nc,120|88){hex=true;}else if matches!(nc,111|79){octal=true;}else if matches!(nc,117|85){unicode=nc;}else{let digit=if hex||unicode!=0{match nc{48..=57=>nc-48,65..=70=>nc-65+10,97..=102=>nc-97+10,_=>break}}else if octal{if !(48..=55).contains(&nc){break;}nc-48}else{if !(48..=57).contains(&nc){break;}nc-48};cc=cc.wrapping_mul(if hex||unicode!=0{16}else if octal{8}else{10}).wrapping_add(digit);count+=1;}
 if cc>255&&unicode==0{cc=255;}nc=0;if (hex&&count>=2)||(!hex&&unicode!=0&&count>=if unicode==117{4}else{8})||(!hex&&unicode==0&&count>=3){break;}}
 if count==0{cc=if nc==h.zero_key{10}else{nc};nc=0;}
@@ -127,4 +143,8 @@ pub mod spacing;
 
 pub mod backspace;
 
-pub(crate) unsafe fn viewport(e: &EditHost) -> *const crate::cursor::viewport::Host { unsafe { (*(*e.buffers).mouse).viewport } }
+pub(crate) mod retired;
+
+pub(crate) unsafe fn viewport(e: &EditHost) -> *const crate::cursor::viewport::Host {
+    unsafe { (*(*e.buffers).mouse).viewport }
+}

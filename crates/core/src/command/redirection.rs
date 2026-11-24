@@ -1,5 +1,14 @@
 //! Ex output redirection and file creation preserve Native resource ownership.
-use super::ranges::{Exarg, RangeHost};
+use super::{
+    ranges::{Exarg, RangeHost},
+    services::format_single_string,
+};
+use crate::{
+    environment::expand::expand_env_save,
+    filesystem::{descriptors::reovim_os_fopen, os_isdir, os_path_exists},
+    message::{FormatArg, semsg_fmt},
+    text::case_compare::strcasecmp,
+};
 use core::{ffi::c_void, ptr};
 #[repr(C)]
 pub struct RedirectionHost {
@@ -9,19 +18,12 @@ pub struct RedirectionHost {
     pub variable: *mut bool,
     pub off: *mut bool,
     pub unix: bool,
-    pub is_directory: unsafe extern "C" fn(*const u8) -> bool,
-    pub exists: unsafe extern "C" fn(*const u8) -> bool,
-    pub open: unsafe extern "C" fn(*const u8, *const u8) -> *mut c_void,
     pub close: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub error: unsafe extern "C-unwind" fn(i32, *const u8, *const u8),
-    pub expand: unsafe extern "C" fn(*mut u8) -> *mut u8,
     pub variable_start: unsafe extern "C-unwind" fn(*mut u8, bool) -> i32,
     pub variable_stop: unsafe extern "C-unwind" fn(),
     pub write_register: unsafe extern "C-unwind" fn(i32, *const u8, isize, i32),
     pub mkdir: unsafe extern "C" fn(*const u8, i32) -> i32,
     pub strerror: unsafe extern "C" fn(i32) -> *const u8,
-    pub format: unsafe extern "C" fn(*mut u8, usize, *const u8, *const u8),
-    pub text: unsafe extern "C" fn() -> *const u8,
 }
 /// # Safety
 /// Terminated file/mode strings are borrowed; returned stream is owned by the caller.
@@ -34,17 +36,26 @@ pub unsafe extern "C-unwind" fn reovim_cmd_open_output(
 ) -> *mut c_void {
     unsafe {
         let h = &*host;
-        if h.unix && (h.is_directory)(name) {
-            (h.error)(0, name, ptr::null());
+        if h.unix && os_isdir(name) {
+            semsg_fmt(
+                c"E17: \"%s\" is a directory".as_ptr().cast(),
+                &[FormatArg::Str(name)],
+            );
             return ptr::null_mut();
         }
-        if force == 0 && *mode != b'a' && (h.exists)(name) {
-            (h.error)(1, name, ptr::null());
+        if force == 0 && *mode != b'a' && os_path_exists(name) {
+            semsg_fmt(
+                c"E189: \"%s\" exists (add ! to override)".as_ptr().cast(),
+                &[FormatArg::Str(name)],
+            );
             return ptr::null_mut();
         }
-        let stream = (h.open)(name, mode);
+        let stream = reovim_os_fopen(name, mode);
         if stream.is_null() {
-            (h.error)(2, name, ptr::null());
+            semsg_fmt(
+                c"E190: Cannot open \"%s\" for writing".as_ptr().cast(),
+                &[FormatArg::Str(name)],
+            );
         }
         stream
     }
@@ -74,7 +85,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg, host: *const Redi
         let h = &*host;
         let args = &*(*(*h.range).lookup).arguments;
         let mut arg = (*e).arg;
-        if (args.case_compare)(arg, c"END".as_ptr().cast()) == 0 {
+        if strcasecmp(arg, c"END".as_ptr().cast()) == 0 {
             reovim_cmd_close_redirection(host);
         } else {
             if *arg == b'>' {
@@ -87,7 +98,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg, host: *const Redi
                 };
                 arg = crate::text::reovim_text_skipwhite(arg);
                 reovim_cmd_close_redirection(host);
-                let name = (h.expand)(arg);
+                let name = expand_env_save(arg);
                 if name.is_null() {
                     return;
                 }
@@ -115,7 +126,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg, host: *const Redi
                 }
                 if *arg != 0 {
                     *h.register = 0;
-                    (h.error)(3, (*e).arg, ptr::null());
+                    semsg_fmt(
+                        c"E475: Invalid argument: %s".as_ptr().cast(),
+                        &[FormatArg::Str((*e).arg)],
+                    );
                 }
             } else if *arg == b'=' && *arg.add(1) == b'>' {
                 reovim_cmd_close_redirection(host);
@@ -128,7 +142,10 @@ pub unsafe extern "C-unwind" fn reovim_ex_redir(e: *mut Exarg, host: *const Redi
                     *h.variable = true;
                 }
             } else {
-                (h.error)(3, (*e).arg, ptr::null());
+                semsg_fmt(
+                    c"E475: Invalid argument: %s".as_ptr().cast(),
+                    &[FormatArg::Str((*e).arg)],
+                );
             }
         }
         if !(*h.file).is_null() || *h.register != 0 || *h.variable {
@@ -148,7 +165,10 @@ pub unsafe extern "C-unwind" fn reovim_cmd_mkdir(
         let h = &*host;
         let result = (h.mkdir)(name, mode);
         if result != 0 {
-            (h.error)(4, name, (h.strerror)(result));
+            semsg_fmt(
+                c"E739: Cannot create directory %s: %s".as_ptr().cast(),
+                &[FormatArg::Str(name), FormatArg::Str((h.strerror)(result))],
+            );
             0
         } else {
             1
@@ -162,15 +182,18 @@ pub unsafe extern "C" fn reovim_cmd_dialog_message(
     output: *mut u8,
     format: *const u8,
     name: *const u8,
-    host: *const RedirectionHost,
+    _host: *const RedirectionHost,
 ) {
     unsafe {
-        let h = &*host;
-        (h.format)(
+        format_single_string(
             output,
             1000,
             format,
-            if name.is_null() { (h.text)() } else { name },
+            if name.is_null() {
+                c"Untitled".as_ptr().cast()
+            } else {
+                name
+            },
         );
     }
 }
@@ -184,18 +207,11 @@ crate::foundations::layout!(
         variable,
         off,
         unix,
-        is_directory,
-        exists,
-        open,
         close,
-        error,
-        expand,
         variable_start,
         variable_stop,
         write_register,
         mkdir,
-        strerror,
-        format,
-        text
+        strerror
     }
 );

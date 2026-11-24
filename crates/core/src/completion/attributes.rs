@@ -118,12 +118,8 @@ pub unsafe extern "C" fn reovim_parse_compl_arg(
         }
         if !extra.is_null() {
             let output = ((*(*u.windows).values).malloc)(extra_length + 1).cast::<u8>();
-            let mut copied = 0;
-            while copied < extra_length && *extra.add(copied) != 0 {
-                copied += 1;
-            }
-            ptr::copy_nonoverlapping(extra, output, copied);
-            ptr::write_bytes(output.add(copied), 0, extra_length + 1 - copied);
+            crate::text::reovim_text_stpncpy(output, extra, extra_length);
+            *output.add(extra_length) = 0;
             *argument = output;
         }
         1

@@ -206,3 +206,23 @@ mod tests {
 }
 
 pub mod controller;
+mod retired;
+pub(crate) mod tui;
+
+pub(crate) unsafe fn line_puts(col: i32, s: *const u8, len: i32, attr: i32) -> i32 {
+    unsafe {
+        controller::abi::reovim_grid_grid_line_puts(
+            col,
+            s,
+            len,
+            attr,
+            (*crate::api::incoming::ui_host()).grids,
+        )
+    }
+}
+
+pub(crate) unsafe fn line_flush() {
+    unsafe {
+        controller::abi::reovim_grid_grid_line_flush((*crate::api::incoming::ui_host()).grids);
+    }
+}

@@ -735,7 +735,33 @@ unsafe fn cached_line(h: &QueryHost, window: *mut c_void, line: i32) -> i32 {
         -1
     }
 }
+/// Most windows have no folds. When the fold tree is up to date and the window has no
+/// folds, answer here without entering the general search below.
+#[inline]
 unsafe fn has_fold(
+    h: &QueryHost,
+    window: *mut c_void,
+    line: i32,
+    first_out: *mut i32,
+    last_out: *mut i32,
+    cache: bool,
+    info: *mut FoldInfo,
+) -> bool {
+    unsafe {
+        let control = &*h.control;
+        if !*field::<bool>(window, (*control.tree).invalid)
+            && reovim_fold_any(window, control.tree) == 0
+        {
+            if !info.is_null() {
+                (*info).level = 0;
+            }
+            return false;
+        }
+        find_fold(h, window, line, first_out, last_out, cache, info)
+    }
+}
+#[inline(never)]
+unsafe fn find_fold(
     h: &QueryHost,
     window: *mut c_void,
     line: i32,
@@ -1481,25 +1507,6 @@ pub struct FoldLine {
     pub end: i32,
     pub previous_end: i32,
 }
-#[repr(C)]
-pub struct MarkerHost {
-    pub mutation: *const MutationHost,
-    pub comment: usize,
-    pub modifiable: usize,
-    pub markers: usize,
-    pub start_length: *mut usize,
-    pub end_marker: *mut *mut u8,
-    pub end_length: *mut usize,
-    pub line: unsafe extern "C-unwind" fn(*mut c_void, i32) -> *mut u8,
-    pub line_length: unsafe extern "C-unwind" fn(*mut c_void, i32) -> i32,
-    pub save: unsafe extern "C-unwind" fn(i32, i32) -> i32,
-    pub skip_comment: unsafe extern "C-unwind" fn(*mut u8, bool, bool, *mut bool) -> *mut u8,
-    pub replace: unsafe extern "C-unwind" fn(*mut c_void, i32, *mut u8, bool, bool) -> i32,
-    pub splice: unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32, i32, i32),
-    pub error: unsafe extern "C-unwind" fn(),
-    pub cluster_length: unsafe extern "C-unwind" fn(*const u8) -> i32,
-    pub undo_mode: i32,
-}
 unsafe extern "C" {
     #[link_name = "strstr"]
     fn marker_strstr(string: *const u8, needle: *const u8) -> *mut u8;
@@ -1515,38 +1522,32 @@ unsafe extern "C" {
 unsafe fn marker_compare(a: *const u8, b: *const u8, length: usize) -> i32 {
     unsafe { marker_compare_native(a.cast(), b.cast(), length) }
 }
-unsafe fn parse_markers(h: &MarkerHost, window: *mut c_void) {
+unsafe fn parse_markers(window: *mut c_void) {
     unsafe {
-        let start = *field::<*mut u8>(window, h.markers);
+        let start = *field::<*mut u8>(window, retired::W_P_FMR);
         let mut end = start;
         while *end != b',' {
             end = end.add(1);
         }
-        *h.start_length = end.offset_from(start) as usize;
+        retired::foldstartmarkerlen = end.offset_from(start) as usize;
         end = end.add(1);
-        *h.end_marker = end;
-        *h.end_length = garray::string_len(end);
+        retired::foldendmarker = end;
+        retired::foldendmarkerlen = garray::string_len(end);
     }
 }
-unsafe fn add_marker(
-    h: &MarkerHost,
-    buffer: *mut c_void,
-    position: Position,
-    marker: *const u8,
-    length: usize,
-) {
+unsafe fn add_marker(buffer: *mut c_void, position: Position, marker: *const u8, length: usize) {
     unsafe {
-        let comment = *field::<*mut u8>(buffer, h.comment);
+        let comment = *field::<*mut u8>(buffer, retired::B_P_CMS);
         let placeholder = marker_strstr(comment, c"%s".as_ptr().cast());
         let mut is_comment = false;
-        let line = (h.line)(buffer, position.line);
-        let line_length = (h.line_length)(buffer, position.line) as usize;
-        if (h.save)(position.line - 1, position.line + 1) != 1 {
+        let line = retired::ml_get_buf(buffer, position.line);
+        let line_length = retired::ml_get_buf_len(buffer, position.line) as usize;
+        if retired::u_save(position.line - 1, position.line + 1) != 1 {
             return;
         }
-        (h.skip_comment)(line, false, false, &mut is_comment);
+        retired::skip_comment(line, false, false, &mut is_comment);
         let comment_length = garray::string_len(comment);
-        let tree = &*(*(*(*h.mutation).query).control).tree;
+        let tree = &*(*(*retired::reovim_fold_mutation_host.query).control).tree;
         let newline =
             ((*tree.arrays).alloc)(line_length + length + comment_length + 1).cast::<u8>();
         ptr::copy_nonoverlapping(line, newline, garray::string_len(line) + 1);
@@ -1566,33 +1567,32 @@ unsafe fn add_marker(
             );
             length + comment_length - 2
         };
-        (h.replace)(buffer, position.line, newline, false, false);
+        retired::ml_replace_buf(buffer, position.line, newline, false, false);
         if added != 0 {
-            (h.splice)(
+            retired::extmark_splice_cols(
                 buffer,
                 position.line - 1,
                 line_length as i32,
                 0,
                 added as i32,
-                h.undo_mode,
+                retired::EXTMARK_UNDO,
             );
         }
     }
 }
 unsafe fn delete_marker(
-    h: &MarkerHost,
     buffer: *mut c_void,
     line_number: i32,
     marker: *const u8,
     marker_length: usize,
 ) {
     unsafe {
-        let query = &*(*h.mutation).query;
+        let query = &retired::reovim_fold_query_host;
         if line_number > *field::<i32>(buffer, query.line_count) {
             return;
         }
-        let comment = *field::<*mut u8>(buffer, h.comment);
-        let line = (h.line)(buffer, line_number);
+        let comment = *field::<*mut u8>(buffer, retired::B_P_CMS);
+        let line = retired::ml_get_buf(buffer, line_number);
         let mut position = line;
         while *position != 0 {
             if marker_compare(position, marker, marker_length) != 0 {
@@ -1620,10 +1620,10 @@ unsafe fn delete_marker(
                     }
                 }
             }
-            if (h.save)(line_number - 1, line_number + 1) == 1 {
+            if retired::u_save(line_number - 1, line_number + 1) == 1 {
                 let tree = &*(*query.control).tree;
                 let newline = ((*tree.arrays).alloc)(
-                    (h.line_length)(buffer, line_number) as usize - length + 1,
+                    retired::ml_get_buf_len(buffer, line_number) as usize - length + 1,
                 )
                 .cast::<u8>();
                 let column = position.offset_from(line) as usize;
@@ -1633,49 +1633,52 @@ unsafe fn delete_marker(
                     newline.add(column),
                     garray::string_len(position.add(length)) + 1,
                 );
-                (h.replace)(buffer, line_number, newline, false, false);
-                (h.splice)(
+                retired::ml_replace_buf(buffer, line_number, newline, false, false);
+                retired::extmark_splice_cols(
                     buffer,
                     line_number - 1,
                     column as i32,
                     length as i32,
                     0,
-                    h.undo_mode,
+                    retired::EXTMARK_UNDO,
                 );
             }
             break;
         }
     }
 }
-unsafe fn create_markers(h: &MarkerHost, window: *mut c_void, start: Position, end: Position) {
+unsafe fn create_markers(window: *mut c_void, start: Position, end: Position) {
     unsafe {
-        let mutation = &*h.mutation;
+        let mutation = &retired::reovim_fold_mutation_host;
         let tree = &*(*(*mutation.query).control).tree;
         let buffer = *field::<*mut c_void>(window, tree.buffer);
-        if *field::<i32>(buffer, h.modifiable) == 0 {
-            (h.error)();
+        if *field::<i32>(buffer, retired::B_P_MA) == 0 {
+            retired::reovim_fold_native_marker_error();
             return;
         }
-        parse_markers(h, window);
-        add_marker(h, buffer, start, *field(window, h.markers), *h.start_length);
-        add_marker(h, buffer, end, *h.end_marker, *h.end_length);
+        parse_markers(window);
+        add_marker(
+            buffer,
+            start,
+            *field(window, retired::W_P_FMR),
+            retired::foldstartmarkerlen,
+        );
+        add_marker(
+            buffer,
+            end,
+            retired::foldendmarker,
+            retired::foldendmarkerlen,
+        );
         (mutation.changed_lines)(buffer, start.line, 0, end.line, 0, false);
         let count = i64::from(1 + end.line - start.line);
         (mutation.notify_lines)(buffer, start.line, count, count);
     }
 }
-unsafe fn delete_markers(
-    h: &MarkerHost,
-    window: *mut c_void,
-    fold: *mut Fold,
-    recursive: bool,
-    offset: i32,
-) {
+unsafe fn delete_markers(window: *mut c_void, fold: *mut Fold, recursive: bool, offset: i32) {
     unsafe {
         if recursive {
             for i in 0..(*fold).nested.len as usize {
                 delete_markers(
-                    h,
                     window,
                     (*fold).nested.data.cast::<Fold>().add(i),
                     true,
@@ -1683,40 +1686,42 @@ unsafe fn delete_markers(
                 );
             }
         }
-        let tree = &*(*(*(*h.mutation).query).control).tree;
+        let tree = &*(*(*retired::reovim_fold_mutation_host.query).control).tree;
         delete_marker(
-            h,
             *field(window, tree.buffer),
             (*fold).top + offset,
-            *field(window, h.markers),
-            *h.start_length,
+            *field(window, retired::W_P_FMR),
+            retired::foldstartmarkerlen,
         );
         delete_marker(
-            h,
             *field(window, tree.buffer),
             (*fold).top + offset + (*fold).len - 1,
-            *h.end_marker,
-            *h.end_length,
+            retired::foldendmarker,
+            retired::foldendmarkerlen,
         );
     }
 }
-unsafe fn marker_level(h: &MarkerHost, info: *mut FoldLine) {
+unsafe fn marker_level(info: *mut FoldLine) {
     unsafe {
         let initial = (*info).level;
-        let start_marker = *field::<*const u8>((*info).window, h.markers);
+        let start_marker = *field::<*const u8>((*info).window, retired::W_P_FMR);
         let start_byte = *start_marker;
-        let end_marker = *h.end_marker;
+        let end_marker = retired::foldendmarker;
         let end_byte = *end_marker;
         (*info).start = 0;
         (*info).next_level = (*info).level;
-        let tree = &*(*(*(*h.mutation).query).control).tree;
+        let tree = &*(*(*retired::reovim_fold_mutation_host.query).control).tree;
         let buffer = *field::<*mut c_void>((*info).window, tree.buffer);
-        let mut position = (h.line)(buffer, (*info).line + (*info).offset);
+        let mut position = retired::ml_get_buf(buffer, (*info).line + (*info).offset);
         while *position != 0 {
             if *position == start_byte
-                && marker_compare(position.add(1), start_marker.add(1), *h.start_length - 1) == 0
+                && marker_compare(
+                    position.add(1),
+                    start_marker.add(1),
+                    retired::foldstartmarkerlen - 1,
+                ) == 0
             {
-                position = position.add(*h.start_length);
+                position = position.add(retired::foldstartmarkerlen);
                 if (*position).is_ascii_digit() {
                     let number = marker_number(position);
                     if number > 0 {
@@ -1730,9 +1735,13 @@ unsafe fn marker_level(h: &MarkerHost, info: *mut FoldLine) {
                     (*info).start += 1;
                 }
             } else if *position == end_byte
-                && marker_compare(position.add(1), end_marker.add(1), *h.end_length - 1) == 0
+                && marker_compare(
+                    position.add(1),
+                    end_marker.add(1),
+                    retired::foldendmarkerlen - 1,
+                ) == 0
             {
-                position = position.add(*h.end_length);
+                position = position.add(retired::foldendmarkerlen);
                 if (*position).is_ascii_digit() {
                     let number = marker_number(position);
                     if number > 0 {
@@ -1747,7 +1756,7 @@ unsafe fn marker_level(h: &MarkerHost, info: *mut FoldLine) {
                 let length = if *position < 0x80 && *position.add(1) < 0x80 {
                     1
                 } else {
-                    (h.cluster_length)(position) as usize
+                    retired::utfc_ptr2len(position) as usize
                 };
                 position = position.add(length);
             }
@@ -1758,14 +1767,9 @@ unsafe fn marker_level(h: &MarkerHost, info: *mut FoldLine) {
 macro_rules! marker_export {($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$host:ident,$body:block)=>{
  /// # Safety
  /// Native marker option, line storage, undo and extmark services obey their original contracts.
- #[unsafe(no_mangle)]pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*host:*const MarkerHost)->$ret{unsafe{let $host=&*host;$body}}
+ pub(super) unsafe fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
 };}
-marker_export!(reovim_fold_parse_markers,(window:*mut c_void)->(),h,{parse_markers(h,window)});
-marker_export!(reovim_fold_add_marker,(buffer:*mut c_void,position:Position,marker:*const u8,length:usize)->(),h,{add_marker(h,buffer,position,marker,length)});
-marker_export!(reovim_fold_delete_marker,(buffer:*mut c_void,line:i32,marker:*const u8,length:usize)->(),h,{delete_marker(h,buffer,line,marker,length)});
-marker_export!(reovim_fold_create_markers,(window:*mut c_void,start:Position,end:Position)->(),h,{create_markers(h,window,start,end)});
-marker_export!(reovim_fold_delete_markers,(window:*mut c_void,fold:*mut Fold,recursive:bool,offset:i32)->(),h,{delete_markers(h,window,fold,recursive,offset)});
-marker_export!(reovim_fold_marker_level,(info:*mut FoldLine)->(),h,{marker_level(h,info)});
+marker_export!(reovim_fold_marker_level,(info:*mut FoldLine)->(),h,{marker_level(info)});
 crate::foundations::layout!(
     reovim_fold_marker_layout,
     FoldLine {
@@ -1778,24 +1782,6 @@ crate::foundations::layout!(
         start,
         end,
         previous_end
-    },
-    MarkerHost {
-        mutation,
-        comment,
-        modifiable,
-        markers,
-        start_length,
-        end_marker,
-        end_length,
-        line,
-        line_length,
-        save,
-        skip_comment,
-        replace,
-        splice,
-        error,
-        cluster_length,
-        undo_mode
     }
 );
 
@@ -1806,3 +1792,5 @@ pub mod finish;
 pub mod text;
 
 pub mod boundary;
+
+pub mod retired;

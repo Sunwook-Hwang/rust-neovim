@@ -14,9 +14,9 @@ pub struct ListStack {
 #[repr(C)]
 pub struct GcHost {
     evaluator: *const EvaluatorHost,
-    user: *const userfunc::UserFunctionHost,
+    pub(super) user: *const userfunc::UserFunctionHost,
     fatal: unsafe extern "C" fn() -> !,
-    root: *const GcRootHost,
+    pub(super) root: *const GcRootHost,
 }
 macro_rules! marking {
  ($name:ident,$symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
@@ -153,7 +153,7 @@ pub struct GcRootHost {
     tabs: *mut *mut u8,
     current_tab: *mut *mut u8,
     windows: *mut *mut u8,
-    buffer_offsets: [usize; 11],
+    pub(super) buffer_offsets: [usize; 11],
     tab_offsets: [usize; 3],
     window_offsets: [usize; 2],
     autocmd_count: unsafe extern "C" fn() -> i32,
@@ -181,6 +181,15 @@ marking!(garbage_collect_vimvars,reovim_gc_vimvars,(h,id:i32)->bool,{
 marking!(garbage_collect_scriptvars,reovim_gc_scripts,(h,id:i32)->bool,{
  unsafe{let r=&*h.root;let mut abort=false;let mut i=1;while i<=(r.script_count)(){abort=abort || set_ref_in_ht(h,(r.script_table)(i),id,ptr::null_mut());i+=1;}abort}
 });
+pub(crate) unsafe fn collect(testing: bool) -> bool {
+    unsafe {
+        reovim_gc_collect(
+            (*crate::api::helpers::reovim_api_helpers_host.evaluator).gc,
+            testing,
+        )
+    }
+}
+
 marking!(garbage_collect,reovim_gc_collect,(h,testing:bool)->bool,{
  unsafe{
   let r=&*h.root;
@@ -269,3 +278,23 @@ crate::foundations::layout!(
 marking!(f_garbagecollect,reovim_f_garbagecollect,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{let _=ret;*(*h.root).want=true;if (*args).kind!=UNKNOWN && crate::value::reovim_tv_get_number_chk(values(h),args,ptr::null_mut())==1{*(*h.root).at_exit=true;}}
 });
+
+pub(crate) mod direct {
+    use super::{HashStack, HashTable, List, ListStack, reovim_gc_hash, reovim_gc_list};
+
+    pub(crate) unsafe fn set_ref_in_ht(
+        table: *mut HashTable,
+        id: i32,
+        list: *mut *mut ListStack,
+    ) -> bool {
+        unsafe { reovim_gc_hash(crate::host_tables::gc(), table, id, list) }
+    }
+
+    pub(crate) unsafe fn set_ref_in_list_items(
+        list: *mut List,
+        id: i32,
+        hash: *mut *mut HashStack,
+    ) -> bool {
+        unsafe { reovim_gc_list(crate::host_tables::gc(), list, id, hash) }
+    }
+}

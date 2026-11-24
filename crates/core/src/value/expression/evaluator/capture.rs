@@ -32,7 +32,7 @@ pub unsafe extern "C" fn reovim_execute_common(
         let saved_capture = *h.capture;
         let saved_column = *h.column;
         let mut echo = false;
-        if (e.secure)() {
+        if e.secure() {
             return;
         }
         let optional = args.offset(offset as isize + 1);
@@ -114,3 +114,6 @@ crate::foundations::layout!(
     },
     ListLineCookie { list, item }
 );
+
+#[path = "capture_funcs_retired.rs"]
+pub(crate) mod capture_funcs_retired;

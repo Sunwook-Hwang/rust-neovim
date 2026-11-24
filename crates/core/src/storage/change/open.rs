@@ -1,55 +1,6 @@
 //! Open-line composition retains Native cursor/options while owning split/comment decisions.
 use super::*;
-use crate::value::indent::{self, IndentEditHost};
-#[repr(C)]
-pub struct OpenHost {
-    pub change: *const ChangeHost,
-    pub indent: *const IndentEditHost,
-    pub state: *mut i32,
-    pub original_lines: *const i32,
-    pub vr_lines: *mut i32,
-    pub insstart: *const Position,
-    pub did_ai: *mut bool,
-    pub did_si: *mut bool,
-    pub can_si: *mut bool,
-    pub can_si_back: *mut bool,
-    pub ai_column: *mut i32,
-    pub end_comment: *mut i32,
-    pub splice_pending: *mut i32,
-    pub inhibit_delete: *mut i32,
-    pub command_flags: *mut i32,
-    pub paste: *const i32,
-    pub shift_round: *const i32,
-    pub buf_cindent: usize,
-    pub buf_indentexpr: usize,
-    pub buf_copyindent: usize,
-    pub force_forward: i32,
-    pub lockmarks: i32,
-    pub indent_flags: i32,
-    pub extmark_undo: i32,
-    pub may_si: unsafe extern "C" fn() -> bool,
-    pub cinword: unsafe extern "C" fn(*const u8) -> bool,
-    pub in_cinkeys: unsafe extern "C" fn(i32, bool) -> bool,
-    pub line_white: unsafe extern "C" fn(i32) -> bool,
-    pub no_open_comments: unsafe extern "C" fn() -> bool,
-    pub line_comment: unsafe extern "C" fn(*mut u8) -> i32,
-    pub screen_size: unsafe extern "C" fn(*const u8, i32) -> i32,
-    pub cell_size: unsafe extern "C" fn(*const u8) -> i32,
-    pub previous_char: unsafe extern "C" fn(*const u8, *const u8) -> *mut u8,
-    pub head_offset: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    pub cluster_size: unsafe extern "C" fn(*const u8) -> i32,
-    pub composing: unsafe extern "C" fn(i32) -> bool,
-    pub prompt_text: unsafe extern "C" fn() -> *mut u8,
-    pub column_adjust: unsafe extern "C" fn(i32, i32, i32, i32, i32),
-    pub splice:
-        unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32, i32, i64, i32, i32, i64, i32),
-    pub prompt_mark: usize,
-    pub shift_width: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub lisp_expression: unsafe extern "C" fn() -> bool,
-    pub lisp_indent: unsafe extern "C-unwind" fn(),
-    pub c_indent: unsafe extern "C-unwind" fn(),
-    pub white_columns: unsafe extern "C" fn() -> i32,
-}
+use crate::value::indent;
 struct Work {
     saved: *mut u8,
     extra: *mut u8,
@@ -76,43 +27,54 @@ unsafe fn skip(mut p: *mut u8) -> *mut u8 {
         p
     }
 }
-unsafe fn option(h: &OpenHost, offset: usize) -> i32 {
-    unsafe { *field::<i32>(current(&*h.change), offset) }
+unsafe fn option(offset: usize) -> i32 {
+    unsafe { *field::<i32>(current(&super::retired::reovim_storage_change_host), offset) }
 }
-unsafe fn indentation(text: *mut u8, h: &OpenHost) -> i32 {
+unsafe fn indentation(text: *mut u8) -> i32 {
     unsafe {
-        let i = &*h.indent;
-        let b = current(&*h.change);
+        let i = &*(&raw const super::retired::reovim_indent_edit_host)
+            .cast::<crate::value::indent::IndentEditHost>();
+        let b = current(&super::retired::reovim_storage_change_host);
         indent::reovim_indent_size_ts(
             text,
             *field::<i64>(b, i.buf_ts),
             *field::<*mut i32>(b, i.buf_vts),
-            h.indent,
+            (&raw const super::retired::reovim_indent_edit_host)
+                .cast::<crate::value::indent::IndentEditHost>(),
         )
     }
 }
-unsafe fn current_indent(h: &OpenHost) -> i32 {
+unsafe fn current_indent() -> i32 {
     unsafe {
-        let c = &*h.change;
-        indentation(memline::reovim_ml_get((*cursor(c)).line, c.memline), h)
+        let c = &super::retired::reovim_storage_change_host;
+        indentation(memline::reovim_ml_get((*cursor(c)).line, c.memline))
     }
 }
-unsafe fn lead(text: *mut u8, flags: *mut *mut u8, backward: bool, h: &OpenHost) -> i32 {
-    unsafe { leader::reovim_change_leader_length(text, flags, backward, true, h.change) }
-}
-unsafe fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool, h: &OpenHost) {
+unsafe fn lead(text: *mut u8, flags: *mut *mut u8, backward: bool) -> i32 {
     unsafe {
-        let c = &*h.change;
-        let i = &*h.indent;
-        let forward = dir == h.force_forward;
+        leader::reovim_change_leader_length(
+            text,
+            flags,
+            backward,
+            true,
+            (&raw const super::retired::reovim_storage_change_host),
+        )
+    }
+}
+unsafe fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool) {
+    unsafe {
+        let c = &super::retired::reovim_storage_change_host;
+        let i = &*(&raw const super::retired::reovim_indent_edit_host)
+            .cast::<crate::value::indent::IndentEditHost>();
+        let forward = dir == super::retired::FORWARD;
         if flags & 0x40 != 0 {
             w.new_indent = second;
             return;
         }
-        if option(h, i.buf_ai) == 0 && !do_si {
+        if option(i.buf_ai) == 0 && !do_si {
             return;
         }
-        w.new_indent = indentation(w.saved, h);
+        w.new_indent = indentation(w.saved);
         if w.new_indent == 0 && flags & 0x10 == 0 {
             w.new_indent = second;
         }
@@ -120,7 +82,7 @@ unsafe fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool, h:
             let old = *cursor(c);
             let mut text = w.saved;
             let mut length = if flags & 2 != 0 {
-                lead(text, ptr::null_mut(), false, h)
+                lead(text, ptr::null_mut(), false)
             } else {
                 0
             };
@@ -130,10 +92,10 @@ unsafe fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool, h:
                         (*cursor(c)).line -= 1;
                         text = memline::reovim_ml_get((*cursor(c)).line, c.memline);
                     }
-                    w.new_indent = current_indent(h);
+                    w.new_indent = current_indent();
                 }
                 length = if flags & 2 != 0 {
-                    lead(text, ptr::null_mut(), false, h)
+                    lead(text, ptr::null_mut(), false)
                 } else {
                     0
                 };
@@ -150,7 +112,7 @@ unsafe fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool, h:
                                 let matched = (i.findmatch)(0);
                                 if !matched.is_null() {
                                     (*cursor(c)).line = (*matched).line;
-                                    w.new_indent = current_indent(h);
+                                    w.new_indent = current_indent();
                                     break;
                                 }
                                 text = memline::reovim_ml_get((*cursor(c)).line, c.memline);
@@ -178,15 +140,15 @@ unsafe fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool, h:
                         let matched = (i.findmatch)(i32::from(b'('));
                         if !matched.is_null() {
                             (*cursor(c)).line = (*matched).line;
-                            w.new_indent = current_indent(h);
+                            w.new_indent = current_indent();
                             text = memline::reovim_ml_get((*cursor(c)).line, c.memline);
                         }
                     }
                     if last == b'{' {
-                        *h.did_si = true;
+                        *(&raw mut super::retired::did_si).cast::<bool>() = true;
                         w.no_si = true;
-                    } else if last != b';' && last != b'}' && (h.cinword)(text) {
-                        *h.did_si = true;
+                    } else if last != b';' && last != b'}' && super::retired::cin_is_cinword(text) {
+                        *(&raw mut super::retired::did_si).cast::<bool>() = true;
                     }
                 }
             } else {
@@ -199,30 +161,30 @@ unsafe fn smart(w: &mut Work, dir: i32, flags: i32, second: i32, do_si: bool, h:
                         (*cursor(c)).line += 1;
                         text = memline::reovim_ml_get((*cursor(c)).line, c.memline);
                     }
-                    w.new_indent = if backslash { 0 } else { current_indent(h) };
+                    w.new_indent = if backslash { 0 } else { current_indent() };
                 }
                 if *skip(text) == b'}' {
-                    *h.did_si = true;
+                    *(&raw mut super::retired::did_si).cast::<bool>() = true;
                 } else {
-                    *h.can_si_back = true;
+                    *(&raw mut super::retired::can_si_back).cast::<bool>() = true;
                 }
             }
             *cursor(c) = old;
         }
         if do_si {
-            *h.can_si = true;
+            *(&raw mut super::retired::can_si).cast::<bool>() = true;
         }
-        *h.did_ai = true;
+        *(&raw mut super::retired::did_ai).cast::<bool>() = true;
     }
 }
-unsafe fn part(p: &mut *mut u8, out: *mut u8, h: &OpenHost) -> i32 {
+unsafe fn part(p: &mut *mut u8, out: *mut u8) -> i32 {
     unsafe {
         crate::options::reovim_copy_option_part(
             p,
             out,
             50,
             c",".as_ptr().cast_mut().cast(),
-            (*h.change).options,
+            super::retired::reovim_storage_change_host.options,
         ) as i32
     }
 }
@@ -235,30 +197,30 @@ unsafe fn comment(
     do_si: bool,
     do_cindent: bool,
     did_comment: *mut bool,
-    h: &OpenHost,
 ) {
     unsafe {
-        let c = &*h.change;
-        let i = &*h.indent;
-        let forward = dir == h.force_forward;
-        *h.end_comment = 0;
+        let c = &super::retired::reovim_storage_change_host;
+        let i = &*(&raw const super::retired::reovim_indent_edit_host)
+            .cast::<crate::value::indent::IndentEditHost>();
+        let forward = dir == super::retired::FORWARD;
+        *(&raw mut super::retired::end_comment_pending).cast::<i32>() = 0;
         let mut lead_flags = ptr::null_mut();
         let mut start = 0;
         w.lead_len = if flags & 2 != 0 {
-            lead(w.saved, &mut lead_flags, !forward, h)
+            lead(w.saved, &mut lead_flags, !forward)
         } else {
             0
         };
         if flags & 2 != 0
             && w.lead_len == 0
-            && option(h, h.buf_cindent) != 0
+            && option(10184) != 0
             && do_cindent
             && forward
-            && (!(h.no_open_comments)() || flags & 0x20 != 0)
+            && (!super::retired::open_no_comments() || flags & 0x20 != 0)
         {
-            start = (h.line_comment)(w.saved);
+            start = super::retired::check_linecomment(w.saved);
             if start != i32::MAX {
-                w.lead_len = lead(w.saved.add(start as usize), &mut lead_flags, false, h);
+                w.lead_len = lead(w.saved.add(start as usize), &mut lead_flags, false);
                 if w.lead_len != 0 {
                     w.lead_len += start;
                     if !did_comment.is_null() {
@@ -291,7 +253,7 @@ unsafe fn comment(
                         w.lead_len = 0;
                         break;
                     }
-                    part(&mut p, middle.as_mut_ptr(), h);
+                    part(&mut p, middle.as_mut_ptr());
                     blank = false;
                 }
                 while *p != 0 && *p.sub(1) != b':' {
@@ -300,16 +262,17 @@ unsafe fn comment(
                     }
                     p = p.add(1);
                 }
-                let middle_len = part(&mut p, middle.as_mut_ptr(), h);
+                let middle_len = part(&mut p, middle.as_mut_ptr());
                 while *p != 0 && *p.sub(1) != b':' {
                     if *p == b'x' {
-                        *h.end_comment = -1;
+                        *(&raw mut super::retired::end_comment_pending).cast::<i32>() = -1;
                     }
                     p = p.add(1);
                 }
-                let n = part(&mut p, ending.as_mut_ptr(), h);
-                if *h.end_comment == -1 {
-                    *h.end_comment = i32::from(ending[(n - 1) as usize]);
+                let n = part(&mut p, ending.as_mut_ptr());
+                if *(&raw mut super::retired::end_comment_pending).cast::<i32>() == -1 {
+                    *(&raw mut super::retired::end_comment_pending).cast::<i32>() =
+                        i32::from(ending[(n - 1) as usize]);
                 }
                 if forward {
                     p = w.saved.add(w.lead_len as usize);
@@ -364,15 +327,16 @@ unsafe fn comment(
                 let mut end = p;
                 while *end != 0 && *end != b':' {
                     if *end == b'x' {
-                        *h.end_comment = -1;
+                        *(&raw mut super::retired::end_comment_pending).cast::<i32>() = -1;
                     }
                     end = end.add(1);
                 }
-                if *h.end_comment == -1 {
+                if *(&raw mut super::retired::end_comment_pending).cast::<i32>() == -1 {
                     while *end != 0 && *end != b',' {
                         end = end.add(1);
                     }
-                    *h.end_comment = i32::from(*end.sub(1));
+                    *(&raw mut super::retired::end_comment_pending).cast::<i32>() =
+                        i32::from(*end.sub(1));
                 }
                 break;
             }
@@ -414,7 +378,9 @@ unsafe fn comment(
                         p = p.add(1);
                     } else if (*p).is_ascii_digit() || *p == b'-' {
                         offset = crate::value::expression::text::reovim_getdigits_int(
-                            (*h.indent).text,
+                            (*(&raw const super::retired::reovim_indent_edit_host)
+                                .cast::<crate::value::indent::IndentEditHost>())
+                            .text,
                             &mut p,
                             true,
                             0,
@@ -429,12 +395,12 @@ unsafe fn comment(
                         p = p.sub(1);
                     }
                     p = p.add(1);
-                    let width = (h.screen_size)(replacement, replacement_len);
+                    let width = super::retired::vim_strnsize(replacement, replacement_len);
                     let mut old = 0;
                     let end = p;
                     while old < width && p > w.leader {
-                        p = (h.previous_char)(w.leader, p);
-                        old += (h.cell_size)(p);
+                        p = super::retired::open_previous(w.leader, p);
+                        old += super::retired::ptr2cells(p);
                     }
                     let delta = replacement_len - end.offset_from(p) as i32;
                     if delta != 0 {
@@ -452,10 +418,10 @@ unsafe fn comment(
                     // Avoid manufacturing a pointer before the allocation for the final decrement.
                     while p > w.leader {
                         p = p.sub(1);
-                        let mut length = (h.head_offset)(w.leader, p);
+                        let mut length = super::retired::open_head(w.leader, p);
                         if length > 1 {
                             p = p.sub(length as usize);
-                            if (h.cell_size)(p) > 1 {
+                            if super::retired::ptr2cells(p) > 1 {
                                 *p.add(1) = b' ';
                                 length -= 1;
                             }
@@ -475,11 +441,11 @@ unsafe fn comment(
                     }
                 } else {
                     p = skip(w.leader);
-                    let width = (h.screen_size)(replacement, replacement_len);
+                    let width = super::retired::vim_strnsize(replacement, replacement_len);
                     let mut bytes = 0;
                     while bytes < w.lead_len && *p.add(bytes as usize) != 0 {
-                        let length = (h.cluster_size)(p.add(bytes as usize));
-                        if (h.screen_size)(p, bytes + length) > width {
+                        let length = super::retired::utfc_ptr2len(p.add(bytes as usize));
+                        if super::retired::vim_strnsize(p, bytes + length) > width {
                             break;
                         }
                         bytes += length;
@@ -504,9 +470,9 @@ unsafe fn comment(
                                     w.leader.add(w.lead_len as usize).offset_from(p) as usize,
                                 );
                             } else {
-                                let mut length = (h.cluster_size)(p);
+                                let mut length = super::retired::utfc_ptr2len(p);
                                 if length > 1 {
-                                    if (h.cell_size)(p) > 1 {
+                                    if super::retired::ptr2cells(p) > 1 {
                                         length -= 1;
                                         *p = b' ';
                                         p = p.add(1);
@@ -525,8 +491,8 @@ unsafe fn comment(
                     }
                     *p = 0;
                 }
-                if option(h, i.buf_ai) != 0 || do_si {
-                    w.new_indent = indentation(w.leader, h);
+                if option(i.buf_ai) != 0 || do_si {
+                    w.new_indent = indentation(w.leader);
                 }
                 if w.new_indent + offset < 0 {
                     offset = -w.new_indent;
@@ -556,41 +522,42 @@ unsafe fn comment(
                 *w.leader.add(w.lead_len as usize) = 0;
             }
             w.new_column = w.lead_len;
-            if w.new_indent != 0 || *h.did_si {
+            if w.new_indent != 0 || *(&raw mut super::retired::did_si).cast::<bool>() {
                 while w.lead_len != 0 && white(*w.leader) {
                     w.lead_len -= 1;
                     w.new_column -= 1;
                     w.leader = w.leader.add(1);
                 }
             }
-            *h.did_si = false;
-            *h.can_si = false;
+            *(&raw mut super::retired::did_si).cast::<bool>() = false;
+            *(&raw mut super::retired::can_si).cast::<bool>() = false;
         } else if !comment_end.is_null()
             && *comment_end == b'*'
             && *comment_end.add(1) == b'/'
-            && (option(h, i.buf_ai) != 0 || do_si)
+            && (option(i.buf_ai) != 0 || do_si)
         {
             let old = *cursor(c);
             (*cursor(c)).col = comment_end.offset_from(w.saved) as i32;
             let matched = (i.findmatch)(0);
             if !matched.is_null() {
                 (*cursor(c)).line = (*matched).line;
-                w.new_indent = current_indent(h);
+                w.new_indent = current_indent();
             }
             *cursor(c) = old;
         }
     }
 }
 
-unsafe fn normal_replace(h: &OpenHost) -> bool {
+unsafe fn normal_replace() -> bool {
     unsafe {
-        let c = &*h.change;
-        *h.state & c.replace_flag != 0 && *h.state & c.virtual_replace_flag == 0
+        let c = &super::retired::reovim_storage_change_host;
+        *(&raw mut super::retired::State).cast::<i32>() & c.replace_flag != 0
+            && *(&raw mut super::retired::State).cast::<i32>() & c.virtual_replace_flag == 0
     }
 }
-unsafe fn save_line(line: i32, h: &OpenHost) -> *mut u8 {
+unsafe fn save_line(line: i32) -> *mut u8 {
     unsafe {
-        let c = &*h.change;
+        let c = &super::retired::reovim_storage_change_host;
         let text = memline::reovim_ml_get(line, c.memline);
         let len = memline::reovim_ml_get_length(current(c), line, c.memline) as usize;
         let copy = allocation::reovim_xmalloc(len + 1, c.allocation).cast::<u8>();
@@ -601,24 +568,22 @@ unsafe fn save_line(line: i32, h: &OpenHost) -> *mut u8 {
 }
 /// # Safety
 /// Native cursor, options, replace stack and buffer hosts remain live across ordered edit callbacks.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_change_open_line(
     dir: i32,
     flags: i32,
     second: i32,
     did_comment: *mut bool,
-    host: *const OpenHost,
 ) -> bool {
     unsafe {
-        let h = &*host;
-        let c = &*h.change;
-        let i = &*h.indent;
-        let do_si = (h.may_si)();
-        let saved_pi = option(h, i.buf_preserveindent);
+        let c = &super::retired::reovim_storage_change_host;
+        let i = &*(&raw const super::retired::reovim_indent_edit_host)
+            .cast::<crate::value::indent::IndentEditHost>();
+        let do_si = super::retired::may_do_si();
+        let saved_pi = option(i.buf_preserveindent);
         let lnum = (*cursor(c)).line;
         let mincol = (*cursor(c)).col + 1;
         let mut w = Work {
-            saved: save_line(lnum, h),
+            saved: save_line(lnum),
             extra: ptr::null_mut(),
             extra_len: 0,
             saved_char: 0,
@@ -632,9 +597,11 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             truncate: false,
             first_char: 0,
         };
-        if *h.state & c.virtual_replace_flag != 0 {
-            w.next = if (*cursor(c)).line < *h.original_lines {
-                save_line((*cursor(c)).line + 1, h)
+        if *(&raw mut super::retired::State).cast::<i32>() & c.virtual_replace_flag != 0 {
+            w.next = if (*cursor(c)).line
+                < *(&raw const super::retired::orig_line_count).cast::<i32>()
+            {
+                save_line((*cursor(c)).line + 1)
             } else {
                 let p = allocation::reovim_xmalloc(1, c.allocation).cast::<u8>();
                 *p = 0;
@@ -646,7 +613,9 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             (c.push_replaced)(tail, string_len(tail));
             *tail = 0;
         }
-        if *h.state & c.insert_flag != 0 && *h.state & c.virtual_replace_flag == 0 {
+        if *(&raw mut super::retired::State).cast::<i32>() & c.insert_flag != 0
+            && *(&raw mut super::retired::State).cast::<i32>() & c.virtual_replace_flag == 0
+        {
             w.extra = w.saved.add((*cursor(c)).col as usize);
             if do_si {
                 w.first_char = *skip(w.extra);
@@ -656,37 +625,30 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             *w.extra = 0;
         }
         super::super::undo::reovim_undo_clear_line(current(c), c.undo);
-        *h.did_si = false;
-        *h.ai_column = 0;
-        w.truncate = dir == h.force_forward && *h.did_ai;
-        smart(&mut w, dir, flags, second, do_si, h);
-        let do_cindent = *h.paste == 0
-            && (option(h, h.buf_cindent) != 0
-                || **field::<*mut u8>(current(c), h.buf_indentexpr) != 0)
-            && (h.in_cinkeys)(dir, (h.line_white)((*cursor(c)).line))
+        *(&raw mut super::retired::did_si).cast::<bool>() = false;
+        *(&raw mut super::retired::ai_col).cast::<i32>() = 0;
+        w.truncate =
+            dir == super::retired::FORWARD && *(&raw mut super::retired::did_ai).cast::<bool>();
+        smart(&mut w, dir, flags, second, do_si);
+        let do_cindent = *(&raw const super::retired::p_paste).cast::<i32>() == 0
+            && (option(10184) != 0 || **field::<*mut u8>(current(c), 10488) != 0)
+            && super::retired::open_cinkeys(dir, super::retired::linewhite((*cursor(c)).line))
             && flags & 64 == 0;
-        comment(
-            &mut w,
-            dir,
-            flags,
-            second,
-            do_si,
-            do_cindent,
-            did_comment,
-            h,
-        );
+        comment(&mut w, dir, flags, second, do_si, do_cindent, did_comment);
         let mut less_cols = 0;
         let mut less_off = 0;
         if !w.extra.is_null() {
             *w.extra = w.saved_char;
-            if normal_replace(h) {
+            if normal_replace() {
                 (c.push_null)();
             }
-            if option(h, i.buf_ai) != 0 || flags & 1 != 0 {
+            if option(i.buf_ai) != 0 || flags & 1 != 0 {
                 while white(*w.extra)
-                    && !(h.composing)(crate::utf8::reovim_utf_ptr2char(w.extra.add(1)))
+                    && !super::retired::utf_iscomposing_first(crate::utf8::reovim_utf_ptr2char(
+                        w.extra.add(1),
+                    ))
                 {
-                    if normal_replace(h) {
+                    if normal_replace() {
                         (c.push_replaced)(w.extra, 1);
                     }
                     w.extra = w.extra.add(1);
@@ -710,32 +672,32 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             }
             ptr::copy_nonoverlapping(w.extra, w.leader.add(len), string_len(w.extra) + 1);
             w.extra = w.leader;
-            *h.did_ai = true;
+            *(&raw mut super::retired::did_ai).cast::<bool>() = true;
             less_cols -= w.lead_len;
         } else {
-            *h.end_comment = 0;
+            *(&raw mut super::retired::end_comment_pending).cast::<i32>() = 0;
         }
-        *h.splice_pending += 1;
+        *(&raw mut super::retired::curbuf_splice_pending).cast::<i32>() += 1;
         let old = *cursor(c);
-        let old_flags = *h.command_flags;
+        let old_flags = *(&raw mut super::retired::cmdmod).cast::<i32>();
         let mut prompt_moved = ptr::null_mut();
         let result = 'edit: {
-            if dir != h.force_forward {
+            if dir != super::retired::FORWARD {
                 let b = current(c);
                 if super::super::buffer::reovim_buffer_type(b, 4, c.buffer)
                     && (*cursor(c)).line
-                        == (*field::<crate::value::marks::Mark>(b, h.prompt_mark))
+                        == (*field::<crate::value::marks::Mark>(b, 11224))
                             .position
                             .line
                 {
                     let text = memline::reovim_ml_get((*cursor(c)).line, c.memline);
-                    let prompt = (h.prompt_text)();
+                    let prompt = super::retired::prompt_text();
                     let len = string_len(prompt);
                     let bytes = CStr::from_ptr(text.cast()).to_bytes();
                     let prefix = CStr::from_ptr(prompt.cast()).to_bytes();
                     if bytes.starts_with(prefix) {
                         ptr::copy(text.add(len), text, string_len(text.add(len)) + 1);
-                        *h.command_flags |= h.lockmarks;
+                        *(&raw mut super::retired::cmdmod).cast::<i32>() |= 2048;
                         memline::reovim_ml_replace_current(
                             (*cursor(c)).line,
                             text,
@@ -753,7 +715,9 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                 (*cursor(c)).line -= 1;
             }
             let mut appended;
-            if *h.state & c.virtual_replace_flag == 0 || old.line >= *h.original_lines {
+            if *(&raw mut super::retired::State).cast::<i32>() & c.virtual_replace_flag == 0
+                || old.line >= *(&raw const super::retired::orig_line_count).cast::<i32>()
+            {
                 if memline::reovim_ml_append_current((*cursor(c)).line, w.extra, 0, 0, c.memline)
                     == 0
                 {
@@ -763,45 +727,58 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                 appended = true;
             } else {
                 (*cursor(c)).line += 1;
-                if (*cursor(c)).line >= (*h.insstart).line + *h.vr_lines {
+                if (*cursor(c)).line
+                    >= (*(&raw const super::retired::Insstart).cast::<Position>()).line
+                        + *(&raw mut super::retired::vr_lines_changed).cast::<i32>()
+                {
                     super::super::undo::reovim_undo_save_cursor(c.undo);
-                    *h.vr_lines += 1;
+                    *(&raw mut super::retired::vr_lines_changed).cast::<i32>() += 1;
                 }
                 memline::reovim_ml_replace_current((*cursor(c)).line, w.extra, true, c.memline);
                 views::reovim_change_bytes((*cursor(c)).line, 0, c.views);
                 (*cursor(c)).line -= 1;
                 appended = false;
             }
-            *h.inhibit_delete += 1;
-            if w.new_indent != 0 || *h.did_si {
+            *(&raw mut super::retired::inhibit_delete_count).cast::<i32>() += 1;
+            if w.new_indent != 0 || *(&raw mut super::retired::did_si).cast::<bool>() {
                 (*cursor(c)).line += 1;
-                if *h.did_si {
-                    let sw = (h.shift_width)(current(c));
-                    if *h.shift_round != 0 {
+                if *(&raw mut super::retired::did_si).cast::<bool>() {
+                    let sw = super::retired::get_sw_value(current(c));
+                    if *(&raw const super::retired::p_sr).cast::<i32>() != 0 {
                         w.new_indent -= w.new_indent % sw;
                     }
                     w.new_indent += sw;
                 }
-                if option(h, h.buf_copyindent) != 0 {
-                    indent::reovim_copy_indent(w.new_indent, w.saved, h.indent);
+                if option(10132) != 0 {
+                    indent::reovim_copy_indent(
+                        w.new_indent,
+                        w.saved,
+                        (&raw const super::retired::reovim_indent_edit_host)
+                            .cast::<crate::value::indent::IndentEditHost>(),
+                    );
                     *field::<i32>(current(c), i.buf_preserveindent) = 1;
                 } else {
-                    indent::reovim_set_indent(w.new_indent, h.indent_flags, h.indent);
+                    indent::reovim_set_indent(
+                        w.new_indent,
+                        10,
+                        (&raw const super::retired::reovim_indent_edit_host)
+                            .cast::<crate::value::indent::IndentEditHost>(),
+                    );
                 }
                 less_cols -= (*cursor(c)).col;
-                *h.ai_column = (*cursor(c)).col;
-                if normal_replace(h) {
+                *(&raw mut super::retired::ai_col).cast::<i32>() = (*cursor(c)).col;
+                if normal_replace() {
                     for _ in 0..(*cursor(c)).col {
                         (c.push_null)();
                     }
                 }
                 w.new_column += (*cursor(c)).col;
                 if w.no_si {
-                    *h.did_si = false;
+                    *(&raw mut super::retired::did_si).cast::<bool>() = false;
                 }
             }
-            *h.inhibit_delete -= 1;
-            if normal_replace(h) {
+            *(&raw mut super::retired::inhibit_delete_count).cast::<i32>() -= 1;
+            if normal_replace() {
                 while w.lead_len > 0 {
                     (c.push_null)();
                     w.lead_len -= 1;
@@ -809,8 +786,10 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                 w.lead_len -= 1;
             }
             *cursor(c) = old;
-            if dir == h.force_forward {
-                if w.truncate || *h.state & c.insert_flag != 0 {
+            if dir == super::retired::FORWARD {
+                if w.truncate
+                    || *(&raw mut super::retired::State).cast::<i32>() & c.insert_flag != 0
+                {
                     *w.saved.add((*cursor(c)).col as usize) = 0;
                     if w.truncate && flags & 4 == 0 {
                         let mut len = (*cursor(c)).col as usize;
@@ -834,24 +813,24 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                             new_len,
                             (*cursor(c)).col - new_len,
                             0,
-                            h.extmark_undo,
+                            1,
                         );
                         removed = (*cursor(c)).col - new_len;
                     }
                     w.saved = ptr::null_mut();
                     if appended {
                         let added = mincol - 1 + less_off - less_cols;
-                        (h.splice)(
+                        super::retired::extmark_splice(
                             current(c),
                             lnum - 1,
                             mincol - 1 - removed,
                             0,
                             less_off,
-                            i64::from(less_off),
+                            less_off as isize,
                             1,
                             added,
-                            i64::from(1 + added),
-                            h.extmark_undo,
+                            (1 + added) as isize,
+                            1,
                         );
                         views::reovim_change_lines(
                             current(c),
@@ -864,7 +843,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                         );
                         appended = false;
                         if flags & 8 != 0 {
-                            (h.column_adjust)(
+                            super::retired::mark_col_adjust(
                                 (*cursor(c)).line,
                                 (*cursor(c)).col + less_off,
                                 1,
@@ -880,7 +859,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
             }
             if appended {
                 let extra = memline::reovim_ml_get_length(current(c), (*cursor(c)).line, c.memline);
-                (h.splice)(
+                super::retired::extmark_splice(
                     current(c),
                     (*cursor(c)).line - 1,
                     0,
@@ -889,8 +868,8 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                     0,
                     1,
                     0,
-                    1 + i64::from(extra),
-                    h.extmark_undo,
+                    1 + extra as isize,
+                    1,
                 );
                 views::reovim_change_lines(
                     current(c),
@@ -902,34 +881,37 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
                     c.views,
                 );
             }
-            *h.splice_pending -= 1;
+            *(&raw mut super::retired::curbuf_splice_pending).cast::<i32>() -= 1;
             (*cursor(c)).col = w.new_column;
             (*cursor(c)).extra = 0;
-            let virtual_state = if *h.state & c.virtual_replace_flag != 0 {
-                let saved = *h.state;
-                *h.state = c.insert_flag;
-                saved
-            } else {
-                0
-            };
-            if *h.paste == 0 {
+            let virtual_state =
+                if *(&raw mut super::retired::State).cast::<i32>() & c.virtual_replace_flag != 0 {
+                    let saved = *(&raw mut super::retired::State).cast::<i32>();
+                    *(&raw mut super::retired::State).cast::<i32>() = c.insert_flag;
+                    saved
+                } else {
+                    0
+                };
+            if *(&raw const super::retired::p_paste).cast::<i32>() == 0 {
                 if w.leader.is_null()
-                    && !(h.lisp_expression)()
-                    && option(h, i.buf_lisp) != 0
-                    && option(h, i.buf_ai) != 0
+                    && !super::retired::use_indentexpr_for_lisp()
+                    && option(i.buf_lisp) != 0
+                    && option(i.buf_ai) != 0
                 {
-                    (h.lisp_indent)();
-                    *h.ai_column = (h.white_columns)();
-                } else if do_cindent || (option(h, i.buf_ai) != 0 && (h.lisp_expression)()) {
-                    (h.c_indent)();
-                    *h.ai_column = (h.white_columns)();
+                    super::retired::open_lisp_indent();
+                    *(&raw mut super::retired::ai_col).cast::<i32>() = super::retired::open_white();
+                } else if do_cindent
+                    || (option(i.buf_ai) != 0 && super::retired::use_indentexpr_for_lisp())
+                {
+                    super::retired::do_c_expr_indent();
+                    *(&raw mut super::retired::ai_col).cast::<i32>() = super::retired::open_white();
                 }
             }
             if virtual_state != 0 {
-                *h.state = virtual_state;
+                *(&raw mut super::retired::State).cast::<i32>() = virtual_state;
             }
-            if *h.state & c.virtual_replace_flag != 0 {
-                let text = save_line((*cursor(c)).line, h);
+            if *(&raw mut super::retired::State).cast::<i32>() & c.virtual_replace_flag != 0 {
+                let text = save_line((*cursor(c)).line);
                 memline::reovim_ml_replace_current((*cursor(c)).line, w.next, false, c.memline);
                 (*cursor(c)).col = 0;
                 (*cursor(c)).extra = 0;
@@ -944,7 +926,7 @@ pub unsafe extern "C-unwind" fn reovim_change_open_line(
         allocation::reovim_xfree(w.next.cast(), c.allocation);
         allocation::reovim_xfree(w.allocated.cast(), c.allocation);
         allocation::reovim_xfree(prompt_moved.cast(), c.allocation);
-        *h.command_flags = old_flags;
+        *(&raw mut super::retired::cmdmod).cast::<i32>() = old_flags;
         result
     }
 }

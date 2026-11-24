@@ -115,6 +115,10 @@ export!(reovim_autocmd_apply_retval,(event:i32,fname:*mut u8,io:*mut u8,force:bo
  if (h.should_abort)(*retval){return false;}let did=apply(h,event,fname,io,force,buf,ptr::null_mut());if did && (h.aborting)(){*retval=0;}did
 });
 export!(reovim_autocmd_is_blocked,()->bool,h,{*h.blocked!=0});
+
+pub(crate) unsafe fn is_blocked() -> bool {
+    unsafe { reovim_autocmd_is_blocked((*crate::spell::language::host()).events) }
+}
 export!(reovim_autocmd_block,()->(),h,{if *h.blocked==0{*h.response_changed=false;}*h.blocked+=1;});
 export!(reovim_autocmd_unblock,()->(),h,{
  *h.blocked-=1;
@@ -181,4 +185,16 @@ pub unsafe extern "C" fn reovim_autocmd_dispatch_layout(out: *mut usize, capacit
         }
     }
     layout.len()
+}
+
+pub(crate) unsafe fn is_autocmd_blocked() -> bool {
+    unsafe { reovim_autocmd_is_blocked(crate::host_tables::autocmd_dispatch()) }
+}
+
+pub(crate) mod direct {
+    use super::reovim_autocmd_has_event;
+
+    pub(crate) unsafe fn has_event(event: i32) -> bool {
+        unsafe { reovim_autocmd_has_event(event, crate::host_tables::autocmd_dispatch()) }
+    }
 }

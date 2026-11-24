@@ -284,3 +284,32 @@ pub unsafe extern "C" fn reovim_hlcore_highlight_use_hlstate(host: *const Host) 
 pub unsafe extern "C" fn reovim_hlcore_highlight_init(host: *const Host) {
     unsafe { highlight_init(&*host) }
 }
+
+pub(crate) mod direct {
+    use super::{
+        HlAttrs, reovim_hlcore_highlight_init, reovim_hlcore_hl_add_url,
+        reovim_hlcore_hl_combine_attr, reovim_hlcore_hl_get_term_attr,
+    };
+
+    pub(crate) unsafe fn highlight_init() {
+        unsafe { reovim_hlcore_highlight_init(crate::host_tables::highlight_core()) }
+    }
+
+    pub(crate) unsafe fn hl_add_url(attr: i32, url: *const u8) -> i32 {
+        unsafe { reovim_hlcore_hl_add_url(attr, url, crate::host_tables::highlight_core()) }
+    }
+
+    pub(crate) unsafe fn hl_combine_attr(char_attr: i32, prim_attr: i32) -> i32 {
+        unsafe {
+            reovim_hlcore_hl_combine_attr(
+                char_attr,
+                prim_attr,
+                crate::host_tables::highlight_core(),
+            )
+        }
+    }
+
+    pub(crate) unsafe fn hl_get_term_attr(aep: *mut HlAttrs) -> i32 {
+        unsafe { reovim_hlcore_hl_get_term_attr(aep, crate::host_tables::highlight_core()) }
+    }
+}

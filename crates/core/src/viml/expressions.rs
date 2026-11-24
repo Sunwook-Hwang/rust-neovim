@@ -60,31 +60,14 @@ pub struct Ast {
     pub(crate) error: Error,
     pub(crate) root: *mut Node,
 }
-#[repr(C)]
-pub struct Host {
-    reader: *const super::Host,
-    max_children: *const u8,
-    debug_checks: bool,
-    keys: *const crate::keycodes::KeyHost,
-    translate: unsafe extern "C" fn(*const u8) -> *const u8,
-    debug_stream: unsafe extern "C" fn() -> *mut c_void,
-    node_names: *const *const u8,
-}
 /// # Safety
 /// Base is nonzero unless the original zero-value or zero-exponent shortcut applies.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_viml_scale(
-    num: f64,
-    base: u8,
-    exponent: u64,
-    negative: bool,
-    host: *const Host,
-) -> f64 {
+pub(crate) unsafe fn reovim_viml_scale(num: f64, base: u8, exponent: u64, negative: bool) -> f64 {
     unsafe {
         if num == 0.0 || exponent == 0 {
             return num;
         }
-        ((*(*host).reader).check)(base != 0);
+        (crate::viml::retired::reovim_viml_reader_host.0.check)(base != 0);
         let mut exp = exponent;
         let mut power = f64::from(base);
         let mut result = num;
@@ -104,10 +87,10 @@ pub unsafe extern "C" fn reovim_viml_scale(
 }
 /// # Safety
 /// The caller initializes remaining span/payload fields before reading them.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_viml_new_node(kind: i32, host: *const Host) -> *mut Node {
+pub(crate) unsafe fn reovim_viml_new_node(kind: i32) -> *mut Node {
     unsafe {
-        let node = ((*(*host).reader).malloc)(size_of::<Node>()).cast::<Node>();
+        let node = (crate::viml::retired::reovim_viml_reader_host.0.malloc)(size_of::<Node>())
+            .cast::<Node>();
         ptr::write(ptr::addr_of_mut!((*node).kind), kind);
         ptr::write(ptr::addr_of_mut!((*node).children), ptr::null_mut());
         ptr::write(ptr::addr_of_mut!((*node).next), ptr::null_mut());
@@ -116,18 +99,16 @@ pub unsafe extern "C" fn reovim_viml_new_node(kind: i32, host: *const Host) -> *
 }
 /// # Safety
 /// AST is acyclic, owns all nodes and only string nodes own their data allocation.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_viml_free_ast(mut ast: Ast, host: *const Host) {
+pub(crate) unsafe fn reovim_viml_free_ast(mut ast: Ast) {
     unsafe {
-        let h = &*host;
-        let reader = &*h.reader;
+        let reader = &crate::viml::retired::reovim_viml_reader_host.0;
         let mut storage = MaybeUninit::<Vector<*mut *mut Node, 16>>::uninit();
         let stack = storage.as_mut_ptr();
         initialize(stack);
         push(stack, ptr::addr_of_mut!(ast.root), reader);
         while (*stack).size != 0 {
             let current = *(*stack).items.add((*stack).size - 1);
-            if h.debug_checks {
+            if false {
                 for index in 0..(*stack).size - 1 {
                     (reader.check)(**(*stack).items.add(index) != *current);
                 }
@@ -136,8 +117,10 @@ pub unsafe extern "C" fn reovim_viml_free_ast(mut ast: Ast, host: *const Host) {
                 (reader.check)((*stack).size == 1);
                 (*stack).size -= 1;
             } else if !(*(*current)).children.is_null() {
-                if h.debug_checks {
-                    let maximum = *h.max_children.add((*(*current)).kind as usize);
+                if false {
+                    let maximum = *(&raw const crate::viml::expressions::retired::node_maxchildren
+                        as *const u8)
+                        .add((*(*current)).kind as usize);
                     (reader.check)(maximum > 0);
                     (reader.check)(maximum <= 2);
                     let child = (*(*current)).children;
@@ -205,19 +188,6 @@ pub unsafe extern "C" fn reovim_viml_set_error(
 }
 
 crate::foundations::layout!(
-    reovim_final_layout_14,
-    Host {
-        reader,
-        max_children,
-        debug_checks,
-        keys,
-        translate,
-        debug_stream,
-        node_names
-    }
-);
-
-crate::foundations::layout!(
     reovim_final_layout_53,
     Node {
         kind,
@@ -241,7 +211,8 @@ crate::foundations::layout!(
 crate::foundations::layout!(reovim_final_layout_55, Ast { error, root });
 
 mod quoted;
-pub use quoted::{Token, reovim_viml_quoted_string};
+pub use quoted::Token;
+pub(crate) use quoted::reovim_viml_quoted_string;
 
 const NODE_PROPERTIES: [(i32, i32); 39] = [
     (0, 110),  // kExprNodeMissing
@@ -305,18 +276,15 @@ pub unsafe extern "C" fn reovim_viml_assignment_parse(kind: i32) -> bool {
 }
 /// # Safety
 /// Stack contains initialized, acyclic AST links. New operator is uniquely owned.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_viml_binary_operator(
+pub(crate) unsafe fn reovim_viml_binary_operator(
     state: *const State,
     stack: *mut Vector<*mut *mut Node, 16>,
     operator: *mut Node,
     wanted: *mut i32,
     error: *mut Error,
-    host: *const Host,
 ) -> bool {
     unsafe {
-        let h = &*host;
-        let reader = &*h.reader;
+        let reader = &crate::viml::retired::reovim_viml_reader_host.0;
         (reader.check)((*stack).size != 0);
         let level = if matches!((*operator).kind, 5 | 10) {
             15
@@ -370,7 +338,9 @@ pub unsafe extern "C" fn reovim_viml_binary_operator(
                 reovim_viml_set_error(
                     state,
                     error,
-                    (h.translate)(c"E15: Operator is not associative: %.*s".as_ptr().cast()),
+                    crate::viml::retired::reovim_text_gettext(
+                        c"E15: Operator is not associative: %.*s".as_ptr().cast(),
+                    ),
                     (*operator).start,
                 );
                 result = false;
@@ -382,15 +352,14 @@ pub unsafe extern "C" fn reovim_viml_binary_operator(
 }
 
 mod lexer;
-pub use lexer::reovim_viml_next_token;
+pub(crate) use lexer::reovim_viml_next_token;
 
 mod diagnostics;
 pub use diagnostics::{reovim_viml_character_string, reovim_viml_token_string};
 
-pub use diagnostics::{reovim_viml_debug_node, reovim_viml_debug_stack, reovim_viml_debug_token};
-
 mod parser;
-pub use parser::reovim_viml_parse;
+mod retired;
+pub(crate) use parser::reovim_viml_parse;
 
 crate::foundations::layout!(
     reovim_parser_figure_layout,

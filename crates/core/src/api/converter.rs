@@ -115,12 +115,6 @@ unsafe fn list_start_inline(h: &Host, e: *mut Encoded, n: usize, inline: *mut Ob
         );
     }
 }
-unsafe fn list_start(h: &Host, e: *mut Encoded, n: usize) {
-    unsafe { list_start_inline(h, e, n, ptr::addr_of_mut!((*e).initial).cast()) }
-}
-unsafe fn dict_start(h: &Host, e: *mut Encoded, n: usize) {
-    unsafe { dict_start_inline(h, e, n, ptr::addr_of_mut!((*e).initial).cast()) }
-}
 unsafe fn list_between(e: *mut Encoded) {
     unsafe {
         let child = pop(e);
@@ -593,29 +587,10 @@ macro_rules! export{($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty
  /// Host and arguments obey Native converter layouts and ownership.
  #[unsafe(no_mangle)] pub unsafe extern "C" fn $name(h:*const Host,$($arg:$ty),*)->$ret{unsafe{$kernel(&*h,$($arg),*)}}
 }}
-export!(reovim_api_typval_cbuf_to_obj,cbuf,(e:*mut Encoded,p:*const u8,n:usize)->Object);
-export!(reovim_api_typval_encode_list_start,list_start,(e:*mut Encoded,n:usize)->());
-export!(reovim_api_typval_encode_dict_start,dict_start,(e:*mut Encoded,n:usize)->());
 export!(reovim_api_vim_to_object,vim_to_object,(tv:*mut Value,arena:*mut Arena,reuse:bool)->Object);
 export!(reovim_api_object_to_vim_take_luaref,object_to_vim,(o:*mut Object,tv:*mut Value,take:bool,err:*mut Error)->());
-macro_rules! stack_export {
-    ($name:ident,$kernel:ident) => {
-        /// # Safety
-        /// Encoded stack has the same initialized item/parent contract as Native.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name(e: *mut Encoded) {
-            unsafe { $kernel(e) }
-        }
-    };
-}
-stack_export!(reovim_api_typval_encode_between_list_items, list_between);
-stack_export!(reovim_api_typval_encode_list_end, list_end);
-stack_export!(reovim_api_typval_encode_after_key, after_key);
-stack_export!(reovim_api_typval_encode_between_dict_items, dict_between);
-stack_export!(reovim_api_typval_encode_dict_end, dict_end);
 /// # Safety
 /// Input Object remains borrowed; tv is writable and uninitialized.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_api_object_to_vim(
     h: *const Host,
     mut o: Object,
@@ -659,6 +634,37 @@ pub unsafe extern "C" fn reovim_api_object_to_vim_native(
     unsafe { object_to_vim(&helpers::reovim_api_helpers_host, &mut o, tv, false, err) }
 }
 
+// `api/private/converter.c` is not compiled under REOVIM_RUST_CORE.
+/// # Safety
+/// Retains Neovim's `vim_to_object` C entry point contract.
+#[unsafe(export_name = "vim_to_object")]
+pub unsafe extern "C" fn entry_vim_to_object(
+    tv: *mut Value,
+    arena: *mut Arena,
+    reuse: bool,
+) -> Object {
+    unsafe { vim_to_object(&helpers::reovim_api_helpers_host, tv, arena, reuse) }
+}
+
+/// # Safety
+/// Retains Neovim's `object_to_vim` C entry point contract.
+#[unsafe(export_name = "object_to_vim")]
+pub unsafe extern "C" fn entry_object_to_vim(mut o: Object, tv: *mut Value, err: *mut Error) {
+    unsafe { object_to_vim(&helpers::reovim_api_helpers_host, &mut o, tv, false, err) }
+}
+
+/// # Safety
+/// Retains Neovim's `object_to_vim_take_luaref` C entry point contract.
+#[unsafe(export_name = "object_to_vim_take_luaref")]
+pub unsafe extern "C" fn entry_object_to_vim_take_luaref(
+    o: *mut Object,
+    tv: *mut Value,
+    take: bool,
+    err: *mut Error,
+) {
+    unsafe { object_to_vim(&helpers::reovim_api_helpers_host, o, tv, take, err) }
+}
+
 crate::foundations::layout!(
     reovim_api_converter_layout,
     Encoded {
@@ -668,3 +674,17 @@ crate::foundations::layout!(
         reuse
     }
 );
+
+pub(crate) mod direct {
+    use super::{Arena, Object, Value, reovim_api_vim_to_object};
+
+    pub(crate) unsafe fn vim_to_object(
+        tv: *mut Value,
+        arena: *mut Arena,
+        reuse_strdata: bool,
+    ) -> Object {
+        unsafe {
+            reovim_api_vim_to_object(crate::host_tables::api_helpers(), tv, arena, reuse_strdata)
+        }
+    }
+}

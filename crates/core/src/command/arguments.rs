@@ -1,8 +1,8 @@
 //! Ex command prefixes, separators and ++ arguments retain Native byte contracts.
 use crate::{
     allocation::{AllocationHost, reovim_xstrdup},
-    grapheme::reovim_utfc_ptr2len,
-    text::reovim_text_skipwhite,
+    grapheme::utfc_ptr2len,
+    text::{case_compare::strcasecmp, reovim_text_skipwhite},
 };
 use core::{
     ffi::{CStr, c_void},
@@ -13,9 +13,6 @@ pub struct ArgumentHost {
     pub offsets: *const usize,
     pub ids: *const i32,
     pub allocation: *const AllocationHost,
-    pub compose: unsafe extern "C" fn(*const u8, *const u8, *mut i32) -> bool,
-    pub case_compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    pub check_format: unsafe extern "C" fn(*mut u8) -> i32,
     pub valid_register: unsafe extern "C" fn(i32, bool) -> bool,
     pub set_expression: unsafe extern "C-unwind" fn(*mut u8),
     pub dollar: *mut u8,
@@ -140,21 +137,20 @@ pub unsafe extern "C" fn reovim_cmd_has_expr_args(id: i32, host: *const Argument
 pub unsafe extern "C" fn reovim_cmd_skip_arg(
     mut p: *mut u8,
     remove: bool,
-    host: *const ArgumentHost,
+    _host: *const ArgumentHost,
 ) -> *mut u8 {
     unsafe {
-        let h = &*host;
         if !remove {
             while *p != 0 && !space(*p) {
                 if *p == b'\\' && *p.add(1) != 0 {
                     p = p.add(1);
                 }
-                p = p.add(reovim_utfc_ptr2len(p, h.compose) as usize);
+                p = p.add(utfc_ptr2len(p) as usize);
             }
             return p;
         }
         while *p != 0 && !space(*p) && *p != b'\\' {
-            p = p.add(reovim_utfc_ptr2len(p, h.compose) as usize);
+            p = p.add(utfc_ptr2len(p) as usize);
         }
         if *p == 0 || space(*p) {
             return p;
@@ -165,7 +161,7 @@ pub unsafe extern "C" fn reovim_cmd_skip_arg(
             if *source == b'\\' && *source.add(1) != 0 {
                 source = source.add(1);
             }
-            let length = reovim_utfc_ptr2len(source, h.compose) as usize;
+            let length = utfc_ptr2len(source) as usize;
             if destination != source {
                 ptr::copy(source, destination, length);
             }
@@ -292,9 +288,9 @@ pub unsafe extern "C" fn reovim_cmd_get_bad_opt(
 ) -> i32 {
     unsafe {
         let h = &*host;
-        let value = if (h.case_compare)(p, c"keep".as_ptr().cast()) == 0 {
+        let value = if strcasecmp(p, c"keep".as_ptr().cast()) == 0 {
             -1
-        } else if (h.case_compare)(p, c"drop".as_ptr().cast()) == 0 {
+        } else if strcasecmp(p, c"drop".as_ptr().cast()) == 0 {
             -2
         } else if *h.byte_lengths.add(*p as usize) == 1 && *p.add(1) == 0 {
             i32::from(*p)
@@ -393,7 +389,10 @@ pub unsafe extern "C" fn reovim_cmd_getargopt(e: *mut c_void, host: *const Argum
         *p = 0;
         if kind == 9 {
             let start = (*field::<*mut u8>(e, 12, h)).add(*field::<i32>(e, 9, h) as usize);
-            if (h.check_format)(start) == 0 {
+            if !matches!(
+                CStr::from_ptr(start.cast()).to_bytes(),
+                b"dos" | b"unix" | b"mac"
+            ) {
                 return 0;
             }
             *field::<i32>(e, 9, h) =
@@ -418,9 +417,6 @@ crate::foundations::layout!(
         offsets,
         ids,
         allocation,
-        compose,
-        case_compare,
-        check_format,
         valid_register,
         set_expression,
         dollar,

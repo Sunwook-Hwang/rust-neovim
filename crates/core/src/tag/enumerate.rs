@@ -1,60 +1,56 @@
 //! Tag file enumeration snapshots options while retaining file-search callback ownership.
-use super::files::{FileHost, NameState};
-use crate::options::OptionHost;
+use super::files::NameState;
 use core::{ffi::c_void, mem, ptr};
-pub type Found = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
-#[repr(C)]
-pub struct EnumerateHost {
-    pub files: *const FileHost,
-    pub options: *const OptionHost,
-    pub buffer_tags: usize,
-    pub buffer_filename: usize,
-    pub tags: *const *mut u8,
-    pub help_file: *const *mut u8,
-    pub runtime_flags: i32,
-    pub found: Found,
-    pub runtime: unsafe extern "C" fn(*mut u8, i32, Found, *mut c_void) -> i32,
-    pub stopdir: unsafe extern "C" fn(*mut u8) -> *mut u8,
-    pub next: unsafe extern "C" fn(*mut c_void) -> *mut u8,
-    pub init: unsafe extern "C" fn(
-        *mut u8,
-        *mut u8,
-        usize,
-        *mut u8,
-        i32,
-        i32,
-        i32,
-        *mut c_void,
-        i32,
-        *mut u8,
-    ) -> *mut c_void,
-    pub slash: unsafe extern "C" fn(*mut u8),
-}
+const BUFFER_TAGS: usize = 10856;
+pub(super) const BUFFER_FILENAME: usize = 160;
+const RUNTIME_FLAGS: i32 = 1;
 unsafe extern "C" {
     fn strcmp(a: *const u8, b: *const u8) -> i32;
 }
-unsafe fn found(
-    h: &EnumerateHost,
+unsafe extern "C" fn found_cb(
     count: i32,
     names: *mut *mut u8,
     all: bool,
     _cookie: *mut c_void,
 ) -> bool {
+    unsafe { found(count, names, all) }
+}
+unsafe fn split_stopdir(mut src: *mut u8) -> *mut u8 {
     unsafe {
-        let f = &*h.files;
-        let r = &*(*f.tag).regex;
+        let mut dst = src;
+        while *src != 0 && *src != b';' {
+            if *src == b'\\' && *src.add(1) == b';' {
+                src = src.add(1);
+            }
+            *dst = *src;
+            dst = dst.add(1);
+            src = src.add(1);
+        }
+        let has_next = *src == b';';
+        *dst = 0;
+        if has_next {
+            *src = 0;
+            src.add(1)
+        } else {
+            ptr::null_mut()
+        }
+    }
+}
+unsafe fn found(count: i32, names: *mut *mut u8, all: bool) -> bool {
+    unsafe {
+        let r = &super::retired::reovim_regex_host;
+        let array = &raw mut super::retired::tag_fnames;
         let mut i = 0;
         while i < count {
             let src = *names.add(i as usize);
             let len = crate::text::length(src) + 1;
             let copy = (r.alloc)(len).cast::<u8>();
             ptr::copy_nonoverlapping(src, copy, len);
-            if f.path_flags & 2 != 0 {
-                (h.slash)(copy);
+            if crate::paths::native_paths().backslash_filenames() {
+                super::files::adjust_slashes(copy);
             }
-            (f.simplify)(copy);
-            crate::garray::reovim_ga_grow((*r.values).array, f.names, 1);
-            let array = f.names;
+            super::retired::simplify_filename(copy);
+            crate::garray::reovim_ga_grow((*r.values).array, array, 1);
             *(*array).data.cast::<*mut u8>().add((*array).len as usize) = copy;
             (*array).len += 1;
             if !all {
@@ -71,47 +67,50 @@ unsafe fn shift(p: *mut u8) {
         ptr::copy(p, p.add(1), crate::text::length(p) + 1);
     }
 }
-unsafe fn next(h: &EnumerateHost, n: *mut NameState, first: i32, buf: *mut u8) -> i32 {
+pub(crate) unsafe fn reovim_tag_next_filename(n: *mut NameState, first: i32, buf: *mut u8) -> i32 {
     unsafe {
-        let f = &*h.files;
-        let r = &*(*f.tag).regex;
+        let r = &super::retired::reovim_regex_host;
         let arrays = (*r.values).array;
+        let names = &raw mut super::retired::tag_fnames;
         if first != 0 {
             n.write_bytes(0, 1);
         }
-        if *(*f.buffer).cast::<u8>().add(f.buffer_help).cast::<bool>() {
+        if *super::retired::curbuf
+            .cast::<u8>()
+            .add(super::files::BUFFER_HELP)
+            .cast::<bool>()
+        {
             if first != 0 {
-                crate::garray::reovim_ga_clear_strings(arrays, f.names);
-                crate::garray::reovim_ga_init(
-                    arrays,
-                    f.names,
-                    mem::size_of::<*mut u8>() as i32,
-                    10,
-                );
-                (h.runtime)(
+                crate::garray::reovim_ga_clear_strings(arrays, names);
+                crate::garray::reovim_ga_init(arrays, names, mem::size_of::<*mut u8>() as i32, 10);
+                crate::runtime::reovim_do_in_runtimepath(
                     c"doc/tags doc/tags-??".as_ptr().cast_mut().cast(),
-                    h.runtime_flags,
-                    h.found,
+                    RUNTIME_FLAGS,
+                    found_cb,
                     ptr::null_mut(),
                 );
             }
-            if (*n).help_index >= (*f.names).len {
-                if (*n).help_index > (*f.names).len || **h.help_file == 0 {
+            if (*n).help_index >= (*names).len {
+                if (*n).help_index > (*names).len || *super::retired::p_hf == 0 {
                     return 0;
                 }
                 (*n).help_index += 1;
-                crate::text::reovim_text_strlcpy(buf, *h.help_file, f.max_path - 4);
-                let tail = crate::paths::reovim_path_tail(buf, f.path_flags, f.alpha);
+                crate::text::reovim_text_strlcpy(
+                    buf,
+                    super::retired::p_hf,
+                    super::files::MAX_PATH - 4,
+                );
+                let tail = crate::paths::path_tail(buf);
                 ptr::copy_nonoverlapping(c"tags".as_ptr().cast::<u8>(), tail, 5);
-                if f.path_flags & 2 != 0 {
-                    (h.slash)(buf);
+                if crate::paths::native_paths().backslash_filenames() {
+                    super::files::adjust_slashes(buf);
                 }
-                (f.simplify)(buf);
+                super::retired::simplify_filename(buf);
                 let mut i = 0;
-                while i < (*f.names).len {
+                while i < (*names).len {
                     if strcmp(
                         buf.cast(),
-                        (*(*f.names).data.cast::<*mut u8>().add(i as usize)).cast(),
+                        (*(*names).data.cast::<*mut u8>().add(i as usize)).cast(),
                     ) == 0
                     {
                         return 0;
@@ -119,21 +118,25 @@ unsafe fn next(h: &EnumerateHost, n: *mut NameState, first: i32, buf: *mut u8) -
                     i += 1;
                 }
             } else {
-                let src = *(*f.names)
+                let src = *(*names)
                     .data
                     .cast::<*mut u8>()
                     .add((*n).help_index as usize);
                 (*n).help_index += 1;
-                crate::text::reovim_text_strlcpy(buf, src, f.max_path);
+                crate::text::reovim_text_strlcpy(buf, src, super::files::MAX_PATH);
             }
             return 1;
         }
         if first != 0 {
-            let local = *(*f.buffer)
+            let local = *super::retired::curbuf
                 .cast::<u8>()
-                .add(h.buffer_tags)
+                .add(BUFFER_TAGS)
                 .cast::<*mut u8>();
-            let src = if *local != 0 { local } else { *h.tags };
+            let src = if *local != 0 {
+                local
+            } else {
+                super::retired::p_tags
+            };
             let len = crate::text::length(src) + 1;
             (*n).tags = (r.alloc)(len).cast();
             ptr::copy_nonoverlapping(src, (*n).tags, len);
@@ -142,7 +145,7 @@ unsafe fn next(h: &EnumerateHost, n: *mut NameState, first: i32, buf: *mut u8) -
         let result;
         loop {
             if (*n).initialized != 0 {
-                let p = (h.next)((*n).context);
+                let p = super::retired::vim_findfile((*n).context);
                 if !p.is_null() {
                     result = p;
                     break;
@@ -150,7 +153,7 @@ unsafe fn next(h: &EnumerateHost, n: *mut NameState, first: i32, buf: *mut u8) -
                 (*n).initialized = 0;
             } else {
                 if *(*n).next == 0 {
-                    (f.cleanup)((*n).context);
+                    super::retired::vim_findfile_cleanup((*n).context);
                     (*n).context = ptr::null_mut();
                     return 0;
                 }
@@ -158,12 +161,12 @@ unsafe fn next(h: &EnumerateHost, n: *mut NameState, first: i32, buf: *mut u8) -
                 crate::options::reovim_copy_option_part(
                     ptr::addr_of_mut!((*n).next),
                     buf,
-                    f.max_path - 1,
+                    super::files::MAX_PATH - 1,
                     c" ,".as_ptr().cast_mut().cast(),
-                    h.options,
+                    &raw const super::retired::reovim_option_host,
                 );
-                let mut stop = (h.stopdir)(buf);
-                let mut filename = crate::paths::reovim_path_tail(buf, f.path_flags, f.alpha);
+                let mut stop = split_stopdir(buf);
+                let mut filename = crate::paths::path_tail(buf);
                 if !stop.is_null() {
                     shift(stop);
                     stop = stop.add(1);
@@ -171,11 +174,11 @@ unsafe fn next(h: &EnumerateHost, n: *mut NameState, first: i32, buf: *mut u8) -
                 shift(filename);
                 *filename = 0;
                 filename = filename.add(1);
-                let relative = *(*f.buffer)
+                let relative = *super::retired::curbuf
                     .cast::<u8>()
-                    .add(h.buffer_filename)
+                    .add(BUFFER_FILENAME)
                     .cast::<*mut u8>();
-                (*n).context = (h.init)(
+                (*n).context = super::retired::vim_findfile_init(
                     buf,
                     filename,
                     crate::text::length(filename),
@@ -197,28 +200,3 @@ unsafe fn next(h: &EnumerateHost, n: *mut NameState, first: i32, buf: *mut u8) -
         1
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-/// # Safety
-/// Native filename buffers,option snapshots,runtime callback and file search context retain their owners.
-#[unsafe(no_mangle)]pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const EnumerateHost)->$ret{unsafe{$inner(&*host,$($arg),*)}}
-};}
-export!(reovim_tag_found_file,found,(count:i32,names:*mut *mut u8,all:bool,cookie:*mut c_void)->bool);
-export!(reovim_tag_next_filename,next,(name:*mut NameState,first:i32,buffer:*mut u8)->i32);
-crate::foundations::layout!(
-    reovim_tag_enumerate_layout,
-    EnumerateHost {
-        files,
-        options,
-        buffer_tags,
-        buffer_filename,
-        tags,
-        help_file,
-        runtime_flags,
-        found,
-        runtime,
-        stopdir,
-        next,
-        init,
-        slash
-    }
-);

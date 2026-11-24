@@ -1,7 +1,10 @@
 //! String and character-table controllers borrow Neovim's buffers and options.
 use super::*;
+#[path = "text_retired.rs"]
+pub(crate) mod retired;
 unsafe extern "C" {
     fn strnlen(source: *const core::ffi::c_char, bound: usize) -> usize;
+    fn strrchr(source: *const u8, byte: i32) -> *mut u8;
     fn strtoimax(
         source: *const core::ffi::c_char,
         end: *mut *mut core::ffi::c_char,
@@ -146,7 +149,7 @@ text!(strcase_save, (e, source: *const u8, upper: bool) -> *mut u8, {
                 _ => 6,
             };
             if used + n > capacity {
-                capacity = used + n;
+                capacity = (used + n).max(capacity.saturating_add(capacity / 2));
                 out = (e.expression.realloc)(out.cast(), capacity + 1).cast();
             }
             char_bytes(c, out.add(used));
@@ -277,8 +280,21 @@ text!(format_overflow_error, (e, start: *const u8) -> (), {
 text!(strrep, (e, source: *const u8, needle: *const u8, replacement: *const u8) -> *mut u8, {
     unsafe {
         let n = garray::string_len(needle);
-        let mut p = source;
-        let mut count = 0usize;
+        let first = strstr(source, needle);
+        if first.is_null() {
+            return ptr::null_mut();
+        }
+        let m = garray::string_len(replacement);
+        if n == 1 && m == 1 {
+            let len = garray::string_len(source);
+            let out = duplicate(e.values(), source, len);
+            let offset = first.offset_from(source) as usize;
+            *out.add(offset) = *replacement;
+            crate::text::reovim_text_memsub(out.add(offset + 1), *needle as _, *replacement as _, len - offset - 1);
+            return out;
+        }
+        let mut p = first.add(n).cast_const();
+        let mut count = 1usize;
         loop {
             p = strstr(p, needle);
             if p.is_null() {
@@ -287,10 +303,6 @@ text!(strrep, (e, source: *const u8, needle: *const u8, replacement: *const u8) 
             count += 1;
             p = p.add(n);
         }
-        if count == 0 {
-            return ptr::null_mut();
-        }
-        let m = garray::string_len(replacement);
         let source_len = garray::string_len(source);
         let len = source_len.wrapping_add(count.wrapping_mul(m.wrapping_sub(n)));
         let out = (e.values().malloc)(len + 1).cast::<u8>();
@@ -335,8 +347,14 @@ text!(byteidx_common, (e, args: *mut Value, ret: *mut Value, count_combining: bo
                 return;
             }
         }
-        if idx > 8 && utf16 != 0 && count_combining && *s < 0xf0 {
-            let mut p = s;
+        let mut p = s;
+        if count_combining && idx >= 32 && *p < 128 {
+            let available = strnlen(p.cast(), usize::try_from(idx).unwrap_or(usize::MAX));
+            let ascii = crate::text_unicode::ascii_run(p, available);
+            p = p.add(ascii);
+            idx -= ascii as i64;
+        }
+        if idx > 8 && utf16 != 0 && count_combining && *p < 0xf0 {
             while idx > 0 {
                 if *p == 0 {
                     return;
@@ -353,7 +371,6 @@ text!(byteidx_common, (e, args: *mut Value, ret: *mut Value, count_combining: bo
             (*ret).data.number = p.offset_from(s) as i64;
             return;
         }
-        let mut p = s;
         while idx > 0 {
             if *p == 0 {
                 return;
@@ -547,6 +564,12 @@ text!(f_strgetchar, (e, args: *mut Value, ret: *mut Value) -> (), {
             return;
         }
         let mut byte = 0;
+        if idx >= 32 {
+            let bound = usize::try_from(idx).unwrap_or(usize::MAX);
+            let available = strnlen(s.cast(), bound);
+            byte = crate::text_unicode::ascii_run(s, available);
+            idx -= byte as i64;
+        }
         while idx > 0 && *s.add(byte) != 0 {
             let first = *s.add(byte);
             byte += if !(0xc0..=0xfd).contains(&first) {
@@ -578,10 +601,11 @@ text!(f_stridx, (e, args: *mut Value, ret: *mut Value) -> (), {
                 return;
             }
             if start >= 0 {
-                if start >= garray::string_len(s) as i64 {
+                let Ok(start) = usize::try_from(start) else { return };
+                if start >= strnlen(s.cast(), start.saturating_add(1)) {
                     return;
                 }
-                p = p.add(start as usize);
+                p = p.add(start);
             }
         }
         let found = strstr(p, needle);
@@ -726,7 +750,7 @@ text!(f_strdisplaywidth, (e, args: *mut Value, ret: *mut Value) -> (), {
 // Typed, bounded slices need only their prefix. Coercion/negative/omitted
 // and combining-option paths keep the original controller below.
 #[inline]
-unsafe fn small_explicit_slice(
+unsafe fn bounded_explicit_slice(
     e: &TextFrame<'_>,
     args: *mut Value,
     ret: *mut Value,
@@ -743,7 +767,7 @@ unsafe fn small_explicit_slice(
         }
         let start = (*args.add(1)).data.number;
         let length = (*args.add(2)).data.number;
-        if !(0..=64).contains(&start) || !(0..=64).contains(&length) {
+        if start < 0 || length < 0 || (characters && (start > 64 || length > 64)) {
             return false;
         }
         let (begin, bytes) = if characters {
@@ -763,8 +787,10 @@ unsafe fn small_explicit_slice(
             }
             (begin, end.offset_from(begin) as usize)
         } else {
-            let available = strnlen(s.cast(), (start + length) as usize);
-            let begin = (start as usize).min(available);
+            let start = usize::try_from(start).unwrap_or(usize::MAX);
+            let length = usize::try_from(length).unwrap_or(usize::MAX);
+            let available = strnlen(s.cast(), start.saturating_add(length));
+            let begin = start.min(available);
             (s.add(begin), available - begin)
         };
         (*ret).kind = STRING;
@@ -775,7 +801,7 @@ unsafe fn small_explicit_slice(
 text!(f_strcharpart, (e, args: *mut Value, ret: *mut Value) -> (), {
     unsafe {
         let s = (e.string)(args);
-        if small_explicit_slice(e, args, ret, s, true) {
+        if bounded_explicit_slice(e, args, ret, s, true) {
             return;
         }
         let slen = garray::string_len(s);
@@ -835,7 +861,7 @@ text!(f_strcharpart, (e, args: *mut Value, ret: *mut Value) -> (), {
 text!(f_strpart, (e, args: *mut Value, ret: *mut Value) -> (), {
     unsafe {
         let s = (e.string)(args);
-        if small_explicit_slice(e, args, ret, s, false) {
+        if bounded_explicit_slice(e, args, ret, s, false) {
             return;
         }
         let slen = garray::string_len(s) as i64;
@@ -877,6 +903,18 @@ text!(f_strridx, (e, args: *mut Value, ret: *mut Value) -> (), {
             return;
         }
         let explicit_end = (*args.add(2)).kind != UNKNOWN;
+        if !explicit_end && *needle != 0 && *needle.add(1) == 0 {
+            let len = garray::string_len(s);
+            if len != 0 && *s.add(len - 1) == *needle {
+                (*ret).data.number = (len - 1) as i64;
+                return;
+            }
+            let found = strrchr(s, i32::from(*needle));
+            if !found.is_null() {
+                (*ret).data.number = found.offset_from(s) as i64;
+            }
+            return;
+        }
         let end = if explicit_end {
             value_number(e.values(), args.add(2), ptr::null_mut())
         } else {
@@ -1052,6 +1090,25 @@ text!(f_tr, (e, args: *mut Value, ret: *mut Value) -> (), {
         if from.is_null() || to.is_null() {
             return;
         }
+        let from_len = garray::string_len(from);
+        let source_len = garray::string_len(source);
+        if source_len >= 16 && from_len == garray::string_len(to)
+            && crate::text_unicode::ascii_run(from, from_len) == from_len
+            && crate::text_unicode::ascii_run(to, from_len) == from_len
+            && crate::text_unicode::ascii_run(source, source_len) == source_len
+        {
+            let mut mapping = core::array::from_fn::<_, 128, _>(|i| i as u8);
+            for i in (0..from_len).rev() {
+                mapping[*from.add(i) as usize] = *to.add(i);
+            }
+            let result = (e.values().malloc)(source_len + 1).cast::<u8>();
+            for i in 0..source_len {
+                *result.add(i) = mapping[*source.add(i) as usize];
+            }
+            *result.add(source_len) = 0;
+            (*ret).data.string = result;
+            return;
+        }
         let mut array = GArray {
             len: 0,
             maxlen: 0,
@@ -1171,12 +1228,21 @@ text!(f_trim, (e, args: *mut Value, ret: *mut Value) -> (), {
         };
         if dir == 0 || dir == 1 {
             while *head != 0 && matches(head) {
-                head = head.add(e.step(head, true));
+                if mask.is_null() && *head <= 32 && *head.add(1) < 128 {
+                    head = head.add(1);
+                } else {
+                    head = head.add(e.step(head, true));
+                }
             }
         }
         let mut tail = head.add(garray::string_len(head));
         if dir == 0 || dir == 2 {
             while tail > head {
+                if mask.is_null() && *tail.sub(1) < 128 {
+                    if *tail.sub(1) > 32 { break; }
+                    tail = tail.sub(1);
+                    continue;
+                }
                 let prev = tail
                     .sub(1)
                     .sub((e.expression.head_off)(head, tail.sub(1)) as usize);
@@ -1358,16 +1424,26 @@ text!(parse_isopt, (e, option: *const u8, buffer: *mut c_void, check_only: bool)
                     end = c;
                 }
             }
+            let option_kind = if option == (e.options)(0) {
+                0
+            } else if option == (e.options)(1) {
+                1
+            } else if option == (e.options)(2) {
+                2
+            } else {
+                3
+            };
+            let keyword = if option_kind == 3 { (e.buffer_table)(buffer) } else { ptr::null_mut() };
             while c <= end {
                 if !alpha || (e.islower)(c) || (e.isupper)(c) {
                     let slot = e.chartab.add(c as usize);
-                    if option == (e.options)(0) {
+                    if option_kind == 0 {
                         if exclude {
                             *slot &= !32;
                         } else {
                             *slot |= 32;
                         }
-                    } else if option == (e.options)(1) {
+                    } else if option_kind == 1 {
                         if !(32..=126).contains(&c) {
                             *slot = (*slot & !7)
                                 + if exclude {
@@ -1381,14 +1457,14 @@ text!(parse_isopt, (e, option: *const u8, buffer: *mut c_void, check_only: bool)
                                 *slot |= 16;
                             }
                         }
-                    } else if option == (e.options)(2) {
+                    } else if option_kind == 2 {
                         if exclude {
                             *slot &= !64;
                         } else {
                             *slot |= 64;
                         }
                     } else {
-                        let table = (e.buffer_table)(buffer).add((c as usize) >> 6);
+                        let table = keyword.add((c as usize) >> 6);
                         let bit = 1u64 << (c & 63);
                         if exclude {
                             *table &= !bit;
@@ -1801,24 +1877,37 @@ text_export!(f_utf16idx, reovim_f_utf16idx, (args: *mut Value, ret: *mut Value) 
 text_export!(f_tr, reovim_f_tr, (args: *mut Value, ret: *mut Value) -> ());
 text_export!(f_trim, reovim_f_trim, (args: *mut Value, ret: *mut Value) -> ());
 text_export!(vim_strsave_shellescape, reovim_vim_strsave_shellescape, (source: *const u8, special: bool, newline: bool) -> *mut u8);
-text_export!(buf_init_chartab, reovim_buf_init_chartab, (buffer: *mut c_void, global: bool) -> i32);
-text_export!(parse_isopt, reovim_parse_isopt, (option: *const u8, buffer: *mut c_void, check_only: bool) -> i32);
-text_export!(trans_characters, reovim_trans_characters, (buffer: *mut u8, size: i32) -> ());
-text_export!(transstr_len, reovim_transstr_len, (source: *const u8, untab: bool) -> usize);
-text_export!(transstr_buf, reovim_transstr_buf, (source: *const u8, limit: isize, buffer: *mut u8, capacity: usize, untab: bool) -> usize);
-text_export!(transstr, reovim_transstr, (source: *const u8, untab: bool) -> *mut u8);
-text_export!(kv_transstr, reovim_kv_transstr, (builder: *mut StringBuilder, source: *const u8, untab: bool) -> usize);
-text_export!(str_foldcase, reovim_str_foldcase, (source: *const u8, original_len: i32, buffer: *mut u8, capacity: i32) -> *mut u8);
-text_export!(transchar_byte_buf, reovim_transchar_byte_buf, (buffer: *const c_void, c: i32) -> *mut u8);
-text_export!(char2cells, reovim_char2cells, (c: i32) -> i32);
-text_export!(ptr2cells, reovim_ptr2cells, (p: *const u8) -> i32);
-text_export!(vim_iswordp_buf, reovim_vim_iswordp_buf, (p: *const u8, buffer: *mut c_void) -> bool);
-text_export!(vim_isfilec_or_wc, reovim_vim_isfilec_or_wc, (c: i32) -> bool);
-text_export!(try_getdigits, reovim_try_getdigits, (cursor: *mut *mut u8, number: *mut i64) -> bool);
-text_export!(getdigits, reovim_getdigits, (cursor: *mut *mut u8, strict: bool, default: i64) -> i64);
-text_export!(getdigits_int, reovim_getdigits_int, (cursor: *mut *mut u8, strict: bool, default: i32) -> i32);
-text_export!(getdigits_int32, reovim_getdigits_int32, (cursor: *mut *mut u8, strict: bool, default: i32) -> i32);
-text_export!(rem_backslash, reovim_rem_backslash, (p: *const u8) -> bool);
+macro_rules! text_internal {
+    ($name:ident, $export:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
+        /// # Safety
+        /// Arguments obey the original C buffer, value and allocator contracts.
+        pub unsafe extern "C" fn $export(host: *const TextHost, $($arg: $ty),*) -> $ret {
+            // SAFETY: immutable service tables outlive the call; mutable storage stays raw.
+            unsafe {
+                let frame=TextFrame { host: &*host, expression: ExpressionFrame { host: &*(*host).expression, variables: [std::cell::Cell::new(ptr::null_mut()),std::cell::Cell::new(ptr::null_mut())] } };
+                $name(&frame,$($arg),*)
+            }
+        }
+    };
+}
+text_internal!(buf_init_chartab, reovim_buf_init_chartab, (buffer: *mut c_void, global: bool) -> i32);
+text_internal!(parse_isopt, reovim_parse_isopt, (option: *const u8, buffer: *mut c_void, check_only: bool) -> i32);
+text_internal!(trans_characters, reovim_trans_characters, (buffer: *mut u8, size: i32) -> ());
+text_internal!(transstr_len, reovim_transstr_len, (source: *const u8, untab: bool) -> usize);
+text_internal!(transstr_buf, reovim_transstr_buf, (source: *const u8, limit: isize, buffer: *mut u8, capacity: usize, untab: bool) -> usize);
+text_internal!(transstr, reovim_transstr, (source: *const u8, untab: bool) -> *mut u8);
+text_internal!(kv_transstr, reovim_kv_transstr, (builder: *mut StringBuilder, source: *const u8, untab: bool) -> usize);
+text_internal!(str_foldcase, reovim_str_foldcase, (source: *const u8, original_len: i32, buffer: *mut u8, capacity: i32) -> *mut u8);
+text_internal!(transchar_byte_buf, reovim_transchar_byte_buf, (buffer: *const c_void, c: i32) -> *mut u8);
+text_internal!(char2cells, reovim_char2cells, (c: i32) -> i32);
+text_internal!(ptr2cells, reovim_ptr2cells, (p: *const u8) -> i32);
+text_internal!(vim_iswordp_buf, reovim_vim_iswordp_buf, (p: *const u8, buffer: *mut c_void) -> bool);
+text_internal!(vim_isfilec_or_wc, reovim_vim_isfilec_or_wc, (c: i32) -> bool);
+text_internal!(try_getdigits, reovim_try_getdigits, (cursor: *mut *mut u8, number: *mut i64) -> bool);
+text_internal!(getdigits, reovim_getdigits, (cursor: *mut *mut u8, strict: bool, default: i64) -> i64);
+text_internal!(getdigits_int, reovim_getdigits_int, (cursor: *mut *mut u8, strict: bool, default: i32) -> i32);
+text_internal!(getdigits_int32, reovim_getdigits_int32, (cursor: *mut *mut u8, strict: bool, default: i32) -> i32);
+text_internal!(rem_backslash, reovim_rem_backslash, (p: *const u8) -> bool);
 
 /// # Safety
 /// out has capacity writable size_t slots when capacity is sufficient.
@@ -1949,7 +2038,7 @@ text!(getdigits_long,(e,cursor:*mut *mut u8,strict:bool,default:core::ffi::c_lon
 if strict {debug_assert!(valid);}else if !valid {return default;}
     }number as core::ffi::c_long}
 });
-text_export!(getdigits_long,reovim_getdigits_long,(cursor:*mut *mut u8,strict:bool,default:core::ffi::c_long)->core::ffi::c_long);
+text_internal!(getdigits_long,reovim_getdigits_long,(cursor:*mut *mut u8,strict:bool,default:core::ffi::c_long)->core::ffi::c_long);
 text!(f_str2list,(e,args:*mut Value,ret:*mut Value)->(),{
     unsafe {let values=e.values();let list=super::super::reovim_tv_list_alloc_ret(values,ret,-1);let mut p=(e.string)(args);
         while *p!=0 {super::super::reovim_tv_list_append_number(values,list,code(p) as i64);p=p.add(char_len(p) as usize);}

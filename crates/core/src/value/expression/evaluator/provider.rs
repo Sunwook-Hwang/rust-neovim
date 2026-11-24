@@ -3,10 +3,10 @@ use super::*;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct StackEntry {
-    pub(super) line: i32,
-    pub(super) name: *mut u8,
-    kind: i32,
-    info: *mut c_void,
+    pub(crate) line: i32,
+    pub(crate) name: *mut u8,
+    pub(crate) kind: i32,
+    pub(crate) info: *mut c_void,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -90,7 +90,7 @@ provider!(eval_call_provider,reovim_provider_call,(h,key:*mut u8,method:*mut u8,
   let mut entry=core::mem::MaybeUninit::<userfunc::SavedCall>::uninit();userfunc::reovim_user_save_funccal(h.user,entry.as_mut_ptr());*h.nesting+=1;
   let mut args=[Value{kind:STRING,lock:0,data:Payload{string:method}},Value{kind:LIST,lock:0,data:Payload{list:arguments}},Value{kind:UNKNOWN,lock:0,data:Payload{number:0}}];let mut ret=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}};
   if !arguments.is_null(){(*arguments).refs+=1;}
-  let line=((*h.evaluator).cursor_line)();let mut execution=FuncExec{firstline:line,lastline:line,..FuncExec::evaluated()};
+  let line=(*h.evaluator).cursor_line();let mut execution=FuncExec{firstline:line,lastline:line,..FuncExec::evaluated()};
   userfunc::reovim_user_call_func(h.user,buffer.as_ptr(),len,&mut ret,2,args.as_mut_ptr(),&mut execution);
   crate::value::reovim_tv_list_unref(values(h),arguments);userfunc::reovim_user_restore_funccal(h.user);*h.scope=saved;*h.nesting-=1;assert!(*h.nesting>=0);
   if discard{(values(h).clear)(&mut ret);}ret
@@ -98,7 +98,7 @@ provider!(eval_call_provider,reovim_provider_call,(h,key:*mut u8,method:*mut u8,
 });
 provider!(script_host_eval,reovim_provider_eval,(h,key:*mut u8,args:*mut Value,ret:*mut Value)->(),{
  unsafe{
-  if ((*h.evaluator).secure)(){return;}
+  if (*h.evaluator).secure(){return;}
 if (*args).kind!=STRING{(values(h).message)((values(h).translate_text)(c"E474: Invalid argument".as_ptr().cast()));return;}
   let list=crate::value::reovim_tv_list_alloc(values(h),1);crate::value::reovim_tv_list_append_string(values(h),list,(*args).data.string,-1);
   *ret=eval_call_provider(h,key,c"eval".as_ptr().cast_mut().cast(),list,false);
@@ -140,3 +140,28 @@ crate::foundations::layout!(
 provider!(f_py3eval,reovim_f_py3eval,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{script_host_eval(h,c"python3".as_ptr().cast_mut().cast(),args,ret)}});
 provider!(f_perleval,reovim_f_perleval,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{script_host_eval(h,c"perl".as_ptr().cast_mut().cast(),args,ret)}});
 provider!(f_rubyeval,reovim_f_rubyeval,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{script_host_eval(h,c"ruby".as_ptr().cast_mut().cast(),args,ret)}});
+
+pub(crate) mod direct {
+    use super::{List, Value, reovim_provider_call, reovim_provider_has};
+
+    pub(crate) unsafe fn eval_call_provider(
+        key: *mut u8,
+        method: *mut u8,
+        arguments: *mut List,
+        discard: bool,
+    ) -> Value {
+        unsafe {
+            reovim_provider_call(
+                crate::host_tables::provider(),
+                key,
+                method,
+                arguments,
+                discard,
+            )
+        }
+    }
+
+    pub(crate) unsafe fn eval_has_provider(feature: *const u8, throw_fast: bool) -> bool {
+        unsafe { reovim_provider_has(crate::host_tables::provider(), feature, throw_fast) }
+    }
+}

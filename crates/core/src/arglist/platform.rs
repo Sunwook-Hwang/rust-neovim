@@ -1,0 +1,77 @@
+//! Non-Unix startup expansion and Windows shellslash option changes.
+use super::{Host, entry, list_of, reovim_arglist_set};
+use crate::{
+    allocation::{reovim_xmalloc, reovim_xstrdup},
+    options::load,
+};
+use core::{ffi::c_void, ptr};
+
+pub(crate) unsafe fn reovim_arglist_expand_startup(
+    numbers: *const i32,
+    number_count: i32,
+    suffixes: *mut *mut u8,
+    empty: *mut u8,
+    h: &Host,
+) {
+    unsafe {
+        let saved = *suffixes;
+        let global = h.global;
+        let old = reovim_xmalloc(
+            size_of::<*mut u8>() * (*global).entries.len as usize,
+            h.allocation,
+        )
+        .cast::<*mut u8>();
+        *suffixes = empty;
+        for i in 0..(*global).entries.len {
+            *old.add(i as usize) = reovim_xstrdup((*entry(global, i)).name, h.allocation);
+        }
+        let count = (*global).entries.len;
+        let mut expanded = ptr::null_mut();
+        let mut n = 0;
+        let paths = &*h.paths;
+        if paths.expand_wildcards(count, old, &mut n, &mut expanded, 2 | 4 | 8 | 0x200) != 0
+            && n > 0
+        {
+            reovim_arglist_set(global, n, expanded, 1, numbers, number_count, h);
+            paths.free_wild(count, old);
+        }
+        *suffixes = saved;
+    }
+}
+
+unsafe fn adjust_list(list: *mut super::ArgList, adjust: unsafe extern "C" fn(*mut u8)) {
+    unsafe {
+        for i in 0..(*list).entries.len {
+            let name = (*entry(list, i)).name;
+            if !name.is_null() {
+                adjust(name);
+            }
+        }
+    }
+}
+
+pub(crate) unsafe fn reovim_arglist_adjust_slashes(h: &Host) {
+    unsafe {
+        let Some(adjust) = h.adjust_slashes else {
+            return;
+        };
+        adjust_list(h.global, adjust);
+        let w = &*h.windows;
+        let mut tab = *w.first_tab;
+        while !tab.is_null() {
+            let mut win: *mut c_void = if tab == *w.current_tab {
+                *w.first_win
+            } else {
+                load(tab, w.tab_first)
+            };
+            while !win.is_null() {
+                let list = list_of(win, h);
+                if list != h.global {
+                    adjust_list(list, adjust);
+                }
+                win = load(win, w.win_next);
+            }
+            tab = load(tab, w.tab_next);
+        }
+    }
+}

@@ -1,0 +1,59 @@
+//! Buffer file input, filesystem utilities and binary stream formats.
+mod encoding;
+mod messages;
+mod names;
+#[cfg(windows)]
+pub(crate) use names::reovim_fileio_forward_slash;
+pub(crate) mod patterns;
+pub(crate) mod read;
+mod read_block;
+mod read_decode;
+mod read_finish;
+mod read_lines;
+mod read_report;
+mod read_stream;
+mod read_support;
+mod reload;
+mod retired;
+pub(crate) use retired::{c_modname, c_vim_rename};
+pub(crate) mod stdio;
+mod timestamps;
+
+pub(crate) use read::{lifecycle_host, temp_host};
+pub(crate) use stdio::vim_fgets;
+
+extern "C" fn reovim_fileio_time_differs(
+    sec: i64,
+    ns: i64,
+    mtime: i64,
+    mtime_ns: i64,
+    slop: u64,
+) -> bool {
+    ns != mtime_ns || sec.abs_diff(mtime) > slop
+}
+
+unsafe extern "C" fn reovim_fileio_store_metadata(
+    sec: *mut i64,
+    ns: *mut i64,
+    size: *mut u64,
+    mode: *mut i32,
+    time: i64,
+    nsec: i64,
+    length: u64,
+    permissions: u64,
+) {
+    unsafe {
+        *sec = time;
+        *ns = nsec;
+        *size = length;
+        *mode = permissions as i32;
+    }
+}
+
+unsafe extern "C" fn reovim_fileio_adjust_write_line(line: *mut i32, offset: i32) {
+    unsafe {
+        if *line != 0 {
+            *line += offset;
+        }
+    }
+}

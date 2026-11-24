@@ -62,7 +62,7 @@ input_builtin!(f_inputrestore,reovim_f_inputrestore,(h,args:*mut Value,ret:*mut 
  unsafe{let _=args;if (*h.saved).len!=0{(*h.saved).len-=1;buffer::reovim_restore_typeahead((*h.saved).data.cast::<SavedTypeahead>().offset((*h.saved).len as isize),h.buffer);}else if *h.verbose>1{(h.verbose_message)((values(h).translate_text)(c"called inputrestore() more often than inputsave()".as_ptr().cast()));(*ret).data.number=1;}}
 });
 input_builtin!(f_feedkeys,reovim_f_feedkeys,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let _=ret;if ((*h.evaluator).secure)(){return;}let mut keybuf=[0u8;65];let mut flagbuf=[0u8;65];let keys=string(h,args,keybuf.as_mut_ptr());let flags=if (*args.add(1)).kind!=UNKNOWN{string(h,args.add(1),flagbuf.as_mut_ptr())}else{ptr::null()};(h.feed)(keys,flags);}
+ unsafe{let _=ret;if (*h.evaluator).secure(){return;}let mut keybuf=[0u8;65];let mut flagbuf=[0u8;65];let keys=string(h,args,keybuf.as_mut_ptr());let flags=if (*args.add(1)).kind!=UNKNOWN{string(h,args.add(1),flagbuf.as_mut_ptr())}else{ptr::null()};(h.feed)(keys,flags);}
 });
 input_builtin!(f_fnameescape,reovim_f_fnameescape,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{let mut buf=[0u8;65];(*ret).data.string=crate::completion::reovim_vim_strsave_fnameescape(string(h,args,buf.as_mut_ptr()),0,h.options);(*ret).kind=STRING;}
@@ -94,3 +94,6 @@ crate::foundations::layout!(
         feed
     }
 );
+
+#[path = "input_builtins_funcs_retired.rs"]
+pub(crate) mod input_builtins_funcs_retired;

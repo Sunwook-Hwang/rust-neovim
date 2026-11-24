@@ -49,7 +49,7 @@ unsafe fn dictionary_string(
     unsafe { crate::value::reovim_tv_dict_get_string(values(h), d, key, false, buf) }
 }
 register!(getreg_get_regname,reovim_getreg_get_regname,(h,args:*mut Value)->i32,{
- unsafe{let mut buf=[0u8;65];let name=if (*args).kind!=UNKNOWN{let p=crate::value::reovim_tv_get_string_buf_chk(values(h),args,buf.as_mut_ptr());if p.is_null(){return 0;}p}else{let e=&*(*h.evaluator).expression;let p=crate::value::reovim_tv_get_string_buf_chk(values(h),(e.get_var)(h.vim_register),buf.as_mut_ptr());if p.is_null(){values(h).empty}else{p}};if *name==0{i32::from(b'"')}else{i32::from(*name)}}
+ unsafe{let mut buf=[0u8;65];let name=if (*args).kind!=UNKNOWN{let p=crate::value::reovim_tv_get_string_buf_chk(values(h),args,buf.as_mut_ptr());if p.is_null(){return 0;}p}else{let p=crate::value::reovim_tv_get_string_buf_chk(values(h),ptr::addr_of_mut!((*(*h.evaluator).variable_slot(h.vim_register)).value),buf.as_mut_ptr());if p.is_null(){values(h).empty}else{p}};if *name==0{i32::from(b'"')}else{i32::from(*name)}}
 });
 register!(f_getreg,reovim_f_getreg,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{let v=values(h);let mut expression=0;let mut as_list=false;let name=getreg_get_regname(h,args);if name==0{return;}
@@ -116,3 +116,6 @@ crate::foundations::layout!(
         previous
     }
 );
+
+#[path = "registers_funcs_retired.rs"]
+pub(crate) mod registers_funcs_retired;

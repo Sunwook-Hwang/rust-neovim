@@ -7,6 +7,10 @@ use super::{
 use crate::{
     allocation::{AllocationHost, reovim_xfree, reovim_xmalloc, reovim_xmemdupz, reovim_xstrdup},
     garray::string_len,
+    grapheme::utfc_ptr2len,
+    message::{FormatArg, emsg, semsg_fmt},
+    options::strings::free_string_option,
+    paths::{full_name_save, path_tail},
     value::expression::{
         evaluator::parser::ScriptContext,
         text::{reovim_getdigits_int, reovim_strrep},
@@ -55,24 +59,19 @@ pub struct FilenameHost {
     ),
     pub complete_getters: *const Option<CompleteGetter>,
     pub head_offset: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    pub character_length: unsafe extern "C" fn(*const u8) -> i32,
     pub copy_character: unsafe extern "C" fn(*mut *const u8, *mut *mut u8),
     pub grep_internal: unsafe extern "C" fn(i32) -> i32,
     pub make_message: unsafe extern "C" fn(*const u8),
-    pub error_text: unsafe extern "C" fn(i32) -> *const u8,
     pub error: unsafe extern "C-unwind" fn(*const u8) -> bool,
-    pub path_error: unsafe extern "C-unwind" fn(i32, *const u8),
     pub identifier: unsafe extern "C" fn(*mut *mut u8, i32, *mut i32) -> usize,
     pub cursor_filename: unsafe extern "C" fn(i32, i32, *mut i32) -> *mut u8,
     pub all_arguments: unsafe extern "C" fn() -> *mut u8,
     pub oldfiles: unsafe extern "C" fn() -> *mut List,
     pub find_buffer: unsafe extern "C" fn(i32) -> *mut c_void,
-    pub full_name: unsafe extern "C" fn(*const u8, bool) -> *mut u8,
     pub shorten: unsafe extern "C" fn(*mut u8) -> *mut u8,
     pub stack_file: unsafe extern "C" fn(i32) -> *mut u8,
     pub sourcing_name: unsafe extern "C" fn() -> *const u8,
     pub sourcing_line: unsafe extern "C" fn() -> i32,
-    pub format_number: unsafe extern "C" fn(*mut u8, usize, i32, bool),
     pub modify: unsafe extern "C" fn(
         *mut u8,
         bool,
@@ -81,7 +80,6 @@ pub struct FilenameHost {
         *mut *mut u8,
         *mut usize,
     ) -> i32,
-    pub tail: unsafe extern "C" fn(*const u8) -> *mut u8,
     pub wildcard: unsafe extern "C" fn(*const u8) -> bool,
     pub skip_expression: unsafe extern "C-unwind" fn(*mut *mut u8, *mut c_void) -> i32,
     pub expand_environment: unsafe extern "C" fn(*mut u8) -> *mut u8,
@@ -99,8 +97,89 @@ pub struct FilenameHost {
     pub set_callback: unsafe extern "C" fn(*mut u8, *mut Callback) -> i32,
     pub free_callback: unsafe extern "C" fn(*mut Callback),
     pub local_function_name: unsafe extern "C" fn(*mut u8) -> *mut u8,
-    pub free_option: unsafe extern "C" fn(*mut u8),
     pub reference: unsafe extern "C" fn(*mut Callback, i32, *mut c_void, *mut c_void) -> bool,
+}
+pub(super) fn filename_error_text(kind: i32) -> *const u8 {
+    match kind {
+        0 => c"E194: No alternate file name to substitute for '#'"
+            .as_ptr()
+            .cast(),
+        1 => c"E495: No autocommand file name to substitute for \"<afile>\""
+            .as_ptr()
+            .cast(),
+        2 => c"E496: No autocommand buffer number to substitute for \"<abuf>\""
+            .as_ptr()
+            .cast(),
+        3 => c"E497: No autocommand match name to substitute for \"<amatch>\""
+            .as_ptr()
+            .cast(),
+        4 => c"E498: No :source file name to substitute for \"<sfile>\""
+            .as_ptr()
+            .cast(),
+        5 => c"E489: No call stack to substitute for \"<stack>\""
+            .as_ptr()
+            .cast(),
+        6 => c"E1274: No script file name to substitute for \"<script>\""
+            .as_ptr()
+            .cast(),
+        7 => c"E842: No line number to use for \"<slnum>\""
+            .as_ptr()
+            .cast(),
+        8 => c"E961: No line number to use for \"<sflnum>\""
+            .as_ptr()
+            .cast(),
+        9 => c"E81: Using <SID> not in a script context".as_ptr().cast(),
+        10 => c"E499: Empty file name for '%' or '#', only works with \":p:h\""
+            .as_ptr()
+            .cast(),
+        11 => c"E500: Evaluates to an empty string".as_ptr().cast(),
+        12 => c"E1514: 'findfunc' did not return a List type"
+            .as_ptr()
+            .cast(),
+        14 => c"E523: Not allowed here".as_ptr().cast(),
+        15 => c"E192: Recursive use of :normal too deep".as_ptr().cast(),
+        16 => c"E25: Nvim does not have a built-in GUI".as_ptr().cast(),
+        _ => c"E474: Invalid argument".as_ptr().cast(),
+    }
+}
+unsafe fn format_number(out: *mut u8, size: usize, value: i32, script: bool) {
+    unsafe {
+        if size == 0 {
+            return;
+        }
+        let mut buf = [0u8; 32];
+        let mut len = 0usize;
+        if script {
+            buf[..5].copy_from_slice(b"<SNR>");
+            len = 5;
+        }
+        let neg = value < 0;
+        let mut mag = value.unsigned_abs();
+        let mut digits = [0u8; 16];
+        let mut dpos = digits.len();
+        loop {
+            dpos -= 1;
+            digits[dpos] = b'0' + (mag % 10) as u8;
+            mag /= 10;
+            if mag == 0 {
+                break;
+            }
+        }
+        if neg {
+            buf[len] = b'-';
+            len += 1;
+        }
+        let dslice = &digits[dpos..];
+        buf[len..len + dslice.len()].copy_from_slice(dslice);
+        len += dslice.len();
+        if script {
+            buf[len] = b'_';
+            len += 1;
+        }
+        let n = len.min(size - 1);
+        ptr::copy_nonoverlapping(buf.as_ptr(), out, n);
+        *out.add(n) = 0;
+    }
 }
 unsafe fn id(h: &FilenameHost, i: usize) -> i32 {
     unsafe { *h.ids.add(i) }
@@ -241,9 +320,7 @@ pub unsafe extern "C" fn reovim_append_command(cmd: *const u8, host: *const File
                 src = src.add(2);
                 ptr::copy_nonoverlapping(c"<a0>".as_ptr().cast::<u8>(), dst, 5);
                 dst = dst.add(4);
-            } else if dst.offset_from(h.io) as usize + (h.character_length)(src) as usize + 1
-                >= h.io_size
-            {
+            } else if dst.offset_from(h.io) as usize + utfc_ptr2len(src) as usize + 1 >= h.io_size {
                 break;
             } else {
                 (h.copy_character)(&mut src, &mut dst);
@@ -445,7 +522,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                             }
                             let b = (h.find_buffer)(n);
                             if b.is_null() {
-                                *error = (h.error_text)(0);
+                                *error = filename_error_text(0);
                                 return ptr::null_mut();
                             }
                             if !line.is_null() {
@@ -472,29 +549,29 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                 10 => {
                     if !(*h.autocmd_name).is_null() && !*h.autocmd_full {
                         *h.autocmd_full = true;
-                        result = (h.full_name)(*h.autocmd_name, false);
+                        result = full_name_save(*h.autocmd_name, false);
                         crate::text::reovim_text_strlcpy(*h.autocmd_name, result, h.path_size);
                         free(result, h);
                     }
                     result = *h.autocmd_name;
                     if result.is_null() {
-                        *error = (h.error_text)(1);
+                        *error = filename_error_text(1);
                         return ptr::null_mut();
                     }
                     result = (h.shorten)(result);
                 }
                 11 => {
                     if *h.autocmd_buffer <= 0 {
-                        *error = (h.error_text)(2);
+                        *error = filename_error_text(2);
                         return ptr::null_mut();
                     }
-                    (h.format_number)(number.as_mut_ptr(), number.len(), *h.autocmd_buffer, false);
+                    format_number(number.as_mut_ptr(), number.len(), *h.autocmd_buffer, false);
                     result = number.as_mut_ptr();
                 }
                 12 => {
                     result = *h.autocmd_match;
                     if result.is_null() {
-                        *error = (h.error_text)(3);
+                        *error = filename_error_text(3);
                         return ptr::null_mut();
                     }
                 }
@@ -508,7 +585,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                         },
                     ));
                     if result.is_null() {
-                        *error = (h.error_text)(match spec {
+                        *error = filename_error_text(match spec {
                             6 => 4,
                             8 => 5,
                             _ => 6,
@@ -520,10 +597,10 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                 7 => {
                     let l = (h.sourcing_line)();
                     if (h.sourcing_name)().is_null() || l == 0 {
-                        *error = (h.error_text)(7);
+                        *error = filename_error_text(7);
                         return ptr::null_mut();
                     }
-                    (h.format_number)(
+                    format_number(
                         number.as_mut_ptr(),
                         number.len(),
                         (h.sourcing_line)(),
@@ -534,10 +611,10 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                 13 => {
                     let l = (*h.context).line + (h.sourcing_line)();
                     if l == 0 {
-                        *error = (h.error_text)(8);
+                        *error = filename_error_text(8);
                         return ptr::null_mut();
                     }
-                    (h.format_number)(
+                    format_number(
                         number.as_mut_ptr(),
                         number.len(),
                         (*h.context).line + (h.sourcing_line)(),
@@ -547,10 +624,10 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                 }
                 14 => {
                     if (*h.context).id <= 0 {
-                        *error = (h.error_text)(9);
+                        *error = filename_error_text(9);
                         return ptr::null_mut();
                     }
-                    (h.format_number)(number.as_mut_ptr(), number.len(), (*h.context).id, true);
+                    format_number(number.as_mut_ptr(), number.len(), (*h.context).id, true);
                     result = number.as_mut_ptr();
                 }
                 _ => {
@@ -566,7 +643,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
                         last = result.add(i);
                     }
                 }
-                if !last.is_null() && last >= (h.tail)(result) {
+                if !last.is_null() && last >= path_tail(result) {
                     length = last.offset_from(result) as usize;
                 }
             } else if !skip_mod {
@@ -579,7 +656,7 @@ pub unsafe extern "C-unwind" fn reovim_eval_filename(
         }
         if length == 0 || valid != id(h, 6) {
             if empty_error {
-                *error = (h.error_text)(if valid != id(h, 6) { 10 } else { 11 });
+                *error = filename_error_text(if valid != id(h, 6) { 10 } else { 11 });
             }
             result = ptr::null_mut();
         } else {
@@ -619,7 +696,7 @@ pub unsafe extern "C-unwind" fn reovim_expand_sfile(
             );
             if !error.is_null() {
                 if *error != 0 {
-                    (h.error)(error);
+                    emsg(error);
                 }
                 free(result, h);
                 return ptr::null_mut();
@@ -708,7 +785,7 @@ pub unsafe extern "C-unwind" fn reovim_separate_nextcmd(e: *mut Exarg, host: *co
                     break;
                 }
             }
-            p = p.add((h.character_length)(p) as usize);
+            p = p.add(utfc_ptr2len(p) as usize);
         }
         if (*e).argt & id(h, 21) as u32 == 0 {
             (h.trailing_spaces)((*e).arg);
@@ -891,7 +968,7 @@ pub unsafe extern "C-unwind" fn reovim_call_findfunc(
                     (h.copy_id)(),
                 );
             } else {
-                (h.error)((h.error_text)(12));
+                emsg(filename_error_text(12));
             }
             (h.clear_value)(result);
         }
@@ -952,9 +1029,15 @@ pub unsafe extern "C-unwind" fn reovim_findfunc_file(
         let n = list_len(list);
         let mut result = ptr::null_mut();
         if n == 0 {
-            (h.path_error)(0, arg);
+            semsg_fmt(
+                c"E345: Can't find file \"%s\" in path".as_ptr().cast(),
+                &[FormatArg::Str(arg)],
+            );
         } else if count > n {
-            (h.path_error)(1, arg);
+            semsg_fmt(
+                c"E347: No more file \"%s\" found in path".as_ptr().cast(),
+                &[FormatArg::Str(arg)],
+            );
         } else {
             let item = reovim_tv_list_find(h.values, list, count - 1);
             if !item.is_null() && (*item).value.kind == 2 {
@@ -989,12 +1072,12 @@ pub unsafe extern "C" fn reovim_set_findfunc(
             status
         };
         if status == 0 {
-            return (h.error_text)(13);
+            return filename_error_text(13);
         }
         let var = (*slot::<*mut c_void>(args, 10, h)).cast::<*mut u8>();
         let name = (h.local_function_name)(*var);
         if !name.is_null() {
-            (h.free_option)(*var);
+            free_string_option(*var);
             *var = name;
         }
         ptr::null()
@@ -1049,26 +1132,20 @@ crate::foundations::layout!(
         complete,
         complete_getters,
         head_offset,
-        character_length,
         copy_character,
         grep_internal,
         make_message,
-        error_text,
         error,
-        path_error,
         identifier,
         cursor_filename,
         all_arguments,
         oldfiles,
         find_buffer,
-        full_name,
         shorten,
         stack_file,
         sourcing_name,
         sourcing_line,
-        format_number,
         modify,
-        tail,
         wildcard,
         skip_expression,
         expand_environment,
@@ -1084,7 +1161,6 @@ crate::foundations::layout!(
         set_callback,
         free_callback,
         local_function_name,
-        free_option,
         reference
     }
 );

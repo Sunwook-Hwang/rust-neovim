@@ -58,7 +58,7 @@ message!(ex_echo,reovim_message_echo,(h,command:*mut ExCommand)->(),{
    }
    (v.clear)(ret.as_mut_ptr());arg=crate::text::reovim_text_skipwhite(arg);
   }
-  (*command).next=(e.next_command)(arg);reovim_clear_evalarg(h.evaluator,&mut context,command.cast());(h.append)(false);
+  (*command).next=e.next_command(arg);reovim_clear_evalarg(h.evaluator,&mut context,command.cast());(h.append)(false);
   if (*command).skip!=0{*e.emsg_skip-=1;}else{if (h.has_messages)() && matches!(*(*command).arg,0|b'|'|b'\n'){(h.empty)();}else if clear{(h.clear)();}
 if (*command).index==h.commands[0]{(h.end)();}}
  }
@@ -83,7 +83,7 @@ message!(ex_execute,reovim_message_execute,(h,command:*mut ExCommand)->(),{
    else if (*command).index==h.commands[4]{let saved=*h.did_emsg;(h.error)(array.data);if !*h.force_abort{*h.did_emsg=saved;}}
    else if (*command).index==h.commands[2]{(h.execute)(array.data,command);}
   }
-  crate::garray::reovim_ga_clear(v.array,&mut array);if (*command).skip!=0{*e.emsg_skip-=1;}(*command).next=(e.next_command)(arg);
+  crate::garray::reovim_ga_clear(v.array,&mut array);if (*command).skip!=0{*e.emsg_skip-=1;}(*command).next=e.next_command(arg);
  }
 });
 message!(ex_echohl,reovim_message_highlight,(h,command:*mut ExCommand)->(),{unsafe{*h.highlight=(h.highlight_name)((*command).arg)}});

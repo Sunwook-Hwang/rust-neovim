@@ -423,3 +423,6 @@ crate::foundations::layout!(
         assertion
     }
 );
+
+#[path = "region_builtins_funcs_retired.rs"]
+pub(crate) mod region_builtins_funcs_retired;

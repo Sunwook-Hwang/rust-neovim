@@ -1,7 +1,8 @@
 //! Menu string allocation, translations and alias-aware destruction.
-use crate::allocation::{AllocationHost, reovim_xmallocz, reovim_xmemdupz, reovim_xstrdup};
-use crate::garray::GArray;
+use super::retired;
+use crate::allocation::{reovim_xmallocz, reovim_xmemdupz, reovim_xstrdup};
 use crate::options::bytes;
+use crate::text::case_compare::{strcasecmp, strncasecmp};
 use core::ptr;
 #[repr(C)]
 pub struct Menu {
@@ -27,25 +28,14 @@ pub struct Translation {
     pub without_ampersand: *mut u8,
     pub to: *mut u8,
 }
-#[repr(C)]
-pub struct StringHost {
-    pub allocation: *const AllocationHost,
-    pub mode_chars: *const *const u8,
-    pub translations: *const GArray,
-    pub cluster: unsafe extern "C" fn(*const u8) -> i32,
-}
-unsafe extern "C" {
-    fn strncasecmp(left: *const u8, right: *const u8, length: usize) -> i32;
-    fn strcasecmp(left: *const u8, right: *const u8) -> i32;
-}
-unsafe fn cluster_length(h: &StringHost, p: *const u8) -> i32 {
+unsafe fn cluster_length(p: *const u8) -> i32 {
     unsafe {
         if *p == 0 {
             0
         } else if *p < 0x80 && *p.add(1) < 0x80 {
             1
         } else {
-            (h.cluster)(p)
+            retired::utfc_ptr2len(p)
         }
     }
 }
@@ -54,10 +44,8 @@ unsafe fn shift_left(p: *mut u8) {
 }
 /// # Safety
 /// Mutable Native name and Unicode cluster service obey menu_name_skip's contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_menu_name_skip(name: *mut u8, host: *const StringHost) -> *mut u8 {
+pub(crate) unsafe fn reovim_menu_name_skip(name: *mut u8) -> *mut u8 {
     unsafe {
-        let h = &*host;
         let mut p = name;
         while *p != 0 && *p != b'.' {
             if matches!(*p, b'\\' | 22) {
@@ -66,7 +54,7 @@ pub unsafe extern "C" fn reovim_menu_name_skip(name: *mut u8, host: *const Strin
                     break;
                 }
             }
-            p = p.add(cluster_length(h, p) as usize);
+            p = p.add(cluster_length(p) as usize);
         }
         if *p != 0 {
             *p = 0;
@@ -77,30 +65,26 @@ pub unsafe extern "C" fn reovim_menu_name_skip(name: *mut u8, host: *const Strin
 }
 /// # Safety
 /// Mutable Native translation name and cluster service obey the original contract.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_menu_unescape_name(name: *mut u8, host: *const StringHost) {
+pub(crate) unsafe fn reovim_menu_unescape_name(name: *mut u8) {
     unsafe {
-        let h = &*host;
         let mut p = name;
         while *p != 0 && *p != b'.' {
             if *p == b'\\' {
                 shift_left(p);
             }
-            p = p.add(cluster_length(h, p) as usize);
+            p = p.add(cluster_length(p) as usize);
         }
     }
 }
 /// # Safety
 /// Input is terminated; optional outputs and Native allocation services are valid.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_menu_text(
+pub(crate) unsafe fn reovim_menu_text(
     input: *const u8,
     mnemonic: *mut i32,
     accelerator: *mut *mut u8,
-    host: *const StringHost,
 ) -> *mut u8 {
     unsafe {
-        let allocation = (*host).allocation;
+        let allocation = &raw const retired::reovim_allocation_host;
         let tab = crate::text_unicode::reovim_text_strchr(input, b'\t' as i32);
         let text = if !tab.is_null() {
             if !accelerator.is_null() {
@@ -127,19 +111,19 @@ pub unsafe extern "C" fn reovim_menu_text(
 }
 /// # Safety
 /// Popup name has the original PopUp prefix; index addresses one of eight modes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_popup_mode_name(
-    name: *const u8,
-    index: i32,
-    host: *const StringHost,
-) -> *mut u8 {
+pub(crate) unsafe fn reovim_popup_mode_name(name: *const u8, index: i32) -> *mut u8 {
     unsafe {
-        let h = &*host;
         let length = bytes(name).len();
         debug_assert!(length >= 4);
-        let mode = *h.mode_chars.offset(index as isize);
+        let mode = *(&raw const retired::menu_mode_chars)
+            .cast::<*const u8>()
+            .offset(index as isize);
         let mode_length = bytes(mode).len();
-        let output = reovim_xmallocz(length + mode_length, h.allocation).cast::<u8>();
+        let output = reovim_xmallocz(
+            length + mode_length,
+            &raw const retired::reovim_allocation_host,
+        )
+        .cast::<u8>();
         ptr::copy_nonoverlapping(name, output, length);
         output.add(length).write_bytes(0, mode_length);
         ptr::copy(output.add(5), output.add(5 + mode_length), length - 4);
@@ -149,17 +133,11 @@ pub unsafe extern "C" fn reovim_popup_mode_name(
 }
 /// # Safety
 /// Name has a writable byte at length; translations retain original Native ownership.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_menutrans_lookup(
-    name: *mut u8,
-    length: i32,
-    host: *const StringHost,
-) -> *mut u8 {
+pub(crate) unsafe fn reovim_menutrans_lookup(name: *mut u8, length: i32) -> *mut u8 {
     unsafe {
-        let h = &*host;
-        let array = &*h.translations;
-        let entries = array.data.cast::<Translation>();
-        for i in 0..array.len {
+        let array = &raw const retired::menutrans_ga;
+        let entries = (*array).data.cast::<Translation>();
+        for i in 0..(*array).len {
             let item = entries.offset(i as isize);
             if strncasecmp(name, (*item).from, length as usize) == 0
                 && *(*item).from.offset(length as isize) == 0
@@ -169,27 +147,22 @@ pub unsafe extern "C" fn reovim_menutrans_lookup(
         }
         let saved = *name.offset(length as isize);
         *name.offset(length as isize) = 0;
-        let displayed = reovim_menu_text(name, ptr::null_mut(), ptr::null_mut(), host);
+        let displayed = reovim_menu_text(name, ptr::null_mut(), ptr::null_mut());
         *name.offset(length as isize) = saved;
-        for i in 0..array.len {
+        for i in 0..(*array).len {
             let item = entries.offset(i as isize);
             if strcasecmp(displayed, (*item).without_ampersand) == 0 {
-                ((*h.allocation).free)(displayed.cast());
+                (retired::reovim_allocation_host.free)(displayed.cast());
                 return (*item).to;
             }
         }
-        ((*h.allocation).free)(displayed.cast());
+        (retired::reovim_allocation_host.free)(displayed.cast());
         ptr::null_mut()
     }
 }
 /// # Safety
 /// Menu and index refer to a live Native menu with shared mapping strings.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_free_menu_string(
-    menu: *mut Menu,
-    index: i32,
-    host: *const StringHost,
-) {
+pub(crate) unsafe fn reovim_free_menu_string(menu: *mut Menu, index: i32) {
     unsafe {
         let index = index as usize;
         let target = (*menu).strings[index];
@@ -200,19 +173,18 @@ pub unsafe extern "C" fn reovim_free_menu_string(
             }
         }
         if count == 1 {
-            ((*(*host).allocation).free)(target.cast());
+            (retired::reovim_allocation_host.free)(target.cast());
         }
         (*menu).strings[index] = ptr::null_mut();
     }
 }
 /// # Safety
 /// Link points to a live owned Native menu; destruction follows original alias rules.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_free_menu(link: *mut *mut Menu, host: *const StringHost) {
+pub(crate) unsafe fn reovim_free_menu(link: *mut *mut Menu) {
     unsafe {
         let menu = *link;
         *link = (*menu).next;
-        let allocation = (*host).allocation;
+        let allocation = &raw const retired::reovim_allocation_host;
         for text in [
             (*menu).name,
             (*menu).displayed,
@@ -223,20 +195,11 @@ pub unsafe extern "C" fn reovim_free_menu(link: *mut *mut Menu, host: *const Str
             ((*allocation).free)(text.cast());
         }
         for i in 0..8 {
-            reovim_free_menu_string(menu, i, host);
+            reovim_free_menu_string(menu, i);
         }
         ((*allocation).free)(menu.cast());
     }
 }
-crate::foundations::layout!(
-    reovim_menu_string_host_layout,
-    StringHost {
-        allocation,
-        mode_chars,
-        translations,
-        cluster
-    }
-);
 crate::foundations::layout!(
     reovim_menu_layout,
     Menu {
@@ -255,13 +218,5 @@ crate::foundations::layout!(
         children,
         parent,
         next
-    }
-);
-crate::foundations::layout!(
-    reovim_menu_translation_layout,
-    Translation {
-        from,
-        without_ampersand,
-        to
     }
 );

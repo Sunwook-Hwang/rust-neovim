@@ -1,4 +1,23 @@
 //! Path byte operations. ASCII separators cannot occur inside a Neovim cluster.
+mod compare;
+mod directory;
+mod expand;
+pub(crate) mod file_search;
+mod generate;
+mod identity;
+mod native;
+pub use native::NativePathHost;
+pub(crate) use native::{
+    add_pathsep, after_pathsep, full_name_save, is_pathsep, native_paths, path_tail,
+    path_tail_with_sep,
+};
+mod resolve;
+pub(crate) mod retired;
+mod search;
+mod tree;
+mod unique;
+mod wildcard;
+
 use crate::grapheme::{Break, decoded_cluster};
 use crate::render::decode_bounded;
 use crate::text::length;
@@ -56,6 +75,28 @@ unsafe fn tail(p: *const u8, flags: u32, alpha: Alpha) -> *const u8 {
             return c"".as_ptr().cast();
         }
         let mut p = past_head(p, flags, alpha);
+        if flags & UNIX != 0 {
+            let first = crate::text_unicode::reovim_text_strchr(p, i32::from(b'/'));
+            if first.is_null() {
+                return p;
+            }
+            let mut remaining = length(first);
+            let mut end = first.add(remaining);
+            while remaining >= 8 {
+                let word =
+                    end.sub(8).cast::<u64>().read_unaligned() ^ u64::from_ne_bytes([b'/'; 8]);
+                // Subtracting one from each byte exposes a zero byte in its high bit.
+                if word.wrapping_sub(0x0101_0101_0101_0101) & !word & 0x8080_8080_8080_8080 != 0 {
+                    break;
+                }
+                remaining -= 8;
+                end = end.sub(8);
+            }
+            while *end.sub(1) != b'/' {
+                end = end.sub(1);
+            }
+            return end;
+        }
         let mut last = p;
         while *p != 0 {
             if separator(i32::from(*p), flags, true) {
@@ -138,6 +179,14 @@ pub unsafe extern "C" fn reovim_path_invocation(
 pub unsafe extern "C" fn reovim_path_next(p: *const u8, flags: u32) -> *const u8 {
     // SAFETY: ASCII separators cannot be swallowed by cluster traversal.
     unsafe {
+        if flags & UNIX != 0 {
+            let slash = crate::text_unicode::reovim_text_strchr(p, i32::from(b'/'));
+            return if slash.is_null() {
+                p.add(length(p))
+            } else {
+                slash.add(1)
+            };
+        }
         let mut p = p;
         while *p != 0 && !separator(i32::from(*p), flags, false) {
             p = p.add(1);
@@ -189,7 +238,7 @@ pub unsafe extern "C" fn reovim_path_url(p: *const u8) -> i32 {
 unsafe fn with_url(p: *const u8) -> i32 {
     // SAFETY: every scan/probe stops at the pathname NUL.
     unsafe {
-        if !(*p).is_ascii_alphabetic() || drive(p, length(p)) {
+        if !(*p).is_ascii_alphabetic() || *p.add(1) == b':' {
             return 0;
         }
         let mut q = p.add(1);
@@ -281,6 +330,7 @@ pub unsafe extern "C" fn reovim_path_special_wild(
     unsafe {
         let chars = std::slice::from_raw_parts(special, length(special));
         let mut p = p;
+        let mut check_braces = notfound;
         while *p != 0 && !matches!(*p, b'\r' | b'\n') {
             if *p == b'\\' && !matches!(*p.add(1), 0 | b'\r' | b'\n') {
                 p = p.add(2);
@@ -290,14 +340,11 @@ pub unsafe extern "C" fn reovim_path_special_wild(
                 if *p != b'{' {
                     return true;
                 }
-                if notfound {
-                    let mut q = p;
-                    while *q != 0 && *q != b'}' {
-                        q = q.add(1);
-                    }
-                    if *q != 0 {
+                if check_braces {
+                    if !crate::text_unicode::reovim_text_strchr(p, i32::from(b'}')).is_null() {
                         return true;
                     }
+                    check_braces = false;
                 }
             }
             p = p.add(1);
@@ -336,11 +383,10 @@ pub unsafe extern "C" fn reovim_path_shorten_dir(
         let (mut skip, mut kept) = (false, 0);
         loop {
             if src >= last {
-                *dst = *src;
-                dst = dst.add(1);
-                if *src == 0 {
-                    break;
+                if dst != src {
+                    ptr::copy(src, dst, length(src) + 1);
                 }
+                return;
             } else if separator(i32::from(*src as std::ffi::c_char), flags, false) {
                 *dst = *src;
                 dst = dst.add(1);
@@ -377,11 +423,11 @@ pub unsafe extern "C" fn reovim_path_append(
 ) -> i32 {
     // SAFETY: capacity is checked before both writes; failure may leave an added separator.
     unsafe {
-        let mut used = length(path);
-        let len = length(extra);
-        if len == 0 || equals(extra, b".") {
+        if *extra == 0 || equals(extra, b".") {
             return 1;
         }
+        let mut used = length(path);
+        let len = length(extra);
         if used > 0
             && !separator(
                 i32::from(*path.add(used - 1) as std::ffi::c_char),
@@ -415,6 +461,16 @@ pub unsafe extern "C" fn reovim_path_shorten(
     alpha: Alpha,
     compare: Compare,
 ) -> *mut u8 {
+    unsafe { shorten(full, dir, flags, alpha, |a, b, n| compare(a, b, n)) }
+}
+
+unsafe fn shorten(
+    full: *mut u8,
+    dir: *mut u8,
+    flags: u32,
+    alpha: Alpha,
+    compare: impl FnOnce(*const u8, *const u8, usize) -> i32,
+) -> *mut u8 {
     // SAFETY: comparison validates the prefix before reading its following separator.
     unsafe {
         if full.is_null() {
@@ -424,7 +480,7 @@ pub unsafe extern "C" fn reovim_path_shorten(
         if compare(dir, full, n) != 0 {
             return ptr::null_mut();
         }
-        if n == if flags & WINDOWS != 0 { 3 } else { 1 } && head(dir, flags, alpha) {
+        if n == search::reovim_path_head_length(flags) as usize && head(dir, flags, alpha) {
             return full.add(n);
         }
         let mut p = full.add(n);
@@ -438,5 +494,75 @@ pub unsafe extern "C" fn reovim_path_shorten(
             }
         }
         p
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::ffi::CStr;
+
+    unsafe extern "C" fn ascii_alpha(c: i32) -> i32 {
+        i32::from(u8::try_from(c).is_ok_and(|b| b.is_ascii_alphabetic()))
+    }
+
+    #[test]
+    fn test_direct_path_helpers_match_platform_flags() {
+        assert!(!separator(b'\\' as i32, UNIX, false));
+        assert!(separator(b'\\' as i32, WINDOWS | BACKSLASH, false));
+        assert!(!separator(b':' as i32, WINDOWS | BACKSLASH, true));
+        assert!(separator(b':' as i32, WINDOWS | BACKSLASH, false));
+
+        let unix_host = NativePathHost::for_test(UNIX, ascii_alpha);
+        let win_host = NativePathHost::for_test(WINDOWS | BACKSLASH, ascii_alpha);
+
+        assert!(!unix_host.is_pathsep(i32::from(b'\\')));
+        assert!(unix_host.is_pathsep(i32::from(b'/')));
+        assert!(win_host.is_pathsep(i32::from(b'\\')));
+        assert!(!win_host.is_pathsep_nocolon(i32::from(b':')));
+        assert!(win_host.is_pathsep(i32::from(b':')));
+
+        unsafe {
+            let unix_path = b"a/b/c\0";
+            assert_eq!(
+                CStr::from_ptr(tail(unix_path.as_ptr(), UNIX, ascii_alpha).cast()),
+                c"c"
+            );
+            assert_eq!(
+                CStr::from_ptr(unix_host.tail(unix_path.as_ptr()).cast()),
+                c"c"
+            );
+
+            let win_path = b"C:\\dir\\file\0";
+            assert_eq!(
+                CStr::from_ptr(tail(win_path.as_ptr(), WINDOWS | BACKSLASH, ascii_alpha).cast()),
+                c"file"
+            );
+            assert_eq!(
+                CStr::from_ptr(win_host.tail(win_path.as_ptr()).cast()),
+                c"file"
+            );
+
+            let root_slashes = b"//\0";
+            assert_eq!(
+                CStr::from_ptr(tail(root_slashes.as_ptr(), UNIX, ascii_alpha).cast()),
+                c""
+            );
+            assert_eq!(
+                CStr::from_ptr(unix_host.tail(root_slashes.as_ptr()).cast()),
+                c""
+            );
+
+            let mut unix_sep_buf = *b"a/b/c\0";
+            assert_eq!(
+                CStr::from_ptr(unix_host.tail_with_sep(unix_sep_buf.as_mut_ptr()).cast()),
+                c"/c"
+            );
+            let mut win_sep_buf = *b"C:\\dir\\file\0";
+            assert_eq!(
+                CStr::from_ptr(win_host.tail_with_sep(win_sep_buf.as_mut_ptr()).cast()),
+                c"\\file"
+            );
+        }
     }
 }

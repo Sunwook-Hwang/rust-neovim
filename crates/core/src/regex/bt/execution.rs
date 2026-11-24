@@ -44,15 +44,15 @@ unsafe fn save_capture(h: &RegexHost, item: *mut RegItem, z: bool, end: bool, n:
 }
 unsafe fn extra_stack(h: &RegexHost, size: usize) -> bool {
     unsafe {
-        if i64::from((*h.regstack).len as u32 >> 10) >= *h.maxmem {
-            (h.message)(
+        if i64::from((*h.regstack).len as u32 >> 10) >= crate::regex::maxmem_value(h) {
+            h.message(
                 c"E363: Pattern uses more memory than 'maxmempattern'"
                     .as_ptr()
                     .cast(),
             );
             false
         } else {
-            (h.grow)(h.regstack, size as i32);
+            h.grow(h.regstack, size as i32);
             (*h.regstack).len += size as i32;
             true
         }
@@ -135,7 +135,7 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                     0
                 };
                 let mut p = Pos { line: 0, col: 0 };
-                let exists = (h.mark_position)((*r).buf, i32::from(*operand), &mut p);
+                let exists = h.mark_position((*r).buf, i32::from(*operand), &mut p);
                 if multi {
                     (*r).line = line(h, (*r).line_number);
                     (*r).input = (*r).line.offset(col);
@@ -197,15 +197,19 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                 {
                     n = 1;
                 }
-                let v =
-                    (h.virtual_width)(win, n, (*r).line, (*r).input.offset_from((*r).line) as i32);
+                let v = crate::regex::reovim_regex_virtual_width(
+                    win,
+                    n,
+                    (*r).line,
+                    (*r).input.offset_from((*r).line) as i32,
+                );
                 if re_num_cmp(h, v as u32 + 1, scan) == 0 {
                     status = NO;
                 }
             }
             15 => {
                 let empty = *(*r).input == 0;
-                let class = (h.class)((*r).input, (*r).buf);
+                let class = crate::regex::reovim_regex_class((*r).input, (*r).buf);
                 if empty || class <= 1 || reg_prev_class(h) == class {
                     status = NO;
                 }
@@ -213,7 +217,7 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
             16 => {
                 let prev = reg_prev_class(h);
                 if (*r).input == (*r).line
-                    || (h.class)((*r).input, (*r).buf) == prev
+                    || crate::regex::reovim_regex_class((*r).input, (*r).buf) == prev
                     || prev == 0
                     || prev == 1
                 {
@@ -224,13 +228,16 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                 let c = utf8::reovim_utf_ptr2char((*r).input);
                 let accepted = match op {
                     20 => c != 0,
-                    23 | 24 => (h.is_ident)(c) && (op == 23 || !(*(*r).input).is_ascii_digit()),
+                    23 | 24 => h.is_ident(c) && (op == 23 || !(*(*r).input).is_ascii_digit()),
                     25 | 26 => {
-                        (h.word_text)((*r).input, (*r).buf)
+                        h.word_text((*r).input, (*r).buf)
                             && (op == 25 || !(*(*r).input).is_ascii_digit())
                     }
-                    27 | 28 => (h.is_file)(c) && (op == 27 || !(*(*r).input).is_ascii_digit()),
-                    29 | 30 => (h.is_print)(c) && (op == 29 || !(*(*r).input).is_ascii_digit()),
+                    27 | 28 => {
+                        crate::regex::reovim_regex_is_file(c)
+                            && (op == 27 || !(*(*r).input).is_ascii_digit())
+                    }
+                    29 | 30 => h.is_print(c) && (op == 29 || !(*(*r).input).is_ascii_digit()),
                     31 => matches!(c, 9 | 32),
                     32 => c != 0 && !matches!(c, 9 | 32),
                     _ => {
@@ -343,7 +350,7 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                     i += 1;
                 }
                 if i == (*array).len {
-                    (h.grow)(array, 1);
+                    h.grow(array, 1);
                     (*array).len += 1;
                     (*(*array).data.cast::<BackPosition>().add(i as usize)).scan = scan;
                 } else if reg_save_equal(
@@ -470,7 +477,7 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
                     *h.brace_max.add(i) = limit(scan, 7);
                     *h.brace_count.add(i) = 0;
                 } else {
-                    (h.internal_message)(c"BRACE_LIMITS".as_ptr().cast());
+                    h.internal_message(c"BRACE_LIMITS".as_ptr().cast());
                     status = FAIL;
                 }
             }
@@ -505,10 +512,10 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
             BRACE_SIMPLE | STAR | PLUS => {
                 let first = if **next == 5 { *(*next).add(3) } else { 0 };
                 let folded = if **next == 5 && (*r).ic {
-                    if (h.is_upper)(i32::from(first)) {
-                        (h.case_lower)(i32::from(first))
+                    if h.is_upper(i32::from(first)) {
+                        h.case_lower(i32::from(first))
                     } else {
-                        (h.case_upper)(i32::from(first))
+                        h.case_upper(i32::from(first))
                     }
                 } else {
                     i32::from(first)
@@ -595,7 +602,7 @@ pub(super) unsafe fn step(h: &RegexHost, scan: *mut u8, next: *mut *mut u8) -> i
             }
             END => status = MATCHED,
             _ => {
-                (h.internal_message)(c"E44: Corrupted regexp program".as_ptr().cast());
+                h.internal_message(c"E44: Corrupted regexp program".as_ptr().cast());
                 status = FAIL;
             }
         }
@@ -632,7 +639,7 @@ unsafe fn restore_capture(h: &RegexHost, item: *mut RegItem) {
 unsafe fn back_char(h: &RegexHost, p: *mut u8) -> *mut u8 {
     unsafe {
         let q = p.sub(1);
-        q.sub((h.head_off)((*h.rex).line, q) as usize)
+        q.sub(crate::regex::reovim_regex_head_off((*h.rex).line, q) as usize)
     }
 }
 unsafe fn top(h: &RegexHost) -> *mut RegItem {
@@ -672,7 +679,7 @@ pub(super) unsafe fn regmatch(
                     time_count += 1;
                     if time_count == 100 {
                         time_count = 0;
-                        if (h.passed_limit)(*time) {
+                        if crate::profile_retired::profile_passed_limit(*time) {
                             if !timed_out.is_null() {
                                 *timed_out = 1;
                             }
@@ -816,7 +823,7 @@ pub(super) unsafe fn regmatch(
                                 } else {
                                     let text = line(h, p.line);
                                     let q = text.offset(p.col as isize - 1);
-                                    p.col -= (h.head_off)(text, q) + 1;
+                                    p.col -= crate::regex::reovim_regex_head_off(text, q) + 1;
                                 }
                                 (*saved).location.pos = p;
                             } else {
@@ -920,7 +927,7 @@ pub(super) unsafe fn regmatch(
                         }
                     }
                     _ => {
-                        (h.internal_message)(c"E44: Corrupted regexp program".as_ptr().cast());
+                        h.internal_message(c"E44: Corrupted regexp program".as_ptr().cast());
                         return false;
                     }
                 }
@@ -933,7 +940,7 @@ pub(super) unsafe fn regmatch(
             }
             if (*stack).len == 0 || status == FAIL {
                 if scan.is_null() {
-                    (h.internal_message)(c"E44: Corrupted regexp program".as_ptr().cast());
+                    h.internal_message(c"E44: Corrupted regexp program".as_ptr().cast());
                 }
                 return status == MATCHED;
             }

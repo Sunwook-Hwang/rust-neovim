@@ -266,7 +266,7 @@ unsafe fn styles(h: &Host, arena: *mut c_void) -> ApiArray {
         for i in 0..18 {
             let p = h.table.add(i);
             let mut d =
-                ((*h.options).arena_dict)(arena, 3 + if (*p).used_for & 2 != 0 { 9 } else { 0 });
+                (*h.options).arena_dict(arena, 3 + if (*p).used_for & 2 != 0 { 9 } else { 0 });
             put(&mut d, c"name", string((*p).full_name));
             put(&mut d, c"short_name", string((*p).name));
             if (*p).used_for & 1 != 0 {
@@ -364,4 +364,8 @@ pub unsafe extern "C" fn reovim_shape_layout(out: *mut usize, capacity: usize) -
         }
     }
     values.len()
+}
+
+pub(crate) unsafe fn parse_shape_opt(what: i32) -> *const u8 {
+    unsafe { reovim_parse_shape_opt(what, crate::host_tables::cursor_shape()) }
 }

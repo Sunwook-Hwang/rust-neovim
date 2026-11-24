@@ -39,7 +39,7 @@ pub struct Want {
 pub struct Host {
     pub mouse: *const crate::cursor::mouse::Host,
     pub state: *mut State,
-    pub menu_execution: *const crate::menu::execution::ExecutionHost,
+    pub menu_execution: *const c_void,
     pub exarg_size: usize,
     pub completion: *const crate::input::complete::CompleteHost,
     pub command: *const crate::completion::boundary::BoundaryHost,
@@ -624,7 +624,9 @@ unsafe fn position_at_mouse(h: &Host, minimum_width: i32) {
         (*s).window_row_offset = 0;
         (*s).window_col_offset = 0;
         if *(*h.ui).extensions.add(6) && grid == 0 {
-            crate::cursor::mouse::reovim_mouse_find_win_outer(&mut grid, &mut row, &mut col, h.mouse);
+            crate::cursor::mouse::reovim_mouse_find_win_outer(
+                &mut grid, &mut row, &mut col, h.mouse,
+            );
         }
         if grid > 1 {
             let window = crate::grid::controller::get_win_by_grid_handle(grid, &*h.grids);
@@ -690,7 +692,9 @@ unsafe fn select_mouse(h: &Host) {
         let s = h.state;
         let (mut grid, mut row, mut col) = (*h.mouse_grid, *h.mouse_row, *h.mouse_col);
         if grid == 0 {
-            crate::cursor::mouse::reovim_mouse_find_win_outer(&mut grid, &mut row, &mut col, h.mouse);
+            crate::cursor::mouse::reovim_mouse_find_win_outer(
+                &mut grid, &mut row, &mut col, h.mouse,
+            );
         }
         if grid == (*h.grid).handle {
             let item = row - i32::from(border_width(h) == 2);
@@ -810,13 +814,7 @@ unsafe fn execute_menu(
                 index += 1;
                 if current == (*h.state).selected {
                     ptr::write_bytes(eap.cast::<u8>(), 0, h.exarg_size);
-                    crate::menu::execution::reovim_execute_menu(
-                        eap,
-                        entry,
-                        -1,
-                        saved,
-                        h.menu_execution,
-                    );
+                    crate::menu::execution::reovim_execute_menu(eap, entry, -1, saved);
                     break;
                 }
             }
@@ -840,10 +838,10 @@ unsafe fn show_external(
             position: 0,
             size: 0,
         };
-        let mut items = (options.cmdline_arena_array)(&mut arena, size as usize);
+        let mut items = options.cmdline_arena_array(&mut arena, size as usize);
         for i in 0..size {
             let entry = &*array.add(i as usize);
-            let mut fields = (options.cmdline_arena_array)(&mut arena, 4);
+            let mut fields = options.cmdline_arena_array(&mut arena, 4);
             for (j, text) in [entry.text, entry.kind, entry.extra, entry.info]
                 .into_iter()
                 .enumerate()
@@ -877,8 +875,8 @@ unsafe fn show_external(
             col as i64,
             (*h.state).anchor_grid as i64,
         );
-        let memory = (options.cmdline_arena_finish)(&mut arena);
-        (options.cmdline_arena_free)(memory);
+        let memory = options.cmdline_arena_finish(&mut arena);
+        options.cmdline_arena_free(memory);
     }
 }
 unsafe fn display(
@@ -983,7 +981,7 @@ unsafe fn display(
                 }
             }
             // Read tab/window links after UI callbacks, which may reenter the editor.
-            let mut preview = load::<*mut c_void>(*w.current_tab, w.tab_first);
+            let mut preview = *w.first_win;
             while !preview.is_null() && load::<i32>(preview, w.win_preview) == 0 {
                 preview = load(preview, w.win_next);
             }
@@ -1149,10 +1147,10 @@ unsafe fn preview_text(
         *h.textlock = saved_lock;
         if error.kind != -1 {
             crate::message::reovim_emsg(error.message, (*h.screen).messages);
-            (options.clear_error)(&mut error);
+            options.clear_error(&mut error);
         }
-        let memory = (options.cmdline_arena_finish)(&mut arena);
-        (options.cmdline_arena_free)(memory);
+        let memory = options.cmdline_arena_finish(&mut arena);
+        options.cmdline_arena_free(memory);
         (h.free_array)(replacement);
         modifiable.write(0);
     }
@@ -1205,7 +1203,7 @@ unsafe fn mouse_event_option(h: &Host, enabled: bool) {
         (h.option_event)(
             ApiString {
                 data: c"mousemoveevent".as_ptr().cast_mut().cast(),
-                size: 13,
+                size: 14,
             },
             ApiObject {
                 kind: 1,
@@ -1225,10 +1223,9 @@ unsafe fn show_menu(
         undisplay(h, true);
         let state = h.state;
         (*state).size = 0;
-        let execution = &*h.menu_execution;
         let mode = crate::menu::execution::reovim_get_menu_mode_flag(
             *h.mode,
-            *execution.visual_active,
+            crate::menu::retired::VIsual_active,
             *h.visual_select,
             *h.finish_operator,
         );
@@ -1242,7 +1239,7 @@ unsafe fn show_menu(
             entry = (*entry).next;
         }
         if (*state).size <= 0 {
-            ((*execution.tree).error)(1, ptr::null());
+            crate::menu::retired::reovim_menu_native_tree_error(1, ptr::null());
             return;
         }
         let allocation = &*(*h.grids).allocation;
@@ -1362,7 +1359,7 @@ unsafe fn make_popup(
                 *h.mouse_col.cast_mut() += load::<i32>(window, w.win_col);
             }
         }
-        let menu = crate::menu::tree::reovim_menu_find(path, (*h.menu_execution).tree);
+        let menu = crate::menu::tree::reovim_menu_find(path);
         if !menu.is_null() {
             show_menu(h, menu, eap, saved, config);
         }
@@ -1451,7 +1448,8 @@ unsafe fn set_selected(h: &Host, selected: i32, repeat: i32, scratch: *mut c_voi
                 *w.redrawing_disabled += 1;
                 *h.no_undo_sync += 1;
                 if !floating {
-                    resized = crate::command::printing::reovim_tag_prepare_preview(false, h.printing);
+                    resized =
+                        crate::command::printing::reovim_tag_prepare_preview(false, h.printing);
                 } else {
                     let window = crate::value::window::reovim_win_float_find_preview(w);
                     if !window.is_null() {
@@ -1595,7 +1593,10 @@ unsafe fn set_selected(h: &Host, selected: i32, repeat: i32, scratch: *mut c_voi
                                     .cast::<bool>()
                                     .write(false);
                             }
-                            crate::cursor::viewport::reovim_validate_cursor(*w.current_win, (*w.mouse).viewport);
+                            crate::cursor::viewport::reovim_validate_cursor(
+                                *w.current_win,
+                                (*w.mouse).viewport,
+                            );
                             crate::screen::reovim_redraw_later(
                                 *w.current_win,
                                 h.redraw_some_valid,
@@ -1720,11 +1721,15 @@ unsafe fn redraw(h: &Host, config: *mut c_void) {
                 kind: -1,
                 message: ptr::null_mut(),
             };
-            if !crate::api::win_config::reovim_api_win_config_winborder(options.border_parser, config.cast(), *options.popup_border, &mut error) {
+            if !crate::api::win_config::reovim_api_win_config_winborder(
+                config.cast(),
+                *options.popup_border,
+                &mut error,
+            ) {
                 if error.kind != -1 {
                     crate::message::reovim_emsg(error.message, (*h.screen).messages);
                 }
-                (options.clear_error)(&mut error);
+                options.clear_error(&mut error);
                 return;
             }
             if equal(*options.popup_border, *h.border_names.add(3)) {
@@ -1771,7 +1776,7 @@ unsafe fn redraw(h: &Host, config: *mut c_void) {
                 }
                 attrs.add(i).write(attr);
             }
-            (options.clear_error)(&mut error);
+            options.clear_error(&mut error);
             if (*s).scrollbar != 0 {
                 border_char = grid::reovim_grid_schar_from_str(
                     config
@@ -2264,11 +2269,32 @@ export!(reovim_pum_set_selected, (selected:i32,repeat:i32,scratch:*mut c_void) -
 
 export!(reovim_pum_redraw, (config:*mut c_void) -> (), h, {redraw(h,config)});
 
+pub(crate) unsafe fn redraw_with_scratch(h: *const Host) {
+    unsafe { retired::redraw_with_host(h) }
+}
+
 impl Host {
     #[inline]
-    pub(crate) unsafe fn validate_height(&self, a0: *mut c_void) { unsafe { let v=(*self.mouse).viewport; crate::cursor::viewport::reovim_validate_cheight(a0, v) } }
+    pub(crate) unsafe fn validate_height(&self, a0: *mut c_void) {
+        unsafe {
+            let v = (*self.mouse).viewport;
+            crate::cursor::viewport::reovim_validate_cheight(a0, v)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn validate_column(&self, a0: *mut c_void) { unsafe { let v=(*self.mouse).viewport; crate::cursor::viewport::reovim_validate_cursor_col(a0, v) } }
+    pub(crate) unsafe fn validate_column(&self, a0: *mut c_void) {
+        unsafe {
+            let v = (*self.mouse).viewport;
+            crate::cursor::viewport::reovim_validate_cursor_col(a0, v)
+        }
+    }
     #[inline]
-    pub(crate) unsafe fn line_height(&self, a0: *mut c_void, a1: i32, a2: i32, a3: i32) -> i32 { unsafe { let v=(*self.mouse).viewport; crate::cursor::plines::reovim_plines_m_win(a0, a1, a2, a3, (*v).text) } }
+    pub(crate) unsafe fn line_height(&self, a0: *mut c_void, a1: i32, a2: i32, a3: i32) -> i32 {
+        unsafe {
+            let v = (*self.mouse).viewport;
+            crate::cursor::plines::reovim_plines_m_win(a0, a1, a2, a3, (*v).text)
+        }
+    }
 }
+
+mod retired;

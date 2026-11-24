@@ -13,15 +13,14 @@ pub struct EscapeHost {
     pub recording: *const i32,
     pub show_mode: *const i32,
     pub command_height: *const i64,
-    pub mark_insert: unsafe extern "C" fn(),
-    pub inline_text: unsafe extern "C" fn() -> bool,
 }
 impl EscapeHost {
     #[inline]
     pub(crate) unsafe fn mouse(&self) {
         unsafe {
             let m = super::messages(&*(*(*(*self.controller).lifecycle).arrow).edit);
-            crate::ui::reovim_ui_cursor_shape((*m).ui); crate::ui::reovim_ui_check_mouse((*m).ui)
+            crate::ui::reovim_ui_cursor_shape((*m).ui);
+            crate::ui::reovim_ui_check_mouse((*m).ui)
         }
     }
     #[inline]
@@ -71,7 +70,7 @@ pub unsafe extern "C" fn reovim_ins_esc(
             *h.redraw_disabled -= 1;
             *h.disabled = false;
         }
-        if !*a.arrow {
+        if !*super::retired::arrow_used() {
             if !matches!(command, 114 | 118) {
                 super::super::buffer::reovim_AppendToRedobuff(c"\x1b".as_ptr().cast(), b);
             }
@@ -112,15 +111,14 @@ pub unsafe extern "C" fn reovim_ins_esc(
                 .cast::<bool>() = true;
         }
         if *h.command_flags & h.keep_jumps == 0 {
-            (h.mark_insert)();
+            crate::input::edit::retired::reovim_insert_exit_mark();
         }
         if !no_move
             && ((*cursor(e)).col != 0 || (*cursor(e)).extra > 0)
             && (*b.restart_edit == 0 || (l.character() == 0 && !*l.visual))
             && !*l.reverse
         {
-            if (*cursor(e)).extra > 0 || motion.virtual_flags(*b.current_window) == h.virtual_all
-            {
+            if (*cursor(e)).extra > 0 || motion.virtual_flags(*b.current_window) == h.virtual_all {
                 super::motion::reovim_oneleft(m.motion);
                 if *b.restart_edit != 0 {
                     (*cursor(e)).extra += 1;
@@ -136,7 +134,7 @@ pub unsafe extern "C" fn reovim_ins_esc(
         }
         *(*b.state).mode.cast_mut() = 1;
         super::super::state::reovim_may_trigger_modechanged(b.state);
-        if l.character() == 9 || (h.inline_text)() {
+        if l.character() == 9 || crate::input::edit::retired::reovim_insert_inline_text() {
             *(*b.current_window)
                 .cast::<u8>()
                 .add(h.window_valid)
@@ -144,11 +142,11 @@ pub unsafe extern "C" fn reovim_ins_esc(
         }
         h.mouse();
         c.cursor_shape();
-        if *h.recording != 0 || *b.restart_edit != 0 {
+        if *super::retired::reg_recording() != 0 || *b.restart_edit != 0 {
             c.show_mode();
         } else if *h.show_mode != 0
             && (*(*b.state).interrupted || !h.skip_mode())
-            && !(*h.command_height == 0 && !h.external_messages())
+            && !(*super::retired::p_ch() == 0 && !h.external_messages())
         {
             h.unshow(false);
         }
