@@ -214,7 +214,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_ex_wnext(e: *mut Exarg, host: *con
         if super::write_controller::reovim_do_write(e, (*crate::host_tables::file_edit()).write)
             != 0
         {
-            ((*h.buffers).argument_file)(e, next);
+            super::ex_cmds_retired::do_argfile(e, next);
         }
     }
 }
@@ -314,7 +314,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
         if other
             && !force
             && *slot::<i32>(buf(h), 7, h) == 1
-            && !((*h.buffers).hide)(buf(h))
+            && !super::ex_cmds_retired::buf_hide(buf(h))
             && crate::storage::undo::reovim_undo_current_changed(undo)
             && reovim_cmd_autowrite(buf(h), force, h.buffers) == 0
         {
@@ -323,7 +323,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
             }
             if crate::storage::undo::reovim_undo_current_changed(undo) {
                 *(*h.buffers).no_wait -= 1;
-                ((*h.buffers).no_write)();
+                super::ex_cmds_retired::no_write_message();
                 free(owned, h);
                 return id(h, 8);
             }
@@ -342,7 +342,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
             ((*h.operations).begin)(id(h, 11));
             id(h, 9)
         } else {
-            let flags = if ((*h.buffers).hide)(buf(h)) {
+            let flags = if super::ex_cmds_retired::buf_hide(buf(h)) {
                 id(h, 12)
             } else {
                 0

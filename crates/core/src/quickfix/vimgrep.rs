@@ -272,7 +272,7 @@ unsafe fn matches(
                     }
                 }
             }
-            (retired::reovim_help_host.breakcheck)();
+            crate::command::help::retired::line_breakcheck();
             if retired::got_int {
                 break;
             }
@@ -486,7 +486,7 @@ unsafe fn execute(e: *mut Exarg) {
             let mut redraw = false;
             let mut first = ptr::null_mut();
             let status = files(win, s, &mut a, &mut redraw, &mut first, &mut target);
-            (retired::reovim_help_host.free_wild)(a.count, a.names);
+            crate::command::help::retired::FreeWild(a.count, a.names);
             if status == 0 {
                 super::reovim_qf_decrement_busy(owner);
             } else {

@@ -1,11 +1,14 @@
 //! Filter filesystem matches and collect the output of backtick expansion.
 use super::directory::reovim_path_add_separator;
-use super::resolve::ResolveHost;
+use super::retired::{
+    K_SHELL_OPT_SILENT, MAXPATHL, PATHSEP_STR, eval_to_string, get_cmd_output, os_can_exe,
+    os_isdir, os_path_exists, path_link_exists, reovim_allocation_host, reovim_array_host,
+};
 use super::with_url;
 use crate::allocation::{AllocationHost, reovim_xfree, reovim_xmalloc, reovim_xmemdupz};
-use crate::garray::{ArrayHost, GArray, grow};
+use crate::garray::{GArray, grow};
 use crate::text::{length, reovim_text_skipwhite};
-use core::{ffi::c_char, ptr, slice};
+use core::{ffi::c_char, ptr};
 
 const EW_DIR: i32 = 0x01;
 const EW_FILE: i32 = 0x02;
@@ -15,22 +18,6 @@ const EW_SILENT: i32 = 0x20;
 const EW_EXEC: i32 = 0x40;
 const EW_ALLLINKS: i32 = 0x1000;
 const EW_SHELLCMD: i32 = 0x2000;
-
-#[repr(C)]
-pub(super) struct WildHost {
-    pub(super) resolve: *const ResolveHost,
-    pub(super) arrays: *const ArrayHost,
-    pub(super) illegal: *const u8,
-    pub(super) opposite_separator: *const u8,
-    pub(super) exists: unsafe extern "C" fn(*const u8) -> bool,
-    pub(super) link_exists: unsafe extern "C" fn(*const u8) -> bool,
-    pub(super) is_directory: unsafe extern "C" fn(*const u8) -> bool,
-    pub(super) executable: unsafe extern "C" fn(*const u8, *mut *mut u8, bool) -> bool,
-    pub(super) eval: unsafe extern "C-unwind" fn(*mut u8, bool, bool) -> *mut u8,
-    pub(super) shell_output:
-        unsafe extern "C-unwind" fn(*mut u8, *mut u8, i32, *mut usize) -> *mut u8,
-    pub(super) shell_silent: i32,
-}
 
 #[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn reovim_path_backtick(p: *const u8) -> bool {
@@ -63,50 +50,40 @@ pub(super) unsafe extern "C" fn reovim_path_add_file(
     name: *const u8,
     expand: i32,
     platform: u32,
-    host: &WildHost,
 ) {
     unsafe {
         if expand & EW_NOTFOUND == 0 {
             let exists = if expand & EW_ALLLINKS != 0 {
-                host.link_exists
+                path_link_exists(name)
             } else {
-                host.exists
+                os_path_exists(name)
             };
-            if !exists(name) {
+            if !exists {
                 return;
             }
         }
         let size = length(name);
-        if !host.illegal.is_null() {
-            let illegal = slice::from_raw_parts(host.illegal, length(host.illegal));
-            if slice::from_raw_parts(name, size)
-                .iter()
-                .any(|c| illegal.contains(c))
-            {
-                return;
-            }
-        }
-        let dir = (host.is_directory)(name);
+        let dir = os_isdir(name);
         if expand & (if dir { EW_DIR } else { EW_FILE }) == 0 {
             return;
         }
         if !dir
             && expand & EW_EXEC != 0
-            && !(host.executable)(name, ptr::null_mut(), expand & EW_SHELLCMD == 0)
+            && !os_can_exe(name, ptr::null_mut(), expand & EW_SHELLCMD == 0)
         {
             return;
         }
-        let resolve = &*host.resolve;
-        let owned = reovim_xmalloc(size + 1 + usize::from(dir), resolve.allocation).cast();
+        let owned = reovim_xmalloc(
+            size + 1 + usize::from(dir),
+            &raw const reovim_allocation_host,
+        )
+        .cast();
         ptr::copy_nonoverlapping(name, owned, size + 1);
-        let normal = *resolve.pathsep as c_char;
-        if !host.opposite_separator.is_null() {
-            reovim_path_adjust_slashes(owned, normal, *host.opposite_separator as c_char);
-        }
+        let normal = *PATHSEP_STR as c_char;
         if dir && expand & EW_ADDSLASH != 0 {
-            reovim_path_add_separator(owned, resolve.maxpath, platform, normal);
+            reovim_path_add_separator(owned, MAXPATHL, platform, normal);
         }
-        grow(host.arrays, gap, 1);
+        grow(&raw const reovim_array_host, gap, 1);
         *(*gap).data.cast::<*mut u8>().add((*gap).len as usize) = owned;
         (*gap).len += 1;
     }
@@ -133,20 +110,19 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_expand_backtick(
     pattern: *const u8,
     expand: i32,
     platform: u32,
-    host: &WildHost,
 ) -> i32 {
     unsafe {
-        let alloc = (*host.resolve).allocation;
+        let alloc = &raw const reovim_allocation_host;
         let cmd = reovim_xmemdupz(pattern.add(1).cast(), length(pattern) - 2, alloc).cast::<u8>();
         let output = if *cmd == b'=' {
-            (host.eval)(cmd.add(1), true, false)
+            eval_to_string(cmd.add(1), true, false)
         } else {
             let flags = if expand & EW_SILENT != 0 {
-                host.shell_silent
+                K_SHELL_OPT_SILENT
             } else {
                 0
             };
-            (host.shell_output)(cmd, ptr::null_mut(), flags, ptr::null_mut())
+            get_cmd_output(cmd, ptr::null_mut(), flags, ptr::null_mut())
         };
         reovim_xfree(cmd.cast(), alloc);
         if output.is_null() {
@@ -163,7 +139,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_expand_backtick(
             if p > start {
                 let saved = *p;
                 *p = 0;
-                reovim_path_add_file(gap, start, expand, platform, host);
+                reovim_path_add_file(gap, start, expand, platform);
                 *p = saved;
                 count += 1;
             }

@@ -123,7 +123,8 @@ pub unsafe extern "C-unwind" fn reovim_ex_exit(e: *mut Exarg, host: *const Editi
         if reovim_cmd_check_more(false, (*e).forceit != 0, l) == 1 && only_one_window() {
             *b.exiting = true;
         }
-        if (((*e).cmdidx == id(h, 1) || (b.changed)(*r.buffer)) && (h.write)(e) == 0)
+        if (((*e).cmdidx == id(h, 1) || super::ex_cmds_retired::bufIsChanged(*r.buffer))
+            && (h.write)(e) == 0)
             || reovim_cmd_before_quit(*r.window, false, (*e).forceit != 0, l)
             || reovim_cmd_check_more(true, (*e).forceit != 0, l) == 0
             || (only_one_window() && reovim_cmd_changed_any((*e).forceit != 0, false, b))
@@ -136,7 +137,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_exit(e: *mut Exarg, host: *const Editi
             reovim_not_exiting(saved, display);
             win_close(
                 *r.window,
-                !(b.hide)(*field(*r.window, 0, h)),
+                !super::ex_cmds_retired::buf_hide(*field(*r.window, 0, h)),
                 (*e).forceit != 0,
             );
         }
@@ -184,7 +185,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_quit(e: *mut Exarg, host: *const Editi
         let flags = if *b.autowrite_all != 0 { id(h, 2) } else { 0 }
             | if (*e).forceit != 0 { id(h, 3) } else { 0 }
             | id(h, 4);
-        if (!(b.hide)(buffer) && reovim_cmd_check_changed(buffer, flags, b))
+        if (!super::ex_cmds_retired::buf_hide(buffer) && reovim_cmd_check_changed(buffer, flags, b))
             || reovim_cmd_check_more(true, (*e).forceit != 0, l) == 0
             || (only_one_window() && reovim_cmd_changed_any((*e).forceit != 0, true, b))
         {
@@ -196,7 +197,7 @@ pub unsafe extern "C-unwind" fn reovim_ex_quit(e: *mut Exarg, host: *const Editi
             reovim_not_exiting(saved, h.display);
             win_close(
                 win,
-                !(b.hide)(*field(win, 0, h)) || (*e).forceit != 0,
+                !super::ex_cmds_retired::buf_hide(*field(win, 0, h)) || (*e).forceit != 0,
                 (*e).forceit != 0,
             );
         }
@@ -243,22 +244,25 @@ pub unsafe extern "C-unwind" fn reovim_ex_window_close(
             return;
         }
         let buffer = *field(win, 0, h);
-        let mut hide = (b.changed)(buffer) && *field::<i32>(buffer, 2, h) <= 1;
-        if hide && !(b.hide)(buffer) && force == 0 {
+        let mut hide =
+            super::ex_cmds_retired::bufIsChanged(buffer) && *field::<i32>(buffer, 2, h) <= 1;
+        if hide && !super::ex_cmds_retired::buf_hide(buffer) && force == 0 {
             if (*b.confirm != 0 || *b.modifier_flags & id(h, 6) != 0) && *b.write != 0 {
                 let mut reference = mem::MaybeUninit::<BufferReference>::uninit();
-                (b.set_ref)(reference.as_mut_ptr(), buffer);
+                super::ex_cmds_retired::set_bufref(reference.as_mut_ptr(), buffer);
                 reovim_cmd_dialog_changed(buffer, false, b);
-                if (b.valid_ref)(reference.as_mut_ptr()) && (b.changed)(buffer) {
+                if super::ex_cmds_retired::bufref_valid(reference.as_mut_ptr())
+                    && super::ex_cmds_retired::bufIsChanged(buffer)
+                {
                     return;
                 }
                 hide = false;
             } else {
-                (b.no_write)();
+                super::ex_cmds_retired::no_write_message();
                 return;
             }
         }
-        let free = !hide && !(b.hide)(buffer);
+        let free = !hide && !super::ex_cmds_retired::buf_hide(buffer);
         if tab.is_null() {
             win_close(win, free, force != 0);
         } else {
@@ -489,8 +493,11 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(
             if !matches_command((*e).cmdidx, h, &[24, 25]) {
                 setpcmark();
             }
-            let flags = if (b.hide)(*r.buffer) { id(h, 18) } else { 0 }
-                + if (*e).forceit != 0 { id(h, 19) } else { 0 }
+            let flags = if super::ex_cmds_retired::buf_hide(*r.buffer) {
+                id(h, 18)
+            } else {
+                0
+            } + if (*e).forceit != 0 { id(h, 19) } else { 0 }
                 + if !old.is_null() { id(h, 26) } else { 0 }
                 + if (*e).cmdidx == id(h, 25) {
                     id(h, 27)
@@ -521,12 +528,17 @@ pub unsafe extern "C-unwind" fn reovim_do_exedit(
             ) == 0
             {
                 if !old.is_null() {
-                    let hide = (b.changed)(*r.buffer) && *field::<i32>(*r.buffer, 2, h) <= 1;
-                    if !hide || (b.hide)(*r.buffer) {
+                    let hide = super::ex_cmds_retired::bufIsChanged(*r.buffer)
+                        && *field::<i32>(*r.buffer, 2, h) <= 1;
+                    if !hide || super::ex_cmds_retired::buf_hide(*r.buffer) {
                         let mut cleanup =
                             mem::MaybeUninit::<crate::ex_eval::cleanup::Cleanup>::uninit();
                         (h.enter_cleanup)(cleanup.as_mut_ptr());
-                        win_close(*r.window, !hide && !(b.hide)(*r.buffer), false);
+                        win_close(
+                            *r.window,
+                            !hide && !super::ex_cmds_retired::buf_hide(*r.buffer),
+                            false,
+                        );
                         (h.leave_cleanup)(cleanup.as_mut_ptr());
                     }
                 }

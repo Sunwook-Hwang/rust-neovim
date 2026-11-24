@@ -279,15 +279,15 @@ pub unsafe extern "C-unwind" fn reovim_ex_tabs(host: *const UiCommandHost) {
                 }));
                 msg_putchar(32);
                 let b = *slot::<*mut c_void>(w, 5, h);
-                msg_putchar(i32::from(if ((*h.buffers).changed)(b) {
+                msg_putchar(i32::from(if super::ex_cmds_retired::bufIsChanged(b) {
                     b'+'
                 } else {
                     b' '
                 }));
                 msg_putchar(32);
-                let special = ((*h.buffers).special_name)(b);
+                let special = super::ex_cmds_retired::buf_spname(b);
                 if !special.is_null() {
-                    let special = ((*h.buffers).special_name)(b);
+                    let special = super::ex_cmds_retired::buf_spname(b);
                     crate::text::reovim_text_strlcpy(file.io, special, file.io_size);
                 } else {
                     (h.home_replace)(b, *slot::<*mut u8>(b, 6, h), file.io, file.io_size, true);

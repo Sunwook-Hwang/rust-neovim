@@ -1,121 +1,52 @@
 //! Retired `profile.c` (REOVIM_RUST_CORE): its C entry points (`profile_*`, `prof_*`,
 //! `func_line_*`, `script_line_*`, `time_*`, `ex_profile` and the `:profile` completion),
 //! its globals (`reovim_profile_wait_time`, `reovim_profile_input_wait_time`), its
-//! file-scope state, the four host tables (`reovim_profile_host`, `reovim_startup_host`
-//! and the two file-static report tables) and the `static` callbacks those tables named
-//! now live here. The tables use private mirrors of the C layouts of
-//! `reovim_profile_defs.h`: the Rust owners (`profile::ProfileHost`, `profile::ResetHost`,
-//! `profile::startup::StartupHost`, `profile::report::ReportHost`) keep their fields
-//! private, and the C names link the tables to them. Every scalar field is the value of the
-//! original C initializer and every pointer names the same object or function (checked by
-//! `tests/render_retired_lua_profile_verify.py`).
+//! file-scope state, and the `static` callbacks live here.
 #![allow(non_upper_case_globals)]
 use crate::garray::GArray;
+use crate::hashtab::HashTable;
 use crate::profile::{self as owner, startup};
-use crate::value::expression::evaluator::parser::ScriptContext;
+use crate::value::expression::evaluator::{
+    parser::ScriptContext,
+    userfunc::{Call, ExCommand},
+};
 use core::{ffi::c_void, ptr};
 
-type Clock = unsafe extern "C" fn() -> u64;
-
-// C functions and globals the tables and the callbacks name.
+// C functions and globals the profile owners and entry points call directly.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    fn os_hrtime() -> u64;
-    fn xcalloc(count: usize, size: usize) -> *mut c_void;
-    fn xmalloc(size: usize) -> *mut c_void;
-    fn xfree(pointer: *mut c_void);
-    fn get_current_funccal() -> *mut c_void;
-    fn func_tbl_get() -> *mut c_void;
-    fn get_scriptname(context: ScriptContext, should_free: *mut bool) -> *mut u8;
-    fn os_fopen(path: *const u8, mode: *const u8) -> *mut c_void;
-    fn vim_fgets(buffer: *mut u8, size: i32, file: *mut c_void) -> bool;
-    fn expand_env_save_opt(source: *mut u8, one: bool) -> *mut u8;
-    fn ex_breakadd(eap: *mut c_void);
+    pub(crate) fn os_hrtime() -> u64;
+    pub(crate) fn xcalloc(count: usize, size: usize) -> *mut c_void;
+    pub(crate) fn xmalloc(size: usize) -> *mut c_void;
+    pub(crate) fn xfree(pointer: *mut c_void);
+    pub(crate) fn get_current_funccal() -> *mut Call;
+    pub(crate) fn func_tbl_get() -> *mut HashTable;
+    pub(crate) fn get_scriptname(context: ScriptContext, should_free: *mut bool) -> *mut u8;
+    pub(crate) fn os_fopen(path: *const u8, mode: *const u8) -> *mut c_void;
+    pub(crate) fn vim_fgets(buffer: *mut u8, size: i32, file: *mut c_void) -> bool;
+    pub(crate) fn expand_env_save_opt(source: *mut u8, one: bool) -> *mut u8;
+    pub(crate) fn ex_breakadd(eap: *mut ExCommand);
     fn set_vim_var_nr(index: i32, value: i64);
     fn emsg(text: *const u8) -> bool;
     fn semsg(format: *const u8, ...) -> bool;
     // `_()`: the removed static `reovim_profile_translate` was `return _(message);`,
     // which is exactly this remaining C helper.
-    fn reovim_text_gettext(message: *const u8) -> *const u8;
+    pub(crate) fn reovim_text_gettext(message: *const u8) -> *const u8;
     #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
     static stderr: *mut c_void;
     static mut exestack: GArray;
-    static mut script_items: GArray;
-    static current_sctx: ScriptContext;
-    static reovim_array_host: crate::garray::ArrayHost;
-    static mut time_fd: *mut c_void;
-    static hash_removed: u8;
-    static mut IObuff: u8;
-    static mut do_profiling: i32;
-    static e_notopen: u8;
+    pub(crate) static mut script_items: GArray;
+    pub(crate) static current_sctx: ScriptContext;
+    pub(crate) static reovim_array_host: crate::garray::ArrayHost;
+    pub(crate) static mut time_fd: *mut c_void;
+    pub(crate) static hash_removed: u8;
+    pub(crate) static mut IObuff: u8;
+    pub(crate) static mut do_profiling: i32;
+    pub(crate) static e_notopen: u8;
     // Rust owners in the private `profile::report` module, reached by their C names.
-    fn reovim_profile_dump(host: *const ReportHost);
-    fn reovim_profile_command(eap: *mut c_void, pause: *mut u64, host: *const ReportHost);
+    fn reovim_profile_dump();
+    fn reovim_profile_command(eap: *mut c_void, pause: *mut u64);
 }
-
-/// `ReovimProfileHost`.
-#[repr(C)]
-struct ProfileHost {
-    clock: Clock,
-    wait: *const u64,
-    source_line: unsafe extern "C" fn() -> i32,
-    calloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
-    scripts: *mut GArray,
-    context: *const ScriptContext,
-    arrays: *const crate::garray::ArrayHost,
-    current_call: unsafe extern "C" fn() -> *mut c_void,
-}
-/// `ReovimStartupHost`.
-#[repr(C)]
-struct StartupHost {
-    clock: Clock,
-    file: *mut *mut c_void,
-    start: *mut u64,
-    previous: *mut u64,
-    buffer: *mut *mut u8,
-    allocate: unsafe extern "C" fn(usize) -> *mut c_void,
-    free: unsafe extern "C" fn(*mut c_void),
-    stderr_stream: unsafe extern "C" fn() -> *mut c_void,
-    translate: unsafe extern "C" fn(*const u8) -> *const u8,
-    not_open: *const u8,
-    buffered_mode: i32,
-}
-/// `ReovimProfileResetHost`.
-#[repr(C)]
-struct ResetHost {
-    profile: *const ProfileHost,
-    table: unsafe extern "C" fn() -> *mut c_void,
-    removed: *const u8,
-    filename: *mut *mut u8,
-    free: unsafe extern "C" fn(*mut c_void),
-}
-/// `ReovimProfileReportHost`.
-#[repr(C)]
-struct ReportHost {
-    profile: *const ProfileHost,
-    reset: *const ResetHost,
-    table: unsafe extern "C" fn() -> *mut c_void,
-    removed: *const u8,
-    filename: *mut *mut u8,
-    allocate: unsafe extern "C" fn(usize) -> *mut c_void,
-    free: unsafe extern "C" fn(*mut c_void),
-    message_buffer: *mut u8,
-    script_name: unsafe extern "C" fn(ScriptContext, *mut bool) -> *mut u8,
-    open: unsafe extern "C" fn(*const u8, *const u8) -> *mut c_void,
-    read: unsafe extern "C" fn(*mut u8, i32, *mut c_void) -> bool,
-    io: *mut u8,
-    io_size: i32,
-    not_open: unsafe extern "C" fn(*const u8),
-    state: *mut i32,
-    expand: unsafe extern "C" fn(*mut u8, bool) -> *mut u8,
-    set_profiling: unsafe extern "C" fn(i64),
-    error: unsafe extern "C" fn(*const u8),
-    break_add: unsafe extern "C" fn(*mut c_void),
-}
-unsafe impl Sync for ProfileHost {}
-unsafe impl Sync for StartupHost {}
-unsafe impl Sync for ResetHost {}
-unsafe impl Sync for ReportHost {}
 
 /// `sizeof(estack_T)`, `offsetof(estack_T, es_lnum)` (runtime_defs.h).
 const ESTACK_SIZE: usize = 32;
@@ -123,9 +54,9 @@ const ESTACK_LNUM: usize = 0;
 /// `VV_PROFILING` (eval_defs.h).
 const VV_PROFILING: i32 = 37;
 /// `_IOFBF` (stdio.h).
-const IOFBF: i32 = 0;
+pub(crate) const IOFBF: i32 = 0;
 /// `IOSIZE` (globals.h).
-const IOSIZE: i32 = 1025;
+pub(crate) const IOSIZE: i32 = 1025;
 /// `offsetof(expand_T, xp_context)`, `offsetof(expand_T, xp_pattern)`.
 const EXPAND_OFFSETS: [usize; 2] = [8, 0];
 /// `EXPAND_PROFILE`, `EXPAND_FILES`, `EXPAND_USER_FUNC`, `EXPAND_NOTHING` (cmdexpand_defs.h).
@@ -140,14 +71,14 @@ pub static mut reovim_profile_wait_time: u64 = 0;
 #[unsafe(no_mangle)]
 pub static mut reovim_profile_input_wait_time: u64 = 0;
 /// `static char reovim_profile_message_buffer[50];`
-static mut message_buffer: [u8; 50] = [0; 50];
+pub(crate) static mut message_buffer: [u8; 50] = [0; 50];
 /// `static char *startuptime_buf = NULL;`
-static mut startuptime_buf: *mut u8 = ptr::null_mut();
+pub(crate) static mut startuptime_buf: *mut u8 = ptr::null_mut();
 /// `static char *profile_fname = NULL;`
-static mut profile_fname: *mut u8 = ptr::null_mut();
+pub(crate) static mut profile_fname: *mut u8 = ptr::null_mut();
 /// `static proftime_T g_start_time;`, `static proftime_T g_prev_time;`
-static mut g_start_time: u64 = 0;
-static mut g_prev_time: u64 = 0;
+pub(crate) static mut g_start_time: u64 = 0;
+pub(crate) static mut g_prev_time: u64 = 0;
 /// `static proftime_T pause_time;` of `ex_profile`.
 static mut pause_time: u64 = 0;
 /// `static enum { PEXP_SUBCMD, PEXP_FUNC } pexpand_what;`
@@ -171,7 +102,7 @@ static pexpand_cmds: Commands = Commands([
 // `static` C callbacks of the retired file, ported one to one. `reovim_profile_translate`
 // was `_(message)`, so the startup table names `reovim_text_gettext`.
 /// `SOURCING_LNUM`.
-unsafe extern "C" fn reovim_profile_source_line() -> i32 {
+pub(crate) unsafe extern "C" fn reovim_profile_source_line() -> i32 {
     unsafe {
         exestack
             .data
@@ -180,81 +111,28 @@ unsafe extern "C" fn reovim_profile_source_line() -> i32 {
             .read()
     }
 }
-unsafe extern "C" fn reovim_profile_stderr() -> *mut c_void {
+pub(crate) unsafe extern "C" fn reovim_profile_stderr() -> *mut c_void {
     unsafe { stderr }
 }
-unsafe extern "C" fn reovim_profile_not_open(name: *const u8) {
+pub(crate) unsafe extern "C" fn reovim_profile_not_open(name: *const u8) {
     unsafe {
         semsg(reovim_text_gettext(&raw const e_notopen), name);
     }
 }
-unsafe extern "C" fn reovim_profile_set_flag(value: i64) {
+pub(crate) unsafe extern "C" fn reovim_profile_set_flag(value: i64) {
     unsafe { set_vim_var_nr(VV_PROFILING, value) }
 }
-unsafe extern "C" fn reovim_profile_error(message: *const u8) {
+pub(crate) unsafe extern "C" fn reovim_profile_error(message: *const u8) {
     unsafe {
         emsg(reovim_text_gettext(message));
     }
 }
 
 #[unsafe(no_mangle)]
-static reovim_profile_host: ProfileHost = ProfileHost {
-    clock: os_hrtime,
-    wait: &raw const reovim_profile_wait_time,
-    source_line: reovim_profile_source_line,
-    calloc: xcalloc,
-    scripts: &raw mut script_items,
-    context: &raw const current_sctx,
-    arrays: &raw const reovim_array_host,
-    current_call: get_current_funccal,
-};
+static reovim_profile_host: u8 = 0;
 
 #[unsafe(no_mangle)]
-static reovim_startup_host: StartupHost = StartupHost {
-    clock: os_hrtime,
-    file: &raw mut time_fd,
-    start: &raw mut g_start_time,
-    previous: &raw mut g_prev_time,
-    buffer: &raw mut startuptime_buf,
-    allocate: xmalloc,
-    free: xfree,
-    stderr_stream: reovim_profile_stderr,
-    translate: reovim_text_gettext,
-    not_open: &raw const e_notopen,
-    buffered_mode: IOFBF,
-};
-
-#[unsafe(no_mangle)]
-static reovim_profile_reset_host: ResetHost = ResetHost {
-    profile: &raw const reovim_profile_host,
-    table: func_tbl_get,
-    removed: &raw const hash_removed,
-    filename: &raw mut profile_fname,
-    free: xfree,
-};
-
-#[unsafe(no_mangle)]
-static reovim_profile_report_host: ReportHost = ReportHost {
-    profile: &raw const reovim_profile_host,
-    reset: &raw const reovim_profile_reset_host,
-    table: func_tbl_get,
-    removed: &raw const hash_removed,
-    filename: &raw mut profile_fname,
-    allocate: xmalloc,
-    free: xfree,
-    message_buffer: (&raw mut message_buffer).cast(),
-    script_name: get_scriptname,
-    open: os_fopen,
-    read: vim_fgets,
-    io: &raw mut IObuff,
-    io_size: IOSIZE,
-    not_open: reovim_profile_not_open,
-    state: &raw mut do_profiling,
-    expand: expand_env_save_opt,
-    set_profiling: reovim_profile_set_flag,
-    error: reovim_profile_error,
-    break_add: ex_breakadd,
-};
+static reovim_startup_host: u8 = 0;
 
 #[repr(transparent)]
 pub struct Address(*const ());
@@ -337,10 +215,9 @@ entry!("profile_sub_wait", profile_sub_wait, (tm: u64, tma: u64) -> u64,
     owner::reovim_profile_sub_wait(tm, tma, &raw const reovim_profile_wait_time));
 entry!("profile_signed", profile_signed, (tm: u64) -> i64, owner::reovim_profile_signed(tm));
 entry!("profile_cmp", profile_cmp, (tm1: u64, tm2: u64) -> i32, owner::reovim_profile_cmp(tm1, tm2));
-entry!("profile_reset", profile_reset, () -> (),
-    owner::reovim_profile_reset((&raw const reovim_profile_reset_host).cast()));
+entry!("profile_reset", profile_reset, () -> (), owner::reovim_profile_reset());
 entry!("ex_profile", ex_profile, (eap: *mut c_void) -> (),
-    reovim_profile_command(eap, &raw mut pause_time, &raw const reovim_profile_report_host));
+    reovim_profile_command(eap, &raw mut pause_time));
 entry!("get_profile_name", get_profile_name, (_xp: *mut c_void, idx: i32) -> *mut u8,
     owner::reovim_profile_completion_name(idx, pexpand_what, (&raw const pexpand_cmds).cast()));
 entry!("set_context_in_profile_cmd", set_context_in_profile_cmd, (xp: *mut c_void, arg: *const u8) -> (),
@@ -370,7 +247,7 @@ entry!("script_prof_save", script_prof_save, (tm: *mut u64) -> (),
     owner::reovim_profile_script_save(tm, profile()));
 entry!("script_prof_restore", script_prof_restore, (tm: *const u64) -> (),
     owner::reovim_profile_script_restore(tm, profile()));
-entry!("profile_dump", profile_dump, () -> (), reovim_profile_dump(&raw const reovim_profile_report_host));
+entry!("profile_dump", profile_dump, () -> (), reovim_profile_dump());
 entry!("script_line_start", script_line_start, () -> (),
     owner::reovim_profile_script_line_start(profile()));
 entry!("script_line_exec", script_line_exec, () -> (),

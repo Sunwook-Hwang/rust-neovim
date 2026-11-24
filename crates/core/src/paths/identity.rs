@@ -1,10 +1,14 @@
 //! Path comparisons and rewrites that depend on filesystem identity.
-use super::compare::{CompareHost, reovim_path_fnamecmp};
-use super::resolve::{ResolveHost, reovim_path_full_name};
+use super::compare::reovim_path_fnamecmp;
+use super::resolve::reovim_path_full_name;
+use super::retired::{
+    MAXPATHL, expand_env, os_closedir, os_fileid, os_scandir, os_scandir_next, path_link_id,
+    reovim_mbyte_host, utf8proc_grapheme_break_stateful,
+};
 use super::{BACKSLASH, UNIX, reovim_path_after_separator, reovim_path_next, separator};
-use crate::grapheme::{Break, reovim_cluster_len};
+use crate::grapheme::reovim_cluster_len;
 use crate::text::{case_compare::strcasecmp, length, reovim_text_strlcpy};
-use crate::value::mbyte::{MbyteHost, reovim_utf_head_off};
+use crate::value::mbyte::reovim_utf_head_off;
 use core::{ffi::c_void, ptr, slice};
 
 #[derive(Default, PartialEq)]
@@ -14,19 +18,6 @@ pub(super) struct FileId {
     device: u64,
 }
 type Stat = unsafe extern "C" fn(*const u8, *mut FileId) -> bool;
-#[repr(C)]
-pub(super) struct IdentityHost {
-    pub(super) resolve: *const ResolveHost,
-    pub(super) mbyte: *const MbyteHost,
-    pub(super) breaks: Break,
-    pub(super) stat: Stat,
-    pub(super) lstat: Stat,
-    pub(super) expand: unsafe extern "C" fn(*mut u8, *mut u8, i32) -> usize,
-    pub(super) compare: *const CompareHost,
-    pub(super) scan: unsafe extern "C" fn(*mut c_void, *const u8) -> bool,
-    pub(super) next: unsafe extern "C" fn(*mut c_void) -> *const u8,
-    pub(super) close: unsafe extern "C" fn(*mut c_void),
-}
 unsafe fn identity(name: *const u8, stat: Stat) -> Option<FileId> {
     let mut id = FileId::default();
     unsafe { stat(name, &mut id) }.then_some(id)
@@ -41,6 +32,7 @@ unsafe fn prefix_identity(name: *mut u8, end: usize, stat: Stat) -> Option<FileI
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) unsafe extern "C" fn reovim_path_full_compare(
     a: *mut u8,
     b: *const u8,
@@ -50,16 +42,14 @@ pub(super) unsafe extern "C" fn reovim_path_full_compare(
     full_a: *mut u8,
     full_b: *mut u8,
     flags: u32,
-    host: &IdentityHost,
 ) -> i32 {
     unsafe {
-        let resolve = &*host.resolve;
         if expand {
-            (host.expand)(a, expanded, resolve.maxpath as i32);
+            expand_env(a, expanded, MAXPATHL as i32);
         } else {
-            reovim_text_strlcpy(expanded, a, resolve.maxpath);
+            reovim_text_strlcpy(expanded, a, MAXPATHL);
         }
-        match (identity(expanded, host.stat), identity(b, host.stat)) {
+        match (identity(expanded, os_fileid), identity(b, os_fileid)) {
             (Some(a), Some(b)) => {
                 if a == b {
                     1
@@ -69,9 +59,9 @@ pub(super) unsafe extern "C" fn reovim_path_full_compare(
             }
             (None, None) => {
                 if check_name {
-                    reovim_path_full_name(expanded, full_a, resolve.maxpath, false, flags, resolve);
-                    reovim_path_full_name(b, full_b, resolve.maxpath, false, flags, resolve);
-                    if reovim_path_fnamecmp(full_a, full_b, flags, &*host.compare) == 0 {
+                    reovim_path_full_name(expanded, full_a, MAXPATHL, false, flags);
+                    reovim_path_full_name(b, full_b, MAXPATHL, false, flags);
+                    if reovim_path_fnamecmp(full_a, full_b, flags) == 0 {
                         return 7;
                     }
                 }
@@ -86,30 +76,29 @@ pub(super) unsafe extern "C" fn reovim_path_fix_case(
     name: *mut u8,
     candidate: *mut u8,
     directory: *mut c_void,
-    host: &IdentityHost,
 ) {
     unsafe {
-        let Some(id) = identity(name, host.lstat) else {
+        let Some(id) = identity(name, path_link_id) else {
             return;
         };
         let bytes = slice::from_raw_parts(name, length(name));
         let (offset, open) = if let Some(i) = bytes.iter().rposition(|&c| c == b'/') {
             *name.add(i) = 0;
-            let open = (host.scan)(directory, name);
+            let open = os_scandir(directory, name);
             *name.add(i) = b'/';
             (i + 1, open)
         } else {
-            (0, (host.scan)(directory, c".".as_ptr().cast()))
+            (0, os_scandir(directory, c".".as_ptr().cast()))
         };
         if !open {
             return;
         }
         let tail = name.add(offset);
         let size = length(tail);
-        let cap = (*host.resolve).maxpath + 1;
+        let cap = MAXPATHL + 1;
         if offset < cap {
             loop {
-                let entry = (host.next)(directory);
+                let entry = os_scandir_next(directory);
                 if entry.is_null() {
                     break;
                 }
@@ -118,13 +107,13 @@ pub(super) unsafe extern "C" fn reovim_path_fix_case(
                 }
                 reovim_text_strlcpy(candidate, name, cap);
                 reovim_text_strlcpy(candidate.add(offset), entry, cap - offset);
-                if identity(candidate, host.lstat).as_ref() == Some(&id) {
+                if identity(candidate, path_link_id).as_ref() == Some(&id) {
                     ptr::copy_nonoverlapping(entry, tail, size + 1);
                     break;
                 }
             }
         }
-        (host.close)(directory);
+        os_closedir(directory);
     }
 }
 
@@ -138,15 +127,21 @@ unsafe fn remove(name: *mut u8, end: &mut usize, from: usize, to: usize) {
 pub(super) unsafe extern "C" fn reovim_path_simplify(
     name: *mut u8,
     flags: u32,
-    host: &IdentityHost,
+    _host: *const c_void,
 ) -> usize {
     unsafe {
-        let mb = &*host.mbyte;
+        let mb = &reovim_mbyte_host;
         let arabic = *mb.arabic != 0 && *mb.bidi == 0;
         let sep = |i| separator(i32::from(*name.add(i)), flags, false);
         let skip_separators = |mut i| {
             while sep(i) {
-                i += reovim_cluster_len(name.add(i), 0, false, host.breaks, arabic) as usize;
+                i += reovim_cluster_len(
+                    name.add(i),
+                    0,
+                    false,
+                    utf8proc_grapheme_break_stateful,
+                    arabic,
+                ) as usize;
             }
             i
         };
@@ -201,7 +196,7 @@ pub(super) unsafe extern "C" fn reovim_path_simplify(
                 // been removed together, leaving a parent at the path head.
                 let mut strip = !disabled && p == start;
                 if !disabled && p > start {
-                    let existed = prefix_identity(name, p - 1, host.lstat).is_some();
+                    let existed = prefix_identity(name, p - 1, path_link_id).is_some();
                     p -= 1;
                     while p > start
                         && reovim_path_after_separator(name.add(start), name.add(p), flags) == 0
@@ -211,11 +206,11 @@ pub(super) unsafe extern "C" fn reovim_path_simplify(
                     }
                     if !existed {
                         strip = true;
-                    } else if let Some(parent) = prefix_identity(name, tail, host.stat) {
+                    } else if let Some(parent) = prefix_identity(name, tail, os_fileid) {
                         let stripped = if p == start && relative {
-                            identity(c".".as_ptr().cast(), host.stat)
+                            identity(c".".as_ptr().cast(), os_fileid)
                         } else {
-                            prefix_identity(name, p, host.stat)
+                            prefix_identity(name, p, os_fileid)
                         };
                         strip = stripped.as_ref() == Some(&parent);
                     } else {

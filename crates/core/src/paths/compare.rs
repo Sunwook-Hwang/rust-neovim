@@ -1,12 +1,18 @@
 //! Compare filename components, respecting Neovim's case and grapheme settings.
-use super::resolve::{ResolveHost, reovim_path_full_name};
-use super::{
-    Alpha, BACKSLASH, WINDOWS, reovim_path_after_separator, reovim_path_tail_sep, separator, tail,
+use super::resolve::reovim_path_full_name;
+#[cfg(windows)]
+use super::retired::_getdrive;
+use super::retired::{
+    UTF8PROC_CASEFOLD, isalpha, reovim_option_host, utf8proc_decompose_char,
+    utf8proc_grapheme_break_stateful,
 };
-use crate::grapheme::{Break, reovim_cluster_len};
-use crate::options::{OptionHost, reovim_copy_option_part};
+use super::{
+    BACKSLASH, WINDOWS, reovim_path_after_separator, reovim_path_tail_sep, separator, tail,
+};
+use crate::grapheme::reovim_cluster_len;
+use crate::options::reovim_copy_option_part;
 use crate::text::length;
-use crate::text_unicode::{Decompose, reovim_text_strchr};
+use crate::text_unicode::reovim_text_strchr;
 use crate::utf8::reovim_utf_ptr2char;
 use crate::value::mbyte::{reovim_mb_strcmp_ic, reovim_mb_toupper};
 use core::slice;
@@ -16,59 +22,17 @@ unsafe extern "C" {
     fn strncmp(a: *const core::ffi::c_char, b: *const core::ffi::c_char, len: usize) -> i32;
 }
 
-#[repr(C)]
-pub(super) struct CompareHost {
-    pub(super) options: *const OptionHost,
-    pub(super) breaks: Break,
-    pub(super) alpha: Alpha,
-    pub(super) ignore_case: *const i32,
-    pub(super) fold_option: i32,
-    pub(super) decompose: Decompose,
-    pub(super) current_drive: Option<unsafe extern "C" fn() -> i32>,
-}
-
 const K_OPT_FILEIGNORECASE: i32 = 96;
 
 #[inline]
-pub(super) unsafe fn ignore_case(host: &CompareHost) -> bool {
+pub(super) unsafe fn ignore_case() -> bool {
     unsafe {
-        if !host.ignore_case.is_null() {
-            *host.ignore_case != 0
-        } else {
-            let opt = ((*host.options).option)(K_OPT_FILEIGNORECASE);
-            let varp = *(opt
-                .cast::<u8>()
-                .add((*host.options).option_var)
-                .cast::<*const i32>());
-            *varp != 0
-        }
-    }
-}
-
-#[cfg(test)]
-impl CompareHost {
-    pub(super) fn for_test(alpha: Alpha) -> Self {
-        unsafe extern "C" fn no_break(_: i32, _: i32, _: *mut i32) -> bool {
-            false
-        }
-        unsafe extern "C" fn no_decompose(
-            _: i32,
-            _: *mut i32,
-            _: isize,
-            _: i32,
-            _: *mut i32,
-        ) -> isize {
-            0
-        }
-        Self {
-            options: core::ptr::null(),
-            breaks: no_break,
-            alpha,
-            ignore_case: core::ptr::null(),
-            fold_option: 0,
-            decompose: no_decompose,
-            current_drive: None,
-        }
+        let opt = (reovim_option_host.option)(K_OPT_FILEIGNORECASE);
+        let varp = *(opt
+            .cast::<u8>()
+            .add(reovim_option_host.option_var)
+            .cast::<*const i32>());
+        *varp != 0
     }
 }
 
@@ -77,15 +41,15 @@ pub(super) unsafe extern "C" fn reovim_path_compare(
     b: *const u8,
     max: i32,
     flags: u32,
-    host: &CompareHost,
 ) -> i32 {
     unsafe {
-        let mb = &*(*host.options).mbyte;
+        let mb = &*reovim_option_host.mbyte;
         let arabic = *mb.arabic != 0 && *mb.bidi == 0;
-        let cluster = |p| reovim_cluster_len(p, 0, false, host.breaks, arabic) as usize;
+        let cluster =
+            |p| reovim_cluster_len(p, 0, false, utf8proc_grapheme_break_stateful, arabic) as usize;
         let slash = |c| c == 47 || (flags & BACKSLASH != 0 && c == 92);
         let fold = |c| {
-            if ignore_case(host) {
+            if ignore_case() {
                 reovim_mb_toupper(c, mb)
             } else {
                 c
@@ -137,9 +101,8 @@ pub(super) unsafe extern "C" fn reovim_path_compare_slots(
     a: *const *const u8,
     b: *const *const u8,
     flags: u32,
-    host: &CompareHost,
 ) -> i32 {
-    unsafe { reovim_path_compare(*a, *b, -1, flags, host) }
+    unsafe { reovim_path_compare(*a, *b, -1, flags) }
 }
 
 pub(super) unsafe extern "C" fn reovim_path_same_directory(
@@ -148,34 +111,31 @@ pub(super) unsafe extern "C" fn reovim_path_same_directory(
     full: *mut u8,
     cap: usize,
     flags: u32,
-    host: &CompareHost,
-    resolve: &ResolveHost,
 ) -> bool {
     unsafe {
         if first.is_null() || second.is_null() {
             return false;
         }
-        reovim_path_full_name(first, full, cap, false, flags, resolve);
-        let a = reovim_path_tail_sep(full, flags, host.alpha).offset_from(full);
-        let b = reovim_path_tail_sep(second, flags, host.alpha).offset_from(second);
-        a == b && reovim_path_compare(full, second, a as i32, flags, host) == 0
+        reovim_path_full_name(first, full, cap, false, flags);
+        let a = reovim_path_tail_sep(full, flags, isalpha).offset_from(full);
+        let b = reovim_path_tail_sep(second, flags, isalpha).offset_from(second);
+        a == b && reovim_path_compare(full, second, a as i32, flags) == 0
     }
 }
 
 pub(super) unsafe extern "C" fn reovim_path_with_extension(
     name: *const u8,
     extension: *const u8,
-    host: &CompareHost,
 ) -> bool {
     unsafe {
         let bytes = slice::from_raw_parts(name, length(name));
         bytes.iter().rposition(|&c| c == b'.').is_some_and(|dot| {
             reovim_mb_strcmp_ic(
-                ignore_case(host),
+                ignore_case(),
                 name.add(dot + 1),
                 extension,
-                host.fold_option,
-                host.decompose,
+                UTF8PROC_CASEFOLD,
+                utf8proc_decompose_char,
                 strcmp,
             ) == 0
         })
@@ -186,7 +146,6 @@ pub(super) unsafe extern "C" fn reovim_path_match_suffix(
     name: *const u8,
     mut option: *mut u8,
     flags: u32,
-    host: &CompareHost,
 ) -> bool {
     unsafe {
         let len = length(name);
@@ -197,14 +156,14 @@ pub(super) unsafe extern "C" fn reovim_path_match_suffix(
                 suffix.as_mut_ptr(),
                 suffix.len(),
                 c".,".as_ptr().cast_mut().cast(),
-                host.options,
+                &raw const reovim_option_host,
             );
             if n == 0 {
-                if reovim_text_strchr(tail(name, flags, host.alpha), 46).is_null() {
+                if reovim_text_strchr(tail(name, flags, isalpha), 46).is_null() {
                     return true;
                 }
             } else if len >= n
-                && reovim_path_fnamencmp(suffix.as_ptr(), name.add(len - n), n, flags, host) == 0
+                && reovim_path_fnamencmp(suffix.as_ptr(), name.add(len - n), n, flags) == 0
             {
                 return true;
             }
@@ -217,18 +176,17 @@ pub(super) unsafe extern "C" fn reovim_path_fnamecmp(
     a: *const u8,
     b: *const u8,
     flags: u32,
-    host: &CompareHost,
 ) -> i32 {
     unsafe {
         if flags & BACKSLASH != 0 {
-            reovim_path_fnamencmp(a, b, length(a).max(length(b)), flags, host)
+            reovim_path_fnamencmp(a, b, length(a).max(length(b)), flags)
         } else {
             reovim_mb_strcmp_ic(
-                ignore_case(host),
+                ignore_case(),
                 a,
                 b,
-                host.fold_option,
-                host.decompose,
+                UTF8PROC_CASEFOLD,
+                utf8proc_decompose_char,
                 strcmp,
             )
         }
@@ -240,10 +198,9 @@ pub(super) unsafe extern "C" fn reovim_path_fnamencmp(
     mut b: *const u8,
     mut len: usize,
     flags: u32,
-    host: &CompareHost,
 ) -> i32 {
     unsafe {
-        let ignore = ignore_case(host);
+        let ignore = ignore_case();
         if flags & BACKSLASH == 0 {
             return if ignore {
                 crate::text_unicode::reovim_text_utf_compare(
@@ -251,20 +208,21 @@ pub(super) unsafe extern "C" fn reovim_path_fnamencmp(
                     b,
                     len,
                     len,
-                    host.fold_option,
-                    host.decompose,
+                    UTF8PROC_CASEFOLD,
+                    utf8proc_decompose_char,
                 )
             } else {
                 strncmp(a.cast(), b.cast(), len)
             };
         }
-        let mb = &*(*host.options).mbyte;
+        let mb = &*reovim_option_host.mbyte;
         let arabic = *mb.arabic != 0 && *mb.bidi == 0;
-        let cluster = |p| reovim_cluster_len(p, 0, false, host.breaks, arabic) as usize;
+        let cluster =
+            |p| reovim_cluster_len(p, 0, false, utf8proc_grapheme_break_stateful, arabic) as usize;
         let slash = |c| matches!(c, 47 | 92);
         let fold = |c| {
             if ignore {
-                crate::text_unicode::reovim_text_fold(c, host.fold_option, host.decompose)
+                crate::text_unicode::reovim_text_fold(c, UTF8PROC_CASEFOLD, utf8proc_decompose_char)
             } else {
                 c
             }
@@ -279,7 +237,14 @@ pub(super) unsafe extern "C" fn reovim_path_fnamencmp(
                     let first = cluster(b);
                     let next = b.add(first);
                     cb = reovim_utf_ptr2char(next);
-                    if cb == 58 && host.current_drive.is_some_and(|current| current() == drive) {
+                    #[cfg(windows)]
+                    let matches_drive = cb == 58 && _getdrive() == drive;
+                    #[cfg(not(windows))]
+                    let matches_drive = {
+                        let _ = drive;
+                        false
+                    };
+                    if matches_drive {
                         b = next.add(cluster(next));
                         break;
                     }

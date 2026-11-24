@@ -448,7 +448,7 @@ pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
                 let mut first_line = line;
                 let mut line_matches = Vec::<LineData>::new();
                 if !got_match {
-                    ((*(*n.lifecycle).buffers).mark)();
+                    super::ex_cmds_retired::setpcmark();
                     got_match = true;
                 }
                 'matches: loop {

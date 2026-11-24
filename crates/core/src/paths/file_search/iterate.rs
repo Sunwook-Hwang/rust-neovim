@@ -1,7 +1,8 @@
 //! Resume a depth-first file search and ascend to each permitted parent directory.
 use super::{
-    ApiString, Context, Stack,
-    init::{InitHost, append, needs_separator},
+    ApiString, Context, PATHSEPSTR, STATE_HOST, Stack,
+    init::{append, needs_separator},
+    isalpha,
     state::*,
 };
 use crate::allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz};
@@ -15,7 +16,6 @@ type Expand =
 
 #[repr(C)]
 pub(super) struct WalkCfg {
-    pub(super) init: *const InitHost,
     pub(super) options: *const OptionHost,
     pub(super) interrupted: *const bool,
     pub(super) breakcheck: unsafe extern "C-unwind" fn(),
@@ -35,8 +35,8 @@ unsafe fn children(
     h: &WalkCfg,
 ) -> Result<ApiString, ()> {
     unsafe {
-        let init = &*h.init;
-        let state = &*init.state;
+        let state = &STATE_HOST;
+        let sep = PATHSEPSTR.as_ptr();
         let cap = state.maxpath;
         let fixed = (*stack).fixed;
         let mut rest = (*stack).wild;
@@ -54,7 +54,7 @@ unsafe fn children(
             }
             append(file, start.data, start.size);
             if needs_separator(start, flags) {
-                append(file, init.sep, 1);
+                append(file, sep, 1);
             }
         }
         if file.size + fixed.size + 1 >= cap {
@@ -62,7 +62,7 @@ unsafe fn children(
         }
         append(file, fixed.data, fixed.size);
         if needs_separator(fixed, flags) {
-            append(file, init.sep, 1);
+            append(file, sep, 1);
         }
         if *rest.data != 0 {
             if starts(rest.data, b"**") {
@@ -131,11 +131,11 @@ unsafe fn check_names(
     h: &WalkCfg,
 ) -> Result<bool, ()> {
     unsafe {
-        let init = &*h.init;
-        let state = &*init.state;
+        let state = &STATE_HOST;
+        let sep = PATHSEPSTR.as_ptr();
         for i in (*stack).index..(*stack).count {
             let dir = *(*stack).names.add(i as usize);
-            if reovim_path_with_url(dir) == 0 && !(init.isdir)(dir) {
+            if reovim_path_with_url(dir) == 0 && !crate::filesystem::reovim_os_isdir(dir) {
                 continue;
             }
             let n = length(dir);
@@ -145,7 +145,7 @@ unsafe fn check_names(
             file.size = 0;
             append(file, dir, n);
             if needs_separator(ApiString { data: dir, size: n }, flags) {
-                append(file, init.sep, 1);
+                append(file, sep, 1);
             }
             append(file, (*ctx).file.data, length((*ctx).file.data));
             let base = file.size;
@@ -158,7 +158,9 @@ unsafe fn check_names(
                 let url = reovim_path_with_url(file.data) != 0;
                 if url
                     || ((h.exists)(file.data)
-                        && ((*ctx).what == 2 || (((*ctx).what == 1) == (init.isdir)(file.data))))
+                        && ((*ctx).what == 2
+                            || (((*ctx).what == 1)
+                                == crate::filesystem::reovim_os_isdir(file.data))))
                 {
                     let visited = reovim_file_search_visit(
                         &raw mut (*(*ctx).files).visited,
@@ -175,13 +177,17 @@ unsafe fn check_names(
                             file.size = (h.simplify)(file.data);
                         }
                         let scratch = state.scratch;
-                        if (init.cwd)((*scratch).data, state.maxpath) != 0 {
+                        if crate::filesystem::operations::reovim_os_dirname(
+                            (*scratch).data,
+                            state.maxpath,
+                        ) != 0
+                        {
                             (*scratch).size = length((*scratch).data);
                             let short = reovim_path_shorten(
                                 file.data,
                                 (*scratch).data,
                                 flags,
-                                init.alpha,
+                                isalpha,
                                 state.compare_n,
                             );
                             if !short.is_null() {
@@ -221,17 +227,16 @@ unsafe fn push_dirs(
     ctx: *mut Context,
     wild: ApiString,
     star: bool,
-    h: &WalkCfg,
+    _h: &WalkCfg,
 ) {
     unsafe {
-        let init = &*h.init;
-        let state = &*init.state;
+        let state = &STATE_HOST;
         for i in (*stack).index..(*stack).count {
             let dir = *(*stack).names.add(i as usize);
             if star && (state.compare)(dir, (*stack).fixed.data) == 0 {
                 continue;
             }
-            if (init.isdir)(dir) {
+            if crate::filesystem::reovim_os_isdir(dir) {
                 let next = reovim_file_search_stack_new(
                     dir,
                     length(dir),
@@ -255,7 +260,7 @@ unsafe fn process(
     h: &WalkCfg,
 ) -> Result<bool, ()> {
     unsafe {
-        let state = &*(*h.init).state;
+        let state = &STATE_HOST;
         let fixed = (*stack).fixed;
         let wild = (*stack).wild;
         let seen = (*stack).names.is_null()
@@ -303,8 +308,8 @@ pub(super) unsafe fn reovim_file_search_next(
         if ctx.is_null() {
             return ptr::null_mut();
         }
-        let init = &*h.init;
-        let state = &*init.state;
+        let state = &STATE_HOST;
+        let sep = PATHSEPSTR.as_ptr();
         // Clearing all visited lists leaves the active headers empty. Recreate
         // them before the first access, including for a freshly reset context.
         if (*ctx).files.is_null() {
@@ -373,7 +378,7 @@ pub(super) unsafe fn reovim_file_search_next(
             file.size = 0;
             append(&mut file, start, (*ctx).start.size);
             if needs_separator((*ctx).start, flags) {
-                append(&mut file, init.sep, 1);
+                append(&mut file, sep, 1);
             }
             append(&mut file, (*ctx).fixed.data, (*ctx).fixed.size);
             let stack = reovim_file_search_stack_new(

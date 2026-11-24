@@ -1,30 +1,14 @@
 //! Profile reports traverse Native script/function objects without C control loops.
 use super::*;
-use crate::hashtab::HashTable;
-use crate::value::expression::evaluator::{parser::ScriptContext, userfunc::ExCommand};
+use crate::profile_retired::{
+    IOSIZE, IObuff, do_profiling, ex_breakadd, expand_env_save_opt, func_tbl_get, get_scriptname,
+    hash_removed, message_buffer, os_fopen, os_hrtime, profile_fname, reovim_profile_error,
+    reovim_profile_not_open, reovim_profile_set_flag, reovim_profile_wait_time, script_items,
+    vim_fgets, xfree, xmalloc,
+};
+use crate::value::expression::evaluator::userfunc::ExCommand;
 use core::{ffi::CStr, mem::offset_of, ptr};
-#[repr(C)]
-pub struct ReportHost {
-    profile: *const ProfileHost,
-    reset: *const ResetHost,
-    table: unsafe extern "C" fn() -> *mut HashTable,
-    removed: *const u8,
-    filename: *mut *mut u8,
-    allocate: unsafe extern "C" fn(usize) -> *mut c_void,
-    free: unsafe extern "C" fn(*mut c_void),
-    message_buffer: *mut u8,
-    script_name: unsafe extern "C" fn(ScriptContext, *mut bool) -> *mut u8,
-    open: unsafe extern "C" fn(*const u8, *const u8) -> *mut c_void,
-    read: unsafe extern "C" fn(*mut u8, i32, *mut c_void) -> bool,
-    io: *mut u8,
-    io_size: i32,
-    not_open: unsafe extern "C" fn(*const u8),
-    state: *mut i32,
-    expand: unsafe extern "C" fn(*mut u8, bool) -> *mut u8,
-    set_profiling: unsafe extern "C" fn(i64),
-    error: unsafe extern "C" fn(*const u8),
-    break_add: unsafe extern "C" fn(*mut ExCommand),
-}
+
 unsafe extern "C" {
     fn fprintf(file: *mut c_void, format: *const u8, ...) -> i32;
     fn fclose(file: *mut c_void) -> i32;
@@ -35,8 +19,8 @@ unsafe extern "C" {
         compare: unsafe extern "C" fn(*const c_void, *const c_void) -> i32,
     );
 }
-unsafe fn message(h: &ReportHost, time: u64) -> *const u8 {
-    unsafe { reovim_profile_msg(time, h.message_buffer, 50) }
+unsafe fn message(time: u64) -> *const u8 {
+    unsafe { reovim_profile_msg(time, (&raw mut message_buffer).cast(), 50) }
 }
 /// # Safety
 /// File and Native timing pointers are live for report emission.
@@ -47,21 +31,19 @@ pub unsafe extern "C" fn reovim_profile_report_line(
     total: *const u64,
     own: *const u64,
     prefer_self: bool,
-    host: *const ReportHost,
 ) {
     unsafe {
-        let h = &*host;
         if count > 0 {
             fprintf(file, c"%5d ".as_ptr().cast(), count);
             if prefer_self && *total == *own {
                 fprintf(file, c"           ".as_ptr().cast());
             } else {
-                fprintf(file, c"%s ".as_ptr().cast(), message(h, *total));
+                fprintf(file, c"%s ".as_ptr().cast(), message(*total));
             }
             if !prefer_self && *total == *own {
                 fprintf(file, c"           ".as_ptr().cast());
             } else {
-                fprintf(file, c"%s ".as_ptr().cast(), message(h, *own));
+                fprintf(file, c"%s ".as_ptr().cast(), message(*own));
             }
         } else {
             fprintf(file, c"                            ".as_ptr().cast());
@@ -77,7 +59,6 @@ pub unsafe extern "C" fn reovim_profile_report_sorted(
     length: i32,
     title: *const u8,
     prefer_self: bool,
-    host: *const ReportHost,
 ) {
     unsafe {
         fprintf(
@@ -97,7 +78,6 @@ pub unsafe extern "C" fn reovim_profile_report_sorted(
                 ptr::addr_of!((*fp).time_total),
                 ptr::addr_of!((*fp).time_self),
                 prefer_self,
-                host,
             );
             let name = ptr::addr_of!((*fp).name).cast::<u8>();
             if *name == 128 {
@@ -112,24 +92,19 @@ pub unsafe extern "C" fn reovim_profile_report_sorted(
 /// # Safety
 /// Hash table and function arrays are the Native profiling objects for this thread.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_profile_report_functions(
-    file: *mut c_void,
-    host: *const ReportHost,
-) {
+pub unsafe extern "C" fn reovim_profile_report_functions(file: *mut c_void) {
     unsafe {
-        let h = &*host;
-        let table = (h.table)();
+        let table = func_tbl_get();
         let mut length = 0i32;
         let mut todo = (*table).used as i32;
         if todo == 0 {
             return;
         }
-        let sorted =
-            (h.allocate)(size_of::<*mut Function>() * todo as usize).cast::<*mut Function>();
+        let sorted = xmalloc(size_of::<*mut Function>() * todo as usize).cast::<*mut Function>();
         let mut item = (*table).array;
         while todo > 0 {
             let key = (*item).key;
-            if !key.is_null() && key != h.removed {
+            if !key.is_null() && key != &raw const hash_removed {
                 todo -= 1;
                 let fp = key
                     .sub(offset_of!(Function, name))
@@ -146,7 +121,7 @@ pub unsafe extern "C" fn reovim_profile_report_functions(
                     }
                     if (*fp).script.id != 0 {
                         let mut owned = false;
-                        let name = (h.script_name)((*fp).script, &mut owned);
+                        let name = get_scriptname((*fp).script, &mut owned);
                         fprintf(
                             file,
                             c"    Defined: %s:%d\n".as_ptr().cast(),
@@ -154,7 +129,7 @@ pub unsafe extern "C" fn reovim_profile_report_functions(
                             (*fp).script.line,
                         );
                         if owned {
-                            (h.free)(name.cast());
+                            xfree(name.cast());
                         }
                     }
                     if (*fp).time_count == 1 {
@@ -165,12 +140,12 @@ pub unsafe extern "C" fn reovim_profile_report_functions(
                     fprintf(
                         file,
                         c"Total time: %s\n".as_ptr().cast(),
-                        message(h, (*fp).time_total),
+                        message((*fp).time_total),
                     );
                     fprintf(
                         file,
                         c" Self time: %s\n".as_ptr().cast(),
-                        message(h, (*fp).time_self),
+                        message((*fp).time_self),
                     );
                     fprintf(file, c"\n".as_ptr().cast());
                     fprintf(file, c"count  total (s)   self (s)\n".as_ptr().cast());
@@ -184,7 +159,6 @@ pub unsafe extern "C" fn reovim_profile_report_functions(
                                 (*fp).line_total.add(i as usize),
                                 (*fp).line_self.add(i as usize),
                                 true,
-                                h,
                             );
                             fprintf(file, c"%s\n".as_ptr().cast(), text);
                         }
@@ -202,28 +176,27 @@ pub unsafe extern "C" fn reovim_profile_report_functions(
                 size_of::<*mut Function>(),
                 reovim_profile_total_compare,
             );
-            reovim_profile_report_sorted(file, sorted, length, c"TOTAL".as_ptr().cast(), false, h);
+            reovim_profile_report_sorted(file, sorted, length, c"TOTAL".as_ptr().cast(), false);
             qsort(
                 sorted.cast(),
                 length as usize,
                 size_of::<*mut Function>(),
                 reovim_profile_self_compare,
             );
-            reovim_profile_report_sorted(file, sorted, length, c"SELF".as_ptr().cast(), true, h);
+            reovim_profile_report_sorted(file, sorted, length, c"SELF".as_ptr().cast(), true);
         }
-        (h.free)(sorted.cast());
+        xfree(sorted.cast());
     }
 }
 /// # Safety
 /// Script line arrays and the shared Native I/O buffer remain valid while reporting.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_profile_report_scripts(file: *mut c_void, host: *const ReportHost) {
+pub unsafe extern "C" fn reovim_profile_report_scripts(file: *mut c_void) {
     unsafe {
-        let h = &*host;
-        let p = &*h.profile;
+        let io = &raw mut IObuff;
         let mut id = 1i32;
-        while id <= (*p.scripts).len {
-            let si = *(*p.scripts).data.cast::<*mut Script>().add(id as usize - 1);
+        while id <= script_items.len {
+            let si = *script_items.data.cast::<*mut Script>().add(id as usize - 1);
             if (*si).profiling {
                 fprintf(file, c"SCRIPT  %s\n".as_ptr().cast(), (*si).name);
                 if (*si).count == 1 {
@@ -234,31 +207,31 @@ pub unsafe extern "C" fn reovim_profile_report_scripts(file: *mut c_void, host: 
                 fprintf(
                     file,
                     c"Total time: %s\n".as_ptr().cast(),
-                    message(h, (*si).total),
+                    message((*si).total),
                 );
                 fprintf(
                     file,
                     c" Self time: %s\n".as_ptr().cast(),
-                    message(h, (*si).own),
+                    message((*si).own),
                 );
                 fprintf(file, c"\n".as_ptr().cast());
                 fprintf(file, c"count  total (s)   self (s)\n".as_ptr().cast());
-                let source = (h.open)((*si).name, c"r".as_ptr().cast());
+                let source = os_fopen((*si).name, c"r".as_ptr().cast());
                 if source.is_null() {
                     fprintf(file, c"Cannot open file!\n".as_ptr().cast());
                 } else {
                     let mut i = 0i32;
                     loop {
-                        if (h.read)(h.io, h.io_size, source) {
+                        if vim_fgets(io, IOSIZE, source) {
                             break;
                         }
-                        let mut n = h.io_size as usize - 2;
-                        if *h.io.add(n) != 0 && *h.io.add(n) != 10 {
-                            while n > 0 && *h.io.add(n) & 0xc0 == 0x80 {
+                        let mut n = IOSIZE as usize - 2;
+                        if *io.add(n) != 0 && *io.add(n) != 10 {
+                            while n > 0 && *io.add(n) & 0xc0 == 0x80 {
                                 n -= 1;
                             }
-                            *h.io.add(n) = 10;
-                            *h.io.add(n + 1) = 0;
+                            *io.add(n) = 10;
+                            *io.add(n + 1) = 0;
                         }
                         if i < (*si).lines.len {
                             let line = &*(*si).lines.data.cast::<ScriptLine>().add(i as usize);
@@ -267,16 +240,16 @@ pub unsafe extern "C" fn reovim_profile_report_scripts(file: *mut c_void, host: 
                                 if line.total == line.own {
                                     fprintf(file, c"           ".as_ptr().cast());
                                 } else {
-                                    fprintf(file, c"%s ".as_ptr().cast(), message(h, line.total));
+                                    fprintf(file, c"%s ".as_ptr().cast(), message(line.total));
                                 }
-                                fprintf(file, c"%s ".as_ptr().cast(), message(h, line.own));
+                                fprintf(file, c"%s ".as_ptr().cast(), message(line.own));
                             } else {
                                 fprintf(file, c"                            ".as_ptr().cast());
                             }
                         } else {
                             fprintf(file, c"                            ".as_ptr().cast());
                         }
-                        fprintf(file, c"%s".as_ptr().cast(), h.io);
+                        fprintf(file, c"%s".as_ptr().cast(), io);
                         i = i.wrapping_add(1);
                     }
                     fclose(source);
@@ -290,18 +263,17 @@ pub unsafe extern "C" fn reovim_profile_report_scripts(file: *mut c_void, host: 
 /// # Safety
 /// Native filename and report callbacks preserve the profile stream ownership.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_profile_dump(host: *const ReportHost) {
+pub unsafe extern "C" fn reovim_profile_dump() {
     unsafe {
-        let h = &*host;
-        if (*h.filename).is_null() {
+        if profile_fname.is_null() {
             return;
         }
-        let file = (h.open)(*h.filename, c"w".as_ptr().cast());
+        let file = os_fopen(profile_fname, c"w".as_ptr().cast());
         if file.is_null() {
-            (h.not_open)(*h.filename);
+            reovim_profile_not_open(profile_fname);
         } else {
-            reovim_profile_report_scripts(file, h);
-            reovim_profile_report_functions(file, h);
+            reovim_profile_report_scripts(file);
+            reovim_profile_report_functions(file);
             fclose(file);
         }
     }
@@ -309,26 +281,20 @@ pub unsafe extern "C" fn reovim_profile_dump(host: *const ReportHost) {
 /// # Safety
 /// Command and pause timer follow Native Ex and profiling-state layouts.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_profile_command(
-    command: *mut ExCommand,
-    pause: *mut u64,
-    host: *const ReportHost,
-) {
+pub unsafe extern "C" fn reovim_profile_command(command: *mut ExCommand, pause: *mut u64) {
     unsafe {
-        let h = &*host;
-        let p = &*h.profile;
         let arg = (*command).arg;
         let end = crate::text::reovim_text_skiptowhite(arg);
         let length = end.offset_from(arg) as usize;
         let tail = crate::text::reovim_text_skipwhite(end);
         if length == 5 && core::slice::from_raw_parts(arg, 5) == b"start" && *tail != 0 {
-            (h.free)((*h.filename).cast());
-            *h.filename = (h.expand)(tail, true);
-            *h.state = 1;
-            *p.wait.cast_mut() = 0;
-            (h.set_profiling)(1);
-        } else if *h.state == 0 {
-            (h.error)(
+            xfree(profile_fname.cast());
+            profile_fname = expand_env_save_opt(tail, true);
+            do_profiling = 1;
+            reovim_profile_wait_time = 0;
+            reovim_profile_set_flag(1);
+        } else if do_profiling == 0 {
+            reovim_profile_error(
                 c"E750: First use \":profile start {fname}\""
                     .as_ptr()
                     .cast(),
@@ -336,52 +302,27 @@ pub unsafe extern "C" fn reovim_profile_command(
         } else {
             match CStr::from_ptr(arg.cast()).to_bytes() {
                 b"stop" => {
-                    reovim_profile_dump(h);
-                    *h.state = 0;
-                    (h.set_profiling)(0);
-                    reovim_profile_reset(h.reset);
+                    reovim_profile_dump();
+                    do_profiling = 0;
+                    reovim_profile_set_flag(0);
+                    reovim_profile_reset();
                 }
                 b"pause" => {
-                    if *h.state == 1 {
-                        *pause = (p.clock)();
+                    if do_profiling == 1 {
+                        *pause = os_hrtime();
                     }
-                    *h.state = 2;
+                    do_profiling = 2;
                 }
                 b"continue" => {
-                    if *h.state == 2 {
-                        *pause = (p.clock)().wrapping_sub(*pause);
-                        *p.wait.cast_mut() = (*p.wait).wrapping_add(*pause);
+                    if do_profiling == 2 {
+                        *pause = os_hrtime().wrapping_sub(*pause);
+                        reovim_profile_wait_time = reovim_profile_wait_time.wrapping_add(*pause);
                     }
-                    *h.state = 1;
+                    do_profiling = 1;
                 }
-                b"dump" => reovim_profile_dump(h),
-                _ => (h.break_add)(command),
+                b"dump" => reovim_profile_dump(),
+                _ => ex_breakadd(command),
             }
         }
     }
 }
-
-crate::foundations::layout!(
-    reovim_final_layout_10,
-    ReportHost {
-        profile,
-        reset,
-        table,
-        removed,
-        filename,
-        allocate,
-        free,
-        message_buffer,
-        script_name,
-        open,
-        read,
-        io,
-        io_size,
-        not_open,
-        state,
-        expand,
-        set_profiling,
-        error,
-        break_add
-    }
-);

@@ -35,9 +35,6 @@ pub struct SubstitutionHost {
     pub shell_quote: *const *mut u8,
     pub shell_redir: *const *mut u8,
     pub unix: bool,
-    pub identifier: unsafe extern "C" fn(i32) -> bool,
-    pub rem_backslash: unsafe extern "C" fn(*const u8) -> bool,
-    pub invocation: unsafe extern "C" fn(*mut u8, *mut usize) -> *mut u8,
 }
 unsafe fn format_percent_s(out: *mut u8, size: usize, fmt: *const u8, value: *const u8) {
     unsafe {
@@ -276,7 +273,7 @@ pub(crate) unsafe extern "C" fn reovim_vimgrep_pattern(
 ) -> *mut u8 {
     unsafe {
         let h = &*host;
-        if (h.identifier)(i32::from(*p)) {
+        if super::ex_cmds_retired::vim_isIDc(i32::from(*p)) {
             if !subject.is_null() {
                 *subject = p;
             }
@@ -327,10 +324,9 @@ pub(crate) unsafe extern "C" fn reovim_vimgrep_pattern(
 /// Shell command is terminated and rem_backslash observes current Native option state.
 pub(crate) unsafe extern "C" fn reovim_filter_pipe(
     cmd: *const u8,
-    host: *const SubstitutionHost,
+    _host: *const SubstitutionHost,
 ) -> *mut u8 {
     unsafe {
-        let h = &*host;
         let mut quoted = false;
         let mut p = cmd;
         while *p != 0 {
@@ -339,7 +335,7 @@ pub(crate) unsafe extern "C" fn reovim_filter_pipe(
             }
             if *p == b'"' {
                 quoted = !quoted;
-            } else if (h.rem_backslash)(p) {
+            } else if super::ex_cmds_retired::rem_backslash(p) {
                 p = p.add(1);
             }
             p = p.add(1);
@@ -427,9 +423,18 @@ pub(crate) unsafe extern "C" fn reovim_filter_command(
 ) -> *mut u8 {
     unsafe {
         let h = &*host;
-        let fish = h.unix && prefix((h.invocation)(*h.shell, ptr::null_mut()), b"fish");
-        let pwsh = prefix((h.invocation)(*h.shell, ptr::null_mut()), b"pwsh")
-            || prefix((h.invocation)(*h.shell, ptr::null_mut()), b"powershell");
+        let fish = h.unix
+            && prefix(
+                super::ex_cmds_retired::invocation_path_tail(*h.shell, ptr::null_mut()),
+                b"fish",
+            );
+        let pwsh = prefix(
+            super::ex_cmds_retired::invocation_path_tail(*h.shell, ptr::null_mut()),
+            b"pwsh",
+        ) || prefix(
+            super::ex_cmds_retired::invocation_path_tail(*h.shell, ptr::null_mut()),
+            b"powershell",
+        );
         let mut len = string_len(cmd) + 1;
         len += if fish {
             b"begin; ; end".len()
@@ -546,9 +551,6 @@ crate::foundations::layout!(
         shell,
         shell_quote,
         shell_redir,
-        unix,
-        identifier,
-        rem_backslash,
-        invocation
+        unix
     }
 );

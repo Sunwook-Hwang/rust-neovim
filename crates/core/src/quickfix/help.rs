@@ -41,12 +41,14 @@ unsafe fn location(new: *mut bool) -> *mut Stack {
 unsafe fn file(list: *mut List, name: *mut u8, m: *mut Match) {
     unsafe {
         let help = &retired::reovim_help_host;
-        let fd = (help.open)(name, c"r".as_ptr().cast());
+        let fd = crate::command::help::retired::os_fopen(name, c"r".as_ptr().cast());
         if fd.is_null() {
             return;
         }
         let mut line = 1i32;
-        while !(help.gets)(help.io, help.io_size as i32, fd) && !retired::got_int {
+        while !crate::command::help::retired::vim_fgets(help.io, help.io_size as i32, fd)
+            && !retired::got_int
+        {
             if regex::reovim_vim_regexec_string(
                 m,
                 help.io,
@@ -84,21 +86,26 @@ unsafe fn file(list: *mut List, name: *mut u8, m: *mut Match) {
                 }
             }
             line = line.wrapping_add(1);
-            (help.breakcheck)();
+            crate::command::help::retired::line_breakcheck();
         }
-        (help.close)(fd);
+        crate::command::help::retired::fclose(fd);
     }
 }
 unsafe fn directory(list: *mut List, dir: *mut u8, m: *mut Match, lang: *const u8) {
     unsafe {
-        let help = &retired::reovim_help_host;
-        (help.pathsep)(dir);
+        crate::command::help::retired::add_pathsep(dir);
         let suffix = b"doc/*.\\(txt\\|??x\\)\0";
         ptr::copy_nonoverlapping(suffix.as_ptr(), dir.add(string_len(dir)), suffix.len());
         let mut count = 0;
         let mut names = ptr::null_mut();
         let mut pattern = dir;
-        if (help.expand_wildcards)(1, &mut pattern, &mut count, &mut names, FLAGS[0]) == 1
+        if crate::command::help::retired::gen_expand_wildcards(
+            1,
+            &mut pattern,
+            &mut count,
+            &mut names,
+            FLAGS[0],
+        ) == 1
             && count > 0
         {
             for i in 0..count {
@@ -118,7 +125,7 @@ unsafe fn directory(list: *mut List, dir: *mut u8, m: *mut Match, lang: *const u
                 }
                 file(list, name, m);
             }
-            (help.free_wild)(count, names);
+            crate::command::help::retired::FreeWild(count, names);
         }
     }
 }

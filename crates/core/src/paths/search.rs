@@ -1,7 +1,7 @@
 //! Expand search directories and find the shortest distinguishing path suffix.
-use super::compare::{CompareHost, reovim_path_fnamecmp};
-use super::identity::{IdentityHost, reovim_path_simplify};
-use super::resolve::ResolveHost;
+use super::compare::reovim_path_fnamecmp;
+use super::identity::reovim_path_simplify;
+use super::retired::{MAXPATHL, PATHSEP_STR, os_dirname, reovim_allocation_host};
 use super::{Alpha, Compare, WINDOWS, absolute, reovim_path_shorten, separator, tail, with_url};
 use crate::allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz};
 use crate::garray::{ArrayHost, GArray, grow};
@@ -42,7 +42,6 @@ pub(super) unsafe extern "C" fn reovim_path_unique(
     paths: &GArray,
     index: i32,
     flags: u32,
-    compare: &CompareHost,
 ) -> bool {
     unsafe {
         let size = length(candidate);
@@ -55,7 +54,7 @@ pub(super) unsafe extern "C" fn reovim_path_unique(
                 continue;
             };
             let suffix = other.add(start);
-            if reovim_path_fnamecmp(candidate, suffix, flags, compare) == 0
+            if reovim_path_fnamecmp(candidate, suffix, flags) == 0
                 && (start == 0 || separator(i32::from(*suffix.sub(1)), flags, false))
             {
                 return false;
@@ -103,22 +102,23 @@ pub(super) unsafe extern "C" fn reovim_path_try_shorten(
     flags: u32,
     alpha: Alpha,
     compare: Compare,
-    host: &ResolveHost,
 ) -> *mut u8 {
     unsafe {
-        let dir = reovim_xmalloc(host.maxpath, host.allocation).cast();
+        let alloc = &raw const reovim_allocation_host;
+        let dir = reovim_xmalloc(MAXPATHL, alloc).cast();
         let mut result = path;
-        if (host.cwd)(dir, host.maxpath) != 0 {
+        if os_dirname(dir, MAXPATHL) != 0 {
             let suffix = reovim_path_shorten(path, dir, flags, alpha, compare);
             if !suffix.is_null() && *suffix != 0 {
                 result = suffix;
             }
         }
-        reovim_xfree(dir.cast(), host.allocation);
+        reovim_xfree(dir.cast(), alloc);
         result
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) unsafe extern "C" fn reovim_path_expand_option(
     cwd: *const u8,
     mut option: *mut u8,
@@ -128,12 +128,11 @@ pub(super) unsafe extern "C" fn reovim_path_expand_option(
     alpha: Alpha,
     options: *const OptionHost,
     arrays: *const ArrayHost,
-    host: &ResolveHost,
-    identity: &IdentityHost,
 ) {
     unsafe {
-        let cap = host.maxpath;
-        let buf = reovim_xmalloc(cap, host.allocation).cast::<u8>();
+        let alloc = &raw const reovim_allocation_host;
+        let cap = MAXPATHL;
+        let buf = reovim_xmalloc(cap, alloc).cast::<u8>();
         let cwd_len = length(cwd);
         while *option != 0 {
             let mut size = reovim_copy_option_part(
@@ -161,7 +160,7 @@ pub(super) unsafe extern "C" fn reovim_path_expand_option(
                     ptr::copy(buf.add(2), buf.add(prefix), size - 2 + 1);
                 }
                 ptr::copy_nonoverlapping(file, buf, prefix);
-                size = reovim_path_simplify(buf, flags, identity);
+                size = reovim_path_simplify(buf, flags, ptr::null());
             } else if *buf == 0 {
                 ptr::copy_nonoverlapping(cwd, buf, cwd_len + 1);
                 size = cwd_len;
@@ -173,14 +172,14 @@ pub(super) unsafe extern "C" fn reovim_path_expand_option(
                 }
                 ptr::copy(buf, buf.add(cwd_len + 1), size + 1);
                 ptr::copy_nonoverlapping(cwd, buf, cwd_len);
-                *buf.add(cwd_len) = *host.pathsep;
-                size = reovim_path_simplify(buf, flags, identity);
+                *buf.add(cwd_len) = *PATHSEP_STR;
+                size = reovim_path_simplify(buf, flags, ptr::null());
             }
             grow(arrays, dirs, 1);
-            let entry = reovim_xmemdupz(buf.cast(), size, host.allocation).cast::<u8>();
+            let entry = reovim_xmemdupz(buf.cast(), size, alloc).cast::<u8>();
             *(*dirs).data.cast::<*mut u8>().add((*dirs).len as usize) = entry;
             (*dirs).len += 1;
         }
-        reovim_xfree(buf.cast(), host.allocation);
+        reovim_xfree(buf.cast(), alloc);
     }
 }

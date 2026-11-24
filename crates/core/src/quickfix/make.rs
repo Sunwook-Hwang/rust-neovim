@@ -70,7 +70,7 @@ unsafe fn full_command(command: *const u8, file: *const u8) -> *mut u8 {
 unsafe fn errorfile() -> *mut u8 {
     unsafe {
         if *retired::p_mef == 0 {
-            let p = (retired::reovim_shell_controller_host.tempname)();
+            let p = crate::command::ex_cmds_retired::vim_tempname();
             if p.is_null() {
                 crate::message::emsg(c"E483: Can't get temp file name".as_ptr().cast());
             }
@@ -171,7 +171,7 @@ unsafe fn run(e: *mut Exarg) {
         if file.is_null() {
             return;
         }
-        (retired::reovim_shell_controller_host.remove)(file);
+        crate::command::ex_cmds_retired::os_remove(file);
         let cmd = full_command((*e).arg, file);
         shell_controller::reovim_do_shell(cmd, 0, &raw const retired::reovim_shell_controller_host);
         super::reovim_qf_increment_busy(owner);
@@ -215,7 +215,7 @@ unsafe fn run(e: *mut Exarg) {
             }
         }
         super::reovim_qf_decrement_busy(owner);
-        (retired::reovim_shell_controller_host.remove)(file);
+        crate::command::ex_cmds_retired::os_remove(file);
         (values().free)(file.cast());
         (values().free)(cmd.cast());
     }

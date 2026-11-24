@@ -1,28 +1,16 @@
 //! Initialize or reuse a downward/upward search and encode recursive depth limits.
-use super::{ApiString, Context, StateHost, state::*};
+use super::{
+    ApiString, Context, FullName_save, PATHSEPSTR, STATE_HOST, fs_full_name, fs_init_error,
+    isalpha, p_cpo, state::*, strtol,
+};
 use crate::allocation::{reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xrealloc};
 use crate::api::helpers::reovim_api_cstr_as_string;
 use crate::paths::{
-    Alpha, BACKSLASH, reovim_path_abs_name, reovim_path_after_separator, reovim_path_tail,
-    separator,
+    BACKSLASH, reovim_path_abs_name, reovim_path_after_separator, reovim_path_tail, separator,
 };
 use crate::text::length;
 use crate::text_unicode::{reovim_text_strchr, starts};
-use core::{ffi::c_long, mem::size_of, ptr};
-
-#[repr(C)]
-pub(super) struct InitHost {
-    pub(super) state: *const StateHost,
-    pub(super) sep: *const u8,
-    pub(super) cpo: *const *mut u8,
-    pub(super) alpha: Alpha,
-    pub(super) cwd: unsafe extern "C" fn(*mut u8, usize) -> i32,
-    pub(super) save_name: unsafe extern "C" fn(*const u8, bool) -> *mut u8,
-    pub(super) full_name: unsafe extern "C" fn(*const u8, *mut u8, usize, bool) -> i32,
-    pub(super) isdir: unsafe extern "C" fn(*const u8) -> bool,
-    pub(super) error: unsafe extern "C-unwind" fn(bool),
-    pub(super) parse: unsafe extern "C" fn(*const u8, *mut *mut u8, i32) -> c_long,
-}
+use core::{mem::size_of, ptr};
 
 unsafe fn reset_scratch(s: *mut ApiString, p: *const u8, size: usize) {
     unsafe {
@@ -43,9 +31,9 @@ pub(super) unsafe fn needs_separator(s: ApiString, flags: u32) -> bool {
     unsafe { reovim_path_after_separator(s.data, s.data.add(s.size), flags) == 0 }
 }
 
-unsafe fn set_stops(ctx: *mut Context, mut walker: *mut u8, flags: u32, h: &InitHost) {
+unsafe fn set_stops(ctx: *mut Context, mut walker: *mut u8, flags: u32) {
     unsafe {
-        let state = &*h.state;
+        let state = &STATE_HOST;
         let scratch = state.scratch;
         while *walker == b';' {
             walker = walker.add(1);
@@ -71,7 +59,7 @@ unsafe fn set_stops(ctx: *mut Context, mut walker: *mut u8, flags: u32, h: &Init
             {
                 reset_scratch(scratch, walker, len);
                 // The native filename resolver receives the remaining stop list.
-                reovim_api_cstr_as_string((h.save_name)(walker, len != 0))
+                reovim_api_cstr_as_string(FullName_save(walker, len != 0))
             } else {
                 copy_string(walker, len, state)
             };
@@ -89,9 +77,9 @@ unsafe fn set_stops(ctx: *mut Context, mut walker: *mut u8, flags: u32, h: &Init
     }
 }
 
-unsafe fn parts(ctx: *mut Context, path: *mut u8, flags: u32, h: &InitHost) -> bool {
+unsafe fn parts(ctx: *mut Context, path: *mut u8, flags: u32) -> bool {
     unsafe {
-        let state = &*h.state;
+        let state = &STATE_HOST;
         let scratch = state.scratch;
         let mut star = reovim_text_strchr(path, i32::from(b'*'));
         if star.is_null() {
@@ -102,14 +90,14 @@ unsafe fn parts(ctx: *mut Context, path: *mut u8, flags: u32, h: &InitHost) -> b
         (*scratch).size = 0;
         while *star != 0 {
             if (*scratch).size + 5 >= state.maxpath {
-                (h.error)(false);
+                fs_init_error(false);
                 break;
             }
             if starts(star, b"**") {
                 append(scratch, star, 2);
                 star = star.add(2);
                 let mut end = ptr::null_mut();
-                let depth = (h.parse)(star, &mut end, 10);
+                let depth = strtol(star, &mut end, 10);
                 let digits = end != star;
                 if digits && depth == 0 {
                     (*scratch).size -= 2;
@@ -124,7 +112,7 @@ unsafe fn parts(ctx: *mut Context, path: *mut u8, flags: u32, h: &InitHost) -> b
                 }
                 star = end;
                 if *star != 0 && !separator((*star).into(), flags, false) {
-                    (h.error)(true);
+                    fs_init_error(true);
                     return false;
                 }
             } else {
@@ -146,25 +134,25 @@ unsafe fn prepare(
     related: *mut u8,
     level: i32,
     flags: u32,
-    h: &InitHost,
 ) -> bool {
     unsafe {
-        let state = &*h.state;
+        let state = &STATE_HOST;
         let scratch = state.scratch;
         let cap = state.maxpath;
+        let sep = PATHSEPSTR.as_ptr();
         if (*scratch).data.is_null() {
             (*scratch).size = 0;
             (*scratch).data = reovim_xmalloc(cap, state.alloc).cast();
         }
         if *path == b'.'
             && (*path.add(1) == 0 || separator((*path.add(1)).into(), flags, false))
-            && ((*ctx).tag == 0 || reovim_text_strchr(*h.cpo, i32::from(b'd')).is_null())
+            && ((*ctx).tag == 0 || reovim_text_strchr(p_cpo, i32::from(b'd')).is_null())
             && !related.is_null()
         {
-            let n = reovim_path_tail(related, flags, h.alpha).offset_from(related) as usize;
+            let n = reovim_path_tail(related, flags, isalpha).offset_from(related) as usize;
             (*ctx).start = if !reovim_path_abs_name(related, flags) && n + 1 < cap {
                 reset_scratch(scratch, related, n);
-                reovim_api_cstr_as_string((h.save_name)((*scratch).data, false))
+                reovim_api_cstr_as_string(FullName_save((*scratch).data, false))
             } else {
                 copy_string(related, n, state)
             };
@@ -175,21 +163,21 @@ unsafe fn prepare(
         } else if *path == 0 || !reovim_path_abs_name(path, flags) {
             if flags & BACKSLASH != 0 && *path != 0 && *path.add(1) == b':' {
                 let drive = [*path, b':', 0];
-                if (h.full_name)(drive.as_ptr(), (*scratch).data, cap, true) == 0 {
+                if fs_full_name(drive.as_ptr(), (*scratch).data, cap, true) == 0 {
                     return false;
                 }
                 path = path.add(2);
-            } else if (h.cwd)((*scratch).data, cap) == 0 {
+            } else if crate::filesystem::operations::reovim_os_dirname((*scratch).data, cap) == 0 {
                 return false;
             }
             (*scratch).size = length((*scratch).data);
             (*ctx).start = copy_string((*scratch).data, (*scratch).size, state);
         }
         if !stops.is_null() {
-            set_stops(ctx, stops, flags, h);
+            set_stops(ctx, stops, flags);
         }
         (*ctx).level = level;
-        if !parts(ctx, path, flags, h) {
+        if !parts(ctx, path, flags) {
             return false;
         }
         if (*ctx).start.data.is_null() {
@@ -200,12 +188,12 @@ unsafe fn prepare(
         let fixed = (*ctx).fixed;
         let start = (*ctx).start;
         if start.size + fixed.size + 3 >= cap {
-            (h.error)(false);
+            fs_init_error(false);
             return false;
         }
         reset_scratch(scratch, start.data, start.size);
         if needs_separator(start, flags) {
-            append(scratch, h.sep, 1);
+            append(scratch, sep, 1);
         }
         let mut candidate = Vec::with_capacity((*scratch).size + fixed.size + 1);
         candidate.extend_from_slice(core::slice::from_raw_parts(
@@ -213,24 +201,24 @@ unsafe fn prepare(
             (*scratch).size,
         ));
         candidate.extend_from_slice(core::slice::from_raw_parts(fixed.data, fixed.size + 1));
-        if (h.isdir)(candidate.as_ptr()) {
+        if crate::filesystem::reovim_os_isdir(candidate.as_ptr()) {
             if fixed.size != 0 {
                 append(scratch, fixed.data, fixed.size);
                 if needs_separator(fixed, flags) {
-                    append(scratch, h.sep, 1);
+                    append(scratch, sep, 1);
                 }
             }
         } else {
-            let tail = reovim_path_tail(fixed.data, flags, h.alpha);
+            let tail = reovim_path_tail(fixed.data, flags, isalpha);
             let mut n = fixed.size;
             if tail > fixed.data {
                 n = tail.offset_from(fixed.data) as usize - 1;
-                if n >= 2 && starts(fixed.data, b"..") && (n == 2 || *fixed.data.add(2) == *h.sep) {
+                if n >= 2 && starts(fixed.data, b"..") && (n == 2 || *fixed.data.add(2) == *sep) {
                     return false;
                 }
                 append(scratch, fixed.data, n);
                 if needs_separator(fixed, flags) {
-                    append(scratch, h.sep, 1);
+                    append(scratch, sep, 1);
                 }
             }
             let wild = (*ctx).wild;
@@ -273,10 +261,9 @@ pub(super) unsafe fn reovim_file_search_init(
     tag: i32,
     related: *mut u8,
     flags: u32,
-    h: &InitHost,
 ) -> *mut Context {
     unsafe {
-        let state = &*h.state;
+        let state = &STATE_HOST;
         if ctx.is_null() {
             ctx = reovim_xcalloc(1, size_of::<Context>(), state.alloc).cast();
         }
@@ -293,7 +280,7 @@ pub(super) unsafe fn reovim_file_search_init(
             (*ctx).dirs =
                 reovim_file_search_get_list(name, name_len, &raw mut (*ctx).dir_lists, state);
         }
-        if prepare(ctx, path, stops, related, level, flags, h) {
+        if prepare(ctx, path, stops, related, level, flags) {
             (*ctx).file = copy_string(name, name_len, state);
             return ctx;
         }

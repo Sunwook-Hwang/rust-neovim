@@ -26,20 +26,20 @@ use core::{
 // C functions and globals still needed by `reovim_help_host` or direct retired helpers.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    fn FreeWild(count: i32, files: *mut *mut u8);
-    fn strcmp(a: *const u8, b: *const u8) -> i32;
-    fn strcasecmp(a: *const u8, b: *const u8) -> i32;
-    fn os_fopen(path: *const u8, mode: *const u8) -> *mut c_void;
-    fn fclose(file: *mut c_void) -> i32;
-    fn add_pathsep(path: *mut u8) -> bool;
+    pub(crate) fn FreeWild(count: i32, files: *mut *mut u8);
+    pub(crate) fn strcmp(a: *const u8, b: *const u8) -> i32;
+    pub(crate) fn strcasecmp(a: *const u8, b: *const u8) -> i32;
+    pub(crate) fn os_fopen(path: *const u8, mode: *const u8) -> *mut c_void;
+    pub(crate) fn fclose(file: *mut c_void) -> i32;
+    pub(crate) fn add_pathsep(path: *mut u8) -> bool;
     pub(super) fn path_full_compare(
         a: *const u8,
         b: *const u8,
         checkname: bool,
         expandenv: bool,
     ) -> i32;
-    fn vim_fgets(buf: *mut u8, size: i32, file: *mut c_void) -> bool;
-    fn line_breakcheck();
+    pub(crate) fn vim_fgets(buf: *mut u8, size: i32, file: *mut c_void) -> bool;
+    pub(crate) fn line_breakcheck();
     fn set_option_direct(option: i32, value: OptVal, flags: i32, sid: i32);
     fn ExpandInit(xp: *mut c_void);
     fn ExpandOne(xp: *mut c_void, text: *mut u8, orig: *mut u8, options: i32, mode: i32)
@@ -80,9 +80,9 @@ unsafe extern "C-unwind" {
         mincount: i32,
         buf_ffname: *mut u8,
     ) -> i32;
-    fn win_split(size: i32, flags: i32) -> i32;
+    pub(crate) fn win_split(size: i32, flags: i32) -> i32;
     pub(super) fn do_tag(tag: *mut u8, kind: i32, count: i32, forceit: i32, verbose: bool);
-    fn gen_expand_wildcards(
+    pub(crate) fn gen_expand_wildcards(
         count: i32,
         patterns: *mut *mut u8,
         num_file: *mut i32,
@@ -218,7 +218,7 @@ pub(super) unsafe fn help_lua(kind: i32, subject: *const u8, error: *mut ApiErro
 }
 
 /// `reovim_help_set_option`: `set_option_direct(index, CSTR_AS_OPTVAL(value), flags, sid)`.
-unsafe extern "C-unwind" fn reovim_help_native_set_option(
+pub(crate) unsafe extern "C-unwind" fn reovim_help_native_set_option(
     index: i32,
     value: *const u8,
     flags: i32,
@@ -320,17 +320,6 @@ pub static reovim_help_host: HelpHost = HelpHost {
     columns: &raw const Columns,
     height: &raw const p_hh,
     interrupted: &raw const got_int,
-    free_wild: FreeWild,
-    compare: strcmp,
-    case_compare: strcasecmp,
-    open: os_fopen,
-    close: fclose,
-    split: win_split,
-    set_option: reovim_help_native_set_option,
-    pathsep: add_pathsep,
-    expand_wildcards: gen_expand_wildcards,
-    gets: vim_fgets,
-    breakcheck: line_breakcheck,
 };
 
 // C entry points of the retired file; each calls the Rust kernel with the table above.

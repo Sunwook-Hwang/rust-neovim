@@ -125,7 +125,7 @@ pub(super) unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mu
             crate::storage::memline::native::check_need_swap(true);
             *field::<i32>(*w.current_buf, w.buffer_flags) &= !FLAGS[0];
             let mut to_wipe: BufferReference = mem::zeroed();
-            let read = (retired::reovim_shell_controller_host.readfile)(
+            let read = crate::command::ex_cmds_retired::readfile(
                 name,
                 ptr::null_mut(),
                 0,

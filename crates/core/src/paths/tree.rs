@@ -1,7 +1,11 @@
 //! Recursive directory scans for wildcard path components.
 use super::compare::reovim_path_fnamencmp;
-use super::expand::ExpandHost;
-use super::identity::IdentityHost;
+use super::retired::{
+    DirectoryStorage, MAXPATHL, emsg_silent, got_int, os_closedir, os_file_is_readable,
+    os_path_exists, os_scandir, os_scandir_next, path_breakcheck, path_link_exists, path_sort,
+    reovim_allocation_host, reovim_file_pattern_host, reovim_option_host,
+    utf8proc_grapheme_break_stateful,
+};
 use super::wildcard::reovim_path_add_file;
 use super::{UNIX, WINDOWS, reovim_path_wild, separator};
 use crate::allocation::{reovim_xfree, reovim_xmalloc};
@@ -25,22 +29,11 @@ const ALLLINKS: i32 = 0x1000;
 const DODOT: i32 = 0x4000;
 const NOBREAK: i32 = 0x40000;
 
-#[repr(C)]
-pub(super) struct TreeHost {
-    pub(super) expand: *const ExpandHost,
-    pub(super) directory_size: usize,
-    pub(super) silent: *mut i32,
-    pub(super) breakcheck: unsafe extern "C-unwind" fn(),
-    pub(super) readable: unsafe extern "C" fn(*const u8) -> bool,
-    pub(super) pattern: *const crate::fileio::patterns::PatternHost,
-    pub(super) sort: unsafe extern "C" fn(*mut *mut u8, usize),
-}
-
 // Nested scans and editor events share both counters in the original editor.
 static STAR_DEPTH: AtomicUsize = AtomicUsize::new(0);
 static DOT_COUNT: AtomicUsize = AtomicUsize::new(0);
 
-unsafe fn scandir_next_with_dots(dir: *mut c_void, host: &IdentityHost) -> *const u8 {
+unsafe fn scandir_next_with_dots(dir: *mut c_void) -> *const u8 {
     if dir.is_null() {
         DOT_COUNT.store(0, Relaxed);
         return ptr::null();
@@ -48,18 +41,17 @@ unsafe fn scandir_next_with_dots(dir: *mut c_void, host: &IdentityHost) -> *cons
     match DOT_COUNT.fetch_add(1, Relaxed) {
         0 => c".".as_ptr().cast(),
         1 => c"..".as_ptr().cast(),
-        _ => unsafe { (host.next)(dir) },
+        _ => unsafe { os_scandir_next(dir) },
     }
 }
 
-struct Expansion<'a> {
+struct Expansion {
     gap: *mut GArray,
     flags: i32,
     platform: u32,
-    host: &'a TreeHost,
 }
 
-impl Expansion<'_> {
+impl Expansion {
     unsafe fn descend(&self, path: *const u8, offset: usize, did_star: bool) {
         STAR_DEPTH.fetch_add(1, Relaxed);
         unsafe {
@@ -77,16 +69,15 @@ impl Expansion<'_> {
         buf: *mut u8,
     ) -> (usize, usize, *const u8) {
         unsafe {
-            let expand = &*self.host.expand;
-            let compare = &*expand.compare;
-            let mb = &*(*compare.options).mbyte;
+            let text = &raw const crate::value::expression::text::retired::reovim_text_host;
+            let mb = &*reovim_option_host.mbyte;
             let mut index = 0;
             let mut start = 0;
             let mut wild = false;
             while *path.add(index) != 0 {
                 let p = path.add(index);
                 let c = *p;
-                if index >= offset && reovim_rem_backslash(expand.text, p) {
+                if index >= offset && reovim_rem_backslash(text, p) {
                     *buf.add(index) = c;
                     index += 1;
                 } else if separator(c.into(), self.platform, true) {
@@ -98,7 +89,7 @@ impl Expansion<'_> {
                     wild |= b"*?[".contains(&c)
                         || (self.platform & WINDOWS == 0
                             && (b"{~$".contains(&c)
-                                || (!super::compare::ignore_case(compare)
+                                || (!super::compare::ignore_case()
                                     && self.flags & ICASE != 0
                                     && reovim_mb_isalpha(reovim_utf_ptr2char(p), mb))));
                 }
@@ -107,7 +98,7 @@ impl Expansion<'_> {
                     p,
                     0,
                     false,
-                    compare.breaks,
+                    utf8proc_grapheme_break_stateful,
                     *mb.arabic != 0 && *mb.bidi == 0,
                 ) as usize;
                 ptr::copy_nonoverlapping(p, buf.add(index), n);
@@ -117,7 +108,7 @@ impl Expansion<'_> {
             let tail = path.add(index);
             let mut i = offset;
             while i < start {
-                if reovim_rem_backslash(expand.text, buf.add(i)) {
+                if reovim_rem_backslash(text, buf.add(i)) {
                     ptr::copy(buf.add(i + 1), buf.add(i), index - i);
                     index -= 1;
                     start -= 1;
@@ -130,22 +121,19 @@ impl Expansion<'_> {
 
     unsafe fn do_path_expand(&self, path: *const u8, offset: usize, did_star: bool) -> usize {
         unsafe {
-            let expand = &*self.host.expand;
-            let wild = &*expand.wild;
-            let resolve = &*wild.resolve;
-            let compare = &*expand.compare;
-            let options = &*compare.options;
-            let identity = &*expand.identity;
+            let alloc = &raw const reovim_allocation_host;
+            let text = &raw const crate::value::expression::text::retired::reovim_text_host;
+            let options = &reovim_option_host;
             let before = (*self.gap).len;
             if STAR_DEPTH.load(Relaxed) > 0 && self.flags & NOBREAK == 0 {
-                (self.host.breakcheck)();
-                if expand.interrupted.read_volatile() {
+                path_breakcheck();
+                if (&raw const got_int).read_volatile() {
                     return 0;
                 }
             }
 
-            let cap = length(path) + resolve.maxpath;
-            let buf: *mut u8 = reovim_xmalloc(cap, resolve.allocation).cast();
+            let cap = length(path) + MAXPATHL;
+            let buf: *mut u8 = reovim_xmalloc(cap, alloc).cast();
             let (start, end, tail) = self.component(path, offset, buf);
             let component = buf.add(start);
             let size = end - start;
@@ -153,26 +141,27 @@ impl Expansion<'_> {
                 .windows(2)
                 .any(|w| w == b"**");
             let starts_dot = *component == b'.';
-            let pat = (*self.host.pattern).translate(component, buf.add(end), ptr::null_mut(), 0);
+            let pat =
+                reovim_file_pattern_host.translate(component, buf.add(end), ptr::null_mut(), 0);
             if pat.is_null() {
-                reovim_xfree(buf.cast(), resolve.allocation);
+                reovim_xfree(buf.cast(), alloc);
                 return 0;
             }
             let mut m: Match = core::mem::zeroed();
             m.ic = self.platform & UNIX == 0
                 || self.flags & ICASE != 0
-                || super::compare::ignore_case(compare);
+                || super::compare::ignore_case();
             let silent = i32::from(self.flags & (NOERROR | NOTWILD) != 0);
-            *self.host.silent += silent;
+            emsg_silent += silent;
             m.prog = reovim_vim_regcomp(
                 pat,
                 1 | if self.flags & NOBREAK != 0 { 16 } else { 0 },
                 options.regex,
             );
-            *self.host.silent -= silent;
-            reovim_xfree(pat.cast(), resolve.allocation);
+            emsg_silent -= silent;
+            reovim_xfree(pat.cast(), alloc);
             if m.prog.is_null() && self.flags & NOTWILD == 0 {
-                reovim_xfree(buf.cast(), resolve.allocation);
+                reovim_xfree(buf.cast(), alloc);
                 return 0;
             }
 
@@ -187,12 +176,12 @@ impl Expansion<'_> {
             } else {
                 buf.cast_const()
             };
-            if (self.host.readable)(dirpath) {
-                let dir = reovim_xmalloc(self.host.directory_size, resolve.allocation);
-                if (identity.scan)(dir, dirpath) {
-                    scandir_next_with_dots(ptr::null_mut(), identity);
-                    while !expand.interrupted.read_volatile() {
-                        let name = scandir_next_with_dots(dir, identity);
+            if os_file_is_readable(dirpath) {
+                let dir = reovim_xmalloc(core::mem::size_of::<DirectoryStorage>(), alloc);
+                if os_scandir(dir, dirpath) {
+                    scandir_next_with_dots(ptr::null_mut());
+                    while !(&raw const got_int).read_volatile() {
+                        let name = scandir_next_with_dots(dir);
                         if name.is_null() {
                             break;
                         }
@@ -213,7 +202,6 @@ impl Expansion<'_> {
                                     name,
                                     size,
                                     self.platform,
-                                    compare,
                                 ) != 0)
                         {
                             continue;
@@ -235,33 +223,27 @@ impl Expansion<'_> {
                             }
                         } else {
                             if *tail != 0 {
-                                halve_with(rest.add(1), |p| reovim_rem_backslash(expand.text, p));
+                                halve_with(rest.add(1), |p| reovim_rem_backslash(text, p));
                             }
                             let exists = if self.flags & ALLLINKS != 0 {
-                                wild.link_exists
+                                path_link_exists(buf)
                             } else {
-                                wild.exists
+                                os_path_exists(buf)
                             };
-                            if exists(buf) {
-                                reovim_path_add_file(
-                                    self.gap,
-                                    buf,
-                                    self.flags,
-                                    self.platform,
-                                    wild,
-                                );
+                            if exists {
+                                reovim_path_add_file(self.gap, buf, self.flags, self.platform);
                             }
                         }
                     }
-                    (identity.close)(dir);
+                    os_closedir(dir);
                 }
-                reovim_xfree(dir, resolve.allocation);
+                reovim_xfree(dir, alloc);
             }
-            reovim_xfree(buf.cast(), resolve.allocation);
+            reovim_xfree(buf.cast(), alloc);
             options.completion_free_regex(m.prog);
             let count = ((*self.gap).len - before) as usize;
-            if count > 0 && !expand.interrupted.read_volatile() {
-                (self.host.sort)(
+            if count > 0 && !(&raw const got_int).read_volatile() {
+                path_sort(
                     (*self.gap).data.cast::<*mut u8>().add(before as usize),
                     count,
                 );
@@ -276,14 +258,12 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_expand(
     path: *const u8,
     flags: i32,
     platform: u32,
-    host: &TreeHost,
 ) -> usize {
     unsafe {
         Expansion {
             gap,
             flags,
             platform,
-            host,
         }
         .do_path_expand(path, 0, false)
     }

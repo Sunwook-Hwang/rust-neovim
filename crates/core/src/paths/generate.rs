@@ -1,9 +1,15 @@
 //! Dispatch wildcard expansion across patterns and transfer the collected names to the caller.
 use super::expand::reovim_path_expand_in;
-use super::tree::{TreeHost, reovim_path_expand};
+#[cfg(unix)]
+use super::retired::os_expand_wildcards;
+use super::retired::{
+    entry_path_fnamencmp, expand_env_save_opt, got_int, path_buffer_file, path_local_option,
+    reovim_allocation_host, reovim_array_host, reovim_option_host,
+};
+use super::tree::reovim_path_expand;
 use super::unique::reovim_path_uniquefy;
 use super::wildcard::{reovim_path_add_file, reovim_path_backtick, reovim_path_expand_backtick};
-use super::{Compare, UNIX, absolute, reovim_path_special_wild, reovim_path_wild, separator};
+use super::{UNIX, absolute, reovim_path_special_wild, reovim_path_wild, separator};
 use crate::allocation::{reovim_xfree, reovim_xmemdupz};
 use crate::garray::{GArray, reovim_ga_clear_strings, reovim_ga_init};
 use crate::text::{halve_with, length};
@@ -14,58 +20,31 @@ use core::{
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
 
-type Shell =
-    unsafe extern "C-unwind" fn(i32, *mut *mut u8, *mut i32, *mut *mut *mut u8, i32) -> i32;
-#[repr(C)]
-pub(super) struct GenerateHost {
-    pub(super) tree: *const TreeHost,
-    pub(super) local_path: unsafe extern "C" fn() -> *mut u8,
-    pub(super) buffer_file: unsafe extern "C" fn() -> *const u8,
-    pub(super) path: *const *mut u8,
-    pub(super) cdpath: *const *mut u8,
-    pub(super) cmp: Compare,
-    pub(super) expand_env: unsafe extern "C-unwind" fn(*mut u8, bool) -> *mut u8,
-    pub(super) special: *const u8,
-    pub(super) shell: Option<Shell>,
-}
-
 const K_OPT_PATH: i32 = 217;
 const K_OPT_CDPATH: i32 = 33;
 
 #[inline]
-unsafe fn option_str(host: &GenerateHost, opt_idx: i32) -> *mut u8 {
+unsafe fn option_str(opt_idx: i32) -> *mut u8 {
     unsafe {
-        let options = &*(*(*(*host.tree).expand).compare).options;
-        let opt = (options.option)(opt_idx);
+        let opt = (reovim_option_host.option)(opt_idx);
         let varp = *(opt
             .cast::<u8>()
-            .add(options.option_var)
+            .add(reovim_option_host.option_var)
             .cast::<*const *mut u8>());
         *varp
     }
 }
 
 #[inline]
-unsafe fn path_opt(host: &GenerateHost) -> *mut u8 {
-    unsafe {
-        if !host.path.is_null() {
-            *host.path
-        } else {
-            option_str(host, K_OPT_PATH)
-        }
-    }
+unsafe fn path_opt() -> *mut u8 {
+    unsafe { option_str(K_OPT_PATH) }
 }
 
 #[inline]
-unsafe fn cdpath_opt(host: &GenerateHost) -> *mut u8 {
-    unsafe {
-        if !host.cdpath.is_null() {
-            *host.cdpath
-        } else {
-            option_str(host, K_OPT_CDPATH)
-        }
-    }
+unsafe fn cdpath_opt() -> *mut u8 {
+    unsafe { option_str(K_OPT_CDPATH) }
 }
+
 static RECURSIVE: AtomicBool = AtomicBool::new(false);
 const NOTFOUND: i32 = 0x04;
 const PATH: i32 = 0x80;
@@ -82,30 +61,35 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_generate(
     files: *mut *mut *mut u8,
     flags: i32,
     platform: u32,
-    host: &GenerateHost,
 ) -> i32 {
     unsafe {
-        let tree = &*host.tree;
-        let expand = &*tree.expand;
-        let wild = &*expand.wild;
-        let alloc = (*wild.resolve).allocation;
-        let local = (host.local_path)();
-        let option = if *local == 0 { path_opt(host) } else { local };
+        let alloc = &raw const reovim_allocation_host;
+        let arrays = &raw const reovim_array_host;
+        let text = &raw const crate::value::expression::text::retired::reovim_text_host;
+        let local = path_local_option();
+        let option = if *local == 0 { path_opt() } else { local };
+        #[cfg(unix)]
+        let special: *const u8 = c"`'{".as_ptr().cast();
+        #[cfg(not(unix))]
+        let special: *const u8 = ptr::null();
         let shell = |flags| {
-            host.shell
-                .map_or(0, |f| f(count, patterns, num, files, flags))
+            #[cfg(unix)]
+            {
+                os_expand_wildcards(count, patterns, num, files, flags)
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = flags;
+                0
+            }
         };
         if RECURSIVE.load(Relaxed) {
-            return if host.special.is_null() {
-                0
-            } else {
-                shell(flags)
-            };
+            return if special.is_null() { 0 } else { shell(flags) };
         }
-        if !host.special.is_null() {
+        if !special.is_null() {
             for i in 0..count {
                 let pat = *patterns.add(i as usize);
-                if reovim_path_special_wild(pat, host.special, flags & NOTFOUND != 0)
+                if reovim_path_special_wild(pat, special, flags & NOTFOUND != 0)
                     && !(reovim_path_backtick(pat) && *pat.add(1) == b'=')
                 {
                     return shell(flags);
@@ -122,40 +106,35 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_generate(
         };
         RECURSIVE.store(true, Relaxed);
         let mut ga = MaybeUninit::<GArray>::uninit();
-        reovim_ga_init(
-            wild.arrays,
-            ga.as_mut_ptr(),
-            size_of::<*mut u8>() as i32,
-            30,
-        );
+        reovim_ga_init(arrays, ga.as_mut_ptr(), size_of::<*mut u8>() as i32, 30);
         let mut ga = ga.assume_init();
         let mut expanded_in_path = false;
         for i in 0..count {
-            if expand.interrupted.read_volatile() {
+            if (&raw const got_int).read_volatile() {
                 break;
             }
             let slot = patterns.add(i as usize);
             let mut pat = *slot;
             let mut added = -1;
             if reovim_path_backtick(pat) {
-                added = reovim_path_expand_backtick(&mut ga, pat, flags, platform, wild);
+                added = reovim_path_expand_backtick(&mut ga, pat, flags, platform);
                 if added == -1 {
                     RECURSIVE.store(false, Relaxed);
-                    reovim_ga_clear_strings(wild.arrays, &mut ga);
+                    reovim_ga_clear_strings(arrays, &mut ga);
                     *num = 0;
                     *files = ptr::null_mut();
                     return 0;
                 }
             } else {
                 if (*pat == b'~') || (reovim_path_wild(pat, platform, 2) && flags & NOTENV == 0) {
-                    let expanded = (host.expand_env)(pat, true);
+                    let expanded = expand_env_save_opt(pat, true);
                     if !expanded.is_null() {
                         pat = expanded;
                         if platform & UNIX != 0
                             && (reovim_path_wild(pat, platform, 2) || *pat == b'~')
                         {
                             reovim_xfree(pat.cast(), alloc);
-                            reovim_ga_clear_strings(wild.arrays, &mut ga);
+                            reovim_ga_clear_strings(arrays, &mut ga);
                             let result = shell(flags | KEEPDOLLAR);
                             RECURSIVE.store(false, Relaxed);
                             return result;
@@ -175,15 +154,14 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_generate(
                             pat,
                             flags,
                             platform,
-                            (host.local_path)(),
-                            path_opt(host),
-                            cdpath_opt(host),
-                            (host.buffer_file)(),
-                            expand,
+                            path_local_option(),
+                            path_opt(),
+                            cdpath_opt(),
+                            path_buffer_file(),
                         );
                         expanded_in_path = true;
                     } else {
-                        added = reovim_path_expand(&mut ga, pat, flags, platform, tree) as i32;
+                        added = reovim_path_expand(&mut ga, pat, flags, platform) as i32;
                     }
                     RECURSIVE.store(true, Relaxed);
                 }
@@ -191,13 +169,13 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_generate(
 
             if added == -1 || (added == 0 && flags & NOTFOUND != 0) {
                 let literal = reovim_xmemdupz(pat.cast(), length(pat), alloc).cast::<u8>();
-                halve_with(literal, |p| reovim_rem_backslash(expand.text, p));
+                halve_with(literal, |p| reovim_rem_backslash(text, p));
                 let flags = if flags & NOTFOUND != 0 {
                     flags | 3
                 } else {
                     flags
                 };
-                reovim_path_add_file(&mut ga, literal, flags, platform, wild);
+                reovim_path_add_file(&mut ga, literal, flags, platform);
                 reovim_xfree(literal.cast(), alloc);
             }
             if expanded_in_path && ga.len != 0 && flags & (PATH | CDPATH) != 0 {
@@ -207,9 +185,8 @@ pub(super) unsafe extern "C-unwind" fn reovim_path_generate(
                     pat,
                     search_path.as_mut_ptr(),
                     platform,
-                    host.buffer_file,
-                    host.cmp,
-                    tree,
+                    path_buffer_file,
+                    entry_path_fnamencmp,
                 );
                 RECURSIVE.store(true, Relaxed);
             }

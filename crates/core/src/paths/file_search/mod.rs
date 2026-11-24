@@ -72,7 +72,6 @@ unsafe impl Sync for StateHost {}
 unsafe impl Sync for cd::CdCfg {}
 unsafe impl Sync for cursor::CursorCfg {}
 unsafe impl Sync for find::FindCfg {}
-unsafe impl Sync for init::InitHost {}
 unsafe impl Sync for iterate::WalkCfg {}
 
 const MAXPATHL: usize = 4096;
@@ -385,21 +384,7 @@ static FIND_HOST: find::FindCfg = find::FindCfg {
     error: fs_find_error,
 };
 
-static INIT_HOST: init::InitHost = init::InitHost {
-    state: &raw const STATE_HOST,
-    sep: PATHSEPSTR.as_ptr(),
-    cpo: &raw const p_cpo,
-    alpha: isalpha,
-    cwd: crate::filesystem::operations::reovim_os_dirname,
-    save_name: FullName_save,
-    full_name: fs_full_name,
-    isdir: crate::filesystem::reovim_os_isdir,
-    error: fs_init_error,
-    parse: strtol,
-};
-
 static WALK_HOST: iterate::WalkCfg = iterate::WalkCfg {
-    init: &raw const INIT_HOST,
     options: &raw const reovim_option_host,
     interrupted: &raw const got_int,
     breakcheck: fs_breakcheck,
@@ -438,7 +423,6 @@ pub unsafe extern "C-unwind" fn vim_findfile_init(
             tagfile,
             rel_fname,
             PLATFORM_FLAGS,
-            &INIT_HOST,
         )
     }
 }

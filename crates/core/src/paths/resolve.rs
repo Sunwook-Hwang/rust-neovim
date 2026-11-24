@@ -1,21 +1,11 @@
 //! Resolve the directory part on the filesystem and preserve the filename part.
+#[cfg(any(target_os = "macos", windows))]
+use super::retired::entry_path_fix_case;
+use super::retired::{MAXPATHL, PATHSEP_STR, os_dirname, os_realpath, reovim_allocation_host};
 use super::{BACKSLASH, UNIX, WINDOWS, absolute, reovim_path_append, with_url};
-use crate::allocation::{
-    AllocationHost, reovim_xfree, reovim_xmalloc, reovim_xmemdupz, reovim_xstrdup,
-};
+use crate::allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz, reovim_xstrdup};
 use crate::text::{length, reovim_text_strlcpy};
 use core::{ptr, slice};
-
-#[repr(C)]
-pub(super) struct ResolveHost {
-    pub(super) maxpath: usize,
-    pub(super) pathsep: *const u8,
-    pub(super) allocation: *const AllocationHost,
-    pub(super) cwd: unsafe extern "C" fn(*mut u8, usize) -> i32,
-    pub(super) realpath: unsafe extern "C" fn(*const u8, *mut u8, usize) -> *mut u8,
-    pub(super) adjust_slashes: Option<unsafe extern "C" fn(*mut u8)>,
-    pub(super) fix_case: Option<unsafe extern "C" fn(*mut u8)>,
-}
 
 // All buffers have cap writable bytes. OS callbacks and owned return values
 // use the same current directory, platform separator and allocator as the editor.
@@ -24,42 +14,42 @@ pub(super) unsafe extern "C" fn reovim_path_full_directory(
     buf: *mut u8,
     cap: usize,
     flags: u32,
-    host: &ResolveHost,
 ) -> i32 {
     unsafe {
+        let alloc = &raw const reovim_allocation_host;
         if cap == 0 {
             return 0;
         }
         if *directory == 0 {
-            if cap >= host.maxpath {
-                return (host.cwd)(buf, cap);
+            if cap >= MAXPATHL {
+                return os_dirname(buf, cap);
             }
             // On ENOBUFS os_dirname formats an error using libuv's updated
             // length. Keep its diagnostic within the caller's actual buffer.
-            let scratch = reovim_xmalloc(host.maxpath, host.allocation).cast::<u8>();
+            let scratch = reovim_xmalloc(MAXPATHL, alloc).cast::<u8>();
             *scratch = 0;
-            let ok = (host.cwd)(scratch, cap);
+            let ok = os_dirname(scratch, cap);
             reovim_text_strlcpy(buf, scratch, cap);
-            reovim_xfree(scratch.cast(), host.allocation);
+            reovim_xfree(scratch.cast(), alloc);
             return ok;
         }
-        if !(host.realpath)(directory, buf, cap).is_null() {
+        if !os_realpath(directory, buf, cap).is_null() {
             return 1;
         }
         if absolute(directory, flags) {
             return 0;
         }
 
-        let cwd = reovim_xmalloc(host.maxpath, host.allocation).cast();
-        let ok = (host.cwd)(cwd, host.maxpath);
+        let cwd = reovim_xmalloc(MAXPATHL, alloc).cast();
+        let ok = os_dirname(cwd, MAXPATHL);
         if ok != 0 {
             reovim_text_strlcpy(buf, cwd, cap);
         }
-        reovim_xfree(cwd.cast(), host.allocation);
+        reovim_xfree(cwd.cast(), alloc);
         if ok == 0 {
             return 0;
         }
-        reovim_path_append(buf, directory, cap, flags, host.pathsep)
+        reovim_path_append(buf, directory, cap, flags, PATHSEP_STR)
     }
 }
 
@@ -88,20 +78,20 @@ unsafe fn path_to_absolute(
     cap: usize,
     force: bool,
     flags: u32,
-    host: &ResolveHost,
 ) -> i32 {
     unsafe {
+        let alloc = &raw const reovim_allocation_host;
         let windows = flags & WINDOWS != 0;
         let implicit_drive = windows && matches!(bytes.first(), Some(b'/' | b'\\'));
         let mut suffix = name;
         if force || !absolute(name, flags) || implicit_drive {
             let prefix = directory_prefix(bytes, windows);
             let ok = if prefix == 0 {
-                reovim_path_full_directory(c"".as_ptr().cast(), buf, cap, flags, host)
+                reovim_path_full_directory(c"".as_ptr().cast(), buf, cap, flags)
             } else {
-                let directory = reovim_xmemdupz(name.cast(), prefix, host.allocation);
-                let ok = reovim_path_full_directory(directory.cast(), buf, cap, flags, host);
-                reovim_xfree(directory, host.allocation);
+                let directory = reovim_xmemdupz(name.cast(), prefix, alloc);
+                let ok = reovim_path_full_directory(directory.cast(), buf, cap, flags);
+                reovim_xfree(directory, alloc);
                 ok
             };
             if ok == 0 {
@@ -109,7 +99,7 @@ unsafe fn path_to_absolute(
             }
             suffix = name.add(prefix);
         }
-        reovim_path_append(buf, suffix, cap, flags, host.pathsep)
+        reovim_path_append(buf, suffix, cap, flags, PATHSEP_STR)
     }
 }
 
@@ -119,7 +109,6 @@ pub(super) unsafe extern "C" fn reovim_path_full_name(
     cap: usize,
     force: bool,
     flags: u32,
-    host: &ResolveHost,
 ) -> i32 {
     unsafe {
         if cap == 0 {
@@ -136,13 +125,10 @@ pub(super) unsafe extern "C" fn reovim_path_full_name(
                 reovim_text_strlcpy(buf, name, cap);
                 return 1;
             }
-            ok = path_to_absolute(name, bytes, buf, cap, force, flags, host);
+            ok = path_to_absolute(name, bytes, buf, cap, force, flags);
         }
         if ok == 0 {
             reovim_text_strlcpy(buf, name, cap);
-        }
-        if let Some(adjust) = host.adjust_slashes {
-            adjust(buf);
         }
         ok
     }
@@ -152,43 +138,35 @@ pub(super) unsafe extern "C" fn reovim_path_save_full_name(
     name: *const u8,
     force: bool,
     flags: u32,
-    host: &ResolveHost,
 ) -> *mut u8 {
     unsafe {
+        let alloc = &raw const reovim_allocation_host;
         if name.is_null() {
             return ptr::null_mut();
         }
-        let buf = reovim_xmalloc(host.maxpath, host.allocation).cast();
-        if reovim_path_full_name(name, buf, host.maxpath, force, flags, host) != 0 {
+        let buf = reovim_xmalloc(MAXPATHL, alloc).cast();
+        if reovim_path_full_name(name, buf, MAXPATHL, force, flags) != 0 {
             return buf;
         }
-        reovim_xfree(buf.cast(), host.allocation);
-        reovim_xstrdup(name, host.allocation)
+        reovim_xfree(buf.cast(), alloc);
+        reovim_xstrdup(name, alloc)
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_path_save_absolute(
-    name: *const u8,
-    flags: u32,
-    host: &ResolveHost,
-) -> *mut u8 {
+pub(super) unsafe extern "C" fn reovim_path_save_absolute(name: *const u8, flags: u32) -> *mut u8 {
     unsafe {
         if absolute(name, flags) {
-            reovim_xstrdup(name, host.allocation)
+            reovim_xstrdup(name, &raw const reovim_allocation_host)
         } else {
-            reovim_path_save_full_name(name, true, flags, host)
+            reovim_path_save_full_name(name, true, flags)
         }
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_path_fix_name(
-    name: *const u8,
-    flags: u32,
-    host: &ResolveHost,
-) -> *mut u8 {
+pub(super) unsafe extern "C" fn reovim_path_fix_name(name: *const u8, flags: u32) -> *mut u8 {
     unsafe {
         if flags & UNIX != 0 {
-            return reovim_path_save_full_name(name, true, flags, host);
+            return reovim_path_save_full_name(name, true, flags);
         }
         let bytes = slice::from_raw_parts(name, length(name));
         if (!absolute(name, flags) && with_url(name) == 0)
@@ -197,12 +175,11 @@ pub(super) unsafe extern "C" fn reovim_path_fix_name(
                 pair == b".." || pair == b"//" || (flags & BACKSLASH != 0 && pair == b"\\\\")
             })
         {
-            return reovim_path_save_full_name(name, false, flags, host);
+            return reovim_path_save_full_name(name, false, flags);
         }
-        let owned = reovim_xstrdup(name, host.allocation);
-        if let Some(fix_case) = host.fix_case {
-            fix_case(owned);
-        }
+        let owned = reovim_xstrdup(name, &raw const reovim_allocation_host);
+        #[cfg(any(target_os = "macos", windows))]
+        entry_path_fix_case(owned);
         owned
     }
 }

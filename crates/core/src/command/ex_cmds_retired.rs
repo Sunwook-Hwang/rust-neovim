@@ -147,49 +147,55 @@ unsafe extern "C" {
     static mut emsg_off: i32;
 
     // C functions referenced by the host tables and static callbacks.
-    fn vim_isIDc(c: i32) -> bool;
-    fn rem_backslash(str: *const u8) -> bool;
-    fn invocation_path_tail(invocation: *mut u8, len: *mut usize) -> *mut u8;
+    pub(super) fn vim_isIDc(c: i32) -> bool;
+    pub(super) fn rem_backslash(str: *const u8) -> bool;
+    pub(super) fn invocation_path_tail(invocation: *mut u8, len: *mut usize) -> *mut u8;
     pub(super) fn get_cursor_line_ptr() -> *mut u8;
-    fn get_indent() -> i32;
-    fn set_indent(size: i32, flags: i32) -> bool;
-    fn check_pos(buf: *mut c_void, pos: *mut Position);
-    fn check_cursor(win: *mut c_void);
+    pub(super) fn get_indent() -> i32;
+    pub(super) fn set_indent(size: i32, flags: i32) -> bool;
+    pub(super) fn check_pos(buf: *mut c_void, pos: *mut Position);
+    pub(super) fn check_cursor(win: *mut c_void);
     pub(super) fn changed_line_abv_curs();
-    fn get_vim_var_str(index: i32) -> *mut u8;
+    pub(super) fn get_vim_var_str(index: i32) -> *mut u8;
     pub(super) fn get_indent_lnum(lnum: i32) -> i32;
     pub(super) fn check_cursor_lnum(win: *mut c_void);
-    fn save_re_pat(idx: i32, pat: *mut u8, patlen: usize, magic: i32);
-    fn add_to_history(histype: i32, new_entry: *const u8, len: usize, in_map: bool, sep: i32);
+    pub(super) fn save_re_pat(idx: i32, pat: *mut u8, patlen: usize, magic: i32);
+    pub(super) fn add_to_history(
+        histype: i32,
+        new_entry: *const u8,
+        len: usize,
+        in_map: bool,
+        sep: i32,
+    );
     fn os_file_mkdir(path: *mut u8, mode: i32) -> i32;
     pub(super) fn shortmess(x: i32) -> bool;
     fn fileinfo(fullname: i32, shorthelp: i32, forceit: bool);
     fn fname_expand(buf: *mut c_void, ffname: *mut *mut u8, sfname: *mut *mut u8);
     fn otherfile(ffname: *mut u8) -> bool;
-    fn dialog_msg(buff: *mut u8, format: *mut u8, fname: *mut u8);
-    fn fix_fname(fname: *const u8) -> *mut u8;
-    fn buflist_findname(ffname: *mut u8) -> *mut c_void;
-    fn makeswapname(
+    pub(super) fn dialog_msg(buff: *mut u8, format: *mut u8, fname: *mut u8);
+    pub(super) fn fix_fname(fname: *const u8) -> *mut u8;
+    pub(super) fn buflist_findname(ffname: *mut u8) -> *mut c_void;
+    pub(super) fn makeswapname(
         fname: *mut u8,
         ffname: *mut u8,
         buf: *mut c_void,
         dir_name: *mut u8,
     ) -> *mut u8;
-    fn augroup_exists(name: *const u8) -> bool;
-    fn ui_cursor_goto(row: i32, col: i32);
-    fn AppendToRedobuffLit(s: *const u8, len: i32);
-    fn AppendToRedobuff(s: *const u8);
-    fn vim_tempname() -> *mut u8;
-    fn invalidate_botline_win(wp: *mut c_void);
-    fn write_lnum_adjust(offset: i32);
-    fn os_remove(path: *const u8) -> i32;
-    fn add_win_cmd_modifiers(
+    pub(super) fn augroup_exists(name: *const u8) -> bool;
+    pub(super) fn ui_cursor_goto(row: i32, col: i32);
+    pub(super) fn AppendToRedobuffLit(s: *const u8, len: i32);
+    pub(super) fn AppendToRedobuff(s: *const u8);
+    pub(crate) fn vim_tempname() -> *mut u8;
+    pub(super) fn invalidate_botline_win(wp: *mut c_void);
+    pub(super) fn write_lnum_adjust(offset: i32);
+    pub(crate) fn os_remove(path: *const u8) -> i32;
+    pub(super) fn add_win_cmd_modifiers(
         buf: *mut u8,
         cmod: *const NativeModifiers,
         multi_mods: *mut bool,
     ) -> usize;
-    fn shell_build_argv(cmd: *const u8, extra_args: *const u8) -> *mut *mut u8;
-    fn shell_free_argv(args: *mut *mut u8);
+    pub(super) fn shell_build_argv(cmd: *const u8, extra_args: *const u8) -> *mut *mut u8;
+    pub(super) fn shell_free_argv(args: *mut *mut u8);
     #[cfg(any(target_os = "macos", windows))]
     fn path_fix_case(name: *mut u8);
     pub(super) fn win_valid_any_tab(win: *mut c_void) -> bool;
@@ -212,17 +218,17 @@ unsafe extern "C" {
     pub(super) fn check_lnums(do_curwin: bool);
     pub(super) fn plines_m_win_fill(wp: *mut c_void, first: i32, last: i32) -> i32;
     pub(super) fn terminal_check_size(buf: *mut c_void);
-    fn set_bufref(bufref: *mut BufferReference, buf: *mut c_void);
-    fn bufref_valid(bufref: *mut BufferReference) -> bool;
-    fn bufIsChanged(buf: *mut c_void) -> bool;
-    fn bt_dontwrite(buf: *mut c_void) -> bool;
-    fn buf_hide(buf: *mut c_void) -> bool;
-    fn buflist_findnr(nr: i32) -> *mut c_void;
-    fn buf_spname(buf: *mut c_void) -> *const u8;
-    fn setpcmark();
-    fn editing_arg_idx(win: *mut c_void) -> bool;
+    pub(super) fn set_bufref(bufref: *mut BufferReference, buf: *mut c_void);
+    pub(super) fn bufref_valid(bufref: *mut BufferReference) -> bool;
+    pub(super) fn bufIsChanged(buf: *mut c_void) -> bool;
+    pub(super) fn bt_dontwrite(buf: *mut c_void) -> bool;
+    pub(super) fn buf_hide(buf: *mut c_void) -> bool;
+    pub(super) fn buflist_findnr(nr: i32) -> *mut c_void;
+    pub(super) fn buf_spname(buf: *mut c_void) -> *const u8;
+    pub(super) fn setpcmark();
+    pub(super) fn editing_arg_idx(win: *mut c_void) -> bool;
     fn buf_check_timestamp(buf: *mut c_void) -> i32;
-    fn set_vim_var_string(nr: i32, val: *const u8, len: isize);
+    pub(super) fn set_vim_var_string(nr: i32, val: *const u8, len: isize);
     fn vim_FullName(
         fname: *const core::ffi::c_char,
         buf: *mut core::ffi::c_char,
@@ -326,12 +332,12 @@ unsafe extern "C-unwind" {
         cancel_on_ctrl_c: bool,
         mouse_used: *mut bool,
     ) -> i32;
-    fn setaltfname(ffname: *mut u8, sfname: *mut u8, lnum: i32) -> *mut c_void;
-    fn bt_dontwrite_msg(buf: *const c_void) -> bool;
-    fn buf_name_changed(buf: *mut c_void);
-    fn do_doautocmd(arg: *mut u8, do_msg: bool, did_something: *mut bool) -> i32;
-    fn no_write_message_buf(buf: *mut c_void);
-    fn readfile(
+    pub(super) fn setaltfname(ffname: *mut u8, sfname: *mut u8, lnum: i32) -> *mut c_void;
+    pub(super) fn bt_dontwrite_msg(buf: *const c_void) -> bool;
+    pub(super) fn buf_name_changed(buf: *mut c_void);
+    pub(super) fn do_doautocmd(arg: *mut u8, do_msg: bool, did_something: *mut bool) -> i32;
+    pub(super) fn no_write_message_buf(buf: *mut c_void);
+    pub(crate) fn readfile(
         fname: *mut u8,
         sfname: *mut u8,
         from: i32,
@@ -341,7 +347,7 @@ unsafe extern "C-unwind" {
         flags: i32,
         silent: bool,
     ) -> i32;
-    fn foldUpdate(wp: *mut c_void, top: i32, bot: i32);
+    pub(super) fn foldUpdate(wp: *mut c_void, top: i32, bot: i32);
     pub(super) fn reset_VIsual();
     pub(super) fn close_buffer(
         win: *mut c_void,
@@ -363,7 +369,7 @@ unsafe extern "C-unwind" {
     #[link_name = "fileinfo"]
     pub(super) fn fileinfo_unwind(fullname: i32, shorthelp: i32, forceit: bool);
     pub(super) fn keymap_init() -> *mut u8;
-    fn buf_write(
+    pub(super) fn buf_write(
         buf: *mut c_void,
         fname: *mut u8,
         sfname: *mut u8,
@@ -375,14 +381,14 @@ unsafe extern "C-unwind" {
         reset_changed: bool,
         filtering: bool,
     ) -> i32;
-    fn no_write_message();
-    fn do_argfile(eap: *mut Exarg, argn: i32);
-    fn ex_cc(eap: *mut Exarg);
-    fn ex_cnext(eap: *mut Exarg);
-    fn set_arglist(str: *mut u8);
-    fn ex_all(eap: *mut Exarg);
-    fn ex_rewind(eap: *mut Exarg);
-    fn check_timestamps(focus: i32) -> i32;
+    pub(super) fn no_write_message();
+    pub(super) fn do_argfile(eap: *mut Exarg, argn: i32);
+    pub(super) fn ex_cc(eap: *mut Exarg);
+    pub(super) fn ex_cnext(eap: *mut Exarg);
+    pub(super) fn set_arglist(str: *mut u8);
+    pub(super) fn ex_all(eap: *mut Exarg);
+    pub(super) fn ex_rewind(eap: *mut Exarg);
+    pub(super) fn check_timestamps(focus: i32) -> i32;
 }
 
 // ============================================================================
@@ -478,11 +484,11 @@ pub(super) unsafe extern "C-unwind" fn reovim_file_edit_autocmd_retval(
     }
 }
 
-unsafe extern "C-unwind" fn reovim_buffer_check_timestamp(buf: *mut c_void) -> i32 {
+pub(super) unsafe extern "C-unwind" fn reovim_buffer_check_timestamp(buf: *mut c_void) -> i32 {
     unsafe { buf_check_timestamp(buf) }
 }
 
-unsafe extern "C" fn reovim_buffer_full_name(
+pub(super) unsafe extern "C" fn reovim_buffer_full_name(
     fname: *const u8,
     buf: *mut u8,
     len: usize,
@@ -515,12 +521,9 @@ pub static reovim_substitution_host: SubstitutionHost = SubstitutionHost {
     shell_quote: &raw const p_shq,
     shell_redir: &raw const p_srr,
     unix: cfg!(unix),
-    identifier: vim_isIDc,
-    rem_backslash,
-    invocation: invocation_path_tail,
 };
 
-unsafe extern "C" fn reovim_linetabsize_str(s: *mut u8) -> i32 {
+pub(super) unsafe extern "C" fn reovim_linetabsize_str(s: *mut u8) -> i32 {
     unsafe { crate::cursor::plines::retired::entry_linetabsize_col(0, s) }
 }
 
@@ -556,20 +559,7 @@ pub static reovim_printing_host: PrintingHost = PrintingHost {
     visual: &raw mut VIsual,
     locale_sort: &raw const sort_lc,
     ignore_case_sort: &raw const sort_ic,
-    cursor_line: get_cursor_line_ptr,
-    line_width: reovim_linetabsize_str,
-    indent: get_indent,
-    set_indent,
-    check_position: check_pos,
-    check_cursor,
-    changed_above: changed_line_abv_curs,
-    variable: get_vim_var_str,
     append_indent: &raw mut append_indent,
-    indent_line: get_indent_lnum,
-    check_cursor_line: check_cursor_lnum,
-    append_command: retired_ex_append,
-    save_pattern: save_re_pat,
-    history: add_to_history,
 };
 
 #[unsafe(no_mangle)]
@@ -606,16 +596,6 @@ pub static reovim_write_controller_host: WriteControllerHost = WriteControllerHo
     directory: &raw const p_dir,
     error_silent: &raw const emsg_silent,
     path_size: MAXPATHL,
-    format_prompt: dialog_msg,
-    fix_name: fix_fname,
-    alternate: setaltfname,
-    find_name: buflist_findname,
-    dontwrite_message: bt_dontwrite_msg,
-    swap_name: makeswapname,
-    name_changed: buf_name_changed,
-    group_exists: augroup_exists,
-    do_autocmd: do_doautocmd,
-    no_write_buffer: no_write_message_buf,
 };
 
 #[unsafe(no_mangle)]
@@ -635,19 +615,6 @@ pub static reovim_shell_controller_host: ShellControllerHost = ShellControllerHo
     did_timestamps: &raw mut did_check_timestamps,
     need_timestamps: &raw mut need_check_timestamps,
     temp_files: &raw const p_stmp,
-    cursor_goto: ui_cursor_goto,
-    redo_literal: AppendToRedobuffLit,
-    redo: AppendToRedobuff,
-    tempname: vim_tempname,
-    invalidate_bottom: invalidate_botline_win,
-    readfile,
-    adjust: mark_adjust,
-    write_adjust: write_lnum_adjust,
-    fold_update: foldUpdate,
-    remove: os_remove,
-    window_modifiers: add_win_cmd_modifiers,
-    shell_argv: shell_build_argv,
-    free_argv: shell_free_argv,
 };
 
 #[unsafe(no_mangle)]
@@ -700,29 +667,6 @@ pub static reovim_buffer_command_host: BufferCommandHost = BufferCommandHost {
     previous_window: &raw const prevwin,
     no_check: &raw mut no_check_timestamps,
     emsg_off: &raw mut emsg_off,
-    set_ref: set_bufref,
-    valid_ref: bufref_valid,
-    changed: bufIsChanged,
-    dontwrite: bt_dontwrite,
-    hide: buf_hide,
-    write_buffer: buf_write,
-    check_overwrite: retired_check_overwrite,
-    no_write: no_write_message,
-    find_buffer: buflist_findnr,
-    special_name: buf_spname,
-    mark: setpcmark,
-    editing_argument: editing_arg_idx,
-    argument_file: do_argfile,
-    quickfix_first: ex_cc,
-    quickfix_next: ex_cnext,
-    argument_list: set_arglist,
-    all: ex_all,
-    rewind: ex_rewind,
-    timestamp: reovim_buffer_check_timestamp,
-    timestamps: check_timestamps,
-    swap_command: retired_set_swapcommand,
-    variable_string: set_vim_var_string,
-    full_name: reovim_buffer_full_name,
 };
 
 // ============================================================================
