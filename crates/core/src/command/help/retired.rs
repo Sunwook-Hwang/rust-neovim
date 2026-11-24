@@ -307,7 +307,6 @@ pub unsafe extern "C-unwind" fn ex_helpclose(eap: *mut Exarg) {
 ///
 /// # Safety
 /// Arguments follow the C contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn find_help_tags(
     arg: *const u8,
     num_matches: *mut i32,
@@ -328,7 +327,6 @@ pub unsafe extern "C-unwind" fn find_help_tags(
 ///
 /// # Safety
 /// `file` holds `num_file` allocated strings.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cleanup_help_tags(num_file: i32, file: *mut *mut u8) {
     unsafe { reovim_help_cleanup(num_file, file, &raw const reovim_help_host) }
 }
@@ -343,7 +341,6 @@ pub unsafe extern "C-unwind" fn prepare_help_buffer() {
 ///
 /// # Safety
 /// Runs on the editor thread.
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn get_local_additions() {
     unsafe { reovim_help_local_additions(&raw const reovim_help_host) }
 }

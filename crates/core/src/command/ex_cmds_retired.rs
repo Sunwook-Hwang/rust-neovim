@@ -796,7 +796,6 @@ pub unsafe extern "C-unwind" fn retired_ex_uniq(eap: *mut Exarg) {
 
 /// # Safety
 /// Called on the editor thread with valid line numbers for the current buffer.
-#[unsafe(export_name = "do_move")]
 pub unsafe extern "C-unwind" fn retired_do_move(line1: i32, line2: i32, dest: i32) -> i32 {
     unsafe { reovim_do_move(line1, line2, dest) }
 }
@@ -810,7 +809,6 @@ pub unsafe extern "C-unwind" fn retired_ex_copy(line1: i32, line2: i32, n: i32) 
 
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "do_bang")]
 pub unsafe extern "C-unwind" fn retired_do_bang(
     addr_count: i32,
     eap: *mut Exarg,
@@ -832,14 +830,12 @@ pub unsafe extern "C-unwind" fn retired_do_bang(
 
 /// # Safety
 /// `cmd` is null or a NUL-terminated command string.
-#[unsafe(export_name = "do_shell")]
 pub unsafe extern "C-unwind" fn retired_do_shell(cmd: *mut u8, flags: i32) {
     unsafe { reovim_do_shell(cmd, flags, &raw const reovim_shell_controller_host) }
 }
 
 /// # Safety
 /// Pointers follow the C contract of `make_filter_cmd`.
-#[unsafe(export_name = "make_filter_cmd")]
 pub unsafe extern "C" fn retired_make_filter_cmd(
     cmd: *mut u8,
     itmp: *mut u8,
@@ -851,7 +847,6 @@ pub unsafe extern "C" fn retired_make_filter_cmd(
 
 /// # Safety
 /// `buf` has capacity `buflen`; `opt` and `fname` are NUL-terminated.
-#[unsafe(export_name = "append_redir")]
 pub unsafe extern "C" fn retired_append_redir(
     buf: *mut u8,
     buflen: usize,
@@ -865,7 +860,6 @@ pub unsafe extern "C" fn retired_append_redir(
 
 /// # Safety
 /// Called on the editor thread with a valid line number.
-#[unsafe(export_name = "print_line_no_prefix")]
 pub unsafe extern "C-unwind" fn retired_print_line_no_prefix(
     lnum: i32,
     use_number: bool,
@@ -876,7 +870,6 @@ pub unsafe extern "C-unwind" fn retired_print_line_no_prefix(
 
 /// # Safety
 /// Called on the editor thread with a valid line number.
-#[unsafe(export_name = "print_line")]
 pub unsafe extern "C-unwind" fn retired_print_line(
     lnum: i32,
     use_number: bool,
@@ -896,7 +889,6 @@ pub unsafe extern "C-unwind" fn retired_print_line(
 
 /// # Safety
 /// `new_fname` is null or NUL-terminated.
-#[unsafe(export_name = "rename_buffer")]
 pub unsafe extern "C-unwind" fn retired_rename_buffer(new_fname: *mut u8) -> i32 {
     unsafe { reovim_write_rename(new_fname, &raw const reovim_write_host) }
 }
@@ -924,14 +916,12 @@ pub unsafe extern "C-unwind" fn retired_ex_write(eap: *mut Exarg) {
 
 /// # Safety
 /// `eap` is a live Ex command argument.
-#[unsafe(export_name = "do_write")]
 pub unsafe extern "C-unwind" fn retired_do_write(eap: *mut Exarg) -> i32 {
     unsafe { reovim_do_write(eap, &raw const reovim_write_controller_host) }
 }
 
 /// # Safety
 /// Arguments follow the C contract of `check_overwrite`.
-#[unsafe(export_name = "check_overwrite")]
 pub unsafe extern "C-unwind" fn retired_check_overwrite(
     eap: *mut Exarg,
     buf: *mut c_void,
@@ -967,7 +957,6 @@ pub unsafe extern "C-unwind" fn retired_do_wqall(eap: *mut Exarg) {
 
 /// # Safety
 /// Arguments follow the C contract of `getfile`.
-#[unsafe(export_name = "getfile")]
 pub unsafe extern "C-unwind" fn retired_getfile(
     fnum: i32,
     ffname_arg: *mut u8,
@@ -991,7 +980,6 @@ pub unsafe extern "C-unwind" fn retired_getfile(
 
 /// # Safety
 /// `command` is null or NUL-terminated.
-#[unsafe(export_name = "set_swapcommand")]
 pub unsafe extern "C" fn retired_set_swapcommand(command: *mut u8, newlnum: i32) -> bool {
     unsafe { reovim_set_swapcommand(command, newlnum, &raw const reovim_printing_host) }
 }
@@ -1045,28 +1033,24 @@ pub unsafe extern "C-unwind" fn retired_ex_z(eap: *mut Exarg) {
 
 /// # Safety
 /// Called on the editor thread.
-#[unsafe(export_name = "check_secure")]
 pub unsafe extern "C-unwind" fn retired_check_secure() -> bool {
     unsafe { reovim_write_secure(&raw const reovim_write_host) }
 }
 
 /// # Safety
 /// `ret_sub` is a valid writable `SubReplacementString`.
-#[unsafe(export_name = "sub_get_replacement")]
 pub unsafe extern "C" fn retired_sub_get_replacement(ret_sub: *mut Replacement) {
     unsafe { reovim_sub_get(ret_sub, &raw const reovim_substitution_host) }
 }
 
 /// # Safety
 /// `sub` follows the ownership contract of `sub_set_replacement`.
-#[unsafe(export_name = "sub_set_replacement")]
 pub unsafe extern "C" fn retired_sub_set_replacement(sub: Replacement) {
     unsafe { reovim_sub_set(sub, &raw const reovim_substitution_host) }
 }
 
 /// # Safety
 /// Called on the editor thread.
-#[unsafe(export_name = "do_sub_msg")]
 pub unsafe extern "C-unwind" fn retired_do_sub_msg(count_only: bool) -> bool {
     unsafe { reovim_sub_message(count_only, &raw const reovim_printing_host) }
 }
@@ -1080,14 +1064,12 @@ pub unsafe extern "C-unwind" fn retired_ex_global(eap: *mut Exarg) {
 
 /// # Safety
 /// `cmd` is a NUL-terminated command string.
-#[unsafe(export_name = "global_exe")]
 pub unsafe extern "C-unwind" fn retired_global_exe(cmd: *mut u8) {
     unsafe { reovim_global_execute(cmd, &raw const reovim_printing_host) }
 }
 
 /// # Safety
 /// Called on the editor thread.
-#[unsafe(export_name = "prepare_tagpreview")]
 pub unsafe extern "C-unwind" fn retired_prepare_tagpreview(undo_sync: bool) -> bool {
     unsafe { reovim_tag_prepare_preview(undo_sync, &raw const reovim_printing_host) }
 }
@@ -1112,7 +1094,6 @@ pub unsafe extern "C-unwind" fn retired_ex_substitute_preview(
 
 /// # Safety
 /// Arguments follow the C contract of `skip_vimgrep_pat`.
-#[unsafe(export_name = "skip_vimgrep_pat")]
 pub unsafe extern "C" fn retired_skip_vimgrep_pat(
     p: *mut u8,
     s_out: *mut *mut u8,
@@ -1204,56 +1185,48 @@ pub unsafe extern "C-unwind" fn retired_autowrite(buf: *mut c_void, forceit: boo
 
 /// # Safety
 /// Called on the editor thread.
-#[unsafe(export_name = "autowrite_all")]
 pub unsafe extern "C-unwind" fn retired_autowrite_all() {
     unsafe { reovim_cmd_autowrite_all(&raw const reovim_buffer_command_host) }
 }
 
 /// # Safety
 /// `buf` is a live Neovim buffer.
-#[unsafe(export_name = "check_changed")]
 pub unsafe extern "C-unwind" fn retired_check_changed(buf: *mut c_void, flags: i32) -> bool {
     unsafe { reovim_cmd_check_changed(buf, flags, &raw const reovim_buffer_command_host) }
 }
 
 /// # Safety
 /// `buf` is a live Neovim buffer.
-#[unsafe(export_name = "dialog_changed")]
 pub unsafe extern "C-unwind" fn retired_dialog_changed(buf: *mut c_void, checkall: bool) {
     unsafe { reovim_cmd_dialog_changed(buf, checkall, &raw const reovim_buffer_command_host) }
 }
 
 /// # Safety
 /// `buf` is a live Neovim terminal buffer.
-#[unsafe(export_name = "dialog_close_terminal")]
 pub unsafe extern "C-unwind" fn retired_dialog_close_terminal(buf: *mut c_void) -> bool {
     unsafe { reovim_cmd_close_terminal(buf, &raw const reovim_buffer_command_host) }
 }
 
 /// # Safety
 /// `buf` is a live Neovim buffer.
-#[unsafe(export_name = "can_abandon")]
 pub unsafe extern "C-unwind" fn retired_can_abandon(buf: *mut c_void, forceit: bool) -> bool {
     unsafe { reovim_cmd_can_abandon(buf, forceit, &raw const reovim_buffer_command_host) }
 }
 
 /// # Safety
 /// Called on the editor thread.
-#[unsafe(export_name = "check_changed_any")]
 pub unsafe extern "C-unwind" fn retired_check_changed_any(hidden: bool, unload: bool) -> bool {
     unsafe { reovim_cmd_changed_any(hidden, unload, &raw const reovim_buffer_command_host) }
 }
 
 /// # Safety
 /// Called on the editor thread.
-#[unsafe(export_name = "check_fname")]
 pub unsafe extern "C-unwind" fn retired_check_fname() -> i32 {
     unsafe { reovim_cmd_check_filename(&raw const reovim_buffer_command_host) }
 }
 
 /// # Safety
 /// `buf` is a live Neovim buffer.
-#[unsafe(export_name = "buf_write_all")]
 pub unsafe extern "C-unwind" fn retired_buf_write_all(buf: *mut c_void, forceit: bool) -> i32 {
     unsafe { reovim_cmd_write_all(buf, forceit, &raw const reovim_buffer_command_host) }
 }
