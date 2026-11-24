@@ -558,7 +558,6 @@ pub unsafe extern "C" fn reovim_linesize_fast(
 /// # Safety
 /// The line/options obey reovim_linesize_fast's traversal contract; width_options
 /// has readable tables; property/breaks implement the host Unicode rules.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_linesize_unicode(
     line: *mut u8,
     start: i32,

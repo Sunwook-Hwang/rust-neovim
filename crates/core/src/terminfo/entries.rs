@@ -62,7 +62,7 @@ pub(crate) fn family(term: &[u8], name: &[u8]) -> bool {
     matches!(term.strip_prefix(name), Some([] | [b'-' | b'.', ..]))
 }
 
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 unsafe extern "C" fn terminfo_is_term_family(term: Text, name: Text) -> bool {
     !term.is_null()
         && unsafe {
@@ -73,7 +73,6 @@ unsafe extern "C" fn terminfo_is_term_family(term: Text, name: Text) -> bool {
         }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn terminfo_is_bsd_console(_term: Text) -> bool {
     #[cfg(any(
         target_os = "freebsd",
@@ -96,7 +95,6 @@ pub(crate) unsafe extern "C" fn terminfo_is_bsd_console(_term: Text) -> bool {
     false
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn terminfo_from_builtin(
     term: Text,
     termname: *mut Text,
@@ -134,7 +132,6 @@ pub(crate) unsafe extern "C" fn terminfo_from_builtin(
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn terminfo_from_database(
     ti: *mut Entry,
     name: Text,
@@ -209,7 +206,6 @@ fn fmt(value: bool) -> Text {
     }
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn terminfo_info_msg(
     ti: &Entry,
     termname: Text,

@@ -648,11 +648,9 @@ pub unsafe extern "C-unwind" fn c_cmd_source_buffer(eap: *const Exarg, ex_lua: b
 pub unsafe extern "C" fn c_did_set_runtimepackpath(_args: *mut c_void) -> *const u8 {
     unsafe { cache::reovim_did_set_runtimepackpath() }
 }
-#[unsafe(export_name = "do_finish")]
 pub unsafe extern "C-unwind" fn c_do_finish(eap: *mut Exarg, reanimate: bool) {
     unsafe { commands::reovim_do_finish(eap, reanimate) }
 }
-#[unsafe(export_name = "do_in_path")]
 pub unsafe extern "C" fn c_do_in_path(
     path: *const u8,
     prefix: *const u8,
@@ -683,18 +681,15 @@ pub unsafe extern "C-unwind" fn c_do_source(
 pub unsafe extern "C-unwind" fn c_do_source_str(str_: *const u8, traceback_name: *mut u8) -> i32 {
     unsafe { commands::reovim_do_source_str(str_, traceback_name) }
 }
-#[unsafe(export_name = "estack_pop")]
 pub unsafe extern "C" fn c_estack_pop() {
     unsafe { super::reovim_estack_pop() }
 }
-#[unsafe(export_name = "estack_push")]
 pub unsafe extern "C" fn c_estack_push(kind: i32, name: *mut u8, lnum: i32) -> *mut StackEntry {
     unsafe { super::reovim_estack_push(kind, name, lnum) }
 }
 pub unsafe extern "C" fn c_estack_push_ufunc(ufunc: *mut c_void, lnum: i32) {
     unsafe { super::reovim_estack_push_ufunc(ufunc, lnum) }
 }
-#[unsafe(export_name = "estack_sfile")]
 pub unsafe extern "C" fn c_estack_sfile(which: i32) -> *mut u8 {
     unsafe { super::reovim_estack_sfile(which) }
 }
@@ -768,7 +763,6 @@ pub unsafe extern "C" fn c_get_scriptname(
 pub unsafe extern "C" fn c_get_sourced_lnum(fgetline: Option<Getter>, cookie: *mut c_void) -> i32 {
     unsafe { lines::reovim_get_sourced_lnum(fgetline, cookie) }
 }
-#[unsafe(export_name = "getsourceline")]
 pub unsafe extern "C-unwind" fn c_getsourceline(
     c: i32,
     cookie: *mut c_void,
@@ -777,7 +771,6 @@ pub unsafe extern "C-unwind" fn c_getsourceline(
 ) -> *mut u8 {
     unsafe { reader::reovim_getsourceline(c, cookie, indent, do_concat) }
 }
-#[unsafe(export_name = "load_plugins")]
 pub unsafe extern "C" fn c_load_plugins() {
     unsafe { pack::reovim_load_plugins() }
 }
@@ -798,7 +791,6 @@ pub unsafe extern "C" fn c_runtime_inspect(arena: *mut Arena) -> ApiArray {
 pub unsafe extern "C" fn c_runtimepath_default(clean_arg: bool) -> *mut u8 {
     unsafe { defaults::reovim_runtimepath_default(clean_arg) }
 }
-#[unsafe(export_name = "script_autoload")]
 pub unsafe extern "C" fn c_script_autoload(name: *const u8, name_len: usize, reload: bool) -> bool {
     unsafe { autoload::reovim_script_autoload(name, name_len, reload) }
 }
@@ -822,7 +814,6 @@ pub unsafe extern "C" fn c_set_context_in_runtime_cmd(xp: *mut c_void, arg: *con
 pub unsafe extern "C" fn c_source_runtime(name: *mut u8, flags: i32) -> i32 {
     unsafe { source::reovim_source_runtime(name, flags) }
 }
-#[unsafe(export_name = "source_runtime_vim_lua")]
 pub unsafe extern "C" fn c_source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32 {
     unsafe { source::reovim_source_runtime_vim_lua(name, flags) }
 }

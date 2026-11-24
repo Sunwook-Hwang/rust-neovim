@@ -92,7 +92,6 @@ pub unsafe extern "C" fn xstrnsave(string: *const u8, len: usize) -> *mut u8 {
 
 /// # Safety
 /// `string` and `esc_chars` are NUL-terminated strings.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn vim_strsave_escaped(string: *const u8, esc_chars: *const u8) -> *mut u8 {
     unsafe { vim_strsave_escaped_ext(string, esc_chars, b'\\' as c_char, false) }
 }
@@ -130,7 +129,6 @@ pub unsafe extern "C" fn vim_strnsave_unquoted(string: *const u8, length: usize)
 
 /// # Safety
 /// `string` is a NUL-terminated string.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn vim_strsave_shellescape(
     string: *const u8,
     do_special: bool,
@@ -148,14 +146,13 @@ pub unsafe extern "C" fn vim_strsave_shellescape(
 
 /// # Safety
 /// `orig` is a NUL-terminated string.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn strcase_save(orig: *const u8, upper: bool) -> *mut u8 {
     unsafe { expr_text::reovim_strcase_save(&raw const reovim_text_host, orig, upper) }
 }
 
 /// # Safety
 /// `str1` and `str2` are NUL-terminated strings.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub unsafe extern "C" fn concat_str(str1: *const u8, str2: *const u8) -> *mut u8 {
     unsafe { expr_text::reovim_concat_str(&raw const reovim_text_host, str1, str2) }
 }
@@ -195,7 +192,7 @@ pub unsafe extern "C" fn striequal(a: *const u8, b: *const u8) -> bool {
 
 /// # Safety
 /// `src`, `what`, and `rep` are NUL-terminated strings.
-#[unsafe(no_mangle)]
+#[allow(dead_code)]
 pub unsafe extern "C" fn strrep(src: *const u8, what: *const u8, rep: *const u8) -> *mut u8 {
     unsafe { expr_text::reovim_strrep(&raw const reovim_text_host, src, what, rep) }
 }

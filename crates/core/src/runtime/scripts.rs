@@ -87,7 +87,6 @@ pub(super) unsafe extern "C" fn reovim_find_script_by_name(filename: *const u8) 
 }
 
 #[cfg(windows)]
-#[unsafe(no_mangle)]
 unsafe extern "C" fn reovim_scriptnames_slash_adjust() {
     unsafe {
         for id in 1..=script_items.len {

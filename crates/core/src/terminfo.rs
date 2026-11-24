@@ -309,7 +309,6 @@ fn expand(out: &mut Output, text: &[u8], params: &mut [Param; 9]) -> Option<usiz
     Some(out.len)
 }
 
-#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn terminfo_fmt(
     start: *mut u8,
     end: *mut u8,
