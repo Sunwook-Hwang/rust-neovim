@@ -1,5 +1,7 @@
 //! Open startup tabs and windows, and load their arguments around autocommands.
-use super::params::StartupParams;
+#![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
+
+use super::{main_retired as host, params::StartupParams};
 use crate::{
     allocation::{xfree, xstrdup},
     command::file_edit::do_ecmd,
@@ -38,23 +40,6 @@ unsafe extern "C" {
     fn snprintf(out: *mut u8, len: usize, fmt: *const u8, ...) -> i32;
 }
 
-#[repr(C)]
-struct Windows {
-    args: *const GArray,
-    arg_stride: usize,
-    next_win: usize,
-    win_buffer: usize,
-    floating: usize,
-    fold_level: usize,
-    arg_index: usize,
-    preview: usize,
-    memfile: usize,
-    full_name: usize,
-    next_tab: usize,
-    timing: unsafe extern "C" fn(*const c_char),
-    set_shortmess: unsafe extern "C" fn(*mut c_char),
-}
-
 // Native offsets describe the active C build. Read fields again after calls
 // that may have run an autocommand or switched the active tab/window/buffer.
 unsafe fn field<T>(object: *mut u8, offset: usize) -> *mut T {
@@ -90,14 +75,13 @@ unsafe fn quit_if_last() {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_create_windows(params: *mut StartupParams, host: *const Windows) {
+pub(super) unsafe fn create_windows(params: *mut StartupParams) {
     unsafe {
-        let h = &*host;
+        let args = (&raw const host::global_alist).cast::<GArray>();
         let p = &mut *params;
         match p.window_count {
             -1 => p.window_count = 1,
-            0 => p.window_count = (*h.args).len,
+            0 => p.window_count = (*args).len,
             _ => {}
         }
         if p.window_count > 1 {
@@ -106,12 +90,12 @@ unsafe extern "C" fn reovim_create_windows(params: *mut StartupParams, host: *co
             }
             if p.window_layout == 3 {
                 p.window_count = make_tabpages(p.window_count);
-                (h.timing)(c"making tab pages".as_ptr());
+                host::startup_time_msg(c"making tab pages".as_ptr());
             } else {
-                let next = *field::<*mut u8>(firstwin, h.next_win);
-                if next.is_null() || *field::<bool>(next, h.floating) {
+                let next = *field::<*mut u8>(firstwin, host::WIN_W_NEXT);
+                if next.is_null() || *field::<bool>(next, host::WIN_W_FLOATING) {
                     p.window_count = make_windows(p.window_count, p.window_layout == 2);
-                    (h.timing)(c"making windows".as_ptr());
+                    host::startup_time_msg(c"making windows".as_ptr());
                 } else {
                     p.window_count = win_count();
                 }
@@ -122,7 +106,7 @@ unsafe extern "C" fn reovim_create_windows(params: *mut StartupParams, host: *co
         if recoverymode {
             msg_scroll = 1;
             ml_recover(true);
-            if (*field::<*mut u8>(curbuf, h.memfile)).is_null() {
+            if (*field::<*mut u8>(curbuf, host::BUF_ML_MFP)).is_null() {
                 super::getout(1);
             }
             do_modelines(0);
@@ -136,22 +120,22 @@ unsafe extern "C" fn reovim_create_windows(params: *mut StartupParams, host: *co
             if from_start {
                 rewind(tabs);
             } else if tabs {
-                if (*field::<*mut u8>(curtab, h.next_tab)).is_null() {
+                if (*field::<*mut u8>(curtab, host::TAB_TP_NEXT)).is_null() {
                     break;
                 }
                 goto_tabpage(0);
             } else {
-                let next = *field::<*mut u8>(curwin, h.next_win);
+                let next = *field::<*mut u8>(curwin, host::WIN_W_NEXT);
                 if next.is_null() {
                     break;
                 }
                 curwin = next;
             }
-            curbuf = *field(curwin, h.win_buffer);
-            from_start = (*field::<*mut u8>(curbuf, h.memfile)).is_null();
+            curbuf = *field(curwin, host::WIN_W_BUFFER);
+            from_start = (*field::<*mut u8>(curbuf, host::BUF_ML_MFP)).is_null();
             if from_start {
                 if p_fdls >= 0 {
-                    *field::<i64>(curwin, h.fold_level) = p_fdls;
+                    *field::<i64>(curwin, host::WIN_W_P_FDL) = p_fdls;
                 }
                 swap_exists_action = 1;
                 set_buflisted(1);
@@ -159,7 +143,7 @@ unsafe extern "C" fn reovim_create_windows(params: *mut StartupParams, host: *co
                 if swap_exists_action == 2 {
                     quit_if_last();
                     setfname(curbuf.cast(), ptr::null_mut(), ptr::null_mut(), false);
-                    *field::<i32>(curwin, h.arg_index) = -1;
+                    *field::<i32>(curwin, host::WIN_W_ARG_IDX) = -1;
                     swap_exists_action = 0;
                 } else {
                     handle_swap_exists(ptr::null_mut());
@@ -170,29 +154,28 @@ unsafe extern "C" fn reovim_create_windows(params: *mut StartupParams, host: *co
             }
         }
         rewind(tabs);
-        curbuf = *field(curwin, h.win_buffer);
+        curbuf = *field(curwin, host::WIN_W_BUFFER);
         autocmd_no_enter -= 1;
         autocmd_no_leave -= 1;
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_edit_buffers(params: *const StartupParams, host: *const Windows) {
+pub(super) unsafe fn edit_buffers(params: *const StartupParams) {
     unsafe {
+        let args = (&raw const host::global_alist).cast::<GArray>();
         let p = &*params;
-        let h = &*host;
         let tabs = p.window_layout == 3;
         let mut advance = true;
         let mut saved: *mut c_char = ptr::null_mut();
         autocmd_no_enter += 1;
         autocmd_no_leave += 1;
-        if *field::<i32>(curwin, h.arg_index) == -1 {
+        if *field::<i32>(curwin, host::WIN_W_ARG_IDX) == -1 {
             win_close(curwin.cast(), true, false);
             advance = false;
         }
         let mut arg = 1;
         for i in 1..p.window_count {
-            if *field::<i32>(curwin, h.arg_index) == -1 {
+            if *field::<i32>(curwin, host::WIN_W_ARG_IDX) == -1 {
                 arg += 1;
                 win_close(curwin.cast(), true, false);
                 advance = false;
@@ -200,7 +183,7 @@ unsafe extern "C" fn reovim_edit_buffers(params: *const StartupParams, host: *co
             }
             if advance {
                 if tabs {
-                    if (*field::<*mut u8>(curtab, h.next_tab)).is_null() {
+                    if (*field::<*mut u8>(curtab, host::TAB_TP_NEXT)).is_null() {
                         break;
                     }
                     goto_tabpage(0);
@@ -213,10 +196,10 @@ unsafe extern "C" fn reovim_edit_buffers(params: *const StartupParams, host: *co
                             c"F%s".as_ptr().cast(),
                             p_shm,
                         );
-                        (h.set_shortmess)(shortmess.as_mut_ptr().cast());
+                        host::startup_set_shortmess(shortmess.as_mut_ptr().cast());
                     }
                 } else {
-                    let next = *field::<*mut u8>(curwin, h.next_win);
+                    let next = *field::<*mut u8>(curwin, host::WIN_W_NEXT);
                     if next.is_null() {
                         break;
                     }
@@ -224,13 +207,13 @@ unsafe extern "C" fn reovim_edit_buffers(params: *const StartupParams, host: *co
                 }
             }
             advance = true;
-            if curbuf == *field::<*mut u8>(firstwin, h.win_buffer)
-                || (*field::<*mut u8>(curbuf, h.full_name)).is_null()
+            if curbuf == *field::<*mut u8>(firstwin, host::WIN_W_BUFFER)
+                || (*field::<*mut u8>(curbuf, host::BUF_B_FFNAME)).is_null()
             {
-                *field::<i32>(curwin, h.arg_index) = arg;
+                *field::<i32>(curwin, host::WIN_W_ARG_IDX) = arg;
                 swap_exists_did_quit = false;
-                let name = if arg < (*h.args).len {
-                    alist_name((*h.args).data.add(arg as usize * h.arg_stride))
+                let name = if arg < (*args).len {
+                    alist_name((*args).data.add(arg as usize * host::AENTRY_SIZE))
                 } else {
                     ptr::null_mut()
                 };
@@ -248,7 +231,7 @@ unsafe extern "C" fn reovim_edit_buffers(params: *const StartupParams, host: *co
                     win_close(curwin.cast(), true, false);
                     advance = false;
                 }
-                if arg == (*h.args).len - 1 {
+                if arg == (*args).len - 1 {
                     arg_had_last = true;
                 }
                 arg += 1;
@@ -258,7 +241,7 @@ unsafe extern "C" fn reovim_edit_buffers(params: *const StartupParams, host: *co
             }
         }
         if !saved.is_null() {
-            (h.set_shortmess)(saved);
+            host::startup_set_shortmess(saved);
             xfree(saved.cast());
         }
         if tabs {
@@ -266,8 +249,8 @@ unsafe extern "C" fn reovim_edit_buffers(params: *const StartupParams, host: *co
         }
         autocmd_no_enter -= 1;
         let mut win = firstwin;
-        while *field::<i32>(win, h.preview) != 0 {
-            win = *field(win, h.next_win);
+        while *field::<i32>(win, host::WIN_W_P_PVW) != 0 {
+            win = *field(win, host::WIN_W_NEXT);
             if win.is_null() {
                 win = firstwin;
                 break;
@@ -275,7 +258,7 @@ unsafe extern "C" fn reovim_edit_buffers(params: *const StartupParams, host: *co
         }
         win_enter(win.cast(), false);
         autocmd_no_leave -= 1;
-        (h.timing)(c"editing files in windows".as_ptr());
+        host::startup_time_msg(c"editing files in windows".as_ptr());
         if p.window_count > 1 && !tabs {
             win_equal(curwin.cast(), false, i32::from(b'b'));
         }

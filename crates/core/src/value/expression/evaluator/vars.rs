@@ -48,7 +48,6 @@ pub struct VarRuntimeHost {
     pub(super) partial_index: i32,
     reset_indices: *const i32,
     reset_count: usize,
-    item_lock: unsafe extern "C" fn(*mut Value, i32, bool, bool),
     locals_used: *mut *mut bool,
     pub(super) global_scope: *mut DictItem,
     pub(super) vim_scope: *mut DictItem,
@@ -64,14 +63,11 @@ pub struct VarRuntimeHost {
     pub(super) text: *const crate::value::expression::text::TextHost,
     buffer: *const crate::value::buffer::BufferHost,
     quiet: i32,
-    store_script: unsafe extern "C" fn(i32, *mut ScriptVars),
     completion: *mut VarCompletion,
-    completion_pattern: unsafe extern "C" fn(*const c_void) -> *const u8,
 
     prefix_buffer: *mut *mut u8,
     prefix_capacity: *mut usize,
     script_context: *mut parser::ScriptContext,
-    option_context: unsafe extern "C" fn(i32) -> *const parser::ScriptContext,
     expr_indices: *const i32,
     expr_options: *const i32,
     charconvert_expr: *mut *mut u8,
@@ -82,7 +78,6 @@ pub struct VarRuntimeHost {
     invalid_argument: *const u8,
     severe: *mut bool,
     pub(super) lvalue: *const lvalue::LValueHost,
-    option_hidden: unsafe extern "C" fn(i32) -> bool,
 }
 unsafe fn slot(h: &VarRuntimeHost, index: i32) -> *mut Value {
     unsafe { ptr::addr_of_mut!((*h.vimvars.add(index as usize)).item.value) }
@@ -213,7 +208,12 @@ unsafe fn set_var_const(
             (v.clear)(&mut old);
         }
         if is_const {
-            (h.item_lock)(ptr::addr_of_mut!((*item).value), 100, true, true);
+            crate::value::typval_retired::entry_tv_item_lock(
+                ptr::addr_of_mut!((*item).value),
+                100,
+                true,
+                true,
+            );
         }
     }
 }
@@ -300,51 +300,6 @@ variable!(reovim_vars_reset_options,(h)->(),{
 });
 crate::foundations::layout!(
     reovim_vars_runtime_layout,
-    VarRuntimeHost {
-        window_control,
-        evaluator,
-        user,
-        hash,
-        vimvars,
-        count,
-        char_index,
-        partial_index,
-        reset_indices,
-        reset_count,
-        item_lock,
-        locals_used,
-        global_scope,
-        vim_scope,
-        msgpack_names,
-        msgpack_lists,
-        msgpack_count,
-        init_indices,
-        seeds,
-        seed_count,
-        screen_column,
-        cmdarg_index,
-        text,
-        buffer,
-        quiet,
-        store_script,
-        completion,
-        completion_pattern,
-        prefix_buffer,
-        prefix_capacity,
-        script_context,
-        option_context,
-        expr_indices,
-        expr_options,
-        charconvert_expr,
-        diff_expr,
-        patch_expr,
-        verbose,
-        const_command,
-        invalid_argument,
-        severe,
-        lvalue,
-        option_hidden
-    },
     VimVar { name, item, flags },
     VimItem { value, flags, key },
     InitSeed { index, kind, value },
@@ -1479,7 +1434,7 @@ unsafe fn let_option(
         let saved = *end;
         *end = 0;
         let tty = (e.option_tty)(arg);
-        let hidden = (h.option_hidden)(index);
+        let hidden = retired::is_option_hidden(index);
         let current: OptionValue = if tty {
             core::mem::transmute::<crate::options::OptionValue, OptionValue>(
                 crate::options::reovim_get_tty_option(arg, lifecycle::option_host()),
@@ -1594,7 +1549,7 @@ variable!(reovim_vars_let_option,(h,arg:*mut u8,input:*mut Value,constant:bool,e
 
 unsafe fn adopt_option_context(h: &VarRuntimeHost, which: usize) {
     unsafe {
-        let context = (h.option_context)(*h.expr_options.add(which));
+        let context = retired::get_option_sctx(*h.expr_options.add(which));
         if !context.is_null() {
             ptr::copy_nonoverlapping(context, h.script_context, 1);
         }
@@ -1730,7 +1685,7 @@ variable!(reovim_vars_complete,(h,expand:*const c_void,index:i32)->*mut u8,{
                 2 => b'w',
                 _ => b't',
             };
-            if scope == 0 && !starts_with((h.completion_pattern)(expand), b"g:") {
+            if scope == 0 && !starts_with(retired::reovim_vars_completion_pattern(expand), b"g:") {
                 return key.cast_mut();
             }
             return parser::reovim_cat_prefix_varname(h.evaluator, i32::from(prefix), key);
@@ -1778,7 +1733,7 @@ variable_abi!(reovim_vars_new_script,(h,index:i32)->(),{
         ptr::addr_of_mut!((*script).item).cast(),
         1,
     );
-    (h.store_script)(index, script);
+    retired::reovim_vars_store_script(index, script);
 });
 variable!(reovim_vars_assert_error,(h,array:*const GArray)->(),{
     let index = *h.init_indices.add(5);

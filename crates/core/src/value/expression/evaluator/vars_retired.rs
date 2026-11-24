@@ -85,8 +85,8 @@ unsafe extern "C" {
     fn typval_parser_error_free(parser: *mut MpackParser);
     fn vim_unsetenv_ext(var: *const u8);
     fn vim_setenv_ext(name: *const u8, val: *const u8);
-    fn get_option_sctx(opt_idx: i32) -> *const ScriptContext;
-    fn is_option_hidden(opt_idx: i32) -> bool;
+    pub(super) fn get_option_sctx(opt_idx: i32) -> *const ScriptContext;
+    pub(super) fn is_option_hidden(opt_idx: i32) -> bool;
 }
 
 #[repr(C)]
@@ -545,13 +545,13 @@ unsafe extern "C" fn reovim_evaluator_search_direction(cdir: i32) {
     unsafe { crate::search::patterns::retired::entry_set_search_direction(cdir) }
 }
 
-unsafe extern "C" fn reovim_vars_store_script(id: i32, script: *mut ScriptVars) {
+pub(super) unsafe extern "C" fn reovim_vars_store_script(id: i32, script: *mut ScriptVars) {
     unsafe {
         *script_item_slot(id) = script;
     }
 }
 
-unsafe extern "C" fn reovim_vars_completion_pattern(xp: *const c_void) -> *const u8 {
+pub(super) unsafe extern "C" fn reovim_vars_completion_pattern(xp: *const c_void) -> *const u8 {
     unsafe { *xp.cast::<*const u8>() }
 }
 
@@ -704,7 +704,6 @@ pub static reovim_var_runtime_host: VarRuntimeHost = VarRuntimeHost {
     partial_index: 101,
     reset_indices: (&raw const reovim_vars_option_reset).cast(),
     reset_count: 6,
-    item_lock: reovim_evaluator_item_lock,
     locals_used: &raw mut eval_lavars_used,
     global_scope: (&raw mut globvars_var).cast(),
     vim_scope: (&raw mut vimvars_var).cast(),
@@ -719,13 +718,10 @@ pub static reovim_var_runtime_host: VarRuntimeHost = VarRuntimeHost {
     text: &raw const reovim_text_host,
     buffer: &raw const reovim_buffer_host,
     quiet: GLV_QUIET,
-    store_script: reovim_vars_store_script,
     completion: &raw mut reovim_vars_completion,
-    completion_pattern: reovim_vars_completion_pattern,
     prefix_buffer: &raw mut varnamebuf,
     prefix_capacity: &raw mut varnamebuflen,
     script_context: &raw mut current_sctx,
-    option_context: get_option_sctx,
     expr_indices: (&raw const reovim_vars_expr_indices).cast(),
     expr_options: (&raw const reovim_vars_expr_options).cast(),
     charconvert_expr: &raw mut p_ccv,
@@ -736,7 +732,6 @@ pub static reovim_var_runtime_host: VarRuntimeHost = VarRuntimeHost {
     invalid_argument: c"E474: Invalid argument".as_ptr().cast(),
     severe: &raw mut emsg_severe,
     lvalue: &raw const reovim_lvalue_host,
-    option_hidden: is_option_hidden,
 };
 
 /// # Safety

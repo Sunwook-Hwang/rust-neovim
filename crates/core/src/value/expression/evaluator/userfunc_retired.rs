@@ -42,20 +42,20 @@ unsafe extern "C" {
     static msg_row: i32;
     static exestack: GArray;
 
-    fn aborted_in_try() -> bool;
-    fn api_free_luaref(ref_id: i32);
+    pub(super) fn aborted_in_try() -> bool;
+    pub(super) fn api_free_luaref(ref_id: i32);
     fn internal_error(where_str: *const u8);
     fn abort() -> !;
-    fn exception_state_save(state: *mut ExceptionState);
-    fn exception_state_clear();
-    fn exception_state_restore(state: *mut ExceptionState);
-    fn typval_exec_lua_callable(
+    pub(super) fn exception_state_save(state: *mut ExceptionState);
+    pub(super) fn exception_state_clear();
+    pub(super) fn exception_state_restore(state: *mut ExceptionState);
+    pub(super) fn typval_exec_lua_callable(
         lua_ref: i32,
         argc: i32,
         argv: *mut Value,
         rettv: *mut Value,
     ) -> i32;
-    fn nlua_typval_call(
+    pub(super) fn nlua_typval_call(
         str_arg: *const u8,
         len: usize,
         args: *mut Value,
@@ -69,33 +69,33 @@ unsafe extern "C" {
         force: bool,
         buf: *mut c_void,
     ) -> bool;
-    fn update_force_abort();
+    pub(super) fn update_force_abort();
     fn dbg_find_breakpoint(file: bool, fname: *mut u8, after: i32) -> i32;
     fn has_profiling(file: bool, fname: *mut u8, fp: *mut bool) -> bool;
-    fn report_make_pending(pending: i32, value: *mut c_void);
-    fn getcmdline(firstc: i32, count: i32, indent: i32, do_concat: bool) -> *mut u8;
-    fn get_sourced_lnum(
+    pub(super) fn report_make_pending(pending: i32, value: *mut c_void);
+    pub(super) fn getcmdline(firstc: i32, count: i32, indent: i32, do_concat: bool) -> *mut u8;
+    pub(super) fn get_sourced_lnum(
         fgetline: Option<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8>,
         cookie: *mut c_void,
     ) -> i32;
-    fn ui_ext_cmdline_block_append(indent: usize, line: *const u8);
-    fn last_set_msg(script_ctx: ScriptContext);
-    fn prof_def_func() -> bool;
-    fn ins_compl_active() -> bool;
-    fn saveRedobuff(save_redo: *mut SavedRedo);
-    fn restoreRedobuff(save_redo: *mut SavedRedo);
-    fn estack_push_ufunc(ufunc: *mut Function, lnum: i32);
-    fn estack_pop();
-    fn verbose_enter_scroll();
-    fn verbose_leave_scroll();
+    pub(super) fn ui_ext_cmdline_block_append(indent: usize, line: *const u8);
+    pub(super) fn last_set_msg(script_ctx: ScriptContext);
+    pub(super) fn prof_def_func() -> bool;
+    pub(super) fn ins_compl_active() -> bool;
+    pub(super) fn saveRedobuff(save_redo: *mut SavedRedo);
+    pub(super) fn restoreRedobuff(save_redo: *mut SavedRedo);
+    pub(super) fn estack_push_ufunc(ufunc: *mut Function, lnum: i32);
+    pub(super) fn estack_pop();
+    pub(super) fn verbose_enter_scroll();
+    pub(super) fn verbose_leave_scroll();
     fn smsg(hl_id: i32, fmt: *const u8, ...) -> bool;
-    fn vim_strsize(s: *const u8) -> i32;
-    fn trunc_string(s: *const u8, buf: *mut u8, room_in: i32, buflen: i32);
-    fn profile_start() -> u64;
-    fn profile_end(tm: u64) -> u64;
-    fn profile_sub_wait(tm: u64, tma: u64) -> u64;
-    fn script_prof_save(tm: *mut u64);
-    fn script_prof_restore(tm: *const u64);
+    pub(super) fn vim_strsize(s: *const u8) -> i32;
+    pub(super) fn trunc_string(s: *const u8, buf: *mut u8, room_in: i32, buflen: i32);
+    pub(super) fn profile_start() -> u64;
+    pub(super) fn profile_end(tm: u64) -> u64;
+    pub(super) fn profile_sub_wait(tm: u64, tma: u64) -> u64;
+    pub(super) fn script_prof_save(tm: *mut u64);
+    pub(super) fn script_prof_restore(tm: *const u64);
     fn do_cmdline(
         cmdline: *mut u8,
         fgetline: unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8,
@@ -161,14 +161,14 @@ unsafe extern "C" fn reovim_user_testing() -> bool {
     unsafe { super::super::vars::retired::entry_get_vim_var_nr(VV_TESTING) != 0 }
 }
 
-unsafe extern "C" fn reovim_userfunc_fatal_unref() {
+pub(super) unsafe extern "C" fn reovim_userfunc_fatal_unref() {
     unsafe {
         internal_error(c"func_unref()".as_ptr().cast());
         abort();
     }
 }
 
-unsafe extern "C" fn reovim_userfunc_undefined(name: *mut u8) -> bool {
+pub(super) unsafe extern "C" fn reovim_userfunc_undefined(name: *mut u8) -> bool {
     unsafe { apply_autocmds(EVENT_FUNCUNDEFINED, name, name, true, ptr::null_mut()) }
 }
 
@@ -182,33 +182,33 @@ unsafe fn estack_top() -> *mut u8 {
     }
 }
 
-unsafe extern "C" fn reovim_userfunc_source_line() -> *mut i32 {
+pub(super) unsafe extern "C" fn reovim_userfunc_source_line() -> *mut i32 {
     unsafe { estack_top().cast::<i32>() }
 }
 
-unsafe extern "C" fn reovim_userfunc_source_name() -> *const u8 {
+pub(super) unsafe extern "C" fn reovim_userfunc_source_name() -> *const u8 {
     unsafe { *estack_top().add(8).cast::<*const u8>() }
 }
 
-unsafe extern "C" fn reovim_userfunc_find_breakpoint(name: *mut u8, after: i32) -> i32 {
+pub(super) unsafe extern "C" fn reovim_userfunc_find_breakpoint(name: *mut u8, after: i32) -> i32 {
     unsafe { dbg_find_breakpoint(false, name, after) }
 }
 
-unsafe extern "C" fn reovim_userfunc_breakpoint(name: *mut u8, lnum: i32) {
+pub(super) unsafe extern "C" fn reovim_userfunc_breakpoint(name: *mut u8, lnum: i32) {
     unsafe { dbg_breakpoint(name, lnum) }
 }
 
-unsafe extern "C" fn reovim_userfunc_stack_length() -> i32 {
+pub(super) unsafe extern "C" fn reovim_userfunc_stack_length() -> i32 {
     0
 }
 
-unsafe extern "C" fn reovim_userfunc_stack_check(_before: i32) {}
+pub(super) unsafe extern "C" fn reovim_userfunc_stack_check(_before: i32) {}
 
-unsafe extern "C" fn reovim_userfunc_profile_match(name: *mut u8) -> bool {
+pub(super) unsafe extern "C" fn reovim_userfunc_profile_match(name: *mut u8) -> bool {
     unsafe { has_profiling(false, name, ptr::null_mut()) }
 }
 
-unsafe extern "C" fn reovim_userfunc_run_lines(fc: *mut Call) {
+pub(super) unsafe extern "C" fn reovim_userfunc_run_lines(fc: *mut Call) {
     unsafe {
         do_cmdline(
             ptr::null_mut(),
@@ -219,7 +219,11 @@ unsafe extern "C" fn reovim_userfunc_run_lines(fc: *mut Call) {
     }
 }
 
-unsafe extern "C" fn reovim_userfunc_print_message(code: i32, text: *const u8, number: i64) {
+pub(super) unsafe extern "C" fn reovim_userfunc_print_message(
+    code: i32,
+    text: *const u8,
+    number: i64,
+) {
     unsafe {
         let name = reovim_userfunc_source_name();
         match code {
@@ -247,7 +251,7 @@ unsafe extern "C" fn reovim_userfunc_command_ui() -> bool {
     unsafe { ui_has(UI_CMDLINE) }
 }
 
-unsafe extern "C" fn reovim_userfunc_completion_context(context: *mut c_void) -> i32 {
+pub(super) unsafe extern "C" fn reovim_userfunc_completion_context(context: *mut c_void) -> i32 {
     unsafe { *context.cast::<u8>().add(8).cast::<i32>() }
 }
 
@@ -278,28 +282,6 @@ static reovim_user_runtime: UserRuntime = UserRuntime {
     redraw_disabled: &raw mut RedrawingDisabled,
     try_level: &raw const trylevel,
     no_wait: &raw mut no_wait_return,
-    save_search: crate::search::patterns::retired::entry_save_search_patterns,
-    restore_search: crate::search::patterns::retired::entry_restore_search_patterns,
-    completion: ins_compl_active,
-    save_redo: saveRedobuff,
-    restore_redo: restoreRedobuff,
-    stack_push: estack_push_ufunc,
-    stack_pop: estack_pop,
-    stack_length: reovim_userfunc_stack_length,
-    stack_check: reovim_userfunc_stack_check,
-    source_name: reovim_userfunc_source_name,
-    verbose_enter: verbose_enter_scroll,
-    verbose_leave: verbose_leave_scroll,
-    print_message: reovim_userfunc_print_message,
-    string_cells: vim_strsize,
-    truncate: trunc_string,
-    profile_match: reovim_userfunc_profile_match,
-    profile_start,
-    profile_end,
-    profile_sub_wait,
-    script_save: script_prof_save,
-    script_restore: script_prof_restore,
-    run_lines: reovim_userfunc_run_lines,
 };
 
 static reovim_user_definition_host: DefinitionHost = DefinitionHost {
@@ -324,32 +306,18 @@ pub static reovim_user_function_host: UserFunctionHost = UserFunctionHost {
     want_gc: &raw mut want_garbage_collect,
     backtrace: &raw mut debug_backtrace_level,
     did_emsg: &raw const did_emsg,
-    aborted_in_try,
-    free_lua: api_free_luaref,
     evaluator: &raw const reovim_evaluator_host,
-    fatal_unref: reovim_userfunc_fatal_unref,
     no_free_count: DO_NOT_FREE_CNT,
     lua_noref: LUA_NOREF,
     funcargs: &raw mut funcargs,
     gc: &raw const reovim_gc_host,
-    exception_save: exception_state_save,
-    exception_clear: exception_state_clear,
-    exception_restore: exception_state_restore,
-    lua_callable: typval_exec_lua_callable,
-    lua_call: nlua_typval_call,
-    undefined: reovim_userfunc_undefined,
-    force_abort: update_force_abort,
     lambda_counter: &raw mut reovim_lambda_counter,
     lambda_buffer: (&raw mut lambda_name).cast(),
     script_context: &raw const current_sctx,
     modified_error: c"E454: Function list was modified".as_ptr().cast(),
     debug_tick: &raw const debug_tick,
     profiling: &raw const do_profiling,
-    source_line: reovim_userfunc_source_line,
-    find_breakpoint: reovim_userfunc_find_breakpoint,
-    breakpoint: reovim_userfunc_breakpoint,
     script_id: (&raw const current_sctx).cast(),
-    report_pending: report_make_pending,
     io_buffer: (&raw mut IObuff).cast(),
     io_capacity: IOSIZE,
     defer_command: CMD_DEFER,
@@ -361,18 +329,12 @@ pub static reovim_user_function_host: UserFunctionHost = UserFunctionHost {
     lines_left: &raw mut lines_left,
     rows: &raw const Rows,
     verbose: &raw const p_verbose,
-    get_command_line: getcmdline,
-    sourced_line: get_sourced_lnum,
-    block_append: ui_ext_cmdline_block_append,
-    last_set: last_set_msg,
     script_count: (&raw const script_items).cast(),
     local_usage: &raw mut eval_lavars_used,
-    profile_definition: prof_def_func,
     text: &raw const reovim_text_host,
     runtime: &raw const reovim_user_runtime,
     definition: &raw const reovim_user_definition_host,
     completion: &raw mut reovim_user_completion,
-    completion_context: reovim_userfunc_completion_context,
     user_completion: EXPAND_USER_FUNC,
     lvalue: &raw const reovim_lvalue_host,
 };

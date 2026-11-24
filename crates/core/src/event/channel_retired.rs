@@ -65,17 +65,17 @@ unsafe extern "C" {
     fn freopen(path: *const c_char, mode: *const c_char, stream: *mut c_void) -> *mut c_void;
     fn fcntl(fd: i32, cmd: i32, ...) -> i32;
     fn dup2(oldfd: i32, newfd: i32) -> i32;
-    fn os_write(fd: i32, buf: *const u8, size: usize, nonblock: bool) -> isize;
+    pub(super) fn os_write(fd: i32, buf: *const u8, size: usize, nonblock: bool) -> isize;
     fn uv_strerror(err: i32) -> *const u8;
-    fn pty_proc_close_master(ptyproc: *mut c_void);
-    fn pty_proc_tty_name(ptyproc: *mut c_void) -> *const u8;
-    fn pty_proc_resize(ptyproc: *mut c_void, width: u16, height: u16);
-    fn pty_proc_resume(ptyproc: *mut c_void);
-    fn terminal_close(term: *mut *mut c_void, status: i32);
-    fn terminal_destroy(term: *mut *mut c_void);
-    fn terminal_alloc(buf: *mut c_void, opts: TerminalOptions) -> *mut c_void;
-    fn terminal_buf(term: *mut c_void) -> i32;
-    fn api_free_luaref(luaref: i32);
+    pub(super) fn pty_proc_close_master(ptyproc: *mut c_void);
+    pub(super) fn pty_proc_tty_name(ptyproc: *mut c_void) -> *const u8;
+    pub(super) fn pty_proc_resize(ptyproc: *mut c_void, width: u16, height: u16);
+    pub(super) fn pty_proc_resume(ptyproc: *mut c_void);
+    pub(super) fn terminal_close(term: *mut *mut c_void, status: i32);
+    pub(crate) fn terminal_destroy(term: *mut *mut c_void);
+    pub(crate) fn terminal_alloc(buf: *mut c_void, opts: TerminalOptions) -> *mut c_void;
+    pub(crate) fn terminal_buf(term: *mut c_void) -> i32;
+    pub(super) fn api_free_luaref(luaref: i32);
     fn encode_tv2json(tv: *mut Value, opts: *mut c_void) -> *mut u8;
     fn apply_autocmds(
         event: i32,
@@ -84,7 +84,7 @@ unsafe extern "C" {
         force: bool,
         buf: *mut c_void,
     ) -> bool;
-    fn ui_client_attach_to_restarted_server();
+    pub(super) fn ui_client_attach_to_restarted_server();
     fn semsg(fmt: *const u8, ...) -> bool;
     fn logmsg(
         level: i32,
@@ -111,11 +111,11 @@ static mut NEXT_CHAN_ID: u64 = 3;
 
 // Static callbacks previously defined in `channel.c`.
 
-unsafe extern "C" fn reovim_channel_translate(s: *const u8) -> *const u8 {
+pub(super) unsafe extern "C" fn reovim_channel_translate(s: *const u8) -> *const u8 {
     s
 }
 
-unsafe extern "C" fn reovim_channel_stderr_redirect() {
+pub(super) unsafe extern "C" fn reovim_channel_stderr_redirect() {
     #[cfg(target_os = "macos")]
     unsafe {
         let _ = freopen(c"/dev/null".as_ptr(), c"w".as_ptr(), __stderrp);
@@ -126,19 +126,19 @@ unsafe extern "C" fn reovim_channel_stderr_redirect() {
     }
 }
 
-unsafe extern "C" fn reovim_channel_fd_duplicate(fd: i32) -> i32 {
+pub(super) unsafe extern "C" fn reovim_channel_fd_duplicate(fd: i32) -> i32 {
     unsafe { fcntl(fd, F_DUPFD_CLOEXEC, 3i32) }
 }
 
-unsafe extern "C" fn reovim_channel_fd_redirect(from: i32, to: i32) -> i32 {
+pub(super) unsafe extern "C" fn reovim_channel_fd_redirect(from: i32, to: i32) -> i32 {
     unsafe { dup2(from, to) }
 }
 
-unsafe extern "C" fn reovim_channel_console(_op: i32, _arg: isize) -> isize {
+pub(super) unsafe extern "C" fn reovim_channel_console(_op: i32, _arg: isize) -> isize {
     0
 }
 
-unsafe extern "C" fn reovim_channel_pty_init(
+pub(super) unsafe extern "C" fn reovim_channel_pty_init(
     out: *mut c_void,
     loop_: *mut c_void,
     data: *mut c_void,
@@ -156,7 +156,7 @@ unsafe extern "C" fn reovim_channel_pty_init(
     }
 }
 
-unsafe extern "C" fn reovim_channel_error(kind: i32, name: *const u8, number: u64) {
+pub(super) unsafe extern "C" fn reovim_channel_error(kind: i32, name: *const u8, number: u64) {
     unsafe {
         match kind {
             0 => {
@@ -176,7 +176,7 @@ unsafe extern "C" fn reovim_channel_error(kind: i32, name: *const u8, number: u6
     }
 }
 
-unsafe extern "C" fn reovim_channel_log(kind: i32, error: i32) {
+pub(super) unsafe extern "C" fn reovim_channel_log(kind: i32, error: i32) {
     if kind == 0 {
         unsafe {
             logmsg(
@@ -193,17 +193,22 @@ unsafe extern "C" fn reovim_channel_log(kind: i32, error: i32) {
 }
 
 // `NVIM_LOG_DEBUG` is off in this build.
-unsafe extern "C" fn reovim_channel_debug_source() -> *const u8 {
+pub(super) unsafe extern "C" fn reovim_channel_debug_source() -> *const u8 {
     ptr::null()
 }
 
-unsafe extern "C" fn reovim_channel_log_created(_id: u64, _source: *const u8, _info: *const u8) {}
+pub(super) unsafe extern "C" fn reovim_channel_log_created(
+    _id: u64,
+    _source: *const u8,
+    _info: *const u8,
+) {
+}
 
-unsafe extern "C" fn reovim_channel_json(tv: *mut Value) -> *mut u8 {
+pub(super) unsafe extern "C" fn reovim_channel_json(tv: *mut Value) -> *mut u8 {
     unsafe { encode_tv2json(tv, ptr::null_mut()) }
 }
 
-unsafe extern "C" fn reovim_channel_autocmd(
+pub(crate) unsafe extern "C" fn reovim_channel_autocmd(
     event: i32,
     pattern: *const u8,
     fname: *const u8,
@@ -288,29 +293,6 @@ pub static reovim_channel_host: Host = Host {
     chan_info: 23,
     windows: cfg!(windows),
     debug: false,
-    translate: reovim_channel_translate,
-    redirect_stderr: reovim_channel_stderr_redirect,
-    fd_write: os_write,
-    fd_duplicate: reovim_channel_fd_duplicate,
-    fd_redirect: reovim_channel_fd_redirect,
-    console: reovim_channel_console,
-    pty_init: reovim_channel_pty_init,
-    pty_close_master: pty_proc_close_master,
-    pty_name: pty_proc_tty_name,
-    pty_resize: pty_proc_resize,
-    pty_resume: pty_proc_resume,
-    terminal_close,
-    terminal_destroy,
-    terminal_alloc,
-    terminal_buf,
-    free_luaref: api_free_luaref,
-    error: reovim_channel_error,
-    log: reovim_channel_log,
-    debug_source: reovim_channel_debug_source,
-    log_created: reovim_channel_log_created,
-    json: reovim_channel_json,
-    autocmd: reovim_channel_autocmd,
-    restart: ui_client_attach_to_restarted_server,
 };
 
 fn host() -> *const Host {

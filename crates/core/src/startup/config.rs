@@ -1,11 +1,14 @@
 //! Startup config discovery, in the order specified by :help initialization.
+#![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
+
+use super::{commands, diagnostics, main_retired as host, params::StartupParams};
 use crate::{
     allocation::{xfree, xmalloc},
     environment::stdpaths::{get_appname, stdpaths_user_conf_subpath},
     filesystem::os_path_exists,
     runtime::commands::do_source,
 };
-use core::ffi::{CStr, c_char, c_int};
+use core::ffi::{CStr, c_char};
 use core::{ptr, slice};
 
 struct OwnedPath(*mut c_char);
@@ -73,111 +76,85 @@ unsafe fn visit_config_dirs<T>(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_do_system_initialization(
-    dirs: *mut c_char,
-    separator: u8,
-    fallback: *const c_char,
-) {
+unsafe fn do_system_initialization() {
     unsafe {
+        let dirs = host::startup_config_dirs();
         let loaded = visit_config_dirs(OwnedPath(dirs), |dir, app, len| {
             let path = config_name(
                 dir,
                 slice::from_raw_parts(app, len),
-                separator,
+                host::PATHSEP,
                 c"sysinit.vim",
                 true,
             );
             source(path.0, false).then_some(())
         });
-        if loaded.is_none() && !fallback.is_null() {
-            source(fallback, false);
+        if loaded.is_none() {
+            source(c"$VIM/sysinit.vim".as_ptr(), false);
         }
     }
 }
 
-#[repr(C)]
-struct UserConfig {
-    config_dirs: extern "C" fn() -> *mut c_char,
-    execute_env: extern "C" fn(*const c_char) -> c_int,
-    conflict: extern "C" fn(*const c_char, *const c_char),
-    same_vimrc: extern "C" fn(*const c_char) -> bool,
-    exrc: *const c_int,
-    separator: u8,
-}
-
-impl UserConfig {
-    // A successful source may change 'exrc'; sample it only after that call.
-    unsafe fn load(&self, lua: OwnedPath, vim: OwnedPath) -> Option<bool> {
-        unsafe {
-            if os_path_exists(lua.0.cast()) && source(lua.0, true) {
-                if os_path_exists(vim.0.cast()) {
-                    (self.conflict)(lua.0, vim.0);
-                }
-                return Some(*self.exrc != 0);
-            }
-            drop(lua);
-            if source(vim.0, true) {
-                return Some(*self.exrc != 0 && !(self.same_vimrc)(vim.0));
-            }
-            None
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_do_user_initialization(host: *const UserConfig) -> bool {
+// A successful source may change 'exrc'; sample it only after that call.
+unsafe fn load_user_config(lua: OwnedPath, vim: OwnedPath) -> Option<bool> {
     unsafe {
-        let host = &*host;
-        let initial = *host.exrc != 0;
-        if (host.execute_env)(c"VIMINIT".as_ptr()) == 1 {
-            return *host.exrc != 0;
+        if os_path_exists(lua.0.cast()) && source(lua.0, true) {
+            if os_path_exists(vim.0.cast()) {
+                host::startup_conflict(lua.0, vim.0);
+            }
+            return Some(host::p_exrc != 0);
+        }
+        drop(lua);
+        if source(vim.0, true) {
+            return Some(host::p_exrc != 0 && !host::startup_same_vimrc(vim.0));
+        }
+        None
+    }
+}
+
+unsafe fn do_user_initialization() -> bool {
+    unsafe {
+        let initial = host::p_exrc != 0;
+        if commands::execute_env(c"VIMINIT".as_ptr()) == 1 {
+            return host::p_exrc != 0;
         }
         let lua = OwnedPath(stdpaths_user_conf_subpath(c"init.lua".as_ptr().cast()).cast());
         let vim = OwnedPath(stdpaths_user_conf_subpath(c"init.vim".as_ptr().cast()).cast());
-        if let Some(exrc) = host.load(lua, vim) {
+        if let Some(exrc) = load_user_config(lua, vim) {
             return exrc;
         }
-        let dirs = OwnedPath((host.config_dirs)());
+        let dirs = OwnedPath(host::startup_config_dirs());
         if let Some(exrc) = visit_config_dirs(dirs, |dir, app, len| {
             let app = slice::from_raw_parts(app, len);
-            let lua = config_name(dir, app, host.separator, c"init.lua", false);
-            let vim = config_name(dir, app, host.separator, c"init.vim", false);
-            host.load(lua, vim)
+            let lua = config_name(dir, app, host::PATHSEP, c"init.lua", false);
+            let vim = config_name(dir, app, host::PATHSEP, c"init.vim", false);
+            load_user_config(lua, vim)
         }) {
             return exrc;
         }
-        if (host.execute_env)(c"EXINIT".as_ptr()) == 1 {
-            *host.exrc != 0
+        if commands::execute_env(c"EXINIT".as_ptr()) == 1 {
+            host::p_exrc != 0
         } else {
             initial
         }
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_source_startup_scripts(
-    vimrc: *const c_char,
-    silent: bool,
-    system: extern "C" fn(),
-    user: extern "C" fn() -> bool,
-    exrc: extern "C" fn(),
-    unreadable: extern "C" fn(*const c_char),
-    timing: extern "C" fn(*const c_char),
-) {
+pub(super) unsafe fn source_startup_scripts(params: *const StartupParams) {
     unsafe {
+        let vimrc = (*params).use_vimrc;
         if !vimrc.is_null() {
             if !matches!(CStr::from_ptr(vimrc).to_bytes(), b"NONE" | b"NORC")
                 && !source(vimrc, false)
             {
-                unreadable(vimrc);
+                host::startup_unreadable(vimrc);
             }
-        } else if !silent {
-            system();
-            if user() {
-                exrc();
+        } else if !host::silent_mode {
+            do_system_initialization();
+            if do_user_initialization() {
+                diagnostics::do_exrc_initialization();
             }
         }
-        timing(c"sourcing vimrc file(s)".as_ptr());
+        host::startup_time_msg(c"sourcing vimrc file(s)".as_ptr());
     }
 }

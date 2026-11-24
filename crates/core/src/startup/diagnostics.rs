@@ -1,4 +1,7 @@
 //! Startup help, diagnostics, and the Lua local-config entry point.
+#![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
+
+use super::main_retired as host;
 use crate::{
     lua::converter::executor::{nlua_init, nlua_pcall},
     os_signal::signal_stop,
@@ -9,7 +12,6 @@ use core::ptr;
 
 unsafe extern "C" {
     fn fprintf(file: *mut c_void, format: *const u8, ...) -> c_int;
-    fn os_exit(status: i32) -> !;
 }
 
 unsafe extern "C-unwind" {
@@ -19,67 +21,48 @@ unsafe extern "C-unwind" {
     fn lua_tolstring(state: *mut c_void, index: i32, length: *mut usize) -> *const u8;
 }
 
-type Translate = unsafe extern "C" fn(*const u8) -> *const u8;
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_print_mainerr(
-    argv0: *const u8,
-    msg: *const u8,
-    arg: *const u8,
-    detail: *const u8,
-    stderr: *mut c_void,
-    translate: Translate,
-) {
+pub(super) unsafe fn print_mainerr(msg: *const c_char, arg: *const c_char, detail: *const c_char) {
     unsafe {
-        let name = path_tail(argv0);
+        let stderr = host::c_stderr();
+        let name = path_tail(host::argv0().cast());
         signal_stop();
-        fprintf(stderr, c"%s: %s".as_ptr().cast(), name, translate(msg));
+        fprintf(stderr, c"%s: %s".as_ptr().cast(), name, msg);
         for part in [arg, detail] {
             if !part.is_null() {
                 fprintf(stderr, c": \"%s\"".as_ptr().cast(), part);
             }
         }
-        fprintf(stderr, translate(c"\nMore info with \"".as_ptr().cast()));
+        fprintf(stderr, c"\nMore info with \"".as_ptr().cast());
         fprintf(stderr, c"%s -h\"\n".as_ptr().cast(), name);
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_mainerr(
-    msg: *const u8,
-    arg: *const u8,
-    detail: *const u8,
-    print: unsafe extern "C" fn(*const u8, *const u8, *const u8),
-) -> ! {
+pub(super) unsafe fn mainerr(msg: *const c_char, arg: *const c_char, detail: *const c_char) -> ! {
     unsafe {
-        print(msg, arg, detail);
-        os_exit(1)
+        print_mainerr(msg, arg, detail);
+        host::os_exit(1)
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_version(info: *mut bool, didout: *mut bool) {
+pub(super) unsafe fn version() {
     unsafe {
         nlua_init(ptr::null_mut(), 0, -1);
-        *info = true;
+        host::info_message = true;
         list_version();
         crate::message::msg_putchar(i32::from(b'\n'));
-        *didout = false;
+        host::msg_didout = false;
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_do_exrc_initialization(
-    state: *mut c_void,
-    globals: c_int,
-    stderr: *mut c_void,
-) {
+pub(super) unsafe fn do_exrc_initialization() {
     unsafe {
-        lua_getfield(state, globals, c"require".as_ptr().cast());
+        let state = host::get_global_lstate();
+        debug_assert!(!state.is_null());
+        lua_getfield(state, host::LUA_GLOBALSINDEX, c"require".as_ptr().cast());
         lua_pushstring(state, c"vim._core.exrc".as_ptr().cast());
         if nlua_pcall(state.cast(), 1, 0) != 0 {
             fprintf(
-                stderr,
+                host::c_stderr(),
                 c"%s\n".as_ptr().cast(),
                 lua_tolstring(state, -1, ptr::null_mut()),
             );
@@ -87,19 +70,19 @@ unsafe extern "C" fn reovim_do_exrc_initialization(
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn reovim_ubsan_default_options() -> *const c_char {
+#[cfg(test)]
+fn ubsan_default_options() -> *const c_char {
     c"print_stacktrace=1".as_ptr()
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn reovim_asan_default_options() -> *const c_char {
+#[cfg(test)]
+fn asan_default_options() -> *const c_char {
     c"handle_abort=1,handle_sigill=1".as_ptr()
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_usage(stdout: *mut c_void, translate: Translate) {
+pub(super) unsafe fn usage() {
     unsafe {
+        let stdout = host::c_stdout();
         signal_stop();
         for line in [
             c"Usage:\n",
@@ -112,7 +95,7 @@ unsafe extern "C" fn reovim_usage(stdout: *mut c_void, translate: Translate) {
             c"  -s <scriptin>         Read Normal mode commands from <scriptin>\n",
             c"  -u <config>           Use this config file\n",
         ] {
-            fprintf(stdout, translate(line.as_ptr().cast()));
+            fprintf(stdout, line.as_ptr().cast());
         }
         fprintf(stdout, c"\n".as_ptr().cast());
         for line in [
@@ -128,7 +111,7 @@ unsafe extern "C" fn reovim_usage(stdout: *mut c_void, translate: Translate) {
             c"  -v, --version         Print version information\n",
             c"  -V[N][file]           Verbose [level][file]\n",
         ] {
-            fprintf(stdout, translate(line.as_ptr().cast()));
+            fprintf(stdout, line.as_ptr().cast());
         }
         fprintf(stdout, c"\n".as_ptr().cast());
         for line in [
@@ -143,7 +126,7 @@ unsafe extern "C" fn reovim_usage(stdout: *mut c_void, translate: Translate) {
             c"  --startuptime <file>  Write startup timing messages to <file>\n",
             c"\nSee \":help startup-options\" for all options.\n",
         ] {
-            fprintf(stdout, translate(line.as_ptr().cast()));
+            fprintf(stdout, line.as_ptr().cast());
         }
     }
 }
@@ -157,11 +140,11 @@ mod tests {
     fn sanitizer_options_are_nul_terminated() {
         unsafe {
             assert_eq!(
-                CStr::from_ptr(reovim_ubsan_default_options()),
+                CStr::from_ptr(ubsan_default_options()),
                 c"print_stacktrace=1"
             );
             assert_eq!(
-                CStr::from_ptr(reovim_asan_default_options()),
+                CStr::from_ptr(asan_default_options()),
                 c"handle_abort=1,handle_sigill=1"
             );
         }

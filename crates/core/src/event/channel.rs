@@ -113,29 +113,6 @@ pub struct Host {
     pub chan_info: i32,
     pub windows: bool,
     pub debug: bool,
-    pub translate: unsafe extern "C" fn(*const u8) -> *const u8,
-    pub redirect_stderr: unsafe extern "C" fn(),
-    pub fd_write: unsafe extern "C" fn(i32, *const u8, usize, bool) -> isize,
-    pub fd_duplicate: unsafe extern "C" fn(i32) -> i32,
-    pub fd_redirect: unsafe extern "C" fn(i32, i32) -> i32,
-    pub console: unsafe extern "C" fn(i32, isize) -> isize,
-    pub pty_init: unsafe extern "C" fn(*mut c_void, *mut c_void, Channel),
-    pub pty_close_master: unsafe extern "C" fn(*mut c_void),
-    pub pty_name: unsafe extern "C" fn(*mut c_void) -> *const u8,
-    pub pty_resize: unsafe extern "C" fn(*mut c_void, u16, u16),
-    pub pty_resume: unsafe extern "C" fn(*mut c_void),
-    pub terminal_close: unsafe extern "C" fn(*mut *mut c_void, i32),
-    pub terminal_destroy: unsafe extern "C" fn(*mut *mut c_void),
-    pub terminal_alloc: unsafe extern "C" fn(*mut c_void, TerminalOptions) -> *mut c_void,
-    pub terminal_buf: unsafe extern "C" fn(*mut c_void) -> i32,
-    pub free_luaref: unsafe extern "C" fn(i32),
-    pub error: unsafe extern "C" fn(i32, *const u8, u64),
-    pub log: unsafe extern "C" fn(i32, i32),
-    pub debug_source: unsafe extern "C" fn() -> *const u8,
-    pub log_created: unsafe extern "C" fn(u64, *const u8, *const u8),
-    pub json: unsafe extern "C" fn(*mut Value) -> *mut u8,
-    pub autocmd: unsafe extern "C" fn(i32, *const u8, *const u8, bool, *mut c_void) -> bool,
-    pub restart: unsafe extern "C" fn(),
 }
 unsafe extern "C" {
     static reovim_channel_host: Host;
@@ -427,7 +404,7 @@ pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8, h: &Host) 
                     rstream::reovim_event_rstream_rstream_may_close(p.byte_add(ph.err), h.rstream);
                 }
                 if read::<i32>(p, ph.kind) == ph.pty_kind && part == 4 {
-                    (h.pty_close_master)(p);
+                    retired::pty_proc_close_master(p);
                 }
             }
             2 => {
@@ -453,7 +430,7 @@ pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8, h: &Host) 
                 if !read::<bool>(ch, h.err_closed) {
                     write(ch, h.err_closed, true);
                     if !*h.exiting {
-                        (h.redirect_stderr)();
+                        retired::reovim_channel_stderr_redirect();
                     }
                     decref(ch, h);
                 }
@@ -464,10 +441,10 @@ pub(crate) unsafe fn close(id: u64, part: i32, error: *mut *const u8, h: &Host) 
                     return false;
                 }
                 if !read::<*mut c_void>(ch, h.term).is_null() {
-                    (h.free_luaref)(read(ch, h.internal_cb));
+                    retired::api_free_luaref(read(ch, h.internal_cb));
                     write(ch, h.internal_cb, h.no_ref);
                     write(ch, h.internal_closed, true);
-                    (h.terminal_close)(ch.byte_add(h.term).cast(), 0);
+                    retired::terminal_close(ch.byte_add(h.term).cast(), 0);
                     write(ch, h.exit_status, 0i32);
                 } else {
                     decref(ch, h);
@@ -520,7 +497,7 @@ unsafe fn create_event(ch: Channel, source: *const u8, h: &Host) {
     unsafe {
         if h.debug {
             let source = if source.is_null() {
-                (h.debug_source)()
+                retired::reovim_channel_debug_source()
             } else {
                 source
             };
@@ -530,8 +507,8 @@ unsafe fn create_event(ch: Channel, source: *const u8, h: &Host) {
             let mut tv = value();
             reovim_api_object_to_vim_native(dict(info), &mut tv, ptr::null_mut());
             assert_eq!(tv.kind, 5);
-            let json = (h.json)(&mut tv);
-            (h.log_created)(read(ch, h.id), source, json);
+            let json = retired::reovim_channel_json(&mut tv);
+            retired::reovim_channel_log_created(read(ch, h.id), source, json);
             reovim_xfree(json.cast(), h.allocation);
             reovim_arena_mem_free(reovim_arena_finish(&mut arena, h.allocation), h.allocation);
         }
@@ -566,23 +543,23 @@ unsafe fn send(
         let mut written = 0;
         let mut release = true;
         if ch.is_null() {
-            *error = (h.translate)(h.errors[0]);
+            *error = retired::reovim_channel_translate(h.errors[0]);
         } else {
             match read::<i32>(ch, h.kind) {
                 3 => {
                     if read::<bool>(ch, h.err_closed) {
-                        *error = (h.translate)(h.errors[3]);
+                        *error = retired::reovim_channel_translate(h.errors[3]);
                     } else {
-                        written = (h.fd_write)(2, data, len, false).max(0) as usize;
+                        written = retired::os_write(2, data, len, false).max(0) as usize;
                     }
                 }
                 4 => {
                     if read::<bool>(ch, h.is_rpc) {
-                        *error = (h.translate)(h.errors[4]);
+                        *error = retired::reovim_channel_translate(h.errors[4]);
                     } else {
                         let term = read::<*mut c_void>(ch, h.term);
                         if term.is_null() || read::<bool>(ch, h.internal_closed) {
-                            *error = (h.translate)(h.errors[3]);
+                            *error = retired::reovim_channel_translate(h.errors[3]);
                         } else {
                             reovim_terminal_receive(term, data, len);
                             written = len;
@@ -592,9 +569,9 @@ unsafe fn send(
                 _ => {
                     let input = instream(ch, h);
                     if read::<bool>(input, (*(*h.rstream).stream).closed) {
-                        *error = (h.translate)(h.errors[3]);
+                        *error = retired::reovim_channel_translate(h.errors[3]);
                     } else if read::<bool>(ch, h.is_rpc) {
-                        *error = (h.translate)(h.errors[4]);
+                        *error = retired::reovim_channel_translate(h.errors[4]);
                     } else {
                         let payload = if owned {
                             data.cast()
@@ -655,7 +632,7 @@ unsafe fn output(
             (*r).eof = true;
         }
         if h.windows && (*r).forward_error && count > 0 {
-            return (h.fd_write)(1, bytes, count, false).max(0) as usize;
+            return retired::os_write(1, bytes, count, false).max(0) as usize;
         }
         if set(r) {
             garray::reovim_ga_concat_len(h.array, ptr::addr_of_mut!((*r).buffer), bytes, count);
@@ -742,7 +719,7 @@ unsafe fn reader_callbacks(ch: Channel, r: *mut Reader, h: &Host) {
                             list,
                         );
                     } else {
-                        (h.error)(2, (*r).kind, read(ch, h.id));
+                        retired::reovim_channel_error(2, (*r).kind, read(ch, h.id));
                     }
                 } else {
                     callback_call(ch, r, h);
@@ -764,10 +741,10 @@ unsafe fn reader_callbacks(ch: Channel, r: *mut Reader, h: &Host) {
 unsafe fn proc_exit(_p: *mut c_void, status: i32, ch: Channel, h: &Host) {
     unsafe {
         if !read::<*mut c_void>(ch, h.term).is_null() {
-            (h.terminal_close)(ch.byte_add(h.term).cast(), status);
+            retired::terminal_close(ch.byte_add(h.term).cast(), status);
         }
         if !*h.exiting && *h.ui_channel == read::<u64>(ch, h.id) {
-            (h.restart)();
+            retired::ui_client_attach_to_restarted_server();
             if *h.ui_channel == read::<u64>(ch, h.id) {
                 proc::exit_on_closed_native(status);
             }
@@ -851,7 +828,7 @@ unsafe fn terminal_alloc(buf: *mut c_void, ch: Channel, h: &Host) {
         };
         write(buf, h.buffer_channel, read::<u64>(ch, h.id) as i64);
         incref(ch, h);
-        let term = (h.terminal_alloc)(buf, opts);
+        let term = retired::terminal_alloc(buf, opts);
         write(ch, h.term, term);
     }
 }
@@ -872,7 +849,7 @@ unsafe fn term_write(bytes: *const u8, len: usize, ch: Channel, h: &Host) {
     unsafe {
         let input = ch.byte_add(h.process + (*h.proc).input);
         if read::<bool>(input, (*(*h.rstream).stream).closed) {
-            (h.log)(1, 0);
+            retired::reovim_channel_log(1, 0);
             return;
         }
         let data = reovim_xmemdup(bytes.cast(), len, h.allocation);
@@ -888,12 +865,12 @@ unsafe fn term_write(bytes: *const u8, len: usize, ch: Channel, h: &Host) {
 }
 unsafe fn term_resize(width: u16, height: u16, ch: Channel, h: &Host) {
     unsafe {
-        (h.pty_resize)(ch.byte_add(h.process), width, height);
+        retired::pty_proc_resize(ch.byte_add(h.process), width, height);
     }
 }
 unsafe fn term_resume(ch: Channel, h: &Host) {
     unsafe {
-        (h.pty_resume)(ch.byte_add(h.process));
+        retired::pty_proc_resume(ch.byte_add(h.process));
     }
 }
 unsafe fn term_delayed(argv: *mut *mut c_void, h: &Host) {
@@ -915,7 +892,7 @@ unsafe fn term_delayed(argv: *mut *mut c_void, h: &Host) {
             return;
         }
         if !read::<*mut c_void>(ch, h.term).is_null() {
-            (h.terminal_destroy)(ch.byte_add(h.term).cast());
+            retired::terminal_destroy(ch.byte_add(h.term).cast());
         }
         decref(ch, h);
     }
@@ -954,7 +931,7 @@ unsafe fn info_event(argv: *mut *mut c_void, h: &Host) {
         assert_eq!(tv.kind, 5);
         value::reovim_tv_dict_add_dict(h.values, v, c"info".as_ptr().cast(), 4, tv.data.dict);
         value::reovim_tv_dict_set_keys_readonly(h.values, v);
-        (h.autocmd)(event, ptr::null(), ptr::null(), true, *h.curbuf);
+        retired::reovim_channel_autocmd(event, ptr::null(), ptr::null(), true, *h.curbuf);
         parser::reovim_restore_v_event(h.evaluator, v, saved.as_mut_ptr());
         reovim_arena_mem_free(reovim_arena_finish(&mut arena, h.allocation), h.allocation);
         decref(ch, h);
@@ -1014,7 +991,7 @@ unsafe fn info(id: u64, arena: *mut Arena, h: &Host) -> ApiDict {
             0 => {
                 let p = ch.byte_add(h.process);
                 if read::<i32>(p, (*h.proc).kind) == (*h.proc).pty_kind {
-                    let name = (h.pty_name)(p);
+                    let name = retired::pty_proc_tty_name(p);
                     let value = string(name);
                     let copied = if value.data.string.size == 0 {
                         if arena.is_null() {
@@ -1080,7 +1057,7 @@ unsafe fn info(id: u64, arena: *mut Arena, h: &Host) -> ApiDict {
             let term = read::<*mut c_void>(ch, h.term);
             if !term.is_null() {
                 // terminal_buf is a pure handle getter; both aliases describe one snapshot.
-                let buffer = (h.terminal_buf)(term);
+                let buffer = retired::terminal_buf(term);
                 add(
                     &mut d,
                     c"buf",
@@ -1177,7 +1154,7 @@ unsafe fn job_start(
         let p = ch.byte_add(h.process);
         if pty {
             if detach {
-                (h.error)(0, ptr::null(), 0);
+                retired::reovim_channel_error(0, ptr::null(), 0);
                 reovim_shell_free_argv(argv);
                 if !env.is_null() {
                     value::reovim_tv_dict_free(h.values, env);
@@ -1186,7 +1163,7 @@ unsafe fn job_start(
                 *status = 0;
                 return ptr::null_mut();
             }
-            (h.pty_init)(p, h.loop_, ch);
+            retired::reovim_channel_pty_init(p, h.loop_, ch);
             if width > 0 {
                 write(ch, h.pty_width, width);
             }
@@ -1237,7 +1214,7 @@ unsafe fn job_start(
         let has_in = stdin == 0;
         let result = proc::reovim_event_proc_proc_spawn(p, has_in, has_out, has_err, h.proc);
         if result != 0 {
-            (h.error)(1, cmd.cast(), result as i64 as u64);
+            retired::reovim_channel_error(1, cmd.cast(), result as i64 as u64);
             reovim_xfree(cmd.cast(), h.allocation);
             let env = read::<*mut Dict>(p, h.process_env);
             if !env.is_null() {
@@ -1341,7 +1318,7 @@ unsafe fn from_connection(watcher: *mut c_void, h: &Host) {
         let socket = ch.byte_add(h.socket_offset);
         let result = socket::reovim_event_socket_socket_watcher_accept(watcher, socket, h.socket);
         if result != 0 {
-            (h.log)(0, result);
+            retired::reovim_channel_log(0, result);
             destroy_early(ch, h);
             return;
         }
@@ -1361,11 +1338,13 @@ unsafe fn from_connection(watcher: *mut c_void, h: &Host) {
 unsafe fn from_stdio(rpc_mode: bool, out: *const Reader, error: *mut *const u8, h: &Host) -> u64 {
     unsafe {
         if !*h.headless && !*h.embedded {
-            *error = (h.translate)(c"can only be opened in headless mode".as_ptr().cast());
+            *error = retired::reovim_channel_translate(
+                c"can only be opened in headless mode".as_ptr().cast(),
+            );
             return 0;
         }
         if *h.did_stdio {
-            *error = (h.translate)(c"channel was already open".as_ptr().cast());
+            *error = retired::reovim_channel_translate(c"channel was already open".as_ptr().cast());
             return 0;
         }
         *h.did_stdio = true;
@@ -1373,29 +1352,31 @@ unsafe fn from_stdio(rpc_mode: bool, out: *const Reader, error: *mut *const u8, 
         let mut input = 0;
         let mut output = 1;
         if h.windows {
-            if *h.embedded && (h.console)(0, 0) != 0 {
-                input = (h.fd_duplicate)(0);
-                (h.console)(1, input as isize);
-                output = (h.fd_duplicate)(1);
-                (h.console)(1, output as isize);
-                let restart = (h.console)(2, 0) != 0;
+            if *h.embedded && retired::reovim_channel_console(0, 0) != 0 {
+                input = retired::reovim_channel_fd_duplicate(0);
+                retired::reovim_channel_console(1, input as isize);
+                output = retired::reovim_channel_fd_duplicate(1);
+                retired::reovim_channel_console(1, output as isize);
+                let restart = retired::reovim_channel_console(2, 0) != 0;
                 if restart {
-                    (h.console)(3, 0);
+                    retired::reovim_channel_console(3, 0);
                 }
-                if (h.console)(4, 0) == 0 && (restart || (h.console)(5, 0) == 0) {
-                    (h.console)(6, 0);
-                    let window = (h.console)(4, 0);
-                    (h.console)(7, window);
+                if retired::reovim_channel_console(4, 0) == 0
+                    && (restart || retired::reovim_channel_console(5, 0) == 0)
+                {
+                    retired::reovim_channel_console(6, 0);
+                    let window = retired::reovim_channel_console(4, 0);
+                    retired::reovim_channel_console(7, window);
                 }
-                (h.console)(8, 0);
-                (h.console)(9, 0);
-                (h.console)(10, 0);
+                retired::reovim_channel_console(8, 0);
+                retired::reovim_channel_console(9, 0);
+                retired::reovim_channel_console(10, 0);
             }
         } else if *h.embedded {
-            input = (h.fd_duplicate)(0);
-            output = (h.fd_duplicate)(1);
-            (h.fd_redirect)(2, 1);
-            (h.fd_redirect)(2, 0);
+            input = retired::reovim_channel_fd_duplicate(0);
+            output = retired::reovim_channel_fd_duplicate(1);
+            retired::reovim_channel_fd_redirect(2, 1);
+            retired::reovim_channel_fd_redirect(2, 0);
         }
         rstream::reovim_event_rstream_rstream_init_fd(
             h.loop_,
@@ -1649,92 +1630,5 @@ crate::foundations::layout!(
         buffered,
         forward_error,
         kind
-    },
-    Host {
-        allocation,
-        array,
-        values,
-        expression,
-        evaluator,
-        rpc,
-        rstream,
-        wstream,
-        proc,
-        libuv,
-        socket,
-        server,
-        channels,
-        next_id,
-        did_stdio,
-        print_callback,
-        loop_,
-        events,
-        exiting,
-        headless,
-        embedded,
-        ui_channel,
-        curbuf,
-        channel_size,
-        id,
-        refs,
-        events_offset,
-        kind,
-        process,
-        socket_offset,
-        stdio_in,
-        stdio_out,
-        err_closed,
-        internal_cb,
-        internal_closed,
-        is_rpc,
-        detach,
-        rpc_offset,
-        term,
-        data_reader,
-        err_reader,
-        exit_callback,
-        exit_status,
-        busy,
-        scheduled,
-        process_exepath,
-        process_state_cb,
-        process_cwd,
-        process_env,
-        process_overlapped,
-        process_noinherit,
-        pty_width,
-        pty_height,
-        buffer_channel,
-        watcher_address,
-        errors,
-        no_ref,
-        list_len,
-        chan_open,
-        chan_info,
-        windows,
-        debug,
-        translate,
-        redirect_stderr,
-        fd_write,
-        fd_duplicate,
-        fd_redirect,
-        console,
-        pty_init,
-        pty_close_master,
-        pty_name,
-        pty_resize,
-        pty_resume,
-        terminal_close,
-        terminal_destroy,
-        terminal_alloc,
-        terminal_buf,
-        free_luaref,
-        error,
-        log,
-        debug_source,
-        log_created,
-        json,
-        autocmd,
-        restart
     }
 );

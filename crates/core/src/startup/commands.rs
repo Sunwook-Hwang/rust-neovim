@@ -1,4 +1,7 @@
 //! Run startup Ex commands in their original script contexts.
+#![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
+
+use super::{main_retired as host, params::StartupParams};
 use crate::{
     allocation::xfree,
     command::services::do_cmdline_cmd,
@@ -13,106 +16,81 @@ unsafe extern "C" {
     fn qf_jump(info: *mut c_void, direction: c_int, error: c_int, force: c_int);
 }
 
-#[repr(C)]
-struct Commands {
-    context: *mut ScriptContext,
-    cursor: extern "C" fn() -> *mut c_int,
-    depth: *const c_int,
-    check_depth: extern "C" fn(c_int),
-    timing: extern "C" fn(*const c_char),
-    msg_scroll: *mut c_int,
-    exmode: *const bool,
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_execute_env(env: *const c_char, host: *const Commands) -> c_int {
+pub(super) unsafe fn execute_env(env: *const c_char) -> c_int {
     unsafe {
         let cmd = os_getenv(env.cast());
         if cmd.is_null() {
             return 0;
         }
-        let h = &*host;
+        let context = (&raw mut host::current_sctx).cast::<ScriptContext>();
         estack_push(7, env.cast_mut().cast(), 0);
-        let depth = *h.depth;
-        let saved = *h.context;
-        (*h.context).id = -4;
-        (*h.context).sequence = 0;
-        (*h.context).line = 0;
+        let saved = *context;
+        (*context).id = -4;
+        (*context).sequence = 0;
+        (*context).line = 0;
         do_cmdline_cmd(cmd);
-        (h.check_depth)(depth);
         estack_pop();
-        *h.context = saved;
+        *context = saved;
         xfree(cmd.cast());
         1
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_exe_pre_commands(
-    cmds: *const *const c_char,
-    count: c_int,
-    label: *const c_char,
-    host: *const Commands,
-) {
-    if count <= 0 {
-        return;
-    }
+pub(super) unsafe fn exe_pre_commands(params: *const StartupParams) {
     unsafe {
-        let h = &*host;
-        *(h.cursor)() = 0;
-        estack_push(6, label.cast_mut().cast(), 0);
-        let depth = *h.depth;
-        (*h.context).id = -2;
+        let count = (*params).n_pre_commands;
+        if count <= 0 {
+            return;
+        }
+        let cmds = (*params).pre_commands.as_ptr();
+        let context = (&raw mut host::current_sctx).cast::<ScriptContext>();
+        *host::startup_cursor() = 0;
+        estack_push(6, c"pre-vimrc command line".as_ptr().cast_mut().cast(), 0);
+        (*context).id = -2;
         for i in 0..count as usize {
             do_cmdline_cmd((*cmds.add(i)).cast());
         }
-        (h.check_depth)(depth);
         estack_pop();
-        (*h.context).id = 0;
-        (h.timing)(c"--cmd commands".as_ptr());
+        (*context).id = 0;
+        host::startup_time_msg(c"--cmd commands".as_ptr());
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_exe_commands(
-    cmds: *const *mut c_char,
-    to_free: *const c_char,
-    count: c_int,
-    tagname: *const c_char,
-    quickfix: bool,
-    host: *const Commands,
-) {
+pub(super) unsafe fn exe_commands(params: *const StartupParams) {
     unsafe {
-        let h = &*host;
-        *h.msg_scroll = 1;
-        let cursor = (h.cursor)();
+        let cmds = (*params).commands.as_ptr();
+        let to_free = (*params).cmds_tofree.as_ptr();
+        let count = (*params).n_commands;
+        let tagname = (*params).tagname;
+        let quickfix = (*params).edit_type == host::EDIT_QF;
+        let context = (&raw mut host::current_sctx).cast::<ScriptContext>();
+        host::msg_scroll = 1;
+        let cursor = host::startup_cursor();
         if tagname.is_null() && *cursor <= 1 {
             *cursor = 0;
         }
         estack_push(6, c"command line".as_ptr().cast_mut().cast(), 0);
-        let depth = *h.depth;
-        (*h.context).id = -3;
-        (*h.context).sequence = 0;
+        (*context).id = -3;
+        (*context).sequence = 0;
         for i in 0..count as usize {
             do_cmdline_cmd((*cmds.add(i)).cast());
             if *to_free.add(i) != 0 {
                 xfree((*cmds.add(i)).cast());
             }
         }
-        (h.check_depth)(depth);
         estack_pop();
-        (*h.context).id = 0;
+        (*context).id = 0;
         // A command may have switched windows or entered Ex mode.
-        let cursor = (h.cursor)();
+        let cursor = host::startup_cursor();
         if *cursor == 0 {
             *cursor = 1;
         }
-        if !*h.exmode {
-            *h.msg_scroll = 0;
+        if !host::exmode_active {
+            host::msg_scroll = 0;
         }
         if quickfix {
             qf_jump(ptr::null_mut(), 0, 0, 0);
         }
-        (h.timing)(c"executing command arguments".as_ptr());
+        host::startup_time_msg(c"executing command arguments".as_ptr());
     }
 }

@@ -1,4 +1,5 @@
 //! Command line and startup decisions from main.c.
+#![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
 mod buffers;
 mod commands;
@@ -23,12 +24,7 @@ unsafe extern "C" {
 }
 
 // Preserve the C runtime's behavior for numbers outside the range of an int.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_get_number_arg(
-    text: *const c_char,
-    index: *mut c_int,
-    default: c_int,
-) -> c_int {
+unsafe fn get_number_arg(text: *const c_char, index: *mut c_int, default: c_int) -> c_int {
     unsafe {
         let mut digit = text.offset(*index as isize);
         if !(*digit as u8).is_ascii_digit() {
@@ -43,8 +39,8 @@ unsafe extern "C" fn reovim_get_number_arg(
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn reovim_edit_stdin(
+#[allow(clippy::too_many_arguments)]
+fn edit_stdin(
     explicit: bool,
     headless: bool,
     embedded: bool,
@@ -64,27 +60,36 @@ extern "C" fn reovim_edit_stdin(
             && scriptin.is_null())
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn reovim_set_window_layout(
-    diff: bool,
-    layout: c_int,
-    horizontal: extern "C" fn() -> bool,
-) -> c_int {
+unsafe fn edit_stdin_params(parmp: *mut params::StartupParams) -> bool {
+    unsafe {
+        let p = &*parmp;
+        edit_stdin(
+            p.had_stdin_file,
+            main_retired::headless_mode,
+            main_retired::embedded_mode,
+            main_retired::stdin_fd,
+            main_retired::exmode_active,
+            p.input_istext,
+            main_retired::stdin_isatty,
+            p.edit_type,
+            p.scriptin,
+        )
+    }
+}
+
+unsafe fn set_window_layout(diff: bool, layout: c_int) -> c_int {
     if diff && layout == 0 {
-        if horizontal() { 1 } else { 2 }
+        if unsafe { main_retired::diffopt_horizontal() } {
+            1
+        } else {
+            2
+        }
     } else {
         layout
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_init_startuptime(
-    argc: c_int,
-    argv: *const *const c_char,
-    compare: unsafe extern "C" fn(*const c_char, *const c_char) -> c_int,
-    init: unsafe extern "C" fn(*const c_char, *const c_char),
-    start: unsafe extern "C" fn(*const c_char),
-) {
+unsafe fn init_startuptime(argc: c_int, argv: *const *const c_char) {
     if argc < 3 {
         return;
     }
@@ -94,33 +99,28 @@ unsafe extern "C" fn reovim_init_startuptime(
         let mut options = args.windows(2);
         let embedded = options
             .clone()
-            .any(|pair| compare(pair[0], c"--embed".as_ptr()) == 0);
-        if let Some(pair) = options.find(|pair| compare(pair[0], c"--startuptime".as_ptr()) == 0) {
+            .any(|pair| main_retired::startup_stricmp(pair[0], c"--embed".as_ptr()) == 0);
+        if let Some(pair) = options
+            .find(|pair| main_retired::startup_stricmp(pair[0], c"--startuptime".as_ptr()) == 0)
+        {
             let role = if embedded {
                 c"Embedded"
             } else {
                 c"Primary (or UI client)"
             };
-            init(pair[1], role.as_ptr());
-            start(c"--- NVIM STARTING ---".as_ptr());
+            main_retired::time_init(pair[1], role.as_ptr());
+            main_retired::time_start(c"--- NVIM STARTING ---".as_ptr());
         }
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_check_and_set_isatty(
-    stdin: *mut bool,
-    stdout: *mut bool,
-    stderr: *mut bool,
-    isatty: extern "C" fn(c_int) -> bool,
-    time_msg: extern "C" fn(*const c_char),
-) {
+unsafe fn check_and_set_isatty() {
     unsafe {
-        *stdin = isatty(0);
-        *stdout = isatty(1);
-        *stderr = isatty(2);
+        main_retired::stdin_isatty = main_retired::os_isatty(0);
+        main_retired::stdout_isatty = main_retired::os_isatty(1);
+        main_retired::stderr_isatty = main_retired::os_isatty(2);
+        main_retired::startup_time_msg(c"window checked".as_ptr());
     }
-    time_msg(c"window checked".as_ptr());
 }
 
 #[cfg(test)]
@@ -133,7 +133,7 @@ mod tests {
         for (arg, value, end) in [(c"-o123R", 123, 5), (c"-oR", -1, 2), (c"-o", -1, 2)] {
             let mut index = 2;
             assert_eq!(
-                unsafe { reovim_get_number_arg(arg.as_ptr(), &mut index, -1) },
+                unsafe { get_number_arg(arg.as_ptr(), &mut index, -1) },
                 value
             );
             assert_eq!(index, end);
@@ -143,7 +143,7 @@ mod tests {
     #[test]
     fn explicit_stdin_overrides_script_and_terminal_modes() {
         let decision = |explicit, embedded, fd, tty, edit_type, script| {
-            reovim_edit_stdin(
+            edit_stdin(
                 explicit, false, embedded, fd, false, false, tty, edit_type, script,
             )
         };

@@ -1,5 +1,7 @@
 //! Connect the startup RPC client and interpret vim._cs_remote's response.
-use super::params::StartupParams;
+#![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
+
+use super::{main_retired as host, params::StartupParams};
 use crate::{
     allocation::{xfree, xmalloc},
     api::helpers::{api_free_object, borrowed},
@@ -8,23 +10,15 @@ use crate::{
     event::socket::socket_address_tcp_host_end,
     lua::converter::executor::nlua_exec,
 };
-use core::ffi::{CStr, c_char, c_int, c_void};
+use core::ffi::{CStr, c_char, c_void};
 use core::{ptr, slice};
 
 unsafe extern "C" {
-    fn os_exit(status: i32) -> !;
     fn fprintf(stream: *mut c_void, format: *const u8, ...) -> i32;
     static mut ui_client_channel_id: u64;
 }
 
-type Connect = unsafe extern "C" fn(bool, *mut c_char, bool, c_int, *mut *const c_char) -> u64;
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_server_connect(
-    address: *mut c_char,
-    errmsg: *mut *const c_char,
-    connect: Connect,
-) -> u64 {
+unsafe fn server_connect(address: *mut c_char, errmsg: *mut *const c_char) -> u64 {
     unsafe {
         if address.is_null() {
             *errmsg = c"no address specified".as_ptr();
@@ -32,7 +26,7 @@ unsafe extern "C" fn reovim_server_connect(
         }
         let tcp = !socket_address_tcp_host_end(address.cast()).is_null();
         let mut error = ptr::null();
-        let id = connect(tcp, address, true, 500, &mut error);
+        let id = host::startup_connect(tcp, address, true, 500, &mut error);
         if error.is_null() {
             id
         } else {
@@ -40,14 +34,6 @@ unsafe extern "C" fn reovim_server_connect(
             0
         }
     }
-}
-
-#[repr(C)]
-struct Remote {
-    stdout: *mut c_void,
-    stderr: *mut c_void,
-    redirect_error: Option<unsafe extern "C" fn()>,
-    connect: unsafe extern "C" fn(*mut c_char, *mut *const c_char) -> u64,
 }
 
 unsafe fn string_object(text: *const c_char) -> ApiObject {
@@ -102,41 +88,37 @@ unsafe fn remote_lua(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn reovim_remote_request(
+pub(super) unsafe fn remote_request(
     params: *mut StartupParams,
     index: i32,
     address: *mut c_char,
     argc: i32,
     argv: *mut *mut c_char,
     ui_only: bool,
-    host: *const Remote,
 ) {
     unsafe {
-        let h = &*host;
+        let stdout = host::c_stdout();
+        let stderr = host::c_stderr();
         let args = slice::from_raw_parts(argv.add(index as usize), (argc - index) as usize);
         let ui = CStr::from_ptr(args[0]) == c"--remote-ui";
         if ui_only && !ui {
             return;
         }
         let mut error = ptr::null();
-        let id = (h.connect)(address, &mut error);
+        let id = server_connect(address, &mut error);
         if ui {
             if id == 0 {
-                if let Some(redirect) = h.redirect_error {
-                    redirect();
-                }
                 fprintf(
-                    h.stderr,
+                    stderr,
                     c"Remote ui failed to start: %s\n".as_ptr().cast(),
                     error,
                 );
-                os_exit(1);
+                host::os_exit(1);
             }
             let parent = os_getenv_noalloc(c"NVIM".as_ptr().cast());
             if !parent.is_null() && CStr::from_ptr(address) == CStr::from_ptr(parent.cast()) {
-                fprintf(h.stderr,c"Cannot attach UI of :terminal child to its parent. (Unset $NVIM to skip this check)\n".as_ptr().cast());
-                os_exit(1);
+                fprintf(stderr,c"Cannot attach UI of :terminal child to its parent. (Unset $NVIM to skip this check)\n".as_ptr().cast());
+                host::os_exit(1);
             }
             ui_client_channel_id = id;
             return;
@@ -147,17 +129,17 @@ unsafe extern "C" fn reovim_remote_request(
         };
         let result = remote_lua(id, address, error, args, &mut err);
         if err.kind != -1 {
-            fprintf(h.stderr, c"%s\n".as_ptr().cast(), err.message);
-            os_exit(2);
+            fprintf(stderr, c"%s\n".as_ptr().cast(), err.message);
+            host::os_exit(2);
         }
         if result.kind != 6 {
             fprintf(
-                h.stderr,
+                stderr,
                 c"vim._cs_remote returned unexpected value\n"
                     .as_ptr()
                     .cast(),
             );
-            os_exit(2);
+            host::os_exit(2);
         }
         let dict = result.data.dict;
         let mut tabbed = None;
@@ -175,25 +157,21 @@ unsafe extern "C" fn reovim_remote_request(
             };
             if pair.value.kind != expected {
                 fprintf(
-                    h.stderr,
+                    stderr,
                     c"vim._cs_remote returned an unexpected type for '%s'\n"
                         .as_ptr()
                         .cast(),
                     key.as_ptr(),
                 );
-                os_exit(2);
+                host::os_exit(2);
             }
             match key.to_bytes() {
                 b"errmsg" => {
-                    fprintf(
-                        h.stderr,
-                        c"%s\n".as_ptr().cast(),
-                        pair.value.data.string.data,
-                    );
-                    os_exit(2);
+                    fprintf(stderr, c"%s\n".as_ptr().cast(), pair.value.data.string.data);
+                    host::os_exit(2);
                 }
                 b"result" => {
-                    fprintf(h.stdout, c"%s".as_ptr().cast(), pair.value.data.string.data);
+                    fprintf(stdout, c"%s".as_ptr().cast(), pair.value.data.string.data);
                 }
                 b"tabbed" => tabbed = Some(pair.value.data.boolean),
                 _ => should_exit = Some(pair.value.data.boolean),
@@ -201,16 +179,16 @@ unsafe extern "C" fn reovim_remote_request(
         }
         let (Some(should_exit), Some(tabbed)) = (should_exit, tabbed) else {
             fprintf(
-                h.stderr,
+                stderr,
                 c"vim._cs_remote didn't return a value for should_exit or tabbed, bailing\n"
                     .as_ptr()
                     .cast(),
             );
-            os_exit(2);
+            host::os_exit(2);
         };
         api_free_object(result);
         if should_exit {
-            os_exit(0);
+            host::os_exit(0);
         }
         if tabbed {
             (*params).window_count = argc - index - 1;

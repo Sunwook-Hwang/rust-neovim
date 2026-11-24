@@ -1830,7 +1830,7 @@ unsafe fn term_write(h: &Host, bytes: *const u8, size: usize, ch: *mut c_void) {
             Object {
                 kind: 8,
                 data: ApiData {
-                    integer: (c.terminal_buf)(read(ch, c.term)) as i64,
+                    integer: channel::retired::terminal_buf(read(ch, c.term)) as i64,
                 },
             },
             string(String {
@@ -1859,7 +1859,7 @@ unsafe fn term_write(h: &Host, bytes: *const u8, size: usize, ch: *mut c_void) {
 unsafe fn term_close(h: &Host, ch: *mut c_void) {
     unsafe {
         let c = &*h.channels;
-        (c.terminal_destroy)(ch.byte_add(c.term).cast());
+        channel::retired::terminal_destroy(ch.byte_add(c.term).cast());
         executor::reovim_lua_free_ref(read(ch, c.internal_cb), h.lua);
         ch.byte_add(c.internal_cb).cast::<i32>().write(c.no_ref);
         channel::reovim_channel_channel_decref(ch, h.channels);
@@ -2318,7 +2318,7 @@ unsafe fn create_buffer(h: &Host, listed: bool, scratch: bool, err: *mut Error) 
                 number: read(buf, w.buf_number),
                 free_count: *(w.buffer_free_count)(),
             };
-            let autocmd = (*h.channels).autocmd;
+            let autocmd = channel::retired::reovim_channel_autocmd;
             if autocmd(h.new_buffer_events[0], ptr::null(), ptr::null(), false, buf)
                 && !window::reovim_bufref_valid(&mut reference, h.windows)
             {
@@ -2400,7 +2400,7 @@ unsafe fn open_terminal(h: &Host, id: i32, opts: *mut TerminalOptions, err: *mut
         }
         channel::reovim_channel_channel_incref(ch, h.channels);
         let terminal_slot = ch.byte_add(c.term).cast::<*mut c_void>();
-        *terminal_slot = (c.terminal_alloc)(b, options);
+        *terminal_slot = channel::retired::terminal_alloc(b, options);
         (h.terminal_open)(terminal_slot, b);
         if !(*terminal_slot).is_null() {
             (w.terminal_size)(*terminal_slot);
