@@ -3,7 +3,7 @@ use super::*;
 use crate::value::{Dict, DictItem};
 use core::ffi::c_void;
 #[path = "stdlib_retired.rs"]
-mod retired;
+pub(crate) mod retired;
 #[repr(C)]
 pub struct Match {
     program: *mut c_void,

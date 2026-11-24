@@ -5,6 +5,7 @@ use super::{
     WIN_RIGHTLEFT, column_offset, cursor_host, decoration_state, grid_host, highlight_host,
     retired, screen_host, windows_host,
 };
+use crate::startup::globals_retired as globals;
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
 
@@ -60,19 +61,19 @@ pub(super) const FOLDED_ATTRIBUTE: i32 = 28;
 
 #[inline]
 pub(super) unsafe fn memline_host() -> *const crate::storage::memline::Host {
-    (&raw const retired::reovim_memline_host).cast()
+    (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST).cast()
 }
 #[inline]
 pub(super) unsafe fn groups_host() -> *const crate::highlight_group::boundary::BoundaryHost {
-    (&raw const retired::reovim_highlight_group_boundary_host).cast()
+    (&raw const crate::highlight_group::retired::reovim_highlight_group_boundary_host).cast()
 }
 #[inline]
 pub(super) unsafe fn syntax_host() -> *const crate::syntax::SyntaxHost {
-    (&raw const retired::reovim_syntax_host).cast()
+    (&raw const crate::syntax::reovim_syntax_host).cast()
 }
 #[inline]
 pub(super) unsafe fn complete_host() -> *const crate::input::complete::CompleteHost {
-    (&raw const retired::reovim_complete_host).cast()
+    (&raw const crate::input::complete::retired::reovim_complete_host).cast()
 }
 #[inline]
 pub(super) unsafe fn matches_host() -> &'static crate::matches::Host {
@@ -80,11 +81,11 @@ pub(super) unsafe fn matches_host() -> &'static crate::matches::Host {
 }
 #[inline]
 pub(super) unsafe fn screen_search() -> *mut crate::matches::Search {
-    (&raw mut retired::screen_search_hl).cast()
+    (&raw mut globals::screen_search_hl).cast()
 }
 #[inline]
 pub(super) unsafe fn spell_attributes() -> *const i32 {
-    (&raw const retired::highlight_attr).cast()
+    (&raw const globals::highlight_attr).cast()
 }
 
 #[inline]
@@ -130,10 +131,10 @@ pub(super) unsafe fn field<T>(w: *mut c_void, off: usize) -> *mut T {
 pub(super) unsafe fn attribute(w: *mut c_void, index: i32) -> i32 {
     unsafe {
         let local = *field::<*mut i32>(w, WINDOW_NAMESPACE_ATTRS);
-        let attrs = if !local.is_null() && retired::ns_hl_fast < 0 {
+        let attrs = if !local.is_null() && *(&raw const globals::ns_hl_fast).cast::<i32>() < 0 {
             local
         } else {
-            retired::hl_attr_active
+            *(&raw const globals::hl_attr_active).cast::<*mut i32>()
         };
         *attrs.offset(index as isize)
     }
@@ -225,19 +226,22 @@ pub(super) unsafe fn reovim_winline_visual(
                     }
                 }
             }
-            if !retired::highlight_match && in_current && cursor_block(**cursor.selection == b'e') {
+            if !*(&raw const globals::highlight_match).cast::<bool>()
+                && in_current
+                && cursor_block(**cursor.selection == b'e')
+            {
                 (*out).no_invert = true;
             }
             if (*line).from_column >= 0 {
                 (*out).area = true;
                 (*out).attr = attribute(w, VISUAL_ATTR);
             }
-        } else if retired::highlight_match
+        } else if *(&raw const globals::highlight_match).cast::<bool>()
             && w == *windows.current_win
             && !foldtext
             && n >= (*field::<Position>(*windows.current_win, windows.win_cursor)).line
             && n <= (*field::<Position>(*windows.current_win, windows.win_cursor)).line
-                + retired::search_match_lines
+                + *(&raw const globals::search_match_lines).cast::<i32>()
         {
             let current = *windows.current_win;
             let p = field::<Position>(current, windows.win_cursor);
@@ -254,11 +258,11 @@ pub(super) unsafe fn reovim_winline_visual(
             }
             // getvcol may update Native state. Re-read the current cursor at the original boundary.
             if n == (*field::<Position>(*windows.current_win, windows.win_cursor)).line
-                + retired::search_match_lines
+                + *(&raw const globals::search_match_lines).cast::<i32>()
             {
                 let mut p = Position {
                     line: n,
-                    col: retired::search_match_endcol,
+                    col: *(&raw const globals::search_match_endcol).cast::<i32>(),
                     extra: 0,
                 };
                 columns(
@@ -269,7 +273,9 @@ pub(super) unsafe fn reovim_winline_visual(
                     ptr::null_mut(),
                 );
             }
-            if (*line).from_column == (*line).to_column && retired::search_match_endcol != 0 {
+            if (*line).from_column == (*line).to_column
+                && *(&raw const globals::search_match_endcol).cast::<i32>() != 0
+            {
                 (*line).to_column = (*line).from_column + 1;
             }
             (*out).area = true;
@@ -451,7 +457,7 @@ pub(super) unsafe fn reovim_winline_finish_row(
             && *field::<i32>(w, WIN_RIGHTLEFT) == 0;
         let mut draw = (*line).column - (*line).bogus_columns;
         for i in draw..view_width {
-            *retired::linebuf_vcol.offset(((*line).offset + i - draw) as isize) =
+            *retired::linebuf_vcol().offset(((*line).offset + i - draw) as isize) =
                 (*line).virtual_column - 1;
         }
         if (*line).bogus_columns != 0
@@ -459,9 +465,9 @@ pub(super) unsafe fn reovim_winline_finish_row(
         {
             let attr = combine((*line).low_priority_attribute, (*line).line_attribute);
             while draw < view_width {
-                *retired::linebuf_char.offset((*line).offset as isize) =
+                *retired::linebuf_char().offset((*line).offset as isize) =
                     u32::from_ne_bytes([b' ', 0, 0, 0]);
-                *retired::linebuf_attr.offset((*line).offset as isize) = attr;
+                *retired::linebuf_attr().offset((*line).offset as isize) = attr;
                 (*line).offset += 1;
                 draw += 1;
             }
@@ -528,7 +534,7 @@ pub(super) unsafe fn reovim_winline_finish_row(
             (*line).need_showbreak = true;
         }
         if (*status).draw && (*line).row > start_row + (*line).filler_lines {
-            let mut p = retired::p_cpo;
+            let mut p = *(&raw const globals::p_cpo).cast::<*mut u8>();
             while *p != 0 {
                 if *p == b'n' {
                     (*status).draw = false;
@@ -765,7 +771,8 @@ pub(super) unsafe fn reovim_winline_highlights(
             (*status).signs = (*line).sign_attributes.as_mut_ptr();
             (*status).line = n;
             (*status).fold = (*line).fold;
-            (*status).width = column_offset(w) - i32::from(w == retired::cmdwin_win);
+            (*status).width = column_offset(w)
+                - i32::from(w == *(&raw const globals::cmdwin_win).cast::<*mut c_void>());
             (*status).sign_cursorline = if cursorline() {
                 (*line).sign_cursorline_attribute
             } else {
@@ -865,7 +872,7 @@ pub(super) unsafe fn reovim_winline_margins(
             (*line).low_priority_attribute = saved_low_priority;
         }
         debug_assert!((*line).offset == 0);
-        if w == retired::cmdwin_win {
+        if w == *(&raw const globals::cmdwin_win).cast::<*mut c_void>() {
             super::reovim_draw_col_fill(
                 line,
                 super::ascii_cell(*windows.cmdwin_type as u8),
@@ -1375,7 +1382,7 @@ pub(super) unsafe fn kernel_priority(
         }
         out.primary = if area != 0 {
             let attr = combine(line.line_attribute, area);
-            if !retired::highlight_match {
+            if !*(&raw const globals::highlight_match).cast::<bool>() {
                 combine(search, attr)
             } else {
                 attr

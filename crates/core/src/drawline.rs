@@ -1,6 +1,7 @@
 //! Line rendering borrows native scratch buffers and decoration storage.
 use crate::decoration::{NativeVec, SignTextAttrs, VirtChunk};
 use crate::screen::{FoldInfo, ScreenHost};
+use crate::startup::globals_retired as globals;
 use crate::value::window::WindowHost;
 use core::{ffi::c_void, ptr};
 
@@ -98,39 +99,39 @@ const VALID_WINDOW_COLUMN: i32 = 2;
 
 #[inline]
 pub(crate) unsafe fn windows_host() -> *const WindowHost {
-    (&raw const retired::reovim_window_host).cast()
+    (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast()
 }
 #[inline]
 pub(crate) unsafe fn screen_host() -> *const ScreenHost {
-    (&raw const retired::reovim_screen_host).cast()
+    (&raw const crate::screen::retired::reovim_screen_host).cast()
 }
 #[inline]
 pub(crate) unsafe fn grid_host() -> *const crate::grid::controller::Host {
-    (&raw const retired::reovim_grid_host).cast()
+    (&raw const crate::grid::retired::reovim_grid_host).cast()
 }
 #[inline]
 pub(crate) unsafe fn highlight_host() -> *const crate::highlight::core::Host {
-    (&raw const retired::reovim_highlight_core_host).cast()
+    (&raw const crate::highlight::core::retired::reovim_highlight_core_host).cast()
 }
 #[inline]
 pub(crate) unsafe fn cursor_host() -> *const crate::cursor::CursorHost {
-    (&raw const retired::reovim_cursor_host).cast()
+    (&raw const crate::cursor::retired::reovim_cursor_host).cast()
 }
 #[inline]
 unsafe fn indent_host() -> *const crate::value::indent::IndentEditHost {
-    (&raw const retired::reovim_indent_edit_host).cast()
+    (&raw const crate::value::indent::retired::reovim_indent_edit_host).cast()
 }
 #[inline]
 unsafe fn text_host() -> *const crate::value::expression::text::TextHost {
-    (&raw const retired::reovim_text_host).cast()
+    (&raw const crate::value::expression::text::retired::reovim_text_host).cast()
 }
 #[inline]
 unsafe fn providers_host() -> *const crate::decoration::ProviderHost {
-    (&raw const retired::reovim_decor_provider_host).cast()
+    (&raw const crate::decoration_provider::REOVIM_DECOR_PROVIDER_HOST).cast()
 }
 #[inline]
 pub(crate) unsafe fn decoration_state() -> *mut crate::decoration::DecorState {
-    (&raw mut retired::decor_state).cast()
+    (&raw mut globals::decor_state).cast()
 }
 #[inline]
 unsafe fn status_host() -> *const crate::statusline::StatusHost {
@@ -358,8 +359,8 @@ unsafe fn put_character(
 unsafe fn fill_column(line: *mut LineVars, cell: u32, width: i32, attr: i32) {
     unsafe {
         for _ in 0..width {
-            *retired::linebuf_char.add((*line).offset as usize) = cell;
-            *retired::linebuf_attr.add((*line).offset as usize) = attr;
+            *retired::linebuf_char().add((*line).offset as usize) = cell;
+            *retired::linebuf_attr().add((*line).offset as usize) = attr;
             (*line).offset += 1;
         }
     }
@@ -427,9 +428,9 @@ unsafe fn fill_fold(
                 *output_columns.add(i as usize) = column;
                 *output.add(i as usize) = symbol;
             } else {
-                *retired::linebuf_vcol.add(*offset as usize) = column;
-                *retired::linebuf_attr.add(*offset as usize) = attr;
-                *retired::linebuf_char.add(*offset as usize) = symbol;
+                *retired::linebuf_vcol().add(*offset as usize) = column;
+                *retired::linebuf_attr().add(*offset as usize) = attr;
+                *retired::linebuf_char().add(*offset as usize) = symbol;
                 *offset += 1;
             }
         }
@@ -504,7 +505,7 @@ pub(crate) unsafe fn reovim_draw_col_buf(
             let cells = put_character(
                 load(win, w.win_buffer),
                 &mut text_pointer,
-                retired::linebuf_char.add((*line).offset as usize),
+                retired::linebuf_char().add((*line).offset as usize),
                 load::<i32>(win, w.win_view_width) - (*line).offset,
                 (*line).offset,
             );
@@ -518,7 +519,7 @@ pub(crate) unsafe fn reovim_draw_col_buf(
                 }
             }
             for _ in 0..cells {
-                *retired::linebuf_attr.add((*line).offset as usize) = attr;
+                *retired::linebuf_attr().add((*line).offset as usize) = attr;
                 let column = if increment {
                     let value = (*line).virtual_column;
                     (*line).virtual_column += 1;
@@ -530,7 +531,7 @@ pub(crate) unsafe fn reovim_draw_col_buf(
                 } else {
                     -1
                 };
-                *retired::linebuf_vcol.add((*line).offset as usize) = column;
+                *retired::linebuf_vcol().add((*line).offset as usize) = column;
                 (*line).offset += 1;
             }
         }
@@ -627,8 +628,8 @@ pub(crate) unsafe fn reovim_draw_sign(
             fill_column(line, ascii_cell(b' '), width, attr);
             let position = (*line).offset - 2 - i32::from(number_column);
             debug_assert!(position >= 0);
-            *retired::linebuf_char.add(position as usize) = text[0];
-            *retired::linebuf_char.add(position as usize + 1) = text[1];
+            *retired::linebuf_char().add(position as usize) = text[0];
+            *retired::linebuf_char().add(position as usize + 1) = text[1];
         } else {
             debug_assert!(!number_column);
             fill_column(line, ascii_cell(b' '), 2, column_attr);
@@ -733,9 +734,10 @@ pub(crate) unsafe fn reovim_get_line_number_attr(win: *mut c_void, line: *mut Li
 pub(crate) unsafe fn reovim_draw_lnum_col(win: *mut c_void, line: *mut LineVars) {
     unsafe {
         let w = &*windows_host();
-        let cpo_number = core::ffi::CStr::from_ptr(retired::p_cpo.cast())
-            .to_bytes()
-            .contains(&b'n');
+        let cpo_number =
+            core::ffi::CStr::from_ptr((*(&raw const globals::p_cpo).cast::<*mut u8>()).cast())
+                .to_bytes()
+                .contains(&b'n');
         if (load::<i32>(win, w.win_number) != 0 || load::<i32>(win, w.win_relativenumber) != 0)
             && ((*line).row == (*line).start_row + (*line).filler_lines || !cpo_number)
             && !((cpo_number && load::<i32>(win, WIN_BREAKINDENT) == 0)
@@ -859,9 +861,9 @@ pub(crate) unsafe fn reovim_win_line_start(win: *mut c_void, line: *mut LineVars
         let w = &*windows_host();
         let mut i = 0;
         while i < load::<i32>(win, w.win_view_width) {
-            *retired::linebuf_char.add(i as usize) = ascii_cell(b' ');
-            *retired::linebuf_attr.add(i as usize) = 0;
-            *retired::linebuf_vcol.add(i as usize) = -1;
+            *retired::linebuf_char().add(i as usize) = ascii_cell(b' ');
+            *retired::linebuf_attr().add(i as usize) = 0;
+            *retired::linebuf_vcol().add(i as usize) = -1;
             i += 1;
         }
     }
@@ -963,7 +965,7 @@ pub(crate) unsafe fn reovim_handle_breakindent(
             }
             let before = (*line).virtual_column;
             for _ in 0..count {
-                *retired::linebuf_char.add((*line).offset as usize) = ascii_cell(b' ');
+                *retired::linebuf_char().add((*line).offset as usize) = ascii_cell(b' ');
                 advance_color(line, (*line).virtual_column);
                 let mut cell_attr = attr;
                 if !(*line).color_columns.is_null()
@@ -971,8 +973,8 @@ pub(crate) unsafe fn reovim_handle_breakindent(
                 {
                     cell_attr = combine(window_attribute(win, MARGIN_HIGHLIGHT), cell_attr);
                 }
-                *retired::linebuf_attr.add((*line).offset as usize) = cell_attr;
-                *retired::linebuf_vcol.add((*line).offset as usize) = (*line).virtual_column;
+                *retired::linebuf_attr().add((*line).offset as usize) = cell_attr;
+                *retired::linebuf_vcol().add((*line).offset as usize) = (*line).virtual_column;
                 (*line).virtual_column += 1;
                 (*line).offset += 1;
             }
@@ -1225,11 +1227,11 @@ pub(crate) unsafe fn reovim_draw_virt_text_item(
             debug_assert!(skip_cells <= 0);
             let mut through = false;
             let attr = match mode {
-                2 => combine(*retired::linebuf_attr.add(column as usize), attribute),
+                2 => combine(*retired::linebuf_attr().add(column as usize), attribute),
                 3 => {
                     through = *drawing == b' ';
                     blend(
-                        *retired::linebuf_attr.add(column as usize),
+                        *retired::linebuf_attr().add(column as usize),
                         attribute,
                         &mut through,
                     )
@@ -1237,15 +1239,15 @@ pub(crate) unsafe fn reovim_draw_virt_text_item(
                 _ => attribute,
             };
             let mut dummy = [ascii_cell(b' '); 2];
-            if !through && *retired::linebuf_char.add(column as usize) == 0 {
+            if !through && *retired::linebuf_char().add(column as usize) == 0 {
                 debug_assert!(column > 0);
-                *retired::linebuf_char.add((column - 1) as usize) = ascii_cell(b' ');
-                *retired::linebuf_char.add(column as usize) = ascii_cell(b' ');
+                *retired::linebuf_char().add((column - 1) as usize) = ascii_cell(b' ');
+                *retired::linebuf_char().add(column as usize) = ascii_cell(b' ');
             }
             let destination = if through {
                 dummy.as_mut_ptr()
             } else {
-                retired::linebuf_char.add(column as usize)
+                retired::linebuf_char().add(column as usize)
             };
             let cells = put_character(
                 buffer,
@@ -1255,7 +1257,7 @@ pub(crate) unsafe fn reovim_draw_virt_text_item(
                 virtual_column,
             );
             for _ in 0..cells {
-                *retired::linebuf_attr.add(column as usize) = attr;
+                *retired::linebuf_attr().add(column as usize) = attr;
                 column += 1;
             }
             if skip_cells < 0 {
@@ -1424,7 +1426,7 @@ pub(crate) unsafe fn reovim_wlv_put_linebuf(
             let mut offset = 0;
             if load::<i32>(win, w.win_number) != 0 && load::<i32>(win, w.win_relativenumber) != 0 {
                 while offset < load::<i32>(win, w.win_view_width)
-                    && ascii_digit(*retired::linebuf_char.add(offset as usize))
+                    && ascii_digit(*retired::linebuf_char().add(offset as usize))
                 {
                     offset += 1;
                 }
@@ -1434,12 +1436,13 @@ pub(crate) unsafe fn reovim_wlv_put_linebuf(
                     break;
                 }
                 if offset + 1 < load::<i32>(win, w.win_view_width)
-                    && *retired::linebuf_char.add((offset + 1) as usize) == 0
+                    && *retired::linebuf_char().add((offset + 1) as usize) == 0
                 {
-                    *retired::linebuf_char.add((offset + 1) as usize) = ascii_cell(b' ');
+                    *retired::linebuf_char().add((offset + 1) as usize) = ascii_cell(b' ');
                 }
-                *retired::linebuf_char.add(offset as usize) = ascii_cell(b'<');
-                *retired::linebuf_attr.add(offset as usize) = global_attribute(ATTENTION_HIGHLIGHT);
+                *retired::linebuf_char().add(offset as usize) = ascii_cell(b'<');
+                *retired::linebuf_attr().add(offset as usize) =
+                    global_attribute(ATTENTION_HIGHLIGHT);
                 offset += 1;
             }
         }

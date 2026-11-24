@@ -16,8 +16,8 @@ pub(crate) use layout;
 mod hashtab_retired;
 mod map_retired;
 
-mod garray_retired;
+pub(crate) mod garray_retired;
 pub(crate) mod memory_retired;
 
-mod cmdhist_retired;
+pub(crate) mod cmdhist_retired;
 pub(crate) mod state_retired;

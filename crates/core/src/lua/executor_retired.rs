@@ -7,10 +7,8 @@
 //! by `tests/lua_retired_executor_verify.py`).
 #![allow(non_upper_case_globals, non_snake_case)]
 use super::*;
-use crate::cursor::CursorHost;
-use crate::garray::{ArrayHost, GArray};
-use crate::lua::converter::stdlib::StdlibHost;
-use crate::value::ValueHost;
+use crate::garray::GArray;
+use crate::startup::globals_retired as globals;
 use crate::value::expression::evaluator::parser::ScriptContext;
 use crate::value::expression::evaluator::userfunc::ExCommand;
 use core::mem::size_of;
@@ -19,35 +17,6 @@ use core::mem::size_of;
 // of them with other pointee types or the other unwind ABI.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    static reovim_cursor_host: CursorHost;
-    static reovim_lua_converter_host: ConverterHost;
-    static reovim_lua_stdlib_host: StdlibHost;
-    static reovim_array_host: ArrayHost;
-    static reovim_value_host: ValueHost;
-    static mut nlua_global_refs: *mut RefState;
-    static nlua_disable_preload: bool;
-    static mut IObuff: [u8; IOSIZE];
-    /// `Loop`; only addresses inside it are used here.
-    static mut main_loop: u8;
-    static ui_event_ns_id: u32;
-    static mut textlock: i32;
-    static mut expr_map_lock: i32;
-    static mut got_int: bool;
-    static e_argreq: [u8; 0];
-    static time_fd: *mut c_void;
-    static mod_mask: i32;
-    static mut force_abort: bool;
-    static mut suppress_errthrow: bool;
-    static mut did_throw: bool;
-    static mut did_emsg: i32;
-    static mut current_sctx: ScriptContext;
-    static p_verbose: i64;
-    static ui_ext_names: [*const u8; 0];
-    static mut ui_refresh_cmdheight: bool;
-    static mut curbuf: *mut c_void;
-    static curwin: *mut c_void;
-    /// `cmdmod_T`; only its address is used here.
-    static mut cmdmod: u8;
     #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
     static stderr: *mut c_void;
 
@@ -231,7 +200,10 @@ fn host() -> *const RuntimeHost {
     &raw const reovim_lua_runtime_host
 }
 fn main_loop_at(offset: usize) -> *mut c_void {
-    (&raw mut main_loop).wrapping_add(offset).cast()
+    (&raw mut globals::main_loop)
+        .cast::<u8>()
+        .wrapping_add(offset)
+        .cast()
 }
 
 // File-scope state of the retired file.
@@ -767,7 +739,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_require_message(
     start: *const u64,
 ) {
     unsafe {
-        let buffer = (&raw mut IObuff).cast::<u8>();
+        let buffer = (&raw mut globals::IObuff).cast::<u8>();
         crate::message::format_to_buf(
             buffer,
             IOSIZE,
@@ -779,7 +751,7 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_require_message(
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_argument_required() {
     unsafe {
-        emsg((&raw const e_argreq).cast());
+        emsg((&raw const globals::e_argreq).cast());
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_format_print_expression(
@@ -811,7 +783,10 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_format_function_name(
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_cursor_line() -> i32 {
-    unsafe { *curwin.cast::<u8>().add(WIN_CURSOR_LNUM).cast::<i32>() }
+    unsafe {
+        let curwin = *(&raw const globals::curwin).cast::<*mut c_void>();
+        *curwin.cast::<u8>().add(WIN_CURSOR_LNUM).cast::<i32>()
+    }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_luv_main(state: *mut State) {
     unsafe {
@@ -894,14 +869,14 @@ pub(super) unsafe extern "C-unwind" fn reovim_lua_command_ui() -> bool {
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_debug_input_line(text: *const u8) {
     unsafe {
-        let buffer = (&raw mut IObuff).cast::<u8>();
+        let buffer = (&raw mut globals::IObuff).cast::<u8>();
         snprintf(buffer, IOSIZE, s(c"lua_debug> %s"), text);
         ui_ext_cmdline_block_append(0, buffer);
     }
 }
 pub(super) unsafe extern "C-unwind" fn reovim_lua_format_modifiers(buffer: *mut u8) {
     unsafe {
-        uc_mods(buffer, (&raw const cmdmod).cast(), false);
+        uc_mods(buffer, (&raw const globals::cmdmod).cast(), false);
     }
 }
 
@@ -1008,35 +983,44 @@ unsafe impl Sync for RuntimeHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_lua_runtime_host: RuntimeHost = RuntimeHost {
-    cursor_owner: &raw const reovim_cursor_host,
-    converter: &raw const reovim_lua_converter_host,
+    cursor_owner: &raw const crate::cursor::retired::reovim_cursor_host,
+    converter: &raw const crate::lua::converter::converter_retired::reovim_lua_converter_host,
     global: &raw mut global_lstate,
-    refs: &raw mut nlua_global_refs,
+    refs: (&raw mut globals::nlua_global_refs).cast(),
     fast: &raw mut in_fast_callback,
     script: &raw mut in_script,
     ref_size: size_of::<RefState>(),
-    io_buffer: (&raw mut IObuff).cast(),
+    io_buffer: (&raw mut globals::IObuff).cast(),
     io_size: IOSIZE,
     memory_error: LUA_ERRMEM,
     callback_noexit: LUVF_CALLBACK_NOEXIT,
-    closing: (&raw const main_loop).wrapping_add(LOOP_CLOSING).cast(),
-    namespace: &raw const ui_event_ns_id,
-    textlock: &raw mut textlock,
-    expr_lock: &raw mut expr_map_lock,
+    closing: (&raw const globals::main_loop)
+        .cast::<u8>()
+        .wrapping_add(LOOP_CLOSING)
+        .cast(),
+    namespace: (&raw const globals::ui_event_ns_id).cast(),
+    textlock: (&raw mut globals::textlock).cast(),
+    expr_lock: (&raw mut globals::expr_map_lock).cast(),
     callable_ok: FCERR_NONE,
     callable_error: FCERR_OTHER,
     modules: (&raw const BUILTIN_MODULES).cast(),
     module_count: BUILTIN_MODULES.0.len(),
-    disable_preload: &raw const nlua_disable_preload,
-    interrupted: &raw mut got_int,
+    disable_preload: (&raw const globals::nlua_disable_preload).cast(),
+    interrupted: (&raw mut globals::got_int).cast(),
     fast_error: s(E_FAST_API_DISABLED),
     timer_size: TIME_WATCHER_SIZE,
     timer_events_offset: TIME_WATCHER_EVENTS,
-    events: (&raw const main_loop).wrapping_add(LOOP_EVENTS).cast(),
-    fast_events: (&raw const main_loop).wrapping_add(LOOP_FAST_EVENTS).cast(),
-    array: &raw const reovim_array_host,
+    events: (&raw const globals::main_loop)
+        .cast::<u8>()
+        .wrapping_add(LOOP_EVENTS)
+        .cast(),
+    fast_events: (&raw const globals::main_loop)
+        .cast::<u8>()
+        .wrapping_add(LOOP_FAST_EVENTS)
+        .cast(),
+    array: &raw const crate::foundations::garray_retired::reovim_array_host,
     require_ref: &raw mut require_ref,
-    time_file: &raw const time_fd,
+    time_file: (&raw const globals::time_fd).cast(),
     equal_command: CMD_equal,
     expansion_ref: XP_LUAREF,
     expansion_pattern: XP_PATTERN,
@@ -1044,36 +1028,36 @@ pub static reovim_lua_runtime_host: RuntimeHost = RuntimeHost {
     expansion_column: XP_COL,
     expansion_results: &raw mut expand_result_array,
     key_recursive: &raw mut reovim_lua_key_recursive,
-    modifiers: &raw const mod_mask,
-    values: &raw const reovim_value_host,
+    modifiers: (&raw const globals::mod_mask).cast(),
+    values: &raw const crate::value::typval_retired::reovim_value_host,
     fast_function_offset: EVAL_FUNC_FAST,
-    force_abort: &raw mut force_abort,
-    suppress_errthrow: &raw mut suppress_errthrow,
-    did_throw: &raw mut did_throw,
-    did_emsg: &raw mut did_emsg,
-    script_context: &raw mut current_sctx,
-    stdlib: &raw const reovim_lua_stdlib_host,
+    force_abort: (&raw mut globals::force_abort).cast(),
+    suppress_errthrow: (&raw mut globals::suppress_errthrow).cast(),
+    did_throw: (&raw mut globals::did_throw).cast(),
+    did_emsg: (&raw mut globals::did_emsg).cast(),
+    script_context: (&raw mut globals::current_sctx).cast(),
+    stdlib: &raw const crate::lua::converter::stdlib::retired::reovim_lua_stdlib_host,
     windows: cfg!(windows),
     active: &raw mut active_lstate,
     // `NLUA_TRACK_REFS` (AddressSanitizer builds only) is unset.
     track_refs: ptr::null_mut(),
     // `EXITFREE` is unset.
     exit_free: false,
-    verbose: &raw const p_verbose,
+    verbose: (&raw const globals::p_verbose).cast(),
     debug_size: LUA_DEBUG_SIZE,
     debug_what: LUA_DEBUG_WHAT,
     debug_source: LUA_DEBUG_SOURCE,
     debug_line: LUA_DEBUG_LINE,
     script_lua_flag: SCRIPT_LUA,
-    widget_names: (&raw const ui_ext_names).cast(),
-    refresh_cmdheight: &raw mut ui_refresh_cmdheight,
+    widget_names: (&raw const globals::ui_ext_names).cast(),
+    refresh_cmdheight: (&raw mut globals::ui_refresh_cmdheight).cast(),
     debug_defined: LUA_DEBUG_DEFINED,
-    current_buffer: &raw mut curbuf,
+    current_buffer: (&raw mut globals::curbuf).cast(),
     buffer_line_count: BUFFER_LINE_COUNT,
     redraw_code: UPD_NOT_VALID,
     user_command_offsets: UCMD_OFFSETS,
     argument_flags: ARGUMENT_FLAGS,
-    command_modifiers: (&raw mut cmdmod).cast(),
+    command_modifiers: (&raw mut globals::cmdmod).cast(),
     modifier_offsets: CMDMOD_OFFSETS,
     split_flags: SPLIT_FLAGS,
     modifier_flags: MODIFIER_FLAGS,

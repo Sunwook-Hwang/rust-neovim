@@ -10,54 +10,10 @@ use super::{
     controller::{self, ControllerHost},
     put::{self, PutHost},
 };
+use crate::startup::globals_retired as globals;
 use crate::{decoration::ApiString, input::buffer::OperatorArguments};
 use core::{ffi::c_void, ptr};
 
-// Declarations mirror the C prototypes; other modules spell some of the same symbols with
-// other pointee types.
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_input_host: crate::input::InputHost;
-    static reovim_value_host: crate::value::ValueHost;
-    static reovim_array_host: crate::garray::ArrayHost;
-    static reovim_input_buffer_host: crate::input::buffer::BufferHost;
-    static reovim_option_host: crate::options::OptionHost;
-    static reovim_search_host: crate::search::patterns::SearchHost;
-    static reovim_memline_host: crate::storage::memline::Host;
-    static reovim_text_host: crate::value::expression::text::TextHost;
-    static reovim_evaluator_host: crate::value::expression::evaluator::EvaluatorHost;
-    static reovim_storage_change_host: crate::storage::change::ChangeHost;
-    static reovim_insert_text_host: crate::input::edit::text::InsertTextHost;
-    static reovim_mark_host: crate::value::marks::MarkHost;
-    static reovim_extmark_host: crate::extmark::Host;
-
-    static curwin: *mut c_void;
-    static curbuf: *mut c_void;
-    static mut restart_edit: i32;
-    static last_cmdline: *mut u8;
-    static mut new_last_cmdline: *mut u8;
-    static VIsual_active: bool;
-    static mut reg_executing: i32;
-    static mut pending_end_reg_executing: bool;
-    static mut reg_recording: i32;
-    static mut reg_recorded: i32;
-    static p_ch: i64;
-    static p_sel: *mut u8;
-    static p_cpo: *mut u8;
-    static p_report: i64;
-    /// `cmdmod_T`; `cmod_flags` is its first member.
-    static cmdmod: i32;
-    static must_redraw: i32;
-    static mut textlock: i32;
-    static mut msg_ext_skip_flush: bool;
-    static redir_reg: i32;
-    static e_nobufnr: u8;
-    static e_nolastcmd: u8;
-    static e_noinstext: u8;
-    static e_noprevre: u8;
-    static e_resulting_text_too_long: u8;
-
-}
 // Rust definitions of the C symbols this module calls (formerly `extern` declarations).
 pub(super) use crate::paths::file_search::file_name_at_cursor;
 pub(super) use crate::search::patterns::retired::entry_last_search_pat as last_search_pat;
@@ -141,69 +97,69 @@ unsafe impl Sync for PutHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_register_host: RegisterHost = RegisterHost {
-    input: &raw const reovim_input_host,
+    input: &raw const crate::foundations::cmdhist_retired::reovim_input_host,
     registers: (&raw mut y_regs).cast(),
     previous: &raw mut y_previous,
     empty: &raw mut reovim_empty_register,
     expression: &raw mut expr_line,
     expression_depth: &raw mut reovim_register_expression_depth,
     clipboard: (&raw const crate::input::clipboard::reovim_clipboard_host).cast(),
-    current_window: &raw const curwin,
+    current_window: (&raw const globals::curwin).cast(),
     alternate_number_offset: WIN_ALT_FNUM,
     buffer_number_offset: BUF_FNUM,
-    values: &raw const reovim_value_host,
-    arrays: &raw const reovim_array_host,
-    buffers: &raw const reovim_input_buffer_host,
-    restart_edit: &raw mut restart_edit,
-    options: &raw const reovim_option_host,
+    values: &raw const crate::value::typval_retired::reovim_value_host,
+    arrays: &raw const crate::foundations::garray_retired::reovim_array_host,
+    buffers: &raw const crate::input::buffer::retired::reovim_input_buffer_host,
+    restart_edit: (&raw mut globals::restart_edit).cast(),
+    options: (&raw const crate::options::retired::REOVIM_OPTION_HOST).cast(),
     last_executed: &raw mut execreg_lastc,
-    last_command: &raw const last_cmdline,
-    new_command: &raw mut new_last_cmdline,
-    visual_active: &raw const VIsual_active,
-    executing: &raw mut reg_executing,
-    pending_execution_end: &raw mut pending_end_reg_executing,
-    recording: &raw mut reg_recording,
-    recorded: &raw mut reg_recorded,
+    last_command: (&raw const globals::last_cmdline).cast(),
+    new_command: (&raw mut globals::new_last_cmdline).cast(),
+    visual_active: (&raw const globals::VIsual_active).cast(),
+    executing: (&raw mut globals::reg_executing).cast(),
+    pending_execution_end: (&raw mut globals::pending_end_reg_executing).cast(),
+    recording: (&raw mut globals::reg_recording).cast(),
+    recorded: (&raw mut globals::reg_recorded).cast(),
     recording_name: &raw mut reovim_recording_name,
-    command_height: &raw const p_ch,
+    command_height: (&raw const globals::p_ch).cast(),
     recording_events: RECORDING_EVENTS,
-    current_buffer: &raw const curbuf,
+    current_buffer: (&raw const globals::curbuf).cast(),
     filename_offset: BUF_FNAME,
     put_host: &raw const reovim_register_put_host,
     operator_register_offset: OPARG_REGNAME,
     controller: &raw const reovim_register_controller_host,
-    search_owner: &raw const reovim_search_host,
-    missing_buffer_format: &raw const e_nobufnr,
+    search_owner: &raw const crate::search::patterns::retired::reovim_search_host,
+    missing_buffer_format: (&raw const globals::e_nobufnr).cast(),
     multiline_error_text:
         c"E883: Search pattern and expression register may not contain two or more lines"
             .as_ptr()
             .cast(),
     execution_error_texts: [
         c"E748: No previously used register".as_ptr().cast(),
-        &raw const e_nolastcmd,
-        &raw const e_noinstext,
-        &raw const e_noprevre,
+        (&raw const globals::e_nolastcmd).cast(),
+        (&raw const globals::e_noinstext).cast(),
+        (&raw const globals::e_noprevre).cast(),
     ],
 };
 
 #[unsafe(no_mangle)]
 pub static reovim_register_controller_host: ControllerHost = ControllerHost {
     registers: &raw const reovim_register_host,
-    memline: &raw const reovim_memline_host,
-    text: &raw const reovim_text_host,
-    evaluator: &raw const reovim_evaluator_host,
-    selection: &raw const p_sel,
-    compatibility: &raw const p_cpo,
-    report: &raw const p_report,
-    command_flags: &raw const cmdmod,
+    memline: (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST).cast(),
+    text: &raw const crate::value::expression::text::retired::reovim_text_host,
+    evaluator: &raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host,
+    selection: (&raw const globals::p_sel).cast(),
+    compatibility: (&raw const globals::p_cpo).cast(),
+    report: (&raw const globals::p_report).cast(),
+    command_flags: (&raw const globals::cmdmod).cast(),
     operation_start: BUF_OP_START,
     operation_end: BUF_OP_END,
     cursor_want: WIN_CURSWANT,
-    redraw: &raw const must_redraw,
+    redraw: (&raw const globals::must_redraw).cast(),
     recursive: &raw mut reovim_yank_recursive,
-    text_lock: &raw mut textlock,
-    skip_flush: &raw mut msg_ext_skip_flush,
-    redirect_register: &raw const redir_reg,
+    text_lock: (&raw mut globals::textlock).cast(),
+    skip_flush: (&raw mut globals::msg_ext_skip_flush).cast(),
+    redirect_register: (&raw const globals::redir_reg).cast(),
     highlight: HLF_8,
     yank_formats: [
         concat!("block of %", prid64!(), " line yanked%s\0").as_ptr(),
@@ -216,14 +172,14 @@ pub static reovim_register_controller_host: ControllerHost = ControllerHost {
 #[unsafe(no_mangle)]
 pub static reovim_register_put_host: PutHost = PutHost {
     controller: &raw const reovim_register_controller_host,
-    changes: &raw const reovim_storage_change_host,
-    insert: &raw const reovim_insert_text_host,
+    changes: &raw const crate::storage::change::retired::reovim_storage_change_host,
+    insert: &raw const crate::input::edit::retired::reovim_insert_text_host,
     terminal: BUF_TERMINAL,
     visual_start: BUF_VISUAL_START,
     visual_end: BUF_VISUAL_END,
-    marks: &raw const reovim_mark_host,
-    extmark_owner: &raw const reovim_extmark_host,
-    too_long_text: &raw const e_resulting_text_too_long,
+    marks: &raw const crate::value::marks::retired::reovim_mark_host,
+    extmark_owner: (&raw const crate::extmark::native::REOVIM_EXTMARK_HOST).cast(),
+    too_long_text: (&raw const globals::e_resulting_text_too_long).cast(),
 };
 
 const HOST: *const RegisterHost = &raw const reovim_register_host;

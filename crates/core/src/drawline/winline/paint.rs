@@ -130,22 +130,22 @@ pub(super) unsafe fn kernel_paint(
             // Virtual-line chunks are painted by the enclosing row controller.
         } else if line.skip_cells <= 0 {
             let offset = line.offset as usize;
-            *retired::linebuf_char.add(offset) = out.cell;
-            *retired::linebuf_attr.add(offset) = if out.multi_attribute != 0 {
+            *retired::linebuf_char().add(offset) = out.cell;
+            *retired::linebuf_attr().add(offset) = if out.multi_attribute != 0 {
                 let attr = out.multi_attribute;
                 out.multi_attribute = 0;
                 attr
             } else {
                 line.character_attribute
             };
-            *retired::linebuf_vcol.add(offset) = line.virtual_column;
+            *retired::linebuf_vcol().add(offset) = line.virtual_column;
             if crate::grid::controller::schar_cells(out.cell, grid) > 1 {
                 line.offset += 1;
                 line.column += 1;
-                *retired::linebuf_char.add(offset + 1) = 0;
-                *retired::linebuf_attr.add(offset + 1) = *retired::linebuf_attr.add(offset);
+                *retired::linebuf_char().add(offset + 1) = 0;
+                *retired::linebuf_attr().add(offset + 1) = *retired::linebuf_attr().add(offset);
                 line.virtual_column += 1;
-                *retired::linebuf_vcol.add(offset + 1) = line.virtual_column;
+                *retired::linebuf_vcol().add(offset + 1) = line.virtual_column;
                 if line.to_column == line.virtual_column {
                     line.to_column += 1;
                 }

@@ -3,7 +3,8 @@ use super::{
     SYNTAX_ERROR, SYNTAX_SLOW, WINDOW_COLOR_COLUMNS, WINDOW_LINEBREAK, WINDOW_SYNTAX, field,
     syntax_host,
 };
-use crate::drawline::{LineVars, retired, windows_host};
+use crate::drawline::{LineVars, windows_host};
+use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
 
 #[repr(C)]
@@ -31,14 +32,14 @@ pub(super) unsafe fn reovim_winline_prepare(
                 && !*field::<bool>(block, SYNTAX_SLOW)
                 && !foldtext
             {
-                let saved = retired::did_emsg;
-                retired::did_emsg = 0;
+                let saved = *(&raw const globals::did_emsg).cast::<i32>();
+                *(&raw mut globals::did_emsg).cast::<i32>() = 0;
                 crate::syntax::reovim_syntax_start(w, (*line).line, syntax_host());
                 let block = *field::<*mut c_void>(w, WINDOW_SYNTAX);
-                if retired::did_emsg != 0 {
+                if *(&raw const globals::did_emsg).cast::<i32>() != 0 {
                     *field::<bool>(block, SYNTAX_ERROR) = true;
                 } else {
-                    retired::did_emsg = saved;
+                    *(&raw mut globals::did_emsg).cast::<i32>() = saved;
                     if !*field::<bool>(block, SYNTAX_SLOW) {
                         (*out).syntax = true;
                         (*out).extra = true;

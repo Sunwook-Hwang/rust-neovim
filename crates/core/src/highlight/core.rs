@@ -17,7 +17,7 @@ use ::core::{ffi::c_void, mem, ptr};
 pub mod abi;
 pub mod dictionary;
 pub mod namespace;
-mod retired;
+pub(crate) mod retired;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Entry {

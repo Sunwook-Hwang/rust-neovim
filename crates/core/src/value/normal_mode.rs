@@ -1932,17 +1932,20 @@ const K_END: usize = 11;
 const K_BS: usize = 14;
 const K_CMDWIN: usize = 15;
 
-unsafe extern "C" {
-    static reovim_insert_motion_host: crate::input::edit::motion::MotionHost;
-}
 // The production `oneleft` and `oneright` callbacks are C relays to these Rust
 // owners. `h`, `l` and `<Space>` run them once per counted step, so they call them directly.
 unsafe fn oneleft() -> bool {
-    unsafe { crate::input::edit::motion::reovim_oneleft(&raw const reovim_insert_motion_host) != 0 }
+    unsafe {
+        crate::input::edit::motion::reovim_oneleft(
+            &raw const crate::input::edit::retired::reovim_insert_motion_host,
+        ) != 0
+    }
 }
 unsafe fn oneright() -> bool {
     unsafe {
-        crate::input::edit::motion::reovim_oneright(&raw const reovim_insert_motion_host) != 0
+        crate::input::edit::motion::reovim_oneright(
+            &raw const crate::input::edit::retired::reovim_insert_motion_host,
+        ) != 0
     }
 }
 

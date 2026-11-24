@@ -4,25 +4,8 @@
 //! initializer (checked by `tests/input_retired_input_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::{PromptHost, reovim_ask_yesno, reovim_get_keystroke, reovim_prompt_for_input};
-use crate::{
-    allocation::AllocationHost, input::buffer::BufferHost, input::os::OsHost, options::OptionHost,
-};
+use crate::startup::globals_retired as globals;
 use core::ffi::c_void;
-
-// Declarations mirror the C globals; other modules spell some of the same symbols with
-// other pointee types.
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_input_buffer_host: BufferHost;
-    static reovim_os_input_host: OsHost;
-    static reovim_option_host: OptionHost;
-    static reovim_allocation_host: AllocationHost;
-    static mut mapped_ctrl_c: i32;
-    static mut no_wait_return: i32;
-    static mut need_wait_return: bool;
-    static mut cmdline_row: i32;
-    static msg_row: i32;
-}
 
 /// The `static` `reovim_input_translation` of the retired file. `_()` does not translate
 /// in this build (`ENABLE_LIBINTL=OFF`), so it returns its argument.
@@ -49,15 +32,15 @@ unsafe impl Sync for PromptHost {}
 // longer carries those fields.
 #[unsafe(no_mangle)]
 pub static reovim_prompt_input_host: PromptHost = PromptHost {
-    buffers: &raw const reovim_input_buffer_host,
-    os: &raw const reovim_os_input_host,
-    options: &raw const reovim_option_host,
-    allocation: &raw const reovim_allocation_host,
-    mapped_control_c: &raw mut mapped_ctrl_c,
-    no_wait: &raw mut no_wait_return,
-    wait_return: &raw mut need_wait_return,
-    command_row: &raw mut cmdline_row,
-    message_row: &raw const msg_row,
+    buffers: &raw const crate::input::buffer::retired::reovim_input_buffer_host,
+    os: &raw const crate::input::os::retired::reovim_os_input_host,
+    options: (&raw const crate::options::retired::REOVIM_OPTION_HOST).cast(),
+    allocation: &raw const crate::foundations::memory_retired::reovim_allocation_host,
+    mapped_control_c: (&raw mut globals::mapped_ctrl_c).cast(),
+    no_wait: (&raw mut globals::no_wait_return).cast(),
+    wait_return: (&raw mut globals::need_wait_return).cast(),
+    command_row: (&raw mut globals::cmdline_row).cast(),
+    message_row: (&raw const globals::msg_row).cast(),
     translate: reovim_input_native_translation,
 };
 

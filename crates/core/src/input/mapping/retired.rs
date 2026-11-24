@@ -5,11 +5,12 @@
 //! object or function (checked by `tests/input_retired_mapping_verify.py`).
 #![allow(non_upper_case_globals)]
 use super::entry::EntryHost;
-use super::{MapBlock, MappingHost, MappingScriptContext};
+use super::{MapBlock, MappingHost};
+use crate::startup::globals_retired as globals;
 use crate::{
     decoration::{ApiArray, ApiError, ApiString},
-    garray::{ArrayHost, GArray},
-    input::{HistoryFunctionData, InputHost, buffer::BufferHost},
+    garray::GArray,
+    input::HistoryFunctionData,
     options::OptionSet,
     regex::Match,
     ui::Arena,
@@ -21,32 +22,9 @@ use core::{ffi::c_void, ptr};
 // other pointee types.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    static reovim_input_host: InputHost;
-    static reovim_array_host: ArrayHost;
-    static reovim_option_host: crate::options::OptionHost;
-    static reovim_key_host: crate::keycodes::KeyHost;
     static reovim_expression_host: crate::value::expression::ExpressionHost;
-    static reovim_input_buffer_host: BufferHost;
     static reovim_message_host: crate::value::expression::evaluator::message::MessageHost;
-    static mut reovim_dictionary_number_buffer: u8;
-    static mut p_cpo: *mut u8;
-    static current_sctx: MappingScriptContext;
-    static mut mapped_ctrl_c: i32;
-    static mut no_abbr: bool;
-    static msg_col: i32;
-    static msg_silent: i32;
-    static p_verbose: i64;
-    static mut curbuf: *mut c_void;
-    static mut langmap_mapchar: [u8; 256];
-    static mut p_langmap: *mut u8;
-    static p_arshape: i32;
-    static p_tbidi: i32;
-    static e_invarg: u8;
-    static mut expr_map_lock: i32;
-    static mut msg_row: i32;
-    static mut secure: i32;
     fn utf8proc_grapheme_break_stateful(first: i32, second: i32, state: *mut i32) -> bool;
-    static exestack: GArray;
 }
 
 /// `offsetof(buf_T, …)`, `offsetof(expand_T, …)` and `offsetof(ufunc_T, …)` of the
@@ -112,7 +90,7 @@ const ESTACK_LNUM: usize = 0;
 /// `static linenr_T reovim_mapping_source_line(void) { return SOURCING_LNUM; }`
 pub(super) unsafe extern "C" fn reovim_mapping_source_line() -> i32 {
     unsafe {
-        let stack = &raw const exestack;
+        let stack = &raw const crate::runtime::retired::exestack;
         let entry = (*stack).data.add(((*stack).len - 1) as usize * ESTACK_SIZE);
         entry.add(ESTACK_LNUM).cast::<i32>().read()
     }
@@ -124,13 +102,13 @@ unsafe impl Sync for EntryHost {}
 
 #[unsafe(no_mangle)]
 pub static reovim_mapping_host: MappingHost = MappingHost {
-    input: &raw const reovim_input_host,
-    arrays: &raw const reovim_array_host,
-    options: &raw const reovim_option_host,
-    keys: &raw const reovim_key_host,
-    compatibility: (&raw mut p_cpo).cast_const(),
-    current_script: &raw const current_sctx,
-    mapped_control_c: &raw mut mapped_ctrl_c,
+    input: &raw const crate::foundations::cmdhist_retired::reovim_input_host,
+    arrays: &raw const crate::foundations::garray_retired::reovim_array_host,
+    options: (&raw const crate::options::retired::REOVIM_OPTION_HOST).cast(),
+    keys: &raw const crate::keycodes::retired::reovim_key_host,
+    compatibility: (&raw const globals::p_cpo).cast(),
+    current_script: (&raw const globals::current_sctx).cast(),
+    mapped_control_c: (&raw mut globals::mapped_ctrl_c).cast(),
     buffer_control_c: B_MAPPED_CTRL_C,
     expansion_modes: &raw mut expand_mapmodes,
     expansion_abbreviation: &raw mut expand_isabbrev,
@@ -141,32 +119,32 @@ pub static reovim_mapping_host: MappingHost = MappingHost {
     command_unmap: CMD_UNMAP,
     expansion_nothing: EXPAND_NOTHING,
     expansion_mappings: EXPAND_MAPPINGS,
-    no_abbreviation: &raw mut no_abbr,
-    message_column: &raw const msg_col,
-    message_silent: &raw const msg_silent,
-    verbose: &raw const p_verbose,
+    no_abbreviation: (&raw mut globals::no_abbr).cast(),
+    message_column: (&raw const globals::msg_col).cast(),
+    message_silent: (&raw const globals::msg_silent).cast(),
+    verbose: (&raw const globals::p_verbose).cast(),
     special_highlight: HLF_8,
     global_maps: (&raw mut maphash).cast(),
     global_abbreviation: &raw mut first_abbr,
-    current_buffer: (&raw mut curbuf).cast_const(),
+    current_buffer: (&raw const globals::curbuf).cast(),
     buffer_maps: B_MAPHASH,
     buffer_abbreviation: B_FIRST_ABBR,
     language_array: &raw mut langmap_mapga,
-    language_characters: (&raw mut langmap_mapchar).cast(),
-    language_option: (&raw mut p_langmap).cast_const(),
-    arabic_shape: &raw const p_arshape,
-    terminal_bidi: &raw const p_tbidi,
+    language_characters: (&raw mut globals::langmap_mapchar).cast(),
+    language_option: (&raw const globals::p_langmap).cast(),
+    arabic_shape: (&raw const globals::p_arshape).cast(),
+    terminal_bidi: (&raw const globals::p_tbidi).cast(),
     grapheme_break: utf8proc_grapheme_break_stateful,
     buffer_handle: B_HANDLE,
-    invalid_argument: &raw const e_invarg,
+    invalid_argument: (&raw const globals::e_invarg).cast(),
     no_mapping: [E_NOMAP, E_NOABBR],
     expression_host: &raw const reovim_expression_host,
     function_flags: UF_FLAGS,
     function_lua: UF_LUAREF,
     missing_entries: E_MAPSET_ENTRIES_MISSING,
-    buffers: &raw const reovim_input_buffer_host,
-    expression_lock: &raw mut expr_map_lock,
-    message_row: &raw mut msg_row,
+    buffers: &raw const crate::input::buffer::retired::reovim_input_buffer_host,
+    expression_lock: (&raw mut globals::expr_map_lock).cast(),
+    message_row: (&raw mut globals::msg_row).cast(),
     api_exists_errors: [
         E_MAPPING_EXISTS,
         E_ABBREVIATION_EXISTS,
@@ -176,7 +154,8 @@ pub static reovim_mapping_host: MappingHost = MappingHost {
     callback_present: 1 << KEYMAP_CALLBACK,
     description_present: 1 << KEYMAP_DESC,
     evaluation_messages: &raw const reovim_message_host,
-    dictionary_number_buffer: &raw mut reovim_dictionary_number_buffer,
+    dictionary_number_buffer:
+        (&raw mut crate::value::typval_retired::reovim_dictionary_number_buffer).cast(),
     illegal_mode_format: E_ILLEGAL_MAP_MODE,
 };
 
@@ -184,7 +163,7 @@ pub static reovim_mapping_host: MappingHost = MappingHost {
 #[unsafe(no_mangle)]
 pub static reovim_mapping_entry_host: EntryHost = EntryHost {
     mapping: &raw const reovim_mapping_host,
-    secure: &raw mut secure,
+    secure: (&raw mut globals::secure).cast(),
 };
 
 // C entry points of the retired file; each calls the Rust kernel with the table above.

@@ -57,13 +57,13 @@ unsafe fn cursor(h: &EditHost) -> *mut Position {
     }
 }
 unsafe extern "C" {
-    pub(crate) static reovim_fold_query_host: crate::fold::QueryHost;
-    pub(crate) static reovim_fold_mutation_host: crate::fold::MutationHost;
-    pub(crate) static reovim_rstream_host: crate::event::rstream_host::Host;
-    pub(crate) static reovim_event_runtime_host: crate::event::runtime::Host;
     pub(crate) static reovim_expression_host: crate::value::expression::ExpressionHost;
 }
 // Rust definitions of the C symbols this module calls (formerly `extern` declarations).
+pub(crate) use crate::event::libuv_proc::retired::{
+    reovim_event_runtime_host, reovim_rstream_host,
+};
+pub(crate) use crate::fold::retired::{reovim_fold_mutation_host, reovim_fold_query_host};
 use crate::value::mbyte::retired::reovim_input_unicode_raw_property;
 
 #[inline]

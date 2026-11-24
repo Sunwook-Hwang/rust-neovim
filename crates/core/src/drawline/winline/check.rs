@@ -6,8 +6,9 @@ use super::{
 };
 use crate::drawline::{
     BUFFER_TABSTOP, BUFFER_VARIABLE_TABSTOPS, LineVars, cursor_host, decoration_state, grid_host,
-    highlight_host, retired, windows_host,
+    highlight_host, windows_host,
 };
+use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, ptr};
 
 #[repr(C)]
@@ -93,8 +94,8 @@ pub(super) unsafe fn kernel_check(
         let column = state.position.offset_from(state.text) as i32;
         let previous_column = state.previous.offset_from(state.text);
         if state.has_syntax && column > 0 {
-            let saved_error = retired::did_emsg;
-            retired::did_emsg = 0;
+            let saved_error = *(&raw const globals::did_emsg).cast::<i32>();
+            *(&raw mut globals::did_emsg).cast::<i32>() = 0;
             state.decoration = crate::syntax::reovim_get_syntax_attr(
                 column - 1,
                 if (*spell).has_spell {
@@ -105,11 +106,11 @@ pub(super) unsafe fn kernel_check(
                 false,
                 syntax_host(),
             );
-            if retired::did_emsg != 0 {
+            if *(&raw const globals::did_emsg).cast::<i32>() != 0 {
                 *field::<bool>(*field::<*mut c_void>(w, WINDOW_SYNTAX), SYNTAX_ERROR) = true;
                 state.has_syntax = false;
             } else {
-                retired::did_emsg = saved_error;
+                *(&raw mut globals::did_emsg).cast::<i32>() = saved_error;
             }
             if *field::<bool>(*field::<*mut c_void>(w, WINDOW_SYNTAX), SYNTAX_SLOW) {
                 state.has_syntax = false;
@@ -176,7 +177,7 @@ pub(super) unsafe fn kernel_check(
                     && (*position).col < state.word_end
                 {
                     kind = SPELL_COUNT;
-                    retired::spell_redraw_lnum = line.line;
+                    *(&raw mut globals::spell_redraw_lnum).cast::<i32>() = line.line;
                 }
                 if kind == SPELL_COUNT
                     && word.cast_const() != state.previous

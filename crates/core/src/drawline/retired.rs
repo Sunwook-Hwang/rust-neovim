@@ -3,42 +3,23 @@
 #![allow(non_upper_case_globals)]
 use super::MarginCache;
 use crate::screen::{FoldInfo, SpellVars};
+use crate::startup::globals_retired as globals;
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 
 #[allow(clashing_extern_declarations)]
 unsafe extern "C" {
-    pub(super) static reovim_window_host: u8;
-    pub(super) static reovim_screen_host: u8;
-    pub(super) static reovim_grid_host: u8;
-    pub(super) static reovim_highlight_core_host: u8;
-    pub(super) static reovim_cursor_host: u8;
-    pub(super) static reovim_indent_edit_host: u8;
-    pub(super) static reovim_text_host: u8;
-    pub(super) static reovim_decor_provider_host: u8;
-    pub(super) static reovim_memline_host: u8;
-    pub(super) static reovim_complete_host: u8;
-    pub(super) static reovim_syntax_host: u8;
-    pub(super) static reovim_highlight_group_boundary_host: u8;
-
-    pub(super) static mut linebuf_char: *mut u32;
-    pub(super) static mut linebuf_attr: *mut i32;
-    pub(super) static mut linebuf_vcol: *mut i32;
-    pub(super) static p_cpo: *mut u8;
-    pub(super) static mut decor_state: u8;
-    pub(super) static highlight_match: bool;
-    pub(super) static search_match_lines: i32;
-    pub(super) static search_match_endcol: i32;
-    pub(super) static hl_attr_active: *mut i32;
-    pub(super) static ns_hl_fast: i32;
-    pub(super) static mut did_emsg: i32;
-    pub(super) static mut spell_redraw_lnum: i32;
-    pub(super) static cmdwin_win: *mut c_void;
-    pub(super) static highlight_attr: [i32; 0];
-    pub(super) static mut screen_search_hl: u8;
-    static mut win_extmark_arr: crate::decoration::NativeVec<WinExtmark>;
-
     fn snprintf(buffer: *mut u8, size: usize, format: *const u8, ...) -> i32;
     fn xrealloc(pointer: *mut c_void, size: usize) -> *mut c_void;
+}
+/// `linebuf_char`, `linebuf_attr` and `linebuf_vcol` (grid.h), read at every use.
+pub(super) unsafe fn linebuf_char() -> *mut u32 {
+    unsafe { *(&raw const globals::linebuf_char).cast() }
+}
+pub(super) unsafe fn linebuf_attr() -> *mut i32 {
+    unsafe { *(&raw const globals::linebuf_attr).cast() }
+}
+pub(super) unsafe fn linebuf_vcol() -> *mut i32 {
+    unsafe { *(&raw const globals::linebuf_vcol).cast() }
 }
 pub(super) use crate::diff::retired::{
     diff_change_parse, diff_check_with_linestatus, diff_find_change,
@@ -57,8 +38,8 @@ pub struct WinExtmark {
 // Placeholder symbol kept for `statusline/retired.rs` (`StatusHost.lines`).
 #[unsafe(no_mangle)]
 pub static reovim_line_host: super::LineDeps = super::LineDeps {
-    cursor: (&raw const reovim_cursor_host).cast(),
-    indent: (&raw const reovim_indent_edit_host).cast(),
+    cursor: (&raw const crate::cursor::retired::reovim_cursor_host).cast(),
+    indent: (&raw const crate::value::indent::retired::reovim_indent_edit_host).cast(),
 };
 
 // File-scope state of the retired file.
@@ -98,7 +79,8 @@ pub(super) unsafe fn reovim_line_format_number(
 /// `WinExtmark item = { (NS)ns, mark, row, col }; kv_push(win_extmark_arr, item);`
 pub(super) unsafe fn reovim_line_push_watched(ns: u32, mark: u32, row: i32, col: i32) {
     unsafe {
-        let v = &raw mut win_extmark_arr;
+        let v =
+            (&raw mut globals::win_extmark_arr).cast::<crate::decoration::NativeVec<WinExtmark>>();
         if (*v).size == (*v).capacity {
             (*v).capacity = if (*v).capacity != 0 {
                 (*v).capacity << 1

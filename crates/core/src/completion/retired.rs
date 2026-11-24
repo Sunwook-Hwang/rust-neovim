@@ -40,21 +40,22 @@ use crate::value::expression::evaluator::remaining_builtins::remaining_builtins_
 use crate::value::{Value, mbyte::Position};
 use core::{ffi::c_void, ptr};
 
-// The getters the generic-completion table names that live in other files. Other modules
-// declare some of them with other pointee types.
-#[allow(clashing_extern_declarations)]
-unsafe extern "C" {
-    static reovim_option_host: OptionHost;
-    fn get_history_arg(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_user_var_name(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_user_func_name(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_syntax_name(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_syntime_arg(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn expand_get_event_name(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn expand_get_augroup_name(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_sign_name(xp: *mut c_void, idx: i32) -> *mut u8;
-    fn get_profile_name(xp: *mut c_void, idx: i32) -> *mut u8;
-}
+// The getters the generic-completion table names that live in other files.
+use crate::autocmd::retired::{expand_get_augroup_name, expand_get_event_name};
+use crate::foundations::cmdhist_retired::entry_get_history_arg as get_history_arg;
+use crate::profile_retired::get_profile_name;
+use crate::signs::retired::get_sign_name;
+use crate::syntax::{
+    entry_get_syntax_name as get_syntax_name, entry_get_syntime_arg as get_syntime_arg,
+};
+use crate::value::expression::evaluator::userfunc::retired::entry_get_user_func_name as get_user_func_name;
+/// `get_user_var_name` takes `*const c_void`; the table slot spells `*mut c_void`. Both are
+/// the same C ABI, so the address is unchanged.
+const get_user_var_name: OptionGetter = unsafe {
+    core::mem::transmute::<unsafe extern "C" fn(*const c_void, i32) -> *mut u8, OptionGetter>(
+        crate::value::expression::evaluator::vars::retired::entry_get_user_var_name,
+    )
+};
 
 use crate::arglist::retired::get_arglist_name;
 use crate::command::ex_docmd_retired::get_command_name;
@@ -69,7 +70,7 @@ struct PumWant {
 }
 
 fn option_host() -> *const OptionHost {
-    &raw const reovim_option_host
+    (&raw const crate::options::retired::REOVIM_OPTION_HOST).cast()
 }
 fn boundary_host() -> *const BoundaryHost {
     &raw const reovim_command_boundary_host

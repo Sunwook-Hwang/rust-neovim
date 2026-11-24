@@ -8,6 +8,7 @@
 pub(super) mod callbacks;
 use super::{NormalHost, Pos};
 use crate::input::state::VimState;
+use crate::startup::globals_retired as globals;
 use core::ffi::{c_char, c_void};
 use core::ptr;
 
@@ -296,50 +297,6 @@ type LineGetter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *m
 // C declarations of this module and of `callbacks`.
 #[allow(clashing_extern_declarations)]
 unsafe extern "C-unwind" {
-    // `get_ve_flags`, `virtual_active` and `mark_mb_adjustpos` are called through
-    // this table (other modules declare them with the C ABI).
-    static reovim_cursor_host: crate::cursor::CursorHost;
-    // Tables `normal_events` names.
-    static mut reovim_autocmd_dispatch_host: u8;
-    static mut reovim_window_host: u8;
-    static mut last_cursormoved_win: u8;
-    static mut last_cursormoved: u8;
-    // Used by the callback bodies.
-    static mut curwin: *mut c_void;
-    static mut curbuf: *mut c_void;
-    static mut firstwin: *mut c_void;
-    static mut reg_recorded: i32;
-    static mut fdo_flags: u32;
-    static mut KeyTyped: bool;
-    static mut KeyStuffed: i32;
-    static mut jop_flags: u32;
-    static mut no_mapping: i32;
-    static mut vgetc_busy: i32;
-    static mut p_langmap: *const u8;
-    static mut p_lrm: i32;
-    static mut langmap_mapchar: [u8; 256];
-    static mut VIsual_select_reg: i32;
-    static mut VIsual_mode: i32;
-    static mut VIsual: Pos;
-    static mut finish_op: bool;
-    static mut p_to: i32;
-    static mut p_ww: *const c_char;
-    static mut p_cpo: *const c_char;
-    static mut p_slm: *const c_char;
-    static mut p_hls: i32;
-    static mut no_hlsearch: bool;
-    static mut ns_hl_fast: i32;
-    static mut hl_attr_active: *const i32;
-    static mut ex_normal_busy: i32;
-    static mut typebuf_was_empty: bool;
-    static mut p_smd: i32;
-    static mut msg_silent: i32;
-    static mut redraw_cmdline: bool;
-    static mut mouse_dragging: i32;
-    static mut time_fd: *mut c_void;
-    static mut e_modifiable: c_char;
-    static mut e_noident: c_char;
-
     fn bt_prompt(buf: *mut c_void) -> bool;
     fn bt_quickfix(buf: *mut c_void) -> bool;
     fn fileinfo(fullname: i32, shorthelp: i32, dont_truncate: bool);
@@ -348,54 +305,8 @@ unsafe extern "C-unwind" {
     fn msg(s: *const c_char, hl_id: i32) -> bool;
     fn messaging() -> bool;
     fn shortmess(x: i32) -> bool;
-    // Other C objects the host table names; only their addresses are taken.
-    static mut State: u8;
-    static mut VIsual_active: u8;
-    static mut VIsual_reselect: u8;
-    static mut VIsual_select: u8;
-    static mut VIsual_select_exclu_adj: u8;
-    static mut arrow_used: u8;
-    static mut clear_cmdline: u8;
-    static mut cmdwin_result: u8;
-    static mut cmdwin_type: u8;
-    static mut did_check_timestamps: u8;
-    static mut did_cursorhold: u8;
-    static mut did_syncbind: u8;
-    static mut empty_string_option: u8;
-    static mut exmode_active: u8;
-    static mut g_tag_at_cursor: u8;
-    static mut got_int: u8;
-    static mut ins_at_eol: u8;
-    static mut km_startsel: u8;
-    static mut km_stopsel: u8;
-    static mut may_garbage_collect: u8;
-    static mut mod_mask: u8;
-    static mut mode_displayed: u8;
-    static mut motion_force: u8;
-    static mut no_u_sync: u8;
-    static mut no_zero_mapping: u8;
-    static mut opcount: u8;
-    static mut p_kp: u8;
-    static mut p_sbo: u8;
-    static mut p_sbr: u8;
-    static mut p_sel: u8;
-    static mut p_sta: u8;
-    static mut redraw_mode: u8;
-    static mut reg_executing: u8;
-    static mut reg_recording: u8;
-    static mut reovim_command_boundary_host: u8;
-    static mut reovim_fold_finish_host: u8;
+    // A C object the host table names; only its address is taken.
     static mut reovim_message_core_host: u8;
-    static mut reovim_mouse_click_host: u8;
-    static mut reovim_ops_host: u8;
-    static mut reovim_search_path_host: u8;
-    static mut reovim_spell_navigation_host: u8;
-    static mut reovim_spell_wordlist_host: u8;
-    static mut reovim_state_host: u8;
-    static mut reovim_textobject_host: u8;
-    static mut restart_VIsual_select: u8;
-    static mut restart_edit: u8;
-    static mut showcmd_buf: u8;
     pub(super) fn buf_hide(a0: *mut c_void) -> bool;
     pub(super) fn prompt_invoke_callback();
 }
@@ -1751,10 +1662,10 @@ unsafe impl Sync for NormalHost {}
 /// `normal_events` of normal.c.
 static NORMAL_EVENTS: Events = Events {
     normal: HOST,
-    dispatch: (&raw const reovim_autocmd_dispatch_host).cast(),
-    windows: (&raw const reovim_window_host).cast(),
-    last_window: (&raw mut last_cursormoved_win).cast(),
-    last_cursor: (&raw mut last_cursormoved).cast(),
+    dispatch: (&raw const crate::autocmd::retired::reovim_autocmd_dispatch_host).cast(),
+    windows: (&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST).cast(),
+    last_window: (&raw mut globals::last_cursormoved_win).cast(),
+    last_cursor: (&raw mut globals::last_cursormoved).cast(),
     changedtick: 224,
     last_tick: 248,
     modified_pending: 212,
@@ -1772,12 +1683,12 @@ pub static reovim_normal_mode_host: NormalHost = NormalHost {
     op_use_reg_one: 16,
     cap_oap: 0,
     cap_retval: 76,
-    motion_force: (&raw mut motion_force).cast(),
-    visual_active: (&raw mut VIsual_active).cast(),
+    motion_force: (&raw mut globals::motion_force).cast(),
+    visual_active: (&raw mut globals::VIsual_active).cast(),
     beep_flush,
-    visual_reselect: (&raw mut VIsual_reselect).cast(),
+    visual_reselect: (&raw mut globals::VIsual_reselect).cast(),
     op_inclusive: 17,
-    visual_select: (&raw mut VIsual_select).cast(),
+    visual_select: (&raw mut globals::VIsual_select).cast(),
     op_prev_opcount: 72,
     op_prev_count0: 76,
     op_motion_type: 8,
@@ -1793,31 +1704,31 @@ pub static reovim_normal_mode_host: NormalHost = NormalHost {
     win_set_curswant: 152,
     win_curswant: 148,
     current_oap: (&raw mut CURRENT_OAP).cast(),
-    finish_op: (&raw mut finish_op).cast(),
+    finish_op: (&raw mut globals::finish_op).cast(),
     visual_mode_orig: (&raw mut VISUAL_MODE_ORIG).cast(),
-    visual_mode: (&raw mut VIsual_mode).cast(),
-    current_buf: (&raw mut curbuf).cast(),
+    visual_mode: (&raw mut globals::VIsual_mode).cast(),
+    current_buf: (&raw mut globals::curbuf).cast(),
     keys: (&raw const KEYS).cast(),
-    mod_mask: (&raw mut mod_mask).cast(),
-    got_int: (&raw mut got_int).cast(),
-    restart_visual_select: (&raw mut restart_VIsual_select).cast(),
+    mod_mask: (&raw mut globals::mod_mask).cast(),
+    got_int: (&raw mut globals::got_int).cast(),
+    restart_visual_select: (&raw mut globals::restart_VIsual_select).cast(),
     cursor_up: callbacks::cursor_up_cb,
     cap_searchbuf: 80,
     cap_extra_char: 56,
     op_start: 20,
     buf_line_count: 8,
     fdo_ids: (&raw const FDO_IDS).cast(),
-    cmdwin_type: (&raw const cmdwin_type).cast(),
-    cmdwin_result: (&raw mut cmdwin_result).cast(),
-    restart_edit: (&raw mut restart_edit).cast(),
-    arrow_used: (&raw const arrow_used).cast(),
-    ins_at_eol: (&raw mut ins_at_eol).cast(),
-    visual_select_reg: (&raw mut VIsual_select_reg).cast(),
+    cmdwin_type: (&raw const globals::cmdwin_type).cast(),
+    cmdwin_result: (&raw mut globals::cmdwin_result).cast(),
+    restart_edit: (&raw mut globals::restart_edit).cast(),
+    arrow_used: (&raw const globals::arrow_used).cast(),
+    ins_at_eol: (&raw mut globals::ins_at_eol).cast(),
+    visual_select_reg: (&raw mut globals::VIsual_select_reg).cast(),
     cursor_down: callbacks::cursor_down_cb,
     buf_last_insert: 1504,
-    reg_executing: (&raw const reg_executing).cast(),
-    may_garbage_collect: (&raw mut may_garbage_collect).cast(),
-    state: (&raw mut State).cast(),
+    reg_executing: (&raw const globals::reg_executing).cast(),
+    may_garbage_collect: (&raw mut globals::may_garbage_collect).cast(),
+    state: (&raw mut globals::State).cast(),
     cursor_line_ptr: get_cursor_line_ptr,
     cursor_line_len: get_cursor_line_len,
     buf_op_start: 7704,
@@ -1826,65 +1737,66 @@ pub static reovim_normal_mode_host: NormalHost = NormalHost {
     buf_visual_end: 1436,
     buf_visual_curswant: 1452,
     buf_visual_mode_eval: 1456,
-    redraw_mode: (&raw mut redraw_mode).cast(),
-    mode_displayed: (&raw const mode_displayed).cast(),
-    clear_cmdline: (&raw mut clear_cmdline).cast(),
-    current_win: (&raw mut curwin).cast(),
+    redraw_mode: (&raw mut globals::redraw_mode).cast(),
+    mode_displayed: (&raw const globals::mode_displayed).cast(),
+    clear_cmdline: (&raw mut globals::clear_cmdline).cast(),
+    current_win: (&raw mut globals::curwin).cast(),
     win_cursor: 136,
-    visual: (&raw mut VIsual).cast(),
-    selection: (&raw const p_sel).cast(),
-    visual_select_exclu_adj: (&raw mut VIsual_select_exclu_adj).cast(),
+    visual: (&raw mut globals::VIsual).cast(),
+    selection: (&raw const globals::p_sel).cast(),
+    visual_select_exclu_adj: (&raw mut globals::VIsual_select_exclu_adj).cast(),
     end_visual_mode: entry_end_visual_mode,
-    input_state: (&raw const reovim_state_host).cast(),
-    folds: (&raw const reovim_fold_finish_host).cast(),
+    input_state: (&raw const crate::foundations::state_retired::reovim_state_host).cast(),
+    folds: (&raw const crate::fold::retired::reovim_fold_finish_host).cast(),
     messages: (&raw const reovim_message_core_host).cast(),
-    command_line: (&raw const reovim_command_boundary_host).cast(),
-    opcount: (&raw mut opcount).cast(),
+    command_line: (&raw const crate::completion::ex_getln_retired::reovim_command_boundary_host)
+        .cast(),
+    opcount: (&raw mut globals::opcount).cast(),
     commands: (&raw const NV_CMDS).cast(),
     command_index: (&raw const NV_CMD_IDX).cast(),
     command_count: 188,
     max_linear: (&raw const NV_MAX_LINEAR).cast(),
-    reg_recording: (&raw const reg_recording).cast(),
-    start_selection_keys: (&raw const km_startsel).cast(),
-    stop_selection_keys: (&raw const km_stopsel).cast(),
-    did_timestamps: (&raw mut did_check_timestamps).cast(),
-    exmode: (&raw mut exmode_active).cast(),
-    foldopen_flags: (&raw const fdo_flags).cast(),
+    reg_recording: (&raw const globals::reg_recording).cast(),
+    start_selection_keys: (&raw const globals::km_startsel).cast(),
+    stop_selection_keys: (&raw const globals::km_stopsel).cast(),
+    did_timestamps: (&raw mut globals::did_check_timestamps).cast(),
+    exmode: (&raw mut globals::exmode_active).cast(),
+    foldopen_flags: (&raw const globals::fdo_flags).cast(),
     foldopen_all: 1,
-    showcmd: (&raw mut showcmd_buf).cast(),
+    showcmd: (&raw mut globals::showcmd_buf).cast(),
     saved_showcmd: (&raw mut OLD_SHOWCMD_BUF).cast(),
     showcmd_visual: (&raw mut SHOWCMD_VISUAL).cast(),
     showcmd_clear: (&raw mut SHOWCMD_IS_CLEAR).cast(),
-    showbreak: (&raw mut p_sbr).cast(),
-    empty_option: (&raw mut empty_string_option).cast(),
+    showbreak: (&raw mut globals::p_sbr).cast(),
+    empty_option: (&raw mut globals::empty_string_option).cast(),
     win_showbreak: 1064,
     win_redraw_status: 700,
     ui_messages: 4,
     showcmd_ignored: (&raw const SHOWCMD_IGNORED).cast(),
-    ex_normal_busy: (&raw const ex_normal_busy).cast(),
-    no_zero_mapping: (&raw mut no_zero_mapping).cast(),
+    ex_normal_busy: (&raw const globals::ex_normal_busy).cast(),
+    no_zero_mapping: (&raw mut globals::no_zero_mapping).cast(),
     buf_keyword_table: 5592,
-    scroll_options: (&raw const p_sbo).cast(),
-    did_syncbind: (&raw mut did_syncbind).cast(),
+    scroll_options: (&raw const globals::p_sbo).cast(),
+    did_syncbind: (&raw mut globals::did_syncbind).cast(),
     end_key: 4294953152,
     keypad_end: 4294953909,
-    ops: (&raw const reovim_ops_host).cast(),
-    objects: (&raw const reovim_textobject_host).cast(),
+    ops: (&raw const crate::value::operators::retired::reovim_ops_host).cast(),
+    objects: (&raw const crate::value::textobject_retired::reovim_textobject_host).cast(),
     buf_matchpairs: 10568,
     buf_prompt_start: 11224,
     buf_ml_flags: 40,
-    smarttab: (&raw const p_sta).cast(),
+    smarttab: (&raw const globals::p_sta).cast(),
     buf_expandtab: 10388,
     command_key: 4294940419,
     lua_key: 4294940675,
     buf_nwindows: 136,
-    keywordprg: (&raw const p_kp).cast(),
+    keywordprg: (&raw const globals::p_kp).cast(),
     buf_keywordprg: 10536,
-    tag_at_cursor: (&raw mut g_tag_at_cursor).cast(),
-    spell_navigation: (&raw const reovim_spell_navigation_host).cast(),
-    word_list: (&raw const reovim_spell_wordlist_host).cast(),
-    path_search: (&raw const reovim_search_path_host).cast(),
-    mouse_click: (&raw const reovim_mouse_click_host).cast(),
+    tag_at_cursor: (&raw mut globals::g_tag_at_cursor).cast(),
+    spell_navigation: (&raw const crate::spell::retired::reovim_spell_navigation_host).cast(),
+    word_list: (&raw const crate::spell::retired::reovim_spell_wordlist_host).cast(),
+    path_search: (&raw const crate::search::patterns::retired::reovim_search_path_host).cast(),
+    mouse_click: (&raw const crate::cursor::mouse::retired::reovim_mouse_click_host).cast(),
     right_release: -13565isize as usize,
     left_mouse: -11517isize as usize,
     change_events: (&raw const NORMAL_EVENTS).cast(),
@@ -1892,8 +1804,8 @@ pub static reovim_normal_mode_host: NormalHost = NormalHost {
     zero_key: -22783isize as usize,
     keypad_enter: -16715isize as usize,
     buf_iminsert: 7840,
-    did_cursorhold: (&raw mut did_cursorhold).cast(),
-    no_undo_sync: (&raw mut no_u_sync).cast(),
+    did_cursorhold: (&raw mut globals::did_cursorhold).cast(),
+    no_undo_sync: (&raw mut globals::no_u_sync).cast(),
     keypad_home: -12619isize as usize,
 };
 

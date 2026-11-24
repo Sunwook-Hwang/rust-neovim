@@ -44,7 +44,7 @@ pub(super) unsafe fn reovim_winline_eol_highlight(
                 (*line).offset -= 1;
                 (*line).column -= 1;
             } else {
-                *retired::linebuf_char.add((*line).offset as usize) =
+                *retired::linebuf_char().add((*line).offset as usize) =
                     super::super::ascii_cell(b' ');
             }
             if area == 0 && !has_fold {
@@ -61,8 +61,8 @@ pub(super) unsafe fn reovim_winline_eol_highlight(
             } else {
                 (*line).character_attribute
             };
-            *retired::linebuf_attr.add((*line).offset as usize) = attr;
-            *retired::linebuf_vcol.add((*line).offset as usize) = (*line).virtual_column;
+            *retired::linebuf_attr().add((*line).offset as usize) = attr;
+            *retired::linebuf_vcol().add((*line).offset as usize) = (*line).virtual_column;
             (*line).column += 1;
             (*line).offset += 1;
             (*line).virtual_column += 1;
@@ -113,7 +113,7 @@ pub(super) unsafe fn reovim_winline_eol_finish(
             );
         }
         for i in (*line).column..width {
-            *retired::linebuf_vcol.add(((*line).offset + i - (*line).column) as usize) =
+            *retired::linebuf_vcol().add(((*line).offset + i - (*line).column) as usize) =
                 (*line).virtual_column + i - (*line).column;
         }
         let window_buffer = *field::<*mut c_void>(w, windows.win_buffer);
@@ -149,7 +149,7 @@ pub(super) unsafe fn reovim_winline_eol_finish(
                 right = i32::MAX;
             }
             while (*line).column < width {
-                *retired::linebuf_char.add((*line).offset as usize) =
+                *retired::linebuf_char().add((*line).offset as usize) =
                     super::super::ascii_cell(b' ');
                 let column = (*line).virtual_column - (*line).conceal_offset;
                 crate::drawline::reovim_advance_color_col(line, column);
@@ -163,7 +163,7 @@ pub(super) unsafe fn reovim_winline_eol_finish(
                     attr = combine(attr, *terminal_attrs.add((*line).virtual_column as usize));
                 }
                 attr = combine(attr, (*line).line_attribute);
-                *retired::linebuf_attr.add((*line).offset as usize) = attr;
+                *retired::linebuf_attr().add((*line).offset as usize) = attr;
                 (*line).offset += 1;
                 (*line).column += 1;
                 (*line).virtual_column += 1;
