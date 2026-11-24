@@ -11,6 +11,7 @@ pub mod datetime;
 pub mod debugger;
 pub mod environment;
 pub mod features;
+pub mod funcs_retired;
 pub mod gc;
 pub mod input_builtins;
 pub mod iteration;

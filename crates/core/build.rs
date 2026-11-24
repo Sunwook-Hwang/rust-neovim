@@ -8,6 +8,10 @@
 //! - `REOVIM_KEYSETS_DEFS` (`src/nvim/api/keysets_defs.h`)
 //! - `REOVIM_API_DISPATCH_WRAPPERS` (`api/private/dispatch_wrappers.generated.h`)
 //! - `REOVIM_LUA_API_BINDINGS` (`lua_api_c_bindings.generated.h`)
+//! - `REOVIM_OPTIONS` (`options.generated.h`: the `options[]` table, formerly compiled into
+//!   `option.c`; `options_enum.generated.h` is read from the same directory)
+//! - `REOVIM_EVAL_FUNCS` (`funcs.generated.h`: the builtin Vimscript function table,
+//!   formerly compiled into `eval/funcs.c`)
 //!
 //! Plain `cargo` runs without them emit empty stubs so `cargo test` and `cargo clippy` pass.
 use std::{
@@ -27,16 +31,20 @@ fn main() {
         "REOVIM_KEYSETS_DEFS",
         "REOVIM_API_DISPATCH_WRAPPERS",
         "REOVIM_LUA_API_BINDINGS",
+        "REOVIM_OPTIONS",
+        "REOVIM_EVAL_FUNCS",
     ] {
         println!("cargo:rerun-if-env-changed={var}");
     }
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     api_metadata(&out_dir);
     lua_modules(&out_dir);
+    options_table(&out_dir);
     ex_cmds_defs(&out_dir);
     api_keysets(&out_dir);
     api_dispatch_wrappers(&out_dir);
     lua_api_bindings(&out_dir);
+    eval_funcs(&out_dir);
 }
 
 fn read_env_file(var: &str) -> Option<String> {
@@ -1551,4 +1559,709 @@ fn extract_between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
     let i = s.find(start)? + start.len();
     let j = i + s[i..].find(end)?;
     Some(&s[i..j])
+}
+
+/// `#if` state: `Some(active)` for conditions the target decides, `None` when the condition
+/// is not one of the platform macros below (definitions under it must not be used).
+type Cond = Option<bool>;
+
+fn cond_and(a: Cond, b: Cond) -> Cond {
+    match (a, b) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), Some(true)) => Some(true),
+        _ => None,
+    }
+}
+
+/// The platform macros the option headers test, as the C build defines them.
+fn platform(name: &str) -> Cond {
+    let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let unix = env::var("CARGO_CFG_TARGET_FAMILY").is_ok_and(|f| f.split(',').any(|f| f == "unix"));
+    let windows = os == "windows";
+    Some(match name {
+        "MSWIN" | "BACKSLASH_IN_FILENAME" | "USE_CRNL" => windows,
+        "UNIX" => unix,
+        "__APPLE__" => os == "macos",
+        "__linux__" => os == "linux",
+        "CASE_INSENSITIVE_FILENAME" => windows || os == "macos",
+        _ => return None,
+    })
+}
+
+/// Preprocessor conditional stack: `(parent, taken, current)` per open `#if`.
+#[derive(Default)]
+struct Conditionals(Vec<(Cond, Cond, Cond)>);
+
+impl Conditionals {
+    fn active(&self) -> Cond {
+        self.0.last().map_or(Some(true), |frame| frame.2)
+    }
+
+    /// Applies a directive line; returns false for lines that are not conditionals.
+    fn directive(&mut self, line: &str, defined: impl Fn(&str) -> Cond) -> bool {
+        let line = line.trim_start_matches('#').trim();
+        let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let rest = rest.trim();
+        let test = |rest: &str| -> Cond {
+            if let Some(name) = rest
+                .strip_prefix("defined(")
+                .and_then(|r| r.strip_suffix(')'))
+            {
+                defined(name)
+            } else if let Some(name) = rest
+                .strip_prefix("!defined(")
+                .and_then(|r| r.strip_suffix(')'))
+            {
+                defined(name).map(|d| !d)
+            } else {
+                None
+            }
+        };
+        match word {
+            "if" | "ifdef" | "ifndef" => {
+                let value = match word {
+                    "ifdef" => defined(rest),
+                    "ifndef" => defined(rest).map(|d| !d),
+                    _ => test(rest),
+                };
+                let parent = self.active();
+                self.0.push((parent, value, cond_and(parent, value)));
+            }
+            "elif" => {
+                let (parent, taken, _) = self.0.pop().expect("#elif without #if");
+                let value = test(rest);
+                let current = cond_and(parent, cond_and(taken.map(|t| !t), value));
+                let taken = match (taken, value) {
+                    (Some(true), _) | (_, Some(true)) => Some(true),
+                    (Some(false), Some(false)) => Some(false),
+                    _ => None,
+                };
+                self.0.push((parent, taken, current));
+            }
+            "else" => {
+                let (parent, taken, _) = self.0.pop().expect("#else without #if");
+                self.0
+                    .push((parent, Some(true), cond_and(parent, taken.map(|t| !t))));
+            }
+            "endif" => {
+                self.0.pop().expect("#endif without #if");
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// Object-like `#define`s of the Native headers (continuations joined); `None` marks a
+/// definition under a condition the target does not decide.
+fn native_macros(headers: &[PathBuf]) -> std::collections::HashMap<String, Option<String>> {
+    let mut macros = std::collections::HashMap::new();
+    for path in headers {
+        println!("cargo:rerun-if-changed={}", path.display());
+        let text = fs::read_to_string(path)
+            .expect("read Native header")
+            .replace("\\\n", " ");
+        let mut conditionals = Conditionals::default();
+        for line in text.lines().map(str::trim) {
+            if !line.starts_with('#') {
+                continue;
+            }
+            let known = |name: &str| platform(name).or(Some(macros.contains_key(name)));
+            if conditionals.directive(line, known) {
+                continue;
+            }
+            let Some(rest) = line.trim_start_matches('#').trim().strip_prefix("define ") else {
+                continue;
+            };
+            let rest = rest.trim_start();
+            let end = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(rest.len());
+            let (name, value) = rest.split_at(end);
+            if value.starts_with('(') || conditionals.active() == Some(false) {
+                continue;
+            }
+            let value = (conditionals.active() == Some(true))
+                .then(|| strip_comment(value).trim().to_owned());
+            macros.entry(name.to_owned()).or_insert(value);
+        }
+    }
+    macros
+}
+
+/// Drops a trailing `//` comment outside string and character literals.
+fn strip_comment(text: &str) -> &str {
+    let bytes = text.as_bytes();
+    let (mut i, mut quote) = (0, None);
+    while i < bytes.len() {
+        match (quote, bytes[i]) {
+            (Some(_), b'\\') => i += 1,
+            (Some(q), c) if c == q => quote = None,
+            (None, c @ (b'"' | b'\'')) => quote = Some(c),
+            (None, b'/') if bytes.get(i + 1) == Some(&b'/') => return &text[..i],
+            _ => {}
+        }
+        i += 1;
+    }
+    text
+}
+
+/// Decodes the C string literal at the start of `text`; returns its bytes and the rest.
+fn c_literal(text: &str) -> (Vec<u8>, &str) {
+    let (quote, body) = text.split_at(1);
+    let quote = quote.as_bytes()[0];
+    assert!(quote == b'"' || quote == b'\'', "C literal: {text}");
+    let bytes = body.as_bytes();
+    let (mut out, mut i) = (Vec::new(), 0);
+    while bytes[i] != quote {
+        if bytes[i] != b'\\' {
+            out.push(bytes[i]);
+            i += 1;
+            continue;
+        }
+        i += 1;
+        let c = bytes[i];
+        i += 1;
+        out.push(match c {
+            b'n' => b'\n',
+            b't' => b'\t',
+            b'r' => b'\r',
+            b'\\' | b'"' | b'\'' | b'?' => c,
+            b'0'..=b'7' => {
+                let mut value = u32::from(c - b'0');
+                for _ in 0..2 {
+                    match bytes.get(i) {
+                        Some(d @ b'0'..=b'7') => {
+                            value = value * 8 + u32::from(d - b'0');
+                            i += 1;
+                        }
+                        _ => break,
+                    }
+                }
+                u8::try_from(value).expect("octal escape")
+            }
+            b'x' => {
+                let end = i + body[i..]
+                    .find(|c: char| !c.is_ascii_hexdigit())
+                    .expect("hex escape");
+                let value = u8::from_str_radix(&body[i..end], 16).expect("hex escape");
+                i = end;
+                value
+            }
+            _ => panic!("unsupported C escape \\{}", c as char),
+        });
+    }
+    (out, &body[i + 1..])
+}
+
+/// Option-table evaluation context: enum constants and the Native object-like macros.
+struct OptionNames {
+    constants: std::collections::HashMap<String, i64>,
+    macros: std::collections::HashMap<String, Option<String>>,
+}
+
+impl OptionNames {
+    fn macro_text(&self, name: &str) -> &str {
+        match self.macros.get(name) {
+            Some(Some(value)) => value,
+            Some(None) => panic!("macro {name} is defined under an undecided condition"),
+            None => panic!("unknown macro {name}"),
+        }
+    }
+
+    /// A string expression: adjacent literals and macros naming string literals.
+    fn string(&self, text: &str) -> (Vec<u8>, String) {
+        let mut out = Vec::new();
+        let mut rest = text.trim_start();
+        loop {
+            if rest.starts_with('"') {
+                let (bytes, tail) = c_literal(rest);
+                out.extend(bytes);
+                rest = tail.trim_start();
+            } else if rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+                let end = rest
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .unwrap_or(rest.len());
+                let (bytes, tail) = self.string(self.macro_text(&rest[..end]));
+                assert!(tail.is_empty(), "string macro {}", &rest[..end]);
+                out.extend(bytes);
+                rest = rest[end..].trim_start();
+            } else {
+                return (out, rest.to_owned());
+            }
+        }
+    }
+
+    /// An integer expression: literals, character literals, constants, macros, `-`, `|`, `<<`.
+    fn number(&self, text: &str) -> i64 {
+        let text = text.trim();
+        let mut depth = 0;
+        for (i, c) in text.char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                '|' if depth == 0 => return self.number(&text[..i]) | self.number(&text[i + 1..]),
+                _ => {}
+            }
+        }
+        if let Some(inner) = text.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
+            return self.number(inner);
+        }
+        if let Some((a, b)) = text.split_once("<<") {
+            return self.number(a) << self.number(b);
+        }
+        if let Some(rest) = text.strip_prefix('-') {
+            return -self.number(rest);
+        }
+        if text.starts_with('\'') {
+            let (bytes, tail) = c_literal(text);
+            assert!(
+                bytes.len() == 1 && tail.is_empty(),
+                "character literal {text}"
+            );
+            return i64::from(bytes[0]);
+        }
+        if let Ok(value) = text.trim_end_matches('L').parse() {
+            return value;
+        }
+        if let Some(value) = self.constants.get(text) {
+            return *value;
+        }
+        self.number(self.macro_text(text))
+    }
+
+    /// Adds the members of `typedef enum { ... } Name;` in `text`.
+    fn enumeration(&mut self, text: &str, name: &str) {
+        let end = text.find(&format!("}} {name};")).expect("enum");
+        let start =
+            text[..end].rfind("typedef enum {").expect("enum start") + "typedef enum {".len();
+        let mut next = 0;
+        for item in text[start..end]
+            .lines()
+            .map(|l| strip_comment(l).trim())
+            .filter(|l| !l.is_empty())
+        {
+            let item = item.trim_end_matches(',');
+            let (member, value) = match item.split_once('=') {
+                Some((member, value)) => (member.trim(), self.number(value)),
+                None => (item, next),
+            };
+            self.constants.insert(member.to_owned(), value);
+            next = value + 1;
+        }
+    }
+}
+
+/// Rust bytes literal expression for a NUL-terminated C string.
+fn rust_cstr(bytes: &[u8]) -> String {
+    let mut out = String::from("b\"");
+    for &b in bytes {
+        match b {
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            0x20..=0x7e => out.push(b as char),
+            _ => write!(out, "\\x{b:02x}").unwrap(),
+        }
+    }
+    out.push_str("\\0\".as_ptr().cast_mut()");
+    out
+}
+
+/// Writes `options_table.rs`: extern declarations of the C symbols `options[]` names and
+/// `OPTIONS`, the table, with the generated `#if defined(...)` branches resolved for the target
+/// and macro-valued defaults resolved from the Native headers that define them.
+fn options_table(out_dir: &Path) {
+    let target = out_dir.join("options_table.rs");
+    let Some(path) = env::var_os("REOVIM_OPTIONS") else {
+        fs::write(
+            target,
+            "pub(super) static mut OPTIONS: [VimOption; 0] = [];\n",
+        )
+        .expect("write options_table.rs");
+        return;
+    };
+    let path = PathBuf::from(path);
+    let enum_path = path.with_file_name("options_enum.generated.h");
+    for file in [&path, &enum_path] {
+        println!("cargo:rerun-if-changed={}", file.display());
+    }
+    let native = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../upstream/neovim/src/nvim");
+    let headers: Vec<PathBuf> = [
+        "option_vars.h",
+        "globals.h",
+        "ascii_defs.h",
+        "buffer_defs.h",
+    ]
+    .iter()
+    .map(|name| native.join(name))
+    .collect();
+    let mut names = OptionNames {
+        constants: Default::default(),
+        macros: native_macros(&headers),
+    };
+    for line in fs::read_to_string(&enum_path)
+        .expect("read options_enum.generated.h")
+        .lines()
+    {
+        if let Some((member, value)) = line.trim().trim_end_matches(',').split_once(" = ")
+            && let Ok(value) = value.parse()
+        {
+            names.constants.insert(member.to_owned(), value);
+        }
+    }
+    let defs_path = native.join("option_defs.h");
+    println!("cargo:rerun-if-changed={}", defs_path.display());
+    let defs = fs::read_to_string(&defs_path).expect("read option_defs.h");
+    for name in ["OptFlags", "OptValType", "OptScope"] {
+        names.enumeration(&defs, name);
+    }
+    let text = fs::read_to_string(&path).expect("read REOVIM_OPTIONS");
+    let start = text
+        .find("static vimoption_T options[] = {")
+        .expect("options[]");
+    let mut conditionals = Conditionals::default();
+    let mut entries: Vec<std::collections::BTreeMap<String, String>> = Vec::new();
+    let (mut variables, mut functions) = (
+        std::collections::BTreeSet::new(),
+        std::collections::BTreeMap::new(),
+    );
+    let mut scope = None;
+    for line in text[start..].lines().skip(1).map(str::trim) {
+        if line.starts_with('#') {
+            assert!(
+                conditionals.directive(line, platform),
+                "options[] directive {line}"
+            );
+            continue;
+        }
+        assert!(
+            conditionals.active().is_some(),
+            "undecided condition in options[]"
+        );
+        if conditionals.active() == Some(false) || line.is_empty() {
+            continue;
+        }
+        if line == "};" {
+            break;
+        }
+        if let Some(index) = line.strip_prefix('[').and_then(|l| l.strip_suffix("]={")) {
+            assert_eq!(index.parse::<usize>().expect("option index"), entries.len());
+            entries.push(Default::default());
+            continue;
+        }
+        let entry = entries.last_mut().expect("option entry");
+        if line == "}," || line == "}" {
+            scope = None;
+            continue;
+        }
+        if line == ".scope_idx={" {
+            scope = Some([String::new(), String::new(), String::new()]);
+            entry.insert("scope_idx".into(), String::new());
+            continue;
+        }
+        if let Some(slots) = scope.as_mut() {
+            let (slot, value) = line
+                .trim_end_matches(',')
+                .split_once(" = ")
+                .expect("scope_idx slot");
+            let slot = names.number(slot.trim_start_matches('[').trim_end_matches(']'));
+            slots[slot as usize] = names.number(value).to_string();
+            if !line.ends_with(',') {
+                entry.insert("scope_idx".into(), format!("[{}]", slots.join(", ")));
+            }
+            continue;
+        }
+        let (field, value) = line
+            .strip_prefix('.')
+            .and_then(|l| l.strip_suffix(','))
+            .and_then(|l| l.split_once('='))
+            .unwrap_or_else(|| panic!("options[] line {line}"));
+        let rust = match field {
+            "fullname" | "shortname" => rust_cstr(&names.string(value).0),
+            "type" | "flags" | "scope_flags" | "values_len" => names.number(value).to_string(),
+            "immutable" => value.to_owned(),
+            "values" | "flags_var" | "var" if value == "NULL" => "ptr::null_mut()".into(),
+            "values" => {
+                variables.insert(value.to_owned());
+                format!("(&raw mut {value}).cast()")
+            }
+            "flags_var" | "var" => {
+                let place = value.strip_prefix('&').expect("variable address");
+                if let Some(index) = place
+                    .strip_prefix("options[")
+                    .and_then(|p| p.strip_suffix("].def_val.data"))
+                {
+                    format!("unsafe {{ (&raw mut OPTIONS[{index}].def_val.data).cast() }}")
+                } else {
+                    variables.insert(place.to_owned());
+                    format!("(&raw mut {place}).cast()")
+                }
+            }
+            "opt_did_set_cb" | "opt_expand_cb" if value == "NULL" => "None".into(),
+            "opt_did_set_cb" | "opt_expand_cb" => {
+                functions.insert(value.to_owned(), field == "opt_did_set_cb");
+                format!("Some({value})")
+            }
+            "def_val" => {
+                let value = value
+                    .trim()
+                    .trim_start_matches('{')
+                    .trim_end_matches('}')
+                    .trim();
+                let (kind, data) = value.split_once(',').expect("def_val");
+                let kind =
+                    names.number(kind.trim().strip_prefix(".type = ").expect("def_val type"));
+                let data = data.trim();
+                if let Some(text) = data.strip_prefix(".data.string = { .data = ") {
+                    let (bytes, rest) = names.string(text);
+                    assert!(rest.starts_with(", .size = sizeof("), "def_val size {rest}");
+                    format!(
+                        "OptionValue {{ kind: {kind}, data: OptionData {{ string: OptionString {{ data: {}, size: {} }} }} }}",
+                        rust_cstr(&bytes),
+                        bytes.len()
+                    )
+                } else {
+                    let (member, number) = data.split_once(" = ").expect("def_val data");
+                    let number = match number.trim() {
+                        "true" => 1,
+                        "false" => 0,
+                        number => names.number(number),
+                    };
+                    let member = member.strip_prefix(".data.").expect("def_val member");
+                    format!(
+                        "OptionValue {{ kind: {kind}, data: OptionData {{ {member}: {number} }} }}"
+                    )
+                }
+            }
+            _ => panic!("options[] field {field}"),
+        };
+        assert!(
+            entry.insert(field.to_owned(), rust).is_none(),
+            "duplicate options[] field {field}"
+        );
+    }
+    let mut code = String::from("#[allow(clashing_extern_declarations)]\nunsafe extern \"C\" {\n");
+    for name in &variables {
+        writeln!(code, "    static mut {name}: u8;").unwrap();
+    }
+    for (name, did_set) in &functions {
+        if *did_set {
+            writeln!(code, "    fn {name}(args: *mut OptionSet) -> *const u8;").unwrap();
+        } else {
+            writeln!(code, "    fn {name}(args: *mut c_void, count: *mut i32, matches: *mut *mut *mut u8) -> i32;").unwrap();
+        }
+    }
+    code.push_str("}\n");
+    writeln!(
+        code,
+        "pub(super) static mut OPTIONS: [VimOption; {}] = [",
+        entries.len()
+    )
+    .unwrap();
+    let defaults = [
+        ("fullname", "ptr::null_mut()"),
+        ("shortname", "ptr::null_mut()"),
+        ("flags", "0"),
+        ("type", "0"),
+        ("scope_flags", "0"),
+        ("var", "ptr::null_mut()"),
+        ("flags_var", "ptr::null_mut()"),
+        ("scope_idx", "[0, 0, 0]"),
+        ("immutable", "false"),
+        ("values", "ptr::null_mut()"),
+        ("values_len", "0"),
+        ("opt_did_set_cb", "None"),
+        ("opt_expand_cb", "None"),
+        (
+            "def_val",
+            "OptionValue { kind: 0, data: OptionData { number: 0 } }",
+        ),
+    ];
+    for mut entry in entries {
+        code.push_str("    VimOption {\n");
+        for (field, default) in defaults {
+            let value = entry.remove(field).unwrap_or_else(|| default.to_owned());
+            let field = if field == "type" { "kind" } else { field };
+            writeln!(code, "        {field}: {value},").unwrap();
+        }
+        assert!(entry.is_empty(), "unhandled options[] fields {entry:?}");
+        code.push_str("        script_ctx: OptionContext { id: 0, sequence: 0, line: 0, channel: 0 },\n    },\n");
+    }
+    code.push_str("];\n");
+    fs::write(target, code).expect("write options_table.rs");
+}
+
+/// Writes `eval_funcs.rs` from `funcs.generated.h`: `FUNCTIONS`, the `functions[]` table in
+/// generated (hash) order ending with the NULL sentinel, the extern declarations of every
+/// function and `float_func` it names, and the `REOVIM_RUST_CORE` lookup data
+/// `POSITIONS` (`reovim_builtin_positions[]`) and `RANGES` (`reovim_builtin_ranges[][256][2]`).
+fn eval_funcs(out_dir: &Path) {
+    let mut entries = Vec::new();
+    let mut positions = vec![255u8];
+    let mut ranges = Vec::new();
+    if let Some(text) = read_env_file("REOVIM_EVAL_FUNCS") {
+        let table = section(&text, "static const EvalFuncDef functions[] = {", "};");
+        // `  { "abs", 1, 1, 1, false, &f_abs, { .null = NULL } },`
+        for line in table.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            let inner = line
+                .strip_prefix("{ ")
+                .and_then(|l| l.strip_suffix(" },"))
+                .expect("function entry");
+            if inner.starts_with("NULL, ") {
+                assert_eq!(
+                    inner,
+                    "NULL, 0, 0, BASE_NONE, false, NULL, { .null = NULL }"
+                );
+                continue;
+            }
+            let (head, data) = inner.split_once(", { ").expect("function data");
+            let fields: Vec<&str> = head.split(", ").collect();
+            assert_eq!(fields.len(), 6, "function fields: {line}");
+            let name = fields[0]
+                .strip_prefix('"')
+                .and_then(|n| n.strip_suffix('"'));
+            let name = name.expect("function name").to_owned();
+            assert!(name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
+            let count = |v: &str| match v {
+                "MAX_FUNC_ARGS" => "MAX_FUNC_ARGS".to_owned(),
+                v => v.parse::<u8>().expect("argument count").to_string(),
+            };
+            let base = match fields[3] {
+                "BASE_NONE" => "0".to_owned(),
+                "BASE_LAST" => "u8::MAX".to_owned(),
+                v => v.parse::<u8>().expect("method base").to_string(),
+            };
+            let fast = match fields[4] {
+                "true" | "false" => fields[4].to_owned(),
+                v => panic!("fast flag {v}"),
+            };
+            let function = fields[5]
+                .strip_prefix('&')
+                .expect("function address")
+                .to_owned();
+            assert!(
+                function
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            );
+            let data = data.strip_suffix(" }").expect("data end");
+            let data = if data == ".null = NULL" {
+                Data::Null
+            } else if let Some(f) = data.strip_prefix(".float_func = &") {
+                assert!(f.bytes().all(|b| b.is_ascii_alphanumeric()));
+                Data::Float(f.to_owned())
+            } else if let Some(i) = data
+                .strip_prefix(".api_handler = &method_handlers[")
+                .and_then(|i| i.strip_suffix(']'))
+            {
+                Data::Api(i.parse().expect("handler index"))
+            } else {
+                panic!("function data {data}")
+            };
+            let (min, max) = (count(fields[1]), count(fields[2]));
+            entries.push((name, min, max, base, fast, function, data));
+        }
+        let rust = section(&text, "#else\n", "#endif");
+        let list = section(
+            rust,
+            "static const uint8_t reovim_builtin_positions[] = {",
+            "};",
+        );
+        positions = list
+            .split(',')
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(|v| v.parse().expect("bucket position"))
+            .collect();
+        let head = "static const uint16_t reovim_builtin_ranges[";
+        let width = section(rust, head, "]")
+            .parse::<usize>()
+            .expect("range rows");
+        assert_eq!(width, positions.len(), "range rows");
+        let body = &rust[rust.find(head).unwrap()..];
+        let body = &body[body.find("= {").unwrap() + 3..body.rfind("};").expect("ranges end")];
+        // `  [2] = {` opens a length, `    [105] = {0, 1},` is a bucket, `  },` closes it.
+        let mut length = None;
+        for line in body.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            if line == "}," {
+                length = None;
+            } else if let Some(row) = line.strip_suffix(" = {") {
+                length = Some(index(row));
+            } else {
+                let (key, range) = line.split_once(" = {").expect("bucket");
+                let range = range.strip_suffix("},").expect("bucket end");
+                let (low, high) = range.split_once(", ").expect("bucket range");
+                let low: u16 = low.parse().expect("bucket low");
+                let high: u16 = high.parse().expect("bucket high");
+                ranges.push((length.expect("bucket length"), index(key), low, high));
+            }
+        }
+    }
+    let mut code = String::new();
+    code.push_str("#[allow(clashing_extern_declarations)]\nunsafe extern \"C\" {\n");
+    let mut declared = BTreeSet::new();
+    for (_, _, _, _, _, function, data) in &entries {
+        if declared.insert(function.clone()) {
+            writeln!(
+                code,
+                "    fn {function}(args: *mut Value, ret: *mut Value, data: Data);"
+            )
+            .unwrap();
+        }
+        if let Data::Float(f) = data
+            && declared.insert(f.clone())
+        {
+            writeln!(code, "    fn {f}(x: f64) -> f64;").unwrap();
+        }
+    }
+    code.push_str("    static method_handlers: [RequestHandler; 0];\n}\n");
+    writeln!(
+        code,
+        "pub(super) static FUNCTIONS: Functions<{}> = Functions([",
+        entries.len() + 1
+    )
+    .unwrap();
+    for (name, min, max, base, fast, function, data) in &entries {
+        let data = match data {
+            Data::Null => "NULL_DATA".to_owned(),
+            Data::Float(f) => format!("Data {{ float_func: {f} }}"),
+            Data::Api(i) => format!("api({i})"),
+        };
+        writeln!(
+            code,
+            "    def(c\"{name}\", {min}, {max}, {base}, {fast}, {function}, {data}),"
+        )
+        .unwrap();
+    }
+    code.push_str("    SENTINEL,\n]);\n");
+    let rows = positions.len();
+    writeln!(code, "static POSITIONS: [u8; {rows}] = {positions:?};").unwrap();
+    writeln!(code, "static RANGES: [[[u16; 2]; 256]; {rows}] = {{").unwrap();
+    writeln!(code, "    let mut r = [[[0; 2]; 256]; {rows}];").unwrap();
+    for (length, key, low, high) in &ranges {
+        writeln!(code, "    r[{length}][{key}] = [{low}, {high}];").unwrap();
+    }
+    code.push_str("    r\n};\n");
+    fs::write(out_dir.join("eval_funcs.rs"), code).expect("write eval_funcs.rs");
+}
+
+enum Data {
+    Null,
+    Float(String),
+    Api(usize),
+}
+
+/// The text between the first `start` and the next `end` after it.
+fn section<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+    let from = text.find(start).unwrap_or_else(|| panic!("{start}")) + start.len();
+    &text[from..from + text[from..].find(end).unwrap_or_else(|| panic!("{end}"))]
+}
+
+/// `[105]` -> 105.
+fn index(text: &str) -> usize {
+    let inner = text.strip_prefix('[').and_then(|t| t.strip_suffix(']'));
+    inner
+        .expect("designator")
+        .parse()
+        .expect("designator index")
 }

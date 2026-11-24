@@ -116,3 +116,6 @@ crate::foundations::layout!(
         previous
     }
 );
+
+#[path = "registers_funcs_retired.rs"]
+pub(crate) mod registers_funcs_retired;

@@ -4940,4 +4940,4 @@ pub mod metadata;
 
 pub mod listing;
 
-mod retired;
+pub(crate) mod retired;

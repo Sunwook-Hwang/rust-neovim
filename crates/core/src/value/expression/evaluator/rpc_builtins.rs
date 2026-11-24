@@ -410,3 +410,6 @@ crate::foundations::layout!(
         log_error
     }
 );
+
+#[path = "rpc_builtins_funcs_retired.rs"]
+pub(crate) mod rpc_builtins_funcs_retired;

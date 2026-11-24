@@ -94,3 +94,6 @@ crate::foundations::layout!(
         feed
     }
 );
+
+#[path = "input_builtins_funcs_retired.rs"]
+pub(crate) mod input_builtins_funcs_retired;

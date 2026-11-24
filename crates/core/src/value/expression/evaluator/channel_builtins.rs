@@ -309,3 +309,6 @@ crate::foundations::layout!(
         invalid
     }
 );
+
+#[path = "channel_builtins_funcs_retired.rs"]
+pub(crate) mod channel_builtins_funcs_retired;

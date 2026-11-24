@@ -5923,6 +5923,9 @@ pub mod startup;
 
 mod direct;
 
+mod option_retired;
+mod retired;
+
 impl OptionHost {
     #[inline]
     pub(crate) unsafe fn height(&self, a0: i32) {

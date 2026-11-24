@@ -213,3 +213,6 @@ impl CursorHost {
         unsafe { crate::value::window::reovim_find_tabpage(a0, (*self.viewport).windows).cast() }
     }
 }
+
+#[path = "cursor_funcs_retired.rs"]
+pub(crate) mod cursor_funcs_retired;

@@ -145,3 +145,6 @@ crate::foundations::layout!(
         wsl_probe
     }
 );
+
+#[path = "features_funcs_retired.rs"]
+pub(crate) mod features_funcs_retired;

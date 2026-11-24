@@ -3940,6 +3940,7 @@ pub unsafe extern "C" fn reovim_window_layout(out: *mut usize, capacity: usize) 
 }
 
 mod direct;
+pub(crate) mod eval_retired;
 pub(crate) mod frame;
 pub(crate) mod retired;
 pub(crate) use frame::{

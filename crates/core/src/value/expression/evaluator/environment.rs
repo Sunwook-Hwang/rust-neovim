@@ -134,3 +134,6 @@ environment!(f_reltimestr,reovim_f_reltimestr,(h,args:*mut Value,ret:*mut Value)
 environment!(f_reltimefloat,reovim_f_reltimefloat,(h,args:*mut Value,ret:*mut Value)->(),{
  unsafe{(*ret).kind=FLOAT;(*ret).data.float=0.0;let mut time=0;if list2proftime(h,args,&mut time)==1{(*ret).data.float=(time as i64) as f64/1_000_000_000.0;}}
 });
+
+#[path = "environment_funcs_retired.rs"]
+pub(crate) mod environment_funcs_retired;

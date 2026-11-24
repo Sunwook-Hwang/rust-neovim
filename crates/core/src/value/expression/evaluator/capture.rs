@@ -114,3 +114,6 @@ crate::foundations::layout!(
     },
     ListLineCookie { list, item }
 );
+
+#[path = "capture_funcs_retired.rs"]
+pub(crate) mod capture_funcs_retired;

@@ -162,3 +162,6 @@ crate::foundations::layout!(
         invalid
     }
 );
+
+#[path = "wait_builtin_funcs_retired.rs"]
+pub(crate) mod wait_builtin_funcs_retired;

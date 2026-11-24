@@ -142,3 +142,6 @@ crate::foundations::layout!(
         epoch
     }
 );
+
+#[path = "datetime_funcs_retired.rs"]
+pub(crate) mod datetime_funcs_retired;

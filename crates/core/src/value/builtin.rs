@@ -618,3 +618,6 @@ pub unsafe extern "C" fn reovim_builtin_region_range(
         }
     }
 }
+
+#[path = "builtin_funcs_retired.rs"]
+pub(crate) mod builtin_funcs_retired;

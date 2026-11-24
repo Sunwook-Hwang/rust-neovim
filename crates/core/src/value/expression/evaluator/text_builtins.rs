@@ -155,3 +155,6 @@ text_builtin!(f_interrupt, reovim_f_interrupt, {
         *values(h).got_int.cast_mut() = true;
     }
 });
+
+#[path = "text_builtins_funcs_retired.rs"]
+pub(crate) mod text_builtins_funcs_retired;

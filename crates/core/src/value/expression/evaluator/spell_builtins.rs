@@ -81,3 +81,6 @@ impl SpellBuiltinHost {
         unsafe { crate::cursor::reovim_get_cursor_pos_ptr(self.cursor_owner) }
     }
 }
+
+#[path = "spell_builtins_funcs_retired.rs"]
+pub(crate) mod spell_builtins_funcs_retired;
