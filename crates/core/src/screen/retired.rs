@@ -4,7 +4,7 @@
 //! four `static` callbacks and the `reovim_screen_host` table now live here. Every scalar is
 //! the value of the original C initializer and every pointer names the same object or
 //! function (checked by `tests/ui_retired_drawscreen_verify.py`).
-#![allow(non_upper_case_globals)]
+#![allow(non_upper_case_globals, dead_code)]
 use super::{
     FoldInfo, ScreenHost, SpellVars, reovim_comp_col, reovim_compute_foldcolumn,
     reovim_conceal_check_cursor_line, reovim_conceal_cursor_line, reovim_number_width,
@@ -265,7 +265,6 @@ entry!(win_update_cursorline => reovim_win_update_cursorline,
 ///
 /// # Safety
 /// Retains the C entry point of the retired `drawscreen.c`; Native editor state is live.
-#[unsafe(export_name = "check_screensize")]
 pub unsafe extern "C" fn check_screensize() {
     unsafe { super::reovim_check_screensize(min_rows, super::MIN_COLUMNS, HOST) }
 }

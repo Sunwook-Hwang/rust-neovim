@@ -1,4 +1,5 @@
 //! Direct C entry points, private `Terminal` layout, and host structs for retired `terminal.c`.
+#![allow(dead_code)]
 use super::{
     MAIN_LOOP, REOVIM_OPTION_HOST, Terminal, Transport,
     cells::{self, Cells},
@@ -695,12 +696,10 @@ pub(super) fn mode_host() -> &'static ModeLayout {
     })
 }
 
-#[unsafe(export_name = "on_scrollback_option_changed")]
 pub unsafe extern "C" fn c_on_scrollback_option_changed(term: Terminal) {
     unsafe { cells::reovim_terminal_on_scrollback_option_changed(term) }
 }
 
-#[unsafe(export_name = "terminal_alloc")]
 pub unsafe extern "C" fn c_terminal_alloc(buf: Terminal, opts: TerminalOptions) -> Terminal {
     unsafe {
         owner::reovim_terminal_alloc(
@@ -712,22 +711,18 @@ pub unsafe extern "C" fn c_terminal_alloc(buf: Terminal, opts: TerminalOptions) 
     }
 }
 
-#[unsafe(export_name = "terminal_buf")]
 pub unsafe extern "C" fn c_terminal_buf(term: Terminal) -> i32 {
     unsafe { super::reovim_terminal_buf(term) }
 }
 
-#[unsafe(export_name = "terminal_check_refresh")]
 pub unsafe extern "C" fn c_terminal_check_refresh() {
     unsafe { refresh::reovim_terminal_check_refresh() }
 }
 
-#[unsafe(export_name = "terminal_check_size")]
 pub unsafe extern "C" fn c_terminal_check_size(term: Terminal) {
     unsafe { refresh::reovim_terminal_check_size(term) }
 }
 
-#[unsafe(export_name = "terminal_close")]
 pub unsafe extern "C" fn c_terminal_close(termpp: *mut Terminal, status: i32) {
     unsafe {
         let mut save = [0u64; 48];
@@ -739,12 +734,10 @@ pub unsafe extern "C" fn c_terminal_close(termpp: *mut Terminal, status: i32) {
     }
 }
 
-#[unsafe(export_name = "terminal_destroy")]
 pub unsafe extern "C" fn c_terminal_destroy(termpp: *mut Terminal) {
     unsafe { owner::reovim_terminal_destroy(termpp) }
 }
 
-#[unsafe(export_name = "terminal_get_line_attributes")]
 pub unsafe extern "C" fn c_terminal_get_line_attributes(
     term: Terminal,
     wp: Terminal,
@@ -754,7 +747,6 @@ pub unsafe extern "C" fn c_terminal_get_line_attributes(
     unsafe { cells::reovim_terminal_get_line_attributes(term, wp, linenr, term_attrs) }
 }
 
-#[unsafe(export_name = "terminal_notify_theme")]
 pub unsafe extern "C" fn c_terminal_notify_theme(term: Terminal, dark: bool) {
     unsafe { super::reovim_terminal_notify_theme(term, dark) }
 }
@@ -767,12 +759,10 @@ pub unsafe extern "C" fn c_terminal_open(termpp: *mut Terminal, buf: Terminal) {
     }
 }
 
-#[unsafe(export_name = "terminal_receive")]
 pub unsafe extern "C" fn c_terminal_receive(term: Terminal, data: *const u8, len: usize) {
     unsafe { super::reovim_terminal_receive(term, data, len) }
 }
 
-#[unsafe(export_name = "terminal_running")]
 pub unsafe extern "C" fn c_terminal_running(term: Terminal) -> bool {
     unsafe { super::reovim_terminal_running(term) }
 }
@@ -781,7 +771,6 @@ pub unsafe extern "C" fn c_terminal_set_streamed_paste(term: Terminal, streamed:
     unsafe { super::reovim_terminal_set_streamed_paste(term, streamed) }
 }
 
-#[unsafe(export_name = "terminal_suspended")]
 pub unsafe extern "C" fn c_terminal_suspended(term: Terminal) -> bool {
     unsafe { super::reovim_terminal_suspended(term) }
 }

@@ -1,4 +1,5 @@
 //! Editor signal watchers, autocommands and ordered swap preservation.
+#![allow(dead_code)]
 use crate::command::buffer_commands::reovim_cmd_autowrite_all;
 use crate::event::{
     lifecycle::leave::reovim_preserve_exit,
@@ -71,8 +72,6 @@ unsafe extern "C" {
     fn sigemptyset(set: *mut c_void) -> i32;
     #[cfg(not(windows))]
     fn pthread_sigmask(how: i32, set: *const c_void, oldset: *mut c_void) -> i32;
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    fn ml_sync_all(check_file: i32, check_char: i32, dofsync: bool);
     #[cfg(windows)]
     fn os_clear_hwnd();
 }
@@ -134,7 +133,6 @@ pub(crate) unsafe fn reovim_signal_init() {
 
 /// # Safety
 /// Initializes Neovim's global signal watchers on `main_loop`.
-#[unsafe(export_name = "signal_init")]
 pub unsafe extern "C" fn signal_init() {
     unsafe { reovim_signal_init() }
 }
@@ -152,7 +150,6 @@ pub(crate) unsafe fn reovim_signal_teardown() {
 
 /// # Safety
 /// Tears down Neovim's global signal watchers.
-#[unsafe(export_name = "signal_teardown")]
 pub unsafe extern "C" fn signal_teardown() {
     unsafe { reovim_signal_teardown() }
 }
@@ -187,7 +184,6 @@ pub(crate) fn reovim_signal_reject_deadly() {
     REJECT_DEADLY.store(true, Ordering::Relaxed);
 }
 
-#[unsafe(export_name = "signal_reject_deadly")]
 pub extern "C" fn signal_reject_deadly() {
     reovim_signal_reject_deadly();
 }
@@ -196,7 +192,6 @@ pub(crate) fn reovim_signal_accept_deadly() {
     REJECT_DEADLY.store(false, Ordering::Relaxed);
 }
 
-#[unsafe(export_name = "signal_accept_deadly")]
 pub extern "C" fn signal_accept_deadly() {
     reovim_signal_accept_deadly();
 }
@@ -249,7 +244,7 @@ unsafe extern "C" fn on_signal(_watcher: *mut c_void, signum: i32, _data: *mut c
         match kind(signum) {
             Some(PWR) => {
                 #[cfg(any(target_os = "linux", target_os = "android"))]
-                ml_sync_all(0, 0, true);
+                crate::storage::memline::native::ml_sync_all(0, 0, true);
             }
             Some(PIPE) => {}
             Some(TSTP) => {

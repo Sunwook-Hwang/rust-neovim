@@ -1,5 +1,5 @@
 //! Route raw terminal chunks through focus, bracketed paste, or libtermkey.
-mod controller;
+pub(crate) mod controller;
 mod replies;
 pub(crate) use controller::{tinput_destroy, tinput_start, tinput_stop};
 

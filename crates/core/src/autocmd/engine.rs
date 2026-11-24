@@ -331,7 +331,6 @@ pub(super) unsafe fn apply(
 /// # Safety
 /// Arguments and actual editor-owned host state follow the Native autocommand contract.
 #[allow(clippy::too_many_arguments)]
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn reovim_autocmd_engine(
     event: i32,
     fname: *mut u8,
@@ -348,7 +347,6 @@ pub unsafe extern "C-unwind" fn reovim_autocmd_engine(
 
 /// # Safety
 /// Output must have room for the provided capacity.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_autocmd_engine_saved_layout(
     out: *mut usize,
     capacity: usize,

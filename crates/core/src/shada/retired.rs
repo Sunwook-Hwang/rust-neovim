@@ -415,17 +415,14 @@ pub(super) fn restore() -> &'static RestoreLayout {
     })
 }
 
-#[unsafe(export_name = "get_shada_parameter")]
 pub unsafe extern "C" fn c_get_shada_parameter(kind: i32) -> i32 {
     unsafe { super::reovim_get_shada_parameter(kind) }
 }
 
-#[unsafe(export_name = "shada_encode_regs")]
 pub unsafe extern "C" fn c_shada_encode_regs() -> ApiString {
     unsafe { pack::reovim_shada_encode_regs() }
 }
 
-#[unsafe(export_name = "shada_encode_jumps")]
 pub unsafe extern "C" fn c_shada_encode_jumps() -> ApiString {
     unsafe {
         let mut part = vec![0u8; MAXPATHL + 1];
@@ -433,7 +430,6 @@ pub unsafe extern "C" fn c_shada_encode_jumps() -> ApiString {
     }
 }
 
-#[unsafe(export_name = "shada_encode_buflist")]
 pub unsafe extern "C" fn c_shada_encode_buflist() -> ApiString {
     unsafe {
         let mut part = vec![0u8; MAXPATHL + 1];
@@ -441,12 +437,10 @@ pub unsafe extern "C" fn c_shada_encode_buflist() -> ApiString {
     }
 }
 
-#[unsafe(export_name = "shada_encode_gvars")]
 pub unsafe extern "C" fn c_shada_encode_gvars() -> ApiString {
     unsafe { pack::reovim_shada_encode_gvars() }
 }
 
-#[unsafe(export_name = "shada_read_string")]
 pub unsafe extern "C" fn c_shada_read_string(data: ApiString, flags: i32) {
     unsafe { super::reovim_shada_read_string(data, flags) }
 }

@@ -1,4 +1,5 @@
 //! Shell command orchestration, v:shell_error and redirected output.
+#![allow(dead_code)]
 use super::{
     argv::reovim_shell_build_argv,
     io::{reovim_read_input, reovim_write_output},
@@ -233,14 +234,12 @@ pub(crate) unsafe extern "C" fn reovim_get_cmd_output(
 
 /// # Safety
 /// Retains Neovim's `os_call_shell` C entry point contract.
-#[unsafe(export_name = "os_call_shell")]
 pub unsafe extern "C" fn entry_os_call_shell(cmd: *mut u8, opts: i32, extra_args: *mut u8) -> i32 {
     unsafe { reovim_os_call_shell(cmd, opts, extra_args) }
 }
 
 /// # Safety
 /// Retains Neovim's `call_shell` C entry point contract.
-#[unsafe(export_name = "call_shell")]
 pub unsafe extern "C" fn entry_call_shell(
     cmd: *mut u8,
     opts: i32,

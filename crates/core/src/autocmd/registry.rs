@@ -135,7 +135,6 @@ export!(reovim_autocmd_free_all, () -> (),|| {
 });
 /// # Safety
 /// Output has room for `capacity` layout values.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_autocmd_registry_layout(out: *mut usize, capacity: usize) -> usize {
     use core::mem::{align_of, offset_of, size_of};
     let values = [

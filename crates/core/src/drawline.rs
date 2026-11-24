@@ -637,7 +637,6 @@ pub(crate) unsafe fn reovim_draw_sign(
 // Shared predicate; `_host` kept for callers passing `StatusHost.lines` (`*const c_void`).
 /// # Safety
 /// Window pointer obeys the native line-rendering contract.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_use_cursor_line_highlight(
     win: *mut c_void,
     line: i32,
@@ -1638,7 +1637,6 @@ pub(crate) unsafe fn reovim_draw_statuscol(
 /// # Safety
 /// Pointer arguments must reference live native storage matching this ABI,
 /// with writable output capacity and the native callback contracts preserved.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_render_layout_margincache(
     out: *mut usize,
     capacity: usize,

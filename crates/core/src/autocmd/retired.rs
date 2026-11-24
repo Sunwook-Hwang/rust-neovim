@@ -701,7 +701,6 @@ entries! {
 /// # Safety
 /// Retains the C entry point contract of the retired `autocmd.c`.
 #[allow(clippy::too_many_arguments)]
-#[unsafe(export_name = "apply_autocmds_group")]
 pub unsafe extern "C-unwind" fn apply_autocmds_group(
     event: i32,
     fname: *mut u8,
@@ -722,7 +721,6 @@ pub unsafe extern "C-unwind" fn apply_autocmds_group(
 ///
 /// # Safety
 /// Retains the C entry point contract of the retired `autocmd.c`.
-#[unsafe(export_name = "getnextac")]
 pub unsafe extern "C-unwind" fn getnextac(
     c: i32,
     cookie: *mut c_void,
@@ -737,7 +735,6 @@ pub unsafe extern "C-unwind" fn getnextac(
 ///
 /// # Safety
 /// Retains the C entry point contract of the retired `autocmd.c`.
-#[unsafe(export_name = "do_termresponse_autocmd")]
 pub unsafe extern "C-unwind" fn do_termresponse_autocmd(sequence: ApiString) {
     unsafe { execution::reovim_autocmd_termresponse(sequence, NO_HOST) }
 }

@@ -3047,7 +3047,6 @@ mod skip_column_tests {
 }
 /// # Safety
 /// Screen dimensions and callback obey Native screen-size contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_check_screensize(
     minimum: unsafe extern "C" fn() -> i32,
     min_columns: i32,
@@ -3060,7 +3059,6 @@ pub unsafe extern "C" fn reovim_check_screensize(
 }
 /// # Safety
 /// State and callback obey Native commandline prompt contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_cmdline_number_prompt(mode: i32, host: *const ScreenHost) -> bool {
     unsafe {
         let h = &*host;
@@ -3070,7 +3068,6 @@ pub unsafe extern "C" fn reovim_cmdline_number_prompt(mode: i32, host: *const Sc
 screen_export!(reovim_msg_pos_mode, () -> (), h, { *h.message_col=0;*h.message_row=*h.rows-1; });
 /// # Safety
 /// Options, state and callback follow Native redraw contracts.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn reovim_redrawing(
     lazy: *const i32,
     redraw: *const bool,

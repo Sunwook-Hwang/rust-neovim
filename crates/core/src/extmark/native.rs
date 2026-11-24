@@ -18,7 +18,6 @@ const H: *const Host = &raw const REOVIM_EXTMARK_HOST.0;
 
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn extmark_set(
     buf: *mut c_void,
     ns_id: u32,
@@ -57,19 +56,16 @@ pub unsafe extern "C" fn extmark_set(
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn extmark_del_id(buf: *mut c_void, ns_id: u32, id: u32) -> bool {
     unsafe { super::extmark_del_id(buf, ns_id, id, &*H) }
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn extmark_del(buf: *mut c_void, itr: *mut Iter, key: Key, restore: bool) {
     unsafe { super::extmark_del(buf, itr, key, restore, &*H) }
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn extmark_clear(
     buf: *mut c_void,
     ns_id: u32,
@@ -82,7 +78,6 @@ pub unsafe extern "C" fn extmark_clear(
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn extmark_get(
     buf: *mut c_void,
     ns_id: u32,
@@ -112,19 +107,16 @@ pub unsafe extern "C" fn extmark_get(
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn extmark_from_id(buf: *mut c_void, ns_id: u32, id: u32) -> Pair {
     unsafe { super::extmark_from_id(buf, ns_id, id, &*H) }
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn extmark_free_all(buf: *mut c_void) {
     unsafe { super::extmark_free_all(buf, &*H) }
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn extmark_splice_delete(
     buf: *mut c_void,
     l_row: i32,
@@ -141,13 +133,11 @@ pub unsafe extern "C" fn extmark_splice_delete(
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn extmark_apply_undo(undo_info: UndoObject, undo: bool) {
     unsafe { super::extmark_apply_undo(undo_info, undo, &*H) }
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn extmark_adjust(
     buf: *mut c_void,
     line1: i32,
@@ -160,7 +150,6 @@ pub unsafe extern "C" fn extmark_adjust(
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn extmark_splice(
     buf: *mut c_void,
     start_row: i32,
@@ -182,7 +171,6 @@ pub unsafe extern "C" fn extmark_splice(
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn extmark_splice_impl(
     buf: *mut c_void,
     start_row: i32,
@@ -205,7 +193,6 @@ pub unsafe extern "C" fn extmark_splice_impl(
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn extmark_splice_cols(
     buf: *mut c_void,
     start_row: i32,
@@ -218,7 +205,6 @@ pub unsafe extern "C" fn extmark_splice_cols(
 }
 /// # Safety
 /// Same contract as the retired `extmark.c` entry point.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn extmark_move_region(
     buf: *mut c_void,
     start_row: i32,

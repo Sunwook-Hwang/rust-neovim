@@ -65,6 +65,7 @@ pub(super) struct Life {
 #[cfg(unix)]
 use crate::ffi::libc_ext::kill;
 use crate::ffi::libuv::uv_tty_reset_mode;
+use crate::input::tui::stream::controller::tinput_init;
 use crate::{
     event::{
         rpc_channel::retired::reovim_rpc_channel_host,
@@ -72,9 +73,6 @@ use crate::{
     },
     ui_client::retired::reovim_ui_client_host,
 };
-unsafe extern "C" {
-    fn tinput_init(input: Tui, loop_: Tui, ti: Tui);
-}
 pub(crate) unsafe extern "C" fn reovim_tui_start(
     tui_p: *mut Tui,
     width: *mut i32,

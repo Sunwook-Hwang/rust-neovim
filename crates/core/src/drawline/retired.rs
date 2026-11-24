@@ -136,7 +136,6 @@ pub unsafe extern "C-unwind" fn win_line(
 ///
 /// # Safety
 /// Retains the C entry point of the retired `drawline.c`; Native editor state is live.
-#[unsafe(export_name = "use_cursor_line_highlight")]
 pub unsafe extern "C" fn use_cursor_line_highlight(wp: *mut c_void, lnum: i32) -> bool {
     unsafe { super::reovim_use_cursor_line_highlight(wp, lnum, ptr::null()) }
 }
@@ -171,7 +170,6 @@ pub unsafe extern "C" fn fill_foldcolumn(
 ///
 /// # Safety
 /// Retains the C entry point of the retired `drawline.c`; called once at exit.
-#[unsafe(export_name = "drawline_free_all_mem")]
 pub unsafe extern "C" fn drawline_free_all_mem() {
     unsafe { super::reovim_drawline_free_all_mem() }
 }

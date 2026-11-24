@@ -1,4 +1,5 @@
 //! Dynamic-library calls for VimL libcall() and libcallnr().
+#![allow(dead_code)]
 use crate::allocation::xstrdup;
 use core::{ffi::c_void, mem, ptr};
 
@@ -12,7 +13,6 @@ unsafe extern "C" {
 
 /// # Safety
 /// Retains Neovim's `os_get_total_mem_kib` C entry point contract.
-#[unsafe(export_name = "os_get_total_mem_kib")]
 pub unsafe extern "C" fn entry_os_get_total_mem_kib() -> u64 {
     unsafe { uv_get_total_memory() / 1024 }
 }
